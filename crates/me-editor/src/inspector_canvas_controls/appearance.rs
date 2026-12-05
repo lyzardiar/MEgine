@@ -28,6 +28,7 @@ pub(crate) struct ControlUi {
     pub(crate) sprite_mask: crate::inspector_sprite_mask::EditorUi,
     pub mask_drag_side: Option<usize>,
     pub(crate) mask_drag: std::cell::Cell<Option<crate::inspector_2d::inspector_ui_mask_actions::UiMaskCutoffDragSession>>,
+    pub(crate) drag_drop_alpha: std::cell::Cell<Option<crate::inspector_drag_drop_actions::AlphaDrag>>,
     pub(crate) mask_number_owner: std::cell::Cell<Option<Entity>>,
     pub(crate) mask_softness_drag: std::cell::RefCell<Option<actions::ScalarDrag>>,
     pub(crate) mask_flash: Option<(Entity, std::time::Instant)>,

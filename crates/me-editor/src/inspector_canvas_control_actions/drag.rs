@@ -13,6 +13,7 @@ use winit::event::{ElementState, MouseButton};
 #[derive(Clone)]
 pub(crate) enum FieldDrag {
     GroupAlpha,
+    DragDropAlpha,
     ImageFill,
     UiMaskCutoff,
     SpriteMaskCutoff,
@@ -22,13 +23,14 @@ pub(crate) enum FieldDrag {
 
 impl std::fmt::Debug for FieldDrag {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self { Self::GroupAlpha => f.write_str("CanvasGroupAlphaDrag"), Self::ImageFill => f.write_str("ImageFillAmountDrag"), Self::UiMaskCutoff => f.write_str("UiMaskCutoffDrag"), Self::SpriteMaskCutoff => f.write_str("SpriteMaskCutoffDrag"), Self::VirtualList(drag) => drag.fmt(f), Self::Other(drag) => drag.fmt(f) }
+        match self { Self::GroupAlpha => f.write_str("CanvasGroupAlphaDrag"), Self::DragDropAlpha => f.write_str("DragPreviewAlphaDrag"), Self::ImageFill => f.write_str("ImageFillAmountDrag"), Self::UiMaskCutoff => f.write_str("UiMaskCutoffDrag"), Self::SpriteMaskCutoff => f.write_str("SpriteMaskCutoffDrag"), Self::VirtualList(drag) => drag.fmt(f), Self::Other(drag) => drag.fmt(f) }
     }
 }
 
 impl FieldDrag {
     pub fn begin(name: &str, rect: UiRect, x: f32, state: &EditorState, app: &App) -> Option<Self> {
         if name == GROUP_ALPHA { AlphaDragSession::begin(state, app, state.inspected_entity()?, rect).map(|_| Self::GroupAlpha) }
+        else if name == drag_drop::ALPHA { drag_drop::AlphaDrag::begin(state, app, rect).then_some(Self::DragDropAlpha) }
         else if name == mask::SLIDER { UiMaskCutoffDragSession::begin(state, app, rect).then_some(Self::UiMaskCutoff) }
         else if name == SPRITE_MASK_CUTOFF { CutoffDrag::begin(state, app, rect).then_some(Self::SpriteMaskCutoff) }
         else if name == fills::SLIDER { fills::begin_drag(state, app, rect).then_some(Self::ImageFill) }
@@ -52,11 +54,11 @@ impl FieldDrag {
     }
 
     pub fn update(&self, x: f32, shift: bool, state: &EditorState, app: &mut App) {
-        match self { Self::GroupAlpha => AlphaDragSession::update(state, app, x), Self::ImageFill => fills::update_drag(state, app, x, shift), Self::UiMaskCutoff => UiMaskCutoffDragSession::update(state, app, x), Self::SpriteMaskCutoff => CutoffDrag::update(state, app, x), Self::VirtualList(drag) => drag.update(x, state, app), Self::Other(drag) => drag.update(x, state, app) }
+        match self { Self::GroupAlpha => AlphaDragSession::update(state, app, x), Self::DragDropAlpha => drag_drop::AlphaDrag::update(state, x), Self::ImageFill => fills::update_drag(state, app, x, shift), Self::UiMaskCutoff => UiMaskCutoffDragSession::update(state, app, x), Self::SpriteMaskCutoff => CutoffDrag::update(state, app, x), Self::VirtualList(drag) => drag.update(x, state, app), Self::Other(drag) => drag.update(x, state, app) }
     }
 
     pub fn finish(self, x: f32, shift: bool, state: &mut EditorState, app: &mut App, save: bool) {
-        match self { Self::GroupAlpha => AlphaDragSession::finish(state, app, x, save), Self::ImageFill => fills::finish_drag(state, app, x, shift, save), Self::UiMaskCutoff => UiMaskCutoffDragSession::finish(state, app, x, save), Self::SpriteMaskCutoff => CutoffDrag::finish(state, app, x, save), Self::VirtualList(drag) => drag.finish(x, state, app, save), Self::Other(drag) => drag.finish(x, state, app, save) }
+        match self { Self::GroupAlpha => AlphaDragSession::finish(state, app, x, save), Self::DragDropAlpha => drag_drop::AlphaDrag::finish(state, app, x, save), Self::ImageFill => fills::finish_drag(state, app, x, shift, save), Self::UiMaskCutoff => UiMaskCutoffDragSession::finish(state, app, x, save), Self::SpriteMaskCutoff => CutoffDrag::finish(state, app, x, save), Self::VirtualList(drag) => drag.finish(x, state, app, save), Self::Other(drag) => drag.finish(x, state, app, save) }
     }
 }
 
@@ -85,7 +87,7 @@ impl crate::controls::EditorInputController {
     }
 
     pub(crate) fn canvas_range_drag(&self, state: &EditorState) -> bool {
-        matches!(self.active_drag, Some(ActiveDrag::CanvasField(FieldDrag::GroupAlpha | FieldDrag::UiMaskCutoff | FieldDrag::SpriteMaskCutoff)))
+        matches!(self.active_drag, Some(ActiveDrag::CanvasField(FieldDrag::GroupAlpha | FieldDrag::DragDropAlpha | FieldDrag::UiMaskCutoff | FieldDrag::SpriteMaskCutoff)))
             || self.image_fill_drag(state) || self.mask_softness_drag()
     }
     pub(crate) fn mask_softness_drag(&self) -> bool {
@@ -98,10 +100,11 @@ impl crate::controls::EditorInputController {
 
 pub(crate) fn cancel_range_previews(state: &EditorState, app: &mut App) -> bool {
     AlphaDragSession::cancel(state, app);
+    let drag_alpha = state.canvas_controls.drag_drop_alpha.take().is_some();
     let cutoff = UiMaskCutoffDragSession::cancel(state, app);
     let sprite_cutoff = CutoffDrag::cancel(state);
     let softness = cancel_softness_preview(state, app);
-    fills::cancel_drag(state, app) || cutoff || sprite_cutoff || softness
+    fills::cancel_drag(state, app) || cutoff || sprite_cutoff || softness || drag_alpha
 }
 
 pub(crate) fn cancel_softness_preview(state: &EditorState, app: &mut App) -> bool {

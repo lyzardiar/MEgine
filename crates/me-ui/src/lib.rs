@@ -14,6 +14,7 @@ pub mod canvas_font;
 pub mod canvas_group_math;
 pub mod image_mask;
 pub mod dock;
+pub mod drag_drop;
 mod dock_presets;
 pub mod focus_nav;
 pub mod icons;

@@ -4,9 +4,9 @@ use crate::format::*;
 use super::UiImageBeforeRenderTexture;
 
 // Both parents wrote MSCENE58 with different entity layouts. MSCENE57 shared the
-// base field order, so keep all three archived layouts frozen here.
+// base field order. MSCENE59 extends the render-texture layout with drag and drop.
 macro_rules! archived_scene {
-    ($entity:ident, $scene:ident, $image:ty, $row:ident, $target:expr, $list:expr $(, $extra:ident: $ty:ty)?) => {
+    ($entity:ident, $scene:ident, $image:ty, $row:ident, $target:expr, $list:expr, $source:expr, $zone:expr $(, $extra:ident: $ty:ty)*) => {
         #[derive(Archive, RkyvDeserialize)]
         #[cfg_attr(test, derive(Default, rkyv::Serialize))]
         struct $entity {
@@ -89,7 +89,7 @@ macro_rules! archived_scene {
             virtual_camera_rig_2d: Option<SerializedVirtualCameraRig2D>,
             shared_sprite_skeleton_2d: Option<SharedSpriteSkeleton2D>,
             localized_text: Option<crate::LocalizedTextBinding>,
-            $($extra: $ty,)?
+            $($extra: $ty,)*
         }
 
         #[derive(Archive, RkyvDeserialize)]
@@ -186,6 +186,8 @@ macro_rules! archived_scene {
                     localized_text: $row.localized_text,
                     camera_target_texture: $target,
                     ui_virtual_list: $list,
+                    ui_drag_source: $source,
+                    ui_drop_zone: $zone,
                 }
             }
         }
@@ -193,18 +195,20 @@ macro_rules! archived_scene {
     };
 }
 
-archived_scene!(EntityV57, SceneV57, UiImageBeforeRenderTexture, row, None, None);
-archived_scene!(RenderTextureEntityV58, RenderTextureSceneV58, SerializedUiImage, row, row.camera_target_texture, None,
-    camera_target_texture: Option<crate::CameraTargetTexture>);
-archived_scene!(VirtualListEntityV58, VirtualListSceneV58, UiImageBeforeRenderTexture, row, None, row.ui_virtual_list,
+archived_scene!(EntityV57, SceneV57, UiImageBeforeRenderTexture, row, None, None, None, None);
+archived_scene!(VirtualListEntityV58, VirtualListSceneV58, UiImageBeforeRenderTexture, row, None, row.ui_virtual_list, None, None,
     ui_virtual_list: Option<crate::SerializedUiVirtualList>);
+archived_scene!(DragDropEntityV59, DragDropSceneV59, SerializedUiImage, row, row.camera_target_texture, None, row.ui_drag_source, row.ui_drop_zone,
+    camera_target_texture: Option<crate::CameraTargetTexture>,
+    ui_drag_source: Option<crate::SerializedUiDragSource>,
+    ui_drop_zone: Option<crate::SerializedUiDropZone>);
 
 const _: () = assert!(
-    std::mem::size_of::<ArchivedRenderTextureEntityV58>().abs_diff(std::mem::size_of::<ArchivedVirtualListEntityV58>())
-        >= std::mem::align_of::<ArchivedRenderTextureSceneV58>()
+    super::v58::ENTITY_SIZE.abs_diff(std::mem::size_of::<ArchivedVirtualListEntityV58>())
+        >= std::mem::align_of::<ArchivedVirtualListSceneV58>()
 );
 
-fn entity_array_reaches_root<E, S>(entities: &[E], root: &S) -> bool {
+pub(super) fn entity_array_reaches_root<E, S>(entities: &[E], root: &S) -> bool {
     if entities.is_empty() { return true; }
     // The writer serializes the entity array last, immediately before root alignment.
     // Bytecheck alone can accept a smaller array layout that leaves trailing fields unread.
@@ -226,7 +230,7 @@ pub(in crate::format) fn decode_bin_v58(payload: &[u8]) -> Result<SceneAsset, Sc
             }
         };
     }
-    decode_layout!(ArchivedRenderTextureSceneV58, RenderTextureSceneV58);
+    if let Ok(scene) = super::v58::decode_bin_v58(payload) { return Ok(scene); }
     decode_layout!(ArchivedVirtualListSceneV58, VirtualListSceneV58);
     Err(SceneFormatError::Binary("unrecognized MSCENE58 entity layout".into()))
 }
@@ -235,6 +239,16 @@ pub(in crate::format) fn decode_bin_v57(payload: &[u8]) -> Result<SceneAsset, Sc
     let row = rkyv::from_bytes::<SceneV57, rkyv::rancor::Error>(payload)
         .map_err(|error| SceneFormatError::Binary(error.to_string()))?;
     if row.schema_version != 57 { return Err(SceneFormatError::UnsupportedVersion(row.schema_version)); }
+    Ok(SceneAsset {
+        schema_version: row.schema_version, name: row.name, physics_2d: row.physics_2d, physics_3d: row.physics_3d,
+        audio_startup_snapshot: row.audio_startup_snapshot, entities: row.entities.into_iter().map(Into::into).collect(),
+    })
+}
+
+pub(in crate::format) fn decode_bin_v59(payload: &[u8]) -> Result<SceneAsset, SceneFormatError> {
+    let row = rkyv::from_bytes::<DragDropSceneV59, rkyv::rancor::Error>(payload)
+        .map_err(|error| SceneFormatError::Binary(error.to_string()))?;
+    if row.schema_version != 59 { return Err(SceneFormatError::UnsupportedVersion(row.schema_version)); }
     Ok(SceneAsset {
         schema_version: row.schema_version, name: row.name, physics_2d: row.physics_2d, physics_3d: row.physics_3d,
         audio_startup_snapshot: row.audio_startup_snapshot, entities: row.entities.into_iter().map(Into::into).collect(),
@@ -268,19 +282,13 @@ fn mscene58_preserves_both_parent_layouts() {
 
     let target = crate::CameraTargetTexture { target_path: "assets/camera.rendertexture".into(), ..Default::default() };
     let image = SerializedUiImage { render_texture_path: target.target_path.clone(), ..Default::default() };
-    let render_texture = RenderTextureSceneV58 {
-        schema_version: 58, name: "RenderTexture".into(), physics_2d: Default::default(), physics_3d: Default::default(),
-        audio_startup_snapshot: None,
-        entities: vec![RenderTextureEntityV58 { stable_id: 1, ui_image: Some(image.clone()), camera_target_texture: Some(target.clone()), ..Default::default() }],
-    };
-    let list = crate::SerializedUiVirtualList::default();
+    let render_bytes = super::v58::render_texture_v58_bytes(&target, &image);
+    let list = crate::SerializedUiVirtualList { row_height: 48.0, ..Default::default() };
     let virtual_list = VirtualListSceneV58 {
         schema_version: 58, name: "VirtualList".into(), physics_2d: Default::default(), physics_3d: Default::default(),
         audio_startup_snapshot: None,
         entities: vec![VirtualListEntityV58 { stable_id: 2, ui_virtual_list: Some(list.clone()), ..Default::default() }],
     };
-    let mut render_bytes = b"MSCENE58".to_vec();
-    render_bytes.extend_from_slice(&rkyv::to_bytes::<rkyv::rancor::Error>(&render_texture).unwrap());
     let mut list_bytes = b"MSCENE58".to_vec();
     list_bytes.extend_from_slice(&rkyv::to_bytes::<rkyv::rancor::Error>(&virtual_list).unwrap());
     let render_scene = decode_scene_bin(&render_bytes).unwrap();
@@ -289,9 +297,29 @@ fn mscene58_preserves_both_parent_layouts() {
     assert_eq!(render_scene.entities[0].ui_image.as_ref(), Some(&image));
     assert_eq!(list_scene.entities[0].ui_virtual_list, Some(list));
 
+    let source = crate::SerializedUiDragSource { channel: "item".into(), ..Default::default() };
+    let zone = crate::SerializedUiDropZone { accepted_channels: vec!["item".into()], ..Default::default() };
+    let drag_drop = DragDropSceneV59 {
+        schema_version: 59, name: "DragDrop".into(),
+        entities: vec![DragDropEntityV59 { stable_id: 3, camera_target_texture: Some(target.clone()),
+            ui_image: Some(image.clone()), ui_drag_source: Some(source.clone()),
+            ui_drop_zone: Some(zone.clone()), ..Default::default() }],
+        ..Default::default()
+    };
+    let mut drag_bytes = b"MSCENE59".to_vec();
+    drag_bytes.extend_from_slice(&rkyv::to_bytes::<rkyv::rancor::Error>(&drag_drop).unwrap());
+    let drag_scene = decode_scene_bin(&drag_bytes).unwrap();
+    let drag = &drag_scene.entities[0];
+    assert_eq!(drag.ui_drag_source.as_ref(), Some(&source));
+    assert_eq!(drag.ui_drop_zone.as_ref(), Some(&zone));
+    assert_eq!(drag.camera_target_texture.as_ref(), Some(&target));
+    assert_eq!(drag.ui_image.as_ref(), Some(&image));
+    assert!(drag.ui_virtual_list.is_none());
+
     let mut merged = render_scene;
     merged.entities.extend(list_scene.entities);
+    merged.entities.extend(drag_scene.entities);
     let bytes = encode_scene_bin(&merged).unwrap();
-    assert!(bytes.starts_with(b"MSCENE59"));
+    assert!(bytes.starts_with(b"MSCENE60"));
     assert_eq!(decode_scene_bin(&bytes).unwrap(), merged);
 }

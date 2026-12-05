@@ -227,6 +227,8 @@ fn normalize_component(record: &mut EntityRecord, component: Option<&str>) {
         Some("ui_virtual_list") => { if let Some(list) = &mut record.ui_virtual_list { list.normalize_values(); } }
         Some("ui_scrollbar") => { if let Some(bar) = &mut record.ui_scrollbar { bar.normalize_values(); } }
         Some("ui_slider") => { if let Some(slider) = &mut record.ui_slider { slider.normalize_values(); } }
+        Some("ui_drag_source") => { if let Some(source) = &mut record.ui_drag_source { source.normalize_values(); } }
+        Some("ui_drop_zone") => { if let Some(zone) = &mut record.ui_drop_zone { zone.normalize_values(); } }
         Some("ui_dropdown") => { if let Some(dropdown) = &mut record.ui_dropdown { dropdown.normalize_values(); } }
         Some("light_2d") => { if let Some(light) = &mut record.light_2d { light.target_sorting_layers = light.target_sorting_layers.canonicalized(); } }
         Some("shadow_caster_2d") => { if let Some(caster) = &mut record.shadow_caster_2d { caster.target_sorting_layers = caster.target_sorting_layers.canonicalized(); } }
@@ -237,7 +239,7 @@ fn normalize_component(record: &mut EntityRecord, component: Option<&str>) {
 }
 
 pub(crate) fn normalize(record: &mut EntityRecord) {
-    for component in ["rect_transform", "ui_image", "ui_shadow", "ui_outline", "ui_virtual_list", "ui_scrollbar", "ui_slider", "ui_dropdown", "light_2d", "shadow_caster_2d", "animation_player_2d", "area_directional_force_2d"] {
+    for component in ["rect_transform", "ui_image", "ui_shadow", "ui_outline", "ui_virtual_list", "ui_scrollbar", "ui_slider", "ui_dropdown", "ui_drag_source", "ui_drop_zone", "light_2d", "shadow_caster_2d", "animation_player_2d", "area_directional_force_2d"] {
         normalize_component(record, Some(component));
     }
 }

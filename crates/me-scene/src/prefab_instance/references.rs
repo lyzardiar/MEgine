@@ -61,6 +61,14 @@ pub(crate) fn map_references(record: &mut EntityRecord, mut map: impl FnMut(&str
         canvas("ui_dropdown.caption_image", &mut value.caption_image);
         canvas("ui_dropdown.target_graphic", &mut value.target_graphic);
     }
+    if let Some(source) = &mut record.ui_drag_source {
+        canvas("ui_drag_source.preview_entity", &mut source.preview_entity);
+        if let Some(target) = source.on_drag_event.target_mut() { canvas("ui_drag_source.on_drag_event", target); }
+    }
+    if let Some(zone) = &mut record.ui_drop_zone {
+        canvas("ui_drop_zone.target_graphic", &mut zone.target_graphic);
+        if let Some(target) = zone.on_drop_event.target_mut() { canvas("ui_drop_zone.on_drop_event", target); }
+    }
     if let Some(follow) = &mut record.camera_follow_2d {
         let target = match follow.target {
             SceneEntityBinding::Entity(id) => Some((id, false)),

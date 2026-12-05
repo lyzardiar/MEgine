@@ -43,6 +43,8 @@ pub(super) struct Snapshot {
 #[cfg_attr(not(target_arch = "wasm32"), derive(PartialEq))]
 pub(super) struct EntitySnapshot {
     pub(super) stable_id: Option<u64>,
+    pub(super) drag_source: Option<crate::ScriptDragSourceState>,
+    pub(super) drop_zone: Option<crate::ScriptDropZoneState>,
     pub(super) canvas_group: Option<CanvasGroupState>,
     pub(super) image_fill: Option<ScriptImageFillState>,
     pub(super) active: bool,
@@ -87,6 +89,8 @@ impl Snapshot {
             }
             snapshot.entities.insert(entity, EntitySnapshot {
                 stable_id: adapter.entity_stable_id(world, entity),
+                drag_source: adapter.get_drag_source(world, entity),
+                drop_zone: adapter.get_drop_zone(world, entity),
                 canvas_group: adapter.get_canvas_group(world, entity),
                 image_fill: adapter.get_image_fill(world, entity),
                 active: hierarchy.is_active(entity),
@@ -117,6 +121,7 @@ pub(super) enum StagedOp {
     LocalizationDiagnostic(Box<crate::localization_api::Resolution>),
     LocalizedText(Entity, crate::localization_api::BindingWrite),
     CanvasGroup(Entity, CanvasGroupWrite),
+    CanvasDrag(Entity, crate::ScriptCanvasDragWrite),
     ImageFill(Entity, ScriptImageFillPatch),
     Position(Entity, [f32; 3]),
     Transform(Entity, LocalTransform),
@@ -138,7 +143,7 @@ impl StagedOp {
         match self {
             #[cfg(not(target_arch = "wasm32"))]
             Self::VirtualList(entity, _) => Some(*entity),
-            Self::LocalizedText(entity, _) | Self::CanvasGroup(entity, _) | Self::ImageFill(entity, _) | Self::Position(entity, _) | Self::Transform(entity, _) | Self::Text(entity, _)
+            Self::LocalizedText(entity, _) | Self::CanvasGroup(entity, _) | Self::CanvasDrag(entity, _) | Self::ImageFill(entity, _) | Self::Position(entity, _) | Self::Transform(entity, _) | Self::Text(entity, _)
             | Self::SpriteOrder(entity, _) | Self::SpriteColor(entity, _) | Self::Active(entity, _) | Self::Canvas(entity, _, _) | Self::Runtime(entity, _) => Some(*entity),
             #[cfg(not(target_arch = "wasm32"))]
             Self::Audio(_) => None,
@@ -161,6 +166,15 @@ impl StagedOp {
                 if let Some(mut queue) = world.get_resource_mut::<crate::SceneSwitchQueue>() { queue.request(address); }
             }
             Self::CanvasGroup(..) => unreachable!("CanvasGroup writes need the full commit outcome"),
+            Self::CanvasDrag(entity, write) => {
+                if adapter.apply_canvas_drag(world, entity, write) {
+                    if let Some(changed) = layout_changed { *changed = true; }
+                    if let Some(snapshot) = snapshot {
+                        snapshot.drag_source = adapter.get_drag_source(world, entity);
+                        snapshot.drop_zone = adapter.get_drop_zone(world, entity);
+                    }
+                }
+            }
             Self::ImageFill(entity, patch) => {
                 if adapter.apply_image_fill(world, entity, patch) == Some(true) {
                     if let Some(changed) = layout_changed { *changed = true; }

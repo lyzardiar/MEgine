@@ -1,4 +1,4 @@
-use crate::{CanvasGroup, HierarchyOrder, RectTransform, RuntimeCanvasEntityBinding, SceneActive, SceneName, ScrollMovementType, ScrollRect, ScrollbarAxis, UiButton, UiCanvas, UiDropdown, UiImage, UiInputField, UiNavigation, UiScrollbar, UiSlider, UiText, UiToggle, UiToggleGroup};
+use crate::{CanvasGroup, HierarchyOrder, RectTransform, RuntimeCanvasEntityBinding, SceneActive, SceneName, ScrollMovementType, ScrollRect, ScrollbarAxis, UiButton, UiCanvas, UiDropdown, UiImage, UiInputField, UiNavigation, UiScrollbar, UiSlider, UiText, UiToggle, UiToggleGroup, DragSourceBindingData, DropZoneBindingData, UiDragSource, UiDropZone};
 use bevy_ecs::prelude::*;
 use crate::{TransientSceneEntity, UiVirtualList};
 use me_ecs::ParentEntity;
@@ -52,6 +52,10 @@ pub enum CanvasBindingSlot {
     DropdownCaptionText,
     DropdownCaptionImage,
     DropdownTargetGraphic,
+    DragSourcePreviewEntity,
+    DragSourceEventTarget,
+    DropZoneTargetGraphic,
+    DropZoneEventTarget,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -100,12 +104,13 @@ pub fn resolve_scrollbar_scroll_rect(world: &World, owner: Entity) -> Result<Opt
 }
 
 impl CanvasBindingSlot {
-    pub(crate) const ALL: [Self; 22] = [Self::ScrollViewport, Self::ScrollContent, Self::InputText, Self::InputPlaceholder,
+    pub(crate) const ALL: [Self; 26] = [Self::ScrollViewport, Self::ScrollContent, Self::InputText, Self::InputPlaceholder,
         Self::FirstSelected, Self::SelectOnUp, Self::SelectOnDown, Self::SelectOnLeft, Self::SelectOnRight,
         Self::SliderFill, Self::SliderHandle, Self::SliderTargetGraphic,
         Self::ScrollbarHandle, Self::ScrollbarScrollRect, Self::VirtualListScrollRect, Self::VirtualListRowTemplate,
         Self::ToggleGroup, Self::ToggleGraphic, Self::ToggleTargetGraphic,
         Self::DropdownCaptionText, Self::DropdownCaptionImage, Self::DropdownTargetGraphic,
+        Self::DragSourcePreviewEntity, Self::DragSourceEventTarget, Self::DropZoneTargetGraphic, Self::DropZoneEventTarget,
     ];
 
     pub fn binding(self, world: &World, owner: Entity) -> Option<RuntimeCanvasEntityBinding> {
@@ -132,6 +137,10 @@ impl CanvasBindingSlot {
             Self::DropdownCaptionText => Some(world.get::<UiDropdown>(owner)?.caption_text),
             Self::DropdownCaptionImage => Some(world.get::<UiDropdown>(owner)?.caption_image),
             Self::DropdownTargetGraphic => Some(world.get::<UiDropdown>(owner)?.target_graphic),
+            Self::DragSourcePreviewEntity => Some(world.get::<UiDragSource>(owner)?.preview_entity),
+            Self::DragSourceEventTarget => world.get::<UiDragSource>(owner)?.on_drag_event.target().copied(),
+            Self::DropZoneTargetGraphic => Some(world.get::<UiDropZone>(owner)?.target_graphic),
+            Self::DropZoneEventTarget => world.get::<UiDropZone>(owner)?.on_drop_event.target().copied(),
         }
     }
 
@@ -156,11 +165,24 @@ impl CanvasBindingSlot {
 
     /// Use for an Inspector pick or drop. Invalid saved bindings remain available for repair.
     pub fn validate_target(self, world: &World, owner: Entity, target: Entity) -> Result<(), CanvasBindingError> {
+        let check = |valid| if valid { Ok(()) } else { Err(CanvasBindingError::InvalidTarget) };
         match self {
             Self::VirtualListScrollRect => return crate::virtual_list_topology::validate_scroll(world, owner, target).map(|_| ()),
             Self::VirtualListRowTemplate => return crate::virtual_list_topology::validate_template(world, owner, target),
             Self::ScrollbarHandle => return validate_scrollbar_handle(world, owner, target),
             Self::ScrollbarScrollRect => return validate_scrollbar_scroll_rect(world, owner, target).map(|_| ()),
+            Self::DropZoneTargetGraphic => return check(world.get::<UiImage>(target).is_some()),
+            Self::DragSourceEventTarget => return check(world.get::<UiDragSource>(owner).is_some_and(|source| match source.on_drag_event {
+                DragSourceBindingData::SetText { .. } => world.get::<UiText>(target).is_some(),
+                DragSourceBindingData::SetCanvasGroupAlpha { .. } => world.get::<CanvasGroup>(target).is_some(),
+                DragSourceBindingData::SetEntityActive { .. } | DragSourceBindingData::ScriptCallback { .. } => world.get_entity(target).is_ok(),
+                DragSourceBindingData::None => false,
+            })),
+            Self::DropZoneEventTarget => return check(world.get::<UiDropZone>(owner).is_some_and(|zone| match zone.on_drop_event {
+                DropZoneBindingData::SyncPayloadText { .. } => world.get::<UiText>(target).is_some(),
+                DropZoneBindingData::ReparentSourceToZone { .. } | DropZoneBindingData::SetEntityActive { .. } | DropZoneBindingData::ScriptCallback { .. } => world.get_entity(target).is_ok(),
+                DropZoneBindingData::None | DropZoneBindingData::SwapOrCopySprite { .. } => false,
+            })),
             _ => {}
         }
         let canvas = canvas_root(world, owner).ok_or(CanvasBindingError::InvalidTarget)?;
@@ -188,9 +210,10 @@ impl CanvasBindingSlot {
             Self::DropdownCaptionText => descendant() && world.get::<UiText>(target).is_some(),
             Self::DropdownTargetGraphic => (descendant() || target == owner) && world.get::<UiImage>(target).is_some(),
             Self::ToggleGroup => same_canvas && world.get::<UiToggleGroup>(target).is_some(),
+            Self::DragSourcePreviewEntity => same_canvas && (world.get::<UiImage>(target).is_some() || world.get::<UiText>(target).is_some()),
             _ => false,
         };
-        if valid { Ok(()) } else { Err(CanvasBindingError::InvalidTarget) }
+        check(valid)
     }
 
     pub(crate) fn set(self, world: &mut World, owner: Entity, binding: RuntimeCanvasEntityBinding) {
@@ -210,6 +233,16 @@ impl CanvasBindingSlot {
             }
             Self::DropdownCaptionText => { if let Some(mut component) = world.get_mut::<UiDropdown>(owner) { component.caption_text = binding; } }
             Self::DropdownCaptionImage => { if let Some(mut component) = world.get_mut::<UiDropdown>(owner) { component.caption_image = binding; } }
+            Self::DragSourcePreviewEntity => { if let Some(mut source) = world.get_mut::<UiDragSource>(owner) { source.preview_entity = binding; } }
+            Self::DragSourceEventTarget => {
+                if let Some(mut source) = world.get_mut::<UiDragSource>(owner)
+                    && let Some(target) = source.on_drag_event.target_mut() { *target = binding; }
+            }
+            Self::DropZoneTargetGraphic => { if let Some(mut zone) = world.get_mut::<UiDropZone>(owner) { zone.target_graphic = binding; } }
+            Self::DropZoneEventTarget => {
+                if let Some(mut zone) = world.get_mut::<UiDropZone>(owner)
+                    && let Some(target) = zone.on_drop_event.target_mut() { *target = binding; }
+            }
             Self::DropdownTargetGraphic => { if let Some(mut component) = world.get_mut::<UiDropdown>(owner) { component.target_graphic = binding; } }
             Self::ToggleGroup => { if let Some(mut component) = world.get_mut::<UiToggle>(owner) { component.group = binding; } }
             Self::ToggleGraphic => { if let Some(mut component) = world.get_mut::<UiToggle>(owner) { component.graphic = binding; } }
@@ -253,6 +286,10 @@ impl CanvasBindingSlot {
             }
             Self::FirstSelected => world.query_filtered::<(Entity, &UiCanvas), Without<TransientSceneEntity>>().iter(world)
                 .filter_map(|(owner, canvas)| matching(owner, canvas.first_selected, target)).collect(),
+            Self::DragSourcePreviewEntity | Self::DragSourceEventTarget => world.query_filtered::<Entity, (With<UiDragSource>, Without<TransientSceneEntity>)>().iter(world)
+                .filter_map(|owner| matching(owner, self.binding(world, owner)?, target)).collect(),
+            Self::DropZoneTargetGraphic | Self::DropZoneEventTarget => world.query_filtered::<Entity, (With<UiDropZone>, Without<TransientSceneEntity>)>().iter(world)
+                .filter_map(|owner| matching(owner, self.binding(world, owner)?, target)).collect(),
             Self::DropdownCaptionText | Self::DropdownCaptionImage | Self::DropdownTargetGraphic => world.query_filtered::<Entity, (With<UiDropdown>, Without<TransientSceneEntity>)>().iter(world)
                 .filter_map(|owner| matching(owner, self.binding(world, owner)?, target)).collect(),
             Self::ToggleGroup | Self::ToggleGraphic | Self::ToggleTargetGraphic => world.query_filtered::<Entity, (With<UiToggle>, Without<TransientSceneEntity>)>().iter(world)

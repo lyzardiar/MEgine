@@ -19,7 +19,7 @@ fn render_texture_v57_ron_and_bin_use_public_loaders() {
     let text_scene = load_scene_ron(&ron).unwrap();
     let binary_scene = load_scene_bin(&bin).unwrap();
     assert_eq!(text_scene, binary_scene);
-    assert_eq!(text_scene.schema_version, crate::SCENE_SCHEMA_VERSION);
+    assert_eq!(text_scene.schema_version, crate::format::SCENE_SCHEMA_VERSION);
     let mut world = World::new();
     let entity = restore_scene_snapshot(&mut world, &binary_scene)[&1];
     assert!(world.get::<me_render::Camera3D>(entity).is_some());

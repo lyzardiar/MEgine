@@ -62,6 +62,10 @@ pub trait ScriptHostAdapter {
     fn get_slider_value(&self, _world: &World, _entity: Entity) -> Option<f32> { None }
     fn get_toggle_on(&self, _world: &World, _entity: Entity) -> Option<bool> { None }
     fn get_dropdown_value(&self, _world: &World, _entity: Entity) -> Option<i32> { None }
+    fn get_drag_source(&self, _world: &World, _entity: Entity) -> Option<crate::ScriptDragSourceState> { None }
+    fn get_drop_zone(&self, _world: &World, _entity: Entity) -> Option<crate::ScriptDropZoneState> { None }
+    /// Applies a staged write after the event is accepted. Returns whether component state changed.
+    fn apply_canvas_drag(&self, _world: &mut World, _entity: Entity, _write: crate::ScriptCanvasDragWrite) -> bool { false }
     fn get_canvas_group(&self, _world: &World, _entity: Entity) -> Option<CanvasGroupState> { None }
     fn get_image_fill(&self, _world: &World, _entity: Entity) -> Option<ScriptImageFillState> { None }
 

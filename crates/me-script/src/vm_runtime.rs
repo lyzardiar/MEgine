@@ -197,6 +197,14 @@ impl QuickJsVm {
                         function.call((This(instance), arg, event.to_js(&ctx, &freeze, sequence)?))?
                     }
                     SlotArgs::CanvasAction(action, source, count) => function.call((This(instance), arg, action, entity_object(&ctx, source)?, f64::from(count)))?,
+                    SlotArgs::DragDrop(event, route) => {
+                        let freeze = bridge.get::<_, Function>("freeze")?;
+                        let event = crate::drag_drop::js::event(&ctx, &freeze, event)?;
+                        match route {
+                            Some(name) => function.call((This(instance), arg, name, event))?,
+                            None => function.call((This(instance), arg, event))?,
+                        }
+                    }
                     SlotArgs::CanvasInput(input, mode, focused) => {
                         let mode = match mode { ScriptSessionMode::Editor => "editor", ScriptSessionMode::Player => "player" };
                         function.call((This(instance), arg, input.to_js(&ctx)?, mode, optional_entity(&ctx, focused)?))?
@@ -206,6 +214,9 @@ impl QuickJsVm {
                         function.call((This(instance), param.to_js(&ctx)?, context.to_js(&ctx, &freeze)?, arg))?
                     }
                 };
+                if callback.args.is_drop() && value.as_bool() == Some(false) {
+                    return Err(exception(&ctx, "Canvas drop rejected by script"));
+                }
                 ensure_synchronous(&ctx, value)?;
                 Ok(true)
             };

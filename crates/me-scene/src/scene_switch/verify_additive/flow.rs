@@ -1,7 +1,7 @@
-use super::{Host, MAIN, Result, check, fixture::{ADDITIVE, CHILD_ID, NEXT, PROBE_ID, SCENE_ENTITIES}, observe::{Report, Slot, State, active_probe, invoke, live_entity_count}};
-use me_project::Project;
+use super::{Host, MAIN, Result, check, fixture::{self, CHILD_ID, PROBE_ID, SCENE_ENTITIES}, observe::{Report, Slot, State, active_probe, invoke, live_entity_count}};
+use me_project::{Project, SceneEntry};
 use me_script::{SceneSwitchQueue, ScriptLog};
-use std::collections::BTreeSet;
+use std::{collections::BTreeSet, path::Path};
 
 const CORRUPT: &str = "SceneCorruptOrUnsupported";
 const THROW: &str = "ADDITIVE_PROBE_CALLBACK_ROLLBACK";
@@ -13,9 +13,12 @@ type RetiredEntities = BTreeSet<(String, u64)>;
 
 pub(super) fn run<H: Host>(report: &mut Report<'_, H>, role: &str, project: &Project) -> Result<()> {
     check(role.eq_ignore_ascii_case("editor") || role.eq_ignore_ascii_case("player"), "expected Editor or Player verification host")?;
-    check(project.manifest.startup_scene == MAIN, "fixture startup path is not Outpost")?;
+    let catalog = fixture::catalog(project)?;
+    let [main, additive, next, missing_file, missing_dependency, corrupt_asset] = catalog.enabled() else { unreachable!("fixture catalog has six scenes") };
+    let load_index = Request::Named("probeLoadIndex");
+    let load_path = Request::Path(additive.load_path());
     report.step("A1", "startup", |host| host.step(false), |_, state, events| {
-        check(state.has_paths(MAIN, None) && state.main["buildIndex"] == 0, "Outpost is not the only startup scene")?;
+        check(fixture::matches_scene(&state.main, main) && state.additive.is_null(), "Outpost is not the only startup scene")?;
         check(state.residency.len() == 2 && state.main_script_count == Some(0.0), "Outpost must start with two textures and a zero counter")?;
         layout(state, &["Outpost"])?;
         trace(events, INIT)
@@ -27,34 +30,39 @@ pub(super) fn run<H: Host>(report: &mut Report<'_, H>, role: &str, project: &Pro
         trace(events, &["count:Outpost:1"])
     })?;
     let main_residency = report.last_state()?.residency.clone();
-    load(report, "A1", "load-by-index", "probeLoadIndex", None)?;
-    request(report, "A2", "duplicate-load", "probeLoadPath", None)?;
+    load(report, "A1", "load-by-index", load_index, additive, None)?;
+    report.step("A2", "duplicate-load", |host| load_path.advance(host, false), |before, after, events| preserved(before, after, events, None))?;
     request(report, "A2", "load-main-as-additive", "probeLoadMain", Some("AdditiveTargetIsMain"))?;
     request(report, "A2", "occupied-slot", "probeLoadOther", Some("AdditiveSlotOccupied"))?;
     let mut retired = unload(report, "A2", "unload-and-reentry", &main_residency)?;
     request(report, "A2", "unload-empty-slot", "probeUnload", None)?;
     for (load_step, unload_step) in [("reload-by-path", "unload-again"), ("load-third-cycle", "unload-third-cycle")] {
-        load(report, "A3", load_step, "probeLoadPath", Some(&retired))?;
+        load(report, "A3", load_step, load_path, additive, Some(&retired))?;
         retired.extend(unload(report, "A3", unload_step, &main_residency)?);
     }
 
-    for (step, callback, code, target) in [
-        ("missing-scene-file", "probeMissingFile", "SceneFileMissing", "MissingFile.mscene.ron"),
-        ("missing-dependency", "probeMissingDependency", CORRUPT, "MissingDependency.mscene.ron"),
-        ("corrupt-asset", "probeCorruptAsset", CORRUPT, "CorruptAsset.mscene.ron"),
+    for (step, callback, code, target, dependency) in [
+        ("missing-scene-file", "probeMissingFile", "SceneFileMissing", missing_file, None),
+        ("missing-dependency", "probeMissingDependency", CORRUPT, missing_dependency, Some((fixture::MISSING_TEXTURE, "missing Sprite source or sidecar"))),
+        ("corrupt-asset", "probeCorruptAsset", CORRUPT, corrupt_asset, Some((fixture::CORRUPT_TEXTURE, "image decode error"))),
     ] {
-        report.step("A4", step, |host| advance(host, callback, false), |before, after, events| {
+        report.step("A4", step, |host| Request::Named(callback).advance(host, false), |before, after, events| {
             preserved(before, after, events, Some(code))?;
-            check(after.runtime_error.as_ref().and_then(|error| error["path"].as_str()).is_some_and(|path| path.ends_with(target)),
-                &format!("preflight diagnostic did not identify {target}"))
+            diagnostic_target(after, project, target)?;
+            if let Some((dependency, reason)) = dependency {
+                check(after.runtime_error.as_ref().and_then(|error| error["message"].as_str())
+                    .is_some_and(|message| message.replace('\\', "/").contains(dependency) && message.contains(reason)),
+                    &format!("preflight diagnostic did not identify {dependency}: {reason}"))?;
+            }
+            Ok(())
         })?;
     }
     injected_failure(report, "host-load-preflight-failure", "probeLoadIndex")?;
-    load(report, "A4", "load-for-unload-preflight", "probeLoadIndex", Some(&retired))?;
+    load(report, "A4", "load-for-unload-preflight", load_index, additive, Some(&retired))?;
     injected_failure(report, "host-unload-preflight-failure", "probeUnload")?;
     retired.extend(unload(report, "A4", "unload-after-rejected-preflight", &main_residency)?);
 
-    load(report, "A5", "load-for-callback-rollback", "probeLoadIndex", Some(&retired))?;
+    load(report, "A5", "load-for-callback-rollback", load_index, additive, Some(&retired))?;
     report.step("A5", "throwing-callback", |host| {
         let world = &mut host.app().world;
         let entity = active_probe(world)?;
@@ -75,10 +83,13 @@ pub(super) fn run<H: Host>(report: &mut Report<'_, H>, role: &str, project: &Pro
         trace(events, &["count:Outpost:2"])
     })?;
 
-    request(report, "A5", "single-failure-with-additive", "probeSingleMissing", Some("SceneFileMissing"))?;
-    report.step("A5", "single-success-with-additive", |host| advance(host, "probeSingleNext", false), |before, after, events| {
+    report.step("A5", "single-failure-with-additive", |host| Request::Named("probeSingleMissing").advance(host, false), |before, after, events| {
+        preserved(before, after, events, Some("SceneFileMissing"))?;
+        diagnostic_target(after, project, missing_file)
+    })?;
+    report.step("A5", "single-success-with-additive", |host| Request::Named("probeSingleNext").advance(host, false), |before, after, events| {
         let old = previous(before)?;
-        check(after.has_paths(NEXT, None) && after.main["buildIndex"] == 2 && after.runtime_error.is_none(), "Single did not activate Sanctum and clear the overlay")?;
+        check(fixture::matches_scene(&after.main, next) && after.additive.is_null() && after.runtime_error.is_none(), "Single did not activate Sanctum and clear the overlay")?;
         layout(after, &["Sanctum"])?;
         check(after.main_script_count == Some(0.0) && after.residency.len() == 2 && main_residency.intersection(&after.residency).count() == 1
             && old.residency.intersection(&after.residency).count() == 1,
@@ -86,17 +97,17 @@ pub(super) fn run<H: Host>(report: &mut Report<'_, H>, role: &str, project: &Pro
         check(after.entities.values().all(|entity| old.entities.values().all(|previous| previous.handle != entity.handle)), "Single reused a live entity handle")?;
         trace(events, &[UNLOAD, DESTROY_MAIN, &["awake:Sanctum", "enable:Sanctum", "start:Sanctum", "firstTick:Sanctum"]].concat())
     })?;
-    report.step("A5", "single-return", |host| advance(host, "probeSingleMain", false), |before, after, events| {
+    report.step("A5", "single-return", |host| Request::Named("probeSingleMain").advance(host, false), |before, after, events| {
         let old = previous(before)?;
-        check(after.has_paths(MAIN, None) && after.main_script_count == Some(0.0) && after.runtime_error.is_none(), "Single return did not recreate Outpost")?;
+        check(fixture::matches_scene(&after.main, main) && after.additive.is_null() && after.main_script_count == Some(0.0) && after.runtime_error.is_none(), "Single return did not recreate Outpost")?;
         layout(after, &["Outpost"])?;
         check(after.residency.len() == 2 && old.residency.intersection(&after.residency).count() == 1,
             "Single return did not keep just the shared handle")?;
         trace(events, &[&["disable:Sanctum", "destroy:Sanctum"][..], INIT].concat())
     })?;
-    load(report, "A5", "load-for-stop", "probeLoadIndex", None)?;
+    load(report, "A5", "load-for-stop", load_index, additive, None)?;
     report.stop(role, |before, after, runtime, events| {
-        check(runtime.has_paths(MAIN, Some(ADDITIVE)), "Stop did not begin with both runtime scenes")?;
+        check(fixture::matches_scene(&runtime.main, main) && fixture::matches_scene(&runtime.additive, additive), "Stop did not begin with both runtime scenes")?;
         check(before["document"] == MAIN && before["dirty"] == true && before["undoDepth"].as_u64().is_some_and(|depth| depth > 0)
             && before["redoDepth"].is_u64() && !before["selected"].is_null() && !before["snapshot"].is_null(), "missing dirty edit document, selection, history or scene snapshot")?;
         check(before == after, "Editor Stop changed the edit document, dirty flag, selection, undo/redo or scene snapshot")?;
@@ -113,23 +124,38 @@ fn click(host: &mut impl Host) -> Result<()> {
     Ok(())
 }
 
-fn advance(host: &mut impl Host, callback: &str, inject: bool) -> Result<()> {
-    let world = &mut host.app().world;
-    let entity = active_probe(world)?;
-    let revision = world.resource::<SceneSwitchQueue>().revision;
-    let entity_count = live_entity_count(world);
-    invoke(world, entity, callback)?;
-    check(world.resource::<SceneSwitchQueue>().revision == revision && live_entity_count(world) == entity_count,
-        "scene request committed inside its script callback")?;
-    host.step(inject)
+#[derive(Clone, Copy)]
+enum Request<'a> { Named(&'a str), Path(&'a str) }
+
+impl Request<'_> {
+    fn advance(self, host: &mut impl Host, inject: bool) -> Result<()> {
+        let world = &mut host.app().world;
+        let entity = active_probe(world)?;
+        let revision = world.resource::<SceneSwitchQueue>().revision;
+        let entity_count = live_entity_count(world);
+        match self {
+            Self::Named(callback) => invoke(world, entity, callback)?,
+            Self::Path(path) => me_script::call_canvas_global_input(world, entity, "probeLoadPath", path, 1)?,
+        }
+        check(world.resource::<SceneSwitchQueue>().revision == revision && live_entity_count(world) == entity_count,
+            "scene request committed inside its script callback")?;
+        host.step(inject)
+    }
+}
+
+fn diagnostic_target(state: &State, project: &Project, target: &SceneEntry) -> Result<()> {
+    let actual = state.runtime_error.as_ref().and_then(|error| error["path"].as_str()).map(Path::new);
+    let expected = Path::new(target.load_path());
+    check(actual.is_some_and(|path| path == expected || path == me_project::cache_paths::to_display_path(&project.root.join(expected))),
+        &format!("preflight diagnostic did not identify {}", expected.display()))
 }
 
 fn request<H: Host>(report: &mut Report<'_, H>, case: &str, step: &str, callback: &str, code: Option<&str>) -> Result<()> {
-    report.step(case, step, |host| advance(host, callback, false), |before, after, events| preserved(before, after, events, code))
+    report.step(case, step, |host| Request::Named(callback).advance(host, false), |before, after, events| preserved(before, after, events, code))
 }
 
 fn injected_failure<H: Host>(report: &mut Report<'_, H>, step: &str, callback: &str) -> Result<()> {
-    report.step("A4", step, |host| advance(host, callback, true), |before, after, events| {
+    report.step("A4", step, |host| Request::Named(callback).advance(host, true), |before, after, events| {
         preserved(before, after, events, Some(CORRUPT))?;
         check(after.runtime_error.as_ref().and_then(|error| error["message"].as_str())
             .is_some_and(|message| message.to_ascii_lowercase().contains("injected")), "expected the host's injected preflight diagnostic")
@@ -172,10 +198,10 @@ fn layout(state: &State, names: &[&str]) -> Result<()> {
     Ok(())
 }
 
-fn load<H: Host>(report: &mut Report<'_, H>, case: &str, step: &str, callback: &str, retired: Option<&RetiredEntities>) -> Result<()> {
-    report.step(case, step, |host| advance(host, callback, false), |before, after, events| {
+fn load<H: Host>(report: &mut Report<'_, H>, case: &str, step: &str, request: Request<'_>, additive: &SceneEntry, retired: Option<&RetiredEntities>) -> Result<()> {
+    report.step(case, step, |host| request.advance(host, false), |before, after, events| {
         let before = previous(before)?;
-        check(after.has_paths(MAIN, Some(ADDITIVE)) && after.additive["name"] == "Additive" && after.additive["buildIndex"] == 1
+        check(after.main == before.main && fixture::matches_scene(&after.additive, additive)
             && after.runtime_error.is_none(), "Additive did not attach to Outpost")?;
         layout(after, &["Outpost", "Additive"])?;
         check(after.entity_count == before.entity_count + SCENE_ENTITIES as u32,
@@ -195,11 +221,11 @@ fn load<H: Host>(report: &mut Report<'_, H>, case: &str, step: &str, callback: &
 fn unload<H: Host>(report: &mut Report<'_, H>, case: &str, step: &str, main_residency: &BTreeSet<Slot>) -> Result<RetiredEntities> {
     let mut retired = BTreeSet::new();
     report.step(case, step, |host| {
-        advance(host, "probeUnload", false)?;
+        Request::Named("probeUnload").advance(host, false)?;
         host.step(false)
     }, |before, after, events| {
         let before = previous(before)?;
-        check(after.has_paths(MAIN, None) && after.runtime_error.is_none(), "unload or teardown reentry changed the target scene")?;
+        check(after.main == before.main && after.additive.is_null() && after.runtime_error.is_none(), "unload or teardown reentry changed the target scene")?;
         layout(after, &["Outpost"])?;
         check(after.entity_count + SCENE_ENTITIES as u32 == before.entity_count,
             &format!("additive unload expected {SCENE_ENTITIES} fewer live entities, observed {} -> {}", before.entity_count, after.entity_count))?;

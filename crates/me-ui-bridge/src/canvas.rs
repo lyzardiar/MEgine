@@ -326,6 +326,10 @@ impl CanvasFrame {
     }
 
     pub fn hit_test_detail(&self, window: [f32; 2]) -> Option<CanvasHitDetail> {
+        self.hit_test_detail_filtered(window, |_| true)
+    }
+
+    pub(crate) fn hit_test_detail_filtered(&self, window: [f32; 2], include: impl Fn(Entity) -> bool) -> Option<CanvasHitDetail> {
         let viewport = self.view?.viewport;
         let target = viewport.window_to_target_unbounded(window)?;
         let old_target = viewport.window_to_target(window);
@@ -349,6 +353,7 @@ impl CanvasFrame {
             };
             if self.outside_scrollbar_hit(node, point) { return None; }
             if !(point.in_view && point.in_frustum && point.in_rect && point.in_clip) { return None; }
+            if !include(node.entity) { return None; }
             let text_shields = self.text_blocks_control_fallback(node.entity, point);
             (text_shields || node.independent_raycast_target || node.image_raycast_target && self.image_alpha_passes(node, point)
                 || self.raycast_text_link(node.entity, point).is_some()).then_some(CanvasHitDetail {

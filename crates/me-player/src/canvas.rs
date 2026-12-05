@@ -260,7 +260,8 @@ impl PlayerCanvas {
             }
             CanvasEvent::Key { key, phase, modifiers } => {
                 let canvas = world.resource::<CanvasRuntime>();
-                let editing = canvas.focused_input().is_some();
+                let editing = canvas.focused_input().is_some() || canvas.input_is_composing();
+                let route_nav_edge = if editing { action_session && key == KeyCode::Escape } else { key == KeyCode::Escape || action_session && is_nav_key(key) };
                 let text_selected = canvas.focused_entity().is_some_and(|entity| world.get::<me_scene::UiInputField>(entity).is_some());
                 let was_down = self.input.key_down(key);
                 let exit_after_commit = action_session && editing && key == KeyCode::Escape && phase == KeyPhase::Down && !was_down && self.input.has_ime_commit();
@@ -284,7 +285,7 @@ impl PlayerCanvas {
                 } else if action_session && !editing && text_selected && matches!(key, KeyCode::Enter | KeyCode::NumpadEnter | KeyCode::Space) {
                     // Keep the text activation and the native character in the same Canvas batch.
                     nav.keys.insert(key);
-                } else if action_session && phase != KeyPhase::Repeat && ((!editing && is_nav_key(key)) || (editing && key == KeyCode::Escape)) {
+                } else if route_nav_edge && phase != KeyPhase::Repeat {
                     routed_keys.insert(key);
                     let mut input = me_ui_bridge::CanvasNavInput { modifiers, keys_down: self.input.keys_down(), ..Default::default() };
                     if editing {
@@ -323,7 +324,11 @@ impl PlayerCanvas {
             |_, _| Ok::<_, std::convert::Infallible>(CanvasActionFeedback::default()));
         self.input = CanvasInput::default();
         *app.world.resource_mut::<GameInputState>() = GameInputState::default();
-        app.world.resource_scope(|world, mut canvas: Mut<CanvasRuntime>| canvas.focus_lost(world));
+        let sample = CanvasPointerSample { pointer_id: MOUSE_POINTER_ID, action: PointerAction::Cancel, position: None, time: self.sample_time };
+        app.world.resource_scope(|world, mut canvas: Mut<CanvasRuntime>| {
+            canvas.focus_lost(world);
+            canvas.route_pointer(world, sample);
+        });
         self.replay_input = Default::default();
         report_standard_logs(&mut app.world);
         self.report_canvas_cancels(&mut app.world);
@@ -544,6 +549,9 @@ mod tests {
         assert_eq!(game.keys_down().count(), 0);
         assert_eq!(game.keys_just_pressed().count(), 0);
         assert!(game.typed_chars.is_empty() && game.ime.committed.is_empty());
+
+        replay(&mut canvas, &mut app, r#"[Frame([FocusGained, Release(30,20), Press(30,20), Release(30,20)])]"#);
+        assert_eq!(app.world.resource::<CanvasRuntime>().focused_input(), Some(field));
     }
 
     #[test]
