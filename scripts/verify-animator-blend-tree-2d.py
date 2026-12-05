@@ -3,9 +3,9 @@
 
 Inputs are JSON objects with one ordered row array per case. Each
 child has role, kind (center/direction), index (null for center), coordinate,
-clip_guid, raw_tick, local_tick, weight and dominant. The identity manifest has
-clips C/E/N/W/S/D, frame_guid, and events mapping each event name to slot and
-parameter. Active/interrupted edges carry sample clocks. A frozen pose contains
+clip_guid, raw_tick, local_tick, weight and dominant. Use the fixture's
+animator-blend-tree-2d-directional-identities.json for Clip, slice texture and
+event marker identities. Active/interrupted edges carry sample clocks. A frozen pose contains
 both display slots. This normalized interface awaits a production adapter.
 """
 import argparse
@@ -51,14 +51,15 @@ def validate_main(data, ids, host):
     validate_case(data, ids, host, 'weights', truth)
 
 
-def display_channels(sprite, canvas, frame_guid):
+def display_channels(sprite, canvas, slices):
     return {
-        'sprite': {'slice': sprite[2], 'opacity': sprite[1], 'frame_guid': frame_guid},
-        'canvas': {'slice': canvas[2], 'opacity': canvas[1], 'frame_guid': frame_guid, 'x': canvas[0]},
+        'sprite': {'slice': sprite[2], 'opacity': sprite[1], 'frame_guid': slices[str(sprite[2])]['guid']},
+        'canvas': {'slice': canvas[2], 'opacity': canvas[1], 'frame_guid': slices[str(canvas[2])]['guid'], 'x': canvas[0]},
     }
 
 
-def expected_row(step, truth, ids):
+def expected_row(step, truth, ids, case='weights'):
+    clip_names = {'N': 'N-MissingTracks'} if case == 'missing_tracks' else {}
     children = []
     if truth['tree'] is not None:
         role, names, tick, weights, dominant = truth['tree']
@@ -66,29 +67,30 @@ def expected_row(step, truth, ids):
             j = NAMES.index(name)
             children.append({'role': role, 'kind': 'center' if j == 0 else 'direction',
                              'index': None if j == 0 else j - 1, 'coordinate': COORDS[j],
-                             'clip_guid': ids['clips'][name], 'dominant': name == dominant,
+                             'clip_guid': ids['clips'][clip_names.get(name, name)], 'dominant': name == dominant,
                              'raw_tick': float(tick), 'local_tick': float(tick % DURATIONS[j]), 'weight': float(weight)})
     frozen = truth['frozen']
     primary = 'D' if truth['state'] == 'StopClip' else truth['tree'][-1]
     local_tick = truth['tick'] if primary == 'D' else truth['tick'] % oracle.DURATIONS[primary]
-    events = [
-        {'state': 'StopClip' if name[0] == 'D' else 'Move', 'clip_guid': ids['clips'][name[0]],
-         'tick': int(name[1:]), 'function': name, 'slot': ids['events'][name]['slot'],
-         'parameter': ids['events'][name]['parameter']}
-        for name in truth['events']
-    ]
+    events = []
+    for name in truth['events']:
+        clip = clip_names.get(name[0], name[0])
+        marker = ids['events'][name]
+        events.append({'state': 'StopClip' if clip == 'D' else 'Move', 'clip_guid': ids['clips'][clip],
+                       'tick': marker['tick'], 'marker_index': ids['clip_events'][clip].index(name),
+                       'function': name, 'slot': marker['slot'], 'parameter': marker['parameter']})
     return {
         'step': step, 'state': truth['state'], 'state_time': truth['tick'] / 60,
-        'clip_guid': ids['clips'][primary], 'local_tick': local_tick,
+        'clip_guid': ids['clips'][clip_names.get(primary, primary)], 'local_tick': local_tick,
         'normalized_time': (truth['tick'] % truth['duration']) / truth['duration'],
         'parameter_input': truth['input'],
         'parameter_effective': [0.0 if isinstance(a, str) else oracle.f32(a) for a in truth['input']],
-        'children': children, 'channels': display_channels(truth['pose'], truth['canvas'], ids['frame_guid']),
+        'children': children, 'channels': display_channels(truth['pose'], truth['canvas'], ids['slices']),
         'events': events,
         'transition': {
             'edge': truth['edge'], 'started': truth['started'], 'completed': truth['completed'],
             'weight': truth['weight'], 'active': truth['active'], 'interrupted': truth['interrupted'],
-            'frozen_source': None if frozen is None else display_channels(frozen, frozen, ids['frame_guid']),
+            'frozen_source': None if frozen is None else display_channels(frozen, frozen, ids['slices']),
         },
     }
 
@@ -124,7 +126,7 @@ def validate_case(data, ids, host, case, truth):
     if not isinstance(rows, list) or len(rows) != len(truth):
         raise Difference(f'{host}.{case}: expected {len(truth)} steps')
     for i, (actual, expected) in enumerate(zip(rows, truth)):
-        against_truth(expected_row(i, expected, ids), actual, f'{host}.{case}.F{i}')
+        against_truth(expected_row(i, expected, ids, case), actual, f'{host}.{case}.F{i}')
 
 
 def validate(data, ids, host):
@@ -150,6 +152,29 @@ def compare(a,b,path='root'):
 def load(path):
     return json.loads(Path(path).read_text(encoding='utf-8'),parse_constant=lambda v: (_ for _ in ()).throw(ValueError('invalid JSON constant '+v)))
 
+def validate_identities(ids):
+    clip_names = (*NAMES, 'D', 'N-MissingTracks')
+    clips = [ids['clips'][name] for name in clip_names]
+    if any(not isinstance(guid, str) or not guid for guid in clips) or len(set(clips)) != len(clips):
+        raise Difference('fixture clips must have distinct GUIDs')
+    for slice_id in range(1, 7):
+        guid = ids['slices'][str(slice_id)]['guid']
+        if not isinstance(guid, str) or not guid:
+            raise Difference(f'invalid texture GUID for slice {slice_id}')
+    slot = ids['event_receiver']['slot']
+    if type(slot) is not int or slot < 0:
+        raise Difference('invalid fixture event receiver slot')
+    for clip in clip_names:
+        markers = ids['clip_events'][clip]
+        if not isinstance(markers, list) or len(set(markers)) != len(markers):
+            raise Difference(f'invalid ordered marker list for {clip}')
+        for name in markers:
+            marker = ids['events'][name]
+            if type(marker['slot']) is not int or marker['slot'] != slot or 'parameter' not in marker:
+                raise Difference(f'invalid event identity {clip}.{name}')
+            check(int(name[1:]), marker['tick'], f'identities.events.{name}.tick')
+
+
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('editor'); parser.add_argument('player'); parser.add_argument('--identities',required=True)
@@ -157,13 +182,7 @@ def main():
     args=parser.parse_args()
     try:
         ids=load(args.identities)
-        for name in NAMES+'D':
-            if not isinstance(ids['clips'][name],str) or not ids['clips'][name]: raise Difference('invalid clip identity '+name)
-        if len({ids['clips'][name] for name in NAMES+'D'}) != 6: raise Difference('duplicate fixture clip identity')
-        if not isinstance(ids['frame_guid'],str) or not ids['frame_guid']: raise Difference('invalid frame identity')
-        for name in ('C0','C2','C6','E0','E2','E6','N4','N0','W0','S0','D0','D1'):
-            event=ids['events'][name]
-            if type(event['slot']) is not int or event['slot']<0 or 'parameter' not in event: raise Difference('invalid event identity '+name)
+        validate_identities(ids)
         editor = validate(load(args.editor), ids, 'editor')
         player = validate(load(args.player), ids, 'player')
         editor_repeat = validate(load(args.editor_repeat), ids, 'editor_repeat')

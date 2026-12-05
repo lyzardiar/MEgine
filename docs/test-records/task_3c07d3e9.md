@@ -46,3 +46,30 @@ python -B scripts/verify-animator-blend-tree-2d.py $b $b --identities $i --edito
 ```
 
 第一条退出 0。第二条在四份输入均写入相同错误的情况下退出 1，定位 `editor.transition.F10.children[1].raw_tick`，预期 10、实际 9。该检查证明即使双端和复跑结果一致，仍要求每端符合独立真值。
+
+## 第四次返工
+
+- 基线 `b294dfe`。保留 `d3346f7` 的 31 步过渡类真值及原 20 项自测。接入主干 `scripts/animator-blend-tree-2d-directional-identities.json`，SHA-256 `f3428baf80e8791cef66579185e3b7035cce7c320c5fa4848090d10a4655a3a8`。更改 `scripts/verify-animator-blend-tree-2d.py`、`scripts/test-verify-animator-blend-tree-2d.py` 和本记录。
+- 按实际切片逐槽取纹理 GUID，冻结源走同一映射。切片 1、4 分别匹配 CenterFrame、WestFrame，2、3、5、6 匹配 DirectionalFrames。MissingTracks 的 N 子项、主导 Clip 及其事件使用 `N-MissingTracks` 独立 GUID。事件按 Clip 有序标记表解析 `marker_index`，核对 tick、参数及动画槽 0。夹具中脚本槽 ID 1 属于实体 501，与事件的动画槽编号分别核对。
+- `python -B scripts/test-verify-animator-blend-tree-2d.py -v` 退出 0，23 项通过。新增逐切片纹理、MissingTracks 子项／主导身份、事件槽／标记索引拒绝检查。原对账器配合真实清单的故障已复现，退出 1，报 `'frame_guid'`。
+- 本轮生产依赖复查。远端主干 `4ea09e702d88f1530e27b051f19c3bd3427ceb53` 的程序入口检索退出 1，共享目录的二维 trace 文件检索退出 1。真实清单已通过离线 CLI 路径，实际 CLI／trace 格式、异 tick rate／最短弧没有可执行生产样本。程序单 `task_355c47ae` 提供后验证适配，正式双端和 Cook 继续由 `task_54e7af1f` 使用同批冻结 Release 验收。
+
+### 真实清单离线复现
+
+原始证据路径 `G:/work/github/MEgine/tmp/docs-artifacts/task_3c07d3e9/fixture-identities/`，内有自测日志、四份模拟 trace 和逐次 CLI 日志。测试样本采用主干夹具身份，由自测生成。
+
+```powershell
+$o='G:/work/github/MEgine/tmp/docs-artifacts/task_3c07d3e9/fixture-identities'
+$ids='scripts/animator-blend-tree-2d-directional-identities.json'
+foreach ($name in 'normalized-sample','wrong-texture','wrong-clip','wrong-event-slot') {
+    $s="$o/$name.json"
+    python -B scripts/verify-animator-blend-tree-2d.py $s $s --identities $ids --editor-repeat $s --player-repeat $s
+}
+```
+
+| 样本 | 退出码 | 实测 |
+| --- | --- | --- |
+| `normalized-sample.json` | 0 | 四份输入各 27 序列、67 步，逐端及重复对账通过 |
+| `wrong-texture.json` | 1 | F0 Canvas 保留切片 1，把 CenterFrame GUID 写成 DirectionalFrames GUID，拒绝于 `editor.weights.F0.channels.canvas.frame_guid` |
+| `wrong-clip.json` | 1 | MissingTracks F2 把 N-MissingTracks 子项错写为普通 N，拒绝于 `editor.missing_tracks.F2.children[2].clip_guid` |
+| `wrong-event-slot.json` | 1 | F0 把事件的动画槽 0 写成脚本槽 ID 1，拒绝于 `editor.weights.F0.events[0].slot` |

@@ -8,17 +8,22 @@ from pathlib import Path
 spec=importlib.util.spec_from_file_location('bt2d',Path(__file__).with_name('verify-animator-blend-tree-2d.py'))
 m=importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
 
+IDENTITIES = Path(__file__).with_name('animator-blend-tree-2d-directional-identities.json')
+
+
 def sample():
-    ids={'clips':{n:'clip-'+n for n in m.NAMES+'D'},'frame_guid':'frame',
-         'events':{n:{'slot':1,'parameter':None} for n in ('C0','C2','C6','E0','E2','E6','N4','N0','W0','S0','D0','D1')}}
+    ids = m.load(IDENTITIES)
+    m.validate_identities(ids)
     rows=[]
     for i,(p,weights,dominant,x,opacity,frame,events) in enumerate(m.TRUTH):
         children=[{'role':'state','kind':'center' if j==0 else 'direction','index':None if j==0 else j-1,
                    'coordinate':m.COORDS[j],'clip_guid':ids['clips'][n], 'raw_tick':i,'local_tick':i%m.DURATIONS[j],
                    'weight':weights[j], 'dominant':n==dominant} for j,n in enumerate(m.NAMES)]
-        channels={'sprite':{'slice':frame,'frame_guid':'frame','opacity':opacity},
-                  'canvas':{'slice':frame,'frame_guid':'frame','opacity':opacity,'x':x}}
-        sent=[{'state':'Move','clip_guid':ids['clips'][n[0]],'tick':int(n[1:]),'function':n,'slot':1,'parameter':None} for n in events]
+        frame_guid = ids['slices'][str(frame)]['guid']
+        channels={'sprite':{'slice':frame,'frame_guid':frame_guid,'opacity':opacity},
+                  'canvas':{'slice':frame,'frame_guid':frame_guid,'opacity':opacity,'x':x}}
+        sent=[{'state': 'Move', 'clip_guid': ids['clips'][n[0]], 'tick': int(n[1:]), 'function': n,
+               'marker_index': ids['clip_events'][n[0]].index(n), 'slot': 0, 'parameter': None} for n in events]
         rows.append({'step':i,'state':'Move','state_time':i/60,'normalized_time':(i%8)/8,
                      'clip_guid':ids['clips'][dominant],'local_tick':i%m.oracle.DURATIONS[dominant],
                      'parameter_input':p,'parameter_effective':[0 if isinstance(v,str) else v for v in p],
@@ -28,7 +33,7 @@ def sample():
 
 def add_variants(data, ids):
     for name, truth in m.oracle.variant_cases().items():
-        data[name] = [m.expected_row(step, row, ids) for step, row in enumerate(truth)]
+        data[name] = [m.expected_row(step, row, ids, name) for step, row in enumerate(truth)]
 
 
 class Tests(unittest.TestCase):
@@ -142,6 +147,46 @@ class Tests(unittest.TestCase):
                 editor[case][0]['parameter_input'][0] = 0.0
                 with self.assertRaisesRegex(m.Difference, 'parameter_input'):
                     m.validate(editor, self.ids, 'editor')
+
+    def test_fixture_manifest_resolves_texture_per_slice(self):
+        add_variants(self.data, self.ids)
+        center = self.data['weights'][0]['channels']['sprite']
+        main = self.data['weights'][2]['channels']['sprite']
+        west = self.data['reverse_ray'][0]['channels']['canvas']
+        self.assertEqual((1, '201f15ed-6414-5f18-9fdd-694fbb5ce0f6'), (center['slice'], center['frame_guid']))
+        self.assertEqual((2, 'cd08489a-be46-5cd1-bd06-1b778c87f03b'), (main['slice'], main['frame_guid']))
+        self.assertEqual((4, 'b37e799a-f5ca-5d6d-a66c-ce1d39725757'), (west['slice'], west['frame_guid']))
+        self.data['weights'][0]['channels']['canvas']['frame_guid'] = main['frame_guid']
+        with self.assertRaisesRegex(m.Difference, 'editor.weights.F0.channels.canvas.frame_guid'):
+            m.validate(self.data, self.ids, 'editor')
+
+    def test_missing_tracks_rejects_regular_north_identity(self):
+        add_variants(self.data, self.ids)
+        self.assertEqual('602270aa-bff3-5bae-8ad4-e5d3ce8fe58b', self.data['missing_tracks'][3]['clip_guid'])
+        m.validate(self.data, self.ids, 'editor')
+        for step, key, field in [(2, 'child', r'children\[2\].clip_guid'), (3, 'primary', 'clip_guid')]:
+            with self.subTest(step=step, key=key):
+                data = copy.deepcopy(self.data)
+                row = data['missing_tracks'][step]
+                target = row['children'][2] if key == 'child' else row
+                target['clip_guid'] = self.ids['clips']['N']
+                with self.assertRaisesRegex(m.Difference, rf'editor.missing_tracks.F{step}.{field}'):
+                    m.validate(data, self.ids, 'editor')
+
+    def test_event_identity_uses_variant_clip_and_animation_slot(self):
+        truth = m.oracle.moving(0, [0, 1], [0, 0, 1, 0, 0], 'N', m.oracle.pose(20, .75, 3),
+                                ['N0'], canvas=m.oracle.pose(20, 1, 6))
+        row = m.expected_row(0, truth, self.ids, 'missing_tracks')
+        event = row['events'][0]
+        self.assertEqual(('602270aa-bff3-5bae-8ad4-e5d3ce8fe58b', 0, 0),
+                         (event['clip_guid'], event['slot'], event['marker_index']))
+        add_variants(self.data, self.ids)
+        for field, value in [('slot', self.ids['event_receiver']['script_slot_id']), ('marker_index', 1)]:
+            with self.subTest(field=field):
+                data = copy.deepcopy(self.data)
+                data['weights'][0]['events'][0][field] = value
+                with self.assertRaisesRegex(m.Difference, rf'editor.weights.F0.events\[0\].{field}'):
+                    m.validate(data, self.ids, 'editor')
 
     def test_missing_step(self): self.data['weights'].pop(2); self.reject()
     def test_duplicate_step(self): self.data['weights'][3]['step']=2; self.reject()
