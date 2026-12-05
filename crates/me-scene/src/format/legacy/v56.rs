@@ -183,6 +183,7 @@ macro_rules! archived_v56 {
                     virtual_camera_rig_2d: row.virtual_camera_rig_2d,
                     shared_sprite_skeleton_2d: row.shared_sprite_skeleton_2d,
                     localized_text,
+                    ui_drag_source: None, ui_drop_zone: None,
                 }
             }
         }
@@ -236,5 +237,5 @@ fn mscene56_preserves_both_parent_layouts() {
     let localization = decode_scene_bin(&localization_bytes).unwrap();
     assert_eq!(localization.entities[0].localized_text, Some(binding));
     assert_eq!(localization.entities[0].audio_source.as_ref(), Some(&source));
-    assert!(encode_scene_bin(&localization).unwrap().starts_with(b"MSCENE57"));
+    assert!(encode_scene_bin(&localization).unwrap().starts_with(crate::format::binary::SCENE_BIN_MAGIC));
 }
