@@ -1,0 +1,98 @@
+# Canvas 拖放双端验收记录
+
+任务 `task_d4f324bc`。验收依据为 `docs/designs/canvas-drag-drop.md` §4.2、`docs/designs/canvas-drag-drop-ue.md` §4.3、`assets/canvas-drag-drop/repros/visual-truth.json` 与前三项上游回执。
+
+## 候选与判定
+
+本次**未取得正式批次通过结论**。QA 工作树以启动时的远端集成分支 `origin/rewrite/v2` 提交 `3ab8d0f9cf16927d1b8b322234a75e7ce20c273e` 测试。远端 `main` 为 `35136de2abb3e12b8db41807f030dd4621dd4684`，仅有初始提交。QA 测试起点包含 DD-01 修复 `b9ab925`。核验期间，Player 的 DD-04.9 修复 `c6212ca` 通过 `5d578b6` 合入集成主线。最后检查的集成主线为 `318231b86e463bff7e221d55b5f61676c3c794ef`。检查远端任务分支、共享候选清单和知识归档均未找到 `task_53550961` 的冻结交付，`task_fc0d6af8` 远端头 `d48bab5fb47bef35af0f86cd72b0db4ddf19cf52` 的祖先检查退出 1。按统筹规定的合入顺序，本单未提前冻结 Release。
+
+历史对照复用 `tmp/shared-release-candidates/b13f91f/candidate.json` 的 Windows x86_64 MSVC、locked Release，提交 `b13f91f7b28d95376fdb42bf5d0a799d66a9a2af`，tree `3ef57bc821d117a1e5d3b3ae904f2a3eda7bf572`。拖放夹具目录通过 `git diff --name-only b13f91f HEAD -- assets/canvas-drag-drop` 核对无差异，当前锁文件指纹与历史清单一致。该候选早于 DD-01 修复。以下相对产物路径以共享主工作区根目录为基准。
+
+| 产物 | SHA-256 |
+| --- | --- |
+| `tmp/shared-release-candidates/b13f91f/candidate.json` | `1620d866c9c9b16bd57959fb0c6e4050c7c0a72a10df1adb67b4dccb8225c17f` |
+| `tmp/shared-release-candidates/b13f91f/me-editor.exe` | `df7849b4ba141de00a648d990b6629b0d2dec6ebb1b2cc0d337cf62e23c5a039` |
+| `tmp/shared-release-candidates/b13f91f/me-player.exe` | `1690de2212bde912a467a0987ffb7f82b498f043d694c4ba105b3764ea820099` |
+| `tmp/docs-artifacts/task_d4f324bc/b13f91f-control/control.json` | `f1c1a2fa37581538342064fab1e8998d91099b590a6b2fe72cd47ccecb06e4ef` |
+| `tmp/docs-artifacts/task_d4f324bc/b13f91f-control/pixels.json` | `ae067fae3a001206b95fd545e2026d2fb0194efbd53b1df5a4ca779a549155a2` |
+
+## DD-01～08 历史候选证据
+
+Editor 原始回执位于 `tmp/docs-artifacts/task_e5c466e8/dd-editor/`，复现命令为 `me-editor.exe --nographics --verify-canvas-drag-drop <输出目录>`，包装器退出 1。复用原来的 DD-04 Player 两档日志，本次另执行 DD-01、02、03、05 的八组 Player 回放，进程均退出 0。对账保留原顺序和行数。候选路径沿用上表，在带有夹具的工作树根目录运行。
+
+```powershell
+& "$C/me-player.exe" --project . --scene assets/canvas-drag-drop/scenes/Main.mscene.ron --width <W> --height <H> --frames 0 --canvas-event-script "assets/canvas-drag-drop/repros/<ddNN>-<720p或540p>.ron" --headless-capture "$E/<ddNN>-<分辨率>.png"
+python "$E/control.py" $E G:/work/github/MEgine
+python "$E/resolutions.py" $E G:/work/github/MEgine/tmp/docs-artifacts/task_e5c466e8
+python "$E/archive.py" G:/work/github/MEgine/tmp/docs-artifacts/task_e5c466e8/dd-editor $E
+python "$E/pixels.py" $E G:/work/github/MEgine
+```
+
+`C` 为历史候选目录，`E` 为 `tmp/docs-artifacts/task_d4f324bc/b13f91f-control/`。控制组采集脚本退出 0，逐项业务断言见下表。像素脚本用回放前缀抓取目标步，退出 1，52 张离屏帧均正常生成。112 个 RGBA 断言中通过 90 个、失败 22 个，逐点坐标、预期、实测和原命令在 `pixels.json`。
+
+| 用例 | 1280×720 与 960×540 历史对照 |
+| --- | --- |
+| DD-01 | 点击、阈值捕获、重叠区唯一投递的离散事件双端一致。Editor 旧断言把 Begin 的提交计数 0 当作失败，正确语义与上游修复见 `task_0efebe71.md`。Player 零初跳边界内有幽灵、边界外为黑，幽灵内部颜色未达夹具真值。 |
+| DD-02 | 双端离散事件一致。Player 所抽拒绝色、内层唯一高亮、模态遮挡像素均符合夹具，拒绝区四钩子为零。 |
+| DD-03 | 双端离散事件一致。越界释放后首次回点成功，两档空白处幽灵取色未达夹具真值。 |
+| DD-04 | 第 3 步 Equip 失活同帧穿透，第 4 步禁用源后抑制输入。第 9 步 Editor 记录 `Bag.Exit → DragAbort(<despawned>)` 且无幽灵。Player 仍显示 #103，继续保持捕获和悬停，第 11 步发生 `Bag.Drop`。两档第 9 步源色实测 `[255,184,82,255]`，期望黑色，Bag 仍为接受色。第 10 步 Bag 仍为接受色，第 11 步源图元仍在。 |
+| DD-05 | 双端离散事件一致。竖拖滚动与横拖捕获互斥。第 7 步跨裁剪框五个内点非黑、外点为黑，五个内点的颜色均未达夹具真值。 |
+| DD-06 | 历史 Editor 内部探针通过，场景 16 个作者实体，幽灵不入档。两份 RON 同为 `d2d5c61d941e46c852c7a462c1d5de5c1f6d8f1b6c29860e386faa4212c6e064`。BIN 与作者 RON 的 DD-01 回放 211 行逐行相同。v18、v19 各自迁移前后像素相同，本单核对留存 Trace 分别 6 行和 2 行全等。未补做历史版本引擎的独立对照。 |
+| DD-07 | 历史 Editor 内部探针通过。按住拖动时 Stop 静默清除捕获、按键和幽灵，恢复作者场景、dirty 和编辑视口，Undo/Redo 有效，二次 Play 首点正确。见 `dd07-second-play.log` 与 worker PASS 行。 |
+| DD-08 | 十组双端完整 Trace 全部失败，第一处均在第 14 行的重复快照。双端各自跨分辨率均逐行相同。拿掉三类快照后，DD-01、02、03、05 的有序事件一致，DD-04 两档仍有真实分歧。该诊断不替代原 DD-08。 |
+
+幽灵色差和 DD-04 持有状态分别记账。DD-01／03 的幽灵像素为 `[66,139,225,255]`，夹具为 `[57,119,191,255]`。DD-05 为 `[206,152,57,255]`，夹具为 `[176,130,50,255]`。值与线性空间混色的结果相符，需正式候选复核后按渲染契约定责。
+
+## 集成源码起点 Release 复验
+
+核验期间由 `task_d77c1f64` 冻结的 `tmp/shared-release-candidates/3ab8d0f/candidate.json` 与本 QA 工作树源码、tree `8f94bb677d58a046fa6555a4a274c85848a41093`、锁文件和 Cargo.toml 一致。其目标为 Windows x86_64 MSVC，locked/offline Release；原构建退出 0，本单直接复用。该版本含 DD-01 修复，早于 Player DD-04.9 修复。
+
+| 文件（相对 `tmp/shared-release-candidates/3ab8d0f/`） | SHA-256 |
+| --- | --- |
+| `candidate.json` | `4ccb7501f0c7ba224d474935331ddca26eaaf96387080ec6ec7a1b7ef806c0ff` |
+| `me-editor.exe` | `ab7fc3451900fa45db25217904de3142885ae0b3efd47864af6d671157d1ed40` |
+| `me-player.exe` | `0d301997fd99a63d99c905fb448e055fbba2e48f939faa7d449cba8dbca14160` |
+
+在 QA 工作树根目录运行 `python "$E/verify.py" $E "G:/work/github/MEgine/tmp/shared-release-candidates/3ab8d0f"`，其中 `E=G:/work/github/MEgine/tmp/docs-artifacts/task_d4f324bc/3ab8d0f-control`。完整命令和退出码分别保存在各项的 `.command.json` 和 `.exit`。驱动退出 1，结果清单 `reconcile.json` SHA-256 为 `044c5dc0a32378450361746a16158dd317f378740ff1b1e6cc67a55e679caa4c`。
+
+- **DD-01 修复经 Release 验证**。Editor `--nographics --verify-canvas-drag-drop <目录> --canvas-drag-drop-dd01-only` 退出 0，两档均通过。完整双端 Trace 对账中，DD-01、02、03、05 两档各逐行全等，对应每份 112、211、135、119 行。十次 Player 进程均退出 0。
+- **DD-04 与 DD-08 仍失败**。两档在第 113 行首次分歧。Editor 当步记录 `Bag.Exit(<despawned>)`，Player 仍为 `DragCapture`。两档完整 Trace 各为 Editor 145 行、Player 149 行。Player 的 W 回放复现属于修复前版本。
+- **P1 · DD-04 Editor 规格断言失败**。完整 Editor 入口退出 1，报 `dd04: missing or out-of-order event cancel: reason=ReceiverInvalid`。`editor/dd04-{720p,540p}.log` 显示 I 步有 `Bag.Exit → Potion.DragCancel(ReceiverInvalid)`，W 步有 `Bag.Exit → DragAbort(<despawned>)`。两步均缺少规格 §4.2.1 要求先输出的 `Canvas cancel: reason=ReceiverInvalid`。请程序检查共享输入终止路径和 Trace，核对通知语义与顺序后重跑完整入口。
+- **DD-06/DD-07 单项探针通过**。`editor/editor.log` 还记录挂载、撤销、徽标、200 px Inspector 以及 Esc／右键／失焦通过。两次 RON 保存的 SHA-256 同为 `723f2c65ea3addf8715e458e9e05eb4d0908b3e160efb394b8dfe978c7d81cb2`。DD-01 RON/BIN 112 行全等。v18、v19 各按原版／迁移版比对，像素获 Editor 探针通过，留存 Trace 分别 6 行、2 行全等。对账文件为 `archive.json`。
+- **Player 像素复验**。`python "$E/pixels.py" $E G:/work/github/MEgine` 退出 1。52 张离屏帧的 112 个断言仍为 90 过、22 失败，与 `b13f91f` 的差异点相同。报告 `pixels.json` SHA-256 为 `28f24a517b677f31b2e7364419f407a3e5e5e50ad8422eb6b46ec619b61b454c`。其中 14 个幽灵内点色值与几何轮廓分开判定，8 个失败像素来自修复前的 DD-04。
+
+## CDDU-01～12 证据边界
+
+| 编号 | 实测判定 |
+| --- | --- |
+| CDDU-01 | 当前架构和资产门禁通过。DD-06 历史回执确认幽灵零入档。以 `d7ee032..50adf632` 核对拖放交付，`controls.rs` 净增 0 行，`scene_ops.rs` 净减 4 行，`transaction.rs` 无差异。没有单独取证接收区状态色与作者属性。 |
+| CDDU-02 | 历史 Editor 同实体双挂、自动 RectTransform、对称 Undo/Redo 和两个徽标探针通过。 |
+| CDDU-03 | 历史 Editor 通过频道裁剪与全空白列表归一探针。缺失槽恢复及射线快捷修复未取得专项运行证据。 |
+| CDDU-04 | 历史 DD-01 阈值前点击和升级后的颜色恢复有回执。内部幽灵色偏离夹具。升级后拖回原钮的分支未取得独立证据。 |
+| CDDU-05 | 历史 DD-05 正交互斥与滚动几何通过。DD-01 滚轮保持捕获和悬停有 Trace。双轴回退及滚轮遮住源的专项待补。 |
+| CDDU-06 | 两档零初跳边界和跨遮罩空间范围符合采样条件。幽灵色未达真值，源槽滚出视口的专项待补。 |
+| CDDU-07 | 历史 DD-01/02 重叠、内层唯一和模态阻断获离散事件与 Player 像素证据。 |
+| CDDU-08 | 历史 DD-02 两档被拒目标呈拒绝色，接收四钩子为零，匹配目标事件与投递守恒。 |
+| CDDU-09 | 历史 DD-04 两档失活穿透和源禁用路径有回执。Player 源销毁失败。禁用色专项待补。 |
+| CDDU-10 | 历史 DD-03 越界后首点通过。Editor 的 Esc／右键／FocusLost 内部取消探针通过，日志在 worker PASS 行。 |
+| CDDU-11 | 历史 Editor DD-06/07 内部门禁通过，包括作者状态、档案兼容和 Stop 恢复。 |
+| CDDU-12 | 历史 Editor 的 880×640、200 px Inspector 通过 25 个控件布局以及 Q/W/E/R/T/F/Delete/Backspace 焦点门禁。无独立窄栏像素回执。双端逐行对账失败。 |
+
+## 本轮源码测试
+
+当前工作树的日志位于 `tmp/docs-artifacts/task_d4f324bc/current-3ab8d0f/`。
+
+| 命令 | 退出码与结果 |
+| --- | --- |
+| `python scripts/check-arch.py` | 0，26 个 crate 通过、45 条软上限告警。 |
+| `npm.cmd run check:asset-meta` | 0，119 项、0 错误。 |
+| `cargo test --locked -q -p me-ui -p me-scene -p me-ui-bridge -p me-script -p me-editor -p me-player -- drag_drop` | 首轮 101，`me-script` 链接前出现 9 项 `me-platform` API 编译错误。当前 `me-platform` 源码含对应实现，已刷新相关文件时间戳以触发受管共享缓存更新。 |
+| 同上，刷新共享缓存后重试 | 0，17 项通过、0 失败，包含归档、绑定、输入协调及脚本回滚。原始输出在 `drag-drop-retry.log`。 |
+| `cargo test --locked -q -p me-editor -- game_canvas_ --nocapture` | 0，9 项通过、0 失败。覆盖固定步 Tab 只按固定 dt 推进一步、文本／IME、游戏视图输入归属、Esc 后首点、失焦与 Stop 恢复。此前在 `d7ee032`／`8c77a32` 的固定步 Tab 失败，本轮在 `3ab8d0f` 未复现。原始输出在 `editor-input.log`。 |
+| 复用专项重试生成的 Player 测试程序，参数 `focus_lost_discards_queued_and_late_text_and_keys_but_applies_geometry` | 0，1 项通过、0 失败。使用 `CREATE_NO_WINDOW` 执行，程序为共享 `target/debug/build/me-player/928fb5bc028a87eb/out/me_player-928fb5bc028a87eb.exe`，SHA-256 `5710e14bbeeaca327a27779499a9f60bb548e954f773f55caf4af45de21918dc`。日志为 `player-input-prebuilt.log`。取得等价结果后取消本单重复排队的 Player Cargo 调用。 |
+
+## 合入修复与流转
+
+已复核 `task_ded7a4ea` 的 Debug Player 定向回执和两档原始日志。W 当帧记录 `despawned_id=103` 和 `Bag.Exit → DragAbort(<despawned>)`，第 10～11 步零点击零投递。两档日志也都缺少 `Canvas cancel: reason=ReceiverInvalid`，与 Editor 的规格差异一致。上游 6 次进程与驱动退出 0，18 个像素断言通过，证据为 `tmp/docs-artifacts/task_ded7a4ea/`。命令见 `git show 5d578b6:docs/test-records/task_ded7a4ea.md`。
+
+正式冻结 `task_53550961` 批次后，以同一候选重跑 DD-01～08、CDDU 未覆盖项及双端 Trace，并补齐 200 px Inspector 像素证据。向 `task_56a2173a` 交接诊断用 `3ab8d0f` Editor 路径和指纹见上表，完整原始证据在 `tmp/docs-artifacts/task_d4f324bc/3ab8d0f-control/editor/`，采样在同级目录。正式视觉走查使用批次交付的 Editor 路径、SHA-256 和同版无头原始证据。
