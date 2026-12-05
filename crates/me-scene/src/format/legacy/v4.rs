@@ -126,7 +126,7 @@ impl From<ImageV4> for UiImage {
         Self {
             sprite_guid: image.sprite_guid, sprite_path: image.sprite_path, sprite_slice_id: image.sprite_slice_id, draw_mode: image.draw_mode.into(),
             color: image.color, preserve_aspect: image.preserve_aspect, corner_radius: image.corner_radius,
-            clip_children: image.clip_children, raycast_target: image.raycast_target, fill: me_base::ImageFillConfig::DEFAULT, alpha_hit_threshold: None,
+            clip_children: image.clip_children, raycast_target: image.raycast_target, fill: me_base::ImageFillConfig::DEFAULT, alpha_hit_threshold: None, ..Self::default()
         }
     }
 }
@@ -178,7 +178,7 @@ impl From<EntityV4> for EntityRecord {
             ui_outline: None,
             ui_mask: None,
             sprite_mask_2d: None,
-            ui_text_links: None, localized_text: None, ui_virtual_list: None,
+            ui_text_links: None, localized_text: None, camera_target_texture: None, ui_virtual_list: None,
             camera_stack_2d: None,
             fixed_joint_2d: None,
             hinge_joint_2d: None,

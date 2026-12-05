@@ -35,3 +35,11 @@ $out = 'tmp/docs-artifacts/task_62f34ec1'
 ```
 
 验收读取 `editor/virtual-list-gates.json`，覆盖 VL-01～07 和 UE-VL-01～06。两端各尺寸检查 F00～F27 真值、F19 贴底和防穿透像素、三次 `RowIdentityStale` 零误触、F27 行回调。F28～F33 追加两种同键重排路径，旧坐标释放零点击，新位置释放一次并报告最新索引。`scripts/collect-canvas-virtual-list.py` 将候选日志转换为 `scripts/verify-canvas-virtual-list.py` 的逐帧输入。待核对项包括万行扫掠的运行池上界、旧 ScrollRect 回归、瞬态零写入、Stop 清理和 200 px 作者体验。
+
+## 与 rewrite/v2 的合并验证
+
+合并处理 `crates/me-scene/src/format.rs`、`crates/me-scene/src/format/` 和 `crates/me-scene/src/transaction.rs` 中的 55 个冲突文件。合并归档写入 `MSCENE59`，读取保留虚拟列表和渲染纹理两种 `MSCENE58` 布局。
+
+- Rust 语法解析覆盖 55 个冲突文件及两处归档配套文件。命令为 `rustfmt --edition 2024 --emit stdout --config skip_children=true <文件列表>`，退出码 0。
+- `cargo check -p me-scene --message-format=short` 和 `git diff --cached --check` 均退出 0。
+- `cargo test -q -p me-scene --lib mscene58_preserves_both_parent_layouts` 退出 1，测试用例未执行。测试构建报告 `me_script::virtual_list_api`、`ScriptHostAdapter` 虚拟列表方法及 `ImageColor` 缺失（E0432、E0433、E0407、E0531），当前树的 `crates/me-script/src/` 包含对应定义。待核查测试构建所用依赖产物，再运行该定向命令确认迁移。结果来自受管命令输出，无新增本地产物。

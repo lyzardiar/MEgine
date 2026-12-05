@@ -40,7 +40,8 @@ pub(crate) fn layout_inspector_focus(app: &mut App, state: &mut EditorState, mut
     let stop_focus = std::mem::take(&mut state.skin2d.stop_focus_first)
         && state.focus_panel == crate::state::FocusPanel::Inspector && state.canvas_controls.focus.is_none()
         && crate::inspector_2d_actions::tab_field(state, app, false);
-    if crate::inspector_virtual_camera_2d::reveal_focus(&tree, state) || stop_focus
+    let mixer_focus = crate::audio_mixer_input::reveal_focus(&tree, state);
+    if mixer_focus || crate::inspector_virtual_camera_2d::reveal_focus(&tree, state) || stop_focus
         || crate::inspector_skin2d::scroll_to_issue(&tree, state) { build(app, state) } else { tree }
 }
 

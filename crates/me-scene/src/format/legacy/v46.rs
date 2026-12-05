@@ -122,7 +122,7 @@ pub(in crate::format) fn decode_bin_v46(payload: &[u8]) -> Result<SceneAsset, Sc
 }
 
 pub(in crate::format) fn decode_bin_v47(payload: &[u8]) -> Result<SceneAsset, SceneFormatError> {
-    let old = rkyv::from_bytes::<SceneV46<Option<SerializedUiImage>>, Error>(payload).map_err(|error| SceneFormatError::Binary(error.to_string()))?;
+    let old = rkyv::from_bytes::<SceneV46<Option<super::UiImageBeforeRenderTexture>>, Error>(payload).map_err(|error| SceneFormatError::Binary(error.to_string()))?;
     into_current(old, 47)
 }
 
@@ -154,7 +154,7 @@ fn into_current(old: SceneV46<Option<impl Into<SerializedUiImage>>>, version: u3
                 camera_follow_2d: row.camera_follow_2d, rigid_body_3d: row.rigid_body_3d, collider_3d: row.collider_3d,
                 fixed_joint_3d: row.fixed_joint_3d, hinge_joint_3d: row.hinge_joint_3d, audio_source: row.audio_source.map(Into::into),
                 audio_listener: row.audio_listener, snapshot_record_id: row.snapshot_record_id, prefab_link: row.prefab_link.map(Into::into),
-                ui_mask: row.ui_mask, sprite_mask_2d: row.sprite_mask_2d, ui_text_links: row.ui_text_links, localized_text: None, ui_virtual_list: None,
+                ui_mask: row.ui_mask, sprite_mask_2d: row.sprite_mask_2d, ui_text_links: row.ui_text_links, localized_text: None, camera_target_texture: None, ui_virtual_list: None,
                 camera_stack_2d: row.camera_stack_2d,
                 ui_scrollbar: row.ui_scrollbar,
                 aspect_ratio_fitter: row.aspect_ratio_fitter,
@@ -201,7 +201,7 @@ fn image_alpha_migrates_v46_linked_image_without_losing_priority_interpolation_o
 fn particle_noise_migrates_v47_without_losing_image_alpha() {
     use me_vfx::ParticleNoise2D;
 
-    let image = SerializedUiImage { alpha_hit_threshold: Some(0.5), ..Default::default() };
+    let image = super::UiImageBeforeRenderTexture { alpha_hit_threshold: Some(0.5), ..Default::default() };
     let particle = ParticleV44 { start_speed: [2.0, 3.0], ..Default::default() };
     let row = EntityV46 { stable_id: 1, name: "Alpha and particles".into(), active: true, rotation: [0.0, 0.0, 0.0, 1.0], scale: [1.0; 3],
         ui_image: Some(image.clone()), particle_system_2d: Some(particle.clone()), ..Default::default() };
@@ -211,7 +211,7 @@ fn particle_noise_migrates_v47_without_losing_image_alpha() {
 
     let mut current = decode_scene_bin(&bytes).unwrap();
     let row = &mut current.entities[0];
-    assert_eq!(row.ui_image, Some(image));
+    assert_eq!(row.ui_image, Some(image.into()));
     assert_eq!(row.particle_system_2d, Some(particle.into()));
     let noise = &mut row.particle_system_2d.as_mut().unwrap().noise;
     assert_eq!(*noise, ParticleNoise2D::default());

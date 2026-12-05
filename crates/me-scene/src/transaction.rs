@@ -98,6 +98,10 @@ pub enum TxError {
     UnknownEntity(u64),
     #[error("cannot edit transient scene entity {0}")]
     TransientEntityUnsupported(u64),
+    #[error(transparent)]
+    RenderTexture(#[from] me_asset::RenderTextureError),
+    #[error("entity {0} does not have a UiImage")]
+    MissingRenderTextureImage(u64),
     #[error("invalid Prefab instance root for entity {0}")]
     InvalidPrefabRoot(u64),
     #[error("cannot delete Prefab child member {0}")]

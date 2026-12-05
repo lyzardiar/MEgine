@@ -10,7 +10,7 @@ import uuid
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 PREFIX = 'samples/frostbound-realms/Assets/'
 NATIVE_PREFIX = 'assets/'
-NATIVE_TYPES = {'tile': 'Tile', 'rule-tile': 'RuleTile', 'rule-tile-variant': 'RuleTileVariant', 'script': 'Script', 'sprite-rig': 'SpriteRig2D', 'sprite-skeleton': 'SpriteSkeleton2D', 'sprite-parts': 'SpriteParts2D', 'prefab': 'Prefab', 'font': 'Font', 'string-table': 'StringTable'}
+NATIVE_TYPES = {'tile': 'Tile', 'rule-tile': 'RuleTile', 'rule-tile-variant': 'RuleTileVariant', 'script': 'Script', 'sprite-rig': 'SpriteRig2D', 'sprite-skeleton': 'SpriteSkeleton2D', 'sprite-parts': 'SpriteParts2D', 'prefab': 'Prefab', 'font': 'Font', 'string-table': 'StringTable', 'render-texture': 'RenderTexture'}
 IMPORTERS = {suffix: kind for kind, suffixes in {
     'scene': ['mscene'], 'script': ['ts', 'js', 'mjs'], 'sprite-atlas': ['matlas'],
     'animation': ['manim'], 'animator-controller': ['mcontroller'], 'avatar-mask': ['mavatar'], 'timeline': ['mtimeline'], 'particle': ['mparticle'],
@@ -48,6 +48,8 @@ def asset_kind(relative):
     fixture_kind, _ = fixture_metadata(relative)
     if fixture_kind:
         return fixture_kind
+    if path.name.endswith('.rendertexture.ron'):
+        return 'render-texture'
     if relative.startswith(NATIVE_PREFIX):
         name = path.name.lower()
         if name.endswith('.spriterig.ron'):
@@ -149,10 +151,14 @@ def check(root, write=False):
                         validate_metadata(raw)
                     elif not raw.strip():
                         raise ValueError(f'empty {native_type} sidecar')
-                    elif native_type in {'RuleTileVariant', 'StringTable'}:
+                    elif native_type in {'RuleTileVariant', 'StringTable', 'RenderTexture'}:
                         importer = re.search(r'(?:^|[(,])\s*importer\s*:\s*([A-Za-z_]\w*)\s*(?=[,)])', raw.decode('utf-8-sig'), re.MULTILINE)
                         if not importer or importer[1] != native_type:
                             raise ValueError(f'expected {native_type} sidecar importer')
+                        if native_type == 'RenderTexture':
+                            schema = re.search(r'(?:^|[(,])\s*schema_version\s*:\s*2\s*(?=[,)])', raw.decode('utf-8-sig'), re.MULTILINE)
+                            if not schema or len(raw) > 64 * 1024:
+                                raise ValueError('expected RenderTexture sidecar schema version 2 and at most 64 KiB')
                 except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
                     report['errors'].append(dict(path=relative, error=str(error)))
         finally:
