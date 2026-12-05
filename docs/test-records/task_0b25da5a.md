@@ -67,4 +67,37 @@ foreach ($scene in 'BlendDual','BlendInterrupt') {
 
 末尾两次缺件复现各退出 1，其余均退出 0。旧档取样结果在 `legacy/check.log`，失败日志在 `legacy/BlendDual.log`、`legacy/BlendInterrupt.log`。事件子进程的实际参数、工作目录、退出码和日志映射在 `events/verification.json`（SHA-256 `4870fe4bd27f7d624daf823b6e338952520be8b5ad914a717d3040f7e62c45ae`）和 `events-additional/verification.json`（SHA-256 `165be779f1ee5af4da00f627ac68e47f6a81740daf7115a98075a8ecba3a50a6`）。
 
-待批次验证范围为二维合入后在新候选复跑本单控制组，以及补齐两套双状态夹具的验证缺口。
+上述缺口已由下方 07b42ea 补验；二维合入后的控制组回归仍待执行。
+
+## 07b42ea 实施前补验（2026-12-05）
+
+上文 92e9e49 的缺件失败为历史结果；本节完成当时缺失的两场景复验，保留旧归档、单 Clip 和两份缺件日志。`task_12cddaef` 的 `14c75d08a3b1` 已合入候选主干；`git diff --exit-code 07b42ea HEAD -- . ':(exclude)docs'` 退出 0。候选含修正真值、场景和双端入口，二维方向混合树的运行时代码尚未合入；已有方向混合树夹具不代表实现已合入。供 `task_355c47ae` 引用，二维合入后的控制组由 `task_54e7af1f` 执行。
+
+候选源码 `07b42ea84afbc80362ee3eb5ee70aa14e172ee5f`，tree `01d072b6dfc5620d37908b5c6e6db23faffd5553`，Release、`x86_64-pc-windows-msvc`、共享 target。候选目录 `G:/work/github/MEgine/tmp/shared-release-candidates/07b42ea/`：
+
+| 文件 | SHA-256 |
+| --- | --- |
+| candidate.json | `04aaf896c93e8d365ae61eee729be40ab5044ba1df5209afbe55ed9279787e9c` |
+| me-editor.exe | `0df5b966cfdbf79563b87503da12c1bfd3a64f19acac24c7c5fa24b57c1d04e1` |
+| me-player.exe | `9ee9c800c85cc3dc86647f7d8a65d5d0c41df6e600e38077eee2f8c70c2e7ba2` |
+| 修正 truth.json | `dcf0edaf3b96e38e1ef6a94c03f348044a36b55c78d38e8c867b7354fa64815e` |
+
+`cargo build --locked --offline --release --message-format=short -p me-editor -p me-player -p me-cli` 退出 0；既有候选均未包含 14c75d0，故使用受管队列与共享增量缓存构建并冻结。无头对账命令（工作目录为本任务工作树）：
+
+```powershell
+python -B scripts/verify-animator-blend-2d.py --editor G:/work/github/MEgine/tmp/shared-release-candidates/07b42ea/me-editor.exe --player G:/work/github/MEgine/tmp/shared-release-candidates/07b42ea/me-player.exe --candidate 07b42ea84afbc80362ee3eb5ee70aa14e172ee5f --out G:/work/github/MEgine/tmp/docs-artifacts/task_0b25da5a/07b42ea
+```
+
+退出 0：127 项通过，加载／真值／宿主失败和阻塞均为 0；19 个子进程全部退出 0。Play、Preview、Player 的全部 18 个断点均按规格真值及双端采样对账通过，最大真值绝对误差 `4e-6`（要求 `<1e-5`），非边缘像素检查符合每通道差 `<=1`。以下值为实测代表值，三种运行方式均通过相同真值对账：
+
+| 场景与断点 | 预期与实测 |
+| --- | --- |
+| BlendDual F0/F29/F30 | Calm、slice 1；F29 位置 `(29,0)`；F30 Focus 权重 `1/30`、slice 2、位置 `(29,2)`，首步连续过渡通过。 |
+| BlendDual F43/F44 | 权重 `14/30`／`15/30`；slice 2 → 3，位置 `(22.933332,28)` → `(22,30)`，中点交接通过。 |
+| BlendDual F59/F60 | Focus 完成、位置 `(0,60)`；slice 3 → 4，目标态和缺轨基线回退通过。 |
+| BlendInterrupt F14/F15/F19/F29 | Charge 权重 `14/30`；打断首步 Dash、slice 3、位置 `(60,6.0000005)`；F19 `(60,30)`；F29 `(60,90)`，冻结姿态和连续过渡通过。 |
+| BlendInterrupt F45/F52/F59/F65/F70 | Idle 回环启动；F52 权重 `8/15`、slice 1、位置 `(27.999998,41.999996)`；F59 Idle `(0,0)`；F65 Charge 权重 `1/30`、`(4,0)`；F70 Cancel、slice 4、`(-40,0)`、无活跃混合且 Trigger 消费，零时长取消通过。 |
+| 旧 Animator F29/F30 | Idle／slice 7／`(58,29)` → Alert／slice 19／`(0,0)`，旧 `duration=0.25` 仍硬切，三种运行方式通过。 |
+| Stop | 三场景作者姿态、脏标记及 Undo／Redo 有序事务 ID 和标签恢复通过。 |
+
+原始回执 `G:/work/github/MEgine/tmp/docs-artifacts/task_0b25da5a/07b42ea/receipt.json`，SHA-256 `22cde615c1cf6950ef7c0784583d8be9db58a156d62d25436e47ed68b3d3cd7b`；同目录保留双端日志、采样与离屏图片。原始 F60 撤销激励在回环期间导致 F52/F59/F65 偏差，作为独立历史观测保留于 `docs/test-records/task_12cddaef.md` 及其原始日志；本次 F46 撤销、F65 重拉、F70 Trigger 的修正事件表通过，未改 Bool 语义。当前无本范围失败项；待二维合入后复跑控制组。
