@@ -14,8 +14,7 @@
 | `python scripts/check-frost-asset-meta.py` | 退出 `0`，119 项资产，缺失、未跟踪及错误均为 `0`。 |
 | `git diff --check` | 退出 `0`。 |
 | `rustfmt --edition 2024 --emit stdout --config skip_children=true <文件>` | 16 个变更 Rust 文件均成功解析，退出 `0`，未改写文件。 |
-| `cargo check -p me-editor --message-format=short` | 首轮退出 `1`。`allocator-api2` 写入共享 `target/debug/build` 下的 `.d` 文件时发生 Windows 路径错误 `os error 3`，编译未到达 `me-editor`。 |
-| 同一命令重试 | 提交候选时仍在共享构建队列中等待，暂无退出码。 |
+| `cargo check -p me-editor --message-format=short` | 对实现提交 `fc887dc` 最终退出 `0`，编译用时 `1m 12s`。首次与第二次分别在 `allocator-api2`、`me-scene` 写入共享缓存 `.d` 文件时遇到 Windows `os error 3` 并退出 `1`。第三次复用同一缓存通过，告警位于既有清单、Canvas 脚本、Polygon 和 Skin2D 代码。 |
 
 ## 待批次验证
 
