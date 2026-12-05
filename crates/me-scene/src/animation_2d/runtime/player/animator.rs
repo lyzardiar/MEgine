@@ -1,8 +1,9 @@
-use super::{AnimationAssets2D, AnimationFrame2D, AnimatorFixedFrame2D, AssetGuid, BlendSample, ClipEventCursor2D, Entity, HashMap, PlayerSweep, Sample, StateMotion, TreeMotion};
+use super::{AnimationAssets2D, AnimationFrame2D, AnimatorFixedFrame2D, AssetGuid, BlendSample, ClipEventCursor2D, Entity, HashMap, PlayerSweep, Sample, StateMotion, TreeMotion, TreeWeights};
 use crate::animation_2d::{AnimatorTransitionFrame2D, BlendTreeChildFrame2D, BlendTreeDiagnostic2D, BlendTreeFault2D, BlendTreeFrame2D, BlendTreeRole2D};
+use crate::animation_2d::DirectionalParameters2D;
 use me_anim::{
     anim2d::{AnimationClip2D, AnimatorBlendFrame2D, AnimatorClock2D, AnimatorError2D, AnimatorStepPolicy2D, ClipRef, ClipTiming2D, WrapMode2D},
-    controller::{AnimatorController, AnimatorParam, AnimatorParamValue, AnimatorStateNode, BlendTree1D},
+    controller::{AnimatorController, AnimatorParam, AnimatorParamValue, AnimatorStateNode},
 };
 
 pub(super) struct AnimatorPlayback {
@@ -11,15 +12,16 @@ pub(super) struct AnimatorPlayback {
     pub faults: Vec<BlendTreeDiagnostic2D>,
     guid: AssetGuid,
     clock: AnimatorClock2D,
-    trees: HashMap<String, Result<f32, String>>,
+    trees: HashMap<String, Result<[f32; 2], String>>,
     parameters: Vec<AnimatorParam>,
 }
 
 impl AnimatorPlayback {
     pub fn new(authored: &AnimatorController, guid: AssetGuid, assets: &AnimationAssets2D, fixed_dt: f64) -> Self {
         let trees = authored.states.iter().filter_map(|state| {
-            let tree = state.blend_tree_1d.as_ref()?;
-            Some((state.name.clone(), assets.blend_tree_default(guid, authored, state, tree)))
+            let validated = if state.blend_tree_2d_directional.is_some() { assets.directional_defaults(guid, authored, state) }
+                else { assets.blend_tree_default(guid, authored, state, state.blend_tree_1d.as_ref()?).map(|value| [value, 0.0]) };
+            Some((state.name.clone(), validated))
         }).collect();
         let mut controller = authored.clone();
         let clock = AnimatorClock2D::new(&mut controller, fixed_dt);
@@ -116,19 +118,22 @@ struct StateMotions<'a, 'b> {
     authored: &'b AnimatorController,
     guid: AssetGuid,
     owner: Entity,
-    trees: &'b HashMap<String, Result<f32, String>>,
+    trees: &'b HashMap<String, Result<[f32; 2], String>>,
     parameters: &'b [AnimatorParam],
 }
 
 impl<'a> StateMotions<'a, '_> {
-    fn tree(&self, state: &AnimatorStateNode) -> Option<&BlendTree1D> {
-        self.authored.states.iter().find(|authored| authored.name == state.name)?.blend_tree_1d.as_ref()
+    fn authored_state<'b>(&'b self, state: &'b AnimatorStateNode) -> &'b AnimatorStateNode {
+        self.authored.states.iter().find(|authored| authored.name == state.name).unwrap_or(state)
     }
 
     fn motion_ref<'b>(&'b self, state: &'b AnimatorStateNode) -> Option<&'b ClipRef> {
-        if self.trees.get(&state.name).is_some_and(Result::is_ok) && let Some(tree) = self.tree(state) {
-            Some(&tree.children[0].clip)
-        } else { state.motion_2d.as_ref() }
+        if self.trees.get(&state.name).is_some_and(Result::is_ok) {
+            let authored = self.authored_state(state);
+            if let Some(tree) = &authored.blend_tree_2d_directional { return Some(&tree.directions[0].clip); }
+            if let Some(tree) = &authored.blend_tree_1d { return Some(&tree.children[0].clip); }
+        }
+        state.motion_2d.as_ref()
     }
 
     fn reference(&self, state: &AnimatorStateNode) -> Result<Option<ClipTiming2D>, AnimatorError2D> {
@@ -143,16 +148,47 @@ impl<'a> StateMotions<'a, '_> {
     fn sample(&self, state: &AnimatorStateNode, seconds: f64, role: BlendTreeRole2D, faults: &mut Vec<BlendTreeDiagnostic2D>)
         -> (Option<StateMotion<'a>>, Option<BlendTreeFrame2D>) {
         let mut fault = |kind, detail| faults.push(BlendTreeDiagnostic2D { player: self.owner, controller: self.guid, state: state.name.clone(), kind, detail });
-        if let Some(validated) = self.trees.get(&state.name) && let Some(tree) = self.tree(state) {
+        if let Some(validated) = self.trees.get(&state.name) {
+            let authored = self.authored_state(state);
             match validated {
-                Ok(default) => {
+                Ok(defaults) if let Some(tree) = &authored.blend_tree_2d_directional => {
+                    let names = [tree.parameter_x.clone(), tree.parameter_y.clone()];
+                    let input = names.each_ref().map(|name| self.parameters.iter().find(|param| param.name == *name).map(|param| param.value.clone()));
+                    let valid = input.each_ref().map(|value| match value {
+                        Some(AnimatorParamValue::Float(value)) if value.is_finite() => Some(*value),
+                        _ => None,
+                    });
+                    let fallback = valid.map(|value| value.is_none());
+                    let effective = std::array::from_fn(|axis| valid[axis].unwrap_or(defaults[axis]));
+                    if fallback.contains(&true) {
+                        let axes: Vec<_> = ["X", "Y"].into_iter().zip(fallback).filter_map(|(axis, invalid)| invalid.then_some(axis)).collect();
+                        fault(BlendTreeFault2D::InvalidRuntimeParameter, format!("Animator {} ({:?}) state {:?} invalid runtime axis {}; effective XY {effective:?}",
+                            self.guid, self.authored.controller_name, state.name, axes.join("/")));
+                    }
+                    let (weights, dominant) = tree.weights(effective);
+                    let references = tree.center.iter().map(|clip| (None, clip)).chain(tree.directions.iter().map(|child| (Some([child.x + 0.0, child.y + 0.0]), &child.clip)));
+                    let (children, readout): (Vec<_>, Vec<_>) = references.enumerate().map(|(index, (direction, reference))| {
+                        let clip = self.assets.clip(reference).expect("directional clip resolved at session start");
+                        let timing = state_timing(clip, state);
+                        let tick = timing.playback_tick(seconds);
+                        ((clip, reference.guid, tick), BlendTreeChildFrame2D { index, threshold: 0.0, direction, clip: reference.guid,
+                            raw_tick: timing.raw_tick(seconds), local_tick: tick, weight: weights[index], dominant: dominant == index })
+                    }).unzip();
+                    return (Some(StateMotion { primary: children[dominant], tree: Some(TreeMotion { children, weights: TreeWeights::Directional { weights, dominant } }) }),
+                        Some(BlendTreeFrame2D { role, state: state.name.clone(), state_time: seconds, parameter: String::new(),
+                            parameter_input: None, parameter_effective: 0.0, children: readout,
+                            directional: Some(DirectionalParameters2D { names, input, effective, fallback }) }));
+                }
+                Ok(defaults) => {
+                    let tree = authored.blend_tree_1d.as_ref().expect("linear state");
+                    let default = defaults[0];
                     let input = self.parameters.iter().find(|param| param.name == tree.parameter).map(|param| param.value.clone());
                     let effective = match &input {
                         Some(AnimatorParamValue::Float(value)) if value.is_finite() => *value,
                         _ => {
                             fault(BlendTreeFault2D::InvalidRuntimeParameter, format!("Animator {} ({:?}) state {:?} parameter {:?} is invalid at runtime; using author default {default}",
                                 self.guid, self.authored.controller_name, state.name, tree.parameter));
-                            *default
+                            default
                         }
                     };
                     let weights = tree.weights(effective);
@@ -160,13 +196,13 @@ impl<'a> StateMotions<'a, '_> {
                         let clip = self.assets.clip(&child.clip).expect("tree clip resolved at session start");
                         let timing = state_timing(clip, state);
                         let tick = timing.playback_tick(seconds);
-                        ((clip, child.clip.guid, tick), BlendTreeChildFrame2D { index, threshold: child.threshold + 0.0,
+                        ((clip, child.clip.guid, tick), BlendTreeChildFrame2D { index, threshold: child.threshold + 0.0, direction: None,
                             clip: child.clip.guid, raw_tick: timing.raw_tick(seconds), local_tick: tick,
                             weight: weights.weight(index), dominant: weights.dominant == index })
                     }).unzip();
-                    return (Some(StateMotion { primary: children[weights.dominant], tree: Some(TreeMotion { children, weights }) }),
+                    return (Some(StateMotion { primary: children[weights.dominant], tree: Some(TreeMotion { children, weights: TreeWeights::Linear(weights) }) }),
                         Some(BlendTreeFrame2D { role, state: state.name.clone(), state_time: seconds, parameter: tree.parameter.clone(),
-                            parameter_input: input, parameter_effective: effective, children: readout }));
+                            parameter_input: input, parameter_effective: effective, children: readout, directional: None }));
                 }
                 Err(detail) => fault(BlendTreeFault2D::InvalidTree, detail.clone()),
             }

@@ -41,13 +41,6 @@ impl State {
         before.runtime_error.clone_from(&after.runtime_error);
         check(&before == after, "scene identities, handles, script count or residency changed")
     }
-
-    pub fn has_paths(&self, main: &str, additive: Option<&str>) -> bool {
-        self.main["path"] == main && match additive {
-            Some(path) => self.additive["path"] == path,
-            None => self.additive.is_null(),
-        }
-    }
 }
 
 pub(super) struct Report<'a, H> {

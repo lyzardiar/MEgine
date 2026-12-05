@@ -34,6 +34,7 @@ pub fn attach_active_popover(
     win_w: f32,
     win_h: f32,
 ) {
+    if crate::render_texture_actions::is_open(state) { return crate::render_texture_actions::attach(tree, root, state, [win_w, win_h]); }
     if crate::localization_ui::attach_picker(tree, root, state, app, [win_w, win_h]) { return; }
     if crate::inspector_font_ui::picker::active(state) { return crate::inspector_font_ui::picker::attach(tree, root, state, app, win_w, win_h); }
     if crate::font_importer::attach(tree, root, state, win_w, win_h) { return; }

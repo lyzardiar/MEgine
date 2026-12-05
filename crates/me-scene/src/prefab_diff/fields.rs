@@ -148,8 +148,25 @@ const CANVAS: &[Component] = &[
     component!(ui_canvas: render_mode, sorting_order, pixel_perfect, scale_mode, reference_resolution, match_width_or_height, scale_factor,
         camera_binding, plane_distance, world_pixels_per_unit, first_selected, send_navigation_events;),
     component!(canvas_scaler: scale_mode, reference_resolution, match_width_or_height, scale_factor;),
+    component!(camera_target_texture: ;
+        Field {
+            key: "camera_target_texture.target",
+            read: |record| record.camera_target_texture.as_ref().map(|camera| render_texture_value(&camera.target())).transpose(),
+            write: |record, value| {
+                record.camera_target_texture.as_mut().ok_or(Error::ComponentMissing)?.set_target(required(value)?.decode()?);
+                Ok(())
+            },
+        }),
     Component { whole: super::image_alpha::IMAGE, ..component!(ui_image: draw_mode, color, preserve_aspect, corner_radius, clip_children, raycast_target;
         sprite!(ui_image), super::image_alpha::THRESHOLD,
+        Field {
+            key: "ui_image.render_texture",
+            read: |record| record.ui_image.as_ref().map(|image| render_texture_value(&image.render_texture())).transpose(),
+            write: |record, value| {
+                record.ui_image.as_mut().ok_or(Error::ComponentMissing)?.set_render_texture(required(value)?.decode()?);
+                Ok(())
+            },
+        },
         field!(ui_image, PrefabImageFillField::Method.key() => fill.method), field!(ui_image, PrefabImageFillField::Origin.key() => fill.origin),
         field!(ui_image, PrefabImageFillField::Amount.key() => fill.amount), field!(ui_image, PrefabImageFillField::Clockwise.key() => fill.clockwise)) },
     component!(ui_text: text, font_size, line_height_scale, color, h_align, v_align, wrap, raycast_target, rich_text, inline_sprites_enabled, inline_sprite_bindings;),
@@ -174,6 +191,10 @@ const CANVAS: &[Component] = &[
     component!(ui_toggle: interactable, is_on, group, graphic, target_graphic, normal_color, hovered_color, pressed_color, focused_color,
         disabled_color, on_value_changed;),
     component!(ui_toggle_group: enabled, allow_switch_off;),
+    component!(ui_drag_source: enabled, interactable, channel, payload_tag, payload_quantity, drag_threshold_px, scroll_conflict_policy,
+        preview_mode, preview_entity, preview_alpha, preview_offset, on_drag_event;),
+    component!(ui_drop_zone: enabled, interactable, accepted_channels, allow_self_drop, target_graphic, normal_color,
+        hover_accept_color, hover_reject_color, disabled_color, on_drop_event;),
     component!(ui_dropdown: interactable, value, placeholder_text, max_visible_items, item_height, caption_text, caption_image, target_graphic,
         normal_color, hovered_color, pressed_color, focused_color, disabled_color, on_value_changed; DROPDOWN_OPTIONS),
 ];
@@ -182,6 +203,10 @@ pub(super) fn components() -> impl Iterator<Item = &'static Component> { CORE.it
 
 pub(super) fn field(key: &str) -> Option<&'static Field> {
     HEADER.iter().chain(components().flat_map(|component| std::iter::once(&component.whole).chain(component.fields))).find(|field| field.key == key)
+}
+
+fn render_texture_value(reference: &me_asset::RenderTextureRef) -> Result<Value, Error> {
+    Value::project(reference, &asset_identity((reference.guid, reference.path.as_str(), 0)))
 }
 
 pub(super) fn asset_identity((guid, path, slice): (Option<AssetGuid>, &str, u32)) -> (Option<AssetGuid>, &str, u32) {

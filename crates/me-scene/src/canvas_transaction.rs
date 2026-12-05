@@ -6,7 +6,7 @@ use crate::{UiMask, UiOutline, UiShadow, UiTextLinks, UiTextOverflow, format::fo
 use std::borrow::Cow;
 use std::collections::HashMap;
 use crate::{AnimationPlayer2D, AspectRatioFitter, CanvasBindingError, CanvasBindingSlot, CanvasGroup, CanvasScaler, ContentSizeFitter, RectMask2D, RectTransform, RuntimeCanvasEntityBinding,
-    SceneLayer, SceneName, ScrollRect, SiblingIndex, UiButton, UiCanvas, UiDropdown, UiImage, UiInputField, UiLayoutElement, UiLayoutGroup, UiNavigation, UiScrollbar, UiSlider, UiText, UiToggle, UiToggleGroup};
+    SceneLayer, SceneName, ScrollRect, SiblingIndex, UiButton, UiCanvas, UiDropdown, UiImage, UiInputField, UiLayoutElement, UiLayoutGroup, UiNavigation, UiScrollbar, UiSlider, UiText, UiToggle, UiToggleGroup, UiDragSource, UiDropZone};
 use bevy_ecs::prelude::*;
 use me_ecs::{LocalTransform, ParentEntity, WorldTransform};
 use me_physics::{AreaDirectionalForce2D, Collider2D, FixedJoint2D, HingeJoint2D, PhysicsSettings2D, RigidBody2D, RuntimeBodyBinding, TilemapCollider2D, set_physics_settings_2d};
@@ -16,6 +16,8 @@ use me_render::{Camera3D, Light2D, LightMode2D, ShadowCaster2D, SpriteMask2D, Sp
 pub enum CanvasComponentEdit {
     Sibling(Option<u32>),
     Camera(Option<Camera3D>),
+    CameraTargetTexture(Option<crate::CameraTargetTexture>),
+    ImageRenderTexture(me_asset::RenderTextureRef),
     /// Set or remove the entire renderer. For skinning repair, submit a default renderer
     /// when absent, or the current renderer cloned with its draw mode set to Simple.
     Sprite(Option<SpriteRenderer>),
@@ -54,6 +56,8 @@ pub enum CanvasComponentEdit {
     Scrollbar(Option<UiScrollbar>),
     Toggle(Option<UiToggle>),
     ToggleGroup(Option<UiToggleGroup>),
+    DragSource(Option<UiDragSource>),
+    DropZone(Option<UiDropZone>),
     Dropdown(Option<UiDropdown>),
     Navigation(Option<UiNavigation>),
     CanvasGroup(Option<CanvasGroup>),
@@ -62,6 +66,16 @@ pub enum CanvasComponentEdit {
 impl CanvasComponentEdit {
     pub(super) fn canonical_author_value(&self) -> Cow<'_, Self> {
         match self {
+            Self::CameraTargetTexture(Some(value)) => {
+                let mut canonical = value.clone();
+                canonical.set_target(value.target());
+                if canonical == *value { Cow::Borrowed(self) } else { Cow::Owned(Self::CameraTargetTexture(Some(canonical))) }
+            }
+            Self::ImageRenderTexture(value) if value.guid.is_some_and(|guid| guid.is_zero()) || value.path != value.path.trim() => {
+                Cow::Owned(Self::ImageRenderTexture(me_asset::RenderTextureRef {
+                    guid: value.guid.filter(|guid| !guid.is_zero()), path: value.path.trim().into(),
+                }))
+            }
             Self::Text(Some(value)) if font::needs_normalization(value) => Cow::Owned(Self::Text(Some(font::normalize_ui_text_fonts(value.clone())))),
             Self::TextOverflow(Some(UiTextOverflow::Legacy)) => Cow::Owned(Self::TextOverflow(None)),
             Self::Shadow(Some(value)) if *value != value.normalized() => Cow::Owned(Self::Shadow(Some(value.normalized()))),
@@ -72,12 +86,24 @@ impl CanvasComponentEdit {
                 value.normalize_values();
                 Cow::Owned(Self::Scrollbar(Some(value)))
             }
+            Self::DragSource(Some(value)) => {
+                let mut normalized = value.clone();
+                normalized.normalize_values();
+                Cow::Owned(Self::DragSource(Some(normalized)))
+            }
+            Self::DropZone(Some(value)) => {
+                let mut normalized = value.clone();
+                normalized.normalize_values();
+                Cow::Owned(Self::DropZone(Some(normalized)))
+            }
             _ => Cow::Borrowed(self),
         }
     }
 
     fn validate_author_value(&self) -> Result<(), TxError> {
         match self {
+            Self::CameraTargetTexture(Some(value)) => validate_render_texture_path(&value.target_path),
+            Self::ImageRenderTexture(value) => validate_render_texture_path(&value.path),
             Self::AspectRatioFitter(Some(value)) if value.validated_ratio().is_none() => Err(TxError::InvalidAspectRatio),
             Self::Shadow(Some(value)) if !value.is_valid() => Err(TxError::InvalidCanvasGraphicEffect("Shadow")),
             Self::Outline(Some(value)) if !value.is_valid() => Err(TxError::InvalidCanvasGraphicEffect("Outline")),
@@ -99,6 +125,14 @@ impl CanvasComponentEdit {
         match self {
             Self::Sibling(index) => Self::Sibling(swap(&mut entity, &index.map(SiblingIndex)).map(|i| i.0)),
             Self::Camera(value) => Self::Camera(swap(&mut entity, value)),
+            Self::CameraTargetTexture(value) => Self::CameraTargetTexture(swap(&mut entity, value)),
+            Self::ImageRenderTexture(value) => {
+                let Some(mut image) = entity.get_mut::<UiImage>() else { return self.clone(); };
+                let before = image.render_texture();
+                image.render_texture_guid = value.guid;
+                image.render_texture_path.clone_from(&value.path);
+                Self::ImageRenderTexture(before)
+            }
             Self::Sprite(value) => Self::Sprite(swap(&mut entity, value)),
             Self::SpriteMask2D(value) => Self::SpriteMask2D(swap(&mut entity, value)),
             Self::LightMode2D(value) => Self::LightMode2D(swap(&mut entity, value)),
@@ -135,6 +169,8 @@ impl CanvasComponentEdit {
             Self::Scrollbar(value) => Self::Scrollbar(swap(&mut entity, value)),
             Self::Toggle(value) => Self::Toggle(swap(&mut entity, value)),
             Self::ToggleGroup(value) => Self::ToggleGroup(swap(&mut entity, value)),
+            Self::DragSource(value) => Self::DragSource(swap(&mut entity, value)),
+            Self::DropZone(value) => Self::DropZone(swap(&mut entity, value)),
             Self::Dropdown(value) => Self::Dropdown(swap(&mut entity, value)),
             Self::Navigation(value) => Self::Navigation(swap(&mut entity, value)),
             Self::CanvasGroup(value) => Self::CanvasGroup(swap(&mut entity, &value.map(CanvasGroup::normalized))),
@@ -143,7 +179,8 @@ impl CanvasComponentEdit {
 
     fn attaches_control(&self) -> bool {
         matches!(self, Self::ContentSizeFitter(Some(_)) | Self::AspectRatioFitter(Some(_)) | Self::RectMask2D(Some(_)) | Self::UiMask(Some(_)) | Self::ScrollRect(Some(_)) | Self::InputField(Some(_)) | Self::Navigation(Some(_))
-            | Self::Slider(Some(_)) | Self::Scrollbar(Some(_)) | Self::Toggle(Some(_)) | Self::Dropdown(Some(_)) | Self::CanvasGroup(Some(_)))
+            | Self::Slider(Some(_)) | Self::Scrollbar(Some(_)) | Self::Toggle(Some(_)) | Self::Dropdown(Some(_)) | Self::CanvasGroup(Some(_))
+            | Self::DragSource(Some(_)) | Self::DropZone(Some(_)))
     }
 
     fn joint_binding(&mut self) -> Option<&mut RuntimeBodyBinding> {
@@ -189,6 +226,8 @@ impl CanvasComponentEdit {
             Self::Slider(slider) => *slider = slider.take().map(|slider| slider.map_bindings(rebind)),
             Self::Scrollbar(Some(scrollbar)) => *scrollbar = scrollbar.map_bindings(rebind),
             Self::Toggle(toggle) => *toggle = toggle.take().map(|toggle| toggle.map_bindings(rebind)),
+            Self::DragSource(source) => *source = source.take().map(|source| source.map_bindings(rebind)),
+            Self::DropZone(zone) => *zone = zone.take().map(|zone| zone.map_bindings(rebind)),
             Self::Dropdown(dropdown) => *dropdown = dropdown.take().map(|dropdown| dropdown.map_bindings(rebind)),
             _ => {}
         }
@@ -203,6 +242,11 @@ pub(super) enum AddedDependency {
     TextLinks { had_text: bool, had_rect: bool },
 }
 
+fn validate_render_texture_path(path: &str) -> Result<(), TxError> {
+    if !path.trim().is_empty() { me_asset::render_texture::normalized_path(path)?; }
+    Ok(())
+}
+
 pub(super) fn apply_canvas_edit(world: &mut World, entity_bits: u64, component: &CanvasComponentEdit) -> Result<InverseOp, TxError> {
     let entity = Entity::from_bits(entity_bits);
     let component = component.resolve_joint(world);
@@ -214,6 +258,8 @@ pub(super) fn apply_canvas_edit(world: &mut World, entity_bits: u64, component: 
     }
     let component = component.canonical_author_value();
     let unchanged = match component.as_ref() {
+        CanvasComponentEdit::CameraTargetTexture(value) => live.get::<crate::CameraTargetTexture>() == value.as_ref(),
+        CanvasComponentEdit::ImageRenderTexture(value) => live.get::<UiImage>().ok_or(TxError::MissingRenderTextureImage(entity_bits))?.render_texture() == *value,
         CanvasComponentEdit::Text(value) => live.get::<UiText>() == value.as_ref(),
         CanvasComponentEdit::LocalizedText(value) => live.get::<crate::LocalizedTextBinding>() == value.as_ref(),
         CanvasComponentEdit::Dropdown(value) => live.get::<UiDropdown>() == value.as_ref(),

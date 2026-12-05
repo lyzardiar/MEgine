@@ -1,0 +1,843 @@
+{
+  "frames": [
+    {
+      "frame": "F00",
+      "entity": "Scroll_Root",
+      "item_count": 0,
+      "content_height": 0,
+      "scroll_offset_y": 0,
+      "normalized_y": 1,
+      "core_visible": [
+        0,
+        0
+      ],
+      "instantiated": [
+        0,
+        0
+      ],
+      "visible_keys": [],
+      "active_count": 0,
+      "pooled_inactive_count": 0,
+      "total_row_instances": 0,
+      "click_count": 0,
+      "cancel_count": 0,
+      "cancel_reason": null
+    },
+    {
+      "frame": "F01",
+      "entity": "Scroll_Root",
+      "item_count": 0,
+      "content_height": 0,
+      "scroll_offset_y": 0,
+      "normalized_y": 1,
+      "core_visible": [
+        0,
+        0
+      ],
+      "instantiated": [
+        0,
+        0
+      ],
+      "visible_keys": [],
+      "active_count": 0,
+      "pooled_inactive_count": 0,
+      "total_row_instances": 0,
+      "click_count": 0,
+      "cancel_count": 0,
+      "cancel_reason": null
+    },
+    {
+      "frame": "F02",
+      "entity": "Scroll_Root",
+      "item_count": 3,
+      "content_height": 170,
+      "scroll_offset_y": 0,
+      "normalized_y": 1,
+      "core_visible": [
+        0,
+        3
+      ],
+      "instantiated": [
+        0,
+        3
+      ],
+      "visible_keys": [
+        "row_0000",
+        "row_0001",
+        "row_0002"
+      ],
+      "active_count": 3,
+      "pooled_inactive_count": 0,
+      "total_row_instances": 3,
+      "click_count": 0,
+      "cancel_count": 0,
+      "cancel_reason": null
+    },
+    {
+      "frame": "F03",
+      "entity": "Scroll_Root",
+      "item_count": 3,
+      "content_height": 170,
+      "scroll_offset_y": 0,
+      "normalized_y": 1,
+      "core_visible": [
+        0,
+        3
+      ],
+      "instantiated": [
+        0,
+        3
+      ],
+      "visible_keys": [
+        "row_0000",
+        "row_0001",
+        "row_0002"
+      ],
+      "active_count": 3,
+      "pooled_inactive_count": 0,
+      "total_row_instances": 3,
+      "click_count": 0,
+      "cancel_count": 0,
+      "cancel_reason": null
+    },
+    {
+      "frame": "F04",
+      "entity": "Scroll_Root",
+      "item_count": 3,
+      "content_height": 170,
+      "scroll_offset_y": 0,
+      "normalized_y": 1,
+      "core_visible": [
+        0,
+        3
+      ],
+      "instantiated": [
+        0,
+        3
+      ],
+      "visible_keys": [
+        "row_0000",
+        "row_0001",
+        "row_0002"
+      ],
+      "active_count": 3,
+      "pooled_inactive_count": 0,
+      "total_row_instances": 3,
+      "click_count": 1,
+      "cancel_count": 0,
+      "cancel_reason": null
+    },
+    {
+      "frame": "F05",
+      "entity": "Scroll_Root",
+      "item_count": 3,
+      "content_height": 170,
+      "scroll_offset_y": 0,
+      "normalized_y": 1,
+      "core_visible": [
+        0,
+        3
+      ],
+      "instantiated": [
+        0,
+        3
+      ],
+      "visible_keys": [
+        "row_0000",
+        "row_0001",
+        "row_0002"
+      ],
+      "active_count": 3,
+      "pooled_inactive_count": 0,
+      "total_row_instances": 3,
+      "click_count": 1,
+      "cancel_count": 0,
+      "cancel_reason": null
+    },
+    {
+      "frame": "F06",
+      "entity": "Scroll_Root",
+      "item_count": 2,
+      "content_height": 110,
+      "scroll_offset_y": 0,
+      "normalized_y": 1,
+      "core_visible": [
+        0,
+        2
+      ],
+      "instantiated": [
+        0,
+        2
+      ],
+      "visible_keys": [
+        "row_0000",
+        "row_0002"
+      ],
+      "active_count": 2,
+      "pooled_inactive_count": 1,
+      "total_row_instances": 3,
+      "click_count": 1,
+      "cancel_count": 1,
+      "cancel_reason": "RowIdentityStale"
+    },
+    {
+      "frame": "F07",
+      "entity": "Scroll_Root",
+      "item_count": 2,
+      "content_height": 110,
+      "scroll_offset_y": 0,
+      "normalized_y": 1,
+      "core_visible": [
+        0,
+        2
+      ],
+      "instantiated": [
+        0,
+        2
+      ],
+      "visible_keys": [
+        "row_0000",
+        "row_0002"
+      ],
+      "active_count": 2,
+      "pooled_inactive_count": 1,
+      "total_row_instances": 3,
+      "click_count": 1,
+      "cancel_count": 1,
+      "cancel_reason": "RowIdentityStale"
+    },
+    {
+      "frame": "F08",
+      "entity": "Scroll_Root",
+      "item_count": 10000,
+      "content_height": 599990,
+      "scroll_offset_y": 0,
+      "normalized_y": 1,
+      "core_visible": [
+        0,
+        5
+      ],
+      "instantiated": [
+        0,
+        6
+      ],
+      "visible_keys": [
+        "row_0000",
+        "row_0001",
+        "row_0002",
+        "row_0003",
+        "row_0004"
+      ],
+      "active_count": 6,
+      "pooled_inactive_count": 0,
+      "total_row_instances": 6,
+      "click_count": 1,
+      "cancel_count": 1,
+      "cancel_reason": "RowIdentityStale"
+    },
+    {
+      "frame": "F09",
+      "entity": "Scroll_Root",
+      "item_count": 10000,
+      "content_height": 599990,
+      "scroll_offset_y": 30,
+      "normalized_y": 0.99995,
+      "core_visible": [
+        0,
+        6
+      ],
+      "instantiated": [
+        0,
+        7
+      ],
+      "visible_keys": [
+        "row_0000",
+        "row_0001",
+        "row_0002",
+        "row_0003",
+        "row_0004",
+        "row_0005"
+      ],
+      "active_count": 7,
+      "pooled_inactive_count": 0,
+      "total_row_instances": 7,
+      "click_count": 1,
+      "cancel_count": 1,
+      "cancel_reason": "RowIdentityStale"
+    },
+    {
+      "frame": "F10",
+      "entity": "Scroll_Root",
+      "item_count": 10000,
+      "content_height": 599990,
+      "scroll_offset_y": 60,
+      "normalized_y": 0.9999,
+      "core_visible": [
+        1,
+        6
+      ],
+      "instantiated": [
+        0,
+        7
+      ],
+      "visible_keys": [
+        "row_0001",
+        "row_0002",
+        "row_0003",
+        "row_0004",
+        "row_0005"
+      ],
+      "active_count": 7,
+      "pooled_inactive_count": 0,
+      "total_row_instances": 7,
+      "click_count": 1,
+      "cancel_count": 1,
+      "cancel_reason": "RowIdentityStale"
+    },
+    {
+      "frame": "F11",
+      "entity": "Scroll_Root",
+      "item_count": 10000,
+      "content_height": 599990,
+      "scroll_offset_y": 300,
+      "normalized_y": 0.9995,
+      "core_visible": [
+        5,
+        10
+      ],
+      "instantiated": [
+        4,
+        11
+      ],
+      "visible_keys": [
+        "row_0005",
+        "row_0006",
+        "row_0007",
+        "row_0008",
+        "row_0009"
+      ],
+      "active_count": 7,
+      "pooled_inactive_count": 0,
+      "total_row_instances": 7,
+      "click_count": 1,
+      "cancel_count": 2,
+      "cancel_reason": "ScrollCapture"
+    },
+    {
+      "frame": "F12",
+      "entity": "Scroll_Root",
+      "item_count": 10000,
+      "content_height": 599990,
+      "scroll_offset_y": 330,
+      "normalized_y": 0.99945,
+      "core_visible": [
+        5,
+        11
+      ],
+      "instantiated": [
+        4,
+        12
+      ],
+      "visible_keys": [
+        "row_0005",
+        "row_0006",
+        "row_0007",
+        "row_0008",
+        "row_0009",
+        "row_0010"
+      ],
+      "active_count": 8,
+      "pooled_inactive_count": 0,
+      "total_row_instances": 8,
+      "click_count": 1,
+      "cancel_count": 2,
+      "cancel_reason": "ScrollCapture"
+    },
+    {
+      "frame": "F13",
+      "entity": "Scroll_Root",
+      "item_count": 10000,
+      "content_height": 599990,
+      "scroll_offset_y": 299845,
+      "normalized_y": 0.5,
+      "core_visible": [
+        4997,
+        5003
+      ],
+      "instantiated": [
+        4996,
+        5004
+      ],
+      "visible_keys": [
+        "row_4997",
+        "row_4998",
+        "row_4999",
+        "row_5000",
+        "row_5001",
+        "row_5002"
+      ],
+      "active_count": 8,
+      "pooled_inactive_count": 0,
+      "total_row_instances": 8,
+      "click_count": 1,
+      "cancel_count": 2,
+      "cancel_reason": "ScrollCapture"
+    },
+    {
+      "frame": "F14",
+      "entity": "Scroll_Root",
+      "item_count": 10000,
+      "content_height": 599990,
+      "scroll_offset_y": 0,
+      "normalized_y": 1,
+      "core_visible": [
+        0,
+        5
+      ],
+      "instantiated": [
+        0,
+        6
+      ],
+      "visible_keys": [
+        "row_0000",
+        "row_0001",
+        "row_0002",
+        "row_0003",
+        "row_0004"
+      ],
+      "active_count": 6,
+      "pooled_inactive_count": 2,
+      "total_row_instances": 8,
+      "click_count": 1,
+      "cancel_count": 2,
+      "cancel_reason": "ScrollCapture"
+    },
+    {
+      "frame": "F15",
+      "entity": "Scroll_Root",
+      "item_count": 10000,
+      "content_height": 599990,
+      "scroll_offset_y": 0,
+      "normalized_y": 1,
+      "core_visible": [
+        0,
+        5
+      ],
+      "instantiated": [
+        0,
+        6
+      ],
+      "visible_keys": [
+        "row_0000",
+        "row_0001",
+        "row_0002",
+        "row_0003",
+        "row_0004"
+      ],
+      "active_count": 6,
+      "pooled_inactive_count": 2,
+      "total_row_instances": 8,
+      "click_count": 1,
+      "cancel_count": 2,
+      "cancel_reason": "ScrollCapture"
+    },
+    {
+      "frame": "F16",
+      "entity": "Scroll_Root",
+      "item_count": 10000,
+      "content_height": 599990,
+      "scroll_offset_y": 360,
+      "normalized_y": 0.9994,
+      "core_visible": [
+        6,
+        11
+      ],
+      "instantiated": [
+        5,
+        12
+      ],
+      "visible_keys": [
+        "row_0006",
+        "row_0007",
+        "row_0008",
+        "row_0009",
+        "row_0010"
+      ],
+      "active_count": 7,
+      "pooled_inactive_count": 1,
+      "total_row_instances": 8,
+      "click_count": 1,
+      "cancel_count": 3,
+      "cancel_reason": "RowIdentityStale"
+    },
+    {
+      "frame": "F17",
+      "entity": "Scroll_Root",
+      "item_count": 10000,
+      "content_height": 599990,
+      "scroll_offset_y": 360,
+      "normalized_y": 0.9994,
+      "core_visible": [
+        6,
+        11
+      ],
+      "instantiated": [
+        5,
+        12
+      ],
+      "visible_keys": [
+        "row_0006",
+        "row_0007",
+        "row_0008",
+        "row_0009",
+        "row_0010"
+      ],
+      "active_count": 7,
+      "pooled_inactive_count": 1,
+      "total_row_instances": 8,
+      "click_count": 1,
+      "cancel_count": 3,
+      "cancel_reason": "RowIdentityStale"
+    },
+    {
+      "frame": "F18",
+      "entity": "Scroll_Root",
+      "item_count": 10000,
+      "content_height": 599990,
+      "scroll_offset_y": 360,
+      "normalized_y": 0.9994,
+      "core_visible": [
+        6,
+        11
+      ],
+      "instantiated": [
+        5,
+        12
+      ],
+      "visible_keys": [
+        "row_9993",
+        "row_9992",
+        "row_9991",
+        "row_9990",
+        "row_9989"
+      ],
+      "active_count": 7,
+      "pooled_inactive_count": 1,
+      "total_row_instances": 8,
+      "click_count": 1,
+      "cancel_count": 3,
+      "cancel_reason": "RowIdentityStale"
+    },
+    {
+      "frame": "F19",
+      "entity": "Scroll_Root",
+      "item_count": 10000,
+      "content_height": 599990,
+      "scroll_offset_y": 599690,
+      "normalized_y": 0,
+      "core_visible": [
+        9995,
+        10000
+      ],
+      "instantiated": [
+        9994,
+        10000
+      ],
+      "visible_keys": [
+        "row_9995",
+        "row_9996",
+        "row_9997",
+        "row_9998",
+        "row_9999"
+      ],
+      "active_count": 6,
+      "pooled_inactive_count": 2,
+      "total_row_instances": 8,
+      "click_count": 1,
+      "cancel_count": 3,
+      "cancel_reason": "RowIdentityStale"
+    },
+    {
+      "frame": "F20",
+      "entity": "Scroll_Root",
+      "item_count": 10000,
+      "content_height": 599990,
+      "scroll_offset_y": 599690,
+      "normalized_y": 0,
+      "core_visible": [
+        9995,
+        10000
+      ],
+      "instantiated": [
+        9994,
+        10000
+      ],
+      "visible_keys": [
+        "row_9995",
+        "row_9996",
+        "row_9997",
+        "row_9998",
+        "row_9999"
+      ],
+      "active_count": 6,
+      "pooled_inactive_count": 2,
+      "total_row_instances": 8,
+      "click_count": 1,
+      "cancel_count": 3,
+      "cancel_reason": "RowIdentityStale"
+    },
+    {
+      "frame": "F21",
+      "entity": "Scroll_Root",
+      "item_count": 3,
+      "content_height": 170,
+      "scroll_offset_y": 0,
+      "normalized_y": 1,
+      "core_visible": [
+        0,
+        3
+      ],
+      "instantiated": [
+        0,
+        3
+      ],
+      "visible_keys": [
+        "row_0000",
+        "row_0001",
+        "row_0002"
+      ],
+      "active_count": 3,
+      "pooled_inactive_count": 4,
+      "total_row_instances": 7,
+      "click_count": 1,
+      "cancel_count": 4,
+      "cancel_reason": "RowIdentityStale"
+    },
+    {
+      "frame": "F22",
+      "entity": "Scroll_Root",
+      "item_count": 3,
+      "content_height": 170,
+      "scroll_offset_y": 0,
+      "normalized_y": 1,
+      "core_visible": [
+        0,
+        3
+      ],
+      "instantiated": [
+        0,
+        3
+      ],
+      "visible_keys": [
+        "row_0000",
+        "row_0001",
+        "row_0002"
+      ],
+      "active_count": 3,
+      "pooled_inactive_count": 4,
+      "total_row_instances": 7,
+      "click_count": 1,
+      "cancel_count": 4,
+      "cancel_reason": "RowIdentityStale"
+    },
+    {
+      "frame": "F23",
+      "entity": "Scroll_Root",
+      "item_count": 10000,
+      "content_height": 599990,
+      "scroll_offset_y": 599690,
+      "normalized_y": 0,
+      "core_visible": [
+        9995,
+        10000
+      ],
+      "instantiated": [
+        9994,
+        10000
+      ],
+      "visible_keys": [
+        "row_9995",
+        "row_9996",
+        "row_9997",
+        "row_9998",
+        "row_9999"
+      ],
+      "active_count": 6,
+      "pooled_inactive_count": 1,
+      "total_row_instances": 7,
+      "click_count": 1,
+      "cancel_count": 4,
+      "cancel_reason": "RowIdentityStale"
+    },
+    {
+      "frame": "F24",
+      "entity": "Scroll_Root",
+      "item_count": 0,
+      "content_height": 0,
+      "scroll_offset_y": 0,
+      "normalized_y": 1,
+      "core_visible": [
+        0,
+        0
+      ],
+      "instantiated": [
+        0,
+        0
+      ],
+      "visible_keys": [],
+      "active_count": 0,
+      "pooled_inactive_count": 4,
+      "total_row_instances": 4,
+      "click_count": 1,
+      "cancel_count": 4,
+      "cancel_reason": "RowIdentityStale"
+    },
+    {
+      "frame": "F25",
+      "entity": "Scroll_Root",
+      "item_count": 3,
+      "content_height": 170,
+      "scroll_offset_y": 0,
+      "normalized_y": 1,
+      "core_visible": [
+        0,
+        3
+      ],
+      "instantiated": [
+        0,
+        3
+      ],
+      "visible_keys": [
+        "row_0000",
+        "row_0001",
+        "row_0002"
+      ],
+      "active_count": 3,
+      "pooled_inactive_count": 1,
+      "total_row_instances": 4,
+      "click_count": 1,
+      "cancel_count": 4,
+      "cancel_reason": "RowIdentityStale"
+    },
+    {
+      "frame": "F26",
+      "entity": "Scroll_Root",
+      "item_count": 3,
+      "content_height": 170,
+      "scroll_offset_y": 0,
+      "normalized_y": 1,
+      "core_visible": [
+        0,
+        3
+      ],
+      "instantiated": [
+        0,
+        3
+      ],
+      "visible_keys": [
+        "row_0002",
+        "row_0001",
+        "row_0000"
+      ],
+      "active_count": 3,
+      "pooled_inactive_count": 1,
+      "total_row_instances": 4,
+      "click_count": 1,
+      "cancel_count": 4,
+      "cancel_reason": "RowIdentityStale"
+    },
+    {
+      "frame": "F27",
+      "entity": "Scroll_Root",
+      "item_count": 3,
+      "content_height": 170,
+      "scroll_offset_y": 0,
+      "normalized_y": 1,
+      "core_visible": [
+        0,
+        3
+      ],
+      "instantiated": [
+        0,
+        3
+      ],
+      "visible_keys": [
+        "row_0002",
+        "row_0001",
+        "row_0000"
+      ],
+      "active_count": 3,
+      "pooled_inactive_count": 1,
+      "total_row_instances": 4,
+      "click_count": 2,
+      "cancel_count": 4,
+      "cancel_reason": "RowIdentityStale"
+    }
+  ],
+  "pixels": {
+    "1280x720": [
+      [
+        200,
+        419,
+        [
+          0,
+          255,
+          0,
+          255
+        ]
+      ],
+      [
+        200,
+        420,
+        [
+          0,
+          0,
+          0,
+          255
+        ]
+      ],
+      [
+        200,
+        450,
+        [
+          0,
+          255,
+          255,
+          255
+        ]
+      ]
+    ],
+    "1024x768": [
+      [
+        160,
+        335,
+        [
+          0,
+          255,
+          0,
+          255
+        ]
+      ],
+      [
+        160,
+        336,
+        [
+          0,
+          0,
+          0,
+          255
+        ]
+      ],
+      [
+        160,
+        360,
+        [
+          0,
+          255,
+          255,
+          255
+        ]
+      ]
+    ]
+  }
+}

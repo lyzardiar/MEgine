@@ -1,0 +1,11 @@
+(
+    schema_version: 1,
+    max_page_size: 2048,
+    padding_px: 2,
+    entries: [
+        Sprite(guid: ((205, 8, 72, 154, 190, 70, 92, 209, 189, 6, 27, 119, 140, 135, 240, 59)), path: "assets/animator-blend-tree-2d-directional/Textures/DirectionalFrames.png", slice_id: 2),
+        Sprite(guid: ((205, 8, 72, 154, 190, 70, 92, 209, 189, 6, 27, 119, 140, 135, 240, 59)), path: "assets/animator-blend-tree-2d-directional/Textures/DirectionalFrames.png", slice_id: 3),
+        Sprite(guid: ((205, 8, 72, 154, 190, 70, 92, 209, 189, 6, 27, 119, 140, 135, 240, 59)), path: "assets/animator-blend-tree-2d-directional/Textures/DirectionalFrames.png", slice_id: 5),
+        Sprite(guid: ((205, 8, 72, 154, 190, 70, 92, 209, 189, 6, 27, 119, 140, 135, 240, 59)), path: "assets/animator-blend-tree-2d-directional/Textures/DirectionalFrames.png", slice_id: 6),
+    ],
+)

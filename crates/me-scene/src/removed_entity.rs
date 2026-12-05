@@ -5,7 +5,7 @@ use crate::format::camera_stack::{self, RemovedCameraStacks};
 use crate::format::{EntityRecord, JointComponents, JointComponents3D, capture_entity_record, spawn_record};
 use crate::{format::{composite_2d::{DetachedMembers, rebind_member}, lod_group::{self, RemovedLodGroup}}, joint_bindings};
 use me_physics::CompositeMember2D;
-use crate::{AnimationPlayer2D, CanvasBindingSlot, RuntimeAnimationTarget2D, RuntimeCanvasCameraBinding, RuntimeCanvasEntityBinding, ScrollRect, SiblingOrdinal, UiCanvas, UiDropdown, UiInputField, UiNavigation, UiScrollbar, UiSlider, UiToggle};
+use crate::{AnimationPlayer2D, CanvasBindingSlot, RuntimeAnimationTarget2D, RuntimeCanvasCameraBinding, RuntimeCanvasEntityBinding, ScrollRect, SiblingOrdinal, UiCanvas, UiDropdown, UiInputField, UiNavigation, UiScrollbar, UiSlider, UiToggle, UiDragSource, UiDropZone};
 use crate::record_keys::{SceneRecordId, assign_document_ids};
 use bevy_ecs::prelude::*;
 use me_ecs::ParentEntity;
@@ -41,6 +41,8 @@ pub(super) struct RemovedEntity {
     slider: Option<UiSlider>,
     scrollbar: Option<UiScrollbar>,
     toggle: Option<UiToggle>,
+    drag_source: Option<UiDragSource>,
+    drop_zone: Option<UiDropZone>,
     dropdown: Option<UiDropdown>,
     input: Option<UiInputField>,
     referencing_controls: Vec<(Entity, CanvasBindingSlot, u64)>,
@@ -102,6 +104,8 @@ impl RemovedEntity {
         let slider = world.get::<UiSlider>(entity).cloned();
         let scrollbar = world.get::<UiScrollbar>(entity).copied();
         let toggle = world.get::<UiToggle>(entity).cloned();
+        let drag_source = world.get::<UiDragSource>(entity).cloned();
+        let drop_zone = world.get::<UiDropZone>(entity).cloned();
         let dropdown = world.get::<UiDropdown>(entity).cloned();
         let input = world.get::<UiInputField>(entity).cloned();
         for (owner, slot, stable_id) in &mut referencing_controls {
@@ -117,7 +121,7 @@ impl RemovedEntity {
         let composite_members = DetachedMembers::detach(world, entity);
         world.despawn(entity);
         if sync { joint_bindings::sync_runtime_3d(world); }
-        Ok(Self { entity, record, prefab, tilemap, joints, joints_3d, light_mode, ordinal, canvas, navigation, referencing_canvases, camera_follows, camera_stacks, virtual_camera_rig, lod_group, composite_member, composite_members, animation, skin_controller, animation_slots, record_id: authored_id, scroll, slider, scrollbar, toggle, dropdown, input, referencing_controls, scripts, script_references, children })
+        Ok(Self { entity, record, prefab, tilemap, joints, joints_3d, light_mode, ordinal, canvas, navigation, referencing_canvases, camera_follows, camera_stacks, virtual_camera_rig, lod_group, composite_member, composite_members, animation, skin_controller, animation_slots, record_id: authored_id, scroll, slider, scrollbar, toggle, drag_source, drop_zone, dropdown, input, referencing_controls, scripts, script_references, children })
     }
 
     pub(super) fn tile_state(&self) -> (Entity, TileNode, Option<&Tilemap>, &[Entity]) {
@@ -162,6 +166,8 @@ impl RemovedEntity {
         if let Some(slider) = self.slider { world.entity_mut(restored).insert(slider.map_bindings(rebind_self)); }
         if let Some(scrollbar) = self.scrollbar { world.entity_mut(restored).insert(scrollbar.map_bindings(rebind_self)); }
         if let Some(toggle) = self.toggle { world.entity_mut(restored).insert(toggle.map_bindings(rebind_self)); }
+        if let Some(source) = self.drag_source { world.entity_mut(restored).insert(source.map_bindings(rebind_self)); }
+        if let Some(zone) = self.drop_zone { world.entity_mut(restored).insert(zone.map_bindings(rebind_self)); }
         if let Some(dropdown) = self.dropdown { world.entity_mut(restored).insert(dropdown.map_bindings(rebind_self)); }
         if let Some(input) = self.input { world.entity_mut(restored).insert(input.map_bindings(rebind_self)); }
         if let Some(parent) = self.record.parent_id {
@@ -243,6 +249,8 @@ impl RemovedEntity {
         self.slider = self.slider.take().map(|slider| slider.map_bindings(rebind));
         self.scrollbar = self.scrollbar.map(|scrollbar| scrollbar.map_bindings(rebind));
         self.toggle = self.toggle.take().map(|toggle| toggle.map_bindings(rebind));
+        self.drag_source = self.drag_source.take().map(|source| source.map_bindings(rebind));
+        self.drop_zone = self.drop_zone.take().map(|zone| zone.map_bindings(rebind));
         self.dropdown = self.dropdown.take().map(|dropdown| dropdown.map_bindings(rebind));
         self.input = self.input.take().map(|input| input.map_bindings(rebind));
         for (owner, _, _) in &mut self.referencing_controls {

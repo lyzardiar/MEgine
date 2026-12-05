@@ -39,6 +39,8 @@ mod audio_tests;
 pub use crate::skinning_3d::SerializedSkinnedMesh3D;
 pub(crate) mod camera_follow;
 pub(crate) mod camera_stack;
+#[cfg(test)]
+mod render_texture_tests;
 pub(crate) mod lod_group;
 pub(crate) mod composite_2d;
 pub use composite_2d::SerializedCompositeMember2D;
@@ -53,6 +55,9 @@ pub use camera_stack::{SerializedCameraStack2D, SerializedCameraStackOverlay2D};
 #[cfg(test)]
 mod camera_stack_tests;
 mod canvas_bindings;
+mod drag_drop;
+#[cfg(test)]
+mod drag_drop_tests;
 pub(crate) mod font;
 #[cfg(test)]
 mod font_tests;
@@ -158,7 +163,7 @@ pub type SerializedUiButton = UiButton;
 pub type SerializedRectMask2D = RectMask2D;
 pub type SerializedUiMask = UiMask;
 
-pub const SCENE_SCHEMA_VERSION: u32 = 57;
+pub const SCENE_SCHEMA_VERSION: u32 = 59;
 
 #[derive(Component, Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct SceneName(pub String);
@@ -429,6 +434,12 @@ pub struct EntityRecord {
     pub shared_sprite_skeleton_2d: Option<SharedSpriteSkeleton2D>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub localized_text: Option<crate::LocalizedTextBinding>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub camera_target_texture: Option<crate::CameraTargetTexture>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ui_drag_source: Option<crate::SerializedUiDragSource>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ui_drop_zone: Option<crate::SerializedUiDropZone>,
 }
 
 #[derive(
@@ -509,7 +520,7 @@ pub fn capture_scene_snapshot(world: &mut World, name: impl Into<String>) -> Sce
     let mut snapshot = capture_scene(world, name.into(), |_, entity| entity.to_bits());
     let has_id_bindings = snapshot.entities.iter().any(|record| record.prefab_link.is_some() || record.audio_source.is_some() || record.audio_listener.is_some() || joints_3d::has_joint(record) || record.fixed_joint_2d.is_some() || record.hinge_joint_2d.is_some() || record.sprite_skin_2d.is_some() || record.camera_follow_2d.is_some() || record.camera_stack_2d.is_some() || record.virtual_camera_rig_2d.is_some()
         || record.particle_system_2d.as_ref().is_some_and(|particle| particle.trigger_only || !particle.sub_emitters.is_empty()));
-    let has_id_bindings = has_id_bindings || snapshot.entities.iter().any(|record| record.ui_scrollbar.is_some() || record.lod_group.is_some() || record.composite_collider_2d.is_some() || record.composite_member_2d.is_some());
+    let has_id_bindings = has_id_bindings || snapshot.entities.iter().any(|record| record.ui_scrollbar.is_some() || drag_drop::has_components(record) || record.lod_group.is_some() || record.composite_collider_2d.is_some() || record.composite_member_2d.is_some());
     if has_id_bindings { assign_document_ids(world); }
     if has_id_bindings || snapshot.physics_3d != PhysicsSettings3D::default()
         || snapshot.entities.iter().any(|record| record.rigid_body_3d.is_some() || record.collider_3d.is_some() || record.ui_mask.is_some()
@@ -633,6 +644,8 @@ fn snapshot_record(world: &World, row: <SceneRecordData as QueryData>::Item<'_, 
         ui_slider: world.get::<UiSlider>(e).cloned().map(|slider| slider.map_bindings(control_binding)),
         ui_toggle: world.get::<UiToggle>(e).cloned().map(|toggle| toggle.map_bindings(control_binding)),
         ui_toggle_group: world.get::<UiToggleGroup>(e).copied(),
+        ui_drag_source: world.get::<crate::UiDragSource>(e).cloned().map(|source| source.map_bindings(control_binding)),
+        ui_drop_zone: world.get::<crate::UiDropZone>(e).cloned().map(|zone| zone.map_bindings(control_binding)),
         ui_dropdown: world.get::<UiDropdown>(e).cloned().map(|dropdown| dropdown.map_bindings(control_binding)),
         ui_canvas_group: world.get::<CanvasGroup>(e).copied().map(CanvasGroup::normalized),
         fixed_joint_2d: joints.fixed.map(|joint| SerializedFixedJoint2D::capture(joint, target_id)),
@@ -649,6 +662,7 @@ fn snapshot_record(world: &World, row: <SceneRecordData as QueryData>::Item<'_, 
         sprite_mask_2d: world.get::<SerializedSpriteMask2D>(e).cloned(),
         ui_text_links: world.get::<UiTextLinks>(e).cloned(),
         localized_text: world.get::<crate::LocalizedTextBinding>(e).cloned(),
+        camera_target_texture: world.get::<crate::CameraTargetTexture>(e).cloned(),
         lod_group: world.get::<me_render::LodGroup>(e).map(|group| lod_group::capture(world, group, target_id)),
         composite_collider_2d: world.get::<CompositeCollider2D>(e).copied(),
         composite_member_2d: world.get::<CompositeMember2D>(e).map(|member| composite_2d::capture(world, *member, target_id)),
@@ -748,7 +762,7 @@ pub fn instantiate_prefab_with_map(world: &mut World, prefab: &PrefabAsset, root
         }
     };
     let particle_bindings = prefab.entities.iter().any(crate::particle_references::has_slots);
-    if particle_bindings || prefab.entities.iter().any(|record| record.camera_follow_2d.is_some() || record.camera_stack_2d.is_some() || record.virtual_camera_rig_2d.is_some() || record.ui_scrollbar.is_some() || record.lod_group.is_some() || record.composite_member_2d.is_some()) { assign_document_ids(world); }
+    if particle_bindings || prefab.entities.iter().any(|record| record.camera_follow_2d.is_some() || record.camera_stack_2d.is_some() || record.virtual_camera_rig_2d.is_some() || record.ui_scrollbar.is_some() || drag_drop::has_components(record) || record.lod_group.is_some() || record.composite_member_2d.is_some()) { assign_document_ids(world); }
     if particle_bindings {
         let ids = map.iter().map(|(&source, &entity)| (source, record_id(world, entity))).collect();
         crate::particle_references::remap_live(world, map.values().copied(), &ids);
@@ -777,7 +791,8 @@ pub fn instantiate_prefab_with_map(world: &mut World, prefab: &PrefabAsset, root
 
 /// Prepare canonical RON for a destination, or return `None` to keep an unchanged text scene's bytes.
 pub fn prepare_scene_ron_save(path: &Path, scene: &SceneAsset) -> Result<Option<String>, SceneFormatError> {
-    let scene = scene_for_save(scene)?;
+    let mut scene = scene_for_save(scene)?;
+    crate::render_texture_binding::refresh_for_save(path, &mut scene);
     let text = ron::ser::to_string_pretty(scene.as_ref(), ron::ser::PrettyConfig::default())?;
     let preserve_bytes = scene.entities.iter().any(|record| record.ui_text.is_some()) && upgrade::matches_existing_scene_ron(path, &text);
     Ok((!preserve_bytes).then_some(text))
@@ -793,7 +808,7 @@ pub fn save_scene_ron(path: &Path, scene: &SceneAsset) -> Result<(), SceneFormat
 }
 
 pub fn load_scene_ron(path: &Path) -> Result<SceneAsset, SceneFormatError> {
-    decode_scene_ron(&std::fs::read_to_string(path)?)
+    decode_scene_ron(&std::fs::read_to_string(path)?).map(|scene| crate::render_texture_binding::backfill_for_load(path, scene))
 }
 
 pub(crate) fn decode_scene_ron(text: &str) -> Result<SceneAsset, SceneFormatError> {

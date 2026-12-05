@@ -17,6 +17,11 @@ use me_scene::UiSlider;
 
 #[path = "canvas_pointer.rs"]
 mod pointer;
+#[path = "canvas_drag_input.rs"]
+mod drag_input;
+use drag_input::TooltipInput;
+pub use drag_input::TooltipInputBoundary;
+pub(crate) use pointer::invalidation_reason as drag_receiver_invalidation;
 use pointer::{enabled_button, enabled_input, invalidation_reason, standard_receiver, validate_pointer};
 use bevy_ecs::prelude::*;
 use me_platform::MouseButton::Left;
@@ -53,6 +58,7 @@ pub enum CanvasCancelReason {
     ReceiverInvalid,
     CanvasInvalid(CanvasIssue),
     ScrollCapture,
+    DragCapture,
     Wheel,
 }
 
@@ -156,6 +162,8 @@ pub struct CanvasRuntime {
     pub(crate) pointer_clicked: bool,
     pub(crate) pointer_ended_edit: bool,
     pointers: HashMap<u64, RoutedPointer>,
+    pub(crate) drag_drop: crate::canvas_drag_drop::CanvasDragDropSession,
+    tooltip_input: TooltipInput,
     history: HashMap<Entity, ButtonHistory>,
     cancels: Vec<CanvasPointerEvent>,
     new_diagnostics: Vec<CanvasDiagnostic>,
@@ -198,6 +206,7 @@ pub struct CanvasAspectFitDiagnostic {
 impl CanvasRuntime {
     pub fn begin_play(&mut self, world: &mut World) {
         self.reset_interaction();
+        me_scene::SceneScriptHost::reset_canvas_drop_counts(world);
         self.initialize_scrolls = true;
         self.focus.pending_start = true;
         CanvasInputFields::normalize_scene(world);
@@ -240,6 +249,8 @@ impl CanvasRuntime {
         let old_id = self.frame.view().map_or(view.id, |old| old.id);
         if old_id != view.id {
             self.a11y_input_epoch += 1;
+            self.drag_drop.cancel_all(crate::CanvasDragCancel::ViewChanged, false);
+            self.tooltip_input.reset();
             self.cancel_all(if view.viewport.is_valid() { CanvasCancelReason::ViewChanged } else { CanvasCancelReason::ViewUnavailable });
             self.reset_dropdown(world);
             self.clear_focus();
@@ -272,6 +283,7 @@ impl CanvasRuntime {
         let changed_owners: HashSet<_> = old_owners.iter().filter_map(|&(canvas, old)| {
             self.frame.owner(canvas).filter(|&current| current != old).map(|_| canvas)
         }).collect();
+        self.reconcile_drag_layout(world, &changed_owners);
         self.refresh_pointers_after_layout(world, view.id, &changed_owners);
         if self.open_dropdown().is_some_and(|popup| changed_owners.contains(&popup.host.canvas)) {
             let result = self.standard.dropdown.close(false, Default::default());
@@ -441,47 +453,12 @@ impl CanvasRuntime {
         self.route_pointer(world, sample)
     }
 
-    pub fn route_wheel(&mut self, world: &mut World, sample: CanvasWheelSample) -> CanvasWheelResult {
-        if self.nav.paused { return CanvasWheelResult::default(); }
-        if self.standard.playing {
-            let result = self.standard.dropdown.wheel(&self.frame, world, sample);
-            let consumed = result.consumed;
-            let layout_changed = self.apply_dropdown(world, result);
-            if consumed { return CanvasWheelResult { consumed, layout_changed, scroll: None }; }
-            if self.pointers.get(&sample.pointer_id).is_some_and(|pointer| pointer.slider.pressed_receiver().is_some() || pointer.scrollbar.pressed_receiver().is_some()) {
-                return CanvasWheelResult { consumed: true, ..Default::default() };
-            }
-        }
-        let Some(hit) = self.frame.hit_test_detail(sample.position) else { return CanvasWheelResult::default(); };
-        let bar = self.standard.playing.then(|| canvas_scrollbar_input::hit_owner(&self.frame, world, hit.entity, sample.position)).flatten();
-        if let Some(owner) = bar && let Some((target, progress)) = canvas_scrollbar_input::wheel_progress(&self.frame, world, owner, sample) {
-            let layout_changed = self.set_scrollbar_progress(world, owner, progress, CanvasScrollbarChangeSource::TrackWheel);
-            return CanvasWheelResult { consumed: true, layout_changed, scroll: self.scroll_status(world, target) };
-        }
-        if bar.is_none_or(|owner| !self.frame.group_interactable(owner)) && self.frame.hit_shields(hit.entity) {
-            return CanvasWheelResult { consumed: true, ..Default::default() };
-        }
-        let Some((geometry, lines)) = canvas_scroll::wheel_target(&self.frame, world, hit.entity, sample) else { return CanvasWheelResult::default(); };
-        let view = self.frame.view().unwrap();
-        if let Some(pointer) = self.pointers.get_mut(&sample.pointer_id) && pointer.left_down && !pointer.scroll.consumes_pointer() {
-            let cancel = CanvasPointerSample { pointer_id: sample.pointer_id, action: PointerAction::Cancel, position: Some(sample.position), time: sample.time };
-            self.cancels.extend(pointer.cancel_child(view.id, cancel, CanvasCancelReason::Wheel));
-            pointer.scroll = ScrollGesture::Suppressed;
-        }
-        let before = self.viewport_scrollbar_sample(world, geometry.target.receiver.entity);
-        let layout_changed = geometry.wheel(world, &mut self.frame.fitted_scrolls, lines);
-        if layout_changed { self.relayout(world, view); }
-        let scroll = self.store_scroll_position(world, geometry.target.receiver.entity);
-        if layout_changed { self.finish_viewport_scrollbar_sample(world, before, CanvasScrollbarChangeSource::ViewportWheel); }
-        CanvasWheelResult { consumed: true, scroll, layout_changed }
-    }
-
     pub fn scroll_status(&self, world: &World, entity: Entity) -> Option<CanvasScrollStatus> {
         Some(canvas_scroll::scroll_geometry(&self.frame, world, entity)?.status())
     }
 
     pub fn pointer_capture(&self, pointer_id: u64) -> Option<CanvasReceiver> {
-        self.pointers.get(&pointer_id)?.capture()
+        self.drag_drop.active(pointer_id).or_else(|| self.pointers.get(&pointer_id)?.capture())
     }
 
     pub fn active_scroll_drag(&self, pointer_id: u64) -> Option<CanvasReceiver> {
@@ -499,20 +476,28 @@ impl CanvasRuntime {
     }
 
     pub fn route_key(&mut self, world: &mut World, sample: CanvasKeySample, clipboard: Option<&str>) -> CanvasTextResult {
+        self.tooltip_require_move();
+        if sample.key == me_platform::KeyCode::Escape && self.consume_canvas_drag_cancel(world, crate::CanvasDragCancel::Escape) {
+            return CanvasTextResult { consumed: true, ..Default::default() };
+        }
         self.inputs.route_key(&self.frame, world, sample, clipboard)
     }
 
     pub fn route_text(&mut self, world: &mut World, text: &str, time: u64) -> CanvasTextResult {
+        self.tooltip_require_move();
         self.inputs.route_text(&self.frame, world, text, time)
     }
 
     pub fn route_ime(&mut self, world: &mut World, event: CanvasImeEvent<'_>, time: u64) -> CanvasTextResult {
+        self.tooltip_require_move();
         self.inputs.route_ime(&self.frame, world, event, time)
     }
 
     /// Cancel pointer capture and preedit without reverting committed values.
     pub fn focus_lost(&mut self, world: &World) {
         self.a11y_input_epoch += 1;
+        self.drag_drop.cancel_all(crate::CanvasDragCancel::FocusLost, true);
+        self.tooltip_input.reset();
         self.cancel_all(CanvasCancelReason::Host);
         self.reset_dropdown(world);
         self.clear_focus();
@@ -579,13 +564,17 @@ impl CanvasRuntime {
     }
 
     pub fn cancel_pointer_id(&mut self, pointer_id: u64) -> Option<CanvasPointerEvent> {
+        let drag = self.drag_drop.active(pointer_id);
+        self.drag_drop.cancel(pointer_id, crate::CanvasDragCancel::Host, true);
         let mut pointer = self.pointers.remove(&pointer_id)?;
-        pointer.active_receiver()?;
+        let capture = drag.or_else(|| pointer.active_receiver())?;
         let sample = CanvasPointerSample { pointer_id, action: PointerAction::Cancel, position: pointer.position, time: pointer.time };
-        Some(pointer.cancel(self.frame.view().map_or(0, |view| view.id), sample, CanvasCancelReason::Host))
+        let event = pointer.cancel(self.frame.view().map_or(0, |view| view.id), sample, CanvasCancelReason::Host);
+        Some(CanvasPointerEvent { capture: Some(capture), receiver: Some(capture), consumed: true, ..event })
     }
 
     pub fn cancel_pointer(&mut self) {
+        self.drag_drop.cancel_all(crate::CanvasDragCancel::Host, true);
         self.cancel_all(CanvasCancelReason::Host);
     }
 
@@ -615,6 +604,8 @@ impl CanvasRuntime {
         self.standard = StandardControls::default();
         self.scrollbar_changes.clear();
         self.cancel_pointer();
+        self.drag_drop.reset();
+        self.tooltip_input.reset();
         self.history.clear();
         self.link_counts.clear();
         self.link_diagnostics.clear();
