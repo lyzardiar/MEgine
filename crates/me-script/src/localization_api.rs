@@ -44,14 +44,26 @@ impl Catalog {
     }
 
     pub fn entry(&self, table: Option<&StringTableRef>, id: Option<u64>, key: &str) -> Option<(&StringTableSource, &StringTableEntry)> {
-        if let Some(reference) = table {
-            let source = self.tables.resolve(reference)?;
+        self.find_entry(table, id, key, |_, _| {})
+    }
+
+    /// Reports each reference reached by the entry lookup, including unresolved references.
+    pub fn searched_tables<'a>(&'a self, table: Option<&'a StringTableRef>, id: Option<u64>, key: &str) -> Vec<(&'a StringTableRef, Option<&'a StringTableSource>)> {
+        let mut searched = Vec::new();
+        self.find_entry(table, id, key, |reference, source| searched.push((reference, source)));
+        searched
+    }
+
+    fn find_entry<'a, 'r>(&'a self, table: Option<&'r StringTableRef>, id: Option<u64>, key: &str, mut visit: impl FnMut(&'r StringTableRef, Option<&'a StringTableSource>)) -> Option<(&'a StringTableSource, &'a StringTableEntry)> where 'a: 'r {
+        let id = if table.is_some() { id } else { None };
+        table.map_or(self.settings.tables.as_slice(), std::slice::from_ref).iter().find_map(|reference| {
+            let source = self.tables.resolve(reference);
+            visit(reference, source);
+            let source = source?;
             let entry = id.and_then(|id| source.table.entries.binary_search_by_key(&id, |entry| entry.entry_id).ok().map(|index| &source.table.entries[index]))
                 .or_else(|| source.table.entries.iter().find(|entry| entry.key == key))?;
-            return Some((source, entry));
-        }
-        self.settings.tables.iter().filter_map(|reference| self.tables.resolve(reference))
-            .find_map(|source| source.table.entries.iter().find(|entry| entry.key == key).map(|entry| (source, entry)))
+            Some((source, entry))
+        })
     }
 
     pub fn resolve(&self, active: &str, table: Option<&StringTableRef>, id: Option<u64>, key: &str, literal: &str, param: impl Fn(&str) -> Option<Param>) -> Resolution {
