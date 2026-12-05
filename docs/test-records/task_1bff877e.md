@@ -42,9 +42,29 @@
 
 复用子单已经执行的定向结果。归档 `cargo test -q -p me-scene --lib format::drag_drop_tests` 4 项通过，退出 0。共享运行时 `cargo test -q -p me-ui-bridge --lib canvas_drag_drop::tests` 5 项通过，退出 0。Player `cargo test --locked -q -p me-player focus_lost_discards_queued_and_late_text_and_keys_but_applies_geometry` 1 项通过，退出 0。具体构建基线与子单日志路径见同目录的对应 `subtask_*.md`。
 
+## 固定步焦点复审
+
+主干和送审版均从对应提交导出固定源码快照，使用同一受管 Cargo 队列、共享 `G:/work/github/MEgine/target`、Cargo 1.100.1（`3acc79c0c`）和 rustc 1.100.1（`20ddd0171`，`x86_64-pc-windows-msvc`）。两端执行 `cargo test --locked -q -p me-editor game_canvas_focus_step_advances_repeat_once_by_fixed_dt`。本机主干在首条命令排队期间被推进，那次运行从正式对照排除。
+
+| 版本 | 完整提交 | 实际运行 | 退出码 |
+| --- | --- | --- | ---: |
+| 主干 | `d7ee032093ef11ae28c6836e362b32498f48ca17` | `crates/me-editor/src/game_input/text/tests.rs:296:5`，0 过、1 失败 | 101 |
+| 送审版 | `8c77a325782155b1db3cf5dce8f686aa9b9acaa7` | `crates/me-editor/src/game_input/text/tests.rs:321:5`，0 过、1 失败 | 101 |
+
+两端实际失败断言均为 `assert!(after.is_some_and(|entity| Some(entity) != before));`。两个运行均已通过前置断言，确认按下 Tab 后焦点移出确认按钮，推进 `0.390 s` 后焦点保持，单步进入暂停、步数为 1 且模拟时钟推进一个 `fixed_dt`。
+
+| 输入阶段 | 主干与送审版 |
+| --- | --- |
+| 单步前 | 测试注入一次 Tab 按下，未注入松开。帧末清理按下边沿，平台保持 Tab。 |
+| 切入暂停 | `flush_game_pointer_observed` 先同步生命周期，`clear_frozen_input` 清除保持键和本帧边沿。 |
+| 固定步导航 | 从清理后的平台输入生成 `nav_frame`，Tab 不在 `keys_down` 或 `keys_just_pressed` 中，无法触发 Tab 连发。 |
+
+输入状态来自源码对照。两端的测试函数、`step_play_frame_with`、`flush_game_step`、`sync_game_lifecycle`、`clear_frozen_input`、`clear_all_holds` 和 `nav_frame` 逐字一致。对照复现主干已有问题，未发现拖放引入或加重此失败的证据，本轮提交复审记录。
+
+主干固定快照首轮遇到 5 处 `me-audio` 接口的 E0599，退出 101，未进入用例。四个被报缺失的接口均存在于固定快照源码。只刷新快照中相关源码的时间戳，使用同一命令和共享缓存重试，得到上表的主干实测结果。原始日志位于 `tmp/docs-artifacts/task_1bff877e/` 下的 `focus-step-d7ee032-pinned.log`、`focus-step-d7ee032-retry.log` 和 `focus-step-8c77a32.log`。
+
 ## 待批次验证与风险
 
-- `task_d4f324bc` 冻结候选后运行 Editor `--nographics --verify-canvas-drag-drop <out>`，再按 `docs/designs/canvas-drag-drop-ue.md` §4.2 跑 Player 回放并对账 DD-08。覆盖 DD-01～DD-07、Esc／右键动作消费、失焦首点恢复、200 px Inspector 与 Stop 前后的场景和视觉结果。`task_56a2173a` 使用同一候选走查视觉。
+- 本单签收后，`task_d4f324bc` 冻结候选并运行 Editor `--nographics --verify-canvas-drag-drop <out>`，再按 `docs/designs/canvas-drag-drop-ue.md` §4.2 跑 Player 回放并对账 DD-08。覆盖 DD-01～DD-07、Esc／右键动作消费、失焦首点恢复、200 px Inspector 与 Stop 前后的场景和视觉结果。`task_56a2173a` 使用同一候选走查视觉。
 - 当前代码树包含 `CanvasRuntime::tooltip_input_boundary()` 和其定向断言。提示解析器尚未接入该接口，提示气泡的实际冷计时需要在提示功能合流后验证。
-- `crates/me-editor/src/game_input/text/tests.rs:321` 的 `game_canvas_focus_step_advances_repeat_once_by_fixed_dt` 在宿主子单和 `808b877` 快检均失败。用 `cargo test --locked -q -p me-editor game_canvas_focus_step_advances_repeat_once_by_fixed_dt` 复现。暂停切入清理按键保持，固定步后焦点未推进。集成保留文本 Esc 结束编辑后的选中态，对应用例已通过。
 - QA 原始证据写入 `tmp/docs-artifacts/testing-batches/canvas-drag-drop/`，本次架构检查输出为控制台摘要。
