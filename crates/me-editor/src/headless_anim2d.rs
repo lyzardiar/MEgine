@@ -89,14 +89,14 @@ fn verify(output: &Path) -> VerifyResult {
     Ok(())
 }
 
-fn open(editor: &mut Verification, scene: &Path) -> VerifyResult {
+pub(super) fn open(editor: &mut Verification, scene: &Path) -> VerifyResult {
     editor.state.open_scene_document(scene, &mut editor.app)?;
     editor.app.world.resource_mut::<RenderPipelineAsset>().render_scale = 1.0;
     select(editor, "Animation");
     Ok(())
 }
 
-fn select(editor: &mut Verification, name: &str) {
+pub(super) fn select(editor: &mut Verification, name: &str) {
     editor.state.focus_panel = FocusPanel::Hierarchy;
     editor.state.select_by_name(&mut editor.app, name);
 }
@@ -126,7 +126,7 @@ fn layout(editor: &mut Verification, view: &str, tray: &str, inspector: f32) {
     } else { main };
 }
 
-fn cmd(editor: &mut Verification, id: &str) {
+pub(super) fn cmd(editor: &mut Verification, id: &str) {
     assert!(handle_unity_command(id, &mut editor.state, &mut editor.app, Some(&mut editor.compositor.scene_renderer)), "unhandled {id}");
 }
 
@@ -443,7 +443,7 @@ fn verify_legacy(editor: &mut Verification, project: &Path) -> VerifyResult {
 
 fn step_count(editor: &Verification) -> u64 { editor.app.world.resource::<AnimationRuntime2D>().steps() }
 
-fn capture_game(editor: &mut Verification) -> Result<image::RgbaImage, Box<dyn std::error::Error>> {
+pub(super) fn capture_game(editor: &mut Verification) -> Result<image::RgbaImage, Box<dyn std::error::Error>> {
     editor.compositor.capture_game(&mut editor.app, &mut editor.state, UiRect { x: 0.0, y: 0.0, width: 320.0, height: 180.0 })
 }
 
