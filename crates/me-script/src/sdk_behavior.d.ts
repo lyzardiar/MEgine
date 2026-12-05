@@ -224,6 +224,8 @@ export interface ScriptActionInput {
   saveInputOverrides(): void;
 }
 export interface ScriptHostApi {
+  resizeRenderTexture(rt: string | ScriptAssetRef | EntityId, width: number, height: number): void;
+  getRenderTextureSize(rt?: string | ScriptAssetRef | EntityId): readonly [number, number] | null;
   readonly localization: ScriptLocalization;
   readonly uiText: ScriptUiTextLocalization;
   /** Action mapping for the QuickJS runtime. */

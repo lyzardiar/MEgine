@@ -31,6 +31,7 @@ pub enum CanvasPrimitive<'a> {
     Sprite(CanvasSprite),
     SpriteTile { sprite: CanvasSprite, source: [f32; 4], sample: [f32; 4] },
     MissingSprite,
+    RenderTextureFeedback,
     Text { text: &'a str, font_size: f32, horizontal: TextAlign, layout: CanvasTextLayout, rich: Option<crate::CanvasRichTextPaint<'a>> },
 }
 
@@ -191,7 +192,17 @@ impl CanvasRuntime {
                 let dropdown_tint = dropdown.and_then(|value| value.tint).unwrap_or([1.0; 4]);
                 let color = with_alpha(if swap.is_some() { image_color }
                     else { std::array::from_fn(|i| image_color[i] * tint[i] * slider_tint[i] * toggle_tint[i] * dropdown_tint[i]) }, alpha);
-                if let Some(mask) = mask.filter(|_| replacement.is_none()) {
+                if image.has_render_texture() && let Some(sample) = crate::render_texture::sample(world, node.entity) {
+                    use crate::render_texture::CanvasSample;
+                    let (rect, primitive, color) = match sample {
+                        CanvasSample::Sprite(sprite) => (if image.draw_mode == me_base::SpriteDrawMode::Simple { region_rect(&simple_image_quad(node, image, sprite)) } else { rect },
+                            CanvasPrimitive::Sprite(sprite), color),
+                        CanvasSample::Missing => (rect, CanvasPrimitive::MissingSprite, with_alpha([1.0; 4], alpha)),
+                        CanvasSample::Feedback => (rect, CanvasPrimitive::RenderTextureFeedback, [0.0, 0.0, 0.0, alpha]),
+                    };
+                    commands.push(CanvasDrawCommand { image_source: true, mask_source: false, entity: node.entity, rect, clip, color, primitive, projected,
+                        sectors: None, text_source: None, authored_font_size: None, sprite_guid: crate::render_texture::sample_guid(world, node.entity), sprite_slice_id: 0 });
+                } else if let Some(mask) = mask.filter(|_| replacement.is_none()) {
                     for region in &mask.regions {
                         let rect = region_rect(region);
                         let primitive = CanvasPrimitive::SpriteTile { sprite: mask.sprite, source: region.source, sample: region.sample };
@@ -313,6 +324,7 @@ impl CanvasRuntime {
             let clip = Some(xywh(command.clip));
             let quad = match command.primitive {
                 CanvasPrimitive::Solid { corner_radius } => OrderedQuad::solid(rect, command.color, corner_radius, clip),
+                CanvasPrimitive::RenderTextureFeedback => OrderedQuad::solid(rect, command.color, 0.0, clip),
                 CanvasPrimitive::Sprite(sprite) => {
                     let source = sprite.source_rect();
                     let quad = OrderedQuad::sprite(rect, sprite.uv_rect(), command.color, sprite.texture, sprite.filter, clip);

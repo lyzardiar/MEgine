@@ -31,6 +31,25 @@ pub(crate) fn bridge(host: &HostBridge) -> Closure<HostCall> {
             let mut active = current.borrow_mut();
             return scene_api(&op, &target, &snapshot, active.as_mut().expect("active script invocation"));
         }
+        if op == "getRenderTextureSize" {
+            let sizes = &snapshot.render_texture_sizes;
+            let size = if target.is_undefined() { entity.and_then(|entity| sizes.entities.get(&entity).copied()) }
+                else { sizes.get(&crate::render_texture::web_identifier(&target)?) };
+            return Ok(size.map_or(JsValue::NULL, |size| array(size.map(|side| side as f32))));
+        }
+        if op == "resizeRenderTexture" {
+            let mut active = current.borrow_mut();
+            let invocation = active.as_mut().expect("active script invocation");
+            let parsed = (|| {
+                let invalid_size = || range_error("InvalidRenderTextureSize");
+                let width = crate::render_texture::dimension(value.as_f64()).ok_or_else(invalid_size)?;
+                let height = crate::render_texture::dimension(notify.as_f64()).ok_or_else(invalid_size)?;
+                Ok::<_, JsValue>(StagedOp::ResizeRenderTexture(crate::render_texture::web_identifier(&target)?, [width, height]))
+            })();
+            let staged = parsed.inspect_err(|_| { invocation.invalid.get_or_insert_with(|| "invalid host write in resizeRenderTexture".into()); })?;
+            invocation.ops.push(staged);
+            return Ok(JsValue::UNDEFINED);
+        }
         if op == "getInput" { return crate::vm_runtime::input_value(&snapshot.input); }
         if op == "findEntityByName" {
             return Ok(optional_entity(snapshot.names.get(&string(&target)?).copied()));

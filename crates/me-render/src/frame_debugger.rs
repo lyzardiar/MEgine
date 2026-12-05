@@ -13,6 +13,7 @@ use std::{collections::HashMap, fmt, sync::Arc, time::Instant};
 mod graph_report;
 pub use graph_report::*;
 mod ordered;
+mod render_texture;
 mod timing;
 pub use timing::{GpuTimingMode, TimestampUnavailable};
 use timing::PassTiming;
@@ -441,6 +442,8 @@ pub struct FrozenFrameSession {
     inputs: FrozenFrameInputs,
     preview: FrameDebugPreview,
     last_preview: Option<(u32, FrameDebugPreviewOptions)>,
+    auxiliary: Option<Box<FrozenFrameSession>>,
+    preview_is_auxiliary: bool,
 }
 
 struct FrozenFrameInputs {
@@ -457,6 +460,8 @@ struct FrozenFrameInputs {
     depth: Option<wgpu::TextureView>,
     stack: Option<FrozenCameraStack2D>,
     sprites: Option<std::cell::RefCell<FrozenSpriteBindings>>,
+    textures: Option<std::cell::RefCell<me_gpu::BindlessTextureTable>>,
+    auxiliary_label: Option<String>,
 }
 
 struct FrozenSpriteBindings {
@@ -513,7 +518,12 @@ impl FrozenFrameSession {
     pub fn report(&self) -> &FrameCaptureReport { &self.report }
     pub fn lod_plan(&self) -> Option<&LodViewPlan> { self.inputs.lod_plan.as_deref() }
     pub fn last_step(&self) -> u32 { self.report.events.len().saturating_sub(1) as u32 }
-    pub fn preview(&self) -> &FrameDebugPreview { &self.preview }
+    pub fn preview(&self) -> &FrameDebugPreview {
+        match self.auxiliary.as_deref() {
+            Some(auxiliary) if self.preview_is_auxiliary => auxiliary.preview(),
+            _ => &self.preview,
+        }
+    }
     /// This capture retains its 2D sampling inputs across Sprite and Tile asset refreshes.
     pub fn retains_sprite_bindings(&self) -> bool { self.inputs.sprites.is_some() }
     pub fn resources_valid(&self, renderer: &SceneRenderer) -> bool {
@@ -530,6 +540,12 @@ impl FrozenFrameInputs {
         let target = FrameTarget { color: &self.color, depth: self.depth.as_ref(), size: self.size, format: self.format };
         let mut sprites = self.sprites.as_ref().map(std::cell::RefCell::borrow_mut);
         if let Some(sprites) = &mut sprites { sprites.swap(&mut renderer.frame_2d); }
+        let mut textures = self.textures.as_ref().map(std::cell::RefCell::borrow_mut);
+        if let Some(textures) = &mut textures { std::mem::swap(&mut **textures, renderer.frame_2d.textures.as_mut().expect("frozen texture table")); }
+        if let Some(label) = &self.auxiliary_label {
+            renderer.swap_auxiliary_render_caches();
+            renderer.frame_2d.render_texture_label = Some(label.clone());
+        }
         if let Some(stack) = &self.stack {
             let members: Vec<_> = stack.members.iter().map(|(world, camera)| CameraStackMemberCanvas2D { world, camera }).collect();
             let canvas = CameraStackCanvas2D { members: &members, overlay: &stack.overlay, glyph_atlas: stack.glyphs.as_ref() };
@@ -540,6 +556,11 @@ impl FrozenFrameInputs {
             renderer.render_composed_frame_with_debug_lighting(&self.scene, target, CanvasPaint::Ordered(canvas), self.lighting_preview, &mut trace);
         }
         if let Some(sprites) = &mut sprites { sprites.swap(&mut renderer.frame_2d); }
+        if let Some(textures) = &mut textures { std::mem::swap(&mut **textures, renderer.frame_2d.textures.as_mut().expect("frozen texture table")); }
+        if self.auxiliary_label.is_some() {
+            renderer.frame_2d.render_texture_label = None;
+            renderer.swap_auxiliary_render_caches();
+        }
         if let (Some(overlay), Some(overlay_renderer)) = (self.overlay.as_ref(), overlay_renderer) && !trace.stopped() {
             let target = self.target.view_id();
             overlay_renderer.render_desc_with_debug(&renderer.gpu, &self.color, self.depth.as_ref().filter(|_| overlay.depth),
@@ -561,14 +582,14 @@ impl SceneRenderer {
     pub fn capture_frame_debug_with_lighting(&mut self, input: FrameDebugCaptureInput<'_>, overlay: Option<&EditorOverlayRenderer>,
         lighting_preview: crate::Lighting2DPreview,
     ) -> Result<FrozenFrameSession, FrameDebugError> {
-        self.capture_frame_debug_inputs(input, overlay, lighting_preview, None, None)
+        self.capture_frame_debug_inputs(input, overlay, lighting_preview, None, None, None)
     }
 
     /// Capture an existing viewport plan, including a Scene-only preview override.
     pub fn capture_frame_debug_with_lod_plan(&mut self, input: FrameDebugCaptureInput<'_>, overlay: Option<&EditorOverlayRenderer>,
         lighting_preview: crate::Lighting2DPreview, plan: LodViewPlan,
     ) -> Result<FrozenFrameSession, FrameDebugError> {
-        self.capture_frame_debug_inputs(input, overlay, lighting_preview, None, Some(plan))
+        self.capture_frame_debug_inputs(input, overlay, lighting_preview, None, Some(plan), None)
     }
 
     /// Capture the same main-screen packets supplied to `render_camera_stack_2d`.
@@ -586,11 +607,11 @@ impl SceneRenderer {
         let stack = FrozenCameraStack2D { plan: plan.clone(), layers: entity_layers.clone(), glyphs,
             members: canvas.members.iter().map(|member| (member.world.to_vec(), member.camera.to_vec())).collect(), overlay: canvas.overlay.to_vec() };
         self.capture_frame_debug_inputs(FrameDebugCaptureInput { target: FrameDebugTarget::GameView, size, format, scene, canvas: CanvasDraw::default(), overlay: None },
-            None, crate::Lighting2DPreview::Enabled, Some(stack), lod_plan)
+            None, crate::Lighting2DPreview::Enabled, Some(stack), lod_plan, None)
     }
 
     fn capture_frame_debug_inputs(&mut self, input: FrameDebugCaptureInput<'_>, overlay: Option<&EditorOverlayRenderer>,
-        lighting_preview: crate::Lighting2DPreview, stack: Option<FrozenCameraStack2D>, lod_plan: Option<LodViewPlan>,
+        lighting_preview: crate::Lighting2DPreview, stack: Option<FrozenCameraStack2D>, lod_plan: Option<LodViewPlan>, offscreen: Option<(bool, String)>,
     ) -> Result<FrozenFrameSession, FrameDebugError> {
         let FrameDebugCaptureInput { target, size, format, scene, canvas, overlay: frozen_overlay } = input;
         let gpu = Arc::clone(&self.gpu);
@@ -635,10 +656,12 @@ impl SceneRenderer {
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING, view_formats: &[],
         }).create_view(&Default::default());
         let glyphs = canvas.glyph_atlas.filter(|_| canvas.primitives.iter().any(OrderedPrimitive::uses_glyph_atlas)).map(|atlas| atlas.snapshot(&gpu));
-        let sprites = (!scene.sprite_mask_receivers.is_empty() || !scene.trails_2d.is_empty()).then(|| std::cell::RefCell::new(FrozenSpriteBindings::new(&self.frame_2d)));
-        let has_depth = stack.as_ref().is_none_or(|stack| stack.plan.target().has_depth);
+        let textures = self.freeze_render_texture_bindings().map(std::cell::RefCell::new);
+        let sprites = (textures.is_some() || !scene.sprite_mask_receivers.is_empty() || !scene.trails_2d.is_empty()).then(|| std::cell::RefCell::new(FrozenSpriteBindings::new(&self.frame_2d)));
+        let has_depth = offscreen.as_ref().map_or_else(|| stack.as_ref().is_none_or(|stack| stack.plan.target().has_depth), |(depth, _)| *depth);
+        let is_auxiliary = offscreen.is_some();
         let inputs = FrozenFrameInputs { target, size, format, scene: frozen_scene, lod_plan: lod_plan.map(Arc::new), lighting_preview, stack,
-            primitives: canvas.primitives.to_vec(), glyphs, overlay: frozen_overlay, sprites,
+            primitives: canvas.primitives.to_vec(), glyphs, overlay: frozen_overlay, sprites, textures, auxiliary_label: offscreen.map(|(_, label)| label),
             color: target_view("Frame Debugger frozen scene color", format), depth: has_depth.then(|| target_view("Frame Debugger frozen scene depth", wgpu::TextureFormat::Depth32Float)) };
         let mut graphs = Vec::new();
         inputs.encode(self, overlay, CaptureRun::Capture { report: &mut report, timing: &mut timing, graphs: &mut graphs });
@@ -674,11 +697,26 @@ impl SceneRenderer {
             }
             Err(error) => tracing::warn!(%error, "Frame Debugger timestamp readback failed"),
         }
-        let pure_2d = inputs.stack.as_ref().is_some_and(|stack| stack.plan.mode() == CameraStackMode2D::Stacked) || bypasses_3d_graph(&inputs.scene);
+        let pure_2d = is_auxiliary && !has_depth || inputs.stack.as_ref().is_some_and(|stack| stack.plan.mode() == CameraStackMode2D::Stacked) || bypasses_3d_graph(&inputs.scene);
         let no_graph = if pure_2d { NoGraphReason::PureOrtho2DBypass } else { NoGraphReason::NoGraphSubmitted };
         report.finish_graph_capture(graphs, no_graph, gpu_timing_valid);
         let mut session = FrozenFrameSession { report, resources: Arc::clone(&self.frame_debug_resources), sprite_revision: self.frame_2d.sprite_debug_revision, inputs,
-            preview: FrameDebugPreview::new(&gpu, size), last_preview: None };
+            preview: FrameDebugPreview::new(&gpu, size), last_preview: None, auxiliary: None, preview_is_auxiliary: false };
+        if !is_auxiliary && target == FrameDebugTarget::GameView && let Some(aux) = self.render_textures.auxiliary.take() {
+            let result = self.capture_frame_debug_inputs(FrameDebugCaptureInput { target, size: aux.size, format: wgpu::TextureFormat::Rgba8UnormSrgb,
+                scene: &aux.scene, canvas: CanvasDraw { primitives: &aux.primitives, glyph_atlas: aux.glyphs.as_ref() }, overlay: None },
+                None, crate::Lighting2DPreview::Enabled, None, None, Some((aux.has_depth, format!("me-render-offscreen-rt:{}", aux.name))));
+            let mut captured = match result {
+                Ok(captured) => captured,
+                Err(error) => {
+                    self.render_textures.auxiliary = Some(aux);
+                    return Err(error);
+                }
+            };
+            render_texture::prepend(&mut session.report, &mut captured.report, &aux);
+            self.render_textures.auxiliary = Some(aux);
+            session.auxiliary = Some(Box::new(captured));
+        }
         let last = session.last_step();
         self.replay_frame_debug(&mut session, overlay, last, FrameDebugPreviewOptions::default())?;
         Ok(session)
@@ -689,6 +727,12 @@ impl SceneRenderer {
     ) -> Result<&'a FrameDebugPreview, FrameDebugError> {
         if !session.resources_valid(self) { return Err(FrameDebugError::ResourcesChanged); }
         if session.inputs.overlay.is_some() && overlay.is_none() { return Err(FrameDebugError::OverlayRendererMissing); }
+        let prefix = session.auxiliary.as_ref().map_or(0, |aux| aux.report.events.len() as u32);
+        if step < prefix {
+            session.preview_is_auxiliary = true;
+            return self.replay_frame_debug(session.auxiliary.as_mut().unwrap(), None, step, options);
+        }
+        session.preview_is_auxiliary = false;
         let event = session.report.events.get(step as usize).ok_or(FrameDebugError::StepOutOfRange { step, last: session.last_step() })?;
         let kind = if options.attachment == InspectAttachmentKind::Stencil && session.report.canvas_mask_stencil().is_some() { Some(InspectAttachmentKind::Stencil) }
             else { event.preferred_attachment(options.attachment) }.ok_or(FrameDebugError::MissingAttachment(step))?;
@@ -697,7 +741,7 @@ impl SceneRenderer {
             session.last_preview = None;
             session.preview.attachment = None;
             session.preview.error = None;
-            session.inputs.encode(self, overlay, CaptureRun::Replay { step, options, preview: &mut session.preview });
+            session.inputs.encode(self, overlay, CaptureRun::Replay { step: step - prefix, options, preview: &mut session.preview });
             if let Some(error) = session.preview.error.take() { return Err(FrameDebugError::InvalidPreview(error)); }
             if kind == InspectAttachmentKind::Stencil && session.preview.attachment().is_none() { session.preview.clear_stencil(&self.gpu); }
             if session.preview.attachment().is_none() { return Err(FrameDebugError::MissingAttachment(step)); }
