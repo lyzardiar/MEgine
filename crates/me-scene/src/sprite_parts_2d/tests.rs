@@ -36,7 +36,7 @@ fn fixture() -> (App, Entity, Entity, Entity, AssetGuid) {
 }
 
 fn load(world: &mut World, guid: AssetGuid) {
-    SpritePartRuntime2D::load_with(world, true, |_| BTreeMap::from([(guid, Ok(Arc::new(Catalog {
+    SpritePartRuntime2D::load_with(world, true, None, |_| BTreeMap::from([(guid, Ok(Arc::new(Catalog {
         joints: HashSet::from([1, 2]),
         parts: BTreeMap::from([
             (10, BTreeMap::from([(101, Ok(fixture_part(5)))])),

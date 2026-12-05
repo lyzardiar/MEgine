@@ -1,5 +1,6 @@
 //! Frozen MSCENE30 entity layout and the MSCENE31 particle branch built on it.
 
+use super::common::AudioSourceV51;
 use super::v9::GridV9;
 use super::v22::ImageV22;
 use super::v11::SlotV11;
@@ -56,7 +57,7 @@ struct EntityV30<C> {
     ui_slider: Option<SerializedUiSlider>,
     ui_toggle: Option<super::canvas_sprite_swap::ToggleV52>,
     ui_toggle_group: Option<UiToggleGroup>,
-    ui_dropdown: Option<SerializedUiDropdown>,
+    ui_dropdown: Option<super::DropdownBeforeLocalization>,
     ui_canvas_group: Option<SerializedCanvasGroup>,
     fixed_joint_2d: Option<SerializedFixedJoint2D>,
     hinge_joint_2d: Option<SerializedHingeJoint2D>,
@@ -67,7 +68,7 @@ struct EntityV30<C> {
     collider_3d: Option<Collider3D>,
     fixed_joint_3d: Option<SerializedFixedJoint3D>,
     hinge_joint_3d: Option<SerializedHingeJoint3D>,
-    audio_source: Option<SerializedAudioSource>,
+    audio_source: Option<AudioSourceV51>,
     audio_listener: Option<SerializedAudioListener>,
     /// Authored ID for an in-memory snapshot keyed by ECS handles.
     #[doc(hidden)]
@@ -101,7 +102,7 @@ pub(in crate::format) fn decode_bin_v31_particles(payload: &[u8]) -> Result<Scen
 
 fn into_current<C>(scene: SceneV30<C>) -> SceneAsset where ParticleV23<C>: Into<SerializedParticleSystem2D> {
     SceneAsset {
-        schema_version: scene.schema_version, name: scene.name, physics_2d: scene.physics_2d, physics_3d: scene.physics_3d,
+        schema_version: scene.schema_version, name: scene.name, physics_2d: scene.physics_2d, physics_3d: scene.physics_3d, audio_startup_snapshot: None,
         entities: scene.entities.into_iter().map(|row| EntityRecord { trail_renderer_2d: None, particle_system_3d: None, sorting_group: None, shared_sprite_skeleton_2d: None, virtual_camera_2d: None, virtual_camera_rig_2d: None, area_directional_force_2d: None,
             stable_id: row.stable_id,
             name: row.name,
@@ -147,7 +148,7 @@ fn into_current<C>(scene: SceneV30<C>) -> SceneAsset where ParticleV23<C>: Into<
             ui_slider: row.ui_slider,
             ui_toggle: row.ui_toggle.map(Into::into),
             ui_toggle_group: row.ui_toggle_group,
-            ui_dropdown: row.ui_dropdown,
+            ui_dropdown: row.ui_dropdown.map(Into::into),
             ui_canvas_group: row.ui_canvas_group,
             fixed_joint_2d: row.fixed_joint_2d,
             hinge_joint_2d: row.hinge_joint_2d,
@@ -158,7 +159,7 @@ fn into_current<C>(scene: SceneV30<C>) -> SceneAsset where ParticleV23<C>: Into<
             collider_3d: row.collider_3d,
             fixed_joint_3d: row.fixed_joint_3d,
             hinge_joint_3d: row.hinge_joint_3d,
-            audio_source: row.audio_source,
+            audio_source: row.audio_source.map(Into::into),
             audio_listener: row.audio_listener,
             snapshot_record_id: row.snapshot_record_id,
             prefab_link: row.prefab_link,
@@ -166,7 +167,7 @@ fn into_current<C>(scene: SceneV30<C>) -> SceneAsset where ParticleV23<C>: Into<
             ui_outline: None,
             ui_mask: None,
             sprite_mask_2d: None,
-            ui_text_links: None,
+            ui_text_links: None, localized_text: None, camera_target_texture: None,
             camera_stack_2d: None,
         }).collect(),
     }

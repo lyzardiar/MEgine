@@ -157,17 +157,86 @@ export type ScriptTriggerEvent3D = Readonly<{
   other: EntityId;
 }>;
 
+export type ScriptAudioCurve = "linear" | "smoothstep" | "equalpower";
+
+/** QuickJS mixer API. Getters read committed state. Writes commit in call order after a successful callback. */
+export interface ScriptAudioApi {
+  getGroupVolume(group: string): number | null;
+  isGroupMuted(group: string): boolean | null;
+  /** Volume is in [0, 2]. The default fade is 0.005 seconds. */
+  setGroupVolume(group: string, volume: number, fadeSeconds?: number): boolean;
+  /** The default fade is 0.005 seconds. */
+  setGroupMuted(group: string, muted: boolean, fadeSeconds?: number): boolean;
+  getActiveSnapshot(): string;
+  getActiveSnapshotId(): string;
+  isSnapshotTransitioning(): boolean;
+  /** Defaults to an immediate, linear transition. */
+  transitionToSnapshot(snapshot: string, durationSeconds?: number, curve?: ScriptAudioCurve): boolean;
+  /** Returns the explicitly bound stable group ID. The omitted target is the callback entity. */
+  getSourceOutputGroup(target?: EntityId | null): string | null;
+  /** A null group clears the explicit route. The one-argument form targets the callback entity. */
+  setSourceOutputGroup(group: string | null): boolean;
+  setSourceOutputGroup(target: EntityId | null, group: string | null): boolean;
+}
+
 export interface ActiveRuntimeScene {
   readonly name: string;
   readonly path: string;
   readonly buildIndex: number | null;
   readonly enabledCount: number;
 }
+export interface ScriptLocalization {
+  getLocale(): string;
+  getSupportedLocales(): readonly string[];
+  setLocale(tag: string): boolean;
+  resolve(key: string, params?: Readonly<Record<string, string | number>>): string;
+}
+export interface ScriptUiTextLocalization {
+  setLocalizationKey(target: EntityId | null, key: string): void;
+  setLocalizationKey(key: string): void;
+  setLocalizationParam(target: EntityId | null, name: string, value: string | number): void;
+  setLocalizationParam(name: string, value: string | number): void;
+  clearLocalizationParams(target?: EntityId | null): void;
+}
+export type ScriptActionSlot = 0 | 1;
+export type ScriptRebindPolicy = "Reject" | "Swap" | "UnbindExisting";
+export interface ScriptRebindState {
+  readonly status: "Idle" | "Listening" | "Completed" | "Canceled" | "Conflict";
+  readonly actionId?: string;
+  readonly slot?: ScriptActionSlot;
+  readonly candidateLabel?: string;
+  readonly conflictingAction?: string;
+  readonly reason?: string;
+}
+export interface ScriptActionInput {
+  isActionPressed(actionId: string): boolean;
+  wasActionJustPressed(actionId: string): boolean;
+  wasActionJustReleased(actionId: string): boolean;
+  wasActionJustCanceled(actionId: string): boolean;
+  isActionMapEnabled(mapName: string): boolean;
+  getActionBindingLabel(actionId: string, slot: ScriptActionSlot): string | null;
+  getRebindState(): ScriptRebindState;
+  setActionMapEnabled(mapName: string, enabled: boolean): void;
+  startInteractiveRebind(actionId: string, slot: ScriptActionSlot, policy?: ScriptRebindPolicy): void;
+  cancelInteractiveRebind(): void;
+  bindAction(actionId: string, slot: ScriptActionSlot, spec: string, policy?: ScriptRebindPolicy): boolean;
+  resetActionBindings(actionId?: string, slot?: ScriptActionSlot): void;
+  saveInputOverrides(): void;
+}
 export interface ScriptHostApi {
+  readonly localization: ScriptLocalization;
+  readonly uiText: ScriptUiTextLocalization;
+  /** Action mapping for the QuickJS runtime. */
+  readonly input: ScriptActionInput;
+  readonly audio: ScriptAudioApi;
   readonly scene: {
     load(pathOrUniqueName: string): boolean;
     loadByIndex(buildIndex: number): boolean;
+    loadAdditive(pathOrUniqueName: string): boolean;
+    loadAdditiveByIndex(buildIndex: number): boolean;
+    unloadAdditive(): boolean;
     current(): ActiveRuntimeScene | null;
+    additive(): ActiveRuntimeScene | null;
     lastError(): { readonly code: string; readonly message: string } | null;
   };
   /** Query during a callback. Direction is normalized and toi is measured in world units. By default only solid targets are included. */
@@ -364,5 +433,6 @@ export type BehaviourModule<F extends Record<string, ScriptFieldSchema> = Record
 } & ThisType<{[K in keyof F]: ScriptFieldTypes[F[K]["type"]]} & Record<string, unknown>>;
 declare global {
   const ME: ScriptHostApi;
+  const Localization: ScriptLocalization;
   const me: ScriptHostApi;
 }

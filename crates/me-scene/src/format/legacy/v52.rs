@@ -1,11 +1,11 @@
-//! Frozen MSCENE52 rkyv layout from rewrite/v2, including 3D particles and independent Sprite rigs.
-
-use super::{Archive, Deserialize};
+//! The particle baseline and audio candidate both shipped an MSCENE52 writer.
+use super::{Archive, Deserialize, common::AudioSourceV51};
 use crate::format::*;
+use me_project::audio_mixer::MixerSnapshotId;
 
 #[derive(Archive, Deserialize)]
-#[cfg_attr(test, derive(Default, rkyv::Serialize))]
-struct EntityV52 {
+#[cfg_attr(test, derive(rkyv::Serialize, Default))]
+struct EntityV52<A> {
     stable_id: u64,
     name: String,
     tag: String,
@@ -24,8 +24,9 @@ struct EntityV52 {
     sprite: Option<SerializedSpriteRenderer>,
     rect_transform: Option<SerializedRectTransform>,
     ui_canvas: Option<SerializedUiCanvas>,
+    /// Standalone scaler. Scalers on Canvas roots are stored in `ui_canvas`.
     canvas_scaler: Option<CanvasScaler>,
-    ui_image: Option<SerializedUiImage>,
+    ui_image: Option<super::UiImageBeforeRenderTexture>,
     ui_text: Option<SerializedUiText>,
     ui_shadow: Option<UiShadow>,
     ui_outline: Option<UiOutline>,
@@ -44,6 +45,7 @@ struct EntityV52 {
     ui_input_field: Option<SerializedUiInputField>,
     ui_navigation: Option<SerializedUiNavigation>,
     scripts: Vec<ScriptSlot>,
+    /// Omitted if the next ID can be inferred from the surviving slots.
     scripts_next_slot_id: Option<u32>,
     light_2d: Option<SerializedLight2D>,
     shadow_caster_2d: Option<SerializedShadowCaster2D>,
@@ -53,7 +55,7 @@ struct EntityV52 {
     ui_slider: Option<SerializedUiSlider>,
     ui_toggle: Option<super::canvas_sprite_swap::ToggleV52>,
     ui_toggle_group: Option<UiToggleGroup>,
-    ui_dropdown: Option<SerializedUiDropdown>,
+    ui_dropdown: Option<super::DropdownBeforeLocalization>,
     ui_canvas_group: Option<SerializedCanvasGroup>,
     fixed_joint_2d: Option<SerializedFixedJoint2D>,
     hinge_joint_2d: Option<SerializedHingeJoint2D>,
@@ -64,8 +66,10 @@ struct EntityV52 {
     collider_3d: Option<Collider3D>,
     fixed_joint_3d: Option<SerializedFixedJoint3D>,
     hinge_joint_3d: Option<SerializedHingeJoint3D>,
-    audio_source: Option<SerializedAudioSource>,
+    audio_source: Option<A>,
     audio_listener: Option<SerializedAudioListener>,
+    /// Authored ID for an in-memory snapshot keyed by ECS handles.
+    #[doc(hidden)]
     #[rkyv(with = rkyv::with::Skip)]
     snapshot_record_id: Option<u64>,
     prefab_link: Option<crate::SerializedPrefabLink>,
@@ -85,22 +89,56 @@ struct EntityV52 {
 
 #[derive(Archive, Deserialize)]
 #[cfg_attr(test, derive(rkyv::Serialize))]
-struct SceneV52 {
+struct ParticleSceneV52 {
     schema_version: u32,
     name: String,
     physics_2d: PhysicsSettings2D,
     physics_3d: PhysicsSettings3D,
-    entities: Vec<EntityV52>,
+    entities: Vec<EntityV52<AudioSourceV51>>,
+}
+
+#[derive(Archive, Deserialize)]
+#[cfg_attr(test, derive(rkyv::Serialize))]
+struct MixerSceneV52 {
+    schema_version: u32,
+    name: String,
+    physics_2d: PhysicsSettings2D,
+    physics_3d: PhysicsSettings3D,
+    audio_startup_snapshot: Option<MixerSnapshotId>,
+    entities: Vec<EntityV52<SerializedAudioSource>>,
 }
 
 pub(in crate::format) fn decode_bin_v52(payload: &[u8]) -> Result<SceneAsset, SceneFormatError> {
-    let scene = rkyv::from_bytes::<SceneV52, rkyv::rancor::Error>(payload).map_err(|error| SceneFormatError::Binary(error.to_string()))?;
-    Ok(SceneAsset {
-        schema_version: scene.schema_version,
-        name: scene.name,
-        physics_2d: scene.physics_2d,
-        physics_3d: scene.physics_3d,
-        entities: scene.entities.into_iter().map(|row| EntityRecord {
+    let particle = rkyv::from_bytes::<ParticleSceneV52, rkyv::rancor::Error>(payload).map_err(binary_error).and_then(|scene| {
+        require_v52(scene.schema_version)?;
+        Ok(SceneAsset {
+            schema_version: 52, name: scene.name, physics_2d: scene.physics_2d, physics_3d: scene.physics_3d,
+            audio_startup_snapshot: None, entities: scene.entities.into_iter().map(Into::into).collect(),
+        })
+    });
+    let mixer = rkyv::from_bytes::<MixerSceneV52, rkyv::rancor::Error>(payload).map_err(binary_error).and_then(|scene| {
+        require_v52(scene.schema_version)?;
+        Ok(SceneAsset {
+            schema_version: 52, name: scene.name, physics_2d: scene.physics_2d, physics_3d: scene.physics_3d,
+            audio_startup_snapshot: scene.audio_startup_snapshot, entities: scene.entities.into_iter().map(Into::into).collect(),
+        })
+    });
+    match (particle, mixer) {
+        (Ok(particle), Ok(mixer)) if particle != mixer => Err(SceneFormatError::Binary("ambiguous MSCENE52 scene layout; recook from the source scene".into())),
+        (Ok(scene), _) | (_, Ok(scene)) => Ok(scene),
+        (Err(particle), Err(mixer)) => Err(SceneFormatError::Binary(format!("invalid MSCENE52 scene (particles: {particle}; mixer: {mixer})"))),
+    }
+}
+
+fn require_v52(version: u32) -> Result<(), SceneFormatError> {
+    if version == 52 { Ok(()) } else { Err(SceneFormatError::UnsupportedVersion(version)) }
+}
+
+fn binary_error(error: rkyv::rancor::Error) -> SceneFormatError { SceneFormatError::Binary(error.to_string()) }
+
+impl<A: Into<SerializedAudioSource>> From<EntityV52<A>> for EntityRecord {
+    fn from(row: EntityV52<A>) -> Self {
+        Self {
             stable_id: row.stable_id,
             name: row.name,
             tag: row.tag,
@@ -120,7 +158,7 @@ pub(in crate::format) fn decode_bin_v52(payload: &[u8]) -> Result<SceneAsset, Sc
             rect_transform: row.rect_transform,
             ui_canvas: row.ui_canvas,
             canvas_scaler: row.canvas_scaler,
-            ui_image: row.ui_image,
+            ui_image: row.ui_image.map(Into::into),
             ui_text: row.ui_text,
             ui_shadow: row.ui_shadow,
             ui_outline: row.ui_outline,
@@ -148,7 +186,7 @@ pub(in crate::format) fn decode_bin_v52(payload: &[u8]) -> Result<SceneAsset, Sc
             ui_slider: row.ui_slider,
             ui_toggle: row.ui_toggle.map(Into::into),
             ui_toggle_group: row.ui_toggle_group,
-            ui_dropdown: row.ui_dropdown,
+            ui_dropdown: row.ui_dropdown.map(Into::into),
             ui_canvas_group: row.ui_canvas_group,
             fixed_joint_2d: row.fixed_joint_2d,
             hinge_joint_2d: row.hinge_joint_2d,
@@ -159,13 +197,13 @@ pub(in crate::format) fn decode_bin_v52(payload: &[u8]) -> Result<SceneAsset, Sc
             collider_3d: row.collider_3d,
             fixed_joint_3d: row.fixed_joint_3d,
             hinge_joint_3d: row.hinge_joint_3d,
-            audio_source: row.audio_source,
+            audio_source: row.audio_source.map(Into::into),
             audio_listener: row.audio_listener,
             snapshot_record_id: row.snapshot_record_id,
             prefab_link: row.prefab_link,
             ui_mask: row.ui_mask,
             sprite_mask_2d: row.sprite_mask_2d,
-            ui_text_links: row.ui_text_links,
+            ui_text_links: row.ui_text_links, localized_text: None, camera_target_texture: None,
             camera_stack_2d: row.camera_stack_2d,
             aspect_ratio_fitter: row.aspect_ratio_fitter,
             lod_group: row.lod_group,
@@ -177,9 +215,12 @@ pub(in crate::format) fn decode_bin_v52(payload: &[u8]) -> Result<SceneAsset, Sc
             shared_sprite_skeleton_2d: None,
             virtual_camera_2d: None, virtual_camera_rig_2d: None,
             area_directional_force_2d: row.area_directional_force_2d,
-        }).collect(),
-    })
+        }
+    }
 }
+
+#[cfg(test)]
+mod tests;
 
 #[cfg(test)]
 #[test]
@@ -200,11 +241,11 @@ fn canvas_sprite_swap_migrates_legacy_ron_and_v52_bin_and_round_trips() {
     let toggle = row.ui_toggle.clone().unwrap();
     assert_eq!(button.transition, SelectableTransition::ColorTint);
     assert_eq!(toggle.transition, SelectableTransition::ColorTint);
-    let old = SceneV52 {
+    let old = ParticleSceneV52 {
         schema_version: 52, name: legacy.name.clone(), physics_2d: Default::default(), physics_3d: Default::default(),
         entities: vec![
             EntityV52 { stable_id: 1, ui_button: Some(button.clone().into()), ui_toggle: Some(toggle.clone().into()), ..Default::default() },
-            EntityV52 { stable_id: 2, parent_id: Some(1), ui_image: legacy.entities[1].ui_image.clone(), ..Default::default() },
+            EntityV52 { stable_id: 2, parent_id: Some(1), ui_image: legacy.entities[1].ui_image.clone().map(Into::into), ..Default::default() },
         ],
     };
     let mut bytes = b"MSCENE52".to_vec();
@@ -245,7 +286,7 @@ fn canvas_sprite_swap_migrates_legacy_ron_and_v52_bin_and_round_trips() {
 fn mscene52_preserves_3d_particles_and_independent_sprite_rig() {
     let rig_guid = me_base::AssetGuid([52; 16]);
     let particles = SerializedParticleSystem3D { rate_per_second: 27.0, sprite_path: "assets/Spark.png".into(), sprite_slice_id: 7, ..Default::default() };
-    let scene = SceneV52 {
+    let scene = ParticleSceneV52 {
         schema_version: 52, name: "MSCENE52".into(), physics_2d: Default::default(), physics_3d: Default::default(),
         entities: vec![EntityV52 {
             stable_id: 7, name: "Emitter with rig".into(), active: true, rotation: [0.0, 0.0, 0.0, 1.0], scale: [1.0; 3],
@@ -269,6 +310,6 @@ fn mscene52_preserves_3d_particles_and_independent_sprite_rig() {
     assert_eq!(skin.rig_path, "assets/Old.spriterig.ron");
     assert!(skin.shared_member.is_none());
     let rewritten = super::super::encode_scene_bin(&decoded).unwrap();
-    assert!(rewritten.starts_with(super::super::SCENE_BIN_MAGIC));
+    assert!(rewritten.starts_with(crate::format::binary::SCENE_BIN_MAGIC));
     assert_eq!(super::super::decode_scene_bin(&rewritten).unwrap(), decoded);
 }

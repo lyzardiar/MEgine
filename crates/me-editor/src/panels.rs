@@ -206,8 +206,8 @@ fn build_hierarchy_section(tree: &mut UiTree, app: &mut App, state: &EditorState
         let (type_q, name_q) = parse_unity_search(&raw_filter);
         let mut hits: Vec<Entity> = nodes
             .iter()
-            .filter(|(_, n)| {
-                let type_ok = match type_q.as_str() { "uimask" => n.image_mask, "mask" => n.image_mask || n.rect_mask, _ => type_q.is_empty() || n.type_tags.contains(&type_q) };
+            .filter(|(entity, n)| {
+                let type_ok = match type_q.as_str() { "loc" | "missingloc" => crate::localization_ui::badge_state(&app.world, **entity).is_some_and(|status| type_q == "loc" || status != 0), "uimask" => n.image_mask, "mask" => n.image_mask || n.rect_mask, _ => type_q.is_empty() || n.type_tags.contains(&type_q) };
                 let name_ok = name_q.is_empty() || n.name.to_ascii_lowercase().contains(&name_q);
                 type_ok && name_ok
             })
@@ -467,6 +467,7 @@ fn build_entity_row(
         let t = kit::text_grow(tree, format!("{id}::lbl"), &n.name, 12.5, lbl_col, FontKind::Sans);
         tree.add_child(r, t);
         if let Some((name, colors)) = &n.group_badge { crate::inspector_canvas_controls::badge(tree, r, &id, name, *colors); }
+        crate::localization_ui::hierarchy_badge(tree, r, &id, &app.world, e, narrow);
         for &(name, colors) in n.controls.iter().filter(|(name, _)| *name == "Mask") { crate::inspector_canvas_controls::badge(tree, r, &id, name, colors); }
         if n.image_mask { crate::inspector_2d::inspector_ui_mask::hierarchy_badge(tree, r, &id, state, app, e, narrow); }
         for &(name, colors) in n.controls.iter().filter(|(name, _)| *name != "Mask") { crate::inspector_canvas_controls::badge(tree, r, &id, name, colors); }
@@ -507,6 +508,8 @@ pub fn asset_icon(e: &DiskAssetEntry, expanded: bool) -> (char, [f32; 4]) {
         (ic::FLAME, pk::PINK)
     } else if e.name.ends_with(".mat.ron") || e.ext == "mat" {
         (ic::CIRCLE, pk::IC_MESH)
+    } else if crate::localization_actions::is_table(&e.path) {
+        (ic::GLOBE, crate::localization_ui::CYAN)
     } else {
         match e.ext.as_str() {
             "glb" | "gltf" | "fbx" | "obj" => (ic::BOX, pk::IC_MODEL),

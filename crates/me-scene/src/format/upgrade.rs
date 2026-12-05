@@ -1,6 +1,6 @@
 //! Convert older scene versions and prepare canonical archive values.
 
-use super::{AUDIO_SCHEMA_VERSION, SCENE_SCHEMA_VERSION, SceneAsset, SceneFormatError, canvas_bindings, canvas_group, font, joints_3d, lighting_2d, particle_record_errors, tilemap};
+use super::{SCENE_SCHEMA_VERSION, SceneAsset, SceneFormatError, canvas_bindings, canvas_group, font, joints_3d, lighting_2d, particle_record_errors, tilemap};
 use super::tilemap::SerializedTilemap;
 use crate::{AnimationTarget2D, RectTransform, UiImage, UiTextOverflow};
 use std::borrow::Cow;
@@ -41,7 +41,6 @@ pub(super) fn upgrade_scene(mut scene: SceneAsset) -> Result<SceneAsset, SceneFo
     let legacy_text = scene.schema_version < TEXT_LINKS_SCHEMA_VERSION;
     let shared_inline_fixture_version = scene.schema_version == TEXT_LINKS_SCHEMA_VERSION - 1;
     let legacy_focus = scene.schema_version < 13;
-    let legacy_audio = scene.schema_version < AUDIO_SCHEMA_VERSION;
     match scene.schema_version {
         SCENE_SCHEMA_VERSION => {}
         3..SCENE_SCHEMA_VERSION => scene.schema_version = SCENE_SCHEMA_VERSION,
@@ -76,10 +75,7 @@ pub(super) fn upgrade_scene(mut scene: SceneAsset) -> Result<SceneAsset, SceneFo
     }
     for record in &mut scene.entities {
         record.ui_image = record.ui_image.take().map(UiImage::normalized);
-        if legacy_audio {
-            record.audio_source = None;
-            record.audio_listener = None;
-        }
+        if let Some(camera) = &mut record.camera_target_texture { camera.set_target(camera.target()); }
         // Transitional inline sprite RON used v33 with explicit rich-text and link fields.
         let transitional_inline_text = shared_inline_fixture_version && record.ui_text.as_ref().is_some_and(crate::UiText::has_inline_sprite_data);
         if legacy_text && !transitional_inline_text {
@@ -110,9 +106,13 @@ pub(crate) fn scene_for_save(scene: &SceneAsset) -> Result<Cow<'_, SceneAsset>, 
         || record.ui_outline.is_some_and(|value| value != value.normalized())
         || record.ui_text.as_ref().is_some_and(font::needs_normalization)
         || record.ui_text_overflow == Some(UiTextOverflow::Legacy)
+        || record.camera_target_texture.as_ref().is_some_and(|camera| {
+            camera.target_guid.is_some_and(|guid| guid.is_zero()) || camera.target_path != camera.target_path.trim()
+        })
         || record.ui_image.as_ref().is_some_and(|image| {
             let fill = image.fill.normalized();
             fill.origin != image.fill.origin || fill.amount.to_bits() != image.fill.amount.to_bits()
+                || image.render_texture_guid.is_some_and(|guid| guid.is_zero()) || image.render_texture_path != image.render_texture_path.trim()
         }));
     if scene.schema_version == SCENE_SCHEMA_VERSION && !normalize
         && scene.entities.iter().all(|record| record.animation_player_2d.is_none() && !record.has_scripts() && !lighting_2d::needs_mask_normalization(record)

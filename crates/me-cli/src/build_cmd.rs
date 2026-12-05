@@ -40,8 +40,12 @@ struct BuildManifest<'a> {
     font_bytes: u64,
     font_sources: std::collections::BTreeMap<&'a str, &'a BTreeSet<String>>,
     font_payload: std::collections::BTreeMap<String, String>,
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    localization_payload: std::collections::BTreeMap<String, String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     audio_mixer_hash: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    input_actions_hash: Option<String>,
 }
 
 pub(crate) fn basic_scene(app: &mut App, name: String) -> me_scene::SceneAsset {
@@ -140,11 +144,15 @@ impl From<BuildError> for String {
 /// Cook a project and assemble a standalone runnable Player directory.
 pub fn build_project(project_dir: &Path, out_dir: &Path, mixer: AudioMixerPack) -> Result<(CookSummary, PathBuf), BuildError> {
     let scenes = PackageScenes::read(project_dir, true)?;
+    let render_textures = crate::render_texture_pkg::RenderTexturePack::collect(project_dir, scenes.iter()).map_err(BuildError::ScenePreflight)?;
     let fonts = FontPack::collect(project_dir, true, scenes.iter())?;
     let (mut summary, payload) = SpritePayload::cook_for_windows(project_dir, &scenes)?;
     summary.fonts_packaged = fonts.count();
     summary.font_bytes = fonts.bytes();
-    Ok(stage_package(out_dir, |stage| publish_desktop(project_dir, stage, summary, payload, &fonts, &scenes, mixer))?)
+    Ok(stage_package(out_dir, |stage| {
+        render_textures.stage(stage).map_err(|error| error.to_string())?;
+        publish_desktop(project_dir, stage, summary, payload, &fonts, &scenes, mixer)
+    })?)
 }
 
 fn publish_desktop(project_dir: &Path, out_dir: &Path, summary: CookSummary, payload: SpritePayload, fonts: &FontPack, scenes: &PackageScenes, mixer: AudioMixerPack) -> Result<(CookSummary, PathBuf), String> {
@@ -162,6 +170,7 @@ fn publish_desktop(project_dir: &Path, out_dir: &Path, summary: CookSummary, pay
     }
 
     let script_root = project_dir.canonicalize().map_err(|error| error.to_string())?;
+    let input_actions_hash = stage_input_actions(&script_root, out_dir)?.as_deref().map(hash_payload_file).transpose()?;
     for (relative, source) in ScriptAssetIndex::source_files(&script_root).map_err(|error| error.to_string())? {
         let relative = Path::new(&relative);
         if !relative.starts_with("scripts") {
@@ -188,6 +197,7 @@ fn publish_desktop(project_dir: &Path, out_dir: &Path, summary: CookSummary, pay
     }
     payload.stage(project_dir, out_dir, &summary)?;
     fonts.stage(out_dir)?;
+    let localization_payload = summary.localization.stage(out_dir)?;
     mixer.stage(out_dir).map_err(|error| format!("{PROJECT_AUDIO_MIXER_REL_PATH}: {error}"))?;
     let mixer_path = out_dir.join(PROJECT_AUDIO_MIXER_REL_PATH);
     let audio_mixer_hash = mixer_path.is_file().then(|| hash_payload_file(&mixer_path)).transpose()?;
@@ -254,13 +264,24 @@ fn publish_desktop(project_dir: &Path, out_dir: &Path, summary: CookSummary, pay
         font_bytes: summary.font_bytes,
         font_sources: fonts.sources(),
         font_payload: fonts.payload_hashes(),
+        localization_payload,
         audio_mixer_hash,
+        input_actions_hash,
     };
     let manifest_path = out_dir.join("build-manifest.ron");
     let ron_str = ron::ser::to_string_pretty(&manifest, ron::ser::PrettyConfig::default())
         .map_err(|e| e.to_string())?;
     std::fs::write(&manifest_path, ron_str).map_err(|e| e.to_string())?;
     Ok((summary, manifest_path))
+}
+
+pub(crate) fn stage_input_actions(project: &Path, output: &Path) -> Result<Option<PathBuf>, String> {
+    let relative = Path::new(me_platform::action_model::INPUT_ACTIONS_PATH);
+    let Some(source) = crate::font_pack::regular_source(project, relative)? else { return Ok(None); };
+    let destination = output.join(relative);
+    std::fs::create_dir_all(destination.parent().expect("input settings directory")).map_err(|error| error.to_string())?;
+    std::fs::copy(&source, &destination).map_err(|error| format!("{}: {error}", source.display()))?;
+    Ok(Some(destination))
 }
 
 fn copy_dir_recursive(src: &Path, dst: &Path, exclude: &BTreeSet<PathBuf>) -> Result<(), String> {
@@ -271,7 +292,7 @@ fn copy_dir_recursive(src: &Path, dst: &Path, exclude: &BTreeSet<PathBuf>) -> Re
         let to = dst.join(entry.file_name());
         if from.is_dir() {
             copy_dir_recursive(&from, &to, exclude)?;
-        } else if from.is_file() && !is_loose_font(&from) {
+        } else if from.is_file() && !is_loose_font(&from) && !crate::render_texture_pkg::loose_render_texture(&from) {
             std::fs::copy(&from, &to).map_err(|e| e.to_string())?;
         }
     }
@@ -303,6 +324,23 @@ pub(crate) fn copy_asset_with_meta(source: &Path, output: &Path) -> Result<(), S
 #[cfg(test)]
 mod script_package_tests {
     use super::*;
+
+    #[test]
+    fn package_input_actions_preserves_bytes_and_accepts_missing_baseline() {
+        let stage = me_project::StagingDir::new(&std::env::temp_dir()).unwrap();
+        let project = stage.path().join("project");
+        let package = stage.path().join("package");
+        let relative = me_platform::action_model::INPUT_ACTIONS_PATH;
+        let source = project.join(relative);
+        assert!(stage_input_actions(&project, &package).unwrap().is_none());
+        assert!(!package.exists());
+        std::fs::create_dir_all(source.parent().unwrap()).unwrap();
+        let bytes = b"\xef\xbb\xbf(\r\n    // keep authored bytes\r\n    maps: [],\r\n)\r\n";
+        std::fs::write(&source, bytes).unwrap();
+        assert_eq!(stage_input_actions(&project, &package).unwrap(), Some(package.join(relative)));
+        assert_eq!(std::fs::read(package.join(relative)).unwrap(), bytes);
+        assert_eq!(std::fs::read(&source).unwrap(), bytes);
+    }
 
     #[test]
     fn typescript_build_packages_guid_sidecars_and_relative_script_dependencies() {

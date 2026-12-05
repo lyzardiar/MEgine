@@ -29,10 +29,14 @@ impl ScriptTime {
 #[derive(Default)]
 #[cfg_attr(not(target_arch = "wasm32"), derive(PartialEq))]
 pub(super) struct Snapshot {
+    pub(super) language: crate::localization_api::LanguageSnapshot,
+    pub(super) localization_available: bool,
     pub(super) names: HashMap<String, Entity>,
     pub(super) input: ScriptInputSample,
     pub(super) entities: HashMap<Entity, EntitySnapshot>,
     pub(super) scene: Option<crate::ActiveRuntimeScene>,
+    pub(super) additive_scene: Option<crate::ActiveRuntimeScene>,
+    scene_tearing_down: bool,
     pub(super) scene_error: Option<(String, String)>,
 }
 
@@ -44,6 +48,7 @@ pub(super) struct EntitySnapshot {
     pub(super) active: bool,
     pub(super) transform: Option<LocalTransform>,
     pub(super) text: Option<String>,
+    pub(super) localizable: bool,
     pub(super) sprite_order: Option<i32>,
     pub(super) sprite_color: Option<[f32; 4]>,
     pub(super) slider_value: Option<f32>,
@@ -63,8 +68,14 @@ impl Snapshot {
         let mut state: SystemState<(me_ecs::Query<(Entity, Option<&HierarchyOrder>)>, SceneHierarchy)> = SystemState::new(world);
         let (query, hierarchy) = state.get(world).expect("optional scene queries are available");
         let mut snapshot = Self { input: world.get_resource::<ScriptGameInput>().map_or_else(ScriptInputSample::default, |input| input.sample().clone()), ..Self::default() };
+        if let Some(runtime) = world.get_resource::<crate::localization_api::LocalizationRuntime>() {
+            snapshot.language = runtime.snapshot();
+            snapshot.localization_available = true;
+        }
         if let Some(queue) = world.get_resource::<crate::SceneSwitchQueue>() {
             snapshot.scene = Some(queue.current.clone());
+            snapshot.additive_scene = queue.additive.clone();
+            snapshot.scene_tearing_down = queue.is_tearing_down();
             snapshot.scene_error = queue.last_error.as_ref().map(|error| (error.code.clone(), error.message.clone()));
         }
         let mut ordered_names = HashMap::new();
@@ -81,6 +92,7 @@ impl Snapshot {
                 active: hierarchy.is_active(entity),
                 transform: world.get::<LocalTransform>(entity).copied(),
                 text: adapter.get_text(world, entity).map(str::to_owned),
+                localizable: adapter.supports_localization(world, entity),
                 sprite_order: adapter.get_sprite_order(world, entity),
                 sprite_color: adapter.get_sprite_color(world, entity),
                 slider_value: adapter.get_slider_value(world, entity),
@@ -101,6 +113,9 @@ impl Snapshot {
 }
 
 pub(super) enum StagedOp {
+    Locale(String),
+    LocalizationDiagnostic(Box<crate::localization_api::Resolution>),
+    LocalizedText(Entity, crate::localization_api::BindingWrite),
     CanvasGroup(Entity, CanvasGroupWrite),
     ImageFill(Entity, ScriptImageFillPatch),
     Position(Entity, [f32; 3]),
@@ -111,21 +126,33 @@ pub(super) enum StagedOp {
     Active(Entity, bool),
     Canvas(Entity, CanvasControlCommand, bool),
     Runtime(Entity, ScriptRuntimeCommand),
+    #[cfg(not(target_arch = "wasm32"))]
+    Audio(crate::ScriptAudioCommand),
     RequestSceneSwitch(crate::SceneSwitchTarget),
 }
 
 impl StagedOp {
-    pub(super) fn target(&self) -> Entity {
+    pub(super) fn target(&self) -> Option<Entity> {
         match self {
-            Self::RequestSceneSwitch(_) => Entity::PLACEHOLDER,
-            Self::CanvasGroup(entity, _) | Self::ImageFill(entity, _) => *entity,
-            Self::Position(entity, _) | Self::Transform(entity, _) | Self::Text(entity, _)
-            | Self::SpriteOrder(entity, _) | Self::SpriteColor(entity, _) | Self::Active(entity, _) | Self::Canvas(entity, _, _) | Self::Runtime(entity, _) => *entity,
+            Self::LocalizedText(entity, _) | Self::CanvasGroup(entity, _) | Self::ImageFill(entity, _) | Self::Position(entity, _) | Self::Transform(entity, _) | Self::Text(entity, _)
+            | Self::SpriteOrder(entity, _) | Self::SpriteColor(entity, _) | Self::Active(entity, _) | Self::Canvas(entity, _, _) | Self::Runtime(entity, _) => Some(*entity),
+            #[cfg(not(target_arch = "wasm32"))]
+            Self::Audio(_) => None,
+            Self::RequestSceneSwitch(_) | Self::Locale(_) | Self::LocalizationDiagnostic(_) => None,
         }
     }
 
     pub(super) fn commit(self, world: &mut World, adapter: &dyn ScriptHostAdapter, snapshot: Option<&mut EntitySnapshot>, layout_changed: Option<&mut bool>) -> bool {
         match self {
+            Self::LocalizationDiagnostic(result) => {
+                if let Some(mut runtime) = world.get_resource_mut::<crate::localization_api::LocalizationRuntime>() { runtime.warn(&result); }
+            }
+            Self::Locale(_) => unreachable!("locale writes update the callback snapshot"),
+            Self::LocalizedText(entity, write) => {
+                if adapter.apply_localized_text(world, entity, write) && let Some(changed) = layout_changed { *changed = true; }
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            Self::Audio(command) => adapter.apply_audio_command(world, command),
             Self::RequestSceneSwitch(address) => {
                 if let Some(mut queue) = world.get_resource_mut::<crate::SceneSwitchQueue>() { queue.request(address); }
             }
@@ -152,10 +179,11 @@ impl StagedOp {
             }
             Self::Text(entity, value) => {
                 let before = layout_changed.as_ref().and_then(|_| adapter.get_text(world, entity)).map(str::to_owned);
+                let was_localized = layout_changed.is_some() && adapter.localization_enabled(world, entity);
                 adapter.set_text(world, entity, value);
                 if snapshot.is_some() || layout_changed.is_some() {
                     let text = adapter.get_text(world, entity);
-                    if let Some(changed) = layout_changed { *changed |= before.as_deref() != text; }
+                    if let Some(changed) = layout_changed { *changed |= was_localized || before.as_deref() != text; }
                     if let Some(snapshot) = snapshot { snapshot.text = text.map(str::to_owned); }
                 }
             }
@@ -223,6 +251,8 @@ pub(crate) struct Invocation {
     pub(super) ops: Vec<StagedOp>,
     pub(super) invalid: Option<String>,
     #[cfg(not(target_arch = "wasm32"))]
+    pub(super) actions: super::actions::ActionTransaction,
+    #[cfg(not(target_arch = "wasm32"))]
     pub(super) reload: Option<super::reload::ReloadAccess>,
     pub logs: Vec<(ScriptLogLevel, String)>,
 }
@@ -230,6 +260,19 @@ pub(crate) struct Invocation {
 impl Invocation {
     pub fn invalid(&self) -> Option<&str> { self.invalid.as_deref() }
     pub fn operation_count(&self) -> usize { self.ops.len() }
+
+    pub(super) fn request_scene_switch(&mut self, target: impl FnOnce() -> Option<crate::SceneSwitchTarget>) -> bool {
+        if self.snapshot.scene_tearing_down {
+            tracing::warn!("SceneSwitchIgnoredDuringTeardown");
+            return false;
+        }
+        if self.snapshot.scene.is_none() { return false; }
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.reload.is_some() { return false; }
+        let Some(target) = target() else { return false; };
+        self.ops.push(StagedOp::RequestSceneSwitch(target));
+        true
+    }
 
     pub fn stage_pod(&mut self, bytes: &[u8]) -> Result<usize, crate::ScriptError> {
         use me_ecs::{OP_SET_LOCAL_POSITION, OP_SET_LOCAL_TRANSFORM, SetPositionCommand, SetTransformCommand};
@@ -305,7 +348,10 @@ impl HostBridge {
 
     pub fn begin(&mut self, world: &mut World, adapter: &dyn ScriptHostAdapter, entity: Option<Entity>) -> u32 {
         let snapshot = self.snapshot.get_or_insert_with(|| Rc::new(Snapshot::capture(world, adapter))).clone();
-        self.begin_snapshot(snapshot, entity)
+        let token = self.begin_snapshot(snapshot, entity);
+        #[cfg(not(target_arch = "wasm32"))]
+        self.capture_actions(world);
+        token
     }
 
     pub(super) fn begin_snapshot(&mut self, snapshot: Rc<Snapshot>, entity: Option<Entity>) -> u32 {
@@ -313,6 +359,8 @@ impl HostBridge {
         self.next_token = token;
         let invocation = Invocation {
             token, entity, snapshot, ops: Vec::new(), invalid: None, logs: Vec::new(),
+            #[cfg(not(target_arch = "wasm32"))]
+            actions: super::actions::ActionTransaction::default(),
             #[cfg(not(target_arch = "wasm32"))]
             reload: None,
         };
@@ -322,6 +370,8 @@ impl HostBridge {
     }
 
     pub fn commit(&mut self, invocation: Invocation, world: &mut World, adapter: &dyn ScriptHostAdapter, slot_key: Option<(u64, u32)>) -> CommitOutcome {
+        #[cfg(not(target_arch = "wasm32"))]
+        invocation.actions.commit(world);
         let Invocation { snapshot, ops, .. } = invocation;
         drop(snapshot);
         if ops.is_empty() { return CommitOutcome::default(); }
@@ -332,7 +382,12 @@ impl HostBridge {
         let mut canvas_group_changed = false;
         let mut layout_changed = world.get_resource::<CanvasLinkLayoutChanged>().map(|changed| changed.0);
         for op in ops {
-            if let StagedOp::Canvas(entity, command, notify) = op {
+            if let StagedOp::Locale(tag) = op {
+                if let Some(mut runtime) = world.get_resource_mut::<crate::localization_api::LocalizationRuntime>() {
+                    runtime.set_locale(&tag);
+                    if let Some(snapshot) = cached.as_deref_mut() { snapshot.language = runtime.snapshot(); }
+                }
+            } else if let StagedOp::Canvas(entity, command, notify) = op {
                 let replaces_options = matches!(command, CanvasControlCommand::SetDropdownOptions(_));
                 let changes = adapter.apply_canvas_control(world, entity, command);
                 if let Some(changed) = &mut layout_changed { *changed |= replaces_options || !changes.is_empty(); }
@@ -360,7 +415,7 @@ impl HostBridge {
                     None => {}
                 }
             } else {
-                let entity = cached.as_deref_mut().and_then(|snapshot| snapshot.entities.get_mut(&op.target()));
+                let entity = cached.as_deref_mut().and_then(|snapshot| snapshot.entities.get_mut(&op.target()?));
                 outcome.active_changed |= op.commit(world, adapter, entity, layout_changed.as_mut().filter(|changed| !**changed));
             }
         }
@@ -374,5 +429,12 @@ impl HostBridge {
 
     pub fn finish(&self) -> Invocation {
         self.current.borrow_mut().take().expect("script invocation was started")
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn capture_actions(&self, world: &World) {
+        if let Some(state) = world.get_resource::<crate::ScriptActionState>() {
+            self.current.borrow_mut().as_mut().expect("active invocation").actions.capture(state);
+        }
     }
 }

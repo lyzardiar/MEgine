@@ -3,7 +3,7 @@
 use crate::{CanvasOwner, CanvasRuntime, CanvasScreenPresentation, canvas_text_overflow_report::TextOverflowEventTrace};
 use me_app::{App, Time};
 use me_base::Vec3;
-use me_ecs::{Entity, LocalTransform, SceneActive, SceneRecordId, World};
+use me_ecs::{Entity, LocalTransform, SceneActive, SceneRecordId, World, WorldTransform};
 use me_render::{Camera3D, CameraProjection, CameraStack2D, CameraStackColor2D, CameraStackMode2D, CameraStackTarget2D, ExtractedScene, PixelPerfectCamera2D, RuntimeEntityBinding, ScreenCameraTarget2D, ScreenCameraTargets2D, VirtualCamera2D, VirtualCameraOutput2D, VirtualCameraRig2D};
 use me_scene::{SceneOp, TransactionBatch, TransactionLog, scene_record_id, virtual_camera_2d::VirtualCameraDiagnostics2D};
 use serde::Deserialize;
@@ -62,6 +62,7 @@ pub enum Phase { Down, Up }
 pub struct Edits {
     journal: TransactionLog,
     deleted: Vec<(u64, Entity)>,
+    slot_reuse: Option<Value>,
 }
 
 pub fn load(path: &Path) -> Result<(Scenario, PathBuf), String> {
@@ -85,6 +86,8 @@ fn binding(world: &mut World, id: u64) -> Result<RuntimeEntityBinding, String> {
 }
 
 impl Edits {
+    pub fn take_slot_reuse(&mut self) -> Option<Value> { self.slot_reuse.take() }
+
     pub fn apply(&mut self, world: &mut World, action: &Action) -> Result<(), String> {
         match *action {
             Action::Priority { id, value } => { let owner = entity(world, id)?; component::<VirtualCamera2D>(world, owner)?.priority = value; }
@@ -110,9 +113,25 @@ impl Edits {
                 entity(world, id)?;
             }
             Action::SpawnReusingSlot { removed_id, id, xy } => {
-                let (_, removed) = self.deleted.iter().find(|entry| entry.0 == removed_id).ok_or("no matching deleted record")?;
-                let replacement = world.spawn((SceneRecordId(id), LocalTransform::from_translation(Vec3::new(xy[0], xy[1], 0.0)))).id();
-                if replacement.index() != removed.index() || replacement == *removed { return Err("replacement did not reuse the deleted ECS index with a new generation".into()); }
+                let &(_, removed) = self.deleted.iter().find(|entry| entry.0 == removed_id).ok_or("no matching deleted record")?;
+                // Bevy batches recycled indices. Release enough scratch entities to publish the deletion to its allocator.
+                let scratch: Vec<_> = (0..129).map(|_| world.spawn_empty().id()).collect();
+                for entity in scratch { world.despawn(entity); }
+                let mut held = Vec::new();
+                let replacement = (0..4096).find_map(|_| {
+                    let entity = world.entity_allocator().alloc();
+                    if entity.index() == removed.index() { return Some(entity); }
+                    held.push(entity);
+                    None
+                });
+                world.entity_allocator_mut().free_many(&held);
+                let replacement = replacement.filter(|entity| entity.generation() != removed.generation())
+                    .ok_or("replacement did not reuse the deleted ECS index with a new generation")?;
+                world.spawn_at(replacement, (SceneRecordId(id), SceneActive(true), WorldTransform::IDENTITY,
+                    LocalTransform::from_translation(Vec3::new(xy[0], xy[1], 0.0)))).map_err(|error| error.to_string())?;
+                self.slot_reuse = Some(json!({"removed_id": removed_id, "replacement_id": id,
+                    "removed_index": removed.index_u32(), "replacement_index": replacement.index_u32(),
+                    "removed_generation": removed.generation().to_bits(), "replacement_generation": replacement.generation().to_bits()}));
             }
             Action::PixelPerfect { id, value, reference_resolution, assets_pixels_per_unit } => {
                 let owner = entity(world, id)?;
@@ -174,7 +193,7 @@ impl Evidence {
             world.resource_scope(|world, scene: me_ecs::Mut<ExtractedScene>| CanvasScreenPresentation::build(world, &scene,
                 CameraStackTarget2D { size: last_extent, max_texture_side: limit, has_depth: true }))
         } else { None };
-        let plan = presented.or(suspended.as_deref());
+        let plan = if extent.contains(&0) { suspended.as_deref() } else { presented };
         let active_plan = plan.filter(|presentation| presentation.plan.mode() == CameraStackMode2D::Stacked);
         let member = plan.and_then(|presentation| presentation.plan.members().first())
             .filter(|member| member.entity().is_some_and(|entity| world.get::<CameraStack2D>(entity).is_some()));

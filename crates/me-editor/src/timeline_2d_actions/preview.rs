@@ -43,6 +43,10 @@ pub(crate) fn begin_play(state: &mut EditorState, app: &mut App) {
     state.anim2d.finish_key_edit_drag(true);
     super::events::cancel_drag(state);
     state.anim2d.suspended = state.anim2d.preview.take();
+    begin_fixed_runtime(state, app);
+}
+
+pub(crate) fn begin_fixed_runtime(state: &mut EditorState, app: &mut App) {
     crate::inspector_skin2d::refresh_rigs(state, app);
     shared_parts::refresh(state, app, true);
     if app.world.query::<&AnimationPlayer2D>().iter(&app.world).next().is_none()

@@ -27,7 +27,7 @@ pub(crate) fn spawn_records(
     Ok(spawn_prepared_records(world, records, schema_version, root_offset, external_targets, external_binding_ids, document_ids, tilemaps))
 }
 
-pub(super) fn spawn_prepared_records(
+pub(crate) fn spawn_prepared_records(
     world: &mut World,
     records: &[EntityRecord],
     schema_version: u32,
@@ -112,7 +112,6 @@ pub(super) fn spawn_prepared_records(
         joints.insert(&mut owner);
         joints_3d.insert(&mut owner);
         if let Some(follow) = follow { owner.insert(follow); }
-        if let Some(camera) = rec.virtual_camera_2d { owner.insert(camera); }
         if let Some(rig) = virtual_rig { owner.insert(rig); }
         if let Some(stack) = stack { owner.insert(stack); }
         if let Some(lod) = lod { owner.insert(lod); }
@@ -151,6 +150,7 @@ pub(crate) fn spawn_record(world: &mut World, rec: &EntityRecord, sibling_index:
     if let Some(c) = &rec.camera {
         cmd.insert(*c);
     }
+    if let Some(camera) = rec.virtual_camera_2d { cmd.insert(camera); }
     if let Some(l) = &rec.dir_light {
         cmd.insert(DirectionalLight {
             color: l.color,
@@ -182,9 +182,11 @@ pub(crate) fn spawn_record(world: &mut World, rec: &EntityRecord, sibling_index:
     if let Some(rect) = rec.rect_transform { cmd.insert(rect.normalized()); }
     if let Some(canvas) = rec.ui_canvas { cmd.insert(canvas.into_components()); }
     if let Some(scaler) = rec.canvas_scaler { cmd.insert(scaler); }
+    if let Some(target) = &rec.camera_target_texture { cmd.insert(target.clone()); }
     if let Some(image) = &rec.ui_image { cmd.insert(image.clone().normalized()); }
     if let Some(text) = &rec.ui_text { cmd.insert(font::normalize_ui_text_fonts(text.clone())); }
     if let Some(mode) = UiTextOverflow::canonical(rec.ui_text_overflow) { cmd.insert(mode); }
+    if let Some(binding) = &rec.localized_text { cmd.insert(binding.clone()); }
     if let Some(links) = &rec.ui_text_links { cmd.insert(links.clone()); }
     if let Some(shadow) = rec.ui_shadow { cmd.insert(shadow.normalized()); }
     if let Some(outline) = rec.ui_outline { cmd.insert(outline.normalized()); }

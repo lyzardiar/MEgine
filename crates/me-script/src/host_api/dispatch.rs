@@ -8,6 +8,8 @@ use me_ecs::{Entity, LocalTransform};
 use rquickjs::{Array, Ctx, Exception, FromJs, IntoJs, Object, Value};
 use std::cell::RefCell;
 
+mod localization;
+
 pub(super) fn dispatch<'js>(ctx: &Ctx<'js>, current: &RefCell<Option<Invocation>>, token: u32, op: &str, a: Option<Value<'js>>, b: Option<Value<'js>>, notify: Option<Value<'js>>) -> rquickjs::Result<Value<'js>> {
     let (entity, snapshot, reload) = {
         let active = current.borrow();
@@ -17,6 +19,9 @@ pub(super) fn dispatch<'js>(ctx: &Ctx<'js>, current: &RefCell<Option<Invocation>
     };
     let overlay = reload.as_ref().and_then(super::reload::ReloadAccess::overlay);
     let a = a.unwrap_or_else(|| Value::new_undefined(ctx.clone()));
+    if op.starts_with("localization.") || op.starts_with("uiText.") {
+        return localization::dispatch(ctx, current, op, a, b, notify, entity, &snapshot);
+    }
     if op.starts_with("scene.") {
         return scene_api(ctx, current, op, a, &snapshot);
     }
@@ -138,14 +143,17 @@ pub(super) fn dispatch<'js>(ctx: &Ctx<'js>, current: &RefCell<Option<Invocation>
 }
 
 pub(super) fn is_write(op: &str, value_supplied: bool) -> bool {
-    value_supplied || op.starts_with("set") || matches!(op, "snapCameraFollow" | "replayAnimation" | "consumeCanvasInput" | "scene.load" | "scene.loadByIndex")
+    if let Some(op) = op.strip_prefix("audio.") { return op.starts_with("set") || op == "transitionToSnapshot"; }
+    if op.starts_with("localization.") { return op == "localization.setLocale"; }
+    value_supplied || op.starts_with("uiText.") || op.starts_with("set") || matches!(op, "snapCameraFollow" | "replayAnimation" | "consumeCanvasInput" | "scene.load" | "scene.loadByIndex")
 }
 
 fn scene_api<'js>(ctx: &Ctx<'js>, current: &RefCell<Option<Invocation>>, op: &str, value: Value<'js>, snapshot: &Snapshot) -> rquickjs::Result<Value<'js>> {
     use crate::SceneSwitchTarget;
     match op {
-        "scene.current" => {
-            let Some(scene) = &snapshot.scene else { return Ok(Value::new_null(ctx.clone())); };
+        "scene.current" | "scene.additive" => {
+            let scene = if op == "scene.current" { &snapshot.scene } else { &snapshot.additive_scene };
+            let Some(scene) = scene else { return Ok(Value::new_null(ctx.clone())); };
             let object = Object::new(ctx.clone())?;
             object.set("name", scene.name.as_str())?;
             object.set("path", scene.path.as_str())?;
@@ -160,20 +168,14 @@ fn scene_api<'js>(ctx: &Ctx<'js>, current: &RefCell<Option<Invocation>>, op: &st
             object.set("message", message.as_str())?;
             Ok(object.into_value())
         }
-        "scene.load" | "scene.loadByIndex" => {
+        "scene.load" | "scene.loadByIndex" | "scene.loadAdditive" | "scene.loadAdditiveByIndex" | "scene.unloadAdditive" => {
             let mut active = current.borrow_mut();
             let invocation = active.as_mut().unwrap();
-            if snapshot.scene.is_none() || invocation.reload.is_some() { return false.into_js(ctx); }
-            let address = if op == "scene.load" {
-                let Ok(path) = String::from_js(ctx, value) else { return false.into_js(ctx); };
-                if path.len() > MAX_TEXT_BYTES || me_project::relative_path(std::path::Path::new(&path)).is_err() { return false.into_js(ctx); }
-                SceneSwitchTarget::PathOrName(path)
-            } else {
-                let Some(index) = value.as_number().filter(|index| *index >= 0.0 && *index <= f64::from(u32::MAX) && index.fract() == 0.0) else { return false.into_js(ctx); };
-                SceneSwitchTarget::Index(index as u32)
-            };
-            invocation.ops.push(StagedOp::RequestSceneSwitch(address));
-            true.into_js(ctx)
+            invocation.request_scene_switch(|| match op {
+                "scene.load" | "scene.loadAdditive" => SceneSwitchTarget::script_path(String::from_js(ctx, value).ok()?, op == "scene.loadAdditive"),
+                "scene.loadByIndex" | "scene.loadAdditiveByIndex" => SceneSwitchTarget::script_index(value.as_number()?, op == "scene.loadAdditiveByIndex"),
+                _ => Some(SceneSwitchTarget::UnloadAdditive),
+            }).into_js(ctx)
         }
         _ => Err(Exception::throw_type(ctx, "unknown scene operation")),
     }

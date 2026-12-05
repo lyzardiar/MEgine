@@ -199,7 +199,7 @@ impl CanvasAutoLayout {
         let node = &nodes[index];
         if let Some(label) = world.get::<UiText>(node.entity).filter(|_| node.children.is_empty()) {
             let intrinsic = self.text.entry(node.entity).or_default();
-            let (display, layout, edit) = text_inputs.overrides.get(&node.entity).map_or_else(|| (&*label.text, canvas_text_layout(label, false), false), |value| value.parts());
+            let (display, layout, edit) = text_inputs.overrides.get(&node.entity).map_or_else(|| (crate::canvas_localization::effective_ui_text(world, node.entity).unwrap_or_default(), canvas_text_layout(label, false), false), |value| value.parts());
             let width = (axis == 1 && layout.wrap).then(|| node.local.size().x.max(1.0));
             let metrics = if let Some(parsed) = text_inputs.markup.get(&node.entity) {
                 fonts.measure_rich(node.entity, label, parsed, layout, width)

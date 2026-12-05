@@ -7,7 +7,7 @@
 pub mod animation_2d;
 pub mod sprite_parts_2d;
 mod audio;
-pub use audio::{SerializedAudioListener, SerializedAudioSource};
+pub use audio::{SceneStartupSnapshot, SerializedAudioListener, SerializedAudioSource};
 mod canvas;
 mod canvas_group;
 pub use animation_2d::{AnimationDriver2D, AnimationPlayer2D, AnimationTarget2D, RuntimeAnimationTarget2D, SerializedAnimationBinding2D, SerializedAnimationPlayer2D};
@@ -23,6 +23,8 @@ pub mod format;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod scene_switch;
 pub mod vfs_io;
+mod render_texture_binding;
+pub use me_render::{CameraTargetTexture, RenderTextureFrameState, RenderTextureState, RenderTextureStatus};
 pub use vfs_io::{SceneVfsError, load_scene_from_vfs, restore_scene_from_vfs};
 pub mod prefab_image_fill;
 pub mod prefab_diff;
@@ -56,6 +58,8 @@ pub use canvas::{ButtonClickBinding, CanvasCameraBinding, CanvasRenderMode, Canv
 mod canvas_effects;
 pub use canvas_effects::{UiOutline, UiShadow};
 mod canvas_text_links;
+pub mod localization;
+pub use localization::{LocalizedParamValue, LocalizedTextBinding, StringTableRef};
 pub use canvas_text_links::{TextLinkClickBinding, UiTextLinks};
 mod canvas_inline_sprites;
 pub use canvas_inline_sprites::{InlineSpriteBinding, InlineSpriteBindingError, InlineSpriteRef, MAX_INLINE_SPRITE_ALT_BYTES, MAX_INLINE_SPRITE_BINDINGS, MAX_INLINE_SPRITE_KEY_BYTES, is_valid_inline_sprite_key};

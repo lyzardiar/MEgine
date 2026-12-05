@@ -2,13 +2,22 @@
 
 use crate::{DropdownOption, SceneName, UiButton, UiCanvas, UiDropdown, UiImage, UiSlider, UiText, UiToggle, animation_2d::AnimationRuntime2D, normalize_dropdown_value, normalize_slider, record_keys::record_id};
 use me_base::Vec2;
+#[cfg(not(target_arch = "wasm32"))]
+use me_audio::{AudioEngine, AudioSource, MixerCurve, MixerGroupId, MixerGroupRef};
+#[cfg(not(target_arch = "wasm32"))]
+use me_base::AssetGuid;
 use me_ecs::{Entity, ParentEntity, World};
 use me_physics::{FixedJoint2D, HingeJoint2D, JointKind2D, PhysicsEventKind, PhysicsEvents2D, PhysicsWorld2D, RigidBody2D, RuntimeBodyBinding, effective_joint_gizmo_2d};
 use me_render::{Light2D, Light2DKind, SpriteRenderer};
+use me_script::localization_api::{BindingWrite, Param};
 use me_script::{CanvasControlCommand, CanvasControlValue, CanvasValueChange, ScriptBodyMotion2D, ScriptCanvasState, ScriptFixedJoint2D, ScriptGameInput, ScriptHingeJoint2D, ScriptHostAdapter, ScriptImageFillPatch, ScriptImageFillState, ScriptRuntimeCommand};
+#[cfg(not(target_arch = "wasm32"))]
+use me_script::{ScriptAudioCommand, ScriptAudioCurve, ScriptAudioGroup};
 
 mod physics_3d;
 mod joints_3d;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod audio_tests;
 
 pub struct SceneScriptHost;
 
@@ -94,6 +103,57 @@ mod tests {
 }
 
 impl ScriptHostAdapter for SceneScriptHost {
+    #[cfg(not(target_arch = "wasm32"))]
+    fn resolve_audio_group(&self, world: &World, key: &str) -> Option<ScriptAudioGroup> {
+        let group = world.get_non_send::<AudioEngine>()?.mixer_group(key)?;
+        Some(ScriptAudioGroup { id: group.id.0, name: group.name_hint })
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn audio_group_state(&self, world: &World, id: AssetGuid) -> Option<(f32, bool)> {
+        let engine = world.get_non_send::<AudioEngine>()?;
+        let id = MixerGroupId(id);
+        Some((engine.mixer_group_volume(id)?, engine.mixer_group_muted(id)?))
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn resolve_audio_snapshot(&self, world: &World, key: &str) -> Option<AssetGuid> {
+        let (id, _) = world.get_non_send::<AudioEngine>()?.mixer_snapshot(key)?;
+        Some(id.0)
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn active_audio_snapshot(&self, world: &World) -> Option<(String, AssetGuid, bool)> {
+        let engine = world.get_non_send::<AudioEngine>()?;
+        let (id, name) = engine.active_mixer_snapshot();
+        Some((name.into(), id.0, engine.is_snapshot_transitioning()))
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn audio_source_group(&self, world: &World, entity: Entity) -> Option<Option<AssetGuid>> {
+        Some(world.get::<AudioSource>(entity)?.output_group.as_ref().map(|group| group.id.0))
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn apply_audio_command(&self, world: &mut World, command: ScriptAudioCommand) {
+        if let ScriptAudioCommand::SetSourceGroup(entity, group) = command {
+            let next = group.map(|group| MixerGroupRef { id: MixerGroupId(group.id), name_hint: group.name });
+            if let Some(mut source) = world.get_mut::<AudioSource>(entity) && source.output_group != next { source.output_group = next; }
+            return;
+        }
+        let Some(mut engine) = world.get_non_send_mut::<AudioEngine>() else { return; };
+        let result = match command {
+            ScriptAudioCommand::SetVolume(id, volume, fade) => engine.set_mixer_group_volume(MixerGroupId(id), volume, fade),
+            ScriptAudioCommand::SetMute(id, muted, fade) => engine.set_mixer_group_muted(MixerGroupId(id), muted, fade),
+            ScriptAudioCommand::Transition(id, duration, curve) => {
+                let curve = match curve { ScriptAudioCurve::Linear => MixerCurve::LinearAmplitude, ScriptAudioCurve::SmoothStep => MixerCurve::SmoothStep, ScriptAudioCurve::EqualPower => MixerCurve::EqualPower };
+                engine.transition_to_snapshot(&id.to_string(), duration, curve)
+            }
+            ScriptAudioCommand::SetSourceGroup(..) => unreachable!("source group handled before borrowing AudioEngine"),
+        };
+        if let Err(error) = result { tracing::warn!(%error, "validated script audio command failed to commit"); }
+    }
+
     fn entity_name<'w>(&self, world: &'w World, entity: Entity) -> Option<&'w str> {
         world.get::<SceneName>(entity).map(|name| name.0.as_str())
     }
@@ -114,9 +174,42 @@ impl ScriptHostAdapter for SceneScriptHost {
         world.get::<SpriteRenderer>(entity).map(|sprite| sprite.color)
     }
 
-    fn set_text(&self, world: &mut World, entity: Entity, value: String) {
-        if let Some(mut text) = world.get_mut::<UiText>(entity) { text.text = value; }
+    fn supports_localization(&self, world: &World, entity: Entity) -> bool { world.get::<UiText>(entity).is_some() }
+
+    fn localization_enabled(&self, world: &World, entity: Entity) -> bool {
+        world.get::<crate::LocalizedTextBinding>(entity).is_some_and(|binding| binding.enabled)
     }
+
+    fn apply_localized_text(&self, world: &mut World, entity: Entity, write: BindingWrite) -> bool {
+        use crate::{LocalizedParamValue, LocalizedTextBinding};
+        if !self.supports_localization(world, entity) { return false; }
+        let old = world.get::<LocalizedTextBinding>(entity);
+        let mut binding = old.cloned().unwrap_or_default();
+        match write {
+            BindingWrite::Key(key) => {
+                if binding.key != key || key.is_empty() { binding.entry_id = None; }
+                binding.key = key;
+                binding.enabled = true;
+            }
+            BindingWrite::Param(name, param) => {
+                let value = match param {
+                    Param::Text(text) => LocalizedParamValue::Text(text),
+                    Param::Int(value) => LocalizedParamValue::Int(value),
+                    Param::Float { value, precision } => LocalizedParamValue::Float { value, precision },
+                };
+                binding.params.insert(name, value);
+            }
+            BindingWrite::ClearParams => {
+                if binding.params.is_empty() { return false; }
+                binding.params.clear();
+            }
+        }
+        if old == Some(&binding) { return false; }
+        world.entity_mut(entity).insert(binding);
+        true
+    }
+
+    fn set_text(&self, world: &mut World, entity: Entity, value: String) { crate::localization::set_literal_text(world, entity, value); }
 
     fn set_sprite_order(&self, world: &mut World, entity: Entity, order: i32) {
         if let Some(mut sprite) = world.get_mut::<SpriteRenderer>(entity) { sprite.order_in_layer = order; }
@@ -380,7 +473,7 @@ impl ScriptHostAdapter for SceneScriptHost {
                 if let Some(mut dropdown) = world.get_mut::<UiDropdown>(entity) {
                     dropdown.options = options.into_iter().map(|option| DropdownOption {
                         text: option.text, interactable: option.interactable, sprite_guid: option.sprite_guid,
-                        sprite_path: option.sprite_path, sprite_slice_id: option.sprite_slice_id,
+                        sprite_path: option.sprite_path, sprite_slice_id: option.sprite_slice_id, localization_key: String::new(),
                     }).collect();
                     dropdown.value = dropdown.effective_value();
                 }

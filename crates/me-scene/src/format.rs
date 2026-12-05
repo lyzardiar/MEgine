@@ -39,6 +39,8 @@ mod audio_tests;
 pub use crate::skinning_3d::SerializedSkinnedMesh3D;
 pub(crate) mod camera_follow;
 pub(crate) mod camera_stack;
+#[cfg(test)]
+mod render_texture_tests;
 pub(crate) mod lod_group;
 pub(crate) mod composite_2d;
 pub use composite_2d::SerializedCompositeMember2D;
@@ -85,7 +87,7 @@ mod sprite_mask_tests;
 mod sprite_skin_2d_tests;
 mod upgrade;
 pub use sprite_skin_2d::SerializedSpriteSkin2D;
-use spawn::spawn_prepared_records;
+pub(crate) use spawn::spawn_prepared_records;
 pub(crate) use spawn::{spawn_record, spawn_records};
 pub(crate) use upgrade::scene_for_save;
 use upgrade::upgrade_scene;
@@ -158,8 +160,7 @@ pub type SerializedUiButton = UiButton;
 pub type SerializedRectMask2D = RectMask2D;
 pub type SerializedUiMask = UiMask;
 
-const AUDIO_SCHEMA_VERSION: u32 = 25;
-pub const SCENE_SCHEMA_VERSION: u32 = 55;
+pub const SCENE_SCHEMA_VERSION: u32 = 58;
 
 #[derive(Component, Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct SceneName(pub String);
@@ -428,6 +429,10 @@ pub struct EntityRecord {
     pub virtual_camera_rig_2d: Option<SerializedVirtualCameraRig2D>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shared_sprite_skeleton_2d: Option<SharedSpriteSkeleton2D>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub localized_text: Option<crate::LocalizedTextBinding>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub camera_target_texture: Option<crate::CameraTargetTexture>,
 }
 
 #[derive(
@@ -440,6 +445,9 @@ pub struct SceneAsset {
     pub physics_2d: PhysicsSettings2D,
     #[serde(default)]
     pub physics_3d: PhysicsSettings3D,
+    /// Explicit initial mixer snapshot override, resolved by the scene load caller.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audio_startup_snapshot: Option<me_project::audio_mixer::MixerSnapshotId>,
     pub entities: Vec<EntityRecord>,
 }
 
@@ -535,6 +543,7 @@ pub(crate) fn capture_scene(world: &mut World, name: String, id_of: impl Fn(&Wor
         name,
         physics_2d: world.get_resource::<PhysicsSettings2D>().copied().unwrap_or_default(),
         physics_3d: world.get_resource::<PhysicsSettings3D>().copied().unwrap_or_default(),
+        audio_startup_snapshot: world.get_resource::<crate::SceneStartupSnapshot>().map(|snapshot| snapshot.0),
         entities: entities.into_iter().map(|(_, record)| record).collect(),
     }
 }
@@ -643,6 +652,8 @@ fn snapshot_record(world: &World, row: <SceneRecordData as QueryData>::Item<'_, 
         ui_mask: world.get::<UiMask>(e).copied(),
         sprite_mask_2d: world.get::<SerializedSpriteMask2D>(e).cloned(),
         ui_text_links: world.get::<UiTextLinks>(e).cloned(),
+        localized_text: world.get::<crate::LocalizedTextBinding>(e).cloned(),
+        camera_target_texture: world.get::<crate::CameraTargetTexture>(e).cloned(),
         lod_group: world.get::<me_render::LodGroup>(e).map(|group| lod_group::capture(world, group, target_id)),
         composite_collider_2d: world.get::<CompositeCollider2D>(e).copied(),
         composite_member_2d: world.get::<CompositeMember2D>(e).map(|member| composite_2d::capture(world, *member, target_id)),
@@ -678,10 +689,19 @@ pub fn validate_scene_for_restore(scene: &SceneAsset) -> Result<(), SceneFormatE
 
 pub fn try_restore_scene_snapshot(world: &mut World, scene: &SceneAsset) -> Result<HashMap<u64, Entity>, SceneFormatError> {
     let tilemaps = tilemap::prepare_records(&scene.entities)?;
+    Ok(restore_prepared_scene(world, scene, tilemaps))
+}
+
+pub(crate) fn restore_prepared_scene(world: &mut World, scene: &SceneAsset, tilemaps: Vec<Option<me_ecs::tilemap::Tilemap>>) -> HashMap<u64, Entity> {
     for err in scene.entities.iter().flat_map(particle_record_errors) {
         tracing::warn!(%err, "invalid particle emitter retained for repair");
     }
     me_audio::stop_all_scene_voices(world);
+    if let Some(snapshot) = scene.audio_startup_snapshot {
+        world.insert_resource(crate::SceneStartupSnapshot(snapshot));
+    } else {
+        world.remove_resource::<crate::SceneStartupSnapshot>();
+    }
     AnimationRuntime2D::stop(world);
     reset_particle_simulation_2d(world);
     reset_particle_simulation_3d(world);
@@ -705,7 +725,11 @@ pub fn try_restore_scene_snapshot(world: &mut World, scene: &SceneAsset) -> Resu
     } else {
         set_physics_settings_3d(world, scene.physics_3d);
     }
-    Ok(spawn_prepared_records(world, &scene.entities, scene.schema_version, None, None, None, None, tilemaps))
+    spawn_prepared_records(world, &scene.entities, scene.schema_version, None, None, None, None, tilemaps)
+}
+
+pub(crate) fn prepare_scene_records(scene: &SceneAsset) -> Result<Vec<Option<me_ecs::tilemap::Tilemap>>, SceneFormatError> {
+    tilemap::prepare_records(&scene.entities)
 }
 
 pub fn instantiate_prefab(
@@ -758,7 +782,8 @@ pub fn instantiate_prefab_with_map(world: &mut World, prefab: &PrefabAsset, root
 
 /// Prepare canonical RON for a destination, or return `None` to keep an unchanged text scene's bytes.
 pub fn prepare_scene_ron_save(path: &Path, scene: &SceneAsset) -> Result<Option<String>, SceneFormatError> {
-    let scene = scene_for_save(scene)?;
+    let mut scene = scene_for_save(scene)?;
+    crate::render_texture_binding::refresh_for_save(path, &mut scene);
     let text = ron::ser::to_string_pretty(scene.as_ref(), ron::ser::PrettyConfig::default())?;
     let preserve_bytes = scene.entities.iter().any(|record| record.ui_text.is_some()) && upgrade::matches_existing_scene_ron(path, &text);
     Ok((!preserve_bytes).then_some(text))
@@ -774,7 +799,7 @@ pub fn save_scene_ron(path: &Path, scene: &SceneAsset) -> Result<(), SceneFormat
 }
 
 pub fn load_scene_ron(path: &Path) -> Result<SceneAsset, SceneFormatError> {
-    decode_scene_ron(&std::fs::read_to_string(path)?)
+    decode_scene_ron(&std::fs::read_to_string(path)?).map(|scene| crate::render_texture_binding::backfill_for_load(path, scene))
 }
 
 pub(crate) fn decode_scene_ron(text: &str) -> Result<SceneAsset, SceneFormatError> {

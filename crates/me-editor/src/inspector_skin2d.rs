@@ -103,6 +103,7 @@ pub(crate) struct State {
     pub textures: std::cell::RefCell<TextureCache>,
     tab_fields: std::cell::RefCell<Vec<(String, UiRect)>>,
     tab_body: std::cell::Cell<Option<UiRect>>,
+    pub(crate) stop_focus_first: bool,
     reveal: Option<String>,
     rig_stamp: Option<(u64, Vec<BindingStamp>)>,
     disk_stamp: Vec<DiskStamp>,
@@ -114,7 +115,7 @@ pub(crate) struct State {
 impl Default for State {
     fn default() -> Self {
         Self { swap: Default::default(), drafts: HashMap::new(), brush: Default::default(), inspect_asset: false, show_bones: true, show_wire: false, expanded: HashSet::new(), bone: None,
-            textures: Default::default(), tab_fields: Default::default(), tab_body: Default::default(), reveal: None,
+            textures: Default::default(), tab_fields: Default::default(), tab_body: Default::default(), stop_focus_first: false, reveal: None,
             rig_stamp: None, disk_stamp: Vec::new(), checked: None, faults: HashSet::new(), revision: 0 }
     }
 }

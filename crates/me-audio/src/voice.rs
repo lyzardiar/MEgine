@@ -1,12 +1,12 @@
 use crate::{
     AudioBus, AudioClipRef, AudioError, AudioSessionMode, AudioSource,
-    BusState, PlaybackState, VoiceId, VoiceLimitPolicy, VoiceParams, VoiceTelemetry, sanitize_pitch,
-    mixer::Mixer, render_sound::{Input, Shared, VoiceSound},
+    MixerGroupId, MixerGroupRef, PlaybackState, VoiceId, VoiceLimitPolicy, VoiceParams, VoiceTelemetry, sanitize_pitch,
+    mixer_graph::Mixer, voice_routing::ActiveRoute, render_sound::{Input, Shared, VoiceSound},
     residency::{Clip, Residency, StaticKey}, streaming::{STREAM_VOICE_LIMIT, StreamLease, StreamPool, unpack},
 };
 use kira::{Frame, sound::static_sound::StaticSoundData};
 use me_ecs::Entity;
-use std::{cmp::Reverse, collections::{HashMap, HashSet, VecDeque}, sync::{Arc, atomic::Ordering::{Acquire, Relaxed}}};
+use std::{cmp::Reverse, collections::{HashMap, HashSet, VecDeque}, sync::{Arc, Mutex, atomic::Ordering::{Acquire, Relaxed}}};
 
 pub const VOICE_LIMIT: usize = 32;
 
@@ -19,6 +19,7 @@ pub(crate) struct Voice {
     params: VoiceParams,
     shared: Arc<Shared>,
     stream: Option<StreamLease>,
+    route: ActiveRoute,
     pub(crate) paused_by_editor_session: bool,
 }
 
@@ -46,7 +47,8 @@ pub struct AudioStats {
 
 pub struct AudioEngine {
     pub(crate) mixer: Mixer,
-    pub(crate) buses: [BusState; 4],
+    pub(crate) mixer_diagnostics: crate::mixer_session::MixerDiagnostics,
+    pub(crate) mixer_backup: Option<crate::mixer_session::MixerBackup>,
     pub(crate) editor_mute: bool,
     pub(crate) residency: Residency,
     pub(crate) streams: StreamPool,
@@ -69,11 +71,15 @@ pub struct AudioEngine {
     pub(crate) device_loss: bool,
     pub(crate) commands: HashMap<Entity, crate::scene::VoiceCommands>,
     pub(crate) last_app_frame: u64,
-    pub(crate) mock_capture: VecDeque<f32>,
     pub(crate) mock_capture_limit: usize,
 }
 
 impl AudioEngine {
+    pub fn mixer_voice_routes(&self) -> impl Iterator<Item = MixerGroupId> + '_ {
+        self.voices.values().filter(|voice| voice.owner != Owner::Preview && voice.shared.state() != PlaybackState::Stopped)
+            .map(|voice| voice.route.group)
+    }
+
     pub fn set_voice_limit_policy(&mut self, policy: VoiceLimitPolicy) { self.policy = policy; }
 
     fn resolve_named(&mut self, id: &str, built_in_only: bool) -> Result<Clip, AudioError> {
@@ -92,20 +98,29 @@ impl AudioEngine {
 
     pub fn play_clip(&mut self, id: &str, linear_gain: f32, pan: f32, pitch: f64) -> Result<(), AudioError> {
         let clip = self.resolve_named(id, false)?;
-        self.play(Owner::Detached, clip, VoiceParams { volume: linear_gain, pan, pitch, ..Default::default() }).map(|_| ())
+        self.play(Owner::Detached, clip, VoiceParams { volume: linear_gain, pan, pitch, ..Default::default() }, None).map(|_| ())
     }
 
     pub fn play_ref(&mut self, clip: &AudioClipRef, params: VoiceParams) -> Result<VoiceId, AudioError> {
         let clip = self.resolve(clip, "")?;
-        self.play(Owner::Detached, clip, params)
+        self.play(Owner::Detached, clip, params, None)
     }
 
-    pub fn play_preview(&mut self, clip: &AudioClipRef, mut params: VoiceParams) -> Result<VoiceId, AudioError> {
+    pub fn play_preview(&mut self, clip: &AudioClipRef, params: VoiceParams) -> Result<VoiceId, AudioError> {
+        self.play_preview_routed(clip, params, None)
+    }
+
+    /// Replace the Edit session's preview voice and mix it through the given group.
+    pub fn play_group_preview(&mut self, clip: &AudioClipRef, params: VoiceParams, group: MixerGroupRef) -> Result<VoiceId, AudioError> {
+        self.play_preview_routed(clip, params, Some(group))
+    }
+
+    fn play_preview_routed(&mut self, clip: &AudioClipRef, mut params: VoiceParams, binding: Option<MixerGroupRef>) -> Result<VoiceId, AudioError> {
         self.stop_preview();
         if self.session != AudioSessionMode::Edit { return Err(AudioError::InvalidSession); }
         params.bus = AudioBus::Master;
         let clip = self.resolve(clip, "")?;
-        self.play(Owner::Preview, clip, params)
+        self.play(Owner::Preview, clip, params, binding)
     }
 
     pub fn preview_slot(&self) -> Option<VoiceId> { self.preview_slot }
@@ -114,19 +129,19 @@ impl AudioEngine {
     pub fn play_entity_voice(&mut self, entity: Entity, source: &AudioSource, gain: f32, pan: f32) -> Result<VoiceId, AudioError> {
         self.stop_entity_voice(entity);
         let clip = self.resolve(&source.clip, &source.clip_id)?;
-        self.play(Owner::Entity(entity), clip, VoiceParams::from_source(source, gain, pan))
+        self.play(Owner::Entity(entity), clip, VoiceParams::from_source(source, gain, pan), source.output_group.clone())
     }
 
-    fn play(&mut self, owner: Owner, clip: Clip, params: VoiceParams) -> Result<VoiceId, AudioError> {
+    fn play(&mut self, owner: Owner, clip: Clip, params: VoiceParams, binding: Option<MixerGroupRef>) -> Result<VoiceId, AudioError> {
         self.reap_finished();
         let params = params.sanitized();
         if clip.frames() == 0 || clip.sample_rate() == 0 { return Err(AudioError::UnsupportedFormat { clip_id: "static".into(), detail: "empty clip or zero rate".into() }); }
         self.reserve(&clip, params)?;
         let id = VoiceId(self.ordinal.wrapping_add(1));
-        let paused = owner != Owner::Preview && self.session_paused && !self.session_stepping;
+        let paused = owner != Owner::Preview && self.session_paused && (!self.session_stepping || !self.is_headless());
         let position = if paused { PlaybackState::Paused } else { PlaybackState::Playing };
-        let mut voice = self.start_voice(owner, clip, params, Restart { state: position, ..Default::default() })?;
-        voice.paused_by_editor_session = paused;
+        let mut voice = self.start_voice(owner, clip, params, binding, Restart { state: position, ..Default::default() })?;
+        voice.set_session_suspended(paused);
         self.ordinal = id.0;
         self.totals.played_count += 1;
         match owner {
@@ -141,7 +156,7 @@ impl AudioEngine {
     fn reserve(&mut self, clip: &Clip, params: VoiceParams) -> Result<(), AudioError> {
         let stream_full = matches!(clip, Clip::File(..)) && self.active_stream_count() >= STREAM_VOICE_LIMIT;
         if !stream_full && self.active_voice_count() < VOICE_LIMIT { return Ok(()); }
-        let buses = self.buses;
+        let buses = AudioBus::ALL.map(|bus| self.bus_state(bus));
         let master = if self.editor_mute { 0.0 } else { buses[0].effective_gain() };
         let weight = |params: VoiceParams| {
             let gain = params.volume * master * if params.bus == AudioBus::Master { 1.0 } else { buses[params.bus as usize].effective_gain() };
@@ -163,7 +178,7 @@ impl AudioEngine {
         Err(AudioError::VoiceLimitExceeded { pool, active, limit })
     }
 
-    fn start_voice(&mut self, owner: Owner, clip: Clip, params: VoiceParams, restart: Restart) -> Result<Voice, AudioError> {
+    fn start_voice(&mut self, owner: Owner, clip: Clip, params: VoiceParams, binding: Option<MixerGroupRef>, restart: Restart) -> Result<Voice, AudioError> {
         let region = params.region(clip.frames());
         if let Some([start, end]) = params.loop_region.filter(|_| params.looping) {
             if start >= end.min(clip.frames()) { tracing::warn!(start, end, frames = clip.frames(), "invalid audio loop range; using the entire clip"); }
@@ -179,28 +194,34 @@ impl AudioEngine {
             }
         };
         let sound = VoiceSound { shared: shared.clone(), input, rate: clip.sample_rate(), total: clip.frames(), region, initial: (params.volume, params.pan, params.pitch), crossfade: restart.crossfade };
-        if let Err(error) = self.mixer.play(params.bus, owner == Owner::Preview, sound) {
+        let pcm = Arc::new(Mutex::new(sound.into_render()));
+        let group = self.resolve_source_group(params.bus, binding.as_ref());
+        let direct_preview = owner == Owner::Preview && binding.is_none();
+        let route = ActiveRoute::new(&self.mixer, pcm, group, binding, direct_preview);
+        if let Err(error) = route.attach(&mut self.mixer) {
             if let Some(stream) = stream { self.streams.close(stream); }
             return Err(error);
         }
-        Ok(Voice { owner, clip, params, shared, stream, paused_by_editor_session: false })
+        Ok(Voice { owner, clip, params, shared, stream, route, paused_by_editor_session: false })
     }
 
     pub fn pause_voice(&mut self, id: VoiceId) {
+        let session_paused = self.session_paused && (!self.session_stepping || !self.is_headless());
         if let Some(voice) = self.voices.get_mut(&id) {
-            if voice.shared.state() == PlaybackState::Playing || (self.session_paused && !self.session_stepping) {
-                voice.paused_by_editor_session = false;
+            if voice.shared.state() == PlaybackState::Playing || session_paused {
+                voice.set_session_suspended(false);
                 voice.pause();
             }
         }
     }
 
     pub fn resume_voice(&mut self, id: VoiceId) {
+        let session_paused = self.session_paused && (!self.session_stepping || !self.is_headless());
         if let Some(voice) = self.voices.get_mut(&id) {
-            if self.session_paused && !self.session_stepping && voice.owner != Owner::Preview {
-                if voice.shared.state() == PlaybackState::Paused { voice.paused_by_editor_session = true; }
+            if session_paused && voice.owner != Owner::Preview {
+                if voice.shared.state() == PlaybackState::Paused { voice.set_session_suspended(true); }
             } else {
-                voice.paused_by_editor_session = false;
+                voice.set_session_suspended(false);
                 voice.resume();
             }
         }
@@ -239,7 +260,7 @@ impl AudioEngine {
         self.recent.push_back((telemetry, owner));
     }
 
-    pub fn stop_preview(&mut self) { if let Some(id) = self.preview_slot { self.stop_voice(id); } }
+    pub fn stop_preview(&mut self) { if let Some(id) = self.preview_slot { self.stop(id, false); } }
     pub fn stop_entity_voice(&mut self, entity: Entity) { if let Some(id) = self.entity_voice(entity) { self.stop_voice(id); } }
 
     pub fn stop_all_voices(&mut self) {
@@ -265,15 +286,28 @@ impl AudioEngine {
     }
 
     pub fn update_voice(&mut self, id: VoiceId, params: VoiceParams) -> Result<(), AudioError> {
-        let Some(voice) = self.voices.get_mut(&id) else { return Ok(()); };
+        let binding = self.voices.get(&id).and_then(|voice| voice.route.binding.clone());
+        self.update_bound_voice(id, params, binding.as_ref())
+    }
+
+    pub(crate) fn update_bound_voice(&mut self, id: VoiceId, params: VoiceParams, binding: Option<&MixerGroupRef>) -> Result<(), AudioError> {
+        let Some(voice) = self.voices.get(&id) else { return Ok(()); };
         let mut params = params.sanitized();
-        if voice.owner == Owner::Preview { params.bus = AudioBus::Master; }
+        if voice.preview() { params.bus = AudioBus::Master; }
+        let same_binding = voice.route.binding.as_ref() == binding;
+        let group = if voice.preview() || (same_binding && params.bus == voice.params.bus) { voice.route.group }
+            else { self.resolve_source_group(params.bus, binding) };
+        let voice = self.voices.get_mut(&id).unwrap();
         let total = voice.clip.frames();
-        if params.bus != voice.params.bus || params.region(total) != voice.params.region(total) {
+        if params.region(total) != voice.params.region(total) {
+            if !same_binding { voice.route.binding = binding.cloned(); }
             let state = voice.shared.state();
             let position = normalize_position(voice.shared.position() as u64, total, params.region(total)).unwrap_or(0);
             return self.rebind(id, position as f64, params, state, true);
         }
+        if voice.route.group != group { voice.route.select(&mut self.mixer, group, 240)?; }
+        if !same_binding { voice.route.binding = binding.cloned(); }
+        voice.params.bus = params.bus;
         voice.params.priority = params.priority;
         if (params.volume - voice.params.volume).abs() > 0.0001 || (params.pan - voice.params.pan).abs() > 0.0001 || (params.pitch - voice.params.pitch).abs() > 0.00001 {
             voice.shared.params(params.volume, params.pan, params.pitch);
@@ -286,9 +320,9 @@ impl AudioEngine {
         let (old, telemetry) = self.remove_voice(id, false, false).unwrap();
         let mut restart = Restart { position, state, loops: telemetry.loop_count, underruns: telemetry.underrun_count, crossfade: None };
         if crossfade && state == PlaybackState::Playing { restart.crossfade = Some(unpack(old.shared.last.load(Acquire))); }
-        match self.start_voice(old.owner, old.clip, params, restart) {
+        match self.start_voice(old.owner, old.clip, params, old.route.binding, restart) {
             Ok(mut voice) => {
-                voice.paused_by_editor_session = old.paused_by_editor_session;
+                voice.set_session_suspended(old.paused_by_editor_session);
                 match voice.owner {
                     Owner::Entity(entity) => { self.entities.insert(entity, id); }
                     Owner::Preview => self.preview_slot = Some(id),
@@ -345,14 +379,26 @@ impl AudioEngine {
 
     pub(crate) fn switch_mixer(&mut self, mixer: Mixer) {
         self.streams.stop_worker();
+        let samples = self.mixer.headless().map(|backend| backend.take_capture());
+        let same_graph = self.mixer.same_render_state(&mixer);
         self.mixer = mixer;
+        if let Some(backend) = self.mixer.headless() {
+            backend.set_capture_capacity(self.mock_capture_limit);
+            if let Some(samples) = samples { backend.restore_capture(samples); }
+        }
         self.reap_finished();
         let mut ids: Vec<_> = self.voices.keys().copied().collect();
         ids.sort_unstable();
         for id in ids {
             let voice = &self.voices[&id];
-            if let Err(error) = self.rebind(id, voice.shared.position(), voice.params, voice.shared.state(), false) {
-                tracing::warn!(error = %error, voice = id.0, "failed to restore an audio voice after device switch");
+            let binding = voice.route.binding.clone();
+            let bus = voice.params.bus;
+            let group = self.resolve_source_group(bus, binding.as_ref());
+            let voice = self.voices.get_mut(&id).unwrap();
+            let result = if same_graph { voice.route.attach(&mut self.mixer) } else { voice.restore_route(&mut self.mixer, group) };
+            if let Err(error) = result {
+                self.stop(id, false);
+                tracing::warn!(%error, voice = id.0, "failed to restore an audio voice after mixer switch");
             }
         }
     }
@@ -362,6 +408,11 @@ impl AudioEngine {
 impl Voice {
     pub(crate) fn resident_clip(&self) -> &Clip { &self.clip }
     pub(crate) fn reserved_stream_bytes(&self) -> usize { self.stream.as_ref().map_or(0, StreamLease::reserved_bytes) }
+
+    pub(crate) fn set_session_suspended(&mut self, suspended: bool) {
+        self.paused_by_editor_session = suspended;
+        self.shared.session_suspended.store(suspended, std::sync::atomic::Ordering::Release);
+    }
 
     pub(crate) fn pause(&self) {
         if self.shared.state() == PlaybackState::Playing {
@@ -421,5 +472,17 @@ impl VoiceParams {
         self.pan = if self.pan.is_finite() { self.pan.clamp(-1.0, 1.0) } else { 0.0 };
         self.pitch = sanitize_pitch(self.pitch);
         self
+    }
+}
+impl Voice {
+    fn restore_route(&mut self, mixer: &mut Mixer, group: MixerGroupId) -> Result<(), AudioError> {
+        let previous = self.route.group;
+        let initial = if mixer.slot(previous).is_some() { previous } else { group };
+        let direct_preview = self.preview() && self.route.binding.is_none();
+        let route = ActiveRoute::new(mixer, self.route.pcm.clone(), initial, self.route.binding.clone(), direct_preview);
+        route.attach(mixer)?;
+        self.route = route;
+        if initial != group { self.route.select(mixer, group, 480)?; }
+        Ok(())
     }
 }

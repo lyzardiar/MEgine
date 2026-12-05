@@ -1,5 +1,6 @@
 //! Frozen MSCENE29 layout from 44c7b6b1.
 
+use super::common::AudioSourceV51;
 use super::v9::GridV9;
 use super::v22::ImageV22;
 use super::v11::SlotV11;
@@ -56,7 +57,7 @@ struct EntityV29 {
     ui_slider: Option<SerializedUiSlider>,
     ui_toggle: Option<super::canvas_sprite_swap::ToggleV52>,
     ui_toggle_group: Option<UiToggleGroup>,
-    ui_dropdown: Option<SerializedUiDropdown>,
+    ui_dropdown: Option<super::DropdownBeforeLocalization>,
     ui_canvas_group: Option<SerializedCanvasGroup>,
     fixed_joint_2d: Option<SerializedFixedJoint2D>,
     hinge_joint_2d: Option<SerializedHingeJoint2D>,
@@ -67,7 +68,7 @@ struct EntityV29 {
     collider_3d: Option<Collider3D>,
     fixed_joint_3d: Option<SerializedFixedJoint3D>,
     hinge_joint_3d: Option<SerializedHingeJoint3D>,
-    audio_source: Option<SerializedAudioSource>,
+    audio_source: Option<AudioSourceV51>,
     audio_listener: Option<SerializedAudioListener>,
     /// Authored ID for an in-memory snapshot keyed by ECS handles.
     #[doc(hidden)]
@@ -89,7 +90,7 @@ pub(in crate::format) fn decode_bin_v29(payload: &[u8]) -> Result<SceneAsset, Sc
     let scene = rkyv::from_bytes::<SceneV29, Error>(payload).map_err(|error| SceneFormatError::Binary(error.to_string()))?;
     if scene.schema_version != 29 { return Err(SceneFormatError::UnsupportedVersion(scene.schema_version)); }
     Ok(SceneAsset {
-        schema_version: scene.schema_version, name: scene.name, physics_2d: scene.physics_2d, physics_3d: scene.physics_3d,
+        schema_version: scene.schema_version, name: scene.name, physics_2d: scene.physics_2d, physics_3d: scene.physics_3d, audio_startup_snapshot: None,
         entities: scene.entities.into_iter().map(|row| EntityRecord { trail_renderer_2d: None, particle_system_3d: None, sorting_group: None, shared_sprite_skeleton_2d: None, virtual_camera_2d: None, virtual_camera_rig_2d: None, area_directional_force_2d: None,
             stable_id: row.stable_id,
             name: row.name,
@@ -135,13 +136,13 @@ pub(in crate::format) fn decode_bin_v29(payload: &[u8]) -> Result<SceneAsset, Sc
             ui_slider: row.ui_slider,
             ui_toggle: row.ui_toggle.map(Into::into),
             ui_toggle_group: row.ui_toggle_group,
-            ui_dropdown: row.ui_dropdown,
+            ui_dropdown: row.ui_dropdown.map(Into::into),
             ui_canvas_group: row.ui_canvas_group,
             ui_shadow: None,
             ui_outline: None,
             ui_mask: None,
             sprite_mask_2d: None,
-            ui_text_links: None,
+            ui_text_links: None, localized_text: None, camera_target_texture: None,
             camera_stack_2d: None,
             fixed_joint_2d: row.fixed_joint_2d,
             hinge_joint_2d: row.hinge_joint_2d,
@@ -152,7 +153,7 @@ pub(in crate::format) fn decode_bin_v29(payload: &[u8]) -> Result<SceneAsset, Sc
             collider_3d: row.collider_3d,
             fixed_joint_3d: row.fixed_joint_3d,
             hinge_joint_3d: row.hinge_joint_3d,
-            audio_source: row.audio_source,
+            audio_source: row.audio_source.map(Into::into),
             audio_listener: row.audio_listener,
             snapshot_record_id: row.snapshot_record_id,
             prefab_link: row.prefab_link,

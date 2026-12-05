@@ -5,20 +5,43 @@ use me_asset::{AssetError, AssetMeta, AudioAssetIndex, CookCache, CookedAudioCli
 use me_audio::{AudioClipRef, AudioEngine, AudioFileClip, AudioListener, AudioSource};
 use me_base::AssetGuid;
 use me_ecs::{Entity, Resource, World, bevy_ecs};
-use std::{collections::BTreeMap, fs, path::{Path, PathBuf}};
+use me_project::audio_mixer::MixerSnapshotId;
+use std::{collections::{BTreeMap, BTreeSet}, fs, path::{Path, PathBuf}};
 
 #[derive(Default, Resource)]
-struct MountedAudio(Vec<AssetGuid>);
+struct MountedAudio {
+    clips: BTreeSet<AssetGuid>,
+    hosts: Vec<Entity>,
+}
+
+#[derive(Resource)]
+struct ProjectMixerLoaded;
 
 pub(crate) fn engine(world: &World) -> &AudioEngine { world.non_send::<AudioEngine>() }
 
 pub(crate) fn engine_mut(world: &mut World) -> &mut AudioEngine { world.non_send_mut::<AudioEngine>().into_inner() }
 
-pub(crate) fn begin(app: &mut App, project: &Path, copy_to: Option<&Path>) {
-    begin_world(&mut app.world, project, copy_to);
+fn load_project_mixer(world: &mut World, project: &Path) -> Result<(), String> {
+    if !world.contains_resource::<ProjectMixerLoaded>() {
+        engine_mut(world).load_project_mixer(project).map_err(|error| error.to_string())?;
+        world.insert_resource(ProjectMixerLoaded);
+    }
+    Ok(())
 }
 
-pub(crate) fn begin_world(world: &mut World, project: &Path, copy_to: Option<&Path>) {
+pub(crate) fn begin(app: &mut App, project: &Path, copy_to: Option<&Path>) -> Result<(), String> {
+    let world = &mut app.world;
+    load_project_mixer(world, project)?;
+    me_audio::begin_play_session(world);
+    if let Some(startup) = world.get_resource::<me_scene::SceneStartupSnapshot>().map(|snapshot| snapshot.0) {
+        engine_mut(world).reset_mixer_for_scene(Some(startup)).map_err(|error| error.to_string())?;
+    }
+    sync_world(world, project, copy_to);
+    Ok(())
+}
+
+/// Reconcile clip mounts and removed voices without restarting the play session.
+pub(crate) fn sync_world(world: &mut World, project: &Path, copy_to: Option<&Path>) {
     let refs = world.query::<&AudioSource>().iter(world).filter_map(|source| match &source.clip {
         AudioClipRef::Asset { guid, path } => Some((*guid, path.clone())),
         _ => None,
@@ -26,8 +49,18 @@ pub(crate) fn begin_world(world: &mut World, project: &Path, copy_to: Option<&Pa
     let hosts: Vec<_> = world.query_filtered::<Entity, me_ecs::bevy_ecs::query::Or<(me_ecs::With<AudioSource>, me_ecs::With<AudioListener>)>>()
         .iter(world).filter_map(|entity| me_scene::scene_record_id(world, entity).map(|id| (entity, id))).collect();
     let mut index = None;
-    let mut mounted = MountedAudio::default();
+    let mut mounted = world.remove_resource::<MountedAudio>().unwrap_or_default();
+    let audio = engine_mut(world);
+    for entity in mounted.hosts.drain(..).filter(|entity| !hosts.iter().any(|(host, _)| host == entity)) {
+        audio.stop_entity_voice(entity);
+    }
+    mounted.clips.retain(|guid| {
+        let keep = refs.contains_key(guid);
+        if !keep { audio.unregister_file_clip(*guid); }
+        keep
+    });
     for (guid, hint) in refs {
+        if mounted.clips.contains(&guid) { continue; }
         let result = backing(project, &mut index, guid, &hint).and_then(|cooked| {
             let path = match copy_to {
                 Some(root) => copy_file(project, &cooked.path, root)?,
@@ -36,13 +69,15 @@ pub(crate) fn begin_world(world: &mut World, project: &Path, copy_to: Option<&Pa
             engine_mut(world).register_file_clip(AudioFileClip::new(cooked.header, path, cooked.payload_offset)).map_err(|err| err.to_string())
         });
         match result {
-            Ok(()) => mounted.0.push(guid),
+            Ok(()) => { mounted.clips.insert(guid); }
             Err(error) => tracing::warn!(%guid, path = %hint, %error, "Player could not mount audio clip"),
         }
     }
     let audio = engine_mut(world);
-    for (entity, id) in hosts { audio.set_listener_record_id(entity, id); }
-    me_audio::begin_play_session(world);
+    for (entity, id) in hosts {
+        audio.set_listener_record_id(entity, id);
+        mounted.hosts.push(entity);
+    }
     world.insert_resource(mounted);
 }
 
@@ -69,15 +104,17 @@ pub(crate) fn copy_file(project: &Path, source: &Path, staged: &Path) -> Result<
     Ok(path)
 }
 
-pub(crate) fn release_scene(world: &mut World) {
+pub(crate) fn reset_for_scene(world: &mut World, project: &Path, startup: Option<MixerSnapshotId>) -> Result<(), String> {
     me_audio::stop_all_scene_voices(world);
     unmount(world);
+    load_project_mixer(world, project)?;
+    engine_mut(world).reset_mixer_for_scene(startup).map_err(|error| error.to_string())
 }
 
 fn unmount(world: &mut World) {
     if let Some(mounted) = world.remove_resource::<MountedAudio>() {
         let audio = engine_mut(world);
-        for guid in mounted.0 { audio.unregister_file_clip(guid); }
+        for guid in mounted.clips { audio.unregister_file_clip(guid); }
     }
 }
 

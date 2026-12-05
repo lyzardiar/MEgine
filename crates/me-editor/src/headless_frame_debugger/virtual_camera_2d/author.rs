@@ -3,7 +3,7 @@ use crate::{inspector_virtual_camera_2d::preview_view, keyboard::EditorKeyInput}
 use me_ecs::{Entity, World};
 use me_render::{CameraFollow2D, RuntimeEntityBinding, SceneEntityBinding, VirtualCamera2D, VirtualCameraRig2D};
 use me_scene::{SceneOp, TransactionBatch, TransactionLog, scene_record_id, format::{self, SceneAsset}};
-use me_ui::{DockNode, DockTab, SplitAxis, UiRect};
+use me_ui::{DockNode, DockTab, SplitAxis, UiRect, UiTree, WidgetKind};
 use serde_json::{Value, json};
 use std::path::Path;
 use winit::{dpi::PhysicalPosition, event::{ElementState, MouseButton, MouseScrollDelta}, keyboard::{KeyCode, ModifiersState}};
@@ -18,12 +18,18 @@ impl AuthorReplay {
         if operation == "select_base" {
             let world = &mut editor.app.world;
             let (base, rig) = world.query::<(Entity, &VirtualCameraRig2D)>().iter(world).next().ok_or("fixture needs a rig")?;
+            let bound = rig.cameras.map(binding_id);
             let base = scene_record_id(world, base).ok_or("fixture rig has no record ID")?;
-            let [Some(a), Some(b)] = rig.cameras.map(binding_id) else { return Err("fixture needs two camera references".into()); };
-            self.selection = Some((base, [a, b]));
+            let ids = if let [Some(a), Some(b)] = bound { [a, b] } else {
+                let mut ids: Vec<_> = world.query::<(Entity, &VirtualCamera2D)>().iter(world).filter_map(|(entity, _)| scene_record_id(world, entity)).collect();
+                ids.sort_unstable();
+                ids[..].try_into().map_err(|_| "unbound fixture needs exactly two virtual cameras")?
+            };
+            self.selection = Some((base, ids));
             let tabs = |id: &str, title: &str| Box::new(DockNode::Tabs { tabs: vec![DockTab::new(id, title, true)], active: 0 });
             editor.state.show_activity_bar = false;
             editor.state.game_maximize_on_play = false;
+            editor.state.viewport_tab = crate::state::ViewportTab::Game;
             editor.state.dock.main = DockNode::Split { axis: SplitAxis::Horizontal, ratio: 0.60,
                 first: tabs("game_view", "Game"), second: tabs("inspector", "Inspector") };
             editor.state.dock.maximized = None;
@@ -33,6 +39,7 @@ impl AuthorReplay {
         let mut extra = json!({});
         let no_mods = ModifiersState::empty();
         match operation {
+            "observe" => {}
             "select_base" => select(editor, base)?,
             "preview_0" => click(editor, "Preview")?,
             "preview_2" => { click(editor, "Next")?; click(editor, "Next")?; }
@@ -48,12 +55,7 @@ impl AuthorReplay {
                 editor.key(KeyCode::End, no_mods);
             }
             "duration_drag" => {
-                let [x, y] = point(editor, "Duration")?;
-                for (x, edge) in [(x, ElementState::Pressed), (x + 8.0, ElementState::Released)] {
-                    let tree = editor.tree();
-                    editor.controls.handle_cursor_moved(x, y, Some(&tree), &mut editor.state, &mut editor.app);
-                    editor.controls.handle_mouse_button(MouseButton::Left, edge, &tree, &mut editor.state, &mut editor.app, Some(&mut editor.compositor.scene_renderer));
-                }
+                drag_duration(editor, 8.0, false)?;
             }
             "undo" => editor.key(KeyCode::KeyZ, ModifiersState::CONTROL),
             "redo" => editor.key(KeyCode::KeyY, ModifiersState::CONTROL),
@@ -74,9 +76,15 @@ impl AuthorReplay {
                 select(editor, base)?;
             }
             "delete_reference" => {
-                select(editor, ids[1])?;
-                editor.state.delete_selected(&mut editor.app);
-                select(editor, base)?;
+                let entity = replay::entity(&mut editor.app.world, ids[1])?;
+                editor.state.commit_tx(&mut editor.app, TransactionBatch { label: "Delete virtual camera fixture".into(),
+                    ops: vec![SceneOp::Despawn { entity_bits: entity.to_bits() }] }).ok_or("could not delete fixture camera")?;
+            }
+            "spawn_same_name" => {
+                let id = 220;
+                let entity = editor.app.world.spawn((me_ecs::SceneRecordId(id), me_scene::SceneName(format!("Virtual{}", ids[1])),
+                    me_ecs::LocalTransform::IDENTITY, VirtualCamera2D::default())).id();
+                extra["replacement_id"] = json!(scene_record_id(&editor.app.world, entity));
             }
             "roundtrip" => {
                 let scene = document(editor);
@@ -90,19 +98,58 @@ impl AuthorReplay {
             }
             "legacy" => {
                 let mut scene = format::load_scene_ron(&saved)?;
-                scene.schema_version = 1;
+                // MSCENE52 predates virtual cameras and is still accepted by the RON loader.
+                scene.schema_version = 52;
                 for row in &mut scene.entities { row.virtual_camera_2d = None; row.virtual_camera_rig_2d = None; }
                 let path = output.join("author-legacy.mscene.ron");
                 std::fs::write(&path, ron::to_string(&scene)?)?;
                 let mut world = World::new();
                 let map = format::try_restore_scene_snapshot(&mut world, &format::load_scene_ron(&path)?)?;
                 let base = *map.get(&base).ok_or("legacy scene has no Base")?;
-                extra = json!({"legacy_has_rig": world.get::<VirtualCameraRig2D>(base).is_some(), "legacy_pose": me_scene::virtual_camera_2d::base_view(&world, base, false)});
+                extra = json!({"legacy_source_version": scene.schema_version, "legacy_has_rig": world.get::<VirtualCameraRig2D>(base).is_some(),
+                    "legacy_has_virtual_camera": world.query::<&VirtualCamera2D>().iter(&world).next().is_some(), "legacy_pose": me_scene::virtual_camera_2d::base_view(&world, base, false)});
             }
             "prefab_copy" => extra = remap(document(editor), base, ids)?,
+            "select_b" => select(editor, ids[1])?,
+            "select_rig" => select(editor, base)?,
+            "drag_duration_8" => drag_duration(editor, 16.0, false)?,
+            "drag_duration_cancel" => drag_duration(editor, 16.0, true)?,
+            "play" | "stop" => editor.click("PlayButton")?,
+            "pause" => editor.click("PauseButton")?,
+            "step" => editor.click("StepButton")?,
+            "narrow" => {
+                let width = crate::workspace::find_rect(&editor.tree(), "DockRow_r").ok_or("missing Inspector dock row")?.width;
+                let DockNode::Split { ratio, .. } = &mut editor.state.dock.main else { return Err("missing Inspector split".into()); };
+                let available = width - crate::dock_host::DOCK_SPLIT_PX;
+                *ratio = (available - 200.0 + 0.25) / available;
+            }
+            _ if operation.starts_with("click:") => click(editor, &operation[6..])?,
+            _ if operation.starts_with("text:") => type_text(editor, &operation[5..]),
+            _ if operation.starts_with("key:") => {
+                let (key, modifiers) = match &operation[4..] {
+                    "tab" => (KeyCode::Tab, no_mods), "backtab" => (KeyCode::Tab, ModifiersState::SHIFT),
+                    "enter" => (KeyCode::Enter, no_mods), "esc" => (KeyCode::Escape, no_mods),
+                    "right" => (KeyCode::ArrowRight, no_mods), "home" => (KeyCode::Home, no_mods), "end" => (KeyCode::End, no_mods),
+                    _ => return Err(format!("unknown Inspector key {operation}").into()),
+                };
+                editor.key(key, modifiers);
+            }
+            _ if operation.starts_with("disabled:") => {
+                let name = &operation[9..];
+                let position = point_in_inspector(editor, name, false)?;
+                let tree = editor.tree();
+                require(!is_button(&tree, &format!("Virtual2D_{name}")), format!("{name} is enabled during read-only replay"))?;
+                extra["attempted_hit"] = json!(crate::controls::hover_name(&tree, position[0], position[1]));
+                editor.click_at(position);
+            }
             _ => return Err(format!("unknown Inspector operation {operation}").into()),
         }
+        Ok(extra)
+    }
 
+    pub(super) fn sample(&self, editor: &mut Editor, output: &Path, operation: &str, mut extra: Value, index: usize, inspector: bool) -> Result<Value> {
+        let (base, ids) = self.selection.ok_or("select_base must run first")?;
+        let tree = if inspector || editor.state.virtual_camera.preview.is_some() { Some(editor.frame_with_tree()?) } else { None };
         let doc = document(editor);
         let sha = me_scene::virtual_camera_2d::evidence_digest(ron::to_string(&doc)?.as_bytes());
         let world = &mut editor.app.world;
@@ -115,16 +162,19 @@ impl AuthorReplay {
             let kind = if me_scene::virtual_camera_2d::bound_candidate(world, binding).is_some() { "entity" } else if id.is_some() { "missing" } else { "unassigned" };
             json!({"kind": kind, "id": id})
         });
-        let history = world.resource::<TransactionLog>();
+        let runtime_history = world.resource::<TransactionLog>();
+        let history = editor.state.edit_transactions.as_ref().unwrap_or(runtime_history);
         let mut row = json!({"operation": operation, "selected_id": selected, "slots": rig.cameras.map(binding_id), "bindings": bindings, "priorities": priorities,
-            "blend_ticks": rig.blend_ticks, "undo": history.undo_len(), "redo": history.redo_len(), "dirty": editor.state.scene_dirty, "playing": editor.state.is_playing,
+            "blend_ticks": rig.blend_ticks, "undo": history.undo_len(), "redo": history.redo_len(), "dirty": editor.state.scene_dirty, "playing": editor.state.is_playing, "paused": editor.state.is_paused,
+            "runtime_undo": editor.state.is_playing.then(|| runtime_history.undo_len()),
             "preview_closed": editor.state.virtual_camera.preview.is_none(), "author_scene_sha256": sha,
             "preview_step": editor.state.virtual_camera.preview.map(|preview| preview.ticks.min(rig.blend_ticks)),
             "preview": preview_view(&editor.app, &editor.state).map(|(_, view)| view)});
         row.as_object_mut().unwrap().append(extra.as_object_mut().unwrap());
-        if editor.state.virtual_camera.preview.is_some() {
-            let name = format!("inspector-{operation}.png");
-            editor.screenshot(&output.join(&name))?;
+        if let Some(tree) = tree {
+            row["ui"] = inspector_ui(&tree, editor);
+            let name = if inspector { format!("inspector-{index:03}.png") } else { format!("inspector-{operation}.png") };
+            editor.save_screenshot(&output.join(&name))?;
             row["inspector_capture"] = json!(name);
         }
         Ok(row)
@@ -146,17 +196,70 @@ fn select(editor: &mut Editor, id: u64) -> Result {
 fn center(rect: UiRect) -> [f32; 2] { [rect.x + rect.width * 0.5, rect.y + rect.height * 0.5] }
 
 fn point(editor: &mut Editor, name: &str) -> Result<[f32; 2]> {
+    point_in_inspector(editor, name, true)
+}
+
+fn point_in_inspector(editor: &mut Editor, name: &str, enabled: bool) -> Result<[f32; 2]> {
     let widget = format!("Virtual2D_{name}");
     for _ in 0..8 {
         let tree = editor.tree();
         let target = center(crate::workspace::find_rect(&tree, &widget).ok_or_else(|| format!("missing Inspector input {widget}"))?);
         if crate::controls::hover_name(&tree, target[0], target[1]) == widget { return Ok(target); }
-        let pane = center(crate::workspace::find_rect(&tree, "InspectorBody").ok_or("missing Inspector body")?);
+        let body = crate::workspace::find_rect(&tree, "InspectorBody").ok_or("missing Inspector body")?;
+        if !enabled && body.contains(target[0], target[1]) { return Ok(target); }
+        let pane = center(body);
         editor.controls.handle_cursor_moved(pane[0], pane[1], Some(&tree), &mut editor.state, &mut editor.app);
         editor.controls.handle_wheel(MouseScrollDelta::PixelDelta(PhysicalPosition::new(0.0, f64::from(pane[1] - target[1]) * 1.5)),
             Some(&tree), &mut editor.state, &mut editor.app);
     }
     Err(format!("Inspector input {widget} is not reachable").into())
+}
+
+fn is_button(tree: &UiTree, name: &str) -> bool {
+    tree.iter().any(|(_, node)| node.name == name && matches!(node.kind, WidgetKind::Button { .. }))
+}
+
+fn inspector_ui(tree: &UiTree, editor: &Editor) -> Value {
+    let rect = |rect: UiRect| [rect.x, rect.y, rect.width, rect.height];
+    let controls: serde_json::Map<_, _> = tree.iter().filter_map(|(_, node)| {
+        let name = node.name.strip_prefix("Virtual2D_")?;
+        let status_line = name == "Status" || name.starts_with("Status::line_");
+        if !status_line && (name.contains("::") || name == "SlotRow") { return None; }
+        let label = match &node.kind {
+            WidgetKind::Label { text, .. } => Some(text.as_str()),
+            _ => node.children.iter().filter_map(|id| tree.get(*id)).find_map(|child| match &child.kind {
+                WidgetKind::Label { text, .. } => Some(text.as_str()), _ => None,
+            }),
+        };
+        let mut control = json!({ "rect": rect(node.computed_rect), "text": label, "enabled": matches!(node.kind, WidgetKind::Button { .. }) });
+        if status_line {
+            if let WidgetKind::Label { text, font_size } = &node.kind {
+                control["text_width"] = json!(crate::kit::measure(text, *font_size, node.style.font));
+            }
+        }
+        Some((name.to_owned(), control))
+    }).collect();
+    let game = &editor.state.game_input;
+    let paint = me_ui::UiPainter::collect(tree);
+    let preview_id = crate::inspector_virtual_camera_2d::VIEW_ID;
+    json!({ "focus": crate::inspector_virtual_camera_2d::focus_id(&editor.state), "scroll": editor.state.insp_scroll,
+        "body": crate::workspace::find_rect(tree, "InspectorBody").map(rect), "controls": controls,
+        "painted_preview": paint.viewports.iter().find(|slot| slot.view_id == preview_id).map(|slot| rect(slot.rect)),
+        "preview_clip": paint.viewport_clips.iter().find(|(id, _)| *id == preview_id).map(|(_, bounds)| rect(*bounds)),
+        "game_input": { "captured": game.captured, "hit": game.last_hit.is_some(), "pointer_count": game.pointer.len(),
+            "held_key_count": game.held_keys.len(), "key_press_count": game.key_presses.len(), "typed_count": game.typed_samples.len() } })
+}
+
+fn drag_duration(editor: &mut Editor, delta: f32, cancel: bool) -> Result {
+    let [x, y] = point(editor, "Duration")?;
+    for (x, edge) in [(x, ElementState::Pressed), (x + delta, ElementState::Released)] {
+        let tree = editor.tree();
+        editor.controls.handle_cursor_moved(x, y, Some(&tree), &mut editor.state, &mut editor.app);
+        if cancel && edge == ElementState::Released { editor.key(KeyCode::Escape, ModifiersState::empty()); }
+        editor.controls.handle_mouse_button(MouseButton::Left, edge, &tree, &mut editor.state, &mut editor.app, Some(&mut editor.compositor.scene_renderer));
+        if edge == ElementState::Pressed { editor.controls.handle_cursor_moved(x + delta * 0.5, y, Some(&tree), &mut editor.state, &mut editor.app); }
+    }
+    Ok(())
 }
 
 fn click(editor: &mut Editor, name: &str) -> Result {

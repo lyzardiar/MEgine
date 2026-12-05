@@ -225,6 +225,33 @@ mod tests {
     use me_ecs::SceneRecordId;
 
     #[test]
+    fn virtual_camera_despawn_undo_restores_authored_components() {
+        use crate::{SceneOp, TransactionBatch, TransactionLog};
+        let mut world = World::new();
+        let camera = VirtualCamera2D { priority: 11, orthographic_size: 8.0, ..Default::default() };
+        let candidate = world.spawn((SceneRecordId(20), LocalTransform::IDENTITY, camera)).id();
+        let binding = RuntimeEntityBinding::Entity { entity: candidate, stable_id: 20 };
+        let rig = VirtualCameraRig2D { cameras: [binding, RuntimeEntityBinding::Unassigned], blend_ticks: 6, ..Default::default() };
+        let base = world.spawn((SceneRecordId(1), LocalTransform::IDENTITY, rig)).id();
+        let mut history = TransactionLog::default();
+        let delete = |entity: Entity| TransactionBatch { label: "Delete camera".into(), ops: vec![SceneOp::Despawn { entity_bits: entity.to_bits() }] };
+
+        history.apply(&mut world, delete(candidate)).unwrap();
+        assert!(bound_candidate(&world, binding).is_none());
+        history.undo(&mut world).unwrap();
+        let restored_binding = world.get::<VirtualCameraRig2D>(base).unwrap().cameras[0];
+        let (restored, id) = bound_candidate(&world, restored_binding).unwrap();
+        assert_ne!(restored, candidate);
+        assert_eq!(id, 20);
+        assert_eq!(world.get::<VirtualCamera2D>(restored), Some(&camera));
+
+        history.apply(&mut world, delete(base)).unwrap();
+        history.undo(&mut world).unwrap();
+        let (_, restored_rig) = world.query::<(&SceneRecordId, &VirtualCameraRig2D)>().iter(&world).find(|(id, _)| id.0 == 1).unwrap();
+        assert_eq!(*restored_rig, VirtualCameraRig2D { cameras: [restored_binding, RuntimeEntityBinding::Unassigned], ..rig });
+    }
+
+    #[test]
     fn virtual_camera_election_keeps_ties_and_interrupts_from_the_published_view() {
         let mut world = World::new();
         world.init_resource::<CameraFollowViewport2D>();

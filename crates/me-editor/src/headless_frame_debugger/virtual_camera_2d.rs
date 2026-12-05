@@ -43,6 +43,7 @@ fn run(scenario_path: &Path, output: &Path) -> Result {
         let mut events = Vec::new();
         let mut author_sample = None;
         let mut step = false;
+        let manual_steps = editor.state.play_step_count;
         for action in frame.actions {
             match action {
                 Action::Resize { extent: size } => {
@@ -55,11 +56,17 @@ fn run(scenario_path: &Path, output: &Path) -> Result {
                 Action::Session { value: Session::Step } => { step = true; }
                 Action::Session { value: Session::Stop } => { editor.state.exit_play_mode(&mut editor.app); }
                 Action::Pointer { phase, xy } => events.push((phase, xy)),
-                Action::Inspector { operation } => { author_sample = Some(author.apply(&mut editor, output, &operation)?); }
+                Action::Inspector { operation } => {
+                    let extra = author.apply(&mut editor, output, &operation)?;
+                    author_sample = Some((operation, extra));
+                    editor.app.world.resource_mut::<me_render::RenderPipelineAsset>().render_scale = 1.0;
+                }
                 edit => edits.apply(&mut editor.app.world, &edit)?,
             }
         }
-        let steps = if !editor.state.is_playing {
+        let steps = if editor.state.play_step_count > manual_steps {
+            u32::try_from(editor.state.play_step_count - manual_steps)?
+        } else if !editor.state.is_playing {
             editor.app.tick_edit_only();
             0
         } else if step {
@@ -85,7 +92,10 @@ fn run(scenario_path: &Path, output: &Path) -> Result {
         let presented = editor.app.world.get_resource::<crate::game_input::GameScreenPlan>().and_then(|plan| plan.0.clone());
         let mut sample = evidence.sample(&mut editor.app.world, index, steps, extent, last_extent, limit, presented.as_deref());
         sample["capture"] = serde_json::json!(capture);
-        if let Some(author) = author_sample { sample["author"] = author; }
+        if let Some(slot) = edits.take_slot_reuse() { sample["slot_reuse"] = slot; }
+        if let Some((operation, extra)) = author_sample {
+            sample["author"] = author.sample(&mut editor, output, &operation, extra, index, scenario.case_id == "VC-05-inspector")?;
+        }
         samples.push(sample);
     }
     replay::write(output, "editor", &scenario.case_id, scenario_path, scene_sha, samples)?;

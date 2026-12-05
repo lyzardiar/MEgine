@@ -95,9 +95,41 @@ pub struct Checkpoint {
     pub font_diagnostics: Option<(usize, Vec<u32>)>,
     #[serde(default)]
     pub input_state: Vec<(String, String, Option<usize>)>,
+    #[serde(default, deserialize_with = "present")]
+    action_events: Option<Vec<(String, String)>>,
+    #[serde(default, deserialize_with = "present")]
+    pressed_actions: Option<Vec<String>>,
+    #[serde(default)]
+    binding_labels: Vec<(String, usize, String)>,
+}
+
+fn present<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(deserializer: D) -> Result<Option<T>, D::Error> {
+    T::deserialize(deserializer).map(Some)
 }
 
 impl Checkpoint {
+    fn check_actions(&self, world: &World) -> Result<(), String> {
+        if self.action_events.is_none() && self.pressed_actions.is_none() && self.binding_labels.is_empty() { return Ok(()); }
+        let state = world.get_resource::<me_script::ScriptActionState>().ok_or("Player action state is unavailable")?;
+        let evaluator = state.evaluator();
+        if let Some(expected) = &self.action_events {
+            let actual: Vec<_> = evaluator.events().iter().map(|event| (event.action_id.clone(), format!("{:?}", event.phase))).collect();
+            equal("ordered action events", actual.as_slice(), expected.as_slice())?;
+        }
+        if let Some(expected) = &self.pressed_actions {
+            let mut actual: Vec<_> = evaluator.pressed_actions().collect();
+            actual.sort_unstable();
+            let mut expected: Vec<_> = expected.iter().map(String::as_str).collect();
+            expected.sort_unstable();
+            equal("pressed actions", actual, expected)?;
+        }
+        for (id, slot, expected) in &self.binding_labels {
+            let actual = evaluator.binding_label(id, *slot).ok_or_else(|| format!("unknown action binding {id} slot {slot}"))?;
+            equal(&format!("{id} slot {slot} binding label"), &actual, expected)?;
+        }
+        Ok(())
+    }
+
     pub fn verify(&self, app: &mut App, canvas: &PlayerCanvas, presentation: &mut Presentation, gpu: &GpuDevice, capture: Option<&Path>) -> Result<(), String> {
         self.check(app, canvas, presentation, gpu, capture).map_err(|error| format!("Canvas checkpoint {}: {error}", self.id))?;
         println!("Canvas checkpoint {} PASS", self.id);
@@ -109,6 +141,7 @@ impl Checkpoint {
     }
 
     fn check(&self, app: &mut App, canvas: &PlayerCanvas, presentation: &mut Presentation, gpu: &GpuDevice, capture: Option<&Path>) -> Result<(), String> {
+        self.check_actions(&app.world)?;
         if self.id.is_empty() || !self.id.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-') {
             return Err("checkpoint id must use letters, digits or hyphens".into());
         }
@@ -218,9 +251,7 @@ impl Checkpoint {
             let owner = entity(name)?;
             let field = world.get::<UiInputField>(owner).ok_or_else(|| format!("{name} is not a Canvas input field"))?;
             if field.text != *expected_text { return Err(format!("{name} committed text differs")); }
-            let caret = if runtime.focused_input() == Some(owner) {
-                runtime.input_state(world, owner).ok_or_else(|| format!("{name} has no focused input snapshot"))?.caret_index
-            } else { None };
+            let caret = runtime.input_caret_index(owner);
             equal(&format!("{name} caret index"), caret, *expected_caret)?;
         }
         Ok(())
@@ -237,6 +268,31 @@ mod tests {
     use me_ui_bridge::canvas_replay::parse_event_script;
     use std::path::Path;
     use super::*;
+
+    #[test]
+    fn action_checkpoint_reads_override_and_checks_first_tap() {
+        use me_platform::action_model::{ActionBindings, ConflictPolicy, InputBinding, InputTrigger, INPUT_ACTIONS_PATH};
+        let stage = me_project::StagingDir::new(&std::env::temp_dir()).unwrap();
+        let project = stage.path();
+        let overrides = project.join("f16-snapshot.ron");
+        let mut bindings = ActionBindings::load(&project.join(INPUT_ACTIONS_PATH), None).unwrap();
+        bindings.bind_action("Gameplay/Jump", 0, InputBinding { trigger: InputTrigger::Key(KeyCode::K), ..InputBinding::UNBOUND }, ConflictPolicy::Reject).unwrap();
+        bindings.save_overrides(&overrides).unwrap();
+        let before = std::fs::read(&overrides).unwrap();
+
+        let mut app = crate::new_player_app(true);
+        app.world.insert_resource(crate::action_input::OverridePath(overrides.clone()));
+        crate::begin_player_session(&mut app, project, None).unwrap();
+        let mut canvas = PlayerCanvas::new(&mut app, 320, 180, 1.0, 4096).unwrap();
+        canvas.refresh(&mut app);
+        let source = r#"CanvasAcceptance(frames: [(input: "[Key(K)]", checks: [(id: "RB-REOPEN", action_events: [("Gameplay/Jump", "Started"), ("Gameplay/Jump", "Released")], pressed_actions: [], binding_labels: [("Gameplay/Jump", 0, "K")])])])"#;
+        let frame = parse_frames(source, Path::new("reopen-k.ron")).unwrap().pop().unwrap();
+        canvas.apply_frame(&mut app, frame.events, 0.0, &[], None).unwrap();
+        frame.checks[0].check_actions(&app.world).unwrap();
+        crate::action_input::flush(&mut app.world).unwrap();
+        assert_eq!(std::fs::read(overrides).unwrap(), before);
+        assert!(!project.join(INPUT_ACTIONS_PATH).exists());
+    }
 
     #[test]
     fn font_checkpoints_decode_with_and_without_new_fields() {

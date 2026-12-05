@@ -131,8 +131,11 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
     if let Some(value) = world.get::<UiText>(entity)
         && let Some(body) = section(tree, state, parent, FOLDS[5], "UI Text", ic::FILE_TEXT, pk::IC_UI_WIDGET)
     {
-        let text_row = field(tree, state, body, "UiText", "Text", &value.text, 54.0);
-        inline_sprites::apply_source_read_only(tree, state, value, text_row);
+        if crate::localization_ui::literal_visible(state, world, entity, value, tree, body) {
+            let text_row = field(tree, state, body, "UiText", "Text", &value.text, 54.0);
+            inline_sprites::apply_source_read_only(tree, state, value, text_row);
+        }
+        crate::localization_ui::text_binding(tree, app, state, body, entity);
         let outer_width = tree.get(parent).and_then(|node| node.style.width).unwrap_or(200.0);
         crate::inspector_font_ui::build(tree, body, app, state, entity, outer_width);
         number(tree, state, body, "UiFontSize", "Font Size", value.font_size);

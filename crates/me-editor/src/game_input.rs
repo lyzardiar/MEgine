@@ -122,6 +122,7 @@ pub(crate) fn game_view_hit(tree: &UiTree, cursor: [f32; 2]) -> bool {
 #[derive(Default)]
 pub(crate) struct GameInput {
     pub captured: bool,
+    pub(crate) actions: crate::game_actions::GameActions,
     pub platform: InputState,
     pub pointer: Vec<(PointerAction, Option<[f32; 2]>, UiRect)>,
     pub(crate) gamepads: Vec<(GamepadId, GamepadState)>,
@@ -130,7 +131,7 @@ pub(crate) struct GameInput {
     pub(crate) typed_samples: Vec<(Option<KeyCode>, std::ops::Range<usize>)>,
     pub(crate) held_keys: std::collections::HashSet<winit::keyboard::KeyCode>,
     pub(crate) frozen: bool,
-    pub(crate) hide_left_release: bool,
+    pub(crate) hidden_mouse_releases: std::collections::HashSet<MouseButton>,
     sequence: u64,
     text: text::GameTextInput,
     pub last_hit: Option<me_ecs::Entity>,
@@ -156,7 +157,10 @@ impl EditorState {
                 *app.world.resource_mut::<GameInputState>() = GameInputState::default();
                 self.game_input.last_hit = None;
             } else if self.game_live() {
-                let event = self.route_game_pointer(app, slot, position, action);
+                if matches!(action, PointerAction::Press(_) | PointerAction::Release(_)) && !self.game_input.actions.pending_keys.is_empty() {
+                    self.publish_game_input(app, 0.0, self.game_captured(), None, |_, _, _, _| {});
+                }
+                let Some(event) = self.route_game_action_pointer(app, slot, position, action) else { continue };
                 observe(&app.world, &event);
                 if !self.game_captured() { continue; }
                 let input = &mut self.game_input;
@@ -165,11 +169,12 @@ impl EditorState {
                     if !event.consumed { input.platform.cursor_delta += cursor - input.platform.cursor_position; }
                     input.platform.cursor_position = cursor;
                 }
+                let consumed = event.consumed || event.hit.is_some();
                 match action {
-                    PointerAction::Press(MouseButton::Left) if !event.consumed => input.platform.set_mouse_button(MouseButton::Left, true),
-                    PointerAction::Release(MouseButton::Left) if input.platform.is_mouse_down(MouseButton::Left) => {
-                        input.hide_left_release = event.consumed;
-                        input.platform.set_mouse_button(MouseButton::Left, false);
+                    PointerAction::Press(button) if !consumed => input.platform.set_mouse_button(button, true),
+                    PointerAction::Release(button) if input.platform.is_mouse_down(button) => {
+                        if consumed { input.hidden_mouse_releases.insert(button); }
+                        input.platform.set_mouse_button(button, false);
                     }
                     _ => {}
                 }
@@ -244,11 +249,7 @@ impl EditorState {
         let [width, height] = size.map(|axis| axis as f32);
         self.refresh_canvas_reference(app);
         self.log_canvas_diagnostics(app);
-        crate::inspector_virtual_camera_2d::sync_preview_focus(app, self);
-        let mut tree = crate::workspace::build_live_editor_ui_tree(app, self, width, height);
-        if crate::inspector_skin2d::scroll_to_issue(&tree, self) || crate::inspector_virtual_camera_2d::reveal_focus(&tree, self) {
-            tree = crate::workspace::build_live_editor_ui_tree(app, self, width, height);
-        }
+        let mut tree = crate::workspace::layout_inspector_focus(app, self, |app, state| crate::workspace::build_live_editor_ui_tree(app, state, width, height));
         let mut paint = collect(&tree);
         let slot = paint.viewports.iter().find(|slot| slot.view_id == 2).map(|slot| slot.rect);
         let prior = app.world.resource::<CanvasRuntime>().frame().view().map(|view| view.viewport);
@@ -266,10 +267,36 @@ impl EditorState {
     pub(crate) fn route_game_pointer(&mut self, app: &mut App, slot: UiRect, position: Option<[f32; 2]>, action: PointerAction) -> CanvasPointerEvent {
         let view = sync_game_view(app, self, slot).1;
         let sample = CanvasPointerSample { pointer_id: MOUSE_POINTER_ID, action, position, time: self.game_input.next_sequence() };
-        let event = app.world.resource_scope(|world, mut canvas: me_ecs::Mut<CanvasRuntime>| {
-            layout_game_canvas(world, &mut canvas, view);
-            canvas.route_pointer(world, sample)
+        let event = route_pointer_sample(&mut app.world, view, sample);
+        self.observe_game_pointer(app, slot, &event);
+        event
+    }
+
+    fn route_game_action_pointer(&mut self, app: &mut App, slot: UiRect, position: Option<[f32; 2]>, action: PointerAction) -> Option<CanvasPointerEvent> {
+        use me_ui_bridge::{canvas_replay::CanvasEvent, input_actions::CanvasActionFeedback};
+        if !self.game_captured() || !self.game_input.actions.running() {
+            return Some(self.route_game_pointer(app, slot, position, action));
+        }
+        let view = sync_game_view(app, self, slot).1;
+        let sample = CanvasPointerSample { pointer_id: MOUSE_POINTER_ID, action, position, time: self.game_input.next_sequence() };
+        let mut routed = None;
+        self.game_input.actions.event(&mut app.world, CanvasEvent::Pointer(action, position), false, |world, _| {
+            let overrides = |world: &me_ecs::World| world.get_resource::<me_script::ScriptActionState>().map(|state| state.evaluator().bindings().overrides());
+            let before = matches!(action, PointerAction::Release(MouseButton::Left)).then(|| overrides(world)).flatten();
+            let event = route_pointer_sample(world, view, sample);
+            if event.click.is_some() && world.get_resource::<me_script::ScriptActionState>().is_some_and(|state| state.evaluator().rebind_owns_input() || before != overrides(world)) {
+                // Action binding controls hand the next physical edge back to the action router.
+                world.resource_scope(|world, mut canvas: me_ecs::Mut<CanvasRuntime>| canvas.focus_lost(world));
+            }
+            let consumed = event.consumed || event.hit.is_some();
+            routed = Some(event);
+            CanvasActionFeedback::from_canvas(world.resource::<CanvasRuntime>(), consumed, Default::default())
         });
+        if let Some(event) = &routed { self.observe_game_pointer(app, slot, event); }
+        routed
+    }
+
+    fn observe_game_pointer(&mut self, app: &mut App, slot: UiRect, event: &CanvasPointerEvent) {
         me_ui_bridge::canvas_text_overflow_report::TextOverflowEventTrace::record(&mut app.world, &event, false);
         me_ui_bridge::canvas_a11y::replay::scrollbar::ScrollbarReplayTrace::record(&mut app.world, &event, false);
         self.game_input.last_hit = event.hit.map(|hit| hit.entity);
@@ -277,7 +304,6 @@ impl EditorState {
         if let Some(cancel) = &event.link_cancel { self.log("INFO", me_ui_bridge::canvas_replay_trace::CanvasTrace::link_cancel_line(&app.world, cancel)); }
         if event.layout_changed { self.sync_game_slot(app, slot); }
         self.log_canvas_diagnostics(app);
-        event
     }
 
     pub(crate) fn log_canvas_diagnostics(&mut self, app: &mut App) {
@@ -327,7 +353,7 @@ impl EditorState {
         self.game_input.key_modifiers = None;
         self.game_input.typed_samples.clear();
         self.game_input.gamepads.clear();
-        self.game_input.hide_left_release = false;
+        self.game_input.hidden_mouse_releases.clear();
         self.game_input.pointer.clear();
         self.game_input.pointer.push((PointerAction::Cancel, None, UiRect::default()));
     }
@@ -346,12 +372,7 @@ impl EditorState {
             return false;
         };
         let position = (inside || !me_ui::rect_layout::contains_pixel(slot, cursor)).then_some(cursor);
-        match action {
-            PointerAction::Press(button) if captured && button != MouseButton::Left => self.game_input.platform.set_mouse_button(button, true),
-            PointerAction::Release(button) if captured && button != MouseButton::Left => self.game_input.platform.set_mouse_button(button, false),
-            _ => {}
-        }
-        if matches!(action, PointerAction::Move | PointerAction::Press(MouseButton::Left) | PointerAction::Release(MouseButton::Left)) {
+        if matches!(action, PointerAction::Move | PointerAction::Press(_) | PointerAction::Release(_)) {
             self.game_input.pointer.push((action, position, slot));
         }
         captured
@@ -528,6 +549,13 @@ pub(crate) fn sync_game_view(app: &mut App, state: &EditorState, slot: UiRect) -
     app.world.insert_resource(GameScreenPlan(plan));
     let view = CanvasView::from_extracted(2, viewport, &scene, metrics.texture_limit);
     (valid_game_slot(viewport).map(|_| (scene, w, h)), view)
+}
+
+fn route_pointer_sample(world: &mut me_ecs::World, view: CanvasView, sample: CanvasPointerSample) -> CanvasPointerEvent {
+    world.resource_scope(|world, mut canvas: me_ecs::Mut<CanvasRuntime>| {
+        layout_game_canvas(world, &mut canvas, view);
+        canvas.route_pointer(world, sample)
+    })
 }
 
 pub(crate) fn mouse_button(button: winit::event::MouseButton) -> Option<MouseButton> {

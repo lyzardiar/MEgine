@@ -7,6 +7,8 @@ use std::{fmt, fs, io::ErrorKind, path::{Component, Path, PathBuf}};
 
 #[cfg(test)]
 mod animation_tests;
+#[cfg(test)]
+mod render_texture_tests;
 
 const USAGE: &str = "me-cli build <project> --target web-wasm --out <dir> [--release | --debug] [--scene <rel_path>]";
 
@@ -114,6 +116,8 @@ where B: FnOnce(&Path) -> Result<(), WebBuildError> {
     let _cache_lock = me_project::active_lock::SharedProjectLock::acquire(&root, me_project::active_lock::ActiveRole::Cli, "Build")
         .map_err(|error| WebBuildError::new(if error.is_activity_conflict() { 5 } else { 1 }, "ProjectActivityLock", error.to_string(), "Retry after the project cache operation finishes."))?;
     let mut plan = ScenePlan::read(&root, options.scene.as_deref())?;
+    let render_textures = crate::render_texture_pkg::RenderTexturePack::collect(&root, plan.records())
+        .map_err(|error| WebBuildError::scene(&error.code, error.message))?;
     let scripts = scripts(&root, plan.script_entry())?;
     let fonts = FontPack::collect(&root, true, plan.records()).map_err(asset_error)?;
     let (mut summary, sprites) = SpritePayload::cook_for_web(&root, plan.startup(), plan.records()).map_err(asset_error)?;
@@ -123,12 +127,14 @@ where B: FnOnce(&Path) -> Result<(), WebBuildError> {
     let (summary, manifest) = stage_web_package(&output, |stage| -> Result<_, WebBuildError> {
         bindings(stage)?;
         plan.archive(&root, stage, options.profile)?;
+        render_textures.stage(stage).map_err(WebBuildError::io)?;
         for (relative, source) in scripts {
             copy_script_with_meta(&root, &source, &stage.join(relative)).map_err(WebBuildError::io)?;
         }
         let sprite_payload = sprites.stage_assets(&root, stage, &summary).map_err(asset_error)?;
         fonts.stage(stage).map_err(WebBuildError::io)?;
         mixer.stage(stage).map_err(WebBuildError::io)?;
+        crate::build_cmd::stage_input_actions(&root, stage).map_err(WebBuildError::io)?;
         let html = include_str!("web_host/index.html").replace("/* ME_WEB_REPORT */", include_str!("web_host/report.js"));
         fs::write(stage.join("index.html"), html).map_err(WebBuildError::io)?;
         fs::write(stage.join("mengine-web-host.js"), include_str!("web_host/host.js")).map_err(WebBuildError::io)?;

@@ -26,7 +26,7 @@ struct EntityV54 {
     ui_canvas: Option<SerializedUiCanvas>,
     /// Standalone scaler. Scalers on Canvas roots are stored in `ui_canvas`.
     canvas_scaler: Option<CanvasScaler>,
-    ui_image: Option<SerializedUiImage>,
+    ui_image: Option<super::UiImageBeforeRenderTexture>,
     ui_text: Option<SerializedUiText>,
     ui_shadow: Option<UiShadow>,
     ui_outline: Option<UiOutline>,
@@ -55,7 +55,7 @@ struct EntityV54 {
     ui_slider: Option<SerializedUiSlider>,
     ui_toggle: Option<SerializedUiToggle>,
     ui_toggle_group: Option<UiToggleGroup>,
-    ui_dropdown: Option<SerializedUiDropdown>,
+    ui_dropdown: Option<super::DropdownBeforeLocalization>,
     ui_canvas_group: Option<SerializedCanvasGroup>,
     fixed_joint_2d: Option<SerializedFixedJoint2D>,
     hinge_joint_2d: Option<SerializedHingeJoint2D>,
@@ -66,7 +66,7 @@ struct EntityV54 {
     collider_3d: Option<Collider3D>,
     fixed_joint_3d: Option<SerializedFixedJoint3D>,
     hinge_joint_3d: Option<SerializedHingeJoint3D>,
-    audio_source: Option<SerializedAudioSource>,
+    audio_source: Option<super::common::AudioSourceV51>,
     audio_listener: Option<SerializedAudioListener>,
     /// Authored ID for an in-memory snapshot keyed by ECS handles.
     #[doc(hidden)]
@@ -102,6 +102,7 @@ pub(in crate::format) fn decode_bin_v54(payload: &[u8]) -> Result<SceneAsset, Sc
     let scene = rkyv::from_bytes::<SceneV54, rkyv::rancor::Error>(payload).map_err(|err| SceneFormatError::Binary(err.to_string()))?;
     if scene.schema_version != 54 { return Err(SceneFormatError::UnsupportedVersion(scene.schema_version)); }
     Ok(SceneAsset {
+        audio_startup_snapshot: None,
         schema_version: scene.schema_version, name: scene.name, physics_2d: scene.physics_2d, physics_3d: scene.physics_3d,
         entities: scene.entities.into_iter().map(Into::into).collect(),
     })
@@ -129,7 +130,7 @@ impl From<EntityV54> for EntityRecord {
             rect_transform: row.rect_transform,
             ui_canvas: row.ui_canvas,
             canvas_scaler: row.canvas_scaler,
-            ui_image: row.ui_image,
+            ui_image: row.ui_image.map(Into::into),
             ui_text: row.ui_text,
             ui_shadow: row.ui_shadow,
             ui_outline: row.ui_outline,
@@ -157,7 +158,7 @@ impl From<EntityV54> for EntityRecord {
             ui_slider: row.ui_slider,
             ui_toggle: row.ui_toggle,
             ui_toggle_group: row.ui_toggle_group,
-            ui_dropdown: row.ui_dropdown,
+            ui_dropdown: row.ui_dropdown.map(Into::into),
             ui_canvas_group: row.ui_canvas_group,
             fixed_joint_2d: row.fixed_joint_2d,
             hinge_joint_2d: row.hinge_joint_2d,
@@ -168,13 +169,13 @@ impl From<EntityV54> for EntityRecord {
             collider_3d: row.collider_3d,
             fixed_joint_3d: row.fixed_joint_3d,
             hinge_joint_3d: row.hinge_joint_3d,
-            audio_source: row.audio_source,
+            audio_source: row.audio_source.map(Into::into),
             audio_listener: row.audio_listener,
             snapshot_record_id: row.snapshot_record_id,
             prefab_link: row.prefab_link,
             ui_mask: row.ui_mask,
             sprite_mask_2d: row.sprite_mask_2d,
-            ui_text_links: row.ui_text_links,
+            ui_text_links: row.ui_text_links, localized_text: None, camera_target_texture: None,
             camera_stack_2d: row.camera_stack_2d,
             aspect_ratio_fitter: row.aspect_ratio_fitter,
             lod_group: row.lod_group,
@@ -208,6 +209,6 @@ fn mscene54_preserves_canvas_sprite_swap_when_migrating_to_virtual_cameras() {
     assert_eq!(row.ui_button.as_ref(), Some(&button));
     assert!(row.virtual_camera_2d.is_none() && row.virtual_camera_rig_2d.is_none());
     let rewritten = encode_scene_bin(&scene).unwrap();
-    assert!(rewritten.starts_with(b"MSCENE55"));
+    assert!(rewritten.starts_with(super::super::binary::SCENE_BIN_MAGIC));
     assert_eq!(decode_scene_bin(&rewritten).unwrap(), scene);
 }

@@ -13,6 +13,7 @@ use me_render::{DebugViewMode, GizmoMode, SceneRenderer};
 use winit::event::KeyEvent;
 use winit::keyboard::{KeyCode, PhysicalKey};
 
+#[derive(Clone, Copy)]
 pub(crate) struct EditorKeyInput<'a> {
     pub code: Option<KeyCode>,
     pub pressed: bool,
@@ -21,6 +22,8 @@ pub(crate) struct EditorKeyInput<'a> {
 }
 
 pub fn push_text(state: &mut EditorState, s: &str) {
+    if crate::localization_actions::insert_text(state, s) { return; }
+    if crate::state::input_actions_editor::text(state, s) { return; }
     if crate::inspector_panel::nested_asset::insert_text(state, s) { return; }
     if crate::inspector_panel::trail::insert_text(state, s) { return; }
     if crate::inspector_lod_group::text(state, s) { return; }
@@ -81,6 +84,13 @@ impl EditorInputController {
         if crate::script_debug_ui::guard_key(state, &input, self.modifiers) { return; }
         if crate::inspector_panel::prefab::apply::key(code, pressed, repeat, [ctrl || self.modifiers.super_key(), shift, alt], state, app) { return; }
         if crate::inspector_panel::nested_asset::key(&input, [ctrl || self.modifiers.super_key(), shift, alt], state, app) { return; }
+        if pressed && (code == Some(KeyCode::Escape) || ctrl && matches!(code, Some(KeyCode::KeyS | KeyCode::KeyZ | KeyCode::KeyY)))
+            && matches!(self.active_drag, Some(crate::controls::ActiveDrag::LocalizationParam(_)))
+            && let Some(crate::controls::ActiveDrag::LocalizationParam(drag)) = self.active_drag.take()
+        {
+            drag.finish(state, app, None);
+            if code == Some(KeyCode::Escape) { self.editor_shortcut_keys.insert(KeyCode::Escape); return; }
+        }
         if matches!(code, Some(KeyCode::AltLeft | KeyCode::AltRight)) { state.canvas_nav.alt = pressed && !state.game_capture_owned(); }
         let modifiers = me_platform::Modifiers { ctrl, shift, alt, super_key: self.modifiers.super_key() };
         if let Some(code) = code {
@@ -88,11 +98,24 @@ impl EditorInputController {
             if repeat && self.editor_shortcut_keys.contains(&code) { return; }
             if !repeat {
                 let was_editor_key = self.editor_shortcut_keys.remove(&code);
-                if !pressed && was_editor_key { return; }
+                if !pressed && was_editor_key {
+                    let event = me_ui_bridge::canvas_replay::CanvasEvent::Key { key: me_platform::KeyCode::from_winit(code),
+                        phase: me_ui_bridge::canvas_replay::KeyPhase::Up, modifiers };
+                    state.game_input.actions.event(&mut app.world, event, true, |_, _| Default::default());
+                    return;
+                }
             }
         }
+        if pressed && code == Some(KeyCode::Escape) && matches!(self.active_drag, Some(crate::controls::ActiveDrag::Slider { ref id, .. }) if id.starts_with("MixerFader_")) {
+            state.mixer.finish_drag(true, app, state.is_playing);
+            self.active_drag = None;
+            return;
+        }
+        if !alt && !state.game_capture_owned() && crate::audio_mixer_input::key(input, ctrl, shift, state, app) { return; }
         if crate::state::audio::input::key(state, app, EditorKeyInput { code, pressed, repeat, text }, [ctrl, shift, alt]) { return; }
-        if self.route_captured_game_key(input, modifiers, state, app) { return; }
+        if state.game_capture_owned() && state.input_actions.consume_owned_key(&input) { return; }
+        if self.route_captured_game_key(EditorKeyInput { code, pressed, repeat, text }, modifiers, state, app) { return; }
+        if crate::state::input_actions_editor::key(&input, modifiers, state, app) { return; }
         if crate::physics_2d::popup::area_popup_panel(state).is_some() {
             if pressed && let Some(code) = code {
                 if !ctrl && !alt && !modifiers.super_key { crate::physics_2d::popup_key(code, shift, state, app); }
@@ -160,6 +183,7 @@ impl EditorInputController {
         if pressed && !ctrl && !alt && !modifiers.super_key && state.active_modal == ActiveModal::None && let Some(code) = code
             && crate::inspector_skin2d::swap::key(code, shift, state, app) { return; }
         if pressed && crate::inspector_font_ui::key(state, app, code, text, ctrl, shift, alt) { return; }
+        if pressed && crate::localization_actions::key(state, app, code, text, ctrl, shift, alt) { return; }
         // A focused particle control owns navigation before other Inspector sections offer their Tab stops.
         let particle_focus_key = code.filter(|code| matches!(code, KeyCode::Tab | KeyCode::Enter | KeyCode::Space));
         if pressed && let Some(code) = particle_focus_key && crate::inspector_particle_2d::key(code, ctrl, shift, alt, state, app) { return; }
@@ -458,6 +482,12 @@ impl EditorInputController {
     pub(crate) fn handle_global_shortcut(&mut self, code: KeyCode, state: &mut EditorState, app: &mut App) -> bool {
         let ctrl = self.modifiers.control_key();
         let shift = self.modifiers.shift_key();
+        if matches!(code, KeyCode::Enter | KeyCode::Space) && self.modifiers.is_empty()
+            && state.active_modal == ActiveModal::None && state.open_menu == OpenMenu::None
+            && state.focused_input == FocusedInput::None && state.canvas_controls.focus.as_deref() == Some("PlayButton")
+        {
+            return crate::control_actions::handle_unity_command("PlayButton", state, app, None);
+        }
         if ctrl && state.focus_panel == FocusPanel::Inspector && crate::inspector_skin2d::selected(state) && matches!(code, KeyCode::KeyS | KeyCode::KeyZ | KeyCode::KeyY) {
             if code == KeyCode::KeyS { finish_text_focus(state, app); }
             else if state.focused_input != FocusedInput::None { return false; }
@@ -574,6 +604,7 @@ pub(crate) fn handle_ime_commit(state: &mut EditorState, text: &str) {
 }
 
 pub(crate) fn finish_text_focus(state: &mut EditorState, app: &mut App) {
+    if crate::localization_actions::finish_field(state, app) { return; }
     if crate::canvas_layout_actions::aspect::cancel_ratio(state) { return; }
     if crate::inspector_canvas_control_actions::cancel_softness_draft(state) { return; }
     if crate::inspector_sprite_mask::cancel_number(state) { return; }

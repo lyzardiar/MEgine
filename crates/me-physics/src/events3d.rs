@@ -198,6 +198,12 @@ pub(crate) struct Overlaps3D {
 }
 
 impl Overlaps3D {
+    pub(crate) fn remove_entities(&mut self, removed: &HashSet<Entity>) {
+        let keep = |pair: &EntityPair, _: &mut Overlap| !removed.contains(&pair.a) && !removed.contains(&pair.b);
+        self.active.retain(keep);
+        self.next.retain(keep);
+    }
+
     pub(crate) fn suppress_solids(&mut self, blocked: &HashSet<SolidEntityPair3D>, events: &mut Vec<Transition>) {
         for &(a, b) in blocked {
             let pair = EntityPair { a, b, sensor: None };

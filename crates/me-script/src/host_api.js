@@ -1,4 +1,4 @@
-((call, checkAsync) => {
+((call, checkAsync, nativeHost) => {
     const freeze = Object.freeze;
     const hasOwn = Object.hasOwn;
     if (checkAsync) {
@@ -15,6 +15,24 @@
         guard(globalThis, "queueMicrotask");
         guard(globalThis.FinalizationRegistry?.prototype, "register");
     }
+    const actionInput = (token) => {
+        const invoke = (op) => (...args) => call(token, "input." + op, args);
+        return freeze({
+            isActionPressed: invoke("isActionPressed"),
+            wasActionJustPressed: invoke("wasActionJustPressed"),
+            wasActionJustReleased: invoke("wasActionJustReleased"),
+            wasActionJustCanceled: invoke("wasActionJustCanceled"),
+            isActionMapEnabled: invoke("isActionMapEnabled"),
+            getActionBindingLabel: invoke("getActionBindingLabel"),
+            getRebindState: () => freeze(call(token, "input.getRebindState", [])),
+            setActionMapEnabled: invoke("setActionMapEnabled"),
+            startInteractiveRebind: invoke("startInteractiveRebind"),
+            cancelInteractiveRebind: invoke("cancelInteractiveRebind"),
+            bindAction: invoke("bindAction"),
+            resetActionBindings: invoke("resetActionBindings"),
+            saveInputOverrides: invoke("saveInputOverrides"),
+        });
+    };
     const methods = (token, entity) => {
         const write = (op) => (...args) => {
             const target = args.length === 1 ? entity : args[0];
@@ -44,10 +62,44 @@
             else call(token, "setCameraFollowTarget", args[0], args[1], args[2]);
         };
         return {
+            localization: freeze({
+                getLocale: () => call(token, "localization.getLocale"),
+                getSupportedLocales: () => freeze(call(token, "localization.getSupportedLocales")),
+                setLocale: (tag) => call(token, "localization.setLocale", tag),
+                resolve: (key, params) => call(token, "localization.resolve", key, params),
+            }),
+            uiText: freeze({
+                setLocalizationKey: write("uiText.setLocalizationKey"),
+                setLocalizationParam: (...args) => args.length === 2
+                    ? call(token, "uiText.setLocalizationParam", entity, args[0], args[1])
+                    : call(token, "uiText.setLocalizationParam", args[0], args[1], args[2]),
+                clearLocalizationParams: (target = entity) => call(token, "uiText.clearLocalizationParams", target),
+            }),
+            ...(nativeHost ? { input: actionInput(token) } : {}),
+            ...(nativeHost ? { audio: freeze({
+                getGroupVolume: (group) => call(token, "audio.getGroupVolume", group),
+                isGroupMuted: (group) => call(token, "audio.isGroupMuted", group),
+                setGroupVolume: (group, volume, fadeSeconds) => call(token, "audio.setGroupVolume", group, volume, fadeSeconds),
+                setGroupMuted: (group, muted, fadeSeconds) => call(token, "audio.setGroupMuted", group, muted, fadeSeconds),
+                getActiveSnapshot: () => call(token, "audio.getActiveSnapshot"),
+                getActiveSnapshotId: () => call(token, "audio.getActiveSnapshotId"),
+                isSnapshotTransitioning: () => call(token, "audio.isSnapshotTransitioning"),
+                transitionToSnapshot: (snapshot, durationSeconds, curve) => call(token, "audio.transitionToSnapshot", snapshot, durationSeconds, curve),
+                getSourceOutputGroup: (target) => call(token, "audio.getSourceOutputGroup", target),
+                setSourceOutputGroup(...args) {
+                    if (args.length === 1) return call(token, "audio.setSourceOutputGroup", undefined, args[0]);
+                    if (args.length === 2) return call(token, "audio.setSourceOutputGroup", args[0], args[1]);
+                    return false;
+                },
+            }) } : {}),
             scene: freeze({
                 load: (path) => call(token, "scene.load", path),
                 loadByIndex: (index) => call(token, "scene.loadByIndex", index),
+                loadAdditive: (path) => call(token, "scene.loadAdditive", path),
+                loadAdditiveByIndex: (index) => call(token, "scene.loadAdditiveByIndex", index),
+                unloadAdditive: () => call(token, "scene.unloadAdditive"),
                 current: () => freeze(call(token, "scene.current")),
+                additive: () => freeze(call(token, "scene.additive")),
                 lastError: () => freeze(call(token, "scene.lastError")),
             }),
             setCameraFollowTarget,

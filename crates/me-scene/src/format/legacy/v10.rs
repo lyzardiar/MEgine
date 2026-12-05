@@ -201,7 +201,7 @@ impl From<EntityV10> for EntityRecord {
             ui_outline: None,
             ui_mask: None,
             sprite_mask_2d: None,
-            ui_text_links: None,
+            ui_text_links: None, localized_text: None, camera_target_texture: None,
             camera_stack_2d: None,
             fixed_joint_2d: None,
             hinge_joint_2d: None,
@@ -226,6 +226,7 @@ pub(in crate::format) fn decode_bin_v10(payload: &[u8]) -> Result<SceneAsset, Sc
     let scene = rkyv::from_bytes::<SceneV10, rkyv::rancor::Error>(payload).map_err(|e| SceneFormatError::Binary(e.to_string()))?;
     if scene.schema_version != 10 { return Err(SceneFormatError::UnsupportedVersion(scene.schema_version)); }
     Ok(SceneAsset {
+        audio_startup_snapshot: None,
         schema_version: 10, name: scene.name, physics_2d: PhysicsSettings2D { gravity: scene.physics_2d.gravity },
         physics_3d: Default::default(),
         entities: scene.entities.into_iter().map(Into::into).collect(),

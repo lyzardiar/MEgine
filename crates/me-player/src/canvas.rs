@@ -1,4 +1,4 @@
-use crate::canvas_events::CanvasEvent;
+use crate::{action_input, canvas_events::{CanvasEvent, KeyPhase}};
 use crate::canvas_input::{CanvasInput, GameInputState};
 use me_ui_bridge::canvas_replay_trace::CanvasTrace;
 use me_app::App;
@@ -8,7 +8,8 @@ use me_platform::{GamepadButton, GamepadId, GamepadState, KeyCode};
 use me_render::{CameraStackTarget2D, ExtractedScene};
 use me_scene::{UiDropdown, UiSlider, UiToggle};
 use me_ui_bridge::{CanvasA11yHostState, CanvasCancelReason, CanvasPointerEvent, CanvasPointerSample, CanvasRuntime, CanvasScreenPresentation, CanvasView, CanvasViewport, CanvasWheelDelta, CanvasWheelResult, CanvasWheelSample, MOUSE_POINTER_ID, PointerAction};
-use std::sync::Arc;
+use me_ui_bridge::input_actions::{CanvasActionFeedback, GameActionRuntime};
+use std::{cell::Cell, collections::HashSet, sync::Arc, time::Duration};
 
 #[derive(Default, me_ecs::Resource)]
 pub(crate) struct PlayerScreenPlan(pub Option<Arc<CanvasScreenPresentation>>);
@@ -32,6 +33,10 @@ pub struct PlayerCanvas {
     max_texture_side: u32,
     sample_time: u64,
     input: CanvasInput,
+    actions: GameActionRuntime,
+    action_frame: u64,
+    action_frame_open: Cell<bool>,
+    action_time: Duration,
     trace: CanvasTrace,
     replay_input: ([f32; 2], bool, bool),
     replay_standard: bool,
@@ -47,7 +52,8 @@ pub(crate) enum RoutedCanvasInput<'a> {
 impl PlayerCanvas {
     pub fn new(app: &mut App, width: u32, height: u32, dpi: f32, max_texture_side: u32) -> Result<Self, String> {
         let mut canvas = Self { viewport: CanvasViewport::from_target(0, 0, dpi), view_id: 1, max_texture_side, sample_time: 0,
-            input: CanvasInput::default(), trace: CanvasTrace::default(), replay_input: Default::default(), replay_standard: false, trace_input_callbacks: true, inline_link_trace: None };
+            input: CanvasInput::default(), actions: GameActionRuntime::default(), action_frame: 0, action_frame_open: Cell::new(false), action_time: Duration::ZERO,
+            trace: CanvasTrace::default(), replay_input: Default::default(), replay_standard: false, trace_input_callbacks: true, inline_link_trace: None };
         canvas.set_size(app, width, height)?;
         app.world.init_resource::<GameInputState>();
         Ok(canvas)
@@ -98,21 +104,40 @@ impl PlayerCanvas {
     pub fn apply_frame_with_a11y(&mut self, app: &mut App, events: Vec<CanvasEvent>, dt: f32, pads: &[(GamepadId, GamepadState)], clipboard: Option<String>,
         dispatch: impl FnOnce(&mut CanvasRuntime, &mut World)) -> Result<Option<String>, String>
     {
+        self.apply_native_frame(app, events.into_iter().map(|event| (event, None)).collect(), dt, pads, clipboard, dispatch)
+    }
+
+    pub(crate) fn apply_native_frame(&mut self, app: &mut App, events: Vec<(CanvasEvent, Option<String>)>, dt: f32, pads: &[(GamepadId, GamepadState)], clipboard: Option<String>,
+        dispatch: impl FnOnce(&mut CanvasRuntime, &mut World)) -> Result<Option<String>, String>
+    {
         self.route_frame(app, events, dt, pads, clipboard, (dispatch, |_, _| {}))
     }
 
     pub(crate) fn apply_observed_frame(&mut self, app: &mut App, events: Vec<CanvasEvent>, observe: impl FnMut(&World, RoutedCanvasInput<'_>)) -> Result<(), String> {
-        self.route_frame(app, events, 0.0, &[], None, (|_, _| {}, observe)).map(|_| ())
+        let samples = events.into_iter().map(|event| (event, None)).collect();
+        self.route_frame(app, samples, 0.0, &[], None, (|_, _| {}, observe)).map(|_| ())
     }
 
-    fn route_frame(&mut self, app: &mut App, events: Vec<CanvasEvent>, mut dt: f32, pads: &[(GamepadId, GamepadState)], clipboard: Option<String>,
+    fn route_frame(&mut self, app: &mut App, events: Vec<(CanvasEvent, Option<String>)>, mut dt: f32, pads: &[(GamepadId, GamepadState)], clipboard: Option<String>,
         (dispatch, mut observe): (impl FnOnce(&mut CanvasRuntime, &mut World), impl FnMut(&World, RoutedCanvasInput<'_>))) -> Result<Option<String>, String>
     {
         self.sample_time = self.sample_time.wrapping_add(1);
-        let time = self.sample_time;
+        app.world.resource_mut::<CanvasRuntime>().begin_nav_frame();
+        let elapsed = events.iter().filter_map(|(event, _)| match event { CanvasEvent::StepMs(ms) => Some(u64::from(*ms)), _ => None }).sum();
+        let frame_dt = if dt == 0.0 && !self.action_frame_open.get() { app.world.resource::<me_app::Time>().fixed_dt } else { dt };
+        self.action_time = self.action_time.saturating_add(Duration::try_from_secs_f32(frame_dt).unwrap_or_default()).saturating_add(Duration::from_millis(elapsed));
+        self.actions.set_enabled(&mut app.world, action_input::evaluator, true, |_| {});
+        if !self.action_frame_open.replace(true) {
+            self.action_frame = self.action_frame.wrapping_add(1);
+            self.actions.begin_frame(&mut app.world, action_input::evaluator, self.action_frame, self.action_time);
+        }
+        let action_session = app.world.contains_resource::<me_script::ScriptActionState>();
         let mut refresh = false;
         let mut focus_lost = false;
-        for event in events {
+        let mut routed_keys = HashSet::new();
+        let mut consumed_keys = HashSet::new();
+        for (event, mut text) in events {
+            if matches!(event, CanvasEvent::FocusGained) { self.focus_gained(app); }
             match event {
                 CanvasEvent::Resize(width, height) => {
                     self.set_size(app, width, height)?;
@@ -122,71 +147,52 @@ impl PlayerCanvas {
                     self.viewport.dpi_scale = dpi;
                     self.sync_layout(app);
                 }
-                _ if focus_lost => continue,
-                CanvasEvent::Pointer(action, position) => {
-                    let sample = CanvasPointerSample { pointer_id: MOUSE_POINTER_ID, action, position, time };
-                    let result = app.world.resource_scope(|world, mut canvas: Mut<CanvasRuntime>| canvas.route_pointer(world, sample));
-                    observe(&app.world, RoutedCanvasInput::Pointer(&result));
-                    me_ui_bridge::canvas_text_overflow_report::TextOverflowEventTrace::record(&mut app.world, &result, false);
-                    me_ui_bridge::canvas_a11y::replay::scrollbar::ScrollbarReplayTrace::record(&mut app.world, &result, false);
-                    self.input.pointer(position, result.consumed);
-                    match action {
-                        PointerAction::Press(button) => self.input.mouse_button(button, true, result.consumed),
-                        PointerAction::Release(button) => self.input.mouse_button(button, false, result.consumed),
-                        _ => {}
-                    }
-                    self.report_cancels(app);
-                    self.report_cancel(&app.world, &result);
-                    if let (Some(trace), Some(click)) = (&mut self.inline_link_trace, &result.link_click) {
-                        trace.get_mut().push(CanvasTrace::link_click_line(&app.world, click));
-                    }
-                    report_standard_logs(app);
-                    if let Some(click) = result.click { self.trace.click(&app.world, click); }
-                    if result.click.is_some() { self.refresh(app); }
-                    else { refresh |= result.layout_changed; }
+                event @ (CanvasEvent::Pointer(..) | CanvasEvent::MouseButton(..) | CanvasEvent::Wheel { .. } | CanvasEvent::Key { .. }
+                    | CanvasEvent::Modifiers(_) | CanvasEvent::Text(_) | CanvasEvent::Ime(_) | CanvasEvent::GamepadButton(..) | CanvasEvent::GamepadStick(_)) => {
+                    if focus_lost { continue; }
+                    let mut actions = std::mem::take(&mut self.actions);
+                    let mut clicked = false;
+                    let result = actions.route_event(&mut app.world, action_input::evaluator, event, false, |world, event| {
+                        let (feedback, change, click) = self.route_canvas_event(world, event, action_session, &mut observe, &mut routed_keys, &mut consumed_keys);
+                        if let Some(text) = text.take() { self.input.text(&text); }
+                        refresh |= change;
+                        clicked |= click;
+                        Ok::<_, String>(feedback)
+                    });
+                    self.actions = actions;
+                    result?;
+                    if clicked { self.refresh(app); }
                 }
-                CanvasEvent::MouseButton(button, pressed) => self.input.mouse_button(button, pressed, false),
-                CanvasEvent::Wheel { position, delta, shift } => {
-                    let sample = CanvasWheelSample { pointer_id: MOUSE_POINTER_ID, position, delta, shift, time };
-                    let result = app.world.resource_scope(|world, mut canvas: Mut<CanvasRuntime>| canvas.route_wheel(world, sample));
-                    observe(&app.world, RoutedCanvasInput::Wheel(sample, result));
-                    me_ui_bridge::canvas_text_overflow_report::TextOverflowEventTrace::record_wheel(&mut app.world, sample, result);
-                    if !result.consumed {
-                        let axes = match delta { CanvasWheelDelta::Lines(axes) | CanvasWheelDelta::PhysicalPixels(axes) => axes };
-                        self.input.wheel(Vec2::from_array(axes));
-                    }
-                    self.report_cancels(app);
-                    refresh |= result.layout_changed;
-                }
-                CanvasEvent::Key { key, phase, modifiers } => self.input.key(key, phase, modifiers),
-                CanvasEvent::Modifiers(modifiers) => self.input.modifiers(modifiers),
-                CanvasEvent::Text(text) => self.input.text(&text),
-                CanvasEvent::Ime(event) => self.input.ime(event),
-                CanvasEvent::GamepadButton(button, pressed) => self.input.gamepad_button(button, pressed),
-                CanvasEvent::GamepadStick(axes) => self.input.gamepad_stick(axes),
                 CanvasEvent::StepMs(ms) => dt += ms as f32 * 0.001,
                 CanvasEvent::FocusLost => {
                     self.focus_lost(app);
                     focus_lost = true;
                 }
+                CanvasEvent::FocusGained => focus_lost = false,
             }
         }
-        if focus_lost {
+        if focus_lost || !self.actions.is_active() {
             if refresh { self.refresh(app); }
             return Ok(None);
         }
         let input = self.input.nav_input(dt, pads, clipboard);
-        let (output, previous) = app.world.resource_scope(|world, mut canvas: Mut<CanvasRuntime>| {
+        let (mut output, previous, feedback) = app.world.resource_scope(|world, mut canvas: Mut<CanvasRuntime>| {
             let previous = canvas.focused_input().or_else(|| canvas.focused_entity());
-            let output = canvas.route_nav_input_with_a11y(world, &input, |runtime, world, _| dispatch(runtime, world));
-            (output, previous)
+            let mut nav = input.clone();
+            nav.keys_just_pressed.retain(|key| !routed_keys.contains(key));
+            nav.keys_just_released.retain(|key| !routed_keys.contains(key));
+            let output = canvas.route_nav_samples(world, &nav, |runtime, world, _| dispatch(runtime, world));
+            let feedback = CanvasActionFeedback::from_canvas(&canvas, false, output.consumption.clone());
+            (output, previous, feedback)
         });
+        self.actions.sync_canvas(&mut app.world, action_input::evaluator, &feedback);
+        output.consumption.keys.extend(consumed_keys);
         let published = self.input.publish(input, &output.consumption);
         self.replay_input = (published.keyboard_pointer.scroll_delta.to_array(),
             published.gamepads.iter().any(|(_, pad)| pad.pressed.contains(GamepadButton::East) || pad.just_pressed.contains(GamepadButton::East)),
             published.keyboard_pointer.is_key_down(KeyCode::Escape) || published.keyboard_pointer.is_key_just_pressed(KeyCode::Escape));
         *app.world.resource_mut::<GameInputState>() = published;
-        report_standard_logs(app);
+        report_standard_logs(&mut app.world);
         for click in output.clicks { self.trace.click(&app.world, click); }
         for diagnostic in output.diagnostics { self.trace.diagnostic(&app.world, diagnostic); }
         if self.trace_input_callbacks && output.layout_changed {
@@ -201,14 +207,132 @@ impl PlayerCanvas {
         Ok(output.clipboard)
     }
 
+    fn route_canvas_event(&mut self, world: &mut World, event: CanvasEvent, action_session: bool,
+        observe: &mut impl FnMut(&World, RoutedCanvasInput<'_>), routed_keys: &mut HashSet<KeyCode>, consumed_keys: &mut HashSet<KeyCode>) -> (CanvasActionFeedback, bool, bool)
+    {
+        let time = self.sample_time;
+        let mut refresh = false;
+        let mut clicked = false;
+        let mut pointer_consumed = false;
+        let mut nav = me_ui_bridge::CanvasNavConsumption::default();
+        match event {
+            CanvasEvent::Pointer(action, position) => {
+                let sample = CanvasPointerSample { pointer_id: MOUSE_POINTER_ID, action, position, time };
+                let overrides = |world: &World| world.get_resource::<me_script::ScriptActionState>().map(|state| state.evaluator().bindings().overrides());
+                let before = matches!(action, PointerAction::Release(me_platform::MouseButton::Left)).then(|| overrides(world)).flatten();
+                let result = world.resource_scope(|world, mut canvas: Mut<CanvasRuntime>| canvas.route_pointer(world, sample));
+                if result.click.is_some() && world.get_resource::<me_script::ScriptActionState>().is_some_and(|state| state.evaluator().rebind_owns_input() || before != overrides(world)) {
+                    // Match Editor: binding controls hand the next physical edge back to the action router.
+                    world.resource_scope(|world, mut canvas: Mut<CanvasRuntime>| canvas.focus_lost(world));
+                }
+                observe(world, RoutedCanvasInput::Pointer(&result));
+                me_ui_bridge::canvas_text_overflow_report::TextOverflowEventTrace::record(world, &result, false);
+                me_ui_bridge::canvas_a11y::replay::scrollbar::ScrollbarReplayTrace::record(world, &result, false);
+                pointer_consumed = result.consumed;
+                self.input.pointer(position, result.consumed);
+                match action {
+                    PointerAction::Press(button) => self.input.mouse_button(button, true, result.consumed),
+                    PointerAction::Release(button) => self.input.mouse_button(button, false, result.consumed),
+                    _ => {}
+                }
+                self.report_canvas_cancels(world);
+                self.report_cancel(world, &result);
+                if let (Some(trace), Some(click)) = (&mut self.inline_link_trace, &result.link_click) {
+                    trace.get_mut().push(CanvasTrace::link_click_line(world, click));
+                }
+                report_standard_logs(world);
+                if let Some(click) = result.click { self.trace.click(world, click); }
+                clicked = result.click.is_some();
+                refresh = result.layout_changed;
+            }
+            CanvasEvent::MouseButton(button, pressed) => self.input.mouse_button(button, pressed, false),
+            CanvasEvent::Wheel { position, delta, shift } => {
+                let sample = CanvasWheelSample { pointer_id: MOUSE_POINTER_ID, position, delta, shift, time };
+                let result = world.resource_scope(|world, mut canvas: Mut<CanvasRuntime>| canvas.route_wheel(world, sample));
+                observe(world, RoutedCanvasInput::Wheel(sample, result));
+                me_ui_bridge::canvas_text_overflow_report::TextOverflowEventTrace::record_wheel(world, sample, result);
+                if !result.consumed {
+                    let axes = match delta { CanvasWheelDelta::Lines(axes) | CanvasWheelDelta::PhysicalPixels(axes) => axes };
+                    self.input.wheel(Vec2::from_array(axes));
+                }
+                self.report_canvas_cancels(world);
+                refresh |= result.layout_changed;
+            }
+            CanvasEvent::Key { key, phase, modifiers } => {
+                let canvas = world.resource::<CanvasRuntime>();
+                let editing = canvas.focused_input().is_some();
+                let text_selected = canvas.focused_entity().is_some_and(|entity| world.get::<me_scene::UiInputField>(entity).is_some());
+                let was_down = self.input.key_down(key);
+                let exit_after_commit = action_session && editing && key == KeyCode::Escape && phase == KeyPhase::Down && !was_down && self.input.has_ime_commit();
+                if exit_after_commit {
+                    // Match Editor: flush the earlier commit, then leave text focus without rolling it back.
+                    let mut input = self.input.nav_input(0.0, &[], None);
+                    input.keys_just_pressed.retain(|key| !routed_keys.contains(key));
+                    input.keys_just_released.retain(|key| !routed_keys.contains(key));
+                    routed_keys.extend(input.keys_just_pressed.iter().chain(&input.keys_just_released).copied());
+                    let output = self.route_keyboard_nav(world, &input);
+                    self.input.clear_text_samples();
+                    world.resource_scope(|world, mut canvas: Mut<CanvasRuntime>| canvas.set_input_focus(world, None));
+                    refresh |= output.layout_changed;
+                    consumed_keys.extend(output.consumption.keys);
+                }
+                self.input.key(key, phase, modifiers);
+                if exit_after_commit {
+                    routed_keys.insert(key);
+                    consumed_keys.insert(key);
+                    nav.keys.insert(key);
+                } else if action_session && !editing && text_selected && matches!(key, KeyCode::Enter | KeyCode::NumpadEnter | KeyCode::Space) {
+                    // Keep the text activation and the native character in the same Canvas batch.
+                    nav.keys.insert(key);
+                } else if action_session && phase != KeyPhase::Repeat && ((!editing && is_nav_key(key)) || (editing && key == KeyCode::Escape)) {
+                    routed_keys.insert(key);
+                    let mut input = me_ui_bridge::CanvasNavInput { modifiers, keys_down: self.input.keys_down(), ..Default::default() };
+                    if editing {
+                        let pending = self.input.nav_input(0.0, &[], None);
+                        input.ime_preedit = pending.ime_preedit;
+                        self.input.clear_text_samples();
+                    }
+                    if phase == KeyPhase::Down && !was_down { input.keys_just_pressed.push(key); }
+                    if phase == KeyPhase::Up && was_down { input.keys_just_released.push(key); }
+                    let output = self.route_keyboard_nav(world, &input);
+                    refresh |= output.layout_changed;
+                    nav = output.consumption;
+                    consumed_keys.extend(nav.keys.iter().copied());
+                }
+            }
+            CanvasEvent::Modifiers(modifiers) => self.input.modifiers(modifiers),
+            CanvasEvent::Text(text) => self.input.text(&text),
+            CanvasEvent::Ime(event) => self.input.ime(event),
+            CanvasEvent::GamepadButton(button, pressed) => self.input.gamepad_button(button, pressed),
+            CanvasEvent::GamepadStick(axes) => self.input.gamepad_stick(axes),
+            CanvasEvent::FocusLost | CanvasEvent::FocusGained | CanvasEvent::StepMs(_) | CanvasEvent::Dpi(_) | CanvasEvent::Resize(_, _) => unreachable!("host event routed before Canvas dispatch"),
+        }
+        (CanvasActionFeedback::from_canvas(world.resource::<CanvasRuntime>(), pointer_consumed, nav), refresh, clicked)
+    }
+
+    fn route_keyboard_nav(&mut self, world: &mut World, input: &me_ui_bridge::CanvasNavInput) -> me_ui_bridge::CanvasNavOutput {
+        let output = world.resource_scope(|world, mut canvas: Mut<CanvasRuntime>| canvas.route_nav_samples(world, input, |_, _, _| {}));
+        for &click in &output.clicks { self.trace.click(world, click); }
+        for diagnostic in &output.diagnostics { self.trace.diagnostic(world, diagnostic.clone()); }
+        if let Some(source) = output.canvas_cancel { println!("Canvas navigation cancel: source={source:?}"); }
+        output
+    }
+
     pub fn focus_lost(&mut self, app: &mut App) {
+        let _ = self.actions.route_event(&mut app.world, action_input::evaluator, CanvasEvent::FocusLost, false,
+            |_, _| Ok::<_, std::convert::Infallible>(CanvasActionFeedback::default()));
         self.input = CanvasInput::default();
         *app.world.resource_mut::<GameInputState>() = GameInputState::default();
         app.world.resource_scope(|world, mut canvas: Mut<CanvasRuntime>| canvas.focus_lost(world));
         self.replay_input = Default::default();
-        report_standard_logs(app);
-        self.report_cancels(app);
+        report_standard_logs(&mut app.world);
+        self.report_canvas_cancels(&mut app.world);
         self.report_focus(app);
+    }
+
+    pub(crate) fn focus_gained(&mut self, app: &mut App) {
+        let _ = self.actions.route_event(&mut app.world, action_input::evaluator, CanvasEvent::FocusGained, false,
+            |_, _| Ok::<_, std::convert::Infallible>(CanvasActionFeedback::default()));
     }
 
     pub fn tick(&self, app: &mut App, delta_seconds: f32, prepare_canvas: impl FnOnce(&mut App)) {
@@ -230,6 +354,7 @@ impl PlayerCanvas {
     }
 
     fn finish_frame(&self, app: &mut App) {
+        self.action_frame_open.set(false);
         let mut game = app.world.resource_mut::<GameInputState>();
         game.keyboard_pointer.begin_frame();
         for (_, pad) in &mut game.gamepads { pad.begin_frame(); }
@@ -245,7 +370,7 @@ impl PlayerCanvas {
     pub fn report_focus(&mut self, app: &App) { self.trace.focus(&app.world); }
 
     pub fn report_step(&mut self, app: &mut App, index: usize) {
-        report_standard_logs(app);
+        report_standard_logs(&mut app.world);
         self.report_focus(app);
         self.trace.step(&app.world, self.target_size(), index);
         self.report_standard_state(app, index);
@@ -291,14 +416,16 @@ impl PlayerCanvas {
             canvas.take_diagnostics();
         });
         self.report_cancels(app);
-        report_standard_logs(app);
+        report_standard_logs(&mut app.world);
     }
 
-    pub(crate) fn report_cancels(&self, app: &mut App) {
-        for event in app.world.resource_mut::<CanvasRuntime>().take_pointer_cancels() {
-            me_ui_bridge::canvas_text_overflow_report::TextOverflowEventTrace::record(&mut app.world, &event, true);
-            me_ui_bridge::canvas_a11y::replay::scrollbar::ScrollbarReplayTrace::record(&mut app.world, &event, true);
-            self.report_cancel(&app.world, &event);
+    pub(crate) fn report_cancels(&self, app: &mut App) { self.report_canvas_cancels(&mut app.world); }
+
+    fn report_canvas_cancels(&self, world: &mut World) {
+        for event in world.resource_mut::<CanvasRuntime>().take_pointer_cancels() {
+            me_ui_bridge::canvas_text_overflow_report::TextOverflowEventTrace::record(world, &event, true);
+            me_ui_bridge::canvas_a11y::replay::scrollbar::ScrollbarReplayTrace::record(world, &event, true);
+            self.report_cancel(world, &event);
         }
     }
 
@@ -317,8 +444,13 @@ impl PlayerCanvas {
     }
 }
 
-fn report_standard_logs(app: &mut App) {
-    for message in app.world.resource_mut::<CanvasRuntime>().take_standard_control_logs() { println!("{message}"); }
+fn is_nav_key(key: KeyCode) -> bool {
+    matches!(key, KeyCode::Tab | KeyCode::Enter | KeyCode::NumpadEnter | KeyCode::Space | KeyCode::Escape |
+        KeyCode::ArrowUp | KeyCode::ArrowDown | KeyCode::ArrowLeft | KeyCode::ArrowRight | KeyCode::Home | KeyCode::End)
+}
+
+fn report_standard_logs(world: &mut World) {
+    for message in world.resource_mut::<CanvasRuntime>().take_standard_control_logs() { println!("{message}"); }
 }
 
 #[cfg(test)]
@@ -331,6 +463,51 @@ mod tests {
 
     fn top_left(size_delta: [f32; 2], anchored_position: [f32; 2]) -> RectTransform {
         RectTransform { anchor_min: [0.0, 1.0], anchor_max: [0.0, 1.0], pivot: [0.0, 1.0], size_delta, anchored_position, ..Default::default() }
+    }
+
+    #[test]
+    fn input_actions_resume_after_ime_commit_and_escape() {
+        use me_scene::{format::SceneName, UiInputField};
+        use me_ui_bridge::canvas_replay::{ActionObservation, load_action_acceptance};
+
+        let project = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let fixture = project.join("assets/input-action-bindings");
+        let scene = Path::new("assets/input-action-bindings/scenes/ActionArena.mscene.ron");
+        for (width, height) in [(1280, 720), (1024, 768)] {
+            let mut app = crate::build_app(&project, Some(scene), None).unwrap();
+            action_input::begin(&mut app.world, &fixture).unwrap();
+            let mut canvas = PlayerCanvas::new(&mut app, width, height, 1.0, 4096).unwrap();
+            canvas.refresh(&mut app);
+            let chat = app.world.query::<(me_ecs::Entity, &SceneName)>().iter(&app.world)
+                .find_map(|(entity, name)| (name.0 == "ChatInput").then_some(entity)).unwrap();
+            let frames = load_action_acceptance(&fixture.join("repros/action-truth.ron")).unwrap();
+            for frame in frames.into_iter().skip(8).take(5) {
+                canvas.apply_frame(&mut app, frame.input, 0.0, &[], None).unwrap();
+                let runtime = app.world.resource::<CanvasRuntime>();
+                for check in frame.checks {
+                    let actions = app.world.resource::<me_script::ScriptActionState>();
+                    check.assert_matches(&ActionObservation::read(actions.evaluator(), check.binding_slots())).unwrap();
+                    match check.id.as_str() {
+                        "F10" => assert_eq!(runtime.focused_input(), Some(chat)),
+                        "F11" | "F12" | "F13" => {
+                            assert_eq!(runtime.focused_entity(), None, "{} {width}x{height}", check.id);
+                            assert_eq!(runtime.focused_input(), None);
+                            assert!(!runtime.input_is_composing());
+                            assert_eq!(app.world.get::<UiInputField>(chat).unwrap().text, " 你好");
+                        }
+                        _ => {}
+                    }
+                    println!("Player {width}x{height} {} PASS", check.id);
+                }
+                assert!(canvas.tick_fixed(&mut app));
+            }
+            // The D release in F12 must also allow a later physical D down.
+            let press_d = CanvasEvent::Key { key: KeyCode::D, phase: KeyPhase::Down, modifiers: me_platform::Modifiers::default() };
+            canvas.apply_frame(&mut app, vec![CanvasEvent::FocusGained, press_d], 0.0, &[], None).unwrap();
+            let actions = app.world.resource::<me_script::ScriptActionState>();
+            let observation = ActionObservation::read(actions.evaluator(), []);
+            assert_eq!(observation.action_events, [("Gameplay/MoveRight".to_owned(), "Started".to_owned())]);
+        }
     }
 
     #[test]

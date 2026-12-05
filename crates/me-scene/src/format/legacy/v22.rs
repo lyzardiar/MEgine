@@ -88,7 +88,7 @@ impl From<ImageV22> for UiImage {
             color: image.color, preserve_aspect: image.preserve_aspect, corner_radius: image.corner_radius,
             clip_children: image.clip_children, raycast_target: image.raycast_target,
             fill: ImageFillConfig { method: image.fill.method.into(), origin: image.fill.origin, amount: image.fill.amount, clockwise: image.fill.clockwise },
-            alpha_hit_threshold: None,
+            alpha_hit_threshold: None, ..Self::default()
         }
     }
 }
@@ -195,7 +195,7 @@ impl From<EntityV22> for EntityRecord {
             ui_outline: None,
             ui_mask: None,
             sprite_mask_2d: None,
-            ui_text_links: None,
+            ui_text_links: None, localized_text: None, camera_target_texture: None,
             camera_stack_2d: None,
             fixed_joint_2d: entity.fixed_joint_2d.map(Into::into),
             hinge_joint_2d: entity.hinge_joint_2d.map(Into::into),
@@ -219,6 +219,7 @@ pub(in crate::format) fn decode_bin_v22(payload: &[u8]) -> Result<SceneAsset, Sc
     let scene = rkyv::from_bytes::<SceneV22, rkyv::rancor::Error>(payload).map_err(|e| SceneFormatError::Binary(e.to_string()))?;
     if scene.schema_version != 22 { return Err(SceneFormatError::UnsupportedVersion(scene.schema_version)); }
     Ok(SceneAsset {
+        audio_startup_snapshot: None,
         schema_version: 22, name: scene.name, physics_2d: PhysicsSettings2D { gravity: scene.physics_2d.gravity },
         physics_3d: Default::default(),
         entities: scene.entities.into_iter().map(Into::into).collect(),

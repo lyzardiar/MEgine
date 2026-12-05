@@ -56,7 +56,7 @@ macro_rules! entity_v27 {
             ui_slider: Option<SerializedUiSlider>,
             ui_toggle: Option<super::canvas_sprite_swap::ToggleV52>,
             ui_toggle_group: Option<UiToggleGroup>,
-            ui_dropdown: Option<SerializedUiDropdown>,
+            ui_dropdown: Option<super::DropdownBeforeLocalization>,
             ui_canvas_group: Option<SerializedCanvasGroup>,
             fixed_joint_2d: Option<SerializedFixedJoint2D>,
             hinge_joint_2d: Option<SerializedHingeJoint2D>,
@@ -116,13 +116,13 @@ macro_rules! entity_v27 {
                     ui_slider: self.ui_slider,
                     ui_toggle: self.ui_toggle.map(Into::into),
                     ui_toggle_group: self.ui_toggle_group,
-                    ui_dropdown: self.ui_dropdown,
+                    ui_dropdown: self.ui_dropdown.map(Into::into),
                     ui_canvas_group: self.ui_canvas_group,
                     ui_shadow: None,
                     ui_outline: None,
                     ui_mask: None,
                     sprite_mask_2d: None,
-                    ui_text_links: None,
+                    ui_text_links: None, localized_text: None, camera_target_texture: None,
             camera_stack_2d: None,
                     fixed_joint_2d: self.fixed_joint_2d,
                     hinge_joint_2d: self.hinge_joint_2d,
@@ -188,11 +188,11 @@ pub(in crate::format) fn decode_bin_v27(payload: &[u8]) -> Result<SceneAsset, Sc
         (Err(prefab), Err(joints)) => return Err(SceneFormatError::Binary(format!("invalid MSCENE27 scene (Prefab: {prefab}; joints: {joints})"))),
     };
     let scene = if let Some(scene) = prefab {
-        SceneAsset { schema_version: scene.schema_version, name: scene.name, physics_2d: scene.physics_2d, physics_3d: scene.physics_3d,
+        SceneAsset { schema_version: scene.schema_version, name: scene.name, physics_2d: scene.physics_2d, physics_3d: scene.physics_3d, audio_startup_snapshot: None,
             entities: scene.entities.into_iter().map(|row| { let link = row.prefab_link.clone(); row.into_current(link, None, None) }).collect() }
     } else {
         let scene = joints.expect("one v27 layout decoded");
-        SceneAsset { schema_version: scene.schema_version, name: scene.name, physics_2d: scene.physics_2d, physics_3d: scene.physics_3d,
+        SceneAsset { schema_version: scene.schema_version, name: scene.name, physics_2d: scene.physics_2d, physics_3d: scene.physics_3d, audio_startup_snapshot: None,
             entities: scene.entities.into_iter().map(|row| { let (fixed, hinge) = (row.fixed_joint_3d, row.hinge_joint_3d); row.into_current(None, fixed, hinge) }).collect() }
     };
     if scene.schema_version != 27 { return Err(SceneFormatError::UnsupportedVersion(scene.schema_version)); }
