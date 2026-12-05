@@ -103,9 +103,6 @@ impl Game {
         self.trace.focus(&editor.app.world);
         self.trace.observe_editor_history(&editor.app.world, 0);
         self.trace.step(&editor.app.world, self.size, index);
-        editor.app.world.resource_scope(|world, runtime: me_ecs::Mut<CanvasRuntime>| {
-            for line in runtime.canvas_drag_trace_step(world, index, MOUSE_POINTER_ID) { println!("{line}"); }
-        });
     }
 }
 

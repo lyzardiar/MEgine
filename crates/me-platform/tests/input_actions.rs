@@ -190,7 +190,7 @@ fn listener_reports_reject_escape_timeout_explicit_and_focus_cancellation() {
     let mut eval = ActionEvaluator::new(defaults());
     eval.start_interactive_rebind(JUMP, 0, Reject, None).unwrap();
     send(&mut eval, E, true);
-    assert_eq!(eval.rebind_status(), &RebindStatus::RejectedConflict { candidate: key(E), conflicting_action: INTERACT.into(), conflicting_slot: 0 });
+    assert_eq!(eval.rebind_status(), &RebindStatus::RejectedConflict { action_id: JUMP.into(), slot: 0, candidate: key(E), conflicting_action: INTERACT.into(), conflicting_slot: 0 });
     send(&mut eval, E, false);
     eval.start_interactive_rebind(JUMP, 0, Reject, None).unwrap();
     send(&mut eval, Escape, true);
@@ -208,6 +208,37 @@ fn listener_reports_reject_escape_timeout_explicit_and_focus_cancellation() {
     eval.set_focused(false);
     assert_eq!(eval.rebind_status(), &RebindStatus::Canceled { reason: RebindCancelReason::FocusLost });
     assert_eq!(eval.effective_binding(JUMP, 0), Some(key(Space)));
+}
+
+#[test]
+fn rejected_candidate_can_be_dismissed_or_resolved_without_recapturing() {
+    use ConflictPolicy::*;
+    use KeyCode::*;
+    for policy in [None, Some(Swap), Some(UnbindExisting)] {
+        let mut eval = ActionEvaluator::new(defaults());
+        eval.start_interactive_rebind(JUMP, 0, Reject, None).unwrap();
+        assert_eq!(eval.rebind_remaining_fraction(), 1.0);
+        frame(&mut eval, 5_000);
+        assert_eq!(eval.rebind_remaining_fraction(), 0.5);
+        send(&mut eval, E, true);
+        assert_eq!(eval.effective_binding(JUMP, 0), Some(key(Space)));
+        assert_eq!(eval.effective_binding(INTERACT, 0), Some(key(E)));
+        if let Some(policy) = policy {
+            assert!(eval.resolve_rebind_conflict(policy).unwrap());
+            assert_eq!(eval.effective_binding(JUMP, 0), Some(key(E)));
+            assert_eq!(eval.effective_binding(INTERACT, 0), Some(if policy == Swap { key(Space) } else { InputBinding::UNBOUND }));
+            assert!(!eval.resolve_rebind_conflict(policy).unwrap());
+            send(&mut eval, E, false);
+            assert!(eval.events().is_empty());
+            send(&mut eval, E, true);
+            assert_eq!(edges(&eval), [(JUMP, ActionPhase::Started)]);
+        } else {
+            send(&mut eval, Escape, true);
+            assert_eq!(eval.rebind_status(), &RebindStatus::Canceled { reason: RebindCancelReason::Escape });
+            assert!(eval.bindings().overrides().overrides.is_empty());
+            assert!(eval.events().is_empty());
+        }
+    }
 }
 
 #[test]

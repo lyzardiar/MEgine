@@ -7,6 +7,7 @@ use me_scene::{UiDropdown, UiToggle};
 
 impl CanvasRuntime {
     pub fn route_pointer(&mut self, world: &mut World, sample: CanvasPointerSample) -> CanvasPointerEvent {
+        self.refresh_virtual_input(world);
         let view = self.frame.view();
         let view_id = view.map_or(0, |view| view.id);
         if self.nav.paused {
@@ -105,6 +106,7 @@ impl CanvasRuntime {
                 self.inputs.refresh(&self.frame, world);
             }
             pointer.left_down = true;
+            pointer.pressed_row = input.or(enabled_standard).or(button).and_then(|receiver| crate::PressedRowIdentity::capture(&self.frame, world, receiver.entity));
             if self.standard.playing && !bar_shields && !link_shields
                 && enabled_standard.is_none_or(|receiver| world.get::<UiSlider>(receiver.entity).is_none())
                 && let Some(hit) = hit
@@ -144,8 +146,10 @@ impl CanvasRuntime {
         if let Some(receiver) = slider_result.cancelled {
             let reason = if slider_result.handoff.is_some() { CanvasCancelReason::ScrollCapture } else { invalidation_reason(&self.frame, receiver) };
             self.cancels.push(pointer.cancel_event(view_id, sample, Some(receiver), reason));
+            if let Some(row) = pointer.pressed_row.take() { self.record_virtual_cancel(row.list_owner); }
         }
         if let Some(handoff) = slider_result.handoff {
+            pointer.pressed_row = None;
             pointer.scroll = handoff.gesture;
             pointer.press_hit = None;
             pointer.position = Some(handoff.origin);
@@ -218,6 +222,7 @@ impl CanvasRuntime {
             pointer.control_press = false;
             pointer.scroll = ScrollGesture::Idle;
             pointer.left_down = false;
+            pointer.pressed_row = None;
         }
         let button_target = if consumed_scroll { None } else { button };
         let clicked = pointer.button.update(button_target, action);
@@ -284,6 +289,7 @@ impl CanvasRuntime {
                 self.cancels.push(pointer.link_cancel_event(view_id, sample, cancel));
             }
             pointer.link.hover = None;
+            if let Some(row) = &pointer.pressed_row { self.record_virtual_cancel(row.list_owner); }
             self.cancels.extend(pointer.cancel_child(view_id, sample, CanvasCancelReason::ScrollCapture));
             self.pointer_ended_edit |= self.focused_input().is_some();
             self.clear_focus();

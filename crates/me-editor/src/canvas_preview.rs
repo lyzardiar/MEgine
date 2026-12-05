@@ -346,7 +346,8 @@ impl CanvasPreview {
         }
         self.prepare_render_textures(app, state, paint, &mut resources, &playing_particles, &scene_particles_3d);
         let restore_effect = crate::inspector_graphic_effects::apply_preview(state, &mut app.world);
-        for (index, slot) in scenes.into_iter().enumerate() {
+        let scene_only = scenes[1].as_ref().is_none_or(|slot| slot.is_none()) || !paint.viewports.iter().any(|slot| slot.view_id == 2);
+        for (index, slot) in scenes.into_iter().enumerate().rev() {
             let Some((scene, width, height)) = slot.and_then(Option::as_mut) else { continue };
             let tab = if index == 0 { ViewportTab::Scene } else { ViewportTab::Game };
             scene.tilemaps.set_animation_clock(crate::tile_anim_scene_preview::view_clock(state, app, tab));
@@ -379,6 +380,10 @@ impl CanvasPreview {
                 let authoring = crate::rect_tool_projection::scene_view(&mut app.world, state, local, target, scene);
                 let show_camera_planes = !state.scene_is_2d && authoring.camera.is_some()
                     && app.world.query::<&me_scene::UiCanvas>().iter(&app.world).any(|canvas| canvas.render_mode == me_scene::CanvasRenderMode::ScreenSpaceCamera);
+                if scene_only && (app.world.query::<&me_scene::UiVirtualList>().iter(&app.world).next().is_some()
+                    || app.world.query::<&me_scene::TransientSceneEntity>().iter(&app.world).next().is_some()) {
+                    app.world.resource_scope(|world, mut runtime: me_ecs::Mut<CanvasRuntime>| { runtime.layout_frame(world, authoring); });
+                }
                 self.scene_runtime.layout_frame_with_text(&mut app.world, authoring, &mut *resources.text);
                 for issue in self.scene_runtime.take_diagnostics().into_iter().filter(|issue| issue.reason.is_image_mask()) {
                     state.log_canvas_diagnostic(issue);

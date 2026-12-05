@@ -22,6 +22,7 @@ pub(crate) struct EditorKeyInput<'a> {
 }
 
 pub fn push_text(state: &mut EditorState, s: &str) {
+    if crate::inspector_virtual_list::input::insert_template_text(state, s) { return; }
     if crate::localization_actions::insert_text(state, s) { return; }
     if crate::state::input_actions_editor::text(state, s) { return; }
     if crate::inspector_panel::nested_asset::insert_text(state, s) { return; }
@@ -269,6 +270,7 @@ impl EditorInputController {
             if !pressed {
                 return;
             }
+            if !ctrl && !alt && !modifiers.super_key && code.is_some_and(|code| crate::inspector_virtual_list::input::template_key(state, code)) { return; }
             if state.focused_input == FocusedInput::FrameDebugGraphSearch && frame_debugger_graph::search_key(code, state) { return; }
             if state.focused_input == FocusedInput::FrameDebugSearch && frame_debugger::search_key(code, state) { return; }
             if ctrl && code == Some(KeyCode::KeyS) && crate::timeline_2d_actions::events::has_field_focus(state) {

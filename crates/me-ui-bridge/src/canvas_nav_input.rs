@@ -393,6 +393,10 @@ impl CanvasRuntime {
             }
         }
         if let Some(movement) = movement {
+            if let FocusMove::Direction(direction) = movement && self.move_virtual_focus(world, direction) {
+                output.layout_changed = true;
+                return;
+            }
             let before = self.focused_entity();
             self.move_focus(world, movement);
             if before != self.focused_entity() || matches!(movement, FocusMove::Tab { .. }) {
@@ -441,7 +445,11 @@ impl CanvasRuntime {
             self.nav.submit = None;
             return;
         }
-        if self.nav.submit.is_none() && let Some(source) = pressed { self.nav.submit = Some(SubmitLatch { entity, source }); }
+        if self.nav.submit.is_none() && let Some(source) = pressed {
+            self.nav.submit = Some(SubmitLatch { entity, source });
+            self.virtual_submit = crate::PressedRowIdentity::capture(&self.frame, world, entity);
+        }
+        self.refresh_virtual_input(world);
         let Some(latch) = self.nav.submit else { return; };
         if let SubmitSource::GamepadSouth(id) = latch.source && !pads.iter().any(|(present, state)| *present == id && state.connected) {
             self.nav.submit = None;
@@ -512,6 +520,7 @@ impl CanvasRuntime {
     }
 
     fn apply_text_result(&mut self, world: &mut World, result: CanvasTextResult, output: &mut CanvasNavOutput) {
+        self.record_virtual_text_result(world, &result);
         if result.clipboard.is_some() { output.clipboard = result.clipboard; }
         let changed = result.value_changed || result.submitted;
         self.refresh_after_nav_callback(world, changed);

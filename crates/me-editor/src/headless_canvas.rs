@@ -49,6 +49,8 @@ mod scrollbar_authoring;
 pub(crate) use scrollbar_authoring::verify as verify_scrollbar_authoring;
 #[path = "headless_canvas_controls.rs"]
 mod controls;
+pub(crate) use controls::verify as verify_mask_scroll_input;
+pub(crate) use content_fit::verify as verify_content_fit;
 #[path = "headless_canvas_standard_controls.rs"]
 mod standard_controls;
 mod narrow;
@@ -540,7 +542,7 @@ fn pixel_count(image: &image::RgbaImage, rect: UiRect, predicate: impl Fn([u8; 4
 pub(crate) struct Verification {
     pub(crate) app: App,
     pub(crate) state: EditorState,
-    controls: EditorInputController,
+    pub(crate) controls: EditorInputController,
     compositor: EditorCompositor,
     gpu: Arc<GpuDevice>,
     target: OffscreenCaptureTarget,
@@ -598,12 +600,12 @@ impl Verification {
         self.pointer(position, ElementState::Released);
     }
 
-    fn move_cursor(&mut self, position: [f32; 2]) {
+    pub(crate) fn move_cursor(&mut self, position: [f32; 2]) {
         let tree = self.tree();
         self.controls.handle_cursor_moved(position[0], position[1], Some(&tree), &mut self.state, &mut self.app);
     }
 
-    fn pointer(&mut self, position: [f32; 2], action: ElementState) {
+    pub(crate) fn pointer(&mut self, position: [f32; 2], action: ElementState) {
         self.move_cursor(position);
         let tree = self.tree();
         self.controls.handle_mouse_button(MouseButton::Left, action, &tree, &mut self.state, &mut self.app, Some(&mut self.compositor.scene_renderer));

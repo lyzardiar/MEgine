@@ -55,6 +55,9 @@ pub use camera_stack::{SerializedCameraStack2D, SerializedCameraStackOverlay2D};
 #[cfg(test)]
 mod camera_stack_tests;
 mod canvas_bindings;
+mod virtual_list;
+#[cfg(test)]
+mod virtual_list_tests;
 mod drag_drop;
 #[cfg(test)]
 mod drag_drop_tests;
@@ -163,7 +166,7 @@ pub type SerializedUiButton = UiButton;
 pub type SerializedRectMask2D = RectMask2D;
 pub type SerializedUiMask = UiMask;
 
-pub const SCENE_SCHEMA_VERSION: u32 = 59;
+pub const SCENE_SCHEMA_VERSION: u32 = 60;
 
 #[derive(Component, Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct SceneName(pub String);
@@ -440,6 +443,8 @@ pub struct EntityRecord {
     pub ui_drag_source: Option<crate::SerializedUiDragSource>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ui_drop_zone: Option<crate::SerializedUiDropZone>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ui_virtual_list: Option<crate::SerializedUiVirtualList>,
 }
 
 #[derive(
@@ -486,6 +491,8 @@ pub enum SceneFormatError {
     UnsupportedVersion(u32),
     #[error("invalid Prefab: {0}")]
     InvalidPrefab(String),
+    #[error("invalid world, owner or content for a transient virtual-list row")]
+    InvalidVirtualListRowTarget,
     #[error("entity {entity}: {reason}")]
     InvalidTilemap { entity: u64, reason: String },
     #[error("entity {entity} ({name}): invalid ParticleSystem2D {source}")]
@@ -520,7 +527,7 @@ pub fn capture_scene_snapshot(world: &mut World, name: impl Into<String>) -> Sce
     let mut snapshot = capture_scene(world, name.into(), |_, entity| entity.to_bits());
     let has_id_bindings = snapshot.entities.iter().any(|record| record.prefab_link.is_some() || record.audio_source.is_some() || record.audio_listener.is_some() || joints_3d::has_joint(record) || record.fixed_joint_2d.is_some() || record.hinge_joint_2d.is_some() || record.sprite_skin_2d.is_some() || record.camera_follow_2d.is_some() || record.camera_stack_2d.is_some() || record.virtual_camera_rig_2d.is_some()
         || record.particle_system_2d.as_ref().is_some_and(|particle| particle.trigger_only || !particle.sub_emitters.is_empty()));
-    let has_id_bindings = has_id_bindings || snapshot.entities.iter().any(|record| record.ui_scrollbar.is_some() || drag_drop::has_components(record) || record.lod_group.is_some() || record.composite_collider_2d.is_some() || record.composite_member_2d.is_some());
+    let has_id_bindings = has_id_bindings || snapshot.entities.iter().any(|record| record.ui_virtual_list.is_some() || record.ui_scrollbar.is_some() || drag_drop::has_components(record) || record.lod_group.is_some() || record.composite_collider_2d.is_some() || record.composite_member_2d.is_some());
     if has_id_bindings { assign_document_ids(world); }
     if has_id_bindings || snapshot.physics_3d != PhysicsSettings3D::default()
         || snapshot.entities.iter().any(|record| record.rigid_body_3d.is_some() || record.collider_3d.is_some() || record.ui_mask.is_some()
@@ -541,8 +548,8 @@ pub fn capture_scene_document(world: &mut World, name: impl Into<String>) -> Sce
 }
 
 pub(crate) fn capture_scene(world: &mut World, name: String, id_of: impl Fn(&World, Entity) -> u64) -> SceneAsset {
-    let mut query = world.query_filtered::<SceneRecordData, With<LocalTransform>>();
-    let live_parent = |parent| world.get::<LocalTransform>(parent).map(|_| id_of(world, parent));
+    let mut query = world.query_filtered::<SceneRecordData, (With<LocalTransform>, Without<crate::TransientSceneEntity>)>();
+    let live_parent = |parent| authored_scene_entity(world, parent).then(|| id_of(world, parent));
     let mut entities: Vec<_> = query.iter(world).map(|row| snapshot_record(world, row, &id_of, live_parent)).collect();
     entities.sort_unstable_by_key(|(key, _)| *key);
     SceneAsset {
@@ -555,8 +562,12 @@ pub(crate) fn capture_scene(world: &mut World, name: String, id_of: impl Fn(&Wor
     }
 }
 
+pub(crate) fn authored_scene_entity(world: &World, entity: Entity) -> bool {
+    world.get::<LocalTransform>(entity).is_some() && world.get::<crate::TransientSceneEntity>(entity).is_none()
+}
+
 pub(crate) fn capture_entity_record(world: &mut World, entity: Entity) -> Option<EntityRecord> {
-    let mut query = world.query::<SceneRecordData>();
+    let mut query = world.query_filtered::<SceneRecordData, Without<crate::TransientSceneEntity>>();
     let row = query.get(world, entity).ok()?;
     // Delete transactions retain the raw parent handle so Undo can rebind a removed hierarchy.
     Some(snapshot_record(world, row, &|_, entity| entity.to_bits(), |parent| Some(parent.to_bits())).1)
@@ -568,7 +579,7 @@ fn snapshot_record(world: &World, row: <SceneRecordData as QueryData>::Item<'_, 
     let (sprite, rect, canvas, scaler, image, text, button, animation, layout_group, layout_element, mask, scroll, input) = canvas_components;
     let key = sibling_sort_key(e, sibling, ordinal);
     let local = local.copied().unwrap_or_default();
-    let target_id = |entity| world.get::<LocalTransform>(entity).map(|_| id_of(world, entity));
+    let target_id = |entity| authored_scene_entity(world, entity).then(|| id_of(world, entity));
     let control_binding = |binding: RuntimeCanvasEntityBinding| binding.serialize_with(target_id);
     let joints = JointComponents::capture(world, e);
     let joints_3d = JointComponents3D::capture(world, e);
@@ -631,6 +642,7 @@ fn snapshot_record(world: &World, row: <SceneRecordData as QueryData>::Item<'_, 
             light_mode: world.get::<me_render::LightMode2D>(e).copied().unwrap_or_default(), ..map.into()
         }),
         ui_rect_mask_2d: mask.copied(),
+        ui_virtual_list: virtual_list::capture(world, e, control_binding),
         ui_scroll_rect: scroll.copied().map(|scroll| scroll.map_bindings(control_binding)),
         ui_scrollbar: world.get::<crate::UiScrollbar>(e).copied().map(|bar| bar.map_bindings(control_binding)),
         ui_input_field: input.cloned().map(|input| input.map_bindings(control_binding)),

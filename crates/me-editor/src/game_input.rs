@@ -131,6 +131,8 @@ pub(crate) struct GameInput {
     pub(crate) typed_samples: Vec<(Option<KeyCode>, std::ops::Range<usize>)>,
     pub(crate) held_keys: std::collections::HashSet<winit::keyboard::KeyCode>,
     pub(crate) frozen: bool,
+    // Shift state for a physically held Tab already admitted by Canvas navigation.
+    pub(crate) canvas_tab_shift: Option<bool>,
     pub(crate) hidden_mouse_releases: std::collections::HashSet<MouseButton>,
     sequence: u64,
     text: text::GameTextInput,
@@ -310,6 +312,7 @@ impl EditorState {
     }
 
     fn observe_game_pointer(&mut self, app: &mut App, slot: UiRect, event: &CanvasPointerEvent) {
+        me_ui_bridge::canvas_virtual_list_replay::record_cancel(&mut app.world, event);
         me_ui_bridge::canvas_text_overflow_report::TextOverflowEventTrace::record(&mut app.world, &event, false);
         me_ui_bridge::canvas_a11y::replay::scrollbar::ScrollbarReplayTrace::record(&mut app.world, &event, false);
         self.game_input.last_hit = event.hit.map(|hit| hit.entity);
@@ -335,6 +338,7 @@ impl EditorState {
         }
         self.log_content_fit_diagnostics(content_fit);
         for event in cancels {
+            me_ui_bridge::canvas_virtual_list_replay::record_cancel(&mut app.world, &event);
             me_ui_bridge::canvas_text_overflow_report::TextOverflowEventTrace::record(&mut app.world, &event, true);
             me_ui_bridge::canvas_a11y::replay::scrollbar::ScrollbarReplayTrace::record(&mut app.world, &event, true);
             if let Some(cancel) = &event.link_cancel { self.log("INFO", me_ui_bridge::canvas_replay_trace::CanvasTrace::link_cancel_line(&app.world, cancel)); }
@@ -360,6 +364,7 @@ impl EditorState {
 
     pub(crate) fn release_game_input(&mut self) {
         self.game_input.captured = false;
+        self.game_input.canvas_tab_shift = None;
         self.game_input.platform = InputState::default();
         self.game_input.clear_pending_text();
         self.game_input.key_presses.clear();

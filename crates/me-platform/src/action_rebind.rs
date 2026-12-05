@@ -21,7 +21,7 @@ pub enum RebindStatus {
     Idle,
     Listening { action_id: String, slot: usize, held_modifiers: ModifierMask },
     Canceled { reason: RebindCancelReason },
-    RejectedConflict { candidate: InputBinding, conflicting_action: String, conflicting_slot: usize },
+    RejectedConflict { action_id: String, slot: usize, candidate: InputBinding, conflicting_action: String, conflicting_slot: usize },
     Completed { action_id: String, slot: usize, binding: InputBinding },
     Failed { error: BindingError },
 }
@@ -40,6 +40,12 @@ impl RebindSession {
     pub fn status(&self) -> &RebindStatus { &self.status }
 
     pub fn is_listening(&self) -> bool { matches!(self.status, RebindStatus::Listening { .. }) }
+    pub(crate) fn warned_unsupported(&self) -> bool { self.warned_unsupported }
+
+    pub(crate) fn remaining_fraction(&self, now: Duration) -> f64 {
+        let remaining = self.timeout.saturating_sub(now.saturating_sub(self.started_at));
+        if self.timeout.is_zero() { 0.0 } else { remaining.as_secs_f64() / self.timeout.as_secs_f64() }
+    }
 
     pub(crate) fn start(&mut self, action_id: &str, slot: usize, policy: ConflictPolicy, held_modifiers: ModifierMask, now: Duration, timeout: Duration) {
         self.status = RebindStatus::Listening { action_id: action_id.into(), slot, held_modifiers };
@@ -47,10 +53,24 @@ impl RebindSession {
         self.timeout = timeout;
         self.policy = policy;
         self.solo_modifier = None;
+        self.warned_unsupported = false;
     }
 
     pub(crate) fn cancel(&mut self, reason: RebindCancelReason) {
         if self.is_listening() { self.status = RebindStatus::Canceled { reason }; }
+    }
+
+    pub(crate) fn dismiss(&mut self, reason: RebindCancelReason) {
+        if self.is_listening() || matches!(self.status, RebindStatus::RejectedConflict { .. }) {
+            self.status = RebindStatus::Canceled { reason };
+        }
+    }
+
+    pub(crate) fn resolve(&mut self, policy: ConflictPolicy, apply: impl FnOnce(&str, usize, InputBinding, ConflictPolicy) -> Result<(), BindingError>) -> Result<bool, BindingError> {
+        let RebindStatus::RejectedConflict { action_id, slot, candidate, .. } = &self.status else { return Ok(false); };
+        apply(action_id, *slot, *candidate, policy)?;
+        self.status = RebindStatus::Completed { action_id: action_id.clone(), slot: *slot, binding: *candidate };
+        Ok(true)
     }
 
     pub(crate) fn tick(&mut self, now: Duration) {
@@ -89,7 +109,7 @@ impl RebindSession {
         let RebindStatus::Listening { action_id, slot, .. } = &self.status else { return; };
         self.status = match apply(action_id, *slot, binding, self.policy) {
             Ok(()) => RebindStatus::Completed { action_id: action_id.clone(), slot: *slot, binding },
-            Err(BindingError::SameMapExactConflict { conflicting_action, conflicting_slot }) => RebindStatus::RejectedConflict { candidate: binding, conflicting_action, conflicting_slot },
+            Err(BindingError::SameMapExactConflict { conflicting_action, conflicting_slot }) => RebindStatus::RejectedConflict { action_id: action_id.clone(), slot: *slot, candidate: binding, conflicting_action, conflicting_slot },
             Err(error) => RebindStatus::Failed { error },
         };
     }
