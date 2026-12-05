@@ -429,7 +429,8 @@ impl PlayerCanvas {
         }
     }
 
-    fn report_cancel(&self, world: &World, event: &CanvasPointerEvent) {
+    fn report_cancel(&self, world: &mut World, event: &CanvasPointerEvent) {
+        me_ui_bridge::canvas_virtual_list_replay::record_cancel(world, event);
         if let Some(cancel) = &event.link_cancel {
             let line = CanvasTrace::link_cancel_line(world, cancel);
             if let Some(trace) = &self.inline_link_trace { trace.borrow_mut().push(line.clone()); }

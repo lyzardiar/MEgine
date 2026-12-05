@@ -180,6 +180,7 @@
             setLightShadows2D: write("setLightShadows2D"),
             setButtonInteractable: write("setButtonInteractable"),
             setTextColor: write("setTextColor"),
+            setImageColor: write("setImageColor"),
             setGridColumns: write("setGridColumns"),
             setGridSpacing: write("setGridSpacing"),
             setCanvasInputEnabled: write("setCanvasInputEnabled"),

@@ -425,6 +425,9 @@ impl ScriptHostAdapter for SceneScriptHost {
             TextColor(color) => {
                 if let Some(mut text) = world.get_mut::<UiText>(entity) { text.color = color; }
             }
+            ImageColor(color) => {
+                if let Some(mut image) = world.get_mut::<UiImage>(entity) { image.color = color; }
+            }
             GridColumns(columns) => {
                 if let Some(mut layout) = world.get_mut::<crate::UiLayoutGroup>(entity) && let crate::LayoutGroupKind::Grid(grid) = &mut layout.kind {
                     grid.constraint = if columns == 0 { crate::GridConstraint::Flexible } else { crate::GridConstraint::FixedColumnCount(columns) };
