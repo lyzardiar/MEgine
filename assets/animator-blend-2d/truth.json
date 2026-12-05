@@ -95,13 +95,13 @@
         "value": true
       },
       {
-        "frame": 60,
+        "frame": 46,
         "owner": "Animation",
         "parameter": "GoCharge",
         "value": false
       },
       {
-        "frame": 60,
+        "frame": 46,
         "owner": "Animation",
         "parameter": "GoDash",
         "value": false
