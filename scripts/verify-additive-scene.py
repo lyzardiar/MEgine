@@ -81,6 +81,7 @@ def run(candidate, output):
         report = directory / "verification.json"
         report.unlink(missing_ok=True)
         cmd = [str(binary.resolve()), "--nographics", "--verify-additive-scene", str(directory.resolve())]
+        if role == "player": cmd += ["--project", str((output / "editor" / "sandbox").resolve())]
         result = {"host":role, "command":cmd, "report":str(report.resolve())}
         try:
             result["sha256"] = hashlib.sha256(binary.read_bytes()).hexdigest()
@@ -95,8 +96,38 @@ def run(candidate, output):
             result["additive"] = "fail"
             result["reason"] = str(exc)
         results.append(result)
-    # The additive probe does not emit the independent Single C matrix evidence.
-    summary = {"hosts":results, "singleMatrix":"not executed: C1, C2, C4, C5, C6 require their own evidence", "passed":False}
+    for result in results:
+        role = result["host"]
+        binary = candidate / ("me-" + role + (".exe" if sys.platform == "win32" else ""))
+        directory = output / (role + "-single")
+        directory.mkdir(parents=True, exist_ok=True)
+        for relative in ("single-checks.json", "editor-stop.json", "render/base/render-residency.json", "render/shared/render-residency.json"):
+            (directory / relative).unlink(missing_ok=True)
+        result["singleCommands"] = []
+        try:
+            for render in (False, True):
+                cmd = [str(binary.resolve()), "--nographics", "--verify-project-scene-list", str(directory.resolve())]
+                if render: cmd.append("--verify-single-render-residency")
+                result["singleCommands"].append(cmd)
+                proc = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
+                (directory / ("render" if render else "single")).with_suffix(".stdout.log").write_text(proc.stdout, encoding="utf-8")
+                (directory / ("render" if render else "single")).with_suffix(".stderr.log").write_text(proc.stderr, encoding="utf-8")
+                result.setdefault("singleExitCodes", []).append(proc.returncode)
+                require(proc.returncode == 0, "Single subprocess returned nonzero")
+            checks = json.loads((directory / "single-checks.json").read_text(encoding="utf-8"))
+            require(checks["failure_codes"] == ["SceneNotFound", "SceneDisabled", "SceneCorruptOrUnsupported"] and checks["failure_on_destroy_calls"] == 0 and checks["successful_outpost_on_destroy_calls"] == 1 and checks["clicks_after_failures"] == 2 and checks["clicks_after_return"] == 0 and checks["round_trip_entities"] > 0 and checks["index_forward_path_return_guid_forward"] is True, "Single state drift")
+            shared = json.loads((directory / "render/shared/render-residency.json").read_text(encoding="utf-8"))
+            require(shared["failure_on_destroy_calls"] == 0 and shared["failure_identical_frame"] is True and shared["clicks_after_failure"] == 2, "GPU failure state drift")
+            steps = shared["steps"]
+            require(len(steps) >= 8 and all(row["resident_count"] == 2 and shared["shared_slot"] in row["slots"] for row in steps), "texture residency drift")
+            if role == "editor":
+                stop = json.loads((directory / "editor-stop.json").read_text(encoding="utf-8"))
+                require(stop["dirty"] is True and stop["undo_depth"] == 1 and stop["sanctum_remaining"] is False and stop["selected"] and "Outpost" in stop["edit_document"], "Editor Stop drift")
+            result["single"] = "partial: C1 and C2 startup/reorder require independent verification"
+        except (OSError, ValueError, KeyError, TypeError, subprocess.TimeoutExpired) as exc:
+            result["single"] = "fail"
+            result["singleReason"] = str(exc)
+    summary = {"hosts":results, "singleMatrix":"incomplete: C1 and C2 startup/reorder", "passed":False}
     (output / "summary.json").write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")
     print(json.dumps(summary, ensure_ascii=False, indent=2))
     return 1
