@@ -45,6 +45,17 @@
             const snapshot = call(token, op, target);
             return snapshot === null ? null : freeze(snapshot);
         };
+        const getDropZone = (target = entity) => {
+            const zone = call(token, "getDropZone", target);
+            if (zone === null) return null;
+            freeze(zone.acceptedChannels);
+            return freeze(zone);
+        };
+        const setDragPayload = (...args) => {
+            const local = entity !== undefined && args.length === 2;
+            const [target, tag, quantity] = local ? [entity, ...args] : args;
+            call(token, "setDragPayload", target, tag, quantity);
+        };
         const jointRead = (op) => (target = entity) => {
             const joint = call(token, op, target);
             if (joint === null) return null;
@@ -121,6 +132,13 @@
             getImageFillAmount: read("getImageFillAmount"),
             setImageFill: scopedWrite("setImageFill"),
             setImageFillAmount: scopedWrite("setImageFillAmount"),
+            getDragSource: frozenRead("getDragSource"),
+            setDragSourceInteractable: scopedWrite("setDragSourceInteractable"),
+            setDragChannel: scopedWrite("setDragChannel"),
+            setDragPayload,
+            getDropZone,
+            setDropZoneInteractable: scopedWrite("setDropZoneInteractable"),
+            setDropZoneChannels: scopedWrite("setDropZoneChannels"),
             getCanvasGroupAlpha: read("getCanvasGroupAlpha"),
             setCanvasGroupAlpha: scopedWrite("setCanvasGroupAlpha"),
             getCanvasGroupInteractable: read("getCanvasGroupInteractable"),

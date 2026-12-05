@@ -273,6 +273,31 @@ fn game_canvas_focus_freeze_step_and_window_loss_cancel_pending_submit() {
     assert!(!editor.state.game_capture_owned());
     assert_eq!(editor.runtime().focused_entity(), None);
     assert_eq!(crate::game_nav_bridge::game_focus_label(&editor.app), "Focus: None");
+
+    editor.state.toggle_audio_pause(&mut editor.app);
+    editor.state.game_window_focus(&mut editor.app, true);
+    editor.click(editor.point(editor.confirm));
+    assert_eq!(editor.runtime().click_count(editor.confirm), 2);
+}
+
+#[test]
+fn game_canvas_stop_button_clears_capture_and_restores_snapshot() {
+    let mut editor = Editor::new();
+    let scene = editor.tree.get(editor.tree.root().unwrap()).unwrap().children[0];
+    let stop = editor.tree.spawn("PlayButton", WidgetKind::Button { label: "Stop".into(), hovered: false, pressed: false },
+        UiStyle { width: Some(100.0), height: Some(25.0), ..Default::default() });
+    editor.tree.add_child(scene, stop);
+    editor.tree.compute_layout(540.0, 300.0);
+    let stop = find_named_rect(&editor.tree, "PlayButton").unwrap();
+    editor.app.world.get_mut::<UiInputField>(editor.field).unwrap().text = "Play only".into();
+    editor.mouse(editor.point(editor.confirm), ElementState::Pressed);
+    assert!(editor.state.game_captured());
+    assert!(editor.runtime().pointer_capture(me_ui_bridge::MOUSE_POINTER_ID).is_some());
+
+    editor.mouse([stop.x + stop.width * 0.5, stop.y + stop.height * 0.5], ElementState::Pressed);
+    assert!(!editor.state.is_playing && !editor.state.game_capture_owned());
+    assert!(editor.runtime().pointer_capture(me_ui_bridge::MOUSE_POINTER_ID).is_none());
+    assert!(editor.app.world.query::<&UiInputField>().single(&editor.app.world).unwrap().text.is_empty());
 }
 
 #[test]

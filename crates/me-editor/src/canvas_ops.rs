@@ -55,7 +55,7 @@ pub(crate) fn next_sibling(world: &World, parent: Option<Entity>) -> u32 {
     siblings(world, parent).last().map_or(0, |&e| order_key(world, e).0.saturating_add(1))
 }
 
-fn root_canvas(world: &World) -> CanvasSpawn {
+pub(crate) fn root_canvas(world: &World) -> CanvasSpawn {
     CanvasSpawn {
         name: "Canvas".into(), layer: 5, sibling_index: next_sibling(world, None),
         components: vec![Edit::Rect(Some(stretch_rect())), Edit::Canvas(Some(UiCanvas::default()))],
@@ -63,7 +63,7 @@ fn root_canvas(world: &World) -> CanvasSpawn {
     }
 }
 
-fn active_canvas(app: &App) -> Option<Entity> {
+pub(crate) fn active_canvas(app: &App) -> Option<Entity> {
     first_active_canvas(app, |_| true)
 }
 
@@ -378,7 +378,7 @@ pub(crate) const fn rgba(hex: u32) -> [f32; 4] {
     [((hex >> 24) & 255) as f32 / 255.0, ((hex >> 16) & 255) as f32 / 255.0, ((hex >> 8) & 255) as f32 / 255.0, (hex & 255) as f32 / 255.0]
 }
 
-fn control_node(name: &str, parent: Parent, rect: RectTransform, mut components: Vec<Edit>) -> CanvasSpawn {
+pub(crate) fn control_node(name: &str, parent: Parent, rect: RectTransform, mut components: Vec<Edit>) -> CanvasSpawn {
     components.insert(0, Edit::Rect(Some(rect)));
     CanvasSpawn { name: name.into(), parent: Some(parent), layer: 5, components, ..Default::default() }
 }

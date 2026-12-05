@@ -190,7 +190,7 @@ impl From<EntityV55> for EntityRecord {
             virtual_camera_2d: row.virtual_camera_2d,
             virtual_camera_rig_2d: row.virtual_camera_rig_2d,
             shared_sprite_skeleton_2d: row.shared_sprite_skeleton_2d,
-            localized_text: None, camera_target_texture: None,
+            localized_text: None, camera_target_texture: None, ui_drag_source: None, ui_drop_zone: None,
         }
     }
 }

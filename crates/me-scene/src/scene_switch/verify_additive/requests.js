@@ -1,6 +1,6 @@
 const accepted = result => { if (!result) throw new Error("scene probe request was rejected by the script API"); };
 globalThis.probeLoadIndex = () => accepted(me.scene.loadAdditiveByIndex(1));
-globalThis.probeLoadPath = () => accepted(me.scene.loadAdditive("assets/scenes/Additive.mscene.ron"));
+globalThis.probeLoadPath = (...args) => accepted(me.scene.loadAdditive(args[args.length - 2]));
 globalThis.probeLoadMain = () => accepted(me.scene.loadAdditive("Outpost"));
 globalThis.probeLoadOther = () => accepted(me.scene.loadAdditive("Sanctum"));
 globalThis.probeUnload = () => accepted(me.scene.unloadAdditive());

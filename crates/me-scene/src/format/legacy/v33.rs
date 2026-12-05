@@ -368,7 +368,7 @@ fn into_current<T: Into<UiText>, P, L, C: Into<Collider2D>, S: Into<SerializedSp
             snapshot_record_id: row.snapshot_record_id,
             prefab_link: row.prefab_link,
             ui_mask: row.ui_mask,
-            ui_text_links, sprite_mask_2d, camera_stack_2d, localized_text: None, camera_target_texture: None,
+            ui_text_links, sprite_mask_2d, camera_stack_2d, localized_text: None, camera_target_texture: None, ui_drag_source: None, ui_drop_zone: None,
         }}).collect(),
     }
 }

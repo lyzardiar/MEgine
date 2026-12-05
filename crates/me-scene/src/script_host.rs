@@ -14,12 +14,21 @@ use me_script::{CanvasControlCommand, CanvasControlValue, CanvasValueChange, Scr
 #[cfg(not(target_arch = "wasm32"))]
 use me_script::{ScriptAudioCommand, ScriptAudioCurve, ScriptAudioGroup};
 
+mod drag_drop;
 mod physics_3d;
 mod joints_3d;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod audio_tests;
 
 pub struct SceneScriptHost;
+
+impl SceneScriptHost {
+    pub fn reset_canvas_drop_counts(world: &mut World) { world.remove_resource::<drag_drop::CanvasDropRuntimeCounts>(); }
+
+    pub fn publish_canvas_drop_count(world: &mut World, zone: Entity, count: u32) {
+        world.get_resource_or_insert_with(drag_drop::CanvasDropRuntimeCounts::default).0.insert(zone, count);
+    }
+}
 
 #[cfg(test)]
 mod tests {
@@ -103,6 +112,10 @@ mod tests {
 }
 
 impl ScriptHostAdapter for SceneScriptHost {
+    fn get_drag_source(&self, world: &World, entity: Entity) -> Option<me_script::ScriptDragSourceState> { drag_drop::source(world, entity) }
+    fn get_drop_zone(&self, world: &World, entity: Entity) -> Option<me_script::ScriptDropZoneState> { drag_drop::zone(world, entity) }
+    fn apply_canvas_drag(&self, world: &mut World, entity: Entity, write: me_script::ScriptCanvasDragWrite) -> bool { drag_drop::write(world, entity, write) }
+
     #[cfg(not(target_arch = "wasm32"))]
     fn resolve_audio_group(&self, world: &World, key: &str) -> Option<ScriptAudioGroup> {
         let group = world.get_non_send::<AudioEngine>()?.mixer_group(key)?;

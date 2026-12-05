@@ -38,12 +38,22 @@ pub struct BlendTreeFrame2D {
     pub parameter_input: Option<AnimatorParamValue>,
     pub parameter_effective: f32,
     pub children: Vec<BlendTreeChildFrame2D>,
+    pub directional: Option<DirectionalParameters2D>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct DirectionalParameters2D {
+    pub names: [String; 2],
+    pub input: [Option<AnimatorParamValue>; 2],
+    pub effective: [f32; 2],
+    pub fallback: [bool; 2],
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct BlendTreeChildFrame2D {
     pub index: usize,
     pub threshold: f32,
+    pub direction: Option<[f32; 2]>,
     pub clip: AssetGuid,
     pub raw_tick: f64,
     pub local_tick: f64,
