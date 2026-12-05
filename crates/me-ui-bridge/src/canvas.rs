@@ -204,6 +204,8 @@ pub struct CanvasFrame {
     pub(crate) image_alpha_hits: HashMap<Entity, crate::canvas_image_alpha_hit::ImageAlphaHit>,
     pub(crate) scene_ghost_layout: bool,
     pub(crate) owners: HashMap<Entity, Entity>,
+    pub row_owners: HashMap<Entity, Entity>,
+    pub(crate) virtual_contents: HashMap<Entity, (Entity, f32)>,
     pub(crate) group_states: HashMap<Entity, me_ui::EffectiveCanvasGroup>,
     pub(crate) diagnostics: Vec<CanvasDiagnostic>,
     pub(crate) control_diagnostics: Vec<CanvasControlDiagnostic>,
@@ -412,6 +414,7 @@ impl CanvasFrame {
         self.nodes.clear();
         self.roots.clear();
         self.owners.clear();
+        self.row_owners.clear();
         self.group_states.clear();
         self.clips.clear();
         self.masks.clear();
@@ -429,6 +432,11 @@ impl CanvasFrame {
             return Vec::new();
         }
         let hierarchy = CanvasHierarchy::extract(world);
+        for &entity in &hierarchy.active_preorder {
+            let row = if world.get::<me_scene::VirtualListRowInstance>(entity).is_some_and(|row| row.bound_key.is_some()) { Some(entity) }
+                else { world.get::<ParentEntity>(entity).and_then(|parent| self.row_owners.get(&parent.0)).copied() };
+            if let Some(row) = row { self.row_owners.insert(entity, row); }
+        }
         self.group_states = crate::canvas_group::resolve_groups(world, &hierarchy.active_preorder);
         let mut roots = Vec::new();
         for &entity in &hierarchy.active_preorder {
@@ -591,7 +599,7 @@ pub(crate) fn rect_is_finite(rect: &RectTransform) -> bool {
 
 pub(crate) struct CanvasHierarchy {
     children: HashMap<Entity, Vec<Child>>,
-    active_preorder: Vec<Entity>,
+    pub(crate) active_preorder: Vec<Entity>,
     active: HashSet<Entity>,
 }
 
@@ -619,7 +627,7 @@ impl CanvasHierarchy {
         entities
     }
 
-    fn extract(world: &mut World) -> Self {
+    pub(crate) fn extract(world: &mut World) -> Self {
         let mut roots = Vec::new();
         let mut children: HashMap<Entity, Vec<_>> = HashMap::new();
         for (entity, parent, sibling, ordinal) in world.query::<(Entity, Option<&ParentEntity>, Option<&SiblingIndex>, Option<&SiblingOrdinal>)>().iter(world) {
