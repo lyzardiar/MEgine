@@ -17,13 +17,15 @@
 git diff --check
 cargo check -p me-editor --tests --locked --message-format=short
 cargo test --locked -q -p me-editor --bin me-editor amx_production_controls
+cargo test --config profile.test.package.me-audio.codegen-units=127 --locked -q -p me-editor --bin me-editor amx_production_controls
 ```
 
 定向探针通过后写入 `tmp/docs-artifacts/task_f77bb738/amx-11.json`。夹具在临时目录内复制，版本库中的项目与场景资产保持原样。
 
 - `git diff --check` 退出 0。
 - `cargo check -p me-editor --tests --locked --message-format=short` 退出 0。报告既有的 `me-nav` 工作区未使用依赖和两处 Editor 死代码警告。
-- 单例首次执行退出 1。测试构建命中旧 `me-audio` 增量产物，`audio_mixer_panel.rs` 报五处 `E0599` 并引用旧源码行号。按 `docs/test-records/task_cb208f35.md` 的共享缓存恢复方式，更新本任务工作树中 `crates/me-audio/src/voice.rs`、`mixer_graph.rs` 和 `mixer_snapshot.rs` 的 `LastWriteTimeUtc` 后重跑上述单例，等候受管队列执行。
+- 常规单例两次退出 1。测试构建命中旧 `me-audio` 增量产物，`audio_mixer_panel.rs` 报五处 `E0599` 并引用旧源码行号。按 `docs/test-records/task_cb208f35.md` 的方式更新本任务工作树三个音频源文件的时间戳后，受管队列内仍复用了旧产物。上面的第三条 Cargo 命令只调整 `me-audio` 的代码生成配置，继续复用同一共享构建目录。
+- 使用该配置的首次单例编译通过，测试退出 1。生产树发现 Music 的 Out 按钮与其他控件重叠。已用 `UiTree::set_style` 将控件尺寸、换行及滚动偏移同步给布局引擎，补充重叠诊断。修复后的单例已进入受管队列。
 
 ## 待批次验证
 

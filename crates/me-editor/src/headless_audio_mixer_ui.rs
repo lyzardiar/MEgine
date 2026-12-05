@@ -295,7 +295,9 @@ fn geometry(tree: &UiTree, pane: UiRect, scope: impl Fn(&UiNode) -> bool) -> Res
     for (index, (_, node)) in buttons.iter().enumerate() {
         let r = node.computed_rect;
         require(r.x >= pane.x - 0.01 && r.x + r.width <= pane.x + pane.width + 0.01, format!("{} overflows the pane", node.name))?;
-        require(!buttons[index + 1..].iter().any(|(_, other)| overlaps(r, other.computed_rect)), format!("{} overlaps another control", node.name))?;
+        if let Some((_, other)) = buttons[index + 1..].iter().find(|(_, other)| overlaps(r, other.computed_rect)) {
+            return Err(format!("{} {r:?} overlaps {} {:?} in pane {pane:?}", node.name, other.name, other.computed_rect));
+        }
         require(hover_name(tree, r.x + r.width * 0.5, r.y + r.height * 0.5) == node.name, format!("{} center did not hit", node.name))?;
         for (id, child) in tree.iter().filter(|(_, child)| belongs(tree, child, &node.name)) {
             let r = child.computed_rect;

@@ -86,20 +86,14 @@ pub(crate) fn wrapped_text(tree: &mut UiTree, parent: UiNodeId, id: &str, value:
 // under the same hit target and tab stop.
 pub(crate) fn wrap_button_label(tree: &mut UiTree, node: UiNodeId, value: &str, width: f32, color: [f32; 4]) {
     let lines = wrap_lines(value, width - 17.0);
-    let button = tree.get_mut(node).unwrap();
-    button.style.direction = FlexDir::Column;
-    button.style.align_items = None;
-    button.style.gap = 0.0;
-    button.style.height = Some((17.0 * lines.len() as f32 + 6.0).max(24.0));
+    let button = tree.get(node).unwrap();
     let label = button.children[0];
     let id = button.name.clone();
+    let height = Some((17.0 * lines.len() as f32 + 6.0).max(24.0));
+    tree.set_style(node, UiStyle { direction: FlexDir::Column, align_items: None, gap: 0.0, height, ..button.style });
     if let Some(first) = lines.first() {
-        let label = tree.get_mut(label).unwrap();
-        label.kind = WidgetKind::Label { text: first.clone(), font_size: 11.0 };
-        label.style.width = None;
-        label.style.height = Some(17.0);
-        label.style.flex_grow = 0.0;
-        label.style.ellipsis = false;
+        tree.get_mut(label).unwrap().kind = WidgetKind::Label { text: first.clone(), font_size: 11.0 };
+        tree.set_style(label, UiStyle { width: None, height: Some(17.0), flex_grow: 0.0, ellipsis: false, ..tree.get(label).unwrap().style });
     }
     for (index, line) in lines.into_iter().enumerate().skip(1) {
         text(tree, node, &format!("{id}::line{index}"), &line, color, false);

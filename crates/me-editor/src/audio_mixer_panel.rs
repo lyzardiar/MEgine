@@ -11,11 +11,9 @@ pub const CURVES: [&str; 3] = ["Linear", "SmoothStep", "EqualPower"];
 
 pub(crate) fn button(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, id: &str, label: &str, width: f32, color: [f32; 4], enabled: bool) -> UiNodeId {
     let node = kit::text_btn(tree, state, id, None, label, false, 24.0, true, state.mixer.focus.as_deref() == Some(id), if enabled { color } else { pk::DIM });
-    let item = tree.get_mut(node).unwrap();
-    item.style.width = Some(width);
-    item.style.flex_shrink = 0.0;
+    tree.set_style(node, UiStyle { width: Some(width), flex_shrink: 0.0, ..tree.get(node).unwrap().style });
     if enabled { state.mixer.focus_order.borrow_mut().push(id.into()); }
-    else { item.kind = WidgetKind::Panel; }
+    else { tree.get_mut(node).unwrap().kind = WidgetKind::Panel; }
     tree.add_child(parent, node);
     node
 }
@@ -42,7 +40,7 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, width: f3
         width: Some(width), height: Some(height), corner_radius: 0.0, clip_children: true, ..Default::default()
     });
     let body = ui::column(tree, "AudioMixerPane::Body", width, 8.0);
-    tree.get_mut(body).unwrap().style.absolute_pos = Some([0.0, -state.mixer_scroll]);
+    tree.set_style(body, UiStyle { absolute_pos: Some([0.0, -state.mixer_scroll]), ..tree.get(body).unwrap().style });
     tree.add_child(root, body);
     let width = (width - 16.0).max(1.0);
     let mix = &state.mixer;
@@ -227,7 +225,7 @@ fn route_button(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, group:
     let enabled = editable && output.is_some();
     let node = button(tree, state, parent, &format!("Btn_MixerRouteOut_{}", group.id.0), &label, width, pk::TEXT, enabled);
     if wrap { ui::wrap_button_label(tree, node, &label, width, if enabled { pk::TEXT } else { pk::DIM }); }
-    else { tree.get_mut(node).unwrap().style.pad = Some([4.0, 0.0, 4.0, 0.0]); }
+    else { tree.set_style(node, UiStyle { pad: Some([4.0, 0.0, 4.0, 0.0]), ..tree.get(node).unwrap().style }); }
 }
 
 fn route_menu(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, width: f32, group: &MixerGroupDef, editable: bool) {
