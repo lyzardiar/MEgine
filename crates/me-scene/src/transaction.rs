@@ -94,6 +94,10 @@ use std::collections::HashMap;
 pub enum TxError {
     #[error("entity {0} does not exist or was despawned")]
     UnknownEntity(u64),
+    #[error(transparent)]
+    RenderTexture(#[from] me_asset::RenderTextureError),
+    #[error("entity {0} does not have a UiImage")]
+    MissingRenderTextureImage(u64),
     #[error("invalid Prefab instance root for entity {0}")]
     InvalidPrefabRoot(u64),
     #[error("cannot delete Prefab child member {0}")]

@@ -31,6 +31,7 @@ pub enum ImporterKind {
     SpriteSkeleton2D,
     SpriteParts2D,
     StringTable,
+    RenderTexture,
 }
 
 pub const ASSET_META_SCHEMA_VERSION: u32 = 2;
