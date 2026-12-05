@@ -73,13 +73,14 @@ foreach ($scene in 'BlendDual','BlendInterrupt') {
 
 上文 92e9e49 的缺件失败为历史结果；本节完成当时缺失的两场景复验，保留旧归档、单 Clip 和两份缺件日志。`task_12cddaef` 的 `14c75d08a3b1` 已合入候选主干；`git diff --exit-code 07b42ea HEAD -- . ':(exclude)docs'` 退出 0。候选含修正真值、场景和双端入口，二维方向混合树的运行时代码尚未合入；已有方向混合树夹具不代表实现已合入。供 `task_355c47ae` 引用，二维合入后的控制组由 `task_54e7af1f` 执行。
 
-候选源码 `07b42ea84afbc80362ee3eb5ee70aa14e172ee5f`，tree `01d072b6dfc5620d37908b5c6e6db23faffd5553`，Release、`x86_64-pc-windows-msvc`、共享 target。候选目录 `G:/work/github/MEgine/tmp/shared-release-candidates/07b42ea/`：
+实际构建提交 `d7ee032093ef11ae28c6836e362b32498f48ca17`，tree `01d072b6dfc5620d37908b5c6e6db23faffd5553`；`07b42ea84afbc80362ee3eb5ee70aa14e172ee5f` 是原始回放标签及候选目录名，其 tree 为 `70b721f3b61e2c048c58acd9c587e30939d9daf6`。两提交仅差四份 `docs/test-records/` 测试文档，业务源码及验证输入一致。Release、`x86_64-pc-windows-msvc`、共享 target。候选目录 `G:/work/github/MEgine/tmp/shared-release-candidates/07b42ea/`：
 
 | 文件 | SHA-256 |
 | --- | --- |
 | candidate.json | `04aaf896c93e8d365ae61eee729be40ab5044ba1df5209afbe55ed9279787e9c` |
 | me-editor.exe | `0df5b966cfdbf79563b87503da12c1bfd3a64f19acac24c7c5fa24b57c1d04e1` |
 | me-player.exe | `9ee9c800c85cc3dc86647f7d8a65d5d0c41df6e600e38077eee2f8c70c2e7ba2` |
+| me-cli.exe | `3211a2a17be812e2c9a0f190c3324d996c3c230a79b0165a97faa4ce54e31d6f` |
 | 修正 truth.json | `dcf0edaf3b96e38e1ef6a94c03f348044a36b55c78d38e8c867b7354fa64815e` |
 
 `cargo build --locked --offline --release --message-format=short -p me-editor -p me-player -p me-cli` 退出 0；既有候选均未包含 14c75d0，故使用受管队列与共享增量缓存构建并冻结。无头对账命令（工作目录为本任务工作树）：
