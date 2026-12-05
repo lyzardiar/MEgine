@@ -1,37 +1,56 @@
 # task_fba18cd8 · 2D 虚拟相机 Inspector 候选走查
 
-依据 [Inspector UE §1–4](../designs/camera-virtual-2d-ue.md) 和[系统规格 VC-05](../designs/camera-virtual-2d.md#4-公共夹具与验收矩阵)。本单只变更本报告。冻结 Release 候选为 `c85ba264d8d3ca360a6eb38182b25df5a13e24cd`，目标 `x86_64-pc-windows-msvc`。
+依据 [Inspector UE §1–4](../designs/camera-virtual-2d-ue.md) 和[系统规格 VC-05](../designs/camera-virtual-2d.md#4-公共夹具与验收矩阵)，复审 [QA 定向补验](task_033e4efa.md) 的 `26904f0` 冻结产物。**两槽交互、断链重连、0／2／4 步取景、撤销刷新、运行只读和双端存档通过。200 逻辑像素窄栏的 Base 后备摘要有一项可复现裁切，走查未全通过。** 本单仅更新验收记录。
 
 ## 候选与证据
 
-- 共享候选位于 `G:/work/github/MEgine/tmp/shared-release-candidates/c85ba26/`。重新计算 Editor SHA-256 为 `0157b47038726563fc96fb051afcd9343c172110a2c47a1480063b594fbd6a49`，Player 为 `96bd744cacaacfc99f028c458ff5d4e4d627a56b055004381bdb8d26964d0775`，均匹配冻结清单和 QA 回执。QA 兼容清单的构建来源限制沿用 [task_2876aeec](task_2876aeec.md)。
-- QA 证据根目录为 `G:/work/github/MEgine/tmp/docs-artifacts/task_ec440f35/run-92aed5bc7f09/`。`receipt.json` SHA-256 为 `3a48c0b88cd37024cfe891d3ee2d8c9cee2a25fbe9224ccb3c3c841581ebf64b`。双端 VC-05 宿主退出码均为 0，报告哈希与回执一致，场景指令哈希与各自报告一致。以下原批帧号以 `VC-05-editor/editor/frames.json` 为准，操作序列见 `fixtures/VC-05-editor.json`。
-- 补测在本工作树 `tmp/docs-artifacts/task_fba18cd8/` 保存复现输入、原始 PNG、逐步记录和校验脚本。复用冻结 Editor，不涉及重新构建。抽看两张最长边 900 px 的 Inspector 裁图，原始 1600×900 PNG 用于像素测量与文字识别。
+共享目录以 `G:/work/github/MEgine/` 为根。Release 源码提交为 `26904f00cea05dfe920d471466dda03d059d6fae`，目标为 `x86_64-pc-windows-msvc`。清单的构建前后源码快照一致，构建退出码 0。重新计算下列 SHA-256，与 QA 回执逐项一致。
+
+| 相对路径 | SHA-256 |
+| --- | --- |
+| `tmp/shared-release-candidates/26904f0/candidate.json` | `a544ad6e787fa732f0a6e4dd58b39df92ce73cd3b4f21150046b62f1436780b0` |
+| `tmp/shared-release-candidates/26904f0/me-editor.exe` | `62d3dc3ac7f5098572508794d50a1bdda5778bc5a7c5c17ad157a760467e30d4` |
+| `tmp/shared-release-candidates/26904f0/me-player.exe` | `500327b0bb89bcfdff0bf3fea20544d9dff97f89ad9e64f3600d4cf44e3fe390` |
+
+以下证据路径相对于共享目录 `tmp/docs-artifacts/task_033e4efa/`。F00–F78 对应 Inspector 输入和结果的零基索引。
+
+| 证据 | 路径与校验 |
+| --- | --- |
+| Inspector 专项回执 | `inspector/run-7355e5a85488/receipt.json`，`2cb88962b326343e28b34a4fc6c18b1261df3efe0925b596ebaa2d0477fa72b9`。QA 驱动与 Editor 均退出 0。 |
+| 有序输入与作者夹具 | 同目录 `VC-05-inspector.json`、`inspector.mscene.ron`。SHA-256 分别为 `bafbe0f2b1b6e9084ca9aec9102e39078d74a51ec5b611d89b2907709069c5e2` 和 `d944716dfe198ea3d78fc2841d78a839ba42070f478731042e88f582b52c9cc0`。 |
+| 逐步状态和原帧 | 同目录 `editor/frames.json`，`f498b6b568713eed56352dbb1c725e6b67e967ac1fb21927853fd6839532005e`。79 步输入顺序与结果对应，`editor/inspector-{000..078}.png` 的指纹逐张与回执一致。 |
+| 双端存档 | `archive/run-c955ba3da1fb/receipt.json`，`60f937b6dd20f997f8c3f175a8057cbb713c4a178973358d3af8bb8b27a0be08`。驱动、Editor、Player 各退出 0。核对两宿主逐帧结果、共 17 张游戏原帧，以及 Editor 输出、共享存档和 Player 加载的场景指纹一致，均为 `e2a03275cf7658055cde93a364dec416f8936d6289ba837a206eabf09b03d489`。 |
 
 ## 逐项判定
 
-| 走查项 | 判定与对应证据 |
+| 走查项 | 实测判定与检查点 |
 | --- | --- |
-| 两个引用槽 | **已绑定态通过，拾取覆盖不足。** QA `inspector-preview_0.png` 和 `inspector-preview_2.png` 可见两个引用名、稳定 ID `#10`／`#20` 与各自的 Clear。帧 0–3 的绑定和场景哈希相同。夹具预绑两槽，本批缺空槽、重复槽、搜索确认、清除和拾取 Esc 的输入与焦点证据。 |
-| 断链与 Base 后备 | **已观察到提示，删除撤销通过。** QA 帧 11 保留第二槽 ID `20` 并变为 `missing`，帧 12 Undo 恢复原实体绑定。补测 `fallback/inspector-preview_2.png` 识别到第二槽 `Missing (#20)`、`Missing reference`、候选禁用和 `To Base fallback`，`fallback/frames.json` 帧 2 得 `(-8,0,2)`。原批运行回放 `VC-01_02_03-small/editor/frames.json` 的 F8／F9 进入 Base 后备，进度为 0／4、1／4。仍缺打开预览时的端点失格、Undo 原位刷新及其焦点证据。 |
-| A→B 预览 0／2／4 步 | **三帧数值通过，2／4 步取景通过，0 步用图不足。** QA 帧 1–3 依次为 `(0,0,4)`、`(6,3,6)`、`(12,6,8)`。帧 0–3 的场景哈希、脏标记和 Undo 深度一致，`input_events` 均为空。原 2／4 步图取景全黑，作者夹具只有相机和无渲染组件的跟随目标。补测在世界 `(8,3)` 放置洋红标记，`marker/inspector-preview_2.png` 和 `marker/inspector-preview_4.png` 的标记中心距投影真值分别至多 0.50／0.625 px。原批及补测的 `inspector-preview_0.png` 中，0／4 读数和取景均位于可见区下方。 |
-| 提交、Undo／Redo 与 Esc | **已执行路径通过。** QA 帧 4 将 B 优先级从 0 改为 11，Undo 深度 0→1。帧 5–7 拖时长、Undo、Redo，Undo 深度 1→2→1→2，Tick 保持 4，时长 6→4→6，预览 `(8,4,6.6667)`→`(12,6,8)`→`(8,4,6.6667)`。帧 8 键入时长 100 后 Esc，场景哈希、时长、读数、脏标记和 Undo 深度与帧 7 一致。夹具使用 4／6 时长组合。本批缺优先级 Undo／Redo、拖途中 Esc、预览 Esc 收起及焦点回归证据。 |
-| Play／Pause 只读和 Stop | **Stop 恢复通过，运行只读反馈未实测。** QA 帧 9／10 的作者值、场景哈希、撤销深度与脏标记一致，帧 10 预览已释放，`playing=false`。 `VC-02-pause-step-stop/editor/frames.json` 的 F2–F5 证明运行值暂停保持、Step 推进和 Stop 复位。冻结源码的 Inspector 有 Play／Paused 标签、字段禁用及目的／进度分支。QA 的 `play_stop` 在退出后才采样，未拍到运行中的只读标签、目的／后备更新或验证控件确实拒绝输入。 |
+| 双槽状态、输入和焦点 | **通过。** F00–F24 空槽为 `None`，Tab 跳过禁用的 Clear，Shift+Tab 返回前槽。拾取先聚焦搜索，按名称与稳定 ID 筛选，确认返回来源按钮。F13 重复引用提示 `Duplicate · Counted once`；F14／F15 清除各自槽位并回归焦点。F17／F18 拾取 Esc 前后的场景、脏标记及 Undo／Redo 深度一致。 |
+| 断链、失格与后备 | **状态通过，窄栏摘要布局失败。** F55–F59 删除 B 后保留 `Missing (#20)`，显示 `Missing reference` 和 `Select a valid endpoint`，停止取景并把焦点由 Tick 移至 To。Undo 原位恢复 2/4 及画面，Redo 再次断链。F76–F78 同名实体未重连，A 失活后显示两槽各自原因，摘要切至 Base 后备。F73／F75 的 `0/0 · Hard cut` 禁用三个步进控件，To 取 B 和 Base 时分别读出 `(12,6,8)`、`(-8,0,2)`。 |
+| A→B 预览与首帧 | **通过。** F25 首次展开同帧聚焦 From，完整显示 0/4 读数及取景。F25／F29／F30 依次为 `(0,0,4)`、`(6,3,6)`、`(12,6,8)`，623×350 取景无裁剪，中心标记实测均在局部 `(311,174.5)`。边界按钮状态随步数切换。Home 回 0，Esc 收起并回 Preview。F24–F32 的场景哈希、脏标记、Undo／Redo 深度和 Game 输入状态一致。 |
+| 窄栏取景与热区 | **通过。** F69／F70 栏宽 200，左右内边距各 8，两个稳定 ID 独立成行，拾取及 Clear 热区均为 184×24。三个读数分行，184×104 取景无裁剪，中心标记实测为局部 `(91.5,51.5)`。人工抽看 F25／F70 的裁图，另外用未缩放 PNG 计算像素。 |
+| 优先级、时长与撤销刷新 | **通过。** F41–F49 将 B 的优先级 0 改为 11，只增一笔事务。Undo／Redo 使目的 B→A→B，保持 A→B 的 2/4 及 `(6,3,6)`。F49–F52 拖动时长 4→8 只增一笔，Undo／Redo 刷新为 2/4 与 2/8，读数在 `(6,3,6)` 和 `(3,1.5,5)` 间切换。F53／F54 拖动中 Esc 保持值、预览、脏标记及撤销栈。 |
+| Play／Pause 只读 | **通过。** F60–F68 输入时长草稿 100 后进 Play，时长恢复 4，预览释放，焦点回组件标题。原帧及控件记录对应 `Read only · Play`／`Read only · Paused`；直接点击禁用的 Clear 和 Blend Ticks，作者状态均不变。Pause 保持 0/4，Step 推进至 1/4。Stop 恢复入场场景、脏标记及 Undo 7／Redo 1，预览保持收起。 |
+| VC-05 存档链 | **通过。** 复用同一候选的 QA 双端结果，覆盖保存重开、RON／二进制往返、旧档默认、Prefab／复制重映射和 Player 加载 Editor 存档。 |
 
-## 复现与交接
+## 可复现偏差与复查
 
-从本工作树执行以下无头命令，输出目录可为新的空目录。原批复现保留完整 VC-05 动作，`marker` 与 `fallback` 均是同一作者夹具的定向变体。
+在 200 逻辑像素窄栏中，绑定 A、B，删除 B，再使 A 失活。QA F78 和本次最小回放 F11 均生成 `Base fallback · No eligible virtual camera`。摘要从 x=1408 开始，布局宽 197，超出 184 像素内容宽。以宽栏 F00 的同文案为准，原帧中有 28 个文字亮像素进入右侧留白，末尾有 10 个亮像素在画布右缘丢失。对应截图是 QA 的 `editor/inspector-078.png` 和本工作树 `tmp/docs-artifacts/task_fba18cd8/narrow-fallback/inspector-011.png`；后者 SHA-256 为 `6dddcaa77921438b9ab94af369acb66622a956dc849cd623984a088a623a69c4`。QA 的 79 步回放检查了该摘要的字符串值，窄栏检查点核对了热区及取景，未检出该摘要的横向溢出。请制作人派程序修复窄栏摘要换行，并在同一步补查完整文本落在左右内边距内。
+
+从本工作树用已签收夹具复现，无需重建候选。也可使用本工作树临时目录中已生成的 `narrow-fallback.json`、`inspector.mscene.ron` 和 `verify-review.py`。
 
 ```powershell
-$editor = 'G:/work/github/MEgine/tmp/shared-release-candidates/c85ba26/me-editor.exe'
-$qa = 'G:/work/github/MEgine/tmp/docs-artifacts/task_ec440f35/run-92aed5bc7f09'
+$qa = 'G:/work/github/MEgine/tmp/docs-artifacts/task_033e4efa/inspector/run-7355e5a85488'
+$editor = 'G:/work/github/MEgine/tmp/shared-release-candidates/26904f0/me-editor.exe'
 $out = 'tmp/docs-artifacts/task_fba18cd8'
-& $editor --nographics --verify-virtual-camera-2d "$qa/fixtures/VC-05-editor.json" "$out/replay"
-& $editor --nographics --verify-virtual-camera-2d "$out/marker.json" "$out/marker"
-& $editor --nographics --verify-virtual-camera-2d "$out/fallback.json" "$out/fallback"
+New-Item -ItemType Directory -Force $out | Out-Null
+$replay = Get-Content -Raw "$qa/VC-05-inspector.json" | ConvertFrom-Json -AsHashtable
+$steps = 0,19,20,21,22,23,24,33,43,69,76,78
+$replay.frames = @($steps | ForEach-Object { $replay.frames[$_] })
+$replay | ConvertTo-Json -Depth 16 | Set-Content -Encoding utf8 "$out/narrow-fallback.json"
+Copy-Item "$qa/inspector.mscene.ron" "$out/inspector.mscene.ron"
+& $editor --nographics --verify-virtual-camera-2d "$out/narrow-fallback.json" "$out/narrow-fallback"
 python -B "$out/verify-review.py"
 ```
 
-- 原批复现命令的记录来自 QA，退出码 0。两次补测及证据校验实际退出码均为 0。文字识别摘录位于 `ocr.txt`。补测将 `marker.mscene.ron` 的作者场景加入第 0 层的洋红标记，`fallback.mscene.ron` 将 A 禁用并令 B 引用保持 `Missing(20)`，运行时长和端点真值沿用原口径。标记检查以 Inspector 画布 `(969,451)–(1592,801)` 的局部坐标复算。
-- 可复现的取证偏差是 Preview 首次展开后，原图及补测 0 步原图都只拍到 Inspector 下沿的 Preview 入口，读数仍有日志。候选无头 `headless_frame_debugger.rs` 的 UI 树构建路径未调用正式窗口路径 `game_input.rs` 的 `reveal_focus`，后续步进的回放辅助函数会主动滚动找到控件。将此问题交程序／QA 补齐无头焦点滚动与 0 步完整取景。桌面同样裁切尚无证据。
-- 共享候选验收需补录两槽完整交互与键盘焦点、200 逻辑像素窄栏、Play／Pause 内部抓帧及只读输入尝试。无头回放目前将 Play／Stop 合为一个动作，需要拆开取证。现有报告可签收表内实证通过的部分。
+本次最小无头复现和取证脚本均退出 0。脚本的退出码表示候选、输入、原帧及裁切像素已核实，F11 的布局判定为失败。正式桌面窗口与系统级键鼠事件未纳入本轮。补验专项的状态覆盖以这 79 步为限，拾取确认前候选被删除、Pixel Perfect 暂停、运行中混合到 Base 后备等 UE 分支不计入本轮实测通过。修复后待定向复测 F78／F11。
