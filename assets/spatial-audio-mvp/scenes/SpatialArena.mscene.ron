@@ -1,0 +1,43 @@
+(
+    schema_version: 58,
+    name: "SpatialArena",
+    entities: [
+        (
+            stable_id: 10, name: "Cam_West", tag: "", parent_id: None, sibling_index: 0, active: true,
+            translation: (-10.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            camera: Some((projection: Perspective, clear_flags: SolidColor,
+                fov_y_degrees: 60.0, near: 0.1, far: 100.0, clear_color: (0.06, 0.08, 0.12, 1.0), active: true)),
+            audio_listener: Some((enabled: true)),
+        ),
+        (
+            stable_id: 20, name: "Cam_East", tag: "", parent_id: None, sibling_index: 1, active: true,
+            translation: (10.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            camera: Some((projection: Perspective, clear_flags: SolidColor,
+                fov_y_degrees: 60.0, near: 0.1, far: 100.0, clear_color: (0.12, 0.08, 0.06, 1.0), active: false)),
+            audio_listener: Some((enabled: true)),
+        ),
+        (
+            stable_id: 30, name: "BoomMic_Center", tag: "", parent_id: None, sibling_index: 2, active: true,
+            translation: (0.0, 0.0, 5.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            audio_listener: Some((enabled: false)),
+        ),
+        (
+            stable_id: 100, name: "Emitter_Beacon", tag: "", parent_id: None, sibling_index: 3, active: true,
+            translation: (-6.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            audio_source: Some((
+                clip: Asset(guid: ((44, 16, 143, 10, 11, 140, 83, 217, 142, 223, 110, 129, 5, 160, 138, 45)), path: "audio/sfx_beacon_tone.wav"),
+                bus: Sfx, volume: 1.0, pitch: 1.0, looping: true,
+                play_on_awake: true, spatial: true, min_distance: 2.0, max_distance: 22.0,
+            )),
+        ),
+        (
+            stable_id: 101, name: "Emitter_UiFlat", tag: "", parent_id: None, sibling_index: 4, active: true,
+            translation: (100.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            audio_source: Some((
+                clip: Asset(guid: ((44, 16, 143, 10, 11, 140, 83, 217, 142, 223, 110, 129, 5, 160, 138, 45)), path: "audio/sfx_beacon_tone.wav"),
+                bus: Sfx, volume: 0.8, pitch: 1.0, looping: false,
+                play_on_awake: false, spatial: false, min_distance: 2.0, max_distance: 22.0,
+            )),
+        ),
+    ],
+)

@@ -1,0 +1,28 @@
+// The harness sets the bound root to cobalt (0.16, 0.36, 0.68, 1.0) for even keys,
+// amber (0.68, 0.42, 0.16, 1.0) for odd keys, and green (0.0, 1.0, 0.0, 1.0) for row_9999.
+(
+    schema_version: 57,
+    name: "VirtualRowItem",
+    entities: [
+        (
+            stable_id: 1, name: "RowRoot", tag: "", active: true, parent_id: None, sibling_index: 0,
+            translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            rect_transform: Some((anchor_min: (0.0, 1.0), anchor_max: (0.0, 1.0), pivot: (0.0, 1.0), anchored_position: (0.0, 0.0), size_delta: (500.0, 50.0))),
+            ui_image: Some((color: (0.16, 0.36, 0.68, 1.0), corner_radius: 0.0, raycast_target: false)),
+        ),
+        (
+            stable_id: 2, name: "RowLabel", tag: "", active: true, parent_id: Some(1), sibling_index: 0,
+            translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            rect_transform: Some((anchor_min: (0.0, 1.0), anchor_max: (0.0, 1.0), pivot: (0.0, 1.0), anchored_position: (10.0, -10.0), size_delta: (120.0, 30.0))),
+            ui_text: Some((text: "Row", font_size: 16.0, color: (1.0, 1.0, 1.0, 1.0), h_align: Left, v_align: Middle, raycast_target: false)),
+        ),
+        (
+            stable_id: 3, name: "RowActionBtn", tag: "", active: true, parent_id: Some(1), sibling_index: 1,
+            translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            rect_transform: Some((anchor_min: (0.0, 1.0), anchor_max: (0.0, 1.0), pivot: (0.0, 1.0), anchored_position: (350.0, -10.0), size_delta: (140.0, 30.0))),
+            ui_image: Some((color: (0.12, 0.18, 0.28, 1.0), corner_radius: 0.0, raycast_target: true)),
+            ui_button: Some((interactable: true, normal_color: (1.0, 1.0, 1.0, 1.0), hovered_color: (1.0, 1.0, 1.0, 1.0), pressed_color: (0.76, 0.80, 0.88, 1.0), focused_color: (1.0, 1.0, 1.0, 1.0), on_click: None)),
+            ui_text: Some((text: "Action", font_size: 16.0, color: (1.0, 1.0, 1.0, 1.0), h_align: Center, v_align: Middle, raycast_target: false)),
+        ),
+    ],
+)

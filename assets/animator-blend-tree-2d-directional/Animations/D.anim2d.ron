@@ -1,0 +1,15 @@
+(
+    version: 1,
+    name: "D", ticks_per_second: 60, duration_ticks: 24, wrap_mode: Once,
+    tracks: [
+        (slot: 1, kind: SpriteFrame(keys: [(tick: 0, value: (sprite_guid: ((205, 8, 72, 154, 190, 70, 92, 209, 189, 6, 27, 119, 140, 135, 240, 59)), sprite_path: "assets/animator-blend-tree-2d-directional/Textures/DirectionalFrames.png", sprite_slice_id: 6))])),
+        (slot: 1, kind: SpriteOpacity(interpolation: Linear, keys: [(tick: 0, value: 1.0)])),
+        (slot: 2, kind: ImageFrame(keys: [(tick: 0, value: (sprite_guid: ((205, 8, 72, 154, 190, 70, 92, 209, 189, 6, 27, 119, 140, 135, 240, 59)), sprite_path: "assets/animator-blend-tree-2d-directional/Textures/DirectionalFrames.png", sprite_slice_id: 6))])),
+        (slot: 2, kind: ImageOpacity(interpolation: Linear, keys: [(tick: 0, value: 1.0)])),
+        (slot: 2, kind: AnchoredPosition(interpolation: Linear, keys: [(tick: 0, value: (100.0, 0.0)), (tick: 24, value: (100.0, 0.0))])),
+    ],
+    events: [
+        (tick: 0, slot: 0, function: "D0", param: None),
+        (tick: 1, slot: 0, function: "D1", param: None),
+    ],
+)

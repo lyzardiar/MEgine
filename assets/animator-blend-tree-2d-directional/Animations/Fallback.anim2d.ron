@@ -1,0 +1,12 @@
+(
+    version: 1,
+    name: "Fallback", ticks_per_second: 60, duration_ticks: 8, wrap_mode: Loop,
+    tracks: [
+        (slot: 1, kind: SpriteFrame(keys: [(tick: 0, value: (sprite_guid: ((136, 220, 181, 83, 101, 251, 94, 62, 178, 224, 87, 171, 174, 96, 161, 174)), sprite_path: "assets/animator-blend-tree-2d-directional/Textures/FallbackFrame.png", sprite_slice_id: 7))])),
+        (slot: 1, kind: SpriteOpacity(interpolation: Linear, keys: [(tick: 0, value: 1.0)])),
+        (slot: 2, kind: ImageFrame(keys: [(tick: 0, value: (sprite_guid: ((136, 220, 181, 83, 101, 251, 94, 62, 178, 224, 87, 171, 174, 96, 161, 174)), sprite_path: "assets/animator-blend-tree-2d-directional/Textures/FallbackFrame.png", sprite_slice_id: 7))])),
+        (slot: 2, kind: ImageOpacity(interpolation: Linear, keys: [(tick: 0, value: 1.0)])),
+        (slot: 2, kind: AnchoredPosition(interpolation: Linear, keys: [(tick: 0, value: (120.0, 0.0)), (tick: 8, value: (120.0, 0.0))])),
+    ],
+    events: [],
+)

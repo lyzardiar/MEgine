@@ -831,7 +831,7 @@ fn main() {
         }
         return;
     }
-    if headless_canvas::anim2d::run_if_requested(&args) || headless_canvas::run_if_requested(&args) { return; }
+    if headless_canvas::anim2d::run_if_requested(&args) || headless_canvas::anim2d_blend::run_if_requested(&args) || headless_canvas::run_if_requested(&args) { return; }
     if args.iter().any(|a| a == "--verify-urp-materials") {
         if let Err(error) = headless_urp::verify(&args) {
             eprintln!("{error}");
