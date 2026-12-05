@@ -3,11 +3,15 @@ use me_app::App;
 use me_scene::scene_switch::{verify::{Result, check, render::SIZE}, verify_additive::{self, Host}};
 use me_script::{SceneSwitchQueue, SceneSwitchTarget};
 use serde_json::{Value, json};
-use std::{ffi::OsString, path::Path};
+use std::{ffi::OsString, path::{Path, PathBuf}};
 
 pub(crate) fn run_if_requested(args: &[OsString]) -> Option<Result> {
     let flag = args.iter().position(|arg| arg == "--verify-additive-scene")?;
-    Some((|| run(Path::new(args.get(flag + 1).filter(|arg| !arg.to_string_lossy().starts_with("--")).ok_or("expected an output directory")?)))())
+    Some((|| {
+        let output = PathBuf::from(args.get(flag + 1).filter(|arg| !arg.to_string_lossy().starts_with("--")).ok_or("expected an output directory")?);
+        std::thread::Builder::new().name("editor-additive-verification".into()).stack_size(8 * 1024 * 1024)
+            .spawn(move || run(&output).map_err(|error| error.to_string()))?.join().map_err(|_| "Editor additive verification thread panicked")?.map_err(Into::into)
+    })())
 }
 
 fn run(output: &Path) -> Result {
