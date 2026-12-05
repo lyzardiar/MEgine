@@ -20,11 +20,34 @@ IMPORTERS = {suffix: kind for kind, suffixes in {
     'spine-atlas': ['atlas'], 'spine-binary': ['skel'], 'spine-json': ['json'],
 }.items() for suffix in suffixes}
 
+RT_FIXTURES = 'assets/camera-render-texture/'
+RT_FIXTURE_TYPES = {
+    '.mscene.ron': 'Scene', '.png': 'Sprite', '.rendertexture.ron': 'RenderTexture',
+    '.js': 'Script', 'pixel-probes.json': 'Raw',
+}
+SPATIAL_AUDIO_FIXTURES = 'assets/spatial-audio-mvp/'
+SPATIAL_AUDIO_FIXTURE_TYPES = {'.mscene.ron': 'Scene', '.wav': 'Audio', '.json': 'Raw'}
+
+
+def fixture_metadata(relative):
+    for prefix, family, types in (
+        (RT_FIXTURES, 'camera-render-texture', RT_FIXTURE_TYPES),
+        (SPATIAL_AUDIO_FIXTURES, 'spatial-audio', SPATIAL_AUDIO_FIXTURE_TYPES),
+    ):
+        if relative.startswith(prefix):
+            for suffix, importer in types.items():
+                if relative.endswith(suffix):
+                    return f'{family}-{importer.lower()}', importer
+    return None, None
+
 
 def asset_kind(relative):
     path = pathlib.PurePosixPath(relative)
     if any(part.startswith('.') for part in path.parts) or path.name.lower().endswith(('.sprite.json', '.d.ts')):
         return None
+    fixture_kind, _ = fixture_metadata(relative)
+    if fixture_kind:
+        return fixture_kind
     if path.name.endswith('.rendertexture.ron'):
         return 'render-texture'
     if relative.startswith(NATIVE_PREFIX):
@@ -66,6 +89,18 @@ def validate_metadata(raw):
         raise ValueError('invalid GUID or schema version')
 
 
+def validate_fixture_metadata(raw, fixture_importer):
+    source = raw.decode('utf-8-sig')
+    schema = re.search(r'(?:^|[(,])\s*schema_version\s*:\s*2\s*(?=[,)])', source)
+    importer = re.search(r'(?:^|[(,])\s*importer\s*:\s*([A-Za-z_]\w*)\s*(?=[,)])', source)
+    guid = re.search(r'(?:^|[(,])\s*guid\s*:\s*\(\s*\(\s*([\d,\s]+)\)\s*\)', source)
+    if not schema or not importer or importer[1] != fixture_importer or not guid:
+        raise ValueError(f'expected schema_version 2, GUID and {fixture_importer} importer')
+    parts = [int(part.strip()) for part in guid[1].strip().rstrip(',').split(',')]
+    if len(parts) != 16 or not all(0 <= part <= 255 for part in parts) or not any(parts):
+        raise ValueError('invalid fixture GUID')
+
+
 def check(root, write=False):
     root = pathlib.Path(root).resolve()
     tracked = set(subprocess.check_output(['git', 'ls-files', '-z', '--', PREFIX, NATIVE_PREFIX], cwd=root).decode('utf-8').split('\0'))
@@ -73,13 +108,14 @@ def check(root, write=False):
     report = dict(assets=len(assets), created=[], missing=[], untracked=[], errors=[], byImporter={})
     for relative in sorted(tracked):
         if relative.endswith('.meta') and relative[:-5] not in tracked:
-            native_type = NATIVE_TYPES.get(asset_kind(relative[:-5]))
+            native_type = fixture_metadata(relative[:-5])[1] or NATIVE_TYPES.get(asset_kind(relative[:-5]))
             if native_type:
                 report['errors'].append(dict(path=relative, error=f'{native_type} sidecar has no staged asset'))
     with subprocess.Popen(['git', 'cat-file', '--batch'], cwd=root, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as git:
         try:
             for asset in assets:
                 kind = asset_kind(asset)
+                _, fixture_importer = fixture_metadata(asset)
                 native_type = None if kind == 'font' and asset.startswith(PREFIX) else NATIVE_TYPES.get(kind)
                 report['byImporter'][kind] = report['byImporter'].get(kind, 0) + 1
                 relative = asset + '.meta'
@@ -91,6 +127,9 @@ def check(root, write=False):
                             raise ValueError('metadata has no staged blob; resolve its Git index entries')
                         raw = git.stdout.read(int(header[2])); git.stdout.read(1)
                     else:
+                        if fixture_importer:
+                            report['missing'].append(relative)
+                            continue
                         target = root / relative
                         if target.is_symlink() or any(parent.is_symlink() for parent in target.parents if parent != root):
                             raise ValueError('metadata path must not traverse symlinks')
@@ -106,7 +145,9 @@ def check(root, write=False):
                             continue
                         raw = target.read_bytes()
                         report['untracked'].append(relative)
-                    if not native_type:
+                    if fixture_importer:
+                        validate_fixture_metadata(raw, fixture_importer)
+                    elif not native_type:
                         validate_metadata(raw)
                     elif not raw.strip():
                         raise ValueError(f'empty {native_type} sidecar')

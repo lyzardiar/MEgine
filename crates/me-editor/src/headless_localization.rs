@@ -28,7 +28,11 @@ pub(crate) fn run_if_requested(args: &[String]) -> Option<Result> {
     Some((|| {
         if !args.iter().any(|arg| arg == "--nographics") { return Err("expected --nographics".into()); }
         let output = args.get(index + 1).filter(|arg| !arg.starts_with("--")).ok_or("expected --verify-localization <dir>")?;
-        verify(Path::new(output))
+        let output = PathBuf::from(output);
+        std::thread::Builder::new().name("localization-editor-verification".into()).stack_size(8 * 1024 * 1024)
+            .spawn(move || verify(&output).map_err(|error| error.to_string()))?
+            .join().map_err(|_| "Localization verification panicked")??;
+        Ok(())
     })())
 }
 
@@ -354,6 +358,7 @@ fn verify_preview(editor: &mut Editor, project: &Path, report: &mut Value, failu
 fn verify_toolbar(state: &EditorState) -> Value {
     let mut samples = Vec::new();
     let mut failures = Vec::new();
+    let mut max_overflow = 0.0_f64;
     for width_px in 220..=800 {
         let width = width_px as f32;
         let mut tree = UiTree::new();
@@ -364,13 +369,17 @@ fn verify_toolbar(state: &EditorState) -> Value {
         tree.compute_layout(width, 32.0);
         let (mut row, controls) = authoring::audit_surface(&tree, &["GameToolbar"], UiRect { x: 0.0, y: 0.0, width, height: 32.0 });
         let misses = controls.iter().filter(|id| !authoring::hit_control(&tree, id)).collect::<Vec<_>>();
-        let required = ["GameAspectBtn", "GameLocalePreviewBtn", "GameStatsBtn", "GameGizmosBtn"].iter().all(|id| controls.iter().any(|name| name == id));
+        let required = ["GameAspectBtn", "GameLocalePreviewBtn", "GameMaxOnPlayBtn", "GameMuteBtn", "GameStatsBtn", "GameGizmosBtn"]
+            .into_iter().chain((width_px >= 560).then_some(["GameLocalePrevBtn", "GameLocaleNextBtn"]).into_iter().flatten())
+            .all(|id| controls.iter().any(|name| name == id));
+        let overflow = row["overflow_x"].as_f64().unwrap();
+        max_overflow = max_overflow.max(overflow);
         row["width"] = json!(width);
         row["hit_misses"] = json!(misses);
-        row["pass"] = json!(row["pass"] == true && misses.is_empty() && required);
+        row["pass"] = json!(row["pass"] == true && overflow == 0.0 && misses.is_empty() && required);
         if row["pass"] != true { failures.push(row.clone()); }
-        if [220, 240, 359, 360, 559, 560, 800].contains(&width_px) { samples.push(row); }
+        if [220, 240, 359, 360, 559, 560, 660, 674, 675, 800].contains(&width_px) { samples.push(row); }
     }
     json!({"pass": failures.is_empty(), "checked_widths": 581, "failed_widths": failures.len(),
-        "samples": samples, "first_failures": failures.into_iter().take(12).collect::<Vec<_>>()})
+        "max_overflow_x": max_overflow, "samples": samples, "first_failures": failures.into_iter().take(12).collect::<Vec<_>>()})
 }
