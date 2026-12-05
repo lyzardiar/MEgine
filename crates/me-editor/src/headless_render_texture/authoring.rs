@@ -156,10 +156,13 @@ fn replay(project: &Path, checks: &mut Vec<Value>) -> Result {
     command(&mut state, &mut app, "RtPreviewOneToOneBtn");
     let natural = inspector(&app, &state, 640.0);
     assert_eq!(node(&natural, "RtLivePreview").computed_rect.width, 512.0);
+    state.insp_scroll = (node(&natural, "RtLivePreview::background").computed_rect.y - 300.0).max(0.0);
+    let natural = inspector(&app, &state, 640.0);
     let at = centre(node(&natural, "RtLivePreview::background").computed_rect);
     assert!(crate::render_texture_ui::preview_wheel(&natural, &mut state, at, 1.0));
     assert_eq!(crate::render_texture_ui::preview_request(&state, &app), Some((sidecar.guid, Some(1.15))));
     command(&mut state, &mut app, "RtPreviewFitBtn");
+    state.insp_scroll = 0.0;
     checks.push(json!({ "case": "CRTU-02", "paired_assets": 2, "rejected_dimensions": 5, "applied_size": [512, 256], "slot": RT_PREVIEW_VIEW_ID }));
 
     let cam = app.world.spawn((LocalTransform::default(), crate::canvas_ops::orthographic_camera(), SceneName("AuxCam".into()))).id();
@@ -168,7 +171,7 @@ fn replay(project: &Path, checks: &mut Vec<Value>) -> Result {
     let image = app.world.spawn((LocalTransform::default(), SceneName("Image".into()), RectTransform { size_delta: [200.0, 200.0], ..Default::default() }, original_image.clone())).id();
     let mut count = tx(&app);
     select(&mut state, &app, cam);
-    let camera_tree = inspector(&app, &state, 640.0);
+    let camera_tree = inspector(&app, &state, 1200.0);
     let at = centre(node(&camera_tree, actions::CAMERA).computed_rect);
     let not_rt = assets.join("not-rt.png");
     actions::drag_hover(&mut state, Some(&camera_tree), at, Some(&not_rt));
@@ -249,7 +252,7 @@ fn replay(project: &Path, checks: &mut Vec<Value>) -> Result {
 
     let camera_controls = [actions::CAMERA, "CamPingRtBtn", "CamUnbindRtRefBtn", "CamRemoveTargetCompBtn", "CamSelectWinnerBtn", "Fold_CamRtPreview"];
     select(&mut state, &app, image);
-    let image_tree = inspector(&app, &state, 640.0);
+    let image_tree = inspector(&app, &state, 1200.0);
     let at = centre(node(&image_tree, actions::IMAGE).computed_rect);
     assert!(actions::drop_asset(&mut state, &mut app, &image_tree, at, &not_rt));
     assert_eq!(tx(&app), count);
