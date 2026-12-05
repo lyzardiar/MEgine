@@ -3,6 +3,7 @@ resolver = "3"
 exclude = ["third_party/wgpu-hal"]
 members = [
     "crates/me-base",
+    "crates/me-nav",
     "crates/me-jobs",
     "crates/me-ecs",
     "crates/me-app",
@@ -40,6 +41,7 @@ authors = ["MiYu"]
 [workspace.dependencies]
 # Internal workspace crates
 me-base     = { path = "crates/me-base" }
+me-nav      = { path = "crates/me-nav" }
 me-jobs     = { path = "crates/me-jobs" }
 me-ecs      = { path = "crates/me-ecs" }
 me-app      = { path = "crates/me-app" }

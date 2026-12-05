@@ -73,6 +73,7 @@ impl Form<'_> {
             self.tree.add_child(card, sprite_row);
             self.standard_pick_in(sprite_row, &pick_id, &sprite);
         }
+        crate::localization_ui::dropdown(self.tree, self.app, self.state, card, self.e, i, option);
     }
 
     fn option_icon(&mut self, row: UiNodeId, id: &str, icon: char, enabled: bool) {

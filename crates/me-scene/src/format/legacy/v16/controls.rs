@@ -115,6 +115,7 @@ impl From<DropdownOptionV16> for DropdownOption {
             sprite_path: old.sprite_path,
             sprite_slice_id: old.sprite_slice_id,
             interactable: old.interactable,
+            localization_key: String::new(),
         }
     }
 }

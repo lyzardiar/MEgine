@@ -38,6 +38,12 @@ fn verify(output: &Path) -> VerifyResult {
     let source_baseline = source.join(INPUT_ACTIONS_PATH);
     let baseline = fs::read(&source_baseline)?;
     let run = output.join(format!("run-{}-{}", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_nanos()));
+    let checks = [
+        crate::state::input_actions_editor::checks::iab_01(&run.join("iab-01"))?,
+        crate::state::input_actions_editor::checks::iab_12(&run.join("iab-12"))?,
+    ];
+    fs::write(run.join("editor-authoring.txt"), checks.join("\n"))?;
+    for check in checks { println!("{check}"); }
     let project = run.join("project");
     crate::headless_canvas::copy_fixture(source, &project.join(PACK))?;
     crate::headless_canvas::copy_fixture(Path::new(LEGACY_PACK), &project.join(LEGACY_PACK))?;

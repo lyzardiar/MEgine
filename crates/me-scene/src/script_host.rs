@@ -9,6 +9,7 @@ use me_base::AssetGuid;
 use me_ecs::{Entity, ParentEntity, World};
 use me_physics::{FixedJoint2D, HingeJoint2D, JointKind2D, PhysicsEventKind, PhysicsEvents2D, PhysicsWorld2D, RigidBody2D, RuntimeBodyBinding, effective_joint_gizmo_2d};
 use me_render::{Light2D, Light2DKind, SpriteRenderer};
+use me_script::localization_api::{BindingWrite, Param};
 use me_script::{CanvasControlCommand, CanvasControlValue, CanvasValueChange, ScriptBodyMotion2D, ScriptCanvasState, ScriptFixedJoint2D, ScriptGameInput, ScriptHingeJoint2D, ScriptHostAdapter, ScriptImageFillPatch, ScriptImageFillState, ScriptRuntimeCommand};
 #[cfg(not(target_arch = "wasm32"))]
 use me_script::{ScriptAudioCommand, ScriptAudioCurve, ScriptAudioGroup};
@@ -173,9 +174,42 @@ impl ScriptHostAdapter for SceneScriptHost {
         world.get::<SpriteRenderer>(entity).map(|sprite| sprite.color)
     }
 
-    fn set_text(&self, world: &mut World, entity: Entity, value: String) {
-        if let Some(mut text) = world.get_mut::<UiText>(entity) { text.text = value; }
+    fn supports_localization(&self, world: &World, entity: Entity) -> bool { world.get::<UiText>(entity).is_some() }
+
+    fn localization_enabled(&self, world: &World, entity: Entity) -> bool {
+        world.get::<crate::LocalizedTextBinding>(entity).is_some_and(|binding| binding.enabled)
     }
+
+    fn apply_localized_text(&self, world: &mut World, entity: Entity, write: BindingWrite) -> bool {
+        use crate::{LocalizedParamValue, LocalizedTextBinding};
+        if !self.supports_localization(world, entity) { return false; }
+        let old = world.get::<LocalizedTextBinding>(entity);
+        let mut binding = old.cloned().unwrap_or_default();
+        match write {
+            BindingWrite::Key(key) => {
+                if binding.key != key || key.is_empty() { binding.entry_id = None; }
+                binding.key = key;
+                binding.enabled = true;
+            }
+            BindingWrite::Param(name, param) => {
+                let value = match param {
+                    Param::Text(text) => LocalizedParamValue::Text(text),
+                    Param::Int(value) => LocalizedParamValue::Int(value),
+                    Param::Float { value, precision } => LocalizedParamValue::Float { value, precision },
+                };
+                binding.params.insert(name, value);
+            }
+            BindingWrite::ClearParams => {
+                if binding.params.is_empty() { return false; }
+                binding.params.clear();
+            }
+        }
+        if old == Some(&binding) { return false; }
+        world.entity_mut(entity).insert(binding);
+        true
+    }
+
+    fn set_text(&self, world: &mut World, entity: Entity, value: String) { crate::localization::set_literal_text(world, entity, value); }
 
     fn set_sprite_order(&self, world: &mut World, entity: Entity, order: i32) {
         if let Some(mut sprite) = world.get_mut::<SpriteRenderer>(entity) { sprite.order_in_layer = order; }
@@ -439,7 +473,7 @@ impl ScriptHostAdapter for SceneScriptHost {
                 if let Some(mut dropdown) = world.get_mut::<UiDropdown>(entity) {
                     dropdown.options = options.into_iter().map(|option| DropdownOption {
                         text: option.text, interactable: option.interactable, sprite_guid: option.sprite_guid,
-                        sprite_path: option.sprite_path, sprite_slice_id: option.sprite_slice_id,
+                        sprite_path: option.sprite_path, sprite_slice_id: option.sprite_slice_id, localization_key: String::new(),
                     }).collect();
                     dropdown.value = dropdown.effective_value();
                 }

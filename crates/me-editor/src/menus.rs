@@ -34,6 +34,7 @@ pub fn attach_active_popover(
     win_w: f32,
     win_h: f32,
 ) {
+    if crate::localization_ui::attach_picker(tree, root, state, app, [win_w, win_h]) { return; }
     if crate::inspector_font_ui::picker::active(state) { return crate::inspector_font_ui::picker::attach(tree, root, state, app, win_w, win_h); }
     if crate::font_importer::attach(tree, root, state, win_w, win_h) { return; }
     if crate::inspector_camera_follow_2d::picker::is_open(state) { return crate::inspector_camera_follow_2d::picker::attach(tree, root, state, app, [win_w, win_h]); }
@@ -224,6 +225,7 @@ pub fn attach_active_popover(
                         item_ex("Win_Hierarchy", Some(ic::LIST), "Hierarchy", "Ctrl+4", true, state.dock.is_tab_active("hierarchy")),
                         item_ex("Win_Project", Some(ic::FOLDER), "Project", "Ctrl+5", true, state.dock.is_tab_active("project")),
                         item_ex("Win_TilePalette", Some(ic::LAYOUT_GRID), "Tile Palette", "", true, state.dock.is_tab_active(crate::tile_palette::ID)),
+                        item_ex("Win_InputActions", Some(ic::GAMEPAD_2), "Input Actions", "", true, state.dock.is_tab_active(crate::state::input_actions_editor::ID)),
                         item_ex("Win_Inspector", Some(ic::SETTINGS), "Inspector", "Ctrl+3", true, state.dock.is_tab_active("inspector")),
                         item_ex("Win_Console", Some(ic::TERMINAL), "Console", "Ctrl+Shift+C", true, state.dock.is_tab_active("console")),
                         MenuEntry::Separator,
@@ -440,11 +442,13 @@ pub fn attach_active_popover(
                     item_ex("ProjType_Materials", Some(ic::CIRCLE), "Materials", "", true, cur == AssetTypeFilter::Materials),
                     item_ex("ProjType_Scripts", Some(ic::FILE_CODE_2), "Scripts", "", true, cur == AssetTypeFilter::Scripts),
                     item_ex("ProjType_Fonts", Some('\u{e197}'), "Fonts", "", true, cur == AssetTypeFilter::Fonts),
+                    item_ex("ProjType_Localization", Some(ic::GLOBE), "Localization", "", true, cur == AssetTypeFilter::Localization),
                     item_ex("ProjType_Audio", Some(ic::MUSIC), "Audio", "", true, cur == AssetTypeFilter::Audio),
                 ],
             )
         }
         OpenMenu::Shading => ("ShadingBtn", shading_mode_entries(debug)),
+        OpenMenu::LocalePreview => ("__ANCHOR__", crate::localization_preview::entries(state)),
         OpenMenu::GameAspect => (
             "GameAspectBtn",
             vec![

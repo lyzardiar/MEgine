@@ -285,7 +285,8 @@ fn build_project_main(tree: &mut UiTree, state: &EditorState, w: f32, h: f32) ->
 
     let items = state.project_items();
     let toolbar_h = if compact { 2.0 * BAR_H } else { BAR_H };
-    let grid_h = (h - toolbar_h - 1.0 - FOOT_H - 1.0).max(20.0);
+    let config_h = crate::state::input_actions_editor::project_row(tree, main, state, w);
+    let grid_h = (h - toolbar_h - 1.0 - FOOT_H - 1.0 - config_h).max(20.0);
     let grid = tree.spawn(
         project_grid_id(state),
         WidgetKind::Panel,
@@ -555,7 +556,7 @@ fn asset_tile(tree: &mut UiTree, state: &EditorState, i: usize, e: &DiskAssetEnt
     let ic_node = kit::icon(tree, format!("{id}::ic"), glyph, (z * scale).round(), color);
     tree.add_child(thumb, ic_node);
     if !e.is_dir && !e.ext.is_empty() && z >= 56.0 {
-        let tag = e.ext.to_ascii_uppercase();
+        let tag = if crate::localization_actions::is_table(&e.path) { "LOC".into() } else { e.ext.to_ascii_uppercase() };
         let tw = kit::measure(&tag, 9.0, FontKind::SansSemibold) + 8.0;
         let badge = tree.spawn(
             format!("{id}::tag"),

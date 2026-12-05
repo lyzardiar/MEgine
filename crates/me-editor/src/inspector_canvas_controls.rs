@@ -354,6 +354,7 @@ impl Form<'_> {
         self.picker(row, "Drop_FieldContentType", input.content_type as usize);
         let text = self.slot(SLOTS[2], "Text Component", false, false);
         let placeholder = self.slot(SLOTS[3], "Placeholder", true, false);
+        crate::localization_ui::placeholder(self.tree, self.app, self.state, self.body, self.e);
         if let Err(error) = text {
             self.caption("Lbl_InputTextMissing", "Text target is missing; input text cannot be displayed.", if matches!(error, Error::Unassigned) { AMBER } else { RED });
             if actions::candidates(&self.app.world, self.e, Slot::InputText).is_empty() {

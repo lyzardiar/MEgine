@@ -185,6 +185,19 @@ export interface ActiveRuntimeScene {
   readonly buildIndex: number | null;
   readonly enabledCount: number;
 }
+export interface ScriptLocalization {
+  getLocale(): string;
+  getSupportedLocales(): readonly string[];
+  setLocale(tag: string): boolean;
+  resolve(key: string, params?: Readonly<Record<string, string | number>>): string;
+}
+export interface ScriptUiTextLocalization {
+  setLocalizationKey(target: EntityId | null, key: string): void;
+  setLocalizationKey(key: string): void;
+  setLocalizationParam(target: EntityId | null, name: string, value: string | number): void;
+  setLocalizationParam(name: string, value: string | number): void;
+  clearLocalizationParams(target?: EntityId | null): void;
+}
 export type ScriptActionSlot = 0 | 1;
 export type ScriptRebindPolicy = "Reject" | "Swap" | "UnbindExisting";
 export interface ScriptRebindState {
@@ -211,13 +224,19 @@ export interface ScriptActionInput {
   saveInputOverrides(): void;
 }
 export interface ScriptHostApi {
+  readonly localization: ScriptLocalization;
+  readonly uiText: ScriptUiTextLocalization;
   /** Action mapping for the QuickJS runtime. */
   readonly input: ScriptActionInput;
   readonly audio: ScriptAudioApi;
   readonly scene: {
     load(pathOrUniqueName: string): boolean;
     loadByIndex(buildIndex: number): boolean;
+    loadAdditive(pathOrUniqueName: string): boolean;
+    loadAdditiveByIndex(buildIndex: number): boolean;
+    unloadAdditive(): boolean;
     current(): ActiveRuntimeScene | null;
+    additive(): ActiveRuntimeScene | null;
     lastError(): { readonly code: string; readonly message: string } | null;
   };
   /** Query during a callback. Direction is normalized and toi is measured in world units. By default only solid targets are included. */
@@ -414,5 +433,6 @@ export type BehaviourModule<F extends Record<string, ScriptFieldSchema> = Record
 } & ThisType<{[K in keyof F]: ScriptFieldTypes[F[K]["type"]]} & Record<string, unknown>>;
 declare global {
   const ME: ScriptHostApi;
+  const Localization: ScriptLocalization;
   const me: ScriptHostApi;
 }

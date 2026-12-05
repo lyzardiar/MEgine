@@ -188,7 +188,9 @@ pub fn handle_tool_command(name: &str, state: &mut EditorState, app: &mut App) -
         "OpenProjectSettingsBtn" => state.active_modal = ActiveModal::ProjectSettings,
         "OpenBuildSettingsBtn" => state.active_modal = ActiveModal::BuildSettings,
         "OpenUndoHistoryBtn" => state.active_modal = ActiveModal::UndoHistory,
-        "CloseModalBtn" | "ModalBackdrop" => state.active_modal = ActiveModal::None,
+        "CloseModalBtn" | "ModalBackdrop" => {
+            if !crate::state::input_actions_editor::close_settings(state, app) { state.active_modal = ActiveModal::None; }
+        }
         "ModalDialog" => {}
 
         // Profiler Window

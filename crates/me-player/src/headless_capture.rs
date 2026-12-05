@@ -19,13 +19,14 @@ use me_ui_bridge::canvas_text_overflow_report::OUTPUT_ROOT as TEXT_OVERFLOW_OUTP
 use std::{path::Path, sync::Arc};
 
 pub(crate) fn begin_offscreen_session(app: &mut App, project: &Path, legacy: Option<&Path>, script_entry: Option<String>, options: &Options, gpu: &Arc<GpuDevice>) -> Result<(PlayerCanvas, Presentation), String> {
-    begin_offscreen_session_with(app, project, legacy, script_entry, options, gpu, |_| Ok(()))
+    begin_offscreen_session_with(app, project, legacy, script_entry, options, gpu, (None, |_| Ok(())))
 }
 
-fn begin_offscreen_session_with(app: &mut App, project: &Path, legacy: Option<&Path>, script_entry: Option<String>, options: &Options, gpu: &Arc<GpuDevice>,
-    before_initial_events: impl FnOnce(&mut App) -> Result<(), String>) -> Result<(PlayerCanvas, Presentation), String> {
+pub(crate) fn begin_offscreen_session_with(app: &mut App, project: &Path, legacy: Option<&Path>, script_entry: Option<String>, options: &Options, gpu: &Arc<GpuDevice>,
+    (writable, before_initial_events): (Option<&Path>, impl FnOnce(&mut App) -> Result<(), String>)) -> Result<(PlayerCanvas, Presentation), String> {
     let canvas = PlayerCanvas::new(app, options.width, options.height, 1.0, gpu.device.limits().max_texture_dimension_2d)?;
-    begin_player_session(app, project, script_entry)?;
+    if let Some(writable) = writable { crate::begin_player_session_with_roots(app, project, script_entry, None, writable)?; }
+    else { begin_player_session(app, project, script_entry)?; }
     if options.capture.is_some() || options.particle_2d_collision_report.is_some() {
         me_scene::particle_collision_evidence::enable(&mut app.world);
     }
@@ -36,7 +37,16 @@ fn begin_offscreen_session_with(app: &mut App, project: &Path, legacy: Option<&P
     Ok((canvas, presentation))
 }
 
+pub(crate) fn advance_offscreen_scene(app: &mut App, canvas: &PlayerCanvas, presentation: &mut Presentation) -> Result<bool, String> {
+    let changed = presentation.advance_scene(app)?;
+    if changed { canvas.refresh(app); }
+    Ok(changed)
+}
+
 pub(crate) fn capture(app: &mut App, project: &Path, scene: Option<&Path>, legacy: Option<&Path>, script_entry: Option<String>, options: &Options) -> Result<(), String> {
+    if let Some((input, output)) = &options.localization_replay {
+        return crate::localization_replay::run(app, project, script_entry, options, input, output);
+    }
     if let Some(output) = &options.animator_blend_tree_1d_trace {
         let scene = scene.ok_or("Animator blend tree trace requires a fixture scene")?;
         return animator_blend_tree_1d::run(app, project, scene, script_entry, options, output);
@@ -142,7 +152,7 @@ pub(crate) fn capture(app: &mut App, project: &Path, scene: Option<&Path>, legac
     } else { None };
     let mut follow_lifecycle = options.camera_follow_lifecycle_check.then(camera_follow_report::LifecycleCheck::default);
     for step in 1..=options.frames {
-        if presentation.advance_scene(app)? { canvas.refresh(app); }
+        advance_offscreen_scene(app, &canvas, &mut presentation)?;
         if let Some(lifecycle) = follow_lifecycle.as_mut() { lifecycle.before_step(app, step)?; }
         fixed_steps += u64::from(canvas.tick_fixed_preparing_canvas(app, |app| { presentation.sync_canvas_mask_assets(app); }));
         sample_follow(app, &canvas)?;
@@ -179,7 +189,7 @@ pub(crate) fn capture(app: &mut App, project: &Path, scene: Option<&Path>, legac
     let mut aspect_frames = Vec::new();
     let mut replay_focus_lost = false;
     for (index, mut frame) in frames.into_iter().enumerate() {
-        if presentation.advance_scene(app)? { canvas.refresh(app); }
+        advance_offscreen_scene(app, &canvas, &mut presentation)?;
         let old_size = canvas.target_size();
         if let Some(aspect) = &mut frame.aspect {
             aspect.replay(app, &mut canvas, &mut presentation)?;
@@ -219,7 +229,7 @@ pub(crate) fn capture(app: &mut App, project: &Path, scene: Option<&Path>, legac
         sprite_swap(app, &canvas, &mut presentation, index + 1)?;
         if report_platformer { platformer_capture::take_script_exceptions(app, &mut script_exceptions); }
     }
-    if presentation.advance_scene(app)? { canvas.refresh(app); }
+    advance_offscreen_scene(app, &canvas, &mut presentation)?;
     crate::action_input::flush(&mut app.world)?;
     let [width, height] = canvas.target_size();
     if let Some(dir) = &options.frame_debug_capture {
