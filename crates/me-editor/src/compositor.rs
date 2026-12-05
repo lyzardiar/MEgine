@@ -483,6 +483,16 @@ impl EditorCompositor {
         let mut drawn_thumbnails = std::collections::HashSet::new();
         let mut repeats = 0;
         for slot in paint.viewports.iter().filter(|slot| slot.view_id < crate::timeline_2d_panel::PICKER_THUMBNAIL) {
+            if slot.view_id == me_ui_bridge::render_texture::RT_PREVIEW_VIEW_ID {
+                if let Some(view) = self.canvas.render_texture_preview.and_then(|guid| self.scene_renderer.render_texture_view(guid))
+                    && let Some((_, blitter)) = self.blitters.iter().find(|(id, _)| *id == slot.view_id) {
+                    let dst = slot.rect;
+                    blitter.blit(&self.gpu, &mut enc, &view, swapchain_view, BlitParams {
+                        dst_size: swapchain_size, rect_px: [dst.x, dst.y, dst.width, dst.height], corner_radius: 0.0,
+                    });
+                }
+                continue;
+            }
             if let Some(debug) = &debug && (slot.view_id == PREVIEW_VIEW_ID || debug.target == slot.view_id)
                 && let Some(blitters) = &self.frame_debug_blitters {
                 if !paint.floating_viewports.contains(&slot.view_id) { debug.blit(blitters, &self.gpu, &mut enc, slot, swapchain_view, swapchain_size); }

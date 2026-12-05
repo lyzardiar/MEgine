@@ -203,6 +203,8 @@ pub struct BindlessTextureTable {
     pub linear_clamp: wgpu::Sampler,
     pub nearest_clamp: wgpu::Sampler,
     groups: Vec<Option<wgpu::BindGroup>>,
+    external_slots: std::collections::BTreeSet<u16>,
+    free_external_slots: std::collections::BTreeSet<u16>,
 }
 
 impl BindlessTextureTable {
@@ -211,7 +213,8 @@ impl BindlessTextureTable {
         Self { identity: std::sync::Arc::new(()), normal_format_revision: self.normal_format_revision,
             split_sampler_views: self.split_sampler_views, slots_per_page: self.slots_per_page, textures: self.textures.clone(),
             layout: self.layout.clone(), sampler: self.sampler.clone(), linear_clamp: self.linear_clamp.clone(),
-            nearest_clamp: self.nearest_clamp.clone(), groups: vec![None; self.groups.len()] }
+            nearest_clamp: self.nearest_clamp.clone(), groups: vec![None; self.groups.len()],
+            external_slots: self.external_slots.clone(), free_external_slots: self.free_external_slots.clone() }
     }
 
     pub fn resident_slots(&self) -> impl Iterator<Item = u16> + '_ {
@@ -224,7 +227,7 @@ impl BindlessTextureTable {
         let white = self.textures[0].clone();
         let mut free = Vec::new();
         for (slot, texture) in self.textures.iter_mut().enumerate().skip(1) {
-            if used.contains(&(slot as u16)) { continue; }
+            if used.contains(&(slot as u16)) || self.external_slots.contains(&(slot as u16)) { continue; }
             *texture = white.clone();
             free.push(slot as u16);
         }
@@ -287,6 +290,8 @@ impl BindlessTextureTable {
             linear_clamp: clamp("me-gpu-linear-clamp", wgpu::FilterMode::Linear, wgpu::MipmapFilterMode::Linear),
             nearest_clamp: clamp("me-gpu-nearest-clamp", wgpu::FilterMode::Nearest, wgpu::MipmapFilterMode::Nearest),
             groups: Vec::new(),
+            external_slots: Default::default(),
+            free_external_slots: Default::default(),
         };
         // Slot 0 is always 1x1 opaque white fallback.
         table.upload_rgba8(gpu, 1, 1, &[255, 255, 255, 255], true);
@@ -431,6 +436,35 @@ impl BindlessTextureTable {
     /// Bind a resident texture individually, with the same fallback as a binding page.
     pub fn texture_view(&self, handle: u16) -> &wgpu::TextureView {
         self.textures.get(usize::from(handle)).map_or_else(|| self.white_view(), |(_, view)| view)
+    }
+
+    pub fn register_external(&mut self, texture: wgpu::Texture, view: wgpu::TextureView) -> Option<u16> {
+        if let Some(slot) = self.free_external_slots.pop_first() {
+            self.replace_external(slot, texture, view);
+            return Some(slot);
+        }
+        u16::try_from(self.textures.len()).ok()?;
+        let slot = self.push_texture(texture, view);
+        self.external_slots.insert(slot);
+        Some(slot)
+    }
+
+    pub fn replace_external(&mut self, slot: u16, texture: wgpu::Texture, view: wgpu::TextureView) {
+        assert_ne!(slot, 0);
+        self.textures[usize::from(slot)] = (texture, view);
+        let page = self.binding_page(slot);
+        self.groups[page] = None;
+        self.normal_format_revision += 1;
+    }
+
+    pub fn park_external(&mut self, slot: u16) {
+        let (white, view) = self.textures[0].clone();
+        self.replace_external(slot, white, view);
+    }
+
+    pub fn release_external(&mut self, slot: u16) {
+        self.park_external(slot);
+        self.free_external_slots.insert(slot);
     }
 
     pub(crate) fn is_linear_normal(&self, handle: u16) -> bool {

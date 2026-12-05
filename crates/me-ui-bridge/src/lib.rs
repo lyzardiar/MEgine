@@ -39,6 +39,7 @@ pub use canvas_dropdown::OpenDropdownState;
 mod canvas_focus;
 mod canvas_group;
 mod canvas_fit_scroll;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod scene_sprite_warmup;
 pub mod canvas_replay;
 pub mod input_actions;
@@ -305,3 +306,4 @@ mod tests {
         assert_eq!(hit["hit"]["name"], json!("PlayButton"));
     }
 }
+pub mod render_texture;

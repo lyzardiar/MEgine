@@ -372,3 +372,5 @@ mod tests {
 }
 mod scene_switch;
 pub use scene_switch::{ActiveRuntimeScene, SceneSwitchQueue, SceneSwitchTarget};
+mod render_texture;
+pub use render_texture::{RenderTextureIdentifier, RenderTextureResizes, RenderTextureSizes};

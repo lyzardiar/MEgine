@@ -6,6 +6,9 @@ use me_base::AssetGuid;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
+mod pool;
+pub(crate) use pool::{AuxiliaryFrame, RenderTexturePool};
+
 #[derive(Component, Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, rkyv::Archive, rkyv::Serialize, rkyv::Deserialize)]
 #[serde(default)]
 pub struct CameraTargetTexture {
@@ -47,12 +50,15 @@ pub struct RenderTextureState {
     pub auxiliary_limit_exceeded: bool,
 }
 
-#[derive(Resource, Default)]
+#[derive(Resource, Clone, Default)]
 pub struct RenderTextureFrameState {
+    pub production_serial: u64,
+    pub warnings_emitted: Vec<String>,
     frame: Option<u64>,
     assets: HashMap<AssetGuid, RenderTextureState>,
     cameras: HashMap<Entity, RenderTextureState>,
     consumers: HashMap<Entity, RenderTextureState>,
+    samples: HashMap<AssetGuid, crate::SpriteTexture>,
 }
 
 impl RenderTextureFrameState {
@@ -61,6 +67,8 @@ impl RenderTextureFrameState {
     pub fn asset(&self, guid: AssetGuid) -> Option<&RenderTextureState> { self.assets.get(&guid) }
     pub fn camera(&self, entity: Entity) -> Option<&RenderTextureState> { self.cameras.get(&entity) }
     pub fn consumer(&self, entity: Entity) -> Option<&RenderTextureState> { self.consumers.get(&entity) }
+    pub fn sample(&self, guid: AssetGuid) -> Option<crate::SpriteTexture> { self.samples.get(&guid).copied() }
+    pub fn set_sample(&mut self, guid: AssetGuid, sample: crate::SpriteTexture) { self.samples.insert(guid, sample); }
 
     pub fn set_asset(&mut self, guid: AssetGuid, state: RenderTextureState) { self.assets.insert(guid, state); }
     pub fn set_camera(&mut self, entity: Entity, state: RenderTextureState) { self.cameras.insert(entity, state); }

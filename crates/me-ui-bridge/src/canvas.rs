@@ -413,6 +413,13 @@ impl CanvasFrame {
         }
     }
 
+    pub(crate) fn rebuild_paint_only(&mut self, world: &mut World, view: CanvasView) {
+        self.fonts.begin(world);
+        self.scrollbar_visual_subpass = true;
+        self.rebuild(world, view, None);
+        self.scrollbar_visual_subpass = false;
+    }
+
     fn rebuild_geometry(&mut self, world: &mut World, view: CanvasView, inputs: Option<&CanvasInputFields>, scrollbars: &ScrollbarBindings) -> Vec<Entity> {
         self.nodes.clear();
         self.roots.clear();
@@ -500,6 +507,20 @@ fn prepare_root(world: &World, hierarchy: &CanvasHierarchy, view: CanvasView, sc
     let viewport = view.viewport;
     let target_size = viewport.target_size;
     let mode = canvas.render_mode;
+    if view.id == crate::render_texture::AUX_CANVAS_VIEW {
+        match (mode, canvas.camera_binding) {
+            (CanvasRenderMode::WorldSpace, RuntimeCanvasCameraBinding::Unassigned) => {}
+            (CanvasRenderMode::WorldSpace | CanvasRenderMode::ScreenSpaceCamera, RuntimeCanvasCameraBinding::Entity { entity, .. })
+                if Some(entity) == view.presented_camera => {}
+            _ => return Ok(None),
+        }
+    } else if mode != CanvasRenderMode::ScreenSpaceOverlay
+        && let RuntimeCanvasCameraBinding::Entity { entity, .. } = canvas.camera_binding
+        && world.get::<me_render::CameraTargetTexture>(entity).is_some()
+        && view.world_preview.is_none() {
+        if crate::render_texture::auxiliary_presented(world, entity) { return Ok(None); }
+        return Err(CanvasIssue::CameraNotPresented);
+    }
     let mut owner = CanvasOwner::Overlay;
     let mut camera_order = usize::MAX;
     let (layout, local_rect, projection, depth) = if mode == CanvasRenderMode::ScreenSpaceOverlay {
