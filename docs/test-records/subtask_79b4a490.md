@@ -15,10 +15,10 @@
 | `python scripts/check-arch.py` | 退出码 `0`，覆盖 26 crates。 |
 | `rustfmt --edition 2024 --config skip_children=true --emit stdout <变更文件>` | 19 个 Rust 文件全部通过语法解析，退出码 `0`。 |
 | `git diff --cached --check` | 退出码 `0`。 |
-| `cargo check -p me-ui-bridge --message-format=short` | 已提交受管队列，待取回退出码。 |
-| `cargo test -q -p me-ui-bridge --lib canvas_drag_drop::tests` | 已提交受管队列，待取回通过数与退出码。 |
+| `cargo check -p me-ui-bridge --message-format=short` | 通过，退出码 `0`，Dev 检查耗时 1 分 14 秒。 |
+| `cargo test -q -p me-ui-bridge --lib canvas_drag_drop::tests` | 重试退出码 `0`，5 个通过，0 个失败，157 个过滤。首轮退出码 `1`，编译时引用的 `me-script` 缺少组合源码已定义的拖放类型及宿主方法。刷新参与构建的源码时间戳后重试通过。 |
 
-本地临时证据目录为 `tmp/docs-artifacts/subtask_79b4a490/`。
+本地检查摘要为 `tmp/docs-artifacts/subtask_79b4a490/result.txt`。
 
 ## 待批次验证
 
