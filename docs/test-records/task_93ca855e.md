@@ -64,3 +64,19 @@ Windows 包清单启动项为烘焙场景 `scenes/MixerVerify.mscene.bin`，包�
 | 桌面拖动停靠至 200 px 及多屏 DPI | 未执行。本批仅运行无头会话 | AMX-11 已执行 200 px 停靠布局、边缘命中和键序 |
 | USB 耳机热插拔 | 未执行。需要实际接拔设备 | AMX-11 已执行模拟设备失效及过渡保留 |
 | 蓝牙耳机断开／重连 | 未执行。需要实际连接和断开设备 | AMX-11 已执行模拟设备失效及单步推进 |
+
+---
+
+# task_93ca855e 音频混音共享 Release 验收
+
+- 源码 `9cb4be552239d9ce863982fb248b12b7545ed941`，tree `fb8d37ebcb8c10b86d78e51c07f6727b94329c12`；`git merge-base --is-ancestor ca1fbf5 HEAD` 退出 0。工作区构建前干净。旧候选 14c7e3c 缺修复；3c8c9e6 含修复但与当前集成版公共源码不同。
+- Windows x86_64 Release：`cargo build --locked --offline --release --message-format=short -p me-editor -p me-player -p me-cli` 退出 0；共享缓存，12m19s，既有未使用项警告。候选 `G:/work/github/MEgine/tmp/shared-release-candidates/9cb4be5/candidate.json`，SHA-256 `d5c30f2a2c3bb33e32ddbf5206218cacec2717685bc108bc9ea5679e4f2644be`。
+- Editor `07bde180a6c2c6013ba762d4e4563779d62f60a49dcfc324c4c7fa15a4b8115e`；Player `fbf94ab7c502fee17cd413b97357ad9276af5ed3f31736ef3272cd81b92c9650`；CLI `0e9b11f20d986f804807b6d7abf1e7f724e928fdc2e5976b41ce2dce2f8507c3`。三文件位于候选目录，可供 task_a7e4fc46 复审。
+- `me-editor.exe --project assets/audio-mixer-snapshots --nographics --verify-audio-mixer tmp/docs-artifacts/task_93ca855e/9cb4be5/editor` 退出 0，AMX-01～11 全通过。报告 `tmp/docs-artifacts/task_93ca855e/9cb4be5/editor/audio-mixer-editor.json` SHA-256 `61da5f0e29a45fa2bddcbad819217cb2ed0ff721da894bd5e4d5affd7de5245e`。包含实际路由 PCM、进度 50%／单步 52%、三档按钮边缘及中心命中、完整正反焦点环。
+- `crew-build -- <候选>/me-cli.exe build assets/audio-mixer-snapshots --target windows --out tmp/docs-artifacts/task_93ca855e/9cb4be5/pkg` 退出 0；包内 Player 哈希与候选一致。`<pkg>/me-player.exe --project <pkg> --scene assets/audio-mixer-snapshots/scenes/MixerVerify.mscene.ron --frames 12 --headless-audio-capture tmp/docs-artifacts/task_93ca855e/9cb4be5/player.wav` 退出 0；`python scripts/verify-audio-mixer-snapshots.py --editor tmp/docs-artifacts/task_93ca855e/9cb4be5/editor --player tmp/docs-artifacts/task_93ca855e/9cb4be5/player.wav` 退出 0。
+- MX-01～08 通过。MX-04 最大误差 3.68e-8；MX-05 最大相邻跳变 L 9.12249e-5、R 4.58658e-5；MX-06 双声道 RMS 比 0.312485／0.312527，缓存与欠载均 0；MX-07 9600 帧双端最大差 0、二次 Play 还原；MX-08 瞬切和仲裁通过。Player WAV SHA-256 `9f59948d4f300c8b2b64509bdeb682641a30866805de5849e8baecb0a1a7b734`。
+- V1～V3 三档整窗图像沿用 `docs/test-records/subtask_45a7e626.md`：旧候选 3c8c9e6 的独立探针图在 `G:/work/github/MEgine/tmp/docs-artifacts/task_93ca855e/visual/`；该图不是本次 9cb4be5 抓帧。当前候选以 AMX-11 数值回执复核；新候选的三档整窗图未重新采集。
+- Player 输出 `SceneMetaMissing: scenes\MixerVerify.mscene.bin: expected a scene sidecar`，但退出 0 且 PCM 对账通过；提示来自 `crates/me-project/src/scene_list.rs:193`，包 manifest 的 startup_scene 指向烘焙场景，需排查包内 sidecar 告警，不将退出 0 当作告警不存在。
+- AMX-DESK-01：物理声卡试听交叉淡化、原生拖拽停靠缩放、USB 热插拔、蓝牙热插拔均未执行；本任务禁止前台 GUI／键鼠注入，且物理音频外设不可由无头探针模拟为真实设备。离屏几何与设备失效模拟如上，不能替代这些原生实测。
+- 资产包为临时产物，供本次复核；不提交原始图像、WAV、JSON 或包。初次 Editor 输出使用共享绝对路径时退出 1（output must be within tmp/docs-artifacts），改用工作树相对路径后通过。
+
