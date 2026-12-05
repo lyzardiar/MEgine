@@ -1,0 +1,9 @@
+# subtask_ad93f567：SpriteSwap SS-01／04 验收
+
+- 候选源码提交 `f8e7d265b9d1f8efc5a49b8a51cadc006f7c4f5d`，树 `8727697f388c49ab99aa12e4759da72bcc8a1e72`。候选清单 `G:/work/github/MEgine/tmp/shared-release-candidates/f8e7d26/candidate.json` SHA-256 `e8588d3fb8207706616ab8317da137d18bc595091df510e04b9f6853c520d227`。
+- Release、x86_64-pc-windows-msvc。Editor SHA-256 `bc25d37e1cc9bdfb89263cc010c1ec475327141c9e5ac2c3148f6c96a39db427`；Player `ee2deb1746fc303ce1278bee9b6a616be8e96b5e236bd38de906adefc2ef7e66`；CLI `e09feedb4e33279a65c3d11d475604b4681a874f84cd9fd260445c75d75660dc`；均与清单一致，Cargo.lock 哈希和源码树也一致。
+- 命令（工作目录为任务工作树）：`crew-build -- python -B scripts/verify-canvas-sprite-swap-baselines.py --editor G:/work/github/MEgine/tmp/shared-release-candidates/f8e7d26/me-editor.exe --player G:/work/github/MEgine/tmp/shared-release-candidates/f8e7d26/me-player.exe --output G:/work/github/MEgine/tmp/docs-artifacts/task_6f6a3e21/sprite-swap-baselines`。退出码 0，12 条双端子命令及 Inspector 子命令均退出 0。
+- SS-01：Vulkan，32 个双端检查点、96 组 ROI，双端不同像素总数 0、最大通道差 0；两端 192 个 ROI 各自与历史 RGBA SHA-256 一致，回调均与历史顺序一致。逐步报告及原始 PNG／JSON 位于输出目录的 `case-{0,1,2}-{ron,bin}/{editor,player}/step-*`，子命令及日志位于各 case 目录。
+- SS-04：Button 五态、Toggle 十组合、Inspector 宽 200.0 px，选清、回退、撤销重做及 RON／BIN 往返通过离屏断言；回执 `inspector/ss-04.json` SHA-256 `03b72db655176763f59702b09819a4d5a371d3ae3bb07d3aa71c5162064896e9`。原始离屏帧 `inspector/inspector.png`、`inspector/inspector-narrow-fallback.png`，往返产物 `inspector/ss-04.mscene.ron`、`inspector/ss-04.mscene.bin`。
+- 综合报告 `G:/work/github/MEgine/tmp/docs-artifacts/task_6f6a3e21/sprite-swap-baselines/report.json` SHA-256 `cee6895b0efece8af66964553ed630f5c484abc899af78c0e139fc9813f17978`。另对报告所有 ROI 差异、两端历史哈希及回调做聚合检查，全部为零差错。脚本本身记录双端差值但不单独以其判失败，此次已额外核算。
+- 历史限制：旧 Editor 禁用 Off／On 两次均退出 101，详见 `docs/test-records/task_62cf03c6.md`；本轮未复跑旧 Editor。候选两端与原 Player 冻结真值对账通过，不将其表述为旧 Editor 复跑通过。

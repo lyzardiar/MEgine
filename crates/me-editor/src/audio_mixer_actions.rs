@@ -258,7 +258,7 @@ impl MixerEditor {
             if let Some(before) = before { self.record(before); }
         }
         if let Some(mut audio) = app.world.get_non_send_mut::<AudioEngine>() {
-            if let Some(volume) = volume { let _ = audio.set_mixer_group_volume(id, volume, 0.0); }
+            if let Some(volume) = volume { let _ = audio.set_mixer_group_volume(id, volume, if self.drag.is_some() { 0.005 } else { 0.0 }); }
             if let Some(muted) = muted { let _ = audio.set_mixer_group_muted(id, muted, 0.0); }
         }
     }

@@ -194,7 +194,9 @@ fn fault(app: &App, entity: Entity, binding: SpritePartMember2D, library: Option
 
 fn status(tree: &mut UiTree, state: &EditorState, app: &App, frame: UiNodeId, entity: Entity, binding: SpritePartMember2D, library: Option<&assets::Library>,
           cat: Option<&SpritePartCategory2D>, id: &str, width: f32, summary: bool) {
-    if let Some(error) = fault(app, entity, binding, library, cat) {
+    let fault = fault(app, entity, binding, library, cat);
+    let show_library = !summary && library.is_some() && (state.is_playing || fault.is_some());
+    if let Some(error) = fault {
         let detail = if summary { format!("{} · {error}", part_name(cat, binding.part_id)) } else { error };
         wrapped(tree, frame, id, &format!("✖ Invalid Binding · {detail} · Fallback: static SpriteRenderer"), pk::ERR, width);
     } else if app.world.get::<SpriteSkin2D>(entity).is_some_and(|skin| !skin.enabled) {
@@ -205,7 +207,7 @@ fn status(tree: &mut UiTree, state: &EditorState, app: &App, frame: UiNodeId, en
             wrapped(tree, frame, id, &format!("✓ Ready · {} Joints · {} Vertices · {} Triangles", skeleton.skeleton.joints.len(), part.mesh.vertices.len(), part.mesh.indices.len() / 3), pk::OK, width);
         }
     }
-    if !summary && library.is_some() { action(tree, state, frame, INSPECT_MEMBER_LIBRARY, "Inspect Library", pk::INFO, width); }
+    if show_library { action(tree, state, frame, INSPECT_MEMBER_LIBRARY, "Inspect Library", pk::INFO, width); }
     if state.is_playing {
         let category_name = cat.map_or_else(|| format!("category #{}", binding.category_id), |cat| format!("{} #{}", cat.name, cat.id));
         let report = super::runtime_report(state, app, binding, &category_name, |id| part_name(cat, id));
