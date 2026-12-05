@@ -55,7 +55,7 @@ pub(crate) fn next_sibling(world: &World, parent: Option<Entity>) -> u32 {
     siblings(world, parent).last().map_or(0, |&e| order_key(world, e).0.saturating_add(1))
 }
 
-fn root_canvas(world: &World) -> CanvasSpawn {
+pub(crate) fn root_canvas(world: &World) -> CanvasSpawn {
     CanvasSpawn {
         name: "Canvas".into(), layer: 5, sibling_index: next_sibling(world, None),
         components: vec![Edit::Rect(Some(stretch_rect())), Edit::Canvas(Some(UiCanvas::default()))],
@@ -63,7 +63,7 @@ fn root_canvas(world: &World) -> CanvasSpawn {
     }
 }
 
-fn active_canvas(app: &App) -> Option<Entity> {
+pub(crate) fn active_canvas(app: &App) -> Option<Entity> {
     first_active_canvas(app, |_| true)
 }
 
@@ -253,6 +253,7 @@ impl EditorState {
     pub(crate) fn canvas_control_menu(&mut self, app: &mut App, command: &str) -> bool {
         if self.inspected_entity().is_some_and(|entity| scrollbar::mount_blocker(self, &app.world, entity, command).is_some()) { return true; }
         match command {
+            crate::inspector_virtual_list_actions::CREATE => crate::inspector_virtual_list_actions::create(self, app),
             "Menu_CreateUiMask" => { self.scene_ctx_point_2d.take(); self.create_ui_mask(app); }
             "Menu_CreateUiScrollView" | "Menu_CreateUiInputField" | crate::canvas_layout_actions::content_fit::CREATE => {
                 let auto_fit = command == crate::canvas_layout_actions::content_fit::CREATE;
@@ -365,7 +366,7 @@ impl EditorState {
     }
 }
 
-fn append_event_system(world: &World, records: &mut Vec<CanvasSpawn>, created_canvas: bool) {
+pub(crate) fn append_event_system(world: &World, records: &mut Vec<CanvasSpawn>, created_canvas: bool) {
     if !world.archetypes().iter().flat_map(|a| a.entities()).any(|entry| {
         let entity = entry.id();
         parent_of(world, entity).is_none() && world.get::<me_scene::SceneName>(entity).is_some_and(|name| name.0 == "EventSystem")
@@ -378,7 +379,7 @@ pub(crate) const fn rgba(hex: u32) -> [f32; 4] {
     [((hex >> 24) & 255) as f32 / 255.0, ((hex >> 16) & 255) as f32 / 255.0, ((hex >> 8) & 255) as f32 / 255.0, (hex & 255) as f32 / 255.0]
 }
 
-fn control_node(name: &str, parent: Parent, rect: RectTransform, mut components: Vec<Edit>) -> CanvasSpawn {
+pub(crate) fn control_node(name: &str, parent: Parent, rect: RectTransform, mut components: Vec<Edit>) -> CanvasSpawn {
     components.insert(0, Edit::Rect(Some(rect)));
     CanvasSpawn { name: name.into(), parent: Some(parent), layer: 5, components, ..Default::default() }
 }

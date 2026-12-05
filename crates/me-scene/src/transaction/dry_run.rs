@@ -174,8 +174,11 @@ impl TransactionLog {
                         errors.push(format!("unknown parent entity {}", parent.to_bits()));
                     }
                 }
-                SceneOp::InstantiatePrefab { prefab, .. } => {
+                SceneOp::InstantiatePrefab { prefab, canvas_parent, .. } => {
                     spawns += prefab.entities.len();
+                    if let Some(parent) = canvas_parent && world.get_entity(*parent).is_err() {
+                        errors.push(format!("unknown parent entity {}", parent.to_bits()));
+                    }
                     if let Err(err) = crate::prefab_instance::upgrade_prefab(prefab.as_ref().clone()) { errors.push(err.to_string()); }
                 }
                 SceneOp::SetPrefabLinks(links) => {

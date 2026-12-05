@@ -111,7 +111,7 @@ pub(crate) fn pick(app: &mut App, state: &EditorState, cursor: [f32; 2], vp: UiR
 pub(crate) fn pick_in_frame(world: &me_ecs::World, state: &EditorState, frame: &CanvasFrame, cursor: [f32; 2], accepts: impl Fn(Entity) -> bool) -> Option<Entity> {
     // Scene authoring picks geometry even when a CanvasGroup disables runtime input or alpha.
     frame.nodes.iter().rev().find(|node| {
-        accepts(node.entity) && visible(state, node.entity)
+        accepts(node.entity) && visible(state, node.entity) && world.get::<me_scene::TransientSceneEntity>(node.entity).is_none()
             && (node.entity != node.canvas || world.get::<UiCanvas>(node.entity).is_some_and(|c| c.render_mode == CanvasRenderMode::WorldSpace))
             && scene_cursor(scene_camera_plane(world, frame, node.canvas, state.scene_is_2d), cursor).is_some_and(|(cursor, depth)| {
                 depth && frame.window_to_local(node.entity, cursor).is_some_and(|point| point.in_view && point.in_frustum && point.in_rect
@@ -182,7 +182,7 @@ fn handle_at(area: UiRect, pivot: Option<[f32; 2]>, cursor: Vec2, collapsed: [bo
 
 pub(crate) fn begin(app: &mut App, state: &EditorState, cursor: [f32; 2], vp: UiRect) -> Option<RectDrag> {
     if !state.rect_tool || !state.show_gizmos || state.is_playing || !contains_pixel(vp, cursor) { return None; }
-    let entity = state.selected.filter(|&entity| visible(state, entity))?;
+    let entity = state.selected.filter(|&entity| visible(state, entity) && app.world.get::<me_scene::TransientSceneEntity>(entity).is_none())?;
     let start = Vec2::from_array(cursor);
     if let Some(initial) = app.world.get::<RectTransform>(entity).copied() {
         let canvas = app.world.get::<UiCanvas>(entity);
@@ -457,6 +457,7 @@ pub(crate) fn draw(tree: &mut UiTree, parent: UiNodeId, app: &mut App, state: &E
     }
     if !state.show_gizmos { return; }
     let frame = viewport_frame(app, viewport, state);
+    crate::canvas_virtual_list_gizmos::draw(tree, parent, &frame, &app.world, state, viewport);
     if state.scene_is_2d && let Some((reference, _)) = frame.view().and_then(|view| view.overlay_preview)
         && let Some((cam, transform)) = app.world.query::<(&Camera3D, &WorldTransform)>().iter(&app.world)
             .find(|(cam, _)| cam.active && cam.projection == CameraProjection::Orthographic)
