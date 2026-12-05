@@ -169,7 +169,7 @@ impl EditorInputController {
             ActiveDrag::SpriteAsset { start, moved, path, key, folder, .. } => {
                 let crossed = moved || (x - start[0]).hypot(y - start[1]) >= 5.0;
                 if let Some(ActiveDrag::SpriteAsset { moved, .. }) = &mut self.active_drag { *moved = crossed; }
-                crate::inspector_panel::tile_inspector_actions::input::drag_hover(state, tree, self.cursor_px, (crossed && !folder).then_some(path.as_path()));
+                crate::inspector_panel::tile_inspector_actions::input::drag_hover(state, tree, self.cursor_px, (crossed && !folder).then_some(path.as_path())); crate::render_texture_actions::drag_hover(state, tree, self.cursor_px, crossed.then_some(path.as_path()));
                 if let Some(tree) = tree.filter(|_| crossed && !folder) { crate::inspector_particle_2d::flipbook_actions::drag_hover(state, app, &hover_name(tree, x, y), &path, key); } else { crate::inspector_particle_2d::flipbook_actions::cancel_drag(state); }
             }
             ActiveDrag::SpriteSlice(_) | ActiveDrag::SpritePreviewPan(_) => {}
@@ -501,12 +501,12 @@ impl EditorInputController {
                 Some(ActiveDrag::SpriteSlice(drag)) => crate::sprite_slice_editor::finish_drag(state, *drag, self.cursor_px),
                 Some(ActiveDrag::AudioAsset { path, start, double }) => crate::state::audio::input::finish_asset_pointer(tree, self.cursor_px, state, app, path, start, double, renderer),
                 Some(ActiveDrag::SpriteAsset { path, key, folder, deferred_click, start, moved }) => {
-                    crate::inspector_particle_2d::flipbook_actions::cancel_drag(state);
+                    crate::inspector_particle_2d::flipbook_actions::cancel_drag(state); state.render_texture.hover = None;
                     crate::inspector_panel::tile_inspector_actions::input::drag_hover(state, None, self.cursor_px, None);
                     let [x, y] = self.cursor_px;
                     let hit = hover_name(tree, x, y);
                     if sprite_asset::completed_drag(state, moved, start, self.cursor_px) {
-                        if !folder && crate::localization_settings_ui::drop_table(tree, state, app, self.cursor_px, &path) { return; }
+                        if crate::render_texture_actions::drop_asset(state, app, tree, self.cursor_px, &path) || !folder && crate::localization_settings_ui::drop_table(tree, state, app, self.cursor_px, &path) { return; }
                         if !folder && sprite_asset::drop_prefab(tree, state, app, self.cursor_px, &hit, &path) { return; }
                         if !folder && !key.is_some_and(|key| key.slice_id != 0 && !state.project_slice_is_current(&path, key))
                             && crate::inspector_panel::tile_inspector_actions::input::drop_asset(state, tree, self.cursor_px, &path, key) { return; }
@@ -655,7 +655,7 @@ impl EditorInputController {
             return;
         }
 
-        if crate::inspector_camera_follow_2d::picker::click(&name, state, app) { return; }
+        if crate::inspector_camera_follow_2d::picker::click(&name, state, app) || crate::render_texture_actions::click(&name, state, app) { return; }
         if !matches!(
             name.as_str(),
             "AgentPromptInput" | "HierarchySearchInput" | "HierRenameInput" | "ProjRenameInput" | "InspEntityName" | "AssetSearchInput" | "ProjectSearchInput" | "ConsoleSearchInput" | "ScriptMenuSearchInput" | "P2ConnectedBodySearch" | "ConnectedBodyPopup" | "P2ConnectedBodyList" | crate::rule_tile_actions::GROUP | crate::rule_tile_actions::COND_GROUP
@@ -939,7 +939,7 @@ impl EditorInputController {
                 self.active_drag = Some(ActiveDrag::AudioAsset { path: asset.path, start: self.cursor_px, double: dbl });
                 return;
             }
-            let defer = crate::inspector_panel::tile_inspector_actions::input::preserve_inspector_for_drag(state, &asset.path)
+            let defer = crate::render_texture_actions::target_available(tree) || crate::inspector_panel::tile_inspector_actions::input::preserve_inspector_for_drag(state, &asset.path)
                 || preserve_atlas || crate::inspector_skinned_3d::is_model(&asset.path) || name.starts_with("Proj") && crate::canvas_ops::image_asset(&asset.path) && find_named_rect(tree, crate::inspector_particle_2d::flipbook_actions::DROP).is_some();
             self.active_drag = Some(ActiveDrag::SpriteAsset { path: asset.path, key, folder: asset.is_dir, deferred_click: defer.then_some(dbl), start: self.cursor_px, moved: false });
             if defer { return; }

@@ -60,6 +60,9 @@ mod headless_animator_blend_tree_1d;
 mod headless_canvas_graphic_effects;
 mod headless_canvas_alpha_hit;
 mod headless_frame_debugger;
+mod headless_render_texture;
+mod render_texture_actions;
+mod render_texture_ui;
 mod headless_project_save;
 mod headless_lighting_2d;
 mod headless_sprite_normal_2d;
@@ -716,6 +719,10 @@ fn main() {
     }
     if let Some(result) = headless_font_assets::run_if_requested(&args) {
         if let Err(error) = result { eprintln!("Canvas font verification failed: {error}"); std::process::exit(1); }
+        return;
+    }
+    if let Some(result) = headless_render_texture::run_if_requested(&args) {
+        if let Err(error) = result { eprintln!("Render Texture verification failed: {error}"); std::process::exit(1); }
         return;
     }
     if let Some(result) = headless_frame_debugger::run_if_requested(&args) {
