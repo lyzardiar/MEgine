@@ -14,6 +14,7 @@ pub mod canvas_font;
 pub mod canvas_group_math;
 pub mod image_mask;
 pub mod dock;
+pub mod drag_drop;
 mod dock_presets;
 pub mod focus_nav;
 pub mod icons;
@@ -28,6 +29,8 @@ pub mod text_links;
 mod font_loader;
 pub mod text_edit;
 pub mod tree;
+pub mod virtual_list_identity;
+pub mod virtual_list_math;
 pub mod widgets;
 mod font_fallback;
 
@@ -44,6 +47,8 @@ pub use text::{CanvasVisibleAtom, CanvasVisibleAtomKind, CanvasVisibleLine, Canv
 pub use text_edit::{CharSpan, TextEditLayout, TextEditLine};
 pub use text_links::{LinkHitSegment, hit_link, link_hit_segments};
 pub use tree::{Align, FlexDir, UiNode, UiNodeId, UiRect, UiStyle, UiTree, WidgetKind};
+pub use virtual_list_identity::VirtualRowKey;
+pub use virtual_list_math::{VirtualListMetrics, VirtualListPadding};
 pub use widgets::{Theme, UiEvent, UiInputRouter, VirtualListState};
 
 pub mod dropdown_layout;

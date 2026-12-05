@@ -28,7 +28,7 @@ const RED: [u8; 3] = [255, 0, 0];
 const GREEN: [u8; 3] = [0, 255, 0];
 const BLUE: [u8; 3] = [0, 0, 255];
 
-pub(super) fn verify(output: &Path) -> VerifyResult {
+pub(crate) fn verify(output: &Path) -> VerifyResult {
     fs::create_dir_all(output)?;
     let output = output.canonicalize()?;
     let project = output.join("project");

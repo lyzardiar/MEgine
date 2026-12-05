@@ -1,7 +1,8 @@
-//! Frozen MSCENE58 layout with render texture bindings and a unit listener.
+//! Frozen MSCENE58 layout, including the render-texture bindings.
 use crate::format::*;
 
 #[derive(Archive, RkyvDeserialize)]
+#[cfg_attr(test, derive(Default, RkyvSerialize))]
 struct EntityV58 {
     stable_id: u64,
     name: String,
@@ -86,6 +87,7 @@ struct EntityV58 {
 }
 
 #[derive(Archive, RkyvDeserialize)]
+#[cfg_attr(test, derive(Default, RkyvSerialize))]
 struct SceneV58 {
     schema_version: u32,
     name: String,
@@ -177,16 +179,51 @@ impl From<EntityV58> for EntityRecord {
             shared_sprite_skeleton_2d: row.shared_sprite_skeleton_2d,
             localized_text: row.localized_text,
             camera_target_texture: row.camera_target_texture,
+            ui_drag_source: None, ui_drop_zone: None, ui_virtual_list: None,
         }
     }
 }
 
-pub(in crate::format) fn decode_bin_v58(payload: &[u8]) -> Result<SceneAsset, SceneFormatError> {
-    let row = rkyv::from_bytes::<SceneV58, rkyv::rancor::Error>(payload)
-        .map_err(|error| SceneFormatError::Binary(error.to_string()))?;
-    if row.schema_version != 58 { return Err(SceneFormatError::UnsupportedVersion(row.schema_version)); }
+pub(super) const ENTITY_SIZE: usize = std::mem::size_of::<ArchivedEntityV58>();
+
+pub(super) fn decode_bin_v58(payload: &[u8]) -> Result<SceneAsset, SceneFormatError> {
+    use rkyv::rancor::Error;
+    let root = rkyv::access::<ArchivedSceneV58, Error>(payload).map_err(|error| SceneFormatError::Binary(error.to_string()))?;
+    if u32::from(root.schema_version) != 58 || !super::v57::entity_array_reaches_root(root.entities.as_slice(), root) {
+        return Err(SceneFormatError::Binary("payload is not the MSCENE58 render-texture layout".into()));
+    }
+    let row: SceneV58 = rkyv::deserialize::<_, Error>(root).map_err(|error| SceneFormatError::Binary(error.to_string()))?;
     Ok(SceneAsset {
         schema_version: row.schema_version, name: row.name, physics_2d: row.physics_2d, physics_3d: row.physics_3d,
         audio_startup_snapshot: row.audio_startup_snapshot, entities: row.entities.into_iter().map(Into::into).collect(),
     })
+}
+
+#[cfg(test)]
+pub(super) fn render_texture_v58_bytes(target: &crate::CameraTargetTexture, image: &SerializedUiImage) -> Vec<u8> {
+    let row = EntityV58 {
+        stable_id: 1,
+        name: "Monitor".into(),
+        camera_target_texture: Some(target.clone()),
+        ui_image: Some(image.clone()),
+        ..Default::default()
+    };
+    let archive = SceneV58 { schema_version: 58, entities: vec![row], ..Default::default() };
+    let mut bytes = b"MSCENE58".to_vec();
+    bytes.extend_from_slice(&rkyv::to_bytes::<rkyv::rancor::Error>(&archive).unwrap());
+    bytes
+}
+
+#[test]
+fn render_texture_v58_bin_preserves_bindings() {
+    let target_path = "assets/Monitor.rendertexture.ron".to_owned();
+    let target = crate::CameraTargetTexture { target_guid: None, target_path: target_path.clone() };
+    let image = SerializedUiImage { render_texture_path: target_path.clone(), ..Default::default() };
+    let bytes = render_texture_v58_bytes(&target, &image);
+    let scene = crate::format::binary::decode_scene_bin(&bytes).unwrap();
+    assert_eq!(scene.schema_version, SCENE_SCHEMA_VERSION);
+    let row = &scene.entities[0];
+    assert_eq!(row.camera_target_texture.as_ref().unwrap().target_path, target_path);
+    assert_eq!(row.ui_image.as_ref().unwrap().render_texture_path, target_path);
+    assert!(row.ui_drag_source.is_none() && row.ui_drop_zone.is_none());
 }

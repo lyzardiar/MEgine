@@ -22,6 +22,7 @@ pub(crate) struct EditorKeyInput<'a> {
 }
 
 pub fn push_text(state: &mut EditorState, s: &str) {
+    if crate::inspector_virtual_list::input::insert_template_text(state, s) { return; }
     if crate::localization_actions::insert_text(state, s) { return; }
     if crate::state::input_actions_editor::text(state, s) { return; }
     if crate::inspector_panel::nested_asset::insert_text(state, s) { return; }
@@ -33,6 +34,7 @@ pub fn push_text(state: &mut EditorState, s: &str) {
     match state.focused_input {
         FocusedInput::InspectorScript => crate::inspector_panel::script_actions::input_text(state, s),
         FocusedInput::CameraStackSearch => { crate::inspector_camera_stack_2d::text(state, s); }
+        FocusedInput::RenderTextureSearch => { crate::render_texture_actions::text(state, s); }
         FocusedInput::CameraFollowTargetSearch => { crate::inspector_camera_follow_2d::picker::text(state, s); }
         FocusedInput::ScriptMenuSearch => crate::inspector_panel::script_input::update_search(state, s),
         FocusedInput::PhysicsBodySearch => crate::physics_2d::connected_search_text(state, s),
@@ -190,6 +192,7 @@ impl EditorInputController {
         if pressed && !ctrl && !alt && let Some(code) = particle_focus_key && crate::inspector_skin2d::brush::inspector_key(code, shift, state, app) { return; }
         if pressed && state.lod_inspector.has_focus() && crate::inspector_lod_group::key(state, app, code, text, ctrl || modifiers.super_key, shift, alt) { return; }
         if pressed && crate::inspector_virtual_camera_2d::key(state, app, code, text, ctrl || modifiers.super_key, shift, alt) { return; }
+        if pressed && crate::render_texture_actions::key(state, code, ctrl || modifiers.super_key) { return; }
         if pressed && crate::inspector_camera_stack_2d::key(state, app, code, text, ctrl || modifiers.super_key, shift, alt, repeat) { return; }
         if pressed && !state.lod_inspector.has_focus() && crate::inspector_lod_group::key(state, app, code, text, ctrl || modifiers.super_key, shift, alt) { return; }
         if pressed && crate::inspector_camera_follow_2d::input::key(state, app, code, text, ctrl, shift, alt) { return; }
@@ -267,6 +270,7 @@ impl EditorInputController {
             if !pressed {
                 return;
             }
+            if !ctrl && !alt && !modifiers.super_key && code.is_some_and(|code| crate::inspector_virtual_list::input::template_key(state, code)) { return; }
             if state.focused_input == FocusedInput::FrameDebugGraphSearch && frame_debugger_graph::search_key(code, state) { return; }
             if state.focused_input == FocusedInput::FrameDebugSearch && frame_debugger::search_key(code, state) { return; }
             if ctrl && code == Some(KeyCode::KeyS) && crate::timeline_2d_actions::events::has_field_focus(state) {
@@ -291,7 +295,7 @@ impl EditorInputController {
                         FocusedInput::AssetSearch => { state.asset_search.pop(); state.assets_scroll = 0.0; }
                         FocusedInput::ProjectSearch => { state.project_search.pop(); state.project_scroll = 0.0; }
                         FocusedInput::ConsoleSearch => { state.console_search.pop(); }
-                        FocusedInput::None | FocusedInput::FrameDebugSearch | FocusedInput::FrameDebugGraphSearch | FocusedInput::TilePaletteSearch | FocusedInput::TileCreateName | FocusedInput::RuleTileCreateName | FocusedInput::RuleTileMatchGroup | FocusedInput::RuleTileConditionGroup | FocusedInput::InspectorScript | FocusedInput::ScriptMenuSearch | FocusedInput::CameraFollowTargetSearch | FocusedInput::CameraStackSearch | FocusedInput::PhysicsBodySearch => {}
+                        FocusedInput::None | FocusedInput::FrameDebugSearch | FocusedInput::FrameDebugGraphSearch | FocusedInput::TilePaletteSearch | FocusedInput::TileCreateName | FocusedInput::RuleTileCreateName | FocusedInput::RuleTileMatchGroup | FocusedInput::RuleTileConditionGroup | FocusedInput::InspectorScript | FocusedInput::ScriptMenuSearch | FocusedInput::CameraFollowTargetSearch | FocusedInput::CameraStackSearch | FocusedInput::PhysicsBodySearch | FocusedInput::RenderTextureSearch => {}
                     }
                     return;
                 }

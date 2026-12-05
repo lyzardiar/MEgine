@@ -78,7 +78,7 @@ impl ExtractedScene {
 }
 
 impl ExtractedCamera {
-    pub(crate) fn pixel_perfect_layout_for_target(self, output: [u32; 2], max_texture_side: u32, has_3d: bool) -> Result<Option<PixelPerfectLayout>, &'static str> {
+    pub fn pixel_perfect_layout_for_target(self, output: [u32; 2], max_texture_side: u32, has_3d: bool) -> Result<Option<PixelPerfectLayout>, &'static str> {
         let Some(settings) = self.pixel_perfect_settings(max_texture_side, has_3d)? else { return Ok(None); };
         let [rw, rh] = settings.reference_resolution;
         let [width, height] = output;

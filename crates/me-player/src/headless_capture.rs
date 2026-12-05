@@ -173,6 +173,11 @@ pub(crate) fn capture(app: &mut App, project: &Path, scene: Option<&Path>, legac
         if report_platformer { platformer_capture::take_script_exceptions(app, &mut script_exceptions); }
     }
     let scripted = options.event_script.is_some();
+    if frames.iter().any(|frame| frame.checks.iter().any(|check| check.virtual_list.is_some())) {
+        app.world.init_resource::<me_ui_bridge::canvas_virtual_list_replay::Probe>();
+        let [width, height] = canvas.target_size();
+        println!("VirtualList replay {}", serde_json::json!({"host": "player", "resolution": format!("{width}x{height}")}));
+    }
     if scripted { canvas.report_step(app, 0); } else { canvas.report_focus(app); }
     let sprite_swap = |app: &mut App, canvas: &PlayerCanvas, presentation: &mut Presentation, step| -> Result<(), String> {
         let Some(output) = &options.canvas_sprite_swap_report else { return Ok(()); };
@@ -216,6 +221,8 @@ pub(crate) fn capture(app: &mut App, project: &Path, scene: Option<&Path>, legac
             }
             canvas.apply_frame(app, frame.events, 0.0, &[], None)?;
         }
+        let virtual_list = frame.checks.iter().any(|check| check.virtual_list.is_some());
+        if virtual_list { fixed_steps += u64::from(canvas.tick_fixed_preparing_canvas(app, |app| { presentation.sync_canvas_mask_assets(app); })); }
         for check in frame.checks { check.verify(app, &canvas, &mut presentation, &gpu, options.capture.as_deref())?; }
         let [width, height] = canvas.target_size();
         if frame.observe_stack {
@@ -225,7 +232,7 @@ pub(crate) fn capture(app: &mut App, project: &Path, scene: Option<&Path>, legac
             let [old_width, old_height] = old_size;
             println!("Canvas resize: {old_width}x{old_height} -> {width}x{height}");
         }
-        fixed_steps += u64::from(canvas.tick_fixed_preparing_canvas(app, |app| { presentation.sync_canvas_mask_assets(app); }));
+        if !virtual_list { fixed_steps += u64::from(canvas.tick_fixed_preparing_canvas(app, |app| { presentation.sync_canvas_mask_assets(app); })); }
         crate::action_input::flush(&mut app.world)?;
         if let Some(aspect) = &frame.aspect { aspect_frames.push(aspect.sample(app, &canvas, &mut presentation, &gpu, options, index + 1)?); }
         sample_follow(app, &canvas)?;

@@ -2,7 +2,7 @@
 
 ## 集成范围
 
-- 集成子单 `70c0190`、`e4e1238`、`0bff914`，以主线 `d7ee032` 的渲染纹理归档为基线。`crates/me-scene/src/format/{binary.rs,legacy/}` 冻结真实 `MSCENE57` 和发布的渲染纹理 `MSCENE58` 布局，当前写入 `MSCENE59`。旧单元监听器升为启用，缺省保持缺省。渲染纹理的相机输出和 Canvas 绑定、Mixer 路由、未绑定及孤儿分组和场景启动快照均保留。
+- 集成子单 `70c0190`、`e4e1238`、`0bff914`，以主线 `d7ee032` 的渲染纹理归档为基线。`crates/me-scene/src/format/{binary.rs,legacy/}` 冻结真实 `MSCENE57` 和发布的渲染纹理 `MSCENE58` 布局，当时的候选写入 `MSCENE59`。旧单元监听器升为启用，缺省保持缺省。渲染纹理的相机输出和 Canvas 绑定、Mixer 路由、未绑定及孤儿分组和场景启动快照均保留。
 - `crates/me-scene/src/{audio_listener.rs,audio_transaction.rs}` 与 `crates/me-audio/src/{listener.rs,scene.rs,voice.rs}` 提供共享监听器仲裁和事务。层级与世界变换刷新后解析胜出层和冲突 ID，随后同步原语音的增益与声像。远界静音期间保留原语音和游标。
 - `crates/me-editor/src/{inspector_audio_actions.rs,audio_editor_production_tests.rs}` 接入共享仲裁，覆盖作者态启停、Play 切镜、Pause、800 帧 Step 和 Stop 后作者态恢复。`crates/me-player/src/{args.rs,audio_capture.rs,audio_capture/trace.rs}` 提供固定步动作计划、WAV 和 JSON 回执。
 
@@ -47,6 +47,15 @@ python "$out/validate-player.py" $out
 - Editor `audio_editor_production_play_pause_step_stop_restores_archive_and_history` 退出 `0`，1 通过、0 失败。Play 退出独占预览，Pause 冻结游标，两次 Step 分别推进 800 帧。删除旧监听器并切镜后原语音 ID 保持，Stop 恢复作者态相机、监听器、位置、距离、选择、撤销栈和脏标，当帧活动语音和打开的流文件均为 0。
 - 主工作区 `tmp/docs-artifacts/spatial-audio/task_e407d15c/` 中，`scene-tests.log` SHA-256 为 `86e8686aa42b926de1bab6e3da86071144b648e360c270a5a6ec2001de65199a`，`editor-test.log` SHA-256 为 `7de951eb32d103d8ac44d875bf5db355220b9f9385ba399b0c7957e5613aacce`。
 - 实现候选 `2e8af8f` 对 `origin/rewrite/v2@090f747` 执行 `git merge-tree --write-tree HEAD origin/rewrite/v2`，退出 `0`。
+
+## 同步虚拟列表后的迁移复验
+
+- 同步已含虚拟列表的主干 `90102ca`，新写入顺延为 `MSCENE61`。`crates/me-scene/src/format/legacy/v60.rs` 冻结该主干的 `MSCENE60`，核对了 82 个实体字段、6 个场景字段的顺序和类型，以及 `snapshot_record_id` 的跳过标记。`format/legacy/{v57.rs,v58.rs}` 保留 `MSCENE57`、渲染纹理和虚拟列表两种 `MSCENE58` 及拖放 `MSCENE59` 的读入分派。旧监听器仍按单元布局读取并迁为启用，缺省实体保持缺省。
+- `f16f5b8` 的 13 项定向检查、Player 24 步与 Editor SP-06 生命周期回执已核对主工作区日志 SHA-256。此次复验覆盖迁移、场景事务、RT、拖放、虚拟列表及 Mixer 数据，运行时回执沿用原候选。
+
+```powershell
+cargo test --locked --config profile.test.package.me-audio.codegen-units=113 --config profile.test.package.me-script.opt-level=1 -q -p me-scene --lib --message-format=short -- audio_scene_migrates_frozen_archives_and_round_trips_listener_state audio_scene_migrates_mscene60_and_keeps_canvas_and_mixer_data audio_scene_listener_state_transaction_undo_and_redo mscene56_preserves_both_parent_layouts mscene58_preserves_both_parent_layouts virtual_list_upgrade_reads_mscene57_scroll_rect_without_changes render_texture_v57_ron_and_bin_use_public_loaders render_texture_v58_bin_preserves_bindings previous_archives_and_new_bindings_roundtrip virtual_list_ron_and_bin_roundtrip_preserves_missing_ids_and_scroll_settings virtual_list_prefab_peers_remap_per_instance_without_override
+```
 
 ## 批次待测
 

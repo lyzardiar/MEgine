@@ -37,6 +37,8 @@ pub struct Presentation {
     assets: Option<Result<SpriteAssets, String>>,
     sprite_masks: SpriteMaskAssets,
     project: PathBuf,
+    render_textures: me_ui_bridge::render_texture::RenderTextureFrame,
+    render_texture_index: me_asset::RenderTextureAssetIndex,
 }
 
 type SceneSprites = HashMap<(Option<AssetGuid>, u32), HashMap<String, SpriteSample>>;
@@ -69,6 +71,8 @@ impl Presentation {
             crate::legacy_scene::load(app, &mut renderer, path)?;
             prepare_shared_sprite_parts(&mut app.world, project)?;
         }
+        let render_texture_index = me_asset::RenderTextureAssetIndex::scan(project).map_err(|error| error.to_string())?;
+        me_ui_bridge::render_texture::validate_player(&mut app.world, &render_texture_index)?;
         let mut assets = None;
         let sprites = Self::load_scene_assets(app, &mut renderer, &mut assets, project, format == HEADLESS_FORMAT)?;
         let (settings, issue) = me_project::ProjectFontSettings::load_state(project).for_runtime();
@@ -80,7 +84,8 @@ impl Presentation {
         let mut text = GlyphAtlas::new(&gpu, 2048);
         app.world.insert_resource(CanvasFontAssets::new(Arc::new(fonts), settings, &gpu, &mut text));
         app.world.insert_resource(me_scene::scene_switch::RenderDrivenSceneSwitch);
-        Ok(Self { renderer, scene_revision: scene_revision(app), sprites, text, primitives: Vec::new(), screen: None, spans: Vec::new(), assets, sprite_masks: SpriteMaskAssets::default(), project: project.to_path_buf() })
+        Ok(Self { renderer, scene_revision: scene_revision(app), sprites, text, primitives: Vec::new(), screen: None, spans: Vec::new(), assets, sprite_masks: SpriteMaskAssets::default(), project: project.to_path_buf(),
+            render_textures: Default::default(), render_texture_index })
     }
 
     fn load_scene_assets(app: &mut App, renderer: &mut SceneRenderer, assets: &mut Option<Result<SpriteAssets, String>>, project: &Path, headless: bool) -> Result<SceneSprites, String> {
@@ -186,6 +191,7 @@ impl Presentation {
     }
 
     fn stage_scene(&mut self, scratch: &mut me_ecs::World, project: &Path) -> Result<StagedPresentation, String> {
+        me_ui_bridge::render_texture::validate_player(scratch, &self.render_texture_index)?;
         let mut sprites = None;
         let textures = self.renderer.stage_sprite_scene(project, self.assets.as_ref().and_then(|assets| assets.as_ref().ok()), |renderer, assets| {
             sprites = Some(Self::load_scene_2d_assets(scratch, renderer, assets, project, false)?);
@@ -207,6 +213,7 @@ impl Presentation {
         self.assets = self.renderer.commit_sprite_scene(textures);
         self.sprites = sprites;
         self.clear_scene_mask_bindings(app);
+        self.render_textures.invalidate();
         self.scene_revision = scene_revision(app);
         self.sync_canvas_mask_assets(app);
     }
@@ -314,10 +321,6 @@ impl Presentation {
             app.world.insert_resource(PlayerScreenPlan(Some(screen)));
         }
         let masks_changed = self.sync_canvas_mask_assets(app);
-        if (scene_changed || masks_changed || screen_changed) && let Some(view) = app.world.resource::<CanvasRuntime>().frame().view() {
-            app.world.resource_scope(|world, mut canvas: me_ecs::Mut<CanvasRuntime>| layout_canvas(world, &mut canvas, view));
-        }
-        self.prepare_canvas(app, gpu);
         let particles = ParticleDrawFrame2D::prepare(app.world.resource::<ExtractedParticles2D>(), &mut self.renderer, &mut self.assets,
             &self.project, ParticleSpritePolicy::Player, |_| true).map_err(|err| err.to_string())?;
         let references = app.world.resource::<ExtractedScene>().sprite_masks.iter().map(|mask| mask.authored.reference());
@@ -328,6 +331,29 @@ impl Presentation {
         scene.particle_draws_2d = particles;
         scene.particle_draws_3d = particles_3d;
         scene.tilemaps.set_animation_clock(Some(clock));
+        let scene = scene.clone();
+        let has_rt = me_ui_bridge::render_texture::has_bindings(&mut app.world);
+        if has_rt || app.world.contains_resource::<me_render::RenderTextureFrameState>() {
+            let frame = app.world.resource::<me_app::Time>().frame_count;
+            if scene_changed {
+                me_ui_bridge::render_texture::validate_player(&mut app.world, &self.render_texture_index)?;
+                self.render_textures.invalidate();
+            }
+            let sprites = &self.sprites;
+            let viewport = app.world.resource::<CanvasRuntime>().frame().view().map_or_else(|| me_ui_bridge::CanvasViewport::from_target(0, 0, 1.0), |view| view.viewport);
+            self.render_textures.prepare(&mut app.world, &scene, &mut self.renderer, gpu, &mut self.text,
+                |guid, path, slice| sprites.get(&(guid, slice))?.get(path).map(|sample| sample.sprite.texture),
+                &self.render_texture_index, frame, true, None, viewport);
+            let target = app.world.get_resource::<PlayerScreenPlan>().and_then(|plan| plan.0.as_ref()).map(|screen| screen.plan.target());
+            if let Some(target) = target {
+                let screen = CanvasScreenPresentation::build(&mut app.world, &scene, target);
+                app.world.insert_resource(PlayerScreenPlan(screen));
+            }
+        }
+        if (scene_changed || masks_changed || screen_changed || has_rt) && let Some(view) = app.world.resource::<CanvasRuntime>().frame().view() {
+            app.world.resource_scope(|world, mut canvas: me_ecs::Mut<CanvasRuntime>| layout_canvas(world, &mut canvas, view));
+        }
+        self.prepare_canvas(app, gpu);
         Ok(())
     }
 

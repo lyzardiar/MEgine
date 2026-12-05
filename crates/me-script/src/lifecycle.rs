@@ -13,6 +13,9 @@ use std::{collections::{HashMap, HashSet}, rc::Rc, sync::Arc};
 #[path = "lifecycle/reload.rs"]
 mod reload;
 
+#[path = "lifecycle/drag_drop.rs"]
+mod drag_drop;
+
 pub(crate) type SlotKey = (Entity, u32);
 
 enum SlotCall {
@@ -452,6 +455,10 @@ impl PlaySession {
     }
 
     fn invoke_slot(&mut self, world: &mut World, vm: &mut PlatformScriptVm, diagnostics: &mut ScriptDiagnostics, key: SlotKey, args: SlotArgs<'_>) -> SlotCall {
+        self.invoke_slot_transaction(world, vm, diagnostics, key, args, None)
+    }
+
+    fn invoke_slot_transaction(&mut self, world: &mut World, vm: &mut PlatformScriptVm, diagnostics: &mut ScriptDiagnostics, key: SlotKey, args: SlotArgs<'_>, pending: Option<&mut Vec<(ScriptLogOrigin, crate::host_api::Invocation)>>) -> SlotCall {
         if self.debugger_stopped(vm) { return SlotCall::Skipped; }
         let slot = self.slots.get_mut(&key).unwrap();
         if slot.status.fault.is_some() && !matches!(args, SlotArgs::Lifecycle(Hook::Destroy)) { return SlotCall::Skipped; }
@@ -475,13 +482,18 @@ impl PlaySession {
         let (slot_vm, mapper) = (&mut *vm, None);
         let token = slot_vm.script.host.begin(world, adapter, Some(entity));
         let result = slot_vm.script.host.with_raycast(world, adapter, || slot_vm.call_behavior(instance, behavior, SlotCallback { args, token, entity, slot_id, time }));
-        let invocation = slot_vm.script.host.finish();
+        let mut invocation = slot_vm.script.host.finish();
         if slot_vm.debugger_stopped() { return SlotCall::Skipped; }
         // An accessor may run during lookup. A missing handler owns no transaction.
         if matches!(result, Ok(false)) { return SlotCall::MissingHandler; }
         let ops = invocation.operation_count();
+        if let Some(pending) = pending && result.is_ok() && invocation.invalid().is_none() {
+            diagnostics.callback_logs(&origin, &mut invocation);
+            pending.push((origin, invocation));
+            return SlotCall::Committed { ops, active_changed: false };
+        }
         // All domains publish ordinary callbacks through the session's Canvas queue.
-        match diagnostics.with_mapper(mapper, |diagnostics| finish_callback(world, vm, diagnostics, adapter, origin.clone(), invocation, result.map(|_| ()), true)) {
+        match diagnostics.with_mapper(mapper, |diagnostics| finish_callback(world, vm, diagnostics, adapter, origin.clone(), invocation, result.map(|_| ()), !args.is_drop())) {
             Ok(active_changed) => {
                 if matches!(args, SlotArgs::Lifecycle(Hook::Disable | Hook::Destroy)) {
                     trace_teardown(world, diagnostics, origin, slot.status.generation, false);

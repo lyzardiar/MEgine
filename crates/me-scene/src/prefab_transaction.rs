@@ -44,12 +44,12 @@ impl PrefabReplay {
 }
 
 pub(super) fn live_ids(world: &mut World) -> HashMap<u64, Entity> {
-    let mut entities = world.query_filtered::<Entity, With<LocalTransform>>();
+    let mut entities = world.query_filtered::<Entity, (With<LocalTransform>, Without<crate::TransientSceneEntity>)>();
     entities.iter(world).map(|entity| (record_id(world, entity), entity)).collect()
 }
 
 fn members(world: &World, root: Entity) -> Vec<(Entity, &PrefabInstanceNode)> {
-    let Some(mut query) = world.try_query::<(Entity, &PrefabInstanceNode)>() else { return Vec::new(); };
+    let Some(mut query) = world.try_query_filtered::<(Entity, &PrefabInstanceNode), Without<crate::TransientSceneEntity>>() else { return Vec::new(); };
     query.iter(world).filter(|(_, node)| node.instance_root == root).collect()
 }
 
@@ -390,7 +390,7 @@ fn reconcile_live_prefabs_with(world: &mut World, prepare: impl FnOnce(&mut Scen
     world.resource_scope(|world, mut registry: Mut<PrefabSourceRegistry>| {
         if pending.is_empty() { registry.refresh_live_nodes(world); }
         else {
-            for mut node in world.query::<&mut PrefabInstanceNode>().iter_mut(world) {
+            for mut node in world.query_filtered::<&mut PrefabInstanceNode, Without<crate::TransientSceneEntity>>().iter_mut(world) {
                 if pending.contains(&node.source) { continue; }
                 let state = &registry.register(&node.source).state;
                 if node.source_state != *state { node.source_state.clone_from(state); }

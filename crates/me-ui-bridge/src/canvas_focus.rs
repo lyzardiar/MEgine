@@ -180,8 +180,17 @@ impl CanvasRuntime {
         None
     }
 
-    fn direction_target(&mut self, world: &World, entity: Entity, direction: NavDirection) -> Option<Entity> {
+    pub(crate) fn direction_target(&mut self, world: &World, entity: Entity, direction: NavDirection) -> Option<Entity> {
+        self.direction_target_filtered(world, entity, direction, None)
+    }
+
+    pub(crate) fn direction_target_in_row(&mut self, world: &World, entity: Entity, direction: NavDirection, row: Entity) -> Option<Entity> {
+        self.direction_target_filtered(world, entity, direction, Some(row))
+    }
+
+    fn direction_target_filtered(&mut self, world: &World, entity: Entity, direction: NavDirection, row: Option<Entity>) -> Option<Entity> {
         let nav = world.get::<UiNavigation>(entity).copied().unwrap_or_default();
+        let eligible = |target| row.is_none_or(|row| self.frame().row_owners.get(&target) == Some(&row));
         let mode = match nav.mode {
             NavigationMode::None => return None,
             NavigationMode::Explicit => {
@@ -191,7 +200,7 @@ impl CanvasRuntime {
                     NavDirection::Left => nav.select_on_left,
                     NavDirection::Right => nav.select_on_right,
                 };
-                if let Some(target) = binding.resolve(world) { return candidate(self.frame(), world, target, true).map(|c| c.id); }
+                if let Some(target) = binding.resolve(world) { return candidate(self.frame(), world, target, true).filter(|c| eligible(c.id)).map(|c| c.id); }
                 let canvas = self.frame().node(entity)?.canvas;
                 self.report_binding(canvas, entity, Some(direction), binding, CanvasFocusIssue::FocusExplicitTargetMissing);
                 return None;
@@ -201,7 +210,7 @@ impl CanvasRuntime {
             NavigationMode::Vertical => DirectionalNavigation::Vertical { wrap_around: nav.wrap_around },
         };
         let source = candidate(self.frame(), world, entity, true)?;
-        focus_nav::directional_neighbor(&source, &candidates(self.frame(), world).collect::<Vec<_>>(), direction, mode)
+        focus_nav::directional_neighbor(&source, &candidates(self.frame(), world).filter(|candidate| eligible(candidate.id)).collect::<Vec<_>>(), direction, mode)
     }
 
     fn report_binding(&mut self, canvas: Entity, entity: Entity, direction: Option<NavDirection>, binding: Binding, issue: CanvasFocusIssue) {

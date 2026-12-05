@@ -45,6 +45,17 @@
             const snapshot = call(token, op, target);
             return snapshot === null ? null : freeze(snapshot);
         };
+        const getDropZone = (target = entity) => {
+            const zone = call(token, "getDropZone", target);
+            if (zone === null) return null;
+            freeze(zone.acceptedChannels);
+            return freeze(zone);
+        };
+        const setDragPayload = (...args) => {
+            const local = entity !== undefined && args.length === 2;
+            const [target, tag, quantity] = local ? [entity, ...args] : args;
+            call(token, "setDragPayload", target, tag, quantity);
+        };
         const jointRead = (op) => (target = entity) => {
             const joint = call(token, op, target);
             if (joint === null) return null;
@@ -62,6 +73,11 @@
             else call(token, "setCameraFollowTarget", args[0], args[1], args[2]);
         };
         return {
+            resizeRenderTexture: (rt, width, height) => call(token, "resizeRenderTexture", rt, width, height),
+            getRenderTextureSize: (rt) => {
+                const size = call(token, "getRenderTextureSize", rt);
+                return size === null ? null : freeze(size);
+            },
             localization: freeze({
                 getLocale: () => call(token, "localization.getLocale"),
                 getSupportedLocales: () => freeze(call(token, "localization.getSupportedLocales")),
@@ -121,6 +137,13 @@
             getImageFillAmount: read("getImageFillAmount"),
             setImageFill: scopedWrite("setImageFill"),
             setImageFillAmount: scopedWrite("setImageFillAmount"),
+            getDragSource: frozenRead("getDragSource"),
+            setDragSourceInteractable: scopedWrite("setDragSourceInteractable"),
+            setDragChannel: scopedWrite("setDragChannel"),
+            setDragPayload,
+            getDropZone,
+            setDropZoneInteractable: scopedWrite("setDropZoneInteractable"),
+            setDropZoneChannels: scopedWrite("setDropZoneChannels"),
             getCanvasGroupAlpha: read("getCanvasGroupAlpha"),
             setCanvasGroupAlpha: scopedWrite("setCanvasGroupAlpha"),
             getCanvasGroupInteractable: read("getCanvasGroupInteractable"),
@@ -180,6 +203,7 @@
             setLightShadows2D: write("setLightShadows2D"),
             setButtonInteractable: write("setButtonInteractable"),
             setTextColor: write("setTextColor"),
+            setImageColor: write("setImageColor"),
             setGridColumns: write("setGridColumns"),
             setGridSpacing: write("setGridSpacing"),
             setCanvasInputEnabled: write("setCanvasInputEnabled"),
@@ -196,6 +220,26 @@
             setToggleOn: controlWrite("setToggleOn"),
             setDropdownValue: controlWrite("setDropdownValue"),
             setDropdownOptions: controlWrite("setDropdownOptions"),
+            ...(nativeHost ? {
+                setVirtualListItems: controlWrite("virtualList.setVirtualListItems"),
+                insertVirtualListItem: controlWrite("virtualList.insertVirtualListItem"),
+                updateVirtualListItem: controlWrite("virtualList.updateVirtualListItem"),
+                removeVirtualListItem: controlWrite("virtualList.removeVirtualListItem"),
+                moveVirtualListItem: controlWrite("virtualList.moveVirtualListItem"),
+                clearVirtualListItems: controlWrite("virtualList.clearVirtualListItems"),
+                scrollVirtualListToOffset: controlWrite("virtualList.scrollVirtualListToOffset"),
+                scrollVirtualListToIndex: controlWrite("virtualList.scrollVirtualListToIndex"),
+                scrollVirtualListToKey: controlWrite("virtualList.scrollVirtualListToKey"),
+                getVirtualListCount: read("virtualList.getVirtualListCount"),
+                getVirtualRowIdentity(target = entity) {
+                    const row = call(token, "virtualList.getVirtualRowIdentity", target);
+                    if (row === null) return null;
+                    freeze(row.listEntity);
+                    freeze(row.rowEntity);
+                    return freeze(row);
+                },
+                findRowChild: controlWrite("virtualList.findRowChild"),
+            } : {}),
             log: freeze({
                 info: (message) => call(token, "info", message),
                 warn: (message) => call(token, "warn", message),

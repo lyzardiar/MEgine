@@ -10,9 +10,18 @@ mod audio;
 pub use audio::{SceneStartupSnapshot, SerializedAudioListener, SerializedAudioSource};
 mod canvas;
 mod canvas_group;
+pub mod canvas_virtual_list;
+mod virtual_list_topology;
+mod virtual_list_template;
+pub use canvas_virtual_list::{SerializedUiVirtualList, TransientSceneEntity, UiVirtualList, UiVirtualListData, VirtualListRowBinding, VirtualListRowInstance, VirtualListRuntimeData, VirtualRowKey, VirtualRowRecord, VirtualRowValue};
+pub use virtual_list_topology::{VirtualListDiagnostics, VirtualListTopology, resolve_virtual_list};
+pub use virtual_list_template::VirtualListTemplateSnapshot;
 pub use animation_2d::{AnimationDriver2D, AnimationPlayer2D, AnimationTarget2D, RuntimeAnimationTarget2D, SerializedAnimationBinding2D, SerializedAnimationPlayer2D};
 mod canvas_layout;
 mod canvas_controls;
+mod canvas_drag_drop;
+pub use canvas_drag_drop::{DragPreviewMode, DragScrollConflictPolicy, DragSourceBinding, DragSourceBindingData, DropZoneBinding, DropZoneBindingData,
+    SerializedDragSourceBinding, SerializedDropZoneBinding, SerializedUiDragSource, SerializedUiDropZone, UiDragSource, UiDragSourceData, UiDropZone, UiDropZoneData};
 mod canvas_sprite_swap;
 pub use canvas_sprite_swap::{CanvasSpriteRef, CanvasSpriteSlots, SelectableTransition};
 mod canvas_navigation;
@@ -107,6 +116,8 @@ impl Plugin for ScenePlugin {
     }
 
     fn build(&self, app: &mut App) {
+        app.world.register_component::<UiDragSource>();
+        app.world.register_component::<UiDropZone>();
         app.world.register_component::<me_render::CameraFollow2D>();
         app.world.register_component::<me_render::TrailRenderer2D>();
         app.world.register_component::<me_render::SortingGroup>();

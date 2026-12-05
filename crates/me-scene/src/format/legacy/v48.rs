@@ -162,7 +162,7 @@ pub(in crate::format) fn decode_bin_v48(payload: &[u8]) -> Result<SceneAsset, Sc
             prefab_link: row.prefab_link,
             ui_mask: row.ui_mask,
             sprite_mask_2d: row.sprite_mask_2d,
-            ui_text_links: row.ui_text_links, localized_text: None, camera_target_texture: None,
+            ui_text_links: row.ui_text_links, localized_text: None, camera_target_texture: None, ui_drag_source: None, ui_drop_zone: None, ui_virtual_list: None,
             camera_stack_2d: row.camera_stack_2d,
             aspect_ratio_fitter: row.aspect_ratio_fitter,
             lod_group: row.lod_group,

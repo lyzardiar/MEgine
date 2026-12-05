@@ -7,12 +7,12 @@
 mod canvas_transaction;
 mod history;
 mod dry_run;
+mod transient;
+pub(crate) use transient::reject_transient;
 mod reverse;
 use reverse::reverse_ops;
-#[path = "audio_transaction.rs"]
-mod audio_transaction;
-#[path = "particle_2d_transaction.rs"]
-mod particle_2d_transaction;
+#[path = "audio_transaction.rs"] mod audio_transaction;
+#[path = "particle_2d_transaction.rs"] mod particle_2d_transaction;
 pub use particle_2d_transaction::ParticleEdit;
 mod particle_3d;
 #[path = "trail_2d_transaction.rs"]
@@ -94,6 +94,8 @@ use std::collections::HashMap;
 pub enum TxError {
     #[error("entity {0} does not exist or was despawned")]
     UnknownEntity(u64),
+    #[error("cannot edit transient scene entity {0}")]
+    TransientEntityUnsupported(u64),
     #[error(transparent)]
     RenderTexture(#[from] me_asset::RenderTextureError),
     #[error("entity {0} does not have a UiImage")]
@@ -220,7 +222,7 @@ pub enum SceneOp {
     #[serde(skip)]
     PasteSubtree { subtree: Box<SceneSubtree>, parent: Option<Entity>, root_offset: [f32; 3] },
     #[serde(skip)]
-    InstantiatePrefab { prefab: Box<crate::format::PrefabAsset>, source: crate::PrefabSourceRef, root_offset: [f32; 3] },
+    InstantiatePrefab { prefab: Box<crate::format::PrefabAsset>, source: crate::PrefabSourceRef, root_offset: [f32; 3], canvas_parent: Option<Entity> },
     #[serde(skip)]
     SetPrefabLinks(Vec<(Entity, crate::PrefabInstanceNode)>),
     #[serde(skip)]
@@ -444,6 +446,7 @@ impl TransactionLog {
         world: &mut World,
         mut batch: TransactionBatch,
     ) -> Result<(u64, Vec<Entity>), TxError> {
+        for op in &batch.ops { transient::validate(world, op)?; }
         prefab_transaction::preflight_topology(world, &batch.ops)?;
         preflight_mixed_patches(world, &batch.ops, false)?;
         camera_follow_transaction::preflight(world, &batch.ops)?;
@@ -567,6 +570,7 @@ impl TransactionLog {
             self.undo_stack.push(self.redo_stack.pop().expect("checked transaction"));
             return Ok(label);
         }
+        for op in &tx.forward_ops { transient::validate(world, op)?; }
         prefab_transaction::preflight_topology(world, &tx.forward_ops)?;
         preflight_mixed_patches(world, &tx.forward_ops, true)?;
         camera_follow_transaction::preflight(world, &tx.forward_ops)?;
@@ -683,8 +687,12 @@ fn apply_single_op(
             spawned.extend(&created);
             Ok(InverseOp::DespawnCanvas(created))
         }
-        SceneOp::InstantiatePrefab { prefab, source, root_offset } => {
+        SceneOp::InstantiatePrefab { prefab, source, root_offset, canvas_parent } => {
+            if let Some(parent) = canvas_parent { CanvasEntityTarget::Existing(*parent).validate(world, spawned.len())?; }
             let created = crate::instantiate_linked_prefab(world, prefab, source.clone(), me_base::Vec3::from_array(*root_offset))?;
+            if let Some(parent) = canvas_parent {
+                world.entity_mut(created[0]).insert((ParentEntity(*parent), crate::SceneActive(false)));
+            }
             spawned.extend(&created);
             Ok(InverseOp::DespawnCanvas(created))
         }

@@ -190,12 +190,21 @@ impl QuickJsVm {
                     SlotArgs::Click(count) => function.call((This(instance), arg, f64::from(count)))?,
                     SlotArgs::LinkClick { link_id, span_index, count, .. } => function.call((This(instance), arg, link_id, f64::from(span_index), f64::from(count)))?,
                     SlotArgs::Canvas(value) => call_canvas_value(&function, instance, arg, value)?,
+                    SlotArgs::VirtualRow(identity, event) => crate::virtual_list_api::quickjs::call(&ctx, &bridge, &function, instance, arg, identity, event)?,
                     SlotArgs::TriggerEnter2D(sensor, other) => function.call((This(instance), arg, entity_object(&ctx, sensor)?, entity_object(&ctx, other)?))?,
                     SlotArgs::Physics3D(event, sequence) => {
                         let freeze = bridge.get::<_, Function>("freeze")?;
                         function.call((This(instance), arg, event.to_js(&ctx, &freeze, sequence)?))?
                     }
                     SlotArgs::CanvasAction(action, source, count) => function.call((This(instance), arg, action, entity_object(&ctx, source)?, f64::from(count)))?,
+                    SlotArgs::DragDrop(event, route) => {
+                        let freeze = bridge.get::<_, Function>("freeze")?;
+                        let event = crate::drag_drop::js::event(&ctx, &freeze, event)?;
+                        match route {
+                            Some(name) => function.call((This(instance), arg, name, event))?,
+                            None => function.call((This(instance), arg, event))?,
+                        }
+                    }
                     SlotArgs::CanvasInput(input, mode, focused) => {
                         let mode = match mode { ScriptSessionMode::Editor => "editor", ScriptSessionMode::Player => "player" };
                         function.call((This(instance), arg, input.to_js(&ctx)?, mode, optional_entity(&ctx, focused)?))?
@@ -205,6 +214,9 @@ impl QuickJsVm {
                         function.call((This(instance), param.to_js(&ctx)?, context.to_js(&ctx, &freeze)?, arg))?
                     }
                 };
+                if callback.args.is_drop() && value.as_bool() == Some(false) {
+                    return Err(exception(&ctx, "Canvas drop rejected by script"));
+                }
                 ensure_synchronous(&ctx, value)?;
                 Ok(true)
             };

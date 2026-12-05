@@ -180,7 +180,7 @@ fn audio_scene_mixer_archive_migrates_legacy_and_preserves_authored_routing() {
     save_scene_ron(&ron_path, &scene).unwrap();
     let bin = fs::read(&bin_path).unwrap();
     let ron = fs::read(&ron_path).unwrap();
-    assert!(bin.starts_with(b"MSCENE59"));
+    assert!(bin.starts_with(super::binary::SCENE_BIN_MAGIC));
     assert_eq!(load_scene_bin(&bin_path).unwrap(), scene);
     let reopened = load_scene_ron(&ron_path).unwrap();
     assert_eq!(reopened, scene);
@@ -379,7 +379,7 @@ fn audio_scene_reads_original_mscene54_and_mscene55_and_rewrites_current() {
         source.output_group = Some(orphan.clone());
         scene.audio_startup_snapshot = Some(MixerSnapshotId(AssetGuid::from_hash(b"archive-startup")));
         let cooked = binary::encode_scene_bin(&scene).unwrap();
-        assert!(cooked.starts_with(b"MSCENE59"));
+        assert!(cooked.starts_with(super::binary::SCENE_BIN_MAGIC));
         let reopened = binary::decode_scene_bin(&cooked).unwrap();
         assert_eq!(reopened, scene);
         let route = reopened.entities[0].audio_source.as_ref().unwrap().output_group.as_ref().unwrap();
@@ -435,7 +435,7 @@ fn audio_scene_migrates_frozen_archives_and_round_trips_listener_state() {
     assert!(ron.contains("enabled: true"));
     assert_eq!(load_scene_ron(&ron_path).unwrap(), scene);
     save_scene_bin(&bin_path, &scene).unwrap();
-    assert!(fs::read(&bin_path).unwrap().starts_with(b"MSCENE59"));
+    assert!(fs::read(&bin_path).unwrap().starts_with(b"MSCENE61"));
     assert_eq!(load_scene_bin(&bin_path).unwrap(), scene);
 
     let mut legacy_prefab: PrefabAsset = ron::from_str(&fs::read_to_string(released).unwrap()).unwrap();

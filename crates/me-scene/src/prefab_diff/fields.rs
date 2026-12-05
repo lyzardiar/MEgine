@@ -178,6 +178,7 @@ const CANVAS: &[Component] = &[
     component!(ui_rect_mask_2d: enabled, padding, softness;),
     component!(ui_mask: enabled, show_mask_graphic, alpha_cutoff;),
     component!(ui_scroll_rect: enabled, viewport, content, horizontal, vertical, movement_type, scroll_sensitivity, drag_threshold_px, normalized_position;),
+    component!(ui_virtual_list: enabled, scroll_rect, row_template, item_count, row_height, row_spacing, padding, overscan_rows, max_pool_extra, on_bind_row;),
     component!(ui_scrollbar: interactable, axis, handle_rect, scroll_rect, value, size;),
     component!(ui_input_field: interactable, text, character_limit, line_type, content_type, read_only, text_entity, placeholder_entity,
         normal_color, focused_color, disabled_color, on_value_changed, on_submit;),
@@ -191,6 +192,10 @@ const CANVAS: &[Component] = &[
     component!(ui_toggle: interactable, is_on, group, graphic, target_graphic, normal_color, hovered_color, pressed_color, focused_color,
         disabled_color, on_value_changed;),
     component!(ui_toggle_group: enabled, allow_switch_off;),
+    component!(ui_drag_source: enabled, interactable, channel, payload_tag, payload_quantity, drag_threshold_px, scroll_conflict_policy,
+        preview_mode, preview_entity, preview_alpha, preview_offset, on_drag_event;),
+    component!(ui_drop_zone: enabled, interactable, accepted_channels, allow_self_drop, target_graphic, normal_color,
+        hover_accept_color, hover_reject_color, disabled_color, on_drop_event;),
     component!(ui_dropdown: interactable, value, placeholder_text, max_visible_items, item_height, caption_text, caption_image, target_graphic,
         normal_color, hovered_color, pressed_color, focused_color, disabled_color, on_value_changed; DROPDOWN_OPTIONS),
 ];

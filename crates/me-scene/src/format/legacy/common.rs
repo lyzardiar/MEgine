@@ -7,7 +7,7 @@ use me_base::SpriteDrawMode;
 use me_render::{CameraClearFlags, CameraProjection};
 use rkyv::{Archive, Deserialize, Serialize};
 
-/// Listener payload used through MSCENE58. Keep the archived Option's unit layout.
+/// Listener payload used through MSCENE60. Keep the archived Option's unit layout.
 #[derive(Archive, Deserialize, Serialize)]
 #[cfg_attr(test, derive(serde::Deserialize))]
 pub(super) struct AudioListenerUnit;

@@ -19,10 +19,10 @@ pub(crate) fn resolve_live_binding(world: &mut World, binding: RuntimeBodyBindin
 }
 
 pub(crate) fn reserve_missing_ids(world: &mut World, occupied: &mut HashSet<u64>) {
-    let mut fixed = world.query::<&FixedJoint2D>();
-    let mut hinge = world.query::<&HingeJoint2D>();
-    let mut fixed_3d = world.query::<&FixedJoint3D>();
-    let mut hinge_3d = world.query::<&HingeJoint3D>();
+    let mut fixed = world.query_filtered::<&FixedJoint2D, Without<crate::TransientSceneEntity>>();
+    let mut hinge = world.query_filtered::<&HingeJoint2D, Without<crate::TransientSceneEntity>>();
+    let mut fixed_3d = world.query_filtered::<&FixedJoint3D, Without<crate::TransientSceneEntity>>();
+    let mut hinge_3d = world.query_filtered::<&HingeJoint3D, Without<crate::TransientSceneEntity>>();
     let missing = |binding| match binding {
         RuntimeBodyBinding::Missing(id) => Some(id),
         RuntimeBodyBinding::Entity { entity, stable_id } if world.get::<LocalTransform>(entity).is_none() => Some(stable_id),

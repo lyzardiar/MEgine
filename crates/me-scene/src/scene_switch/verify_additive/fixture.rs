@@ -1,9 +1,9 @@
-use super::{Result, verify};
+use super::{Result, check, verify};
 use crate::{SceneName, capture_scene_document, save_scene_ron};
 use me_asset::{AssetMeta, ImporterKind};
 use me_base::Vec3;
 use me_ecs::{LocalTransform, ParentEntity, SceneRecordId, World};
-use me_project::{PROJECT_FILE, Project, ProjectManifest, ProjectSceneEntry};
+use me_project::{PROJECT_FILE, Project, ProjectManifest, ProjectSceneEntry, RuntimeSceneCatalog, SceneAddress, SceneEntry};
 use me_render::{Camera3D, CameraClearFlags, CameraProjection, SpriteRenderer};
 use me_script::{ScriptComponents, ScriptSlot};
 use std::{fs, io::ErrorKind, path::Path};
@@ -11,17 +11,54 @@ use std::{fs, io::ErrorKind, path::Path};
 pub const MAIN: &str = verify::OUTPOST;
 pub(super) const ADDITIVE: &str = "assets/scenes/Additive.mscene.ron";
 pub(super) const NEXT: &str = "assets/scenes/Sanctum.mscene.ron";
+pub(super) const MISSING_FILE: &str = "assets/scenes/MissingFile.mscene.ron";
+pub(super) const MISSING_DEPENDENCY: &str = "assets/scenes/MissingDependency.mscene.ron";
+pub(super) const CORRUPT_ASSET: &str = "assets/scenes/CorruptAsset.mscene.ron";
+const SCENES: [&str; 6] = [MAIN, ADDITIVE, NEXT, MISSING_FILE, MISSING_DEPENDENCY, CORRUPT_ASSET];
 const ENTRY: &str = "scripts/main.js";
 const BEHAVIOR: &str = "scripts/additive_probe.js";
 const SHARED: &str = "assets/textures/shared_mark.png";
 const MAIN_TEXTURE: &str = "assets/textures/outpost_emblem.png";
 const ADDITIVE_TEXTURE: &str = "assets/textures/additive_emblem.png";
 const NEXT_TEXTURE: &str = "assets/textures/sanctum_crest.png";
-const MISSING_TEXTURE: &str = "assets/textures/missing.png";
-const CORRUPT_TEXTURE: &str = "assets/textures/corrupt.png";
+pub(super) const MISSING_TEXTURE: &str = "assets/textures/missing.png";
+pub(super) const CORRUPT_TEXTURE: &str = "assets/textures/corrupt.png";
 pub(super) const PROBE_ID: u64 = 100;
 pub(super) const CHILD_ID: u64 = 101;
 pub(super) const SCENE_ENTITIES: usize = 5;
+
+pub(super) fn catalog(project: &Project) -> Result<RuntimeSceneCatalog> {
+    let catalog = match RuntimeSceneCatalog::from_build(project)? {
+        Some(catalog) => catalog,
+        None => {
+            let list = project.scene_list()?;
+            for (enabled, issue) in list.issues {
+                if enabled && !(issue.code == "SceneFileMissing" && issue.path.as_deref() == Some(Path::new(MISSING_FILE))) {
+                    return Err(issue.into());
+                }
+            }
+            list.catalog
+        }
+    };
+    check(catalog.enabled().len() == SCENES.len(), "unexpected additive fixture scene count")?;
+    for (index, path) in SCENES.into_iter().enumerate() {
+        let entry = catalog.resolve(&SceneAddress::Index(index as u32))?;
+        check(entry.path == path && entry.guid == AssetMeta::for_path(path, ImporterKind::Scene).guid,
+            &format!("wrong fixture scene identity at build index {index}: expected {path}"))?;
+        for address in [&entry.path[..], entry.load_path()] {
+            check(catalog.resolve(&SceneAddress::PathOrName(address.into()))?.guid == entry.guid,
+                &format!("wrong scene identity for path {address}"))?;
+        }
+    }
+    check(catalog.active_entry(&project.manifest.startup_scene).is_some_and(|entry| entry.build_index == Some(0)),
+        "fixture startup does not identify Outpost")?;
+    Ok(catalog)
+}
+
+pub(super) fn matches_scene(value: &serde_json::Value, entry: &SceneEntry) -> bool {
+    value["path"].as_str().is_some_and(|path| path == entry.path || path == entry.load_path())
+        && value["name"] == entry.short_name && value["buildIndex"].as_u64() == entry.build_index.map(u64::from)
+}
 
 fn remove_fixture_file(path: &Path) -> std::io::Result<()> {
     match fs::remove_file(path) {
@@ -32,6 +69,17 @@ fn remove_fixture_file(path: &Path) -> std::io::Result<()> {
 
 /// Generate the project and all sidecars in the caller-owned output/sandbox.
 pub fn prepare(output: &Path) -> Result<Project> {
+    write_fixture(output, false)
+}
+
+/// Generate a healthy author project for the normal package build.
+pub fn prepare_package_fixture(output: &Path) -> Result<Project> {
+    fs::create_dir_all(output)?;
+    fs::create_dir(output.join("sandbox"))?;
+    write_fixture(output, true)
+}
+
+fn write_fixture(output: &Path, package: bool) -> Result<Project> {
     let root = output.join("sandbox");
     for path in ["assets/scenes", "assets/textures", "scripts"] { fs::create_dir_all(root.join(path))?; }
     for (path, color) in [
@@ -42,12 +90,19 @@ pub fn prepare(output: &Path) -> Result<Project> {
         image::RgbaImage::from_pixel(16, 16, image::Rgba(color)).save(&file)?;
         AssetMeta::for_path(path, ImporterKind::Sprite).write(&file)?;
     }
-    let corrupt = root.join(CORRUPT_TEXTURE);
-    fs::write(&corrupt, "invalid PNG for the additive scene probe")?;
-    AssetMeta::for_path(CORRUPT_TEXTURE, ImporterKind::Sprite).write(&corrupt)?;
-    let missing = root.join(MISSING_TEXTURE);
-    remove_fixture_file(&missing)?;
-    remove_fixture_file(&AssetMeta::sidecar_path(&missing))?;
+    for path in [MISSING_TEXTURE, CORRUPT_TEXTURE] {
+        let file = root.join(path);
+        if package {
+            image::RgbaImage::from_pixel(16, 16, image::Rgba([255u8, 255, 255, 255])).save(&file)?;
+        } else if path == CORRUPT_TEXTURE {
+            fs::write(&file, "invalid PNG for the additive scene probe")?;
+        } else {
+            remove_fixture_file(&file)?;
+            remove_fixture_file(&AssetMeta::sidecar_path(&file))?;
+            continue;
+        }
+        AssetMeta::for_path(path, ImporterKind::Sprite).write(&file)?;
+    }
     for (path, source) in [(ENTRY, include_str!("requests.js")), (BEHAVIOR, include_str!("behavior.js"))] {
         let file = root.join(path);
         fs::write(&file, source)?;
@@ -58,9 +113,9 @@ pub fn prepare(output: &Path) -> Result<Project> {
         (MAIN, Some(MAIN_TEXTURE), [0.06, 0.12, 0.24, 1.0]),
         (ADDITIVE, Some(ADDITIVE_TEXTURE), [0.12, 0.12, 0.12, 1.0]),
         (NEXT, Some(NEXT_TEXTURE), [0.26, 0.08, 0.14, 1.0]),
-        ("assets/scenes/MissingFile.mscene.ron", None, [0.0; 4]),
-        ("assets/scenes/MissingDependency.mscene.ron", Some(MISSING_TEXTURE), [0.0; 4]),
-        ("assets/scenes/CorruptAsset.mscene.ron", Some(CORRUPT_TEXTURE), [0.0; 4]),
+        (MISSING_FILE, package.then_some(MAIN_TEXTURE), [0.0; 4]),
+        (MISSING_DEPENDENCY, Some(MISSING_TEXTURE), [0.0; 4]),
+        (CORRUPT_ASSET, Some(CORRUPT_TEXTURE), [0.0; 4]),
     ] {
         let file = root.join(path);
         let meta = AssetMeta::for_path(path, ImporterKind::Scene);
