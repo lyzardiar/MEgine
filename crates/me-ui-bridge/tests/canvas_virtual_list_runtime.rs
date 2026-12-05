@@ -163,6 +163,28 @@ fn rebind_restores_committed_text_and_remaps_template_links() {
 }
 
 #[test]
+fn cross_row_navigation_preserves_the_control_slot() {
+    let (mut test, input) = Fixture::with_template(0, |world, template| {
+        let input = world.spawn((ParentEntity(template), SceneName("Input".into()), RectTransform { size_delta: [100.0, 20.0], ..Default::default() },
+            UiInputField { text: "Authored".into(), ..Default::default() })).id();
+        world.entity_mut(template).insert(UiNavigation { select_on_right: Binding::bind(input), ..Default::default() });
+        input
+    });
+    test.set_keys(&["a", "b", "c", "d", "e", "f"]);
+    let field = test.input_child(test.row("d").row_entity, input);
+    assert!(test.runtime.set_input_focus(&test.world, Some(field)));
+    assert!(!test.runtime.input_is_composing());
+    let output = test.runtime.route_nav_input(&mut test.world, &CanvasNavInput {
+        keys_just_pressed: vec![KeyCode::ArrowDown], keys_just_released: vec![KeyCode::ArrowDown], ..Default::default()
+    });
+    let expected = test.input_child(test.row("e").row_entity, input);
+    let actual = output.focused_entity.unwrap();
+    let actual_row = test.runtime.frame().virtual_row_identity(&test.world, actual).unwrap();
+    assert_eq!((actual_row.key.0.as_str(), actual), ("e", expected), "source={field:?}, row root={:?}", test.row("e").row_entity);
+    assert_eq!(test.runtime.virtual_list_state(test.list).unwrap().scroll_offset_y, 25.0);
+}
+
+#[test]
 fn keyboard_and_gamepad_cross_rows_and_cancel_stale_submit() {
     let mut test = Fixture::new(0);
     test.set_keys(&["a", "b", "c", "d", "e", "f"]);
