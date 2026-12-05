@@ -1,4 +1,4 @@
-use crate::{AnimationPlayer2D, CanvasBindingSlot, CanvasEntityBinding, RuntimeCanvasEntityBinding, ScrollRect, UiCanvas, UiDropdown, UiInputField, UiNavigation, UiScrollbar, UiSlider, UiToggle};
+use crate::{AnimationPlayer2D, CanvasBindingSlot, CanvasEntityBinding, RuntimeCanvasEntityBinding, ScrollRect, UiCanvas, UiDropdown, UiInputField, UiNavigation, UiScrollbar, UiSlider, UiToggle, UiDragSource, UiDropZone};
 use bevy_ecs::prelude::*;
 use me_ecs::LocalTransform;
 pub(crate) use me_ecs::SceneRecordId;
@@ -37,6 +37,12 @@ pub(crate) fn occupied_document_ids(world: &mut World) -> HashSet<u64> {
     occupied.extend(world.query::<&UiScrollbar>().iter(world).flat_map(|scrollbar| scrollbar.bindings()).filter_map(|binding| missing_id(binding, world)));
     occupied.extend(world.query::<&UiToggle>().iter(world).flat_map(|toggle| toggle.bindings()).filter_map(|binding| missing_id(binding, world)));
     occupied.extend(world.query::<&UiDropdown>().iter(world).flat_map(|dropdown| dropdown.bindings()).filter_map(|binding| missing_id(binding, world)));
+    occupied.extend(world.query::<&UiDragSource>().iter(world).flat_map(|source| {
+        std::iter::once(source.preview_entity).chain(source.on_drag_event.target().copied())
+    }).filter_map(|binding| missing_id(binding, world)));
+    occupied.extend(world.query::<&UiDropZone>().iter(world).flat_map(|zone| {
+        std::iter::once(zone.target_graphic).chain(zone.on_drop_event.target().copied())
+    }).filter_map(|binding| missing_id(binding, world)));
     occupied.extend(world.query::<&ScriptComponents>().iter(world).flat_map(|scripts| scripts.slots.iter().flat_map(|slot| &slot.fields))
         .filter_map(|field| match field.value {
             ScriptFieldValue::EntityRef(ScriptEntityRef::Missing(id)) => Some(id),

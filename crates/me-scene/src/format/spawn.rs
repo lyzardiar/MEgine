@@ -84,6 +84,7 @@ pub(crate) fn spawn_prepared_records(
         let canvas = canvas_bindings::resolve(rec, stable_target, missing_id);
         let follow = rec.camera_follow_2d.map(|follow| camera_follow::resolve(follow, stable_target, missing_id));
         let stable_copy_target = |id| stable_target(id).filter(|&(_, stable_id)| id_map.contains_key(&id) || stable_id == missing_id(id));
+        let drag_drop = super::drag_drop::resolve(rec, stable_copy_target, missing_id);
         let virtual_rig = rec.virtual_camera_rig_2d.map(|rig| super::virtual_camera::resolve(rig, stable_copy_target, missing_id));
         let stack = rec.camera_stack_2d.as_ref().map(|stack| camera_stack::resolve(stack, stable_copy_target, missing_id));
         let lod = rec.lod_group.as_ref().map(|group| lod_group::resolve(group, stable_copy_target, missing_id));
@@ -109,6 +110,7 @@ pub(crate) fn spawn_prepared_records(
         let joints_3d = JointComponents3D::resolve(rec, resolve_body);
         let mut owner = world.entity_mut(entity);
         canvas.insert(&mut owner);
+        drag_drop.insert(&mut owner);
         joints.insert(&mut owner);
         joints_3d.insert(&mut owner);
         if let Some(follow) = follow { owner.insert(follow); }

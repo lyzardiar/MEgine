@@ -176,6 +176,7 @@ impl From<EntityV54> for EntityRecord {
             ui_mask: row.ui_mask,
             sprite_mask_2d: row.sprite_mask_2d,
             ui_text_links: row.ui_text_links, localized_text: None,
+            ui_drag_source: None, ui_drop_zone: None,
             camera_stack_2d: row.camera_stack_2d,
             aspect_ratio_fitter: row.aspect_ratio_fitter,
             lod_group: row.lod_group,

@@ -174,6 +174,10 @@ const CANVAS: &[Component] = &[
     component!(ui_toggle: interactable, is_on, group, graphic, target_graphic, normal_color, hovered_color, pressed_color, focused_color,
         disabled_color, on_value_changed;),
     component!(ui_toggle_group: enabled, allow_switch_off;),
+    component!(ui_drag_source: enabled, interactable, channel, payload_tag, payload_quantity, drag_threshold_px, scroll_conflict_policy,
+        preview_mode, preview_entity, preview_alpha, preview_offset, on_drag_event;),
+    component!(ui_drop_zone: enabled, interactable, accepted_channels, allow_self_drop, target_graphic, normal_color,
+        hover_accept_color, hover_reject_color, disabled_color, on_drop_event;),
     component!(ui_dropdown: interactable, value, placeholder_text, max_visible_items, item_height, caption_text, caption_image, target_graphic,
         normal_color, hovered_color, pressed_color, focused_color, disabled_color, on_value_changed; DROPDOWN_OPTIONS),
 ];
