@@ -63,7 +63,8 @@ fn geometry(app: &mut App, state: &mut EditorState, size: [f32; 2], controls: &[
         .filter(|(_, axis, r)| *axis == me_ui::dock::SplitAxis::Horizontal && r.x < body.x && r.x + r.width >= body.x + body.width - 1.0)
         .min_by(|a, b| a.2.width.total_cmp(&b.2.width)).map(|(path, _, r)| (path.clone(), *r)).expect("Inspector dock split");
     let available = host.width - crate::dock_host::DOCK_SPLIT_PX;
-    state.dock.set_split_ratio(&path, (available - 200.0) / available);
+    // The Dock floors the left pane width, so target the interior of its pixel interval.
+    state.dock.set_split_ratio(&path, (available - 199.5) / available);
     let layout = crate::workspace::layout_published_workspace(app, state, w, h);
     let outer = node(&layout, "InspectorBody").computed_rect;
     assert!((outer.width - 200.0).abs() <= 0.5, "Inspector width {}", outer.width);

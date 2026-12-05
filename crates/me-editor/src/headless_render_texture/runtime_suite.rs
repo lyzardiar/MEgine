@@ -4,7 +4,7 @@ use super::Result;
 use std::path::Path;
 
 const FIXTURES: &str = "assets/camera-render-texture";
-const STATES: [&str; 8] = ["S1-A", "S1-B", "S1-Stop", "S2-1", "S2-2", "S2-3", "S2-4", "S2-5"];
+const STATES: [&str; 9] = ["S1-A", "S1-B", "S1-Stop", "Sprite-Restore", "S2-1", "S2-2", "S2-3", "S2-4", "S2-5"];
 
 pub(super) fn verify(output: &Path) -> Result {
     let source = std::env::current_dir()?.join(FIXTURES);
