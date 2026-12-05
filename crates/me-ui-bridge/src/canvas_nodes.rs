@@ -49,8 +49,9 @@ impl CanvasFrame {
                 let axis_aligned = branch.legacy && angle == 0.0;
                 let legacy = axis_aligned && !root.is_projected_overlay();
                 let mut placement = self.auto_layout.placements.get(&entity).copied();
+                let virtual_height = self.virtual_contents.get(&entity).map(|&(_, height)| height);
                 let grouped = self.auto_layout.slots.contains_key(&entity);
-                let driven = grouped || (0..2).any(|axis| {
+                let driven = virtual_height.is_some() || grouped || (0..2).any(|axis| {
                     self.layout_axis(entity, axis).is_some_and(|info| matches!(info.source, CanvasLayoutAxisSource::SelfFitter | CanvasLayoutAxisSource::AspectRatioFitter))
                 }) || self.auto_layout.cycle_fallbacks.contains(&entity);
                 if grouped && let Some(rect) = authored_rect.filter(|_| scrolls.legacy_contents.contains(&entity)) {
@@ -59,7 +60,18 @@ impl CanvasFrame {
                 }
                 let (local_rect, mut placed, mut plane_from_local) = authored_rect.map_or(
                     (root.local_rect, root.local_rect, Mat3::IDENTITY),
-                    |rect| place_node(branch, rect, angle, placement.unwrap_or_else(|| rect_spec(rect).solve(branch.parent_local))),
+                    |rect| {
+                        let mut rect = *rect;
+                        if let Some(height) = virtual_height {
+                            rect.anchor_min[1] = 1.0;
+                            rect.anchor_max[1] = 1.0;
+                            rect.pivot[1] = 1.0;
+                            rect.anchored_position[1] = 0.0;
+                            rect.size_delta[1] = height;
+                            placement = None;
+                        }
+                        place_node(branch, &rect, angle, placement.unwrap_or_else(|| rect_spec(&rect).solve(branch.parent_local)))
+                    },
                 );
                 let fit = scrolls.fitted.get(&entity).and_then(|fit| Some((*fit, self.node(fit.viewport).copied()?)));
                 if let Some((binding, viewport)) = fit {
