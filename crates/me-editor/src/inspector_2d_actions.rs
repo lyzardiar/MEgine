@@ -467,6 +467,7 @@ pub(crate) fn commit_field(state: &mut EditorState, app: &mut App) {
         if replace && let Some(owner) = state.inspected_entity()
             && controls::value(&app.world, owner, &field).as_deref() == Some(state.numeric_draft.as_str()) { return; }
     }
+    if crate::render_texture_actions::commit_field(state, &field) { return; }
     if crate::inspector_sprite_mask::commit_field(state, app, &field) { return; }
     if inline_sprites::commit_field(state, app, &field) { return; }
     if crate::sprite_authoring_ui::unchanged_input(state, &field) { return; }
