@@ -429,11 +429,18 @@ def inspection(run, narrow):
         require(rgba(directory / f"{key}.png").size == ((880, 640) if narrow else (1600, 900)), f"{key}: wrong capture size")
     for checkpoint, pattern in {"pause-f14-queued": "Queued", "pause-f14-root": "Queued", "play-f15-member": "Applied",
                                 "play-f16-member": "Rejected", "play-f16-root": "Rejected", "pre-stop-queued": "Queued",
-                                "restart-f0-root": "Cyan #201", "restart-f0-member": "Cyan #201"}.items():
+                                "restart-f0-member": "Cyan #201"}.items():
         text = " ".join(control["text"] or "" for control in states[checkpoint]["controls"])
-        require(pattern in text, f"{checkpoint}: missing visible {pattern} state")
+        require(pattern in text, f"{checkpoint}: missing {pattern} state")
     for entity, checkpoint in ((2, "restart-f0-root"), (4, "restart-f0-member")):
         require(states[checkpoint]["selected_id"] == entity, f"{checkpoint}: wrong Inspector entity")
+    restart_rows = records(directory, "restart-root-visibility")
+    require({(row["member"], row["part"]) for row in restart_rows} == {("Badge", "Green #101"), ("Sleeve", "Cyan #201")},
+            "restart-f0-root: missing Badge or Sleeve Active Part evidence")
+    require(all(row["checkpoint"] == "restart-f0-root" and row["visible"] and row["value_pixels"] > 0 for row in restart_rows),
+            "restart-f0-root: Active Part row clipped or missing from the rendered frame")
+    if narrow:
+        require(states["restart-f0-root"]["width"] == 200, "restart-f0-root: expected exactly 200 px")
     visibility = records(directory, "rejection-visibility")
     require({row["checkpoint"] for row in visibility} == {"play-f16-root", "play-f16-member"},
             "missing F16 root or member rejection evidence")
@@ -450,7 +457,8 @@ def inspection(run, narrow):
     require(len(toolbar) == 1 and toolbar[0]["focus"] == "PlayButton" and not toolbar[0]["playing"], "toolbar Stop lost focus")
     return {"checkpoints": sorted(states), "width": states["edit-member"]["width"],
             "steps_sha256": sha256(directory / "steps.jsonl"), "focus_steps": len(focus), "child_clicks": len(clicks),
-            "visible_rejection_lines": len(visibility),
+            "visible_rejection_lines": len(visibility), "restart_root_rows": restart_rows,
+            "restart_root_png_sha256": sha256(directory / "restart-f0-root.png"),
             "focus": {key: states[key]["focus"] for key in ("tab-forward", "tab-reverse")}}
 
 
