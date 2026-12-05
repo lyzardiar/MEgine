@@ -105,27 +105,47 @@ impl PlaySession {
     }
 
     pub fn synchronize(&mut self, world: &mut World, vm: &mut PlatformScriptVm, diagnostics: &mut ScriptDiagnostics) {
+        self.synchronize_slots(world, vm, diagnostics, None);
+    }
+
+    fn synchronize_slots(&mut self, world: &mut World, vm: &mut PlatformScriptVm, diagnostics: &mut ScriptDiagnostics, entities: Option<&HashSet<Entity>>) {
         if self.debugger_stopped(vm) { return; }
+        let selected = |key: SlotKey| entities.is_none_or(|entities| entities.contains(&key.0));
         let slots = world_slots(world);
         let present: HashMap<_, _> = slots.iter().filter(|(_, slot)| !is_unassigned(slot)).map(|(key, slot)| (*key, slot)).collect();
-        let previous = std::mem::take(&mut self.order);
-        for key in previous.into_iter().rev() {
+        let previous = self.order.clone();
+        for &key in previous.iter().rev().filter(|&&key| selected(key)) {
             let keep = present.get(&key).is_some_and(|slot| {
                 self.slots.get(&key).is_some_and(|running| running.assignment.0 == slot.script_guid && running.assignment.1 == slot.script_path)
             });
-            if !keep { self.destroy(world, vm, diagnostics, key); }
-            if self.debugger_stopped(vm) { return; }
+            if !keep {
+                self.destroy(world, vm, diagnostics, key);
+                if self.debugger_stopped(vm) {
+                    self.order.retain(|key| self.slots.contains_key(key));
+                    return;
+                }
+            }
         }
+        self.order.retain(|key| self.slots.contains_key(key));
 
         let mut live = None;
         let mut seen = HashSet::new();
+        let mut order = Vec::new();
         for (key, slot) in slots {
+            if !selected(key) {
+                if self.slots.contains_key(&key) && seen.insert(key) { order.push(key); }
+                continue;
+            }
             if is_unassigned(&slot) || !seen.insert(key) { continue; }
             #[cfg(target_arch = "wasm32")]
             if !slot.enabled && !self.slots.contains_key(&key) { continue; }
             if !self.slots.contains_key(&key) { self.register(world, vm, diagnostics, key, &slot); }
-            if self.debugger_stopped(vm) { return; }
-            self.order.push(key);
+            if self.debugger_stopped(vm) {
+                let tracked: HashSet<_> = self.order.iter().copied().collect();
+                self.order.extend(order.into_iter().filter(|key| !tracked.contains(key)));
+                return;
+            }
+            order.push(key);
             let running = self.slots.get_mut(&key).unwrap();
             running.enabled = slot.enabled;
             running.execution_priority = slot.execution_priority;
@@ -167,7 +187,9 @@ impl PlaySession {
             }
             running.fields = fields;
         }
-        self.reconcile(world, vm, diagnostics);
+        order.extend(previous.into_iter().filter(|&key| !selected(key) && !seen.contains(&key) && self.slots.contains_key(&key)));
+        self.order = order;
+        self.reconcile_slots(world, vm, diagnostics, entities);
         #[cfg(not(target_arch = "wasm32"))]
         self.release_unused_domains();
     }
@@ -222,10 +244,14 @@ impl PlaySession {
     }
 
     fn reconcile(&mut self, world: &mut World, vm: &mut PlatformScriptVm, diagnostics: &mut ScriptDiagnostics) {
+        self.reconcile_slots(world, vm, diagnostics, None);
+    }
+
+    fn reconcile_slots(&mut self, world: &mut World, vm: &mut PlatformScriptVm, diagnostics: &mut ScriptDiagnostics, entities: Option<&HashSet<Entity>>) {
         if self.debugger_stopped(vm) { return; }
         let mut disabled = HashSet::new();
         let mut enabled = HashSet::new();
-        let order = self.order.clone();
+        let order: Vec<_> = self.order.iter().copied().filter(|key| entities.is_none_or(|entities| entities.contains(&key.0))).collect();
         let mut active = active_slots(world, &order);
         loop {
             let mut changed = false;
@@ -265,6 +291,31 @@ impl PlaySession {
         }
     }
 
+    pub fn activate_entities(&mut self, world: &mut World, vm: &mut PlatformScriptVm, diagnostics: &mut ScriptDiagnostics, entities: &HashSet<Entity>) {
+        self.synchronize_slots(world, vm, diagnostics, Some(entities));
+        let mut order: Vec<_> = self.order.iter().copied().filter(|key| entities.contains(&key.0)).collect();
+        order.sort_by_key(|key| self.slots[key].execution_priority);
+        let mut active = active_slots(world, &order);
+        loop {
+            let mut changed = false;
+            for &key in &order {
+                if self.debugger_stopped(vm) { return; }
+                if self.slots[&key].status.currently_enabled && active.contains(&key.0) && self.start(world, vm, diagnostics, key) {
+                    self.reconcile_slots(world, vm, diagnostics, Some(entities));
+                    active = active_slots(world, &order);
+                    changed = true;
+                }
+            }
+            if !changed { break; }
+        }
+    }
+
+    fn start(&mut self, world: &mut World, vm: &mut PlatformScriptVm, diagnostics: &mut ScriptDiagnostics, key: SlotKey) -> bool {
+        if self.slots[&key].status.start_called { return false; }
+        self.slots.get_mut(&key).unwrap().status.start_called = true;
+        self.call(world, vm, diagnostics, key, SlotArgs::Lifecycle(Hook::Start))
+    }
+
     fn run_phase(&mut self, world: &mut World, vm: &mut PlatformScriptVm, diagnostics: &mut ScriptDiagnostics, hook: Hook) {
         self.synchronize(world, vm, diagnostics);
         let deferred = matches!(hook, Hook::Update);
@@ -275,10 +326,7 @@ impl PlaySession {
         for &key in &order {
             if self.debugger_stopped(vm) { return; }
             if !self.slots[&key].status.currently_enabled || !active.contains(&key.0) { continue; }
-            let changed_start = !self.slots[&key].status.start_called && {
-                self.slots.get_mut(&key).unwrap().status.start_called = true;
-                self.call(world, vm, diagnostics, key, SlotArgs::Lifecycle(Hook::Start))
-            };
+            let changed_start = self.start(world, vm, diagnostics, key);
             if changed_start {
                 if !deferred { self.reconcile(world, vm, diagnostics); }
                 active = active_slots(world, &self.order);
@@ -406,7 +454,7 @@ impl PlaySession {
     fn invoke_slot(&mut self, world: &mut World, vm: &mut PlatformScriptVm, diagnostics: &mut ScriptDiagnostics, key: SlotKey, args: SlotArgs<'_>) -> SlotCall {
         if self.debugger_stopped(vm) { return SlotCall::Skipped; }
         let slot = self.slots.get_mut(&key).unwrap();
-        if slot.status.fault.is_some() { return SlotCall::Skipped; }
+        if slot.status.fault.is_some() && !matches!(args, SlotArgs::Lifecycle(Hook::Destroy)) { return SlotCall::Skipped; }
         let Some((behavior, instance)) = &slot.instance else { return SlotCall::Skipped; };
         if args.hook().is_some_and(|hook| !behavior.has_hook(hook)) { return SlotCall::Skipped; }
 
@@ -449,14 +497,38 @@ impl PlaySession {
 
     fn destroy(&mut self, world: &mut World, vm: &mut PlatformScriptVm, diagnostics: &mut ScriptDiagnostics, key: SlotKey) {
         let Some(slot) = self.slots.get_mut(&key) else { return; };
+        let should_destroy = slot.status.awake_called && slot.status.fault.is_none();
+        let previous_guard = world.get_resource_mut::<crate::SceneSwitchQueue>().map(|mut queue| {
+            let previous = queue.is_tearing_down();
+            queue.set_tearing_down(true);
+            previous
+        });
+        vm.script.host.invalidate_snapshot();
         if slot.status.currently_enabled {
             slot.status.currently_enabled = false;
             self.call(world, vm, diagnostics, key, SlotArgs::Lifecycle(Hook::Disable));
         }
-        if self.slots[&key].status.awake_called {
+        if should_destroy {
             self.call(world, vm, diagnostics, key, SlotArgs::Lifecycle(Hook::Destroy));
         }
         self.slots.remove(&key);
+        if let Some((previous, mut queue)) = previous_guard.zip(world.get_resource_mut::<crate::SceneSwitchQueue>()) {
+            queue.set_tearing_down(previous);
+        }
+        vm.script.host.invalidate_snapshot();
+    }
+
+    pub fn destroy_entities(&mut self, world: &mut World, vm: &mut PlatformScriptVm, diagnostics: &mut ScriptDiagnostics, entities: &HashSet<Entity>) {
+        let order: Vec<_> = self.order.iter().rev().copied().filter(|key| entities.contains(&key.0)).collect();
+        if order.is_empty() { return; }
+        for key in order { self.destroy(world, vm, diagnostics, key); }
+        self.order.retain(|key| !entities.contains(&key.0));
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.release_unused_domains();
+            vm.runtime.run_gc();
+            for domain in self.domains.values() { domain.vm.runtime.run_gc(); }
+        }
     }
 
     pub fn stop(&mut self, world: &mut World, vm: &mut PlatformScriptVm, diagnostics: &mut ScriptDiagnostics) {

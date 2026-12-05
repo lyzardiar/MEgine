@@ -30,7 +30,7 @@ impl CookCache {
         self.write_encoded(key, &envelope::encode_native(header_bytes, payload)?)
     }
 
-    pub(super) fn write_encoded(&self, key: CookKey, file_bytes: &[u8]) -> Result<PathBuf, AssetError> {
+    pub(crate) fn write_encoded(&self, key: CookKey, file_bytes: &[u8]) -> Result<PathBuf, AssetError> {
         let target = self.path_for(key);
         if let Some(parent) = target.parent() { std::fs::create_dir_all(parent)?; }
         let tmp = target.with_extension(format!("mcook.{}.tmp", crate::file::unique_name()));

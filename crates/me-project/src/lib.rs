@@ -10,6 +10,7 @@ pub mod cache_verify;
 #[cfg(test)]
 mod cache_tests;
 pub mod font_settings;
+pub mod localization_settings;
 mod paths;
 mod publish;
 mod scene_list;

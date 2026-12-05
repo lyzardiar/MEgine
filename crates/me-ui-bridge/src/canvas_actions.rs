@@ -45,12 +45,9 @@ impl ButtonHistory {
         match &binding {
             ButtonClickBinding::None => {}
             ButtonClickBinding::SetText { target_name, template } => {
-                if let Some(target) = named_target::<UiText>(world, target_name) && let Some(mut text) = world.get_mut::<UiText>(target) {
+                if let Some(target) = named_target::<UiText>(world, target_name) {
                     let value = template.replace("{clickCount}", &click.count.to_string());
-                    if text.text != value {
-                        text.text = value;
-                        layout_changed = true;
-                    }
+                    layout_changed = me_scene::localization::set_literal_text(world, target, value);
                 }
             }
             ButtonClickBinding::SetButtonInteractable { target_name, interactable } => {
@@ -109,7 +106,7 @@ fn demo_targets(world: &mut World, counter_name: &str, sprite_name: &str) -> Opt
 
 fn set_demo_counter(world: &mut World, counter: Entity, count: u32, order: i32, front: bool) {
     let side = if front { "Front" } else { "Behind" };
-    world.get_mut::<UiText>(counter).expect("target query requires UiText").text = format!("Clicks: {count} | Crate Order: {order} ({side})");
+    me_scene::localization::set_literal_text(world, counter, format!("Clicks: {count} | Crate Order: {order} ({side})"));
 }
 
 pub(crate) fn named_target<C: Component>(world: &mut World, name: &str) -> Option<Entity> {

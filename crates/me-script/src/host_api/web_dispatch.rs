@@ -27,6 +27,10 @@ pub(crate) fn bridge(host: &HostBridge) -> Closure<HostCall> {
             if logs.len() <= LOGS_PER_FRAME { logs.push((level, message)); }
             return Ok(JsValue::UNDEFINED);
         }
+        if op.starts_with("scene.") {
+            let mut active = current.borrow_mut();
+            return scene_api(&op, &target, &snapshot, active.as_mut().expect("active script invocation"));
+        }
         if op == "getInput" { return crate::vm_runtime::input_value(&snapshot.input); }
         if op == "findEntityByName" {
             return Ok(optional_entity(snapshot.names.get(&string(&target)?).copied()));
@@ -59,6 +63,31 @@ pub(crate) fn bridge(host: &HostBridge) -> Closure<HostCall> {
         }
         Ok(JsValue::UNDEFINED)
     }) as Box<HostCall>)
+}
+
+fn scene_api(op: &str, value: &JsValue, snapshot: &Snapshot, invocation: &mut super::staging::Invocation) -> JsResult<JsValue> {
+    use crate::SceneSwitchTarget;
+    match op {
+        "scene.current" | "scene.additive" => {
+            let scene = if op == "scene.current" { &snapshot.scene } else { &snapshot.additive_scene };
+            scene.as_ref().map_or(Ok(JsValue::NULL), |scene| object([
+                ("name", scene.name.as_str().into()),
+                ("path", scene.path.as_str().into()),
+                ("buildIndex", or_null(scene.build_index)),
+                ("enabledCount", scene.enabled_count.into()),
+            ]))
+        }
+        "scene.lastError" => snapshot.scene_error.as_ref().map_or(Ok(JsValue::NULL), |(code, message)| object([
+            ("code", code.as_str().into()), ("message", message.as_str().into()),
+        ])),
+        "scene.load" | "scene.loadByIndex" | "scene.loadAdditive" | "scene.loadAdditiveByIndex" | "scene.unloadAdditive" =>
+            Ok(invocation.request_scene_switch(|| match op {
+                "scene.load" | "scene.loadAdditive" => SceneSwitchTarget::script_path(value.as_string()?, op == "scene.loadAdditive"),
+                "scene.loadByIndex" | "scene.loadAdditiveByIndex" => SceneSwitchTarget::script_index(value.as_f64()?, op == "scene.loadAdditiveByIndex"),
+                _ => Some(SceneSwitchTarget::UnloadAdditive),
+            }).into()),
+        _ => Err(type_error("unknown scene operation")),
+    }
 }
 
 fn read(op: &str, state: Option<&EntitySnapshot>) -> JsResult<JsValue> {

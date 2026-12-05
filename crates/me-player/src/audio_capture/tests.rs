@@ -68,7 +68,7 @@ fn cooked_startup_captures_twelve_production_steps() {
     let scripts = me_script::ScriptSessionOptions::player(&project.root, Some(project.manifest.script_entry)).with_adapter(me_scene::SceneScriptHost);
     me_scene::scene_switch::begin(&mut app.world, catalog, cooked, scripts, 0);
     assert!(app.world.resource_mut::<me_script::SceneSwitchQueue>().request(me_script::SceneSwitchTarget::Index(1)));
-    assert!(crate::scene_switch::advance_with(&mut app.world, |_, _| Ok(())));
+    assert_eq!(crate::scene_switch::advance_with(&mut app.world, |_, _| Ok(())), Some(me_scene::scene_switch::SceneChangeKind::Single));
     assert_eq!(engine(&app.world).active_voice_count(), 0);
     assert_eq!(engine(&app.world).active_mixer_snapshot().1, "CombatFocus");
     app.tick_fixed_once();

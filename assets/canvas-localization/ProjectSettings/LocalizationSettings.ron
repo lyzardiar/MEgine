@@ -1,0 +1,11 @@
+(
+    schema_version: 1,
+    default_locale: "en-US",
+    supported_locales: ["en-US", "fr-FR", "zh-CN", "zh-TW"],
+    startup_policy: DefaultLocale,
+    fallback_chains: {"zh-TW": ["zh-CN"]},
+    tables: [
+        (guid: Some(((155, 80, 227, 20, 45, 17, 88, 169, 164, 192, 24, 247, 61, 34, 181, 3))), path: "assets/tables/UiQuest.loctable.ron"),
+        (guid: Some(((21, 195, 181, 237, 223, 223, 81, 225, 184, 174, 159, 87, 98, 238, 244, 59))), path: "assets/tables/Controls.loctable.ron"),
+    ],
+)

@@ -538,8 +538,8 @@ fn dispatch(world: &mut World, owner: Entity, binding: InputTextBinding, text: &
     match binding {
         InputTextBinding::None => {}
         InputTextBinding::SyncText { target_name, prefix } => {
-            if let Some(target) = named_target::<UiText>(world, &target_name) && let Some(mut target) = world.get_mut::<UiText>(target) {
-                target.text = prefix + text;
+            if let Some(target) = named_target::<UiText>(world, &target_name) {
+                me_scene::localization::set_literal_text(world, target, prefix + text);
             }
         }
         InputTextBinding::ScriptCallback { fn_name } => {

@@ -9,6 +9,7 @@ mod anim_events;
 pub use anim_events::*;
 mod canvas_controls;
 mod canvas_group;
+pub mod localization_api;
 pub mod codegen;
 #[cfg(not(target_arch = "wasm32"))]
 mod debug_control;
@@ -101,6 +102,7 @@ pub use schema::{ScriptSchemaCache, query_script_schema};
 pub use session::{ScriptPreflightError, ScriptSessionMode, ScriptSessionOptions, ScriptSessionStartError, begin_play_session, call_canvas_action, call_canvas_input, call_canvas_entity_click, call_canvas_entity_value, call_canvas_global_callback, call_canvas_global_input, call_canvas_global_value, dispatch_canvas_click, drain_canvas_value_events, end_play_session, preflight, sync_canvas_value_session, sync_play_session};
 pub use session::dispatch_canvas_link_click;
 pub use session::{PreparedPlaySession, prepare_play_session};
+pub use session::{activate_scene_entities, destroy_scene_entities};
 pub use sourcemap::{SourceMapError, SourceMapV3};
 #[cfg(not(target_arch = "wasm32"))]
 pub use vm::QuickJsVm;

@@ -32,10 +32,16 @@ pub fn initialize_particle_simulation_3d(world: &mut World) -> Result<(), Invali
     reset_particle_simulation_3d(world);
     let simulation = ParticleSimulation3D::new(world.resource::<Time>().fixed_step_seconds())?;
     world.insert_resource(ParticleRuntime3D { simulation });
+    sync_particle_simulation_3d(world);
+    Ok(())
+}
+
+/// Update emitter membership without stepping surviving simulations.
+pub fn sync_particle_simulation_3d(world: &mut World) {
+    if !world.contains_resource::<ParticleRuntime3D>() { return; }
     world.run_system_once(|mut runtime: ResMut<ParticleRuntime3D>, emitters: EmitterQuery, hierarchy: SceneHierarchy| {
         runtime.sync(&emitters, &hierarchy);
     }).expect("particle initialization has a ParticleRuntime3D resource");
-    Ok(())
 }
 
 pub fn reset_particle_simulation_3d(world: &mut World) { world.remove_resource::<ParticleRuntime3D>(); }
