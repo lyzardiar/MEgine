@@ -28,6 +28,26 @@ def require(condition, message):
 def trace(row):
     return [e["message"][len("additive-probe:"):] for e in row["events"] if e["message"].startswith("additive-probe:") and not e["message"].startswith("additive-probe:api:")]
 
+def reconcile_render(directory):
+    base = json.loads((directory / "render/base/render-residency.json").read_text(encoding="utf-8"))
+    shared = json.loads((directory / "render/shared/render-residency.json").read_text(encoding="utf-8"))
+    require(len(base) == 2 and [r["scene"] for r in base] == ["Sanctum", "Outpost"], "base round trip missing")
+    require(all(r["resident_count"] == 1 and len(r["slots"]) == 1 for r in base) and base[0]["slots"] != base[1]["slots"], "base exclusive texture drift")
+    require(shared["upload_error"]["code"] == "SceneCorruptOrUnsupported" and "scene texture upload" in shared["upload_error"]["message"] and shared["failure_active_scene"] == "assets/scenes/Outpost.mscene.ron" and shared["failure_on_destroy_calls"] == 0 and shared["failure_identical_frame"] is True and shared["clicks_after_failure"] == 2, "GPU failure state drift")
+    slot = shared["shared_slot"]
+    previous = shared["failure_identical_slots"]
+    require(len(previous) == 2 and slot in previous, "initial shared texture missing")
+    steps = shared["steps"]
+    require(len(steps) == 8, "shared round trips missing")
+    counts = {}
+    for i, row in enumerate(steps):
+        name = ("Sanctum", "Outpost")[i % 2]
+        require(row["scene"] == name and row["resident_count"] == 2 and len(row["slots"]) == 2 and slot in row["slots"], "shared residency drift")
+        require([x for x in previous if x in row["slots"]] == [slot], "exclusive texture not released")
+        require(row["entities"] > 0 and counts.setdefault(name, row["entities"]) == row["entities"], "entity count grew")
+        require(row["badge_rgba"] == ([233, 41, 85, 255] if name == "Sanctum" else [36, 127, 255, 255]) and row["shared_rgba"] == [80, 205, 122, 255], "render pixels drift")
+        previous = row["slots"]
+
 def reconcile(report, role):
     require(report.get("schemaVersion") == 1 and report.get("host") == role and report.get("passed") is True, "invalid report header")
     expected = [(case, name) for case, names in STEPS.items() for name in names.split()]
@@ -54,8 +74,14 @@ def reconcile(report, role):
             b, a = copy.deepcopy(before), copy.deepcopy(after)
             b["runtimeError"] = a["runtimeError"]
             require(b == a, name + ": state drift")
+            require(trace(row) == [], name + ": unexpected lifecycle events")
         if name in ERRORS: require(after["runtimeError"]["code"] == ERRORS[name], name + ": wrong error")
         if name == "startup": require(trace(row) == INIT, "startup event order")
+        if name in {"increment-main", "increment-preserved-main"}:
+            require(after["mainScriptCount"] == before["mainScriptCount"] + 1, name + ": counter drift")
+            b = copy.deepcopy(before)
+            b["mainScriptCount"] = after["mainScriptCount"]
+            require(b == after and trace(row) == ["count:Outpost:" + str(after["mainScriptCount"])], name + ": state or event drift")
         if name.startswith("load-") or name == "reload-by-path":
             if name not in {"load-main-as-additive"}:
                 require(trace(row) == LOAD, name + ": load event order")
@@ -63,10 +89,12 @@ def reconcile(report, role):
                 require(main["localId"] == overlay["localId"] and main["recordId"] != overlay["recordId"] and main["handle"] != overlay["handle"] and main["instanceGeneration"] != overlay["instanceGeneration"], name + ": identity isolation")
                 require(all(overlay["handle"] != h and overlay["instanceGeneration"] != g for h, g in retired), name + ": retired identity reused")
                 require(after["mainScriptCount"] == before["mainScriptCount"] and all(entities.get(k) == v for k,v in before["entities"].items()), name + ": main state drift")
+                require(before["additive"] is None and after["additive"]["name"] == "Additive" and after["entityCount"] - before["entityCount"] == len(entities) - len(before["entities"]) > 0, name + ": entity count drift")
         if name in {"unload-and-reentry", "unload-again", "unload-third-cycle", "unload-after-rejected-preflight"}:
             require(trace(row) == UNLOAD, name + ": unload event order")
             retired.extend((v["handle"], v["instanceGeneration"]) for k,v in before["entities"].items() if k not in entities)
             require(after["mainScriptCount"] == before["mainScriptCount"] and all(before["entities"].get(k) == v for k,v in entities.items()), name + ": main state drift")
+            require(before["additive"]["name"] == "Additive" and after["additive"] is None and before["entityCount"] - after["entityCount"] == len(before["entities"]) - len(entities) > 0, name + ": entity count drift")
         if name == "single-success-with-additive": require(trace(row) == UNLOAD + DESTROY + ["awake:Sanctum", "enable:Sanctum", "start:Sanctum", "firstTick:Sanctum"] and after["main"]["name"] == "Sanctum" and after["additive"] is None, "Single event order or state")
         if name == "single-return": require(trace(row) == ["disable:Sanctum", "destroy:Sanctum"] + INIT and after["main"]["name"] == "Outpost", "Single return")
         previous = after
