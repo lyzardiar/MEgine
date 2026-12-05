@@ -4,7 +4,7 @@
 
 - 当前任务分支包含几何与行键 `1c0bdbb`、场景归档与 Prefab `147d712`、运行池与输入 `b52562b`、QuickJS `6cdbdaf`、作者工具 `54724a7`、回放入口及资产 `a48ec85`，以及场景与行模板夹具 `f9b407a`。`e1d82b0` 同步了当时的主干。
 - `crates/me-ui/src/virtual_list_{math,identity}.rs` 提供闭式可见窗口、同帧钳制和稳定键对账。`crates/me-ui-bridge/src/canvas_virtual_list.rs` 和 `canvas_virtual_list/` 管理行实例复用与帧重建。`canvas_virtual_list_input.rs` 保留同窗重排的实体与代次，清理过期按压、焦点、IME 和浮层，并按最小滚动跟焦。集成时补充手柄十字键断言，运行池主文件为 479 行。
-- `crates/me-scene/src/format/legacy/v57.rs` 冻结 `MSCENE57`，虚拟列表分片首次使用 `MSCENE58`，集成后写入 `MSCENE59`。`crates/me-scene/src/canvas_virtual_list.rs`、`virtual_list_template.rs`、`format/virtual_list.rs` 与 Prefab 模块覆盖模板双遍克隆、引用重映射、断链与瞬态隔离。`crates/me-script/src/virtual_list_api/` 和 `virtual_list_api.rs` 提供原生 QuickJS 行数据与生命周期接口。
+- `crates/me-scene/src/format/legacy/v57.rs` 冻结 `MSCENE57`，虚拟列表分片首次使用 `MSCENE58`。与拖放主干合入后的归档写入 `MSCENE60`。`crates/me-scene/src/canvas_virtual_list.rs`、`virtual_list_template.rs`、`format/virtual_list.rs` 与 Prefab 模块覆盖模板双遍克隆、引用重映射、断链与瞬态隔离。`crates/me-script/src/virtual_list_api/` 和 `virtual_list_api.rs` 提供原生 QuickJS 行数据与生命周期接口。
 - `crates/me-editor/src/inspector_virtual_list.rs`、`inspector_virtual_list_actions.rs`、`canvas_virtual_list_gizmos.rs` 接入四处创建入口、Inspector、事务、Scene 2D 预览和 Play/Stop。`crates/me-editor/src/headless_virtual_list.rs` 与 `crates/me-player/src/canvas_events.rs` 接入双端验证。`assets/canvas-virtual-list/` 包括固定场景、Prefab、JS 和两份事件 RON，五个侧车的版本、导入类型及 GUID 与 §4.1 一致。
 
 ## 本轮定向检查
@@ -63,3 +63,30 @@ $out = 'tmp/docs-artifacts/task_62f34ec1'
 复审日志归档在主工作区 `G:/work/github/MEgine/tmp/docs-artifacts/task_62f34ec1/merge-recheck/`。`runtime-final.log` 的 SHA-256 为 `c3595587cf57b45945667ddec52ea36ad8e982bdfd5726819d15c0ef2f333eda`，`mscene58-final.log` 的 SHA-256 为 `fc33d8d615f9f36fda173bc6ebad4b66e6e63b1cc34daedc4c4e0bcf474cd71b`。
 
 复核时远端 `rewrite/v2` 为 `090f747`，仍写 `MSCENE58`。`git merge-tree --write-tree origin/rewrite/v2 HEAD` 退出 0，本候选继续写入 `MSCENE59`。交付记录提交仅更新本文，测试输入对应 `9b50280`。
+
+## 拖放与渲染纹理作者入口合入复验
+
+`02c6709b4f35165ff5625cae0ad5e3f54a263730` 以 `git merge -X ignore-cr-at-eol rewrite/v2` 合入 `2fc3cef1f0c7173ab7e5b4e6d06fe23bd944274c`，解决 68 个冲突并保留 `81edccf`、`b44e550` 的提交与回执。
+
+- `crates/me-scene/src/format.rs`、`format/binary.rs` 顺延写入版本到 `MSCENE60`。`format/legacy/v57.rs` 和 `format/legacy/v58.rs` 分派读取 `MSCENE57`、渲染纹理和虚拟列表两种 `MSCENE58`、拖放 `MSCENE59`。冻结的 `MSCENE59` 实体字段按主干核对，81 个字段的顺序与类型一致。两种 `MSCENE58` 同时校验归档字节与实体数组到根对象的边界。
+- `crates/me-editor/src/controls.rs`、`inspector_canvas_control_actions/drag.rs`、`panels.rs`、`scene_ops.rs` 保留渲染纹理资产拖放、虚拟列表 Prefab 拖放、两种数值拖动事务、Hierarchy 徽章和 Stop 清理。
+- `crates/me-ui-bridge/src/canvas_input.rs`、`canvas_drag_input.rs`、`canvas_pointer.rs` 合并滚轮、指针、文本、IME 与拖放输入。场景事务、Prefab 引用和 `crates/me-script/src/callback.rs` 同时注册虚拟列表与拖放路径。
+- 72 个受影响的 Rust 文件通过 `rustfmt --edition 2024 --config skip_children=true --emit stdout` 语法解析，退出 0。`git diff --cached --check`、`git merge-tree --write-tree origin/rewrite/v2 HEAD`、`git diff --check origin/rewrite/v2...HEAD` 均退出 0。提交钩子检查 26 个包，45 条文件行数软警告。资产检查 119 项，缺失、未跟踪和错误均为 0。
+
+`02c6709` 的 `cargo check --locked -p me-editor --message-format=short` 退出 101。场景与桥接库完成类型检查，编辑器在 `headless_virtual_list/authoring.rs` 和 `inspector_virtual_list.rs` 各报告一处 E0502。`a8f650dfc4ee55c6eaf7c6194419c6eef9523fe2` 调整预设断言的借用顺序，并在修改 UI 树前释放查找迭代器。原始错误见 `editor-check.log`。
+
+复验排队期间，`rewrite/v2` 推进到渲染纹理运行链路候选 `c8f74b27713e395f042da5b2b2bcae33961c6bc3`。`4de7fbdb2d2bfe6995802cf0144f84e5c0d74110` 合入该主干，保留 `crates/me-script/src/host_api/staging.rs` 中虚拟列表、拖放和渲染纹理写入分派。冲突文件语法解析与合入预检均退出 0。归档仍写入 `MSCENE60`。
+
+首轮归档测试构建正常解析 `me-script` 接口，随后因测试夹具对冻结根类型使用未实现的 `Default` 而退出 101，未执行用例。原始错误见 `archive.log`。`eeb37ec70c1268ee9b5f079edb871d8da4aae72d` 显式初始化 `MSCENE59` 夹具根字段，该提交只改动测试夹具。
+
+日志位于主工作区 `G:/work/github/MEgine/tmp/docs-artifacts/task_62f34ec1/merge-mscene60/`。
+
+| 验证命令 | `eeb37ec` 实测结果 | 日志 |
+| --- | --- | --- |
+| `cargo check --locked -p me-editor --message-format=short` | 退出 0。剩余未使用依赖、导入及成员告警。 | `editor-check-retry.log` |
+| `cargo test --locked -q -p me-ui-bridge --test canvas_virtual_list_runtime --config profile.test.package.me-script.opt-level=1` | 7 通过，0 失败，退出 0。覆盖边界和同帧钳制、稳定键与两种重排释放、过期按压、IME 与浮层回收及导航跟焦。 | `runtime.log` |
+| `cargo test --locked -q -p me-scene --lib --config profile.test.package.me-script.opt-level=1 -- mscene58_preserves_both_parent_layouts virtual_list_upgrade_reads_mscene57_scroll_rect_without_changes render_texture_v57_ron_and_bin_use_public_loaders render_texture_v58_bin_preserves_bindings previous_archives_and_new_bindings_roundtrip` | 5 通过，0 失败，退出 0。保留 `MSCENE57` 的 ScrollRect 和 UiImage、两种 `MSCENE58` 的虚拟列表和渲染纹理字段，以及拖放 `MSCENE59` 的放置区、拖放来源和纹理绑定。写入 `MSCENE60` 后重新解码与写入前的场景数据相等。 | `archive-retry.log` |
+
+`editor-check-retry.log` 的 SHA-256 为 `4ce1a18e0b1d76db313d8db7875369c78aa54871f1d0011d6aeccabbfb1ee1b8`。`runtime.log` 的 SHA-256 为 `55837a3b06bc4436a28cafce8ad4ca16de0b10d5f95872c872b7a4ccb563453f`。`archive-retry.log` 的 SHA-256 为 `44ced5d2689451708e78a755daddfdf1b44dbd3c81fbda0c31c452ff6cbbd1d2`。
+
+最新预检基线为 `origin/rewrite/v2@bc663066325c53f3b70fd8ac081ef70cc5fa8bbb`，主干仍写入 `MSCENE59`。候选的 `git merge-tree --write-tree origin/rewrite/v2 HEAD` 与 `git diff --check origin/rewrite/v2...HEAD` 均退出 0。冻结 Release 的双端无头矩阵与像素验证待本单签收后由 `task_eb874c17` 执行。
