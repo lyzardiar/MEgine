@@ -74,7 +74,7 @@ pub(super) fn resolve(group: &SerializedLodGroup, target: impl Fn(u64) -> Option
 }
 
 pub(crate) fn reserve_missing_ids(world: &mut World, occupied: &mut HashSet<u64>) {
-    occupied.extend(world.query::<&LodGroup>().iter(world).flat_map(|group| &group.levels).flat_map(|level| &level.members).filter_map(|member| match *member {
+    occupied.extend(world.query_filtered::<&LodGroup, Without<crate::TransientSceneEntity>>().iter(world).flat_map(|group| &group.levels).flat_map(|level| &level.members).filter_map(|member| match *member {
         LodMemberRef::Missing(id) => Some(id),
         LodMemberRef::Resolved { entity, stable_id } if !live_target(world, entity, stable_id) => Some(stable_id),
         _ => None,
@@ -116,7 +116,7 @@ pub(crate) fn rebind_world(world: &mut World, entities: &HashMap<u64, Entity>) {
 }
 
 pub(crate) fn prepare_removal(world: &mut World, removed: Entity) {
-    if scene_record_id(world, removed).is_none() && world.query::<&LodGroup>().iter(world).flat_map(|group| &group.levels)
+    if scene_record_id(world, removed).is_none() && world.query_filtered::<&LodGroup, Without<crate::TransientSceneEntity>>().iter(world).flat_map(|group| &group.levels)
         .any(|level| level.members.contains(&LodMemberRef::Resolved { entity: removed, stable_id: removed.to_bits() }))
     {
         crate::record_keys::assign_document_ids(world);
@@ -134,7 +134,7 @@ impl RemovedLodGroup {
         let own = world.get::<LodGroup>(entity).cloned();
         let stable_id = record_id(world, entity);
         let mut references = Vec::new();
-        for (owner, mut group) in world.query::<(Entity, &mut LodGroup)>().iter_mut(world) {
+        for (owner, mut group) in world.query_filtered::<(Entity, &mut LodGroup), Without<crate::TransientSceneEntity>>().iter_mut(world) {
             if owner == entity { continue; }
             for (level_index, level) in group.bypass_change_detection().levels.iter_mut().enumerate() {
                 for (index, member) in level.members.iter_mut().enumerate() {

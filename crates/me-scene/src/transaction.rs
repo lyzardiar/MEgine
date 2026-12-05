@@ -7,6 +7,8 @@
 mod canvas_transaction;
 mod history;
 mod dry_run;
+mod transient;
+pub(crate) use transient::reject_transient;
 mod reverse;
 use reverse::reverse_ops;
 #[path = "audio_transaction.rs"]
@@ -94,6 +96,8 @@ use std::collections::HashMap;
 pub enum TxError {
     #[error("entity {0} does not exist or was despawned")]
     UnknownEntity(u64),
+    #[error("cannot edit transient scene entity {0}")]
+    TransientEntityUnsupported(u64),
     #[error("invalid Prefab instance root for entity {0}")]
     InvalidPrefabRoot(u64),
     #[error("cannot delete Prefab child member {0}")]
@@ -439,6 +443,7 @@ impl TransactionLog {
         world: &mut World,
         mut batch: TransactionBatch,
     ) -> Result<(u64, Vec<Entity>), TxError> {
+        for op in &batch.ops { transient::validate(world, op)?; }
         prefab_transaction::preflight_topology(world, &batch.ops)?;
         preflight_mixed_patches(world, &batch.ops, false)?;
         camera_follow_transaction::preflight(world, &batch.ops)?;
@@ -562,6 +567,7 @@ impl TransactionLog {
             self.undo_stack.push(self.redo_stack.pop().expect("checked transaction"));
             return Ok(label);
         }
+        for op in &tx.forward_ops { transient::validate(world, op)?; }
         prefab_transaction::preflight_topology(world, &tx.forward_ops)?;
         preflight_mixed_patches(world, &tx.forward_ops, true)?;
         camera_follow_transaction::preflight(world, &tx.forward_ops)?;

@@ -1,5 +1,6 @@
 use crate::{CanvasGroup, HierarchyOrder, RectTransform, RuntimeCanvasEntityBinding, SceneActive, SceneName, ScrollMovementType, ScrollRect, ScrollbarAxis, UiButton, UiCanvas, UiDropdown, UiImage, UiInputField, UiNavigation, UiScrollbar, UiSlider, UiText, UiToggle, UiToggleGroup};
 use bevy_ecs::prelude::*;
+use crate::{TransientSceneEntity, UiVirtualList};
 use me_ecs::ParentEntity;
 
 /// Find the first live named group. Groups without an assigned hierarchy order follow ordered groups.
@@ -43,6 +44,8 @@ pub enum CanvasBindingSlot {
     SliderTargetGraphic,
     ScrollbarHandle,
     ScrollbarScrollRect,
+    VirtualListScrollRect,
+    VirtualListRowTemplate,
     ToggleGroup,
     ToggleGraphic,
     ToggleTargetGraphic,
@@ -69,6 +72,13 @@ pub enum CanvasBindingError {
     ScrollRectViewportInvalid,
     ScrollRectContentInvalid,
     ScrollbarInsideContent,
+    TransientTarget,
+    VirtualListSelfContainment,
+    VirtualListTemplateTooLarge,
+    VirtualListTemplateContainsList,
+    VirtualListTemplateContainsCanvas,
+    ContentLayoutConflict,
+    NestingConflict,
 }
 
 /// A scrollbar's compatible ScrollRect and the entities that supply its layout.
@@ -90,16 +100,18 @@ pub fn resolve_scrollbar_scroll_rect(world: &World, owner: Entity) -> Result<Opt
 }
 
 impl CanvasBindingSlot {
-    pub(crate) const ALL: [Self; 20] = [Self::ScrollViewport, Self::ScrollContent, Self::InputText, Self::InputPlaceholder,
+    pub(crate) const ALL: [Self; 22] = [Self::ScrollViewport, Self::ScrollContent, Self::InputText, Self::InputPlaceholder,
         Self::FirstSelected, Self::SelectOnUp, Self::SelectOnDown, Self::SelectOnLeft, Self::SelectOnRight,
         Self::SliderFill, Self::SliderHandle, Self::SliderTargetGraphic,
-        Self::ScrollbarHandle, Self::ScrollbarScrollRect,
+        Self::ScrollbarHandle, Self::ScrollbarScrollRect, Self::VirtualListScrollRect, Self::VirtualListRowTemplate,
         Self::ToggleGroup, Self::ToggleGraphic, Self::ToggleTargetGraphic,
         Self::DropdownCaptionText, Self::DropdownCaptionImage, Self::DropdownTargetGraphic,
     ];
 
     pub fn binding(self, world: &World, owner: Entity) -> Option<RuntimeCanvasEntityBinding> {
         match self {
+            Self::VirtualListScrollRect => Some(world.get::<UiVirtualList>(owner)?.scroll_rect),
+            Self::VirtualListRowTemplate => Some(world.get::<UiVirtualList>(owner)?.row_template),
             Self::ScrollViewport => Some(world.get::<ScrollRect>(owner)?.viewport),
             Self::ScrollContent => Some(world.get::<ScrollRect>(owner)?.content),
             Self::InputText => Some(world.get::<UiInputField>(owner)?.text_entity),
@@ -130,10 +142,11 @@ impl CanvasBindingSlot {
         Ok(target)
     }
 
-    fn resolve_binding(self, world: &World, owner: Entity) -> Result<Entity, CanvasBindingError> {
+    pub(crate) fn resolve_binding(self, world: &World, owner: Entity) -> Result<Entity, CanvasBindingError> {
         let binding = self.binding(world, owner).ok_or(CanvasBindingError::ComponentMissing)?;
         match binding {
-            RuntimeCanvasEntityBinding::Unassigned if self == Self::ScrollViewport => Ok(owner),
+            RuntimeCanvasEntityBinding::Unassigned if self == Self::ScrollViewport
+                || self == Self::VirtualListScrollRect && world.get::<ScrollRect>(owner).is_some() => Ok(owner),
             RuntimeCanvasEntityBinding::Unassigned => Err(CanvasBindingError::Unassigned),
             RuntimeCanvasEntityBinding::Missing(id) => Err(CanvasBindingError::Missing(id)),
             RuntimeCanvasEntityBinding::Entity { entity, .. } if world.get_entity(entity).is_ok() => Ok(entity),
@@ -144,6 +157,8 @@ impl CanvasBindingSlot {
     /// Use for an Inspector pick or drop. Invalid saved bindings remain available for repair.
     pub fn validate_target(self, world: &World, owner: Entity, target: Entity) -> Result<(), CanvasBindingError> {
         match self {
+            Self::VirtualListScrollRect => return crate::virtual_list_topology::validate_scroll(world, owner, target).map(|_| ()),
+            Self::VirtualListRowTemplate => return crate::virtual_list_topology::validate_template(world, owner, target),
             Self::ScrollbarHandle => return validate_scrollbar_handle(world, owner, target),
             Self::ScrollbarScrollRect => return validate_scrollbar_scroll_rect(world, owner, target).map(|_| ()),
             _ => {}
@@ -203,6 +218,8 @@ impl CanvasBindingSlot {
             Self::SliderHandle => { if let Some(mut component) = world.get_mut::<UiSlider>(owner) { component.handle_rect = binding; } }
             Self::SliderTargetGraphic => { if let Some(mut component) = world.get_mut::<UiSlider>(owner) { component.target_graphic = binding; } }
             Self::ScrollbarHandle => { if let Some(mut component) = world.get_mut::<UiScrollbar>(owner) { component.handle_rect = binding; } }
+            Self::VirtualListScrollRect => { if let Some(mut component) = world.get_mut::<UiVirtualList>(owner) { component.scroll_rect = binding; } }
+            Self::VirtualListRowTemplate => { if let Some(mut component) = world.get_mut::<UiVirtualList>(owner) { component.row_template = binding; } }
             Self::ScrollbarScrollRect => { if let Some(mut component) = world.get_mut::<UiScrollbar>(owner) { component.scroll_rect = binding; } }
             Self::SelectOnUp | Self::SelectOnDown | Self::SelectOnLeft | Self::SelectOnRight => {
                 if let Some(mut navigation) = world.get_mut::<UiNavigation>(owner) { *self.navigation_binding(&mut navigation) = binding; }
@@ -222,27 +239,29 @@ impl CanvasBindingSlot {
 
     pub(crate) fn matching(self, world: &mut World, target: Entity) -> Vec<(Entity, u64)> {
         match self {
+            Self::VirtualListScrollRect | Self::VirtualListRowTemplate => world.query_filtered::<Entity, (With<UiVirtualList>, Without<TransientSceneEntity>)>().iter(world)
+                .filter_map(|owner| matching(owner, self.binding(world, owner)?, target)).collect(),
             Self::ScrollViewport | Self::ScrollContent => {
-                world.query::<(Entity, &ScrollRect)>().iter(world).filter_map(|(owner, scroll)| {
+                world.query_filtered::<(Entity, &ScrollRect), Without<TransientSceneEntity>>().iter(world).filter_map(|(owner, scroll)| {
                     matching(owner, if self == Self::ScrollViewport { scroll.viewport } else { scroll.content }, target)
                 }).collect()
             }
             Self::InputText | Self::InputPlaceholder => {
-                world.query::<(Entity, &UiInputField)>().iter(world).filter_map(|(owner, input)| {
+                world.query_filtered::<(Entity, &UiInputField), Without<TransientSceneEntity>>().iter(world).filter_map(|(owner, input)| {
                     matching(owner, if self == Self::InputText { input.text_entity } else { input.placeholder_entity }, target)
                 }).collect()
             }
-            Self::FirstSelected => world.query::<(Entity, &UiCanvas)>().iter(world)
+            Self::FirstSelected => world.query_filtered::<(Entity, &UiCanvas), Without<TransientSceneEntity>>().iter(world)
                 .filter_map(|(owner, canvas)| matching(owner, canvas.first_selected, target)).collect(),
-            Self::DropdownCaptionText | Self::DropdownCaptionImage | Self::DropdownTargetGraphic => world.query_filtered::<Entity, With<UiDropdown>>().iter(world)
+            Self::DropdownCaptionText | Self::DropdownCaptionImage | Self::DropdownTargetGraphic => world.query_filtered::<Entity, (With<UiDropdown>, Without<TransientSceneEntity>)>().iter(world)
                 .filter_map(|owner| matching(owner, self.binding(world, owner)?, target)).collect(),
-            Self::ToggleGroup | Self::ToggleGraphic | Self::ToggleTargetGraphic => world.query_filtered::<Entity, With<UiToggle>>().iter(world)
+            Self::ToggleGroup | Self::ToggleGraphic | Self::ToggleTargetGraphic => world.query_filtered::<Entity, (With<UiToggle>, Without<TransientSceneEntity>)>().iter(world)
                 .filter_map(|owner| matching(owner, self.binding(world, owner)?, target)).collect(),
-            Self::SliderFill | Self::SliderHandle | Self::SliderTargetGraphic => world.query_filtered::<Entity, With<UiSlider>>().iter(world)
+            Self::SliderFill | Self::SliderHandle | Self::SliderTargetGraphic => world.query_filtered::<Entity, (With<UiSlider>, Without<TransientSceneEntity>)>().iter(world)
                 .filter_map(|owner| matching(owner, self.binding(world, owner)?, target)).collect(),
-            Self::ScrollbarHandle | Self::ScrollbarScrollRect => world.query_filtered::<Entity, With<UiScrollbar>>().iter(world)
+            Self::ScrollbarHandle | Self::ScrollbarScrollRect => world.query_filtered::<Entity, (With<UiScrollbar>, Without<TransientSceneEntity>)>().iter(world)
                 .filter_map(|owner| matching(owner, self.binding(world, owner)?, target)).collect(),
-            Self::SelectOnUp | Self::SelectOnDown | Self::SelectOnLeft | Self::SelectOnRight => world.query_filtered::<Entity, With<UiNavigation>>().iter(world)
+            Self::SelectOnUp | Self::SelectOnDown | Self::SelectOnLeft | Self::SelectOnRight => world.query_filtered::<Entity, (With<UiNavigation>, Without<TransientSceneEntity>)>().iter(world)
                 .filter_map(|owner| matching(owner, self.binding(world, owner)?, target)).collect(),
         }
     }
@@ -306,10 +325,10 @@ fn find_ancestor(world: &World, mut entity: Entity, predicate: impl Fn(Entity) -
     None
 }
 
-fn canvas_root(world: &World, entity: Entity) -> Option<Entity> {
+pub(crate) fn canvas_root(world: &World, entity: Entity) -> Option<Entity> {
     find_ancestor(world, entity, |entity| world.get::<UiCanvas>(entity).is_some())
 }
 
-fn in_subtree(world: &World, entity: Entity, root: Entity) -> bool {
+pub(crate) fn in_subtree(world: &World, entity: Entity, root: Entity) -> bool {
     find_ancestor(world, entity, |entity| entity == root).is_some()
 }

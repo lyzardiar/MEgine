@@ -40,7 +40,7 @@ fn live_target(world: &World, entity: Entity, stable_id: u64) -> bool {
 }
 
 pub(crate) fn reserve_missing_ids(world: &mut World, occupied: &mut HashSet<u64>) {
-    occupied.extend(world.query::<&CompositeMember2D>().iter(world).filter_map(|member| match member.group {
+    occupied.extend(world.query_filtered::<&CompositeMember2D, Without<crate::TransientSceneEntity>>().iter(world).filter_map(|member| match member.group {
         RuntimeBodyBinding::Missing(id) => Some(id),
         RuntimeBodyBinding::Entity { entity, stable_id } if !live_target(world, entity, stable_id) => Some(stable_id),
         _ => None,
@@ -87,7 +87,7 @@ impl DetachedMembers {
     pub(crate) fn prepare_removal(world: &mut World, group: Entity) {
         if world.get::<CompositeCollider2D>(group).is_none() { return; }
         let id = record_id(world, group);
-        if scene_record_id(world, group).is_none() && world.query::<&CompositeMember2D>().iter(world)
+        if scene_record_id(world, group).is_none() && world.query_filtered::<&CompositeMember2D, Without<crate::TransientSceneEntity>>().iter(world)
             .any(|member| member.group == RuntimeBodyBinding::Entity { entity: group, stable_id: id })
         {
             crate::record_keys::assign_document_ids(world);
@@ -98,7 +98,7 @@ impl DetachedMembers {
         if world.get::<CompositeCollider2D>(group).is_none() { return Self::default(); }
         let id = record_id(world, group);
         let mut detached = Vec::new();
-        for (owner, mut member) in world.query::<(Entity, &mut CompositeMember2D)>().iter_mut(world) {
+        for (owner, mut member) in world.query_filtered::<(Entity, &mut CompositeMember2D), Without<crate::TransientSceneEntity>>().iter_mut(world) {
             if owner != group && member.group == (RuntimeBodyBinding::Entity { entity: group, stable_id: id }) {
                 member.group = RuntimeBodyBinding::Missing(id);
                 detached.push((owner, id));
