@@ -79,4 +79,3 @@ Windows 包清单启动项为烘焙场景 `scenes/MixerVerify.mscene.bin`，包�
 - Player 输出 `SceneMetaMissing: scenes\MixerVerify.mscene.bin: expected a scene sidecar`，但退出 0 且 PCM 对账通过；提示来自 `crates/me-project/src/scene_list.rs:193`，包 manifest 的 startup_scene 指向烘焙场景，需排查包内 sidecar 告警，不将退出 0 当作告警不存在。
 - AMX-DESK-01：物理声卡试听交叉淡化、原生拖拽停靠缩放、USB 热插拔、蓝牙热插拔均未执行；本任务禁止前台 GUI／键鼠注入，且物理音频外设不可由无头探针模拟为真实设备。离屏几何与设备失效模拟如上，不能替代这些原生实测。
 - 资产包为临时产物，供本次复核；不提交原始图像、WAV、JSON 或包。初次 Editor 输出使用共享绝对路径时退出 1（output must be within tmp/docs-artifacts），改用工作树相对路径后通过。
-
