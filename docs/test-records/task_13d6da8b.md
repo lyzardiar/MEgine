@@ -16,8 +16,9 @@
 | 对本单 14 个 Rust 源文件运行 `rustfmt --edition 2024 --config skip_children=true --emit stdout <file>` | 退出 0。语法解析通过。 |
 | `npm run check:asset-meta` | 退出 0。118 项受支持资产，缺失或未跟踪 sidecar 与其他错误均为 0。 |
 | `git diff --cached --check` 与 `git diff --cached --name-status -- docs` | 退出 0。文档暂存区仅含本记录。 |
+| ActionArena 场景静态核对 | 退出 0。66 个场景节点的名称与 ID 唯一，发现两个 2 px 直角倒计时、两个标记取消目标和三个冲突按钮。 |
 | `cargo check -p me-editor --message-format=short` | 初次退出 1，`feedback.rs:19` 的 `wgpu` 路径触发 E0433。已改为 `me_gpu::wgpu`，由下列离屏命令复核编译。 |
-| `cargo run -q -p me-editor --message-format=short -- --nographics --verify-input-actions tmp/docs-artifacts/task_13d6da8b --capture-input-actions-ui --width 1280 --height 720` | 已入共享构建队列，登记时无退出码。 |
+| `cargo run -q -p me-editor --message-format=short -- --nographics --verify-input-actions tmp/docs-artifacts/task_13d6da8b --capture-input-actions-ui --width 1280 --height 720` | 编译和链接完成。首次运行退出 1，Windows Debug 主线程栈溢出，未生成抓帧。验证入口已改用 8 MiB 栈的无头工作线程，同命令重试已入队。 |
 
 ## 待批次验证
 

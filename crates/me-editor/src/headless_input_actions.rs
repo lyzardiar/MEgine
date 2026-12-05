@@ -27,9 +27,12 @@ pub(crate) fn run_if_requested(args: &[String]) -> Option<VerifyResult> {
     let index = args.iter().position(|arg| arg == "--verify-input-actions")?;
     Some((|| {
         require(args.iter().any(|arg| arg == "--nographics"), "--verify-input-actions requires --nographics")?;
-        let output = args.get(index + 1).filter(|arg| !arg.starts_with("--")).ok_or("--verify-input-actions requires an output directory")?;
+        let output = args.get(index + 1).filter(|arg| !arg.starts_with("--")).ok_or("--verify-input-actions requires an output directory")?.clone();
         let size = [dimension(args, "--width", 1280)?, dimension(args, "--height", 720)?];
-        verify(Path::new(output), size, args.iter().any(|arg| arg == "--capture-input-actions-ui"))
+        let capture = args.iter().any(|arg| arg == "--capture-input-actions-ui");
+        std::thread::Builder::new().name("input-actions-verification".into()).stack_size(8 * 1024 * 1024)
+            .spawn(move || verify(Path::new(&output), size, capture).map_err(|error| error.to_string()))?
+            .join().map_err(|_| "Input Actions verification panicked")?.map_err(Into::into)
     })())
 }
 
