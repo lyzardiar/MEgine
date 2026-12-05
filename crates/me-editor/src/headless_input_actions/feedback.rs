@@ -16,7 +16,7 @@ impl<'a> Run<'a> {
     pub(super) fn new(output: &'a Path, capture: bool) -> VerifyResult<Self> {
         let compositor = if capture {
             let gpu = me_gpu::GpuDevice::new_headless(me_gpu::GpuDeviceConfig::default())?;
-            Some(EditorCompositor::new(gpu, wgpu::TextureFormat::Rgba8UnormSrgb))
+            Some(EditorCompositor::new(gpu, me_gpu::wgpu::TextureFormat::Rgba8UnormSrgb))
         } else { None };
         Ok(Self { output, compositor })
     }

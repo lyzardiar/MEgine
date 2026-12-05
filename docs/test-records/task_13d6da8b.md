@@ -16,7 +16,7 @@
 | 对本单 14 个 Rust 源文件运行 `rustfmt --edition 2024 --config skip_children=true --emit stdout <file>` | 退出 0。语法解析通过。 |
 | `npm run check:asset-meta` | 退出 0。118 项受支持资产，缺失或未跟踪 sidecar 与其他错误均为 0。 |
 | `git diff --cached --check` 与 `git diff --cached --name-status -- docs` | 退出 0。文档暂存区仅含本记录。 |
-| `cargo check -p me-editor --message-format=short` | 已入共享构建队列，登记时无退出码。 |
+| `cargo check -p me-editor --message-format=short` | 初次退出 1，`feedback.rs:19` 的 `wgpu` 路径触发 E0433。已改为 `me_gpu::wgpu`，由下列离屏命令复核编译。 |
 | `cargo run -q -p me-editor --message-format=short -- --nographics --verify-input-actions tmp/docs-artifacts/task_13d6da8b --capture-input-actions-ui --width 1280 --height 720` | 已入共享构建队列，登记时无退出码。 |
 
 ## 待批次验证
