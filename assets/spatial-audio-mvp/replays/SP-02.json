@@ -1,0 +1,36 @@
+{
+  "version": 1,
+  "sources": [100, 101],
+  "steps": [
+    {
+      "step": 1,
+      "label": "SP-02a",
+      "ops": [
+        {"op": "set_position", "record_id": 10, "position": [0, 0, 0]},
+        {"op": "set_position", "record_id": 100, "position": [6, 0, 0]},
+        {"op": "set_yaw", "record_id": 10, "degrees": 0}
+      ]
+    },
+    {
+      "step": 2,
+      "label": "SP-02b",
+      "ops": [
+        {"op": "set_yaw", "record_id": 10, "degrees": 90}
+      ]
+    },
+    {
+      "step": 3,
+      "label": "SP-02c",
+      "ops": [
+        {"op": "set_yaw", "record_id": 10, "degrees": 180}
+      ]
+    },
+    {
+      "step": 4,
+      "label": "SP-02d",
+      "ops": [
+        {"op": "set_yaw", "record_id": 10, "degrees": -90}
+      ]
+    }
+  ]
+}

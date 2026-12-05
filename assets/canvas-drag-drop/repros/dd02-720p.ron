@@ -1,0 +1,19 @@
+// Step 0 is the initial layout. Each top-level entry advances one replay step.
+[
+    Press(200.0, 240.0), // DD02.1
+    Move(860.0, 260.0), // DD02.2
+    Release(860.0, 260.0), // DD02.3
+    Press(200.0, 240.0), // DD02.4
+    Move(1000.0, 280.0), // DD02.5
+    Move(1120.0, 280.0), // DD02.6
+    Release(1120.0, 280.0), // DD02.7
+    Press(320.0, 240.0), // DD02.8
+    Move(336.0, 240.0), // DD02.9
+    Release(336.0, 240.0), // DD02.10
+    Key(B), // DD02.11
+    Press(200.0, 240.0), // DD02.12
+    Move(520.0, 280.0), // DD02.13
+    Move(600.0, 280.0), // DD02.14
+    Move(680.0, 280.0), // DD02.15
+    Release(680.0, 280.0), // DD02.16
+]

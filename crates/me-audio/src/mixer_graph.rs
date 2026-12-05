@@ -40,6 +40,7 @@ pub(crate) struct Mixer {
     pub asset: AudioMixerAsset,
     pub status: AudioDeviceStatus,
     pub snapshot: usize,
+    pub snapshot_from: Option<String>,
     pub solo: BTreeSet<MixerGroupId>,
     render: Arc<Mutex<RenderMix>>,
     control: Arc<RenderControl>,
@@ -108,6 +109,7 @@ impl Mixer {
         };
         Ok(Self {
             scene, tracks, output, asset, status, snapshot, render, control, slots, writer,
+            snapshot_from: resume.and_then(|old| old.snapshot_from.clone()),
             solo: resume.map_or_else(BTreeSet::new, |old| old.solo.clone()),
             commands: resume.map_or([GroupCommand::default(); MAX_MIXER_GROUPS], |old| old.commands),
             serial: resume.map_or(0, |old| old.serial), dirty: true,
@@ -141,6 +143,23 @@ impl Mixer {
         self.commands.iter().enumerate().any(|(slot, cmd)| {
             if render.applied(slot) == cmd.serial { render.transitioning(slot) } else { cmd.snapshot && cmd.snapshot_frames != 0 }
         })
+    }
+
+    pub fn snapshot_progress(&self) -> Option<(f32, MixerCurve)> {
+        self.commands.iter().enumerate().find_map(|(slot, cmd)| {
+            if !cmd.snapshot || cmd.snapshot_frames == 0 { return None; }
+            let progress = if self.control.applied(slot) == cmd.serial { self.control.snapshot_progress(slot) } else { 0.0 };
+            (progress < 1.0).then_some((progress, cmd.curve))
+        })
+    }
+
+    pub fn group_live_gain(&self, id: MixerGroupId) -> Option<f32> {
+        let slot = self.slot(id)?;
+        let cmd = self.commands[slot];
+        if self.control.applied(slot) != cmd.serial && cmd.snapshot_frames.max(cmd.volume_frames).max(cmd.mute_frames) == 0 {
+            return self.group_state(id).map(|state| if state.muted { 0.0 } else { state.volume });
+        }
+        Some(self.control.gain(slot))
     }
 
     fn next_serial(&mut self) -> u64 { self.serial += 1; self.dirty = true; self.serial }
