@@ -1,0 +1,31 @@
+(
+    schema_version: 7, name: "BlendInterrupt", entities: [
+        (
+            stable_id: 1, name: "Camera", tag: "", parent_id: None, sibling_index: 1, active: true,
+            translation: (0.0, 0.0, 10.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            camera: Some((projection: Orthographic, orthographic_size: 4.5, clear_flags: SolidColor,
+                fov_y_degrees: 60.0, near: 0.1, far: 100.0, clear_color: (0.0, 0.0, 0.0, 1.0), active: true, pixel_perfect_2d: None)),
+        ),
+        (
+            stable_id: 2, name: "Animation", tag: "", parent_id: None, sibling_index: 2, active: true,
+            translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            animation_player_2d: Some((
+                driver: Animator((guid: ((45, 64, 113, 58, 252, 140, 190, 62, 189, 38, 22, 109, 1, 33, 26, 157)), path: "assets/animator-blend-2d/Animations/BlendInterrupt.controller.ron")),
+                enabled: true, play_on_awake: true, speed: 1.0,
+                bindings: [(slot: 2, target: Entity(11))],
+            )),
+        ),
+        (
+            stable_id: 10, name: "Overlay", tag: "", parent_id: None, sibling_index: 5, active: true,
+            translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            rect_transform: Some((anchor_min: (0.0, 0.0), anchor_max: (1.0, 1.0), size_delta: (0.0, 0.0))),
+            ui_canvas: Some((render_mode: ScreenSpaceOverlay, scale_mode: ConstantPixelSize, scale_factor: 1.0)),
+        ),
+        (
+            stable_id: 11, name: "HudCard", tag: "", parent_id: Some(10), sibling_index: 1, active: true,
+            translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            rect_transform: Some((anchor_min: (0.5, 0.40), anchor_max: (0.5, 0.40), pivot: (0.5, 0.5), anchored_position: (0.0, 0.0), size_delta: (32.0, 24.0))),
+            ui_image: Some((sprite_guid: Some(((135, 204, 18, 196, 120, 229, 41, 219, 168, 141, 239, 232, 76, 129, 45, 184))), sprite_path: "assets/animator-blend-2d/BlendSheet.png", sprite_slice_id: 1, color: (1.0, 1.0, 1.0, 1.0), raycast_target: false)),
+        ),
+    ],
+)

@@ -1,0 +1,11 @@
+(
+    version: 1, name: "Calm", ticks_per_second: 60, duration_ticks: 60, wrap_mode: Loop,
+    tracks: [
+        (slot: 1, kind: SpriteFrame(keys: [(tick: 0, value: (sprite_guid: ((135, 204, 18, 196, 120, 229, 41, 219, 168, 141, 239, 232, 76, 129, 45, 184)), sprite_path: "assets/animator-blend-2d/BlendSheet.png", sprite_slice_id: 1)), (tick: 30, value: (sprite_guid: ((135, 204, 18, 196, 120, 229, 41, 219, 168, 141, 239, 232, 76, 129, 45, 184)), sprite_path: "assets/animator-blend-2d/BlendSheet.png", sprite_slice_id: 2))])),
+        (slot: 1, kind: SpriteRgb(interpolation: Linear, keys: [(tick: 0, value: (1.0, 1.0, 1.0))])),
+        (slot: 1, kind: SpriteOpacity(interpolation: Linear, keys: [(tick: 0, value: 1.0)])),
+        (slot: 2, kind: ImageRgb(interpolation: Linear, keys: [(tick: 0, value: (1.0, 0.0, 0.0))])),
+        (slot: 2, kind: ImageOpacity(interpolation: Linear, keys: [(tick: 0, value: 0.2)])),
+        (slot: 2, kind: AnchoredPosition(interpolation: Linear, keys: [(tick: 0, value: (0.0, 0.0)), (tick: 60, value: (60.0, 0.0))])),
+    ],
+)

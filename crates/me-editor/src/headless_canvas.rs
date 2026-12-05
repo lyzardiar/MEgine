@@ -20,6 +20,8 @@ mod animated_tiles;
 mod atlas;
 #[path = "headless_anim2d.rs"]
 pub(crate) mod anim2d;
+#[path = "headless_anim2d_blend.rs"]
+pub(crate) mod anim2d_blend;
 #[path = "headless_skinning_2d.rs"]
 mod skinning_2d;
 #[path = "headless_skinning_2d/swap.rs"]
