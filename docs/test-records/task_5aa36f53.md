@@ -27,3 +27,14 @@
 - 同一 Player 对 RI08 新包执行 `--project <ri08-cooked-rework> --scene assets/scenes/RI08.mscene.bin --frames 0 --width 640 --height 360 --headless-capture <ri08-cooked-rework.png>` 退出 0、draws=0，仅证明加载。旧 `release-7c1ab50/archive-probe.exe <archive-rework>` 退出 101：旧 MSCENE44 与缺字段 RON 的 32/64/128 Hz 默认值检查通过，但读取本轮保存件时提示 `unsupported scene schema version 48`；日志 SHA-256 `fd29bc376ec2d789d0f8280f030b9d04e5a280989a81b313c3b9110986066a1d`。该探针是旧候选编译物，不代表 406a21d 解码器。**本次 RI-08 旧档与保存件及新 Cook 全字段等值尚未得到同源探针实测，不能签收该项**；需程序提供与 406a21d 同源的字段审计探针并重跑此输入。原有 RI-06、线框和旧探针证据保留在上文。
 
 视觉交接路径仍为上文同一冻结 Editor、`ri06-editor/` 与 `composite-play/`；未收到 task_2f63ff5f 的签收回执。业务源码未修改。
+
+## RI-08 同源探针对账及最终汇总
+
+本节替代上文“同源探针实测尚未得到”及“尚未收到视觉签收”的旧状态。按制作人最新要求复用候选和既有四个 Cook 包，不重新构建或 Cook。当前工作树 HEAD `f807503b43777c73525fb2fecf27deca1c42487a`，本地 `origin/rewrite/v2` 指向 `ec54a54b068b8c5e3315105944e832068375e73d`；本记录只签收指定 406a21d 候选，不能外推到最新主干。
+
+- 核对候选清单、三端、两个冻结旧档、初始／保存 RON、两个归档 Cook BIN、RI-06 和复合线框回执、探针命令回执共 14 项 SHA-256，全部与已有记录相符；独立计算实际 `cooked-rework-1/assets/scenes/Main.mscene.bin` 与 `ri08-cooked-rework/assets/scenes/RI08.mscene.bin` 的 SHA-256，分别为 `7e0113c4729682b4878ac07f6c62566821b121a9b7bb2996f117eec62fe8957f`、`474d87208998eccef71561546d21c059dc89743931791014bdff48b661bffeff`，与探针输入的对应 Cook 文件相同。相机 Cook BIN 指纹 `ac678a2b40c019db1575d419ffd2c3c615ee85c8ee6d36ae844e37f3c51cabe3` 也匹配。
+- 前置 `task_cd13a4e5` 的同源探针使用 406a21d 的 `me-scene`；其定向构建、运行退出码均为 0，命令和原始回执见 `G:/work/github/MEgine/tmp/docs-artifacts/task_cd13a4e5/commands.json`（SHA-256 `9b440e9cfc5aaf1a1ccc00dfe2f015e15805aa3e068664b21c1156534b55a852`）及 `run.log`。逐字段报告 `report.json` SHA-256 `0d45257484321987c36e34e3643a707156e3939c77a869333c144932d781eae9`，本次读取 `passed=true`，共 671 字段、零差异。完整输入指纹与复现命令见 `docs/test-records/task_cd13a4e5.md`。
+- 冻结 MSCENE44 对缺字段 RON：81 字段零差异，刚体插值默认 `None`；两种旧档在 32／64／128 Hz 分别各 3／5／7 帧，合计 30 个样本，显示位姿等于权威位姿。初始 RON 仅将 stable ID 101 的 `interpolation` 从 `None` 改为 `Interpolate` 后与 schema 48 保存 RON 比较：82 字段零差异，其他场景和物理字段保持一致。RI08 保存 RON 对 Cook BIN：82 字段零差异；Main 源 RON 对 Cook BIN：426 字段零差异，四个刚体插值均为 `None`。完整字段路径及实际值见上述报告。
+- 保留上文四次 Cook、Player 物理四组各 91 帧、Cook 相机 61 帧逐项一致、双端 26 会话及 RI-06／Play 线框原始回执与退出码。`task_2f63ff5f` 已使用同一 Editor 和 RI-06／RI-08 图像签收，记录提交 `746407b9baf7f8f422c72f7f0ddec5e610f01f26`；Editor、帧报告及复合回执指纹与本单一致。候选及图像路径见上文交接段。
+
+本次快速检查为指纹与报告复核，退出 0；没有重跑宿主或修改业务源码。相机 Cook 回放覆盖 Case01，35 项相机回归使用源项目，范围按上文记录；其他最新主干变更需另行按批次验证。
