@@ -250,9 +250,6 @@ impl EditorState {
         self.refresh_canvas_reference(app);
         self.log_canvas_diagnostics(app);
         let mut tree = crate::workspace::layout_inspector_focus(app, self, |app, state| crate::workspace::build_live_editor_ui_tree(app, state, width, height));
-        if crate::inspector_skin2d::scroll_to_issue(&tree, self) {
-            tree = crate::workspace::build_live_editor_ui_tree(app, self, width, height);
-        }
         let mut paint = collect(&tree);
         let slot = paint.viewports.iter().find(|slot| slot.view_id == 2).map(|slot| slot.rect);
         let prior = app.world.resource::<CanvasRuntime>().frame().view().map(|view| view.viewport);

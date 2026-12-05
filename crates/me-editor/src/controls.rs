@@ -685,6 +685,7 @@ impl EditorInputController {
         if crate::inspector_particle_2d::collision::popup::press(&name, state, app) { return; }
         if crate::physics_2d::popup_press(&name, state, app) { return; }
         if crate::physics_2d::is_joint_control(&name) || state.canvas_controls.focus.is_some() { state.focus_panel = FocusPanel::Inspector; }
+        if name == "PlayButton" && state.is_playing { state.canvas_controls.focus = Some(name.clone()); }
 
         // Clicking a cascading Submenu header toggles/opens its flyout without closing the root menu!
         if let Some(sub) = name.strip_prefix("MenuSub_") {

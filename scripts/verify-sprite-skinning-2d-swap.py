@@ -234,7 +234,7 @@ class Run:
         self.info = info
         self.commands = []
         self.checks = []
-        self.bins = binaries(args.binary_dir)
+        self.bins = binaries(args.binary_dir, ("me-editor",)) if args.editor_probes_only else binaries(args.binary_dir)
         self.baseline = None if args.baseline_dir is None else binaries(args.baseline_dir, ("me-editor", "me-player"))
         self.frozen = {str(path): sha256(path) for path in [*self.bins.values(), *(self.baseline or {}).values()]}
         self.output.mkdir(parents=True, exist_ok=False)
@@ -420,18 +420,37 @@ def inspection(run, narrow):
     schedule(directory, sources, editor=True)
     states = {row["checkpoint"]: row for row in records(directory, "inspector")}
     expected = {"edit-root", "edit-member", "select-root-focus", "tab-forward", "tab-reverse", "play-f0-member", "play-f0-root",
-                "pause-f14-queued", "play-f15-member", "play-f15-root", "play-f16-member", "play-f16-root",
-                "pre-stop-queued", "stop-root", "stop-member"}
+                "pause-f14-queued", "pause-f14-root", "play-f15-member", "play-f15-root", "play-f16-member", "play-f16-root",
+                "pre-stop-queued", "stop-root", "stop-member", "restart-f0-root", "restart-f0-member"}
     require(expected <= states.keys(), "Inspector screenshots or interaction checkpoints are missing")
     for key in expected:
         width = states[key]["width"]
         require((190 <= width <= 205) if narrow else (width >= 320), f"{key}: Inspector width {width}")
         require(rgba(directory / f"{key}.png").size == ((880, 640) if narrow else (1600, 900)), f"{key}: wrong capture size")
-    for checkpoint, pattern in {"pause-f14-queued": "Queued", "play-f15-member": "Applied", "play-f16-member": "Rejected",
-                                "pre-stop-queued": "Queued"}.items():
+    for checkpoint, pattern in {"pause-f14-queued": "Queued", "pause-f14-root": "Queued", "play-f15-member": "Applied",
+                                "play-f16-member": "Rejected", "play-f16-root": "Rejected", "pre-stop-queued": "Queued",
+                                "restart-f0-root": "Cyan #201", "restart-f0-member": "Cyan #201"}.items():
         text = " ".join(control["text"] or "" for control in states[checkpoint]["controls"])
         require(pattern in text, f"{checkpoint}: missing visible {pattern} state")
+    for entity, checkpoint in ((2, "restart-f0-root"), (4, "restart-f0-member")):
+        require(states[checkpoint]["selected_id"] == entity, f"{checkpoint}: wrong Inspector entity")
+    visibility = records(directory, "rejection-visibility")
+    require({row["checkpoint"] for row in visibility} == {"play-f16-root", "play-f16-member"},
+            "missing F16 root or member rejection evidence")
+    require(all(row["visible"] and row["error_pixels"] > 0 for row in visibility), "F16 rejection line clipped")
+    focus = records(directory, "focus")
+    clicks = records(directory, "child-click")
+    require({row["phase"] for row in focus if row["input"] == "Shift+Tab"} >=
+            {"edit-root", "edit-member", "edit-independent", "play-root", "play-member", "pause-root", "pause-member",
+             "stop-root", "stop-member"}, "missing reverse focus chains")
+    require({row["phase"]: row["focus"] for row in focus if row["input"] == "Ctrl+P"} ==
+            {"stop-restored-selection": "Fold_SkinSwapRoot", "stop-same-member": "SkinSwapAuthorPart"}, "wrong Stop focus")
+    require([row["selected_id"] for row in clicks if "expected_id" in row] == [3, 2, 4], "wrong navigation click targets")
+    toolbar = [row for row in clicks if row.get("action") == "Stop"]
+    require(len(toolbar) == 1 and toolbar[0]["focus"] == "PlayButton" and not toolbar[0]["playing"], "toolbar Stop lost focus")
     return {"checkpoints": sorted(states), "width": states["edit-member"]["width"],
+            "steps_sha256": sha256(directory / "steps.jsonl"), "focus_steps": len(focus), "child_clicks": len(clicks),
+            "visible_rejection_lines": len(visibility),
             "focus": {key: states[key]["focus"] for key in ("tab-forward", "tab-reverse")}}
 
 
@@ -477,9 +496,11 @@ def version(run):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--fixture-only", action="store_true")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--fixture-only", action="store_true")
+    mode.add_argument("--editor-probes-only", action="store_true", help="run SW-05 at both widths using me-editor alone")
     parser.add_argument("--fixture-root", type=Path, default=ROOT, help="checkout containing the fixture and its standalone checker")
-    parser.add_argument("--binary-dir", type=Path, help="directory containing frozen me-cli, me-editor and me-player")
+    parser.add_argument("--binary-dir", type=Path, help="directory containing the frozen binaries for the selected mode")
     parser.add_argument("--commit", help="Git SHA that produced the frozen candidate")
     parser.add_argument("--baseline-dir", type=Path, help="frozen implementation-preceding Editor and Player for SW-04")
     parser.add_argument("--baseline-commit", help="Git SHA that produced the SW-04 baseline")
@@ -501,7 +522,9 @@ def main():
         if args.fixture_only:
             return 0
         run = Run(args, info)
-        if run.check("engine-info", lambda: version(run)) is not None:
+        if args.editor_probes_only:
+            run.version = "2.0.0-alpha.0"
+        elif run.check("engine-info", lambda: version(run)) is not None:
             run.check("SW-01 dual replay", lambda: main_replay(run))
             for label in FAULTS:
                 run.check(f"SW-02 {label}", lambda: fault_case(run, label))
@@ -511,8 +534,9 @@ def main():
                 run.check("SW-04 baseline RGBA", lambda: legacy(run))
             else:
                 run.checks.append({"name": "SW-04 baseline RGBA", "status": "not-run", "detail": "baseline directory and SHA absent"})
+        if hasattr(run, "version"):
             for narrow in (False, True):
-                run.check(f"SW-05 {'200px' if narrow else 'regular'} Inspector evidence", lambda: inspection(run, narrow))
+                run.check(f"SW-05 {'200px' if narrow else '340px'} Inspector evidence", lambda: inspection(run, narrow))
         return run.finish()
     except (ValueError, OSError) as error:
         print(f"FAIL {error}")
