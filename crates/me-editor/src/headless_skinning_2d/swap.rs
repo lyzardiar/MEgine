@@ -326,11 +326,11 @@ fn play(editor: &mut Verification, output: &Path, log: &mut File, inspect: bool)
             game(editor, replay::SIZE)?.save(output.join("pause-f14.png"))?;
             replay::record(log, "paused", step(editor, root)?)?;
             if inspect {
-                reveal_status(editor, "SkinSwap::Member::Queued");
+                reveal_status(editor, &["SkinSwap::Member::Queued"]);
                 inspector(editor, output, log, "pause-f14-queued")?;
                 select(editor, "Swap Root");
                 let queued = sleeve_status(editor, "Queued");
-                reveal_status(editor, &queued);
+                reveal_status(editor, &[&queued]);
                 inspector(editor, output, log, "pause-f14-root")?;
                 select(editor, "Sleeve");
             }
@@ -345,13 +345,13 @@ fn play(editor: &mut Verification, output: &Path, log: &mut File, inspect: bool)
         replay::record(log, if frame <= 30 { "frame" } else { "queue-check" }, step(editor, root)?)?;
         if inspect && [0, 15, 16].contains(&frame) {
             if frame == 0 { focus_chain(editor, log, "pause-member", MEMBER_PLAY)?; }
-            if frame == 16 { reveal_status(editor, "SkinSwap::Member::Result"); }
+            if frame == 16 { reveal_status(editor, &["SkinSwap::Member::Result"]); }
             inspector(editor, output, log, &format!("play-f{frame}-member"))?;
             select(editor, "Swap Root");
             if frame == 0 { root_chain(editor, log, "pause-root")?; }
             if frame == 16 {
                 let rejected = sleeve_status(editor, "Result");
-                reveal_status(editor, &rejected);
+                reveal_status(editor, &[&rejected]);
             }
             inspector(editor, output, log, &format!("play-f{frame}-root"))?;
             select(editor, "Sleeve");
@@ -385,13 +385,17 @@ fn play(editor: &mut Verification, output: &Path, log: &mut File, inspect: bool)
     }
     click(editor, "PlayButton");
     let root = replay::root(&mut editor.app.world)?;
+    if inspect {
+        select(editor, "Swap Root");
+        let [badge, sleeve] = restart_root_rows(editor);
+        reveal_status(editor, &[&badge, &sleeve]);
+    }
     let frame = step(editor, root)?;
     replay::record(log, "restart", frame)?;
     if inspect {
-        select(editor, "Swap Root");
         inspector(editor, output, log, "restart-f0-root")?;
         select(editor, "Sleeve");
-        reveal_status(editor, "SkinSwap::Member::Active");
+        reveal_status(editor, &["SkinSwap::Member::Active"]);
         inspector(editor, output, log, "restart-f0-member")?;
     }
     replay::record(log, "stop", json!({"selected_id": replay::ROOT, "author": 201, "edit_tick": restored.tick, "undo": saved.0, "redo": saved.1, "dirty": saved.2}))?;
@@ -422,6 +426,10 @@ fn sleeve_status(editor: &mut Verification, suffix: &str) -> String {
     format!("SkinSwap::Category20::{}::{suffix}", editor.entity("Sleeve").to_bits())
 }
 
+fn restart_root_rows(editor: &mut Verification) -> [String; 2] {
+    [format!("SkinSwap::Category10::{}::Active", editor.entity("Badge").to_bits()), sleeve_status(editor, "Active")]
+}
+
 fn status_lines<'a>(tree: &'a UiTree, id: &str) -> Vec<(&'a str, &'a str, UiRect)> {
     let prefix = format!("{id}::line_");
     tree.iter().filter_map(|(_, node)| {
@@ -431,12 +439,11 @@ fn status_lines<'a>(tree: &'a UiTree, id: &str) -> Vec<(&'a str, &'a str, UiRect
     }).collect()
 }
 
-fn reveal_status(editor: &mut Verification, id: &str) {
+fn reveal_status(editor: &mut Verification, ids: &[&str]) {
     let tree = editor.tree();
     let body = rect(&tree, "InspectorBody");
-    let first = rect(&tree, id);
-    let lines = status_lines(&tree, id);
-    if lines.iter().any(|&(_, _, line)| !inside(body, line)) {
+    let first = rect(&tree, ids[0]);
+    if ids.iter().flat_map(|id| status_lines(&tree, id)).any(|(_, _, line)| !inside(body, line)) {
         editor.state.insp_scroll = (editor.state.insp_scroll + first.y - body.y - 24.0).max(0.0);
     }
 }
@@ -464,6 +471,34 @@ fn inspector(editor: &mut Verification, output: &Path, log: &mut File, checkpoin
     let image = editor.capture(&output.join(format!("{checkpoint}.png")))?;
     replay::record(log, "inspector", json!({"checkpoint": checkpoint, "width": body.width, "focus": editor.state.canvas_controls.focus,
         "selected_id": selected_id(editor), "controls": controls}))?;
+    if checkpoint == "restart-f0-root" {
+        assert_eq!(selected_id(editor), Some(replay::ROOT));
+        let frame = slot([image.width(), image.height()]);
+        for (id, (member, part)) in restart_root_rows(editor).into_iter().zip([("Badge", "Green #101"), ("Sleeve", "Cyan #201")]) {
+            let prefix = id.strip_suffix("::Active").unwrap();
+            assert!(status_lines(&tree, &format!("{prefix}::Queued")).is_empty() && status_lines(&tree, &format!("{prefix}::Result")).is_empty(),
+                "{checkpoint}: {member} still shows request state");
+            let lines = status_lines(&tree, &id);
+            let text = lines.iter().map(|&(_, text, _)| text).collect::<Vec<_>>().join(" ");
+            assert_eq!(text, format!("Active Part · {part}"), "{checkpoint}: wrong {member} Active Part");
+            for (line, text, r) in lines {
+                let visible = inside(body, r) && inside(frame, r);
+                let ink = if visible {
+                    // Sample the value end of each rendered line, past the shared Active Part caption.
+                    (r.y.ceil() as u32..(r.y + r.height).floor() as u32).flat_map(|y|
+                        ((r.x + r.width * 0.65).ceil() as u32..(r.x + r.width).floor() as u32).map(move |x| (x, y)))
+                        .filter(|&(x, y)| {
+                            let [red, green, blue, _] = image.get_pixel(x, y).0;
+                            red.min(green).min(blue) > 145 && red.max(green).max(blue) - red.min(green).min(blue) <= 12
+                        }).count()
+                } else { 0 };
+                replay::record(log, "restart-root-visibility", json!({"checkpoint": checkpoint, "member": member, "part": part,
+                    "line": line, "text": text, "rect": [r.x, r.y, r.width, r.height], "body": [body.x, body.y, body.width, body.height],
+                    "visible": visible, "value_pixels": ink}))?;
+                assert!(visible && ink > 0, "{checkpoint}: {member} line {line} is clipped or missing from the rendered frame");
+            }
+        }
+    }
     if checkpoint.starts_with("play-f16-") {
         let member = checkpoint.ends_with("-member");
         assert_eq!(selected_id(editor), Some(if member { 4 } else { replay::ROOT }));

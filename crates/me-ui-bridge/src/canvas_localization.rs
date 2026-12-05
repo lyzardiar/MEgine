@@ -18,6 +18,7 @@ pub struct ResolvedCanvasTexts {
     catalog: Option<Arc<Catalog>>,
     locale: String,
     warning_count: usize,
+    locale_publications: u64,
 }
 
 struct TextEntry {
@@ -29,9 +30,22 @@ struct TextEntry {
 impl ResolvedCanvasTexts {
     pub fn get(&self, entity: Entity) -> Option<&Resolution> { self.texts.get(&entity).map(|entry| &entry.result) }
     pub fn option(&self, entity: Entity, index: usize) -> Option<&Resolution> { self.options.get(&(entity, index)) }
+    pub fn locale_publications(&self) -> u64 { self.locale_publications }
     pub fn warning_count(&self) -> usize { self.warning_count }
 }
 
+
+/// Sample the layout used by plain localized Canvas text at its solved width.
+pub fn plain_text_layout(world: &World, frame: &crate::CanvasFrame, entity: Entity) -> Option<Arc<me_ui::CachedLayout>> {
+    let text = world.get::<UiText>(entity)?;
+    let display = effective_ui_text(world, entity)?;
+    let width = frame.effective_layout_rect(entity)?.size().x;
+    Some(frame.shape_font_text(entity, display, text.font_size, crate::canvas_content_fit::canvas_text_layout(text, false), Some(width), false))
+}
+
+pub fn plain_text_lines<'a>(display: &'a str, layout: &me_ui::CachedLayout) -> Vec<(&'a str, f32)> {
+    layout.lines().map(|(bytes, width, _)| (&display[bytes], width)).collect()
+}
 
 pub fn effective_ui_text(world: &World, entity: Entity) -> Option<&str> {
     let text = world.get::<UiText>(entity)?;
@@ -118,6 +132,7 @@ pub fn refresh(world: &mut World) {
     let mut texts = world.remove_resource::<ResolvedCanvasTexts>().unwrap_or_default();
     let recalculate = texts.catalog.as_ref().is_none_or(|old| !Arc::ptr_eq(old, &catalog)) || locale != texts.locale;
     texts.catalog = Some(catalog.clone());
+    texts.locale_publications += u64::from(locale != texts.locale);
     texts.locale.clone_from(&locale);
     texts.texts.retain(|entity, _| world.get::<UiText>(*entity).is_some() && world.get::<LocalizedTextBinding>(*entity).is_some_and(|binding| binding.enabled));
     for (entity, binding, text) in world.query::<(Entity, &LocalizedTextBinding, &UiText)>().iter(world) {
