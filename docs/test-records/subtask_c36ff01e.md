@@ -14,9 +14,9 @@
 | `node --check crates/me-script/src/host_api.js` | 退出 0。 |
 | Node 注入测试宿主，检查列表参数转发、上下文默认目标、空结果与身份深冻结 | 退出 0。 |
 | `python scripts/check-arch.py` | 退出 0。26 个包通过，45 条文件行数软上限告警。`me-script` 依赖表无 `serde_json`。 |
-| `cargo check -p me-script --message-format=short` | 已提交受管队列，等待结果。 |
-| `cargo test -p me-script -q virtual_list_` | 已提交受管队列，等待结果。 |
-| `cargo test -p me-scene -q virtual_list_script_` | 已提交受管队列，等待结果。隔离候选包含同轮 `vl-scene` 源码。 |
+| `cargo check -p me-script --message-format=short` | 退出 0。 |
+| `cargo test -p me-script -q virtual_list_` | 首轮退出 1，2 通过、1 失败。首个故障会停用行为实例，已为各回滚探针独立创建实例并提交重测。 |
+| `cargo test -p me-scene -q virtual_list_script_` | 首轮退出 1，未进入用例。已修正适配中的 `TextEdit` 类型名。隔离快照同时报告 `vl-scene` 旧档转换缺 `ui_virtual_list`、`Without` 未导入及测试映射类型缺标注，集成以同轮修复后的提交为准。 |
 
 ## 合入与批次验证
 

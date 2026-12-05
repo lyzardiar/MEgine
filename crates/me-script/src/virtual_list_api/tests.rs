@@ -76,17 +76,20 @@ fn virtual_list_stages_ordered_writes_and_discards_a_faulting_callback() {
         ("b".into(), ScriptVirtualRowValue::Bool(false)), ("s".into(), ScriptVirtualRowValue::Text("汉".into())),
         ("c".into(), ScriptVirtualRowValue::Color([1., 0., 0., 1.])), ("icon".into(), ScriptVirtualRowValue::Sprite { guid: None, path: "icon".into(), slice_id: 2 }),
     ]));
+    let initial_rows = rows.clone();
     let mut queue = app.world.resource_mut::<VirtualListScriptQueue>();
     assert_eq!(queue.drain_scrolls().into_iter().map(|request| request.target).collect::<Vec<_>>(), [
         VirtualListScrollTarget::Index(1, VirtualListScrollAlign::End), VirtualListScrollTarget::Key("a".into(), VirtualListScrollAlign::Nearest), VirtualListScrollTarget::Offset(2.),
     ]);
     assert!(queue.take_data_cause(list).is_some());
     for mode in 1..=7 {
-        call_canvas_entity_click(&mut app.world, list, mode);
+        // A fault retires this slot, so each rollback probe needs its own behavior instance.
+        let subject = app.world.spawn((Rows(initial_rows.clone()), ScriptComponents::from_slots(vec![slot(1, "assets/list.js")], 2))).id();
+        call_canvas_entity_click(&mut app.world, subject, mode);
         let entries = logs(&mut app.world);
-        if mode > 1 { assert!(entries.iter().any(|entry| entry.message == "RangeError"), "{entries:?}"); }
-        assert!(entries.iter().any(|entry| entry.fault_kind == Some(ScriptFaultKind::RuntimeException)), "{entries:?}");
-        assert_eq!(app.world.get::<Rows>(list).unwrap().0[1].key, "a");
+        if mode > 1 { assert!(entries.iter().any(|entry| entry.message == "RangeError"), "mode {mode}: {entries:?}"); }
+        assert!(entries.iter().any(|entry| entry.fault_kind == Some(ScriptFaultKind::RuntimeException)), "mode {mode}: {entries:?}");
+        assert_eq!(app.world.get::<Rows>(subject).unwrap().0, initial_rows);
         assert!(app.world.resource_mut::<VirtualListScriptQueue>().drain_scrolls().is_empty());
     }
 }

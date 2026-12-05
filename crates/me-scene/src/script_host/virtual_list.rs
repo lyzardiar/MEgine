@@ -6,6 +6,8 @@ use me_script::virtual_list_api::{ScriptVirtualRowIdentity, ScriptVirtualRowReco
 use me_ui::virtual_list_math::MAX_VIRTUAL_LIST_ITEMS;
 use std::collections::{HashMap, HashSet};
 
+const _: () = assert!(MAX_VIRTUAL_LIST_ITEMS == me_script::virtual_list_api::MAX_SCRIPT_VIRTUAL_LIST_ITEMS);
+
 pub(super) fn count(world: &World, list: Entity) -> Option<usize> {
     let authored = world.get::<UiVirtualList>(list)?;
     Some(world.get::<VirtualListRuntimeData>(list).map_or_else(|| static_count(authored), |data| data.items.len()))
@@ -65,7 +67,7 @@ pub(super) fn find_child(world: &World, row: Entity, name: &str) -> Option<Entit
 pub(super) fn password_mask(world: &World, control: Entity, text: &str) -> Option<String> {
     let field = world.get::<UiInputField>(control)?;
     (field.content_type == InputContentType::Password).then(|| {
-        me_ui::text_edit::TextEditState::default().display(text, me_ui::text_edit::InputContentType::Password, true).text
+        me_ui::text_edit::TextEdit::default().display(text, me_ui::text_edit::InputContentType::Password, true).text
     })
 }
 
@@ -208,6 +210,8 @@ mod tests {
         assert_eq!(find_child(&world, row, "Button"), Some(nested));
         assert_eq!(find_child(&world, list, "Button"), None);
         assert_eq!(identity(&world, nested).unwrap().row_entity, row);
+        world.entity_mut(nested).insert(UiInputField { content_type: InputContentType::Password, ..Default::default() });
+        assert_eq!(password_mask(&world, nested, "私密").as_deref(), Some("••"));
         world.entity_mut(list).insert(SceneActive(false));
         assert_eq!(identity(&world, nested), None);
     }
