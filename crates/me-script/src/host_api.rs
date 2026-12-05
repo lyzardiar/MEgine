@@ -98,6 +98,13 @@ pub trait ScriptHostAdapter {
     /// Replacing options also refreshes the selection and caption silently and returns no changes.
     /// The script host queues notifications after commit; this method must never dispatch callbacks.
     fn apply_canvas_control(&self, _world: &mut World, _entity: Entity, _command: CanvasControlCommand) -> Vec<CanvasValueChange> { Vec::new() }
+
+    fn virtual_list_count(&self, _world: &World, _list: Entity) -> Option<usize> { None }
+    fn virtual_list_keys(&self, _world: &World, _list: Entity) -> Option<std::collections::HashSet<String>> { None }
+    fn virtual_row_identity(&self, _world: &World, _target: Entity) -> Option<crate::virtual_list_api::ScriptVirtualRowIdentity> { None }
+    fn find_virtual_row_child(&self, _world: &World, _row: Entity, _name: &str) -> Option<Entity> { None }
+    fn apply_virtual_list(&self, _world: &mut World, _list: Entity, _command: crate::virtual_list_api::VirtualListCommand) -> bool { false }
+    fn virtual_row_password_mask(&self, _world: &World, _control: Entity, _text: &str) -> Option<String> { None }
 }
 
 #[derive(Default)]

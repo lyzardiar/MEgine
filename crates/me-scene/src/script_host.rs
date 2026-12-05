@@ -16,6 +16,7 @@ use me_script::{ScriptAudioCommand, ScriptAudioCurve, ScriptAudioGroup};
 
 mod physics_3d;
 mod joints_3d;
+mod virtual_list;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod audio_tests;
 
@@ -103,6 +104,13 @@ mod tests {
 }
 
 impl ScriptHostAdapter for SceneScriptHost {
+    fn virtual_list_count(&self, world: &World, list: Entity) -> Option<usize> { virtual_list::count(world, list) }
+    fn virtual_list_keys(&self, world: &World, list: Entity) -> Option<std::collections::HashSet<String>> { virtual_list::keys(world, list) }
+    fn virtual_row_identity(&self, world: &World, target: Entity) -> Option<me_script::virtual_list_api::ScriptVirtualRowIdentity> { virtual_list::identity(world, target) }
+    fn find_virtual_row_child(&self, world: &World, row: Entity, name: &str) -> Option<Entity> { virtual_list::find_child(world, row, name) }
+    fn apply_virtual_list(&self, world: &mut World, list: Entity, command: me_script::virtual_list_api::VirtualListCommand) -> bool { virtual_list::apply(world, list, command) }
+    fn virtual_row_password_mask(&self, world: &World, control: Entity, text: &str) -> Option<String> { virtual_list::password_mask(world, control, text) }
+
     #[cfg(not(target_arch = "wasm32"))]
     fn resolve_audio_group(&self, world: &World, key: &str) -> Option<ScriptAudioGroup> {
         let group = world.get_non_send::<AudioEngine>()?.mixer_group(key)?;
