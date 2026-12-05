@@ -125,6 +125,8 @@ pub(super) enum StagedOp {
     SpriteColor(Entity, [f32; 4]),
     Active(Entity, bool),
     Canvas(Entity, CanvasControlCommand, bool),
+    #[cfg(not(target_arch = "wasm32"))]
+    VirtualList(Entity, crate::virtual_list_api::VirtualListCommand),
     Runtime(Entity, ScriptRuntimeCommand),
     #[cfg(not(target_arch = "wasm32"))]
     Audio(crate::ScriptAudioCommand),
@@ -134,6 +136,8 @@ pub(super) enum StagedOp {
 impl StagedOp {
     pub(super) fn target(&self) -> Option<Entity> {
         match self {
+            #[cfg(not(target_arch = "wasm32"))]
+            Self::VirtualList(entity, _) => Some(*entity),
             Self::LocalizedText(entity, _) | Self::CanvasGroup(entity, _) | Self::ImageFill(entity, _) | Self::Position(entity, _) | Self::Transform(entity, _) | Self::Text(entity, _)
             | Self::SpriteOrder(entity, _) | Self::SpriteColor(entity, _) | Self::Active(entity, _) | Self::Canvas(entity, _, _) | Self::Runtime(entity, _) => Some(*entity),
             #[cfg(not(target_arch = "wasm32"))]
@@ -226,6 +230,8 @@ impl StagedOp {
                 }
             },
             Self::Canvas(..) => unreachable!("canvas writes need the full snapshot and event queue"),
+            #[cfg(not(target_arch = "wasm32"))]
+            Self::VirtualList(..) => unreachable!("virtual list writes need the Canvas callback cause"),
             Self::Active(entity, value) => {
                 if let Ok(mut entity) = world.get_entity_mut(entity) {
                     if let Some(mut active) = entity.get_mut::<SceneActive>() {
@@ -250,6 +256,8 @@ pub(crate) struct Invocation {
     pub(super) snapshot: Rc<Snapshot>,
     pub(super) ops: Vec<StagedOp>,
     pub(super) invalid: Option<String>,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) virtual_list_keys: HashMap<Entity, HashSet<String>>,
     #[cfg(not(target_arch = "wasm32"))]
     pub(super) actions: super::actions::ActionTransaction,
     #[cfg(not(target_arch = "wasm32"))]
@@ -360,6 +368,8 @@ impl HostBridge {
         let invocation = Invocation {
             token, entity, snapshot, ops: Vec::new(), invalid: None, logs: Vec::new(),
             #[cfg(not(target_arch = "wasm32"))]
+            virtual_list_keys: HashMap::new(),
+            #[cfg(not(target_arch = "wasm32"))]
             actions: super::actions::ActionTransaction::default(),
             #[cfg(not(target_arch = "wasm32"))]
             reload: None,
@@ -382,6 +392,17 @@ impl HostBridge {
         let mut canvas_group_changed = false;
         let mut layout_changed = world.get_resource::<CanvasLinkLayoutChanged>().map(|changed| changed.0);
         for op in ops {
+            #[cfg(not(target_arch = "wasm32"))]
+            if let StagedOp::VirtualList(list, command) = op {
+                use crate::virtual_list_api::{VirtualListCallbackCause, VirtualListCommand, VirtualListScriptQueue, VirtualListScrollRequest};
+                let cause = VirtualListCallbackCause(dispatch.clone().unwrap_or_default());
+                if let VirtualListCommand::Scroll(target) = command {
+                    world.get_resource_or_init::<VirtualListScriptQueue>().record_scroll(VirtualListScrollRequest { list, target, cause });
+                } else if adapter.apply_virtual_list(world, list, command) {
+                    world.get_resource_or_init::<VirtualListScriptQueue>().record_data_change(list, cause);
+                }
+                continue;
+            }
             if let StagedOp::Locale(tag) = op {
                 if let Some(mut runtime) = world.get_resource_mut::<crate::localization_api::LocalizationRuntime>() {
                     runtime.set_locale(&tag);

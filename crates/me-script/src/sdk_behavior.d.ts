@@ -223,6 +223,17 @@ export interface ScriptActionInput {
   resetActionBindings(actionId?: string, slot?: ScriptActionSlot): void;
   saveInputOverrides(): void;
 }
+export type VirtualListScrollAlign = "nearest" | "start" | "center" | "end";
+export type VirtualRowValue = boolean | number | string | readonly [number, number, number, number]
+  | Readonly<{ guid?: string | null; path: string; sliceId: number }>;
+export type VirtualRowItem = string | Readonly<{ key: string; interactable?: boolean; fields?: Readonly<Record<string, VirtualRowValue>> }>;
+export type VirtualRowSnapshot = Readonly<{ rowEntity: EntityId; key: string; index: number; generation: number }>;
+export type VirtualRowIdentity = VirtualRowSnapshot & Readonly<{ listEntity: EntityId }>;
+export type VirtualRowBind = VirtualRowSnapshot & Readonly<{ interactable: boolean; fields: Readonly<Record<string, VirtualRowValue>> }>;
+export type VirtualRowControl = VirtualRowSnapshot & Readonly<{ controlEntity: EntityId; controlName: string }>;
+export type VirtualRowClick = VirtualRowControl & Readonly<{ clickCount: number }>;
+export type VirtualRowValueChanged = VirtualRowControl & Readonly<{ value: boolean | number | string; optionText?: string }>;
+
 export interface ScriptHostApi {
   readonly localization: ScriptLocalization;
   readonly uiText: ScriptUiTextLocalization;
@@ -341,6 +352,18 @@ export interface ScriptHostApi {
   setToggleOn(target: EntityId | null, isOn: boolean, notify?: boolean): void;
   setDropdownValue(target: EntityId | null, index: number, notify?: boolean): void;
   setDropdownOptions(target: EntityId | null, options: readonly ScriptDropdownOption[]): void;
+  setVirtualListItems(list: EntityId, items: readonly VirtualRowItem[]): void;
+  insertVirtualListItem(list: EntityId, index: number, item: VirtualRowItem): void;
+  updateVirtualListItem(list: EntityId, item: VirtualRowItem): void;
+  removeVirtualListItem(list: EntityId, key: string): void;
+  moveVirtualListItem(list: EntityId, key: string, toIndex: number): void;
+  clearVirtualListItems(list: EntityId): void;
+  scrollVirtualListToOffset(list: EntityId, offsetY: number): void;
+  scrollVirtualListToIndex(list: EntityId, index: number, align?: VirtualListScrollAlign): void;
+  scrollVirtualListToKey(list: EntityId, key: string, align?: VirtualListScrollAlign): void;
+  getVirtualListCount(list?: EntityId | null): number | null;
+  getVirtualRowIdentity(target?: EntityId | null): VirtualRowIdentity | null;
+  findRowChild(rowEntity: EntityId, childName: string): EntityId | null;
   readonly log: Readonly<{
     info(message: string): void;
     warn(message: string): void;
@@ -428,6 +451,10 @@ export type BehaviourModule<F extends Record<string, ScriptFieldSchema> = Record
   onSliderChanged?(ctx: ScriptContext, value: number): void;
   onToggleChanged?(ctx: ScriptContext, isOn: boolean): void;
   onDropdownChanged?(ctx: ScriptContext, index: number, optionText: string): void;
+  onVirtualListRowBind?(ctx: ScriptContext, row: VirtualRowBind): void;
+  onVirtualListRowRecycle?(ctx: ScriptContext, rowEntity: EntityId, lastKey: string, generation: number): void;
+  onVirtualListRowClick?(ctx: ScriptContext, event: VirtualRowClick): void;
+  onVirtualListRowValueChanged?(ctx: ScriptContext, event: VirtualRowValueChanged): void;
   onDisable?(ctx: ScriptContext): void;
   onDestroy?(ctx: ScriptContext): void;
 } & ThisType<{[K in keyof F]: ScriptFieldTypes[F[K]["type"]]} & Record<string, unknown>>;
