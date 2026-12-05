@@ -98,6 +98,7 @@ pub(crate) fn end_session(state: &mut EditorState, same_selection: bool) {
     state.skin2d.swap.requests = Default::default();
     if state.canvas_controls.focus.as_deref() == Some(REQUEST) {
         state.canvas_controls.focus = same_selection.then(|| AUTHOR.to_owned());
+        if same_selection { state.skin2d.reveal = Some(AUTHOR.to_owned()); }
     }
 }
 

@@ -317,9 +317,14 @@ impl EditorState {
         }
         let same_selection = self.selected.and_then(|entity| id_map.get(&entity.to_bits()).copied()) == restored_sel;
         let part_focus = self.canvas_controls.focus.clone().filter(|id| crate::inspector_skin2d::swap::tab_control(id));
+        let toolbar_focus = self.canvas_controls.focus.as_deref() == Some("PlayButton");
         self.selected = None;
         self.select_entity(restored_sel, app);
-        if same_selection && self.focus_panel == crate::state::FocusPanel::Inspector && part_focus.is_some() { self.canvas_controls.focus = part_focus; }
+        if toolbar_focus { self.canvas_controls.focus = Some("PlayButton".into()); }
+        else if self.focus_panel == crate::state::FocusPanel::Inspector {
+            if same_selection { self.canvas_controls.focus = part_focus; }
+            else if part_focus.is_some() { self.skin2d.stop_focus_first = true; }
+        }
         crate::inspector_skin2d::swap::end_session(self, same_selection);
         self.rule_tile.show_inspector = self.rule_tile.play_inspector;
         crate::tile_palette::restore_rule_play_brush(self, app, &id_map);
