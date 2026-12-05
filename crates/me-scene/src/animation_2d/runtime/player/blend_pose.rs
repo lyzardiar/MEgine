@@ -2,8 +2,10 @@
 
 use super::{AnimationAssets2D, AnimationChannel2D, AnimationPlayer2D, AnimationPose2D, AnimationValue2D, AssetGuid, BlendSample, Entity, HashMap, Motion, Sample, StateMotion, TreeWeights, World};
 use crate::animation_2d::{AnimationWrite2D, pose::{resolve_channel, track_target}};
+use crate::sprite_parts_2d::SpritePartRuntime2D;
 use me_anim::anim2d::{TrackProperty2D, shortest_angle_delta_deg};
 use me_base::JointPose2D;
+use me_render::sprite_skin::{SharedSpriteSkeleton2D, resolved_sprite_rig_2d};
 use std::collections::HashSet;
 
 #[derive(Default)]
@@ -118,9 +120,17 @@ fn interpolate(a: &AnimationValue2D, b: &AnimationValue2D, weights: [f64; 2], ri
 
 
 fn baseline_value(world: &World, baselines: &HashMap<AnimationChannel2D, AnimationValue2D>, channel: AnimationChannel2D) -> Option<AnimationValue2D> {
-    baselines.get(&channel).cloned().or_else(|| channel.read(world)).or_else(|| {
-        matches!(channel.property, TrackProperty2D::BonePose2D(_)).then(|| AnimationValue2D::BonePose2D(JointPose2D::default()))
-    })
+    if let TrackProperty2D::BonePose2D(joint_id) = channel.property {
+        // Bone overrides hold the previous animation output; the resolved skeleton holds the author pose.
+        let pose = if world.get::<SharedSpriteSkeleton2D>(channel.target).is_some() {
+            *SpritePartRuntime2D::group_bind_poses(world, channel.target)?.get(&joint_id)?
+        } else {
+            let rig = resolved_sprite_rig_2d(world, channel.target)?;
+            rig.asset().skeleton.joints[rig.joint_index(joint_id)?].bind_pose
+        };
+        return Some(AnimationValue2D::BonePose2D(pose));
+    }
+    baselines.get(&channel).cloned().or_else(|| channel.read(world))
 }
 
 fn directional_writes(world: &World, player: Entity, samples: &[(usize, f64, AnimationPose2D)], dominant: usize,
