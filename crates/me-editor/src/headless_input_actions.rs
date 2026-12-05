@@ -10,7 +10,8 @@ use me_script::ScriptActionState;
 use me_ui::{UiRect, UiStyle, UiTree, WidgetKind};
 use me_ui_bridge::canvas_replay::{ActionObservation, CanvasEvent, ImeEvent, KeyPhase, load_action_acceptance};
 use me_ui_bridge::{CanvasRuntime, PointerAction};
-use std::{fs, path::Path};
+use serde_json::json;
+use std::{fs, io::Write, path::Path};
 use winit::{event::{ElementState, Ime, MouseButton}, keyboard::{KeyCode as NativeKey, ModifiersState}};
 
 const PACK: &str = "assets/input-action-bindings";
@@ -18,7 +19,6 @@ const SCENE: &str = "assets/input-action-bindings/scenes/ActionArena.mscene.ron"
 const LEGACY_PACK: &str = "assets/canvas-2d-mvp";
 const LEGACY_SCENE: &str = "assets/canvas-2d-mvp/scenes/Main.mscene.ron";
 const JUMP: &str = "Gameplay/Jump";
-const SLOT: UiRect = UiRect { x: 0.0, y: 0.0, width: 1280.0, height: 720.0 };
 type VerifyResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
 pub(crate) fn run_if_requested(args: &[String]) -> Option<VerifyResult> {
@@ -26,11 +26,18 @@ pub(crate) fn run_if_requested(args: &[String]) -> Option<VerifyResult> {
     Some((|| {
         require(args.iter().any(|arg| arg == "--nographics"), "--verify-input-actions requires --nographics")?;
         let output = args.get(index + 1).filter(|arg| !arg.starts_with("--")).ok_or("--verify-input-actions requires an output directory")?;
-        verify(Path::new(output))
+        let size = [dimension(args, "--width", 1280)?, dimension(args, "--height", 720)?];
+        verify(Path::new(output), size)
     })())
 }
 
-fn verify(output: &Path) -> VerifyResult {
+fn dimension(args: &[String], flag: &str, default: u32) -> VerifyResult<u32> {
+    let Some(index) = args.iter().position(|arg| arg == flag) else { return Ok(default); };
+    args.get(index + 1).and_then(|value| value.parse().ok()).filter(|size| *size > 0)
+        .ok_or_else(|| format!("{flag} requires a positive integer").into())
+}
+
+fn verify(output: &Path, size: [u32; 2]) -> VerifyResult {
     let source = Path::new(PACK);
     let frames = load_action_acceptance(&source.join("repros/action-truth.ron"))?;
     let ids: Vec<_> = frames.iter().flat_map(|frame| frame.checks.iter().map(|check| check.id.as_str())).collect();
@@ -51,11 +58,13 @@ fn verify(output: &Path) -> VerifyResult {
     fs::create_dir_all(config.parent().ok_or("Missing fixture config directory")?)?;
     fs::write(&config, &baseline)?;
     let overrides = run.join("input_overrides.ron");
-    let mut editor = Replay::new(&project);
+    let mut editor = Replay::new(&project, size);
     editor.state.open_scene_document(Path::new(SCENE), &mut editor.app)?;
     let dirty = editor.state.scene_dirty;
     editor.state.game_input.actions.override_path = Some(overrides.clone());
     editor.play();
+    let mut report = fs::File::create(run.join("input-actions.jsonl"))?;
+    writeln!(report, "{}", editor.report_viewport()?)?;
     editor.capture_without_action()?;
     for frame in frames {
         for event in frame.input { editor.event(event)?; }
@@ -90,6 +99,7 @@ fn verify(output: &Path) -> VerifyResult {
                 }
                 _ => {}
             }
+            writeln!(report, "{}", json!({"id": check.id, "action_events": actual.action_events, "pressed_actions": actual.pressed_actions}))?;
             println!("Canvas checkpoint {} PASS", check.id);
         }
     }
@@ -111,17 +121,24 @@ fn verify(output: &Path) -> VerifyResult {
     require(fs::read(config)? == baseline && fs::read(source_baseline)? == baseline, "Play modified InputActions.ron")?;
     let legacy = run.join("legacy");
     crate::headless_canvas::copy_fixture(Path::new(LEGACY_PACK), &legacy.join(LEGACY_PACK))?;
-    let mut old = Replay::new(&legacy);
+    let mut old = Replay::new(&legacy, size);
     old.state.open_scene_document(Path::new(LEGACY_SCENE), &mut old.app)?;
     old.play();
+    let legacy_viewport = old.report_viewport()?;
     require(old.action_state()?.evaluator().binding_label(JUMP, 0).as_deref() == Some("Space"), "Missing-config Play did not use built-in actions")?;
     let counter = old.entity("Status_CounterText")?;
-    let before_click = old.app.world.get::<me_scene::UiText>(counter).ok_or("Missing legacy counter")?.text.clone();
-    old.click([640.0, 666.0]);
+    let sprite = old.entity("Sprite_Crate")?;
+    let (before_click, before_order) = old.legacy_state(counter, sprite)?;
+    let position = old.widget_center("BottomCenter_SwapBtn")?;
+    old.click(position);
     old.tick()?;
-    require(old.app.world.get::<me_scene::UiText>(counter).is_some_and(|text| text.text != before_click), "Legacy Canvas click did not update the counter")?;
+    let (after_click, after_order) = old.legacy_state(counter, sprite)?;
+    require(after_click != before_click && after_order == 10 && after_order != before_order, "Legacy Canvas click did not update the counter and flip sprite order")?;
     old.stop(false)?;
     require(!legacy.join("ProjectSettings").exists(), "Missing-config Play wrote ProjectSettings")?;
+    writeln!(report, "{}", json!({"id": "RB-LEGACY", "viewport": legacy_viewport, "click": position,
+        "counter_before": before_click, "counter_after": after_click, "sprite_order_before": before_order, "sprite_order_after": after_order,
+        "scene_dirty": old.state.scene_dirty, "project_settings_created": false}))?;
     println!("Canvas checkpoint RB-SWAP PASS");
     println!("Canvas checkpoint PLAY-STOP PASS");
     println!("Canvas checkpoint HOST-CAPTURE PASS");
@@ -136,26 +153,50 @@ struct Replay {
     state: EditorState,
     controls: EditorInputController,
     tree: UiTree,
+    slot: UiRect,
     focused: bool,
 }
 
 impl Replay {
-    fn new(project: &Path) -> Self {
+    fn new(project: &Path, size: [u32; 2]) -> Self {
+        let [width, height] = size.map(|axis| axis as f32);
+        let slot = UiRect { x: 0.0, y: 0.0, width, height };
         let mut tree = UiTree::new();
         let root = tree.spawn("game_view", WidgetKind::ViewportSlot { view_id: 2, title: "Game".into() },
-            UiStyle { width: Some(SLOT.width), height: Some(SLOT.height), ..Default::default() });
+            UiStyle { width: Some(width), height: Some(height), ..Default::default() });
         tree.set_root(root);
-        tree.compute_layout(SLOT.width, SLOT.height);
+        tree.compute_layout(width, height);
         let mut app = crate::build_editor_app(true);
         app.tick_edit_only();
         let state = EditorState::for_project(project.to_owned(), project.join("assets"));
-        Self { app, state, controls: EditorInputController::default(), tree, focused: false }
+        Self { app, state, controls: EditorInputController::default(), tree, slot, focused: false }
     }
 
     fn play(&mut self) {
         self.state.enter_play_mode(&mut self.app);
         self.focus(true);
-        self.state.sync_game_slot(&mut self.app, SLOT);
+        self.state.sync_game_slot(&mut self.app, self.slot);
+    }
+
+    fn report_viewport(&self) -> VerifyResult<serde_json::Value> {
+        let viewport = self.app.world.resource::<CanvasRuntime>().frame().view().ok_or("Missing live Canvas viewport")?.viewport;
+        let slot = viewport.window_slot;
+        require(slot == self.slot && viewport.is_valid(), format!("Requested Game slot {:?}, got Canvas viewport {viewport:?}", self.slot))?;
+        Ok(json!({"window_slot": [slot.x, slot.y, slot.width, slot.height], "target_size": viewport.target_size, "dpi_scale": viewport.dpi_scale}))
+    }
+
+    fn widget_center(&mut self, name: &str) -> VerifyResult<[f32; 2]> {
+        let entity = self.entity(name)?;
+        let frame = self.app.world.resource::<CanvasRuntime>().frame();
+        let rect = frame.node(entity).ok_or("Missing legacy button layout")?.target_rect;
+        let viewport = frame.view().ok_or("Missing legacy viewport")?.viewport;
+        viewport.target_to_window([rect.x + rect.width * 0.5, rect.y + rect.height * 0.5]).ok_or_else(|| "Invalid legacy button position".into())
+    }
+
+    fn legacy_state(&self, counter: me_ecs::Entity, sprite: me_ecs::Entity) -> VerifyResult<(String, i32)> {
+        let text = &self.app.world.get::<me_scene::UiText>(counter).ok_or("Missing legacy counter")?.text;
+        let order = self.app.world.get::<me_render::SpriteRenderer>(sprite).ok_or("Missing legacy sprite")?.order_in_layer;
+        Ok((text.clone(), order))
     }
 
     fn stop(&mut self, dirty: bool) -> VerifyResult {
