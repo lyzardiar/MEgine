@@ -9,6 +9,7 @@ use rquickjs::{Array, Ctx, Exception, FromJs, IntoJs, Object, Value};
 use std::cell::RefCell;
 
 mod localization;
+mod drag_drop;
 
 pub(super) fn dispatch<'js>(ctx: &Ctx<'js>, current: &RefCell<Option<Invocation>>, token: u32, op: &str, a: Option<Value<'js>>, b: Option<Value<'js>>, notify: Option<Value<'js>>) -> rquickjs::Result<Value<'js>> {
     let (entity, snapshot, reload) = {
@@ -70,6 +71,10 @@ pub(super) fn dispatch<'js>(ctx: &Ctx<'js>, current: &RefCell<Option<Invocation>
         if invocation.logs.len() <= LOGS_PER_FRAME { invocation.logs.push((level, truncate_utf8(message, MAX_TEXT_BYTES))); }
         return Ok(Value::new_undefined(ctx.clone()));
     }
+    if matches!(op, "getDragSource" | "getDropZone") {
+        let target = canvas_target(ctx, a, entity, token == 0, false, "Canvas drag and drop")?;
+        return drag_drop::read(ctx, op, target.and_then(|entity| snapshot.entities.get(&entity)));
+    }
     if let Some(field) = GroupField::getter(op) {
         let target = canvas_target(ctx, a, entity, token == 0, false, "CanvasGroup")?;
         return field.read(ctx, target.and_then(|entity| snapshot.entities.get(&entity)?.canvas_group));
@@ -83,7 +88,10 @@ pub(super) fn dispatch<'js>(ctx: &Ctx<'js>, current: &RefCell<Option<Invocation>
     let camera_field = CameraFollowApi::setter(op);
     if is_write(op, b.is_some()) {
         let value = b.unwrap_or_else(|| Value::new_undefined(ctx.clone()));
-        let parsed = if let Some(field) = group_field {
+        let parsed = if crate::drag_drop::is_write(op) {
+            canvas_target(ctx, a, entity, token == 0, true, "Canvas drag and drop")
+                .and_then(|target| drag_drop::write(ctx, op, target, value, notify, &snapshot))
+        } else if let Some(field) = group_field {
             canvas_target(ctx, a, entity, token == 0, true, "CanvasGroup").and_then(|target| {
                 let write = field.write(ctx, value)?;
                 Ok(target.filter(|entity| snapshot.entities.contains_key(entity)).map(|entity| StagedOp::CanvasGroup(entity, write)))

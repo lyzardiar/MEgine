@@ -11,6 +11,7 @@ impl CanvasRuntime {
         mut resolve_sprite: impl FnMut(Option<AssetGuid>, &str, u32) -> Option<CanvasSprite>, out: &mut Vec<OrderedPrimitive>,
     ) {
         self.append_canvas_nodes(world, gpu, atlas, text_engine, &mut resolve_sprite, |_| Some(None), |_, _| {}, out);
+        self.append_drag_previews(world, gpu, atlas, text_engine, &mut resolve_sprite, out);
         self.append_popup(world, gpu, atlas, text_engine, resolve_sprite, out);
     }
 
@@ -27,8 +28,9 @@ impl CanvasRuntime {
         };
         self.append_canvas_nodes(world, gpu, atlas, text_engine, &mut resolve_sprite, |_| Some(None), |root, start| begin_band((root.owner, root.mode), start), out);
         // The dropdown is a screen-wide modal and shares the final overlay paint band.
-        if self.open_dropdown().is_some() {
+        if self.open_dropdown().is_some() || self.drag_drop.previews().next().is_some() {
             begin_band((CanvasOwner::Overlay, me_scene::CanvasRenderMode::ScreenSpaceOverlay), out.len());
+            self.append_drag_previews(world, gpu, atlas, text_engine, &mut resolve_sprite, out);
             self.append_popup(world, gpu, atlas, text_engine, resolve_sprite, out);
         }
         if let Some(((owner, mode), start)) = current && start < out.len() { spans.push(CanvasScreenSpan { owner, mode, primitives: start..out.len() }); }

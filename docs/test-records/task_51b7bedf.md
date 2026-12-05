@@ -60,3 +60,34 @@ Sprite-Restore 离屏探针退出 0。三帧依次展示原 Sprite、绑定 RT �
 Android 定向检查沿用动画事件批次的 `android-production.json` 所记录的 `ANDROID_NDK_ROOT` 和 `LIBCLANG_PATH`。目标 CC、CXX、AR 与 linker 使用 NDK LLVM 目录中的 API 26 工具，`BINDGEN_EXTRA_CLANG_ARGS` 使用 `--target=aarch64-linux-android26 --sysroot=<NDK LLVM>/sysroot -resource-dir=<NDK LLVM>/lib/clang/18`，路径统一用正斜线。
 
 探针支持 `S1-A`、`S1-B`、`S1-Stop`、`S2-1`～`S2-5`、`Sprite-Restore` 与两档正式分辨率。原始图像和 RON 证据写入命令指定的 `tmp/docs-artifacts/` 子目录。Android 资源探针在共享 GPU 生命周期上检查停放后不可采样、保槽和首帧恢复。APK 实际挂起恢复、WebGPU、双端完整像素矩阵和 200 px 窄栏走查由冻结候选批次验收。
+
+## 合入拖放及作者界面后的定向复验
+
+在原分支合入 `rewrite/v2@2fc3cef1f0c7173ab7e5b4e6d06fe23bd944274c`。预检退出 `1`，唯一冲突为 `crates/me-ui-bridge/src/canvas_draw.rs` 的图像着色和采样分支。主干的接收区 tint 用于普通图像与有效 RT 图像。缺失 RT 保持棋盘格，成环 RT 保持纯黑且仅在通过裁剪后报告。主屏继续在 Canvas 节点之后追加幽灵。历史 `2a1124f` 的平台编译、离屏结果和原始报告保留在上文及原目录。此次报告与日志在 `tmp/docs-artifacts/task_51b7bedf/merge-2fc3cef/`。
+
+使用上文命令，加 `--locked` 并将输出目录改为本轮目录，由 `cargo run` 构建 Debug Editor 并执行 S1-B。S2-1、S2-5 和 Sprite-Restore 直接运行同一共享 `target/debug/me-editor.exe`，夹具、参数和分辨率与上文一致。Editor SHA-256 为 `753D6849B1D0D6A8510E05ECECF95305AECD94A58C9A959ECFCD41570EEBB77B`。
+
+| 检查 | 退出码 | 实际结果 |
+| --- | --- | --- |
+| RT S1-B | 0 | Resize 同帧保槽，40,000 像素隔离，冻结附件顺序与回放尺寸，资源停放恢复及 Play／Stop 隔离通过，WGPU 验证错误 0。`S1-B-1280x720/report.ron` SHA-256 `5678A36966F0AA36578EAFB662F7191F9770045393828B82F796B756B301AA2F`。 |
+| RT S2-1 | 0 | 5 帧纯黑反馈、一次去重告警、每帧单次生产、断环、透明清屏与恢复通过，WGPU 验证错误 0。`S2-1-1280x720/report.ron` SHA-256 `06548D4D757164503A838E5A8F03BE9C312379C66745B948526D6781C80B0812`。 |
+| RT S2-5 | 0 | Editor 棋盘格与一次缺失告警通过，探针内的 Player 缺失目标预检按预期拒绝。 |
+| Sprite-Restore | 0 | 三帧覆盖 RT 绑定再解绑，四个 Sprite 字段保留，恢复区域与初始像素逐字节一致。 |
+| RT 作者入口 `--authoring-only` | 0 | 7 组检查通过，报告 SHA-256 `C20C59D70A3B94B722C6F9E54D20786343F8462AF1BA5F577F878E399CDE9F7B`。 |
+| 拖放离屏 Worker（16 MiB 栈） | 0 | DD-05 在 1280×720 与 960×540 均通过第 7 步 `RectMask2D` 遮罩外幽灵像素断言。`drag-drop-worker.log` SHA-256 `E919FE369B205FFE4DB34531CA5BEC010227F8F0FFCFA2BCC37E1C08E515429C`。 |
+| 完整拖放包装器 | 1 | 默认 Debug 栈下子进程退出 `0xc00000fd`。扩大栈后 Worker 正常结束，包装器的 DD-01 事件日志断言仍失败。`Source_Potion` 的 `drag-begin` 实得 `count=0`，期望 `count=1`。断言位于 `crates/me-editor/src/headless_canvas/drag_drop/truth.rs`，原始输出在 `drag-drop-stack16/dd01-720p.log`。此次未在主干实跑对照归因。 |
+| `git diff --cached --check` | 0 | 无空白错误或冲突标记。 |
+
+离屏拖放和作者入口增加栈的实测方式是复制同一个 Debug exe，仅把 PE32+ `SizeOfStackReserve` 从 `1048576` 改为 `16777216`，临时副本已清理。也可用以下链接参数构建同样的栈配置来复现。三个进程使用不同输出目录。
+
+```powershell
+$rtBuildArgs = @('--config', 'profile.dev.package.me-script.codegen-units=113', '--config', 'profile.dev.package.me-gpu.codegen-units=113')
+$out = 'tmp/docs-artifacts/task_51b7bedf/merge-2fc3cef'
+cargo rustc --locked -q -p me-editor --bin me-editor @rtBuildArgs -- -C link-arg=/STACK:16777216
+$editor = Join-Path $env:CARGO_TARGET_DIR 'debug/me-editor.exe'
+& $editor --nographics --verify-canvas-drag-drop-worker "$out/drag-drop-worker-repro"
+& $editor --nographics --verify-canvas-drag-drop "$out/drag-drop-stack16-repro"
+& $editor --nographics --verify-camera-render-texture "$out/authoring-repro" --authoring-only
+```
+
+完整 CRTU 双端矩阵、WebGPU、Android 真机运行仍由 `task_d77c1f64` 使用冻结候选完成。DD-01 完整对账失败随回执转制作人分派定位。

@@ -318,6 +318,13 @@ export interface ScriptHostApi {
   getImageFillAmount(target: EntityId | null): number | null;
   setImageFill(target: EntityId | null, patch: ScriptImageFillPatch): void;
   setImageFillAmount(target: EntityId | null, amount: number): void;
+  getDragSource(target: EntityId | null): DragSourceState | null;
+  setDragSourceInteractable(target: EntityId | null, value: boolean): void;
+  setDragChannel(target: EntityId | null, channel: string): void;
+  setDragPayload(target: EntityId | null, tag: string, quantity: number): void;
+  getDropZone(target: EntityId | null): DropZoneState | null;
+  setDropZoneInteractable(target: EntityId | null, value: boolean): void;
+  setDropZoneChannels(target: EntityId | null, channels: readonly string[]): void;
   getCanvasGroupAlpha(target: EntityId | null): number | null;
   setCanvasGroupAlpha(target: EntityId | null, value: number): void;
   getCanvasGroupInteractable(target: EntityId | null): boolean | null;
@@ -374,6 +381,18 @@ export interface ScriptContext extends ScriptHostApi {
   setImageFillAmount(target: EntityId | null, amount: number): void;
   setCollisionMask3D(mask: number): void;
   setCollisionMask3D(target: EntityId | null, mask: number): void;
+  getDragSource(target?: EntityId | null): DragSourceState | null;
+  setDragSourceInteractable(value: boolean): void;
+  setDragSourceInteractable(target: EntityId | null, value: boolean): void;
+  setDragChannel(channel: string): void;
+  setDragChannel(target: EntityId | null, channel: string): void;
+  setDragPayload(tag: string, quantity: number): void;
+  setDragPayload(target: EntityId | null, tag: string, quantity: number): void;
+  getDropZone(target?: EntityId | null): DropZoneState | null;
+  setDropZoneInteractable(value: boolean): void;
+  setDropZoneInteractable(target: EntityId | null, value: boolean): void;
+  setDropZoneChannels(channels: readonly string[]): void;
+  setDropZoneChannels(target: EntityId | null, channels: readonly string[]): void;
   getCanvasGroupAlpha(target?: EntityId | null): number | null;
   setCanvasGroupAlpha(value: number): void;
   setCanvasGroupAlpha(target: EntityId | null, value: number): void;
@@ -425,6 +444,15 @@ export type BehaviourModule<F extends Record<string, ScriptFieldSchema> = Record
   onCollisionExit3D?(ctx: ScriptContext, event: ScriptCollisionEvent3D): void;
   onTriggerEnter3D?(ctx: ScriptContext, event: ScriptTriggerEvent3D): void;
   onTriggerExit3D?(ctx: ScriptContext, event: ScriptTriggerEvent3D): void;
+  onBeginDrag?(ctx: ScriptContext, ev: CanvasDragEvent): void;
+  onDrag?(ctx: ScriptContext, ev: CanvasDragEvent): void;
+  onEndDrag?(ctx: ScriptContext, ev: CanvasDragEvent): void;
+  onDragCancel?(ctx: ScriptContext, ev: CanvasDragEvent): void;
+  onDropEnter?(ctx: ScriptContext, ev: CanvasDragEvent): void;
+  onDropOver?(ctx: ScriptContext, ev: CanvasDragEvent): void;
+  onDropExit?(ctx: ScriptContext, ev: CanvasDragEvent): void;
+  onDrop?(ctx: ScriptContext, ev: CanvasDragEvent): boolean | void;
+  onCanvasDragAction?(ctx: ScriptContext, fnName: string, ev: CanvasDragEvent): boolean | void;
   onCanvasAction?(ctx: ScriptContext, action: string, source: EntityId, count: number): void;
   onCanvasInput?(ctx: ScriptContext, input: ScriptInputSample, mode: "editor" | "player", focused: EntityId | null): void;
   onSliderChanged?(ctx: ScriptContext, value: number): void;
@@ -437,4 +465,40 @@ declare global {
   const ME: ScriptHostApi;
   const Localization: ScriptLocalization;
   const me: ScriptHostApi;
+}
+
+export type CanvasDragPhase = "BeginDrag" | "Drag" | "EndDrag" | "DragCancel" | "DropEnter" | "DropOver" | "DropExit" | "Drop";
+export type CanvasDragOutcome = "Pending" | "Committed" | "RejectedNoTarget" | "RejectedDisabledTarget" | "RejectedChannelMismatch" | "RejectedSelfDrop" | "RejectedByScript" | "Cancelled";
+export type CanvasDragCancelReason = "ReceiverInvalid" | "CanvasInvalid" | "Escape" | "RightClick" | "FocusLost" | "Host" | "ViewChanged" | "ViewUnavailable";
+
+export interface CanvasDragEvent {
+  readonly pointerId: number;
+  readonly phase: CanvasDragPhase;
+  readonly sourceEntity: EntityId;
+  readonly dropZoneEntity: EntityId | null;
+  readonly channel: string;
+  readonly payloadTag: string;
+  readonly payloadQuantity: number;
+  readonly windowPos: readonly [number, number];
+  readonly sourceLocalPos: readonly [number, number];
+  readonly dropLocalPos: readonly [number, number] | null;
+  readonly dropCount: number;
+  readonly outcome: CanvasDragOutcome;
+  readonly cancelReason: CanvasDragCancelReason | null;
+}
+
+export interface DragSourceState {
+  readonly enabled: boolean;
+  readonly interactable: boolean;
+  readonly channel: string;
+  readonly payloadTag: string;
+  readonly payloadQuantity: number;
+}
+
+export interface DropZoneState {
+  readonly enabled: boolean;
+  readonly interactable: boolean;
+  readonly acceptedChannels: readonly string[];
+  readonly allowSelfDrop: boolean;
+  readonly dropCount: number;
 }

@@ -29,15 +29,23 @@ pub(crate) fn build(tree: &mut UiTree, state: &EditorState, body: UiNodeId, imag
     if mask_enabled && image.sprite_guid.is_none() && image.sprite_path.is_empty() {
         source.label = "None (Unassigned — Mask Fail-Closed)".into();
     }
-    let row = canvas_binding_ui::property_row(tree, body, "UiImgSpritePickBtnRow", "Source Image");
-    let chip = picker_field(tree, state, SPRITE, source.missing.then_some((ic::CIRCLE_X, pk::ERR)), &source.label,
-        state.open_menu == OpenMenu::CanvasPicker && state.canvas_picker.as_deref() == Some(SPRITE));
-    if source.missing { tree.set_style(chip, UiStyle { border_color: pk::ERR, ..tree.get(chip).unwrap().style }); }
-    tree.add_child(row, chip);
-    action(tree, state, if width < 260.0 { body } else { row }, LOCATE, "Locate");
-    picker(tree, state, body, actions::DRAW_MODE, "Draw Mode", &format!("{:?}", image.draw_mode));
+    let rt = image.has_render_texture();
+    if rt {
+        let wrap = inner_width(tree, body, width);
+        canvas_binding_ui::wrapped_label(tree, body, "UiImgSpritePickBtn::preserved", &format!("🔒 Source Image (Preserved) · {}", source.label), pk::MUTED, wrap);
+        canvas_binding_ui::wrapped_label(tree, body, "UiImgDrawModePickBtn::preserved", &format!("🔒 Draw Mode · {:?} preserved", image.draw_mode), pk::MUTED, wrap);
+        canvas_binding_ui::wrapped_label(tree, body, "UiImgPreservedHint::lbl", "The texture uses Simple sampling. Clear it to restore the source image and draw mode.", pk::MUTED, wrap);
+    } else {
+        let row = canvas_binding_ui::property_row(tree, body, "UiImgSpritePickBtnRow", "Source Image");
+        let chip = picker_field(tree, state, SPRITE, source.missing.then_some((ic::CIRCLE_X, pk::ERR)), &source.label,
+            state.open_menu == OpenMenu::CanvasPicker && state.canvas_picker.as_deref() == Some(SPRITE));
+        if source.missing { tree.set_style(chip, UiStyle { border_color: pk::ERR, ..tree.get(chip).unwrap().style }); }
+        tree.add_child(row, chip);
+        action(tree, state, if width < 260.0 { body } else { row }, LOCATE, "Locate");
+        picker(tree, state, body, actions::DRAW_MODE, "Draw Mode", &format!("{:?}", image.draw_mode));
 
-    let filled = image.draw_mode == SpriteDrawMode::Filled;
+    }
+    let filled = !rt && image.draw_mode == SpriteDrawMode::Filled;
     if filled {
         let mut overrides = [false; 4];
         if let Some(template) = template {
@@ -56,8 +64,8 @@ pub(crate) fn build(tree: &mut UiTree, state: &EditorState, body: UiNodeId, imag
     }
 
     swatch(tree, state, body, "OpenColor_UiImage", "Color", image.color);
-    if image.draw_mode == SpriteDrawMode::Simple { number(tree, state, body, "UiImageRadius", "Corner Radius", image.corner_radius); }
-    if source.size.is_some() && (filled || image.draw_mode == SpriteDrawMode::Simple) { check(tree, body, ASPECT, "Preserve Aspect", image.preserve_aspect); }
+    if rt || image.draw_mode == SpriteDrawMode::Simple { number(tree, state, body, "UiImageRadius", "Corner Radius", image.corner_radius); }
+    if rt || source.size.is_some() && (filled || image.draw_mode == SpriteDrawMode::Simple) { check(tree, body, ASPECT, "Preserve Aspect", image.preserve_aspect); }
     check(tree, body, "UiImgRaycastToggle", "Raycast Target", image.raycast_target);
     alpha::build(tree, state, body, image, width, alpha_unavailable);
     check(tree, body, "UiImgClipToggle", "Clip Children", image.clip_children);

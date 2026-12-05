@@ -20,6 +20,8 @@ mod animated_tiles;
 mod atlas;
 #[path = "headless_anim2d.rs"]
 pub(crate) mod anim2d;
+#[path = "headless_anim2d_blend.rs"]
+pub(crate) mod anim2d_blend;
 #[path = "headless_skinning_2d.rs"]
 mod skinning_2d;
 #[path = "headless_skinning_2d/swap.rs"]
@@ -52,6 +54,7 @@ mod standard_controls;
 mod narrow;
 mod sprite_swap;
 mod focus_nav;
+mod drag_drop;
 mod legacy_composite;
 mod modes;
 mod physics;
@@ -67,6 +70,7 @@ const TEXT: &str = "Status_CounterText";
 const CRATE: &str = "Sprite_Crate";
 
 pub(crate) fn run_if_requested(args: &[String]) -> bool {
+    if drag_drop::dispatch(args) { return true; }
     if skinning_2d_swap::dispatch(args) { return true; }
     if let Some(index) = args.iter().position(|arg| arg == scrollbar_authoring::FLAG) {
         let result = (|| -> VerifyResult {

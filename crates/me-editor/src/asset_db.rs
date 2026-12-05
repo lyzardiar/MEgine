@@ -194,6 +194,7 @@ impl EditorState {
     }
 
     pub fn refresh_assets(&mut self) {
+        crate::render_texture_actions::refresh(self);
         self.script_ui.invalidate_assets();
         self.sprite_normal_runtime.clear();
         self.asset_index_revision = self.asset_index_revision.wrapping_add(1);

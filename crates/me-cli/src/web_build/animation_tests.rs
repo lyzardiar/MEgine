@@ -83,9 +83,10 @@ impl Fixture {
         save_scene_ron(&scene_file, &scene).unwrap();
         let guid = fixture.sidecar(STARTUP, ImporterKind::Scene);
         let guid = ron::to_string(&guid).unwrap();
+        let disabled_guid = ron::to_string(&AssetGuid::from_hash(b"disabled scene missing from the fixture")).unwrap();
         fs::write(fixture.project.join(me_project::PROJECT_FILE), format!(
             r#"(name: "Anim2D payload", engine_version: "2.0.0-alpha.0", startup_scene: "{STARTUP}",
-                scenes: Some([(guid: {guid}, path: "{STARTUP}"), (guid: {guid}, path: "assets/scenes/not-installed.mscene.ron", enabled: false)]))"#,
+                scenes: Some([(guid: {guid}, path: "{STARTUP}"), (guid: {disabled_guid}, path: "assets/scenes/not-installed.mscene.ron", enabled: false)]))"#,
         )).unwrap();
         fixture
     }
@@ -295,4 +296,83 @@ fn web_animation_blend_tree_cooks_zero_weight_clip_and_rejects_invalid_reachable
         rejects(case, context, reason);
         fs::write(path, bytes).unwrap();
     }
+}
+
+
+#[test]
+fn web_animation_directional_cook_reads_center_directions_and_fallback_from_isolated_vfs() {
+    use me_anim::controller::{BlendTree2DDirectional, BlendTreeDirection2D};
+    const ZERO: &str = "assets/motions/ZeroDirection.anim2d.ron";
+    const FIRST: &str = "assets/motions/FirstDirection.anim2d.ron";
+    const CENTER: &str = "assets/motions/Center.anim2d.ron";
+    const ZERO_TEXTURE: &str = "assets/frames/ZeroDirection.png";
+    const FIRST_TEXTURE: &str = "assets/frames/FirstDirection.png";
+    const CENTER_TEXTURE: &str = "assets/frames/Center.png";
+    const FALLBACK_TEXTURE: &str = "assets/frames/Fallback.png";
+    let fixture = Fixture::new();
+    let first = fixture.clip(FIRST, Some(FIRST_TEXTURE), "");
+    let zero = fixture.clip(ZERO, Some(ZERO_TEXTURE), "");
+    let center = fixture.clip(CENTER, Some(CENTER_TEXTURE), "");
+    let fallback = fixture.clip(ENTRY, Some(FALLBACK_TEXTURE), "");
+    let graph = fixture.project.join(CONTROLLER);
+    let mut controller: AnimatorController = ron::from_str(&fs::read_to_string(&graph).unwrap()).unwrap();
+    controller.controller_name = "Directional Cook".into();
+    for name in ["DirectionX", "DirectionY"] {
+        controller.parameters.push(AnimatorParam { name: name.into(), value: AnimatorParamValue::Float(0.0) });
+    }
+    let tree = BlendTree2DDirectional { parameter_x: "DirectionX".into(), parameter_y: "DirectionY".into(), center: Some(center.clone()),
+        directions: vec![BlendTreeDirection2D { x: 2.0, y: 0.0, clip: first.clone() }, BlendTreeDirection2D { x: 0.0, y: 1.0, clip: zero.clone() }] };
+    assert_eq!(tree.weights(tree.validate(&controller.parameters).unwrap()).0, [1.0, 0.0, 0.0]);
+    controller.states[0].blend_tree_2d_directional = Some(tree.clone());
+    controller.states[3].blend_tree_2d_directional = Some(BlendTree2DDirectional { directions: vec![], ..tree.clone() });
+    let save = |controller: &AnimatorController| fs::write(&graph, ron::to_string(controller).unwrap()).unwrap();
+    save(&controller);
+    let output = fixture.stage.path().join("cooked-directional");
+    run_with_bindings(&args(&fixture, &output), |_| Ok(staged_bindings)).unwrap();
+    let indexed: IndexedFiles = serde_json::from_slice(&fs::read(output.join("mengine-web-manifest.json")).unwrap()).unwrap();
+    let paths: Vec<_> = indexed.files.into_iter().filter(|file| file.required && file.vfs).map(|file| file.path).collect();
+    let mount = Arc::new(MemoryMount::new());
+    for path in &paths { mount.insert(path, fs::read(output.join(path)).unwrap()).unwrap(); }
+    let mut vfs = Vfs::new();
+    vfs.mount(0, mount);
+    let mut world = me_ecs::World::new();
+    me_scene::restore_scene_from_vfs(&mut world, &vfs, &indexed.startup_scene).unwrap();
+    let assets = AnimationAssets2D::load_from_vfs(&mut world, &vfs, &paths).unwrap();
+    assets.validate_packaged_motions().unwrap();
+    for (clip, texture) in [(first, FIRST_TEXTURE), (zero, ZERO_TEXTURE), (center, CENTER_TEXTURE), (fallback, FALLBACK_TEXTURE)] {
+        assert_eq!(assets.clip(&clip).unwrap().sprite_frames().next().unwrap().sprite_path, texture);
+        assert_eq!(image::load_from_memory(&vfs.read_bytes(texture).unwrap()).unwrap().width(), 4);
+        let payload = me_asset::decode_cooked_texture_bytes(&vfs.read_bytes(&indexed.sprite_payload[texture]).unwrap()).unwrap();
+        assert_eq!((payload.width, payload.height), (4, 4));
+    }
+
+    let rejects = |case: &str, expected: &str| {
+        let output = fixture.stage.path().join(case);
+        let error = run_with_bindings::<fn(&Path) -> Result<(), WebBuildError>>(&args(&fixture, &output), |_| panic!("compiler ran for {case}")).unwrap_err();
+        assert_eq!(error.exit, 3);
+        assert!(error.to_string().contains(expected), "{case}: {error}");
+        let legacy_error = crate::cook::cook_project(&fixture.project, false).unwrap_err();
+        assert!(legacy_error.contains(expected), "{case}: {legacy_error}");
+    };
+    for (case, expected, edit) in [
+        ("duplicate", "duplicates", (|tree: &mut BlendTree2DDirectional| { tree.directions[1].x = 4.0; tree.directions[1].y = 0.0; }) as fn(&mut BlendTree2DDirectional)),
+        ("zero", "zero vector", |tree| { tree.directions[1].y = 0.0; }),
+        ("bad-binding", "parameter_y", |tree| { tree.parameter_y = "Missing".into(); }),
+        ("missing-clip", "directions[1].clip", |tree| { tree.directions[1].clip = ClipRef { guid: AssetGuid::ZERO, path: "assets/motions/Missing.anim2d.ron".into() }; }),
+    ] {
+        let mut invalid = tree.clone();
+        edit(&mut invalid);
+        controller.states[0].blend_tree_2d_directional = Some(invalid);
+        save(&controller);
+        rejects(case, expected);
+    }
+    controller.states[0].blend_tree_2d_directional = Some(tree.clone());
+    controller.states[0].blend_tree_1d = Some(BlendTree1D { parameter: "DirectionX".into(),
+        children: tree.directions.iter().enumerate().map(|(row, direction)| BlendTreeChild1D { threshold: row as f32, clip: direction.clip.clone() }).collect() });
+    save(&controller);
+    rejects("conflicting-trees", "conflicts");
+    controller.states[0].blend_tree_1d = None;
+    save(&controller);
+    fs::remove_file(fixture.project.join(ZERO_TEXTURE)).unwrap();
+    rejects("missing-zero-texture", "directions[1].clip");
 }

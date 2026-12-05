@@ -18,6 +18,7 @@ use me_ui::pointer::SelectableVisualState;
 use me_ui::rect_layout::{clip_bounds, contain_aspect, intersect_rect, snap_rect};
 use me_ui::{CanvasRichTextItem, CanvasTextLayout, CanvasTextStyle, FontKind, TextAlign, TextEngine, TextRun, UiRect};
 
+pub(crate) mod drag;
 mod effects;
 mod scrollbar;
 mod stream;
@@ -124,6 +125,7 @@ impl CanvasRuntime {
         let slider_tints = crate::canvas_slider::slider_tints(self.frame(), world, |entity, _| self.selectable_visual_state(world, entity));
         let toggles = crate::canvas_toggle::ToggleVisuals::collect(world, self.frame(), |entity| self.selectable_visual_state(world, entity));
         let dropdowns = self.standard.dropdown.visual_overrides(self.frame(), world, |entity| self.selectable_visual_state(world, entity));
+        let drop_tints = self.canvas_drop_tints(world);
         let mut hovered_input = None;
         let coverage = effect_hosts.is_some();
         for node in &self.frame().nodes {
@@ -190,8 +192,9 @@ impl CanvasRuntime {
                 let slider_tint = slider_tints.get(&node.entity).copied().unwrap_or([1.0; 4]);
                 let toggle_tint = toggles.color_multiplier(node.entity);
                 let dropdown_tint = dropdown.and_then(|value| value.tint).unwrap_or([1.0; 4]);
-                let color = with_alpha(if swap.is_some() { image_color }
-                    else { std::array::from_fn(|i| image_color[i] * tint[i] * slider_tint[i] * toggle_tint[i] * dropdown_tint[i]) }, alpha);
+                let drop_tint = drop_tints.get(&node.entity).copied().unwrap_or([1.0; 4]);
+                let color = with_alpha(std::array::from_fn(|i| image_color[i] * drop_tint[i]
+                    * if swap.is_some() { 1.0 } else { tint[i] * slider_tint[i] * toggle_tint[i] * dropdown_tint[i] }), alpha);
                 if image.has_render_texture() && let Some(sample) = crate::render_texture::sample(world, node.entity) {
                     use crate::render_texture::CanvasSample;
                     let (rect, primitive, color) = match sample {

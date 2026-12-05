@@ -100,6 +100,7 @@ pub(crate) struct RenderControl {
     pub clock: AtomicU64,
     meters: [AtomicU64; MAX_MIXER_GROUPS],
     applied: [AtomicU64; MAX_MIXER_GROUPS],
+    snapshot_progress: [AtomicU64; MAX_MIXER_GROUPS],
     snapshot_mask: AtomicU64,
     step_samples: AtomicU64,
     pause_epoch: AtomicU64,
@@ -122,8 +123,9 @@ struct StepChunk {
 impl RenderControl {
     pub fn new(states: &[BusState; MAX_MIXER_GROUPS], editor_mute: bool) -> Arc<Self> {
         Arc::new(Self {
-            clock: AtomicU64::new(0), meters: states.map(|state| AtomicU64::new(Self::pack(state))),
+            clock: AtomicU64::new(0), meters: states.map(|state| AtomicU64::new(Self::pack(state, if state.muted { 0.0 } else { state.volume }))),
             applied: std::array::from_fn(|_| AtomicU64::new(0)),
+            snapshot_progress: std::array::from_fn(|_| AtomicU64::new(0)),
             snapshot_mask: AtomicU64::new(0), paused: AtomicBool::new(false),
             step_samples: AtomicU64::new(0), pause_epoch: AtomicU64::new(0), chunk: Default::default(),
             editor_mute: AtomicBool::new(editor_mute), latched_editor_mute: AtomicBool::new(editor_mute), solo_mask: AtomicU64::new(u64::MAX),
@@ -131,11 +133,19 @@ impl RenderControl {
         })
     }
 
-    fn pack(state: BusState) -> u64 { u64::from(state.volume.to_bits()) | (u64::from(state.muted) << 32) }
+    fn pack(state: BusState, gain: f32) -> u64 {
+        // Gains are nonnegative, so the upper 31 bits carry the gain without its sign bit.
+        u64::from(state.volume.to_bits()) | (u64::from(state.muted) << 32) | (u64::from(gain.to_bits()) << 33)
+    }
 
     pub fn meter(&self, index: usize) -> BusState {
         let bits = self.meters[index].load(Acquire);
-        BusState { volume: f32::from_bits(bits as u32), muted: bits >> 32 != 0 }
+        BusState { volume: f32::from_bits(bits as u32), muted: bits & (1 << 32) != 0 }
+    }
+
+    pub fn gain(&self, index: usize) -> f32 { f32::from_bits((self.meters[index].load(Acquire) >> 33) as u32) }
+    pub fn snapshot_progress(&self, index: usize) -> f32 {
+        f32::from_bits(self.snapshot_progress[index].load(Acquire) as u32)
     }
 
     pub fn applied(&self, index: usize) -> u64 { self.applied[index].load(Acquire) }
@@ -174,7 +184,10 @@ impl RenderControl {
 
     fn publish(&self, index: usize, fader: Fader) {
         let state = BusState { volume: fader.volume.value(), muted: fader.muted() };
-        self.meters[index].store(Self::pack(state), Release);
+        self.meters[index].store(Self::pack(state, fader.gain.value()), Release);
+        let ramp = fader.snapshot_time;
+        let progress = if ramp.total == 0 { 1.0_f32 } else { (ramp.elapsed / ramp.total as f64) as f32 };
+        self.snapshot_progress[index].store(u64::from(progress.to_bits()), Release);
         self.applied[index].store(fader.serial, Release);
     }
 }
@@ -266,6 +279,16 @@ impl AudioEngine {
 
     pub fn is_snapshot_transitioning(&self) -> bool { self.mixer.transitioning() }
 
+    pub fn mixer_snapshot_transition(&self) -> Option<(&str, &str, f32, MixerCurve)> {
+        let from = self.mixer.snapshot_from.as_deref()?;
+        let (progress, curve) = self.mixer.snapshot_progress()?;
+        Some((from, self.active_mixer_snapshot().1, progress, curve))
+    }
+
+    pub fn mixer_group_target_volume(&self, id: MixerGroupId) -> Option<f32> { self.mixer.group_target(id).map(|state| state.volume) }
+
+    pub fn mixer_group_live_gain(&self, id: MixerGroupId) -> Option<f32> { self.mixer.group_live_gain(id) }
+
     fn snapshot_index(&self, key: &str) -> Option<usize> {
         let snapshots = &self.mixer.asset.snapshots;
         if matches!(key.len(), 32 | 36) && let Ok(guid) = key.parse::<me_base::AssetGuid>()
@@ -286,8 +309,10 @@ impl AudioEngine {
             if self.mixer_diagnostics.snapshots.insert(key.to_ascii_lowercase()) { tracing::warn!(snapshot = key, "unknown audio mixer snapshot"); }
             return Err(AudioError::SnapshotNotFound(key.into()));
         };
+        let frames = duration_frames(duration_seconds);
+        self.mixer.snapshot_from = (frames != 0).then(|| self.active_mixer_snapshot().1.to_owned());
         self.mixer.snapshot = index;
-        self.mixer.queue_snapshot(duration_frames(duration_seconds), curve);
+        self.mixer.queue_snapshot(frames, curve);
         Ok(())
     }
 }

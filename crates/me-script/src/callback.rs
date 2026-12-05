@@ -5,11 +5,12 @@ use std::collections::HashMap;
 
 #[derive(Clone, Copy, Debug)]
 #[repr(usize)]
-pub(crate) enum Hook { Awake, Enable, Start, FixedUpdate, Update, Click, Disable, Destroy, SliderChanged, ToggleChanged, DropdownChanged, TriggerEnter2D, CanvasAction, CanvasInput, CollisionEnter3D, CollisionExit3D, TriggerEnter3D, TriggerExit3D, CanvasLinkClick }
+pub(crate) enum Hook { Awake, Enable, Start, FixedUpdate, Update, Click, Disable, Destroy, SliderChanged, ToggleChanged, DropdownChanged, TriggerEnter2D, CanvasAction, CanvasInput, CollisionEnter3D, CollisionExit3D, TriggerEnter3D, TriggerExit3D, CanvasLinkClick, BeginDrag, Drag, EndDrag, DragCancel, DropEnter, DropOver, DropExit, Drop, CanvasDragAction }
 
 impl Hook {
-    pub const ALL: [Self; 19] = [Self::Awake, Self::Enable, Self::Start, Self::FixedUpdate, Self::Update, Self::Click, Self::Disable, Self::Destroy,
-        Self::SliderChanged, Self::ToggleChanged, Self::DropdownChanged, Self::TriggerEnter2D, Self::CanvasAction, Self::CanvasInput, Self::CollisionEnter3D, Self::CollisionExit3D, Self::TriggerEnter3D, Self::TriggerExit3D, Self::CanvasLinkClick];
+    pub const ALL: [Self; 28] = [Self::Awake, Self::Enable, Self::Start, Self::FixedUpdate, Self::Update, Self::Click, Self::Disable, Self::Destroy,
+        Self::SliderChanged, Self::ToggleChanged, Self::DropdownChanged, Self::TriggerEnter2D, Self::CanvasAction, Self::CanvasInput, Self::CollisionEnter3D, Self::CollisionExit3D, Self::TriggerEnter3D, Self::TriggerExit3D, Self::CanvasLinkClick,
+        Self::BeginDrag, Self::Drag, Self::EndDrag, Self::DragCancel, Self::DropEnter, Self::DropOver, Self::DropExit, Self::Drop, Self::CanvasDragAction];
 
     pub fn name(self) -> &'static str {
         match self {
@@ -20,6 +21,15 @@ impl Hook {
             Self::CollisionEnter3D => "onCollisionEnter3D", Self::CollisionExit3D => "onCollisionExit3D",
             Self::TriggerEnter3D => "onTriggerEnter3D", Self::TriggerExit3D => "onTriggerExit3D",
             Self::CanvasLinkClick => "onCanvasLinkClick",
+            Self::BeginDrag => "onBeginDrag",
+            Self::Drag => "onDrag",
+            Self::EndDrag => "onEndDrag",
+            Self::DragCancel => "onDragCancel",
+            Self::DropEnter => "onDropEnter",
+            Self::DropOver => "onDropOver",
+            Self::DropExit => "onDropExit",
+            Self::Drop => "onDrop",
+            Self::CanvasDragAction => "onCanvasDragAction",
         }
     }
 }
@@ -47,6 +57,7 @@ pub(crate) enum SlotArgs<'a> {
     TriggerEnter2D(Entity, Entity),
     Physics3D(ScriptPhysicsEvent3D, usize),
     CanvasAction(&'a str, Entity, u32),
+    DragDrop(&'a crate::CanvasDragEvent<'a>, Option<&'a str>),
     CanvasInput(&'a ScriptInputSample, ScriptSessionMode, Option<Entity>),
     Animation { function: &'a str, param: &'a ScriptAnimationEventParam, context: ScriptAnimationEventContext<'a> },
 }
@@ -58,6 +69,10 @@ impl<'a> SlotArgs<'a> {
 
     pub fn named_function(self) -> Option<&'a str> {
         match self { Self::Animation { function, .. } | Self::LinkClick { function: Some(function), .. } => Some(function), _ => None }
+    }
+
+    pub fn is_drop(self) -> bool {
+        matches!(self, Self::DragDrop(event, _) if event.phase == crate::CanvasDragPhase::Drop)
     }
 
     pub fn hook(self) -> Option<Hook> {
@@ -73,6 +88,8 @@ impl<'a> SlotArgs<'a> {
                 (ScriptPhysicsEvent3D::Trigger { .. }, ScriptPhysicsEventKind3D::Exit) => Hook::TriggerExit3D,
             },
             Self::CanvasAction(..) => Hook::CanvasAction,
+            Self::DragDrop(_, Some(_)) => Hook::CanvasDragAction,
+            Self::DragDrop(event, None) => event.phase.hook(),
             Self::CanvasInput(..) => Hook::CanvasInput,
             Self::Canvas(CanvasControlValue::Slider(_)) => Hook::SliderChanged,
             Self::Canvas(CanvasControlValue::Toggle(_)) => Hook::ToggleChanged,

@@ -39,6 +39,8 @@ fn template() -> PrefabAsset {
         ui_scrollbar: Some((handle_rect: Entity(200), scroll_rect: Entity(300))),
         ui_toggle: Some((group: Entity(200), graphic: Entity(200), target_graphic: Entity(200))),
         ui_dropdown: Some((caption_text: Entity(200), caption_image: Entity(200), target_graphic: Entity(200))),
+        ui_drag_source: Some((preview_entity: Entity(200), on_drag_event: SetText(target: Entity(200)))),
+        ui_drop_zone: Some((target_graphic: Entity(200), on_drop_event: ReparentSourceToZone(target_parent: Entity(200)))),
         animation_player_2d: Some((bindings: [(slot: 3, target: Entity(200)), (slot: 5, target: Missing(1))])),
         scripts: [(slot_id: 3, script_path: "assets/test.js", fields: [(name: "target", value: EntityRef(Entity(200)))])],
     "#);
