@@ -15,11 +15,12 @@
 | `rustfmt --edition 2024 --config skip_children=true --emit stdout <变更的 Rust 文件>` | 6 个 Rust 文件解析通过，退出 0。 |
 | `python scripts/check-arch.py` | 复跑退出 0，检查 26 个 crate，45 条软告警。 |
 | `cargo check --locked -p me-player --message-format=short` | 退出 0，增量 Debug 类型检查通过。 |
-| `cargo test --locked -q -p me-editor game_canvas_` | 等待受管队列的实际退出状态。 |
-| `cargo test --locked -q -p me-player focus_lost_discards_queued_and_late_text_and_keys_but_applies_geometry` | 等待受管队列的实际退出状态。 |
+| `cargo test --locked -q -p me-editor game_canvas_` | 退出 1，6 项通过、2 项失败。新增的工具栏 Stop 恢复和失焦后首点断言通过。 |
+| `cargo test --locked -q -p me-player focus_lost_discards_queued_and_late_text_and_keys_but_applies_geometry` | 退出 0，1 项通过，覆盖失焦后残余松手及恢复后的首次点击。 |
 
 ## 批次验证
 
+- Editor 定向测试失败可用上表命令复现。`game_canvas_text_handoff_commit_cancel_and_same_click` 在 `crates/me-editor/src/game_input/text/tests.rs:180` 预期退出文本编辑后仍处于 `Selected`，实测焦点为 `None`。`game_canvas_focus_step_advances_repeat_once_by_fixed_dt` 在同文件第 321 行单步后未按预期推进 Tab 焦点。已核对基线存在同样的文本焦点清理分支，尚未实跑基线。
 - 在 runtime、宿主及夹具合入同一候选后，回放 Esc 和右键取消、残余左键释放、失焦至首点及 DD-07 的 Stop 回滚。核对失焦原因 `FocusLost`。
 - runtime 草稿静态审查发现拖放 Esc 判断先于文本与 IME。在集成候选执行 `rg -n 'consume_canvas_drag_cancel|let (editing|composing)' crates/me-ui-bridge/src/canvas_nav_input.rs` 核对顺序。回放拖放与 IME 同时活跃时单按 Esc，预期优先取消组合输入并保持拖放，直到文本层交出 Esc。
 - 原始产物路径为空。验证命令仅输出控制台结果。
