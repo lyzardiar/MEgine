@@ -13,6 +13,7 @@
 | 命令或操作 | 实际结果 |
 | --- | --- |
 | `git diff --check` | 退出 0。 |
+| `git merge-tree --write-tree HEAD rewrite/v2` | 候选提交 `8c1ff72` 对 `rewrite/v2@090f747` 预检退出 0。 |
 | `rustfmt --edition 2024 --config skip_children=true --emit stdout` 逐文件解析变更的 Rust 文件 | 35/35 解析通过，未修改文件排版，退出 0。 |
 | `python scripts/check-arch.py` | 26 个包检查通过，45 条既有文件长度软告警，退出 0。 |
 | `node --check crates/me-script/src/host_api.js` | 退出 0。另用 Node VM 执行实际 Host API 工厂，验证 `ctx` 和 `ME` 的 Resize 与 Size 转发，共 4 条断言通过。 |
@@ -21,18 +22,41 @@
 | 对 `runner.rs`、`presentation.rs`、`pool.rs` 和运行探针做 Android 生命周期调用顺序断言 | 5 条通过，退出 0。涵盖排空队列、停放后释放纹理、清除帧锁、先生产再呈现及恢复尺寸与槽位的探针断言。 |
 | `cargo check -q -p me-editor --message-format=short` | 修正部分移动、内部文档注释位置、Canvas ghost 枚举分支及探针查询可变绑定后复检退出 0。 |
 | `cargo check -q -p me-player --message-format=short` | Windows Player 退出 0。 |
-| `cargo check -q -p me-android-player --target aarch64-linux-android --message-format=short` | 首轮无 Android Clang，退出 101。绑定 NDK r27c 后已越过 blake3，QuickJS bindgen 因缺少 libclang 退出 101。补上既有 libclang 与 NDK sysroot 后的复检已入队。 |
-| `cargo check -q -p me-web-player --target wasm32-unknown-unknown --message-format=short` | 首轮退出 101，me-script 的 me-asset 声明仅覆盖原生端。改共享依赖后，复检在原生场景预热模块引用 WASM 缺少的 scene_switch 处退出 101。已为预热模块限定原生目标，复检已入队。 |
+| `cargo check -q -p me-android-player --target aarch64-linux-android --message-format=short` | 绑定 NDK r27c、libclang，修正 bindgen 的 Windows sysroot 路径和内建头文件目录后，arm64 复检退出 0。 |
+| `cargo check -q -p me-web-player --target wasm32-unknown-unknown --message-format=short` | 补齐 me-script 的 WASM 资产依赖、限定原生 Sprite 预热模块后，复检退出 0。 |
 
 ## 运行复现与批次验证
 
 ```powershell
 python scripts/generate-camera-render-texture-fixtures.py --project tmp/docs-artifacts/testing-batches/camera-render-texture/task_51b7bedf-s1-b --state S1-B
-cargo run -q -p me-editor -- --nographics --verify-camera-render-texture-runtime tmp/docs-artifacts/testing-batches/camera-render-texture/task_51b7bedf-s1-b S1-B 1280 720 tmp/docs-artifacts/task_51b7bedf/S1-B-1280x720
+cargo run -q -p me-editor --config profile.dev.package.me-script.codegen-units=113 --config profile.dev.package.me-gpu.codegen-units=113 -- --nographics --verify-camera-render-texture-runtime tmp/docs-artifacts/testing-batches/camera-render-texture/task_51b7bedf-s1-b S1-B 1280 720 tmp/docs-artifacts/task_51b7bedf/S1-B-1280x720
 python scripts/generate-camera-render-texture-fixtures.py --project tmp/docs-artifacts/testing-batches/camera-render-texture/task_51b7bedf-s2-1 --state S2-1
-cargo run -q -p me-editor -- --nographics --verify-camera-render-texture-runtime tmp/docs-artifacts/testing-batches/camera-render-texture/task_51b7bedf-s2-1 S2-1 1280 720 tmp/docs-artifacts/task_51b7bedf/S2-1-1280x720
+cargo run -q -p me-editor --config profile.dev.package.me-script.codegen-units=113 --config profile.dev.package.me-gpu.codegen-units=113 -- --nographics --verify-camera-render-texture-runtime tmp/docs-artifacts/testing-batches/camera-render-texture/task_51b7bedf-s2-1 S2-1 1280 720 tmp/docs-artifacts/task_51b7bedf/S2-1-1280x720
 ```
 
-首次 S1-B 实测使用 RX 6800 XT / Vulkan，退出 1。像素隔离、同帧保槽 Resize、冻结附件顺序与回放尺寸、共享资源停放恢复及 Stop 后的作者尺寸和历史断言均已执行通过。末尾辅助相机竞争探针失败，已显式设置基准相机顺序以覆盖两类落选。首次冻结报告 `tmp/docs-artifacts/task_51b7bedf/S1-B-1280x720/report-first.ron` 的 SHA-256 为 `02A2E77DFF3FF0B2612E1317BFEE140F65C6B4DCEA3CA35B998E60CBD8CA59A3`。
+缺失目标与 Sprite 恢复复现使用同一组 Debug 参数。若夹具目录已存在，直接复用。
+
+```powershell
+$rtBuildArgs = @('--config', 'profile.dev.package.me-script.codegen-units=113', '--config', 'profile.dev.package.me-gpu.codegen-units=113')
+$fixtures = 'tmp/docs-artifacts/testing-batches/camera-render-texture'
+$out = 'tmp/docs-artifacts/task_51b7bedf'
+python scripts/generate-camera-render-texture-fixtures.py --project "$fixtures/task_51b7bedf-s2-5" --state S2-5
+python scripts/generate-camera-render-texture-fixtures.py --project "$fixtures/task_51b7bedf-sprite" --state Sprite-Restore
+cargo run -q -p me-editor @rtBuildArgs -- --nographics --verify-camera-render-texture-runtime "$fixtures/task_51b7bedf-s2-5" S2-5 1280 720 "$out/S2-5-1280x720"
+cargo run -q -p me-player @rtBuildArgs -- --project "$fixtures/task_51b7bedf-s2-5" --scene assets/camera-render-texture/FeedbackLoopAndRecovery.mscene.ron --width 1280 --height 720 --frames 0 --headless-capture "$out/player-S2-5-unexpected.png"
+cargo run -q -p me-editor @rtBuildArgs -- --nographics --verify-camera-render-texture-runtime "$fixtures/task_51b7bedf-sprite" Sprite-Restore 1280 720 "$out/Sprite-Restore-1280x720"
+```
+
+S1-B 在 RX 6800 XT / Vulkan 离屏复跑退出 0，WGPU 验证错误 0。覆盖 40,000 像素污染扫描、同帧保槽 Resize、冻结附件顺序与回放尺寸、共享资源停放恢复、Stop 后作者尺寸与历史隔离，以及两类相机落选告警各一次。报告 `tmp/docs-artifacts/task_51b7bedf/S1-B-1280x720/report.ron` 的 SHA-256 为 `D89928992A3C6091B5413382B18626A7BA380BED7AE943C2CF94DBAD58D4F987`。
+
+S2-1 在同一设备上离屏退出 0。初始 5 帧断言纯黑反馈、告警恰好 1 次与每帧单次生产，随后断言解环、停用清屏、同帧恢复和告警重武装。WGPU 验证错误 0，冻结报告含辅助深度附件及主 Canvas 读取边。报告 `tmp/docs-artifacts/task_51b7bedf/S2-1-1280x720/report.ron` 的 SHA-256 为 `7809E7806A073A700B3395EF55C0847B0B21DCC9DC2AA156CCD50892CEA3D248`。
+
+S2-5 的 Editor 离屏探针退出 0，棋盘格像素符合真值并报告一次缺失目标，`game.png` 位于 `tmp/docs-artifacts/task_51b7bedf/S2-5-1280x720/`。Windows Player 同一夹具退出 1，输出 `CaptureFailed: MissingRenderTexture`，无 PNG。Player 日志为 `tmp/docs-artifacts/task_51b7bedf/player-S2-5.log`。
+
+Sprite-Restore 离屏探针退出 0。三帧依次展示原 Sprite、绑定 RT 和清除绑定，四个原 Sprite 字段保持原值，清除后 Sprite 区域像素逐字节一致。`game.png` 位于 `tmp/docs-artifacts/task_51b7bedf/Sprite-Restore-1280x720/`。
+
+首轮 S1-B 的相机竞争探针因基准相机缺少显式排序退出 1，现已在竞争探针中设置顺序。普通 Debug 复跑曾因共享缓存错误复用其他工作树的 me-script、缺少三个渲染纹理导出而退出 101，以上包级 codegen 参数保留共享 target 并使该回执独立于那份产物。
+
+Android 定向检查沿用动画事件批次的 `android-production.json` 所记录的 `ANDROID_NDK_ROOT` 和 `LIBCLANG_PATH`。目标 CC、CXX、AR 与 linker 使用 NDK LLVM 目录中的 API 26 工具，`BINDGEN_EXTRA_CLANG_ARGS` 使用 `--target=aarch64-linux-android26 --sysroot=<NDK LLVM>/sysroot -resource-dir=<NDK LLVM>/lib/clang/18`，路径统一用正斜线。
 
 探针支持 `S1-A`、`S1-B`、`S1-Stop`、`S2-1`～`S2-5`、`Sprite-Restore` 与两档正式分辨率。原始图像和 RON 证据写入命令指定的 `tmp/docs-artifacts/` 子目录。Android 资源探针在共享 GPU 生命周期上检查停放后不可采样、保槽和首帧恢复。APK 实际挂起恢复、WebGPU、双端完整像素矩阵和 200 px 窄栏走查由冻结候选批次验收。
