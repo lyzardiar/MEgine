@@ -23,3 +23,4 @@
 - 同批纳入 `vl-scene` 组件和 `vl-runtime` 消费端。运行态按序调用 `VirtualListScriptQueue::drain_scrolls`，对账前调用 `take_data_cause` 并将原因传回 `dispatch_virtual_list_row`。实际滚动钳制、实例回收与过期输入取消由运行态完成。
 - 由集成批次执行同帧滚动、重绑与按压取消，以及 Editor / Player 双端验收。QuickJS 接口覆盖原生脚本运行时。
 - 组合快照目录为 `tmp/docs-artifacts/subtask_c36ff01e/scene-check/`。另在 `tmp/docs-artifacts/subtask_c36ff01e/adapter-check/` 隔离场景适配检查，仅带入运行数据组件及其 UI 类型。隔离工程复用共享 target，曾命中旧 `me-script` 产物而退出 1。给隔离副本单独标记版本后，同一命令首次重测退出 1，`autocfg` 写入共享 target 依赖文件时报告路径不存在（Windows 错误 3）。
+- 队列重试绕过共享产物错误后，场景适配编译因 `World` 借用重叠退出 1（E0502）。已在可变借用前读取静态行数，并提交同一命令重测。

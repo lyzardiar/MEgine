@@ -72,11 +72,10 @@ pub(super) fn password_mask(world: &World, control: Entity, text: &str) -> Optio
 }
 
 pub(super) fn apply(world: &mut World, list: Entity, command: VirtualListCommand) -> bool {
-    let Some(authored) = world.get::<UiVirtualList>(list) else { return false; };
+    let Some(static_count) = world.get::<UiVirtualList>(list).map(static_count) else { return false; };
     if let Some(mut data) = world.get_mut::<VirtualListRuntimeData>(list) {
         return apply_data(&mut data, command);
     }
-    let static_count = static_count(authored);
     let mut data = VirtualListRuntimeData::default();
     if matches!(command, VirtualListCommand::Clear) {
         data.data_revision = u64::from(static_count != 0);
