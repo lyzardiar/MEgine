@@ -52,3 +52,16 @@
 现有探针 `crates/me-editor/src/headless_skinning_2d/swap.rs` 已添加 F14 组根、F16 滚动和再次 Play F0 抓帧，但尚未覆盖完整双向焦点链、Stop 焦点落点及按钮 `::` 子节点命中；必须补足探针并在最终候选两档执行，核验 F16 组根与成员拒绝区均实际入镜、两处修复、F14 组根和再次 Play F0。之后将同一冻结 Editor、日志与抓帧交 task_657f81f8 视觉复审。不得据旧记录宣称本轮通过。
 
 本次夹具 `assets/sprite-skinning-2d-swap/` 逐文件 SHA-256 清单位于 `G:/work/github/MEgine/tmp/docs-artifacts/task_e2171de3/fixture-sha256.txt`，清单文件 SHA-256 `4803667b921a1b816b999cae12c0cb840e2d9f02b9ae12762f1ddcdc9d8df0c1`；未修改业务源码。未执行全库测试。
+
+## 2026-12-05：补充探针的 Release 复验
+
+**SW-05 自动复验通过；视觉复审待执行。** 集成主干 `998fd81a8a9063901abe24494fed57bfb0b9ca95` 含探针 `e4b14a8`；合入本单分支后源码提交 `4b194a27e10910e686a36a3667aba67b2e957109`。冲突文件采用已签收的上游完整探针。构建时与该主干的 Cargo、crates、assets 一致；构建期间主干继续前进，本结果只适用于本候选。历史 SW-01～05 通过范围仍见 `task_898e2a3c`，不扩展至本候选。
+
+- `cargo build --locked --offline --release --message-format=short -p me-editor --bin me-editor -p me-player --bin me-player`：受管队列运行，退出 0；Release 编译 9 分 54 秒，Editor 和 Player 有未使用代码警告。Windows x86_64 MSVC，Cargo.lock SHA-256 `99bfb8ba5c861735d036624d34deee80ba6cba4cd899a5c0d5214b3a25f69cb3`。
+- 候选 `G:/work/github/MEgine/tmp/shared-release-candidates/4b194a2/`；`candidate.json` SHA-256 `08c8fa43dc8467635ce5ea09e71334db1731d62b4e77fe96844aa2a0d5a69032`；Editor `a89d1a80941273db6796eebfa83d49b692b196eecf181c39af88b7ba1a282476`；Player `812cbc31b17a05e668fa50e740d4bd66f1a90ed8acd2ed53e443e90173edf61d`。复制前后源和目标指纹一致。
+- `python -B scripts/verify-sprite-skinning-2d-swap.py --fixture-only`：退出 0；7 对资产、3 组网格、6 帧；夹具 SHA-256 `6dae3590904e5a3d89573256eab1ece4b1260ed801410d1fde4dadb71897c894`。
+- `crew-build -- python -B scripts/verify-sprite-skinning-2d-swap.py --editor-probes-only --binary-dir G:/work/github/MEgine/tmp/shared-release-candidates/4b194a2 --commit 4b194a27e10910e686a36a3667aba67b2e957109 --output tmp/docs-artifacts/task_e2171de3/4b194a2`：退出 0，两档 Editor 子进程各退出 0，3 项检查通过、0 失败。
+- 340／200 px 各验证 125 步双向焦点、4 次按钮子节点点击，包含 Stop 和导航链；两档 F14 组根、再次 Play F0 组根与成员、F16 两个拒绝区，以及两处修复的自动断言均通过。拒绝区逐行边界及离屏像素检查通过，340／200 px 分别 3／4 行。该结论不代替视觉判读。
+- 共享证据 `G:/work/github/MEgine/tmp/docs-artifacts/task_e2171de3/4b194a2/`：`inspect/`、`inspect-narrow/` 为原帧及逐步日志，另有两个进程日志和 `report.json`。报告 SHA-256 `44af7fd5e402e69a8a44c2cf70a276a5bde73bce13ff02096af84a74aecf80f3`；两档 `steps.jsonl` SHA-256 依次 `757f6832ef11e26f3fd848715ecf67237a7797b1cf62fefd976d3802449b2429`、`66a6d8449ea1770d933cffd7d8071a76f609066b07019761347bdba95f5f7d3d`。报告中的命令路径是原工作树，复制证据后帧与日志保留在共享目录。
+
+待 `task_4c4dcd7d`／`task_657f81f8` 使用同一候选和上述原帧完成视觉复审；本单未执行其他 SW 项的跨端回归及全库测试。
