@@ -26,6 +26,7 @@ impl EditorInputController {
         if let Some(code) = code {
             let was_game_key = state.game_input.held_keys.contains(&code);
             if !pressed || !repeat { state.game_input.held_keys.remove(&code); }
+            if code == NativeKey::Tab && !pressed { state.game_input.canvas_tab_shift = None; }
             if !game_owned && was_game_key && (!pressed || repeat) { return true; }
         }
         if game_owned {
@@ -105,6 +106,7 @@ impl EditorState {
     pub(crate) fn game_modifiers(&mut self, app: &mut App, modifiers: Modifiers) {
         self.game_input.actions.modifiers = modifiers;
         if self.game_capture_owned() { self.game_input.platform.modifiers = modifiers; }
+        if let Some(shift) = &mut self.game_input.canvas_tab_shift { *shift = modifiers.shift; }
         let event = CanvasEvent::Modifiers(modifiers);
         if !self.game_input.actions.pending_keys.is_empty() {
             self.game_input.actions.pending_keys.push(event);
@@ -118,6 +120,10 @@ impl EditorState {
     pub(crate) fn sync_game_lifecycle(&mut self, app: &mut App) {
         if self.game_input.captured && (!self.game_capture_owned() || !self.dock.is_tab_active("game_view")) { self.release_game_input(); }
         let frozen = self.is_playing && !self.game_live();
+        let ordinary_pause = self.is_paused && self.script_debug.paused.is_none() && !self.tools.frame_dbg.frozen(2);
+        if (frozen || self.game_input.frozen) && (!ordinary_pause || self.game_input.actions.listening(&app.world)) {
+            self.game_input.canvas_tab_shift = None;
+        }
         if frozen && !self.game_input.frozen {
             self.game_input.clear_frozen_input();
             *app.world.resource_mut::<GameInputState>() = GameInputState::default();
@@ -169,6 +175,11 @@ impl EditorState {
                 || me_ui_bridge::CanvasScreenPresentation::is_configured(&mut app.world)
             { self.refresh_canvas_reference(app); }
             let mut input = self.game_input.nav_frame(dt);
+            // A manual Step samples the previously consumed Tab hold without a new key edge.
+            if self.is_paused && self.game_input.frozen && let Some(shift) = self.game_input.canvas_tab_shift {
+                input.keys_down.push(KeyCode::Tab);
+                input.modifiers.shift = shift;
+            }
             if input.modifiers.ctrl && input.keys_just_pressed.contains(&KeyCode::V)
                 && app.world.resource::<CanvasRuntime>().nav_ime_request(&app.world).allowed
                 && !app.world.resource::<CanvasRuntime>().input_is_composing()
@@ -180,6 +191,10 @@ impl EditorState {
             let mut output = app.world.resource_scope(|world, mut canvas: me_ecs::Mut<CanvasRuntime>| {
                 canvas.route_nav_input_with_a11y(world, &input, |canvas, world, output| dispatch(self, canvas, world, output))
             });
+            if !self.game_input.frozen {
+                self.game_input.canvas_tab_shift = (input.keys_down.contains(&KeyCode::Tab) && output.consumption.keys.contains(&KeyCode::Tab))
+                    .then_some(self.game_input.platform.modifiers.shift);
+            }
             if escape && output.cancel_consumed { output.consumption.keys.insert(KeyCode::Escape); }
             let mut feedback = CanvasActionFeedback::from_canvas(app.world.resource::<CanvasRuntime>(), false, output.consumption.clone());
             feedback.text_editing |= editing;
