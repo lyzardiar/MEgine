@@ -110,8 +110,11 @@ def reconcile(report, role, package=None):
     expected = [(case, name) for case, names in STEPS.items() for name in names.split()]
     rows = report["steps"]
     require([(r["case"], r["step"]) for r in rows] == expected, "missing, duplicate or reordered steps")
-    packaged = role == "player" and rows[0]["after"]["main"]["path"] == cooked_path(OUTPOST)
-    require(package is None or packaged, "package run did not start from cooked Outpost")
+    # Packaged Player exposes the catalog's source path even when it loads the archive.
+    dependency = next(row for row in rows if row["step"] == "missing-dependency")
+    dependency_path = dependency["after"]["runtimeError"]["path"].replace("\\", "/")
+    packaged = role == "player" and (package is not None or rows[0]["after"]["main"]["path"] == cooked_path(OUTPOST)
+                                    or dependency_path == cooked_path(ERROR_PATHS["missing-dependency"]))
     retired_handles, retired_generations = set(), set()
     previous = None
     for row in rows:

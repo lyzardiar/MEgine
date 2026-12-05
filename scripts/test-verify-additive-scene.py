@@ -34,7 +34,7 @@ def state(scene, generation, revision):
     )
 
 
-def good(role, packaged=False):
+def good(role, packaged=False, cooked_startup_label=False):
     rows = []
     current = None
     generation = 1
@@ -44,7 +44,7 @@ def good(role, packaged=False):
             events, extras = [], {}
             if name == "startup":
                 after, events = state("Outpost", generation, 1), v.INIT
-                if packaged:
+                if cooked_startup_label:
                     after["main"]["path"] = v.cooked_path(v.OUTPOST)
             elif name in {"increment-main", "increment-preserved-main"}:
                 after["mainScriptCount"] += 1.0
@@ -99,6 +99,8 @@ class Tests(unittest.TestCase):
             with self.subTest(role=role):
                 v.reconcile(good(role), role)
         v.reconcile(good("player", packaged=True), "player", Path("package"))
+        v.reconcile(good("player", packaged=True), "player")
+        v.reconcile(good("player", packaged=True, cooked_startup_label=True), "player")
 
     def test_rejects_wrong_cooked_identity_and_diagnostic(self):
         for step, field, wrong, reason in (
