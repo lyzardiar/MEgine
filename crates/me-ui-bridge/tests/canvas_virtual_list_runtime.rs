@@ -60,11 +60,15 @@ impl Fixture {
         self.runtime.route_pointer(&mut self.world, CanvasPointerSample { pointer_id: MOUSE_POINTER_ID, action, position: Some(position), time: 1 })
     }
 
-    fn variant_child(&self, row: Entity, name: &str) -> Entity {
-        self.runtime.frame().nodes.iter().map(|node| node.entity).find(|&entity| {
-            self.world.get::<ParentEntity>(entity).is_some_and(|parent| parent.0 == row)
-                && self.world.get::<SceneName>(entity).is_some_and(|child| child.0 == name)
-        }).unwrap()
+    fn input_child(&self, row: Entity, source: Entity) -> Entity {
+        let field = self.world.get::<UiNavigation>(row).unwrap().select_on_right.resolve(&self.world).expect("row navigation resolves to its mapped input");
+        assert_ne!(field, source, "navigation still targets the authored input");
+        assert_eq!(self.world.get::<ParentEntity>(field).map(|parent| parent.0), Some(row));
+        assert_eq!(self.world.get::<SceneName>(field).map(|name| name.0.as_str()), Some("Input"));
+        assert!(self.world.get::<RectTransform>(field).is_some());
+        assert!(self.world.get::<SceneActive>(field).is_none_or(|active| active.0));
+        assert!(self.runtime.frame().node(field).is_some(), "cloned input is absent from the Canvas frame");
+        field
     }
 }
 
@@ -140,8 +144,7 @@ fn rebind_restores_committed_text_and_remaps_template_links() {
     });
     test.set_keys(&["a", "b", "c", "d", "e", "f", "g", "h", "i", "j"]);
     let row = test.row("a").row_entity;
-    let field = test.world.get::<UiNavigation>(row).unwrap().select_on_right.resolve(&test.world).expect("row navigation resolves to its mapped input");
-    assert_eq!(test.variant_child(row, "Input"), field);
+    let field = test.input_child(row, input);
     assert!(test.world.get::<TransientSceneEntity>(field).is_some());
     assert!(test.world.get::<SceneRecordId>(field).is_none());
     test.world.get_mut::<UiInputField>(field).unwrap().text = "Committed".into();
@@ -154,7 +157,7 @@ fn rebind_restores_committed_text_and_remaps_template_links() {
     assert!(!test.runtime.input_is_composing() && !test.runtime.nav_ime_request(&test.world).allowed);
     test.runtime.request_virtual_list_scroll(test.list, CanvasVirtualListScroll::Offset(0.0));
     test.layout();
-    let field = test.variant_child(test.row("a").row_entity, "Input");
+    let field = test.input_child(test.row("a").row_entity, input);
     assert_eq!(test.world.get::<UiInputField>(field).unwrap().text, "Committed");
     assert_eq!(test.world.get::<UiInputField>(input).unwrap().text, "Authored");
 }

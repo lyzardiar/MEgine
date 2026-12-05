@@ -10,8 +10,11 @@ use std::collections::{HashMap, HashSet};
 
 pub(crate) fn template_nodes(world: &World, root: Entity) -> Result<Vec<Entity>, CanvasBindingError> {
     let mut children: HashMap<Entity, Vec<Entity>> = HashMap::new();
-    if let Some(mut query) = world.try_query_filtered::<(Entity, &ParentEntity), Without<TransientSceneEntity>>() {
-        for (child, parent) in query.iter(world) { children.entry(parent.0).or_default().push(child); }
+    // The first row can be captured before TransientSceneEntity is registered.
+    if let Some(mut query) = world.try_query::<(Entity, &ParentEntity)>() {
+        for (child, parent) in query.iter(world) {
+            if world.get::<TransientSceneEntity>(child).is_none() { children.entry(parent.0).or_default().push(child); }
+        }
     }
     let mut stack = vec![root];
     let mut seen = HashSet::new();
