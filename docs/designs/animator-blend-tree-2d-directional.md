@@ -2,7 +2,7 @@
 
 任务 `task_876492ef`。Sprite／Canvas Animator 的状态 Motion 新增 `2D Directional`。每次固定步由两个 Float 参数选取相邻方向，可用一个中心 Clip 混入低幅度姿态。沿用 [一维混合树 §1～5](animator-blend-tree-1d.md) 的资源、固定步、通道、事件和双端取证契约，本规格定义二维差异。
 
-实施前引用兼容复核 `task_71a172ce` 的实际命令、候选指纹及旧双状态和单 Clip 控制组结果。该单指定复用 `92e9e49`，现有 [一维双端对账](../test-records/task_b381e379.md) 和 [集成记录](../test-records/task_09a8fe8b.md) 可供定位。二维候选仍须独立复跑旧行为。
+本轮 QA 前置单承接 `task_71a172ce` 的旧双状态与单 Clip 对照，复用 `tmp/shared-release-candidates/92e9e49/` 及该候选对应的旧归档、夹具和参考数据。实施前引用该执行单的实际命令、候选指纹及两组实测回执。参照 [双状态过渡 §5.2～5.4](animator-blend-2d.md)、[单 Clip 事件 §5.1～5.2](animation-clip-events.md) 和 [一维已签收候选记录](../test-records/task_b381e379.md) 的 `92e9e49` 复验。逐端记录旧档读回、过渡和采样、头尾事件边界及实际送达顺序。二维合入后在新批次候选复跑相同控制组。
 
 ## 1. Controller、校验与 Cook（BT2D-01）
 
