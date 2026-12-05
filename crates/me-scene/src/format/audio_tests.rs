@@ -1,5 +1,5 @@
 use super::*;
-use crate::transaction::{NOOP_TRANSACTION_ID, SceneOp, TransactionBatch, TransactionLog};
+use crate::transaction::{NOOP_TRANSACTION_ID, SceneOp, TransactionBatch, TransactionLog, TxError};
 use me_asset::{AssetMeta, AudioAssetIndex, AudioClipHeader, AudioLoadType, AudioPayloadCompression, AudioPayloadEncoding, AudioSourceFormat, ImporterKind};
 use me_audio::{AudioBus, AudioClipRef, AudioEngine, AudioFileClip, AudioListener, AudioSource, MixerGroupRef, VoiceParams};
 use me_base::AssetGuid;
@@ -500,5 +500,12 @@ fn audio_scene_listener_state_transaction_undo_and_redo() {
     log.redo(&mut world).unwrap();
     assert_eq!(world.get::<AudioListener>(entity).map(|listener| listener.enabled), Some(false));
     log.redo(&mut world).unwrap();
+    assert_eq!(world.get::<AudioListener>(entity).map(|listener| listener.enabled), Some(true));
+
+    world.entity_mut(entity).insert(crate::TransientSceneEntity);
+    let entity_bits = entity.to_bits();
+    let batch = TransactionBatch { label: "Transient listener state".into(), ops: vec![SceneOp::SetAudioListenerState { entity_bits, value: Some(disabled) }] };
+    assert!(!log.dry_run(&world, &batch).valid);
+    assert!(matches!(log.apply(&mut world, batch), Err(TxError::TransientEntityUnsupported(bits)) if bits == entity_bits));
     assert_eq!(world.get::<AudioListener>(entity).map(|listener| listener.enabled), Some(true));
 }
