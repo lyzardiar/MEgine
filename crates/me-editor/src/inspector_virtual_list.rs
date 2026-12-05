@@ -39,8 +39,9 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
     let open = !state.canvas_fields_folded.contains(FOLD);
     widgets::component_header_checkable(tree, state, parent, FOLD, CHECK, value.enabled, Some((ic::LIST, pk::IC_CANVAS)), "Virtual List", open, MENU);
     let editable = actions::editable(state, world, e);
-    if !editable && let Some(check) = tree.iter().find_map(|(id, node)| (node.name == CHECK).then_some(id)) {
-        tree.get_mut(check).unwrap().style.hit_test_transparent = true;
+    if !editable {
+        let check = tree.iter().find_map(|(id, node)| (node.name == CHECK).then_some(id));
+        if let Some(check) = check { tree.get_mut(check).unwrap().style.hit_test_transparent = true; }
     }
     if !open { return; }
     let body = widgets::section_body(tree, "Fold_UiVirtualListBody");

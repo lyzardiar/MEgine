@@ -111,8 +111,8 @@ fn create_from(project: &Path, entry: &str) -> Result {
     let template = world.query::<(Entity, &ParentEntity, &me_scene::SceneName, &SceneActive)>().iter(world)
         .find_map(|(entity, parent, name, active)| (parent.0 == root && name.0 == "RowTemplate" && !active.0).then_some(entity))
         .ok_or("preset is missing a hidden RowTemplate outside Content")?;
-    require(template != content && depth(&editor)? == history + 1, "creation did not use one transaction")?;
     require(world.get::<me_scene::UiVirtualList>(root).is_some_and(|list| list.item_count == 20), "preset did not configure twenty static rows")?;
+    require(template != content && depth(&editor)? == history + 1, "creation did not use one transaction")?;
     editor.state.sync_game_slot(&mut editor.app, UiRect { x: 0.0, y: 0.0, width: 1280.0, height: 720.0 });
     let runtime = editor.app.world.resource::<CanvasRuntime>();
     require(runtime.virtual_list_state(root).is_some_and(|state| state.active_count > 0 && state.visible_keys.first().is_some_and(|key| key.0 == "row_0000")), "preset did not show its static rows in the viewport")?;
