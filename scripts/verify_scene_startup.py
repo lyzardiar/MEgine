@@ -23,18 +23,24 @@ def execute(command, log, row):
         raise ValueError(f"subprocess returned nonzero ({process.returncode})")
 
 
-def run_startup_checks(binary, role, fixture_dir, output, fixture_ready):
+def run_startup_checks(binary, role, fixture_dir, output, fixture_ready=None):
+    binary, fixture_dir, output = Path(binary), Path(fixture_dir), Path(output)
     output.mkdir(parents=True, exist_ok=True)
     results = []
-    for case, layout, scene, colors in (
+    cases = (
         ("C1", "sandbox", "assets/scenes/Outpost.mscene.ron", [(15, 31, 61), (36, 127, 255)]),
         ("C2-legacy", "legacy-catalog/sandbox", "assets/scenes/Outpost.mscene.ron", [(15, 31, 61), (36, 127, 255)]),
         ("C2-reorder", "reordered/sandbox", "assets/scenes/Sanctum.mscene.ron", [(66, 20, 36), (233, 41, 85)]),
-    ):
+    )
+    standalone = fixture_ready is None
+    if standalone:
+        cases = (cases[0], ("C2-legacy", "legacy", "scenes/Outpost.mscene.ron", cases[0][3]))
+    for case, layout, scene, colors in cases:
         project = (fixture_dir / layout).resolve()
         manifest = project / "meproject.ron"
-        receipt = (output / (case + ".ron")).resolve()
-        frame = (output / (case + ".png")).resolve()
+        artifact = layout if standalone else case
+        receipt = (output / (artifact + ".ron")).resolve()
+        frame = (output / (artifact + ".png")).resolve()
         command = [str(binary.resolve()), "--project", str(project)]
         if role == "editor":
             command += ["--nographics", "--hub-result", str(receipt)]
@@ -47,16 +53,16 @@ def run_startup_checks(binary, role, fixture_dir, output, fixture_ready):
             if role == "player":
                 frame.unlink(missing_ok=True)
                 row["frame"] = str(frame)
-            if not fixture_ready:
+            if fixture_ready is False:
                 raise ValueError("Editor Single fixture generation failed")
             before = file_sha256(manifest)
             content = manifest.read_text(encoding="utf-8")
-            if case == "C2-legacy" and re.search(r"(?m)^\s*scenes\s*:", content):
+            if case == "C2-legacy" and re.search(r"(?m)^\s*scenes\s*:", content) and not (standalone and re.search(r"\bscenes\s*:\s*None\b", content)):
                 raise ValueError("legacy manifest unexpectedly contains scenes")
             if case == "C2-reorder" and not re.search(r'\bstartup_scene\s*:\s*"' + re.escape(scene) + '"', content):
                 raise ValueError("saved reorder did not synchronize startup_scene")
             row["manifestBefore"] = before
-            execute(command, output / case, row)
+            execute(command, output / artifact, row)
             row["manifestAfter"] = file_sha256(manifest)
             if row["manifestAfter"] != before:
                 raise ValueError("startup modified manifest")
@@ -80,6 +86,6 @@ def run_startup_checks(binary, role, fixture_dir, output, fixture_ready):
                 if any(abs(a - b) > 3 for pixel, target in zip(pixels, colors) for a, b in zip(pixel, target)):
                     raise ValueError(f"wrong first-frame background or badge ({pixels!r}, expected {colors!r})")
             row["passed"] = True
-        except (OSError, ValueError, ImportError) as exc:
+        except (OSError, ValueError, TypeError, ImportError) as exc:
             row["reason"] = str(exc)
     return results

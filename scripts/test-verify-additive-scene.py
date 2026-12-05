@@ -1,5 +1,6 @@
 import copy
 import importlib.util
+import json
 import subprocess
 import tempfile
 import unittest
@@ -134,6 +135,24 @@ class Tests(unittest.TestCase):
                     self.assertFalse(row["passed"])
                     self.assertEqual(row["exitCode"], code)
                     self.assertIn(reason, row["reason"])
+
+    def test_run_reports_additive_failures(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            extension = ".exe" if v.sys.platform == "win32" else ""
+            for role in ("editor", "player"):
+                (root / f"me-{role}{extension}").write_bytes(b"candidate")
+            for code, reason in ((0, "missing report"), (1, "subprocess returned nonzero")):
+                with self.subTest(code=code):
+                    output = root / "out"
+                    with patch("subprocess.run", return_value=subprocess.CompletedProcess(["probe"], code)):
+                        self.assertEqual(v.run(root, output), 1)
+                    summary = json.loads((output / "summary.json").read_text(encoding="utf-8"))
+                    self.assertFalse(summary["passed"])
+                    self.assertEqual([host["host"] for host in summary["hosts"]], ["editor", "player"])
+                    for host in summary["hosts"]:
+                        self.assertFalse(host["additive"]["passed"])
+                        self.assertIn(reason, host["additive"]["reason"])
 
 
 if __name__ == "__main__":

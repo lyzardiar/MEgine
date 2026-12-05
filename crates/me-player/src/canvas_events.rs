@@ -251,9 +251,7 @@ impl Checkpoint {
             let owner = entity(name)?;
             let field = world.get::<UiInputField>(owner).ok_or_else(|| format!("{name} is not a Canvas input field"))?;
             if field.text != *expected_text { return Err(format!("{name} committed text differs")); }
-            let caret = if runtime.focused_input() == Some(owner) {
-                runtime.input_state(world, owner).ok_or_else(|| format!("{name} has no focused input snapshot"))?.caret_index
-            } else { None };
+            let caret = runtime.input_caret_index(owner);
             equal(&format!("{name} caret index"), caret, *expected_caret)?;
         }
         Ok(())
