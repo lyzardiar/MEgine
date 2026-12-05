@@ -172,8 +172,9 @@ impl Case<'_> {
 
     fn counts(&self, step: usize, kind: &str, entity: &str, expected: &str) -> VerifyResult {
         let prefix = format!("Canvas {kind}: step={step} entity={entity:?} ");
-        let row = self.trace.iter().find(|line| line.starts_with(&prefix)).ok_or_else(|| format!("{}: missing {prefix}", self.name))?;
-        ensure(row.ends_with(expected), format!("{}: expected {expected}, got {row}", self.name))
+        let mut rows = self.trace.iter().filter(|line| line.starts_with(&prefix));
+        let row = rows.next().ok_or_else(|| format!("{}: missing {prefix}", self.name))?;
+        ensure(rows.next().is_none() && row.ends_with(expected), format!("{}: expected {expected} in a single {prefix}row; got {row}", self.name))
     }
 
     fn zone(&self, step: usize, entity: &str, [enters, overs, exits, drops]: [u32; 4]) -> VerifyResult {
