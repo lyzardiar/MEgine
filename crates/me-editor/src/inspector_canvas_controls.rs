@@ -35,7 +35,10 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
         let title = if kind == Control::Input && app.world.get::<UiInputField>(e).is_some_and(|input| input.read_only) { "Input Field · RO" } else { kind.title() };
         component_header_checkable(tree, state, parent, fold, check, enabled, Some((kind.icon(), pk::IC_CANVAS)), title, open, &menu);
         appearance::highlight_check(tree, state, check);
-        if !open { continue; }
+        if !open {
+            if kind == Control::Scroll { crate::inspector_virtual_list::build(tree, app, state, parent, e); }
+            continue;
+        }
         let body = section_body(tree, &format!("{fold}Body"));
         tree.add_child(parent, body);
         let width = inspector_available_width(tree, parent);
@@ -49,6 +52,7 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
                 crate::canvas_nav_ui::implicit(tree, state, body, &app.world, e);
             }
         }
+        if kind == Control::Scroll { crate::inspector_virtual_list::build(tree, app, state, parent, e); }
     }
 }
 

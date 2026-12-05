@@ -56,6 +56,7 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
     }
     crate::inspector_canvas_group::build(tree, state, parent, world, entity);
     crate::inspector_canvas_controls::build(tree, app, state, parent, entity);
+    if app.world.get::<me_scene::ScrollRect>(entity).is_none() { crate::inspector_virtual_list::build(tree, app, state, parent, entity); }
     crate::inspector_standard_controls::build(tree, app, state, parent, entity);
     crate::canvas_layout_ui::build(tree, app, state, parent, entity);
     if let Some(sprite) = world.get::<SpriteRenderer>(entity)

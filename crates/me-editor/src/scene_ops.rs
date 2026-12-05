@@ -175,6 +175,7 @@ impl EditorState {
         if let Err(error) = self.game_input.actions.start(app, &self.project_root) { self.log("WARN", error); }
         self.input_actions.sync_runtime(app);
         self.script_debug.play_changed(true);
+        crate::inspector_virtual_list_actions::hide_play_templates(&mut app.world);
         let script_ready = match run(self, app, PlayStartup::Scripts(scripts)) {
             Ok(()) => true,
             Err(error) => { self.log("ERR", error.to_string()); false }
@@ -264,7 +265,7 @@ impl EditorState {
         self.input_actions.sync_runtime(app);
         me_scene::scene_switch::clear(&mut app.world);
         self.flush_game_pointer(app);
-        app.world.resource_scope(|world, mut canvas: me_ecs::Mut<me_ui_bridge::CanvasRuntime>| canvas.focus_lost(world));
+        crate::inspector_virtual_list_actions::stop_canvas_play(&mut app.world);
         self.log_canvas_diagnostics(app);
         me_vfx::reset_particle_simulation_2d(&mut app.world);
         me_vfx::reset_particle_simulation_3d(&mut app.world);

@@ -35,6 +35,7 @@ pub enum CanvasComponentEdit {
     Outline(Option<UiOutline>),
     Button(Option<UiButton>),
     Layer(Option<u8>),
+    Active(Option<crate::SceneActive>),
     RigidBody2D(Option<RigidBody2D>),
     FixedJoint2D(Option<FixedJoint2D>),
     HingeJoint2D(Option<HingeJoint2D>),
@@ -116,6 +117,7 @@ impl CanvasComponentEdit {
             Self::Outline(value) => Self::Outline(swap(&mut entity, value)),
             Self::Button(value) => Self::Button(swap(&mut entity, value)),
             Self::Layer(layer) => Self::Layer(swap(&mut entity, &layer.map(SceneLayer)).map(|layer| layer.0)),
+            Self::Active(value) => Self::Active(swap(&mut entity, value)),
             Self::RigidBody2D(value) => Self::RigidBody2D(swap(&mut entity, value)),
             Self::FixedJoint2D(value) => Self::FixedJoint2D(swap(&mut entity, value)),
             Self::HingeJoint2D(value) => Self::HingeJoint2D(swap(&mut entity, value)),
@@ -424,7 +426,9 @@ impl CommittedTransaction {
                     if let Some(parent) = parent { rebind_entity(entities, parent); }
                     subtree.rebind_scene_entities(entities);
                 }
-                SceneOp::InstantiatePrefab { .. } => {}
+                SceneOp::InstantiatePrefab { canvas_parent, .. } => {
+                    if let Some(parent) = canvas_parent { rebind_entity(entities, parent); }
+                }
                 SceneOp::SetCollisionMasks3D { updates } => updates.iter_mut().for_each(|(bits, _)| rebind_bits(bits)),
                 SceneOp::SetCompositeCollider2D { entity_bits, .. } => rebind_bits(entity_bits),
                 SceneOp::SetCompositeMembers2D { group_bits, members } => {

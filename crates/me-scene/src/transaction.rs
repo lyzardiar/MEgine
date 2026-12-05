@@ -216,7 +216,7 @@ pub enum SceneOp {
     #[serde(skip)]
     PasteSubtree { subtree: Box<SceneSubtree>, parent: Option<Entity>, root_offset: [f32; 3] },
     #[serde(skip)]
-    InstantiatePrefab { prefab: Box<crate::format::PrefabAsset>, source: crate::PrefabSourceRef, root_offset: [f32; 3] },
+    InstantiatePrefab { prefab: Box<crate::format::PrefabAsset>, source: crate::PrefabSourceRef, root_offset: [f32; 3], canvas_parent: Option<Entity> },
     #[serde(skip)]
     SetPrefabLinks(Vec<(Entity, crate::PrefabInstanceNode)>),
     #[serde(skip)]
@@ -678,8 +678,12 @@ fn apply_single_op(
             spawned.extend(&created);
             Ok(InverseOp::DespawnCanvas(created))
         }
-        SceneOp::InstantiatePrefab { prefab, source, root_offset } => {
+        SceneOp::InstantiatePrefab { prefab, source, root_offset, canvas_parent } => {
+            if let Some(parent) = canvas_parent { CanvasEntityTarget::Existing(*parent).validate(world, spawned.len())?; }
             let created = crate::instantiate_linked_prefab(world, prefab, source.clone(), me_base::Vec3::from_array(*root_offset))?;
+            if let Some(parent) = canvas_parent {
+                world.entity_mut(created[0]).insert((ParentEntity(*parent), crate::SceneActive(false)));
+            }
             spawned.extend(&created);
             Ok(InverseOp::DespawnCanvas(created))
         }
