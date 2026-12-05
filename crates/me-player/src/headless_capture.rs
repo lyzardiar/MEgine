@@ -7,6 +7,7 @@ mod animator_blend_tree_1d;
 
 use crate::{animated_tiles_report, animation_capture, begin_player_session, camera_follow_report, load_app, particles_3d_report, physics_joints_capture,
     platformer_benchmark, platformer_capture, presentation, tilemap_capture, write_png};
+use crate::animator_step_events::AnimatorStepEvents;
 use crate::args::Options;
 use crate::canvas::PlayerCanvas;
 use crate::canvas_events::{CanvasEvent, EventScript, ScriptFrame, load_event_script};
@@ -52,6 +53,7 @@ pub(crate) fn capture(app: &mut App, project: &Path, scene: Option<&Path>, legac
         return animator_blend_tree_1d::run(app, project, scene, script_entry, options, output);
     }
     if let Some(plan) = &options.static_mesh_lod_plan { return static_mesh_lod::run(project, plan, options); }
+    let mut animator_events = options.animator_step_events.as_deref().map(|path| AnimatorStepEvents::load(path, options.frames)).transpose()?;
     if let Some(path) = &options.particles_3d_report { particles_3d_report::prepare_output(path)?; }
     let mut subemitter_actions = options.particle_2d_subemitter_actions.as_deref()
         .map(|path| particle_subemitter_evidence::ReplayActions::load(path, u64::from(options.frames))).transpose()?;
@@ -90,9 +92,10 @@ pub(crate) fn capture(app: &mut App, project: &Path, scene: Option<&Path>, legac
     if !overflow_probe && options.canvas_text_overflow_report.is_some() { return Err("--canvas-text-overflow-report requires a CanvasTextOverflowReplay script".into()); }
     let config = GpuDeviceConfig { disable_timestamp_query: options.no_gpu_timestamps, ..Default::default() };
     let gpu = GpuDevice::new_headless(config).map_err(|err| format!("initialize headless GPU: {err}"))?;
+    let probe_animator = animator_events.is_some();
     let setup = |app: &mut App, script_entry| -> Result<_, String> {
         let (canvas, presentation) = begin_offscreen_session(app, project, legacy, script_entry, options, &gpu)?;
-        if options.frames == 0 || options.camera_follow_report.is_some() || options.animated_tiles_report.is_some() || options.particles_3d_report.is_some() { canvas.refresh(app); }
+        if options.frames == 0 || probe_animator || options.camera_follow_report.is_some() || options.animated_tiles_report.is_some() || options.particles_3d_report.is_some() { canvas.refresh(app); }
         Ok((canvas, presentation))
     };
     let (mut canvas, mut presentation) = setup(app, script_entry.clone())?;
@@ -154,7 +157,9 @@ pub(crate) fn capture(app: &mut App, project: &Path, scene: Option<&Path>, legac
     for step in 1..=options.frames {
         advance_offscreen_scene(app, &canvas, &mut presentation)?;
         if let Some(lifecycle) = follow_lifecycle.as_mut() { lifecycle.before_step(app, step)?; }
+        if let Some(events) = animator_events.as_mut() { events.before_step(app, step)?; }
         fixed_steps += u64::from(canvas.tick_fixed_preparing_canvas(app, |app| { presentation.sync_canvas_mask_assets(app); }));
+        if probe_animator && fixed_steps != u64::from(step) { return Err(format!("Player did not reach animator fixed step F{step}")); }
         sample_follow(app, &canvas)?;
         sample_particles(app, fixed_steps)?;
         if let Some(report) = &mut particles_3d {
@@ -252,6 +257,7 @@ pub(crate) fn capture(app: &mut App, project: &Path, scene: Option<&Path>, legac
             let scene = app.world.resource::<me_render::ExtractedScene>();
             tilemap_capture::report_adapter(scene, &gpu);
             tilemap_capture::report_frame(scene, &gpu, &stats);
+            if probe_animator { AnimatorStepEvents::report(app); }
             animation_capture::report(app, &presentation);
             if let Some(report) = &options.sprite_skin_report {
                 animation_capture::report_skin(app, &presentation, &gpu, report)?;

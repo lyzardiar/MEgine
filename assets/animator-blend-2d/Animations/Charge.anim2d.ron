@@ -1,0 +1,8 @@
+(
+    version: 1, name: "Charge", ticks_per_second: 60, duration_ticks: 60, wrap_mode: Once,
+    tracks: [
+        (slot: 2, kind: ImageFrame(keys: [(tick: 0, value: (sprite_guid: ((135, 204, 18, 196, 120, 229, 41, 219, 168, 141, 239, 232, 76, 129, 45, 184)), sprite_path: "assets/animator-blend-2d/BlendSheet.png", sprite_slice_id: 2))])),
+        (slot: 2, kind: ImageOpacity(interpolation: Linear, keys: [(tick: 0, value: 0.8)])),
+        (slot: 2, kind: AnchoredPosition(interpolation: Linear, keys: [(tick: 0, value: (120.0, 0.0))])),
+    ],
+)
