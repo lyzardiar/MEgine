@@ -37,7 +37,11 @@ pub(crate) fn build_live_editor_ui_tree(app: &mut App, state: &EditorState, widt
 pub(crate) fn layout_inspector_focus(app: &mut App, state: &mut EditorState, mut build: impl FnMut(&mut App, &EditorState) -> UiTree) -> UiTree {
     crate::inspector_virtual_camera_2d::sync_preview_focus(app, state);
     let tree = build(app, state);
-    if crate::inspector_virtual_camera_2d::reveal_focus(&tree, state) { build(app, state) } else { tree }
+    let stop_focus = std::mem::take(&mut state.skin2d.stop_focus_first)
+        && state.focus_panel == crate::state::FocusPanel::Inspector && state.canvas_controls.focus.is_none()
+        && crate::inspector_2d_actions::tab_field(state, app, false);
+    if crate::inspector_virtual_camera_2d::reveal_focus(&tree, state) || stop_focus
+        || crate::inspector_skin2d::scroll_to_issue(&tree, state) { build(app, state) } else { tree }
 }
 
 /// Lay out view-only input against the current publication without advancing the Edit preview.
@@ -353,7 +357,8 @@ fn build_title_bar(tree: &mut UiTree, state: &EditorState, w: f32) -> UiNodeId {
         },
     );
     let play = kit::icon_btn(tree, state, "PlayButton", if state.is_playing { ic::SQUARE } else { ic::PLAY }, 26.0, 13.0, state.is_playing, if state.is_playing { pk::PINK } else { pk::TEXT });
-    tree.set_style(play, UiStyle { height: Some(22.0), ..tree.get(play).unwrap().style });
+    let transport_focus = state.canvas_controls.focus.as_deref() == Some("PlayButton");
+    tree.set_style(play, UiStyle { height: Some(22.0), border_width: if transport_focus { 1.0 } else { 0.0 }, border_color: pk::HI, ..tree.get(play).unwrap().style });
     tree.add_child(pill, play);
     let pause = kit::icon_btn(tree, state, "PauseButton", ic::PAUSE, 26.0, 13.0, state.is_paused || state.script_debug.paused.is_some(), if state.script_debug.paused.is_some() { pk::WARN } else if state.is_paused { pk::PINK } else { pk::TEXT });
     tree.set_style(pause, UiStyle { height: Some(22.0), ..tree.get(pause).unwrap().style });
