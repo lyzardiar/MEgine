@@ -25,7 +25,11 @@ pub fn load_scene_from_vfs(vfs: &Vfs, path: &str) -> Result<SceneAsset, SceneVfs
     } else {
         return Err(SceneVfsError::Extension(path.into()));
     };
-    result.map_err(|source| SceneVfsError::Scene { path: path.into(), source })
+    let mut scene = result.map_err(|source| SceneVfsError::Scene { path: path.into(), source })?;
+    if scene.needs_render_texture_guid_backfill() && let Ok(index) = me_asset::RenderTextureAssetIndex::from_mounted_vfs(vfs) {
+        scene.backfill_render_texture_guids(&index);
+    }
+    Ok(scene)
 }
 
 /// Decode and validate before replacing the current World scene.
