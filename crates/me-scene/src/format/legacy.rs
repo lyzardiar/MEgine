@@ -127,6 +127,8 @@ mod v53;
 pub(super) use v53::decode_bin_v53;
 mod v56;
 pub(super) use v56::decode_bin_v56;
+mod v57;
+pub(super) use v57::decode_bin_v57;
 mod dropdown;
 use dropdown::DropdownBeforeLocalization;
 mod v54;
