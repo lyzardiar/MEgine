@@ -1,9 +1,9 @@
 use super::{Editor, LARGE, Result, expect};
 use crate::{localization_actions as actions, localization_preview, localization_settings_ui, localization_table_ui as table};
 use me_project::localization_settings::{PROJECT_LOCALIZATION_REL_PATH, ProjectLocalizationSettings, StartupLocalePolicy, save_user_locale};
-use me_scene::{LocalizedParamValue, LocalizedTextBinding, UiDropdown};
+use me_scene::LocalizedTextBinding;
 use me_script::localization_api::LocalizationRuntime;
-use me_ui::{UiStyle, UiTree, WidgetKind};
+use me_ui::{DockNode, DockTab, SplitAxis, UiNodeId, UiRect, UiTree, WidgetKind};
 use me_ui_bridge::canvas_localization::effective_ui_text;
 use serde_json::{Value, json};
 use std::{fs, path::Path};
@@ -43,7 +43,21 @@ fn table_roundtrip(editor: &mut Editor, project: &Path, report: &mut Value, fail
     actions::command("LocTableApplyBtn", &mut editor.state, &mut editor.app);
     let label = editor.entity("ConfirmLabel")?;
     let reference = actions::catalog(&editor.app.world).and_then(|catalog| catalog.settings.tables.first()).cloned().ok_or("missing fixture table")?;
+    editor.locale(&["en-US"])?;
+    editor.observe(LARGE, None)?;
+    editor.scroll_quest(-30.0)?;
+    let original = editor.observe(LARGE, None)?;
+    let before = editor.transaction_depths()[0];
+    actions::select_entry(&mut editor.state, &mut editor.app, label, None, Some(reference.clone()), 6, "hud.temp_btn".into());
     actions::select_entry(&mut editor.state, &mut editor.app, label, None, Some(reference), 6, "hud.temp_btn".into());
+    let picked = editor.observe(LARGE, None)?;
+    let single = editor.transaction_depths() == [before + 1, 0];
+    let picker_cycle = if single { history_cycle(editor, &original, &picked)? } else { Value::Null };
+    let picker = single && picked["button"] == "RETRY" && picked["button_size"] != original["button_size"]
+        && super::near(&original["top"], 75.0) && super::near(&picked["top"], 75.0) && cycle_pass(&picker_cycle);
+    editor.scroll_quest(30.0)?;
+    expect(failures, "UE-LC-04 picker single edit, duplicate no-op and Undo/Redo same-frame geometry", picker);
+    report["UE-LC-04-picker"] = json!({"single_and_duplicate_noop": single, "pass": picker, "cycle": picker_cycle});
     editor.locale(&["en-US"])?;
     editor.observe(LARGE, None)?;
     let is_retry = |editor: &Editor| effective_ui_text(&editor.app.world, label) == Some("RETRY");
@@ -56,127 +70,263 @@ fn table_roundtrip(editor: &mut Editor, project: &Path, report: &mut Value, fail
         && !editor.state.scene_dirty && fs::read(&path)? != old;
     expect(failures, "UE-LC-01 table hot reload preserves stable binding on rename", rename);
     let saved = fs::read(&path)?;
-    let mut rejected = true;
-    for invalid in ["bad key", "quest.desc"] {
-        table::field("LocEntryKeyInput_6", invalid, &mut editor.state);
+    let build = |editor: &Editor| {
+        let mut tree = UiTree::new();
+        let root = table::build(&mut tree, &editor.app, &editor.state, &path, 200.0, 640.0);
+        tree.set_root(root);
+        tree.compute_layout(200.0, 640.0);
+        tree
+    };
+    let clean = build(editor);
+    let mut cases = serde_json::Map::new();
+    for (name, field, invalid, warning) in [
+        ("space_key", "LocEntryKeyInput_6", "bad key", "LocEntry_6::keyError"),
+        ("duplicate_key", "LocEntryKeyInput_6", "quest.desc", "LocEntry_6::keyError"),
+        ("positional_parameter", "LocEntryValueInput_6_en-US", "{0}", "LocEntrySyntaxErr_6"),
+        ("unclosed_parameter", "LocEntryValueInput_6_en-US", "{gold", "LocEntrySyntaxErr_6"),
+    ] {
+        table::field(field, invalid, &mut editor.state);
+        let bad = build(editor);
+        let red = widget(&bad, field).is_some_and(|node| node.style.border_color == crate::theme_ext::pk::ERR);
+        let warned = widget(&bad, warning).is_some() && widget(&bad, "LocTableHeader::validation").is_some();
+        let disabled = widget(&bad, "LocTableApplyBtn").is_some_and(|node| node.kind == WidgetKind::Panel)
+            && widget(&bad, "LocTableApplyBtn::lbl").is_some_and(|node| node.style.text_color == crate::theme_ext::pk::MUTED);
         actions::command("LocTableApplyBtn", &mut editor.state, &mut editor.app);
-        rejected &= fs::read(&path)? == saved;
+        let unchanged = fs::read(&path)? == saved;
         actions::command("LocTableRevertBtn", &mut editor.state, &mut editor.app);
+        let reverted = build(editor);
+        let restored = widget(&clean, field).zip(widget(&reverted, field)).is_some_and(|(old, new)| {
+            old.kind == new.kind && old.style.border_color == new.style.border_color
+        }) && [warning, "LocTableHeader::validation", "LocTableHeader::error"].into_iter().all(|id| widget(&reverted, id).is_none());
+        let pass = red && warned && disabled && unchanged && restored;
+        expect(failures, &format!("UE-LC-02 {name}: field, Apply, disk and Revert"), pass);
+        cases.insert(name.into(), json!({"red": red, "warning": warned, "apply_disabled": disabled, "disk_unchanged": unchanged, "reverted": restored}));
     }
-    for invalid in ["{0}", "{gold"] {
-        table::field("LocEntryValueInput_6_en-US", invalid, &mut editor.state);
-        actions::command("LocTableApplyBtn", &mut editor.state, &mut editor.app);
-        rejected &= fs::read(&path)? == saved;
-        actions::command("LocTableRevertBtn", &mut editor.state, &mut editor.app);
-    }
-    expect(failures, "UE-LC-02 invalid drafts leave disk untouched", rejected);
     report["UE-LC-01"] = json!(rename);
-    report["UE-LC-02"] = json!(rejected);
+    report["UE-LC-02"] = Value::Object(cases);
     Ok(())
 }
+
+fn widget<'a>(tree: &'a UiTree, name: &str) -> Option<&'a me_ui::UiNode> {
+    tree.iter().find_map(|(_, node)| (node.name == name).then_some(node))
+}
+
+fn frame_values(frame: &Value) -> Value {
+    let keys = ["button", "button_size", "quest", "quest_lines", "quest_height", "overflow", "top", "normalized_y", "bonus", "dropdown"];
+    Value::Object(keys.into_iter().map(|key| (key.to_owned(), frame[key].clone())).collect())
+}
+
+fn history_cycle(editor: &mut Editor, original: &Value, changed: &Value) -> Result<Value> {
+    let [undo, redo] = editor.transaction_depths();
+    let undo_ok = editor.state.undo(&mut editor.app).is_some() && editor.transaction_depths() == [undo.saturating_sub(1), redo + 1];
+    let restored = frame_values(&editor.observe(LARGE, None)?);
+    let redo_ok = editor.state.redo(&mut editor.app).is_some() && editor.transaction_depths() == [undo, redo];
+    let replayed = frame_values(&editor.observe(LARGE, None)?);
+    let original = frame_values(original);
+    let changed = frame_values(changed);
+    Ok(json!({"undo": undo_ok && restored == original, "redo": redo_ok && replayed == changed,
+        "before": original, "commit": changed, "after_undo": restored, "after_redo": replayed}))
+}
+
+fn cycle_pass(cycle: &Value) -> bool { cycle["undo"] == true && cycle["redo"] == true }
 
 fn scene_transactions(editor: &mut Editor, report: &mut Value, failures: &mut Vec<String>) -> Result {
     editor.state.selected_asset = None;
     let missing = editor.entity("MissingKeyLabel")?;
     editor.state.select_entity(Some(missing), &editor.app);
+    editor.observe(LARGE, None)?;
+    let badge = |editor: &Editor, label| {
+        let mut tree = UiTree::new();
+        let root = tree.spawn("MissingKeyBadge", WidgetKind::Panel, Default::default());
+        crate::localization_ui::hierarchy_badge(&mut tree, root, "MissingKeyBadge", &editor.app.world, missing, false);
+        tree.iter().any(|(_, node)| matches!(&node.kind, WidgetKind::Label { text, .. } if text == label))
+    };
+    let badge_missing = badge(editor, "!Loc");
     let [before, _] = editor.transaction_depths();
     actions::command("Btn_LocCreateMissingEntry", &mut editor.state, &mut editor.app);
     editor.observe(LARGE, None)?;
     let new_entry = editor.app.world.get::<LocalizedTextBinding>(missing).and_then(|binding| binding.entry_id);
+    let badge_cleared = !badge(editor, "!Loc") && badge(editor, "Loc");
     let created = new_entry.is_some() && editor.transaction_depths()[0] == before + 1
         && effective_ui_text(&editor.app.world, missing) == Some("Missing key");
     let undo = editor.state.undo(&mut editor.app).is_some()
         && editor.app.world.get::<LocalizedTextBinding>(missing).is_some_and(|binding| binding.entry_id.is_none());
-    expect(failures, "UE-LC-03 missing key creation and single scene undo", created && undo);
-    let bonus = editor.entity("BonusLabel")?;
-    editor.state.select_entity(Some(bonus), &editor.app);
-    let before = editor.transaction_depths()[0];
-    actions::command("Btn_LocParamFillAll", &mut editor.state, &mut editor.app);
-    actions::command("Btn_LocParamFillAll", &mut editor.state, &mut editor.app);
-    editor.observe(LARGE, None)?;
-    let filled = editor.transaction_depths()[0] == before + 1
-        && effective_ui_text(&editor.app.world, bonus).is_some_and(|text| !text.contains("{bonus}"));
-    let undo = editor.state.undo(&mut editor.app).is_some();
-    editor.observe(LARGE, None)?;
-    let restored = effective_ui_text(&editor.app.world, bonus).is_some_and(|text| text.contains("{bonus}"));
-    let redo = editor.state.redo(&mut editor.app).is_some();
-    editor.observe(LARGE, None)?;
-    let replayed = effective_ui_text(&editor.app.world, bonus).is_some_and(|text| !text.contains("{bonus}"));
-    let content = editor.entity("Content")?;
-    editor.state.select_entity(Some(content), &editor.app);
-    let binding = |editor: &Editor| editor.app.world.get::<LocalizedTextBinding>(content).and_then(|value| value.params.get("gold")).cloned();
-    let start = editor.transaction_depths()[0];
-    let original = binding(editor);
-    let begin = |editor: &Editor| actions::ParamDrag::begin(&editor.state, &editor.app, "Input_LocParamVal_gold", 0.0).ok_or("missing numeric field");
-    let drag = begin(editor)?;
-    drag.update(&mut editor.app, 24.0);
-    drag.finish(&mut editor.state, &mut editor.app, None);
-    let canceled = binding(editor) == original && editor.transaction_depths()[0] == start;
-    let drag = begin(editor)?;
-    drag.update(&mut editor.app, 12.0);
-    drag.update(&mut editor.app, 24.0);
-    drag.finish(&mut editor.state, &mut editor.app, Some(24.0));
-    let committed = binding(editor) == Some(LocalizedParamValue::Int(128)) && editor.transaction_depths()[0] == start + 1;
-    let reverted = editor.state.undo(&mut editor.app).is_some() && binding(editor) == original;
-    let start = editor.transaction_depths()[0];
-    actions::command("Chk_UiTextLocalize", &mut editor.state, &mut editor.app);
-    let toggled = editor.transaction_depths()[0] == start + 1 && editor.app.world.get::<LocalizedTextBinding>(content).is_some_and(|value| !value.enabled);
-    let toggle_undo = editor.state.undo(&mut editor.app).is_some() && editor.app.world.get::<LocalizedTextBinding>(content).is_some_and(|value| value.enabled);
-    let dropdown = editor.entity("LocaleDropdown")?;
-    let original = editor.app.world.get::<UiDropdown>(dropdown).and_then(|value| value.options.first()).map(|value| value.localization_key.clone());
-    let start = editor.transaction_depths()[0];
-    actions::apply_dropdown(&mut editor.state, &mut editor.app, dropdown, 0, "hud.btn_confirm".into());
-    actions::apply_dropdown(&mut editor.state, &mut editor.app, dropdown, 0, "hud.btn_confirm".into());
-    let dropdown_commit = editor.transaction_depths()[0] == start + 1;
-    let dropdown_undo = editor.state.undo(&mut editor.app).is_some() && editor.app.world.get::<UiDropdown>(dropdown).and_then(|value| value.options.first()).map(|value| value.localization_key.clone()) == original;
-    expect(failures, "UE-LC-04 parameter fill, scrub, cancellation, toggle and Dropdown undo", filled && undo && restored && redo && replayed && canceled && committed && reverted && toggled && toggle_undo && dropdown_commit && dropdown_undo);
-    report["UE-LC-03"] = json!({"created": created, "undo": new_entry.is_some() && editor.app.world.get::<LocalizedTextBinding>(missing).is_some_and(|binding| binding.entry_id.is_none())});
-    report["UE-LC-04"] = json!({"filled": filled, "undo": undo && restored, "redo": redo && replayed, "scrub_commit": committed, "scrub_cancel": canceled, "scrub_undo": reverted, "toggle_undo": toggled && toggle_undo, "dropdown_single_edit_and_undo": dropdown_commit && dropdown_undo});
+    expect(failures, "UE-LC-03 missing key creation, cleared badge and single scene undo", badge_missing && badge_cleared && created && undo);
+    report["UE-LC-03"] = json!({"created": created, "undo": undo, "missing_badge_before": badge_missing, "missing_badge_cleared": badge_cleared});
+
+    let mut cases = serde_json::Map::new();
+    for (name, entity) in [("fill_all", "BonusLabel"), ("numeric_drag", "Content"), ("toggle", "Content"), ("dropdown", "LocaleDropdown")] {
+        let owner = editor.entity(entity)?;
+        editor.state.select_entity(Some(owner), &editor.app);
+        let original = editor.observe(LARGE, None)?;
+        let before = editor.transaction_depths();
+        let mut cancel = true;
+        match name {
+            "fill_all" => {
+                actions::command("Btn_LocParamFillAll", &mut editor.state, &mut editor.app);
+                actions::command("Btn_LocParamFillAll", &mut editor.state, &mut editor.app);
+            }
+            "numeric_drag" => {
+                let begin = |editor: &Editor| actions::ParamDrag::begin(&editor.state, &editor.app, "Input_LocParamVal_gold", 0.0).ok_or("missing numeric field");
+                let drag = begin(editor)?;
+                drag.update(&mut editor.app, 24.0);
+                drag.finish(&mut editor.state, &mut editor.app, None);
+                cancel = editor.transaction_depths() == before && frame_values(&editor.observe(LARGE, None)?) == frame_values(&original);
+                let drag = begin(editor)?;
+                drag.update(&mut editor.app, 12.0);
+                drag.update(&mut editor.app, 24.0);
+                drag.finish(&mut editor.state, &mut editor.app, Some(24.0));
+            }
+            "toggle" => { actions::command("Chk_UiTextLocalize", &mut editor.state, &mut editor.app); }
+            "dropdown" => {
+                actions::apply_dropdown(&mut editor.state, &mut editor.app, owner, 0, "hud.btn_confirm".into());
+                actions::apply_dropdown(&mut editor.state, &mut editor.app, owner, 0, "hud.btn_confirm".into());
+            }
+            _ => unreachable!(),
+        }
+        let changed = editor.observe(LARGE, None)?;
+        let changed_ok = match name {
+            "fill_all" => changed["bonus"].as_str().is_some_and(|text| !text.contains("{bonus}")),
+            "numeric_drag" => changed["quest"].as_str().is_some_and(|text| text.contains("128")),
+            "toggle" => changed["quest"] == "Quest description" && changed["overflow"] == 0.0 && changed["top"] == 0.0,
+            "dropdown" => changed["dropdown"][0] == "RETRY" || changed["dropdown"][0] == "CONFIRM ORDER",
+            _ => unreachable!(),
+        };
+        let single = editor.transaction_depths() == [before[0] + 1, 0];
+        let cycle = if single { history_cycle(editor, &original, &changed)? } else { Value::Null };
+        let pass = single && cancel && changed_ok && cycle_pass(&cycle);
+        expect(failures, &format!("UE-LC-04 {name} single transaction and same-frame Undo/Redo"), pass);
+        cases.insert(name.into(), json!({"single": single, "cancel_preserved_frame": cancel, "changed": changed_ok, "cycle": cycle}));
+        if single { editor.state.undo(&mut editor.app); }
+    }
+    report["UE-LC-04"] = Value::Object(cases);
     Ok(())
 }
 
 fn narrow_inspector(editor: &mut Editor, project: &Path, report: &mut Value, failures: &mut Vec<String>) -> Result {
-    let mut tree = UiTree::new();
-    let path = project.join("assets/tables/UiQuest.loctable.ron");
-    editor.state.selected_asset = Some(path.clone());
-    editor.state.focus_panel = crate::state::FocusPanel::Project;
+    const WINDOW: [f32; 2] = [880.0, 640.0];
+    let tabs = |id, title| Box::new(DockNode::Tabs { tabs: vec![DockTab::new(id, title, true)], active: 0 });
+    let dock = editor.state.dock.clone();
+    let activity = editor.state.show_activity_bar;
+    editor.state.show_activity_bar = false;
+    editor.state.dock.maximized = None;
+    editor.state.dock.main = DockNode::Split { axis: SplitAxis::Horizontal, ratio: (WINDOW[0] - crate::dock_host::DOCK_SPLIT_PX - 200.0 + 0.25) / (WINDOW[0] - crate::dock_host::DOCK_SPLIT_PX),
+        first: tabs("game_view", "Game"), second: tabs("inspector", "Inspector") };
+    let build = |editor: &mut Editor| crate::workspace::build_live_editor_ui_tree(&mut editor.app, &editor.state, WINDOW[0], WINDOW[1]);
+    let mut layouts = serde_json::Map::new();
+    for (name, roots, required) in [
+        ("StringTable", &["StringTableInspector"][..], "LocTableAddEntryBtn"),
+        ("Content", &["Fold_UiText", "Fold_UiTextBody"][..], "Pick_UiTextLocKey"),
+        ("LocaleDropdown", &["Fold_UiDropdown", "Fold_UiDropdown::Body"][..], "Pick_DropdownOptLocKey_0"),
+    ] {
+        if name == "StringTable" {
+            editor.state.selected_asset = Some(project.join("assets/tables/UiQuest.loctable.ron"));
+            editor.state.focus_panel = crate::state::FocusPanel::Project;
+            table::command("LocTablePrevBtn", &mut editor.state, &mut editor.app);
+        } else {
+            editor.state.selected_asset = None;
+            let entity = editor.entity(name)?;
+            editor.state.select_entity(Some(entity), &editor.app);
+            editor.state.focus_panel = crate::state::FocusPanel::Inspector;
+        }
+        editor.state.insp_scroll = 0.0;
+        let tree = build(editor);
+        let bounds = widget(&tree, "InspectorBody").map(|node| node.computed_rect);
+        let (mut checks, targets) = audit_surface(&tree, roots, bounds.unwrap_or_default());
+        let mut misses = Vec::new();
+        for id in &targets {
+            editor.state.insp_scroll = 0.0;
+            let mut tree = build(editor);
+            if let (Some(node), Some(body)) = (widget(&tree, id), widget(&tree, "InspectorBody")) {
+                let point = node.computed_rect.y + node.computed_rect.height * 0.5;
+                let body = body.computed_rect;
+                if point >= body.y + body.height {
+                    editor.state.insp_scroll = (point - body.y - body.height * 0.5).max(0.0);
+                    tree = build(editor);
+                }
+            }
+            if !hit_control(&tree, id) { misses.push(id); }
+        }
+        let width = if name == "StringTable" { widget(&tree, "StringTableInspector").map_or(0.0, |node| node.computed_rect.width) }
+            else { bounds.map_or(0.0, |rect| rect.width) };
+        let inner = if name == "StringTable" { "InspectorContent" } else { roots[1] };
+        let inner_width = widget(&tree, inner).map_or(0.0, |node| {
+            let pad = node.style.pad.unwrap_or([node.style.padding; 4]);
+            node.computed_rect.width - pad[0] - pad[2]
+        });
+        let pass = checks["pass"] == true && (width - 200.0).abs() <= 0.05 && (inner_width - 184.0).abs() <= 0.05 && targets.iter().any(|id| id == required) && misses.is_empty();
+        checks["inspector_width"] = json!(width);
+        checks["inspector_inner_width"] = json!(inner_width);
+        checks["hit_misses"] = json!(misses);
+        checks["required_control_present"] = json!(targets.iter().any(|id| id == required));
+        checks["pass"] = json!(pass);
+        expect(failures, &format!("UE-LC-06 880x640 {name} geometry and hit bubbling"), pass);
+        layouts.insert(name.into(), checks);
+    }
+    editor.state.dock = dock;
+    editor.state.show_activity_bar = activity;
     editor.state.insp_scroll = 0.0;
-    table::command("LocTablePrevBtn", &mut editor.state, &mut editor.app);
-    let root = table::build(&mut tree, &editor.app, &editor.state, &path, 200.0, 640.0);
-    tree.set_root(root);
-    tree.compute_layout(200.0, 640.0);
-    let table_geometry = check_geometry(&tree, &["LocTableAddEntryBtn", "LocEntryKeyInput_1", "Btn_LocEntryDelete_1", "Drop_LocTableFilter"]);
-    let mut tree = UiTree::new();
-    let root = tree.spawn("LocalizationInspectorTest", WidgetKind::Panel, UiStyle { width: Some(200.0), height: Some(640.0), padding: 8.0, ..Default::default() });
-    tree.set_root(root);
-    let content = editor.entity("Content")?;
-    crate::localization_ui::text_binding(&mut tree, &editor.app, &editor.state, root, content);
-    let dropdown = editor.entity("LocaleDropdown")?;
-    let option = editor.app.world.get::<UiDropdown>(dropdown).and_then(|value| value.options.first()).ok_or("missing fixture dropdown option")?;
-    crate::localization_ui::dropdown(&mut tree, &editor.app, &editor.state, root, dropdown, 0, option);
-    tree.compute_layout(200.0, 640.0);
-    let controls_geometry = check_geometry(&tree, &["Chk_UiTextLocalize", "Pick_UiTextLocTable", "Pick_UiTextLocKey", "Input_LocParamVal_gold", "Pick_DropdownOptLocKey_0"]);
-    expect(failures, "UE-LC-06 200px table and localization controls geometry", table_geometry && controls_geometry);
-    report["UE-LC-06-inspector"] = json!({"table": table_geometry, "bindings": controls_geometry});
-    editor.state.selected_asset = None;
+    report["UE-LC-06-inspector"] = Value::Object(layouts);
     Ok(())
 }
 
-fn check_geometry(tree: &UiTree, buttons: &[&str]) -> bool {
-    let interactive = tree.iter().filter(|(_, node)| matches!(node.kind, WidgetKind::Button { .. } | WidgetKind::TextInput { .. })).map(|(_, node)| node.computed_rect).collect::<Vec<_>>();
-    let disjoint = interactive.iter().enumerate().all(|(index, a)| interactive[index + 1..].iter().all(|b| {
-        (a.x + a.width).min(b.x + b.width) - a.x.max(b.x) <= 0.01 || (a.y + a.height).min(b.y + b.height) - a.y.max(b.y) <= 0.01
-    }));
-    disjoint && tree.iter().all(|(_, node)| {
+fn belongs_to(tree: &UiTree, mut id: UiNodeId, predicate: impl Fn(&me_ui::UiNode) -> bool) -> bool {
+    while let Some(node) = tree.get(id) {
+        if predicate(node) { return true; }
+        let Some(parent) = node.parent else { break; };
+        id = parent;
+    }
+    false
+}
+
+fn interactive(node: &me_ui::UiNode) -> bool {
+    (matches!(node.kind, WidgetKind::Button { .. } | WidgetKind::TextInput { .. } | WidgetKind::Toggle { .. } | WidgetKind::Slider { .. })
+        || (matches!(node.kind, WidgetKind::Panel) && node.name.starts_with("Slot_") && !node.name.contains("::")))
+        && !node.style.hit_test_transparent
+}
+
+pub(super) fn audit_surface(tree: &UiTree, roots: &[&str], bounds: UiRect) -> (Value, Vec<String>) {
+    let nodes = tree.iter().filter(|(id, _)| belongs_to(tree, *id, |node| roots.contains(&node.name.as_str()))).collect::<Vec<_>>();
+    let actions = nodes.iter().filter(|(_, node)| interactive(node) && node.computed_rect.width > 0.0 && node.computed_rect.height > 0.0).collect::<Vec<_>>();
+    let mut overlaps = Vec::new();
+    for (index, (id, a)) in actions.iter().enumerate() {
+        for (other, b) in &actions[index + 1..] {
+            if belongs_to(tree, *other, |node| node.name == a.name) || belongs_to(tree, *id, |node| node.name == b.name) { continue; }
+            let (x, y) = (a.computed_rect, b.computed_rect);
+            let overlap_x = (x.x + x.width).min(y.x + y.width) - x.x.max(y.x);
+            let overlap_y = (x.y + x.height).min(y.y + y.height) - x.y.max(y.y);
+            if overlap_x > 0.05 && overlap_y > 0.05 { overlaps.push([&a.name, &b.name]); }
+        }
+    }
+    let mut overflow = 0.0_f32;
+    let mut square_strips = 0;
+    let mut rounded_strips = Vec::new();
+    let mut unnamed_children = Vec::new();
+    for (_, node) in &nodes {
         let rect = node.computed_rect;
-        rect.x >= -0.01 && rect.x + rect.width <= 200.01
-            && (rect.width <= 0.0 || rect.width > 4.0 || node.style.fill_color[3] == 0.0 || node.style.corner_radius == 0.0)
-            && (!matches!(node.kind, WidgetKind::Button { .. }) || node.children.iter().all(|&id| tree.get(id).is_some_and(|child| child.name.contains("::"))))
-    }) && buttons.iter().all(|name| {
-        let Some(rect) = crate::workspace::find_rect(tree, name) else { return false; };
-        rect.width > 4.0 && rect.height >= 22.0 && tree.hit_test(rect.x + rect.width / 2.0, rect.y + rect.height / 2.0).and_then(|id| tree.get(id))
-            .is_some_and(|node| node.name.split("::").next() == Some(*name))
-    })
+        if rect.width > 0.0 {
+            overflow = overflow.max(bounds.x - rect.x).max(rect.x + rect.width - bounds.x - bounds.width);
+        }
+        if rect.width > 0.0 && rect.height > 0.0 && rect.width.min(rect.height) <= 4.0 && node.style.fill_color[3] != 0.0 {
+            if node.style.corner_radius == 0.0 { square_strips += 1; } else { rounded_strips.push(&node.name); }
+        }
+        let decoration = matches!(node.kind, WidgetKind::Label { .. } | WidgetKind::Icon { .. } | WidgetKind::Panel);
+        if decoration && !node.name.contains("::") && let Some(parent) = node.parent
+            && belongs_to(tree, parent, |owner| interactive(owner) || owner.name.starts_with("Slot_"))
+        { unnamed_children.push(&node.name); }
+    }
+    let pass = roots.iter().all(|root| widget(tree, root).is_some()) && !actions.is_empty()
+        && overflow <= 0.05 && overlaps.is_empty() && rounded_strips.is_empty() && unnamed_children.is_empty();
+    let checks = json!({"pass": pass, "nodes": nodes.len(), "controls": actions.len(), "overflow_x": overflow, "overlaps": overlaps,
+        "square_strips": square_strips, "rounded_strips": rounded_strips, "unnamed_display_descendants": unnamed_children});
+    (checks, actions.into_iter().map(|(_, node)| node.name.clone()).collect())
+}
+
+pub(super) fn hit_control(tree: &UiTree, id: &str) -> bool {
+    let Some(node) = widget(tree, id) else { return false; };
+    let rect = node.computed_rect;
+    tree.hit_test(rect.x + rect.width * 0.5, rect.y + rect.height * 0.5)
+        .and_then(|hit| tree.get(hit)).is_some_and(|hit| hit.name == id || hit.name.strip_prefix(id).is_some_and(|suffix| suffix.starts_with("::")))
 }
 
 fn preference(editor: &mut Editor, project: &Path, report: &mut Value, failures: &mut Vec<String>) -> Result {
@@ -186,8 +336,11 @@ fn preference(editor: &mut Editor, project: &Path, report: &mut Value, failures:
     fs::remove_file(&path)?;
     localization_preview::sync(&mut editor.state, &mut editor.app.world);
     localization_settings_ui::open(&mut editor.state);
-    let old_project = !path.exists();
-    editor.state.active_modal = crate::state::ActiveModal::None;
+    let opened = localization_settings_ui::active(&editor.state) && !path.exists();
+    crate::workspace::build_live_editor_ui_tree(&mut editor.app, &editor.state, 880.0, 640.0);
+    crate::tool_actions::handle_tool_command("CloseModalBtn", &mut editor.state, &mut editor.app);
+    let closed = editor.state.active_modal == crate::state::ActiveModal::None && !path.exists();
+    let old_project = opened && closed;
     let mut saved_policy = settings;
     saved_policy.startup_policy = StartupLocalePolicy::SavedUserPreferenceOrDefault;
     saved_policy.save(project)?;
@@ -203,6 +356,6 @@ fn preference(editor: &mut Editor, project: &Path, report: &mut Value, failures:
     let untouched = fs::read(&user_path)? == preference && fs::read(&path)? == config;
     fs::write(&path, original)?;
     expect(failures, "UE-LC-05 absent settings and saved preference isolation", old_project && startup && untouched);
-    report["UE-LC-05"] = json!({"old_project_no_file": old_project, "saved_policy_startup": startup, "editor_play_preserved_files": untouched});
+    report["UE-LC-05"] = json!({"no_file_on_open": opened, "no_file_after_close": closed, "saved_policy_startup": startup, "editor_play_preserved_files": untouched});
     Ok(())
 }

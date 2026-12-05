@@ -9,7 +9,7 @@ use me_platform::{KeyCode, Modifiers, MouseButton};
 use me_scene::{LocalizedTextBinding, SceneName, TransactionLog, UiText, load_scene_ron};
 use me_script::localization_api::LocalizationRuntime;
 use me_ui::{UiRect, UiStyle, UiTree, WidgetKind, pointer::PointerAction};
-use me_ui_bridge::{CanvasImeEvent, CanvasKeySample, CanvasPointerSample, CanvasRuntime, CanvasWheelDelta, CanvasWheelSample, canvas_localization::{ResolvedCanvasTexts, effective_dropdown_caption, effective_ui_text}};
+use me_ui_bridge::{CanvasImeEvent, CanvasKeySample, CanvasPointerSample, CanvasRuntime, CanvasWheelDelta, CanvasWheelSample, canvas_localization::{ResolvedCanvasTexts, effective_dropdown_caption, effective_ui_text, plain_text_layout, plain_text_lines}};
 use serde_json::{Value, json};
 
 use crate::{compositor::EditorCompositor, localization_preview, state::{EditorState, GameAspect}};
@@ -76,12 +76,24 @@ impl Editor {
         Ok(())
     }
 
+    fn quest_layout(&mut self) -> Result<std::sync::Arc<me_ui::CachedLayout>> {
+        let entity = self.entity("Content")?;
+        let world = &self.app.world;
+        plain_text_layout(world, world.resource::<CanvasRuntime>().frame(), entity).ok_or_else(|| "quest layout unavailable".into())
+    }
+
+    fn localization_counts(&self) -> [u64; 4] {
+        let world = &self.app.world;
+        let [hits, shapes] = world.resource::<CanvasRuntime>().frame().with_layout_text(|engine| engine.canvas_layout_counts());
+        [hits, shapes, self.compositor.canvas_atlas.upload_count(), world.resource::<ResolvedCanvasTexts>().locale_publications()]
+    }
+
     fn observe(&mut self, [width, height]: [u32; 2], capture: Option<&Path>) -> Result<Value> {
-        let [button, label, scroll, content, bonus, missing, server, literal, banner] =
-            ["BtnConfirm", "ConfirmLabel", "QuestScroll", "Content", "BonusLabel", "MissingKeyLabel", "ServerFallbackLabel", "LiteralVersionLabel", "StretchBannerText"]
+        let [button, label, scroll, content, bonus, missing, server, literal, banner, dropdown] =
+            ["BtnConfirm", "ConfirmLabel", "QuestScroll", "Content", "BonusLabel", "MissingKeyLabel", "ServerFallbackLabel", "LiteralVersionLabel", "StretchBannerText", "LocaleDropdown"]
                 .map(|name| self.entity(name));
-        let (button, label, scroll, content, bonus, missing, server, literal, banner) =
-            (button?, label?, scroll?, content?, bonus?, missing?, server?, literal?, banner?);
+        let (button, label, scroll, content, bonus, missing, server, literal, banner, dropdown) =
+            (button?, label?, scroll?, content?, bonus?, missing?, server?, literal?, banner?, dropdown?);
         let slot = UiRect { x: 0.0, y: 0.0, width: width as f32, height: height as f32 };
         self.state.sync_game_slot(&mut self.app, slot);
         let (scene, w, h) = self.compositor.prepare_game_capture(&mut self.app, &mut self.state, slot).ok_or("Game viewport unavailable")?;
@@ -102,23 +114,26 @@ impl Editor {
         Ok(json!({
             "active": language.active_locale(), "epoch": language.locale_epoch, "warnings": texts.warning_count(),
             "button": effective_ui_text(world, label), "button_size": rect.size().to_array(),
+            "button_fallback_level": texts.get(label).map(|result| result.level),
+            "button_source_locale": texts.get(label).and_then(|result| result.locale.as_deref()),
             "hit_button": frame.hit_test(center).is_some_and(|hit| hit.button == Some(button)),
             "quest": effective_ui_text(world, content), "quest_lines": quest.line_count, "quest_height": quest.preferred_height,
             "clip_matches_viewport": content_node.clip == frame.node(scroll.viewport).map(|node| node.target_rect),
             "overflow": scroll.overflow[1], "top": scroll.offset[1], "normalized_y": scroll.normalized_position[1],
             "bonus": effective_ui_text(world, bonus), "missing": effective_ui_text(world, missing),
+            "dropdown": world.get::<me_scene::UiDropdown>(dropdown).map(|dropdown_value| dropdown_value.options.iter().enumerate().map(|(i, option)| texts.option(dropdown, i).map_or(option.text.as_str(), |result| result.text.as_str())).collect::<Vec<_>>()),
             "server": effective_ui_text(world, server), "literal": effective_ui_text(world, literal),
             "banner_width": banner_rect.size().x, "banner_height": banner_rect.size().y, "banner_lines": banner_metrics.line_count
         }))
     }
 
-    fn scroll_to_bottom(&mut self) -> Result {
+    fn scroll_quest(&mut self, lines: f32) -> Result {
         let entity = self.entity("Viewport")?;
         let rect = self.app.world.resource::<CanvasRuntime>().frame().node(entity).ok_or("viewport geometry unavailable")?.target_rect;
         self.app.world.resource_scope(|world, mut runtime: me_ecs::Mut<CanvasRuntime>| {
             runtime.route_wheel(world, CanvasWheelSample { pointer_id: 0,
                 position: [rect.x + rect.width / 2.0, rect.y + rect.height / 2.0],
-                delta: CanvasWheelDelta::Lines([0.0, -30.0]), shift: false, time: 1 });
+                delta: CanvasWheelDelta::Lines([0.0, lines]), shift: false, time: 1 });
         });
         Ok(())
     }
@@ -198,7 +213,8 @@ fn verify_runtime(editor: &mut Editor, output: &Path, report: &mut Value, failur
     let wide_en = editor.observe(LARGE, Some(&output.join("editor_en_1280x720.png")))?;
     let narrow_en = editor.observe(SMALL, Some(&output.join("editor_en_1024x768.png")))?;
     editor.observe(LARGE, None)?;
-    editor.scroll_to_bottom()?;
+    let english_layout = editor.quest_layout()?;
+    editor.scroll_quest(-30.0)?;
     let initial = editor.observe(LARGE, None)?;
     expect(failures, "LC-01 English geometry, diagnostics and literal", geometry(&initial, 149.0, 6, 75.0, 75.0)
         && initial["button"] == "CONFIRM ORDER" && initial["warnings"] == 2 && initial["bonus"] == "Bonus: {bonus} GP"
@@ -214,21 +230,37 @@ fn verify_runtime(editor: &mut Editor, output: &Path, report: &mut Value, failur
         && chinese["button"] == "确认" && chinese["server"] == "SERVER ONLINE");
     editor.param("BonusLabel", "bonus", Int(250))?;
     editor.param("Content", "player", Text("A{gold}".into()))?;
-    let params = editor.observe(LARGE, None)?;
-    expect(failures, "LC-04 single-pass parameter expansion", params["bonus"] == "奖励 250 GP"
-        && params["quest"] == "任务 A{gold} 收集 120 金币");
+    let mut params = editor.observe(LARGE, Some(&output.join("editor_lc04.png")))?;
+    let layout = editor.quest_layout()?;
+    let lines = plain_text_lines(params["quest"].as_str().ok_or("missing quest text")?, &layout);
+    let exact = lines.len() == 2 && lines.iter().zip([("任务 A{gold}", 120.0), ("收集 120 金币", 120.0)])
+        .all(|(&(text, width), (expected, px))| text == expected && (width - px).abs() <= 0.05);
+    expect(failures, "LC-04 single-pass parameter expansion and exact lines", params["bonus"] == "奖励 250 GP"
+        && params["quest"] == "任务 A{gold} 收集 120 金币" && exact && geometry(&params, 64.0, 2, 0.0, 0.0));
+    params["line_layout"] = json!(lines);
     editor.locale(&["zh-TW"])?;
     let chain = editor.observe(LARGE, None)?;
     editor.param("Content", "player", Text("Hero".into()))?;
+    let before = editor.localization_counts();
     editor.locale(&["en-US", "fr-FR", "zh-CN", "en-US"])?;
-    let combined = editor.observe(LARGE, None)?;
-    expect(failures, "LC-05 explicit chain and one locale epoch", chain["button"] == "确认" && combined["button"] == "CONFIRM ORDER"
-        && combined["epoch"].as_u64() == chain["epoch"].as_u64().map(|epoch| epoch + 1) && combined["quest_lines"] == 6);
+    let queued = editor.localization_counts();
+    let combined = editor.observe(LARGE, Some(&output.join("editor_lc05.png")))?;
+    let after = editor.localization_counts();
+    let reused = std::sync::Arc::ptr_eq(&english_layout, &editor.quest_layout()?);
+    let delta = std::array::from_fn::<_, 4, _>(|index| after[index] - queued[index]);
+    let queued_delta = std::array::from_fn::<_, 4, _>(|index| queued[index] - before[index]);
+    expect(failures, "LC-05 intermediate languages perform no work; final English reuses layout and glyphs",
+        queued_delta == [0; 4] && delta[0] > 0 && delta[2] == 0 && delta[3] == 1 && reused);
+    let work = json!({"queued": queued_delta, "frame": delta, "order": ["cache_hits", "shapes", "glyph_uploads", "locale_publications"], "english_quest_reused": reused});
+    expect(failures, "LC-05 explicit chain and one locale epoch", chain["active"] == "zh-TW" && chain["button"] == "确认"
+        && chain["button_fallback_level"] == 2 && chain["button_source_locale"] == "zh-CN" && geometry(&chain, 64.0, 2, 0.0, 0.0)
+        && combined["active"] == "en-US" && combined["button"] == "CONFIRM ORDER" && combined["bonus"] == "Bonus: 250 GP"
+        && combined["epoch"].as_u64() == chain["epoch"].as_u64().map(|epoch| epoch + 1) && geometry(&combined, 149.0, 6, 75.0, 0.0));
     expect(failures, "LC-08 responsive banner geometry", near(&wide_en["banner_width"], 384.0) && near(&narrow_en["banner_width"], 332.55)
         && near(&chinese["banner_width"], 384.0) && near(&narrow_zh["banner_width"], 332.55)
         && [(&wide_en, 2), (&narrow_en, 3), (&chinese, 1), (&narrow_zh, 2)].into_iter()
             .all(|(row, lines)| row["banner_lines"] == lines && near(&row["banner_height"], f64::from(lines) * 25.0)));
-    *report = json!({"LC-01": initial, "LC-02": french, "LC-03": chinese, "LC-04": params, "LC-05": {"chain": chain, "combined": combined},
+    *report = json!({"LC-01": initial, "LC-02": french, "LC-03": chinese, "LC-04": params, "LC-05": {"chain": chain, "combined": combined, "work": work},
         "LC-08": {"1280x720": {"en-US": wide_en, "zh-CN": chinese}, "1024x768": {"en-US": narrow_en, "zh-CN": narrow_zh}}});
     report["LC-06"] = verify_controls(editor, failures)?;
     editor.state.exit_play_mode(&mut editor.app);
@@ -287,11 +319,16 @@ fn verify_preview(editor: &mut Editor, project: &Path, report: &mut Value, failu
     editor.state.enter_play_mode(&mut editor.app);
     let play = editor.observe(LARGE, None)?;
     editor.locale(&["zh-CN"])?;
-    editor.observe(LARGE, None)?;
+    let switched = editor.observe(LARGE, None)?;
     editor.state.exit_play_mode(&mut editor.app);
     let stopped = editor.observe(LARGE, None)?;
-    expect(failures, "UE-LC-05 Play startup and Stop isolation", play["active"] == "en-US" && stopped["active"] == "fr-FR"
-        && editor.state.scene_dirty && editor.transaction_depths() == depths && !project.join("Save/localization_user.ron").exists());
+    let author_locale = editor.state.tools.localization.preview_locale.as_deref();
+    let stop_isolated = play["active"] == "en-US" && switched["active"] == "zh-CN" && stopped["active"] == "fr-FR"
+        && author_locale == Some("fr-FR") && editor.state.scene_dirty && editor.transaction_depths() == depths
+        && !project.join("Save/localization_user.ron").exists();
+    expect(failures, "UE-LC-05 Play startup and Stop isolation", stop_isolated);
+    report["UE-LC-05-play-stop"] = json!({"pass": stop_isolated, "start": play["active"], "runtime": switched["active"],
+        "stopped": stopped["active"], "author_preview": author_locale, "dirty_after_stop": editor.state.scene_dirty, "undo_redo": editor.transaction_depths()});
     let path = scene_path(project)?;
     let label = editor.entity("ConfirmLabel")?;
     let literal = editor.app.world.get::<UiText>(label).ok_or("fixture missing author label")?.text.clone();
@@ -308,22 +345,32 @@ fn verify_preview(editor: &mut Editor, project: &Path, report: &mut Value, failu
         && document == me_scene::format::load_scene_bin(&binary)? && editor.app.world.get::<UiText>(label).is_some_and(|text| text.text == literal)
         && editor.app.world.get::<LocalizedTextBinding>(label) == Some(&binding));
     let toolbar = verify_toolbar(&editor.state);
-    expect(failures, "UE-LC-06 Game toolbar geometry", toolbar);
+    expect(failures, "UE-LC-06 Game toolbar geometry", toolbar["pass"] == true);
     report["LC-07"] = json!({"preview": preview["active"], "play": play["active"], "stopped": stopped["active"], "undo_redo": depths});
     report["UE-LC-06-toolbar"] = json!(toolbar);
     Ok(())
 }
 
-fn verify_toolbar(state: &EditorState) -> bool {
-    [220.0, 240.0, 359.0, 360.0, 559.0, 560.0, 800.0].into_iter().all(|width| {
+fn verify_toolbar(state: &EditorState) -> Value {
+    let mut samples = Vec::new();
+    let mut failures = Vec::new();
+    for width_px in 220..=800 {
+        let width = width_px as f32;
         let mut tree = UiTree::new();
         let root = tree.spawn("LocalizationToolbarCheck", WidgetKind::Panel, UiStyle { width: Some(width), height: Some(32.0), ..Default::default() });
         tree.set_root(root);
         let bar = crate::viewport_tabs::build_game_toolbar(&mut tree, state, crate::game_input::GamePixelStatus::Disabled, width, 0, false);
         tree.add_child(root, bar);
         tree.compute_layout(width, 32.0);
-        let rects = ["GameAspectBtn", "GameLocalePreviewBtn", "GameStatsBtn", "GameGizmosBtn"].map(|id| crate::workspace::find_rect(&tree, id));
-        rects.iter().all(|rect| rect.is_some_and(|rect| rect.x >= 0.0 && rect.x + rect.width <= width + 0.01 && rect.height >= 22.0))
-            && rects.windows(2).all(|pair| pair[0].zip(pair[1]).is_some_and(|(left, right)| left.x + left.width <= right.x + 0.01))
-    })
+        let (mut row, controls) = authoring::audit_surface(&tree, &["GameToolbar"], UiRect { x: 0.0, y: 0.0, width, height: 32.0 });
+        let misses = controls.iter().filter(|id| !authoring::hit_control(&tree, id)).collect::<Vec<_>>();
+        let required = ["GameAspectBtn", "GameLocalePreviewBtn", "GameStatsBtn", "GameGizmosBtn"].iter().all(|id| controls.iter().any(|name| name == id));
+        row["width"] = json!(width);
+        row["hit_misses"] = json!(misses);
+        row["pass"] = json!(row["pass"] == true && misses.is_empty() && required);
+        if row["pass"] != true { failures.push(row.clone()); }
+        if [220, 240, 359, 360, 559, 560, 800].contains(&width_px) { samples.push(row); }
+    }
+    json!({"pass": failures.is_empty(), "checked_widths": 581, "failed_widths": failures.len(),
+        "samples": samples, "first_failures": failures.into_iter().take(12).collect::<Vec<_>>()})
 }

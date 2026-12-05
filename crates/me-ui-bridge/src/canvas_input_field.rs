@@ -76,6 +76,11 @@ impl CanvasRuntime {
     pub fn input_state(&self, world: &World, owner: Entity) -> Option<CanvasInputState> {
         self.inputs.state(self.frame(), world, owner)
     }
+
+    /// Returns the focused field's editing caret even when it has no text geometry.
+    pub fn input_caret_index(&self, owner: Entity) -> Option<usize> {
+        self.inputs.focus.as_ref().filter(|focus| focus.receiver.entity == owner).map(|focus| focus.edit.caret())
+    }
 }
 
 struct FocusedInput {
