@@ -398,6 +398,40 @@ impl PlaySession {
         self.call_entity_hooks(world, vm, diagnostics, entity, args)
     }
 
+    pub(crate) fn drag_callback(&mut self, world: &mut World, vm: &mut PlatformScriptVm, diagnostics: &mut ScriptDiagnostics, entity: Entity, route: Option<(Entity, &str)>, event: &crate::CanvasDragEvent<'_>) -> crate::CanvasDragDispatch {
+        use crate::CanvasDragDispatch::{Accepted, RejectedByScript};
+        self.synchronize(world, vm, diagnostics);
+        let component = SlotArgs::DragDrop(event, None);
+        let route = route.filter(|(_, name)| !name.trim().is_empty())
+            .map(|(target, name)| (target, SlotArgs::DragDrop(event, Some(name))));
+        let calls = route.into_iter().chain([(entity, component)]);
+        if !component.is_drop() {
+            for (target, args) in calls { self.call_entity_hooks(world, vm, diagnostics, target, args); }
+            return Accepted;
+        }
+
+        let mut pending = Vec::new();
+        let mut rejected = false;
+        for (target, args) in calls {
+            for key in self.order.iter().copied().filter(|key| key.0 == target).collect::<Vec<_>>() {
+                if !self.slots[&key].status.currently_enabled { continue; }
+                let result = self.invoke_slot_transaction(world, vm, diagnostics, key, args, Some(&mut pending));
+                rejected |= matches!(result, SlotCall::RolledBack { .. });
+            }
+        }
+        rejected |= self.debugger_stopped(vm);
+        if rejected { return RejectedByScript; }
+        let mut active_changed = false;
+        for (origin, invocation) in pending {
+            match finish_callback(world, vm, diagnostics, self.adapter.as_ref(), origin, invocation, Ok(()), false) {
+                Ok(changed) => active_changed |= changed,
+                Err(_) => return RejectedByScript,
+            }
+        }
+        if active_changed { self.reconcile(world, vm, diagnostics); }
+        Accepted
+    }
+
     fn call_entity_hooks(&mut self, world: &mut World, vm: &mut PlatformScriptVm, diagnostics: &mut ScriptDiagnostics, entity: Entity, args: SlotArgs<'_>) -> bool {
         let mut handled = false;
         let hook = args.hook();
@@ -452,6 +486,10 @@ impl PlaySession {
     }
 
     fn invoke_slot(&mut self, world: &mut World, vm: &mut PlatformScriptVm, diagnostics: &mut ScriptDiagnostics, key: SlotKey, args: SlotArgs<'_>) -> SlotCall {
+        self.invoke_slot_transaction(world, vm, diagnostics, key, args, None)
+    }
+
+    fn invoke_slot_transaction(&mut self, world: &mut World, vm: &mut PlatformScriptVm, diagnostics: &mut ScriptDiagnostics, key: SlotKey, args: SlotArgs<'_>, pending: Option<&mut Vec<(ScriptLogOrigin, crate::host_api::Invocation)>>) -> SlotCall {
         if self.debugger_stopped(vm) { return SlotCall::Skipped; }
         let slot = self.slots.get_mut(&key).unwrap();
         if slot.status.fault.is_some() && !matches!(args, SlotArgs::Lifecycle(Hook::Destroy)) { return SlotCall::Skipped; }
@@ -475,13 +513,18 @@ impl PlaySession {
         let (slot_vm, mapper) = (&mut *vm, None);
         let token = slot_vm.script.host.begin(world, adapter, Some(entity));
         let result = slot_vm.script.host.with_raycast(world, adapter, || slot_vm.call_behavior(instance, behavior, SlotCallback { args, token, entity, slot_id, time }));
-        let invocation = slot_vm.script.host.finish();
+        let mut invocation = slot_vm.script.host.finish();
         if slot_vm.debugger_stopped() { return SlotCall::Skipped; }
         // An accessor may run during lookup. A missing handler owns no transaction.
         if matches!(result, Ok(false)) { return SlotCall::MissingHandler; }
         let ops = invocation.operation_count();
+        if let Some(pending) = pending && result.is_ok() && invocation.invalid().is_none() {
+            diagnostics.callback_logs(&origin, &mut invocation);
+            pending.push((origin, invocation));
+            return SlotCall::Committed { ops, active_changed: false };
+        }
         // All domains publish ordinary callbacks through the session's Canvas queue.
-        match diagnostics.with_mapper(mapper, |diagnostics| finish_callback(world, vm, diagnostics, adapter, origin.clone(), invocation, result.map(|_| ()), true)) {
+        match diagnostics.with_mapper(mapper, |diagnostics| finish_callback(world, vm, diagnostics, adapter, origin.clone(), invocation, result.map(|_| ()), !args.is_drop())) {
             Ok(active_changed) => {
                 if matches!(args, SlotArgs::Lifecycle(Hook::Disable | Hook::Destroy)) {
                     trace_teardown(world, diagnostics, origin, slot.status.generation, false);

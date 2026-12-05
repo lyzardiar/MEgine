@@ -92,6 +92,10 @@ impl WebJsVm {
                 SlotArgs::TriggerEnter2D(sensor, other) => { args.push(&entity(sensor)); args.push(&entity(other)); }
                 SlotArgs::Physics3D(event, sequence) => { args.push(&physics_event(event, sequence)?); }
                 SlotArgs::CanvasAction(action, source, count) => { args.push(&action.into()); args.push(&entity(source)); args.push(&count.into()); }
+                SlotArgs::DragDrop(event, route) => {
+                    if let Some(name) = route { args.push(&name.into()); }
+                    args.push(&drag_event(event)?);
+                }
                 SlotArgs::CanvasInput(input, mode, focused) => {
                     let mode = match mode { ScriptSessionMode::Editor => "editor", ScriptSessionMode::Player => "player" };
                     args.push(&input_value(input)?);
@@ -100,7 +104,11 @@ impl WebJsVm {
                 }
                 SlotArgs::Animation { .. } => unreachable!(),
             }
-            self.call(&function, instance, &args).map(|_| true)
+            let result = self.call(&function, instance, &args)?;
+            if callback.args.is_drop() && result.as_bool() == Some(false) {
+                return Err(type_error("Canvas drop rejected by script"));
+            }
+            Ok(true)
         };
         run().map_err(|error| fault(error, &behavior.schema.module_specifier, ScriptFaultKind::RuntimeException))
     }
@@ -204,6 +212,19 @@ fn physics_event(event: crate::ScriptPhysicsEvent3D, sequence: usize) -> JsResul
         ScriptPhysicsEvent3D::Trigger { .. } => { set(&value, "sensor", first)?; set(&value, "other", second)?; }
     }
     Ok(frozen(value))
+}
+
+fn drag_event(ev: &crate::CanvasDragEvent<'_>) -> JsResult<JsValue> {
+    Ok(frozen(object([
+        ("pointerId", (ev.pointer_id as f64).into()), ("phase", ev.phase.as_str().into()),
+        ("sourceEntity", frozen(entity(ev.source_entity))),
+        ("dropZoneEntity", ev.drop_zone_entity.map_or(JsValue::NULL, |zone| frozen(entity(zone)))),
+        ("channel", ev.channel.into()), ("payloadTag", ev.payload_tag.into()), ("payloadQuantity", ev.payload_quantity.into()),
+        ("windowPos", frozen(array(ev.window_pos))), ("sourceLocalPos", frozen(array(ev.source_local_pos))),
+        ("dropLocalPos", ev.drop_local_pos.map_or(JsValue::NULL, |pos| frozen(array(pos)))),
+        ("dropCount", ev.drop_count.into()), ("outcome", ev.outcome.as_str().into()),
+        ("cancelReason", ev.cancel_reason.map_or(JsValue::NULL, |reason| reason.as_str().into())),
+    ])?))
 }
 
 fn push_canvas(args: &Array, value: &CanvasControlValue) {
