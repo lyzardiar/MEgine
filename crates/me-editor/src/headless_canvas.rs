@@ -578,7 +578,8 @@ impl Verification {
 
     fn build_tree(&mut self) -> UiTree {
         let [w, h] = self.dimensions;
-        workspace::build_editor_ui_tree(&crate::theme_ext::build_ide_theme(), &mut self.app, &self.state, w as f32, h as f32)
+        let theme = crate::theme_ext::build_ide_theme();
+        workspace::layout_inspector_focus(&mut self.app, &mut self.state, |app, state| workspace::build_editor_ui_tree(&theme, app, state, w as f32, h as f32))
     }
 
     fn click(&mut self, id: &str) {

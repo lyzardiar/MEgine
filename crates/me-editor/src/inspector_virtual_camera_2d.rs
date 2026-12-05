@@ -241,7 +241,12 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
                 |sample| format!("Edit destination · {}", name(world, Binding::Entity { entity: sample.identity.0, stable_id: sample.identity.1 })))
         };
     panel.button("RigEnabled", if rig.enabled { "Enabled  ✓" } else { "Enabled  □" }, editable);
-    panel.label("Status", &status);
+    let status_width = panel.width - 2.0; // kit::text adds 2 px to the measured text width.
+    if kit::measure(&status, 11.0, FontKind::Sans) <= status_width {
+        panel.label("Status", &status);
+    } else {
+        crate::canvas_binding_ui::wrapped_label(panel.tree, panel.root, "Virtual2D_Status", &status, pk::TEXT, status_width);
+    }
     for (slot, binding) in rig.cameras.into_iter().enumerate() {
         let value = name(world, binding);
         let narrow_id = (outer <= 220.0).then(|| binding_id(binding)).flatten();

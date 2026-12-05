@@ -223,14 +223,21 @@ fn inspector_ui(tree: &UiTree, editor: &Editor) -> Value {
     let rect = |rect: UiRect| [rect.x, rect.y, rect.width, rect.height];
     let controls: serde_json::Map<_, _> = tree.iter().filter_map(|(_, node)| {
         let name = node.name.strip_prefix("Virtual2D_")?;
-        if name.contains("::") || name == "SlotRow" { return None; }
+        let status_line = name == "Status" || name.starts_with("Status::line_");
+        if !status_line && (name.contains("::") || name == "SlotRow") { return None; }
         let label = match &node.kind {
             WidgetKind::Label { text, .. } => Some(text.as_str()),
             _ => node.children.iter().filter_map(|id| tree.get(*id)).find_map(|child| match &child.kind {
                 WidgetKind::Label { text, .. } => Some(text.as_str()), _ => None,
             }),
         };
-        Some((name.to_owned(), json!({ "rect": rect(node.computed_rect), "text": label, "enabled": matches!(node.kind, WidgetKind::Button { .. }) })))
+        let mut control = json!({ "rect": rect(node.computed_rect), "text": label, "enabled": matches!(node.kind, WidgetKind::Button { .. }) });
+        if status_line {
+            if let WidgetKind::Label { text, font_size } = &node.kind {
+                control["text_width"] = json!(crate::kit::measure(text, *font_size, node.style.font));
+            }
+        }
+        Some((name.to_owned(), control))
     }).collect();
     let game = &editor.state.game_input;
     let paint = me_ui::UiPainter::collect(tree);
