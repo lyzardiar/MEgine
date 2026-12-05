@@ -83,6 +83,10 @@ impl EditorInputController {
         let ctrl = self.modifiers.control_key();
         let shift = self.modifiers.shift_key();
         let alt = self.modifiers.alt_key();
+        if pressed && (code == Some(KeyCode::Escape) || ctrl && matches!(code, Some(KeyCode::KeyS | KeyCode::KeyZ | KeyCode::KeyY)))
+            && crate::state::audio::overlay::gizmos::finish(state, app, false) && code == Some(KeyCode::Escape) {
+            self.editor_shortcut_keys.insert(KeyCode::Escape); return;
+        }
         if crate::script_debug_ui::guard_key(state, &input, self.modifiers) { return; }
         if crate::inspector_panel::prefab::apply::key(code, pressed, repeat, [ctrl || self.modifiers.super_key(), shift, alt], state, app) { return; }
         if crate::inspector_panel::nested_asset::key(&input, [ctrl || self.modifiers.super_key(), shift, alt], state, app) { return; }

@@ -31,6 +31,7 @@ pub(crate) struct AudioEditorState {
     pub page: usize,
     pub number: Option<NumberDraft>,
     pub keyboard: Option<String>,
+    pub(crate) scene_gizmos: super::overlay::gizmos::Interaction,
     pub focus_order: RefCell<Vec<String>>,
     focus_spans: RefCell<Vec<(String, f32, f32)>>,
     drag: Option<Drag>,
