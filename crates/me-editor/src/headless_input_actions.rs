@@ -30,8 +30,9 @@ pub(crate) fn run_if_requested(args: &[String]) -> Option<VerifyResult> {
         let output = args.get(index + 1).filter(|arg| !arg.starts_with("--")).ok_or("--verify-input-actions requires an output directory")?.clone();
         let size = [dimension(args, "--width", 1280)?, dimension(args, "--height", 720)?];
         let capture = args.iter().any(|arg| arg == "--capture-input-actions-ui");
+        let authoring_only = args.iter().any(|arg| arg == "--input-actions-authoring-only");
         std::thread::Builder::new().name("input-actions-verification".into()).stack_size(8 * 1024 * 1024)
-            .spawn(move || verify(Path::new(&output), size, capture).map_err(|error| error.to_string()))?
+            .spawn(move || verify(Path::new(&output), size, capture, authoring_only).map_err(|error| error.to_string()))?
             .join().map_err(|_| "Input Actions verification panicked")?.map_err(Into::into)
     })())
 }
@@ -42,20 +43,28 @@ fn dimension(args: &[String], flag: &str, default: u32) -> VerifyResult<u32> {
         .ok_or_else(|| format!("{flag} requires a positive integer").into())
 }
 
-fn verify(output: &Path, size: [u32; 2], capture_ui: bool) -> VerifyResult {
+fn verify(output: &Path, size: [u32; 2], capture_ui: bool, authoring_only: bool) -> VerifyResult {
+    let run = output.join(format!("run-{}-{}", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_nanos()));
+    let checks = [
+        ("IAB-01", crate::state::input_actions_editor::checks::iab_01(&run.join("iab-01"), capture_ui)),
+        ("IAB-12", crate::state::input_actions_editor::checks::iab_12(&run.join("iab-12"), capture_ui)),
+    ];
+    let lines: Vec<_> = checks.iter().map(|(id, result)| match result {
+        Ok(line) => line.clone(),
+        Err(error) => format!("{id} FAIL {error}"),
+    }).collect();
+    let report = run.join("editor-authoring.txt");
+    fs::write(&report, lines.join("\n"))?;
+    for line in lines { println!("{line}"); }
+    require(checks.iter().all(|(_, result)| result.is_ok()), format!("Authoring checks failed. See {}", report.display()))?;
+    if authoring_only { return Ok(()); }
+
     let source = Path::new(PACK);
     let frames = load_action_acceptance(&source.join("repros/action-truth.ron"))?;
     let ids: Vec<_> = frames.iter().flat_map(|frame| frame.checks.iter().map(|check| check.id.as_str())).collect();
     require(ids == (1..=18).map(|frame| format!("F{frame:02}")).collect::<Vec<_>>(), "Expected fixed F01 through F18 checkpoints")?;
     let source_baseline = source.join(INPUT_ACTIONS_PATH);
     let baseline = fs::read(&source_baseline)?;
-    let run = output.join(format!("run-{}-{}", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_nanos()));
-    let checks = [
-        crate::state::input_actions_editor::checks::iab_01(&run.join("iab-01"), capture_ui)?,
-        crate::state::input_actions_editor::checks::iab_12(&run.join("iab-12"), capture_ui)?,
-    ];
-    fs::write(run.join("editor-authoring.txt"), checks.join("\n"))?;
-    for check in checks { println!("{check}"); }
     let project = run.join("project");
     crate::headless_canvas::copy_fixture(source, &project.join(PACK))?;
     crate::headless_canvas::copy_fixture(Path::new(LEGACY_PACK), &project.join(LEGACY_PACK))?;
