@@ -2,6 +2,8 @@
 """Mutation tests for BT2D fixed-step reconciliation."""
 import copy
 import importlib.util
+import json
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -196,4 +198,76 @@ class Tests(unittest.TestCase):
     def test_event_order(self): self.data['weights'][4]['events'].reverse(); self.reject()
     def test_wrong_identity(self): self.data['weights'][2]['children'][1]['clip_guid']='wrong'; self.reject()
     def test_nonfinite(self): self.data['weights'][1]['children'][0]['weight']=float('nan'); self.reject()
+
+
+class NativeTests(unittest.TestCase):
+    def setUp(self):
+        self.ids = m.load(IDENTITIES)
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.path = Path(temp.name)
+        self.reports = {}
+        for name, truth in m.native_cases().items():
+            rows = []
+            sequence = 0
+            diagnostic = []
+            for step, expected in enumerate(truth):
+                row = m.native_row(step, expected, self.ids, name, sequence)
+                sequence += len(row['events'])
+                row['channels'] = self.channels(row['channels'])
+                transition = row['transition']
+                if transition['frozen_channels'] is not None:
+                    transition['frozen_channels'] = self.channels(transition['frozen_channels'])
+                for axis, value in zip('XY', expected['input']):
+                    if isinstance(value, str) and not diagnostic:
+                        diagnostic = [{'state': 'Move', 'kind': 'InvalidRuntimeParameter',
+                                       'detail': f'invalid runtime axis {axis};'}]
+                row['diagnostics'] = diagnostic
+                rows.append(row)
+            self.reports[name] = {'schema_version': 1, 'case': name, 'steps': rows,
+                                  'event_summary': {'dispatched': sequence, 'slot_commits': sequence,
+                                                    'slot_rollbacks': 0, 'skipped': 0, 'warnings': 0}}
+
+    @staticmethod
+    def channels(properties):
+        return [{'slot': slot, 'property': prop, 'value': value} for prop, (slot, value) in properties.items()]
+
+    def write(self, reports):
+        for name, report in reports.items():
+            (self.path / f'{name}.json').write_text(json.dumps(report), encoding='utf-8')
+
+    def test_full_native_shape(self):
+        self.write(self.reports)
+        self.assertEqual(58, sum(len(report['steps']) for report in m.validate_native(self.path, self.ids, 'editor').values()))
+
+    def test_partial_native_input_cannot_pass_full_validation(self):
+        self.write({name: self.reports[name] for name in m.UPSTREAM_CASES})
+        self.assertEqual(5, len(m.validate_native(self.path, self.ids, 'editor', upstream_only=True)))
+        with self.assertRaisesRegex(FileNotFoundError, 'no-center.json'):
+            m.validate_native(self.path, self.ids, 'editor')
+
+    def test_same_wrong_native_rows_are_rejected_by_each_host(self):
+        mutations = [
+            ('weights', 0, ('channels', 0, 'slot'), 2, 'SpriteFrame.slot'),
+            ('weights', 4, ('events', 0, 'sequence'), 10, 'events.*sequence'),
+            ('near-boundary', 0, ('children', 2, 'weight'), 0, 'weight support'),
+            ('invalid-axes', 2, ('trees', 0, 'parameter_fallback', 0), True, 'parameter_fallback'),
+            ('missing-tracks', 4, ('events', 0, 'clip_guid'), self.ids['clips']['N'], 'events.*clip_guid'),
+            ('transition', 10, ('children', 1, 'raw_tick'), 9, 'children.*raw_tick'),
+            ('interrupt', 10, ('transition', 'frozen_channels', 4, 'value', 0), 0, 'frozen_channels.*AnchoredPosition'),
+        ]
+        for name, step, keys, value, error in mutations:
+            with self.subTest(case=name, step=step, keys=keys):
+                reports = copy.deepcopy(self.reports)
+                target = reports[name]['steps'][step]
+                for key in keys[:-1]:
+                    target = target[key]
+                target[keys[-1]] = value
+                self.write(reports)
+                m.compare(reports, copy.deepcopy(reports))
+                for host in ('editor', 'player'):
+                    with self.assertRaisesRegex(m.Difference, rf'{host}.{name}.F{step}.*{error}'):
+                        m.validate_native(self.path, self.ids, host)
+
+
 if __name__=='__main__': unittest.main()

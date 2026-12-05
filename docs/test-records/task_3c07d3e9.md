@@ -73,3 +73,35 @@ foreach ($name in 'normalized-sample','wrong-texture','wrong-clip','wrong-event-
 | `wrong-texture.json` | 1 | F0 Canvas 保留切片 1，把 CenterFrame GUID 写成 DirectionalFrames GUID，拒绝于 `editor.weights.F0.channels.canvas.frame_guid` |
 | `wrong-clip.json` | 1 | MissingTracks F2 把 N-MissingTracks 子项错写为普通 N，拒绝于 `editor.missing_tracks.F2.children[2].clip_guid` |
 | `wrong-event-slot.json` | 1 | F0 把事件的动画槽 0 写成脚本槽 ID 1，拒绝于 `editor.weights.F0.events[0].slot` |
+
+## 生产 trace 适配
+
+- 基线 `c85c356`。本轮修改 `scripts/verify-animator-blend-tree-2d.py`、`scripts/test-verify-animator-blend-tree-2d.py` 和本记录。保留原 27 个规范化序列和真实身份清单。原生 schema 1 正式入口接收四个目录，要求每端首次与复跑各 10 个文件、58 步。逐端校验输入与轴回退、活跃树角色与子 Clip、权重、状态和子时钟、显示槽及纹理、外层混合与冻结姿态、实收事件序号与汇总，通过后再比较两端和复跑。缝边另检查正权重邻居，避免小权重落入容差后掩盖邻居选择错误。
+- `task_355c47ae` 的程序提交 `434db1c014712a8d504dc63c5e37bacc5bd438eb`，取证回执 `3913a025b637ff0be5e13107067737c4dec704f8`。原始样本位于 `G:/work/github/MEgine/tmp/docs-artifacts/task_355c47ae/{editor,player}/`，两端各 5 个文件、20 步、12 个实收事件。10 文件 SHA-256 均与上游回执一致。覆盖 `weights`、`partial-radius`、`fractional`、`near-boundary`、`invalid-axes`。
+- 全部离线自测 **26 项通过，退出 0**。原生 schema 模拟样例覆盖其余 38 步，包括无中心、大扇区、缺轨和 31 步过渡、退出截断、打断。另验证生产子集无法通过完整目录入口。用真实 trace 的副本把两端 `near-boundary` F0 的 N 权重同时写成 0，CLI **退出 1**，定位 `editor.near-boundary.F0.children[2].weight support`。原件保留。
+- 当前共享 Debug 二进制尝试补跑均退出 1。Editor 报任务根缺少 `meproject.ron`，Player 拒绝 `--animator-blend-tree-2d-directional-trace`。二进制指纹及 stderr 保存在下列证据目录。这些共享 Debug 二进制未作为候选签收，也未用于上述通过结论。
+- 上游生产样本缺少其余 5 个场景和独立复跑。完整异常矩阵与额外输入边界仍只在离线真值验证中覆盖。对 `434db1c` 执行 `git grep -h -o 'ticks_per_second: [0-9]*' 434db1c -- assets/animator-blend-tree-2d-directional/Animations` 只得到 60。以 `git grep -n 'BonePose' 434db1c -- assets/animator-blend-tree-2d-directional` 检索退出 1，且取证通道迭代固定的 `TrackProperty2D::ALL`。异 tick rate 与骨骼角最短弧需要程序侧补夹具及骨骼角读数。正式同批 Release 双端、复跑和 Cook 由 `task_54e7af1f` 执行。
+
+```powershell
+$up = 'G:/work/github/MEgine/tmp/docs-artifacts/task_355c47ae'
+$out = 'G:/work/github/MEgine/tmp/docs-artifacts/task_3c07d3e9/production-adapter'
+$ids = 'scripts/animator-blend-tree-2d-directional-identities.json'
+python -B scripts/test-verify-animator-blend-tree-2d.py -v
+python -B scripts/verify-animator-blend-tree-2d.py "$up/editor" "$up/player" --identities $ids --upstream-samples
+python -B scripts/verify-animator-blend-tree-2d.py "$out/same-wrong/editor" "$out/same-wrong/player" --identities $ids --upstream-samples
+```
+
+依次退出 `0 / 0 / 1`。证据目录包含 `self-test.log`、`upstream-reconcile.log`、`upstream-reject.log`、`upstream-traces.sha256` 和负例副本。冻结候选落地后使用完整模式，将首次和复跑的输出目录传给如下入口。
+
+```powershell
+python -B scripts/verify-animator-blend-tree-2d.py "$out/first/editor" "$out/first/player" --identities $ids --editor-repeat "$out/repeat/editor" --player-repeat "$out/repeat/player"
+```
+
+共享 Debug 错误的最小复现。两条命令均退出 1，分别报 `ManifestMissing` 和 `InvalidArgument: unknown option --animator-blend-tree-2d-directional-trace`。
+
+```powershell
+$bin = 'G:/work/github/MEgine/target/debug'
+$scene = 'assets/animator-blend-tree-2d-directional/scenes/BlendTree.mscene.ron'
+& "$bin/me-editor.exe" --nographics --project . --verify-animator-blend-tree-2d-directional "$out/first/editor"
+& "$bin/me-player.exe" --nographics --project . --scene $scene --animator-blend-tree-2d-directional-trace "$out/first/player"
+```

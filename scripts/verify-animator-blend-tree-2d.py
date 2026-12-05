@@ -1,12 +1,9 @@
 #!/usr/bin/env python3
-"""Check each normalized BT2D trace against independent truth, then compare runs.
+"""Check each BT2D trace against independent truth, then compare runs.
 
-Inputs are JSON objects with one ordered row array per case. Each
-child has role, kind (center/direction), index (null for center), coordinate,
-clip_guid, raw_tick, local_tick, weight and dominant. Use the fixture's
-animator-blend-tree-2d-directional-identities.json for Clip, slice texture and
-event marker identities. Active/interrupted edges carry sample clocks. A frozen pose contains
-both display slots. This normalized interface awaits a production adapter.
+Pass four directories of production schema 1 JSON, or four normalized sample
+files used by the offline oracle tests. Use --upstream-samples for the five
+BlendTree production cases when only one capture per host is available.
 """
 import argparse
 import json
@@ -46,9 +43,12 @@ def require(obj, key, path):
     return obj[key]
 
 def validate_main(data, ids, host):
-    truth = [oracle.moving(i, raw, weights, dominant, oracle.pose(x, opacity, frame), events)
-             for i, (raw, weights, dominant, x, opacity, frame, events) in enumerate(TRUTH)]
-    validate_case(data, ids, host, 'weights', truth)
+    validate_case(data, ids, host, 'weights', main_truth())
+
+
+def main_truth():
+    return [oracle.moving(i, raw, weights, dominant, oracle.pose(x, opacity, frame), events)
+            for i, (raw, weights, dominant, x, opacity, frame, events) in enumerate(TRUTH)]
 
 
 def display_channels(sprite, canvas, slices):
@@ -96,7 +96,7 @@ def expected_row(step, truth, ids, case='weights'):
 
 
 CONTINUOUS = {'state_time', 'normalized_time', 'raw_tick', 'local_tick', 'source_tick',
-              'target_tick', 'weight', 'opacity', 'x', 'parameter_effective'}
+              'target_tick', 'weight', 'opacity', 'x', 'parameter_effective', 'coordinates', 'value', 'progress'}
 
 
 def against_truth(expected, actual, path, field='', exact=False):
@@ -104,7 +104,8 @@ def against_truth(expected, actual, path, field='', exact=False):
         if not isinstance(actual, dict) or exact and expected.keys() != actual.keys():
             raise Difference(f'{path}: expected fields {list(expected)}')
         for key, value in expected.items():
-            against_truth(value, require(actual, key, path), path + '.' + key, key, exact or key == 'events')
+            against_truth(value, require(actual, key, path), path + '.' + key, key,
+                          exact or key in ('events', 'parameter_input') and isinstance(value, dict))
     elif isinstance(expected, list):
         if not isinstance(actual, list) or len(expected) != len(actual):
             raise Difference(f'{path}: expected {len(expected)} entries')
@@ -134,6 +135,155 @@ def validate(data, ids, host):
     for case, truth in oracle.variant_cases().items():
         validate_case(data, ids, host, case, truth)
     return data
+
+
+UPSTREAM_CASES = ('weights', 'partial-radius', 'fractional', 'near-boundary', 'invalid-axes')
+NATIVE_SENTINELS = {'Missing': None, 'WrongType': {'bool': True}, '+Inf': 'Infinity', '-Inf': '-Infinity'}
+
+
+def native_cases():
+    variants = oracle.variant_cases()
+    cases = dict(zip(UPSTREAM_CASES[:3], (main_truth(), variants['radial_f0'], variants['angle_f0'])))
+    boundary = [oracle.INPUTS[name] for name in ('seam_positive', 'seam_negative', 'tie_east', 'tie_north')]
+    cases['near-boundary'] = [weighted_step(i, xy, xy, events)
+                              for i, (xy, events) in enumerate(zip(boundary, (['E0'], [], ['E2'], [])))]
+    raw = ([.5, 1], ['Missing', 1], [.5, 'WrongType'], [.5, '-Inf'])
+    effective = ((.5, 1), (0, 1), (.5, 0), (.5, 0))
+    cases['invalid-axes'] = [weighted_step(i, inp, xy, events) for i, (inp, xy, events)
+                             in enumerate(zip(raw, effective, (['N0'], [], ['C2'], [])))]
+    cases.update({'no-center': variants['no_center_zero'], 'two-directions': variants['wide_sector'],
+                  'missing-tracks': variants['missing_tracks'] + [
+                      oracle.moving(4, [-1, 1], [0, 0, .5, .5, 0], 'N',
+                                    oracle.pose(42, .875, 3), ['N4', 'N0'], canvas=oracle.pose(42, 1, 6))],
+                  'transition': variants['transition'], 'exit-cutoff': variants['exit_truncation'],
+                  'interrupt': variants['interrupt']})
+    return cases
+
+
+def weighted_step(step, raw, effective, events):
+    sample = oracle.case(*effective)
+    names = 'CENWS'
+    offsets = [step % oracle.DURATIONS[name] for name in names]
+    x = sample['x'] + sum(weight * offset for weight, offset in zip(sample['weights'], offsets))
+    return oracle.moving(step, list(raw), sample['weights'], sample['dominant'],
+                         oracle.pose(x, sample['opacity'], sample['slice']), events)
+
+
+def native_channels(display, ids, frozen=False):
+    sprite, canvas = display['sprite'], display['canvas']
+    sprite_slot = ids['display_slots']['sprite']['slot']
+    image_slot = ids['display_slots']['image']['slot']
+    properties = {
+        'SpriteFrame': (sprite_slot, {'guid': sprite['frame_guid'], 'slice': sprite['slice']}),
+        'SpriteOpacity': (sprite_slot, sprite['opacity']),
+        'ImageFrame': (image_slot, {'guid': canvas['frame_guid'], 'slice': canvas['slice']}),
+        'ImageOpacity': (image_slot, canvas['opacity']),
+        'AnchoredPosition': (image_slot, [canvas['x'], 0]),
+    }
+    if not frozen:
+        properties.update(SpriteRgb=(sprite_slot, [1, 1, 1]), ImageRgb=(image_slot, [1, 1, 1]),
+                          ImageFillAmount=(image_slot, 1))
+    return properties
+
+
+def native_blend(clock, edge, state, frozen):
+    return None if clock is None else dict(clock, edge=edge, source_state_index=state, source_is_frozen=frozen,
+                                           progress=clock['weight'])
+
+
+def native_row(step, truth, ids, case, sequence):
+    row = expected_row(step, truth, ids, case.replace('-', '_'))
+    raw = row['parameter_input']
+    row['parameter_input'] = [NATIVE_SENTINELS.get(axis, axis) for axis in raw]
+    row['parameter_effective'] = [0 if isinstance(axis, str) else oracle.f32(axis) for axis in raw]
+    children = row['children']
+    row['trees'] = []
+    if children:
+        role, _, tick, _, _ = truth['tree']
+        role = 'target' if role == 'state' else role
+        row['trees'].append({'role': role, 'state': 'Move', 'state_time': tick / 60,
+                             'parameters': ['MoveX', 'MoveY'], 'parameter_input': row['parameter_input'],
+                             'parameter_effective': row['parameter_effective'],
+                             'parameter_fallback': [isinstance(axis, str) for axis in raw]})
+        for child in children:
+            child.update(role=role, state='Move', center=child.pop('kind') == 'center',
+                         direction_index=child.pop('index'), coordinates=child.pop('coordinate'))
+    else:
+        row['parameter_effective'] = None
+    for i, event in enumerate(row['events'], sequence + 1):
+        event['sequence'] = i
+    transition = row['transition']
+    edge = {'Move->StopClip': 0, 'StopClip->Move': 1, None: None}[transition['edge']]
+    transition['started'] = edge if transition['started'] else None
+    transition['completed'] = edge if transition['completed'] else None
+    if transition['completed'] is not None:
+        transition['weight'] = 1.0
+    frozen = transition.pop('frozen_source')
+    transition['frozen_channels'] = None if frozen is None else native_channels(frozen, ids, frozen=True)
+    transition['active'] = native_blend(transition['active'], edge, edge, frozen is not None)
+    transition['interrupted'] = native_blend(transition['interrupted'], 0, 0, False)
+    row['channels'] = native_channels(row['channels'], ids)
+    return row
+
+
+def check_native_channels(expected, actual, path):
+    if expected is None:
+        check(None, actual, path)
+        return
+    if not isinstance(actual, list) or len(actual) != len(expected):
+        raise Difference(f'{path}: expected {len(expected)} channels')
+    properties = set()
+    for channel in actual:
+        prop = require(channel, 'property', path)
+        if prop not in expected or prop in properties:
+            raise Difference(f'{path}: unexpected or duplicate channel {prop!r}')
+        properties.add(prop)
+        slot, value = expected[prop]
+        against_truth({'slot': slot, 'value': value}, channel, f'{path}.{prop}')
+
+
+def validate_native(path, ids, host, upstream_only=False):
+    cases = native_cases()
+    names = UPSTREAM_CASES if upstream_only else tuple(cases)
+    reports = {}
+    for name in names:
+        location = f'{host}.{name}'
+        report = load(path / f'{name}.json')
+        truth = cases[name]
+        count = sum(len(row['events']) for row in truth)
+        against_truth({'schema_version': 1, 'case': name,
+                       'event_summary': {'dispatched': count, 'slot_commits': count,
+                                         'slot_rollbacks': 0, 'skipped': 0, 'warnings': 0}}, report, location)
+        rows = require(report, 'steps', location)
+        if not isinstance(rows, list) or len(rows) != len(truth):
+            raise Difference(f'{location}: expected {len(truth)} steps')
+        sequence = 0
+        invalid_axes = None
+        for step, (actual, expected) in enumerate(zip(rows, truth)):
+            where = f'{location}.F{step}'
+            row = native_row(step, expected, ids, name, sequence)
+            sequence += len(row['events'])
+            check_native_channels(row.pop('channels'), require(actual, 'channels', where), where + '.channels')
+            transition = require(actual, 'transition', where)
+            check_native_channels(row['transition'].pop('frozen_channels'),
+                                  require(transition, 'frozen_channels', where), where + '.transition.frozen_channels')
+            against_truth(row, actual, where)
+            if name == 'near-boundary':
+                for index, (child, observed) in enumerate(zip(row['children'], actual['children'])):
+                    check(child['weight'] > 0, observed['weight'] > 0, f'{where}.children[{index}].weight support')
+            fallback = [axis for axis, value in zip('XY', expected['input']) if isinstance(value, str)]
+            invalid_axes = invalid_axes or fallback
+            diagnostics = require(actual, 'diagnostics', where)
+            if not isinstance(diagnostics, list) or len(diagnostics) != bool(invalid_axes):
+                raise Difference(f'{where}.diagnostics: expected {int(bool(invalid_axes))} entries')
+            if invalid_axes:
+                diagnostic = diagnostics[0]
+                against_truth({'state': 'Move', 'kind': 'InvalidRuntimeParameter'}, diagnostic, where + '.diagnostics[0]')
+                detail = require(diagnostic, 'detail', where + '.diagnostics[0]')
+                if not isinstance(detail, str) or f'invalid runtime axis {invalid_axes[0]};' not in detail:
+                    raise Difference(f'{where}.diagnostics[0].detail: expected first invalid axis {invalid_axes[0]}')
+        reports[name] = report
+    return reports
 
 
 def compare(a,b,path='root'):
@@ -178,20 +328,37 @@ def validate_identities(ids):
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('editor'); parser.add_argument('player'); parser.add_argument('--identities',required=True)
-    parser.add_argument('--editor-repeat',required=True); parser.add_argument('--player-repeat',required=True)
+    parser.add_argument('--editor-repeat'); parser.add_argument('--player-repeat')
+    parser.add_argument('--upstream-samples', action='store_true', help='check the five original production cases without reruns')
     args=parser.parse_args()
+    inputs = {'editor': args.editor, 'player': args.player}
+    if args.upstream_samples:
+        if args.editor_repeat or args.player_repeat:
+            parser.error('--upstream-samples takes one native capture per host')
+    else:
+        if not args.editor_repeat or not args.player_repeat:
+            parser.error('full validation requires --editor-repeat and --player-repeat')
+        inputs.update(editor_repeat=args.editor_repeat, player_repeat=args.player_repeat)
     try:
         ids=load(args.identities)
         validate_identities(ids)
-        editor = validate(load(args.editor), ids, 'editor')
-        player = validate(load(args.player), ids, 'player')
-        editor_repeat = validate(load(args.editor_repeat), ids, 'editor_repeat')
-        player_repeat = validate(load(args.player_repeat), ids, 'player_repeat')
-        compare(editor, player, 'editor_vs_player')
-        compare(editor, editor_repeat, 'editor_vs_editor_repeat')
-        compare(player, player_repeat, 'player_vs_player_repeat')
-        compare(editor_repeat, player_repeat, 'editor_repeat_vs_player_repeat')
+        paths = {host: Path(path) for host, path in inputs.items()}
+        native = all(path.is_dir() for path in paths.values())
+        if not native and (args.upstream_samples or any(path.is_dir() for path in paths.values())):
+            raise Difference('expected a directory of native traces for every host')
+        runs = {host: validate_native(path, ids, host, args.upstream_samples) if native
+                else validate(load(path), ids, host) for host, path in paths.items()}
+        compare(runs['editor'], runs['player'], 'editor_vs_player')
+        if not args.upstream_samples:
+            compare(runs['editor'], runs['editor_repeat'], 'editor_vs_editor_repeat')
+            compare(runs['player'], runs['player_repeat'], 'player_vs_player_repeat')
+            compare(runs['editor_repeat'], runs['player_repeat'], 'editor_repeat_vs_player_repeat')
     except (OSError,ValueError,TypeError,KeyError,OverflowError,Difference) as error:
         print('FAIL:',error,file=sys.stderr); return 1
-    print('PASS: all required steps match independent truth on both hosts and in both repeat runs'); return 0
+    if args.upstream_samples:
+        steps = sum(len(report['steps']) for report in runs['editor'].values())
+        print(f'PASS: {len(UPSTREAM_CASES)} upstream cases, {steps} steps per host match independent truth and each other')
+    else:
+        print('PASS: all required steps match independent truth on both hosts and in both repeat runs')
+    return 0
 if __name__=='__main__': sys.exit(main())
