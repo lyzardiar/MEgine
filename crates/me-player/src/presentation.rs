@@ -302,6 +302,8 @@ impl Presentation {
         Ok(vec![camera_row(scene.active_camera, scene.camera)])
     }
 
+    pub(crate) fn glyph_upload_count(&self) -> u64 { self.text.upload_count() }
+
     pub(crate) fn prepare_frame(&mut self, app: &mut App, gpu: &GpuDevice) -> Result<(), String> {
         let scene_changed = self.sync_replaced_scene(app)?;
         let particles_3d = self.prepare_particles_3d(app)?;

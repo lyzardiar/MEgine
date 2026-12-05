@@ -9,7 +9,7 @@ use me_gpu::{GpuDevice, GpuDeviceConfig};
 use me_project::{StagingDir, localization_settings::{PROJECT_LOCALIZATION_REL_PATH, ProjectLocalizationSettings, StartupLocalePolicy, USER_LOCALE_REL_PATH, save_user_locale}};
 use me_scene::{LocalizedParamValue, SceneName};
 use me_script::{ScriptHost, call_canvas_global_callback, localization_api::LocalizationRuntime};
-use me_ui_bridge::{CanvasRuntime, CanvasWheelDelta, canvas_localization::{ResolvedCanvasTexts, effective_ui_text, load_catalog}};
+use me_ui_bridge::{CanvasRuntime, CanvasWheelDelta, canvas_localization::{ResolvedCanvasTexts, effective_ui_text, load_catalog, plain_text_layout, plain_text_lines}};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, fs, path::Path};
@@ -56,9 +56,13 @@ pub(super) fn run(app: &mut App, project: &Path, script_entry: Option<String>, o
     let button = app.world.resource::<CanvasRuntime>().frame().clipped_screen_rect(anchor).ok_or("BtnConfirm has no hit rectangle")?;
     let wide_only = [button.x + button.width - 5.0, button.y + button.height / 2.0];
     let [width, height] = canvas.target_size();
+    let quest = named(&mut app.world, "Content")?;
+    let mut english_layout = None;
     let mut points = Vec::new();
     for (index, step) in replay.steps.iter().enumerate() {
         let before_locale = app.world.resource::<LocalizationRuntime>().active_locale().to_owned();
+        let before = counts(&app.world, &presentation);
+        let mut queued = before;
         let before_epoch = app.world.resource::<LocalizationRuntime>().locale_epoch;
         let apply = |world: &mut World| call_canvas_global_callback(world, anchor, "playerLocalizationReplay", index as u32).map_err(|error| error.to_string());
         let controls = if step.preserve_controls {
@@ -66,6 +70,7 @@ pub(super) fn run(app: &mut App, project: &Path, script_entry: Option<String>, o
         } else {
             apply(&mut app.world)?;
             require(app.world.resource::<LocalizationRuntime>().active_locale() == before_locale, &step.id, "script changed the applied locale before the Canvas frame")?;
+            queued = counts(&app.world, &presentation);
             tick(app, &canvas)?;
             let expected = before_epoch.wrapping_add(u64::from(before_locale != step.expected_locale));
             require(app.world.resource::<LocalizationRuntime>().locale_epoch == expected, &step.id, "locale changes were not coalesced to the final frame")?;
@@ -77,7 +82,34 @@ pub(super) fn run(app: &mut App, project: &Path, script_entry: Option<String>, o
             crate::write_png(&output.join(format!("player-{locale}-{width}x{height}.png")), &rgba, width, height)?;
         }
         if step.scroll_to_end { scroll_to_end(app, &mut canvas)?; }
-        points.push(check(&mut app.world, step, anchor, wide_only, [width, height], controls)?);
+        let mut row = check(&mut app.world, step, anchor, wide_only, [width, height], controls)?;
+        if matches!(step.id.as_str(), "LC-04" | "LC-05-coalesce") {
+            presentation.prepare_frame(app, &gpu)?;
+        }
+        let after = counts(&app.world, &presentation);
+        let world = &app.world;
+        let frame = world.resource::<CanvasRuntime>().frame();
+        if matches!(step.id.as_str(), "LC-01" | "LC-04" | "LC-05-coalesce") {
+            let layout = plain_text_layout(world, frame, quest).ok_or("quest layout unavailable")?;
+            if step.id == "LC-01" { english_layout = Some(layout.clone()); }
+            if step.id == "LC-04" {
+                let display = effective_ui_text(world, quest).ok_or("quest text unavailable")?;
+                let lines = plain_text_lines(display, &layout);
+                let exact = lines.len() == 2 && lines.iter().zip([("任务 A{gold}", 120.0), ("收集 120 金币", 120.0)])
+                    .all(|(&(text, width), (expected, px))| text == expected && (width - px).abs() <= 0.05);
+                require(exact, &step.id, format!("same-frame quest lines: {lines:?}"))?;
+                row["line_layout"] = json!(lines);
+            }
+            if step.id == "LC-05-coalesce" {
+                let reused = english_layout.as_ref().is_some_and(|initial| std::sync::Arc::ptr_eq(initial, &layout));
+                let delta = std::array::from_fn::<_, 4, _>(|index| after[index] - queued[index]);
+                let queued_delta = std::array::from_fn::<_, 4, _>(|index| queued[index] - before[index]);
+                require(queued_delta == [0; 4] && delta[0] > 0 && delta[2] == 0 && delta[3] == 1 && reused,
+                    &step.id, format!("work queued={queued_delta:?}, frame={delta:?}, English quest reused={reused}"))?;
+                row["work"] = json!({"queued": queued_delta, "frame": delta, "order": ["cache_hits", "shapes", "glyph_uploads", "locale_publications"], "english_quest_reused": reused});
+            }
+        }
+        points.push(row);
     }
     require(fs::read(&settings_path).is_ok_and(|bytes| bytes == settings_before) && fs::read(&pref).ok() == pref_before, "startup", "replay changed the source configuration or preference")?;
     require(writable.join(USER_LOCALE_REL_PATH).is_file(), "startup", "runtime did not write the isolated Save preference")?;
@@ -85,6 +117,11 @@ pub(super) fn run(app: &mut App, project: &Path, script_entry: Option<String>, o
     fs::write(output.join(format!("player-{width}x{height}.json")), serde_json::to_vec_pretty(&report).map_err(|error| error.to_string())?).map_err(|error| error.to_string())?;
     println!("Player localization replay passed {} checkpoints at {width}x{height}", points.len());
     Ok(())
+}
+
+fn counts(world: &World, presentation: &crate::presentation::Presentation) -> [u64; 4] {
+    let [hits, shapes] = world.resource::<CanvasRuntime>().frame().with_layout_text(|engine| engine.canvas_layout_counts());
+    [hits, shapes, presentation.glyph_upload_count(), world.resource::<ResolvedCanvasTexts>().locale_publications()]
 }
 
 fn install_script(world: &mut World, replay: &Replay) -> Result<(), String> {
