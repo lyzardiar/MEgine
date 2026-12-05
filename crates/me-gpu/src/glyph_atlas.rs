@@ -23,6 +23,7 @@ pub struct GlyphAtlas {
     // Frozen glyph atlases are sampled by the same draw path and cannot allocate regions.
     allocator: Option<BucketedAtlasAllocator>,
     cache_stamp: (u64, u64),
+    uploads: u64,
     pub texture: wgpu::Texture,
     pub view: wgpu::TextureView,
 }
@@ -50,6 +51,7 @@ impl GlyphAtlas {
             height: size,
             allocator: Some(BucketedAtlasAllocator::new(size2(size as i32, size as i32))),
             cache_stamp: (NEXT_ATLAS_ID.fetch_add(1, Ordering::Relaxed), 0),
+            uploads: 0,
             texture,
             view,
         }
@@ -73,7 +75,7 @@ impl GlyphAtlas {
         // Flush existing glyph uploads ahead of the copy and order future live uploads after it.
         gpu.queue.submit(Some(encoder.finish()));
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
-        Self { width: self.width, height: self.height, allocator: None, cache_stamp: (NEXT_ATLAS_ID.fetch_add(1, Ordering::Relaxed), 0), texture, view }
+        Self { width: self.width, height: self.height, allocator: None, uploads: 0, cache_stamp: (NEXT_ATLAS_ID.fetch_add(1, Ordering::Relaxed), 0), texture, view }
     }
 
     pub fn allocate_and_upload(
@@ -108,6 +110,7 @@ impl GlyphAtlas {
                 depth_or_array_layers: 1,
             },
         );
+        self.uploads += 1;
         let inv_w = 1.0 / self.width as f32;
         let inv_h = 1.0 / self.height as f32;
         Some(GlyphRegion {
@@ -119,6 +122,8 @@ impl GlyphAtlas {
             uv_max: [(x + w) as f32 * inv_w, (y + h) as f32 * inv_h],
         })
     }
+
+    pub fn upload_count(&self) -> u64 { self.uploads }
 
     pub fn clear(&mut self) {
         if let Some(allocator) = &mut self.allocator {
