@@ -1,0 +1,49 @@
+{
+  "version": 1,
+  "sources": [100, 101],
+  "steps": [
+    {
+      "step": 1,
+      "label": "SP-01a",
+      "ops": [
+        {"op": "set_position", "record_id": 10, "position": [0, 0, 0]},
+        {"op": "set_position", "record_id": 100, "position": [-6, 0, 0]}
+      ]
+    },
+    {
+      "step": 2,
+      "label": "SP-01b",
+      "ops": [
+        {"op": "set_position", "record_id": 100, "position": [-3, 0, -4]}
+      ]
+    },
+    {
+      "step": 3,
+      "label": "SP-01c",
+      "ops": [
+        {"op": "set_position", "record_id": 100, "position": [0, 0, -5]}
+      ]
+    },
+    {
+      "step": 4,
+      "label": "SP-01d",
+      "ops": [
+        {"op": "set_position", "record_id": 100, "position": [3, 0, -4]}
+      ]
+    },
+    {
+      "step": 5,
+      "label": "SP-01e",
+      "ops": [
+        {"op": "set_position", "record_id": 100, "position": [6, 0, 0]}
+      ]
+    },
+    {
+      "step": 6,
+      "label": "SP-01f",
+      "ops": [
+        {"op": "set_position", "record_id": 100, "position": [0, 0, 0]}
+      ]
+    }
+  ]
+}

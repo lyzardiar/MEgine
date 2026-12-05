@@ -125,6 +125,10 @@ mod v52;
 pub(super) use v52::decode_bin_v52;
 mod v53;
 pub(super) use v53::decode_bin_v53;
+mod ui_image_before_rt;
+use ui_image_before_rt::UiImageBeforeRenderTexture;
+mod v57;
+pub(super) use v57::decode_bin_v57;
 mod v56;
 pub(super) use v56::decode_bin_v56;
 mod dropdown;
@@ -239,7 +243,7 @@ pub(super) fn decode_bin_v2(bytes: &[u8]) -> Result<SceneAsset, SceneFormatError
             ui_outline: None,
             ui_mask: None,
             sprite_mask_2d: None,
-            ui_text_links: None, localized_text: None,
+            ui_text_links: None, localized_text: None, camera_target_texture: None,
             camera_stack_2d: None,
             fixed_joint_2d: None,
             hinge_joint_2d: None,
