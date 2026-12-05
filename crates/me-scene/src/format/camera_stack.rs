@@ -62,7 +62,7 @@ pub(super) fn resolve(stack: &SerializedCameraStack2D, target: impl Fn(u64) -> O
 }
 
 pub(crate) fn reserve_missing_ids(world: &mut World, occupied: &mut HashSet<u64>) {
-    occupied.extend(world.query::<&CameraStack2D>().iter(world).flat_map(|stack| &stack.overlays).filter_map(|row| match row.camera {
+    occupied.extend(world.query_filtered::<&CameraStack2D, Without<crate::TransientSceneEntity>>().iter(world).flat_map(|stack| &stack.overlays).filter_map(|row| match row.camera {
         RuntimeEntityBinding::Missing(id) => Some(id),
         RuntimeEntityBinding::Entity { entity, stable_id } if !live_target(world, entity, stable_id) => Some(stable_id),
         _ => None,
@@ -104,7 +104,7 @@ pub(crate) fn rebind_world(world: &mut World, entities: &HashMap<u64, Entity>) {
 }
 
 pub(crate) fn prepare_removal(world: &mut World, removed: Entity) {
-    if scene_record_id(world, removed).is_none() && world.query::<&CameraStack2D>().iter(world).any(|stack| {
+    if scene_record_id(world, removed).is_none() && world.query_filtered::<&CameraStack2D, Without<crate::TransientSceneEntity>>().iter(world).any(|stack| {
         stack.overlays.iter().any(|row| row.camera == (RuntimeEntityBinding::Entity { entity: removed, stable_id: removed.to_bits() }))
     }) {
         crate::record_keys::assign_document_ids(world);
@@ -122,7 +122,7 @@ impl RemovedCameraStacks {
         let own = world.get::<CameraStack2D>(entity).cloned();
         let stable_id = record_id(world, entity);
         let mut references = Vec::new();
-        for (owner, mut stack) in world.query::<(Entity, &mut CameraStack2D)>().iter_mut(world) {
+        for (owner, mut stack) in world.query_filtered::<(Entity, &mut CameraStack2D), Without<crate::TransientSceneEntity>>().iter_mut(world) {
             if owner == entity { continue; }
             for (index, row) in stack.bypass_change_detection().overlays.iter_mut().enumerate() {
                 if row.camera == (RuntimeEntityBinding::Entity { entity, stable_id }) {

@@ -26,6 +26,10 @@ impl TransactionLog {
             .then(camera_stack_transaction::CameraStackDryRun::default);
         let mut unpacked = std::collections::HashSet::new();
         for op in &batch.ops {
+            if let Err(error) = transient::validate(world, op) {
+                errors.push(error.to_string());
+                continue;
+            }
             if let Some(camera_follow) = &mut camera_follow && let Err(err) = camera_follow.step(world, op) { errors.push(err.to_string()); }
             if let Some(camera_stack) = &mut camera_stack {
                 match camera_stack.step(world, op) {

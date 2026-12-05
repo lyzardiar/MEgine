@@ -49,6 +49,7 @@ pub enum CanvasComponentEdit {
     RectMask2D(Option<RectMask2D>),
     UiMask(Option<UiMask>),
     ScrollRect(Option<ScrollRect>),
+    VirtualList(Option<crate::UiVirtualList>),
     InputField(Option<UiInputField>),
     Slider(Option<UiSlider>),
     Scrollbar(Option<UiScrollbar>),
@@ -71,6 +72,11 @@ impl CanvasComponentEdit {
                 let mut value = *value;
                 value.normalize_values();
                 Cow::Owned(Self::Scrollbar(Some(value)))
+            }
+            Self::VirtualList(Some(value)) => {
+                let mut value = value.clone();
+                value.normalize_values();
+                Cow::Owned(Self::VirtualList(Some(value)))
             }
             _ => Cow::Borrowed(self),
         }
@@ -130,6 +136,7 @@ impl CanvasComponentEdit {
             Self::RectMask2D(value) => Self::RectMask2D(swap(&mut entity, value)),
             Self::UiMask(value) => Self::UiMask(swap(&mut entity, value)),
             Self::ScrollRect(value) => Self::ScrollRect(swap(&mut entity, value)),
+            Self::VirtualList(value) => Self::VirtualList(swap(&mut entity, value)),
             Self::InputField(value) => Self::InputField(swap(&mut entity, value)),
             Self::Slider(value) => Self::Slider(swap(&mut entity, value)),
             Self::Scrollbar(value) => Self::Scrollbar(swap(&mut entity, value)),
@@ -142,7 +149,7 @@ impl CanvasComponentEdit {
     }
 
     fn attaches_control(&self) -> bool {
-        matches!(self, Self::ContentSizeFitter(Some(_)) | Self::AspectRatioFitter(Some(_)) | Self::RectMask2D(Some(_)) | Self::UiMask(Some(_)) | Self::ScrollRect(Some(_)) | Self::InputField(Some(_)) | Self::Navigation(Some(_))
+        matches!(self, Self::ContentSizeFitter(Some(_)) | Self::AspectRatioFitter(Some(_)) | Self::RectMask2D(Some(_)) | Self::UiMask(Some(_)) | Self::ScrollRect(Some(_)) | Self::VirtualList(Some(_)) | Self::InputField(Some(_)) | Self::Navigation(Some(_))
             | Self::Slider(Some(_)) | Self::Scrollbar(Some(_)) | Self::Toggle(Some(_)) | Self::Dropdown(Some(_)) | Self::CanvasGroup(Some(_)))
     }
 
@@ -181,6 +188,7 @@ impl CanvasComponentEdit {
                 rebind_control_binding(entities, &mut scroll.viewport);
                 rebind_control_binding(entities, &mut scroll.content);
             }
+            Self::VirtualList(list) => *list = list.take().map(|list| list.map_bindings(rebind)),
             Self::InputField(Some(input)) => {
                 rebind_control_binding(entities, &mut input.text_entity);
                 rebind_control_binding(entities, &mut input.placeholder_entity);
@@ -222,6 +230,7 @@ pub(super) fn apply_canvas_edit(world: &mut World, entity_bits: u64, component: 
         CanvasComponentEdit::Shadow(value) => live.get::<UiShadow>() == value.as_ref(),
         CanvasComponentEdit::Outline(value) => live.get::<UiOutline>() == value.as_ref(),
         CanvasComponentEdit::Scrollbar(value) => live.get::<UiScrollbar>() == value.as_ref(),
+        CanvasComponentEdit::VirtualList(value) => live.get::<crate::UiVirtualList>() == value.as_ref(),
         CanvasComponentEdit::AspectRatioFitter(value) => live.get::<AspectRatioFitter>() == value.as_ref(),
         CanvasComponentEdit::AreaDirectionalForce2D(value) => live.get::<AreaDirectionalForce2D>().is_none_or(|old| old.is_normalized()) && live.get::<AreaDirectionalForce2D>() == value.as_ref(),
         _ => false,
@@ -302,6 +311,9 @@ pub(super) fn apply_control_binding(world: &mut World, owner: CanvasEntityTarget
     } else {
         RuntimeCanvasEntityBinding::Unassigned
     };
+    if matches!(slot, CanvasBindingSlot::VirtualListScrollRect | CanvasBindingSlot::VirtualListRowTemplate) && previous == binding {
+        return Ok(InverseOp::Noop);
+    }
     slot.set(world, owner, binding);
     Ok(InverseOp::RestoreControlBinding(owner, slot, previous))
 }
