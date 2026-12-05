@@ -1,4 +1,4 @@
-use crate::CanvasRuntime;
+use crate::{CanvasRuntime, CanvasVirtualListScroll};
 use bevy_ecs::prelude::*;
 
 impl CanvasRuntime {

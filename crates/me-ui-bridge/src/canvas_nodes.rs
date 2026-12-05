@@ -34,7 +34,7 @@ impl CanvasFrame {
                 else if world.get::<UiButton>(entity).is_some() { (Some(entity), None) }
                 else { (branch.button, branch.input) };
             let authored_rect = world.get::<RectTransform>(entity).filter(|_| !is_root);
-            let rect_spec = |rect| rect_spec(slider_rects.get(&entity).unwrap_or(rect));
+            let rect_spec = |rect: &RectTransform| rect_spec(slider_rects.get(&entity).unwrap_or(rect));
             let receiver = crate::canvas_group::own_interactable(world, entity).map(|_| entity).or(branch.receiver);
             let effective_group = self.group_states.get(&entity).copied().unwrap_or_default();
             let scrollbar = scrollbars.is_receiver(entity).then_some(entity).or(branch.scrollbar);
