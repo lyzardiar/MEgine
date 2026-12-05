@@ -133,6 +133,7 @@ pub(super) fn verify(output: &Path) -> VerifyResult {
     let image = editor.capture_tree(&tree, None, &output.join("inspector-narrow-fallback.png"))?;
     let thumbnail = find_named_rect(&tree, "SwapToggleActual::Thumbnail").unwrap();
     assert!(super::pixel_count(&image, thumbnail, |[r, g, b, _]| r < 100 && g > 100 && b > 220) > 100, "the thumbnail must sample the blue Off Pressed slice");
+    let undo_redo_frames = verify_undo_redo_preview(&mut editor, toggle, &rest, &output)?;
     editor.app.world.get_mut::<UiToggle>(toggle).unwrap().sprites.pressed = None;
     sample(&mut editor, &output)?;
     preview(&mut editor, toggle, TOGGLE, 3, 11);
@@ -152,10 +153,76 @@ pub(super) fn verify(output: &Path) -> VerifyResult {
     preview(&mut editor, toggle, TOGGLE, 3, 27);
     roundtrip(&mut editor, &output)?;
     fs::write(output.join("ss-04.json"), serde_json::to_vec_pretty(&serde_json::json!({
-        "check": "SS-04", "status": "pass", "button_states": 5, "toggle_combinations": 10, "inspector_width": inspector.width
+        "check": "SS-04", "status": "pass", "button_states": 5, "toggle_combinations": 10, "inspector_width": inspector.width,
+        "undo_redo_preview": undo_redo_frames
     }))?)?;
-    println!("SS-04 passed: Button 5 states, Toggle 10 combinations, 200 px Inspector, Undo/Redo, RON and BIN");
+    println!("SS-04 passed: Button 5 states, Toggle 10 combinations, 200 px Inspector, 3 Undo/Redo preview frames, RON and BIN");
     Ok(())
+}
+
+fn verify_undo_redo_preview(editor: &mut Verification, owner: Entity, replacement: &str, output: &Path) -> Result<Vec<serde_json::Value>, Box<dyn std::error::Error>> {
+    let before_tree = editor.tree();
+    let on_color = super::author_node(&before_tree, "SwapToggleOn").style.fill_color;
+    let off_color = super::author_node(&before_tree, "SwapToggleOff").style.fill_color;
+    assert_ne!(on_color, off_color);
+    assert_eq!(label(&before_tree, "SwapToggleActual::Slice"), "#23");
+    let before = snapshot(editor);
+    let [count, _] = history(editor);
+    pick(editor, "SwapToggleSlot3", replacement);
+    let edited = snapshot(editor);
+    assert_ne!(edited, before);
+
+    let mut frames = Vec::new();
+    for (step, shortcut, slice, expected_label, rgba, scene, transactions) in [
+        ("edited", None, 11, "states.png / Resting", [255, 50, 0, 255], &edited, [count + 1, 0]),
+        ("undo", Some(KeyCode::KeyZ), 23, "states.png / Pressed", [0, 170, 255, 255], &before, [count, 1]),
+        ("redo", Some(KeyCode::KeyY), 11, "states.png / Resting", [255, 50, 0, 255], &edited, [count + 1, 0]),
+    ] {
+        if let Some(shortcut) = shortcut { key(editor, shortcut, ModifiersState::CONTROL); }
+        assert_eq!(editor.state.inspected_entity(), Some(owner), "{step}");
+        let toggle = editor.app.world.get::<UiToggle>(owner).unwrap();
+        assert_eq!(toggle.sprites.pressed.as_ref().unwrap().slice_id, slice, "{step}: Off Pressed slot");
+        assert_eq!(toggle.on_sprites.pressed.as_ref().unwrap().slice_id, 27, "{step}: On Pressed slot");
+        let tree = super::author_reveal(editor, "SwapToggleFallback");
+        assert_eq!(label(&tree, "SwapToggleState::lbl"), "Pressed", "{step}");
+        assert_eq!(super::author_node(&tree, "SwapToggleOn").style.fill_color, on_color, "{step}");
+        assert_eq!(super::author_node(&tree, "SwapToggleOff").style.fill_color, off_color, "{step}");
+        assert_eq!(label(&tree, "SwapToggleActual::Slice"), format!("#{slice}"), "{step}");
+        let actual = label(&tree, "SwapToggleActual::Value");
+        assert_eq!(actual, expected_label, "{step}");
+        let reason = label(&tree, "SwapToggleFallback").split_whitespace().collect::<Vec<_>>().join(" ");
+        assert_eq!(reason, "Fallback · On Pressed · Missing Slice #27 → Off Pressed", "{step}");
+
+        let rect = |name| find_named_rect(&tree, name).unwrap();
+        let inspector = rect("InspectorBody");
+        assert!((200.0..=201.0).contains(&inspector.width), "{step}");
+        let frame = format!("inspector-preview-{step}.png");
+        let image = editor.capture_tree(&tree, None, &output.join(&frame))?;
+        let thumbnail = rect("SwapToggleActual::Thumbnail");
+        let fallback = rect("SwapToggleFallback");
+        assert!(fallback.height > 16.0, "{step}: wrapped reason");
+        for region in [thumbnail, fallback] {
+            assert!(region.x >= inspector.x && region.x + region.width <= inspector.x + inspector.width
+                && region.y >= inspector.y && region.y + region.height <= (inspector.y + inspector.height).min(image.height() as f32), "{step}: visible evidence");
+        }
+        let [x0, y0, x1, y1] = super::pixel_bounds(&image, thumbnail);
+        let pixels = ((x1 - x0) * (y1 - y0)) as usize;
+        assert_eq!(pixels, 30 * 30, "{step}: thumbnail area");
+        assert_eq!(super::pixel_count(&image, thumbnail, |pixel| pixel == rgba), pixels, "{step}: thumbnail RGBA");
+        assert_eq!(&snapshot(editor), scene, "{step}: scene snapshot");
+        assert_eq!(history(editor), transactions, "{step}: transaction history");
+
+        let rects = ["InspectorBody", "SwapToggleOn", "SwapToggleOff", "SwapToggleState", "SwapToggleSlot3", "SwapToggleSlot8",
+            "SwapToggleActual::Thumbnail", "SwapToggleActual::Value", "SwapToggleActual::Slice", "SwapToggleFallback"]
+            .into_iter().map(|name| { let r = rect(name); (name, [r.x, r.y, r.width, r.height]) }).collect::<std::collections::BTreeMap<_, _>>();
+        frames.push(serde_json::json!({
+            "step": step, "frame": frame, "preview": ["On", "Pressed"], "actual": actual, "actual_slice_id": slice,
+            "off_pressed_slice_id": slice, "on_pressed_slice_id": 27, "reason": reason, "rects_xywh": rects,
+            "thumbnail_bounds_xyxy": [x0, y0, x1, y1], "thumbnail_rgba": rgba, "thumbnail_pixels": pixels,
+            "undo_len": transactions[0], "redo_len": transactions[1]
+        }));
+    }
+    Ok(frames)
 }
 
 fn sample(editor: &mut Verification, output: &Path) -> VerifyResult {

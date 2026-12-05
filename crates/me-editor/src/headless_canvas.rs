@@ -682,7 +682,7 @@ impl Verification {
 #[ignore = "targeted SS-04 offscreen Inspector replay"]
 fn canvas_sprite_swap_inspector_offscreen() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let output = root.join("tmp/docs-artifacts/task_2db4d08c").join(me_project::unique_id().unwrap());
+    let output = root.join("tmp/docs-artifacts/task_d69695c6").join(me_project::unique_id().unwrap());
     std::thread::Builder::new().stack_size(8 * 1024 * 1024).spawn(move || sprite_swap::verify(&output).expect("SS-04 Inspector replay")).unwrap().join().unwrap();
 }
 
