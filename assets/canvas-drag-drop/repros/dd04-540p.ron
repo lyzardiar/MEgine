@@ -1,0 +1,14 @@
+// Step 0 is the initial layout. Each top-level entry advances one replay step.
+[
+    Press(150.0, 180.0), // DD04.1
+    Move(450.0, 210.0), // DD04.2
+    Key(D), // DD04.3
+    Key(I), // DD04.4
+    Move(150.0, 180.0), // DD04.5
+    Release(150.0, 180.0), // DD04.6
+    Press(150.0, 255.0), // DD04.7
+    Move(390.0, 210.0), // DD04.8
+    Key(W), // DD04.9
+    Move(393.0, 210.0), // DD04.10
+    Release(393.0, 210.0), // DD04.11
+]
