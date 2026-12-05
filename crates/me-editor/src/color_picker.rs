@@ -139,7 +139,7 @@ pub fn apply_color(app: &mut App, state: &mut EditorState, rgba: [f32; 4]) {
                         else { set_button_focus_color(app, state, e, rgba); }
                         return;
                     }
-                    if target.is_input() || matches!(target, crate::canvas_color::CanvasColor::Standard(_)) {
+                    if target.transactional() {
                         set_input_color(app, state, e, target, rgba);
                         return;
                     }
@@ -165,14 +165,15 @@ pub fn apply_color(app: &mut App, state: &mut EditorState, rgba: [f32; 4]) {
 pub(crate) fn begin_input_color_drag(app: &App, state: &mut EditorState) {
     if let Some(ColorTarget::Canvas(target)) = state.color_target && let Some(e) = state.inspected_entity() {
         if target == crate::canvas_color::CanvasColor::Focus { state.canvas_nav.focus_color = Some((e, target.get(&app.world, e))); }
-        else if target.is_input() || matches!(target, crate::canvas_color::CanvasColor::Standard(_)) { state.canvas_controls.color_drag = Some((e, target, target.get(&app.world, e))); }
+        else if target.transactional() && color_editable(state, target, e) { state.canvas_controls.color_drag = Some((e, target, target.get(&app.world, e))); }
     }
 }
 
 pub(crate) fn cancel_linked_color_drag(app: &mut App, state: &mut EditorState) -> bool {
     let owner = state.canvas_nav.focus_color.as_ref().map(|(entity, _)| *entity)
         .or_else(|| state.canvas_controls.color_drag.as_ref().map(|(entity, _, _)| *entity));
-    if owner.is_some_and(|entity| app.world.get::<me_scene::PrefabInstanceNode>(entity).is_some()) {
+    if owner.is_some_and(|entity| app.world.get::<me_scene::PrefabInstanceNode>(entity).is_some())
+        || state.canvas_controls.color_drag.is_some_and(|(_, target, _)| matches!(target, crate::canvas_color::CanvasColor::DropZone(_))) {
         return finish_input_color_drag(app, state, false);
     }
     false
@@ -200,11 +201,18 @@ fn set_button_focus_color(app: &mut App, state: &mut EditorState, e: me_ecs::Ent
     }
 }
 
+fn color_editable(state: &EditorState, target: crate::canvas_color::CanvasColor, e: me_ecs::Entity) -> bool {
+    !matches!(target, crate::canvas_color::CanvasColor::DropZone(_)) || crate::inspector_drag_drop_actions::editable(state, e)
+}
+
 fn set_input_color(app: &mut App, state: &mut EditorState, e: me_ecs::Entity, target: crate::canvas_color::CanvasColor, color: [f32; 4]) {
     use crate::canvas_color::CanvasColor;
+    if !color_editable(state, target, e) { return; }
     if state.canvas_controls.color_drag.is_some() {
         target.set(&mut app.world, e, color);
     } else if let CanvasColor::Standard(target) = target {
+        target.commit(state, app, e, color);
+    } else if let CanvasColor::DropZone(target) = target {
         target.commit(state, app, e, color);
     } else if target.get(&app.world, e) != color && let Some(mut field) = app.world.get::<me_scene::UiInputField>(e).cloned() {
         match target { CanvasColor::InputNormal => field.normal_color = color, CanvasColor::InputFocused => field.focused_color = color, _ => field.disabled_color = color }

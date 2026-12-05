@@ -65,6 +65,7 @@ pub(crate) fn picker_entries(state: &EditorState, app: &App) -> Vec<MenuEntry> {
     if let Some(entries) = crate::sprite_importer::picker_entries(picker) { return entries; }
     if let Some(entries) = crate::sprite_slice_editor::picker_entries(state, picker) { return entries; }
     if let Some(entries) = crate::sprite_atlas_ui::picker_entries(state, picker) { return entries; }
+    if let Some(entries) = crate::inspector_drag_drop_actions::picker_entries(state, app, picker) { return entries; }
     if let Some(entries) = crate::inspector_standard_control_actions::picker_entries(state, app, picker) { return entries; }
     if let Some(entries) = crate::inspector_canvas_control_actions::picker_entries(state, app, picker) { return entries; }
     if matches!(picker, "SortingLayerPickBtn" | "TilemapSortingLayerPickBtn") {
@@ -124,6 +125,7 @@ pub(crate) fn sprite_choices(state: &EditorState) -> Vec<(usize, u32, String)> {
 }
 
 pub(crate) fn handle_command(name: &str, state: &mut EditorState, app: &mut App) -> bool {
+    if crate::inspector_drag_drop_actions::entry_command(name, state, app) { return true; }
     if crate::inspector_sprite_mask::command(name, state, app) { return true; }
     if inline_sprites::command(name, state, app) { return true; }
     if crate::inspector_camera_follow_2d::actions::command(name, state, app) || crate::inspector_2d::inspector_ui_mask_actions::command(name, state, app) { return true; }

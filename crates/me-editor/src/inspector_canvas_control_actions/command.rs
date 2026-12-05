@@ -1,6 +1,7 @@
 use super::*;
 
 pub(crate) fn handle(name: &str, state: &mut EditorState, app: &mut App, e: Entity) -> bool {
+    if drag_drop::handle(name, state, app, e) { return true; }
     if standard::handle(name, state, app, e) { return true; }
     let world = &app.world;
     for kind in Control::ALL {
