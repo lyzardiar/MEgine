@@ -77,9 +77,11 @@ fn build_source(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNod
     ui::toggle(tree, state, body, "AudioSpatialToggle", "3D Spatial", w, source.spatial, true);
     if source.spatial {
         number_pair(tree, state, body, [("AudioEdit_MinDist", "Min Distance (u)", format!("{:.2}", source.min)), ("AudioEdit_MaxDist", "Max Distance (u)", format!("{:.2}", source.max))], w, false);
-        let (pos, right) = actions::active_listeners(app).first().map_or((me_base::Vec3::ZERO, me_base::Vec3::X), |&entity| actions::position(app, entity));
-        let (gain, pan) = me_audio::compute_spatial_gain_pan(pos, right, actions::position(app, entity).0, source.min, source.max);
-        ui::text(tree, body, "AudioSpatialReadout", &format!("Dist {:.1}u · Gain {gain:.2} · Pan {pan:+.2}", pos.distance(actions::position(app, entity).0)), pk::MUTED, false);
+        let listener = me_scene::resolve_scene_audio_listener(&app.world);
+        let position = app.world.get::<me_ecs::WorldTransform>(entity).map_or(me_base::Vec3::ZERO, me_ecs::WorldTransform::translation);
+        let position = if position.is_finite() { position } else { listener.position };
+        let (gain, pan) = me_audio::evaluate_source_spatial(listener.position, listener.right, position, source.min, source.max);
+        ui::text(tree, body, "AudioSpatialReadout", &format!("Dist {:.1}u · Gain {gain:.2} · Pan {pan:+.2}", listener.position.distance(position)), pk::MUTED, false);
         if state.audio.distance_adjusted == Some(entity) {
             ui::text(tree, body, "AudioDistanceWarning", "Adjusted to keep Max above Min", pk::WARN, false);
         }
@@ -143,30 +145,32 @@ fn build_listener(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiN
     let body = ui::column(tree, "InspAudioListenerBody", width, 10.0);
     tree.add_child(parent, body);
     let w = width - 20.0;
-    let active = actions::active_listeners(app);
+    let listener = me_scene::resolve_scene_audio_listener(&app.world);
     let status = |tree: &mut UiTree, text, color, icon| ui::notice(tree, body, "AudioListenerStatus", text, w, color, icon);
     let name = |e| app.world.get::<me_scene::SceneName>(e).map_or("GameObject", |name| name.0.as_str());
-    if !active.contains(&entity) {
-        status(tree, "Inactive (GameObject disabled in hierarchy)", pk::MUTED, ic::INFO);
-        if active.is_empty() { ui::text(tree, body, "AudioListenerFallback", "Fallback: origin (0, 0, 0), Right +X", pk::MUTED, false); }
-    } else if active[0] == entity {
-        if active.len() == 1 { status(tree, "Active Spatial Listener", pk::OK, ic::CHECK); }
+    if listener.active == Some(entity) {
+        if listener.conflicts.is_empty() { status(tree, "Active Spatial Listener", pk::OK, ic::CHECK); }
         else {
-            status(tree, &format!("Active Primary Listener (1 of {} active · Duplicate listeners muted)", active.len()), pk::WARN, ic::TRIANGLE_ALERT);
-            for &other in &active[1..] {
+            status(tree, &format!("Active Primary Listener (1 of {} active · Duplicate listeners muted)", listener.conflict_record_ids.len()), pk::WARN, ic::TRIANGLE_ALERT);
+            for &other in &listener.conflicts {
                 ui::text(tree, body, &format!("AudioListenerDuplicate_{}", other.to_bits()), name(other), pk::MUTED, false);
             }
             ui::button(tree, state, body, "AudioLstSelectConflictBtn", Some(ic::LOCATE_FIXED), "Select Next Duplicate", w.min(164.0), pk::TEXT, true, false);
         }
-        let (p, r) = actions::position(app, entity);
+        let (p, r) = (listener.position, listener.right);
         ui::text(tree, body, "AudioListenerPosition", &format!("Pos ({:.2}, {:.2}, {:.2})", p.x, p.y, p.z), pk::TEXT, true);
         ui::text(tree, body, "AudioListenerRight", &format!("Right ({:.2}, {:.2}, {:.2})", r.x, r.y, r.z), pk::TEXT, true);
-    } else {
-        let winner = active[0];
-        let id = me_scene::scene_record_id(&app.world, winner).unwrap_or_else(|| winner.to_bits());
+    } else if let (Some(winner), Some(id)) = (listener.active, listener.active_record_id) && listener.conflicts.contains(&entity) {
         status(tree, &format!("Shadowed · '{}' (#{id}) is active earlier in hierarchy", name(winner)), pk::WARN, ic::TRIANGLE_ALERT);
         ui::button(tree, state, body, "AudioLstSelectWinnerBtn", Some(ic::LOCATE_FIXED), "Select Active Listener", w.min(164.0), pk::TEXT, true, false);
         ui::button(tree, state, body, "AudioLstRemoveSelfBtn", Some(ic::X), "Remove This Listener", w.min(164.0), pk::TEXT, !state.is_playing, false);
+    } else {
+        let text = if app.world.get::<me_audio::AudioListener>(entity).is_some_and(|component| !component.enabled) { "Disabled Listener" }
+            else if !EditorState::is_entity_active(app, entity) { "Inactive (GameObject disabled in hierarchy)" }
+            else if app.world.get::<me_ecs::WorldTransform>(entity).is_none() { "Waiting for World Transform" }
+            else { "Standby Camera Listener" };
+        status(tree, text, pk::MUTED, ic::INFO);
+        if listener.active.is_none() { ui::text(tree, body, "AudioListenerFallback", "Fallback: origin (0, 0, 0), Right +X", pk::MUTED, false); }
     }
 }
 

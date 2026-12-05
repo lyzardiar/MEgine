@@ -1,7 +1,7 @@
 use super::*;
 use crate::{control_actions::{click_asset, handle_unity_command}, state::{EditorState, FocusPanel}};
 use me_audio::{AudioBus, AudioClipRef, AudioEngine, AudioListener, AudioSource, PlaybackState};
-use me_ecs::LocalTransform;
+use me_ecs::{LocalTransform, WorldTransform};
 use me_scene::{SceneName, TransactionLog};
 use std::{fs, sync::atomic::{AtomicU64, Ordering}};
 
@@ -20,7 +20,7 @@ fn setup() -> (Project, EditorState, App, Entity) {
     let project = Project(root.clone());
     let mut app = crate::build_editor_shell_app(true);
     let mut state = EditorState::for_project(root.clone(), root.join("assets"));
-    let entity = app.world.spawn((SceneName("Pulse".into()), LocalTransform::default(), AudioListener, AudioSource::default())).id();
+    let entity = app.world.spawn((SceneName("Pulse".into()), LocalTransform::default(), WorldTransform::IDENTITY, AudioListener::default(), AudioSource::default())).id();
     state.select_entity(Some(entity), &app);
     state.focus_panel = FocusPanel::Inspector;
     (project, state, app, entity)
@@ -195,8 +195,8 @@ fn audio_editor_production_listener_creation_undo_and_winner_are_consistent() {
     assert!(app.world.get::<AudioListener>(second).is_some());
     assert_eq!(history(&app), 1);
 
-    app.world.entity_mut(first).insert(me_ecs::HierarchyOrder(9));
-    app.world.entity_mut(second).insert(me_ecs::HierarchyOrder(3));
+    app.world.entity_mut(first).insert(me_ecs::SiblingIndex(9));
+    app.world.entity_mut(second).insert(me_ecs::SiblingIndex(3));
     app.tick_edit_only();
     assert_eq!(audio(&app).listener_telemetry().active, Some(second));
     assert_eq!(audio(&app).listener_telemetry().conflicts, vec![first]);
