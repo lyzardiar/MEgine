@@ -14,7 +14,9 @@ struct Fixture {
 }
 
 impl Fixture {
-    fn new(count: u32) -> Self {
+    fn new(count: u32) -> Self { Self::with_template(count, |_, _| {}).0 }
+
+    fn with_template<T>(count: u32, author: impl FnOnce(&mut World, Entity) -> T) -> (Self, T) {
         let mut world = World::new();
         let canvas = world.spawn(UiCanvas::default()).id();
         let list = world.spawn((ParentEntity(canvas), RectTransform::default())).id();
@@ -26,11 +28,12 @@ impl Fixture {
             UiVirtualList { row_template: Binding::bind(template), item_count: count, row_height: 25.0, max_pool_extra: 2, ..Default::default() },
         ));
         let view = CanvasView::new(1, CanvasViewport::from_target(400, 300, 1.0), None);
+        let authored = author(&mut world, template);
         let mut runtime = CanvasRuntime::default();
         runtime.begin_play(&mut world);
         let mut fixture = Self { world, runtime, view, list, content, template };
         fixture.layout();
-        fixture
+        (fixture, authored)
     }
 
     fn layout(&mut self) { self.runtime.layout_frame(&mut self.world, self.view); }
@@ -91,12 +94,15 @@ fn stable_key_reorder_keeps_capture_and_releases_only_over_the_original_control(
     let mut test = Fixture::new(0);
     test.set_keys(&["a", "b", "c"]);
     let a = test.row("a");
-    let before = test.center(a.row_entity);
+    let row = test.runtime.frame().clipped_screen_rect(a.row_entity).unwrap();
+    let before = [row.x + row.width / 2.0, row.y + row.height - 1.0];
     test.pointer(PointerAction::Press(Left), before);
     test.set_keys(&["b", "a", "c"]);
     let moved = test.row("a");
     assert_eq!((moved.row_entity, moved.generation, moved.index), (a.row_entity, a.generation, 1));
-    let after = test.center(a.row_entity);
+    let row = test.runtime.frame().clipped_screen_rect(a.row_entity).unwrap();
+    let after = [row.x + row.width / 2.0, row.y + 1.0];
+    assert!((after[1] - before[1]).abs() < 6.0);
     assert_eq!(test.pointer(PointerAction::Release(Left), after).click.unwrap().button, a.row_entity);
     assert!(test.runtime.take_pointer_cancels().is_empty());
 
@@ -126,13 +132,16 @@ fn hot_rebind_cancels_once_and_suppresses_the_paired_release() {
 
 #[test]
 fn rebind_restores_committed_text_and_remaps_template_links() {
-    let mut test = Fixture::new(0);
-    let input = test.world.spawn((ParentEntity(test.template), SceneName("Input".into()), UiInputField { text: "Authored".into(), ..Default::default() })).id();
-    test.world.entity_mut(test.template).insert(UiNavigation { select_on_right: Binding::bind(input), ..Default::default() });
+    let (mut test, input) = Fixture::with_template(0, |world, template| {
+        let input = world.spawn((ParentEntity(template), SceneName("Input".into()), RectTransform { size_delta: [100.0, 20.0], ..Default::default() },
+            UiInputField { text: "Authored".into(), ..Default::default() })).id();
+        world.entity_mut(template).insert(UiNavigation { select_on_right: Binding::bind(input), ..Default::default() });
+        input
+    });
     test.set_keys(&["a", "b", "c", "d", "e", "f", "g", "h", "i", "j"]);
     let row = test.row("a").row_entity;
-    let field = test.variant_child(row, "Input");
-    assert_eq!(test.world.get::<UiNavigation>(row).unwrap().select_on_right.resolve(&test.world), Some(field));
+    let field = test.world.get::<UiNavigation>(row).unwrap().select_on_right.resolve(&test.world).expect("row navigation resolves to its mapped input");
+    assert_eq!(test.variant_child(row, "Input"), field);
     assert!(test.world.get::<TransientSceneEntity>(field).is_some());
     assert!(test.world.get::<SceneRecordId>(field).is_none());
     test.world.get_mut::<UiInputField>(field).unwrap().text = "Committed".into();
