@@ -1,0 +1,45 @@
+(
+    schema_version: 58,
+    name: "FeedbackLoopAndRecovery",
+    entities: [
+        (
+            stable_id: 1, name: "MainCam", tag: "", parent_id: None, sibling_index: 0,
+            translation: (0.0, 0.0, 10.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            camera: Some((projection: Orthographic, orthographic_size: 3.6, fov_y_degrees: 60.0, near: 0.1, far: 100.0, clear_flags: SolidColor, clear_color: (0.058823529411764705, 0.09803921568627451, 0.17647058823529413, 1.0), active: true)),
+        ),
+        (
+            stable_id: 2, name: "AuxCam", tag: "", parent_id: None, sibling_index: 1,
+            translation: (100.0, 0.0, 10.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            camera: Some((projection: Orthographic, orthographic_size: 4.0, fov_y_degrees: 60.0, near: 0.1, far: 100.0, clear_flags: SolidColor, clear_color: (0.0392156862745098, 0.23529411764705882, 0.11764705882352941, 1.0), active: true)),
+            camera_target_texture: Some((target_guid: Some(((146, 182, 210, 249, 93, 236, 83, 252, 179, 78, 240, 24, 95, 77, 56, 5))), target_path: "assets/camera-render-texture/Mirror128.rendertexture.ron")),
+        ),
+        (
+            stable_id: 4, name: "RemoteTarget", tag: "", parent_id: None, sibling_index: 2,
+            translation: (100.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (3.0, 3.0, 1.0),
+            sprite: Some((sprite_guid: Some(((112, 143, 236, 89, 252, 139, 81, 122, 131, 57, 104, 111, 65, 187, 112, 88))), sprite_path: "assets/camera-render-texture/RemoteYellow.png", light_mode: Unlit)),
+        ),
+        (
+            stable_id: 10, name: "RemoteWorldCanvas", tag: "", parent_id: None, sibling_index: 3,
+            translation: (102.5, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            rect_transform: Some((pivot: (0.5, 0.5), size_delta: (100.0, 100.0))),
+            ui_canvas: Some((render_mode: WorldSpace, camera_binding: Entity(2), world_pixels_per_unit: 100.0)),
+        ),
+        (
+            stable_id: 11, name: "UiImage_Self", tag: "", parent_id: Some(10), sibling_index: 0,
+            translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            rect_transform: Some((anchor_min: (0.0, 0.0), anchor_max: (1.0, 1.0), pivot: (0.5, 0.5), anchored_position: (0.0, 0.0), size_delta: (0.0, 0.0))),
+            ui_image: Some((color: (1.0, 1.0, 1.0, 1.0), raycast_target: false, render_texture_guid: Some(((146, 182, 210, 249, 93, 236, 83, 252, 179, 78, 240, 24, 95, 77, 56, 5))), render_texture_path: "assets/camera-render-texture/Mirror128.rendertexture.ron")),
+        ),
+        (
+            stable_id: 20, name: "MainHUD", tag: "", parent_id: None, sibling_index: 4,
+            translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            ui_canvas: Some((render_mode: ScreenSpaceOverlay, scale_mode: ConstantPixelSize, scale_factor: 1.0, pixel_perfect: true)),
+        ),
+        (
+            stable_id: 25, name: "UiImage_Monitor", tag: "", parent_id: Some(20), sibling_index: 0,
+            translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            rect_transform: Some((anchor_min: (1.0, 1.0), anchor_max: (1.0, 1.0), pivot: (1.0, 1.0), anchored_position: (-20.0, -20.0), size_delta: (200.0, 200.0))),
+            ui_image: Some((color: (1.0, 1.0, 1.0, 1.0), raycast_target: false, render_texture_guid: Some(((146, 182, 210, 249, 93, 236, 83, 252, 179, 78, 240, 24, 95, 77, 56, 5))), render_texture_path: "assets/camera-render-texture/Mirror128.rendertexture.ron")),
+        ),
+    ],
+)

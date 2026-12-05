@@ -1,0 +1,208 @@
+{
+  "asset_root": "assets/animator-blend-tree-2d-directional",
+  "clips": {
+    "C": "808de8db-b13f-5b52-8040-31f0890e0143",
+    "E": "057cfa7e-539d-5258-aba1-3f5379eceef7",
+    "N": "4416d31f-c8ea-54b6-9d42-7547db404ad2",
+    "W": "f8108806-fd4d-56e0-bdf3-99b0d9cca34f",
+    "S": "fa517bf9-1fb7-554a-a79d-c32661df3489",
+    "N-MissingTracks": "602270aa-bff3-5bae-8ad4-e5d3ce8fe58b",
+    "D": "fe6e649e-b177-5169-a736-3b862e80edc5",
+    "Fallback": "c05818e0-fab6-567d-aa78-3a07cb158410"
+  },
+  "clip_slices": {
+    "C": 1,
+    "E": 2,
+    "N": 3,
+    "W": 4,
+    "S": 5,
+    "N-MissingTracks": 3,
+    "D": 6,
+    "Fallback": 7
+  },
+  "clip_events": {
+    "C": [
+      "C0",
+      "C2",
+      "C6"
+    ],
+    "E": [
+      "E0",
+      "E2",
+      "E6",
+      "E8"
+    ],
+    "N": [
+      "N0",
+      "N4"
+    ],
+    "W": [
+      "W0",
+      "W6"
+    ],
+    "S": [
+      "S0",
+      "S10"
+    ],
+    "N-MissingTracks": [
+      "N0",
+      "N4"
+    ],
+    "D": [
+      "D0",
+      "D1"
+    ],
+    "Fallback": []
+  },
+  "slices": {
+    "1": {
+      "name": "C",
+      "texture": "Textures/CenterFrame.png",
+      "guid": "201f15ed-6414-5f18-9fdd-694fbb5ce0f6"
+    },
+    "2": {
+      "name": "E",
+      "texture": "Textures/DirectionalFrames.png",
+      "guid": "cd08489a-be46-5cd1-bd06-1b778c87f03b"
+    },
+    "3": {
+      "name": "N",
+      "texture": "Textures/DirectionalFrames.png",
+      "guid": "cd08489a-be46-5cd1-bd06-1b778c87f03b"
+    },
+    "4": {
+      "name": "W",
+      "texture": "Textures/WestFrame.png",
+      "guid": "b37e799a-f5ca-5d6d-a66c-ce1d39725757"
+    },
+    "5": {
+      "name": "S",
+      "texture": "Textures/DirectionalFrames.png",
+      "guid": "cd08489a-be46-5cd1-bd06-1b778c87f03b"
+    },
+    "6": {
+      "name": "D",
+      "texture": "Textures/DirectionalFrames.png",
+      "guid": "cd08489a-be46-5cd1-bd06-1b778c87f03b"
+    },
+    "7": {
+      "name": "Fallback",
+      "texture": "Textures/FallbackFrame.png",
+      "guid": "88dcb553-65fb-5e3e-b2e0-57abae60a1ae"
+    }
+  },
+  "atlas": {
+    "path": "Directional.spriteatlas.ron",
+    "guid": "8ddfe2d8-3246-5f2e-b6f1-5d5261540f93",
+    "slices": [
+      2,
+      3,
+      5,
+      6
+    ]
+  },
+  "display_slots": {
+    "sprite": {
+      "slot": 1,
+      "entity_id": 510
+    },
+    "image": {
+      "slot": 2,
+      "entity_id": 520
+    }
+  },
+  "event_receiver": {
+    "slot": 0,
+    "entity_id": 501,
+    "script_slot_id": 1,
+    "path": "Scripts/DirectionalEvents.js",
+    "guid": "0fe62a78-c580-5eda-a867-bd645d1108f3"
+  },
+  "events": {
+    "C0": {
+      "slot": 0,
+      "tick": 0,
+      "parameter": null
+    },
+    "C2": {
+      "slot": 0,
+      "tick": 2,
+      "parameter": null
+    },
+    "C6": {
+      "slot": 0,
+      "tick": 6,
+      "parameter": null
+    },
+    "E0": {
+      "slot": 0,
+      "tick": 0,
+      "parameter": null
+    },
+    "E2": {
+      "slot": 0,
+      "tick": 2,
+      "parameter": null
+    },
+    "E6": {
+      "slot": 0,
+      "tick": 6,
+      "parameter": null
+    },
+    "E8": {
+      "slot": 0,
+      "tick": 8,
+      "parameter": null
+    },
+    "N0": {
+      "slot": 0,
+      "tick": 0,
+      "parameter": null
+    },
+    "N4": {
+      "slot": 0,
+      "tick": 4,
+      "parameter": null
+    },
+    "W0": {
+      "slot": 0,
+      "tick": 0,
+      "parameter": null
+    },
+    "W6": {
+      "slot": 0,
+      "tick": 6,
+      "parameter": null
+    },
+    "S0": {
+      "slot": 0,
+      "tick": 0,
+      "parameter": null
+    },
+    "S10": {
+      "slot": 0,
+      "tick": 10,
+      "parameter": null
+    },
+    "D0": {
+      "slot": 0,
+      "tick": 0,
+      "parameter": null
+    },
+    "D1": {
+      "slot": 0,
+      "tick": 1,
+      "parameter": null
+    }
+  },
+  "variants": {
+    "BlendTree": "scenes/BlendTree.mscene.ron",
+    "NoCenter": "scenes/NoCenter.mscene.ron",
+    "TwoDirections": "scenes/TwoDirections.mscene.ron",
+    "MissingTracks": "scenes/MissingTracks.mscene.ron",
+    "Transition": "scenes/Transition.mscene.ron",
+    "ExitCutoff": "scenes/ExitCutoff.mscene.ron",
+    "Interrupt": "scenes/Interrupt.mscene.ron",
+    "Cook": "scenes/Cook.mscene.ron"
+  }
+}
