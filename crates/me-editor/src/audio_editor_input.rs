@@ -22,9 +22,9 @@ pub(crate) struct AudioEditorState {
     pub fold_listener: bool,
     pub mixer_open: bool,
     pub profiler_open: bool,
-    pub copied_source: Option<Source>,
+    pub copied_source: Option<me_scene::SerializedAudioSource>,
     pub copied_listener: bool,
-    pub distance_adjusted: Option<Entity>,
+    pub distance_adjusted: Option<(Entity, f32, f32)>,
     pub drop_feedback: Option<(String, bool)>,
     pub search: String,
     pub search_focused: bool,
@@ -36,7 +36,11 @@ pub(crate) struct AudioEditorState {
     drag: Option<Drag>,
 }
 
-pub(crate) struct NumberDraft { pub id: String, pub text: String, initial: String, replacing: bool }
+pub(crate) struct NumberDraft { pub id: String, pub text: String, pub(crate) rejected: bool, initial: String, replacing: bool, entity: Option<Entity> }
+
+impl NumberDraft {
+    pub(crate) fn belongs_to(&self, state: &EditorState) -> bool { self.entity.is_none() || self.entity == state.inspected_entity() }
+}
 
 enum Drag {
     Source { entity: Entity, initial: Source, id: String, rect: UiRect },
@@ -109,12 +113,13 @@ pub(crate) fn clip_popup(tree: &mut UiTree, root: UiNodeId, state: &EditorState,
 }
 
 pub(crate) fn focus_number(id: &str, state: &mut EditorState, app: &mut App) -> bool {
-    if state.audio.number.as_ref().is_some_and(|draft| draft.id == id) { return true; }
+    if state.audio.number.as_ref().is_some_and(|draft| draft.id == id && draft.belongs_to(state)) { return true; }
     finish_number(state, app, false);
     let value = if let Some((host, bus)) = host(app).zip(id.strip_prefix("AudioEdit_BusGain_").and_then(actions::find_bus)) {
         format!("{:.2}", host.bus(app, bus).gain)
     } else {
         let Some(source) = state.inspected_entity().and_then(|entity| actions::source(app, entity)) else { return false };
+        if actions::distance_field(id) && (state.is_playing || !source.spatial) { return false; }
         match id {
             "AudioEdit_Priority" => source.priority.to_string(),
             "AudioEdit_Volume" => format!("{:.2}", source.volume),
@@ -126,28 +131,32 @@ pub(crate) fn focus_number(id: &str, state: &mut EditorState, app: &mut App) -> 
         }
     };
     if !id.starts_with("AudioEdit_BusGain_") { state.focus_panel = FocusPanel::Inspector; }
-    state.audio.number = Some(NumberDraft { id: id.into(), text: value.clone(), initial: value, replacing: true });
+    let entity = (!id.starts_with("AudioEdit_BusGain_")).then(|| state.inspected_entity()).flatten();
+    state.audio.number = Some(NumberDraft { id: id.into(), text: value.clone(), rejected: false, initial: value, replacing: true, entity });
     state.audio.keyboard = Some(id.into());
     true
 }
 
 pub(crate) fn finish_number(state: &mut EditorState, app: &mut App, keep_focus: bool) {
     let Some(mut draft) = state.audio.number.take() else { return };
-    if draft.text != draft.initial && actions::write_number(state, app, &draft.id, &draft.text) {
+    state.ime_preedit.clear();
+    if !draft.belongs_to(state) { return; }
+    let valid = actions::valid_number(&draft.id, &draft.text);
+    if draft.text != draft.initial && valid && actions::write_number(state, app, &draft.id, &draft.text) {
         if keep_focus {
             focus_number(&draft.id, state, app);
             return;
         }
         draft.initial.clone_from(&draft.text);
     }
-    if keep_focus { state.audio.number = Some(draft); }
-    state.ime_preedit.clear();
+    if keep_focus { draft.rejected = !valid; state.audio.number = Some(draft); }
 }
 
 pub(crate) fn text_input(state: &mut EditorState, text: &str) -> bool {
     if let Some(draft) = &mut state.audio.number {
         if std::mem::take(&mut draft.replacing) { draft.text.clear(); }
         draft.text.push_str(text);
+        draft.rejected = false;
         return true;
     }
     if state.audio.search_focused && state.open_menu == OpenMenu::AudioClipPick {
@@ -179,7 +188,7 @@ pub(crate) fn key(state: &mut EditorState, app: &mut App, input: EditorKeyInput<
         if is_popup(state.open_menu) { close_popup(state); return true; }
         if state.audio.deferred.is_some() { state.audio.deferred = None; return true; }
         if let Some(draft) = &mut state.audio.number {
-            if draft.text != draft.initial { draft.text.clone_from(&draft.initial); draft.replacing = true; }
+            if !actions::distance_field(&draft.id) && draft.text != draft.initial { draft.text.clone_from(&draft.initial); draft.replacing = true; }
             else { state.audio.number = None; state.audio.keyboard = None; }
             state.ime_preedit.clear();
             return true;
@@ -209,6 +218,7 @@ pub(crate) fn key(state: &mut EditorState, app: &mut App, input: EditorKeyInput<
         if draft.text != draft.initial {
             draft.text.clone_from(&draft.initial);
             draft.replacing = true;
+            draft.rejected = false;
             state.ime_preedit.clear();
             return true;
         }
@@ -217,10 +227,11 @@ pub(crate) fn key(state: &mut EditorState, app: &mut App, input: EditorKeyInput<
     if state.audio.number.is_some() || state.audio.search_focused && state.open_menu == OpenMenu::AudioClipPick {
         if !input.pressed { return true; }
         match code {
-            Some(KeyCode::Enter) if state.audio.number.is_some() => finish_number(state, app, true),
+            Some(KeyCode::Enter | KeyCode::NumpadEnter) if state.audio.number.is_some() => finish_number(state, app, true),
             Some(KeyCode::Backspace) => {
                 if let Some(draft) = &mut state.audio.number {
                     if std::mem::take(&mut draft.replacing) { draft.text.clear(); } else { draft.text.pop(); }
+                    draft.rejected = false;
                 } else { state.audio.search.pop(); state.audio.page = 0; }
             }
             Some(KeyCode::KeyA) if ctrl => { if let Some(draft) = &mut state.audio.number { draft.replacing = true; } }
