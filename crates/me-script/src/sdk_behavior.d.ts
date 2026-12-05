@@ -293,6 +293,7 @@ export interface ScriptHostApi {
   setLightShadows2D(target: EntityId | null, enabled: boolean): void;
   setButtonInteractable(target: EntityId | null, interactable: boolean): void;
   setTextColor(target: EntityId | null, color: ScriptRgba): void;
+  setImageColor(target: EntityId | null, color: ScriptRgba): void;
   /** Set fixed grid columns. Use 0 to restore flexible layout. */
   setGridColumns(target: EntityId | null, columns: number): void;
   setGridSpacing(target: EntityId | null, spacing: ScriptVec2): void;

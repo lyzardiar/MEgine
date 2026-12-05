@@ -214,7 +214,7 @@ impl StagedOp {
                     let refresh_hinge = matches!(command, HingeJointEnabled(_) | HingeJointLimits { .. } | HingeJointMotor { .. });
                     // The adapter has no change query for these commands. Refresh conservatively.
                     if let Some(changed) = layout_changed {
-                        *changed |= matches!(command, ButtonInteractable(_) | TextColor(_) | GridColumns(_) | GridSpacing(_) | CanvasInputEnabled(_) | CanvasModal(_) | CanvasFocus(_));
+                        *changed |= matches!(command, ButtonInteractable(_) | TextColor(_) | ImageColor(_) | GridColumns(_) | GridSpacing(_) | CanvasInputEnabled(_) | CanvasModal(_) | CanvasFocus(_));
                     }
                     adapter.apply_runtime_command(world, entity, command);
                     if let Some(snapshot) = snapshot {
