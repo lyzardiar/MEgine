@@ -206,6 +206,10 @@ export interface ScriptRebindState {
   readonly slot?: ScriptActionSlot;
   readonly candidateLabel?: string;
   readonly conflictingAction?: string;
+  readonly conflictingSlot?: ScriptActionSlot;
+  readonly remainingFraction?: number;
+  readonly modifierLabel?: string;
+  readonly unsupportedPhysicalKey?: boolean;
   readonly reason?: string;
 }
 export interface ScriptActionInput {
@@ -215,12 +219,16 @@ export interface ScriptActionInput {
   wasActionJustCanceled(actionId: string): boolean;
   isActionMapEnabled(mapName: string): boolean;
   getActionBindingLabel(actionId: string, slot: ScriptActionSlot): string | null;
+  getActionBindingState(actionId: string, slot: ScriptActionSlot): Readonly<{ label: string; defaultLabel: string; custom: boolean; sharedWith?: string }> | null;
   getRebindState(): ScriptRebindState;
+  hasCorruptInputOverrides(): boolean;
   setActionMapEnabled(mapName: string, enabled: boolean): void;
   startInteractiveRebind(actionId: string, slot: ScriptActionSlot, policy?: ScriptRebindPolicy): void;
   cancelInteractiveRebind(): void;
+  resolveRebindConflict(policy: "Swap" | "UnbindExisting"): boolean;
   bindAction(actionId: string, slot: ScriptActionSlot, spec: string, policy?: ScriptRebindPolicy): boolean;
   resetActionBindings(actionId?: string, slot?: ScriptActionSlot): void;
+  resetActionMapBindings(mapName: string): void;
   saveInputOverrides(): void;
 }
 export interface ScriptHostApi {

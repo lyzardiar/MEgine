@@ -24,12 +24,16 @@
             wasActionJustCanceled: invoke("wasActionJustCanceled"),
             isActionMapEnabled: invoke("isActionMapEnabled"),
             getActionBindingLabel: invoke("getActionBindingLabel"),
+            getActionBindingState: (...args) => freeze(call(token, "input.getActionBindingState", args)),
             getRebindState: () => freeze(call(token, "input.getRebindState", [])),
+            hasCorruptInputOverrides: invoke("hasCorruptInputOverrides"),
             setActionMapEnabled: invoke("setActionMapEnabled"),
             startInteractiveRebind: invoke("startInteractiveRebind"),
             cancelInteractiveRebind: invoke("cancelInteractiveRebind"),
+            resolveRebindConflict: invoke("resolveRebindConflict"),
             bindAction: invoke("bindAction"),
             resetActionBindings: invoke("resetActionBindings"),
+            resetActionMapBindings: invoke("resetActionMapBindings"),
             saveInputOverrides: invoke("saveInputOverrides"),
         });
     };

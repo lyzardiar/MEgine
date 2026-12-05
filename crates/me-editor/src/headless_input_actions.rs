@@ -1,5 +1,7 @@
 //! Windowless acceptance through Editor Play, Game capture, Canvas and scripts.
 
+mod feedback;
+
 use crate::controls::EditorInputController;
 use crate::keyboard::EditorKeyInput;
 use crate::state::{EditorState, FocusPanel};
@@ -27,7 +29,7 @@ pub(crate) fn run_if_requested(args: &[String]) -> Option<VerifyResult> {
         require(args.iter().any(|arg| arg == "--nographics"), "--verify-input-actions requires --nographics")?;
         let output = args.get(index + 1).filter(|arg| !arg.starts_with("--")).ok_or("--verify-input-actions requires an output directory")?;
         let size = [dimension(args, "--width", 1280)?, dimension(args, "--height", 720)?];
-        verify(Path::new(output), size)
+        verify(Path::new(output), size, args.iter().any(|arg| arg == "--capture-input-actions-ui"))
     })())
 }
 
@@ -37,7 +39,7 @@ fn dimension(args: &[String], flag: &str, default: u32) -> VerifyResult<u32> {
         .ok_or_else(|| format!("{flag} requires a positive integer").into())
 }
 
-fn verify(output: &Path, size: [u32; 2]) -> VerifyResult {
+fn verify(output: &Path, size: [u32; 2], capture_ui: bool) -> VerifyResult {
     let source = Path::new(PACK);
     let frames = load_action_acceptance(&source.join("repros/action-truth.ron"))?;
     let ids: Vec<_> = frames.iter().flat_map(|frame| frame.checks.iter().map(|check| check.id.as_str())).collect();
@@ -46,8 +48,8 @@ fn verify(output: &Path, size: [u32; 2]) -> VerifyResult {
     let baseline = fs::read(&source_baseline)?;
     let run = output.join(format!("run-{}-{}", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_nanos()));
     let checks = [
-        crate::state::input_actions_editor::checks::iab_01(&run.join("iab-01"))?,
-        crate::state::input_actions_editor::checks::iab_12(&run.join("iab-12"))?,
+        crate::state::input_actions_editor::checks::iab_01(&run.join("iab-01"), capture_ui)?,
+        crate::state::input_actions_editor::checks::iab_12(&run.join("iab-12"), capture_ui)?,
     ];
     fs::write(run.join("editor-authoring.txt"), checks.join("\n"))?;
     for check in checks { println!("{check}"); }
@@ -64,6 +66,7 @@ fn verify(output: &Path, size: [u32; 2]) -> VerifyResult {
     editor.state.game_input.actions.override_path = Some(overrides.clone());
     editor.play();
     let mut report = fs::File::create(run.join("input-actions.jsonl"))?;
+    let mut feedback = feedback::Run::new(&run, capture_ui)?;
     writeln!(report, "{}", editor.report_viewport()?)?;
     editor.capture_without_action()?;
     for frame in frames {
@@ -83,17 +86,30 @@ fn verify(output: &Path, size: [u32; 2]) -> VerifyResult {
                     require(field.text.contains(" 你好") && editor.app.world.resource::<CanvasRuntime>().focused_input().is_none(), "F11 text commit or Escape failed")?;
                 }
                 "F13" => editor.check_indicator([1.0, 1.0, 0.0, 1.0])?,
-                "F14" => editor.check_text("Txt_RebindState", "Canceled")?,
-                "F15" => editor.check_text("Txt_RebindState", "Conflict - Gameplay/Interact")?,
+                "F14" => {
+                    editor.check_text("Txt_RebindState", "Canceled")?;
+                    editor.check_text("Txt_RebindFeedback", "Rebind canceled — Kept 'Space'")?;
+                    feedback.capture(&mut editor, "escape")?;
+                }
+                "F15" => {
+                    editor.check_text("Txt_RebindState", "Conflict - Gameplay/Interact")?;
+                    editor.check_active("InputConflictCard", true)?;
+                    feedback.capture(&mut editor, "conflict")?;
+                }
                 "F16" => {
                     editor.check_text("Txt_JumpBinding", "K")?;
                     editor.check_text("Txt_RebindState", "Completed")?;
+                    editor.check_active("Btn_RebindJump_Reject::completed", true)?;
+                    editor.check_override(true)?;
+                    feedback.capture(&mut editor, "completed")?;
                     let saved: UserInputOverrides = ron::from_str(&fs::read_to_string(&overrides)?)?;
                     require(saved.overrides.len() == 1, "F16 did not save the rebind override")?;
                     fs::copy(&overrides, run.join("input_overrides-f16.ron"))?;
                 }
                 "F18" => {
                     editor.check_text("Txt_JumpBinding", "Space")?;
+                    editor.check_override(false)?;
+                    feedback.capture(&mut editor, "restored")?;
                     let saved: UserInputOverrides = ron::from_str(&fs::read_to_string(&overrides)?)?;
                     require(saved.overrides.is_empty(), "F18 retained an override after reset")?;
                 }
@@ -103,6 +119,7 @@ fn verify(output: &Path, size: [u32; 2]) -> VerifyResult {
             println!("Canvas checkpoint {} PASS", check.id);
         }
     }
+    feedback.exercise(&project, size)?;
     editor.stop(dirty)?;
     editor.play();
     editor.capture_without_action()?;

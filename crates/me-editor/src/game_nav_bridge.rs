@@ -31,6 +31,8 @@ impl EditorInputController {
         if game_owned {
             let editing = state.game_editing(app);
             let listening = state.game_input.actions.listening(&app.world);
+            let conflict_escape = code == Some(NativeKey::Escape) && !shift && !ctrl && !alt && !super_key
+                && state.game_input.actions.conflict_owns_escape(&app.world);
             if pressed && !repeat && let Some(code) = code {
                 let playback = ctrl && code == NativeKey::KeyP;
                 let panel = ctrl && matches!(code, NativeKey::Digit1 | NativeKey::Digit2 | NativeKey::Digit3 | NativeKey::Digit4 | NativeKey::Digit5 | NativeKey::Digit8);
@@ -43,13 +45,13 @@ impl EditorInputController {
                     state.sync_game_lifecycle(app);
                     return true;
                 }
-                if code == NativeKey::Escape && !editing && !listening && self.dismiss_editor_escape(state, app) {
+                if code == NativeKey::Escape && !editing && !listening && !conflict_escape && self.dismiss_editor_escape(state, app) {
                     self.editor_shortcut_keys.insert(code);
                     return true;
                 }
                 state.game_input.held_keys.insert(code);
             }
-            if listening || !state.game_captured() {
+            if listening || conflict_escape || !state.game_captured() {
                 if let Some(event) = event {
                     state.game_input.actions.event(&mut app.world, event, false, |_, _| CanvasActionFeedback::default());
                 }
