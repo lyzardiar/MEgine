@@ -18,7 +18,7 @@ SIZE = (320, 180)
 TOLERANCE = 1e-5
 FRAMES = {
     "BlendDual": (0, 29, 30, 43, 44, 59, 60),
-    "BlendInterrupt": (14, 15, 19, 29, 45, 52, 59, 70),
+    "BlendInterrupt": (14, 15, 19, 29, 45, 52, 59, 65, 70),
     "Animator": (29, 30),
 }
 POSE_FIELDS = {
@@ -237,7 +237,7 @@ def compare_pixels(images, name, sample):
     x, y = sample["pos"]
     # BlendInterrupt uses the fixture's 0.40 vertical Canvas anchor.
     points = {"Canvas": (round(160 + x), round((108 if name == "BlendInterrupt" else 90) - y))}
-    if "sprite_slice" in sample:
+    if sample.get("sprite_slice") is not None:
         points["Sprite"] = (100, 70)
     errors, evidence = [], {}
     for target, (cx, cy) in points.items():
@@ -259,30 +259,41 @@ def compare_pixels(images, name, sample):
 
 def read_stop(path):
     data = read_json(path)
-    for key in ("before", "after"):
-        snapshot = data[key]
-        pose = snapshot["pose"]
-        require(isinstance(pose, dict) and {"sprite", "sprite_slice", "image", "pos"} <= pose.keys(),
-                f"{key}.pose must include sprite, sprite_slice, image, and pos")
-        for field, length in (("sprite", 4), ("image", 4), ("pos", 2)):
-            values = pose[field]
-            require(isinstance(values, list) and len(values) == length and all(is_number(item) for item in values),
-                    f"{key}.pose.{field} must contain {length} finite numbers")
-        require(type(pose["sprite_slice"]) is int, f"{key}.pose.sprite_slice must be an integer")
-        require(isinstance(snapshot["undo"], list), f"{key}.undo must contain the undo stack")
-        if "redo" in snapshot:
-            require(isinstance(snapshot["redo"], list), f"{key}.redo must contain the redo stack")
+    for name in FRAMES:
+        report = data[name]
+        require(type(report["passed"]) is bool, f"{name}.passed must be a bool")
+        for key in ("before_play", "before_stop", "after_stop"):
+            snapshot = report[key]
+            pose = snapshot["pose"]
+            for field, length in (("sprite", 4), ("image", 4), ("pos", 2)):
+                values = pose[field]
+                if field == "sprite" and name == "BlendInterrupt":
+                    require(values is None, f"{name}.{key}.pose.sprite must be null")
+                    continue
+                require(isinstance(values, list) and len(values) == length and all(is_number(item) for item in values),
+                        f"{name}.{key}.pose.{field} must contain {length} finite numbers")
+            for field in ("sprite_slice", "image_slice"):
+                require(pose[field] is None or type(pose[field]) is int, f"{name}.{key}.pose.{field} must be an integer or null")
+            for field in ("undo", "redo"):
+                require(isinstance(snapshot[field], list) and all(isinstance(entry, list) and len(entry) == 2
+                        and type(entry[0]) is int and isinstance(entry[1], str) for entry in snapshot[field]),
+                        f"{name}.{key}.{field} must contain transaction IDs and labels")
+            for field in ("scene_dirty", "playing"):
+                require(type(snapshot[field]) is bool, f"{name}.{key}.{field} must be a bool")
     return data
 
 
 def compare_stop(data):
-    before, after = data["before"], data["after"]
     errors = []
-    if not before["undo"]:
-        errors.append("Undo stack was empty before Play")
-    for field in ("pose", "undo", "redo"):
-        if before.get(field) != after.get(field):
-            errors.append(f"Stop changed {field}")
+    for name in FRAMES:
+        report = data[name]
+        before, playing, after = (report[key] for key in ("before_play", "before_stop", "after_stop"))
+        if not (report["passed"] and before["undo"] and before["redo"] and before["scene_dirty"]
+                and not before["playing"] and playing["playing"] and playing["pose"] != before["pose"]):
+            errors.append(f"{name}: missing a successful Stop from a modified playing pose and populated history")
+        for field in ("pose", "undo", "redo", "scene_dirty", "playing"):
+            if before[field] != after[field]:
+                errors.append(f"{name}: Stop changed {field}")
     return errors, {"stop": data}
 
 
@@ -290,12 +301,14 @@ def verify(run, truth):
     editor_out = run.out / "editor"
     project = editor_out / "project"
     stop = editor_out / "stop.json"
-    previews = {frame: editor_out / f"preview-f{frame}.png" for frame in (30, 44)}
+    preview_report = editor_out / "preview.json"
     samples = {name: samples_by_frame(truth[name]["samples"]) for name in FRAMES}
     scene_reports = {name: editor_out / f"{name}.json" for name in FRAMES}
     editor_pngs = {(name, frame): editor_out / f"{name}-f{frame}.png" for name, frames in samples.items() for frame in frames}
+    previews = {(name, frame): (editor_out if name == "BlendDual" else editor_out / "preview" / name) / f"preview-f{frame}.png"
+                for name, frames in samples.items() for frame in frames}
     entry = run.command("editor", [run.args.editor, "--nographics", "--verify-animator-blend-2d", editor_out],
-                        [project, stop, *previews.values(), *scene_reports.values(), *editor_pngs.values()])
+                        [project, stop, preview_report, *previews.values(), *scene_reports.values(), *editor_pngs.values()])
     checks = editor_out / "checks.json"
     if checks.is_file():
         entry["artifacts"][str(checks)] = True
@@ -304,6 +317,11 @@ def verify(run, truth):
         status = "host_failure" if checks.is_file() or project.is_dir() else "load_failure"
         run.note("Editor exit", status, log=entry["log"], exit_code=entry["exit_code"], error=entry.get("error"))
     run.check("Editor Stop", lambda: read_stop(stop), compare_stop, stop)
+    try:
+        preview_data = read_json(preview_report)
+    except (OSError, ValueError) as error:
+        run.note("Editor Preview samples", "load_failure", path=str(preview_report), error=str(error))
+        preview_data = {}
 
     player_out = run.out / "player"
     player_out.mkdir()
@@ -314,6 +332,11 @@ def verify(run, truth):
         except (OSError, ValueError, TypeError, KeyError) as error:
             run.note(f"{name} Editor samples", "load_failure", path=str(data_path), error=str(error))
             actual = {}
+        try:
+            preview_samples = samples_by_frame(preview_data[name])
+        except (ValueError, TypeError, KeyError) as error:
+            run.note(f"{name} Editor Preview samples", "load_failure", path=str(preview_report), error=str(error))
+            preview_samples = {}
         scene = (OLD if name == "Animator" else PACK) / "scenes" / f"{name}.mscene.ron"
         for frame, expected in sorted(frames.items()):
             label = f"{name}-f{frame}"
@@ -325,13 +348,15 @@ def verify(run, truth):
                 errors, details = compare_pose(editor_sample, expected)
                 run.note(f"{label} Editor pose", "truth_failure" if errors else "pass", errors=errors, **details)
 
-            preview = previews.get(frame) if name == "BlendDual" else None
-            if preview and not preview.is_file() and (legacy := editor_out / f"Preview-f{frame}.png").is_file():
-                preview = legacy
-                entry["artifacts"][str(legacy)] = True
-            pixel_check = lambda images: compare_pixels(images, name, expected)
-            if preview:
-                run.check(f"{label} Preview vs Play pixels", lambda: read_pixels(preview, editor_png), pixel_check, preview, editor_png)
+            preview = previews[name, frame]
+            preview_sample = preview_samples.get(frame)
+            if preview_sample is None:
+                run.note(f"{label} Editor Preview pose", "load_failure", path=str(preview_report), error="missing Preview sample")
+            else:
+                errors, details = compare_pose(preview_sample, expected)
+                run.note(f"{label} Editor Preview pose", "truth_failure" if errors else "pass", errors=errors, **details)
+            pixel_check = lambda images: compare_pixels(images, name, editor_sample or expected)
+            run.check(f"{label} Preview vs Play pixels", lambda: read_pixels(preview, editor_png), pixel_check, preview, editor_png)
 
             if not project.is_dir():
                 run.note(f"{label} Player capture", "blocked", project=str(project), error="Editor did not stage project")
@@ -354,15 +379,14 @@ def verify(run, truth):
                 errors, details = compare_pose(player_sample, comparable)
                 run.note(f"{label} Player vs Editor pose", "truth_failure" if errors else "pass", errors=errors, **details)
             run.check(f"{label} Player vs Play pixels", lambda: read_pixels(editor_png, player_png), pixel_check, editor_png, player_png)
-            if preview:
-                run.check(f"{label} Player vs Preview pixels", lambda: read_pixels(preview, player_png), pixel_check, preview, player_png)
+            run.check(f"{label} Player vs Preview pixels", lambda: read_pixels(preview, player_png), pixel_check, preview, player_png)
 
 
 def main():
     parser = argparse.ArgumentParser(
         description=__doc__,
-        epilog="Stop evidence: stop.json contains before and after snapshots, each with pose "
-               "(sprite, sprite_slice, image, pos), undo entries, and optional redo entries. Pixel checks require Pillow.",
+        epilog="Stop evidence: stop.json contains three snapshots per scene with pose and Undo/Redo transaction IDs and labels. "
+               "Pixel checks require Pillow.",
     )
     parser.add_argument("--editor", required=True, type=Path, help="Editor executable from the candidate")
     parser.add_argument("--player", required=True, type=Path, help="Player executable from the same candidate")

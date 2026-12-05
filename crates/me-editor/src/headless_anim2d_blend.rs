@@ -53,8 +53,8 @@ struct Pose {
 #[derive(PartialEq, Serialize)]
 struct AuthorState {
     pose: Pose,
-    undo_depth: usize,
-    redo_depth: usize,
+    undo: Vec<(u64, String)>,
+    redo: Vec<(u64, String)>,
     scene_dirty: bool,
     playing: bool,
 }
@@ -115,7 +115,7 @@ fn verify(output: &Path) -> VerifyResult {
         let before_stop = author_state(&mut editor, name);
         cmd(&mut editor, "StopButton");
         let after_stop = author_state(&mut editor, name);
-        let stopped = before_play == after_stop && before_play.scene_dirty && before_play.undo_depth > 0 && before_play.redo_depth > 0
+        let stopped = before_play == after_stop && before_play.scene_dirty && !before_play.undo.is_empty() && !before_play.redo.is_empty()
             && before_stop.playing && before_stop.pose != before_play.pose;
         stops.insert(name, StopReport { before_play, before_stop, after_stop, passed: stopped });
         write_json(&output.join("stop.json"), &stops)?;
@@ -163,7 +163,7 @@ fn seed_history(editor: &mut Verification) {
 fn author_state(editor: &mut Verification, name: &str) -> AuthorState {
     let pose = read_pose(editor, name);
     let log = editor.app.world.resource::<TransactionLog>();
-    AuthorState { pose, undo_depth: log.undo_len(), redo_depth: log.redo_len(), scene_dirty: editor.state.scene_dirty, playing: editor.state.is_playing }
+    AuthorState { pose, undo: log.undo_labels(), redo: log.redo_labels(), scene_dirty: editor.state.scene_dirty, playing: editor.state.is_playing }
 }
 
 fn sample_frames(editor: &mut Verification, name: &str, frames: &[u64], case: &Case, output: &Path, preview: bool) -> Result<(Vec<Sample>, bool), Box<dyn std::error::Error>> {
