@@ -300,11 +300,11 @@ fn mscene58_preserves_both_parent_layouts() {
     let source = crate::SerializedUiDragSource { channel: "item".into(), ..Default::default() };
     let zone = crate::SerializedUiDropZone { accepted_channels: vec!["item".into()], ..Default::default() };
     let drag_drop = DragDropSceneV59 {
-        schema_version: 59, name: "DragDrop".into(),
+        schema_version: 59, name: "DragDrop".into(), physics_2d: Default::default(), physics_3d: Default::default(),
+        audio_startup_snapshot: None,
         entities: vec![DragDropEntityV59 { stable_id: 3, camera_target_texture: Some(target.clone()),
             ui_image: Some(image.clone()), ui_drag_source: Some(source.clone()),
             ui_drop_zone: Some(zone.clone()), ..Default::default() }],
-        ..Default::default()
     };
     let mut drag_bytes = b"MSCENE59".to_vec();
     drag_bytes.extend_from_slice(&rkyv::to_bytes::<rkyv::rancor::Error>(&drag_drop).unwrap());
