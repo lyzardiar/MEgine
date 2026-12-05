@@ -3,7 +3,7 @@
 ## 冻结与构建输入
 
 - 从提交 `b13f91f7b28d95376fdb42bf5d0a799d66a9a2af` 的干净托管工作树构建。该提交等于启动时查询的远端 `rewrite/v2`，tree 为 `3ef57bc821d117a1e5d3b3ae904f2a3eda7bf572`。排队期间主干经文档合入 `7767f76` 又推进到含渲染纹理变更的 `c8f74b2`，本批固定原提交。
-- 已扫描共享清单。旧候选 `14c7e3c`、`3c8c9e6` 与本批 Cargo.lock 相同，Rust 源文件分别有 226、192 个路径差异。共享目录无匹配源码的候选。
+- 已扫描共享清单。旧候选 `14c7e3c`、`3c8c9e6` 与本批 Cargo.lock 相同，`crates/` 分别有 226、192 个路径差异。共享目录无匹配源码的候选。
 - Windows `x86_64-pc-windows-msvc`，Cargo 1.100.1（`3acc79c0c`），rustc 1.100.1（`20ddd0171`），Release 默认特性、锁文件、离线构建，复用受管 `G:/work/github/MEgine/target`。Cargo.lock SHA-256 为 `99bfb8ba5c861735d036624d34deee80ba6cba4cd899a5c0d5214b3a25f69cb3`。
 - 执行一次 `cargo build --release --locked --offline -p me-editor -p me-player -p me-cli --bins --message-format=short`，退出 `0`。Cargo 记录耗时 12m 20s，最终 5 条未使用代码告警。清单记录 Cargo.toml 指纹、工具链和构建退出码。复制冻结前后及复核时，三份二进制 SHA-256 一致。
 - 工作目录和路径基准为 `G:/work/github/MEgine`。候选 `C = tmp/shared-release-candidates/b13f91f`，证据 `E = tmp/docs-artifacts/task_e5c466e8`。清单 `C/candidate.json` SHA-256 为 `1620d866c9c9b16bd57959fb0c6e4050c7c0a72a10df1adb67b4dccb8225c17f`。原始证据含 `E/build.log`、`E/build.exit`、`E/input-fingerprints.json`（26 个构建及验收输入）和 `E/probe.ps1`。
@@ -49,8 +49,11 @@
 - `python -B scripts/test-verify-additive-scene.py` 退出 0，6 项通过，覆盖包内场景身份、错误 GUID、诊断与故障隔离副本。
 - 两端均执行 `& "$C/<me-editor 或 me-player>.exe" --nographics --verify-additive-scene <输出目录>`，退出 0。随后执行 `python -B scripts/verify-additive-scene.py --reconcile "$E/additive-editor/verification.json" "$E/additive-author/verification.json"`，退出 0，作者 RON 两端 A1～A5 各 27 步通过。Editor 回执 SHA-256 为 `0c8b53180718d0a16b36fb7b2fc9e59f8b91f5893a6d2fe7ba3a67a66a9bf41f`，Player 回执 SHA-256 为 `e0bb232eb61e0c617fc936f1de945308fd9c5caf1f3423cd643db1cda3293cf6`。
 - `& "$C/me-player.exe" --nographics --prepare-additive-package-fixture "$E/additive-input"` 退出 0，生成六个作者 RON 场景及素材。
-- 首次分发时，正式 Cook 与包内 A1～A5 正在受管队列执行。以本记录的后续补充为最终包内判定。
+- `crew-build -- "$C/me-cli.exe" build "$E/additive-input/sandbox" --target windows --out "$E/additive-package"` 退出 0，含 6 个 BIN 场景及 6 张纹理。包内 Player 的 SHA-256 与冻结候选一致，`build-manifest.ron` SHA-256 为 `22738e196a990e23bc468f01faa4f7196dbbd8fc2c74156f55fec1ea38cfaa75`。
+- `python -B scripts/verify-additive-scene.py --package "$E/additive-package" --output "$E/additive-validation"` 退出 0，包内 Player 退出 0，A1～A5 共 27 步通过。包内测试只复制已 Cook 的包、注入故障并执行无头 Player，故取消待执行的编译队列项后直接运行，队列退出与实际运行分别留在 `E/additive-package.exit` 和 `E/additive-runtime.exit`。验证后复算原包 42 个文件指纹，全部一致。发布回执 SHA-256 为 `427301c14fbcd5e39fc56c0329db2c9bcb9f94c1764907df7c9f88a01a2afa8a`，汇总 SHA-256 为 `5f800def39f8bc2614b789308dc83158be2bd5f9fae66d72e774ba0df13eeab3`。原包和汇总可由下游直接复用，补验受影响的作者探针。
 
 ### 下游复用
 
 `task_d4f324bc`、`task_54e7af1f`、`task_d451ba5c` 及后续 `task_56a2173a`、`task_888034f9` 均以 `C/candidate.json` 为入口，在 `b13f91f` 验收输入上复算三端指纹并直接运行冻结二进制。三单共享一次 Release 构建。各自保留专项结果，拖放失败退回原程序单 `task_1bff877e`，修复后定向复验。
+
+构建和运行入口检查覆盖 Editor、Player、CLI 及其三线共享依赖。脚本自测共 32 项。提交门禁架构检查 26 个 crate 通过，有 45 条软上限告警，资产侧车检查 118 项、0 错误。暂未执行全仓 Rust 测试，固定步 Tab 使用上述历史对照，专项矩阵使用同一冻结候选继续验证。
