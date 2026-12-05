@@ -183,6 +183,10 @@ pub fn icon_btn(tree: &mut UiTree, state: &EditorState, id: &str, glyph: char, b
 }
 
 /// Text button (optional leading icon / trailing chevron), sized to content.
+pub fn text_btn_width(label: &str, lead: bool, chevron: bool) -> f32 {
+    18.0 + measure(label, 12.0, FontKind::Sans) + if lead { 21.0 } else { 0.0 } + if chevron { 20.0 } else { 0.0 }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn text_btn(
     tree: &mut UiTree,
@@ -196,7 +200,7 @@ pub fn text_btn(
     active: bool,
     color: [f32; 4],
 ) -> UiNodeId {
-    let w = 18.0 + measure(label, 12.0, FontKind::Sans) + if lead.is_some() { 21.0 } else { 0.0 } + if chevron { 20.0 } else { 0.0 };
+    let w = text_btn_width(label, lead.is_some(), chevron);
     let b = tree.spawn(
         id,
         WidgetKind::Button { label: String::new(), hovered: false, pressed: false },
