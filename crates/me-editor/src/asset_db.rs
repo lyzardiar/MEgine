@@ -295,6 +295,7 @@ impl EditorState {
             AssetTypeFilter::Materials => !e.is_dir && (e.name.ends_with(".mat.ron") || matches!(e.ext.as_str(), "mat" | "mmat")),
             AssetTypeFilter::Scripts => !e.is_dir && script(e),
             AssetTypeFilter::Fonts => !e.is_dir && crate::font_importer::supported(&e.ext),
+            AssetTypeFilter::Localization => !e.is_dir && crate::localization_actions::is_table(&e.path),
             AssetTypeFilter::Audio => !e.is_dir && audio(e),
         };
         if self.project_favorite.is_some() || !q.is_empty() || self.project_type_filter != AssetTypeFilter::All {
@@ -320,7 +321,7 @@ impl EditorState {
         }
         let name = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
         self.rename_asset_path = Some(p.clone());
-        self.asset_rename_draft = if me_asset::SpriteRig2DAsset::is_asset_path(p) { name.trim_end_matches(".spriterig.ron").to_owned() } else { name };
+        self.asset_rename_draft = if crate::localization_actions::is_table(p) { crate::localization_actions::table_stem(&name).to_owned() } else if me_asset::SpriteRig2DAsset::is_asset_path(p) { name.trim_end_matches(".spriterig.ron").to_owned() } else { name };
         self.focused_input = FocusedInput::ProjectRename;
     }
 
@@ -334,6 +335,7 @@ impl EditorState {
         if new_name.is_empty() {
             return;
         }
+        if crate::localization_actions::is_table(&old_path) { new_name = format!("{}{}", crate::localization_actions::table_stem(&new_name), me_asset::string_table::STRING_TABLE_SUFFIX); }
         if me_asset::SpriteRig2DAsset::is_asset_path(&old_path) && !new_name.ends_with(".spriterig.ron") { new_name.push_str(".spriterig.ron"); }
         if crate::timeline_2d_actions::is_clip(&old_path) && !new_name.ends_with(".anim2d.ron") {
             new_name.push_str(".anim2d.ron");

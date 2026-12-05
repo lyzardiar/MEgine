@@ -158,7 +158,7 @@ pub type SerializedUiButton = UiButton;
 pub type SerializedRectMask2D = RectMask2D;
 pub type SerializedUiMask = UiMask;
 
-pub const SCENE_SCHEMA_VERSION: u32 = 56;
+pub const SCENE_SCHEMA_VERSION: u32 = 57;
 
 #[derive(Component, Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct SceneName(pub String);
@@ -427,6 +427,8 @@ pub struct EntityRecord {
     pub virtual_camera_rig_2d: Option<SerializedVirtualCameraRig2D>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shared_sprite_skeleton_2d: Option<SharedSpriteSkeleton2D>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub localized_text: Option<crate::LocalizedTextBinding>,
 }
 
 #[derive(
@@ -646,6 +648,7 @@ fn snapshot_record(world: &World, row: <SceneRecordData as QueryData>::Item<'_, 
         ui_mask: world.get::<UiMask>(e).copied(),
         sprite_mask_2d: world.get::<SerializedSpriteMask2D>(e).cloned(),
         ui_text_links: world.get::<UiTextLinks>(e).cloned(),
+        localized_text: world.get::<crate::LocalizedTextBinding>(e).cloned(),
         lod_group: world.get::<me_render::LodGroup>(e).map(|group| lod_group::capture(world, group, target_id)),
         composite_collider_2d: world.get::<CompositeCollider2D>(e).copied(),
         composite_member_2d: world.get::<CompositeMember2D>(e).map(|member| composite_2d::capture(world, *member, target_id)),

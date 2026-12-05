@@ -7,7 +7,7 @@ use me_ecs::Entity;
 use me_project::audio_mixer::{MixerGroupId, PROJECT_AUDIO_MIXER_REL_PATH};
 use me_ui::{UiRect, UiTree, WidgetKind};
 use serde_json::{Value, json};
-use std::{fs, path::{Path, PathBuf}};
+use std::{fs, path::{Path, PathBuf}, sync::{Arc, atomic::{AtomicUsize, Ordering}}};
 use winit::keyboard::KeyCode;
 
 type Result<T = ()> = std::result::Result<T, String>;
@@ -18,6 +18,10 @@ const MUSIC: MixerGroupId = MixerGroupId::MUSIC;
 
 #[path = "headless_audio_mixer_audition.rs"]
 mod audition;
+#[path = "headless_audio_mixer_capture.rs"]
+mod capture;
+#[path = "headless_audio_mixer_stream.rs"]
+mod stream;
 
 pub(crate) fn run_if_requested(args: &[String]) -> Option<Result> {
     let index = args.iter().position(|arg| arg == "--verify-audio-mixer")?;
@@ -50,9 +54,9 @@ fn verify(project: &Path, output: &Path) -> Result {
     let source = me_project::Project::open(project).map_err(err)?;
     let stage = me_project::StagingDir::new(&output).map_err(err)?;
     let cases: [(&str, fn(&mut Editor) -> Result<Value>); 11] = [
+        ("AMX-04", Editor::orphan), ("AMX-05", Editor::transport), ("AMX-08", Editor::stream),
         ("AMX-01", Editor::graph), ("AMX-02", Editor::faders), ("AMX-03", Editor::gates),
-        ("AMX-04", Editor::orphan), ("AMX-05", Editor::transport), ("AMX-06", Editor::snapshots),
-        ("AMX-07", Editor::interrupt), ("AMX-08", Editor::stream), ("AMX-09", Editor::restore),
+        ("AMX-06", Editor::snapshots), ("AMX-07", Editor::interrupt), ("AMX-09", Editor::restore),
         ("AMX-10", Editor::blocked), ("AMX-11", Editor::layout),
     ];
     let mut checks = serde_json::Map::new();
@@ -67,7 +71,12 @@ fn verify(project: &Path, output: &Path) -> Result {
     let report = json!({"schema": 1, "host": "editor", "sample_rate": 48000, "frames_per_step": STEP, "checks": checks});
     fs::write(output.join("audio-mixer-editor.json"), serde_json::to_vec_pretty(&report).map_err(err)?).map_err(err)?;
     println!("Audio Mixer Editor: {} passed, {failures} failed", 11 - failures);
-    require(failures == 0, "see audio-mixer-editor.json")
+    let captures = capture::run(&source.root, &output);
+    match (failures, captures) {
+        (0, result) => result,
+        (_, Ok(())) => Err("see audio-mixer-editor.json".into()),
+        (_, Err(error)) => Err(format!("see audio-mixer-editor.json; production capture failed: {error}")),
+    }
 }
 
 struct Editor {
@@ -207,16 +216,26 @@ impl Editor {
     }
     fn orphan(&mut self) -> Result<Value> {
         let entity = self.source("MissingGroup")?;
+        let legacy = self.source("LegacySfx")?;
         let id = self.group("Weapons")?;
         let binding = |editor: &Self, entity| editor.app.world.get::<AudioSource>(entity).and_then(|source| source.output_group.clone());
+        let undo_depth = |editor: &Self| editor.app.world.resource::<me_scene::TransactionLog>().undo_len();
+        let orphan_card = |editor: &Self, entity| {
+            let mut tree = UiTree::new();
+            let parent = crate::state::audio::importer_ui::column(&mut tree, "RouteProbe", 200.0, 8.0);
+            crate::inspector_audio_routing::build(&mut tree, &editor.app, &editor.state, parent, entity, 184.0);
+            tree.iter().any(|(_, node)| node.name == "AudioOrphanGroupCard")
+        };
         let original = binding(self, entity);
-        require(original.is_some(), "scene migration lost orphan ID")?;
+        require(original.is_some() && orphan_card(self, entity), "scene migration lost orphan ID or fallback diagnostic")?;
+        require(binding(self, legacy).is_none() && !orphan_card(self, legacy), "legacy source acquired a binding or fallback diagnostic")?;
+        let scene_depth = undo_depth(self);
         self.state.selected = Some(entity);
         self.command("Btn_AudioRelinkGroup")?;
         self.command(&format!("AudioGroupPick_{}", id.0))?;
-        require(binding(self, entity).is_some_and(|group| group.id == id) && !self.state.mixer.dirty(), "relink crossed mixer history")?;
+        require(binding(self, entity).is_some_and(|group| group.id == id) && !orphan_card(self, entity) && undo_depth(self) == scene_depth + 1 && !self.state.mixer.can_undo() && !self.state.mixer.dirty(), "relink did not clear the card and add exactly one scene entry")?;
         require(self.state.undo(&mut self.app).is_some(), "scene undo unavailable")?;
-        require(binding(self, entity) == original, "scene undo lost orphan ID")?;
+        require(binding(self, entity) == original && orphan_card(self, entity) && undo_depth(self) == scene_depth, "scene undo lost orphan ID or fallback diagnostic")?;
         self.state.selected = Some(entity);
         self.command("Btn_AudioRelinkGroup")?;
         self.command(&format!("AudioGroupPick_{}", id.0))?;
@@ -226,11 +245,12 @@ impl Editor {
         let entity = self.source("MissingGroup")?;
         require(binding(self, entity).is_some_and(|group| group.id == id), "scene reopen lost output binding")?;
         let weapons = self.source("Weapons")?;
+        let scene_depth = undo_depth(self);
         self.command(&format!("Btn_MixerDeleteGroup_{}", id.0))?;
         self.command("MixerConfirmDelete")?;
-        require(self.state.mixer.group(id).is_none() && binding(self, weapons).is_some_and(|group| group.id == id), "deletion damaged authored binding")?;
+        require(self.state.mixer.group(id).is_none() && binding(self, weapons).is_some_and(|group| group.id == id) && orphan_card(self, weapons), "deletion damaged authored binding or hid fallback diagnostic")?;
         self.command("MixerUndo")?;
-        require(self.state.mixer.group(id).is_some(), "mixer undo did not reconnect")?;
+        require(self.state.mixer.group(id).is_some() && !orphan_card(self, weapons) && !self.state.mixer.can_undo() && undo_depth(self) == scene_depth, "single mixer undo did not reconnect independently of scene history")?;
         self.app.world.get_mut::<AudioSource>(entity).unwrap().output_group = original;
         self.disable_fixture_autoplay()?;
         self.play()?;
@@ -238,16 +258,21 @@ impl Editor {
         self.app.tick_fixed_once();
         self.gain(MASTER, 0.5)?;
         self.gain(SFX, 0.4)?;
+        let warnings = MixerOrphanWarnings::default();
+        let _trace = tracing::subscriber::set_default(warnings.clone());
         self.start("LegacySfx")?;
         self.start("MissingGroup")?;
         let first = constant(&self.step(1)?, [0.10, 0.20])?;
+        self.app.world.get_non_send_mut::<AudioEngine>().unwrap().stop_all_voices();
         let clip = self.app.world.get::<AudioSource>(weapons).unwrap().clip.clone();
         self.app.world.get_mut::<AudioSource>(entity).unwrap().clip = clip;
+        self.start("LegacySfx")?;
         self.start("MissingGroup")?;
         self.mute(SFX)?;
-        let muted = self.step(1)?;
-        let second = constant(&muted[240 * 2..], [0.25, 0.0])?;
-        Ok(json!({"mx": "MX-03", "relinked": true, "undo_reconnected": true, "binding_saved_and_reopened": true, "max_abs_error": [first, second]}))
+        let second = constant(&self.step(1)?, [0.25, 0.0])?;
+        let warning_count = warnings.0.load(Ordering::Relaxed);
+        require(warning_count == 1, format!("expected one orphan WARN, observed {warning_count}"))?;
+        Ok(json!({"mx": "MX-03", "relinked": true, "undo_reconnected": true, "binding_saved_and_reopened": true, "orphan_warnings": warning_count, "max_abs_error": [first, second]}))
     }
     fn snapshots(&mut self) -> Result<Value> {
         self.command("Btn_MixerAddSnapshot")?;
@@ -296,35 +321,6 @@ impl Editor {
         Ok(json!({"mx": "MX-05", "checkpoints": checked, "max_adjacent_jump": jump}))
     }
 
-    fn stream(&mut self) -> Result<Value> {
-        self.disable_fixture_autoplay()?;
-        self.play()?;
-        let initial_cache = self.app.world.get_non_send::<AudioEngine>().unwrap().cached_bytes();
-        let entity = self.start("StreamingMusic")?;
-        let start = self.step(72)?;
-        let w1 = rms(&start[9600 * 2..]);
-        self.snapshot("CombatFocus", 0)?;
-        let finish = self.step(72)?;
-        let w2 = rms(&finish[9600 * 2..]);
-        let ratio = w2 / w1;
-        require((0.185..=0.215).contains(&w1) && (0.0475..=0.0775).contains(&w2) && (ratio - 0.3125).abs() <= 0.01, format!("unexpected RMS {w1}, {w2}, ratio {ratio}"))?;
-        let audio = self.app.world.get_non_send::<AudioEngine>().unwrap();
-        let before = audio.entity_voice_telemetry(entity).ok_or("stream voice vanished")?;
-        let (cached, played) = (audio.cached_bytes(), audio.played_count());
-        require(cached == initial_cache && before.load_type == me_audio::AudioLoadType::Streaming && before.underrun_count == 0,
-            format!("stream changed PCM cache from {initial_cache} to {cached}, mode {:?}, underruns {}", before.load_type, before.underrun_count))?;
-        self.state.selected = Some(entity);
-        self.command("Btn_AudioRelinkGroup")?;
-        self.command(&format!("AudioGroupPick_{}", self.group("Weapons")?.0))?;
-        let migrated = self.step(1)?;
-        let audio = self.app.world.get_non_send::<AudioEngine>().unwrap();
-        let after = audio.entity_voice_telemetry(entity).ok_or("stream voice vanished after migration")?;
-        require(after.id == before.id && after.cursor == before.cursor + STEP as u64 && audio.played_count() == played, "route change restarted the voice")?;
-        Ok(json!({"mx": "MX-06", "w1": w1, "w2": w2, "ratio": ratio, "underruns": before.underrun_count, "cached_bytes": cached as i64 - initial_cache as i64,
-            "pcm_cache_before_stream": initial_cache, "pcm_cache_after_stream": cached, "cursor_delta": after.cursor - before.cursor,
-            "played_count_delta": audio.played_count() - played, "migration_rms": rms(&migrated)}))
-    }
-
     fn restore(&mut self) -> Result<Value> {
         let config = self.root.join(PROJECT_AUDIO_MIXER_REL_PATH);
         let disk = fs::read(&config).map_err(err)?;
@@ -355,14 +351,23 @@ impl Editor {
     fn blocked(&mut self) -> Result<Value> {
         let path = self.root.join(PROJECT_AUDIO_MIXER_REL_PATH);
         let original = fs::read_to_string(&path).map_err(err)?;
-        for text in ["invalid RON".to_owned(), original.replacen("schema_version: 1", "schema_version: 99", 1)] {
+        let weapons = self.group("Weapons")?;
+        let mut cyclic = self.state.mixer.asset.clone();
+        cyclic.groups.iter_mut().find(|group| group.id == SFX).unwrap().output = Some(weapons);
+        let cyclic = ron::to_string(&cyclic).map_err(err)?;
+        for (text, corrupt) in [("invalid RON".to_owned(), true), (cyclic, true), (original.replacen("schema_version: 1", "schema_version: 99", 1), false)] {
             fs::write(&path, &text).map_err(err)?;
             self.command("MixerReload")?;
-            require(!self.state.mixer.writable(), "invalid mixer was writable")?;
+            require(!self.state.mixer.writable() && self.state.mixer.corrupt() == corrupt, "invalid mixer was writable or misclassified")?;
+            let mut tree = UiTree::new();
+            crate::audio_mixer_panel::build(&mut tree, &self.app, &self.state, 200.0, 1800.0);
+            require(tree.iter().any(|(_, node)| node.name == "MixerBlockedBanner"), "write lock banner was missing")?;
+            require(tree.iter().any(|(_, node)| node.name == "Btn_SaveAudioMixer" && !matches!(node.kind, WidgetKind::Button { .. })), "blocked save was interactive")?;
+            require(tree.iter().any(|(_, node)| node.name == "MixerRecover") == corrupt, "reset action did not follow the schema write lock")?;
             require(self.command("Btn_SaveAudioMixer").is_err(), "write lock accepted direct save command")?;
             require(fs::read_to_string(&path).map_err(err)? == text, "write lock changed bad source")?;
         }
-        Ok(json!({"corrupt": "write-locked", "newer_schema": "write-locked"}))
+        Ok(json!({"corrupt": "write-locked", "cycle": "write-locked", "newer_schema": "write-locked"}))
     }
 
     fn layout(&mut self) -> Result<Value> {
@@ -373,9 +378,14 @@ impl Editor {
         tree.set_root(root);
         tree.compute_layout(200.0, 1800.0);
         let mixer = geometry(&tree, 200.0)?;
+        let audition = self.state.mixer.audition;
         for code in [KeyCode::Tab, KeyCode::ArrowDown, KeyCode::Space] {
             require(input::key(EditorKeyInput { code: Some(code), pressed: true, repeat: false, text: None }, false, false, &mut self.state, &mut self.app), "keyboard navigation was not routed")?;
         }
+        require(self.state.mixer.focus.as_deref() == Some("MixerAuditionClipPick") && self.state.mixer.audition != audition, "Space did not activate the focused clip picker")?;
+        self.state.mixer.focus = Some(format!("MixerFader_{}", MUSIC.0));
+        let right = EditorKeyInput { code: Some(KeyCode::ArrowRight), pressed: true, repeat: false, text: None };
+        require(input::key(right, false, false, &mut self.state, &mut self.app) && (self.state.mixer.values(self.state.mixer.group(MUSIC).unwrap()).0 - 0.81).abs() < 1e-5, "ArrowRight did not nudge Music gain")?;
         let entity = self.source("MissingGroup")?;
         self.state.selected = Some(entity);
         self.command("Btn_AudioRelinkGroup")?;
@@ -388,11 +398,21 @@ impl Editor {
         for code in [KeyCode::Tab, KeyCode::ArrowDown, KeyCode::Space] {
             require(input::key(EditorKeyInput { code: Some(code), pressed: true, repeat: false, text: None }, false, false, &mut self.state, &mut self.app), "Inspector keyboard navigation was not routed")?;
         }
-        require(self.state.mixer_group_picker.is_none(), "keyboard selection left the output picker open")?;
-        Ok(json!({"width": 200, "net_width": 184, "mixer_buttons": mixer, "inspector_buttons": inspector, "keyboard": ["Tab", "ArrowDown", "Space"]}))
+        require(self.state.mixer_group_picker.is_none() && self.app.world.get::<AudioSource>(entity).is_some_and(|source| source.output_group.is_none() && source.bus == me_audio::AudioBus::Master), "keyboard selection did not bind the focused Master row")?;
+        Ok(json!({"width": 200, "net_width": 184, "mixer_buttons": mixer, "inspector_buttons": inspector, "keyboard": ["Tab", "ArrowDown", "Space", "ArrowRight"]}))
     }
 }
-
+#[derive(Clone, Default)]
+struct MixerOrphanWarnings(Arc<AtomicUsize>);
+impl tracing::Subscriber for MixerOrphanWarnings {
+    fn enabled(&self, meta: &tracing::Metadata<'_>) -> bool { *meta.level() == tracing::Level::WARN && meta.target() == "me_audio::mixer_session" && meta.fields().field("group").is_some() }
+    fn new_span(&self, _: &tracing::span::Attributes<'_>) -> tracing::span::Id { tracing::span::Id::from_u64(1) }
+    fn record(&self, _: &tracing::span::Id, _: &tracing::span::Record<'_>) {}
+    fn record_follows_from(&self, _: &tracing::span::Id, _: &tracing::span::Id) {}
+    fn event(&self, event: &tracing::Event<'_>) { if self.enabled(event.metadata()) { self.0.fetch_add(1, Ordering::Relaxed); } }
+    fn enter(&self, _: &tracing::span::Id) {}
+    fn exit(&self, _: &tracing::span::Id) {}
+}
 fn geometry(tree: &UiTree, width: f32) -> Result<usize> {
     let buttons: Vec<_> = tree.iter().filter(|(_, node)| matches!(node.kind, WidgetKind::Button { .. })).collect();
     for (index, (_, node)) in buttons.iter().enumerate() {
@@ -406,7 +426,6 @@ fn geometry(tree: &UiTree, width: f32) -> Result<usize> {
     }
     Ok(buttons.len())
 }
-
 fn overlaps(a: UiRect, b: UiRect) -> bool {
     a.x + a.width > b.x + 0.01 && b.x + b.width > a.x + 0.01 && a.y + a.height > b.y + 0.01 && b.y + b.height > a.y + 0.01
 }

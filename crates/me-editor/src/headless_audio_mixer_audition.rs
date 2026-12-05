@@ -16,11 +16,17 @@ impl Editor {
     }
 
     pub(super) fn transport(&mut self) -> Result<Value> {
-        let history = |editor: &Self| editor.state.edit_transactions.as_ref().map(|log| (log.undo_len(), log.redo_len()));
+        let history = |editor: &Self| {
+            let log = editor.app.world.resource::<me_scene::TransactionLog>();
+            (log.undo_len(), log.redo_len())
+        };
         let scene_history = history(self);
-        let audio_host = crate::state::audio::host(&self.app).ok_or("Editor Audio Host unavailable")?;
-        audio_host.inspect_asset(&mut self.app, &self.root, &self.root.join("clips/dc_step_poshalf.wav")).map_err(|error| error.message)?;
-        self.state.selected = Some(self.source("Weapons")?);
+        let entity = self.source("Weapons")?;
+        let me_audio::AudioClipRef::Asset { guid, .. } = self.app.world.get::<me_audio::AudioSource>(entity).ok_or("missing audition source")?.clip else { return Err("expected an audition asset".into()); };
+        let host = crate::state::audio::host(&self.app).ok_or("Audio Host unavailable")?;
+        let path = host.resolve(&self.app, &self.root, guid).ok_or("missing audition source asset")?;
+        host.inspect_asset(&mut self.app, &self.root, &path).map_err(|error| error.message)?;
+        self.state.selected = Some(entity);
         self.command("AudioSrcPreviewPlayPauseBtn")?;
         let inspector_slot = audio(&self.app).preview_slot().ok_or("Inspector audition did not start")?;
         let initial_error = constant(&self.audition_pcm(STEP)?, [0.25, 0.0])?;
@@ -68,7 +74,8 @@ impl Editor {
         self.state.step_play_frame(&mut self.app);
         require(cursor(&self.app)? == frozen + STEP as u64, "Step did not advance 800 frames")?;
         let stepped_gain = audio(&self.app).mixer_group_volume(MUSIC);
-        require(stepped_gain.zip(frozen_gain).is_some_and(|(stepped, frozen)| stepped < frozen), "Step did not advance the snapshot transition")?;
+        let expected_gain = 0.8 + (0.25 - 0.8) * (STEP as f32 / 4800.0);
+        require(stepped_gain.is_some_and(|gain| (gain - expected_gain).abs() <= 1e-5), format!("Step transition gain {stepped_gain:?}, expected {expected_gain}"))?;
         self.state.exit_play_mode(&mut self.app);
         Ok(json!({
             "inspector_pcm": {"initial_error": initial_error, "transition_first": transition[0], "transition_last": transition[9598], "settled_error": settled_error, "solo_error": inspector_solo_error},

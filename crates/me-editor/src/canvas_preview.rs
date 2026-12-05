@@ -239,6 +239,7 @@ impl CanvasPreview {
     }
 
     pub(crate) fn prepare(&mut self, app: &mut App, state: &mut EditorState, paint: &PaintOutput, scenes: [Option<&mut crate::ViewportSceneSlot>; 2], mut resources: CanvasResources<'_>, authoring_masks: Vec<SpriteReference>, playing_particles_3d: ParticleDrawFrame3D) {
+        crate::localization_preview::sync(state, &mut app.world);
         crate::sprite_atlas_ui::poll_pack(state);
         self.sync_mask_assets(app, state, resources.renderer);
         for quads in self.views.values_mut() { quads.clear(); }

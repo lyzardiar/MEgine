@@ -241,7 +241,7 @@ impl<'a> Labels<'a> {
                 || world.get::<SceneName>(entity).is_some_and(|name| self.dynamic_names.contains(name.0.as_str()))
                 || !frame.text_label_visible(entity)
             { return None; }
-            let label = frame.text_semantics(entity).unwrap_or_else(|| text.text.trim());
+            let label = frame.text_semantics(entity).unwrap_or_else(|| crate::canvas_localization::effective_ui_text(world, entity).unwrap_or(&text.text).trim());
             (!label.trim().is_empty()).then_some(label)
         };
         static_name(entity)

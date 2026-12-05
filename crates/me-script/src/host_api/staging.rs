@@ -29,6 +29,8 @@ impl ScriptTime {
 #[derive(Default)]
 #[cfg_attr(not(target_arch = "wasm32"), derive(PartialEq))]
 pub(super) struct Snapshot {
+    pub(super) language: crate::localization_api::LanguageSnapshot,
+    pub(super) localization_available: bool,
     pub(super) names: HashMap<String, Entity>,
     pub(super) input: ScriptInputSample,
     pub(super) entities: HashMap<Entity, EntitySnapshot>,
@@ -46,6 +48,7 @@ pub(super) struct EntitySnapshot {
     pub(super) active: bool,
     pub(super) transform: Option<LocalTransform>,
     pub(super) text: Option<String>,
+    pub(super) localizable: bool,
     pub(super) sprite_order: Option<i32>,
     pub(super) sprite_color: Option<[f32; 4]>,
     pub(super) slider_value: Option<f32>,
@@ -65,6 +68,10 @@ impl Snapshot {
         let mut state: SystemState<(me_ecs::Query<(Entity, Option<&HierarchyOrder>)>, SceneHierarchy)> = SystemState::new(world);
         let (query, hierarchy) = state.get(world).expect("optional scene queries are available");
         let mut snapshot = Self { input: world.get_resource::<ScriptGameInput>().map_or_else(ScriptInputSample::default, |input| input.sample().clone()), ..Self::default() };
+        if let Some(runtime) = world.get_resource::<crate::localization_api::LocalizationRuntime>() {
+            snapshot.language = runtime.snapshot();
+            snapshot.localization_available = true;
+        }
         if let Some(queue) = world.get_resource::<crate::SceneSwitchQueue>() {
             snapshot.scene = Some(queue.current.clone());
             snapshot.additive_scene = queue.additive.clone();
@@ -85,6 +92,7 @@ impl Snapshot {
                 active: hierarchy.is_active(entity),
                 transform: world.get::<LocalTransform>(entity).copied(),
                 text: adapter.get_text(world, entity).map(str::to_owned),
+                localizable: adapter.supports_localization(world, entity),
                 sprite_order: adapter.get_sprite_order(world, entity),
                 sprite_color: adapter.get_sprite_color(world, entity),
                 slider_value: adapter.get_slider_value(world, entity),
@@ -105,6 +113,9 @@ impl Snapshot {
 }
 
 pub(super) enum StagedOp {
+    Locale(String),
+    LocalizationDiagnostic(Box<crate::localization_api::Resolution>),
+    LocalizedText(Entity, crate::localization_api::BindingWrite),
     CanvasGroup(Entity, CanvasGroupWrite),
     ImageFill(Entity, ScriptImageFillPatch),
     Position(Entity, [f32; 3]),
@@ -123,16 +134,23 @@ pub(super) enum StagedOp {
 impl StagedOp {
     pub(super) fn target(&self) -> Option<Entity> {
         match self {
-            Self::CanvasGroup(entity, _) | Self::ImageFill(entity, _) | Self::Position(entity, _) | Self::Transform(entity, _) | Self::Text(entity, _)
+            Self::LocalizedText(entity, _) | Self::CanvasGroup(entity, _) | Self::ImageFill(entity, _) | Self::Position(entity, _) | Self::Transform(entity, _) | Self::Text(entity, _)
             | Self::SpriteOrder(entity, _) | Self::SpriteColor(entity, _) | Self::Active(entity, _) | Self::Canvas(entity, _, _) | Self::Runtime(entity, _) => Some(*entity),
             #[cfg(not(target_arch = "wasm32"))]
             Self::Audio(_) => None,
-            Self::RequestSceneSwitch(_) => None,
+            Self::RequestSceneSwitch(_) | Self::Locale(_) | Self::LocalizationDiagnostic(_) => None,
         }
     }
 
     pub(super) fn commit(self, world: &mut World, adapter: &dyn ScriptHostAdapter, snapshot: Option<&mut EntitySnapshot>, layout_changed: Option<&mut bool>) -> bool {
         match self {
+            Self::LocalizationDiagnostic(result) => {
+                if let Some(mut runtime) = world.get_resource_mut::<crate::localization_api::LocalizationRuntime>() { runtime.warn(&result); }
+            }
+            Self::Locale(_) => unreachable!("locale writes update the callback snapshot"),
+            Self::LocalizedText(entity, write) => {
+                if adapter.apply_localized_text(world, entity, write) && let Some(changed) = layout_changed { *changed = true; }
+            }
             #[cfg(not(target_arch = "wasm32"))]
             Self::Audio(command) => adapter.apply_audio_command(world, command),
             Self::RequestSceneSwitch(address) => {
@@ -161,10 +179,11 @@ impl StagedOp {
             }
             Self::Text(entity, value) => {
                 let before = layout_changed.as_ref().and_then(|_| adapter.get_text(world, entity)).map(str::to_owned);
+                let was_localized = layout_changed.is_some() && adapter.localization_enabled(world, entity);
                 adapter.set_text(world, entity, value);
                 if snapshot.is_some() || layout_changed.is_some() {
                     let text = adapter.get_text(world, entity);
-                    if let Some(changed) = layout_changed { *changed |= before.as_deref() != text; }
+                    if let Some(changed) = layout_changed { *changed |= was_localized || before.as_deref() != text; }
                     if let Some(snapshot) = snapshot { snapshot.text = text.map(str::to_owned); }
                 }
             }
@@ -363,7 +382,12 @@ impl HostBridge {
         let mut canvas_group_changed = false;
         let mut layout_changed = world.get_resource::<CanvasLinkLayoutChanged>().map(|changed| changed.0);
         for op in ops {
-            if let StagedOp::Canvas(entity, command, notify) = op {
+            if let StagedOp::Locale(tag) = op {
+                if let Some(mut runtime) = world.get_resource_mut::<crate::localization_api::LocalizationRuntime>() {
+                    runtime.set_locale(&tag);
+                    if let Some(snapshot) = cached.as_deref_mut() { snapshot.language = runtime.snapshot(); }
+                }
+            } else if let StagedOp::Canvas(entity, command, notify) = op {
                 let replaces_options = matches!(command, CanvasControlCommand::SetDropdownOptions(_));
                 let changes = adapter.apply_canvas_control(world, entity, command);
                 if let Some(changed) = &mut layout_changed { *changed |= replaces_options || !changes.is_empty(); }

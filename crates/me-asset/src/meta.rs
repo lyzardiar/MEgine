@@ -30,6 +30,7 @@ pub enum ImporterKind {
     RuleTileVariant,
     SpriteSkeleton2D,
     SpriteParts2D,
+    StringTable,
 }
 
 pub const ASSET_META_SCHEMA_VERSION: u32 = 2;
