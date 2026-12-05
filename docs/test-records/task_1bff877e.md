@@ -17,7 +17,15 @@
 | `python scripts/check-arch.py` | 0 | 检查 26 个 crate，45 条文件行数软告警。 |
 | `git diff --check rewrite/v2` | 0 | 集成差异通过空白检查。 |
 | `node --check crates/me-script/src/host_api.js` | 0 | QuickJS 宿主包装层 JS 语法检查通过。 |
-| `git merge-tree --write-tree --name-only origin/rewrite/v2 HEAD` | 0 | 六个子单集成点和基线预检无冲突，树指纹 `f9399c101f68b7ed0afce26127c7f8f1c92a5252`。 |
+| `git commit` 的资产侧车检查 | 0 | 检查 111 项资产，缺失、未跟踪和错误均为 0。 |
+| `git merge-tree --write-tree --name-only origin/rewrite/v2 808b877` | 0 | 候选代码与基线预检无冲突，树指纹 `fd7a5753b0326fed340e12fee533e9dba247e106`。 |
+| `cargo test --locked -q -p me-script --lib canvas_drag_drop_rolls_back_all_writes_and_fuses_only_the_failing_slot` | 0 | 1 过，0 失败，80 项过滤。覆盖冻结、根路由、回调否决、异常、超时、回滚与单槽熔断。 |
+| `cargo test --locked -q -p me-editor drag_drop`，首轮 | 101 | 共享缓存中的 `me-script` 缺 3 个确认已由当前源码导出的拖放类型，导致 `me-scene` 7 个接口错误。保留共享缓存，刷新当前工作树的 `me-script/src/lib.rs` 和 `me-base/src/script_hooks.rs` 时间戳后重试。 |
+| `cargo test --locked -q -p me-editor drag_drop`，重试 | 0 | 候选 `808b877` 上 6 过，0 失败，360 项过滤。 |
+| `cargo test --locked -q -p me-ui-bridge --lib canvas_drag_drop::tests`，首轮 | 101 | 同一脚本接口错误，未进入测试运行。 |
+| `cargo --config profile.dev.package.me-script.debug=1 test --locked -q -p me-ui-bridge --lib canvas_drag_drop::tests` | 0 | 6 过，0 失败，157 项过滤，含新增 IME、文本和拖放 Esc 优先级用例。只改变 `me-script` 的调试信息档位以重新生成依赖产物，共用 `target/`。 |
+| `cargo test --locked -q -p me-editor game_canvas_`，首轮 | 101 | 同一脚本接口错误，未进入测试运行。 |
+| Editor 拖放重试产出的 `me_editor-fce427024b4622a6.exe game_canvas_ --quiet` | 101 | 7 过，1 失败，358 项过滤。文本 Esc 及工具栏 Stop 用例通过，单步 Tab 连发仍失败。 |
 
 复用子单已经执行的定向结果。归档 `cargo test -q -p me-scene --lib format::drag_drop_tests` 4 项通过，退出 0。共享运行时 `cargo test -q -p me-ui-bridge --lib canvas_drag_drop::tests` 5 项通过，退出 0。Player `cargo test --locked -q -p me-player focus_lost_discards_queued_and_late_text_and_keys_but_applies_geometry` 1 项通过，退出 0。具体构建基线与子单日志路径见同目录的对应 `subtask_*.md`。
 
@@ -25,5 +33,5 @@
 
 - `task_d4f324bc` 冻结候选后运行 Editor `--nographics --verify-canvas-drag-drop <out>`，再按 `docs/designs/canvas-drag-drop-ue.md` §4.2 跑 Player 回放并对账 DD-08。覆盖 DD-01～DD-07、Esc／右键动作消费、失焦首点恢复、200 px Inspector 与 Stop 前后的场景和视觉结果。`task_56a2173a` 使用同一候选走查视觉。
 - 当前代码树包含 `CanvasRuntime::tooltip_input_boundary()` 和其定向断言。提示解析器尚未接入该接口，提示气泡的实际冷计时需要在提示功能合流后验证。
-- 子单 `cargo test --locked -q -p me-editor game_canvas_` 报告 6 过、2 失败，分别为 Esc 结束文本编辑后的选中态和单步 Tab 连发。集成已修正宿主覆写 Esc 文本选中态的问题，结果以本分支重跑为准。
+- `crates/me-editor/src/game_input/text/tests.rs:321` 的 `game_canvas_focus_step_advances_repeat_once_by_fixed_dt` 在宿主子单和最终候选均失败。用 `cargo test --locked -q -p me-editor game_canvas_focus_step_advances_repeat_once_by_fixed_dt` 复现。暂停切入清理按键保持，固定步后焦点未推进。集成保留文本 Esc 结束编辑后的选中态，对应用例已通过。
 - QA 原始证据写入 `tmp/docs-artifacts/testing-batches/canvas-drag-drop/`，本次架构检查输出为控制台摘要。
