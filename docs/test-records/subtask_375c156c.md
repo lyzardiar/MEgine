@@ -28,6 +28,16 @@ cargo run -p me-editor -- --nographics --verify-animator-blend-2d $output
 - `npm run check:asset-meta` 退出 0，检查 100 个资产，缺失、未跟踪和错误均为 0。
 - `rustfmt --edition 2024 --emit stdout crates/me-editor/src/headless_anim2d_blend.rs` 退出 0，完成新模块语法解析。
 - `git diff --check` 退出 0。
-- `cargo check -p me-editor --message-format=short` 与定向 Debug 无头采样已进入受管构建队列，结果待补录。
+- `cargo check -p me-editor --message-format=short` 退出 0，用时 1 分 11 秒，报告既有的 workspace 依赖及 Editor 未使用项警告。
+- 上述定向 Debug 无头命令退出 101。BlendDual 和 Animator 的 Play／Preview 真值比对通过。BlendInterrupt 的两个模式都在 F52、F59、F65 失败。三场景 Stop 均通过，作者姿态精确恢复，Undo 与 Redo 深度均为 1 → 1。
+- 原始实测共 36 张 320×180 PNG，18 对同帧 Play／Preview PNG 按 SHA-256 对照均字节一致。原始日志位于输出目录的 `editor.log`。`checks.json` 的 SHA-256 为 `7933a789a4476cac864f8ed2d7b99baa802e18d3209c183e6b715816bdef7146`。
+
+| BlendInterrupt 断点 | 两种模式实测 | §5.3／历史真值 |
+| --- | --- | --- |
+| F52 | Dash，T1 权重 0.4，slice 3 | Idle，T2 权重 8/15，slice 1 |
+| F59 | Dash，T1 权重 13/15，slice 3 | Idle，T2 已完成，slice 1 |
+| F65 | Dash，无活跃转场，slice 3 | Charge，T0 权重 1/30，slice 1 |
+
+原始事件表在 F60 前才将 `GoCharge` 和 `GoDash` 设置为 false。F45 进入 Idle 后，仍为 true 的参数能驱动可打断的回环进入 Charge，再进入 Dash。定位对照使用独立的临时输出 `tmp/docs-artifacts/testing-batches/animator-blend-2d/subtask_375c156c-bool-control/`，仅将其 `project/assets/animator-blend-2d/truth.json` 中两条 F60 清除事件改到 F45 前，用同一 Debug 二进制运行同一 CLI，退出 0，九项判定全通过。请制作人派运行时和夹具维护者确认回环期间持续 Bool 的预期语义及正式夹具激励。原始报告按历史事件和真值保留失败。
 
 待批次验证为同一集成版本的 Editor／Player 非边缘 sRGB 像素对照及既有动画入口回归。
