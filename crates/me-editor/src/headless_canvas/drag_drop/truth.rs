@@ -32,19 +32,21 @@ pub(super) fn write_traces(out: &Path, raw: &str) -> Result<Traces, Box<dyn std:
     Ok(traces)
 }
 
-pub(super) fn verify_traces(traces: &Traces, minimal: bool) -> VerifyResult {
+pub(super) fn verify_traces(traces: &Traces, minimal: bool, dd01_only: bool) -> VerifyResult {
     let get = |name: &str| traces.get(name).ok_or_else(|| format!("missing trace {name}"));
     if minimal {
         let trace = get("minimum")?;
         return verify("minimum", trace);
     }
-    for case in CASES {
+    let cases = if dd01_only { &CASES[..1] } else { &CASES };
+    for &case in cases {
         let wide = get(&format!("{case}-720p"))?;
         let small = get(&format!("{case}-540p"))?;
         verify(case, wide)?;
         verify(case, small)?;
         equal(&format!("{case} Editor 720p vs 540p"), wide, small)?;
     }
+    if dd01_only { return Ok(()); }
     equal("DD-06 RON vs binary", get("dd01-720p")?, get("dd06-bin")?)?;
     verify("dd07-second-play", get("dd07-second-play")?)?;
     for version in ["v18", "v19"] {
@@ -74,10 +76,16 @@ fn verify(case: &str, trace: &[String]) -> VerifyResult {
             6
         }
         "dd01" => {
-            log.ordered(&["click: button=\"Source_Potion\" count=1", "cancel: reason=DragCapture", "drag-begin: source=\"Source_Potion\" channel=\"item\" tag=\"hp_potion\" qty=3 count=1",
-                "drop-enter: target=\"DropZone_Bag\"", "drop-exit: target=\"DropZone_Bag\"", "drop-enter: target=\"DropZone_Equip\"", "drop: target=\"DropZone_Equip\"", "outcome=Committed target=\"DropZone_Equip\""])?;
+            // Event count is the receiver's committed drop count. The source
+            // begin counter is checked in the step snapshots.
+            log.exact_events(&["click: button=\"Source_Potion\" count=1", "cancel: reason=DragCapture", "drag-begin: source=\"Source_Potion\" channel=\"item\" tag=\"hp_potion\" qty=3 count=0",
+                "drop-enter: target=\"DropZone_Bag\" source=\"Source_Potion\" channel=\"item\" count=0", "drop-exit: target=\"DropZone_Bag\" source=\"Source_Potion\" count=0",
+                "drop-enter: target=\"DropZone_Equip\" source=\"Source_Potion\" channel=\"item\" count=0", "drop: target=\"DropZone_Equip\" source=\"Source_Potion\" channel=\"item\" tag=\"hp_potion\" qty=3 count=1",
+                "drag-end: source=\"Source_Potion\" outcome=Committed target=\"DropZone_Equip\" count=1"])?;
             log.state(3, &["begins=0", "ghost_visible=false"])?;
-            log.state(7, &["hover_target=\"DropZone_Equip\"", "ghost_visible=true"])?;
+            log.state(5, &["capture=DragCapture", "begins=1", "drops=0", "ghost_visible=true"])?;
+            log.state(7, &["hover_target=\"DropZone_Equip\"", "drops=0", "ghost_visible=true"])?;
+            log.state(8, &["begins=1", "drops=1", "ends=1", "cancels=0"])?;
             log.counts(8, "drag-source", "Source_Potion", "begins=1 drags=3 ends=1 cancels=0")?;
             log.zone(8, "DropZone_Bag", [1, 1, 1, 0])?;
             log.zone(8, "DropZone_Equip", [1, 2, 0, 1])?;
@@ -133,8 +141,17 @@ fn verify(case: &str, trace: &[String]) -> VerifyResult {
 struct Case<'a> { name: &'a str, trace: &'a [String] }
 
 impl Case<'_> {
+    fn events(&self) -> impl Iterator<Item = &str> {
+        self.trace.iter().map(String::as_str).filter(|line| drag_event(line) || line.starts_with("Canvas click:") || line.starts_with("Canvas cancel:"))
+    }
+
+    fn exact_events(&self, expected: &[&str]) -> VerifyResult {
+        let actual: Vec<_> = self.events().map(|line| line.strip_prefix("Canvas ").unwrap()).collect();
+        ensure(actual == expected, format!("{}: expected events {expected:#?}; got {actual:#?}", self.name))
+    }
+
     fn ordered(&self, expected: &[&str]) -> VerifyResult {
-        let mut events = self.trace.iter().filter(|line| drag_event(line) || line.starts_with("Canvas click:") || line.starts_with("Canvas cancel:"));
+        let mut events = self.events();
         for token in expected {
             ensure(events.any(|line| line.contains(token)), format!("{}: missing or out-of-order event {token}", self.name))?;
         }
