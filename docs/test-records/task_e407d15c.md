@@ -44,7 +44,9 @@ python "$out/validate-player.py" $out
 - `me-scene` 的定向测试二进制以所列筛选项运行，退出 `0`，13 通过、0 失败。覆盖 L-SEL-01～10、同帧层级与世界变换、正式旧档读取、现版归档／Prefab、Play 快照及监听器事务。生成夹具的临时测试和 `Serialize` 派生已移出生产解码器。
 - `crates/me-scene/src/format/fixtures/audio_listener_v57.bin` SHA-256 为 `996d80d7a48b4bff8e0c57813e03cc1feb642ee71bd8ee3e1775bcabc8386b9d`。已发布 `assets/audio-mixer-snapshots/scenes/MixerVerify.mscene.ron` SHA-256 为 `3072e0e860e2bda3426c24737d5d3e92b6540ff038652c314f652c6e8c9fdc23`。
 - `crates/me-scene/src/format/fixtures/audio_render_texture_v58.bin` SHA-256 为 `db948b7943a5385b765d8d3b7e3b27cf5588ea9286e87ca952b8ff491adb5d30`。生成输入为已发布 Mixer 场景和渲染纹理旧档中的 UI Image，叠加相机输出、Canvas 纹理绑定和 Mixer 启动快照，用发布版 MSCENE58 的 79 个实体字段及 6 个场景字段归档。生成器及测试日志位于主工作区 `tmp/docs-artifacts/spatial-audio/task_e407d15c/`。
-- Editor 生命周期定向复跑已在受管队列登记，结果单独补录。
+- Editor `audio_editor_production_play_pause_step_stop_restores_archive_and_history` 退出 `0`，1 通过、0 失败。Play 退出独占预览，Pause 冻结游标，两次 Step 分别推进 800 帧。删除旧监听器并切镜后原语音 ID 保持，Stop 恢复作者态相机、监听器、位置、距离、选择、撤销栈和脏标，当帧活动语音和打开的流文件均为 0。
+- 主工作区 `tmp/docs-artifacts/spatial-audio/task_e407d15c/` 中，`scene-tests.log` SHA-256 为 `86e8686aa42b926de1bab6e3da86071144b648e360c270a5a6ec2001de65199a`，`editor-test.log` SHA-256 为 `7de951eb32d103d8ac44d875bf5db355220b9f9385ba399b0c7957e5613aacce`。
+- 实现候选 `2e8af8f` 对 `origin/rewrite/v2@090f747` 执行 `git merge-tree --write-tree HEAD origin/rewrite/v2`，退出 `0`。
 
 ## 批次待测
 
