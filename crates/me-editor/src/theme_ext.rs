@@ -258,6 +258,7 @@ pub enum OpenMenu {
     ProjectTypeFilter,
     Shading,
     GameAspect,
+    LocalePreview,
     CanvasPicker,
     Skin3dPicker,
     AnchorPreset,
@@ -307,6 +308,7 @@ pub enum SettingsCategory {
     InputActions,
     AudioMixer,
     TextFonts,
+    Localization,
     #[default]
     QualityUrp,
     Physics,
@@ -393,6 +395,7 @@ pub enum AssetFavorite {
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum AssetTypeFilter {
     Fonts,
+    Localization,
     #[default]
     All,
     Models,
@@ -416,6 +419,7 @@ impl AssetTypeFilter {
             Self::Scripts => "Scripts",
             Self::Audio => "Audio",
             Self::Fonts => "Fonts",
+            Self::Localization => "Localization",
         }
     }
 }

@@ -34,6 +34,7 @@ pub fn attach_active_popover(
     win_w: f32,
     win_h: f32,
 ) {
+    if crate::localization_ui::attach_picker(tree, root, state, app, [win_w, win_h]) { return; }
     if crate::inspector_font_ui::picker::active(state) { return crate::inspector_font_ui::picker::attach(tree, root, state, app, win_w, win_h); }
     if crate::font_importer::attach(tree, root, state, win_w, win_h) { return; }
     if crate::inspector_camera_follow_2d::picker::is_open(state) { return crate::inspector_camera_follow_2d::picker::attach(tree, root, state, app, [win_w, win_h]); }
@@ -441,11 +442,13 @@ pub fn attach_active_popover(
                     item_ex("ProjType_Materials", Some(ic::CIRCLE), "Materials", "", true, cur == AssetTypeFilter::Materials),
                     item_ex("ProjType_Scripts", Some(ic::FILE_CODE_2), "Scripts", "", true, cur == AssetTypeFilter::Scripts),
                     item_ex("ProjType_Fonts", Some('\u{e197}'), "Fonts", "", true, cur == AssetTypeFilter::Fonts),
+                    item_ex("ProjType_Localization", Some(ic::GLOBE), "Localization", "", true, cur == AssetTypeFilter::Localization),
                     item_ex("ProjType_Audio", Some(ic::MUSIC), "Audio", "", true, cur == AssetTypeFilter::Audio),
                 ],
             )
         }
         OpenMenu::Shading => ("ShadingBtn", shading_mode_entries(debug)),
+        OpenMenu::LocalePreview => ("__ANCHOR__", crate::localization_preview::entries(state)),
         OpenMenu::GameAspect => (
             "GameAspectBtn",
             vec![

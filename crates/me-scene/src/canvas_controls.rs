@@ -260,11 +260,13 @@ pub struct DropdownOption {
     pub sprite_path: String,
     pub sprite_slice_id: u32,
     pub interactable: bool,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub localization_key: String,
 }
 
 impl Default for DropdownOption {
     fn default() -> Self {
-        Self { text: String::new(), sprite_guid: None, sprite_path: String::new(), sprite_slice_id: 0, interactable: true }
+        Self { text: String::new(), sprite_guid: None, sprite_path: String::new(), sprite_slice_id: 0, interactable: true, localization_key: String::new() }
     }
 }
 
@@ -442,10 +444,10 @@ pub type SerializedUiDropdown = UiDropdownData<CanvasEntityBinding>;
 
 #[derive(Component, Clone, Debug, PartialEq, Serialize, Deserialize, Archive, RkyvSerialize, RkyvDeserialize)]
 #[require(RectTransform)]
-#[serde(default, bound(deserialize = "B: Deserialize<'de> + Default"))]
-pub struct UiDropdownData<B: Send + Sync + 'static> {
+#[serde(default, bound(deserialize = "B: Deserialize<'de> + Default, O: Deserialize<'de>"))]
+pub struct UiDropdownData<B: Send + Sync + 'static, O: Send + Sync + 'static = DropdownOption> {
     pub interactable: bool,
-    pub options: Vec<DropdownOption>,
+    pub options: Vec<O>,
     pub value: i32,
     pub placeholder_text: String,
     pub max_visible_items: u32,
@@ -461,7 +463,7 @@ pub struct UiDropdownData<B: Send + Sync + 'static> {
     pub on_value_changed: IntValueBinding,
 }
 
-impl<B: Default + Send + Sync + 'static> Default for UiDropdownData<B> {
+impl<B: Default + Send + Sync + 'static, O: Send + Sync + 'static> Default for UiDropdownData<B, O> {
     fn default() -> Self {
         Self {
             interactable: true,
@@ -483,7 +485,7 @@ impl<B: Default + Send + Sync + 'static> Default for UiDropdownData<B> {
     }
 }
 
-impl<B: Send + Sync + 'static> UiDropdownData<B> {
+impl<B: Send + Sync + 'static, O: Send + Sync + 'static> UiDropdownData<B, O> {
     pub fn effective_value(&self) -> i32 { normalize_dropdown_value(self.value, self.options.len()) }
 
     pub fn effective_max_visible_items(&self) -> u32 { normalize_dropdown_max_visible_items(self.max_visible_items) }
@@ -496,10 +498,14 @@ impl<B: Send + Sync + 'static> UiDropdownData<B> {
         self.max_visible_items = self.effective_max_visible_items();
         self.item_height = self.effective_item_height();
     }
-    pub(crate) fn map_bindings<T: Send + Sync + 'static>(self, mut map: impl FnMut(B) -> T) -> UiDropdownData<T> {
+    pub(crate) fn map_bindings<T: Send + Sync + 'static>(self, map: impl FnMut(B) -> T) -> UiDropdownData<T, O> {
+        self.map_options_and_bindings(|option| option, map)
+    }
+
+    pub(crate) fn map_options_and_bindings<T: Send + Sync + 'static, P: Send + Sync + 'static>(self, options: impl FnMut(O) -> P, mut map: impl FnMut(B) -> T) -> UiDropdownData<T, P> {
         UiDropdownData {
             interactable: self.interactable,
-            options: self.options,
+            options: self.options.into_iter().map(options).collect(),
             value: self.value,
             placeholder_text: self.placeholder_text,
             max_visible_items: self.max_visible_items,
@@ -517,7 +523,7 @@ impl<B: Send + Sync + 'static> UiDropdownData<B> {
     }
 }
 
-impl<B: Copy + Send + Sync + 'static> UiDropdownData<B> {
+impl<B: Copy + Send + Sync + 'static, O: Send + Sync + 'static> UiDropdownData<B, O> {
     pub(crate) fn bindings(&self) -> [B; 3] {
         [self.caption_text, self.caption_image, self.target_graphic]
     }

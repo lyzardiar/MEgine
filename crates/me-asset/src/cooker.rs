@@ -5,7 +5,7 @@ use rkyv::{Archive, Deserialize as RkyvDeserialize, Serialize as RkyvSerialize};
 
 pub mod audio;
 mod cache;
-mod envelope;
+pub(crate) mod envelope;
 mod mesh;
 mod sprite;
 mod texture;

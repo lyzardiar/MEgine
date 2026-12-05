@@ -27,7 +27,7 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
     } else {
         let hint = source.output_group.as_ref().map(|group| group.name_hint.as_str()).filter(|hint| !hint.is_empty());
         let short_id = id.0.to_string();
-        format!("⚠ Missing '{}' ▾", hint.unwrap_or(&short_id[..8]))
+        format!("⚠ Missing '{}' (Fallback: Master) ▾", hint.unwrap_or(&short_id[..8]))
     };
     ui::text(tree, parent, "AudioOutputGroupLabel", "Output Group", pk::TEXT, false);
     ui::picker(tree, state, parent, "AudioOutputGroupPickBtn", Some((ic::MUSIC, pk::IC_AUDIO)), &label, width, state.mixer_group_picker == Some(entity), missing.then_some(pk::WARN));
@@ -39,7 +39,8 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
     if state.mixer_group_picker == Some(entity) { picker(tree, state, parent, width); }
     let (path, gain, muted) = path_readout(mix, app, group, state.is_playing);
     let suffix = if let Some(muted) = muted { format!(" · Muted at '{muted}'") } else { String::new() };
-    ui::text(tree, parent, "AudioRouteReadout", &format!("Route: {path} · Path Gain {gain:.2}{suffix}"), if missing || !suffix.is_empty() { pk::WARN } else { pk::MUTED }, false);
+    let db = if gain == 0.0 { "−∞".into() } else { format!("{:+.2}", 20.0 * gain.log10()) };
+    ui::text(tree, parent, "AudioRouteReadout", &format!("Route: {path} · Path Gain {gain:.2} ({db} dB){suffix}"), if missing || !suffix.is_empty() { pk::WARN } else { pk::MUTED }, false);
     ui::button(tree, state, parent, "OpenMixerPanelBtn", None, "Open Mixer ↗", width, pk::TEXT, true, false);
 }
 
@@ -102,7 +103,7 @@ pub(crate) fn bind(state: &mut EditorState, app: &mut App, id: MixerGroupId, res
     let Some(mut source) = app.world.get::<AudioSource>(entity).cloned() else { return; };
     let Some(group) = state.mixer.group(id) else { return; };
     let legacy_bus = if id == MixerGroupId::MASTER { AudioBus::Master } else {
-        state.mixer.path(id).filter(|node| node.id != MixerGroupId::MASTER).find_map(|node| bus(node.id)).unwrap_or(AudioBus::Sfx)
+        state.mixer.path(id).filter(|node| node.id != MixerGroupId::MASTER).filter_map(|node| bus(node.id)).last().unwrap_or(AudioBus::Sfx)
     };
     let canonical = id == MixerGroupId::MASTER || builtin(id) && group.output == Some(MixerGroupId::MASTER);
     let binding = (!(reset || canonical)).then(|| MixerGroupRef { id, name_hint: group.name.clone() });

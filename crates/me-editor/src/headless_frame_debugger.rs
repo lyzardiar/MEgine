@@ -135,8 +135,11 @@ impl Editor {
     }
 
     fn tree(&mut self) -> UiTree {
-        crate::workspace::build_editor_ui_tree(&crate::theme_ext::build_ide_theme(), &mut self.app, &self.state,
-            self.target.width as f32, self.target.height as f32)
+        let (width, height) = (self.target.width as f32, self.target.height as f32);
+        let theme = crate::theme_ext::build_ide_theme();
+        crate::workspace::layout_inspector_focus(&mut self.app, &mut self.state, |app, state| {
+            crate::workspace::build_editor_ui_tree(&theme, app, state, width, height)
+        })
     }
 
     fn click(&mut self, id: &str) -> Result {
@@ -228,6 +231,10 @@ impl Editor {
 
     fn screenshot(&mut self, path: &Path) -> Result<image::RgbaImage> {
         self.frame()?;
+        self.save_screenshot(path)
+    }
+
+    fn save_screenshot(&self, path: &Path) -> Result<image::RgbaImage> {
         let pixels = self.target.readback_rgba8(&self.gpu)?;
         let image = rgba([self.target.width, self.target.height], pixels)?;
         image.save(path)?;

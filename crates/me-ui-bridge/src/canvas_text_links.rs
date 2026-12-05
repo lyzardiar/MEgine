@@ -110,8 +110,9 @@ impl CanvasFrame {
         if markup.is_empty() && overflow.is_empty() { return; }
         self.text_links = self.with_layout_text(|engine| self.nodes.iter().filter_map(|node| {
             let text = world.get::<UiText>(node.entity)?;
+            let display = crate::canvas_localization::effective_ui_text(world, node.entity)?;
             let mode = overflow.get(&node.entity).copied();
-            let parsed = markup.remove(&node.entity).or_else(|| mode.map(|_| ParsedRichText::plain_for_layout(text.text.clone())))?;
+            let parsed = markup.remove(&node.entity).or_else(|| mode.map(|_| ParsedRichText::plain_for_layout(display.to_owned())))?;
             let rect = if node.legacy { node.target_rect } else { node.local_rect.top_down() };
             let geometry = CanvasTextGeometry::for_text(node, rect, true);
             let layout = crate::canvas_content_fit::canvas_text_layout(text, node.pixel_perfect && (mode.is_none() || !geometry.logical));
@@ -151,7 +152,7 @@ impl CanvasFrame {
                     line_index: item.line_index, rect: geometry.to_paint(item.rect) })
             }).collect();
             let accepts_raycast = text.raycast_target || world.get::<UiTextLinks>(node.entity).is_some();
-            Some((node.entity, LinkLayout { source: text.text.clone(), parsed, shaped, visible, geometry, linked_ranges, segments, control_shields, sprites, inline_boxes,
+            Some((node.entity, LinkLayout { source: display.to_owned(), parsed, shaped, visible, geometry, linked_ranges, segments, control_shields, sprites, inline_boxes,
                 thickness: shape_thickness * geometry.scale[1], accepts_raycast }))
         }).collect());
     }
@@ -311,7 +312,8 @@ impl LinkPointer {
             if !frame.link_enabled(world, press.target) { Disabled }
             else if frame.text_links.get(&entity).is_none_or(|layout| {
                 let fresh;
-                let parsed = if layout.source == text.text { &layout.parsed } else { fresh = crate::canvas_font::parse_canvas_text(text).unwrap(); &fresh };
+                let display = crate::canvas_localization::effective_ui_text(world, entity).unwrap_or_default();
+                let parsed = if layout.source == display { &layout.parsed } else { fresh = crate::canvas_font::parse_canvas_display(text, display).unwrap(); &fresh };
                 parsed.links().get(press.target.span_index as usize).is_none_or(|span| span.link_id != press.link_id)
             }) { LinkMutated }
             else if modal { ModalOccluded }
@@ -343,12 +345,12 @@ pub(crate) fn dispatch_link_click(world: &mut World, click: &CanvasLinkClick) ->
     use crate::canvas_actions::named_target;
     let changed = match &binding {
         TextLinkClickBinding::SetText { target_name, template } => named_target::<UiText>(world, target_name).is_some_and(|target| {
-            let mut text = world.get_mut::<UiText>(target).unwrap();
+            let text = world.get::<UiText>(target).unwrap();
             let span = click.span_index.to_string();
             let count = click.count.to_string();
             let link_id = if text.rich_text || text.inline_sprites_enabled { me_ui::escape_rich_text(&click.link_id) } else { click.link_id.clone() };
             let value = render_template(template, &link_id, &span, &count);
-            if text.text == value { false } else { text.text = value; true }
+            me_scene::localization::set_literal_text(world, target, value)
         }),
         TextLinkClickBinding::ToggleEntityActive { target_name } => named_target::<SceneName>(world, target_name).is_some_and(|target| {
             let active = world.get::<SceneActive>(target).is_none_or(|active| active.0);

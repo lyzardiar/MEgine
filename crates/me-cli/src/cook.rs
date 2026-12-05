@@ -7,6 +7,7 @@ use crate::audio_assets::{self, CookedAudio};
 use crate::package_scenes::PackageScenes;
 use crate::sprite_normals::{AuthoredSprites, Collection, SpriteNormals};
 use crate::font_pack::FontPack;
+use crate::localization_pack::LocalizationPack;
 use me_asset::{
     AssetMeta, CookCache, CookKey, ImporterKind, RuleTileSpriteDependency, SpriteAssetIndex, SpriteAtlasCatalog, TileAnimationFrameWarning, TileAssetIndex, TileSpriteDependency, cook_gltf_mesh, cook_sprite,
     cook_texture_bc5_normal, cook_texture_bc7, import_sprite_readonly, load_cooked_mesh, load_cooked_texture,
@@ -27,6 +28,8 @@ use sources::{SourceItem, collect_sources};
 
 #[derive(Clone, Debug, Default, Serialize)]
 pub struct CookSummary {
+    #[serde(skip)]
+    pub(crate) localization: LocalizationPack,
     #[serde(default)]
     pub fonts_packaged: usize,
     #[serde(default)]
@@ -159,6 +162,7 @@ fn cook_impl(project_dir: &Path, clean_cache: bool, delegated: bool, sprites: &S
     let cache = Arc::new(
         CookCache::new(&cache_dir, 4 * 1024 * 1024 * 1024).map_err(|e| e.to_string())?,
     );
+    let localization = if web_cache.is_none() { LocalizationPack::cook(project_dir, &cache)? } else { LocalizationPack::default() };
 
     let mut items = Vec::new();
     let mount = me_project::asset_mount(project_dir);
@@ -412,6 +416,7 @@ fn cook_impl(project_dir: &Path, clean_cache: bool, delegated: bool, sprites: &S
     }).collect();
 
     Ok(CookSummary {
+        localization,
         fonts_packaged: 0,
         font_bytes: 0,
         textures_cooked: tex_count.load(Ordering::Relaxed),

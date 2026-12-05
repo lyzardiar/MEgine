@@ -1,0 +1,10 @@
+(
+    schema_version: 1,
+    name: "Canvas Localization",
+    engine_version: "2.0.0-alpha.0",
+    template: Some(Canvas2D),
+    startup_scene: "assets/scenes/Main.mscene.ron",
+    scenes: Some([
+        (guid: ((196, 24, 167, 32, 111, 51, 81, 200, 158, 66, 85, 208, 26, 136, 230, 4)), path: "assets/scenes/Main.mscene.ron", enabled: true),
+    ]),
+)
