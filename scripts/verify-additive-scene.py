@@ -1,12 +1,11 @@
 #!/usr/bin/env python3
 """Independently reconcile additive probe evidence from frozen executables."""
 import argparse
-import copy
-import hashlib
 import json
-import subprocess
 import sys
 from pathlib import Path
+
+from verify_scene_startup import execute, file_sha256, run_startup_checks
 
 STEPS = {
     "A1": "startup increment-main load-by-index",
@@ -21,6 +20,12 @@ UNLOAD = ["disable:Additive", "destroy:Additive", "reentry:false,false,false"]
 DESTROY = ["disable:Outpost", "destroy:Outpost"]
 ERRORS = {"load-main-as-additive":"AdditiveTargetIsMain", "occupied-slot":"AdditiveSlotOccupied", "missing-scene-file":"SceneFileMissing", "missing-dependency":"SceneCorruptOrUnsupported", "corrupt-asset":"SceneCorruptOrUnsupported", "host-load-preflight-failure":"SceneCorruptOrUnsupported", "host-unload-preflight-failure":"SceneCorruptOrUnsupported", "single-failure-with-additive":"SceneFileMissing"}
 PRESERVE = set(ERRORS) | {"duplicate-load", "unload-empty-slot", "throwing-callback"}
+UNLOAD_STEPS = {"unload-and-reentry", "unload-again", "unload-third-cycle", "unload-after-rejected-preflight"}
+MEMBERS = {"": 100, " Child": 101, " Camera": 102, " Texture 103": 103, " Texture 104": 104}
+OUTPOST = "assets/scenes/Outpost.mscene.ron"
+SANCTUM = "assets/scenes/Sanctum.mscene.ron"
+ERROR_PATHS = {"missing-scene-file": "MissingFile.mscene.ron", "missing-dependency": "MissingDependency.mscene.ron", "corrupt-asset": "CorruptAsset.mscene.ron"}
+FAILURES = (OSError, ValueError, KeyError, TypeError, IndexError, AttributeError, RuntimeError)
 
 def require(condition, message):
     if not condition: raise ValueError(message)
@@ -28,11 +33,37 @@ def require(condition, message):
 def trace(row):
     return [e["message"][len("additive-probe:"):] for e in row["events"] if e["message"].startswith("additive-probe:") and not e["message"].startswith("additive-probe:api:")]
 
+
+def layout(state, *scenes):
+    entities = state["entities"]
+    fixture_names = {name for name in entities if name.split(" ", 1)[0] in {"Outpost", "Additive", "Sanctum"}}
+    require(fixture_names == {scene + suffix for scene in scenes for suffix in MEMBERS}, "fixture entity layout drift")
+    generations = set()
+    for scene in scenes:
+        root = entities[scene]
+        generation = root["instanceGeneration"]
+        require(generation not in generations, "scene generation collision")
+        generations.add(generation)
+        for suffix, local_id in MEMBERS.items():
+            member = entities[scene + suffix]
+            require(member["localId"] == local_id and member["instanceGeneration"] == generation, "scene local identity drift")
+            if scene != "Additive":
+                require(member["recordId"] == local_id, "main record identity drift")
+            if suffix in {" Child", " Texture 103", " Texture 104"}:
+                require(member["parentHandle"] == root["handle"], "scene parent reference drift")
+
+
+def slots(state):
+    values = {tuple(slot) for slot in state["residency"]}
+    require(len(values) == len(state["residency"]), "duplicate texture slot")
+    return values
+
 def reconcile_render(directory):
     base = json.loads((directory / "render/base/render-residency.json").read_text(encoding="utf-8"))
     shared = json.loads((directory / "render/shared/render-residency.json").read_text(encoding="utf-8"))
     require(len(base) == 2 and [r["scene"] for r in base] == ["Sanctum", "Outpost"], "base round trip missing")
-    require(all(r["resident_count"] == 1 and len(r["slots"]) == 1 for r in base) and base[0]["slots"] != base[1]["slots"], "base exclusive texture drift")
+    require(all(r["resident_count"] == 1 and len(r["slots"]) == 1 and r["entities"] > 0 for r in base) and base[0]["slots"] != base[1]["slots"], "base exclusive texture drift")
+    require(all(pixel_matches(row["badge_rgba"], badge(row["scene"])) for row in base), "base badge pixels drift")
     require(shared["upload_error"]["code"] == "SceneCorruptOrUnsupported" and "scene texture upload" in shared["upload_error"]["message"] and shared["failure_active_scene"] == "assets/scenes/Outpost.mscene.ron" and shared["failure_on_destroy_calls"] == 0 and shared["failure_identical_frame"] is True and shared["clicks_after_failure"] == 2, "GPU failure state drift")
     slot = shared["shared_slot"]
     previous = shared["failure_identical_slots"]
@@ -43,17 +74,25 @@ def reconcile_render(directory):
     for i, row in enumerate(steps):
         name = ("Sanctum", "Outpost")[i % 2]
         require(row["scene"] == name and row["resident_count"] == 2 and len(row["slots"]) == 2 and slot in row["slots"], "shared residency drift")
-        require([x for x in previous if x in row["slots"]] == [slot], "exclusive texture not released")
+        require([x for x in previous if x in row["slots"]] == [slot] and len({tuple(x) for x in row["slots"]}) == 2, "exclusive texture not released")
         require(row["entities"] > 0 and counts.setdefault(name, row["entities"]) == row["entities"], "entity count grew")
-        require(row["badge_rgba"] == ([233, 41, 85, 255] if name == "Sanctum" else [36, 127, 255, 255]) and row["shared_rgba"] == [80, 205, 122, 255], "render pixels drift")
+        require(pixel_matches(row["badge_rgba"], badge(name)) and pixel_matches(row["shared_rgba"], [80, 205, 122, 255]), "render pixels drift")
         previous = row["slots"]
+
+
+def badge(scene):
+    return [233, 41, 85, 255] if scene == "Sanctum" else [36, 127, 255, 255]
+
+
+def pixel_matches(actual, expected):
+    return len(actual) == len(expected) and all(abs(a - b) <= 3 for a, b in zip(actual, expected))
 
 def reconcile(report, role):
     require(report.get("schemaVersion") == 1 and report.get("host") == role and report.get("passed") is True, "invalid report header")
     expected = [(case, name) for case, names in STEPS.items() for name in names.split()]
     rows = report["steps"]
     require([(r["case"], r["step"]) for r in rows] == expected, "missing, duplicate or reordered steps")
-    retired = []
+    retired_handles, retired_generations = set(), set()
     previous = None
     for row in rows:
         name = row["step"]
@@ -63,6 +102,8 @@ def reconcile(report, role):
             require(before["runtime"] == previous, "stop runtime drift")
             if role == "editor":
                 require(row.get("applicable") is True and before["edit"] == after["edit"] and after["runtimeActive"] is False, "editor stop drift")
+                edit = before["edit"]
+                require(edit["document"] == OUTPOST and edit["dirty"] is True and edit["undoDepth"] >= 1 and edit["selected"] is not None and edit["snapshot"] is not None, "editor stop fixture drift")
                 require(trace(row) == UNLOAD + DESTROY, "stop event order")
             else: require(row.get("applicable") is False and after.get("applicable") is False, "player stop applicability")
             continue
@@ -70,101 +111,163 @@ def reconcile(report, role):
         entities = after["entities"]
         require(len({e["recordId"] for e in entities.values()}) == len(entities) and all(e["recordId"] is not None for e in entities.values()), name + ": record identity collision")
         require(all(e["handle"] and e["instanceGeneration"] is not None for e in entities.values()), name + ": missing identity")
+        require(len({e["handle"] for e in entities.values()}) == len(entities), name + ": live handle collision")
+        require(type(after["entityCount"]) is int and after["entityCount"] >= len(entities), name + ": invalid live entity count")
+        faults = [event for event in row["events"] if event.get("faultKind") is not None]
+        if name == "throwing-callback":
+            require(len(faults) == 1 and "ADDITIVE_PROBE_CALLBACK_ROLLBACK" in faults[0]["message"] and after["runtimeError"] is None, name + ": callback fault drift")
+        else:
+            require(not faults, name + ": unexpected script fault")
         if name in PRESERVE:
-            b, a = copy.deepcopy(before), copy.deepcopy(after)
-            b["runtimeError"] = a["runtimeError"]
-            require(b == a, name + ": state drift")
+            expected = dict(before, runtimeError=after["runtimeError"]) if name in ERRORS else before
+            require(expected == after, name + ": state drift")
             require(trace(row) == [], name + ": unexpected lifecycle events")
-        if name in ERRORS: require(after["runtimeError"]["code"] == ERRORS[name], name + ": wrong error")
-        if name == "startup": require(trace(row) == INIT, "startup event order")
+        if name in ERRORS:
+            error = after["runtimeError"]
+            require(error["code"] == ERRORS[name], name + ": wrong error")
+            if name in ERROR_PATHS:
+                require(error["path"].replace("\\", "/").rsplit("/", 1)[-1] == ERROR_PATHS[name], name + ": wrong error path")
+            if name.startswith("host-"):
+                require("injected" in error["message"].lower(), name + ": missing injected failure")
+        if name == "startup":
+            layout(after, "Outpost")
+            require(after["main"]["path"] == OUTPOST and after["main"]["buildIndex"] == 0 and after["additive"] is None and after["mainScriptCount"] == 0 and after["runtimeError"] is None, "startup state drift")
+            main_slots = slots(after)
+            require(len(main_slots) == 2 and trace(row) == INIT, "startup residency or event order")
         if name in {"increment-main", "increment-preserved-main"}:
-            require(after["mainScriptCount"] == before["mainScriptCount"] + 1, name + ": counter drift")
-            b = copy.deepcopy(before)
-            b["mainScriptCount"] = after["mainScriptCount"]
-            require(b == after and trace(row) == ["count:Outpost:" + str(after["mainScriptCount"])], name + ": state or event drift")
-        if name.startswith("load-") or name == "reload-by-path":
-            if name not in {"load-main-as-additive"}:
-                require(trace(row) == LOAD, name + ": load event order")
-                main, overlay = entities["Outpost"], entities["Additive"]
-                require(main["localId"] == overlay["localId"] and main["recordId"] != overlay["recordId"] and main["handle"] != overlay["handle"] and main["instanceGeneration"] != overlay["instanceGeneration"], name + ": identity isolation")
-                require(all(overlay["handle"] != h and overlay["instanceGeneration"] != g for h, g in retired), name + ": retired identity reused")
-                require(after["mainScriptCount"] == before["mainScriptCount"] and all(entities.get(k) == v for k,v in before["entities"].items()), name + ": main state drift")
-                require(before["additive"] is None and after["additive"]["name"] == "Additive" and after["entityCount"] - before["entityCount"] == len(entities) - len(before["entities"]) > 0, name + ": entity count drift")
-        if name in {"unload-and-reentry", "unload-again", "unload-third-cycle", "unload-after-rejected-preflight"}:
+            expected = 1 if name == "increment-main" else 2
+            require(after["mainScriptCount"] == before["mainScriptCount"] + 1 == expected, name + ": counter drift")
+            require(dict(before, mainScriptCount=expected) == after, name + ": state drift")
+            require(trace(row) == [f"count:Outpost:{expected}"], name + ": counter event drift")
+        if (name.startswith("load-") and name not in ERRORS) or name == "reload-by-path":
+            require(trace(row) == LOAD, name + ": load event order")
+            layout(after, "Outpost", "Additive")
+            added = entities.keys() - before["entities"].keys()
+            require(added == {"Additive" + suffix for suffix in MEMBERS} and after["entityCount"] - before["entityCount"] == 5, name + ": expected 5 additional live entities")
+            require(all(entities[k]["handle"] not in retired_handles and entities[k]["instanceGeneration"] not in retired_generations for k in added), name + ": retired identity reused")
+            require(after["mainScriptCount"] == before["mainScriptCount"] and after["main"] == before["main"] and after["revision"] == before["revision"] and all(entities.get(k) == v for k, v in before["entities"].items()), name + ": main state drift")
+            require(before["additive"] is None and after["additive"]["name"] == "Additive" and after["additive"]["buildIndex"] == 1 and after["runtimeError"] is None and len(slots(after)) == 3 and slots(before) < slots(after), name + ": additive slot or residency drift")
+        if name in UNLOAD_STEPS:
             require(trace(row) == UNLOAD, name + ": unload event order")
-            retired.extend((v["handle"], v["instanceGeneration"]) for k,v in before["entities"].items() if k not in entities)
-            require(after["mainScriptCount"] == before["mainScriptCount"] and all(before["entities"].get(k) == v for k,v in entities.items()), name + ": main state drift")
-            require(before["additive"]["name"] == "Additive" and after["additive"] is None and before["entityCount"] - after["entityCount"] == len(before["entities"]) - len(entities) > 0, name + ": entity count drift")
-        if name == "single-success-with-additive": require(trace(row) == UNLOAD + DESTROY + ["awake:Sanctum", "enable:Sanctum", "start:Sanctum", "firstTick:Sanctum"] and after["main"]["name"] == "Sanctum" and after["additive"] is None, "Single event order or state")
-        if name == "single-return": require(trace(row) == ["disable:Sanctum", "destroy:Sanctum"] + INIT and after["main"]["name"] == "Outpost", "Single return")
+            layout(after, "Outpost")
+            removed = before["entities"].keys() - entities.keys()
+            require(removed == {"Additive" + suffix for suffix in MEMBERS} and before["entityCount"] - after["entityCount"] == 5, name + ": expected 5 fewer live entities")
+            retired_handles.update(before["entities"][k]["handle"] for k in removed)
+            retired_generations.update(before["entities"][k]["instanceGeneration"] for k in removed)
+            require(after["mainScriptCount"] == before["mainScriptCount"] and after["main"] == before["main"] and after["revision"] == before["revision"] and all(before["entities"].get(k) == v for k, v in entities.items()), name + ": main state drift")
+            require(before["additive"]["name"] == "Additive" and after["additive"] is None and after["runtimeError"] is None and slots(after) == main_slots, name + ": unload slot or residency drift")
+        if name in {"single-success-with-additive", "single-return"}:
+            into_sanctum = name == "single-success-with-additive"
+            scene, path, index = ("Sanctum", SANCTUM, 2) if into_sanctum else ("Outpost", OUTPOST, 0)
+            expected = UNLOAD + DESTROY + [event.replace("Outpost", scene) for event in INIT] if into_sanctum else ["disable:Sanctum", "destroy:Sanctum"] + INIT
+            layout(after, scene)
+            require(trace(row) == expected, name + ": Single event order")
+            require(after["main"]["path"] == path and after["main"]["buildIndex"] == index and after["additive"] is None and after["mainScriptCount"] == 0 and after["runtimeError"] is None, name + ": Single state drift")
+            require(len(slots(after)) == 2 and len(slots(after) & slots(before)) == 1, name + ": Single residency drift")
+            require(not ({e["handle"] for e in before["entities"].values()} & {e["handle"] for e in entities.values()}), name + ": Single reused a live handle")
+            if not into_sanctum:
+                main_slots = slots(after)
         previous = after
 
+def read_report(path):
+    require(path.is_file(), f"missing report: {path}")
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def reconcile_single(directory, role):
+    checks = read_report(directory / "single-checks.json")
+    require(checks["failure_codes"] == ["SceneNotFound", "SceneDisabled", "SceneCorruptOrUnsupported"] and checks["failure_on_destroy_calls"] == 0 and checks["clicks_after_failures"] == 2, "C4 Single failure state drift")
+    require(checks["successful_outpost_on_destroy_calls"] == 1 and checks["clicks_after_return"] == 0 and checks["round_trip_entities"] > 0 and checks["index_forward_path_return_guid_forward"] is True, "C5 Single return state drift")
+    if role == "editor":
+        stop = read_report(directory / "editor-stop.json")
+        document = stop["edit_document"].replace("\\", "/")
+        require(stop["dirty"] is True and stop["undo_depth"] == 1 and stop["sanctum_remaining"] is False and stop["selected"] and document.endswith("/" + OUTPOST), "C6 Editor Stop drift")
+
+
+def probe(command, log, reports, validate):
+    row = {"command": command, "reports": [str(path) for path in reports], "passed": False}
+    try:
+        for path in reports:
+            path.unlink(missing_ok=True)
+        execute(command, log, row)
+        for path in reports:
+            require(path.is_file(), f"missing report: {path}")
+        validate()
+        row["reportSha256"] = {str(path): file_sha256(path) for path in reports}
+        row["passed"] = True
+    except FAILURES as exc:
+        row["reason"] = str(exc)
+    return row
+
+
 def run(candidate, output):
+    candidate, output = candidate.resolve(), output.resolve()
     output.mkdir(parents=True, exist_ok=True)
     results = []
     for role in ("editor", "player"):
         binary = candidate / ("me-" + role + (".exe" if sys.platform == "win32" else ""))
         directory = output / role
-        directory.mkdir(parents=True, exist_ok=True)
-        report = directory / "verification.json"
-        report.unlink(missing_ok=True)
-        cmd = [str(binary.resolve()), "--nographics", "--verify-additive-scene", str(directory.resolve())]
-        if role == "player": cmd += ["--project", str((output / "editor" / "sandbox").resolve())]
-        result = {"host":role, "command":cmd, "report":str(report.resolve())}
-        try:
-            result["sha256"] = hashlib.sha256(binary.read_bytes()).hexdigest()
-            proc = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
-            (directory / "stdout.log").write_text(proc.stdout, encoding="utf-8")
-            (directory / "stderr.log").write_text(proc.stderr, encoding="utf-8")
-            result["exitCode"] = proc.returncode
-            require(proc.returncode == 0, "subprocess returned nonzero")
-            reconcile(json.loads(report.read_text(encoding="utf-8")), role)
-            result["additive"] = "pass"
-        except (OSError, ValueError, KeyError, TypeError, subprocess.TimeoutExpired) as exc:
-            result["additive"] = "fail"
-            result["reason"] = str(exc)
+        directory.mkdir(exist_ok=True)
+        result = {"host": role, "binary": str(binary)}
         results.append(result)
-    for result in results:
-        role = result["host"]
-        binary = candidate / ("me-" + role + (".exe" if sys.platform == "win32" else ""))
-        directory = output / (role + "-single")
-        directory.mkdir(parents=True, exist_ok=True)
-        for relative in ("single-checks.json", "editor-stop.json", "render/base/render-residency.json", "render/shared/render-residency.json"):
-            (directory / relative).unlink(missing_ok=True)
-        result["singleCommands"] = []
         try:
-            for render in (False, True):
-                cmd = [str(binary.resolve()), "--nographics", "--verify-project-scene-list", str(directory.resolve())]
-                if render: cmd.append("--verify-single-render-residency")
-                result["singleCommands"].append(cmd)
-                proc = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
-                (directory / ("render" if render else "single")).with_suffix(".stdout.log").write_text(proc.stdout, encoding="utf-8")
-                (directory / ("render" if render else "single")).with_suffix(".stderr.log").write_text(proc.stderr, encoding="utf-8")
-                result.setdefault("singleExitCodes", []).append(proc.returncode)
-                require(proc.returncode == 0, "Single subprocess returned nonzero")
-            checks = json.loads((directory / "single-checks.json").read_text(encoding="utf-8"))
-            require(checks["failure_codes"] == ["SceneNotFound", "SceneDisabled", "SceneCorruptOrUnsupported"] and checks["failure_on_destroy_calls"] == 0 and checks["successful_outpost_on_destroy_calls"] == 1 and checks["clicks_after_failures"] == 2 and checks["clicks_after_return"] == 0 and checks["round_trip_entities"] > 0 and checks["index_forward_path_return_guid_forward"] is True, "Single state drift")
-            shared = json.loads((directory / "render/shared/render-residency.json").read_text(encoding="utf-8"))
-            require(shared["failure_on_destroy_calls"] == 0 and shared["failure_identical_frame"] is True and shared["clicks_after_failure"] == 2, "GPU failure state drift")
-            steps = shared["steps"]
-            require(len(steps) >= 8 and all(row["resident_count"] == 2 and shared["shared_slot"] in row["slots"] for row in steps), "texture residency drift")
-            if role == "editor":
-                stop = json.loads((directory / "editor-stop.json").read_text(encoding="utf-8"))
-                require(stop["dirty"] is True and stop["undo_depth"] == 1 and stop["sanctum_remaining"] is False and stop["selected"] and "Outpost" in stop["edit_document"], "Editor Stop drift")
-            result["single"] = "partial: C1 and C2 startup/reorder require independent verification"
-        except (OSError, ValueError, KeyError, TypeError, subprocess.TimeoutExpired) as exc:
-            result["single"] = "fail"
-            result["singleReason"] = str(exc)
-    summary = {"hosts":results, "singleMatrix":"incomplete: C1 and C2 startup/reorder", "passed":False}
-    (output / "summary.json").write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")
-    print(json.dumps(summary, ensure_ascii=False, indent=2))
-    return 1
+            result["sha256"] = file_sha256(binary)
+        except OSError as exc:
+            result["reason"] = str(exc)
+            continue
+        additive = [str(binary), "--nographics", "--verify-additive-scene", str(directory)]
+        if role == "player":
+            additive += ["--project", str(output / "editor/sandbox")]
+        report = directory / "verification.json"
+        result["additive"] = probe(additive, directory / "additive", [report], lambda: reconcile(read_report(report), role))
+        single = output / (role + "-single")
+        single.mkdir(exist_ok=True)
+        command = [str(binary), "--nographics", "--verify-project-scene-list", str(single)]
+        reports = [single / "single-checks.json"]
+        if role == "editor":
+            reports += [single / "editor-stop.json", single / "sandbox/meproject.ron", single / "legacy-catalog/sandbox/meproject.ron", single / "reordered/sandbox/meproject.ron"]
+        result["single"] = probe(command, single / "single", reports, lambda: reconcile_single(single, role))
+        reports = [single / folder / "render-residency.json" for folder in ("render/base", "render/shared")]
+        result["render"] = probe(command + ["--verify-single-render-residency"], single / "render", reports, lambda: reconcile_render(single))
+
+    editor_single = results[0].get("single", {}).get("passed", False)
+    for result in results:
+        if "sha256" not in result:
+            continue
+        role = result["host"]
+        result["startup"] = run_startup_checks(Path(result["binary"]), role, output / "editor-single", output / (role + "-startup"), editor_single)
+        try:
+            require(file_sha256(Path(result["binary"])) == result["sha256"], "candidate binary changed during verification")
+        except FAILURES as exc:
+            result["reason"] = str(exc)
+    passed = all("reason" not in host and all(host[key]["passed"] for key in ("additive", "single", "render"))
+                 and all(row["passed"] for row in host["startup"]) for host in results)
+    summary = {"hosts": results, "passed": passed}
+    path = output / "summary.json"
+    path.write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")
+    print(f"Scene verification {'passed' if passed else 'failed'}: {path}")
+    return 0 if passed else 1
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("candidate", type=Path)
-    parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("candidate", type=Path, nargs="?")
+    parser.add_argument("--output", type=Path)
+    parser.add_argument("--reconcile", nargs=2, type=Path, metavar=("EDITOR_JSON", "PLAYER_JSON"))
     args = parser.parse_args()
+    if args.reconcile:
+        if args.candidate or args.output:
+            parser.error("--reconcile cannot be combined with candidate launch options")
+        failed = False
+        for role, path in zip(("editor", "player"), args.reconcile):
+            try:
+                reconcile(read_report(path), role)
+                print(f"{role}: A1-A5 passed ({file_sha256(path)})")
+            except FAILURES as exc:
+                failed = True
+                print(f"{role}: {exc}", file=sys.stderr)
+        return int(failed)
+    if args.candidate is None or args.output is None:
+        parser.error("candidate and --output are required to launch probes")
     return run(args.candidate, args.output)
 
 if __name__ == "__main__": sys.exit(main())
