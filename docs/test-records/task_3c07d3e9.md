@@ -23,3 +23,26 @@
 - `python scripts/test-verify-animator-blend-tree-2d.py -v`：退出码 0，16 项通过。样本由测试脚本构造，非生产样本。
 - `git branch -a --list '*355c47ae*'` 和同级工作树目录检查未找到程序单分支或工作树；`rg --files tmp/docs-artifacts -g '*2d*trace*.json' -g '*directional*.json'` 退出码 1，未找到生产样本。尚无生产样本路径、适配执行命令或退出码。
 - 未完成：过渡、退出截断、打断等变体每步的完整逐端真值；与 task_355c47ae 的真实 trace 格式对齐并使用生产样本验证。当前变体除 F0 独立样本外仍只校验规格列出的检查点，不能用于宣称全量验收通过。正式双端实测由 task_54e7af1f 承担。
+
+## 第三次返工
+
+- 基线 `0d09785`，规格 BT2D-04/05。改动限于 `scripts/animator_blend_tree_2d_oracle.py`、`scripts/verify-animator-blend-tree-2d.py`、`scripts/test-verify-animator-blend-tree-2d.py` 和本记录。
+- 对账现覆盖 27 序列，每份 trace 67 行。其中过渡 F0～F12、退出截断 F0～F6、打断 F0～F10 共 31 行，逐步检查夹具 Clip GUID、树角色、方向、子权重与主导、状态与原始／回环时钟、两槽姿态、过渡启停及冻结源、实收事件的 Clip、状态、tick、函数、槽与载荷顺序。保留原用户输入以识别异常轴、负零和次正规值。每端首次和重复 trace 分别通过独立真值后才进行同端及双端比较。连续量容差为 `1e-5`，离散项和事件精确比较。
+- 逐步预期使用规格给定的固定步、Clip 表和触发帧。过渡从 F8 开始，F10 的旧源 E 仍为 raw tick 10／local tick 2，目标为 D tick 2，输出 x 80.4，静默。退出截断 F6 预期 C6 → D0，打断 F9 只发 E0，F10 冻结源双槽保持 F9 捕获值，同时更新目标时钟和姿态。另补齐无中心、大扇区和缺轨的全部规范化行。
+- 小范围验证 `python -B scripts/test-verify-animator-blend-tree-2d.py -v` 退出 0，20 项通过。相同坏值写入两端时，原检查点之外的 F7、F10 等帧仍能检出连续量、子时钟、权重、冻结帧、事件增减及顺序错误。F8/F9/F10/F11 及退出／打断边界有直接规格数值断言。
+- 生产接口复查失败项。取远端 `rewrite/v2` 至 `e954c954b63f1b60f9aada2f079554a08e83345f` 后，`git grep -n -E 'verify-animator-blend-tree-2d|animator-blend-tree-2d-trace|blend_tree_2d_directional' FETCH_HEAD -- crates assets` 退出 1。任务 `task_355c47ae` 的工作树及远端分支未找到，`rg --files G:/work/github/MEgine/tmp/docs-artifacts -g '*directional*.json' -g '*2d*trace*.json'` 退出 1。当前仅验证暂定规范化接口，暂无生产 CLI、字段、夹具身份清单或生产样本执行结果。程序单交付上述产物后才能确认适配和补验规格中的异 tick rate／最短弧覆盖。正式 Editor／Player 与 Cook 由 `task_54e7af1f` 使用同批冻结 Release 执行。
+
+### 离线命令行复现
+
+原始证据位于 `G:/work/github/MEgine/tmp/docs-artifacts/task_3c07d3e9/rework-3/`，包含 `self-test.log`、`cli-pass.log`、`cli-reject.log` 及两份规范化样本。样本和身份均由 Python 自测构造。
+
+```powershell
+$o='G:/work/github/MEgine/tmp/docs-artifacts/task_3c07d3e9/rework-3'
+$s="$o/normalized-sample.json"
+$b="$o/same-wrong-sample.json"
+$i="$o/sample-identities.json"
+python -B scripts/verify-animator-blend-tree-2d.py $s $s --identities $i --editor-repeat $s --player-repeat $s
+python -B scripts/verify-animator-blend-tree-2d.py $b $b --identities $i --editor-repeat $b --player-repeat $b
+```
+
+第一条退出 0。第二条在四份输入均写入相同错误的情况下退出 1，定位 `editor.transition.F10.children[1].raw_tick`，预期 10、实际 9。该检查证明即使双端和复跑结果一致，仍要求每端符合独立真值。

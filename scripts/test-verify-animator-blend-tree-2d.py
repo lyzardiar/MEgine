@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Mutation tests for the BT2D main-sequence reconciler."""
+"""Mutation tests for BT2D fixed-step reconciliation."""
 import copy
 import importlib.util
 import unittest
@@ -20,48 +20,16 @@ def sample():
                   'canvas':{'slice':frame,'frame_guid':'frame','opacity':opacity,'x':x}}
         sent=[{'state':'Move','clip_guid':ids['clips'][n[0]],'tick':int(n[1:]),'function':n,'slot':1,'parameter':None} for n in events]
         rows.append({'step':i,'state':'Move','state_time':i/60,'normalized_time':(i%8)/8,
+                     'clip_guid':ids['clips'][dominant],'local_tick':i%m.oracle.DURATIONS[dominant],
                      'parameter_input':p,'parameter_effective':[0 if isinstance(v,str) else v for v in p],
                      'children':children,'channels':channels,'events':sent,
-                     'transition':{'edge':None,'started':False,'completed':False,'weight':None,'frozen_source':None}})
+                     'transition':{'edge':None,'started':False,'completed':False,'weight':None,'active':None,'interrupted':None,'frozen_source':None}})
     return {'weights':rows},ids
 
 def add_variants(data, ids):
-    cases={name:(list(inputs),inputs) for name,inputs in m.oracle.INPUTS.items()}; cases.update(m.oracle.ABNORMAL)
-    for name,(raw,inputs) in cases.items():
-        truth=m.oracle.case(*inputs); row=copy.deepcopy(data['weights'][0])
-        row['parameter_input']=raw; row['parameter_effective']=truth['input'][:]
-        for j,child in enumerate(row['children']):
-            child['weight']=truth['weights'][j]; child['dominant']=m.NAMES[j]==truth['dominant']
-        for slot in ('sprite','canvas'):
-            row['channels'][slot]['opacity']=truth['opacity']; row['channels'][slot]['slice']=truth['slice']
-        row['channels']['canvas']['x']=truth['x']
-        event=truth['events'][0]
-        row['events']=[{'function':event,'state':'Move','clip_guid':ids['clips'][event[0]],'tick':0,'slot':1,'parameter':None}]
-        data[name]=[row]
-    for case,(length,checkpoints) in m.CHECKPOINTS.items():
-        rows=[{'step':i} for i in range(length)]
-        for step, values in checkpoints.items():
-            row=rows[step]; children=[]
-            if 'weights' in values:
-                children=[{'weight':weight} for weight in values['weights']]
-            if 'dominant' in values:
-                children=children or [{}]
-                for child in children: child['dominant']=False
-                children[0].update(dominant=True,clip_guid=ids['clips'][values['dominant']])
-            if children: row['children']=children
-            for key in ('x','opacity','slice','sprite_opacity','sprite_slice'):
-                if key in values:
-                    slot='sprite' if key.startswith('sprite_') else 'canvas'
-                    row.setdefault('channels',{}).setdefault(slot,{})[key.removeprefix('sprite_')]=values[key]
-            if 'weight' in values: row['transition']={'weight':values['weight']}
-            for key in ('frozen_x','frozen_opacity','frozen_slice'):
-                if key in values:
-                    frozen=row.setdefault('transition',{}).setdefault('frozen_source',{'frame_guid':ids['frame_guid']})
-                    frozen[key.removeprefix('frozen_')]=values[key]
-            if 'state' in values: row['state']=values['state']
-            if 'events' in values:
-                row['events']=[{'function':n,'state':'StopClip' if n.startswith('D') else 'Move','clip_guid':ids['clips'][n[0]],'tick':int(n[1:]),'slot':1,'parameter':None} for n in values['events']]
-        data[case]=rows
+    for name, truth in m.oracle.variant_cases().items():
+        data[name] = [m.expected_row(step, row, ids) for step, row in enumerate(truth)]
+
 
 class Tests(unittest.TestCase):
     def setUp(self): self.data,self.ids=sample()
@@ -71,7 +39,7 @@ class Tests(unittest.TestCase):
         m.validate_main(self.data,self.ids,'editor'); m.validate_main(copy.deepcopy(self.data),self.ids,'player'); m.compare(self.data,copy.deepcopy(self.data))
     def test_missing_variants_are_rejected(self):
         with self.assertRaisesRegex(m.Difference, 'missing seam_positive'): m.validate(self.data,self.ids,'editor')
-    def test_variant_checkpoints_and_mutations(self):
+    def test_full_variants_and_mutations(self):
         add_variants(self.data,self.ids)
         m.validate(self.data,self.ids,'editor')
         self.data['transition'][8]['channels']['canvas']['x'] += .00002
@@ -100,8 +68,81 @@ class Tests(unittest.TestCase):
         with self.assertRaises(m.Difference): m.validate(self.data,self.ids,'editor')
     def test_frozen_source_change_rejected(self):
         add_variants(self.data,self.ids)
-        self.data['interrupt'][10]['transition']['frozen_source']['x']+=.01
+        self.data['interrupt'][10]['transition']['frozen_source']['canvas']['x']+=.01
         with self.assertRaises(m.Difference): m.validate(self.data,self.ids,'editor')
+    def test_transition_truth_matches_authored_boundaries(self):
+        rows = m.oracle.transition_cases()
+        self.assertEqual([13, 7, 11], [len(rows[name]) for name in ('transition', 'exit_truncation', 'interrupt')])
+        transition = rows['transition']
+        self.assertEqual(['C6', 'C0'], transition[6]['events'])
+        for step, x, opacity, slice_id, events in (
+            (8, 862/15, 19/30, 1, ['C2', 'D0']),
+            (9, 807/15, .65, 6, ['D1']),
+            (10, 80.4, .85, 6, []),
+            (11, 100, 1, 6, []),
+            (12, 0, .25, 2, ['E0']),
+        ):
+            with self.subTest(step=step):
+                actual = transition[step]
+                self.assertAlmostEqual(x, actual['pose'][0])
+                self.assertAlmostEqual(opacity, actual['pose'][1])
+                self.assertEqual((slice_id, events), (actual['pose'][2], actual['events']))
+        self.assertEqual(['C6', 'D0'], rows['exit_truncation'][6]['events'])
+        interrupted = rows['interrupt']
+        self.assertEqual(interrupted[9]['frozen'], interrupted[10]['frozen'])
+        self.assertAlmostEqual(interrupted[9]['pose'][0], 8877/225)
+        self.assertAlmostEqual(interrupted[9]['pose'][1], 163/300)
+        self.assertAlmostEqual(interrupted[10]['pose'][0], 5769/225)
+        self.assertAlmostEqual(interrupted[10]['pose'][1], 131/300)
+        self.assertEqual(2, interrupted[10]['pose'][2])
+
+    def test_both_hosts_same_wrong_noncheckpoint_step_rejected(self):
+        add_variants(self.data, self.ids)
+        mutations = (
+            ('transition', 7, ('channels', 'canvas', 'x'), 42, 'channels.canvas.x'),
+            ('transition', 10, ('children', 1, 'raw_tick'), 9, r'children\[1\].raw_tick'),
+            ('transition', 10, ('children', 1, 'weight'), .9, r'children\[1\].weight'),
+            ('transition', 10, ('transition', 'active', 'target_tick'), 1, 'transition.active.target_tick'),
+            ('exit_truncation', 2, ('events',), [], 'events'),
+            ('exit_truncation', 5, ('channels', 'sprite', 'opacity'), .2, 'channels.sprite.opacity'),
+            ('interrupt', 7, ('state_time',), 6/60, 'state_time'),
+            ('interrupt', 10, ('transition', 'frozen_source', 'sprite', 'slice'), 2, 'frozen_source.sprite.slice'),
+            ('interrupt', 10, ('events',), copy.deepcopy(self.data['interrupt'][9]['events']), 'events'),
+        )
+        for case, step, keys, bad, field in mutations:
+            with self.subTest(case=case, step=step, keys=keys):
+                editor = copy.deepcopy(self.data)
+                target = editor[case][step]
+                for key in keys[:-1]:
+                    target = target[key]
+                target[keys[-1]] = bad
+                player = copy.deepcopy(editor)
+                m.compare(editor, player)
+                for label, host in [('editor', editor), ('player', player)]:
+                    with self.assertRaisesRegex(m.Difference, rf'{label}\.{case}\.F{step}\..*{field}'):
+                        m.validate(host, self.ids, label)
+
+    def test_shared_event_order_error_rejected(self):
+        add_variants(self.data, self.ids)
+        for case, step in [('transition', 6), ('transition', 8), ('exit_truncation', 6)]:
+            with self.subTest(case=case, step=step):
+                editor = copy.deepcopy(self.data)
+                editor[case][step]['events'].reverse()
+                player = copy.deepcopy(editor)
+                m.compare(editor, player)
+                for label, host in [('editor', editor), ('player', player)]:
+                    with self.assertRaisesRegex(m.Difference, rf'{label}\.{case}\.F{step}\.events'):
+                        m.validate(host, self.ids, label)
+
+    def test_boundary_inputs_cannot_be_rounded_to_zero(self):
+        add_variants(self.data, self.ids)
+        for case in ('negative_zero', 'subnormal'):
+            with self.subTest(case=case):
+                editor = copy.deepcopy(self.data)
+                editor[case][0]['parameter_input'][0] = 0.0
+                with self.assertRaisesRegex(m.Difference, 'parameter_input'):
+                    m.validate(editor, self.ids, 'editor')
+
     def test_missing_step(self): self.data['weights'].pop(2); self.reject()
     def test_duplicate_step(self): self.data['weights'][3]['step']=2; self.reject()
     def test_continuous_outside_tolerance(self): self.data['weights'][2]['channels']['canvas']['x']+=.00002; self.reject()
