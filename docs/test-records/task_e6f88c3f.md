@@ -24,6 +24,8 @@ cargo run --locked --offline -q -p me-editor --bin me-editor -- --nographics --v
 
 首次运行编译完成，Windows Debug 主线程栈溢出，退出 `-1073741571`。诊断用 VS Build Tools 的 `editbin /NOLOGO /STACK:8388608 <Debug Editor 临时副本>`，再对临时副本执行 `--nographics --verify-localization tmp/docs-artifacts/task_e6f88c3f/stack-diagnostic`，两条命令均退出 0。诊断报告保存于主工作区 `tmp/docs-artifacts/task_e6f88c3f/stack-diagnostic/editor_localization.json`，SHA-256 `37a994f37c8e9a2e801c6e9eb9557e9738f9606c9902f5c2c8dfabe39465de6a`。
 
+修复提交 `7fcf6d7` 使用上述标准 Cargo 命令复验，退出 **0**，`failures` 为 `[]`。正式报告位于主工作区 `tmp/docs-artifacts/task_e6f88c3f/editor/editor_localization.json`，SHA-256 `37a994f37c8e9a2e801c6e9eb9557e9738f9606c9902f5c2c8dfabe39465de6a`，与诊断报告一致。验证用临时项目已自动清理。
+
 - GameToolbar 覆盖 220～800 px 全部 581 个整数宽度，失败 0，最大横向溢出 0 px，零重叠、零圆角细条、零命中遗漏。
 - 880×640 工作区的 Inspector 实测外宽 200 px、内宽 184 px。StringTable、UiText、LocaleDropdown 的未绑定和绑定状态均通过；全组零溢出、零重叠、零命中遗漏、零未命名展示子节点。UiText 的 1 条细线为 0 圆角。未绑定时发现两个 `::Disabled` 展示名，绑定后两个 `::ic` 实际命中均解析到对应 Ping／Clear 动作。
 
