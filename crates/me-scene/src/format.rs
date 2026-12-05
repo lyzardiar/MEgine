@@ -39,6 +39,8 @@ mod audio_tests;
 pub use crate::skinning_3d::SerializedSkinnedMesh3D;
 pub(crate) mod camera_follow;
 pub(crate) mod camera_stack;
+#[cfg(test)]
+mod render_texture_tests;
 pub(crate) mod lod_group;
 pub(crate) mod composite_2d;
 pub use composite_2d::SerializedCompositeMember2D;
@@ -158,7 +160,7 @@ pub type SerializedUiButton = UiButton;
 pub type SerializedRectMask2D = RectMask2D;
 pub type SerializedUiMask = UiMask;
 
-pub const SCENE_SCHEMA_VERSION: u32 = 57;
+pub const SCENE_SCHEMA_VERSION: u32 = 58;
 
 #[derive(Component, Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct SceneName(pub String);
@@ -429,6 +431,8 @@ pub struct EntityRecord {
     pub shared_sprite_skeleton_2d: Option<SharedSpriteSkeleton2D>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub localized_text: Option<crate::LocalizedTextBinding>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub camera_target_texture: Option<crate::CameraTargetTexture>,
 }
 
 #[derive(
@@ -649,6 +653,7 @@ fn snapshot_record(world: &World, row: <SceneRecordData as QueryData>::Item<'_, 
         sprite_mask_2d: world.get::<SerializedSpriteMask2D>(e).cloned(),
         ui_text_links: world.get::<UiTextLinks>(e).cloned(),
         localized_text: world.get::<crate::LocalizedTextBinding>(e).cloned(),
+        camera_target_texture: world.get::<crate::CameraTargetTexture>(e).cloned(),
         lod_group: world.get::<me_render::LodGroup>(e).map(|group| lod_group::capture(world, group, target_id)),
         composite_collider_2d: world.get::<CompositeCollider2D>(e).copied(),
         composite_member_2d: world.get::<CompositeMember2D>(e).map(|member| composite_2d::capture(world, *member, target_id)),
@@ -777,7 +782,8 @@ pub fn instantiate_prefab_with_map(world: &mut World, prefab: &PrefabAsset, root
 
 /// Prepare canonical RON for a destination, or return `None` to keep an unchanged text scene's bytes.
 pub fn prepare_scene_ron_save(path: &Path, scene: &SceneAsset) -> Result<Option<String>, SceneFormatError> {
-    let scene = scene_for_save(scene)?;
+    let mut scene = scene_for_save(scene)?;
+    crate::render_texture_binding::refresh_for_save(path, &mut scene);
     let text = ron::ser::to_string_pretty(scene.as_ref(), ron::ser::PrettyConfig::default())?;
     let preserve_bytes = scene.entities.iter().any(|record| record.ui_text.is_some()) && upgrade::matches_existing_scene_ron(path, &text);
     Ok((!preserve_bytes).then_some(text))
@@ -793,7 +799,7 @@ pub fn save_scene_ron(path: &Path, scene: &SceneAsset) -> Result<(), SceneFormat
 }
 
 pub fn load_scene_ron(path: &Path) -> Result<SceneAsset, SceneFormatError> {
-    decode_scene_ron(&std::fs::read_to_string(path)?)
+    decode_scene_ron(&std::fs::read_to_string(path)?).map(|scene| crate::render_texture_binding::backfill_for_load(path, scene))
 }
 
 pub(crate) fn decode_scene_ron(text: &str) -> Result<SceneAsset, SceneFormatError> {
