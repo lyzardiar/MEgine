@@ -25,6 +25,7 @@ fn is_binary_scene(path: &Path) -> bool {
 impl EditorState {
     pub fn select_entity(&mut self, entity: Option<me_ecs::Entity>, app: &App) {
         self.prefab_asset_focus = false;
+        if !self.inspector_locked && matches!(self.focus_panel, crate::state::FocusPanel::Scene | crate::state::FocusPanel::Hierarchy) { self.render_texture.draft = None; }
         if matches!(self.focus_panel, crate::state::FocusPanel::Scene | crate::state::FocusPanel::Hierarchy) { self.rule_tile.show_inspector = false; self.skin2d.inspect_asset = false; crate::inspector_panel::tile_inspector_actions::input::leave_inspector(self); }
         if self.selected != entity {
             self.particle_preview.reset_3d_context(app, self.selected);
@@ -56,7 +57,7 @@ impl EditorState {
             if self.open_menu == crate::state::OpenMenu::CanvasPicker
                 && self.canvas_picker.as_deref().is_some_and(crate::inspector_standard_control_actions::is_scrollbar_picker) { self.close_menus(); }
             crate::inspector_panel::prefab::prefab_ops::on_selection(self, app);
-            if matches!(self.open_menu, crate::state::OpenMenu::PhysicsBodies | crate::state::OpenMenu::Physics3dLayers | crate::state::OpenMenu::Composite2DPicker | crate::state::OpenMenu::Skin3dPicker) || crate::inspector_camera_follow_2d::picker::is_open(self) || crate::inspector_font_ui::picker::active(self) { self.close_menus(); }
+            if matches!(self.open_menu, crate::state::OpenMenu::PhysicsBodies | crate::state::OpenMenu::Physics3dLayers | crate::state::OpenMenu::Composite2DPicker | crate::state::OpenMenu::Skin3dPicker) || crate::render_texture_actions::is_open(self) || crate::inspector_camera_follow_2d::picker::is_open(self) || crate::inspector_font_ui::picker::active(self) { self.close_menus(); }
             self.insp_scroll = 0.0;
             self.canvas_controls.focus = None;
             self.script_ui.reveal.set(None);

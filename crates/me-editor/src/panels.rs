@@ -180,7 +180,7 @@ fn build_hierarchy_section(tree: &mut UiTree, app: &mut App, state: &EditorState
         else { None });
         let lighting_badges = crate::lighting_2d_panel::hierarchy_badges(app, state, e, active);
         let group_badge = app.world.get::<me_scene::CanvasGroup>(e).map(|group| crate::inspector_canvas_group::hierarchy_badge(*group, w < 220.0));
-        nodes.insert(e, HierNode { name, icon, color, active, prefab: crate::inspector_panel::prefab::hierarchy_mark(app, e), type_tags, image_mask: app.world.get::<me_scene::UiMask>(e).is_some(), rect_mask: app.world.get::<me_scene::RectMask2D>(e).is_some(), badge, lighting_badges, camera_follow_badge: crate::inspector_camera_follow_2d::has_badge(app, e), group_badge, font_issue: crate::inspector_font_ui::hierarchy_issue(app, e), controls: crate::inspector_canvas_controls::badges(&app.world, e).into_iter().chain(crate::inspector_standard_controls::badges(&app.world, e)).collect(), children: Vec::new() });
+        nodes.insert(e, HierNode { name, icon, color, active, prefab: crate::inspector_panel::prefab::hierarchy_mark(app, e), type_tags, image_mask: app.world.get::<me_scene::UiMask>(e).is_some(), rect_mask: app.world.get::<me_scene::RectMask2D>(e).is_some(), badge, lighting_badges, camera_follow_badge: crate::inspector_camera_follow_2d::has_badge(app, e), group_badge, font_issue: crate::inspector_font_ui::hierarchy_issue(app, e), controls: crate::inspector_canvas_controls::badges(&app.world, e).into_iter().chain(crate::inspector_standard_controls::badges(&app.world, e)).chain(crate::inspector_drag_drop::badges(&app.world, e)).collect(), children: Vec::new() });
         match app.world.get::<ParentEntity>(e) {
             Some(p) => parent_of.push((e, p.0)),
             None => roots.push(e),

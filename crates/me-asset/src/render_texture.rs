@@ -237,6 +237,11 @@ impl RenderTextureAssetIndex {
         source.ok_or_else(|| RenderTextureError::MissingRenderTexture(identifier.into()))
     }
 
+    /// Name identity also includes structurally valid descriptors with conflicting GUIDs.
+    pub fn name_in_use(&self, name: &str, except_path: Option<&str>) -> bool {
+        self.by_name.get(name).is_some_and(|paths| paths.iter().any(|path| Some(path.as_str()) != except_path))
+    }
+
     pub fn validate_all(&self) -> impl Iterator<Item = (&str, RenderTextureError)> {
         self.by_path.iter().filter_map(|(path, entry)| self.checked_source(entry).err().map(|error| (path.as_str(), error)))
     }

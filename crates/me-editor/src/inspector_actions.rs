@@ -144,6 +144,8 @@ pub fn handle_inspector_command(
         "OpenColor_Camera" => Some(ColorTarget::CameraClear),
         id => crate::canvas_color::CanvasColor::from_trigger(id).map(ColorTarget::Canvas),
     } {
+        if matches!(target, ColorTarget::Canvas(crate::canvas_color::CanvasColor::DropZone(_)))
+            && state.inspected_entity().is_none_or(|e| !crate::inspector_drag_drop_actions::editable(state, e) || app.world.get::<me_scene::UiDropZone>(e).is_none()) { return true; }
         if state.open_menu == OpenMenu::ColorPicker && state.color_target.as_ref() == Some(&target) {
             state.open_menu = OpenMenu::None;
         } else {

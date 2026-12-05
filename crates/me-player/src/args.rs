@@ -9,6 +9,7 @@ Usage: me-player [--project DIR] [--scene PATH] [--width PIXELS] [--height PIXEL
                  [--headless-capture [PNG]] [--frame-debug-capture DIR [--replay-step N] [--no-gpu-timestamps]]
                  [--animator-step-events JSON]
                  [--nographics --scene FIXTURE --animator-blend-tree-1d-trace DIR]
+                 [--nographics --scene FIXTURE --animator-blend-tree-2d-directional-trace DIR]
                  [--static-mesh-lod-plan JSON]
                  [--frames N] [--particle-2d-collision-report JSON]
                  [--particles-3d-report JSON]
@@ -46,6 +47,7 @@ Omit --frames to replay all checkpoints. An optional PNG captures the final chec
        me-player --nographics --project COOKED_DIR --rigidbody-2d-interpolation-report DIR
        me-player --nographics --project COOKED_DIR --physics-2d-mvp-report JSON
        me-player --verify-additive-scene DIR [--project VERIFICATION_PROJECT]
+       me-player --prepare-additive-package-fixture DIR
        me-player --project DIR [--scene PATH] [--nographics] [--width PIXELS] [--height PIXELS]
                  --canvas-screen-reader-script RON --canvas-screen-reader-report JSON [--canvas-screen-reader-evidence]
 Relative scene paths start at --project (default: current directory).
@@ -216,7 +218,7 @@ impl Options {
                 "--sprite-skin-report" => options.sprite_skin_report = Some(value()?.into()),
                 "--animator-step-events" => options.animator_step_events = Some(value()?.into()),
                 "--canvas-sprite-swap-report" => options.canvas_sprite_swap_report = Some(value()?.into()),
-                "--animator-blend-tree-1d-trace" => {
+                "--animator-blend-tree-1d-trace" | "--animator-blend-tree-2d-directional-trace" => {
                     let dir = value()?;
                     if dir.is_empty() || options.animator_blend_tree_1d_trace.is_some() { return Err(format!("{flag} requires one output directory")); }
                     options.animator_blend_tree_1d_trace = Some(dir.into());

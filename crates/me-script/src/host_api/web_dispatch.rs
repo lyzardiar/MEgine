@@ -5,6 +5,7 @@ mod components;
 use super::{HostBridge, LOGS_PER_FRAME, MAX_TEXT_BYTES, staging::{EntitySnapshot, Snapshot, StagedOp}, truncate_utf8};
 use crate::{CanvasGroupWrite, ScriptLogLevel, web_vm::HostCall};
 use crate::web_value::*;
+use js_sys::Array;
 use me_ecs::{Entity, LocalTransform};
 use wasm_bindgen::{JsValue, closure::Closure};
 
@@ -36,7 +37,7 @@ pub(crate) fn bridge(host: &HostBridge) -> Closure<HostCall> {
             return Ok(optional_entity(snapshot.names.get(&string(&target)?).copied()));
         }
         let writing = op.starts_with("set") || matches!(op.as_str(), "snapCameraFollow" | "consumeCanvasInput");
-        let scoped = op.contains("CanvasGroup") || op.contains("ImageFill") || op.contains("CameraFollow") || matches!(op.as_str(), "setSliderValue" | "setToggleOn" | "setDropdownValue" | "setDropdownOptions");
+        let scoped = crate::drag_drop::is_write(&op) || matches!(op.as_str(), "getDragSource" | "getDropZone") || op.contains("CanvasGroup") || op.contains("ImageFill") || op.contains("CameraFollow") || matches!(op.as_str(), "setSliderValue" | "setToggleOn" | "setDropdownValue" | "setDropdownOptions");
         let parsed = if scoped && token == 0 && target.is_undefined() {
             Err(type_error("ME API requires an explicit entity target"))
         } else if op.contains("CameraFollow") && target.is_null() {
@@ -111,6 +112,17 @@ fn read(op: &str, state: Option<&EntitySnapshot>) -> JsResult<JsValue> {
         "getHingeJoint2D" => state.and_then(|entry| entry.hinge_joint.as_deref()).map_or(Ok(JsValue::NULL), components::hinge)?,
         "isGrounded2D" => state.and_then(|entry| entry.body_motion).is_some_and(|motion| motion.grounded).into(),
         "getCanvasSize" => or_null(state.and_then(|entry| entry.canvas_size).map(array)),
+        "getDragSource" => {
+            let Some(source) = state.and_then(|entry| entry.drag_source.as_ref()) else { return Ok(JsValue::NULL); };
+            object([("enabled", source.enabled.into()), ("interactable", source.interactable.into()), ("channel", source.channel.as_str().into()),
+                ("payloadTag", source.payload_tag.as_str().into()), ("payloadQuantity", source.payload_quantity.into())])?
+        }
+        "getDropZone" => {
+            let Some(zone) = state.and_then(|entry| entry.drop_zone.as_ref()) else { return Ok(JsValue::NULL); };
+            let channels: Array = zone.accepted_channels.iter().map(|channel| JsValue::from_str(channel)).collect();
+            object([("enabled", zone.enabled.into()), ("interactable", zone.interactable.into()), ("acceptedChannels", channels.into()),
+                ("allowSelfDrop", zone.allow_self_drop.into()), ("dropCount", zone.drop_count.into())])?
+        }
         "getCanvasGroupAlpha" => or_null(state.and_then(|entry| entry.canvas_group).map(|group| group.alpha)),
         "getCanvasGroupInteractable" => or_null(state.and_then(|entry| entry.canvas_group).map(|group| group.interactable)),
         "getCanvasGroupBlocksRaycasts" => or_null(state.and_then(|entry| entry.canvas_group).map(|group| group.blocks_raycasts)),
@@ -126,6 +138,30 @@ fn write(op: &str, target: Option<Entity>, value: &JsValue, notify: &JsValue, sn
     let present = target.filter(|target| snapshot.entities.contains_key(target));
     let stable_id = |target| snapshot.entities.get(&target)?.stable_id;
     let command = match op {
+        op if crate::drag_drop::is_write(op) => {
+            use crate::ScriptCanvasDragWrite::*;
+            let (command, source) = match op {
+                "setDragSourceInteractable" => (SourceInteractable(boolean(value)?), true),
+                "setDragChannel" => (Channel(string(value)?), true),
+                "setDragPayload" => {
+                    let quantity = number(notify)?;
+                    if quantity.fract() != 0.0 || !(0.0..=f64::from(u32::MAX)).contains(&quantity) {
+                        return Err(type_error("payload quantity must be an unsigned 32-bit integer"));
+                    }
+                    (Payload { tag: string(value)?, quantity: quantity as u32 }, true)
+                }
+                "setDropZoneInteractable" => (ZoneInteractable(boolean(value)?), false),
+                "setDropZoneChannels" => {
+                    if !Array::is_array(value) { return Err(type_error("expected an array of channel names")); }
+                    let channels = Array::from(value).iter().map(|name| string(&name)).collect::<JsResult<_>>()?;
+                    (ZoneChannels(channels), false)
+                }
+                _ => unreachable!("validated Canvas drag operation"),
+            };
+            present.filter(|entity| snapshot.entities.get(entity).is_some_and(|entry| {
+                if source { entry.drag_source.is_some() } else { entry.drop_zone.is_some() }
+            })).map(|entity| StagedOp::CanvasDrag(entity, command))
+        }
         "setCanvasGroupAlpha" => present.zip(Some(CanvasGroupWrite::Alpha(number(value)? as f32))).map(|(target, write)| StagedOp::CanvasGroup(target, write)),
         "setCanvasGroupInteractable" | "setCanvasGroupBlocksRaycasts" | "setCanvasGroupIgnoreParentGroups" => {
             let flag = boolean(value)?;

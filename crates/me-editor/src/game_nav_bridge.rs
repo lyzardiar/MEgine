@@ -29,6 +29,14 @@ impl EditorInputController {
             if !game_owned && was_game_key && (!pressed || repeat) { return true; }
         }
         if game_owned {
+            // Resolve earlier pointer movement before Escape can cancel its drag.
+            if state.game_captured() && pressed && !repeat && code == Some(NativeKey::Escape) && !state.game_input.pointer.is_empty() {
+                state.flush_game_pointer(app);
+                if !state.game_captured() {
+                    if let Some(event) = event { state.game_input.actions.event(&mut app.world, event, true, |_, _| Default::default()); }
+                    return true;
+                }
+            }
             let editing = state.game_editing(app);
             let listening = state.game_input.actions.listening(&app.world);
             let conflict_escape = code == Some(NativeKey::Escape) && !shift && !ctrl && !alt && !super_key
@@ -171,11 +179,10 @@ impl EditorState {
             }
             let editing = self.game_editing(app);
             let escape = input.keys_just_pressed.contains(&KeyCode::Escape);
-            let output = app.world.resource_scope(|world, mut canvas: me_ecs::Mut<CanvasRuntime>| {
-                let output = canvas.route_nav_input_with_a11y(world, &input, |canvas, world, output| dispatch(self, canvas, world, output));
-                if escape && editing && output.cancel_consumed && canvas.focused_input().is_none() { canvas.set_input_focus(world, None); }
-                output
+            let mut output = app.world.resource_scope(|world, mut canvas: me_ecs::Mut<CanvasRuntime>| {
+                canvas.route_nav_input_with_a11y(world, &input, |canvas, world, output| dispatch(self, canvas, world, output))
             });
+            if escape && output.cancel_consumed { output.consumption.keys.insert(KeyCode::Escape); }
             let mut feedback = CanvasActionFeedback::from_canvas(app.world.resource::<CanvasRuntime>(), false, output.consumption.clone());
             feedback.text_editing |= editing;
             if output.canvas_cancel == Some(CanvasCancelSource::Escape) { feedback.nav.keys.insert(KeyCode::Escape); }
@@ -194,7 +201,7 @@ impl EditorState {
             if output.layout_changed && let Some(view) = app.world.resource::<CanvasRuntime>().frame().view() {
                 self.sync_game_slot(app, view.viewport.window_slot);
             }
-            if output.canvas_cancel == Some(CanvasCancelSource::Escape) {
+            if output.canvas_cancel == Some(CanvasCancelSource::Escape) && !output.cancel_consumed {
                 self.release_game_input();
                 self.flush_game_pointer(app);
             }

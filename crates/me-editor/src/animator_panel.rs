@@ -484,7 +484,7 @@ fn build_graph_canvas(
         tree.add_child(card, hdr);
 
         let body = kit::row(tree, format!("{id}::b"), 22.0, 4.0, [8.0, 8.0]);
-        let clip_short = if state.animator2d.active.is_some() && st.blend_tree_1d.is_some() { "1D Blend Tree" } else if state.animator2d.active.is_some() { st.motion_2d.as_ref().map_or("Empty Pose", |m| m.path.rsplit('/').next().unwrap_or(&m.path)) } else { st.motion.rsplit('/').next().unwrap_or(&st.motion) };
+        let clip_short = if state.animator2d.active.is_some() && st.blend_tree_2d_directional.is_some() { "2D Directional" } else if state.animator2d.active.is_some() && st.blend_tree_1d.is_some() { "1D Blend Tree" } else if state.animator2d.active.is_some() { st.motion_2d.as_ref().map_or("Empty Pose", |m| m.path.rsplit('/').next().unwrap_or(&m.path)) } else { st.motion.rsplit('/').next().unwrap_or(&st.motion) };
         let sub = kit::text_grow(tree, format!("{id}::m"), clip_short, 10.0, pk::TEXT, FontKind::Mono);
         tree.add_child(body, sub);
         tree.add_child(card, body);

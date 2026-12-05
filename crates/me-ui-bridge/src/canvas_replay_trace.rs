@@ -16,6 +16,7 @@ pub struct CanvasTrace {
     values: u32,
     submits: u32,
     missing: u32,
+    drag_sequence: u64,
 }
 
 impl CanvasTrace {
@@ -80,6 +81,8 @@ impl CanvasTrace {
 
     pub fn step(&mut self, world: &World, [width, height]: [u32; 2], index: usize) {
         let runtime = world.resource::<CanvasRuntime>();
+        for line in runtime.canvas_drag_trace_after(&mut self.drag_sequence) { println!("{line}"); }
+        for line in runtime.canvas_drag_trace_step(world, index, crate::MOUSE_POINTER_ID) { println!("{line}"); }
         let focus = runtime.focused_entity();
         let entity = focus_label(world, focus);
         let mode = runtime.focus_state();

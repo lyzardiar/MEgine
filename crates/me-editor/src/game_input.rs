@@ -153,12 +153,25 @@ impl EditorState {
         self.sync_game_lifecycle(app);
         for (action, position, slot) in std::mem::take(&mut self.game_input.pointer) {
             if action == PointerAction::Cancel {
-                app.world.resource_scope(|world, mut canvas: me_ecs::Mut<CanvasRuntime>| canvas.focus_lost(world));
+                let window_lost = !self.game_input.window_accepts_input();
+                app.world.resource_scope(|world, mut canvas: me_ecs::Mut<CanvasRuntime>| {
+                    // Window focus loss owns the reason; other capture releases are host cancels.
+                    if window_lost { canvas.focus_lost(world); }
+                    let _ = canvas.handle_pointer(world, None, action);
+                    if !window_lost { canvas.focus_lost(world); }
+                });
                 *app.world.resource_mut::<GameInputState>() = GameInputState::default();
                 self.game_input.last_hit = None;
             } else if self.game_live() {
-                if matches!(action, PointerAction::Press(_) | PointerAction::Release(_)) && !self.game_input.actions.pending_keys.is_empty() {
+                let escape_pending = self.game_input.key_presses.contains(&KeyCode::Escape);
+                if escape_pending || matches!(action, PointerAction::Press(_) | PointerAction::Release(_)) && !self.game_input.actions.pending_keys.is_empty() {
                     self.publish_game_input(app, 0.0, self.game_captured(), None, |_, _, _, _| {});
+                }
+                if !self.game_captured() && let PointerAction::Press(button) | PointerAction::Release(button) = action {
+                    // A queued edge can outlive capture when the preceding Escape exits Game.
+                    let event = me_ui_bridge::canvas_replay::CanvasEvent::MouseButton(button, matches!(action, PointerAction::Press(_)));
+                    self.game_input.actions.event(&mut app.world, event, true, |_, _| Default::default());
+                    continue;
                 }
                 let Some(event) = self.route_game_action_pointer(app, slot, position, action) else { continue };
                 observe(&app.world, &event);
@@ -358,6 +371,23 @@ impl EditorState {
         self.game_input.pointer.push((PointerAction::Cancel, None, UiRect::default()));
     }
 
+    pub(crate) fn game_stop_press(&self, tree: &UiTree, cursor: [f32; 2], button: winit::event::MouseButton, edge: winit::event::ElementState) -> bool {
+        // Let the toolbar stop Play before the host dispatches capture cancellation.
+        self.is_playing && edge.is_pressed() && button == winit::event::MouseButton::Left
+            && matches!(hover_name(tree, cursor[0], cursor[1]).as_str(), "PlayButton" | "StopButton")
+    }
+
+    pub(crate) fn stop_game_input(&mut self, app: &mut App) {
+        self.release_game_input();
+        self.game_input.pointer.clear();
+        self.game_input.last_hit = None;
+        *app.world.resource_mut::<GameInputState>() = GameInputState::default();
+        // Discard the Play interaction state and queued cancels before snapshot restore.
+        let mut canvas = app.world.resource_mut::<CanvasRuntime>();
+        canvas.reset_interaction();
+        canvas.take_pointer_cancels();
+    }
+
     pub(crate) fn game_pointer(&mut self, tree: &UiTree, cursor: [f32; 2], action: PointerAction) -> bool {
         let inside = game_view_hit(tree, cursor);
         if !self.game_live() || !self.game_input.window_accepts_input() { return false; }
@@ -446,6 +476,9 @@ impl crate::NativeEditorRunner {
                 }
                 if self.editor_state.focused_input == crate::state::FocusedInput::CameraStackSearch {
                     return crate::workspace::find_rect(tree, crate::inspector_camera_stack_2d::SEARCH).map(|r| [r.x, r.y, r.width, r.height]);
+                }
+                if crate::render_texture_actions::is_open(&self.editor_state) {
+                    return crate::workspace::find_rect(tree, crate::render_texture_actions::SEARCH).map(|r| [r.x, r.y, r.width, r.height]);
                 }
                 if crate::inspector_camera_follow_2d::picker::is_open(&self.editor_state) {
                     return crate::workspace::find_rect(tree, crate::inspector_camera_follow_2d::picker::SEARCH).map(|r| [r.x, r.y, r.width, r.height]);
