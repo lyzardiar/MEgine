@@ -66,7 +66,7 @@ struct EntityAudioV25 {
     sprite_skin_2d: Option<super::SpriteSkinV49>,
     camera_follow_2d: Option<SerializedCameraFollow2D>,
     audio_source: Option<AudioSourceV51>,
-    audio_listener: Option<SerializedAudioListener>,
+    audio_listener: Option<super::common::AudioListenerUnit>,
     /// Authored ID for an in-memory snapshot keyed by ECS handles.
     #[doc(hidden)]
     #[rkyv(with = rkyv::with::Skip)]
@@ -151,7 +151,7 @@ pub(in crate::format) fn decode_bin_v25_audio(payload: &[u8]) -> Result<SceneAss
             fixed_joint_3d: None,
             hinge_joint_3d: None,
             audio_source: row.audio_source.map(Into::into),
-            audio_listener: row.audio_listener,
+            audio_listener: row.audio_listener.map(Into::into),
             snapshot_record_id: row.snapshot_record_id,
             prefab_link: None,
         }).collect(),
