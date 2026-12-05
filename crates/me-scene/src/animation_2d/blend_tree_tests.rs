@@ -53,6 +53,10 @@ impl Fixture {
             }
         }
         edit(&mut graph);
+        Self::from_graph(project, graph, |_, _, _| {})
+    }
+
+    fn from_graph(project: Project, graph: AnimatorController, prepare: impl FnOnce(&Project, &mut World, Entity)) -> Self {
         let file = "Tree.controller.ron";
         let guid = project.asset(file, &ron::to_string(&graph).unwrap(), ImporterKind::AnimatorController);
         let mut app = App::new();
@@ -67,6 +71,7 @@ impl Fixture {
         component.set_binding(1, Some(RuntimeAnimationTarget2D::bind(player)));
         component.set_binding(2, Some(RuntimeAnimationTarget2D::bind(image)));
         app.world.entity_mut(player).insert(component);
+        prepare(&project, &mut app.world, player);
         host(&project, &mut app, false);
         start(&project, &mut app);
         Self { _project: project, app, player, image }
@@ -337,4 +342,133 @@ fn directional_runtime_conflicting_tree_uses_fallback() {
     fixture.tick();
     assert_eq!(fixture.runtime().blend_tree_diagnostics().len(), 1);
     assert!(fixture.runtime().assets().validate_packaged_motions().unwrap_err().contains("conflicts"));
+}
+
+const AUTHOR_BONE_ANGLE: f32 = 150.0;
+
+fn directional_sampling_fixture() -> Fixture {
+    use me_anim::controller::{AnimatorParam, BlendTree2DDirectional, BlendTreeDirection2D};
+    use me_asset::{JointPose2D, SpriteRig2DAsset};
+    use me_render::sprite_skin::{SpriteRigAssets2D, SpriteSkin2D, resolved_sprite_rig_2d};
+
+    let project = Project::new();
+    let child = |name: &str, ticks_per_second, duration_ticks, angle: Option<f32>| {
+        let tracks = angle.map(|rotation_deg| track(1, TrackProperty2D::BonePose2D(1),
+            [(0, TrackValue2D::BonePose2D(JointPose2D { rotation_deg, ..Default::default() }))]));
+        project.clip(&format!("{name}.anim2d.ron"), &AnimationClip2D { name: name.into(), ticks_per_second, duration_ticks,
+            tracks: tracks.into_iter().collect(), ..Default::default() })
+    };
+    let mut graph = AnimatorController::default();
+    graph.states.truncate(1);
+    graph.transitions.clear();
+    graph.default_state = "Move".into();
+    graph.parameters = ["MoveX", "MoveY"].map(|name| AnimatorParam { name: name.into(), value: AnimatorParamValue::Float(0.0) }).into();
+    let state = &mut graph.states[0];
+    state.name = "Move".into();
+    state.looping = true;
+    state.blend_tree_2d_directional = Some(BlendTree2DDirectional {
+        parameter_x: "MoveX".into(), parameter_y: "MoveY".into(), center: Some(child("C", 30, 2, None)),
+        directions: vec![BlendTreeDirection2D { x: 1.0, y: 0.0, clip: child("E", 60, 8, Some(174.0)) },
+            BlendTreeDirection2D { x: 0.0, y: 1.0, clip: child("N", 120, 5, Some(-174.0)) }],
+    });
+
+    Fixture::from_graph(project, graph, |project, world, player| {
+        let mut rig = SpriteRig2DAsset::default();
+        rig.skeleton.joints[0].bind_pose.rotation_deg = AUTHOR_BONE_ANGLE;
+        rig.mesh.source_sprite_guid = AssetGuid::from_hash(b"directional-probe-sprite");
+        rig.mesh.source_sprite_slice_id = 4;
+        let file = "Probe.spriterig.ron";
+        let guid = project.asset(file, &ron::to_string(&rig).unwrap(), ImporterKind::SpriteRig2D);
+        world.get_mut::<SpriteRenderer>(player).unwrap().sprite_guid = Some(rig.mesh.source_sprite_guid);
+        world.entity_mut(player).insert(SpriteSkin2D { rig_guid: Some(guid), rig_path: format!("assets/{file}"), ..Default::default() });
+        SpriteRigAssets2D::sync(world, &project.0);
+        let rig = resolved_sprite_rig_2d(world, player).expect("probe rig must resolve before F0");
+        assert_eq!(rig.asset().skeleton.joints[0].bind_pose.rotation_deg, AUTHOR_BONE_ANGLE);
+    })
+}
+
+fn directional_input(fixture: &mut Fixture, [x, y]: [f32; 2]) {
+    fixture.set(|graph| { graph.set_float("MoveX", x); graph.set_float("MoveY", y); });
+}
+
+fn bone_override_angle(fixture: &Fixture) -> Option<f32> {
+    use me_render::sprite_skin::SpriteSkinPose2D;
+    Some(fixture.app.world.get::<SpriteSkinPose2D>(fixture.player)?.overrides.get(&1)?.rotation_deg)
+}
+
+#[test]
+fn directional_sampling_uses_each_tick_rate_and_keeps_the_first_direction_period() {
+    let mut fixture = directional_sampling_fixture();
+    let rows = [
+        (0, [0.0, 0.0], 0, [0.0, 0.0, 0.0], [0.0, 0.0, 0.0], 0.0),
+        (1, [0.0, 0.0], 0, [0.5, 1.0, 2.0], [0.5, 1.0, 2.0], 0.125),
+        (3, [0.0, 1.0], 2, [1.5, 3.0, 6.0], [1.5, 3.0, 1.0], 0.375),
+        (5, [0.0, 0.0], 0, [2.5, 5.0, 10.0], [0.5, 5.0, 0.0], 0.625),
+        (8, [1.0, 0.0], 1, [4.0, 8.0, 16.0], [0.0, 0.0, 1.0], 0.0),
+        (9, [1.0, 0.0], 1, [4.5, 9.0, 18.0], [0.5, 1.0, 3.0], 0.125),
+    ];
+    let period = 8.0 / 60.0;
+    let mut previous = 0;
+    for (step, input, dominant, raw, local, phase) in rows {
+        for _ in previous + 1..step { fixture.tick(); }
+        if step != 0 { directional_input(&mut fixture, input); fixture.tick(); }
+        previous = step;
+        let frame = fixture.frame();
+        let [tree] = frame.trees.as_slice() else { panic!("expected one directional tree at F{step}") };
+        let [center, east, north] = tree.children.as_slice() else { panic!("expected C/E/N at F{step}") };
+        assert_eq!(frame.state, "Move");
+        assert_eq!(tree.directional.as_ref().unwrap().effective, input);
+        assert_eq!([center.direction, east.direction, north.direction], [None, Some([1.0, 0.0]), Some([0.0, 1.0])]);
+        near(frame.state_time, f64::from(step) / 60.0);
+        near(tree.state_time, frame.state_time);
+        let normalized = f64::from(frame.normalized_time);
+        near(normalized, phase);
+        near(frame.state_time, (f64::from(step / 8) + normalized) * period);
+        for (i, child) in tree.children.iter().enumerate() {
+            near(child.raw_tick, raw[i]);
+            near(child.local_tick, local[i]);
+            assert_eq!(child.dominant, i == dominant, "F{step} child {i}");
+        }
+        println!("F{step} state={:.9}s phase={normalized} dominant={dominant} C/E/N raw={:?} local={:?}", frame.state_time,
+            [center.raw_tick, east.raw_tick, north.raw_tick], [center.local_tick, east.local_tick, north.local_tick]);
+    }
+}
+
+#[test]
+fn directional_sampling_blends_bones_on_the_dominant_shortest_arc() {
+    let mut fixture = directional_sampling_fixture();
+    let diagonal = std::f32::consts::FRAC_PI_8.tan();
+    for (input, dominant, expected) in [([1.0, diagonal], 1, 177.0), ([diagonal, 1.0], 2, -177.0)] {
+        directional_input(&mut fixture, input);
+        fixture.tick();
+        let children = &fixture.frame().trees[0].children;
+        assert!(children[dominant].dominant);
+        near(children[dominant].weight, 0.75);
+        let angle = bone_override_angle(&fixture).expect("weighted joint pose");
+        println!("dominant={dominant} weight={:.9} bone={angle}deg", children[dominant].weight);
+        near(f64::from(angle), expected);
+    }
+}
+
+#[test]
+fn directional_sampling_uses_the_author_angle_for_a_missing_bone_track() {
+    let mut fixture = directional_sampling_fixture();
+    directional_input(&mut fixture, [0.0, 1.0]);
+    fixture.tick();
+    assert_eq!(bone_override_angle(&fixture), Some(-174.0));
+
+    directional_input(&mut fixture, [0.0, 0.25]);
+    fixture.tick();
+    let children = &fixture.frame().trees[0].children;
+    assert!(children[0].dominant);
+    near(children[0].weight, 0.75);
+    near(children[2].weight, 0.25);
+    let mixed = bone_override_angle(&fixture).expect("weighted joint pose");
+
+    directional_input(&mut fixture, [0.0, 0.0]);
+    fixture.tick();
+    let center = bone_override_angle(&fixture).unwrap_or(AUTHOR_BONE_ANGLE);
+    println!("author={AUTHOR_BONE_ANGLE}deg C/N=0.75/0.25 bone={mixed}deg C=1 bone={center}deg");
+    // From the author's 150°, the shortest delta to -174° is +36°.
+    assert_eq!([mixed, center], [159.0, AUTHOR_BONE_ANGLE]);
 }
