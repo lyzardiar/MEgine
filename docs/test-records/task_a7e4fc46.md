@@ -67,3 +67,42 @@ python -B scripts/verify-audio-mixer-snapshots.py --editor "$out/editor" --playe
 ```
 
 四条命令均退出 0。对应日志为 `editor.log`、`verify.log`、`inspector.log`、`window-audio.log`。`verify.log` SHA-256 `346557c300d20df2f332467e77c54bc67f94ae1d5415be926b4be3e89397d5fe`。Inspector 帧 SHA-256 `9a9b4b0d26cf3aca5baab5c030cbaa3ed2729933b859a76cfee683b9329699d9`，窗口菜单帧 SHA-256 `dc2373c222e3bd5623eeb11b6abbcf916791438c2a54ef6c523677d615a090a8`。对两帧各抽检一次；菜单帧查看前压缩为 89,035 字节 JPEG。本单复用冻结二进制和生产包证据，未触发编译或 Cook。
+
+## 返工复核
+
+本轮保留 6ded70d 的原始判定及证据。共享候选目录、远端相关分支与本地 Git 历史均已复查。未找到 mixer-qa 签发的修复候选，且从 50f0525 到本任务 HEAD，Mixer 面板、路由 Inspector 和 AMX 探针源码未变。复核原清单三端文件大小与 SHA-256 均匹配，生产采样来源沿用上表。
+
+| 项目 | 本轮判定 | 整改与重新验收范围 |
+| --- | --- | --- |
+| 三档整窗 | 560／300 px 仅有上文布局预算及源码检查。200 px 局部树 184 px 净宽、57/57 按钮中心命中、横向边界与零重叠通过。三档整窗未取得证据。 | 共享验证提供整窗停靠布局的 Mixer 560／300／200 px 与 Inspector 200 px，导出裁切区域、完整控件矩形及展开与滚动状态的离屏帧。 |
+| V1 | 失败，冻结画面仍显示路由按钮与读数裁切。 | 在 crates/me-editor/src/inspector_audio_routing.rs 的 AudioOutputGroupPickBtn 和 AudioRouteReadout 复验孤儿长名、完整路由与增益、Relink／Reset。按上文 MissingGroup 抓帧命令复现。 |
+| V2 | 失败，冻结源码仅在选中组工具行生成 Out，路径读数缺增益。 | 在 crates/me-editor/src/audio_mixer_panel.rs 的 strip、group_tools 和 MixerPathPreview，复验宽档每条条带及中档每行的 Out，并选择 Weapons 查串联增益。 |
+| V3 | 失败，冻结源码缺过渡细条、快照对和百分比，缺 Solo-Muted、活跃语音计数、树导轨及告警竖条。 | 在 crates/me-editor/src/audio_mixer_panel.rs 的 MixerDevice、strip、group_row 以及 crates/me-editor/src/inspector_audio_routing.rs 的孤儿告警卡复验。按上文 1 秒过渡 → Pause、独奏 Weapons → 查看 Music、打开 MissingGroup 的顺序抓取状态。 |
+| 正反焦点停靠 | 代表键序通过，全量正反遍历未执行。 | 扩展 crates/me-editor/src/headless_audio_mixer.rs 的 layout 探针，从无焦点开始记录 Tab／Shift+Tab 各站与首尾回环；打开快照、Out、孤儿拾取并筛选后，记录 ↑／↓、Space／Esc 与收起后的焦点落点。 |
+| 装饰子节点命中 | 原探针的正面积细装饰节点零圆角通过，按钮中心 57/57 通过。逐装饰子节点命中未执行。 | 扩展同文件 geometry，逐个枚举可点击父控件的 :: 图标、标签和细条，验证中心及边缘经 controls_ctx.rs 的 resolve_hit 归到对应父控件。对所有厚度 ≤4 px 的装饰核验命名及圆角。 |
+
+### 本轮可复现结果
+
+```powershell
+$editor = 'G:/work/github/MEgine/tmp/shared-release-candidates/50f0525-audio/me-editor.exe'
+$qa = 'G:/work/github/MEgine/tmp/docs-artifacts/task_88eebf1e-50f0525'
+$out = 'tmp/docs-artifacts/task_a7e4fc46-rework'
+New-Item -ItemType Directory -Force $out | Out-Null
+Copy-Item assets/audio-mixer-snapshots "$out/fixture" -Recurse
+& $editor --project "$out/fixture" --nographics --verify-audio-mixer "$out/editor"
+python -B scripts/verify-audio-mixer-snapshots.py --editor "$qa/editor" --player "$qa/player-release.wav"
+```
+
+- AMX 探针退出 0，11 通过、0 失败。新产物 $out/editor/audio-mixer-editor.json 的 SHA-256 为 42de171d1e00701ed522750f3c9eb0bc1f1ffb5d7eb74fdd92b6cf86858f8697，与原走查及 QA 一致。
+- 使用 QA 留存 WAV 重跑，退出 0，MX-01～08 全通过。MX-07 两端各 9600 帧，最大差 0。V1 画面及 V2／V3 源码复现证据仍引用原记录目录。
+
+### AMX-DESK-01
+
+| 实测项 | 结果与执行条件 |
+| --- | --- |
+| 真实声卡交叉淡化听感 | 未执行。需要原生播放会话、可实际收听的物理输出及现场听测。已有离屏采样覆盖淡化曲线和双端一致性。 |
+| USB 热插拔 | 未执行。需要真实 USB 音频设备，在原生会话播放中拔下并插回，记录恢复及可闻中断。 |
+| 蓝牙断开／重连 | 未执行。需要已配对且可控制的蓝牙音频设备，在原生会话播放中断开并重连，记录恢复及可闻中断。 |
+| 原生停靠拖拽 | 未执行。此轮运行限定无头，原生指针手势需在获准的原生会话中将停靠边界拖至 200 px 并记录停靠与尺寸。200 px 离屏几何、命中与焦点覆盖缺口分别见上表。 |
+
+请制作人将 V1～V3 和离屏覆盖缺口派程序修复。mixer-qa 提供共享 Windows x64 MSVC Release 的候选清单、Editor 指纹及同源生产证据后，在原单按上表补齐。
