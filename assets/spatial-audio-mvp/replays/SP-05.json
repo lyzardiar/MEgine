@@ -1,0 +1,31 @@
+{
+  "version": 1,
+  "sources": [100, 101],
+  "steps": [
+    {
+      "step": 1,
+      "label": "SP-05a",
+      "ops": [
+        {"op": "set_listener_enabled", "record_id": 10, "enabled": false},
+        {"op": "set_listener_enabled", "record_id": 30, "enabled": false},
+        {"op": "set_camera_active", "record_id": 10, "active": false},
+        {"op": "set_camera_active", "record_id": 20, "active": true},
+        {"op": "set_position", "record_id": 100, "position": [6, 0, 0]}
+      ]
+    },
+    {
+      "step": 2,
+      "label": "SP-05b",
+      "ops": [
+        {"op": "remove_listener", "record_id": 20}
+      ]
+    },
+    {
+      "step": 3,
+      "label": "SP-05c",
+      "ops": [
+        {"op": "create_listener", "record_id": 40, "position": [6, 0, 5]}
+      ]
+    }
+  ]
+}
