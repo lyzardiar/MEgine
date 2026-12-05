@@ -91,3 +91,5 @@ $editor = Join-Path $env:CARGO_TARGET_DIR 'debug/me-editor.exe'
 ```
 
 完整 CRTU 双端矩阵、WebGPU、Android 真机运行仍由 `task_d77c1f64` 使用冻结候选完成。DD-01 完整对账失败随回执转制作人分派定位。
+
+定向实测提交 `fc7e5ba2cbc0cfa6db2b2873bd66ebd4247412e3` 已推送至 `origin/agentcrew/task_51b7bedf`。平台同步提交 `f57e03afe954b5f45aea7e5c5cbe2ddaf7e3f9aa` 纳入 `rewrite/v2@7767f7678111ee15c03009ded35a37651293f66a`，只新增或更新上游文档和 Animator 对账脚本，复用同一组 Editor 定向结果。同步后执行 `git merge-tree --write-tree HEAD origin/rewrite/v2`、`git diff --check origin/rewrite/v2...HEAD` 和 `git merge-base --is-ancestor 2a1124f HEAD`，均退出 `0`。已核对原 S1-B、S2-1 和本轮 S1-B、S2-1、DD-05 的报告与日志 SHA-256，均匹配回执。
