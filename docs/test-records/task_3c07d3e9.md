@@ -15,3 +15,11 @@
 - 当前源码 `rg -n 'blend_tree_2d_directional|2d-directional|2d_directional' crates assets -g '*.rs' -g '*.ron'` 未找到二维功能或 trace 实现，退出码 1；不能将当前规范化输入直接当作程序实际接口。
 - 已检查 `G:/work/github/MEgine/tmp/shared-release-candidates/92e9e49/candidate.json`，其源码为 `92e9e49b09e8b9963f34e18b61fb693235c19cfc`，属于前置一维候选，不能作为二维候选；本次未进行双端运行。
 - 待补：每个变体每步独立真值（含权重、时钟、事件与冻结源）、缝边近等权与异常轴矩阵、真实程序 trace 适配、固定 Release 候选及双端实测。当前输入 schema 仅是脚本暂定接口，须与程序交付逐项对齐。
+
+## 第二次返工
+
+- 新增 `scripts/animator_blend_tree_2d_oracle.py`：独立计算 F0 角权、半径、主导、姿态与事件；新增正负缝边、近等权、反向、负零、f32 极值及次正规样本。另按两轴分别覆盖 Missing、WrongType、NaN、Inf，核查另一轴保留。哨兵为暂定规范化接口，不代表已对接生产 trace。
+- 对账要求每端输入重复运行并逐端校验后比对；增加打断 F9/F10 冻结源检查点。新增同错双端负例、异常轴、主导、冻结源及重复运行差异负例。
+- `python scripts/test-verify-animator-blend-tree-2d.py -v`：退出码 0，16 项通过。样本由测试脚本构造，非生产样本。
+- `git branch -a --list '*355c47ae*'` 和同级工作树目录检查未找到程序单分支或工作树；`rg --files tmp/docs-artifacts -g '*2d*trace*.json' -g '*directional*.json'` 退出码 1，未找到生产样本。尚无生产样本路径、适配执行命令或退出码。
+- 未完成：过渡、退出截断、打断等变体每步的完整逐端真值；与 task_355c47ae 的真实 trace 格式对齐并使用生产样本验证。当前变体除 F0 独立样本外仍只校验规格列出的检查点，不能用于宣称全量验收通过。正式双端实测由 task_54e7af1f 承担。

@@ -12,6 +12,7 @@ import json
 import math
 import sys
 from pathlib import Path
+import animator_blend_tree_2d_oracle as oracle
 
 TOL = 1e-5
 NAMES = 'CENWS'
@@ -89,7 +90,7 @@ CHECKPOINTS = {
     'missing_tracks': (4, {3: {'dominant':'N', 'sprite_slice':3, 'sprite_opacity':.75, 'slice':6, 'opacity':1, 'x':23, 'events':[]}}),
     'transition': (13, {6: {'events':['C6','C0']}, 8: {'weight':4/15, 'x':862/15, 'opacity':19/30, 'slice':1, 'events':['C2','D0']}, 9: {'weight':8/15, 'x':807/15, 'opacity':.65, 'slice':6, 'events':['D1']}, 11: {'state':'StopClip'}, 12: {'dominant':'E', 'events':['E0']}}),
     'exit_truncation': (7, {6: {'events':['C6','D0']}}),
-    'interrupt': (11, {9: {'weight':4/15, 'x':8877/225, 'opacity':163/300, 'slice':6, 'events':['E0']}}),
+    'interrupt': (11, {9: {'weight':4/15, 'x':8877/225, 'opacity':163/300, 'slice':6, 'events':['E0'], 'frozen_x':807/15, 'frozen_opacity':.65, 'frozen_slice':6}, 10: {'frozen_x':807/15, 'frozen_opacity':.65, 'frozen_slice':6}}),
 }
 
 def checkpoint_value(row, key, ids, path):
@@ -113,6 +114,10 @@ def checkpoint_value(row, key, ids, path):
             names.append(name)
         return names
     if key == 'weight': return require(require(row,'transition',path),'weight',path)
+    if key.startswith('frozen_'):
+        frozen=require(require(row,'transition',path),'frozen_source',path)
+        check(ids['frame_guid'],require(frozen,'frame_guid',path),path+'.frozen_source.frame_guid')
+        return require(frozen,key.removeprefix('frozen_'),path)
     if key in ('x','opacity','slice','sprite_opacity','sprite_slice'):
         sprite=key.startswith('sprite_'); field=key.removeprefix('sprite_')
         return require(require(require(row,'channels',path),'sprite' if sprite else 'canvas',path),field,path)
@@ -120,6 +125,31 @@ def checkpoint_value(row, key, ids, path):
 
 def validate(data, ids, host):
     validate_main(data,ids,host)
+    cases={name:(list(inputs),inputs) for name,inputs in oracle.INPUTS.items()}
+    cases.update(oracle.ABNORMAL)
+    for case, (raw,inputs) in cases.items():
+        rows=require(data,case,host); path=f'{host}.{case}.F0'
+        if not isinstance(rows,list) or len(rows)!=1: raise Difference(path+': expected one independent F0')
+        row=rows[0]; truth=oracle.case(*inputs)
+        check(0,require(row,'step',path),path+'.step')
+        check('Move',require(row,'state',path),path+'.state')
+        for key in ('state_time','normalized_time'): check(0,require(row,key,path),path+'.'+key,True)
+        sequence(raw,require(row,'parameter_input',path),path+'.parameter_input',True)
+        sequence(truth['input'],require(row,'parameter_effective',path),path+'.parameter_effective',True)
+        children=require(row,'children',path)
+        if not isinstance(children,list) or len(children)!=5: raise Difference(path+'.children: expected five children')
+        for j,c in enumerate(children):
+            cp=f'{path}.children[{j}]'
+            for key,value in [('role','state'),('kind','center' if j==0 else 'direction'),('index',None if j==0 else j-1),('coordinate',COORDS[j]),('clip_guid',ids['clips'][NAMES[j]]),('dominant',NAMES[j]==truth['dominant'])]: check(value,require(c,key,cp),cp+'.'+key)
+            for key,value in [('raw_tick',0),('local_tick',0),('weight',truth['weights'][j])]: check(value,require(c,key,cp),cp+'.'+key,True)
+        for slot in ('sprite','canvas'):
+            channel=require(require(row,'channels',path),slot,path)
+            for key,value in [('slice',truth['slice']),('frame_guid',ids['frame_guid'])]: check(value,require(channel,key,path),path+'.'+slot+'.'+key)
+            check(truth['opacity'],require(channel,'opacity',path),path+'.'+slot+'.opacity',True)
+            if slot=='canvas': check(truth['x'],require(channel,'x',path),path+'.canvas.x',True)
+        check(truth['events'],checkpoint_value(row,'events',ids,path),path+'.events')
+        transition=require(row,'transition',path)
+        for key,value in [('edge',None),('started',False),('completed',False),('weight',None),('frozen_source',None)]: check(value,require(transition,key,path),path+'.transition.'+key)
     for case,(length,checkpoints) in CHECKPOINTS.items():
         rows=require(data,case,host)
         if not isinstance(rows,list) or len(rows)!=length: raise Difference(f'{host}.{case}: expected {length} steps')
@@ -153,16 +183,19 @@ def load(path):
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('editor'); parser.add_argument('player'); parser.add_argument('--identities',required=True)
+    parser.add_argument('--editor-repeat',required=True); parser.add_argument('--player-repeat',required=True)
     args=parser.parse_args()
     try:
         ids=load(args.identities)
         for name in NAMES+'D':
             if not isinstance(ids['clips'][name],str) or not ids['clips'][name]: raise Difference('invalid clip identity '+name)
         if not isinstance(ids['frame_guid'],str) or not ids['frame_guid']: raise Difference('invalid frame identity')
-        for name in ('C0','C2','C6','E0','E2','E6','N4','N0','D0','D1'):
+        for name in ('C0','C2','C6','E0','E2','E6','N4','N0','W0','S0','D0','D1'):
             event=ids['events'][name]
             if type(event['slot']) is not int or event['slot']<0 or 'parameter' not in event: raise Difference('invalid event identity '+name)
         editor=validate(load(args.editor),ids,'editor'); player=validate(load(args.player),ids,'player'); compare(editor,player)
+        for host,repeat in ((editor,args.editor_repeat),(player,args.player_repeat)):
+            if repeat: compare(host,validate(load(repeat),ids,'repeat'))
     except (OSError,ValueError,TypeError,KeyError,Difference) as error:
         print('FAIL:',error,file=sys.stderr); return 1
     print('PASS: main sequence and specified variant checkpoints match both hosts; full variant rows match between hosts'); return 0
