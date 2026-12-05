@@ -180,7 +180,7 @@ fn audio_scene_mixer_archive_migrates_legacy_and_preserves_authored_routing() {
     save_scene_ron(&ron_path, &scene).unwrap();
     let bin = fs::read(&bin_path).unwrap();
     let ron = fs::read(&ron_path).unwrap();
-    assert!(bin.starts_with(b"MSCENE58"));
+    assert!(bin.starts_with(b"MSCENE59"));
     assert_eq!(load_scene_bin(&bin_path).unwrap(), scene);
     let reopened = load_scene_ron(&ron_path).unwrap();
     assert_eq!(reopened, scene);
@@ -379,7 +379,7 @@ fn audio_scene_reads_original_mscene54_and_mscene55_and_rewrites_current() {
         source.output_group = Some(orphan.clone());
         scene.audio_startup_snapshot = Some(MixerSnapshotId(AssetGuid::from_hash(b"archive-startup")));
         let cooked = binary::encode_scene_bin(&scene).unwrap();
-        assert!(cooked.starts_with(b"MSCENE58"));
+        assert!(cooked.starts_with(b"MSCENE59"));
         let reopened = binary::decode_scene_bin(&cooked).unwrap();
         assert_eq!(reopened, scene);
         let route = reopened.entities[0].audio_source.as_ref().unwrap().output_group.as_ref().unwrap();
@@ -389,37 +389,56 @@ fn audio_scene_reads_original_mscene54_and_mscene55_and_rewrites_current() {
 }
 
 #[test]
-fn audio_scene_migrates_mscene57_and_round_trips_listener_state() {
-    let released = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets/audio-mixer-snapshots/scenes/MixerVerify.mscene.ron"));
-    let mut scene = decode_scene_ron(released).unwrap();
-    assert_eq!(scene.schema_version, 58);
+fn audio_scene_migrates_frozen_archives_and_round_trips_listener_state() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let released = root.join("../../assets/audio-mixer-snapshots/scenes/MixerVerify.mscene.ron");
+    let fixtures = root.join("src/format/fixtures");
+    let mut scene = load_scene_ron(&released).unwrap();
+    assert_eq!(scene.schema_version, SCENE_SCHEMA_VERSION);
     assert_eq!(scene.entities[0].audio_listener, Some(SerializedAudioListener::default()));
     assert!(scene.entities[1..].iter().all(|row| row.audio_listener.is_none()));
-    let snapshot = MixerSnapshotId(AssetGuid::from_hash(b"audio-listener-v57"));
-    scene.audio_startup_snapshot = Some(snapshot);
-    let frozen = include_bytes!("fixtures/audio_listener_v57.bin");
-    assert!(frozen.starts_with(b"MSCENE57"));
-    assert_eq!(decode_scene_bin(frozen).unwrap(), scene);
+    scene.audio_startup_snapshot = Some(MixerSnapshotId(AssetGuid::from_hash(b"audio-listener-v57")));
+    let frozen = fixtures.join("audio_listener_v57.bin");
+    assert!(fs::read(&frozen).unwrap().starts_with(b"MSCENE57"));
+    assert_eq!(load_scene_bin(&frozen).unwrap(), scene);
     assert_eq!(scene.entities[1].audio_source.as_ref().unwrap().output_group.as_ref().unwrap().name_hint, "Weapons");
     assert!(scene.entities[4].audio_source.as_ref().unwrap().output_group.is_none());
     let orphan = scene.entities[5].audio_source.as_ref().unwrap().output_group.as_ref().unwrap();
     assert_eq!(orphan.id, MixerGroupId(AssetGuid::from_bytes([140, 35, 84, 11, 191, 40, 90, 137, 153, 79, 200, 63, 88, 71, 94, 60])));
+
+    let guid = AssetGuid::from_hash(b"legacy-rt-and-mixer");
+    let target = me_asset::RenderTextureRef { guid: Some(guid), path: "assets/View.rendertexture.ron".into() };
+    let snapshot = MixerSnapshotId(guid);
+    scene.audio_startup_snapshot = Some(snapshot);
+    let mut image = load_scene_ron(&fixtures.join("render_texture_v57.ron")).unwrap().entities.remove(0).ui_image.unwrap();
+    image.set_render_texture(target.clone());
+    scene.entities[0].ui_image = Some(image);
+    scene.entities[0].camera_target_texture = Some(crate::CameraTargetTexture { target_guid: target.guid, target_path: target.path.clone() });
+    let frozen = fixtures.join("audio_render_texture_v58.bin");
+    assert!(fs::read(&frozen).unwrap().starts_with(b"MSCENE58"));
+    assert_eq!(load_scene_bin(&frozen).unwrap(), scene);
 
     let disabled = SerializedAudioListener { enabled: false };
     scene.entities[0].audio_listener = Some(disabled);
     scene.entities[1].audio_listener = Some(SerializedAudioListener::default());
     let spatial = scene.entities[1].audio_source.as_mut().unwrap();
     (spatial.spatial, spatial.min_distance, spatial.max_distance) = (true, 2.0, 22.0);
-    let ron = ron::to_string(&scene).unwrap();
+    let artifacts = root.join("../../tmp/docs-artifacts/spatial-audio/task_e407d15c");
+    fs::create_dir_all(&artifacts).unwrap();
+    let stage = me_project::StagingDir::new(&artifacts).unwrap();
+    let ron_path = stage.path().join("Current.mscene.ron");
+    let bin_path = stage.path().join("Current.mscene.bin");
+    save_scene_ron(&ron_path, &scene).unwrap();
+    let ron = fs::read_to_string(&ron_path).unwrap();
     assert_eq!(ron.matches("audio_listener:").count(), 2);
-    assert!(ron.contains("audio_listener:Some((enabled:false))"));
-    assert!(ron.contains("audio_listener:Some((enabled:true))"));
-    assert_eq!(decode_scene_ron(&ron).unwrap(), scene);
-    let bin = encode_scene_bin(&scene).unwrap();
-    assert!(bin.starts_with(b"MSCENE58"));
-    assert_eq!(decode_scene_bin(&bin).unwrap(), scene);
+    assert!(ron.contains("enabled: false"));
+    assert!(ron.contains("enabled: true"));
+    assert_eq!(load_scene_ron(&ron_path).unwrap(), scene);
+    save_scene_bin(&bin_path, &scene).unwrap();
+    assert!(fs::read(&bin_path).unwrap().starts_with(b"MSCENE59"));
+    assert_eq!(load_scene_bin(&bin_path).unwrap(), scene);
 
-    let mut legacy_prefab: PrefabAsset = ron::from_str(released).unwrap();
+    let mut legacy_prefab: PrefabAsset = ron::from_str(&fs::read_to_string(released).unwrap()).unwrap();
     for row in &mut legacy_prefab.entities[1..] { row.parent_id = Some(1); }
     let legacy_prefab = crate::prefab_instance::upgrade_prefab(legacy_prefab).unwrap();
     assert_eq!(legacy_prefab.entities[0].audio_listener, Some(SerializedAudioListener::default()));
@@ -436,6 +455,8 @@ fn audio_scene_migrates_mscene57_and_round_trips_listener_state() {
     assert_eq!(world.get::<AudioListener>(ids[&1]).map(|listener| listener.enabled), Some(false));
     assert_eq!(world.get::<AudioListener>(ids[&2]).map(|listener| listener.enabled), Some(true));
     assert!(world.get::<AudioListener>(ids[&3]).is_none());
+    assert_eq!(world.get::<crate::CameraTargetTexture>(ids[&1]).unwrap().target(), target);
+    assert_eq!(world.get::<UiImage>(ids[&1]).unwrap().render_texture(), target);
 
     let mut world = World::new();
     let ids = try_restore_scene_snapshot(&mut world, &scene).unwrap();
@@ -450,6 +471,8 @@ fn audio_scene_migrates_mscene57_and_round_trips_listener_state() {
         assert_eq!((actual.stable_id, actual.parent_id, actual.sibling_index), (original.stable_id, original.parent_id, original.sibling_index));
         assert_eq!(actual.audio_listener, original.audio_listener);
         assert_eq!(actual.audio_source, original.audio_source);
+        assert_eq!(actual.camera_target_texture, original.camera_target_texture);
+        assert_eq!(actual.ui_image, original.ui_image);
     }
     assert_eq!(recaptured.entities.len(), scene.entities.len());
     assert_eq!(world.get::<AudioListener>(restored[&ids[&1].to_bits()]).map(|listener| listener.enabled), Some(false));

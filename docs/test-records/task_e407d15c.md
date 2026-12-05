@@ -1,0 +1,51 @@
+# task_e407d15c 空间音频归档与双端运行时
+
+## 集成范围
+
+- 集成子单 `70c0190`、`e4e1238`、`0bff914`，以主线 `d7ee032` 的渲染纹理归档为基线。`crates/me-scene/src/format/{binary.rs,legacy/}` 冻结真实 `MSCENE57` 和发布的渲染纹理 `MSCENE58` 布局，当前写入 `MSCENE59`。旧单元监听器升为启用，缺省保持缺省。渲染纹理的相机输出和 Canvas 绑定、Mixer 路由、未绑定及孤儿分组和场景启动快照均保留。
+- `crates/me-scene/src/{audio_listener.rs,audio_transaction.rs}` 与 `crates/me-audio/src/{listener.rs,scene.rs,voice.rs}` 提供共享监听器仲裁和事务。层级与世界变换刷新后解析胜出层和冲突 ID，随后同步原语音的增益与声像。远界静音期间保留原语音和游标。
+- `crates/me-editor/src/{inspector_audio_actions.rs,audio_editor_production_tests.rs}` 接入共享仲裁，覆盖作者态启停、Play 切镜、Pause、800 帧 Step 和 Stop 后作者态恢复。`crates/me-player/src/{args.rs,audio_capture.rs,audio_capture/trace.rs}` 提供固定步动作计划、WAV 和 JSON 回执。
+
+## 复现命令
+
+```powershell
+cargo test --config profile.test.package.me-audio.codegen-units=113 -q -p me-scene --lib --message-format=short -- format::audio_tests audio_listener::tests render_texture format::legacy::v56
+cargo test --config profile.test.package.me-audio.codegen-units=113 -q -p me-editor --bin me-editor --message-format=short -- audio_editor_production_play_pause_step_stop_restores_archive_and_history
+python scripts/check-arch.py
+npm run check:asset-meta
+python scripts/check-spatial-audio-tone.py
+git diff --cached --check
+git diff --cached --name-status -- docs
+```
+
+```powershell
+$out = 'tmp/docs-artifacts/spatial-audio/task_e407d15c'
+$project = 'assets/spatial-audio-mvp'
+New-Item -ItemType Directory -Force $out | Out-Null
+foreach ($id in 1..5) {
+    $case = 'SP-{0:d2}' -f $id
+    $frames = @(6,4,7,3,3)[$id - 1]
+    cargo run -q -p me-player --message-format=short -- --nographics --project $project --scene scenes/SpatialArena.mscene.ron --frames $frames --headless-audio-capture "$out/$case.wav" --audio-capture-actions "$project/replays/$case.json" --audio-capture-report "$out/$case.json"
+    if ($LASTEXITCODE -ne 0) { throw "$case capture returned $LASTEXITCODE" }
+}
+cargo run -q -p me-player --message-format=short -- --nographics --project $project --scene scenes/SpatialArena.mscene.ron --frames 1 --headless-audio-capture "$out/standby.wav" --audio-capture-actions "$out/standby-actions.json" --audio-capture-report "$out/standby.json"
+python "$out/validate-player.py" $out
+```
+
+`standby-actions.json` 使用相同界面，关闭记录 10 的活动相机标记并将记录 100 移到原点，断言记录 10 在 Tier 1 胜出，冲突列表为 `[10, 20]`。`SP-05b` 在其他监听器关闭后删除东相机的监听器，验证原点回退。稳定窗口按 `frames[512..768)` 复算，规格容差为 `1.5e-3`。场景与 Editor 的定向测试复用子单已验证的 `me-audio` 编译单元配置，避免共享 Debug 缓存中旧版监听器接口的工件混用。
+
+## 检查记录
+
+- `python scripts/check-arch.py` 退出 `0`。检查 26 个 crate，显示 45 项既有文件行数软上限告警。
+- `npm run check:asset-meta` 退出 `0`。118 项资产，缺失 0，错误 0。
+- `python scripts/check-spatial-audio-tone.py` 退出 `0`。夹具为 48 kHz、9600 帧、750 Hz。SHA-256 为 `30fc455f663582fff391ace0abea93cf4c2f665b2424a9fccc418c33d7c359bd`。
+- Player 6 次离屏采样和回执校验均退出 `0`。SP-01～05 的 23 步和额外待命切换 1 步共 24 步通过，0 失败。WAV 与规格的峰值和 RMS 最大绝对误差为 `4.510307e-7`。远界静音期间原语音每步继续推进 800 帧，删除最后监听器后回退原点，创建监听器后同帧接管。
+- `tmp/docs-artifacts/spatial-audio/task_e407d15c/validated.json` SHA-256 为 `32e2bc43e2da8af27276e450116a5e8b02366144987ed1f8c185e96d59149060`。该目录的 WAV、JSON、校验脚本与补充动作计划已同步到主工作区的同名路径。
+- `me-scene` 的定向测试二进制以所列筛选项运行，退出 `0`，13 通过、0 失败。覆盖 L-SEL-01～10、同帧层级与世界变换、正式旧档读取、现版归档／Prefab、Play 快照及监听器事务。生成夹具的临时测试和 `Serialize` 派生已移出生产解码器。
+- `crates/me-scene/src/format/fixtures/audio_listener_v57.bin` SHA-256 为 `996d80d7a48b4bff8e0c57813e03cc1feb642ee71bd8ee3e1775bcabc8386b9d`。已发布 `assets/audio-mixer-snapshots/scenes/MixerVerify.mscene.ron` SHA-256 为 `3072e0e860e2bda3426c24737d5d3e92b6540ff038652c314f652c6e8c9fdc23`。
+- `crates/me-scene/src/format/fixtures/audio_render_texture_v58.bin` SHA-256 为 `db948b7943a5385b765d8d3b7e3b27cf5588ea9286e87ca952b8ff491adb5d30`。生成输入为已发布 Mixer 场景和渲染纹理旧档中的 UI Image，叠加相机输出、Canvas 纹理绑定和 Mixer 启动快照，用发布版 MSCENE58 的 79 个实体字段及 6 个场景字段归档。生成器及测试日志位于主工作区 `tmp/docs-artifacts/spatial-audio/task_e407d15c/`。
+- Editor 生命周期定向复跑已在受管队列登记，结果单独补录。
+
+## 批次待测
+
+`task_084039e8` 使用同一批冻结的 Release Editor／Player 验收 SP-01～06，复核共同采样窗口、Editor 作者工具与 Mixer 回归。`task_61c5d63f` 接续视觉走查。本任务执行范围为共享 Debug 与静态定向检查。

@@ -7,6 +7,7 @@ use std::path::PathBuf;
 pub const USAGE: &str = "\
 Usage: me-player [--project DIR] [--scene PATH] [--width PIXELS] [--height PIXELS]
                  [--headless-capture [PNG]] [--frame-debug-capture DIR [--replay-step N] [--no-gpu-timestamps]]
+                 [--animator-step-events JSON]
                  [--nographics --scene FIXTURE --animator-blend-tree-1d-trace DIR]
                  [--static-mesh-lod-plan JSON]
                  [--frames N] [--particle-2d-collision-report JSON]
@@ -53,6 +54,7 @@ Capture and event script paths are relative to the current directory.
 --event-script RON is an alias for --canvas-event-script RON.
 --input-overrides PATH selects the local action overrides file (default: Save/input_overrides.ron under the project or executable directory).
 Capture advances N fixed steps (default: 1, 0 captures the initial state).
+--animator-step-events applies JSON parameter events before numbered capture steps and logs the final Animator state.
 --particles-3d-report requires --headless-capture and records F0 through FN without input replay.
 Frame Debugger writes report.ron and preview.png (default: last step).
 Animated Tiles writes F00 through F60 and frames.json from one continuous replay.
@@ -71,6 +73,7 @@ pub struct Options {
     pub height: u32,
     pub capture: Option<PathBuf>,
     pub animator_blend_tree_1d_trace: Option<PathBuf>,
+    pub animator_step_events: Option<PathBuf>,
     pub sprite_skin_report: Option<PathBuf>,
     pub canvas_sprite_swap_report: Option<PathBuf>,
     pub frame_debug_capture: Option<PathBuf>,
@@ -134,6 +137,7 @@ impl Options {
             height: 720,
             capture: None,
             animator_blend_tree_1d_trace: None,
+            animator_step_events: None,
             sprite_skin_report: None,
             canvas_sprite_swap_report: None,
             frame_debug_capture: None,
@@ -215,6 +219,7 @@ impl Options {
                 }
                 "--platformer-state-report" => options.platformer_state_report = Some(value()?.into()),
                 "--sprite-skin-report" => options.sprite_skin_report = Some(value()?.into()),
+                "--animator-step-events" => options.animator_step_events = Some(value()?.into()),
                 "--canvas-sprite-swap-report" => options.canvas_sprite_swap_report = Some(value()?.into()),
                 "--animator-blend-tree-1d-trace" => {
                     let dir = value()?;
@@ -588,6 +593,16 @@ impl Options {
             }
         }
         if let Some(frames) = frames { options.frames = frames; }
+        if options.animator_step_events.is_some() {
+            if options.capture.is_none() || options.benchmark.is_some() || options.audio_report.is_some()
+                || options.physics_3d_joints_replay.is_some() || options.static_mesh_lod_plan.is_some()
+            {
+                return Err("--animator-step-events requires a standard fixed-step headless capture".into());
+            }
+            if options.event_script.is_some() || !options.clicks.is_empty() {
+                return Err("--animator-step-events numbers --frames only and conflicts with Canvas replay".into());
+            }
+        }
         Ok(Some(options))
     }
 

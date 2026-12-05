@@ -2,7 +2,7 @@
 
 use crate::{audio_mixer_actions::builtin, kit, state::{EditorState, audio::importer_ui as ui}, theme_ext::pk};
 use me_app::App;
-use me_audio::AudioEngine;
+use me_audio::{AudioDeviceStatus, AudioEngine, MixerCurve};
 use me_project::audio_mixer::{MixerGroupDef, MixerGroupId, MixerSnapshotId, MAX_MIXER_SNAPSHOTS, SceneLoadMixerPolicy};
 use me_ui::{FlexDir, UiNodeId, UiStyle, UiTree, WidgetKind};
 
@@ -11,11 +11,9 @@ pub const CURVES: [&str; 3] = ["Linear", "SmoothStep", "EqualPower"];
 
 pub(crate) fn button(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, id: &str, label: &str, width: f32, color: [f32; 4], enabled: bool) -> UiNodeId {
     let node = kit::text_btn(tree, state, id, None, label, false, 24.0, true, state.mixer.focus.as_deref() == Some(id), if enabled { color } else { pk::DIM });
-    let item = tree.get_mut(node).unwrap();
-    item.style.width = Some(width);
-    item.style.flex_shrink = 0.0;
+    tree.set_style(node, UiStyle { width: Some(width), flex_shrink: 0.0, ..tree.get(node).unwrap().style });
     if enabled { state.mixer.focus_order.borrow_mut().push(id.into()); }
-    else { item.kind = WidgetKind::Panel; }
+    else { tree.get_mut(node).unwrap().kind = WidgetKind::Panel; }
     tree.add_child(parent, node);
     node
 }
@@ -42,7 +40,7 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, width: f3
         width: Some(width), height: Some(height), corner_radius: 0.0, clip_children: true, ..Default::default()
     });
     let body = ui::column(tree, "AudioMixerPane::Body", width, 8.0);
-    tree.get_mut(body).unwrap().style.absolute_pos = Some([0.0, -state.mixer_scroll]);
+    tree.set_style(body, UiStyle { absolute_pos: Some([0.0, -state.mixer_scroll]), ..tree.get(body).unwrap().style });
     tree.add_child(root, body);
     let width = (width - 16.0).max(1.0);
     let mix = &state.mixer;
@@ -63,11 +61,11 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, width: f3
         ui::notice(tree, body, "MixerBuiltinBanner", "Built-in Default Mixer (4 Groups · Read-only in memory)", width, pk::IC_AUDIO, me_ui::icons::lucide::MUSIC);
         button(tree, state, body, "Btn_CreateAudioMixer", "+ Create AudioMixer.ron", width, pk::PINK, editable);
     }
-    if state.is_playing { ui::text(tree, body, "MixerLivePlay", "● LIVE PLAY MIXER", pk::PINK, false); }
+    if state.is_playing {
+        ui::wrapped_text(tree, body, "MixerLivePlay", "● LIVE PLAY MIXER — Edits & transitions revert on Stop", width, pk::PINK);
+    }
     if let Some(audio) = app.world.get_non_send::<AudioEngine>() {
-        let device = if audio.is_headless() { "Headless 48kHz" } else { audio.device_status().label() };
-        let live = if state.is_paused { " · Paused" } else if audio.is_snapshot_transitioning() { " · Transitioning" } else { "" };
-        ui::text(tree, body, "MixerDevice", &format!("{device}{live}"), pk::MUTED, false);
+        runtime_feedback(tree, body, state, &audio, width);
     }
     if let Some(notice) = &mix.notice { ui::notice(tree, body, "MixerNotice", notice, width, pk::ERR, me_ui::icons::lucide::TRIANGLE_ALERT); }
     if !state.is_playing {
@@ -76,7 +74,7 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, width: f3
         button(tree, state, audition, "MixerAuditionPlayBtn", "▶", 28.0, pk::TEXT, true);
         button(tree, state, audition, "MixerAuditionStopBtn", "■", 28.0, pk::TEXT, true);
     }
-    if width >= 544.0 {
+    let (path_parent, path_width) = if width >= 544.0 {
         let columns = tree.spawn("MixerColumns", WidgetKind::Panel, UiStyle { direction: FlexDir::Row, gap: 8.0, ..Default::default() });
         tree.add_child(body, columns);
         let left = ui::column(tree, "MixerSnapshotsAndGroups", 210.0, 0.0);
@@ -96,20 +94,31 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, width: f3
                 strip(tree, app, state, card, group, (78.0, depth), true);
             }
         }
+        (right, width - 218.0)
     } else {
         snapshots(tree, state, body, width, editable, false);
-        for (depth, group) in mix.ordered_groups() { strip(tree, app, state, body, group, (width, depth), false); }
-        if let Some(group) = mix.group(mix.group) { group_tools(tree, state, body, width, group, editable); }
-    }
+        for (depth, group) in mix.ordered_groups() {
+            strip(tree, app, state, body, group, (width, depth), false);
+            if group.id == mix.group && width >= 284.0 { route_menu(tree, state, body, width, group, editable); }
+        }
+        if let Some(group) = mix.group(mix.group) {
+            group_tools(tree, state, body, width, group, editable, width < 284.0);
+            if width < 284.0 { route_menu(tree, state, body, width, group, editable); }
+        }
+        (body, width)
+    };
     if let Some(group) = mix.group(mix.group) {
-        let path: Vec<_> = mix.path(group.id).map(|item| item.name.as_str()).collect();
-        ui::text(tree, body, "MixerPathPreview", &path.join(" → "), pk::INFO, false);
+        let (readout, muted) = crate::inspector_audio_routing::path_readout(mix, app, group.id, state.is_playing);
+        ui::wrapped_text(tree, path_parent, "MixerPathPreview", &readout, path_width, if muted { pk::WARN } else { pk::INFO });
     }
     let bottom = row(tree, body, "MixerBottom", 8.0);
     let half = (width - 8.0) * 0.5;
     let can_add = mix.add_reason(mix.group);
     button(tree, state, bottom, "Btn_MixerAddGroup", if can_add.is_some() { "Limit reached" } else { "+ Group" }, half, pk::PINK, editable && can_add.is_none());
-    button(tree, state, bottom, "MixerClearSolo", "Clear Solo", half, pk::WARN, true);
+    let solo_active = app.world.get_non_send::<AudioEngine>().is_some_and(|audio| {
+        mix.asset.groups.iter().any(|group| audio.mixer_group_solo(group.id) == Some(true))
+    });
+    button(tree, state, bottom, "Btn_MixerClearAllSolo", "Clear Solo", half, pk::WARN, solo_active);
     if mix.menu.as_deref() == Some("delete") {
         ui::notice(tree, body, "MixerDeleteConfirm", "Children move to the parent. Sources fall back to Master. Snapshot overrides are removed.", width, pk::WARN, me_ui::icons::lucide::TRIANGLE_ALERT);
         button(tree, state, body, "MixerConfirmDelete", "Delete Group", width, pk::ERR, editable);
@@ -120,6 +129,32 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, width: f3
         button(tree, state, body, "MixerCommitDraft", "Apply", width, pk::PINK, true);
     }
     root
+}
+
+fn runtime_feedback(tree: &mut UiTree, parent: UiNodeId, state: &EditorState, audio: &AudioEngine, width: f32) {
+    let (device, color) = match audio.device_status() {
+        AudioDeviceStatus::Hardware => ("Audio Device", pk::MUTED),
+        AudioDeviceStatus::Headless => ("Headless 48kHz", pk::MUTED),
+        AudioDeviceStatus::NoDevice => ("Headless 48kHz · No Device", pk::WARN),
+        AudioDeviceStatus::DeviceLost => ("Headless 48kHz · Device Lost", pk::WARN),
+    };
+    ui::wrapped_text(tree, parent, "MixerDevice", device, width, color);
+    if state.is_playing {
+        let voices = audio.mixer_voice_routes().count();
+        ui::text(tree, parent, "MixerLiveVoices", &format!("{voices}v · {} streaming", audio.active_stream_count()), pk::INFO, false);
+    }
+    if let Some((from, to, progress, curve)) = audio.mixer_snapshot_transition() {
+        let curve = match curve { MixerCurve::LinearAmplitude => CURVES[0], MixerCurve::SmoothStep => CURVES[1], MixerCurve::EqualPower => CURVES[2] };
+        let paused = if state.is_paused { " · Paused" } else { "" };
+        ui::wrapped_text(tree, parent, "MixerTransitionStatus", &format!("{from} → {to} ({:.0}% · {curve}{paused})", progress * 100.0), width, pk::INFO);
+        let bar = tree.spawn("MixerTransitionProgress", WidgetKind::Panel, UiStyle {
+            width: Some(width), height: Some(3.0), corner_radius: 0.0, fill_color: pk::INPUT_BORDER, ..Default::default()
+        });
+        tree.add_child(parent, bar);
+        ui::thin(tree, bar, "MixerTransitionProgress::Fill".into(), 0.0, 0.0, width * progress, 3.0, pk::INFO);
+    } else if state.is_playing && state.is_paused {
+        ui::text(tree, parent, "MixerPaused", "Paused", pk::MUTED, false);
+    }
 }
 
 fn snapshots(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, width: f32, editable: bool, wide: bool) {
@@ -166,24 +201,42 @@ fn group_color(group: &MixerGroupDef) -> [f32; 4] {
 fn group_row(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, width: f32, depth: usize, group: &MixerGroupDef, editable: bool) {
     let line = row(tree, parent, "MixerGroupTreeRow", 4.0);
     let reason = state.mixer.add_reason(group.id);
-    button(tree, state, line, &format!("MixerSelectGroup_{}", group.id.0), &group_label(depth, group), width - 32.0, group_color(group), true);
+    let id = format!("MixerSelectGroup_{}", group.id.0);
+    let select = button(tree, state, line, &id, &group_label(depth, group), width - 32.0, group_color(group), true);
+    if depth > 1 { ui::thin(tree, select, format!("{id}::Guide"), 3.0, 0.0, 1.0, 24.0, pk::INPUT_BORDER); }
     button(tree, state, line, &format!("Btn_MixerAddChild_{}", group.id.0), if reason.is_some() { "×" } else { "+" }, 28.0, pk::PINK, editable && reason.is_none());
-    if group.id == state.mixer.group { group_tools(tree, state, parent, width, group, editable); }
+    if group.id == state.mixer.group {
+        group_tools(tree, state, parent, width, group, editable, false);
+        route_menu(tree, state, parent, width, group, editable);
+    }
 }
 
-fn group_tools(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, width: f32, group: &MixerGroupDef, editable: bool) {
-    let mix = &state.mixer;
-    let parent_label = group.output.and_then(|id| mix.group(id)).map_or("Device", |item| item.name.as_str());
+fn group_tools(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, width: f32, group: &MixerGroupDef, editable: bool, show_output: bool) {
     let id = group.id.0;
     let line = row(tree, parent, "MixerGroupTools", 4.0);
-    button(tree, state, line, &format!("Btn_MixerRouteOut_{id}"), &format!("Out: {parent_label} ▾"), width - 64.0, pk::TEXT, editable && group.output.is_some());
+    if show_output { route_button(tree, state, line, group, width - 64.0, editable, false); }
     button(tree, state, line, &format!("MixerRename_{id}"), "✎", 28.0, pk::TEXT, editable && !builtin(group.id));
     button(tree, state, line, &format!("Btn_MixerDeleteGroup_{id}"), "×", 28.0, pk::ERR, editable && !builtin(group.id));
-    if mix.menu.as_deref() == Some("route") {
+}
+
+fn route_button(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, group: &MixerGroupDef, width: f32, editable: bool, wrap: bool) {
+    let output = group.output.and_then(|id| state.mixer.group(id));
+    let label = output.map_or_else(|| "Out: Device".into(), |item| format!("Out: {} ▾", item.name));
+    let enabled = editable && output.is_some();
+    let node = button(tree, state, parent, &format!("Btn_MixerRouteOut_{}", group.id.0), &label, width, pk::TEXT, enabled);
+    if wrap { ui::wrap_button_label(tree, node, &label, width, if enabled { pk::TEXT } else { pk::DIM }); }
+    else { tree.set_style(node, UiStyle { pad: Some([4.0, 0.0, 4.0, 0.0]), ..tree.get(node).unwrap().style }); }
+}
+
+fn route_menu(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, width: f32, group: &MixerGroupDef, editable: bool) {
+    let mix = &state.mixer;
+    if mix.menu.as_deref() == Some("route") && group.output.is_some() {
         for (depth, candidate) in mix.ordered_groups() {
             let invalid = mix.parent_reason(group.id, candidate.id);
             let label = format!("{}{}", group_label(depth, candidate), invalid.map_or(String::new(), |reason| format!(" ({reason})")));
-            button(tree, state, parent, &format!("MixerParent_{}", candidate.id.0), &label, width, pk::TEXT, editable && invalid.is_none());
+            let enabled = editable && invalid.is_none();
+            let item = button(tree, state, parent, &format!("MixerParent_{}", candidate.id.0), &label, width, pk::TEXT, enabled);
+            ui::wrap_button_label(tree, item, &label, width, if enabled { pk::TEXT } else { pk::DIM });
         }
     }
 }
@@ -201,34 +254,52 @@ fn strip(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNodeId, gr
     let live = audio.as_ref().and_then(|audio| audio.mixer_group_volume(group.id)).unwrap_or(author_volume);
     let muted = if state.is_playing { audio.as_ref().and_then(|audio| audio.mixer_group_muted(group.id)).unwrap_or(author_mute) } else { author_mute };
     let volume = if state.is_playing { live } else { author_volume };
-    let target = audio.as_ref().filter(|audio| audio.is_snapshot_transitioning()).and_then(|audio| {
-        let (id, _) = audio.active_mixer_snapshot();
-        mix.asset.snapshots.iter().find(|snapshot| snapshot.id == id).map(|snapshot| snapshot.overrides.get(&group.id).map_or(group.volume, |entry| entry.volume))
-    }).unwrap_or(volume);
+    let target = audio.as_ref().filter(|audio| state.is_playing || audio.is_snapshot_transitioning())
+        .and_then(|audio| audio.mixer_group_target_volume(group.id)).unwrap_or(volume);
     let solo = |id| audio.as_ref().and_then(|audio| audio.mixer_group_solo(id)).unwrap_or(false);
     let actual_mute = |group: &MixerGroupDef| audio.as_ref().and_then(|audio| audio.mixer_group_muted(group.id)).unwrap_or_else(|| mix.values(group).1);
     let inherited = mix.path(group.id).skip(1).any(actual_mute);
-    let gate = state.game_mute_audio || mix.path(group.id).any(actual_mute);
+    let group_muted = mix.path(group.id).any(actual_mute);
     let solo_any = mix.asset.groups.iter().any(|group| solo(group.id));
     let solo_path = mix.path(group.id).any(|group| solo(group.id));
     let pass = solo_any && !solo_path && mix.asset.groups.iter().any(|child| solo(child.id) && mix.path(child.id).any(|node| node.id == group.id));
-    let signal = if gate || solo_any && !solo_path && !pass { 0.0 } else { live };
+    let solo_muted = solo_any && !solo_path && !pass;
+    let signal = if state.game_mute_audio || inherited || solo_muted { 0.0 } else {
+        audio.as_ref().and_then(|audio| audio.mixer_group_live_gain(group.id)).unwrap_or(if group_muted { 0.0 } else { live })
+    };
     let editable = state.is_playing || mix.writable();
     let mid = !vertical && width >= 284.0;
     let head = row(tree, parent, "MixerStripHeader", 2.0);
     let label = if vertical { group.name.clone() } else { group_label(depth, group) };
-    let label_w = if vertical { width } else if mid { 88.0 } else { width - 98.0 };
-    button(tree, state, head, &format!("MixerStripSelect_{id}"), &label, label_w, group_color(group), true);
+    let label_w = if vertical { width } else if mid { 70.0 } else { width - 98.0 };
+    let select_id = format!("MixerStripSelect_{id}");
+    let select = button(tree, state, head, &select_id, &label, label_w, group_color(group), true);
+    if !vertical && depth > 1 { ui::thin(tree, select, format!("{select_id}::Guide"), 3.0, 0.0, 1.0, 24.0, pk::INPUT_BORDER); }
+    let route_editable = !state.is_playing && mix.writable();
+    if vertical { route_button(tree, state, parent, group, width, route_editable, true); }
     let controls = if vertical { row(tree, parent, "MixerStripControls", 2.0) } else { head };
     let mute = button(tree, state, controls, &format!("MixerMute_{id}"), "M", 20.0, if muted { pk::ERR } else if inherited { pk::WARN } else { pk::TEXT }, editable);
     if inherited && !muted { let style = &mut tree.get_mut(mute).unwrap().style; style.border_color = pk::WARN; style.border_width = 1.0; }
     button(tree, state, controls, &format!("MixerSolo_{id}"), "S", 20.0, if solo(group.id) { pk::WARN } else { pk::TEXT }, group.id != MixerGroupId::MASTER);
-    if mid { fader(tree, state, head, group.id, width - 190.0, target, signal, false, editable); }
+    if mid { fader(tree, state, head, group.id, width - 254.0, target, signal, false, editable); }
     let value_row = if vertical { row(tree, parent, "MixerStripValue", 2.0) } else { controls };
     button(tree, state, value_row, &format!("MixerGainEdit_{id}"), &format!("{volume:.2}"), 52.0, pk::TEXT, editable);
+    if mid { route_button(tree, state, head, group, 82.0, route_editable, false); }
     if !mid { fader(tree, state, parent, group.id, width, target, signal, vertical, editable); }
     if group.id == MixerGroupId::MASTER && state.game_mute_audio { ui::text(tree, parent, "MixerGameMuteStatus", "Muted by Game Bar", pk::WARN, false); }
-    if pass { ui::text(tree, parent, &format!("MixerPass_{id}"), "Pass-Thru", pk::WARN, false); }
+    if state.is_playing && let Some(audio) = &audio {
+        let (direct, child) = audio.mixer_voice_routes().fold((0, 0), |(direct, child), route| {
+            if route == group.id { (direct + 1, child) }
+            else if mix.path(route).any(|node| node.id == group.id) { (direct, child + 1) }
+            else { (direct, child) }
+        });
+        let count = if child == 0 { format!("{direct}v") } else { format!("{direct}v+{child}c") };
+        ui::text(tree, parent, &format!("MixerVoices_{id}"), &count, pk::INFO, false);
+    }
+    if !group_muted && !state.game_mute_audio {
+        if pass { ui::text(tree, parent, &format!("MixerPass_{id}"), "Pass-Thru", pk::INFO, false); }
+        if solo_muted { ui::text(tree, parent, &format!("MixerSoloMuted_{id}"), "Solo-Muted", pk::DIM, false); }
+    }
     let db = if volume == 0.0 { "−∞ dB".into() } else { format!("{:+.2} dB", 20.0 * volume.log10()) };
     ui::text(tree, parent, &format!("MixerDbLabel_{id}"), &db, pk::MUTED, true);
     if !state.is_playing && mix.selected_snapshot().overrides.contains_key(&group.id) {

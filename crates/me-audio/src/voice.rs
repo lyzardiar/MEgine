@@ -77,6 +77,11 @@ pub struct AudioEngine {
 }
 
 impl AudioEngine {
+    pub fn mixer_voice_routes(&self) -> impl Iterator<Item = MixerGroupId> + '_ {
+        self.voices.values().filter(|voice| voice.owner != Owner::Preview && voice.shared.state() != PlaybackState::Stopped)
+            .map(|voice| voice.route.group)
+    }
+
     pub fn set_voice_limit_policy(&mut self, policy: VoiceLimitPolicy) { self.policy = policy; }
 
     fn resolve_named(&mut self, id: &str, built_in_only: bool) -> Result<Clip, AudioError> {

@@ -2,6 +2,7 @@
 //! Runs a scene in a native window or captures it to PNG in a background process.
 
 mod animation_capture;
+mod animator_step_events;
 mod animated_tiles_report;
 mod args;
 mod audio_capture;
