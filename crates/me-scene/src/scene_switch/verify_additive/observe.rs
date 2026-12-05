@@ -133,7 +133,7 @@ fn runtime_error(error: &ProjectError) -> Value {
 
 fn observe(host: &mut impl Host) -> (State, Vec<ScriptLog>, Result<()>) {
     let world = &mut host.app().world;
-    let mut state = State { entity_count: world.entities().len(), ..State::default() };
+    let mut state = State { entity_count: world.entity_count(), ..State::default() };
     if let Some(queue) = world.get_resource::<SceneSwitchQueue>() {
         let current = &queue.current;
         state.main = json!({ "name": current.name, "path": current.path, "buildIndex": current.build_index, "enabledCount": current.enabled_count });
