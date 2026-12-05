@@ -1,0 +1,18 @@
+(
+    controller_name: "Cook",
+    entry_pos: (12.0, 96.0), any_state_pos: (12.0, 224.0), exit_pos: (568.0, 224.0),
+    default_state: "Move",
+    states: [
+        (name: "Move", motion: "", motion_2d: Some((guid: ((192, 88, 24, 224, 250, 182, 86, 125, 170, 120, 58, 7, 203, 21, 132, 16)), path: "assets/animator-blend-tree-2d-directional/Animations/Fallback.anim2d.ron")),
+            blend_tree_2d_directional: Some((parameter_x: "MoveX", parameter_y: "MoveY", directions: [
+                (x: 2.0, y: 0.0, clip: (guid: ((5, 124, 250, 126, 83, 157, 82, 88, 171, 161, 63, 83, 121, 236, 238, 247)), path: "assets/animator-blend-tree-2d-directional/Animations/E.anim2d.ron")),
+                (x: 0.0, y: 1.0, clip: (guid: ((68, 22, 211, 31, 200, 234, 84, 182, 157, 66, 117, 71, 219, 64, 74, 210)), path: "assets/animator-blend-tree-2d-directional/Animations/N.anim2d.ron")),
+                (x: -1.0, y: 0.0, clip: (guid: ((248, 16, 136, 6, 253, 77, 86, 224, 189, 243, 153, 176, 217, 204, 163, 79)), path: "assets/animator-blend-tree-2d-directional/Animations/W.anim2d.ron")),
+                (x: 0.0, y: -3.0, clip: (guid: ((250, 81, 123, 249, 31, 183, 85, 74, 167, 157, 195, 38, 97, 223, 52, 137)), path: "assets/animator-blend-tree-2d-directional/Animations/S.anim2d.ron")),
+            ], center: Some((guid: ((128, 141, 232, 219, 177, 63, 91, 82, 128, 64, 49, 240, 137, 14, 1, 67)), path: "assets/animator-blend-tree-2d-directional/Animations/C.anim2d.ron")))),
+            speed: 1.0, duration: 0.13333334, looping: true, position: (158.0, 92.0), bob_amp: 0.0, spin_deg: 0.0),
+    ],
+    transitions: [],
+    parameters: [(name: "MoveX", value: Float(1.0)), (name: "MoveY", value: Float(0.0))],
+    current_state: "Move", state_time: 0.0, normalized_time: 0.0, active_transition: None,
+)

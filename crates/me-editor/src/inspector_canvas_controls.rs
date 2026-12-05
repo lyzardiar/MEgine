@@ -192,11 +192,13 @@ impl Form<'_> {
         self.tree.add_child(field, value);
         self.tree.add_child(row, field);
         for (key, icon) in [(pick, ic::LOCATE_FIXED), (clear, ic::X)] {
-            let button = kit::icon_btn(self.tree, self.state, key, icon, 20.0, 12.0, false, pk::TEXT);
-            self.tree.set_style(button, UiStyle { height: Some(if locate { 22.0 } else { 24.0 }), ..self.tree.get(button).unwrap().style });
-            if locate && ((key == pick && target.is_none()) || (key == clear && binding == me_scene::RuntimeCanvasEntityBinding::Unassigned)) {
-                self.tree.get_mut(button).unwrap().kind = WidgetKind::Panel;
-            }
+            let disabled = locate && ((key == pick && target.is_none()) || (key == clear && binding == me_scene::RuntimeCanvasEntityBinding::Unassigned));
+            let disabled_name;
+            let name = if disabled { disabled_name = format!("{key}::Disabled"); &disabled_name } else { key };
+            let button = kit::icon_btn(self.tree, self.state, name, icon, 20.0, 12.0, false, pk::TEXT);
+            let node = self.tree.get_mut(button).unwrap();
+            node.style.height = Some(if locate { 22.0 } else { 24.0 });
+            if disabled { node.kind = WidgetKind::Panel; node.style.hit_test_transparent = true; }
             self.tree.add_child(row, button);
         }
         result
