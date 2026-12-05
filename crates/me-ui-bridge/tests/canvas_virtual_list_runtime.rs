@@ -1,6 +1,6 @@
 use bevy_ecs::prelude::*;
 use me_ecs::{ParentEntity, SceneActive, SceneRecordId};
-use me_platform::{KeyCode, MouseButton::Left};
+use me_platform::{GamepadButton, GamepadId, GamepadState, KeyCode, MouseButton::Left};
 use me_scene::{DropdownOption, RectMask2D, RectTransform, RuntimeCanvasEntityBinding as Binding, SceneName, ScrollRect, TransientSceneEntity, UiButton, UiCanvas, UiDropdown, UiImage, UiInputField, UiNavigation, UiVirtualList, VirtualListRuntimeData, VirtualRowKey, VirtualRowRecord};
 use me_ui_bridge::{CanvasCancelReason, CanvasImeEvent, CanvasNavInput, CanvasPointerEvent, CanvasPointerSample, CanvasRuntime, CanvasView, CanvasViewport, CanvasVirtualListScroll, MOUSE_POINTER_ID, PointerAction};
 
@@ -151,7 +151,7 @@ fn rebind_restores_committed_text_and_remaps_template_links() {
 }
 
 #[test]
-fn keyboard_moves_one_row_past_the_view_and_cancels_stale_submit() {
+fn keyboard_and_gamepad_cross_rows_and_cancel_stale_submit() {
     let mut test = Fixture::new(0);
     test.set_keys(&["a", "b", "c", "d", "e", "f"]);
     let d = test.row("d").row_entity;
@@ -164,8 +164,17 @@ fn keyboard_moves_one_row_past_the_view_and_cancels_stale_submit() {
     assert_eq!(output.focused_entity, Some(test.row("e").row_entity));
     assert_eq!(test.runtime.virtual_list_state(test.list).unwrap().scroll_offset_y, 25.0);
 
+    let pad = GamepadId(1);
+    let mut dpad = GamepadState::default();
+    dpad.update([GamepadButton::DPadDown].into_iter().collect(), Default::default());
+    dpad.update(Default::default(), Default::default());
+    let output = test.runtime.route_nav_input(&mut test.world, &CanvasNavInput { gamepads: vec![(pad, dpad)], ..Default::default() });
+    assert_eq!(output.focused_entity, Some(test.row("f").row_entity));
+    assert_eq!(test.runtime.virtual_list_state(test.list).unwrap().scroll_offset_y, 50.0);
+    assert!(output.consumption.consumes_gamepad_button(pad, GamepadButton::DPadDown));
+
     test.runtime.route_nav_input(&mut test.world, &CanvasNavInput { keys_down: vec![KeyCode::Enter], keys_just_pressed: vec![KeyCode::Enter], ..Default::default() });
-    test.set_keys(&["a", "b", "c", "d", "replacement", "f"]);
+    test.set_keys(&["a", "b", "c", "d", "e", "replacement"]);
     let output = test.runtime.route_nav_input(&mut test.world, &CanvasNavInput { keys_just_released: vec![KeyCode::Enter], ..Default::default() });
     assert!(output.clicks.is_empty());
     let cancels = test.runtime.take_pointer_cancels();
