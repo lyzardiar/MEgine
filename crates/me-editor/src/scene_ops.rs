@@ -175,6 +175,7 @@ impl EditorState {
         if let Err(error) = self.game_input.actions.start(app, &self.project_root) { self.log("WARN", error); }
         self.input_actions.sync_runtime(app);
         self.script_debug.play_changed(true);
+        crate::inspector_virtual_list_actions::hide_play_templates(&mut app.world);
         let script_ready = match run(self, app, PlayStartup::Scripts(scripts)) {
             Ok(()) => true,
             Err(error) => { self.log("ERR", error.to_string()); false }
@@ -251,7 +252,7 @@ impl EditorState {
             return 0.0;
         }
         let t0 = std::time::Instant::now();
-        self.release_game_input();
+        self.stop_game_input(app);
         self.close_frame_debugger(Some("Play mode changed"));
         audio::input::cancel_drag(self, app);
         self.audio.number = None;
@@ -263,9 +264,7 @@ impl EditorState {
         self.game_input.actions.stop(app);
         self.input_actions.sync_runtime(app);
         me_scene::scene_switch::clear(&mut app.world);
-        self.flush_game_pointer(app);
-        app.world.resource_scope(|world, mut canvas: me_ecs::Mut<me_ui_bridge::CanvasRuntime>| canvas.focus_lost(world));
-        self.log_canvas_diagnostics(app);
+        crate::inspector_virtual_list_actions::stop_canvas_play(&mut app.world);
         me_vfx::reset_particle_simulation_2d(&mut app.world);
         me_vfx::reset_particle_simulation_3d(&mut app.world);
         app.world.remove_resource::<crate::game_input::GameParticleDrawFrame3D>();
@@ -306,7 +305,6 @@ impl EditorState {
         self.release_game_input();
         self.game_input.frozen = false;
         self.game_input.pointer.clear();
-        app.world.resource_mut::<me_ui_bridge::CanvasRuntime>().reset_interaction();
         self.scene_dirty = self.pre_play_dirty;
         self.viewport_tab = self.pre_play_viewport_tab;
         if self.game_maximize_on_play {

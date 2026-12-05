@@ -92,7 +92,7 @@ impl From<EntityV17> for EntityRecord {
             ui_outline: None,
             ui_mask: None,
             sprite_mask_2d: None,
-            ui_text_links: None, localized_text: None,
+            ui_text_links: None, localized_text: None, camera_target_texture: None, ui_drag_source: None, ui_drop_zone: None, ui_virtual_list: None,
             camera_stack_2d: None,
             fixed_joint_2d: None,
             hinge_joint_2d: None,

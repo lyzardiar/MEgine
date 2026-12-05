@@ -413,6 +413,7 @@ pub(crate) fn route_wheel_scroll(cursor_px: [f32; 2], delta: MouseScrollDelta, t
     if tree.is_some_and(|tree| crate::inspector_anim2d::blend::picker_wheel(tree, state, app, cursor_px, lines)) { return; }
     if tree.is_some_and(|tree| crate::inspector_camera_stack_2d::wheel(tree, state, app, cursor_px, lines)) { return; }
     if tree.is_some_and(|tree| crate::inspector_font_ui::wheel(tree, state, app, cursor_px, lines)) { return; }
+    if tree.is_some_and(|tree| crate::render_texture_actions::scroll(tree, state, cursor_px, lines) || crate::render_texture_ui::preview_wheel(tree, state, cursor_px, lines)) { return; }
     if tree.is_some_and(|tree| crate::rule_tile_variant::wheel(tree, state, cursor_px, lines)) { return; }
     if tree.is_some_and(|tree| crate::inspector_camera_follow_2d::picker::wheel(tree, state, app, cursor_px, lines)) { return; }
     if tree.is_some_and(|tree| crate::inspector_panel::prefab::prefab_ops::wheel(tree, state, cursor_px, lines)) { return; }

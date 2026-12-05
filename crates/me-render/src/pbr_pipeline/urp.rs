@@ -538,7 +538,7 @@ impl SceneRenderer {
         let compiled = graph.compile().expect("valid PBR RenderGraph");
         const ENCODER_LABEL: &str = "me-render-frame-encoder";
         let mut encoder = self.gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-            label: Some(ENCODER_LABEL),
+            label: self.frame_2d.render_texture_label.as_deref().or(Some(ENCODER_LABEL)),
         });
         begin_graph_submit(&mut debug, ENCODER_LABEL, &graph, &compiled);
         graph.execute_with_context(&compiled, &self.gpu, &mut self.pool, &mut encoder, &ext, &mut debug);

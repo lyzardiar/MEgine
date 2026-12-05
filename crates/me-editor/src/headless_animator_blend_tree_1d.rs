@@ -1,30 +1,32 @@
 //! Run the blend tree fixtures through the normal Editor Game Play and Step commands.
 
 use crate::{scene_ops::PlayStartup, state::EditorState};
-use me_scene::animation_2d::{AnimationRuntime2D, blend_tree_evidence::{Replay, SCENES}};
+use me_scene::animation_2d::{AnimationRuntime2D, blend_tree_evidence::{DIRECTIONAL_SCENES, Replay, SCENES}};
 use std::path::Path;
 
 mod sidebar;
 
 const VERIFY: &str = "--verify-animator-blend-tree-1d";
+const DIRECTIONAL: &str = "--verify-animator-blend-tree-2d-directional";
+const DIRECTIONAL_SIDEBAR: &str = "--verify-animator-blend-tree-2d-directional-sidebar";
 const SIDEBAR: &str = "--verify-animator-blend-tree-1d-sidebar";
 
 pub(crate) fn run_if_requested(args: &[String]) -> Option<Result<(), String>> {
-    let index = args.iter().position(|arg| arg == VERIFY || arg == SIDEBAR)?;
+    let index = args.iter().position(|arg| [VERIFY, DIRECTIONAL, SIDEBAR, DIRECTIONAL_SIDEBAR].contains(&arg.as_str()))?;
     Some((|| {
         if !args.iter().any(|arg| arg == "--nographics") { return Err(format!("{} requires --nographics", args[index])); }
         let output = value(args, index)?;
         let option = |flag| args.iter().position(|arg| arg == flag).map(|index| value(args, index)).transpose();
         let project = Path::new(option("--project")?.unwrap_or(".")).canonicalize().map_err(|error| error.to_string())?;
-        if args[index] == SIDEBAR {
+        if [SIDEBAR, DIRECTIONAL_SIDEBAR].contains(&args[index].as_str()) {
             return std::thread::scope(|scope| {
                 std::thread::Builder::new().name("animator-blend-tree-sidebar".into()).stack_size(8 * 1024 * 1024)
-                    .spawn_scoped(scope, || sidebar::run(&project, Path::new(output))).map_err(|error| error.to_string())?
+                    .spawn_scoped(scope, || if args[index] == SIDEBAR { sidebar::run(&project, Path::new(output)) } else { sidebar::run_directional(&project, Path::new(output)) }).map_err(|error| error.to_string())?
                     .join().map_err(|_| "Animator blend tree sidebar replay panicked".to_owned())?
             });
         }
         let selected = option("--scene")?;
-        for relative in selected.as_ref().map_or(SCENES, std::slice::from_ref) {
+        for relative in selected.as_ref().map_or(if args[index] == DIRECTIONAL { DIRECTIONAL_SCENES } else { SCENES }, std::slice::from_ref) {
             let replays = Replay::for_scene(Path::new(relative))?;
             let scene = me_project::contained_file(&project, Path::new(relative), "SceneMissing").map_err(|error| error.to_string())?;
             for &replay in replays { run(replay, &project, &scene, Path::new(output))?; }

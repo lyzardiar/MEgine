@@ -1,0 +1,14 @@
+(
+    controller_name: "BlendDual", entry_pos: (12.0, 28.0), any_state_pos: (12.0, 168.0), exit_pos: (440.0, 168.0),
+    default_state: "Calm",
+    states: [
+        (name: "Calm", motion: "", motion_2d: Some((guid: ((9, 174, 17, 186, 196, 77, 142, 136, 195, 150, 204, 13, 92, 43, 10, 134)), path: "assets/animator-blend-2d/Animations/Calm.anim2d.ron")), speed: 1.0, duration: 1.0, looping: true, position: (132.0, 45.0), bob_amp: 0.0, spin_deg: 0.0),
+        (name: "Focus", motion: "", motion_2d: Some((guid: ((173, 66, 162, 134, 114, 185, 2, 1, 232, 64, 139, 11, 84, 213, 174, 133)), path: "assets/animator-blend-2d/Animations/Focus.anim2d.ron")), speed: 1.0, duration: 1.0, looping: false, position: (266.0, 45.0), bob_amp: 0.0, spin_deg: 0.0),
+    ],
+    transitions: [
+        (from_state: "Calm", to_state: "Focus", duration: 0.0, has_exit_time: true, exit_time: 0.5, condition: None,
+            blend_2d: (duration_sec: 0.5, curve: Linear, discrete_switch_weight: 0.5, interruptible: true)),
+    ],
+    parameters: [],
+    current_state: "Calm", state_time: 0.0, normalized_time: 0.0, active_transition: None,
+)

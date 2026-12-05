@@ -9,7 +9,8 @@ impl HostBridge {
         let read_only = self.read_only.clone();
         let raycast_scope = self.raycast_scope.clone();
         let call = Function::new(ctx.clone(), move |ctx: Ctx<'js>, token: u32, op: String, a: Opt<Value<'js>>, b: Opt<Value<'js>>, notify: Opt<Value<'js>>| {
-            let write = actions::is_write(&op) || is_write(&op, b.0.is_some());
+            let virtual_list = op.strip_prefix("virtualList.");
+            let write = virtual_list.map_or_else(|| actions::is_write(&op) || is_write(&op, b.0.is_some()), crate::virtual_list_api::quickjs::is_write);
             if let Some(invocation) = current.borrow_mut().as_mut().filter(|invocation| token == 0 || invocation.token == token)
                 && let Some(access) = &invocation.reload && let Err(reason) = access.check(&op, write) {
                 invocation.invalid.get_or_insert_with(|| format!("{op}: {reason}"));
@@ -34,6 +35,34 @@ impl HostBridge {
             }
             if let Some(op) = op.strip_prefix("audio.") {
                 return super::audio_mixer::dispatch(&ctx, &current, &raycast_scope, token, op, [a.0, b.0, notify.0]);
+            }
+            if let Some(op) = virtual_list {
+                use crate::virtual_list_api::{VirtualListCommand, quickjs};
+                let default = valid_invocation(current.borrow().as_ref(), token)
+                    .ok_or_else(|| Exception::throw_type(&ctx, "script host API requires an active callback"))?.entity;
+                let [target, value, extra] = [a.0, b.0, notify.0].map(|value| value.unwrap_or_else(|| Value::new_undefined(ctx.clone())));
+                if !write { return quickjs::read(&ctx, &raycast_scope, op, default, target, value); }
+                // JS accessors can call back into the host. Decode before borrowing the invocation mutably.
+                let parsed = super::parse_target(&ctx, target, default).and_then(|target| quickjs::decode(&ctx, op, value, extra).map(|command| (target, command)));
+                let mut active = current.borrow_mut();
+                let invocation = active.as_mut().expect("the synchronous callback is active");
+                let (target, command) = parsed.inspect_err(|_| {
+                    invocation.invalid.get_or_insert_with(|| format!("{op}: invalid virtual list write"));
+                })?;
+                if let Some(target) = target.filter(|target| raycast_scope.read(|world, adapter| adapter.virtual_list_count(world, *target).is_some()).unwrap_or(false)) {
+                    if matches!(command, VirtualListCommand::Set(_) | VirtualListCommand::Insert(..) | VirtualListCommand::Remove(_) | VirtualListCommand::Clear) {
+                        let keys = invocation.virtual_list_keys.entry(target).or_insert_with(|| {
+                            if matches!(command, VirtualListCommand::Set(_) | VirtualListCommand::Clear) { return Default::default(); }
+                            raycast_scope.read(|world, adapter| adapter.virtual_list_keys(world, target)).flatten().unwrap_or_default()
+                        });
+                        quickjs::stage_keys(keys, &command).map_err(|reason| {
+                            invocation.invalid.get_or_insert_with(|| format!("{op}: {reason}"));
+                            Exception::throw_range(&ctx, reason)
+                        })?;
+                    }
+                    invocation.ops.push(super::StagedOp::VirtualList(target, command));
+                }
+                return Ok(Value::new_undefined(ctx.clone()));
             }
             dispatch(&ctx, &current, token, &op, a.0, b.0, notify.0)
         })?;

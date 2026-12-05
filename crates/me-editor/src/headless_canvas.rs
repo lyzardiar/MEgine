@@ -20,6 +20,8 @@ mod animated_tiles;
 mod atlas;
 #[path = "headless_anim2d.rs"]
 pub(crate) mod anim2d;
+#[path = "headless_anim2d_blend.rs"]
+pub(crate) mod anim2d_blend;
 #[path = "headless_skinning_2d.rs"]
 mod skinning_2d;
 #[path = "headless_skinning_2d/swap.rs"]
@@ -47,11 +49,14 @@ mod scrollbar_authoring;
 pub(crate) use scrollbar_authoring::verify as verify_scrollbar_authoring;
 #[path = "headless_canvas_controls.rs"]
 mod controls;
+pub(crate) use controls::verify as verify_mask_scroll_input;
+pub(crate) use content_fit::verify as verify_content_fit;
 #[path = "headless_canvas_standard_controls.rs"]
 mod standard_controls;
 mod narrow;
 mod sprite_swap;
 mod focus_nav;
+mod drag_drop;
 mod legacy_composite;
 mod modes;
 mod physics;
@@ -67,6 +72,7 @@ const TEXT: &str = "Status_CounterText";
 const CRATE: &str = "Sprite_Crate";
 
 pub(crate) fn run_if_requested(args: &[String]) -> bool {
+    if drag_drop::dispatch(args) { return true; }
     if skinning_2d_swap::dispatch(args) { return true; }
     if let Some(index) = args.iter().position(|arg| arg == scrollbar_authoring::FLAG) {
         let result = (|| -> VerifyResult {
@@ -536,7 +542,7 @@ fn pixel_count(image: &image::RgbaImage, rect: UiRect, predicate: impl Fn([u8; 4
 pub(crate) struct Verification {
     pub(crate) app: App,
     pub(crate) state: EditorState,
-    controls: EditorInputController,
+    pub(crate) controls: EditorInputController,
     compositor: EditorCompositor,
     gpu: Arc<GpuDevice>,
     target: OffscreenCaptureTarget,
@@ -594,12 +600,12 @@ impl Verification {
         self.pointer(position, ElementState::Released);
     }
 
-    fn move_cursor(&mut self, position: [f32; 2]) {
+    pub(crate) fn move_cursor(&mut self, position: [f32; 2]) {
         let tree = self.tree();
         self.controls.handle_cursor_moved(position[0], position[1], Some(&tree), &mut self.state, &mut self.app);
     }
 
-    fn pointer(&mut self, position: [f32; 2], action: ElementState) {
+    pub(crate) fn pointer(&mut self, position: [f32; 2], action: ElementState) {
         self.move_cursor(position);
         let tree = self.tree();
         self.controls.handle_mouse_button(MouseButton::Left, action, &tree, &mut self.state, &mut self.app, Some(&mut self.compositor.scene_renderer));

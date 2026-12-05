@@ -357,6 +357,35 @@ fn invoke_entity(host: &mut ScriptHost, world: &mut World, entity: Entity, args:
     if let Some(session) = &mut host.session { session.canvas_callback(world, &mut host.vm, &mut host.diagnostics, entity, args); }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+pub fn dispatch_virtual_list_row(world: &mut World, identity: &crate::virtual_list_api::ScriptVirtualRowIdentity, event: crate::virtual_list_api::VirtualListRowEvent<'_>, cause: Option<&crate::virtual_list_api::VirtualListCallbackCause>) -> bool {
+    use crate::virtual_list_api::{VirtualListControlValue, VirtualListRowEvent};
+    with_host(world, |host, world| {
+        let Some(session) = &mut host.session else { return false; };
+        let mut dispatch = cause.map(|cause| cause.0.clone()).unwrap_or_default();
+        if dispatch.depth >= MAX_UI_CALLBACK_DEPTH {
+            if dispatch.first_overflow() {
+                let origin = origin(world, session.adapter.as_ref(), &session.global_path, Some(identity.list_entity), None, SlotArgs::VirtualRow(identity, event).name());
+                host.diagnostics.diagnostic(origin, ScriptLogLevel::Warn, format!("Canvas callback depth limit ({MAX_UI_CALLBACK_DEPTH}) reached"));
+            }
+            return false;
+        }
+        let mask;
+        let event = match event {
+            VirtualListRowEvent::ValueChanged { control, control_name, value: VirtualListControlValue::InputText(text) } => {
+                mask = session.adapter.virtual_row_password_mask(world, control, text);
+                VirtualListRowEvent::ValueChanged { control, control_name, value: VirtualListControlValue::InputText(mask.as_deref().unwrap_or(text)) }
+            }
+            event => event,
+        };
+        dispatch.depth += 1;
+        let previous = host.vm.script.host.replace_canvas_dispatch(Some(dispatch));
+        let called = session.canvas_callback(world, &mut host.vm, &mut host.diagnostics, identity.list_entity, SlotArgs::VirtualRow(identity, event));
+        host.vm.script.host.replace_canvas_dispatch(previous);
+        called
+    }).unwrap_or(false)
+}
+
 fn invoke_canvas_global(
     host: &mut ScriptHost, world: &mut World, entity: Entity, fn_name: &str,
     call: impl FnOnce(&PlatformScriptVm, &str) -> Result<(), ScriptFault>,

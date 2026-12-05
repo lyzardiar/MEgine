@@ -26,11 +26,22 @@ impl EditorInputController {
         if let Some(code) = code {
             let was_game_key = state.game_input.held_keys.contains(&code);
             if !pressed || !repeat { state.game_input.held_keys.remove(&code); }
+            if code == NativeKey::Tab && !pressed { state.game_input.canvas_tab_shift = None; }
             if !game_owned && was_game_key && (!pressed || repeat) { return true; }
         }
         if game_owned {
+            // Resolve earlier pointer movement before Escape can cancel its drag.
+            if state.game_captured() && pressed && !repeat && code == Some(NativeKey::Escape) && !state.game_input.pointer.is_empty() {
+                state.flush_game_pointer(app);
+                if !state.game_captured() {
+                    if let Some(event) = event { state.game_input.actions.event(&mut app.world, event, true, |_, _| Default::default()); }
+                    return true;
+                }
+            }
             let editing = state.game_editing(app);
             let listening = state.game_input.actions.listening(&app.world);
+            let conflict_escape = code == Some(NativeKey::Escape) && !shift && !ctrl && !alt && !super_key
+                && state.game_input.actions.conflict_owns_escape(&app.world);
             if pressed && !repeat && let Some(code) = code {
                 let playback = ctrl && code == NativeKey::KeyP;
                 let panel = ctrl && matches!(code, NativeKey::Digit1 | NativeKey::Digit2 | NativeKey::Digit3 | NativeKey::Digit4 | NativeKey::Digit5 | NativeKey::Digit8);
@@ -43,13 +54,13 @@ impl EditorInputController {
                     state.sync_game_lifecycle(app);
                     return true;
                 }
-                if code == NativeKey::Escape && !editing && !listening && self.dismiss_editor_escape(state, app) {
+                if code == NativeKey::Escape && !editing && !listening && !conflict_escape && self.dismiss_editor_escape(state, app) {
                     self.editor_shortcut_keys.insert(code);
                     return true;
                 }
                 state.game_input.held_keys.insert(code);
             }
-            if listening || !state.game_captured() {
+            if listening || conflict_escape || !state.game_captured() {
                 if let Some(event) = event {
                     state.game_input.actions.event(&mut app.world, event, false, |_, _| CanvasActionFeedback::default());
                 }
@@ -97,6 +108,7 @@ impl EditorState {
     pub(crate) fn game_modifiers(&mut self, app: &mut App, modifiers: Modifiers) {
         self.game_input.actions.modifiers = modifiers;
         if self.game_capture_owned() { self.game_input.platform.modifiers = modifiers; }
+        if let Some(shift) = &mut self.game_input.canvas_tab_shift { *shift = modifiers.shift; }
         let event = CanvasEvent::Modifiers(modifiers);
         if !self.game_input.actions.pending_keys.is_empty() {
             self.game_input.actions.pending_keys.push(event);
@@ -110,6 +122,10 @@ impl EditorState {
     pub(crate) fn sync_game_lifecycle(&mut self, app: &mut App) {
         if self.game_input.captured && (!self.game_capture_owned() || !self.dock.is_tab_active("game_view")) { self.release_game_input(); }
         let frozen = self.is_playing && !self.game_live();
+        let ordinary_pause = self.is_paused && self.script_debug.paused.is_none() && !self.tools.frame_dbg.frozen(2);
+        if (frozen || self.game_input.frozen) && (!ordinary_pause || self.game_input.actions.listening(&app.world)) {
+            self.game_input.canvas_tab_shift = None;
+        }
         if frozen && !self.game_input.frozen {
             self.game_input.clear_frozen_input();
             *app.world.resource_mut::<GameInputState>() = GameInputState::default();
@@ -161,6 +177,11 @@ impl EditorState {
                 || me_ui_bridge::CanvasScreenPresentation::is_configured(&mut app.world)
             { self.refresh_canvas_reference(app); }
             let mut input = self.game_input.nav_frame(dt);
+            // A manual Step samples the previously consumed Tab hold without a new key edge.
+            if self.is_paused && self.game_input.frozen && let Some(shift) = self.game_input.canvas_tab_shift {
+                input.keys_down.push(KeyCode::Tab);
+                input.modifiers.shift = shift;
+            }
             if input.modifiers.ctrl && input.keys_just_pressed.contains(&KeyCode::V)
                 && app.world.resource::<CanvasRuntime>().nav_ime_request(&app.world).allowed
                 && !app.world.resource::<CanvasRuntime>().input_is_composing()
@@ -169,11 +190,14 @@ impl EditorState {
             }
             let editing = self.game_editing(app);
             let escape = input.keys_just_pressed.contains(&KeyCode::Escape);
-            let output = app.world.resource_scope(|world, mut canvas: me_ecs::Mut<CanvasRuntime>| {
-                let output = canvas.route_nav_input_with_a11y(world, &input, |canvas, world, output| dispatch(self, canvas, world, output));
-                if escape && editing && output.cancel_consumed && canvas.focused_input().is_none() { canvas.set_input_focus(world, None); }
-                output
+            let mut output = app.world.resource_scope(|world, mut canvas: me_ecs::Mut<CanvasRuntime>| {
+                canvas.route_nav_input_with_a11y(world, &input, |canvas, world, output| dispatch(self, canvas, world, output))
             });
+            if !self.game_input.frozen {
+                self.game_input.canvas_tab_shift = (input.keys_down.contains(&KeyCode::Tab) && output.consumption.keys.contains(&KeyCode::Tab))
+                    .then_some(self.game_input.platform.modifiers.shift);
+            }
+            if escape && output.cancel_consumed { output.consumption.keys.insert(KeyCode::Escape); }
             let mut feedback = CanvasActionFeedback::from_canvas(app.world.resource::<CanvasRuntime>(), false, output.consumption.clone());
             feedback.text_editing |= editing;
             if output.canvas_cancel == Some(CanvasCancelSource::Escape) { feedback.nav.keys.insert(KeyCode::Escape); }
@@ -192,7 +216,7 @@ impl EditorState {
             if output.layout_changed && let Some(view) = app.world.resource::<CanvasRuntime>().frame().view() {
                 self.sync_game_slot(app, view.viewport.window_slot);
             }
-            if output.canvas_cancel == Some(CanvasCancelSource::Escape) {
+            if output.canvas_cancel == Some(CanvasCancelSource::Escape) && !output.cancel_consumed {
                 self.release_game_input();
                 self.flush_game_pointer(app);
             }

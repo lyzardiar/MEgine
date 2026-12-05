@@ -4,7 +4,7 @@ use crate::{AnimationTarget2D, CanvasCameraBinding, CanvasEntityBinding, prefab_
 use bevy_ecs::{prelude::*, world::WorldId};
 use me_base::Vec3;
 use me_render::SceneEntityBinding;
-use me_ecs::{LocalTransform, ParentEntity};
+use me_ecs::ParentEntity;
 use me_physics::SerializedBodyBinding;
 use me_script::model::{ScriptEntityRef, ScriptFieldValue};
 use std::collections::{HashMap, HashSet};
@@ -22,7 +22,7 @@ pub struct SceneSubtree {
 
 /// Capture a copyable subtree. The root is first and its source parent is removed.
 pub fn capture_scene_subtree(world: &mut World, root: Entity) -> Option<SceneSubtree> {
-    world.get::<LocalTransform>(root)?;
+    if !crate::format::authored_scene_entity(world, root) { return None; }
     let root_id = root.to_bits();
     assign_document_ids(world);
     let scene = capture_scene_snapshot(world, "");
@@ -51,6 +51,7 @@ pub fn capture_scene_subtree(world: &mut World, root: Entity) -> Option<SceneSub
             }
         }
         let scroll = record.ui_scroll_rect.map_or([CanvasEntityBinding::Unassigned; 2], |scroll| [scroll.viewport, scroll.content]);
+        let list = record.ui_virtual_list.as_ref().map(|list| [list.scroll_rect, list.row_template]);
         let text = record.ui_input_field.as_ref().map_or([CanvasEntityBinding::Unassigned; 2], |input| [input.text_entity, input.placeholder_entity]);
         let first = record.ui_canvas.map(|canvas| canvas.first_selected);
         let navigation = record.ui_navigation.map(|navigation| navigation.bindings());
@@ -58,7 +59,7 @@ pub fn capture_scene_subtree(world: &mut World, root: Entity) -> Option<SceneSub
         let scrollbar = record.ui_scrollbar.as_ref().map(|scrollbar| scrollbar.bindings());
         let toggle = record.ui_toggle.as_ref().map(|toggle| toggle.bindings());
         let dropdown = record.ui_dropdown.as_ref().map(|dropdown| dropdown.bindings());
-        for binding in scroll.into_iter().chain(text).chain(first).chain(navigation.into_iter().flatten())
+        for binding in scroll.into_iter().chain(list.into_iter().flatten()).chain(text).chain(first).chain(navigation.into_iter().flatten())
             .chain(slider.into_iter().flatten()).chain(scrollbar.into_iter().flatten()).chain(toggle.into_iter().flatten()).chain(dropdown.into_iter().flatten())
         {
             if let CanvasEntityBinding::Entity(id) = binding && !ids.contains(&id) {

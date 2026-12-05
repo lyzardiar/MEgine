@@ -97,6 +97,7 @@ pub(crate) fn append(clipped: &CanvasFrame, ghost: &mut CanvasRuntime, world: &m
         };
         match command.primitive {
             CanvasPrimitive::Solid { corner_radius } => emit(command.rect, &mut |clip| OrderedQuad::solid(rect, command.color, corner_radius, clip)),
+            CanvasPrimitive::RenderTextureFeedback => emit(command.rect, &mut |clip| OrderedQuad::solid(rect, command.color, 0.0, clip)),
             CanvasPrimitive::Sprite(sprite) => {
                 let source = sprite.source_rect();
                 emit(command.rect, &mut |clip| sprite.isolate_sampling(OrderedQuad::sprite(rect, sprite.uv_rect(), command.color, sprite.texture, sprite.filter, clip), source, source));

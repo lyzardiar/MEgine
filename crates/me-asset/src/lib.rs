@@ -68,6 +68,9 @@ pub use sprite_rig::{BoneWeight2D, Joint2DDef, JointPose2D, Skeleton2DAsset, Ski
 pub use tile::{ResolvedRuleTile, ResolvedRuleTileVariant, ResolvedTile, ResolvedTileAsset, ResolvedTileSprite, TileAsset, TileAssetIndex, TileAssetSource, TileCollision, TileSpriteDependency, TileSpriteRule};
 pub use tile::{TileAnimation, TileAnimationClock, TileAnimationFrame, TileAnimationFrameWarning, TileAnimationLoopMode, TileAnimationSample, TileAnimationSampler, TilePhaseMode, TileSpriteDependencies, TileSpriteRef, cell_hash_phase};
 
+pub mod render_texture;
+pub use render_texture::{RenderTextureAsset, RenderTextureAssetIndex, RenderTextureAssetSource, RenderTextureError, RenderTextureRef};
+
 #[derive(Debug, thiserror::Error)]
 pub enum AssetError {
     #[error(transparent)]

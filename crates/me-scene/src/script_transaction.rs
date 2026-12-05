@@ -1,7 +1,7 @@
 //! Full script slot snapshots for editing, replay, and entity rebinding.
 
 use super::{InverseOp, TxError, rebind_entity};
-use me_ecs::{DetectChangesMut, Entity, World, bevy_ecs::world::EntityWorldMut};
+use me_ecs::{DetectChangesMut, Entity, World, bevy_ecs::{query::Without, world::EntityWorldMut}};
 use me_script::model::{ScriptComponents, ScriptEntityRef, ScriptFieldValue};
 use std::collections::{HashMap, HashSet};
 
@@ -73,7 +73,7 @@ impl RemovedScriptReference {
     pub(super) fn detach(world: &mut World, target: Entity) -> Vec<Self> {
         let mut references = Vec::new();
         let target_bits = target.to_bits();
-        for (owner, mut scripts) in world.query::<(Entity, &mut ScriptComponents)>().iter_mut(world) {
+        for (owner, mut scripts) in world.query_filtered::<(Entity, &mut ScriptComponents), Without<crate::TransientSceneEntity>>().iter_mut(world) {
             if owner == target { continue; }
             let count_before = references.len();
             for slot in &mut scripts.bypass_change_detection().slots {

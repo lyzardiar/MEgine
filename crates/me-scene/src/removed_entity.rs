@@ -5,7 +5,7 @@ use crate::format::camera_stack::{self, RemovedCameraStacks};
 use crate::format::{EntityRecord, JointComponents, JointComponents3D, capture_entity_record, spawn_record};
 use crate::{format::{composite_2d::{DetachedMembers, rebind_member}, lod_group::{self, RemovedLodGroup}}, joint_bindings};
 use me_physics::CompositeMember2D;
-use crate::{AnimationPlayer2D, CanvasBindingSlot, RuntimeAnimationTarget2D, RuntimeCanvasCameraBinding, RuntimeCanvasEntityBinding, ScrollRect, SiblingOrdinal, UiCanvas, UiDropdown, UiInputField, UiNavigation, UiScrollbar, UiSlider, UiToggle};
+use crate::{AnimationPlayer2D, CanvasBindingSlot, RuntimeAnimationTarget2D, RuntimeCanvasCameraBinding, RuntimeCanvasEntityBinding, ScrollRect, SiblingOrdinal, UiCanvas, UiDropdown, UiInputField, UiNavigation, UiScrollbar, UiSlider, UiToggle, UiDragSource, UiDropZone};
 use crate::record_keys::{SceneRecordId, assign_document_ids};
 use bevy_ecs::prelude::*;
 use me_ecs::ParentEntity;
@@ -38,9 +38,12 @@ pub(super) struct RemovedEntity {
     animation_slots: Vec<(Entity, u32, u64)>,
     record_id: Option<SceneRecordId>,
     scroll: Option<ScrollRect>,
+    virtual_list: Option<crate::UiVirtualList>,
     slider: Option<UiSlider>,
     scrollbar: Option<UiScrollbar>,
     toggle: Option<UiToggle>,
+    drag_source: Option<UiDragSource>,
+    drop_zone: Option<UiDropZone>,
     dropdown: Option<UiDropdown>,
     input: Option<UiInputField>,
     referencing_controls: Vec<(Entity, CanvasBindingSlot, u64)>,
@@ -51,6 +54,7 @@ pub(super) struct RemovedEntity {
 
 impl RemovedEntity {
     pub(super) fn remove(world: &mut World, entity: Entity) -> Result<Self, TxError> {
+        super::reject_transient(world, entity)?;
         if world.get::<LocalTransform>(entity).is_none() { return Err(TxError::UnknownEntity(entity.to_bits())); }
         camera_follow::prepare_removal(world, entity);
         camera_stack::prepare_removal(world, entity);
@@ -64,7 +68,7 @@ impl RemovedEntity {
         let record = capture_entity_record(world, entity).expect("entity with LocalTransform");
         let prefab = world.get::<crate::PrefabInstanceNode>(entity).cloned();
         let ordinal = world.get::<SiblingOrdinal>(entity).map(|order| order.0);
-        let mut canvases = world.query::<(Entity, &mut UiCanvas)>();
+        let mut canvases = world.query_filtered::<(Entity, &mut UiCanvas), Without<crate::TransientSceneEntity>>();
         let referencing_canvases = canvases.iter_mut(world).filter_map(|(owner, mut canvas)| {
             let RuntimeCanvasCameraBinding::Entity { entity: target, stable_id } = canvas.camera_binding else { return None };
             if owner == entity || target != entity { return None; }
@@ -74,14 +78,14 @@ impl RemovedEntity {
         let animation = world.get::<AnimationPlayer2D>(entity).cloned();
         let skin_controller = record.skinned_mesh_3d.as_ref().and_then(|_| world.get::<me_anim::AnimatorController>(entity).cloned()).map(Box::new);
         let mut animation_slots = Vec::new();
-        for (owner, mut player) in world.query::<(Entity, &mut AnimationPlayer2D)>().iter_mut(world) {
+        for (owner, mut player) in world.query_filtered::<(Entity, &mut AnimationPlayer2D), Without<crate::TransientSceneEntity>>().iter_mut(world) {
             if owner != entity {
                 animation_slots.extend(player.mark_removed(entity).into_iter().map(|(slot, id)| (owner, slot, id)));
             }
         }
         let scripts = world.get::<ScriptComponents>(entity).cloned();
         let script_references = RemovedScriptReference::detach(world, entity);
-        let children = world.query::<(Entity, &ParentEntity)>().iter(world)
+        let children = world.query_filtered::<(Entity, &ParentEntity), Without<crate::TransientSceneEntity>>().iter(world)
             .filter_map(|(child, parent)| (parent.0 == entity).then_some(child)).collect();
         let mut referencing_controls = Vec::new();
         for slot in CanvasBindingSlot::ALL {
@@ -99,9 +103,12 @@ impl RemovedEntity {
         let canvas = world.get::<UiCanvas>(entity).copied();
         let navigation = world.get::<UiNavigation>(entity).copied();
         let scroll = world.get::<ScrollRect>(entity).copied();
+        let virtual_list = world.get::<crate::UiVirtualList>(entity).cloned();
         let slider = world.get::<UiSlider>(entity).cloned();
         let scrollbar = world.get::<UiScrollbar>(entity).copied();
         let toggle = world.get::<UiToggle>(entity).cloned();
+        let drag_source = world.get::<UiDragSource>(entity).cloned();
+        let drop_zone = world.get::<UiDropZone>(entity).cloned();
         let dropdown = world.get::<UiDropdown>(entity).cloned();
         let input = world.get::<UiInputField>(entity).cloned();
         for (owner, slot, stable_id) in &mut referencing_controls {
@@ -117,7 +124,7 @@ impl RemovedEntity {
         let composite_members = DetachedMembers::detach(world, entity);
         world.despawn(entity);
         if sync { joint_bindings::sync_runtime_3d(world); }
-        Ok(Self { entity, record, prefab, tilemap, joints, joints_3d, light_mode, ordinal, canvas, navigation, referencing_canvases, camera_follows, camera_stacks, virtual_camera_rig, lod_group, composite_member, composite_members, animation, skin_controller, animation_slots, record_id: authored_id, scroll, slider, scrollbar, toggle, dropdown, input, referencing_controls, scripts, script_references, children })
+        Ok(Self { entity, record, prefab, tilemap, joints, joints_3d, light_mode, ordinal, canvas, navigation, referencing_canvases, camera_follows, camera_stacks, virtual_camera_rig, lod_group, composite_member, composite_members, animation, skin_controller, animation_slots, record_id: authored_id, scroll, virtual_list, slider, scrollbar, toggle, drag_source, drop_zone, dropdown, input, referencing_controls, scripts, script_references, children })
     }
 
     pub(super) fn tile_state(&self) -> (Entity, TileNode, Option<&Tilemap>, &[Entity]) {
@@ -159,9 +166,12 @@ impl RemovedEntity {
             binding => binding,
         };
         if let Some(scroll) = self.scroll { world.entity_mut(restored).insert(scroll.map_bindings(rebind_self)); }
+        if let Some(list) = self.virtual_list { world.entity_mut(restored).insert(list.map_bindings(rebind_self)); }
         if let Some(slider) = self.slider { world.entity_mut(restored).insert(slider.map_bindings(rebind_self)); }
         if let Some(scrollbar) = self.scrollbar { world.entity_mut(restored).insert(scrollbar.map_bindings(rebind_self)); }
         if let Some(toggle) = self.toggle { world.entity_mut(restored).insert(toggle.map_bindings(rebind_self)); }
+        if let Some(source) = self.drag_source { world.entity_mut(restored).insert(source.map_bindings(rebind_self)); }
+        if let Some(zone) = self.drop_zone { world.entity_mut(restored).insert(zone.map_bindings(rebind_self)); }
         if let Some(dropdown) = self.dropdown { world.entity_mut(restored).insert(dropdown.map_bindings(rebind_self)); }
         if let Some(input) = self.input { world.entity_mut(restored).insert(input.map_bindings(rebind_self)); }
         if let Some(parent) = self.record.parent_id {
@@ -240,9 +250,12 @@ impl RemovedEntity {
         };
         self.navigation = self.navigation.map(|navigation| navigation.map_bindings(rebind));
         self.scroll = self.scroll.map(|scroll| scroll.map_bindings(rebind));
+        self.virtual_list = self.virtual_list.take().map(|list| list.map_bindings(rebind));
         self.slider = self.slider.take().map(|slider| slider.map_bindings(rebind));
         self.scrollbar = self.scrollbar.map(|scrollbar| scrollbar.map_bindings(rebind));
         self.toggle = self.toggle.take().map(|toggle| toggle.map_bindings(rebind));
+        self.drag_source = self.drag_source.take().map(|source| source.map_bindings(rebind));
+        self.drop_zone = self.drop_zone.take().map(|zone| zone.map_bindings(rebind));
         self.dropdown = self.dropdown.take().map(|dropdown| dropdown.map_bindings(rebind));
         self.input = self.input.take().map(|input| input.map_bindings(rebind));
         for (owner, _, _) in &mut self.referencing_controls {

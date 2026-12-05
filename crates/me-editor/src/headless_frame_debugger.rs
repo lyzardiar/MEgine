@@ -27,11 +27,14 @@ use std::{fs, path::{Path, PathBuf}, sync::Arc};
 use winit::{event::{ElementState, MouseButton}, keyboard::{KeyCode, ModifiersState}};
 
 type Result<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
+#[path = "headless_render_texture/runtime.rs"]
+pub(crate) mod render_texture_runtime;
 const CANVAS: &str = "assets/canvas-2d-mvp/scenes/Main.mscene.ron";
 const PBR: &str = "assets/pbr-showcase/scenes/Main.mscene";
 const FULL: [u32; 2] = [1600, 900];
 
 pub(crate) fn run_if_requested(args: &[String]) -> Option<Result> {
+    if let Some(result) = render_texture_runtime::run_if_requested(args) { return Some(result); }
     if let Some(result) = static_mesh_lod::run_if_requested(args) { return Some(result); }
     if let Some(result) = camera_stack_inspector::run_if_requested(args) { return Some(result); }
     if let Some(result) = virtual_camera_2d::run_if_requested(args) { return Some(result); }

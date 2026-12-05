@@ -75,6 +75,7 @@ pub(super) fn upgrade_scene(mut scene: SceneAsset) -> Result<SceneAsset, SceneFo
     }
     for record in &mut scene.entities {
         record.ui_image = record.ui_image.take().map(UiImage::normalized);
+        if let Some(camera) = &mut record.camera_target_texture { camera.set_target(camera.target()); }
         // Transitional inline sprite RON used v33 with explicit rich-text and link fields.
         let transitional_inline_text = shared_inline_fixture_version && record.ui_text.as_ref().is_some_and(crate::UiText::has_inline_sprite_data);
         if legacy_text && !transitional_inline_text {
@@ -85,12 +86,14 @@ pub(super) fn upgrade_scene(mut scene: SceneAsset) -> Result<SceneAsset, SceneFo
         record.ui_text_overflow = UiTextOverflow::canonical(record.ui_text_overflow);
         record.ui_shadow = record.ui_shadow.map(crate::UiShadow::normalized);
         record.ui_outline = record.ui_outline.map(crate::UiOutline::normalized);
+        super::drag_drop::normalize(record);
         record.area_directional_force_2d = record.area_directional_force_2d.map(me_physics::AreaDirectionalForce2D::normalized);
     }
     tilemap::validate_records(&scene.entities)?;
     canvas_group::normalize_records(&mut scene.entities);
     scene.normalize_script_records();
     canvas_bindings::normalize_standard_controls(&mut scene.entities);
+    super::virtual_list::normalize_records(&mut scene.entities);
     joints_3d::normalize_bindings(&mut scene.entities);
     scene.entities.iter_mut().for_each(lighting_2d::normalize_layer_masks);
     Ok(scene)
@@ -104,11 +107,16 @@ pub(crate) fn scene_for_save(scene: &SceneAsset) -> Result<Cow<'_, SceneAsset>, 
         || record.ui_shadow.is_some_and(|value| value != value.normalized())
         || record.ui_outline.is_some_and(|value| value != value.normalized())
         || record.ui_text.as_ref().is_some_and(font::needs_normalization)
+        || super::drag_drop::has_components(record)
         || record.ui_text_overflow == Some(UiTextOverflow::Legacy)
+        || record.camera_target_texture.as_ref().is_some_and(|camera| {
+            camera.target_guid.is_some_and(|guid| guid.is_zero()) || camera.target_path != camera.target_path.trim()
+        })
         || record.ui_image.as_ref().is_some_and(|image| {
             let fill = image.fill.normalized();
             fill.origin != image.fill.origin || fill.amount.to_bits() != image.fill.amount.to_bits()
-        }));
+                || image.render_texture_guid.is_some_and(|guid| guid.is_zero()) || image.render_texture_path != image.render_texture_path.trim()
+        })) || super::virtual_list::needs_normalization(&scene.entities);
     if scene.schema_version == SCENE_SCHEMA_VERSION && !normalize
         && scene.entities.iter().all(|record| record.animation_player_2d.is_none() && !record.has_scripts() && !lighting_2d::needs_mask_normalization(record)
             && !canvas_bindings::has_standard_control_bindings(record) && !canvas_group::needs_normalization(record) && !joints_3d::has_joint(record))

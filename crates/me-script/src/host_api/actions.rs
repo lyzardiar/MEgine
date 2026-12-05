@@ -39,7 +39,7 @@ impl ActionTransaction {
 }
 
 pub(super) fn is_write(op: &str) -> bool {
-    matches!(op, "input.setActionMapEnabled" | "input.startInteractiveRebind" | "input.cancelInteractiveRebind" | "input.bindAction" | "input.resetActionBindings" | "input.saveInputOverrides")
+    matches!(op, "input.setActionMapEnabled" | "input.startInteractiveRebind" | "input.cancelInteractiveRebind" | "input.resolveRebindConflict" | "input.bindAction" | "input.resetActionBindings" | "input.resetActionMapBindings" | "input.saveInputOverrides")
 }
 
 pub(super) fn dispatch<'js>(ctx: &Ctx<'js>, invocation: &mut super::Invocation, op: &str, args: Array<'js>) -> rquickjs::Result<Value<'js>> {
@@ -68,7 +68,20 @@ pub(super) fn dispatch<'js>(ctx: &Ctx<'js>, invocation: &mut super::Invocation, 
                 None => Ok(Value::new_null(ctx.clone())),
             };
         }
-        "getRebindState" => return rebind_state(ctx, evaluator.map_or(&RebindStatus::Idle, ActionEvaluator::rebind_status)),
+        "getActionBindingState" => {
+            let id = string(ctx, &args, 0)?;
+            let slot = slot(ctx, &args, 1)?;
+            let Some(bindings) = evaluator.map(ActionEvaluator::bindings) else { return Ok(Value::new_null(ctx.clone())); };
+            let Some(default) = bindings.baseline_binding(&id, slot) else { return Ok(Value::new_null(ctx.clone())); };
+            let value = Object::new(ctx.clone())?;
+            value.set("defaultLabel", default.label())?;
+            value.set("label", bindings.effective_binding(&id, slot).unwrap_or(default).label())?;
+            value.set("custom", bindings.explicit_binding(&id, slot).is_some())?;
+            if let Some(owner) = bindings.cross_map_binding_owner(&id, slot) { value.set("sharedWith", owner)?; }
+            return Ok(value.into_value());
+        }
+        "getRebindState" => return rebind_state(ctx, evaluator),
+        "hasCorruptInputOverrides" => return evaluator.is_some_and(|eval| eval.bindings().has_corrupt_overrides()).into_js(ctx),
         "setActionMapEnabled" => {
             let map = string(ctx, &args, 0)?;
             let enabled = argument(ctx, &args, 1)?.as_bool().ok_or_else(|| Exception::throw_type(ctx, "expected a boolean enabled flag"))?;
@@ -81,9 +94,15 @@ pub(super) fn dispatch<'js>(ctx: &Ctx<'js>, invocation: &mut super::Invocation, 
             transaction.update(ctx, |evaluator| evaluator.start_interactive_rebind(&id, slot, policy, None))?;
         }
         "cancelInteractiveRebind" => {
-            if matches!(evaluator.map(ActionEvaluator::rebind_status), Some(RebindStatus::Listening { .. })) {
+            if evaluator.is_some_and(|eval| eval.rebind_owns_input() || eval.rebind_owns_escape()) {
                 transaction.update(ctx, |evaluator| { evaluator.cancel_interactive_rebind(); Ok(()) })?;
             }
+        }
+        "resolveRebindConflict" => {
+            let policy = policy(ctx, &args, 0)?;
+            if policy == ConflictPolicy::Reject { return Err(Exception::throw_range(ctx, "expected Swap or UnbindExisting")); }
+            if !evaluator.is_some_and(ActionEvaluator::rebind_owns_escape) { return false.into_js(ctx); }
+            return transaction.update(ctx, |eval| eval.resolve_rebind_conflict(policy).map(|_| ()))?.into_js(ctx);
         }
         "bindAction" => {
             let id = string(ctx, &args, 0)?;
@@ -108,6 +127,10 @@ pub(super) fn dispatch<'js>(ctx: &Ctx<'js>, invocation: &mut super::Invocation, 
                     transaction.update(ctx, |evaluator| evaluator.reset_binding_slot(&id, slot))?;
                 }
             }
+        }
+        "resetActionMapBindings" => {
+            let map = string(ctx, &args, 0)?;
+            transaction.update(ctx, |eval| eval.reset_all_bindings(Some(&map)))?;
         }
         "saveInputOverrides" => transaction.save_requested = evaluator.is_some(),
         _ => return Err(Exception::throw_type(ctx, "unknown input action operation")),
@@ -176,13 +199,17 @@ fn parse_binding(spec: &str) -> Option<InputBinding> {
     Some(InputBinding { trigger, modifiers }.normalized())
 }
 
-fn rebind_state<'js>(ctx: &Ctx<'js>, status: &RebindStatus) -> rquickjs::Result<Value<'js>> {
+fn rebind_state<'js>(ctx: &Ctx<'js>, evaluator: Option<&ActionEvaluator>) -> rquickjs::Result<Value<'js>> {
     let state = Object::new(ctx.clone())?;
-    let name = match status {
+    let name = match evaluator.map_or(&RebindStatus::Idle, ActionEvaluator::rebind_status) {
         RebindStatus::Idle => "Idle",
-        RebindStatus::Listening { action_id, slot, .. } => {
+        RebindStatus::Listening { action_id, slot, held_modifiers } => {
             state.prop("actionId", Property::from(action_id.as_str()).enumerable())?;
             state.prop("slot", Property::from(*slot).enumerable())?;
+            state.set("remainingFraction", evaluator.map_or(0.0, ActionEvaluator::rebind_remaining_fraction))?;
+            state.set("unsupportedPhysicalKey", evaluator.is_some_and(ActionEvaluator::rebind_warned_unsupported))?;
+            let modifiers = [(held_modifiers.ctrl, "Ctrl"), (held_modifiers.shift, "Shift"), (held_modifiers.alt, "Alt")];
+            state.set("modifierLabel", modifiers.into_iter().filter_map(|(held, label)| held.then_some(label)).collect::<Vec<_>>().join(" + "))?;
             "Listening"
         }
         RebindStatus::Completed { action_id, slot, binding } => {
@@ -195,9 +222,12 @@ fn rebind_state<'js>(ctx: &Ctx<'js>, status: &RebindStatus) -> rquickjs::Result<
             state.prop("reason", Property::from(format!("{reason:?}")).enumerable())?;
             "Canceled"
         }
-        RebindStatus::RejectedConflict { candidate, conflicting_action, .. } => {
+        RebindStatus::RejectedConflict { action_id, slot, candidate, conflicting_action, conflicting_slot } => {
+            state.set("actionId", action_id.as_str())?;
+            state.set("slot", *slot)?;
             state.prop("candidateLabel", Property::from(candidate.label()).enumerable())?;
             state.prop("conflictingAction", Property::from(conflicting_action.as_str()).enumerable())?;
+            state.set("conflictingSlot", *conflicting_slot)?;
             "Conflict"
         }
         RebindStatus::Failed { error } => {

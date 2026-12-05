@@ -56,7 +56,7 @@ pub struct CameraFollowRuntimeState2D {
 }
 
 impl crate::CameraFollow2D {
-    pub(crate) fn active_bounds(self, camera: &Camera3D) -> Option<FollowBounds2D> {
+    pub fn active_bounds(self, camera: &Camera3D) -> Option<FollowBounds2D> {
         (self.enabled && self.bounds_enabled && camera.projection == crate::CameraProjection::Orthographic)
             .then(|| FollowBounds2D::from_authored(self.bounds_min, self.bounds_max).0)
     }
