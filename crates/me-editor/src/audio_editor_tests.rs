@@ -87,7 +87,7 @@ fn setup() -> (EditorState, App, Entity) {
     let mut state = EditorState::default();
     state.select_by_name(&mut app, "HeroSphere");
     let entity = state.selected.unwrap();
-    app.world.entity_mut(entity).insert((me_audio::AudioSource::default(), me_audio::AudioListener));
+    app.world.entity_mut(entity).insert((me_audio::AudioSource::default(), me_audio::AudioListener::default()));
     app.world.get_mut::<LocalTransform>(entity).unwrap().translation[0] = 1.0;
     app.world.insert_resource(me_scene::TransactionLog::default());
     state.focus_panel = FocusPanel::Inspector;

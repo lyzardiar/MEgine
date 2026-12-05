@@ -237,9 +237,7 @@ fn build_editor_shell_app(headless_audio: bool) -> App {
         .insert_resource(game_input::GameInputState::default());
     tile_anim_scene_preview::register_runtime(&mut app);
     app.add_systems(me_app::Stage::First, play_scene_switch::frame_boundary);
-    use me_ecs::IntoScheduleConfigs;
     state::audio::production::install(&mut app, headless_audio);
-    app.add_systems(me_app::Stage::PostUpdate, state::audio::production::sync_listeners.before(me_audio::sync_audio_sources_system));
     app
 }
 

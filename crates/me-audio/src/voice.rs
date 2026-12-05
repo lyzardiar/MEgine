@@ -40,6 +40,7 @@ pub struct AudioStats {
     pub evicted_voice_count: u64,
     pub stream_failure_count: u64,
     pub listener_conflict_warnings: u64,
+    pub no_active_listener_warnings: u64,
     pub device_fallback_count: u64,
     pub device_retry_count: u64,
     pub mock_frames: u64,
@@ -67,6 +68,7 @@ pub struct AudioEngine {
     pub(crate) awake: HashSet<Entity>,
     pub(crate) listener: crate::ListenerTelemetry,
     pub(crate) warned_listeners: HashSet<Vec<u64>>,
+    pub(crate) warned_no_listener: bool,
     pub(crate) record_ids: HashMap<Entity, u64>,
     pub(crate) device_loss: bool,
     pub(crate) commands: HashMap<Entity, crate::scene::VoiceCommands>,
@@ -302,12 +304,13 @@ impl AudioEngine {
         }
         if voice.route.group != group { voice.route.select(&mut self.mixer, group, 240)?; }
         if !same_binding { voice.route.binding = binding.cloned(); }
-        voice.params.bus = params.bus;
-        voice.params.priority = params.priority;
-        if (params.volume - voice.params.volume).abs() > 0.0001 || (params.pan - voice.params.pan).abs() > 0.0001 || (params.pitch - voice.params.pitch).abs() > 0.00001 {
+        if (params.volume - voice.params.volume).abs() <= 0.0001 { params.volume = voice.params.volume; }
+        if (params.pan - voice.params.pan).abs() <= 0.0001 { params.pan = voice.params.pan; }
+        if (params.pitch - voice.params.pitch).abs() <= 0.00001 { params.pitch = voice.params.pitch; }
+        if (params.volume, params.pan, params.pitch) != (voice.params.volume, voice.params.pan, voice.params.pitch) {
             voice.shared.params(params.volume, params.pan, params.pitch);
-            voice.params = params;
         }
+        voice.params = params;
         Ok(())
     }
 

@@ -414,6 +414,6 @@ pub(crate) fn new_2d_template() -> me_scene::SceneAsset {
     let mut world = World::new();
     let mut local = LocalTransform::default();
     local.translation[2] = 10.0;
-    world.spawn((me_scene::SceneName("Main Camera 2D".into()), local, orthographic_camera(), SiblingIndex(0)));
+    world.spawn((me_scene::SceneName("Main Camera 2D".into()), local, orthographic_camera(), me_audio::AudioListener::default(), SiblingIndex(0)));
     me_scene::capture_scene_snapshot(&mut world, "NewScene2D")
 }
