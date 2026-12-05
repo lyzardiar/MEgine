@@ -23,6 +23,8 @@ pub(super) struct GameFrame {
     atlas: GlyphAtlas,
     primitives: Vec<OrderedPrimitive>,
     gpu: Arc<GpuDevice>,
+    render_textures: me_ui_bridge::render_texture::RenderTextureFrame,
+    render_texture_index: me_asset::RenderTextureAssetIndex,
 }
 
 impl GameFrame {
@@ -36,6 +38,9 @@ impl GameFrame {
             .add_plugin(me_anim::AnimPlugin).add_plugin(me_scene::SceneParticlePlugin2D);
         me_scene::restore_scene_from_vfs(&mut app.world, &vfs, scene_path)
             .map_err(|error| BootFailure::new("SceneLoadFailed", "scene_restore", error.to_string()).asset(scene_path))?;
+        let rt_error = |error: String| BootFailure::new("SceneLoadFailed", "scene_restore", error).asset(scene_path);
+        let render_texture_index = me_asset::RenderTextureAssetIndex::from_vfs(&vfs, mounted_paths).map_err(|error| rt_error(error.to_string()))?;
+        me_ui_bridge::render_texture::validate_player(&mut app.world, &render_texture_index).map_err(rt_error)?;
 
         let settings = read_font_settings(&vfs)?;
         let fonts = Arc::new(FontAssetIndex::from_vfs(&vfs, mounted_paths)
@@ -72,7 +77,8 @@ impl GameFrame {
         me_vfx::initialize_particle_simulation_2d(&mut app.world)
             .map_err(|error| BootFailure::new("SceneLoadFailed", "scene_restore", error.to_string()))?;
 
-        Ok(Self { app, font_epoch, mounted_fonts, fonts, settings, renderer, sprites, atlas, primitives: Vec::new(), gpu })
+        Ok(Self { app, font_epoch, mounted_fonts, fonts, settings, renderer, sprites, atlas, primitives: Vec::new(), gpu,
+            render_textures: Default::default(), render_texture_index })
     }
 
     pub fn refresh(&mut self, size: [u32; 2], dpr: f32, steps: u32) {
@@ -100,6 +106,11 @@ impl GameFrame {
 
     fn layout(&mut self, size: [u32; 2], dpr: f32, max_texture_side: u32) {
         let viewport = CanvasViewport::from_target(size[0], size[1], dpr);
+        let frame = self.app.world.resource::<me_app::Time>().frame_count;
+        let scene = self.app.world.resource::<ExtractedScene>().clone();
+        let sprites = &self.sprites;
+        self.render_textures.prepare(&mut self.app.world, &scene, &mut self.renderer, &self.gpu, &mut self.atlas,
+            |guid, path, slice| sprites.get(guid, path, slice), &self.render_texture_index, frame, true, None, viewport);
         let view = CanvasView::from_extracted(1, viewport, self.app.world.resource::<ExtractedScene>(), max_texture_side);
         self.app.world.resource_scope(|world, mut canvas: me_ecs::Mut<CanvasRuntime>| {
             canvas.layout_frame(world, view);

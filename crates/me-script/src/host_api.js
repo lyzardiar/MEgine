@@ -73,6 +73,11 @@
             else call(token, "setCameraFollowTarget", args[0], args[1], args[2]);
         };
         return {
+            resizeRenderTexture: (rt, width, height) => call(token, "resizeRenderTexture", rt, width, height),
+            getRenderTextureSize: (rt) => {
+                const size = call(token, "getRenderTextureSize", rt);
+                return size === null ? null : freeze(size);
+            },
             localization: freeze({
                 getLocale: () => call(token, "localization.getLocale"),
                 getSupportedLocales: () => freeze(call(token, "localization.getSupportedLocales")),

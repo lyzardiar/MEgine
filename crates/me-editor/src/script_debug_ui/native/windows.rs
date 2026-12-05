@@ -184,14 +184,15 @@ struct FrozenShell {
 
 impl FrozenShell {
     fn new(state: &EditorState) -> Self {
-        use me_ecs::{With, bevy_ecs::system::RunSystemOnce};
+        use me_ecs::{With, Without, bevy_ecs::system::RunSystemOnce};
         let mut app = crate::build_editor_shell_app(true);
         let entities = state.edit_snapshot.as_ref().map_or_else(HashMap::new, |(document, ids)| {
             let restored = me_scene::restore_scene_snapshot(&mut app.world, document);
             ids.iter().filter_map(|(runtime, stable)| Some((*runtime, *restored.get(stable)?))).collect()
         });
         let _ = app.world.run_system_once(me_ecs::propagate_transforms_system);
-        let camera = app.world.query_filtered::<me_ecs::Entity, With<me_render::Camera3D>>().iter(&app.world).find(|entity| EditorState::is_entity_active(&app, *entity));
+        let camera = app.world.query_filtered::<me_ecs::Entity, (With<me_render::Camera3D>, Without<me_render::CameraTargetTexture>)>().iter(&app.world)
+            .find(|entity| EditorState::is_entity_active(&app, *entity));
         app.world.resource_mut::<me_render::ExtractedScene>().active_camera = camera;
         Self { app, entities }
     }

@@ -20,6 +20,26 @@ pub(super) fn dispatch<'js>(ctx: &Ctx<'js>, current: &RefCell<Option<Invocation>
     };
     let overlay = reload.as_ref().and_then(super::reload::ReloadAccess::overlay);
     let a = a.unwrap_or_else(|| Value::new_undefined(ctx.clone()));
+    if op == "getRenderTextureSize" {
+        let sizes = &snapshot.render_texture_sizes;
+        let size = if a.is_undefined() { entity.and_then(|entity| sizes.entities.get(&entity).copied()) }
+            else { sizes.get(&crate::render_texture::native_identifier(ctx, a)?) };
+        return match size { Some(size) => array(ctx, size.map(|side| side as f32)).map(Array::into_value), None => Ok(Value::new_null(ctx.clone())) };
+    }
+    if op == "resizeRenderTexture" {
+        let mut active = current.borrow_mut();
+        let invocation = active.as_mut().unwrap();
+        let parsed = (|| {
+            let invalid_size = || Exception::throw_range(ctx, "InvalidRenderTextureSize");
+            let width = crate::render_texture::dimension(b.as_ref().and_then(Value::as_number)).ok_or_else(invalid_size)?;
+            let height = crate::render_texture::dimension(notify.as_ref().and_then(Value::as_number)).ok_or_else(invalid_size)?;
+            Ok::<_, rquickjs::Error>(StagedOp::ResizeRenderTexture(crate::render_texture::native_identifier(ctx, a)?, [width, height]))
+        })();
+        let staged = parsed.inspect_err(|_| { invocation.invalid.get_or_insert_with(|| "invalid host write in resizeRenderTexture".into()); })?;
+        invocation.stage_reload_write(Some(&staged)).map_err(|reason| reject(ctx, invocation, op, reason))?;
+        invocation.ops.push(staged);
+        return Ok(Value::new_undefined(ctx.clone()));
+    }
     if op.starts_with("localization.") || op.starts_with("uiText.") {
         return localization::dispatch(ctx, current, op, a, b, notify, entity, &snapshot);
     }
