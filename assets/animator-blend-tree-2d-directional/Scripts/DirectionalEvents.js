@@ -1,0 +1,17 @@
+export default {
+  C0() { this.lastEvent = "C0"; },
+  C2() { this.lastEvent = "C2"; },
+  C6() { this.lastEvent = "C6"; },
+  E0() { this.lastEvent = "E0"; },
+  E2() { this.lastEvent = "E2"; },
+  E6() { this.lastEvent = "E6"; },
+  E8() { this.lastEvent = "E8"; },
+  N0() { this.lastEvent = "N0"; },
+  N4() { this.lastEvent = "N4"; },
+  W0() { this.lastEvent = "W0"; },
+  W6() { this.lastEvent = "W6"; },
+  S0() { this.lastEvent = "S0"; },
+  S10() { this.lastEvent = "S10"; },
+  D0() { this.lastEvent = "D0"; },
+  D1() { this.lastEvent = "D1"; },
+};
