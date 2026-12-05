@@ -25,6 +25,8 @@ mod canvas_group_tests;
 mod drag_drop_tests;
 #[path = "canvas_link_tests.rs"]
 mod canvas_link_tests;
+#[path = "virtual_list_api/tests.rs"]
+mod virtual_list_tests;
 
 #[path = "image_fill_tests.rs"]
 mod image_fill_tests;

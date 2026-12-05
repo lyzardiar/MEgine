@@ -164,6 +164,7 @@ pub fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState, w: f32
     }
 
     prefab::build_banner(tree, app, state, content, e, w);
+    crate::inspector_virtual_list::banner(tree, app, state, content, e, w);
     let linked_prefab = app.world.get::<me_scene::PrefabInstanceNode>(e).is_some();
     let narrow_prefab = w < 230.0 && linked_prefab;
 

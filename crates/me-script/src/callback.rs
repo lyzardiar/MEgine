@@ -5,12 +5,13 @@ use std::collections::HashMap;
 
 #[derive(Clone, Copy, Debug)]
 #[repr(usize)]
-pub(crate) enum Hook { Awake, Enable, Start, FixedUpdate, Update, Click, Disable, Destroy, SliderChanged, ToggleChanged, DropdownChanged, TriggerEnter2D, CanvasAction, CanvasInput, CollisionEnter3D, CollisionExit3D, TriggerEnter3D, TriggerExit3D, CanvasLinkClick, BeginDrag, Drag, EndDrag, DragCancel, DropEnter, DropOver, DropExit, Drop, CanvasDragAction }
+pub(crate) enum Hook { Awake, Enable, Start, FixedUpdate, Update, Click, Disable, Destroy, SliderChanged, ToggleChanged, DropdownChanged, TriggerEnter2D, CanvasAction, CanvasInput, CollisionEnter3D, CollisionExit3D, TriggerEnter3D, TriggerExit3D, CanvasLinkClick, BeginDrag, Drag, EndDrag, DragCancel, DropEnter, DropOver, DropExit, Drop, CanvasDragAction, VirtualRowBind, VirtualRowRecycle, VirtualRowClick, VirtualRowValueChanged }
 
 impl Hook {
-    pub const ALL: [Self; 28] = [Self::Awake, Self::Enable, Self::Start, Self::FixedUpdate, Self::Update, Self::Click, Self::Disable, Self::Destroy,
+    pub const ALL: [Self; 32] = [Self::Awake, Self::Enable, Self::Start, Self::FixedUpdate, Self::Update, Self::Click, Self::Disable, Self::Destroy,
         Self::SliderChanged, Self::ToggleChanged, Self::DropdownChanged, Self::TriggerEnter2D, Self::CanvasAction, Self::CanvasInput, Self::CollisionEnter3D, Self::CollisionExit3D, Self::TriggerEnter3D, Self::TriggerExit3D, Self::CanvasLinkClick,
-        Self::BeginDrag, Self::Drag, Self::EndDrag, Self::DragCancel, Self::DropEnter, Self::DropOver, Self::DropExit, Self::Drop, Self::CanvasDragAction];
+        Self::BeginDrag, Self::Drag, Self::EndDrag, Self::DragCancel, Self::DropEnter, Self::DropOver, Self::DropExit, Self::Drop, Self::CanvasDragAction,
+        Self::VirtualRowBind, Self::VirtualRowRecycle, Self::VirtualRowClick, Self::VirtualRowValueChanged];
 
     pub fn name(self) -> &'static str {
         match self {
@@ -30,6 +31,8 @@ impl Hook {
             Self::DropExit => "onDropExit",
             Self::Drop => "onDrop",
             Self::CanvasDragAction => "onCanvasDragAction",
+            Self::VirtualRowBind => "onVirtualListRowBind", Self::VirtualRowRecycle => "onVirtualListRowRecycle",
+            Self::VirtualRowClick => "onVirtualListRowClick", Self::VirtualRowValueChanged => "onVirtualListRowValueChanged",
         }
     }
 }
@@ -54,6 +57,8 @@ pub(crate) enum SlotArgs<'a> {
     Click(u32),
     LinkClick { function: Option<&'a str>, link_id: &'a str, span_index: u32, count: u32 },
     Canvas(&'a CanvasControlValue),
+    #[cfg(not(target_arch = "wasm32"))]
+    VirtualRow(&'a crate::virtual_list_api::ScriptVirtualRowIdentity, crate::virtual_list_api::VirtualListRowEvent<'a>),
     TriggerEnter2D(Entity, Entity),
     Physics3D(ScriptPhysicsEvent3D, usize),
     CanvasAction(&'a str, Entity, u32),
@@ -94,6 +99,13 @@ impl<'a> SlotArgs<'a> {
             Self::Canvas(CanvasControlValue::Slider(_)) => Hook::SliderChanged,
             Self::Canvas(CanvasControlValue::Toggle(_)) => Hook::ToggleChanged,
             Self::Canvas(CanvasControlValue::Dropdown { .. }) => Hook::DropdownChanged,
+            #[cfg(not(target_arch = "wasm32"))]
+            Self::VirtualRow(_, event) => match event {
+                crate::virtual_list_api::VirtualListRowEvent::Bind { .. } => Hook::VirtualRowBind,
+                crate::virtual_list_api::VirtualListRowEvent::Recycle => Hook::VirtualRowRecycle,
+                crate::virtual_list_api::VirtualListRowEvent::Click { .. } => Hook::VirtualRowClick,
+                crate::virtual_list_api::VirtualListRowEvent::ValueChanged { .. } => Hook::VirtualRowValueChanged,
+            },
             Self::Animation { .. } | Self::LinkClick { function: Some(_), .. } => return None,
         })
     }

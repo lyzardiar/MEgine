@@ -30,6 +30,7 @@ pub(crate) fn ui_menu(playing: bool) -> MenuEntry {
         item("CreateUiButtonBtn", Some(ic::MOUSE_POINTER_2), "Button", ""),
         item("Menu_CreateUiScrollView", Some(ic::LAYOUT_GRID), "Scroll View", ""),
         item_ex(fit::CREATE, Some(ic::MAXIMIZE_2), "Auto-Fit Scroll View", if playing { "Read-only while playing" } else { "" }, !playing, false),
+        item_ex(crate::inspector_virtual_list_actions::CREATE, Some(ic::LIST), "Virtual List", if playing { "Read-only while playing" } else { "" }, !playing, false),
         item("Menu_CreateUiInputField", Some(ic::FILE_TEXT), "Input Field", ""),
     ];
     entries.extend(crate::inspector_drag_drop_actions::create_entries(playing));
@@ -95,6 +96,7 @@ pub(crate) fn component_entries(app: &App, entity: Option<Entity>, enabled: bool
                 crate::inspector_canvas_group_actions::add_entry(&app.world, group_target, group_editable),
                 MenuEntry::Separator,
                 control(crate::inspector_canvas_control_actions::Control::Mask), control(crate::inspector_canvas_control_actions::Control::Scroll),
+                crate::inspector_virtual_list_actions::add_entry(state, &app.world, group_target, enabled),
                 control(crate::inspector_canvas_control_actions::Control::Input),
             ];
             entries.extend(crate::inspector_drag_drop_actions::add_entries(state, &app.world, group_target, enabled));

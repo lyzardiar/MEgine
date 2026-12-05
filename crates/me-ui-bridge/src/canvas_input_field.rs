@@ -157,6 +157,8 @@ pub(crate) struct CanvasInputFields {
 }
 
 impl CanvasInputFields {
+    pub(crate) fn forget_virtual_control(&mut self, entity: Entity) { self.history.remove(&entity); }
+
     pub fn focused(&self) -> Option<Entity> { self.focus.as_ref().map(|state| state.receiver.entity) }
 
     pub(crate) fn replay_edit_state(&self, entity: Entity, text: &str) -> (Option<usize>, String) {
