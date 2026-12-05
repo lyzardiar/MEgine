@@ -16,8 +16,14 @@
 
 1. **物理零 ECS 隔离**：`me-base` 与 `me-gpu` 禁止直接或间接依赖 `me-ecs` 或 `me-app`。
 2. **热路径零 `serde_json`**：`me-base`、`me-gpu`、`me-render` 的源码与 `Cargo.toml` 禁止引入 `serde_json`。
-3. **单文件行数上限**：每个新增或修改的 `.rs` 源文件必须控制在 **`<= 600` 行软上限**以内（硬上限 `1000` 行，静态门禁要求 `0` 警告、`0` 错误）。
+3. **单文件行数上限**：架构检查范围内新增的 `.rs` 文件均须 `<= 600` 行，并遵守 §1.2 的模块预算。全部适用文件均须 `<= 1000` 行，脚本定义的更严路径上限继续生效。候选必须有 `0` 架构错误，按仓库相对路径与同基线比较，新增行数告警路径必须为 `0`。既有行数告警逐路径记录基线与候选行数，包含本功能触及的路径。
 4. **核心纯净与单设备纪律**：`crates/me-*` 禁止出现遗留域符号；仅 `me-gpu` 允许持有 GPU 设备初始化。
+
+#### 同基线架构复审
+
+1. 固定候选提交，以及它最后一次同步时实际纳入的主线父提交。`task_13f171e4` 的回执候选为 `d6e4236f`，同基线为 `c85ba26`（`git rev-parse 'e78990c^2'`）。后续候选同步后，重新固定这对提交。
+2. 用 `git archive --format=zip -o <归档文件> <提交> crates scripts/check-arch.py` 分别导出到 `tmp/docs-artifacts/` 下的独立临时目录。核对 `git diff --exit-code <基线> <候选> -- scripts/check-arch.py`，确保两侧使用相同检查规则。分别从两份快照根目录执行 `python scripts/check-arch.py`，保留各自日志和退出码。两次均须退出 `0` 且无 `ERROR:`。
+3. 从各自的 `WARN: [file-size]` 项提取反引号中的仓库相对路径，按路径去重，计算候选告警路径集合减去基线告警路径集合，结果必须为空。交集逐路径列出两侧行数，记录已消除的路径。用 `git diff --no-renames --diff-filter=A --name-only <基线> <候选> -- 'crates/*/src/*.rs'` 枚举新增路径，核对每个文件 `<= 600` 行。按检查脚本的扫描范围核对全量文件硬上限。完成后清理导出的临时快照。
 
 ```mermaid
 flowchart LR
@@ -48,7 +54,7 @@ flowchart LR
 | Crate | 新增／修改模块路径 | 行数硬预算 | 核心职责边界 |
 | :--- | :--- | :---: | :--- |
 | `me-base` | 新增 `crates/me-base/src/spline_shape_2d.rs`（超 `480` 行时拆出私有子模块 `spline_shape_2d/{sampling.rs, stroke.rs}`） | 每文件 `<= 480` 行 | **独立于 `shadow_2d.rs` 的 `64` 顶点上限**。定义 `SplineControlPoint2D`、`SplineTangentMode`、`SplineShapeParams2D`、`SplineShapeError` 与 `PreparedSplineShape2D`；在 `f64` 下执行直线与三次贝塞尔误差二分采样（整环上限 `512` 点）、微短边去重、自交与 `180°` 折返检测、锚定 $q_0$ 的 CCW 绕向归一、无 T 型裂缝耳切填充（精确 $M - 2$ 个基底三角形）及 `ExactMiter`／`InnerClampedMiter`／`Bevel` 铺边条带构建。 |
-| `me-gpu` | 扩展 `crates/me-gpu/src/projected_quad.rs`（当前 `156` 行）与 `ordered_quad/stream.rs`（当前 `184` 行）；`ordered_quad.rs` 仅挂枚举变体 | 每文件 `<= 580` 行 | 公开 `WorldProjectedTriangle`（直接包装 `160` 字节 `ProjectedTriangle`），复用既有 `vs_projected`、`fs_main`（`.wgsl` **零行修改**）、`BindlessTextureTable`、`NEAREST_TEXEL`、`uv_clamp` 与 `LightMap2D` 切片采样，在单次画家序 Pass 内与 `OrderedQuad` 无拷贝交错提交。 |
+| `me-gpu` | 扩展 `crates/me-gpu/src/projected_quad.rs` 与 `ordered_quad/{primitive,stream}.rs`；`ordered_quad.rs` 挂载绘制变体 | 每文件 `<= 580` 行 | 公开 `WorldProjectedTriangle`，复用含法线字段的 `208` 字节 `ProjectedTriangleInstance`、现有 `vs_projected` 与 `fs_main`（`.wgsl` 零差异）、`BindlessTextureTable`、`NEAREST_TEXEL`、`uv_clamp` 与 `LightMap2D` 切片采样。在同一个画家序 Pass 内与普通 `OrderedQuad` 原序交错提交。 |
 | `me-render` | 新增 `crates/me-render/src/sprite_shape_2d.rs` 与 `sprite_shape_pass.rs`；轻量接线 `frame_2d.rs` 与 `sprite_pass.rs` | 每文件 `<= 450` 行 | 定义持久化 ECS 组件 `SpriteShape2D`；执行局部网格 Sutherland-Hodgman 裁剪平铺 UV 与铺边双模式连续弧长 UV；维护与图集页坐标解耦的两级缓存；接入 `World2dOrder`、`LightMode2D`、`PixelPerfectCamera2D` 及按 `(Entity, SplineShapeError)` 去重的单次告警集。 |
 | `me-scene` | 新增 `crates/me-scene/src/sprite_shape_transaction.rs`、`format/legacy/v{N}.rs`、`format/sprite_shape_2d_tests.rs`；`format.rs` 与 `transaction.rs` 仅挂单行委托 | `sprite_shape_transaction.rs <= 260` 行；`v{N}.rs <= 140` 行 | 挂载 `EntityRecord.sprite_shape_2d`（`None` 时省略输出，保证旧场景 `0` 字节 diff）；执行参数化 `N -> N + 1`（`MSCENE{N:02} -> MSCENE{N+1:02}`）二进制归档升版；接入资产引用图与 Prefab 实例覆写；实现 `Spawn/Add/Update/RemoveSpriteShape2D` 原子撤销重做与跨删除实体重绑。 |
 | `me-editor` | 新增 `crates/me-editor/src/sprite_shape_gizmo.rs`、`inspector_sprite_shape_2d.rs`、`headless_sprite_shape_2d.rs` | 分别 `<= 420`、`<= 380`、`<= 360` 行；`controls.rs` **净增 `0` 行** | 提供双创建入口、`200px` 窄栏自适应 Inspector、Scene 2D 控制点与双切线拖拽、De Casteljau 中点无变形插点、`Delete` 保底 `3` 点禁删、`#F04D58` 红色虚线自交告警、`Play/Stop` 100% 状态还原及 `--nographics --verify-sprite-shape-2d` 无头验收器。 |
@@ -478,12 +484,23 @@ pub enum SplineShapeError {
 
 ## 3. 填充／铺边 UV 映射、`SpriteAtlas` 重烘焙、变换镜像与画家序契约
 
-### 3.1 复用 `ProjectedTriangle`（`160` 字节）与 `ordered_quad.wgsl` 的零着色器膨胀管线
+### 3.1 `ProjectedTriangleInstance`（`208` 字节）与 Quad 同 Pass 提交
 
 现有着色器 `crates/me-gpu/src/ordered_quad.wgsl` 已内置 `vs_projected` 顶点入口与 `fs_main` 片元入口。`SpriteShape2D` 直接复用该管线，**对 `.wgsl` 着色器源码保持零行修改**：
 
-1. **实例内存布局与流式提交**：
-   在 `crates/me-gpu/src/projected_quad.rs` 中公开 `WorldProjectedTriangle`（内部封装 `160` 字节 POD `ProjectedTriangle`：3 个 `[f32; 4]` 齐次裁剪坐标 `position_0..2` + 3 个 `[f32; 2]` 局部归一化纹理坐标 `corner_0..2` + `88` 字节 `QuadMaterial`，外加可选调试源 `Option<OrderedQuadSource>`），并在 `OrderedQuadDraw<'a>` 新增变体 `Projected(&'a [WorldProjectedTriangle])`，与相邻 `OrderedQuad` 共享同一 `wgpu::RenderPass`、`view_proj` Uniform 及 `LightMap2D` 绑定。
+1. **实例内存布局与流式提交**。`WorldProjectedTriangle` 包装 `ProjectedTriangle`。后者持有 `#[repr(C)]` POD `ProjectedTriangleInstance` 和 CPU 侧可选调试源 `Option<OrderedQuadDebugSource>`。GPU 实例步长为 `208` 字节，布局如下。
+
+   | 字节偏移 | 字节数 | 字段 |
+   | ---: | ---: | --- |
+   | 0 | 48 | `position_0..2`，三个 `[f32; 4]` 齐次裁剪坐标 |
+   | 48 | 24 | `corner_0..2`，三个 `[f32; 2]` 材质相对 UV |
+   | 72 | 88 | `QuadMaterial` 公共字段，依次为 `color`、`uv_rect`、`clip_edges`、`rect_size_radius`、`kind_texture_filter`、`uv_clamp` |
+   | 160 | 16 | `normal_uv_rect: [f32; 4]` |
+   | 176 | 16 | `normal_uv_clamp: [f32; 4]` |
+   | 192 | 16 | `normal_params: [u32; 4]` |
+
+   `ordered_quad/stream.rs` 将 `size_of::<ProjectedTriangleInstance>()` 用作实例步长，法线属性保持 WGSL `@location(12..14)` 的映射。`OrderedQuadDraw::Projected` 与普通 Quad 共用同一 `wgpu::RenderPass`、`view_proj` Uniform 和 `LightMap2D` 绑定。按输入画家序切换 Quad 与投影三角形管线，仅合并相邻兼容段；跨 Bindless 纹理页原序切批，保留 `Quad → 三角形 → Quad` 的遮挡结果。规格基准为 `d6e4236f`，§5.3 的 GPU 定向检查覆盖 `208` 字节步长、交错和跨页顺序。
+
 2. **全局禁用硬件 `Repeat`、连续偏导数与 `NEAREST_TEXEL` 逐纹素一致性**：
    `@group(1)` 采样器固定使用 `AddressMode::ClampToEdge`。`fs_main` 先对未钳制的 `in.uv = mix(quad.uv_rect.xy, quad.uv_rect.zw, in.corner)` 计算屏空间偏导数 `dpdx/dpdy`，再执行 `clamp(in.uv, in.uv_clamp.xy, in.uv_clamp.zw)` 锁死源切片半纹素中心包络，彻底阻断图集邻图漏色。当精灵采用 `SpriteFilterMode::Nearest` 时启用 `QuadMaterial::NEAREST_TEXEL`（`filter_mode = 2u`）：先在源局部纹素空间 `[0, w_px] × [0, h_px]` 执行 `floor(sprite_uv)`，再加整数起点 `vec2<i32>(in.rect_size_radius.xy)` 调用 `textureLoad`，使散图与任意图集页排版偏移下的像素取整边界 **100% 逐纹素恒等**。
 
