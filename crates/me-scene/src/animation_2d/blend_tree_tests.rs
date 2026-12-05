@@ -284,3 +284,57 @@ fn blend_tree_invalid_asset_or_author_rows_fall_back_or_leave_empty_motion() {
     near(f64::from(fixture.frame().normalized_time), 1.0 / 120.0);
     assert!(fixture.runtime().assets().validate_packaged_motions().unwrap_err().contains("out of order"));
 }
+
+
+#[test]
+fn directional_runtime_uses_reference_clock_and_dominant_event_boundaries() {
+    use me_anim::controller::{AnimatorParam, BlendTree2DDirectional, BlendTreeDirection2D};
+    let mut fixture = Fixture::new(true, Some(0.0), |graph| {
+        graph.parameters.push(AnimatorParam { name: "MoveY".into(), value: AnimatorParamValue::Float(0.0) });
+        let children = graph.states[0].blend_tree_1d.take().unwrap().children;
+        graph.states[0].blend_tree_2d_directional = Some(BlendTree2DDirectional {
+            parameter_x: "MoveX".into(), parameter_y: "MoveY".into(), center: Some(children[2].clip.clone()),
+            directions: vec![BlendTreeDirection2D { x: 2.0, y: 0.0, clip: children[0].clip.clone() },
+                BlendTreeDirection2D { x: 0.0, y: 1.0, clip: children[1].clip.clone() }],
+        });
+        graph.transitions[0].exit_time = 0.75;
+    });
+    fixture.initial();
+    fixture.events(&["C0"]);
+    fixture.split_pose(80.0, 0.75, 3, 1.0, 4);
+    fixture.set(|graph| { graph.set_bool("Go", true); graph.set_float("MoveX", 0.5); });
+    fixture.tick();
+    fixture.split_pose(41.0, 0.5, 3, 0.625, 4);
+    fixture.events(&[]);
+    fixture.set(|graph| { graph.set_float("MoveX", f32::NAN); graph.set_float("MoveY", 1.0); });
+    fixture.tick();
+    let readout = fixture.frame().trees[0].directional.as_ref().unwrap();
+    assert_eq!(readout.effective, [0.0, 1.0]);
+    assert_eq!(readout.fallback, [true, false]);
+    fixture.events(&["B2"]);
+    near(f64::from(fixture.frame().normalized_time), 0.25);
+    fixture.set(|graph| { graph.set_float("MoveX", 0.0); graph.set_float("MoveY", 0.0); });
+    for _ in 3..=5 { fixture.tick(); }
+    fixture.tick();
+    fixture.events(&["C6", "D0"]);
+    assert!(fixture.frame().transition.started.is_some());
+}
+
+#[test]
+fn directional_runtime_conflicting_tree_uses_fallback() {
+    use me_anim::controller::BlendTree2DDirectional;
+    let mut fixture = Fixture::new(false, None, |graph| {
+        graph.states[0].motion_2d = graph.states[0].blend_tree_1d.as_ref().map(|tree| tree.children[0].clip.clone());
+        graph.states[0].blend_tree_2d_directional = Some(BlendTree2DDirectional {
+            parameter_x: "MoveX".into(), parameter_y: "MoveY".into(), directions: vec![], center: None,
+        });
+    });
+    fixture.initial();
+    fixture.events(&["A0"]);
+    assert!(fixture.frame().trees.is_empty());
+    let diagnostic = &fixture.runtime().blend_tree_diagnostics()[0];
+    assert!(diagnostic.detail.contains("conflicts"));
+    fixture.tick();
+    assert_eq!(fixture.runtime().blend_tree_diagnostics().len(), 1);
+    assert!(fixture.runtime().assets().validate_packaged_motions().unwrap_err().contains("conflicts"));
+}

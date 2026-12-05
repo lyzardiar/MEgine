@@ -9,6 +9,13 @@ use serde_json::Value;
 use std::{ffi::OsString, path::Path, sync::Arc};
 
 pub(crate) fn run_if_requested(args: &[OsString]) -> Option<VerificationResult> {
+    if let Some(flag) = args.iter().position(|arg| arg == "--prepare-additive-package-fixture") {
+        return Some((|| {
+            let output = Path::new(args.get(flag + 1).filter(|arg| !arg.to_string_lossy().starts_with("--")).ok_or("expected a fixture output directory")?);
+            verify_additive::prepare_package_fixture(output)?;
+            Ok(())
+        })());
+    }
     let flag = args.iter().position(|arg| arg == "--verify-additive-scene")?;
     Some((|| {
         let output = Path::new(args.get(flag + 1).filter(|arg| !arg.to_string_lossy().starts_with("--")).ok_or("expected an output directory")?);

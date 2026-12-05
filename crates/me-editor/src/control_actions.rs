@@ -101,6 +101,7 @@ pub(crate) fn inspect_asset(state: &mut EditorState, path: PathBuf) {
     crate::rule_tile_actions::inspect(state, &path);
     crate::rule_tile_variant::inspect(state, &path);
     crate::sprite_atlas_ui::inspect(state, &path);
+    crate::render_texture_actions::inspect(state, &path);
     crate::sprite_importer::inspect(state, &path);
     crate::inspector_skin2d::inspect(state, &path);
     if state.selected_asset.as_ref() != Some(&path) && crate::inspector_skinned_3d::is_model(&path) { state.insp_scroll = 0.0; }
@@ -131,6 +132,7 @@ pub fn handle_unity_command(
     app: &mut App,
     mut renderer: Option<&mut SceneRenderer>,
 ) -> bool {
+    if crate::render_texture_actions::command(name, state, app) { return true; }
     if crate::inspector_panel::trail::command(name, state, app) || crate::inspector_graphic_effects::command(name, state, app) { return true; }
     if crate::sprite_draft_leave::command(name, state, app, renderer.as_deref_mut()) || crate::sprite_draft_leave::guard_command(name, state) { return true; }
     if crate::script_debug_ui::command(state, name) || crate::sprite_importer::tile_normal::command(state, name) { return true; }

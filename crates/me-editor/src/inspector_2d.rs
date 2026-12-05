@@ -57,6 +57,7 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
     crate::inspector_canvas_group::build(tree, state, parent, world, entity);
     crate::inspector_canvas_controls::build(tree, app, state, parent, entity);
     crate::inspector_standard_controls::build(tree, app, state, parent, entity);
+    crate::inspector_drag_drop::build(tree, app, state, parent, entity);
     crate::canvas_layout_ui::build(tree, app, state, parent, entity);
     if let Some(sprite) = world.get::<SpriteRenderer>(entity)
         && let Some(body) = section(tree, state, parent, FOLDS[1], "Sprite Renderer", ic::IMAGE, pk::IC_IMAGE)
@@ -122,6 +123,7 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
     if let Some(image) = world.get::<UiImage>(entity)
         && let Some(body) = section(tree, state, parent, FOLDS[4], "UI Image", ic::IMAGE, pk::IC_UI_WIDGET)
     {
+        crate::render_texture_ui::image(tree, app, state, body, entity, image);
         let preview_amount = crate::timeline_2d_actions::image_fill_amount(state, app, entity);
         let alpha_unavailable = crate::inspector_image_fill::alpha::unavailable(world, entity, image);
         crate::inspector_image_fill::build(tree, state, body, image, None, preview_amount, world.get::<me_scene::UiMask>(entity).is_some_and(|mask| mask.enabled), alpha_unavailable);
@@ -367,12 +369,13 @@ pub(crate) fn camera_fields(tree: &mut UiTree, app: &App, state: &EditorState, b
     let clear = match camera.clear_flags { me_render::CameraClearFlags::SolidColor => "Solid Color", _ => "Skybox" };
     picker(tree, state, body, "CamClearFlagsPickBtn", "Clear Flags", clear);
     let is_game_camera = app.world.resource::<me_render::ExtractedScene>().active_camera == Some(entity);
-    let pixel = if is_game_camera { live_game_pixel_status(&app.world) } else { GamePixelStatus::Disabled };
+    let offscreen = app.world.get::<me_scene::CameraTargetTexture>(entity).is_some();
+    let pixel = if offscreen { crate::render_texture_ui::pixel_status(app, state, camera, entity) } else if is_game_camera { live_game_pixel_status(&app.world) } else { GamePixelStatus::Disabled };
     let wrap = (crate::insp_widgets::inspector_available_width(tree, body) - 16.0).max(100.0);
     if camera.projection == CameraProjection::Orthographic {
         number(tree, state, body, "CamOrthoSize", "Size", camera.orthographic_size);
         if matches!(pixel, GamePixelStatus::Active(_)) {
-            crate::canvas_binding_ui::wrapped_label(tree, body, "CamPixelOrthoHint", "Game Size follows Pixel Perfect 2D", pk::MUTED, wrap);
+            crate::canvas_binding_ui::wrapped_label(tree, body, "CamPixelOrthoHint", "Output size follows Pixel Perfect 2D", pk::MUTED, wrap);
         }
     }
     if camera.projection == CameraProjection::Orthographic || camera.pixel_perfect_2d.is_some() {
@@ -393,7 +396,7 @@ pub(crate) fn camera_fields(tree: &mut UiTree, app: &App, state: &EditorState, b
                 crate::canvas_binding_ui::wrapped_label(tree, body, "CamPixelFieldError", PIXEL_CAMERA_FIELD_ERROR, pk::ERR, wrap);
             }
             let (status, color) = match pixel {
-                _ if !is_game_camera => ("Only the active Game camera can use Pixel Perfect", pk::WARN),
+                _ if !is_game_camera && !offscreen => ("Only the active Game camera can use Pixel Perfect", pk::WARN),
                 GamePixelStatus::Unavailable(reason) => (reason, pk::WARN),
                 GamePixelStatus::Active(_) => (pixel.label(), pk::IC_CANVAS),
                 _ => (pixel.label(), pk::MUTED),
@@ -401,7 +404,7 @@ pub(crate) fn camera_fields(tree: &mut UiTree, app: &App, state: &EditorState, b
             crate::canvas_binding_ui::wrapped_label(tree, body, "CamPixelStatus", status, color, wrap);
             if let GamePixelStatus::Active(layout) = pixel {
                 let [rw, rh] = layout.reference_resolution;
-                label(tree, body, "CamPixelTarget", &format!("Reference RT {rw} × {rh} px"), pk::MUTED);
+                crate::canvas_binding_ui::wrapped_label(tree, body, "CamPixelTarget", &format!("Reference RT {rw} × {rh} px · {}×", layout.scale), pk::MUTED, wrap);
                 let world_size = |pixels| {
                     let value = f64::from(pixels) / f64::from(settings.assets_pixels_per_unit);
                     format!("{value:.6}").trim_end_matches('0').trim_end_matches('.').to_owned()

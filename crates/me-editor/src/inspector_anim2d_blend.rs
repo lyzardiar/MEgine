@@ -8,11 +8,14 @@ use winit::keyboard::KeyCode;
 
 #[path = "inspector_anim2d_blend/ui.rs"]
 mod ui;
+#[path = "inspector_anim2d_blend/directional.rs"]
+pub(super) mod directional;
 pub(crate) use ui::{build, layout, parameter, tooltip};
 
 #[derive(Default)]
 pub(crate) struct Sidebar {
     pub(super) draft: Option<BlendTree1D>,
+    directional: directional::Editor,
     error: Option<(String, String)>,
     rejected_threshold: Option<String>,
     adding: bool,
@@ -99,7 +102,7 @@ fn commit_tree(state: &mut EditorState, app: &mut App, mut candidate: BlendTree1
         let row = row.parse::<usize>().ok()?;
         Some(format!("{prefix}_{}", order.iter().position(|&old| old == row)?))
     });
-    if edit_controller(state, app, |_, ctrl| ctrl.states[index].blend_tree_1d = Some(candidate)).is_some() {
+    if edit_controller(state, app, |_, ctrl| { ctrl.states[index].blend_tree_1d = Some(candidate); ctrl.states[index].blend_tree_2d_directional = None; }).is_some() {
         state.animator2d.blend.draft = None;
         state.animator2d.blend.adding = false;
         state.animator2d.blend.rejected_threshold = None;
@@ -201,7 +204,19 @@ fn edit_parameter(state: &mut EditorState, app: &mut App, field: &str, edit: imp
     edit_controller(state, app, |_, ctrl| edit(&mut ctrl.parameters));
 }
 
+pub(crate) fn same_direction_group(state: &EditorState, next: &str) -> bool {
+    state.numeric_field.as_deref().and_then(directional::coordinate).zip(directional::coordinate(next))
+        .is_some_and(|((previous, _), (row, _))| previous == row)
+}
+
 pub(crate) fn commit_field(state: &mut EditorState, app: &mut App, field: &str) -> bool {
+    if directional::coordinate(field).is_some() {
+        if !state.is_playing {
+            directional::stage(state, app, field);
+            directional::finish(state, app, field);
+        }
+        return true;
+    }
     let Some((kind, index)) = indexed(field, "Input_AnimBt") else { return false };
     if state.is_playing || state.animator2d.active.is_none() { return true; }
     let input = state.numeric_draft.trim().to_owned();
@@ -246,7 +261,7 @@ pub(crate) fn commit_field(state: &mut EditorState, app: &mut App, field: &str) 
             } else {
                 let affected = controller(state, app).and_then(|ctrl| {
                     let name = &ctrl.parameters.get(index)?.name;
-                    ctrl.states.iter().find(|node| node.blend_tree_1d.as_ref().is_some_and(|tree| &tree.parameter == name))
+                    ctrl.states.iter().find(|node| directional::references_parameter(node, name))
                 });
                 let message = affected.map_or_else(|| "Invalid default value.".into(), |node| format!("Invalid default value.\nUsed by state {}.", node.name));
                 error(state, field, message);
@@ -260,7 +275,18 @@ pub(crate) fn commit_field(state: &mut EditorState, app: &mut App, field: &str) 
 pub(crate) fn command(id: &str, state: &mut EditorState, app: &mut App) -> bool {
     if !id.starts_with("AnimBt") && !id.starts_with("Input_AnimBt") { return false; }
     if state.is_playing || state.animator2d.active.is_none() { return true; }
+    if state.numeric_field.as_deref() == Some(id) && directional::coordinate(id).is_some() { return true; }
+    if let Some(previous) = state.numeric_field.clone().filter(|field| directional::coordinate(field).is_some()) && previous != id {
+        if directional::coordinate(&previous).map(|(row, _)| row) == directional::coordinate(id).map(|(row, _)| row) {
+            directional::stage(state, app, &previous);
+            state.numeric_field = None;
+        } else {
+            crate::inspector_2d_actions::commit_field(state, app);
+            if state.animator2d.blend.error.is_some() { return true; }
+        }
+    }
     set_focus(state, id);
+    if directional::command(id, state, app) { return true; }
     if let Some(mut value) = input_value(state, app, id) {
         if state.animator2d.blend.error.as_ref().is_some_and(|(field, _)| field == id)
             && let Some(rejected) = state.animator2d.blend.rejected_threshold.take() { value = rejected; }
@@ -272,13 +298,15 @@ pub(crate) fn command(id: &str, state: &mut EditorState, app: &mut App) -> bool 
         "AnimBtMotion" => open_picker(state, id),
         "AnimBtEnable" => {
             set_focus(state, "AnimBtMotion");
+            state.animator2d.blend.directional = directional::Editor::default();
             start_draft(state, app, false);
         }
         "AnimBtAdd" => start_draft(state, app, true),
         "AnimBtApply" => if !state.animator2d.blend.adding && let Some(draft) = state.animator2d.blend.draft.clone() { commit_tree(state, app, draft, "AnimBtParam"); },
         "AnimBtCancel" => { cancel_draft(state); }
         "AnimBtDisable" => if let Some(index) = selected(state) {
-            edit_controller(state, app, |_, ctrl| if let Some(node) = ctrl.states.get_mut(index) { node.blend_tree_1d = None; });
+            edit_controller(state, app, |_, ctrl| if let Some(node) = ctrl.states.get_mut(index) { node.blend_tree_1d = None; node.blend_tree_2d_directional = None; });
+            state.animator2d.blend.directional = directional::Editor::default();
             state.animator2d.blend.draft = None;
             state.animator2d.blend.adding = false;
             state.animator2d.blend.error = None;
@@ -340,11 +368,15 @@ pub(crate) fn picker(state: &EditorState, app: &App, anchor: &str) -> Option<Vec
     let ctrl = controller(state, app)?;
     if anchor == "AnimBtMotion" {
         let node = ctrl.states.get(selected(state)?)?;
+        let linear = state.animator2d.blend.directional.draft.is_none() && tree(state, node).is_some();
+        let directional = directional::tree(state, node).is_some();
         return Some(vec![
-            item_ex(if node.blend_tree_1d.is_none() && state.animator2d.blend.draft.is_some() { "AnimBtCancel" } else { "AnimBtDisable" }, None, "Clip", "", true, tree(state, node).is_none()),
-            item_ex("AnimBtEnable", None, "1D Blend Tree", "", true, tree(state, node).is_some()),
+            item_ex("AnimBtDisable", None, "Clip", "", true, !linear && !directional),
+            item_ex("AnimBtEnable", None, "1D Blend Tree", "", true, linear),
+            item_ex("AnimBtDirEnable", None, "2D Directional", "", true, directional),
         ]);
     }
+    if anchor.starts_with("AnimBtDir") { return directional::picker(state, app, anchor); }
     if anchor == "AnimBtParam" {
         let current = selected(state).and_then(|index| tree(state, ctrl.states.get(index)?)).map(|tree| tree.parameter.as_str());
         let mut entries: Vec<_> = ctrl.parameters.iter().enumerate().filter(|(_, p)| valid_float(&ctrl.parameters, &p.name))
@@ -428,7 +460,10 @@ pub(crate) fn picker_wheel(tree: &me_ui::UiTree, state: &mut EditorState, app: &
 }
 
 fn cancel_draft(state: &mut EditorState) -> bool {
-    if state.animator2d.blend.draft.take().is_none() { return false; }
+    let linear = state.animator2d.blend.draft.take().is_some();
+    let directional = state.animator2d.blend.directional.draft.take().is_some();
+    if !linear && !directional { return false; }
+    state.animator2d.blend.directional.xy = None;
     state.animator2d.blend.error = None;
     state.animator2d.blend.rejected_threshold = None;
     state.animator2d.blend.adding = false;
@@ -449,6 +484,15 @@ pub(crate) fn escape(state: &mut EditorState) -> bool {
         return true;
     }
     if state.open_menu != OpenMenu::None { return false; }
+    if state.numeric_field.as_deref().and_then(directional::coordinate).is_some() || state.animator2d.blend.directional.xy.is_some() {
+        state.animator2d.blend.directional.xy = None;
+        state.animator2d.blend.error = None;
+        state.numeric_field = None;
+        state.focused_input = FocusedInput::None;
+        state.canvas_replace_draft = false;
+        state.ime_preedit.clear();
+        return true;
+    }
     if state.numeric_field.as_deref().is_some_and(|id| id.starts_with("Input_AnimBt")) {
         state.numeric_field = None;
         state.focused_input = FocusedInput::None;
@@ -474,6 +518,12 @@ pub(crate) fn navigate(state: &mut EditorState, app: &mut App, code: KeyCode, sh
         return true;
     }
     if code == KeyCode::Tab {
+        if let Some(field) = state.numeric_field.clone() && let Some((row, axis)) = directional::coordinate(&field)
+            && ((axis == 0 && !shift) || (axis == 1 && shift))
+        {
+            let other = if axis == 0 { "Y" } else { "X" };
+            return command(&format!("Input_AnimBtDir{other}_{row}"), state, app);
+        }
         if state.focused_input == FocusedInput::InspectorCanvas && state.numeric_field.as_deref().is_some_and(|id| id.starts_with("Input_AnimBt")) {
             crate::inspector_2d_actions::commit_field(state, app);
             if state.animator2d.blend.error.is_some() { return true; }

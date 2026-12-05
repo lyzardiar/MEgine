@@ -458,7 +458,7 @@ pub(crate) fn draw(tree: &mut UiTree, parent: UiNodeId, app: &mut App, state: &E
     if !state.show_gizmos { return; }
     let frame = viewport_frame(app, viewport, state);
     if state.scene_is_2d && let Some((reference, _)) = frame.view().and_then(|view| view.overlay_preview)
-        && let Some((cam, transform)) = app.world.query::<(&Camera3D, &WorldTransform)>().iter(&app.world)
+        && let Some((cam, transform)) = app.world.query_filtered::<(&Camera3D, &WorldTransform), me_ecs::Without<me_render::CameraTargetTexture>>().iter(&app.world)
             .find(|(cam, _)| cam.active && cam.projection == CameraProjection::Orthographic)
     {
         let half_h = cam.orthographic_size.max(0.01);

@@ -39,6 +39,7 @@ pub use canvas_dropdown::OpenDropdownState;
 mod canvas_focus;
 mod canvas_group;
 mod canvas_fit_scroll;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod scene_sprite_warmup;
 pub mod canvas_replay;
 pub mod input_actions;
@@ -76,6 +77,9 @@ mod canvas_tests;
 
 pub use canvas::{CanvasDiagnostic, CanvasFrame, CanvasHit, CanvasHitDetail, CanvasIssue, CanvasLocalPoint, CanvasNode, CanvasOwner, CanvasRoot, CanvasView, canvas_layout, first_active_overlay, layout_frame, layout_frame_with_text, rect_spec};
 pub use canvas_screen::{CanvasScreenCamera, CanvasScreenPlan, CanvasScreenPresentation, CanvasScreenSpan, ScreenCameraTargets2D};
+mod canvas_drag_drop;
+pub use canvas_drag_drop::{CanvasDragCancel, CanvasDragCapture, CanvasDragCounters, CanvasDragDispatch, CanvasDragEvent, CanvasDragPhase, CanvasDragStatus, CanvasDropOutcome, DropZoneVisualOverride};
+pub use canvas_input::TooltipInputBoundary;
 pub mod canvas_stack_probe;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod virtual_camera_2d_replay;
@@ -302,3 +306,4 @@ mod tests {
         assert_eq!(hit["hit"]["name"], json!("PlayButton"));
     }
 }
+pub mod render_texture;

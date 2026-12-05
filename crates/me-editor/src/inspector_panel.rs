@@ -99,6 +99,7 @@ pub fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState, w: f32
         if crate::canvas_ops::image_asset(asset_path) {
             return crate::sprite_importer::build(tree, state, asset_path, w, h);
         }
+        if crate::render_texture_actions::is_asset(asset_path) { return crate::render_texture_ui::build_asset(tree, app, state, asset_path, w, h); }
         if crate::sprite_atlas_ui::is_atlas(asset_path) {
             return crate::sprite_atlas_ui::build(tree, state, asset_path, w, h);
         }
@@ -307,7 +308,9 @@ pub fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState, w: f32
         if open {
             let sec = section_body(tree, "InspCamBody");
             tree.add_child(content, sec);
-            checkbox_row(tree, sec, "CamActiveToggle", "Main Active", cam.active);
+            let active_label = if app.world.get::<me_scene::CameraTargetTexture>(e).is_some() { "Offscreen Active" } else { "Main Active" };
+            checkbox_row(tree, sec, "CamActiveToggle", active_label, cam.active);
+            crate::render_texture_ui::camera(tree, app, state, sec, e);
             let r = prop_row(tree, sec, "CamClearRow", "Background");
             let sw = color_swatch_btn(tree, state, "OpenColor_Camera", cam.clear_color);
             tree.add_child(r, sw);

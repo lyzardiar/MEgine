@@ -29,7 +29,12 @@ struct StateMotion<'a> {
 
 struct TreeMotion<'a> {
     children: Vec<Motion<'a>>,
-    weights: BlendTreeWeights1D,
+    weights: TreeWeights,
+}
+
+enum TreeWeights {
+    Linear(BlendTreeWeights1D),
+    Directional { weights: Vec<f64>, dominant: usize },
 }
 
 #[derive(Default)]

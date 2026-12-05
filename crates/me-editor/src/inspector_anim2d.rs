@@ -105,8 +105,9 @@ pub(crate) fn edit_controller<R>(state: &mut EditorState, app: &mut App, edit: i
         let before = doc.value.clone();
         let out = edit(state, &mut doc.value);
         if before.parameters != doc.value.parameters
-            && let Some(node) = before.states.iter().find(|node| node.blend_tree_1d.as_ref().is_some_and(|tree| {
-                blend::valid_float(&before.parameters, &tree.parameter) && !blend::valid_float(&doc.value.parameters, &tree.parameter)
+            && let Some(node) = before.states.iter().find(|node| before.parameters.iter().any(|parameter| {
+                blend::directional::references_parameter(node, &parameter.name)
+                    && blend::valid_float(&before.parameters, &parameter.name) && !blend::valid_float(&doc.value.parameters, &parameter.name)
             }))
         {
             blend::parameter_error(state, &node.name);
@@ -134,7 +135,7 @@ pub(crate) fn set_motion(state: &mut EditorState, value: Option<ClipRef>) {
     let AnimatorSelection::State(index) = state.tools.anim_selected else { return };
     let Some(doc) = state.animator2d.active.as_ref().and_then(|r| state.animator2d.docs.get_mut(&r.guid)) else { return };
     let before = doc.value.clone();
-    if let Some(node) = doc.value.states.get_mut(index) && node.blend_tree_1d.is_none() && state.animator2d.blend.draft.is_none() && node.motion_2d != value {
+    if let Some(node) = doc.value.states.get_mut(index) && node.blend_tree_1d.is_none() && node.blend_tree_2d_directional.is_none() && state.animator2d.blend.draft.is_none() && node.motion_2d != value {
         node.motion_2d = value;
         doc.checkpoint(before);
     }

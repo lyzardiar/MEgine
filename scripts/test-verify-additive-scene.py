@@ -34,7 +34,7 @@ def state(scene, generation, revision):
     )
 
 
-def good(role):
+def good(role, packaged=False, cooked_startup_label=False):
     rows = []
     current = None
     generation = 1
@@ -44,6 +44,8 @@ def good(role):
             events, extras = [], {}
             if name == "startup":
                 after, events = state("Outpost", generation, 1), v.INIT
+                if cooked_startup_label:
+                    after["main"]["path"] = v.cooked_path(v.OUTPOST)
             elif name in {"increment-main", "increment-preserved-main"}:
                 after["mainScriptCount"] += 1.0
                 events = [f"count:Outpost:{after['mainScriptCount']:.0f}"]
@@ -51,7 +53,7 @@ def good(role):
                 generation += 1
                 after["entities"].update(members("Additive", generation))
                 after["entityCount"] += 5
-                after["additive"] = {"name": "Additive", "buildIndex": 1}
+                after["additive"] = {"name": "Additive", "path": v.ADDITIVE, "buildIndex": 1}
                 after["runtimeError"] = None
                 after["residency"].append([generation + 1, 3])
                 events = v.LOAD
@@ -63,7 +65,11 @@ def good(role):
                 after["residency"].pop()
                 events = v.UNLOAD
             elif name in v.ERRORS:
-                after["runtimeError"] = {"code": v.ERRORS[name], "path": v.ERROR_PATHS.get(name, ""), "message": "Injected failure"}
+                path = v.ERROR_PATHS.get(name, "")
+                if packaged and path:
+                    path = v.cooked_path(path)
+                message = f"{v.ERROR_ASSETS[name]}: {v.ERROR_CAUSES[name]}" if name in v.ERROR_ASSETS else "Injected failure"
+                after["runtimeError"] = {"code": v.ERRORS[name], "path": path, "message": message}
             elif name == "single-success-with-additive":
                 generation += 1
                 after = state("Sanctum", generation, 2)
@@ -92,6 +98,58 @@ class Tests(unittest.TestCase):
         for role in ("editor", "player"):
             with self.subTest(role=role):
                 v.reconcile(good(role), role)
+        v.reconcile(good("player", packaged=True), "player", Path("package"))
+        v.reconcile(good("player", packaged=True), "player")
+        v.reconcile(good("player", packaged=True, cooked_startup_label=True), "player")
+
+    def test_rejects_wrong_cooked_identity_and_diagnostic(self):
+        for step, field, wrong, reason in (
+            ("startup", "main", {"path": "other/Outpost.mscene.bin", "name": "Outpost", "buildIndex": 0}, "startup state drift"),
+            ("load-by-index", "additive", {"path": v.cooked_path(v.ADDITIVE), "name": "Additive", "buildIndex": 2}, "additive slot"),
+            ("missing-scene-file", "runtimeError", {"path": v.ERROR_PATHS["missing-scene-file"], "code": "SceneFileMissing"}, "wrong error path"),
+            ("missing-dependency", "runtimeError", {"path": v.cooked_path(v.ERROR_PATHS["missing-dependency"]), "code": v.ERRORS["missing-dependency"], "message": "wrong asset"}, "wrong asset diagnostic"),
+        ):
+            with self.subTest(step=step):
+                report = good("player", packaged=True)
+                row = next(row for row in report["steps"] if row["step"] == step)
+                row["after"][field] = wrong
+                with self.assertRaisesRegex(ValueError, reason):
+                    v.reconcile(report, "player")
+
+    def test_package_runs_against_isolated_fault_copy(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            package = root / "package"
+            output = root / "out"
+            binary = "me-player.exe" if v.sys.platform == "win32" else "me-player"
+            paths = {binary, "meproject.ron", "build-manifest.ron",
+                     *(v.cooked_path(path) for path in (v.OUTPOST, v.ADDITIVE, v.SANCTUM, *v.ERROR_PATHS.values())),
+                     *v.ERROR_ASSETS.values(), *(path + ".meta" for path in v.ERROR_ASSETS.values())}
+            for path in paths:
+                file = package / path
+                file.parent.mkdir(parents=True, exist_ok=True)
+                file.write_bytes(b"original")
+
+            def launch(command, **_):
+                project = output / "package-faults"
+                self.assertEqual(command, [str(project / binary), "--nographics", "--verify-additive-scene", str(output), "--project", str(project)])
+                (output / "verification.json").write_text(json.dumps(good("player", packaged=True)), encoding="utf-8")
+                return subprocess.CompletedProcess(command, 0)
+
+            with patch("subprocess.run", side_effect=launch):
+                self.assertEqual(v.run_package(package, output), 0)
+            summary = json.loads((output / "summary.json").read_text(encoding="utf-8"))
+            fault_copy = Path(summary["fixture"])
+            self.assertTrue(summary["passed"])
+            for path in summary["faults"]["removed"]:
+                self.assertFalse((fault_copy / path).exists())
+            for path in summary["faults"]["corrupted"]:
+                self.assertNotEqual((fault_copy / path).read_bytes(), b"original")
+            for path in paths:
+                self.assertEqual((package / path).read_bytes(), b"original")
+
+            with self.assertRaisesRegex(ValueError, "outside"):
+                v.run_package(package, package / "out")
 
     def test_rejects_specific_mutations(self):
         for mutation, reason in (

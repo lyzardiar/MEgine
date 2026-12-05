@@ -51,6 +51,7 @@ pub(crate) fn apply_record_patch(
     let resolve = |id| ids.get(&id).copied();
     let stable = |id| resolve(id).map(|entity| (entity, id));
     let canvas = canvas_bindings::resolve(after, stable, |id| id);
+    let drag_drop = super::drag_drop::resolve(after, stable, |id| id);
     let player = after.animation_player_2d.as_ref().filter(|_| before.animation_player_2d != after.animation_player_2d).map(|animation| {
         let mut player = animation.resolve(resolve);
         for binding in &animation.bindings {
@@ -165,6 +166,7 @@ pub(crate) fn apply_record_patch(
     component!(particle_system_2d);
     component!(particle_system_3d);
     canvas.apply_changes(&mut owner, before, after);
+    drag_drop.apply_changes(&mut owner, before, after);
     if before.animation_player_2d != after.animation_player_2d { put(&mut owner, player); }
     if scripts_changed { put::<ScriptComponents>(&mut owner, scripts); }
     if link_changed { put(&mut owner, link); }

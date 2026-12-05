@@ -1,6 +1,7 @@
 //! Replay the authoring and Play sidebar against an isolated copy of the BT1 fixture.
 
-use super::{Replay, SCENES, open, start};
+use super::{DIRECTIONAL_SCENES, Replay, SCENES, open, start};
+use me_scene::animation_2d::blend_tree_evidence::DirectionalReplay;
 use crate::{compositor::EditorCompositor, control_actions::handle_unity_command, controls::EditorInputController, inspector_anim2d as doc, keyboard::EditorKeyInput, state::EditorState, workspace};
 use me_app::App;
 use me_gpu::{GpuDevice, GpuDeviceConfig, OffscreenCaptureTarget};
@@ -22,17 +23,143 @@ pub(super) fn run(project: &Path, output: &Path) -> Result<(), String> {
         let root = scratch.path().canonicalize().map_err(|e| e.to_string())?;
         copy_fixture(&project.join(FIXTURE), &root.join(FIXTURE)).map_err(|e| e.to_string())?;
         let mut capture = Capture::new(gpu.clone(), path, width);
-        let (mut state, mut app) = open_sidebar(&root)?;
+        let (mut state, mut app) = open_sidebar(&root, SCENES[0])?;
         author(&mut capture, &mut state, &mut app, &root.join(CONTROLLER))?;
-        let (mut reopened, mut app) = open_sidebar(&root)?;
+        let (mut reopened, mut app) = open_sidebar(&root, SCENES[0])?;
         capture.frame("reopened", &reopened, &mut app)?;
         check_pair(&reopened, &app, 2, 8.0, "/A.anim2d.ron")?;
         long_name(&mut capture, &mut reopened, &mut app)?;
         fs::copy(project.join(CONTROLLER), root.join(CONTROLLER)).map_err(|e| e.to_string())?;
-        (reopened, app) = open_sidebar(&root)?;
+        (reopened, app) = open_sidebar(&root, SCENES[0])?;
         play(&mut capture, &mut reopened, &mut app)?;
     }
     Ok(())
+}
+
+pub(super) fn run_directional(project: &Path, output: &Path) -> Result<(), String> {
+    const FIXTURE: &str = "assets/animator-blend-tree-2d-directional";
+    let graph = Path::new(FIXTURE).join("Animations/BlendTree.controller.ron");
+    fs::create_dir_all(output).map_err(|e| e.to_string())?;
+    let gpu = GpuDevice::new_headless(GpuDeviceConfig::default()).map_err(|e| e.to_string())?;
+    for width in [228, 200] {
+        let dir = output.join(width.to_string());
+        fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        let scratch = me_project::StagingDir::new(output).map_err(|e| e.to_string())?;
+        let root = scratch.path().canonicalize().map_err(|e| e.to_string())?;
+        copy_fixture(&project.join(FIXTURE), &root.join(FIXTURE)).map_err(|e| e.to_string())?;
+        let (mut state, mut app) = open_sidebar(&root, DIRECTIONAL_SCENES[0])?;
+        let mut capture = Capture::new(gpu.clone(), dir, width);
+        let mut input = EditorInputController::default();
+        capture.frame("author", &state, &mut app)?;
+        let original = fs::read(root.join(&graph)).map_err(|e| e.to_string())?;
+        let history = doc::controller_history_lengths(&state).ok_or("missing authoring Controller")?;
+        for (xy, name) in [(["0", "2"], "duplicate"), (["1", "-0.5"], "sorted")] {
+            command("Input_AnimBtDirX_0", &mut state, &mut app)?;
+            state.numeric_draft = xy[0].into();
+            key(&mut input, KeyCode::Tab, &mut state, &mut app);
+            state.numeric_draft = xy[1].into();
+            key(&mut input, KeyCode::Enter, &mut state, &mut app);
+            let frame = capture.frame(name, &state, &mut app)?;
+            if name == "duplicate" {
+                check_direction(&state, &app, 0, [2.0, 0.0])?;
+                if frame["error"].is_null() || doc::controller_history_lengths(&state) != Some(history)
+                    || fs::read(root.join(&graph)).map_err(|e| e.to_string())? != original { return Err("invalid XY changed authoring state".into()); }
+                key(&mut input, KeyCode::Escape, &mut state, &mut app);
+                capture.frame("duplicate-escape", &state, &mut app)?;
+            } else {
+                check_direction(&state, &app, 3, [1.0, -0.5])?;
+                if frame["focus"] != "Input_AnimBtDirY_3" || doc::controller_history_lengths(&state) != Some((history.0 + 1, 0)) {
+                    return Err("XY edit did not preserve row focus or make one checkpoint".into());
+                }
+                key(&mut input, KeyCode::Tab, &mut state, &mut app);
+                if state.animator2d.blend.focus() != Some("AnimBtDirClip_3") { return Err("Tab left the sorted direction".into()); }
+                capture.frame("sorted-tab", &state, &mut app)?;
+            }
+        }
+        for (key, name, row, xy) in [(KeyCode::KeyZ, "undo", 0, [2.0, 0.0]), (KeyCode::KeyY, "redo", 3, [1.0, -0.5])] {
+            doc::key(key, true, &mut state, &mut app);
+            check_direction(&state, &app, row, xy)?;
+            capture.frame(name, &state, &mut app)?;
+        }
+        command("AnimSaveAssetBtn", &mut state, &mut app)?;
+        (state, app) = open_sidebar(&root, DIRECTIONAL_SCENES[0])?;
+        check_direction(&state, &app, 3, [1.0, -0.5])?;
+        capture.frame("reopened", &state, &mut app)?;
+        let center = state.asset_index.iter().position(|asset| asset.path.ends_with("C.anim2d.ron")).ok_or("missing center asset")?;
+        let x = doc::controller(&state, &app).and_then(|graph| graph.parameters.iter().position(|param| param.name == "MoveX")).ok_or("missing X binding")?;
+        let y = doc::controller(&state, &app).and_then(|graph| graph.parameters.iter().position(|param| param.name == "MoveY")).ok_or("missing Y binding")?;
+        command("AnimBtDirClear", &mut state, &mut app)?;
+        if directional_tree(&state, &app)?.center.is_some() { return Err("Center was not cleared".into()); }
+        capture.frame("center-cleared", &state, &mut app)?;
+        command(&format!("AnimBtDirSetCenter_{center}"), &mut state, &mut app)?;
+        if directional_tree(&state, &app)?.center.is_none() { return Err("Center was not restored".into()); }
+        command(&format!("AnimBtDirSetAxis_0_{y}"), &mut state, &mut app)?;
+        let axes = directional_tree(&state, &app)?;
+        if axes.parameter_x != "MoveY" || axes.parameter_y != "MoveX" { return Err("axis swap did not apply atomically".into()); }
+        capture.frame("axes-swapped", &state, &mut app)?;
+        command(&format!("AnimBtDirSetAxis_0_{x}"), &mut state, &mut app)?;
+        let previous = directional_tree(&state, &app)?.clone();
+        command("AnimBtEnable", &mut state, &mut app)?;
+        command(&format!("AnimBtBind_{x}"), &mut state, &mut app)?;
+        for row in 0..2 { command(&format!("AnimBtSetClip_{row}_{center}"), &mut state, &mut app)?; }
+        command("AnimBtApply", &mut state, &mut app)?;
+        let node = doc::controller(&state, &app).and_then(|graph| graph.states.first()).ok_or("missing Move state")?;
+        if node.blend_tree_1d.is_none() || node.blend_tree_2d_directional.is_some() { return Err("mode change did not replace the tree".into()); }
+        capture.frame("linear", &state, &mut app)?;
+        doc::key(KeyCode::KeyZ, true, &mut state, &mut app);
+        if directional_tree(&state, &app)? != &previous { return Err("Undo did not restore the complete directional tree".into()); }
+        capture.frame("directional-undo", &state, &mut app)?;
+        doc::edit_controller(&mut state, &mut app, |_, graph| {
+            let tree = graph.states[0].blend_tree_2d_directional.as_mut().unwrap();
+            let clip = &mut tree.directions[3].clip;
+            clip.path = clip.path.replace("/E.anim2d.ron", "/E-Long-Name-For-Checking-Directional-Sidebar-Truncation.anim2d.ron");
+        }).ok_or("missing directional Controller for long-label replay")?;
+        let mut short = Capture::with_height(capture.gpu.clone(), capture.output.clone(), capture.sidebar_width, 300);
+        command("AnimBtDirClip_3", &mut state, &mut app)?;
+        key(&mut input, KeyCode::Escape, &mut state, &mut app);
+        short.frame("short-long-name", &state, &mut app)?;
+        fs::write(root.join(&graph), original).map_err(|e| e.to_string())?;
+        (state, app) = open_sidebar(&root, DIRECTIONAL_SCENES[0])?;
+        let replay = Replay::Directional(DirectionalReplay::Weights);
+        let initial = start(replay, &mut state, &mut app)?;
+        command("Win_Animator", &mut state, &mut app)?;
+        let output = capture.output.clone();
+        let mut step = 0;
+        replay.record(&mut app, initial, &output, |app| {
+            state.step_play_frame(app);
+            step += 1;
+            if matches!(step, 1 | 2 | 6) {
+                capture.frame(&format!("play-f{step}"), &state, app)?;
+                if state.animator2d.blend.has_tab_stops() { return Err("directional Play controls are editable".into()); }
+            }
+            if step == 6 {
+                command("PauseButton", &mut state, app)?;
+                command("PauseButton", &mut state, app)?;
+                let frame = capture.frame("pause-f6", &state, app)?;
+                if !state.is_paused || !frame["labels"].as_array().is_some_and(|labels| labels.iter().any(|label| label == "F6  X 1  Y -1")) {
+                    return Err("Pause lost directional F6".into());
+                }
+            }
+            Ok(())
+        })?;
+        command("StopButton", &mut state, &mut app)?;
+        command("Win_Animator", &mut state, &mut app)?;
+        command("AnimState_0", &mut state, &mut app)?;
+        capture.frame("stop", &state, &mut app)?;
+        check_direction(&state, &app, 0, [2.0, 0.0])?;
+        if state.is_playing || state.is_paused || !state.animator2d.blend.has_tab_stops() { return Err("Stop did not restore directional authoring".into()); }
+    }
+    Ok(())
+}
+
+fn directional_tree<'a>(state: &'a EditorState, app: &'a App) -> Result<&'a me_anim::controller::BlendTree2DDirectional, String> {
+    doc::controller(state, app).and_then(|controller| controller.states.first()?.blend_tree_2d_directional.as_ref()).ok_or_else(|| "missing directional Move tree".into())
+}
+
+fn check_direction(state: &EditorState, app: &App, row: usize, xy: [f32; 2]) -> Result<(), String> {
+    let direction = doc::controller(state, app).and_then(|controller| controller.states.first()?.blend_tree_2d_directional.as_ref()?.directions.get(row));
+    direction.is_some_and(|child| [child.x, child.y] == xy && child.clip.path.ends_with("/E.anim2d.ron"))
+        .then_some(()).ok_or_else(|| format!("expected direction E {xy:?} in row {row}"))
 }
 
 fn copy_fixture(source: &Path, target: &Path) -> std::io::Result<()> {
@@ -46,8 +173,8 @@ fn copy_fixture(source: &Path, target: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-fn open_sidebar(root: &Path) -> Result<(EditorState, App), String> {
-    let (mut state, mut app) = open(root, &root.join(SCENES[0]))?;
+fn open_sidebar(root: &Path, scene: &str) -> Result<(EditorState, App), String> {
+    let (mut state, mut app) = open(root, &root.join(scene))?;
     state.show_activity_bar = false;
     state.dock.main = DockNode::Tabs { tabs: vec![DockTab::new("animator", "Animator", true)], active: 0 };
     state.dock.floating.clear();

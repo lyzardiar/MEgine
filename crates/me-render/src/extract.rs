@@ -561,7 +561,7 @@ pub struct SceneQueries<'w, 's> {
     trails: crate::trail_2d::TrailQuery<'w, 's>,
     trail_runtime: Option<Res<'w, crate::TrailRuntime2D>>,
     sorting_groups: crate::sorting_group::SortingGroupQueries<'w, 's>,
-    cameras: Query<'w, 's, (Entity, &'static Camera3D, &'static WorldTransform, Option<&'static crate::CameraFollow2D>), Without<crate::VirtualCamera2D>>,
+    cameras: Query<'w, 's, (Entity, &'static Camera3D, &'static WorldTransform, Option<&'static crate::CameraFollow2D>), (Without<crate::VirtualCamera2D>, Without<crate::render_texture::CameraTargetTexture>)>,
     dir_lights: Query<'w, 's, (Entity, &'static DirectionalLight, &'static WorldTransform)>,
     point_lights: Query<'w, 's, (Entity, &'static PointLight, &'static WorldTransform)>,
     meshes: MeshQueries<'w, 's>,
