@@ -85,7 +85,7 @@ mod sprite_mask_tests;
 mod sprite_skin_2d_tests;
 mod upgrade;
 pub use sprite_skin_2d::SerializedSpriteSkin2D;
-use spawn::spawn_prepared_records;
+pub(crate) use spawn::spawn_prepared_records;
 pub(crate) use spawn::{spawn_record, spawn_records};
 pub(crate) use upgrade::scene_for_save;
 use upgrade::upgrade_scene;
@@ -158,7 +158,7 @@ pub type SerializedUiButton = UiButton;
 pub type SerializedRectMask2D = RectMask2D;
 pub type SerializedUiMask = UiMask;
 
-pub const SCENE_SCHEMA_VERSION: u32 = 56;
+pub const SCENE_SCHEMA_VERSION: u32 = 57;
 
 #[derive(Component, Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct SceneName(pub String);
@@ -427,6 +427,8 @@ pub struct EntityRecord {
     pub virtual_camera_rig_2d: Option<SerializedVirtualCameraRig2D>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shared_sprite_skeleton_2d: Option<SharedSpriteSkeleton2D>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub localized_text: Option<crate::LocalizedTextBinding>,
 }
 
 #[derive(
@@ -646,6 +648,7 @@ fn snapshot_record(world: &World, row: <SceneRecordData as QueryData>::Item<'_, 
         ui_mask: world.get::<UiMask>(e).copied(),
         sprite_mask_2d: world.get::<SerializedSpriteMask2D>(e).cloned(),
         ui_text_links: world.get::<UiTextLinks>(e).cloned(),
+        localized_text: world.get::<crate::LocalizedTextBinding>(e).cloned(),
         lod_group: world.get::<me_render::LodGroup>(e).map(|group| lod_group::capture(world, group, target_id)),
         composite_collider_2d: world.get::<CompositeCollider2D>(e).copied(),
         composite_member_2d: world.get::<CompositeMember2D>(e).map(|member| composite_2d::capture(world, *member, target_id)),
@@ -681,6 +684,10 @@ pub fn validate_scene_for_restore(scene: &SceneAsset) -> Result<(), SceneFormatE
 
 pub fn try_restore_scene_snapshot(world: &mut World, scene: &SceneAsset) -> Result<HashMap<u64, Entity>, SceneFormatError> {
     let tilemaps = tilemap::prepare_records(&scene.entities)?;
+    Ok(restore_prepared_scene(world, scene, tilemaps))
+}
+
+pub(crate) fn restore_prepared_scene(world: &mut World, scene: &SceneAsset, tilemaps: Vec<Option<me_ecs::tilemap::Tilemap>>) -> HashMap<u64, Entity> {
     for err in scene.entities.iter().flat_map(particle_record_errors) {
         tracing::warn!(%err, "invalid particle emitter retained for repair");
     }
@@ -713,7 +720,11 @@ pub fn try_restore_scene_snapshot(world: &mut World, scene: &SceneAsset) -> Resu
     } else {
         set_physics_settings_3d(world, scene.physics_3d);
     }
-    Ok(spawn_prepared_records(world, &scene.entities, scene.schema_version, None, None, None, None, tilemaps))
+    spawn_prepared_records(world, &scene.entities, scene.schema_version, None, None, None, None, tilemaps)
+}
+
+pub(crate) fn prepare_scene_records(scene: &SceneAsset) -> Result<Vec<Option<me_ecs::tilemap::Tilemap>>, SceneFormatError> {
+    tilemap::prepare_records(&scene.entities)
 }
 
 pub fn instantiate_prefab(

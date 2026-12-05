@@ -28,6 +28,7 @@ pub enum CanvasComponentEdit {
     Scaler(Option<CanvasScaler>),
     Image(Option<UiImage>),
     Text(Option<UiText>),
+    LocalizedText(Option<crate::LocalizedTextBinding>),
     TextOverflow(Option<UiTextOverflow>),
     TextLinks(Option<UiTextLinks>),
     Shadow(Option<UiShadow>),
@@ -108,6 +109,7 @@ impl CanvasComponentEdit {
             Self::Scaler(value) => Self::Scaler(swap(&mut entity, value)),
             Self::Image(value) => Self::Image(swap(&mut entity, &value.clone().map(UiImage::normalized))),
             Self::Text(value) => Self::Text(swap(&mut entity, value)),
+            Self::LocalizedText(value) => Self::LocalizedText(swap(&mut entity, value)),
             Self::TextOverflow(value) => Self::TextOverflow(UiTextOverflow::canonical(swap(&mut entity, &UiTextOverflow::canonical(*value)))),
             Self::TextLinks(value) => Self::TextLinks(swap(&mut entity, value)),
             Self::Shadow(value) => Self::Shadow(swap(&mut entity, value)),
@@ -213,6 +215,8 @@ pub(super) fn apply_canvas_edit(world: &mut World, entity_bits: u64, component: 
     let component = component.canonical_author_value();
     let unchanged = match component.as_ref() {
         CanvasComponentEdit::Text(value) => live.get::<UiText>() == value.as_ref(),
+        CanvasComponentEdit::LocalizedText(value) => live.get::<crate::LocalizedTextBinding>() == value.as_ref(),
+        CanvasComponentEdit::Dropdown(value) => live.get::<UiDropdown>() == value.as_ref(),
         CanvasComponentEdit::TextOverflow(value) => UiTextOverflow::canonical(live.get::<UiTextOverflow>().copied()) == *value,
         CanvasComponentEdit::TextLinks(value) => live.get::<UiTextLinks>() == value.as_ref(),
         CanvasComponentEdit::Shadow(value) => live.get::<UiShadow>() == value.as_ref(),

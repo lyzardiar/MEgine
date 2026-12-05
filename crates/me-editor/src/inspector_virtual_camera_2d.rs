@@ -19,6 +19,7 @@ pub(crate) struct State {
     picker: Option<usize>,
     endpoint_picker: Option<usize>,
     reveal: bool,
+    reveal_preview: bool,
     search: String,
     picker_error: bool,
     focus: Option<String>,
@@ -67,12 +68,27 @@ pub(crate) fn sync_preview_focus(app: &App, state: &mut EditorState) {
 
 pub(crate) fn reveal_focus(tree: &UiTree, state: &mut EditorState) -> bool {
     if !std::mem::take(&mut state.virtual_camera.reveal) { return false; }
+    let reveal_preview = std::mem::take(&mut state.virtual_camera.reveal_preview);
     let Some(id) = state.virtual_camera.focus.as_deref() else { return false; };
     let Some(body) = crate::workspace::find_rect(tree, "InspectorBody") else { return false; };
     let Some(row) = crate::workspace::find_rect(tree, id) else { return false; };
-    if row.y >= body.y && row.y + row.height <= body.y + body.height { return false; }
-    state.insp_scroll = (state.insp_scroll + row.y - body.y - 8.0).max(0.0);
+    let find = |id| crate::workspace::find_rect(tree, id);
+    let top = if reveal_preview { find("Virtual2D_PreviewDescription").map_or(row.y, |rect| rect.y) } else { row.y };
+    let bottom = if reveal_preview { find("Virtual2D_PreviewView").or_else(|| find("Virtual2D_PreviewInvalid")) }
+        else { None }.map_or(row.y + row.height, |rect| rect.y + rect.height);
+    if top >= body.y && bottom <= body.y + body.height { return false; }
+    // Keep the entire opening preview in view when it fits, including the controls above the viewport.
+    let delta = if reveal_preview && bottom - top + 16.0 <= body.height {
+        (bottom - body.y - body.height + 8.0).min(top - body.y - 8.0)
+    } else { row.y - body.y - 8.0 };
+    let scroll = (state.insp_scroll + delta).max(0.0);
+    if scroll == state.insp_scroll { return false; }
+    state.insp_scroll = scroll;
     true
+}
+
+pub(crate) fn focus_id(state: &EditorState) -> Option<&str> {
+    (state.focus_panel == FocusPanel::Inspector).then_some(state.virtual_camera.focus.as_deref()).flatten()
 }
 
 fn name(world: &World, binding: Binding) -> String {
@@ -285,7 +301,13 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
         let progress = if rig.blend_ticks == 0 { "0/0 · Hard cut".into() } else { format!("Tick {tick} / {}", rig.blend_ticks) };
         panel.button("Tick", &progress, rig.blend_ticks > 0);
         panel.button("Next", "Next tick", tick < rig.blend_ticks);
-        panel.label("Readout", &format!("World X {x:.4} / World Y {y:.4} / Half Height {half:.4}"));
+        if outer <= 220.0 {
+            panel.label("Readout", &format!("World X {x:.4}"));
+            panel.label("ReadoutY", &format!("World Y {y:.4}"));
+            panel.label("ReadoutHalf", &format!("Half Height {half:.4}"));
+        } else {
+            panel.label("Readout", &format!("World X {x:.4} / World Y {y:.4} / Half Height {half:.4}"));
+        }
         let viewport = panel.tree.spawn("Virtual2D_PreviewView", WidgetKind::ViewportSlot { view_id: VIEW_ID, title: "Edit preview".into() },
             UiStyle { width: Some(panel.width), height: Some(panel.width * 9.0 / 16.0), flex_shrink: 0.0, ..Default::default() });
         panel.tree.add_child(root, viewport);
@@ -359,6 +381,7 @@ fn activate(state: &mut EditorState, app: &mut App, owner: Entity, field: &str, 
             ui.preview = if ui.preview.is_none() { rig.map(|rig| {
                 let choices = choices(&app.world, owner, &rig);
                 ui.focus = Some(format!("{PREFIX}From"));
+                ui.reveal_preview = true;
                 Preview { endpoints: [1, 2].map(|i| choices.get(i).copied().unwrap_or(Binding::Unassigned)), ticks: 0 }
             }) } else { None };
             return;
@@ -408,6 +431,8 @@ pub(crate) fn pointer(tree: &UiTree, point: [f32; 2], button: winit::event::Mous
         return false;
     }
     let hit = tree.hit_test(point[0], point[1]).and_then(|id| crate::controls_ctx::resolve_hit(tree, id)).map(|(name, _)| name);
+    // Play startup owns cancellation of the current Inspector draft.
+    if !state.is_playing && matches!(hit.as_deref(), Some("PlayButton" | "StepButton")) { return false; }
     let Some(id) = hit.as_deref().filter(|id| state.virtual_camera.order.borrow().iter().any(|control| control == *id)) else {
         commit_number(state, app); return false;
     };

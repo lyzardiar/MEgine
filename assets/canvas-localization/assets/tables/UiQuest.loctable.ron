@@ -1,0 +1,20 @@
+(
+    schema_version: 1,
+    table_name: "UiQuest",
+    next_entry_id: 6,
+    entries: [
+        (entry_id: 1, key: "hud.btn_confirm", translations: {"en-US": "CONFIRM ORDER", "fr-FR": "CONFIRMER", "zh-CN": "确认", "zh-TW": ""}),
+        (entry_id: 2, key: "quest.desc", translations: {
+            "en-US": "Quest {player}: collect {gold} gold coins from dark ruins and return to base camp before dawn.",
+            "fr-FR": "Quete {player}: ramassez {gold} pieces et rentrez vite au camp.",
+            "zh-CN": "任务 {player} 收集 {gold} 金币", "zh-TW": "",
+        }),
+        (entry_id: 3, key: "hud.bonus_tip", translations: {"en-US": "Bonus: {bonus} GP", "fr-FR": "Prime: {bonus} GP", "zh-CN": "奖励 {bonus} GP", "zh-TW": ""}),
+        (entry_id: 4, key: "status.server", translations: {"en-US": "SERVER ONLINE", "fr-FR": "", "zh-CN": "", "zh-TW": ""}),
+        (entry_id: 5, key: "banner.notice", translations: {
+            "en-US": "System language switched: layout bounds and scroll limits update same frame.",
+            "fr-FR": "Langue changee: limites mises a jour.",
+            "zh-CN": "语言已切换且布局与滚动边界已在同帧更新", "zh-TW": "",
+        }),
+    ],
+)
