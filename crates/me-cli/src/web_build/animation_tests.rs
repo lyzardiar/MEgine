@@ -83,9 +83,10 @@ impl Fixture {
         save_scene_ron(&scene_file, &scene).unwrap();
         let guid = fixture.sidecar(STARTUP, ImporterKind::Scene);
         let guid = ron::to_string(&guid).unwrap();
+        let disabled_guid = ron::to_string(&AssetGuid::from_hash(b"disabled scene missing from the fixture")).unwrap();
         fs::write(fixture.project.join(me_project::PROJECT_FILE), format!(
             r#"(name: "Anim2D payload", engine_version: "2.0.0-alpha.0", startup_scene: "{STARTUP}",
-                scenes: Some([(guid: {guid}, path: "{STARTUP}"), (guid: {guid}, path: "assets/scenes/not-installed.mscene.ron", enabled: false)]))"#,
+                scenes: Some([(guid: {guid}, path: "{STARTUP}"), (guid: {disabled_guid}, path: "assets/scenes/not-installed.mscene.ron", enabled: false)]))"#,
         )).unwrap();
         fixture
     }

@@ -26,12 +26,12 @@
 `git diff --check`、`git merge-base --is-ancestor dba88aa HEAD` 和 `git diff --exit-code dbd0aa0 -- docs/designs/animator-blend-tree-2d-directional.md` 均退出 0。Rust 语法检查采用只读 rustfmt，不重排文件。运行复现命令：
 
 ```powershell
-$files = git diff-tree --no-commit-id --name-only -r HEAD -- ':(glob)crates/**/*.rs'
+$files = git diff-tree --no-commit-id --name-only -r 434db1c -- ':(glob)crates/**/*.rs'
 foreach ($f in $files) {
     rustfmt --edition 2024 --config skip_children=true --emit stdout $f > $null
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 }
-git show --format= --check HEAD
+git show --format= --check 434db1c
 ```
 
 ## 定向运行与交付接口
@@ -42,7 +42,7 @@ git show --format= --check HEAD
 cargo check -p me-scene --message-format=short
 cargo test --locked --offline -q -p me-anim --lib directional_ -- --test-threads=1
 cargo test --locked --offline -q -p me-scene --lib directional_runtime_ -- --test-threads=1
-cargo test --locked --offline -q -p me-cli web_animation_directional_cook -- --test-threads=1
+cargo test --locked --offline -q -p me-cli --bin me-cli web_animation_directional_cook -- --test-threads=1
 $scene = 'assets/animator-blend-tree-2d-directional/scenes/BlendTree.mscene.ron'
 $out = 'tmp/docs-artifacts/task_355c47ae'
 cargo run --locked --offline -q -p me-editor -- --nographics --project . --scene $scene --verify-animator-blend-tree-2d-directional "$out/editor"
@@ -58,4 +58,39 @@ cargo run --locked --offline -q -p me-editor -- --nographics --project . --verif
 | NoCenter、TwoDirections、MissingTracks | no-center、two-directions、missing-tracks |
 | Transition、ExitCutoff、Interrupt、Cook | transition、exit-cutoff、interrupt、cook |
 
-侧栏入口输出 `sidebar/{228,200}/` 内的帧、断言辅助 JSON 和同档的 `weights.json`。共享 Release 候选、二维完整双端矩阵、旧控制组复跑及视觉走查由 `task_54e7af1f` 和 `task_888034f9` 验收。当前受管队列中的编译、定向运行、Cook 及 trace 均待返回，尚无本任务的双端实测结果或运行退出码。
+侧栏入口输出 `sidebar/{228,200}/` 内的帧、断言辅助 JSON 和同档的 `weights.json`。共享 Release 候选、二维完整双端矩阵、旧控制组复跑及视觉走查由 `task_54e7af1f` 和 `task_888034f9` 验收。
+
+## 本任务实测
+
+实现候选 `434db1c014712a8d504dc63c5e37bacc5bd438eb`，tree `f473710fd6d436d1aa78a6ca4a88605513780a1b`。
+
+| 检查 | 退出码 | 结果 |
+| --- | --- | --- |
+| `me-scene` 类型检查 | 0 | 仅有既有 `me-nav` 未使用 workspace 依赖警告 |
+| 变更 Rust 文件只读解析 | 0 | 21 个文件通过 |
+| `me-anim` `directional_` | 0 | 2 通过，0 失败。覆盖中心、扇区、校验原子性和旧 Controller 字段省略 |
+| 首轮 `me-scene` `directional_runtime_` | 1 | 编译报 E0432、E0609 和 E0614，测试未启动 |
+| 首轮 `me-cli` `web_animation_directional_cook` | 1 | 编译报 E0609 和 E0614，测试未启动 |
+| 首轮 Editor、Player `BlendTree` | 各 1 | 编译报 E0609 和 E0614，无 trace |
+| 首轮侧栏离屏 | 101 | 同一编译错误，无侧栏断言结果 |
+| 刷新后 Editor、Player `BlendTree` | 各 0 | 两端各生成 5 份 schema 1 trace，逐文件 SHA-256 相同 |
+| 刷新后 `me-scene` `directional_runtime_` | 0 | 2 通过，0 失败。覆盖逐轴回退、主导事件、参考时钟、Exit Time 和结构异常回退 |
+| 刷新后 `me-cli` `web_animation_directional_cook`，修正夹具前 | 101 | Web 正例与隔离 VFS 读回通过，原生负例被夹具的 `DuplicateSceneGuid` 抢先拦截 |
+| 修正夹具后 `me-cli` `web_animation_directional_cook` | 0 | 1 通过，0 失败。Web 隔离 VFS 读回及 Web／原生六组预检负例均通过 |
+| 刷新后侧栏离屏 | 0 | 228、200 px 两档断言通过。覆盖无效 XY、排序后焦点、Undo／Redo、保存重开、Center、模式切换与 Play／Pause／Stop |
+
+报错涉及 `me-scene` 链接到的 `me-anim` 接口，其 `AnimatorStateNode` 缺少工作树源码已有的 `blend_tree_2d_directional` 字段。重试在受管队列持锁期间刷新本任务修改的 Rust 源文件时间戳，再运行上述命令，以检查共享缓存是否复用了旧接口。该操作不修改文件内容。
+
+Cook 夹具给禁用场景使用独立 GUID，使原生预检能到达预期的动画错误。该修正仅调整 `crates/me-cli/src/web_build/animation_tests.rs` 的测试数据，双端及侧栏证据继续对应上述实现候选。
+
+`task_3c07d3e9` 可读取 `G:/work/github/MEgine/tmp/docs-artifacts/task_355c47ae/{editor,player}/` 中的真实 trace。任务工作树保留 `tmp/docs-artifacts/task_355c47ae/{editor,player}/` 原件。字段 `children` 与 `trees` 同属步对象，按 `role` 对齐。以下为两端共同的指纹。
+
+| JSON | 帧数（含 F0） | 实际事件 | 带诊断的帧 | SHA-256 |
+| --- | ---: | ---: | ---: | --- |
+| `weights.json` | 10 | 6 | 2 | `bc58ad05ee7c3e3f62f8abb227f67aa6d5dfac99e7c02016f4d91db0a257b827` |
+| `partial-radius.json` | 1 | 1 | 0 | `ded2a27266e38a3826bd6b0c28ba1b0b6a1bc7314f541fcbf3697f66d1fa09f6` |
+| `fractional.json` | 1 | 1 | 0 | `8c0d7d2cbc6b5f97df9bbeebef4c6f39deb0aa21296a734463b721736e3424dc` |
+| `near-boundary.json` | 4 | 2 | 0 | `c75ca52d2b9ec0c2794dd262e0d8f007e58268c83fae4e7e1e7d437d3970cf6f` |
+| `invalid-axes.json` | 4 | 2 | 3 | `0fddc618b5bc841d570116e4116a1cacaa5a70eb7f630de77dcd80f29fb4c77b` |
+
+侧栏两档各输出 19 份 JSON、18 张离屏帧。两档 `weights.json` 与双端 `weights.json` 的 SHA-256 相同。结构化证据和离屏帧均已复制至共享目录的 `sidebar/{228,200}/`，供 `task_888034f9` 查阅。
