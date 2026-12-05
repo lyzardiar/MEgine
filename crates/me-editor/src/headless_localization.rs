@@ -404,7 +404,7 @@ const SCENE_LOCALE: &str = "SceneLocalePreviewBtn";
 
 fn verify_scene_bar(state: &EditorState, width: f32, expected: Option<&str>, border: Option<[f32; 4]>) -> Value {
     let (tree, _) = scene_toolbar_tree(state, width, 32.0);
-    let controls = [SCENE_LOCALE, "Btn_SceneToggleMaskClip", crate::canvas_image_mask_gizmos::TOGGLE];
+    let controls = [SCENE_LOCALE, "Btn_SceneToggleMaskClip", crate::viewport_tabs::canvas_image_mask_gizmos::TOGGLE];
     let (geometry, _) = authoring::audit_surface(&tree, &controls, UiRect { x: 0.0, y: 0.0, width, height: 32.0 });
     let Some(button) = authoring::widget(&tree, SCENE_LOCALE) else { return json!({"pass": false, "geometry": geometry}); };
     let children = button.children.iter().filter_map(|id| tree.get(*id)).collect::<Vec<_>>();

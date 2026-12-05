@@ -162,7 +162,17 @@ fn trace(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, world: &World
         if result.level == 2 { button(tree, state, body, "Btn_LocTraceOpenSettings", "Chain Settings", pk::TEXT, true); }
     }
     if result.level == 5 {
-        let searched = actions::catalog(world).map_or_else(Vec::new, |catalog| catalog.searched_tables(binding.table.as_ref(), binding.entry_id, &binding.key));
+        let searched = actions::catalog(world).map_or_else(Vec::new, |catalog| {
+            let specified = binding.table.as_ref();
+            let matched = catalog.entry(specified, binding.entry_id, &binding.key).map(|(source, _)| source.path.as_str());
+            let mut searched = Vec::new();
+            for reference in specified.map_or(catalog.settings.tables.as_slice(), std::slice::from_ref) {
+                let source = catalog.tables.resolve(reference);
+                searched.push((reference, source));
+                if source.is_some_and(|source| Some(source.path.as_str()) == matched) { break; }
+            }
+            searched
+        });
         let broken = binding.table.is_some() && searched.first().is_some_and(|(_, source)| source.is_none());
         let error = column(tree, body, if broken { "UiTextBrokenTableCard" } else { "UiTextMissingKeyCard" }, background);
         let bar = tree.spawn("UiTextMissingKeyCard::bar", WidgetKind::Panel, UiStyle { absolute_pos: Some([0.0, 0.0]), width: Some(2.0), height: Some(24.0), corner_radius: 0.0, fill_color: pk::ERR, ..Default::default() });
