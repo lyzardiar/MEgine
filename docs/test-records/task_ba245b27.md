@@ -17,7 +17,15 @@ cargo test --locked --offline -q -p me-scene --lib directional_sampling_ -- --te
 exit $LASTEXITCODE
 ```
 
-三项定向断言已纳入候选。受管 Debug 测试正在队列中，实测值及退出码待本次运行完成后回填。
+实现候选 `01dce237f88d479b52587b78fe019a5d982976c7` 经受管 Cargo Debug 无头验证，退出码 `0`，3 项通过、0 项失败，测试阶段用时 0.07 s。
+
+| 定向项 | 实测结果 |
+| --- | --- |
+| 30／60／120 ticks/s 共享时钟 | C／E／N 共用状态秒数，F1 raw tick 为 0.5／1／2。F8 的状态时间为 0.133333333 s，E 的 8／60 s 参考周期回环，相位为 0。切换主导子期间状态时间持续推进。 |
+| 双向最短弧 | E／N 原始采样角为 +174°／−174°，分别以约 0.75 权重主导时输出 +177°／−177°。 |
+| 缺轨作者角 | 先发布 N 独占的 −174°。作者绑定角为 150°，C／N 权重 0.75／0.25 时发布 159°，C 独占时发布 150°。 |
+
+原始日志位于 `G:/work/github/MEgine/tmp/docs-artifacts/task_ba245b27/directional-sampling.log`，SHA-256 为 `a3b08698b3073b504545a2830507cac79da4a4ee8e966583e22d3fc6d77fae3a`。Cargo 提示工作区依赖 `me-nav` 未使用。
 
 ## 静态检查
 
