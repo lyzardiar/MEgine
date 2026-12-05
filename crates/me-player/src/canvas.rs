@@ -122,6 +122,7 @@ impl PlayerCanvas {
         (dispatch, mut observe): (impl FnOnce(&mut CanvasRuntime, &mut World), impl FnMut(&World, RoutedCanvasInput<'_>))) -> Result<Option<String>, String>
     {
         self.sample_time = self.sample_time.wrapping_add(1);
+        app.world.resource_mut::<CanvasRuntime>().begin_nav_frame();
         let elapsed = events.iter().filter_map(|(event, _)| match event { CanvasEvent::StepMs(ms) => Some(u64::from(*ms)), _ => None }).sum();
         let frame_dt = if dt == 0.0 && !self.action_frame_open.get() { app.world.resource::<me_app::Time>().fixed_dt } else { dt };
         self.action_time = self.action_time.saturating_add(Duration::try_from_secs_f32(frame_dt).unwrap_or_default()).saturating_add(Duration::from_millis(elapsed));
@@ -180,7 +181,7 @@ impl PlayerCanvas {
             let mut nav = input.clone();
             nav.keys_just_pressed.retain(|key| !routed_keys.contains(key));
             nav.keys_just_released.retain(|key| !routed_keys.contains(key));
-            let output = canvas.route_nav_input_with_a11y(world, &nav, |runtime, world, _| dispatch(runtime, world));
+            let output = canvas.route_nav_samples(world, &nav, |runtime, world, _| dispatch(runtime, world));
             let feedback = CanvasActionFeedback::from_canvas(&canvas, false, output.consumption.clone());
             (output, previous, feedback)
         });
@@ -217,7 +218,13 @@ impl PlayerCanvas {
         match event {
             CanvasEvent::Pointer(action, position) => {
                 let sample = CanvasPointerSample { pointer_id: MOUSE_POINTER_ID, action, position, time };
+                let overrides = |world: &World| world.get_resource::<me_script::ScriptActionState>().map(|state| state.evaluator().bindings().overrides());
+                let before = matches!(action, PointerAction::Release(me_platform::MouseButton::Left)).then(|| overrides(world)).flatten();
                 let result = world.resource_scope(|world, mut canvas: Mut<CanvasRuntime>| canvas.route_pointer(world, sample));
+                if result.click.is_some() && world.get_resource::<me_script::ScriptActionState>().is_some_and(|state| state.evaluator().rebind_owns_input() || before != overrides(world)) {
+                    // Match Editor: binding controls hand the next physical edge back to the action router.
+                    world.resource_scope(|world, mut canvas: Mut<CanvasRuntime>| canvas.focus_lost(world));
+                }
                 observe(world, RoutedCanvasInput::Pointer(&result));
                 me_ui_bridge::canvas_text_overflow_report::TextOverflowEventTrace::record(world, &result, false);
                 me_ui_bridge::canvas_a11y::replay::scrollbar::ScrollbarReplayTrace::record(world, &result, false);
@@ -255,20 +262,26 @@ impl PlayerCanvas {
                 let canvas = world.resource::<CanvasRuntime>();
                 let editing = canvas.focused_input().is_some();
                 let text_selected = canvas.focused_entity().is_some_and(|entity| world.get::<me_scene::UiInputField>(entity).is_some());
-                if action_session && editing && key == KeyCode::Escape && phase == KeyPhase::Down && self.input.has_ime_commit() {
-                    // A commit delivered before Escape finishes that composition before the key is dispatched.
+                let was_down = self.input.key_down(key);
+                let exit_after_commit = action_session && editing && key == KeyCode::Escape && phase == KeyPhase::Down && !was_down && self.input.has_ime_commit();
+                if exit_after_commit {
+                    // Match Editor: flush the earlier commit, then leave text focus without rolling it back.
                     let mut input = self.input.nav_input(0.0, &[], None);
                     input.keys_just_pressed.retain(|key| !routed_keys.contains(key));
                     input.keys_just_released.retain(|key| !routed_keys.contains(key));
                     routed_keys.extend(input.keys_just_pressed.iter().chain(&input.keys_just_released).copied());
                     let output = self.route_keyboard_nav(world, &input);
                     self.input.clear_text_samples();
+                    world.resource_scope(|world, mut canvas: Mut<CanvasRuntime>| canvas.set_input_focus(world, None));
                     refresh |= output.layout_changed;
                     consumed_keys.extend(output.consumption.keys);
                 }
-                let was_down = self.input.key_down(key);
                 self.input.key(key, phase, modifiers);
-                if action_session && !editing && text_selected && matches!(key, KeyCode::Enter | KeyCode::NumpadEnter | KeyCode::Space) {
+                if exit_after_commit {
+                    routed_keys.insert(key);
+                    consumed_keys.insert(key);
+                    nav.keys.insert(key);
+                } else if action_session && !editing && text_selected && matches!(key, KeyCode::Enter | KeyCode::NumpadEnter | KeyCode::Space) {
                     // Keep the text activation and the native character in the same Canvas batch.
                     nav.keys.insert(key);
                 } else if action_session && phase != KeyPhase::Repeat && ((!editing && is_nav_key(key)) || (editing && key == KeyCode::Escape)) {
@@ -298,7 +311,7 @@ impl PlayerCanvas {
     }
 
     fn route_keyboard_nav(&mut self, world: &mut World, input: &me_ui_bridge::CanvasNavInput) -> me_ui_bridge::CanvasNavOutput {
-        let output = world.resource_scope(|world, mut canvas: Mut<CanvasRuntime>| canvas.route_nav_input(world, input));
+        let output = world.resource_scope(|world, mut canvas: Mut<CanvasRuntime>| canvas.route_nav_samples(world, input, |_, _, _| {}));
         for &click in &output.clicks { self.trace.click(world, click); }
         for diagnostic in &output.diagnostics { self.trace.diagnostic(world, diagnostic.clone()); }
         if let Some(source) = output.canvas_cancel { println!("Canvas navigation cancel: source={source:?}"); }
@@ -450,6 +463,51 @@ mod tests {
 
     fn top_left(size_delta: [f32; 2], anchored_position: [f32; 2]) -> RectTransform {
         RectTransform { anchor_min: [0.0, 1.0], anchor_max: [0.0, 1.0], pivot: [0.0, 1.0], size_delta, anchored_position, ..Default::default() }
+    }
+
+    #[test]
+    fn input_actions_resume_after_ime_commit_and_escape() {
+        use me_scene::{format::SceneName, UiInputField};
+        use me_ui_bridge::canvas_replay::{ActionObservation, load_action_acceptance};
+
+        let project = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let fixture = project.join("assets/input-action-bindings");
+        let scene = Path::new("assets/input-action-bindings/scenes/ActionArena.mscene.ron");
+        for (width, height) in [(1280, 720), (1024, 768)] {
+            let mut app = crate::build_app(&project, Some(scene), None).unwrap();
+            action_input::begin(&mut app.world, &fixture).unwrap();
+            let mut canvas = PlayerCanvas::new(&mut app, width, height, 1.0, 4096).unwrap();
+            canvas.refresh(&mut app);
+            let chat = app.world.query::<(me_ecs::Entity, &SceneName)>().iter(&app.world)
+                .find_map(|(entity, name)| (name.0 == "ChatInput").then_some(entity)).unwrap();
+            let frames = load_action_acceptance(&fixture.join("repros/action-truth.ron")).unwrap();
+            for frame in frames.into_iter().skip(8).take(5) {
+                canvas.apply_frame(&mut app, frame.input, 0.0, &[], None).unwrap();
+                let runtime = app.world.resource::<CanvasRuntime>();
+                for check in frame.checks {
+                    let actions = app.world.resource::<me_script::ScriptActionState>();
+                    check.assert_matches(&ActionObservation::read(actions.evaluator(), check.binding_slots())).unwrap();
+                    match check.id.as_str() {
+                        "F10" => assert_eq!(runtime.focused_input(), Some(chat)),
+                        "F11" | "F12" | "F13" => {
+                            assert_eq!(runtime.focused_entity(), None, "{} {width}x{height}", check.id);
+                            assert_eq!(runtime.focused_input(), None);
+                            assert!(!runtime.input_is_composing());
+                            assert_eq!(app.world.get::<UiInputField>(chat).unwrap().text, " 你好");
+                        }
+                        _ => {}
+                    }
+                    println!("Player {width}x{height} {} PASS", check.id);
+                }
+                assert!(canvas.tick_fixed(&mut app));
+            }
+            // The D release in F12 must also allow a later physical D down.
+            let press_d = CanvasEvent::Key { key: KeyCode::D, phase: KeyPhase::Down, modifiers: me_platform::Modifiers::default() };
+            canvas.apply_frame(&mut app, vec![CanvasEvent::FocusGained, press_d], 0.0, &[], None).unwrap();
+            let actions = app.world.resource::<me_script::ScriptActionState>();
+            let observation = ActionObservation::read(actions.evaluator(), []);
+            assert_eq!(observation.action_events, [("Gameplay/MoveRight".to_owned(), "Started".to_owned())]);
+        }
     }
 
     #[test]

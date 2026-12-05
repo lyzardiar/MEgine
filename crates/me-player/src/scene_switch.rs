@@ -1,5 +1,8 @@
 use me_ecs::World;
+use me_scene::scene_switch::SceneChangeKind;
 use me_ui_bridge::CanvasRuntime;
+
+pub(crate) mod additive_verification;
 
 pub(crate) fn run_if_requested(args: &[std::ffi::OsString]) -> Option<me_scene::scene_switch::verify::Result> {
     let flag = args.iter().position(|arg| arg == "--verify-project-scene-list")?;
@@ -71,18 +74,22 @@ pub(crate) fn frame_boundary(world: &mut World) {
     if !world.contains_resource::<me_scene::scene_switch::RenderDrivenSceneSwitch>() { advance_with(world, |_, _| Ok(())); }
 }
 
-pub(crate) fn advance_with(world: &mut World, preflight: impl FnOnce(&mut World, &std::path::Path) -> Result<(), String>) -> bool {
-    me_scene::scene_switch::apply_pending(world, |world, project, scene| {
+pub(crate) fn advance_with(world: &mut World, preflight: impl FnOnce(&mut World, &std::path::Path) -> Result<(), String>) -> Option<SceneChangeKind> {
+    me_scene::scene_switch::apply_pending_with(world, |world, project, scene, _| {
         crate::tilemap_capture::preflight(project, scene, world)?;
         crate::presentation::prepare_shared_sprite_parts(world, project)?;
         me_render::sprite_skin::SpriteRigAssets2D::prepare_player(world, project, me_scene::scene_record_id)
             .map_err(|errors| format!("SpriteSkin2D preflight failed: {errors:?}"))?;
         preflight(world, project)
-    }, |world, project, scene| {
-        world.resource_mut::<CanvasRuntime>().reset_interaction();
-        if let Err(error) = crate::audio_session::reset_for_scene(world, project, scene.audio_startup_snapshot) { tracing::error!(%error, "could not reset Player scene mixer"); }
-    }, |world, project| {
-        world.resource_scope(|world, mut canvas: me_ecs::Mut<CanvasRuntime>| canvas.begin_play(world));
-        crate::audio_session::mount(world, project, None);
+    }, |world, _, project, replacement| {
+        if let Some(scene) = replacement {
+            world.resource_mut::<CanvasRuntime>().reset_interaction();
+            if let Err(error) = crate::audio_session::reset_for_scene(world, project, scene.audio_startup_snapshot) { tracing::error!(%error, "could not reset Player scene mixer"); }
+        }
+    }, |world, project, kind| {
+        if kind == SceneChangeKind::Single {
+            world.resource_scope(|world, mut canvas: me_ecs::Mut<CanvasRuntime>| canvas.begin_play(world));
+        }
+        crate::audio_session::sync_world(world, project, None);
     })
 }

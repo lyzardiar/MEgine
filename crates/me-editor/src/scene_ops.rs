@@ -170,6 +170,7 @@ impl EditorState {
         self.lod_views = Default::default();
         self.skin2d.brush.cancel();
         self.is_playing = true;
+        crate::localization_preview::install(self, &mut app.world);
         self.is_paused = false;
         if let Err(error) = self.game_input.actions.start(app, &self.project_root) { self.log("WARN", error); }
         self.input_actions.sync_runtime(app);
@@ -257,7 +258,7 @@ impl EditorState {
         audio::importer::invalidate_preview(self, app);
         audio::lifecycle(app, Lifecycle::ExitPlay);
         me_scene::animation_2d::AnimationRuntime2D::report_event_summary(&app.world);
-        me_scene::scene_switch::stop_requests(&mut app.world);
+        me_scene::scene_switch::unload_additive_for_stop(&mut app.world);
         me_script::end_play_session(&mut app.world);
         self.game_input.actions.stop(app);
         self.input_actions.sync_runtime(app);
@@ -297,6 +298,7 @@ impl EditorState {
         self.sync_skinning_3d(app, None);
         self.lod_views = Default::default();
         self.is_playing = false;
+        crate::localization_preview::install(self, &mut app.world);
         self.tile_preview_clock.reset();
         self.script_debug.play_changed(false);
         self.is_paused = false;
@@ -315,9 +317,14 @@ impl EditorState {
         }
         let same_selection = self.selected.and_then(|entity| id_map.get(&entity.to_bits()).copied()) == restored_sel;
         let part_focus = self.canvas_controls.focus.clone().filter(|id| crate::inspector_skin2d::swap::tab_control(id));
+        let toolbar_focus = self.canvas_controls.focus.as_deref() == Some("PlayButton");
         self.selected = None;
         self.select_entity(restored_sel, app);
-        if same_selection && self.focus_panel == crate::state::FocusPanel::Inspector && part_focus.is_some() { self.canvas_controls.focus = part_focus; }
+        if toolbar_focus { self.canvas_controls.focus = Some("PlayButton".into()); }
+        else if self.focus_panel == crate::state::FocusPanel::Inspector {
+            if same_selection { self.canvas_controls.focus = part_focus; }
+            else if part_focus.is_some() { self.skin2d.stop_focus_first = true; }
+        }
         crate::inspector_skin2d::swap::end_session(self, same_selection);
         self.rule_tile.show_inspector = self.rule_tile.play_inspector;
         crate::tile_palette::restore_rule_play_brush(self, app, &id_map);
@@ -942,12 +949,7 @@ impl EditorState {
         }
     }
 
-    pub fn load_mscene_path_into_viewport(
-        &mut self,
-        scene_path: &std::path::Path,
-        app: &mut App,
-        renderer: Option<&mut SceneRenderer>,
-    ) {
+    pub fn load_mscene_path_into_viewport(&mut self, scene_path: &std::path::Path, app: &mut App, renderer: Option<&mut SceneRenderer>) {
         if let Err(err) = self.try_load_mscene_path_into_viewport(scene_path, app, renderer) {
             self.log("ERR", err);
         }

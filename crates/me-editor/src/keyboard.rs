@@ -22,6 +22,7 @@ pub(crate) struct EditorKeyInput<'a> {
 }
 
 pub fn push_text(state: &mut EditorState, s: &str) {
+    if crate::localization_actions::insert_text(state, s) { return; }
     if crate::state::input_actions_editor::text(state, s) { return; }
     if crate::inspector_panel::nested_asset::insert_text(state, s) { return; }
     if crate::inspector_panel::trail::insert_text(state, s) { return; }
@@ -83,6 +84,13 @@ impl EditorInputController {
         if crate::script_debug_ui::guard_key(state, &input, self.modifiers) { return; }
         if crate::inspector_panel::prefab::apply::key(code, pressed, repeat, [ctrl || self.modifiers.super_key(), shift, alt], state, app) { return; }
         if crate::inspector_panel::nested_asset::key(&input, [ctrl || self.modifiers.super_key(), shift, alt], state, app) { return; }
+        if pressed && (code == Some(KeyCode::Escape) || ctrl && matches!(code, Some(KeyCode::KeyS | KeyCode::KeyZ | KeyCode::KeyY)))
+            && matches!(self.active_drag, Some(crate::controls::ActiveDrag::LocalizationParam(_)))
+            && let Some(crate::controls::ActiveDrag::LocalizationParam(drag)) = self.active_drag.take()
+        {
+            drag.finish(state, app, None);
+            if code == Some(KeyCode::Escape) { self.editor_shortcut_keys.insert(KeyCode::Escape); return; }
+        }
         if matches!(code, Some(KeyCode::AltLeft | KeyCode::AltRight)) { state.canvas_nav.alt = pressed && !state.game_capture_owned(); }
         let modifiers = me_platform::Modifiers { ctrl, shift, alt, super_key: self.modifiers.super_key() };
         if let Some(code) = code {
@@ -175,6 +183,7 @@ impl EditorInputController {
         if pressed && !ctrl && !alt && !modifiers.super_key && state.active_modal == ActiveModal::None && let Some(code) = code
             && crate::inspector_skin2d::swap::key(code, shift, state, app) { return; }
         if pressed && crate::inspector_font_ui::key(state, app, code, text, ctrl, shift, alt) { return; }
+        if pressed && crate::localization_actions::key(state, app, code, text, ctrl, shift, alt) { return; }
         // A focused particle control owns navigation before other Inspector sections offer their Tab stops.
         let particle_focus_key = code.filter(|code| matches!(code, KeyCode::Tab | KeyCode::Enter | KeyCode::Space));
         if pressed && let Some(code) = particle_focus_key && crate::inspector_particle_2d::key(code, ctrl, shift, alt, state, app) { return; }
@@ -473,6 +482,12 @@ impl EditorInputController {
     pub(crate) fn handle_global_shortcut(&mut self, code: KeyCode, state: &mut EditorState, app: &mut App) -> bool {
         let ctrl = self.modifiers.control_key();
         let shift = self.modifiers.shift_key();
+        if matches!(code, KeyCode::Enter | KeyCode::Space) && self.modifiers.is_empty()
+            && state.active_modal == ActiveModal::None && state.open_menu == OpenMenu::None
+            && state.focused_input == FocusedInput::None && state.canvas_controls.focus.as_deref() == Some("PlayButton")
+        {
+            return crate::control_actions::handle_unity_command("PlayButton", state, app, None);
+        }
         if ctrl && state.focus_panel == FocusPanel::Inspector && crate::inspector_skin2d::selected(state) && matches!(code, KeyCode::KeyS | KeyCode::KeyZ | KeyCode::KeyY) {
             if code == KeyCode::KeyS { finish_text_focus(state, app); }
             else if state.focused_input != FocusedInput::None { return false; }
@@ -589,6 +604,7 @@ pub(crate) fn handle_ime_commit(state: &mut EditorState, text: &str) {
 }
 
 pub(crate) fn finish_text_focus(state: &mut EditorState, app: &mut App) {
+    if crate::localization_actions::finish_field(state, app) { return; }
     if crate::canvas_layout_actions::aspect::cancel_ratio(state) { return; }
     if crate::inspector_canvas_control_actions::cancel_softness_draft(state) { return; }
     if crate::inspector_sprite_mask::cancel_number(state) { return; }

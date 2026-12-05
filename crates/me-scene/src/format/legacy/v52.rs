@@ -26,7 +26,7 @@ struct EntityV52<A> {
     ui_canvas: Option<SerializedUiCanvas>,
     /// Standalone scaler. Scalers on Canvas roots are stored in `ui_canvas`.
     canvas_scaler: Option<CanvasScaler>,
-    ui_image: Option<SerializedUiImage>,
+    ui_image: Option<super::UiImageBeforeRenderTexture>,
     ui_text: Option<SerializedUiText>,
     ui_shadow: Option<UiShadow>,
     ui_outline: Option<UiOutline>,
@@ -55,7 +55,7 @@ struct EntityV52<A> {
     ui_slider: Option<SerializedUiSlider>,
     ui_toggle: Option<super::canvas_sprite_swap::ToggleV52>,
     ui_toggle_group: Option<UiToggleGroup>,
-    ui_dropdown: Option<SerializedUiDropdown>,
+    ui_dropdown: Option<super::DropdownBeforeLocalization>,
     ui_canvas_group: Option<SerializedCanvasGroup>,
     fixed_joint_2d: Option<SerializedFixedJoint2D>,
     hinge_joint_2d: Option<SerializedHingeJoint2D>,
@@ -158,7 +158,7 @@ impl<A: Into<SerializedAudioSource>> From<EntityV52<A>> for EntityRecord {
             rect_transform: row.rect_transform,
             ui_canvas: row.ui_canvas,
             canvas_scaler: row.canvas_scaler,
-            ui_image: row.ui_image,
+            ui_image: row.ui_image.map(Into::into),
             ui_text: row.ui_text,
             ui_shadow: row.ui_shadow,
             ui_outline: row.ui_outline,
@@ -186,7 +186,7 @@ impl<A: Into<SerializedAudioSource>> From<EntityV52<A>> for EntityRecord {
             ui_slider: row.ui_slider,
             ui_toggle: row.ui_toggle.map(Into::into),
             ui_toggle_group: row.ui_toggle_group,
-            ui_dropdown: row.ui_dropdown,
+            ui_dropdown: row.ui_dropdown.map(Into::into),
             ui_canvas_group: row.ui_canvas_group,
             fixed_joint_2d: row.fixed_joint_2d,
             hinge_joint_2d: row.hinge_joint_2d,
@@ -203,7 +203,7 @@ impl<A: Into<SerializedAudioSource>> From<EntityV52<A>> for EntityRecord {
             prefab_link: row.prefab_link,
             ui_mask: row.ui_mask,
             sprite_mask_2d: row.sprite_mask_2d,
-            ui_text_links: row.ui_text_links,
+            ui_text_links: row.ui_text_links, localized_text: None, camera_target_texture: None,
             camera_stack_2d: row.camera_stack_2d,
             aspect_ratio_fitter: row.aspect_ratio_fitter,
             lod_group: row.lod_group,
@@ -245,7 +245,7 @@ fn canvas_sprite_swap_migrates_legacy_ron_and_v52_bin_and_round_trips() {
         schema_version: 52, name: legacy.name.clone(), physics_2d: Default::default(), physics_3d: Default::default(),
         entities: vec![
             EntityV52 { stable_id: 1, ui_button: Some(button.clone().into()), ui_toggle: Some(toggle.clone().into()), ..Default::default() },
-            EntityV52 { stable_id: 2, parent_id: Some(1), ui_image: legacy.entities[1].ui_image.clone(), ..Default::default() },
+            EntityV52 { stable_id: 2, parent_id: Some(1), ui_image: legacy.entities[1].ui_image.clone().map(Into::into), ..Default::default() },
         ],
     };
     let mut bytes = b"MSCENE52".to_vec();

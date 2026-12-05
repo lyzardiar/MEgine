@@ -1,0 +1,291 @@
+{
+  "BlendDual": {
+    "checks": [
+      "AB-04"
+    ],
+    "samples": [
+      {
+        "frame": 0,
+        "state": "Calm",
+        "tick": 0,
+        "transition": null,
+        "sprite_slice": 1,
+        "sprite": [1, 1, 1, 1],
+        "image": [1, 0, 0, 0.2],
+        "pos": [0, 0]
+      },
+      {
+        "frame": 29,
+        "state": "Calm",
+        "tick": 29,
+        "transition": null,
+        "sprite_slice": 1,
+        "sprite": [1, 1, 1, 1],
+        "image": [1, 0, 0, 0.2],
+        "pos": [29, 0]
+      },
+      {
+        "frame": 30,
+        "state": "Focus",
+        "tick": 0,
+        "transition": [0, 0.03333333333333333],
+        "sprite_slice": 2,
+        "sprite": [0.9833333333333333, 1, 0.9833333333333333, 0.9833333333333333],
+        "image": [0.9666666666666667, 0.03333333333333333, 0, 0.22],
+        "pos": [29, 2]
+      },
+      {
+        "frame": 43,
+        "state": "Focus",
+        "tick": 13,
+        "transition": [0, 0.4666666666666667],
+        "sprite_slice": 2,
+        "sprite": [0.7666666666666667, 1, 0.7666666666666667, 0.7666666666666667],
+        "image": [0.5333333333333333, 0.4666666666666667, 0, 0.48],
+        "pos": [22.933333333333334, 28]
+      },
+      {
+        "frame": 44,
+        "state": "Focus",
+        "tick": 14,
+        "transition": [0, 0.5],
+        "sprite_slice": 3,
+        "sprite": [0.75, 1, 0.75, 0.75],
+        "image": [0.5, 0.5, 0, 0.5],
+        "pos": [22, 30]
+      },
+      {
+        "frame": 59,
+        "state": "Focus",
+        "tick": 29,
+        "transition": null,
+        "sprite_slice": 3,
+        "sprite": [0.5, 1, 0.5, 0.5],
+        "image": [0, 1, 0, 0.8],
+        "pos": [0, 60]
+      },
+      {
+        "frame": 60,
+        "state": "Focus",
+        "tick": 30,
+        "transition": null,
+        "sprite_slice": 4,
+        "sprite": [0.5, 1, 0.5, 0.5],
+        "image": [0, 1, 0, 0.8],
+        "pos": [0, 60]
+      }
+    ]
+  },
+  "BlendInterrupt": {
+    "checks": [
+      "AB-05",
+      "AB-06"
+    ],
+    "events": [
+      {
+        "frame": 1,
+        "owner": "Animation",
+        "parameter": "GoCharge",
+        "value": true
+      },
+      {
+        "frame": 15,
+        "owner": "Animation",
+        "parameter": "GoDash",
+        "value": true
+      },
+      {
+        "frame": 46,
+        "owner": "Animation",
+        "parameter": "GoCharge",
+        "value": false
+      },
+      {
+        "frame": 46,
+        "owner": "Animation",
+        "parameter": "GoDash",
+        "value": false
+      },
+      {
+        "frame": 65,
+        "owner": "Animation",
+        "parameter": "GoCharge",
+        "value": true
+      },
+      {
+        "frame": 70,
+        "owner": "Animation",
+        "parameter": "DoCancel"
+      }
+    ],
+    "samples": [
+      {
+        "frame": 14,
+        "state": "Charge",
+        "tick": 13,
+        "transition": [0, 0.4666666666666667],
+        "image_slice": 1,
+        "image": [1, 1, 1, 0.48],
+        "pos": [56, 0],
+        "queued": false
+      },
+      {
+        "frame": 15,
+        "state": "Dash",
+        "tick": 0,
+        "transition": [1, 0.06666666666666667],
+        "image_slice": 3,
+        "image": [1, 1, 1, 0.5333333333333333],
+        "pos": [60, 6],
+        "queued": false
+      },
+      {
+        "frame": 19,
+        "state": "Dash",
+        "tick": 4,
+        "transition": [1, 0.3333333333333333],
+        "image_slice": 3,
+        "image": [1, 1, 1, 0.6666666666666666],
+        "pos": [60, 30],
+        "queued": false
+      },
+      {
+        "frame": 29,
+        "state": "Dash",
+        "tick": 14,
+        "transition": null,
+        "image_slice": 3,
+        "image": [1, 1, 1, 1],
+        "pos": [60, 90],
+        "queued": false
+      },
+      {
+        "frame": 45,
+        "state": "Idle",
+        "tick": 0,
+        "transition": [2, 0.06666666666666667],
+        "image_slice": 3,
+        "image": [1, 1, 1, 0.9466666666666667],
+        "pos": [56, 84],
+        "queued": false
+      },
+      {
+        "frame": 52,
+        "state": "Idle",
+        "tick": 7,
+        "transition": [2, 0.5333333333333333],
+        "image_slice": 1,
+        "image": [1, 1, 1, 0.5733333333333334],
+        "pos": [28, 42],
+        "queued": false
+      },
+      {
+        "frame": 59,
+        "state": "Idle",
+        "tick": 14,
+        "transition": null,
+        "image_slice": 1,
+        "image": [1, 1, 1, 0.2],
+        "pos": [0, 0],
+        "queued": false
+      },
+      {
+        "frame": 65,
+        "state": "Charge",
+        "tick": 0,
+        "transition": [0, 0.03333333333333333],
+        "image_slice": 1,
+        "image": [1, 1, 1, 0.22],
+        "pos": [4, 0],
+        "queued": false
+      },
+      {
+        "frame": 70,
+        "state": "Cancel",
+        "tick": 0,
+        "transition": null,
+        "image_slice": 4,
+        "image": [1, 1, 1, 0.4],
+        "pos": [-40, 0],
+        "queued": false
+      }
+    ]
+  },
+  "Locked": {
+    "checks": [
+      "AB-06"
+    ],
+    "events": [
+      {
+        "frame": 1,
+        "owner": "Animation",
+        "parameter": "GoCharge",
+        "value": true
+      },
+      {
+        "frame": 15,
+        "owner": "Animation",
+        "parameter": "DoCancel"
+      }
+    ],
+    "samples": [
+      {
+        "frame": 15,
+        "state": "Charge",
+        "tick": 14,
+        "transition": [0, 0.5],
+        "image_slice": 2,
+        "image": [1, 1, 1, 0.5],
+        "pos": [60, 0],
+        "queued": true
+      },
+      {
+        "frame": 30,
+        "state": "Charge",
+        "tick": 29,
+        "transition": null,
+        "image_slice": 2,
+        "image": [1, 1, 1, 0.8],
+        "pos": [120, 0],
+        "queued": true
+      },
+      {
+        "frame": 31,
+        "state": "Cancel",
+        "tick": 0,
+        "transition": null,
+        "image_slice": 4,
+        "image": [1, 1, 1, 0.4],
+        "pos": [-40, 0],
+        "queued": false
+      }
+    ]
+  },
+  "Animator": {
+    "checks": [
+      "AB-08"
+    ],
+    "samples": [
+      {
+        "frame": 29,
+        "state": "Idle",
+        "tick": 29,
+        "transition": null,
+        "sprite_slice": 7,
+        "sprite": [1, 1, 1, 1],
+        "image": [0.03333333333333333, 0.9666666666666667, 0, 0.7333333333333334],
+        "pos": [58, 29]
+      },
+      {
+        "frame": 30,
+        "state": "Alert",
+        "tick": 0,
+        "transition": null,
+        "sprite_slice": 19,
+        "sprite": [1, 1, 1, 1],
+        "image": [1, 1, 1, 1],
+        "pos": [0, 0]
+      }
+    ]
+  }
+}

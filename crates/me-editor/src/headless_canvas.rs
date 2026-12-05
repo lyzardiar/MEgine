@@ -20,6 +20,8 @@ mod animated_tiles;
 mod atlas;
 #[path = "headless_anim2d.rs"]
 pub(crate) mod anim2d;
+#[path = "headless_anim2d_blend.rs"]
+pub(crate) mod anim2d_blend;
 #[path = "headless_skinning_2d.rs"]
 mod skinning_2d;
 #[path = "headless_skinning_2d/swap.rs"]
@@ -578,7 +580,8 @@ impl Verification {
 
     fn build_tree(&mut self) -> UiTree {
         let [w, h] = self.dimensions;
-        workspace::build_editor_ui_tree(&crate::theme_ext::build_ide_theme(), &mut self.app, &self.state, w as f32, h as f32)
+        let theme = crate::theme_ext::build_ide_theme();
+        workspace::layout_inspector_focus(&mut self.app, &mut self.state, |app, state| workspace::build_editor_ui_tree(&theme, app, state, w as f32, h as f32))
     }
 
     fn click(&mut self, id: &str) {
@@ -681,7 +684,7 @@ impl Verification {
 #[ignore = "targeted SS-04 offscreen Inspector replay"]
 fn canvas_sprite_swap_inspector_offscreen() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let output = root.join("tmp/docs-artifacts/task_2db4d08c").join(me_project::unique_id().unwrap());
+    let output = root.join("tmp/docs-artifacts/task_d69695c6").join(me_project::unique_id().unwrap());
     std::thread::Builder::new().stack_size(8 * 1024 * 1024).spawn(move || sprite_swap::verify(&output).expect("SS-04 Inspector replay")).unwrap().join().unwrap();
 }
 

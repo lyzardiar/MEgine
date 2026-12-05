@@ -76,6 +76,11 @@ impl CanvasRuntime {
     pub fn input_state(&self, world: &World, owner: Entity) -> Option<CanvasInputState> {
         self.inputs.state(self.frame(), world, owner)
     }
+
+    /// Returns the focused field's editing caret even when it has no text geometry.
+    pub fn input_caret_index(&self, owner: Entity) -> Option<usize> {
+        self.inputs.focus.as_ref().filter(|focus| focus.receiver.entity == owner).map(|focus| focus.edit.caret())
+    }
 }
 
 struct FocusedInput {
@@ -538,8 +543,8 @@ fn dispatch(world: &mut World, owner: Entity, binding: InputTextBinding, text: &
     match binding {
         InputTextBinding::None => {}
         InputTextBinding::SyncText { target_name, prefix } => {
-            if let Some(target) = named_target::<UiText>(world, &target_name) && let Some(mut target) = world.get_mut::<UiText>(target) {
-                target.text = prefix + text;
+            if let Some(target) = named_target::<UiText>(world, &target_name) {
+                me_scene::localization::set_literal_text(world, target, prefix + text);
             }
         }
         InputTextBinding::ScriptCallback { fn_name } => {

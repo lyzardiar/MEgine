@@ -42,6 +42,7 @@ pub(crate) struct MixerEditor {
     pub notice: Option<String>,
     pub leave: Option<MixerLeave>,
     pub focus: Option<String>,
+    pub reveal_focus: bool,
     pub focus_order: RefCell<Vec<String>>,
 }
 
@@ -58,7 +59,7 @@ impl MixerEditor {
         Self {
             saved: asset.clone(), selected: asset.default_snapshot, asset, legacy, lock, history: Default::default(), drag: None,
             group: MixerGroupId::MASTER, solo: Default::default(), duration: 2, curve: 0, audition: 0, menu: None,
-            draft: None, notice: None, leave: None, focus: None, focus_order: Default::default(),
+            draft: None, notice: None, leave: None, focus: None, reveal_focus: false, focus_order: Default::default(),
         }
     }
 
@@ -258,7 +259,7 @@ impl MixerEditor {
             if let Some(before) = before { self.record(before); }
         }
         if let Some(mut audio) = app.world.get_non_send_mut::<AudioEngine>() {
-            if let Some(volume) = volume { let _ = audio.set_mixer_group_volume(id, volume, 0.0); }
+            if let Some(volume) = volume { let _ = audio.set_mixer_group_volume(id, volume, if self.drag.is_some() { 0.005 } else { 0.0 }); }
             if let Some(muted) = muted { let _ = audio.set_mixer_group_muted(id, muted, 0.0); }
         }
     }

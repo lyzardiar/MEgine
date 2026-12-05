@@ -1,0 +1,214 @@
+use crate::{BakedNavMesh3D, NavMeshArchiveV1, NavPoly3D, NavSpatialGrid3D};
+use me_base::Vec3;
+
+#[path = "bvh.rs"]
+mod bvh;
+#[path = "funnel.rs"]
+mod funnel;
+#[path = "query_geometry.rs"]
+mod geometry;
+#[path = "route.rs"]
+mod route;
+
+use bvh::{Bounds, Bvh};
+use geometry::{closest_on_triangle, distance_squared, triangle_height};
+
+pub const MAX_PATH_WAYPOINTS: usize = 256;
+pub const DEFAULT_NAV_QUERY_EXTENTS: [f32; 3] = [2.0, 4.0, 2.0];
+const DISTANCE_TIE_SQUARED: f64 = 1e-10;
+
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize, rkyv::Archive, rkyv::Serialize, rkyv::Deserialize)]
+pub struct NavQueryOptions3D {
+    pub query_extents: [f32; 3],
+    pub allow_partial: bool,
+}
+
+impl Default for NavQueryOptions3D {
+    fn default() -> Self {
+        Self { query_extents: DEFAULT_NAV_QUERY_EXTENTS, allow_partial: false }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, serde::Serialize, serde::Deserialize)]
+pub enum NavPathStatus3D {
+    Complete,
+    Partial,
+    Unreachable,
+    InvalidStart,
+    InvalidTarget,
+    NavMeshUnavailable,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct NavPathResult3D {
+    pub status: NavPathStatus3D,
+    pub waypoints: Vec<Vec3>,
+    pub start_poly: Option<u32>,
+    pub end_poly: Option<u32>,
+}
+
+impl NavPathResult3D {
+    fn failure(status: NavPathStatus3D, start_poly: Option<u32>) -> Self {
+        Self { status, waypoints: Vec::new(), start_poly, end_poly: None }
+    }
+}
+
+#[derive(Debug)]
+pub struct NavMesh3D {
+    baked: BakedNavMesh3D,
+    spatial_grid: NavSpatialGrid3D,
+    bvh: Bvh,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct SurfacePoint {
+    pub poly: u32,
+    pub position: Vec3,
+}
+
+impl NavMesh3D {
+    pub fn from_baked(baked: BakedNavMesh3D) -> Self {
+        let spatial_grid = NavSpatialGrid3D::build(&baked);
+        Self::build(baked, spatial_grid)
+    }
+
+    /// Constructs the runtime mesh from a validated, decoded archive.
+    pub fn from_archive(mut archive: NavMeshArchiveV1) -> Self {
+        let spatial_grid = std::mem::take(&mut archive.spatial_grid);
+        Self::build(archive.into_baked(), spatial_grid)
+    }
+
+    fn build(baked: BakedNavMesh3D, spatial_grid: NavSpatialGrid3D) -> Self {
+        let bvh = Bvh::new(&baked.polygons);
+        Self { baked, spatial_grid, bvh }
+    }
+
+    pub fn baked(&self) -> &BakedNavMesh3D { &self.baked }
+    pub fn is_empty(&self) -> bool { self.baked.polygons.is_empty() }
+    pub fn polygons(&self) -> &[NavPoly3D] { &self.baked.polygons }
+    pub fn vertices(&self) -> &[[f32; 3]] { &self.baked.vertices }
+    pub fn spatial_grid(&self) -> &NavSpatialGrid3D { &self.spatial_grid }
+
+    pub fn find_path(&self, start: Vec3, goal: Vec3, options: NavQueryOptions3D) -> NavPathResult3D {
+        use NavPathStatus3D::*;
+        if self.is_empty() {
+            return NavPathResult3D::failure(NavMeshUnavailable, None);
+        }
+        let extent = Vec3::from_array(std::array::from_fn(|i| {
+            let value = options.query_extents[i];
+            if value.is_finite() { value.max(0.0) } else { DEFAULT_NAV_QUERY_EXTENTS[i] }
+        }));
+        let Some(start) = self.project(start, extent) else { return NavPathResult3D::failure(InvalidStart, None) };
+        let start_poly = Some(start.poly);
+        let Some(mut end) = self.project(goal, extent) else { return NavPathResult3D::failure(InvalidTarget, start_poly) };
+        let island = self.polygons()[start.poly as usize].island_id;
+        let mut status = Complete;
+        if self.polygons()[end.poly as usize].island_id != island {
+            if !options.allow_partial {
+                return NavPathResult3D::failure(Unreachable, start_poly);
+            }
+            let Some(best) = self.nearest_on_island(end.position, island) else { return NavPathResult3D::failure(Unreachable, start_poly) };
+            end = best;
+            status = Partial;
+        }
+        if start.poly == end.poly {
+            return NavPathResult3D { status, waypoints: vec![start.position, end.position], start_poly, end_poly: Some(end.poly) };
+        }
+        let Some(portals) = route::search(self, start, end) else { return NavPathResult3D::failure(Unreachable, start_poly) };
+        let mut points = funnel::pull(&portals, start, end);
+        if points.len() > MAX_PATH_WAYPOINTS {
+            points.truncate(MAX_PATH_WAYPOINTS);
+            status = Partial;
+        }
+        NavPathResult3D {
+            status, start_poly, end_poly: points.last().map(|p| p.poly),
+            waypoints: points.into_iter().map(|p| p.position).collect(),
+        }
+    }
+
+    /// Returns (polygon ID, height) without moving the sample horizontally.
+    pub fn sample_surface_height(&self, foot: Vec3, current_poly: Option<u32>) -> Option<(u32, f32)> {
+        if !foot.is_finite() { return None; }
+        let extent = Vec3::new(0.5, DEFAULT_NAV_QUERY_EXTENTS[1], 0.5);
+        let min = foot - extent;
+        let max = foot + extent;
+        let sample = |id| {
+            self.polygons().get(id as usize)?;
+            self.triangles_of(id).filter_map(|[a, b, c]| triangle_height(foot, a, b, c))
+                .find(|y| (y - foot.y).abs() <= extent.y)
+        };
+        if let Some(id) = current_poly {
+            if let Some(y) = sample(id) {
+                return Some((id, y));
+            }
+        }
+        self.spatial_grid.overlapping_cells(min.to_array(), max.to_array()).flatten().copied()
+            .filter_map(|id| sample(id).map(|y| (id, y)))
+            .min_by(|(a_id, a_y), (b_id, b_y)| (a_y - foot.y).abs().total_cmp(&(b_y - foot.y).abs()).then(a_id.cmp(b_id)))
+    }
+
+    fn vertex(&self, id: u32) -> Vec3 {
+        Vec3::from_array(self.vertices()[id as usize])
+    }
+
+    fn triangles_of(&self, id: u32) -> impl Iterator<Item = [Vec3; 3]> + '_ {
+        let poly = &self.polygons()[id as usize];
+        let anchor = self.vertex(poly.vertex_indices[0]);
+        poly.vertex_indices[1..].windows(2).map(move |edge| [anchor, self.vertex(edge[0]), self.vertex(edge[1])])
+    }
+
+    fn closest(&self, point: Vec3, poly: u32) -> Option<(f64, SurfacePoint)> {
+        self.triangles_of(poly).map(|[a, b, c]| closest_on_triangle(point, a, b, c))
+            .map(|position| (distance_squared(point, position), SurfacePoint { poly, position }))
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+    }
+
+    fn project(&self, point: Vec3, extent: Vec3) -> Option<SurfacePoint> {
+        if !point.is_finite() { return None; }
+        let bounds = Bounds { min: point - extent, max: point + extent };
+        let candidate = |poly| {
+            let p = &self.polygons()[poly as usize];
+            if !bounds.overlaps(Bounds { min: Vec3::from_array(p.aabb_min), max: Vec3::from_array(p.aabb_max) }) {
+                return None;
+            }
+            let (distance, nearest) = self.closest(point, poly)?;
+            (0..3).all(|i| (f64::from(nearest.position[i]) - f64::from(point[i])).abs() <= f64::from(extent[i]))
+                .then_some((distance, nearest))
+        };
+        let mut best = f64::INFINITY;
+        self.bvh.visit_overlapping(bounds, |poly| {
+            if let Some((distance, _)) = candidate(poly) {
+                best = best.min(distance);
+            }
+        });
+        let mut winner = None;
+        self.bvh.visit_overlapping(bounds, |poly| choose(&mut winner, best, candidate(poly)));
+        winner
+    }
+
+    fn nearest_on_island(&self, point: Vec3, island: u32) -> Option<SurfacePoint> {
+        let candidate = |poly| {
+            (self.polygons()[poly as usize].island_id == island).then(|| self.closest(point, poly)).flatten()
+        };
+        let best = self.bvh.visit_nearest(point, f64::INFINITY, |poly, limit| {
+            if let Some((distance, _)) = candidate(poly) {
+                *limit = limit.min(distance);
+            }
+        });
+        let mut winner = None;
+        self.bvh.visit_nearest(point, best + DISTANCE_TIE_SQUARED, |poly, _| choose(&mut winner, best, candidate(poly)));
+        winner
+    }
+}
+
+fn choose(winner: &mut Option<SurfacePoint>, best: f64, candidate: Option<(f64, SurfacePoint)>) {
+    if let Some((distance, point)) = candidate {
+        if distance <= best + DISTANCE_TIE_SQUARED && winner.is_none_or(|w| point.poly < w.poly) {
+            *winner = Some(point);
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "query_tests.rs"]
+mod tests;

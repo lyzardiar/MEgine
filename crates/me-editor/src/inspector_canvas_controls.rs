@@ -188,11 +188,13 @@ impl Form<'_> {
         self.tree.add_child(field, value);
         self.tree.add_child(row, field);
         for (key, icon) in [(pick, ic::LOCATE_FIXED), (clear, ic::X)] {
-            let button = kit::icon_btn(self.tree, self.state, key, icon, 20.0, 12.0, false, pk::TEXT);
-            self.tree.set_style(button, UiStyle { height: Some(if locate { 22.0 } else { 24.0 }), ..self.tree.get(button).unwrap().style });
-            if locate && ((key == pick && target.is_none()) || (key == clear && binding == me_scene::RuntimeCanvasEntityBinding::Unassigned)) {
-                self.tree.get_mut(button).unwrap().kind = WidgetKind::Panel;
-            }
+            let disabled = locate && ((key == pick && target.is_none()) || (key == clear && binding == me_scene::RuntimeCanvasEntityBinding::Unassigned));
+            let disabled_name;
+            let name = if disabled { disabled_name = format!("{key}::Disabled"); &disabled_name } else { key };
+            let button = kit::icon_btn(self.tree, self.state, name, icon, 20.0, 12.0, false, pk::TEXT);
+            let node = self.tree.get_mut(button).unwrap();
+            node.style.height = Some(if locate { 22.0 } else { 24.0 });
+            if disabled { node.kind = WidgetKind::Panel; node.style.hit_test_transparent = true; }
             self.tree.add_child(row, button);
         }
         result
@@ -354,6 +356,7 @@ impl Form<'_> {
         self.picker(row, "Drop_FieldContentType", input.content_type as usize);
         let text = self.slot(SLOTS[2], "Text Component", false, false);
         let placeholder = self.slot(SLOTS[3], "Placeholder", true, false);
+        crate::localization_ui::placeholder(self.tree, self.app, self.state, self.body, self.e);
         if let Err(error) = text {
             self.caption("Lbl_InputTextMissing", "Text target is missing; input text cannot be displayed.", if matches!(error, Error::Unassigned) { AMBER } else { RED });
             if actions::candidates(&self.app.world, self.e, Slot::InputText).is_empty() {

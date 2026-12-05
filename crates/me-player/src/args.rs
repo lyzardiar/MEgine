@@ -7,6 +7,7 @@ use std::path::PathBuf;
 pub const USAGE: &str = "\
 Usage: me-player [--project DIR] [--scene PATH] [--width PIXELS] [--height PIXELS]
                  [--headless-capture [PNG]] [--frame-debug-capture DIR [--replay-step N] [--no-gpu-timestamps]]
+                 [--animator-step-events JSON]
                  [--nographics --scene FIXTURE --animator-blend-tree-1d-trace DIR]
                  [--static-mesh-lod-plan JSON]
                  [--frames N] [--particle-2d-collision-report JSON]
@@ -28,6 +29,7 @@ Usage: me-player [--project DIR] [--scene PATH] [--width PIXELS] [--height PIXEL
        me-player --project DIR --nographics --out DIR [--frames N] [--canvas-event-script RON]
        me-player --verify-virtual-camera-2d SCENARIO.json OUTPUT_DIR
        me-player --nographics --verify-canvas-text-links REPORT.ron
+       me-player --nographics --project DIR --localization-replay RON --localization-report DIR
        me-player --nographics --project DIR --particle-2d-noise-report REPORT.json
        me-player --nographics --project DIR --canvas-image-alpha-hit-report DIR
        me-player --nographics --verify-inline-sprite-player TRUTH.json INPUT_DIR OUTPUT_DIR [--inline-sprite-package]
@@ -43,6 +45,7 @@ Omit --frames to replay all checkpoints. An optional PNG captures the final chec
        me-player --nographics --project DIR --script-execution-priority-report DIR
        me-player --nographics --project COOKED_DIR --rigidbody-2d-interpolation-report DIR
        me-player --nographics --project COOKED_DIR --physics-2d-mvp-report JSON
+       me-player --verify-additive-scene DIR [--project VERIFICATION_PROJECT]
        me-player --project DIR [--scene PATH] [--nographics] [--width PIXELS] [--height PIXELS]
                  --canvas-screen-reader-script RON --canvas-screen-reader-report JSON [--canvas-screen-reader-evidence]
 Relative scene paths start at --project (default: current directory).
@@ -50,6 +53,7 @@ Capture and event script paths are relative to the current directory.
 --event-script RON is an alias for --canvas-event-script RON.
 --input-overrides PATH selects the local action overrides file (default: Save/input_overrides.ron under the project or executable directory).
 Capture advances N fixed steps (default: 1, 0 captures the initial state).
+--animator-step-events applies JSON parameter events before numbered capture steps and logs the final Animator state.
 --particles-3d-report requires --headless-capture and records F0 through FN without input replay.
 Frame Debugger writes report.ron and preview.png (default: last step).
 Animated Tiles writes F00 through F60 and frames.json from one continuous replay.
@@ -68,6 +72,7 @@ pub struct Options {
     pub height: u32,
     pub capture: Option<PathBuf>,
     pub animator_blend_tree_1d_trace: Option<PathBuf>,
+    pub animator_step_events: Option<PathBuf>,
     pub sprite_skin_report: Option<PathBuf>,
     pub canvas_sprite_swap_report: Option<PathBuf>,
     pub frame_debug_capture: Option<PathBuf>,
@@ -99,6 +104,7 @@ pub struct Options {
     pub canvas_rect_mask_softness_report: Option<PathBuf>,
     pub canvas_text_overflow_report: Option<PathBuf>,
     pub screen_reader_replay: Option<ScreenReaderReplay>,
+    pub localization_replay: Option<(PathBuf, PathBuf)>,
 }
 
 pub struct ScreenReaderReplay {
@@ -128,6 +134,7 @@ impl Options {
             height: 720,
             capture: None,
             animator_blend_tree_1d_trace: None,
+            animator_step_events: None,
             sprite_skin_report: None,
             canvas_sprite_swap_report: None,
             frame_debug_capture: None,
@@ -159,6 +166,7 @@ impl Options {
             canvas_rect_mask_softness_report: None,
             canvas_text_overflow_report: None,
             screen_reader_replay: None,
+            localization_replay: None,
         };
         let mut frames = None;
         let mut warmup = None;
@@ -171,6 +179,8 @@ impl Options {
         let mut screen_reader_script = None;
         let mut screen_reader_report = None;
         let mut screen_reader_evidence = false;
+        let mut localization_script = None;
+        let mut localization_report = None;
         while let Some(flag) = args.next() {
             let flag = flag.to_str().ok_or_else(|| format!("invalid option {flag:?}"))?;
             let mut value = || {
@@ -204,6 +214,7 @@ impl Options {
                 }
                 "--platformer-state-report" => options.platformer_state_report = Some(value()?.into()),
                 "--sprite-skin-report" => options.sprite_skin_report = Some(value()?.into()),
+                "--animator-step-events" => options.animator_step_events = Some(value()?.into()),
                 "--canvas-sprite-swap-report" => options.canvas_sprite_swap_report = Some(value()?.into()),
                 "--animator-blend-tree-1d-trace" => {
                     let dir = value()?;
@@ -270,6 +281,8 @@ impl Options {
                 "--canvas-screen-reader-script" => screen_reader_script = Some(PathBuf::from(value()?)),
                 "--canvas-screen-reader-report" => screen_reader_report = Some(PathBuf::from(value()?)),
                 "--canvas-screen-reader-evidence" => screen_reader_evidence = true,
+                "--localization-replay" => localization_script = Some(PathBuf::from(value()?)),
+                "--localization-report" => localization_report = Some(PathBuf::from(value()?)),
                 _ => return Err(format!("unknown option {flag}")),
             }
         }
@@ -277,6 +290,17 @@ impl Options {
             (Some(case), Some(report)) => options.physics_3d_joints_replay = Some((case, report)),
             (None, None) => {}
             _ => return Err("--physics-3d-joints-replay and --physics-3d-joints-report must be supplied together".into()),
+        }
+        match (localization_script, localization_report) {
+            (Some(script), Some(report)) if options.nographics && options.explicit_project => {
+                if options.is_headless() || output_dir.is_some() || options.event_script.is_some() || !options.clicks.is_empty() || frames.is_some()
+                    || warmup.is_some() || samples.is_some() || screen_reader_script.is_some() || screen_reader_report.is_some() {
+                    return Err("Localization replay requires its own fixed-step input and output".into());
+                }
+                options.localization_replay = Some((script, report));
+            }
+            (None, None) => {}
+            _ => return Err("Localization replay requires --nographics --project DIR --localization-replay RON --localization-report DIR".into()),
         }
         match (screen_reader_script, screen_reader_report) {
             (Some(script), Some(report)) => {
@@ -371,7 +395,7 @@ impl Options {
             (true, Some(dir)) if options.capture.is_none() => options.capture = Some(dir.join("player.png")),
             (true, Some(_)) => return Err("--nographics --out conflicts with --headless-capture".into()),
             (true, None) if options.audio_report.is_none() && options.animated_tiles_report.is_none() && options.physics_3d_joints_replay.is_none()
-                && options.particle_2d_subemitters_report.is_none() && options.screen_reader_replay.is_none() && options.static_mesh_lod_plan.is_none()
+                && options.particle_2d_subemitters_report.is_none() && options.screen_reader_replay.is_none() && options.localization_replay.is_none() && options.static_mesh_lod_plan.is_none()
                 && options.cooked_physics_report_flag().is_none() && options.animator_blend_tree_1d_trace.is_none() && options.audio_capture.is_none() => return Err("--nographics requires --out DIR".into()),
             (true, None) => {}
             (false, Some(_)) => return Err("--out requires --nographics".into()),
@@ -548,6 +572,16 @@ impl Options {
             }
         }
         if let Some(frames) = frames { options.frames = frames; }
+        if options.animator_step_events.is_some() {
+            if options.capture.is_none() || options.benchmark.is_some() || options.audio_report.is_some()
+                || options.physics_3d_joints_replay.is_some() || options.static_mesh_lod_plan.is_some()
+            {
+                return Err("--animator-step-events requires a standard fixed-step headless capture".into());
+            }
+            if options.event_script.is_some() || !options.clicks.is_empty() {
+                return Err("--animator-step-events numbers --frames only and conflicts with Canvas replay".into());
+            }
+        }
         Ok(Some(options))
     }
 
@@ -557,7 +591,7 @@ impl Options {
         else { None }
     }
 
-    fn has_replay_output(&self) -> bool { self.capture.is_some() || self.animator_blend_tree_1d_trace.is_some() || self.particle_2d_collision_report.is_some() || self.particle_2d_subemitters_report.is_some() || self.frame_debug_capture.is_some() || self.platformer_state_report.is_some() || self.camera_follow_report.is_some() || self.physics_3d_joints_replay.is_some() || self.animated_tiles_report.is_some() || self.audio_report.is_some() || self.screen_reader_replay.is_some() || self.cooked_physics_report_flag().is_some() }
+    fn has_replay_output(&self) -> bool { self.capture.is_some() || self.animator_blend_tree_1d_trace.is_some() || self.particle_2d_collision_report.is_some() || self.particle_2d_subemitters_report.is_some() || self.frame_debug_capture.is_some() || self.platformer_state_report.is_some() || self.camera_follow_report.is_some() || self.physics_3d_joints_replay.is_some() || self.animated_tiles_report.is_some() || self.audio_report.is_some() || self.screen_reader_replay.is_some() || self.localization_replay.is_some() || self.cooked_physics_report_flag().is_some() }
 
     pub fn is_headless(&self) -> bool { self.audio_capture.is_some() || self.has_replay_output() }
 }

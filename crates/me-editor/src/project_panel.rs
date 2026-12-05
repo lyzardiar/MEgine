@@ -556,7 +556,7 @@ fn asset_tile(tree: &mut UiTree, state: &EditorState, i: usize, e: &DiskAssetEnt
     let ic_node = kit::icon(tree, format!("{id}::ic"), glyph, (z * scale).round(), color);
     tree.add_child(thumb, ic_node);
     if !e.is_dir && !e.ext.is_empty() && z >= 56.0 {
-        let tag = e.ext.to_ascii_uppercase();
+        let tag = if crate::localization_actions::is_table(&e.path) { "LOC".into() } else { e.ext.to_ascii_uppercase() };
         let tw = kit::measure(&tag, 9.0, FontKind::SansSemibold) + 8.0;
         let badge = tree.spawn(
             format!("{id}::tag"),

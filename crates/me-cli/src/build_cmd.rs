@@ -40,6 +40,8 @@ struct BuildManifest<'a> {
     font_bytes: u64,
     font_sources: std::collections::BTreeMap<&'a str, &'a BTreeSet<String>>,
     font_payload: std::collections::BTreeMap<String, String>,
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    localization_payload: std::collections::BTreeMap<String, String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     audio_mixer_hash: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -142,11 +144,15 @@ impl From<BuildError> for String {
 /// Cook a project and assemble a standalone runnable Player directory.
 pub fn build_project(project_dir: &Path, out_dir: &Path, mixer: AudioMixerPack) -> Result<(CookSummary, PathBuf), BuildError> {
     let scenes = PackageScenes::read(project_dir, true)?;
+    let render_textures = crate::render_texture_pkg::RenderTexturePack::collect(project_dir, scenes.iter()).map_err(BuildError::ScenePreflight)?;
     let fonts = FontPack::collect(project_dir, true, scenes.iter())?;
     let (mut summary, payload) = SpritePayload::cook_for_windows(project_dir, &scenes)?;
     summary.fonts_packaged = fonts.count();
     summary.font_bytes = fonts.bytes();
-    Ok(stage_package(out_dir, |stage| publish_desktop(project_dir, stage, summary, payload, &fonts, &scenes, mixer))?)
+    Ok(stage_package(out_dir, |stage| {
+        render_textures.stage(stage).map_err(|error| error.to_string())?;
+        publish_desktop(project_dir, stage, summary, payload, &fonts, &scenes, mixer)
+    })?)
 }
 
 fn publish_desktop(project_dir: &Path, out_dir: &Path, summary: CookSummary, payload: SpritePayload, fonts: &FontPack, scenes: &PackageScenes, mixer: AudioMixerPack) -> Result<(CookSummary, PathBuf), String> {
@@ -191,6 +197,7 @@ fn publish_desktop(project_dir: &Path, out_dir: &Path, summary: CookSummary, pay
     }
     payload.stage(project_dir, out_dir, &summary)?;
     fonts.stage(out_dir)?;
+    let localization_payload = summary.localization.stage(out_dir)?;
     mixer.stage(out_dir).map_err(|error| format!("{PROJECT_AUDIO_MIXER_REL_PATH}: {error}"))?;
     let mixer_path = out_dir.join(PROJECT_AUDIO_MIXER_REL_PATH);
     let audio_mixer_hash = mixer_path.is_file().then(|| hash_payload_file(&mixer_path)).transpose()?;
@@ -257,6 +264,7 @@ fn publish_desktop(project_dir: &Path, out_dir: &Path, summary: CookSummary, pay
         font_bytes: summary.font_bytes,
         font_sources: fonts.sources(),
         font_payload: fonts.payload_hashes(),
+        localization_payload,
         audio_mixer_hash,
         input_actions_hash,
     };
@@ -284,7 +292,7 @@ fn copy_dir_recursive(src: &Path, dst: &Path, exclude: &BTreeSet<PathBuf>) -> Re
         let to = dst.join(entry.file_name());
         if from.is_dir() {
             copy_dir_recursive(&from, &to, exclude)?;
-        } else if from.is_file() && !is_loose_font(&from) {
+        } else if from.is_file() && !is_loose_font(&from) && !crate::render_texture_pkg::loose_render_texture(&from) {
             std::fs::copy(&from, &to).map_err(|e| e.to_string())?;
         }
     }

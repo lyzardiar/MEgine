@@ -7,6 +7,7 @@ use me_render::particle_2d_assets::ParticleSpritePolicy;
 use me_render::particle_2d_frame::{ExtractedParticles2D, ParticleDrawFrame2D};
 use me_render::particle_3d_frame::ParticleDrawFrame3D;
 use me_render::sprite_assets::{LoadedSprite, SpriteAssets, SpriteAtlasBinding, SpriteMaskAssets, SpriteReference};
+use me_render::sprite_assets::scene_warmup::StagedSpriteScene;
 use me_render::tile_assets::TileAssets;
 use me_render::tilemap::{TilemapChunkStats, authored_tile_references, tile_animation_clock};
 use me_scene::animation_2d::{AnimationAssets2D, AnimationRuntime2D};
@@ -45,6 +46,12 @@ fn scene_revision(app: &App) -> u64 { app.world.get_resource::<me_script::SceneS
 pub struct SpriteSample {
     pub sprite: LoadedSprite,
     pub atlas: Option<SpriteAtlasBinding>,
+}
+
+struct StagedPresentation {
+    textures: StagedSpriteScene,
+    sprites: SceneSprites,
+    rigs: SpriteRigAssets2D,
 }
 
 pub(crate) fn prepare_shared_sprite_parts(world: &mut me_ecs::World, project: &Path) -> Result<(), String> {
@@ -157,33 +164,51 @@ impl Presentation {
     }
 
     pub(crate) fn advance_scene(&mut self, app: &mut App) -> Result<bool, String> {
+        self.advance_scene_with(app, || Ok(()))
+    }
+
+    pub(crate) fn advance_scene_with(&mut self, app: &mut App, after_warmup: impl FnOnce() -> Result<(), String>) -> Result<bool, String> {
         let mut prepared = None;
-        let switched = crate::scene_switch::advance_with(&mut app.world, |scratch, project| {
-            let mut sprites = None;
-            let staged = self.renderer.stage_sprite_scene(project, self.assets.as_ref().and_then(|assets| assets.as_ref().ok()), |renderer, assets| {
-                sprites = Some(Self::load_scene_2d_assets(scratch, renderer, assets, project, false)?);
-                me_ui_bridge::scene_sprite_warmup::prepare_world_masks(scratch, renderer, assets);
-                Ok(())
-            })?;
-            let rigs = scratch.remove_resource::<SpriteRigAssets2D>().expect("preflight prepared Sprite rigs");
-            prepared = Some((staged, sprites.expect("prepared scene sprites"), rigs));
+        let change = crate::scene_switch::advance_with(&mut app.world, |scratch, project| {
+            let staged = self.stage_scene(scratch, project)?;
+            after_warmup()?;
+            prepared = Some(staged);
             Ok(())
         });
-        if !switched { return Ok(false); }
-        let (staged, sprites, rigs) = prepared.expect("scene resources prepared before commit");
+        let Some(kind) = change else { return Ok(false); };
+        self.commit_scene(app, prepared.expect("scene resources prepared before commit"));
+        if kind == me_scene::scene_switch::SceneChangeKind::Single {
+            me_scene::skinning_3d::preflight_skinning_3d(&mut app.world, &self.project, Some(&mut self.renderer)).map_err(|error| error.to_string())?;
+        } else {
+            me_scene::skinning_3d::sync_skinning_3d(&mut app.world, &self.project, Some(&mut self.renderer));
+        }
+        Ok(true)
+    }
+
+    fn stage_scene(&mut self, scratch: &mut me_ecs::World, project: &Path) -> Result<StagedPresentation, String> {
+        let mut sprites = None;
+        let textures = self.renderer.stage_sprite_scene(project, self.assets.as_ref().and_then(|assets| assets.as_ref().ok()), |renderer, assets| {
+            sprites = Some(Self::load_scene_2d_assets(scratch, renderer, assets, project, false)?);
+            me_ui_bridge::scene_sprite_warmup::prepare_world_masks(scratch, renderer, assets);
+            Ok(())
+        })?;
+        let rigs = scratch.remove_resource::<SpriteRigAssets2D>().expect("preflight prepared Sprite rigs");
+        Ok(StagedPresentation { textures, sprites: sprites.expect("prepared scene sprites"), rigs })
+    }
+
+    fn commit_scene(&mut self, app: &mut App, staged: StagedPresentation) {
+        let StagedPresentation { textures, sprites, rigs } = staged;
         rigs.install_prepared(&mut app.world, me_scene::scene_record_id);
         for mut sprite in app.world.query::<&mut SpriteRenderer>().iter_mut(&mut app.world) {
             if sprite.sprite_guid.is_none() && let Some(sample) = sprites.get(&(None, sprite.sprite_slice_id)).and_then(|paths| paths.get(&sprite.sprite_path)) {
                 sprite.sprite_guid = Some(sample.sprite.key.guid);
             }
         }
-        self.assets = self.renderer.commit_sprite_scene(staged);
+        self.assets = self.renderer.commit_sprite_scene(textures);
         self.sprites = sprites;
         self.clear_scene_mask_bindings(app);
         self.scene_revision = scene_revision(app);
         self.sync_canvas_mask_assets(app);
-        me_scene::skinning_3d::preflight_skinning_3d(&mut app.world, &self.project, Some(&mut self.renderer)).map_err(|error| error.to_string())?;
-        Ok(true)
     }
 
     fn clear_scene_mask_bindings(&mut self, app: &mut App) {
@@ -276,6 +301,8 @@ impl Presentation {
         }
         Ok(vec![camera_row(scene.active_camera, scene.camera)])
     }
+
+    pub(crate) fn glyph_upload_count(&self) -> u64 { self.text.upload_count() }
 
     pub(crate) fn prepare_frame(&mut self, app: &mut App, gpu: &GpuDevice) -> Result<(), String> {
         let scene_changed = self.sync_replaced_scene(app)?;

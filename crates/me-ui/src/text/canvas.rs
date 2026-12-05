@@ -88,6 +88,9 @@ impl TextEngine {
         self.canvas_registry.resolve(fonts.stack).keys.clone()
     }
 
+    /// Return cumulative Canvas layout cache hits and shapes.
+    pub fn canvas_layout_counts(&self) -> [u64; 2] { [self.canvas_cache_hits, self.canvas_shapes] }
+
     pub fn canvas_font_epoch(&self) -> u64 { self.registry_epoch }
 
     pub fn take_canvas_missing_glyph_diagnostics(&mut self) -> Vec<MissingGlyphDiagnostic> {
@@ -128,11 +131,13 @@ impl TextEngine {
                 .map(|sprite| (sprite.logical_index, sprite.width_em.to_bits(), sprite.height_em.to_bits())).collect()),
         };
         if let Some(cached) = self.layout_cache.get(&key) {
+            self.canvas_cache_hits += 1;
             let cached = cached.clone();
             if !legacy { self.canvas_registry.report(&stack, fonts, &cached.missing); }
             return cached;
         }
         self.make_layout_cache_room(true);
+        self.canvas_shapes += 1;
         let layout = Arc::new(self.shape_resolved_canvas(text, font_size, font, &stack, legacy, mode, max_width, rich, inline));
         if !legacy { self.canvas_registry.report(&stack, fonts, &layout.missing); }
         self.layout_cache.insert(key, layout.clone());
@@ -220,7 +225,31 @@ fn shape_registered(registry: &mut CanvasFontRegistry, host: &fontdb::Database, 
             let shaped = font_fallback::shape_line(registry, host, stack, part, &mut missing, rich.map(|rich| (rich, byte_offset)));
             let wrap = super::rich::canvas_wrap(width.is_some(), rich);
             let maps = (edit || rich.is_some()).then(|| (scalar_offset, part.char_indices().map(|(i, _)| i).chain([part.len()]).collect()));
-            for line in shaped.layout(font_size, width, wrap, None, None, Hinting::Disabled) {
+            let mut layout = shaped.layout(font_size, width, wrap, None, None, Hinting::Disabled);
+            // On an exactly filled mixed-script line, prefer moving its final
+            // space-delimited Han word intact if that balances a two-line block.
+            if let Some(limit) = width.filter(|limit| layout.len() == 2 && !edit && !shaped.rtl && (layout[0].w - limit).abs() < 0.001) {
+                let first = &layout[0];
+                let end = first.glyphs.iter().map(|glyph| glyph.end).max().unwrap_or(0);
+                if let Some((prefix, word)) = part[..end].rsplit_once(' ') {
+                    let start = prefix.len() + 1;
+                    if prefix.bytes().any(|b| b.is_ascii_alphabetic()) && !word.is_empty()
+                        && word.chars().all(|ch| ('㐀'..='鿿').contains(&ch))
+                        && let Some(glyph) = first.glyphs.iter().find(|glyph| glyph.start == start)
+                    {
+                        let boundary = glyph.x;
+                        let mut candidate = shaped.layout(font_size, Some(boundary + glyph.w - 0.001), wrap, None, None, Hinting::Disabled);
+                        if candidate.len() == 2 && candidate[1].glyphs.first().is_some_and(|glyph| glyph.start == start)
+                            && candidate[1].w <= limit && (boundary - candidate[1].w).abs() < first.w - layout[1].w
+                        {
+                            // The wrap separator still advances to the boundary.
+                            candidate[0].w = boundary;
+                            layout = candidate;
+                        }
+                    }
+                }
+            }
+            for line in layout {
                 let line_top = if rich.is_some() { metrics.height } else { runs.len() as f32 * line_height };
                 let height = line.line_height_opt.unwrap_or(line_height).max(line_height);
                 let baseline = if line.line_height_opt.is_some() { (height - line.max_ascent - line.max_descent) * 0.5 + line.max_ascent } else { baseline_offset };

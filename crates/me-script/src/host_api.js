@@ -62,6 +62,19 @@
             else call(token, "setCameraFollowTarget", args[0], args[1], args[2]);
         };
         return {
+            localization: freeze({
+                getLocale: () => call(token, "localization.getLocale"),
+                getSupportedLocales: () => freeze(call(token, "localization.getSupportedLocales")),
+                setLocale: (tag) => call(token, "localization.setLocale", tag),
+                resolve: (key, params) => call(token, "localization.resolve", key, params),
+            }),
+            uiText: freeze({
+                setLocalizationKey: write("uiText.setLocalizationKey"),
+                setLocalizationParam: (...args) => args.length === 2
+                    ? call(token, "uiText.setLocalizationParam", entity, args[0], args[1])
+                    : call(token, "uiText.setLocalizationParam", args[0], args[1], args[2]),
+                clearLocalizationParams: (target = entity) => call(token, "uiText.clearLocalizationParams", target),
+            }),
             ...(nativeHost ? { input: actionInput(token) } : {}),
             ...(nativeHost ? { audio: freeze({
                 getGroupVolume: (group) => call(token, "audio.getGroupVolume", group),
@@ -82,7 +95,11 @@
             scene: freeze({
                 load: (path) => call(token, "scene.load", path),
                 loadByIndex: (index) => call(token, "scene.loadByIndex", index),
+                loadAdditive: (path) => call(token, "scene.loadAdditive", path),
+                loadAdditiveByIndex: (index) => call(token, "scene.loadAdditiveByIndex", index),
+                unloadAdditive: () => call(token, "scene.unloadAdditive"),
                 current: () => freeze(call(token, "scene.current")),
+                additive: () => freeze(call(token, "scene.additive")),
                 lastError: () => freeze(call(token, "scene.lastError")),
             }),
             setCameraFollowTarget,

@@ -1,0 +1,7 @@
+(
+    schema_version: 1,
+    name: "Canvas Virtual List",
+    engine_version: "2.0.0-alpha.0",
+    template: Some(Canvas2D),
+    startup_scene: "assets/canvas-virtual-list/scenes/Main.mscene.ron",
+)

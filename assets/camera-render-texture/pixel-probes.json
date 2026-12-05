@@ -1,0 +1,89 @@
+{
+  "schema_version": 1,
+  "coordinate_convention": "physical pixels, top-left origin, half-open rectangles [x,y,w,h]",
+  "resolution_order": ["1280x720", "1024x768"],
+  "monitor_rects": [[1060, 20, 200, 200], [804, 20, 200, 200]],
+  "resize_inner_rects": [[1060, 70, 200, 100], [804, 70, 200, 100]],
+  "colors": {
+    "blue": {"rgb": [15, 25, 45], "tolerance": 1},
+    "green": {"rgb": [10, 60, 30], "tolerance": 2},
+    "red": {"rgb": [220, 40, 40], "tolerance": 1},
+    "yellow": {"rgb": [250, 210, 20], "tolerance": 2},
+    "coral": {"rgb": [240, 110, 30], "tolerance": 2},
+    "magenta": {"rgb": [255, 0, 255], "tolerance": 1},
+    "cyan": {"rgb": [0, 255, 255], "tolerance": 1},
+    "black": {"rgb": [0, 0, 0], "tolerance": 1},
+    "white": {"rgb": [255, 255, 255], "tolerance": 2},
+    "missing_even": {"rgb": [237, 5, 238], "tolerance": 2},
+    "missing_odd": {"rgb": [56, 5, 58], "tolerance": 2},
+    "sprite_top_left": {"rgb": [236, 88, 136], "tolerance": 2},
+    "sprite_left": {"rgb": [255, 185, 50], "tolerance": 2},
+    "sprite_center": {"rgb": [69, 147, 217], "tolerance": 2},
+    "sprite_bottom_right": {"rgb": [237, 155, 219], "tolerance": 2}
+  },
+  "isolation": {
+    "state_order": ["S1-A", "S1-B", "S1-Stop"],
+    "probes": {
+      "P1-01": {"xy": [[640, 360], [512, 384]], "expected": ["blue", "blue", "blue"]},
+      "P1-02": {"xy": [[340, 360], [192, 384]], "expected": ["red", "red", "red"]},
+      "P1-03": {"xy": [[60, 60], [60, 60]], "expected": ["magenta", "magenta", "magenta"]},
+      "P1-04": {"xy": [[140, 60], [140, 60]], "expected": ["cyan", "cyan", "cyan"]},
+      "P1-05": {"xy": [[1160, 120], [904, 120]], "expected": ["yellow", "yellow", "yellow"]},
+      "P1-06": {"xy": [[1090, 50], [834, 50]], "expected": ["green", "blue", "green"]},
+      "P1-07": {"xy": [[1244, 204], [988, 204]], "expected": ["green", "blue", "green"]},
+      "P1-10": {"xy": [[1076, 80], [820, 80]], "expected": ["green", "green", "green"]},
+      "P1-11": {"xy": [[1235, 120], [979, 120]], "expected": ["green", "coral", "green"]}
+    },
+    "pollution": {"region": "monitor_rects", "pixels_per_frame": 40000, "forbidden_colors": ["magenta", "cyan", "red"], "expected_count": 0},
+    "steps": [
+      {"state": "S1-A", "capture": "before_play", "effective_size": [256, 256], "scene_dirty": false},
+      {"state": "S1-B", "action": "play_with_resize_on_start", "capture": "same_frame_as_resize", "effective_size": [512, 256], "same_slot_as": "S1-A", "scene_dirty": false},
+      {"state": "S1-Stop", "action": "stop_same_editor_session", "capture": "first_frame_after_stop", "effective_size": [256, 256], "same_slot_as": "S1-A", "scene_dirty": false, "descriptor_bytes_unchanged": true, "slot_leaks": 0}
+    ]
+  },
+  "feedback": {
+    "state_order": ["S2-1", "S2-2", "S2-3", "S2-4", "S2-5"],
+    "probes": {
+      "P2-03": {"xy": [[1160, 120], [904, 120]], "expected": ["yellow", "yellow", "blue", "yellow", "missing_even"]},
+      "P2-05": {"xy": [[1222, 120], [966, 120]], "expected": ["black", "white", "blue", "white", "missing_even"]},
+      "P2-06": {"xy": [[1080, 23], [824, 23]], "expected": ["green", "green", "blue", "green", "magenta"]},
+      "P2-07": {"xy": [[1172, 107], [916, 107]], "expected": ["yellow", "yellow", "blue", "yellow", "missing_odd"]}
+    },
+    "steps": [
+      {"state": "S2-1", "frames": 5, "diagnostic": "RenderTextureFeedbackLoop", "diagnostic_count": 1},
+      {"state": "S2-2", "action": "clear_self_render_texture", "capture": "same_frame", "diagnostic_count": 0, "feedback_warning_rearmed": true},
+      {"state": "S2-3", "action": "deactivate_aux_camera", "capture": "same_frame", "diagnostic_count": 0, "published_rgba": [0, 0, 0, 0]},
+      {"state": "S2-4", "action": "reactivate_aux_camera", "capture": "same_frame", "diagnostic_count": 0},
+      {"state": "S2-5", "action": "bind_monitor_to_missing_render_texture", "capture": "same_frame", "diagnostic": "MissingRenderTexture", "diagnostic_count": 1, "editor_exit_code": 0, "player_exit_nonzero": true, "player_png_count": 0, "undo_restores": "S2-4"}
+    ],
+    "wgpu_validation_errors": 0
+  },
+  "sprite_restore": {
+    "entity": "UiImage_OriginalSprite",
+    "stable_id": 24,
+    "source": "OriginalSliced.png",
+    "slice_id": 2,
+    "draw_mode": "Sliced",
+    "border_px": [4, 4, 4, 4],
+    "rect": [20, 120, 96, 64],
+    "state_order": ["original", "bound", "clear", "undo_clear", "redo_clear"],
+    "probes": {
+      "corner": {"xy": [21, 121], "expected": ["sprite_top_left", "green", "sprite_top_left", "green", "sprite_top_left"]},
+      "left_border": {"xy": [22, 152], "expected": ["sprite_left", "green", "sprite_left", "green", "sprite_left"]},
+      "inside_left_seam": {"xy": [26, 152], "expected": ["sprite_center", "green", "sprite_center", "green", "sprite_center"]},
+      "center": {"xy": [68, 152], "expected": ["sprite_center", "yellow", "sprite_center", "yellow", "sprite_center"]},
+      "bottom_right": {"xy": [114, 182], "expected": ["sprite_bottom_right", "green", "sprite_bottom_right", "green", "sprite_bottom_right"]}
+    },
+    "bind_target": "MiniMap256.rendertexture.ron",
+    "preserved_fields": ["sprite_guid", "sprite_path", "sprite_slice_id", "draw_mode"],
+    "full_rect_matches_original": ["clear", "redo_clear"],
+    "full_rect_matches_bound": ["undo_clear"],
+    "transactions_per_action": 1
+  },
+  "parity": {
+    "states": ["S1-A", "S1-B", "S2-1", "S2-2", "S2-3", "S2-4"],
+    "expected_pairs": 12,
+    "mae_rgb_max": 0.50,
+    "max_channel_diff": 2
+  }
+}
