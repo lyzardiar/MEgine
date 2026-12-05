@@ -12,7 +12,7 @@
 | 命令或操作 | 实际结果 |
 | --- | --- |
 | `cargo check -p me-scene --message-format=short` | 退出码 0。工作区已有 `me-nav` 未使用依赖警告。 |
-| `cargo test -q -p me-scene --lib format::drag_drop_tests` | 首轮退出码 1。测试文件使用了本包未声明的 `glam`，编译报 E0432。已改为 `me_base::Vec3`，复验进入受管队列。 |
+| `cargo test -q -p me-scene --lib format::drag_drop_tests` | 退出码 0。4 通过、0 失败、361 过滤，用例执行 0.01 秒。首轮的 E0432 已通过改用 `me_base::Vec3` 修正。第二轮共享 `target/debug/build` 的依赖文件写入遇到系统错误 3，第三轮沿用共享缓存重试成功。 |
 | `python scripts/check-arch.py` | 退出码 0。扫描 26 个 crate，45 条文件软行限警告。 |
 | 与 `rewrite/v2` 上的 MSCENE57 布局逐项比较 | 旧实体 78 个字段、场景 6 个字段，顺序与类型一致。 |
 | `git merge-tree --write-tree --name-only rewrite/v2 19ff9e5` | 退出码 0。与主干合并预检无冲突，树指纹 `11998e87f518a645a7cba6a311a58b5cf68e6f96`。 |
