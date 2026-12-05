@@ -311,10 +311,7 @@ impl EditorInputController {
                 if crate::state::audio::input::mouse_press(tree, self.cursor_px, state, app) { return; }
             } else if crate::state::audio::input::finish_drag(state, app, self.cursor_px[0]) { return; }
         }
-        // Playback commands own Stop's silent teardown, including a click outside Game.
-        let stop = btn_state.is_pressed() && button == MouseButton::Left && state.is_playing
-            && matches!(hover_name(tree, self.cursor_px[0], self.cursor_px[1]).as_str(), "PlayButton" | "StopButton");
-        if btn_state.is_pressed() && state.game_input.captured && !stop && !crate::game_input::game_view_hit(tree, self.cursor_px) {
+        if btn_state.is_pressed() && state.game_input.captured && !crate::game_input::game_view_hit(tree, self.cursor_px) && !state.game_stop_press(tree, self.cursor_px, button, btn_state) {
             state.release_game_input();
             state.flush_game_pointer(app);
         }
@@ -339,7 +336,7 @@ impl EditorInputController {
         if sprite_drag && button != MouseButton::Left { return; }
         if !preview_3d && self.active_drag.is_none() && crate::particle_preview::input::pointer(state, app, tree, self.cursor_px, button, btn_state) { return; }
         let editor_release = (sprite_drag || matches!(self.active_drag, Some(ActiveDrag::SpriteSlice(_))) || state.skin_ui.draft.is_some()) && btn_state == ElementState::Released;
-        if !stop && !editor_release && !self.canvas_range_drag(state) && let Some(button) = crate::game_input::mouse_button(button) {
+        if !editor_release && !self.canvas_range_drag(state) && !state.game_stop_press(tree, self.cursor_px, button, btn_state) && let Some(button) = crate::game_input::mouse_button(button) {
             let pressed = btn_state.is_pressed();
             let action = if pressed { PointerAction::Press(button) } else { PointerAction::Release(button) };
             if state.game_pointer(tree, self.cursor_px, action) {

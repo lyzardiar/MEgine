@@ -371,6 +371,12 @@ impl EditorState {
         self.game_input.pointer.push((PointerAction::Cancel, None, UiRect::default()));
     }
 
+    pub(crate) fn game_stop_press(&self, tree: &UiTree, cursor: [f32; 2], button: winit::event::MouseButton, edge: winit::event::ElementState) -> bool {
+        // Let the toolbar stop Play before the host dispatches capture cancellation.
+        self.is_playing && edge.is_pressed() && button == winit::event::MouseButton::Left
+            && matches!(hover_name(tree, cursor[0], cursor[1]).as_str(), "PlayButton" | "StopButton")
+    }
+
     pub(crate) fn stop_game_input(&mut self, app: &mut App) {
         self.release_game_input();
         self.game_input.pointer.clear();

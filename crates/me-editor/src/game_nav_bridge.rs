@@ -177,14 +177,10 @@ impl EditorState {
             }
             let editing = self.game_editing(app);
             let escape = input.keys_just_pressed.contains(&KeyCode::Escape);
-            let output = app.world.resource_scope(|world, mut canvas: me_ecs::Mut<CanvasRuntime>| {
-                let mut output = canvas.route_nav_input_with_a11y(world, &input, |canvas, world, output| dispatch(self, canvas, world, output));
-                if escape && output.cancel_consumed {
-                    output.consumption.keys.insert(KeyCode::Escape);
-                    if editing && canvas.focused_input().is_none() { canvas.set_input_focus(world, None); }
-                }
-                output
+            let mut output = app.world.resource_scope(|world, mut canvas: me_ecs::Mut<CanvasRuntime>| {
+                canvas.route_nav_input_with_a11y(world, &input, |canvas, world, output| dispatch(self, canvas, world, output))
             });
+            if escape && output.cancel_consumed { output.consumption.keys.insert(KeyCode::Escape); }
             let mut feedback = CanvasActionFeedback::from_canvas(app.world.resource::<CanvasRuntime>(), false, output.consumption.clone());
             feedback.text_editing |= editing;
             if output.canvas_cancel == Some(CanvasCancelSource::Escape) { feedback.nav.keys.insert(KeyCode::Escape); }

@@ -95,6 +95,30 @@ fn drag_top_candidate_passes_through_inactive_and_cancel_balances() {
 }
 
 #[test]
+fn drag_escape_respects_ime_then_text_editing() {
+    let mut f = Fixture::new(6.0);
+    let field = f.world.spawn((ParentEntity(f.root), rect([220.0, 10.0]), me_scene::UiInputField::default())).id();
+    f.layout();
+    f.pointer(PointerAction::Press(Left), [20.0, 20.0]);
+    f.pointer(PointerAction::Move, [120.0, 20.0]);
+    assert_eq!(f.status().capture, CanvasDragCapture::DragCapture);
+    assert!(f.runtime.set_input_focus(&f.world, Some(field)));
+    f.runtime.route_nav_input(&mut f.world, &CanvasNavInput { ime_preedit: Some(("预编辑".into(), None)), ..Default::default() });
+    assert!(f.runtime.input_is_composing());
+
+    let escape = CanvasNavInput { keys_just_pressed: vec![KeyCode::Escape], ..Default::default() };
+    assert!(f.runtime.route_nav_input(&mut f.world, &escape).cancel_consumed);
+    assert!(!f.runtime.input_is_composing());
+    assert_eq!(f.runtime.focused_input(), Some(field));
+    assert_eq!(f.status().capture, CanvasDragCapture::DragCapture);
+    assert!(f.runtime.route_nav_input(&mut f.world, &escape).cancel_consumed);
+    assert_eq!(f.runtime.focused_input(), None);
+    assert_eq!(f.status().capture, CanvasDragCapture::DragCapture);
+    assert!(f.runtime.route_nav_input(&mut f.world, &escape).cancel_consumed);
+    assert_eq!(f.status().capture, CanvasDragCapture::SuppressedUntilRelease);
+}
+
+#[test]
 fn drag_veto_preserves_commits_and_binding_then_accept_applies_once() {
     let mut f = Fixture::new(1.0);
     let label = f.world.spawn((UiText { text: "initial".into(), ..Default::default() }, SceneRecordId(91))).id();
