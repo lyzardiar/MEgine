@@ -10,10 +10,13 @@ use crate::{animated_tiles_report, animation_capture, begin_player_session, came
 use crate::animator_step_events::AnimatorStepEvents;
 use crate::args::Options;
 use crate::canvas::PlayerCanvas;
-use crate::canvas_events::{CanvasEvent, EventScript, ScriptFrame, load_event_script};
+use crate::canvas_events::{CanvasEvent, EventScript, KeyPhase, ScriptFrame, load_event_script};
 use crate::presentation::{HEADLESS_FORMAT, Presentation};
 use me_app::App;
+use me_ecs::{Entity, World};
 use me_gpu::{GpuDevice, GpuDeviceConfig};
+use me_platform::KeyCode;
+use me_scene::{SceneName, UiText, scene_record_id};
 use me_scene::camera_follow_2d::begin_play_camera_follow_2d;
 use me_scene::particle_subemitter_evidence;
 use me_ui_bridge::canvas_text_overflow_report::OUTPUT_ROOT as TEXT_OVERFLOW_OUTPUT;
@@ -42,6 +45,16 @@ pub(crate) fn advance_offscreen_scene(app: &mut App, canvas: &PlayerCanvas, pres
     let changed = presentation.advance_scene(app)?;
     if changed { canvas.refresh(app); }
     Ok(changed)
+}
+
+fn despawn_drag_fixture_source(world: &mut World) -> bool {
+    // The DD-04 fixture signals the world operation via its status echo.
+    let requested = world.query::<(&SceneName, &UiText)>().iter(world).any(|(name, text)|
+        name.0 == "Echo_DragStatus" && text.text == "Fixture:DespawnRequested(#103)");
+    if !requested { return false; }
+    let target = world.query::<(Entity, &SceneName)>().iter(world).find_map(|(entity, name)|
+        (name.0 == "Source_TempScroll" && scene_record_id(world, entity) == Some(103)).then_some(entity));
+    target.is_some_and(|entity| world.despawn(entity))
 }
 
 pub(crate) fn capture(app: &mut App, project: &Path, scene: Option<&Path>, legacy: Option<&Path>, script_entry: Option<String>, options: &Options) -> Result<(), String> {
@@ -219,7 +232,13 @@ pub(crate) fn capture(app: &mut App, project: &Path, scene: Option<&Path>, legac
                     _ => {}
                 }
             }
+            let fixture_despawn_key = scripted && frame.events.iter().any(|event| matches!(event,
+                CanvasEvent::Key { key: KeyCode::W, phase: KeyPhase::Tap | KeyPhase::Down, .. }));
             canvas.apply_frame(app, frame.events, 0.0, &[], None)?;
+            if fixture_despawn_key && despawn_drag_fixture_source(&mut app.world) {
+                canvas.refresh(app);
+                println!("Fixture replay: step={} despawned_id=103", index + 1);
+            }
         }
         let virtual_list = frame.checks.iter().any(|check| check.virtual_list.is_some());
         if virtual_list { fixed_steps += u64::from(canvas.tick_fixed_preparing_canvas(app, |app| { presentation.sync_canvas_mask_assets(app); })); }
