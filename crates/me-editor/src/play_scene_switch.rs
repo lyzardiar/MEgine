@@ -20,10 +20,18 @@ pub(crate) fn begin(state: &mut crate::state::EditorState, world: &mut World, pr
 pub(crate) fn run_if_requested(args: &[std::ffi::OsString]) -> Option<me_scene::scene_switch::verify::Result> {
     let flag = args.iter().position(|arg| arg == "--verify-project-scene-list")?;
     Some((|| {
+        let output = std::path::PathBuf::from(args.get(flag + 1).filter(|arg| !arg.to_string_lossy().starts_with("--")).ok_or("expected an output directory")?);
+        let render = args.iter().any(|arg| arg == "--verify-single-render-residency");
+        std::thread::Builder::new().name("editor-single-verification".into()).stack_size(8 * 1024 * 1024)
+            .spawn(move || verify_single(&output, render).map_err(|error| error.to_string()))?
+            .join().map_err(|_| "Editor Single verification thread panicked")?.map_err(Into::into)
+    })())
+}
+
+fn verify_single(output: &std::path::Path, render: bool) -> me_scene::scene_switch::verify::Result {
+    (|| {
         use me_scene::scene_switch::verify::{OUTPOST, check, check_legacy, prepare, run};
-        let output = args.get(flag + 1).ok_or("expected an output directory")?;
-        let output = std::path::Path::new(output);
-        if args.iter().any(|arg| arg == "--verify-single-render-residency") {
+        if render {
             let gpu = me_gpu::GpuDevice::new_headless(me_gpu::GpuDeviceConfig::default())?;
             verify_render(&output.join("render/base"), &gpu, false)?;
             return verify_render(&output.join("render/shared"), &gpu, true);
@@ -60,9 +68,44 @@ pub(crate) fn run_if_requested(args: &[std::ffi::OsString]) -> Option<me_scene::
             state.exit_play_mode(&mut app);
             Ok(())
         })?;
+        verify_startup_variants(output)?;
         println!("Editor scene list / Single / Stop checks passed");
         Ok(())
-    })())
+    })()
+}
+
+fn verify_startup_variants(output: &std::path::Path) -> me_scene::scene_switch::verify::Result {
+    use me_project::{PROJECT_FILE, Project, Role, atomic_ron};
+    use me_scene::scene_switch::verify::{OUTPOST, check, prepare};
+    const SANCTUM: &str = "assets/scenes/Sanctum.mscene.ron";
+    let legacy_root = prepare(&output.join("legacy-catalog"))?;
+    let mut legacy = Project::open(&legacy_root)?.manifest;
+    legacy.sync_scene_startup();
+    legacy.scenes = None;
+    atomic_ron(&legacy_root.join(PROJECT_FILE), &legacy, true)?;
+    let legacy = Project::open(&legacy_root)?;
+    let catalog = legacy.scene_list()?.catalog;
+    check(legacy.manifest.scenes.is_none() && catalog.enabled().len() == 1 && catalog.startup()?.path == OUTPOST,
+        "legacy manifest did not derive a single Outpost entry")?;
+
+    let root = prepare(&output.join("reordered"))?;
+    let path = root.join(PROJECT_FILE);
+    let mut manifest = Project::open(&root)?.manifest;
+    manifest.sync_scene_startup();
+    check(manifest.startup_scene == OUTPOST, "initial startup did not synchronize to Outpost")?;
+    atomic_ron(&path, &manifest, true)?;
+    let mut manifest = Project::open(&root)?.manifest;
+    let entries = manifest.scenes.as_mut().ok_or("missing scene list")?;
+    let index = entries.iter().position(|entry| entry.path == SANCTUM).ok_or("missing Sanctum scene")?;
+    let sanctum = entries.remove(index);
+    entries.insert(0, sanctum);
+    manifest.sync_scene_startup();
+    atomic_ron(&path, &manifest, true)?;
+    let saved = Project::open(&root)?;
+    let list = saved.scene_list()?;
+    let scene = saved.scene(None, Role::Editor, true)?;
+    check(saved.manifest.startup_scene == SANCTUM && list.catalog.startup()?.path == SANCTUM
+        && scene.relative.to_string_lossy().replace('\\', "/") == SANCTUM, "saved reorder did not synchronize Sanctum startup")
 }
 
 fn verify_render(output: &std::path::Path, gpu: &std::sync::Arc<me_gpu::GpuDevice>, include_shared: bool) -> me_scene::scene_switch::verify::Result {
