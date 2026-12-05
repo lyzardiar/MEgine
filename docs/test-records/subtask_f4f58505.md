@@ -17,8 +17,9 @@
 | `python scripts/check-spatial-audio-tone.py` | 退出 0，48 kHz、9,600 帧、750 Hz，SHA-256 `30fc455f663582fff391ace0abea93cf4c2f665b2424a9fccc418c33d7c359bd` |
 | `rustfmt --edition 2024 --config skip_children=true --emit stdout <变更模块>` | 退出 0，6 个 Rust 模块完成语法解析 |
 | 对照 `task_e407d15c` 已生成的 Player JSON 与 `runtime.rs` 的参考值 | 退出 0，23 个监听器 ID 吻合，双声道峰值和 RMS 最大绝对误差 `1.75874016e-6`，阈值 `1.5e-3` |
-| `cargo check --locked -p me-editor --message-format=short` | 首次退出 1，三个错误均为探针模块路径错误，已更正为 `crate::state::audio`。同命令复检已进入共享构建队列。 |
-| `git diff --check` | 退出 0 |
+| `cargo check --locked -p me-editor --message-format=short` | 共享缓存复检退出 0。首次退出 1 的三处模块路径均已更正为 `crate::state::audio`。 |
+| `git diff --cached --check`、`git diff --cached --name-status -- docs` | 均退出 0，文档只包含本单记录 |
+| `git merge-tree --write-tree HEAD <同批分支>` | 代码候选 `1eae65b` 分别与 Scene 子单 `origin/agentcrew/subtask_4189802a` 和 Inspector 子单 `agentcrew/subtask_a9b01378` 预检，均退出 0 |
 
 ## 待批次验证
 
