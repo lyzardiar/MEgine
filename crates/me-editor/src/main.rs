@@ -103,6 +103,8 @@ mod inspector_graphic_effects;
 mod inspector_image_fill;
 mod inspector_image_fill_actions;
 mod inspector_standard_controls;
+mod inspector_drag_drop;
+mod inspector_drag_drop_actions;
 mod inspector_standard_control_actions;
 mod inspector_components;
 mod inspector_panel;
