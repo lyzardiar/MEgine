@@ -1,4 +1,4 @@
-use super::{Host, MAIN, Result, check, fixture::{ADDITIVE, CHILD_ID, NEXT, PROBE_ID, SCENE_ENTITIES}, observe::{Report, Slot, State, active_probe, invoke}};
+use super::{Host, MAIN, Result, check, fixture::{ADDITIVE, CHILD_ID, NEXT, PROBE_ID, SCENE_ENTITIES}, observe::{Report, Slot, State, active_probe, invoke, live_entity_count}};
 use me_project::Project;
 use me_script::{SceneSwitchQueue, ScriptLog};
 use std::collections::BTreeSet;
@@ -117,9 +117,9 @@ fn advance(host: &mut impl Host, callback: &str, inject: bool) -> Result<()> {
     let world = &mut host.app().world;
     let entity = active_probe(world)?;
     let revision = world.resource::<SceneSwitchQueue>().revision;
-    let entity_count = world.entities().len();
+    let entity_count = live_entity_count(world);
     invoke(world, entity, callback)?;
-    check(world.resource::<SceneSwitchQueue>().revision == revision && world.entities().len() == entity_count,
+    check(world.resource::<SceneSwitchQueue>().revision == revision && live_entity_count(world) == entity_count,
         "scene request committed inside its script callback")?;
     host.step(inject)
 }
@@ -178,7 +178,9 @@ fn load<H: Host>(report: &mut Report<'_, H>, case: &str, step: &str, callback: &
         check(after.has_paths(MAIN, Some(ADDITIVE)) && after.additive["name"] == "Additive" && after.additive["buildIndex"] == 1
             && after.runtime_error.is_none(), "Additive did not attach to Outpost")?;
         layout(after, &["Outpost", "Additive"])?;
-        check(after.entity_count == before.entity_count + SCENE_ENTITIES as u32 && after.main_script_count == before.main_script_count
+        check(after.entity_count == before.entity_count + SCENE_ENTITIES as u32,
+            &format!("additive load expected {SCENE_ENTITIES} more live entities, observed {} -> {}", before.entity_count, after.entity_count))?;
+        check(after.main_script_count == before.main_script_count
             && before.entities.iter().all(|(name, entity)| after.entities.get(name) == Some(entity)), "additive load replaced a main entity or reset its script")?;
         check(after.residency.len() == 3 && before.residency.is_subset(&after.residency), "additive load did not add exactly one exclusive texture")?;
         if let Some(retired) = retired {
@@ -199,7 +201,9 @@ fn unload<H: Host>(report: &mut Report<'_, H>, case: &str, step: &str, main_resi
         let before = previous(before)?;
         check(after.has_paths(MAIN, None) && after.runtime_error.is_none(), "unload or teardown reentry changed the target scene")?;
         layout(after, &["Outpost"])?;
-        check(after.entity_count + SCENE_ENTITIES as u32 == before.entity_count && after.main_script_count == before.main_script_count
+        check(after.entity_count + SCENE_ENTITIES as u32 == before.entity_count,
+            &format!("additive unload expected {SCENE_ENTITIES} fewer live entities, observed {} -> {}", before.entity_count, after.entity_count))?;
+        check(after.main_script_count == before.main_script_count
             && after.entities.iter().all(|(name, entity)| before.entities.get(name) == Some(entity)), "unload changed a main entity or reset its script")?;
         check(&after.residency == main_residency, "unload did not retain both main textures and release the exclusive additive texture")?;
         for (name, entity) in &before.entities {
