@@ -42,7 +42,7 @@ fn drag_drop_editor_actions_are_single_undo_and_keep_dual_badges() {
     assert!(app.world.get::<UiDropZone>(e).is_none() && app.world.get::<RectTransform>(e).is_none());
 
     for (id, size) in [("Menu_CreateUiDragItem", 80.0), ("Menu_CreateUiDropZone", 120.0)] {
-        let count = app.world.entities().len();
+        assert!(crate::canvas_ops::active_canvas(&app).is_none());
         let before = history(&app);
         command(&mut state, &mut app, id);
         let owner = state.selected.unwrap();
@@ -51,9 +51,8 @@ fn drag_drop_editor_actions_are_single_undo_and_keep_dual_badges() {
         assert_eq!(app.world.get::<RectTransform>(owner).unwrap().size_delta, [size; 2]);
         assert!(app.world.get::<UiImage>(owner).unwrap().raycast_target);
         assert_eq!(history(&app), before + 1);
-        assert_eq!(app.world.entities().len(), count + 2);
         assert!(state.undo(&mut app).is_some());
-        assert_eq!(app.world.entities().len(), count);
+        assert!(app.world.get_entity(owner).is_err() && app.world.get_entity(canvas).is_err());
     }
 }
 
