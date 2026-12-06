@@ -1,6 +1,6 @@
 //! AMX-11 coverage through the dock, Inspector, input router and audio renderer.
 
-use super::{Editor, MUSIC, Result, SFX, require};
+use super::{Editor, MUSIC, Result, SFX, require, window_frames::WindowFrames};
 use crate::{audio_mixer_input as input, controls_ctx::{find_named_rect, hover_name}, keyboard::EditorKeyInput, state::FocusPanel};
 use me_audio::AudioSource;
 use me_project::audio_mixer::{MixerGroupDef, MixerGroupId};
@@ -10,6 +10,17 @@ use winit::keyboard::KeyCode;
 
 impl Editor {
     pub(super) fn layout(&mut self) -> Result<Value> {
+        self.check_layout(None)
+    }
+
+    pub(super) fn layout_with_frames(&mut self) -> Result<Value> {
+        let mut frames = WindowFrames::new(&self.output)?;
+        let mut evidence = self.check_layout(Some(&mut frames))?;
+        evidence["window_frames"] = frames.publish(&self.output)?;
+        Ok(evidence)
+    }
+
+    fn check_layout(&mut self, mut frames: Option<&mut WindowFrames>) -> Result<Value> {
         self.state.focus_panel = FocusPanel::AudioMixer;
         let weapons = self.group("Weapons")?;
         let mut tiers = Vec::new();
@@ -18,6 +29,9 @@ impl Editor {
             let pane = rect(&tree, "AudioMixerPane")?;
             require(pane.width == width, format!("expected Mixer width {width}, got {}", pane.width))?;
             let (buttons, mut decorations) = geometry(&tree, pane, |node| belongs(&tree, node, "AudioMixerPane"))?;
+            if let Some(frames) = frames.as_deref_mut() {
+                frames.save(self, &tree, &format!("mixer-{width:.0}.png"))?;
+            }
             let stops = self.state.mixer.focus_order.borrow().clone();
             self.focus_cycle(&stops, false)?;
             let out = format!("Btn_MixerRouteOut_{}", weapons.0);
@@ -31,6 +45,9 @@ impl Editor {
                 require(labels(&menu, "MixerPathPreview").contains("Weapons (0.50) → Sfx (1.00) → Master (1.00) · Path Gain 0.500 (-6.02 dB)"), "strip path does not show the chained gain")?;
                 verify_text(&menu, "MixerPathPreview")?;
                 decorations += geometry(&menu, pane, |node| node.name.starts_with("MixerParent_"))?.1;
+                if let Some(frames) = frames.as_deref_mut() {
+                    frames.save(self, &menu, &format!("mixer-{width:.0}-out.png"))?;
+                }
                 let options = self.mixer_stops("MixerParent_");
                 self.menu_cycle(&options, false)?;
                 require(!is_button(find(&menu, &format!("MixerParent_{}", weapons.0))?), "cycle candidate is interactive")?;
@@ -53,8 +70,8 @@ impl Editor {
         self.state.mixer_scroll = 0.0;
 
         self.route_edit(weapons)?;
-        let inspector = self.inspector_picker(weapons)?;
-        let live = self.runtime_ui(weapons)?;
+        let inspector = self.inspector_picker(weapons, frames.as_deref_mut())?;
+        let live = self.runtime_ui(weapons, frames)?;
         Ok(json!({"tiers": tiers, "inspector": inspector, "runtime": live, "clipped_focus_revealed": true, "route_undo": 1}))
     }
 
@@ -159,7 +176,7 @@ impl Editor {
         self.state.mixer.sync(&mut self.app)
     }
 
-    fn inspector_picker(&mut self, weapons: MixerGroupId) -> Result<Value> {
+    fn inspector_picker(&mut self, weapons: MixerGroupId, mut frames: Option<&mut WindowFrames>) -> Result<Value> {
         let entity = self.source("MissingGroup")?;
         self.state.selected = Some(entity);
         self.state.fold_audio = false;
@@ -179,10 +196,16 @@ impl Editor {
         }
         let accent = find(&tree, "AudioOrphanGroupCard::Accent")?;
         require(accent.computed_rect.width == 2.0 && accent.style.corner_radius == 0.0, "orphan warning accent must be square and 2 px")?;
+        if let Some(frames) = frames.as_deref_mut() {
+            frames.save(self, &tree, "inspector-200-fallback.png")?;
+        }
         self.click(&tree, "Btn_AudioRelinkGroup", "::lbl")?;
         let tree = self.docked("inspector", 200.0, 1600.0);
         let (buttons, decorations) = geometry(&tree, pane, |node| node.name.starts_with("AudioGroupPick_")
             || matches!(node.name.as_str(), "Inp_AudioGroupSearch" | "AudioOutputGroupPickBtn" | "Btn_AudioRelinkGroup" | "Btn_AudioResetDefaultSfx"))?;
+        if let Some(frames) = frames {
+            frames.save(self, &tree, "inspector-200-picker.png")?;
+        }
         let order = self.state.audio.focus_order.borrow().iter().filter(|id| id.starts_with("AudioGroupPick_") || id.as_str() == "Inp_AudioGroupSearch").cloned().collect::<Vec<_>>();
         self.menu_cycle(&order, true)?;
         self.key(KeyCode::Escape, false, None)?;
@@ -215,7 +238,7 @@ impl Editor {
         Ok(json!({"width": pane.width, "buttons": buttons, "decoration_samples": decorations, "tab_order": order, "filtered": result, "relink_undo": 1, "reset_undo": 1}))
     }
 
-    fn runtime_ui(&mut self, weapons: MixerGroupId) -> Result<Value> {
+    fn runtime_ui(&mut self, weapons: MixerGroupId, frames: Option<&mut WindowFrames>) -> Result<Value> {
         self.disable_fixture_autoplay()?;
         self.play()?;
         self.start("Weapons")?;
@@ -243,6 +266,9 @@ impl Editor {
         let device = labels(&lost, "MixerDevice");
         require(device == "Headless 48kHz · Device Lost" && labels(&lost, "MixerTransitionStatus") == status,
             "device fallback did not preserve the paused transition display")?;
+        if let Some(frames) = frames {
+            frames.save(self, &lost, "mixer-560-paused-device-lost.png")?;
+        }
         self.state.step_play_frame(&mut self.app);
         let stepped = self.docked("audio_mixer", 560.0, 1400.0);
         let stepped_status = labels(&stepped, "MixerTransitionStatus");
