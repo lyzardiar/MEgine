@@ -122,6 +122,8 @@ impl Editor {
         fs::copy(project.join("meproject.ron"), root.join("meproject.ron")).map_err(err)?;
         let root = root.canonicalize().map_err(err)?;
         let mut app = crate::build_editor_app(true);
+        let host = crate::state::audio::host(&app).ok_or("missing Editor audio host")?;
+        host.import(&mut app, &root, &root.join("audio/sfx_beacon_tone.wav"), None).map_err(|error| error.message)?;
         let mut state = EditorState::for_project(root.clone(), root.clone());
         state.open_scene_document(&root.join(SCENE), &mut app)?;
         let mut editor = Self { app, state, controls: EditorInputController::default(), root };

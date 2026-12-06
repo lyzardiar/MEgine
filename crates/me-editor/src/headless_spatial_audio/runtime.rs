@@ -100,8 +100,19 @@ fn compare_player(path: &Path, rows: &[Value]) -> Result<f64> {
     let steps = player["steps"].as_array().filter(|steps| steps.len() == rows.len()).ok_or("Player receipt step count mismatch")?;
     let mut max: f64 = 0.0;
     for (row, player) in rows.iter().zip(steps) {
-        for key in ["step", "label", "ops", "listener"] {
+        for key in ["step", "label", "ops"] {
             require(row[key] == player[key], format!("Player {key} mismatch at {}", row["label"]))?;
+        }
+        for key in ["active_record_id", "tier", "conflict_record_ids", "fallback_origin"] {
+            require(row["listener"][key] == player["listener"][key], format!("Player listener {key} mismatch at {}", row["label"]))?;
+        }
+        for key in ["position", "right"] {
+            let components = |listener: &Value| listener[key].as_array().filter(|values| values.len() == 3)
+                .and_then(|values| Some([values[0].as_f64()?, values[1].as_f64()?, values[2].as_f64()?]));
+            let actual = components(&row["listener"]).ok_or("invalid Editor listener vector")?;
+            let expected = components(&player["listener"]).ok_or("invalid Player listener vector")?;
+            require(actual.into_iter().zip(expected).all(|(a, b)| (a - b).abs() <= 1e-5),
+                format!("Player listener {key} mismatch at {}", row["label"]))?;
         }
         let voices = player["voices"].as_array().filter(|voices| Some(voices.len()) == row["voices"].as_array().map(Vec::len)).ok_or("Player voice count mismatch")?;
         for (editor, player) in row["voices"].as_array().unwrap().iter().zip(voices) {

@@ -20,6 +20,14 @@
 | 同一测试程序执行 `headless_audio_mixer::ui::amx_production_controls --exact --test-threads=1` | 退出 0，1 通过。AMX-11 回执 `tmp/docs-artifacts/spatial-audio/task_f647bf3c/amx-11-debug.json`，SHA-256 `c505ea6b40624ff4aa1d0ac8e49ba227580c896bf5f843b32ba6351c8b2c95f2`。 |
 | 同一测试程序执行 `audio_editor_production_import_reject_apply_and_exclusive_preview audio_editor_number_focus_and_non_destructive_mixer --test-threads=1` | 退出 101，1 通过、1 失败。独占试听通过。旧用例在 `audio_editor_tests.rs:252` 查找 `Slider_AudioBus_Music` 时 panic。基线与候选的 Inspector Mixer 折叠区均显示 `AudioMixerSummary` 与 `OpenMixerPanelBtn`。日志 `tmp/docs-artifacts/spatial-audio/task_f647bf3c/editor-mixer-targeted.log`，SHA-256 `d7710b6d87df5fdf65104c46f6c4df19e48d7d9e85915cba594a6bfc7ed69f2b`。 |
 
+## Debug 离屏探针
+
+- `cargo run --locked -q -p me-editor --bin me-editor -- --nographics --verify-spatial-audio "$out/editor-debug.json" --spatial-player-reports $playerReports` 首轮退出 1，9 通过、3 失败。SAAU-07 的拖拽目标按实际世界坐标投影构造，避免放大 UI 定位取整；SAAU-09 的监听者标识及仲裁仍精确比较，位置和右耳轴逐分量容差 `1e-5`；SAAU-11 在临时工程通过正式导入入口准备 Cook 音频，再执行试听。首轮 JSON 的 SHA-256 为 `b5809bd85638173a8d4cd1781f121f0827a087330911be9baec4a1227b3f6a59`。
+- Game 槽位定向抓帧，`me-editor --nographics --capture-spatial-audio "$out/game-slot-debug.png" --spatial-view game` 退出 0，1440×900 PNG，SHA-256 `f9cd4389eed5d9e7296a3f2e8b3f73c6e21196d29ad3f7f6b5ecab3fa41dbdc1`。此图来自首轮 Debug 构建。
+- 同命令改写回执文件名为 `editor-debug-recheck.json` 后，复验退出 0，SAAU-01～12 共 12 通过、0 失败。与上游 Player 的 SP-01～05 共 23 步对账，双声道峰值和 RMS 最大绝对差为 `5.56e-17`。SP-06 试听双声道峰值均为 `0.5`，撤销深度保持 2、场景保持干净。Pause 推进 0 帧，Step 推进 800 帧并切到监听器 20，Stop 后活动语音和流文件均为 0，场景、选择及撤销／重做恢复。旧 RON v2～19、MSCENE57 和当前 RON／BIN 往返通过。
+- 复验 JSON SHA-256 为 `70ece644c98c352a05af7fb8c370f940b0b84a108b3d5e78733882d8913f1f7c`，Debug Editor SHA-256 为 `d62a886444335e3535f6b410b64a458ce65405cf102dd2cac5ee49677a9697bd`。
+- 同一 Debug Editor 运行下节抓帧命令，将输出名改为 `$view-debug.png`。五种视图均退出 0。宽栏、Scene 和 Game 为 1440×900，窄栏和冲突为 880×640；Game PNG SHA-256 为 `31635af80fad02c6a71adc68af4c4551ab7eaa61af59bd3e5c50e03152be7519`。
+
 ## 候选验收
 
 由 `task_084039e8` 冻结共同 Release Editor／Player 后运行同候选 SAAU-01～12、L-SEL-01～10、SP-01～06 和 AMX-04／05／11；`task_61c5d63f` 使用同一 Editor 候选走查。固定步对账使用 60 Hz 与 `frames[512..768)`，阈值 `1.5e-3`。
@@ -33,3 +41,5 @@ foreach ($view in @('wide', 'narrow', 'conflict', 'scene', 'game')) {
 ```
 
 `$editor` 使用同批冻结的 Editor 路径，`$playerReports` 指向该批 Player 的 SP-01～05 JSON 目录。回执与原始抓帧只写入本地临时产物目录。
+
+Debug 定向复验引用 `task_e407d15c` 的 Player JSON。在主工作区的同名 `tmp/docs-artifacts/spatial-audio/` 子目录保存回执供下游读取。

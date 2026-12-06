@@ -311,6 +311,8 @@ pub(super) fn fallback(editor: &mut Editor) -> Result<Value> {
 
 pub(super) fn scene_handles(editor: &mut Editor) -> Result<Value> {
     editor.setup_ui(100)?;
+    let entity = editor.entity(100)?;
+    let position = editor.app.world.get::<me_ecs::WorldTransform>(entity).ok_or("missing source transform")?.translation();
     let initial = editor.distances()?;
     let history = editor.history()[0];
     let audio_geometry = |node: &str| node.starts_with("SceneAudio") || node.starts_with("scene_view::audio_");
@@ -325,10 +327,12 @@ pub(super) fn scene_handles(editor: &mut Editor) -> Result<Value> {
             require(contains(&tree, id), format!("Scene audio geometry missing {id}"))?;
         }
         let handle = center(rect(&tree, handle_id)?);
-        let source = rect(&tree, "scene_view")?;
-        let origin = center(source);
-        let scale = expected[field] / initial[field];
-        let drag = [origin[0] + (handle[0] - origin[0]) * scale, origin[1] + (handle[1] - origin[1]) * scale];
+        let viewport = rect(&tree, "scene_view")?;
+        let camera = editor.state.build_scene_camera(viewport.width / viewport.height);
+        let (_, rotation) = editor.state.scene_camera_pose();
+        let project = |radius| (camera.proj * camera.view).project_point3(position + rotation * Vec3::X * radius);
+        let delta = project(expected[field]) - project(initial[field]);
+        let drag = [handle[0] + delta.x * viewport.width * 0.5, handle[1] - delta.y * viewport.height * 0.5];
         editor.move_to(&tree, handle);
         editor.edge(&tree, MouseButton::Left, ElementState::Pressed);
         editor.move_to(&tree, drag);
