@@ -15,6 +15,7 @@ pub mod joints3d;
 pub mod joints3d_math;
 mod joints3d_sync;
 pub mod one_way2d;
+mod surface_effector2d;
 pub mod polygon2d;
 pub mod edge2d;
 mod queries2d;
@@ -50,6 +51,7 @@ pub use joints3d::{FixedJoint3D, HingeJoint3D, JointAngleLimits3D, JointKind3D, 
 pub use joints3d_math::{EffectiveJointGizmo3D, MIN_JOINT_SCALE_3D, compute_hinge_angle_rad_3d, effective_joint_gizmo_3d, effective_runtime_joint_gizmo_3d,
     joint_anchor_local_to_world_3d, joint_anchor_world_to_local_3d, wrap_joint_angle_3d};
 pub use one_way2d::{OneWayPlatform2D, PassThroughTarget2D, effective_one_way_normal_2d};
+pub use surface_effector2d::{SurfaceEffector2D, effective_surface_effector_direction_2d};
 pub use queries2d::{PhysicsRayHit2D, QueryFilter2D};
 mod box_cast2d;
 pub use box_cast2d::PhysicsBoxCastHit2D;
