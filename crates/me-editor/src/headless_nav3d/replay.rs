@@ -267,6 +267,9 @@ pub(super) fn bake_banner(editor: &mut Editor, expected: &str) -> Result {
     let mut tree = me_ui::UiTree::new();
     crate::nav_panel::build(&mut tree, &editor.app, &editor.state, 200.0, 640.0);
     editor.state.nav.tab = tab;
-    require(tree.iter().any(|(_, node)| node.name.starts_with("NavStatusBanner")
-        && matches!(&node.kind, me_ui::WidgetKind::Label { text, .. } if text.contains(expected))), format!("Bake banner missing {expected}"))
+    let banner = tree.iter().filter_map(|(_, node)| match &node.kind {
+        me_ui::WidgetKind::Label { text, .. } if node.name.starts_with("NavStatusBanner") => Some(text.as_str()),
+        _ => None,
+    }).collect::<Vec<_>>().join(" ");
+    require(banner.contains(expected), format!("Bake banner missing {expected}: {banner}"))
 }

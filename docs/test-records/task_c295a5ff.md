@@ -75,3 +75,4 @@ CPU 定向检查可添加 Editor 参数 `--nav-cpu-only`，输出全部 RON 和�
 - 基线 Debug N4-B2 Player 退出 0。F90 沿北侧 `Z=-3.6 m` 通过，F300 在 `(9.307756,0,-0.038614)` 停稳，距 `(9.400000,0,0)` 约 0.100000 m。实际折线长 `15.740833 m`，与 §4.2 的 `15.9684 m` 相差 `0.227567 m`。候选断言保留规格值并独立验证止挡。基线 `baseline/n4-b2.ron` SHA-256 为 `1618c81872b27f58a0ecd4d1133a3e927382cada3a29aec1cf59dfdffd6fef4c2`。
 - 基线 Debug Editor Game／Player 源场景双分辨率检查退出 0，92 项像素断言通过，最大 RGB MAE 0.000056。将 1280×720 F0 替换为 F90 输入后，检查退出 1，报告 P2、P3 和 MAE 三处差异。基线原始图位于 `baseline/`，替换样本位于 `baseline/pixel-negative/`。
 - `python scripts/check-arch.py`、`npm run check:asset-meta`、Rust 语法解析和 Git 暂存区差异检查均退出 0。资产检查覆盖 142 项，错误为 0。
+- 候选单包命令为 `cargo build --locked --offline -q -p me-editor` 和 `cargo check --locked --offline -p me-player --message-format=short`，沿用共享 `target/`。单包构建未出结果时，基线实测不能作为候选 N5 同会话恢复和七帧对账的通过证据。
