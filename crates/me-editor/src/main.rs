@@ -8,6 +8,7 @@ mod audio_mixer_input;
 mod audio_mixer_panel;
 mod inspector_audio_routing;
 mod headless_audio_mixer;
+mod headless_spatial_audio;
 mod animator_skin3d_ext;
 mod asset_cache;
 mod asset_db;
@@ -808,6 +809,10 @@ fn main() {
             eprintln!("Platformer Editor verification failed: {error}");
             std::process::exit(1);
         }
+        return;
+    }
+    if let Some(result) = headless_spatial_audio::run_if_requested(&args) {
+        if let Err(error) = result { eprintln!("{error}"); std::process::exit(1); }
         return;
     }
     if let Some(result) = headless_audio_mixer::run_if_requested(&args) {
