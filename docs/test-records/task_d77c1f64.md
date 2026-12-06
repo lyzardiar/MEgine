@@ -25,3 +25,20 @@
 - 复现：先用冻结 Editor 在仓库根目录运行上列命令。修复 Resize、解绑、空闲和缺失目标的渲染／探针路径后重跑完整矩阵；确认实时变更在正确帧生效。失败点与实际输出见日志，涉及合入候选 `3ab8d0f` 和运行线 `5ff63c2`。
 - 旧 RON/BIN 定向 `cargo test --locked --offline -q -p me-scene render_texture -- --nocapture` 及缺失目标 `crew-build -- me-cli.exe build <S2-5工程> --target windows --out <目录>` 排队后取消，未执行；构建闭包正负向、WebGPU 与 Android 真机未验证。禁止将这些记为通过。
 - 临时沙盒 `tmp/docs-artifacts/testing-batches/camera-render-texture/run-d77c1f64/` 含工程和 PNG。自动审批两次拒绝递归删除该明确路径，清理未完成；无 docs 快照提交。
+
+## 98757a0 返工复核（保留上述 3ab8d0f 失败回执）
+
+- 复用 `G:/work/github/MEgine/tmp/shared-release-candidates/98757a0/task_eb874c17/candidate.json`，其 SHA-256 为 `1e5a24b8559d143516456dea8ee3b787549b4099a4a7026cbd3664de1e5e2505`；源码 `98757a0cc26f7069bbdc9a7b5f658ddc234dadd3` 是本次 HEAD `c1767a02b2bcdf2a71695e8c9326cb3c28a75924` 的祖先。构建 Windows x64 Release、locked/offline，构建退出 0。复核三份文件 SHA-256：Editor `b9899cafedbc5abcb38485c1337d125faa44999d4925eea93b803f59afa87996`，Player `02b01efaf5f7c04fc8364d7199c46e410db99378dc7f7f9524bf913e4815d516`，CLI `7d0183264d2c56d9aa58cd1b6528cc724879bc088b85694cfab1c0239a0b9d18`，均与清单一致；没有重复构建 Release。
+- 证据根目录 `G:/work/github/MEgine/tmp/docs-artifacts/task_eb874c17/98757a0/published/`。引用其 `camera-render-texture.command.json` 的冻结 Editor `--nographics --verify-camera-render-texture <out>`，退出 0；日志 SHA-256 `3f7d047279aa1ac38635aa839f2b293c59dd4e62d74a95b95d94e54916ee42ee`。各 Player 命令和退出码见对应目录及 `rt-player-results.json`，后者 SHA-256 `0e51e926a17194cfeed43ac5accae412dd1f799b856350965286b72f77fb6cc4`。
+- CRTU-01：资产作者检查有回执；未引用资产扫描后实际 GPU 显存 `0 B` 和槽位 `0` 缺少测量，未通过完整验收。
+- CRTU-02～05：作者报告 `camera-render-texture/authoring-report.json` 记录创建与尺寸拦截、绑定事务、竞争提示、切片撤销重做；两档 Sprite-Restore 各三帧恢复字节一致。CRTU-03 两档 S1-A 隔离像素断言包含在运行矩阵中。
+- CRTU-06：两档 S1-B 的像素与生命周期断言通过。
+- CRTU-07：两档 S2-1 各五帧一次告警，S2-2 恢复像素断言通过；运行入口含 WGPU validation 和 Frame Debugger 断言。
+- CRTU-08：两档 S2-3 空闲透明和 S2-4 恢复像素断言通过。
+- CRTU-09：两档 Editor S2-5 断言通过；独立 Player 两档均退出 1 且无 PNG，符合负向预期。
+- CRTU-10：两档 Stop 首帧像素断言通过，日志记录 `scene_dirty=false` 和作者尺寸 256×256；作者报告记录 Play 写盘及事务阻断。
+- CRTU-11：运行入口 Frame Debugger 断言通过；作者报告含窄栏几何检查。CRTU-12：六合法状态×两分辨率共 12 对全画幅均 MAE_RGB=0、MaxChannelDiff=0，低于 0.50／2 阈值；`rt-image-comparison.exit` 为 0，报告 SHA-256 `b71b9506430e17bf22e3b0509c081ed2563d281845e362e6696b0e1a49657474`。注意同目录全功能 `comparator.exit` 为 1，不能将其视为全批通过。
+- 旧 RON/BIN：上游 `docs/test-records/task_b42ec80f.md` 记载固定 v57 两种档案经公开加载入口通过；本次 `cargo test --locked --offline -q -p me-scene render_texture -- --nocapture` 已提交受管队列，未取得本次完成回执，不计本次通过。
+- 构建闭包：上游同一记录的定向单测报告 Windows、WebGPU 测试绑定包、Android payload 的引用和未引用资产及损坏引用检查通过；非本次冻结 CLI 的端到端实测。本次 `cargo test --locked --offline -q -p me-cli --bin me-cli render_texture` 等候受管队列未完成，取消退出 1；正负向闭包本轮未补齐。`git diff --stat 98757a0 HEAD -- crates/me-scene crates/me-cli crates/me-asset Cargo.lock` 无差异，但不能替代候选 CLI 端到端回执。
+- WebGPU：未执行真实浏览器／WebGPU 平台运行及正式包验证；上游仅有测试绑定包。Android：未执行 APK 安装、设备挂起／恢复和首帧实测；Windows 上的模拟断言不代表 Android 实测。两项均未计通过。
+- 后续：补测 CRTU-01 的未引用资产驻留字节及槽位、候选 CLI 正负向闭包和旧档；补齐 WebGPU、Android 平台状态后再决定是否放行 `task_e0a87178`。独立测试记录以外无业务源码修改。
