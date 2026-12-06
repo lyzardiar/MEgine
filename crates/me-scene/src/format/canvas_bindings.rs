@@ -8,6 +8,7 @@ use std::collections::HashSet;
 pub(super) struct ResolvedCanvasBindings {
     canvas: Option<(RuntimeCanvasEntityBinding, RuntimeCanvasEntityBinding)>,
     navigation: Option<UiNavigation>,
+    event_trigger: Option<crate::UiEventTrigger>,
     scroll: Option<ScrollRect>,
     virtual_list: Option<crate::UiVirtualList>,
     scrollbar: Option<crate::UiScrollbar>,
@@ -25,6 +26,7 @@ pub(super) fn resolve(record: &EntityRecord, target: impl Fn(u64) -> Option<(Ent
     ResolvedCanvasBindings {
         canvas: record.ui_canvas.map(|canvas| (canvas.camera_binding.resolve_with(&target), binding(canvas.first_selected))),
         navigation: record.ui_navigation.map(|nav| nav.map_bindings(binding)),
+        event_trigger: record.ui_event_trigger.clone().map(|trigger| trigger.map_targets(binding)),
         virtual_list: super::virtual_list::resolve(record, binding),
         scroll: record.ui_scroll_rect.map(|scroll| scroll.map_bindings(binding)),
         scrollbar: record.ui_scrollbar.map(|mut bar| {
@@ -54,6 +56,7 @@ impl ResolvedCanvasBindings {
             canvas.first_selected = first;
         }
         if let Some(navigation) = self.navigation { owner.insert(navigation); }
+        if let Some(trigger) = self.event_trigger { owner.insert(trigger); }
         if let Some(scroll) = self.scroll { owner.insert(scroll); }
         if let Some(list) = self.virtual_list { owner.insert(list); }
         if let Some(scrollbar) = self.scrollbar { owner.insert(scrollbar); }
@@ -71,6 +74,7 @@ impl ResolvedCanvasBindings {
             canvas.first_selected = first;
         }
         if before.ui_navigation != after.ui_navigation { put(owner, self.navigation); }
+        if before.ui_event_trigger != after.ui_event_trigger { put(owner, self.event_trigger); }
         if before.ui_scroll_rect != after.ui_scroll_rect { put(owner, self.scroll); }
         if before.ui_virtual_list != after.ui_virtual_list { put(owner, self.virtual_list); }
         if before.ui_scrollbar != after.ui_scrollbar { put(owner, self.scrollbar); }

@@ -204,7 +204,7 @@ impl<A: Into<SerializedAudioSource>> From<EntityV52<A>> for EntityRecord {
             ui_mask: row.ui_mask,
             sprite_mask_2d: row.sprite_mask_2d,
             ui_text_links: row.ui_text_links, localized_text: None, camera_target_texture: None, ui_drag_source: None, ui_drop_zone: None, ui_virtual_list: None,
-            sprite_ik_2d: None, navmesh_surface_3d: None, nav_agent_3d: None,
+            sprite_ik_2d: None, navmesh_surface_3d: None, nav_agent_3d: None, ui_event_trigger: None,
             camera_stack_2d: row.camera_stack_2d,
             aspect_ratio_fitter: row.aspect_ratio_fitter,
             lod_group: row.lod_group,

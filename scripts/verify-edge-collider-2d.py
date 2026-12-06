@@ -70,7 +70,7 @@ def run_host(host, executable, output, args, commit, authored=None):
         if args.case in (None, "EC-07"):
             author_expected.update({("EC-07", "wide"), ("EC-07", "200px")})
         if args.case in (None, "EC-08"):
-            author_expected.add(("EC-08.play-stop", "wide"))
+            author_expected.update({("EC-08.play-stop", "wide"), ("EC-08.play-stop", "200px")})
     author_path = output / "editor-edge-author-receipt.json"
     author = json.loads(author_path.read_text(encoding="utf-8")) if str(author_path) in receipts else {}
     author_passed = {(row["case"], row["layout"]) for row in author.get("cases", []) if row["ok"]}

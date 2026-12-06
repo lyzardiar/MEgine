@@ -174,7 +174,7 @@ fn verify_size(width: u32, height: u32) -> Result<Vec<String>, String> {
     r.pass("LK-07");
 
     r.route(PointerAction::Press(Left), point);
-    r.runtime.focus_lost(&r.world);
+    r.runtime.focus_lost(&mut r.world);
     r.collect_cancels();
     require(r.cancel_reason(CanvasLinkCancelReason::Host) && r.route(PointerAction::Release(Left), point).link_click.is_none(), "LK-08 focus loss")?;
     let scroll_point = center(*r.segments(in_scroll).first().ok_or("LK-08 scroll link geometry missing")?);
