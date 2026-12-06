@@ -92,6 +92,7 @@ impl EditorState {
         crate::inspector_camera_stack_2d::cancel(self);
         crate::inspector_virtual_camera_2d::enter_play(self);
         crate::polygon_vertices::close(self);
+        crate::inspector_panel::line_renderer_2d::reset(self);
         audio::overlay::gizmos::finish(self, app, false);
         audio::input::cancel_drag(self, app);
         audio::input::finish_number(self, app, false);
@@ -240,7 +241,6 @@ impl EditorState {
         crate::inspector_skin2d::swap::observe(self, app);
         self.log("INFO", format!("Stepped 1 frame ({:.2} ms, step #{})", step_dt * 1000.0, self.play_step_count));
     }
-
     pub fn exit_play_mode(&mut self, app: &mut App) -> f64 {
         crate::canvas_layout_actions::aspect::cancel_ratio(self);
         if crate::canvas_layout_actions::aspect::picked(self) { self.close_menus(); }
@@ -370,6 +370,7 @@ impl EditorState {
     }
 
     pub fn undo(&mut self, app: &mut App) -> Option<String> {
+        crate::inspector_panel::line_renderer_2d::scene::cancel(self);
         crate::inspector_particle_3d::discard(self);
         crate::polygon_vertices::before_history(self);
         if crate::prefab_input::finish(app, self, false) { return None; }
@@ -399,8 +400,8 @@ impl EditorState {
         if let Some(label) = &res { crate::inspector_panel::prefab::apply::history_published(self, label); }
         res
     }
-
     pub fn redo(&mut self, app: &mut App) -> Option<String> {
+        crate::inspector_panel::line_renderer_2d::scene::cancel(self);
         crate::inspector_particle_3d::discard(self);
         crate::polygon_vertices::before_history(self);
         if crate::prefab_input::finish(app, self, false) { return None; }

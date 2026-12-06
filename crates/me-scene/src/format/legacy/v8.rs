@@ -195,7 +195,7 @@ struct EntityV8 {
 impl From<EntityV8> for EntityRecord {
     fn from(entity: EntityV8) -> Self {
         Self {
-            trail_renderer_2d: None, particle_system_3d: None,
+            line_renderer_2d: None, trail_renderer_2d: None, particle_system_3d: None,
             sorting_group: None, shared_sprite_skeleton_2d: None, virtual_camera_2d: None, virtual_camera_rig_2d: None, area_directional_force_2d: None,
             stable_id: entity.stable_id, name: entity.name, tag: entity.tag, active: entity.active, layer: entity.layer,
             is_static: entity.is_static, parent_id: entity.parent_id, sibling_index: entity.sibling_index, translation: entity.translation,

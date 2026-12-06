@@ -193,6 +193,8 @@ pub struct QuadSourceSpan {
     pub instances: (u32, u32),
     pub kind: String,
     pub entity_bits: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scene_record_id: Option<u64>,
     pub sprite_guid: Option<AssetGuid>,
     pub sprite_slice_id: u32,
     pub sprite_sort_key: Option<crate::sprite_pass::SpriteSortKey>,
@@ -657,7 +659,7 @@ impl SceneRenderer {
         }).create_view(&Default::default());
         let glyphs = canvas.glyph_atlas.filter(|_| canvas.primitives.iter().any(OrderedPrimitive::uses_glyph_atlas)).map(|atlas| atlas.snapshot(&gpu));
         let textures = self.freeze_render_texture_bindings().map(std::cell::RefCell::new);
-        let sprites = (textures.is_some() || !scene.sprite_mask_receivers.is_empty() || !scene.trails_2d.is_empty()).then(|| std::cell::RefCell::new(FrozenSpriteBindings::new(&self.frame_2d)));
+        let sprites = (textures.is_some() || !scene.sprite_mask_receivers.is_empty() || !scene.trails_2d.is_empty() || !scene.lines_2d.is_empty()).then(|| std::cell::RefCell::new(FrozenSpriteBindings::new(&self.frame_2d)));
         let has_depth = offscreen.as_ref().map_or_else(|| stack.as_ref().is_none_or(|stack| stack.plan.target().has_depth), |(depth, _)| *depth);
         let is_auxiliary = offscreen.is_some();
         let inputs = FrozenFrameInputs { target, size, format, scene: frozen_scene, lod_plan: lod_plan.map(Arc::new), lighting_preview, stack,
@@ -666,11 +668,15 @@ impl SceneRenderer {
         let mut graphs = Vec::new();
         inputs.encode(self, overlay, CaptureRun::Capture { report: &mut report, timing: &mut timing, graphs: &mut graphs });
         if report.events.is_empty() { return Err(FrameDebugError::EmptyCapture); }
-        if !inputs.scene.trails_2d.is_empty() || !inputs.scene.sorting_groups_2d.is_empty() {
+        if !inputs.scene.trails_2d.is_empty() || !inputs.scene.lines_2d.is_empty() || !inputs.scene.sorting_groups_2d.is_empty() {
             use crate::{World2dDrawKind, World2dOrder};
+            let line_ids: std::collections::HashMap<_, _> = inputs.scene.lines_2d.iter().filter_map(|line| Some((line.order.entity_bits(), line.scene_record_id?))).collect();
             for span in report.events.iter_mut().filter(|event| event.stage_tag == "world_sprite_batch").flat_map(|event| &mut event.quad_sources) {
                 if let Some(key) = span.sprite_sort_key {
-                    let kind = if span.kind == "Trail" { World2dDrawKind::Trail } else {
+                    let kind = if span.kind == "LineRenderer2D" {
+                        span.scene_record_id = line_ids.get(&span.entity_bits).copied();
+                        World2dDrawKind::LineRenderer2D
+                    } else if span.kind == "Trail" { World2dDrawKind::Trail } else {
                         let entity = me_ecs::Entity::from_bits(span.entity_bits);
                         if inputs.scene.sprites.iter().any(|item| item.entity == entity && item.sort_key == key) { World2dDrawKind::Sprite }
                         else if inputs.scene.tilemaps.layers.iter().any(|item| item.entity == entity && item.sort_key == key) { World2dDrawKind::Tilemap }

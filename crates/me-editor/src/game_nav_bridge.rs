@@ -190,14 +190,19 @@ impl EditorState {
             }
             let editing = self.game_editing(app);
             let escape = input.keys_just_pressed.contains(&KeyCode::Escape);
-            let mut output = app.world.resource_scope(|world, mut canvas: me_ecs::Mut<CanvasRuntime>| {
-                canvas.route_nav_input_with_a11y(world, &input, |canvas, world, output| dispatch(self, canvas, world, output))
+            let output = app.world.resource_scope(|world, mut canvas: me_ecs::Mut<CanvasRuntime>| {
+                let mut output = canvas.route_nav_input_with_a11y(world, &input, |canvas, world, output| dispatch(self, canvas, world, output));
+                if escape && output.cancel_consumed {
+                    output.consumption.keys.insert(KeyCode::Escape);
+                    // Once Escape ends text editing, return the next key to Game instead of leaving a Canvas submit target.
+                    if editing && canvas.focused_input().is_none() { canvas.set_input_focus(world, None); }
+                }
+                output
             });
             if !self.game_input.frozen {
                 self.game_input.canvas_tab_shift = (input.keys_down.contains(&KeyCode::Tab) && output.consumption.keys.contains(&KeyCode::Tab))
                     .then_some(self.game_input.platform.modifiers.shift);
             }
-            if escape && output.cancel_consumed { output.consumption.keys.insert(KeyCode::Escape); }
             let mut feedback = CanvasActionFeedback::from_canvas(app.world.resource::<CanvasRuntime>(), false, output.consumption.clone());
             feedback.text_editing |= editing;
             if output.canvas_cancel == Some(CanvasCancelSource::Escape) { feedback.nav.keys.insert(KeyCode::Escape); }

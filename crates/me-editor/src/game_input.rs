@@ -236,6 +236,7 @@ impl EditorState {
         crate::physics_2d::report_diagnostics(self, app);
         crate::inspector_components::physics_3d::report_diagnostics(self, app);
         crate::polygon_vertices::reconcile(self, app);
+        crate::inspector_panel::line_renderer_2d::scene::reconcile(self, app);
     }
 
     pub(crate) fn remember_game_view(&mut self, viewport: CanvasViewport) -> bool {
@@ -263,6 +264,7 @@ impl EditorState {
 
     pub(crate) fn build_live_viewport_tree(&mut self, app: &mut App, size: [u32; 2], mut collect: impl FnMut(&UiTree) -> PaintOutput) -> (UiTree, PaintOutput) {
         let [width, height] = size.map(|axis| axis as f32);
+        crate::localization_preview::sync(self, &mut app.world);
         self.refresh_canvas_reference(app);
         self.log_canvas_diagnostics(app);
         let mut tree = crate::workspace::layout_inspector_focus(app, self, |app, state| crate::workspace::build_live_editor_ui_tree(app, state, width, height));

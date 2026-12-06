@@ -3,6 +3,7 @@
   "coordinate_origin": "top-left",
   "capture_step": "Step 0 is idle. Capture after all events and refresh in each top-level entry.",
   "rgba_tolerance_per_channel": 3,
+  "ghost_color_space": "Decode authored sRGB to linear, blend with alpha = graphic alpha × CanvasGroup alpha × preview alpha, then encode to sRGB over opaque black. See canvas-drag-drop.md §2.3.",
   "source_counter_order": ["begin", "drag", "end", "cancel"],
   "zone_counter_order": ["enter", "over", "exit", "drop"],
   "counter_scope": "Cumulative in one replay, reset on a fresh scene. Omitted final counters are zero. Capture TempScroll counters before despawn.",
@@ -23,6 +24,8 @@
     "leftEdge": {"720p": [4, 240], "540p": [3, 180]},
     "rightEdge": {"720p": [1276, 716], "540p": [957, 537]},
     "exposedBag": {"720p": [600, 344], "540p": [450, 258]},
+    "potionCancelGhost": {"720p": [600, 252], "540p": [450, 189]},
+    "scrollCancelGhost": {"720p": [520, 280], "540p": [390, 210]},
     "swordTop": {"720p": [240, 428], "540p": [180, 321]},
     "swordBottom": {"720p": [240, 508], "540p": [180, 381]},
     "swordGhost": {"720p": [400, 460], "540p": [300, 345]},
@@ -36,7 +39,7 @@
     "black": [0, 0, 0, 255],
     "potion": [76, 158, 255, 255],
     "potionPressed": [42, 87, 140, 255],
-    "potionGhost": [57, 119, 191, 255],
+    "potionGhost": [66, 139, 225, 255],
     "temp": [255, 184, 82, 255],
     "neutral": [204, 204, 204, 255],
     "reject": [204, 139, 139, 255],
@@ -52,7 +55,7 @@
     "viewport": [20, 31, 41, 255],
     "sword": [235, 173, 66, 255],
     "swordPressed": [129, 95, 36, 255],
-    "swordGhost": [176, 130, 50, 255]
+    "swordGhost": [207, 152, 57, 255]
   },
   "cases": {
     "dd01": {
@@ -135,12 +138,12 @@
         {"feedback": "Potion 按压等待升级", "pixels": {"potion": "potionPressed"}},
         {"feedback": "重叠处唯一 Equip 变绿，Equip.Enter → Over", "pixels": {"equip": "equipAccept", "bag": "bag"}},
         {"feedback": "D 失活 Equip：同帧 Equip.Exit → Bag.Enter → Bag.Over；幽灵仍在", "pixels": {"equip": "black", "bag": "bagAccept", "exposedBag": "bagAccept"}},
-        {"feedback": "I 禁用 Potion 拖动：Bag.Exit → Potion.Cancel(ReceiverInvalid)，进入抑制态", "pixels": {"equip": "black", "bag": "bag", "exposedBag": "bag"}},
+        {"feedback": "I 禁用 Potion 拖动：ReceiverInvalid → Bag.Exit → Potion.Cancel，进入抑制态", "pixels": {"equip": "black", "bag": "bag", "exposedBag": "bag", "potionCancelGhost": "bag"}},
         {"feedback": "残余 Move 被吞，源归原色，无幽灵", "pixels": {"potion": "potion", "riseEdge": "black"}},
         {"feedback": "残余 Release 被吞，回 Idle，点击及投递均为 0", "pixels": {"bag": "bag"}},
         {"feedback": "TempScroll 按压等待升级", "pixels": {"temp": "temp"}},
         {"feedback": "TempScroll.Begin → Drag，Bag 第二次 Enter → Over", "pixels": {"bag": "bagAccept", "temp": "temp"}},
-        {"feedback": "W 物理销毁 TempScroll：Bag.Exit → DragAbort(<despawned>)，两者消失并进入抑制态", "pixels": {"bag": "bag", "temp": "black"}},
+        {"feedback": "W 物理销毁 TempScroll：ReceiverInvalid → Bag.Exit → DragAbort(<despawned>)，幽灵消失并进入抑制态", "pixels": {"bag": "bag", "temp": "black", "scrollCancelGhost": "bag"}},
         {"feedback": "残余 Move 被吞，Bag 保持原色", "pixels": {"bag": "bag"}},
         {"feedback": "残余 Release 被吞，回 Idle，点击及投递均为 0", "pixels": {"bag": "bag", "temp": "black"}}
       ],

@@ -2,7 +2,7 @@
 use super::v57::{archived_scene, entity_array_reaches_root};
 use crate::format::*;
 
-archived_scene!(EntityV60, SceneV60, SerializedUiImage, row, row.camera_target_texture, row.ui_virtual_list, row.ui_drag_source, row.ui_drop_zone,
+archived_scene!(EntityV60, SceneV60, SerializedUiImage, super::common::AudioListenerUnit, row, row.camera_target_texture, row.ui_virtual_list, row.ui_drag_source, row.ui_drop_zone,
     camera_target_texture: Option<crate::CameraTargetTexture>,
     ui_drag_source: Option<crate::SerializedUiDragSource>,
     ui_drop_zone: Option<crate::SerializedUiDropZone>,
@@ -64,7 +64,7 @@ fn audio_scene_migrates_mscene60_and_keeps_canvas_and_mixer_data() {
 
     scene.entities[0].audio_listener = Some(SerializedAudioListener { enabled: false });
     let bytes = encode_scene_bin(&scene).unwrap();
-    assert!(bytes.starts_with(b"MSCENE62"));
+    assert!(bytes.starts_with(crate::format::binary::SCENE_BIN_MAGIC));
     assert_eq!(decode_scene_bin(&bytes).unwrap(), scene);
     assert_eq!(decode_scene_ron(&ron::to_string(&scene).unwrap()).unwrap(), scene);
     let prefab = PrefabAsset { schema_version: SCENE_SCHEMA_VERSION, name: scene.name, entities: scene.entities };

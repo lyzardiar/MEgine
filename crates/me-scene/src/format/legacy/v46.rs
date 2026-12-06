@@ -133,7 +133,7 @@ fn into_current(old: SceneV46<Option<impl Into<SerializedUiImage>>>, version: u3
         name: old.name,
         physics_2d: old.physics_2d,
         physics_3d: old.physics_3d, audio_startup_snapshot: None,
-        entities: old.entities.into_iter().map(|row| EntityRecord { trail_renderer_2d: None, particle_system_3d: None, sorting_group: None, shared_sprite_skeleton_2d: None, virtual_camera_2d: None, virtual_camera_rig_2d: None, area_directional_force_2d: None,
+        entities: old.entities.into_iter().map(|row| EntityRecord { line_renderer_2d: None, trail_renderer_2d: None, particle_system_3d: None, sorting_group: None, shared_sprite_skeleton_2d: None, virtual_camera_2d: None, virtual_camera_rig_2d: None, area_directional_force_2d: None,
                 stable_id: row.stable_id, name: row.name, tag: row.tag,
                 active: row.active, layer: row.layer, is_static: row.is_static,
                 parent_id: row.parent_id, sibling_index: row.sibling_index, translation: row.translation,
