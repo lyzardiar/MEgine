@@ -101,7 +101,8 @@ pub fn attach_active_popover(
                 else if picker.starts_with("Tl2dBoneMore_") { "Btn_Tl2dAddTrack" }
                 else if picker.starts_with("Rule") { state.rule_tile.picker_anchor.as_deref().unwrap_or(picker) }
                 else if matches!(picker, "SpriteAtlasAddSpriteBtn" | "SpriteAtlasAddFolderBtn") { "SpriteAtlasAddBtn" } else if picker.starts_with("TileFrameNewSourcePick_") { state.tile_asset_draft.picker_anchor.as_deref().unwrap_or(picker) } else { picker };
-            (anchor, prefab::augment_component_entries(app, state, crate::inspector_2d_actions::picker_entries(state, app)))
+            let entries = crate::inspector_image_fill::gradient::picker_entries(state, app, picker).unwrap_or_else(|| crate::inspector_2d_actions::picker_entries(state, app));
+            (anchor, prefab::augment_component_entries(app, state, entries))
         },
         OpenMenu::Skin3dPicker => {
             let Some((anchor, entries)) = crate::skinning_3d::picker_entries(state, app, win_h) else { return };
@@ -366,6 +367,7 @@ pub fn attach_active_popover(
                 Some(ColorTarget::CameraClear) => "OpenColor_Camera",
                 Some(ColorTarget::Canvas(target)) => target.trigger(),
                 Some(ColorTarget::GraphicEffect(kind)) => kind.color(),
+                Some(ColorTarget::ImageGradient(endpoint)) => endpoint.id(),
                 Some(ColorTarget::Trail(field)) => field.id(),
                 Some(ColorTarget::LineRenderer2D) => crate::inspector_panel::line_renderer_2d::COLOR,
                 Some(ColorTarget::Timeline2dRgb) => "Btn_Tl2dRgb",
