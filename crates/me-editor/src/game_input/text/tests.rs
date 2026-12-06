@@ -330,6 +330,57 @@ fn game_canvas_focus_step_advances_repeat_once_by_fixed_dt() {
 }
 
 #[test]
+fn game_canvas_reverse_tab_fixed_steps_and_lifecycle_replay() {
+    use crate::tool_state::frame_debugger_actions::Status;
+    use me_platform::action_model::ConflictPolicy;
+    let mut editor = Editor::new();
+    editor.click(editor.point(editor.confirm));
+    editor.flush();
+    editor.controls.modifiers = ModifiersState::SHIFT;
+    editor.state.game_modifiers(&mut editor.app, me_platform::Modifiers { shift: true, ..Default::default() });
+    editor.key_edge(NativeKey::Tab, true, None);
+    editor.flush();
+    let first = editor.runtime().focused_entity();
+    assert!(first.is_some_and(|entity| entity != editor.confirm));
+    editor.state.flush_game_input_frame(&mut editor.app, 0.390, &[], None);
+    assert_eq!(editor.runtime().focused_entity(), first);
+    editor.state.step_play_frame(&mut editor.app);
+    let second = editor.runtime().focused_entity();
+    assert!(second.is_some_and(|entity| Some(entity) != first));
+    for _ in 0..20 { editor.state.step_play_frame(&mut editor.app); }
+    assert_ne!(editor.runtime().focused_entity(), second);
+
+    editor.state.tools.frame_dbg.status = Status::Frozen;
+    editor.flush();
+    assert!(editor.state.game_input.canvas_tab_shift.is_none());
+    editor.state.tools.frame_dbg.status = Status::Disabled;
+    editor.flush();
+    let frozen = editor.runtime().focused_entity();
+    for _ in 0..32 { editor.state.step_play_frame(&mut editor.app); }
+    assert_eq!(editor.runtime().focused_entity(), frozen);
+    editor.state.game_window_focus(&mut editor.app, false);
+    assert!(editor.state.game_input.canvas_tab_shift.is_none());
+    assert_eq!(editor.runtime().focused_entity(), None);
+    editor.state.game_window_focus(&mut editor.app, true);
+    editor.state.toggle_audio_pause(&mut editor.app);
+    editor.click(editor.point(editor.confirm));
+    editor.key_edge(NativeKey::Tab, false, None);
+    editor.key_edge(NativeKey::Tab, true, None);
+    editor.flush();
+    assert_eq!(editor.state.game_input.canvas_tab_shift, Some(true));
+    editor.app.world.resource_mut::<me_script::ScriptActionState>().evaluator_mut().start_interactive_rebind("Gameplay/Jump", 0, ConflictPolicy::Reject, None).unwrap();
+    assert!(editor.state.game_input.actions.listening(&editor.app.world));
+    editor.state.step_play_frame(&mut editor.app);
+    assert!(editor.state.game_input.canvas_tab_shift.is_none());
+    let listening = editor.runtime().focused_entity();
+    for _ in 0..32 { editor.state.step_play_frame(&mut editor.app); }
+    assert_eq!(editor.runtime().focused_entity(), listening);
+    editor.app.world.resource_mut::<me_script::ScriptActionState>().evaluator_mut().cancel_interactive_rebind();
+    for _ in 0..32 { editor.state.step_play_frame(&mut editor.app); }
+    assert_eq!(editor.runtime().focused_entity(), listening);
+}
+
+#[test]
 fn game_canvas_drag_escape_suppresses_release_and_accepts_first_click() {
     use me_ui_bridge::{CanvasDragCapture, MOUSE_POINTER_ID};
     let mut editor = Editor::new();
