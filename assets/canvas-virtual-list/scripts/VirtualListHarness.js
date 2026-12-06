@@ -3,13 +3,8 @@ const THREE = KEYS.slice(0, 3);
 const REVERSED_THREE = [...THREE].reverse();
 const REVERSED_KEYS = [...KEYS].reverse();
 
-function record(key) {
-  const color = key === "row_9999" ? [0, 1, 0, 1] : Number(key.slice(4)) % 2 ? [0.68, 0.42, 0.16, 1] : [0.16, 0.36, 0.68, 1];
-  return { key, fields: { color } };
-}
-
 function replace(ctx, list, keys) {
-  ctx.setVirtualListItems(list, keys.map(record));
+  ctx.setVirtualListItems(list, keys);
 }
 
 export default {
@@ -70,7 +65,8 @@ export default {
     if (this.controlsOnly) return;
     const label = ctx.findRowChild(row.rowEntity, "RowLabel");
     ctx.setText(label, row.key);
-    ctx.setImageColor(row.rowEntity, row.fields.color);
+    const color = row.key === "row_9999" ? [0, 1, 0, 1] : Number(row.key.slice(4)) % 2 ? [0.68, 0.42, 0.16, 1] : [0.16, 0.36, 0.68, 1];
+    ctx.setImageColor(row.rowEntity, color);
   },
 
   onVirtualListRowClick(ctx, event) {

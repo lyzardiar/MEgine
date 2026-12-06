@@ -228,9 +228,10 @@ impl SceneRenderer {
             &combined
         } else { external };
         let has_mask_receivers = !scene.sprite_mask_receivers.is_empty();
-        let has_world_stream = !scene.trails_2d.is_empty() || !scene.sorting_groups_2d.is_empty() || has_mask_receivers || scene.sprites.iter().any(|sprite| sprite.skin.is_some())
+        let has_world_triangles = !scene.trails_2d.is_empty() || !scene.lines_2d.is_empty();
+        let has_world_stream = has_world_triangles || !scene.sorting_groups_2d.is_empty() || has_mask_receivers || scene.sprites.iter().any(|sprite| sprite.skin.is_some())
             || TilemapCache::has_visible_layers(&scene.tilemaps) || external.iter().any(|item| !item.draw.is_empty());
-        let srgb_world = (requires_srgb_world(target.format, external) || (!scene.trails_2d.is_empty() && needs_srgb_encoding(target.format)))
+        let srgb_world = (requires_srgb_world(target.format, external) || (has_world_triangles && needs_srgb_encoding(target.format)))
             .then(|| self.frame_2d.pixel_perfect.srgb_world_target(&self.gpu, target.size, target.format));
         let (world_color, world_format) = srgb_world.as_ref().map_or((target.color, target.format), |(view, _)| (view, target.format.add_srgb_suffix()));
         let max_texture_side = self.gpu.device.limits().max_texture_dimension_2d;
@@ -271,10 +272,11 @@ impl SceneRenderer {
             else { scene.frame_projection(target.size, pixel_layout) };
         let state = &mut self.frame_2d;
         let view_proj = frame.view_proj();
-        let trails: Vec<_> = scene.trails_2d.iter().map(|trail| (trail.order, trail.project(view_proj))).collect();
+        let world_triangles: Vec<_> = scene.trails_2d.iter().map(|trail| (trail.order, trail.project(view_proj)))
+            .chain(scene.lines_2d.iter().map(|line| (line.order, line.project(view_proj)))).collect();
         let combined;
-        let external = if trails.is_empty() { external } else {
-            combined = external.iter().copied().chain(trails.iter().map(|(order, geometry)| World2dDraw::new(*order,
+        let external = if world_triangles.is_empty() { external } else {
+            combined = external.iter().copied().chain(world_triangles.iter().map(|(order, geometry)| World2dDraw::new(*order,
                 OrderedQuadDraw::Primitives { primitives: geometry, light_slice: None }).with_light_mode(LightMode2D::Unlit))).collect::<Vec<_>>();
             &combined
         };

@@ -1,6 +1,6 @@
 use super::{Result, SCENE, replay, require};
 use crate::{headless_canvas::Verification, keyboard::EditorKeyInput};
-use me_ecs::{Entity, ParentEntity, SceneActive};
+use me_ecs::{Entity, LocalTransform, ParentEntity, SceneActive};
 use me_scene::{DropdownOption, LayoutGroupKind, RectTransform, SceneName, UiDropdown, UiInputField, UiLayoutGroup};
 use me_ui::{UiRect, WidgetKind};
 use me_ui_bridge::{CanvasRuntime, CanvasVirtualListScroll, canvas_replay::{CanvasEvent, ImeEvent, KeyPhase}};
@@ -39,14 +39,25 @@ fn rect(editor: &mut Verification, id: &str) -> Result<UiRect> {
 
 fn center(rect: UiRect) -> [f32; 2] { [rect.x + rect.width * 0.5, rect.y + rect.height * 0.5] }
 
+fn inspector_rect(editor: &mut Verification, id: &str) -> Result<UiRect> {
+    rect(editor, id)?;
+    let tree = crate::headless_canvas::author_reveal(editor, id);
+    let control = crate::controls_ctx::find_named_rect(&tree, id).ok_or_else(|| format!("missing Editor control {id} after scrolling"))?;
+    let [x, y] = center(control);
+    let hit = crate::controls::hover_name(&tree, x, y);
+    require(hit == id, format!("Inspector control {id} is covered by {hit:?}"))?;
+    Ok(control)
+}
+
 fn click(editor: &mut Verification, id: &str) -> Result {
-    let point = center(rect(editor, id)?);
+    let control = if id.starts_with("Btn_VList") { inspector_rect(editor, id)? } else { rect(editor, id)? };
+    let point = center(control);
     editor.click_position(point);
     Ok(())
 }
 
 fn depth(editor: &Verification) -> Result<usize> {
-    Ok(editor.state.edit_transactions.as_ref().ok_or("missing Editor transaction log")?.undo_len())
+    Ok(editor.app.world.get_resource::<me_scene::TransactionLog>().ok_or("missing Editor transaction log")?.undo_len())
 }
 
 fn undo(editor: &mut Verification) -> Result { require(editor.state.undo(&mut editor.app).is_some(), "Editor Undo failed") }
@@ -54,7 +65,7 @@ fn undo(editor: &mut Verification) -> Result { require(editor.state.undo(&mut ed
 fn snapshot(editor: &mut Verification) -> me_scene::SceneAsset { me_scene::capture_scene_document(&mut editor.app.world, "") }
 
 fn drag(editor: &mut Verification, field: &str, cancel: bool) -> Result {
-    let point = center(rect(editor, field)?);
+    let point = center(inspector_rect(editor, field)?);
     editor.pointer(point, ElementState::Pressed);
     for delta in [8.0, 16.0, 24.0] { editor.move_cursor([point[0] + delta, point[1]]); }
     if cancel {
@@ -92,6 +103,7 @@ fn creation(project: &Path) -> Result {
 fn create_from(project: &Path, entry: &str) -> Result {
     let mut editor = open(project)?;
     let canvas = select(&mut editor, "Root_Canvas")?;
+    editor.app.world.spawn((SceneName("EventSystem".into()), LocalTransform::default()));
     let before = snapshot(&mut editor);
     let history = depth(&editor)?;
     if matches!(entry, "Hierarchy context" | "Scene context") {
@@ -104,7 +116,8 @@ fn create_from(project: &Path, entry: &str) -> Result {
         }
         if entry == "Scene context" { click(&mut editor, "MenuSub_scene-create")?; }
     } else { click(&mut editor, entry)?; }
-    for id in ["MenuSub_go-ui", "Menu_CreateUiVirtualList"] { click(&mut editor, id)?; }
+    click(&mut editor, if entry == "Scene context" { "MenuNestedSub_go-ui" } else { "MenuSub_go-ui" })?;
+    click(&mut editor, "Menu_CreateUiVirtualList")?;
     let root = editor.state.selected.ok_or("creation did not select the preset root")?;
     let world = &mut editor.app.world;
     let content = me_scene::CanvasBindingSlot::ScrollContent.resolve(world, root).map_err(|_| "preset has no ScrollRect Content binding")?;
@@ -137,17 +150,19 @@ fn templates(project: &Path) -> Result {
     require(template_active(&mut editor)? && editor.state.scene_dirty == baseline_dirty, "Stop failed to restore the source edit state")?;
     let mut editor = open(project)?;
     let root = replay::named(&mut editor.app.world, "Scroll_Root")?;
+    let old_template = me_scene::CanvasBindingSlot::VirtualListRowTemplate.resolve(&editor.app.world, root).ok();
     let original = snapshot(&mut editor);
     let history = depth(&editor)?;
     let prefab = project.join(super::PACK).join("prefabs/VirtualRowItem.prefab.ron");
-    let index = editor.state.asset_index.iter().position(|asset| asset.path == prefab).ok_or("missing row Prefab in Project index")?;
-    editor.state.current_dir = prefab.parent().unwrap().to_owned();
+    editor.state.open_folder(prefab.parent().unwrap().to_owned());
+    let index = editor.state.project_items().iter().position(|asset| asset.path == prefab).ok_or("missing row Prefab in Project panel")?;
     let from = center(rect(&mut editor, &format!("ProjItem_{index}"))?);
-    let to = center(rect(&mut editor, "Slot_VListRowTemplate")?);
+    let to = center(inspector_rect(&mut editor, "Slot_VListRowTemplate")?);
     editor.pointer(from, ElementState::Pressed);
     editor.pointer(to, ElementState::Released);
     let world = &editor.app.world;
     let bound = me_scene::CanvasBindingSlot::VirtualListRowTemplate.resolve(world, root).map_err(|_| "Prefab drop did not bind a template")?;
+    require(Some(bound) != old_template, format!("Prefab drop kept the original binding; last Editor log: {:?}", editor.state.console_logs.back().map(|entry| &entry.message)))?;
     require(world.get::<ParentEntity>(bound).is_some_and(|parent| parent.0 == root) && world.get::<SceneActive>(bound).is_some_and(|active| !active.0), "Prefab drop did not attach a hidden template outside Content")?;
     require(depth(&editor)? == history + 1 && snapshot(&mut editor).entities.len() > original.entities.len(), "Prefab drop did not instantiate and bind in one transaction")?;
     undo(&mut editor)?;
@@ -169,8 +184,9 @@ fn cancel_and_reconnect(project: &Path) -> Result {
     select(&mut editor, "RowTemplate")?;
     editor.state.delete_selected(&mut editor.app);
     select(&mut editor, "Scroll_Root")?;
-    let missing = editor.tree().iter().any(|(_, node)| matches!(&node.kind, WidgetKind::Label { text, .. } if text.contains("Missing(#33)")));
-    require(missing, "deleted template did not show Missing(#33)")?;
+    let missing = editor.tree().iter().any(|(_, node)| node.name == "Slot_VListRowTemplate::lbl"
+        && matches!(&node.kind, WidgetKind::Label { text, .. } if text == "Missing (#33)"));
+    require(missing, "deleted template did not show Missing (#33)")?;
     undo(&mut editor)?;
     require(snapshot(&mut editor) == original, "single Undo did not restore the deleted template binding")?;
     let root = replay::named(&mut editor.app.world, "Scroll_Root")?;
@@ -213,10 +229,11 @@ fn row_focus(project: &Path) -> Result {
     let template = replay::named(&mut editor.app.world, "RowTemplate")?;
     let rect = |x| RectTransform { anchor_min: [0.0, 1.0], anchor_max: [0.0, 1.0], pivot: [0.0, 1.0],
         anchored_position: [x, -10.0], size_delta: [100.0, 30.0], ..Default::default() };
-    editor.app.world.spawn((SceneName("FocusProbeInput".into()), ParentEntity(template), rect(100.0), UiInputField::default()));
+    editor.app.world.spawn((SceneName("FocusProbeInput".into()), LocalTransform::default(), ParentEntity(template), rect(100.0), UiInputField::default()));
     let dropdown = UiDropdown { options: vec![DropdownOption { text: "Probe".into(), ..Default::default() }], ..Default::default() };
-    editor.app.world.spawn((SceneName("FocusProbeDropdown".into()), ParentEntity(template), rect(220.0), dropdown));
+    editor.app.world.spawn((SceneName("FocusProbeDropdown".into()), LocalTransform::default(), ParentEntity(template), rect(220.0), dropdown));
     editor.play();
+    editor.tick()?;
     editor.click([700.0, 200.0]);
     editor.tick()?;
     editor.state.sync_game_slot(&mut editor.app, editor.slot);
@@ -252,7 +269,7 @@ fn row_focus(project: &Path) -> Result {
     editor.state.sync_game_slot(&mut editor.app, editor.slot);
     let (next, _) = focus_control::<UiInputField>(&mut editor, "FocusProbeInput", 5)?;
     let runtime = editor.app.world.resource::<CanvasRuntime>();
-    require(runtime.focused_entity() == Some(next) && runtime.virtual_list_state(owner).is_some_and(|state| state.scroll_offset_y == 50.0), "ArrowDown failed to focus the same slot in the next row with minimum scroll")
+    require(runtime.focused_input() == Some(next) && runtime.virtual_list_state(owner).is_some_and(|state| state.scroll_offset_y == 50.0), "ArrowDown failed to focus the same slot in the next row with minimum scroll")
 }
 
 fn focus_scroll(editor: &mut crate::headless_input_actions::Replay, owner: Entity, offset: f32) -> Result {

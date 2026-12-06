@@ -42,7 +42,13 @@ fn run(args: &[String]) -> VerifyResult {
     let minimal = args.iter().any(|arg| arg == MINIMAL);
     let dd01_only = args.iter().any(|arg| arg == DD01_ONLY);
     ensure(!(minimal && dd01_only), format!("{MINIMAL} and {DD01_ONLY} are mutually exclusive"))?;
-    if args[index] == WORKER { return verify(&out, minimal, dd01_only); }
+    if args[index] == WORKER {
+        let worker = std::thread::Builder::new().name("canvas-drag-drop-verification".into()).stack_size(8 * 1024 * 1024);
+        return match worker.spawn(move || verify(&out, minimal, dd01_only).map_err(|error| error.to_string()))?.join() {
+            Ok(result) => result.map_err(Into::into),
+            Err(panic) => std::panic::resume_unwind(panic),
+        };
+    }
 
     // The shared Player/Editor CanvasTrace writer emits to stdout. Capture that
     // stream at the process boundary so comparisons use the same formatter.

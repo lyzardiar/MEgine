@@ -34,7 +34,7 @@ struct Capture { gpu: Arc<GpuDevice>, target: OffscreenCaptureTarget, compositor
 pub(crate) struct Editor {
     pub(crate) app: App,
     pub(crate) state: EditorState,
-    input: EditorInputController,
+    pub(crate) input: EditorInputController,
     capture: Option<Capture>,
     output: PathBuf,
     size: [u32; 2],
@@ -192,7 +192,7 @@ impl Editor {
         workspace::build_editor_ui_tree(&crate::theme_ext::build_ide_theme(), &mut self.app, &self.state, self.size[0] as f32, self.size[1] as f32)
     }
 
-    fn click(&mut self, id: &str) -> Result {
+    pub(crate) fn click(&mut self, id: &str) -> Result {
         let tree = self.tree();
         let rect = workspace::find_rect(&tree, id).ok_or_else(|| format!("missing UI control {id}"))?;
         let [x, y] = [rect.x + rect.width * 0.5, rect.y + rect.height * 0.5];
@@ -237,14 +237,14 @@ impl Editor {
         crate::controls_ctx::route_wheel_scroll(self.cursor, MouseScrollDelta::LineDelta(0.0, lines), Some(&tree), &mut self.state, &mut self.app);
     }
 
-    fn blur(&mut self) {
+    pub(crate) fn blur(&mut self) {
         self.input.handle_window_focus_lost(&mut self.state, &mut self.app);
         self.event = json!({"kind": "window_focus_lost"});
     }
 
     fn save(&mut self) { self.key(KeyCode::KeyS, ModifiersState::CONTROL); }
 
-    fn project(&mut self, [x, y]: [f32; 2]) -> Result<[f32; 2]> {
+    pub(crate) fn project(&mut self, [x, y]: [f32; 2]) -> Result<[f32; 2]> {
         let viewport = self.scene_rect()?;
         let camera = self.state.build_scene_camera((viewport.width / viewport.height.max(1.)).max(0.25));
         let clip = camera.proj * camera.view * Vec3::new(x, y, 0.).extend(1.);

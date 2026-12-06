@@ -243,7 +243,10 @@ struct QuadContribution {
 
 impl QuadContribution {
     fn report(&self, draw: &mut OrderedDrawInfo, end: u32) {
-        let stats_kind = if self.kind == OrderedQuadKind::Trail { OrderedQuadKind::Solid } else { self.kind };
+        let stats_kind = match self.kind {
+            OrderedQuadKind::Trail | OrderedQuadKind::LineRenderer2D => OrderedQuadKind::Solid,
+            kind => kind,
+        };
         draw.quads_by_kind[stats_kind as usize] += 1;
         if let Some(OrderedQuadDebugSource { quad: source, particle_2d }) = self.source {
             if particle_2d.is_none() && let Some(last) = draw.sources.last_mut() && last.particle_2d.is_none()
