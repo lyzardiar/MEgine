@@ -8,7 +8,7 @@ use std::collections::{HashMap, HashSet};
 
 /// A missing reference stays missing even when the same number exists in the remap.
 pub(crate) fn map_references(record: &mut EntityRecord, mut map: impl FnMut(&str, u64, bool) -> Option<(u64, bool)>) {
-    let mut canvas = |key, binding: &mut CanvasEntityBinding| {
+    let mut canvas = |key: &str, binding: &mut CanvasEntityBinding| {
         let (id, missing) = match *binding {
             CanvasEntityBinding::Entity(id) => (id, false),
             CanvasEntityBinding::Missing(id) => (id, true),
@@ -68,6 +68,13 @@ pub(crate) fn map_references(record: &mut EntityRecord, mut map: impl FnMut(&str
     if let Some(zone) = &mut record.ui_drop_zone {
         canvas("ui_drop_zone.target_graphic", &mut zone.target_graphic);
         if let Some(target) = zone.on_drop_event.target_mut() { canvas("ui_drop_zone.on_drop_event", target); }
+    }
+    if let Some(trigger) = &mut record.ui_event_trigger {
+        for (kind, field) in crate::CanvasTriggerKind::ALL.into_iter().zip(["pointer_enter", "pointer_exit", "pointer_click", "focus_gained", "focus_lost"]) {
+            for (index, row) in trigger.bindings_mut(kind).iter_mut().enumerate() {
+                canvas(&format!("ui_event_trigger.{field}.{index}.target"), &mut row.target);
+            }
+        }
     }
     if let Some(follow) = &mut record.camera_follow_2d {
         let target = match follow.target {
