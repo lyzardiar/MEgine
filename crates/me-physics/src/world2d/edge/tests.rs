@@ -35,13 +35,17 @@ fn edge_collider_open_queries_at_zero_and_one_step() {
         assert!(physics.raycast(Vec2::new(2.0, 3.0), Vec2::NEG_Y, 2.9, true, filter).is_none());
         let hit = physics.raycast(Vec2::new(2.0, 3.0), Vec2::NEG_Y, 3.0, false, filter).unwrap();
         assert_eq!((hit.toi, hit.point, hit.normal), (3.0, Vec2::new(2.0, 0.0), Vec2::Y));
+        let hit = physics.raycast(Vec2::new(2.0, -1.0), Vec2::Y, 2.0, true, filter).unwrap();
+        assert_eq!((hit.toi, hit.normal), (1.0, Vec2::NEG_Y));
         let hits = physics.raycast_all(Vec2::new(-1.0, 2.0), Vec2::X, 6.0, true, filter);
         assert_eq!(hits.len(), 1);
         assert_eq!((hits[0].toi, hits[0].normal), (1.0, Vec2::NEG_X));
         let hit = physics.raycast(Vec2::new(-1.0, 0.0), Vec2::X, 6.0, true, filter).unwrap();
         assert_eq!((hit.toi, hit.normal), (1.0, Vec2::NEG_X));
-        let hit = physics.raycast(Vec2::new(1.0, 0.0), Vec2::X, 6.0, true, filter).unwrap();
-        assert_eq!((hit.toi, hit.normal), (0.0, Vec2::Y));
+        for solid in [false, true] {
+            let hit = physics.raycast(Vec2::new(1.0, 0.0), Vec2::X, 6.0, solid, filter).unwrap();
+            assert_eq!((hit.toi, hit.normal), (0.0, Vec2::Y));
+        }
         assert_eq!(physics.intersect_point(Vec2::new(4.000005, 1.0), filter), [entity]);
         assert!(physics.intersect_point(Vec2::new(4.00002, 1.0), filter).is_empty());
         assert!(physics.intersect_point(Vec2::new(2.0, 2.0), filter).is_empty());
@@ -58,6 +62,7 @@ fn edge_collider_open_queries_at_zero_and_one_step() {
 #[test]
 fn edge_collider_two_sided_contact_and_continuous_seam() {
     for sign in [-1.0, 1.0] {
+        let mut chain_track = Vec::new();
         for vertices in [&H[..], &[H[0], H[2]][..]] {
             let mut app = app([0.0, -9.81 * sign]);
             let boundary = app.world.spawn(edge(vertices)).id();
@@ -71,6 +76,12 @@ fn edge_collider_two_sided_contact_and_continuous_seam() {
                 changes.extend(sample.events.collisions.iter().map(|event| event.kind));
                 if step >= 61 {
                     let body = sample.bodies[0].unwrap();
+                    if vertices.len() == H.len() {
+                        chain_track.push(body.position);
+                    } else {
+                        let difference = body.position - chain_track[step - 61];
+                        assert!(difference.abs().max_element() <= 0.01, "step {step}: {difference:?}");
+                    }
                     assert!((0.12..=0.18).contains(&(body.position.y * sign)), "step {step}: {body:?}");
                     assert!((0.95..=1.05).contains(&body.linear_velocity.x), "step {step}: {body:?}");
                     assert!(sample.contacts.iter().all(|contact| {
