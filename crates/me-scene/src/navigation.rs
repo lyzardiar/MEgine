@@ -9,7 +9,7 @@ mod tests;
 
 pub use agent::*;
 pub use bake::{BakeSceneNavMeshError, bake_scene_navmesh_3d};
-pub use geometry::{NavGeometryWarning, NavGeometryWarningKind, StaticNavGeometry3D, collect_static_nav_geometry_3d};
+pub use geometry::{NavGeometryWarning, NavGeometryWarningKind, StaticNavGeometry3D, collect_static_nav_geometry_3d, collect_visible_nav_geometry_3d};
 pub use registry::*;
 pub use me_nav::{NavBakeSettings3D, NavMesh3D, NavPathResult3D, NavPathStatus3D, NavQueryOptions3D};
 

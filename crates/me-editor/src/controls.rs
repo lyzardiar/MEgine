@@ -85,7 +85,7 @@ impl EditorInputController {
         if state.script_debug.paused.is_some() || self.motion_polygon_vertices(tree, state, app) { return; }
         if crate::inspector_panel::line_renderer_2d::scene::motion(state, app, tree, self.cursor_px,
             self.active_drag.is_none() && !self.space_held && !self.modifiers.alt_key(), self.modifiers.shift_key()) { return; }
-        if crate::inspector_panel::trail::motion(state, x) { return; }
+        if crate::nav_actions::scrub_motion(state, x, self.modifiers.shift_key()) || crate::inspector_panel::trail::motion(state, x) { return; }
         if crate::inspector_virtual_camera_2d::motion(state, x) || crate::inspector_camera_stack_2d::motion(state, self.cursor_px) || crate::inspector_graphic_effects::pointer_move(state, app, x) { return; }
         if crate::inspector_components::physics_3d::joint_tool::motion(state, app, self.cursor_px, self.modifiers.control_key(), self.modifiers.shift_key()) || crate::physics_2d::joints_gizmo::motion(state, app, self.cursor_px, self.modifiers.shift_key()) { return; }
         if crate::inspector_panel::tile_inspector_actions::input::motion(state, tree, self.cursor_px) { return; }
@@ -296,7 +296,7 @@ impl EditorInputController {
         let preview_3d = state.particle_preview.is_3d();
         use crate::inspector_panel::line_renderer_2d::scene as line;
         if button == MouseButton::Left && btn_state.is_pressed() { line::begin_pointer_press(state); }
-        if button == MouseButton::Left && btn_state == ElementState::Released && line::release(state, app, self.cursor_px) { return; }
+        if button == MouseButton::Left && btn_state == ElementState::Released && (crate::nav_actions::finish_scrub(state, app, self.cursor_px[0], self.modifiers.shift_key()) || line::release(state, app, self.cursor_px)) { return; }
         if btn_state.is_pressed() && (button != MouseButton::Left || crate::controls_ctx::hover_name(tree, self.cursor_px[0], self.cursor_px[1]) != "scene_view") { line::blur(state); }
         if crate::state::audio::overlay::gizmos::pointer(state, app, tree, self.cursor_px, button, btn_state,
             self.active_drag.is_none() && !self.space_held && !self.modifiers.alt_key() && state.tile_brush.mode().is_none() && state.script_debug.paused.is_none(), self.modifiers.shift_key()) { return; }
@@ -911,7 +911,7 @@ impl EditorInputController {
             handle_unity_command(&name, state, app, renderer.as_deref_mut());
             return;
         }
-        if crate::inspector_components::physics_3d::is_attachment(&name) && crate::inspector_components::physics_3d::command(&name, state, app) { state.close_menus(); return; }
+        if crate::nav_actions::begin_scrub(state, app, &name, self.cursor_px[0]) || matches!(name.as_str(), "NavAddSurfaceBtn" | "NavAddAgentBtn") && crate::nav_actions::command(&name, state, app, renderer.as_deref()) { return; } else if crate::inspector_components::physics_3d::is_attachment(&name) && crate::inspector_components::physics_3d::command(&name, state, app) { state.close_menus(); return; }
         let keep_group_menu = state.open_menu == OpenMenu::Component && matches!(name.as_str(), crate::inspector_canvas_group_actions::ADD | "Add2D_Shadow" | "Add2D_Outline" | "Add2D_DragSource" | "Add2D_DropZone");
         let keep_audio_menu = crate::state::audio::input::is_popup(state.open_menu) && name.starts_with("Audio") || matches!(name.as_str(), "AddComp_AudioSrc" | "AddComp_AudioLst");
         let keep_physics_menu = state.open_menu == OpenMenu::Component && matches!(name.as_str(), "P2Add_FixedJoint2D" | "P2Add_HingeJoint2D" | "P2AddPolygon" | crate::physics_2d::composite::ADD | crate::physics_2d::area_force::ADD);
@@ -987,7 +987,7 @@ impl EditorInputController {
             "CamPreset_Persp" => state.set_camera_preset("Persp", app),
             "game_view" => state.focus_panel = FocusPanel::Game,
             "scene_view" => {
-                if !self.space_held && !self.modifiers.alt_key() && self.active_drag.is_none() && joint_handle.is_none()
+                if !self.space_held && !self.modifiers.alt_key() && crate::nav_actions::pick(state, app, self.cursor_px, rect, self.modifiers.shift_key(), self.modifiers.control_key(), renderer.as_deref()) { return; } else if !self.space_held && !self.modifiers.alt_key() && self.active_drag.is_none() && joint_handle.is_none()
                     && crate::inspector_panel::line_renderer_2d::scene::press(state, app, self.cursor_px, rect, self.modifiers.shift_key())
                 {
                     crate::inspector_panel::line_renderer_2d::scene::reveal_selection(state, tree);

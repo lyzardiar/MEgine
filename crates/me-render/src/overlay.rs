@@ -294,7 +294,7 @@ impl EditorOverlayRenderer {
         }
         let mut lines: Vec<LineVertex> = Vec::with_capacity(1024);
         let mut solids: Vec<SolidVertex> = Vec::with_capacity(4096);
-        let show_nav = desc.show_gizmos && depth_view.is_some() && (desc.navmesh_gizmo.is_some() || desc.nav_agent_gizmo.is_some());
+        let show_nav = depth_view.is_some() && (desc.navmesh_gizmo.is_some() || desc.nav_agent_gizmo.is_some());
 
         // 1. Depth-tested helper lines: unoccluded Unity Selection Orange real AABB.
         let sel_bounds = desc.selection_aabb.unwrap_or(([-0.51; 3], [0.51; 3]));

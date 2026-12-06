@@ -4,11 +4,12 @@ mod object;
 mod surface;
 
 pub(crate) use surface::build_surface;
+pub(crate) use object::refresh as refresh_object;
 
 use crate::{canvas_binding_ui::wrapped_label, insp_widgets, kit, nav_actions, state::EditorState, theme_ext::{hex, pk}, tool_state::FocusedInput};
 use me_app::App;
 use me_ecs::Entity;
-use me_scene::{NavMeshAssetStatus3D, NavMeshRegistry3D, NavMeshSurface3D, NavPathResult3D, NavPathStatus3D};
+use me_scene::{NavMeshAssetStatus3D, NavMeshRegistry3D, NavPathResult3D, NavPathStatus3D};
 use me_ui::{Align, FlexDir, FontKind, UiNodeId, UiStyle, UiTree, WidgetKind};
 
 const COMPLETE_COLOR: [f32; 4] = hex(0x57E389);
@@ -27,7 +28,7 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, w: f32, h
     ] {
         let active = state.nav.tab == tab;
         let node = button(tree, state, tabs, id, title, true, active, if active { pk::PINK } else { pk::TEXT });
-        tree.get_mut(node).unwrap().style.height = Some(24.0);
+        tree.set_style(node, UiStyle { height: Some(24.0), ..tree.get(node).unwrap().style });
     }
     tree.add_child(root, tabs);
     let divider = kit::hline(tree, "NavTabs::divider");
@@ -56,10 +57,13 @@ fn preview(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNodeId, 
         ("NavPreviewGoal", "Target XYZ", nav.goal.to_array(), "NavPreviewUseGoal"),
         ("NavPreviewExtents", "Query Extents XYZ", nav.options.query_extents, ""),
     ] {
-        vector(tree, state, parent, None, prefix, title, value, w, editable);
+        vector(tree, state, parent, None, prefix, title, value, w, editable, false);
         if !use_selected.is_empty() { button(tree, state, parent, use_selected, "Use Selected", editable && state.selected.is_some(), false, pk::TEXT); }
     }
     toggle(tree, state, parent, "NavPreviewAllowPartialToggle", "Allow Partial", nav.options.allow_partial, editable);
+    if let Some(error) = nav.error.as_deref().filter(|_| nav.error_field.as_deref().is_some_and(|field| field.starts_with("NavPreview"))) {
+        wrapped_label(tree, parent, "NavPreviewError", error, pk::ERR, w - 20.0);
+    }
     if !nav.enabled { return; }
     wrapped_label(tree, parent, "NavPreviewPickHelp::lbl", "Scene pick · Shift+click Start · Ctrl+click Target", pk::MUTED, w - 20.0);
     let registry = app.world.get_resource::<NavMeshRegistry3D>();
@@ -98,10 +102,10 @@ pub(crate) fn overlay(tree: &mut UiTree, app: &App, state: &EditorState, parent:
     if !nav_actions::visible(app, state) || w < 76.0 || h < 50.0 { return; }
     let width = (w - 16.0).min(278.0);
     let bar = kit::row(tree, "NavSceneOverlayBar", 28.0, 3.0, [4.0, 4.0]);
-    tree.get_mut(bar).unwrap().style = UiStyle {
+    tree.set_style(bar, UiStyle {
         width: Some(width), absolute_pos: Some([w - width - 8.0, h - 36.0]), overlay: true,
         corner_radius: 0.0, fill_color: pk::FLOAT_BG, border_color: pk::INPUT_BORDER, border_width: 1.0, ..tree.get(bar).unwrap().style
-    };
+    });
     for (id, title, checked) in [
         ("NavOverlayMeshToggle", if width < 200.0 { "Mesh" } else { "NavMesh" }, state.nav.mesh),
         ("NavOverlayIslandsToggle", "Islands", state.nav.islands),
@@ -110,10 +114,10 @@ pub(crate) fn overlay(tree: &mut UiTree, app: &App, state: &EditorState, parent:
     tree.add_child(parent, bar);
     if app.world.get_resource::<NavMeshRegistry3D>().is_some_and(|registry| registry.status == NavMeshAssetStatus3D::StaleGeometry) {
         let stale = kit::row(tree, "NavSceneStaleBar", 28.0, 4.0, [4.0, 4.0]);
-        tree.get_mut(stale).unwrap().style = UiStyle {
+        tree.set_style(stale, UiStyle {
             width: Some(width), absolute_pos: Some([w - width - 8.0, 10.0]), overlay: true, corner_radius: 0.0,
             fill_color: pk::FLOAT_BG, border_color: pk::WARN, border_width: 1.0, ..tree.get(stale).unwrap().style
-        };
+        });
         let msg = kit::text_grow(tree, "NavSceneStaleBar::lbl", "⚠ Out of Date", 12.0, pk::WARN, FontKind::Sans);
         tree.add_child(stale, msg);
         button(tree, state, stale, "NavSceneQuickRebakeBtn", "Rebake", !state.is_playing, false, pk::WARN);
@@ -132,11 +136,13 @@ pub(super) fn gate(tree: &mut UiTree, node: UiNodeId, enabled: bool) {
 #[allow(clippy::too_many_arguments)]
 pub(super) fn button(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, id: &str, title: &str, enabled: bool, active: bool, color: [f32; 4]) -> UiNodeId {
     let node = kit::text_btn(tree, state, id, None, title, false, 26.0, true, active, if enabled { color } else { pk::DIM });
-    let style = &mut tree.get_mut(node).unwrap().style;
-    style.width = if tree.get(parent).unwrap().style.direction == FlexDir::Row { Some(0.0) } else { None };
+    let row = tree.get(parent).unwrap().style.direction == FlexDir::Row;
+    let mut style = tree.get(node).unwrap().style;
+    style.width = row.then_some(0.0);
     style.flex_grow = 1.0;
     style.corner_radius = 0.0;
     style.clip_children = true;
+    tree.set_style(node, style);
     gate(tree, node, enabled);
     tree.add_child(parent, node);
     node
@@ -149,9 +155,12 @@ pub(super) fn toggle(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, i
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn number(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, owner: Option<Entity>, id: &str, title: &str, value: f32, w: f32, editable: bool) {
-    let row = if w < 280.0 {
+    let scrub = editable && id.starts_with("NavAgent_");
+    let row = if w < 280.0 || scrub {
         let row = tree.spawn(format!("{id}::row"), WidgetKind::Panel, UiStyle { direction: FlexDir::Column, gap: 2.0, ..Default::default() });
-        let label = kit::text(tree, format!("{id}::lbl"), title, 12.0, pk::TEXT, FontKind::Sans, None);
+        let label = if scrub {
+            kit::text_btn(tree, state, &format!("NavScrub_{id}"), None, title, false, 22.0, true, false, pk::TEXT)
+        } else { kit::text(tree, format!("{id}::lbl"), title, 12.0, pk::TEXT, FontKind::Sans, None) };
         tree.add_child(row, label);
         tree.add_child(parent, row);
         row
@@ -160,12 +169,13 @@ pub(super) fn number(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, o
     };
     let input = insp_widgets::field_box(tree, id, editable && state.hovered == id);
     let focused = editable && state.focused_input == FocusedInput::InspectorCanvas && state.nav.field_owner == owner && state.numeric_field.as_deref() == Some(id);
-    let invalid = state.nav.error_field.as_deref() == Some(id) && state.nav.field_owner == owner;
-    let style = &mut tree.get_mut(input).unwrap().style;
+    let invalid = state.nav.error_field.as_deref() == Some(id);
+    let mut style = tree.get(input).unwrap().style;
     style.height = Some(24.0);
     style.clip_children = true;
     if w < 280.0 { style.width = None; style.flex_grow = 0.0; }
     if invalid { style.border_color = pk::ERR; } else if focused { style.border_color = pk::PINK; }
+    tree.set_style(input, style);
     let value = if focused {
         tree.spawn(format!("{id}::draft"), WidgetKind::TextInput { value: state.numeric_draft.clone(), placeholder: String::new(), focused: true, ime_preedit: state.ime_preedit.clone() },
             UiStyle { flex_grow: 1.0, width: Some(0.0), height: Some(22.0), text_color: pk::HI, font_size: 12.0, ..Default::default() })
@@ -176,11 +186,11 @@ pub(super) fn number(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, o
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(super) fn vector(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, owner: Option<Entity>, prefix: &str, title: &str, values: [f32; 3], w: f32, editable: bool) {
+pub(super) fn vector(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, owner: Option<Entity>, prefix: &str, title: &str, values: [f32; 3], w: f32, editable: bool, inspector: bool) {
     wrapped_label(tree, parent, &format!("{prefix}::title"), title, pk::TEXT, w - 20.0);
     let target = if w < 240.0 { parent } else {
         let row = kit::row(tree, format!("{prefix}::axes"), 44.0, 4.0, [0.0, 0.0]);
-        tree.get_mut(row).unwrap().style.align_items = Some(Align::Stretch);
+        tree.set_style(row, UiStyle { align_items: Some(Align::Stretch), ..tree.get(row).unwrap().style });
         tree.add_child(parent, row);
         row
     };
@@ -190,6 +200,18 @@ pub(super) fn vector(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, o
             tree.add_child(target, col);
             col
         };
-        number(tree, state, parent, owner, &format!("{prefix}_{axis}"), axis, value, 200.0, editable);
+        let field = format!("{prefix}_{axis}");
+        let field = if let Some(entity) = owner.filter(|_| inspector) { format!("{field}@{}", entity.to_bits()) } else { field };
+        number(tree, state, parent, owner, &field, axis, value, 200.0, editable);
     }
+}
+
+pub(crate) fn register_focus(tree: &UiTree, state: &EditorState) {
+    let mut fields: Vec<_> = tree.iter().filter(|(_, node)| matches!(node.kind, WidgetKind::Button { .. }) && nav_actions::is_field(&node.name))
+        .map(|(_, node)| (&node.name, node.computed_rect)).collect();
+    fields.sort_by(|a, b| a.1.y.total_cmp(&b.1.y).then(a.1.x.total_cmp(&b.1.x)));
+    *state.nav.focus_order.borrow_mut() = fields.into_iter().map(|(name, _)| name.clone()).collect();
+    let limit = crate::workspace::find_rect(tree, "NavPanelContent").zip(crate::workspace::find_rect(tree, "NavPanelScroll"))
+        .map_or(0.0, |(body, scroll)| (body.height - scroll.height).max(0.0));
+    state.nav.scroll_max.set(limit);
 }

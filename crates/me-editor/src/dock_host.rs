@@ -38,7 +38,7 @@ pub fn panel_icon(id: &str) -> (char, [f32; 4]) {
         "console" => (ic::TERMINAL, pk::INFO),
         "inspector" => (ic::SETTINGS, pk::IC_MESH),
         "lighting" => (ic::SUN, pk::IC_LIGHT),
-        "ai_navigation" => (ic::NAVIGATION, pk::IC_LIGHT),
+        "ai_navigation" => (ic::LAYERS, pk::IC_LIGHT),
         "profiler" => (ic::ACTIVITY, pk::WARN),
         "audio_mixer" => (ic::MUSIC, pk::IC_AUDIO),
         "frame_debugger" => (ic::LAYERS, pk::IC_CANVAS),

@@ -856,8 +856,13 @@ fn main() {
         return;
     }
     if args.iter().any(|arg| matches!(arg.as_str(), "--verify-static-navmesh-3d" | "--bake-static-navmesh-3d-fixture")) {
-        if let Err(error) = headless_nav3d::run(&args) { eprintln!("Static 3D navigation: {error}"); std::process::exit(1); }
-        return Ok(());
+        let result = std::thread::Builder::new().name("static-navmesh-3d".into()).stack_size(16 * 1024 * 1024)
+            .spawn(move || headless_nav3d::run(&args).map_err(|error| error.to_string()))
+            .map_err(|error| error.to_string())
+            .and_then(|worker| worker.join().map_err(|_| String::from("navigation worker panicked")))
+            .and_then(|result| result);
+        if let Err(error) = result { eprintln!("Static 3D navigation: {error}"); std::process::exit(1); }
+        return;
     }
     if args.iter().any(|arg| arg == "--verify-reverse-tab-fixed-step") {
         if !args.iter().any(|arg| arg == "--nographics") { eprintln!("--verify-reverse-tab-fixed-step requires --nographics"); std::process::exit(1); }

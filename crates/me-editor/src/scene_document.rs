@@ -195,6 +195,8 @@ impl EditorState {
     pub(crate) fn reset_scene_editor_state(&mut self, app: &mut App) {
         crate::inspector_panel::line_renderer_2d::reset(self);
         self.skin2d.brush.exit();
+        crate::nav_actions::finish_field(self, app, false);
+        self.nav.reset_document();
         self.lod_views = Default::default();
         crate::inspector_sprite_mask::cancel_authoring(self);
         crate::inspector_camera_stack_2d::cancel(self);
