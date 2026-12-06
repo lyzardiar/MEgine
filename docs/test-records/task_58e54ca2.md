@@ -39,3 +39,13 @@
 `CARGO_TARGET_DIR=G:/work/github/MEgine/target cargo test --locked --offline -q -p me-cli --bin me-cli navmesh_package` 退出 0，2 通过（`cross-package-tests.log`）；覆盖三端打包载荷、GUID 移动与坏引用预检，非实际 Web/APK 启动。
 
 未完成项：完整跨包平台启动、以上列明的未覆盖子项；不能将本批作为完整 N1～N5／NVU-01～12 放行。业务源码未修改，交付仅本记录。
+
+## 返工核对（2026-12-06）
+
+`origin/rewrite/v2` 当前为 `232dd233d54e5a46aac12187694c50bfd1473d18`，已包含 `44f3bf0`，但两者 Editor、Player、Scene 源码存在差异；上述结果只归属 `44f3bf0`，不能冒充当前主干候选。当前主干尚无匹配冻结候选，本轮未重新构建，不能放行 `task_2ee1321f`。
+
+封门返工旧报告的生成命令和退出码未保存，且 `rework/sealed-pkg/me-player.exe` SHA-256 为 `a8d9ad1097b6b5b8e9e9e63f74f5fa58be5c9cd2b8e19ce980223633fd8e01ad`，不同于 `44f3bf0` 的 Player；旧报告不能归属该候选。本轮直接指定 `G:/work/github/MEgine/tmp/shared-release-candidates/44f3bf0/me-player.exe`，分别以 `--project D/rework/sealed` 和 `--project D/rework/sealed-pkg` 加 `--width 1024 --height 768 --frames 190 --headless-capture D/rework/recheck-<source|cooked>.png --nav-state-report D/rework/recheck-<source|cooked>.ron --nav-query-plan D/rework/sealed-query.ron` 回放，两次退出 0。源和 Cook 查询均为 `Unreachable`、`end_poly: None`、`waypoints: []`。报告中的代理仍是 N1，处于 Moving，不能证明 N2-B 的 setDestination 后 Stopped 和零速度，须补充目标代理回放。
+
+现有 Editor 七帧报告 `D/rework/editor/editor-nav-state.txt` 只有位置和速度，没有四元数，Editor/Player 旋转误差无法计算；N4-B2 只有查询，没有跟随遥测。`crates/me-editor/src/headless_nav3d/replay.rs:285` 验证 F91 零速原位，但第 286 行停止播放后才进行故障修复，第 302 行 Bake 不能证明同会话恢复移动，也未计数去重 WARN。缺件 CLI 退出 3、原记录中的侧车门禁继续有效。NVU 表格其余未覆盖项仍须补验；P2～P5 尚无完整双分辨率判定。此前保留的 me-scene 13 项通过不等于本次候选的运行验收。
+
+平台入口实测发起 `crew-build -- G:/work/github/MEgine/tmp/shared-release-candidates/44f3bf0/me-cli.exe build D/rework/editor/project --target web-wasm --out D/rework/platform/web`，受管队列等待其他任务，尚无退出码，后取消本次排队；APK 同样入口为 `--target android-apk --out D/rework/platform/apk`，本轮未执行。历史 `D/rework/platform/{web-build,apk-build}.log` 仅有排队提示，不能证明构建或实际启动。WebGPU 与 APK 启动均未通过验收。
