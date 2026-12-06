@@ -160,6 +160,7 @@ pub fn handle_unity_command(
         || crate::sprite_importer::handle_command(name, state, app)
         || crate::sprite_atlas_ui::handle_command(name, state)
         || crate::inspector_skin2d::command(name, state, app)
+        || crate::inspector_ik2d::command(name, state, app)
         || state.canvas_control_menu(app, name) || crate::inspector_2d_actions::handle_command(name, state, app)
         || handle_tool_command(name, state, app)
     {
@@ -258,6 +259,7 @@ pub fn handle_unity_command(
         }
         "SceneNavFlowBtn" => { state.canvas_nav.visualize = !state.canvas_nav.visualize; }
         "Scene2DBtn" => {
+            crate::inspector_ik2d::cancel(state, app); crate::scene_ik2d_overlay::finish(state, app, false);
             state.canvas_nav.pick = None;
             state.skin2d.brush.exit();
             state.scene_is_2d = !state.scene_is_2d;
@@ -267,6 +269,7 @@ pub fn handle_unity_command(
         "ToggleGizmosBtn" => state.show_gizmos = !state.show_gizmos,
         "CamPreset_Iso" => {
             if state.scene_is_2d {
+                crate::inspector_ik2d::cancel(state, app); crate::scene_ik2d_overlay::finish(state, app, false);
                 state.skin2d.brush.exit();
                 state.tile_brush.deactivate("Scene 2D closed");
                 crate::polygon_vertices::close(state);

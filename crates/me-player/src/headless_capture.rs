@@ -58,6 +58,7 @@ fn despawn_drag_fixture_source(world: &mut World) -> bool {
 }
 
 pub(crate) fn capture(app: &mut App, project: &Path, scene: Option<&Path>, legacy: Option<&Path>, script_entry: Option<String>, options: &Options) -> Result<(), String> {
+    let nav_queries = crate::nav_state_report::read_queries(options.nav_query_plan.as_deref())?;
     if let Some((input, output)) = &options.localization_replay {
         return crate::localization_replay::run(app, project, script_entry, options, input, output);
     }
@@ -146,6 +147,9 @@ pub(crate) fn capture(app: &mut App, project: &Path, scene: Option<&Path>, legac
     };
     sample_follow(app, &canvas)?;
     let mut fixed_steps = 0u64;
+    let mut navigation = if options.nav_state_report.is_some() {
+        Some(crate::nav_state_report::Report::begin(&mut app.world, scene, project, nav_queries)?)
+    } else { None };
     let mut particle_frames = Vec::new();
     let mut sample_particles = |app: &App, frame| -> Result<(), String> {
         if options.particle_2d_collision_report.is_some() {
@@ -172,6 +176,10 @@ pub(crate) fn capture(app: &mut App, project: &Path, scene: Option<&Path>, legac
         if let Some(lifecycle) = follow_lifecycle.as_mut() { lifecycle.before_step(app, step)?; }
         if let Some(events) = animator_events.as_mut() { events.before_step(app, step)?; }
         fixed_steps += u64::from(canvas.tick_fixed_preparing_canvas(app, |app| { presentation.sync_canvas_mask_assets(app); }));
+        if let Some(report) = &mut navigation {
+            if fixed_steps != u64::from(step) { return Err(format!("Player did not reach navigation fixed step F{step}")); }
+            report.sample(&mut app.world, fixed_steps, u64::from(options.frames))?;
+        }
         if probe_animator && fixed_steps != u64::from(step) { return Err(format!("Player did not reach animator fixed step F{step}")); }
         sample_follow(app, &canvas)?;
         sample_particles(app, fixed_steps)?;
@@ -298,6 +306,10 @@ pub(crate) fn capture(app: &mut App, project: &Path, scene: Option<&Path>, legac
     if let (Some(path), Some(report)) = (&options.particles_3d_report, particles_3d) {
         report.write(path)?;
         println!("Particle 3D Player report F0..F{fixed_steps} -> {}", path.display());
+    }
+    if let (Some(path), Some(report)) = (&options.nav_state_report, navigation) {
+        report.write(path)?;
+        println!("Navigation Player report F0..F{fixed_steps} -> {}", path.display());
     }
     if let (Some(path), Some(report)) = (subemitter_path, subemitters) {
         let file = std::fs::File::create(&path).map_err(|err| format!("create report {}: {err}", path.display()))?;

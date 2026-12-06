@@ -41,6 +41,7 @@ pub(crate) fn binding_name(binding: &Binding) -> &'static str {
 
 pub(crate) fn picker_entries(state: &EditorState, app: &App) -> Vec<MenuEntry> {
     let Some(picker) = state.canvas_picker.as_deref() else { return Vec::new() };
+    if let Some(entries) = crate::inspector_ik2d::picker_entries(state, app, picker) { return entries; }
     if let Some(entries) = crate::inspector_canvas_sprite_swap::picker_entries(state, app, picker) { return entries; }
     if picker == aspect::PICK { return aspect::picker_entries(state, app); }
     if picker == text_overflow::PICK { return text_overflow::entries(state, &app.world); }
@@ -465,6 +466,7 @@ pub(crate) fn commit_field(state: &mut EditorState, app: &mut App) {
     if crate::physics_2d::commit_field(state, app, true) { return; }
     state.focused_input = FocusedInput::None;
     let Some(field) = state.numeric_field.take() else { return };
+    if crate::inspector_ik2d::input::commit_field(state, app, &field) { return; }
     let replace = std::mem::take(&mut state.canvas_replace_draft);
     if controls::SOFTNESS.contains(&field.as_str()) {
         state.ime_preedit.clear();

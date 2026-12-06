@@ -2,6 +2,7 @@
 
 mod agent;
 mod bake;
+pub mod evidence;
 mod geometry;
 pub(crate) mod registry;
 #[cfg(test)]

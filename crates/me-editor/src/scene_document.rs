@@ -193,6 +193,7 @@ impl EditorState {
     }
 
     pub(crate) fn reset_scene_editor_state(&mut self, app: &mut App) {
+        crate::inspector_ik2d::reset_console(&mut app.world);
         crate::inspector_panel::line_renderer_2d::reset(self);
         self.skin2d.brush.exit();
         crate::nav_actions::finish_field(self, app, false);
@@ -295,6 +296,7 @@ impl EditorState {
     }
 
     pub fn save_current_scene(&mut self, app: &mut App) {
+        if crate::inspector_ik2d::cancel(self, app) | crate::scene_ik2d_overlay::finish(self, app, false) { return; }
         if self.is_playing {
             self.log("WARN", "Cannot save scene during Play Mode; exit Play Mode first");
             return;

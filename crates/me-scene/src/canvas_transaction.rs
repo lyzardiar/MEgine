@@ -454,6 +454,7 @@ impl CommittedTransaction {
         self.spawned_entities.iter_mut().for_each(|entity| rebind_entity(entities, entity));
         for op in &mut self.forward_ops {
             match op {
+                SceneOp::CreateSpriteIkTarget2D { host_bits, .. } => rebind_bits(host_bits),
                 SceneOp::Spawn { .. } | SceneOp::SpawnParticle2D { .. } | SceneOp::SpawnPhysics3D { .. }
                 | SceneOp::SetPhysicsSettings2D(_) | SceneOp::SetPhysicsSettings3D(_) => {}
                 SceneOp::SpawnGltfModel { parent, .. } | SceneOp::SpawnCameraFollow2D { parent, .. } => {
@@ -547,6 +548,7 @@ impl InverseOp {
         let rebind = |entity: &mut Entity| rebind_entity(entities, entity);
         match self {
             Self::RestorePrefabNode(snapshot) => rebind(&mut snapshot.entity),
+            Self::RemoveCreatedSpriteIkTarget(created) => created.rebind(entities, stable_ids),
             Self::RestorePrefabOverrides(entity, _) => rebind(entity),
             Self::RestorePrefabInstance(instance) => instance.operations.iter_mut().for_each(|op| op.rebind(entities, stable_ids)),
             Self::RestorePrefabLinks(links) => {

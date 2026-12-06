@@ -11,6 +11,7 @@ mod cook;
 mod export;
 mod font_pack;
 mod localization_pack;
+mod navmesh_pack;
 mod package_output;
 mod package_scenes;
 mod render_texture_pkg;

@@ -605,7 +605,7 @@ pub(super) fn apply_tracked(
 
 pub(super) fn replay(
     world: &mut World, op: &SceneOp, replay: Option<&PrefabReplay>, spawned: &mut Vec<Entity>,
-    effects: &mut super::PatchEffects, inverse: &mut Vec<InverseOp>,
+    effects: &mut super::PatchEffects, inverse: &mut Vec<InverseOp>, spawned_record_ids: &[Option<me_ecs::SceneRecordId>],
 ) -> Result<(), TxError> {
     match replay {
         Some(PrefabReplay::Skip) => {}
@@ -624,7 +624,10 @@ pub(super) fn replay(
             inverse.push(apply_native(world, op, spawned, effects)?);
             for (entity, fields) in updates { inverse.push(set_overrides(world, *entity, fields.clone())?); }
         }
-        None => inverse.push(apply_native(world, op, spawned, effects)?),
+        None => inverse.push(match op {
+            SceneOp::CreateSpriteIkTarget2D { host_bits, solver_id, name, local } => super::sprite_ik_transaction::create_target(world, *host_bits, *solver_id, name, *local, spawned_record_ids.get(spawned.len()).copied().flatten(), spawned)?,
+            _ => apply_native(world, op, spawned, effects)?,
+        }),
     }
     Ok(())
 }
