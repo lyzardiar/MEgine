@@ -18,7 +18,12 @@
 | Debug Editor CPU 回放 | 首轮退出 1，200 px 栏内 `NavField_AgentRadius` 实测 14 px。改用 `UiTree::set_style` 后，200 px 几何、焦点屏蔽、单笔 Undo/Redo 和 2048 拦截通过。第二轮退出 1，N2-A 实测 `17.817062 m`，规格 `17.662385 m`。N1 实测 `11.235487 m`。N3 查询状态依次为 `Complete / Complete / InvalidTarget / Unreachable`，N4 为 `Unreachable / Partial`。 |
 | Debug CPU 分段回放 | N2-A 额外途经 `(-16.2, 0, -2.2)`，南门通行，精确长度未达规格。N1 在 F183 到达 `(3.934149, 0, -0.075258)`，Stop 还原位姿和 dirty 标记。N4 部分路径停在 `X=9.299999 m`，速度为 0。F91 热删当步急停通过。 |
 | 隔离工程重复烘焙 | 退出 0。二进制与 `.meta` 的 SHA-256 均逐字节一致。 |
-| `git merge-tree --write-tree origin/rewrite/v2 HEAD` | `3408b42` 对 `915a81b` 合入预检退出 0。 |
+| 合并 `ba47efd` 后 Debug GPU 回放 | 退出 1，仅 N2-A 精确弧长、P6 基准地面灰度失败。GPU 为 Radeon RX 6800 XT，Vulkan。 |
+| `git merge-tree --write-tree origin/rewrite/v2 HEAD` | 修复与 Sprite IK 的菜单冲突后，`3346dac` 对 `ba47efd` 合入预检退出 0。 |
+
+合并后 Editor 回放通过的断言包括六种 Bake 状态横幅、Shift／Ctrl 场景拾取及预览状态、N2-B 封门与保 GUID 重烘、N3 坡面和矮梁查询、N4 部分路径、N1 双分辨率代理色点和 Play／Pause／Step／Stop、N5 热删 F91 急停及缺件／校验损坏／异版的原位恢复。Object 离屏断言覆盖失活源，完整 `F-01..F-14` 归入后续批次。
+
+`1280×720` 和 `1024×768` 采样一致。P1 Scene 红墙 `[223,49,62]`，P6 Scene 蓝网 `[122,153,195]`。P6 Game 和关闭覆盖层的参考均为 `[143,150,163]`，逐图 MAE 为 `0.000000`。参考地面 `|B-R|=20`，规格上限为 12。Game（Gizmos 开启）、Preview3D 和辅助 RenderTexture 的导航描述隔离断言通过。N2-A 弧长偏差 `+0.154677 m`，P6 灰度偏差 `+8`，两项均保持严格失败。
 
 ## 回放和批次范围
 
@@ -30,3 +35,5 @@ cargo run -q -p me-editor -- --nographics --verify-static-navmesh-3d tmp/docs-ar
 ```
 
 `--verify-static-navmesh-3d` 支持附加 `--nav-cpu-only`，用于单独复现事务、查询和 Play 回放。
+
+离屏产物位于 `tmp/docs-artifacts/task_60af40fb/`，包括 `project/`、`editor-nav-state.txt` 和双分辨率帧图。后续批次验证共享 Release 上的 Cook 缺件退出 3、Player 轨迹与图像对账、完整 Object 诊断矩阵和覆盖层视觉样式。
