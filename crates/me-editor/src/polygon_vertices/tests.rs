@@ -125,7 +125,7 @@ fn polygon_vertices_pc06_real_route_draft_transaction_and_invalid_rollback() {
     let before = editor.history();
     editor.begin(&tree, HandleId::Vertex(5));
     editor.motion(&tree, editor.world_point([5.0, 2.0]));
-    let error = PolygonError::IntersectingEdges { edges: [1, 4] };
+    let error = VertexError::Polygon(PolygonError::IntersectingEdges { edges: [1, 4] });
     assert_eq!(editor.model().error, Some(error));
     assert_eq!(editor.points(), committed);
     let invalid = editor.scene();
@@ -153,7 +153,7 @@ fn polygon_vertices_pc06_real_route_draft_transaction_and_invalid_rollback() {
 fn polygon_vertices_pc03_repairs_authored_indices_and_hides_degenerate_handles() {
     let mut editor = Editor::new(&[[0., 0.], [2., 2.], [0., 2.], [2., 0.]]);
     let tree = editor.scene();
-    assert_eq!(editor.status().error, Some(PolygonError::IntersectingEdges { edges: [0, 2] }));
+    assert_eq!(editor.status().error, Some(VertexError::Polygon(PolygonError::IntersectingEdges { edges: [0, 2] })));
     assert_intersection(&tree, editor.world_point([1.0, 1.0]), ["E0", "E2"]);
     assert!(editor.status().active && editor.status().can_toggle);
     editor.begin(&tree, HandleId::Vertex(1));

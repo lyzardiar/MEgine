@@ -4,6 +4,7 @@
 pub mod anim2d;
 pub mod clip;
 pub mod controller;
+pub mod ik2d;
 pub mod skeleton;
 
 pub use me_base::JointPose2D;

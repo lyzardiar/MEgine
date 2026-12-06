@@ -366,13 +366,14 @@ def check_contract(root):
     archive = (root / "crates/me-scene/src/format.rs").read_text(encoding="utf-8")
     tracks = (root / "crates/me-anim/src/anim2d/track.rs").read_text(encoding="utf-8")
     errors = []
-    if f"SCENE_SCHEMA_VERSION: u32 = {SCENE_VERSION};" not in archive or "pub sprite_ik_2d:" not in archive:
-        errors.append(f"scene schema {SCENE_VERSION} with sprite_ik_2d is missing")
+    schema = re.search(r"SCENE_SCHEMA_VERSION: u32 = (\d+);", archive)
+    if not schema or int(schema[1]) < SCENE_VERSION or "pub sprite_ik_2d:" not in archive:
+        errors.append(f"scene schema v{SCENE_VERSION} or later with sprite_ik_2d is missing")
     if not re.search(rf"(?m)^\s*{TARGET_TRACK}\s*\{{", tracks):
         errors.append(f"TrackKind2D::{TARGET_TRACK} is missing")
     if errors:
         raise SystemExit("Archive contract mismatch: " + ", ".join(errors))
-    print(f"archive fields present: scene v{SCENE_VERSION}, sprite_ik_2d, {TARGET_TRACK}")
+    print(f"archive fields present: scene v{schema[1]}, sprite_ik_2d, {TARGET_TRACK}")
 
 
 def main():

@@ -34,7 +34,7 @@ macro_rules! archived_scene_with_unit_listener {
             ui_outline: Option<UiOutline>,
             ui_button: Option<SerializedUiButton>,
             rigid_body_2d: Option<RigidBody2D>,
-            collider_2d: Option<Collider2D>,
+            collider_2d: Option<super::v33::ColliderV35>,
             tilemap_collider_2d: Option<SerializedTilemapCollider2D>,
             animation_player_2d: Option<SerializedAnimationPlayer2D>,
             layout_group: Option<UiLayoutGroup>,
@@ -130,7 +130,7 @@ macro_rules! archived_scene_with_unit_listener {
                     ui_outline: row.ui_outline,
                     ui_button: row.ui_button,
                     rigid_body_2d: row.rigid_body_2d,
-                    collider_2d: row.collider_2d,
+                    collider_2d: row.collider_2d.map(Into::into),
                     tilemap_collider_2d: row.tilemap_collider_2d,
                     animation_player_2d: row.animation_player_2d,
                     layout_group: row.layout_group,
@@ -184,6 +184,7 @@ macro_rules! archived_scene_with_unit_listener {
                     shared_sprite_skeleton_2d: row.shared_sprite_skeleton_2d,
                     localized_text,
                     camera_target_texture: None, ui_drag_source: None, ui_drop_zone: None, ui_virtual_list: None,
+                    sprite_ik_2d: None,
                 }
             }
         }

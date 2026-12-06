@@ -64,6 +64,78 @@ fn undo(editor: &mut Verification) -> Result { require(editor.state.undo(&mut ed
 
 fn snapshot(editor: &mut Verification) -> me_scene::SceneAsset { me_scene::capture_scene_document(&mut editor.app.world, "") }
 
+#[test]
+#[ignore = "targeted Virtual List empty-state offscreen and Inspector replay"]
+fn canvas_virtual_list_empty_state_offscreen() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let output = root.join("tmp/docs-artifacts/task_89c7c74e").join(me_project::unique_id().unwrap());
+    std::thread::Builder::new().stack_size(8 * 1024 * 1024).spawn(move || verify_empty_state(&root, &output).expect("Virtual List empty-state replay")).unwrap().join().unwrap();
+}
+
+#[cfg(test)]
+fn verify_empty_state(project: &Path, output: &Path) -> Result {
+    const TAG: &str = "scene_view::vl_empty_tag";
+    const BUTTON: &str = "Btn_VListSetDemoRows";
+    std::fs::create_dir_all(output)?;
+    let mut editor = open(project)?;
+    editor.state.dock.focus_or_open_tab(me_ui::DockTab::new("scene_view", "Scene", true), &["game_view"]);
+    editor.state.scene_is_2d = true;
+    let owner = replay::named(&mut editor.app.world, "Scroll_Root")?;
+    let viewport = replay::named(&mut editor.app.world, "Viewport")?;
+    let mut tree = editor.tree();
+    let (scene_id, scene) = tree.iter().find(|(_, node)| node.name == "scene_view").ok_or("missing Scene viewport")?;
+    let (tag_id, tag) = tree.iter().find(|(_, node)| node.name == TAG).ok_or("missing Scene empty-state tag")?;
+    let bounds = tag.computed_rect;
+    let slot = scene.computed_rect;
+    require(scene.children.contains(&tag_id) && tag.style.overlay && tag.style.hit_test_transparent, "empty-state tag must overlay Scene without taking input")?;
+    let frame = crate::rect_tool::viewport_frame(&mut editor.app, slot, &editor.state);
+    let local = frame.node(viewport).ok_or("missing list Viewport layout")?.local_rect;
+    let local_center = std::array::from_fn(|axis| (local.min[axis] + local.max[axis]) * 0.5);
+    let expected = crate::rect_tool_projection::node_point(&frame, viewport, local_center, None).ok_or("list Viewport center did not project")?;
+    require((expected - me_base::Vec2::from_array(center(bounds))).length() <= 1.0, format!("tag center {:?} differs from Viewport center {expected:?}", center(bounds)))?;
+
+    let scene_with = editor.capture_tree(&tree, None, &output.join("scene-with-capsule.png"))?;
+    tree.get_mut(scene_id).unwrap().children.retain(|id| *id != tag_id);
+    let scene_without = editor.capture_tree(&tree, None, &output.join("scene-without-capsule.png"))?;
+    let changed = scene_with.enumerate_pixels().filter(|&(x, y, pixel)| pixel != scene_without.get_pixel(x, y) && bounds.contains(x as f32 + 0.5, y as f32 + 0.5)).count();
+    require(changed > 100, format!("Scene capsule produced only {changed} changed pixels"))?;
+
+    let tree = crate::headless_canvas::author_reveal(&mut editor, BUTTON);
+    let banner = tree.iter().find_map(|(_, node)| (node.name == "Lbl_VListEmptyBanner").then_some(node)).ok_or("missing empty-state summary")?;
+    let WidgetKind::Label { text, .. } = &banner.kind else { return Err("empty-state summary is not text".into()); };
+    require(text.split_whitespace().collect::<Vec<_>>().join(" ") == "Empty State (N = 0) · Content H = 0.0 px · 0 Active / 0 Free Pooled" && banner.computed_rect.height > 0.0, "incorrect empty-state summary")?;
+    let initial = depth(&editor)?;
+    click(&mut editor, BUTTON)?;
+    require(editor.app.world.get::<me_scene::UiVirtualList>(owner).unwrap().item_count == 20 && depth(&editor)? == initial + 1, "demo button did not set 20 rows in one transaction")?;
+    require(rect(&mut editor, BUTTON).is_err(), "empty-state button persisted with 20 rows")?;
+    undo(&mut editor)?;
+    require(editor.app.world.get::<me_scene::UiVirtualList>(owner).unwrap().item_count == 0 && depth(&editor)? == initial, "one undo did not restore zero rows")?;
+    inspector_rect(&mut editor, BUTTON)?;
+
+    editor.state.dock.maximized = Some(me_ui::DockTab::new("game_view", "Game", true));
+    let game_bounds = rect(&mut editor, "game_view")?;
+    require(rect(&mut editor, TAG).is_err(), "Scene capsule exists in the Game view")?;
+    let game_selected = editor.capture(&output.join("game-selected.png"))?;
+    editor.state.select_entity(None, &editor.app);
+    let game_unselected = editor.capture(&output.join("game-unselected.png"))?;
+    let game_changed = game_selected.enumerate_pixels().filter(|&(x, y, pixel)| pixel != game_unselected.get_pixel(x, y) && game_bounds.contains(x as f32 + 0.5, y as f32 + 0.5)).count();
+    require(game_changed == 0, format!("Game selection changed {game_changed} viewport pixels"))?;
+
+    editor.state.select_entity(Some(owner), &editor.app);
+    crate::headless_canvas::set_narrow_inspector(&mut editor);
+    let button = rect(&mut editor, BUTTON)?;
+    let body = rect(&mut editor, "InspectorBody")?;
+    require(button.x >= body.x && button.x + button.width <= body.x + body.width, "demo button overflows the 200 px Inspector")?;
+    editor.state.insp_scroll = (editor.state.insp_scroll + center(button)[1] - center(body)[1]).max(0.0);
+    let tree = editor.tree();
+    let button = crate::controls_ctx::find_named_rect(&tree, BUTTON).ok_or("missing narrow demo button")?;
+    let [x, y] = center(button);
+    let hit = crate::controls::hover_name(&tree, x, y);
+    require(hit == BUTTON, format!("200 px Inspector demo button at ({x}, {y}) is covered by {hit:?}"))?;
+    println!("Scene capsule: {changed} changed pixels; Game: {game_changed}; Inspector click/undo: 0 -> 20 -> 0; demo button fits 200 px");
+    Ok(())
+}
+
 fn drag(editor: &mut Verification, field: &str, cancel: bool) -> Result {
     let point = center(inspector_rect(editor, field)?);
     editor.pointer(point, ElementState::Pressed);
