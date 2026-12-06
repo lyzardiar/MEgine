@@ -32,9 +32,10 @@ pub(super) fn run(output: &Path, setup: &str) -> Result {
     editor.app.world.insert_resource(crate::game_input::GameViewportMetrics { texture_limit: gpu.device.limits().max_texture_dimension_2d, dpi_scale: 1.0 });
     editor.state.gpu_label = crate::gpu_label(&gpu);
     let (_, paint) = editor.state.build_live_viewport_tree(&mut editor.app, size, |tree| compositor.collect_ui_paint(tree));
-    let (scene, game, preview) = compositor.prepare_viewports(&mut editor.app, &mut editor.state, &paint);
-    let slots = [scene.as_ref(), game.as_ref(), preview.as_ref()];
-    require(slots[usize::from(view == "game_view")].is_some(), format!("missing {view} offscreen slot"))?;
+    let (scene, preview, game) = compositor.prepare_viewports(&mut editor.app, &mut editor.state, &paint);
+    let selected_view = if view == "game_view" { &game } else { &scene };
+    require(selected_view.is_some(), format!("missing {view} offscreen slot"))?;
+    let slots = [scene.as_ref(), preview.as_ref(), game.as_ref()];
     let views: Vec<_> = slots.into_iter().enumerate().filter_map(|(id, slot)| slot.map(|(scene, w, h)| (id as u32, scene, *w, *h))).collect();
     let overlay = crate::overlay_cfg(&editor.app, &editor.state);
     let lod = compositor.plan_lod_views(&views, &mut editor.state);
