@@ -54,7 +54,9 @@ pub fn build(ui: &mut Ui<'_>, parent: UiNodeId, width: f32, height: f32, banner_
         rows = visible_rows(offset).collect();
     }
     ui.set_project_offset(offset);
-    if total == 0 && ui.state.snapshot.catalog.pinned_only {
+    if ui.state.projects_loading {
+        ui.label(list, "HubProjectsLoading", "Loading projects…", MUTED, 15.0, 30.0);
+    } else if total == 0 && ui.state.snapshot.catalog.pinned_only {
         let any_pinned = ui.state.snapshot.recent.iter().any(|row| row.entry.pinned);
         let message = if any_pinned { "No pinned projects match your search" } else { "No pinned projects yet" };
         ui.label(list, "HubNoMatch", message, TEXT, 15.0, 30.0);
@@ -95,7 +97,7 @@ fn toolbar(ui: &mut Ui<'_>, list: UiNodeId, narrow: bool, wrap: bool, gap: f32) 
     let checked = ui.state.snapshot.catalog.pinned_only;
     ui.action(tools, "HubPinnedOnly", UiStyle { width: Some(104.0), height: Some(27.0), flex_shrink: 0.0,
         corner_radius: 3.0, fill_color: if checked { SELECTED } else { CARD }, text_color: TEXT, ..Default::default() },
-        ui.state.state_error.is_none(), WidgetKind::Toggle { label: "Pinned Only".into(), checked });
+        !ui.state.projects_loading && ui.state.state_error.is_none(), WidgetKind::Toggle { label: "Pinned Only".into(), checked });
     let commands = if wrap {
         height += 30.0 + gap;
         ui.row(list, "HubProjectToolbarCommands", Some(30.0), CLEAR)

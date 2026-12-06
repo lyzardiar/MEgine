@@ -114,6 +114,7 @@ mod input_tests {
                 ProjectRow { entry: entry.clone(), project: Ok(project) },
                 ProjectRow { entry: missing, project: Err(ProjectError::new("ProjectMissing", "moved")) },
             ];
+            state.projects_loading = false;
             state.select(entry.root);
             state
         }

@@ -187,7 +187,13 @@ fn hpin_03_reads_unmodified_schema_one_and_restores_persisted_fields() {
     }).collect::<Vec<_>>().join("\n") + "\n\n";
     assert!(old.contains("schema_version: 1"));
     fs::write(&path, &old).unwrap();
-    let mut state = fixture.state();
+    let mut state = State::new(fixture.store.clone(), true);
+    let first_frame = crate::shell::build(&state, [1120, 720], 1.0, None);
+    assert!(first_frame.tree.iter().any(|(_, node)| node.name == "HubProjectsLoading"));
+    assert!(!first_frame.tree.iter().any(|(_, node)| node.name == "HubEmpty" || node.name == "HubNoMatch"));
+    assert!(!first_frame.actionable("HubPinnedOnly"));
+    assert_eq!(fs::read(&path).unwrap(), old.as_bytes());
+    finish_refresh(&mut state);
     assert!(!state.snapshot.catalog.pinned_only);
     assert!(state.snapshot.catalog.entries.iter().all(|entry| !entry.pinned));
     state.set_query("中文".into());
@@ -198,7 +204,12 @@ fn hpin_03_reads_unmodified_schema_one_and_restores_persisted_fields() {
     finish_refresh(&mut state);
     drop(state);
 
-    let state = fixture.state();
+    let mut state = State::new(fixture.store.clone(), true);
+    assert!(state.projects_loading);
+    finish_refresh(&mut state);
+    let layout = crate::shell::build(&state, [1120, 720], 1.0, None);
+    assert!(layout.actionable("HubPinnedOnly"));
+    assert!(layout.tree.iter().any(|(_, node)| node.name == "HubPinnedOnly" && matches!(node.kind, me_ui::WidgetKind::Toggle { checked: true, .. })));
     assert!(state.query.is_empty());
     assert!(state.snapshot.catalog.pinned_only);
     assert_eq!(names(&state), ["B"]);

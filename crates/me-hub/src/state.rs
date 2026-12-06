@@ -118,6 +118,7 @@ pub struct State {
     pub engine_menu: bool,
     pub row_menu: Option<PathBuf>,
     pub state_error: Option<ProjectError>,
+    pub projects_loading: bool,
     pub notice: String,
     pub modal_error: Option<ProjectError>,
     pub offset: usize,
@@ -155,9 +156,10 @@ impl State {
     pub fn new(store: Store, headless: bool) -> Self {
         let (tx, rx) = mpsc::channel();
         let state_error = store.load().err();
+        let projects_loading = state_error.is_none();
         let mut state = Self { store, snapshot: Snapshot::default(), page: Page::Projects, query: String::new(), selected: None,
             focus: String::new(), ime: ImeState::default(), replace_text: false, modal: None, add_menu: false, engine_menu: false,
-            row_menu: None, state_error, notice: String::new(), modal_error: None, offset: 0, detail: true, detail_offset: 0, headless,
+            row_menu: None, state_error, projects_loading, notice: String::new(), modal_error: None, offset: 0, detail: true, detail_offset: 0, headless,
             active: HashSet::new(), cache: cache::Cache::default(), offline: offline::Offline::default(), timeouts: HashSet::new(), diagnostics: HashMap::new(), requests: HashMap::new(),
             attempts: HashMap::new(), scene_overrides: HashMap::new(), scene_prompt_root: None, retry_engines: HashMap::new(),
             queued_retries: HashSet::new(), verifying_engines: false, verified_generation: 0, generation: 0, tx, rx };
@@ -249,6 +251,7 @@ impl State {
     }
 
     fn accept_refresh(&mut self, id: u64, snapshot: Result<Snapshot>) {
+        self.projects_loading = false;
         let verifying = std::mem::take(&mut self.verifying_engines);
         match snapshot {
             Ok(snapshot) => {
