@@ -3,7 +3,7 @@
 use crate::{args::Options, write_png};
 use me_app::App;
 use me_gpu::{GpuDevice, GpuDeviceConfig};
-use me_ui_bridge::{CanvasRuntime, canvas_event_trigger_replay::{Replay, SIZE, Step, Trace, edit_layout}, canvas_replay::{CanvasEvent, KeyPhase}};
+use me_ui_bridge::{CanvasRuntime, canvas_event_trigger_replay::{Replay, SIZE, Step, Trace, attach_replacement_slot, edit_layout}, canvas_replay::{CanvasEvent, KeyPhase}};
 use serde_json::json;
 use std::path::Path;
 
@@ -27,6 +27,10 @@ pub(super) fn run(app: &mut App, project: &Path, legacy: Option<&Path>, script_e
             match action {
                 Step::Sync => canvas.refresh(app),
                 Step::Layout { edits } => { edit_layout(&mut app.world, edits)?; canvas.refresh(app); }
+                Step::AttachReplacementSlot { target_id, missing_slot_id, same_asset_as_slot_id } => {
+                    attach_replacement_slot(&mut app.world, *target_id, *missing_slot_id, *same_asset_as_slot_id)?;
+                    canvas.refresh(app);
+                }
                 Step::Focused { focused: next } => {
                     focused = *next;
                     let event = if focused { CanvasEvent::FocusGained } else { CanvasEvent::FocusLost };
