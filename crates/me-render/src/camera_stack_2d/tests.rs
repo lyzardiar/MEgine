@@ -372,3 +372,37 @@ fn camera_stack_preserves_mixed_world_order_and_isolates_each_lightmap() {
     let mixed: Vec<_> = sources.into_iter().filter(|bits| [tile, middle_entity, particle].iter().any(|entity| entity.to_bits() == *bits)).collect();
     assert_eq!(mixed, [tile.to_bits(), middle_entity.to_bits(), particle.to_bits()]);
 }
+
+#[test]
+fn line_renderer_2d_camera_stack_routes_actual_submission() {
+    use crate::{LineRenderer2D, RenderPlugin};
+    use me_app::{App, CorePlugin};
+    use me_ecs::SceneRecordId;
+
+    let mut app = App::new();
+    app.add_plugin(CorePlugin).add_plugin(RenderPlugin);
+    let [mut base, overlay] = [10, 30].map(|id| Candidate::new(&mut app.world, id));
+    base.base(vec![overlay.overlay(1)]);
+    let entity = app.world.spawn((LineRenderer2D { width: 0.5, color: [1.0, 0.0, 0.0, 1.0], ..Default::default() }, SceneRecordId(50))).id();
+    app.tick(0.0);
+    let scene = app.world.resource::<ExtractedScene>();
+    let plan = build(scene, &[base, overlay], SIZE, false);
+    let gpu = GpuDevice::new_headless(GpuDeviceConfig::default()).unwrap();
+    let output = OffscreenCaptureTarget::new(&gpu, SIZE[0], SIZE[1]);
+    let mut renderer = SceneRenderer::new(gpu.clone(), output.format);
+    let layers = [(entity, 1)].into_iter().collect();
+    let input = CameraStackDrawInput2D { scene, plan: &plan, entity_layers: &layers, canvas: CameraStackCanvas2D::default() };
+    let target = FrameTarget { color: &output.view, depth: None, size: SIZE, format: output.format };
+    let stats = renderer.render_camera_stack_2d(input, target).unwrap();
+    assert_eq!(stats.members.iter().map(|member| member.world.world.quads).collect::<Vec<_>>(), [0, 2]);
+    let live = output.readback_rgba8(&gpu).unwrap();
+    near(pixel(&live, SIZE, [160, 90]), [255, 0, 0]);
+    let capture = renderer.capture_camera_stack_2d(input, output.format).unwrap();
+    assert_same_frame(&live, &capture.preview().read_rgba8(&gpu).unwrap());
+    let report = capture.report();
+    let sources: Vec<_> = report.events.iter().flat_map(|event| event.quad_sources.iter().map(move |span| (event, span))).collect();
+    assert_eq!(sources.len(), 1);
+    let (event, span) = sources[0];
+    assert_eq!(report.camera_stack_pass(event.pass_index).unwrap().order, Some(1));
+    assert_eq!((span.kind.as_str(), span.scene_record_id, span.instances.1 - span.instances.0), ("LineRenderer2D", Some(50), 2));
+}
