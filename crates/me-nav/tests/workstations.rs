@@ -107,15 +107,20 @@ fn assert_n4_b2_north_detour_and_fixed_step_stop(fresh: &NavMesh3D, loaded: &Nav
     let asset = include_bytes!("../../../assets/static-navmesh-3d/NavObstacleCourse_Surface.navmesh.bin");
     let fixture = NavMesh3D::from_archive(decode_navmesh(asset).unwrap());
     let start = Vec3::new(-4.0, 0.0, 0.0);
+    // Static NavMesh 3D §4.2.3, including the 147 → 148 entry at X=7.2.
+    let expected = [start, Vec3::new(-1.2, 0.0, -3.2), Vec3::new(-0.8, 0.0, -3.6), Vec3::new(0.8, 0.0, -3.6), Vec3::X * 7.2, Vec3::X * 9.4];
     for (source, mesh) in [("fresh", fresh), ("reload", loaded), ("fixture", &fixture)] {
         let path = query(mesh, start.to_array(), [16.0, 0.0, 0.0], true);
         let (frame, step) = follow(mesh, &path, start);
-        println!("N4-B2 {source}: {path:?}, length {:.6} m, first Arrived {frame:?}, F360 {:?} {:?} velocity {:?}", length(&path), step.state, step.position, step.velocity);
+        let arc = length(&path);
+        println!("N4-B2 {source}: {path:?}, length {arc:.6} m, first Arrived {frame:?}, F360 {:?} {:?} velocity {:?}", step.state, step.position, step.velocity);
         assert_eq!(path.status, NavPathStatus3D::Partial);
-        assert!(path.waypoints.iter().any(|p| p.z <= -3.5));
-        let [.., entry, end] = path.waypoints.as_slice() else { panic!("{path:?}") };
-        assert!(end.distance(Vec3::X * 9.4) <= 1e-5);
-        assert!(entry.z.abs() <= 1e-5 && entry.x < 9.3, "{path:?}");
+        assert_eq!(path.waypoints.len(), expected.len(), "{source}: {path:?}");
+        for (actual, expected) in path.waypoints.iter().zip(expected) {
+            assert!(actual.distance(expected) <= 1e-5, "{source}: expected {expected:?}, got {actual:?}");
+        }
+        assert!((arc - 15.960768).abs() <= 0.0001, "{source}: expected 15.960768 m ± 0.0001 m, got {arc:.6} m");
+        assert_eq!(frame, Some(254), "{source}");
         assert_eq!((step.state, step.velocity), (AgentState::Arrived, Vec3::ZERO));
         assert!(step.position.distance(Vec3::X * 9.3) <= 1e-5);
     }
