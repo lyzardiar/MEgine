@@ -11,6 +11,7 @@ use me_scene::{ContentFitMode, ContentSizeFitter, GridConstraint, GridStartAxis,
 use me_ui::icons::lucide as ic;
 use me_ui::{FlexDir, FontKind, UiNodeId, UiStyle, UiTree, WidgetKind};
 use me_ui_bridge::{CanvasLayoutAxisSource as Source, ContentFitIssueKind as Issue};
+use me_ui_bridge::canvas_localization::{ResolvedCanvasTexts, effective_ui_text};
 
 pub(super) const FIT_BG: [f32; 4] = [22.0 / 255.0, 32.0 / 255.0, 42.0 / 255.0, 1.0];
 
@@ -148,15 +149,17 @@ pub(crate) fn diagnostics(tree: &mut UiTree, app: &App, state: &EditorState, bod
 
 pub(crate) fn text_intrinsic(tree: &mut UiTree, app: &App, state: &EditorState, body: UiNodeId, entity: Entity, text: &UiText) {
     if let Some(frame) = frame(&app.world) {
-        let summary = if text.text.is_empty() {
-            Some("Intrinsic: 0 × 0 px (Empty text)".to_owned())
+        let locale = app.world.get_resource::<ResolvedCanvasTexts>().and_then(|texts| texts.get(entity)).and_then(|result| result.locale.as_deref());
+        let prefix = locale.map_or_else(|| "Intrinsic".to_owned(), |locale| format!("Intrinsic [{locale}]"));
+        let summary = if effective_ui_text(&app.world, entity).unwrap_or(&text.text).is_empty() {
+            Some(format!("{prefix}: 0 × 0 px (Empty text)"))
         } else {
             frame.text_intrinsic(entity).map(|measure| {
                 let lines = if measure.line_count == 1 { "line" } else { "lines" };
                 let [w, h, line] = [measure.preferred_width, measure.preferred_height, measure.line_height].map(fmt_num);
                 if text.wrap && let Some(axis) = frame.layout_axis(entity, 0) {
-                    format!("Intrinsic @ W {} px: {} {lines} × {line} px = Pref H {h} px (Natural W: {w} px)", fmt_num(axis.final_size), measure.line_count)
-                } else { format!("Intrinsic (Unwrapped): {w} × {h} px ({} {lines})", measure.line_count) }
+                    format!("{prefix} @ W {} px: {} {lines} × {line} px = Pref H {h} px (Natural W: {w} px)", fmt_num(axis.final_size), measure.line_count)
+                } else { format!("{prefix} (Unwrapped): {w} × {h} px ({} {lines})", measure.line_count) }
             })
         };
         if let Some(summary) = summary { wrap(tree, body, "UiTextIntrinsicSummary", &summary, pk::MUTED); }

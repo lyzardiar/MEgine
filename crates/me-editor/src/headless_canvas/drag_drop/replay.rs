@@ -1,4 +1,4 @@
-use super::{MAIN, MARKER, POTION, Verification, VerifyResult, WIDE, copy_fixture, ensure, history_labels, mount, open, select, truth};
+use super::{MAIN, MARKER, PACK, POTION, Verification, VerifyResult, WIDE, copy_fixture, ensure, history_labels, mount, open, select, truth};
 use crate::{game_input::GameInputState, keyboard::EditorKeyInput, state::FocusPanel};
 use me_platform::{KeyCode, MouseButton};
 use me_scene::{SceneName, UiText, capture_scene_document, scene_record_id};
@@ -108,6 +108,11 @@ impl Game {
 
 pub(super) fn run(editor: &mut Verification, size: [u32; 2], name: &str, script: Vec<Vec<CanvasEvent>>, check_scroll: bool) -> VerifyResult {
     let mut game = Game::play(editor, size)?;
+    let (case, label) = name.split_once('-').unwrap_or(("", ""));
+    let sample_steps: &[usize] = match case { "dd01" => &[5], "dd03" => &[2], "dd04" => &[4, 9], "dd05" => &[7], _ => &[] };
+    let visual: serde_json::Value = if sample_steps.is_empty() { serde_json::Value::Null } else {
+        serde_json::from_slice(&std::fs::read(editor.state.project_root.join(PACK).join("repros/visual-truth.json"))?)?
+    };
     let scroll = check_scroll.then(|| editor.entity("Scroll_Inventory"));
     let read_scroll = |editor: &Verification| scroll.and_then(|entity| editor.app.world.resource::<CanvasRuntime>().scroll_status(&editor.app.world, entity));
     let initial = read_scroll(editor);
@@ -125,9 +130,18 @@ pub(super) fn run(editor: &mut Verification, size: [u32; 2], name: &str, script:
                 ensure(((initial.offset[1] - current.offset[1]).abs() - 20.0).abs() <= 0.01, format!("{name} step 2: axis split did not scroll by 20 logical px"))?;
             } else {
                 ensure((current.normalized_position[1] - 0.5).abs() <= 0.001, format!("{name} step 7: horizontal drag moved the scrollbar"))?;
-                let point = [400 * size[0] / 1280, 460 * size[1] / 720];
-                let pixel = capture(editor, game.slot())?.get_pixel(point[0], point[1]).0;
-                ensure(pixel[..3] != [0; 3], format!("{name} step 7: ghost pixel outside RectMask2D is black"))?;
+            }
+        }
+        if sample_steps.contains(&index) {
+            let image = capture(editor, game.slot())?;
+            let samples = visual["cases"][case]["steps"][index]["pixels"].as_object().filter(|samples| !samples.is_empty()).ok_or("missing drag pixel samples")?;
+            let tolerance: u8 = serde_json::from_value(visual["rgba_tolerance_per_channel"].clone())?;
+            for (point, color) in samples {
+                let [x, y]: [u32; 2] = serde_json::from_value(visual["points"][point.as_str()][label].clone())?;
+                let expected: [u8; 4] = serde_json::from_value(visual["rgba"][color.as_str().ok_or("invalid drag pixel color")?].clone())?;
+                let actual = image.get_pixel_checked(x, y).ok_or("drag pixel out of bounds")?.0;
+                println!("Drag pixel: {name} step={index} point={point} xy={x},{y} expected={expected:?} actual={actual:?}");
+                ensure(actual.into_iter().zip(expected).all(|(a, b)| a.abs_diff(b) <= tolerance), format!("{name} step {index}: {point} pixel differs from fixture"))?;
             }
         }
     }
