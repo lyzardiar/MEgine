@@ -125,7 +125,7 @@ fn geometry(editor: &mut Verification, width: f32, output: &Path, capture: bool,
         }
         controls.push(json!({"id": id, "xywh": xywh(control), "body_xywh": xywh(body), "content_xywh": xywh(content), "content_y": content_y, "center_receiver": recipient, "overflow": overflow}));
     }
-    events.push(json!({"case": "inspector_geometry", "requested_width": width, "controls": controls}));
+    events.push(json!({"case": "inspector_geometry", "inspector_width": width, "controls": controls}));
     if capture { editor.capture(&output.join(format!("CIG-UE-01-{width:.0}-normal.png")))?; }
     author_click(editor, ENABLE);
     let closed = editor.tree();
