@@ -2,6 +2,7 @@
 
 mod authoring;
 pub(crate) use authoring::set_narrow_inspector;
+pub(super) use authoring::set_inspector_width;
 
 use super::{DIMENSIONS, Verification, VerifyResult, copy_fixture};
 use super::auto_layout::{center, click, drag, history, key, label, node, pick, redo, select, undo};
