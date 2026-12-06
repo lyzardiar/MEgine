@@ -47,6 +47,10 @@ impl TransactionLog {
             match op {
                 SceneOp::PatchTileCells { .. } | SceneOp::SetGridCellSize { .. } | SceneOp::SetGridLayout { .. } => {}
                 SceneOp::SetCameraStack2D { .. } => {}
+                SceneOp::SetCameraActive { entity_bits, active } => match Entity::try_from_bits(*entity_bits).filter(|entity| !despawned.contains(entity)).and_then(|entity| world.get::<Camera3D>(entity)) {
+                    Some(camera) => mutations += usize::from(camera.active != *active),
+                    None => errors.push(TxError::CameraFollowRequiresCamera(*entity_bits).to_string()),
+                },
                 SceneOp::SetVirtualCamera2D { entity_bits, camera, rig } => match crate::virtual_camera_2d::validate_author(world, *entity_bits, *camera, *rig) {
                     Ok((entity, before)) if !despawned.contains(&entity) => mutations += usize::from(before != (*camera, *rig)),
                     Ok(_) => errors.push(TxError::UnknownEntity(*entity_bits).to_string()),

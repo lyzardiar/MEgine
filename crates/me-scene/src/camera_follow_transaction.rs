@@ -206,3 +206,11 @@ impl CameraFollowBefore {
         }
     }
 }
+pub(super) fn set_active(world: &mut World, bits: u64, active: bool) -> Result<InverseOp, TxError> {
+    let entity = entity_from_bits(bits)?;
+    let mut camera = world.get_mut::<Camera3D>(entity).ok_or(TxError::CameraFollowRequiresCamera(bits))?;
+    if camera.active == active { return Ok(InverseOp::Noop); }
+    let before = *camera;
+    camera.active = active;
+    Ok(InverseOp::RestoreCamera3D(entity, before))
+}

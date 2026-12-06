@@ -107,7 +107,7 @@ fn table_roundtrip(editor: &mut Editor, project: &Path, report: &mut Value, fail
     Ok(())
 }
 
-fn widget<'a>(tree: &'a UiTree, name: &str) -> Option<&'a me_ui::UiNode> {
+pub(super) fn widget<'a>(tree: &'a UiTree, name: &str) -> Option<&'a me_ui::UiNode> {
     tree.iter().find_map(|(_, node)| (node.name == name).then_some(node))
 }
 
@@ -130,6 +130,21 @@ fn history_cycle(editor: &mut Editor, original: &Value, changed: &Value) -> Resu
 
 fn cycle_pass(cycle: &Value) -> bool { cycle["undo"] == true && cycle["redo"] == true }
 
+fn missing_scope(editor: &Editor, owner: me_ecs::Entity) -> Value {
+    let mut tree = UiTree::new();
+    let root = tree.spawn("MissingScope", WidgetKind::Panel, Default::default());
+    crate::localization_ui::text_binding(&mut tree, &editor.app, &editor.state, root, owner);
+    let text = tree.iter().filter_map(|(_, node)| {
+        (node.name == "UiTextMissingKeyCard::scope" || node.name.starts_with("UiTextMissingKeyCard::table"))
+            .then(|| super::label_text(node)).flatten()
+    }).collect::<Vec<_>>();
+    let actions = if widget(&tree, "UiTextBrokenTableCard").is_some() { &["Btn_LocRelinkTable", "Btn_LocUseAutoTables"][..] }
+        else { &["Btn_LocRelinkExistingKey", "Btn_LocCreateMissingEntry", "Btn_LocOpenTargetTable"][..] };
+    let repair = actions.iter().all(|id| widget(&tree, id).is_some_and(|node| matches!(node.kind, WidgetKind::Button { .. })));
+    let strip = widget(&tree, "UiTextMissingKeyCard::bar").is_some_and(|node| node.style.width == Some(2.0) && node.style.corner_radius == 0.0);
+    json!({"text": text, "repair": repair, "square_strip": strip})
+}
+
 fn scene_transactions(editor: &mut Editor, report: &mut Value, failures: &mut Vec<String>) -> Result {
     editor.state.selected_asset = None;
     let missing = editor.entity("MissingKeyLabel")?;
@@ -142,7 +157,41 @@ fn scene_transactions(editor: &mut Editor, report: &mut Value, failures: &mut Ve
         tree.iter().any(|(_, node)| matches!(&node.kind, WidgetKind::Label { text, .. } if text == label))
     };
     let badge_missing = badge(editor, "!Loc");
+    let scope = missing_scope(editor, missing);
+    let original = editor.app.world.get::<LocalizedTextBinding>(missing).cloned().ok_or("missing fixture binding")?;
+    let mut specified = original.clone();
+    let mut reference = actions::catalog(&editor.app.world).ok_or("missing fixture catalog")?.settings.tables[1].clone();
+    reference.path = "assets/tables/OldControls.loctable.ron".into();
+    specified.table = Some(reference);
+    *editor.app.world.get_mut::<LocalizedTextBinding>(missing).unwrap() = specified;
+    let explicit_scope = missing_scope(editor, missing);
+    editor.app.world.get_mut::<LocalizedTextBinding>(missing).unwrap().table.as_mut().unwrap().guid = None;
+    let broken_scope = missing_scope(editor, missing);
+    let mut untranslated = original.clone();
+    untranslated.key = "hud.btn_confirm".into();
+    *editor.app.world.get_mut::<LocalizedTextBinding>(missing).unwrap() = untranslated;
+    let runtime = editor.app.world.remove_resource::<LocalizationRuntime>().ok_or("missing fixture runtime")?;
+    let mut catalog = (*runtime.catalog).clone();
+    catalog.settings.default_locale = "de-DE".into();
+    catalog.settings.supported_locales = vec!["de-DE".into()];
+    editor.app.world.insert_resource(LocalizationRuntime::new(catalog, None));
+    let untranslated_scope = missing_scope(editor, missing);
+    editor.app.world.insert_resource(runtime);
+    *editor.app.world.get_mut::<LocalizedTextBinding>(missing).unwrap() = original;
+    let scope_pass = scope["text"] == json!(["Searched: Project table order", "1. UiQuest", "2. Controls"])
+        && explicit_scope["text"] == json!(["Searched: Specified table", "1. Controls"])
+        && broken_scope["text"] == json!(["Searched: Specified table", "1. Missing: assets/tables/OldControls.loctable.ron"])
+        && untranslated_scope["text"] == json!(["Searched: Project table order", "1. UiQuest"])
+        && [&scope, &explicit_scope, &broken_scope, &untranslated_scope].into_iter().all(|case| case["repair"] == true && case["square_strip"] == true);
+    expect(failures, "UE-LC-03 L5 project, specified, broken and untranslated lookup scope", scope_pass);
     let [before, _] = editor.transaction_depths();
+    actions::command("Btn_LocRelinkExistingKey", &mut editor.state, &mut editor.app);
+    let picking = editor.state.localization_authoring.picker.is_some();
+    actions::command("LocPickerChoice_0", &mut editor.state, &mut editor.app);
+    let relinked = picking && editor.transaction_depths()[0] == before + 1
+        && crate::localization_ui::resolution(&editor.app.world, missing).is_some_and(|result| (1..=4).contains(&result.level))
+        && editor.state.undo(&mut editor.app).is_some();
+    expect(failures, "UE-LC-03 L5 pick existing key and undo", relinked);
     actions::command("Btn_LocCreateMissingEntry", &mut editor.state, &mut editor.app);
     editor.observe(LARGE, None)?;
     let new_entry = editor.app.world.get::<LocalizedTextBinding>(missing).and_then(|binding| binding.entry_id);
@@ -152,7 +201,9 @@ fn scene_transactions(editor: &mut Editor, report: &mut Value, failures: &mut Ve
     let undo = editor.state.undo(&mut editor.app).is_some()
         && editor.app.world.get::<LocalizedTextBinding>(missing).is_some_and(|binding| binding.entry_id.is_none());
     expect(failures, "UE-LC-03 missing key creation, cleared badge and single scene undo", badge_missing && badge_cleared && created && undo);
-    report["UE-LC-03"] = json!({"created": created, "undo": undo, "missing_badge_before": badge_missing, "missing_badge_cleared": badge_cleared});
+    report["UE-LC-03"] = json!({"created": created, "undo": undo, "missing_badge_before": badge_missing, "missing_badge_cleared": badge_cleared,
+        "relinked": relinked, "scope_pass": scope_pass, "project_scope": scope, "specified_scope": explicit_scope,
+        "broken_scope": broken_scope, "untranslated_scope": untranslated_scope});
 
     let mut cases = serde_json::Map::new();
     for (name, entity) in [("fill_all", "BonusLabel"), ("numeric_drag", "Content"), ("toggle", "Content"), ("dropdown", "LocaleDropdown")] {
