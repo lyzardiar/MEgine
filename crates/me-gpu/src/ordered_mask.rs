@@ -33,7 +33,8 @@ impl CanvasMask {
 
     pub(super) fn set_cutoff(&self, material: &mut QuadMaterial) {
         // The mask fragment entry uses the normal scale slot for the cutoff.
-        material.normal_params = [0, 0, 0, self.alpha_cutoff.to_bits()];
+        if material.kind_texture_filter[2] & QuadMaterial::CANVAS_GRADIENT == 0 { material.normal_params = [0; 4]; }
+        material.normal_params[3] = self.alpha_cutoff.to_bits();
     }
 }
 

@@ -187,7 +187,8 @@ fn rect_mask_softness_orthographic_world_keeps_right_edge_half_open() {
 }
 
 #[test]
-fn rect_mask_softness_world_perspective_uses_logical_distance() {
+fn rect_mask_softness_world_perspective_uses_logical_distance_with_canvas_image_gradient() {
+    use me_scene::UiImageLinearGradient;
     let mut world = World::new();
     let fov = 2.0 * ASPECT.recip().atan().to_degrees();
     let camera = camera(&mut world, ExtractedCamera::from_pose_perspective(Vec3::ZERO, Vec3::NEG_Z, Vec3::Y, fov, ASPECT, 0.1, 1000.0));
@@ -197,11 +198,25 @@ fn rect_mask_softness_world_perspective_uses_logical_distance() {
     let button = world.spawn((ParentEntity(mask), rect(-10.0, -8.0, 60.0, 40.0), UiImage::default(), white_button())).id();
     let mut runtime = CanvasRuntime::default();
     runtime.layout_frame(&mut world, CanvasView::new(0, CanvasViewport::from_target(SIZE[0], SIZE[1], 1.0), Some(camera)));
-    let (_, rgba) = Capture::new().frame(&runtime, &world, SIZE);
+    let mut capture = Capture::new();
+    let (_, rgba) = capture.frame(&runtime, &world, SIZE);
     for (x, expected, hit) in [(167, 184, Some(button)), (159, 0, None), (179, 255, Some(button))] {
         gray(&rgba, SIZE[0], [x, 89], expected);
         assert_eq!(runtime.frame().hit_test_detail([x as f32 + 0.5, 89.5]).map(|hit| hit.entity), hit);
     }
+    world.get_mut::<UiImage>(button).unwrap().linear_gradient = Some(UiImageLinearGradient {
+        start_color: [1.0, 1.0, 1.0, 0.0], end_color: [1.0; 4], ..Default::default()
+    });
+    let (_, rgba) = capture.frame(&runtime, &world, SIZE);
+    for x in [167, 179, 188] {
+        let dx = x as f32 + 0.5 - 160.0;
+        let local_x = dx * 80.0 / (160.0 - dx * 0.5);
+        let soft = (local_x / 8.0).clamp(0.0, 1.0);
+        let linear = ((local_x + 10.0) / 60.0) * soft;
+        let expected = ((1.055 * linear.powf(1.0 / 2.4) - 0.055) * 255.0).round() as u8;
+        gray(&rgba, SIZE[0], [x, 89], expected);
+    }
+    gray(&rgba, SIZE[0], [159, 89], 0);
 }
 
 #[test]
