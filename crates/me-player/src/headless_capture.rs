@@ -194,6 +194,9 @@ pub(crate) fn capture(app: &mut App, project: &Path, scene: Option<&Path>, legac
         if report_platformer { platformer_capture::take_script_exceptions(app, &mut script_exceptions); }
     }
     let scripted = options.event_script.is_some();
+    if frames.iter().any(|frame| frame.observe_stack) {
+        app.world.init_resource::<me_ui_bridge::canvas_text_overflow_report::TextOverflowEventTrace>();
+    }
     if frames.iter().any(|frame| frame.checks.iter().any(|check| check.virtual_list.is_some())) {
         app.world.init_resource::<me_ui_bridge::canvas_virtual_list_replay::Probe>();
         let [width, height] = canvas.target_size();
@@ -253,7 +256,9 @@ pub(crate) fn capture(app: &mut App, project: &Path, scene: Option<&Path>, legac
         for check in frame.checks { check.verify(app, &canvas, &mut presentation, &gpu, options.capture.as_deref())?; }
         let [width, height] = canvas.target_size();
         if frame.observe_stack {
-            println!("Canvas stack: {}", me_ui_bridge::canvas_stack_probe::snapshot(&mut app.world, [width, height], index + 1));
+            let mut row = me_ui_bridge::canvas_stack_probe::snapshot(&mut app.world, [width, height], index + 1);
+            row["pointer"] = serde_json::json!(me_ui_bridge::canvas_text_overflow_report::TextOverflowEventTrace::take(&mut app.world));
+            println!("Canvas stack: {row}");
         }
         if [width, height] != old_size {
             let [old_width, old_height] = old_size;
