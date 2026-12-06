@@ -34,7 +34,7 @@ pub(crate) fn pointer_hit(tree: &UiTree, [x, y]: [f32; 2], button: MouseButton, 
 pub fn resolve_hit(tree: &UiTree, mut id: UiNodeId) -> Option<(String, UiRect)> {
     loop {
         let n = tree.get(id)?;
-        if !n.name.contains("::") || crate::scene_skin2d_overlay::handle_id(&n.name).is_some() {
+        if !n.name.contains("::") || crate::scene_skin2d_overlay::handle_id(&n.name).is_some() || crate::scene_ik2d_overlay::is_handle(&n.name) {
             return Some((n.name.clone(), n.computed_rect));
         }
         id = n.parent?;
