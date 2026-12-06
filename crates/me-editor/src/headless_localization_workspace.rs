@@ -3,7 +3,7 @@ use crate::{controls::EditorInputController, controls_ctx::{find_named_rect, hov
 use me_asset::string_table::StringTableIndex;
 use me_gpu::OffscreenCaptureTarget;
 use me_scene::LocalizedTextBinding;
-use me_ui::{DockNode, DockTab, SplitAxis, UiRect, UiTree};
+use me_ui::{DockNode, DockTab, PaintOutput, SplitAxis, UiNode, UiRect, UiTree, WidgetKind, rect_layout::intersect_rect};
 use me_ui_bridge::CanvasPrimitive;
 use serde_json::{Value, json};
 use std::{fs, path::Path};
@@ -35,14 +35,14 @@ pub(super) fn verify(project: &Path, output: &Path, report: &mut Value, failures
         let frame = "editor_scene_locale_menu.png";
         let initial = tree(&mut editor);
         let opened = click(&mut editor, &mut input, &initial, SCENE_LOCALE)?;
-        let menu_tree = capture(&mut editor, &output.join(frame))?;
+        let (menu_tree, _) = capture(&mut editor, &output.join(frame))?;
         let audit = audit_locale_menu(&menu_tree, SIZE[0] as f32, SIZE[1] as f32);
         let picked = click(&mut editor, &mut input, &menu_tree, "Btn_LocalePick_1")?;
         let french = editor.state.tools.localization.preview_locale.as_deref() == Some("fr-FR") && actions::locale(&editor.app.world) == "fr-FR";
         let bonus = editor.entity("BonusLabel")?;
         select_inspector_entity(&mut editor, bonus);
         reveal(&mut editor, &mut input, INTRINSIC)?;
-        let french_tree = capture(&mut editor, &output.join("editor_bonus_french.png"))?;
+        let (french_tree, _) = capture(&mut editor, &output.join("editor_bonus_french.png"))?;
         let summary = label_lines(&french_tree, INTRINSIC);
         let scene_text = scene_text(&editor, bonus);
         let french_pass = french && summary.starts_with("Intrinsic [fr-FR]") && scene_text.as_deref() == Some("Prime: {bonus} GP");
@@ -91,7 +91,7 @@ fn missing_card(editor: &mut Editor, input: &mut EditorInputController, owner: m
     let table_path = editor.state.project_root.join(&relative);
     select_inspector_entity(editor, owner);
     reveal(editor, input, CARD)?;
-    let frame_tree = capture(editor, path)?;
+    let (frame_tree, _) = capture(editor, path)?;
     let confirm = editor.entity("ConfirmLabel")?;
     let scene_confirm = scene_text(editor, confirm);
     let scene_missing = scene_text(editor, owner);
@@ -145,35 +145,83 @@ fn missing_param(editor: &mut Editor, input: &mut EditorInputController, path: &
     let owner = editor.entity("BonusLabel")?;
     select_inspector_entity(editor, owner);
     reveal(editor, input, PARAM)?;
-    let tree = capture(editor, path)?;
+    let (tree, paint) = capture(editor, path)?;
     let pane = rect(&tree, "InspectorBody")?;
     let row = rect(&tree, PARAM)?;
     let bind = "Btn_LocParamBind_bonus";
     let button = rect(&tree, bind)?;
     let bar = widget(&tree, "LocMissingParamRow_bonus::bar").ok_or("missing amber bar")?;
     let bar_rect = bar.computed_rect;
-    let message = label_lines(&tree, "LocMissingParamRow_bonus::message");
+    let message_id = "LocMissingParamRow_bonus::message";
+    let message = label_lines(&tree, message_id);
     let summary = label_lines(&tree, INTRINSIC);
     let placeholder = scene_text(editor, owner);
     let (geometry, _) = audit_surface(&tree, &[PARAM], pane);
+    let glyph_geometry = missing_param_glyphs(&tree, &paint, message_id, bind, button)?;
     let visible = row.y >= pane.y && row.y + row.height <= pane.y + pane.height;
+    let right_aligned = button.width < row.width - 10.0 && button.x + button.width == row.x + row.width - 4.0;
     let presentation = pane.width == 200.0 && visible && geometry["pass"] == true && geometry["overflow_x"] == 0.0
         && bar_rect.x == row.x && bar_rect.width == 2.0 && bar_rect.height > 0.0 && bar.style.corner_radius == 0.0 && bar.style.fill_color == crate::theme_ext::pk::WARN
-        && button.height >= 22.0 && message == "⚠ {bonus} — Unbound (renders literal \"{bonus}\")"
+        && right_aligned && button.height >= 22.0 && message == "⚠ {bonus} — Unbound (renders literal \"{bonus}\")" && glyph_geometry["pass"] == true
         && placeholder.as_deref() == Some("Bonus: {bonus} GP") && summary.starts_with("Intrinsic [en-US]");
     let before = editor.transaction_depths();
     let pressed = click(editor, input, &tree, bind)?;
     let after = editor.transaction_depths();
     let focused = actions::field_value(&editor.state, "Input_LocParamVal_bonus", "").1;
     let bound = editor.app.world.get::<LocalizedTextBinding>(owner).and_then(|binding| binding.params.get("bonus")) == Some(&me_scene::LocalizedParamValue::Text(String::new()));
-    let undone = editor.state.undo(&mut editor.app).is_some() && editor.transaction_depths() == [before[0], 1]
-        && localization_ui::resolution(&editor.app.world, owner).is_some_and(|result| result.text == "Bonus: {bonus} GP");
+    let undo_once = editor.state.undo(&mut editor.app).is_some() && editor.transaction_depths() == [before[0], 1];
+    let restored = localization_ui::resolution(&editor.app.world, owner).map(|result| result.text);
+    let undone = undo_once && restored.as_deref() == Some("Bonus: {bonus} GP");
     let transaction = after == [before[0] + 1, 0] && focused && bound && undone;
     Ok(json!({"pass": presentation && transaction, "presentation": presentation, "inspector": rect_value(pane), "row": rect_value(row),
-        "bar": {"rect": rect_value(bar_rect), "radius": bar.style.corner_radius, "color": bar.style.fill_color}, "button": rect_value(button),
-        "geometry": geometry, "message": message, "scene_text": placeholder, "summary": summary, "input": pressed,
-        "transaction": {"pass": transaction, "before": before, "after": after, "focused": focused, "bound": bound, "undone": undone},
+        "bar": {"rect": rect_value(bar_rect), "radius": bar.style.corner_radius, "color": bar.style.fill_color}, "button": rect_value(button), "button_right_aligned": right_aligned,
+        "geometry": geometry, "glyph_geometry": glyph_geometry, "message": message, "scene_text": placeholder, "summary": summary, "input": pressed,
+        "transaction": {"pass": transaction, "before": before, "after": after, "focused": focused, "bound": bound, "undone": undone, "restored_text": restored},
         "frame": path.file_name().and_then(|name| name.to_str()), "size": SIZE}))
+}
+
+fn missing_param_glyphs(tree: &UiTree, paint: &PaintOutput, message_id: &str, bind_id: &str, button: UiRect) -> Result<Value> {
+    let caption = widget(tree, &format!("{bind_id}::lbl")).ok_or("missing bind caption")?;
+    let (caption_report, caption_glyphs, caption_complete) = painted_label(tree, paint, caption)?;
+    let mut lines = Vec::new();
+    let mut complete = caption_complete && label_text(caption) == Some("[+ Bind]");
+    let mut button_hits = 0;
+    let mut caption_hits = 0;
+    for line in label_nodes(tree, message_id) {
+        let (line_report, glyphs, line_complete) = painted_label(tree, paint, line)?;
+        complete &= line_complete;
+        for glyph in glyphs {
+            button_hits += usize::from(intersect_rect(glyph, button).is_some());
+            caption_hits += caption_glyphs.iter().filter(|&&other| intersect_rect(glyph, other).is_some()).count();
+        }
+        lines.push(line_report);
+    }
+    Ok(json!({"pass": complete && !lines.is_empty() && button_hits == 0 && caption_hits == 0,
+        "message_lines": lines, "button_caption": caption_report, "message_glyphs_intersecting_button": button_hits, "intersecting_glyph_pairs": caption_hits}))
+}
+
+fn painted_label(tree: &UiTree, paint: &PaintOutput, node: &UiNode) -> Result<(Value, Vec<UiRect>, bool)> {
+    let WidgetKind::Label { text, font_size } = &node.kind else { return Err("expected a painted label".into()); };
+    let mut clip = node.computed_rect;
+    let mut parent = node.parent;
+    // Each label's paint clip is its own rect intersected with the clipping ancestors.
+    while let Some(ancestor) = parent.and_then(|id| tree.get(id)) {
+        if ancestor.style.clip_children {
+            clip = intersect_rect(clip, ancestor.computed_rect).ok_or("label is outside its paint clip")?;
+        }
+        parent = ancestor.parent;
+    }
+    let clip_bounds = rect_value(clip);
+    let glyphs: Vec<_> = paint.text_quads.iter().filter(|quad| quad.clip_rect == clip_bounds && quad.color == node.style.text_color)
+        .map(|quad| { let [x, y, width, height] = quad.bounds; UiRect { x, y, width, height } }).collect();
+    let expected = text.chars().filter(|ch| !ch.is_whitespace()).count();
+    let clipped = glyphs.iter().filter(|&&glyph| intersect_rect(clip, glyph).map(rect_value) != Some(rect_value(glyph))).count();
+    let [left, _, right, _] = node.style.padding_sides();
+    let full_text_fits = crate::kit::measure(text, *font_size, node.style.font) <= node.computed_rect.width - left - right;
+    let report = json!({"text": text, "clip": clip_bounds, "expected_glyphs": expected, "glyph_bounds": glyphs.iter().copied().map(rect_value).collect::<Vec<_>>(),
+        "clipped_glyphs": clipped, "full_text_fits": full_text_fits});
+    let complete = full_text_fits && glyphs.len() == expected && clipped == 0;
+    Ok((report, glyphs, complete))
 }
 
 fn scene_text(editor: &Editor, entity: me_ecs::Entity) -> Option<String> {
@@ -183,8 +231,11 @@ fn scene_text(editor: &Editor, entity: me_ecs::Entity) -> Option<String> {
 }
 
 fn label_lines(tree: &UiTree, name: &str) -> String {
-    tree.iter().filter(|(_, node)| node.name == name || node.name.strip_prefix(name).is_some_and(|suffix| suffix.starts_with("::line_")))
-        .filter_map(|(_, node)| label_text(node)).collect::<Vec<_>>().join(" ")
+    label_nodes(tree, name).filter_map(label_text).collect::<Vec<_>>().join(" ")
+}
+
+fn label_nodes<'a>(tree: &'a UiTree, name: &'a str) -> impl Iterator<Item = &'a UiNode> {
+    tree.iter().map(|(_, node)| node).filter(move |node| node.name == name || node.name.strip_prefix(name).is_some_and(|suffix| suffix.starts_with("::line_")))
 }
 
 fn select_inspector_entity(editor: &mut Editor, owner: me_ecs::Entity) {
@@ -229,7 +280,7 @@ fn click(editor: &mut Editor, input: &mut EditorInputController, tree: &UiTree, 
     Ok(json!({"hit": hit, "point": [x, y]}))
 }
 
-fn capture(editor: &mut Editor, path: &Path) -> Result<UiTree> {
+fn capture(editor: &mut Editor, path: &Path) -> Result<(UiTree, PaintOutput)> {
     let [w, h] = SIZE;
     let target = OffscreenCaptureTarget::try_new(&editor.gpu, w, h)?;
     let (tree, paint) = editor.state.build_live_viewport_tree(&mut editor.app, SIZE, |tree| editor.compositor.collect_ui_paint(tree));
@@ -242,5 +293,5 @@ fn capture(editor: &mut Editor, path: &Path) -> Result<UiTree> {
     editor.compositor.render_frame_with_view_plans(&views, overlay, &mut editor.state, &paint, &target.view, SIZE, &lod);
     let rgba = target.readback_rgba8(&editor.gpu)?;
     image::RgbaImage::from_raw(w, h, rgba).ok_or("invalid offscreen image size")?.save(path)?;
-    Ok(tree)
+    Ok((tree, paint))
 }
