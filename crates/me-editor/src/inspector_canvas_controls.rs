@@ -19,7 +19,7 @@ pub(crate) const AMBER: [f32; 4] = [210.0 / 255.0, 153.0 / 255.0, 34.0 / 255.0, 
 pub(crate) struct Form<'a> { pub tree: &'a mut UiTree, pub app: &'a App, pub state: &'a EditorState, pub e: Entity, pub body: UiNodeId, pub width: f32 }
 
 mod appearance;
-pub(crate) use appearance::{ControlUi, attach_tooltip, badge, badges, highlight_check, wrap_caption};
+pub(crate) use appearance::{ControlUi, attach_tooltip, badge, badge_width, badges, highlight_check, wrap_caption};
 
 pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNodeId, e: Entity) {
     for kind in state.canvas_controls.order(e) {
