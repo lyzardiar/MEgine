@@ -114,8 +114,16 @@ fn verify(case: &str, trace: &[String]) -> VerifyResult {
                 "drop-exit: target=\"DropZone_Bag\"", "drag-abort: source=\"<despawned>\" reason=ReceiverInvalid"])?;
             log.state(3, &["capture=DragCapture", "hover_target=\"DropZone_Bag\""])?;
             log.counts(3, "drop-zone", "DropZone_Bag", "enters=1 overs=1 exits=0 drops=0")?;
-            for step in [4, 5, 9, 10] { log.state(step, &["capture=SuppressedUntilRelease", "ghost_visible=false"])?; }
+            log.step_events(4, &["cancel: reason=ReceiverInvalid", "drop-exit: target=\"DropZone_Bag\" source=\"Source_Potion\" count=0", "drag-cancel: source=\"Source_Potion\" reason=ReceiverInvalid count=0"])?;
+            log.step_events(9, &["cancel: reason=ReceiverInvalid", "drop-exit: target=\"DropZone_Bag\" source=\"<despawned>\" count=0", "drag-abort: source=\"<despawned>\" reason=ReceiverInvalid"])?;
+            for step in [4, 5, 9, 10] { log.state(step, &["capture=SuppressedUntilRelease", "active_source=None", "hover_target=None", "ghost_visible=false"])?; }
+            for step in [5, 6, 10, 11] { log.step_events(step, &[])?; }
+            log.state(6, &["capture=Idle", "ghost_visible=false"])?;
+            log.counts(6, "drag-source", "Source_Potion", "begins=1 drags=1 ends=0 cancels=1")?;
+            log.zone(11, "DropZone_Bag", [2, 2, 2, 0])?;
+            log.zone(11, "DropZone_Equip", [1, 1, 1, 0])?;
             log.none("click:")?;
+            log.none("drop:")?;
             log.none("drag-cancel: source=\"Source_TempScroll\"")?;
             11
         }
@@ -148,6 +156,16 @@ impl Case<'_> {
     fn exact_events(&self, expected: &[&str]) -> VerifyResult {
         let actual: Vec<_> = self.events().map(|line| line.strip_prefix("Canvas ").unwrap()).collect();
         ensure(actual == expected, format!("{}: expected events {expected:#?}; got {actual:#?}", self.name))
+    }
+
+    fn step_events(&self, step: usize, expected: &[&str]) -> VerifyResult {
+        let previous = format!("Canvas drag-step: step={} ", step - 1);
+        let current = format!("Canvas drag-step: step={step} ");
+        let start = self.trace.iter().position(|line| line.starts_with(&previous)).ok_or_else(|| format!("{}: missing {previous}", self.name))?;
+        let end = self.trace.iter().position(|line| line.starts_with(&current)).ok_or_else(|| format!("{}: missing {current}", self.name))?;
+        ensure(start < end, format!("{}: out-of-order step {step}", self.name))?;
+        let name = format!("{} step {step}", self.name);
+        Case { name: &name, trace: &self.trace[start + 1..end] }.exact_events(expected)
     }
 
     fn ordered(&self, expected: &[&str]) -> VerifyResult {
