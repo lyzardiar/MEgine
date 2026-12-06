@@ -256,7 +256,7 @@ pub(super) fn resolve_channel(world: &World, target: Option<Entity>, target_id: 
         return Ok(Some(channel));
     }
     if channel.read(world).is_none() { return Err(ComponentMissing); }
-    let is_canvas_property = !matches!(property, SpriteFrame | SpriteRgb | SpriteOpacity);
+    let is_canvas_property = !matches!(property, SpriteFrame | SpriteRgb | SpriteOpacity | LocalTranslation);
     if is_canvas_property && (canvas.is_none() || (property == AnchoredPosition && canvas == Some(target))) {
         return Err(UnsupportedTargetProperty);
     }

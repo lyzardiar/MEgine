@@ -79,6 +79,7 @@ impl Surface {
 pub(crate) enum Geometry {
     Single(ColliderShape2D),
     Polygon(Arc<PolygonGeometry>),
+    Edge(Arc<crate::world2d::edge::EdgeGeometry>),
     Chunk { revision: u64, signed_scale: Vec2, mode: TileColliderGeometryMode },
 }
 
@@ -87,6 +88,7 @@ impl Geometry {
         match (self, other) {
             (Self::Single(a), Self::Single(b)) => a.same_size(b),
             (Self::Polygon(a), Self::Polygon(b)) => Arc::ptr_eq(a, b),
+            (Self::Edge(a), Self::Edge(b)) => Arc::ptr_eq(a, b) || a.same_solver(b),
             (Self::Chunk { revision: a, signed_scale: sa, mode: ma }, Self::Chunk { revision: b, signed_scale: sb, mode: mb }) => {
                 a == b && ma == mb && same_dimension(sa.x, sb.x) && same_dimension(sa.y, sb.y)
             }
@@ -101,8 +103,9 @@ impl Geometry {
             Self::Single(ColliderShape2D::CapsuleX { half_height: 0.0, radius } | ColliderShape2D::CapsuleY { half_height: 0.0, radius }) => SharedShape::ball(radius),
             Self::Single(ColliderShape2D::CapsuleX { half_height, radius }) => SharedShape::capsule_x(half_height, radius),
             Self::Single(ColliderShape2D::CapsuleY { half_height, radius }) => SharedShape::capsule_y(half_height, radius),
-            Self::Single(ColliderShape2D::Polygon { .. }) => return None,
+            Self::Single(ColliderShape2D::Polygon { .. } | ColliderShape2D::Edge { .. }) => return None,
             Self::Polygon(ref geometry) => geometry.shape.clone(),
+            Self::Edge(ref geometry) => geometry.shape.clone(),
             Self::Chunk { mode, signed_scale, .. } => {
                 let ColliderSlot::Chunk(coord) = slot else { return None };
                 return computed?.chunks.get(&coord)?.shape.build(mode, TransformFrame { signed_scale, ..frame });
@@ -127,7 +130,7 @@ pub(crate) struct ColliderSpec {
 
 pub(crate) fn collider_specs(
     frame: TransformFrame, matrix: me_base::Mat4, attached: bool, group: u32, collider: Option<&Collider2D>,
-    tilemap: Option<TilemapCollider2D>, computed: Option<&ComputedTileColliderChunks2D>, polygon: Option<(Arc<PolygonGeometry>, Vec2)>,
+    tilemap: Option<TilemapCollider2D>, computed: Option<&ComputedTileColliderChunks2D>, outline: Option<(Geometry, Vec2)>,
 ) -> BTreeMap<ColliderSlot, ColliderSpec> {
     let pose_with_offset = |offset: Vec2| {
         if attached { Pose::translation(offset.x, offset.y) } else { frame.with_offset(offset) }
@@ -135,7 +138,7 @@ pub(crate) fn collider_specs(
     let mut specs = BTreeMap::new();
     if let Some(collider) = collider
         && let Some((geometry, offset)) = match &collider.shape {
-            ColliderShape2D::Polygon { .. } => polygon.map(|(geometry, offset)| (Geometry::Polygon(geometry), offset)),
+            ColliderShape2D::Polygon { .. } | ColliderShape2D::Edge { .. } => outline,
             _ => frame.geometry(collider, matrix).map(|(shape, offset)| (Geometry::Single(shape), offset)),
         }
     {

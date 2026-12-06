@@ -90,6 +90,7 @@ fn v1_defaults_and_all_builtin_tracks_round_trip() {
                 Property::SpriteOpacity | Property::ImageOpacity | Property::TextOpacity => TrackValue2D::Opacity(0.25),
                 Property::ImageFillAmount => TrackValue2D::ImageFillAmount(0.25),
                 Property::AnchoredPosition => TrackValue2D::AnchoredPosition([120.0, 60.0]),
+                Property::LocalTranslation => TrackValue2D::LocalTranslation([1.0, 2.0, 3.0]),
                 Property::BonePose2D(_) => unreachable!("dynamic joint properties are not in ALL"),
             };
             track(0, property, [(14, value)])

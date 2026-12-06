@@ -55,6 +55,7 @@ pub(crate) fn occupied_document_ids(world: &mut World) -> HashSet<u64> {
     occupied.extend(world.query_filtered::<&me_vfx::ParticleSystem2D, Without<TransientSceneEntity>>().iter(world).flat_map(crate::particle_references::slots)
         .filter_map(|(_, slot)| slot.map(|slot| slot.target.record_id())));
     crate::joint_bindings::reserve_missing_ids(world, &mut occupied);
+    crate::transaction::sprite_ik_transaction::reserve_missing_ids(world, &mut occupied);
     occupied
 }
 

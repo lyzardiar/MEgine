@@ -1,4 +1,4 @@
-use crate::{composite2d_geometry::CompositeGeometry2D, world2d::ColliderOwner};
+use crate::world2d::ColliderOwner;
 use me_base::Vec2;
 use me_ecs::{Entity, Resource, World, bevy_ecs};
 use rapier2d::prelude::{ColliderHandle, ColliderSet, CollisionEvent, CollisionEventFlags, ContactPair, EventHandler, NarrowPhase, RigidBodySet, SoftBodySet, SoftBodyTearEvent};
@@ -105,13 +105,16 @@ pub(crate) fn pair_key(a: ColliderHandle, b: ColliderHandle) -> ColliderPair {
 }
 
 impl EventCollector {
-    pub fn reconcile_composite_contacts(&self, narrow: &NarrowPhase, bodies: &RigidBodySet, groups: &HashMap<ColliderHandle, CompositeGeometry2D>, overlaps: &Overlaps) {
-        if groups.is_empty() { return; }
-        let composite = |a, b| groups.contains_key(&a) || groups.contains_key(&b);
+    pub fn reconcile_boundary_contacts(&self, narrow: &NarrowPhase, bodies: &RigidBodySet,
+        handles: impl Iterator<Item = ColliderHandle>, is_boundary: impl Fn(ColliderHandle) -> bool, overlaps: &Overlaps,
+    ) {
+        let mut handles = handles.peekable();
+        if handles.peek().is_none() { return; }
+        let boundary = |a, b| is_boundary(a) || is_boundary(b);
         let mut incoming = self.0.lock().unwrap();
-        incoming.retain(|raw| raw.event.sensor() || !composite(raw.event.collider1(), raw.event.collider2()));
+        incoming.retain(|raw| raw.event.sensor() || !boundary(raw.event.collider1(), raw.event.collider2()));
         let mut active = HashSet::new();
-        for &handle in groups.keys() {
+        for handle in handles {
             for pair in narrow.contact_pairs_with(handle).filter(|pair| pair.has_any_active_contact()) {
                 let (a, b) = pair_key(pair.collider1, pair.collider2);
                 if active.insert((a, b)) && !overlaps.pairs.contains_key(&(a, b)) {
@@ -120,7 +123,7 @@ impl EventCollector {
             }
         }
         for (&(a, b), pair) in &overlaps.pairs {
-            if pair.kind == PairKind::Solid && composite(a, b) && !active.contains(&(a, b)) {
+            if pair.kind == PairKind::Solid && boundary(a, b) && !active.contains(&(a, b)) {
                 incoming.push(RawEvent { event: CollisionEvent::Stopped(a, b, CollisionEventFlags::empty()), contact: Contact::default() });
             }
         }

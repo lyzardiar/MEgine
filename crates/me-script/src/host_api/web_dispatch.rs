@@ -18,6 +18,9 @@ pub(crate) fn bridge(host: &HostBridge) -> Closure<HostCall> {
                 .ok_or_else(|| type_error("script host API requires an active callback"))?;
             (invocation.entity, invocation.snapshot.clone())
         };
+        if crate::navigation_api::handles(&op) {
+            return crate::navigation_api::web::dispatch(&current, &snapshot, entity, &op, [&target, &value, &notify]);
+        }
         let level = match op.as_str() {
             "info" => Some(ScriptLogLevel::Info), "warn" => Some(ScriptLogLevel::Warn), "error" => Some(ScriptLogLevel::Error), _ => None,
         };

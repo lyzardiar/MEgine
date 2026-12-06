@@ -6,7 +6,7 @@ use super::UiImageBeforeRenderTexture;
 // Both parents wrote MSCENE58 with different entity layouts. MSCENE57 shared the
 // base field order. MSCENE59 extends the render-texture layout with drag and drop.
 macro_rules! archived_scene {
-    ($entity:ident, $scene:ident, $image:ty, $listener:ty, $row:ident, $target:expr, $list:expr, $source:expr, $zone:expr $(, $extra:ident: $ty:ty)*) => {
+    (@collider [$collider:ty] $entity:ident, $scene:ident, $image:ty, $listener:ty, $row:ident, $target:expr, $list:expr, $source:expr, $zone:expr, $line:expr, $ik:expr $(, $extra:ident: $ty:ty)*) => {
         #[derive(Archive, RkyvDeserialize)]
         #[cfg_attr(test, derive(Default, rkyv::Serialize))]
         struct $entity {
@@ -35,7 +35,7 @@ macro_rules! archived_scene {
             ui_outline: Option<UiOutline>,
             ui_button: Option<SerializedUiButton>,
             rigid_body_2d: Option<RigidBody2D>,
-            collider_2d: Option<Collider2D>,
+            collider_2d: Option<$collider>,
             tilemap_collider_2d: Option<SerializedTilemapCollider2D>,
             animation_player_2d: Option<SerializedAnimationPlayer2D>,
             layout_group: Option<UiLayoutGroup>,
@@ -131,7 +131,7 @@ macro_rules! archived_scene {
                     ui_outline: $row.ui_outline,
                     ui_button: $row.ui_button,
                     rigid_body_2d: $row.rigid_body_2d,
-                    collider_2d: $row.collider_2d,
+                    collider_2d: $row.collider_2d.map(Into::into),
                     tilemap_collider_2d: $row.tilemap_collider_2d,
                     animation_player_2d: $row.animation_player_2d,
                     layout_group: $row.layout_group,
@@ -177,7 +177,7 @@ macro_rules! archived_scene {
                     ui_text_overflow: $row.ui_text_overflow,
                     composite_collider_2d: $row.composite_collider_2d,
                     composite_member_2d: $row.composite_member_2d,
-                    line_renderer_2d: None, trail_renderer_2d: $row.trail_renderer_2d,
+                    line_renderer_2d: $line, trail_renderer_2d: $row.trail_renderer_2d,
                     sorting_group: $row.sorting_group,
                     area_directional_force_2d: $row.area_directional_force_2d,
                     virtual_camera_2d: $row.virtual_camera_2d,
@@ -186,21 +186,25 @@ macro_rules! archived_scene {
                     localized_text: $row.localized_text,
                     camera_target_texture: $target,
                     ui_virtual_list: $list,
+                    sprite_ik_2d: $ik,
                     ui_drag_source: $source,
                     ui_drop_zone: $zone,
+                    navmesh_surface_3d: None,
+                    nav_agent_3d: None,
                 }
             }
         }
 
     };
+    ($($layout:tt)*) => { archived_scene!(@collider [$crate::format::legacy::v33::ColliderV35] $($layout)*); };
 }
 
 pub(super) use archived_scene;
 
-archived_scene!(EntityV57, SceneV57, UiImageBeforeRenderTexture, super::common::AudioListenerUnit, row, None, None, None, None);
-archived_scene!(VirtualListEntityV58, VirtualListSceneV58, UiImageBeforeRenderTexture, super::common::AudioListenerUnit, row, None, row.ui_virtual_list, None, None,
+archived_scene!(EntityV57, SceneV57, UiImageBeforeRenderTexture, super::common::AudioListenerUnit, row, None, None, None, None, None, None);
+archived_scene!(VirtualListEntityV58, VirtualListSceneV58, UiImageBeforeRenderTexture, super::common::AudioListenerUnit, row, None, row.ui_virtual_list, None, None, None, None,
     ui_virtual_list: Option<crate::SerializedUiVirtualList>);
-archived_scene!(DragDropEntityV59, DragDropSceneV59, SerializedUiImage, super::common::AudioListenerUnit, row, row.camera_target_texture, None, row.ui_drag_source, row.ui_drop_zone,
+archived_scene!(DragDropEntityV59, DragDropSceneV59, SerializedUiImage, super::common::AudioListenerUnit, row, row.camera_target_texture, None, row.ui_drag_source, row.ui_drop_zone, None, None,
     camera_target_texture: Option<crate::CameraTargetTexture>,
     ui_drag_source: Option<crate::SerializedUiDragSource>,
     ui_drop_zone: Option<crate::SerializedUiDropZone>);

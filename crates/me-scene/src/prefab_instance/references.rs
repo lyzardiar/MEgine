@@ -83,6 +83,21 @@ pub(crate) fn map_references(record: &mut EntityRecord, mut map: impl FnMut(&str
             };
         }
     }
+    if let Some(ik) = &mut record.sprite_ik_2d {
+        use me_render::SerializedIkTargetBinding::*;
+        for chain in &mut ik.solvers {
+            let (id, missing) = match chain.target {
+                Entity(id) => (id, false),
+                Missing(id) => (id, true),
+                Unassigned => continue,
+            };
+            chain.target = match map("sprite_ik_2d.solvers", id, missing) {
+                Some((id, false)) => Entity(id),
+                Some((id, true)) => Missing(id),
+                None => Missing(id),
+            };
+        }
+    }
     if let Some(stack) = &mut record.camera_stack_2d {
         for row in &mut stack.overlays {
             let (id, missing) = match row.camera {

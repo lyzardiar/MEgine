@@ -121,21 +121,29 @@ fn params(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, world: &Worl
         button(tree, state, body, "Btn_LocParamFillAll", "[+ Bind All Missing]", pk::WARN, editable);
         let caption = "[+ Bind]";
         let bind_width = kit::text_btn_width(caption, false, false);
-        let message_width = (crate::insp_widgets::inspector_available_width(tree, body) - 40.0 - bind_width).max(1.0);
+        let narrow = crate::insp_widgets::inspector_available_width(tree, body) < 260.0;
         for name in result.missing_params.iter().collect::<BTreeSet<_>>() {
             let id = format!("LocMissingParamRow_{name}");
-            let row = tree.spawn(&id, WidgetKind::Panel, UiStyle { direction: FlexDir::Row, gap: 4.0, pad: Some([6.0, 4.0, 4.0, 4.0]),
-                align_items: Some(me_ui::Align::Center), flex_shrink: 0.0, ..Default::default() });
+            let row = tree.spawn(&id, WidgetKind::Panel, UiStyle { direction: if narrow { FlexDir::Column } else { FlexDir::Row },
+                gap: 4.0, pad: Some([6.0, 4.0, 4.0, 4.0]), align_items: (!narrow).then_some(me_ui::Align::Center), flex_shrink: 0.0, ..Default::default() });
             tree.add_child(body, row);
             let bar = tree.spawn(format!("{id}::bar"), WidgetKind::Panel, UiStyle { absolute_pos: Some([0.0, 0.0]), width: Some(2.0), height: Some(24.0), corner_radius: 0.0, fill_color: pk::WARN, ..Default::default() });
             tree.add_child(row, bar);
-            let message = tree.spawn(format!("{id}::notice"), WidgetKind::Panel, UiStyle { width: Some(0.0), flex_grow: 1.0, gap: 0.0, ..Default::default() });
+            let message = tree.spawn(format!("{id}::notice"), WidgetKind::Panel, UiStyle { width: (!narrow).then_some(0.0), flex_grow: if narrow { 0.0 } else { 1.0 }, gap: 0.0, ..Default::default() });
             tree.add_child(row, message);
+            let inner = crate::sprite_authoring_ui::inner_width(tree, row);
+            let message_width = if narrow { inner } else { inner - bind_width - 4.0 };
+            // The shared label adds two pixels to its measured text width.
+            let message_width = (message_width - 2.0).max(1.0);
             crate::canvas_binding_ui::wrapped_label(tree, message, &format!("{id}::message"), &format!("⚠ {{{name}}} — Unbound (renders literal \"{{{name}}}\")"), pk::WARN, message_width);
-            let bind = button(tree, state, row, &format!("Btn_LocParamBind_{name}"), caption, pk::WARN, editable);
-            let style = &mut tree.get_mut(bind).unwrap().style;
-            style.width = Some(bind_width);
-            style.flex_grow = 0.0;
+            let actions = if narrow {
+                let actions = tree.spawn(format!("{id}::actions"), WidgetKind::Panel, UiStyle { direction: FlexDir::Row, justify: Some(me_ui::Align::End), ..Default::default() });
+                tree.add_child(row, actions);
+                actions
+            } else { row };
+            let bind = button(tree, state, actions, &format!("Btn_LocParamBind_{name}"), caption, pk::WARN, editable);
+            let style = tree.get(bind).unwrap().style;
+            tree.set_style(bind, UiStyle { width: Some(bind_width), flex_grow: 0.0, ..style });
         }
     }
     for name in keys {

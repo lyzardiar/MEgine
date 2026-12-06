@@ -110,3 +110,5 @@ pub enum AssetError {
     #[error("asset not found: {0}")]
     NotFound(String),
 }
+
+pub mod navmesh;

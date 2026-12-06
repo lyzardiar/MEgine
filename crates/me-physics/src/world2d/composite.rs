@@ -26,6 +26,7 @@ pub enum CompositeIssue2D {
     Sensor,
     MovingBody,
     InvalidCollider,
+    OpenEdgeSource,
     BuildFailed(crate::CompositeBuildError2D),
 }
 
@@ -107,6 +108,7 @@ impl PhysicsWorld2D {
         let shape = match &binding.spec.geometry {
             Geometry::Single(shape) => shape.clone(),
             Geometry::Polygon(polygon) => ColliderShape2D::Polygon { vertices: polygon.outline_vertices().collect() },
+            Geometry::Edge(edge) => ColliderShape2D::Edge { vertices: edge.outline_vertices().collect() },
             Geometry::Chunk { .. } => return None,
         };
         Some(EffectiveCollider2D { shape, center: pose.translation, angle: pose.rotation.angle() })
@@ -188,6 +190,7 @@ impl PhysicsWorld2D {
         if !node.active { return Err(InactiveMember); }
         let collider = world.get::<Collider2D>(member).ok_or(if world.get::<TilemapCollider2D>(member).is_some() { TilemapOnly } else { MissingCollider })?;
         if !collider.enabled { return Err(DisabledCollider); }
+        if matches!(collider.shape, ColliderShape2D::Edge { .. }) { return Err(OpenEdgeSource); }
         if collider.is_sensor { return Err(Sensor); }
         if world.get::<RigidBody2D>(member).is_some_and(|body| body.enabled && body.kind != BodyKind::Fixed) { return Err(MovingBody); }
         let frame = TransformFrame::new(node.matrix, world.get::<LocalTransform>(member).ok_or(InvalidCollider)?);
