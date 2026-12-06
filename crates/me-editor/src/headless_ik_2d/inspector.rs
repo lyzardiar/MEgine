@@ -11,7 +11,7 @@ fn add_menu(ed: &mut Verification) -> VerifyResult {
     click(ed, "MenuSub_comp-render-2d")
 }
 
-fn choice(ed: &mut Verification, needle: &str) -> VerifyResult {
+pub(super) fn choice(ed: &mut Verification, evidence: &Evidence, needle: &str) -> VerifyResult {
     let tree = ed.tree();
     let id = tree.iter().find_map(|(_, n)| {
         let label = match &n.kind { WidgetKind::Label { text, .. } => text, WidgetKind::Button { label, .. } => label, _ => return None };
@@ -20,10 +20,11 @@ fn choice(ed: &mut Verification, needle: &str) -> VerifyResult {
         let hit = hover_name(&tree, p[0], p[1]);
         (!hit.is_empty()).then_some(hit)
     }).ok_or_else(|| format!("no visible picker option {needle}"))?;
+    evidence.write("picker_click", evidence::named_node(&tree, &id)?)?;
     click(ed, &id)
 }
 
-pub(super) fn create(ed: &mut Verification) -> VerifyResult {
+pub(super) fn create(ed: &mut Verification, evidence: &Evidence) -> VerifyResult {
     let host = open(ed, "K1_ReachCcw")?;
     angles(ed, host, &[0.0, 90.0])?;
     pixels(ed, &[([168, 94], [255, 0, 0]), ([180, 76], [0, 255, 255]), ([185, 76], [0, 255, 255]), ([175, 90], [255, 0, 0])])?;
@@ -31,17 +32,18 @@ pub(super) fn create(ed: &mut Verification) -> VerifyResult {
     ed.app.world.entity_mut(host).remove::<(SpriteSkin2D, SpriteIk2D)>();
     ed.app.tick_edit_only();
     add_menu(ed)?;
-    click(ed, ADD)?;
+    evidence.click_visible(ed, ADD)?;
+    evidence.state(ed, host, "attach")?;
     ensure(ed.app.world.get::<SpriteIk2D>(host).is_some() && ed.app.world.get::<SpriteSkin2D>(host).is_none(), "Add IK did not attach the manager to the unskinned sprite")?;
     add_menu(ed)?;
     let menu = ed.tree();
     ensure(label_under(&menu, ADD, "Sprite IK 2D") && label_under(&menu, ADD, "Already added"), "IK Add Component duplicate guard missing")?;
     let before = history(ed);
-    click(ed, ADD)?;
+    evidence.click_visible(ed, ADD)?;
     ensure(history(ed) == before, "duplicate Add Component wrote a transaction")?;
     key(ed, KeyCode::Escape, PLAIN);
     expand_ik(ed)?;
-    inspect(ed, "Btn_IkAddSpriteSkin2D")?;
+    evidence.click(ed, "Btn_IkAddSpriteSkin2D")?;
     inspect(ed, "Slot_Skin2dRig")?;
     let guid = AssetMeta::read(&ed.state.project_root.join(RIG), RIG, ImporterKind::SpriteRig2D)?.guid;
     click(ed, &format!("SkinRigPick_{guid}"))?;
@@ -59,14 +61,15 @@ pub(super) fn create(ed: &mut Verification) -> VerifyResult {
     let unbound = ik(ed, host).solvers[0].clone();
     let undo = history(ed).0;
     inspect(ed, "Pick_IkMidJoint_1")?;
-    choice(ed, "#2 Forearm")?;
+    choice(ed, evidence, "#2 Forearm")?;
+    evidence.state(ed, host, "mid_bound")?;
     let chain = &ik(ed, host).solvers[0];
     ensure((chain.root_joint_id, chain.mid_joint_id) == (1, 2)
         && chain.effector == IkEffector2D::LocalOffset { offset: [1.0, 0.0] } && !chain.constrain_effector_rotation
         && history(ed).0 == undo + 1, "Mid picker did not atomically bind Root and Local Offset")?;
     let bound = chain.clone();
     select(ed, host)?;
-    key(ed, KeyCode::KeyZ, CTRL);
+    evidence.undo(ed)?;
     ensure(ik(ed, host).solvers[0] == unbound && history(ed).0 == undo, "single Undo did not revert the joint bindings")?;
     key(ed, KeyCode::KeyY, CTRL);
     ensure(ik(ed, host).solvers[0] == bound && history(ed).0 == undo + 1, "single Redo did not restore the joint bindings")?;
@@ -78,33 +81,45 @@ pub(super) fn create(ed: &mut Verification) -> VerifyResult {
 
     let before = geometry(ed, host)?.effectors[0].position;
     let undo = history(ed).0;
-    inspect(ed, CREATE)?;
+    evidence.state(ed, host, "before_create")?;
+    evidence.click(ed, CREATE)?;
+    evidence.state(ed, host, "created")?;
     let created = target(ed, host);
     let after = geometry(ed, host)?.effectors[0].position;
     ensure(history(ed).0 == undo + 1 && after.into_iter().zip(before).all(|(a, b)| near(a, b)), "create-at-tip moved effector or used multiple Undo entries")?;
     select(ed, host)?;
-    key(ed, KeyCode::KeyZ, CTRL);
+    evidence.undo(ed)?;
+    evidence.state(ed, host, "create_undone")?;
     ensure(ed.app.world.get_entity(created).is_err() && ik(ed, host).solvers[0].target == RuntimeIkTargetBinding::Unassigned && history(ed).0 == undo,
         "single Undo did not remove both new target and its binding")?;
     key(ed, KeyCode::KeyY, CTRL);
     let saved = super::super::capture_binding(ed, host).ok_or("missing save candidate binding")?;
-    let path = ed.state.active_scene_path.clone().ok_or("no active scene path")?;
+    // Save the edited scene alongside the copied fixtures so later cases can reopen pristine K1.
+    let path = ed.state.active_scene_path.as_ref().ok_or("no active scene path")?.with_file_name("K1_AuthoringSaved.mscene.ron");
+    ed.state.active_scene_path = Some(path.clone());
     key(ed, KeyCode::KeyS, CTRL);
     ensure(!ed.state.scene_dirty, "Ctrl+S did not save authored binding")?;
     ed.state.open_scene_document(&path, &mut ed.app)?;
     let reopened = find_host(ed).ok_or("reopen lost Sprite IK host")?;
     ensure(!ed.state.scene_dirty && super::super::capture_binding(ed, reopened).as_ref() == Some(&saved), "saved IK binding changed after reopen")?;
     target(ed, reopened);
-    Ok(())
+    evidence.state(ed, reopened, "saved_and_reopened")
 }
 
-pub(super) fn narrow(ed: &mut Verification) -> VerifyResult {
+pub(super) fn narrow(ed: &mut Verification, evidence: &Evidence) -> VerifyResult {
     let host = open(ed, "K5_TargetMissing")?;
     skinning_2d::layout(ed, 200.0, false, "timeline");
     expand_ik(ed)?;
     let tree = ed.tree();
     let bounds = rect(&tree, "InspectorBody")?;
     ensure((bounds.width - 200.0).abs() <= 1.0, format!("requested 200 px Inspector, got {}", bounds.width))?;
+    for (label, id) in [("chain", "Fold_IkChain_1"), ("diagnostic", "Banner_IkTargetMissing_1")] {
+        reveal(ed, id)?;
+        let tree = ed.tree();
+        let r = rect(&tree, id)?;
+        ensure(r.y < bounds.y + bounds.height && r.y + r.height > bounds.y, format!("{id} is outside the Inspector clip"))?;
+        evidence.frame(ed, label, "InspectorBody")?;
+    }
     for id in ["Panel_IkChain_1", "Banner_IkTargetMissing_1", "Input_IkOffsetX_1", "Input_IkOffsetY_1", SLOT] { rect(&tree, id)?; }
     let chain = &ik(ed, host).solvers[0];
     let RuntimeIkTargetBinding::Missing(stable) = chain.target else { return Err("K5 missing fixture lost missing reference".into()); };
@@ -129,6 +144,7 @@ pub(super) fn narrow(ed: &mut Verification) -> VerifyResult {
         let tree = ed.tree();
         let p = center(rect(&tree, id)?);
         let hit = hover_name(&tree, p[0], p[1]);
+        evidence.write("control", evidence::named_node(&tree, id)?)?;
         ensure(hit == *id, format!("200 px center of {id} hit {hit}"))?;
     }
     for (_, n) in tree.iter().filter(|(_, n)| n.name.starts_with("Banner_IkTargetMissing_1::") || n.name.starts_with("Lbl_Ik")) {
@@ -136,7 +152,8 @@ pub(super) fn narrow(ed: &mut Verification) -> VerifyResult {
     }
     let rail = tree.iter().find_map(|(_, n)| (n.name == "Banner_IkTargetMissing_1::bar").then_some(n)).ok_or("missing IK diagnostic rail")?;
     ensure(rail.style.corner_radius == 0.0 && (rail.computed_rect.width - 2.0).abs() <= 0.01, "IK diagnostic rail must be square and 2 px wide")?;
-    for (_, node) in tree.iter().filter(|(_, n)| n.name.starts_with("Slot_IkTarget_1") || n.name.starts_with("Input_IkOffset")) {
+    let mut clipped = Vec::new();
+    for (_, node) in tree.iter().filter(|(_, n)| n.name.contains("_Ik") || n.name.ends_with("_SpriteIk2D")) {
         let (text, font_size) = match &node.kind {
             WidgetKind::Label { text, font_size } => (text, *font_size),
             WidgetKind::Button { label, .. } | WidgetKind::TextInput { value: label, .. } => (label, if node.style.font_size > 0.0 { node.style.font_size } else { 12.0 }),
@@ -145,8 +162,11 @@ pub(super) fn narrow(ed: &mut Verification) -> VerifyResult {
         if text.is_empty() { continue; }
         let pad = node.style.pad.map_or(2.0 * node.style.padding, |pad| pad[0] + pad[2]);
         let width = crate::kit::measure(text, font_size, node.style.font);
-        ensure(width + pad <= node.computed_rect.width + 0.5, format!("{} clips its displayed text {text:?}", node.name))?;
+        if width + pad > node.computed_rect.width + 0.5 {
+            clipped.push(serde_json::json!({"id": node.name, "text": text, "required_px": width + pad, "actual_px": node.computed_rect.width}));
+        }
     }
+    evidence.write("text_overflow", serde_json::json!(clipped))?;
 
     inspect(ed, "Input_IkOffsetX_1")?;
     let focus = ed.state.focused_input.clone();
@@ -160,5 +180,5 @@ pub(super) fn narrow(ed: &mut Verification) -> VerifyResult {
             && history(ed) == undo && same_transform(transform(ed, host), current) && !ed.state.is_playing
             && ed.state.scene_camera_pose() == camera, format!("focused offset input leaked {code:?}"))?;
     }
-    Ok(())
+    ensure(clipped.is_empty(), format!("{} IK labels exceed their text boxes", clipped.len()))
 }

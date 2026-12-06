@@ -50,6 +50,7 @@ struct FocusSnapshot {
 pub(crate) struct CanvasFocus {
     snapshot: Option<FocusSnapshot>,
     pointer_edit: bool,
+    ordinary_pointer: bool,
     pub pending_start: bool,
     reported: HashSet<(u64, Entity, Option<NavDirection>, u64, CanvasFocusIssue)>,
     pub diagnostics: Vec<CanvasFocusDiagnostic>,
@@ -62,7 +63,9 @@ pub(crate) enum FocusMove {
 }
 
 impl CanvasRuntime {
-    pub fn focused_entity(&self) -> Option<Entity> { self.focus.snapshot.map(|focus| focus.receiver.entity) }
+    pub fn focused_entity(&self) -> Option<Entity> { self.focus_receiver().map(|focus| focus.entity) }
+
+    pub(crate) fn focus_receiver(&self) -> Option<CanvasReceiver> { self.focus.snapshot.map(|focus| focus.receiver) }
 
     pub fn focus_state(&self) -> CanvasFocusState {
         match (self.focused_input(), self.input_is_composing(), self.focused_entity()) {
@@ -77,6 +80,7 @@ impl CanvasRuntime {
 
     pub(crate) fn clear_focus(&mut self) {
         self.focus.snapshot = None;
+        self.focus.ordinary_pointer = false;
         self.focus.pointer_edit = false;
         self.nav.submit = None;
         self.nav.toggle_confirmed = None;
@@ -89,15 +93,23 @@ impl CanvasRuntime {
         let candidate = candidate(self.frame(), world, entity, !editing);
         self.focus.snapshot = candidate.map(|candidate| snapshot(self.frame(), world, candidate));
         self.focus.pointer_edit = editing && self.focus.snapshot.is_some();
+        self.focus.ordinary_pointer = false;
+    }
+
+    pub(crate) fn ordinary_pointer_focus(&mut self, world: &World, entity: Entity) {
+        let Some(target) = ordinary_candidate(self.frame(), world, entity) else { return; };
+        self.clear_focus();
+        self.focus.snapshot = Some(snapshot(self.frame(), world, target));
+        self.focus.ordinary_pointer = true;
     }
 
     pub(crate) fn sync_focus(&mut self, world: &mut World, view: CanvasView) {
+        if self.nav.paused { return; }
         if !view.viewport.is_valid() {
             self.clear_focus();
             self.nav.clear_holds();
             return;
         }
-        if self.nav.paused { return; }
         if let Some(request) = self.frame.roots.iter().rev().find_map(|root| {
             world.get_mut::<ScriptCanvasState>(root.entity)?.focus_request.take()
         }) {
@@ -111,6 +123,14 @@ impl CanvasRuntime {
             return;
         }
         let Some(old) = self.focus.snapshot else { return; };
+        if self.focus.ordinary_pointer {
+            if let Some(current) = ordinary_candidate(self.frame(), world, old.receiver.entity)
+                && self.frame().node(current.id).is_some_and(|node| node.canvas == old.receiver.canvas)
+            {
+                self.focus.snapshot = Some(snapshot(self.frame(), world, current));
+            } else { self.clear_focus(); }
+            return;
+        }
         let pointer_edit = self.focus.pointer_edit && self.focused_input() == Some(old.receiver.entity);
         if self.focus.pointer_edit && !pointer_edit && !focusable(self.frame(), world, old.receiver.entity)
             && candidate(self.frame(), world, old.receiver.entity, false).is_some()
@@ -135,6 +155,7 @@ impl CanvasRuntime {
         if self.focused_entity() != Some(entity) || !editing { self.clear_focus(); }
         self.focus.snapshot = Some(snapshot(self.frame(), world, target));
         self.focus.pointer_edit = false;
+        self.focus.ordinary_pointer = false;
         let receiver = self.focus.snapshot.unwrap().receiver;
         if let Some(view) = self.frame().view() && canvas_scroll::reveal(&mut self.frame, world, entity, view, &self.inputs) {
             self.nav.layout_changed = true;
@@ -153,7 +174,7 @@ impl CanvasRuntime {
     pub(crate) fn move_focus(&mut self, world: &mut World, movement: FocusMove) {
         let current = self.focused_entity();
         let backwards = matches!(movement, FocusMove::Tab { backwards: true } | FocusMove::Direction(NavDirection::Up | NavDirection::Left));
-        let target = match (current, movement) {
+        let target = match (current.filter(|_| !self.focus.ordinary_pointer), movement) {
             (None, _) => self.resolve_default_focus(world).or_else(|| tab_target(self.frame(), world, None, backwards)),
             (Some(entity), FocusMove::Tab { .. }) => tab_target(self.frame(), world, Some(entity), backwards),
             (Some(entity), FocusMove::Direction(direction)) => self.direction_target(world, entity, direction),
@@ -228,8 +249,18 @@ pub(crate) fn focusable(frame: &CanvasFrame, world: &World, entity: Entity) -> b
 pub(crate) fn has_focus_candidates(frame: &CanvasFrame, world: &World) -> bool { candidates(frame, world).next().is_some() }
 
 fn candidate(frame: &CanvasFrame, world: &World, entity: Entity, navigation: bool) -> Option<Candidate> {
+    if !frame.control_interactable(world, entity) || frame.is_scrollbar_part(world, entity) { return None; }
+    candidate_geometry(frame, world, entity, navigation)
+}
+
+pub(crate) fn ordinary_candidate(frame: &CanvasFrame, world: &World, entity: Entity) -> Option<Candidate> {
+    if !crate::canvas_input::ordinary_trigger_focus_eligible(frame, world, entity) { return None; }
+    candidate_geometry(frame, world, entity, false)
+}
+
+fn candidate_geometry(frame: &CanvasFrame, world: &World, entity: Entity, navigation: bool) -> Option<Candidate> {
     let node = frame.node(entity)?;
-    let interactable = node.effective_group.effective_interactable && frame.control_interactable(world, entity) && !frame.is_scrollbar_part(world, entity);
+    let interactable = node.effective_group.effective_interactable;
     if !interactable || !frame.active_in_world(world, entity, node.canvas) { return None; }
     if let Some(panel) = modal_panel(frame, world)
         && !within_panel(world, entity, panel) { return None; }

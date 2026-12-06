@@ -95,6 +95,7 @@ pub(crate) fn component_entries(app: &App, entity: Option<Entity>, enabled: bool
                 crate::inspector_2d::inspector_ui_mask_actions::add_entry(&app.world, group_target, group_editable),
                 entry("Text", "Add2D_Text", ic::FILE_TEXT), input_entry("Add2D_Button", ic::MOUSE_POINTER_2, "Button", false),
                 crate::inspector_canvas_group_actions::add_entry(&app.world, group_target, group_editable),
+                crate::inspector_event_trigger::add_entry(state, &app.world, group_target, enabled),
                 MenuEntry::Separator,
                 control(crate::inspector_canvas_control_actions::Control::Mask), control(crate::inspector_canvas_control_actions::Control::Scroll),
                 crate::inspector_virtual_list_actions::add_entry(state, &app.world, group_target, enabled),
