@@ -71,7 +71,7 @@ fn run(output: &Path, fixture: Option<(&Project, &Path)>) -> Result {
     let project = fs::canonicalize(project)?;
     let path = project.join(SAVED);
     let manifest = if let Some((source, scene)) = fixture {
-        if project.starts_with(&source.root) || scene.canonicalize()?.starts_with(&project) { return Err("authoring output project must be separate from its inputs".into()); }
+        if project == source.root || scene.canonicalize()?.starts_with(&project) { return Err("authoring output project must be separate from its inputs".into()); }
         prepare_fixture(&project, source, scene)?;
         ProjectManifest { startup_scene: SAVED.into(), scenes: None, ..source.manifest.clone() }
     } else {
