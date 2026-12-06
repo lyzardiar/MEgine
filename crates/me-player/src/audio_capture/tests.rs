@@ -38,7 +38,7 @@ fn cooked_startup_captures_twelve_production_steps() {
     assert_eq!(resolve_scene(&project, None).unwrap().absolute, selected.absolute);
     assert!(resolve_scene(&project, Some(Path::new("assets/wrong-project/scenes/MixerVerify.mscene.ron"))).is_err());
 
-    let mut app = crate::load_app(&project.root, Some(&selected.absolute), true).unwrap();
+    let mut app = crate::load_app_scene(crate::new_player_app_with_audio(CaptureAudioPlugin), &project.root, Some(&selected.absolute)).unwrap();
     let wav = root.join("captured.wav");
     run(&mut app, &project.root, Some(project.manifest.script_entry.clone()), &wav, 12, None).unwrap();
     assert_eq!(app.world.resource::<me_app::Time>().frame_count, 12);
@@ -101,7 +101,7 @@ fn spatial_audio_capture_tracks_switches_fallback_and_uninterrupted_voice() {
     fs::create_dir_all(&artifacts).unwrap();
     let stage = StagingDir::new(&artifacts).unwrap();
     let root = stage.path();
-    let mut app = crate::new_player_app(true);
+    let mut app = crate::new_player_app_with_audio(CaptureAudioPlugin);
     for (order, (id, x, active)) in [(10, -10.0, true), (20, 10.0, false)].into_iter().enumerate() {
         app.world.spawn((SceneRecordId(id), SiblingIndex(order as u32), LocalTransform::from_translation(Vec3::X * x), WorldTransform::IDENTITY,
             Camera3D { active, ..Camera3D::default() }, AudioListener::default()));
@@ -184,5 +184,61 @@ fn spatial_audio_capture_tracks_switches_fallback_and_uninterrupted_voice() {
     for sample in rows[12]["peak"].as_array().unwrap() {
         assert!((sample.as_f64().unwrap() - 0.2).abs() <= 1.5e-3);
     }
+    crate::end_player_session(&mut app);
+}
+
+#[test]
+fn sample_audio_capture_renders_at_absolute_frames_and_reports_calibration() {
+    use me_audio::{AudioBus, AudioSource, Frame};
+    use me_ecs::{LocalTransform, SceneRecordId, WorldTransform};
+    use me_project::audio_mixer::{AudioMixerAsset, MixerGroupId, MixerReverbDef};
+    use serde_json::{Value, json};
+
+    let artifacts = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tmp/docs-artifacts");
+    fs::create_dir_all(&artifacts).unwrap();
+    let stage = StagingDir::new(&artifacts).unwrap();
+    let root = stage.path();
+    let mut mixer = AudioMixerAsset::builtin_default();
+    mixer.groups.iter_mut().find(|group| group.id == MixerGroupId::SFX).unwrap().reverb = Some(MixerReverbDef { bypass: true, wet: 1.0, decay_seconds: 0.5 });
+    mixer.save(root).unwrap();
+
+    let mut app = crate::new_player_app_with_audio(CaptureAudioPlugin);
+    app.world.spawn((SceneRecordId(100), LocalTransform::IDENTITY, WorldTransform::IDENTITY, AudioSource {
+        clip_id: "constant".into(), bus: AudioBus::Sfx, play_on_awake: true, spatial: false, ..AudioSource::default()
+    }));
+    let mut clip = me_audio::generate_sine_clip(0.0, 1.0, MOCK_SAMPLE_RATE);
+    std::sync::Arc::get_mut(&mut clip.frames).unwrap().fill(Frame { left: 0.5, right: 0.0 });
+    engine_mut(&mut app.world).register_clip("constant", clip);
+
+    let actions = root.join("actions.json");
+    let report = root.join("report.json");
+    let wav = root.join("capture.wav");
+    let sfx = MixerGroupId::SFX.0.to_string();
+    let plan = json!({"version": 2, "calibration_origin_frame": 0, "actions": [
+        {"frame": 3200, "action": {"op": "set_solo", "group_id": sfx, "solo": true}},
+        {"frame": 3201, "action": {"op": "set_reverb", "group_id": sfx, "bypass": false, "wet": 1.0, "decay_seconds": 0.5}},
+        {"frame": 4800, "action": {"op": "set_mute", "group_id": sfx, "muted": true}},
+        {"frame": 4800, "action": {"op": "stop_source", "record_id": 100}},
+        {"frame": 5001, "action": {"op": "snapshot", "key": "Default", "duration_frames": 1600}},
+    ]});
+    fs::write(&actions, serde_json::to_vec(&plan).unwrap()).unwrap();
+    run(&mut app, root, None, &wav, 8, Some((&actions, &report))).unwrap();
+    assert_eq!(app.world.resource::<me_app::Time>().frame_count, 8);
+    let bytes = fs::read(wav).unwrap();
+    assert_eq!(bytes.len(), 44 + 6400 * FRAME_BYTES);
+    let sample = |frame: usize| f32::from_le_bytes(bytes[44 + frame * FRAME_BYTES..48 + frame * FRAME_BYTES].try_into().unwrap());
+    assert_eq!(sample(3200), 0.5);
+    for offset in 0..=240 {
+        assert!((sample(3201 + offset) - 0.5 * (1.0 - offset as f32 / 240.0)).abs() <= 1e-6, "offset {offset}");
+    }
+    assert!(sample(4799) > 0.0);
+    assert_eq!(sample(4800).to_bits(), 0);
+    let report: Value = serde_json::from_slice(&fs::read(report).unwrap()).unwrap();
+    assert_eq!(report["frame_count"], 6400);
+    assert_eq!(report["sample_count"], 12800);
+    assert_eq!(report["calibration_origin_frame"], 0);
+    assert_eq!(report["first_nonzero_frame_by_channel"], json!([0, null]));
+    let actual = report["actions"].as_array().unwrap().iter().map(|row| row["actual_frame"].as_u64().unwrap()).collect::<Vec<_>>();
+    assert_eq!(actual, [3200, 3201, 4800, 4800, 5001]);
     crate::end_player_session(&mut app);
 }
