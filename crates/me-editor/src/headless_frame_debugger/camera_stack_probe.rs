@@ -6,6 +6,7 @@ mod frame_events;
 mod rect_mask_softness;
 mod text_links;
 mod text_overflow;
+mod image_gradient;
 
 use super::{Editor, Result, require, write_ron};
 use crate::{game_input::{GameViewportMetrics, GameWheelTrace, game_viewport_metrics}, keyboard::EditorKeyInput};
@@ -19,6 +20,7 @@ use std::{fs, path::Path};
 use winit::{dpi::PhysicalPosition, event::MouseScrollDelta, keyboard::KeyCode as NativeKey};
 
 pub(super) fn run_if_requested(args: &[String]) -> Option<Result> {
+    if let Some(result) = image_gradient::run_if_requested(args) { return Some(result); }
     if let Some(result) = frame_events::run_if_requested(args) { return Some(result); }
     if let Some(result) = rect_mask_softness::run_if_requested(args) { return Some(result); }
     if let Some(result) = aspect_ratio::run_if_requested(args) { return Some(result); }

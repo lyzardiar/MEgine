@@ -26,6 +26,7 @@ pub enum ProbeEdit {
     StackEnabled(String, bool),
     Target(String, ProbeTarget),
     Raycast(String, bool),
+    ImageFrom(String, String),
 }
 
 #[derive(Deserialize)]
@@ -41,6 +42,7 @@ impl ProbeEdit {
     pub fn apply(self, world: &mut World) -> Result<(), String> {
         let name = match &self {
             Self::OverlayOrder(name, _) | Self::CameraActive(name, _) | Self::StackEnabled(name, _) | Self::Target(name, _) | Self::Raycast(name, _) => name,
+            Self::ImageFrom(name, _) => name,
         };
         let mut query = world.query::<(Entity, &SceneName)>();
         let mut matches = query.iter(world).filter(|(_, candidate)| candidate.0 == *name);
@@ -64,6 +66,15 @@ impl ProbeEdit {
                 world.get_resource_or_insert_with(ScreenCameraTargets2D::default).set(entity, target);
             }
             Self::Raycast(name, enabled) => world.get_mut::<UiImage>(entity).ok_or_else(|| format!("missing UiImage on {name}"))?.raycast_target = enabled,
+            Self::ImageFrom(_, source) => {
+                let mut candidates = query.iter(world).filter(|(_, candidate)| candidate.0 == source);
+                let source_entity = match (candidates.next(), candidates.next()) {
+                    (Some((entity, _)), None) => entity,
+                    _ => return Err(format!("expected exactly one Image replay source {source}")),
+                };
+                let image = world.get::<UiImage>(source_entity).ok_or_else(|| format!("missing UiImage on {source}"))?.clone();
+                *world.get_mut::<UiImage>(entity).ok_or_else(|| format!("missing UiImage on {name}"))? = image;
+            }
         }
         Ok(())
     }
