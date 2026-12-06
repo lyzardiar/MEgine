@@ -26,7 +26,7 @@ impl TransactionLog {
         let mut camera_stack = batch.ops.iter().any(|op| matches!(op, SceneOp::SetCameraStack2D { .. }))
             .then(camera_stack_transaction::CameraStackDryRun::default);
         let mut unpacked = std::collections::HashSet::new();
-        for op in &batch.ops {
+        for (index, op) in batch.ops.iter().enumerate() {
             if let Err(error) = transient::validate(world, op) {
                 errors.push(error.to_string());
                 continue;
@@ -101,6 +101,10 @@ impl TransactionLog {
                 }
                 SceneOp::SpawnPhysics3D { preset: super::Physics3DPreset::HingePendulum, .. } => spawns += 2,
                 SceneOp::Spawn { .. } | SceneOp::SpawnParticle2D { .. } | SceneOp::SpawnCameraFollow2D { .. } | SceneOp::SpawnPhysics3D { .. } => spawns += 1,
+                SceneOp::CreateSpriteIkTarget2D { host_bits, solver_id, local, .. } => match sprite_ik_transaction::preview_target(world, &batch.ops[..index], &despawned, *host_bits, *solver_id, *local) {
+                    Ok(()) => { spawns += 1; mutations += 1; }
+                    Err(err) => errors.push(err.to_string()),
+                },
                 SceneOp::AddCameraFollow2D { .. } | SceneOp::UpdateCameraFollow2D { .. } | SceneOp::RemoveCameraFollow2D { .. }
                 | SceneOp::SwitchCameraFollow2DToOrthographic { .. } | SceneOp::RemoveCamera3D { .. } => mutations += 1,
                 SceneOp::SpawnGltfModel { parent, .. } => {
