@@ -159,6 +159,7 @@ pub fn handle_unity_command(
         || crate::sprite_importer::handle_command(name, state, app)
         || crate::sprite_atlas_ui::handle_command(name, state)
         || crate::inspector_skin2d::command(name, state, app)
+        || crate::inspector_ik2d::command(name, state, app)
         || state.canvas_control_menu(app, name) || crate::inspector_2d_actions::handle_command(name, state, app)
         || handle_tool_command(name, state, app)
     {
