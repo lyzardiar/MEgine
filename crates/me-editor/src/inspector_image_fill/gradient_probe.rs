@@ -209,6 +209,7 @@ fn transactions(editor: &mut Verification, owner: Entity, output: &Path, capture
     assert!(!key_set(editor, owner, KEY));
     let base = depth(editor);
     let initial = saved(editor, owner).unwrap();
+    assert!(crate::rect_tool::focus(&mut editor.state, &mut editor.app), "Frame the fixture Image in Scene");
     author_click(editor, START);
     let tree = author_reveal(editor, STRIP);
     let track = rect(&tree, TRACKS[3]);
@@ -222,6 +223,13 @@ fn transactions(editor: &mut Verification, owner: Entity, output: &Path, capture
     let scene = view_roi("scene_view");
     let game = view_roi("game_view");
     assert!(scene.width > 0.0 && game.width > 0.0);
+    let scene_frame = crate::rect_tool::viewport_frame(&mut editor.app, rect(&tree, "scene_view"), &editor.state);
+    let node = scene_frame.node(owner).expect("Fixture Image is laid out in Scene");
+    let point = crate::rect_tool_projection::node_point(&scene_frame, owner, crate::rect_tool_projection::rect_point(node.local_rect, 0, 0), None)
+        .expect("Fixture Image projects into Scene");
+    events.push(json!({"step": "draft_sample_regions", "scene": xywh(scene), "game": xywh(game), "scene_image_center": point.to_array()}));
+    assert!(point.x >= scene.x && point.x < scene.x + scene.width && point.y >= scene.y && point.y < scene.y + scene.height,
+        "Fixture Image center {point:?} is outside the unobscured Scene sample area {scene:?}");
     let before = capture.then(|| editor.capture_tree(&tree, None, &output.join("CIG-UE-02-before.png"))).transpose()?;
     let [x, y] = center(track);
     editor.pointer([x, y], ElementState::Pressed);
@@ -235,15 +243,14 @@ fn transactions(editor: &mut Verification, owner: Entity, output: &Path, capture
     assert!(!key_set(editor, owner, KEY));
     let draft_frame = capture.then(|| editor.capture(&output.join("CIG-UE-02-draft.png"))).transpose()?;
     let draft_pixels = match (&before, &draft_frame) {
-        (Some(before), Some(draft)) => {
-            let counts = [pixel_diff(before, draft, strip), pixel_diff(before, draft, scene), pixel_diff(before, draft, game)];
-            assert!(counts[0] > 0 && counts[1] > 0 && counts[2] == 0, "Draft diff [strip, Scene, Game] {counts:?}");
-            Some(counts)
-        }
+        (Some(before), Some(draft)) => Some([pixel_diff(before, draft, strip), pixel_diff(before, draft, scene), pixel_diff(before, draft, game)]),
         _ => None,
     };
     events.push(json!({"step": "alpha_drag_draft", "value": drafted_alpha, "saved_alpha": initial.start_color[3],
         "history": depth(editor), "gradient_key": key_set(editor, owner, KEY), "strip_scene_game_changed_pixels": draft_pixels}));
+    if let Some(counts) = draft_pixels {
+        assert!(counts[0] > 0 && counts[1] > 0 && counts[2] == 0, "Draft diff [strip, Scene, Game] {counts:?}");
+    }
     author_click(editor, CONFIRM);
     let committed = saved(editor, owner).unwrap();
     assert_eq!(committed.start_color[3], drafted_alpha);

@@ -17,4 +17,6 @@
 - 提交钩子 `check-arch` 通过，检查 26 个包，46 条软限制警告。资产完整性检查无缺失、无未跟踪资产、无错误。
 - `cargo check -p me-editor --tests --message-format=short` 退出 1。既有 `crates/me-editor/src/inspector_ik2d/tests.rs:51` 报 E0425，测试无法访问 `input.rs` 的 `press_slider`。检查输入使用共享 `target/`，依赖源文件逐一匹配数据提交 `9e8527e` 与渲染提交 `d0ff9d0`。本地文件清单位于 `tmp/docs-artifacts/subtask_0ac1c68e/validation-overlay.json`，SHA-256 `099e348d34f35ad1e08c89b9450b2dbd59cced1ea9ea14190f4479b9d2bd8977`。
 - 定向探针命令为 `cargo test -q -p me-editor canvas_image_gradient_authoring_offscreen -- --nocapture`。验证工作区临时将 `press_slider` 设为 `pub(super)`，并让 IK 测试通过 `super::input::press_slider` 调用。该调整仅用于验证工作区。
-- 待批次验证包含集成版本的两档离屏视觉复核，及 CIG-05 的源传播、旧档和 Cook／Player 往返。
+- 首次离屏回放退出 1（0 通过、1 失败）。320 px 与 200 px 的布局、命中、焦点顺序和溢出检查通过。Alpha 草稿对保存值、历史和 Prefab 键的隔离检查通过，色带／Scene／Game 变化像素分别为 768／0／0，触发 Scene 像素断言。初次报告保存在 `tmp/docs-artifacts/subtask_0ac1c68e/editor-gradient-authoring-initial-failure.json`，BLAKE3 为 `2d53d54a93b6483842c7f96c39667dc088fb68a65efcac0b5a182f6c03c1ca60`。
+- 探针加入 Scene 聚焦和投影坐标后，以同一命令复测退出 1。编译阶段在 `audio_mixer_actions.rs:173` 和 `headless_audio_mixer_ui.rs:158` 报 E0063，两个 `MixerGroupDef` 初始化器缺少 `reverb`。隔离树的 `me-project` 声明无该字段，共享主工作区声明含该字段。该次未启动探针，未生成新报告。
+- 待批次验证包括在集成版本复跑 CIG-UE-02 的 Scene 像素断言及后续 Confirm、Undo／Redo、异常值、Reset／Revert、Play 事件，两档离屏视觉复核，以及 CIG-05 的源传播、旧档和 Cook／Player 往返。
