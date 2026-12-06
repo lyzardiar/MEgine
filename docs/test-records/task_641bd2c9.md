@@ -33,3 +33,9 @@ crew-build -- python scripts/replay-canvas-image-gradient.py --candidate $candid
 默认回放全部夹具及 Editor Game 源、Player 源、Player Cook、Scene 同投影和两档 Inspector。可用 `--case` 或 `--route` 定向。候选支持 Editor 加载 Cook 时追加 `--route editor-cook` 单独回放并使用新 `--run-id`。生成的 `frame.png`、`replay-report.json`、`pixel-manifest.json` 与事件／模板／事务报告位于 `tmp/docs-artifacts/task_641bd2c9/<shortSha>/shared-release/`。
 
 待批次验证 Release 三路像素差、Scene ROI、模板深度与源输入事件逐项对账、当前 Cook 归档及 320／200 px 视觉复审。像素真值由独立校验任务消费回放清单。
+
+## 合入 rewrite/v2
+
+- 合并 Inspector 焦点、工作区 Tab 候选和场景归档冲突。保留渐变与 EventTrigger 的焦点逻辑。合并后的 Cook 输出为 MSCENE67，旧档读取覆盖 MSCENE65 和两条分支各自的 MSCENE66。
+- 对 8 个涉及的 Rust 文件执行 `rustfmt --edition 2024 --config skip_children=true --emit stdout <文件>`，退出 0。暂存区 `git diff --cached --check`，退出 0。
+- `cargo check -p me-editor --message-format=short` 仍在受管队列，暂无退出码。双 MSCENE66 布局待执行 `cargo test -q -p me-scene --lib reads_both_mscene66_branch_layouts`。本次语法检查无单独产物。

@@ -101,7 +101,7 @@ fn assert_overreach(ed: &mut Verification, host: Entity, expected: [f32; 2]) -> 
         format!("overreach stretched a bone or stopped at the wrong point: {tip:?}"))
 }
 
-pub(super) fn priority(ed: &mut Verification) -> VerifyResult {
+pub(super) fn priority(ed: &mut Verification, evidence: &Evidence) -> VerifyResult {
     let host = open(ed, "K2_InnerFold")?;
     let g = geometry(ed, host)?;
     ensure(near(g.effectors[0].position[0], 0.6) && near(g.effectors[0].position[1], 0.0), "unequal limbs did not stop at the inner radius")?;
@@ -110,16 +110,35 @@ pub(super) fn priority(ed: &mut Verification) -> VerifyResult {
     let entity = target(ed, host);
     let original = transform(ed, entity);
     let p = center_target(ed)?;
+    let tree = ed.tree();
+    let r = rect(&tree, TARGET)?;
+    let mut grid = Vec::new();
+    let pixel = |edge: f32| (edge - 0.5).ceil() as i32;
+    for y in pixel(r.y)..pixel(r.y + r.height) {
+        for x in pixel(r.x)..pixel(r.x + r.width) {
+            let p = [x as f32 + 0.5, y as f32 + 0.5];
+            grid.push((p, hover_name(&tree, p[0], p[1])));
+        }
+    }
+    evidence.write("target_grid", serde_json::json!({"target": evidence::named_node(&tree, TARGET)?, "samples": grid}))?;
+    ensure(!grid.is_empty() && grid.iter().all(|(_, hit)| hit == TARGET), "a target-grid sample was routed elsewhere")?;
+    evidence.frame(ed, "inner-fold", "scene_view")?;
     let history_before = history(ed);
+    evidence.state(ed, host, "before_drag")?;
+    evidence.write("drag", serde_json::json!({"press": p, "delta": [18.0, -12.0]}))?;
     let end = begin(ed, p, [18.0, -12.0], PLAIN);
     ensure(ed.state.selected == Some(host) && !same_transform(original, transform(ed, entity)),
         "overlapping skin mesh took the target pointer or changed selection")?;
     ensure(history(ed) == history_before, "inner-fold drag committed on move")?;
+    evidence.state(ed, host, "during_drag")?;
     key(ed, KeyCode::Escape, PLAIN);
     release(ed, end);
+    ensure(same_transform(original, transform(ed, entity)) && history(ed) == history_before, "target drag rollback changed author state")?;
+    evidence.state(ed, host, "after_escape")?;
     let host = open(ed, "K2_OverReach")?;
     preview(ed, 30)?;
     ensure(!label_under(&ed.tree(), "scene_view", "Dead-Zone"), "equal-length limbs incorrectly displayed an inner dead zone")?;
+    evidence.frame(ed, "sharp-fold", "scene_view")?;
     angles(ed, host, &[-84.2608, 168.5217])
 }
 

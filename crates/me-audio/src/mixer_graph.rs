@@ -1,5 +1,5 @@
 use crate::{
-    AudioBus, AudioError, BusState, MixerCurve, MixerGroupId,
+    AudioBus, AudioError, BusState, MixerCurve, MixerGroupId, MixerReverbDef,
     headless_backend::{HeadlessAudioBackend, MIX_BLOCK},
     mixer_snapshot::{GroupCommand, LinearGainEffect, MixBatch, RenderControl, RenderMix, snapshot_states},
     voice_routing::{RouteSound, VoicePcm, VoiceRouting},
@@ -61,7 +61,7 @@ fn settings<B: Backend>(backend_settings: B::Settings, effect: LinearGainEffect)
 }
 
 fn tracks<B: Backend>(
-    manager: &mut AudioManager<B>, asset: &AudioMixerAsset, slots: &BTreeMap<MixerGroupId, usize>, render: &Arc<Mutex<RenderMix>>, control: &Arc<RenderControl>,
+    manager: &mut AudioManager<B>, asset: &AudioMixerAsset, slots: &BTreeMap<MixerGroupId, usize>, render: &Arc<Mutex<RenderMix>>, control: &Arc<RenderControl>, commands: &MixBatch,
 ) -> (TrackHandle, BTreeMap<MixerGroupId, TrackHandle>) {
     let mut tracks = BTreeMap::<_, TrackHandle>::new();
     let mut ordered = asset.topological_order().expect("validated mixer graph");
@@ -76,15 +76,16 @@ fn tracks<B: Backend>(
         let slot = slots[&id];
         let parent = asset.groups[slot].output.unwrap();
         let children = asset.groups.iter().filter(|group| group.output == Some(id)).count();
+        let reverb = asset.groups[slot].reverb.map(|target| (target, commands[slot].reverb.map_or(0, |(serial, _)| serial)));
         let builder = TrackBuilder::new().sound_capacity(128).sub_track_capacity(children)
-            .with_effect(LinearGainEffect { render: render.clone(), control: control.clone(), index: Some(slot), scene_gate: parent == MixerGroupId::MASTER, reader: None });
+            .with_effect(LinearGainEffect { render: render.clone(), control: control.clone(), index: Some(slot), scene_gate: parent == MixerGroupId::MASTER, reader: None, reverb });
         let track = if parent == MixerGroupId::MASTER { manager.add_sub_track(builder) } else { tracks.get_mut(&parent).unwrap().add_sub_track(builder) };
         tracks.insert(id, track.expect("validated mixer track capacity"));
     }
     // Master-direct scene voices sum after the built-in buses, as in the
     // legacy mixer. The main track also receives previews, outside the scene gate.
     let scene = manager.add_sub_track(TrackBuilder::new().sound_capacity(128).sub_track_capacity(0)
-        .with_effect(LinearGainEffect { render: render.clone(), control: control.clone(), index: None, scene_gate: true, reader: None }))
+        .with_effect(LinearGainEffect { render: render.clone(), control: control.clone(), index: None, scene_gate: true, reader: None, reverb: None }))
         .expect("Master direct scene track capacity");
     (scene, tracks)
 }
@@ -97,21 +98,22 @@ impl Mixer {
         let render = resume.map_or_else(|| RenderMix::new(&states), |old| old.render.clone());
         let control = resume.map_or_else(|| RenderControl::new(&states, editor_mute), |old| old.control.clone());
         let (writer, reader) = command_writer_and_reader();
-        let effect = LinearGainEffect { render: render.clone(), control: control.clone(), index: Some(slots[&MixerGroupId::MASTER]), scene_gate: false, reader: Some(reader) };
+        let commands = resume.map_or([GroupCommand::default(); MAX_MIXER_GROUPS], |old| old.commands);
+        let effect = LinearGainEffect { render: render.clone(), control: control.clone(), index: Some(slots[&MixerGroupId::MASTER]), scene_gate: false, reader: Some(reader), reverb: None };
         let (scene, tracks, output) = if status == AudioDeviceStatus::Hardware {
             let mut manager = Box::new(AudioManager::<CpalBackend>::new(settings(Default::default(), effect)).map_err(|e| e.to_string())?);
-            let (scene, tracks) = tracks(&mut manager, &asset, &slots, &render, &control);
+            let (scene, tracks) = tracks(&mut manager, &asset, &slots, &render, &control, &commands);
             (scene, tracks, Output::Hardware(manager))
         } else {
             let mut manager = Box::new(AudioManager::<HeadlessAudioBackend>::new(settings((), effect)).unwrap());
-            let (scene, tracks) = tracks(&mut manager, &asset, &slots, &render, &control);
+            let (scene, tracks) = tracks(&mut manager, &asset, &slots, &render, &control, &commands);
             (scene, tracks, Output::Headless(manager))
         };
         Ok(Self {
             scene, tracks, output, asset, status, snapshot, render, control, slots, writer,
             snapshot_from: resume.and_then(|old| old.snapshot_from.clone()),
             solo: resume.map_or_else(BTreeSet::new, |old| old.solo.clone()),
-            commands: resume.map_or([GroupCommand::default(); MAX_MIXER_GROUPS], |old| old.commands),
+            commands,
             serial: resume.map_or(0, |old| old.serial), dirty: true,
         })
     }
@@ -168,7 +170,7 @@ impl Mixer {
         let slot = self.slot(id).ok_or(AudioError::MixerGroupNotFound(id))?;
         let old = self.commands[slot];
         let outstanding = self.control.applied(slot) != old.serial;
-        let mut cmd = if outstanding { old } else { GroupCommand::default() };
+        let mut cmd = if outstanding { old } else { GroupCommand { reverb: old.reverb, ..Default::default() } };
         if cmd.snapshot {
             cmd.volume_frames = frames;
             cmd.mute_frames = frames;
@@ -190,8 +192,15 @@ impl Mixer {
     pub fn queue_states(&mut self, states: [BusState; MAX_MIXER_GROUPS], frames: u64, curve: MixerCurve) {
         let serial = self.next_serial();
         for (slot, state) in states.into_iter().take(self.slots.len()).enumerate() {
-            self.commands[slot] = GroupCommand { serial, volume: Some(state.volume), muted: Some(state.muted), snapshot_frames: frames, curve, snapshot: true, ..Default::default() };
+            let reverb = self.commands[slot].reverb;
+            self.commands[slot] = GroupCommand { serial, volume: Some(state.volume), muted: Some(state.muted), snapshot_frames: frames, curve, snapshot: true, reverb, ..Default::default() };
         }
+    }
+
+    pub fn queue_reverb(&mut self, slot: usize, reverb: MixerReverbDef) {
+        let serial = self.next_serial();
+        self.commands[slot].reverb = Some((serial, reverb));
+        self.asset.groups[slot].reverb = Some(reverb);
     }
 
     pub fn author_states(&self) -> [BusState; MAX_MIXER_GROUPS] {
@@ -224,6 +233,8 @@ impl Mixer {
     }
 
     pub fn clear_steps(&self) { self.control.clear_steps(); }
+    pub fn clear_reverb(&self) { self.control.clear_reverb(); }
+    pub fn end_reverb_session(&self) { self.control.end_reverb_session(); }
 
     pub fn mute_scene(&self, muted: bool) { self.control.editor_mute.store(muted, Relaxed); }
     pub fn set_paused(&self, paused: bool) { self.control.set_paused(paused); }

@@ -263,6 +263,10 @@ impl EditorInputController {
         }
         if pressed && !ctrl && !alt && !self.modifiers.super_key() && let Some(code) = code
             && crate::inspector_standard_control_actions::scrollbar_picker_key(code, state, app) { return; }
+        if pressed && !repeat && !ctrl && !alt && !shift && !self.modifiers.super_key() && matches!(code, Some(KeyCode::Enter | KeyCode::NumpadEnter | KeyCode::Space))
+            && state.focus_panel == FocusPanel::Inspector && state.focused_input == FocusedInput::None && state.open_menu == OpenMenu::None
+            && let Some(id) = state.canvas_controls.focus.clone().filter(|id| crate::inspector_event_trigger::tab_control(id))
+            && crate::inspector_event_trigger::command(&id, state, app) { return; }
         if pressed && !ctrl && !alt && !self.modifiers.super_key() && !(shift && code == Some(KeyCode::Space))
             && state.active_modal == ActiveModal::None && let Some(code) = code
             && (crate::inspector_panel::prefab::variant_asset::key(code, shift, repeat, state, app)

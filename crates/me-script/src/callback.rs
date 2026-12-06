@@ -62,6 +62,7 @@ pub(crate) enum SlotArgs<'a> {
     TriggerEnter2D(Entity, Entity),
     Physics3D(ScriptPhysicsEvent3D, usize),
     CanvasAction(&'a str, Entity, u32),
+    CanvasTrigger { function: &'a str, event: &'a crate::CanvasTriggerEvent, entered: &'a std::cell::Cell<bool> },
     DragDrop(&'a crate::CanvasDragEvent<'a>, Option<&'a str>),
     CanvasInput(&'a ScriptInputSample, ScriptSessionMode, Option<Entity>),
     Animation { function: &'a str, param: &'a ScriptAnimationEventParam, context: ScriptAnimationEventContext<'a> },
@@ -73,7 +74,7 @@ impl<'a> SlotArgs<'a> {
     }
 
     pub fn named_function(self) -> Option<&'a str> {
-        match self { Self::Animation { function, .. } | Self::LinkClick { function: Some(function), .. } => Some(function), _ => None }
+        match self { Self::Animation { function, .. } | Self::LinkClick { function: Some(function), .. } | Self::CanvasTrigger { function, .. } => Some(function), _ => None }
     }
 
     pub fn is_drop(self) -> bool {
@@ -106,7 +107,7 @@ impl<'a> SlotArgs<'a> {
                 crate::virtual_list_api::VirtualListRowEvent::Click { .. } => Hook::VirtualRowClick,
                 crate::virtual_list_api::VirtualListRowEvent::ValueChanged { .. } => Hook::VirtualRowValueChanged,
             },
-            Self::Animation { .. } | Self::LinkClick { function: Some(_), .. } => return None,
+            Self::Animation { .. } | Self::LinkClick { function: Some(_), .. } | Self::CanvasTrigger { .. } => return None,
         })
     }
 }

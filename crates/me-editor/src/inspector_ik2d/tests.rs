@@ -1,5 +1,6 @@
 //! Headless authoring and geometry regression checks for the IK Inspector.
 use super::*;
+use super::input::press_slider;
 use crate::control_actions::handle_unity_command;
 use me_base::Vec3;
 use me_ecs::LocalTransform;
