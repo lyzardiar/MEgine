@@ -223,7 +223,9 @@ pub(super) fn archived(label: &'static str, transformed: bool, same_as: Option<&
 pub(super) fn project(repo: &Path, out: &Path) -> Result<PathBuf> {
     let project = out.join("fixture-project");
     let source = repo.join("assets/sprite-mask-2d");
-    for file in ["meproject.ron", "assets/Textures/MaskSheet.png", "assets/Textures/MaskSheet.png.meta", "assets/Tiles/Replay.tile.ron.meta"] {
+    let inputs = ["meproject.ron", "assets/Textures/MaskSheet.png", "assets/Textures/MaskSheet.png.meta",
+        "assets/Textures/FlatNormal.png", "assets/Textures/FlatNormal.png.meta", "assets/Tiles/Replay.tile.ron.meta"];
+    for file in inputs {
         let path = project.join(file);
         fs::create_dir_all(path.parent().unwrap()).map_err(display)?;
         fs::copy(source.join(file), path).map_err(display)?;

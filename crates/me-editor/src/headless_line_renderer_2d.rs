@@ -21,7 +21,7 @@ pub(crate) fn run_if_requested(args: &[OsString]) -> Option<Result<(), String>> 
             std::fs::write(receipt, serde_json::to_vec(&frame).map_err(display)?).map_err(display)
         })());
     }
-    evidence::run_if_requested(args, "editor", capture, Some(crate::inspector_line_renderer_2d::run_line_renderer_2d_authoring))
+    evidence::run_if_requested(args, "editor", capture, Some(crate::inspector_panel::line_renderer_2d::run_line_renderer_2d_authoring))
 }
 
 fn display(error: impl std::fmt::Display) -> String { error.to_string() }
