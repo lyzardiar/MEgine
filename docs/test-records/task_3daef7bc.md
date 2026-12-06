@@ -67,3 +67,10 @@ MIYU 原 EXE 执行 `--nographics --verify-m3` 复现退出 101，原机日志 `
 在 `DESKTOP-LRV0OVI` 上执行该 EXE 的 `--nographics --verify-m3`，退出 0。实际后端 RX 6800 XT／Vulkan，AMD 驱动 26.11.2。内置场景、离屏目标 2560×1440、单 Scene 渲染槽 1280×720。30 帧均值 12.711 ms（离屏吞吐 78.7 FPS），UI、场景提取、渲染提交各为 10.104、0.035、2.270 ms，末次 GPU 排空 2.522 ms。10,000 实体确实完成 Play／Stop，快照 1411.747 ms（未达到探针标示的 <5 ms 目标），恢复 1336.438 ms。该场景与现场帧 #4266 的 64 实体不同，两份回执无法判定同一瓶颈。当前无可比的 MIYU 前台修复前后数据。
 
 共享原始产物位于 `tmp/docs-artifacts/task_3daef7bc/`。构建流 `m3-build.jsonl`，执行回执 `m3-run.json`（SHA-256 `aceb36013d812997b91d1e7e7d90ac93b742db6759e5f230738956f0fd316a98`），运行日志 `m3-verify.log`（SHA-256 `2d98096acedca0ad7480eb171ab085d552f85a30b2e41b847f7df6874c30c915`）。
+
+## 再次核对呈现与显示延迟
+
+- MIYU 会话 2026-12-06 13:55:47（UTC+8）被动查询退出 0，无 `me-editor.exe`。回执 `tmp/docs-artifacts/task_3daef7bc/miyu-rework2-session.json`。现场未产生新的 Scene／Game 前台样本。
+- 对 11:21 有效前台 CSV 的 21 帧重算，显示内容变化间隔 p50／p95 为 850.6933／900.7841 ms，提交 Present 到上屏为 27.1263／34.3806 ms，GPU 开始延迟为 852.9265／904.6275 ms。视口仍未标记。这组时序将约 0.85 秒的长间隔缩小到 GPU 工作开始前，桌面合成和上屏耗时明显较短。两份补解 ETL 有同样的量级差异。复算 `tmp/docs-artifacts/task_3daef7bc/display-timing-summary.json` SHA-256 `19e116ada03d96b8e164c89503f2c22d85ffaf955f19d1d0f36e059dfcc1368d`。
+- `git merge-base --is-ancestor a4c71eb 2dcbdcd` 退出 0。故障检出已包含 Vulkan 跳过未用交换链信号量等待的修法。当前依赖 `wgpu-core 30.0.2` 的交换链 acquire 协议等待上限为 1000 ms。`get_current_texture` 仍是待归因区段，时间接近无法判定是否命中该等待。
+- 对 10:54 ETL 执行 `xperf -i <ETL> -o <CSV> -a dumper -range 1500000 2500000 -provider {3d6fa8d1-fe05-11d0-9dda-00c04fd7ba7c} {def2fe46-7bd6-4b80-bd94-f57fe20d0ce3}`，以及仅设短时间窗的导出，均退出 `-2147024846`（`0x80070032`），在 PID 11644 的事件上中止。原机回执 `tmp/docs-artifacts/task_3daef7bc/miyu-xperf-thread-range-retry.json`。独立 `Get-WinEvent` 的原机作业超时，回执 `miyu-etl-native-query.json`。
