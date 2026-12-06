@@ -7,7 +7,7 @@
 - `crates/me-scene/src/sprite_ik_transaction.rs` 及事务分发接入同级建点和稳定 ID 绑定。Undo 同时恢复槽位和删除新实体，Redo 复用稳定 ID。
 - `crates/me-editor/src/timeline_2d_actions.rs` 让 IK 宿主及其父节点的 Ctrl+D 走原有子树事务。副本重映射内部目标，继续引用存活的外部目标。`inspector_ik2d/diagnostics.rs` 从共享求解读数向 Console 按稳定实体 ID、Rig GUID、故障码及关节 ID 去重写入告警。
 - `crates/me-editor/src/headless_ik_2d.rs`、`headless_ik_2d/` 保留固定步取证，增加作者端输入回放。关联子单见 `subtask_3d0bc6cd.md`、`subtask_4cc98db1.md`、`subtask_e6743696.md` 和 `subtask_68b80c4b.md`。
-- 父分支同步后，`crates/me-scene/src/format.rs` 修复 Edge Collider 归档探针对当前 BIN 魔数的普通构建可见性。档案魔数和磁盘格式沿用当前基线。
+- 父分支早期修复了 Edge Collider 归档探针所用 `SCENE_BIN_MAGIC` 的普通构建可见性。同步主干 `915a81b` 时，解决 `crates/me-scene/src/format.rs` 同位置冲突并采用主干已有的合并导出。
 
 ## 本次检查
 
