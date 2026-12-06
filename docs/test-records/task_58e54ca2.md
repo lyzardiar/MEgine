@@ -49,3 +49,11 @@
 现有 Editor 七帧报告 `D/rework/editor/editor-nav-state.txt` 只有位置和速度，没有四元数，Editor/Player 旋转误差无法计算；N4-B2 只有查询，没有跟随遥测。`crates/me-editor/src/headless_nav3d/replay.rs:285` 验证 F91 零速原位，但第 286 行停止播放后才进行故障修复，第 302 行 Bake 不能证明同会话恢复移动，也未计数去重 WARN。缺件 CLI 退出 3、原记录中的侧车门禁继续有效。NVU 表格其余未覆盖项仍须补验；P2～P5 尚无完整双分辨率判定。此前保留的 me-scene 13 项通过不等于本次候选的运行验收。
 
 平台入口实测发起 `crew-build -- G:/work/github/MEgine/tmp/shared-release-candidates/44f3bf0/me-cli.exe build D/rework/editor/project --target web-wasm --out D/rework/platform/web`，受管队列等待其他任务，尚无退出码，后取消本次排队；APK 同样入口为 `--target android-apk --out D/rework/platform/apk`，本轮未执行。历史 `D/rework/platform/{web-build,apk-build}.log` 仅有排队提示，不能证明构建或实际启动。WebGPU 与 APK 启动均未通过验收。
+
+## 本轮补验（2026-12-06，当前主干未签收）
+
+`git fetch origin rewrite/v2` 后主干为 `d2d30330ed773b95831e43d25a2607dee3c1aa40`；本工作树 HEAD `76b9f306b8e302c900dd579662018cde9a2ff3e9` 与主干仅有本单记录差异，业务源码、资产、Cargo 配置和锁文件无差异。共享目录没有 `d2d3033` 候选；`994810d` 非匹配版本。尝试复用共享缓存构建：`$env:CARGO_TARGET_DIR='G:/work/github/MEgine/target'; cargo build --release --locked --offline -p me-editor -p me-player -p me-cli --bins --message-format=short`，输出 `tmp/docs-artifacts/task_58e54ca2/d2d3033-build.log`。受管队列持续等待其他编译锁超过八分钟，本次主动取消，进程退出 1，没有编译结果或新冻结候选。须重新排队完成构建、生成 candidate.json 并核验三端 SHA-256；不得将下述旧版结果算作当前主干通过。
+
+旧版补验：`44f3bf0/me-player.exe` SHA-256 再次核对为 `59667d7369f0bb93b03a2377b409ae62b3775f7b9a32fb863cdded6f4b117259`。分别执行 `me-player.exe --project D/rework/sealed` 和 `--project D/rework/sealed-pkg`，附 `--width 1024 --height 768 --frames 190 --headless-capture D/rework/current-<sealed|sealed-pkg>.png --nav-state-report D/rework/current-<sealed|sealed-pkg>.ron --nav-query-plan D/rework/sealed-query.ron`，两次退出 0；报告查询均 `Unreachable`、`end_poly: None`、`waypoints: []`。但遥测对象为 N1 且后续速度非零，无法证明 N2-B 代理调用 setDestination 后 Stopped 和零速度。日志、报告、帧位于 `D/rework/current-*`。原有侧车门禁、me-scene 13 项、缺件构建退出 3 均保留为各自原候选的历史回执。
+
+仍需补验：当前主干 N1～N5 与 NVU-01～12 全矩阵；N2-B 目标代理停止；Editor/Player 七帧旋转误差；N4-B2 跟随；N5 同会话 F91、去重 WARN、点击 Bake 保 GUID 后恢复移动；NVU 表中未覆盖负例及 P2～P5 双分辨率；WebGPU 与 APK 实际启动。Web 入口为 `crew-build -- <候选 me-cli.exe> build D/rework/editor/project --target web-wasm --out D/rework/platform/web`，APK 将目标和输出分别改为 `android-apk`、`D/rework/platform/apk`；本轮新候选尚未产生，因此未执行平台入口或启动。现有旧 Web 排队取消及 APK 未执行的事实见上节，均非通过。`task_2ee1321f` 暂不放行。
