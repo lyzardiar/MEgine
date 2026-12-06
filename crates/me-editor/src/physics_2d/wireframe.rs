@@ -31,7 +31,8 @@ pub(crate) fn draw(tree: &mut UiTree, parent: UiNodeId, app: &mut App, state: &E
         if !collider.enabled || (!selected && !state.show_gizmos) || state.hidden_entities.contains(&entity.to_bits())
             || !EditorState::is_entity_active(app, entity) { continue; }
         let force = if selected && state.show_gizmos && collider.is_sensor { app.world.get::<AreaDirectionalForce2D>(entity) } else { None };
-        let author_outline = matches!(collider.shape, ColliderShape2D::Polygon { .. }) && crate::polygon_vertices::shows_author_outline(state, entity);
+        let open = matches!(collider.shape, ColliderShape2D::Edge { .. });
+        let author_outline = (open || matches!(collider.shape, ColliderShape2D::Polygon { .. })) && crate::polygon_vertices::shows_author_outline(state, entity);
         if author_outline && force.is_none() { continue; }
         // In Play, frame scripts can edit the ECS transform before the next physics commit.
         let effective = if state.is_playing {
@@ -54,13 +55,13 @@ pub(crate) fn draw(tree: &mut UiTree, parent: UiNodeId, app: &mut App, state: &E
             let position = effective.center + Vec2::from_angle(effective.angle).rotate(point);
             project(matrix, viewport, position, z)
         }).collect::<Option<Vec<_>>>();
-        if let Some(points) = points { outlines.push((selected, entity, collider.is_sensor, points)); }
+        if let Some(points) = points { outlines.push((selected, entity, collider.is_sensor, open, points)); }
     }
     outlines.sort_unstable_by_key(|(selected, entity, ..)| (*selected, entity.to_bits()));
-    for (selected, _, sensor, points) in outlines {
+    for (selected, _, sensor, open, points) in outlines {
         let line = Outline { parent, viewport, width: if selected { 2.0 } else { 1.0 }, color: if sensor { SENSOR } else { SOLID }, dashed: sensor, name: "scene_view::physics_outline", hit_test_transparent: false };
         let mut travelled = 0.0;
-        for (&start, &end) in points.iter().zip(points.iter().cycle().skip(1)) {
+        for (&start, &end) in crate::polygon_vertices::topology_pairs(&points, open) {
             line.draw(tree, start, end, travelled);
             travelled += start.distance(end);
         }
@@ -86,7 +87,7 @@ pub(crate) fn boundary(shape: ColliderShape2D) -> Vec<Vec2> {
     match shape {
         ColliderShape2D::Cuboid { half_extents: [x, y] } => vec![Vec2::new(-x, -y), Vec2::new(x, -y), Vec2::new(x, y), Vec2::new(-x, y)],
         ColliderShape2D::Ball { radius } => (0..64).map(|i| Vec2::from_angle(TAU * i as f32 / 64.0) * radius).collect(),
-        ColliderShape2D::Polygon { vertices } => vertices.into_iter().map(Vec2::from_array).collect(),
+        ColliderShape2D::Polygon { vertices } | ColliderShape2D::Edge { vertices } => vertices.into_iter().map(Vec2::from_array).collect(),
         ColliderShape2D::CapsuleX { half_height, radius } | ColliderShape2D::CapsuleY { half_height, radius } => {
             let axis = if matches!(shape, ColliderShape2D::CapsuleX { .. }) { -FRAC_PI_2 } else { 0.0 };
             let mut points = Vec::with_capacity(66);

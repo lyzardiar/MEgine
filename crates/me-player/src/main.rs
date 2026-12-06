@@ -39,6 +39,9 @@ mod composite_collider_replay;
 mod particle_noise_replay;
 mod particles_3d_report;
 mod polygon_collider_replay;
+#[path = "../../me-editor/src/edge_collider_2d_verification_args.rs"]
+mod edge_collider_2d_verification_args;
+mod edge_collider_replay;
 mod sprite_mask_evidence;
 mod sprite_swap_replay;
 mod trail_evidence;
@@ -528,6 +531,9 @@ fn run() -> me_project::Result<()> {
     }
     if let Some(result) = polygon_collider_replay::run_if_requested(&args) {
         return result.map_err(|error| ProjectError::new("PolygonColliderVerificationFailed", error));
+    }
+    if let Some(result) = edge_collider_replay::run_if_requested(&args) {
+        return result.map_err(|error| ProjectError::new("EdgeColliderVerificationFailed", error));
     }
     if let Some(result) = sprite_mask_evidence::run_if_requested(&args) {
         return result.map_err(|error| ProjectError::new("SpriteMaskEvidenceFailed", error));

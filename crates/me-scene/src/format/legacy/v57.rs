@@ -6,7 +6,7 @@ use super::UiImageBeforeRenderTexture;
 // Both parents wrote MSCENE58 with different entity layouts. MSCENE57 shared the
 // base field order. MSCENE59 extends the render-texture layout with drag and drop.
 macro_rules! archived_scene {
-    ($entity:ident, $scene:ident, $image:ty, $row:ident, $target:expr, $list:expr, $source:expr, $zone:expr $(, $extra:ident: $ty:ty)*) => {
+    ($entity:ident, $scene:ident, $image:ty, $listener:ty, $row:ident, $target:expr, $list:expr, $source:expr, $zone:expr $(, $extra:ident: $ty:ty)*) => {
         #[derive(Archive, RkyvDeserialize)]
         #[cfg_attr(test, derive(Default, rkyv::Serialize))]
         struct $entity {
@@ -35,7 +35,7 @@ macro_rules! archived_scene {
             ui_outline: Option<UiOutline>,
             ui_button: Option<SerializedUiButton>,
             rigid_body_2d: Option<RigidBody2D>,
-            collider_2d: Option<Collider2D>,
+            collider_2d: Option<$crate::format::legacy::v33::ColliderV35>,
             tilemap_collider_2d: Option<SerializedTilemapCollider2D>,
             animation_player_2d: Option<SerializedAnimationPlayer2D>,
             layout_group: Option<UiLayoutGroup>,
@@ -69,7 +69,7 @@ macro_rules! archived_scene {
             fixed_joint_3d: Option<SerializedFixedJoint3D>,
             hinge_joint_3d: Option<SerializedHingeJoint3D>,
             audio_source: Option<SerializedAudioSource>,
-            audio_listener: Option<super::common::AudioListenerUnit>,
+            audio_listener: Option<$listener>,
             #[rkyv(with = rkyv::with::Skip)]
             snapshot_record_id: Option<u64>,
             prefab_link: Option<crate::SerializedPrefabLink>,
@@ -131,7 +131,7 @@ macro_rules! archived_scene {
                     ui_outline: $row.ui_outline,
                     ui_button: $row.ui_button,
                     rigid_body_2d: $row.rigid_body_2d,
-                    collider_2d: $row.collider_2d,
+                    collider_2d: $row.collider_2d.map(Into::into),
                     tilemap_collider_2d: $row.tilemap_collider_2d,
                     animation_player_2d: $row.animation_player_2d,
                     layout_group: $row.layout_group,
@@ -197,10 +197,10 @@ macro_rules! archived_scene {
 
 pub(super) use archived_scene;
 
-archived_scene!(EntityV57, SceneV57, UiImageBeforeRenderTexture, row, None, None, None, None);
-archived_scene!(VirtualListEntityV58, VirtualListSceneV58, UiImageBeforeRenderTexture, row, None, row.ui_virtual_list, None, None,
+archived_scene!(EntityV57, SceneV57, UiImageBeforeRenderTexture, super::common::AudioListenerUnit, row, None, None, None, None);
+archived_scene!(VirtualListEntityV58, VirtualListSceneV58, UiImageBeforeRenderTexture, super::common::AudioListenerUnit, row, None, row.ui_virtual_list, None, None,
     ui_virtual_list: Option<crate::SerializedUiVirtualList>);
-archived_scene!(DragDropEntityV59, DragDropSceneV59, SerializedUiImage, row, row.camera_target_texture, None, row.ui_drag_source, row.ui_drop_zone,
+archived_scene!(DragDropEntityV59, DragDropSceneV59, SerializedUiImage, super::common::AudioListenerUnit, row, row.camera_target_texture, None, row.ui_drag_source, row.ui_drop_zone,
     camera_target_texture: Option<crate::CameraTargetTexture>,
     ui_drag_source: Option<crate::SerializedUiDragSource>,
     ui_drop_zone: Option<crate::SerializedUiDropZone>);

@@ -36,6 +36,8 @@ mod binary;
 pub use crate::audio::{SerializedAudioListener, SerializedAudioSource};
 #[cfg(test)]
 mod audio_tests;
+#[cfg(test)]
+mod edge_collider_archive_tests;
 pub use crate::skinning_3d::SerializedSkinnedMesh3D;
 pub(crate) mod camera_follow;
 pub(crate) mod camera_stack;
@@ -166,7 +168,7 @@ pub type SerializedUiButton = UiButton;
 pub type SerializedRectMask2D = RectMask2D;
 pub type SerializedUiMask = UiMask;
 
-pub const SCENE_SCHEMA_VERSION: u32 = 61;
+pub const SCENE_SCHEMA_VERSION: u32 = 62;
 
 #[derive(Component, Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct SceneName(pub String);

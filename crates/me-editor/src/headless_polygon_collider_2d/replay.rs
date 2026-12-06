@@ -1,6 +1,6 @@
 use super::{CROSSING, OTHER_ID, POLYGON_ID, U};
 use crate::{compositor::EditorCompositor, controls::EditorInputController, controls_ctx::hover_name, keyboard::EditorKeyInput,
-    state::EditorState, workspace};
+    polygon_vertices::VertexError, state::EditorState, workspace};
 use crate::headless_physics_3d::evidence::{Result, require};
 use me_app::App;
 use me_base::{Vec2, Vec3};
@@ -17,6 +17,8 @@ use winit::{event::{ElementState, MouseButton, MouseScrollDelta}, keyboard::{Key
 
 mod scenarios;
 mod snapshot;
+mod edge_cases;
+pub(crate) use edge_cases::run_edge_author_cases;
 
 pub(super) const CASES: &[(&str, fn(&mut Editor) -> Result)] = &[
     ("PC-03", scenarios::repair),
@@ -38,6 +40,7 @@ pub(crate) struct Editor {
     capture: Option<Capture>,
     output: PathBuf,
     size: [u32; 2],
+    inspector_width: Option<f32>,
     cursor: [f32; 2],
     event: Value,
     pub(super) steps: Vec<Value>,
@@ -62,7 +65,7 @@ struct View {
     rejected_outline: Option<Vec<[f32; 2]>>,
     draft: Option<Vec<[f32; 2]>>,
     #[serde(skip)]
-    error: Option<PolygonError>,
+    error: Option<VertexError>,
     degenerate: bool,
     text: Vec<String>,
     inspector_text: Vec<String>,
@@ -72,8 +75,10 @@ struct Observation { author: Author, view: View }
 
 impl Author {
     fn points(&self) -> &[[f32; 2]] {
-        let ColliderShape2D::Polygon { vertices } = &self.collider.shape else { unreachable!("snapshot requires a Polygon") };
-        vertices
+        match &self.collider.shape {
+            ColliderShape2D::Polygon { vertices } | ColliderShape2D::Edge { vertices } => vertices,
+            _ => unreachable!("snapshot requires authored vertices"),
+        }
     }
 
     fn expect(&self, points: &[[f32; 2]], dirty: bool, undo: usize, redo: usize) -> Result {
@@ -136,7 +141,7 @@ impl Editor {
             Some(Capture { gpu, target, compositor })
         } else { None };
         let mut editor = Self { app, state, input: EditorInputController::default(), capture,
-            output: output.to_path_buf(), size, cursor: [0.; 2], event: Value::Null, steps: Vec::new() };
+            output: output.to_path_buf(), size, inspector_width: None, cursor: [0.; 2], event: Value::Null, steps: Vec::new() };
         editor.layout();
         Ok(editor)
     }
@@ -146,6 +151,7 @@ impl Editor {
         let split = |ratio, first, second| DockNode::Split { axis: SplitAxis::Horizontal, ratio, first: Box::new(first), second: Box::new(second) };
         let width = self.size[0] as f32;
         let [hierarchy, inspector] = if self.size[0] < 1000 { [150., 210.] } else { [190., 330.] };
+        let inspector = self.inspector_width.unwrap_or(inspector);
         self.state.dock.main = split(hierarchy / width, tabs("hierarchy", "Hierarchy"),
             split(1. - inspector / (width - hierarchy), tabs("scene_view", "Scene"), tabs("inspector", "Inspector")));
         self.state.dock.maximized = None;
@@ -274,7 +280,7 @@ impl Editor {
 
     fn author(&mut self) -> Result<Author> {
         let e = self.entity(POLYGON_ID)?;
-        let collider = self.app.world.get::<Collider2D>(e).filter(|collider| matches!(collider.shape, ColliderShape2D::Polygon { .. })).ok_or("missing authored polygon")?.clone();
+        let collider = self.app.world.get::<Collider2D>(e).filter(|collider| matches!(collider.shape, ColliderShape2D::Polygon { .. } | ColliderShape2D::Edge { .. })).ok_or("missing authored vertices")?.clone();
         let log = self.app.world.resource::<TransactionLog>();
         Ok(Author { collider, dirty: self.state.scene_dirty, undo: log.undo_len(), redo: log.redo_len() })
     }
@@ -289,14 +295,20 @@ impl Editor {
         let view = self.view();
         let selected = self.state.selected.and_then(|entity| scene_record_id(&self.app.world, entity));
         let screenshot = (frame && self.capture.is_some()).then(|| format!("{name}.png"));
-        let first_error = view.error.map(|error| json!({"code": error.code(), "indices": match error {
-            PolygonError::IntersectingEdges { edges } => json!({"edges": edges}),
-            PolygonError::DuplicateVertices { vertices } => json!({"vertices": vertices}),
-            PolygonError::ShortEdge { edge } => json!({"edge": edge}),
-            PolygonError::NonFiniteVertex { vertex } => json!({"vertex": vertex}),
-            PolygonError::VertexCount { count } => json!({"count": count}),
-            _ => Value::Null,
-        }}));
+        let first_error = view.error.map(|error| match error {
+            VertexError::Edge(error) => edge_cases::error_record(error),
+            VertexError::Polygon(error) => {
+                let indices = match error {
+                    PolygonError::IntersectingEdges { edges } => json!({"edges": edges}),
+                    PolygonError::DuplicateVertices { vertices } => json!({"vertices": vertices}),
+                    PolygonError::ShortEdge { edge } => json!({"edge": edge}),
+                    PolygonError::NonFiniteVertex { vertex } => json!({"vertex": vertex}),
+                    PolygonError::VertexCount { count } => json!({"count": count}),
+                    _ => Value::Null,
+                };
+                json!({"code": error.code(), "indices": indices})
+            }
+        });
         self.steps.push(json!({"id": name, "event": self.event, "cursor": self.cursor, "author_points": author.points(), "author": author,
             "view": view, "first_error": first_error, "selected_entity": selected, "playing": self.state.is_playing, "paused": self.state.is_paused}));
         if let Some(filename) = screenshot {
