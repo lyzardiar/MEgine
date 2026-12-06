@@ -58,15 +58,6 @@ pub(crate) fn report_listener_warning(state: &mut crate::state::EditorState, app
     state.log("WARN", format!("Multiple active AudioListeners. Primary listener: {label}"));
 }
 
-/// Refresh listener identity before the shared PostUpdate system chooses the active listener.
-pub(crate) fn sync_listeners(world: &mut me_ecs::World) {
-    let ids: Vec<_> = world.query_filtered::<Entity, me_ecs::With<AudioListener>>().iter(world)
-        .filter_map(|entity| me_scene::scene_record_id(world, entity).map(|id| (entity, id))).collect();
-    if let Some(mut audio) = world.get_non_send_mut::<AudioEngine>() {
-        for (entity, id) in ids { audio.set_listener_record_id(entity, id); }
-    }
-}
-
 pub(crate) fn advance_edit_preview(app: &mut App, seconds: f64) {
     if let Some(mut audio) = app.world.get_non_send_mut::<AudioEngine>()
         && audio.session_mode() == AudioSessionMode::Edit && (audio.preview_slot().is_some() || audio.is_snapshot_transitioning()) {
@@ -133,7 +124,7 @@ fn plan(app: &App, label: &str, edit: Mutation) -> Option<TransactionBatch> {
         Mutation::Create { name, parent, source, position } => {
             let mut authored = me_ecs::World::new();
             let mut entity = authored.spawn((SceneName(name), LocalTransform::from_translation(Vec3::from_array(position))));
-            if let Some(source) = source { entity.insert(audio_source(source, None)); } else { entity.insert(AudioListener); }
+            if let Some(source) = source { entity.insert(audio_source(source, None)); } else { entity.insert(AudioListener::default()); }
             let entity = entity.id();
             let subtree = me_scene::capture_scene_subtree(&mut authored, entity)?;
             SceneOp::PasteSubtree { subtree: Box::new(subtree), parent, root_offset: [0.0; 3] }
@@ -144,10 +135,9 @@ fn plan(app: &App, label: &str, edit: Mutation) -> Option<TransactionBatch> {
 
 fn spatial(app: &App, entity: Entity, source: &AudioSource, enabled: bool) -> (f32, f32) {
     if !enabled || !source.spatial { return (source.volume, 0.0); }
-    let (listener, right) = super::actions::active_listeners(app).first().map_or((Vec3::ZERO, Vec3::X), |&entity| super::actions::position(app, entity));
+    let listener = me_scene::resolve_scene_audio_listener(&app.world);
     let position = app.world.get::<WorldTransform>(entity).map_or(Vec3::ZERO, WorldTransform::translation);
-    let (gain, pan) = me_audio::compute_spatial_gain_pan(listener, right, position, source.min_distance, source.max_distance);
-    (source.volume * gain, pan)
+    source.effective_gain_pan(&listener, position)
 }
 
 fn start_voice(app: &mut App, root: &Path, owner: &Owner) -> Result<(), String> {

@@ -1,4 +1,4 @@
-//! Frozen MSCENE57 layout, including the pre-render-texture image payload.
+//! Frozen entity layouts with the original unit listener, starting at MSCENE57.
 use crate::format::*;
 
 use super::UiImageBeforeRenderTexture;
@@ -69,7 +69,7 @@ macro_rules! archived_scene {
             fixed_joint_3d: Option<SerializedFixedJoint3D>,
             hinge_joint_3d: Option<SerializedHingeJoint3D>,
             audio_source: Option<SerializedAudioSource>,
-            audio_listener: Option<SerializedAudioListener>,
+            audio_listener: Option<super::common::AudioListenerUnit>,
             #[rkyv(with = rkyv::with::Skip)]
             snapshot_record_id: Option<u64>,
             prefab_link: Option<crate::SerializedPrefabLink>,
@@ -165,7 +165,7 @@ macro_rules! archived_scene {
                     fixed_joint_3d: $row.fixed_joint_3d,
                     hinge_joint_3d: $row.hinge_joint_3d,
                     audio_source: $row.audio_source,
-                    audio_listener: $row.audio_listener,
+                    audio_listener: $row.audio_listener.map(Into::into),
                     snapshot_record_id: $row.snapshot_record_id,
                     prefab_link: $row.prefab_link,
                     ui_mask: $row.ui_mask,
@@ -194,6 +194,8 @@ macro_rules! archived_scene {
 
     };
 }
+
+pub(super) use archived_scene;
 
 archived_scene!(EntityV57, SceneV57, UiImageBeforeRenderTexture, row, None, None, None, None);
 archived_scene!(VirtualListEntityV58, VirtualListSceneV58, UiImageBeforeRenderTexture, row, None, row.ui_virtual_list, None, None,
@@ -287,7 +289,8 @@ fn mscene58_preserves_both_parent_layouts() {
     let virtual_list = VirtualListSceneV58 {
         schema_version: 58, name: "VirtualList".into(), physics_2d: Default::default(), physics_3d: Default::default(),
         audio_startup_snapshot: None,
-        entities: vec![VirtualListEntityV58 { stable_id: 2, ui_virtual_list: Some(list.clone()), ..Default::default() }],
+        entities: vec![VirtualListEntityV58 { stable_id: 2, ui_virtual_list: Some(list.clone()),
+            audio_listener: Some(super::common::AudioListenerUnit), ..Default::default() }],
     };
     let mut list_bytes = b"MSCENE58".to_vec();
     list_bytes.extend_from_slice(&rkyv::to_bytes::<rkyv::rancor::Error>(&virtual_list).unwrap());
@@ -296,6 +299,8 @@ fn mscene58_preserves_both_parent_layouts() {
     assert_eq!(render_scene.entities[0].camera_target_texture.as_ref(), Some(&target));
     assert_eq!(render_scene.entities[0].ui_image.as_ref(), Some(&image));
     assert_eq!(list_scene.entities[0].ui_virtual_list, Some(list));
+    assert!(render_scene.entities[0].audio_listener.is_none());
+    assert_eq!(list_scene.entities[0].audio_listener, Some(SerializedAudioListener { enabled: true }));
 
     let source = crate::SerializedUiDragSource { channel: "item".into(), ..Default::default() };
     let zone = crate::SerializedUiDropZone { accepted_channels: vec!["item".into()], ..Default::default() };
@@ -304,7 +309,7 @@ fn mscene58_preserves_both_parent_layouts() {
         audio_startup_snapshot: None,
         entities: vec![DragDropEntityV59 { stable_id: 3, camera_target_texture: Some(target.clone()),
             ui_image: Some(image.clone()), ui_drag_source: Some(source.clone()),
-            ui_drop_zone: Some(zone.clone()), ..Default::default() }],
+            ui_drop_zone: Some(zone.clone()), audio_listener: Some(super::common::AudioListenerUnit), ..Default::default() }],
     };
     let mut drag_bytes = b"MSCENE59".to_vec();
     drag_bytes.extend_from_slice(&rkyv::to_bytes::<rkyv::rancor::Error>(&drag_drop).unwrap());
@@ -314,12 +319,13 @@ fn mscene58_preserves_both_parent_layouts() {
     assert_eq!(drag.ui_drop_zone.as_ref(), Some(&zone));
     assert_eq!(drag.camera_target_texture.as_ref(), Some(&target));
     assert_eq!(drag.ui_image.as_ref(), Some(&image));
+    assert_eq!(drag.audio_listener, Some(SerializedAudioListener { enabled: true }));
     assert!(drag.ui_virtual_list.is_none());
 
     let mut merged = render_scene;
     merged.entities.extend(list_scene.entities);
     merged.entities.extend(drag_scene.entities);
     let bytes = encode_scene_bin(&merged).unwrap();
-    assert!(bytes.starts_with(b"MSCENE60"));
+    assert!(bytes.starts_with(crate::format::binary::SCENE_BIN_MAGIC));
     assert_eq!(decode_scene_bin(&bytes).unwrap(), merged);
 }

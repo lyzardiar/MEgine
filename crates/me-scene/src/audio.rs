@@ -53,8 +53,23 @@ impl From<&SerializedAudioSource> for AudioSource {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Archive, RkyvSerialize, RkyvDeserialize)]
-pub struct SerializedAudioListener;
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Archive, RkyvSerialize, RkyvDeserialize)]
+#[serde(default)]
+pub struct SerializedAudioListener {
+    pub enabled: bool,
+}
+
+impl Default for SerializedAudioListener {
+    fn default() -> Self { Self { enabled: true } }
+}
+
+impl From<me_audio::AudioListener> for SerializedAudioListener {
+    fn from(listener: me_audio::AudioListener) -> Self { Self { enabled: listener.enabled } }
+}
+
+impl From<SerializedAudioListener> for me_audio::AudioListener {
+    fn from(listener: SerializedAudioListener) -> Self { Self { enabled: listener.enabled } }
+}
 
 /// Authored startup override for the current scene. Absence selects the project default.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Resource)]
