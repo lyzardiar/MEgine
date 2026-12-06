@@ -65,3 +65,36 @@ python scripts/check-frost-asset-meta.py
 Pillow 逐像素检查 F05 的 Game 内部区域 `[178,1055) × [177,867)`，605,130 个像素均为 RGB `(15,20,31)`。F06 的 563,200 个像素均为同一背景色。结合 P07 的节点检查，确认该夹具在默认 Game 和 Player 中无距离圈、手柄、听者轴或读数胶囊残留。该夹具的 Player 回执显示 `draws=0`，隔离结论覆盖本次相机与场景配置。
 
 本轮记录为纯文档交付。待制作人派程序修复差异 A～C 后，按 F02／F03 与 P04／P07／P12 定向复验，复用同批采样结论。
+
+
+## 冻结修复候选复审
+
+原走查提交 `86d31d0` 的 9 项视觉通过、3 项视觉失败及 12 项自动探针通过均保留为历史回执。本次按 [UE §5.3](../designs/spatial-audio-authoring-ue.md#53-实现后界面走查逐项验收清单saau-01saau-12) 关闭差异 A～C。沿用原表中 SAAU-01～03、05～06、08～11 的判定及帧／探针引用，以下三行更新当前判定，累计 **12 项通过**。
+
+复用 [QA 补验记录](task_ba3586e2.md) 的 `1de25ae` 和冻结候选 `9c71bae4687ca0954293a705434e6231301cb437`（Windows x86_64 MSVC Release，含修复 `f190fef`）。候选清单及 Editor、Player、CLI SHA-256 均重算并与 QA 核对一致。Editor 为 `b5a53381706622d8612c79db6a94a489e2c000604dacf237bd0b626f72fc1526`。
+
+| 编号 | 当前判定 | 定向证据 |
+| --- | --- | --- |
+| SAAU-04 | 通过 | R03／P04。200 px 栏内冲突标题分两行完整显示 `Shadowed Duplicate Listener` 和 `(Tier 0 Conflict · 2 Active)`，Cam_West #10 胜出及双方顺序可读。四个可见动作依次为 Select Active Listener、Make Primary (Disable Others)、Disable This Listener、Remove Component，各 170×24 px，互不重叠。P04 覆盖 Tier 0、Tier 1、待命零告警、禁用和失活，P05 验证主听者切换同事务消冲突并可撤销。 |
+| SAAU-07 | 通过 | R02／P07／R05／R06。Scene 胶囊位于原帧约 (296,423)–(529,444)，完整显示 `d = 4.00u · G = 0.90 · Pan = +1.00`，避开中心约 (426,410) 的内圈下方手柄。外圈拖至 30，内圈联动至 25.00／25.01，松手一笔撤销，Escape 零笔，初值恢复为 2.00／22.00。Game 音频 Gizmo 节点为 0，R05 视口内部 605,130 像素均为背景色 RGB (15,20,31)。R06 非空场景两帧均为 draws=3，音频组件加入前后图像逐字节一致。 |
+| SAAU-12 | 通过 | R02／R03／P12。Loop 和 Custom Loop Region 各占一行、标签完整，各 184×24 px。可见距离输入、微图和冲突卡无横向溢出或互盖。脚本复核 17 个音源、5 个被遮蔽听者、3 个胜出听者的探针矩形，各组内无交叠，均在 200 px 栏的横向边界内，最小 24×24 px。探针确认数字焦点屏蔽全局单键，验证暂存目录已移除。 |
+
+R02 为本次 QA 的 `narrow.png`，R03 为 `conflict.png`，两帧均为 880×640，使用原像素目视复核。R05 为 QA 的 `game.png`，内部区域取 [178,1055) × [177,867)。R06 为 QA 的 `nonempty/canvas-AspectReopen.png` 与 `nonempty/canvas-WithAudio.png`，均为 800×600，SHA-256 均为 `45608bd353cd2b01c77a490a8cdf3a5f658bfb14cce3c296fc488eafff5726a6`，对应日志均记录 draws=3。复审的 P 编号指本次复跑报告中同编号的检查项。
+
+复现差异 A 用 conflict 视图选中被遮蔽的 Cam_East。差异 B、C 用 narrow 视图选中启用 Loop 的 Emitter_Beacon，检查 Inspector 与 Scene 同帧。三个组件入口及历史故障坐标见上方差异表。本次仅补充走查记录。双端采样沿用同候选 QA 的 `validated.json`，24 步全部通过，最大绝对误差 `4.510307e-7`，低于 `1.5e-3`。
+
+### 复审命令与证据路径
+
+```powershell
+$c = 'G:/work/github/MEgine/tmp/shared-release-candidates/9c71bae'
+$q = 'G:/work/github/MEgine/tmp/docs-artifacts/spatial-audio/task_ba3586e2'
+$out = 'tmp/docs-artifacts/spatial-audio/task_61c5d63f/review-9c71bae'
+New-Item -ItemType Directory -Force $out | Out-Null
+& "$c/me-editor.exe" --nographics --verify-spatial-audio "$out/visual.json" --spatial-visual-fixes
+& "$c/me-editor.exe" --nographics --verify-spatial-audio "$out/editor.json" --spatial-player-reports $q
+foreach ($view in 'conflict','narrow') {
+    & "$c/me-editor.exe" --nographics --capture-spatial-audio "$out/$view.png" --spatial-view $view
+}
+```
+
+四条有效运行命令均退出 0。定向探针覆盖 3 项，完整探针 12 通过、0 失败，P01～P12 内容与 QA 逐项一致。完整报告的 `player_reports` 路径字段不同，本次报告 SHA-256 为 `8e508ce79230f794c7392dfd6353c1e5248b9ff3108a75f1de74937e2af31268`。定向报告与 QA 字节一致，SHA-256 为 `69b3d0f1ce9727bb37755696a38c1041a552e32509268bab0606a85aa84b89ad`。两张复抓均与 QA 字节一致，R02 为 `d6774d80496b49691f05c2f289c7e1f55a9bd321f1992019b1024bdfb3b20396`，R03 为 `f78b0e056929c4e16971bc4848a7701efe4c0254996ad700b47dcc62ab5a2e0c`。矩形和 Game 像素只读校验退出 0。原帧、探针及 Player 对照分别位于上述 `$q`、`$out` 与 `$q/nonempty`。本次范围无待测项。
