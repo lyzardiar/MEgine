@@ -165,6 +165,8 @@ struct PreviousPayload {
     #[serde(default)]
     shared_sprite_payload: BTreeMap<String, String>,
     #[serde(default)]
+    navmesh_payload: BTreeMap<String, String>,
+    #[serde(default)]
     localization_payload: BTreeMap<String, String>,
     #[serde(default)]
     audio_mixer_hash: Option<String>,
@@ -173,7 +175,7 @@ struct PreviousPayload {
 }
 
 #[derive(Clone, Copy)]
-enum PayloadKind { Font, RuleTile, SharedSprite, Localization }
+enum PayloadKind { Font, RuleTile, SharedSprite, Localization, Navigation }
 
 fn obsolete_payload(output: &Path, stage: &Path, manifest: &Path, desktop: bool) -> Result<Vec<PathBuf>, String> {
     let Some(previous) = regular_source(output, manifest)? else { return Ok(Vec::new()); };
@@ -202,7 +204,8 @@ fn obsolete_payload(output: &Path, stage: &Path, manifest: &Path, desktop: bool)
     let rules = old.rule_tile_payload.into_iter().filter(|_| desktop).map(|entry| (entry, PayloadKind::RuleTile));
     let shared = old.shared_sprite_payload.into_iter().filter(|_| desktop).map(|entry| (entry, PayloadKind::SharedSprite));
     let localization = old.localization_payload.into_iter().filter(|_| desktop).map(|entry| (entry, PayloadKind::Localization));
-    for ((path, hash), kind) in fonts.chain(rules).chain(shared).chain(localization) {
+    let navigation = old.navmesh_payload.into_iter().filter(|_| desktop).map(|entry| (entry, PayloadKind::Navigation));
+    for ((path, hash), kind) in fonts.chain(rules).chain(shared).chain(localization).chain(navigation) {
         let relative = relative_path(Path::new(&path)).map_err(|err| error(err.to_string()))?;
         let source = Path::new(path.strip_suffix(".meta").unwrap_or(&path));
         let is_sprite = || source.extension().and_then(|ext| ext.to_str()).is_some_and(|ext| matches!(ext.to_ascii_lowercase().as_str(), "png" | "jpg" | "jpeg" | "tga" | "webp"));
@@ -214,6 +217,8 @@ fn obsolete_payload(output: &Path, stage: &Path, manifest: &Path, desktop: bool)
                 me_asset::SpriteParts2DAsset::is_asset_path(source) || is_sprite(), "shared Sprite", "SharedSpritePackageFileChanged"),
             PayloadKind::Localization => (path == me_project::localization_settings::PROJECT_LOCALIZATION_REL_PATH ||
                 source.to_str().is_some_and(me_asset::string_table::is_string_table), "localization", "LocalizationPackageFileChanged"),
+            PayloadKind::Navigation => (source.to_str().is_some_and(|source| me_asset::navmesh::normalized_navmesh_path(source).is_ok()),
+                "navigation", "NavMeshPackageFileChanged"),
         };
         if !valid { return Err(error(format!("unexpected {label} payload path {path:?}"))); }
         if stage.join(&relative).is_file() { continue; }
