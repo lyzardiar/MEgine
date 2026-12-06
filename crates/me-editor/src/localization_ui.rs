@@ -191,7 +191,8 @@ fn trace(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, world: &World
     label(tree, body, "UiTextLocTraceCard::resolved", &result.text, pk::HI);
     if result.level == 1 { button(tree, state, body, "Btn_LocTraceOpenEntry", "Locate Entry", pk::TEXT, true); }
     if (2..=4).contains(&result.level) {
-        button(tree, state, body, "Btn_LocTraceFillLocale", &format!("Translate {}…", actions::locale(world)), CYAN, !state.is_playing);
+        let action = if result.level == 3 { "Add & Translate" } else { "Translate" };
+        button(tree, state, body, "Btn_LocTraceFillLocale", &format!("{action} {}…", actions::locale(world)), CYAN, !state.is_playing);
         if result.level == 2 { button(tree, state, body, "Btn_LocTraceOpenSettings", "Chain Settings", pk::TEXT, true); }
     }
 }
