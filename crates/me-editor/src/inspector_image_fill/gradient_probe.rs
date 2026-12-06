@@ -132,6 +132,8 @@ fn geometry(editor: &mut Verification, width: f32, output: &Path, capture: bool,
     assert!(find_rect(&closed, STRIP).is_none());
     assert!(find_rect(&closed, DIRECTION).is_none());
     tap(editor, KeyCode::Space);
+    let opened = editor.tree();
+    assert!(find_rect(&opened, DIRECTION).is_some());
     let mut focus = vec![ENABLE.to_owned()];
     for id in [DIRECTION, REVERSE, START, END] {
         tap(editor, KeyCode::Tab);

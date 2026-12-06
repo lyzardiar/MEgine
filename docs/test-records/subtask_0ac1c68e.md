@@ -14,6 +14,7 @@
 
 - `git diff --check -- crates/me-editor` 退出 0。
 - 三个新增 Rust 源文件经 `rustfmt --edition 2024 --config skip_children=true --emit stdout <文件>` 解析，均退出 0。
-- 单包检查命令为 `cargo check -p me-editor --tests --message-format=short`。候选提交时仍在受管队列中，暂无退出码。检查输入使用共享 `target/`，依赖源文件逐一匹配数据提交 `9e8527e` 与渲染提交 `d0ff9d0`。本地文件清单位于 `tmp/docs-artifacts/subtask_0ac1c68e/validation-overlay.json`，SHA-256 `099e348d34f35ad1e08c89b9450b2dbd59cced1ea9ea14190f4479b9d2bd8977`。
-- 定向探针命令为 `cargo test -q -p me-editor canvas_image_gradient_authoring_offscreen -- --nocapture`，候选提交时尚未运行。
+- 提交钩子 `check-arch` 通过，检查 26 个包，46 条软限制警告。资产完整性检查无缺失、无未跟踪资产、无错误。
+- `cargo check -p me-editor --tests --message-format=short` 退出 1。既有 `crates/me-editor/src/inspector_ik2d/tests.rs:51` 报 E0425，测试无法访问 `input.rs` 的 `press_slider`。检查输入使用共享 `target/`，依赖源文件逐一匹配数据提交 `9e8527e` 与渲染提交 `d0ff9d0`。本地文件清单位于 `tmp/docs-artifacts/subtask_0ac1c68e/validation-overlay.json`，SHA-256 `099e348d34f35ad1e08c89b9450b2dbd59cced1ea9ea14190f4479b9d2bd8977`。
+- 定向探针命令为 `cargo test -q -p me-editor canvas_image_gradient_authoring_offscreen -- --nocapture`。验证工作区临时将 `press_slider` 设为 `pub(super)`，并让 IK 测试通过 `super::input::press_slider` 调用。该调整仅用于验证工作区。
 - 待批次验证包含集成版本的两档离屏视觉复核，及 CIG-05 的源传播、旧档和 Cook／Player 往返。
