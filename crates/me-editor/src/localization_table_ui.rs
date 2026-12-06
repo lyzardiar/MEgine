@@ -274,11 +274,13 @@ pub(crate) fn command(id: &str, state: &mut EditorState, app: &mut App) -> bool 
             let Some(draft) = &mut inspector.draft else { return true; };
             let result = (|| {
                 if load(&inspector.path)? != draft.applied { return Err("String table changed on disk. Revert before applying.".into()); }
-                if draft.author != draft.applied { draft.author.save(&inspector.path).map_err(|error| error.to_string())?; *draft = Draft::new(load(&inspector.path)?); }
-                Ok(())
+                if draft.author == draft.applied { return Ok(false); }
+                draft.author.save(&inspector.path).map_err(|error| error.to_string())?;
+                *draft = Draft::new(load(&inspector.path)?);
+                Ok(true)
             })();
+            if matches!(result, Ok(true)) { actions::reload_authored_catalog(app); }
             inspector.error = result.err();
-            actions::refresh(app);
         }
         "LocTableAddEntryBtn" if !state.is_playing => {
             if let Some(draft) = &mut inspector.draft {

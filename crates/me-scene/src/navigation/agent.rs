@@ -57,6 +57,7 @@ impl ReflectedType for NavAgent3D {
 pub struct NavAgentRuntime3D {
     pub state: AgentState,
     pub last_path_status: Option<NavPathStatus3D>,
+    pub last_path_polys: [Option<u32>; 2],
     pub last_query_options: NavQueryOptions3D,
     pub observed_revision: u64,
     pub destination: Option<Vec3>,
@@ -83,6 +84,7 @@ impl NavAgentRuntime3D {
         let Some(goal) = self.destination else { return; };
         let result = mesh.map_or_else(super::unavailable_path, |mesh| mesh.find_path(foot, goal, self.last_query_options));
         self.last_path_status = Some(result.status);
+        self.last_path_polys = [result.start_poly, result.end_poly];
         if matches!(result.status, NavPathStatus3D::Complete | NavPathStatus3D::Partial) && !result.waypoints.is_empty() {
             self.state = AgentState::Moving;
             self.current_segment = 0;
@@ -135,6 +137,7 @@ pub fn set_agent_destination_3d(world: &mut World, entity: Entity, goal: Vec3, o
     } else {
         runtime.halt(AgentState::Stopped);
         runtime.last_path_status = Some(NavPathStatus3D::InvalidStart);
+        runtime.last_path_polys = [None; 2];
     }
 }
 
@@ -145,14 +148,14 @@ pub fn stop_nav_agent_3d(world: &mut World, entity: Entity) {
     }
 }
 
-struct WorldPose {
-    position: Vec3,
-    rotation: Quat,
+pub(super) struct WorldPose {
+    pub(super) position: Vec3,
+    pub(super) rotation: Quat,
     parent_inverse: Affine3A,
     parent_rotation: Quat,
 }
 
-fn world_pose(world: &World, entity: Entity) -> Option<WorldPose> {
+pub(super) fn world_pose(world: &World, entity: Entity) -> Option<WorldPose> {
     let local = world.get::<LocalTransform>(entity)?;
     let mut parent = world.get::<ParentEntity>(entity);
     let mut affine = Affine3A::IDENTITY;
@@ -195,12 +198,14 @@ pub fn step_nav_agents_3d_system(world: &mut World) {
         let Some(mesh) = mesh else {
             runtime.halt(AgentState::Stopped);
             runtime.last_path_status = Some(NavPathStatus3D::NavMeshUnavailable);
+            runtime.last_path_polys = [None; 2];
             runtime.observed_revision = revision;
             continue;
         };
         let Some(pose) = pose else {
             runtime.halt(AgentState::Stopped);
             runtime.last_path_status = Some(NavPathStatus3D::InvalidStart);
+            runtime.last_path_polys = [None; 2];
             continue;
         };
         let settings = agent.motion_settings();
@@ -213,7 +218,10 @@ pub fn step_nav_agents_3d_system(world: &mut World) {
             current_poly: runtime.current_poly, current_speed: runtime.current_speed, velocity: runtime.velocity,
             remaining_distance: runtime.remaining_distance, failure: None };
         let next = step_nav_agent_3d(settings, step, &runtime.waypoints, dt, |point, poly| mesh.sample_surface_height(point, poly));
-        if let Some(failure) = next.failure { runtime.last_path_status = Some(failure); }
+        if let Some(failure) = next.failure {
+            runtime.last_path_status = Some(failure);
+            runtime.last_path_polys = [None; 2];
+        }
         if next.state == AgentState::Moving {
             runtime.current_segment = next.current_segment;
             runtime.current_poly = next.current_poly;

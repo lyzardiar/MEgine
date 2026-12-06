@@ -12,6 +12,7 @@ mod canvas;
 mod camera_follow_report;
 mod frame_debug_capture;
 mod headless_capture;
+mod nav_state_report;
 mod virtual_camera_2d_replay;
 mod headless_canvas_alpha_hit;
 mod headless_inline_sprites;

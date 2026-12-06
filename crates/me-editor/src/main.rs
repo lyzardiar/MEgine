@@ -153,6 +153,7 @@ mod physics_2d;
 mod composite_scene;
 mod polygon_vertices;
 mod profiler_panel;
+mod slow_frame;
 mod project_panel;
 mod rect_tool;
 mod rect_tool_layout;
@@ -279,6 +280,7 @@ struct NativeEditorRunner {
     gamepads: me_platform::NativeGamepads,
     last_tree: Option<UiTree>,
     last_frame_instant: Instant,
+    last_traced_redraw_end: Option<Instant>,
     cursor_phys: (f64, f64),
     window: Option<Arc<Window>>,
     gpu: Option<Arc<GpuDevice>>,
@@ -438,6 +440,7 @@ impl NativeEditorRunner {
     }
 
     fn handle_window_event(&mut self, event_loop: &ActiveEventLoop, event: WindowEvent) {
+        let mut frame_timing = None;
         match event {
             WindowEvent::CloseRequested => self.request_close(event_loop),
             WindowEvent::Focused(true) => {
@@ -553,6 +556,7 @@ impl NativeEditorRunner {
                 self.apply_window_action(event_loop);
             }
             WindowEvent::RedrawRequested => {
+                frame_timing = slow_frame::Timing::start(self.last_traced_redraw_end.take());
                 let gamepads = self.gamepads.poll();
                 if self.window.as_ref().is_some_and(|window| {
                     let size = window.inner_size();
@@ -618,11 +622,13 @@ impl NativeEditorRunner {
                     timeline_2d_actions::refresh_diagnostics(&mut self.editor_state, &mut self.app);
                     tile_anim_scene_preview::advance(&mut self.editor_state, &self.app, Instant::now());
                     comp.canvas.sync_swap_inspector(&mut self.app, &mut self.editor_state, &mut comp.scene_renderer);
+                    if let Some(timing) = &mut frame_timing { timing.ui_started = Some(Instant::now()); }
                     let (mut tree, mut paint) = self.editor_state.build_live_viewport_tree(&mut self.app, [cfg.width, cfg.height], |tree| comp.collect_ui_paint(tree));
                     if self.controls.refresh_rect_drag(&self.editor_state, &mut self.app, &tree) {
                         (tree, paint) = self.editor_state.build_live_viewport_tree(&mut self.app, [cfg.width, cfg.height], |tree| comp.collect_ui_paint(tree));
                     }
                     self.controls.sync_tile_brush_hover(&tree, &mut self.editor_state, &self.app);
+                    if let Some(timing) = &mut frame_timing { timing.views_started = Some(Instant::now()); }
                     let (s0, s1, s2) = comp.prepare_views(&mut self.app, &mut self.editor_state, &paint);
                     let views: Vec<_> = [s0.as_ref(), s1.as_ref(), s2.as_ref()].into_iter().enumerate()
                         .filter_map(|(id, slot)| slot.map(|(scene, w, h)| (id as u32, scene, *w, *h))).collect();
@@ -638,12 +644,20 @@ impl NativeEditorRunner {
                     }
                     let ov = overlay_cfg(&self.app, &self.editor_state);
 
-                    if let wgpu::CurrentSurfaceTexture::Success(frame) | wgpu::CurrentSurfaceTexture::Suboptimal(frame) = surface.get_current_texture() {
+                    if let Some(timing) = &mut frame_timing {
+                        timing.view_sizes = [s0.as_ref(), s1.as_ref(), s2.as_ref()].map(|slot| slot.map(|(_, w, h)| [*w, *h]));
+                        timing.acquire_started = Some(Instant::now());
+                    }
+                    let surface_frame = surface.get_current_texture();
+                    if let Some(timing) = &mut frame_timing { timing.acquire_finished = Some(Instant::now()); }
+                    if let wgpu::CurrentSurfaceTexture::Success(frame) | wgpu::CurrentSurfaceTexture::Suboptimal(frame) = surface_frame {
                         let view = frame.texture.create_view(&Default::default());
                         let stats = comp.render_frame_with_view_plans(&views, ov, &mut self.editor_state, &paint, &view, [cfg.width, cfg.height], &lod);
                         self.app.world.insert_resource(compositor::GameFrameStats(stats));
                         let cpu_ms = cpu_t0.elapsed().as_secs_f32() * 1000.0;
+                        if let Some(timing) = &mut frame_timing { timing.present_started = Some(Instant::now()); }
                         gpu.queue.present(frame);
+                        if let Some(timing) = &mut frame_timing { timing.present_finished = Some(Instant::now()); }
                         if let Err(err) = self.startup_reporter.ready() {
                             return self.fail_startup(event_loop, err);
                         }
@@ -683,6 +697,10 @@ impl NativeEditorRunner {
             _ => {}
         }
         self.sync_game_text_window();
+        if let Some(timing) = frame_timing {
+            timing.report(Instant::now(), &self.editor_state, self.config.as_ref().map(|cfg| [cfg.width, cfg.height]));
+            self.last_traced_redraw_end = Some(Instant::now());
+        }
     }
 }
 
@@ -937,6 +955,7 @@ fn run_editor(args: &[std::ffi::OsString]) -> me_project::Result<()> {
         gamepads: me_platform::NativeGamepads::new(),
         last_tree: None,
         last_frame_instant: Instant::now(),
+        last_traced_redraw_end: None,
         cursor_phys: (0.0, 0.0),
         window: None,
         gpu: None,

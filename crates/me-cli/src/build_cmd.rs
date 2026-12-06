@@ -36,6 +36,8 @@ struct BuildManifest<'a> {
     rule_tile_payload: std::collections::BTreeMap<String, String>,
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     shared_sprite_payload: std::collections::BTreeMap<String, String>,
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    navmesh_payload: std::collections::BTreeMap<String, String>,
     fonts_packaged: usize,
     font_bytes: u64,
     font_sources: std::collections::BTreeMap<&'a str, &'a BTreeSet<String>>,
@@ -260,6 +262,7 @@ fn publish_desktop(project_dir: &Path, out_dir: &Path, summary: CookSummary, pay
         rule_tile_variants: &summary.rule_tile_variant_dependencies,
         rule_tile_payload,
         shared_sprite_payload,
+        navmesh_payload: scenes.navigation.hashes(),
         fonts_packaged: summary.fonts_packaged,
         font_bytes: summary.font_bytes,
         font_sources: fonts.sources(),
@@ -292,7 +295,7 @@ fn copy_dir_recursive(src: &Path, dst: &Path, exclude: &BTreeSet<PathBuf>) -> Re
         let to = dst.join(entry.file_name());
         if from.is_dir() {
             copy_dir_recursive(&from, &to, exclude)?;
-        } else if from.is_file() && !is_loose_font(&from) && !crate::render_texture_pkg::loose_render_texture(&from) {
+        } else if from.is_file() && !is_loose_font(&from) && !crate::navmesh_pack::is_navmesh_payload(&from) && !crate::render_texture_pkg::loose_render_texture(&from) {
             std::fs::copy(&from, &to).map_err(|e| e.to_string())?;
         }
     }
