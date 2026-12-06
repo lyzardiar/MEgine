@@ -331,8 +331,8 @@ fn verify_preview(editor: &mut Editor, project: &Path, report: &mut Value, failu
     editor.locale(&["en-US"])?;
     localization_preview::sync(&mut editor.state, &mut editor.app.world);
     let same_preview = verify_scene_bar(&editor.state, 560.0, Some("Preview: en-US"), Some(crate::theme_ext::pk::IC_CANVAS));
-    let narrow = [220.0, 359.0, 360.0, 559.0].map(|width| verify_scene_bar(&editor.state, width,
-        (width >= 360.0).then_some("en-US"), Some(crate::theme_ext::pk::IC_CANVAS)));
+    let narrow = [220.0, 239.0, 240.0, 359.0, 360.0, 559.0].map(|width| verify_scene_bar(&editor.state, width,
+        (width >= 240.0).then_some("en-US"), Some(crate::theme_ext::pk::IC_CANVAS)));
     editor.locale(&["fr-FR"])?;
     let preview = editor.observe(LARGE, None)?;
     expect(failures, "LC-07 clean preview preserves history", !dirty_before && !editor.state.scene_dirty && editor.transaction_depths() == depths);
@@ -418,8 +418,9 @@ fn verify_scene_bar(state: &EditorState, width: f32, expected: Option<&str>, bor
     let text = children.iter().find_map(|node| label_text(node));
     let hits = button.children.iter().map(|id| child_hit(&tree, button, *id)).collect::<Vec<_>>();
     let rect = button.computed_rect;
-    let pass = geometry["pass"] == true && text == expected && rect.height == 22.0
-        && expected.map_or(rect.width == 22.0 && children.len() == 1, |_| rect.width > 22.0 && children.len() == 3)
+    let child_count = if width >= 360.0 { 3 } else { 1 };
+    let pass = geometry["pass"] == true && geometry["overflow_x"] == 0.0 && text == expected && rect.height == 22.0
+        && children.len() == child_count && (if expected.is_some() { rect.width > 22.0 } else { rect.width == 22.0 })
         && border.is_none_or(|color| button.style.border_width == 1.0 && button.style.border_color == color)
         && hits.iter().all(|hit| hit.as_deref() == Some(SCENE_LOCALE))
         && controls.iter().all(|id| authoring::hit_control(&tree, id));

@@ -95,7 +95,8 @@ fn verify(output: &Path, size: [u32; 2], capture_ui: bool, authoring_only: bool)
                 "F11" => {
                     let chat = editor.entity("ChatInput")?;
                     let field = editor.app.world.get::<me_scene::UiInputField>(chat).ok_or("Missing ChatInput field")?;
-                    require(field.text.contains(" 你好") && editor.app.world.resource::<CanvasRuntime>().focused_input().is_none(), "F11 text commit or Escape failed")?;
+                    let canvas = editor.app.world.resource::<CanvasRuntime>();
+                    require(field.text.contains(" 你好") && canvas.focused_input().is_none() && canvas.focused_entity().is_none(), "F11 text commit or Escape failed")?;
                 }
                 "F13" => editor.check_indicator([1.0, 1.0, 0.0, 1.0])?,
                 "F14" => {
@@ -247,7 +248,9 @@ impl Replay {
         self.click([200.0, 62.0]);
         self.key(KeyCode::Escape, KeyPhase::Tap, Modifiers::default())?;
         self.tick()?;
-        require(self.state.game_captured(), "Game capture was not acquired")
+        require(self.state.game_captured(), "Game capture was not acquired")?;
+        let canvas = self.app.world.resource::<CanvasRuntime>();
+        require(canvas.focused_input().is_none() && canvas.focused_entity().is_none(), format!("Game capture acquired but Canvas retained focus after Escape: {}", crate::game_nav_bridge::game_focus_label(&self.app)))
     }
 
     pub(crate) fn click(&mut self, position: [f32; 2]) {

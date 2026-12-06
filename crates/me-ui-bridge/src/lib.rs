@@ -83,6 +83,8 @@ pub use canvas_drag_drop::{CanvasDragCancel, CanvasDragCapture, CanvasDragCounte
 pub use canvas_input::TooltipInputBoundary;
 pub mod canvas_stack_probe;
 #[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(target_arch = "wasm32"))]
+pub mod line_renderer_2d_evidence;
 pub mod virtual_camera_2d_replay;
 pub mod canvas_aspect_ratio_probe;
 #[cfg(not(target_arch = "wasm32"))]

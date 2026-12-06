@@ -2,16 +2,16 @@ use bevy_ecs::prelude::*;
 use bevy_ecs::system::RunSystemOnce;
 use me_ecs::{HierarchyOrder, LocalTransform, ParentEntity, SiblingIndex, SiblingOrdinal, sibling_sort_key};
 use me_physics::{Collider2D, Collider3D, RigidBody3D, TilemapCollider2D};
-use me_render::{CameraStack2D, SortingGroup, SpriteMask2D, SpriteRenderer, TrailRenderer2D};
+use me_render::{CameraStack2D, LineRenderer2D, SortingGroup, SpriteMask2D, SpriteRenderer, TrailRenderer2D};
 use me_ecs::tilemap::Tilemap;
 use me_vfx::{ParticleSystem2D, ParticleSystem3D};
 use std::collections::{HashMap, HashSet};
 
 type HierarchyNode<'a> = (Entity, Option<&'a ParentEntity>, Option<&'a SiblingIndex>, Option<&'a SiblingOrdinal>, Option<&'a HierarchyOrder>, bool);
-type QueriedNode<'a> = (Entity, Option<&'a ParentEntity>, Option<&'a SiblingIndex>, Option<&'a SiblingOrdinal>, Option<&'a HierarchyOrder>, bool, bool, bool, bool, bool, bool, bool, bool, bool, (bool, bool, bool, bool));
-type HierarchyNodes = (Entity, Option<&'static ParentEntity>, Option<&'static SiblingIndex>, Option<&'static SiblingOrdinal>, Option<&'static HierarchyOrder>, Has<SpriteRenderer>, Has<SpriteMask2D>, Has<ParticleSystem2D>, Has<RigidBody3D>, Has<Collider3D>, Has<Collider2D>, Has<TilemapCollider2D>, Has<me_audio::AudioListener>, Has<CameraStack2D>, (Has<SortingGroup>, Has<Tilemap>, Has<TrailRenderer2D>, Has<ParticleSystem3D>));
+type QueriedNode<'a> = (Entity, Option<&'a ParentEntity>, Option<&'a SiblingIndex>, Option<&'a SiblingOrdinal>, Option<&'a HierarchyOrder>, bool, bool, bool, bool, bool, bool, bool, bool, bool, (bool, bool, bool, bool, bool));
+type HierarchyNodes = (Entity, Option<&'static ParentEntity>, Option<&'static SiblingIndex>, Option<&'static SiblingOrdinal>, Option<&'static HierarchyOrder>, Has<SpriteRenderer>, Has<SpriteMask2D>, Has<ParticleSystem2D>, Has<RigidBody3D>, Has<Collider3D>, Has<Collider2D>, Has<TilemapCollider2D>, Has<me_audio::AudioListener>, Has<CameraStack2D>, (Has<SortingGroup>, Has<Tilemap>, Has<TrailRenderer2D>, Has<ParticleSystem3D>, Has<LineRenderer2D>));
 type HierarchyFilter = Or<(With<LocalTransform>, With<Tilemap>)>;
-type TopologyChanges = Or<(Added<SortingGroup>, Added<Tilemap>, Added<TrailRenderer2D>, Added<LocalTransform>, Added<SpriteRenderer>, Added<SpriteMask2D>, Or<(Added<ParticleSystem2D>, Added<ParticleSystem3D>)>, Added<RigidBody3D>, Added<Collider3D>, Added<Collider2D>, Added<TilemapCollider2D>, Or<(Added<CameraStack2D>, Added<me_audio::AudioListener>)>, Changed<ParentEntity>, Changed<SiblingIndex>, Changed<SiblingOrdinal>)>;
+type TopologyChanges = Or<(Added<SortingGroup>, Added<Tilemap>, Or<(Added<TrailRenderer2D>, Added<LineRenderer2D>)>, Added<LocalTransform>, Added<SpriteRenderer>, Added<SpriteMask2D>, Or<(Added<ParticleSystem2D>, Added<ParticleSystem3D>)>, Added<RigidBody3D>, Added<Collider3D>, Added<Collider2D>, Added<TilemapCollider2D>, Or<(Added<CameraStack2D>, Added<me_audio::AudioListener>)>, Changed<ParentEntity>, Changed<SiblingIndex>, Changed<SiblingOrdinal>)>;
 
 pub(crate) fn sync_hierarchy_order(
     mut commands: Commands,
@@ -51,8 +51,8 @@ pub(crate) fn scene_preorder(world: &mut World) -> Vec<Entity> {
     preorder(world.query_filtered::<HierarchyNodes, HierarchyFilter>().iter(world).map(hierarchy_node), false).into_iter().map(|(entity, _, _, _)| entity).collect()
 }
 
-fn hierarchy_node((entity, parent, sibling, ordinal, order, sprite, mask, particle, body, collider, collider_2d, tilemap_collider, listener, camera_stack, (group, tilemap, trail, particle_3d)): QueriedNode<'_>) -> HierarchyNode<'_> {
-    (entity, parent, sibling, ordinal, order, sprite || mask || particle || body || collider || collider_2d || tilemap_collider || listener || camera_stack || group || tilemap || trail || particle_3d)
+fn hierarchy_node((entity, parent, sibling, ordinal, order, sprite, mask, particle, body, collider, collider_2d, tilemap_collider, listener, camera_stack, (group, tilemap, trail, particle_3d, line)): QueriedNode<'_>) -> HierarchyNode<'_> {
+    (entity, parent, sibling, ordinal, order, sprite || mask || particle || body || collider || collider_2d || tilemap_collider || listener || camera_stack || group || tilemap || trail || particle_3d || line)
 }
 
 fn changed_orders<'a>(nodes: impl Iterator<Item = HierarchyNode<'a>>) -> Vec<(Entity, HierarchyOrder)> {

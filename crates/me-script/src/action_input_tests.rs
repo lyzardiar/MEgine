@@ -12,6 +12,31 @@ fn evaluator() -> ActionEvaluator {
 }
 
 #[test]
+fn input_edges_reach_frame_update_and_exactly_one_fixed_step() {
+    let project = Project::new();
+    project.write("assets/input.js", r#"
+        export default {
+            onFixedUpdate(ctx) { ctx.log.info("fixed:" + ctx.getInput().keysPressed.join(",")); },
+            onUpdate(ctx) { ctx.log.info("frame:" + ctx.getInput().keysPressed.join(",")); },
+        };
+    "#);
+    let mut app = app();
+    app.world.spawn(ScriptComponents::from_slots(vec![slot(1, "assets/input.js")], 2));
+    begin_play_session(&mut app.world, ScriptSessionOptions::editor(project.root(), None)).unwrap();
+    let press = |app: &mut App, key| app.world.resource_mut::<ScriptGameInput>().submit(ScriptInputSample { keys_pressed: vec![key], ..Default::default() });
+
+    press(&mut app, KeyCode::Digit1);
+    app.tick(0.25);
+    assert_eq!(trace(&mut app.world), ["fixed:Digit1", "fixed:", "frame:Digit1"]);
+    press(&mut app, KeyCode::Digit4);
+    app.tick(0.0625);
+    assert_eq!(trace(&mut app.world), ["frame:Digit4"]);
+    app.world.resource_mut::<ScriptGameInput>().submit(ScriptInputSample::default());
+    app.tick(0.0625);
+    assert_eq!(trace(&mut app.world), ["fixed:Digit4", "frame:"]);
+}
+
+#[test]
 fn action_input_canvas_callbacks_share_commits_and_flush_latest_overrides() {
     let project = Project::new();
     let path = project.root().join("Save/input_overrides.ron");

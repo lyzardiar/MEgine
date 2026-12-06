@@ -29,6 +29,7 @@ Usage: me-player [--project DIR] [--scene PATH] [--width PIXELS] [--height PIXEL
        me-player --project DIR [--scene PATH] --headless-audio-capture WAV [--frames N]
                  [--audio-capture-actions JSON --audio-capture-report JSON]
        me-player --project DIR --nographics --out DIR [--frames N] [--canvas-event-script RON]
+       me-player --nographics --verify-line-renderer-2d DIR
        me-player --verify-virtual-camera-2d SCENARIO.json OUTPUT_DIR
        me-player --nographics --verify-canvas-text-links REPORT.ron
        me-player --nographics --project DIR --localization-replay RON --localization-report DIR
