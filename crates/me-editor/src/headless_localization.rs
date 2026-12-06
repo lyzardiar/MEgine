@@ -16,6 +16,8 @@ use crate::{compositor::EditorCompositor, localization_preview, state::{EditorSt
 
 #[path = "headless_localization_authoring.rs"]
 mod authoring;
+#[path = "headless_localization_workspace.rs"]
+mod workspace;
 
 type Result<T = ()> = std::result::Result<T, Box<dyn Error>>;
 const FIXTURE: &str = "assets/canvas-localization";
@@ -45,6 +47,7 @@ struct Editor {
     app: App,
     state: EditorState,
     compositor: EditorCompositor,
+    gpu: std::sync::Arc<GpuDevice>,
 }
 
 impl Editor {
@@ -60,9 +63,9 @@ impl Editor {
         state.open_scene_document(&scene_path(project)?, &mut app)?;
         app.world.resource_mut::<me_render::RenderPipelineAsset>().render_scale = 1.0;
         app.tick_edit_only();
-        let mut compositor = EditorCompositor::new(gpu, wgpu::TextureFormat::Rgba8UnormSrgb);
+        let mut compositor = EditorCompositor::new(gpu.clone(), wgpu::TextureFormat::Rgba8UnormSrgb);
         crate::font_watcher::frame_start(&mut state, &mut app, &mut compositor, std::time::Instant::now());
-        Ok(Self { app, state, compositor })
+        Ok(Self { app, state, compositor, gpu })
     }
 
     fn entity(&mut self, name: &str) -> Result<Entity> {
@@ -191,6 +194,10 @@ fn verify(output: &Path) -> Result {
         authoring::verify(&mut editor, &scratch.0, &mut report, &mut failures)
     })();
     if let Err(error) = result { failures.push(error.to_string()); }
+    drop(editor);
+    if let Err(error) = workspace::verify(&scratch.0.join("workspace-probe"), &output, &mut report, &mut failures) {
+        failures.push(format!("Localization workspace: {error}"));
+    }
     report["failures"] = json!(failures);
     fs::write(output.join("editor_localization.json"), serde_json::to_vec_pretty(&report)?)?;
     if failures.is_empty() { println!("Localization Editor verification passed: {}", output.display()); Ok(()) }

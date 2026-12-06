@@ -158,7 +158,7 @@ fn status(tree: &mut UiTree, parent: UiNodeId, label: &str, width: f32, color: [
     let card = ui::column(tree, "AudioListenerStatus", width, 6.0);
     tree.get_mut(card).unwrap().style.fill_color = pk::ZEBRA;
     tree.add_child(parent, card);
-    badge(tree, card, "AudioListenerStatus::Badge", label, width - 14.0, color);
+    ui::wrapped_text_with_font(tree, card, "AudioListenerStatus::Badge", label, width - 14.0, color, FontKind::SansSemibold);
     card
 }
 
@@ -171,13 +171,6 @@ fn warning(tree: &mut UiTree, parent: UiNodeId, id: &str, label: &str, width: f3
     tree.add_child(parent, card);
     let icon = kit::icon(tree, format!("{id}::Icon"), ic::TRIANGLE_ALERT, 13.0, pk::WARN);
     tree.add_child(card, icon);
-    badge(tree, card, &format!("{id}::Badge"), label, width - 14.0, pk::WARN);
+    ui::wrapped_text_with_font(tree, card, &format!("{id}::Badge"), label, width - 14.0, pk::WARN, FontKind::SansSemibold);
     card
-}
-
-fn badge(tree: &mut UiTree, parent: UiNodeId, id: &str, label: &str, width: f32, color: [f32; 4]) {
-    ui::wrapped_text(tree, parent, id, label, width, color);
-    if let Some(column) = tree.get(parent).and_then(|node| node.children.last()).copied() {
-        for line in tree.get(column).unwrap().children.clone() { tree.get_mut(line).unwrap().style.font = FontKind::SansSemibold; }
-    }
 }

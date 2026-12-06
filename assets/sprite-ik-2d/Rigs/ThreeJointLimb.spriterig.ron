@@ -1,0 +1,24 @@
+(
+    schema_version: 1,
+    skeleton: (next_joint_id: 4, joints: [
+        (id: 1, name: "Upper", parent_id: None, bind_pose: (translation: (0.0, 0.0), rotation_deg: 0.0, scale: (1.0, 1.0))),
+        (id: 2, name: "Lower", parent_id: Some(1), bind_pose: (translation: (1.0, 0.0), rotation_deg: 0.0, scale: (1.0, 1.0))),
+        (id: 3, name: "Tip", parent_id: Some(2), bind_pose: (translation: (1.0, 0.0), rotation_deg: 0.0, scale: (1.0, 1.0))),
+    ]),
+    mesh: (
+        source_sprite_guid: ((91, 16, 41, 92, 121, 180, 80, 223, 172, 176, 42, 206, 10, 214, 116, 93)),
+        source_sprite_path: "assets/sprite-ik-2d/Sprites/ThreeJointLimb.png",
+        source_sprite_slice_id: 1, reference_size_px: (24, 8),
+        vertices: [
+            (pos_px: (0.0, 0.0), influences: [(joint_id: 1, weight: 1.0), (joint_id: 0, weight: 0.0), (joint_id: 0, weight: 0.0), (joint_id: 0, weight: 0.0)]),
+            (pos_px: (8.0, 0.0), influences: [(joint_id: 1, weight: 0.5), (joint_id: 2, weight: 0.5), (joint_id: 0, weight: 0.0), (joint_id: 0, weight: 0.0)]),
+            (pos_px: (16.0, 0.0), influences: [(joint_id: 2, weight: 0.5), (joint_id: 3, weight: 0.5), (joint_id: 0, weight: 0.0), (joint_id: 0, weight: 0.0)]),
+            (pos_px: (0.0, 8.0), influences: [(joint_id: 1, weight: 1.0), (joint_id: 0, weight: 0.0), (joint_id: 0, weight: 0.0), (joint_id: 0, weight: 0.0)]),
+            (pos_px: (8.0, 8.0), influences: [(joint_id: 1, weight: 0.5), (joint_id: 2, weight: 0.5), (joint_id: 0, weight: 0.0), (joint_id: 0, weight: 0.0)]),
+            (pos_px: (16.0, 8.0), influences: [(joint_id: 2, weight: 0.5), (joint_id: 3, weight: 0.5), (joint_id: 0, weight: 0.0), (joint_id: 0, weight: 0.0)]),
+            (pos_px: (24.0, 0.0), influences: [(joint_id: 3, weight: 1.0), (joint_id: 0, weight: 0.0), (joint_id: 0, weight: 0.0), (joint_id: 0, weight: 0.0)]),
+            (pos_px: (24.0, 8.0), influences: [(joint_id: 3, weight: 1.0), (joint_id: 0, weight: 0.0), (joint_id: 0, weight: 0.0), (joint_id: 0, weight: 0.0)]),
+        ],
+        indices: [0, 3, 4, 0, 4, 1, 1, 4, 5, 1, 5, 2, 2, 5, 7, 2, 7, 6],
+    ),
+)
