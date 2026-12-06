@@ -288,7 +288,8 @@ impl CanvasRuntime {
             else { self.open_dropdown().is_some() || canvas_focus::has_focus_candidates(self.frame(), world) };
         // Sample directions even when text owns the frame, so a held stick cannot leak a fresh edge.
         let directions = script_canvas.is_none() || script_modal || self.focused_entity().is_some() || self.open_dropdown().is_some();
-        let movement = self.sample_movement(input, pads, editing, navigable, directions, &mut output.consumption);
+        let in_virtual_input = self.focused_input().is_some_and(|entity| self.frame().virtual_row_identity(world, entity).is_some());
+        let movement = self.sample_movement(input, pads, editing, navigable, directions, in_virtual_input, &mut output.consumption);
         if editing { consume_editing(input, pads, &mut output.consumption); }
         if !editing && self.standard.playing && self.open_dropdown().is_some() {
             consume_submit(input, pads, &mut output.consumption);
@@ -544,7 +545,7 @@ impl CanvasRuntime {
         self.nav.repeat.reset();
     }
 
-    fn sample_movement(&mut self, input: &CanvasNavInput, pads: &[(GamepadId, GamepadState)], editing: bool, enabled: bool, directions: bool,
+    fn sample_movement(&mut self, input: &CanvasNavInput, pads: &[(GamepadId, GamepadState)], editing: bool, enabled: bool, directions: bool, in_virtual_input: bool,
         consumed: &mut CanvasNavConsumption) -> Option<FocusMove>
     {
         let mut held = NavMoveSet::EMPTY;
@@ -559,8 +560,9 @@ impl CanvasRuntime {
         if input.keys_down.contains(&KeyCode::Tab) { held.insert(tab); }
         if input.keys_just_pressed.contains(&KeyCode::Tab) { edges.insert(tab); }
         if input.key_active(KeyCode::Tab) { consumed.keys.insert(KeyCode::Tab); }
-        if !editing && directions {
+        if directions && (!editing || in_virtual_input) {
             for (key, button, movement) in DIRECTIONS {
+                if editing && !matches!(movement, NavMove::Up | NavMove::Down) { continue; }
                 if input.keys_down.contains(&key) || pads.iter().any(|(_, state)| state.connected && state.pressed.contains(button)) {
                     held.insert(movement);
                     digital.insert(movement);
@@ -572,6 +574,7 @@ impl CanvasRuntime {
                 consume_pad_button(pads, button, consumed);
             }
             for (id, direction, edge) in sticks {
+                if editing && !matches!(direction, NavDirection::Up | NavDirection::Down) { continue; }
                 consumed.left_sticks.insert(id);
                 held.insert(direction.into());
                 if edge { edges.insert(direction.into()); }

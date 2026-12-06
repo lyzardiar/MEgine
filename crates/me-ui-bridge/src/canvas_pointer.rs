@@ -166,8 +166,13 @@ impl CanvasRuntime {
             self.drag_drop.states.remove(&sample.pointer_id);
             pointer.scroll = ScrollGesture::Idle;
         }
-        let (scroll_target, scrolled, scroll_before) = self.route_drag(world, &mut pointer, view_id, sample, action);
-        if !pending_drag && let Some((_, origin)) = pointer.standard_press && sample.position.is_some_and(|position| {
+        // A release over the same reordered row can be displaced by layout alone.
+        let reordered_release = release && pointer.pressed_row.as_ref().is_some_and(|row| {
+            input.or(enabled_standard).or(button).is_some_and(|target| target.entity == row.pressed_entity)
+                && world.get::<me_scene::VirtualListRowInstance>(row.row_entity).and_then(|instance| instance.bound_index).is_some_and(|index| index != row.pressed_index)
+        });
+        let (scroll_target, scrolled, scroll_before) = self.route_drag(world, &mut pointer, view_id, sample, action, reordered_release);
+        if !pending_drag && !reordered_release && let Some((_, origin)) = pointer.standard_press && sample.position.is_some_and(|position| {
             let delta = me_base::Vec2::from_array(position) - me_base::Vec2::from_array(origin);
             delta.length_squared() >= 36.0
         }) { pointer.standard_press = None; }
@@ -275,13 +280,13 @@ impl CanvasRuntime {
         event
     }
 
-    fn route_drag(&mut self, world: &mut World, pointer: &mut RoutedPointer, view_id: u64, sample: CanvasPointerSample, action: PointerAction)
+    fn route_drag(&mut self, world: &mut World, pointer: &mut RoutedPointer, view_id: u64, sample: CanvasPointerSample, action: PointerAction, reordered_release: bool)
         -> (Option<ScrollTarget>, bool, Option<canvas_scrollbar_input::ViewportSample>)
     {
         if !matches!(action, PointerAction::Move | PointerAction::Release(Left)) { return (None, false, None); }
         let Some(position) = sample.position else { return (None, false, None); };
         let mut from = pointer.position.unwrap_or(position);
-        if !self.drag_drop.pending(sample.pointer_id) && let ScrollGesture::Pending { origin, targets } = &pointer.scroll
+        if !reordered_release && !self.drag_drop.pending(sample.pointer_id) && let ScrollGesture::Pending { origin, targets } = &pointer.scroll
             && let Some(upgraded) = canvas_scroll::upgrade_drag(&self.frame, world, *origin, position.into(), targets)
         {
             from = origin.to_array();
