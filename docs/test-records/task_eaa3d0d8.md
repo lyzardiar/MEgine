@@ -17,7 +17,7 @@
 | `cargo test -q -p me-anim ssm_` | 退出 0，4 通过、0 失败。覆盖旧档迁移、ID 水位、作用域与有序竞争、非法边与入口、删除及序列化。 |
 | `cargo test -q -p me-scene ssm_` | 退出 0，2 通过、0 失败。覆盖 Cook/VFS 可达闭包及组内 1D／2D 相位和事件。 |
 | `rustfmt --edition 2024 --config skip_children=true --emit stdout <变更的 Rust 文件>` | 32/32 文件解析通过，退出 0，无格式修改。 |
-| `npm run check:arch` | 退出 0，26 crates 检查完成，47 个软限告警。 |
+| `npm run check:arch` | 退出 0，26 crates 检查完成，最近一次提交钩子报告 48 个软限告警。 |
 | `python scripts/verify-animator-sub-state-machine-2d.py --help` | 退出 0，参数入口可解析。 |
 | `npm run check:asset-meta` | 暂存后退出 0，Frostbound 检查 143 项，0 缺失、0 错误。另核对本任务 17 对资产与 `.meta`，0 个孤立文件。 |
 | `git diff --cached --check` 和 `git diff --cached --name-status -- docs` | 均退出 0，文档暂存区仅含本任务记录。 |
@@ -30,6 +30,10 @@ Editor Debug 无头回放同五场景退出 0。用下方 Python 命令对两端
 
 首次 Editor 类型检查和一次无头 trace 构建退出 1，编译报依赖产物缺少 `GraphScope2D` 等新接口。后续 Editor 类型检查发现坐标闭包类型推断错误，补 `f32` 后通过。首次离屏图回放构建因受管共享目录缺失依赖输出路径（OS error 3）退出 1。首次实际离屏回放在 F3 根图活动边断言退出 1，改用固定步发布并在回放中显示 Animator 面板后重跑。前两次 `cargo test -q -p me-anim ssm_` 分别因测试导入和借用退出 1，已修正并重跑。
 
+离屏重跑遇到两次跨工作树共享缓存错误，均退出 101。第一次复用了缺少 `GraphScope2D` 的 `me-anim` 产物，第二次复用了带 `MixerGroupDef.reverb` 的 `me-project` 产物。重跑前刷新本工作树相关源码的时间戳，保留共享 `target/`。
+
+最终 SSM-08 Debug 离屏回放退出 0，覆盖 200 px 侧栏、删组取消和撤销／重做／重开、非法连接、Entry 拖线撤销、F3／F4 根图与子图活动边、冻结源、Pause 与单步、Stop 恢复及重进 F0。报告中的组 ID 为 6、7，边 ID 为 8～13。`graph/ssm-08.json` 的 SHA-256 为 `613291b17fb0825daa4475bc25249f535449cb656c5bb9227ef1af2686a828b2`。日志 `graph-replay-retry.log`、报告及离屏抓帧保存在主工作区的同名临时目录。
+
 ## 复跑步骤与证据路径
 
 工作目录为项目根。日常快检使用受管 Cargo。冻结 Release 候选由 QA 提供，以下 `me-editor` 和 `me-player` 指向同一集成 SHA 的候选可执行文件。
@@ -39,6 +43,7 @@ cargo check -p me-editor --message-format=short
 cargo check -p me-player --message-format=short
 cargo test -q -p me-anim ssm_
 cargo test -q -p me-scene ssm_
+cargo run -q -p me-editor --bin me-editor -- --nographics --project . --verify-animator-sub-state-machine-2d-graph tmp/docs-artifacts/task_eaa3d0d8/graph
 me-editor --nographics --project . --verify-animator-sub-state-machine-2d tmp/docs-artifacts/task_eaa3d0d8/editor
 foreach ($case in 'SubStateMachine', 'Locked', 'HardCut', 'InvalidLinks', 'InvalidEntry') {
     me-player --nographics --project . --scene "assets/animator-sub-state-machine-2d/scenes/$case.mscene.ron" --animator-sub-state-machine-2d-trace tmp/docs-artifacts/task_eaa3d0d8/player
