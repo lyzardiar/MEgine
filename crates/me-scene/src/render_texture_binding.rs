@@ -59,7 +59,7 @@ fn update_record(record: &mut EntityRecord, resolve: impl Fn(RenderTextureRef) -
     }
 }
 
-fn project_root(path: &Path) -> Option<&Path> {
+pub(crate) fn project_root(path: &Path) -> Option<&Path> {
     path.ancestors().find(|parent| parent.join(me_project::PROJECT_FILE).is_file()).or_else(|| {
         ["assets", "scenes"].into_iter().find_map(|directory| {
             path.ancestors().find(|parent| parent.file_name().is_some_and(|name| name == directory)).and_then(Path::parent)

@@ -169,6 +169,7 @@ pub fn install(self, world: &mut World) -> Result<(), ScriptSessionStartError> {
         mapper
     });
     options.adapter.prepare_physics_3d(world);
+    options.adapter.prepare_navigation_3d(world, &options.project_root, options.mode == ScriptSessionMode::Editor);
     #[cfg(not(target_arch = "wasm32"))]
     if options.mode == ScriptSessionMode::Editor && options.loader.is_none() {
         next.hot_reload = Some(crate::hot_reload::PlayHotReload::new(options.project_root, options.script_entry.clone(), world));
@@ -227,6 +228,7 @@ fn shutdown(world: &mut World, host: &mut ScriptHost) {
     if let Some(debug) = &host.vm.script.debug { debug.quiesce(); }
     if let Some(mut session) = host.session.take() {
         session.stop(world, &mut host.vm, &mut host.diagnostics);
+        session.adapter.teardown_navigation_3d(world);
     }
     host.diagnostics.pause_requested = false;
     world.remove_resource::<ScriptGameInput>();

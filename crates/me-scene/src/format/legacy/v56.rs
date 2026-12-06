@@ -184,7 +184,7 @@ macro_rules! archived_scene_with_unit_listener {
                     shared_sprite_skeleton_2d: row.shared_sprite_skeleton_2d,
                     localized_text,
                     camera_target_texture: None, ui_drag_source: None, ui_drop_zone: None, ui_virtual_list: None,
-                    sprite_ik_2d: None,
+                    sprite_ik_2d: None, navmesh_surface_3d: None, nav_agent_3d: None,
                 }
             }
         }

@@ -174,7 +174,7 @@ pub type SerializedUiButton = UiButton;
 pub type SerializedRectMask2D = RectMask2D;
 pub type SerializedUiMask = UiMask;
 
-pub const SCENE_SCHEMA_VERSION: u32 = 64;
+pub const SCENE_SCHEMA_VERSION: u32 = 65;
 
 #[derive(Component, Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct SceneName(pub String);
@@ -457,6 +457,10 @@ pub struct EntityRecord {
     pub line_renderer_2d: Option<LineRenderer2D>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sprite_ik_2d: Option<SerializedSpriteIk2D>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub navmesh_surface_3d: Option<crate::SerializedNavMeshSurface3D>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nav_agent_3d: Option<crate::SerializedNavAgent3D>,
 }
 
 #[derive(
@@ -658,6 +662,8 @@ fn snapshot_record(world: &World, row: <SceneRecordData as QueryData>::Item<'_, 
         }),
         ui_rect_mask_2d: mask.copied(),
         ui_virtual_list: virtual_list::capture(world, e, control_binding),
+        navmesh_surface_3d: world.get::<crate::NavMeshSurface3D>(e).cloned(),
+        nav_agent_3d: world.get::<crate::NavAgent3D>(e).copied(),
         ui_scroll_rect: scroll.copied().map(|scroll| scroll.map_bindings(control_binding)),
         ui_scrollbar: world.get::<crate::UiScrollbar>(e).copied().map(|bar| bar.map_bindings(control_binding)),
         ui_input_field: input.cloned().map(|input| input.map_bindings(control_binding)),
@@ -831,6 +837,7 @@ pub fn instantiate_prefab_with_map(world: &mut World, prefab: &PrefabAsset, root
 pub fn prepare_scene_ron_save(path: &Path, scene: &SceneAsset) -> Result<Option<String>, SceneFormatError> {
     let mut scene = scene_for_save(scene)?;
     crate::render_texture_binding::refresh_for_save(path, &mut scene);
+    crate::navigation::registry::refresh_scene_navmesh_for_save(path, &mut scene);
     let text = ron::ser::to_string_pretty(scene.as_ref(), ron::ser::PrettyConfig::default())?;
     let preserve_bytes = scene.entities.iter().any(|record| record.ui_text.is_some()) && upgrade::matches_existing_scene_ron(path, &text);
     Ok((!preserve_bytes).then_some(text))

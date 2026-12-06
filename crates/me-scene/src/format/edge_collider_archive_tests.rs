@@ -46,7 +46,7 @@ fn edge_archive_round_trips_scene_and_prefab_overrides() {
     let ron = ron::to_string(&scene).unwrap();
     assert!(ron.contains("Edge(vertices:"));
     let bin = encode_scene_bin(&scene).unwrap();
-    assert!(bin.starts_with(b"MSCENE64"));
+    assert!(bin.starts_with(binary::SCENE_BIN_MAGIC));
     for reopened in [decode_scene_ron(&ron).unwrap(), decode_scene_bin(&bin).unwrap()] {
         assert_eq!(reopened, scene);
         let mut app = App::new();

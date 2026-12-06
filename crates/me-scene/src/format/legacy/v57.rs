@@ -6,7 +6,7 @@ use super::UiImageBeforeRenderTexture;
 // Both parents wrote MSCENE58 with different entity layouts. MSCENE57 shared the
 // base field order. MSCENE59 extends the render-texture layout with drag and drop.
 macro_rules! archived_scene {
-    ($entity:ident, $scene:ident, $image:ty, $listener:ty, $row:ident, $target:expr, $list:expr, $source:expr, $zone:expr, $line:expr, $ik:expr $(, $extra:ident: $ty:ty)*) => {
+    (@collider [$collider:ty] $entity:ident, $scene:ident, $image:ty, $listener:ty, $row:ident, $target:expr, $list:expr, $source:expr, $zone:expr, $line:expr, $ik:expr $(, $extra:ident: $ty:ty)*) => {
         #[derive(Archive, RkyvDeserialize)]
         #[cfg_attr(test, derive(Default, rkyv::Serialize))]
         struct $entity {
@@ -35,7 +35,7 @@ macro_rules! archived_scene {
             ui_outline: Option<UiOutline>,
             ui_button: Option<SerializedUiButton>,
             rigid_body_2d: Option<RigidBody2D>,
-            collider_2d: Option<$crate::format::legacy::v33::ColliderV35>,
+            collider_2d: Option<$collider>,
             tilemap_collider_2d: Option<SerializedTilemapCollider2D>,
             animation_player_2d: Option<SerializedAnimationPlayer2D>,
             layout_group: Option<UiLayoutGroup>,
@@ -189,11 +189,14 @@ macro_rules! archived_scene {
                     sprite_ik_2d: $ik,
                     ui_drag_source: $source,
                     ui_drop_zone: $zone,
+                    navmesh_surface_3d: None,
+                    nav_agent_3d: None,
                 }
             }
         }
 
     };
+    ($($layout:tt)*) => { archived_scene!(@collider [$crate::format::legacy::v33::ColliderV35] $($layout)*); };
 }
 
 pub(super) use archived_scene;

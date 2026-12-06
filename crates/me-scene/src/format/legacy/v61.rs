@@ -96,3 +96,28 @@ fn sprite_ik_2d_reads_frozen_mscene61_with_disabled_audio_listener() {
     assert_eq!(scene.entities[0].audio_listener, Some(SerializedAudioListener { enabled: false }));
     assert!(scene.entities[0].sprite_ik_2d.is_none());
 }
+
+#[test]
+fn navigation_migrates_mscene61_and_round_trips_current() {
+    let v55 = crate::format::binary::decode_scene_bin(include_bytes!("../fixtures/audio_released_v55.bin")).unwrap();
+    assert!(v55.entities.iter().all(|row| row.navmesh_surface_3d.is_none() && row.nav_agent_3d.is_none()));
+    let legacy = SceneV61 {
+        schema_version: 61, name: "Legacy navigation".into(), physics_2d: Default::default(), physics_3d: Default::default(),
+        audio_startup_snapshot: None, entities: vec![EntityV61 { stable_id: 7, name: "Root".into(), active: true,
+            scale: [1.0; 3], rotation: [0.0, 0.0, 0.0, 1.0], ..Default::default() }],
+    };
+    let mut bytes = b"MSCENE61".to_vec();
+    bytes.extend_from_slice(&rkyv::to_bytes::<rkyv::rancor::Error>(&legacy).unwrap());
+    let mut current = crate::format::binary::decode_scene_bin(&bytes).unwrap();
+    assert_eq!(current.schema_version, SCENE_SCHEMA_VERSION);
+    assert_eq!(current.entities[0].stable_id, 7);
+    assert!(current.entities[0].navmesh_surface_3d.is_none() && current.entities[0].nav_agent_3d.is_none());
+    let plain = ron::to_string(&current).unwrap();
+    assert!(!plain.contains("navmesh_surface_3d") && !plain.contains("nav_agent_3d"));
+    current.entities[0].navmesh_surface_3d = Some(crate::NavMeshSurface3D::default());
+    current.entities[0].nav_agent_3d = Some(crate::NavAgent3D { speed: 2.5, ..Default::default() });
+    let bytes = crate::format::binary::encode_scene_bin(&current).unwrap();
+    assert!(bytes.starts_with(crate::format::binary::SCENE_BIN_MAGIC));
+    assert_eq!(crate::format::binary::decode_scene_bin(&bytes).unwrap(), current);
+    assert_eq!(crate::format::decode_scene_ron(&ron::to_string(&current).unwrap()).unwrap(), current);
+}

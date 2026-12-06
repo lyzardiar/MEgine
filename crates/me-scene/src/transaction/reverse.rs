@@ -1,4 +1,4 @@
-use super::{InverseOp, PatchEffects, audio_transaction, camera_follow, camera_stack, camera_stack_transaction, canvas_transaction, joint_bindings, lod_group_transaction, particle_2d_transaction, particle_3d, prefab_transaction, record_id, replace_animator_motion, restore_line_renderer_2d, script_transaction, sprite_skin_2d_transaction, trail_2d_transaction};
+use super::{InverseOp, PatchEffects, audio_transaction, camera_follow, camera_stack, camera_stack_transaction, canvas_transaction, joint_bindings, lod_group_transaction, nav_3d, particle_2d_transaction, particle_3d, prefab_transaction, record_id, replace_animator_motion, restore_line_renderer_2d, script_transaction, sprite_skin_2d_transaction, trail_2d_transaction};
 use bevy_ecs::prelude::{Entity, World};
 use crate::SceneName;
 use me_ecs::{ParentEntity, tilemap::{Grid2D, Tilemap}};
@@ -81,6 +81,8 @@ pub(super) fn apply_inverse_op(world: &mut World, inv: InverseOp, rollback: bool
         InverseOp::RestoreParticle(entity, previous) => particle_2d_transaction::restore(world, entity, previous),
         InverseOp::RestoreParticle3D(entity, previous) => particle_3d::restore(world, entity, previous.map(|value| *value)),
         InverseOp::RestoreTrail(entity, previous) => trail_2d_transaction::restore(world, entity, previous.map(|value| *value)),
+        InverseOp::RestoreNavMeshSurface3D(entity, previous) => nav_3d::restore_surface(world, entity, previous),
+        InverseOp::RestoreNavAgent3D(entity, previous) => nav_3d::restore_agent(world, entity, previous),
         InverseOp::RestoreLineRenderer2D(entity, previous) => restore_line_renderer_2d(world, entity, previous.map(|value| *value)),
         InverseOp::RestoreCanvasComponent(entity, component, added) => canvas_transaction::restore_canvas_edit(world, entity, &component, added),
         InverseOp::RestoreLightingComponent(entity, before) => before.restore(world, entity),
