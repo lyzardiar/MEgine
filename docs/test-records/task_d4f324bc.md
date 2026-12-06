@@ -96,3 +96,18 @@ python "$E/pixels.py" $E G:/work/github/MEgine
 已复核 `task_ded7a4ea` 的 Debug Player 定向回执和两档原始日志。W 当帧记录 `despawned_id=103` 和 `Bag.Exit → DragAbort(<despawned>)`，第 10～11 步零点击零投递。两档日志也都缺少 `Canvas cancel: reason=ReceiverInvalid`，与 Editor 的规格差异一致。上游 6 次进程与驱动退出 0，18 个像素断言通过，证据为 `tmp/docs-artifacts/task_ded7a4ea/`。命令见 `git show 5d578b6:docs/test-records/task_ded7a4ea.md`。
 
 正式冻结 `task_53550961` 批次后，以同一候选重跑 DD-01～08、CDDU 未覆盖项及双端 Trace，并补齐 200 px Inspector 像素证据。向 `task_56a2173a` 交接诊断用 `3ab8d0f` Editor 路径和指纹见上表，完整原始证据在 `tmp/docs-artifacts/task_d4f324bc/3ab8d0f-control/editor/`，采样在同级目录。正式视觉走查使用批次交付的 Editor 路径、SHA-256 和同版无头原始证据。
+
+## 6bf8a3e 获批候选复验（task_d4f324bc）
+
+结论：**未通过，不放行 task_56a2173a**。使用制作人指定候选 `6bf8a3eece9a5ed891de11951177e576213c6b72`，未重复构建。当前工作树 HEAD `b1e03466481714dcd2da834aaee45a3980a9ff91` 和本机远端集成引用 `64e96194984d91567c74305ce86166d812222500` 已推进；本次判定只适用于获批快照，不宣称为当前主干的整版验收。候选到工作树在 Canvas、场景、Player、夹具及 Cargo 锁文件等指定路径无差异，其他音频和本地化源码有差异。
+
+候选清单 `G:/work/github/MEgine/tmp/shared-release-candidates/6bf8a3e/candidate.json` SHA-256 `c03d2a5048884e0a1aa641025f5684715f1ab7dfc89a78a207584d61884a5a90`；Windows MSVC x64 Release、locked/offline，构建退出 0。实物复算 Editor SHA-256 `a8f64edd664855a2fb1d142e1de52ab7c5cf250db79659e64fdbe092a19ea97f`，Player `f28a6fcc7df76e2969b1683fa9e26719bba9243c564310c42dda1b5115fd7607`，CLI `fbd2184e6633deec9b81df53f0386448020413552aab70898b7f61bb6f85fd7a`，与清单一致。原始证据根目录 `G:/work/github/MEgine/tmp/docs-artifacts/task_d4f324bc/6bf8a3e/`。
+
+- DD-01～03：双端、720p/540p 每组分别 112、211、135 条 CanvasTrace，逐行一致，回放退出 0；DD-01 专项 Editor 退出 0。DD-03 越界后首点有回执。
+- DD-04：两尺寸双端各 145 条逐行一致；Equip 失活穿透、源失能以及 W 当帧销毁源后 `Bag.Exit → DragAbort(<despawned>)` 有轨迹，第 10～11 步无残余误投递。**失败：**两种失效路径均缺少其前的独立 `Canvas cancel: reason=ReceiverInvalid`。规格 `docs/designs/canvas-drag-drop.md:237`，验证断言 `crates/me-editor/src/headless_canvas/drag_drop/truth.rs:112`，相关取消路径 `crates/me-ui-bridge/src/canvas_drag_input.rs:170`、`:218`。最小复现：在仓库根运行 `G:/work/github/MEgine/tmp/shared-release-candidates/6bf8a3e/me-editor.exe --nographics --verify-canvas-drag-drop G:/work/github/MEgine/tmp/docs-artifacts/task_d4f324bc/6bf8a3e/trace/editor`；退出 1，输出 `dd04: missing or out-of-order event cancel: reason=ReceiverInvalid`。例如 `trace/editor/dd04-720p.log` 第 52～53、113～114 行仅有 Exit 和 DragCancel/DragAbort。交程序修复并重测。
+- DD-05：双端两尺寸各 119 条逐行一致、回放退出 0。DD-08 的十组 DD-01～05 原序逐行对账成立，但不能覆盖 DD-04 自身缺失的共同事件，整体门禁失败。`trace/reconcile.json` SHA-256 `aa10b624b63b17326e1453249305741ee908dc9ec60e8df5b07d34c758c1fc87`。
+- DD-06/07：同版 Editor 内部探针日志 PASS：幽灵零入档、BIN 回放、历史档迁移及 Play/Stop。RON 双存均为 `8f0aa0ed42f8c3644ccb3055b76d7102b43b41ecf268995f5c2fcb898919acbf`。完整包装器仍退出 1，不能将内部 PASS 当作完整验收通过。
+- CDDU-01～12：保留上文各项的具体证据边界；同版 Editor 的作者探针覆盖同实体双挂、Undo/Redo、徽标与 200 px Inspector 布局，取消专项覆盖 Escape/右键/失焦。两尺寸 Player 的 52 个离屏帧、112 个像素断言中 98 通过、14 失败，失败为幽灵颜色；`visual/pixels.json` SHA-256 `d3272dced4bd7fc52ee0fc62ceab07e571e53c8468726d9bf48f387b063f2c8b`。CDDU-03 缺失槽/射线修复、04 拖回原钮、05 双轴回退/滚轮遮源、06 源槽滚出、09 禁用色、12 的 880×640/200 px Inspector 像素仍未取得独立证据，不能判通过。
+- 固定步 Tab：上游在 d7ee032 与 8c77a32 同断言失败；本记录上文 `3ab8d0f` 源码定向 9 项通过。获批候选 Release 的 Shift+Tab 生命周期回放通过（`editor/reverse-tab-release.log`），不等价于在该候选重新执行普通 Tab 单测。本轮相关源码测试日志仅有队列等待，不能报通过。
+
+复现双端矩阵：`crew-build -- python G:/work/github/MEgine/tmp/docs-artifacts/task_d4f324bc/6bf8a3e/trace/verify.py G:/work/github/MEgine/tmp/docs-artifacts/task_d4f324bc/6bf8a3e/trace G:/work/github/MEgine/tmp/shared-release-candidates/6bf8a3e`；原报告记录完整入口退出 1，单独 DD-01 退出 0，十个 Player 回放退出 0。各命令与日志在同目录。修复并完整通过后，视觉单应复用上述 Editor 指纹及同版原始回执。
