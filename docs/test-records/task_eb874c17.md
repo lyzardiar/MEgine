@@ -1,10 +1,10 @@
 # task_eb874c17 Canvas 虚拟列表 Release 验收
 
-判定：**修复后 Release 已冻结，待本候选门禁裁决。** 依据 `docs/designs/canvas-virtual-list.md` §4.2～4.4 和 `docs/designs/canvas-virtual-list-ue.md` §5.2～5.3。正式回放使用原始夹具。历史隔离回执由本记录下方各节及提交 `6959791` 保留。
+判定：**修复后冻结 Release 的 Canvas 虚拟列表双端验收通过。** 依据 `docs/designs/canvas-virtual-list.md` §4.2～4.4 和 `docs/designs/canvas-virtual-list-ue.md` §5.2～5.3。正式回放使用原始夹具。历史隔离回执由本记录下方各节及提交 `6959791` 保留。
 
 ## 修复后候选 `ef80ade`
 
-远端 `rewrite/v2` 核对为 `ef80ade4783c7f752196ebc5abb35b54abf4817b`，tree `6dae9cbdfdb7c7cc2de8e13fc736979ddd81e9c0`，包含 `31e3ba3112535d4dd312bf466620392b059ae42a`。构建工作树为 `4d033d84dd58f4398e913f2a63c3239232afb7d4`，相对主干仅有 QA 记录及 `crates/me-ui-bridge/tests/canvas_virtual_list_runtime.rs` 测试探针差异。生产输入、锁文件、夹具、对账脚本与该主干一致。`Cargo.lock` SHA-256 为 `99bfb8ba5c861735d036624d34deee80ba6cba4cd899a5c0d5214b3a25f69cb3`。
+冻结时远端 `rewrite/v2` 为 `ef80ade4783c7f752196ebc5abb35b54abf4817b`，tree `6dae9cbdfdb7c7cc2de8e13fc736979ddd81e9c0`，包含 `31e3ba3112535d4dd312bf466620392b059ae42a`。构建工作树为 `4d033d84dd58f4398e913f2a63c3239232afb7d4`，相对当时主干仅有 QA 记录及 `crates/me-ui-bridge/tests/canvas_virtual_list_runtime.rs` 测试探针差异。`Cargo.lock` SHA-256 为 `99bfb8ba5c861735d036624d34deee80ba6cba4cd899a5c0d5214b3a25f69cb3`。汇总时主干 `b43fe1c22e9ad9c53d5650db7bb686a271223950` 与冻结提交的虚拟列表、脚本输入、桥接、夹具、工作区清单及锁文件定向差异检查退出 `0`。按制作人指定继续使用已经实测的 `ef80ade` 三端程序，汇总时未重编 Release。
 
 以下路径相对于 `G:/work/github/MEgine`。`C3=tmp/shared-release-candidates/ef80ade`，`E3=tmp/docs-artifacts/task_eb874c17/ef80ade`。共享目录无匹配清单后，通过 `crew-build -- python -B G:/work/github/MEgine/tmp/docs-artifacts/task_eb874c17/ef80ade/freeze-release.py` 在共享 `target/` 执行一次 `cargo build --release --locked --offline -p me-editor -p me-player -p me-cli --bins --message-format=short`。Windows `x86_64-pc-windows-msvc` Release、默认特性，退出 `0`，Cargo 9m58s。队列内完成三份可执行文件复制和清单发布，日志和退出码为 `E3/release-build.log`、`E3/release-build.exit`。
 
@@ -15,7 +15,53 @@
 | `C3/me-player.exe` | `61d751587f65b670b54f1e6d506ca652015dedad1b90d22cd9cfb3905c4fc7eb` |
 | `C3/me-cli.exe` | `b881b3694516e8346496b386edd53a328c34b53aaf060b1f5a03aa887f9add80` |
 
-`python -B scripts/test-verify-canvas-virtual-list.py -q` 退出 `0`，合成用例 11 项通过。`E3/comparator-candidate.json` 从冻结清单派生对账输入，保留相同提交与二进制指纹。正式回放、作者门禁及 `task_2880787f` 放行状态待本候选实测回填。
+`python -B scripts/test-verify-canvas-virtual-list.py -q` 退出 `0`，合成用例 11 项通过。`E3/comparator-candidate.json` 从冻结清单派生对账输入，保留相同提交与二进制指纹。
+
+### 正式门禁与双端对账
+
+汇总复算清单和三端实物，复核 Editor 11 项关键证据和 Player 清单所列 23 项证据。子单分别为 `c8419bc`（`task_88a1449d`）和 `60778af`（`task_a9fb216a`）。Editor 组合命令为 `C3/me-editor.exe --nographics --verify-canvas-virtual-list E3/editor/virtual-list`。同一二进制另外运行 `--verify-canvas-controls E3/editor/canvas-controls` 和 `--verify-canvas-content-fit E3/editor/content-fit`。Player 每档以 `C3/me-player.exe --project <隔离工程> --scene assets/canvas-virtual-list/scenes/Main.mscene.ron --width <宽> --height <高> --canvas-event-script assets/canvas-virtual-list/repros/events-<高>p.ron --headless-capture <PNG>` 回放。两档均使用原始事件。各进程的实际工作目录、参数、日志与退出码见 `E3/editor/*.command.json`、`E3/player/{1280x720,1024x768}/*.command.json` 及相邻 `.exit` 文件。
+
+| 进程或脚本 | 退出码 | 实测 |
+| --- | --- | --- |
+| Editor 组合门禁 | 0 | 14 条通过，VL-05 分双尺寸记两条 |
+| Editor 独立 Canvas Controls／Content Fit | 0／0 | 9／11 通过，失败均为 0 |
+| Player 1280×720／1024×768 | 0／0 | 每档 F00～F33 有序通过 |
+| 四组 `scripts/collect-canvas-virtual-list.py` | 0／0／0／0 | 每组核对 34 条有序 PASS，保存 report/probe |
+| Editor PNG 检查／Player 取证校验／Player 侧初次独立对账 | 0／0／0 | 双档像素及命中一致，四组前 28 帧通过 |
+| 父单独立对账／原始日志与 PNG 复核 | 0／0 | 四组 112 帧真值对账，四组 24 条 F28～F33 原始检查点复核 |
+| 键盘与手柄边沿源级专项 | 0 | 1 通过，`onUpdate` 和一次 `onFixedUpdate` 各消费一次按压边沿 |
+
+| 门禁 | `ef80ade` 实测 |
+| --- | --- |
+| VL-01 | 通过。隔离工程夹具与五个侧车字节一致，场景正常打开。 |
+| VL-02 | 通过。三个参数各生成一笔事务，Undo／Redo 保值，作者 Content 不变。 |
+| VL-03 | 通过。RON、BIN 重开时实体 ID 集和数量与基准相等，瞬态行写入 0，侧车字节一致。 |
+| VL-04 | 通过。万行每 7.0 px 检查并补含终点，共 85,671 步，从 0 到 599690 px。每步 `active≤8`、`free≤4`、`total≤12`，活动／总实例峰值均为 8。 |
+| VL-05 | 两档通过。与 Player 合计四组 F00～F33，前三次目标过期取消在 F06／F16／F21，累计取消数 1／3／4，另有 F11 `ScrollCapture`。对应释放均无误点。 |
+| VL-06 | 通过。299845 px 时 Stop，瞬态行清零、事务历史保留、Game 输入清理且 `scene_dirty=false`。 |
+| VL-07 | 通过。旧 Mask／Scroll／Input 及 Content Fit 像素、事件回归通过，旧输入清焦通过。 |
+| UE-VL-01／02 | 通过。四处创建入口、单步撤销、模板显隐和 Play／Stop 恢复、Prefab 拖放直绑。 |
+| UE-VL-03／04 | 通过。拖动合并、Esc 回退、删模板撤销后重连、拓扑诊断与单笔自愈撤销。 |
+| UE-VL-05／06 | 通过。回收时清焦、结束 IME、关闭浮层、保留已提交文本；ArrowDown 切到下一行同槽并最小滚动 50 px，200 px 窄栏通过。 |
+
+| 回放组及 F19 实际画幅 | F00～F27 / F28～F33 | 原始日志和 F28～F33 PASS 行号 |
+| --- | --- | --- |
+| Editor 1280×720 | 28/28，6/6 | `E3/editor/virtual-list.log`，73／76／79／82／85／89 |
+| Editor 1024×768 | 28/28，6/6 | `E3/editor/virtual-list.log`，162／165／168／171／174／178 |
+| Player 1280×720 | 28/28，6/6 | `E3/player/1280x720/replay.log`，1018／1048／1080／1110／1140／1174 |
+| Player 1024×768 | 28/28，6/6 | `E3/player/1024x768/replay.log`，1018／1048／1080／1110／1140／1174 |
+
+四组 F19 均命中 `Underlay_GuardBtn`。1280×720 采样 `(200,419)/(200,420)/(200,450)`，1024×768 采样 `(160,335)/(160,336)/(160,360)`，依次为绿 `[0,255,0,255]`、黑 `[0,0,0,255]`、青 `[0,255,255,255]`。同尺寸双端原始 PNG 字节一致，720p SHA-256 为 `54d2391c41cb2d5493d3e2debfbca90c3275aa7173f21a70d30820bf5180674f`，768p 为 `510901d9fdccb60c02bdcea366d06d526d1decd74fecfd0864a80dc912ca50b3`。F27 回调为 `row_0002/index=0`。F30 原位置释放后点击累计仍为 2；F33 在同键新位置释放后累计为 3，回调 `row_0000/index=2`。F28～F33 的原始行号、键序、计数及回调见父单报告。
+
+从任务工作树根执行 `python -B G:/work/github/MEgine/tmp/docs-artifacts/task_eb874c17/ef80ade/final-review/review.py`。父单独立对账的完整参数、退出码及输出分别为 `E3/final-review/reconcile.command.json`、`reconcile.exit`、`reconcile.log`。正式门禁报告 SHA-256 `d197965222302309fc7e1703d760e6bb86f85b7c678130bd6a998b544b8f70e5`，父单复核 `E3/final-review/review.json` 为 `9bc051877d9761da9639fd9a8dccf41fa38321f112846238b51017a81374176e`，独立对账日志为 `9efd3442d7966afec918bb48e501a8a297bf380f0c48f054a46b21567f97894f`。键盘与合成手柄边沿源级日志 `E3/editor/script-input.log` 为 `78a8247c3a21436302e7cfc4c0d46e45c5cb0a8141a0566a4cd2307a4321d73c`，复现命令见 Editor 子单记录。
+
+历史隔离快照 `98757a0/task_eb874c17/candidate.json` 再次复算为 `1e5a24b8559d143516456dea8ee3b787549b4099a4a7026cbd3664de1e5e2505`。历史 F06 首差、栈溢出及范围内已通过项继续逐项保留于下文。
+
+从 `98757a0` 到 `ef80ade`，几何／行身份算法、对应 `me-ui/tests/virtual_list.rs`、场景格式实现、工作区清单及锁文件的 `git diff --quiet` 退出 `0`。沿用历史算法 8 项及格式迁移 5 项的源级通过回执，本候选的正式扫掠和 RON／BIN 另有本轮实测。
+
+在与候选相同的桥接及脚本生产源码上，受管 `cargo test --locked --offline -q -p me-ui-bridge --test canvas_virtual_list_runtime --config profile.test.package.me-script.opt-level=1` 退出 `0`，8 项通过、0 失败。包含历史失败的 `cross_row_navigation_preserves_the_control_slot` 和两种同键释放。退出码 `E3/final-review/bridge.exit`，`bridge.log` SHA-256 `ab6681b39c0dd705ac5f87d53c40c883f96421e077ab0287a4a9dd193fdb9dec`。
+
+**放行 `task_2880787f`** 使用 `C3/me-editor.exe` 及 `E3/editor/`、`E3/final-review/` 原始证据。渲染纹理续测由 `task_d77c1f64` 承接。
 
 ## 主干复验候选 `98757a0`
 
