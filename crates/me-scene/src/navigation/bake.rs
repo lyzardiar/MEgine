@@ -29,7 +29,7 @@ pub fn bake_scene_navmesh_3d<'a>(world: &mut World, project: &Path, scene: &str,
     crate::record_keys::assign_document_ids(world);
     let id = world.get::<SceneRecordId>(entity).ok_or(BakeSceneNavMeshError::NonAuthoredSurface(entity))?.0;
     let name = world.get::<crate::SceneName>(entity).map_or("", |name| name.0.as_str()).to_owned();
-    let geometry = super::collect_static_nav_geometry_3d(world, surface.settings, cooked);
+    let geometry = collect_static_nav_geometry_3d(world, surface.settings, cooked);
     for warning in geometry.warnings { tracing::warn!(?warning, "navigation bake source skipped"); }
     let baked = bake_navmesh_3d(&geometry.triangles, surface.settings)?;
     let archive = NavMeshArchiveV1::from_baked(baked, geometry.source_geometry_blake3);

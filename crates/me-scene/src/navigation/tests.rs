@@ -214,6 +214,7 @@ fn navigation_script_fixed_step_and_asset_recovery() {
     assert_eq!(binding.asset_guid, Some(guid));
     assert_eq!(binding.asset_path, moved);
     crate::restore_scene_snapshot(&mut app.world, &reopened);
+    app.tick_edit_only();
     refresh_navmesh_editor_3d(&mut app.world, &project.0, |_| None);
     assert_eq!(app.world.resource::<NavMeshRegistry3D>().status, NavMeshAssetStatus3D::Ready);
 }
