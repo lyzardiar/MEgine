@@ -1,0 +1,1276 @@
+{
+  "version": 1,
+  "cases": [
+    {
+      "case": "ET-01-main",
+      "steps": [
+        {
+          "step": 0,
+          "scope": "shared",
+          "events": []
+        },
+        {
+          "step": 1,
+          "scope": "shared",
+          "events": []
+        },
+        {
+          "step": 2,
+          "scope": "shared",
+          "events": []
+        },
+        {
+          "step": 3,
+          "scope": "shared",
+          "events": [
+            "A.E"
+          ]
+        },
+        {
+          "step": 4,
+          "scope": "shared",
+          "events": []
+        },
+        {
+          "step": 5,
+          "scope": "shared",
+          "events": []
+        },
+        {
+          "step": 6,
+          "scope": "shared",
+          "events": [
+            "A.G",
+            "A.K"
+          ]
+        },
+        {
+          "step": 7,
+          "scope": "shared",
+          "events": [
+            "A.X",
+            "B.E"
+          ]
+        },
+        {
+          "step": 8,
+          "scope": "shared",
+          "events": []
+        },
+        {
+          "step": 9,
+          "scope": "shared",
+          "events": [
+            "A.L",
+            "B.G",
+            "B.K"
+          ]
+        },
+        {
+          "step": 10,
+          "scope": "shared",
+          "events": [
+            "B.X"
+          ]
+        },
+        {
+          "step": 11,
+          "scope": "shared",
+          "events": [
+            "B.L"
+          ]
+        },
+        {
+          "step": 12,
+          "scope": "shared",
+          "events": []
+        }
+      ]
+    },
+    {
+      "case": "ET-01-blocked",
+      "steps": [
+        {
+          "step": 0,
+          "scope": "shared",
+          "events": []
+        },
+        {
+          "step": 1,
+          "scope": "shared",
+          "events": []
+        },
+        {
+          "step": 2,
+          "scope": "shared",
+          "events": []
+        },
+        {
+          "step": 3,
+          "scope": "shared",
+          "events": []
+        },
+        {
+          "step": 4,
+          "scope": "shared",
+          "events": []
+        }
+      ]
+    },
+    {
+      "case": "ET-01-unblocked",
+      "steps": [
+        {
+          "step": 0,
+          "scope": "shared",
+          "events": []
+        },
+        {
+          "step": 1,
+          "scope": "shared",
+          "events": []
+        },
+        {
+          "step": 2,
+          "scope": "shared",
+          "events": [
+            "B.E"
+          ]
+        },
+        {
+          "step": 3,
+          "scope": "shared",
+          "events": []
+        },
+        {
+          "step": 4,
+          "scope": "shared",
+          "events": [
+            "B.G",
+            "B.K"
+          ]
+        }
+      ]
+    },
+    {
+      "case": "ET-02-return",
+      "steps": [
+        {
+          "step": 0,
+          "scope": "shared",
+          "events": []
+        },
+        {
+          "step": 1,
+          "scope": "shared",
+          "events": []
+        },
+        {
+          "step": 2,
+          "scope": "shared",
+          "events": [
+            "A.E"
+          ]
+        },
+        {
+          "step": 3,
+          "scope": "shared",
+          "events": []
+        },
+        {
+          "step": 4,
+          "scope": "shared",
+          "events": [
+            "A.X"
+          ]
+        },
+        {
+          "step": 5,
+          "scope": "shared",
+          "events": [
+            "A.E"
+          ]
+        },
+        {
+          "step": 6,
+          "scope": "shared",
+          "events": [
+            "A.G",
+            "A.K"
+          ]
+        }
+      ]
+    },
+    {
+      "case": "ET-02-outside",
+      "steps": [
+        {
+          "step": 0,
+          "scope": "shared",
+          "events": []
+        },
+        {
+          "step": 1,
+          "scope": "shared",
+          "events": []
+        },
+        {
+          "step": 2,
+          "scope": "shared",
+          "events": [
+            "B.E"
+          ]
+        },
+        {
+          "step": 3,
+          "scope": "shared",
+          "events": []
+        },
+        {
+          "step": 4,
+          "scope": "shared",
+          "events": [
+            "B.X"
+          ]
+        },
+        {
+          "step": 5,
+          "scope": "shared",
+          "events": []
+        }
+      ]
+    },
+    {
+      "case": "ET-03-scroll",
+      "steps": [
+        {
+          "step": 0,
+          "scope": "shared",
+          "events": []
+        },
+        {
+          "step": 1,
+          "scope": "shared",
+          "events": []
+        },
+        {
+          "step": 2,
+          "scope": "shared",
+          "events": [
+            "D.E"
+          ]
+        },
+        {
+          "step": 3,
+          "scope": "shared",
+          "events": []
+        },
+        {
+          "step": 4,
+          "scope": "shared",
+          "events": []
+        },
+        {
+          "step": 5,
+          "scope": "shared",
+          "events": []
+        }
+      ]
+    },
+    {
+      "case": "ET-03-disable",
+      "steps": [
+        {
+          "step": 0,
+          "scope": "shared",
+          "events": []
+        },
+        {
+          "step": 1,
+          "scope": "shared",
+          "events": []
+        },
+        {
+          "step": 2,
+          "scope": "shared",
+          "events": [
+            "A.E"
+          ]
+        },
+        {
+          "step": 3,
+          "scope": "shared",
+          "events": []
+        },
+        {
+          "step": 4,
+          "scope": "shared",
+          "events": [
+            "A.X"
+          ]
+        },
+        {
+          "step": 5,
+          "scope": "shared",
+          "events": []
+        }
+      ]
+    },
+    {
+      "case": "ET-03-destroy",
+      "steps": [
+        {
+          "step": 0,
+          "scope": "shared",
+          "events": []
+        },
+        {
+          "step": 1,
+          "scope": "shared",
+          "events": []
+        },
+        {
+          "step": 2,
+          "scope": "shared",
+          "events": [
+            "A.E"
+          ]
+        },
+        {
+          "step": 3,
+          "scope": "shared",
+          "events": []
+        },
+        {
+          "step": 4,
+          "scope": "shared",
+          "events": []
+        },
+        {
+          "step": 5,
+          "scope": "shared",
+          "events": []
+        }
+      ]
+    },
+    {
+      "case": "ET-04",
+      "steps": [
+        {
+          "step": 0,
+          "scope": "shared",
+          "events": []
+        },
+        {
+          "step": 1,
+          "scope": "shared",
+          "events": []
+        },
+        {
+          "step": 2,
+          "scope": "shared",
+          "events": [
+            "C.E"
+          ]
+        },
+        {
+          "step": 3,
+          "scope": "shared",
+          "events": []
+        },
+        {
+          "step": 4,
+          "scope": "shared",
+          "events": [
+            "C.O",
+            "C.G",
+            "C.K"
+          ]
+        },
+        {
+          "step": 5,
+          "scope": "shared",
+          "events": []
+        },
+        {
+          "step": 6,
+          "scope": "shared",
+          "events": [
+            "C.O",
+            "C.K"
+          ]
+        },
+        {
+          "step": 7,
+          "scope": "shared",
+          "events": []
+        },
+        {
+          "step": 8,
+          "scope": "shared",
+          "events": [
+            "C.O"
+          ]
+        },
+        {
+          "step": 9,
+          "scope": "shared",
+          "events": [
+            "C.X",
+            "B.E"
+          ]
+        },
+        {
+          "step": 10,
+          "scope": "shared",
+          "events": []
+        },
+        {
+          "step": 11,
+          "scope": "shared",
+          "events": [
+            "C.L",
+            "B.G",
+            "B.K"
+          ]
+        },
+        {
+          "step": 12,
+          "scope": "shared",
+          "events": [
+            "B.L",
+            "C.G"
+          ]
+        }
+      ]
+    },
+    {
+      "case": "ET-05-slot-deleted",
+      "steps": [
+        {
+          "step": 0,
+          "scope": "shared",
+          "events": []
+        },
+        {
+          "step": 1,
+          "scope": "shared",
+          "events": []
+        },
+        {
+          "step": 2,
+          "scope": "shared",
+          "events": [
+            "A.E"
+          ]
+        },
+        {
+          "step": 3,
+          "scope": "shared",
+          "events": [
+            "A.G",
+            "S1",
+            "S3"
+          ]
+        },
+        {
+          "step": 4,
+          "scope": "shared",
+          "events": []
+        },
+        {
+          "step": 5,
+          "scope": "shared",
+          "events": [
+            "S1",
+            "S3"
+          ]
+        }
+      ]
+    },
+    {
+      "case": "ET-05-slot-disabled",
+      "steps": [
+        {
+          "step": 0,
+          "scope": "shared",
+          "events": []
+        },
+        {
+          "step": 1,
+          "scope": "shared",
+          "events": []
+        },
+        {
+          "step": 2,
+          "scope": "shared",
+          "events": [
+            "A.E"
+          ]
+        },
+        {
+          "step": 3,
+          "scope": "shared",
+          "events": [
+            "A.G",
+            "S1",
+            "S3"
+          ]
+        },
+        {
+          "step": 4,
+          "scope": "shared",
+          "events": []
+        },
+        {
+          "step": 5,
+          "scope": "shared",
+          "events": [
+            "S1",
+            "S3"
+          ]
+        }
+      ]
+    },
+    {
+      "case": "ET-05-method-missing",
+      "steps": [
+        {
+          "step": 0,
+          "scope": "shared",
+          "events": []
+        },
+        {
+          "step": 1,
+          "scope": "shared",
+          "events": []
+        },
+        {
+          "step": 2,
+          "scope": "shared",
+          "events": [
+            "A.E"
+          ]
+        },
+        {
+          "step": 3,
+          "scope": "shared",
+          "events": [
+            "A.G",
+            "S1",
+            "S3"
+          ]
+        },
+        {
+          "step": 4,
+          "scope": "shared",
+          "events": []
+        },
+        {
+          "step": 5,
+          "scope": "shared",
+          "events": [
+            "S1",
+            "S3"
+          ]
+        }
+      ]
+    },
+    {
+      "case": "ET-05-slot-faulted",
+      "steps": [
+        {
+          "step": 0,
+          "scope": "shared",
+          "events": []
+        },
+        {
+          "step": 1,
+          "scope": "shared",
+          "events": []
+        },
+        {
+          "step": 2,
+          "scope": "shared",
+          "events": [
+            "A.E"
+          ]
+        },
+        {
+          "step": 3,
+          "scope": "shared",
+          "events": [
+            "A.G",
+            "S1",
+            "S3"
+          ]
+        },
+        {
+          "step": 4,
+          "scope": "shared",
+          "events": []
+        },
+        {
+          "step": 5,
+          "scope": "shared",
+          "events": [
+            "S1",
+            "S3"
+          ]
+        }
+      ]
+    },
+    {
+      "case": "ET-05-target-deleted",
+      "steps": [
+        {
+          "step": 0,
+          "scope": "shared",
+          "events": []
+        },
+        {
+          "step": 1,
+          "scope": "shared",
+          "events": []
+        },
+        {
+          "step": 2,
+          "scope": "shared",
+          "events": [
+            "A.E"
+          ]
+        },
+        {
+          "step": 3,
+          "scope": "shared",
+          "events": [
+            "A.G",
+            "S1",
+            "S3"
+          ]
+        },
+        {
+          "step": 4,
+          "scope": "shared",
+          "events": []
+        },
+        {
+          "step": 5,
+          "scope": "shared",
+          "events": [
+            "S1",
+            "S3"
+          ]
+        }
+      ]
+    },
+    {
+      "case": "ET-05-valid",
+      "steps": [
+        {
+          "step": 0,
+          "scope": "shared",
+          "events": []
+        },
+        {
+          "step": 1,
+          "scope": "shared",
+          "events": []
+        },
+        {
+          "step": 2,
+          "scope": "shared",
+          "events": [
+            "A.E"
+          ]
+        },
+        {
+          "step": 3,
+          "scope": "shared",
+          "events": [
+            "A.G",
+            "S1",
+            "S2",
+            "S3"
+          ]
+        }
+      ]
+    },
+    {
+      "case": "ET-05-throw",
+      "steps": [
+        {
+          "step": 0,
+          "scope": "shared",
+          "events": []
+        },
+        {
+          "step": 1,
+          "scope": "shared",
+          "events": []
+        },
+        {
+          "step": 2,
+          "scope": "shared",
+          "events": [
+            "A.E"
+          ]
+        },
+        {
+          "step": 3,
+          "scope": "shared",
+          "events": [
+            "A.G",
+            "S1",
+            "S2.attempt",
+            "S3"
+          ]
+        }
+      ]
+    },
+    {
+      "case": "ET-06-authoring",
+      "steps": [
+        {
+          "step": 0,
+          "scope": "editor",
+          "events": []
+        },
+        {
+          "step": 1,
+          "scope": "editor",
+          "events": []
+        },
+        {
+          "step": 2,
+          "scope": "editor",
+          "events": []
+        },
+        {
+          "step": 3,
+          "scope": "editor",
+          "events": []
+        },
+        {
+          "step": 4,
+          "scope": "editor",
+          "events": []
+        },
+        {
+          "step": 5,
+          "scope": "editor",
+          "events": []
+        },
+        {
+          "step": 6,
+          "scope": "editor",
+          "events": []
+        },
+        {
+          "step": 7,
+          "scope": "editor",
+          "events": []
+        },
+        {
+          "step": 8,
+          "scope": "editor",
+          "events": []
+        },
+        {
+          "step": 9,
+          "scope": "editor",
+          "events": []
+        },
+        {
+          "step": 10,
+          "scope": "editor",
+          "events": []
+        }
+      ]
+    },
+    {
+      "case": "ET-06-saved",
+      "steps": [
+        {
+          "step": 0,
+          "scope": "shared",
+          "events": []
+        },
+        {
+          "step": 1,
+          "scope": "shared",
+          "events": []
+        },
+        {
+          "step": 2,
+          "scope": "shared",
+          "events": [
+            "A.E"
+          ]
+        },
+        {
+          "step": 3,
+          "scope": "shared",
+          "events": [
+            "A.G",
+            "S3",
+            "S1"
+          ]
+        }
+      ]
+    },
+    {
+      "case": "ET-06-cooked",
+      "steps": [
+        {
+          "step": 0,
+          "scope": "shared",
+          "events": []
+        },
+        {
+          "step": 1,
+          "scope": "shared",
+          "events": []
+        },
+        {
+          "step": 2,
+          "scope": "shared",
+          "events": [
+            "A.E"
+          ]
+        },
+        {
+          "step": 3,
+          "scope": "shared",
+          "events": [
+            "A.G",
+            "S3",
+            "S1"
+          ]
+        }
+      ]
+    },
+    {
+      "case": "ET-06-missing",
+      "steps": [
+        {
+          "step": 0,
+          "scope": "shared",
+          "events": []
+        },
+        {
+          "step": 1,
+          "scope": "shared",
+          "events": []
+        },
+        {
+          "step": 2,
+          "scope": "shared",
+          "events": [
+            "A.E"
+          ]
+        },
+        {
+          "step": 3,
+          "scope": "shared",
+          "events": [
+            "A.G",
+            "S1"
+          ]
+        },
+        {
+          "step": 4,
+          "scope": "shared",
+          "events": []
+        },
+        {
+          "step": 5,
+          "scope": "shared",
+          "events": []
+        },
+        {
+          "step": 6,
+          "scope": "shared",
+          "events": [
+            "S1"
+          ]
+        }
+      ]
+    },
+    {
+      "case": "ET-06-legacy-ron",
+      "steps": [
+        {
+          "step": 0,
+          "scope": "shared",
+          "events": []
+        },
+        {
+          "step": 1,
+          "scope": "shared",
+          "events": []
+        },
+        {
+          "step": 2,
+          "scope": "shared",
+          "events": []
+        },
+        {
+          "step": 3,
+          "scope": "shared",
+          "events": []
+        },
+        {
+          "step": 4,
+          "scope": "shared",
+          "events": [
+            "C.O"
+          ]
+        }
+      ]
+    },
+    {
+      "case": "ET-06-legacy-binary",
+      "steps": [
+        {
+          "step": 0,
+          "scope": "shared",
+          "events": []
+        },
+        {
+          "step": 1,
+          "scope": "shared",
+          "events": []
+        },
+        {
+          "step": 2,
+          "scope": "shared",
+          "events": []
+        },
+        {
+          "step": 3,
+          "scope": "shared",
+          "events": []
+        },
+        {
+          "step": 4,
+          "scope": "shared",
+          "events": [
+            "C.O"
+          ]
+        }
+      ]
+    },
+    {
+      "case": "ET-07-focus-loss",
+      "steps": [
+        {
+          "step": 0,
+          "scope": "shared",
+          "events": []
+        },
+        {
+          "step": 1,
+          "scope": "shared",
+          "events": []
+        },
+        {
+          "step": 2,
+          "scope": "shared",
+          "events": [
+            "A.E"
+          ]
+        },
+        {
+          "step": 3,
+          "scope": "shared",
+          "events": []
+        },
+        {
+          "step": 4,
+          "scope": "shared",
+          "events": [
+            "A.G",
+            "A.K"
+          ]
+        },
+        {
+          "step": 5,
+          "scope": "shared",
+          "events": []
+        },
+        {
+          "step": 6,
+          "scope": "shared",
+          "events": [
+            "A.X",
+            "A.L"
+          ]
+        },
+        {
+          "step": 7,
+          "scope": "shared",
+          "events": []
+        },
+        {
+          "step": 8,
+          "scope": "shared",
+          "events": []
+        },
+        {
+          "step": 9,
+          "scope": "shared",
+          "events": []
+        },
+        {
+          "step": 10,
+          "scope": "shared",
+          "events": []
+        },
+        {
+          "step": 11,
+          "scope": "shared",
+          "events": [
+            "A.E"
+          ]
+        },
+        {
+          "step": 12,
+          "scope": "shared",
+          "events": [
+            "A.G",
+            "A.K"
+          ]
+        }
+      ]
+    },
+    {
+      "case": "ET-07-pause",
+      "steps": [
+        {
+          "step": 0,
+          "scope": "editor",
+          "events": []
+        },
+        {
+          "step": 1,
+          "scope": "editor",
+          "events": []
+        },
+        {
+          "step": 2,
+          "scope": "editor",
+          "events": [
+            "A.E"
+          ]
+        },
+        {
+          "step": 3,
+          "scope": "editor",
+          "events": []
+        },
+        {
+          "step": 4,
+          "scope": "editor",
+          "events": [
+            "A.G",
+            "A.K"
+          ]
+        },
+        {
+          "step": 5,
+          "scope": "editor",
+          "events": []
+        },
+        {
+          "step": 6,
+          "scope": "editor",
+          "events": []
+        },
+        {
+          "step": 7,
+          "scope": "editor",
+          "events": []
+        },
+        {
+          "step": 8,
+          "scope": "editor",
+          "events": []
+        },
+        {
+          "step": 9,
+          "scope": "editor",
+          "events": []
+        }
+      ]
+    },
+    {
+      "case": "ET-07-freeze",
+      "steps": [
+        {
+          "step": 0,
+          "scope": "editor",
+          "events": []
+        },
+        {
+          "step": 1,
+          "scope": "editor",
+          "events": []
+        },
+        {
+          "step": 2,
+          "scope": "editor",
+          "events": [
+            "A.E"
+          ]
+        },
+        {
+          "step": 3,
+          "scope": "editor",
+          "events": []
+        },
+        {
+          "step": 4,
+          "scope": "editor",
+          "events": [
+            "A.G",
+            "A.K"
+          ]
+        },
+        {
+          "step": 5,
+          "scope": "editor",
+          "events": []
+        },
+        {
+          "step": 6,
+          "scope": "editor",
+          "events": []
+        },
+        {
+          "step": 7,
+          "scope": "editor",
+          "events": []
+        },
+        {
+          "step": 8,
+          "scope": "editor",
+          "events": []
+        },
+        {
+          "step": 9,
+          "scope": "editor",
+          "events": []
+        }
+      ]
+    },
+    {
+      "case": "ET-07-editor-session",
+      "steps": [
+        {
+          "step": 0,
+          "scope": "editor",
+          "events": []
+        },
+        {
+          "step": 1,
+          "scope": "editor",
+          "events": []
+        },
+        {
+          "step": 2,
+          "scope": "editor",
+          "events": []
+        },
+        {
+          "step": 3,
+          "scope": "editor",
+          "events": [
+            "C.G"
+          ]
+        },
+        {
+          "step": 4,
+          "scope": "editor",
+          "events": [
+            "A.E",
+            "C.L"
+          ]
+        },
+        {
+          "step": 5,
+          "scope": "editor",
+          "events": []
+        },
+        {
+          "step": 6,
+          "scope": "editor",
+          "events": [
+            "C.G"
+          ]
+        }
+      ]
+    },
+    {
+      "case": "ET-07-player-first-frame",
+      "steps": [
+        {
+          "step": 0,
+          "scope": "shared",
+          "events": [
+            "C.G"
+          ]
+        }
+      ]
+    },
+    {
+      "case": "ET-08",
+      "steps": [
+        {
+          "step": 0,
+          "scope": "shared",
+          "events": []
+        },
+        {
+          "step": 1,
+          "scope": "shared",
+          "events": []
+        },
+        {
+          "step": 2,
+          "scope": "shared",
+          "events": [
+            "A.E"
+          ]
+        },
+        {
+          "step": 3,
+          "scope": "shared",
+          "events": [
+            "A.G",
+            "A.K"
+          ]
+        },
+        {
+          "step": 4,
+          "scope": "shared",
+          "events": [
+            "A.X",
+            "B.E",
+            "A.L"
+          ]
+        },
+        {
+          "step": 5,
+          "scope": "shared",
+          "events": []
+        },
+        {
+          "step": 6,
+          "scope": "shared",
+          "events": []
+        }
+      ]
+    }
+  ]
+}
