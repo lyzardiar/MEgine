@@ -42,9 +42,10 @@ pub fn create_light_entries() -> Vec<MenuEntry> {
 }
 
 pub fn create_audio_entries(enabled: bool) -> Vec<MenuEntry> {
+    let detail = if enabled { "" } else { "Read-only while playing" };
     vec![
-        item_ex("CreateAudioBtn", Some(ic::MUSIC), "Audio Source", "", enabled, false),
-        item_ex("CreateAudioListenerBtn", Some(ic::BELL), "Audio Listener", "", enabled, false),
+        item_ex("CreateAudioBtn", Some(ic::MUSIC), "Audio Source", detail, enabled, false),
+        item_ex("CreateAudioListenerBtn", Some(ic::BELL), "Audio Listener", detail, enabled, false),
     ]
 }
 
@@ -179,17 +180,19 @@ pub fn build_project_context_menu(state: &EditorState) -> Vec<MenuEntry> {
 
 pub fn build_component_context_menu(state: &EditorState, app: &me_app::App) -> Vec<MenuEntry> {
     let kind = state.context_comp.unwrap_or(CompKind::Transform);
-    let editable = !state.is_playing || !matches!(kind, CompKind::RigidBody | CompKind::Collider | CompKind::GraphicEffect(_));
+    let editable = !state.is_playing || !matches!(kind, CompKind::RigidBody | CompKind::Collider | CompKind::GraphicEffect(_) | CompKind::AudioSource | CompKind::AudioListener);
     let reason = if !editable { "Read-only while playing" } else { crate::inspector_camera_follow_2d::actions::camera_remove_reason(state, app, kind) };
     let can_remove = reason.is_empty() && !matches!(kind, CompKind::Transform | CompKind::Material);
-    let can_copy = matches!(kind, CompKind::Transform | CompKind::MeshRenderer | CompKind::Material);
+    let can_reset = editable && (kind != CompKind::AudioListener || state.inspected_entity().and_then(|entity| app.world.get::<me_audio::AudioListener>(entity)).is_some_and(|listener| !listener.enabled));
+    let can_copy = matches!(kind, CompKind::Transform | CompKind::MeshRenderer | CompKind::Material | CompKind::AudioSource);
     let can_paste = match kind {
         CompKind::Transform => state.copied_transform.is_some(),
         CompKind::MeshRenderer | CompKind::Material => state.copied_mesh_renderer.is_some(),
+        CompKind::AudioSource => editable && state.audio.copied_source.is_some(),
         _ => false,
     };
     let mut entries = vec![
-        item_ex("CompCtx_Reset", Some(ic::ROTATE_CCW), format!("Reset {}", kind.label()), "", editable, false),
+        item_ex("CompCtx_Reset", Some(ic::ROTATE_CCW), format!("Reset {}", kind.label()), if editable { "" } else { reason }, can_reset, false),
         MenuEntry::Separator,
         item_ex("CompCtx_Copy", Some(ic::COPY), "Copy Component", "", can_copy, false),
         item_ex("CompCtx_Paste", Some(ic::CLIPBOARD), "Paste Component Values", "", can_paste, false),

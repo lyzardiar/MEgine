@@ -71,6 +71,8 @@ impl EditorInputController {
     }
 
     pub(crate) fn handle_window_focus_lost(&mut self, state: &mut EditorState, app: &mut App) {
+        crate::state::audio::overlay::gizmos::finish(state, app, false);
+        crate::state::audio::overlay::gizmos::pointer_left(state);
         state.input_actions.focus_lost();
         state.mixer.finish_drag(true, app, state.is_playing);
         crate::canvas_layout_actions::aspect::cancel_ratio(state);
@@ -117,6 +119,7 @@ impl EditorInputController {
     }
 
     pub(crate) fn handle_window_cursor_left(&mut self, state: &mut EditorState, app: &mut App) {
+        crate::state::audio::overlay::gizmos::pointer_left(state);
         crate::polygon_vertices::blur(state);
         crate::inspector_camera_stack_2d::cancel(state);
         crate::inspector_virtual_camera_2d::reset(state);
