@@ -81,7 +81,7 @@ pub(crate) fn toolbar(tree: &mut UiTree, state: &EditorState, width: f32, game: 
     let accent = if state.is_playing { pk::PINK } else if explicit { pk::IC_CANVAS } else { pk::TEXT };
     let open = state.open_menu == OpenMenu::LocalePreview && state.context_anchor_id == id;
     let cycle = game && width >= 560.0;
-    let icon_only = width < if game { 240.0 } else { 360.0 };
+    let icon_only = width < 240.0;
     let button = if icon_only { kit::icon_btn(tree, state, id, ic::GLOBE, 22.0, 13.0, open, accent) }
     else {
         let label = if width >= 560.0 {
