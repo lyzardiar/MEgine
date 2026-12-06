@@ -33,3 +33,10 @@ MIYU 会话 1 的 Editor PID `16348` 由 `cargo run --release -p me-editor` 启�
 ## 交 task_995926b9 的现场复测条件
 
 在 MIYU 原会话补齐场景与项目快照、实际后端、视口物理尺寸和 DPI、点击对象及前后操作时点。已有 ETL 在 MIYU 的 `G:/work/git/MEgine_new/tmp/docs-artifacts/task_7eeea119/miyu-background-20261206-105406/CPU-GPU-DesktopComposition.etl`，时间早于这份前台 CSV。按 QA 门禁对 Scene、Game 分开运行 `PresentMon-2.6.1-x64.exe --process_id <pid> --timed <秒数> --terminate_after_timed --qpc_time --output_file <csv> --no_console_stats`，记录主交换链、前台采样及触发标记，同时采集慢帧同窗的 CPU 栈／调度与 GPU 跟踪；将实际候选、原场景及操作顺序固定后比较。两视口的原生桌面数据、具体瓶颈和修复前后对照仍待现场证据。
+
+## 返工复核与慢帧诊断
+
+- 12:50（UTC+8）重新核对本机。两个 `me-editor.exe` PID 584、53912 均为 Hub 的 `--engine-info` 查询，窗口句柄为 0。CloudLan 路由存在，读取授权配置时当前用户 DPAPI 返回「数据无效」，本次未在 MIYU 执行命令。现场预检 `tmp/docs-artifacts/task_3daef7bc/rework-field-preflight.json` SHA-256 为 `556e8c5814b534ae6b75b2dade53371e48dc4f3d32ab60f88c95a8fda9cb4420`。
+- 复核前序 `task_06b1973f` 提交 `14a9257da48d753a1ce976bb8681d7a6389b3fed`。21 帧从模型帧起点到 GPU 开始的 p95 为 904.6275 ms，Present 到显示的 p95 为 34.3806 ms。其前台 ETL 比 CSV 结束晚约 45 秒，WPR 报 41,470,400 个丢失事件。延迟集中在 GPU 开始工作前，CSV 中的 CPU Busy 字段无法区分实际执行、就绪和阻塞。
+- `crates/me-editor/src/main.rs` 接入 `crates/me-editor/src/slow_frame.rs`。在 QA 已就绪的桌面会话启动候选前设置 `RUST_LOG=info,me_gpu=info,me_editor::slow_frame=debug` 并保留标准输出。诊断默认关闭，打开时输出重绘处理与上次重绘结束后间隔合计达到 100 ms 的样本。每条标出活动 Scene／Game、Play 状态、场景路径、surface 与各视口尺寸、是否成功 Present，以及更新、UI、视口准备、acquire、渲染提交、Present 和帧尾的墙钟耗时。对齐同窗 PresentMon 与 CPU WPR 后即可区分应用阶段和线程等待。本次代码提交用于定位现场，性能修复需针对实测异常调用。
+- `rustfmt --edition 2024 --config skip_children=true --emit stdout crates/me-editor/src/main.rs crates/me-editor/src/slow_frame.rs` 仅解析，退出 0。已提交受管 `cargo check --locked -p me-editor --bin me-editor --message-format=short`，复用共享 target，日志为 `tmp/docs-artifacts/task_3daef7bc/slow-frame-cargo-check.log`，提交时仍在队列等待。
