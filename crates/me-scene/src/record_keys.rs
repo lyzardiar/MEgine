@@ -34,6 +34,9 @@ pub(crate) fn occupied_document_ids(world: &mut World) -> HashSet<u64> {
     occupied.extend(world.query_filtered::<&AnimationPlayer2D, Without<TransientSceneEntity>>().iter(world).flat_map(|player| player.bindings().values()).filter_map(|binding| {
         binding.target(world).is_none().then(|| binding.stable_id())
     }));
+    occupied.extend(world.query_filtered::<&crate::UiEventTrigger, Without<TransientSceneEntity>>().iter(world).flat_map(|trigger| {
+        crate::CanvasTriggerKind::ALL.into_iter().flat_map(|kind| trigger.bindings(kind).iter().map(|row| row.target))
+    }).filter_map(|binding| missing_id(binding, world)));
     occupied.extend(world.query_filtered::<&UiNavigation, Without<TransientSceneEntity>>().iter(world).flat_map(|nav| nav.bindings()).filter_map(|binding| missing_id(binding, world)));
     occupied.extend(world.query_filtered::<&UiSlider, Without<TransientSceneEntity>>().iter(world).flat_map(|slider| slider.bindings()).filter_map(|binding| missing_id(binding, world)));
     occupied.extend(world.query_filtered::<&UiScrollbar, Without<TransientSceneEntity>>().iter(world).flat_map(|scrollbar| scrollbar.bindings()).filter_map(|binding| missing_id(binding, world)));
@@ -96,6 +99,18 @@ pub(crate) fn assign_document_ids(world: &mut World) -> HashMap<Entity, (u64, u6
     crate::format::virtual_camera::reassign_world(world, &stack_ids);
     crate::format::lod_group::reassign_world(world, &stack_ids);
     crate::format::composite_2d::reassign_world(world, &stack_ids);
+    for mut trigger in world.query_filtered::<&mut crate::UiEventTrigger, Without<TransientSceneEntity>>().iter_mut(world) {
+        let mut changed = false;
+        for kind in crate::CanvasTriggerKind::ALL {
+            for row in trigger.bypass_change_detection().bindings_mut(kind) {
+                if let Some(entity) = row.target.target() && let Some(&stable_id) = reassigned.get(&entity) {
+                    row.target = RuntimeCanvasEntityBinding::Entity { entity, stable_id };
+                    changed = true;
+                }
+            }
+        }
+        if changed { trigger.set_changed(); }
+    }
     for (entity, id) in reassigned {
         for slot in CanvasBindingSlot::ALL {
             for (owner, _) in slot.matching(world, entity) {

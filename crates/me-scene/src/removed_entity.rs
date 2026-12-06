@@ -15,6 +15,7 @@ use me_ecs::tilemap::Tilemap;
 use me_ecs::LocalTransform;
 use me_script::model::ScriptComponents;
 use std::collections::HashMap;
+use crate::{CanvasTriggerKind, UiEventTrigger};
 
 #[derive(Clone, Debug)]
 pub(super) struct RemovedEntity {
@@ -48,6 +49,8 @@ pub(super) struct RemovedEntity {
     toggle: Option<UiToggle>,
     drag_source: Option<UiDragSource>,
     drop_zone: Option<UiDropZone>,
+    event_trigger: Option<UiEventTrigger>,
+    referencing_triggers: Vec<(Entity, CanvasTriggerKind, usize, u64)>,
     dropdown: Option<UiDropdown>,
     input: Option<UiInputField>,
     referencing_controls: Vec<(Entity, CanvasBindingSlot, u64)>,
@@ -101,7 +104,11 @@ impl RemovedEntity {
         let unassigned_scrollbar_target = world.get::<UiScrollbar>(entity).into_iter().flat_map(UiScrollbar::bindings)
             .filter_map(|binding| binding.resolve(world))
             .any(|target| world.get::<LocalTransform>(target).is_some() && world.get::<SceneRecordId>(target).is_none());
-        if (!referencing_controls.is_empty() && world.get::<SceneRecordId>(entity).is_none()) || unassigned_scrollbar_target {
+        let has_incoming_trigger = world.get::<SceneRecordId>(entity).is_none()
+            && world.query_filtered::<(Entity, &UiEventTrigger), Without<crate::TransientSceneEntity>>().iter(world).any(|(owner, trigger)| {
+                owner != entity && CanvasTriggerKind::ALL.into_iter().any(|kind| trigger.bindings(kind).iter().any(|row| row.target.target() == Some(entity)))
+            });
+        if ((!referencing_controls.is_empty() || has_incoming_trigger) && world.get::<SceneRecordId>(entity).is_none()) || unassigned_scrollbar_target {
             assign_document_ids(world);
         }
         let authored_id = world.get::<SceneRecordId>(entity).copied();
@@ -114,6 +121,23 @@ impl RemovedEntity {
         let toggle = world.get::<UiToggle>(entity).cloned();
         let drag_source = world.get::<UiDragSource>(entity).cloned();
         let drop_zone = world.get::<UiDropZone>(entity).cloned();
+        let event_trigger = world.get::<UiEventTrigger>(entity).cloned();
+        let stable_id = crate::record_keys::record_id(world, entity);
+        let mut referencing_triggers = Vec::new();
+        for (owner, mut trigger) in world.query_filtered::<(Entity, &mut UiEventTrigger), Without<crate::TransientSceneEntity>>().iter_mut(world) {
+            if owner == entity { continue; }
+            let mut changed = false;
+            for kind in CanvasTriggerKind::ALL {
+                for (index, row) in trigger.bypass_change_detection().bindings_mut(kind).iter_mut().enumerate() {
+                    if row.target.target() == Some(entity) {
+                        row.target = RuntimeCanvasEntityBinding::Missing(stable_id);
+                        referencing_triggers.push((owner, kind, index, stable_id));
+                        changed = true;
+                    }
+                }
+            }
+            if changed { trigger.set_changed(); }
+        }
         let dropdown = world.get::<UiDropdown>(entity).cloned();
         let input = world.get::<UiInputField>(entity).cloned();
         for (owner, slot, stable_id) in &mut referencing_controls {
@@ -131,7 +155,7 @@ impl RemovedEntity {
         let composite_members = DetachedMembers::detach(world, entity);
         world.despawn(entity);
         if sync { joint_bindings::sync_runtime_3d(world); }
-        Ok(Self { entity, record, prefab, tilemap, joints, joints_3d, light_mode, ordinal, canvas, navigation, referencing_canvases, camera_follows, sprite_ik, ik_target, camera_stacks, virtual_camera_rig, lod_group, composite_member, composite_members, animation, skin_controller, animation_slots, record_id: authored_id, scroll, virtual_list, slider, scrollbar, toggle, drag_source, drop_zone, dropdown, input, referencing_controls, scripts, script_references, children })
+        Ok(Self { entity, record, prefab, tilemap, joints, joints_3d, light_mode, ordinal, canvas, navigation, referencing_canvases, camera_follows, sprite_ik, ik_target, camera_stacks, virtual_camera_rig, lod_group, composite_member, composite_members, animation, skin_controller, animation_slots, record_id: authored_id, scroll, virtual_list, slider, scrollbar, toggle, drag_source, drop_zone, event_trigger, referencing_triggers, dropdown, input, referencing_controls, scripts, script_references, children })
     }
 
     pub(super) fn tile_state(&self) -> (Entity, TileNode, Option<&Tilemap>, &[Entity]) {
@@ -180,6 +204,7 @@ impl RemovedEntity {
         if let Some(toggle) = self.toggle { world.entity_mut(restored).insert(toggle.map_bindings(rebind_self)); }
         if let Some(source) = self.drag_source { world.entity_mut(restored).insert(source.map_bindings(rebind_self)); }
         if let Some(zone) = self.drop_zone { world.entity_mut(restored).insert(zone.map_bindings(rebind_self)); }
+        if let Some(trigger) = self.event_trigger { world.entity_mut(restored).insert(trigger.map_targets(rebind_self)); }
         if let Some(dropdown) = self.dropdown { world.entity_mut(restored).insert(dropdown.map_bindings(rebind_self)); }
         if let Some(input) = self.input { world.entity_mut(restored).insert(input.map_bindings(rebind_self)); }
         if let Some(parent) = self.record.parent_id {
@@ -212,6 +237,14 @@ impl RemovedEntity {
         for (owner, slot, stable_id) in self.referencing_controls {
             if slot.binding(world, owner) == Some(RuntimeCanvasEntityBinding::Missing(stable_id)) {
                 slot.set(world, owner, RuntimeCanvasEntityBinding::Entity { entity: restored, stable_id });
+            }
+        }
+        for (owner, kind, index, stable_id) in self.referencing_triggers {
+            if let Some(mut trigger) = world.get_mut::<UiEventTrigger>(owner)
+                && let Some(row) = trigger.bindings_mut(kind).get_mut(index)
+                && row.target == RuntimeCanvasEntityBinding::Missing(stable_id)
+            {
+                row.target = RuntimeCanvasEntityBinding::Entity { entity: restored, stable_id };
             }
         }
         if let Some(scripts) = self.scripts { world.entity_mut(restored).insert(scripts); }
@@ -264,6 +297,8 @@ impl RemovedEntity {
         self.toggle = self.toggle.take().map(|toggle| toggle.map_bindings(rebind));
         self.drag_source = self.drag_source.take().map(|source| source.map_bindings(rebind));
         self.drop_zone = self.drop_zone.take().map(|zone| zone.map_bindings(rebind));
+        self.event_trigger = self.event_trigger.take().map(|trigger| trigger.map_targets(rebind));
+        for (owner, _, _, _) in &mut self.referencing_triggers { rebind_entity(entities, owner); }
         self.dropdown = self.dropdown.take().map(|dropdown| dropdown.map_bindings(rebind));
         self.input = self.input.take().map(|input| input.map_bindings(rebind));
         for (owner, _, _) in &mut self.referencing_controls {

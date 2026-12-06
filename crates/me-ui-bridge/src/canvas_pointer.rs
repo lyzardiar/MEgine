@@ -7,6 +7,32 @@ use me_scene::{UiDropdown, UiToggle};
 
 impl CanvasRuntime {
     pub fn route_pointer(&mut self, world: &mut World, sample: CanvasPointerSample) -> CanvasPointerEvent {
+        let boundary = self.begin_trigger_input();
+        let cancel_start = self.cancels.len();
+        let trace_hit = if boundary {
+            self.note_trigger_pointer(sample);
+            sample.position.filter(|_| self.open_dropdown().is_none()).and_then(|point| self.frame.hit_test_detail(point))
+        } else { None };
+        let event = self.route_canvas_pointer(world, sample);
+        if boundary && sample.pointer_id == MOUSE_POINTER_ID {
+            let cancelled = self.cancels[cancel_start..].iter().find(|event| event.sample.pointer_id == MOUSE_POINTER_ID)
+                .and_then(|event| event.cancel_reason);
+            if let Some(reason) = cancelled.or(event.cancel_reason) { self.triggers.cancel(reason); }
+            self.revalidate_trigger_press(world);
+        }
+        if boundary {
+            let cancel = self.cancels[cancel_start..].iter().find(|event| event.sample.pointer_id == sample.pointer_id)
+                .and_then(|event| event.cancel_reason).or(event.cancel_reason);
+            self.record_trigger_route(world, sample, trace_hit, &event, cancel);
+        }
+        self.finish_trigger_boundary(world, boundary);
+        if boundary && sample.pointer_id == MOUSE_POINTER_ID && sample.action == PointerAction::Release(Left) {
+            self.triggers.finish_release();
+        }
+        event
+    }
+
+    fn route_canvas_pointer(&mut self, world: &mut World, sample: CanvasPointerSample) -> CanvasPointerEvent {
         self.refresh_virtual_input(world);
         let view = self.frame.view();
         let view_id = view.map_or(0, |view| view.id);
@@ -66,6 +92,7 @@ impl CanvasRuntime {
             return RoutedPointer::suppressed_event(view_id, sample);
         }
         let mut hit = sample.position.and_then(|point| self.frame.hit_test_detail(point));
+        let actual_hit = hit;
         let capture_before = pointer.capture();
         let action = if view.is_some_and(|view| view.viewport.is_valid()) { sample.action } else { PointerAction::Move };
         let press = action == PointerAction::Press(Left) && !pointer.left_down;
@@ -95,6 +122,9 @@ impl CanvasRuntime {
         let input = sample.position.and_then(|position| enabled_input(&self.frame, world, hit, position)).filter(|_| standard.is_none() && !link_shields && !bar_shields);
         let button = enabled_button(&self.frame, world, hit).filter(|_| standard.is_none() && !link_shields && !bar_shields);
         pointer.link.move_to(enabled_link.filter(|_| !pointer.scroll.consumes_pointer()));
+        let control_owned = bar_shields || link_shields || standard.is_some()
+            || actual_hit.is_some_and(|hit| hit.button.is_some() || hit.input.is_some()) || capture_before.is_some();
+        if press && sample.pointer_id == MOUSE_POINTER_ID { self.capture_trigger_press(world, actual_hit, control_owned); }
         if press {
             self.nav.submit = None;
             self.nav.toggle_confirmed = None;
@@ -102,7 +132,9 @@ impl CanvasRuntime {
             if !same_input {
                 self.pointer_ended_edit |= self.focused_input().is_some();
                 self.inputs.blur();
-                if input.is_none() && button.is_none() && enabled_standard.is_none() { self.clear_focus(); }
+                if input.is_none() && button.is_none() && enabled_standard.is_none()
+                    && !(sample.pointer_id == MOUSE_POINTER_ID && self.trigger_preserves_focus(world))
+                { self.clear_focus(); }
                 self.inputs.refresh(&self.frame, world);
             }
             pointer.left_down = true;
@@ -200,6 +232,7 @@ impl CanvasRuntime {
             pointer.input_selection = Some((origin, true));
         }
         let mut clicked_input = false;
+        let mut activated_standard = None;
         let mut standard_changed = slider_changed;
         if release {
             let selecting = pointer.input_selection.is_some_and(|(_, dragging)| dragging);
@@ -217,9 +250,11 @@ impl CanvasRuntime {
                 && Some(target) == enabled_standard && !consumed_scroll
             {
                 self.pointer_clicked = true;
-                standard_changed |= if world.get::<UiToggle>(target.entity).is_some() {
+                let activated = if world.get::<UiToggle>(target.entity).is_some() {
                     self.toggle_control(world, target.entity, ToggleActivation::PointerRelease)
                 } else if world.get::<UiDropdown>(target.entity).is_some() { self.open_dropdown_control(world, target.entity) } else { false };
+                if activated { activated_standard = Some(target.entity); }
+                standard_changed |= activated;
             }
             pointer.input_press = None;
             pointer.input_selection = None;
@@ -255,6 +290,7 @@ impl CanvasRuntime {
         if let Some(click) = &event.link_click {
             self.pointer_clicked = true;
             self.record_link_click(world, click);
+            self.triggers.built_in(world, click.entity);
             event.layout_changed |= crate::canvas_text_links::dispatch_link_click(world, click);
         }
         if let Some(receiver) = clicked.filter(|_| button_capture && !consumed_scroll && !consumed_input) {
@@ -265,6 +301,13 @@ impl CanvasRuntime {
                 event.click = Some(click);
                 event.layout_changed |= layout_changed;
             }
+        }
+        if release && sample.pointer_id == MOUSE_POINTER_ID {
+            let built_in = event.click.is_some() || event.link_click.is_some() || clicked_input || activated_standard.is_some();
+            if clicked_input && let Some(input) = input { self.triggers.built_in(world, input.entity); }
+            if let Some(entity) = activated_standard { self.triggers.built_in(world, entity); }
+            if consumed_scroll { self.triggers.cancel(CanvasCancelReason::ScrollCapture); }
+            self.complete_trigger_click(world, actual_hit, control_owned, built_in);
         }
         if release && (event.click.is_some() || self.pointer_clicked || clicked_input) { self.tooltip_require_move(); }
         if event.layout_changed && let Some(view) = view { self.relayout(world, view); }
@@ -290,6 +333,7 @@ impl CanvasRuntime {
             && let Some(upgraded) = canvas_scroll::upgrade_drag(&self.frame, world, *origin, position.into(), targets)
         {
             from = origin.to_array();
+            if sample.pointer_id == MOUSE_POINTER_ID { self.triggers.cancel(CanvasCancelReason::ScrollCapture); }
             if let Some(cancel) = pointer.link.cancel(CanvasLinkCancelReason::ScrollCapture) {
                 self.cancels.push(pointer.link_cancel_event(view_id, sample, cancel));
             }

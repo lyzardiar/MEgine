@@ -32,7 +32,7 @@ pub(crate) fn draw(tree: &mut UiTree, parent: UiNodeId, app: &mut App, state: &E
             || !EditorState::is_entity_active(app, entity) { continue; }
         let force = if selected && state.show_gizmos && collider.is_sensor { app.world.get::<AreaDirectionalForce2D>(entity) } else { None };
         let open = matches!(collider.shape, ColliderShape2D::Edge { .. });
-        let author_outline = (open || matches!(collider.shape, ColliderShape2D::Polygon { .. })) && crate::polygon_vertices::shows_author_outline(state, entity);
+        let author_outline = (open || matches!(collider.shape, ColliderShape2D::Polygon { .. })) && crate::polygon_vertices::shows_author_outline(state, entity, open);
         if author_outline && force.is_none() { continue; }
         // In Play, frame scripts can edit the ECS transform before the next physics commit.
         let effective = if state.is_playing {

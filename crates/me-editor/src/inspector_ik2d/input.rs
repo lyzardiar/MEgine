@@ -138,7 +138,7 @@ pub(crate) fn cancel(state: &mut EditorState, app: &mut App) -> bool {
     finish(state, app, false)
 }
 
-fn press_slider(state: &mut EditorState, app: &mut App, id: &str, fraction: f32) -> bool {
+pub(super) fn press_slider(state: &mut EditorState, app: &mut App, id: &str, fraction: f32) -> bool {
     let field = if id == "Slider_IkGlobalWeight" { Some(Field::GlobalWeight) }
         else { commands::control_id(id).filter(|(prefix, _)| *prefix == "Slider_IkChainWeight").map(|(_, cid)| Field::ChainWeight(cid)) };
     let Some(field) = field else { return false };

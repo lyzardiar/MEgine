@@ -5,7 +5,12 @@ mod gestures;
 mod lifecycle;
 #[path = "inspector.rs"]
 mod inspector;
+#[path = "evidence.rs"]
+mod evidence;
+#[path = "operations.rs"]
+mod operations;
 
+use evidence::Evidence;
 use super::{PACK, SIZE, Verification, VerifyResult, find_host, fs, history, skinning_2d};
 use crate::{controls_ctx::{find_named_rect, hover_name}, state::GameAspect, timeline_2d_actions as timeline};
 use me_ecs::{Entity, LocalTransform};
@@ -21,18 +26,25 @@ const TARGET: &str = "scene_view::ik_target_1";
 const ROTATE: &str = "scene_view::ik_rot_1";
 const SLOT: &str = "Slot_IkTarget_1";
 
-type Check = fn(&mut Verification) -> VerifyResult;
+type Check = fn(&mut Verification, &Evidence) -> VerifyResult;
 const CHECKS: &[(&str, &str, [u32; 2], Check)] = &[
     ("IK-UE-01", "add, bind, create, undo and save/reopen", [1600, 900], inspector::create),
-    ("IK-UE-03", "tip angle, rotation hit and 15-degree snap", [1600, 900], gestures::rotate),
-    ("IK-UE-04", "overreach, axis lock and grid snap", [1600, 900], gestures::translate),
+    ("IK-UE-01", "upstream gates U1 through U3", [1600, 900], operations::gates),
+    ("IK-UE-02", "Flip and undo", [1600, 900], operations::flip),
+    ("IK-UE-03", "tip angle, rotation hit and 15-degree snap", [1600, 900], |ed, _| gestures::rotate(ed)),
+    ("IK-UE-04", "overreach, axis lock and grid snap", [1600, 900], |ed, _| gestures::translate(ed)),
     ("IK-UE-05", "target before mesh hit and dead-zone contrast", [1600, 900], gestures::priority),
     ("IK-UE-08", "edit delete, same-frame fallback, Undo/Redo and inactive", [1600, 900], lifecycle::delete),
-    ("IK-UE-08", "clone target remap", [1600, 900], lifecycle::clone_target),
-    ("IK-UE-09", "target commit and interrupted drags", [1600, 900], gestures::cancel),
-    ("IK-UE-09", "weight commit and interrupted drags", [1600, 900], gestures::weight),
-    ("IK-UE-09", "Timeline Delete and Play/Pause/Step/Stop", [1600, 900], lifecycle::transport),
-    ("IK-UE-11", "Scene overlay and Game Gizmos isolation", [1600, 900], lifecycle::game_isolation),
+    ("IK-UE-06", "weight badges, ghost strokes and bypass", [1600, 900], operations::weights),
+    ("IK-UE-07", "mirror picker and undo", [1600, 900], operations::mirror),
+    ("IK-UE-08", "clone target remap", [1600, 900], |ed, _| lifecycle::clone_target(ed)),
+    ("IK-UE-09", "target commit and interrupted drags", [1600, 900], |ed, _| gestures::cancel(ed)),
+    ("IK-UE-09", "weight commit and interrupted drags", [1600, 900], |ed, _| gestures::weight(ed)),
+    ("IK-UE-09", "Timeline Delete and Play/Pause/Step/Stop", [1600, 900], |ed, _| lifecycle::transport(ed)),
+    ("IK-UE-10", "fault repairs and undo", [1600, 900], operations::repair),
+    ("IK-UE-11", "Scene overlay and Game Gizmos isolation", [1600, 900], |ed, _| lifecycle::game_isolation(ed)),
+    ("IK-UE-12", "200 px geometry at 1600x900", [1600, 900], inspector::narrow),
+    ("IK-UE-12", "200 px geometry at 1024x720", [1024, 720], inspector::narrow),
     ("IK-UE-12", "200 px geometry and focused shortcut isolation", [880, 640], inspector::narrow),
 ];
 
@@ -40,10 +52,11 @@ pub(super) fn run(output: &Path, project: &Path) -> VerifyResult {
     let mut report = fs::File::create(output.join("authoring.txt"))?;
     let mut failed = 0;
     let mut editor = Verification::with_dimensions(project, [1600, 900])?;
-    for &(id, name, size, check) in CHECKS {
+    for (index, &(id, name, size, check)) in CHECKS.iter().enumerate() {
         // Give each check fresh input, scene and layout state, reusing the headless GPU.
         editor = Verification::with_gpu(project, size, editor.gpu.clone());
-        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| check(&mut editor)));
+        let evidence = Evidence::new(output, id, index, size)?;
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| check(&mut editor, &evidence)));
         let error = match result {
             Ok(Ok(())) => None,
             Ok(Err(error)) => Some(error.to_string()),
