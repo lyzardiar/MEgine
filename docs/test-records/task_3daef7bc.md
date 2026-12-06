@@ -40,3 +40,22 @@ MIYU 会话 1 的 Editor PID `16348` 由 `cargo run --release -p me-editor` 启�
 - 复核前序 `task_06b1973f` 提交 `14a9257da48d753a1ce976bb8681d7a6389b3fed`。21 帧从模型帧起点到 GPU 开始的 p95 为 904.6275 ms，Present 到显示的 p95 为 34.3806 ms。其前台 ETL 比 CSV 结束晚约 45 秒，WPR 报 41,470,400 个丢失事件。延迟集中在 GPU 开始工作前，CSV 中的 CPU Busy 字段无法区分实际执行、就绪和阻塞。
 - `crates/me-editor/src/main.rs` 接入 `crates/me-editor/src/slow_frame.rs`。在 QA 已就绪的桌面会话启动候选前设置 `RUST_LOG=info,me_gpu=info,me_editor::slow_frame=debug` 并保留标准输出。诊断默认关闭，打开时输出重绘处理与上次重绘结束后间隔合计达到 100 ms 的样本。每条标出活动 Scene／Game、Play 状态、场景路径、surface 与各视口尺寸、是否成功 Present，以及更新、UI、视口准备、acquire、渲染提交、Present 和帧尾的墙钟耗时。对齐同窗 PresentMon 与 CPU WPR 后即可区分应用阶段和线程等待。本次代码提交用于定位现场，性能修复需针对实测异常调用。
 - `rustfmt --edition 2024 --config skip_children=true --emit stdout crates/me-editor/src/main.rs crates/me-editor/src/slow_frame.rs` 仅解析，退出 0。诊断提交 `8e5148b2f7e1516a6e0bff7e9e8558a558610289` 已通过受管 `cargo check --locked -p me-editor --bin me-editor --message-format=short`，退出 0，复用共享 target。编译器报告五项警告，均来自本单未改动的文件。日志为 `tmp/docs-artifacts/task_3daef7bc/slow-frame-cargo-check.log`，SHA-256 `24d6345fa95189365d9388a07713a5422cdddfa0fdfa7144ec9978b8e572d087`。桌面日志和同窗 Present 验证仍待 MIYU 会话就绪。
+
+## MIYU 通道恢复与原机补查
+
+- 13:28（UTC+8）按 CloudLan 客户端 `SettingsStore.cs` 的配置读取方式复用既有授权。先前预检遗漏客户端传给 DPAPI 的参数，导致错误报告授权配置不可解。CloudLan 作业退出 0，确认目标为 MIYU 会话 1、检出仍为 `2dcbdcd87ed46c91afb3acb3cd4c88a393360ae8`。当时无 Editor 进程且前台 PID 为 27960。设备清单、原 EXE 文件及历史 ETL 均已从原机读取。预检 `tmp/docs-artifacts/task_3daef7bc/miyu-live-preflight.json` SHA-256 `3549453caec5d74e85c7f412f9cec77c26db18c8c18e61088abf27c66d094409`。
+- MIYU 原 `target/release/me-editor.exe` SHA-256 仍为 `1a7b4847a74898a3ea199b5eac17e907d8e820cca32cfa9a75dc016de20c3a50`。直接在原机用该 EXE 执行 `--nographics --capture-editor <PNG> --width 1600 --height 900`。内置默认场景 Scene 编辑态退出 0、进程总耗时 2207 ms，追加 `--game-tab --playing` 的 Game Play 态退出 0、进程总耗时 3015 ms。日志确认两者实际选用 RX 5700 XT／Vulkan、AMD driver 25.10.30.02。原机日志位于 `G:/work/git/MEgine_new/tmp/docs-artifacts/task_3daef7bc/{scene,game}.log`，共享回执为 `tmp/docs-artifacts/task_3daef7bc/miyu-original-exe-offscreen.json`。实际历史前台后端、原场景、原视口及点击目标仍缺证据。本次两视口为离屏单帧，进程总耗时含初始化和读回。
+- 在 MIYU 执行 `PresentMon-2.6.1-x64.exe --etl_file <原 ETL> --process_id 16348 --output_file <CSV> --no_console_stats` 两次，均退出 0。以下 CSV 已传回共享证据目录并校验原机 SHA-256。以正帧间隔的均值计算 FPS、中位数计算 p50、最近秩计算 p95。复算 `python G:/work/github/MEgine/tmp/docs-artifacts/task_3daef7bc/analyze-miyu-etl-present.py` 退出 0。
+
+| 原 ETL | 有效间隔／CSV 行数 | 解码 FPS | p50 ms | p95 ms | 共享原始 CSV |
+| --- | ---: | ---: | ---: | ---: | --- |
+| 10:54 `CPU-GPU-DesktopComposition.etl` | 9／9 | 0.5205 | 937.1363 | 9770.6722 | `tmp/docs-artifacts/task_3daef7bc/miyu-1054-present.csv` |
+| 11:22 `miyu-foreground-20261206-112215.etl` | 94／95 | 0.7620 | 936.8977 | 4839.8817 | `tmp/docs-artifacts/task_3daef7bc/miyu-1122-present.csv` |
+
+两个 ETL 都缺少视口标签。长间隔可能包含漏记录或状态变化，11:22 的 WPR 回执确认丢失 41,470,400 个事件。表中数值只用于定位取证区间。两段采样的 GPU 开始延迟中位数为 934.11／920.76 ms，GPU Busy 中位数为 4.27／3.25 ms，Present API 中位数为 0.30／0.31 ms，均指向 GPU 开始工作之前的长间隔。QA 的有效历史前台判定继续使用单独的 11:21 CSV（1.164 FPS）。复算 JSON `tmp/docs-artifacts/task_3daef7bc/miyu-etl-present-summary.json` SHA-256 `b69494f162a7cf2d7387580535881c08a6acff58f901191379b69acc05ef51c1`。
+
+在 MIYU 执行 `xperf -i <ETL> -a profile -detail`，11:22 ETL 另加 `-tle -tti`，两个均退出 `-2147024846`（`0x80070032`）。10:54 ETL 另用 `wpaexporter.exe -i <ETL> -profile <AppLaunch.wpaProfile>`，退出 `-2147008507` 并报告事件处理失败，未导出 CPU 栈。原机日志位于本轮证据目录，CloudLan 回执为 `miyu-1054-xperf.json`、`miyu-1122-xperf.json`、`miyu-1054-wpa-profile.json`。当前没有可用于根因归属的慢帧同窗线程栈。
+
+## 离屏性能探针修复
+
+MIYU 原 EXE 执行 `--nographics --verify-m3` 复现退出 101，原机日志 `G:/work/git/MEgine_new/tmp/docs-artifacts/task_3daef7bc/miyu-original-verify-m3.log`。将未合入的前序修法 `edf14e8` 接入 `crates/me-editor/src/headless.rs`。10,000 实体的 Play／Stop 夹具使用完整 Editor shell 注册 Canvas 运行时，以独立状态执行并断言 Play／Stop。30 帧离屏循环在进入独立夹具前输出 UI、场景提取、渲染提交均值与末次 GPU 排空耗时。桌面性能仍需实际 Present 复验。
