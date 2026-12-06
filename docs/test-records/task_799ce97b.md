@@ -36,13 +36,15 @@ QA 提交 `885fe8f057d28e6e0001425bd9969f7e4a1f6877` 对照冻结版 `98757a0` �
 
 ## 缺失证据与继续条件
 
-制作人补充现场 Editor 正在 CloudLan 的 MiYu 电脑运行。当前执行机 `DESKTOP-LRV0OVI` 的 CloudLan 隧道已连接，但名称 `miyu` 未解析出地址，现有 SSH 配置也未找到对应别名。本机未发现可作为现场的原生桌面 Editor 进程。核查日志为主工作区 `tmp/docs-artifacts/task_799ce97b/cloudlan-preflight.log`，SHA-256 `ea24c26719198cea75c03a58d0a1a4d372edc54da25ada6b88c02d2b88c8c7bb`。
+制作人已通过 CloudLan 确认 `10.66.0.4` 为 **MIYU**。现场 Editor PID 为 `16348`，位于 Windows 会话 1，由 `cargo run --release -p me-editor` 启动。EXE 为 `G:/work/git/MEgine_new/target/release/me-editor.exe`，SHA-256 `1a7b4847a74898a3ea199b5eac17e907d8e820cca32cfa9a75dc016de20c3a50`。采样时检出 HEAD 为 `2dcbdcd87ed46c91afb3acb3cd4c88a393360ae8`，已跟踪文件无改动。现场 EXE 与同提交的本地冻结 Release 指纹不同，现场制品需单独追溯构建来源。预检列出的 RX 5700 XT 及虚拟适配器为系统设备清单，仍需确认该 Editor 实际采用的适配器与后端。原始回执在主工作区 `tmp/docs-artifacts/task_7eeea119/cloudlan-miyu-preflight.json` 和 `cloudlan-miyu-session.json`。
 
-下一步先取得 MiYu 的 CloudLan 虚拟 IP 或完整主机名及现有授权的后台连接入口，或由现场方提供后台采样。保持当前 Editor 会话，优先核对主机名、Editor PID 和 Windows 会话、启动命令、项目及 EXE SHA-256，并按当前进程和主交换链保存短时 Present／CPU／GPU 原始数据。若现场故障仍在发生，记录采样期间的视口与操作时间点。由 `task_7eeea119` 补齐同机同场景的双视口数据和正常对照；`task_995926b9` 继续依赖 `task_7eeea119` 与本单，按原桌面性能门禁验收。
+MIYU 已保存 CPU／GPU／桌面合成 ETL，路径为该机 `G:/work/git/MEgine_new/tmp/docs-artifacts/task_7eeea119/miyu-background-20261206-105406/CPU-GPU-DesktopComposition.etl`，SHA-256 `d07fd46cfb8b1a4280793ab616b120d19158e124304ff83516603d1dcc00e1ec`。WPR 停止命令的远程调用超时（`-1`），后续两个查询均退出 `0`，分别确认文件存在、WPR 已停止和文件指纹。两次焦点查询中 Editor 均未在前台。目前共享证据目录存有回执，仍缺可用于原症状的主交换链逐帧 Present 和同场景正常对照。原始回执为 `cloudlan-miyu-wpr.json`、`cloudlan-miyu-trace-check.json`、`cloudlan-miyu-trace-identity.json`。
+
+制作人正在核查现场工程、场景与触发操作。看板当前显示 `task_7eeea119` 已取消，需由制作人恢复该 QA 单或指定采样接手方。已有 QA 的 `run.json` 与现场回执保留。`task_995926b9` 的原依赖和真实桌面性能门禁已核对。
 
 | 缺失证据 | 提供方与继续条件 |
 | --- | --- |
-| 原故障复现输入 | 原复现人提供实际 EXE 或可校验的同一二进制、完整启动命令（含工作目录、参数和影响渲染的环境变量）、工程与场景路径、触发操作的顺序及停留时间，说明掉帧发生在 Scene、Game 或两者。QA 取得这些输入后复跑原路径。若有现成日志或逐帧采样，一并交给 `task_7eeea119`。 |
+| 原故障复现输入 | 主机、PID、启动入口和 EXE 指纹已取得。现场方补齐实际工程与场景、首次掉帧的操作顺序及停留时间、受影响的 Scene／Game 视口，并确认启动工作目录和渲染相关环境。QA 取得这些输入后复跑原路径。 |
 | 故障与正常版的来源及同场景采样 | QA 固定两份 EXE 的 SHA-256、源码 SHA、构建配置、实际 GPU、驱动和后端。复用同一机器、工程、场景、分辨率和 DPI、画质、焦点状态及操作序列。分别保留 Scene 编辑和 Game 运行的启动与稳态逐帧 Present 数据、FPS、帧间隔 p50/p95、重复次数和首个异常操作。正常对照需有桌面正常回执。 |
 | 约 500 ms 帧间隔对应的首个异常阶段 | QA 将触发操作、重绘间隔、CPU 更新／UI／视图准备、surface acquire、渲染提交、present 和 GPU 时间对齐到同一时间轴，原始数据保存到 `tmp/docs-artifacts/` 并提供路径。当前 `main.rs` 的 CPU 数据包含 surface acquire，并在 present 前停止。状态栏忽略 500 ms 及以上的帧间隔，验收以逐帧 Present 数据为准。 |
 | 根因修正效果 | 主程序收到同场景采样并定位首个异常阶段后，提交对应的最小代码修复或可复现的启动配置纠正。随后由 QA `task_995926b9` 冻结修正候选，按相同触发序列复测。在复测前根据正常对照的重复采样确定波动范围。通过条件为触发后约 2 FPS 不再出现，且 Scene、Game 的稳态 FPS 与 p95 均回到正常对照范围。 |
