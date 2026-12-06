@@ -42,3 +42,14 @@
 - 构建闭包：上游同一记录的定向单测报告 Windows、WebGPU 测试绑定包、Android payload 的引用和未引用资产及损坏引用检查通过；非本次冻结 CLI 的端到端实测。本次 `cargo test --locked --offline -q -p me-cli --bin me-cli render_texture` 等候受管队列未完成，取消退出 1；正负向闭包本轮未补齐。`git diff --stat 98757a0 HEAD -- crates/me-scene crates/me-cli crates/me-asset Cargo.lock` 无差异，但不能替代候选 CLI 端到端回执。
 - WebGPU：未执行真实浏览器／WebGPU 平台运行及正式包验证；上游仅有测试绑定包。Android：未执行 APK 安装、设备挂起／恢复和首帧实测；Windows 上的模拟断言不代表 Android 实测。两项均未计通过。
 - 后续：补测 CRTU-01 的未引用资产驻留字节及槽位、候选 CLI 正负向闭包和旧档；补齐 WebGPU、Android 平台状态后再决定是否放行 `task_e0a87178`。独立测试记录以外无业务源码修改。
+
+## a00cbf1 获批候选补验汇总
+
+- 按统筹指定复用 Windows x64 MSVC Release `a00cbf10e2b47b2e2e0eb1d5d56541ea55c8624e`；本轮未重复构建。清单 `G:/work/github/MEgine/tmp/shared-release-candidates/a00cbf1/candidate.json` SHA-256 `b883ce7841e8b6d5b77d4809b3c2ab0b7b2da5cf6e5ecd4d421afb80d0fe33b4`，Editor、Player、CLI 实物 SHA-256 分别为 `fb5ee70bbca45d143bc2c8e0ea2cd2fc789049a3b10f75f43e270b4ee8363288`、`49e7710bb0c830f13fa9401a0706f8f526ea59bf0000b86f43e8dadeebe464ca`、`e3e8a38a49093295f3e3930aa6bbc7fe6bd147ff5d3e900a6f48eade7a7e526d`，与清单一致。当前 HEAD `573096b3204a5aca2d5d25bdb5bc0108518796bf` 与候选源码及锁文件已变化；本结果仅针对明确签收的 a00cbf1，不宣称覆盖当前主干。
+- CRTU-02～10、12：复核 `docs/test-records/subtask_438873fd.md`，该候选 Editor 无头复跑退出 0；原报告 12 对全画幅 MAE_RGB 和最大通道差均为 0，阈值分别为 0.50 和 2；Stop 首帧、Sprite 恢复、非法目标 Player 非零退出且无 PNG 均有同候选回执。原图及比较脚本已清理，不能独立重新计算；原报告 `G:/work/github/MEgine/tmp/docs-artifacts/task_8991cd35/a00cbf1/render-texture/reports/compare.json` SHA-256 `f7e30778e6659cf6d2f973d70b76890949273a29d3355aefed1f4b1bf2a6cd44`。CRTU-11 合法步回放通过，非法 Frame Debugger 步号缺独立实测回执。
+- CRTU-01 未通过完整验收：候选探针未输出未引用 RT 的实际驻留字节和槽位总数，正对照只显示 256×256、slot 5，无字节读数。需补测扫描前后 0 B／0 槽及同环境正对照；定位 `crates/me-render/src/render_texture.rs:43`、`crates/me-render/src/render_texture/pool.rs:53`。详见 `docs/test-records/subtask_50e7b6be.md`。
+- 旧档：同候选 Player 对固定 v57 RON 和 BIN 的无头抓帧均退出 0，输出图哈希相同；但 Sprite 源缺失而显示棋盘格，不能签收原 Sprite 显示或主相机角色。完整命令与输入指纹见 `docs/test-records/subtask_50e7b6be.md`。
+- CLI 闭包：同候选九项构建由 `crew-build -- python tmp/docs-artifacts/testing-batches/camera-render-texture/subtask_c1f7dc8d/batch.py` 执行。Windows 正向退出 0，引用描述符及侧车字节一致，未引用资产及侧车未入包；三个目标的缺失／损坏引用均退出 3。Cook 有无 RT 的缓存差分一致。Web 和 Android 正向分别退出 4，未生成包及索引；详见 `docs/test-records/subtask_c1f7dc8d.md`、`G:/work/github/MEgine/tmp/docs-artifacts/subtask_c1f7dc8d/results.json`（SHA-256 `1dc87ae7311fb9a130820fc88a64350f778002ca8a7d79a22cde95c1748b3988`）。
+- WebGPU 与 Android：配置引擎目录的 Web 构建诊断退出 4，缺 `wasm-bindgen-cli 0.2.130`；配置现有 SDK 的 Android 构建诊断退出 4，现有 Java 11，要求 JDK 17–21。诊断引擎目录是当时工作树，不等同候选源码；未产出平台包，浏览器采样、自环、APK 索引和后台挂起／恢复首帧均未执行。后台 Android 模拟器曾成功启动，不能替代 APK 验收。命令与环境详见 `docs/test-records/subtask_29a1b21c.md`。
+- 判定：缺少空闲资源实测、完整旧档行为、非法步号及两平台正向包和运行证据，本轮不放行 `task_e0a87178`；交制作人安排修复探针、补齐构建环境并复验。保留此前 3ab8d0f 失败记录。
+- 本次重新提交 `cargo test --locked --offline -p me-scene render_texture_v57_ron_and_bin_use_public_loaders -q --lib`；受管队列等待超过 4 分钟仍未启动测试，取消后退出 1，无测试结果。需队列可用时重跑；即使源码测试通过，也不能替代候选运行时旧 Sprite 与主相机观测。
