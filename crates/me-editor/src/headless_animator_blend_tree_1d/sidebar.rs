@@ -539,6 +539,7 @@ pub(super) fn run_sub_state_machine(project: &Path, output: &Path) -> Result<(),
     let replay = Replay::for_scene(Path::new(scene))?[0];
     let edit_view = (state.animator2d.graph.group, state.animator2d.graph.selection, state.tools.anim_pan);
     start(replay, &mut state, &mut app)?;
+    command("Win_Animator", &mut state, &mut app)?;
     let owner = state.inspected_entity().ok_or("missing fixture owner")?;
     let first_step = state.play_step_count;
     for (step, trigger) in [(1, "EnterA"), (2, "NextA"), (3, "EnterB"), (4, "Finish")] {
@@ -559,7 +560,11 @@ pub(super) fn run_sub_state_machine(project: &Path, output: &Path) -> Result<(),
                 let highlighted = |id| tree.iter().any(|(_, node)| node.name == format!("AnimSSMEdge_{id}")
                     && matches!(&node.kind, WidgetKind::Button { label, .. } if label.ends_with('%')));
                 if !highlighted(active_id) || old_id.is_some_and(highlighted) {
-                    return Err(format!("F{step} {view} did not highlight only the active edge"));
+                    let badges: Vec<_> = tree.iter().filter_map(|(_, node)| match &node.kind {
+                        WidgetKind::Button { label, .. } if node.name.starts_with("AnimSSMEdge_") => Some((&node.name, label)),
+                        _ => None,
+                    }).collect();
+                    return Err(format!("F{step} {view} did not highlight edge {active_id} alone. Badges: {badges:?}"));
                 }
                 if step == 4 && workspace::find_rect(&tree, "AnimSSMFrozenSource").is_none() {
                     return Err("F4 did not label the frozen source".into());

@@ -82,16 +82,25 @@ pub(crate) fn controller<'a>(state: &'a EditorState, app: &'a App) -> Option<&'a
 
 pub(crate) fn live_controller(state: &EditorState, app: &App, authored: &AnimatorController) -> Option<AnimatorController> {
     let runtime = app.world.get_resource::<me_scene::animation_2d::AnimationRuntime2D>()?;
-    let frame = runtime.frame(state.inspected_entity()?)?;
+    let entity = state.inspected_entity()?;
+    let fixed = runtime.animator_fixed_frame(entity);
     let mut live = authored.clone();
+    if live.sub_state_machine_2d.is_some() {
+        let fixed = fixed?;
+        live.current_state.clone_from(&fixed.state);
+        live.active_transition = fixed.transition.active.map(|blend| (blend.transition_index, blend.weight as f32));
+        live.state_time = fixed.state_time as f32;
+        live.normalized_time = fixed.normalized_time;
+        return Some(live);
+    }
+    let frame = runtime.frame(entity)?;
     live.current_state.clone_from(frame.state.as_ref()?);
     live.active_transition = None;
     live.state_time = 0.0;
     live.normalized_time = 0.0;
-    if let Some(fixed) = runtime.animator_fixed_frame(state.inspected_entity()?) {
+    if let Some(fixed) = fixed {
         live.state_time = fixed.state_time as f32;
         live.normalized_time = fixed.normalized_time;
-        if live.sub_state_machine_2d.is_some() { live.active_transition = fixed.transition.active.map(|blend| (blend.transition_index, blend.weight as f32)); }
     } else if let Some((tick, clip)) = frame.tick.zip(live.states.iter().find(|node| node.name == live.current_state)
         .and_then(|node| node.motion_2d.as_ref()).and_then(|reference| runtime.assets().clip(reference).ok()))
     {
