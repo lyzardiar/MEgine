@@ -413,6 +413,37 @@ impl PlaySession {
         handled
     }
 
+    pub(crate) fn canvas_trigger(&mut self, world: &mut World, vm: &mut PlatformScriptVm, diagnostics: &mut ScriptDiagnostics, key: SlotKey, method: &str, event: &crate::CanvasTriggerEvent) -> crate::CanvasTriggerDispatch {
+        use crate::{CanvasTriggerDispatch as Dispatch, CanvasTriggerSkipReason as Skip};
+        self.synchronize(world, vm, diagnostics);
+        if self.debugger_stopped(vm) { return Dispatch::Skipped(Skip::SessionInactive); }
+        if world.get_entity(key.0).is_err() { return Dispatch::Skipped(Skip::TargetMissing); }
+        let mut state: SystemState<SceneHierarchy> = SystemState::new(world);
+        if !state.get(world).expect("scene hierarchy query is available").is_active(key.0) { return Dispatch::Skipped(Skip::TargetInactive); }
+        let Some(slot) = world.get::<ScriptComponents>(key.0).and_then(|component| component.slots.iter().find(|slot| slot.slot_id == key.1)) else {
+            return Dispatch::Skipped(Skip::SlotMissing);
+        };
+        if !slot.enabled { return Dispatch::Skipped(Skip::SlotDisabled); }
+        if is_unassigned(slot) { return Dispatch::Skipped(Skip::SlotUnassigned); }
+        let Some(running) = self.slots.get(&key) else { return Dispatch::Skipped(Skip::SlotInactive); };
+        if running.status.fault.is_some() { return Dispatch::Skipped(Skip::SlotFaulted); }
+        if !running.status.currently_enabled { return Dispatch::Skipped(Skip::SlotInactive); }
+        if method.is_empty() { return Dispatch::Skipped(Skip::MethodMissing); }
+
+        let entered = std::cell::Cell::new(false);
+        match self.invoke_slot(world, vm, diagnostics, key, SlotArgs::CanvasTrigger { function: method, event, entered: &entered }) {
+            SlotCall::MissingHandler => Dispatch::Skipped(Skip::MethodMissing),
+            SlotCall::Committed { active_changed, .. } => {
+                if active_changed { self.reconcile(world, vm, diagnostics); }
+                Dispatch::Succeeded
+            }
+            SlotCall::RolledBack { fault, .. } if entered.get() => Dispatch::Failed(fault),
+            SlotCall::RolledBack { fault, .. } => Dispatch::Skipped(Skip::PreparationFailed(fault)),
+            SlotCall::Skipped if entered.get() => Dispatch::Interrupted,
+            SlotCall::Skipped => Dispatch::Skipped(Skip::SlotInactive),
+        }
+    }
+
     pub fn animation_callback(&mut self, world: &mut World, vm: &mut PlatformScriptVm, diagnostics: &mut ScriptDiagnostics, entity: Entity, args: SlotArgs<'_>) -> ScriptAnimationEventDispatch {
         use ScriptAnimationEventSlotOutcome as Outcome;
         self.synchronize(world, vm, diagnostics);

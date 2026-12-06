@@ -685,7 +685,7 @@ impl EditorInputController {
         }
         state.canvas_pick_modifiers = [self.modifiers.shift_key(), self.modifiers.alt_key()];
         if crate::inspector_camera_follow_2d::input::press(state, app, tree, &name, self.cursor_px) { return; }
-        state.canvas_controls.focus = (crate::inspector_tilemap::tab_control(&name) || crate::inspector_2d::text_overflow::tab_control(&name) || crate::inspector_standard_control_actions::is_scrollbar_control(&name) || crate::inspector_image_fill_actions::is_control(&name) || crate::inspector_graphic_effects::tab_control(state, &name) || crate::inspector_panel::trail::tab_control(state, &name)).then(|| name.clone());
+        state.canvas_controls.focus = (crate::inspector_event_trigger::tab_control(&name) || crate::inspector_tilemap::tab_control(&name) || crate::inspector_2d::text_overflow::tab_control(&name) || crate::inspector_standard_control_actions::is_scrollbar_control(&name) || crate::inspector_image_fill_actions::is_control(&name) || crate::inspector_graphic_effects::tab_control(state, &name) || crate::inspector_panel::trail::tab_control(state, &name)).then(|| name.clone());
         crate::physics_2d::pointer_focus(&name, state);
         if state.open_menu != OpenMenu::Physics3dLayers { state.physics_3d_ui.keyboard_target = None; }
         if crate::inspector_components::physics_3d::popup_press(&name, state, app) { return; }
@@ -708,6 +708,7 @@ impl EditorInputController {
         if matches!(name.as_str(), "ActivePopoverMenu" | "Popover_Tl2dEventMethodPicker" | "Popover_Tl2dSameTickList" | "ActiveSubPopoverMenu" | "ActiveNestedPopoverMenu" | "ColorPickerPopover" | "RectAnchorPresetPopover") {
             return;
         }
+        if crate::inspector_event_trigger::command(&name, state, app) { return; }
         if (crate::inspector_anim2d::blend::picker_open(state) || crate::inspector_canvas_sprite_swap::keep_picker(state, &name) || crate::inspector_drag_drop_actions::picker_open(state)) && matches!(name.as_str(), "CanvasPickerNext" | "CanvasPickerPrevious") {
             crate::inspector_2d_actions::handle_command(&name, state, app);
             return;

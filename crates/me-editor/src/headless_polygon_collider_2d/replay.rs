@@ -151,9 +151,14 @@ impl Editor {
         let split = |ratio, first, second| DockNode::Split { axis: SplitAxis::Horizontal, ratio, first: Box::new(first), second: Box::new(second) };
         let width = self.size[0] as f32;
         let [hierarchy, inspector] = if self.size[0] < 1000 { [150., 210.] } else { [190., 330.] };
-        let inspector = self.inspector_width.unwrap_or(inspector);
-        self.state.dock.main = split(hierarchy / width, tabs("hierarchy", "Hierarchy"),
-            split(1. - inspector / (width - hierarchy), tabs("scene_view", "Scene"), tabs("inspector", "Inspector")));
+        let (outer, inner) = if let Some(inspector) = self.inspector_width {
+            let split_px = crate::dock_host::DOCK_SPLIT_PX;
+            let outer_span = width - split_px;
+            let inner_span = outer_span - hierarchy - split_px;
+            // Dock floors the first pane, so target the middle of the desired pixel.
+            ((hierarchy + 0.5) / outer_span, (inner_span - inspector + 0.5) / inner_span)
+        } else { (hierarchy / width, 1. - inspector / (width - hierarchy)) };
+        self.state.dock.main = split(outer, tabs("hierarchy", "Hierarchy"), split(inner, tabs("scene_view", "Scene"), tabs("inspector", "Inspector")));
         self.state.dock.maximized = None;
     }
 

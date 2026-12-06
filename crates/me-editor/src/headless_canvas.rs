@@ -59,6 +59,7 @@ mod narrow;
 mod sprite_swap;
 mod focus_nav;
 mod drag_drop;
+mod event_trigger;
 mod legacy_composite;
 mod modes;
 mod physics;
@@ -74,6 +75,7 @@ const TEXT: &str = "Status_CounterText";
 const CRATE: &str = "Sprite_Crate";
 
 pub(crate) fn run_if_requested(args: &[String]) -> bool {
+    if event_trigger::dispatch(args) { return true; }
     if drag_drop::dispatch(args) { return true; }
     if skinning_2d_swap::dispatch(args) { return true; }
     if let Some(index) = args.iter().position(|arg| arg == scrollbar_authoring::FLAG) {

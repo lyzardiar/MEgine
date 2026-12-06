@@ -338,6 +338,10 @@ fn item_activation(editor: &mut Verification) -> [bool; 4] {
 
 pub(crate) fn set_narrow_inspector(editor: &mut Verification) {
     editor.dimensions = [880, 640];
+    set_inspector_width(editor, 200.0);
+}
+
+pub(crate) fn set_inspector_width(editor: &mut Verification, width: f32) {
     editor.state.apply_layout(EditorLayout::Default);
     let body = node(&editor.tree(), "InspectorBody").computed_rect;
     let (path, host) = editor.state.dock_split_rects.borrow().iter()
@@ -345,11 +349,11 @@ pub(crate) fn set_narrow_inspector(editor: &mut Verification) {
         .min_by(|a, b| a.2.width.total_cmp(&b.2.width)).map(|(path, _, rect)| (path.clone(), *rect)).expect("Inspector dock split");
     let split = center(node(&editor.tree(), &format!("DockSplit_{path}")).computed_rect);
     let available = host.width - crate::dock_host::DOCK_SPLIT_PX;
-    let ratio = (available - 200. + 0.5) / available;
+    let ratio = (available - width + 0.5) / available;
     drag(editor, split, [host.x + ratio * host.width, split[1]]);
     let tree = editor.tree();
     let body = node(&tree, "InspectorBody").computed_rect;
-    assert!((200. ..= 201.).contains(&body.width), "Inspector width {}", body.width);
+    assert!((width ..= width + 1.0).contains(&body.width), "Inspector width {}", body.width);
 }
 
 pub(super) fn narrow_reopen(editor: &mut Verification, _: &Path) -> VerifyResult {
