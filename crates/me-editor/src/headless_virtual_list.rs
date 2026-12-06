@@ -26,7 +26,11 @@ pub(crate) fn run_if_requested(args: &[String]) -> Option<Result> {
     Some((|| {
         require(args.iter().any(|arg| arg == "--nographics"), "--verify-canvas-virtual-list requires --nographics")?;
         let output = args.get(index + 1).filter(|arg| !arg.starts_with("--")).ok_or("--verify-canvas-virtual-list requires an output directory")?;
-        verify(Path::new(output))
+        std::thread::scope(|scope| {
+            let worker = std::thread::Builder::new().name("canvas-virtual-list-verification".into()).stack_size(8 * 1024 * 1024);
+            worker.spawn_scoped(scope, || verify(Path::new(output)).map_err(|error| error.to_string()))?
+                .join().unwrap_or_else(|panic| std::panic::resume_unwind(panic)).map_err(Into::into)
+        })
     })())
 }
 
@@ -42,7 +46,7 @@ fn verify(output: &Path) -> Result {
         let label = format!("VL-05/{tag}");
         let result = match &fixture_error {
             Some(error) => Err(format!("fixture unavailable: {error}").into()),
-            None => run_replay(&project, tag, size),
+            None => run_replay(&project, &output, tag, size),
         };
         gate(&mut gates, &label, result);
     }
@@ -127,13 +131,17 @@ fn open(project: &Path, size: [u32; 2]) -> Result<Replay> {
     Ok(editor)
 }
 
-fn run_replay(project: &Path, tag: &str, size: [u32; 2]) -> Result {
+fn run_replay(project: &Path, output: &Path, tag: &str, size: [u32; 2]) -> Result {
     let path = project.join(PACK).join(format!("repros/events-{tag}.ron"));
     let frames = replay::load(&path)?;
     require(frames.len() == 34, "expected F00–F33")?;
     let gpu = GpuDevice::new_headless(GpuDeviceConfig::default())?;
+    let texture_limit = gpu.device.limits().max_texture_dimension_2d;
     let mut compositor = EditorCompositor::new(gpu, wgpu::TextureFormat::Rgba8UnormSrgb);
     let mut editor = open(project, size)?;
+    editor.app.world.insert_resource(crate::game_input::GameViewportMetrics { texture_limit, dpi_scale: 1.0 });
+    editor.app.world.resource_mut::<me_render::RenderPipelineAsset>().render_scale = 1.0;
+    editor.state.sync_game_slot(&mut editor.app, editor.slot);
     println!("VirtualList replay {}", json!({"host": "editor", "resolution": format!("{}x{}", size[0], size[1])}));
     for (i, frame) in frames.iter().enumerate() {
         for event in frame.events(&path)? { editor.event(event)?; }
@@ -144,7 +152,9 @@ fn run_replay(project: &Path, tag: &str, size: [u32; 2]) -> Result {
         check.virtual_list.as_ref().ok_or("missing virtual-list assertion")?.verify(&mut editor.app.world, &check.id)?;
         if !check.pixels.is_empty() {
             let image = compositor.capture_game(&mut editor.app, &mut editor.state, editor.slot)?;
-            require([image.width(), image.height()] == size, "offscreen target size mismatch")?;
+            let actual_size = [image.width(), image.height()];
+            require(actual_size == size, format!("offscreen target {actual_size:?}, expected {size:?}"))?;
+            image.save(output.join(format!("{tag}-{}.png", check.id)))?;
             for &(x, y, [r, g, b]) in &check.pixels {
                 let actual = image.get_pixel_checked(x, y).ok_or("pixel outside Game target")?.0;
                 require(actual == [r, g, b, 255], format!("{} target pixel {x},{y}: {actual:?}", check.id))?;
@@ -159,13 +169,16 @@ fn run_replay(project: &Path, tag: &str, size: [u32; 2]) -> Result {
 fn runtime_session(project: &Path) -> Result<(Replay, SceneAsset)> {
     let mut editor = open(project, [1280, 720])?;
     let baseline = load_scene_ron(&project.join(SCENE))?;
+    editor.tick()?;
     editor.click([700.0, 200.0]);
     editor.tick()?;
     editor.state.sync_game_slot(&mut editor.app, editor.slot);
     let root = replay::named(&mut editor.app.world, "Scroll_Root")?;
     let runtime = editor.app.world.resource::<CanvasRuntime>();
     let status = runtime.virtual_list_state(root).ok_or("missing virtual-list runtime state")?;
-    require(status.content_height == 599990.0 && status.active_count == 6, "10,000-row list failed to instantiate")?;
+    require(status.content_height == 599990.0 && status.active_count == 6,
+        format!("10,000-row list failed to instantiate: height={}, active={}", status.content_height, status.active_count))?;
+    require(editor.app.world.resource::<me_scene::TransactionLog>().undo_len() == 0, "runtime rows wrote to the transaction log")?;
     Ok((editor, baseline))
 }
 
@@ -174,14 +187,17 @@ fn archive(editor: &mut Replay, baseline: &SceneAsset, output: &Path, project: &
     let ron = output.join("round-trip.mscene.ron");
     let binary = output.join("round-trip.mscene.bin");
     save_scene_ron(&ron, &actual)?;
-    save_scene_bin(&binary, &load_scene_ron(&ron)?)?;
-    let reopened = load_scene_bin(&binary)?;
+    save_scene_bin(&binary, &actual)?;
     let ids = |scene: &SceneAsset| scene.entities.iter().map(|record| record.stable_id).collect::<std::collections::BTreeSet<_>>();
-    require(ids(&reopened) == ids(baseline) && reopened.entities.len() == baseline.entities.len(), "scene archive serialized virtual row instances")?;
+    for (format, reopened) in [("RON", load_scene_ron(&ron)?), ("BIN", load_scene_bin(&binary)?)] {
+        require(ids(&reopened) == ids(baseline) && reopened.entities.len() == baseline.entities.len(), format!("{format} archive serialized virtual row instances"))?;
+    }
     compare_fixture(&project.join(PACK))
 }
 
 fn stop(editor: &mut Replay, baseline: &SceneAsset) -> Result {
+    let history = editor.state.edit_transactions.as_ref().ok_or("missing archived Editor transaction log")?;
+    let depth = (history.undo_len(), history.redo_len());
     editor.click([880.0, 200.0]);
     editor.tick()?;
     editor.state.sync_game_slot(&mut editor.app, editor.slot);
@@ -193,16 +209,20 @@ fn stop(editor: &mut Replay, baseline: &SceneAsset) -> Result {
     let actual = capture_scene_document(&mut editor.app.world, &baseline.name);
     let world = &mut editor.app.world;
     require(world.query::<&VirtualListRowInstance>().iter(world).next().is_none() && actual.entities.len() == baseline.entities.len(), "Stop retained pooled rows")?;
-    require(editor.state.edit_transactions.is_some(), "Stop lost the Editor transaction log")
+    let restored = world.get_resource::<me_scene::TransactionLog>().ok_or("Stop lost the Editor transaction log")?;
+    require((restored.undo_len(), restored.redo_len()) == depth, "Stop changed the Editor transaction history")
 }
 
 fn sweep(editor: &mut Replay) -> Result {
     let owner = replay::named(&mut editor.app.world, "Scroll_Root")?;
+    let view = editor.app.world.resource::<CanvasRuntime>().frame().view().ok_or("missing sweep Game view")?;
     let bottom = 599690;
     let mut peak = (0, 0);
     for target in (0..bottom).step_by(7).chain(std::iter::once(bottom)) {
-        editor.app.world.resource_mut::<CanvasRuntime>().request_virtual_list_scroll(owner, CanvasVirtualListScroll::Offset(target as f32));
-        editor.state.sync_game_slot(&mut editor.app, editor.slot);
+        editor.app.world.resource_scope(|world, mut runtime: me_ecs::Mut<CanvasRuntime>| {
+            runtime.request_virtual_list_scroll(owner, CanvasVirtualListScroll::Offset(target as f32));
+            crate::game_input::layout_game_canvas(world, &mut runtime, view);
+        });
         let runtime = editor.app.world.resource::<CanvasRuntime>();
         let status = runtime.virtual_list_state(owner).ok_or("missing sweep virtual-list runtime state")?;
         let (active, total) = (status.active_count, status.total_row_instances);
