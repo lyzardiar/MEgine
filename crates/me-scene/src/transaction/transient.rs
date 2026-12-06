@@ -23,6 +23,7 @@ pub(super) fn validate(world: &World, op: &SceneOp) -> Result<(), TxError> {
     };
     match op {
         SceneOp::EditParticle2D { entity_bits, .. } | SceneOp::SetParticle3D { entity_bits, .. }
+        | SceneOp::SetNavMeshSurface3D { entity_bits, .. } | SceneOp::SetNavAgent3D { entity_bits, .. }
         | SceneOp::EditTrail2D { entity_bits, .. } | SceneOp::SetLineRenderer2D { entity_bits, .. } | SceneOp::SetScripts { entity_bits, .. }
         | SceneOp::SetPrefabField { entity_bits, .. } | SceneOp::RevertPrefabField { entity_bits, .. }
         | SceneOp::RevertPrefabComponent { entity_bits, .. } | SceneOp::SetSkinnedMesh3D { entity_bits, .. }
@@ -36,7 +37,7 @@ pub(super) fn validate(world: &World, op: &SceneOp) -> Result<(), TxError> {
         | SceneOp::UpdateLight2D { entity_bits, .. } | SceneOp::RemoveLight2D { entity_bits, .. }
         | SceneOp::AddShadowCaster2D { entity_bits, .. } | SceneOp::UpdateShadowCaster2D { entity_bits, .. }
         | SceneOp::RemoveShadowCaster2D { entity_bits, .. } | SceneOp::SetSpriteLightMode { entity_bits, .. }
-        | SceneOp::SetSharedSpriteSkeleton2D { entity_bits, .. } | SceneOp::SetSpriteSkin2D { entity_bits, .. }
+        | SceneOp::SetSpriteIk2D { entity_bits, .. } | SceneOp::SetSharedSpriteSkeleton2D { entity_bits, .. } | SceneOp::SetSpriteSkin2D { entity_bits, .. }
         | SceneOp::SetAudioSource { entity_bits, .. } | SceneOp::SetAudioListener { entity_bits, .. } | SceneOp::SetAudioListenerState { entity_bits, .. }
         | SceneOp::EditJoint3D { entity_bits, .. } | SceneOp::SetCompositeCollider2D { entity_bits, .. }
         | SceneOp::SetRigidBody3D { entity_bits, .. } | SceneOp::SetCollider3D { entity_bits, .. }

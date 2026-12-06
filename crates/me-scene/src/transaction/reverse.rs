@@ -1,4 +1,4 @@
-use super::{InverseOp, PatchEffects, audio_transaction, camera_follow, camera_stack, camera_stack_transaction, canvas_transaction, joint_bindings, lod_group_transaction, particle_2d_transaction, particle_3d, prefab_transaction, record_id, replace_animator_motion, restore_line_renderer_2d, script_transaction, sprite_skin_2d_transaction, trail_2d_transaction};
+use super::{InverseOp, PatchEffects, audio_transaction, camera_follow, camera_stack, camera_stack_transaction, canvas_transaction, joint_bindings, lod_group_transaction, nav_3d, particle_2d_transaction, particle_3d, prefab_transaction, record_id, replace_animator_motion, restore_line_renderer_2d, script_transaction, sprite_skin_2d_transaction, trail_2d_transaction};
 use bevy_ecs::prelude::{Entity, World};
 use crate::SceneName;
 use me_ecs::{ParentEntity, tilemap::{Grid2D, Tilemap}};
@@ -8,6 +8,7 @@ use std::collections::HashMap;
 
 pub(super) fn reverse_ops(world: &mut World, inverses: impl IntoIterator<Item = InverseOp, IntoIter: DoubleEndedIterator>, mut effects: Option<&mut PatchEffects>) -> HashMap<u64, Entity> {
     let mut remapped = HashMap::new();
+    let mut ik_targets = Vec::new();
     let mut stable_ids = HashMap::new();
     let mut pending: Vec<_> = inverses.into_iter().collect();
     while let Some(mut inverse) = pending.pop() {
@@ -22,12 +23,15 @@ pub(super) fn reverse_ops(world: &mut World, inverses: impl IntoIterator<Item = 
             }
             continue;
         }
+        if let InverseOp::RespawnRemoved(removed) = &inverse { ik_targets.push(removed.ik_target.clone()); }
         if let Some((before, restored)) = apply_inverse_op(world, inverse, effects.is_none()) {
             remapped.insert(before.to_bits(), restored);
             stable_ids.insert(record_id(world, restored), restored);
         }
     }
     stable_ids.retain(|_, &mut entity| world.get_entity(entity).is_ok());
+    super::sprite_ik_transaction::reconnect(world, &ik_targets, &stable_ids);
+    super::sprite_ik_transaction::rebind_world(world, &remapped, &stable_ids);
     joint_bindings::rebind_world(world, &remapped, &stable_ids);
     script_transaction::rebind_world_scripts(world, &remapped);
     camera_follow::rebind_world(world, &remapped);
@@ -36,6 +40,14 @@ pub(super) fn reverse_ops(world: &mut World, inverses: impl IntoIterator<Item = 
     crate::format::lod_group::rebind_world(world, &remapped);
     crate::format::composite_2d::rebind_world(world, &remapped);
     remapped
+}
+
+pub(super) fn restored_stable_ids(world: &World, handles: &HashMap<u64, Entity>) -> HashMap<u64, Entity> {
+    handles.values().copied().filter(|&entity| world.get_entity(entity).is_ok()).map(|entity| (record_id(world, entity), entity)).collect()
+}
+
+pub(super) fn rebind_entity(entities: &HashMap<u64, Entity>, entity: &mut Entity) {
+    if let Some(&new) = entities.get(&entity.to_bits()) { *entity = new; }
 }
 
 pub(super) fn apply_inverse_op(world: &mut World, inv: InverseOp, rollback: bool) -> Option<(Entity, Entity)> {
@@ -69,6 +81,8 @@ pub(super) fn apply_inverse_op(world: &mut World, inv: InverseOp, rollback: bool
         InverseOp::RestoreParticle(entity, previous) => particle_2d_transaction::restore(world, entity, previous),
         InverseOp::RestoreParticle3D(entity, previous) => particle_3d::restore(world, entity, previous.map(|value| *value)),
         InverseOp::RestoreTrail(entity, previous) => trail_2d_transaction::restore(world, entity, previous.map(|value| *value)),
+        InverseOp::RestoreNavMeshSurface3D(entity, previous) => nav_3d::restore_surface(world, entity, previous),
+        InverseOp::RestoreNavAgent3D(entity, previous) => nav_3d::restore_agent(world, entity, previous),
         InverseOp::RestoreLineRenderer2D(entity, previous) => restore_line_renderer_2d(world, entity, previous.map(|value| *value)),
         InverseOp::RestoreCanvasComponent(entity, component, added) => canvas_transaction::restore_canvas_edit(world, entity, &component, added),
         InverseOp::RestoreLightingComponent(entity, before) => before.restore(world, entity),
@@ -78,6 +92,7 @@ pub(super) fn apply_inverse_op(world: &mut World, inv: InverseOp, rollback: bool
         InverseOp::RestoreAudioSource(entity, value) => audio_transaction::restore_source(world, entity, value.as_ref()),
         InverseOp::RestoreAudioListener(entity, value) => audio_transaction::restore_listener(world, entity, value),
         InverseOp::RestoreSharedSpriteSkeleton2D(entity, value) => sprite_skin_2d_transaction::restore_shared(world, entity, value.as_ref()),
+        InverseOp::RestoreSpriteIk2D(entity, value) => super::sprite_ik_transaction::restore(world, entity, value.as_ref()),
         InverseOp::RestoreSpriteSkin2D(entity, value) => sprite_skin_2d_transaction::restore(world, entity, value.as_ref()),
         InverseOp::RestorePhysicsSettings2D(settings) => set_physics_settings_2d(world, settings),
         InverseOp::RestorePhysics3D(before) => before.restore(world),

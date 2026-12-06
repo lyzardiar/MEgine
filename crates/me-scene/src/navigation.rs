@@ -1,0 +1,53 @@
+//! Static navigation authoring, asset state and fixed-step agent integration.
+
+mod agent;
+mod bake;
+mod geometry;
+pub(crate) mod registry;
+#[cfg(test)]
+mod tests;
+
+pub use agent::*;
+pub use bake::{BakeSceneNavMeshError, bake_scene_navmesh_3d};
+pub use geometry::{NavGeometryWarning, NavGeometryWarningKind, StaticNavGeometry3D, collect_static_nav_geometry_3d};
+pub use registry::*;
+pub use me_nav::{NavBakeSettings3D, NavMesh3D, NavPathResult3D, NavPathStatus3D, NavQueryOptions3D};
+
+use bevy_ecs::{prelude::Component, schedule::{IntoScheduleConfigs, common_conditions::{any_with_component, resource_exists}}};
+use me_app::{App, PhysicsFixedUpdate, Plugin, Stage};
+use me_base::AssetGuid;
+use me_ecs::{LocalTransform, WorldTransform};
+use rkyv::{Archive, Deserialize as RkyvDeserialize, Serialize as RkyvSerialize};
+use serde::{Deserialize, Serialize};
+
+#[derive(Component, Clone, Debug, PartialEq, Serialize, Deserialize, Archive, RkyvSerialize, RkyvDeserialize)]
+#[require(LocalTransform, WorldTransform)]
+#[serde(default)]
+pub struct NavMeshSurface3D {
+    pub enabled: bool,
+    pub settings: NavBakeSettings3D,
+    pub asset_guid: Option<AssetGuid>,
+    pub asset_path: String,
+}
+
+impl Default for NavMeshSurface3D {
+    fn default() -> Self { Self { enabled: true, settings: NavBakeSettings3D::default(), asset_guid: None, asset_path: String::new() } }
+}
+
+pub type SerializedNavMeshSurface3D = NavMeshSurface3D;
+
+pub struct NavigationPlugin3D;
+
+impl Plugin for NavigationPlugin3D {
+    fn name(&self) -> &'static str { "me.navigation_3d" }
+
+    fn build(&self, app: &mut App) {
+        app.world.register_component::<NavMeshSurface3D>();
+        app.world.register_component::<NavAgent3D>();
+        app.register_type::<NavAgent3D>();
+        app.add_systems(Stage::FixedUpdate, registry::refresh_play_navmesh
+            .before(me_script::ScriptFixedUpdate).run_if(resource_exists::<registry::NavMeshLookup3D>));
+        app.add_systems(Stage::FixedUpdate, step_nav_agents_3d_system.in_set(NavAgentFixedUpdate)
+            .after(me_script::ScriptFixedUpdate).before(PhysicsFixedUpdate).run_if(any_with_component::<NavAgent3D>));
+    }
+}

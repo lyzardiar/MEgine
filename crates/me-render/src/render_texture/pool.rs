@@ -53,6 +53,13 @@ impl Entry {
 fn allocation_bytes([w, h]: [u32; 2], depth: bool) -> u64 { 4 * u64::from(w) * u64::from(h) * (2 + u64::from(depth)) }
 
 impl SceneRenderer {
+    /// Returns (resident texture bytes, reserved bindless slots) for the Render Texture pool.
+    pub fn render_texture_pool_usage(&self) -> (u64, usize) {
+        let entries = &self.render_textures.entries;
+        let bytes = entries.values().filter(|entry| entry.targets.is_some()).map(Entry::bytes).sum();
+        (bytes, entries.len())
+    }
+
     pub fn retain_render_textures(&mut self, active: &HashSet<AssetGuid>) {
         self.render_textures.auxiliary = None;
         let Some(table) = self.frame_2d.textures.as_mut() else { return; };

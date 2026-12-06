@@ -1,5 +1,7 @@
 use super::{TxError, rebind_entity, tilemap_transaction::TileNode};
 use super::script_transaction::{RemovedScriptReference, rebind_scripts};
+use super::sprite_ik_transaction::{self, RemovedIkTarget};
+use me_render::SpriteIk2D;
 use crate::format::camera_follow::{self, RemovedCameraFollows};
 use crate::format::camera_stack::{self, RemovedCameraStacks};
 use crate::format::{EntityRecord, JointComponents, JointComponents3D, capture_entity_record, spawn_record};
@@ -28,6 +30,8 @@ pub(super) struct RemovedEntity {
     navigation: Option<UiNavigation>,
     referencing_canvases: Vec<(Entity, u64)>,
     camera_follows: RemovedCameraFollows,
+    sprite_ik: Option<SpriteIk2D>,
+    pub(super) ik_target: RemovedIkTarget,
     camera_stacks: RemovedCameraStacks,
     virtual_camera_rig: Option<me_render::VirtualCameraRig2D>,
     lod_group: RemovedLodGroup,
@@ -57,6 +61,7 @@ impl RemovedEntity {
         super::reject_transient(world, entity)?;
         if world.get::<LocalTransform>(entity).is_none() { return Err(TxError::UnknownEntity(entity.to_bits())); }
         camera_follow::prepare_removal(world, entity);
+        sprite_ik_transaction::prepare_removal(world, entity);
         camera_stack::prepare_removal(world, entity);
         lod_group::prepare_removal(world, entity);
         DetachedMembers::prepare_removal(world, entity);
@@ -117,6 +122,8 @@ impl RemovedEntity {
         }
         let sync = joint_bindings::mark_targets_removed(world, &[entity]);
         let camera_follows = RemovedCameraFollows::detach(world, entity);
+        let sprite_ik = world.get::<SpriteIk2D>(entity).cloned();
+        let ik_target = RemovedIkTarget::detach(world, entity);
         let camera_stacks = RemovedCameraStacks::detach(world, entity);
         let virtual_camera_rig = world.get::<me_render::VirtualCameraRig2D>(entity).copied();
         let lod_group = RemovedLodGroup::detach(world, entity);
@@ -124,7 +131,7 @@ impl RemovedEntity {
         let composite_members = DetachedMembers::detach(world, entity);
         world.despawn(entity);
         if sync { joint_bindings::sync_runtime_3d(world); }
-        Ok(Self { entity, record, prefab, tilemap, joints, joints_3d, light_mode, ordinal, canvas, navigation, referencing_canvases, camera_follows, camera_stacks, virtual_camera_rig, lod_group, composite_member, composite_members, animation, skin_controller, animation_slots, record_id: authored_id, scroll, virtual_list, slider, scrollbar, toggle, drag_source, drop_zone, dropdown, input, referencing_controls, scripts, script_references, children })
+        Ok(Self { entity, record, prefab, tilemap, joints, joints_3d, light_mode, ordinal, canvas, navigation, referencing_canvases, camera_follows, sprite_ik, ik_target, camera_stacks, virtual_camera_rig, lod_group, composite_member, composite_members, animation, skin_controller, animation_slots, record_id: authored_id, scroll, virtual_list, slider, scrollbar, toggle, drag_source, drop_zone, dropdown, input, referencing_controls, scripts, script_references, children })
     }
 
     pub(super) fn tile_state(&self) -> (Entity, TileNode, Option<&Tilemap>, &[Entity]) {
@@ -156,6 +163,7 @@ impl RemovedEntity {
         self.joints_3d.resolve_live(world);
         self.joints_3d.insert(&mut world.entity_mut(restored));
         self.camera_follows.restore(world, restored);
+        if let Some(ik) = self.sprite_ik { world.entity_mut(restored).insert(ik); }
         self.camera_stacks.restore(world, restored);
         if let Some(rig) = self.virtual_camera_rig { world.entity_mut(restored).insert(rig); }
         self.lod_group.restore(world, restored);

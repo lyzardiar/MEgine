@@ -24,7 +24,8 @@ impl Plugin for AnimationPlugin2D {
         app.add_systems(Stage::FixedUpdate, (take_part_requests.before(me_script::ScriptFixedUpdate).before(me_script::ScriptPhysicsEvents)
             .before(me_app::PhysicsFixedUpdate).before(me_app::ParticleFixedUpdate2D),
             fixed_step.after(me_script::ScriptFixedUpdate).after(me_script::ScriptPhysicsEvents)).chain())
-            .add_systems(Stage::Animation, AnimationRuntime2D::refresh);
+            .add_systems(Stage::Animation, AnimationRuntime2D::refresh)
+            .add_systems(Stage::PostUpdate, me_render::sprite_ik::solve_sprite_ik_2d_system.after(me_ecs::propagate_transforms_system));
     }
 }
 

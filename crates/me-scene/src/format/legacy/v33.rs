@@ -14,6 +14,7 @@ use super::v11::SlotV11;
 use rkyv::{Archive, Deserialize, Serialize, rancor::Error};
 
 #[derive(Archive, Deserialize, Serialize)]
+#[cfg_attr(test, derive(serde::Deserialize))]
 enum ColliderShapeV35 {
     Cuboid { half_extents: [f32; 2] },
     Ball { radius: f32 },
@@ -22,8 +23,10 @@ enum ColliderShapeV35 {
     Polygon { vertices: Vec<[f32; 2]> },
 }
 
+// The complete five-shape layout used through MSCENE63.
 #[derive(Archive, Deserialize, Serialize)]
-struct ColliderV35 {
+#[cfg_attr(test, derive(serde::Deserialize))]
+pub(super) struct ColliderV35 {
     enabled: bool,
     shape: ColliderShapeV35,
     offset: [f32; 2],
@@ -32,6 +35,23 @@ struct ColliderV35 {
     density: f32,
     is_sensor: bool,
     collision_mask: u32,
+}
+
+#[cfg(test)]
+impl From<Collider2D> for ColliderV35 {
+    fn from(collider: Collider2D) -> Self {
+        use me_physics::ColliderShape2D;
+        let shape = match collider.shape {
+            ColliderShape2D::Cuboid { half_extents } => ColliderShapeV35::Cuboid { half_extents },
+            ColliderShape2D::Ball { radius } => ColliderShapeV35::Ball { radius },
+            ColliderShape2D::CapsuleY { half_height, radius } => ColliderShapeV35::CapsuleY { half_height, radius },
+            ColliderShape2D::CapsuleX { half_height, radius } => ColliderShapeV35::CapsuleX { half_height, radius },
+            ColliderShape2D::Polygon { vertices } => ColliderShapeV35::Polygon { vertices },
+            ColliderShape2D::Edge { .. } => panic!("Edge requires MSCENE64"),
+        };
+        Self { enabled: collider.enabled, shape, offset: collider.offset, friction: collider.friction, restitution: collider.restitution,
+            density: collider.density, is_sensor: collider.is_sensor, collision_mask: collider.collision_mask }
+    }
 }
 
 impl From<ColliderV35> for Collider2D {
@@ -369,6 +389,7 @@ fn into_current<T: Into<UiText>, P, L, C: Into<Collider2D>, S: Into<SerializedSp
             prefab_link: row.prefab_link,
             ui_mask: row.ui_mask,
             ui_text_links, sprite_mask_2d, camera_stack_2d, localized_text: None, camera_target_texture: None, ui_drag_source: None, ui_drop_zone: None, ui_virtual_list: None,
+            sprite_ik_2d: None, navmesh_surface_3d: None, nav_agent_3d: None,
         }}).collect(),
     }
 }
@@ -434,7 +455,7 @@ mod tests {
         let collider = Collider2D { shape: me_physics::ColliderShape2D::Polygon { vertices: vec![[0.0, 0.0], [2.0, 0.0], [0.5, 0.75], [0.0, 2.0]] },
             offset: [0.25, -0.5], friction: 0.75, is_sensor: true, collision_mask: 11, ..Default::default() };
         let particles = ParticleV44 { trigger_only: true, ..Default::default() };
-        let mut mainline = scene(text, Some(particles.clone()), (), Some(collider.clone()));
+        let mut mainline = scene(text, Some(particles.clone()), (), Some(ColliderV35::from(collider.clone())));
         mainline.schema_version = 35;
         let upgraded = read(b"MSCENE35", &rkyv::to_bytes::<Error>(&mainline).unwrap());
         let row = &upgraded.entities[0];
@@ -457,9 +478,9 @@ mod tests {
             TextV36::from(UiText { text: "<link=old>链接</link>".into(), rich_text: true, ..Default::default() }),
             Some(particle.clone()),
             Some(UiTextLinks { interactable: false, ..Default::default() }),
-            Some(polygon.clone()),
+            Some(ColliderV35::from(polygon.clone())),
         );
-        let mut target = scene(TextV36::from(UiText::default()), Some(ParticleV44 { trigger_only: true, ..Default::default() }), None, None::<Collider2D>);
+        let mut target = scene(TextV36::from(UiText::default()), Some(ParticleV44 { trigger_only: true, ..Default::default() }), None, None::<ColliderV35>);
         target.entities[0].stable_id = 20;
         link_scene.entities.append(&mut target.entities);
         link_scene.schema_version = 36;

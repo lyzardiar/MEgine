@@ -227,6 +227,8 @@ impl SceneRenderer {
         self.textures.upload_default_studio_environment(&self.gpu);
     }
 
+    pub fn cpu_mesh(&self, mesh_id: u32) -> Option<&crate::gizmo::PickMeshData> { self.pick_meshes.get(mesh_id as usize) }
+
     pub fn upload_mesh(&mut self, mesh: &CookedMesh) -> Option<u32> {
         let next = self.meshes.len();
         self.upload_named_mesh(format!("Mesh #{next}"), None, mesh)

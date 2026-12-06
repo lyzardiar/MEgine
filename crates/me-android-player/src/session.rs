@@ -9,7 +9,7 @@ use me_script::{ScriptHost, ScriptPlugin, ScriptSessionOptions, VfsScriptSourceL
 use crate::{BootError, BootStage, ErrorCode};
 
 pub(crate) fn add_plugins(app: &mut App) {
-    app.add_plugin(ScriptPlugin).add_plugin(AnimationPlugin2D);
+    app.add_plugin(ScriptPlugin).add_plugin(AnimationPlugin2D).add_plugin(me_scene::NavigationPlugin3D);
 }
 
 pub(crate) fn restore(world: &mut World, vfs: &Vfs, startup: &str) -> Result<(), BootError> {
