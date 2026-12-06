@@ -10,12 +10,13 @@ pub struct PressedRowIdentity {
     pub list_owner: Entity,
     pub pressed_row_key: VirtualRowKey,
     pub pressed_generation: u64,
+    pub(crate) pressed_index: usize,
 }
 
 impl PressedRowIdentity {
     pub(crate) fn capture(frame: &CanvasFrame, world: &World, pressed_entity: Entity) -> Option<Self> {
         let row = frame.virtual_row_identity(world, pressed_entity)?;
-        Some(Self { pressed_entity, row_entity: row.row_entity, list_owner: row.list_entity, pressed_row_key: row.key, pressed_generation: row.generation })
+        Some(Self { pressed_entity, row_entity: row.row_entity, list_owner: row.list_entity, pressed_row_key: row.key, pressed_generation: row.generation, pressed_index: row.index })
     }
 
     fn stale(&self, world: &World) -> bool {
@@ -117,12 +118,13 @@ impl CanvasRuntime {
     pub(crate) fn move_virtual_focus(&mut self, world: &mut World, direction: NavDirection) -> bool {
         if !matches!(direction, NavDirection::Up | NavDirection::Down) || self.input_is_composing() { return false; }
         let Some(control) = self.focused_entity() else { return false; };
+        let editing = self.focused_input() == Some(control);
         let Some(row) = self.frame.virtual_row_identity(world, control) else { return false; };
         let Some(view) = self.frame.view() else { return false; };
         if let Some(target) = self.direction_target_in_row(world, control, direction, row.row_entity)
             && self.frame.row_owners.get(&target) == Some(&row.row_entity)
         {
-            self.select_focus(world, target, false);
+            self.select_focus(world, target, editing && world.get::<UiInputField>(target).is_some());
             return true;
         }
         let navigation = world.get::<me_scene::UiNavigation>(control);
@@ -153,7 +155,7 @@ impl CanvasRuntime {
         let Some(index) = index else { return false; };
         self.request_virtual_list_scroll(row.list_entity, CanvasVirtualListScroll::Index(index, CanvasVirtualListAlign::Nearest));
         self.relayout(world, view);
-        if let Some(target) = self.virtual_control_at(world, row.list_entity, index, slot) { self.select_focus(world, target, false); }
+        if let Some(target) = self.virtual_control_at(world, row.list_entity, index, slot) { self.select_focus(world, target, editing); }
         true
     }
 

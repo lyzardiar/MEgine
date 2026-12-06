@@ -943,6 +943,7 @@ impl EditorInputController {
                 return;
             }
             let defer = crate::render_texture_actions::target_available(tree) || crate::inspector_panel::tile_inspector_actions::input::preserve_inspector_for_drag(state, &asset.path)
+                || crate::asset_db::is_prefab_asset(&asset.path) && find_named_rect(tree, crate::inspector_virtual_list_actions::TEMPLATE).is_some()
                 || preserve_atlas || crate::inspector_skinned_3d::is_model(&asset.path) || name.starts_with("Proj") && crate::canvas_ops::image_asset(&asset.path) && find_named_rect(tree, crate::inspector_particle_2d::flipbook_actions::DROP).is_some();
             self.active_drag = Some(ActiveDrag::SpriteAsset { path: asset.path, key, folder: asset.is_dir, deferred_click: defer.then_some(dbl), start: self.cursor_px, moved: false });
             if defer { return; }

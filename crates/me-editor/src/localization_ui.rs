@@ -30,7 +30,7 @@ pub(crate) fn label(tree: &mut UiTree, parent: UiNodeId, id: &str, text: &str, c
     tree.add_child(parent, node);
 }
 
-pub(crate) fn button(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, id: &str, text: &str, color: [f32; 4], enabled: bool) {
+pub(crate) fn button(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, id: &str, text: &str, color: [f32; 4], enabled: bool) -> UiNodeId {
     let node = kit::text_btn(tree, state, id, None, text, false, 23.0, true, false, if enabled { color } else { pk::MUTED });
     let style = tree.get(node).unwrap().style;
     let in_row = tree.get(parent).unwrap().style.direction == FlexDir::Row;
@@ -38,6 +38,7 @@ pub(crate) fn button(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, i
         border_width: if state.hovered == id && enabled { 1.5 } else { 1.0 }, border_color: if state.hovered == id && enabled { pk::PINK } else { pk::INPUT_BORDER }, ..style });
     if !enabled { tree.get_mut(node).unwrap().kind = WidgetKind::Panel; }
     tree.add_child(parent, node);
+    node
 }
 
 pub(crate) fn input(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, id: &str, value: &str, placeholder: &str, invalid: bool, enabled: bool) {
@@ -94,7 +95,10 @@ pub(crate) fn text_binding(tree: &mut UiTree, app: &App, state: &EditorState, pa
     button(tree, state, row, "Btn_UiTextLocClear", "Clear", pk::TEXT, editable);
     let result = resolution(world, entity);
     params(tree, state, group, world, entity, &binding, result.as_ref());
-    if let Some(result) = &result { trace(tree, state, group, world, &binding, result); }
+    if let Some(result) = &result {
+        trace(tree, state, group, world, &binding, result);
+        if result.level == 5 { missing_key_card(tree, state, parent, world, &binding, result); }
+    }
 }
 
 pub(crate) fn param_text(value: &Param) -> String {
@@ -113,7 +117,29 @@ fn params(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, world: &Worl
     }
     let missing = result.map_or(0, |value| value.missing_params.len());
     label(tree, body, "UiTextLocParamsList::heading", &format!("Parameters ({} bound · {missing} missing)", binding.params.len()), pk::HI);
+    if let Some(result) = result.filter(|result| !result.missing_params.is_empty()) {
+        button(tree, state, body, "Btn_LocParamFillAll", "[+ Bind All Missing]", pk::WARN, editable);
+        let caption = "[+ Bind]";
+        let bind_width = kit::text_btn_width(caption, false, false);
+        let message_width = (crate::insp_widgets::inspector_available_width(tree, body) - 40.0 - bind_width).max(1.0);
+        for name in result.missing_params.iter().collect::<BTreeSet<_>>() {
+            let id = format!("LocMissingParamRow_{name}");
+            let row = tree.spawn(&id, WidgetKind::Panel, UiStyle { direction: FlexDir::Row, gap: 4.0, pad: Some([6.0, 4.0, 4.0, 4.0]),
+                align_items: Some(me_ui::Align::Center), flex_shrink: 0.0, ..Default::default() });
+            tree.add_child(body, row);
+            let bar = tree.spawn(format!("{id}::bar"), WidgetKind::Panel, UiStyle { absolute_pos: Some([0.0, 0.0]), width: Some(2.0), height: Some(24.0), corner_radius: 0.0, fill_color: pk::WARN, ..Default::default() });
+            tree.add_child(row, bar);
+            let message = tree.spawn(format!("{id}::notice"), WidgetKind::Panel, UiStyle { width: Some(0.0), flex_grow: 1.0, gap: 0.0, ..Default::default() });
+            tree.add_child(row, message);
+            crate::canvas_binding_ui::wrapped_label(tree, message, &format!("{id}::message"), &format!("⚠ {{{name}}} — Unbound (renders literal \"{{{name}}}\")"), pk::WARN, message_width);
+            let bind = button(tree, state, row, &format!("Btn_LocParamBind_{name}"), caption, pk::WARN, editable);
+            let style = &mut tree.get_mut(bind).unwrap().style;
+            style.width = Some(bind_width);
+            style.flex_grow = 0.0;
+        }
+    }
     for name in keys {
+        if result.is_some_and(|result| result.missing_params.contains(&name)) { continue; }
         let row = kit::row(tree, format!("UiTextLocParam_{name}::row"), 23.0, 2.0, [0.0; 2]);
         tree.add_child(body, row);
         label(tree, row, &format!("UiTextLocParam_{name}::name"), &format!("{{{name}}}"), if active.contains(&name) { CYAN } else { pk::MUTED });
@@ -135,7 +161,6 @@ fn params(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, world: &Worl
             button(tree, state, row, &format!("Btn_LocParamBind_{name}"), "Bind", pk::WARN, editable);
         }
     }
-    if missing != 0 { button(tree, state, body, "Btn_LocParamFillAll", "Fill Missing Parameters", pk::WARN, editable); }
     let (_, open) = actions::field_value(state, "Input_LocParamNewName", "");
     if open { input(tree, state, body, "Input_LocParamNewName", "", "Parameter name", false, editable); }
     else { button(tree, state, body, "Btn_LocParamAddCustom", "+ Add Param", pk::TEXT, editable); }
@@ -161,44 +186,50 @@ fn trace(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, world: &World
         button(tree, state, body, "Btn_LocTraceFillLocale", &format!("Translate {}…", actions::locale(world)), CYAN, !state.is_playing);
         if result.level == 2 { button(tree, state, body, "Btn_LocTraceOpenSettings", "Chain Settings", pk::TEXT, true); }
     }
-    if result.level == 5 {
-        let searched = actions::catalog(world).map_or_else(Vec::new, |catalog| {
-            let specified = binding.table.as_ref();
-            let matched = catalog.entry(specified, binding.entry_id, &binding.key).map(|(source, _)| source.path.as_str());
-            let mut searched = Vec::new();
-            for reference in specified.map_or(catalog.settings.tables.as_slice(), std::slice::from_ref) {
-                let source = catalog.tables.resolve(reference);
-                searched.push((reference, source));
-                if source.is_some_and(|source| Some(source.path.as_str()) == matched) { break; }
-            }
-            searched
+}
+
+fn missing_key_card(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, world: &World, binding: &Binding, result: &Resolution) {
+    let searched = actions::catalog(world).map_or_else(Vec::new, |catalog| {
+        let specified = binding.table.as_ref();
+        let matched = catalog.entry(specified, binding.entry_id, &binding.key).map(|(source, _)| source.path.as_str());
+        let mut searched = Vec::new();
+        for reference in specified.map_or(catalog.settings.tables.as_slice(), std::slice::from_ref) {
+            let source = catalog.tables.resolve(reference);
+            searched.push((reference, source));
+            if source.is_some_and(|source| Some(source.path.as_str()) == matched) { break; }
+        }
+        searched
+    });
+    let broken = binding.table.is_some() && searched.first().is_some_and(|(_, source)| source.is_none());
+    let error = column(tree, parent, if broken { "UiTextBrokenTableCard" } else { "UiTextMissingKeyCard" }, [0.165, 0.086, 0.098, 1.0]);
+    let style = tree.get(error).unwrap().style;
+    tree.set_style(error, UiStyle { pad: Some([6.0; 4]), ..style });
+    let bar = tree.spawn("UiTextMissingKeyCard::bar", WidgetKind::Panel, UiStyle { absolute_pos: Some([0.0, 0.0]), width: Some(2.0), height: Some(24.0), corner_radius: 0.0, fill_color: pk::ERR, ..Default::default() });
+    tree.add_child(error, bar);
+    label(tree, error, "UiTextMissingKeyCard::key", &result.key, pk::ERR);
+    let scope = if binding.table.is_some() { "Searched: Specified table" }
+        else if searched.is_empty() { "Searched: No project tables" } else { "Searched: Project table order" };
+    label(tree, error, "UiTextMissingKeyCard::scope", scope, pk::TEXT);
+    for (index, (reference, source)) in searched.iter().enumerate() {
+        let name = source.map_or_else(|| {
+            if !reference.path.is_empty() { format!("Missing: {}", reference.path) }
+            else if let Some(guid) = reference.guid { format!("Missing: {guid}") }
+            else { "Missing: Empty table reference".into() }
+        }, |source| {
+            if source.table.table_name.is_empty() { source.path.clone() } else { source.table.table_name.clone() }
         });
-        let broken = binding.table.is_some() && searched.first().is_some_and(|(_, source)| source.is_none());
-        let error = column(tree, body, if broken { "UiTextBrokenTableCard" } else { "UiTextMissingKeyCard" }, background);
-        let bar = tree.spawn("UiTextMissingKeyCard::bar", WidgetKind::Panel, UiStyle { absolute_pos: Some([0.0, 0.0]), width: Some(2.0), height: Some(24.0), corner_radius: 0.0, fill_color: pk::ERR, ..Default::default() });
-        tree.add_child(error, bar);
-        label(tree, error, "UiTextMissingKeyCard::key", &result.key, pk::ERR);
-        let scope = if binding.table.is_some() { "Searched: Specified table" }
-            else if searched.is_empty() { "Searched: No project tables" } else { "Searched: Project table order" };
-        label(tree, error, "UiTextMissingKeyCard::scope", scope, pk::TEXT);
-        for (index, (reference, source)) in searched.iter().enumerate() {
-            let name = source.map_or_else(|| {
-                if !reference.path.is_empty() { format!("Missing: {}", reference.path) }
-                else if let Some(guid) = reference.guid { format!("Missing: {guid}") }
-                else { "Missing: Empty table reference".into() }
-            }, |source| {
-                if source.table.table_name.is_empty() { source.path.clone() } else { source.table.table_name.clone() }
-            });
-            label(tree, error, &format!("UiTextMissingKeyCard::table{index}"), &format!("{}. {name}", index + 1), pk::MUTED);
-        }
-        if broken {
-            button(tree, state, error, "Btn_LocRelinkTable", "Relink String Table…", pk::ERR, !state.is_playing);
-            button(tree, state, error, "Btn_LocUseAutoTables", "Use Project Auto Order", pk::TEXT, !state.is_playing);
-        } else {
-            button(tree, state, error, "Btn_LocRelinkExistingKey", "Pick Existing Key…", pk::TEXT, !state.is_playing);
-            button(tree, state, error, "Btn_LocCreateMissingEntry", "Create Missing Entry", pk::ERR, !state.is_playing && string_table::valid_entry_key(&result.key));
-            button(tree, state, error, "Btn_LocOpenTargetTable", "Open Table", pk::TEXT, true);
-        }
+        label(tree, error, &format!("UiTextMissingKeyCard::table{index}"), &format!("{}. {name}", index + 1), pk::MUTED);
+    }
+    let broken_repairs = [("Btn_LocRelinkTable", "Relink String Table…", pk::ERR, !state.is_playing), ("Btn_LocUseAutoTables", "Use Project Auto Order", pk::TEXT, !state.is_playing)];
+    let missing_repairs = [("Btn_LocRelinkExistingKey", "Pick Existing Key…", pk::TEXT, !state.is_playing),
+        ("Btn_LocCreateMissingEntry", "Create Missing Entry", pk::ERR, !state.is_playing && string_table::valid_entry_key(&result.key)),
+        ("Btn_LocOpenTargetTable", "Open Table", pk::TEXT, true)];
+    let repairs = if broken { broken_repairs.as_slice() } else { missing_repairs.as_slice() };
+    for &(id, text, color, enabled) in repairs {
+        button(tree, state, error, id, text, color, enabled);
+        let child = *tree.get(error).unwrap().children.last().unwrap();
+        let style = tree.get(child).unwrap().style;
+        tree.set_style(child, UiStyle { height: Some(24.0), ..style });
     }
 }
 

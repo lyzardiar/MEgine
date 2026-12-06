@@ -174,5 +174,6 @@ impl EditorState {
     }
 }
 
-#[cfg(test)]
+#[allow(dead_code, unused_imports)]
 mod tests;
+pub(crate) use tests::reverse_tab_fixed_steps_and_lifecycle_replay;
