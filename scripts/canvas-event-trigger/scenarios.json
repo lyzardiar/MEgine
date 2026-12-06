@@ -1,0 +1,1324 @@
+{
+  "version": 1,
+  "scene": {
+    "targetPx": [
+      320,
+      180
+    ],
+    "dpi": 1,
+    "firstSelected": null,
+    "rectConvention": "left/top inclusive; right/bottom exclusive",
+    "points": {
+      "a": [
+        90,
+        40
+      ],
+      "b": [
+        110,
+        40
+      ],
+      "c": [
+        220,
+        40
+      ],
+      "d": [
+        40,
+        140
+      ],
+      "z": [
+        300,
+        150
+      ]
+    },
+    "nodes": {
+      "A": {
+        "rect": [
+          20,
+          20,
+          160,
+          100
+        ],
+        "type": "Image",
+        "clickToFocus": true
+      },
+      "B": {
+        "rect": [
+          80,
+          20,
+          180,
+          100
+        ],
+        "clip": [
+          100,
+          20,
+          180,
+          100
+        ],
+        "clipRaycast": false,
+        "type": "Image",
+        "clickToFocus": true
+      },
+      "C": {
+        "rect": [
+          200,
+          20,
+          260,
+          60
+        ],
+        "type": "Button",
+        "navigation": true,
+        "onClick": "C.onClick"
+      },
+      "D": {
+        "rect": [
+          20,
+          120,
+          100,
+          160
+        ],
+        "type": "Image",
+        "parent": "vertical ScrollRect",
+        "dragThresholdPx": 6,
+        "scrollable": true
+      }
+    },
+    "listeners": "Each A/B/C/D event has one independent active script slot; slotId is <source>.<kind>, method is on<kind>."
+  },
+  "cases": [
+    {
+      "case": "ET-01-main",
+      "reset": true,
+      "setup": {},
+      "steps": [
+        {
+          "step": 0,
+          "scope": "shared",
+          "action": "Down(z)"
+        },
+        {
+          "step": 1,
+          "scope": "shared",
+          "action": "Up(z)"
+        },
+        {
+          "step": 2,
+          "scope": "shared",
+          "action": "Move(z)"
+        },
+        {
+          "step": 3,
+          "scope": "shared",
+          "action": "Move(a)"
+        },
+        {
+          "step": 4,
+          "scope": "shared",
+          "action": "Move(a)"
+        },
+        {
+          "step": 5,
+          "scope": "shared",
+          "action": "Down(a)"
+        },
+        {
+          "step": 6,
+          "scope": "shared",
+          "action": "Up(a)"
+        },
+        {
+          "step": 7,
+          "scope": "shared",
+          "action": "Move(b)"
+        },
+        {
+          "step": 8,
+          "scope": "shared",
+          "action": "Down(b)"
+        },
+        {
+          "step": 9,
+          "scope": "shared",
+          "action": "Up(b)"
+        },
+        {
+          "step": 10,
+          "scope": "shared",
+          "action": "Move(z)"
+        },
+        {
+          "step": 11,
+          "scope": "shared",
+          "action": "Down(z)"
+        },
+        {
+          "step": 12,
+          "scope": "shared",
+          "action": "Up(z)"
+        }
+      ]
+    },
+    {
+      "case": "ET-01-blocked",
+      "reset": true,
+      "setup": {
+        "blocker": {
+          "above": "B",
+          "raycast": true,
+          "listeners": []
+        }
+      },
+      "steps": [
+        {
+          "step": 0,
+          "scope": "shared",
+          "action": "Down(z)"
+        },
+        {
+          "step": 1,
+          "scope": "shared",
+          "action": "Up(z)"
+        },
+        {
+          "step": 2,
+          "scope": "shared",
+          "action": "Move(b)"
+        },
+        {
+          "step": 3,
+          "scope": "shared",
+          "action": "Down(b)"
+        },
+        {
+          "step": 4,
+          "scope": "shared",
+          "action": "Up(b)"
+        }
+      ]
+    },
+    {
+      "case": "ET-01-unblocked",
+      "reset": true,
+      "setup": {
+        "blocker": {
+          "above": "B",
+          "raycast": false,
+          "listeners": []
+        }
+      },
+      "steps": [
+        {
+          "step": 0,
+          "scope": "shared",
+          "action": "Down(z)"
+        },
+        {
+          "step": 1,
+          "scope": "shared",
+          "action": "Up(z)"
+        },
+        {
+          "step": 2,
+          "scope": "shared",
+          "action": "Move(b)"
+        },
+        {
+          "step": 3,
+          "scope": "shared",
+          "action": "Down(b)"
+        },
+        {
+          "step": 4,
+          "scope": "shared",
+          "action": "Up(b)"
+        }
+      ]
+    },
+    {
+      "case": "ET-02-return",
+      "reset": true,
+      "setup": {},
+      "steps": [
+        {
+          "step": 0,
+          "scope": "shared",
+          "action": "Down(z)"
+        },
+        {
+          "step": 1,
+          "scope": "shared",
+          "action": "Up(z)"
+        },
+        {
+          "step": 2,
+          "scope": "shared",
+          "action": "Move(a)"
+        },
+        {
+          "step": 3,
+          "scope": "shared",
+          "action": "Down(a)"
+        },
+        {
+          "step": 4,
+          "scope": "shared",
+          "action": "Move(z)"
+        },
+        {
+          "step": 5,
+          "scope": "shared",
+          "action": "Move(a)"
+        },
+        {
+          "step": 6,
+          "scope": "shared",
+          "action": "Up(a)"
+        }
+      ]
+    },
+    {
+      "case": "ET-02-outside",
+      "reset": true,
+      "setup": {},
+      "steps": [
+        {
+          "step": 0,
+          "scope": "shared",
+          "action": "Down(z)"
+        },
+        {
+          "step": 1,
+          "scope": "shared",
+          "action": "Up(z)"
+        },
+        {
+          "step": 2,
+          "scope": "shared",
+          "action": "Move(b)"
+        },
+        {
+          "step": 3,
+          "scope": "shared",
+          "action": "Down(b)"
+        },
+        {
+          "step": 4,
+          "scope": "shared",
+          "action": "Move(z)"
+        },
+        {
+          "step": 5,
+          "scope": "shared",
+          "action": "Up(z)"
+        }
+      ]
+    },
+    {
+      "case": "ET-03-scroll",
+      "reset": true,
+      "setup": {},
+      "steps": [
+        {
+          "step": 0,
+          "scope": "shared",
+          "action": "Down(z)"
+        },
+        {
+          "step": 1,
+          "scope": "shared",
+          "action": "Up(z)"
+        },
+        {
+          "step": 2,
+          "scope": "shared",
+          "action": "Move(d)"
+        },
+        {
+          "step": 3,
+          "scope": "shared",
+          "action": "Down(d)"
+        },
+        {
+          "step": 4,
+          "scope": "shared",
+          "action": "Move(40,134)"
+        },
+        {
+          "step": 5,
+          "scope": "shared",
+          "action": "Up(40,134)"
+        }
+      ]
+    },
+    {
+      "case": "ET-03-disable",
+      "reset": true,
+      "setup": {},
+      "steps": [
+        {
+          "step": 0,
+          "scope": "shared",
+          "action": "Down(z)"
+        },
+        {
+          "step": 1,
+          "scope": "shared",
+          "action": "Up(z)"
+        },
+        {
+          "step": 2,
+          "scope": "shared",
+          "action": "Move(a)"
+        },
+        {
+          "step": 3,
+          "scope": "shared",
+          "action": "Down(a)"
+        },
+        {
+          "step": 4,
+          "scope": "shared",
+          "action": "Disable(A)+Sync"
+        },
+        {
+          "step": 5,
+          "scope": "shared",
+          "action": "Up(a)"
+        }
+      ]
+    },
+    {
+      "case": "ET-03-destroy",
+      "reset": true,
+      "setup": {},
+      "steps": [
+        {
+          "step": 0,
+          "scope": "shared",
+          "action": "Down(z)"
+        },
+        {
+          "step": 1,
+          "scope": "shared",
+          "action": "Up(z)"
+        },
+        {
+          "step": 2,
+          "scope": "shared",
+          "action": "Move(a)"
+        },
+        {
+          "step": 3,
+          "scope": "shared",
+          "action": "Down(a)"
+        },
+        {
+          "step": 4,
+          "scope": "shared",
+          "action": "Destroy(A)+Sync"
+        },
+        {
+          "step": 5,
+          "scope": "shared",
+          "action": "Up(a)"
+        }
+      ]
+    },
+    {
+      "case": "ET-04",
+      "reset": true,
+      "setup": {
+        "navigationCandidates": [
+          "C"
+        ]
+      },
+      "steps": [
+        {
+          "step": 0,
+          "scope": "shared",
+          "action": "Down(z)"
+        },
+        {
+          "step": 1,
+          "scope": "shared",
+          "action": "Up(z)"
+        },
+        {
+          "step": 2,
+          "scope": "shared",
+          "action": "Move(c)"
+        },
+        {
+          "step": 3,
+          "scope": "shared",
+          "action": "Down(c)"
+        },
+        {
+          "step": 4,
+          "scope": "shared",
+          "action": "Up(c)"
+        },
+        {
+          "step": 5,
+          "scope": "shared",
+          "action": "Down(c)"
+        },
+        {
+          "step": 6,
+          "scope": "shared",
+          "action": "Up(c)"
+        },
+        {
+          "step": 7,
+          "scope": "shared",
+          "action": "EnterDown"
+        },
+        {
+          "step": 8,
+          "scope": "shared",
+          "action": "EnterUp"
+        },
+        {
+          "step": 9,
+          "scope": "shared",
+          "action": "Move(b)"
+        },
+        {
+          "step": 10,
+          "scope": "shared",
+          "action": "Down(b)"
+        },
+        {
+          "step": 11,
+          "scope": "shared",
+          "action": "Up(b)"
+        },
+        {
+          "step": 12,
+          "scope": "shared",
+          "action": "Tab"
+        }
+      ]
+    },
+    {
+      "case": "ET-05-slot-deleted",
+      "reset": true,
+      "setup": {
+        "A.PointerClick": [
+          "S1",
+          "S2",
+          "S3"
+        ],
+        "S2": "slot-deleted"
+      },
+      "steps": [
+        {
+          "step": 0,
+          "scope": "shared",
+          "action": "Down(z)"
+        },
+        {
+          "step": 1,
+          "scope": "shared",
+          "action": "Up(z)"
+        },
+        {
+          "step": 2,
+          "scope": "shared",
+          "action": "Down(a)"
+        },
+        {
+          "step": 3,
+          "scope": "shared",
+          "action": "Up(a)"
+        },
+        {
+          "step": 4,
+          "scope": "shared",
+          "action": "Down(a)"
+        },
+        {
+          "step": 5,
+          "scope": "shared",
+          "action": "Up(a)"
+        }
+      ]
+    },
+    {
+      "case": "ET-05-slot-disabled",
+      "reset": true,
+      "setup": {
+        "A.PointerClick": [
+          "S1",
+          "S2",
+          "S3"
+        ],
+        "S2": "slot-disabled"
+      },
+      "steps": [
+        {
+          "step": 0,
+          "scope": "shared",
+          "action": "Down(z)"
+        },
+        {
+          "step": 1,
+          "scope": "shared",
+          "action": "Up(z)"
+        },
+        {
+          "step": 2,
+          "scope": "shared",
+          "action": "Down(a)"
+        },
+        {
+          "step": 3,
+          "scope": "shared",
+          "action": "Up(a)"
+        },
+        {
+          "step": 4,
+          "scope": "shared",
+          "action": "Down(a)"
+        },
+        {
+          "step": 5,
+          "scope": "shared",
+          "action": "Up(a)"
+        }
+      ]
+    },
+    {
+      "case": "ET-05-method-missing",
+      "reset": true,
+      "setup": {
+        "A.PointerClick": [
+          "S1",
+          "S2",
+          "S3"
+        ],
+        "S2": "method-missing"
+      },
+      "steps": [
+        {
+          "step": 0,
+          "scope": "shared",
+          "action": "Down(z)"
+        },
+        {
+          "step": 1,
+          "scope": "shared",
+          "action": "Up(z)"
+        },
+        {
+          "step": 2,
+          "scope": "shared",
+          "action": "Down(a)"
+        },
+        {
+          "step": 3,
+          "scope": "shared",
+          "action": "Up(a)"
+        },
+        {
+          "step": 4,
+          "scope": "shared",
+          "action": "Down(a)"
+        },
+        {
+          "step": 5,
+          "scope": "shared",
+          "action": "Up(a)"
+        }
+      ]
+    },
+    {
+      "case": "ET-05-slot-faulted",
+      "reset": true,
+      "setup": {
+        "A.PointerClick": [
+          "S1",
+          "S2",
+          "S3"
+        ],
+        "S2": "slot-faulted"
+      },
+      "steps": [
+        {
+          "step": 0,
+          "scope": "shared",
+          "action": "Down(z)"
+        },
+        {
+          "step": 1,
+          "scope": "shared",
+          "action": "Up(z)"
+        },
+        {
+          "step": 2,
+          "scope": "shared",
+          "action": "Down(a)"
+        },
+        {
+          "step": 3,
+          "scope": "shared",
+          "action": "Up(a)"
+        },
+        {
+          "step": 4,
+          "scope": "shared",
+          "action": "Down(a)"
+        },
+        {
+          "step": 5,
+          "scope": "shared",
+          "action": "Up(a)"
+        }
+      ]
+    },
+    {
+      "case": "ET-05-target-deleted",
+      "reset": true,
+      "setup": {
+        "A.PointerClick": [
+          "S1",
+          "S2",
+          "S3"
+        ],
+        "S2": "target-deleted"
+      },
+      "steps": [
+        {
+          "step": 0,
+          "scope": "shared",
+          "action": "Down(z)"
+        },
+        {
+          "step": 1,
+          "scope": "shared",
+          "action": "Up(z)"
+        },
+        {
+          "step": 2,
+          "scope": "shared",
+          "action": "Down(a)"
+        },
+        {
+          "step": 3,
+          "scope": "shared",
+          "action": "Up(a)"
+        },
+        {
+          "step": 4,
+          "scope": "shared",
+          "action": "Down(a)"
+        },
+        {
+          "step": 5,
+          "scope": "shared",
+          "action": "Up(a)"
+        }
+      ]
+    },
+    {
+      "case": "ET-05-valid",
+      "reset": true,
+      "setup": {
+        "A.PointerClick": [
+          "S1",
+          "S2",
+          "S3"
+        ]
+      },
+      "steps": [
+        {
+          "step": 0,
+          "scope": "shared",
+          "action": "Down(z)"
+        },
+        {
+          "step": 1,
+          "scope": "shared",
+          "action": "Up(z)"
+        },
+        {
+          "step": 2,
+          "scope": "shared",
+          "action": "Down(a)"
+        },
+        {
+          "step": 3,
+          "scope": "shared",
+          "action": "Up(a)"
+        }
+      ]
+    },
+    {
+      "case": "ET-05-throw",
+      "reset": true,
+      "setup": {
+        "A.PointerClick": [
+          "S1",
+          "S2",
+          "S3"
+        ],
+        "S2": "throw-first-call"
+      },
+      "steps": [
+        {
+          "step": 0,
+          "scope": "shared",
+          "action": "Down(z)"
+        },
+        {
+          "step": 1,
+          "scope": "shared",
+          "action": "Up(z)"
+        },
+        {
+          "step": 2,
+          "scope": "shared",
+          "action": "Down(a)"
+        },
+        {
+          "step": 3,
+          "scope": "shared",
+          "action": "Up(a)"
+        }
+      ]
+    },
+    {
+      "case": "ET-06-authoring",
+      "reset": true,
+      "setup": {
+        "copy": "editable-no-A-trigger"
+      },
+      "steps": [
+        {
+          "step": 0,
+          "scope": "editor",
+          "action": "AddTrigger(A)"
+        },
+        {
+          "step": 1,
+          "scope": "editor",
+          "action": "SetClickToFocus(A,true)"
+        },
+        {
+          "step": 2,
+          "scope": "editor",
+          "action": "AddClick(S1)"
+        },
+        {
+          "step": 3,
+          "scope": "editor",
+          "action": "AddClick(S3)"
+        },
+        {
+          "step": 4,
+          "scope": "editor",
+          "action": "Move(S3,before S1)"
+        },
+        {
+          "step": 5,
+          "scope": "editor",
+          "action": "Undo"
+        },
+        {
+          "step": 6,
+          "scope": "editor",
+          "action": "Redo"
+        },
+        {
+          "step": 7,
+          "scope": "editor",
+          "action": "DeleteSlot(S3)"
+        },
+        {
+          "step": 8,
+          "scope": "editor",
+          "action": "Undo"
+        },
+        {
+          "step": 9,
+          "scope": "editor",
+          "action": "SaveReopen"
+        },
+        {
+          "step": 10,
+          "scope": "editor",
+          "action": "Cook"
+        }
+      ]
+    },
+    {
+      "case": "ET-06-saved",
+      "reset": true,
+      "setup": {
+        "source": "ET-06 saved copy",
+        "A.PointerClick": [
+          "S3",
+          "S1"
+        ]
+      },
+      "steps": [
+        {
+          "step": 0,
+          "scope": "shared",
+          "action": "Down(z)"
+        },
+        {
+          "step": 1,
+          "scope": "shared",
+          "action": "Up(z)"
+        },
+        {
+          "step": 2,
+          "scope": "shared",
+          "action": "Down(a)"
+        },
+        {
+          "step": 3,
+          "scope": "shared",
+          "action": "Up(a)"
+        }
+      ]
+    },
+    {
+      "case": "ET-06-cooked",
+      "reset": true,
+      "setup": {
+        "source": "ET-06 cooked copy",
+        "A.PointerClick": [
+          "S3",
+          "S1"
+        ]
+      },
+      "steps": [
+        {
+          "step": 0,
+          "scope": "shared",
+          "action": "Down(z)"
+        },
+        {
+          "step": 1,
+          "scope": "shared",
+          "action": "Up(z)"
+        },
+        {
+          "step": 2,
+          "scope": "shared",
+          "action": "Down(a)"
+        },
+        {
+          "step": 3,
+          "scope": "shared",
+          "action": "Up(a)"
+        }
+      ]
+    },
+    {
+      "case": "ET-06-missing",
+      "reset": true,
+      "setup": {
+        "source": "persisted missing S3",
+        "A.PointerClick": [
+          "S3",
+          "S1"
+        ]
+      },
+      "steps": [
+        {
+          "step": 0,
+          "scope": "shared",
+          "action": "Down(z)"
+        },
+        {
+          "step": 1,
+          "scope": "shared",
+          "action": "Up(z)"
+        },
+        {
+          "step": 2,
+          "scope": "shared",
+          "action": "Down(a)"
+        },
+        {
+          "step": 3,
+          "scope": "shared",
+          "action": "Up(a)"
+        },
+        {
+          "step": 4,
+          "scope": "shared",
+          "action": "ReplaceS3WithSameName"
+        },
+        {
+          "step": 5,
+          "scope": "shared",
+          "action": "Down(a)"
+        },
+        {
+          "step": 6,
+          "scope": "shared",
+          "action": "Up(a)"
+        }
+      ]
+    },
+    {
+      "case": "ET-06-legacy-ron",
+      "reset": true,
+      "setup": {
+        "source": "historical ron"
+      },
+      "steps": [
+        {
+          "step": 0,
+          "scope": "shared",
+          "action": "Down(z)"
+        },
+        {
+          "step": 1,
+          "scope": "shared",
+          "action": "Up(z)"
+        },
+        {
+          "step": 2,
+          "scope": "shared",
+          "action": "Move(c)"
+        },
+        {
+          "step": 3,
+          "scope": "shared",
+          "action": "Down(c)"
+        },
+        {
+          "step": 4,
+          "scope": "shared",
+          "action": "Up(c)"
+        }
+      ]
+    },
+    {
+      "case": "ET-06-legacy-binary",
+      "reset": true,
+      "setup": {
+        "source": "historical binary"
+      },
+      "steps": [
+        {
+          "step": 0,
+          "scope": "shared",
+          "action": "Down(z)"
+        },
+        {
+          "step": 1,
+          "scope": "shared",
+          "action": "Up(z)"
+        },
+        {
+          "step": 2,
+          "scope": "shared",
+          "action": "Move(c)"
+        },
+        {
+          "step": 3,
+          "scope": "shared",
+          "action": "Down(c)"
+        },
+        {
+          "step": 4,
+          "scope": "shared",
+          "action": "Up(c)"
+        }
+      ]
+    },
+    {
+      "case": "ET-07-focus-loss",
+      "reset": true,
+      "setup": {},
+      "steps": [
+        {
+          "step": 0,
+          "scope": "shared",
+          "action": "Down(z)"
+        },
+        {
+          "step": 1,
+          "scope": "shared",
+          "action": "Up(z)"
+        },
+        {
+          "step": 2,
+          "scope": "shared",
+          "action": "Move(a)"
+        },
+        {
+          "step": 3,
+          "scope": "shared",
+          "action": "Down(a)"
+        },
+        {
+          "step": 4,
+          "scope": "shared",
+          "action": "Up(a)"
+        },
+        {
+          "step": 5,
+          "scope": "shared",
+          "action": "Down(a)"
+        },
+        {
+          "step": 6,
+          "scope": "shared",
+          "action": "Focused(false)"
+        },
+        {
+          "step": 7,
+          "scope": "shared",
+          "action": "Up(a)"
+        },
+        {
+          "step": 8,
+          "scope": "shared",
+          "action": "Focused(true)"
+        },
+        {
+          "step": 9,
+          "scope": "shared",
+          "action": "Down(z)"
+        },
+        {
+          "step": 10,
+          "scope": "shared",
+          "action": "Up(z)"
+        },
+        {
+          "step": 11,
+          "scope": "shared",
+          "action": "Down(a)"
+        },
+        {
+          "step": 12,
+          "scope": "shared",
+          "action": "Up(a)"
+        }
+      ]
+    },
+    {
+      "case": "ET-07-pause",
+      "reset": true,
+      "setup": {},
+      "steps": [
+        {
+          "step": 0,
+          "scope": "editor",
+          "action": "Down(z)"
+        },
+        {
+          "step": 1,
+          "scope": "editor",
+          "action": "Up(z)"
+        },
+        {
+          "step": 2,
+          "scope": "editor",
+          "action": "Move(a)"
+        },
+        {
+          "step": 3,
+          "scope": "editor",
+          "action": "Down(a)"
+        },
+        {
+          "step": 4,
+          "scope": "editor",
+          "action": "Up(a)"
+        },
+        {
+          "step": 5,
+          "scope": "editor",
+          "action": "Down(a)"
+        },
+        {
+          "step": 6,
+          "scope": "editor",
+          "action": "Pause"
+        },
+        {
+          "step": 7,
+          "scope": "editor",
+          "action": "Up(a)"
+        },
+        {
+          "step": 8,
+          "scope": "editor",
+          "action": "Resume"
+        },
+        {
+          "step": 9,
+          "scope": "editor",
+          "action": "Up(a)"
+        }
+      ]
+    },
+    {
+      "case": "ET-07-freeze",
+      "reset": true,
+      "setup": {},
+      "steps": [
+        {
+          "step": 0,
+          "scope": "editor",
+          "action": "Down(z)"
+        },
+        {
+          "step": 1,
+          "scope": "editor",
+          "action": "Up(z)"
+        },
+        {
+          "step": 2,
+          "scope": "editor",
+          "action": "Move(a)"
+        },
+        {
+          "step": 3,
+          "scope": "editor",
+          "action": "Down(a)"
+        },
+        {
+          "step": 4,
+          "scope": "editor",
+          "action": "Up(a)"
+        },
+        {
+          "step": 5,
+          "scope": "editor",
+          "action": "Down(a)"
+        },
+        {
+          "step": 6,
+          "scope": "editor",
+          "action": "Freeze"
+        },
+        {
+          "step": 7,
+          "scope": "editor",
+          "action": "Up(a)"
+        },
+        {
+          "step": 8,
+          "scope": "editor",
+          "action": "Resume"
+        },
+        {
+          "step": 9,
+          "scope": "editor",
+          "action": "Up(a)"
+        }
+      ]
+    },
+    {
+      "case": "ET-07-editor-session",
+      "reset": true,
+      "setup": {
+        "firstSelected": "C",
+        "A.clickToFocus": false
+      },
+      "steps": [
+        {
+          "step": 0,
+          "scope": "editor",
+          "action": "EditMove(a)"
+        },
+        {
+          "step": 1,
+          "scope": "editor",
+          "action": "EditDown(a)"
+        },
+        {
+          "step": 2,
+          "scope": "editor",
+          "action": "EditUp(a)"
+        },
+        {
+          "step": 3,
+          "scope": "editor",
+          "action": "PlayFirstFrame"
+        },
+        {
+          "step": 4,
+          "scope": "editor",
+          "action": "Down(a)"
+        },
+        {
+          "step": 5,
+          "scope": "editor",
+          "action": "Stop"
+        },
+        {
+          "step": 6,
+          "scope": "editor",
+          "action": "PlayFirstFrame"
+        }
+      ]
+    },
+    {
+      "case": "ET-07-player-first-frame",
+      "reset": true,
+      "setup": {
+        "firstSelected": "C",
+        "A.clickToFocus": false
+      },
+      "steps": [
+        {
+          "step": 0,
+          "scope": "shared",
+          "action": "PlayerFirstFrame"
+        }
+      ]
+    },
+    {
+      "case": "ET-08",
+      "reset": true,
+      "setup": {},
+      "steps": [
+        {
+          "step": 0,
+          "scope": "shared",
+          "action": "Down(z)"
+        },
+        {
+          "step": 1,
+          "scope": "shared",
+          "action": "Up(z)"
+        },
+        {
+          "step": 2,
+          "scope": "shared",
+          "action": "Down(a)"
+        },
+        {
+          "step": 3,
+          "scope": "shared",
+          "action": "Up(a)"
+        },
+        {
+          "step": 4,
+          "scope": "shared",
+          "action": "Disable(A)+SetBClipLeft(80)+Sync"
+        },
+        {
+          "step": 5,
+          "scope": "shared",
+          "action": "Sync"
+        },
+        {
+          "step": 6,
+          "scope": "shared",
+          "action": "Sync"
+        }
+      ]
+    }
+  ]
+}
