@@ -115,3 +115,9 @@
 | editor-invalid-tall.png | `33905477897404de7370913c19bf11c1f2c3f4967980eac362aa12d3f54ba20d` |
 
 `task_db449359` 可在制作人签收后复用上述冻结 Editor、已通过的 Game 帧、三个静态参考画幅及 InvalidWeights 挂起原帧。待定向证据仍按上表登记。
+
+### 本轮复核（主线 d2d3033）
+
+复核 `origin/rewrite/v2` 为 `d2d30330ed773b95831e43d25a2607dee3c1aa40`；`git diff ba47efd origin/rewrite/v2 --name-only -- crates/me-editor/src/headless_ik_2d crates/me-editor/src/headless_ik_2d.rs` 退出 0 且无输出，现有专用无头回放入口未变化，未发现含上述缺项探针的同批冻结候选。按指定继续引用 `ba47efd`，不重复构建或重复执行输入未变化的测试。`Get-FileHash -Algorithm SHA256` 退出 0：候选清单 `5829f16c2fa927fb98af4420eb492a02c029ea30228e438bd1f99b14c325d892`，Editor、Player 及上述三份返工报告均与原登记指纹一致；证据路径和原测试退出码见前文。主线与固定候选不同，本记录不将旧候选结论推广至新主线。
+
+原生 Alt+Tab（UE §5.2）：**未实测**。已通过的无头失焦取消见 IK-UE-09；原生切换需要前台窗口及系统按键，与本单后台无头、禁止抢占焦点及注入全局键鼠的约束冲突。作者操作及修复按钮、三档展开 200 px Inspector 原帧和几何、历史归档逐实体补空与脏标仍缺上述探针断言，不作为通过项；Editor InvalidWeights、排序光照及历史档案解码与渲染分项沿用前述实测结果。待制作人安排定向补证并签收后再放行 `task_db449359`。
