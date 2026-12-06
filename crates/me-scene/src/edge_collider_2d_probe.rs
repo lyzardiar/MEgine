@@ -44,7 +44,7 @@ pub fn run_with_inputs(host: &mut dyn Host, mode: &str, output: &Path, selected:
     let executable = std::env::current_exe().map_err(message)?;
     let executable_sha256 = hash(&executable)?;
     let args: Vec<_> = std::env::args_os().map(|arg| arg.to_string_lossy().into_owned()).collect();
-    let default_fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+    let default_fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/edge-collider-round3");
     let mut replay = Replay { host, root, fixtures: fixtures.unwrap_or(&default_fixtures), authored, steps: Vec::new(), inputs: BTreeMap::new() };
     let mut reports = Vec::new();
     for (id, run) in cases {

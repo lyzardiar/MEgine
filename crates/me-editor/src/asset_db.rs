@@ -327,14 +327,14 @@ impl EditorState {
     }
 
     /// Commit inline `F2` asset rename, moving any paired `.meta` sidecar to preserve GUID integrity.
-    pub fn commit_asset_rename(&mut self) {
+    pub fn commit_asset_rename(&mut self) -> bool {
         self.focused_input = FocusedInput::None;
-        let Some(old_path) = self.rename_asset_path.take() else { return };
+        let Some(old_path) = self.rename_asset_path.take() else { return false };
         let mut new_name = self.asset_rename_draft.trim().replace(['/', '\\', ':', '*', '?', '"', '<', '>', '|'], "_");
         if let Some(ext) = old_path.extension().and_then(|ext| ext.to_str()).filter(|ext| crate::font_importer::supported(ext))
             && !new_name.is_empty() && Path::new(&new_name).extension().is_none() { new_name.push('.'); new_name.push_str(ext); }
         if new_name.is_empty() {
-            return;
+            return false;
         }
         if crate::localization_actions::is_table(&old_path) { new_name = format!("{}{}", crate::localization_actions::table_stem(&new_name), me_asset::string_table::STRING_TABLE_SUFFIX); }
         if me_asset::SpriteRig2DAsset::is_asset_path(&old_path) && !new_name.ends_with(".spriterig.ron") { new_name.push_str(".spriterig.ron"); }
@@ -345,15 +345,15 @@ impl EditorState {
             new_name.push('.');
             new_name.push_str(old_path.extension().and_then(|ext| ext.to_str()).unwrap_or("js"));
         }
-        let Some(parent) = old_path.parent() else { return };
+        let Some(parent) = old_path.parent() else { return false };
         let new_path = parent.join(&new_name);
         if new_path == old_path {
             if crate::inspector_panel::script_assets::is_script(&old_path) { let _ = self.script_ui.schema(&self.project_root, None, &self.rel_path(&old_path), None); }
-            return;
+            return false;
         }
         if new_path.exists() || me_asset::AssetMeta::sidecar_path(&new_path).exists() {
             self.log("WARN", format!("Rename skipped: '{new_name}' already exists"));
-            return;
+            return false;
         }
         match std::fs::rename(&old_path, &new_path) {
             Ok(()) => {
@@ -363,7 +363,7 @@ impl EditorState {
                     if let Err(err) = std::fs::rename(&old_meta, &new_meta) {
                         let rollback = std::fs::rename(&new_path, &old_path);
                         self.log("ERR", format!("Asset sidecar rename failed: {err}. Asset rollback: {rollback:?}"));
-                        return;
+                        return false;
                     }
                 }
                 if let Some(path) = &self.active_scene_path && let Ok(suffix) = path.strip_prefix(&old_path) {
@@ -376,8 +376,12 @@ impl EditorState {
                 self.refresh_assets();
                 if crate::inspector_panel::script_assets::is_script(&new_path) { let _ = self.script_ui.schema(&self.project_root, None, &self.rel_path(&new_path), None); }
                 self.log("INFO", format!("Renamed asset -> '{}'", self.asset_rel(&new_path)));
+                true
             }
-            Err(e) => self.log("ERR", format!("Rename failed: {e}")),
+            Err(e) => {
+                self.log("ERR", format!("Rename failed: {e}"));
+                false
+            }
         }
     }
 

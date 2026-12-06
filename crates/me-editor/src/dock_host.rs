@@ -38,6 +38,7 @@ pub fn panel_icon(id: &str) -> (char, [f32; 4]) {
         "console" => (ic::TERMINAL, pk::INFO),
         "inspector" => (ic::SETTINGS, pk::IC_MESH),
         "lighting" => (ic::SUN, pk::IC_LIGHT),
+        "ai_navigation" => (ic::LAYERS, pk::IC_LIGHT),
         "profiler" => (ic::ACTIVITY, pk::WARN),
         "audio_mixer" => (ic::MUSIC, pk::IC_AUDIO),
         "frame_debugger" => (ic::LAYERS, pk::IC_CANVAS),
@@ -458,6 +459,7 @@ pub fn build_panel_content(
         crate::state::input_actions_editor::ID => crate::state::input_actions_editor::build(tree, app, state, crate::state::input_actions_editor::Surface::Dock, w, h),
         "sprite_editor" => crate::sprite_importer::build_editor(tree, app, state, w, h),
         "lighting" => build_lighting_panel(tree, app, state, w, h),
+        "ai_navigation" => crate::nav_panel::build(tree, app, state, w, h),
         "copilot" => build_chat_panel(tree, state, w, h),
         _ => build_inspector(tree, app, state, w, h),
     }

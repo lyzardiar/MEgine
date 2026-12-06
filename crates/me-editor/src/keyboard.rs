@@ -228,6 +228,7 @@ impl EditorInputController {
         if pressed && !ctrl && !alt && (state.open_menu == OpenMenu::Composite2DPicker || crate::physics_2d::interpolation::is_open(state)) && let Some(code) = code
             && crate::physics_2d::popup_key(code, shift, state, app) { return; }
         if pressed && let Some(code) = code && crate::inspector_panel::tile_inspector_actions::input::key(code, ctrl, shift, state, app) { return; }
+        if pressed && !ctrl && !alt && code.is_some_and(|code| crate::nav_actions::key(state, app, code, shift)) { return; }
         if code == Some(KeyCode::Escape) && pressed && !repeat
             && (crate::inspector_sprite_mask::cancel_number(state) || crate::sprite_authoring_ui::escape(self, state) || self.dismiss_canvas_authoring_escape(state, app)) {
             self.editor_shortcut_keys.insert(KeyCode::Escape);
@@ -327,10 +328,10 @@ impl EditorInputController {
                             state.submit_agent_prompt(prompt, app, renderer);
                         }
                         FocusedInput::HierarchyRename => state.commit_rename(app),
-                        FocusedInput::ProjectRename => state.commit_asset_rename(),
+                        FocusedInput::ProjectRename => commit_project_rename(state, app),
                         FocusedInput::InspectorName => commit_inspector_name(state, app),
                         FocusedInput::InspectorNumber => commit_inspector_number(state, app),
-                        FocusedInput::InspectorCanvas => crate::inspector_2d_actions::commit_field(state, app),
+                        FocusedInput::InspectorCanvas => { if !crate::nav_actions::finish_field(state, app, true) { crate::inspector_2d_actions::commit_field(state, app); } }
                         _ => state.focused_input = FocusedInput::None,
                     }
                     return;
@@ -629,7 +630,14 @@ pub(crate) fn handle_ime_commit(state: &mut EditorState, text: &str) {
     }
 }
 
+fn commit_project_rename(state: &mut EditorState, app: &mut App) {
+    if state.commit_asset_rename() && state.selected_asset.as_deref().is_some_and(crate::localization_actions::is_table) {
+        crate::localization_actions::reload_authored_catalog(app);
+    }
+}
+
 pub(crate) fn finish_text_focus(state: &mut EditorState, app: &mut App) {
+    if crate::nav_actions::finish_field(state, app, true) { return; }
     if crate::localization_actions::finish_field(state, app) { return; }
     if crate::canvas_layout_actions::aspect::cancel_ratio(state) { return; }
     if crate::inspector_canvas_control_actions::cancel_softness_draft(state) { return; }
@@ -646,7 +654,7 @@ pub(crate) fn finish_text_focus(state: &mut EditorState, app: &mut App) {
     if crate::physics_2d::commit_field(state, app, false) { return; }
     match state.focused_input {
         FocusedInput::HierarchyRename => state.commit_rename(app),
-        FocusedInput::ProjectRename => state.commit_asset_rename(),
+        FocusedInput::ProjectRename => commit_project_rename(state, app),
         FocusedInput::InspectorName => commit_inspector_name(state, app),
         FocusedInput::InspectorNumber => commit_inspector_number(state, app),
         FocusedInput::InspectorCanvas => crate::inspector_2d_actions::commit_field(state, app),

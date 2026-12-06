@@ -8,6 +8,7 @@ use crate::pbr_pipeline::frame_debug_3d::{DebugEventKind, DebugPass, DebugPipeli
 use crate::gizmo::{GizmoAxis, GizmoMode};
 use crate::overlay_physics_3d::{self as physics, ColliderOutline3D};
 use crate::gizmo_mesh::{emit_unity_gizmo, LineVertex, SolidVertex};
+use crate::nav_gizmo::{NavAgentGizmo, NavGizmoRenderer, NavMeshGizmo};
 use bytemuck::{Pod, Zeroable};
 use me_base::{Mat4, Quat, Vec3};
 use me_gpu::{wgpu, GpuDevice};
@@ -44,6 +45,8 @@ pub struct OverlayDrawDesc {
     pub clip_pixels: Option<[u32; 4]>,
     pub physics_outlines: std::sync::Arc<[ColliderOutline3D]>,
     pub lod_reference: Option<LodReferenceOverlay>,
+    pub navmesh_gizmo: Option<NavMeshGizmo>,
+    pub nav_agent_gizmo: Option<NavAgentGizmo>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -72,6 +75,8 @@ impl Default for OverlayDrawDesc {
             clip_pixels: None,
             physics_outlines: Default::default(),
             lod_reference: None,
+            navmesh_gizmo: None,
+            nav_agent_gizmo: None,
         }
     }
 }
@@ -85,6 +90,7 @@ pub struct EditorOverlayRenderer {
     top_line_pipeline: DebugPipeline,
     depth_line_pipeline: DebugPipeline,
     occluded_line_pipeline: DebugPipeline,
+    nav_gizmo: NavGizmoRenderer,
     uniform_buf: wgpu::Buffer,
     uniform_bg: wgpu::BindGroup,
     line_vb: wgpu::Buffer,
@@ -195,6 +201,7 @@ impl EditorOverlayRenderer {
 
         let top_line_pipeline = physics::line_pipeline(gpu, &shader, &layout, &color_target, "me-render-overlay-top-line-pipe", None);
         let depth_line_pipeline = physics::line_pipeline(gpu, &shader, &layout, &color_target, "me-render-overlay-depth-line-pipe", depth_read_only.clone());
+        let nav_gizmo = NavGizmoRenderer::new(gpu, &shader, &layout, &color_target, depth_read_only.clone());
         let occluded = depth_read_only.map(|depth| wgpu::DepthStencilState { depth_compare: Some(wgpu::CompareFunction::Greater), ..depth });
         let occluded_line_pipeline = physics::line_pipeline(gpu, &shader, &layout, &color_target, "me-render-overlay-occluded-line-pipe", occluded);
 
@@ -233,6 +240,7 @@ impl EditorOverlayRenderer {
             top_line_pipeline,
             depth_line_pipeline,
             occluded_line_pipeline,
+            nav_gizmo,
             uniform_buf,
             uniform_bg,
             line_vb,
@@ -286,6 +294,7 @@ impl EditorOverlayRenderer {
         }
         let mut lines: Vec<LineVertex> = Vec::with_capacity(1024);
         let mut solids: Vec<SolidVertex> = Vec::with_capacity(4096);
+        let show_nav = depth_view.is_some() && (desc.navmesh_gizmo.is_some() || desc.nav_agent_gizmo.is_some());
 
         // 1. Depth-tested helper lines: unoccluded Unity Selection Orange real AABB.
         let sel_bounds = desc.selection_aabb.unwrap_or(([-0.51; 3], [0.51; 3]));
@@ -341,7 +350,7 @@ impl EditorOverlayRenderer {
 
         let gizmo_solid_end = solids.len().min(self.max_solid_verts);
         if let Some(reference) = desc.lod_reference { lod_reference::emit(&mut solids, reference); }
-        if !desc.show_grid && lines.is_empty() && solids.is_empty() {
+        if !desc.show_grid && lines.is_empty() && solids.is_empty() && !show_nav {
             return;
         }
         let total_lines = lines.len().min(self.max_line_verts);
@@ -372,7 +381,7 @@ impl EditorOverlayRenderer {
         let mut stopped = false;
 
         // Pass 1: Depth-tested analytical infinite world grid + selection AABB
-        if desc.show_grid || depth_line_count > 0 {
+        if desc.show_grid || depth_line_count > 0 || show_nav {
             let pass_desc = wgpu::RenderPassDescriptor {
                 label: Some("me-render-overlay-depth-pass"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -399,6 +408,7 @@ impl EditorOverlayRenderer {
                 pass.set_bind_group(0, &self.uniform_bg, &[]);
                 stopped = overlay_draw(&mut debug, &mut pass, pipeline, "grid", (0, 6));
             }
+            if !stopped && show_nav { stopped = self.nav_gizmo.draw(gpu, &mut pass, &self.uniform_bg, &mut debug, desc.navmesh_gizmo.as_ref(), desc.nav_agent_gizmo.as_ref()); }
             if !stopped && visible_end > 0 {
                 let pipeline = if depth_view.is_some() { &self.depth_line_pipeline } else { &self.top_line_pipeline };
                 pass.set_pipeline(&pipeline.raw);
@@ -466,7 +476,7 @@ impl EditorOverlayRenderer {
     }
 }
 
-fn overlay_draw(
+pub(super) fn overlay_draw(
     debug: &mut Option<&mut dyn FrameDebug3d>, pass: &mut wgpu::RenderPass<'_>,
     pipeline: &DebugPipeline, label: &'static str, vertices: (u32, u32),
 ) -> bool {
@@ -474,12 +484,12 @@ fn overlay_draw(
         Some(pipeline), &["overlay camera uniforms"], None)
 }
 
-fn push_line(v: &mut Vec<LineVertex>, a: Vec3, b: Vec3, c: [f32; 4]) {
+pub(super) fn push_line(v: &mut Vec<LineVertex>, a: Vec3, b: Vec3, c: [f32; 4]) {
     v.push(LineVertex { pos: a.to_array(), color: c });
     v.push(LineVertex { pos: b.to_array(), color: c });
 }
 
-fn emit_circle(verts: &mut Vec<LineVertex>, center: Vec3, u: Vec3, v: Vec3, r: f32, segs: usize, col: [f32; 4]) {
+pub(super) fn emit_circle(verts: &mut Vec<LineVertex>, center: Vec3, u: Vec3, v: Vec3, r: f32, segs: usize, col: [f32; 4]) {
     let mut prev = center + u * r;
     for i in 1..=segs {
         let a = (i as f32 / segs as f32) * TAU;
@@ -489,7 +499,7 @@ fn emit_circle(verts: &mut Vec<LineVertex>, center: Vec3, u: Vec3, v: Vec3, r: f
     }
 }
 
-fn emit_aabb_box(verts: &mut Vec<LineVertex>, model: Mat4, min: [f32; 3], max: [f32; 3], col: [f32; 4]) {
+pub(super) fn emit_aabb_box(verts: &mut Vec<LineVertex>, model: Mat4, min: [f32; 3], max: [f32; 3], col: [f32; 4]) {
     let pad = 0.012f32;
     let mn = Vec3::from_array(min) - Vec3::splat(pad);
     let mx = Vec3::from_array(max) + Vec3::splat(pad);
