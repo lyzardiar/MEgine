@@ -10,7 +10,8 @@
 ## 验证
 
 - `git diff ba47efd 232dd23 --exit-code -- crates/me-scene/src/format.rs crates/me-scene/src/canvas.rs crates/me-scene/src/format/binary.rs` 退出码 0。夹具来源与当前合入基线的场景布局、Image 定义和 BIN 写器一致。
-- `cargo test -q -p me-scene --lib image_linear_gradient` 已进入受管队列，使用共享 `target/`。定向用例覆盖旧 BIN／RON、当前 BIN／RON、Prefab 和稀疏 Variant、Cook 数据物化和读回、单键撤销重做、独立 Tint、回源消键、丢源保留及非法值修复。
+- `cargo test -q -p me-scene --lib image_linear_gradient` 退出码 0。4 通过、0 失败、0 忽略、414 过滤，使用共享 `target/`。定向用例覆盖旧 BIN／RON、当前 BIN／RON、Prefab 和稀疏 Variant、Cook 数据物化和读回、单键撤销重做、独立 Tint、回源消键、丢源保留及非法值修复。
+- 提交时 `git diff --cached --check`、架构检查和资产引用检查均通过。冻结布局静态核对覆盖 Image 的 13 个字段和 EntityRecord 的 86 个字段。
 - 测试运行中的 Variant 项目使用 `tmp/docs-artifacts/subtask_b2092f96/` 下的短期目录，退出后自动清理。
 
 ## 待批次验证
