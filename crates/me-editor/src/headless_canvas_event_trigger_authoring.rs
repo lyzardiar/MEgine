@@ -1,0 +1,293 @@
+//! ET-06 authoring replay through the offscreen Editor Inspector.
+
+use crate::{controls_ctx::{find_named_rect, hover_name}, headless_canvas::{Verification, author_key}, inspector_event_trigger::GROUPS, state::{FocusPanel, OpenMenu}};
+use me_ecs::{Entity, LocalTransform, ParentEntity};
+use me_scene::{CanvasScaler, RectTransform, SceneName, TransactionLog, UiCanvas, UiEventTrigger, UiImage, capture_scene_document, load_scene_ron, save_scene_ron};
+use me_script::{ScriptComponents, ScriptSlot};
+use me_ui::{FontKind, UiRect, UiTree, WidgetKind, dock::{DockNode, DockTab, SplitAxis}};
+use serde_json::{Value, json};
+use std::{fs, path::Path};
+use winit::keyboard::{KeyCode, ModifiersState};
+
+type Result<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
+const WINDOW: [u32; 2] = [1200, 900];
+const RECEIVER: &str = "EventTrigger Authoring Receiver With A Long Hierarchy Name";
+const METHOD: &str = "onEventTriggerAuthoringListenerWithLongName";
+const SCRIPT: &str = "assets/et-authoring-receiver.js";
+
+/// The host supplies an output directory. All edits target the generated scene inside it.
+pub(crate) fn verify(output: &Path) -> std::result::Result<(), String> {
+    std::thread::scope(|scope| {
+        std::thread::Builder::new().name("canvas-event-trigger-authoring".into()).stack_size(8 * 1024 * 1024)
+            .spawn_scoped(scope, || run(output).map_err(|error| error.to_string())).map_err(|error| error.to_string())?
+            .join().unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+    })
+}
+
+fn run(output: &Path) -> Result {
+    let output = std::env::current_dir()?.join(output);
+    let project = output.join("project");
+    fs::create_dir_all(project.join("assets"))?;
+    fs::write(project.join(SCRIPT), format!("export default {{ {METHOD}() {{ console.log('ET-author-callback'); }} }};"))?;
+    let path = project.join("assets/ET-06.mscene.ron");
+    let mut editor = Verification::with_dimensions(&project, WINDOW)?;
+    let canvas = editor.app.world.spawn((SceneName("Canvas".into()), LocalTransform::default(), UiCanvas::default(), CanvasScaler {
+        reference_resolution: [320.0, 180.0], ..Default::default()
+    })).id();
+    editor.app.world.spawn((SceneName("A".into()), LocalTransform::default(), ParentEntity(canvas), RectTransform {
+        anchor_min: [0.0; 2], anchor_max: [0.0; 2], pivot: [0.0; 2], anchored_position: [20.0, 20.0], size_delta: [140.0, 80.0], ..Default::default()
+    }, UiImage::default()));
+    let parent = editor.app.world.spawn((SceneName("Receivers".into()), LocalTransform::default())).id();
+    editor.app.world.spawn((SceneName(RECEIVER.into()), LocalTransform::default(), ParentEntity(parent), ScriptComponents {
+        next_slot_id: 4,
+        slots: [1, 3].map(|slot_id| ScriptSlot { slot_id, script_path: SCRIPT.into(), ..Default::default() }).into(),
+    }));
+    let scene = capture_scene_document(&mut editor.app.world, "ET-06 Inspector");
+    save_scene_ron(&path, &scene)?;
+    editor.state.open_scene_document(&path, &mut editor.app)?;
+    set_width(&mut editor, 640.0);
+    let owner = select(&mut editor, "A");
+    let receiver = editor.entity(RECEIVER);
+    click(&mut editor, "Fold_Rect", true);
+    click(&mut editor, "Fold_UiImage", true);
+
+    let initial = history(&editor);
+    click(&mut editor, "OpenAddCompBtn", true);
+    click(&mut editor, "MenuSub_comp-ui", false);
+    click(&mut editor, "Add2D_EventTrigger", false);
+    assert_eq!(history(&editor), initial + 1);
+    click(&mut editor, "EventTriggerFocus", true);
+    assert!(trigger(&editor, owner).click_to_focus);
+    assert_eq!(history(&editor), initial + 2);
+    for (index, slot) in [1, 3].into_iter().enumerate() {
+        edit_click(&mut editor, "EventTriggerAdd_2");
+        pick(&mut editor, index, "Target", &receiver.to_bits().to_string(), true);
+        pick(&mut editor, index, "Slot", &slot.to_string(), true);
+        pick(&mut editor, index, "Method", &format!("method:{METHOD}"), true);
+    }
+    assert_eq!(order(&editor, owner), [1, 3]);
+    let before_noops = history(&editor);
+    pick(&mut editor, 0, "Target", &receiver.to_bits().to_string(), false);
+    pick(&mut editor, 0, "Slot", "1", false);
+    pick(&mut editor, 0, "Method", &format!("method:{METHOD}"), false);
+    click(&mut editor, "EventTriggerRow_2_0_Target", true);
+    click(&mut editor, "EventTriggerCancel", false);
+    assert_eq!(history(&editor), before_noops);
+    assert_eq!(editor.state.open_menu, OpenMenu::None);
+    assert_eq!(trigger(&editor, owner).pointer_click[0].method, METHOD);
+
+    pick(&mut editor, 0, "Target", &owner.to_bits().to_string(), true);
+    let changed = &trigger(&editor, owner).pointer_click[0];
+    assert_eq!(changed.target.resolve(&editor.app.world), Some(owner));
+    assert!(changed.slot_id.is_none() && changed.method.is_empty());
+    undo(&mut editor);
+    assert_eq!(order(&editor, owner), [1, 3]);
+    edit_click(&mut editor, "EventTriggerRow_2_1_Up");
+    assert_eq!(order(&editor, owner), [3, 1]);
+    undo(&mut editor);
+    assert_eq!(order(&editor, owner), [1, 3]);
+    author_key(&mut editor, KeyCode::KeyY, ModifiersState::CONTROL);
+    assert_eq!(order(&editor, owner), [3, 1]);
+    edit_click(&mut editor, "EventTriggerRow_2_0_Delete");
+    assert_eq!(order(&editor, owner), [1]);
+    undo(&mut editor);
+    assert_eq!(order(&editor, owner), [3, 1]);
+    edit_click(&mut editor, "EventTriggerRemove");
+    assert!(editor.app.world.get::<UiEventTrigger>(owner).is_none());
+    undo(&mut editor);
+    assert_eq!(order(&editor, owner), [3, 1]);
+
+    let mut receipts = Vec::new();
+    capture_states(&mut editor, &output, "available", &mut receipts)?;
+    set_width(&mut editor, 640.0);
+    select(&mut editor, RECEIVER);
+    click(&mut editor, "ScriptMenu_3", true);
+    let before_remove = history(&editor);
+    click(&mut editor, "ScriptCtx_Remove", false);
+    assert_eq!(history(&editor), before_remove + 1);
+    select(&mut editor, "A");
+    assert_eq!(order(&editor, owner), [3, 1]);
+    assert_eq!(trigger(&editor, owner).pointer_click[0].method, METHOD);
+    capture_states(&mut editor, &output, "missing", &mut receipts)?;
+
+    author_key(&mut editor, KeyCode::KeyS, ModifiersState::CONTROL);
+    assert!(!editor.state.scene_dirty);
+    let missing_path = path.with_file_name("ET-06-missing.mscene.ron");
+    fs::copy(&path, &missing_path)?;
+    undo(&mut editor);
+    select(&mut editor, "A");
+    assert_eq!(order(&editor, owner), [3, 1]);
+    assert_eq!(text(&editor.tree(), "EventTriggerRow_2_0_Status"), "Available");
+    author_key(&mut editor, KeyCode::KeyS, ModifiersState::CONTROL);
+    assert!(!editor.state.scene_dirty);
+    let saved = load_scene_ron(&path)?;
+    assert!(editor.state.console_logs.iter().all(|log| !log.message.contains("ET-author-callback")));
+    for (scene_path, status) in [(&missing_path, "Missing slot"), (&path, "Available")] {
+        editor.state.open_scene_document(scene_path, &mut editor.app)?;
+        let owner = select(&mut editor, "A");
+        assert!(trigger(&editor, owner).click_to_focus);
+        assert_eq!(order(&editor, owner), [3, 1]);
+        assert_eq!(text(&editor.tree(), "EventTriggerRow_2_0_Status"), status);
+    }
+    assert_eq!(capture_scene_document(&mut editor.app.world, &saved.name), saved);
+    editor.state.enter_play_mode(&mut editor.app);
+    assert!(editor.state.is_playing);
+    select(&mut editor, "A");
+    set_width(&mut editor, 200.0);
+    let tree = editor.tree();
+    assert_eq!(text(&tree, "EventTriggerReadOnly"), "Read-only while playing");
+    for id in ["EventTriggerFocus", "EventTriggerRow_2_0_Target", "EventTriggerRow_2_0_Slot", "EventTriggerRow_2_0_Method"] {
+        assert!(tree.iter().any(|(_, node)| node.name == id && matches!(node.kind, WidgetKind::Panel)), "{id} is editable in Play");
+    }
+    for id in ["EventTriggerRemove", "EventTriggerAdd_2", "EventTriggerRow_2_0_Delete", "EventTriggerRow_2_0_Down"] {
+        assert!(find_named_rect(&tree, id).is_none(), "{id} is visible in Play");
+    }
+    let before_play_clicks = history(&editor);
+    click(&mut editor, "EventTriggerFocus", true);
+    click(&mut editor, "EventTriggerRow_2_0_Method", true);
+    assert_eq!(history(&editor), before_play_clicks);
+    assert_eq!(editor.state.open_menu, OpenMenu::None);
+    editor.state.exit_play_mode(&mut editor.app);
+    assert_eq!(capture_scene_document(&mut editor.app.world, &saved.name), saved);
+    fs::write(output.join("inspector-authoring.json"), serde_json::to_vec_pretty(&json!({
+        "case": "ET-06", "groups": GROUPS.map(|(_, label)| label), "captures": receipts, "playReadOnly": true,
+        "moveUndo": [1, 3], "moveRedo": [3, 1], "deleteUndo": [3, 1], "slotRestored": 3, "noOpTransactions": 0,
+        "componentRemoveUndo": true, "targetChangeClearsChildren": true,
+        "saved": "project/assets/ET-06.mscene.ron", "missing": "project/assets/ET-06-missing.mscene.ron", "editCallbacks": 0
+    }))?)?;
+    Ok(())
+}
+
+fn capture_states(editor: &mut Verification, output: &Path, state: &str, receipts: &mut Vec<Value>) -> Result {
+    for (label, width) in [("wide", 640.0), ("200px", 200.0)] {
+        set_width(editor, width);
+        editor.state.canvas_controls.focus = None;
+        editor.state.insp_scroll = 0.0;
+        let tree = editor.tree();
+        editor.state.insp_scroll = (rect(&tree, "Fold_EventTrigger").y - rect(&tree, "InspectorBody").y - 8.0).max(0.0);
+        let tree = editor.tree();
+        let body = rect(&tree, "InspectorBody");
+        assert!((body.width - width).abs() <= 1.0, "{label} content width is {}", body.width);
+        for (id, title) in GROUPS {
+            let id = format!("{id}::lbl");
+            let expected = format!("{title} ({})", if title == "Pointer Click" { 2 } else { 0 });
+            assert_eq!(text(&tree, &id), expected);
+            let title = rect(&tree, &id);
+            assert!(title.width >= crate::kit::measure(&expected, 12.0, FontKind::SansSemibold));
+            assert!(title.y >= body.y && title.y + title.height <= body.y + body.height, "{id} is outside the capture");
+        }
+        assert_eq!(text(&tree, "EventTriggerRow_2_0_Status"), if state == "available" { "Available" } else { "Missing slot" });
+        let mut rows = Vec::new();
+        for id in ["Target", "Slot", "Method", "Down", "Delete"].map(|field| format!("EventTriggerRow_2_0_{field}")).into_iter()
+            .chain(["EventTriggerRow_2_1_Up".into(), "EventTriggerFocus".into(), "EventTriggerAdd_2".into()]) {
+            let bounds = rect(&tree, &id);
+            assert!(bounds.width >= 16.0 && bounds.x >= body.x && bounds.x + bounds.width <= body.x + body.width + 0.5, "{id} clipped in {label}: {bounds:?}");
+            rows.push(json!({"id": id, "width": bounds.width, "height": bounds.height}));
+        }
+        let (target, slot, method, action) = (rect(&tree, "EventTriggerRow_2_0_Target"), rect(&tree, "EventTriggerRow_2_0_Slot"), rect(&tree, "EventTriggerRow_2_0_Method"), rect(&tree, "EventTriggerRow_2_0_Down"));
+        if label == "200px" {
+            assert!(target.y + target.height <= slot.y && slot.y + slot.height <= method.y && method.y + method.height <= action.y);
+        } else {
+            assert!(target.x + target.width <= slot.x && slot.x + slot.width <= method.x && method.x + method.width <= action.x);
+            assert!((target.y - action.y).abs() <= 1.0);
+        }
+        let path = format!("inspector-{label}-{state}.png");
+        editor.capture(&output.join(&path))?;
+        for id in ["EventTriggerRow_2_0_Target", "EventTriggerRow_2_0_Slot", "EventTriggerRow_2_0_Method", "EventTriggerRow_2_0_Down", "EventTriggerRow_2_0_Delete", "EventTriggerRow_2_1_Up"] {
+            let point = reveal(editor, id);
+            assert_eq!(hover_name(&editor.tree(), point[0], point[1]), id, "{label} hit test");
+        }
+        for (field, expected) in [("Target", format!("Receivers/{RECEIVER} #")), ("Slot", "#3".into()), ("Method", METHOD.into())] {
+            let field = reveal(editor, &format!("EventTriggerRow_2_0_{field}"));
+            move_cursor(editor, field);
+            let tip = text(&editor.tree(), "CanvasControls::Tooltip");
+            assert!(tip.starts_with(&expected), "{label} full binding name {tip}");
+            if expected == "#3" && state == "available" { assert_eq!(tip, format!("#3 {SCRIPT}")); }
+        }
+        if label == "200px" {
+            click(editor, "EventTriggerRow_2_0_Slot", true);
+            click(editor, "EventTriggerCancel", false);
+            move_cursor(editor, [20.0, 80.0]);
+            author_key(editor, KeyCode::Tab, ModifiersState::empty());
+            assert_eq!(editor.state.canvas_controls.focus.as_deref(), Some("EventTriggerRow_2_0_Method"));
+            assert_eq!(text(&editor.tree(), "CanvasControls::Tooltip"), METHOD);
+        }
+        receipts.push(json!({"path": path, "contentWidth": body.width, "status": state, "controls": rows}));
+    }
+    Ok(())
+}
+
+fn set_width(editor: &mut Verification, width: f32) {
+    let tabs = |id| Box::new(DockNode::Tabs { tabs: vec![DockTab::new(id, id, true)], active: 0 });
+    let desktop = WINDOW[0] as f32 - 3.0;
+    editor.state.dock.main = DockNode::Split { axis: SplitAxis::Horizontal, ratio: (desktop - width) / desktop, first: tabs("scene_view"), second: tabs("inspector") };
+    editor.state.dock.maximized = None;
+}
+
+fn select(editor: &mut Verification, name: &str) -> Entity {
+    let entity = editor.entity(name);
+    editor.state.select_entity(Some(entity), &editor.app);
+    editor.state.focus_panel = FocusPanel::Inspector;
+    editor.state.canvas_controls.focus = None;
+    editor.state.insp_scroll = 0.0;
+    entity
+}
+
+fn pick(editor: &mut Verification, row: usize, field: &str, value: &str, changed: bool) {
+    let before = history(editor);
+    click(editor, &format!("EventTriggerRow_2_{row}_{field}"), true);
+    click(editor, &format!("EventTriggerPick_{value}"), false);
+    assert_eq!(history(editor), before + usize::from(changed), "{field} {value}");
+}
+
+fn edit_click(editor: &mut Verification, id: &str) {
+    let before = history(editor);
+    click(editor, id, true);
+    assert_eq!(history(editor), before + 1, "{id}");
+}
+
+fn trigger(editor: &Verification, entity: Entity) -> &UiEventTrigger { editor.app.world.get::<UiEventTrigger>(entity).unwrap() }
+fn history(editor: &Verification) -> usize { editor.app.world.resource::<TransactionLog>().undo_len() }
+fn undo(editor: &mut Verification) {
+    let before = history(editor);
+    author_key(editor, KeyCode::KeyZ, ModifiersState::CONTROL);
+    assert_eq!(history(editor) + 1, before, "Ctrl+Z");
+}
+fn order(editor: &Verification, entity: Entity) -> Vec<u32> { trigger(editor, entity).pointer_click.iter().map(|row| row.slot_id.unwrap()).collect() }
+fn rect(tree: &UiTree, id: &str) -> UiRect { find_named_rect(tree, id).unwrap_or_else(|| panic!("missing Inspector node {id}")) }
+fn center(rect: UiRect) -> [f32; 2] { [rect.x + rect.width * 0.5, rect.y + rect.height * 0.5] }
+
+fn text(tree: &UiTree, id: &str) -> String {
+    tree.iter().find_map(|(_, node)| match &node.kind {
+        WidgetKind::Label { text, .. } if node.name == id => Some(text.clone()),
+        _ => None,
+    }).unwrap_or_else(|| panic!("missing Inspector label {id}"))
+}
+
+fn reveal(editor: &mut Verification, id: &str) -> [f32; 2] {
+    let tree = editor.tree();
+    let item = rect(&tree, id);
+    let body = rect(&tree, "InspectorBody");
+    let y = center(item)[1];
+    if !(body.y + 14.0..=body.y + body.height - 14.0).contains(&y) {
+        editor.state.insp_scroll = (editor.state.insp_scroll + y - center(body)[1]).max(0.0);
+    }
+    center(rect(&editor.tree(), id))
+}
+
+fn click(editor: &mut Verification, id: &str, inspector: bool) {
+    let point = if inspector { reveal(editor, id) } else { center(rect(&editor.tree(), id)) };
+    assert_eq!(hover_name(&editor.tree(), point[0], point[1]), id);
+    editor.click_position(point);
+}
+
+fn move_cursor(editor: &mut Verification, [x, y]: [f32; 2]) {
+    editor.move_cursor([x, y]);
+    editor.state.hovered = hover_name(&editor.tree(), x, y);
+}
+
+#[test]
+#[ignore = "requires a headless GPU"]
+fn canvas_event_trigger_inspector_offscreen() -> std::result::Result<(), String> {
+    verify(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tmp/docs-artifacts/subtask_2e8badf5"))
+}

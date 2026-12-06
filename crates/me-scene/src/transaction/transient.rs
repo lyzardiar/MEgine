@@ -19,6 +19,11 @@ pub(super) fn validate(world: &World, op: &SceneOp) -> Result<(), TxError> {
         if let CanvasComponentEdit::VirtualList(Some(list)) = component {
             for entity in [list.scroll_rect.target(), list.row_template.target()].into_iter().flatten() { reject_transient(world, entity)?; }
         }
+        if let CanvasComponentEdit::EventTrigger(Some(trigger)) = component {
+            for kind in crate::CanvasTriggerKind::ALL {
+                for entity in trigger.bindings(kind).iter().filter_map(|row| row.target.target()) { reject_transient(world, entity)?; }
+            }
+        }
         Ok(())
     };
     match op {
