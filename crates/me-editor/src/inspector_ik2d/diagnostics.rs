@@ -1,7 +1,26 @@
-//! Inspector-only diagnosis and single-transaction repairs.
+//! Editor diagnostics and single-transaction repairs.
 use super::{author::*, *};
 use me_ecs::World;
 use me_render::{IkFault2D, sprite_ik::{SpriteIkReadout2D, validate_ik_chain}, sprite_skin::ResolvedSpriteRig2D};
+
+#[derive(Default, me_ecs::Resource)]
+struct ConsoleWarnings(std::collections::BTreeSet<(u64, Option<me_base::AssetGuid>, IkFault2D, Option<u32>)>);
+
+pub(crate) fn refresh_console(state: &mut EditorState, world: &mut World) {
+    let warnings: Vec<_> = world.query::<(Entity, &SpriteIkReadout2D)>().iter(world).flat_map(|(entity, readout)| {
+        let stable_id = me_scene::scene_record_id(world, entity).unwrap_or_else(|| entity.to_bits());
+        readout.diagnostics.iter().map(move |entry| (stable_id, readout.rig_guid, entry.fault, entry.joint_id))
+    }).collect();
+    if warnings.is_empty() { return; }
+    let mut logged = world.get_resource_or_init::<ConsoleWarnings>();
+    for (entity, rig, code, joint) in warnings {
+        if logged.0.insert((entity, rig, code, joint)) {
+            state.log("WARN", format!("Sprite IK 2D {code:?}: entity #{entity}, rig {rig:?}, joint {joint:?}"));
+        }
+    }
+}
+
+pub(crate) fn reset_console(world: &mut World) { world.remove_resource::<ConsoleWarnings>(); }
 
 pub(super) fn written(chain: &TwoBoneIkChain2D) -> [Option<u32>; 3] {
     let tip = match chain.effector {

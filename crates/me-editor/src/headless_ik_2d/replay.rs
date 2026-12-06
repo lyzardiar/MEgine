@@ -169,7 +169,15 @@ fn seek(ed: &mut Verification, tick: u32) -> VerifyResult {
 }
 
 fn preview(ed: &mut Verification, tick: u32) -> VerifyResult {
-    if ed.state.anim2d.preview.is_none() { click(ed, "Btn_Tl2dTogglePreview")?; }
+    if ed.state.anim2d.preview.is_none() {
+        let previous = ed.state.selected;
+        if find_named_rect(&ed.tree(), "Btn_Tl2dTogglePreview").is_none() {
+            let owner = ed.entity("Animation");
+            select(ed, owner)?;
+        }
+        click(ed, "Btn_Tl2dTogglePreview")?;
+        if let Some(previous) = previous.filter(|&entity| ed.state.selected != Some(entity)) { select(ed, previous)?; }
+    }
     seek(ed, tick)?;
     ensure(ed.state.anim2d.preview.is_some_and(|session| session.tick == tick && !session.playing), "missing paused Timeline preview")
 }

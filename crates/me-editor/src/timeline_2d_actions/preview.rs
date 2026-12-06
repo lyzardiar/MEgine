@@ -104,6 +104,7 @@ pub(crate) fn image_fill_amount(state: &EditorState, app: &App, entity: Entity) 
 pub(crate) fn refresh_diagnostics(state: &mut EditorState, app: &mut App) {
     crate::inspector_skin2d::refresh_rigs(state, app);
     if !state.is_playing && refresh_shared_parts(state, app) { app.tick_edit_only(); }
+    crate::inspector_ik2d::refresh_console(state, &mut app.world);
     if state.is_playing {
         if let Some(runtime) = app.world.get_resource::<AnimationRuntime2D>() {
             let references = runtime.assets().sprite_references().iter().cloned().collect::<Vec<_>>();

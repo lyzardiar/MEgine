@@ -1,6 +1,7 @@
 //! In-place edit preview with one author transaction on release or Enter.
 use super::{author, commands, *};
-use crate::state::FocusedInput;
+use crate::{controls::{ActiveDrag, EditorInputController}, controls_ctx::resolve_hit, state::{ActiveModal, FocusPanel, FocusedInput, OpenMenu}};
+use winit::event::{ElementState, MouseButton};
 use winit::keyboard::KeyCode;
 
 #[derive(Clone, Copy)]
@@ -137,7 +138,7 @@ pub(crate) fn cancel(state: &mut EditorState, app: &mut App) -> bool {
     finish(state, app, false)
 }
 
-pub(crate) fn press_slider(state: &mut EditorState, app: &mut App, id: &str, fraction: f32) -> bool {
+fn press_slider(state: &mut EditorState, app: &mut App, id: &str, fraction: f32) -> bool {
     let field = if id == "Slider_IkGlobalWeight" { Some(Field::GlobalWeight) }
         else { commands::control_id(id).filter(|(prefix, _)| *prefix == "Slider_IkChainWeight").map(|(_, cid)| Field::ChainWeight(cid)) };
     let Some(field) = field else { return false };
@@ -149,12 +150,10 @@ pub(crate) fn press_slider(state: &mut EditorState, app: &mut App, id: &str, fra
     true
 }
 
-pub(crate) fn move_slider(app: &mut App, fraction: f32) -> bool {
+fn move_slider(app: &mut App, fraction: f32) -> bool {
     if !fraction.is_finite() { return false; }
     preview(app, &fraction.clamp(0.0, 1.0).to_string(), false)
 }
-
-pub(crate) fn release_slider(state: &mut EditorState, app: &mut App) -> bool { finish(state, app, true) }
 
 pub(crate) fn picker_key(state: &mut EditorState, app: &mut App, code: Option<KeyCode>, input: Option<&str>, ctrl: bool, alt: bool) -> bool {
     if !commands::target_picker_open(state) { return false; }
@@ -169,4 +168,47 @@ pub(crate) fn picker_key(state: &mut EditorState, app: &mut App, code: Option<Ke
     }
     state.canvas_picker_page = 0;
     true
+}
+
+fn ik_slider(id: &str) -> bool { id == "Slider_IkGlobalWeight" || id.starts_with("Slider_IkChainWeight_") }
+
+impl EditorInputController {
+    pub(crate) fn ik_inspector_pointer(&mut self, button: MouseButton, event: ElementState, tree: &UiTree, state: &mut EditorState, app: &mut App) -> bool {
+        let slider_active = matches!(&self.active_drag, Some(ActiveDrag::Slider { id, .. }) if ik_slider(id));
+        let [x, y] = self.cursor_px;
+        let left_press = button == MouseButton::Left && event.is_pressed();
+        let hit = || tree.hit_test(x, y).and_then(|hit| resolve_hit(tree, hit));
+        if left_press && (slider_active || state.ik2d_drag.is_some()) && hit().is_some_and(|(id, _)| matches!(id.as_str(), "Scene2DBtn" | "PlayButton")) {
+            self.cancel_ik_inspector(state, app);
+            crate::scene_ik2d_overlay::finish(state, app, false);
+            return false;
+        }
+        if slider_active {
+            if button == MouseButton::Left && !event.is_pressed() {
+                self.ik_inspector_motion(app);
+                finish(state, app, true);
+                self.active_drag = None;
+            }
+            return true;
+        }
+        if !left_press || self.active_drag.is_some() || state.ik2d_drag.is_some()
+            || state.active_modal != ActiveModal::None || state.open_menu != OpenMenu::None || state.is_playing { return false; }
+        let Some((id, rect)) = hit().filter(|(id, _)| ik_slider(id)) else { return false; };
+        crate::keyboard::finish_text_focus(state, app);
+        state.focus_panel = FocusPanel::Inspector;
+        if press_slider(state, app, &id, (x - rect.x) / rect.width.max(1.0)) { self.active_drag = Some(ActiveDrag::Slider { id, rect }); }
+        true
+    }
+
+    pub(crate) fn ik_inspector_motion(&mut self, app: &mut App) -> bool {
+        let Some(ActiveDrag::Slider { id, rect }) = &self.active_drag else { return false; };
+        if !ik_slider(id) { return false; }
+        move_slider(app, (self.cursor_px[0] - rect.x) / rect.width.max(1.0));
+        true
+    }
+
+    pub(crate) fn cancel_ik_inspector(&mut self, state: &mut EditorState, app: &mut App) -> bool {
+        if matches!(&self.active_drag, Some(ActiveDrag::Slider { id, .. }) if ik_slider(id)) { self.active_drag = None; }
+        cancel(state, app)
+    }
 }

@@ -125,6 +125,7 @@ pub(super) fn matrices(world: &World, host: Entity, rig: &ResolvedSpriteRig2D, c
 pub(crate) struct TargetRequest {
     pub host: Entity,
     pub cid: u32,
+    #[cfg(test)]
     pub parent: Option<Entity>,
     pub name: String,
     pub local: LocalTransform,
@@ -146,7 +147,7 @@ pub(crate) fn target_request(world: &World, host: Entity, cid: u32) -> Option<Ta
     let position = inverse.transform_point3(tip.w_axis.truncate());
     let axis = inverse.transform_vector3(tip.x_axis.truncate()).truncate();
     if !position.is_finite() || !axis.is_finite() || axis.length_squared() < 1e-12 { return None; }
-    Some(TargetRequest { host, cid, parent, name: format!("{}_{}_Target", name(world, host), chain.name),
+    Some(TargetRequest { host, cid, #[cfg(test)] parent, name: format!("{}_{}_Target", name(world, host), chain.name),
         local: LocalTransform::from_trs(position, Quat::from_rotation_z(axis.y.atan2(axis.x)), Vec3::ONE) })
 }
 

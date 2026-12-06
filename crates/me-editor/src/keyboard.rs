@@ -85,7 +85,7 @@ impl EditorInputController {
         let shift = self.modifiers.shift_key();
         let alt = self.modifiers.alt_key();
         if pressed && let Some(key) = code && (key == KeyCode::Escape || ctrl && matches!(key, KeyCode::KeyS | KeyCode::KeyZ | KeyCode::KeyY))
-            && crate::scene_ik2d_overlay::finish(state, app, false) { self.editor_shortcut_keys.insert(key); return; }
+            && (self.cancel_ik_inspector(state, app) | crate::scene_ik2d_overlay::finish(state, app, false)) { self.editor_shortcut_keys.insert(key); return; }
         if matches!(code, Some(KeyCode::ShiftLeft | KeyCode::ShiftRight)) {
             crate::inspector_panel::line_renderer_2d::scene::shift(state, pressed);
         }
@@ -125,6 +125,7 @@ impl EditorInputController {
         }
         if !alt && !state.game_capture_owned() && crate::audio_mixer_input::key(input, ctrl, shift, state, app) { return; }
         if crate::state::audio::input::key(state, app, EditorKeyInput { code, pressed, repeat, text }, [ctrl, shift, alt]) { return; }
+        if pressed && state.active_modal == ActiveModal::None && crate::inspector_ik2d::picker_key(state, app, code, text, ctrl, alt) { return; }
         if state.game_capture_owned() && state.input_actions.consume_owned_key(&input) { return; }
         if self.route_captured_game_key(EditorKeyInput { code, pressed, repeat, text }, modifiers, state, app) { return; }
         if crate::state::input_actions_editor::key(&input, modifiers, state, app) { return; }
@@ -316,6 +317,7 @@ impl EditorInputController {
                         FocusedInput::ConsoleSearch => { state.console_search.pop(); }
                         FocusedInput::None | FocusedInput::FrameDebugSearch | FocusedInput::FrameDebugGraphSearch | FocusedInput::TilePaletteSearch | FocusedInput::TileCreateName | FocusedInput::RuleTileCreateName | FocusedInput::RuleTileMatchGroup | FocusedInput::RuleTileConditionGroup | FocusedInput::InspectorScript | FocusedInput::ScriptMenuSearch | FocusedInput::CameraFollowTargetSearch | FocusedInput::CameraStackSearch | FocusedInput::PhysicsBodySearch | FocusedInput::RenderTextureSearch => {}
                     }
+                    crate::inspector_ik2d::preview_field(state, app);
                     return;
                 }
                 Some(KeyCode::Enter | KeyCode::NumpadEnter) => {
@@ -341,6 +343,7 @@ impl EditorInputController {
                 let clean: String = text.chars().filter(|c| !c.is_control()).collect();
                 if !clean.is_empty() {
                     push_text(state, &clean);
+                    crate::inspector_ik2d::preview_field(state, app);
                     state.hier_scroll = 0.0;
                     state.assets_scroll = 0.0;
                     state.project_scroll = 0.0;
@@ -521,7 +524,7 @@ impl EditorInputController {
                 crate::inspector_panel::script_actions::prepare_play(state, app);
                 if self.modifiers.alt_key() { state.step_play_frame(app); }
                 else if shift { state.toggle_audio_pause(app); }
-                else { finish_text_focus(state, app); toggle_play(state, app); }
+                else { self.cancel_ik_inspector(state, app); finish_text_focus(state, app); toggle_play(state, app); }
             }
             KeyCode::KeyS if ctrl => {
                 crate::inspector_panel::script_actions::prepare_play(state, app);

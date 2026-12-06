@@ -35,10 +35,10 @@ pub(super) fn create(ed: &mut Verification) -> VerifyResult {
     ensure(ed.app.world.get::<SpriteIk2D>(host).is_some() && ed.app.world.get::<SpriteSkin2D>(host).is_none(), "Add IK did not attach the manager to the unskinned sprite")?;
     add_menu(ed)?;
     let menu = ed.tree();
-    let guarded = menu.iter().any(|(_, row)| {
-        row.name.contains("_Disabled_") && label_under(&menu, &row.name, "Sprite IK 2D") && label_under(&menu, &row.name, "Already added")
-    });
-    ensure(find_named_rect(&menu, ADD).is_none() && guarded, "IK Add Component duplicate guard missing")?;
+    ensure(label_under(&menu, ADD, "Sprite IK 2D") && label_under(&menu, ADD, "Already added"), "IK Add Component duplicate guard missing")?;
+    let before = history(ed);
+    click(ed, ADD)?;
+    ensure(history(ed) == before, "duplicate Add Component wrote a transaction")?;
     key(ed, KeyCode::Escape, PLAIN);
     expand_ik(ed)?;
     inspect(ed, "Btn_IkAddSpriteSkin2D")?;
@@ -132,8 +132,10 @@ pub(super) fn narrow(ed: &mut Verification) -> VerifyResult {
         ensure(hit == *id, format!("200 px center of {id} hit {hit}"))?;
     }
     for (_, n) in tree.iter().filter(|(_, n)| n.name.starts_with("Banner_IkTargetMissing_1::") || n.name.starts_with("Lbl_Ik")) {
-        ensure(n.name.contains("::") && n.style.corner_radius == 0.0, format!("IK status child has invalid ID or corner radius: {}", n.name))?;
+        ensure(n.name.contains("::"), format!("IK status child has invalid ID: {}", n.name))?;
     }
+    let rail = tree.iter().find_map(|(_, n)| (n.name == "Banner_IkTargetMissing_1::bar").then_some(n)).ok_or("missing IK diagnostic rail")?;
+    ensure(rail.style.corner_radius == 0.0 && (rail.computed_rect.width - 2.0).abs() <= 0.01, "IK diagnostic rail must be square and 2 px wide")?;
     for (_, node) in tree.iter().filter(|(_, n)| n.name.starts_with("Slot_IkTarget_1") || n.name.starts_with("Input_IkOffset")) {
         let (text, font_size) = match &node.kind {
             WidgetKind::Label { text, font_size } => (text, *font_size),

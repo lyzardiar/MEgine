@@ -6,9 +6,11 @@ mod diagnostics;
 mod tests;
 pub(crate) mod input;
 
-pub(crate) use author::{TargetRequest, target_request};
-pub(crate) use commands::{add_menu_item, command, drop_target, hover_target, keep_picker_open, picker_entries, take_target_request};
-pub(crate) use input::{cancel, move_slider, picker_key, press_slider, preview_field, release_slider};
+#[cfg(test)]
+use author::target_request;
+pub(crate) use commands::{add_menu_item, command, drop_target, hover_target, keep_picker_open, picker_entries};
+pub(crate) use diagnostics::{refresh_console, reset_console};
+pub(crate) use input::{cancel, picker_key, preview_field};
 
 use crate::{kit, state::EditorState, theme_ext::pk};
 use me_app::App;
@@ -19,19 +21,12 @@ use me_ui::{Align, FlexDir, FontKind, UiNodeId, UiStyle, UiTree, WidgetKind, ico
 use std::collections::HashSet;
 
 #[derive(me_ecs::Resource)]
+#[derive(Default)]
 pub(crate) struct UiState {
     folded: HashSet<(Entity, u32)>,
     search: String,
-    show_gizmos: bool,
     drop_feedback: Option<(Entity, u32, bool)>,
-    target_request: Option<TargetRequest>,
     session: Option<input::Session>,
-}
-
-impl Default for UiState {
-    fn default() -> Self {
-        Self { folded: Default::default(), search: String::new(), show_gizmos: true, drop_feedback: None, target_request: None, session: None }
-    }
 }
 
 struct Panel<'a> { tree: &'a mut UiTree, state: &'a EditorState, outer: f32 }
@@ -51,6 +46,7 @@ impl Panel<'_> {
     }
 
     fn label(&mut self, parent: UiNodeId, id: &str, text: &str, color: [f32; 4], width: f32) {
+        let id = if id.starts_with("Lbl_Ik") && !id.contains("::") { format!("{id}::lbl") } else { id.to_owned() };
         let node = kit::text(self.tree, id, text, 11.0, color, FontKind::Sans, Some(width));
         self.tree.add_child(parent, node);
     }
@@ -189,7 +185,7 @@ pub(crate) fn component(tree: &mut UiTree, app: &App, state: &EditorState, paren
     ui.button(header, "CompMenu_SpriteIk2D", "⋮", 22.0, edit);
     if folded { return; }
     ui.weight(body, None, ik.weight, width, edit);
-    let show_gizmos = view.is_none_or(|ui| ui.show_gizmos);
+    let show_gizmos = state.ik2d_show_gizmos;
     ui.button(body, "Chk_Ik2dShowGizmos", if show_gizmos { "✓ Show IK Gizmos" } else { "□ Show IK Gizmos" }, width, true);
     ui.separator(body, width);
     let rig = draw_upstream(&mut ui, body, author::upstream(world, host), width);

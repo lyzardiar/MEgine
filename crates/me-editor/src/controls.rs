@@ -79,7 +79,7 @@ impl EditorInputController {
     pub fn handle_cursor_moved(&mut self, x: f32, y: f32, tree: Option<&UiTree>, state: &mut EditorState, app: &mut App) {
         let [dx, dy] = [x - self.cursor_px[0], y - self.cursor_px[1]];
         self.cursor_px = [x, y];
-        if self.ik2d_motion(tree, state, app) { return; }
+        if self.ik_inspector_motion(app) || self.ik2d_motion(tree, state, app) { return; }
         if crate::state::audio::overlay::gizmos::motion(state, app, tree, self.cursor_px, self.modifiers.shift_key()) { return; }
         if self.move_particle_input(tree, state) { return; }
         if self.move_weight_brush(tree, state, app) { return; }
@@ -190,7 +190,7 @@ impl EditorInputController {
                     && let Some(t) = tree
                 {
                     let over = hover_name(t, x, y);
-                    state.camera_follow.drop_hover = over == crate::inspector_camera_follow_2d::PICK;
+                    crate::inspector_ik2d::hover_target(state, app, Some(&over), entity); state.camera_follow.drop_hover = over == crate::inspector_camera_follow_2d::PICK;
                     state.canvas_nav.drop_slot = crate::canvas_nav_actions::slot_id(&over);
                     state.hier_drop_target = if over == "HierSceneRoot" {
                         Some(SCENE_ROOT_KEY)
@@ -292,7 +292,7 @@ impl EditorInputController {
         app: &mut App,
         mut renderer: Option<&mut SceneRenderer>,
     ) {
-        if self.ik2d_pointer(button, btn_state, tree, state, app) { return; }
+        if self.ik_inspector_pointer(button, btn_state, tree, state, app) || self.ik2d_pointer(button, btn_state, tree, state, app) { return; }
         let preview_3d = state.particle_preview.is_3d();
         use crate::inspector_panel::line_renderer_2d::scene as line;
         if button == MouseButton::Left && btn_state.is_pressed() { line::begin_pointer_press(state); }
@@ -438,7 +438,8 @@ impl EditorInputController {
                 }
                 Some(ActiveDrag::HierReparent { entity, active: true, camera_canvas, .. }) => {
                     let hit = hover_name(tree, self.cursor_px[0], self.cursor_px[1]);
-                    if crate::inspector_camera_follow_2d::input::drop_target(state, app, &hit, entity) || crate::inspector_components::physics_3d::drop_joint_body(state, app, &hit, entity) || crate::physics_2d::drop_joint_body(state, app, &hit, entity) || crate::canvas_nav_actions::drop_entity(state, app, &hit, entity) || crate::inspector_virtual_list_actions::drop_entity(state, app, &hit, entity) || crate::inspector_canvas_control_actions::drop_entity(state, app, &hit, entity) || crate::inspector_panel::script_assets::drop_entity(state, app, &hit, entity) || crate::timeline_2d_actions::drop_entity(state, app, &hit, entity) {
+                    crate::inspector_ik2d::hover_target(state, app, None, entity);
+                    if crate::inspector_ik2d::drop_target(state, app, &hit, entity) || crate::inspector_camera_follow_2d::input::drop_target(state, app, &hit, entity) || crate::inspector_components::physics_3d::drop_joint_body(state, app, &hit, entity) || crate::physics_2d::drop_joint_body(state, app, &hit, entity) || crate::canvas_nav_actions::drop_entity(state, app, &hit, entity) || crate::inspector_virtual_list_actions::drop_entity(state, app, &hit, entity) || crate::inspector_canvas_control_actions::drop_entity(state, app, &hit, entity) || crate::inspector_panel::script_assets::drop_entity(state, app, &hit, entity) || crate::timeline_2d_actions::drop_entity(state, app, &hit, entity) {
                         state.hier_drop_target = None;
                     } else if hit == "CanvasCameraPickBtn"
                         && let Some(canvas) = camera_canvas
@@ -457,8 +458,7 @@ impl EditorInputController {
                     }
                     state.hier_drag_entity = None;
                     state.canvas_nav.drop_slot = None;
-                    state.hier_drop_edge = 0;
-                    return;
+                    state.hier_drop_edge = 0; return;
                 }
                 Some(ActiveDrag::HierReparent { entity, active: false, preserve_inspector: true, .. }) => {
                     state.focus_panel = FocusPanel::Hierarchy;
@@ -794,7 +794,7 @@ impl EditorInputController {
                     .is_some_and(|canvas| canvas.render_mode != me_scene::CanvasRenderMode::ScreenSpaceOverlay)
             });
             let preserve_inspector = camera_canvas.is_some() || crate::canvas_nav_actions::has_slots(state, &app.world) || crate::timeline_2d_actions::active_player(state, app).is_some()
-                || state.inspected_entity().is_some_and(|e| app.world.get::<me_render::CameraFollow2D>(e).is_some() || app.world.get::<me_scene::ScrollRect>(e).is_some() || app.world.get::<me_scene::UiInputField>(e).is_some() || crate::physics_2d::has_joint(&app.world, e));
+                || state.inspected_entity().is_some_and(|e| app.world.get::<me_render::SpriteIk2D>(e).is_some() || app.world.get::<me_render::CameraFollow2D>(e).is_some() || app.world.get::<me_scene::ScrollRect>(e).is_some() || app.world.get::<me_scene::UiInputField>(e).is_some() || crate::physics_2d::has_joint(&app.world, e));
             self.active_drag = Some(ActiveDrag::HierReparent { entity, start: self.cursor_px, active: false, camera_canvas, preserve_inspector });
             if preserve_inspector { return; }
         }
@@ -906,7 +906,7 @@ impl EditorInputController {
             return;
         }
         if state.open_menu != OpenMenu::SceneContext { state.scene_ctx_point_2d = None; }
-        if crate::inspector_panel::line_renderer_2d::keep_color_menu(state, &name) {
+        if crate::inspector_ik2d::keep_picker_open(state, &name) || crate::inspector_panel::line_renderer_2d::keep_color_menu(state, &name) {
             handle_unity_command(&name, state, app, renderer.as_deref_mut());
             return;
         }

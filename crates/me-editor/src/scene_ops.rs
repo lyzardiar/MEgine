@@ -76,7 +76,7 @@ impl EditorState {
         })
     }
     pub(crate) fn enter_play_mode_dispatching(&mut self, app: &mut App, mut run: impl FnMut(&mut Self, &mut App, PlayStartup) -> Result<(), me_script::ScriptSessionStartError>) -> f64 {
-        crate::scene_ik2d_overlay::finish(self, app, false);
+        crate::inspector_ik2d::cancel(self, app); crate::scene_ik2d_overlay::finish(self, app, false);
         crate::canvas_layout_actions::aspect::cancel_ratio(self);
         if crate::canvas_layout_actions::aspect::picked(self) { self.close_menus(); }
         crate::inspector_graphic_effects::cancel(self);
@@ -369,7 +369,7 @@ impl EditorState {
         }
     }
     pub fn undo(&mut self, app: &mut App) -> Option<String> {
-        if crate::scene_ik2d_overlay::finish(self, app, false) { return None; }
+        if crate::inspector_ik2d::cancel(self, app) | crate::scene_ik2d_overlay::finish(self, app, false) { return None; }
         crate::inspector_panel::line_renderer_2d::scene::cancel(self);
         crate::inspector_particle_3d::discard(self);
         crate::polygon_vertices::before_history(self);
@@ -401,7 +401,7 @@ impl EditorState {
         res
     }
     pub fn redo(&mut self, app: &mut App) -> Option<String> {
-        if crate::scene_ik2d_overlay::finish(self, app, false) { return None; }
+        if crate::inspector_ik2d::cancel(self, app) | crate::scene_ik2d_overlay::finish(self, app, false) { return None; }
         crate::inspector_panel::line_renderer_2d::scene::cancel(self);
         crate::inspector_particle_3d::discard(self);
         crate::polygon_vertices::before_history(self);
@@ -745,7 +745,7 @@ impl EditorState {
             }
             return;
         }
-        if crate::timeline_2d_actions::duplicate_animated(self, app, e) { return; }
+        if crate::timeline_2d_actions::duplicate_animated_subtree(self, app, e) { return; }
         let name = app.world.get::<SceneName>(e).map(|n| format!("{}_Copy", n.0)).unwrap_or_else(|| "Entity_Copy".into());
         let mesh = app.world.get::<MeshRenderer>(e).map(|m| (m.mesh_id, m.base_color, m.metallic, m.roughness, m.shading_model));
         let point_light = app.world.get::<PointLight>(e).map(|l| (l.color, l.intensity, l.range));

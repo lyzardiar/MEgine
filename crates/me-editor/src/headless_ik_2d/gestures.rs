@@ -139,7 +139,7 @@ fn interrupt(ed: &mut Verification, mode: Interrupt, end: [f32; 2]) -> VerifyRes
     release(ed, end);
     if matches!(mode, Interrupt::Play) {
         ensure(ed.state.is_playing, "Play interruption did not start Play")?;
-        click(ed, "StopButton")?;
+        click(ed, "PlayButton")?;
     }
     if matches!(mode, Interrupt::View) {
         ensure(!ed.state.scene_is_2d, "2D exit interruption did not switch view")?;

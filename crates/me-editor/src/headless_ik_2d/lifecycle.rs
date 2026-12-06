@@ -15,6 +15,7 @@ pub(super) fn delete(ed: &mut Verification) -> VerifyResult {
     seek(ed, 30)?;
     select(ed, removed)?;
     let undo = history(ed).0;
+    let log_start = ed.state.console_logs.len();
     key(ed, KeyCode::Delete, PLAIN);
     for attempt in 0..3 {
         ensure(ed.app.world.get_entity(removed).is_err() && history(ed).0 == undo + 1, "Hierarchy Delete/Redo did not remove target in one transaction")?;
@@ -30,7 +31,7 @@ pub(super) fn delete(ed: &mut Verification) -> VerifyResult {
             && find_named_rect(&tree, TARGET).is_none() && label_under(&tree, "scene_view", &format!("Target #{id} Missing")),
             "missing target UI did not refresh in edit mode")?;
         for _ in 0..3 { ed.app.tick_edit_only(); ed.tree(); }
-        let warnings = ed.state.console_logs.iter().filter(|log| log.level == "WARN" && log.message.contains("TargetMissing")).count();
+        let warnings = ed.state.console_logs.iter().skip(log_start).filter(|log| log.level == "WARN" && log.message.contains("TargetMissing")).count();
         ensure(warnings == 1, format!("expected one deduplicated TargetMissing console warning, got {warnings}"))?;
 
         key(ed, KeyCode::KeyZ, CTRL);
@@ -52,7 +53,7 @@ pub(super) fn delete(ed: &mut Verification) -> VerifyResult {
     angles(ed, host, &[0.0, 90.0])?;
     select(ed, host)?;
     expand_ik(ed)?;
-    ensure(label_under(&ed.tree(), SLOT, "Inactive") && missing_count(ed, host) == 0
+    ensure(label_under(&ed.tree(), &format!("{SLOT}::inactive"), "(Inactive · Skipped)") && missing_count(ed, host) == 0
         && !ed.state.console_logs.iter().any(|log| log.level == "WARN" && log.message.contains("TargetInactive")), "inactive target reported a fault or lost inactive slot feedback")?;
     select(ed, removed)?;
     click(ed, "InspActiveToggle")?;
@@ -91,6 +92,7 @@ fn field(ed: &mut Verification, id: &str, value: &str) -> VerifyResult {
 
 fn rig_context(ed: &mut Verification, path: &Path) {
     crate::control_actions::inspect_asset(&mut ed.state, path.to_owned());
+    ed.state.focus_panel = FocusPanel::Project;
     ed.state.insp_scroll = 0.0;
 }
 
@@ -156,7 +158,7 @@ pub(super) fn transport(ed: &mut Verification) -> VerifyResult {
     ensure(ed.state.is_paused && ed.state.play_step_count == 1 && playback_tick(ed) == Some(1.0)
         && (ed.app.world.resource::<me_app::Time>().elapsed_seconds - 1.0 / 60.0).abs() < 1e-8,
         "Step did not advance exactly 1/60 second")?;
-    click(ed, "StopButton")?;
+    click(ed, "PlayButton")?;
     let host = find_host(ed).ok_or("Stop lost authored host")?;
     let entity = target(ed, host);
     ensure(!ed.state.is_playing && super::super::capture_binding(ed, host).as_ref() == Some(&captured) && self::bind_pose(ed, host)? == bind_pose,

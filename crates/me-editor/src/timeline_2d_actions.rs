@@ -379,9 +379,9 @@ pub(crate) fn slot_target(world: &World, owner: Entity, slot: u32) -> Option<Ent
     else { world.get::<AnimationPlayer2D>(owner)?.bindings().get(&slot)?.target(world) }
 }
 
-pub(crate) fn duplicate_animated(state: &mut EditorState, app: &mut App, root: Entity) -> bool {
+pub(crate) fn duplicate_animated_subtree(state: &mut EditorState, app: &mut App, root: Entity) -> bool {
     let world = &mut app.world;
-    let animated = world.query_filtered::<Entity, me_ecs::With<AnimationPlayer2D>>().iter(world).any(|owner| {
+    let animated = world.query_filtered::<Entity, me_ecs::Or<(me_ecs::With<AnimationPlayer2D>, me_ecs::With<me_render::SpriteIk2D>)>>().iter(world).any(|owner| {
         let mut current = owner;
         for _ in 0..world.entities().len() {
             if current == root { return true; }

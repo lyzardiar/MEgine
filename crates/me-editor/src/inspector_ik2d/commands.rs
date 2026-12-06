@@ -2,6 +2,7 @@
 use super::{author::*, diagnostics, input, *};
 use crate::{menu_engine::{MenuEntry, item, item_ex}, state::{FocusPanel, OpenMenu}};
 use me_ecs::World;
+use me_scene::{SceneOp, TransactionBatch};
 use me_render::sprite_skin::ResolvedSpriteRig2D;
 
 const MENU: &str = "CompMenu_SpriteIk2D";
@@ -135,10 +136,6 @@ pub(crate) fn hover_target(state: &EditorState, app: &mut App, slot: Option<&str
     feedback.is_some()
 }
 
-pub(crate) fn take_target_request(app: &mut App) -> Option<TargetRequest> {
-    app.world.get_resource_mut::<UiState>()?.target_request.take()
-}
-
 pub(crate) fn command(id: &str, state: &mut EditorState, app: &mut App) -> bool {
     let keyed = control_id(id);
     let known = matches!(id, "AddComp_SpriteIk2D" | "Btn_Skin2dAddIk2D" | "Fold_SpriteIk2D" | "Chk_Ik2dEnabled" | "Chk_Ik2dShowGizmos" | MENU |
@@ -159,13 +156,14 @@ pub(crate) fn command(id: &str, state: &mut EditorState, app: &mut App) -> bool 
     match id {
         "Fold_SpriteIk2D" => toggle_fold(state, "Fold_SpriteIk2D"),
         "Chk_Ik2dShowGizmos" => {
-            let mut ui = app.world.get_resource_or_init::<UiState>();
-            ui.show_gizmos = !ui.show_gizmos;
+            state.ik2d_show_gizmos = !state.ik2d_show_gizmos;
+            if !state.ik2d_show_gizmos { crate::scene_ik2d_overlay::finish(state, app, false); }
         }
         "Btn_IkInspectUpstreamRig" => { crate::inspector_skin2d::command("Btn_Skin2dInspectRig", state, app); }
         _ => if let Some(("Fold_IkChain", cid)) = keyed {
             let mut ui = app.world.get_resource_or_init::<UiState>();
-            if !ui.folded.remove(&(host, cid)) { ui.folded.insert((host, cid)); }
+            if ui.folded.remove(&(host, cid)) { state.ik2d_expanded_chain = Some((host, cid)); }
+            else { ui.folded.insert((host, cid)); if state.ik2d_expanded_chain == Some((host, cid)) { state.ik2d_expanded_chain = None; } }
         } else if !state.is_playing { edit(id, keyed, state, app, host); },
     }
     true
@@ -225,8 +223,10 @@ fn edit_chain(state: &mut EditorState, app: &mut App, host: Entity, ik: &mut Spr
         }
         "Btn_IkClearTarget" => { bind(state, app, host, cid, None); return; }
         "Btn_IkCreateTarget" => {
-            let request = target_request(&app.world, host, cid);
-            app.world.get_resource_or_init::<UiState>().target_request = request;
+            if let Some(request) = target_request(&app.world, host, cid) {
+                let op = SceneOp::CreateSpriteIkTarget2D { host_bits: request.host.to_bits(), solver_id: request.cid, name: request.name, local: request.local };
+                state.commit_tx(app, TransactionBatch { label: "Create Sprite IK Target".into(), ops: vec![op] });
+            }
             return;
         }
         "Btn_IkInspectZeroBoneRig" => { crate::inspector_skin2d::command("Btn_Skin2dInspectRig", state, app); return; }
