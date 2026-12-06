@@ -279,7 +279,7 @@ pub(crate) fn capture(app: &mut App, project: &Path, scene: Option<&Path>, legac
             if probe_animator { AnimatorStepEvents::report(app); }
             animation_capture::report(app, &presentation);
             if let Some(report) = &options.sprite_skin_report {
-                animation_capture::report_skin(app, &presentation, &gpu, report)?;
+                animation_capture::report_skin(app, &presentation, &gpu, report, fixed_steps)?;
             }
             presentation::report_particles(app, fixed_steps);
             println!("me-player headless capture OK -> {} ({width}x{height}, draws={}, mean_luma={:.3})", path.display(), stats.draw_count, stats.mean_luma);

@@ -10,7 +10,7 @@ mod dry_run;
 mod transient;
 pub(crate) use transient::reject_transient;
 mod reverse;
-use reverse::{apply_inverse_op, reverse_ops};
+use reverse::{apply_inverse_op, rebind_entity, restored_stable_ids, reverse_ops};
 #[path = "audio_transaction.rs"] mod audio_transaction;
 #[path = "particle_2d_transaction.rs"] mod particle_2d_transaction;
 pub use particle_2d_transaction::ParticleEdit;
@@ -52,6 +52,9 @@ mod tilemap_transaction_tests;
 mod script_transaction;
 #[path = "sprite_skin_2d_transaction.rs"]
 mod sprite_skin_2d_transaction;
+#[path = "sprite_ik_transaction.rs"]
+pub(crate) mod sprite_ik_transaction;
+pub use sprite_ik_transaction::bind_sprite_ik_target;
 #[cfg(test)]
 #[path = "canvas_binding_tests.rs"]
 mod canvas_binding_tests;
@@ -86,8 +89,6 @@ use me_base::{Quat, Vec3};
 use me_ecs::{LocalTransform, ParentEntity, WorldTransform};
 use me_ecs::tilemap::{Grid2D, GridLayout2D, TileCellEdit, Tilemap, TilemapError};
 use me_physics::{Collider3D, CompositeCollider2D, PhysicsSettings2D, PhysicsSettings3D, RigidBody3D};
-#[cfg(test)]
-use me_render::SpriteRenderer;
 use me_render::{Camera3D, CameraFollow2D, CameraStack2D, Light2D, LightMode2D, MeshRenderer, PointLight, ShadowCaster2D};
 use me_script::model::ScriptComponents;
 use serde::{Deserialize, Serialize};
@@ -302,6 +303,7 @@ pub enum SceneOp {
     SetSpriteLightMode { entity_bits: u64, light_mode: LightMode2D },
     /// Author binding only. Renderer repairs can share the same batch via CanvasComponentEdit::Sprite.
     SetSharedSpriteSkeleton2D { entity_bits: u64, value: Option<me_render::sprite_skin::SharedSpriteSkeleton2D> },
+    SetSpriteIk2D { entity_bits: u64, value: Option<crate::SerializedSpriteIk2D> },
     SetSpriteSkin2D { entity_bits: u64, value: Option<SerializedSpriteSkin2D> },
     SetAudioSource { entity_bits: u64, value: Option<crate::SerializedAudioSource> },
     SetAudioListener { entity_bits: u64, present: bool },
@@ -377,6 +379,7 @@ enum InverseOp {
     RestoreScripts(Entity, ScriptComponents),
     RestoreLightingComponent(Entity, Box<LightingComponentBefore>),
     RestoreSpriteLightMode(Entity, LightMode2D),
+    RestoreSpriteIk2D(Entity, Option<crate::SerializedSpriteIk2D>),
     RestoreSpriteSkin2D(Entity, Option<SerializedSpriteSkin2D>),
     RestoreSharedSpriteSkeleton2D(Entity, Option<me_render::sprite_skin::SharedSpriteSkeleton2D>),
     RestoreAudioSource(Entity, Option<crate::SerializedAudioSource>),
@@ -615,6 +618,7 @@ impl TransactionLog {
             let stable_ids = restored_stable_ids(world, &remapped);
             joint_bindings::rebind_world(world, &remapped, &stable_ids);
             camera_follow::rebind_world(world, &remapped);
+            sprite_ik_transaction::rebind_world(world, &remapped, &stable_ids);
             camera_stack::rebind_world(world, &remapped);
             crate::format::virtual_camera::rebind_world(world, &remapped);
             crate::format::lod_group::rebind_world(world, &remapped);
@@ -745,6 +749,7 @@ fn apply_single_op(
         | SceneOp::AddShadowCaster2D { .. } | SceneOp::UpdateShadowCaster2D { .. } | SceneOp::RemoveShadowCaster2D { .. }
         | SceneOp::SetSpriteLightMode { .. } => LightingOp::from_scene_op(op).apply(world),
         SceneOp::SetSharedSpriteSkeleton2D { entity_bits, value } => sprite_skin_2d_transaction::apply_shared(world, *entity_bits, value.as_ref()),
+        SceneOp::SetSpriteIk2D { entity_bits, value } => sprite_ik_transaction::apply(world, *entity_bits, value.as_ref()),
         SceneOp::SetSpriteSkin2D { entity_bits, value } => sprite_skin_2d_transaction::apply(world, *entity_bits, value.as_ref()),
         SceneOp::SetAudioSource { entity_bits, value } => audio_transaction::apply_source(world, *entity_bits, value.as_ref()),
         SceneOp::SetAudioListener { entity_bits, present } => audio_transaction::apply_listener(world, *entity_bits, *present),
@@ -905,14 +910,6 @@ fn apply_single_op(
             Ok(InverseOp::RestoreMesh(e, prev))
         }
     }
-}
-
-fn restored_stable_ids(world: &World, handles: &HashMap<u64, Entity>) -> HashMap<u64, Entity> {
-    handles.values().copied().filter(|&entity| world.get_entity(entity).is_ok()).map(|entity| (record_id(world, entity), entity)).collect()
-}
-
-fn rebind_entity(entities: &HashMap<u64, Entity>, entity: &mut Entity) {
-    if let Some(&new) = entities.get(&entity.to_bits()) { *entity = new; }
 }
 
 fn replace_animator_motion(world: &mut World, entity: Entity, state: &str, motion: String) -> Option<String> {

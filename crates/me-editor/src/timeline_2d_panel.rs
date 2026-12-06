@@ -201,6 +201,7 @@ fn track_row(tree: &mut UiTree, parent: UiNodeId, app: &App, state: &EditorState
         let (label, repair) = match diagnostic.key.kind {
             Fault::TargetMissing | Fault::BindingMissing => ("Skipped".into(), None),
             Fault::TargetInactive => ("Paused (Target Inactive)".into(), None),
+            Fault::ComponentMissing if track.kind.property() == TrackProperty2D::LocalTranslation => ("Missing LocalTransform".into(), None),
             Fault::ComponentMissing => (format!("+ Add {}", tl::component(track.kind.property())), Some(format!("Btn_Tl2dAddMissingComp_{index}"))),
             Fault::UnsupportedTargetProperty if track.slot != 0 => ("Rebind to Child…".into(), Some(format!("Btn_Tl2dRebindChild_{}", track.slot))),
             Fault::UnsupportedTargetProperty => ("Unsupported Canvas Target".into(), None),
@@ -296,7 +297,7 @@ fn draw_curves(tree: &mut UiTree, parent: UiNodeId, clip: &AnimationClip2D, trac
     for i in 0..=count {
         let t = f64::from(clip.duration_ticks) * i as f64 / count as f64;
         points.push(match track.kind.sample_at_tick(t) {
-            Some(TrackValue2D::Rgb(rgb)) => (rgb, 3),
+            Some(TrackValue2D::Rgb(values) | TrackValue2D::LocalTranslation(values)) => (values, 3),
             Some(TrackValue2D::Opacity(value) | TrackValue2D::ImageFillAmount(value)) => ([value, 0.0, 0.0], 1),
             Some(TrackValue2D::AnchoredPosition([x, y])) => ([x, y, 0.0], 2),
             _ => return,
@@ -304,7 +305,7 @@ fn draw_curves(tree: &mut UiTree, parent: UiNodeId, clip: &AnimationClip2D, trac
     }
     let n = points[0].1;
     for (channel, color) in [pk::AXIS_X, pk::AXIS_Y, pk::INFO].into_iter().take(n).enumerate() {
-        let (lo, hi) = if track.kind.property() == TrackProperty2D::AnchoredPosition {
+        let (lo, hi) = if matches!(track.kind.property(), TrackProperty2D::AnchoredPosition | TrackProperty2D::LocalTranslation) {
             points.iter().fold((0.0_f32, 1.0_f32), |(lo, hi), (v, _)| (lo.min(v[channel]), hi.max(v[channel])))
         } else { (0.0, 1.0) };
         let y = |value: f32| (1.0 - ((f64::from(value) - f64::from(lo)) / (f64::from(hi) - f64::from(lo))) as f32) * (ROW - 6.0) + 3.0;
@@ -353,6 +354,7 @@ fn footer(tree: &mut UiTree, root: UiNodeId, state: &EditorState, clip: &Animati
         }
         Some(TrackValue2D::Opacity(value)) => value_fields(tree, state, edit, ["Opacity"], [value]),
         Some(TrackValue2D::ImageFillAmount(value)) => value_fields(tree, state, edit, ["Fill Amount"], [value]),
+        Some(TrackValue2D::LocalTranslation(values)) => value_fields(tree, state, edit, ["X", "Y", "Z"], values),
         Some(TrackValue2D::AnchoredPosition(values)) => value_fields(tree, state, edit, ["X", "Y"], values),
         _ => {}
     }

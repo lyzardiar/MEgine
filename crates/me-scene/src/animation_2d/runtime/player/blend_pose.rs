@@ -107,6 +107,7 @@ fn interpolate(a: &AnimationValue2D, b: &AnimationValue2D, weights: [f64; 2], ri
     match (a, b) {
         (Rgb(a), Rgb(b)) => Rgb(std::array::from_fn(|i| lerp(a[i], b[i]))),
         (Position(a), Position(b)) => Position(std::array::from_fn(|i| lerp(a[i], b[i]))),
+        (Translation(a), Translation(b)) => Translation(std::array::from_fn(|i| lerp(a[i], b[i]))),
         (Opacity(a), Opacity(b)) => Opacity(lerp(*a, *b)),
         (FillAmount(a), FillAmount(b)) => FillAmount(lerp(*a, *b)),
         (BonePose2D(a), BonePose2D(b)) => BonePose2D(JointPose2D {
@@ -156,6 +157,7 @@ fn directional_value(values: &[(&AnimationValue2D, f64)], dominant: usize) -> An
     match values[dominant].0 {
         Rgb(_) => Rgb(std::array::from_fn(|i| sum(|v, i| if let Rgb(v) = v { v[i] } else { unreachable!() }, i))),
         Position(_) => Position(std::array::from_fn(|i| sum(|v, i| if let Position(v) = v { v[i] } else { unreachable!() }, i))),
+        Translation(_) => Translation(std::array::from_fn(|i| sum(|v, i| if let Translation(v) = v { v[i] } else { unreachable!() }, i))),
         Opacity(_) => Opacity(sum(|v, _| if let Opacity(v) = v { *v } else { unreachable!() }, 0)),
         FillAmount(_) => FillAmount(sum(|v, _| if let FillAmount(v) = v { *v } else { unreachable!() }, 0)),
         BonePose2D(reference) => {

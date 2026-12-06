@@ -108,6 +108,9 @@ pub(crate) fn apply_record_patch(
     if before.camera_stack_2d != after.camera_stack_2d {
         put(&mut owner, after.camera_stack_2d.as_ref().map(|stack| camera_stack::resolve(stack, stable, |id| id)));
     }
+    if before.sprite_ik_2d != after.sprite_ik_2d {
+        put(&mut owner, after.sprite_ik_2d.as_ref().map(|ik| ik.resolve(stable, |id| id)));
+    }
     component!(composite_collider_2d);
     if before.composite_member_2d != after.composite_member_2d {
         put(&mut owner, after.composite_member_2d.map(|member| composite_2d::resolve(member, stable, |id| id)));
