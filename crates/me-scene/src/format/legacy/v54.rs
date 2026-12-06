@@ -26,7 +26,7 @@ struct EntityV54 {
     ui_canvas: Option<SerializedUiCanvas>,
     /// Standalone scaler. Scalers on Canvas roots are stored in `ui_canvas`.
     canvas_scaler: Option<CanvasScaler>,
-    ui_image: Option<SerializedUiImage>,
+    ui_image: Option<super::UiImageBeforeRenderTexture>,
     ui_text: Option<SerializedUiText>,
     ui_shadow: Option<UiShadow>,
     ui_outline: Option<UiOutline>,
@@ -67,7 +67,7 @@ struct EntityV54 {
     fixed_joint_3d: Option<SerializedFixedJoint3D>,
     hinge_joint_3d: Option<SerializedHingeJoint3D>,
     audio_source: Option<super::common::AudioSourceV51>,
-    audio_listener: Option<SerializedAudioListener>,
+    audio_listener: Option<super::common::AudioListenerUnit>,
     /// Authored ID for an in-memory snapshot keyed by ECS handles.
     #[doc(hidden)]
     #[rkyv(with = rkyv::with::Skip)]
@@ -130,7 +130,7 @@ impl From<EntityV54> for EntityRecord {
             rect_transform: row.rect_transform,
             ui_canvas: row.ui_canvas,
             canvas_scaler: row.canvas_scaler,
-            ui_image: row.ui_image,
+            ui_image: row.ui_image.map(Into::into),
             ui_text: row.ui_text,
             ui_shadow: row.ui_shadow,
             ui_outline: row.ui_outline,
@@ -170,12 +170,12 @@ impl From<EntityV54> for EntityRecord {
             fixed_joint_3d: row.fixed_joint_3d,
             hinge_joint_3d: row.hinge_joint_3d,
             audio_source: row.audio_source.map(Into::into),
-            audio_listener: row.audio_listener,
+            audio_listener: row.audio_listener.map(Into::into),
             snapshot_record_id: row.snapshot_record_id,
             prefab_link: row.prefab_link,
             ui_mask: row.ui_mask,
             sprite_mask_2d: row.sprite_mask_2d,
-            ui_text_links: row.ui_text_links, localized_text: None,
+            ui_text_links: row.ui_text_links, localized_text: None, camera_target_texture: None, ui_drag_source: None, ui_drop_zone: None, ui_virtual_list: None,
             camera_stack_2d: row.camera_stack_2d,
             aspect_ratio_fitter: row.aspect_ratio_fitter,
             lod_group: row.lod_group,

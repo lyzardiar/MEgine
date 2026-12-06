@@ -84,7 +84,7 @@ pub(crate) fn toolbar(tree: &mut UiTree, state: &EditorState, width: f32, game: 
     let icon_only = width < if game { 240.0 } else { 360.0 };
     let button = if icon_only { kit::icon_btn(tree, state, id, ic::GLOBE, 22.0, 13.0, open, accent) }
     else {
-        let label = if game && width >= 560.0 {
+        let label = if width >= 560.0 {
             if state.is_playing { format!("▶ Locale: {locale}") }
             else if explicit { format!("Preview: {locale}") }
             else { format!("Default ({locale})") }
@@ -120,7 +120,7 @@ pub(crate) fn entries(state: &EditorState) -> Vec<MenuEntry> {
         let checked = if state.is_playing { preview.playing_locale == *tag } else { preview.preview_locale.as_ref() == Some(tag) };
         entries.push(item_ex(format!("Btn_LocalePick_{index}"), None, caption, "", true, checked));
     }
-    entries.extend([MenuEntry::Separator, item("Btn_LocaleOpenProjSettings", Some(ic::GLOBE), "Localization Settings…", "")]);
+    entries.extend([MenuEntry::Separator, item("Btn_LocaleOpenProjSettings", Some(ic::SETTINGS), "Localization Settings…", "")]);
     entries
 }
 

@@ -10,9 +10,18 @@ mod audio;
 pub use audio::{SceneStartupSnapshot, SerializedAudioListener, SerializedAudioSource};
 mod canvas;
 mod canvas_group;
+pub mod canvas_virtual_list;
+mod virtual_list_topology;
+mod virtual_list_template;
+pub use canvas_virtual_list::{SerializedUiVirtualList, TransientSceneEntity, UiVirtualList, UiVirtualListData, VirtualListRowBinding, VirtualListRowInstance, VirtualListRuntimeData, VirtualRowKey, VirtualRowRecord, VirtualRowValue};
+pub use virtual_list_topology::{VirtualListDiagnostics, VirtualListTopology, resolve_virtual_list};
+pub use virtual_list_template::VirtualListTemplateSnapshot;
 pub use animation_2d::{AnimationDriver2D, AnimationPlayer2D, AnimationTarget2D, RuntimeAnimationTarget2D, SerializedAnimationBinding2D, SerializedAnimationPlayer2D};
 mod canvas_layout;
 mod canvas_controls;
+mod canvas_drag_drop;
+pub use canvas_drag_drop::{DragPreviewMode, DragScrollConflictPolicy, DragSourceBinding, DragSourceBindingData, DropZoneBinding, DropZoneBindingData,
+    SerializedDragSourceBinding, SerializedDropZoneBinding, SerializedUiDragSource, SerializedUiDropZone, UiDragSource, UiDragSourceData, UiDropZone, UiDropZoneData};
 mod canvas_sprite_swap;
 pub use canvas_sprite_swap::{CanvasSpriteRef, CanvasSpriteSlots, SelectableTransition};
 mod canvas_navigation;
@@ -23,6 +32,8 @@ pub mod format;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod scene_switch;
 pub mod vfs_io;
+mod render_texture_binding;
+pub use me_render::{CameraTargetTexture, RenderTextureFrameState, RenderTextureState, RenderTextureStatus};
 pub use vfs_io::{SceneVfsError, load_scene_from_vfs, restore_scene_from_vfs};
 pub mod prefab_image_fill;
 pub mod prefab_diff;
@@ -83,6 +94,8 @@ pub use format::{
 };
 pub use me_ecs::{HierarchyOrder, SiblingIndex, SiblingOrdinal, sibling_sort_key};
 pub use record_keys::scene_record_id;
+mod audio_listener;
+pub use audio_listener::resolve_scene_audio_listener;
 pub use transaction::CanvasComponentEdit;
 pub use transaction::Joint3DEdit;
 pub use transaction::{lod_member_binding, lod_member_issue, recalculate_lod_bounds, valid_lod_thresholds};
@@ -103,6 +116,8 @@ impl Plugin for ScenePlugin {
     }
 
     fn build(&self, app: &mut App) {
+        app.world.register_component::<UiDragSource>();
+        app.world.register_component::<UiDropZone>();
         app.world.register_component::<me_render::CameraFollow2D>();
         app.world.register_component::<me_render::TrailRenderer2D>();
         app.world.register_component::<me_render::SortingGroup>();
@@ -111,7 +126,11 @@ impl Plugin for ScenePlugin {
             .chain().after(PhysicsFixedUpdate).after(me_app::ParticleFixedUpdate2D).after(me_script::ScriptPhysicsEvents)
             .run_if(resource_exists::<TrailRuntime2D>));
         app.add_systems(Stage::PostUpdate, prune_trail_history.after(me_ecs::propagate_transforms_system).run_if(resource_exists::<TrailRuntime2D>));
-        app.insert_resource(TransactionLog::default()).add_systems(Stage::PostUpdate, hierarchy::sync_hierarchy_order.before(me_audio::sync_audio_sources_system));
+        app.insert_resource(TransactionLog::default()).insert_resource(me_audio::ListenerFrame::default());
+        app.add_systems(Stage::PostUpdate, (
+            hierarchy::sync_hierarchy_order,
+            audio_listener::collect_audio_listener_frame_system.after(me_ecs::propagate_transforms_system),
+        ).chain().before(me_audio::sync_audio_sources_system));
     }
 }
 

@@ -1,0 +1,20 @@
+(
+    schema_version: 57,
+    name: "Previous writer",
+    entities: [(
+        stable_id: 1,
+        name: "Legacy camera and image",
+        tag: "",
+        parent_id: None,
+        translation: (0.0, 0.0, 0.0),
+        rotation: (0.0, 0.0, 0.0, 1.0),
+        scale: (1.0, 1.0, 1.0),
+        camera: Some((fov_y_degrees:60.0, near:0.1, far:500.0, clear_color:(0.06,0.08,0.12,1.0), active:true)),
+        ui_image: Some((
+            sprite_path: "assets/legacy.png",
+            sprite_slice_id: 7,
+            draw_mode: Sliced,
+            alpha_hit_threshold: Some(0.25),
+        )),
+    )],
+)

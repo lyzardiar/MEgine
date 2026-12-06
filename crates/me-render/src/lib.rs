@@ -6,6 +6,8 @@ mod camera_follow;
 mod camera_follow_data;
 mod camera_stack_2d;
 pub mod extract;
+pub mod render_texture;
+pub use render_texture::{CameraTargetTexture, RenderTextureFrameState, RenderTextureState, RenderTextureStatus};
 mod extract_lighting_2d;
 mod lighting_frame_2d;
 mod lighting_frame_debug;

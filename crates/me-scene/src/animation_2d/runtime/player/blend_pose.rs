@@ -1,9 +1,11 @@
 //! The outgoing state's pose contributes to visuals only.
 
-use super::{AnimationAssets2D, AnimationChannel2D, AnimationPlayer2D, AnimationPose2D, AnimationValue2D, AssetGuid, BlendSample, Entity, HashMap, Motion, Sample, StateMotion, World};
+use super::{AnimationAssets2D, AnimationChannel2D, AnimationPlayer2D, AnimationPose2D, AnimationValue2D, AssetGuid, BlendSample, Entity, HashMap, Motion, Sample, StateMotion, TreeWeights, World};
 use crate::animation_2d::{AnimationWrite2D, pose::{resolve_channel, track_target}};
+use crate::sprite_parts_2d::SpritePartRuntime2D;
 use me_anim::anim2d::{TrackProperty2D, shortest_angle_delta_deg};
 use me_base::JointPose2D;
+use me_render::sprite_skin::{SharedSpriteSkeleton2D, resolved_sprite_rig_2d};
 use std::collections::HashSet;
 
 #[derive(Default)]
@@ -23,20 +25,35 @@ impl BlendPose {
                 pose.sample(world, owner, player, guid, samples, assets.sprite_faults());
             };
             let Some(tree) = &motion.tree else { sample_clip(pose, motion.primary, true); return; };
-            let weights = tree.weights;
-            let mut from = AnimationPose2D::default();
-            let mut to = AnimationPose2D::default();
-            sample_clip(&mut from, tree.children[weights.low], weights.dominant == weights.low);
-            if weights.high != weights.low { sample_clip(&mut to, tree.children[weights.high], weights.dominant == weights.high); }
-            pose.blend_faults(&from);
-            pose.blend_faults(&to);
             let union = tree.children.iter().flat_map(|(clip, _, _)| &clip.tracks).filter_map(|track| {
                 let (target, target_id) = track_target(world, owner, player, track.slot);
                 let channel = resolve_channel(world, target, target_id, track.kind.property()).ok().flatten()?;
                 Some((channel, track.slot))
             });
-            let right_dominant = weights.low != weights.high && weights.dominant == weights.high;
-            for write in blend_writes(world, owner, from.writes(), to.writes(), baselines, union, [weights.low_weight, weights.high_weight], right_dominant) {
+            let writes = match &tree.weights {
+                TreeWeights::Linear(weights) => {
+                    let mut from = AnimationPose2D::default();
+                    let mut to = AnimationPose2D::default();
+                    sample_clip(&mut from, tree.children[weights.low], weights.dominant == weights.low);
+                    if weights.high != weights.low { sample_clip(&mut to, tree.children[weights.high], weights.dominant == weights.high); }
+                    pose.blend_faults(&from);
+                    pose.blend_faults(&to);
+                    let right_dominant = weights.low != weights.high && weights.dominant == weights.high;
+                    blend_writes(world, owner, from.writes(), to.writes(), baselines, union, [weights.low_weight, weights.high_weight], right_dominant)
+                }
+                TreeWeights::Directional { weights, dominant } => {
+                    let mut samples = Vec::new();
+                    for (index, (child, &weight)) in tree.children.iter().zip(weights).enumerate().filter(|(_, (_, weight))| **weight > 0.0) {
+                        let mut sampled = AnimationPose2D::default();
+                        sample_clip(&mut sampled, *child, index == *dominant);
+                        pose.blend_faults(&sampled);
+                        samples.push((index, weight, sampled));
+                    }
+                    let dominant = samples.iter().position(|(index, _, _)| index == dominant).expect("dominant weight is positive");
+                    directional_writes(world, owner, &samples, dominant, baselines, union)
+                }
+            };
+            for write in writes {
                 let target_id = crate::record_keys::record_id(world, write.channel.target);
                 pose.publish_write(write, motion.primary.1, Some(target_id));
             }
@@ -75,9 +92,7 @@ fn blend_writes(world: &World, player: Entity, from: &[AnimationWrite2D], to: &[
     let to_by_channel: HashMap<_, _> = to.iter().map(|write| (write.channel, &write.value)).collect();
     let mut seen = HashSet::new();
     to.iter().chain(from).map(|write| (write.channel, write.slot)).chain(extra).filter(|(channel, _)| seen.insert(*channel)).filter_map(|(channel, slot)| {
-        let baseline = || baselines.get(&channel).cloned().or_else(|| channel.read(world)).or_else(|| {
-            matches!(channel.property, TrackProperty2D::BonePose2D(_)).then(|| AnimationValue2D::BonePose2D(JointPose2D::default()))
-        });
+        let baseline = || baseline_value(world, baselines, channel);
         let left = from_by_channel.get(&channel).copied();
         let right = to_by_channel.get(&channel).copied();
         let baseline = if left.is_none() || right.is_none() { baseline() } else { None };
@@ -100,5 +115,61 @@ fn interpolate(a: &AnimationValue2D, b: &AnimationValue2D, weights: [f64; 2], ri
             rotation_deg: a.rotation_deg + shortest_angle_delta_deg(a.rotation_deg, b.rotation_deg) * weights[1] as f32,
         }),
         _ => if right_dominant { b.clone() } else { a.clone() },
+    }
+}
+
+
+fn baseline_value(world: &World, baselines: &HashMap<AnimationChannel2D, AnimationValue2D>, channel: AnimationChannel2D) -> Option<AnimationValue2D> {
+    if let TrackProperty2D::BonePose2D(joint_id) = channel.property {
+        // Bone overrides hold the previous animation output; the resolved skeleton holds the author pose.
+        let pose = if world.get::<SharedSpriteSkeleton2D>(channel.target).is_some() {
+            *SpritePartRuntime2D::group_bind_poses(world, channel.target)?.get(&joint_id)?
+        } else {
+            let rig = resolved_sprite_rig_2d(world, channel.target)?;
+            rig.asset().skeleton.joints[rig.joint_index(joint_id)?].bind_pose
+        };
+        return Some(AnimationValue2D::BonePose2D(pose));
+    }
+    baselines.get(&channel).cloned().or_else(|| channel.read(world))
+}
+
+fn directional_writes(world: &World, player: Entity, samples: &[(usize, f64, AnimationPose2D)], dominant: usize,
+    baselines: &HashMap<AnimationChannel2D, AnimationValue2D>, union: impl Iterator<Item = (AnimationChannel2D, u32)>) -> Vec<AnimationWrite2D> {
+    let maps: Vec<HashMap<_, _>> = samples.iter().map(|(_, _, pose)| pose.writes().iter().map(|write| (write.channel, &write.value)).collect()).collect();
+    let mut seen = HashSet::new();
+    samples[dominant].2.writes().iter().chain(samples.iter().flat_map(|(_, _, pose)| pose.writes()))
+        .map(|write| (write.channel, write.slot)).chain(union).filter(|(channel, _)| seen.insert(*channel)).filter_map(|(channel, slot)| {
+            let baseline = maps.iter().any(|sample| !sample.contains_key(&channel)).then(|| baseline_value(world, baselines, channel)).flatten();
+            let values: Vec<_> = maps.iter().zip(samples).map(|(sample, (_, weight, _))| {
+                Some((sample.get(&channel).copied().or(baseline.as_ref())?, *weight))
+            }).collect::<Option<_>>()?;
+            let value = directional_value(&values, dominant);
+            Some(AnimationWrite2D { channel, player, slot, value })
+        }).collect()
+}
+
+fn directional_value(values: &[(&AnimationValue2D, f64)], dominant: usize) -> AnimationValue2D {
+    use AnimationValue2D::*;
+    let sum = |component: fn(&AnimationValue2D, usize) -> f32, index| {
+        values.iter().map(|(value, weight)| f64::from(component(value, index)) * weight).sum::<f64>() as f32
+    };
+    match values[dominant].0 {
+        Rgb(_) => Rgb(std::array::from_fn(|i| sum(|v, i| if let Rgb(v) = v { v[i] } else { unreachable!() }, i))),
+        Position(_) => Position(std::array::from_fn(|i| sum(|v, i| if let Position(v) = v { v[i] } else { unreachable!() }, i))),
+        Opacity(_) => Opacity(sum(|v, _| if let Opacity(v) = v { *v } else { unreachable!() }, 0)),
+        FillAmount(_) => FillAmount(sum(|v, _| if let FillAmount(v) = v { *v } else { unreachable!() }, 0)),
+        BonePose2D(reference) => {
+            let angle = reference.rotation_deg;
+            let delta = values.iter().map(|(value, weight)| {
+                let BonePose2D(pose) = value else { unreachable!() };
+                f64::from(shortest_angle_delta_deg(angle, pose.rotation_deg)) * weight
+            }).sum::<f64>();
+            BonePose2D(JointPose2D {
+                translation: std::array::from_fn(|i| sum(|v, i| if let BonePose2D(v) = v { v.translation[i] } else { unreachable!() }, i)),
+                scale: std::array::from_fn(|i| sum(|v, i| if let BonePose2D(v) = v { v.scale[i] } else { unreachable!() }, i)),
+                rotation_deg: (f64::from(angle) + delta) as f32,
+            })
+        }
+        discrete => discrete.clone(),
     }
 }

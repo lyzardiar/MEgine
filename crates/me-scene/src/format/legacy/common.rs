@@ -1,4 +1,4 @@
-//! Shared payload layouts in the frozen v2, v3 and v4 archives.
+//! Shared payload layouts for frozen scene archives.
 
 use me_audio::{AudioBus, AudioClipRef};
 use super::super::{SerializedDirLight, SerializedMeshRenderer, SerializedPointLight};
@@ -6,6 +6,15 @@ use crate::{ButtonClickBinding, CanvasScaleMode, CanvasScaler, UiButton, UiText,
 use me_base::SpriteDrawMode;
 use me_render::{CameraClearFlags, CameraProjection};
 use rkyv::{Archive, Deserialize, Serialize};
+
+/// Listener payload used through MSCENE60. Keep the archived Option's unit layout.
+#[derive(Archive, Deserialize, Serialize)]
+#[cfg_attr(test, derive(serde::Deserialize))]
+pub(super) struct AudioListenerUnit;
+
+impl From<AudioListenerUnit> for crate::SerializedAudioListener {
+    fn from(_: AudioListenerUnit) -> Self { Self { enabled: true } }
+}
 
 #[derive(Archive, Deserialize, Serialize)]
 pub(super) struct MeshRecord {

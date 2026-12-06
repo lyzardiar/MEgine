@@ -84,6 +84,7 @@ pub(crate) fn spawn_prepared_records(
         let canvas = canvas_bindings::resolve(rec, stable_target, missing_id);
         let follow = rec.camera_follow_2d.map(|follow| camera_follow::resolve(follow, stable_target, missing_id));
         let stable_copy_target = |id| stable_target(id).filter(|&(_, stable_id)| id_map.contains_key(&id) || stable_id == missing_id(id));
+        let drag_drop = super::drag_drop::resolve(rec, stable_copy_target, missing_id);
         let virtual_rig = rec.virtual_camera_rig_2d.map(|rig| super::virtual_camera::resolve(rig, stable_copy_target, missing_id));
         let stack = rec.camera_stack_2d.as_ref().map(|stack| camera_stack::resolve(stack, stable_copy_target, missing_id));
         let lod = rec.lod_group.as_ref().map(|group| lod_group::resolve(group, stable_copy_target, missing_id));
@@ -109,6 +110,7 @@ pub(crate) fn spawn_prepared_records(
         let joints_3d = JointComponents3D::resolve(rec, resolve_body);
         let mut owner = world.entity_mut(entity);
         canvas.insert(&mut owner);
+        drag_drop.insert(&mut owner);
         joints.insert(&mut owner);
         joints_3d.insert(&mut owner);
         if let Some(follow) = follow { owner.insert(follow); }
@@ -174,7 +176,7 @@ pub(crate) fn spawn_record(world: &mut World, rec: &EntityRecord, sibling_index:
     if let Some(light) = &rec.light_2d { cmd.insert(light.clone()); }
     if let Some(caster) = &rec.shadow_caster_2d { cmd.insert(caster.clone()); }
     if let Some(source) = &rec.audio_source { cmd.insert(me_audio::AudioSource::from(source)); }
-    if rec.audio_listener.is_some() { cmd.insert(me_audio::AudioListener); }
+    if let Some(listener) = rec.audio_listener { cmd.insert(me_audio::AudioListener::from(listener)); }
     if let Some(particle) = &rec.particle_system_2d { cmd.insert(particle.clone()); }
     if let Some(particle) = &rec.particle_system_3d { cmd.insert(particle.clone()); }
     if let Some(group) = rec.ui_toggle_group { cmd.insert(group); }
@@ -182,6 +184,7 @@ pub(crate) fn spawn_record(world: &mut World, rec: &EntityRecord, sibling_index:
     if let Some(rect) = rec.rect_transform { cmd.insert(rect.normalized()); }
     if let Some(canvas) = rec.ui_canvas { cmd.insert(canvas.into_components()); }
     if let Some(scaler) = rec.canvas_scaler { cmd.insert(scaler); }
+    if let Some(target) = &rec.camera_target_texture { cmd.insert(target.clone()); }
     if let Some(image) = &rec.ui_image { cmd.insert(image.clone().normalized()); }
     if let Some(text) = &rec.ui_text { cmd.insert(font::normalize_ui_text_fonts(text.clone())); }
     if let Some(mode) = UiTextOverflow::canonical(rec.ui_text_overflow) { cmd.insert(mode); }

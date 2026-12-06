@@ -7,12 +7,16 @@ mod animator_blend_tree_1d;
 
 use crate::{animated_tiles_report, animation_capture, begin_player_session, camera_follow_report, load_app, particles_3d_report, physics_joints_capture,
     platformer_benchmark, platformer_capture, presentation, tilemap_capture, write_png};
+use crate::animator_step_events::AnimatorStepEvents;
 use crate::args::Options;
 use crate::canvas::PlayerCanvas;
-use crate::canvas_events::{CanvasEvent, EventScript, ScriptFrame, load_event_script};
+use crate::canvas_events::{CanvasEvent, EventScript, KeyPhase, ScriptFrame, load_event_script};
 use crate::presentation::{HEADLESS_FORMAT, Presentation};
 use me_app::App;
+use me_ecs::{Entity, World};
 use me_gpu::{GpuDevice, GpuDeviceConfig};
+use me_platform::KeyCode;
+use me_scene::{SceneName, UiText, scene_record_id};
 use me_scene::camera_follow_2d::begin_play_camera_follow_2d;
 use me_scene::particle_subemitter_evidence;
 use me_ui_bridge::canvas_text_overflow_report::OUTPUT_ROOT as TEXT_OVERFLOW_OUTPUT;
@@ -43,6 +47,16 @@ pub(crate) fn advance_offscreen_scene(app: &mut App, canvas: &PlayerCanvas, pres
     Ok(changed)
 }
 
+fn despawn_drag_fixture_source(world: &mut World) -> bool {
+    // The DD-04 fixture signals the world operation via its status echo.
+    let requested = world.query::<(&SceneName, &UiText)>().iter(world).any(|(name, text)|
+        name.0 == "Echo_DragStatus" && text.text == "Fixture:DespawnRequested(#103)");
+    if !requested { return false; }
+    let target = world.query::<(Entity, &SceneName)>().iter(world).find_map(|(entity, name)|
+        (name.0 == "Source_TempScroll" && scene_record_id(world, entity) == Some(103)).then_some(entity));
+    target.is_some_and(|entity| world.despawn(entity))
+}
+
 pub(crate) fn capture(app: &mut App, project: &Path, scene: Option<&Path>, legacy: Option<&Path>, script_entry: Option<String>, options: &Options) -> Result<(), String> {
     if let Some((input, output)) = &options.localization_replay {
         return crate::localization_replay::run(app, project, script_entry, options, input, output);
@@ -52,6 +66,7 @@ pub(crate) fn capture(app: &mut App, project: &Path, scene: Option<&Path>, legac
         return animator_blend_tree_1d::run(app, project, scene, script_entry, options, output);
     }
     if let Some(plan) = &options.static_mesh_lod_plan { return static_mesh_lod::run(project, plan, options); }
+    let mut animator_events = options.animator_step_events.as_deref().map(|path| AnimatorStepEvents::load(path, options.frames)).transpose()?;
     if let Some(path) = &options.particles_3d_report { particles_3d_report::prepare_output(path)?; }
     let mut subemitter_actions = options.particle_2d_subemitter_actions.as_deref()
         .map(|path| particle_subemitter_evidence::ReplayActions::load(path, u64::from(options.frames))).transpose()?;
@@ -90,9 +105,10 @@ pub(crate) fn capture(app: &mut App, project: &Path, scene: Option<&Path>, legac
     if !overflow_probe && options.canvas_text_overflow_report.is_some() { return Err("--canvas-text-overflow-report requires a CanvasTextOverflowReplay script".into()); }
     let config = GpuDeviceConfig { disable_timestamp_query: options.no_gpu_timestamps, ..Default::default() };
     let gpu = GpuDevice::new_headless(config).map_err(|err| format!("initialize headless GPU: {err}"))?;
+    let probe_animator = animator_events.is_some();
     let setup = |app: &mut App, script_entry| -> Result<_, String> {
         let (canvas, presentation) = begin_offscreen_session(app, project, legacy, script_entry, options, &gpu)?;
-        if options.frames == 0 || options.camera_follow_report.is_some() || options.animated_tiles_report.is_some() || options.particles_3d_report.is_some() { canvas.refresh(app); }
+        if options.frames == 0 || probe_animator || options.camera_follow_report.is_some() || options.animated_tiles_report.is_some() || options.particles_3d_report.is_some() { canvas.refresh(app); }
         Ok((canvas, presentation))
     };
     let (mut canvas, mut presentation) = setup(app, script_entry.clone())?;
@@ -154,7 +170,9 @@ pub(crate) fn capture(app: &mut App, project: &Path, scene: Option<&Path>, legac
     for step in 1..=options.frames {
         advance_offscreen_scene(app, &canvas, &mut presentation)?;
         if let Some(lifecycle) = follow_lifecycle.as_mut() { lifecycle.before_step(app, step)?; }
+        if let Some(events) = animator_events.as_mut() { events.before_step(app, step)?; }
         fixed_steps += u64::from(canvas.tick_fixed_preparing_canvas(app, |app| { presentation.sync_canvas_mask_assets(app); }));
+        if probe_animator && fixed_steps != u64::from(step) { return Err(format!("Player did not reach animator fixed step F{step}")); }
         sample_follow(app, &canvas)?;
         sample_particles(app, fixed_steps)?;
         if let Some(report) = &mut particles_3d {
@@ -168,6 +186,11 @@ pub(crate) fn capture(app: &mut App, project: &Path, scene: Option<&Path>, legac
         if report_platformer { platformer_capture::take_script_exceptions(app, &mut script_exceptions); }
     }
     let scripted = options.event_script.is_some();
+    if frames.iter().any(|frame| frame.checks.iter().any(|check| check.virtual_list.is_some())) {
+        app.world.init_resource::<me_ui_bridge::canvas_virtual_list_replay::Probe>();
+        let [width, height] = canvas.target_size();
+        println!("VirtualList replay {}", serde_json::json!({"host": "player", "resolution": format!("{width}x{height}")}));
+    }
     if scripted { canvas.report_step(app, 0); } else { canvas.report_focus(app); }
     let sprite_swap = |app: &mut App, canvas: &PlayerCanvas, presentation: &mut Presentation, step| -> Result<(), String> {
         let Some(output) = &options.canvas_sprite_swap_report else { return Ok(()); };
@@ -209,8 +232,16 @@ pub(crate) fn capture(app: &mut App, project: &Path, scene: Option<&Path>, legac
                     _ => {}
                 }
             }
+            let fixture_despawn_key = scripted && frame.events.iter().any(|event| matches!(event,
+                CanvasEvent::Key { key: KeyCode::W, phase: KeyPhase::Tap | KeyPhase::Down, .. }));
             canvas.apply_frame(app, frame.events, 0.0, &[], None)?;
+            if fixture_despawn_key && despawn_drag_fixture_source(&mut app.world) {
+                canvas.refresh(app);
+                println!("Fixture replay: step={} despawned_id=103", index + 1);
+            }
         }
+        let virtual_list = frame.checks.iter().any(|check| check.virtual_list.is_some());
+        if virtual_list { fixed_steps += u64::from(canvas.tick_fixed_preparing_canvas(app, |app| { presentation.sync_canvas_mask_assets(app); })); }
         for check in frame.checks { check.verify(app, &canvas, &mut presentation, &gpu, options.capture.as_deref())?; }
         let [width, height] = canvas.target_size();
         if frame.observe_stack {
@@ -220,7 +251,7 @@ pub(crate) fn capture(app: &mut App, project: &Path, scene: Option<&Path>, legac
             let [old_width, old_height] = old_size;
             println!("Canvas resize: {old_width}x{old_height} -> {width}x{height}");
         }
-        fixed_steps += u64::from(canvas.tick_fixed_preparing_canvas(app, |app| { presentation.sync_canvas_mask_assets(app); }));
+        if !virtual_list { fixed_steps += u64::from(canvas.tick_fixed_preparing_canvas(app, |app| { presentation.sync_canvas_mask_assets(app); })); }
         crate::action_input::flush(&mut app.world)?;
         if let Some(aspect) = &frame.aspect { aspect_frames.push(aspect.sample(app, &canvas, &mut presentation, &gpu, options, index + 1)?); }
         sample_follow(app, &canvas)?;
@@ -245,6 +276,7 @@ pub(crate) fn capture(app: &mut App, project: &Path, scene: Option<&Path>, legac
             let scene = app.world.resource::<me_render::ExtractedScene>();
             tilemap_capture::report_adapter(scene, &gpu);
             tilemap_capture::report_frame(scene, &gpu, &stats);
+            if probe_animator { AnimatorStepEvents::report(app); }
             animation_capture::report(app, &presentation);
             if let Some(report) = &options.sprite_skin_report {
                 animation_capture::report_skin(app, &presentation, &gpu, report)?;

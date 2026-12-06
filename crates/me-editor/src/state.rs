@@ -153,6 +153,7 @@ pub struct EditorState {
     pub(crate) canvas_nav: crate::canvas_nav_actions::CanvasNavView,
     pub(crate) canvas_pick_modifiers: [bool; 2],
     pub(crate) canvas_replace_draft: bool,
+    pub(crate) virtual_list_template_caret: usize,
     pub(crate) sprite_ui: crate::sprite_authoring_ui::State,
     pub(crate) sprite_import: Option<crate::sprite_importer::SpriteImportDraft>,
     pub(crate) skin2d: crate::inspector_skin2d::State,
@@ -161,6 +162,7 @@ pub struct EditorState {
     pub(crate) tile_normal_draft: Option<crate::sprite_importer::tile_normal::Draft>,
     pub(crate) sprite_normal_runtime: std::collections::HashMap<me_asset::SpriteKey, me_render::sprite_normal_assets::SpriteNormalStatus>,
     pub(crate) sprite_normal_status: std::cell::RefCell<crate::sprite_importer::normal_map::Catalog>,
+    pub(crate) render_texture: crate::render_texture_actions::Authoring,
     pub(crate) sprite_atlas: Option<crate::sprite_atlas_ui::AtlasDraft>,
     pub(crate) pending_sprite_leave: Option<crate::sprite_draft_leave::PendingLeave>,
     pub(crate) project_sprite_slice: u32,
@@ -411,6 +413,7 @@ impl EditorState {
             canvas_nav: Default::default(),
             canvas_pick_modifiers: [false; 2],
             canvas_replace_draft: false,
+            virtual_list_template_caret: 0,
             sprite_ui: Default::default(),
             sprite_import: None,
             skin2d: Default::default(),
@@ -425,6 +428,7 @@ impl EditorState {
             mixer_group_picker: None,
             mixer_group_search: String::new(),
             mixer_group_search_focus: false,
+            render_texture: Default::default(),
             sprite_atlas: None,
             pending_sprite_leave: None,
             project_sprite_slice: 0,
@@ -686,6 +690,7 @@ impl EditorState {
         self.rule_tile.picker_anchor = None;
         self.script_ui.popup = None;
         self.camera_follow.picker = None;
+        crate::render_texture_actions::dismiss(self);
         crate::inspector_camera_stack_2d::dismiss_popup(self);
         if self.font_ui.picker.take().is_some() { self.ime_preedit.clear(); }
         self.localization_authoring.picker = None;

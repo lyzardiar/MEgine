@@ -204,6 +204,8 @@ pub struct CanvasFrame {
     pub(crate) image_alpha_hits: HashMap<Entity, crate::canvas_image_alpha_hit::ImageAlphaHit>,
     pub(crate) scene_ghost_layout: bool,
     pub(crate) owners: HashMap<Entity, Entity>,
+    pub row_owners: HashMap<Entity, Entity>,
+    pub(crate) virtual_contents: HashMap<Entity, (Entity, f32)>,
     pub(crate) group_states: HashMap<Entity, me_ui::EffectiveCanvasGroup>,
     pub(crate) diagnostics: Vec<CanvasDiagnostic>,
     pub(crate) control_diagnostics: Vec<CanvasControlDiagnostic>,
@@ -324,6 +326,10 @@ impl CanvasFrame {
     }
 
     pub fn hit_test_detail(&self, window: [f32; 2]) -> Option<CanvasHitDetail> {
+        self.hit_test_detail_filtered(window, |_| true)
+    }
+
+    pub(crate) fn hit_test_detail_filtered(&self, window: [f32; 2], include: impl Fn(Entity) -> bool) -> Option<CanvasHitDetail> {
         let viewport = self.view?.viewport;
         let target = viewport.window_to_target_unbounded(window)?;
         let old_target = viewport.window_to_target(window);
@@ -347,6 +353,7 @@ impl CanvasFrame {
             };
             if self.outside_scrollbar_hit(node, point) { return None; }
             if !(point.in_view && point.in_frustum && point.in_rect && point.in_clip) { return None; }
+            if !include(node.entity) { return None; }
             let text_shields = self.text_blocks_control_fallback(node.entity, point);
             (text_shields || node.independent_raycast_target || node.image_raycast_target && self.image_alpha_passes(node, point)
                 || self.raycast_text_link(node.entity, point).is_some()).then_some(CanvasHitDetail {
@@ -408,10 +415,18 @@ impl CanvasFrame {
         }
     }
 
+    pub(crate) fn rebuild_paint_only(&mut self, world: &mut World, view: CanvasView) {
+        self.fonts.begin(world);
+        self.scrollbar_visual_subpass = true;
+        self.rebuild(world, view, None);
+        self.scrollbar_visual_subpass = false;
+    }
+
     fn rebuild_geometry(&mut self, world: &mut World, view: CanvasView, inputs: Option<&CanvasInputFields>, scrollbars: &ScrollbarBindings) -> Vec<Entity> {
         self.nodes.clear();
         self.roots.clear();
         self.owners.clear();
+        self.row_owners.clear();
         self.group_states.clear();
         self.clips.clear();
         self.masks.clear();
@@ -429,6 +444,11 @@ impl CanvasFrame {
             return Vec::new();
         }
         let hierarchy = CanvasHierarchy::extract(world);
+        for &entity in &hierarchy.active_preorder {
+            let row = if world.get::<me_scene::VirtualListRowInstance>(entity).is_some_and(|row| row.bound_key.is_some()) { Some(entity) }
+                else { world.get::<ParentEntity>(entity).and_then(|parent| self.row_owners.get(&parent.0)).copied() };
+            if let Some(row) = row { self.row_owners.insert(entity, row); }
+        }
         self.group_states = crate::canvas_group::resolve_groups(world, &hierarchy.active_preorder);
         let mut roots = Vec::new();
         for &entity in &hierarchy.active_preorder {
@@ -495,6 +515,20 @@ fn prepare_root(world: &World, hierarchy: &CanvasHierarchy, view: CanvasView, sc
     let viewport = view.viewport;
     let target_size = viewport.target_size;
     let mode = canvas.render_mode;
+    if view.id == crate::render_texture::AUX_CANVAS_VIEW {
+        match (mode, canvas.camera_binding) {
+            (CanvasRenderMode::WorldSpace, RuntimeCanvasCameraBinding::Unassigned) => {}
+            (CanvasRenderMode::WorldSpace | CanvasRenderMode::ScreenSpaceCamera, RuntimeCanvasCameraBinding::Entity { entity, .. })
+                if Some(entity) == view.presented_camera => {}
+            _ => return Ok(None),
+        }
+    } else if mode != CanvasRenderMode::ScreenSpaceOverlay
+        && let RuntimeCanvasCameraBinding::Entity { entity, .. } = canvas.camera_binding
+        && world.get::<me_render::CameraTargetTexture>(entity).is_some()
+        && view.world_preview.is_none() {
+        if crate::render_texture::auxiliary_presented(world, entity) { return Ok(None); }
+        return Err(CanvasIssue::CameraNotPresented);
+    }
     let mut owner = CanvasOwner::Overlay;
     let mut camera_order = usize::MAX;
     let (layout, local_rect, projection, depth) = if mode == CanvasRenderMode::ScreenSpaceOverlay {
@@ -591,7 +625,7 @@ pub(crate) fn rect_is_finite(rect: &RectTransform) -> bool {
 
 pub(crate) struct CanvasHierarchy {
     children: HashMap<Entity, Vec<Child>>,
-    active_preorder: Vec<Entity>,
+    pub(crate) active_preorder: Vec<Entity>,
     active: HashSet<Entity>,
 }
 
@@ -619,7 +653,7 @@ impl CanvasHierarchy {
         entities
     }
 
-    fn extract(world: &mut World) -> Self {
+    pub(crate) fn extract(world: &mut World) -> Self {
         let mut roots = Vec::new();
         let mut children: HashMap<Entity, Vec<_>> = HashMap::new();
         for (entity, parent, sibling, ordinal) in world.query::<(Entity, Option<&ParentEntity>, Option<&SiblingIndex>, Option<&SiblingOrdinal>)>().iter(world) {

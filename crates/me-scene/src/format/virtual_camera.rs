@@ -38,7 +38,7 @@ pub(super) fn resolve(rig: SerializedVirtualCameraRig2D, target: impl Fn(u64) ->
 }
 
 pub(crate) fn reserve_missing_ids(world: &mut World, occupied: &mut HashSet<u64>) {
-    occupied.extend(world.query::<&VirtualCameraRig2D>().iter(world).flat_map(|rig| rig.cameras).filter_map(|binding| match binding {
+    occupied.extend(world.query_filtered::<&VirtualCameraRig2D, Without<crate::TransientSceneEntity>>().iter(world).flat_map(|rig| rig.cameras).filter_map(|binding| match binding {
         RuntimeEntityBinding::Missing(id) => Some(id),
         RuntimeEntityBinding::Entity { entity, stable_id } if !super::camera_stack::live_target(world, entity, stable_id) => Some(stable_id),
         _ => None,

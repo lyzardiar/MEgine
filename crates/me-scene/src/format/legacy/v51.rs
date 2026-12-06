@@ -27,7 +27,7 @@ struct EntityV51 {
     ui_canvas: Option<SerializedUiCanvas>,
     /// Standalone scaler. Scalers on Canvas roots are stored in `ui_canvas`.
     canvas_scaler: Option<CanvasScaler>,
-    ui_image: Option<SerializedUiImage>,
+    ui_image: Option<super::UiImageBeforeRenderTexture>,
     ui_text: Option<SerializedUiText>,
     ui_shadow: Option<UiShadow>,
     ui_outline: Option<UiOutline>,
@@ -67,7 +67,7 @@ struct EntityV51 {
     fixed_joint_3d: Option<SerializedFixedJoint3D>,
     hinge_joint_3d: Option<SerializedHingeJoint3D>,
     audio_source: Option<AudioSourceV51>,
-    audio_listener: Option<SerializedAudioListener>,
+    audio_listener: Option<super::common::AudioListenerUnit>,
     /// Authored ID for an in-memory snapshot keyed by ECS handles.
     #[doc(hidden)]
     #[rkyv(with = rkyv::with::Skip)]
@@ -126,7 +126,7 @@ pub(in crate::format) fn decode_bin_v51(payload: &[u8]) -> Result<SceneAsset, Sc
             rect_transform: row.rect_transform,
             ui_canvas: row.ui_canvas,
             canvas_scaler: row.canvas_scaler,
-            ui_image: row.ui_image,
+            ui_image: row.ui_image.map(Into::into),
             ui_text: row.ui_text,
             ui_shadow: row.ui_shadow,
             ui_outline: row.ui_outline,
@@ -166,12 +166,12 @@ pub(in crate::format) fn decode_bin_v51(payload: &[u8]) -> Result<SceneAsset, Sc
             fixed_joint_3d: row.fixed_joint_3d,
             hinge_joint_3d: row.hinge_joint_3d,
             audio_source: row.audio_source.map(Into::into),
-            audio_listener: row.audio_listener,
+            audio_listener: row.audio_listener.map(Into::into),
             snapshot_record_id: row.snapshot_record_id,
             prefab_link: row.prefab_link,
             ui_mask: row.ui_mask,
             sprite_mask_2d: row.sprite_mask_2d,
-            ui_text_links: row.ui_text_links, localized_text: None,
+            ui_text_links: row.ui_text_links, localized_text: None, camera_target_texture: None, ui_drag_source: None, ui_drop_zone: None, ui_virtual_list: None,
             camera_stack_2d: row.camera_stack_2d,
             aspect_ratio_fitter: row.aspect_ratio_fitter,
             lod_group: row.lod_group,
@@ -194,7 +194,7 @@ pub(in crate::format) fn encode_v51_audio_for_test(source: SerializedAudioSource
         entities: vec![
             EntityV51 {
                 stable_id: 1, name: "Legacy source".into(), active: true, audio_source: Some(source.into()),
-                audio_listener: Some(SerializedAudioListener), sorting_group: Some(me_render::SortingGroup::default()), ..Default::default()
+                audio_listener: Some(super::common::AudioListenerUnit), sorting_group: Some(me_render::SortingGroup::default()), ..Default::default()
             },
             EntityV51 { stable_id: 2, name: "No source".into(), active: true, ..Default::default() },
         ],
@@ -215,7 +215,7 @@ pub(in crate::format) fn encode_v51_for_test(scene: SceneAsset) -> Vec<u8> {
             stable_id: row.stable_id, name: row.name, tag: row.tag, active: row.active, layer: row.layer,
             is_static: row.is_static, parent_id: row.parent_id, sibling_index: row.sibling_index, translation: row.translation, rotation: row.rotation,
             scale: row.scale, mesh: row.mesh, camera: row.camera, dir_light: row.dir_light, point_light: row.point_light,
-            sprite: row.sprite, rect_transform: row.rect_transform, ui_canvas: row.ui_canvas, canvas_scaler: row.canvas_scaler, ui_image: row.ui_image,
+            sprite: row.sprite, rect_transform: row.rect_transform, ui_canvas: row.ui_canvas, canvas_scaler: row.canvas_scaler, ui_image: row.ui_image.map(Into::into),
             ui_text: row.ui_text, ui_shadow: row.ui_shadow, ui_outline: row.ui_outline, ui_button: row.ui_button.map(Into::into), rigid_body_2d: row.rigid_body_2d,
             collider_2d: row.collider_2d, tilemap_collider_2d: row.tilemap_collider_2d, animation_player_2d: row.animation_player_2d, layout_group: row.layout_group, layout_element: row.layout_element,
             grid_2d: row.grid_2d, tilemap: row.tilemap, ui_rect_mask_2d: row.ui_rect_mask_2d, ui_scroll_rect: row.ui_scroll_rect, ui_scrollbar: row.ui_scrollbar,
@@ -223,7 +223,7 @@ pub(in crate::format) fn encode_v51_for_test(scene: SceneAsset) -> Vec<u8> {
             shadow_caster_2d: row.shadow_caster_2d, particle_system_2d: row.particle_system_2d, content_size_fitter: row.content_size_fitter, ui_slider: row.ui_slider, ui_toggle: row.ui_toggle.map(Into::into),
             ui_toggle_group: row.ui_toggle_group, ui_dropdown: row.ui_dropdown.map(Into::into), ui_canvas_group: row.ui_canvas_group, fixed_joint_2d: row.fixed_joint_2d, hinge_joint_2d: row.hinge_joint_2d,
             skinned_mesh_3d: row.skinned_mesh_3d, sprite_skin_2d: row.sprite_skin_2d.map(|skin| super::SpriteSkinV49 { enabled: skin.enabled, rig_guid: skin.rig_guid, rig_path: skin.rig_path }), camera_follow_2d: row.camera_follow_2d, rigid_body_3d: row.rigid_body_3d, collider_3d: row.collider_3d,
-            fixed_joint_3d: row.fixed_joint_3d, hinge_joint_3d: row.hinge_joint_3d, audio_source: row.audio_source.map(Into::into), audio_listener: row.audio_listener, snapshot_record_id: row.snapshot_record_id,
+            fixed_joint_3d: row.fixed_joint_3d, hinge_joint_3d: row.hinge_joint_3d, audio_source: row.audio_source.map(Into::into), audio_listener: row.audio_listener.map(|_| super::common::AudioListenerUnit), snapshot_record_id: row.snapshot_record_id,
             prefab_link: row.prefab_link, ui_mask: row.ui_mask, sprite_mask_2d: row.sprite_mask_2d, ui_text_links: row.ui_text_links, camera_stack_2d: row.camera_stack_2d,
             aspect_ratio_fitter: row.aspect_ratio_fitter, lod_group: row.lod_group, ui_text_overflow: row.ui_text_overflow, composite_collider_2d: row.composite_collider_2d, composite_member_2d: row.composite_member_2d,
             trail_renderer_2d: row.trail_renderer_2d, sorting_group: row.sorting_group, area_directional_force_2d: row.area_directional_force_2d,

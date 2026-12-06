@@ -26,6 +26,10 @@ impl TransactionLog {
             .then(camera_stack_transaction::CameraStackDryRun::default);
         let mut unpacked = std::collections::HashSet::new();
         for op in &batch.ops {
+            if let Err(error) = transient::validate(world, op) {
+                errors.push(error.to_string());
+                continue;
+            }
             if let Some(camera_follow) = &mut camera_follow && let Err(err) = camera_follow.step(world, op) { errors.push(err.to_string()); }
             if let Some(camera_stack) = &mut camera_stack {
                 match camera_stack.step(world, op) {
@@ -170,8 +174,11 @@ impl TransactionLog {
                         errors.push(format!("unknown parent entity {}", parent.to_bits()));
                     }
                 }
-                SceneOp::InstantiatePrefab { prefab, .. } => {
+                SceneOp::InstantiatePrefab { prefab, canvas_parent, .. } => {
                     spawns += prefab.entities.len();
+                    if let Some(parent) = canvas_parent && world.get_entity(*parent).is_err() {
+                        errors.push(format!("unknown parent entity {}", parent.to_bits()));
+                    }
                     if let Err(err) = crate::prefab_instance::upgrade_prefab(prefab.as_ref().clone()) { errors.push(err.to_string()); }
                 }
                 SceneOp::SetPrefabLinks(links) => {
@@ -209,7 +216,7 @@ impl TransactionLog {
                     mutations += 1;
                     if let Err(err) = lighting.check(world, LightingOp::from_scene_op(op)) { errors.push(err.to_string()); }
                 }
-                SceneOp::SetAudioSource { entity_bits, .. } | SceneOp::SetAudioListener { entity_bits, .. } => {
+                SceneOp::SetAudioSource { entity_bits, .. } | SceneOp::SetAudioListener { entity_bits, .. } | SceneOp::SetAudioListenerState { entity_bits, .. } => {
                     mutations += 1;
                     if let Err(err) = audio_transaction::target(world, *entity_bits) { errors.push(err.to_string()); }
                 }

@@ -162,11 +162,35 @@ fn trace(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, world: &World
         if result.level == 2 { button(tree, state, body, "Btn_LocTraceOpenSettings", "Chain Settings", pk::TEXT, true); }
     }
     if result.level == 5 {
-        let broken = binding.table.as_ref().is_some_and(|reference| actions::catalog(world).is_some_and(|catalog| catalog.tables.resolve(reference).is_none()));
+        let searched = actions::catalog(world).map_or_else(Vec::new, |catalog| {
+            let specified = binding.table.as_ref();
+            let matched = catalog.entry(specified, binding.entry_id, &binding.key).map(|(source, _)| source.path.as_str());
+            let mut searched = Vec::new();
+            for reference in specified.map_or(catalog.settings.tables.as_slice(), std::slice::from_ref) {
+                let source = catalog.tables.resolve(reference);
+                searched.push((reference, source));
+                if source.is_some_and(|source| Some(source.path.as_str()) == matched) { break; }
+            }
+            searched
+        });
+        let broken = binding.table.is_some() && searched.first().is_some_and(|(_, source)| source.is_none());
         let error = column(tree, body, if broken { "UiTextBrokenTableCard" } else { "UiTextMissingKeyCard" }, background);
         let bar = tree.spawn("UiTextMissingKeyCard::bar", WidgetKind::Panel, UiStyle { absolute_pos: Some([0.0, 0.0]), width: Some(2.0), height: Some(24.0), corner_radius: 0.0, fill_color: pk::ERR, ..Default::default() });
         tree.add_child(error, bar);
         label(tree, error, "UiTextMissingKeyCard::key", &result.key, pk::ERR);
+        let scope = if binding.table.is_some() { "Searched: Specified table" }
+            else if searched.is_empty() { "Searched: No project tables" } else { "Searched: Project table order" };
+        label(tree, error, "UiTextMissingKeyCard::scope", scope, pk::TEXT);
+        for (index, (reference, source)) in searched.iter().enumerate() {
+            let name = source.map_or_else(|| {
+                if !reference.path.is_empty() { format!("Missing: {}", reference.path) }
+                else if let Some(guid) = reference.guid { format!("Missing: {guid}") }
+                else { "Missing: Empty table reference".into() }
+            }, |source| {
+                if source.table.table_name.is_empty() { source.path.clone() } else { source.table.table_name.clone() }
+            });
+            label(tree, error, &format!("UiTextMissingKeyCard::table{index}"), &format!("{}. {name}", index + 1), pk::MUTED);
+        }
         if broken {
             button(tree, state, error, "Btn_LocRelinkTable", "Relink String Table…", pk::ERR, !state.is_playing);
             button(tree, state, error, "Btn_LocUseAutoTables", "Use Project Auto Order", pk::TEXT, !state.is_playing);

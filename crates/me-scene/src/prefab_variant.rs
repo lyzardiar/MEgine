@@ -214,10 +214,18 @@ fn validate_dormant_reference(key: &PrefabFieldId, value: &PrefabFieldValue, ids
     use crate::{AnimationTarget2D, CanvasEntityBinding};
     use me_render::SceneEntityBinding;
     use me_script::model::{ScriptEntityRef, ScriptFieldValue};
+    let drag_target = |binding| match binding {
+        CanvasEntityBinding::Entity(id) => Some((id, false)),
+        CanvasEntityBinding::Missing(id) => Some((id, true)),
+        CanvasEntityBinding::Unassigned => None,
+    };
     let target = match key.as_str() {
+        "ui_drag_source.on_drag_event" => value.decode::<crate::SerializedDragSourceBinding>()?.target().copied().and_then(drag_target),
+        "ui_drop_zone.on_drop_event" => value.decode::<crate::SerializedDropZoneBinding>()?.target().copied().and_then(drag_target),
+        "ui_drag_source.preview_entity" | "ui_drop_zone.target_graphic" => drag_target(value.decode()?),
         "ui_canvas.camera_binding" | "ui_canvas.first_selected" | "ui_navigation.select_on_up" | "ui_navigation.select_on_down"
         | "ui_navigation.select_on_left" | "ui_navigation.select_on_right" | "ui_scroll_rect.viewport" | "ui_scroll_rect.content"
-        | "ui_scrollbar.handle_rect" | "ui_scrollbar.scroll_rect"
+        | "ui_scrollbar.handle_rect" | "ui_scrollbar.scroll_rect" | "ui_virtual_list.scroll_rect" | "ui_virtual_list.row_template"
         | "ui_input_field.text_entity" | "ui_input_field.placeholder_entity" | "ui_slider.fill_rect" | "ui_slider.handle_rect"
         | "ui_slider.target_graphic" | "ui_toggle.group" | "ui_toggle.graphic" | "ui_toggle.target_graphic"
         | "ui_dropdown.caption_text" | "ui_dropdown.caption_image" | "ui_dropdown.target_graphic" => match value.decode()? {

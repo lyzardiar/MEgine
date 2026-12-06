@@ -26,6 +26,7 @@ impl ScriptActionState {
     pub fn flush_save(&mut self) -> Result<(), ActionStorageError> {
         if self.save_requested && let Some(path) = &self.override_path {
             self.evaluator.bindings().save_overrides(path)?;
+            self.evaluator_mut().acknowledge_saved_overrides();
         }
         self.save_requested = false;
         Ok(())

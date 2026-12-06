@@ -58,6 +58,11 @@ impl GlyphAtlas {
     }
 
     /// Freeze the current texels for replay with the same UVs. Frozen atlases reject uploads.
+    pub fn read_handle(&self) -> Self {
+        Self { width: self.width, height: self.height, allocator: None, cache_stamp: self.cache_stamp, uploads: self.uploads,
+            texture: self.texture.clone(), view: self.view.clone() }
+    }
+
     pub fn snapshot(&self, gpu: &GpuDevice) -> Self {
         let size = self.texture.size();
         let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {

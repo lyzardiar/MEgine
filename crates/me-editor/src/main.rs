@@ -26,6 +26,7 @@ mod canvas_nav_ui;
 mod canvas_ops;
 mod canvas_preview;
 mod canvas_scene_camera;
+mod canvas_virtual_list_gizmos;
 mod color_picker;
 mod compositor;
 mod console_panel;
@@ -56,10 +57,14 @@ mod headless;
 mod headless_canvas;
 mod headless_anim2d_events;
 mod headless_input_actions;
+mod headless_virtual_list;
 mod headless_animator_blend_tree_1d;
 mod headless_canvas_graphic_effects;
 mod headless_canvas_alpha_hit;
 mod headless_frame_debugger;
+mod headless_render_texture;
+mod render_texture_actions;
+mod render_texture_ui;
 mod headless_project_save;
 mod headless_lighting_2d;
 mod headless_sprite_normal_2d;
@@ -95,6 +100,8 @@ mod inspector_anim2d;
 mod inspector_2d_actions;
 mod inspector_sprite_mask;
 mod inspector_canvas_controls;
+mod inspector_virtual_list;
+mod inspector_virtual_list_actions;
 mod inspector_canvas_sprite_swap;
 mod inspector_canvas_control_actions;
 mod inspector_canvas_group;
@@ -103,6 +110,8 @@ mod inspector_graphic_effects;
 mod inspector_image_fill;
 mod inspector_image_fill_actions;
 mod inspector_standard_controls;
+mod inspector_drag_drop;
+mod inspector_drag_drop_actions;
 mod inspector_standard_control_actions;
 mod inspector_components;
 mod inspector_panel;
@@ -237,9 +246,7 @@ fn build_editor_shell_app(headless_audio: bool) -> App {
         .insert_resource(game_input::GameInputState::default());
     tile_anim_scene_preview::register_runtime(&mut app);
     app.add_systems(me_app::Stage::First, play_scene_switch::frame_boundary);
-    use me_ecs::IntoScheduleConfigs;
     state::audio::production::install(&mut app, headless_audio);
-    app.add_systems(me_app::Stage::PostUpdate, state::audio::production::sync_listeners.before(me_audio::sync_audio_sources_system));
     app
 }
 
@@ -716,6 +723,10 @@ fn main() {
         if let Err(error) = result { eprintln!("Canvas font verification failed: {error}"); std::process::exit(1); }
         return;
     }
+    if let Some(result) = headless_render_texture::run_if_requested(&args) {
+        if let Err(error) = result { eprintln!("Render Texture verification failed: {error}"); std::process::exit(1); }
+        return;
+    }
     if let Some(result) = headless_frame_debugger::run_if_requested(&args) {
         if let Err(error) = result {
             eprintln!("Frame Debugger verification failed: {error}");
@@ -817,6 +828,13 @@ fn main() {
         }
         return;
     }
+    if let Some(result) = headless_virtual_list::run_if_requested(&args) {
+        if let Err(error) = result {
+            eprintln!("Canvas Virtual List Editor: {error}");
+            std::process::exit(1);
+        }
+        return;
+    }
     if let Some(result) = headless_input_actions::run_if_requested(&args) {
         if let Err(error) = result {
             eprintln!("Editor input actions verification failed: {error}");
@@ -831,7 +849,7 @@ fn main() {
         }
         return;
     }
-    if headless_canvas::anim2d::run_if_requested(&args) || headless_canvas::run_if_requested(&args) { return; }
+    if headless_canvas::anim2d::run_if_requested(&args) || headless_canvas::anim2d_blend::run_if_requested(&args) || headless_canvas::run_if_requested(&args) { return; }
     if args.iter().any(|a| a == "--verify-urp-materials") {
         if let Err(error) = headless_urp::verify(&args) {
             eprintln!("{error}");

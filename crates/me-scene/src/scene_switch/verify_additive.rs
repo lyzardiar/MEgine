@@ -10,7 +10,7 @@ mod observe;
 #[cfg(test)]
 mod tests;
 
-pub use fixture::{MAIN, prepare};
+pub use fixture::{MAIN, prepare, prepare_package_fixture};
 
 /// Save a report for startup errors before the first frame can be observed.
 pub fn prepare_host<T>(role: &str, output: &Path, start: impl FnOnce() -> Result<T>) -> Result<T> {

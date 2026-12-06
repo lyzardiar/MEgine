@@ -101,8 +101,11 @@ impl ActionEvaluator {
     }
 
     pub fn bindings(&self) -> &ActionBindings { &self.bindings }
+    pub fn acknowledge_saved_overrides(&mut self) { self.bindings.acknowledge_saved_overrides(); }
 
     pub fn rebind_status(&self) -> &RebindStatus { self.rebind.status() }
+    pub fn rebind_remaining_fraction(&self) -> f64 { self.rebind.remaining_fraction(self.now) }
+    pub fn rebind_warned_unsupported(&self) -> bool { self.rebind.warned_unsupported() }
 
     /// Hosts check this before routing any remaining keyboard/mouse edges to Canvas.
     pub fn rebind_owns_input(&self) -> bool { self.rebind.is_listening() }
@@ -179,7 +182,7 @@ impl ActionEvaluator {
         self.focused = focused;
         if !focused {
             self.cancel_where(|_| true);
-            self.rebind.cancel(RebindCancelReason::FocusLost);
+            self.rebind.dismiss(RebindCancelReason::FocusLost);
             self.awaiting_neutral.extend(self.held.drain());
         }
     }
@@ -195,7 +198,15 @@ impl ActionEvaluator {
         Ok(())
     }
 
-    pub fn cancel_interactive_rebind(&mut self) { self.rebind.cancel(RebindCancelReason::Explicit); }
+    pub fn cancel_interactive_rebind(&mut self) { self.rebind.dismiss(RebindCancelReason::Explicit); }
+
+    pub fn resolve_rebind_conflict(&mut self, policy: ConflictPolicy) -> Result<bool, BindingError> {
+        let resolved = self.rebind.resolve(policy, |id, slot, binding, policy| self.bindings.bind_action(id, slot, binding, policy))?;
+        if resolved { self.sync_bindings(); }
+        Ok(resolved)
+    }
+
+    pub fn rebind_owns_escape(&self) -> bool { matches!(self.rebind.status(), RebindStatus::RejectedConflict { .. }) }
 
     /// Raw keyboard entry point for hosts whose events include OS auto-repeat.
     pub fn key_event(&mut self, key: KeyCode, pressed: bool, repeat: bool, consumed: bool) {
@@ -226,6 +237,10 @@ impl ActionEvaluator {
         }
         let held = self.modifiers();
         let modifiers = ModifierMask { ctrl: held.ctrl || hardware.ctrl, shift: held.shift || hardware.shift, alt: held.alt || hardware.alt };
+        if !consumed && pressed && trigger == InputTrigger::Key(KeyCode::Escape) && modifiers == ModifierMask::NONE && self.rebind_owns_escape() {
+            self.rebind.dismiss(RebindCancelReason::Escape);
+            return;
+        }
         if self.rebind.is_listening() {
             if let Some(candidate) = self.rebind.capture(trigger, pressed, consumed, self.held.len(), modifiers) {
                 self.rebind.complete(candidate, |id, slot, binding, policy| self.bindings.bind_action(id, slot, binding, policy));

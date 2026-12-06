@@ -110,6 +110,7 @@ pub(crate) fn cook_locked(project_dir: &Path, clean_cache: bool, delegation: Opt
     } else {
         _shared = SharedProjectLock::acquire(&root, ActiveRole::Cli, "Cook")?;
     }
+    crate::render_texture_pkg::validate_metadata(&root)?;
     let failed = |message| ProjectError::new("CookFailed", message);
     let sprites = SpriteAssetIndex::scan(&root).map_err(|err| failed(err.to_string()))?;
     let scenes = PackageScenes::read(&root, false).map_err(|error| failed(error.into()))?;

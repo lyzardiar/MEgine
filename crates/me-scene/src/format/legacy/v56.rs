@@ -3,8 +3,8 @@
 use super::{Archive, Deserialize};
 use crate::format::*;
 
-macro_rules! archived_v56 {
-    ($scene:ident, $entity:ident, $dropdown:ty, $audio:ty, $decode:ident, $read_binding:expr,
+macro_rules! archived_scene_with_unit_listener {
+    ($version:literal, $scene:ident, $entity:ident, $dropdown:ty, $audio:ty, $decode:ident, $read_binding:expr,
         [$($snapshot:ident: $snapshot_ty:ty)?], [$($binding:ident: $binding_ty:ty)?]) => {
         #[derive(Archive, Deserialize)]
         #[cfg_attr(test, derive(Default, rkyv::Serialize))]
@@ -28,7 +28,7 @@ macro_rules! archived_v56 {
             rect_transform: Option<SerializedRectTransform>,
             ui_canvas: Option<SerializedUiCanvas>,
             canvas_scaler: Option<CanvasScaler>,
-            ui_image: Option<SerializedUiImage>,
+            ui_image: Option<super::UiImageBeforeRenderTexture>,
             ui_text: Option<SerializedUiText>,
             ui_shadow: Option<UiShadow>,
             ui_outline: Option<UiOutline>,
@@ -68,7 +68,7 @@ macro_rules! archived_v56 {
             fixed_joint_3d: Option<SerializedFixedJoint3D>,
             hinge_joint_3d: Option<SerializedHingeJoint3D>,
             audio_source: Option<$audio>,
-            audio_listener: Option<SerializedAudioListener>,
+            audio_listener: Option<super::common::AudioListenerUnit>,
             #[rkyv(with = rkyv::with::Skip)]
             snapshot_record_id: Option<u64>,
             prefab_link: Option<crate::SerializedPrefabLink>,
@@ -124,7 +124,7 @@ macro_rules! archived_v56 {
                     rect_transform: row.rect_transform,
                     ui_canvas: row.ui_canvas,
                     canvas_scaler: row.canvas_scaler,
-                    ui_image: row.ui_image,
+                    ui_image: row.ui_image.map(Into::into),
                     ui_text: row.ui_text,
                     ui_shadow: row.ui_shadow,
                     ui_outline: row.ui_outline,
@@ -164,7 +164,7 @@ macro_rules! archived_v56 {
                     fixed_joint_3d: row.fixed_joint_3d,
                     hinge_joint_3d: row.hinge_joint_3d,
                     audio_source: row.audio_source.map(Into::into),
-                    audio_listener: row.audio_listener,
+                    audio_listener: row.audio_listener.map(Into::into),
                     snapshot_record_id: row.snapshot_record_id,
                     prefab_link: row.prefab_link,
                     ui_mask: row.ui_mask,
@@ -183,6 +183,7 @@ macro_rules! archived_v56 {
                     virtual_camera_rig_2d: row.virtual_camera_rig_2d,
                     shared_sprite_skeleton_2d: row.shared_sprite_skeleton_2d,
                     localized_text,
+                    camera_target_texture: None, ui_drag_source: None, ui_drop_zone: None, ui_virtual_list: None,
                 }
             }
         }
@@ -190,7 +191,7 @@ macro_rules! archived_v56 {
         fn $decode(payload: &[u8]) -> Result<SceneAsset, SceneFormatError> {
             let scene = rkyv::from_bytes::<$scene, rkyv::rancor::Error>(payload)
                 .map_err(|err| SceneFormatError::Binary(err.to_string()))?;
-            if scene.schema_version != 56 { return Err(SceneFormatError::UnsupportedVersion(scene.schema_version)); }
+            if scene.schema_version != $version { return Err(SceneFormatError::UnsupportedVersion(scene.schema_version)); }
             let audio_startup_snapshot = [None, $(scene.$snapshot,)?].into_iter().flatten().next();
             Ok(SceneAsset {
                 schema_version: scene.schema_version, name: scene.name, physics_2d: scene.physics_2d,
@@ -201,9 +202,9 @@ macro_rules! archived_v56 {
     };
 }
 
-archived_v56!(MixerSceneV56, MixerEntityV56, super::DropdownBeforeLocalization, SerializedAudioSource, decode_mixer,
+archived_scene_with_unit_listener!(56, MixerSceneV56, MixerEntityV56, super::DropdownBeforeLocalization, SerializedAudioSource, decode_mixer,
     |_: &mut MixerEntityV56| None, [audio_startup_snapshot: Option<me_project::audio_mixer::MixerSnapshotId>], []);
-archived_v56!(LocalizationSceneV56, LocalizationEntityV56, SerializedUiDropdown, super::common::AudioSourceV51, decode_localization,
+archived_scene_with_unit_listener!(56, LocalizationSceneV56, LocalizationEntityV56, SerializedUiDropdown, super::common::AudioSourceV51, decode_localization,
     |row: &mut LocalizationEntityV56| row.localized_text.take(), [], [localized_text: Option<crate::LocalizedTextBinding>]);
 
 pub(in crate::format) fn decode_bin_v56(payload: &[u8]) -> Result<SceneAsset, SceneFormatError> {
@@ -236,5 +237,5 @@ fn mscene56_preserves_both_parent_layouts() {
     let localization = decode_scene_bin(&localization_bytes).unwrap();
     assert_eq!(localization.entities[0].localized_text, Some(binding));
     assert_eq!(localization.entities[0].audio_source.as_ref(), Some(&source));
-    assert!(encode_scene_bin(&localization).unwrap().starts_with(b"MSCENE57"));
+    assert!(encode_scene_bin(&localization).unwrap().starts_with(crate::format::binary::SCENE_BIN_MAGIC));
 }

@@ -3,7 +3,11 @@
 use super::{ArchivedSceneAsset, SCENE_SCHEMA_VERSION, SceneAsset, SceneFormatError, legacy, scene_for_save, upgrade_scene};
 use std::path::Path;
 
-pub(super) const SCENE_BIN_MAGIC: &[u8; 8] = b"MSCENE57";
+pub(super) const SCENE_BIN_MAGIC: &[u8; 8] = b"MSCENE61";
+const SCENE_BIN_MAGIC_V60: &[u8; 8] = b"MSCENE60";
+const SCENE_BIN_MAGIC_V59: &[u8; 8] = b"MSCENE59";
+const SCENE_BIN_MAGIC_V58: &[u8; 8] = b"MSCENE58";
+const SCENE_BIN_MAGIC_V57: &[u8; 8] = b"MSCENE57";
 const SCENE_BIN_MAGIC_V56: &[u8; 8] = b"MSCENE56";
 const SCENE_BIN_MAGIC_V55: &[u8; 8] = b"MSCENE55";
 const SCENE_BIN_MAGIC_V54: &[u8; 8] = b"MSCENE54";
@@ -76,7 +80,7 @@ pub fn encode_scene_bin(scene: &SceneAsset) -> Result<Vec<u8>, SceneFormatError>
 }
 
 pub fn load_scene_bin(path: &Path) -> Result<SceneAsset, SceneFormatError> {
-    decode_scene_bin(&std::fs::read(path)?)
+    decode_scene_bin(&std::fs::read(path)?).map(|scene| crate::render_texture_binding::backfill_for_load(path, scene))
 }
 
 pub(crate) fn decode_scene_bin(bytes: &[u8]) -> Result<SceneAsset, SceneFormatError> {
@@ -87,6 +91,10 @@ pub(crate) fn decode_scene_bin(bytes: &[u8]) -> Result<SceneAsset, SceneFormatEr
         aligned.as_slice()
     };
 
+    if let Some(payload) = bytes.strip_prefix(SCENE_BIN_MAGIC_V60) { return upgrade_scene(legacy::decode_bin_v60(payload)?); }
+    if let Some(payload) = bytes.strip_prefix(SCENE_BIN_MAGIC_V59) { return upgrade_scene(legacy::decode_bin_v59(payload)?); }
+    if let Some(payload) = bytes.strip_prefix(SCENE_BIN_MAGIC_V58) { return upgrade_scene(legacy::decode_bin_v58(payload)?); }
+    if let Some(payload) = bytes.strip_prefix(SCENE_BIN_MAGIC_V57) { return upgrade_scene(legacy::decode_bin_v57(payload)?); }
     if let Some(payload) = bytes.strip_prefix(SCENE_BIN_MAGIC_V56) { return upgrade_scene(legacy::decode_bin_v56(payload)?); }
     if let Some(payload) = bytes.strip_prefix(SCENE_BIN_MAGIC_V55) { return upgrade_scene(legacy::decode_bin_v55(payload)?); }
     if let Some(payload) = bytes.strip_prefix(SCENE_BIN_MAGIC_V54) { return upgrade_scene(legacy::decode_bin_v54(payload)?); }

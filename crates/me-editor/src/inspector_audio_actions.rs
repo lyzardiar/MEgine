@@ -4,7 +4,7 @@ use super::{host, importer, Bus, Clip, Mutation, Owner, Playback, Source, Transp
 use crate::state::{EditorState, FocusPanel, OpenMenu};
 use me_app::App;
 use me_base::Vec3;
-use me_ecs::{Entity, HierarchyOrder, ParentEntity, WorldTransform};
+use me_ecs::{Entity, ParentEntity, WorldTransform};
 use std::path::Path;
 
 pub(crate) fn source(app: &App, entity: Entity) -> Option<Source> {
@@ -117,22 +117,12 @@ pub(crate) fn clip_view(app: &App, state: &EditorState, clip: &Clip) -> ClipView
 }
 
 pub(crate) fn position(app: &App, entity: Entity) -> (Vec3, Vec3) {
-    app.world.get::<WorldTransform>(entity).map_or((Vec3::ZERO, Vec3::X), |pose| (pose.translation(), pose.to_mat4().x_axis.truncate().normalize_or_zero()))
+    app.world.get::<WorldTransform>(entity).map_or((Vec3::ZERO, Vec3::X), me_audio::listener_pose)
 }
 
 pub(crate) fn active_listeners(app: &App) -> Vec<Entity> {
-    let active = |mut entity: Entity| {
-        for _ in 0..app.world.entities().len() {
-            if app.world.get::<me_scene::SceneActive>(entity).is_some_and(|active| !active.0) { return false; }
-            let Some(parent) = app.world.get::<ParentEntity>(entity) else { return true };
-            entity = parent.0;
-        }
-        false
-    };
-    let mut listeners: Vec<_> = app.world.archetypes().iter().flat_map(|archetype| archetype.entities()).map(|entity| entity.id())
-        .filter(|&entity| app.world.get::<me_audio::AudioListener>(entity).is_some() && active(entity)).collect();
-    listeners.sort_unstable_by_key(|&entity| (app.world.get::<HierarchyOrder>(entity).map_or(u32::MAX, |order| order.0), me_scene::scene_record_id(&app.world, entity).unwrap_or_else(|| entity.to_bits()), entity.to_bits()));
-    listeners
+    let listener = me_scene::resolve_scene_audio_listener(&app.world);
+    listener.active.into_iter().chain(listener.conflicts).collect()
 }
 
 pub(crate) fn find_bus(name: &str) -> Option<Bus> { Bus::ALL.into_iter().find(|bus| bus.label() == name) }
@@ -196,8 +186,9 @@ pub(crate) fn command(id: &str, state: &mut EditorState, app: &mut App) -> bool 
         "AudioClipPagePrevBtn" => state.audio.page = state.audio.page.saturating_sub(1),
         "AudioBusPickBtn" => state.open_menu = OpenMenu::AudioBusPick,
         "AudioLstSelectConflictBtn" | "AudioLstSelectWinnerBtn" => {
-            let listeners = active_listeners(app);
-            if let Some(&entity) = listeners.get(usize::from(id == "AudioLstSelectConflictBtn")) {
+            let listener = me_scene::resolve_scene_audio_listener(&app.world);
+            let target = if id == "AudioLstSelectConflictBtn" { listener.conflicts.first().copied() } else { listener.active };
+            if let Some(entity) = target {
                 select(state, app, Some(entity), FocusPanel::Hierarchy);
             }
         }

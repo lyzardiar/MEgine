@@ -1,14 +1,13 @@
 //! No-window mixer authoring and production PCM verification.
 
-use crate::{audio_mixer_actions::MixerEditor, audio_mixer_input as input, controls_ctx::hover_name, keyboard::EditorKeyInput, state::{EditorState, FocusPanel}};
+use crate::{audio_mixer_actions::MixerEditor, audio_mixer_input as input, state::EditorState};
 use me_app::App;
 use me_audio::{AudioEngine, AudioSource, MixerCurve};
 use me_ecs::Entity;
 use me_project::audio_mixer::{MixerGroupId, PROJECT_AUDIO_MIXER_REL_PATH};
-use me_ui::{UiRect, UiTree, WidgetKind};
+use me_ui::{UiTree, WidgetKind};
 use serde_json::{Value, json};
 use std::{fs, path::{Path, PathBuf}, sync::{Arc, atomic::{AtomicUsize, Ordering}}};
-use winit::keyboard::KeyCode;
 
 type Result<T = ()> = std::result::Result<T, String>;
 const STEP: usize = 800;
@@ -22,8 +21,16 @@ mod audition;
 mod capture;
 #[path = "headless_audio_mixer_stream.rs"]
 mod stream;
+#[path = "headless_audio_mixer_ui.rs"]
+mod ui;
+#[path = "headless_audio_mixer_window_frames.rs"]
+mod window_frames;
 
 pub(crate) fn run_if_requested(args: &[String]) -> Option<Result> {
+    let capture_frames = args.iter().any(|arg| arg == "--capture-audio-mixer-frames");
+    if capture_frames && !args.iter().any(|arg| arg == "--verify-audio-mixer") {
+        return Some(Err("--capture-audio-mixer-frames requires --nographics --verify-audio-mixer <dir>".into()));
+    }
     let index = args.iter().position(|arg| arg == "--verify-audio-mixer")?;
     Some((|| {
         require(args.iter().any(|arg| arg == "--nographics"), "--verify-audio-mixer requires --nographics")?;
@@ -32,11 +39,11 @@ pub(crate) fn run_if_requested(args: &[String]) -> Option<Result> {
             .map(PathBuf::from).unwrap_or_else(|| "assets/audio-mixer-snapshots".into());
         let output = PathBuf::from(output);
         std::thread::Builder::new().name("audio-mixer-verification".into()).stack_size(8 * 1024 * 1024)
-            .spawn(move || verify(&project, &output)).map_err(err)?.join().map_err(|_| "mixer probe panicked")?
+            .spawn(move || verify(&project, &output, capture_frames)).map_err(err)?.join().map_err(|_| "mixer probe panicked")?
     })())
 }
 
-fn verify(project: &Path, output: &Path) -> Result {
+fn verify(project: &Path, output: &Path, capture_frames: bool) -> Result {
     let output = std::path::absolute(output).map_err(err)?;
     let allowed = std::path::absolute("tmp/docs-artifacts").map_err(err)?;
     require(output.starts_with(&allowed) && !output.components().any(|component| component == std::path::Component::ParentDir), "output must be within tmp/docs-artifacts")?;
@@ -57,7 +64,7 @@ fn verify(project: &Path, output: &Path) -> Result {
         ("AMX-04", Editor::orphan), ("AMX-05", Editor::transport), ("AMX-08", Editor::stream),
         ("AMX-01", Editor::graph), ("AMX-02", Editor::faders), ("AMX-03", Editor::gates),
         ("AMX-06", Editor::snapshots), ("AMX-07", Editor::interrupt), ("AMX-09", Editor::restore),
-        ("AMX-10", Editor::blocked), ("AMX-11", Editor::layout),
+        ("AMX-10", Editor::blocked), ("AMX-11", if capture_frames { Editor::layout_with_frames } else { Editor::layout }),
     ];
     let mut checks = serde_json::Map::new();
     let mut failures = 0;
@@ -370,37 +377,6 @@ impl Editor {
         Ok(json!({"corrupt": "write-locked", "cycle": "write-locked", "newer_schema": "write-locked"}))
     }
 
-    fn layout(&mut self) -> Result<Value> {
-        self.state.focus_panel = FocusPanel::AudioMixer;
-        self.state.mixer.menu = Some("snapshots".into());
-        let mut tree = UiTree::new();
-        let root = crate::audio_mixer_panel::build(&mut tree, &self.app, &self.state, 200.0, 1800.0);
-        tree.set_root(root);
-        tree.compute_layout(200.0, 1800.0);
-        let mixer = geometry(&tree, 200.0)?;
-        let audition = self.state.mixer.audition;
-        for code in [KeyCode::Tab, KeyCode::ArrowDown, KeyCode::Space] {
-            require(input::key(EditorKeyInput { code: Some(code), pressed: true, repeat: false, text: None }, false, false, &mut self.state, &mut self.app), "keyboard navigation was not routed")?;
-        }
-        require(self.state.mixer.focus.as_deref() == Some("MixerAuditionClipPick") && self.state.mixer.audition != audition, "Space did not activate the focused clip picker")?;
-        self.state.mixer.focus = Some(format!("MixerFader_{}", MUSIC.0));
-        let right = EditorKeyInput { code: Some(KeyCode::ArrowRight), pressed: true, repeat: false, text: None };
-        require(input::key(right, false, false, &mut self.state, &mut self.app) && (self.state.mixer.values(self.state.mixer.group(MUSIC).unwrap()).0 - 0.81).abs() < 1e-5, "ArrowRight did not nudge Music gain")?;
-        let entity = self.source("MissingGroup")?;
-        self.state.selected = Some(entity);
-        self.command("Btn_AudioRelinkGroup")?;
-        let mut tree = UiTree::new();
-        let root = crate::state::audio::importer_ui::column(&mut tree, "InspectorProbe", 200.0, 8.0);
-        tree.set_root(root);
-        crate::inspector_audio_routing::build(&mut tree, &self.app, &self.state, root, entity, 184.0);
-        tree.compute_layout(200.0, 1000.0);
-        let inspector = geometry(&tree, 200.0)?;
-        for code in [KeyCode::Tab, KeyCode::ArrowDown, KeyCode::Space] {
-            require(input::key(EditorKeyInput { code: Some(code), pressed: true, repeat: false, text: None }, false, false, &mut self.state, &mut self.app), "Inspector keyboard navigation was not routed")?;
-        }
-        require(self.state.mixer_group_picker.is_none() && self.app.world.get::<AudioSource>(entity).is_some_and(|source| source.output_group.is_none() && source.bus == me_audio::AudioBus::Master), "keyboard selection did not bind the focused Master row")?;
-        Ok(json!({"width": 200, "net_width": 184, "mixer_buttons": mixer, "inspector_buttons": inspector, "keyboard": ["Tab", "ArrowDown", "Space", "ArrowRight"]}))
-    }
 }
 #[derive(Clone, Default)]
 struct MixerOrphanWarnings(Arc<AtomicUsize>);
@@ -412,22 +388,6 @@ impl tracing::Subscriber for MixerOrphanWarnings {
     fn event(&self, event: &tracing::Event<'_>) { if self.enabled(event.metadata()) { self.0.fetch_add(1, Ordering::Relaxed); } }
     fn enter(&self, _: &tracing::span::Id) {}
     fn exit(&self, _: &tracing::span::Id) {}
-}
-fn geometry(tree: &UiTree, width: f32) -> Result<usize> {
-    let buttons: Vec<_> = tree.iter().filter(|(_, node)| matches!(node.kind, WidgetKind::Button { .. })).collect();
-    for (index, (_, node)) in buttons.iter().enumerate() {
-        let rect = node.computed_rect;
-        require(rect.x >= -0.01 && rect.x + rect.width <= width + 0.01, format!("{} overflows the pane", node.name))?;
-        require(hover_name(tree, rect.x + rect.width * 0.5, rect.y + rect.height * 0.5) == node.name, format!("{} center did not hit", node.name))?;
-        require(!buttons[index + 1..].iter().any(|(_, other)| overlaps(rect, other.computed_rect)), format!("{} overlaps another control", node.name))?;
-    }
-    for (_, node) in tree.iter().filter(|(_, node)| node.name.contains("::") && node.computed_rect.width > 0.0 && node.computed_rect.height > 0.0) {
-        if node.computed_rect.width.min(node.computed_rect.height) <= 4.0 { require(node.style.corner_radius == 0.0, format!("{} thin corner radius", node.name))?; }
-    }
-    Ok(buttons.len())
-}
-fn overlaps(a: UiRect, b: UiRect) -> bool {
-    a.x + a.width > b.x + 0.01 && b.x + b.width > a.x + 0.01 && a.y + a.height > b.y + 0.01 && b.y + b.height > a.y + 0.01
 }
 fn err(error: impl std::fmt::Display) -> String { error.to_string() }
 fn require(ok: bool, message: impl Into<String>) -> Result { if ok { Ok(()) } else { Err(message.into()) } }
