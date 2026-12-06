@@ -60,7 +60,7 @@ pub type SpriteSortKey = World2dSortKey;
 
 /// Type order when an entity supplies more than one world drawing item at the same key.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
-pub enum World2dDrawKind { Tilemap, Sprite, Particle, Trail }
+pub enum World2dDrawKind { Tilemap, Sprite, Particle, Trail, LineRenderer2D }
 
 /// Stable order of a world drawing item within one scene instance.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]

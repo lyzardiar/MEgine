@@ -10,7 +10,7 @@ mod dry_run;
 mod transient;
 pub(crate) use transient::reject_transient;
 mod reverse;
-use reverse::{rebind_entity, restored_stable_ids, reverse_ops};
+use reverse::{apply_inverse_op, rebind_entity, restored_stable_ids, reverse_ops};
 #[path = "audio_transaction.rs"] mod audio_transaction;
 #[path = "particle_2d_transaction.rs"] mod particle_2d_transaction;
 pub use particle_2d_transaction::ParticleEdit;
@@ -87,8 +87,8 @@ use bevy_ecs::prelude::*;
 use me_base::{Quat, Vec3};
 use me_ecs::{LocalTransform, ParentEntity, WorldTransform};
 use me_ecs::tilemap::{Grid2D, GridLayout2D, TileCellEdit, Tilemap, TilemapError};
-use me_physics::{Collider3D, CompositeCollider2D, PhysicsSettings2D, PhysicsSettings3D, RigidBody3D, set_physics_settings_2d};
-use me_render::{Camera3D, CameraFollow2D, CameraStack2D, Light2D, LightMode2D, MeshRenderer, PointLight, ShadowCaster2D, SpriteRenderer};
+use me_physics::{Collider3D, CompositeCollider2D, PhysicsSettings2D, PhysicsSettings3D, RigidBody3D};
+use me_render::{Camera3D, CameraFollow2D, CameraStack2D, Light2D, LightMode2D, MeshRenderer, PointLight, ShadowCaster2D};
 use me_script::model::ScriptComponents;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -157,6 +157,8 @@ pub enum TxError {
     MissingTrailComponent(u64),
     #[error("entity {entity}: invalid Trail Renderer 2D field {field}")]
     InvalidTrailSettings { entity: u64, field: &'static str },
+    #[error("invalid Line Renderer 2D settings on entity {entity}: {field}")]
+    InvalidLineRenderer2D { entity: u64, field: String },
     #[error("entity {0} has no SkinnedMesh3D")]
     MissingSkinnedMesh3D(u64),
     #[error("entity {0} has no Animator state '{1}'")]
@@ -214,6 +216,8 @@ pub enum SceneOp {
     SetParticle3D { entity_bits: u64, settings: Option<Box<me_vfx::ParticleSystem3D>> },
     #[serde(skip)]
     EditTrail2D { entity_bits: u64, edit: TrailEdit },
+    #[serde(skip)]
+    SetLineRenderer2D { entity_bits: u64, value: Option<Box<me_render::LineRenderer2D>> },
     #[serde(skip)]
     SpawnCanvas(Vec<CanvasSpawn>),
     #[serde(skip)]
@@ -364,6 +368,7 @@ enum InverseOp {
     RestoreParticle(Entity, Option<Box<me_vfx::ParticleSystem2D>>),
     RestoreParticle3D(Entity, Option<Box<me_vfx::ParticleSystem3D>>),
     RestoreTrail(Entity, Option<Box<me_render::TrailRenderer2D>>),
+    RestoreLineRenderer2D(Entity, Option<Box<me_render::LineRenderer2D>>),
     RestoreCanvasComponent(Entity, Box<CanvasComponentEdit>, canvas_transaction::AddedDependency),
     RestoreControlBinding(Entity, CanvasBindingSlot, RuntimeCanvasEntityBinding),
     RestoreScripts(Entity, ScriptComponents),
@@ -727,6 +732,14 @@ fn apply_single_op(
         SceneOp::EditParticle2D { entity_bits, edit } => particle_2d_transaction::apply(world, *entity_bits, edit),
         SceneOp::SetParticle3D { entity_bits, settings } => particle_3d::apply(world, *entity_bits, settings.as_deref()),
         SceneOp::EditTrail2D { entity_bits, edit } => trail_2d_transaction::apply(world, *entity_bits, edit),
+        SceneOp::SetLineRenderer2D { entity_bits, value } => {
+            let entity = validate_line_renderer_2d(world, *entity_bits, value.as_deref())?;
+            let previous = world.get::<me_render::LineRenderer2D>(entity);
+            if previous == value.as_deref() { return Ok(InverseOp::Noop); }
+            let inverse = InverseOp::RestoreLineRenderer2D(entity, previous.cloned().map(Box::new));
+            restore_line_renderer_2d(world, entity, value.as_deref().cloned());
+            Ok(inverse)
+        }
         SceneOp::SetCanvasComponent { entity_bits, component } => {
             if matches!(component.as_ref(), CanvasComponentEdit::Light2D(_) | CanvasComponentEdit::ShadowCaster2D(_) | CanvasComponentEdit::Sprite(_)) {
                 let live = world.get_entity_mut(entity_from_bits(*entity_bits)?).map_err(|_| TxError::UnknownEntity(*entity_bits))?;
@@ -910,90 +923,19 @@ fn replace_animator_motion(world: &mut World, entity: Entity, state: &str, motio
     Some(before)
 }
 
-fn apply_inverse_op(world: &mut World, inv: InverseOp, rollback: bool) -> Option<(Entity, Entity)> {
-    match inv {
-        InverseOp::Noop | InverseOp::PatchTileCells(..) => {}
-        InverseOp::RestorePrefabInstance(_) => unreachable!("instance inverses expand in reverse_ops"),
-        InverseOp::RestorePrefabNode(snapshot) => snapshot.restore(world),
-        InverseOp::RestorePrefabOverrides(entity, previous) => {
-            if let Some(mut node) = world.get_mut::<crate::PrefabInstanceNode>(entity) { node.overridden_fields = previous; }
-        }
-        InverseOp::RestorePrefabLinks(links) => prefab_transaction::restore_links(world, links),
-        InverseOp::RestoreGrid2D(entity, grid) => {
-            if let Some(mut live) = world.get_mut::<Grid2D>(entity) { *live = grid; }
-        }
-        InverseOp::RestoreTilemapStyle(entity, style) => {
-            if let Some(mut live) = world.get_mut::<Tilemap>(entity) { style.apply_to(&mut live); }
-        }
-        InverseOp::DespawnCanvas(entities) => {
-            let sync = joint_bindings::mark_targets_removed(world, &entities);
-            for entity in entities.into_iter().rev() {
-                crate::format::composite_2d::DetachedMembers::detach(world, entity);
-                world.despawn(entity);
-            }
-            if sync { joint_bindings::sync_runtime_3d(world); }
-        }
-        InverseOp::RestoreCameraFollow(entity, previous) => previous.restore(world, entity),
-        InverseOp::RestoreVirtualCamera(entity, camera, rig) => crate::virtual_camera_2d::restore_author(world, entity, camera, rig),
-        InverseOp::RestoreCameraStack(entity, previous) => camera_stack_transaction::restore(world, entity, previous),
-        InverseOp::RestoreLodGroup(entity, previous) => lod_group_transaction::restore(world, entity, previous),
-        InverseOp::RestoreCamera3D(entity, previous) => if let Ok(mut owner) = world.get_entity_mut(entity) { owner.insert(previous); },
-        InverseOp::RestoreParticle(entity, previous) => particle_2d_transaction::restore(world, entity, previous),
-        InverseOp::RestoreParticle3D(entity, previous) => particle_3d::restore(world, entity, previous.map(|value| *value)),
-        InverseOp::RestoreTrail(entity, previous) => trail_2d_transaction::restore(world, entity, previous.map(|value| *value)),
-        InverseOp::RestoreCanvasComponent(entity, component, added) => canvas_transaction::restore_canvas_edit(world, entity, &component, added),
-        InverseOp::RestoreLightingComponent(entity, before) => before.restore(world, entity),
-        InverseOp::RestoreSpriteLightMode(entity, light_mode) => {
-            if let Some(mut sprite) = world.get_mut::<SpriteRenderer>(entity) { sprite.light_mode = light_mode; }
-        }
-        InverseOp::RestoreAudioSource(entity, value) => audio_transaction::restore_source(world, entity, value.as_ref()),
-        InverseOp::RestoreAudioListener(entity, value) => audio_transaction::restore_listener(world, entity, value),
-        InverseOp::RestoreSharedSpriteSkeleton2D(entity, value) => sprite_skin_2d_transaction::restore_shared(world, entity, value.as_ref()),
-        InverseOp::RestoreSpriteIk2D(entity, value) => sprite_ik_transaction::restore(world, entity, value.as_ref()),
-        InverseOp::RestoreSpriteSkin2D(entity, value) => sprite_skin_2d_transaction::restore(world, entity, value.as_ref()),
-        InverseOp::RestorePhysicsSettings2D(settings) => set_physics_settings_2d(world, settings),
-        InverseOp::RestorePhysics3D(before) => before.restore(world),
-        InverseOp::RestoreJoint3D(before) => before.restore(world),
-        InverseOp::RestoreComposite2D(before) => before.restore(world),
-        InverseOp::RestoreControlBinding(entity, slot, binding) => slot.set(world, entity, binding),
-        InverseOp::RestoreScripts(entity, scripts) => script_transaction::restore(world, entity, scripts, rollback),
-        InverseOp::RestoreSkinBinding(entity, binding) => {
-            if let Ok(mut entity) = world.get_entity_mut(entity) { entity.insert(*binding); }
-        }
-        InverseOp::RestoreAnimatorMotion3D(entity, state, motion) => { replace_animator_motion(world, entity, &state, motion); }
-        InverseOp::DespawnSpawned(e) => {
-            let sync = joint_bindings::mark_targets_removed(world, &[e]);
-            crate::format::composite_2d::DetachedMembers::detach(world, e);
-            let _ = world.despawn(e);
-            if sync { joint_bindings::sync_runtime_3d(world); }
-        }
-        InverseOp::RespawnRemoved(removed) => return Some(removed.restore(world)),
-        InverseOp::RestoreName(e, prev) => {
-            if let Ok(mut em) = world.get_entity_mut(e) {
-                em.insert(SceneName(prev));
-            }
-        }
-        InverseOp::RestoreTransform(e, prev) => {
-            if let Ok(mut em) = world.get_entity_mut(e) {
-                em.insert(prev);
-            }
-        }
-        InverseOp::RestoreParent(e, prev) => {
-            if let Ok(mut em) = world.get_entity_mut(e) {
-                if let Some(p) = prev {
-                    em.insert(ParentEntity(p));
-                } else {
-                    em.remove::<ParentEntity>();
-                }
-            }
-        }
-        InverseOp::RestoreMesh(e, prev) => {
-            if let Ok(mut em) = world.get_entity_mut(e) {
-                if let Some(mesh) = prev { em.insert(mesh); } else { em.remove::<MeshRenderer>(); }
-            }
-        }
+fn validate_line_renderer_2d(world: &World, bits: u64, value: Option<&me_render::LineRenderer2D>) -> Result<Entity, TxError> {
+    let entity = entity_from_bits(bits)?;
+    if world.get::<LocalTransform>(entity).is_none() { return Err(TxError::UnknownEntity(bits)); }
+    if let Some(value) = value {
+        value.validate().map_err(|field| TxError::InvalidLineRenderer2D { entity: bits, field: field.to_string() })?;
     }
-    None
+    Ok(entity)
+}
+
+fn restore_line_renderer_2d(world: &mut World, entity: Entity, value: Option<me_render::LineRenderer2D>) {
+    if let Ok(mut target) = world.get_entity_mut(entity) {
+        if let Some(value) = value { target.insert(value); } else { target.remove::<me_render::LineRenderer2D>(); }
+    }
 }
 
 #[cfg(test)]

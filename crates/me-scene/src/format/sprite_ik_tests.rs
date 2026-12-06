@@ -30,7 +30,7 @@ fn sprite_ik_2d_binary_and_ron_restore_without_runtime_state() {
     let upgraded = super::decode_scene_ron(old).unwrap();
     assert!(upgraded.entities.iter().all(|record| record.sprite_ik_2d.is_none()));
     let bytes = binary::encode_scene_bin(&doc).unwrap();
-    assert!(bytes.starts_with(b"MSCENE62"));
+    assert!(bytes.starts_with(super::binary::SCENE_BIN_MAGIC));
     let binary = binary::decode_scene_bin(&bytes).unwrap();
     let reopened = super::decode_scene_ron(&ron::to_string(&doc).unwrap()).unwrap();
     assert_eq!(reopened, binary);

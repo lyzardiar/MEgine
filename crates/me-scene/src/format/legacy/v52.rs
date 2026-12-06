@@ -211,7 +211,7 @@ impl<A: Into<SerializedAudioSource>> From<EntityV52<A>> for EntityRecord {
             ui_text_overflow: row.ui_text_overflow,
             composite_collider_2d: row.composite_collider_2d,
             composite_member_2d: row.composite_member_2d,
-            trail_renderer_2d: row.trail_renderer_2d,
+            line_renderer_2d: None, trail_renderer_2d: row.trail_renderer_2d,
             sorting_group: row.sorting_group,
             shared_sprite_skeleton_2d: None,
             virtual_camera_2d: None, virtual_camera_rig_2d: None,

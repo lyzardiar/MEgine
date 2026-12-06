@@ -6,7 +6,7 @@ use super::UiImageBeforeRenderTexture;
 // Both parents wrote MSCENE58 with different entity layouts. MSCENE57 shared the
 // base field order. MSCENE59 extends the render-texture layout with drag and drop.
 macro_rules! archived_scene {
-    ($entity:ident, $scene:ident, $image:ty, $row:ident, $target:expr, $list:expr, $source:expr, $zone:expr $(, $extra:ident: $ty:ty)*) => {
+    ($entity:ident, $scene:ident, $image:ty, $listener:ty, $row:ident, $target:expr, $list:expr, $source:expr, $zone:expr, $line:expr $(, $extra:ident: $ty:ty)*) => {
         #[derive(Archive, RkyvDeserialize)]
         #[cfg_attr(test, derive(Default, rkyv::Serialize))]
         struct $entity {
@@ -69,7 +69,7 @@ macro_rules! archived_scene {
             fixed_joint_3d: Option<SerializedFixedJoint3D>,
             hinge_joint_3d: Option<SerializedHingeJoint3D>,
             audio_source: Option<SerializedAudioSource>,
-            audio_listener: Option<super::common::AudioListenerUnit>,
+            audio_listener: Option<$listener>,
             #[rkyv(with = rkyv::with::Skip)]
             snapshot_record_id: Option<u64>,
             prefab_link: Option<crate::SerializedPrefabLink>,
@@ -177,7 +177,7 @@ macro_rules! archived_scene {
                     ui_text_overflow: $row.ui_text_overflow,
                     composite_collider_2d: $row.composite_collider_2d,
                     composite_member_2d: $row.composite_member_2d,
-                    trail_renderer_2d: $row.trail_renderer_2d,
+                    line_renderer_2d: $line, trail_renderer_2d: $row.trail_renderer_2d,
                     sorting_group: $row.sorting_group,
                     area_directional_force_2d: $row.area_directional_force_2d,
                     virtual_camera_2d: $row.virtual_camera_2d,
@@ -198,10 +198,10 @@ macro_rules! archived_scene {
 
 pub(super) use archived_scene;
 
-archived_scene!(EntityV57, SceneV57, UiImageBeforeRenderTexture, row, None, None, None, None);
-archived_scene!(VirtualListEntityV58, VirtualListSceneV58, UiImageBeforeRenderTexture, row, None, row.ui_virtual_list, None, None,
+archived_scene!(EntityV57, SceneV57, UiImageBeforeRenderTexture, super::common::AudioListenerUnit, row, None, None, None, None, None);
+archived_scene!(VirtualListEntityV58, VirtualListSceneV58, UiImageBeforeRenderTexture, super::common::AudioListenerUnit, row, None, row.ui_virtual_list, None, None, None,
     ui_virtual_list: Option<crate::SerializedUiVirtualList>);
-archived_scene!(DragDropEntityV59, DragDropSceneV59, SerializedUiImage, row, row.camera_target_texture, None, row.ui_drag_source, row.ui_drop_zone,
+archived_scene!(DragDropEntityV59, DragDropSceneV59, SerializedUiImage, super::common::AudioListenerUnit, row, row.camera_target_texture, None, row.ui_drag_source, row.ui_drop_zone, None,
     camera_target_texture: Option<crate::CameraTargetTexture>,
     ui_drag_source: Option<crate::SerializedUiDragSource>,
     ui_drop_zone: Option<crate::SerializedUiDropZone>);

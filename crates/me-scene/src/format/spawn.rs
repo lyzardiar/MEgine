@@ -23,6 +23,7 @@ pub(crate) fn spawn_records(
     document_ids: Option<&HashMap<u64, u64>>,
 ) -> Result<HashMap<u64, Entity>, SceneFormatError> {
     if let Some(err) = records.iter().flat_map(particle_record_errors).next() { return Err(err); }
+    super::validate_line_renderers(records)?;
     let tilemaps = tilemap::prepare_records(records)?;
     Ok(spawn_prepared_records(world, records, schema_version, root_offset, external_targets, external_binding_ids, document_ids, tilemaps))
 }
@@ -178,6 +179,7 @@ pub(crate) fn spawn_record(world: &mut World, rec: &EntityRecord, sibling_index:
     }
     if let Some(sprite) = &rec.sprite { cmd.insert(sprite.clone()); }
     if let Some(trail) = &rec.trail_renderer_2d { cmd.insert(trail.clone()); }
+    if let Some(line) = &rec.line_renderer_2d { cmd.insert(line.clone()); }
     if let Some(group) = &rec.sorting_group { cmd.insert(group.clone()); }
     if let Some(mask) = &rec.sprite_mask_2d { cmd.insert(mask.clone()); }
     if let Some(root) = &rec.shared_sprite_skeleton_2d { cmd.insert(root.clone()); }
