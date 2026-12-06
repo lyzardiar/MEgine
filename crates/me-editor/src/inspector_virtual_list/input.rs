@@ -159,7 +159,7 @@ pub(crate) fn change_command(name: &str, state: &mut EditorState, app: &mut App,
         "Btn_VListPadReset" => value.padding = Default::default(),
         "Btn_VListCount0" => value.item_count = 0,
         "Btn_VListCount3" => value.item_count = 3,
-        "Btn_VListCount20" => value.item_count = 20,
+        "Btn_VListCount20" | "Btn_VListSetDemoRows" => value.item_count = 20,
         "Btn_VListCount10k" => value.item_count = 10_000,
         "VList_BindNone" => value.on_bind_row = VirtualListRowBinding::None,
         "VList_BindText" if matches!(value.on_bind_row, VirtualListRowBinding::None) => {

@@ -3,7 +3,7 @@ use super::v57::{archived_scene, entity_array_reaches_root};
 use super::v62::decode_scene_layout;
 use crate::format::*;
 
-archived_scene!(NavEntityV63, NavSceneV63, SerializedUiImage, SerializedAudioListener, row, row.camera_target_texture, row.ui_virtual_list, row.ui_drag_source, row.ui_drop_zone, row.line_renderer_2d,
+archived_scene!(NavEntityV63, NavSceneV63, SerializedUiImage, SerializedAudioListener, row, row.camera_target_texture, row.ui_virtual_list, row.ui_drag_source, row.ui_drop_zone, row.line_renderer_2d, None,
     camera_target_texture: Option<crate::CameraTargetTexture>,
     ui_drag_source: Option<crate::SerializedUiDragSource>,
     ui_drop_zone: Option<crate::SerializedUiDropZone>,
@@ -12,7 +12,7 @@ archived_scene!(NavEntityV63, NavSceneV63, SerializedUiImage, SerializedAudioLis
     nav_agent_3d: Option<crate::SerializedNavAgent3D>,
     line_renderer_2d: Option<LineRenderer2D>);
 
-archived_scene!(IkEntityV63, IkSceneV63, SerializedUiImage, SerializedAudioListener, row, row.camera_target_texture, row.ui_virtual_list, row.ui_drag_source, row.ui_drop_zone, row.line_renderer_2d,
+archived_scene!(IkEntityV63, IkSceneV63, SerializedUiImage, SerializedAudioListener, row, row.camera_target_texture, row.ui_virtual_list, row.ui_drag_source, row.ui_drop_zone, row.line_renderer_2d, None,
     camera_target_texture: Option<crate::CameraTargetTexture>,
     ui_drag_source: Option<crate::SerializedUiDragSource>,
     ui_drop_zone: Option<crate::SerializedUiDropZone>,
@@ -62,6 +62,33 @@ fn archive_migrates_both_mscene63_parent_layouts() {
 
     nav.entities[0].sprite_ik_2d = Some(ik);
     let encoded = super::super::binary::encode_scene_bin(&nav).unwrap();
-    assert!(encoded.starts_with(b"MSCENE64"));
+    assert!(encoded.starts_with(super::super::binary::SCENE_BIN_MAGIC));
     assert_eq!(super::super::binary::decode_scene_bin(&encoded).unwrap(), nav);
+}
+
+#[test]
+fn edge_archive_migrates_mscene63_with_line_renderer_and_sprite_ik() {
+    let collider = Collider2D {
+        shape: me_physics::ColliderShape2D::Polygon { vertices: vec![[0., 0.], [1., 0.], [0., 1.]] },
+        offset: [0.25, -0.5], collision_mask: 7, ..Default::default()
+    };
+    let line = LineRenderer2D { points: vec![[0., 0.], [2., 3.]], ..Default::default() };
+    let ik = SerializedSpriteIk2D { weight: 0.5, ..Default::default() };
+    let old = IkSceneV63 {
+        schema_version: 63, name: "Before Edge Collider".into(), physics_2d: Default::default(),
+        physics_3d: Default::default(), audio_startup_snapshot: None,
+        entities: vec![IkEntityV63 { stable_id: 1, collider_2d: Some(collider.clone().into()),
+            line_renderer_2d: Some(line.clone()), sprite_ik_2d: Some(ik.clone()), ..Default::default() }],
+    };
+    let mut bytes = b"MSCENE63".to_vec();
+    bytes.extend_from_slice(&rkyv::to_bytes::<rkyv::rancor::Error>(&old).unwrap());
+    let scene = decode_scene_bin(&bytes).unwrap();
+    assert_eq!(scene.schema_version, SCENE_SCHEMA_VERSION);
+    let entity = &scene.entities[0];
+    assert_eq!(entity.collider_2d.as_ref(), Some(&collider));
+    assert_eq!(entity.line_renderer_2d.as_ref(), Some(&line));
+    assert_eq!(entity.sprite_ik_2d.as_ref(), Some(&ik));
+    let saved = encode_scene_bin(&scene).unwrap();
+    assert!(saved.starts_with(binary::SCENE_BIN_MAGIC));
+    assert_eq!(decode_scene_bin(&saved).unwrap(), scene);
 }

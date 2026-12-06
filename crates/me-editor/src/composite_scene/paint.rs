@@ -39,7 +39,7 @@ impl SceneOutline {
                 let points: Vec<_> = closed.collect();
                 let mut phase = 0.0;
                 let mut anchor = None;
-                for (&a, &b) in points.iter().zip(points.iter().cycle().skip(1)) {
+                for (&a, &b) in crate::polygon_vertices::topology_pairs(&points, outline.open) {
                     if let Some((length, point)) = style.edge(tree, parent, a, b, &mut phase)
                         && anchor.is_none_or(|(previous, _)| length > previous) { anchor = Some((length, point)); }
                 }

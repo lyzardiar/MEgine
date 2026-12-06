@@ -271,7 +271,7 @@ pub(crate) fn filter_boundary_contacts(polygons: &HashMap<ColliderHandle, Arc<Po
 
 impl PhysicsWorld2D {
     pub(crate) fn has_boundary(&self, handle: ColliderHandle) -> bool {
-        self.polygon_colliders.contains_key(&handle) || self.composite_colliders.contains_key(&handle)
+        self.polygon_colliders.contains_key(&handle) || self.composite_colliders.contains_key(&handle) || self.edge_colliders.contains_key(&handle)
     }
 
     pub(super) fn final_pose_trigger_pairs(&self) -> HashSet<ColliderPair> {
@@ -296,9 +296,16 @@ impl PhysicsWorld2D {
                 if !collider.active_collision_types().test(collider_type, other_type) && !other.active_collision_types().test(collider_type, other_type) { continue; }
                 let pair = pair_key(handle, other_handle);
                 if pair.0 != handle && other.is_sensor() { continue; }
-                if dispatcher.intersection_test(&collider.position().inv_mul(other.position()), collider.shape(), other.shape())
-                    .is_ok_and(|hit| hit.intersecting)
+                let intersects = if let Some((edge, edge_collider, probe)) = self.edge_colliders.get(&handle).map(|edge| (edge, collider, other))
+                    .or_else(|| self.edge_colliders.get(&other_handle).map(|edge| (edge, other, collider)))
+                    && let Some(ball) = probe.shape().as_ball()
                 {
+                    edge.contains_point(*edge_collider.position(), probe.position().translation, f64::from(ball.radius))
+                } else {
+                    dispatcher.intersection_test(&collider.position().inv_mul(other.position()), collider.shape(), other.shape())
+                        .is_ok_and(|hit| hit.intersecting)
+                };
+                if intersects {
                     pairs.insert(pair);
                 }
             }

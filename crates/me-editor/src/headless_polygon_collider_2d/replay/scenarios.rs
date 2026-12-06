@@ -19,7 +19,7 @@ fn unchanged(before: &Author, after: &Observation) -> Result {
 }
 
 fn first_error(observed: &Observation, expected: Option<PolygonError>) -> Result {
-    require(observed.view.error == expected, || format!("expected first error {expected:?}, got {:?}", observed.view.error))
+    require(observed.view.error == expected.map(VertexError::Polygon), || format!("expected first error {expected:?}, got {:?}", observed.view.error))
 }
 
 fn captured(observed: &Observation, expected: usize) -> Result {

@@ -34,6 +34,7 @@ use me_app::App;
 use me_ecs::{Entity, LocalTransform, World, WorldTransform};
 use me_physics::{AreaDirectionalForce2D, BodyKind, Collider2D, ColliderShape2D, MIN_COLLIDER_SIZE_2D, PhysicsSettings2D, RigidBody2D, effective_collider_2d};
 use me_physics::polygon2d::DEFAULT_POLYGON_VERTICES;
+use me_physics::edge2d::default_edge_vertices;
 use me_render::SpriteRenderer;
 use me_scene::transaction::{CanvasComponentEdit as Edit, CanvasSpawn};
 use me_scene::{SceneName, SceneOp, TransactionBatch};
@@ -366,9 +367,9 @@ pub(crate) fn component_menu(state: &EditorState, app: &App) -> MenuEntry {
     let entries = [
         ("P2AddBody", "Rigidbody 2D"), ("P2AddBox", "Box Collider 2D"),
         ("P2AddCircle", "Circle Collider 2D"), ("P2AddCapsule", "Capsule Collider 2D"),
-        ("P2AddPolygon", "Polygon Collider 2D"),
+        ("P2AddPolygon", "Polygon Collider 2D"), ("P2AddEdge", "Edge Collider 2D"),
     ].into_iter().map(|(id, name)| {
-        let entity = if id == "P2AddPolygon" { entity } else { state.inspected_entity() };
+        let entity = if matches!(id, "P2AddPolygon" | "P2AddEdge") { entity } else { state.inspected_entity() };
         let body = id == "P2AddBody";
         let present = entity.is_some_and(|e| if body { app.world.get::<RigidBody2D>(e).is_some() } else { app.world.get::<Collider2D>(e).is_some() });
         let hint = if state.is_playing { "Read-only while playing" } else if entity.is_none() { "Select an object" }
@@ -383,7 +384,7 @@ pub(crate) fn picker_entries(picker: &str) -> Option<Vec<MenuEntry>> {
     if let Some(entries) = joints::picker_entries(picker) { return Some(entries); }
     let options: &[(&str, &str)] = match picker {
         "P2BodyKind" => &[("P2KindFixed", "Fixed"), ("P2KindDynamic", "Dynamic"), ("P2KindKinematic", "Kinematic")],
-        "P2Shape" => &[("P2ShapeBox", "Box"), ("P2ShapeCircle", "Circle"), ("P2ShapeCapsule", "Capsule"), ("P2ShapePolygon", "Polygon")],
+        "P2Shape" => &[("P2ShapeBox", "Box"), ("P2ShapeCircle", "Circle"), ("P2ShapeCapsule", "Capsule"), ("P2ShapePolygon", "Polygon"), ("P2ShapeEdge", "Edge")],
         "P2Direction" => &[("P2DirectionX", "X"), ("P2DirectionY", "Y")],
         "P2BodyMenu" => &[("P2RemoveBody", "Remove Component")],
         "P2ColliderMenu" => &[("P2RemoveCollider", "Remove Component")],
@@ -452,6 +453,7 @@ fn shape_for(name: &str) -> Option<ColliderShape2D> {
         "P2AddCircle" | "P2ShapeCircle" => ColliderShape2D::Ball { radius: 0.5 },
         "P2AddCapsule" | "P2ShapeCapsule" => ColliderShape2D::CapsuleY { half_height: 0.5, radius: 0.5 },
         "P2AddPolygon" | "P2ShapePolygon" => ColliderShape2D::Polygon { vertices: DEFAULT_POLYGON_VERTICES.to_vec() },
+        "P2AddEdge" | "P2ShapeEdge" => ColliderShape2D::Edge { vertices: default_edge_vertices() },
         _ => return None,
     })
 }
@@ -465,7 +467,8 @@ fn collider_edit(name: &str, current: Option<&Collider2D>) -> Option<Edit> {
             let same = matches!((&co.shape, &shape),
                 (ColliderShape2D::Cuboid { .. }, ColliderShape2D::Cuboid { .. }) | (ColliderShape2D::Ball { .. }, ColliderShape2D::Ball { .. })
                     | (ColliderShape2D::CapsuleX { .. } | ColliderShape2D::CapsuleY { .. }, ColliderShape2D::CapsuleY { .. })
-                    | (ColliderShape2D::Polygon { .. }, ColliderShape2D::Polygon { .. }));
+                    | (ColliderShape2D::Polygon { .. }, ColliderShape2D::Polygon { .. })
+                    | (ColliderShape2D::Edge { .. }, ColliderShape2D::Edge { .. }));
             if same && current.is_some() { return None; }
             co.shape = shape;
         } else {
@@ -497,7 +500,7 @@ pub(crate) fn handle_command(name: &str, state: &mut EditorState, app: &mut App)
         spawn_preset(state, app, title, kind, color);
         return true;
     }
-    let target = if name == "P2AddPolygon" && state.open_menu == OpenMenu::Component {
+    let target = if matches!(name, "P2AddPolygon" | "P2AddEdge") && state.open_menu == OpenMenu::Component {
         state.close_menus();
         state.selected
     } else { state.inspected_entity() };

@@ -83,6 +83,7 @@ pub(super) fn source_issue(world: &World, entity: Entity) -> Option<CompositeIss
     let Some(collider) = world.get::<Collider2D>(entity) else {
         return Some(if world.get::<TilemapCollider2D>(entity).is_some() { TilemapOnly } else { MissingCollider });
     };
+    if matches!(collider.shape, me_physics::ColliderShape2D::Edge { .. }) { return Some(OpenEdgeSource); }
     if !collider.enabled { return Some(DisabledCollider); }
     if collider.is_sensor { return Some(Sensor); }
     if world.get::<RigidBody2D>(entity).is_some_and(|body| body.enabled && body.kind != BodyKind::Fixed) { return Some(MovingBody); }
@@ -102,6 +103,7 @@ pub(super) fn reason(world: &World, entity: Entity, issue: CompositeIssue2D) -> 
         InactiveMember => "Source inactive",
         MissingCollider => "No Collider 2D on source",
         TilemapOnly => "Tilemap-only source",
+        OpenEdgeSource => "Edge Collider 2D has no area for a Composite",
         DisabledCollider => "Collider 2D disabled",
         Sensor => "Sensor",
         MovingBody if world.get::<RigidBody2D>(entity).is_some_and(|body| body.kind == BodyKind::KinematicPosition) => "Kinematic body",

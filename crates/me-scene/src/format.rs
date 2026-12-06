@@ -37,6 +37,8 @@ pub use crate::audio::{SerializedAudioListener, SerializedAudioSource};
 #[cfg(test)]
 mod audio_tests;
 #[cfg(test)]
+mod edge_collider_archive_tests;
+#[cfg(test)]
 mod line_renderer_archive_tests;
 pub use crate::skinning_3d::SerializedSkinnedMesh3D;
 pub(crate) mod camera_follow;
@@ -118,7 +120,7 @@ mod tilemap_tests;
 pub(crate) use binary::decode_scene_bin;
 pub use binary::{encode_scene_bin, load_scene_bin, save_scene_bin};
 #[cfg(test)]
-use binary::SCENE_BIN_MAGIC;
+pub(crate) use binary::SCENE_BIN_MAGIC;
 #[cfg(test)]
 mod control_tests;
 #[cfg(test)]
@@ -172,7 +174,7 @@ pub type SerializedUiButton = UiButton;
 pub type SerializedRectMask2D = RectMask2D;
 pub type SerializedUiMask = UiMask;
 
-pub const SCENE_SCHEMA_VERSION: u32 = 64;
+pub const SCENE_SCHEMA_VERSION: u32 = 65;
 
 #[derive(Component, Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct SceneName(pub String);

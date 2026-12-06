@@ -1,6 +1,7 @@
 //! Windowless replay of the production Scene editor and polygon runtime.
 
 pub(crate) mod replay;
+pub(crate) use replay::run_edge_author_cases;
 mod runtime;
 
 use crate::headless_physics_3d::evidence::{Result, output_directory_under, require, write_json};
@@ -43,11 +44,12 @@ fn verify(requested: &Path, capture: bool, narrow: bool, args: &[String]) -> Res
 }
 
 #[derive(Default)]
-struct EditorRuntime(Option<(crate::state::EditorState, me_app::App)>);
+pub(super) struct EditorRuntime(Option<(crate::state::EditorState, me_app::App)>);
 
 impl runtime::Host for EditorRuntime {
     fn load(&mut self, root: &Path, scene: &Path) -> Result {
         let (state, app) = self.0.get_or_insert_with(|| (crate::state::EditorState::for_project(root.to_owned(), root.join("assets")), crate::build_editor_app(true)));
+        if state.is_playing { state.exit_play_mode(app); }
         state.open_scene_document(scene, app)?;
         require(state.active_scene_path.as_deref() == Some(scene), || format!("Editor did not open {}", scene.display()))?;
         state.enter_play_mode(app);
@@ -55,6 +57,11 @@ impl runtime::Host for EditorRuntime {
     }
 
     fn app(&mut self) -> &mut me_app::App { &mut self.0.as_mut().expect("loaded Editor runtime").1 }
+}
+
+impl me_scene::edge_collider_2d_probe::Host for EditorRuntime {
+    fn load(&mut self, root: &Path, scene: &Path) -> Result { runtime::Host::load(self, root, scene) }
+    fn app(&mut self) -> &mut me_app::App { runtime::Host::app(self) }
 }
 
 impl Drop for EditorRuntime {
@@ -109,10 +116,14 @@ fn verify_author(output: &Path, capture: bool, narrow: bool) -> Result {
 }
 
 fn fixture_ron(name: &str, points: &[[f32; 2]], scale_x: f32) -> String {
+    fixture_ron_for_shape(name, points, scale_x, "Polygon")
+}
+
+fn fixture_ron_for_shape(name: &str, points: &[[f32; 2]], scale_x: f32, shape: &str) -> String {
     let points = points.iter().map(|[x, y]| format!("({x:?}, {y:?})")).collect::<Vec<_>>().join(", ");
     format!(r#"(schema_version: {SCENE_SCHEMA_VERSION}, name: "{name}", entities: [
-        (stable_id: {POLYGON_ID}, name: "Polygon probe", tag: "", translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0),
-         scale: ({scale_x:?}, 1.0, 1.0), collider_2d: Some((shape: Polygon(vertices: [{points}]),
+        (stable_id: {POLYGON_ID}, name: "{shape} probe", tag: "", translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0),
+         scale: ({scale_x:?}, 1.0, 1.0), collider_2d: Some((shape: {shape}(vertices: [{points}]),
              offset: (0.0, 0.0), friction: 0.375, restitution: 0.125, density: 0.75, collision_mask: 5))),
         (stable_id: {OTHER_ID}, name: "Other entity", tag: "", translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0)),
     ])"#)

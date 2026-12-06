@@ -228,10 +228,10 @@ fn mscene35_preserves_polygon_and_subemitters() {
     let mut particle = ParticleV44::default();
     particle.sub_emitters.on_collision = Some(ParticleSubEmitterSlot2D { target: ParticleSubEmitterTarget2D::Entity(2), count: 3 });
     let polygon = Collider2D { shape: me_physics::ColliderShape2D::Polygon { vertices: vec![[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]] }, ..Default::default() };
-    let legacy = SceneV31::<Option<SerializedUiMask>, ParticleV44, Option<Collider2D>> {
+    let legacy = SceneV31::<Option<SerializedUiMask>, ParticleV44, Option<super::v33::ColliderV35>> {
         schema_version: 35, name: "Legacy polygon".into(), physics_2d: Default::default(), physics_3d: Default::default(),
         entities: vec![
-            EntityV31 { stable_id: 1, particle_system_2d: Some(particle.clone()), collider_2d: Some(polygon.clone()), ..Default::default() },
+            EntityV31 { stable_id: 1, particle_system_2d: Some(particle.clone()), collider_2d: Some(polygon.clone().into()), ..Default::default() },
             EntityV31 { stable_id: 2, particle_system_2d: Some(ParticleV44 { trigger_only: true, ..Default::default() }), ..Default::default() },
         ],
     };

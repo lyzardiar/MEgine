@@ -3,7 +3,8 @@
 use super::{ArchivedSceneAsset, SCENE_SCHEMA_VERSION, SceneAsset, SceneFormatError, legacy, scene_for_save, upgrade_scene};
 use std::path::Path;
 
-pub(super) const SCENE_BIN_MAGIC: &[u8; 8] = b"MSCENE64";
+pub(crate) const SCENE_BIN_MAGIC: &[u8; 8] = b"MSCENE65";
+const SCENE_BIN_MAGIC_V64: &[u8; 8] = b"MSCENE64";
 const SCENE_BIN_MAGIC_V63: &[u8; 8] = b"MSCENE63";
 const SCENE_BIN_MAGIC_V62: &[u8; 8] = b"MSCENE62";
 const SCENE_BIN_MAGIC_V61: &[u8; 8] = b"MSCENE61";
@@ -67,9 +68,7 @@ const SCENE_BIN_MAGIC_V4: &[u8; 8] = b"MSCENE04";
 const SCENE_BIN_MAGIC_V3: &[u8; 8] = b"MSCENE03";
 
 pub fn save_scene_bin(path: &Path, scene: &SceneAsset) -> Result<(), SceneFormatError> {
-    let mut scene = std::borrow::Cow::Borrowed(scene);
-    crate::navigation::registry::refresh_scene_navmesh_for_save(path, &mut scene);
-    let output = encode_scene_bin(&scene)?;
+    let output = encode_scene_bin(scene)?;
     if let Some(p) = path.parent() { std::fs::create_dir_all(p)?; }
     std::fs::write(path, output)?;
     Ok(())
@@ -96,6 +95,7 @@ pub(crate) fn decode_scene_bin(bytes: &[u8]) -> Result<SceneAsset, SceneFormatEr
         aligned.as_slice()
     };
 
+    if let Some(payload) = bytes.strip_prefix(SCENE_BIN_MAGIC_V64) { return upgrade_scene(legacy::decode_bin_v64(payload)?); }
     if let Some(payload) = bytes.strip_prefix(SCENE_BIN_MAGIC_V63) { return upgrade_scene(legacy::decode_bin_v63(payload)?); }
     if let Some(payload) = bytes.strip_prefix(SCENE_BIN_MAGIC_V62) { return upgrade_scene(legacy::decode_bin_v62(payload)?); }
     if let Some(payload) = bytes.strip_prefix(SCENE_BIN_MAGIC_V61) { return upgrade_scene(legacy::decode_bin_v61(payload)?); }
