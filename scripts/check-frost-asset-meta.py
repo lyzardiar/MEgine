@@ -10,7 +10,7 @@ import uuid
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 PREFIX = 'samples/frostbound-realms/Assets/'
 NATIVE_PREFIX = 'assets/'
-NATIVE_TYPES = {'tile': 'Tile', 'rule-tile': 'RuleTile', 'rule-tile-variant': 'RuleTileVariant', 'script': 'Script', 'sprite-rig': 'SpriteRig2D', 'sprite-skeleton': 'SpriteSkeleton2D', 'sprite-parts': 'SpriteParts2D', 'prefab': 'Prefab', 'font': 'Font', 'string-table': 'StringTable', 'render-texture': 'RenderTexture'}
+NATIVE_TYPES = {'tile': 'Tile', 'rule-tile': 'RuleTile', 'rule-tile-variant': 'RuleTileVariant', 'script': 'Script', 'sprite-rig': 'SpriteRig2D', 'sprite-skeleton': 'SpriteSkeleton2D', 'sprite-parts': 'SpriteParts2D', 'prefab': 'Prefab', 'font': 'Font', 'string-table': 'StringTable', 'render-texture': 'RenderTexture', 'navmesh-3d': 'NavMesh3D'}
 IMPORTERS = {suffix: kind for kind, suffixes in {
     'scene': ['mscene'], 'script': ['ts', 'js', 'mjs'], 'sprite-atlas': ['matlas'],
     'animation': ['manim'], 'animator-controller': ['mcontroller'], 'avatar-mask': ['mavatar'], 'timeline': ['mtimeline'], 'particle': ['mparticle'],
@@ -51,6 +51,8 @@ def asset_kind(relative):
     path = pathlib.PurePosixPath(relative)
     if any(part.startswith('.') for part in path.parts) or path.name.lower().endswith(('.sprite.json', '.d.ts')):
         return None
+    if relative.startswith(NATIVE_PREFIX) and path.name.endswith('.navmesh.bin'):
+        return 'navmesh-3d'
     fixture_kind, _ = fixture_metadata(relative)
     if fixture_kind:
         return fixture_kind
@@ -107,6 +109,38 @@ def validate_fixture_metadata(raw, fixture_importer):
         raise ValueError('invalid fixture GUID')
 
 
+def staged_blob(git, relative, prefix_size=None):
+    git.stdin.write((':' + relative + '\n').encode('utf-8'))
+    git.stdin.flush()
+    header = git.stdout.readline().decode('utf-8').split()
+    if len(header) != 3 or header[1] != 'blob':
+        raise ValueError('no staged blob; resolve its Git index entries')
+    size = int(header[2])
+    raw = git.stdout.read(size if prefix_size is None else min(size, prefix_size))
+    remaining = size - len(raw)
+    while remaining:
+        chunk = git.stdout.read(min(remaining, 65536))
+        if not chunk:
+            raise ValueError('truncated staged blob')
+        remaining -= len(chunk)
+    git.stdout.read(1)
+    return raw
+
+
+def validate_navmesh_sidecar(raw):
+    if not raw.strip():
+        raise ValueError('empty NavMesh3D sidecar')
+    text = raw.decode('utf-8-sig')
+    text = re.sub(r'/\*.*?\*/|//[^\n]*', '', text, flags=re.DOTALL)
+    for field, value in [('schema_version', '2'), ('importer', 'NavMesh3D')]:
+        if not re.search(rf'(?:^|[(,])\s*{field}\s*:\s*{value}\s*(?=[,)])', text):
+            raise ValueError(f'expected NavMesh3D sidecar {field}: {value}')
+    guid = re.search(r'(?:^|[(,])\s*guid\s*:\s*\(\s*[(\[]([\d,\s]+)[)\]]\s*\)', text)
+    values = [int(value) for value in re.findall(r'\d+', guid[1])] if guid else []
+    if len(values) != 16 or max(values) > 255 or not any(values):
+        raise ValueError('expected nonzero NavMesh3D AssetGuid')
+
+
 def check(root, write=False):
     root = pathlib.Path(root).resolve()
     tracked = set(subprocess.check_output(['git', 'ls-files', '-z', '--', PREFIX, NATIVE_PREFIX], cwd=root).decode('utf-8').split('\0'))
@@ -126,12 +160,17 @@ def check(root, write=False):
                 report['byImporter'][kind] = report['byImporter'].get(kind, 0) + 1
                 relative = asset + '.meta'
                 try:
+                    if kind == 'navmesh-3d':
+                        if relative not in tracked:
+                            report['missing'].append(relative)
+                            continue
+                        validate_navmesh_sidecar(staged_blob(git, relative))
+                        header = staged_blob(git, asset, 40)
+                        if len(header) != 40 or not header.startswith(b'MENAVM01'):
+                            report['errors'].append(dict(path=asset, error='invalid MENAVM01 header'))
+                        continue
                     if relative in tracked:
-                        git.stdin.write((':' + relative + '\n').encode('utf-8')); git.stdin.flush()
-                        header = git.stdout.readline().decode('utf-8').split()
-                        if len(header) != 3 or header[1] != 'blob':
-                            raise ValueError('metadata has no staged blob; resolve its Git index entries')
-                        raw = git.stdout.read(int(header[2])); git.stdout.read(1)
+                        raw = staged_blob(git, relative)
                     else:
                         if fixture_importer:
                             report['missing'].append(relative)

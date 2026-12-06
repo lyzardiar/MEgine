@@ -1,6 +1,7 @@
 use crate::{PhysicsWorld2D, QueryFilter2D, events2d::order_key};
 use me_base::Vec2;
 use me_ecs::Entity;
+use rapier2d::glamx::glam::DVec2;
 use rapier2d::{parry::{bounding_volume::Aabb, query::{ShapeCastOptions, cast_shapes}, shape::{Cuboid, Shape}}, prelude::{Collider, Pose, QueryFilter}};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -33,7 +34,13 @@ impl PhysicsWorld2D {
         let options = ShapeCastOptions::with_max_time_of_impact(max_distance);
         let hits: Vec<_> = queries.intersect_aabb_conservative(bounds).filter_map(|(handle, collider)| {
             let target = collider.position();
-            let (distance, normal) = if let Some(cuboid) = collider.shape().as_cuboid() {
+            let (distance, normal) = if let Some(edge) = self.edge_colliders.get(&handle) {
+                let segment_hits: Vec<_> = edge.world_segments(*target).filter_map(|(a, b)| {
+                    sweep_segment(a, b, &pose, shape.half_extents, direction, max_distance)
+                }).collect();
+                let earliest = segment_hits.iter().map(|(distance, _)| *distance).reduce(f32::min)?;
+                segment_hits.into_iter().find(|(distance, _)| distance - earliest <= 1e-6)?
+            } else if let Some(cuboid) = collider.shape().as_cuboid() {
                 sweep_cuboids(target, cuboid, &pose, &shape, direction)?
             } else {
                 let hit = cast_shapes(target, Vec2::ZERO, collider.shape(), &pose, direction, &shape, options).ok()??;
@@ -58,6 +65,39 @@ impl PhysicsWorld2D {
                 .then_with(|| a.distance.total_cmp(&b.distance)).then_with(|| a_handle.into_raw_parts().cmp(&b_handle.into_raw_parts()))
         }).map(|(_, hit)| hit)
     }
+}
+
+fn sweep_segment(a: DVec2, b: DVec2, moving: &Pose, half: Vec2, direction: Vec2, max_distance: f32) -> Option<(f32, Vec2)> {
+    let x = (moving.rotation * Vec2::X).as_dvec2();
+    let y = (moving.rotation * Vec2::Y).as_dvec2();
+    let offset = moving.translation.as_dvec2() - a;
+    let segment = b - a;
+    let mut enter = 0.0;
+    let mut exit = f64::from(max_distance);
+    let mut normal = -direction;
+    // The segment normal and the two box normals span all separating axes.
+    for axis in [segment.perp().try_normalize()?, x, y] {
+        let extent = axis.dot(x).abs() * f64::from(half.x) + axis.dot(y).abs() * f64::from(half.y);
+        let projection = axis.dot(segment);
+        let low = projection.min(0.0) - extent;
+        let high = projection.max(0.0) + extent;
+        let center = offset.dot(axis);
+        let speed = direction.as_dvec2().dot(axis);
+        if speed == 0.0 {
+            if center < low || center > high { return None; }
+            continue;
+        }
+        let first = (low - center) / speed;
+        let second = (high - center) / speed;
+        let near = first.min(second);
+        exit = exit.min(first.max(second));
+        if near > enter {
+            enter = near;
+            normal = (axis * -speed.signum()).as_vec2();
+        }
+        if enter > exit { return None; }
+    }
+    Some((enter as f32, normal))
 }
 
 // Intersect the time intervals of the four separating axes. Double precision keeps

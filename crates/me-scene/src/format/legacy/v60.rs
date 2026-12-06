@@ -2,7 +2,7 @@
 use super::v57::{archived_scene, entity_array_reaches_root};
 use crate::format::*;
 
-archived_scene!(EntityV60, SceneV60, SerializedUiImage, super::common::AudioListenerUnit, row, row.camera_target_texture, row.ui_virtual_list, row.ui_drag_source, row.ui_drop_zone, None,
+archived_scene!(EntityV60, SceneV60, SerializedUiImage, super::common::AudioListenerUnit, row, row.camera_target_texture, row.ui_virtual_list, row.ui_drag_source, row.ui_drop_zone, None, None,
     camera_target_texture: Option<crate::CameraTargetTexture>,
     ui_drag_source: Option<crate::SerializedUiDragSource>,
     ui_drop_zone: Option<crate::SerializedUiDropZone>,

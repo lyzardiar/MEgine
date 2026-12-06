@@ -65,8 +65,9 @@ fn line_renderer_archive_roundtrips_points_and_hierarchy() {
     assert!(std::fs::read(&bin_path).unwrap().starts_with(binary::SCENE_BIN_MAGIC));
     for restored in [load_scene_ron(&ron_path).unwrap(), binary::load_scene_bin(&bin_path).unwrap()] {
         assert_eq!(document, restored);
-        let mut reopened = World::new();
-        let ids = try_restore_scene_snapshot(&mut reopened, &restored).unwrap();
+        let mut app = me_app::App::new();
+        let reopened = &mut app.world;
+        let ids = try_restore_scene_snapshot(reopened, &restored).unwrap();
         let entity = ids[&owner.stable_id];
         assert_eq!(reopened.get::<LineRenderer2D>(entity), Some(&before));
         assert_eq!(reopened.get::<ParentEntity>(entity).unwrap().0, ids[&owner.parent_id.unwrap()]);

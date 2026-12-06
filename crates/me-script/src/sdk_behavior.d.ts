@@ -4,6 +4,28 @@ export type ScriptCameraFollowBounds =
 
 export type ScriptVec2 = [number, number];
 export type ScriptVec3 = [number, number, number];
+export type ScriptNavPathStatus3D = "Complete" | "Partial" | "Unreachable" | "InvalidStart" | "InvalidTarget" | "NavMeshUnavailable";
+export type ScriptAgentState3D = "Stopped" | "Moving" | "Arrived";
+export interface ScriptNavQueryOptions3D {
+  queryExtents?: ScriptVec3;
+  allowPartial?: boolean;
+}
+export interface ScriptNavPathResult3D {
+  readonly status: ScriptNavPathStatus3D;
+  readonly waypoints: readonly Readonly<ScriptVec3>[];
+}
+export interface ScriptAgentStatus3D {
+  readonly enabled: boolean;
+  readonly state: ScriptAgentState3D;
+  readonly pathStatus: ScriptNavPathStatus3D | null;
+  readonly hasPath: boolean;
+  readonly velocity: Readonly<ScriptVec3>;
+  readonly speed: number;
+  readonly remainingDistance: number;
+  readonly destination: Readonly<ScriptVec3> | null;
+  readonly waypointCount: number;
+  readonly currentWaypointIndex: number;
+}
 export type ScriptRgba = [number, number, number, number];
 export interface ScriptTransform {
   position: ScriptVec3;
@@ -263,6 +285,10 @@ export interface ScriptHostApi {
   /** Query during a callback. Direction is normalized and toi is measured in world units. By default only solid targets are included. */
   raycast3D(origin: Readonly<ScriptVec3>, direction: Readonly<ScriptVec3>, maxDistance: number, options?: ScriptRayOptions3D): ScriptRayHit3D | null;
   boxCast2D(origin: Readonly<ScriptVec2>, size: Readonly<ScriptVec2>, angleDegrees: number, direction: Readonly<ScriptVec2>, maxDistance: number, options?: ScriptBoxCastOptions2D): ScriptBoxCastHit2D | null;
+  findPath3D(start: ScriptVec3, goal: ScriptVec3, options?: ScriptNavQueryOptions3D): ScriptNavPathResult3D;
+  getAgentStatus(target?: EntityId | null): ScriptAgentStatus3D | null;
+  setDestination(target: EntityId | null, goal: ScriptVec3, options?: ScriptNavQueryOptions3D): void;
+  stopAgent(target?: EntityId | null): void;
   getCollisionMask3D(target?: EntityId | null): number | null;
   /** Stage an unsigned integer 0..0xffffffff. Published on callback success, and used by physics at the next sync. */
   setCollisionMask3D(target: EntityId | null, mask: number): void;
@@ -398,6 +424,8 @@ export interface AnimationEventContext {
 }
 export type AnimationEventHandler = (param: AnimationEventParam, eventCtx: AnimationEventContext, ctx: ScriptContext) => void;
 export interface ScriptContext extends ScriptHostApi {
+  setDestination(goal: ScriptVec3, options?: ScriptNavQueryOptions3D): void;
+  setDestination(target: EntityId | null, goal: ScriptVec3, options?: ScriptNavQueryOptions3D): void;
   getImageFill(target?: EntityId | null): ScriptImageFill | null;
   getImageFillAmount(target?: EntityId | null): number | null;
   setCameraFollowTarget(target: EntityId | null, mode?: "smooth" | "snap"): void;

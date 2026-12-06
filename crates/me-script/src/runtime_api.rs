@@ -73,6 +73,8 @@ impl ScriptHingeJoint2D {
 }
 
 pub enum ScriptRuntimeCommand {
+    SetAgentDestination3D { goal: [f32; 3], options: me_nav::NavQueryOptions3D },
+    StopAgent3D,
     CameraFollow(crate::ScriptCameraFollowCommand),
     BodyVelocity2D([f32; 2]),
     BodyFrozen2D(bool),

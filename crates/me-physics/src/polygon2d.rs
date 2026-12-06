@@ -221,7 +221,7 @@ fn triangulate(points: &[Point]) -> Option<Vec<Vec<usize>>> {
 }
 
 /// The shared 2D approximation of an entity world transform and collider offset.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PolygonMapping {
     translation: Vec2,
     x_axis: Point,

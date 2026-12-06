@@ -65,6 +65,10 @@ impl TransformFrame {
             mapping.solver_polygon(&author).ok()?;
             let vertices = vertices.iter().map(|&vertex| (Vec2::from_array(vertex) * mapping.signed_scale()).to_array()).collect();
             (ColliderShape2D::Polygon { vertices }, mapping.scaled_offset())
+        } else if let ColliderShape2D::Edge { vertices } = &collider.shape {
+            let mapping = crate::polygon2d::PolygonMapping::from_world(matrix, collider.offset)?;
+            crate::edge2d::validate_edge(vertices).ok()?;
+            (ColliderShape2D::Edge { vertices: crate::edge2d::map_edge(vertices, mapping).ok()? }, mapping.scaled_offset())
         } else {
             (collider.shape.scaled(self.scale)?, self.scaled_offset(collider.offset))
         };
