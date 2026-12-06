@@ -31,8 +31,11 @@ pub(crate) fn run_if_requested(args: &[String]) -> Option<Result> {
         }).transpose();
         let player = option("--spatial-player-reports")?.map(PathBuf::from);
         let view = option("--spatial-view")?.unwrap_or_else(|| "wide".into());
+        let visual_fixes = args.iter().any(|arg| arg == "--spatial-visual-fixes");
         std::thread::Builder::new().name("spatial-audio-probe".into()).stack_size(8 * 1024 * 1024).spawn(move || {
-            if verify.is_some() { verify_report(&output, player.as_deref()) } else { capture::run(&output, &view) }
+            if verify.is_none() { capture::run(&output, &view) }
+            else if visual_fixes { ui::visual::verify(&output) }
+            else { verify_report(&output, player.as_deref()) }
         }).map_err(err)?.join().map_err(|_| "spatial audio probe panicked")?
     })())
 }
