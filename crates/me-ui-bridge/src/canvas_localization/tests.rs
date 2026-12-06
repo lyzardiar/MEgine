@@ -8,12 +8,16 @@ fn fixture() -> PathBuf { Path::new(env!("CARGO_MANIFEST_DIR")).join("../../asse
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn localization_layout_uses_current_catalog_until_background_scan_finishes() {
+    let project = std::env::temp_dir().join(format!("me-localization-watch-{}", std::process::id()));
+    let mut settings = ProjectLocalizationSettings { supported_locales: vec!["en-US".into(), "fr-FR".into()], ..Default::default() };
+    settings.save(&project).unwrap();
     let mut world = World::new();
-    install(&mut world, &fixture(), None, true);
+    install(&mut world, &project, None, true);
     let original = Arc::clone(&world.resource::<LocalizationRuntime>().catalog);
-    let mut watch = world.resource_mut::<TableWatch>();
-    watch.stamps = Arc::default();
-    watch.next_scan = Instant::now();
+    settings.supported_locales.push("zh-CN".into());
+    settings.default_locale = "zh-CN".into();
+    settings.save(&project).unwrap();
+    world.resource_mut::<TableWatch>().next_scan = Instant::now();
 
     refresh(&mut world);
     assert!(world.resource::<TableWatch>().pending.is_some());
@@ -27,10 +31,10 @@ fn localization_layout_uses_current_catalog_until_background_scan_finishes() {
     }
     refresh(&mut world);
     let runtime = world.resource::<LocalizationRuntime>();
-    assert!(!Arc::ptr_eq(&original, &runtime.catalog));
+    assert_eq!(runtime.catalog.settings.default_locale, "zh-CN");
     assert_eq!(runtime.active_locale(), "fr-FR");
     assert!(world.resource::<TableWatch>().pending.is_none());
-    assert!(!world.resource::<TableWatch>().stamps.is_empty());
+    fs::remove_dir_all(project).unwrap();
 }
 
 #[test]

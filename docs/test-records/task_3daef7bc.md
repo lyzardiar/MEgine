@@ -1,6 +1,6 @@
 # task_3daef7bc · Editor 低帧率接续核查
 
-2026-12-06。历史 MIYU 前台低帧率已核实。本轮执行机 `DESKTOP-LRV0OVI` 会话 1，开始时无运行中的 Editor；工作树 `b43fe1c22e9ad9c53d5650db7bb686a271223950`。本轮可执行范围为后台与离屏，Scene／Game 前台 Present 需在已就绪的现场会话采集。原场景和操作序列未齐，性能签收待定。
+2026-12-06。MIYU 历史前台实测 1.164 FPS，原机 CPU 栈定位到 Canvas 本地化每帧扫描资产树。修复候选 `3d0f5ebb92fa0b8c116fdd83478f67c822d6e4ac` 已推送。本轮执行机为 `DESKTOP-LRV0OVI` 会话 1，可执行范围为后台与离屏。Scene／Game 前台 Present 对照待 QA 在 MIYU 现场采集。原场景和操作序列未随历史样本记录。
 
 ## 历史前台证据
 
@@ -85,6 +85,8 @@ MIYU 原 EXE 执行 `--nographics --verify-m3` 复现退出 101，原机日志 `
 ### 单包检查
 
 - 首次 `cargo test --locked -q -p me-ui-bridge --lib canvas_localization::tests` 退出 101，编译依赖时共享 target 内的两条 `.d` 写入路径报 `os error 3`。路径恢复后通过原队列重试。首次 `cargo check --locked -p me-editor --bin me-editor --message-format=short` 退出 101，`me-scene` 的运行时探针引用只在 `cfg(test)` 下暴露的 `SCENE_BIN_MAGIC`。按上游 `17d000b` 已有的导出方式同步 `crates/me-scene/src/format.rs` 的 crate 内可见性，使 Editor 的正常构建能引用该常量。初次日志见 `tmp/docs-artifacts/task_3daef7bc/fix-{localization-tests,editor-cargo-check}.log`。
+- 更正导出后，原命令的 Editor 类型检查退出 0，日志 `tmp/docs-artifacts/task_3daef7bc/fix-editor-cargo-check-retry.log`，SHA-256 `b05d8d2337076ac87982ee9ccbd38a2277b5398c2ffaa8d76df19b7efb65fec7`。第一次成功运行本地化测试时有 3 项通过、1 项失败（退出 101）。新增用例仅强制了文件状态变更，目录内容相同，运行时按设计保留了原目录。回归用例改为在隔离目录实际修改磁盘设置，再检查新目录是否发布和活动语言是否保留。前次用例日志 `tmp/docs-artifacts/task_3daef7bc/fix-localization-tests-retry.log`。
+- 更新夹具后重跑 `cargo test --locked -q -p me-ui-bridge --lib canvas_localization::tests`，退出 0，4 项通过、0 项失败、162 项过滤，测试用时 1.10 秒。日志 `tmp/docs-artifacts/task_3daef7bc/fix-localization-tests-changed-fixture.log`，SHA-256 `e13f975848f0d1afa2f206c5c767514717bb343cd3f017a2ddb9f29ef7587c68`。定向检查均复用共享 target。
 
 ### 性能签收范围
 
@@ -94,4 +96,8 @@ MIYU 原 EXE 执行 `--nographics --verify-m3` 复现退出 101，原机日志 `
 | Scene | 未采集 | 未采集 |
 | Game | 未采集 | 未采集 |
 
-执行环境仅允许后台运行，原机被动检查未发现运行中的 Editor。本轮未产生候选 Release 制品或分视口桌面样本。候选应在 MIYU 固定场景、Scene／Game 视口尺寸、Release 构建及 GPU 后端后，按上文命令分视口采集 Present 与同窗 CPU 栈，核实两条路径的 FPS、p50、p95 和慢帧热点。历史故障原场景与操作序列没有记录，现场若无法还原，需为两版选择并固定可重放的统一工况。
+执行环境仅允许后台运行。MIYU 于 14:50:13（UTC+8）再次被动检查，退出 0，无运行中的 Editor，回执 `tmp/docs-artifacts/task_3daef7bc/miyu-candidate-session.json`。本轮未产生候选 Release 制品或分视口桌面样本。历史故障原场景与操作序列没有记录，现场若无法还原，需为两版选择并固定可重放的统一工况。
+
+1. 在 MIYU 固定工程快照、打开同一场景并复用相同布局。记下源码 SHA、运行 EXE 指纹、Release 构建配置、实际 GPU 适配器和后端、窗口 DPI 与两个视口的物理尺寸。
+2. Scene 切到编辑态并选中同一 Canvas 对象，点击视口取得焦点并记录点击时间。按上文 PresentMon 命令采集 30 秒，保持焦点，保存主交换链的 CSV 和同窗 CPU 栈。
+3. 停止上一轮采集，切 Game 并进入 Play，等待场景加载后点击视口。另存 30 秒 PresentMon CSV 和同窗 CPU 栈。每个构建均按相同顺序重复 Scene 与 Game 两轮。分别计算实际 FPS、p50、p95，核实帧线程是否仍出现本地化资产树扫描。
