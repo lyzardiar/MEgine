@@ -1,0 +1,55 @@
+{
+  "case": "ET-08",
+  "start_in_play": true,
+  "steps": [
+    {
+      "action": "down",
+      "position": [
+        300,
+        150
+      ]
+    },
+    {
+      "action": "up",
+      "position": [
+        300,
+        150
+      ]
+    },
+    {
+      "action": "down",
+      "position": [
+        90,
+        40
+      ]
+    },
+    {
+      "action": "up",
+      "position": [
+        90,
+        40
+      ]
+    },
+    {
+      "action": "layout",
+      "edits": [
+        {
+          "edit": "active",
+          "entity": "A",
+          "active": false
+        },
+        {
+          "edit": "mask_left",
+          "entity": "BMask",
+          "padding": 0.0
+        }
+      ]
+    },
+    {
+      "action": "sync"
+    },
+    {
+      "action": "sync"
+    }
+  ]
+}

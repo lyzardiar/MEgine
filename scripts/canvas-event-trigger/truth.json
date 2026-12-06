@@ -5,10 +5,21 @@
     "order": 0,
     "kind": "PointerEnter",
     "source": "A",
-    "slotId": "A.PointerEnter",
+    "slotId": 1,
+    "method": "onPointerEnter",
+    "result": "attempt",
+    "reason": null
+  },
+  {
+    "case": "ET-01",
+    "step": 3,
+    "order": 1,
+    "kind": "PointerEnter",
+    "source": "A",
+    "slotId": 1,
     "method": "onPointerEnter",
     "result": "success",
-    "reason": ""
+    "reason": null
   },
   {
     "case": "ET-01",
@@ -16,21 +27,43 @@
     "order": 0,
     "kind": "FocusGained",
     "source": "A",
-    "slotId": "A.FocusGained",
+    "slotId": 4,
     "method": "onFocusGained",
-    "result": "success",
-    "reason": ""
+    "result": "attempt",
+    "reason": null
   },
   {
     "case": "ET-01",
     "step": 6,
     "order": 1,
+    "kind": "FocusGained",
+    "source": "A",
+    "slotId": 4,
+    "method": "onFocusGained",
+    "result": "success",
+    "reason": null
+  },
+  {
+    "case": "ET-01",
+    "step": 6,
+    "order": 2,
     "kind": "PointerClick",
     "source": "A",
-    "slotId": "A.PointerClick",
+    "slotId": 3,
+    "method": "onPointerClick",
+    "result": "attempt",
+    "reason": null
+  },
+  {
+    "case": "ET-01",
+    "step": 6,
+    "order": 3,
+    "kind": "PointerClick",
+    "source": "A",
+    "slotId": 3,
     "method": "onPointerClick",
     "result": "success",
-    "reason": ""
+    "reason": null
   },
   {
     "case": "ET-01",
@@ -38,21 +71,43 @@
     "order": 0,
     "kind": "PointerExit",
     "source": "A",
-    "slotId": "A.PointerExit",
+    "slotId": 2,
     "method": "onPointerExit",
-    "result": "success",
-    "reason": ""
+    "result": "attempt",
+    "reason": null
   },
   {
     "case": "ET-01",
     "step": 7,
     "order": 1,
+    "kind": "PointerExit",
+    "source": "A",
+    "slotId": 2,
+    "method": "onPointerExit",
+    "result": "success",
+    "reason": null
+  },
+  {
+    "case": "ET-01",
+    "step": 7,
+    "order": 2,
     "kind": "PointerEnter",
     "source": "B",
-    "slotId": "B.PointerEnter",
+    "slotId": 1,
+    "method": "onPointerEnter",
+    "result": "attempt",
+    "reason": null
+  },
+  {
+    "case": "ET-01",
+    "step": 7,
+    "order": 3,
+    "kind": "PointerEnter",
+    "source": "B",
+    "slotId": 1,
     "method": "onPointerEnter",
     "result": "success",
-    "reason": ""
+    "reason": null
   },
   {
     "case": "ET-01",
@@ -60,32 +115,65 @@
     "order": 0,
     "kind": "FocusLost",
     "source": "A",
-    "slotId": "A.FocusLost",
+    "slotId": 5,
     "method": "onFocusLost",
-    "result": "success",
-    "reason": ""
+    "result": "attempt",
+    "reason": null
   },
   {
     "case": "ET-01",
     "step": 9,
     "order": 1,
-    "kind": "FocusGained",
-    "source": "B",
-    "slotId": "B.FocusGained",
-    "method": "onFocusGained",
+    "kind": "FocusLost",
+    "source": "A",
+    "slotId": 5,
+    "method": "onFocusLost",
     "result": "success",
-    "reason": ""
+    "reason": null
   },
   {
     "case": "ET-01",
     "step": 9,
     "order": 2,
+    "kind": "FocusGained",
+    "source": "B",
+    "slotId": 4,
+    "method": "onFocusGained",
+    "result": "attempt",
+    "reason": null
+  },
+  {
+    "case": "ET-01",
+    "step": 9,
+    "order": 3,
+    "kind": "FocusGained",
+    "source": "B",
+    "slotId": 4,
+    "method": "onFocusGained",
+    "result": "success",
+    "reason": null
+  },
+  {
+    "case": "ET-01",
+    "step": 9,
+    "order": 4,
     "kind": "PointerClick",
     "source": "B",
-    "slotId": "B.PointerClick",
+    "slotId": 3,
+    "method": "onPointerClick",
+    "result": "attempt",
+    "reason": null
+  },
+  {
+    "case": "ET-01",
+    "step": 9,
+    "order": 5,
+    "kind": "PointerClick",
+    "source": "B",
+    "slotId": 3,
     "method": "onPointerClick",
     "result": "success",
-    "reason": ""
+    "reason": null
   },
   {
     "case": "ET-01",
@@ -93,10 +181,21 @@
     "order": 0,
     "kind": "PointerExit",
     "source": "B",
-    "slotId": "B.PointerExit",
+    "slotId": 2,
+    "method": "onPointerExit",
+    "result": "attempt",
+    "reason": null
+  },
+  {
+    "case": "ET-01",
+    "step": 10,
+    "order": 1,
+    "kind": "PointerExit",
+    "source": "B",
+    "slotId": 2,
     "method": "onPointerExit",
     "result": "success",
-    "reason": ""
+    "reason": null
   },
   {
     "case": "ET-01",
@@ -104,9 +203,20 @@
     "order": 0,
     "kind": "FocusLost",
     "source": "B",
-    "slotId": "B.FocusLost",
+    "slotId": 5,
+    "method": "onFocusLost",
+    "result": "attempt",
+    "reason": null
+  },
+  {
+    "case": "ET-01",
+    "step": 11,
+    "order": 1,
+    "kind": "FocusLost",
+    "source": "B",
+    "slotId": 5,
     "method": "onFocusLost",
     "result": "success",
-    "reason": ""
+    "reason": null
   }
 ]

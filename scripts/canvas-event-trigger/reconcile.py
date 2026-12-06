@@ -45,8 +45,12 @@ def validate_row(row):
         raise ValueError(f'JSONL fields must be exactly {FIELDS}')
     if not isinstance(row['case'], str) or type(row['step']) is not int or type(row['order']) is not int or row['step'] < 0 or row['order'] < 0 or row['kind'] not in KINDS:
         raise ValueError(f'invalid record: {row}')
-    if any(not isinstance(row[k], str) for k in ('source', 'slotId', 'method', 'result', 'reason')):
-        raise ValueError('record string fields must be strings; use empty string for irrelevant fields')
+    if not isinstance(row['source'], str) or not isinstance(row['result'], str):
+        raise ValueError('source and result must be strings')
+    if row['slotId'] is not None and (type(row['slotId']) is not int or row['slotId'] < 0):
+        raise ValueError('slotId must be a nonnegative integer or null')
+    if any(row[k] is not None and not isinstance(row[k], str) for k in ('method', 'reason')):
+        raise ValueError('method and reason must be strings or null')
 
 def load_trace(path, steps, side):
     rows = []

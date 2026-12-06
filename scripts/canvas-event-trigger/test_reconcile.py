@@ -22,7 +22,7 @@ class ReconcileTests(unittest.TestCase):
         duplicate = copy.deepcopy(self.truth); duplicate.insert(2, duplicate[2]); mutations.append(duplicate)
         swapped = copy.deepcopy(self.truth); swapped[1], swapped[2] = swapped[2], swapped[1]; mutations.append(swapped)
         bad_result = copy.deepcopy(self.truth); bad_result[2]['result'] = 'skip'; mutations.append(bad_result)
-        cancelled_click = copy.deepcopy(self.truth); cancelled_click.append(dict(self.truth[2], step=12, order=0)); mutations.append(cancelled_click)
+        cancelled_click = copy.deepcopy(self.truth); click = next(r for r in self.truth if r['kind'] == 'PointerClick' and r['result'] == 'success'); cancelled_click.append(dict(click, step=12, order=0)); mutations.append(cancelled_click)
         self.assertTrue(r.compare(self.truth, self.truth, 'baseline'))
         for rows in mutations:
             self.assertFalse(r.compare(self.truth, rows, 'mutation'))
