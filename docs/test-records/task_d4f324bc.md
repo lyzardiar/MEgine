@@ -165,3 +165,11 @@ python G:/work/github/MEgine/tmp/docs-artifacts/task_d4f324bc/28016e3/visual/pix
 | CDDU-12 | 同版作者探针记录 25 项实际控件几何和焦点通过，但未输出该工作区 PNG。冻结的 `--capture-editor` 初始化默认世界，不能加载该作者探针的选择和滚动状态；不能把默认画面作为证据。需要在既有 `author_reveal` 检查后离屏导出 880×640 工作区截图，并标记对应裁剪区域和滚动状态。 |
 
 `probe.py` 的四次 Player 均退出 0，`supplement.json` SHA-256 `e8cb08f7797ffc23d112d03dd9d10d3e17bf6fd0f4d11e604609ee50f4bfd42a`。测试脚本首轮因 Windows 默认 GBK 解码真值 JSON 退出 1，指定 UTF-8 后产生上述有效结果；所有运行均为无头离屏。
+
+## 禁用色修正回执复核（task_5fdbef47）
+
+工作树 HEAD `feddd9e5d51b7799f7c258fc78ca7d6535a3e6f4` 已包含修正提交 `3634151856378dc73d6f7493d179b3acdd1bdb1b`。修正仅将夹具 `assets/canvas-drag-drop/repros/visual-truth.json` 的 disabled 真值由 `[73,73,77,255]` 校准为 `[91,91,97,255]`；与冻结候选相比该夹具目录只有此文件发生变化。上节原始失败保留作为旧真值的历史记录，不再作为修正后的失败。
+
+本次重新计算 `G:/work/github/MEgine/tmp/shared-release-candidates/28016e3/candidate.json`、`me-editor.exe`、`me-player.exe` 的 SHA-256，分别为 `9ea89ee0a79e016bf6036c48cbb5e364ca7ec15547006af15a7aae98af78f57f`、`1309630912295a5a210d8f709ae696b01ec797872a3bf8697cbee44c0cf585ab`、`60b9d8fc8b8a34e717fb1a786862c7521a134e4769018260ccebd859bd8c502a`，与原回执一致。修正单的 `tmp/docs-artifacts/task_5fdbef47/28016e3/report.json` 实物 SHA-256 `db78e42bf10b7155f102d1195e571e02cb53594af1d6ffd12971ea49295c3e59`；读取报告确认候选为 `28016e38e00e8e046356016c475e335ce81f3bf0`、12 次进程退出码均为 0、失败列表为空。原执行命令 `python -B G:/work/github/MEgine/tmp/docs-artifacts/task_5fdbef47/28016e3/verify.py`，退出 0；其中两尺寸四步的 8 个禁用色采样均匹配校准真值，释放与复启检查通过。该回执和上节同候选 DD-04 回执共同覆盖 CDDU-09，本次未重复运行或编译。
+
+当前结论：CDDU-01、04、06、09 的上述定向缺项已有同候选证据；CDDU-03 的 Missing 撤销重连与射线快捷修复、CDDU-05 的滚轮遮住来源后持续捕获和悬停、CDDU-12 的 880×640／200 px Inspector 独立离屏图仍缺证据，最小复现及所需探针见上节。首个剩余未满足项为 CDDU-03；现有 `me-editor.exe --nographics --verify-canvas-drag-drop <输出目录>` 虽退出 0，但没有执行上述两个操作。需程序补充同版本可观测探针后复验；不能据此放行 `task_56a2173a`。固定步普通 Tab 仍沿用此前已知失败及其版本边界，不将 Shift+Tab 通过等同普通 Tab 通过。当前集成树已有多处源码及锁文件变化，本次结论仅针对制作人指定的冻结候选。
