@@ -12,6 +12,7 @@ use std::f32::consts::TAU;
 const MIN_COLOR: [f32; 4] = [0.96, 0.65, 0.14, 0.90];
 const MAX_COLOR: [f32; 4] = [0.96, 0.65, 0.14, 0.42];
 const SOURCE_ICON: &str = "scene_view::audio_source::";
+const HANDLE_HIT_RADIUS: f32 = 10.0;
 const PLANES: [(Vec3, Vec3); 3] = [(Vec3::X, Vec3::Y), (Vec3::X, Vec3::Z), (Vec3::Y, Vec3::Z)];
 
 #[derive(Default)]
@@ -102,7 +103,7 @@ fn handles(view: &View, center: Vec3, source: &Source) -> impl Iterator<Item = (
 fn handle_at(view: &View, center: Vec3, source: &Source, cursor: Vec2) -> Option<(bool, usize)> {
     handles(view, center, source).filter_map(|(min, index, point)| {
         let distance = point.distance_squared(cursor);
-        (distance <= 100.0).then_some((min, index, distance))
+        (distance <= HANDLE_HIT_RADIUS * HANDLE_HIT_RADIUS).then_some((min, index, distance))
     }).min_by(|a, b| a.2.total_cmp(&b.2)).map(|(min, index, _)| (min, index))
 }
 
@@ -129,7 +130,8 @@ pub(crate) fn draw(tree: &mut UiTree, parent: UiNodeId, app: &App, state: &Edito
                 }
             }
         }
-        draw_link(tree, parent, &view, viewport, *center, [min, max], &listener);
+        let handles = (!state.is_playing).then(|| handles(&view, *center, source)).into_iter().flatten().map(|(_, _, point)| point);
+        draw_link(tree, parent, &view, viewport, *center, [min, max], &listener, handles);
     }
     if let Some(point) = view.project(listener.position) {
         if let Some(entity) = listener.active {
@@ -185,7 +187,7 @@ fn icon(tree: &mut UiTree, parent: UiNodeId, name: &str, glyph: char, point: Vec
     tree.add_child(parent, id);
 }
 
-fn draw_link(tree: &mut UiTree, parent: UiNodeId, view: &View, viewport: UiRect, center: Vec3, [min, max]: [f32; 2], listener: &ListenerTelemetry) {
+fn draw_link(tree: &mut UiTree, parent: UiNodeId, view: &View, viewport: UiRect, center: Vec3, [min, max]: [f32; 2], listener: &ListenerTelemetry, handles: impl Iterator<Item = Vec2>) {
     let distance = center.distance(listener.position);
     let muted = distance >= max;
     let color = if listener.active.is_none() { pk::WARN } else if muted { pk::MUTED } else { [pk::OK[0], pk::OK[1], pk::OK[2], 0.75] };
@@ -196,15 +198,30 @@ fn draw_link(tree: &mut UiTree, parent: UiNodeId, view: &View, viewport: UiRect,
     let Some(midpoint) = view.project(center.lerp(listener.position, 0.5)).filter(|p| viewport.contains(p.x, p.y)) else { return };
     let (gain, pan) = me_audio::evaluate_source_spatial(listener.position, listener.right, center, min, max);
     let readout = if muted { format!("d = {distance:.1}u · Muted (Playing)") } else { format!("d = {distance:.2}u · G = {gain:.2} · Pan = {pan:+.2}") };
+    let size = Vec2::new(kit::measure(&readout, 11.0, FontKind::Mono) + 14.0, 21.0);
+    let occupied: Vec<_> = handles.chain([center, listener.position].into_iter().filter_map(|point| view.project(point))).collect();
+    let Some(point) = capsule_position(view.size, size, midpoint, &occupied) else { return };
+    let capsule = layer(tree, line, "SceneAudioLinkLine::capsule", point, size);
     let text = kit::text(tree, "SceneAudioLinkLine::readout", &readout, 11.0, if muted { pk::MUTED } else { color }, FontKind::Mono, None);
-    let width = (tree.get(text).unwrap().style.width.unwrap_or_default() + 12.0).min(view.size.x);
-    let point = (midpoint - Vec2::new(width * 0.5, -4.0)).clamp(Vec2::ZERO, (view.size - Vec2::new(width, 21.0)).max(Vec2::ZERO));
-    let capsule = layer(tree, line, "SceneAudioLinkLine::capsule", point, Vec2::new(width, 21.0));
     let style = &mut tree.get_mut(capsule).unwrap().style;
     style.fill_color = pk::EDITOR;
     style.corner_radius = 8.0;
-    tree.set_style(text, UiStyle { absolute_pos: Some([6.0, 2.0]), width: Some((width - 12.0).max(0.0)), ..tree.get(text).unwrap().style });
+    tree.set_style(text, UiStyle { absolute_pos: Some([6.0, 2.0]), ellipsis: false, hit_test_transparent: true, ..tree.get(text).unwrap().style });
     tree.add_child(capsule, text);
+}
+
+fn capsule_position(viewport: Vec2, size: Vec2, midpoint: Vec2, occupied: &[Vec2]) -> Option<Vec2> {
+    let limit = viewport - size;
+    if limit.cmplt(Vec2::ZERO).any() { return None; }
+    let preferred = (midpoint + Vec2::new(-size.x * 0.5, 4.0)).clamp(Vec2::ZERO, limit);
+    let gap = HANDLE_HIT_RADIUS + 3.0;
+    // The nearest free position lies at the preferred coordinate or along a protected edge.
+    let candidates = |axis: usize| std::iter::once(preferred[axis]).chain(occupied.iter().flat_map(move |point| {
+        [point[axis] - gap - size[axis], point[axis] + gap].map(|value| value.clamp(0.0, limit[axis]))
+    }));
+    candidates(0).flat_map(|x| candidates(1).map(move |y| Vec2::new(x, y)))
+        .filter(|point| occupied.iter().all(|&center| point.cmpge(center + Vec2::splat(gap)).any() || (*point + size).cmple(center - Vec2::splat(gap)).any()))
+        .min_by(|a, b| a.distance_squared(preferred).total_cmp(&b.distance_squared(preferred)))
 }
 
 #[path = "audio_scene_gizmo_input.rs"]

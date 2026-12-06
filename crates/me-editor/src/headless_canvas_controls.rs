@@ -350,6 +350,8 @@ fn text_input(controls: &mut Controls, _: &Path) -> VerifyResult {
     controls.ime(CanvasImeEvent::Preedit("wei", Some((0, 3))));
     let button = controls.entity("Confirm_Btn");
     let slot = controls.slot();
+    controls.editor.state.focus_panel = crate::state::FocusPanel::Game;
+    controls.editor.state.game_input.captured = true;
     controls.editor.state.game_input.pointer.extend([PRESS, RELEASE].map(|action| (action, Some([710.0, 258.0]), slot)));
     controls.editor.state.flush_game_pointer(&mut controls.editor.app);
     assert!(controls.runtime().focused_input().is_none());

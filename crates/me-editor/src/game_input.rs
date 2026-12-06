@@ -1,6 +1,7 @@
 //! Game View pointer, wheel, keyboard and text input.
 
 mod text;
+pub(crate) use text::reverse_tab_fixed_steps_and_lifecycle_replay;
 
 use crate::controls_ctx::{find_named_rect, hover_name};
 use crate::state::{EditorState, FocusPanel};
