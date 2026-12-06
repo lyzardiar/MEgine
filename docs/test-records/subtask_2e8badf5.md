@@ -9,6 +9,6 @@
 ## 检查与产物
 
 - `rustfmt --edition 2024 --emit stdout crates/me-editor/src/inspector_event_trigger.rs` 与作者回放文件的同类语法解析均退出 0。局部 `git diff --check` 退出 0。
-- 定向命令 `cargo check -p me-editor --tests --message-format=short` 已提交受管共享 target 队列。核对时使用场景分片的同版本源码，正式提交由平台合入该依赖。
+- `cargo check -p me-editor --tests --message-format=short` 首次退出 1。基线 `inspector_ik2d/tests.rs:51` 无法访问 `press_slider`（E0425），补齐此已有测试的模块内可见性和导入后执行离屏命令。检查使用场景分片 `470cec2` 的同版本源码，正式集成由平台合入该依赖。
 - 离屏命令 `cargo test -q -p me-editor --bin me-editor canvas_event_trigger_inspector_offscreen -- --ignored --nocapture`。产物目录 `tmp/docs-artifacts/subtask_2e8badf5/`。走查成功时包含 `inspector-authoring.json`、宽栏与 200 px 的可用／缺失截图，以及 `project/assets/ET-06.mscene.ron` 和 `ET-06-missing.mscene.ron`。
 - 集成批次从同一冻结候选执行生产 Cook、Player 回放、旧档读取及双端计数对账。
