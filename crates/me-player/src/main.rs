@@ -41,6 +41,7 @@ mod particles_3d_report;
 mod polygon_collider_replay;
 mod sprite_mask_evidence;
 mod sprite_swap_replay;
+mod line_renderer_2d_evidence;
 mod trail_evidence;
 mod script_execution_priority;
 mod scene_switch;
@@ -487,6 +488,9 @@ fn run() -> me_project::Result<()> {
     }
     if let Some(result) = sprite_swap_replay::run_if_requested(&args) {
         return result.map_err(|error| ProjectError::new("SpritePartReplayFailed", error));
+    }
+    if let Some(result) = line_renderer_2d_evidence::run_if_requested(&args) {
+        return result.map_err(|error| ProjectError::new("LineRenderer2DVerificationFailed", error));
     }
     if let Some(result) = trail_evidence::run_if_requested(&args) {
         return result.map_err(|error| ProjectError::new("TrailRenderer2DVerificationFailed", error));
