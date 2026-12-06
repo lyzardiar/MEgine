@@ -4,7 +4,7 @@ mod detail_scroll;
 use crate::{diagnostics_view::StateCorruptBanner, installs_view, path_fmt, new_project_modal, projects_view, state::{Page, State}};
 use me_ui::{Align, FlexDir, TextAlign, UiNodeId, UiRect, UiStyle, UiTree, WidgetKind, icons::lucide};
 
-use std::collections::HashSet;
+use std::{collections::{HashMap, HashSet}, path::PathBuf};
 
 pub type Color = [f32; 4];
 pub const fn rgb(value: u32) -> Color {
@@ -46,11 +46,46 @@ pub struct Layout {
     pub project_offset: usize,
     pub focused: String,
     pub new_project_grid: Option<bool>,
+    project_rows: HashMap<usize, PathBuf>,
+    pin_action: Option<(PathBuf, bool)>,
+    pinned_only: bool,
+    selected_project: Option<PathBuf>,
     visible_actions: HashSet<String>,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) enum ProjectBinding {
+    Row(PathBuf),
+    Pin(PathBuf, bool),
+    Filter(bool),
+    Details(Option<PathBuf>),
 }
 
 impl Layout {
     pub fn actionable(&self, id: &str) -> bool { self.visible_actions.contains(id) }
+
+    pub(crate) fn project_root(&self, index: usize) -> Option<&PathBuf> { self.project_rows.get(&index) }
+
+    pub(crate) fn project_binding(&self, id: &str) -> Option<ProjectBinding> {
+        match id {
+            "HubPinnedOnly" => Some(ProjectBinding::Filter(!self.pinned_only)),
+            "HubShowAllProjects" => Some(ProjectBinding::Filter(false)),
+            "HubOpenEditorBtn" | "HubOpenInEditorInstead" | "HubRunPlayerBtn" | "HubRetryLaunch" | "HubKeepWaiting" | "HubCancelLaunch" |
+            "HubRelocateBtn" | "HubSceneOverridePickBtn" | "HubPickCompatibleScene" | "HubRemoveRecordBtn" | "HubProjEnginePickBtn" |
+            "HubRevealBtn" | "HubOpenLogs" => Some(ProjectBinding::Details(self.selected_project.clone())),
+            _ if id.starts_with("HubProjectEngine_") => Some(ProjectBinding::Details(self.selected_project.clone())),
+            _ if id.starts_with("Proj") => {
+                let (action, index) = id.rsplit_once('_')?;
+                let root = self.project_root(index.parse().ok()?)?;
+                if action == "ProjMenuPin" {
+                    let (target, value) = self.pin_action.as_ref()?;
+                    return (root == target).then(|| ProjectBinding::Pin(target.clone(), *value));
+                }
+                Some(ProjectBinding::Row(root.clone()))
+            }
+            _ => None,
+        }
+    }
 
     pub fn detail_contains(&self, x: f32, y: f32) -> bool {
         self.tree.iter().any(|(_, node)| node.name == "HubProjectDetails" && node.computed_rect.contains(x, y))
@@ -63,15 +98,16 @@ impl Layout {
             if self.actionable(&node.name) || (node.name == "HubDragTitle" && self.tree.iter().all(|(_, node)| node.name != "HubModalBackdrop")) {
                 return Some(node.name.clone());
             }
-            if matches!(node.kind, WidgetKind::Button { .. } | WidgetKind::TextInput { .. }) { return None; }
+            if matches!(node.kind, WidgetKind::Button { .. } | WidgetKind::Toggle { .. } | WidgetKind::TextInput { .. }) { return None; }
             hit = node.parent;
         }
         None
     }
 
     pub fn hover(&self, x: f32, y: f32) -> Option<String> {
-        if self.tree.hit_test(x, y).and_then(|id| self.tree.get(id)).is_some_and(|node| node.name == "HubCacheBadge") {
-            return Some("HubCacheBadge".into());
+        if let Some(node) = self.tree.hit_test(x, y).and_then(|id| self.tree.get(id))
+            && (node.name == "HubCacheBadge" || node.name.ends_with("::pin")) {
+            return Some(node.name.clone());
         }
         self.hit(x, y)
     }
@@ -84,6 +120,8 @@ pub struct Ui<'a> {
     detail_content: Option<(UiNodeId, UiNodeId)>,
     invalid_input_focus: Option<(UiNodeId, UiNodeId)>,
     project_offset: usize,
+    project_rows: HashMap<usize, PathBuf>,
+    pin_action: Option<(PathBuf, bool)>,
     modal: bool,
     scale: f32,
     hover: Option<&'a str>,
@@ -92,15 +130,19 @@ pub struct Ui<'a> {
 pub fn build(state: &State, size: [u32; 2], dpi: f32, hover: Option<&str>) -> Layout {
     let width = size[0] as f32 / dpi;
     let height = size[1] as f32 / dpi;
-    let mut ui = Ui { state, tree: UiTree::new(), actions: vec![], detail_content: None, invalid_input_focus: None, project_offset: state.offset, modal: false, scale: dpi, hover };
+    let mut ui = Ui { state, tree: UiTree::new(), actions: vec![], detail_content: None, invalid_input_focus: None, project_offset: state.offset,
+        project_rows: HashMap::new(), pin_action: None, modal: false, scale: dpi, hover };
     ui.tree.set_scale_factor(dpi);
     let root = ui.node(None, "Hub", WidgetKind::Panel, UiStyle { width: Some(width), height: Some(height), gap: 0.0, fill_color: SHELL, ..Default::default() });
     ui.tree.set_root(root);
     title(&mut ui, root);
     let narrow = width < 760.0;
-    if narrow { navigation(&mut ui, root, None); }
+    if narrow { navigation(&mut ui, root, None, false); }
     let body = ui.panel(root, "HubBody", UiStyle { direction: FlexDir::Row, flex_grow: 1.0, gap: 0.0, clip_children: true, fill_color: LIST, ..Default::default() });
-    if !narrow { navigation(&mut ui, body, Some(if width < 1040.0 { 56.0 } else { 192.0 })); }
+    if !narrow {
+        let toolbar_refresh = state.page == Page::Projects && projects_view::wraps_toolbar(width);
+        navigation(&mut ui, body, Some(if width < 1040.0 { 56.0 } else { 192.0 }), !toolbar_refresh);
+    }
     let main = ui.panel(body, "HubPage", UiStyle { flex_grow: 1.0, gap: 0.0, clip_children: true, ..Default::default() });
     let page_width = width - if narrow { 0.0 } else if width < 1040.0 { 56.0 } else { 192.0 };
     let banner_height = if let Some(err) = &state.state_error {
@@ -112,7 +154,8 @@ pub fn build(state: &State, size: [u32; 2], dpi: f32, hover: Option<&str>) -> La
         Page::Projects => projects_view::build(&mut ui, main, width, height, banner_height),
         Page::Installs | Page::Scans => installs_view::build(&mut ui, main, page_width),
     }
-    let status = (760.0..1040.0).contains(&width).then(|| hover.and_then(|id| status_hint(state, id)).or_else(|| status_hint(state, &state.focus))).flatten();
+    let status = if hover.is_some_and(|id| id.ends_with("::pin")) { Some("Pinned project".into()) }
+        else { (760.0..1040.0).contains(&width).then(|| hover.and_then(|id| status_hint(state, id)).or_else(|| status_hint(state, &state.focus))).flatten() };
     let status = status.unwrap_or_else(|| if !state.notice.is_empty() { path_fmt::clean_error_text(&state.notice) } else if !state.snapshot.warnings.is_empty() {
         format!("Skipped {} unreadable scan folders", state.snapshot.warnings.len())
     } else { format!("Scan roots: {} configured", state.snapshot.catalog.scan_dirs.len()) });
@@ -136,7 +179,8 @@ pub fn build(state: &State, size: [u32; 2], dpi: f32, hover: Option<&str>) -> La
     let visible_actions = ui.actions.iter().filter(|(_, id)| fully_visible(&ui.tree, *id)).map(|(name, _)| name.clone()).collect::<HashSet<_>>();
     let focus = ui.actions.into_iter().filter(|(name, _)| visible_actions.contains(name) || detail_scroll.as_ref().is_some_and(|scroll| scroll.reveal(name, 0).is_some()))
         .map(|(name, _)| name).collect();
-    Layout { tree: ui.tree, focus, detail_scroll, project_offset: ui.project_offset, focused: state.focus.clone(), new_project_grid: matches!(&state.modal, Some(crate::state::Modal::New(_))).then_some(width >= crate::templates::GRID_WIDTH), visible_actions }
+    Layout { tree: ui.tree, focus, detail_scroll, project_offset: ui.project_offset, focused: state.focus.clone(), new_project_grid: matches!(&state.modal, Some(crate::state::Modal::New(_))).then_some(width >= crate::templates::GRID_WIDTH),
+        project_rows: ui.project_rows, pin_action: ui.pin_action, pinned_only: state.snapshot.catalog.pinned_only, selected_project: state.selected.clone(), visible_actions }
 }
 
 fn fully_visible(tree: &UiTree, id: UiNodeId) -> bool {
@@ -185,7 +229,7 @@ fn title(ui: &mut Ui<'_>, root: UiNodeId) {
     }
 }
 
-fn navigation(ui: &mut Ui<'_>, root: UiNodeId, width: Option<f32>) {
+fn navigation(ui: &mut Ui<'_>, root: UiNodeId, width: Option<f32>, refresh: bool) {
     let horizontal = width.is_none();
     let rail = ui.panel(root, "HubNavigation", UiStyle {
         direction: if horizontal { FlexDir::Row } else { FlexDir::Column }, width, height: horizontal.then_some(36.0),
@@ -200,7 +244,7 @@ fn navigation(ui: &mut Ui<'_>, root: UiNodeId, width: Option<f32>) {
         let current = page == ui.state.page;
         ui.icon_button(rail, id, icon, (width != Some(56.0)).then_some(label.as_str()), [if horizontal { 126.0 } else { width.unwrap_or(56.0) - 10.0 }, 32.0], current);
     }
-    if !horizontal {
+    if refresh {
         ui.panel(rail, "HubNavigation::spacer", UiStyle { flex_grow: 1.0, ..Default::default() });
         ui.icon_button(rail, "HubRefreshBtn", lucide::REFRESH_CW, (width != Some(56.0)).then_some("Refresh (F5)"), [width.unwrap_or(56.0) - 10.0, 32.0], false);
     }
@@ -252,7 +296,7 @@ impl Ui<'_> {
                 style.border_width = 1.5;
                 style.border_color = FOCUS_PINK;
             }
-            if self.hover == Some(id) && style.fill_color != PINK {
+            if self.hover == Some(id) && style.fill_color != PINK && !matches!(&kind, WidgetKind::Toggle { checked: true, .. }) {
                 style.fill_color = HOVER;
             }
         } else {
@@ -267,6 +311,14 @@ impl Ui<'_> {
     pub fn detail_content(&mut self, parent: UiNodeId, width: f32) -> UiNodeId { detail_scroll::content(self, parent, width) }
 
     pub fn set_project_offset(&mut self, offset: usize) { self.project_offset = offset; }
+
+    pub fn bind_project_row(&mut self, index: usize, root: PathBuf) { self.project_rows.insert(index, root); }
+
+    pub fn bind_pin_action(&mut self, root: PathBuf, pinned: bool) { self.pin_action = Some((root, pinned)); }
+
+    pub fn accessible_label(&mut self, id: UiNodeId, label: &str) {
+        self.tree.get_mut(id).expect("UI node").accessible_label = Some(label.into());
+    }
 
     pub fn focus_after_add_menu(&mut self) {
         if let Some(index) = self.actions.iter().position(|(name, _)| name == "HubNewProjectBtn") {
