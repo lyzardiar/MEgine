@@ -516,10 +516,12 @@ pub(super) fn run_sub_state_machine(project: &Path, output: &Path) -> Result<(),
         || doc::controller_history_lengths(&state) != Some((0, 0)) || snapshot(&state, &app)? != original {
         return Err("invalid pointer connection lacked feedback or changed selection/history".into());
     }
-    for id in ["AnimState_1", "AnimBeginTransBtn", "AnimState_2", "AnimSSMRule_6", "AnimSSMCommitLink"] {
+    for id in ["AnimState_1", "AnimBeginTransBtn", "AnimState_2", "AnimSSMRule_0", "AnimSSMRuleOp_1", "AnimSSMCommitLink"] {
         command(id, &mut state, &mut app)?;
     }
-    if doc::controller_history_lengths(&state) != Some((1, 0)) || snapshot(&state, &app)?.edges.len() != original.edges.len() + 1 {
+    let authored = snapshot(&state, &app)?;
+    if doc::controller_history_lengths(&state) != Some((1, 0)) || authored.edges.len() != original.edges.len() + 1
+        || authored.edges.last().and_then(|edge| edge.condition.as_ref()).is_none_or(|condition| condition.param != "EnterA" || condition.op != me_anim::controller::ConditionOp::IfFalse) {
         return Err("creating a configured edge did not commit exactly once".into());
     }
     if !doc::key(KeyCode::KeyZ, true, &mut state, &mut app) || snapshot(&state, &app)?.edges != original.edges {

@@ -13,13 +13,16 @@
 | --- | --- |
 | `cargo check -p me-scene --message-format=short` | 退出 0，类型检查通过。 |
 | `cargo check -p me-player --message-format=short` | 退出 0，类型检查通过。 |
+| `cargo test -q -p me-scene ssm_` | 退出 0，2 通过、0 失败。覆盖 Cook/VFS 可达闭包及组内 1D／2D 相位和事件。 |
 | `rustfmt --edition 2024 --config skip_children=true --emit stdout <变更的 Rust 文件>` | 32/32 文件解析通过，退出 0，无格式修改。 |
 | `npm run check:arch` | 退出 0，26 crates 检查完成，47 个软限告警。 |
 | `python scripts/verify-animator-sub-state-machine-2d.py --help` | 退出 0，参数入口可解析。 |
 | `npm run check:asset-meta` | 暂存后退出 0，Frostbound 检查 143 项，0 缺失、0 错误。另核对本任务 17 对资产与 `.meta`，0 个孤立文件。 |
 | `git diff --cached --check` 和 `git diff --cached --name-status -- docs` | 均退出 0，文档暂存区仅含本任务记录。 |
 
-首次 `cargo test -q -p me-anim ssm_` 退出 1，测试缺少 `ClipRef` 导入，已修正并重送队列。首次 Editor 类型检查和一次无头 trace 构建退出 1，编译报依赖产物缺少 `GraphScope2D` 等新接口。Editor 类型检查、`me-anim` 与 `me-scene` 的 `ssm_`、Editor／Player Debug 无头 trace 和图交互回放已送受管队列，实际结果待补录。
+Player Debug 无头回放五场景退出 0，独立真值校验 50/50 固定步通过。证据文件 `tmp/docs-artifacts/task_eaa3d0d8/player-truth.txt`，SHA-256 `c08e2c850fd0967b9c2e1a68a9afa3f13340a5b12d0f8dd1f0d0c433ca3d44e9`。
+
+首次 Editor 类型检查和一次无头 trace 构建退出 1，编译报依赖产物缺少 `GraphScope2D` 等新接口。后续 Editor 类型检查发现坐标闭包类型推断错误，已补 `f32` 并重跑。首次离屏图回放构建因受管共享目录缺失依赖输出路径（OS error 3）退出 1。前两次 `cargo test -q -p me-anim ssm_` 分别因测试导入和借用退出 1，已修正并重跑。
 
 ## 复跑步骤与证据路径
 

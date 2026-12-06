@@ -52,6 +52,8 @@ pub(crate) struct Session {
     target: Option<GraphTarget2D>,
     via_exit: bool,
     rule: Option<usize>,
+    rule_op: usize,
+    rule_threshold: f32,
     exit_time: Option<f32>,
     error: Option<String>,
 }
@@ -62,12 +64,21 @@ impl Session {
         self.target = None;
         self.via_exit = false;
         self.rule = None;
+        self.rule_op = 0;
+        self.rule_threshold = 0.0;
         self.exit_time = None;
     }
 }
 
 fn scope(state: &EditorState) -> GraphScope2D {
     state.animator2d.graph.group.map_or(GraphScope2D::Root, GraphScope2D::Group)
+}
+
+fn rule_ops(value: &AnimatorParamValue) -> &'static [ConditionOp] {
+    match value {
+        AnimatorParamValue::Float(_) | AnimatorParamValue::Int(_) => &[ConditionOp::Greater, ConditionOp::Less, ConditionOp::Equals],
+        AnimatorParamValue::Bool(_) | AnimatorParamValue::Trigger(_) => &[ConditionOp::IfTrue, ConditionOp::IfFalse],
+    }
 }
 
 pub(crate) fn begin_play(state: &mut EditorState, app: &App) {
@@ -383,7 +394,7 @@ pub(crate) fn command(name: &str, state: &mut EditorState, app: &mut App) -> boo
                 let destination = if id == 0 { GraphScope2D::Root } else { GraphScope2D::Group(id) };
                 if destination == local { return Ok(()); }
                 let graph = graph.ok_or("Missing graph")?;
-                let used = |position| graph.leaves.iter().filter(|leaf| leaf.scope == destination)
+                let used = |position: f32| graph.leaves.iter().filter(|leaf| leaf.scope == destination)
                     .filter_map(|leaf| candidate.states.iter().find(|node| node.name == leaf.state))
                     .any(|node| (node.position[0] - position).abs() < 124.0 && (node.position[1] - 92.0).abs() < 48.0);
                 let position = (0..).map(|i| 170.0f32 + i as f32 * 142.0).find(|x| !used(*x)).ok_or("No available position")?;
@@ -402,7 +413,13 @@ pub(crate) fn command(name: &str, state: &mut EditorState, app: &mut App) -> boo
                 let index = route("AnimSSMRule_").unwrap() as usize;
                 if index > candidate.parameters.len() { return Err("过渡条件无效".into()); }
                 state.animator2d.graph.rule = Some(index);
+                state.animator2d.graph.rule_op = 0;
+                state.animator2d.graph.rule_threshold = 0.0;
                 if index == candidate.parameters.len() && state.animator2d.graph.exit_time.is_none() { state.animator2d.graph.exit_time = Some(1.0); }
+                return Ok(());
+            }
+            _ if route("AnimSSMRuleOp_").is_some() => {
+                state.animator2d.graph.rule_op = route("AnimSSMRuleOp_").unwrap() as usize;
                 return Ok(());
             }
             "AnimSSMCommitLink" => {
@@ -411,10 +428,9 @@ pub(crate) fn command(name: &str, state: &mut EditorState, app: &mut App) -> boo
                 let target = state.animator2d.graph.target.ok_or("Choose a target first")?;
                 let index = state.animator2d.graph.rule.ok_or("请选择过渡条件")?;
                 let condition = candidate.parameters.get(index).map(|param| {
-                    let (op, threshold) = match param.value {
-                        AnimatorParamValue::Float(_) | AnimatorParamValue::Int(_) => (ConditionOp::Greater, 0.0),
-                        _ => (ConditionOp::IfTrue, 1.0),
-                    };
+                    let ops = rule_ops(&param.value);
+                    let op = ops.get(state.animator2d.graph.rule_op).copied().unwrap_or(ops[0]);
+                    let threshold = state.animator2d.graph.rule_threshold;
                     ParamCondition { param: param.name.clone(), op, threshold }
                 });
                 let exit_time = state.animator2d.graph.exit_time;
@@ -518,6 +534,15 @@ pub(crate) fn sidebar(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, 
             if let Some(rule) = session.rule {
                 let label = ctrl.parameters.get(rule).map_or("仅 Exit Time", |parameter| parameter.name.as_str());
                 line(tree, "AnimSSMSelectedRule", label);
+                if let Some(parameter) = ctrl.parameters.get(rule) {
+                    for (index, op) in rule_ops(&parameter.value).iter().enumerate() {
+                        let marker = if index == session.rule_op { "● " } else { "" };
+                        button(tree, &format!("AnimSSMRuleOp_{index}"), &format!("{marker}{}", op.symbol()));
+                    }
+                    if matches!(parameter.value, AnimatorParamValue::Float(_) | AnimatorParamValue::Int(_)) {
+                        doc::field(tree, state, parent, "Input_AnimSSMDraftThreshold", w - 24.0, &format!("阈值 {}", session.rule_threshold));
+                    }
+                }
                 doc::field(tree, state, parent, "Input_AnimSSMDraftExit", w - 24.0, &format!("Exit Time {}", session.exit_time.map_or_else(|| "off".into(), |value| value.to_string())));
                 button(tree, "AnimSSMCommitLink", "创建过渡");
             }
@@ -538,6 +563,14 @@ pub(crate) fn sidebar(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, 
 pub(crate) fn commit_field(state: &mut EditorState, app: &mut App, field: &str) -> bool {
     if !field.starts_with("Input_AnimSSM") { return false; }
     if state.is_playing { return true; }
+    if field == "Input_AnimSSMDraftThreshold" {
+        let graph = &mut state.animator2d.graph;
+        match state.numeric_draft.trim().parse::<f32>() {
+            Ok(value) if value.is_finite() => { graph.rule_threshold = value; graph.error = None; }
+            _ => graph.error = Some("阈值要求有限数值".into()),
+        }
+        return true;
+    }
     if field == "Input_AnimSSMDraftExit" {
         let value = state.numeric_draft.trim();
         let graph = &mut state.animator2d.graph;
@@ -589,7 +622,9 @@ pub(crate) fn commit_field(state: &mut EditorState, app: &mut App, field: &str) 
 pub(crate) fn input(name: &str, state: &mut EditorState, app: &App) -> bool {
     if !name.starts_with("Input_AnimSSM") || state.is_playing { return false; }
     let Some(graph) = doc::controller(state, app).and_then(|ctrl| ctrl.sub_state_machine_2d.as_ref()) else { return false };
-    let value = if name == "Input_AnimSSMDraftExit" {
+    let value = if name == "Input_AnimSSMDraftThreshold" {
+        state.animator2d.graph.rule_threshold.to_string()
+    } else if name == "Input_AnimSSMDraftExit" {
         state.animator2d.graph.exit_time.map_or_else(|| "off".into(), |value| value.to_string())
     } else { match state.animator2d.graph.selection {
         Some(Selection::Node(node)) if name == "Input_AnimSSMName" => entry_name(graph, node).to_owned(),

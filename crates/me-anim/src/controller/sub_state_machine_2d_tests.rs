@@ -87,7 +87,7 @@ fn ssm_invalid_edges_keep_trigger_latched_and_invalid_entry_is_empty() {
     graph.edges[0].target = GraphTarget2D::Leaf(999);
     graph.edges[1].id = graph.edges[2].id;
     graph.edges[3].target = GraphTarget2D::Leaf(3);
-    let resolved = graph.resolve(&ctrl);
+    let resolved = ctrl.sub_state_machine_2d.as_ref().unwrap().resolve(&ctrl);
     assert_eq!(resolved.issues.len(), 4);
     assert!(resolved.issues.iter().any(|issue| issue.id == Some(8) && issue.field == "edges[0].target"));
     let mut playback = clock(&mut ctrl);
