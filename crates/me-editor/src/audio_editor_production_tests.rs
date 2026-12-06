@@ -1,7 +1,7 @@
 use super::*;
 use crate::{control_actions::{click_asset, handle_unity_command}, state::{EditorState, FocusPanel}};
 use me_audio::{AudioBus, AudioClipRef, AudioEngine, AudioListener, AudioSource, PlaybackState};
-use me_ecs::LocalTransform;
+use me_ecs::{LocalTransform, WorldTransform};
 use me_scene::{SceneName, TransactionLog};
 use std::{fs, sync::atomic::{AtomicU64, Ordering}};
 
@@ -20,7 +20,7 @@ fn setup() -> (Project, EditorState, App, Entity) {
     let project = Project(root.clone());
     let mut app = crate::build_editor_shell_app(true);
     let mut state = EditorState::for_project(root.clone(), root.join("assets"));
-    let entity = app.world.spawn((SceneName("Pulse".into()), LocalTransform::default(), AudioListener, AudioSource::default())).id();
+    let entity = app.world.spawn((SceneName("Pulse".into()), LocalTransform::default(), WorldTransform::IDENTITY, AudioListener::default(), AudioSource::default())).id();
     state.select_entity(Some(entity), &app);
     state.focus_panel = FocusPanel::Inspector;
     (project, state, app, entity)
@@ -104,10 +104,16 @@ fn audio_editor_production_import_reject_apply_and_exclusive_preview() {
 #[test]
 fn audio_editor_production_play_pause_step_stop_restores_archive_and_history() {
     let (project, mut state, mut app, entity) = setup();
+    let local = LocalTransform::from_translation(me_base::Vec3::new(-6.0, 0.0, 0.0));
+    app.world.entity_mut(entity).insert((local, me_render::Camera3D { active: true, ..Default::default() }));
+    let standby = app.world.spawn((SceneName("Standby".into()), LocalTransform::IDENTITY, WorldTransform::IDENTITY,
+        me_render::Camera3D { active: false, ..Default::default() }, AudioListener { enabled: false })).id();
     let clip = project.0.join("assets/pulse.wav");
     wav(&clip, 24_000);
     let imported = host(&app).unwrap().import(&mut app, &project.0, &clip, None).unwrap();
     assert!(actions::drop_audio_asset(&mut state, &mut app, actions::DropAudioAsset { path: &clip, entity: Some(entity), position: [0.0; 3] }));
+    let mut source = app.world.get_mut::<AudioSource>(entity).unwrap();
+    (source.spatial, source.min_distance, source.max_distance) = (true, 2.0, 22.0);
     action("AudioPlayOnAwakeToggle", &mut state, &mut app);
     action("AudioLoopToggle", &mut state, &mut app);
     let source = app.world.get::<AudioSource>(entity).unwrap();
@@ -120,9 +126,12 @@ fn audio_editor_production_play_pause_step_stop_restores_archive_and_history() {
     assert_eq!(app.world.get::<AudioSource>(entity).unwrap().volume, 1.0);
     state.redo(&mut app).unwrap();
     state.scene_dirty = false;
+    action("AudioSrcPreviewPlayPauseBtn", &mut state, &mut app);
+    assert!(audio(&app).preview_slot().is_some());
 
     action("PlayButton", &mut state, &mut app);
     assert!(state.is_playing);
+    assert!(audio(&app).preview_slot().is_none());
     for _ in 0..96 { app.tick_fixed_once(); }
     let voice = audio(&app).entity_voice_telemetry(entity).unwrap();
     assert_eq!((voice.state, voice.cursor, voice.loop_count), (PlaybackState::Playing, 4_800, 3));
@@ -133,6 +142,17 @@ fn audio_editor_production_play_pause_step_stop_restores_archive_and_history() {
     action("StepButton", &mut state, &mut app);
     let voice = audio(&app).entity_voice_telemetry(entity).unwrap();
     assert_eq!((voice.state, voice.cursor, voice.paused_by_editor_session), (PlaybackState::Paused, 5_600, true));
+    assert_eq!(audio(&app).listener_telemetry().active, Some(entity));
+    app.world.entity_mut(entity).remove::<AudioListener>();
+    app.world.get_mut::<LocalTransform>(entity).unwrap().translation[0] = 12.0;
+    app.world.get_mut::<AudioSource>(entity).unwrap().min_distance = 4.0;
+    app.world.get_mut::<me_render::Camera3D>(entity).unwrap().active = false;
+    app.world.get_mut::<me_render::Camera3D>(standby).unwrap().active = true;
+    app.world.get_mut::<AudioListener>(standby).unwrap().enabled = true;
+    action("StepButton", &mut state, &mut app);
+    let after_switch = audio(&app).entity_voice_telemetry(entity).unwrap();
+    assert_eq!((after_switch.id, after_switch.cursor), (voice.id, 6_400));
+    assert_eq!(audio(&app).listener_telemetry().active, Some(standby));
     assert!(actions::write_number(&mut state, &mut app, "AudioEdit_Volume", "1.5"));
     assert_eq!(app.world.get::<AudioSource>(entity).unwrap().volume, 1.5);
     action("AudioBusMute_Sfx", &mut state, &mut app);
@@ -145,8 +165,14 @@ fn audio_editor_production_play_pause_step_stop_restores_archive_and_history() {
     action("StopButton", &mut state, &mut app);
 
     let restored = state.selected.unwrap();
-    assert_eq!(app.world.get::<AudioSource>(restored).unwrap().volume, 0.75);
-    assert!(app.world.get::<AudioListener>(restored).is_some());
+    let source = app.world.get::<AudioSource>(restored).unwrap();
+    assert_eq!((source.volume, source.spatial, source.min_distance, source.max_distance), (0.75, true, 2.0, 22.0));
+    assert_eq!(app.world.get::<LocalTransform>(restored), Some(&local));
+    assert!(app.world.get::<me_render::Camera3D>(restored).unwrap().active);
+    assert_eq!(app.world.get::<AudioListener>(restored).map(|listener| listener.enabled), Some(true));
+    let restored_standby = app.world.query::<(&SceneName, &me_render::Camera3D, &AudioListener)>().iter(&app.world)
+        .find(|(name, _, _)| name.0 == "Standby").unwrap();
+    assert!(!restored_standby.1.active && !restored_standby.2.enabled);
     assert_eq!(history(&app), 4);
     assert!(!state.scene_dirty && !state.is_playing);
     assert_eq!((audio(&app).active_voice_count(), audio(&app).stats().open_stream_files), (0, 0));
@@ -195,8 +221,8 @@ fn audio_editor_production_listener_creation_undo_and_winner_are_consistent() {
     assert!(app.world.get::<AudioListener>(second).is_some());
     assert_eq!(history(&app), 1);
 
-    app.world.entity_mut(first).insert(me_ecs::HierarchyOrder(9));
-    app.world.entity_mut(second).insert(me_ecs::HierarchyOrder(3));
+    app.world.entity_mut(first).insert(me_ecs::SiblingIndex(9));
+    app.world.entity_mut(second).insert(me_ecs::SiblingIndex(3));
     app.tick_edit_only();
     assert_eq!(audio(&app).listener_telemetry().active, Some(second));
     assert_eq!(audio(&app).listener_telemetry().conflicts, vec![first]);
@@ -207,6 +233,103 @@ fn audio_editor_production_listener_creation_undo_and_winner_are_consistent() {
     assert!(audio(&app).listener_telemetry().conflicts.is_empty());
     state.redo(&mut app).unwrap();
     assert_eq!(actions::active_listeners(&app).len(), 2);
+}
+
+#[test]
+fn audio_editor_production_spatial_inspector_transactions_and_narrow_layout() {
+    use crate::keyboard::EditorKeyInput;
+    use me_render::Camera3D;
+    use me_ui::{UiStyle, UiTree, WidgetKind};
+    use winit::keyboard::KeyCode;
+
+    let (_project, mut state, mut app, entity) = setup();
+    let standby = app.world.spawn((SceneName("Inactive Camera Listener".into()), LocalTransform::default(), WorldTransform::IDENTITY,
+        Camera3D { active: false, ..Default::default() }, AudioListener::default())).id();
+    let camera = app.world.spawn((SceneName("Active Camera Without Listener".into()), LocalTransform::default(), WorldTransform::IDENTITY, Camera3D::default())).id();
+    let group = me_audio::MixerGroupRef { id: AudioBus::Music.into(), name_hint: "Music".into() };
+    app.world.get_mut::<AudioSource>(entity).unwrap().min_distance = f32::NAN;
+    action("AudioSrcPreviewStopBtn", &mut state, &mut app);
+    assert!(app.world.get::<AudioSource>(entity).unwrap().min_distance.is_nan());
+    assert!(!state.scene_dirty && history(&app) == 0);
+    {
+        let mut source = app.world.get_mut::<AudioSource>(entity).unwrap();
+        (source.min_distance, source.max_distance) = (15.0, 5.0);
+        source.output_group = Some(group.clone());
+    }
+    let build = |state: &EditorState, app: &App, entity| {
+        let mut tree = UiTree::new();
+        let root = tree.spawn("TestInspector", WidgetKind::Panel, UiStyle { width: Some(200.0), ..Default::default() });
+        tree.set_root(root);
+        ui::build(&mut tree, app, state, root, entity, 200.0);
+        tree.compute_layout(200.0, 1500.0);
+        tree
+    };
+    let node = |tree: &UiTree, name: &str| tree.iter().find(|(_, node)| node.name == name).unwrap_or_else(|| panic!("missing {name}")).1.computed_rect;
+    let tree = build(&state, &app, entity);
+    for id in ["AudioEdit_MinDist", "AudioEdit_MaxDist", "AudioFixRangeBtn", "AudioOutputGroupPickBtn", "AudioAttenCurveBox"] {
+        let rect = node(&tree, id);
+        assert!(rect.x >= 0.0 && rect.x + rect.width <= 200.0 && rect.height >= 20.0, "{id} {rect:?}");
+    }
+    assert_eq!(node(&tree, "AudioEdit_MinDist").width, 80.0);
+    assert_eq!(node(&tree, "AudioAttenCurveBox").height, 36.0);
+    let tree = build(&state, &app, standby);
+    assert!(!tree.iter().any(|(_, node)| node.name == "AudioLstDisableOthersBtn" || node.name == "AudioLstMakeOnlyActiveBtn"));
+    assert!(tree.iter().any(|(_, node)| node.name == "AudioLstSelectWinnerBtn"));
+    assert!(!state.scene_dirty && history(&app) == 0);
+
+    let key = |state: &mut EditorState, app: &mut App, code| input::key(state, app, EditorKeyInput { code: Some(code), pressed: true, repeat: false, text: None }, [false; 3]);
+    action("AudioEdit_MinDist", &mut state, &mut app);
+    assert!(input::text_input(&mut state, "NaN"));
+    assert!(key(&mut state, &mut app, KeyCode::KeyF));
+    assert!(key(&mut state, &mut app, KeyCode::Enter));
+    assert!(state.audio.number.as_ref().unwrap().rejected);
+    assert!(key(&mut state, &mut app, KeyCode::Escape));
+    assert!(state.audio.number.is_none() && !state.scene_dirty && history(&app) == 0);
+
+    action("AudioFixRangeBtn", &mut state, &mut app);
+    assert_eq!(history(&app), 1);
+    assert_eq!(app.world.get::<AudioSource>(entity).unwrap().max_distance, 15.01);
+    assert!(actions::write_number(&mut state, &mut app, "AudioEdit_MinDist", "99"));
+    assert_eq!(history(&app), 2);
+    let source = app.world.get::<AudioSource>(entity).unwrap();
+    assert_eq!((source.min_distance, source.max_distance), (99.0, 99.01));
+    assert_eq!(source.output_group.as_ref(), Some(&group));
+    state.undo(&mut app).unwrap();
+    assert!(actions::write_number(&mut state, &mut app, "AudioEdit_MaxDist", "-9"));
+    assert_eq!(history(&app), 1);
+    state.undo(&mut app).unwrap();
+    assert_eq!(app.world.get::<AudioSource>(entity).unwrap().max_distance, 5.0);
+    action("AudioSpatialToggle", &mut state, &mut app);
+    assert!(!build(&state, &app, entity).iter().any(|(_, node)| node.name == "AudioAttenCurveBox"));
+    state.undo(&mut app).unwrap();
+
+    action("AudioLstEnabledToggle", &mut state, &mut app);
+    state.select_entity(Some(standby), &app);
+    assert_eq!(me_scene::resolve_scene_audio_listener(&app.world).tier, Some(1));
+    action("AudioLstActivateCamBtn", &mut state, &mut app);
+    assert_eq!(me_scene::resolve_scene_audio_listener(&app.world).tier, Some(0));
+    state.undo(&mut app).unwrap();
+    assert!(!app.world.get::<Camera3D>(standby).unwrap().active);
+    action("AudioLstEnabledToggle", &mut state, &mut app);
+    state.select_entity(Some(entity), &app);
+    assert!(me_scene::resolve_scene_audio_listener(&app.world).active.is_none());
+    let tree = build(&state, &app, entity);
+    for id in ["AudioFixAttachToCamBtn", "AudioFixEnableExistingLstBtn", "CreateAudioListenerBtn"] {
+        let rect = node(&tree, id);
+        assert!(rect.x + rect.width <= 200.0 && rect.height >= 20.0);
+        assert_eq!(crate::controls_ctx::hover_name(&tree, rect.x + rect.width * 0.5, rect.y + rect.height * 0.5), id);
+    }
+    action("AudioFixAttachToCamBtn", &mut state, &mut app);
+    assert_eq!(me_scene::resolve_scene_audio_listener(&app.world).active, Some(camera));
+    action("AudioLstEnabledToggle", &mut state, &mut app);
+    let duplicate = me_scene::resolve_scene_audio_listener(&app.world).conflicts[0];
+    state.select_entity(Some(duplicate), &app);
+    let depth = history(&app);
+    action("AudioLstMakeOnlyActiveBtn", &mut state, &mut app);
+    assert_eq!(history(&app), depth + 1);
+    assert_eq!(me_scene::resolve_scene_audio_listener(&app.world).active, Some(duplicate));
+    state.undo(&mut app).unwrap();
+    assert_eq!(me_scene::resolve_scene_audio_listener(&app.world).conflicts, vec![duplicate]);
 }
 
 #[test]

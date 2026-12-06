@@ -83,6 +83,11 @@ impl CanvasRuntime {
         let events: Vec<_> = std::mem::take(&mut self.standard.sliders).into_iter()
             .filter(|change| (change.value - change.previous).abs() > 1e-6)
             .map(|change| CanvasValueEvent::new(change.receiver.entity, CanvasControlValue::Slider(change.value))).collect();
+        for event in &events {
+            if let CanvasControlValue::Slider(value) = event.value() {
+                self.record_virtual_value(world, event.entity(), crate::CanvasVirtualRowControlValue::Slider(*value));
+            }
+        }
         self.standard.dispatch(world, events)
     }
 
@@ -91,6 +96,7 @@ impl CanvasRuntime {
         let changes = canvas_toggle::activate_toggle(world, entity, activation);
         if changes.is_empty() { return false; }
         self.record_confirmation(entity);
+        for change in &changes { self.record_virtual_value(world, change.entity, crate::CanvasVirtualRowControlValue::Toggle(change.is_on)); }
         let events = changes.into_iter().map(|change| CanvasValueEvent::new(change.entity, CanvasControlValue::Toggle(change.is_on)));
         self.standard.dispatch(world, events)
     }
@@ -107,6 +113,7 @@ impl CanvasRuntime {
             if let DropdownEvent::ValueChanged { entity, value } = event {
                 let option_text = world.get::<UiDropdown>(entity).and_then(|dropdown| dropdown.options.get(value as usize))
                     .map_or_else(String::new, |option| option.text.clone());
+                self.record_virtual_value(world, entity, crate::CanvasVirtualRowControlValue::Dropdown { index: value, option_text: option_text.clone() });
                 self.standard.dispatch(world, [CanvasValueEvent::new(entity, CanvasControlValue::Dropdown { index: value, option_text })]);
             } else {
                 self.standard.log_popup(world, event);
@@ -117,6 +124,11 @@ impl CanvasRuntime {
 }
 
 impl StandardControls {
+    pub(crate) fn forget_virtual_control(&mut self, entity: Entity) {
+        self.counts.retain(|(control, _), _| *control != entity);
+        self.sliders.retain(|change| change.receiver.entity != entity);
+    }
+
     pub(crate) fn slider_and_toggle_counts(&self) -> (u64, u64) {
         self.counts.iter().fold((0, 0), |(sliders, toggles), ((_, kind), count)| match kind {
             0 => (sliders + u64::from(*count), toggles),

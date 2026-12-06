@@ -44,12 +44,12 @@ impl PrefabReplay {
 }
 
 pub(super) fn live_ids(world: &mut World) -> HashMap<u64, Entity> {
-    let mut entities = world.query_filtered::<Entity, With<LocalTransform>>();
+    let mut entities = world.query_filtered::<Entity, (With<LocalTransform>, Without<crate::TransientSceneEntity>)>();
     entities.iter(world).map(|entity| (record_id(world, entity), entity)).collect()
 }
 
 fn members(world: &World, root: Entity) -> Vec<(Entity, &PrefabInstanceNode)> {
-    let Some(mut query) = world.try_query::<(Entity, &PrefabInstanceNode)>() else { return Vec::new(); };
+    let Some(mut query) = world.try_query_filtered::<(Entity, &PrefabInstanceNode), Without<crate::TransientSceneEntity>>() else { return Vec::new(); };
     query.iter(world).filter(|(_, node)| node.instance_root == root).collect()
 }
 
@@ -390,7 +390,7 @@ fn reconcile_live_prefabs_with(world: &mut World, prepare: impl FnOnce(&mut Scen
     world.resource_scope(|world, mut registry: Mut<PrefabSourceRegistry>| {
         if pending.is_empty() { registry.refresh_live_nodes(world); }
         else {
-            for mut node in world.query::<&mut PrefabInstanceNode>().iter_mut(world) {
+            for mut node in world.query_filtered::<&mut PrefabInstanceNode, Without<crate::TransientSceneEntity>>().iter_mut(world) {
                 if pending.contains(&node.source) { continue; }
                 let state = &registry.register(&node.source).state;
                 if node.source_state != *state { node.source_state.clone_from(state); }
@@ -466,7 +466,7 @@ pub(super) fn capture_edit(world: &mut World, op: &SceneOp, spawned: &[Entity]) 
         | SceneOp::RemoveShadowCaster2D { entity_bits, .. } | SceneOp::SetSpriteLightMode { entity_bits, .. }
         | SceneOp::AddCameraFollow2D { entity_bits, .. } | SceneOp::UpdateCameraFollow2D { entity_bits, .. }
         | SceneOp::RemoveCameraFollow2D { entity_bits, .. } | SceneOp::SwitchCameraFollow2DToOrthographic { entity_bits, .. }
-        | SceneOp::SetVirtualCamera2D { entity_bits, .. } | SceneOp::RemoveCamera3D { entity_bits, .. } | SceneOp::SetCameraStack2D { entity_bits, .. }
+        | SceneOp::SetVirtualCamera2D { entity_bits, .. } | SceneOp::RemoveCamera3D { entity_bits, .. } | SceneOp::SetCameraStack2D { entity_bits, .. } | SceneOp::SetCameraActive { entity_bits, .. }
         | SceneOp::SetLodGroup { entity_bits, .. } | SceneOp::SetCompositeCollider2D { entity_bits, .. } => *entity_bits,
         SceneOp::SetCanvasComponent { entity_bits, component } => {
             if matches!(component.as_ref(), CanvasComponentEdit::FixedJoint2D(_) | CanvasComponentEdit::HingeJoint2D(_) | CanvasComponentEdit::CanvasGroup(_)) { return Ok(None); }

@@ -8,6 +8,7 @@ mod audio_mixer_input;
 mod audio_mixer_panel;
 mod inspector_audio_routing;
 mod headless_audio_mixer;
+mod headless_spatial_audio;
 mod animator_skin3d_ext;
 mod asset_cache;
 mod asset_db;
@@ -26,6 +27,7 @@ mod canvas_nav_ui;
 mod canvas_ops;
 mod canvas_preview;
 mod canvas_scene_camera;
+mod canvas_virtual_list_gizmos;
 mod color_picker;
 mod compositor;
 mod console_panel;
@@ -56,10 +58,14 @@ mod headless;
 mod headless_canvas;
 mod headless_anim2d_events;
 mod headless_input_actions;
+mod headless_virtual_list;
 mod headless_animator_blend_tree_1d;
 mod headless_canvas_graphic_effects;
 mod headless_canvas_alpha_hit;
 mod headless_frame_debugger;
+mod headless_render_texture;
+mod render_texture_actions;
+mod render_texture_ui;
 mod headless_project_save;
 mod headless_lighting_2d;
 mod headless_sprite_normal_2d;
@@ -95,6 +101,8 @@ mod inspector_anim2d;
 mod inspector_2d_actions;
 mod inspector_sprite_mask;
 mod inspector_canvas_controls;
+mod inspector_virtual_list;
+mod inspector_virtual_list_actions;
 mod inspector_canvas_sprite_swap;
 mod inspector_canvas_control_actions;
 mod inspector_canvas_group;
@@ -103,6 +111,8 @@ mod inspector_graphic_effects;
 mod inspector_image_fill;
 mod inspector_image_fill_actions;
 mod inspector_standard_controls;
+mod inspector_drag_drop;
+mod inspector_drag_drop_actions;
 mod inspector_standard_control_actions;
 mod inspector_components;
 mod inspector_panel;
@@ -119,6 +129,7 @@ mod lighting_2d_gizmos;
 mod camera_follow_gizmos;
 mod headless_camera_follow_2d;
 mod headless_rigidbody_2d_interpolation;
+mod headless_line_renderer_2d;
 mod headless_trail_renderer_2d;
 #[cfg(test)]
 mod camera_follow_editor_tests;
@@ -237,9 +248,7 @@ fn build_editor_shell_app(headless_audio: bool) -> App {
         .insert_resource(game_input::GameInputState::default());
     tile_anim_scene_preview::register_runtime(&mut app);
     app.add_systems(me_app::Stage::First, play_scene_switch::frame_boundary);
-    use me_ecs::IntoScheduleConfigs;
     state::audio::production::install(&mut app, headless_audio);
-    app.add_systems(me_app::Stage::PostUpdate, state::audio::production::sync_listeners.before(me_audio::sync_audio_sources_system));
     app
 }
 
@@ -716,6 +725,10 @@ fn main() {
         if let Err(error) = result { eprintln!("Canvas font verification failed: {error}"); std::process::exit(1); }
         return;
     }
+    if let Some(result) = headless_render_texture::run_if_requested(&args) {
+        if let Err(error) = result { eprintln!("Render Texture verification failed: {error}"); std::process::exit(1); }
+        return;
+    }
     if let Some(result) = headless_frame_debugger::run_if_requested(&args) {
         if let Err(error) = result {
             eprintln!("Frame Debugger verification failed: {error}");
@@ -724,6 +737,10 @@ fn main() {
         return;
     }
     me_base::init_telemetry(true);
+    if let Some(result) = headless_line_renderer_2d::run_if_requested(&args_os) {
+        if let Err(error) = result { eprintln!("Line Renderer 2D verification failed: {error}"); std::process::exit(1); }
+        return;
+    }
     if let Some(result) = headless_trail_renderer_2d::run_if_requested(&args_os) {
         if let Err(error) = result { eprintln!("Trail Renderer 2D verification failed: {error}"); std::process::exit(1); }
         return;
@@ -799,6 +816,10 @@ fn main() {
         }
         return;
     }
+    if let Some(result) = headless_spatial_audio::run_if_requested(&args) {
+        if let Err(error) = result { eprintln!("{error}"); std::process::exit(1); }
+        return;
+    }
     if let Some(result) = headless_audio_mixer::run_if_requested(&args) {
         if let Err(error) = result { eprintln!("{error}"); std::process::exit(1); }
         return;
@@ -815,6 +836,20 @@ fn main() {
             eprintln!("Animation Event Editor verification failed: {error}");
             std::process::exit(1);
         }
+        return;
+    }
+    if let Some(result) = headless_virtual_list::run_if_requested(&args) {
+        if let Err(error) = result {
+            eprintln!("Canvas Virtual List Editor: {error}");
+            std::process::exit(1);
+        }
+        return;
+    }
+    if args.iter().any(|arg| arg == "--verify-reverse-tab-fixed-step") {
+        if !args.iter().any(|arg| arg == "--nographics") { eprintln!("--verify-reverse-tab-fixed-step requires --nographics"); std::process::exit(1); }
+        let result = std::thread::Builder::new().name("reverse-tab-replay".into()).stack_size(16 * 1024 * 1024).spawn(game_input::reverse_tab_fixed_steps_and_lifecycle_replay).expect("spawn reverse-tab replay").join();
+        if result.is_err() { eprintln!("reverse-tab fixed-step lifecycle replay FAILED"); std::process::exit(1); }
+        println!("reverse-tab fixed-step lifecycle replay PASS: reverse, fixed steps, freeze, focus loss, rebind and cancel");
         return;
     }
     if let Some(result) = headless_input_actions::run_if_requested(&args) {

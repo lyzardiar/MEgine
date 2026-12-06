@@ -4,8 +4,15 @@ use super::{host, importer, Bus, Clip, Mutation, Owner, Playback, Source, Transp
 use crate::state::{EditorState, FocusPanel, OpenMenu};
 use me_app::App;
 use me_base::Vec3;
-use me_ecs::{Entity, HierarchyOrder, ParentEntity, WorldTransform};
+use me_ecs::{Entity, ParentEntity, WorldTransform};
 use std::path::Path;
+
+#[path = "inspector_audio_distance.rs"]
+mod distance;
+#[path = "inspector_audio_listener_actions.rs"]
+pub(super) mod listener;
+pub(crate) use distance::{adjust_distance, commit_distance};
+pub(super) use distance::{effective_range, valid_distance};
 
 pub(crate) fn source(app: &App, entity: Entity) -> Option<Source> {
     if let Some(host) = host(app) { return host.source(app, entity); }
@@ -44,6 +51,14 @@ pub(crate) fn create(state: &mut EditorState, app: &mut App, name: String, paren
     }
 }
 
+pub(crate) fn create_source_from_menu(state: &mut EditorState, app: &mut App) {
+    if state.is_playing { return; }
+    let parent = state.selected.filter(|&entity| app.world.get::<me_ecs::LocalTransform>(entity).is_some()
+        && !crate::inspector_panel::prefab::prefab_ops::child_locked(app, entity));
+    let position = if parent.is_some() { [0.0, 0.5, 0.0] } else { state.scene_ctx_hit.take().map_or(state.cam_target, |(_, point)| point).to_array() };
+    create(state, app, "Audio Source".into(), parent, Some(Source::default()), position);
+}
+
 pub(crate) fn add(state: &mut EditorState, app: &mut App, entity: Entity, listener: bool) {
     let (label, edit) = if listener {
         if app.world.get::<me_audio::AudioListener>(entity).is_some() { return; }
@@ -52,15 +67,18 @@ pub(crate) fn add(state: &mut EditorState, app: &mut App, entity: Entity, listen
         if source(app, entity).is_some() { return; }
         ("Add Audio Source", Mutation::Source(entity, Some(Source::default())))
     };
-    commit(state, app, label, edit);
+    if commit(state, app, label, edit) {
+        if listener { state.audio.fold_listener = false; } else { state.fold_audio = false; }
+    }
 }
 
-fn commit(state: &mut EditorState, app: &mut App, label: &str, edit: Mutation) {
-    if !state.is_playing && let Some(batch) = host(app).and_then(|host| host.plan(app, label, edit)) { state.commit_tx(app, batch); }
+fn commit(state: &mut EditorState, app: &mut App, label: &str, edit: Mutation) -> bool {
+    if state.is_playing { return false; }
+    host(app).and_then(|host| host.plan(app, label, edit)).is_some_and(|batch| state.commit_tx(app, batch).is_some())
 }
 
 fn changed(state: &mut EditorState, app: &mut App, entity: Entity, old: Source, new: Source, label: &str) {
-    if old == new { return; }
+    if old == new || distance::same_source_with_dirty_range(&old, &new) { return; }
     if old.clip != new.clip {
         if state.is_playing { importer::transport(state, app, Owner::Runtime(entity), Transport::Stop); }
         else { importer::invalidate_preview(state, app); }
@@ -77,18 +95,19 @@ fn changed(state: &mut EditorState, app: &mut App, entity: Entity, old: Source, 
 
 pub(crate) fn edit_component(state: &mut EditorState, app: &mut App, entity: Entity, action: &str, listener: bool) -> bool {
     match (action, listener) {
-        ("copy", false) => state.audio.copied_source = source(app, entity),
+        ("copy", false) => state.audio.copied_source = distance::authored_source(app, entity),
         ("copy", true) => state.audio.copied_listener = true,
-        ("remove", true) if !state.is_playing => commit(state, app, "Remove Audio Listener", Mutation::Listener(entity, false)),
+        ("reset", true) => { listener::set_enabled(state, app, entity, true, "Reset Audio Listener"); }
+        ("remove", true) => { commit(state, app, "Remove Audio Listener", Mutation::Listener(entity, false)); }
         ("remove", false) if !state.is_playing => {
             importer::invalidate_preview(state, app);
             commit(state, app, "Remove Audio Source", Mutation::Source(entity, None));
         }
-        ("reset" | "paste", false) if !state.is_playing => {
+        ("reset", false) if !state.is_playing => {
             let Some(old) = source(app, entity) else { return true };
-            let next = if action == "paste" { state.audio.copied_source.clone() } else { Some(Source::default()) };
-            if let Some(next) = next { changed(state, app, entity, old, next, if action == "paste" { "Paste Audio Source" } else { "Reset Audio Source" }); }
+            changed(state, app, entity, old, Source::default(), "Reset Audio Source");
         }
+        ("paste", false) if !state.is_playing => distance::paste_source(state, app, entity),
         ("paste", true) if state.audio.copied_listener => add(state, app, entity, true),
         ("reset" | "paste" | "remove", _) => {}
         _ => return false,
@@ -117,22 +136,12 @@ pub(crate) fn clip_view(app: &App, state: &EditorState, clip: &Clip) -> ClipView
 }
 
 pub(crate) fn position(app: &App, entity: Entity) -> (Vec3, Vec3) {
-    app.world.get::<WorldTransform>(entity).map_or((Vec3::ZERO, Vec3::X), |pose| (pose.translation(), pose.to_mat4().x_axis.truncate().normalize_or_zero()))
+    app.world.get::<WorldTransform>(entity).map_or((Vec3::ZERO, Vec3::X), me_audio::listener_pose)
 }
 
 pub(crate) fn active_listeners(app: &App) -> Vec<Entity> {
-    let active = |mut entity: Entity| {
-        for _ in 0..app.world.entities().len() {
-            if app.world.get::<me_scene::SceneActive>(entity).is_some_and(|active| !active.0) { return false; }
-            let Some(parent) = app.world.get::<ParentEntity>(entity) else { return true };
-            entity = parent.0;
-        }
-        false
-    };
-    let mut listeners: Vec<_> = app.world.archetypes().iter().flat_map(|archetype| archetype.entities()).map(|entity| entity.id())
-        .filter(|&entity| app.world.get::<me_audio::AudioListener>(entity).is_some() && active(entity)).collect();
-    listeners.sort_unstable_by_key(|&entity| (app.world.get::<HierarchyOrder>(entity).map_or(u32::MAX, |order| order.0), me_scene::scene_record_id(&app.world, entity).unwrap_or_else(|| entity.to_bits()), entity.to_bits()));
-    listeners
+    let listener = me_scene::resolve_scene_audio_listener(&app.world);
+    listener.active.into_iter().chain(listener.conflicts).collect()
 }
 
 pub(crate) fn find_bus(name: &str) -> Option<Bus> { Bus::ALL.into_iter().find(|bus| bus.label() == name) }
@@ -195,15 +204,7 @@ pub(crate) fn command(id: &str, state: &mut EditorState, app: &mut App) -> bool 
         "AudioClipPageNextBtn" => state.audio.page += 1,
         "AudioClipPagePrevBtn" => state.audio.page = state.audio.page.saturating_sub(1),
         "AudioBusPickBtn" => state.open_menu = OpenMenu::AudioBusPick,
-        "AudioLstSelectConflictBtn" | "AudioLstSelectWinnerBtn" => {
-            let listeners = active_listeners(app);
-            if let Some(&entity) = listeners.get(usize::from(id == "AudioLstSelectConflictBtn")) {
-                select(state, app, Some(entity), FocusPanel::Hierarchy);
-            }
-        }
-        "AudioLstRemoveSelfBtn" => {
-            if let Some(entity) = state.inspected_entity() { edit_component(state, app, entity, "remove", true); }
-        }
+        _ if id.starts_with("AudioLst") || id.starts_with("AudioFix") && id != "AudioFixRangeBtn" => return listener::command(id, state, app),
         _ if id.starts_with("AudioBusMute_") => {
             if let (Some(host), Some(bus)) = (host(app), id.strip_prefix("AudioBusMute_").and_then(find_bus)) {
                 let mut view = host.bus(app, bus);
@@ -231,6 +232,13 @@ fn source_command(id: &str, state: &mut EditorState, app: &mut App) -> bool {
         "AudioLoopToggle" => next.looping = !old.looping,
         "AudioLoopRegionCustomToggle" if old.looping => next.region = old.region.is_none().then(|| [0, view().frames]),
         "AudioSpatialToggle" => next.spatial = !old.spatial,
+        "AudioFixRangeBtn" => {
+            if old.spatial && !valid_distance(&old) {
+                (next.min, next.max) = effective_range(&old);
+                if commit_distance(state, app, entity, next) { state.audio.distance_adjusted = None; }
+            }
+            return true;
+        }
         "AudioSrcPreviewSpatialToggle" if !state.is_playing && view().frames > 0 => {
             state.audio.preview_spatial = !state.audio.preview_spatial;
             if state.audio.preview_owner.as_ref() == Some(&owner) {
@@ -266,6 +274,8 @@ pub(crate) fn parse_number(id: &str, text: &str) -> Option<f64> {
 
 pub(crate) fn valid_number(id: &str, text: &str) -> bool { parse_number(id, text).is_some() }
 
+pub(crate) fn distance_field(id: &str) -> bool { matches!(id, "AudioEdit_MinDist" | "AudioEdit_MaxDist") }
+
 pub(crate) fn write_number(state: &mut EditorState, app: &mut App, id: &str, text: &str) -> bool {
     let Some(value) = parse_number(id, text) else { return false };
     if let Some(bus) = id.strip_prefix("AudioEdit_BusGain_").and_then(find_bus) {
@@ -287,14 +297,14 @@ pub(crate) fn write_number(state: &mut EditorState, app: &mut App, id: &str, tex
             if let Some(region) = &mut next.region { region[usize::from(id.ends_with("End"))] = text.trim().parse().unwrap_or_default(); }
         }
         "AudioEdit_MinDist" | "AudioEdit_MaxDist" => {
-            let dist = value.clamp(0.01, f64::from(f32::MAX)) as f32;
-            if id.ends_with("MinDist") { next.min = dist.min(f32::MAX.next_down()); } else { next.max = dist; }
-            let floor = (next.min + 0.01).max(next.min.next_up());
-            state.audio.distance_adjusted = None;
-            if next.max < floor {
-                next.max = floor;
-                state.audio.distance_adjusted = Some(entity);
-            }
+            if state.is_playing || !old.spatial { return false; }
+            let edit_min = id.ends_with("MinDist");
+            let distance = value.clamp(-f64::from(f32::MAX), f64::from(f32::MAX)) as f32;
+            if !adjust_distance(&mut next, edit_min, distance) { return false; }
+            let clamped = (!edit_min && distance < next.min + 0.01).then_some((entity, next.min, next.max));
+            if (old.min, old.max) != (next.min, next.max) && !commit_distance(state, app, entity, next) { return false; }
+            state.audio.distance_adjusted = clamped;
+            return true;
         }
         _ => return false,
     }

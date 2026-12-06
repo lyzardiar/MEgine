@@ -16,6 +16,8 @@ use crate::{compositor::EditorCompositor, localization_preview, state::{EditorSt
 
 #[path = "headless_localization_authoring.rs"]
 mod authoring;
+#[path = "headless_localization_workspace.rs"]
+mod workspace;
 
 type Result<T = ()> = std::result::Result<T, Box<dyn Error>>;
 const FIXTURE: &str = "assets/canvas-localization";
@@ -45,6 +47,7 @@ struct Editor {
     app: App,
     state: EditorState,
     compositor: EditorCompositor,
+    gpu: std::sync::Arc<GpuDevice>,
 }
 
 impl Editor {
@@ -60,9 +63,9 @@ impl Editor {
         state.open_scene_document(&scene_path(project)?, &mut app)?;
         app.world.resource_mut::<me_render::RenderPipelineAsset>().render_scale = 1.0;
         app.tick_edit_only();
-        let mut compositor = EditorCompositor::new(gpu, wgpu::TextureFormat::Rgba8UnormSrgb);
+        let mut compositor = EditorCompositor::new(gpu.clone(), wgpu::TextureFormat::Rgba8UnormSrgb);
         crate::font_watcher::frame_start(&mut state, &mut app, &mut compositor, std::time::Instant::now());
-        Ok(Self { app, state, compositor })
+        Ok(Self { app, state, compositor, gpu })
     }
 
     fn entity(&mut self, name: &str) -> Result<Entity> {
@@ -191,6 +194,10 @@ fn verify(output: &Path) -> Result {
         authoring::verify(&mut editor, &scratch.0, &mut report, &mut failures)
     })();
     if let Err(error) = result { failures.push(error.to_string()); }
+    drop(editor);
+    if let Err(error) = workspace::verify(&scratch.0.join("workspace-probe"), &output, &mut report, &mut failures) {
+        failures.push(format!("Localization workspace: {error}"));
+    }
     report["failures"] = json!(failures);
     fs::write(output.join("editor_localization.json"), serde_json::to_vec_pretty(&report)?)?;
     if failures.is_empty() { println!("Localization Editor verification passed: {}", output.display()); Ok(()) }
@@ -315,17 +322,35 @@ fn verify_controls(editor: &mut Editor, failures: &mut Vec<String>) -> Result<Va
 fn verify_preview(editor: &mut Editor, project: &Path, report: &mut Value, failures: &mut Vec<String>) -> Result {
     let depths = editor.transaction_depths();
     let dirty_before = editor.state.scene_dirty;
+    let scene_2d = editor.state.scene_is_2d;
+    editor.state.scene_is_2d = true;
+    editor.locale(&[])?;
     localization_preview::sync(&mut editor.state, &mut editor.app.world);
+    let default = verify_scene_bar(&editor.state, 560.0, Some("Default (en-US)"), None);
+    let menu = verify_locale_menu(editor);
+    editor.locale(&["en-US"])?;
+    localization_preview::sync(&mut editor.state, &mut editor.app.world);
+    let same_preview = verify_scene_bar(&editor.state, 560.0, Some("Preview: en-US"), Some(crate::theme_ext::pk::IC_CANVAS));
+    let narrow = [220.0, 239.0, 240.0, 359.0, 360.0, 559.0].map(|width| verify_scene_bar(&editor.state, width,
+        (width >= 240.0).then_some("en-US"), Some(crate::theme_ext::pk::IC_CANVAS)));
     editor.locale(&["fr-FR"])?;
     let preview = editor.observe(LARGE, None)?;
     expect(failures, "LC-07 clean preview preserves history", !dirty_before && !editor.state.scene_dirty && editor.transaction_depths() == depths);
     editor.state.scene_dirty = true;
     editor.state.enter_play_mode(&mut editor.app);
     let play = editor.observe(LARGE, None)?;
+    let same_play = verify_scene_bar(&editor.state, 560.0, Some("▶ Locale: en-US"), Some(crate::theme_ext::pk::PINK));
     editor.locale(&["zh-CN"])?;
     let switched = editor.observe(LARGE, None)?;
     editor.state.exit_play_mode(&mut editor.app);
+    let stopped_bar = verify_scene_bar(&editor.state, 560.0, Some("Preview: fr-FR"), Some(crate::theme_ext::pk::IC_CANVAS));
     let stopped = editor.observe(LARGE, None)?;
+    editor.state.scene_is_2d = scene_2d;
+    let scene_pass = [&default, &same_preview, &same_play, &stopped_bar].into_iter().chain(&narrow).all(|row| row["pass"] == true);
+    expect(failures, "UE-LC-06 Scene locale text, geometry and child hit bubbling", scene_pass);
+    expect(failures, "UE-LC-06 opened locale menu text, geometry, separators and child hit bubbling", menu["pass"] == true);
+    report["UE-LC-06-scene-toolbar"] = json!({"pass": scene_pass, "default": default, "preview": same_preview, "play": same_play, "stopped": stopped_bar, "narrow": narrow});
+    report["UE-LC-06-locale-menu"] = menu;
     let author_locale = editor.state.tools.localization.preview_locale.as_deref();
     let stop_isolated = play["active"] == "en-US" && switched["active"] == "zh-CN" && stopped["active"] == "fr-FR"
         && author_locale == Some("fr-FR") && editor.state.scene_dirty && editor.transaction_depths() == depths
@@ -353,6 +378,101 @@ fn verify_preview(editor: &mut Editor, project: &Path, report: &mut Value, failu
     report["LC-07"] = json!({"preview": preview["active"], "play": play["active"], "stopped": stopped["active"], "undo_redo": depths});
     report["UE-LC-06-toolbar"] = json!(toolbar);
     Ok(())
+}
+
+fn scene_toolbar_tree(state: &EditorState, width: f32, height: f32) -> (UiTree, me_ui::UiNodeId) {
+    let mut tree = UiTree::new();
+    let root = tree.spawn("LocalizationSceneToolbarCheck", WidgetKind::Panel, UiStyle {
+        direction: me_ui::FlexDir::Column, width: Some(width), height: Some(height), ..Default::default()
+    });
+    tree.set_root(root);
+    let bar = crate::viewport_tabs::build_vp_breadcrumb(&mut tree, state, width);
+    tree.add_child(root, bar);
+    tree.compute_layout(width, height);
+    (tree, root)
+}
+
+fn label_text(node: &me_ui::UiNode) -> Option<&str> {
+    if let WidgetKind::Label { text, .. } = &node.kind { Some(text) } else { None }
+}
+
+fn child_hit(tree: &UiTree, owner: &me_ui::UiNode, id: me_ui::UiNodeId) -> Option<String> {
+    let child = tree.get(id)?;
+    let rect = child.computed_rect;
+    if !child.name.contains("::") || rect.width <= 0.0 || rect.height <= 0.0
+        || rect.x < owner.computed_rect.x || rect.x + rect.width > owner.computed_rect.x + owner.computed_rect.width + 0.05
+        || rect.y < owner.computed_rect.y || rect.y + rect.height > owner.computed_rect.y + owner.computed_rect.height + 0.05 { return None; }
+    let hit = tree.hit_test(rect.x + rect.width * 0.5, rect.y + rect.height * 0.5)?;
+    if hit != id { return None; }
+    crate::controls_ctx::resolve_hit(tree, hit).map(|(action, _)| action)
+}
+
+const SCENE_LOCALE: &str = "SceneLocalePreviewBtn";
+
+fn verify_scene_bar(state: &EditorState, width: f32, expected: Option<&str>, border: Option<[f32; 4]>) -> Value {
+    let (tree, _) = scene_toolbar_tree(state, width, 32.0);
+    let controls = [SCENE_LOCALE, "Btn_SceneToggleMaskClip", crate::viewport_tabs::canvas_image_mask_gizmos::TOGGLE];
+    let (geometry, _) = authoring::audit_surface(&tree, &controls, UiRect { x: 0.0, y: 0.0, width, height: 32.0 });
+    let Some(button) = authoring::widget(&tree, SCENE_LOCALE) else { return json!({"pass": false, "geometry": geometry}); };
+    let children = button.children.iter().filter_map(|id| tree.get(*id)).collect::<Vec<_>>();
+    let text = children.iter().find_map(|node| label_text(node));
+    let hits = button.children.iter().map(|id| child_hit(&tree, button, *id)).collect::<Vec<_>>();
+    let rect = button.computed_rect;
+    let child_count = if width >= 360.0 { 3 } else { 1 };
+    let pass = geometry["pass"] == true && geometry["overflow_x"] == 0.0 && text == expected && rect.height == 22.0
+        && children.len() == child_count && (if expected.is_some() { rect.width > 22.0 } else { rect.width == 22.0 })
+        && border.is_none_or(|color| button.style.border_width == 1.0 && button.style.border_color == color)
+        && hits.iter().all(|hit| hit.as_deref() == Some(SCENE_LOCALE))
+        && controls.iter().all(|id| authoring::hit_control(&tree, id));
+    json!({"pass": pass, "width": width, "text": text, "button": [rect.x, rect.y, rect.width, rect.height], "child_hits": hits, "geometry": geometry})
+}
+
+fn verify_locale_menu(editor: &mut Editor) -> Value {
+    let mut samples = Vec::new();
+    for width in [240.0, 560.0] {
+        let height = 280.0;
+        localization_preview::click(SCENE_LOCALE, &mut editor.state, &mut editor.app);
+        let (mut tree, root) = scene_toolbar_tree(&editor.state, width, height);
+        crate::menus::attach_active_popover(&mut tree, root, &mut editor.app, &editor.state, width, height);
+        tree.compute_layout(width, height);
+        let result = audit_locale_menu(&tree, width, height);
+        let picked = result["fr_click"].as_str().is_some_and(|id| localization_preview::click(id, &mut editor.state, &mut editor.app))
+            && editor.state.tools.localization.preview_locale.as_deref() == Some("fr-FR");
+        localization_preview::click("Btn_LocalePick_Default", &mut editor.state, &mut editor.app);
+        samples.push(json!({"width": width, "pass": result["pass"] == true && picked, "picked_fr": picked, "menu": result}));
+    }
+    json!({"pass": samples.iter().all(|row| row["pass"] == true), "samples": samples})
+}
+
+fn audit_locale_menu(tree: &UiTree, width: f32, height: f32) -> Value {
+    let card = "ActivePopoverMenu";
+    let Some(menu) = authoring::widget(tree, card) else { return json!({"pass": false}); };
+    let Some(anchor) = authoring::widget(tree, SCENE_LOCALE) else { return json!({"pass": false}); };
+    let rect = menu.computed_rect;
+    let (geometry, controls) = authoring::audit_surface(tree, &[card], rect);
+    let labels = ["Follow Project Default (en-US)", "en-US   (Project Default)", "fr-FR", "zh-CN", "zh-TW   (Chain → zh-CN)", "Localization Settings…"];
+    let ids = ["Btn_LocalePick_Default", "Btn_LocalePick_0", "Btn_LocalePick_1", "Btn_LocalePick_2", "Btn_LocalePick_3", "Btn_LocaleOpenProjSettings"];
+    let mut rows = Vec::new();
+    let mut fr_click = None;
+    for (id, expected) in ids.into_iter().zip(labels) {
+        let Some(row) = authoring::widget(tree, id) else { continue; };
+        let actual = row.children.iter().filter_map(|id| tree.get(*id)).find_map(label_text);
+        let hits = row.children.iter().map(|child| child_hit(tree, row, *child)).collect::<Vec<_>>();
+        if expected == "fr-FR" { fr_click = hits.get(1).cloned().flatten(); }
+        rows.push(json!({"id": id, "text": actual, "child_hits": hits, "pass": actual == Some(expected) && row.computed_rect.height == 25.0
+            && hits.len() == 2 && hits.iter().all(|hit| hit.as_deref() == Some(id))}));
+    }
+    let default_checked = authoring::widget(tree, "ActivePopoverMenu_0::ic")
+        .is_some_and(|node| matches!(node.kind, WidgetKind::Icon { glyph, .. } if glyph == me_ui::icons::lucide::CHECK));
+    let separators = [1, 6].map(|index| authoring::widget(tree, &format!("{card}::sep_{index}::line"))
+        .is_some_and(|line| line.computed_rect.height == 1.0 && line.computed_rect.width > 0.0 && line.style.corner_radius == 0.0));
+    let pass = geometry["pass"] == true && geometry["square_strips"] == 2 && separators == [true; 2]
+        && rows.len() == ids.len() && controls.len() == ids.len() && rows.iter().all(|row| row["pass"] == true) && default_checked
+        && rect.width >= 228.0 && rect.height == 176.0
+        && rect.x >= 4.0 && rect.x + rect.width <= width - 6.0 && rect.y + rect.height <= height - 6.0
+        && (rect.y - anchor.computed_rect.y - anchor.computed_rect.height - 2.0).abs() <= 0.05;
+    json!({"pass": pass, "rows": rows, "rect": [rect.x, rect.y, rect.width, rect.height], "separators": separators,
+        "geometry": geometry, "fr_click": fr_click, "default_checked": default_checked})
 }
 
 fn verify_toolbar(state: &EditorState) -> Value {

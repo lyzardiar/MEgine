@@ -9,6 +9,7 @@ Usage: me-player [--project DIR] [--scene PATH] [--width PIXELS] [--height PIXEL
                  [--headless-capture [PNG]] [--frame-debug-capture DIR [--replay-step N] [--no-gpu-timestamps]]
                  [--animator-step-events JSON]
                  [--nographics --scene FIXTURE --animator-blend-tree-1d-trace DIR]
+                 [--nographics --scene FIXTURE --animator-blend-tree-2d-directional-trace DIR]
                  [--static-mesh-lod-plan JSON]
                  [--frames N] [--particle-2d-collision-report JSON]
                  [--particles-3d-report JSON]
@@ -26,7 +27,9 @@ Usage: me-player [--project DIR] [--scene PATH] [--width PIXELS] [--height PIXEL
                  [--audio-report JSON]
                  [--warmup-frames N --bench-frames N]
        me-player --project DIR [--scene PATH] --headless-audio-capture WAV [--frames N]
+                 [--audio-capture-actions JSON --audio-capture-report JSON]
        me-player --project DIR --nographics --out DIR [--frames N] [--canvas-event-script RON]
+       me-player --nographics --verify-line-renderer-2d DIR
        me-player --verify-virtual-camera-2d SCENARIO.json OUTPUT_DIR
        me-player --nographics --verify-canvas-text-links REPORT.ron
        me-player --nographics --project DIR --localization-replay RON --localization-report DIR
@@ -46,6 +49,7 @@ Omit --frames to replay all checkpoints. An optional PNG captures the final chec
        me-player --nographics --project COOKED_DIR --rigidbody-2d-interpolation-report DIR
        me-player --nographics --project COOKED_DIR --physics-2d-mvp-report JSON
        me-player --verify-additive-scene DIR [--project VERIFICATION_PROJECT]
+       me-player --prepare-additive-package-fixture DIR
        me-player --project DIR [--scene PATH] [--nographics] [--width PIXELS] [--height PIXELS]
                  --canvas-screen-reader-script RON --canvas-screen-reader-report JSON [--canvas-screen-reader-evidence]
 Relative scene paths start at --project (default: current directory).
@@ -97,6 +101,8 @@ pub struct Options {
     pub particle_2d_budgets: Budgets,
     pub audio_report: Option<PathBuf>,
     pub audio_capture: Option<PathBuf>,
+    pub audio_capture_actions: Option<PathBuf>,
+    pub audio_capture_report: Option<PathBuf>,
     pub camera_follow_lifecycle_check: bool,
     pub clicks: Vec<Vec2>,
     pub event_script: Option<PathBuf>,
@@ -159,6 +165,8 @@ impl Options {
             particle_2d_budgets: Budgets::default(),
             audio_report,
             audio_capture: None,
+            audio_capture_actions: None,
+            audio_capture_report: None,
             camera_follow_lifecycle_check: false,
             clicks: Vec::new(),
             event_script: None,
@@ -216,12 +224,20 @@ impl Options {
                 "--sprite-skin-report" => options.sprite_skin_report = Some(value()?.into()),
                 "--animator-step-events" => options.animator_step_events = Some(value()?.into()),
                 "--canvas-sprite-swap-report" => options.canvas_sprite_swap_report = Some(value()?.into()),
-                "--animator-blend-tree-1d-trace" => {
+                "--animator-blend-tree-1d-trace" | "--animator-blend-tree-2d-directional-trace" => {
                     let dir = value()?;
                     if dir.is_empty() || options.animator_blend_tree_1d_trace.is_some() { return Err(format!("{flag} requires one output directory")); }
                     options.animator_blend_tree_1d_trace = Some(dir.into());
                 }
                 "--audio-report" => options.audio_report = Some(value()?.into()),
+                "--audio-capture-actions" | "--audio-capture-report" => {
+                    let path = PathBuf::from(value()?);
+                    let slot = if flag == "--audio-capture-actions" { &mut options.audio_capture_actions } else { &mut options.audio_capture_report };
+                    if slot.is_some() || !path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("json")) {
+                        return Err(format!("{flag} requires one JSON file"));
+                    }
+                    *slot = Some(path);
+                }
                 "--headless-audio-capture" => {
                     let path = PathBuf::from(value()?);
                     if !path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("wav")) {
@@ -361,6 +377,14 @@ impl Options {
             }
             frames = Some(crate::animated_tiles_report::LAST_STEP);
             output_dir = None;
+        }
+        if options.audio_capture_actions.is_some() || options.audio_capture_report.is_some() {
+            let (Some(wav), Some(actions), Some(report)) = (&options.audio_capture, &options.audio_capture_actions, &options.audio_capture_report) else {
+                return Err("--audio-capture-actions and --audio-capture-report must be used together with --headless-audio-capture".into());
+            };
+            if [(wav, actions), (wav, report), (actions, report)].into_iter().any(|(a, b)| me_project::same_absolute_path(a, b)) {
+                return Err("audio capture WAV, actions and report must use distinct paths".into());
+            }
         }
         if options.audio_capture.is_some() && (options.has_replay_output() || output_dir.is_some() || explicit_viewport
             || warmup.is_some() || samples.is_some() || options.replay_step.is_some() || options.no_gpu_timestamps
@@ -647,6 +671,21 @@ mod tests {
         ] {
             assert!(parse(args).is_err(), "accepted {args:?}");
         }
+    }
+
+    #[test]
+    fn fixed_step_audio_capture_pairs_distinct_json_paths() {
+        let capture = ["--headless-audio-capture", "take.wav"];
+        let actions = ["--audio-capture-actions", "actions.json"];
+        let report = ["--audio-capture-report", "report.json"];
+        let options = parse(&[capture, actions, report].concat()).unwrap().unwrap();
+        assert!(options.is_headless());
+        assert_eq!(options.audio_capture_actions, Some("actions.json".into()));
+        assert_eq!(options.audio_capture_report, Some("report.json".into()));
+        assert!(parse(&[actions, report].concat()).is_err());
+        assert!(parse(&[capture, actions].concat()).is_err());
+        assert!(parse(&[capture, report].concat()).is_err());
+        assert!(parse(&[capture, actions, ["--audio-capture-report", "./actions.json"]].concat()).is_err());
     }
 
     #[test]

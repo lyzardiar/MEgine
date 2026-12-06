@@ -71,12 +71,15 @@ impl EditorInputController {
     }
 
     pub(crate) fn handle_window_focus_lost(&mut self, state: &mut EditorState, app: &mut App) {
+        crate::state::audio::overlay::gizmos::finish(state, app, false);
+        crate::state::audio::overlay::gizmos::pointer_left(state);
         state.input_actions.focus_lost();
         state.mixer.finish_drag(true, app, state.is_playing);
         crate::canvas_layout_actions::aspect::cancel_ratio(state);
         crate::inspector_canvas_control_actions::cancel_softness_draft(state);
         if crate::canvas_layout_actions::aspect::picked(state) { state.close_menus(); }
         crate::polygon_vertices::blur(state);
+        crate::inspector_panel::line_renderer_2d::scene::blur(state);
         crate::inspector_camera_stack_2d::cancel(state);
         crate::inspector_virtual_camera_2d::reset(state);
         if crate::inspector_panel::trail::blur(state, app) { self.active_drag = None; }
@@ -101,7 +104,7 @@ impl EditorInputController {
         crate::particle_preview::input::window_blur(&mut state.particle_preview);
         state.tile_brush.cancel("Window lost focus");
         self.cancel_scene_handles(state, app);
-        if crate::inspector_camera_follow_2d::picker::is_open(state) || crate::sprite_importer::normal_map::picker_open(state) { state.close_menus(); }
+        if crate::render_texture_actions::is_open(state) || crate::inspector_camera_follow_2d::picker::is_open(state) || crate::sprite_importer::normal_map::picker_open(state) { state.close_menus(); }
         self.tile_brush_pointer_left(state);
         self.cancel_sprite_asset_drag(state);
         self.cancel_sprite_preview_drag(state);
@@ -117,7 +120,9 @@ impl EditorInputController {
     }
 
     pub(crate) fn handle_window_cursor_left(&mut self, state: &mut EditorState, app: &mut App) {
+        crate::state::audio::overlay::gizmos::pointer_left(state);
         crate::polygon_vertices::blur(state);
+        crate::inspector_panel::line_renderer_2d::scene::blur(state);
         crate::inspector_camera_stack_2d::cancel(state);
         crate::inspector_virtual_camera_2d::reset(state);
         if crate::inspector_panel::trail::dragging(state) || matches!(state.color_target, Some(crate::state::ColorTarget::Trail(_)))

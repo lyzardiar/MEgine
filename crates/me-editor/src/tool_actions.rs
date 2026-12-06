@@ -437,7 +437,7 @@ fn handle_animator_dynamic_command(name: &str, state: &mut EditorState, app: &mu
                 match name {
                     "AnimAddStateBtn" => {
                         let idx = ctrl.states.len() + 1;
-                        ctrl.states.push(AnimatorStateNode { name: format!("State_{idx}"), motion: format!("Clips/Motion_{idx}.anim"), motion_2d: None, blend_tree_1d: None,
+                        ctrl.states.push(AnimatorStateNode { name: format!("State_{idx}"), motion: format!("Clips/Motion_{idx}.anim"), motion_2d: None, blend_tree_1d: None, blend_tree_2d_directional: None,
                             speed: 1.0, duration: 1.0, looping: true, position: [260.0 + (idx as f32 * 28.0) % 240.0, 220.0], bob_amp: 0.08, spin_deg: 20.0 });
                         state.tools.anim_selected = AnimatorSelection::State(ctrl.states.len() - 1);
                     }

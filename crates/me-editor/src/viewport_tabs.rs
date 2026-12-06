@@ -83,6 +83,7 @@ pub fn build_scene_pane(
     crate::scene_skin2d_overlay::draw(tree, vp, app, state, [w, vp_h]);
     crate::canvas_nav_gizmos::draw(tree, vp, app, state, me_ui::UiRect { x: 0.0, y: 0.0, width: w, height: vp_h }, tools_h == 0.0);
     crate::polygon_vertices::draw(tree, vp, app, state, [w, vp_h], state.selected.is_some_and(|entity| composite.suppressed.contains(&entity)));
+    crate::inspector_panel::line_renderer_2d::scene::draw(tree, vp, app, state, [w, vp_h]);
     if tools_h == 0.0 { build_scene_tools(tree, vp, app.world.resource::<ExtractedScene>(), state, w, runtime); }
     if !state.scene_is_2d { build_orientation_gizmo(tree, vp, state, w, if tools_h > 0.0 { 10.0 } else { 50.0 }); }
     if state.sprite_drop_hint {
@@ -259,7 +260,7 @@ fn build_no_camera_card(tree: &mut UiTree, state: &EditorState, pane_w: f32, are
     warning
 }
 
-fn build_vp_breadcrumb(tree: &mut UiTree, state: &EditorState, width: f32) -> UiNodeId {
+pub(crate) fn build_vp_breadcrumb(tree: &mut UiTree, state: &EditorState, width: f32) -> UiNodeId {
     let crumb = kit::row(tree, "SceneBreadcrumb", CRUMB_H, 5.0, [14.0, 8.0]);
     let path = if state.scene_is_2d {
         let label = if width < SCENE_STACKED_W { "● Clip" } else { "● Mask Clip" };

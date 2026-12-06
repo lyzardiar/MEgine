@@ -41,6 +41,7 @@ mod particles_3d_report;
 mod polygon_collider_replay;
 mod sprite_mask_evidence;
 mod sprite_swap_replay;
+mod line_renderer_2d_evidence;
 mod trail_evidence;
 mod script_execution_priority;
 mod scene_switch;
@@ -171,6 +172,7 @@ fn spawn_demo(app: &mut App) {
     let rot = Quat::from_rotation_y(0.55) * Quat::from_rotation_x(-0.35);
     app.world.spawn((
         Camera3D::default(),
+        me_audio::AudioListener::default(),
         LocalTransform::from_trs(eye, rot, Vec3::ONE),
         WorldTransform::IDENTITY,
     ));
@@ -487,6 +489,9 @@ fn run() -> me_project::Result<()> {
     if let Some(result) = sprite_swap_replay::run_if_requested(&args) {
         return result.map_err(|error| ProjectError::new("SpritePartReplayFailed", error));
     }
+    if let Some(result) = line_renderer_2d_evidence::run_if_requested(&args) {
+        return result.map_err(|error| ProjectError::new("LineRenderer2DVerificationFailed", error));
+    }
     if let Some(result) = trail_evidence::run_if_requested(&args) {
         return result.map_err(|error| ProjectError::new("TrailRenderer2DVerificationFailed", error));
     }
@@ -549,7 +554,8 @@ fn run() -> me_project::Result<()> {
         Err(err) => return publish_failure(&mut reporter, err),
     };
     if let Some(output) = &options.audio_capture {
-        let result = audio_capture::run(&mut app, &project, script_entry, output, options.frames);
+        let trace = options.audio_capture_actions.as_deref().zip(options.audio_capture_report.as_deref());
+        let result = audio_capture::run(&mut app, &project, script_entry, output, options.frames, trace);
         end_player_session(&mut app);
         return match result {
             Ok(()) => reporter.ready(),

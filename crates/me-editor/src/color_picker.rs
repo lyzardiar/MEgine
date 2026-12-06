@@ -32,6 +32,7 @@ pub fn current_color(app: &App, state: &EditorState) -> [f32; 4] {
     match &state.color_target {
         Some(ColorTarget::GraphicEffect(kind)) => crate::inspector_graphic_effects::color(state, app, *kind),
         Some(ColorTarget::Trail(field)) => crate::inspector_panel::trail::color(state, app, *field),
+        Some(ColorTarget::LineRenderer2D) => crate::inspector_panel::line_renderer_2d::color(state),
         Some(ColorTarget::RuleTileTint) => crate::rule_tile_actions::draft(state).map_or([1.0; 4], |draft| draft.author.tint),
         Some(ColorTarget::TileTint) => crate::inspector_panel::tile_inspector_actions::draft(state).map_or([1.0; 4], |draft| draft.asset.tint),
         Some(ColorTarget::ScriptField { .. }) => crate::inspector_panel::script_actions::color(state, app),
@@ -71,6 +72,7 @@ pub fn current_color(app: &App, state: &EditorState) -> [f32; 4] {
 }
 
 pub fn apply_color(app: &mut App, state: &mut EditorState, rgba: [f32; 4]) {
+    if state.color_target == Some(ColorTarget::LineRenderer2D) { crate::inspector_panel::line_renderer_2d::stage_color(state, rgba); return; }
     if matches!(state.color_target, Some(ColorTarget::Trail(_))) { crate::inspector_panel::trail::stage_color(state, rgba); return; }
     if matches!(state.color_target, Some(ColorTarget::GraphicEffect(_))) { crate::inspector_graphic_effects::stage_color(state, app, rgba); return; }
     if crate::inspector_particle_2d::color_target(state) { crate::inspector_particle_2d::stage_color(state, rgba); return; }
@@ -139,7 +141,7 @@ pub fn apply_color(app: &mut App, state: &mut EditorState, rgba: [f32; 4]) {
                         else { set_button_focus_color(app, state, e, rgba); }
                         return;
                     }
-                    if target.is_input() || matches!(target, crate::canvas_color::CanvasColor::Standard(_)) {
+                    if target.transactional() {
                         set_input_color(app, state, e, target, rgba);
                         return;
                     }
@@ -165,14 +167,15 @@ pub fn apply_color(app: &mut App, state: &mut EditorState, rgba: [f32; 4]) {
 pub(crate) fn begin_input_color_drag(app: &App, state: &mut EditorState) {
     if let Some(ColorTarget::Canvas(target)) = state.color_target && let Some(e) = state.inspected_entity() {
         if target == crate::canvas_color::CanvasColor::Focus { state.canvas_nav.focus_color = Some((e, target.get(&app.world, e))); }
-        else if target.is_input() || matches!(target, crate::canvas_color::CanvasColor::Standard(_)) { state.canvas_controls.color_drag = Some((e, target, target.get(&app.world, e))); }
+        else if target.transactional() && color_editable(state, target, e) { state.canvas_controls.color_drag = Some((e, target, target.get(&app.world, e))); }
     }
 }
 
 pub(crate) fn cancel_linked_color_drag(app: &mut App, state: &mut EditorState) -> bool {
     let owner = state.canvas_nav.focus_color.as_ref().map(|(entity, _)| *entity)
         .or_else(|| state.canvas_controls.color_drag.as_ref().map(|(entity, _, _)| *entity));
-    if owner.is_some_and(|entity| app.world.get::<me_scene::PrefabInstanceNode>(entity).is_some()) {
+    if owner.is_some_and(|entity| app.world.get::<me_scene::PrefabInstanceNode>(entity).is_some())
+        || state.canvas_controls.color_drag.is_some_and(|(_, target, _)| matches!(target, crate::canvas_color::CanvasColor::DropZone(_))) {
         return finish_input_color_drag(app, state, false);
     }
     false
@@ -200,11 +203,18 @@ fn set_button_focus_color(app: &mut App, state: &mut EditorState, e: me_ecs::Ent
     }
 }
 
+fn color_editable(state: &EditorState, target: crate::canvas_color::CanvasColor, e: me_ecs::Entity) -> bool {
+    !matches!(target, crate::canvas_color::CanvasColor::DropZone(_)) || crate::inspector_drag_drop_actions::editable(state, e)
+}
+
 fn set_input_color(app: &mut App, state: &mut EditorState, e: me_ecs::Entity, target: crate::canvas_color::CanvasColor, color: [f32; 4]) {
     use crate::canvas_color::CanvasColor;
+    if !color_editable(state, target, e) { return; }
     if state.canvas_controls.color_drag.is_some() {
         target.set(&mut app.world, e, color);
     } else if let CanvasColor::Standard(target) = target {
+        target.commit(state, app, e, color);
+    } else if let CanvasColor::DropZone(target) = target {
         target.commit(state, app, e, color);
     } else if target.get(&app.world, e) != color && let Some(mut field) = app.world.get::<me_scene::UiInputField>(e).cloned() {
         match target { CanvasColor::InputNormal => field.normal_color = color, CanvasColor::InputFocused => field.focused_color = color, _ => field.disabled_color = color }
@@ -227,7 +237,8 @@ pub fn attach_color_picker(
     let numeric_channels = graphic_effect || trail;
     let w = if particle || trail { (win[0] - 16.0).clamp(176.0, 248.0) } else { 248.0 };
     let rgb_only = state.color_target == Some(ColorTarget::Canvas(crate::canvas_color::CanvasColor::Light2D));
-    let h = if numeric_channels { 296.0 } else if particle { 264.0 } else if rgb_only { 206.0 } else { 232.0 };
+    let line = state.color_target == Some(ColorTarget::LineRenderer2D);
+    let h = if numeric_channels { 296.0 } else if particle || line { 264.0 } else if rgb_only { 206.0 } else { 232.0 };
     let x = (anchor.x - w - 8.0).max(8.0).min(win[0] - w - 8.0);
     let y = anchor.y.clamp(44.0, (win[1] - h - 28.0).max(44.0));
 
@@ -266,6 +277,7 @@ pub fn attach_color_picker(
         Some(ColorTarget::TileTint) => "Tile Tint · Linear RGBA",
         Some(ColorTarget::ScriptField { .. }) => "Color · Script Field",
         Some(ColorTarget::Trail(_) | ColorTarget::ParticleStart | ColorTarget::ParticleGradient) => "Linear RGBA",
+        Some(ColorTarget::LineRenderer2D) => "Color · sRGB",
         Some(ColorTarget::Canvas(_)) | None => "Color",
     };
     let hex_str = format!(
@@ -381,6 +393,7 @@ pub fn attach_color_picker(
 
     if graphic_effect { crate::inspector_graphic_effects::picker_footer(tree, pop, state, w); }
     if trail { crate::inspector_panel::trail::color_footer(tree, pop, state); }
+    if line { crate::inspector_panel::line_renderer_2d::color_footer(tree, pop, state); }
     if particle { crate::inspector_particle_2d::color_actions(tree, state, pop); }
     tree.add_child(root, pop);
 }

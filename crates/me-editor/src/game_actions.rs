@@ -59,6 +59,10 @@ impl GameActions {
         world.get_resource::<ScriptActionState>().is_some_and(|state| state.evaluator().rebind_owns_input())
     }
 
+    pub(crate) fn conflict_owns_escape(&self, world: &World) -> bool {
+        world.get_resource::<ScriptActionState>().is_some_and(|state| state.evaluator().rebind_owns_escape())
+    }
+
     pub(crate) fn set_enabled(&mut self, world: &mut World, enabled: bool) {
         self.begin(world);
         let was_active = self.route.is_active();

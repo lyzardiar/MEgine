@@ -24,6 +24,8 @@ pub(crate) struct Presentation {
     primary_touch: Option<u64>,
     audio_retry_attempted: bool,
     pub format: wgpu::TextureFormat,
+    render_textures: me_ui_bridge::render_texture::RenderTextureFrame,
+    render_texture_index: me_asset::RenderTextureAssetIndex,
 }
 
 impl Presentation {
@@ -44,6 +46,8 @@ impl Presentation {
         let entry = (!boot.project.script_entry.is_empty()).then(|| boot.project.script_entry.clone());
         let vfs = Arc::new(vfs.clone());
         session::restore(&mut app.world, &vfs, &boot.index.startup_scene)?;
+        let render_texture_index = me_asset::RenderTextureAssetIndex::from_vfs(&vfs, &paths).map_err(|error| scene_error(error.to_string()))?;
+        me_ui_bridge::render_texture::validate_player(&mut app.world, &render_texture_index).map_err(scene_error)?;
         crate::audio::bind(&mut app.world, &boot, apk)?;
         me_audio::begin_play_session(&mut app.world);
         session::begin(&mut app.world, Arc::clone(&vfs), &paths, &boot.index.startup_scene, entry)?;
@@ -56,7 +60,7 @@ impl Presentation {
         tracing::info!(stage = "sprite_upload", "Android startup progress");
         let sprites = load_sprites(&mut app.world, &mut renderer, vfs, &paths, boot.texture_payload).map_err(scene_error)?;
         Ok(Self { app, gpu, renderer, atlas, sprites, primitives: Vec::new(), contacts: BTreeSet::new(), primary_touch: None,
-            audio_retry_attempted: false, format })
+            audio_retry_attempted: false, format, render_textures: Default::default(), render_texture_index })
     }
 
     pub fn draw(&mut self, target: FrameTarget<'_>, dpr: f32, dt: Option<f32>) {
@@ -77,6 +81,11 @@ impl Presentation {
             _ => {}
         }
         let viewport = CanvasViewport::from_target(size[0], size[1], dpr);
+        let frame = self.app.world.resource::<me_app::Time>().frame_count;
+        let scene = self.app.world.resource::<ExtractedScene>().clone();
+        let sprites = &self.sprites;
+        self.render_textures.prepare(&mut self.app.world, &scene, &mut self.renderer, &self.gpu, &mut self.atlas,
+            |guid, path, slice_id| sprites.get(&SpriteReference { guid, path: path.into(), slice_id }).copied(), &self.render_texture_index, frame, true, None, viewport);
         let view = CanvasView::from_extracted(1, viewport, self.app.world.resource::<ExtractedScene>(), limit);
         self.app.world.resource_scope(|world, mut canvas: Mut<CanvasRuntime>| { canvas.layout_frame(world, view); });
         let canvas = self.app.world.resource::<CanvasRuntime>();
@@ -129,7 +138,11 @@ impl Presentation {
         self.audio().pause_session();
     }
 
-    pub fn release_frame_targets(&mut self) { self.renderer.release_frame_targets(); }
+    pub fn release_frame_targets(&mut self) {
+        self.renderer.release_frame_targets();
+        self.renderer.suspend_render_textures();
+        self.render_textures.invalidate();
+    }
 
     pub fn trim(&mut self) {
         self.primitives.shrink_to_fit();

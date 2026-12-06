@@ -92,6 +92,7 @@ pub enum ScriptRuntimeCommand {
     LightShadows2D(bool),
     ButtonInteractable(bool),
     TextColor([f32; 4]),
+    ImageColor([f32; 4]),
     GridColumns(u32),
     GridSpacing([f32; 2]),
     CanvasInputEnabled(bool),
@@ -122,30 +123,56 @@ pub struct ScriptInputSample {
     pub gamepads: Vec<(GamepadId, GamepadState)>,
 }
 
-/// Post-Canvas game input. Edges survive render-only frames and are consumed once by a fixed step.
+/// Post-Canvas input with independent edge consumption for frame and fixed updates.
 #[derive(Resource, Default)]
-pub struct ScriptGameInput(ScriptInputSample);
+pub struct ScriptGameInput {
+    frame: ScriptInputSample,
+    fixed: ScriptInputSample,
+    in_fixed_update: bool,
+}
 
 impl ScriptGameInput {
-    pub fn submit(&mut self, mut next: ScriptInputSample) {
-        for &key in &self.0.keys_pressed {
+    pub fn submit(&mut self, next: ScriptInputSample) {
+        Self::merge(&mut self.frame, next.clone());
+        Self::merge(&mut self.fixed, next);
+    }
+
+    fn merge(previous: &mut ScriptInputSample, mut next: ScriptInputSample) {
+        for &key in &previous.keys_pressed {
             if !next.keys_pressed.contains(&key) { next.keys_pressed.push(key); }
         }
         for (id, state) in &mut next.gamepads {
-            if let Some((_, previous)) = self.0.gamepads.iter().find(|(old_id, _)| old_id == id) {
-                for button in PAD_BUTTONS.into_iter().filter(|&button| previous.just_pressed.contains(button)) {
+            if let Some((_, old_state)) = previous.gamepads.iter().find(|(old_id, _)| old_id == id) {
+                for button in PAD_BUTTONS.into_iter().filter(|&button| old_state.just_pressed.contains(button)) {
                     state.just_pressed.insert(button);
                 }
             }
         }
-        self.0 = next;
+        *previous = next;
     }
 
-    pub(crate) fn sample(&self) -> &ScriptInputSample { &self.0 }
+    pub(crate) fn sample(&self) -> &ScriptInputSample {
+        if self.in_fixed_update { &self.fixed } else { &self.frame }
+    }
 
     pub fn consume_edges(&mut self) {
-        self.0.keys_pressed.clear();
-        for (_, state) in &mut self.0.gamepads { state.begin_frame(); }
+        Self::clear_edges(&mut self.frame);
+        Self::clear_edges(&mut self.fixed);
+    }
+
+    pub(crate) fn begin_fixed_update(&mut self) { self.in_fixed_update = true; }
+
+    pub(crate) fn end_fixed_update(&mut self) {
+        Self::clear_edges(&mut self.fixed);
+    }
+
+    pub(crate) fn begin_frame_update(&mut self) { self.in_fixed_update = false; }
+
+    pub(crate) fn end_frame_update(&mut self) { Self::clear_edges(&mut self.frame); }
+
+    fn clear_edges(sample: &mut ScriptInputSample) {
+        sample.keys_pressed.clear();
+        for (_, state) in &mut sample.gamepads { state.begin_frame(); }
     }
 }
 
@@ -229,6 +256,7 @@ pub(crate) fn parse_runtime_write<'js>(ctx: &Ctx<'js>, op: &str, value: Value<'j
         "setLightShadows2D" => LightShadows2D(boolean(&value)?),
         "setButtonInteractable" => ButtonInteractable(boolean(&value)?),
         "setTextColor" => TextColor(finite_vector::<4>(ctx, value, "non-finite text color")?.map(|component| component.clamp(0.0, 1.0))),
+        "setImageColor" => ImageColor(finite_vector::<4>(ctx, value, "non-finite image color")?.map(|component| component.clamp(0.0, 1.0))),
         "setGridColumns" => GridColumns(u32::from_js(ctx, value)?),
         "setGridSpacing" => GridSpacing(finite_vector::<2>(ctx, value, "non-finite grid spacing")?),
         "setCanvasInputEnabled" => CanvasInputEnabled(boolean(&value)?),

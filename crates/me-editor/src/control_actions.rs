@@ -101,6 +101,7 @@ pub(crate) fn inspect_asset(state: &mut EditorState, path: PathBuf) {
     crate::rule_tile_actions::inspect(state, &path);
     crate::rule_tile_variant::inspect(state, &path);
     crate::sprite_atlas_ui::inspect(state, &path);
+    crate::render_texture_actions::inspect(state, &path);
     crate::sprite_importer::inspect(state, &path);
     crate::inspector_skin2d::inspect(state, &path);
     if state.selected_asset.as_ref() != Some(&path) && crate::inspector_skinned_3d::is_model(&path) { state.insp_scroll = 0.0; }
@@ -131,7 +132,8 @@ pub fn handle_unity_command(
     app: &mut App,
     mut renderer: Option<&mut SceneRenderer>,
 ) -> bool {
-    if crate::inspector_panel::trail::command(name, state, app) || crate::inspector_graphic_effects::command(name, state, app) { return true; }
+    if crate::render_texture_actions::command(name, state, app) { return true; }
+    if crate::inspector_panel::line_renderer_2d::command(name, state, app) || crate::inspector_panel::trail::command(name, state, app) || crate::inspector_graphic_effects::command(name, state, app) { return true; }
     if crate::sprite_draft_leave::command(name, state, app, renderer.as_deref_mut()) || crate::sprite_draft_leave::guard_command(name, state) { return true; }
     if crate::script_debug_ui::command(state, name) || crate::sprite_importer::tile_normal::command(state, name) { return true; }
     if crate::inspector_panel::prefab::prefab_ops::click(name, state, app) { return true; }
@@ -410,7 +412,7 @@ pub fn handle_unity_command(
         "CreateLightBtn" => state.spawn_gameobject("point_light", None, app),
         "CreateSpotLightBtn" => state.spawn_gameobject("spot_light", None, app),
         "CreateCameraBtn" => state.spawn_gameobject("camera", None, app),
-        "CreateAudioBtn" => state.spawn_gameobject("audio_source", None, app),
+        "CreateAudioBtn" => audio::actions::create_source_from_menu(state, app),
         "CreateAudioListenerBtn" => state.spawn_gameobject("audio_listener", None, app),
         "CreateTimelineDirectorBtn" => state.spawn_gameobject("timeline_director", None, app),
         "AlignWithViewBtn" => state.align_selected_with_view(app),

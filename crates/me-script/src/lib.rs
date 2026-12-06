@@ -8,6 +8,7 @@ pub use action_input::ScriptActionState;
 mod anim_events;
 pub use anim_events::*;
 mod canvas_controls;
+pub mod virtual_list_api;
 mod canvas_group;
 pub mod localization_api;
 pub mod codegen;
@@ -99,6 +100,8 @@ pub use joints_3d_host::{ScriptFixedJoint3D, ScriptHingeJoint3D, ScriptJoint3DCo
 pub use schema::{ScriptFieldSchema, ScriptFieldStatus, ScriptFieldType, ScriptSchema, is_valid_script_field_name};
 #[cfg(not(target_arch = "wasm32"))]
 pub use schema::{ScriptSchemaCache, query_script_schema};
+mod drag_drop;
+pub use drag_drop::*;
 pub use session::{ScriptPreflightError, ScriptSessionMode, ScriptSessionOptions, ScriptSessionStartError, begin_play_session, call_canvas_action, call_canvas_input, call_canvas_entity_click, call_canvas_entity_value, call_canvas_global_callback, call_canvas_global_input, call_canvas_global_value, dispatch_canvas_click, drain_canvas_value_events, end_play_session, preflight, sync_canvas_value_session, sync_play_session};
 pub use session::dispatch_canvas_link_click;
 pub use session::{PreparedPlaySession, prepare_play_session};
@@ -196,6 +199,7 @@ pub struct ScriptPhysicsEvents;
 pub struct ScriptTeardownTrace;
 
 pub fn script_fixed_update_system(world: &mut World) {
+    if let Some(mut input) = world.get_resource_mut::<ScriptGameInput>() { input.begin_fixed_update(); }
     with_host(world, |host, world| {
         if let Some(session) = &mut host.session {
             #[cfg(not(target_arch = "wasm32"))]
@@ -203,7 +207,7 @@ pub fn script_fixed_update_system(world: &mut World) {
             session.fixed_update(world, &mut host.vm, &mut host.diagnostics);
         }
     });
-    if let Some(mut input) = world.get_resource_mut::<ScriptGameInput>() { input.consume_edges(); }
+    if let Some(mut input) = world.get_resource_mut::<ScriptGameInput>() { input.end_fixed_update(); }
 }
 
 fn script_physics_events_system(world: &mut World) {
@@ -214,6 +218,7 @@ fn script_physics_events_system(world: &mut World) {
 
 /// Exclusive ECS system executing slot updates, then the optional legacy POD batch.
 pub fn script_update_system(world: &mut World) {
+    if let Some(mut input) = world.get_resource_mut::<ScriptGameInput>() { input.begin_frame_update(); }
     with_host(world, |host, world| {
         if let Some(session) = &mut host.session {
             host.last_metrics = session.update(world, &mut host.vm, &mut host.diagnostics);
@@ -225,6 +230,7 @@ pub fn script_update_system(world: &mut World) {
             }
         }
     });
+    if let Some(mut input) = world.get_resource_mut::<ScriptGameInput>() { input.end_frame_update(); }
 }
 
 pub struct ScriptPlugin;
@@ -370,3 +376,5 @@ mod tests {
 }
 mod scene_switch;
 pub use scene_switch::{ActiveRuntimeScene, SceneSwitchQueue, SceneSwitchTarget};
+mod render_texture;
+pub use render_texture::{RenderTextureIdentifier, RenderTextureResizes, RenderTextureSizes};

@@ -28,6 +28,7 @@ pub(crate) struct ControlUi {
     pub(crate) sprite_mask: crate::inspector_sprite_mask::EditorUi,
     pub mask_drag_side: Option<usize>,
     pub(crate) mask_drag: std::cell::Cell<Option<crate::inspector_2d::inspector_ui_mask_actions::UiMaskCutoffDragSession>>,
+    pub(crate) drag_drop_alpha: std::cell::Cell<Option<crate::inspector_drag_drop_actions::AlphaDrag>>,
     pub(crate) mask_number_owner: std::cell::Cell<Option<Entity>>,
     pub(crate) mask_softness_drag: std::cell::RefCell<Option<actions::ScalarDrag>>,
     pub(crate) mask_flash: Option<(Entity, std::time::Instant)>,
@@ -99,6 +100,8 @@ pub(crate) fn attach_tooltip(tree: &mut UiTree, root: UiNodeId, app: &App, state
         "Mask Aperture · Show pass-through and the Scene ray probe (Alt+M)".into()
     } else if id == crate::canvas_nav_actions::FLOW {
         "Nav Flow · Show Canvas navigation in Scene 2D".into()
+    } else if let Some(tip) = crate::inspector_virtual_list::hover_tip(&app.world, state, id) {
+        tip
     } else if let Some((bits, _)) = id.strip_prefix("EntityRow_").map(|row| row.split_once("::").unwrap_or((row, "")))
         && let Some(entity) = bits.parse::<u64>().ok().and_then(Entity::try_from_bits)
         && let Some(&mask) = app.world.get::<me_scene::UiMask>(entity)

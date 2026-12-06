@@ -34,6 +34,7 @@ pub fn attach_active_popover(
     win_w: f32,
     win_h: f32,
 ) {
+    if crate::render_texture_actions::is_open(state) { return crate::render_texture_actions::attach(tree, root, state, [win_w, win_h]); }
     if crate::localization_ui::attach_picker(tree, root, state, app, [win_w, win_h]) { return; }
     if crate::inspector_font_ui::picker::active(state) { return crate::inspector_font_ui::picker::attach(tree, root, state, app, win_w, win_h); }
     if crate::font_importer::attach(tree, root, state, win_w, win_h) { return; }
@@ -84,6 +85,10 @@ pub fn attach_active_popover(
         OpenMenu::CanvasPicker if matches!(state.canvas_picker.as_deref(), Some(crate::inspector_panel::trail::MENU | crate::inspector_panel::trail::LAYER)) => {
             let id = state.canvas_picker.as_deref().unwrap();
             (id, crate::inspector_panel::trail::popup_entries(state, app, id))
+        }
+        OpenMenu::CanvasPicker if matches!(state.canvas_picker.as_deref(), Some(crate::inspector_panel::line_renderer_2d::MENU | crate::inspector_panel::line_renderer_2d::LAYER)) => {
+            let id = state.canvas_picker.as_deref().unwrap();
+            (id, crate::inspector_panel::line_renderer_2d::popup_entries(state, app, id))
         }
         OpenMenu::CanvasPicker => {
             let picker = state.canvas_picker.as_deref().unwrap_or("");
@@ -361,6 +366,7 @@ pub fn attach_active_popover(
                 Some(ColorTarget::Canvas(target)) => target.trigger(),
                 Some(ColorTarget::GraphicEffect(kind)) => kind.color(),
                 Some(ColorTarget::Trail(field)) => field.id(),
+                Some(ColorTarget::LineRenderer2D) => crate::inspector_panel::line_renderer_2d::COLOR,
                 Some(ColorTarget::Timeline2dRgb) => "Btn_Tl2dRgb",
                 Some(ColorTarget::ScriptField { .. }) => script_anchor.as_deref().unwrap_or("InspectorBody"),
                 Some(ColorTarget::ParticleStart) => "Particle2DStartColor",
@@ -481,6 +487,7 @@ pub(crate) fn add_component_entries(state: &EditorState, app: &App) -> Vec<MenuE
     use crate::inspector_panel::trail;
     let mut entries = build_component_menu_tree(state, app, state.inspected_entity().is_some());
     entries.push(trail::add_entry(state, app));
+    entries.push(crate::inspector_panel::line_renderer_2d::add_entry(state, app));
     let mut results = trail::search_entries(state, entries);
     let query = trail::search_label(state);
     results.insert(0, item(trail::SEARCH, Some(ic::SEARCH), if query.is_empty() { "Search components" } else { query }, ""));
@@ -583,7 +590,7 @@ fn audio_component_menu(app: &App, state: &EditorState, target: Option<me_ecs::E
     let added = [target.is_some_and(|e| audio::actions::source(app, e).is_some()), target.is_some_and(|e| app.world.get::<me_audio::AudioListener>(e).is_some())];
     let entries = [("AddComp_AudioSrc", ic::MUSIC, "Audio Source"), ("AddComp_AudioLst", ic::BELL, "Audio Listener")];
     submenu("audio", Some(ic::MUSIC), "Audio", entries.into_iter().zip(added).map(|((id, icon, label), added)| {
-        let detail = if target.is_none() { "Select a GameObject first" } else if added { "Already added" } else { "" };
+        let detail = if state.is_playing { "Read-only while playing" } else if target.is_none() { "Select a GameObject first" } else if added { "Already added" } else { "" };
         item_ex(id, Some(icon), label, detail, target.is_some() && !added && !state.is_playing, false)
     }).collect())
 }

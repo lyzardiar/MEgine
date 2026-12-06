@@ -1,5 +1,7 @@
 //! Windowless acceptance through Editor Play, Game capture, Canvas and scripts.
 
+mod feedback;
+
 use crate::controls::EditorInputController;
 use crate::keyboard::EditorKeyInput;
 use crate::state::{EditorState, FocusPanel};
@@ -25,9 +27,13 @@ pub(crate) fn run_if_requested(args: &[String]) -> Option<VerifyResult> {
     let index = args.iter().position(|arg| arg == "--verify-input-actions")?;
     Some((|| {
         require(args.iter().any(|arg| arg == "--nographics"), "--verify-input-actions requires --nographics")?;
-        let output = args.get(index + 1).filter(|arg| !arg.starts_with("--")).ok_or("--verify-input-actions requires an output directory")?;
+        let output = args.get(index + 1).filter(|arg| !arg.starts_with("--")).ok_or("--verify-input-actions requires an output directory")?.clone();
         let size = [dimension(args, "--width", 1280)?, dimension(args, "--height", 720)?];
-        verify(Path::new(output), size)
+        let capture = args.iter().any(|arg| arg == "--capture-input-actions-ui");
+        let authoring_only = args.iter().any(|arg| arg == "--input-actions-authoring-only");
+        std::thread::Builder::new().name("input-actions-verification".into()).stack_size(8 * 1024 * 1024)
+            .spawn(move || verify(Path::new(&output), size, capture, authoring_only).map_err(|error| error.to_string()))?
+            .join().map_err(|_| "Input Actions verification panicked")?.map_err(Into::into)
     })())
 }
 
@@ -37,20 +43,28 @@ fn dimension(args: &[String], flag: &str, default: u32) -> VerifyResult<u32> {
         .ok_or_else(|| format!("{flag} requires a positive integer").into())
 }
 
-fn verify(output: &Path, size: [u32; 2]) -> VerifyResult {
+fn verify(output: &Path, size: [u32; 2], capture_ui: bool, authoring_only: bool) -> VerifyResult {
+    let run = output.join(format!("run-{}-{}", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_nanos()));
+    let checks = [
+        ("IAB-01", crate::state::input_actions_editor::checks::iab_01(&run.join("iab-01"), capture_ui)),
+        ("IAB-12", crate::state::input_actions_editor::checks::iab_12(&run.join("iab-12"), capture_ui)),
+    ];
+    let lines: Vec<_> = checks.iter().map(|(id, result)| match result {
+        Ok(line) => line.clone(),
+        Err(error) => format!("{id} FAIL {error}"),
+    }).collect();
+    let report = run.join("editor-authoring.txt");
+    fs::write(&report, lines.join("\n"))?;
+    for line in lines { println!("{line}"); }
+    require(checks.iter().all(|(_, result)| result.is_ok()), format!("Authoring checks failed. See {}", report.display()))?;
+    if authoring_only { return Ok(()); }
+
     let source = Path::new(PACK);
     let frames = load_action_acceptance(&source.join("repros/action-truth.ron"))?;
     let ids: Vec<_> = frames.iter().flat_map(|frame| frame.checks.iter().map(|check| check.id.as_str())).collect();
     require(ids == (1..=18).map(|frame| format!("F{frame:02}")).collect::<Vec<_>>(), "Expected fixed F01 through F18 checkpoints")?;
     let source_baseline = source.join(INPUT_ACTIONS_PATH);
     let baseline = fs::read(&source_baseline)?;
-    let run = output.join(format!("run-{}-{}", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_nanos()));
-    let checks = [
-        crate::state::input_actions_editor::checks::iab_01(&run.join("iab-01"))?,
-        crate::state::input_actions_editor::checks::iab_12(&run.join("iab-12"))?,
-    ];
-    fs::write(run.join("editor-authoring.txt"), checks.join("\n"))?;
-    for check in checks { println!("{check}"); }
     let project = run.join("project");
     crate::headless_canvas::copy_fixture(source, &project.join(PACK))?;
     crate::headless_canvas::copy_fixture(Path::new(LEGACY_PACK), &project.join(LEGACY_PACK))?;
@@ -64,6 +78,7 @@ fn verify(output: &Path, size: [u32; 2]) -> VerifyResult {
     editor.state.game_input.actions.override_path = Some(overrides.clone());
     editor.play();
     let mut report = fs::File::create(run.join("input-actions.jsonl"))?;
+    let mut feedback = feedback::Run::new(&run, capture_ui)?;
     writeln!(report, "{}", editor.report_viewport()?)?;
     editor.capture_without_action()?;
     for frame in frames {
@@ -80,20 +95,34 @@ fn verify(output: &Path, size: [u32; 2]) -> VerifyResult {
                 "F11" => {
                     let chat = editor.entity("ChatInput")?;
                     let field = editor.app.world.get::<me_scene::UiInputField>(chat).ok_or("Missing ChatInput field")?;
-                    require(field.text.contains(" 你好") && editor.app.world.resource::<CanvasRuntime>().focused_input().is_none(), "F11 text commit or Escape failed")?;
+                    let canvas = editor.app.world.resource::<CanvasRuntime>();
+                    require(field.text.contains(" 你好") && canvas.focused_input().is_none() && canvas.focused_entity().is_none(), "F11 text commit or Escape failed")?;
                 }
                 "F13" => editor.check_indicator([1.0, 1.0, 0.0, 1.0])?,
-                "F14" => editor.check_text("Txt_RebindState", "Canceled")?,
-                "F15" => editor.check_text("Txt_RebindState", "Conflict - Gameplay/Interact")?,
+                "F14" => {
+                    editor.check_text("Txt_RebindState", "Canceled")?;
+                    editor.check_text("Txt_RebindFeedback", "Rebind canceled — Kept 'Space'")?;
+                    feedback.capture(&mut editor, "escape")?;
+                }
+                "F15" => {
+                    editor.check_text("Txt_RebindState", "Conflict - Gameplay/Interact")?;
+                    editor.check_active("InputConflictCard", true)?;
+                    feedback.capture(&mut editor, "conflict")?;
+                }
                 "F16" => {
                     editor.check_text("Txt_JumpBinding", "K")?;
                     editor.check_text("Txt_RebindState", "Completed")?;
+                    editor.check_active("Btn_RebindJump_Reject::completed", true)?;
+                    editor.check_override(true)?;
+                    feedback.capture(&mut editor, "completed")?;
                     let saved: UserInputOverrides = ron::from_str(&fs::read_to_string(&overrides)?)?;
                     require(saved.overrides.len() == 1, "F16 did not save the rebind override")?;
                     fs::copy(&overrides, run.join("input_overrides-f16.ron"))?;
                 }
                 "F18" => {
                     editor.check_text("Txt_JumpBinding", "Space")?;
+                    editor.check_override(false)?;
+                    feedback.capture(&mut editor, "restored")?;
                     let saved: UserInputOverrides = ron::from_str(&fs::read_to_string(&overrides)?)?;
                     require(saved.overrides.is_empty(), "F18 retained an override after reset")?;
                 }
@@ -103,6 +132,7 @@ fn verify(output: &Path, size: [u32; 2]) -> VerifyResult {
             println!("Canvas checkpoint {} PASS", check.id);
         }
     }
+    feedback.exercise(&project, size)?;
     editor.stop(dirty)?;
     editor.play();
     editor.capture_without_action()?;
@@ -148,17 +178,17 @@ fn verify(output: &Path, size: [u32; 2]) -> VerifyResult {
     Ok(())
 }
 
-struct Replay {
-    app: App,
-    state: EditorState,
+pub(crate) struct Replay {
+    pub(crate) app: App,
+    pub(crate) state: EditorState,
     controls: EditorInputController,
     tree: UiTree,
-    slot: UiRect,
+    pub(crate) slot: UiRect,
     focused: bool,
 }
 
 impl Replay {
-    fn new(project: &Path, size: [u32; 2]) -> Self {
+    pub(crate) fn new(project: &Path, size: [u32; 2]) -> Self {
         let [width, height] = size.map(|axis| axis as f32);
         let slot = UiRect { x: 0.0, y: 0.0, width, height };
         let mut tree = UiTree::new();
@@ -172,7 +202,7 @@ impl Replay {
         Self { app, state, controls: EditorInputController::default(), tree, slot, focused: false }
     }
 
-    fn play(&mut self) {
+    pub(crate) fn play(&mut self) {
         self.state.enter_play_mode(&mut self.app);
         self.focus(true);
         self.state.sync_game_slot(&mut self.app, self.slot);
@@ -199,7 +229,7 @@ impl Replay {
         Ok((text.clone(), order))
     }
 
-    fn stop(&mut self, dirty: bool) -> VerifyResult {
+    pub(crate) fn stop(&mut self, dirty: bool) -> VerifyResult {
         self.state.exit_play_mode(&mut self.app);
         require(!self.state.game_input.captured && !self.app.world.contains_resource::<ScriptActionState>()
             && self.state.scene_dirty == dirty, "Stop did not restore scene_dirty or clear Game input state")
@@ -218,10 +248,12 @@ impl Replay {
         self.click([200.0, 62.0]);
         self.key(KeyCode::Escape, KeyPhase::Tap, Modifiers::default())?;
         self.tick()?;
-        require(self.state.game_captured(), "Game capture was not acquired")
+        require(self.state.game_captured(), "Game capture was not acquired")?;
+        let canvas = self.app.world.resource::<CanvasRuntime>();
+        require(canvas.focused_input().is_none() && canvas.focused_entity().is_none(), format!("Game capture acquired but Canvas retained focus after Escape: {}", crate::game_nav_bridge::game_focus_label(&self.app)))
     }
 
-    fn click(&mut self, position: [f32; 2]) {
+    pub(crate) fn click(&mut self, position: [f32; 2]) {
         self.pointer(MouseButton::Left, true, position);
         self.pointer(MouseButton::Left, false, position);
     }
@@ -240,7 +272,7 @@ impl Replay {
             KeyCode::K => NativeKey::KeyK, KeyCode::Escape => NativeKey::Escape, KeyCode::ShiftLeft => NativeKey::ShiftLeft,
             KeyCode::P => NativeKey::KeyP, KeyCode::Digit1 => NativeKey::Digit1, KeyCode::Digit2 => NativeKey::Digit2,
             KeyCode::Digit3 => NativeKey::Digit3, KeyCode::Digit4 => NativeKey::Digit4, KeyCode::Digit5 => NativeKey::Digit5,
-            KeyCode::Digit8 => NativeKey::Digit8,
+            KeyCode::Digit8 => NativeKey::Digit8, KeyCode::ArrowDown => NativeKey::ArrowDown,
             _ => return Err(format!("Unsupported fixture key {key:?}").into()),
         };
         self.controls.modifiers = native_modifiers(modifiers);
@@ -254,16 +286,23 @@ impl Replay {
         Ok(())
     }
 
-    fn event(&mut self, event: CanvasEvent) -> VerifyResult {
+    pub(crate) fn event(&mut self, event: CanvasEvent) -> VerifyResult {
         match event {
             CanvasEvent::Pointer(action, Some(position)) => {
                 if !self.focused { self.focus(true); }
                 match action {
                     PointerAction::Press(me_platform::MouseButton::Left) => self.pointer(MouseButton::Left, true, position),
                     PointerAction::Release(me_platform::MouseButton::Left) => self.pointer(MouseButton::Left, false, position),
+                    PointerAction::Move => { self.state.game_pointer(&self.tree, position, action); }
                     _ => return Err("Unsupported fixture pointer event".into()),
                 }
             }
+            CanvasEvent::Wheel { position, delta: me_ui_bridge::CanvasWheelDelta::Lines([x, y]), shift } => {
+                if !self.state.game_wheel(&self.tree, position, winit::event::MouseScrollDelta::LineDelta(x, y), shift, &mut self.app) {
+                    return Err(format!("Game wheel outside replay slot at {position:?}").into());
+                }
+            }
+            CanvasEvent::StepMs(_) => {}
             CanvasEvent::Key { key, phase, modifiers } => self.key(key, phase, modifiers)?,
             CanvasEvent::Modifiers(modifiers) => {
                 self.controls.modifiers = native_modifiers(modifiers);
@@ -286,7 +325,7 @@ impl Replay {
         Ok(())
     }
 
-    fn tick(&mut self) -> VerifyResult {
+    pub(crate) fn tick(&mut self) -> VerifyResult {
         let dt = self.app.world.resource::<me_app::Time>().fixed_dt;
         self.state.flush_game_input_frame(&mut self.app, dt, &[], None);
         if self.state.game_live() { self.app.tick(dt); }

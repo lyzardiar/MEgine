@@ -92,6 +92,8 @@ impl EditorState {
         crate::inspector_camera_stack_2d::cancel(self);
         crate::inspector_virtual_camera_2d::enter_play(self);
         crate::polygon_vertices::close(self);
+        crate::inspector_panel::line_renderer_2d::reset(self);
+        audio::overlay::gizmos::finish(self, app, false);
         audio::input::cancel_drag(self, app);
         audio::input::finish_number(self, app, false);
         audio::importer::invalidate_preview(self, app);
@@ -175,6 +177,7 @@ impl EditorState {
         if let Err(error) = self.game_input.actions.start(app, &self.project_root) { self.log("WARN", error); }
         self.input_actions.sync_runtime(app);
         self.script_debug.play_changed(true);
+        crate::inspector_virtual_list_actions::hide_play_templates(&mut app.world);
         let script_ready = match run(self, app, PlayStartup::Scripts(scripts)) {
             Ok(()) => true,
             Err(error) => { self.log("ERR", error.to_string()); false }
@@ -251,7 +254,7 @@ impl EditorState {
             return 0.0;
         }
         let t0 = std::time::Instant::now();
-        self.release_game_input();
+        self.stop_game_input(app);
         self.close_frame_debugger(Some("Play mode changed"));
         audio::input::cancel_drag(self, app);
         self.audio.number = None;
@@ -263,9 +266,7 @@ impl EditorState {
         self.game_input.actions.stop(app);
         self.input_actions.sync_runtime(app);
         me_scene::scene_switch::clear(&mut app.world);
-        self.flush_game_pointer(app);
-        app.world.resource_scope(|world, mut canvas: me_ecs::Mut<me_ui_bridge::CanvasRuntime>| canvas.focus_lost(world));
-        self.log_canvas_diagnostics(app);
+        crate::inspector_virtual_list_actions::stop_canvas_play(&mut app.world);
         me_vfx::reset_particle_simulation_2d(&mut app.world);
         me_vfx::reset_particle_simulation_3d(&mut app.world);
         app.world.remove_resource::<crate::game_input::GameParticleDrawFrame3D>();
@@ -306,7 +307,6 @@ impl EditorState {
         self.release_game_input();
         self.game_input.frozen = false;
         self.game_input.pointer.clear();
-        app.world.resource_mut::<me_ui_bridge::CanvasRuntime>().reset_interaction();
         self.scene_dirty = self.pre_play_dirty;
         self.viewport_tab = self.pre_play_viewport_tab;
         if self.game_maximize_on_play {
@@ -370,6 +370,7 @@ impl EditorState {
     }
 
     pub fn undo(&mut self, app: &mut App) -> Option<String> {
+        crate::inspector_panel::line_renderer_2d::scene::cancel(self);
         crate::inspector_particle_3d::discard(self);
         crate::polygon_vertices::before_history(self);
         if crate::prefab_input::finish(app, self, false) { return None; }
@@ -399,8 +400,8 @@ impl EditorState {
         if let Some(label) = &res { crate::inspector_panel::prefab::apply::history_published(self, label); }
         res
     }
-
     pub fn redo(&mut self, app: &mut App) -> Option<String> {
+        crate::inspector_panel::line_renderer_2d::scene::cancel(self);
         crate::inspector_particle_3d::discard(self);
         crate::polygon_vertices::before_history(self);
         if crate::prefab_input::finish(app, self, false) { return None; }
@@ -498,7 +499,7 @@ impl EditorState {
                 "dir_light" => { app.world.entity_mut(e).insert(DirectionalLight::default()); }
                 "camera" => { app.world.entity_mut(e).insert(Camera3D { active: false, ..Default::default() }); }
                 "audio_source" => { app.world.entity_mut(e).insert(AudioSource { clip_id: "chime".into(), ..Default::default() }); }
-                "audio_listener" => { app.world.entity_mut(e).insert(AudioListener); }
+                "audio_listener" => { app.world.entity_mut(e).insert(AudioListener::default()); }
                 "timeline_director" => { app.world.entity_mut(e).insert(TimelinePlayer { duration: 5.0, looping: true, ..Default::default() }); }
                 "physics_box" => { app.world.entity_mut(e).insert((RigidBody3D::default(), Collider3D::default())); }
                 _ => {}
@@ -827,7 +828,7 @@ impl EditorState {
             "collider_sphere" => { em.insert(Collider3D { shape: ColliderShape3D::Ball { radius: 0.5 }, ..Default::default() }); "SphereCollider3D" }
             "collider_capsule" => { em.insert(Collider3D { shape: ColliderShape3D::CapsuleY { half_height: 0.5, radius: 0.35 }, ..Default::default() }); "CapsuleCollider3D" }
             "audio_source" => { em.insert(AudioSource { clip_id: "chime".into(), ..Default::default() }); "AudioSource" }
-            "audio_listener" => { em.insert(AudioListener); "AudioListener" }
+            "audio_listener" => { em.insert(AudioListener::default()); "AudioListener" }
             "timeline" => { em.insert(TimelinePlayer { duration: 4.0, looping: true, ..Default::default() }); "TimelinePlayer" }
             "animator" => { em.insert(me_anim::AnimatorController::default_locomotion()); "AnimatorController" }
             _ => return,

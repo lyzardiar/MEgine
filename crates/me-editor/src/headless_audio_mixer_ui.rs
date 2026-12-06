@@ -1,15 +1,26 @@
 //! AMX-11 coverage through the dock, Inspector, input router and audio renderer.
 
-use super::{Editor, MUSIC, Result, SFX, require};
+use super::{Editor, MUSIC, Result, SFX, require, window_frames::WindowFrames};
 use crate::{audio_mixer_input as input, controls_ctx::{find_named_rect, hover_name}, keyboard::EditorKeyInput, state::FocusPanel};
 use me_audio::AudioSource;
 use me_project::audio_mixer::{MixerGroupDef, MixerGroupId};
-use me_ui::{UiNode, UiRect, UiTree, WidgetKind, dock::{DockNode, DockTab, SplitAxis}};
+use me_ui::{TextAlign, UiNode, UiRect, UiTree, WidgetKind, dock::{DockNode, DockTab, SplitAxis}};
 use serde_json::{Value, json};
 use winit::keyboard::KeyCode;
 
 impl Editor {
     pub(super) fn layout(&mut self) -> Result<Value> {
+        self.check_layout(None)
+    }
+
+    pub(super) fn layout_with_frames(&mut self) -> Result<Value> {
+        let mut frames = WindowFrames::new(&self.output)?;
+        let mut evidence = self.check_layout(Some(&mut frames))?;
+        evidence["window_frames"] = frames.publish(&self.output)?;
+        Ok(evidence)
+    }
+
+    fn check_layout(&mut self, mut frames: Option<&mut WindowFrames>) -> Result<Value> {
         self.state.focus_panel = FocusPanel::AudioMixer;
         let weapons = self.group("Weapons")?;
         let mut tiers = Vec::new();
@@ -18,7 +29,14 @@ impl Editor {
             let pane = rect(&tree, "AudioMixerPane")?;
             require(pane.width == width, format!("expected Mixer width {width}, got {}", pane.width))?;
             let (buttons, mut decorations) = geometry(&tree, pane, |node| belongs(&tree, node, "AudioMixerPane"))?;
+            let glyphs = verify_mixer_glyphs(&tree, pane)?;
+            let groups = self.state.mixer.asset.groups.len();
+            require(glyphs[0] == groups && glyphs[1] == groups && glyphs[2] > 0, "missing Mixer M/S or snapshot audition glyphs")?;
+            if let Some(frames) = frames.as_deref_mut() {
+                frames.save(self, &tree, &format!("mixer-{width:.0}.png"))?;
+            }
             let stops = self.state.mixer.focus_order.borrow().clone();
+            require(stops.len() == buttons && stops.iter().all(|id| find(&tree, id).is_ok_and(is_button)), "Mixer focus order does not cover every button")?;
             self.focus_cycle(&stops, false)?;
             let out = format!("Btn_MixerRouteOut_{}", weapons.0);
             if width >= 300.0 {
@@ -31,6 +49,9 @@ impl Editor {
                 require(labels(&menu, "MixerPathPreview").contains("Weapons (0.50) → Sfx (1.00) → Master (1.00) · Path Gain 0.500 (-6.02 dB)"), "strip path does not show the chained gain")?;
                 verify_text(&menu, "MixerPathPreview")?;
                 decorations += geometry(&menu, pane, |node| node.name.starts_with("MixerParent_"))?.1;
+                if let Some(frames) = frames.as_deref_mut() {
+                    frames.save(self, &menu, &format!("mixer-{width:.0}-out.png"))?;
+                }
                 let options = self.mixer_stops("MixerParent_");
                 self.menu_cycle(&options, false)?;
                 require(!is_button(find(&menu, &format!("MixerParent_{}", weapons.0))?), "cycle candidate is interactive")?;
@@ -38,7 +59,8 @@ impl Editor {
                 require(self.state.mixer.menu.is_none() && self.focus(false) == Some(out.clone()), "Out Escape did not restore focus")?;
             }
             decorations += self.snapshot_menu(&tree, width)?;
-            tiers.push(json!({"width": width, "buttons": buttons, "decoration_samples": decorations, "tab_order": stops}));
+            tiers.push(json!({"width": width, "buttons": buttons, "decoration_samples": decorations, "tab_order": stops,
+                "full_glyph_labels": {"M": glyphs[0], "S": glyphs[1], "▶": glyphs[2]}}));
         }
 
         let clipped = self.docked("audio_mixer", 200.0, 290.0);
@@ -53,8 +75,8 @@ impl Editor {
         self.state.mixer_scroll = 0.0;
 
         self.route_edit(weapons)?;
-        let inspector = self.inspector_picker(weapons)?;
-        let live = self.runtime_ui(weapons)?;
+        let inspector = self.inspector_picker(weapons, frames.as_deref_mut())?;
+        let live = self.runtime_ui(weapons, frames)?;
         Ok(json!({"tiers": tiers, "inspector": inspector, "runtime": live, "clipped_focus_revealed": true, "route_undo": 1}))
     }
 
@@ -115,7 +137,9 @@ impl Editor {
         let options = self.state.mixer.focus_order.borrow().iter()
             .filter(|id| id.starts_with("MixerSelectSnap_") || id.starts_with("Btn_MixerPreviewSnap_")).cloned().collect::<Vec<_>>();
         self.menu_cycle(&options, false)?;
-        let (_, decorations) = geometry(&menu, rect(&menu, "AudioMixerPane")?, |node| options.contains(&node.name))?;
+        let pane = rect(&menu, "AudioMixerPane")?;
+        let (_, decorations) = geometry(&menu, pane, |node| options.contains(&node.name))?;
+        require(verify_mixer_glyphs(&menu, pane)?[2] >= self.state.mixer.asset.snapshots.len(), "missing snapshot menu audition glyphs")?;
         self.key(KeyCode::Escape, false, None)?;
         require(self.state.mixer.menu.is_none() && self.focus(false).as_deref() == Some("MixerSnapshotPick"), "snapshot Escape did not restore focus")?;
         self.key(KeyCode::Space, false, None)?;
@@ -159,7 +183,7 @@ impl Editor {
         self.state.mixer.sync(&mut self.app)
     }
 
-    fn inspector_picker(&mut self, weapons: MixerGroupId) -> Result<Value> {
+    fn inspector_picker(&mut self, weapons: MixerGroupId, mut frames: Option<&mut WindowFrames>) -> Result<Value> {
         let entity = self.source("MissingGroup")?;
         self.state.selected = Some(entity);
         self.state.fold_audio = false;
@@ -179,10 +203,16 @@ impl Editor {
         }
         let accent = find(&tree, "AudioOrphanGroupCard::Accent")?;
         require(accent.computed_rect.width == 2.0 && accent.style.corner_radius == 0.0, "orphan warning accent must be square and 2 px")?;
+        if let Some(frames) = frames.as_deref_mut() {
+            frames.save(self, &tree, "inspector-200-fallback.png")?;
+        }
         self.click(&tree, "Btn_AudioRelinkGroup", "::lbl")?;
         let tree = self.docked("inspector", 200.0, 1600.0);
         let (buttons, decorations) = geometry(&tree, pane, |node| node.name.starts_with("AudioGroupPick_")
             || matches!(node.name.as_str(), "Inp_AudioGroupSearch" | "AudioOutputGroupPickBtn" | "Btn_AudioRelinkGroup" | "Btn_AudioResetDefaultSfx"))?;
+        if let Some(frames) = frames {
+            frames.save(self, &tree, "inspector-200-picker.png")?;
+        }
         let order = self.state.audio.focus_order.borrow().iter().filter(|id| id.starts_with("AudioGroupPick_") || id.as_str() == "Inp_AudioGroupSearch").cloned().collect::<Vec<_>>();
         self.menu_cycle(&order, true)?;
         self.key(KeyCode::Escape, false, None)?;
@@ -215,7 +245,7 @@ impl Editor {
         Ok(json!({"width": pane.width, "buttons": buttons, "decoration_samples": decorations, "tab_order": order, "filtered": result, "relink_undo": 1, "reset_undo": 1}))
     }
 
-    fn runtime_ui(&mut self, weapons: MixerGroupId) -> Result<Value> {
+    fn runtime_ui(&mut self, weapons: MixerGroupId, frames: Option<&mut WindowFrames>) -> Result<Value> {
         self.disable_fixture_autoplay()?;
         self.play()?;
         self.start("Weapons")?;
@@ -243,6 +273,9 @@ impl Editor {
         let device = labels(&lost, "MixerDevice");
         require(device == "Headless 48kHz · Device Lost" && labels(&lost, "MixerTransitionStatus") == status,
             "device fallback did not preserve the paused transition display")?;
+        if let Some(frames) = frames {
+            frames.save(self, &lost, "mixer-560-paused-device-lost.png")?;
+        }
         self.state.step_play_frame(&mut self.app);
         let stepped = self.docked("audio_mixer", 560.0, 1400.0);
         let stepped_status = labels(&stepped, "MixerTransitionStatus");
@@ -289,12 +322,39 @@ fn verify_text(tree: &UiTree, id: &str) -> Result {
     Ok(())
 }
 
+pub(super) fn mixer_glyph_buttons(tree: &UiTree) -> impl Iterator<Item = (&UiNode, usize, &str)> {
+    tree.iter().filter(|(_, node)| !node.name.contains("::")).filter_map(|(_, node)| {
+        [("MixerMute_", "M"), ("MixerSolo_", "S"), ("Btn_MixerPreviewSnap_", "▶")].into_iter().enumerate()
+            .find_map(|(index, (prefix, glyph))| node.name.starts_with(prefix).then_some((node, index, glyph)))
+    })
+}
+
+fn verify_mixer_glyphs(tree: &UiTree, pane: UiRect) -> Result<[usize; 3]> {
+    let mut counts = [0; 3];
+    for (button, index, glyph) in mixer_glyph_buttons(tree) {
+        let label = find(tree, &format!("{}::lbl", button.name))?;
+        let WidgetKind::Label { text, font_size } = &label.kind else { return Err(format!("{} has no glyph label", button.name)); };
+        let r = label.computed_rect;
+        let b = button.computed_rect;
+        let [left, _, right, _] = label.style.padding_sides();
+        require(text == glyph && label.style.text_align == TextAlign::Center, format!("{} must show the original centered glyph {glyph:?}", button.name))?;
+        require(crate::kit::measure(glyph, *font_size, label.style.font) <= r.width - left - right,
+            format!("{} clips {glyph:?} at {} px", button.name, r.width - left - right))?;
+        require(r.x >= b.x && r.x + r.width <= b.x + b.width && r.y >= b.y && r.y + r.height <= b.y + b.height
+            && r.x >= pane.x && r.x + r.width <= pane.x + pane.width && r.y >= pane.y && r.y + r.height <= pane.y + pane.height,
+            format!("{} glyph label escapes the control or pane", button.name))?;
+        counts[index] += 1;
+    }
+    Ok(counts)
+}
+
 fn geometry(tree: &UiTree, pane: UiRect, scope: impl Fn(&UiNode) -> bool) -> Result<(usize, usize)> {
     let buttons: Vec<_> = tree.iter().filter(|(_, node)| scope(node) && is_button(node)).collect();
     let mut samples = 0;
     for (index, (_, node)) in buttons.iter().enumerate() {
         let r = node.computed_rect;
-        require(r.x >= pane.x - 0.01 && r.x + r.width <= pane.x + pane.width + 0.01, format!("{} overflows the pane", node.name))?;
+        require(r.x >= pane.x - 0.01 && r.x + r.width <= pane.x + pane.width + 0.01
+            && r.y >= pane.y - 0.01 && r.y + r.height <= pane.y + pane.height + 0.01, format!("{} overflows the pane", node.name))?;
         if let Some((_, other)) = buttons[index + 1..].iter().find(|(_, other)| overlaps(r, other.computed_rect)) {
             return Err(format!("{} {r:?} overlaps {} {:?} in pane {pane:?}", node.name, other.name, other.computed_rect));
         }

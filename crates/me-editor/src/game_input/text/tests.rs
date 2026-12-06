@@ -273,6 +273,31 @@ fn game_canvas_focus_freeze_step_and_window_loss_cancel_pending_submit() {
     assert!(!editor.state.game_capture_owned());
     assert_eq!(editor.runtime().focused_entity(), None);
     assert_eq!(crate::game_nav_bridge::game_focus_label(&editor.app), "Focus: None");
+
+    editor.state.toggle_audio_pause(&mut editor.app);
+    editor.state.game_window_focus(&mut editor.app, true);
+    editor.click(editor.point(editor.confirm));
+    assert_eq!(editor.runtime().click_count(editor.confirm), 2);
+}
+
+#[test]
+fn game_canvas_stop_button_clears_capture_and_restores_snapshot() {
+    let mut editor = Editor::new();
+    let scene = editor.tree.get(editor.tree.root().unwrap()).unwrap().children[0];
+    let stop = editor.tree.spawn("PlayButton", WidgetKind::Button { label: "Stop".into(), hovered: false, pressed: false },
+        UiStyle { width: Some(100.0), height: Some(25.0), ..Default::default() });
+    editor.tree.add_child(scene, stop);
+    editor.tree.compute_layout(540.0, 300.0);
+    let stop = find_named_rect(&editor.tree, "PlayButton").unwrap();
+    editor.app.world.get_mut::<UiInputField>(editor.field).unwrap().text = "Play only".into();
+    editor.mouse(editor.point(editor.confirm), ElementState::Pressed);
+    assert!(editor.state.game_captured());
+    assert!(editor.runtime().pointer_capture(me_ui_bridge::MOUSE_POINTER_ID).is_some());
+
+    editor.mouse([stop.x + stop.width * 0.5, stop.y + stop.height * 0.5], ElementState::Pressed);
+    assert!(!editor.state.is_playing && !editor.state.game_capture_owned());
+    assert!(editor.runtime().pointer_capture(me_ui_bridge::MOUSE_POINTER_ID).is_none());
+    assert!(editor.app.world.query::<&UiInputField>().single(&editor.app.world).unwrap().text.is_empty());
 }
 
 #[test]
@@ -296,6 +321,87 @@ fn game_canvas_focus_step_advances_repeat_once_by_fixed_dt() {
     assert!(after.is_some_and(|entity| Some(entity) != before));
     editor.state.flush_game_input_frame(&mut editor.app, 0.500, &[], None);
     assert_eq!(editor.runtime().focused_entity(), after);
+
+    editor.key_edge(NativeKey::Tab, false, None);
+    editor.key_edge(NativeKey::Tab, true, None);
+    for _ in 0..32 { editor.state.step_play_frame(&mut editor.app); }
+    assert_eq!(editor.runtime().focused_entity(), after);
+    assert_eq!(editor.state.play_step_count, 33);
+}
+
+#[test]
+fn game_canvas_reverse_tab_fixed_steps_and_lifecycle_replay() { reverse_tab_fixed_steps_and_lifecycle_replay(); }
+
+pub(crate) fn reverse_tab_fixed_steps_and_lifecycle_replay() {
+    use crate::tool_state::frame_debugger_actions::Status;
+    use me_platform::action_model::ConflictPolicy;
+    let mut editor = Editor::new();
+    editor.click(editor.point(editor.confirm));
+    editor.flush();
+    editor.controls.modifiers = ModifiersState::SHIFT;
+    editor.state.game_modifiers(&mut editor.app, me_platform::Modifiers { shift: true, ..Default::default() });
+    editor.key_edge(NativeKey::Tab, true, None);
+    editor.flush();
+    let first = editor.runtime().focused_entity();
+    assert!(first.is_some_and(|entity| entity != editor.confirm));
+    editor.state.flush_game_input_frame(&mut editor.app, 0.390, &[], None);
+    assert_eq!(editor.runtime().focused_entity(), first);
+    editor.state.step_play_frame(&mut editor.app);
+    let second = editor.runtime().focused_entity();
+    assert!(second.is_some_and(|entity| Some(entity) != first));
+    for _ in 0..20 { editor.state.step_play_frame(&mut editor.app); }
+    assert_ne!(editor.runtime().focused_entity(), second);
+
+    editor.state.tools.frame_dbg.status = Status::Frozen;
+    editor.flush();
+    assert!(editor.state.game_input.canvas_tab_shift.is_none());
+    editor.state.tools.frame_dbg.status = Status::Disabled;
+    editor.flush();
+    let frozen = editor.runtime().focused_entity();
+    for _ in 0..32 { editor.state.step_play_frame(&mut editor.app); }
+    assert_eq!(editor.runtime().focused_entity(), frozen);
+    editor.state.game_window_focus(&mut editor.app, false);
+    assert!(editor.state.game_input.canvas_tab_shift.is_none());
+    assert_eq!(editor.runtime().focused_entity(), None);
+    editor.state.game_window_focus(&mut editor.app, true);
+    editor.state.toggle_audio_pause(&mut editor.app);
+    editor.click(editor.point(editor.confirm));
+    editor.key_edge(NativeKey::Tab, false, None);
+    editor.key_edge(NativeKey::Tab, true, None);
+    editor.flush();
+    assert_eq!(editor.state.game_input.canvas_tab_shift, Some(true));
+    editor.app.world.resource_mut::<me_script::ScriptActionState>().evaluator_mut().start_interactive_rebind("Gameplay/Jump", 0, ConflictPolicy::Reject, None).unwrap();
+    assert!(editor.state.game_input.actions.listening(&editor.app.world));
+    editor.state.step_play_frame(&mut editor.app);
+    assert!(editor.state.game_input.canvas_tab_shift.is_none());
+    let listening = editor.runtime().focused_entity();
+    for _ in 0..32 { editor.state.step_play_frame(&mut editor.app); }
+    assert_eq!(editor.runtime().focused_entity(), listening);
+    editor.app.world.resource_mut::<me_script::ScriptActionState>().evaluator_mut().cancel_interactive_rebind();
+    for _ in 0..32 { editor.state.step_play_frame(&mut editor.app); }
+    assert_eq!(editor.runtime().focused_entity(), listening);
+}
+
+#[test]
+fn game_canvas_drag_escape_suppresses_release_and_accepts_first_click() {
+    use me_ui_bridge::{CanvasDragCapture, MOUSE_POINTER_ID};
+    let mut editor = Editor::new();
+    editor.app.world.entity_mut(editor.confirm).insert(me_scene::UiDragSource { drag_threshold_px: Some(6.0), ..Default::default() });
+    let [x, y] = editor.point(editor.confirm);
+    editor.mouse([x, y], ElementState::Pressed);
+    editor.controls.handle_cursor_moved(x + 20.0, y, Some(&editor.tree), &mut editor.state, &mut editor.app);
+    editor.flush();
+    assert_eq!(editor.runtime().canvas_drag_status(MOUSE_POINTER_ID).capture, CanvasDragCapture::DragCapture);
+
+    editor.key(NativeKey::Escape, None);
+    editor.flush();
+    assert_eq!(editor.runtime().canvas_drag_status(MOUSE_POINTER_ID).capture, CanvasDragCapture::SuppressedUntilRelease);
+    editor.mouse([x, y], ElementState::Released);
+    editor.flush();
+    assert_eq!(editor.runtime().click_count(editor.confirm), 0);
+    editor.click([x, y]);
+    editor.flush();
+    assert_eq!(editor.runtime().click_count(editor.confirm), 1);
 }
 
 #[test]

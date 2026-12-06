@@ -23,6 +23,7 @@ pub(crate) fn spawn_records(
     document_ids: Option<&HashMap<u64, u64>>,
 ) -> Result<HashMap<u64, Entity>, SceneFormatError> {
     if let Some(err) = records.iter().flat_map(particle_record_errors).next() { return Err(err); }
+    super::validate_line_renderers(records)?;
     let tilemaps = tilemap::prepare_records(records)?;
     Ok(spawn_prepared_records(world, records, schema_version, root_offset, external_targets, external_binding_ids, document_ids, tilemaps))
 }
@@ -84,6 +85,7 @@ pub(crate) fn spawn_prepared_records(
         let canvas = canvas_bindings::resolve(rec, stable_target, missing_id);
         let follow = rec.camera_follow_2d.map(|follow| camera_follow::resolve(follow, stable_target, missing_id));
         let stable_copy_target = |id| stable_target(id).filter(|&(_, stable_id)| id_map.contains_key(&id) || stable_id == missing_id(id));
+        let drag_drop = super::drag_drop::resolve(rec, stable_copy_target, missing_id);
         let virtual_rig = rec.virtual_camera_rig_2d.map(|rig| super::virtual_camera::resolve(rig, stable_copy_target, missing_id));
         let stack = rec.camera_stack_2d.as_ref().map(|stack| camera_stack::resolve(stack, stable_copy_target, missing_id));
         let lod = rec.lod_group.as_ref().map(|group| lod_group::resolve(group, stable_copy_target, missing_id));
@@ -109,6 +111,7 @@ pub(crate) fn spawn_prepared_records(
         let joints_3d = JointComponents3D::resolve(rec, resolve_body);
         let mut owner = world.entity_mut(entity);
         canvas.insert(&mut owner);
+        drag_drop.insert(&mut owner);
         joints.insert(&mut owner);
         joints_3d.insert(&mut owner);
         if let Some(follow) = follow { owner.insert(follow); }
@@ -167,6 +170,7 @@ pub(crate) fn spawn_record(world: &mut World, rec: &EntityRecord, sibling_index:
     }
     if let Some(sprite) = &rec.sprite { cmd.insert(sprite.clone()); }
     if let Some(trail) = &rec.trail_renderer_2d { cmd.insert(trail.clone()); }
+    if let Some(line) = &rec.line_renderer_2d { cmd.insert(line.clone()); }
     if let Some(group) = &rec.sorting_group { cmd.insert(group.clone()); }
     if let Some(mask) = &rec.sprite_mask_2d { cmd.insert(mask.clone()); }
     if let Some(root) = &rec.shared_sprite_skeleton_2d { cmd.insert(root.clone()); }
@@ -174,7 +178,7 @@ pub(crate) fn spawn_record(world: &mut World, rec: &EntityRecord, sibling_index:
     if let Some(light) = &rec.light_2d { cmd.insert(light.clone()); }
     if let Some(caster) = &rec.shadow_caster_2d { cmd.insert(caster.clone()); }
     if let Some(source) = &rec.audio_source { cmd.insert(me_audio::AudioSource::from(source)); }
-    if rec.audio_listener.is_some() { cmd.insert(me_audio::AudioListener); }
+    if let Some(listener) = rec.audio_listener { cmd.insert(me_audio::AudioListener::from(listener)); }
     if let Some(particle) = &rec.particle_system_2d { cmd.insert(particle.clone()); }
     if let Some(particle) = &rec.particle_system_3d { cmd.insert(particle.clone()); }
     if let Some(group) = rec.ui_toggle_group { cmd.insert(group); }

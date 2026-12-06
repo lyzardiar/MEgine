@@ -67,7 +67,7 @@ struct EntityV55 {
     fixed_joint_3d: Option<SerializedFixedJoint3D>,
     hinge_joint_3d: Option<SerializedHingeJoint3D>,
     audio_source: Option<super::common::AudioSourceV51>,
-    audio_listener: Option<SerializedAudioListener>,
+    audio_listener: Option<super::common::AudioListenerUnit>,
     /// Authored ID for an in-memory snapshot keyed by ECS handles.
     #[doc(hidden)]
     #[rkyv(with = rkyv::with::Skip)]
@@ -172,7 +172,7 @@ impl From<EntityV55> for EntityRecord {
             fixed_joint_3d: row.fixed_joint_3d,
             hinge_joint_3d: row.hinge_joint_3d,
             audio_source: row.audio_source.map(Into::into),
-            audio_listener: row.audio_listener,
+            audio_listener: row.audio_listener.map(Into::into),
             snapshot_record_id: row.snapshot_record_id,
             prefab_link: row.prefab_link,
             ui_mask: row.ui_mask,
@@ -184,13 +184,13 @@ impl From<EntityV55> for EntityRecord {
             ui_text_overflow: row.ui_text_overflow,
             composite_collider_2d: row.composite_collider_2d,
             composite_member_2d: row.composite_member_2d,
-            trail_renderer_2d: row.trail_renderer_2d,
+            line_renderer_2d: None, trail_renderer_2d: row.trail_renderer_2d,
             sorting_group: row.sorting_group,
             area_directional_force_2d: row.area_directional_force_2d,
             virtual_camera_2d: row.virtual_camera_2d,
             virtual_camera_rig_2d: row.virtual_camera_rig_2d,
             shared_sprite_skeleton_2d: row.shared_sprite_skeleton_2d,
-            localized_text: None, camera_target_texture: None,
+            localized_text: None, camera_target_texture: None, ui_drag_source: None, ui_drop_zone: None, ui_virtual_list: None,
         }
     }
 }

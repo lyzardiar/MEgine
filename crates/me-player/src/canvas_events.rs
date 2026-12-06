@@ -11,6 +11,7 @@ use me_gpu::GpuDevice;
 use me_scene::{CanvasBindingSlot, SceneName, UiInputField};
 use me_ui_bridge::{CanvasRuntime, canvas_replay::parse_event_script, canvas_rect_mask_softness_probe::Probe, canvas_stack_probe::{CameraStackProbe, ProbeEdit}};
 use me_ui_bridge::canvas_text_overflow_report::{CanvasTextOverflowReplay, ReplayFrame};
+use me_ui_bridge::canvas_virtual_list_replay::{self, VirtualListCheck};
 use serde::Deserialize;
 use std::{collections::HashSet, path::Path};
 
@@ -101,6 +102,8 @@ pub struct Checkpoint {
     pressed_actions: Option<Vec<String>>,
     #[serde(default)]
     binding_labels: Vec<(String, usize, String)>,
+    #[serde(default)]
+    pub virtual_list: Option<VirtualListCheck>,
 }
 
 fn present<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(deserializer: D) -> Result<Option<T>, D::Error> {
@@ -145,9 +148,12 @@ impl Checkpoint {
         if self.id.is_empty() || !self.id.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-') {
             return Err("checkpoint id must use letters, digits or hyphens".into());
         }
-        let entities: Vec<_> = app.world.query::<(me_ecs::Entity, &SceneName)>().iter(&app.world).collect();
+        if let Some(check) = &self.virtual_list { check.verify(&mut app.world, &self.id)?; }
+        let entities = if self.virtual_list.is_some() { canvas_virtual_list_replay::named_entities(&mut app.world) } else {
+            app.world.query::<(Entity, &SceneName)>().iter(&app.world).map(|(entity, name)| (entity, name.0.clone())).collect()
+        };
         let entity = |name: &str| {
-            let mut found = entities.iter().filter(|(_, candidate)| candidate.0 == name);
+            let mut found = entities.iter().filter(|(_, candidate)| candidate == name);
             match (found.next(), found.next()) {
                 (Some(&(entity, _)), None) => Ok(entity),
                 _ => Err(format!("expected exactly one entity named {name}")),
@@ -197,6 +203,10 @@ impl Checkpoint {
         for &(x, y, expected) in &self.pixels {
             let actual = image.get_pixel_checked(x, y).ok_or_else(|| format!("pixel ({x},{y}) outside {width}x{height}"))?.0;
             equal(&format!("pixel ({x},{y})"), [actual[0], actual[1], actual[2]], expected)?;
+            if self.virtual_list.is_some() {
+                equal("virtual-list pixel alpha", actual[3], 255)?;
+                println!("VirtualList pixel {}", serde_json::json!({"frame": self.id, "pixel": [serde_json::json!(x), serde_json::json!(y), serde_json::json!(actual)]}));
+            }
         }
         if let Some((x, y, width, band_height, count)) = self.text_rows {
             if width == 0 || band_height == 0 || !x.checked_add(width).is_some_and(|end| end <= image.width())

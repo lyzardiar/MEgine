@@ -95,7 +95,7 @@ struct EntityV3 {
 impl From<EntityV3> for EntityRecord {
     fn from(entity: EntityV3) -> Self {
         Self {
-            trail_renderer_2d: None, particle_system_3d: None,
+            line_renderer_2d: None, trail_renderer_2d: None, particle_system_3d: None,
             sorting_group: None, shared_sprite_skeleton_2d: None, virtual_camera_2d: None, virtual_camera_rig_2d: None, area_directional_force_2d: None, stable_id: entity.stable_id, name: entity.name, tag: entity.tag, active: entity.active, layer: entity.layer,
             is_static: entity.is_static, parent_id: entity.parent_id, sibling_index: entity.sibling_index, translation: entity.translation,
             rotation: entity.rotation, scale: entity.scale, mesh: entity.mesh.map(Into::into), camera: entity.camera.map(Into::into), dir_light: entity.dir_light.map(Into::into),
@@ -111,7 +111,7 @@ impl From<EntityV3> for EntityRecord {
             ui_outline: None,
             ui_mask: None,
             sprite_mask_2d: None,
-            ui_text_links: None, localized_text: None, camera_target_texture: None,
+            ui_text_links: None, localized_text: None, camera_target_texture: None, ui_drag_source: None, ui_drop_zone: None, ui_virtual_list: None,
             camera_stack_2d: None,
             fixed_joint_2d: None,
             hinge_joint_2d: None,

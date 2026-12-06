@@ -164,6 +164,7 @@ pub(super) fn runtime(op: &str, value: &JsValue) -> JsResult<ScriptRuntimeComman
         "setLightShadows2D" => LightShadows2D(boolean(value)?),
         "setButtonInteractable" => ButtonInteractable(boolean(value)?),
         "setTextColor" => TextColor(vector(value)?.map(|component| component.clamp(0.0, 1.0))),
+        "setImageColor" => ImageColor(vector(value)?.map(|component| component.clamp(0.0, 1.0))),
         "setGridColumns" => GridColumns(u32_value(value)?),
         "setGridSpacing" => GridSpacing(vector(value)?),
         "setCanvasInputEnabled" => CanvasInputEnabled(boolean(value)?),

@@ -39,8 +39,10 @@ pub use canvas_dropdown::OpenDropdownState;
 mod canvas_focus;
 mod canvas_group;
 mod canvas_fit_scroll;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod scene_sprite_warmup;
 pub mod canvas_replay;
+pub mod canvas_virtual_list_replay;
 pub mod input_actions;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod canvas_alpha_hit_replay;
@@ -76,8 +78,13 @@ mod canvas_tests;
 
 pub use canvas::{CanvasDiagnostic, CanvasFrame, CanvasHit, CanvasHitDetail, CanvasIssue, CanvasLocalPoint, CanvasNode, CanvasOwner, CanvasRoot, CanvasView, canvas_layout, first_active_overlay, layout_frame, layout_frame_with_text, rect_spec};
 pub use canvas_screen::{CanvasScreenCamera, CanvasScreenPlan, CanvasScreenPresentation, CanvasScreenSpan, ScreenCameraTargets2D};
+mod canvas_drag_drop;
+pub use canvas_drag_drop::{CanvasDragCancel, CanvasDragCapture, CanvasDragCounters, CanvasDragDispatch, CanvasDragEvent, CanvasDragPhase, CanvasDragStatus, CanvasDropOutcome, DropZoneVisualOverride};
+pub use canvas_input::TooltipInputBoundary;
 pub mod canvas_stack_probe;
 #[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(target_arch = "wasm32"))]
+pub mod line_renderer_2d_evidence;
 pub mod virtual_camera_2d_replay;
 pub mod canvas_aspect_ratio_probe;
 #[cfg(not(target_arch = "wasm32"))]
@@ -88,6 +95,10 @@ pub mod canvas_text_overflow_report;
 mod canvas_screen_tests;
 pub use canvas_projection::overlay_plane;
 pub use canvas_a11y::{CanvasA11y, CanvasA11yDispatch, CanvasA11yGate, CanvasA11yHostState, CanvasA11yPrepareError, CanvasA11yRequest, CanvasA11ySnapshot};
+mod canvas_virtual_list;
+mod canvas_virtual_list_script;
+pub use canvas_virtual_list::{CanvasVirtualListAlign, CanvasVirtualListEvent, CanvasVirtualListScroll, CanvasVirtualListState, CanvasVirtualRowControlValue, CanvasVirtualRowIdentity};
+pub use canvas_input::PressedRowIdentity;
 pub use canvas_actions::CanvasClick;
 pub use canvas_text_links::{CanvasLinkCancel, CanvasLinkCancelReason, CanvasLinkClick, CanvasRichTextPaint};
 pub use canvas_text_links_verify::verify_canvas_text_links;
@@ -302,3 +313,4 @@ mod tests {
         assert_eq!(hit["hit"]["name"], json!("PlayButton"));
     }
 }
+pub mod render_texture;

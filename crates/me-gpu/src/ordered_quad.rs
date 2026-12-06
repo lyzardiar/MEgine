@@ -70,6 +70,7 @@ pub(super) struct QuadMaterial {
 
 impl QuadMaterial {
     pub(super) const WORLD_TRAIL: u32 = 6;
+    const WORLD_LINE: u32 = 7;
     const SPRITE: u32 = 1;
     const GLYPH: u32 = 2;
     const MISSING_SPRITE: u32 = 3;
@@ -111,12 +112,20 @@ impl QuadMaterial {
             Self::GLYPH => OrderedQuadKind::Glyph,
             Self::MISSING_SPRITE => OrderedQuadKind::Missing,
             Self::WORLD_TRAIL => OrderedQuadKind::Trail,
+            Self::WORLD_LINE => OrderedQuadKind::LineRenderer2D,
             _ => OrderedQuadKind::Solid,
         }
     }
 }
 
 impl OrderedQuad {
+    pub(crate) fn world_line_material(color: [f32; 4]) -> Self {
+        let mut quad = Self::solid([0.0; 4], color, 0.0, None);
+        // The shader's solid fallback uses this color directly with the radius left at zero.
+        quad.instance.material.kind_texture_filter[0] = QuadMaterial::WORLD_LINE;
+        quad
+    }
+
     pub(crate) fn world_trail_material(start: [f32; 4], end: [f32; 4]) -> Self {
         let mut quad = Self::solid([0.0; 4], start, 0.0, None);
         quad.instance.material.kind_texture_filter[0] = QuadMaterial::WORLD_TRAIL;

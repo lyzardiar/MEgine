@@ -232,6 +232,7 @@ pub struct ActionBindings {
     baseline: InputActionAsset,
     explicit: BTreeMap<SlotKey, InputBinding>,
     effective: InputActionAsset,
+    corrupt_overrides: bool,
 }
 
 impl ActionBindings {
@@ -241,12 +242,16 @@ impl ActionBindings {
     }
 
     fn from_validated(baseline: InputActionAsset) -> Self {
-        Self { effective: baseline.clone(), baseline, explicit: BTreeMap::new() }
+        Self { effective: baseline.clone(), baseline, explicit: BTreeMap::new(), corrupt_overrides: false }
     }
 
     pub fn baseline(&self) -> &InputActionAsset { &self.baseline }
 
     pub fn effective(&self) -> &InputActionAsset { &self.effective }
+
+    pub fn has_corrupt_overrides(&self) -> bool { self.corrupt_overrides }
+
+    pub fn acknowledge_saved_overrides(&mut self) { self.corrupt_overrides = false; }
 
     pub fn baseline_binding(&self, action_id: &str, slot: usize) -> Option<InputBinding> {
         Some(self.baseline.at(self.slot_key(action_id, slot).ok()?))
@@ -254,6 +259,15 @@ impl ActionBindings {
 
     pub fn effective_binding(&self, action_id: &str, slot: usize) -> Option<InputBinding> {
         Some(self.effective.at(self.slot_key(action_id, slot).ok()?))
+    }
+
+    pub fn cross_map_binding_owner(&self, action_id: &str, slot: usize) -> Option<String> {
+        let key = self.slot_key(action_id, slot).ok()?;
+        let binding = self.effective.at(key);
+        if binding.trigger == InputTrigger::Unbound { return None; }
+        self.effective.maps.iter().enumerate().filter(|(index, _)| *index != key.0).find_map(|(_, map)| {
+            map.actions.iter().find(|action| action.bindings.contains(&binding)).map(|action| format!("{}/{}", map.name, action.name))
+        })
     }
 
     pub fn explicit_binding(&self, action_id: &str, slot: usize) -> Option<InputBinding> {

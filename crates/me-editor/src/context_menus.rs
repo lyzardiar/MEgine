@@ -42,9 +42,10 @@ pub fn create_light_entries() -> Vec<MenuEntry> {
 }
 
 pub fn create_audio_entries(enabled: bool) -> Vec<MenuEntry> {
+    let detail = if enabled { "" } else { "Read-only while playing" };
     vec![
-        item_ex("CreateAudioBtn", Some(ic::MUSIC), "Audio Source", "", enabled, false),
-        item_ex("CreateAudioListenerBtn", Some(ic::BELL), "Audio Listener", "", enabled, false),
+        item_ex("CreateAudioBtn", Some(ic::MUSIC), "Audio Source", detail, enabled, false),
+        item_ex("CreateAudioListenerBtn", Some(ic::BELL), "Audio Listener", detail, enabled, false),
     ]
 }
 
@@ -54,6 +55,7 @@ pub fn create_asset_entries(is_playing: bool) -> Vec<MenuEntry> {
         MenuEntry::Separator,
         item("AssetCreate_Script", Some(ic::FILE_CODE_2), "JS Script (.js)", ""),
         item_ex("AssetCreate_TsScript", Some(ic::FILE_CODE_2), "TS Script (.ts)", "", !is_playing, false),
+        submenu("assets-create-rendering", Some(ic::IMAGE), "Rendering", vec![item_ex("AssetCreate_RenderTexture", Some(ic::IMAGE), "Render Texture", if is_playing { crate::render_texture_actions::PLAY_NOTICE } else { "" }, !is_playing, false)]),
         item("AssetCreate_Material", Some(ic::CIRCLE), "Material (.mat.ron)", ""),
         submenu("assets-create-localization", Some(ic::GLOBE), "Localization", vec![item_ex("Menu_CreateStringTable", Some(ic::GLOBE), "String Table", "", !is_playing, false)]),
         item("AssetCreate_Shader", Some(ic::SPARKLES), "PBR Shader (.wgsl)", ""),
@@ -178,17 +180,19 @@ pub fn build_project_context_menu(state: &EditorState) -> Vec<MenuEntry> {
 
 pub fn build_component_context_menu(state: &EditorState, app: &me_app::App) -> Vec<MenuEntry> {
     let kind = state.context_comp.unwrap_or(CompKind::Transform);
-    let editable = !state.is_playing || !matches!(kind, CompKind::RigidBody | CompKind::Collider | CompKind::GraphicEffect(_));
+    let editable = !state.is_playing || !matches!(kind, CompKind::RigidBody | CompKind::Collider | CompKind::GraphicEffect(_) | CompKind::AudioSource | CompKind::AudioListener);
     let reason = if !editable { "Read-only while playing" } else { crate::inspector_camera_follow_2d::actions::camera_remove_reason(state, app, kind) };
     let can_remove = reason.is_empty() && !matches!(kind, CompKind::Transform | CompKind::Material);
-    let can_copy = matches!(kind, CompKind::Transform | CompKind::MeshRenderer | CompKind::Material);
+    let can_reset = editable && (kind != CompKind::AudioListener || state.inspected_entity().and_then(|entity| app.world.get::<me_audio::AudioListener>(entity)).is_some_and(|listener| !listener.enabled));
+    let can_copy = matches!(kind, CompKind::Transform | CompKind::MeshRenderer | CompKind::Material | CompKind::AudioSource);
     let can_paste = match kind {
         CompKind::Transform => state.copied_transform.is_some(),
         CompKind::MeshRenderer | CompKind::Material => state.copied_mesh_renderer.is_some(),
+        CompKind::AudioSource => editable && state.audio.copied_source.is_some(),
         _ => false,
     };
-    vec![
-        item_ex("CompCtx_Reset", Some(ic::ROTATE_CCW), format!("Reset {}", kind.label()), "", editable, false),
+    let mut entries = vec![
+        item_ex("CompCtx_Reset", Some(ic::ROTATE_CCW), format!("Reset {}", kind.label()), if editable { "" } else { reason }, can_reset, false),
         MenuEntry::Separator,
         item_ex("CompCtx_Copy", Some(ic::COPY), "Copy Component", "", can_copy, false),
         item_ex("CompCtx_Paste", Some(ic::CLIPBOARD), "Paste Component Values", "", can_paste, false),
@@ -197,7 +201,11 @@ pub fn build_component_context_menu(state: &EditorState, app: &me_app::App) -> V
         MenuEntry::Separator,
         item("CompCtx_ExpandAll", Some(ic::CHEVRON_DOWN), "Expand All Components", ""),
         item("CompCtx_CollapseAll", Some(ic::CHEVRON_RIGHT), "Collapse All Components", ""),
-    ]
+    ];
+    if kind == CompKind::Camera && let Some(entity) = state.inspected_entity() && app.world.get::<me_scene::CameraTargetTexture>(entity).is_some() {
+        entries.insert(1, item_ex("CamRemoveTargetCompBtn", None, "Switch to Main Display", "", crate::render_texture_actions::edit_allowed(state, entity), false));
+    }
+    entries
 }
 
 pub fn build_scene_context_menu(app: &App, state: &EditorState) -> Vec<MenuEntry> {
