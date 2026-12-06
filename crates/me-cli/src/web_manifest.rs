@@ -2,6 +2,7 @@
 
 use crate::{font_pack::FontPack, package_scenes::{is_scene, read_scene}, toolchain_check::{BINDINGS_JS, BINDINGS_WASM}, web_build::{Profile, WebBuildError}};
 use me_asset::{AssetMeta, ImporterKind};
+use crate::navmesh_pack::NavMeshPack;
 use me_base::AssetGuid;
 use me_project::{ENGINE_VERSION, PROJECT_FILE, Project, ProjectManifest, SCHEMA_VERSION, contained_file, relative_path};
 use serde::Serialize;
@@ -13,12 +14,14 @@ struct SelectedScene {
     build_index: Option<u32>,
     asset: me_scene::SceneAsset,
     sidecar: Vec<u8>,
+    navigation_rewritten: bool,
 }
 
 pub(crate) struct ScenePlan {
     project: ProjectManifest,
     scenes: Vec<SelectedScene>,
     startup: PathBuf,
+    navigation: NavMeshPack,
 }
 
 impl ScenePlan {
@@ -88,7 +91,13 @@ impl ScenePlan {
         } else {
             scenes.first().ok_or_else(|| WebBuildError::scene("NoEnabledStartupScene", "No enabled scene in the project."))?.path.clone()
         };
-        Ok(Self { project, scenes, startup })
+        let mut navigation = NavMeshPack::default();
+        let mut index = None;
+        for scene in &mut scenes {
+            scene.navigation_rewritten = navigation.bind_scene(root, &scene.path, &mut scene.asset, &mut index)
+                .map_err(path_error)?;
+        }
+        Ok(Self { project, scenes, startup, navigation })
     }
 
     pub(crate) fn records(&self) -> impl Iterator<Item = (&Path, &me_scene::SceneAsset)> { self.scenes.iter().map(|scene| (scene.path.as_path(), &scene.asset)) }
@@ -113,7 +122,7 @@ impl ScenePlan {
             let archived = bundle_path(&scene.path);
             let target = stage.join(&archived);
             fs::create_dir_all(target.parent().expect("scene archive parent")).map_err(WebBuildError::io)?;
-            if is_scene(&scene.path, ".mscene.bin") {
+            if is_scene(&scene.path, ".mscene.bin") && !scene.navigation_rewritten {
                 fs::copy(root.join(&scene.path), &target).map_err(WebBuildError::io)?;
             } else {
                 me_scene::save_scene_bin(&target, &scene.asset).map_err(scene_error)?;
@@ -123,6 +132,7 @@ impl ScenePlan {
                 short_name: scene_short_name(&scene.path),
                 source_path: slash(&scene.path), bundle_path: slash(&archived) });
         }
+        self.navigation.stage(stage).map_err(WebBuildError::io)?;
         let startup_scene = slash(&bundle_path(&self.startup));
         self.project.startup_scene.clone_from(&startup_scene);
         me_project::atomic_ron(&stage.join(PROJECT_FILE), &self.project, false).map_err(WebBuildError::io)?;
@@ -137,7 +147,7 @@ impl ScenePlan {
             let archived = bundle_path(&scene.path);
             let target = stage.join(&archived);
             fs::create_dir_all(target.parent().expect("scene archive parent")).map_err(WebBuildError::io)?;
-            if is_scene(&scene.path, ".mscene.bin") {
+            if is_scene(&scene.path, ".mscene.bin") && !scene.navigation_rewritten {
                 fs::copy(&source, &target).map_err(WebBuildError::io)?;
             } else {
                 me_scene::save_scene_bin(&target, &scene.asset).map_err(scene_error)?;
@@ -149,6 +159,7 @@ impl ScenePlan {
                 fs::write(AssetMeta::sidecar_path(&debug_source), &scene.sidecar).map_err(WebBuildError::io)?;
             }
         }
+        self.navigation.stage(stage).map_err(WebBuildError::io)?;
         self.project.startup_scene = slash(&bundle_path(&self.startup));
         let text = ron::ser::to_string_pretty(&self.project, ron::ser::PrettyConfig::default()).map_err(WebBuildError::io)?;
         fs::write(stage.join(PROJECT_FILE), text).map_err(WebBuildError::io)
@@ -221,7 +232,7 @@ fn checked_scene(root: &Path, path: &Path, expected: Option<AssetGuid>, build_in
     let asset = read_scene(root, &path, &source, registry).map_err(scene_error)?;
     me_scene::format::try_restore_scene_snapshot(&mut me_ecs::World::new(), &asset)
         .map_err(|error| scene_error(format!("{}: {error}", path.display())))?;
-    Ok(SelectedScene { path, guid: meta.guid, build_index, asset, sidecar })
+    Ok(SelectedScene { path, guid: meta.guid, build_index, asset, sidecar, navigation_rewritten: false })
 }
 
 #[derive(Serialize)]

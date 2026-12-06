@@ -7,7 +7,7 @@ use me_platform::Vfs;
 use me_render::gizmo::PickMeshData;
 use std::{collections::HashSet, path::{Path, PathBuf}, sync::Arc};
 
-#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum NavMeshAssetStatus3D {
     #[default]
     Unassigned,
