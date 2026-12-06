@@ -134,6 +134,14 @@ pub(super) use v57::{decode_bin_v57, decode_bin_v58, decode_bin_v59};
 mod v58;
 mod v60;
 pub(super) use v60::decode_bin_v60;
+mod v61;
+pub(super) use v61::decode_bin_v61;
+mod v62;
+pub(super) use v62::decode_bin_v62;
+mod v63;
+pub(super) use v63::decode_bin_v63;
+mod v64;
+pub(super) use v64::decode_bin_v64;
 mod dropdown;
 use dropdown::DropdownBeforeLocalization;
 mod v54;
@@ -198,7 +206,7 @@ pub(super) fn decode_bin_v2(bytes: &[u8]) -> Result<SceneAsset, SceneFormatError
         name: scene.name,
         physics_2d: Default::default(),
         physics_3d: Default::default(), audio_startup_snapshot: None,
-        entities: scene.entities.into_iter().map(|entity| EntityRecord { trail_renderer_2d: None, particle_system_3d: None, sorting_group: None, shared_sprite_skeleton_2d: None, virtual_camera_2d: None, virtual_camera_rig_2d: None, area_directional_force_2d: None,
+        entities: scene.entities.into_iter().map(|entity| EntityRecord { line_renderer_2d: None, trail_renderer_2d: None, particle_system_3d: None, sorting_group: None, shared_sprite_skeleton_2d: None, virtual_camera_2d: None, virtual_camera_rig_2d: None, area_directional_force_2d: None,
             stable_id: entity.stable_id,
             name: entity.name,
             tag: entity.tag,
@@ -248,6 +256,7 @@ pub(super) fn decode_bin_v2(bytes: &[u8]) -> Result<SceneAsset, SceneFormatError
             sprite_mask_2d: None,
             ui_text_links: None, localized_text: None, camera_target_texture: None,
             ui_drag_source: None, ui_drop_zone: None, ui_virtual_list: None,
+            sprite_ik_2d: None, navmesh_surface_3d: None, nav_agent_3d: None,
             camera_stack_2d: None,
             fixed_joint_2d: None,
             hinge_joint_2d: None,

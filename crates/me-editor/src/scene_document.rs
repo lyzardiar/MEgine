@@ -28,6 +28,7 @@ impl EditorState {
         if !self.inspector_locked && matches!(self.focus_panel, crate::state::FocusPanel::Scene | crate::state::FocusPanel::Hierarchy) { self.render_texture.draft = None; }
         if matches!(self.focus_panel, crate::state::FocusPanel::Scene | crate::state::FocusPanel::Hierarchy) { self.rule_tile.show_inspector = false; self.skin2d.inspect_asset = false; crate::inspector_panel::tile_inspector_actions::input::leave_inspector(self); }
         if self.selected != entity {
+            crate::inspector_panel::line_renderer_2d::reset(self);
             self.particle_preview.reset_3d_context(app, self.selected);
             self.particle_preview.reset_3d_context(app, entity);
             self.skin2d.brush.cancel();
@@ -192,6 +193,7 @@ impl EditorState {
     }
 
     pub(crate) fn reset_scene_editor_state(&mut self, app: &mut App) {
+        crate::inspector_panel::line_renderer_2d::reset(self);
         self.skin2d.brush.exit();
         self.lod_views = Default::default();
         crate::inspector_sprite_mask::cancel_authoring(self);

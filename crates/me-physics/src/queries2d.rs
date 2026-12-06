@@ -75,10 +75,11 @@ impl PhysicsWorld2D {
             let normal = if solid && toi == 0.0 { -dir } else { intersection.normal };
             Some((handle, PhysicsRayHit2D { entity: owner.entity, toi, point, normal, is_sensor: owner.is_sensor }))
         }).collect();
-        if !self.polygon_colliders.is_empty() || !self.composite_colliders.is_empty() {
+        if !self.polygon_colliders.is_empty() || !self.composite_colliders.is_empty() || !self.edge_colliders.is_empty() {
             let end = ray.point_at(max_toi).clamp(Vec2::splat(-f32::MAX), Vec2::splat(f32::MAX));
             self.for_each_boundary_candidate(Aabb::new(origin.min(end), origin.max(end)), filter, |handle, collider| {
-                let hit = if let Some(composite) = self.composite_colliders.get(&handle) { composite.cast_ray(origin, dir, max_toi, solid) }
+                let hit = if let Some(edge) = self.edge_colliders.get(&handle) { edge.cast_ray(*collider.position(), origin, dir, max_toi) }
+                    else if let Some(composite) = self.composite_colliders.get(&handle) { composite.cast_ray(origin, dir, max_toi, solid) }
                     else { self.polygon_colliders[&handle].cast_ray(*collider.position(), origin, dir, max_toi, solid) };
                 if let Some((toi, normal)) = hit {
                     let point = ray.point_at(toi);
@@ -103,9 +104,12 @@ impl PhysicsWorld2D {
         let queries = self.broad_phase.as_query_pipeline(self.narrow_phase.query_dispatcher(), &self.rigid_body_set,
             &self.collider_set, QueryFilter { predicate: Some(&predicate), ..Default::default() });
         let mut hits: Vec<_> = queries.intersect_point(point).map(|(handle, _)| self.collider_to_entity[&handle].entity).collect();
-        if !self.polygon_colliders.is_empty() || !self.composite_colliders.is_empty() {
-            self.for_each_boundary_candidate(Aabb::new(point, point), filter, |handle, collider| {
-                let contains = if let Some(composite) = self.composite_colliders.get(&handle) { composite.contains_point(point) }
+        if !self.polygon_colliders.is_empty() || !self.composite_colliders.is_empty() || !self.edge_colliders.is_empty() {
+            let tolerance = crate::edge2d::POINT_TOLERANCE;
+            let margin = if self.edge_colliders.is_empty() { Vec2::ZERO } else { Vec2::splat(tolerance) };
+            self.for_each_boundary_candidate(Aabb::new(point - margin, point + margin), filter, |handle, collider| {
+                let contains = if let Some(edge) = self.edge_colliders.get(&handle) { edge.contains_point(*collider.position(), point, f64::from(tolerance)) }
+                    else if let Some(composite) = self.composite_colliders.get(&handle) { composite.contains_point(point) }
                     else { self.polygon_colliders[&handle].contains_point(*collider.position(), point) };
                 if contains { hits.push(self.collider_to_entity[&handle].entity); }
             });

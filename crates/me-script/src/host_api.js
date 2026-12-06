@@ -167,6 +167,25 @@
                 freeze(hit.normal);
                 return freeze(hit);
             },
+            findPath3D(start, goal, options) {
+                const result = call(token, "findPath3D", start, goal, options);
+                for (const point of result.waypoints) freeze(point);
+                freeze(result.waypoints);
+                return freeze(result);
+            },
+            getAgentStatus(target = entity) {
+                const result = call(token, "getAgentStatus", target);
+                if (result === null) return null;
+                freeze(result.velocity);
+                if (result.destination !== null) freeze(result.destination);
+                return freeze(result);
+            },
+            setDestination(...args) {
+                const scoped = entity !== undefined && (args.length === 1 || Array.isArray(args[0]));
+                const [target, goal, options] = scoped ? [entity, ...args] : args;
+                call(token, "setDestination", target, goal, options);
+            },
+            stopAgent: (target = entity) => call(token, "stopAgent", target),
             getCollisionMask3D: read("getCollisionMask3D"),
             setCollisionMask3D: write("setCollisionMask3D"),
             raycast3D(origin, direction, maxDistance, options) {

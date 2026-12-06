@@ -86,6 +86,10 @@ pub fn attach_active_popover(
             let id = state.canvas_picker.as_deref().unwrap();
             (id, crate::inspector_panel::trail::popup_entries(state, app, id))
         }
+        OpenMenu::CanvasPicker if matches!(state.canvas_picker.as_deref(), Some(crate::inspector_panel::line_renderer_2d::MENU | crate::inspector_panel::line_renderer_2d::LAYER)) => {
+            let id = state.canvas_picker.as_deref().unwrap();
+            (id, crate::inspector_panel::line_renderer_2d::popup_entries(state, app, id))
+        }
         OpenMenu::CanvasPicker => {
             let picker = state.canvas_picker.as_deref().unwrap_or("");
             if crate::inspector_anim2d::blend::picker_open(state) { crate::inspector_anim2d::blend::size_picker(state, win_h); }
@@ -362,6 +366,7 @@ pub fn attach_active_popover(
                 Some(ColorTarget::Canvas(target)) => target.trigger(),
                 Some(ColorTarget::GraphicEffect(kind)) => kind.color(),
                 Some(ColorTarget::Trail(field)) => field.id(),
+                Some(ColorTarget::LineRenderer2D) => crate::inspector_panel::line_renderer_2d::COLOR,
                 Some(ColorTarget::Timeline2dRgb) => "Btn_Tl2dRgb",
                 Some(ColorTarget::ScriptField { .. }) => script_anchor.as_deref().unwrap_or("InspectorBody"),
                 Some(ColorTarget::ParticleStart) => "Particle2DStartColor",
@@ -482,6 +487,7 @@ pub(crate) fn add_component_entries(state: &EditorState, app: &App) -> Vec<MenuE
     use crate::inspector_panel::trail;
     let mut entries = build_component_menu_tree(state, app, state.inspected_entity().is_some());
     entries.push(trail::add_entry(state, app));
+    entries.push(crate::inspector_panel::line_renderer_2d::add_entry(state, app));
     let mut results = trail::search_entries(state, entries);
     let query = trail::search_label(state);
     results.insert(0, item(trail::SEARCH, Some(ic::SEARCH), if query.is_empty() { "Search components" } else { query }, ""));

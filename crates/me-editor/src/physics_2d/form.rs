@@ -224,10 +224,11 @@ fn build_collider(tree: &mut UiTree, form: &Form<'_>, parent: UiNodeId, entity: 
     if body.is_none_or(|b| !b.enabled) { form.message(tree, section, "P2Standalone", "Standalone static collider", pk::MUTED); }
     if !EditorState::is_entity_active(form.app, entity) { form.message(tree, section, "P2Inactive", "Inactive in Hierarchy", pk::MUTED); }
     let shape = match co.shape { ColliderShape2D::Cuboid { .. } => "Box", ColliderShape2D::Ball { .. } => "Circle",
-        ColliderShape2D::Polygon { .. } => "Polygon", ColliderShape2D::CapsuleX { .. } | ColliderShape2D::CapsuleY { .. } => "Capsule" };
+        ColliderShape2D::Polygon { .. } => "Polygon", ColliderShape2D::Edge { .. } => "Edge",
+        ColliderShape2D::CapsuleX { .. } | ColliderShape2D::CapsuleY { .. } => "Capsule" };
     form.picker(tree, section, "P2Shape", "Shape", shape, co.enabled);
-    if matches!(co.shape, ColliderShape2D::Polygon { .. }) {
-        build_polygon(tree, form, section, entity);
+    if matches!(co.shape, ColliderShape2D::Polygon { .. } | ColliderShape2D::Edge { .. }) {
+        build_vertex_tools(tree, form, section, entity);
     } else if let Some((_, message)) = collider_issue(form.app, entity, co) {
         form.message(tree, section, "P2ColliderIssue", message, pk::ERR);
     }
@@ -251,7 +252,7 @@ fn build_collider(tree: &mut UiTree, form: &Form<'_>, parent: UiNodeId, entity: 
     }
 }
 
-fn build_polygon(tree: &mut UiTree, form: &Form<'_>, parent: UiNodeId, entity: Entity) {
+fn build_vertex_tools(tree: &mut UiTree, form: &Form<'_>, parent: UiNodeId, entity: Entity) {
     let state = form.state;
     let Some(status) = crate::polygon_vertices::inspector_status(state, form.app, entity) else { return; };
     let title = if status.active { "Editing Vertices" } else { "Edit Vertices" };

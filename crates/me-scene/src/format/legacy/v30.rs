@@ -103,7 +103,7 @@ pub(in crate::format) fn decode_bin_v31_particles(payload: &[u8]) -> Result<Scen
 fn into_current<C>(scene: SceneV30<C>) -> SceneAsset where ParticleV23<C>: Into<SerializedParticleSystem2D> {
     SceneAsset {
         schema_version: scene.schema_version, name: scene.name, physics_2d: scene.physics_2d, physics_3d: scene.physics_3d, audio_startup_snapshot: None,
-        entities: scene.entities.into_iter().map(|row| EntityRecord { trail_renderer_2d: None, particle_system_3d: None, sorting_group: None, shared_sprite_skeleton_2d: None, virtual_camera_2d: None, virtual_camera_rig_2d: None, area_directional_force_2d: None,
+        entities: scene.entities.into_iter().map(|row| EntityRecord { line_renderer_2d: None, trail_renderer_2d: None, particle_system_3d: None, sorting_group: None, shared_sprite_skeleton_2d: None, virtual_camera_2d: None, virtual_camera_rig_2d: None, area_directional_force_2d: None,
             stable_id: row.stable_id,
             name: row.name,
             tag: row.tag,
@@ -168,6 +168,7 @@ fn into_current<C>(scene: SceneV30<C>) -> SceneAsset where ParticleV23<C>: Into<
             ui_mask: None,
             sprite_mask_2d: None,
             ui_text_links: None, localized_text: None, camera_target_texture: None, ui_drag_source: None, ui_drop_zone: None, ui_virtual_list: None,
+            sprite_ik_2d: None, navmesh_surface_3d: None, nav_agent_3d: None,
             camera_stack_2d: None,
         }).collect(),
     }

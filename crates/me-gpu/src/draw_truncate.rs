@@ -42,7 +42,7 @@ pub(crate) struct OrderedQuadDebugSource {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[repr(usize)]
-pub enum OrderedQuadKind { Solid, Sprite, Glyph, Missing, Trail }
+pub enum OrderedQuadKind { Solid, Sprite, Glyph, Missing, Trail, LineRenderer2D }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct OrderedDrawSource {

@@ -121,7 +121,7 @@ fn capture_subtree(world: &mut World, root: Entity, preserve_links: bool) -> Res
                 return Some((id, missing));
             }
             if !missing && ids.contains(&id) { return Some((id, false)); }
-            if matches!(key, "ui_scrollbar.handle_rect" | "ui_scrollbar.scroll_rect" | "ui_virtual_list.scroll_rect" | "ui_virtual_list.row_template" | crate::format::lod_group::LEVELS | crate::format::composite_2d::GROUP_FIELD) {
+            if matches!(key, "ui_scrollbar.handle_rect" | "ui_scrollbar.scroll_rect" | "ui_virtual_list.scroll_rect" | "ui_virtual_list.row_template" | "sprite_ik_2d.solvers" | crate::format::lod_group::LEVELS | crate::format::composite_2d::GROUP_FIELD) {
                 if !missing { overrides.insert(key.to_owned()); }
                 return Some((id, true));
             }

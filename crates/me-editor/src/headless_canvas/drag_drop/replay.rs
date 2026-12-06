@@ -1,9 +1,10 @@
-use super::{MAIN, MARKER, POTION, Verification, VerifyResult, WIDE, copy_fixture, ensure, history_labels, mount, open, select, truth};
+use super::{MAIN, MARKER, PACK, POTION, SMALL, Verification, VerifyResult, WIDE, author_evidence::bounds, copy_fixture, ensure, history_labels, mount, open, select, truth};
 use crate::{game_input::GameInputState, keyboard::EditorKeyInput, state::FocusPanel};
 use me_platform::{KeyCode, MouseButton};
-use me_scene::{SceneName, UiText, capture_scene_document, scene_record_id};
+use me_scene::{RectTransform, SceneName, ScrollRect, UiDropZone, UiText, capture_scene_document, scene_record_id};
 use me_ui::{UiRect, UiStyle, UiTree, WidgetKind};
 use me_ui_bridge::{CanvasDragCapture, CanvasDragEvent, CanvasRuntime, CanvasWheelDelta, MOUSE_POINTER_ID, PointerAction, canvas_replay::{CanvasEvent, KeyPhase}, canvas_replay_trace::CanvasTrace};
+use serde_json::json;
 use std::path::Path;
 use winit::{event::MouseScrollDelta, keyboard::KeyCode as NativeKey};
 
@@ -108,6 +109,11 @@ impl Game {
 
 pub(super) fn run(editor: &mut Verification, size: [u32; 2], name: &str, script: Vec<Vec<CanvasEvent>>, check_scroll: bool) -> VerifyResult {
     let mut game = Game::play(editor, size)?;
+    let (case, label) = name.split_once('-').unwrap_or(("", ""));
+    let sample_steps: &[usize] = match case { "dd01" => &[5], "dd03" => &[2], "dd04" => &[4, 9], "dd05" => &[7], _ => &[] };
+    let visual: serde_json::Value = if sample_steps.is_empty() { serde_json::Value::Null } else {
+        serde_json::from_slice(&std::fs::read(editor.state.project_root.join(PACK).join("repros/visual-truth.json"))?)?
+    };
     let scroll = check_scroll.then(|| editor.entity("Scroll_Inventory"));
     let read_scroll = |editor: &Verification| scroll.and_then(|entity| editor.app.world.resource::<CanvasRuntime>().scroll_status(&editor.app.world, entity));
     let initial = read_scroll(editor);
@@ -125,13 +131,94 @@ pub(super) fn run(editor: &mut Verification, size: [u32; 2], name: &str, script:
                 ensure(((initial.offset[1] - current.offset[1]).abs() - 20.0).abs() <= 0.01, format!("{name} step 2: axis split did not scroll by 20 logical px"))?;
             } else {
                 ensure((current.normalized_position[1] - 0.5).abs() <= 0.001, format!("{name} step 7: horizontal drag moved the scrollbar"))?;
-                let point = [400 * size[0] / 1280, 460 * size[1] / 720];
-                let pixel = capture(editor, game.slot())?.get_pixel(point[0], point[1]).0;
-                ensure(pixel[..3] != [0; 3], format!("{name} step 7: ghost pixel outside RectMask2D is black"))?;
+            }
+        }
+        if sample_steps.contains(&index) {
+            let image = capture(editor, game.slot())?;
+            let samples = visual["cases"][case]["steps"][index]["pixels"].as_object().filter(|samples| !samples.is_empty()).ok_or("missing drag pixel samples")?;
+            let tolerance: u8 = serde_json::from_value(visual["rgba_tolerance_per_channel"].clone())?;
+            for (point, color) in samples {
+                let [x, y]: [u32; 2] = serde_json::from_value(visual["points"][point.as_str()][label].clone())?;
+                let expected: [u8; 4] = serde_json::from_value(visual["rgba"][color.as_str().ok_or("invalid drag pixel color")?].clone())?;
+                let actual = image.get_pixel_checked(x, y).ok_or("drag pixel out of bounds")?.0;
+                println!("Drag pixel: {name} step={index} point={point} xy={x},{y} expected={expected:?} actual={actual:?}");
+                ensure(actual.into_iter().zip(expected).all(|(a, b)| a.abs_diff(b) <= tolerance), format!("{name} step {index}: {point} pixel differs from fixture"))?;
             }
         }
     }
     transport(editor, "StopButton")
+}
+
+pub(super) fn wheel_occlusion(editor: &mut Verification, out: &Path) -> VerifyResult {
+    let mut runs = Vec::new();
+    for size in [WIDE, SMALL] {
+        for dual_axis in [false, true] {
+            open(editor, Path::new(MAIN))?;
+            // A receiver on the fixed viewport lets one pointer position hit both
+            // the wheel route and the same drop zone as the masked content moves.
+            let receiver = editor.entity("Scroll_Inventory::Viewport");
+            editor.app.world.entity_mut(receiver).insert(UiDropZone::default());
+            if dual_axis {
+                let scroll = editor.entity("Scroll_Inventory");
+                let content = editor.entity("Scroll_Inventory::Content");
+                editor.app.world.get_mut::<ScrollRect>(scroll).unwrap().horizontal = true;
+                editor.app.world.get_mut::<RectTransform>(content).unwrap().size_delta[0] = 360.0;
+            }
+            let mut game = Game::play(editor, size)?;
+            let source = editor.entity("Slot_ScrollSword");
+            let receiver = editor.entity("Scroll_Inventory::Viewport");
+            let scroll = editor.entity("Scroll_Inventory");
+            let point = |x: f32, y: f32| Some([x * size[0] as f32 / WIDE[0] as f32, y * size[1] as f32 / WIDE[1] as f32]);
+            let press = point(240.0, 460.0);
+            let hover = point(140.0, 460.0).unwrap();
+            let context = format!("CDDU-05 {size:?} dual_axis={dual_axis}");
+            let observe = |editor: &Verification, step| -> Result<_, Box<dyn std::error::Error>> {
+                let world = &editor.app.world;
+                let runtime = world.resource::<CanvasRuntime>();
+                let scroll = runtime.scroll_status(world, scroll).ok_or("CDDU-05 missing scroll status")?;
+                Ok((runtime.canvas_drag_status(MOUSE_POINTER_ID), scroll, runtime.frame().clipped_screen_rect(source),
+                    runtime.canvas_drag_counters(receiver), runtime.canvas_drag_trace_step(world, step, MOUSE_POINTER_ID)))
+            };
+            let (_, initial, _, _, _) = observe(editor, 0)?;
+            let (source_id, receiver_id) = (scene_record_id(&editor.app.world, source), scene_record_id(&editor.app.world, receiver));
+            game.frame(editor, vec![CanvasEvent::Pointer(PointerAction::Press(MouseButton::Left), press)])?;
+            if dual_axis {
+                game.frame(editor, vec![CanvasEvent::Pointer(PointerAction::Move, point(240.0, 480.0))])?;
+                let (status, scroll, _, _, _) = observe(editor, 1)?;
+                ensure(initial.overflow.into_iter().all(|axis| axis > 0.0) && status.capture == CanvasDragCapture::DragCapture
+                    && status.active_source == Some(source) && scroll.offset == initial.offset, format!("{context}: vertical gesture did not fall back to SourceWins"))?;
+            }
+            game.frame(editor, vec![CanvasEvent::Pointer(PointerAction::Move, Some(hover))])?;
+            let before = observe(editor, 2)?;
+            game.frame(editor, vec![CanvasEvent::Wheel { position: hover, delta: CanvasWheelDelta::Lines([0.0, -20.0]), shift: false }])?;
+            let after = observe(editor, 3)?;
+            let active = |status: me_ui_bridge::CanvasDragStatus| status.capture == CanvasDragCapture::DragCapture
+                && status.active_source == Some(source) && status.hover_target == Some(receiver) && status.ghost_visible;
+            ensure(before.2.is_some() && after.2.is_none() && (before.1.offset[1] - after.1.offset[1]).abs() > 1.0, format!("{context}: wheel did not fully clip the source"))?;
+            ensure(active(before.0) && active(after.0) && before.3.enters == 1 && after.3.enters == 1 && after.3.exits == 0
+                && after.3.overs > before.3.overs, format!("{context}: wheel did not refresh hover on the same receiver while preserving capture"))?;
+            game.frame(editor, vec![CanvasEvent::Pointer(PointerAction::Release(MouseButton::Left), Some(hover))])?;
+            let released = observe(editor, 4)?;
+            ensure(released.0.capture == CanvasDragCapture::Idle && !released.0.ghost_visible && released.3.commits == 1, format!("{context}: release did not commit and clear capture"))?;
+            let runtime = editor.app.world.resource_mut::<CanvasRuntime>();
+            let sample = |state: me_ui_bridge::CanvasDragStatus, offset, clip: Option<UiRect>, overs, trace| json!({
+                "capture": format!("{:?}", state.capture), "active_source_id": state.active_source.and(source_id), "hover_target_id": state.hover_target.and(receiver_id),
+                "ghost_visible": state.ghost_visible, "offset": offset, "visible_source_rect": clip.map(bounds), "receiver_over_count": overs, "trace": trace
+            });
+            runs.push(json!({
+                "size": size, "dual_axis": dual_axis, "axis_overflow": initial.overflow, "vertical_gesture_source_wins": dual_axis,
+                "wheel_position": hover, "wheel_lines": [0, -20], "source_id": source_id, "receiver_id": receiver_id,
+                "before": sample(before.0, before.1.offset, before.2, before.3.overs, before.4),
+                "after": sample(after.0, after.1.offset, after.2, after.3.overs, after.4),
+                "released": sample(released.0, released.1.offset, released.2, released.3.overs, released.4),
+                "events": runtime.into_inner().take_canvas_drag_trace()
+            }));
+            transport(editor, "StopButton")?;
+        }
+    }
+    std::fs::write(out.join("cddu-05-wheel.json"), serde_json::to_vec_pretty(&runs)?)?;
+    println!("CDDU-05 PASS: wheel clips #403, preserves capture and #401 hover, then commits at both resolutions and axis modes");
+    Ok(())
 }
 
 pub(super) fn stop_and_restore(editor: &mut Verification, dd01: Vec<Vec<CanvasEvent>>) -> VerifyResult {

@@ -65,17 +65,17 @@ fn commit(state: &mut EditorState, app: &mut App, update: impl FnOnce(&mut Setti
     let inspector = state.localization_authoring.settings.get_mut();
     let result = value.normalized().and_then(|value| {
         let after = Disk::Saved(value);
-        if before == after { return Ok(()); }
+        if before == after { return Ok(false); }
         after.write(&state.project_root)?;
         if !matches!(before, Disk::Quarantined(_)) {
             inspector.undo.push(before);
             if inspector.undo.len() > 64 { inspector.undo.remove(0); }
         } else { inspector.undo.clear(); }
         inspector.redo.clear();
-        Ok(())
+        Ok(true)
     });
+    if matches!(result, Ok(true)) { actions::reload_authored_catalog(app); }
     inspector.error = result.err();
-    actions::refresh(app);
 }
 
 fn history(state: &mut EditorState, app: &mut App, redo: bool) {
@@ -86,7 +86,7 @@ fn history(state: &mut EditorState, app: &mut App, redo: bool) {
     if matches!(before, Disk::Quarantined(_)) { return; }
     let Some(value) = from.last() else { return; };
     match value.write(&state.project_root) {
-        Ok(()) => { from.pop(); to.push(before); inspector.error = None; actions::refresh(app); }
+        Ok(()) => { from.pop(); to.push(before); inspector.error = None; actions::reload_authored_catalog(app); }
         Err(error) => inspector.error = Some(error),
     }
 }

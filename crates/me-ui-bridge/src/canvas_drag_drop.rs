@@ -213,6 +213,8 @@ impl CanvasDragDropSession {
 
     pub fn flush(&mut self, frame: &CanvasFrame, world: &mut World) {
         for (_, mut active, reason) in std::mem::take(&mut self.deferred) {
+            // DragCapture already cancelled the child press. Record the active receiver's cancellation here.
+            if reason == CanvasDragCancel::ReceiverInvalid { self.push_trace(format!("Canvas cancel: reason={reason:?}")); }
             if let Some(zone) = active.hovered { self.zone_event(frame, world, &active, zone, CanvasDragPhase::DropExit); }
             active.event.phase = CanvasDragPhase::DragCancel;
             active.event.outcome = Some(CanvasDropOutcome::Cancelled);

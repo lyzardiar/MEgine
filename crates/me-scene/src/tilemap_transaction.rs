@@ -9,6 +9,16 @@ use me_ecs::tilemap::{Grid2D, GridGeometry2D, GridLayout2D, TileCellEdit, Tilema
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
+pub(super) fn get_grid(world: &World, entity: Entity) -> Result<Grid2D, TxError> {
+    let live = world.get_entity(entity).map_err(|_| TxError::UnknownEntity(entity.to_bits()))?;
+    live.get::<Grid2D>().copied().ok_or_else(|| invalid(entity, "missing Grid2D"))
+}
+
+pub(super) fn get_tilemap(world: &World, entity: Entity) -> Result<&Tilemap, TxError> {
+    let live = world.get_entity(entity).map_err(|_| TxError::UnknownEntity(entity.to_bits()))?;
+    world.get::<Tilemap>(live.id()).ok_or_else(|| invalid(entity, "missing Tilemap"))
+}
+
 /// Emitted once per changed layer after a successful commit, undo, or redo.
 #[derive(Event, Clone, Debug)]
 pub struct TileCellsChanged {

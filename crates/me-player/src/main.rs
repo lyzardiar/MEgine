@@ -12,6 +12,7 @@ mod canvas;
 mod camera_follow_report;
 mod frame_debug_capture;
 mod headless_capture;
+mod nav_state_report;
 mod virtual_camera_2d_replay;
 mod headless_canvas_alpha_hit;
 mod headless_inline_sprites;
@@ -39,8 +40,12 @@ mod composite_collider_replay;
 mod particle_noise_replay;
 mod particles_3d_report;
 mod polygon_collider_replay;
+#[path = "../../me-editor/src/edge_collider_2d_verification_args.rs"]
+mod edge_collider_2d_verification_args;
+mod edge_collider_replay;
 mod sprite_mask_evidence;
 mod sprite_swap_replay;
+mod line_renderer_2d_evidence;
 mod trail_evidence;
 mod script_execution_priority;
 mod scene_switch;
@@ -488,6 +493,9 @@ fn run() -> me_project::Result<()> {
     if let Some(result) = sprite_swap_replay::run_if_requested(&args) {
         return result.map_err(|error| ProjectError::new("SpritePartReplayFailed", error));
     }
+    if let Some(result) = line_renderer_2d_evidence::run_if_requested(&args) {
+        return result.map_err(|error| ProjectError::new("LineRenderer2DVerificationFailed", error));
+    }
     if let Some(result) = trail_evidence::run_if_requested(&args) {
         return result.map_err(|error| ProjectError::new("TrailRenderer2DVerificationFailed", error));
     }
@@ -528,6 +536,9 @@ fn run() -> me_project::Result<()> {
     }
     if let Some(result) = polygon_collider_replay::run_if_requested(&args) {
         return result.map_err(|error| ProjectError::new("PolygonColliderVerificationFailed", error));
+    }
+    if let Some(result) = edge_collider_replay::run_if_requested(&args) {
+        return result.map_err(|error| ProjectError::new("EdgeColliderVerificationFailed", error));
     }
     if let Some(result) = sprite_mask_evidence::run_if_requested(&args) {
         return result.map_err(|error| ProjectError::new("SpriteMaskEvidenceFailed", error));

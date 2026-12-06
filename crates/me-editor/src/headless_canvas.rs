@@ -22,6 +22,8 @@ mod atlas;
 pub(crate) mod anim2d;
 #[path = "headless_anim2d_blend.rs"]
 pub(crate) mod anim2d_blend;
+#[path = "headless_ik_2d.rs"]
+mod ik_2d;
 #[path = "headless_skinning_2d.rs"]
 mod skinning_2d;
 #[path = "headless_skinning_2d/swap.rs"]
@@ -99,6 +101,7 @@ pub(crate) fn run_if_requested(args: &[String]) -> bool {
         }
         return true;
     }
+    if ik_2d::run_if_requested(args) { return true; }
     if skinning_2d::run_if_requested(args) { return true; }
     if let Some(index) = args.iter().position(|arg| arg == "--verify-canvas-group") { return canvas_group::run(args, index); }
     if let Some(index) = args.iter().position(|arg| arg == "--verify-canvas-image-fill") { return image_fill::run(args, index); }
@@ -668,7 +671,7 @@ impl Verification {
         self.capture_tree(&tree, None, path)
     }
 
-    fn capture_tree(&mut self, tree: &UiTree, output: Option<(&OffscreenCaptureTarget, [u32; 2])>, path: &Path) -> Result<image::RgbaImage, Box<dyn std::error::Error>> {
+    pub(crate) fn capture_tree(&mut self, tree: &UiTree, output: Option<(&OffscreenCaptureTarget, [u32; 2])>, path: &Path) -> Result<image::RgbaImage, Box<dyn std::error::Error>> {
         let (target, size) = output.unwrap_or((&self.target, self.dimensions));
         let paint = self.compositor.collect_ui_paint(tree);
         let (scene, preview, game) = self.compositor.prepare_views(&mut self.app, &mut self.state, &paint);

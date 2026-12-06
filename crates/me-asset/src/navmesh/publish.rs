@@ -1,0 +1,95 @@
+use super::{NavMeshAssetError, NavMeshAssetIndex, Storage, NAVMESH_SUFFIX, checked_path, duplicate, reserved};
+use crate::{AssetMeta, ImporterKind, file};
+use me_base::AssetGuid;
+use me_nav::{NavMeshArchiveV1, NavMeshFormatError};
+use std::{fs, io, path::Path};
+
+fn safe_name(name: &str, fallback: &str) -> String {
+    let name: String = name.trim().chars().take(48).map(|c| {
+        if c.is_whitespace() || c.is_control() || "<>:\"/\\|?*.".contains(c) { '_' } else { c }
+    }).collect();
+    if name.is_empty() { fallback.into() }
+    else if reserved(&name) { format!("_{}", name.chars().take(47).collect::<String>()) }
+    else { name }
+}
+
+pub fn default_navmesh_path(scene: &str, entity: &str) -> String {
+    format!("assets/NavMeshes/{}_{}{NAVMESH_SUFFIX}", safe_name(scene, "Untitled"), safe_name(entity, "Surface"))
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum NavMeshPublishError {
+    #[error(transparent)]
+    Asset(#[from] NavMeshAssetError),
+    #[error(transparent)]
+    Io(#[from] io::Error),
+    #[error(transparent)]
+    Archive(#[from] NavMeshFormatError),
+    #[error(transparent)]
+    Metadata(#[from] ron::Error),
+}
+
+/// Publish to an existing identity or allocate a new path. Successful rebakes
+/// with an existing sidecar leave every byte of that sidecar intact.
+pub fn publish_navmesh(project: &Path, saved_guid: Option<AssetGuid>, saved_path: &str, scene: &str, entity: &str, stable_id: u64,
+    archive: &NavMeshArchiveV1) -> Result<(AssetGuid, String), NavMeshPublishError> {
+    static PUBLISH: parking_lot::Mutex<()> = parking_lot::const_mutex(());
+    let _publish = PUBLISH.lock();
+    let index = NavMeshAssetIndex::scan(project)?;
+    let Storage::Native(root) = &index.storage else { unreachable!() };
+    let occupied = |path: &str| -> io::Result<bool> {
+        Ok(checked_path(root, path)?.exists() || checked_path(root, &format!("{path}.meta"))?.exists())
+    };
+    let saved_guid = saved_guid.filter(|guid| !guid.is_zero());
+    let path = if saved_path.is_empty() && saved_guid.is_none() {
+        let base = default_navmesh_path(scene, entity);
+        if occupied(&base)? {
+            let stem = base.strip_suffix(NAVMESH_SUFFIX).expect("generated suffix");
+            let path = format!("{stem}_{stable_id}{NAVMESH_SUFFIX}");
+            if occupied(&path)? { return Err(io::Error::new(io::ErrorKind::AlreadyExists, path).into()); }
+            path
+        } else { base }
+    } else {
+        index.binding_path(saved_guid, saved_path)?.0
+    };
+    let binary = me_nav::encode_navmesh(archive)?;
+    let full = checked_path(root, &path)?;
+    let sidecar_relative = format!("{path}.meta");
+    let sidecar = checked_path(root, &sidecar_relative)?;
+    let guard = || {
+        checked_path(root, &path)?;
+        checked_path(root, &sidecar_relative)?;
+        Ok(())
+    };
+    let guid = if let Some(meta) = index.sidecars.get(&path) {
+        let (meta, _) = meta.as_ref().map_err(Clone::clone)?;
+        if index.by_guid[&meta.guid].len() != 1 { return Err(duplicate(meta.guid).into()); }
+        file::atomic_replace(&full, &binary, guard)?;
+        meta.guid
+    } else {
+        let mut meta = AssetMeta::for_path(&path, ImporterKind::NavMesh3D);
+        meta.guid = saved_guid.unwrap_or_else(|| loop {
+            let guid = AssetGuid::from_hash(file::unique_name().as_bytes());
+            if !index.by_guid.contains_key(&guid) { break guid; }
+        });
+        let metadata = ron::ser::to_string_pretty(&meta, ron::ser::PrettyConfig::default())?;
+        if let Some(parent) = full.parent() { fs::create_dir_all(parent)?; }
+        guard()?;
+        if full.exists() {
+            // Repair a binary with no sidecar without losing the existing binary on error.
+            let staged = sidecar.with_file_name(format!(".navmesh-{}.tmp", file::unique_name()));
+            file::atomic_replace(&staged, metadata.as_bytes(), guard)?;
+            let linked = fs::hard_link(&staged, &sidecar);
+            let _ = fs::remove_file(staged);
+            linked?;
+            if let Err(error) = file::atomic_replace(&full, &binary, guard) {
+                fs::remove_file(&sidecar)?;
+                return Err(error.into());
+            }
+        } else {
+            file::publish_pair(&full, &binary, &sidecar, metadata.as_bytes())?;
+        }
+        meta.guid
+    };
+    Ok((guid, path))
+}

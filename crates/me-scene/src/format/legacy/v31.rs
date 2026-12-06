@@ -151,7 +151,7 @@ fn into_current_with_colliders<M, P: Into<SerializedParticleSystem2D>, C>(scene:
     collider: impl Fn(C) -> Option<Collider2D>) -> SceneAsset {
     SceneAsset {
         schema_version: scene.schema_version, name: scene.name, physics_2d: scene.physics_2d, physics_3d: scene.physics_3d, audio_startup_snapshot: None,
-        entities: scene.entities.into_iter().map(|row| EntityRecord { trail_renderer_2d: None, particle_system_3d: None, sorting_group: None, shared_sprite_skeleton_2d: None, virtual_camera_2d: None, virtual_camera_rig_2d: None, area_directional_force_2d: None,
+        entities: scene.entities.into_iter().map(|row| EntityRecord { line_renderer_2d: None, trail_renderer_2d: None, particle_system_3d: None, sorting_group: None, shared_sprite_skeleton_2d: None, virtual_camera_2d: None, virtual_camera_rig_2d: None, area_directional_force_2d: None,
             stable_id: row.stable_id,
             name: row.name,
             tag: row.tag,
@@ -216,6 +216,7 @@ fn into_current_with_colliders<M, P: Into<SerializedParticleSystem2D>, C>(scene:
             ui_mask: mask(row.ui_mask),
             sprite_mask_2d: None,
             ui_text_links: None, localized_text: None, camera_target_texture: None, ui_drag_source: None, ui_drop_zone: None, ui_virtual_list: None,
+            sprite_ik_2d: None, navmesh_surface_3d: None, nav_agent_3d: None,
             camera_stack_2d: None,
         }).collect(),
     }
@@ -227,10 +228,10 @@ fn mscene35_preserves_polygon_and_subemitters() {
     let mut particle = ParticleV44::default();
     particle.sub_emitters.on_collision = Some(ParticleSubEmitterSlot2D { target: ParticleSubEmitterTarget2D::Entity(2), count: 3 });
     let polygon = Collider2D { shape: me_physics::ColliderShape2D::Polygon { vertices: vec![[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]] }, ..Default::default() };
-    let legacy = SceneV31::<Option<SerializedUiMask>, ParticleV44, Option<Collider2D>> {
+    let legacy = SceneV31::<Option<SerializedUiMask>, ParticleV44, Option<super::v33::ColliderV35>> {
         schema_version: 35, name: "Legacy polygon".into(), physics_2d: Default::default(), physics_3d: Default::default(),
         entities: vec![
-            EntityV31 { stable_id: 1, particle_system_2d: Some(particle.clone()), collider_2d: Some(polygon.clone()), ..Default::default() },
+            EntityV31 { stable_id: 1, particle_system_2d: Some(particle.clone()), collider_2d: Some(polygon.clone().into()), ..Default::default() },
             EntityV31 { stable_id: 2, particle_system_2d: Some(ParticleV44 { trigger_only: true, ..Default::default() }), ..Default::default() },
         ],
     };

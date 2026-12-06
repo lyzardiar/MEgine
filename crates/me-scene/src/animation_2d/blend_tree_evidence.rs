@@ -326,6 +326,7 @@ fn channel(slot: u32, property: TrackProperty2D, value: &AnimationValue2D) -> Va
         AnimationValue2D::Sprite(frame) => json!({"guid": frame.guid.map(|guid| guid.to_string()), "slice": frame.slice_id}),
         AnimationValue2D::Rgb(value) => json!(value),
         AnimationValue2D::Position(value) => json!(value),
+        AnimationValue2D::Translation(value) => json!(value),
         AnimationValue2D::Opacity(value) | AnimationValue2D::FillAmount(value) => json!(value),
         AnimationValue2D::BonePose2D(value) => json!(value),
     };

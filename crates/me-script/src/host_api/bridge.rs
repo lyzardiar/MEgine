@@ -10,7 +10,8 @@ impl HostBridge {
         let raycast_scope = self.raycast_scope.clone();
         let call = Function::new(ctx.clone(), move |ctx: Ctx<'js>, token: u32, op: String, a: Opt<Value<'js>>, b: Opt<Value<'js>>, notify: Opt<Value<'js>>| {
             let virtual_list = op.strip_prefix("virtualList.");
-            let write = virtual_list.map_or_else(|| actions::is_write(&op) || is_write(&op, b.0.is_some()), crate::virtual_list_api::quickjs::is_write);
+            let write = if crate::navigation_api::handles(&op) { crate::navigation_api::is_write(&op) }
+                else { virtual_list.map_or_else(|| actions::is_write(&op) || is_write(&op, b.0.is_some()), crate::virtual_list_api::quickjs::is_write) };
             if let Some(invocation) = current.borrow_mut().as_mut().filter(|invocation| token == 0 || invocation.token == token)
                 && let Some(access) = &invocation.reload && let Err(reason) = access.check(&op, write) {
                 invocation.invalid.get_or_insert_with(|| format!("{op}: {reason}"));
@@ -63,6 +64,10 @@ impl HostBridge {
                     invocation.ops.push(super::StagedOp::VirtualList(target, command));
                 }
                 return Ok(Value::new_undefined(ctx.clone()));
+            }
+            if crate::navigation_api::handles(&op) {
+                let args = [a.0, b.0, notify.0].map(|value| value.unwrap_or_else(|| Value::new_undefined(ctx.clone())));
+                return crate::navigation_api::native::dispatch(&ctx, &current, token, &op, args);
             }
             dispatch(&ctx, &current, token, &op, a.0, b.0, notify.0)
         })?;

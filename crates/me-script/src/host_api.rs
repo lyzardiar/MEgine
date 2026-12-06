@@ -19,7 +19,10 @@ pub(crate) use staging::{CommitOutcome, HostBridge, Invocation, ScriptTime};
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod reload;
 #[cfg(not(target_arch = "wasm32"))]
-use staging::{Snapshot, StagedOp};
+use staging::Snapshot;
+#[cfg(target_arch = "wasm32")]
+pub(crate) use staging::Snapshot as NavigationSnapshot;
+pub(crate) use staging::StagedOp;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use dispatch::{canvas_target, finite_vector, parse_target};
 
@@ -88,6 +91,10 @@ pub trait ScriptHostAdapter {
     fn get_hinge_joint_2d(&self, _world: &World, _entity: Entity) -> Option<ScriptHingeJoint2D> { None }
     fn get_fixed_joint_3d(&self, _world: &World, _entity: Entity) -> Option<ScriptFixedJoint3D> { None }
     fn get_hinge_joint_3d(&self, _world: &World, _entity: Entity) -> Option<ScriptHingeJoint3D> { None }
+    fn navigation_mesh(&self, _world: &World) -> Option<std::sync::Arc<me_nav::NavMesh3D>> { None }
+    fn navigation_agent(&self, _world: &World, _entity: Entity) -> Option<crate::ScriptAgentStatus3D> { None }
+    fn prepare_navigation_3d(&self, _world: &mut World, _project: &std::path::Path, _editor: bool) {}
+    fn teardown_navigation_3d(&self, _world: &mut World) {}
     fn apply_runtime_command(&self, _world: &mut World, _entity: Entity, _command: ScriptRuntimeCommand) {}
     /// Refresh registrations for F0 queries before initial script callbacks.
     fn prepare_physics_3d(&self, _world: &mut World) {}

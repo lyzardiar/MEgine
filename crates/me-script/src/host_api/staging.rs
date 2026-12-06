@@ -28,13 +28,14 @@ impl ScriptTime {
 
 #[derive(Default)]
 #[cfg_attr(not(target_arch = "wasm32"), derive(PartialEq))]
-pub(super) struct Snapshot {
+pub(crate) struct Snapshot {
+    pub(crate) nav_mesh: crate::navigation_api::NavMeshSnapshot,
     pub(super) render_texture_sizes: crate::RenderTextureSizes,
     pub(super) language: crate::localization_api::LanguageSnapshot,
     pub(super) localization_available: bool,
     pub(super) names: HashMap<String, Entity>,
     pub(super) input: ScriptInputSample,
-    pub(super) entities: HashMap<Entity, EntitySnapshot>,
+    pub(crate) entities: HashMap<Entity, EntitySnapshot>,
     pub(super) scene: Option<crate::ActiveRuntimeScene>,
     pub(super) additive_scene: Option<crate::ActiveRuntimeScene>,
     scene_tearing_down: bool,
@@ -42,7 +43,8 @@ pub(super) struct Snapshot {
 }
 
 #[cfg_attr(not(target_arch = "wasm32"), derive(PartialEq))]
-pub(super) struct EntitySnapshot {
+pub(crate) struct EntitySnapshot {
+    pub(crate) nav_agent: Option<crate::ScriptAgentStatus3D>,
     pub(super) stable_id: Option<u64>,
     pub(super) drag_source: Option<crate::ScriptDragSourceState>,
     pub(super) drop_zone: Option<crate::ScriptDropZoneState>,
@@ -71,6 +73,7 @@ impl Snapshot {
         let mut state: SystemState<(me_ecs::Query<(Entity, Option<&HierarchyOrder>)>, SceneHierarchy)> = SystemState::new(world);
         let (query, hierarchy) = state.get(world).expect("optional scene queries are available");
         let mut snapshot = Self { input: world.get_resource::<ScriptGameInput>().map_or_else(ScriptInputSample::default, |input| input.sample().clone()), ..Self::default() };
+        snapshot.nav_mesh.0 = adapter.navigation_mesh(world);
         snapshot.render_texture_sizes = world.get_resource::<crate::RenderTextureSizes>().cloned().unwrap_or_default();
         if let Some(runtime) = world.get_resource::<crate::localization_api::LocalizationRuntime>() {
             snapshot.language = runtime.snapshot();
@@ -90,6 +93,7 @@ impl Snapshot {
                 if key < first.0 { *first = (key, entity); }
             }
             snapshot.entities.insert(entity, EntitySnapshot {
+                nav_agent: adapter.navigation_agent(world, entity),
                 stable_id: adapter.entity_stable_id(world, entity),
                 drag_source: adapter.get_drag_source(world, entity),
                 drop_zone: adapter.get_drop_zone(world, entity),
@@ -118,7 +122,7 @@ impl Snapshot {
     }
 }
 
-pub(super) enum StagedOp {
+pub(crate) enum StagedOp {
     ResizeRenderTexture(crate::RenderTextureIdentifier, [u32; 2]),
     Locale(String),
     LocalizationDiagnostic(Box<crate::localization_api::Resolution>),
@@ -227,6 +231,10 @@ impl StagedOp {
                         else { snapshot.hinge_joint_3d = adapter.get_hinge_joint_3d(world, entity).map(Box::new); }
                     }
                 }
+                command @ (ScriptRuntimeCommand::SetAgentDestination3D { .. } | ScriptRuntimeCommand::StopAgent3D) => {
+                    adapter.apply_runtime_command(world, entity, command);
+                    if let Some(snapshot) = snapshot { snapshot.nav_agent = adapter.navigation_agent(world, entity); }
+                }
                 command => {
                     use ScriptRuntimeCommand::*;
                     let refresh_motion = matches!(command, BodyVelocity2D(_) | BodyFrozen2D(_));
@@ -269,11 +277,11 @@ impl StagedOp {
 }
 
 pub(crate) struct Invocation {
-    pub(super) token: u32,
-    pub(super) entity: Option<Entity>,
-    pub(super) snapshot: Rc<Snapshot>,
-    pub(super) ops: Vec<StagedOp>,
-    pub(super) invalid: Option<String>,
+    pub(crate) token: u32,
+    pub(crate) entity: Option<Entity>,
+    pub(crate) snapshot: Rc<Snapshot>,
+    pub(crate) ops: Vec<StagedOp>,
+    pub(crate) invalid: Option<String>,
     #[cfg(not(target_arch = "wasm32"))]
     pub(super) virtual_list_keys: HashMap<Entity, HashSet<String>>,
     #[cfg(not(target_arch = "wasm32"))]
