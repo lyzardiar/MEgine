@@ -1,0 +1,43 @@
+# task_eaa3d0d8 · 2D Animator 单层子状态机
+
+## 变更范围
+
+- `crates/me-anim/src/controller/sub_state_machine_2d*.rs` 提供稳定 ID、旧档迁移、诊断、可达性及作者事务。`crates/me-anim/src/anim2d/playback.rs` 在共享固定步中解析 Entry／Exit，有序选择有效边，并复用混合、打断和相位求值。
+- `crates/me-scene/src/animation_2d/` 接入 Cook／VFS 资源闭包、运行状态及脚本槽投递记录。`crates/me-scene/src/skinning_3d.rs` 与 `crates/me-anim/src/clip/skin_playback.rs` 拒绝 3D 使用扩展图。
+- `crates/me-editor/src/animator_sub_state_machine.rs` 及 Animator 图、输入和历史模块接入子图作者流程。`crates/me-editor/src/headless_animator_blend_tree_1d/` 负责离屏回放。`crates/me-player/src/args.rs` 接入 Player trace 参数。
+- `assets/animator-sub-state-machine-2d/` 提供原创 Clip、纹理、脚本和五个场景。`scripts/verify-animator-sub-state-machine-2d.py` 对账两端固定步 trace，并逐项与独立真值比较。
+
+## 单任务检查
+
+| 命令或检查 | 实际结果 |
+| --- | --- |
+| `cargo check -p me-scene --message-format=short` | 退出 0，类型检查通过。 |
+| `rustfmt --edition 2024 --config skip_children=true --emit stdout <变更的 Rust 文件>` | 32/32 文件解析通过，退出 0，无格式修改。 |
+| `npm run check:arch` | 退出 0，26 crates 检查完成，47 个软限告警。 |
+| `python scripts/verify-animator-sub-state-machine-2d.py --help` | 退出 0，参数入口可解析。 |
+| `npm run check:asset-meta` | 暂存后退出 0，Frostbound 检查 143 项，0 缺失、0 错误。另核对本任务 17 对资产与 `.meta`，0 个孤立文件。 |
+| `git diff --cached --check` 和 `git diff --cached --name-status -- docs` | 均退出 0，文档暂存区仅含本任务记录。 |
+
+受管队列已接收 Editor／Player 类型检查、`me-anim` 的 `ssm_`、`me-scene` 的 `ssm_vfs_` 和 `ssm_group_blend_trees`，以及 Editor／Player Debug 无头 trace。提交此记录时这些命令还未返回退出码，实测通过数待补录。
+
+## 复跑步骤与证据路径
+
+工作目录为项目根。日常快检使用受管 Cargo。冻结 Release 候选由 QA 提供，以下 `me-editor` 和 `me-player` 指向同一集成 SHA 的候选可执行文件。
+
+```powershell
+cargo check -p me-editor --message-format=short
+cargo check -p me-player --message-format=short
+cargo test -q -p me-anim ssm_
+cargo test -q -p me-scene ssm_
+me-editor --nographics --project . --verify-animator-sub-state-machine-2d tmp/docs-artifacts/task_eaa3d0d8/editor
+foreach ($case in 'SubStateMachine', 'Locked', 'HardCut', 'InvalidLinks', 'InvalidEntry') {
+    me-player --nographics --project . --scene "assets/animator-sub-state-machine-2d/scenes/$case.mscene.ron" --animator-sub-state-machine-2d-trace tmp/docs-artifacts/task_eaa3d0d8/player
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+}
+python scripts/verify-animator-sub-state-machine-2d.py tmp/docs-artifacts/task_eaa3d0d8/editor tmp/docs-artifacts/task_eaa3d0d8/player
+me-editor --nographics --project . --verify-animator-sub-state-machine-2d-graph tmp/docs-artifacts/task_eaa3d0d8/graph
+```
+
+SSM-05／06 trace 落在 `editor/` 和 `player/`。SSM-08 的 `ssm-08.json` 与离屏抓帧落在 `graph/`。目录均相对于 `tmp/docs-artifacts/task_eaa3d0d8/`。
+
+批次验证包括旧场景 F29／F30、既有 1D／2D 混合树与片段事件回归。新增组内 1D／2D 定向用例检查参考相位、退出尾事件、跨界混合和重进入口。Editor 离屏回放检查撤销记录、非法拖线零事务、重开后的目标定位、F3／F4 两视图高亮及 Stop／重进。Pause 验收与截图视觉走查随 QA 候选执行。

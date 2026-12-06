@@ -123,6 +123,7 @@ pub struct AnimationEventDelivery2D {
     pub state: Option<String>,
     pub clip: AssetGuid,
     pub marker_index: usize,
+    pub committed_script_slots: Vec<u32>,
     pub marker: AnimationEventMarker2D,
 }
 
@@ -191,7 +192,8 @@ fn dispatch_event(world: &mut World, step: u64, event: PendingEvent) {
     trace.summary.dispatched += 1;
     let seq = trace.summary.dispatched;
     trace.delivered.push(AnimationEventDelivery2D { sequence: seq, step, player: event.player, player_id, target_id,
-        state: event.state.clone(), clip: event.clip, marker_index: event.idx, marker: marker.clone() });
+        state: event.state.clone(), clip: event.clip, marker_index: event.idx, marker: marker.clone(),
+        committed_script_slots: receipt.slots.iter().filter_map(|slot| matches!(slot.outcome, ScriptAnimationEventSlotOutcome::Committed { .. }).then_some(slot.slot_id)).collect() });
     let mut commits = 0;
     let mut rollbacks = 0;
     for slot in receipt.slots {

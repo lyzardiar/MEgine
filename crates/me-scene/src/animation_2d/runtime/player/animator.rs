@@ -14,6 +14,7 @@ pub(super) struct AnimatorPlayback {
     clock: AnimatorClock2D,
     trees: HashMap<String, Result<[f32; 2], String>>,
     parameters: Vec<AnimatorParam>,
+    graph_issues_pending: bool,
 }
 
 impl AnimatorPlayback {
@@ -25,7 +26,7 @@ impl AnimatorPlayback {
         }).collect();
         let mut controller = authored.clone();
         let clock = AnimatorClock2D::new(&mut controller, fixed_dt);
-        Self { controller, clock, guid, trees, parameters: Vec::new(), fixed_frame: None, faults: Vec::new() }
+        Self { controller, clock, guid, trees, parameters: Vec::new(), fixed_frame: None, faults: Vec::new(), graph_issues_pending: true }
     }
 
     pub fn has_trees(&self) -> bool { !self.trees.is_empty() }
@@ -46,7 +47,17 @@ impl AnimatorPlayback {
             AnimatorError2D::MissingClip(clip) => (clip.guid, format!("Animator {} state {:?}: {}", self.guid, controller.current_state, assets.clip(&clip).err().unwrap_or("missing Clip"))),
             error => (self.guid, error.to_string()),
         })?;
-        let target = controller.states.iter().find(|state| state.name == controller.current_state).expect("clock checked the current state");
+        if std::mem::take(&mut self.graph_issues_pending) && let Some(graph) = clock.graph() {
+            self.faults.extend(graph.issues.iter().map(|issue| BlendTreeDiagnostic2D { player: owner, controller: self.guid,
+                state: String::new(), kind: BlendTreeFault2D::InvalidSubStateMachine, detail: issue.to_string() }));
+        }
+        let Some((target_index, target)) = controller.states.iter().enumerate().find(|(_, state)| state.name == controller.current_state) else {
+            if observe {
+                self.fixed_frame = Some(AnimatorFixedFrame2D { state: String::new(), leaf_id: None, group_id: None, raw_tick: None,
+                    state_time: 0.0, normalized_time: 0.0, trees: Vec::new(), transition: AnimatorTransitionFrame2D::default() });
+            }
+            return Ok((Sample::default(), AnimationFrame2D { state: None, clip: None, tick: None }));
+        };
         let seconds = clock.seconds();
         let (target_motion, target_tree) = motions.sample(target, seconds, BlendTreeRole2D::Target, &mut self.faults);
         let before = before.and_then(|name| controller.states.iter().find(|state| state.name == name));
@@ -98,7 +109,10 @@ impl AnimatorPlayback {
             (target_motion, None, None)
         };
         if observe {
-            self.fixed_frame = Some(AnimatorFixedFrame2D { state: target.name.clone(), state_time: seconds, normalized_time: controller.normalized_time,
+            let identity = clock.graph().and_then(|graph| graph.state_identity(target_index));
+            let group_id = identity.and_then(|(_, scope)| match scope { me_anim::controller::GraphScope2D::Root => None, me_anim::controller::GraphScope2D::Group(id) => Some(id) });
+            self.fixed_frame = Some(AnimatorFixedFrame2D { state: target.name.clone(), leaf_id: identity.map(|(id, _)| id), group_id,
+                raw_tick: motions.reference(target).ok().flatten().map(|timing| timing.raw_tick(seconds)), state_time: seconds, normalized_time: controller.normalized_time,
                 trees: source_tree.into_iter().chain(target_tree).collect(),
                 transition: AnimatorTransitionFrame2D { active: frame.blend, interrupted: frame.interrupted,
                     started: frame.started_transition, completed: frame.completed_transition } });

@@ -384,13 +384,18 @@ impl Capture {
 
     fn with_height(gpu: Arc<GpuDevice>, output: PathBuf, sidebar_width: u32, height: u32) -> Self {
         let size = [(sidebar_width as f32 / 0.48).ceil() as u32, height];
+        Self::with_size(gpu, output, sidebar_width, size)
+    }
+
+    fn with_size(gpu: Arc<GpuDevice>, output: PathBuf, sidebar_width: u32, size: [u32; 2]) -> Self {
         let target = OffscreenCaptureTarget::new(&gpu, size[0], size[1]);
         let compositor = EditorCompositor::new(gpu.clone(), target.format);
         Self { gpu, compositor, target, output, sidebar_width, size }
     }
 
     fn layout(&self, state: &EditorState, app: &mut App) -> UiTree {
-        workspace::layout_published_workspace(app, state, self.sidebar_width as f32 / 0.48, self.size[1] as f32)
+        let width = if self.size[0] as f32 * 0.48 > self.sidebar_width as f32 + 0.48 { self.size[0] as f32 } else { self.sidebar_width as f32 / 0.48 };
+        workspace::layout_published_workspace(app, state, width, self.size[1] as f32)
     }
 
     fn frame(&mut self, name: &str, state: &EditorState, app: &mut App) -> Result<Value, String> {
@@ -424,4 +429,143 @@ fn labels(tree: &UiTree) -> Vec<&str> {
         WidgetKind::Label { text, .. } => Some(text.as_str()),
         _ => None,
     }).collect()
+}
+
+pub(super) fn run_sub_state_machine(project: &Path, output: &Path) -> Result<(), String> {
+    use crate::animator_sub_state_machine::Selection;
+    use me_anim::controller::GraphEntry2D;
+    use me_scene::animation_2d::{AnimationRuntime2D, blend_tree_evidence::SUB_STATE_MACHINE_SCENES};
+    use winit::event::{ElementState, MouseButton};
+    const FIXTURE: &str = "assets/animator-sub-state-machine-2d";
+    let scene = SUB_STATE_MACHINE_SCENES[0];
+    fs::create_dir_all(output).map_err(|error| error.to_string())?;
+    let scratch = me_project::StagingDir::new(output).map_err(|error| error.to_string())?;
+    let root = scratch.path().canonicalize().map_err(|error| error.to_string())?;
+    copy_fixture(&project.join(FIXTURE), &root.join(FIXTURE)).map_err(|error| error.to_string())?;
+    let gpu = GpuDevice::new_headless(GpuDeviceConfig::default()).map_err(|error| error.to_string())?;
+    let (mut state, mut app) = open_sidebar(&root, scene)?;
+    let mut capture = Capture::with_height(gpu, output.to_owned(), 200, 740);
+    let mut graph_capture = Capture::with_size(capture.gpu.clone(), output.to_owned(), 228, [1024, 740]);
+    let mut input = EditorInputController::default();
+    let snapshot = |state: &EditorState, app: &App| doc::controller(state, app).and_then(|ctrl| ctrl.sub_state_machine_2d.clone()).ok_or("Missing fixture graph");
+    let original = snapshot(&state, &app)?;
+    graph_capture.frame("ssm-08a-root", &state, &mut app)?;
+    command("AnimSSMGroup_6", &mut state, &mut app)?;
+    key(&mut input, KeyCode::Enter, &mut state, &mut app);
+    if state.animator2d.graph.group != Some(6) { return Err("Enter did not open group A".into()); }
+    let tree = capture.layout(&state, &mut app);
+    if workspace::find_rect(&tree, "AnimSSMRoot").is_none() || workspace::find_rect(&tree, "AnimNode_Exit::box").is_none() {
+        return Err("missing subgraph breadcrumb or Exit".into());
+    }
+    capture.frame("ssm-08a-sidebar-200", &state, &mut app)?;
+    graph_capture.frame("ssm-08a-group-a", &state, &mut app)?;
+    command("AnimSSMEdge_10", &mut state, &mut app)?;
+    command("AnimSSMTarget", &mut state, &mut app)?;
+    if state.animator2d.graph.group != Some(7) || state.animator2d.graph.selection != Some(Selection::Node(GraphEntry2D::Leaf(4))) {
+        return Err("cross-graph target did not focus B Entry's default leaf".into());
+    }
+    command("AnimSSMRoot", &mut state, &mut app)?;
+    command("AnimSSMGroup_7", &mut state, &mut app)?;
+    command("AnimDelStateBtn", &mut state, &mut app)?;
+    capture.frame("ssm-08b-delete-preview", &state, &mut app)?;
+    key(&mut input, KeyCode::Escape, &mut state, &mut app);
+    if doc::controller_history_lengths(&state) != Some((0, 0)) { return Err("cancel added a transaction".into()); }
+    command("AnimDelStateBtn", &mut state, &mut app)?;
+    command("AnimSSMConfirm", &mut state, &mut app)?;
+    if doc::controller_history_lengths(&state) != Some((1, 0)) || snapshot(&state, &app)?.groups.iter().any(|group| group.id == 7) {
+        return Err("delete did not commit exactly once".into());
+    }
+    if !doc::key(KeyCode::KeyZ, true, &mut state, &mut app) || snapshot(&state, &app)? != original {
+        return Err("Undo did not restore graph IDs, routes and layout".into());
+    }
+    capture.frame("ssm-08b-undo", &state, &mut app)?;
+    if !doc::key(KeyCode::KeyY, true, &mut state, &mut app) || snapshot(&state, &app)?.groups.iter().any(|group| group.id == 7) {
+        return Err("Redo did not remove group B".into());
+    }
+    doc::key(KeyCode::KeyZ, true, &mut state, &mut app);
+    doc::save_controller(&mut state);
+    (state, app) = open_sidebar(&root, scene)?;
+    if snapshot(&state, &app)? != original { return Err("reopened graph differs from restored fixture".into()); }
+    command("AnimSSMOpen_6", &mut state, &mut app)?;
+    command("AnimSSMEdge_10", &mut state, &mut app)?;
+    command("AnimSSMTarget", &mut state, &mut app)?;
+    if state.animator2d.graph.group != Some(7) || state.animator2d.graph.selection != Some(Selection::Node(GraphEntry2D::Leaf(4))) {
+        return Err("reopened edge did not locate B Entry's default leaf".into());
+    }
+    command("AnimSSMOpen_6", &mut state, &mut app)?;
+    command("AnimState_1", &mut state, &mut app)?;
+    command("AnimBeginTransBtn", &mut state, &mut app)?;
+    command("AnimState_3", &mut state, &mut app)?;
+    if doc::controller_history_lengths(&state) != Some((0, 0)) || snapshot(&state, &app)? != original {
+        return Err("cross-group direct connection changed the graph".into());
+    }
+    command("AnimSSMCancel", &mut state, &mut app)?;
+    let prior_selection = state.animator2d.graph.selection;
+    let tree = capture.layout(&state, &mut app);
+    for (widget, event) in [("AnimSSMPort_Any", ElementState::Pressed), ("AnimNode_Entry::box", ElementState::Released)] {
+        let rect = workspace::find_rect(&tree, widget).ok_or_else(|| format!("missing {widget}"))?;
+        input.handle_cursor_moved(rect.x + rect.width * 0.5, rect.y + rect.height * 0.5, Some(&tree), &mut state, &mut app);
+        input.handle_mouse_button(MouseButton::Left, event, &tree, &mut state, &mut app, None);
+    }
+    let tree = capture.layout(&state, &mut app);
+    if workspace::find_rect(&tree, "AnimSSMError").is_none() || state.animator2d.graph.selection != prior_selection
+        || doc::controller_history_lengths(&state) != Some((0, 0)) || snapshot(&state, &app)? != original {
+        return Err("invalid pointer connection lacked feedback or changed selection/history".into());
+    }
+    for id in ["AnimState_1", "AnimBeginTransBtn", "AnimState_2", "AnimSSMRule_6", "AnimSSMCommitLink"] {
+        command(id, &mut state, &mut app)?;
+    }
+    if doc::controller_history_lengths(&state) != Some((1, 0)) || snapshot(&state, &app)?.edges.len() != original.edges.len() + 1 {
+        return Err("creating a configured edge did not commit exactly once".into());
+    }
+    if !doc::key(KeyCode::KeyZ, true, &mut state, &mut app) || snapshot(&state, &app)?.edges != original.edges {
+        return Err("Undo did not remove the authored edge".into());
+    }
+    command("AnimSSMRoot", &mut state, &mut app)?;
+    let replay = Replay::for_scene(Path::new(scene))?[0];
+    let edit_view = (state.animator2d.graph.group, state.animator2d.graph.selection, state.tools.anim_pan);
+    start(replay, &mut state, &mut app)?;
+    let owner = state.inspected_entity().ok_or("missing fixture owner")?;
+    for (step, trigger) in [(1, "EnterA"), (2, "NextA"), (3, "EnterB"), (4, "Finish")] {
+        app.world.resource_mut::<AnimationRuntime2D>().animator_mut(owner).ok_or("missing runtime Controller")?.fire_trigger(trigger);
+        state.step_play_frame(&mut app);
+        if step >= 3 {
+            let frame = app.world.resource::<AnimationRuntime2D>().animator_fixed_frame(owner).ok_or("missing fixed frame")?;
+            let active = frame.transition.active.ok_or("missing active transition")?;
+            let expected = if step == 3 { (4, 2, false) } else { (5, 3, true) };
+            if (frame.leaf_id.unwrap_or_default(), active.transition_index, active.source_is_frozen) != expected {
+                return Err(format!("F{step} has incorrect active route"));
+            }
+            let (active_id, source_group, old_id) = if step == 3 { (10, 6, None) } else { (11, 7, Some(10)) };
+            for (view, cmd) in [("root", "AnimSSMRoot".to_owned()), ("source", format!("AnimSSMOpen_{source_group}"))] {
+                command(&cmd, &mut state, &mut app)?;
+                let tree = graph_capture.layout(&state, &mut app);
+                let highlighted = |id| tree.iter().any(|(_, node)| node.name == format!("AnimSSMEdge_{id}")
+                    && matches!(&node.kind, WidgetKind::Button { label, .. } if label.ends_with('%')));
+                if !highlighted(active_id) || old_id.is_some_and(highlighted) {
+                    return Err(format!("F{step} {view} did not highlight only the active edge"));
+                }
+                if step == 4 && workspace::find_rect(&tree, "AnimSSMFrozenSource").is_none() {
+                    return Err("F4 did not label the frozen source".into());
+                }
+                graph_capture.frame(&format!("ssm-08c-f{step}-{view}"), &state, &mut app)?;
+            }
+        }
+    }
+    state.exit_play_mode(&mut app);
+    if (state.animator2d.graph.group, state.animator2d.graph.selection, state.tools.anim_pan) != edit_view {
+        return Err("Stop did not restore the authored graph view".into());
+    }
+    start(replay, &mut state, &mut app)?;
+    let owner = state.inspected_entity().ok_or("missing fixture owner after replay restart")?;
+    let initial = app.world.resource::<AnimationRuntime2D>().animator_fixed_frame(owner).ok_or("missing replay restart F0")?;
+    if initial.leaf_id != Some(1) || initial.raw_tick != Some(0.0) || initial.transition.active.is_some() {
+        return Err("restart did not reset to root Entry at tick 0".into());
+    }
+    state.exit_play_mode(&mut app);
+    let result = json!({"case": "SSM-08", "sidebar_width": 200, "groups": original.groups.iter().map(|group| group.id).collect::<Vec<_>>(),
+        "edges": original.edges.iter().map(|edge| edge.id).collect::<Vec<_>>(), "delete_cancel": true, "undo_redo_reopen": true,
+        "invalid_direct_route": true, "invalid_pointer_connection": true, "play_steps": [3, 4], "stop_reenter": true});
+    fs::write(output.join("ssm-08.json"), serde_json::to_vec_pretty(&result).map_err(|error| error.to_string())?).map_err(|error| error.to_string())?;
+    Ok(())
 }

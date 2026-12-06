@@ -51,7 +51,7 @@ fn set_focus(state: &mut EditorState, id: &str) {
 }
 
 pub(crate) fn reset(state: &mut EditorState) {
-    if state.numeric_field.as_deref().is_some_and(|id| id.starts_with("Input_AnimBt")) {
+    if state.numeric_field.as_deref().is_some_and(|id| id.starts_with("Input_AnimBt") || id.starts_with("Input_AnimSSM")) {
         state.numeric_field = None;
         state.focused_input = FocusedInput::None;
         state.ime_preedit.clear();
@@ -273,7 +273,7 @@ pub(crate) fn commit_field(state: &mut EditorState, app: &mut App, field: &str) 
 }
 
 pub(crate) fn command(id: &str, state: &mut EditorState, app: &mut App) -> bool {
-    if !id.starts_with("AnimBt") && !id.starts_with("Input_AnimBt") { return false; }
+    if !id.starts_with("AnimBt") && !id.starts_with("Input_AnimBt") || id.starts_with("Input_AnimSSM") { return false; }
     if state.is_playing || state.animator2d.active.is_none() { return true; }
     if state.numeric_field.as_deref() == Some(id) && directional::coordinate(id).is_some() { return true; }
     if let Some(previous) = state.numeric_field.clone().filter(|field| directional::coordinate(field).is_some()) && previous != id {
@@ -467,7 +467,7 @@ fn cancel_draft(state: &mut EditorState) -> bool {
     state.animator2d.blend.error = None;
     state.animator2d.blend.rejected_threshold = None;
     state.animator2d.blend.adding = false;
-    if state.numeric_field.as_deref().is_some_and(|id| id.starts_with("Input_AnimBt")) {
+    if state.numeric_field.as_deref().is_some_and(|id| id.starts_with("Input_AnimBt") || id.starts_with("Input_AnimSSM")) {
         state.numeric_field = None;
         state.focused_input = FocusedInput::None;
         state.ime_preedit.clear();
@@ -493,7 +493,7 @@ pub(crate) fn escape(state: &mut EditorState) -> bool {
         state.ime_preedit.clear();
         return true;
     }
-    if state.numeric_field.as_deref().is_some_and(|id| id.starts_with("Input_AnimBt")) {
+    if state.numeric_field.as_deref().is_some_and(|id| id.starts_with("Input_AnimBt") || id.starts_with("Input_AnimSSM")) {
         state.numeric_field = None;
         state.focused_input = FocusedInput::None;
         state.canvas_replace_draft = false;
@@ -513,7 +513,7 @@ pub(crate) fn navigate(state: &mut EditorState, app: &mut App, code: KeyCode, sh
         return picker_key(state, app, &anchor, code, shift);
     }
     if state.open_menu != OpenMenu::None { return false; }
-    if code == KeyCode::NumpadEnter && state.numeric_field.as_deref().is_some_and(|id| id.starts_with("Input_AnimBt")) {
+    if code == KeyCode::NumpadEnter && state.numeric_field.as_deref().is_some_and(|id| id.starts_with("Input_AnimBt") || id.starts_with("Input_AnimSSM")) {
         crate::inspector_2d_actions::commit_field(state, app);
         return true;
     }
@@ -524,7 +524,7 @@ pub(crate) fn navigate(state: &mut EditorState, app: &mut App, code: KeyCode, sh
             let other = if axis == 0 { "Y" } else { "X" };
             return command(&format!("Input_AnimBtDir{other}_{row}"), state, app);
         }
-        if state.focused_input == FocusedInput::InspectorCanvas && state.numeric_field.as_deref().is_some_and(|id| id.starts_with("Input_AnimBt")) {
+        if state.focused_input == FocusedInput::InspectorCanvas && state.numeric_field.as_deref().is_some_and(|id| id.starts_with("Input_AnimBt") || id.starts_with("Input_AnimSSM")) {
             crate::inspector_2d_actions::commit_field(state, app);
             if state.animator2d.blend.error.is_some() { return true; }
         }

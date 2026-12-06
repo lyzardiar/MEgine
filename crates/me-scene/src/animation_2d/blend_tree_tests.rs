@@ -174,6 +174,56 @@ fn blend_tree_fast_exit_truncates_the_step_and_once_tail_fires_only_once() {
 }
 
 #[test]
+fn ssm_group_blend_trees_keep_reference_phase_and_dominant_events() {
+    use me_anim::controller::{AnimatorParam, BlendTree2DDirectional, BlendTreeDirection2D, GraphEntry2D, GraphScope2D, GraphTarget2D};
+    for directional in [false, true] {
+        let mut fixture = Fixture::new(false, Some(0.0625), |controller| {
+            controller.transitions[0].exit_time = 0.5;
+            if directional {
+                let tree = controller.states[0].blend_tree_1d.take().unwrap();
+                controller.parameters.push(AnimatorParam { name: "MoveY".into(), value: AnimatorParamValue::Float(0.0) });
+                controller.states[0].blend_tree_2d_directional = Some(BlendTree2DDirectional {
+                    parameter_x: tree.parameter, parameter_y: "MoveY".into(), center: Some(tree.children[1].clip.clone()),
+                    directions: vec![BlendTreeDirection2D { x: 1.0, y: 0.0, clip: tree.children[0].clip.clone() },
+                        BlendTreeDirection2D { x: -1.0, y: 0.0, clip: tree.children[2].clip.clone() }],
+                });
+            }
+            let group = controller.add_graph_group_2d("Motion Group".into(), [100.0; 2], 1).unwrap();
+            let graph = controller.sub_state_machine_2d.as_mut().unwrap();
+            let (motion, stop) = (graph.leaves[0].id, graph.leaves[1].id);
+            graph.leaves[0].scope = GraphScope2D::Group(group);
+            graph.groups[0].default_leaf = Some(motion);
+            graph.root_entry = Some(GraphEntry2D::GroupEntry(group));
+            graph.edges[0].target = GraphTarget2D::ViaExit(GraphEntry2D::Leaf(stop));
+            graph.edges[1].target = GraphTarget2D::GroupEntry(group);
+            controller.sub_state_machine_2d.as_ref().unwrap().validate(controller).unwrap();
+        });
+        fixture.input(0.0);
+        fixture.initial();
+        assert!(fixture.frame().group_id.is_some());
+        fixture.events(&["B0"]);
+        fixture.set(|controller| controller.set_bool("Go", true));
+        for phase in 1..=3 {
+            fixture.tick();
+            near(f64::from(fixture.frame().normalized_time), f64::from(phase) / 8.0);
+            fixture.events(if phase == 2 { &["B2"] } else { &[] });
+        }
+        fixture.tick();
+        assert_eq!(fixture.frame().state, "StopClip");
+        assert_eq!(fixture.frame().group_id, None);
+        assert_eq!(fixture.frame().transition.active.unwrap().transition_index, 0);
+        fixture.events(&["B4", "D0"]);
+        fixture.set(|controller| { controller.set_bool("Go", false); controller.fire_trigger("Return"); });
+        fixture.tick();
+        assert_eq!(fixture.frame().state, "Move");
+        assert!(fixture.frame().group_id.is_some());
+        near(fixture.frame().raw_tick.unwrap(), 0.0);
+        assert!(fixture.frame().transition.active.unwrap().source_is_frozen);
+        fixture.events(&["B0"]);
+    }
+}
+
+#[test]
 fn blend_tree_exit_uses_reference_cycle_and_interrupt_freezes_advanced_pose() {
     for duration in [0.0, 0.0625] {
         let mut fixture = Fixture::new(false, Some(duration), |_| {});

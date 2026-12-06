@@ -21,6 +21,7 @@ pub(crate) const MAGENTA: [f32; 4] = hex(0xFF7A9C);
 pub(crate) struct ControllerDocuments {
     pub active: Option<ControllerRef>,
     pub blend: blend::Sidebar,
+    pub graph: crate::animator_sub_state_machine::Session,
     docs: HashMap<AssetGuid, tl::History<AnimatorController>>,
     pub drag_before: Option<AnimatorController>,
     asset_revision: Option<u64>,
@@ -37,6 +38,7 @@ pub(crate) fn sync_controller(state: &mut EditorState, app: &App) {
         .and_then(|player| match &player.driver { AnimationDriver2D::Animator(reference) => Some(reference.clone()), _ => None });
     let switched = state.animator2d.active != reference;
     if !switched && state.animator2d.asset_revision == Some(state.asset_index_revision) { return; }
+    if switched { crate::animator_sub_state_machine::save_view(state); }
     state.animator2d.active = reference;
     state.animator2d.asset_revision = Some(state.asset_index_revision);
     state.animator2d.missing = false;
@@ -44,6 +46,7 @@ pub(crate) fn sync_controller(state: &mut EditorState, app: &App) {
         blend::reset(state);
         state.tools.anim_selected = AnimatorSelection::None;
         state.tools.anim_pending_src = None;
+        crate::animator_sub_state_machine::restore_controller_view(state);
     }
     let Some(reference) = state.animator2d.active.clone() else { return };
     let load = || -> Result<tl::History<AnimatorController>, String> {
@@ -59,11 +62,16 @@ pub(crate) fn sync_controller(state: &mut EditorState, app: &App) {
                 && serialize(&prior.value).is_ok_and(|current| current == prior.saved))
             {
                 if state.animator2d.docs.contains_key(&reference.guid) { blend::reset(state); }
+                if let Some(graph) = &doc.value.sub_state_machine_2d {
+                    let mark = state.animator2d.graph.watermark.entry(reference.guid).or_insert(graph.next_id);
+                    *mark = (*mark).max(graph.next_id);
+                }
                 state.animator2d.docs.insert(reference.guid, doc);
             }
         }
         Err(error) => { state.animator2d.missing = true; state.log("WARN", format!("Animation 2D: {error}")); }
     }
+    crate::animator_sub_state_machine::sync_selection(state, app);
 }
 
 pub(crate) fn controller<'a>(state: &'a EditorState, app: &'a App) -> Option<&'a AnimatorController> {
@@ -83,6 +91,7 @@ pub(crate) fn live_controller(state: &EditorState, app: &App, authored: &Animato
     if let Some(fixed) = runtime.animator_fixed_frame(state.inspected_entity()?) {
         live.state_time = fixed.state_time as f32;
         live.normalized_time = fixed.normalized_time;
+        if live.sub_state_machine_2d.is_some() { live.active_transition = fixed.transition.active.map(|blend| (blend.transition_index, blend.weight as f32)); }
     } else if let Some((tick, clip)) = frame.tick.zip(live.states.iter().find(|node| node.name == live.current_state)
         .and_then(|node| node.motion_2d.as_ref()).and_then(|reference| runtime.assets().clip(reference).ok()))
     {
@@ -180,9 +189,13 @@ pub(crate) fn key(code: winit::keyboard::KeyCode, ctrl: bool, state: &mut Editor
                     _ => None,
                 };
                 doc.step(code == KeyY);
+                if let Some(graph) = &mut doc.value.sub_state_machine_2d && let Some(mark) = state.animator2d.active.as_ref().and_then(|reference| state.animator2d.graph.watermark.get(&reference.guid)) {
+                    graph.next_id = graph.next_id.max(*mark);
+                }
                 state.tools.anim_selected = selected.as_ref().and_then(|name| doc.value.states.iter().position(|node| &node.name == name))
                     .map_or(AnimatorSelection::None, AnimatorSelection::State);
             }
+            crate::animator_sub_state_machine::after_history(state, app, code == KeyY);
         },
         (KeyS, true) => { save_controller(state); }
         (Delete | Backspace, _) => { crate::tool_actions::handle_tool_command("AnimDelStateBtn", state, app); }
