@@ -104,14 +104,14 @@ pub fn world_sort_key(layer: &str, order_in_layer: i32, z: f32, entity: Entity, 
     (sorting_layer_rank(layer), order_in_layer, (z * 10_000.0).round() as i32, order.map_or(entity.index_u32(), |index| index.0))
 }
 
-pub(crate) type SpriteQuery<'w, 's> = Query<'w, 's, (Entity, &'static SpriteRenderer, &'static WorldTransform, Option<&'static HierarchyOrder>, Option<&'static SpriteSkin2D>, Option<&'static SpriteSkinPose2D>, Option<&'static SharedSpriteDraw2D>)>;
+pub(crate) type SpriteQuery<'w, 's> = Query<'w, 's, (Entity, &'static SpriteRenderer, &'static WorldTransform, Option<&'static HierarchyOrder>, Option<&'static SpriteSkin2D>, Option<&'static SpriteSkinPose2D>, Option<&'static SharedSpriteDraw2D>, Option<&'static crate::sprite_ik::SpriteIkReadout2D>)>;
 
 pub(crate) fn extract_sprites(out: &mut Vec<ExtractedSprite>, receivers: &mut HashMap<Entity, crate::SpriteMaskInteraction>, sprites: &SpriteQuery,
     hierarchy: &SceneHierarchy, display: Option<&RuntimeDisplayTransforms>, visuals: Option<&QuadVisualOverrides2D>, rigs: Option<&SpriteRigAssets2D>,
 ) {
     out.clear();
     receivers.clear();
-    for (entity, sprite, transform, order, skin, pose, shared) in sprites {
+    for (entity, sprite, transform, order, skin, pose, shared, ik) in sprites {
         if !sprite.enabled || !hierarchy.is_active(entity) { continue; }
         let model = crate::display_transform(display, entity, transform).to_mat4();
         if !model.is_finite() { continue; }
@@ -128,7 +128,7 @@ pub(crate) fn extract_sprites(out: &mut Vec<ExtractedSprite>, receivers: &mut Ha
         ) };
         let color = visuals.map_or(sprite.color, |visuals| visuals.tint(entity, QuadChannel2D::Sprite, sprite.color));
         let skin = shared.map(|draw| draw.0.clone()).or_else(|| skin.filter(|binding| binding.enabled && !member).and_then(|binding| rigs?.resolve(binding).ok())
-            .map(|rig| ExtractedSpriteSkin2D { rig: rig.clone(), pose: pose.cloned().unwrap_or_default(), shared: None }));
+            .map(|rig| ExtractedSpriteSkin2D { rig: rig.clone(), pose: ik.and_then(|ik| ik.pose()).or(pose).cloned().unwrap_or_default(), shared: None }));
         if !sprite.mask_interaction.is_none() { receivers.insert(entity, sprite.mask_interaction); }
         out.push(ExtractedSprite { entity, sort_key, sprite_guid, sprite_path, sprite_slice_id,
             draw_mode: sprite.draw_mode, size: sprite.size, missing_texture: shared.is_none() && missing.is_some(), light_mode: sprite.light_mode, normal_scale: sprite.effective_normal_scale().0,

@@ -66,8 +66,9 @@ fn report_sprite(presentation: &Presentation, context: &str, property: &str, gui
 }
 
 /// Report the production geometry and resolved texture for each animated skin binding.
-pub fn report_skin(app: &mut App, presentation: &Presentation, gpu: &me_gpu::GpuDevice, path: &std::path::Path) -> Result<(), String> {
+pub fn report_skin(app: &mut App, presentation: &Presentation, gpu: &me_gpu::GpuDevice, path: &std::path::Path, fixed_step: u64) -> Result<(), String> {
     let mut query = app.world.query::<(Entity, &AnimationPlayer2D)>();
+    let mut ik_query = app.world.query::<(Entity, &me_render::SpriteIk2D)>();
     let world = &app.world;
     let runtime = world.resource::<AnimationRuntime2D>();
     let mut targets = Vec::new();
@@ -87,9 +88,18 @@ pub fn report_skin(app: &mut App, presentation: &Presentation, gpu: &me_gpu::Gpu
             }));
         }
     }
+    let ik_hosts: Vec<_> = ik_query.iter(world).filter_map(|(target, ik)| {
+        let geometry = presentation.sprite_skin_evaluation(app, target)?;
+        let diagnostics: Vec<_> = world.get::<me_render::sprite_ik::SpriteIkReadout2D>(target).into_iter().flat_map(|readout| &readout.diagnostics)
+            .map(|entry| format!("{:?}", entry.fault)).collect();
+        Some(serde_json::json!({
+            "name": world.get::<SceneName>(target).map(|name| &name.0),
+            "geometry": me_render::sprite_ik::SpriteIkGeometry2D::sample(ik, &geometry), "diagnostics": diagnostics,
+        }))
+    }).collect();
     let info = gpu.adapter.get_info();
     let report = serde_json::json!({
-        "steps": runtime.steps(), "targets": targets,
+        "steps": runtime.steps(), "fixed_step": fixed_step, "targets": targets, "ik_hosts": ik_hosts,
         "adapter": {"name": info.name, "backend": format!("{:?}", info.backend), "vendor": info.vendor, "device": info.device},
     });
     let bytes = serde_json::to_vec_pretty(&report).map_err(|error| error.to_string())?;

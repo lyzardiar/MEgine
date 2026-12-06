@@ -87,6 +87,10 @@ mod spawn;
 mod prefab_edit;
 pub(crate) use prefab_edit::{capture_document_record, apply_record_patch, prepare_map_patch};
 mod sprite_skin_2d;
+pub(crate) mod sprite_ik;
+#[cfg(test)]
+mod sprite_ik_tests;
+pub use sprite_ik::{SerializedSpriteIk2D, SerializedTwoBoneIkChain2D};
 #[cfg(test)]
 mod sprite_mask_tests;
 #[cfg(test)]
@@ -166,7 +170,7 @@ pub type SerializedUiButton = UiButton;
 pub type SerializedRectMask2D = RectMask2D;
 pub type SerializedUiMask = UiMask;
 
-pub const SCENE_SCHEMA_VERSION: u32 = 61;
+pub const SCENE_SCHEMA_VERSION: u32 = 62;
 
 #[derive(Component, Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct SceneName(pub String);
@@ -445,6 +449,8 @@ pub struct EntityRecord {
     pub ui_drop_zone: Option<crate::SerializedUiDropZone>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ui_virtual_list: Option<crate::SerializedUiVirtualList>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sprite_ik_2d: Option<SerializedSpriteIk2D>,
 }
 
 #[derive(
@@ -525,7 +531,7 @@ type SceneRecordData = (
 /// Uses ECS handle bits for Play/Stop and existing callers that rebind by those bits.
 pub fn capture_scene_snapshot(world: &mut World, name: impl Into<String>) -> SceneAsset {
     let mut snapshot = capture_scene(world, name.into(), |_, entity| entity.to_bits());
-    let has_id_bindings = snapshot.entities.iter().any(|record| record.prefab_link.is_some() || record.audio_source.is_some() || record.audio_listener.is_some() || joints_3d::has_joint(record) || record.fixed_joint_2d.is_some() || record.hinge_joint_2d.is_some() || record.sprite_skin_2d.is_some() || record.camera_follow_2d.is_some() || record.camera_stack_2d.is_some() || record.virtual_camera_rig_2d.is_some()
+    let has_id_bindings = snapshot.entities.iter().any(|record| record.prefab_link.is_some() || record.audio_source.is_some() || record.audio_listener.is_some() || joints_3d::has_joint(record) || record.fixed_joint_2d.is_some() || record.hinge_joint_2d.is_some() || record.sprite_skin_2d.is_some() || record.sprite_ik_2d.is_some() || record.camera_follow_2d.is_some() || record.camera_stack_2d.is_some() || record.virtual_camera_rig_2d.is_some()
         || record.particle_system_2d.as_ref().is_some_and(|particle| particle.trigger_only || !particle.sub_emitters.is_empty()));
     let has_id_bindings = has_id_bindings || snapshot.entities.iter().any(|record| record.ui_virtual_list.is_some() || record.ui_scrollbar.is_some() || drag_drop::has_components(record) || record.lod_group.is_some() || record.composite_collider_2d.is_some() || record.composite_member_2d.is_some());
     if has_id_bindings { assign_document_ids(world); }
@@ -664,6 +670,7 @@ fn snapshot_record(world: &World, row: <SceneRecordData as QueryData>::Item<'_, 
         hinge_joint_2d: joints.hinge.map(|joint| SerializedHingeJoint2D::capture(joint, target_id)),
         skinned_mesh_3d,
         sprite_skin_2d: world.get::<SpriteSkin2D>(e).map(SerializedSpriteSkin2D::from),
+        sprite_ik_2d: sprite_ik::capture(world, e, target_id),
         rigid_body_3d: world.get::<RigidBody3D>(e).copied(),
         collider_3d: world.get::<Collider3D>(e).copied(),
         fixed_joint_3d: joints_3d.fixed.map(|joint| joints_3d::capture_fixed(joint, target_id)),

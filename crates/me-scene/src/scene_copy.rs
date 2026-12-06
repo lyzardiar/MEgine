@@ -107,6 +107,16 @@ pub fn capture_scene_subtree(world: &mut World, root: Entity) -> Option<SceneSub
                 external_binding_ids.insert(id, record_id(world, target));
             }
         }
+        if let Some(ik) = &record.sprite_ik_2d {
+            for chain in &ik.solvers {
+                if let me_render::SerializedIkTargetBinding::Entity(id) = chain.target
+                    && !ids.contains(&id) && let Some(target) = Entity::try_from_bits(id)
+                {
+                    external_targets.insert(id, target);
+                    external_binding_ids.insert(id, record_id(world, target));
+                }
+            }
+        }
         for field in record.scripts.iter().flat_map(|slot| &slot.fields) {
             if let ScriptFieldValue::EntityRef(ScriptEntityRef::Entity(id)) = field.value
                 && !ids.contains(&id) && let Some(target) = Entity::try_from_bits(id)

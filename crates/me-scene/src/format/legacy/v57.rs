@@ -186,6 +186,7 @@ macro_rules! archived_scene {
                     localized_text: $row.localized_text,
                     camera_target_texture: $target,
                     ui_virtual_list: $list,
+                    sprite_ik_2d: None,
                     ui_drag_source: $source,
                     ui_drop_zone: $zone,
                 }
