@@ -67,3 +67,9 @@
 N4-B2：复制未封门项目到 `D/rework/n4b2-agent`，保持实体 11 起点 `(-4,0,0)`，将脚本目标设为 `(16,0,0)`、`allowPartial=true`；执行同一 Player `--project D/rework/n4b2-agent --width 1024 --height 768 --frames 360 --headless-capture D/rework/n4b2-agent.png --nav-state-report D/rework/n4b2-agent.ron`，退出 0。F360 为 `Arrived`、`Partial`、零速，位置 `(9.307756, 0.000000015, -0.038614)`；距 NVU-08 指定 `(9.3,0,0)` 约 0.0394 m，**不通过**。最后一段路径按切线保留停止距离，相关代码 `crates/me-nav/src/agent_math.rs:97`、`:101`、`:110`、`:127`；这是旧候选的实测缺陷，当前主干须复现确认。
 
 Web 与 APK 使用旧候选 CLI 分别发起 `crew-build -- <44f3bf0/me-cli.exe> build D/editor/project --target web-wasm --out D/rework/platform/web-wasm-new` 和相同命令的 `--target android-apk --out D/rework/platform/android-apk-new`；均等待队列后主动取消，进程退出 1，日志分别为 `D/rework/platform/web-wasm-new.log`、`android-apk-new.log`。无平台构建产物或实际启动回执。七帧旋转、N5 同会话修复恢复及 WARN 去重、NVU 未覆盖项、当前主干双端矩阵仍未完成；不放行 `task_2ee1321f`。侧车门禁、me-scene 13 项及缺件退出 3 的历史结果继续保留。
+
+## 前置合入核对（2026-12-06）
+
+按制作人“回放入口与 N4-B2 修复均合入后续跑”的要求，执行 `git fetch origin rewrite/v2` 后核对主干 `c619e4c892d0624f07974efc8279acadd2b2f67e`；工作树 HEAD `ffa59a78d3a1ab53d59b9327f257206acb054ea0` 与主干仅有本单记录差异。`git diff --quiet 469d94a origin/rewrite/v2 -- crates/me-nav/src/agent_math.rs` 和 `git diff --quiet d092544 origin/rewrite/v2 -- crates/me-editor/src/headless_nav3d/replay.rs` 均退出 0；运动推进和原 Editor 回放文件与旧版相同，F91 后仍先 Stop 再修复，未能确认指定两项前置修复已合入。共享目录没有 `c619e4c/candidate.json`，本轮未构建或宣称新候选通过。旧候选 N2-B 源工程通过及 N4-B2 失败证据保留在上节。
+
+**判定：前置未满足，不签收。** 待修复合入后，先核对同一集成 SHA 的 Editor／Player／CLI 候选，再执行 N2-B Cook 目标代理、N4-B2、七帧旋转、N5 同会话恢复与 WARN 去重、NVU 缺项及 Web／APK 启动；其中不通过项按命令、退出码与产物记录。暂不放行 `task_2ee1321f`，也没有可交 `task_d77c1f64` 的合格新候选。历史侧车门禁、me-scene 13 项和缺件退出 3 不受本次核对影响。
