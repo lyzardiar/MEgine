@@ -10,7 +10,9 @@
 ## 本次验证
 
 - `git diff --check` 退出 `0`。使用 `rustfmt --edition 2024 --config skip_children=true --emit stdout` 对 64 个改动 Rust 文件作解析检查，退出 `0`。通过 Python 对照基线 `06dd102`，冻结布局的 82 个实体字段和 6 个场景字段的顺序及类型一致，跳过标记一致，62 条旧解码调用保留原顺序。
-- 定向测试 `cargo test -q -p me-scene --lib format::` 复用主工作区共享 `target/`。首次编译退出 `101`，错误为 `SceneFormatError` 引用路径，已修正。复跑已进入受管队列，结果记录到 `tmp/docs-artifacts/subtask_bdeec929/me-scene-format.log`。联测临时引用渲染子单实现，文件清单指纹为 `7ef937e740e2cac79a11485a8075ee258da539d4e5cfd2ad8429ae946beecb91`。
+- 定向测试 `cargo test -q -p me-scene --lib format::` 复用主工作区共享 `target/`，最终 258 通过、2 失败，退出 `101`。本任务新增 4 例全部通过，覆盖旧 RON 与真实 MSCENE61 的 16 个实体逐项等价、迁移后 ECS 无折线、新 RON/BIN 作者数据及点序往返与世界 Z、复制／删除撤销／Prefab，以及非法值原子拒绝。首次编译修正了 `SceneFormatError` 引用路径，第二轮修正了原子失败测试对 Bevy 内部实体的计数假设。
+- 两条失败是 `prefab_links_roundtrip_copy_and_restore_without_sources` 和 `prefab_registry_tracks_four_states_and_rename_read_only`。两者均在 `crates/me-scene/src/format/prefab_instance_tests.rs:63` 对缺失的绑定执行 `unwrap()`。静态核对基线 `06dd102` 确认夹具缺少 `CanvasBindingSlot::ALL` 已包含的 Virtual List 绑定，未重跑基线测试。制作人可安排修复，复现命令 `cargo test -q -p me-scene --lib format::prefab_instance_tests`。
+- 联测临时引入渲染子单实现，未纳入提交，文件 SHA-256 清单指纹为 `7ef937e740e2cac79a11485a8075ee258da539d4e5cfd2ad8429ae946beecb91`。最终日志为 `tmp/docs-artifacts/subtask_bdeec929/me-scene-format.log`，SHA-256 为 `382dc740ed4a453299b5ad68e1672b21c189497117600e3f2b0b0fde82d865c9`。
 
 ## 待批次验证
 

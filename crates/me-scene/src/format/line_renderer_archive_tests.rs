@@ -134,8 +134,9 @@ fn line_renderer_archive_rejects_invalid_values_before_world_changes() {
 
     let prefab = PrefabAsset { schema_version: SCENE_SCHEMA_VERSION, name: invalid.name, entities: invalid.entities };
     let mut target = World::new();
+    let target_entity_count = target.entities().len();
     assert!(instantiate_prefab_with_map(&mut target, &prefab, Vec3::ZERO, &[]).is_empty());
-    assert_eq!(target.entities().len(), 0);
+    assert_eq!(target.entities().len(), target_entity_count);
 
     world.get_mut::<LineRenderer2D>(child).unwrap().width = -1.0;
     let subtree = capture_scene_subtree(&mut world, parent).unwrap();
@@ -143,8 +144,9 @@ fn line_renderer_archive_rejects_invalid_values_before_world_changes() {
         SceneOp::PasteSubtree { subtree: Box::new(subtree), parent: None, root_offset: [0.0; 3] },
     ] };
     let mut history = TransactionLog::default();
+    let world_entity_count = world.entities().len();
     assert!(!history.dry_run(&world, &batch).valid);
     assert!(history.apply(&mut world, batch).unwrap_err().to_string().contains("line_renderer_2d.width"));
-    assert_eq!(world.entities().len(), 2);
+    assert_eq!(world.entities().len(), world_entity_count);
     assert_eq!(history.undo_len(), 0);
 }
