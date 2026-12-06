@@ -21,13 +21,14 @@ pub(crate) fn column(tree: &mut UiTree, parent: UiNodeId, id: &str, color: [f32;
     node
 }
 
-pub(crate) fn label(tree: &mut UiTree, parent: UiNodeId, id: &str, text: &str, color: [f32; 4]) {
+pub(crate) fn label(tree: &mut UiTree, parent: UiNodeId, id: &str, text: &str, color: [f32; 4]) -> UiNodeId {
     let node = kit::text_grow(tree, id, text, 11.0, color, FontKind::Sans);
     if tree.get(parent).unwrap().style.direction == FlexDir::Column {
         let style = tree.get(node).unwrap().style;
         tree.set_style(node, UiStyle { width: None, flex_grow: 0.0, flex_shrink: 0.0, ..style });
     }
     tree.add_child(parent, node);
+    node
 }
 
 pub(crate) fn button(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, id: &str, text: &str, color: [f32; 4], enabled: bool) -> UiNodeId {
@@ -41,15 +42,16 @@ pub(crate) fn button(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, i
     node
 }
 
-pub(crate) fn input(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, id: &str, value: &str, placeholder: &str, invalid: bool, enabled: bool) {
+pub(crate) fn input(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, id: &str, value: &str, placeholder: &str, invalid: bool, enabled: bool) -> UiNodeId {
     let (value, focused) = actions::field_value(state, id, value);
-    if !enabled { label(tree, parent, &format!("{id}::readonly"), if value.is_empty() { placeholder } else { value }, pk::MUTED); return; }
+    if !enabled { return label(tree, parent, &format!("{id}::readonly"), if value.is_empty() { placeholder } else { value }, pk::MUTED); }
     let node = kit::search_box(tree, id, value, placeholder, focused, &state.ime_preedit);
     let style = tree.get(node).unwrap().style;
     let in_row = tree.get(parent).unwrap().style.direction == FlexDir::Row;
     tree.set_style(node, UiStyle { width: in_row.then_some(0.0), flex_grow: if in_row { 1.0 } else { 0.0 }, flex_shrink: 0.0,
         border_width: if focused { 1.5 } else { 1.0 }, border_color: if invalid { pk::ERR } else { style.border_color }, ..style });
     tree.add_child(parent, node);
+    node
 }
 
 pub(crate) fn literal_visible(state: &EditorState, world: &World, entity: Entity, value: &UiText, tree: &mut UiTree, parent: UiNodeId) -> bool {
@@ -177,7 +179,15 @@ fn params(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, world: &Worl
                     tree.add_child(values, slot);
                     slot
                 } else { values };
-                input(tree, state, precision_parent, &format!("Input_LocParamPrec_{name}"), &precision.to_string(), "Prec", false, editable);
+                let id = format!("Input_LocParamPrec_{name}");
+                let node = input(tree, state, precision_parent, &id, &precision.to_string(), "", false, editable);
+                let caption = kit::text(tree, format!("{id}::caption"), "Prec", 11.0, pk::MUTED, FontKind::Sans, None);
+                let caption_style = tree.get(caption).unwrap().style;
+                let left = 6.0 + caption_style.width.unwrap_or_default() + 3.0;
+                tree.set_style(caption, UiStyle { absolute_pos: Some([6.0, 0.0]), height: Some(24.0), hit_test_transparent: true, ..caption_style });
+                let style = tree.get(node).unwrap().style;
+                tree.set_style(node, UiStyle { height: Some(24.0), pad: Some([left, 0.0, 4.0, 0.0]), clip_children: true, ..style });
+                tree.add_child(node, caption);
             } else { input(tree, state, body, &field, &param_text(value), "Value", false, editable); }
             if matches!(value, Param::Text(text) if text.contains(['{', '}'])) {
                 label(tree, body, &format!("UiTextLocParam_{name}::literal"), "Literal (1-pass, no recursion)", CYAN);
