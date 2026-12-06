@@ -123,6 +123,13 @@ fn paths(editor: &mut Editor) -> Result {
     let arc = |path: &me_scene::NavPathResult3D| path.waypoints.windows(2).map(|p| p[0].distance(p[1])).sum::<f32>();
     let n1 = editor.query([-4., 0., 0.], [4., 0., 0.], default);
     let n2 = editor.query([-15., 0., -4.], [-21., 0., -4.], default);
+    let expected_n2 = [
+        [-15., 0., -4.], [-17., 0., 3.4], [-17.4, 0., 3.8],
+        [-18.6, 0., 3.8], [-19., 0., 3.4], [-21., 0., -4.],
+    ];
+    let south_route = n2.waypoints.len() == expected_n2.len() && n2.waypoints.iter().zip(expected_n2)
+        .all(|(actual, expected)| actual.abs_diff_eq(me_base::Vec3::from_array(expected), 1e-4));
+    let north_gap = editor.query([-18., 0., -4.], [-21., 0., -4.], NavQueryOptions3D { query_extents: [0.03, 0.05, 0.03], ..default });
     let ramp = editor.query([-45.8, 0., 4.], [-45.8, 2., -3.], default);
     let steep = editor.query([-34.2, 0., 4.], [-34.2, 2., -3.], default);
     let beam = editor.query([-40., 0., 4.], [-40., 0., -3.], NavQueryOptions3D { query_extents: [0.4, 0.5, 0.4], ..default });
@@ -130,16 +137,25 @@ fn paths(editor: &mut Editor) -> Result {
     let island = editor.query([-4., 0., 0.], [16., 0., 0.], default);
     let partial = editor.query([-4., 0., 0.], [16., 0., 0.], NavQueryOptions3D { allow_partial: true, ..default });
     println!("N1 {:.6} m · N2-A {:.6} m · N3 {:?}/{:?}/{:?}/{:?} · N4 {:?}/{:?}", arc(&n1), arc(&n2), ramp.status, steep.status, beam.status, yard.status, island.status, partial.status);
+    println!("N2-A northern gap {:?} · southern crossing and corners: {:.4?}", north_gap.status, n2.waypoints);
+    println!("N3-A1 {:.6} m · slope profile {:.4?} · N3-A2 bypass {:.6} m", arc(&ramp), ramp.waypoints, arc(&steep));
+    let slope_at_one = ramp.waypoints.windows(2).find_map(|pair| {
+        let (a, b) = (pair[0], pair[1]);
+        (a.z >= 1.0 && b.z <= 1.0 && a.z > b.z).then(|| a.y + (b.y - a.y) * ((a.z - 1.0) / (a.z - b.z)))
+    });
+    let slope_foot = ramp.waypoints.iter().any(|p| (2.5999..=2.8001).contains(&p.z) && (-1e-4..=0.10).contains(&p.y));
+    let slope_crest = ramp.waypoints.iter().any(|p| (-1.0001..=-0.7999).contains(&p.z) && (p.y - 2.0).abs() <= 1e-4);
     let assertions = [
         (n1.status == PathStatus::Complete && (arc(&n1) - 11.235488).abs() < 0.001, "N1 north route differs"),
-        (n2.status == PathStatus::Complete && (arc(&n2) - 17.662385).abs() < 0.001, "N2-A south route differs"),
+        (n2.status == PathStatus::Complete && south_route && north_gap.status == PathStatus::InvalidStart
+            && (arc(&n2) - 17.662385).abs() < 0.001, "N2-A south route or north gap differs"),
         (ramp.status == PathStatus::Complete && ramp.waypoints.iter().all(|p| (p.x + 45.8).abs() <= 1e-4)
+            && slope_foot && slope_crest && slope_at_one.is_some_and(|y| (y - 1.0).abs() <= 0.15)
             && ramp.waypoints.windows(2).all(|p| p[0].y <= p[1].y) && ramp.waypoints.last().is_some_and(|p| (p.y - 2.0).abs() <= 1e-4), "N3-A1 slope path differs"),
         (steep.status == PathStatus::Complete && arc(&steep) >= 24.50 && steep.waypoints.iter().any(|p| p.x <= -44.2), "N3-A2 bypass differs"),
         (beam.status == PathStatus::InvalidTarget && yard.status == PathStatus::Unreachable, "N3-B invalid target or unreachable check failed"),
         (island.status == PathStatus::Unreachable && partial.status == PathStatus::Partial && partial.waypoints.last().is_some_and(|p| (p.x - 9.4).abs() <= 1e-4), "N4 island or partial path differs"),
     ];
-    if !assertions[1].0 { eprintln!("N2-A waypoints: {:.4?}", n2.waypoints); }
     let mut failures: Vec<_> = assertions.into_iter().filter_map(|(ok, message)| (!ok).then_some(message.to_owned())).collect();
     if let Err(error) = preview(editor) { failures.push(error.to_string()); }
     let door = editor.entity(24)?;
@@ -148,8 +164,11 @@ fn paths(editor: &mut Editor) -> Result {
         editor.refresh();
         require(editor.registry().status == Asset::StaleGeometry, "N2-B door activation must mark the asset stale")?;
         editor.command("NavSceneQuickRebakeBtn")?;
-        require(editor.registry().loaded_mesh.as_ref().is_some_and(|mesh| mesh.baked().island_count == 4), "N2-B closed door did not produce four islands")?;
-        require(editor.query([-15., 0., -4.], [-21., 0., -4.], default).status == PathStatus::Unreachable, "N2-B closed door was traversable")
+        let sealed_islands = editor.registry().loaded_mesh.as_ref().map(|mesh| mesh.baked().island_count);
+        let sealed_path = editor.query([-15., 0., -4.], [-21., 0., -4.], default);
+        println!("N2-B sealed islands {sealed_islands:?} · {:?} · {} waypoints", sealed_path.status, sealed_path.waypoints.len());
+        require(sealed_islands == Some(4), "N2-B closed door did not produce four islands")?;
+        require(sealed_path.status == PathStatus::Unreachable && sealed_path.waypoints.is_empty(), "N2-B closed door was traversable")
     })();
     editor.app.world.entity_mut(door).insert(SceneActive(false));
     editor.bake()?;

@@ -324,6 +324,7 @@ impl NavMesh3D {
 2. **两阶段三维漏斗拉直与坡面折点保留**：
    - **阶段一（水平 XZ 漏斗提取最简水平拐角）**：对走廊门户 $k \in [0, M-2]$（多边形 $p_k$ 进入 $p_{k+1}$ 的 CCW 有向边 $V_i \to V_{(i+1)\bmod K}$），在 `+Y` 向上右手系固定取右端点 $R_k = V_i$、左端点 $L_k = V_{(i+1)\bmod K}$，末端追加退化门户 $L_{M-1} = R_{M-1} = P_{\text{target}}$。利用水平叉积 $\operatorname{cross\_xz\_y}(A, B, C) = (B_z - A_z)(C_x - A_x) - (B_x - A_x)(C_z - A_z)$（$> 0$ 在左，$< 0$ 在右）执行标准 Simple Stupid Funnel Algorithm（收紧右界 $\to$ 收紧左界，越界时输出异侧漏斗顶点并重置 `apex`），产出水平最简拐角序列 `corners: Vec<(isize, Vec3)>`。
    - **阶段二（跨坡门户边高度贴合与垂直弦精简）**：对相邻水平拐角 $(i_a, U) \to (i_b, V)$ 跨越的每个中间门户 $k \in (i_a, i_b)$，求水平线段 $U_{\text{xz}} \to V_{\text{xz}}$ 与门户边 $L_{k,\text{xz}} \to R_{k,\text{xz}}$ 的交点比例 $s_k \in [0, 1]$，插值三维门户贴合点 $H_k = L_k + s_k (R_k - L_k)$；再在垂直剖面上执行阈值 $\varepsilon_{\text{height}} = 10^{-3}\text{ m}$ 的显式栈弦高简化（剔除同平面／等斜率内缝，保留坡脚与坡顶折点）。
+   - **等高路径内缝精简**：漏斗输出全部等高时，可尝试跳过中间折点。候选直线须沿等高多边形的共享门户连续可达，每个多边形只承接线段在其凸边界内的区间。精简后仍保留起终点、实际障碍拐角及后续折点上限。
    - **首末点不变量与 `256` 点上限截断**：合并内部间距 $\le 10^{-5}\text{ m}$ 的连续重复点（若起终点重合则保留 `[P_start, P_target]` 共 2 点）。当折点数 `<= MAX_PATH_WAYPOINTS (256)` 时，恒满足 `waypoints[0] == P_start` 且末点等于 `P_goal`（`Complete`）或 `P_best`（`Partial`）；若超长走廊折点数 `> 256`，查询器在下标 `255` 处安全截断（`waypoints.truncate(256)`，严禁穿墙强连终点），并将状态降级为 `Partial`、`end_poly` 更新为 `waypoints[255]` 所在多边形。
 
 | `NavPathStatus3D` | 触发充要条件 | 复杂度 | `waypoints` 契约 | `start_poly` / `end_poly` |
@@ -686,7 +687,7 @@ flowchart LR
             mesh: Some((
                 mesh_id: 2,
                 enabled: true,
-                base_color: (0.28, 0.30, 0.34, 1.0),
+                base_color: (0.28, 0.30, 0.28, 1.0),
                 metallic: 0.05,
                 roughness: 0.85,
                 emissive: (0.0, 0.0, 0.0),

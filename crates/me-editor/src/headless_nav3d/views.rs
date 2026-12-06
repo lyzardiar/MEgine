@@ -40,9 +40,10 @@ impl Capture {
             let blue = sample(&scene_pixels, w, p6);
             let ground = sample(&game_pixels, w, p6);
             let baseline = sample(&reference, w, p6);
-            println!("NVU-05 {w}x{h} · P1 {wall:?} · P6 Scene {blue:?} Game {ground:?} · MAE {mae:.6}");
+            println!("NVU-05 {w}x{h} · P1 {wall:?} · P6 Scene {blue:?} Game {ground:?} Reference {baseline:?} · MAE {mae:.6}");
             image::save_buffer(output.join(format!("scene_{w}x{h}_f0.png")), &scene_pixels, w, h, image::ColorType::Rgba8)?;
             image::save_buffer(output.join(format!("game_{w}x{h}_f0.png")), &game_pixels, w, h, image::ColorType::Rgba8)?;
+            image::save_buffer(output.join(format!("game_reference_{w}x{h}_f0.png")), &reference, w, h, image::ColorType::Rgba8)?;
             require(wall[0] - wall[2] >= 80 && wall[0] - wall[1] >= 70, "P1 wall color changed in Scene")?;
             require(blue[2] >= blue[0] + 35 && blue[2] >= 95, "P6 blue overlay missing in Scene")?;
             require(ground == baseline && mae <= 0.002, "P6 or image MAE indicates Game overlay bleed")?;
