@@ -10,7 +10,7 @@
 
 定向探针、conflict/narrow/scene/game 四次离屏抓帧均退出 0。F02/P04 冲突标题及 200 px 栏布局通过，conflict 验证 128 个字形；F03/P12 窄栏文字、热区及几何布局通过，narrow 验证 28 个字形。P07 手柄事务通过：拖动撤销增量 1、Escape 增量 0、恢复初值；Game 音频 Gizmo 节点为 0。完整 Editor 探针 12 通过、0 失败。SP-01～05 与 standby 共 24 步，Player 与 WAV、独立真值和监听器／语音轨迹一致，最大误差 4.510307e-7（阈值 1.5e-3），各进程退出 0。视觉主观复审交 task_61c5d63f，使用本候选和同目录图片。
 
-Player 图像抓帧退出 0，但该场景报告 draws=0，因此不足以证明非空 Player 场景无 Gizmo；此项未充分验证，需用有实际绘制的夹具补测。无声称该项通过。Player 抓帧使用 `--headless-capture`，不可同时传 `--nographics`（首次尝试退出 1，提示 `--nographics requires --out DIR`）。
+原空间音频场景图像抓帧 draws=0，不单独作为 Player 无 Gizmo 的证据；下方补充非空渲染对照。Player 抓帧使用 `--headless-capture`，不可同时传 `--nographics`（首次尝试退出 1，提示 `--nographics requires --out DIR`）。
 
 复现（仓库根目录，PowerShell；所有下述最终命令退出 0）：
 
@@ -33,3 +33,21 @@ python G:/work/github/MEgine/tmp/docs-artifacts/spatial-audio/task_e407d15c/vali
 ```
 
 原始证据 `G:/work/github/MEgine/tmp/docs-artifacts/spatial-audio/task_ba3586e2/`；visual.json SHA-256 `69b3d0f1ce9727bb37755696a38c1041a552e32509268bab0606a85aa84b89ad`，editor.json `fa5d7c506e03fa51d3659461af92df0178709160ad7827061df42e11bc53695e`。首次以绝对输出路径运行 Editor 探针与抓帧均退出 1（要求 `tmp/docs-artifacts/spatial-audio` 内相对路径），改用上述相对路径后通过。
+
+
+## 非空 Player 补验（制作人返工）
+
+复用同一候选 `9c71bae4687ca0954293a705434e6231301cb437`。`git diff --name-only 9c71bae HEAD -- . ':!docs'` 无输出，当前 HEAD `9a51ef5ca6146417b865597a188079f505df3d0e` 的非文档输入与候选一致；三端文件哈希再次核对均与上表匹配。曾误启动一次增量构建，发现同输入候选后中断，未用其产物。
+
+使用既有 Canvas 验证项目 `G:/work/github/MEgine/tmp/docs-artifacts/canvas-aspect-ratio-fitter/task_52e180ed/release-e113df3/authoring/authoring-project` 的 `assets/AspectReopen.mscene.ron` 为基线，在临时副本中新增空间 AudioSource 和 AudioListener、复制音频资产并保持其余场景不变。两个 Player 进程均退出 0，均为 800×600、draws=3，音频资源成功挂载；PNG SHA-256 均为 `45608bd353cd2b01c77a490a8cdf3a5f658bfb14cce3c296fc488eafff5726a6`，逐字节相同，支持此非空场景中音频 Gizmo 无残留的结论。首次使用错误音频路径时有挂载告警，修正后重测无该告警。此前空场景结果不作为此结论依据。
+
+```powershell
+$out='tmp/docs-artifacts/spatial-audio/task_ba3586e2/nonempty'
+$p='G:/work/github/MEgine/tmp/shared-release-candidates/9c71bae/me-player.exe'
+foreach($case in @('AspectReopen','WithAudio')) {
+  & $p --project "$out/canvas-project" --scene "assets/$case.mscene.ron" --width 800 --height 600 --frames 0 --headless-capture "$out/canvas-$case.png" --frame-debug-capture "$out/debug-canvas-$case" --no-gpu-timestamps
+}
+Get-FileHash "$out/canvas-*.png" -Algorithm SHA256
+```
+
+临时夹具、双图、日志及 Frame Debugger 数据均位于本工作树 `tmp/docs-artifacts/spatial-audio/task_ba3586e2/nonempty/`。先前视觉和双端采样结果及其原始证据仍以上文记录为准。交 task_61c5d63f 使用相同候选复审。
