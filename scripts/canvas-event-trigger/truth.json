@@ -1,0 +1,112 @@
+[
+  {
+    "case": "ET-01",
+    "step": 3,
+    "order": 0,
+    "kind": "PointerEnter",
+    "source": "A",
+    "slotId": "A.PointerEnter",
+    "method": "onPointerEnter",
+    "result": "success",
+    "reason": ""
+  },
+  {
+    "case": "ET-01",
+    "step": 6,
+    "order": 0,
+    "kind": "FocusGained",
+    "source": "A",
+    "slotId": "A.FocusGained",
+    "method": "onFocusGained",
+    "result": "success",
+    "reason": ""
+  },
+  {
+    "case": "ET-01",
+    "step": 6,
+    "order": 1,
+    "kind": "PointerClick",
+    "source": "A",
+    "slotId": "A.PointerClick",
+    "method": "onPointerClick",
+    "result": "success",
+    "reason": ""
+  },
+  {
+    "case": "ET-01",
+    "step": 7,
+    "order": 0,
+    "kind": "PointerExit",
+    "source": "A",
+    "slotId": "A.PointerExit",
+    "method": "onPointerExit",
+    "result": "success",
+    "reason": ""
+  },
+  {
+    "case": "ET-01",
+    "step": 7,
+    "order": 1,
+    "kind": "PointerEnter",
+    "source": "B",
+    "slotId": "B.PointerEnter",
+    "method": "onPointerEnter",
+    "result": "success",
+    "reason": ""
+  },
+  {
+    "case": "ET-01",
+    "step": 9,
+    "order": 0,
+    "kind": "FocusLost",
+    "source": "A",
+    "slotId": "A.FocusLost",
+    "method": "onFocusLost",
+    "result": "success",
+    "reason": ""
+  },
+  {
+    "case": "ET-01",
+    "step": 9,
+    "order": 1,
+    "kind": "FocusGained",
+    "source": "B",
+    "slotId": "B.FocusGained",
+    "method": "onFocusGained",
+    "result": "success",
+    "reason": ""
+  },
+  {
+    "case": "ET-01",
+    "step": 9,
+    "order": 2,
+    "kind": "PointerClick",
+    "source": "B",
+    "slotId": "B.PointerClick",
+    "method": "onPointerClick",
+    "result": "success",
+    "reason": ""
+  },
+  {
+    "case": "ET-01",
+    "step": 10,
+    "order": 0,
+    "kind": "PointerExit",
+    "source": "B",
+    "slotId": "B.PointerExit",
+    "method": "onPointerExit",
+    "result": "success",
+    "reason": ""
+  },
+  {
+    "case": "ET-01",
+    "step": 11,
+    "order": 0,
+    "kind": "FocusLost",
+    "source": "B",
+    "slotId": "B.FocusLost",
+    "method": "onFocusLost",
+    "result": "success",
+    "reason": ""
+  }
+]
