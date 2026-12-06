@@ -1,6 +1,6 @@
 # Sprite 双骨 IK 共享 Release 验收
 
-**判定：K1～K5 双端运行通过，完整 IK-UE 矩阵未通过。** IK-UE-10 的重叠注入与走查表的告警条数不符。部分交互和历史归档断言仍缺证据。仅提交本验收记录。
+**判定：K1～K5 双端运行通过。** 返工补验通过了 IK-UE-10 的关节级告警去重、Editor InvalidWeights 回退与 IK 挂起，以及 IK 排序和光照对照。完整矩阵仍缺作者操作、三档 200 px 原帧与历史归档内部状态的定向证据，提交制作人复审后决定放行。
 
 ## 候选与范围
 
@@ -46,11 +46,11 @@
 | IK-UE-07 | 两种镜像入口在 Preserve Anatomy 下数值和像素通过 | 镜像徽章、World Chirality 切换和撤销 |
 | IK-UE-08 | 编辑态删除即帧回退、Missing、Undo/Redo、Inactive、克隆重绑通过。运行态 F30 删除与撤销恢复稳定 ID、新实体代际和 IK 通过 | Console 去重及 Scene 缺失红标未单独取证 |
 | IK-UE-09 | 目标和权重拖拽单笔提交，Esc、无头失焦和进入 Play 取消通过；Timeline Delete、Play/Pause/Step/Stop 及 Tick 15 作者态恢复通过 | 原生 Alt+Tab 未执行 |
-| IK-UE-10 | Player 零骨长、零缩放各一条对应 WARN，均退出 0、有 PNG，日志无 NaN。同实体 InvalidWeights 退出 1、无 PNG 和 InvalidJointId。旧无 IK 夹具 Editor 静态回退通过 | 两条链重叠时实得两条 WARN；同实体 InvalidWeights 的 Editor 静态回退和 IK 挂起提示、故障修复按钮未取证 |
-| IK-UE-11 | 2 by 3 下 Scene/Game view ID 与 Game Gizmos 隔离、16 对帧全等；旧 Bend、像素相机、图集及 Player 排序光照检查见下 | 历史真实档案的全版本及 dirty 状态、IK 排序与光照的 Editor 组合对账 |
-| IK-UE-12 | 880×640、Inspector 200 px 的控件宽度、碰撞、中心命中、诊断栏及焦点快捷键隔离通过；架构与侧车门禁通过 | 1600×900、1024×720 下的 200 px 几何与全部文字截断未取证 |
+| IK-UE-10 | Player 零骨长、零缩放各一条对应 WARN，均退出 0、有 PNG，日志无 NaN。单关节 WARN 为 #2，双关节为 #1、#2 各一条，推进 60 固定步无新增同关节 WARN。同实体 InvalidWeights 在 Player 退出 1；Editor 有静态回退、挂起提示，运行日志无次生 InvalidJointId | 故障修复按钮的点击、结果及事务未取证 |
+| IK-UE-11 | 2 by 3 下 Scene/Game view ID 与 Game Gizmos 隔离、16 对帧全等；旧 Bend、像素相机、图集及双端排序光照通过。44 份真实历史二进制样本，Editor 全部打开，Player 30 份有图、14 份因资源不足退出 | 历史归档全版本覆盖、加载后逐实体补空以及 scene_dirty 断言 |
+| IK-UE-12 | 880×640、Inspector 200 px 的控件宽度、碰撞、中心命中、诊断栏及焦点快捷键隔离通过；三档窗口均有通用离屏原帧；架构与侧车门禁通过 | 三档强制 200 px、滚到链条及诊断卡后的原帧。1600×900、1024×720 下的 200 px 几何与全部文字截断 |
 
-**IK-UE-10 复现。** 在仓库根执行 `python -B G:/work/github/MEgine/tmp/docs-artifacts/task_71518dec/compat/injections.py`。脚本在临时 K5 场景复用 root/mid 创建第二条链，调用冻结 Player 在 F15 离屏抓帧。脚本和重叠用例均退出 0，`compat/inject-overlap.log` 含两条 `OverlappingJointChain`，分别对应 joint_id 1、2。UE §5.2 写明预期一条，运行规格 §3.2 和 UE §2.2 按 joint_id 去重。实际符合后两处规则。制作人需统一告警计数口径后复验，当前按走查表计未通过。
+**IK-UE-10 告警口径。** 根据制作人返工意见，UE §5.2 的单条 WARN 按运行规格 §3.2、UE §2.2 解读为每个冲突关节一条。初验 F15 在 `compat/inject-overlap.log` 的 #1 和 #2 各一条均符合该口径。返工用独立单关节和双关节夹具复验，见下方记录。
 
 **兼容性。** `assets/sprite-skinning-2d/scenes/Bend.mscene.ron` 候选、其父提交和工作树 SHA-256 同为 `de742b94eca39ae6551d392a14f92a5d59454129000f87cc5d13f8a0a80f41a4`。F0/F15/F30 双端 RGBA 一致，顶点最大误差分别为 0、4.67049e-5、1.78814e-7。像素相机 320×180、1280×720、1025×769 双端通过；图集 padding 2→8 重烘焙和缺页回退源纹理像素一致。Player IK 组合探针中，光照开启改变 800 像素，排除光照层后与零光图一致，SortingGroup order -5→+5 改变 100 像素，五次抓帧均退出 0。
 
@@ -83,3 +83,35 @@
 | compat/inject-overlap.log | `c4344ceced43443db545e31c8dff6313bd6da7052e5375a9c13b20104a60d19d` |
 | lead/recheck.json | `91d8d2d975ec3e52f46d2e302dff594f36f825ae99685aca17ebc2278381c5a4` |
 | lead/ik-k1-880x640.png | `f2ef8815f8342f0806477ca58f970ec3cef9fddf93668c92586364e43fa80a74` |
+
+## 返工补验
+
+沿用 `7020f5a` 的双端 K1～K5、11 项作者断言及通过的兼容回执。本轮对照项目主线 `origin/rewrite/v2` 的 `d765226264f9b205f4f992c53643cf746140a93a`，按任务要求继续使用上表的 `ba47efd` 固定候选。四项冻结指纹复算相同，无 Release 构建。新增证据在 `$run/retest/lead/`，下称 `$retest`。脚本输出包含逐进程命令、工作目录、退出码和日志指纹，临时夹具均写在本单证据目录。
+
+| 检查 | 命令和退出码 | 实测与证据 |
+|---|---|---|
+| IK-UE-10 单关节和双关节去重 | `python -B "$retest/verify.py" overlap`，脚本及四次 Player 均为 0 | 三关节骨架上的两条有效链仅共享 #2 时，F0 与独立进程连续推进至 F60 都只输出 #2 一次。两条链共享 #1、#2 时，F0 与 F60 均各输出一次。报告 `fixed_step` 为 0、60，四次均有 320×180 PNG。见 `overlap-summary.json` |
+| Editor 光照、排序、静态回退 | `python -B "$retest/verify.py" editor`，脚本及 12 次 Editor 抓帧均为 0 | 在 880×640、2 by 3、Play 的 Game 区域 `[8,405,365,600]` 比较解码 RGBA。Gameplay 光照开启改变 1,248 像素，更换为排除层与暗图相同，SortingGroup 从 -5 改到 +5 改变 168 像素。InvalidWeights 与有效 IK 帧相差 2,186 像素，与移除 IK 和蒙皮的静态参考图零差异。日志有一条 InvalidWeights、零 InvalidJointId。见 `editor-summary.json` |
+| Editor IK 挂起 | 在 `$retest/project-editor` 运行 `& "$cand/me-editor.exe" --nographics --capture-editor "$retest/editor-invalid-tall.png" --mscene assets/sprite-ik-2d/scenes/K5_TargetLifecycle.mscene.ron --select TwoJointArm --layout 2by3 --width 1600 --height 1400`，退出 0 | Inspector 原帧显示 `Suspended` 上游 Rig 校验失败横幅、原链仍在，Add IK Chain 灰置。记录在 `editor-invalid-tall.log` 与对应原帧 |
+| 真实历史二进制 | `python -B "$retest/verify.py" archives`，脚本及 44 次 Editor 启动均为 0 | `--nographics --project ... --scene ... --hub-result ...` 返回 44 份 Ready，源文件和副本 SHA-256 都保持。独立 Player 渲染证据为 30 份有 PNG、14 份因资源缺失退出 1，版本号为 4、6、11、14–22、51、58。加载结果、Player 渲染退出与缺资源信息分列于 `archives-summary.json`。此前 RON v2～v61 的 60/60 Player 结果继续引用 `compat/legacy-ron-summary.json` |
+| 作者端和三档原帧 | `& "$cand/me-editor.exe" --nographics --verify-sprite-ik-2d "$retest/author-replay"` 退出 0。三档 `--capture-editor --mscene ...K5_TargetMissing.mscene.ron --select TwoJointArm --layout 2by3` 均退出 0，完整参数见 `editor-summary.json` | 11 项作者断言再现。通用入口保留 1600×900、1024×720、880×640 三张 `editor-inspector-*.png` 作为静态参考；未取得强制 200 px 且滚到展开控件的三档原帧 |
+
+### 待定向取证
+
+| 涉及编号 | 已试入口和缺失断言 | 所需探针 |
+|---|---|---|
+| IK-UE-01、05 | 专用回放退出 0，证明已有挂载和选定位置命中。回放没有分别记录 U1～U3 次生诊断及全靶标命中范围 | 输出每段操作诊断计数与靶标内网格命中 |
+| IK-UE-02、06、07、08、10 | 专用回放的场景和操作固定，结果只有 Game 图、数值及文本。通用离屏抓图只选实体，无法点击 Flip、镜像菜单与修复钮，无法核验撤销、Scene 弧线／虚影／扇线／缺失红标、权重标签及 Editor Console 去重 | 在专用回放添加这些点击和撤销断言，导出 Scene Paint、Inspector UI 树、命令前后状态、历史增量与 Console 计数 |
+| IK-UE-12 | 专用回放只在 880×640 强制 200 px，未导出 Inspector 图和几何数据。通用入口可指定窗口宽高，缺强制 Inspector 宽度、滚动到控件与输出 UI 节点盒子的参数 | 对三档窗口固定 Inspector 200 px，展开并滚到链条和诊断卡，导出原帧与控件矩形、裁剪及命中结果 |
+| IK-UE-11 归档 | Editor Ready 证明样本打开成功，启动回执缺逐实体 IK 字段与 scene_dirty。已有源码单测仅明确覆盖 v20 RON 的补空，完整历史版本缺同口径证据 | 载入后在保存前导出版本、每个实体的 IK 存在性和 scene_dirty，并对有 prefab 的样本标明协调是否触发脏标 |
+
+| 返工证据（相对 `$retest`） | SHA-256 |
+|---|---|
+| verify.py | `d57ca606345c40d59897e5fe1443756af82de5228884850fb1b9427f010e5151` |
+| overlap-summary.json | `ebe16b6f57564a2a8ebbd07df880b982f066cd61f825c9ec11c2af6692b46e23` |
+| editor-summary.json | `324c73d298952fab122f4b9a71bbc79e38afea6d50639b6ae10308625b7d55b0` |
+| archives-summary.json | `4c6455e06da24990ae83b02627ed07efa3753e9db14a01e701943515b4ff0a0f` |
+| author-replay/authoring.txt | `8beec2da128651d02330c77e4c06c1b18c80dbc9b645a5301427d4c13260f485` |
+| editor-invalid-tall.png | `33905477897404de7370913c19bf11c1f2c3f4967980eac362aa12d3f54ba20d` |
+
+`task_db449359` 可在制作人签收后复用上述冻结 Editor、已通过的 Game 帧、三个静态参考画幅及 InvalidWeights 挂起原帧。待定向证据仍按上表登记。
