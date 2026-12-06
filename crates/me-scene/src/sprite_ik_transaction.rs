@@ -1,8 +1,8 @@
 //! Author transactions and deletion/undo bookkeeping for stable IK targets.
-use super::{InverseOp, TxError, sprite_skin_2d_transaction};
-use crate::{SerializedSpriteIk2D, format::authored_scene_entity, record_keys::{assign_document_ids, record_id}};
+use super::{InverseOp, SceneOp, TxError, entity_from_bits, sprite_skin_2d_transaction};
+use crate::{SceneName, SerializedSpriteIk2D, format::authored_scene_entity, record_keys::{assign_document_ids, occupied_document_ids, record_id}};
 use bevy_ecs::prelude::*;
-use me_ecs::SceneRecordId;
+use me_ecs::{LocalTransform, ParentEntity, SceneRecordId, SiblingIndex, WorldTransform};
 use me_render::{RuntimeIkTargetBinding, SerializedIkTargetBinding, SpriteIk2D};
 use std::collections::{HashMap, HashSet};
 
@@ -31,6 +31,99 @@ pub(super) fn restore(world: &mut World, entity: Entity, value: Option<&Serializ
         let ik = value.resolve(|id| targets.get(&id).map(|&entity| (entity, id)), |id| id);
         world.entity_mut(entity).insert(ik);
     } else { world.entity_mut(entity).remove::<SpriteIk2D>(); }
+}
+
+fn invalid_target(host: u64, reason: &'static str) -> TxError {
+    TxError::InvalidSpriteIkTarget { host, reason }
+}
+
+fn validate_target(world: &World, host: Entity, parent: Option<Entity>, solver_id: u32, ids: impl Iterator<Item = u32>, local: LocalTransform) -> Result<(), TxError> {
+    let bits = host.to_bits();
+    if !authored_scene_entity(world, host) { return Err(TxError::UnknownEntity(bits)); }
+    if solver_id == 0 || ids.filter(|&id| id == solver_id).count() != 1 {
+        return Err(invalid_target(bits, "solver ID must identify one existing chain"));
+    }
+    if let Some(parent) = parent {
+        if parent == host { return Err(TxError::InvalidParent(bits)); }
+        if !authored_scene_entity(world, parent) { return Err(TxError::UnknownEntity(parent.to_bits())); }
+    }
+    if !local.translation.into_iter().chain(local.rotation).chain(local.scale).all(f32::is_finite) || local.rotation == [0.0; 4] {
+        return Err(invalid_target(bits, "invalid local transform"));
+    }
+    Ok(())
+}
+
+pub(super) fn preview_target(world: &World, prior: &[SceneOp], despawned: &HashSet<Entity>, host_bits: u64, solver_id: u32, local: LocalTransform) -> Result<(), TxError> {
+    let host = entity_from_bits(host_bits)?;
+    if despawned.contains(&host) { return Err(TxError::UnknownEntity(host_bits)); }
+    let parent = prior.iter().rev().find_map(|op| match op {
+        SceneOp::SetParent { entity_bits, parent_bits } if *entity_bits == host_bits => Some(*parent_bits),
+        _ => None,
+    }).unwrap_or_else(|| world.get::<ParentEntity>(host).map(|parent| parent.0.to_bits())).map(entity_from_bits).transpose()?;
+    if let Some(parent) = parent && despawned.contains(&parent) { return Err(TxError::UnknownEntity(parent.to_bits())); }
+    let staged = prior.iter().rev().find_map(|op| match op {
+        SceneOp::SetSpriteIk2D { entity_bits, value } if *entity_bits == host_bits => Some(value.as_ref()),
+        _ => None,
+    });
+    if let Some(staged) = staged {
+        return validate_target(world, host, parent, solver_id, staged.into_iter().flat_map(|ik| &ik.solvers).map(|chain| chain.id), local);
+    }
+    validate_target(world, host, parent, solver_id, live_solver_ids(world, host), local)
+}
+
+fn live_solver_ids(world: &World, host: Entity) -> impl Iterator<Item = u32> {
+    world.get::<SpriteIk2D>(host).into_iter().flat_map(|ik| &ik.solvers).map(|chain| chain.id)
+}
+
+pub(super) fn create_target(world: &mut World, host_bits: u64, solver_id: u32, name: &str, local: LocalTransform, replay_id: Option<SceneRecordId>, spawned: &mut Vec<Entity>) -> Result<InverseOp, TxError> {
+    let host = entity_from_bits(host_bits)?;
+    let parent = world.get::<ParentEntity>(host).copied();
+    validate_target(world, host, parent.map(|parent| parent.0), solver_id, live_solver_ids(world, host), local)?;
+    let occupied = occupied_document_ids(world);
+    if replay_id.is_some_and(|id| occupied.contains(&id.0)) {
+        return Err(invalid_target(host_bits, "target document ID is already in use"));
+    }
+    let sibling = world.query_filtered::<(Option<&ParentEntity>, Option<&SiblingIndex>), With<LocalTransform>>().iter(world)
+        .filter(|(link, _)| link.map(|link| link.0) == parent.map(|parent| parent.0))
+        .map(|(_, index)| index.map_or(0, |index| index.0)).max().map_or(0, |index| index.saturating_add(1));
+    let mut target = world.spawn((SceneName(name.into()), local, WorldTransform::IDENTITY, SiblingIndex(sibling)));
+    let entity = target.id();
+    let SceneRecordId(stable_id) = replay_id.unwrap_or_else(|| {
+        let id = entity.to_bits();
+        SceneRecordId(if occupied.contains(&id) { (1..).find(|id| !occupied.contains(id)).expect("free document ID") } else { id })
+    });
+    target.insert(SceneRecordId(stable_id));
+    if let Some(parent) = parent { target.insert(parent); }
+    let mut ik = world.get_mut::<SpriteIk2D>(host).expect("validated Sprite IK host");
+    let chain = ik.chain_mut(solver_id).expect("validated Sprite IK solver");
+    let previous = std::mem::replace(&mut chain.target, RuntimeIkTargetBinding::Entity { entity, stable_id });
+    spawned.push(entity);
+    Ok(InverseOp::RemoveCreatedSpriteIkTarget(CreatedTarget { host, solver_id, entity, previous }))
+}
+
+#[derive(Clone, Debug)]
+pub(super) struct CreatedTarget {
+    host: Entity,
+    solver_id: u32,
+    entity: Entity,
+    previous: RuntimeIkTargetBinding,
+}
+
+impl CreatedTarget {
+    pub(super) fn restore_slot(self, world: &mut World) -> Entity {
+        if let Some(mut ik) = world.get_mut::<SpriteIk2D>(self.host)
+            && let Some(chain) = ik.chain_mut(self.solver_id)
+        { chain.target = self.previous; }
+        self.entity
+    }
+
+    pub(super) fn rebind(&mut self, handles: &HashMap<u64, Entity>, stable_ids: &HashMap<u64, Entity>) {
+        super::reverse::rebind_entity(handles, &mut self.host);
+        super::reverse::rebind_entity(handles, &mut self.entity);
+        if let RuntimeIkTargetBinding::Entity { entity, stable_id } = &mut self.previous
+            && let Some(&restored) = handles.get(&entity.to_bits()).or_else(|| stable_ids.get(stable_id))
+        { *entity = restored; }
+    }
 }
 
 pub(crate) fn reserve_missing_ids(world: &mut World, occupied: &mut HashSet<u64>) {

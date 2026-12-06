@@ -9,7 +9,7 @@ use winit::event::MouseScrollDelta;
 
 impl EditorInputController {
     pub fn handle_wheel(&mut self, delta: MouseScrollDelta, tree: Option<&UiTree>, state: &mut EditorState, app: &mut App) {
-        if crate::physics_2d::joints_gizmo::active(state) || crate::state::audio::overlay::gizmos::captured(state) { return; }
+        if state.ik2d_drag.is_some() || crate::physics_2d::joints_gizmo::active(state) || crate::state::audio::overlay::gizmos::captured(state) { return; }
         if state.script_debug.paused.is_some() {
             let lines = match delta { MouseScrollDelta::LineDelta(_, y) => y, MouseScrollDelta::PixelDelta(at) => at.y as f32 / 40.0 };
             if let Some(tree) = tree { crate::script_debug_ui::paused_wheel(tree, state, self.cursor_px, lines); }

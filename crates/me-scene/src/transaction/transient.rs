@@ -22,6 +22,7 @@ pub(super) fn validate(world: &World, op: &SceneOp) -> Result<(), TxError> {
         Ok(())
     };
     match op {
+        SceneOp::CreateSpriteIkTarget2D { host_bits, .. } => bits(*host_bits),
         SceneOp::EditParticle2D { entity_bits, .. } | SceneOp::SetParticle3D { entity_bits, .. }
         | SceneOp::SetNavMeshSurface3D { entity_bits, .. } | SceneOp::SetNavAgent3D { entity_bits, .. }
         | SceneOp::EditTrail2D { entity_bits, .. } | SceneOp::SetLineRenderer2D { entity_bits, .. } | SceneOp::SetScripts { entity_bits, .. }
