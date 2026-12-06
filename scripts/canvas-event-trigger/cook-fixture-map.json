@@ -24,444 +24,65 @@
     "S2Receiver": 202
   },
   "bindings": {
-    "A.E": {
-      "sourceId": 101,
-      "targetId": 201,
-      "slotId": 11,
-      "method": "onPointerEnter"
-    },
-    "A.X": {
-      "sourceId": 101,
-      "targetId": 201,
-      "slotId": 102,
-      "method": "onPointerExit"
-    },
-    "A.K": {
-      "sourceId": 101,
-      "targetId": 201,
-      "slotId": 1003,
-      "method": "onPointerClick"
-    },
-    "A.G": {
-      "sourceId": 101,
-      "targetId": 201,
-      "slotId": 10004,
-      "method": "onFocusGained"
-    },
-    "A.L": {
-      "sourceId": 101,
-      "targetId": 201,
-      "slotId": 100005,
-      "method": "onFocusLost"
-    },
-    "B.E": {
-      "sourceId": 103,
-      "targetId": 201,
-      "slotId": 21,
-      "method": "onPointerEnter"
-    },
-    "B.X": {
-      "sourceId": 103,
-      "targetId": 201,
-      "slotId": 202,
-      "method": "onPointerExit"
-    },
-    "B.K": {
-      "sourceId": 103,
-      "targetId": 201,
-      "slotId": 2003,
-      "method": "onPointerClick"
-    },
-    "B.G": {
-      "sourceId": 103,
-      "targetId": 201,
-      "slotId": 20004,
-      "method": "onFocusGained"
-    },
-    "B.L": {
-      "sourceId": 103,
-      "targetId": 201,
-      "slotId": 200005,
-      "method": "onFocusLost"
-    },
-    "C.E": {
-      "sourceId": 104,
-      "targetId": 201,
-      "slotId": 31,
-      "method": "onPointerEnter"
-    },
-    "C.X": {
-      "sourceId": 104,
-      "targetId": 201,
-      "slotId": 302,
-      "method": "onPointerExit"
-    },
-    "C.K": {
-      "sourceId": 104,
-      "targetId": 201,
-      "slotId": 3003,
-      "method": "onPointerClick"
-    },
-    "C.G": {
-      "sourceId": 104,
-      "targetId": 201,
-      "slotId": 30004,
-      "method": "onFocusGained"
-    },
-    "C.L": {
-      "sourceId": 104,
-      "targetId": 201,
-      "slotId": 300005,
-      "method": "onFocusLost"
-    },
-    "D.E": {
-      "sourceId": 107,
-      "targetId": 201,
-      "slotId": 41,
-      "method": "onPointerEnter"
-    },
-    "D.X": {
-      "sourceId": 107,
-      "targetId": 201,
-      "slotId": 402,
-      "method": "onPointerExit"
-    },
-    "D.K": {
-      "sourceId": 107,
-      "targetId": 201,
-      "slotId": 4003,
-      "method": "onPointerClick"
-    },
-    "D.G": {
-      "sourceId": 107,
-      "targetId": 201,
-      "slotId": 40004,
-      "method": "onFocusGained"
-    },
-    "D.L": {
-      "sourceId": 107,
-      "targetId": 201,
-      "slotId": 400005,
-      "method": "onFocusLost"
-    },
-    "S1": {
-      "sourceId": 101,
-      "targetId": 201,
-      "slotId": 1,
-      "method": "onPointerClick"
-    },
-    "S2": {
-      "sourceId": 101,
-      "targetId": 202,
-      "slotId": 2,
-      "method": "onPointerClick"
-    },
-    "S3": {
-      "sourceId": 101,
-      "targetId": 201,
-      "slotId": 3,
-      "method": "onPointerClick"
-    },
-    "C.O": {
-      "sourceId": 104,
-      "targetId": 104,
-      "slotId": 7,
-      "method": "onCanvasClick"
-    }
+    "A.E": {"sourceId": 101, "targetId": 201, "slotId": 11, "method": "onPointerEnter"},
+    "A.X": {"sourceId": 101, "targetId": 201, "slotId": 12, "method": "onPointerExit"},
+    "A.K": {"sourceId": 101, "targetId": 201, "slotId": 13, "method": "onPointerClick"},
+    "A.G": {"sourceId": 101, "targetId": 201, "slotId": 14, "method": "onFocusGained"},
+    "A.L": {"sourceId": 101, "targetId": 201, "slotId": 15, "method": "onFocusLost"},
+    "B.E": {"sourceId": 103, "targetId": 201, "slotId": 21, "method": "onPointerEnter"},
+    "B.X": {"sourceId": 103, "targetId": 201, "slotId": 22, "method": "onPointerExit"},
+    "B.K": {"sourceId": 103, "targetId": 201, "slotId": 23, "method": "onPointerClick"},
+    "B.G": {"sourceId": 103, "targetId": 201, "slotId": 24, "method": "onFocusGained"},
+    "B.L": {"sourceId": 103, "targetId": 201, "slotId": 25, "method": "onFocusLost"},
+    "C.E": {"sourceId": 104, "targetId": 201, "slotId": 31, "method": "onPointerEnter"},
+    "C.X": {"sourceId": 104, "targetId": 201, "slotId": 32, "method": "onPointerExit"},
+    "C.K": {"sourceId": 104, "targetId": 201, "slotId": 33, "method": "onPointerClick"},
+    "C.G": {"sourceId": 104, "targetId": 201, "slotId": 34, "method": "onFocusGained"},
+    "C.L": {"sourceId": 104, "targetId": 201, "slotId": 35, "method": "onFocusLost"},
+    "D.E": {"sourceId": 107, "targetId": 201, "slotId": 41, "method": "onPointerEnter"},
+    "D.X": {"sourceId": 107, "targetId": 201, "slotId": 42, "method": "onPointerExit"},
+    "D.K": {"sourceId": 107, "targetId": 201, "slotId": 43, "method": "onPointerClick"},
+    "D.G": {"sourceId": 107, "targetId": 201, "slotId": 44, "method": "onFocusGained"},
+    "D.L": {"sourceId": 107, "targetId": 201, "slotId": 45, "method": "onFocusLost"},
+    "S1": {"sourceId": 101, "targetId": 201, "slotId": 1, "method": "onPointerClick"},
+    "S2": {"sourceId": 101, "targetId": 202, "slotId": 2, "method": "onPointerClick"},
+    "S3": {"sourceId": 101, "targetId": 201, "slotId": 3, "method": "onPointerClick"},
+    "C.O": {"sourceId": 104, "targetId": 104, "slotId": 7, "method": "onCanvasClick"}
   },
   "generated": {
-    "saved": {
-      "producer": "author",
-      "scene": "assets/scenes/ET-06-saved.mscene.ron"
-    },
-    "missing": {
-      "producer": "author",
-      "scene": "assets/scenes/ET-06-missing.mscene.ron"
-    },
-    "replaced": {
-      "producer": "author",
-      "scene": "assets/scenes/ET-06-replaced.mscene.ron"
-    },
-    "cooked": {
-      "producer": "cook",
-      "input": "saved",
-      "scene": "assets/scenes/ET-06-saved.mscene.bin"
-    }
+    "saved": {"producer": "author", "scene": "assets/scenes/ET-06-saved.mscene.ron", "input": "assets/scenes/ET-06-authoring.mscene.ron"},
+    "missing": {"producer": "author", "scene": "assets/scenes/ET-06-missing.mscene.ron", "input": "saved"},
+    "replaced": {"producer": "author", "scene": "assets/scenes/ET-06-replaced.mscene.ron", "input": "missing"},
+    "cooked": {"producer": "cook", "input": "saved", "scene": "assets/scenes/ET-06-saved.mscene.bin"}
   },
   "cases": {
-    "ET-01-main": {
-      "scene": "assets/scenes/Main.mscene.ron",
-      "hosts": [
-        "editor",
-        "player"
-      ],
-      "playerScene": "assets/scenes/Main.mscene.bin"
-    },
-    "ET-01-blocked": {
-      "scene": "assets/scenes/ET-01-blocked.mscene.ron",
-      "hosts": [
-        "editor",
-        "player"
-      ],
-      "playerScene": "assets/scenes/ET-01-blocked.mscene.bin"
-    },
-    "ET-01-unblocked": {
-      "scene": "assets/scenes/ET-01-unblocked.mscene.ron",
-      "hosts": [
-        "editor",
-        "player"
-      ],
-      "playerScene": "assets/scenes/ET-01-unblocked.mscene.bin"
-    },
-    "ET-02-return": {
-      "scene": "assets/scenes/Main.mscene.ron",
-      "hosts": [
-        "editor",
-        "player"
-      ],
-      "playerScene": "assets/scenes/Main.mscene.bin"
-    },
-    "ET-02-outside": {
-      "scene": "assets/scenes/Main.mscene.ron",
-      "hosts": [
-        "editor",
-        "player"
-      ],
-      "playerScene": "assets/scenes/Main.mscene.bin"
-    },
-    "ET-03-scroll": {
-      "scene": "assets/scenes/Main.mscene.ron",
-      "hosts": [
-        "editor",
-        "player"
-      ],
-      "playerScene": "assets/scenes/Main.mscene.bin"
-    },
-    "ET-03-disable": {
-      "scene": "assets/scenes/Main.mscene.ron",
-      "hosts": [
-        "editor",
-        "player"
-      ],
-      "playerScene": "assets/scenes/Main.mscene.bin"
-    },
-    "ET-03-destroy": {
-      "scene": "assets/scenes/Main.mscene.ron",
-      "hosts": [
-        "editor",
-        "player"
-      ],
-      "playerScene": "assets/scenes/Main.mscene.bin"
-    },
-    "ET-04": {
-      "scene": "assets/scenes/Main.mscene.ron",
-      "hosts": [
-        "editor",
-        "player"
-      ],
-      "playerScene": "assets/scenes/Main.mscene.bin"
-    },
-    "ET-05-slot-deleted": {
-      "scene": "assets/scenes/ET-05-slot-deleted.mscene.ron",
-      "hosts": [
-        "editor",
-        "player"
-      ],
-      "aClick": [
-        "S1",
-        "S2",
-        "S3"
-      ],
-      "playerScene": "assets/scenes/ET-05-slot-deleted.mscene.bin"
-    },
-    "ET-05-slot-disabled": {
-      "scene": "assets/scenes/ET-05-slot-disabled.mscene.ron",
-      "hosts": [
-        "editor",
-        "player"
-      ],
-      "aClick": [
-        "S1",
-        "S2",
-        "S3"
-      ],
-      "playerScene": "assets/scenes/ET-05-slot-disabled.mscene.bin"
-    },
-    "ET-05-method-missing": {
-      "scene": "assets/scenes/ET-05-method-missing.mscene.ron",
-      "hosts": [
-        "editor",
-        "player"
-      ],
-      "aClick": [
-        "S1",
-        "S2",
-        "S3"
-      ],
-      "playerScene": "assets/scenes/ET-05-method-missing.mscene.bin"
-    },
-    "ET-05-slot-faulted": {
-      "scene": "assets/scenes/ET-05-slot-faulted.mscene.ron",
-      "hosts": [
-        "editor",
-        "player"
-      ],
-      "aClick": [
-        "S1",
-        "S2",
-        "S3"
-      ],
-      "playerScene": "assets/scenes/ET-05-slot-faulted.mscene.bin"
-    },
-    "ET-05-target-deleted": {
-      "scene": "assets/scenes/ET-05-target-deleted.mscene.ron",
-      "hosts": [
-        "editor",
-        "player"
-      ],
-      "aClick": [
-        "S1",
-        "S2",
-        "S3"
-      ],
-      "playerScene": "assets/scenes/ET-05-target-deleted.mscene.bin"
-    },
-    "ET-05-valid": {
-      "scene": "assets/scenes/ET-05-valid.mscene.ron",
-      "hosts": [
-        "editor",
-        "player"
-      ],
-      "aClick": [
-        "S1",
-        "S2",
-        "S3"
-      ],
-      "playerScene": "assets/scenes/ET-05-valid.mscene.bin"
-    },
-    "ET-05-throw": {
-      "scene": "assets/scenes/ET-05-throw.mscene.ron",
-      "hosts": [
-        "editor",
-        "player"
-      ],
-      "aClick": [
-        "S1",
-        "S2",
-        "S3"
-      ],
-      "playerScene": "assets/scenes/ET-05-throw.mscene.bin"
-    },
-    "ET-06-authoring": {
-      "scene": "assets/scenes/ET-06-authoring.mscene.ron",
-      "hosts": [
-        "author"
-      ],
-      "generates": [
-        "saved",
-        "missing",
-        "replaced"
-      ]
-    },
-    "ET-06-saved": {
-      "scene": "assets/scenes/ET-06-saved.mscene.ron",
-      "hosts": [
-        "editor",
-        "player"
-      ],
-      "generated": "saved",
-      "aClick": [
-        "S3",
-        "S1"
-      ],
-      "playerScene": "assets/scenes/ET-06-saved.mscene.bin"
-    },
-    "ET-06-cooked": {
-      "scene": "assets/scenes/ET-06-saved.mscene.bin",
-      "hosts": [
-        "player"
-      ],
-      "generated": "cooked",
-      "aClick": [
-        "S3",
-        "S1"
-      ],
-      "playerScene": "assets/scenes/ET-06-saved.mscene.bin"
-    },
-    "ET-06-missing": {
-      "scene": "assets/scenes/ET-06-missing.mscene.ron",
-      "hosts": [
-        "editor",
-        "player"
-      ],
-      "generated": "missing",
-      "aClick": [
-        "S3",
-        "S1"
-      ],
-      "replacement": "replaced",
-      "playerScene": "assets/scenes/ET-06-missing.mscene.bin"
-    },
-    "ET-06-legacy-ron": {
-      "scene": "assets/scenes/ET-06-legacy.mscene.ron",
-      "hosts": [
-        "editor",
-        "player"
-      ],
-      "historical": true,
-      "playerScene": "assets/scenes/ET-06-legacy.mscene.bin"
-    },
-    "ET-06-legacy-binary": {
-      "scene": "assets/scenes/ET-06-legacy.mscene.bin",
-      "hosts": [
-        "editor",
-        "player"
-      ],
-      "historical": true,
-      "playerScene": "assets/scenes/ET-06-legacy.mscene.bin"
-    },
-    "ET-07-focus-loss": {
-      "scene": "assets/scenes/Main.mscene.ron",
-      "hosts": [
-        "editor",
-        "player"
-      ],
-      "playerScene": "assets/scenes/Main.mscene.bin"
-    },
-    "ET-07-pause": {
-      "scene": "assets/scenes/Main.mscene.ron",
-      "hosts": [
-        "editor"
-      ]
-    },
-    "ET-07-freeze": {
-      "scene": "assets/scenes/Main.mscene.ron",
-      "hosts": [
-        "editor"
-      ]
-    },
-    "ET-07-editor-session": {
-      "scene": "assets/scenes/ET-07-first-selected.mscene.ron",
-      "hosts": [
-        "editor"
-      ],
-      "firstSelected": 104
-    },
-    "ET-07-player-first-frame": {
-      "scene": "assets/scenes/ET-07-first-selected.mscene.ron",
-      "hosts": [
-        "player"
-      ],
-      "firstSelected": 104,
-      "playerScene": "assets/scenes/ET-07-first-selected.mscene.bin"
-    },
-    "ET-08": {
-      "scene": "assets/scenes/Main.mscene.ron",
-      "hosts": [
-        "editor",
-        "player"
-      ],
-      "playerScene": "assets/scenes/Main.mscene.bin"
-    }
+    "ET-01-main": {"scene": "assets/scenes/Main.mscene.ron", "hosts": ["editor", "player"], "playerScene": "assets/scenes/Main.mscene.bin"},
+    "ET-01-blocked": {"scene": "assets/scenes/ET-01-blocked.mscene.ron", "hosts": ["editor", "player"], "playerScene": "assets/scenes/ET-01-blocked.mscene.bin"},
+    "ET-01-unblocked": {"scene": "assets/scenes/ET-01-unblocked.mscene.ron", "hosts": ["editor", "player"], "playerScene": "assets/scenes/ET-01-unblocked.mscene.bin"},
+    "ET-02-return": {"scene": "assets/scenes/Main.mscene.ron", "hosts": ["editor", "player"], "playerScene": "assets/scenes/Main.mscene.bin"},
+    "ET-02-outside": {"scene": "assets/scenes/Main.mscene.ron", "hosts": ["editor", "player"], "playerScene": "assets/scenes/Main.mscene.bin"},
+    "ET-03-scroll": {"scene": "assets/scenes/Main.mscene.ron", "hosts": ["editor", "player"], "playerScene": "assets/scenes/Main.mscene.bin"},
+    "ET-03-disable": {"scene": "assets/scenes/Main.mscene.ron", "hosts": ["editor", "player"], "playerScene": "assets/scenes/Main.mscene.bin"},
+    "ET-03-destroy": {"scene": "assets/scenes/Main.mscene.ron", "hosts": ["editor", "player"], "playerScene": "assets/scenes/Main.mscene.bin"},
+    "ET-04": {"scene": "assets/scenes/Main.mscene.ron", "hosts": ["editor", "player"], "playerScene": "assets/scenes/Main.mscene.bin"},
+    "ET-05-slot-deleted": {"scene": "assets/scenes/ET-05-slot-deleted.mscene.ron", "hosts": ["editor", "player"], "aClick": ["S1", "S2", "S3"], "playerScene": "assets/scenes/ET-05-slot-deleted.mscene.bin", "s2State": "slot-deleted"},
+    "ET-05-slot-disabled": {"scene": "assets/scenes/ET-05-slot-disabled.mscene.ron", "hosts": ["editor", "player"], "aClick": ["S1", "S2", "S3"], "playerScene": "assets/scenes/ET-05-slot-disabled.mscene.bin", "s2State": "slot-disabled"},
+    "ET-05-method-missing": {"scene": "assets/scenes/ET-05-method-missing.mscene.ron", "hosts": ["editor", "player"], "aClick": ["S1", "S2", "S3"], "playerScene": "assets/scenes/ET-05-method-missing.mscene.bin", "s2State": "method-missing"},
+    "ET-05-slot-faulted": {"scene": "assets/scenes/ET-05-slot-faulted.mscene.ron", "hosts": ["editor", "player"], "aClick": ["S1", "S2", "S3"], "playerScene": "assets/scenes/ET-05-slot-faulted.mscene.bin", "s2State": "slot-faulted"},
+    "ET-05-target-deleted": {"scene": "assets/scenes/ET-05-target-deleted.mscene.ron", "hosts": ["editor", "player"], "aClick": ["S1", "S2", "S3"], "playerScene": "assets/scenes/ET-05-target-deleted.mscene.bin", "s2State": "target-deleted"},
+    "ET-05-valid": {"scene": "assets/scenes/ET-05-valid.mscene.ron", "hosts": ["editor", "player"], "aClick": ["S1", "S2", "S3"], "playerScene": "assets/scenes/ET-05-valid.mscene.bin", "s2State": "valid"},
+    "ET-05-throw": {"scene": "assets/scenes/ET-05-throw.mscene.ron", "hosts": ["editor", "player"], "aClick": ["S1", "S2", "S3"], "playerScene": "assets/scenes/ET-05-throw.mscene.bin", "s2State": "throw"},
+    "ET-06-authoring": {"scene": "assets/scenes/ET-06-authoring.mscene.ron", "hosts": ["author"], "generates": ["saved", "missing", "replaced"]},
+    "ET-06-saved": {"scene": "assets/scenes/ET-06-saved.mscene.ron", "hosts": ["editor", "player"], "generated": "saved", "aClick": ["S3", "S1"], "playerScene": "assets/scenes/ET-06-saved.mscene.bin"},
+    "ET-06-cooked": {"scene": "assets/scenes/ET-06-saved.mscene.bin", "hosts": ["player"], "generated": "cooked", "aClick": ["S3", "S1"], "playerScene": "assets/scenes/ET-06-saved.mscene.bin"},
+    "ET-06-missing": {"scene": "assets/scenes/ET-06-missing.mscene.ron", "hosts": ["editor", "player"], "generated": "missing", "aClick": ["S3", "S1"], "replacement": "replaced", "playerScene": "assets/scenes/ET-06-missing.mscene.bin"},
+    "ET-06-legacy-ron": {"scene": "assets/scenes/ET-06-legacy.mscene.ron", "hosts": ["editor", "player"], "historical": true, "playerScene": "assets/scenes/ET-06-legacy.mscene.bin"},
+    "ET-06-legacy-binary": {"scene": "assets/scenes/ET-06-legacy.mscene.bin", "hosts": ["editor", "player"], "historical": true, "playerScene": "assets/scenes/ET-06-legacy.mscene.bin"},
+    "ET-07-focus-loss": {"scene": "assets/scenes/Main.mscene.ron", "hosts": ["editor", "player"], "playerScene": "assets/scenes/Main.mscene.bin"},
+    "ET-07-pause": {"scene": "assets/scenes/Main.mscene.ron", "hosts": ["editor"]},
+    "ET-07-freeze": {"scene": "assets/scenes/Main.mscene.ron", "hosts": ["editor"]},
+    "ET-07-editor-session": {"scene": "assets/scenes/ET-07-first-selected.mscene.ron", "hosts": ["editor"], "firstSelected": 104},
+    "ET-07-player-first-frame": {"scene": "assets/scenes/ET-07-first-selected.mscene.ron", "hosts": ["player"], "firstSelected": 104, "playerScene": "assets/scenes/ET-07-first-selected.mscene.bin"},
+    "ET-08": {"scene": "assets/scenes/Main.mscene.ron", "hosts": ["editor", "player"], "playerScene": "assets/scenes/Main.mscene.bin"}
   }
 }
