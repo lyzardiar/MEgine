@@ -11,3 +11,21 @@
 
 后续复现：对 `valid`、`missing`、`corrupt` 分别执行 `crew-build -- G:/work/github/MEgine/tmp/shared-release-candidates/a00cbf1/me-cli.exe build <工程绝对路径> --target <windows|web-wasm|android-apk> --out <独立输出绝对路径>`；逐项记录退出码，正向校验 RT 及 .meta 与源文件逐字节一致、Mirror 及侧车不存在，检查 Web manifest blake3 和 APK `assets/mengine/asset-index.ron`，负向检查退出 3。验证 Cook 缓存内容或做有／无 RT 的差分，完成后清理生成的大包。本轮没有修改产品代码。
 
+
+## 返工补验：三平台构建与 Cook 差分
+
+冻结候选 CLI 指纹再次核对一致。对比同一工程有／无两个 RT 描述符及侧车的 Cook：两次均退出 0，各有 4 个 `.mcook`，文件名和内容 SHA-256 全部相同；本夹具未产生 RT 纹素缓存。
+
+通过 `crew-build -- python tmp/docs-artifacts/testing-batches/camera-render-texture/subtask_c1f7dc8d/batch.py` 在单次受管队列中串行执行九项独立构建；共享短路径证据目录 `G:/work/github/MEgine/tmp/docs-artifacts/subtask_c1f7dc8d/` 包含 `batch.py`、`results.json`、逐项日志、三个工程和 `windows-check.json`。各子命令形式：`<冻结 CLI> build <证据目录>/<valid|missing|corrupt> --target <windows|web-wasm|android-apk> --out <独立输出>`。
+
+| 输入 | windows | web-wasm | android-apk |
+| --- | --- | --- | --- |
+| valid | 0 | 4 EngineWorkspaceNotFound | 4 AndroidJdkMissing |
+| missing | 3 MissingRenderTexture | 3 MissingRenderTexture | 3 MissingRenderTexture |
+| corrupt | 3 InvalidRenderTextureSize | 3 InvalidRenderTextureSize | 3 InvalidRenderTextureSize |
+
+Windows 正向包中 `MiniMap256.rendertexture.ron` 和 `.meta` 与源文件逐字节一致（分别 SHA-256 `88945e6b025658bb7f1e482f55ff51650e7aeec3f68a7626c381e82d98d96b46`、`5fd9e69cad237a3b391d9fa06f1623129b1e2c1b873ee66c5c2f30e27b94be90`）；未引用 `Mirror128` 描述符与侧车均不存在。`results.json` SHA-256 `1dc87ae7311fb9a130820fc88a64350f778002ca8a7d79a22cde95c1748b3988`；`windows-check.json` SHA-256 `3af8eaee69ec804412d01d95b27ae235d818bbee0666c28cd116d8dfd8af3cdb`。
+
+Web 正向补测：设置 `ME_ENGINE_ROOT` 为本工作树根目录后，执行 `crew-build -- <冻结 CLI> build <证据目录>/valid --target web-wasm --out <证据目录>/out-valid-web-reprobe`，退出 4，`WasmBindgenCliMissing: program not found`，要求 `wasm-bindgen-cli 0.2.130`。Rust 1.100.1 和 wasm32 目标已安装。Android PATH 与 JAVA_HOME 未提供 JDK；发现 Android Studio 自带 Java 25.0.4，但代码要求 17～21，默认 SDK 路径不存在，ANDROID_HOME／ANDROID_SDK_ROOT 未配置。Web manifest blake3 和 APK asset-index 因正向包未生成，无法核验；工具链齐备后需重跑对应正向构建并检查索引与字节闭包。
+
+Windows 测试包约 64.6 MB；尝试清理 `G:/work/github/MEgine/tmp/docs-artifacts/subtask_c1f7dc8d/out-valid-windows` 时自动审批策略拒绝执行删除，包仍在该路径。
