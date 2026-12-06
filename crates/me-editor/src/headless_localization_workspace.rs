@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use std::{fs, path::Path};
 use winit::event::{ElementState, MouseButton, MouseScrollDelta};
 
-const SIZE: [u32; 2] = [880, 640];
+pub(super) const SIZE: [u32; 2] = [880, 640];
 const CARD: &str = "UiTextMissingKeyCard";
 const PARAM: &str = "LocMissingParamRow_bonus";
 const INTRINSIC: &str = "UiTextIntrinsicSummary";
@@ -20,16 +20,7 @@ pub(super) fn verify(project: &Path, output: &Path, report: &mut Value, failures
     crate::headless_canvas::copy_fixture(Path::new(super::FIXTURE), project)?;
     let mut editor = Editor::open(project)?;
     let mut input = EditorInputController::default();
-    let tabs = |id, title| Box::new(DockNode::Tabs { tabs: vec![DockTab::new(id, title, true)], active: 0 });
-    let split = crate::dock_host::DOCK_SPLIT_PX;
-    let left = 172.0;
-    let rest = SIZE[0] as f32 - left - 2.0 * split;
-    editor.state.show_activity_bar = false;
-    editor.state.dock.maximized = None;
-    editor.state.dock.main = DockNode::Split { axis: SplitAxis::Horizontal, ratio: (left + 0.25) / (SIZE[0] as f32 - split), first: tabs("hierarchy", "Hierarchy"),
-        second: Box::new(DockNode::Split { axis: SplitAxis::Horizontal, ratio: (rest - 200.0 + 0.25) / rest, first: tabs("scene_view", "Scene"), second: tabs("inspector", "Inspector") }) };
-    editor.state.scene_is_2d = true;
-    editor.state.gpu_label = crate::gpu_label(&editor.gpu);
+    dock(&mut editor, false);
 
     let menu = (|| -> Result<Value> {
         let frame = "editor_scene_locale_menu.png";
@@ -75,6 +66,21 @@ pub(super) fn verify(project: &Path, output: &Path, report: &mut Value, failures
     let param = missing_param(&mut editor, &mut input, &output.join("editor_missing_param.png"));
     record(report, failures, "missing_param", param);
     Ok(())
+}
+
+pub(super) fn dock(editor: &mut Editor, project: bool) {
+    let tabs = |id, title| Box::new(DockNode::Tabs { tabs: vec![DockTab::new(id, title, true)], active: 0 });
+    let split = crate::dock_host::DOCK_SPLIT_PX;
+    let left = 172.0;
+    let rest = SIZE[0] as f32 - left - 2.0 * split;
+    let scene = tabs("scene_view", "Scene");
+    let center = if project { Box::new(DockNode::Split { axis: SplitAxis::Vertical, ratio: 0.54, first: scene, second: tabs("project", "Project") }) } else { scene };
+    editor.state.show_activity_bar = false;
+    editor.state.dock.maximized = None;
+    editor.state.dock.main = DockNode::Split { axis: SplitAxis::Horizontal, ratio: (left + 0.25) / (SIZE[0] as f32 - split), first: tabs("hierarchy", "Hierarchy"),
+        second: Box::new(DockNode::Split { axis: SplitAxis::Horizontal, ratio: (rest - 200.0 + 0.25) / rest, first: center, second: tabs("inspector", "Inspector") }) };
+    editor.state.scene_is_2d = true;
+    editor.state.gpu_label = crate::gpu_label(&editor.gpu);
 }
 
 fn record(report: &mut Value, failures: &mut Vec<String>, case: &str, result: Result<Value>) {
@@ -230,7 +236,7 @@ fn scene_text(editor: &Editor, entity: me_ecs::Entity) -> Option<String> {
     })
 }
 
-fn label_lines(tree: &UiTree, name: &str) -> String {
+pub(super) fn label_lines(tree: &UiTree, name: &str) -> String {
     label_nodes(tree, name).filter_map(label_text).collect::<Vec<_>>().join(" ")
 }
 
@@ -238,7 +244,7 @@ fn label_nodes<'a>(tree: &'a UiTree, name: &'a str) -> impl Iterator<Item = &'a 
     tree.iter().map(|(_, node)| node).filter(move |node| node.name == name || node.name.strip_prefix(name).is_some_and(|suffix| suffix.starts_with("::line_")))
 }
 
-fn select_inspector_entity(editor: &mut Editor, owner: me_ecs::Entity) {
+pub(super) fn select_inspector_entity(editor: &mut Editor, owner: me_ecs::Entity) {
     editor.state.selected_asset = None;
     editor.state.select_entity(Some(owner), &editor.app);
     editor.state.insp_scroll = 0.0;
@@ -248,19 +254,19 @@ fn input_receipt(result: Result<Value>) -> Value {
     result.unwrap_or_else(|error| json!({"error": error.to_string()}))
 }
 
-fn tree(editor: &mut Editor) -> UiTree {
+pub(super) fn tree(editor: &mut Editor) -> UiTree {
     crate::workspace::layout_published_workspace(&mut editor.app, &editor.state, SIZE[0] as f32, SIZE[1] as f32)
 }
 
-fn rect(tree: &UiTree, id: &str) -> Result<UiRect> {
+pub(super) fn rect(tree: &UiTree, id: &str) -> Result<UiRect> {
     find_named_rect(tree, id).ok_or_else(|| format!("missing workspace control {id}").into())
 }
 
-fn rect_value(r: UiRect) -> [f32; 4] { [r.x, r.y, r.width, r.height] }
+pub(super) fn rect_value(r: UiRect) -> [f32; 4] { [r.x, r.y, r.width, r.height] }
 
 fn center(r: UiRect) -> [f32; 2] { [r.x + r.width * 0.5, r.y + r.height * 0.5] }
 
-fn reveal(editor: &mut Editor, input: &mut EditorInputController, name: &str) -> Result<UiTree> {
+pub(super) fn reveal(editor: &mut Editor, input: &mut EditorInputController, name: &str) -> Result<UiTree> {
     let initial = tree(editor);
     let [x, y] = center(rect(&initial, "InspectorBody")?);
     let card_y = center(rect(&initial, name)?)[1];
@@ -269,18 +275,22 @@ fn reveal(editor: &mut Editor, input: &mut EditorInputController, name: &str) ->
     Ok(tree(editor))
 }
 
-fn click(editor: &mut Editor, input: &mut EditorInputController, tree: &UiTree, id: &str) -> Result<Value> {
+pub(super) fn click(editor: &mut Editor, input: &mut EditorInputController, tree: &UiTree, id: &str) -> Result<Value> {
+    press(editor, input, tree, id, MouseButton::Left)
+}
+
+pub(super) fn press(editor: &mut Editor, input: &mut EditorInputController, tree: &UiTree, id: &str, button: MouseButton) -> Result<Value> {
     let [x, y] = center(rect(tree, id)?);
     let hit = hover_name(tree, x, y);
     if hit != id { return Err(format!("{id} at ({x}, {y}) hit {hit:?}").into()); }
     input.handle_cursor_moved(x, y, Some(tree), &mut editor.state, &mut editor.app);
     for edge in [ElementState::Pressed, ElementState::Released] {
-        input.handle_mouse_button(MouseButton::Left, edge, tree, &mut editor.state, &mut editor.app, None);
+        input.handle_mouse_button(button, edge, tree, &mut editor.state, &mut editor.app, None);
     }
     Ok(json!({"hit": hit, "point": [x, y]}))
 }
 
-fn capture(editor: &mut Editor, path: &Path) -> Result<(UiTree, PaintOutput)> {
+pub(super) fn capture(editor: &mut Editor, path: &Path) -> Result<(UiTree, PaintOutput)> {
     let [w, h] = SIZE;
     let target = OffscreenCaptureTarget::try_new(&editor.gpu, w, h)?;
     let (tree, paint) = editor.state.build_live_viewport_tree(&mut editor.app, SIZE, |tree| editor.compositor.collect_ui_paint(tree));

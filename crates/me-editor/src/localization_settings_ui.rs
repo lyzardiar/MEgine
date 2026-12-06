@@ -4,7 +4,7 @@ use crate::{kit, localization_actions as actions, localization_ui as ui, state::
 use me_app::App;
 use me_project::localization_settings::{PROJECT_LOCALIZATION_REL_PATH as CONFIG, USER_LOCALE_REL_PATH, ProjectLocalizationSettings as Settings, StartupLocalePolicy, normalize_locale_tag};
 use me_ui::{UiNodeId, UiTree};
-use std::{fs, io::ErrorKind, path::{Path, PathBuf}};
+use std::{collections::BTreeSet, fs, io::ErrorKind, path::{Path, PathBuf}};
 
 #[derive(Clone, PartialEq, Eq)]
 enum Disk { Legacy, Saved(Settings), Quarantined(String) }
@@ -36,6 +36,7 @@ pub(crate) struct Inspector {
     locale: usize,
     table: usize,
     error: Option<String>,
+    cycle: Vec<String>,
 }
 
 fn remove(path: &Path) -> Result<(), String> {
@@ -63,6 +64,7 @@ fn commit(state: &mut EditorState, app: &mut App, update: impl FnOnce(&mut Setti
     let mut value = before.value();
     update(&mut value);
     let inspector = state.localization_authoring.settings.get_mut();
+    inspector.cycle.clear();
     let result = value.normalized().and_then(|value| {
         let after = Disk::Saved(value);
         if before == after { return Ok(()); }
@@ -86,7 +88,7 @@ fn history(state: &mut EditorState, app: &mut App, redo: bool) {
     if matches!(before, Disk::Quarantined(_)) { return; }
     let Some(value) = from.last() else { return; };
     match value.write(&state.project_root) {
-        Ok(()) => { from.pop(); to.push(before); inspector.error = None; actions::refresh(app); }
+        Ok(()) => { from.pop(); to.push(before); inspector.error = None; inspector.cycle.clear(); actions::refresh(app); }
         Err(error) => inspector.error = Some(error),
     }
 }
@@ -100,7 +102,7 @@ pub(crate) fn build(tree: &mut UiTree, pane: UiNodeId, app: &App, state: &Editor
     ui::label(tree, root, "LocalizationSettingsContent::heading", "Localization", ui::CYAN);
     let (badge, color) = match &disk {
         Disk::Legacy => ("Legacy Default (Unsaved)", pk::INFO),
-        Disk::Saved(_) if inspector.error.as_deref().is_some_and(|error| error.to_lowercase().contains("cycle")) => ("Fallback Cycle Blocked", pk::ERR),
+        Disk::Saved(_) if !inspector.cycle.is_empty() => ("Fallback Cycle Blocked", pk::ERR),
         Disk::Saved(_) => ("Configured · Saved", pk::OK),
         Disk::Quarantined(_) => ("Config Error (Quarantined)", pk::ERR),
     };
@@ -166,6 +168,9 @@ fn chains(tree: &mut UiTree, root: UiNodeId, state: &EditorState, settings: &Set
     let chain = settings.fallback_chains.get(tag).map_or_else(Vec::new, |chain| chain.clone());
     let index = inspector.table.min(chain.len().saturating_sub(1));
     ui::label(tree, root, "ProjLocFallbackSection::summary", &if chain.is_empty() { "No explicit fallbacks".into() } else { chain.join(" → ") }, pk::INFO);
+    for (index, edge) in inspector.cycle.windows(2).enumerate() {
+        ui::label(tree, root, &format!("ProjLocFallbackSection::cycleEdge{index}"), &format!("{} → {}", edge[0], edge[1]), pk::ERR);
+    }
     if let Some(candidate) = chain.get(index) {
         let row = kit::row(tree, "ProjLocFallbackSection::order", 23.0, 3.0, [0.0; 2]);
         tree.add_child(root, row);
@@ -222,11 +227,27 @@ pub(crate) fn drop_table(tree: &UiTree, state: &mut EditorState, app: &mut App, 
 }
 
 pub(crate) fn field(id: &str, text: &str, state: &mut EditorState, app: &mut App) {
-    if text.is_empty() { return; }
-    let tag = match normalize_locale_tag(text) { Ok(tag) => tag, Err(error) => { state.localization_authoring.settings.get_mut().error = Some(error); return; } };
+    if text.is_empty() || state.is_playing { return; }
+    let tag = match normalize_locale_tag(text) {
+        Ok(tag) => tag,
+        Err(error) => {
+            let inspector = state.localization_authoring.settings.get_mut();
+            inspector.error = Some(error);
+            inspector.cycle.clear();
+            return;
+        }
+    };
     if id == "Input_ProjLocAddTag" {
         commit(state, app, |value| if !value.supported_locales.contains(&tag) { value.supported_locales.push(tag); }, false);
     } else if let Some(owner) = id.strip_prefix("Input_ProjLocChain_") {
+        let current = Disk::read(&state.project_root).value();
+        let mut cycle = vec![owner.to_owned()];
+        if fallback_path(&current, &tag, owner, &mut BTreeSet::new(), &mut cycle) {
+            let inspector = state.localization_authoring.settings.get_mut();
+            inspector.error = Some(format!("CyclicLocaleChain: {}", cycle.join(" → ")));
+            inspector.cycle = cycle;
+            return;
+        }
         commit(state, app, |value| {
             let chain = value.fallback_chains.entry(owner.into()).or_default();
             if !chain.contains(&tag) { chain.push(tag); }
@@ -234,8 +255,28 @@ pub(crate) fn field(id: &str, text: &str, state: &mut EditorState, app: &mut App
     }
 }
 
+fn fallback_path(settings: &Settings, tag: &str, target: &str, visited: &mut BTreeSet<String>, path: &mut Vec<String>) -> bool {
+    if !visited.insert(tag.to_owned()) { return false; }
+    path.push(tag.to_owned());
+    if tag == target || settings.fallback_chains.get(tag).is_some_and(|chain| chain.iter().any(|next| fallback_path(settings, next, target, visited, path))) {
+        return true;
+    }
+    path.pop();
+    false
+}
+
 pub(crate) fn command(id: &str, state: &mut EditorState, app: &mut App) -> bool {
-    if id == "SettingsCat_Localization" || id == "Btn_LocTraceOpenSettings" { open(state); return true; }
+    if id == "SettingsCat_Localization" || id == "Btn_LocTraceOpenSettings" {
+        open(state);
+        if id == "Btn_LocTraceOpenSettings" {
+            let settings = Disk::read(&state.project_root).value();
+            let inspector = state.localization_authoring.settings.get_mut();
+            inspector.section = 1;
+            inspector.locale = settings.supported_locales.iter().position(|tag| tag == actions::locale(&app.world)).unwrap_or(0);
+            inspector.table = 0;
+        }
+        return true;
+    }
     if !active(state) || !id.contains("ProjLoc") { return false; }
     let config = Disk::read(&state.project_root).value();
     let inspector = state.localization_authoring.settings.get_mut();
@@ -244,7 +285,7 @@ pub(crate) fn command(id: &str, state: &mut EditorState, app: &mut App) -> bool 
     let table = inspector.table;
     let writable = !state.is_playing;
     match id {
-        "ProjLocReloadDiskBtn" => inspector.error = None,
+        "ProjLocReloadDiskBtn" => { inspector.error = None; inspector.cycle.clear(); }
         "ProjLocUndoBtn" | "ProjLocRedoBtn" => history(state, app, id == "ProjLocRedoBtn"),
         "ProjLocInitBtn" => commit(state, app, |_| {}, false),
         "ProjLocResetDefaultBtn" => commit(state, app, |value| *value = Settings::default(), true),
