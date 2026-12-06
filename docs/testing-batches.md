@@ -7333,6 +7333,10 @@ HI-03／04 执行 `crew-build -- python -B tmp/docs-artifacts/hub-release-retest
 - `task_d451ba5c` 的复验记录 `774d9b0` 经 `bc3adce` 合入。使用 `python -B scripts/verify-additive-scene.py <冻结目录> --output <证据目录>`，作者工程两端 A1～A5 各 27 步通过，C1、C2 旧工程与重排、C4、C5 及纹理驻留通过，Editor C6 Play／Stop 通过。复用同批 Windows 正式 Cook 与包内 `--package` 回执，Cook、验证驱动和包内 Player 均退出 0，包内 27 步通过，原包 42 项指纹一致。本次未执行全仓测试或后续主干复验。[作者双端回执](../tmp/docs-artifacts/task_d451ba5c/b13f91f-author/summary.json) · [Cook 退出码](../tmp/docs-artifacts/task_e5c466e8/additive-cook.exit) · [包内回执](../tmp/docs-artifacts/task_e5c466e8/additive-validation/summary.json)
 - 历史候选 `260854a` 的包内 Ready 与装卸通过，`me-scene` 和 `me-script` 跨包定向共 5/5 通过。该候选的完整包内探针曾因 RON／BIN 路径断言退出 1，已由包含探针修复的 `b13f91f` 包内回执覆盖。[历史回执](../tmp/docs-artifacts/task_d451ba5c/rework/verification.log) · [历史探针失败](../tmp/docs-artifacts/task_d451ba5c/rework/packaged-additive.log)
 
+## Editor 性能恢复 · 原生桌面门禁（`task_995926b9`）
+
+- **验收前置未通过，性能签收挂起。** 复核主干 `b43fe1c22e9ad9c53d5650db7bb686a271223950`，尚无针对 MIYU 现场症状的已合入修复回执。复算既有 MIYU 前台逐帧记录为 21 帧、1.1640 FPS，p95 906.3752 ms。Scene／Game 修复后原生复测各 0 轮。待确认修复合入后按同一源码冻结 Editor／Player／CLI，复用 MIYU 同场景正常样本的波动范围验收。[任务记录](test-records/task_995926b9.md) · [原始逐帧证据](../tmp/docs-artifacts/task_7eeea119/miyu-after-click-present.csv) · [复算回执](../tmp/docs-artifacts/task_995926b9/historical-present-recheck.json)
+
 ## 第 3 轮｜混音、本地化与渲染纹理共享 Release
 
 - `task_8991cd35` 的回执 `d55b33e` 经 `6daeacc` 合入。Windows x64 Release `a00cbf10e2b47b2e2e0eb1d5d56541ea55c8624e` 纳入混音 `3a0417e`、`82ccc55`，本地化 `907abfd`、`3462663` 及渲染纹理 `1225ae0`。统一构建 Editor／Player／CLI 退出 0，三端指纹复核一致。[冻结清单](../tmp/shared-release-candidates/a00cbf1/candidate.json) · [批次原始回执](../tmp/docs-artifacts/task_8991cd35/a00cbf1/validation-final.json)
