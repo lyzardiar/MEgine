@@ -115,6 +115,7 @@
         (
             stable_id: 202, name: "S2Receiver", tag: "", parent_id: None, sibling_index: 2,
             translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            animation_player_2d: Some((driver: Timeline((guid: ((98, 190, 150, 95, 109, 176, 81, 144, 175, 252, 80, 110, 122, 109, 227, 86)), path: "assets/animations/FaultBeforeClick.anim2d.ron")), enabled: true, play_on_awake: true)),
             scripts: [(slot_id: 2, enabled: true, script_guid: Some(((162, 164, 89, 191, 6, 180, 86, 100, 157, 129, 55, 196, 22, 155, 53, 211))), script_path: "assets/scripts/FaultBeforeClick.js")],
         ),
     ],
