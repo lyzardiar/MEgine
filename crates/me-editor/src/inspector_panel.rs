@@ -8,6 +8,8 @@
 
 #[path = "inspector_trail_2d.rs"]
 pub(crate) mod trail;
+#[path = "inspector_line_renderer_2d.rs"]
+pub(crate) mod line_renderer_2d;
 #[path = "tile_inspector_actions.rs"]
 pub(crate) mod tile_inspector_actions;
 #[path = "tile_inspector_ui.rs"]
@@ -334,6 +336,7 @@ pub fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState, w: f32
     crate::inspector_particle_2d::build(tree, app, state, content, e, w);
     crate::inspector_particle_3d::build(tree, app, state, content, e, w);
     trail::build(tree, app, state, content, e, w);
+    line_renderer_2d::build(tree, app, state, content, e, w);
     crate::inspector_tilemap::build(tree, app, state, content, e, w);
     crate::physics_2d::build_inspector(tree, app, state, content, e, w);
     crate::inspector_skin2d::swap::root(tree, state, app, content, e, w);

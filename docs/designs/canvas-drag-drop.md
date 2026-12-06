@@ -156,6 +156,8 @@ pub enum DropZoneBindingData<B: Send + Sync + 'static> {
 ### 2.3 瞬态幽灵预览（`ActiveDragPreview`）、归档升版与 `Play/Stop` 隔离
 
 1. **零 `World` 污染幽灵预览**：`ActiveDragPreview` 纯内存驻留在 `me-ui-bridge` 会话中（**严禁向 `World` 生成临时 `Entity`**，不进 Hierarchy、不触发自动布局、不入场景存档、不写 `TransactionLog`）。每帧最多采集源或模板子树前 `16` 个可见 `UiImage`/`UiText` 图元，`CloneSourceGraphic` 按起拖偏移 `grab_offset = source_plane_center - press_plane_pos` 保持零初跳拾取，经 `project_popup_quad` 在所属 `CanvasRoot` 最顶层绘制（逃逸局部 `RectMask2D`），最终透明度为 $\alpha_{\text{out}} = \operatorname{clamp}(\alpha_{\text{graphic}} \cdot \alpha_{\text{group}} \cdot \alpha_{\text{preview}}, 0.0, 1.0)$。
+
+   sRGB 帧缓冲的实色内点按线性空间混合。以 `D` 表示标准 sRGB 解码、`E` 表示逆变换，则逐通道像素期望为 `round(255 × E(D(source) × α + D(background) × (1 − α)))`。帧缓冲 alpha 按 `α + backgroundAlpha × (1 − α)` 合成，实色幽灵覆盖不透明黑底时，像素 alpha 为 255。DD-01／03 的 Potion 和 DD-05 的 Sword 在该背景上的有效绘制 alpha 均为 `1 × 1 × 0.75`，取整后分别为 `[66,139,225,255]` 和 `[207,152,57,255]`。
 2. **参数化归档升版 `N -> N + 1` 与两遍绑定解析**：
    - `EntityRecord` 末尾追加 `#[serde(default, skip_serializing_if = "Option::is_none")] pub ui_drag_source: Option<SerializedUiDragSource>` 与 `pub ui_drop_zone: Option<SerializedUiDropZone>`（未挂载实体 RON 零新增行）。
    - 基于合入时刻主干最新 `SCENE_SCHEMA_VERSION = N`（当前工作区基线 `N = 19`，`b"MSCENE19"`）单调升至 `N + 1`（如 `20`，`b"MSCENE20"`），冻结 `legacy/v{N}.rs` 解码器；`spawn_records` 第一遍分配全部实体建立局部 `stable_id -> Entity` 映射，第二遍对 `preview_entity`、`target_graphic` 及声明式事件 `target` 统一执行 `map_bindings` 解析（Prefab 多实例天然内部隔离）。

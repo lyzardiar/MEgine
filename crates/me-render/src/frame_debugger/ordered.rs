@@ -42,7 +42,7 @@ impl FrameTrace<'_, '_> {
         event.quad_sources = draw.sources.iter().map(|span| QuadSourceSpan {
             instances: (span.instances.start, span.instances.end), kind: format!("{:?}", span.kind), entity_bits: span.source.entity_bits,
             sprite_guid: span.source.sprite_guid, sprite_slice_id: span.source.sprite_slice_id, sprite_sort_key: span.source.sprite_sort_key,
-            lightmap_slice: span.lightmap_slice, world_sort_path: Vec::new(),
+            lightmap_slice: span.lightmap_slice, world_sort_path: Vec::new(), scene_record_id: None,
         }).collect();
         if let CaptureRun::Capture { report, .. } = &mut self.run {
             report.particle_2d_order.extend(draw.sources.into_iter().filter_map(|span| {
