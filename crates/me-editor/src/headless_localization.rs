@@ -18,6 +18,8 @@ use crate::{compositor::EditorCompositor, localization_preview, state::{EditorSt
 mod authoring;
 #[path = "headless_localization_workspace.rs"]
 mod workspace;
+#[path = "headless_localization_routes.rs"]
+mod routes;
 
 type Result<T = ()> = std::result::Result<T, Box<dyn Error>>;
 const FIXTURE: &str = "assets/canvas-localization";
@@ -26,13 +28,14 @@ const LARGE: [u32; 2] = [1280, 720];
 const SMALL: [u32; 2] = [1024, 768];
 
 pub(crate) fn run_if_requested(args: &[String]) -> Option<Result> {
-    let index = args.iter().position(|arg| arg == "--verify-localization")?;
+    let index = args.iter().position(|arg| matches!(arg.as_str(), "--verify-localization" | "--verify-localization-author-routes"))?;
+    let routes_only = args[index] == "--verify-localization-author-routes";
     Some((|| {
         if !args.iter().any(|arg| arg == "--nographics") { return Err("expected --nographics".into()); }
-        let output = args.get(index + 1).filter(|arg| !arg.starts_with("--")).ok_or("expected --verify-localization <dir>")?;
+        let output = args.get(index + 1).filter(|arg| !arg.starts_with("--")).ok_or_else(|| format!("expected {} <dir>", args[index]))?;
         let output = PathBuf::from(output);
         std::thread::Builder::new().name("localization-editor-verification".into()).stack_size(8 * 1024 * 1024)
-            .spawn(move || verify(&output).map_err(|error| error.to_string()))?
+            .spawn(move || verify(&output, routes_only).map_err(|error| error.to_string()))?
             .join().map_err(|_| "Localization verification panicked")??;
         Ok(())
     })())
@@ -172,7 +175,7 @@ fn scene_path(project: &Path) -> Result<PathBuf> {
     Ok(me_project::Project::open(project)?.scene(None, me_project::Role::Editor, true)?.absolute)
 }
 
-fn verify(output: &Path) -> Result {
+fn verify(output: &Path, routes_only: bool) -> Result {
     let evidence = std::path::absolute(EVIDENCE)?;
     let output = std::path::absolute(output)?;
     if output == evidence || !output.starts_with(&evidence) || output.components().any(|part| matches!(part, std::path::Component::ParentDir)) {
@@ -184,19 +187,23 @@ fn verify(output: &Path) -> Result {
     let project = output.join(format!("editor-project-{}", std::process::id()));
     fs::create_dir(&project)?;
     let scratch = Scratch(project);
-    crate::headless_canvas::copy_fixture(Path::new(FIXTURE), &scratch.0)?;
-    let mut editor = Editor::open(&scratch.0)?;
     let mut report = json!({});
     let mut failures = Vec::new();
-    let result = (|| -> Result {
-        verify_runtime(&mut editor, &output, &mut report, &mut failures)?;
-        verify_preview(&mut editor, &scratch.0, &mut report, &mut failures)?;
-        authoring::verify(&mut editor, &scratch.0, &mut report, &mut failures)
-    })();
-    if let Err(error) = result { failures.push(error.to_string()); }
-    drop(editor);
-    if let Err(error) = workspace::verify(&scratch.0.join("workspace-probe"), &output, &mut report, &mut failures) {
-        failures.push(format!("Localization workspace: {error}"));
+    if !routes_only {
+        let result = (|| -> Result {
+            crate::headless_canvas::copy_fixture(Path::new(FIXTURE), &scratch.0)?;
+            let mut editor = Editor::open(&scratch.0)?;
+            verify_runtime(&mut editor, &output, &mut report, &mut failures)?;
+            verify_preview(&mut editor, &scratch.0, &mut report, &mut failures)?;
+            authoring::verify(&mut editor, &scratch.0, &mut report, &mut failures)
+        })();
+        if let Err(error) = result { failures.push(error.to_string()); }
+        if let Err(error) = workspace::verify(&scratch.0.join("workspace-probe"), &output, &mut report, &mut failures) {
+            failures.push(format!("Localization workspace: {error}"));
+        }
+    }
+    if let Err(error) = routes::verify(&scratch.0.join("author-routes"), &output, &mut report, &mut failures) {
+        failures.push(format!("Localization author routes: {error}"));
     }
     report["failures"] = json!(failures);
     fs::write(output.join("editor_localization.json"), serde_json::to_vec_pretty(&report)?)?;
