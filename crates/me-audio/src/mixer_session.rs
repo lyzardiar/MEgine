@@ -1,4 +1,4 @@
-use crate::{AudioBus, AudioDeviceStatus, AudioEngine, AudioError, BusState, MixerCurve, MixerGroupId, MixerGroupRef, MixerSnapshotId, mixer_graph::Mixer};
+use crate::{AudioBus, AudioDeviceStatus, AudioEngine, AudioError, BusState, MixerCurve, MixerGroupId, MixerGroupRef, MixerReverbDef, MixerSnapshotId, mixer_graph::Mixer};
 use me_project::audio_mixer::{AudioMixerAsset, AudioMixerLoadState, MAX_MIXER_GROUPS, SceneLoadMixerPolicy, validate_mixer_graph};
 use std::{collections::BTreeSet, path::{Path, PathBuf}};
 
@@ -60,6 +60,7 @@ impl AudioEngine {
     pub fn reset_mixer_for_scene(&mut self, startup: Option<MixerSnapshotId>) -> Result<(), AudioError> {
         self.stop_all_scene_voices();
         self.mixer.clear_steps();
+        self.mixer.clear_reverb();
         if startup.is_none() && self.mixer.asset.scene_load_policy == SceneLoadMixerPolicy::KeepCurrentSnapshot { return Ok(()); }
         self.mixer.solo.clear();
         self.mixer.apply_solo();
@@ -97,6 +98,24 @@ impl AudioEngine {
     pub fn mixer_group_solo(&self, id: MixerGroupId) -> Option<bool> { self.mixer.slot(id).map(|_| self.mixer.solo.contains(&id)) }
 
     pub fn set_mixer_group_solo(&mut self, id: MixerGroupId, solo: bool) -> Result<(), AudioError> { self.mixer.set_solo(id, solo) }
+
+    /// Returns the last accepted insert parameters, including changes waiting for a render boundary.
+    pub fn mixer_group_reverb(&self, id: MixerGroupId) -> Option<MixerReverbDef> {
+        self.mixer.asset.groups[self.mixer.slot(id)?].reverb
+    }
+
+    /// Edits an existing insert in place. Adding or removing an insert requires applying a mixer asset.
+    pub fn set_mixer_group_reverb(&mut self, id: MixerGroupId, reverb: MixerReverbDef) -> Result<(), AudioError> {
+        let slot = self.mixer.slot(id).ok_or(AudioError::MixerGroupNotFound(id))?;
+        let Some(current) = self.mixer.asset.groups[slot].reverb else {
+            return Err(AudioError::InvalidMixer("mixer group has no reverb insert".into()));
+        };
+        if !(0.0..=1.0).contains(&reverb.wet) || !(0.2..=5.0).contains(&reverb.decay_seconds) {
+            return Err(AudioError::InvalidMixer("reverb wet must be in 0..=1 and decay_seconds in 0.2..=5".into()));
+        }
+        if current != reverb { self.mixer.queue_reverb(slot, reverb); }
+        Ok(())
+    }
 
     pub(crate) fn resolve_source_group(&mut self, bus: AudioBus, reference: Option<&MixerGroupRef>) -> MixerGroupId {
         let Some(reference) = reference.filter(|reference| !reference.id.0.is_zero()) else { return bus.into(); };
