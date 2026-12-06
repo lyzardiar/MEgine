@@ -10,6 +10,9 @@ use winit::{event::{ElementState, MouseButton, MouseScrollDelta}, keyboard::{Key
 const WIDE: [u32; 2] = [1440, 900];
 const NARROW: [u32; 2] = [880, 640];
 
+#[path = "visual.rs"]
+pub(super) mod visual;
+
 pub(super) fn dock(state: &mut EditorState, width: u32, inspector: f32, view: &str) {
     let tabs = |id, label| Box::new(DockNode::Tabs { tabs: vec![DockTab::new(id, label, true)], active: 0 });
     let split = crate::dock_host::DOCK_SPLIT_PX;
@@ -310,7 +313,13 @@ pub(super) fn fallback(editor: &mut Editor) -> Result<Value> {
 }
 
 pub(super) fn scene_handles(editor: &mut Editor) -> Result<Value> {
-    editor.setup_ui(100)?;
+    scene_handles_at(editor, WIDE, 380.0)
+}
+
+fn scene_handles_at(editor: &mut Editor, size: [u32; 2], inspector: f32) -> Result<Value> {
+    dock(&mut editor.state, size[0], inspector, "scene_view");
+    editor.pose();
+    editor.select(100)?;
     let entity = editor.entity(100)?;
     let position = editor.app.world.get::<me_ecs::WorldTransform>(entity).ok_or("missing source transform")?.translation();
     let initial = editor.distances()?;
@@ -322,10 +331,11 @@ pub(super) fn scene_handles(editor: &mut Editor) -> Result<Value> {
         (0, "SceneAudioMinHandle_0", [25.0, 25.01], true),
     ] {
         let dirty = editor.state.scene_dirty;
-        let tree = editor.tree(WIDE);
+        let tree = editor.tree(size);
         for id in ["scene_view::audio_ranges::stroke", "scene_view::audio_listener_axes::stroke", "SceneAudioLinkLine::readout", "SceneAudioMinHandle_0"] {
             require(contains(&tree, id), format!("Scene audio geometry missing {id}"))?;
         }
+        visual::check_capsule(&tree)?;
         let handle = center(rect(&tree, handle_id)?);
         let viewport = rect(&tree, "scene_view")?;
         let camera = editor.state.build_scene_camera(viewport.width / viewport.height);
@@ -339,6 +349,7 @@ pub(super) fn scene_handles(editor: &mut Editor) -> Result<Value> {
         let preview = editor.distances()?;
         require(preview.into_iter().zip(expected).all(|(a, b)| (a - b).abs() <= 0.05) && editor.history()[0] == history && editor.state.scene_dirty == dirty,
             format!("drag preview was {preview:?}, expected {expected:?} with no transaction or dirty flag"))?;
+        visual::check_capsule(&editor.tree(size))?;
         if !commit { editor.key(KeyCode::Escape, ModifiersState::empty(), None); }
         editor.edge(&tree, MouseButton::Left, ElementState::Released);
         if commit {
@@ -349,8 +360,8 @@ pub(super) fn scene_handles(editor: &mut Editor) -> Result<Value> {
         }
         require(editor.distances()? == initial && editor.history()[0] == history, "range rollback failed")?;
     }
-    dock(&mut editor.state, WIDE[0], 380.0, "game_view");
-    let game = editor.tree(WIDE);
+    dock(&mut editor.state, size[0], inspector, "game_view");
+    let game = editor.tree(size);
     rect(&game, "GamePane")?;
     require(!game.iter().any(|(_, node)| audio_geometry(&node.name)), "Scene authoring geometry leaked into Game")?;
     Ok(json!({"outer_target": 30.0, "inner_coupled_target": [25.0, 25.01], "escape_undo_delta": 0, "drag_undo_delta": 1, "restored": initial, "game_audio_gizmos": 0}))
@@ -405,7 +416,7 @@ pub(super) fn narrow(editor: &mut Editor) -> Result<Value> {
     dock(&mut editor.state, NARROW[0], 200.0, "scene_view");
     editor.select(100)?;
     let source = geometry(editor, &["AudioClipPickBtn", "AudioClipPingBtn", "AudioClipClearBtn", "AudioOutputGroupPickBtn",
-        "AudioPlayOnAwakeToggle", "AudioLoopToggle", "AudioEdit_Priority", "AudioEdit_Volume",
+        "AudioPlayOnAwakeToggle", "AudioLoopToggle", "AudioLoopRegionCustomToggle", "AudioEdit_Priority", "AudioEdit_Volume",
         "AudioEdit_Pitch", "AudioSpatialToggle", "AudioEdit_MinDist", "AudioEdit_MaxDist", "AudioAttenCurveBox",
         "AudioSrcPreviewSpatialToggle", "AudioSrcPreviewPlayPauseBtn", "AudioSrcPreviewStopBtn"])?;
     let tree = editor.tree(NARROW);

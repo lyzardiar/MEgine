@@ -27,12 +27,18 @@ RT_FIXTURE_TYPES = {
 }
 SPATIAL_AUDIO_FIXTURES = 'assets/spatial-audio-mvp/'
 SPATIAL_AUDIO_FIXTURE_TYPES = {'.mscene.ron': 'Scene', '.wav': 'Audio', '.json': 'Raw'}
+SPRITE_IK_FIXTURES = 'assets/sprite-ik-2d/'
+SPRITE_IK_FIXTURE_TYPES = {
+    '.mscene.ron': 'Scene', '.png': 'Sprite', '.spriteatlas.ron': 'SpriteAtlas',
+    '.spriterig.ron': 'SpriteRig2D', '.anim2d.ron': 'Animation2DClip', 'truth.json': 'Raw',
+}
 
 
 def fixture_metadata(relative):
     for prefix, family, types in (
         (RT_FIXTURES, 'camera-render-texture', RT_FIXTURE_TYPES),
         (SPATIAL_AUDIO_FIXTURES, 'spatial-audio', SPATIAL_AUDIO_FIXTURE_TYPES),
+        (SPRITE_IK_FIXTURES, 'sprite-ik-2d', SPRITE_IK_FIXTURE_TYPES),
     ):
         if relative.startswith(prefix):
             for suffix, importer in types.items():
