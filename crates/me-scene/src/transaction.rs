@@ -85,7 +85,7 @@ use me_base::{Quat, Vec3};
 use me_ecs::{LocalTransform, ParentEntity, WorldTransform};
 use me_ecs::tilemap::{Grid2D, GridLayout2D, TileCellEdit, Tilemap, TilemapError};
 use me_physics::{Collider3D, CompositeCollider2D, PhysicsSettings2D, PhysicsSettings3D, RigidBody3D};
-use me_render::{Camera3D, CameraFollow2D, CameraStack2D, Light2D, LightMode2D, MeshRenderer, PointLight, ShadowCaster2D, SpriteRenderer};
+use me_render::{Camera3D, CameraFollow2D, CameraStack2D, Light2D, LightMode2D, MeshRenderer, PointLight, ShadowCaster2D};
 use me_script::model::ScriptComponents;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
