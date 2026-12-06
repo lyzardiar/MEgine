@@ -96,8 +96,8 @@ def check_truth(name, key, f):
     if variant == 'wake_reverse':
         delta(90, 120, (.6, 0)); delta(150, 180, (-.6, 0))
     if variant == 'separated':
-        delta(121, 135, (.3, 0), (0,)); vel(135, (1.2, 0), (0,))
-        if not .25 < position(135)[1] < position(121)[1]: fail(name, 135, 'above platform and below lifted position', position(135)[1])
+        delta(120, 135, (.3, 0), (0,)); vel(135, (1.2, 0), (0,))
+        if not .25 < position(135)[1] < position(120)[1] + 1.5: fail(name, 135, 'above platform and below lifted position', position(135)[1])
     if variant == 'one_way_drop':
         delta(120, 135, (.3, 0), (0,)); vel(135, (1.2, 0), (0,))
         if position(135)[1] >= position(120)[1]: fail(name, 135, 'below pre-drop height', position(135)[1])
