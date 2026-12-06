@@ -1,12 +1,13 @@
 //! ET-06 authoring replay through the offscreen Editor Inspector.
 
-use crate::{controls_ctx::{find_named_rect, hover_name}, headless_canvas::Verification, inspector_event_trigger::GROUPS, state::{FocusPanel, OpenMenu}};
+use crate::{controls_ctx::{find_named_rect, hover_name}, headless_canvas::{Verification, author_key}, inspector_event_trigger::GROUPS, state::{FocusPanel, OpenMenu}};
 use me_ecs::{Entity, LocalTransform, ParentEntity};
-use me_scene::{RectTransform, SceneName, TransactionLog, UiCanvas, UiEventTrigger, UiImage, capture_scene_document, load_scene_ron, save_scene_ron};
+use me_scene::{CanvasScaler, RectTransform, SceneName, TransactionLog, UiCanvas, UiEventTrigger, UiImage, capture_scene_document, load_scene_ron, save_scene_ron};
 use me_script::{ScriptComponents, ScriptSlot};
 use me_ui::{FontKind, UiRect, UiTree, WidgetKind, dock::{DockNode, DockTab, SplitAxis}};
 use serde_json::{Value, json};
 use std::{fs, path::Path};
+use winit::keyboard::{KeyCode, ModifiersState};
 
 type Result<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
 const WINDOW: [u32; 2] = [1200, 900];
@@ -31,8 +32,12 @@ fn run(output: &Path) -> Result {
     fs::write(project.join(SCRIPT), format!("export default {{ {METHOD}() {{ console.log('ET-author-callback'); }} }};"))?;
     let path = project.join("assets/ET-06.mscene.ron");
     let mut editor = Verification::with_dimensions(&project, WINDOW)?;
-    let canvas = editor.app.world.spawn((SceneName("Canvas".into()), LocalTransform::default(), RectTransform::default(), UiCanvas::default())).id();
-    editor.app.world.spawn((SceneName("A".into()), LocalTransform::default(), ParentEntity(canvas), RectTransform::default(), UiImage::default()));
+    let canvas = editor.app.world.spawn((SceneName("Canvas".into()), LocalTransform::default(), UiCanvas::default(), CanvasScaler {
+        reference_resolution: [320.0, 180.0], ..Default::default()
+    })).id();
+    editor.app.world.spawn((SceneName("A".into()), LocalTransform::default(), ParentEntity(canvas), RectTransform {
+        anchor_min: [0.0; 2], anchor_max: [0.0; 2], pivot: [0.0; 2], anchored_position: [20.0, 20.0], size_delta: [140.0, 80.0], ..Default::default()
+    }, UiImage::default()));
     let parent = editor.app.world.spawn((SceneName("Receivers".into()), LocalTransform::default())).id();
     editor.app.world.spawn((SceneName(RECEIVER.into()), LocalTransform::default(), ParentEntity(parent), ScriptComponents {
         next_slot_id: 4,
@@ -76,21 +81,21 @@ fn run(output: &Path) -> Result {
     let changed = &trigger(&editor, owner).pointer_click[0];
     assert_eq!(changed.target.resolve(&editor.app.world), Some(owner));
     assert!(changed.slot_id.is_none() && changed.method.is_empty());
-    assert!(editor.state.undo(&mut editor.app).is_some());
+    undo(&mut editor);
     assert_eq!(order(&editor, owner), [1, 3]);
     edit_click(&mut editor, "EventTriggerRow_2_1_Up");
     assert_eq!(order(&editor, owner), [3, 1]);
-    assert!(editor.state.undo(&mut editor.app).is_some());
+    undo(&mut editor);
     assert_eq!(order(&editor, owner), [1, 3]);
-    assert!(editor.state.redo(&mut editor.app).is_some());
+    author_key(&mut editor, KeyCode::KeyY, ModifiersState::CONTROL);
     assert_eq!(order(&editor, owner), [3, 1]);
     edit_click(&mut editor, "EventTriggerRow_2_0_Delete");
     assert_eq!(order(&editor, owner), [1]);
-    assert!(editor.state.undo(&mut editor.app).is_some());
+    undo(&mut editor);
     assert_eq!(order(&editor, owner), [3, 1]);
     edit_click(&mut editor, "EventTriggerRemove");
     assert!(editor.app.world.get::<UiEventTrigger>(owner).is_none());
-    assert!(editor.state.undo(&mut editor.app).is_some());
+    undo(&mut editor);
     assert_eq!(order(&editor, owner), [3, 1]);
 
     let mut receipts = Vec::new();
@@ -106,15 +111,15 @@ fn run(output: &Path) -> Result {
     assert_eq!(trigger(&editor, owner).pointer_click[0].method, METHOD);
     capture_states(&mut editor, &output, "missing", &mut receipts)?;
 
-    editor.state.save_current_scene(&mut editor.app);
+    author_key(&mut editor, KeyCode::KeyS, ModifiersState::CONTROL);
     assert!(!editor.state.scene_dirty);
     let missing_path = path.with_file_name("ET-06-missing.mscene.ron");
     fs::copy(&path, &missing_path)?;
-    assert!(editor.state.undo(&mut editor.app).is_some());
+    undo(&mut editor);
     select(&mut editor, "A");
     assert_eq!(order(&editor, owner), [3, 1]);
     assert_eq!(text(&editor.tree(), "EventTriggerRow_2_0_Status"), "Available");
-    editor.state.save_current_scene(&mut editor.app);
+    author_key(&mut editor, KeyCode::KeyS, ModifiersState::CONTROL);
     assert!(!editor.state.scene_dirty);
     let saved = load_scene_ron(&path)?;
     assert!(editor.state.console_logs.iter().all(|log| !log.message.contains("ET-author-callback")));
@@ -195,7 +200,7 @@ fn capture_states(editor: &mut Verification, output: &Path, state: &str, receipt
         }
         for (field, expected) in [("Target", format!("Receivers/{RECEIVER} #")), ("Slot", "#3".into()), ("Method", METHOD.into())] {
             let field = reveal(editor, &format!("EventTriggerRow_2_0_{field}"));
-            editor.move_cursor(field);
+            move_cursor(editor, field);
             let tip = text(&editor.tree(), "CanvasControls::Tooltip");
             assert!(tip.starts_with(&expected), "{label} full binding name {tip}");
             if expected == "#3" && state == "available" { assert_eq!(tip, format!("#3 {SCRIPT}")); }
@@ -203,10 +208,8 @@ fn capture_states(editor: &mut Verification, output: &Path, state: &str, receipt
         if label == "200px" {
             click(editor, "EventTriggerRow_2_0_Slot", true);
             click(editor, "EventTriggerCancel", false);
-            editor.move_cursor([20.0, 80.0]);
-            editor.controls.route_key(crate::keyboard::EditorKeyInput {
-                code: Some(winit::keyboard::KeyCode::Tab), pressed: true, repeat: false, text: None
-            }, &mut editor.state, &mut editor.app, None);
+            move_cursor(editor, [20.0, 80.0]);
+            author_key(editor, KeyCode::Tab, ModifiersState::empty());
             assert_eq!(editor.state.canvas_controls.focus.as_deref(), Some("EventTriggerRow_2_0_Method"));
             assert_eq!(text(&editor.tree(), "CanvasControls::Tooltip"), METHOD);
         }
@@ -246,6 +249,11 @@ fn edit_click(editor: &mut Verification, id: &str) {
 
 fn trigger(editor: &Verification, entity: Entity) -> &UiEventTrigger { editor.app.world.get::<UiEventTrigger>(entity).unwrap() }
 fn history(editor: &Verification) -> usize { editor.app.world.resource::<TransactionLog>().undo_len() }
+fn undo(editor: &mut Verification) {
+    let before = history(editor);
+    author_key(editor, KeyCode::KeyZ, ModifiersState::CONTROL);
+    assert_eq!(history(editor) + 1, before, "Ctrl+Z");
+}
 fn order(editor: &Verification, entity: Entity) -> Vec<u32> { trigger(editor, entity).pointer_click.iter().map(|row| row.slot_id.unwrap()).collect() }
 fn rect(tree: &UiTree, id: &str) -> UiRect { find_named_rect(tree, id).unwrap_or_else(|| panic!("missing Inspector node {id}")) }
 fn center(rect: UiRect) -> [f32; 2] { [rect.x + rect.width * 0.5, rect.y + rect.height * 0.5] }
@@ -272,6 +280,11 @@ fn click(editor: &mut Verification, id: &str, inspector: bool) {
     let point = if inspector { reveal(editor, id) } else { center(rect(&editor.tree(), id)) };
     assert_eq!(hover_name(&editor.tree(), point[0], point[1]), id);
     editor.click_position(point);
+}
+
+fn move_cursor(editor: &mut Verification, [x, y]: [f32; 2]) {
+    editor.move_cursor([x, y]);
+    editor.state.hovered = hover_name(&editor.tree(), x, y);
 }
 
 #[test]
