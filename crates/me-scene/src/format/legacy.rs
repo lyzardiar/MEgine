@@ -135,6 +135,8 @@ mod v58;
 mod v60;
 mod v61;
 pub(super) use v61::decode_bin_v61;
+mod v62;
+pub(super) use v62::decode_bin_v62;
 pub(super) use v60::decode_bin_v60;
 mod dropdown;
 use dropdown::DropdownBeforeLocalization;
@@ -250,6 +252,7 @@ pub(super) fn decode_bin_v2(bytes: &[u8]) -> Result<SceneAsset, SceneFormatError
             sprite_mask_2d: None,
             ui_text_links: None, localized_text: None, camera_target_texture: None,
             ui_drag_source: None, ui_drop_zone: None, ui_virtual_list: None,
+            sprite_ik_2d: None,
             camera_stack_2d: None,
             fixed_joint_2d: None,
             hinge_joint_2d: None,

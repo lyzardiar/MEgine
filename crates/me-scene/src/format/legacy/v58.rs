@@ -180,6 +180,7 @@ impl From<EntityV58> for EntityRecord {
             localized_text: row.localized_text,
             camera_target_texture: row.camera_target_texture,
             ui_drag_source: None, ui_drop_zone: None, ui_virtual_list: None,
+            sprite_ik_2d: None,
         }
     }
 }

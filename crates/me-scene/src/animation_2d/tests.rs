@@ -94,6 +94,43 @@ fn assert_pose(app: &App, player: Entity, image: Entity, tick: f64, id: u32, col
 }
 
 #[test]
+fn sprite_ik_k2_local_translation_uses_archived_target_at_fixed_steps() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let scene = load_scene_ron(&root.join("assets/sprite-ik-2d/scenes/K2_OverReach.mscene.ron")).unwrap();
+    let mut app = App::new();
+    app.add_plugin(me_app::CorePlugin);
+    app.add_plugin(AnimationPlugin2D);
+    let entities = restore_scene_snapshot(&mut app.world, &scene);
+    let (owner, target) = (entities[&2], entities[&4]);
+    let player = app.world.get::<AnimationPlayer2D>(owner).unwrap();
+    assert_eq!(player.bindings()[&1].target(&app.world), Some(target));
+    assert_eq!(app.world.get::<SceneName>(target).unwrap().0, "IkTarget");
+
+    let baseline = [1.0, 2.0, 3.0];
+    app.world.get_mut::<LocalTransform>(target).unwrap().translation = baseline;
+    let assets = AnimationAssets2D::load(&mut app.world, &root).unwrap();
+    AnimationRuntime2D::begin(&mut app.world, assets);
+    app.tick_edit_only();
+    let ik = app.world.get::<me_render::SpriteIk2D>(entities[&3]).unwrap();
+    assert_eq!(ik.solvers[0].target.resolve_target(&app.world), Some(target));
+    let mut previous = 0_u32;
+    for (frame, expected) in [(0, [0.0, 3.0, 0.0]), (14, [0.0, 3.0, 0.0]), (15, [3.0, 0.0, 0.0]), (29, [3.0, 0.0, 0.0]), (30, [0.2, 0.0, 0.0]), (60, [0.2, 0.0, 0.0])] {
+        for _ in previous..frame { app.tick_fixed_once(); }
+        previous = frame;
+        let runtime = app.world.resource::<AnimationRuntime2D>();
+        assert_eq!(runtime.steps(), u64::from(frame));
+        assert_eq!(runtime.frame(owner).unwrap().tick, Some(f64::from(frame)));
+        let local = app.world.get::<LocalTransform>(target).unwrap().translation;
+        let world = app.world.get::<me_ecs::WorldTransform>(target).unwrap().translation().to_array();
+        assert_eq!(local, expected, "local translation at F{frame}");
+        assert_eq!(world, expected, "world translation at F{frame}");
+        println!("slot 1 -> IkTarget, F{frame}: {local:?}");
+    }
+    AnimationRuntime2D::stop(&mut app.world);
+    assert_eq!(app.world.get::<LocalTransform>(target).unwrap().translation, baseline);
+}
+
+#[test]
 fn fixed_steps_publish_f0_keep_clip_frozen_and_distinguish_loop_and_once() {
     let project = Project::new();
     let (mut app, player, image) = setup();

@@ -31,6 +31,7 @@ pub(crate) fn author_value(world: &World, entity: Entity, property: TrackPropert
             let rig = me_render::sprite_skin::resolved_sprite_rig_2d(world, entity)?;
             Some(TrackValue2D::BonePose2D(rig.asset().skeleton.joints[rig.joint_index(id)?].bind_pose))
         }
+        LocalTranslation => Some(TrackValue2D::LocalTranslation(world.get::<me_ecs::LocalTransform>(entity)?.translation)),
         AnchoredPosition => Some(TrackValue2D::AnchoredPosition(world.get::<RectTransform>(entity)?.anchored_position)),
     }
 }
@@ -42,6 +43,7 @@ pub(crate) fn component(property: TrackProperty2D) -> &'static str {
         ImageFrame | ImageRgb | ImageOpacity | ImageFillAmount => "UiImage",
         TextRgb | TextOpacity => "UiText",
         AnchoredPosition => "RectTransform",
+        LocalTranslation => "LocalTransform",
         BonePose2D(_) => "SpriteSkin2D",
     }
 }
@@ -50,6 +52,7 @@ pub(super) fn add_missing_component(state: &mut EditorState, app: &mut App, inde
     let Some(track) = clip(state).and_then(|c| c.tracks.get(index)) else { return };
     let Some(target) = state.anim2d.owner.and_then(|e| slot_target(&app.world, e, track.slot)) else { return };
     let kind = match component(track.kind.property()) {
+        "LocalTransform" => return,
         "SpriteRenderer" => "Sprite", "UiImage" => "Image", "UiText" => "Text", _ => "Rect",
     };
     if matches!(track.kind.property(), TrackProperty2D::BonePose2D(_)) {

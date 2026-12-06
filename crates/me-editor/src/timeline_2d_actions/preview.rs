@@ -185,7 +185,8 @@ pub(crate) fn render_app(state: &EditorState, author: &mut App, preview: &mut Op
     let preview = preview.get_or_insert_with(|| {
         let mut app = App::new();
         app.add_plugin(me_app::CorePlugin).add_plugin(me_render::RenderPlugin)
-            .add_plugin(me_scene::ScenePlugin).add_plugin(me_ui_bridge::GameUiBridgePlugin);
+            .add_plugin(me_scene::ScenePlugin).add_plugin(me_ui_bridge::GameUiBridgePlugin)
+            .add_plugin(me_scene::animation_2d::AnimationPlugin2D);
         app
     });
     let ids = me_scene::restore_scene_snapshot(&mut preview.world, &snapshot);
