@@ -86,6 +86,11 @@ def main():
     args = p.parse_args()
     try:
         fixture, truth = read_json(args.fixture), read_json(args.truth)
+        if pathlib.Path(args.fixture).resolve() == pathlib.Path(__file__).with_name('fixture.json').resolve():
+            inventory = read_json(pathlib.Path(__file__).with_name('scenarios.json'))
+            missing = sorted({case['case'] for case in inventory['cases']} - {case['case'] for case in fixture['cases']})
+            if missing:
+                raise ValueError(f'default fixture incomplete: {len(missing)} required cases missing')
         _, steps = validate_fixture(fixture, truth)
         print(f"fixture valid: {len(fixture['cases'])} cases, {len(steps)} steps, {len(truth)} truth records")
         ok = True
