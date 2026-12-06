@@ -1,10 +1,9 @@
 use super::*;
-use crate::{PrefabAsset, PrefabSourceRef, SceneAsset, SerializedPrefabLink, capture_scene_document, format::encode_scene_bin,
+use crate::{PrefabAsset, PrefabSourceRef, SceneAsset, SerializedPrefabLink, capture_scene_document, format::{SCENE_BIN_MAGIC, encode_scene_bin},
     load_scene_bin, load_scene_ron, save_scene_bin, save_scene_ron};
 use me_physics::ColliderShape2D;
 
 const OLD_MAGIC: &[u8; 8] = b"MSCENE61";
-const CURRENT_MAGIC: &[u8; 8] = b"MSCENE62";
 
 fn fields(scene: &SceneAsset) -> BTreeMap<u64, (Collider2D, Option<SerializedPrefabLink>)> {
     scene.entities.iter().filter_map(|row| Some((row.stable_id, (row.collider_2d.clone()?, row.prefab_link.clone())))).collect()
@@ -70,7 +69,7 @@ fn current_encodings(run: &mut Replay<'_>, label: &str, source: &SceneAsset, que
     save_scene_ron(&ron, source).map_err(message)?;
     save_scene_bin(&bin, source).map_err(message)?;
     let bytes = fs::read(&bin).map_err(message)?;
-    ensure(bytes.starts_with(CURRENT_MAGIC), || format!("{label}: invalid new BIN magic {:?}", bytes.get(..8)))?;
+    ensure(bytes.starts_with(SCENE_BIN_MAGIC), || format!("{label}: invalid new BIN magic {:?}", bytes.get(..8)))?;
     for (encoding, path, read) in [("ron", ron, load_scene_ron as fn(&Path) -> std::result::Result<SceneAsset, _>), ("bin", bin, load_scene_bin)] {
         let decoded = fields(&read(&path).map_err(message)?);
         run.load(&path)?;
@@ -81,7 +80,7 @@ fn current_encodings(run: &mut Replay<'_>, label: &str, source: &SceneAsset, que
         if encoding == "ron" { save_scene_ron(&resaved, &captured).map_err(message)?; }
         else { save_scene_bin(&resaved, &captured).map_err(message)?; }
         let restored = fields(&read(&resaved).map_err(message)?);
-        run.steps.push(json!({"label":label,"encoding":encoding,"magic":"MSCENE62","fixed_step":0,"expected":expected,
+        run.steps.push(json!({"label":label,"encoding":encoding,"magic":String::from_utf8_lossy(SCENE_BIN_MAGIC),"fixed_step":0,"expected":expected,
             "decoded":decoded,"loaded":actual,"resaved":restored,"path":path,"resaved_path":resaved}));
         ensure(expected == decoded && authored_fields_match(&expected, &actual) && authored_fields_match(&expected, &restored),
             || format!("{label} {encoding}: Scene or Prefab collider fields changed on re-save"))?;

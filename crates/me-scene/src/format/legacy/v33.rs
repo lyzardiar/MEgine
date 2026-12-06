@@ -23,7 +23,7 @@ enum ColliderShapeV35 {
     Polygon { vertices: Vec<[f32; 2]> },
 }
 
-// The complete five-shape layout used until MSCENE61.
+// The complete five-shape layout used through MSCENE63.
 #[derive(Archive, Deserialize, Serialize)]
 #[cfg_attr(test, derive(serde::Deserialize))]
 pub(super) struct ColliderV35 {
@@ -47,7 +47,7 @@ impl From<Collider2D> for ColliderV35 {
             ColliderShape2D::CapsuleY { half_height, radius } => ColliderShapeV35::CapsuleY { half_height, radius },
             ColliderShape2D::CapsuleX { half_height, radius } => ColliderShapeV35::CapsuleX { half_height, radius },
             ColliderShape2D::Polygon { vertices } => ColliderShapeV35::Polygon { vertices },
-            ColliderShape2D::Edge { .. } => panic!("Edge requires MSCENE62"),
+            ColliderShape2D::Edge { .. } => panic!("Edge requires MSCENE64"),
         };
         Self { enabled: collider.enabled, shape, offset: collider.offset, friction: collider.friction, restitution: collider.restitution,
             density: collider.density, is_sensor: collider.is_sensor, collision_mask: collider.collision_mask }
@@ -389,6 +389,7 @@ fn into_current<T: Into<UiText>, P, L, C: Into<Collider2D>, S: Into<SerializedSp
             prefab_link: row.prefab_link,
             ui_mask: row.ui_mask,
             ui_text_links, sprite_mask_2d, camera_stack_2d, localized_text: None, camera_target_texture: None, ui_drag_source: None, ui_drop_zone: None, ui_virtual_list: None,
+            sprite_ik_2d: None,
         }}).collect(),
     }
 }

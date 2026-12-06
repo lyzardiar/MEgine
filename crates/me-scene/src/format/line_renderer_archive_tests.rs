@@ -62,7 +62,7 @@ fn line_renderer_archive_roundtrips_points_and_hierarchy() {
     let bin_path = dir.join("line.mscene.bin");
     save_scene_ron(&ron_path, &document).unwrap();
     binary::save_scene_bin(&bin_path, &document).unwrap();
-    assert!(std::fs::read(&bin_path).unwrap().starts_with(b"MSCENE62"));
+    assert!(std::fs::read(&bin_path).unwrap().starts_with(binary::SCENE_BIN_MAGIC));
     for restored in [load_scene_ron(&ron_path).unwrap(), binary::load_scene_bin(&bin_path).unwrap()] {
         assert_eq!(document, restored);
         let mut reopened = World::new();

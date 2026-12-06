@@ -216,6 +216,7 @@ fn into_current_with_colliders<M, P: Into<SerializedParticleSystem2D>, C>(scene:
             ui_mask: mask(row.ui_mask),
             sprite_mask_2d: None,
             ui_text_links: None, localized_text: None, camera_target_texture: None, ui_drag_source: None, ui_drop_zone: None, ui_virtual_list: None,
+            sprite_ik_2d: None,
             camera_stack_2d: None,
         }).collect(),
     }

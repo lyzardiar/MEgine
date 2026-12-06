@@ -84,6 +84,8 @@ pub use canvas_controls::{BoolValueBinding, DROPDOWN_MAX_OPTIONS, DropdownOption
 pub use me_ui::slider_math::{SliderDirection, SliderValues, normalize_slider};
 pub use canvas_navigation::{CanvasEntityBinding, NavigationMode, RuntimeCanvasEntityBinding, SerializedUiNavigation, UiNavigation};
 pub use control_bindings::{CanvasBindingError, CanvasBindingSlot, ScrollbarScrollTarget, apply_canvas_group_overrides, resolve_canvas_group_target, resolve_scrollbar_scroll_rect};
+pub use format::{SerializedSpriteIk2D, SerializedTwoBoneIkChain2D};
+pub use transaction::bind_sprite_ik_target;
 pub use format::{
     capture_scene_document, capture_scene_snapshot, instantiate_prefab, load_scene_bin, load_scene_ron,
     restore_scene_snapshot, save_scene_bin, save_scene_ron, EntityRecord, PrefabAsset,

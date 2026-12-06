@@ -71,8 +71,10 @@ fn evaluate(state: &EditorState, app: &App, entity: Entity, wire: bool) -> Optio
     let sprite = world.get::<SpriteRenderer>(entity).filter(|s| s.enabled)?;
     let skin = world.get::<SpriteSkin2D>(entity).filter(|s| s.enabled && s.shared_member.is_none())?;
     let rig = world.get_resource::<SpriteRigAssets2D>()?.resolve(skin).ok()?.clone();
-    let mut pose = world.get::<SpriteSkinPose2D>(entity).cloned().unwrap_or_default();
+    let animated = world.get::<SpriteSkinPose2D>(entity);
     let preview = tl::pose(state, app);
+    let final_pose = preview.is_none().then(|| world.get::<me_render::sprite_ik::SpriteIkReadout2D>(entity).and_then(|readout| readout.pose())).flatten();
+    let mut pose = final_pose.or(animated).cloned().unwrap_or_default();
     let reference = sprite_reference(preview.as_ref(), entity, sprite);
     if let Some(preview) = preview {
         for write in preview.writes().iter().filter(|w| w.channel.target == entity) {

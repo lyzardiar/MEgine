@@ -56,8 +56,10 @@ pub(crate) fn spawn_prepared_records(
         id_map.insert(rec.stable_id, entity);
     }
     let mut authored_targets = HashMap::new();
+    let has_ik = records.iter().any(|rec| rec.sprite_ik_2d.is_some());
+    if has_ik { crate::record_keys::assign_document_ids(world); }
     if external_targets.is_some_and(|targets| targets.values().any(|&entity| world.get::<LocalTransform>(entity).is_none()))
-        && records.iter().any(|rec| rec.fixed_joint_2d.is_some() || rec.hinge_joint_2d.is_some() || joints_3d::has_joint(rec))
+        && (has_ik || records.iter().any(|rec| rec.fixed_joint_2d.is_some() || rec.hinge_joint_2d.is_some() || joints_3d::has_joint(rec)))
     {
         authored_targets.extend(world.query_filtered::<(Entity, &SceneRecordId), With<LocalTransform>>()
             .iter(world).map(|(entity, id)| (id.0, entity)));
@@ -85,6 +87,12 @@ pub(crate) fn spawn_prepared_records(
         let canvas = canvas_bindings::resolve(rec, stable_target, missing_id);
         let follow = rec.camera_follow_2d.map(|follow| camera_follow::resolve(follow, stable_target, missing_id));
         let stable_copy_target = |id| stable_target(id).filter(|&(_, stable_id)| id_map.contains_key(&id) || stable_id == missing_id(id));
+        let sprite_ik = rec.sprite_ik_2d.as_ref().map(|ik| ik.resolve(|id| stable_copy_target(id).or_else(|| {
+            let original = external_targets?.get(&id)?;
+            if world.get::<LocalTransform>(*original).is_some() { return None; }
+            let stable_id = *external_binding_ids?.get(&id)?;
+            authored_targets.get(&stable_id).map(|&target| (target, stable_id))
+        }), missing_id));
         let drag_drop = super::drag_drop::resolve(rec, stable_copy_target, missing_id);
         let virtual_rig = rec.virtual_camera_rig_2d.map(|rig| super::virtual_camera::resolve(rig, stable_copy_target, missing_id));
         let stack = rec.camera_stack_2d.as_ref().map(|stack| camera_stack::resolve(stack, stable_copy_target, missing_id));
@@ -115,6 +123,7 @@ pub(crate) fn spawn_prepared_records(
         joints.insert(&mut owner);
         joints_3d.insert(&mut owner);
         if let Some(follow) = follow { owner.insert(follow); }
+        if let Some(ik) = sprite_ik { owner.insert(ik); }
         if let Some(rig) = virtual_rig { owner.insert(rig); }
         if let Some(stack) = stack { owner.insert(stack); }
         if let Some(lod) = lod { owner.insert(lod); }

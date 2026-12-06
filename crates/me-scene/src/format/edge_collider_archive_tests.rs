@@ -17,7 +17,7 @@ fn edge_archive_round_trips_scene_and_prefab_overrides() {
     let original = base.entities[0].collider_2d.as_ref().unwrap();
     assert_eq!(original.shape, ColliderShape2D::CapsuleY { half_height: 0.5, radius: 0.5 });
     let variant = PrefabVariantDocument::from_ron(r#"(
-        schema_version:62, name:"Edge Variant", base:(path:"assets/base.prefab.ron"),
+        schema_version:64, name:"Edge Variant", base:(path:"assets/base.prefab.ron"),
         patches:[(source_entity_id:1,fields:[
             (key:"collider_2d.shape",op:Set(Edge(vertices:[(-1.0,0.0),(2.0,0.0),(4.0,0.0)]))),
         ])],
@@ -46,7 +46,7 @@ fn edge_archive_round_trips_scene_and_prefab_overrides() {
     let ron = ron::to_string(&scene).unwrap();
     assert!(ron.contains("Edge(vertices:"));
     let bin = encode_scene_bin(&scene).unwrap();
-    assert!(bin.starts_with(b"MSCENE62"));
+    assert!(bin.starts_with(b"MSCENE64"));
     for reopened in [decode_scene_ron(&ron).unwrap(), decode_scene_bin(&bin).unwrap()] {
         assert_eq!(reopened, scene);
         let mut app = App::new();
@@ -63,7 +63,7 @@ fn edge_archive_round_trips_scene_and_prefab_overrides() {
 #[test]
 fn edge_archive_keeps_invalid_authored_chain() {
     let scene = decode_scene_ron(r#"(
-        schema_version:62, name:"Invalid open chain", entities:[
+        schema_version:64, name:"Invalid open chain", entities:[
             (stable_id:1, name:"Root", tag:"", translation:(0.0,0.0,0.0), rotation:(0.0,0.0,0.0,1.0), scale:(1.0,1.0,1.0),
              collider_2d:Some((shape:Edge(vertices:[(0.0,0.0),(2.0,2.0),(0.0,2.0),(2.0,0.0)])))),
         ],
