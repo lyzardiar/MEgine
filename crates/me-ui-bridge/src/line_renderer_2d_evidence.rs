@@ -9,6 +9,10 @@ use serde_json::{Value, json};
 
 mod fixtures;
 
+const LEGACY_RON: &str = "crates/me-scene/src/format/fixtures/line-renderer-legacy-v61.ron";
+const LEGACY_BIN: &str = "crates/me-scene/src/format/fixtures/line-renderer-legacy-v61.bin";
+const LEGACY_SCRIPT: &str = "assets/canvas-drag-drop/scripts/DragDropFixtureController.js";
+
 pub const SIZE: [u32; 2] = [256, 256];
 pub const FLAG: &str = "--verify-line-renderer-2d";
 type Result<T = ()> = std::result::Result<T, String>;
@@ -184,9 +188,10 @@ impl Driver<'_> {
             if order.last() != Some(&id) { order.push(id); }
             order
         });
-        if state.label != "legacy" && order != state.order { errors.push(format!("WorldStream order {order:?}, expected {:?}", state.order)); }
+        if !state.label.starts_with("legacy-") && order != state.order { errors.push(format!("WorldStream order {order:?}, expected {:?}", state.order)); }
         let line_draws: Vec<_> = draws.iter().filter(|draw| draw["kind"] == "LineRenderer2D").collect();
         let line_primitives: u64 = line_draws.iter().filter_map(|draw| draw["primitive_count"].as_u64()).sum();
+        if state.triangles == 0 && !line_draws.is_empty() { errors.push("expected zero LineRenderer2D draws".into()); }
         if line_primitives != state.triangles { errors.push(format!("submitted line primitives {line_primitives}, expected {}", state.triangles)); }
         if state.line.is_some() && draws.iter().any(|draw| draw["stable_id"] == fixtures::LINE && draw["kind"] != "LineRenderer2D") {
             errors.push("line entity was submitted with another draw kind".into());
@@ -231,12 +236,13 @@ impl Driver<'_> {
         }
         let rgba8_blake3 = blake3::hash(&capture.rgba).to_hex().to_string();
         if let Some(document) = capture.document { self.document = Some(document); }
-        if matches!(state.label, "open" | "closed" | "before-transform" | "before-save") {
+        if matches!(state.label, "open" | "closed" | "before-transform" | "before-save" | "legacy-ron") {
             self.frames.insert(state.label, capture.rgba);
         }
         Ok(json!({"passed":errors.is_empty(),"errors":errors,"adapter":capture.report.adapter_name,"backend":capture.report.backend,
             "size":capture.report.target_size,"format":capture.report.target_format,"target":"Game","png":image,"rgba8_blake3":rgba8_blake3,"probes":probes,"draws":draws,
-            "line_primitive_count":line_primitives,"line":observed,"geometry":geometry,"same_as":state.same_as}))
+            "line_entity_count":capture.lines.len(),"line_draw_count":line_draws.len(),"line_primitive_count":line_primitives,
+            "line":observed,"geometry":geometry,"same_as":state.same_as}))
     }
 
     fn archive(&mut self, repo: &Path) -> Result {
@@ -274,48 +280,55 @@ impl Driver<'_> {
     }
 
     fn legacy(&mut self, repo: &Path) -> Result {
-        let dir = "crates/me-scene/src/format/fixtures";
-        let ron = format!("{dir}/line-renderer-legacy-v61.ron");
-        let bin = format!("{dir}/line-renderer-legacy-v61.bin");
-        let expected = (|| {
-            let raw = fs::read_to_string(repo.join(&ron)).map_err(display)?;
-            let expected: SceneAsset = ron::from_str(&raw).map_err(display)?;
-            Ok::<_, String>(expected.entities)
-        })();
-        let previous = me_scene::format::SCENE_SCHEMA_VERSION - 1;
-        let mut paths = vec![("legacy-ron".to_owned(), ron.clone(), None), ("legacy-v61".to_owned(), bin, Some(61))];
-        if previous != 61 {
-            paths.push((format!("legacy-v{previous}"), format!("{dir}/line-renderer-legacy-v{previous}.bin"), Some(previous)));
+        let mut script_assets = Vec::new();
+        for relative in [LEGACY_SCRIPT, &format!("{LEGACY_SCRIPT}.meta")] {
+            // Preserve the original project-relative path and GUID from DD-06.
+            let source = repo.join(relative);
+            let target = self.project.join(relative);
+            fs::create_dir_all(target.parent().unwrap()).map_err(display)?;
+            let bytes = fs::read(source).map_err(display)?;
+            fs::write(target, &bytes).map_err(display)?;
+            script_assets.push(json!({"path":relative,"blake3":blake3::hash(&bytes).to_hex().to_string()}));
         }
-        for (label, path, version) in paths {
-            let mut metadata = json!({"path":path,"reference_ron":ron,"binary_version":version});
-            if version.is_none() || version == Some(61) {
-                metadata["source_commit"] = json!("6bf8a3eece9a5ed891de11951177e576213c6b72");
-                metadata["source_case"] = json!("DD-06");
-            }
+        // Both the archive implementation parent and the mainline integration parent use schema 61.
+        let matrix = [
+            ("legacy-ron", LEGACY_RON, "legacy-v61.mscene.ron", None, "c0b81fd860e691d9d4039abf966fc3939971ca1b461d6b5e4fb6a79fbc603226"),
+            ("legacy-v61", LEGACY_BIN, "legacy-v61.mscene.bin", Some(61), "5bacb3f431600af60121705f90148d28386f9d8287ce26914c1f4c362f7a9bc0"),
+        ];
+        let expected = load_scene_ron(&repo.join(LEGACY_RON)).map_err(display);
+        let originals = fs::read_to_string(repo.join(LEGACY_RON)).map_err(display)
+            .and_then(|raw| ron::from_str::<SceneAsset>(&raw).map_err(display));
+        for (label, path, filename, version, fingerprint) in matrix {
+            let relative = format!("scenes/{filename}");
+            let mut metadata = json!({"path":path,"reference_ron":LEGACY_RON,"binary_version":version,"staged_document":relative,
+                "source_commit":"6bf8a3eece9a5ed891de11951177e576213c6b72","source_case":"DD-06",
+                "pre_line_commit":"2bcf5b9285101ab5b59ba96d8b920efe8ec6123c","pre_line_schema":61,"script_assets":script_assets});
             let result = (|| {
-                let file = repo.join(&path);
-                let bytes = fs::read(&file).map_err(display)?;
-                metadata["blake3"] = json!(blake3::hash(&bytes).to_hex().to_string());
-                let mut scene = if let Some(version) = version {
+                let bytes = fs::read(repo.join(path)).map_err(display)?;
+                let actual = blake3::hash(&bytes).to_hex();
+                metadata["blake3"] = json!(actual.as_str());
+                ensure(actual.as_str() == fingerprint, "legacy archive fingerprint does not match the original DD-06 input")?;
+                let file = self.project.join(&relative);
+                fs::create_dir_all(file.parent().unwrap()).map_err(display)?;
+                fs::write(&file, bytes.as_slice()).map_err(display)?;
+                let scene = if let Some(version) = version {
                     ensure(bytes.starts_with(format!("MSCENE{version}").as_bytes()), "legacy archive magic does not match")?;
                     load_scene_bin(&file).map_err(display)?
                 } else {
                     load_scene_ron(&file).map_err(display)?
                 };
-                ensure(&scene.entities == expected.as_ref().map_err(Clone::clone)?, "legacy scene differs from its original RON records")?;
+                let originals = originals.as_ref().map_err(Clone::clone)?;
+                ensure(originals.schema_version == 61 && scene.entities == originals.entities, "legacy scene differs from its original RON records")?;
+                ensure(&scene == expected.as_ref().map_err(Clone::clone)?, "legacy documents restore different scene data")?;
+                metadata["original_records_equal"] = json!(true);
                 metadata["record_ids"] = json!(scene.entities.iter().map(|row| row.stable_id).collect::<Vec<_>>());
                 ensure(scene.entities.iter().all(|row| row.line_renderer_2d.is_none()), "legacy scene gained a persisted line")?;
-                let state = fixtures::State::legacy();
-                if !scene.entities.iter().any(|row| row.camera.is_some()) {
-                    let mut camera = state.scene()?.entities.remove(0);
-                    camera.stable_id = 10_000;
-                    scene.entities.push(camera);
-                    metadata["added_capture_camera"] = json!(10_000);
-                }
-                self.capture_state(Input::Scene(&scene), &state)
+                let mut state = fixtures::State::legacy();
+                state.label = label;
+                state.same_as = version.map(|_| "legacy-ron");
+                self.capture_state(Input::Document(&file), &state)
             })();
-            self.record("LR-06", &label, result, metadata)?;
+            self.record("LR-06", label, result, metadata)?;
         }
         Ok(())
     }

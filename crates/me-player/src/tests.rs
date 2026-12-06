@@ -4,6 +4,8 @@ use me_base::Vec2;
 use me_physics::{PhysicsWorld2D, QueryFilter2D};
 use me_scene::SceneName;
 
+mod render_texture_v57;
+
 #[test]
 fn skinning_3d_build_app_rejects_active_missing_model_before_scripts() {
     let artifacts = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tmp/docs-artifacts");

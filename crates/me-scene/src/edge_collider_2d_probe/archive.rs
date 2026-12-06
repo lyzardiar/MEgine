@@ -9,6 +9,11 @@ fn fields(scene: &SceneAsset) -> BTreeMap<u64, (Collider2D, Option<SerializedPre
     scene.entities.iter().filter_map(|row| Some((row.stable_id, (row.collider_2d.clone()?, row.prefab_link.clone())))).collect()
 }
 
+fn author_points_match_truth(shape: &ColliderShape2D, truth: &[[f32; 2]]) -> bool {
+    let ColliderShape2D::Edge { vertices } = shape else { return false };
+    vertices.len() == truth.len() && vertices.iter().zip(truth).all(|(&[x, y], &[tx, ty])| close(x, tx) && close(y, ty))
+}
+
 pub(super) fn round_trip(run: &mut Replay<'_>) -> Result {
     let edited = [[-1., 0.], H[1], H[2]];
     if let Some(authored) = run.authored {
@@ -19,7 +24,7 @@ pub(super) fn round_trip(run: &mut Replay<'_>) -> Result {
         let sha = hash(&authored)?;
         run.inputs.insert(authored, sha);
         let authored_shape = fields(&document).remove(&1).ok_or("missing author-saved Edge instance 1")?.0.shape;
-        ensure(authored_shape == (ColliderShape2D::Edge { vertices: edited.to_vec() }),
+        ensure(author_points_match_truth(&authored_shape, &edited),
             || format!("author-saved Edge points did not match H′: {authored_shape:?}"))?;
         current_encodings(run, "edge-author", &document, current_queries)?;
     }
@@ -44,8 +49,7 @@ pub(super) fn round_trip(run: &mut Replay<'_>) -> Result {
         me_asset::create_prefab_asset(&run.root, relative, prefab_text.as_bytes()).map_err(message)?;
     }
     run.inputs.insert(prefab_path.clone(), hash(&prefab_path)?);
-    let mut keys = ["shape", "offset", "friction", "restitution", "density", "is_sensor", "collision_mask"].map(|key| format!("collider_2d.{key}")).to_vec();
-    keys.push("transform.translation".into());
+    let keys = ["shape", "offset", "friction", "restitution", "density", "is_sensor", "collision_mask"].map(|key| format!("collider_2d.{key}"));
     row.collider_2d = Some(rich);
     row.prefab_link = Some(SerializedPrefabLink {
         source: PrefabSourceRef { guid: None, path: relative.into() }, instance_root_id: 2, source_entity_id: 2,
@@ -105,8 +109,8 @@ fn authored_fields_match(expected: &BTreeMap<u64, (Collider2D, Option<Serialized
 fn legacy(run: &mut Replay<'_>) -> Result {
     let old_ron = run.root.join("assets/ec08-legacy.mscene.ron");
     let old_bin = run.root.join("assets/ec08-legacy.mscene.bin");
-    for (extension, copy) in [("ron", &old_ron), ("bin", &old_bin)] {
-        let original = run.fixtures.join(format!("edge-collider-ec08-v61.mscene.{extension}"));
+    for (name, copy) in [("legacy61.mscene.ron", &old_ron), ("legacy61.mscene.bin", &old_bin)] {
+        let original = run.fixtures.join(name);
         run.inputs.insert(original.clone(), hash(&original)?);
         fs::copy(&original, copy).map_err(message)?;
     }
@@ -155,4 +159,58 @@ fn legacy_queries(run: &mut Replay<'_>, phase: &str) -> Result {
             || format!("{phase}: unexpected old-shape ray x={x}, TOI={toi}, actual {hits:?}"))?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const TRUTH: [[f32; 2]; 3] = [[-1., 0.], [2., 0.], [4., 0.]];
+    const SAVED: [[f32; 2]; 3] = [[-1., 3.5762787e-7], [2., 0.], [4., 0.]];
+
+    #[test]
+    fn ec08_author_points_use_ordered_coordinate_tolerance() {
+        let matches = |vertices: &[[f32; 2]]| author_points_match_truth(&ColliderShape2D::Edge { vertices: vertices.to_vec() }, &TRUTH);
+        assert!(matches(&SAVED));
+        assert!(matches(&[[-1., EPS], TRUTH[1], TRUTH[2]]));
+        for outside in [EPS * 2., -EPS * 2., f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            assert!(!matches(&[[-1., outside], TRUTH[1], TRUTH[2]]));
+        }
+        assert!(!matches(&[[TRUTH[0][0] + EPS * 2., 0.], TRUTH[1], TRUTH[2]]));
+        assert!(!matches(&[TRUTH[2], TRUTH[1], TRUTH[0]]));
+        assert!(!matches(&SAVED[..2]));
+        assert!(!author_points_match_truth(&ColliderShape2D::Polygon { vertices: TRUTH.to_vec() }, &TRUTH));
+    }
+
+    #[test]
+    fn ec08_replay_reaches_archive_migration_and_rejection() {
+        struct SceneHost(App);
+        impl Host for SceneHost {
+            fn load(&mut self, root: &Path, scene: &Path) -> Result {
+                let mut document = if scene.extension().is_some_and(|extension| extension == "bin") {
+                    load_scene_bin(scene)
+                } else { load_scene_ron(scene) }.map_err(message)?;
+                let mut registry = crate::PrefabSourceRegistry::scan(root).map_err(message)?;
+                let report = crate::prefab_diff::reconcile_scene_prefabs(&mut document, &mut registry).map_err(message)?;
+                if document.name == "ec08-edge" && document.entities.iter().any(|row| row.prefab_link.is_some()) {
+                    assert_eq!(report.resolved_instances, 1, "current Prefab source must resolve");
+                }
+                self.0.world.insert_resource(registry);
+                crate::format::try_restore_scene_snapshot(&mut self.0.world, &document).map_err(message)?;
+                Ok(())
+            }
+
+            fn app(&mut self) -> &mut App { &mut self.0 }
+        }
+
+        let output = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tmp/docs-artifacts/edge-collider-2d")
+            .join(format!("archive-test-{}", std::process::id()));
+        fs::create_dir_all(&output).unwrap();
+        let authored = output.join("author.mscene.ron");
+        let row = at(1, ZERO, &edge(&SAVED, ""));
+        fs::write(&authored, format!("(schema_version:{},name:\"EC-08 author\",entities:[{row}])", crate::format::SCENE_SCHEMA_VERSION)).unwrap();
+        let mut host = SceneHost(App::new());
+        host.0.add_plugin(me_app::CorePlugin).add_plugin(me_physics::PhysicsPlugin);
+        run_with_inputs(&mut host, "scene-test", &output, Some("EC-08"), None, Some(&authored)).unwrap();
+    }
 }

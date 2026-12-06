@@ -225,6 +225,7 @@ fn build_workspace(app: &mut App, state: &EditorState, width: f32, height: f32, 
     crate::rect_tool_layout::finalize_strokes(&mut tree);
     crate::inspector_particle_2d::register_focus(&mut tree, state);
     crate::inspector_particle_3d::register_focus(&mut tree, state);
+    crate::nav_panel::register_focus(&tree, state);
     crate::sprite_authoring_ui::register(&mut tree, state);
     if crate::sprite_authoring_ui::attach_hint(&mut tree, root, state, [width, height]) { tree.compute_layout(width, height); }
     tree

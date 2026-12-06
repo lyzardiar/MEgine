@@ -15,10 +15,17 @@ pub(crate) fn badges(world: &World, e: Entity) -> Vec<(&'static str, [u32; 3])> 
     out
 }
 
+const BADGE_FONT_SIZE: f32 = 10.0;
+
+pub(crate) fn badge_width(text: &str) -> f32 {
+    kit::measure(text, BADGE_FONT_SIZE, FontKind::Mono) + 8.0
+}
+
 pub(crate) fn badge(tree: &mut UiTree, row: UiNodeId, id: &str, text: &str, colors: [u32; 3]) {
     let [fill_color, border_color, text_color] = colors.map(rgba);
-    let node = kit::text(tree, format!("{id}::Badge::{text}"), text, 10.0, text_color, FontKind::Mono, Some(kit::measure(text, 10.0, FontKind::Mono) + 8.0));
+    let node = kit::text(tree, format!("{id}::Badge::{text}"), text, BADGE_FONT_SIZE, text_color, FontKind::Mono, Some(badge_width(text)));
     tree.set_style(node, UiStyle { height: Some(15.0), fill_color, border_color, border_width: 1.0, corner_radius: 5.0,
+        flex_shrink: if matches!(text, "DRAG" | "DROP") { 0.0 } else { 1.0 },
         text_align: me_ui::TextAlign::Center, ..tree.get(node).unwrap().style });
     tree.add_child(row, node);
 }
