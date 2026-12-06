@@ -13,7 +13,7 @@
 
 - `cargo test -q -p me-gpu ordered_quad_fragment_shaders_translate_to_gles_with_nearest_and_linear_samplers` 退出 0，1 项通过。覆盖软裁剪顶点入口及普通、遮罩片元的 GLES 转译。
 - 暂存 Rust 文件用 `rustfmt --edition 2024 --config skip_children=true --emit stdout` 解析，退出 0。`git diff --cached --check` 退出 0。
-- `cargo test -q -p me-ui-bridge --lib canvas_image_gradient -- --nocapture --test-threads=1` 在受管队列执行，摘要写入 `tmp/docs-artifacts/subtask_d768434d/bridge-tests.log`。定向用例覆盖直通 Alpha、非白 Tint/纹理、整框坐标、透视软裁剪、Shadow/Outline、源 Alpha 命中与捕获、模板写入和 Render Texture 消费。未启用渐变控制组逐像素比较。
+- `cargo test -q -p me-ui-bridge --lib canvas_image_gradient -- --nocapture --test-threads=1` 退出 0，6 项通过、0 项失败，165 项按名称过滤。定向用例覆盖实心与纹理、Simple／Sliced／Tiled／Filled、直通 Alpha、非白 Tint、整框坐标、透视软裁剪、Shadow／Outline、源 Alpha 命中与捕获、模板写入和 Render Texture 消费。未启用渐变控制组逐像素一致。日志位于 `tmp/docs-artifacts/subtask_d768434d/bridge-tests.log`，SHA-256 为 `54afcebc7b1f4f29be2850eec21c278550d5b3e66194ee2be7cb4626d8485496`。测试编译报告 `canvas_virtual_list_script.rs` 的未使用导入警告。
 
 ## 待集成验证
 
