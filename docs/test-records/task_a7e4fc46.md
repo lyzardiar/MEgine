@@ -106,3 +106,45 @@ python -B scripts/verify-audio-mixer-snapshots.py --editor "$qa/editor" --player
 | 原生停靠拖拽 | 未执行。此轮运行限定无头，原生指针手势需在获准的原生会话中将停靠边界拖至 200 px 并记录停靠与尺寸。200 px 离屏几何、命中与焦点覆盖缺口分别见上表。 |
 
 请制作人将 V1～V3 和离屏覆盖缺口派程序修复。mixer-qa 提供共享 Windows x64 MSVC Release 的候选清单、Editor 指纹及同源生产证据后，在原单按上表补齐。
+
+## 修复候选复审 75906d7
+
+保留 6ded70d 的缺陷定位和生产证据，以及 b5fe9e5 的旧版复核。此轮复用 task_93ca855e 签发的 Windows x64 MSVC Release，源码 `75906d70798602fddd11dd977e4b9a9b01d44d44`。确认包含 V1～V3 修复 `ca1fbf5` 和整窗探针 `3a0417e`。两项祖先检查均退出 0。
+
+- 主工作区 `tmp/shared-release-candidates/75906d7/candidate.json` SHA-256 为 `9364c5efdb6a8df438cd085449c1bee57c568aa5a215b96b7faf2454148e052e`。三端大小和 SHA-256 复算均匹配清单。Editor 为 `3db485bc79da5f950bd6ac9fcd10aedb53a17dafb0017a1d1a9fa0a483d04bb2`，包内 Player 为 `085fe906c8d7ad93aa34b66d5480f8c87b1b7c0270260c52c3f99d0e2c13fbc8`，与候选 Player 一致。
+- 主工作区证据 `tmp/docs-artifacts/task_a7e4fc46-75906d7/`，整窗见 `editor/amx-11-frames/`，完整停靠点见 `editor/audio-mixer-editor.json` 的 AMX-11。报告 SHA-256 为 `a80a3e9af001ebc7de0ba3e3e04bc3f127a4f1492a6ae9fd91a3f07cb027dc46`，与上游一致。
+- 三线批次复核尚缺 task_8991cd35 签发的候选和同版本产物。检索共享清单与现有 Git 历史，未找到含 `1225ae0` 的已签发清单，远端也未返回该任务分支。75906d7 至 2dcbdcd 的非文档差异为 `crates/me-editor/src/headless_render_texture/runtime.rs`。制作人收到批次候选后按下列命令补跑 AMX-11 和同包 MX-07，正式批次判定需引用该候选的 Editor 指纹和新整窗。
+
+| 检查 | 75906d7 判定及证据 |
+| --- | --- |
+| 三档整窗 | 8 帧齐全。`mixer-560.png`、`mixer-300.png`、`mixer-200.png` 分别为纵条、横行、双子行。200 px 探针核对 184 px 净宽、控件边界与裁切、零重叠、按钮中心命中及滚动显露。画面发现下列新增可读性缺陷。 |
+| V1 | 原路由截断修复通过。200 px 的 `inspector-200-fallback.png` 和 `inspector-200-picker.png` 保留完整孤儿长名、Master 回退说明和 184 px 恢复按钮。搜索 Weapons 后 Space 绑定，完整读数为 Weapons → Sfx → Master、0.500（−6.02 dB）。Relink 与 Reset 各一笔场景撤销。拾取帧同时显示 Audio Clip backing 缺失红卡，Last Path 为 `clips/dc_right_pcm04.wav`。该帧对应离屏夹具，实际路由试听的 PCM 另外由 AMX-04/05 验证通过。 |
+| V2 | 通过 560／300 px 条带和横行 Out、Master 固定、环或超深禁选、Space 调父与一笔 Mixer 撤销。`mixer-560-out.png` 和 `mixer-300-out.png` 记录展开态，Weapons 串联增益 0.500（−6.02 dB）。 |
+| V3 | 通过。Default → CombatFocus 线性过渡暂停于 50%，模拟设备失效保持，单步 800 帧到 52%。3 px 进度、1 个活跃语音、Music Solo-Muted、Pass-Thru、树导轨和 2 px 告警竖条由 AMX-11 布局与状态断言覆盖。见 `mixer-560-paused-device-lost.png`。 |
+| 正反焦点 | Mixer 三档全量 60／45／42 站，均从无焦点验证 Tab、Shift+Tab 及首尾回环。另测快照菜单、560／300 px Out 与 Inspector 拾取器的菜单正反环和方向键回环。Inspector 完整拾取环 6 站，筛选后 2 站。Space 提交和 Esc 退出的落点按 `headless_audio_mixer_ui.rs` 的对应菜单断言复验。 |
+| 装饰命中 | 750 次通过，宽／中／窄 Mixer 为 276／222／201 次，Inspector 为 51 次。生产命中解析检查可见子节点中心与边缘，经 `::` 归父。对应细条厚度 ≤4 px 时圆角为 0。 |
+| 窄档新增缺陷 | 200 px 整窗出现 M／S 和快照 Go 按钮省略号，影响 §3、§4.3 的状态与操作识别。复现为下方 Editor 命令后打开 `mixer-200.png`（SHA-256 `31538a36597b66d0e08be3b3e2bd86d5e716ac50bb2dd5b4c6b5a0089a48a08a`）。请程序在 `crates/me-editor/src/audio_mixer_panel.rs` 的 `button`、`strip` 与 `Btn_MixerPreviewSnap_*` 构造处检查 20／28 px 控件在 `text_btn` 内的可用字形宽度，修复后为 200 px 帧补 M、S、▶ 可读性的断言。几何、焦点和命中通过。 |
+
+### 执行与退出码
+
+从隔离工作树根执行。夹具使用副本，复用上游同候选包内 Player 的 WAV，未触发构建或 Cook。8 张原图已留证，按 1024 px 长边压缩抽检 `mixer-200` 与 `inspector-200-picker` 两帧。
+
+```powershell
+$g = 'G:/work/github/MEgine'
+$o = 'tmp/docs-artifacts/task_a7e4fc46-75906d7'
+New-Item -ItemType Directory -Force $o | Out-Null
+Copy-Item assets/audio-mixer-snapshots "$o/fixture" -Recurse
+& "$g/tmp/shared-release-candidates/75906d7/me-editor.exe" --project "$o/fixture" --nographics --verify-audio-mixer "$o/editor" --capture-audio-mixer-frames
+python -B scripts/verify-audio-mixer-snapshots.py --editor "$o/editor" --player "$g/tmp/docs-artifacts/task_93ca855e/75906d7/player.wav"
+```
+
+Editor 退出 0，AMX-01～11 全通过。独立对账退出 0，MX-01～08 全通过。MX-07 同候选包内 Player 与 Editor 各 9600 帧，逐帧最大差 0。风险为窄档字形裁切和整窗夹具缺失提示，待批次验证范围见上表。
+
+### AMX-DESK-01（AMX-12）
+
+| 原生用例 | 状态及条件 |
+| --- | --- |
+| 真实声卡交叉淡化听感 | 未执行。需要实际声卡、原生输出会话和现场监听。已有同候选 PCM 逐帧证据。 |
+| USB 热插拔 | 未执行。需要在原生播放中拔出并插回物理 USB 音频设备，记录恢复及可闻中断。 |
+| 蓝牙断开与重连 | 未执行。需要可控的已配对设备，在原生播放中断开并重连。 |
+| 原生拖拽停靠与 DPI | 未执行。需要获准的原生会话和指针输入，验证拖至 200 px 与 DPI 切换。无头已覆盖 200 px 停靠几何、命中和焦点。 |
