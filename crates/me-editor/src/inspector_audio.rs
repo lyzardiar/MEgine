@@ -61,12 +61,17 @@ fn build_source(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNod
 
     crate::inspector_audio_routing::build(tree, app, state, body, entity, w);
     ui::toggle(tree, state, body, "AudioPlayOnAwakeToggle", "Play On Awake", w, source.awake, true);
-    let loop_row = kit::row(tree, "AudioLoopRow", 24.0, 4.0, [0.0; 2]);
-    ui::toggle(tree, state, loop_row, "AudioLoopToggle", "Loop", 61.0, source.looping, true);
+    let loop_row = if narrow { body } else {
+        let row = kit::row(tree, "AudioLoopRow", 24.0, 4.0, [0.0; 2]);
+        tree.add_child(body, row);
+        row
+    };
+    let loop_width = if narrow { w } else { kit::text_btn_width("Loop", true, false) };
+    ui::toggle(tree, state, loop_row, "AudioLoopToggle", "Loop", loop_width, source.looping, true);
     if source.looping {
-        ui::toggle(tree, state, loop_row, "AudioLoopRegionCustomToggle", if narrow { "Custom Region" } else { "Custom Loop Region" }, (w - 65.0).min(158.0), source.region.is_some(), true);
+        let region_width = if narrow { w } else { (w - loop_width - 4.0).min(158.0) };
+        ui::toggle(tree, state, loop_row, "AudioLoopRegionCustomToggle", "Custom Loop Region", region_width, source.region.is_some(), true);
     }
-    tree.add_child(body, loop_row);
     if let (true, Some([start, end])) = (source.looping, source.region) {
         let invalid = start >= end || clip.frames > 0 && start >= end.min(clip.frames);
         number_pair(tree, state, body, [("AudioEdit_LoopStart", "Loop Start (f)", start.to_string()), ("AudioEdit_LoopEnd", "Loop End (f)", end.to_string())], w, invalid);
