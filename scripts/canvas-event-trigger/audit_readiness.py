@@ -4,7 +4,7 @@ import json
 import pathlib
 import sys
 
-from export_bridge_replay import convert
+from host_input import convert
 from validate_scenarios import validate
 
 ROOT = pathlib.Path(__file__).resolve().parent
@@ -18,10 +18,10 @@ def main():
     failures = []
     for case in scenarios['cases']:
         try:
-            convert(case, scenarios['scene']['points'])
+            convert(scenarios, case['case'], 'BMask')
         except ValueError as error:
             failures.append((case['case'], str(error)))
-    print(f'bridge conversion: {count - len(failures)}/{count} cases; conversion does not validate scene setup')
+    print(f'host input conversion: {count - len(failures)}/{count} cases; conversion does not validate scene setup')
     for case, error in failures:
         print(f'  {case}: {error}')
     fixture = json.loads((ROOT / 'fixture.json').read_text(encoding='utf-8'))
