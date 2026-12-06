@@ -35,6 +35,7 @@ pub fn comp_from_trigger(name: &str) -> Option<CompKind> {
         "CompMenu_AudioLst" | "Fold_AudioLst" => Some(CompKind::AudioListener),
         "CompMenu_Timeline" | "Fold_Timeline" => Some(CompKind::Timeline),
         "CompMenu_Animator" | "Fold_Animator" => Some(CompKind::Animator),
+        "CompMenu_NavAgent3D" | "Fold_NavAgent3D" => Some(CompKind::NavAgent3D),
         _ => None,
     }
 }
@@ -369,6 +370,7 @@ fn reset_component(state: &mut EditorState, app: &mut App, e: me_ecs::Entity) {
         CompKind::AudioSource | CompKind::AudioListener => return,
         CompKind::Timeline => { app.world.entity_mut(e).insert(TimelinePlayer { duration: 4.0, looping: true, ..Default::default() }); }
         CompKind::Animator => { app.world.entity_mut(e).insert(AnimatorController::default_locomotion()); }
+        CompKind::NavAgent3D => { crate::inspector_nav::edit_agent(state, app, e, Some(Default::default()), "Reset NavMesh Agent 3D"); return; }
     }
     state.log("INFO", format!("Reset {}", kind.label()));
 }
@@ -419,6 +421,7 @@ fn remove_component(state: &mut EditorState, app: &mut App, e: me_ecs::Entity) {
         CompKind::AudioSource | CompKind::AudioListener => return,
         CompKind::Timeline => { app.world.entity_mut(e).remove::<TimelinePlayer>(); }
         CompKind::Animator => { app.world.entity_mut(e).remove::<AnimatorController>(); }
+        CompKind::NavAgent3D => { crate::inspector_nav::edit_agent(state, app, e, None, "Remove NavMesh Agent 3D"); return; }
         CompKind::Transform | CompKind::Material | CompKind::Light2D | CompKind::ShadowCaster2D | CompKind::GraphicEffect(_) => return,
     }
     state.log("INFO", format!("Removed {}", kind.label()));

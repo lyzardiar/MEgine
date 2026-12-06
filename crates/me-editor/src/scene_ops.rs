@@ -120,9 +120,8 @@ impl EditorState {
         crate::inspector_particle_2d::discard(self);
         self.tile_palette.deactivate();
         crate::inspector_tilemap::commit_field(self, app);
-        if self.console_clear_on_play {
-            self.clear_console();
-        }
+        if self.console_clear_on_play { self.clear_console(); }
+        crate::nav_actions::finish_field(self, app, true);
         crate::inspector_components::physics_3d::commit_field(self, app, false);
         crate::physics_2d::commit_field(self, app, false);
         crate::inspector_panel::script_actions::prepare_play(self, app);

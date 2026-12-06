@@ -83,11 +83,19 @@ fn n2_routes_through_wide_door_until_plugged() {
     let open = NavMesh3D::from_baked(bake(&geometry(false)));
     let path = query(&open, start, goal, false);
     assert_eq!(path.status, NavPathStatus3D::Complete);
-    assert!((17.5..18.0).contains(&length(&path)), "{path:?}");
-    assert!(path.waypoints.iter().any(|p| (3.79..=4.21).contains(&p.z)), "{path:?}");
+    let expected = [start, [-17.0, 0.0, 3.4], [-17.4, 0.0, 3.8], [-18.6, 0.0, 3.8], [-19.0, 0.0, 3.4], goal];
+    assert_eq!(path.waypoints.len(), expected.len(), "{path:?}");
+    assert!(path.waypoints.iter().zip(expected).all(|(a, b)| a.abs_diff_eq(Vec3::from_array(b), 1e-4)), "{path:?}");
+    assert!((length(&path) - 17.662385).abs() < 0.001, "{path:?}");
+    let north = open.find_path(Vec3::new(-18.0, 0.0, -4.0), Vec3::from_array(goal), NavQueryOptions3D {
+        query_extents: [0.03, 0.05, 0.03], ..Default::default()
+    });
+    assert_eq!(north.status, NavPathStatus3D::InvalidStart);
     let plugged = bake(&geometry(true));
     assert_eq!(plugged.island_count, 4, "{:?}", islands(&plugged));
-    assert_eq!(query(&NavMesh3D::from_baked(plugged), start, goal, false).status, NavPathStatus3D::Unreachable);
+    let sealed = query(&NavMesh3D::from_baked(plugged), start, goal, false);
+    assert_eq!(sealed.status, NavPathStatus3D::Unreachable);
+    assert!(sealed.waypoints.is_empty());
 }
 
 #[test]

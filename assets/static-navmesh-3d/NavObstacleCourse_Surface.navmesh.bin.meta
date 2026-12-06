@@ -1,0 +1,11 @@
+(
+    schema_version: 2,
+    guid: ((93, 184, 34, 210, 77, 19, 68, 142, 155, 12, 201, 45, 88, 160, 7, 31)),
+    importer: NavMesh3D,
+    texture: (
+        srgb: true,
+        normal_map: false,
+        generate_mips: true,
+        max_size: 4096,
+    ),
+)

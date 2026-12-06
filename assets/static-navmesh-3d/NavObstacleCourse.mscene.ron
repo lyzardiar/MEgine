@@ -15,7 +15,7 @@
         (
             stable_id: 3, name: "Surface", tag: "", active: true, is_static: true, parent_id: None, sibling_index: 2,
             translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
-            mesh: Some((mesh_id: 2, enabled: true, base_color: (0.28, 0.30, 0.34, 1.0), metallic: 0.05, roughness: 0.85, emissive: (0.0, 0.0, 0.0), shading_model: 0)),
+            mesh: Some((mesh_id: 2, enabled: true, base_color: (0.28, 0.30, 0.28, 1.0), metallic: 0.05, roughness: 0.85, emissive: (0.0, 0.0, 0.0), shading_model: 0)),
             navmesh_surface_3d: Some((
                 enabled: true,
                 asset_guid: Some(((93, 184, 34, 210, 77, 19, 68, 142, 155, 12, 201, 45, 88, 160, 7, 31))),
