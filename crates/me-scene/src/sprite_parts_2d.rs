@@ -1,7 +1,7 @@
 //! Shared 2D Sprite part selection, fixed-step queue and render publication.
 
 use bevy_ecs::prelude::*;
-use me_base::SpriteDrawMode;
+use me_base::{JointPose2D, SpriteDrawMode};
 use me_ecs::{ParentEntity, SceneRecordId};
 use me_render::{SpriteRenderer, SpriteSkin2D, SpriteSkinPose2D, sprite_assets::SpriteReference};
 use me_render::sprite_skin::{ExtractedSpriteSkin2D, ResolvedSpriteRig2D, SharedSpriteDraw2D, SharedSpriteSkeleton2D, SharedSpriteSkinMatrices2D, SpriteSkinMatrices2D};
@@ -82,7 +82,7 @@ type Parts = BTreeMap<u32, BTreeMap<u32, Result<Part, SpritePartFault2D>>>;
 
 #[derive(Clone)]
 struct Catalog {
-    joints: HashSet<u32>,
+    bind_poses: HashMap<u32, JointPose2D>,
     parts: Parts,
 }
 
@@ -366,10 +366,10 @@ impl SpritePartRuntime2D {
         }
     }
 
-    pub(crate) fn group_has_joint(world: &World, root: Entity, joint: u32) -> Option<bool> {
+    pub(crate) fn group_bind_poses(world: &World, root: Entity) -> Option<&HashMap<u32, JointPose2D>> {
         let id = world.get::<SceneRecordId>(root)?.0;
         let group = world.get_resource::<Self>()?.groups.get(&id)?;
-        Some(group.catalog.as_ref().ok()?.joints.contains(&joint))
+        Some(&group.catalog.as_ref().ok()?.bind_poses)
     }
 
     fn publish(&mut self, world: &mut World, fixed: bool) {
