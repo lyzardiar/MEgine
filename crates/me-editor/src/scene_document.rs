@@ -293,6 +293,7 @@ impl EditorState {
     }
 
     pub fn save_current_scene(&mut self, app: &mut App) {
+        if crate::scene_ik2d_overlay::finish(self, app, false) { return; }
         if self.is_playing {
             self.log("WARN", "Cannot save scene during Play Mode; exit Play Mode first");
             return;

@@ -196,6 +196,8 @@ pub(crate) fn render_app(state: &EditorState, author: &mut App, preview: &mut Op
     }
     me_scene::sprite_parts_2d::SpritePartRuntime2D::load_preview(&mut preview.world, &author.world);
     pose.apply_to_preview(&mut preview.world, &ids);
+    if let Some((entity, translation)) = crate::scene_ik2d_overlay::preview_translation(state)
+        && let Some(target) = ids.get(&entity.to_bits()) && let Some(mut transform) = preview.world.get_mut::<me_ecs::LocalTransform>(*target) { transform.translation = translation; }
     me_scene::sprite_parts_2d::SpritePartRuntime2D::refresh_pose(&mut preview.world);
     if let Some(pipeline) = author.world.get_resource::<me_render::RenderPipelineAsset>() {
         preview.world.insert_resource(pipeline.clone());

@@ -75,8 +75,8 @@ impl EditorState {
             }
         })
     }
-
     pub(crate) fn enter_play_mode_dispatching(&mut self, app: &mut App, mut run: impl FnMut(&mut Self, &mut App, PlayStartup) -> Result<(), me_script::ScriptSessionStartError>) -> f64 {
+        crate::scene_ik2d_overlay::finish(self, app, false);
         crate::canvas_layout_actions::aspect::cancel_ratio(self);
         if crate::canvas_layout_actions::aspect::picked(self) { self.close_menus(); }
         crate::inspector_graphic_effects::cancel(self);
@@ -368,8 +368,8 @@ impl EditorState {
             }
         }
     }
-
     pub fn undo(&mut self, app: &mut App) -> Option<String> {
+        if crate::scene_ik2d_overlay::finish(self, app, false) { return None; }
         crate::inspector_panel::line_renderer_2d::scene::cancel(self);
         crate::inspector_particle_3d::discard(self);
         crate::polygon_vertices::before_history(self);
@@ -401,6 +401,7 @@ impl EditorState {
         res
     }
     pub fn redo(&mut self, app: &mut App) -> Option<String> {
+        if crate::scene_ik2d_overlay::finish(self, app, false) { return None; }
         crate::inspector_panel::line_renderer_2d::scene::cancel(self);
         crate::inspector_particle_3d::discard(self);
         crate::polygon_vertices::before_history(self);
@@ -424,7 +425,6 @@ impl EditorState {
         if let Some(label) = &res { crate::inspector_panel::prefab::apply::history_published(self, label); }
         res
     }
-
     fn prefab_history_result<T>(&mut self, result: Result<T, me_scene::transaction::TxError>, action: &str) -> Option<T> {
         match result {
             Ok(value) => Some(value),
@@ -772,15 +772,15 @@ impl EditorState {
         audio::importer::invalidate_preview(self, app);
         let Some(e) = self.selected else { return };
         if self.is_playing && crate::physics_2d::has_physics(&app.world, e) { return; }
+        let ik_host = crate::scene_ik2d_overlay::host_for_deleted_target(self, app, e);
         let batch = TransactionBatch {
             label: "delete_entity".into(),
             ops: vec![SceneOp::Despawn { entity_bits: e.to_bits() }],
         };
         if self.commit_tx(app, batch).is_some() {
-            self.selected = None;
+            if let Some(host) = ik_host.filter(|&host| app.world.get_entity(host).is_ok()) { self.select_entity(Some(host), app); } else { self.selected = None; }
         }
     }
-
     pub fn edit_selected_transform(&mut self, app: &mut App, mut f: impl FnMut(&mut LocalTransform), label: &str) {
         let Some(e) = self.selected else { return };
         let Some(mut tr) = app.world.get::<LocalTransform>(e).copied() else { return };
