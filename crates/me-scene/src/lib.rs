@@ -83,6 +83,8 @@ pub use canvas_controls::{BoolValueBinding, DROPDOWN_MAX_OPTIONS, DropdownOption
 pub use me_ui::slider_math::{SliderDirection, SliderValues, normalize_slider};
 pub use canvas_navigation::{CanvasEntityBinding, NavigationMode, RuntimeCanvasEntityBinding, SerializedUiNavigation, UiNavigation};
 pub use control_bindings::{CanvasBindingError, CanvasBindingSlot, ScrollbarScrollTarget, apply_canvas_group_overrides, resolve_canvas_group_target, resolve_scrollbar_scroll_rect};
+pub use format::{SerializedSpriteIk2D, SerializedTwoBoneIkChain2D};
+pub use transaction::bind_sprite_ik_target;
 pub use format::{
     capture_scene_document, capture_scene_snapshot, instantiate_prefab, load_scene_bin, load_scene_ron,
     restore_scene_snapshot, save_scene_bin, save_scene_ron, EntityRecord, PrefabAsset,
@@ -121,6 +123,7 @@ impl Plugin for ScenePlugin {
         app.world.register_component::<UiDropZone>();
         app.world.register_component::<me_render::CameraFollow2D>();
         app.world.register_component::<me_render::TrailRenderer2D>();
+        app.world.register_component::<me_render::LineRenderer2D>();
         app.world.register_component::<me_render::SortingGroup>();
         use me_render::trail_2d::{TrailRenderer2D, TrailRuntime2D, prune_trail_history, sample_trails_fixed};
         app.add_systems(Stage::FixedUpdate, (me_ecs::propagate_transforms_system.run_if(any_with_component::<TrailRenderer2D>), sample_trails_fixed)

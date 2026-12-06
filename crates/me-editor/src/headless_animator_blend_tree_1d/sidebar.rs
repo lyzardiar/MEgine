@@ -2,13 +2,13 @@
 
 use super::{DIRECTIONAL_SCENES, Replay, SCENES, open, start};
 use me_scene::animation_2d::blend_tree_evidence::DirectionalReplay;
-use crate::{compositor::EditorCompositor, control_actions::handle_unity_command, controls::EditorInputController, inspector_anim2d as doc, keyboard::EditorKeyInput, state::EditorState, workspace};
+use crate::{compositor::EditorCompositor, control_actions::handle_unity_command, controls::EditorInputController, inspector_anim2d as doc, keyboard::EditorKeyInput, state::{EditorState, FocusPanel}, workspace};
 use me_app::App;
 use me_gpu::{GpuDevice, GpuDeviceConfig, OffscreenCaptureTarget};
 use me_ui::{DockNode, DockTab, UiTree, WidgetKind};
 use serde_json::{Value, json};
 use std::{fs, path::{Path, PathBuf}, sync::Arc};
-use winit::keyboard::KeyCode;
+use winit::keyboard::{KeyCode, ModifiersState};
 
 const FIXTURE: &str = "assets/animator-blend-tree-1d";
 const CONTROLLER: &str = "assets/animator-blend-tree-1d/Animations/BlendTree.controller.ron";
@@ -109,15 +109,8 @@ pub(super) fn run_directional(project: &Path, output: &Path) -> Result<(), Strin
         doc::key(KeyCode::KeyZ, true, &mut state, &mut app);
         if directional_tree(&state, &app)? != &previous { return Err("Undo did not restore the complete directional tree".into()); }
         capture.frame("directional-undo", &state, &mut app)?;
-        doc::edit_controller(&mut state, &mut app, |_, graph| {
-            let tree = graph.states[0].blend_tree_2d_directional.as_mut().unwrap();
-            let clip = &mut tree.directions[3].clip;
-            clip.path = clip.path.replace("/E.anim2d.ron", "/E-Long-Name-For-Checking-Directional-Sidebar-Truncation.anim2d.ron");
-        }).ok_or("missing directional Controller for long-label replay")?;
         let mut short = Capture::with_height(capture.gpu.clone(), capture.output.clone(), capture.sidebar_width, 300);
-        command("AnimBtDirClip_3", &mut state, &mut app)?;
-        key(&mut input, KeyCode::Escape, &mut state, &mut app);
-        short.frame("short-long-name", &state, &mut app)?;
+        directional_long_names(&mut short, &mut state, &mut app, &mut input).map_err(|error| format!("{width}px: {error}"))?;
         fs::write(root.join(&graph), original).map_err(|e| e.to_string())?;
         (state, app) = open_sidebar(&root, DIRECTIONAL_SCENES[0])?;
         let replay = Replay::Directional(DirectionalReplay::Weights);
@@ -160,6 +153,86 @@ fn check_direction(state: &EditorState, app: &App, row: usize, xy: [f32; 2]) -> 
     let direction = doc::controller(state, app).and_then(|controller| controller.states.first()?.blend_tree_2d_directional.as_ref()?.directions.get(row));
     direction.is_some_and(|child| [child.x, child.y] == xy && child.clip.path.ends_with("/E.anim2d.ron"))
         .then_some(()).ok_or_else(|| format!("expected direction E {xy:?} in row {row}"))
+}
+
+fn directional_long_names(capture: &mut Capture, state: &mut EditorState, app: &mut App, input: &mut EditorInputController) -> Result<(), String> {
+    const X: &str = "MoveX-Long-Speed-Parameter-For-Directional-Movement";
+    const Y: &str = "MoveY-Long-Speed-Parameter-For-Directional-Movement";
+    const CENTER: &str = "Center-Long-Name-For-Checking-Directional-Sidebar-Truncation-And-Full-Name-Wrapping-Across-The-Editor-Viewport";
+    const DIRECTION: &str = "E-Long-Name-For-Checking-Directional-Sidebar-Truncation";
+    doc::edit_controller(state, app, |_, graph| {
+        for name in [X, Y] {
+            graph.parameters.push(me_anim::controller::AnimatorParam { name: name.into(), value: me_anim::controller::AnimatorParamValue::Float(0.0) });
+        }
+        let tree = graph.states[0].blend_tree_2d_directional.as_mut().unwrap();
+        tree.parameter_x = X.into();
+        tree.parameter_y = Y.into();
+        let clip = tree.center.as_mut().unwrap();
+        clip.path = clip.path.replace("/C.anim2d.ron", &format!("/{CENTER}.anim2d.ron"));
+        let clip = &mut tree.directions[3].clip;
+        clip.path = clip.path.replace("/E.anim2d.ron", &format!("/{DIRECTION}.anim2d.ron"));
+    }).ok_or("missing directional Controller for long-label replay")?;
+    doc::blend::reset(state);
+    state.focus_panel = FocusPanel::Animator;
+    capture.layout(state, app);
+    let mut order = vec!["AnimBtMotion".into(), "AnimBtDirAxis_0".into(), "AnimBtDirAxis_1".into(), "AnimBtDirCenter".into(), "AnimBtDirClear".into()];
+    for row in 0..4 {
+        for field in ["Input_AnimBtDirX", "Input_AnimBtDirY", "AnimBtDirClip", "AnimBtDirRemove"] { order.push(format!("{field}_{row}")); }
+    }
+    order.push("AnimBtDirAdd".into());
+    for id in order {
+        key(input, KeyCode::Tab, state, app);
+        if state.animator2d.blend.focus() != Some(id.as_str()) { return Err(format!("Tab expected {id}, got {:?}", state.animator2d.blend.focus())); }
+        let (name, expected) = match id.as_str() {
+            "AnimBtDirAxis_0" => ("long-x", X),
+            "AnimBtDirAxis_1" => ("long-y", Y),
+            "AnimBtDirCenter" => ("long-center", CENTER),
+            "AnimBtDirClip_3" => ("short-long-name", DIRECTION),
+            _ => continue,
+        };
+        let scroll_before = state.animator2d.blend.scroll.get();
+        let frame = capture.frame(name, state, app)?;
+        check_tooltip(&frame, name, expected)?;
+        if id == "AnimBtDirCenter" && frame["tooltip"]["rect"][3].as_f64().unwrap_or_default() <= 22.0 { return Err("Center tooltip did not wrap to fit the viewport".into()); }
+        if id == "AnimBtDirClip_3" && state.animator2d.blend.scroll.get() <= scroll_before { return Err("long direction Clip did not scroll into view".into()); }
+        state.focus_panel = FocusPanel::Scene;
+        let tree = capture.layout(state, app);
+        if tree.iter().any(|(_, node)| node.name == "AnimBt::tooltip") { return Err("hover probe started with a tooltip already visible".into()); }
+        let rect = workspace::find_rect(&tree, &id).ok_or_else(|| format!("missing hover target {id}"))?;
+        let [x, y] = [rect.x + rect.width * 0.5, rect.y + rect.height * 0.5];
+        input.handle_cursor_moved(x, y, Some(&tree), state, app);
+        state.flush_game_pointer(app);
+        state.hovered = crate::controls::hover_name(&tree, x, y);
+        if state.hovered != id { return Err(format!("hover expected {id}, got {}", state.hovered)); }
+        let frame = capture.frame(&format!("{name}-hover"), state, app)?;
+        check_tooltip(&frame, &format!("{id} hover"), expected)?;
+        state.hovered.clear();
+        state.focus_panel = FocusPanel::Animator;
+    }
+    input.modifiers = ModifiersState::SHIFT;
+    key(input, KeyCode::Tab, state, app);
+    if state.animator2d.blend.focus() != Some("AnimBtDirRemove_3") { return Err("Shift+Tab did not return from Add Direction to Delete".into()); }
+    key(input, KeyCode::Tab, state, app);
+    input.modifiers = ModifiersState::empty();
+    if state.animator2d.blend.focus() != Some("AnimBtDirClip_3") { return Err("Shift+Tab did not return from Delete to Clip".into()); }
+    key(input, KeyCode::Tab, state, app);
+    let history = doc::controller_history_lengths(state).ok_or("missing Controller before Delete")?;
+    let previous = directional_tree(state, app)?.clone();
+    key(input, KeyCode::Enter, state, app);
+    let frame = capture.frame("long-name-deleted", state, app)?;
+    if frame["focus"] != "Input_AnimBtDirX_2" || directional_tree(state, app)?.directions != previous.directions[..3]
+        || doc::controller_history_lengths(state) != Some((history.0 + 1, 0)) { return Err("Delete did not remove the focused row in one checkpoint and focus its neighbor".into()); }
+    doc::key(KeyCode::KeyZ, true, state, app);
+    if directional_tree(state, app)? != &previous { return Err("Undo did not restore the deleted direction".into()); }
+    Ok(())
+}
+
+fn check_tooltip(frame: &Value, trigger: &str, expected: &str) -> Result<(), String> {
+    let tip = &frame["tooltip"];
+    if tip["node"] != "AnimBt::tooltip" || tip["text"] != expected || tip["ellipsis"] != false || tip["visible"] != true || tip["hit_test_transparent"] != true {
+        return Err(format!("{trigger}: expected a visible full-name tooltip {expected:?}, got {tip}"));
+    }
+    Ok(())
 }
 
 fn copy_fixture(source: &Path, target: &Path) -> std::io::Result<()> {
@@ -316,8 +389,12 @@ impl Capture {
         Self { gpu, compositor, target, output, sidebar_width, size }
     }
 
+    fn layout(&self, state: &EditorState, app: &mut App) -> UiTree {
+        workspace::layout_published_workspace(app, state, self.sidebar_width as f32 / 0.48, self.size[1] as f32)
+    }
+
     fn frame(&mut self, name: &str, state: &EditorState, app: &mut App) -> Result<Value, String> {
-        let tree = workspace::layout_published_workspace(app, state, self.sidebar_width as f32 / 0.48, self.size[1] as f32);
+        let tree = self.layout(state, app);
         let sidebar = workspace::find_rect(&tree, "AnimatorSidebar").ok_or("missing Animator sidebar")?;
         if (sidebar.width - self.sidebar_width as f32).abs() > 0.02 { return Err(format!("unexpected sidebar width {}", sidebar.width)); }
         let paint = self.compositor.collect_ui_paint(&tree);
@@ -325,7 +402,16 @@ impl Capture {
         let pixels = self.target.readback_rgba8(&self.gpu).map_err(|e| e.to_string())?;
         image::RgbaImage::from_raw(self.size[0], self.size[1], pixels).ok_or("invalid offscreen buffer")?
             .save(self.output.join(format!("{name}.png"))).map_err(|e| e.to_string())?;
-        let report = json!({"sidebar_width": sidebar.width, "focus": state.animator2d.blend.focus(),
+        let tooltip = tree.iter().find_map(|(_, node)| {
+            let WidgetKind::Label { text, .. } = &node.kind else { return None };
+            if node.name != "AnimBt::tooltip" { return None; }
+            let rect = node.computed_rect;
+            let visible = rect.x >= 0.0 && rect.y >= 0.0 && rect.width > 0.0 && rect.height > 0.0
+                && rect.x + rect.width <= self.size[0] as f32 && rect.y + rect.height <= self.size[1] as f32;
+            Some(json!({"node": node.name, "text": text, "visible": visible, "ellipsis": node.style.ellipsis, "hit_test_transparent": node.style.hit_test_transparent,
+                "rect": [rect.x, rect.y, rect.width, rect.height]}))
+        });
+        let report = json!({"sidebar_width": sidebar.width, "focus": state.animator2d.blend.focus(), "hovered": state.hovered, "tooltip": tooltip,
             "error": state.animator2d.blend.issue(), "picker": state.canvas_picker,
             "scroll": state.animator2d.blend.scroll.get(), "labels": labels(&tree)});
         fs::write(self.output.join(format!("{name}.json")), serde_json::to_vec_pretty(&report).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;

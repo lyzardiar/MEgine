@@ -1,5 +1,5 @@
 use super::{TxError, rebind_entity};
-use crate::format::{EntityRecord, SCENE_SCHEMA_VERSION, capture_scene_snapshot, spawn_records};
+use crate::format::{EntityRecord, SCENE_SCHEMA_VERSION, SceneFormatError, capture_scene_snapshot, spawn_records, validate_line_renderers};
 use crate::{AnimationTarget2D, CanvasCameraBinding, CanvasEntityBinding, prefab_instance::{allocate_instance_ids, copy_prefab_links, is_linked_root}, record_keys::{assign_document_ids, record_id}};
 use bevy_ecs::{prelude::*, world::WorldId};
 use me_base::Vec3;
@@ -107,6 +107,16 @@ pub fn capture_scene_subtree(world: &mut World, root: Entity) -> Option<SceneSub
                 external_binding_ids.insert(id, record_id(world, target));
             }
         }
+        if let Some(ik) = &record.sprite_ik_2d {
+            for chain in &ik.solvers {
+                if let me_render::SerializedIkTargetBinding::Entity(id) = chain.target
+                    && !ids.contains(&id) && let Some(target) = Entity::try_from_bits(id)
+                {
+                    external_targets.insert(id, target);
+                    external_binding_ids.insert(id, record_id(world, target));
+                }
+            }
+        }
         for field in record.scripts.iter().flat_map(|slot| &slot.fields) {
             if let ScriptFieldValue::EntityRef(ScriptEntityRef::Entity(id)) = field.value
                 && !ids.contains(&id) && let Some(target) = Entity::try_from_bits(id)
@@ -151,10 +161,15 @@ impl SceneSubtree {
 
     pub(super) fn len(&self) -> usize { self.records.len() }
 
+    pub(super) fn validate_line_renderers(&self) -> Result<(), SceneFormatError> {
+        validate_line_renderers(&self.records)
+    }
+
     pub(super) fn spawn(&self, world: &mut World, parent: Option<Entity>, root_offset: [f32; 3]) -> Result<Vec<Entity>, TxError> {
         if let Some(parent) = parent && world.get_entity(parent).is_err() {
             return Err(TxError::UnknownEntity(parent.to_bits()));
         }
+        self.validate_line_renderers()?;
         let same_world = self.source_world == world.id();
         let particle_bindings = self.records.iter().any(crate::particle_references::has_slots);
         if particle_bindings && !same_world

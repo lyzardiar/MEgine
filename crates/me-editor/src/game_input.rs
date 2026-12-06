@@ -236,6 +236,7 @@ impl EditorState {
         crate::physics_2d::report_diagnostics(self, app);
         crate::inspector_components::physics_3d::report_diagnostics(self, app);
         crate::polygon_vertices::reconcile(self, app);
+        crate::inspector_panel::line_renderer_2d::scene::reconcile(self, app);
     }
 
     pub(crate) fn remember_game_view(&mut self, viewport: CanvasViewport) -> bool {

@@ -1,0 +1,6 @@
+(schema_version: 33, name: "EC-08 legacy override", base: (path: "legacy.prefab.ron"),
+ patches: [(source_entity_id: 91, fields: [
+  (key: "collider_2d.shape", op: Set(Ball(radius: 0.5))),
+  (key: "collider_2d.offset", op: Set((-0.125, 0.5))),
+ ])],
+)

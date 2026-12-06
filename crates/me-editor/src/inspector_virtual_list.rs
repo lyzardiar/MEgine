@@ -13,7 +13,7 @@ use me_app::App;
 use me_ecs::Entity;
 use me_scene::{CanvasEntityBinding, RectTransform, RuntimeCanvasEntityBinding, SceneActive, SceneName, UiVirtualList, VirtualListRowBinding};
 use me_ui::icons::lucide as ic;
-use me_ui::{FontKind, UiNodeId, UiStyle, UiTree, WidgetKind};
+use me_ui::{Align, FontKind, UiNodeId, UiStyle, UiTree, WidgetKind};
 pub(crate) use status::{diagnose, effective_count, metrics, primary_owner, template_details, text_children, viewport};
 
 const TEMPLATE_COLOR: [f32; 4] = rgba(0xD2A8FFFF);
@@ -92,7 +92,7 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
     form.buttons(&[("Btn_VListCount0", "0", true), ("Btn_VListCount3", "3", true), ("Btn_VListCount20", "20", true), ("Btn_VListCount10k", "10k", true)]);
     form.number(value, 7);
     form.number(value, 8);
-    form.telemetry(e, value, issue.is_none());
+    form.telemetry(e, value, issue.is_none(), width >= 260.0);
     form.caption("VListBindTitle", "On Bind Row", pk::TEXT);
     let format = matches!(value.on_bind_row, VirtualListRowBinding::FormatChildText { .. });
     let row = form.row("VListBindModeRow", 24.0);
@@ -244,7 +244,7 @@ impl Form<'_> {
             .is_some_and(|(entity, name, time)| *entity == owner && name == id && time.elapsed().as_secs_f32() < seconds))
     }
 
-    fn telemetry(&mut self, owner: Entity, value: &UiVirtualList, healthy: bool) {
+    fn telemetry(&mut self, owner: Entity, value: &UiVirtualList, healthy: bool, wide: bool) {
         let height = self.state.canvas_controls.frame.borrow().as_ref().and_then(|frame| viewport(&self.app.world, owner, value).and_then(|e| frame.node(e))).map(|node| node.local_rect.size().y);
         let height = height.or_else(|| self.app.world.get::<RectTransform>(owner).map(|r| r.size_delta[1])).unwrap_or(0.0).max(0.0);
         let world = &self.app.world;
@@ -260,7 +260,25 @@ impl Form<'_> {
         let card = self.tree.spawn("VListTelemetryCard", WidgetKind::Panel, UiStyle { fill_color: rgba(0x1B2430FF), gap: 2.0, corner_radius: 4.0, flex_shrink: 0.0, ..Default::default() });
         self.tree.add_child(self.body, card);
         if count == 0 {
-            self.caption_in(card, "VListTelemetryCard::empty", "Empty List · 0 items · scroll Y 1.000000", rgba(0x95AFC0FF), self.width);
+            let free = live.map_or(0, |live| live.pooled_inactive_count);
+            let summary = format!("Empty State (N = 0) · Content H = 0.0 px · 0 Active / {free} Free Pooled");
+            let edit_mode = !self.state.is_playing;
+            let inline = edit_mode && wide;
+            let button_width = 120.0_f32.min(self.width);
+            let row = edit_mode.then(|| kit::row(self.tree, "VListTelemetryCard::empty_row", 24.0, 4.0, [0.0; 2]));
+            let summary_parent = if let Some(row) = row.filter(|_| inline) {
+                self.tree.get_mut(row).unwrap().style.height = None;
+                self.tree.add_child(card, row);
+                row
+            } else { card };
+            self.caption_in(summary_parent, "Lbl_VListEmptyBanner", &summary, rgba(0x95AFC0FF), if inline { self.width - button_width - 4.0 } else { self.width });
+            if let Some(row) = row {
+                if !inline {
+                    self.tree.get_mut(row).unwrap().style.justify = Some(Align::End);
+                    self.tree.add_child(card, row);
+                }
+                self.button(row, "Btn_VListSetDemoRows", "Set 20 Demo Rows", Some(button_width), true);
+            }
         }
         if let Some(live) = live {
             let revision = world.get::<me_scene::VirtualListRuntimeData>(owner).map_or(0, |data| data.data_revision);
