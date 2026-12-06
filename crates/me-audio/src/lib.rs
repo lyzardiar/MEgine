@@ -3,6 +3,7 @@
 mod decoder;
 mod engine;
 mod headless_backend;
+mod listener;
 mod mixer_graph;
 mod mixer_session;
 mod mixer_snapshot;
@@ -22,6 +23,7 @@ pub use me_project::audio_mixer::{MixerGroupId, MixerGroupRef, MixerSnapshotId};
 pub use mixer_graph::AudioDeviceStatus;
 pub use mixer_snapshot::MixerCurve;
 pub use residency::AudioFileClip;
+pub use listener::{ListenerCandidate, ListenerFrame, listener_pose, resolve_active_listener};
 pub use scene::{AudioPlugin, AudioVoiceCommand, ListenerTelemetry, begin_play_session, end_play_session, stop_all_scene_voices, sync_audio_sources_system};
 pub use streaming::{COMPRESSED_SLOT_BUDGET_BYTES, STREAM_CHUNK_FRAMES, STREAM_POOL_BUDGET_BYTES, STREAM_READAHEAD_BYTES, STREAM_RING_CAPACITY_FRAMES, STREAM_SLOT_BUDGET_BYTES, STREAM_VOICE_LIMIT};
 pub use voice::{AudioEngine, AudioStats, VOICE_LIMIT};
@@ -174,8 +176,16 @@ impl VoiceParams {
     }
 }
 
-#[derive(Component, Clone, Copy, Debug, Default)]
-pub struct AudioListener;
+#[derive(Component, Clone, Copy, Debug)]
+pub struct AudioListener { pub enabled: bool }
+
+impl Default for AudioListener {
+    fn default() -> Self { Self { enabled: true } }
+}
+
+/// Enabled listener used by existing presence-only scene and transaction constructors.
+#[allow(non_upper_case_globals)]
+pub const AudioListener: AudioListener = AudioListener { enabled: true };
 
 #[derive(Component, Clone, Debug, PartialEq)]
 pub struct AudioSource {
@@ -205,6 +215,16 @@ impl Default for AudioSource {
     }
 }
 
+impl AudioSource {
+    pub fn effective_gain_pan(&self, listener: &ListenerTelemetry, position: Vec3) -> (f32, f32) {
+        let volume = sanitize_gain(self.volume);
+        if !self.spatial { return (volume, 0.0); }
+        let (gain, pan) = evaluate_source_spatial(listener.position, listener.right, position, self.min_distance, self.max_distance);
+        let gain = gain * volume;
+        (if linear_to_decibels(gain) <= -60.0 { 0.0 } else { gain }, pan)
+    }
+}
+
 #[inline]
 pub fn linear_to_decibels(linear: f32) -> f32 {
     if linear <= 1e-4 { -80.0 } else { 20.0 * linear.log10() }
@@ -227,6 +247,16 @@ pub fn compute_spatial_gain_pan(listener_pos: Vec3, listener_right: Vec3, source
     let gain = if dist <= min_d { 1.0 } else if dist >= max_d { 0.0 } else { 1.0 - (dist - min_d) / (max_d - min_d) };
     let pan = if dist > 1e-4 { (delta / dist).dot(listener_right.normalize_or_zero()).clamp(-1.0, 1.0) } else { 0.0 };
     (gain, pan)
+}
+
+pub fn evaluate_source_spatial(listener_pos: Vec3, listener_right: Vec3, source_pos: Vec3, min_dist: f32, max_dist: f32) -> (f32, f32) {
+    let listener_pos = if listener_pos.is_finite() { listener_pos } else { Vec3::ZERO };
+    let source_pos = if source_pos.is_finite() { source_pos } else { listener_pos };
+    let min_dist = if min_dist.is_finite() { min_dist.clamp(0.01, 100_000.0) } else { 1.0 };
+    let lower_max = min_dist + 0.01;
+    let max_dist = if max_dist.is_finite() { max_dist.clamp(lower_max, 100_000.01) } else { 40.0_f32.max(lower_max) };
+    let (gain, pan) = compute_spatial_gain_pan(listener_pos, listener_right, source_pos, min_dist, max_dist);
+    (gain, if pan.is_finite() { pan } else { 0.0 })
 }
 
 pub fn generate_sine_clip(freq_hz: f32, duration_sec: f32, sample_rate: u32) -> StaticSoundData {

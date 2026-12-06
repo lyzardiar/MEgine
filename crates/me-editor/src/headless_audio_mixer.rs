@@ -23,8 +23,14 @@ mod capture;
 mod stream;
 #[path = "headless_audio_mixer_ui.rs"]
 mod ui;
+#[path = "headless_audio_mixer_window_frames.rs"]
+mod window_frames;
 
 pub(crate) fn run_if_requested(args: &[String]) -> Option<Result> {
+    let capture_frames = args.iter().any(|arg| arg == "--capture-audio-mixer-frames");
+    if capture_frames && !args.iter().any(|arg| arg == "--verify-audio-mixer") {
+        return Some(Err("--capture-audio-mixer-frames requires --nographics --verify-audio-mixer <dir>".into()));
+    }
     let index = args.iter().position(|arg| arg == "--verify-audio-mixer")?;
     Some((|| {
         require(args.iter().any(|arg| arg == "--nographics"), "--verify-audio-mixer requires --nographics")?;
@@ -33,11 +39,11 @@ pub(crate) fn run_if_requested(args: &[String]) -> Option<Result> {
             .map(PathBuf::from).unwrap_or_else(|| "assets/audio-mixer-snapshots".into());
         let output = PathBuf::from(output);
         std::thread::Builder::new().name("audio-mixer-verification".into()).stack_size(8 * 1024 * 1024)
-            .spawn(move || verify(&project, &output)).map_err(err)?.join().map_err(|_| "mixer probe panicked")?
+            .spawn(move || verify(&project, &output, capture_frames)).map_err(err)?.join().map_err(|_| "mixer probe panicked")?
     })())
 }
 
-fn verify(project: &Path, output: &Path) -> Result {
+fn verify(project: &Path, output: &Path, capture_frames: bool) -> Result {
     let output = std::path::absolute(output).map_err(err)?;
     let allowed = std::path::absolute("tmp/docs-artifacts").map_err(err)?;
     require(output.starts_with(&allowed) && !output.components().any(|component| component == std::path::Component::ParentDir), "output must be within tmp/docs-artifacts")?;
@@ -58,7 +64,7 @@ fn verify(project: &Path, output: &Path) -> Result {
         ("AMX-04", Editor::orphan), ("AMX-05", Editor::transport), ("AMX-08", Editor::stream),
         ("AMX-01", Editor::graph), ("AMX-02", Editor::faders), ("AMX-03", Editor::gates),
         ("AMX-06", Editor::snapshots), ("AMX-07", Editor::interrupt), ("AMX-09", Editor::restore),
-        ("AMX-10", Editor::blocked), ("AMX-11", Editor::layout),
+        ("AMX-10", Editor::blocked), ("AMX-11", if capture_frames { Editor::layout_with_frames } else { Editor::layout }),
     ];
     let mut checks = serde_json::Map::new();
     let mut failures = 0;

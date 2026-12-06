@@ -259,7 +259,7 @@ fn build_no_camera_card(tree: &mut UiTree, state: &EditorState, pane_w: f32, are
     warning
 }
 
-fn build_vp_breadcrumb(tree: &mut UiTree, state: &EditorState, width: f32) -> UiNodeId {
+pub(crate) fn build_vp_breadcrumb(tree: &mut UiTree, state: &EditorState, width: f32) -> UiNodeId {
     let crumb = kit::row(tree, "SceneBreadcrumb", CRUMB_H, 5.0, [14.0, 8.0]);
     let path = if state.scene_is_2d {
         let label = if width < SCENE_STACKED_W { "● Clip" } else { "● Mask Clip" };

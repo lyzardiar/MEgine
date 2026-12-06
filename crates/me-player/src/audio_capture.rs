@@ -6,6 +6,8 @@ use me_audio::{AudioDeviceStatus, MOCK_SAMPLE_RATE};
 use me_project::{Project, Role, SceneLocation, StagingDir};
 use std::{fs, io::{BufWriter, Write}, path::Path};
 
+mod trace;
+
 const STEP_FRAMES: usize = (MOCK_SAMPLE_RATE / 60) as usize;
 const CHANNELS: usize = 2;
 const FRAME_BYTES: usize = CHANNELS * size_of::<f32>();
@@ -32,8 +34,9 @@ pub(crate) fn resolve_scene(project: &Project, requested: Option<&Path>) -> me_p
     project.scene(requested, Role::Player, true)
 }
 
-pub(crate) fn run(app: &mut App, project: &Path, script_entry: Option<String>, output: &Path, steps: u32) -> Result<(), String> {
+pub(crate) fn run(app: &mut App, project: &Path, script_entry: Option<String>, output: &Path, steps: u32, trace: Option<(&Path, &Path)>) -> Result<(), String> {
     let header = wav_header(steps)?;
+    let trace = trace.map(|(input, report)| trace::CaptureTrace::load(input, report, steps)).transpose()?;
     if engine(&app.world).device_status() != AudioDeviceStatus::Headless {
         return Err("audio capture requires the headless audio backend".into());
     }
@@ -43,6 +46,7 @@ pub(crate) fn run(app: &mut App, project: &Path, script_entry: Option<String>, o
     AnimationRuntime2D::begin(&mut app.world, assets);
     AnimationRuntime2D::dispatch_initial_events(&mut app.world);
     me_scene::camera_follow_2d::begin_play_camera_follow_2d(&mut app.world);
+    let mut trace = trace.map(|trace| trace.begin(&mut app.world)).transpose()?;
 
     create_output_parent(output)?;
     let parent = output.parent().filter(|path| !path.as_os_str().is_empty()).unwrap_or(Path::new("."));
@@ -55,11 +59,13 @@ pub(crate) fn run(app: &mut App, project: &Path, script_entry: Option<String>, o
     let mut pcm = [0.0_f32; (STEP_FRAMES + 1) * CHANNELS];
     let mut bytes = [0_u8; STEP_FRAMES * FRAME_BYTES];
     for step in 1..=steps {
+        if let Some(trace) = &trace { trace.apply(&mut app.world, step)?; }
         app.tick_fixed_once();
         let frames = engine_mut(&mut app.world).drain_mock_capture(&mut pcm);
         if frames != STEP_FRAMES {
             return Err(format!("audio capture step {step}: expected {STEP_FRAMES} frames, got {frames}"));
         }
+        if let Some(trace) = &mut trace { trace.record(&app.world, step, &pcm)?; }
         for (sample, target) in pcm.iter().zip(bytes.chunks_exact_mut(size_of::<f32>())) {
             target.copy_from_slice(&sample.to_le_bytes());
         }
@@ -67,7 +73,10 @@ pub(crate) fn run(app: &mut App, project: &Path, script_entry: Option<String>, o
     }
     writer.flush().map_err(map_io)?;
     drop(writer);
-    fs::rename(&wav, output).map_err(map_io)
+    let report = trace.map(trace::TraceWriter::finish).transpose()?;
+    fs::rename(&wav, output).map_err(map_io)?;
+    if let Some(report) = report { report.publish()?; }
+    Ok(())
 }
 
 fn wav_header(steps: u32) -> Result<[u8; 44], String> {
