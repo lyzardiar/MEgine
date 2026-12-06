@@ -53,3 +53,10 @@
 - WebGPU 与 Android：配置引擎目录的 Web 构建诊断退出 4，缺 `wasm-bindgen-cli 0.2.130`；配置现有 SDK 的 Android 构建诊断退出 4，现有 Java 11，要求 JDK 17–21。诊断引擎目录是当时工作树，不等同候选源码；未产出平台包，浏览器采样、自环、APK 索引和后台挂起／恢复首帧均未执行。后台 Android 模拟器曾成功启动，不能替代 APK 验收。命令与环境详见 `docs/test-records/subtask_29a1b21c.md`。
 - 判定：缺少空闲资源实测、完整旧档行为、非法步号及两平台正向包和运行证据，本轮不放行 `task_e0a87178`；交制作人安排修复探针、补齐构建环境并复验。保留此前 3ab8d0f 失败记录。
 - 本次重新提交 `cargo test --locked --offline -p me-scene render_texture_v57_ron_and_bin_use_public_loaders -q --lib`；受管队列等待超过 4 分钟仍未启动测试，取消后退出 1，无测试结果。需队列可用时重跑；即使源码测试通过，也不能替代候选运行时旧 Sprite 与主相机观测。
+
+## 30f0c9b 修复合入后 Release 构建回执
+
+- 重新获取 `origin/rewrite/v2`，主干为 `30f0c9b1fcad1f75f97591a46b7e32b4d87978fb`；`git merge-base --is-ancestor f1732974f595c1a0a3ed3361e9c61aa3fbd7ad3a origin/rewrite/v2` 退出 0。工作树 `130365afd2bed06223c95bf40a04d92e120b341e` 相对该主干仅有本任务及子单 5 个验收文档差异，源码及锁文件一致。未发现主干 SHA 对应共享清单，未复用其他 SHA 的二进制。
+- 修复单 `docs/test-records/task_50e90d26.md` 定向开发构建回执：池扫描前后均 0 B / 0 槽，活动正对照 524288 B / 1 槽；合法步 0 生成附件，非法步 5 报范围错误且无文件。复算 `G:/work/github/MEgine/tmp/docs-artifacts/task_50e90d26/probe/pool-usage.json` SHA-256 `f1e50d86e9a348f0edabeed5c38c203ddcb5c82f21743e98d7fe80a4b849f25f`，`replay-steps.json` SHA-256 `5894681a61c0b07a5c92c80edf3b4beab59cd5b20ca52bb0361efacd63063061`，均一致；这不是冻结 Release 验收。
+- 使用共享 target 和受管 cargo 执行 `cargo build --release --locked --offline -p me-editor -p me-player -p me-cli --bins --message-format=short`，退出 1：`crates/me-scene/src/edge_collider_2d_probe/archive.rs:2:110: error[E0432]: unresolved import crate::format::SCENE_BIN_MAGIC`。`crates/me-scene/src/format.rs:122` 将该导出限制为 `#[cfg(test)]`，但 `crates/me-scene/src/lib.rs:68` 的探针模块在正常构建中启用，导致非测试构建无法导入。请修复主干后重跑同命令；不得将旧产物作为本轮候选。
+- 三端候选、指纹及本轮 12 对画面、Stop、旧档、空闲池、构建闭包、WebGPU 和 Android 均未产生新实测结果；保留上文 3ab8d0f 失败及 a00cbf1 历史回执。`task_e0a87178` 暂不放行。
