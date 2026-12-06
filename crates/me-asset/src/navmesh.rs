@@ -94,15 +94,15 @@ impl NavMeshAssetIndex {
             Some(meta) => meta.as_ref().map_err(Clone::clone)?,
             None => return Err(NavMeshAssetError::CorruptNavMesh(format!("{path}: missing sidecar"))),
         };
-        if self.by_guid[&meta.guid].len() != 1 { return Err(duplicate()); }
+        if self.by_guid[&meta.guid].len() != 1 { return Err(duplicate(meta.guid)); }
         Ok(Some(NavMeshAssetSource { guid: meta.guid, path, guid_fallback, binary, sidecar: sidecar.clone() }))
     }
 
     fn binding_path(&self, guid: Option<AssetGuid>, path: &str) -> Result<(String, bool), NavMeshAssetError> {
-        if let Some(paths) = guid.and_then(|guid| self.by_guid.get(&guid)) {
+        if let Some(guid) = guid && let Some(paths) = self.by_guid.get(&guid) {
             return match paths.as_slice() {
                 [only] => Ok((only.clone(), false)),
-                _ => Err(duplicate()),
+                _ => Err(duplicate(guid)),
             };
         }
         if path.is_empty() { return Err(NavMeshAssetError::MissingAsset(guid.map_or_else(String::new, |guid| guid.to_string()))); }
@@ -130,7 +130,7 @@ impl NavMeshAssetIndex {
     }
 }
 
-fn duplicate() -> NavMeshAssetError { NavMeshAssetError::CorruptNavMesh("duplicate NavMesh3D AssetGuid".into()) }
+fn duplicate(guid: AssetGuid) -> NavMeshAssetError { NavMeshAssetError::CorruptNavMesh(format!("duplicate NavMesh3D AssetGuid {guid}")) }
 
 fn parse_meta(path: &str, bytes: &[u8]) -> Result<AssetMeta, NavMeshAssetError> {
     let text = std::str::from_utf8(bytes).map_err(|error| NavMeshAssetError::CorruptNavMesh(format!("{path}.meta: {error}")))?;
