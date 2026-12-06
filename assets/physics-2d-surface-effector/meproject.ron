@@ -1,0 +1,1 @@
+(name: "Physics 2D Surface Effector", engine_version: "2.0.0-alpha.0", template: Some(Canvas2D), startup_scene: "assets/scenes/Main.mscene.ron")
