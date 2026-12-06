@@ -43,6 +43,10 @@
 
 退修优先级：P1 处理双端 F06/F29/F32 事件到脚本的回放路径、Editor 万行运行前置以及组合探针栈溢出。三者分别阻断正式逐帧对账、归档与中途 Stop、以及作者门禁。P2 跟进 Editor F19 画幅、旧输入清焦点及行内同槽跟焦。复验仍使用原始双端夹具和完整报告，补跑三次 `RowIdentityStale`、F30/F33 释放与全扫终点。
 
+### 跨包证据复用范围
+
+`git diff --quiet 318231b 98757a0 -- Cargo.toml Cargo.lock crates/me-ui crates/me-ui-bridge crates/me-scene/src/format.rs crates/me-scene/src/format crates/me-script assets/canvas-virtual-list scripts/collect-canvas-virtual-list.py scripts/verify-canvas-virtual-list.py` 退出 0。对应算法、桥接、格式和脚本用例沿用首轮及子 QA 已实测回执。重复提交的源级补跑在构建队列取得执行权前取消。源级结果的归属见下文 `318231b` 和 `90102ca`；`98757a0` 的正式双端门禁及旧控件回归均已重新执行。
+
 ### `98757a0` 同候选渲染纹理交接
 
 Editor 的 `--nographics --verify-camera-render-texture` 退出 0，7 组作者检查与 9 状态 × 2 分辨率运行检查通过。Player 两档各六个合法状态退出 0。S2-5 两档均退出 1，报告 `MissingRenderTexture`，无 PNG。全画幅对账退出 0，12/12 像素完全相等，`MAE_RGB=0`、`MaxChannelDiff=0`。生成的 7 个 Player 临时工程已清理，留存报告及下游取证用的画面与复现参数。
