@@ -7335,7 +7335,7 @@ HI-03／04 执行 `crew-build -- python -B tmp/docs-artifacts/hub-release-retest
 
 ## Editor 性能恢复 · 原生桌面门禁（`task_995926b9`）
 
-- **验收前置未通过，性能签收挂起。** 复核主干 `b43fe1c22e9ad9c53d5650db7bb686a271223950`，尚无针对 MIYU 现场症状的已合入修复回执。复算既有 MIYU 前台逐帧记录为 21 帧、1.1640 FPS，p95 906.3752 ms。Scene／Game 修复后原生复测各 0 轮。待确认修复合入后按同一源码冻结 Editor／Player／CLI，复用 MIYU 同场景正常样本的波动范围验收。[任务记录](test-records/task_995926b9.md) · [原始逐帧证据](../tmp/docs-artifacts/task_7eeea119/miyu-after-click-present.csv) · [复算回执](../tmp/docs-artifacts/task_995926b9/historical-present-recheck.json)
+- **修复已合入，Release 已冻结，MIYU 原生门禁尚未签收。** 修复候选 `6a98d434785f7a71af7fd8e700235fa6953c5486` 覆盖 `3d0f5eb` 与 `74cd253`，三端哈希均与清单一致。两版 Editor 的 Scene／Game 离屏 PNG 同视口逐字节一致，本地化回放失败 0。冻结 Player 离屏、CLI 启动均退出 0。历史 MIYU 前台样本为 21 帧、1.1640 FPS、p95 906.3752 ms。MIYU 会话在线且 PresentMon／WPR 可用，三次查询均无可附加的 Editor。两版 Scene／Game 原生复测均为 0/3 轮，无本次逐帧 Present 和同窗 CPU 栈。保留历史问题及原机人工复审。[任务记录](test-records/task_995926b9.md) · [原始逐帧证据](../tmp/docs-artifacts/task_7eeea119/miyu-after-click-present.csv) · [复算回执](../tmp/docs-artifacts/task_995926b9/historical-present-recheck.json)
 
 ## 第 3 轮｜混音、本地化与渲染纹理共享 Release
 
