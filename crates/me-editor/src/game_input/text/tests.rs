@@ -330,7 +330,9 @@ fn game_canvas_focus_step_advances_repeat_once_by_fixed_dt() {
 }
 
 #[test]
-fn game_canvas_reverse_tab_fixed_steps_and_lifecycle_replay() {
+fn game_canvas_reverse_tab_fixed_steps_and_lifecycle_replay() { reverse_tab_fixed_steps_and_lifecycle_replay(); }
+
+pub(crate) fn reverse_tab_fixed_steps_and_lifecycle_replay() {
     use crate::tool_state::frame_debugger_actions::Status;
     use me_platform::action_model::ConflictPolicy;
     let mut editor = Editor::new();
