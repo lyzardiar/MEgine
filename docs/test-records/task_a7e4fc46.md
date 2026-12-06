@@ -148,3 +148,36 @@ Editor 退出 0，AMX-01～11 全通过。独立对账退出 0，MX-01～08 全�
 | USB 热插拔 | 未执行。需要在原生播放中拔出并插回物理 USB 音频设备，记录恢复及可闻中断。 |
 | 蓝牙断开与重连 | 未执行。需要可控的已配对设备，在原生播放中断开并重连。 |
 | 原生拖拽停靠与 DPI | 未执行。需要获准的原生会话和指针输入，验证拖至 200 px 与 DPI 切换。无头已覆盖 200 px 停靠几何、命中和焦点。 |
+
+## 批次冻结候选复审 a00cbf1
+
+保留 6ded70d、b5fe9e5、a699442 的原判定与生产证据。本轮正式结论归属 task_8991cd35 签发的 Windows x64 MSVC Release `a00cbf10e2b47b2e2e0eb1d5d56541ea55c8624e`。`git merge-base --is-ancestor 82ccc55 a00cbf1` 退出 0。共享候选清单与 Editor、Player、CLI 的 SHA-256 均已复算，与 QA 签发记录一致。清单 SHA-256 为 `b883ce7841e8b6d5b77d4809b3c2ab0b7b2da5cf6e5ecd4d421afb80d0fe33b4`，Editor 为 `fb5ee70bbca45d143bc2c8e0ea2cd2fc789049a3b10f75f43e270b4ee8363288`。历史 §1～5 完整矩阵继续按上文版本归档。
+
+共享根为 `G:/work/github/MEgine/tmp`，清单位于 `shared-release-candidates/a00cbf1/candidate.json`，下表产物相对 `docs-artifacts/task_8991cd35/a00cbf1/mixer/`。同候选 AMX-01～11 退出 0，报告 `editor/audio-mixer-editor.json` SHA-256 为 `243e58170a0d008f3b44c265525b5add46d98868efc61e6605cea763201b1646`，8 张整窗均位于 `editor/amx-11-frames/`。
+
+| 项目 | 复审判定 |
+| --- | --- |
+| 三档整窗及字形 | 560 px 纵条、300 px 横行、200 px 双子行通过。三档各 60／45／42 个按钮，边界、零重叠、中心命中及裁切后的焦点显露通过。200 px 的 184 px 净宽与 Inspector 9 个按钮通过。抽检 `mixer-200.png`，5 个 M、5 个 S、1 个 ▶ 可辨，AMX-11 原始绘制回执确认 11 个完整字形 quad。原图 SHA-256 为 `bd1e3d4c3d2496b3521462a90cc728885ad158ef3da9ad9202b0255d2b2cc3b2`。 |
+| V1 | 200 px Inspector 的孤儿长名换行、Master 回退说明、Relink／Reset 和拾取列表通过。筛选 Weapons 后 Space 绑定，恢复焦点；路由读数为 Weapons → Sfx → Master，0.500（−6.02 dB）。Relink／Reset 各记一笔场景撤销。 |
+| V2 | 560／300 px 的逐组 Out、Master 固定、环／超深禁选、Space 改父组与一笔 Mixer 撤销通过；整窗见 `mixer-560-out.png` 与 `mixer-300-out.png`。 |
+| V3 | 暂停及模拟设备失效保持 50%，单步 800 帧到 52%。Default → CombatFocus、3 px 进度条、活跃语音 1、Music Solo-Muted、Pass-Thru、树导轨和 2 px 告警竖条通过。见 `mixer-560-paused-device-lost.png` 和 AMX-11。 |
+| 正反焦点及装饰 | 复核三档 60／45／42 站的全部 Tab／Shift+Tab 与首尾回环，快照／Out／Inspector 菜单的方向键回环和提交／取消落点。Inspector 拾取完整 6 站、筛选后 2 站。装饰中心和边缘经 `::` 命中归父，共 750 次（276／222／201／51）；≤4 px 细条零圆角。 |
+| 夹具音频提示 | 抽检 `inspector-200-picker.png` 仍见 Audio Clip 的红色 backing 缺失提示，Last Path 为 `clips/dc_right_pcm04.wav`，SHA-256 为 `b17a28a327cd8a17bdebd4dabf9607b4c472d2540aaa4b009ba6dc9f0a8bd526`。以 MissingGroup 打开 200 px Inspector 拾取器即可观察。提示入口是 `crates/me-editor/src/inspector_audio_actions.rs` 的 Invalid Audio 分支；若需无红卡展示帧，抓帧夹具需提供该 GUID 对应的音频 backing。V1 路由和生产音频分别以 AMX-11、AMX-04/05 与 MX 回执判定。 |
+
+复现抓帧沿用 QA 命令，在夹具副本上运行冻结 Editor 的 `--project <夹具副本> --nographics --verify-audio-mixer <输出目录> --capture-audio-mixer-frames`。本次直接复用原始整窗与 JSON，两张抽检图按长边 1024 px 压缩后查看。未重新构建、Cook 或采集原生桌面。包内 Player 指纹沿用 QA 出包时的记录 `49e7710bb0c830f13fa9401a0706f8f526ea59bf0000b86f43e8dadeebe464ca`，已与冻结 Player 实文件指纹核对；临时 Cook 包已由 QA 清理。留存 `player.wav` 指纹复算匹配签发汇总。独立对账命令如下。
+
+```powershell
+$m = 'G:/work/github/MEgine/tmp/docs-artifacts/task_8991cd35/a00cbf1/mixer'
+python -B scripts/verify-audio-mixer-snapshots.py --editor "$m/editor" --player "$m/player.wav"
+```
+
+退出 0，MX-01～08 全通过。MX-07 同候选 Editor 和包内 Player 各 9600 帧，最大逐帧差 0，二次 Play 恢复通过。复核日志及两张预览位于隔离工作树的 `tmp/docs-artifacts/task_a7e4fc46-a00cbf1/`，日志 SHA-256 为 `346557c300d20df2f332467e77c54bc67f94ae1d5415be926b4be3e89397d5fe`。
+
+### AMX-DESK-01（AMX-12）实测状态
+
+| 项目 | 状态与执行条件 |
+| --- | --- |
+| 真实声卡交叉淡化听感 | 未执行。需物理声卡输出、原生播放会话和现场监听。 |
+| USB 热插拔 | 未执行。需原生播放中拔出并插回实体 USB 音频设备，记录恢复和可闻中断。 |
+| 蓝牙断开／重连 | 未执行。需已配对的实体蓝牙音频设备，在原生播放中实测断开、重连及恢复。 |
+| 原生拖拽停靠与 DPI | 未执行。此次验收限定无头，需获准的原生桌面会话及指针操作，实测拖至 200 px 与 DPI 切换。离屏尺寸、命中和焦点已通过。 |
