@@ -164,6 +164,7 @@ impl EditorCompositor {
         self.prepare_virtual_camera_preview(app, state, paint);
         state.sync_lod_scene_preview(app);
         if state.sync_skinning_3d(app, Some(&mut self.scene_renderer)) { app.tick_edit_only(); }
+        if !state.is_playing { me_scene::refresh_navmesh_editor_3d(&mut app.world, &state.project_root, |id| self.scene_renderer.cpu_mesh(id)); }
         if paint.viewports.iter().any(|slot| slot.view_id == 1) { crate::mesh_inspector::sync_selected_glb_preview(state, &mut self.scene_renderer); }
         self.scene_lighting_preview = crate::lighting_2d_panel::preview(state);
         let masks = crate::canvas_preview::SpriteMaskAuthoringSamples::references(app, state);

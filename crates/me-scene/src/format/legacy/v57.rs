@@ -188,6 +188,8 @@ macro_rules! archived_scene {
                     ui_virtual_list: $list,
                     ui_drag_source: $source,
                     ui_drop_zone: $zone,
+                    navmesh_surface_3d: None,
+                    nav_agent_3d: None,
                 }
             }
         }

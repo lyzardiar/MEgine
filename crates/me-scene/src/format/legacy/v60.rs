@@ -64,7 +64,7 @@ fn audio_scene_migrates_mscene60_and_keeps_canvas_and_mixer_data() {
 
     scene.entities[0].audio_listener = Some(SerializedAudioListener { enabled: false });
     let bytes = encode_scene_bin(&scene).unwrap();
-    assert!(bytes.starts_with(b"MSCENE61"));
+    assert!(bytes.starts_with(b"MSCENE62"));
     assert_eq!(decode_scene_bin(&bytes).unwrap(), scene);
     assert_eq!(decode_scene_ron(&ron::to_string(&scene).unwrap()).unwrap(), scene);
     let prefab = PrefabAsset { schema_version: SCENE_SCHEMA_VERSION, name: scene.name, entities: scene.entities };

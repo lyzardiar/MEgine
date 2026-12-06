@@ -35,7 +35,9 @@ pub fn load_scene_from_vfs(vfs: &Vfs, path: &str) -> Result<SceneAsset, SceneVfs
 /// Decode and validate before replacing the current World scene.
 pub fn restore_scene_from_vfs(world: &mut World, vfs: &Vfs, path: &str) -> Result<HashMap<u64, Entity>, SceneVfsError> {
     let scene = load_scene_from_vfs(vfs, path)?;
-    try_restore_scene_snapshot(world, &scene).map_err(|source| SceneVfsError::Scene { path: path.into(), source })
+    let entities = try_restore_scene_snapshot(world, &scene).map_err(|source| SceneVfsError::Scene { path: path.into(), source })?;
+    crate::set_navmesh_runtime_vfs(world, std::sync::Arc::new(vfs.clone()));
+    Ok(entities)
 }
 
 #[cfg(test)]

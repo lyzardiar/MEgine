@@ -435,7 +435,7 @@ fn audio_scene_migrates_frozen_archives_and_round_trips_listener_state() {
     assert!(ron.contains("enabled: true"));
     assert_eq!(load_scene_ron(&ron_path).unwrap(), scene);
     save_scene_bin(&bin_path, &scene).unwrap();
-    assert!(fs::read(&bin_path).unwrap().starts_with(b"MSCENE61"));
+    assert!(fs::read(&bin_path).unwrap().starts_with(b"MSCENE62"));
     assert_eq!(load_scene_bin(&bin_path).unwrap(), scene);
 
     let mut legacy_prefab: PrefabAsset = ron::from_str(&fs::read_to_string(released).unwrap()).unwrap();

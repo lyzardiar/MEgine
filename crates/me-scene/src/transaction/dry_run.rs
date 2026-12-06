@@ -146,6 +146,11 @@ impl TransactionLog {
                     });
                     if let Err(error) = result { errors.push(error.to_string()); }
                 }
+                SceneOp::SetNavMeshSurface3D { entity_bits, .. } | SceneOp::SetNavAgent3D { entity_bits, .. } => {
+                    if Entity::try_from_bits(*entity_bits).is_some_and(|entity| !despawned.contains(&entity) && world.get_entity(entity).is_ok()) {
+                        mutations += 1;
+                    } else { errors.push(TxError::UnknownEntity(*entity_bits).to_string()); }
+                }
                 SceneOp::EditParticle2D { entity_bits, edit } => {
                     mutations += 1;
                     let result = entity_from_bits(*entity_bits).and_then(|entity| {

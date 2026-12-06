@@ -179,7 +179,7 @@ impl From<EntityV58> for EntityRecord {
             shared_sprite_skeleton_2d: row.shared_sprite_skeleton_2d,
             localized_text: row.localized_text,
             camera_target_texture: row.camera_target_texture,
-            ui_drag_source: None, ui_drop_zone: None, ui_virtual_list: None,
+            ui_drag_source: None, ui_drop_zone: None, ui_virtual_list: None, navmesh_surface_3d: None, nav_agent_3d: None,
         }
     }
 }

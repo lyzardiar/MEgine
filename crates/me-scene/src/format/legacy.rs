@@ -132,6 +132,8 @@ pub(super) use v56::decode_bin_v56;
 mod v57;
 pub(super) use v57::{decode_bin_v57, decode_bin_v58, decode_bin_v59};
 mod v58;
+mod v61;
+pub(super) use v61::decode_bin_v61;
 mod v60;
 pub(super) use v60::decode_bin_v60;
 mod dropdown;
@@ -247,7 +249,7 @@ pub(super) fn decode_bin_v2(bytes: &[u8]) -> Result<SceneAsset, SceneFormatError
             ui_mask: None,
             sprite_mask_2d: None,
             ui_text_links: None, localized_text: None, camera_target_texture: None,
-            ui_drag_source: None, ui_drop_zone: None, ui_virtual_list: None,
+            ui_drag_source: None, ui_drop_zone: None, ui_virtual_list: None, navmesh_surface_3d: None, nav_agent_3d: None,
             camera_stack_2d: None,
             fixed_joint_2d: None,
             hinge_joint_2d: None,

@@ -6,6 +6,8 @@
 
 pub mod animation_2d;
 pub mod spatial_audio_replay;
+pub mod navigation;
+pub use navigation::*;
 pub mod sprite_parts_2d;
 mod audio;
 pub use audio::{SceneStartupSnapshot, SerializedAudioListener, SerializedAudioSource};
@@ -117,6 +119,7 @@ impl Plugin for ScenePlugin {
     }
 
     fn build(&self, app: &mut App) {
+        app.add_plugin(NavigationPlugin3D);
         app.world.register_component::<UiDragSource>();
         app.world.register_component::<UiDropZone>();
         app.world.register_component::<me_render::CameraFollow2D>();

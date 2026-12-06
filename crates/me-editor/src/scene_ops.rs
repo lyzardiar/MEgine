@@ -282,6 +282,7 @@ impl EditorState {
                 authored_ids.into_iter().filter_map(|(bits, id)| restored.get(&id).map(|&entity| (bits, entity))).collect()
             })
             .unwrap_or_else(|| { reset_physics_worlds(app); Default::default() });
+        me_scene::rebind_navmesh_editor_surface_3d(&mut app.world);
         if let Some(mut transactions) = self.edit_transactions.take() {
             transactions.rebind_scene_entities(&id_map);
             app.world.insert_resource(transactions);
