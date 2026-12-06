@@ -19,7 +19,7 @@ pub(super) fn gates(ed: &mut Verification, e: &Evidence) -> VerifyResult {
     let authored = ik(ed, host).solvers.clone();
     let undo = history(ed);
     let disabled = SpriteSkin2D { enabled: false, ..skin.clone() };
-    let unassigned = SpriteSkin2D { rig_guid: None, ..skin.clone() };
+    let unassigned = SpriteSkin2D { rig_guid: None, rig_path: String::new(), ..skin.clone() };
     let missing = SpriteSkin2D { rig_guid: Some(me_base::AssetGuid([0xEF; 16])), rig_path: "missing.spriterig.ron".into(), ..skin.clone() };
     for (label, binding, banner) in [("U1", None, "Banner_IkMissingSkin2D"),
         ("U2-disabled", Some(disabled), "Banner_IkUnassignedRig"), ("U2-unassigned", Some(unassigned), "Banner_IkUnassignedRig"),

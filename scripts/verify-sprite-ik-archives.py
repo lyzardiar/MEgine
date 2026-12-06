@@ -33,13 +33,17 @@ def inspect_project(options, project, samples, out, allow_resource_failures=Fals
     write_json(manifest, [str(scene_path(project, scene)) for _, scene in samples])
     load_report = out / "editor-load.json"
     editor_exit = None
+    editor_ok = True
     if options.phase != "player":
         command = [options.editor, "--nographics", "--verify-sprite-ik-archives", load_report, project, manifest]
         load_report.unlink(missing_ok=True)
         editor_exit = run(command, out / "editor-load.log", timeout=300)
-        print(f"{out.name}: Editor={editor_exit}, {len(samples)} samples", flush=True)
+        report = json.loads(load_report.read_text(encoding="utf-8")) if load_report.is_file() else {}
+        observed = len(report.get("samples", []))
+        editor_ok = editor_exit == 0 and observed == len(samples) and report.get("failed") == 0
+        print(f"{out.name}: Editor={editor_exit}, {observed}/{len(samples)} samples, accepted={editor_ok}", flush=True)
     if options.phase == "editor":
-        return bool(editor_exit)
+        return not editor_ok
     results = []
     for source, scene in samples:
         name = scene.name.split(".", 1)[0]
@@ -72,7 +76,7 @@ def inspect_project(options, project, samples, out, allow_resource_failures=Fals
     unexpected = sum(row["status"] not in acceptable or row["scene_sha256_before_render"] != row["scene_sha256_after_render"] for row in results)
     counts = {status: sum(row["status"] == status for row in results) for status in (*acceptable, "render_failed")}
     print(f"{out.name}: {len(results)} Player samples, {counts}", flush=True)
-    return bool(editor_exit or unexpected)
+    return not editor_ok or bool(unexpected)
 
 
 def main():

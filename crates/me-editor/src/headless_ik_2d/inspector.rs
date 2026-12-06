@@ -94,7 +94,9 @@ pub(super) fn create(ed: &mut Verification, evidence: &Evidence) -> VerifyResult
         "single Undo did not remove both new target and its binding")?;
     key(ed, KeyCode::KeyY, CTRL);
     let saved = super::super::capture_binding(ed, host).ok_or("missing save candidate binding")?;
-    let path = ed.state.active_scene_path.clone().ok_or("no active scene path")?;
+    // Save the edited scene alongside the copied fixtures so later cases can reopen pristine K1.
+    let path = ed.state.active_scene_path.as_ref().ok_or("no active scene path")?.with_file_name("K1_AuthoringSaved.mscene.ron");
+    ed.state.active_scene_path = Some(path.clone());
     key(ed, KeyCode::KeyS, CTRL);
     ensure(!ed.state.scene_dirty, "Ctrl+S did not save authored binding")?;
     ed.state.open_scene_document(&path, &mut ed.app)?;

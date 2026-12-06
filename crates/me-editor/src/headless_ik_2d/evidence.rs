@@ -59,7 +59,8 @@ impl Evidence {
             "scene_view" => n.name.starts_with("scene_view::ik"),
             _ => n.name.contains("_Ik") || n.name.ends_with("_SpriteIk2D"),
         }).map(|(_, n)| node(&tree, n)).collect();
-        let source = self.dir.join(format!("{label}-frame.png"));
+        let frame = format!("{label}-frame.png");
+        let source = self.dir.join(&frame);
         let rgba = ed.capture_tree(&tree, None, &source)?;
         let x = bounds.x.ceil().max(0.0) as u32;
         let y = bounds.y.ceil().max(0.0) as u32;
@@ -75,7 +76,7 @@ impl Evidence {
                 .map(|i| json!({"rect": i.bounds, "clip": i.clip_rect, "fill_rgba": i.fill_color, "border_rgba": i.border_color})).collect::<Vec<_>>();
             fs::write(paint_path, serde_json::to_vec(&instances)?)?;
         }
-        self.write(label, json!({"region": region, "frame": source.file_name(), "crop": crop,
+        self.write(label, json!({"region": region, "frame": frame, "crop": crop,
             "window": [rgba.width(), rgba.height()], "crop_rect": [x, y, right - x, bottom - y],
             "nodes": nodes, "viewports": paint.viewports.iter().map(|v| (v.view_id, xywh(v.rect))).collect::<Vec<_>>() }))
     }
