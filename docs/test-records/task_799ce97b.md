@@ -4,7 +4,7 @@
 
 - `crates/me-editor/src/headless.rs` 修复 `--verify-m3` 的 10,000 实体 Play/Stop 夹具。旧夹具只注册 Core 和 Scene，进入 Play 时在 `scene_ops.rs` 请求未安装的 `CanvasRuntime`，导致整个基准以 101 退出。新夹具复用正式 Editor shell 的插件初始化，使用独立 Editor 状态，并断言 Enter/Exit 都完成。
 - 默认场景的 30 帧离屏合成在 Play/Stop 夹具之前输出结果，分列 UI 构建与绘制数据收集、场景提取、CPU 渲染提交的平均耗时，以及最后一次 GPU 队列排空耗时。排空耗时是批末等待，真实桌面 GPU 逐帧耗时需另行采样。
-- 原桌面约 2 FPS 尚无复现数据。本轮复核时，QA 的 `task_7eeea119`（fps-repro）已开始，任务工作树尚无该单的复现记录。本单当前修复范围为离屏基准。
+- 原桌面约 2 FPS 尚无复现数据。QA 的 `task_7eeea119`（fps-repro）已提交默认场景离屏对照，仍缺原桌面复现输入与逐帧采样。本单当前修复范围为离屏基准。
 
 ## 构建与离屏复现
 
@@ -20,6 +20,10 @@
 | `git diff --check` | 0，无空白错误 | Git 差异检查 |
 
 修正后的单包 Debug 命令为 `cargo build --locked -p me-editor --bin me-editor --message-format=short`。本轮复核时仍在共享受管队列等待，前序的 `task_53550961` 正在构建 Release，本单尚无构建退出码。构建成功后，核验共享 Debug EXE 的来源和 SHA-256，再执行 `target/debug/me-editor.exe --nographics --verify-m3`。以进程退出 0、30 帧分阶段耗时完整、10,000 实体的 Play/Stop 断言通过为基准修复的验收条件。QA 可同时继续原桌面取证。
+
+## QA 离屏对照回执
+
+QA 提交 `885fe8f057d28e6e0001425bd9969f7e4a1f6877` 对照冻结版 `98757a0` 与 `2dcbdcd`。两份 EXE 均使用 RX 6800 XT／Vulkan，以默认场景运行 `--nographics --capture-editor <scene.png> --width 1600 --height 900` 及 `--nographics --capture-editor <game.png> --width 1600 --height 900 --game-tab --playing`，四次退出码均为 0。两个二进制的旧 `--nographics --verify-m3` 各三次退出 101。实际命令、指纹和退出码见主工作区 `tmp/docs-artifacts/task_7eeea119/run.json`，SHA-256 为 `bd6969a01a7e27fa8ed1940904464d6516bd0332dd89d71fa47924a08cf57f84`。两份冻结版都早于本单的探针修复。
 
 ## 缺失证据与继续条件
 
