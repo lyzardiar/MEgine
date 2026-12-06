@@ -1,8 +1,25 @@
 # task_eb874c17 Canvas 虚拟列表 Release 验收
 
-判定：**退修，本批验收失败。** 依据 `docs/designs/canvas-virtual-list.md` §4.2～4.4 和 `docs/designs/canvas-virtual-list-ue.md` §5.2～5.3。正式回放保留原始夹具。独立贴底探针在临时副本中缩短事件序列，单独判断像素和命中。
+判定：**修复后 Release 已冻结，待本候选门禁裁决。** 依据 `docs/designs/canvas-virtual-list.md` §4.2～4.4 和 `docs/designs/canvas-virtual-list-ue.md` §5.2～5.3。正式回放使用原始夹具。历史隔离回执由本记录下方各节及提交 `6959791` 保留。
+
+## 修复后候选 `ef80ade`
+
+远端 `rewrite/v2` 核对为 `ef80ade4783c7f752196ebc5abb35b54abf4817b`，tree `6dae9cbdfdb7c7cc2de8e13fc736979ddd81e9c0`，包含 `31e3ba3112535d4dd312bf466620392b059ae42a`。构建工作树为 `4d033d84dd58f4398e913f2a63c3239232afb7d4`，相对主干仅有 QA 记录及 `crates/me-ui-bridge/tests/canvas_virtual_list_runtime.rs` 测试探针差异。生产输入、锁文件、夹具、对账脚本与该主干一致。`Cargo.lock` SHA-256 为 `99bfb8ba5c861735d036624d34deee80ba6cba4cd899a5c0d5214b3a25f69cb3`。
+
+以下路径相对于 `G:/work/github/MEgine`。`C3=tmp/shared-release-candidates/ef80ade`，`E3=tmp/docs-artifacts/task_eb874c17/ef80ade`。共享目录无匹配清单后，通过 `crew-build -- python -B G:/work/github/MEgine/tmp/docs-artifacts/task_eb874c17/ef80ade/freeze-release.py` 在共享 `target/` 执行一次 `cargo build --release --locked --offline -p me-editor -p me-player -p me-cli --bins --message-format=short`。Windows `x86_64-pc-windows-msvc` Release、默认特性，退出 `0`，Cargo 9m58s。队列内完成三份可执行文件复制和清单发布，日志和退出码为 `E3/release-build.log`、`E3/release-build.exit`。
+
+| 文件 | 已复算 SHA-256 |
+| --- | --- |
+| `C3/candidate.json` | `8b08818a56539d7e7342f5fc0ed6a074de70f64b70d471a739b25607d56a7c24` |
+| `C3/me-editor.exe` | `130c6e2453f9863bbe502b97c26cb9f1195f8149f224b54bbdb1da269cecefae` |
+| `C3/me-player.exe` | `61d751587f65b670b54f1e6d506ca652015dedad1b90d22cd9cfb3905c4fc7eb` |
+| `C3/me-cli.exe` | `b881b3694516e8346496b386edd53a328c34b53aaf060b1f5a03aa887f9add80` |
+
+`python -B scripts/test-verify-canvas-virtual-list.py -q` 退出 `0`，合成用例 11 项通过。`E3/comparator-candidate.json` 从冻结清单派生对账输入，保留相同提交与二进制指纹。正式回放、作者门禁及 `task_2880787f` 放行状态待本候选实测回填。
 
 ## 主干复验候选 `98757a0`
+
+历史判定为退修。正式回放沿用原始夹具，历史独立贴底探针以缩短事件序列分别检查像素与命中。
 
 主干源码 `98757a0cc26f7069bbdc9a7b5f658ddc234dadd3`，tree `8e19b434c6e49eb17689c4a10f1f2375d6d303ae`。最初的 `a0f232a` 请求因排队时主干推进而取消，未构建或冻结。随后在同步后的托管工作树 `ae4b84783c217a0592843a898c0cdb18f474c9e3` 锁定生产输入。与目标主干的差异只有测试记录及既有桥接测试探针。复用共享 `target/`，Windows x64 MSVC Release、默认特性、`--locked --offline`，一次受管增量构建退出 `0`（Cargo 耗时 9m51s）。
 
