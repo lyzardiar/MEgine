@@ -78,3 +78,8 @@ CPU 定向检查可添加 Editor 参数 `--nav-cpu-only`，输出全部 RON 和�
 - 候选 `cargo check --locked --offline -p me-player --message-format=short`、`cargo build --locked --offline -q -p me-player` 均退出 0。用上方 Player 命令去掉 `--nav-query-plan`，分别以 `baseline/cooked-n2-b` 和 `baseline/project-n4-b2` 为输入，离屏运行退出 0。`player-n2-b-smoke.ron` 导出七个指定帧的四元数，SHA-256 为 `8034ef95e9f8f0c494664169d9488af5ed3624ef95b28ed506a792a37e6ad38a`。`player-n4-b2-smoke.ron` 导出七帧及 F300，SHA-256 为 `1618c81872b27f58a0ecd4d1133a3e927382cada3a29aec1cf59dfdffd6fef4c2`。
 - 候选 Player 用 `baseline/project` 重抓双分辨率 F0／F90／F150／F190。`python scripts/check-static-navmesh-3d-pixels.py "$stage/baseline" "$stage/player-pixels"` 退出 0，92 项像素断言通过，最大 RGB MAE `0.000056`。日志为 `player-pixels/check.log`，其 Editor 图为基线离屏图。
 - 常规候选 `cargo build --locked --offline -q -p me-editor` 重现 `me-scene/src/navigation/bake.rs` 的 E0432，第二次退出 101。工作树源码已导出 `repair_navmesh`，候选 Player 检查与构建均通过。补充排队运行 `cargo check --locked --offline -p me-editor --message-format=short` 及 `cargo --config profile.dev.package.me-asset.debug=1 build --locked --offline -q -p me-editor`，沿用共享 `target/`。Editor N5 同会话恢复和双端对账需取得候选 Editor 回放结果。
+
+## 同步 N4-B2 校准后复验
+
+- 平台同步主干 `3bc2289` 后，Editor 生产回放采用 §4.2.3 的六个折点、`15.960768 m ± 0.0001 m`、`(+9.3,0,0)` 的 `1e-5 m` 位姿容差及 F300／F301 零速锁存。上节的旧基线结果保留用于复现历史差异。
+- 后台复用共享 Debug 工位测试，`debug/build/me-nav/2425091f1a80862f/out/workstations-2425091f1a80862f.exe --exact n1_and_n4_paths_match_archive_reload_bit_for_bit --nocapture` 退出 0，1 项通过。新烘焙、归档重载和随库归档实测均为 `15.960769 m`，F254 首次到达，锁存至 F360。`integrated/n4-workstations.log` 的 SHA-256 为 `0b18988f3226a3a989479ec2a0c3dd757f5106c85bdfd5b50c8ae54f9e60892c`。

@@ -138,17 +138,17 @@ fn variant(editor: &Editor, output: &Path, case: &str, sealed: bool, start: [f32
     } else {
         let route: Vec<Vec3> = first.waypoints.iter().copied().map(Vec3::from_array).collect();
         let length: f32 = route.windows(2).map(|pair| pair[0].distance(pair[1])).sum();
-        let [.., previous, end] = route.as_slice() else { return Err("N4-B2 is missing its final segment".into()); };
-        require(route.iter().any(|point| point.z <= -3.59) && end.abs_diff_eq(Vec3::X * 9.4, 1e-4), "N4-B2 north route or eroded boundary differs")?;
-        let braking_position = *end - (*end - *previous).normalize() * 0.1;
+        let expected = [WEST, [-1.2, 0., -3.2], [-0.8, 0., -3.6], [0.8, 0., -3.6], [7.2, 0., 0.], [9.4, 0., 0.]];
+        require(route.len() == expected.len() && route.iter().zip(expected).all(|(actual, point)| actual.distance(Vec3::from_array(point)) <= 1e-5),
+            format!("N4-B2 north route or eroded boundary differs: {route:?}"))?;
         require(report.frames.iter().any(|f| f.agents[0].position[2] < -3.5) && last.state == AgentState::Arrived
-            && last.velocity == [0.; 3] && Vec3::from_array(last.position).distance(braking_position) <= 1e-4,
+            && last.velocity == [0.; 3] && Vec3::from_array(last.position).distance(Vec3::X * 9.3) <= 1e-5,
             format!("N4-B2 agent did not follow the north route and halt at the stop margin: {:?}", last.position))?;
         editor.state.step_play_frame(&mut editor.app);
         let locked = sample(&mut editor.app.world, final_frame + 1)?;
         require(matches!(locked.agents.as_slice(), [agent] if agent.stable_id == AGENT && agent.state == AgentState::Arrived
             && agent.position == last.position && agent.velocity == [0.; 3]), "N4-B2 drifted after arrival")?;
-        require((length - 15.9684).abs() <= 0.001, format!("N4-B2 stopped 0.10 m before the reachable endpoint; arc {length:.6} m differs from 15.9684 m"))?;
+        require((length - 15.960768).abs() <= 0.0001, format!("N4-B2 arc {length:.6} m differs from 15.960768 m ± 0.0001 m"))?;
     }
     editor.command("StopButton")
 }
