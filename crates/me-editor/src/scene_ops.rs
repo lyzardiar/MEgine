@@ -92,6 +92,7 @@ impl EditorState {
         crate::inspector_camera_stack_2d::cancel(self);
         crate::inspector_virtual_camera_2d::enter_play(self);
         crate::polygon_vertices::close(self);
+        audio::overlay::gizmos::finish(self, app, false);
         audio::input::cancel_drag(self, app);
         audio::input::finish_number(self, app, false);
         audio::importer::invalidate_preview(self, app);
@@ -496,7 +497,7 @@ impl EditorState {
                 "dir_light" => { app.world.entity_mut(e).insert(DirectionalLight::default()); }
                 "camera" => { app.world.entity_mut(e).insert(Camera3D { active: false, ..Default::default() }); }
                 "audio_source" => { app.world.entity_mut(e).insert(AudioSource { clip_id: "chime".into(), ..Default::default() }); }
-                "audio_listener" => { app.world.entity_mut(e).insert(AudioListener); }
+                "audio_listener" => { app.world.entity_mut(e).insert(AudioListener::default()); }
                 "timeline_director" => { app.world.entity_mut(e).insert(TimelinePlayer { duration: 5.0, looping: true, ..Default::default() }); }
                 "physics_box" => { app.world.entity_mut(e).insert((RigidBody3D::default(), Collider3D::default())); }
                 _ => {}
@@ -825,7 +826,7 @@ impl EditorState {
             "collider_sphere" => { em.insert(Collider3D { shape: ColliderShape3D::Ball { radius: 0.5 }, ..Default::default() }); "SphereCollider3D" }
             "collider_capsule" => { em.insert(Collider3D { shape: ColliderShape3D::CapsuleY { half_height: 0.5, radius: 0.35 }, ..Default::default() }); "CapsuleCollider3D" }
             "audio_source" => { em.insert(AudioSource { clip_id: "chime".into(), ..Default::default() }); "AudioSource" }
-            "audio_listener" => { em.insert(AudioListener); "AudioListener" }
+            "audio_listener" => { em.insert(AudioListener::default()); "AudioListener" }
             "timeline" => { em.insert(TimelinePlayer { duration: 4.0, looping: true, ..Default::default() }); "TimelinePlayer" }
             "animator" => { em.insert(me_anim::AnimatorController::default_locomotion()); "AnimatorController" }
             _ => return,

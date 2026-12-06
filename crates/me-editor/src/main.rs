@@ -8,6 +8,7 @@ mod audio_mixer_input;
 mod audio_mixer_panel;
 mod inspector_audio_routing;
 mod headless_audio_mixer;
+mod headless_spatial_audio;
 mod animator_skin3d_ext;
 mod asset_cache;
 mod asset_db;
@@ -246,9 +247,7 @@ fn build_editor_shell_app(headless_audio: bool) -> App {
         .insert_resource(game_input::GameInputState::default());
     tile_anim_scene_preview::register_runtime(&mut app);
     app.add_systems(me_app::Stage::First, play_scene_switch::frame_boundary);
-    use me_ecs::IntoScheduleConfigs;
     state::audio::production::install(&mut app, headless_audio);
-    app.add_systems(me_app::Stage::PostUpdate, state::audio::production::sync_listeners.before(me_audio::sync_audio_sources_system));
     app
 }
 
@@ -810,6 +809,10 @@ fn main() {
             eprintln!("Platformer Editor verification failed: {error}");
             std::process::exit(1);
         }
+        return;
+    }
+    if let Some(result) = headless_spatial_audio::run_if_requested(&args) {
+        if let Err(error) = result { eprintln!("{error}"); std::process::exit(1); }
         return;
     }
     if let Some(result) = headless_audio_mixer::run_if_requested(&args) {

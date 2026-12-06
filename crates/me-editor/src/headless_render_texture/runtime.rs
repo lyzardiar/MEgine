@@ -4,14 +4,16 @@
 mod pixels;
 
 use super::{Editor, Result, camera_stack_probe::{game_slot, start_game}, require, write_ron};
-use me_asset::RenderTextureAssetIndex;
+use me_asset::{AssetMeta, ImporterKind, RenderTextureAssetIndex, RenderTextureRef};
+use me_ecs::{Entity, SceneRecordId};
 use me_gpu::{GpuDevice, GpuDeviceConfig, wgpu};
-use me_render::{RenderTextureFrameState, RenderTextureStatus, frame_debugger::PreviewOptions};
-use me_scene::TransactionLog;
+use me_render::{Camera3D, RenderTextureFrameState, RenderTextureStatus, frame_debugger::PreviewOptions};
+use me_scene::{TransactionLog, UiImage};
 use std::{fs, future::Future, path::Path, task::{Context, Poll, Waker}};
 
 const ROOT: &str = "assets/camera-render-texture";
 const FLAG: &str = "--verify-camera-render-texture-runtime";
+const FEEDBACK_TRANSITIONS: [&str; 4] = ["S2-2", "S2-3", "S2-4", "S2-5"];
 
 pub(super) fn run_if_requested(args: &[String]) -> Option<Result> {
     let index = args.iter().position(|arg| arg == FLAG)?;
@@ -46,6 +48,13 @@ pub(crate) fn run(project: &Path, variant: &str, size: [u32; 2], output: &Path) 
 fn run_scoped(editor: &mut Editor, suite: &str, variant: &str, size: [u32; 2], truth: &pixels::Truth, output: &Path) -> Result {
     let (scene, name) = if suite == "isolation" { ("IsolationAndResize", "MiniMap256") } else { ("FeedbackLoopAndRecovery", "Mirror128") };
     editor.load(&format!("{ROOT}/{scene}.mscene.ron"))?;
+    if matches!(variant, "S1-B" | "S1-Stop") {
+        let camera = fixture_entity(&mut editor.app.world, 2)?;
+        let script_path = format!("{ROOT}/Scripts/ResizeMiniMap512x256.js");
+        let meta = AssetMeta::read(&editor.state.project_root.join(&script_path), &script_path, ImporterKind::Script)?;
+        let script = me_script::ScriptSlot { slot_id: 1, script_guid: Some(meta.guid), script_path, ..Default::default() };
+        editor.app.world.entity_mut(camera).insert(me_script::ScriptComponents::from_slots(vec![script], 2));
+    }
     editor.app.world.resource_mut::<me_render::RenderPipelineAsset>().render_scale = 1.0;
     let index = RenderTextureAssetIndex::scan(&editor.state.project_root)?;
     let guid = index.resolve_identifier(name)?.guid;
@@ -72,21 +81,36 @@ fn run_scoped(editor: &mut Editor, suite: &str, variant: &str, size: [u32; 2], t
     }
 
     let (slot, _) = start_game(editor, size)?;
-    let frames = if variant == "S2-1" { 5 } else if variant == "S2-3" { 2 } else { 1 };
+    println!("Render texture {variant} {}x{}", size[0], size[1]);
+    if let Some(index) = FEEDBACK_TRANSITIONS.iter().position(|&stage| stage == variant) {
+        capture_feedback_step(editor, slot, truth, "S2-1", guid)?;
+        for &stage in &FEEDBACK_TRANSITIONS[..index] {
+            apply_feedback_transition(&mut editor.app.world, stage, guid)?;
+            capture_feedback_step(editor, slot, truth, stage, guid)?;
+        }
+        apply_feedback_transition(&mut editor.app.world, variant, guid)?;
+    }
+    let frames = match variant { "S2-1" => 5, "S2-3" | "S2-5" => 2, _ => 1 };
     let mut warnings = 0;
-    let mut previous_serial = None;
+    let mut previous_serial = editor.app.world.get_resource::<RenderTextureFrameState>().map_or(0, |frame| frame.production_serial);
     let display_variant = if variant == "S1-Stop" { "S1-B" } else { variant };
     for frame in 0..frames {
         editor.app.tick(1.0 / 60.0);
         let img = capture(editor, slot)?;
-        truth.check(suite, display_variant, &img)?;
         let snapshot = state(editor);
+        check_play_frame(editor, &snapshot, display_variant, guid)?;
+        truth.check(suite, display_variant, &img)?;
         warnings += snapshot.warnings_emitted.iter().filter(|message| message.starts_with("RenderTextureFeedbackLoop:")).count();
-        if let Some(previous) = previous_serial {
-            require(snapshot.production_serial == previous + u64::from(variant != "S2-3"), "unexpected auxiliary production count")?;
+        require(snapshot.production_serial == previous_serial + u64::from(variant != "S2-3"), "unexpected auxiliary production count")?;
+        previous_serial = snapshot.production_serial;
+        if variant == "S2-5" {
+            let count = snapshot.warnings_emitted.iter().filter(|message| message.starts_with("MissingRenderTexture:")).count();
+            require(count == usize::from(frame == 0), format!("S2-5 capture {} emitted {count} missing target diagnostics", frame + 1))?;
         }
-        previous_serial = Some(snapshot.production_serial);
-        if frame == frames - 1 { img.save(output.join("game.png"))?; }
+        if frame == 0 {
+            let name = if variant == "S1-Stop" { "play.png" } else { "game.png" };
+            img.save(output.join(name))?;
+        }
     }
     require(warnings == usize::from(variant == "S2-1"), format!("{variant} emitted {warnings} feedback warnings"))?;
     let live = state(editor);
@@ -99,14 +123,18 @@ fn run_scoped(editor: &mut Editor, suite: &str, variant: &str, size: [u32; 2], t
         require(live.asset(guid).is_some_and(|asset| asset.status == RenderTextureStatus::IdleCleared), "inactive producer did not publish an idle texture")?;
     }
     if variant == "S2-5" {
-        require(live.warnings_emitted.iter().filter(|message| message.starts_with("MissingRenderTexture:")).count() == 1, "missing target diagnostic count differs from one")?;
         require(me_ui_bridge::render_texture::validate_player(&mut editor.app.world, &index).is_err(), "Player preflight accepted the missing target")?;
     }
     if matches!(variant, "S1-B" | "S1-Stop" | "S2-1") {
         verify_frozen(editor, slot, name, guid, variant == "S2-1", output)?;
         require(state(editor).production_serial == live.production_serial, "same-frame debugger capture repeated production")?;
     }
-    if variant == "S2-1" { verify_feedback_transitions(editor, slot, truth)?; }
+    if variant == "S2-1" {
+        for stage in ["S2-2", "S2-3", "S2-4", "S2-1"] {
+            apply_feedback_transition(&mut editor.app.world, stage, guid)?;
+            capture_feedback_step(editor, slot, truth, stage, guid)?;
+        }
+    }
     if let Some(initial) = initial_slot {
         let active_size = live.asset(guid).and_then(|asset| asset.effective_size);
         editor.gpu.device.poll(wgpu::PollType::wait_indefinitely())?;
@@ -127,6 +155,7 @@ fn run_scoped(editor: &mut Editor, suite: &str, variant: &str, size: [u32; 2], t
         require(asset.slot == Some(initial) && asset.effective_size == Some([256, 256]), "Stop did not restore author dimensions in place")?;
         require(pre_play_dirty == editor.state.scene_dirty && pre_play_history == history(editor) && author_bytes == fs::read(descriptor)?,
             "Play/Stop modified dirty state, history, or descriptor bytes")?;
+        println!("S1-Stop: first Edit capture (RT frame {:?}), size {:?}, slot {:?}, scene_dirty={}", restored_state.frame(), asset.effective_size, asset.slot, editor.state.scene_dirty);
         if variant == "S1-Stop" { restored.save(output.join("game.png"))?; }
         verify_competition(editor, slot, guid, index.resolve_identifier("Mirror128")?.guid)?;
     }
@@ -163,13 +192,9 @@ fn verify_competition(editor: &mut Editor, slot: me_ui::UiRect, guid: me_base::A
 }
 
 fn verify_sprite_restore(editor: &mut Editor, size: [u32; 2], truth: &pixels::Truth, output: &Path) -> Result {
-    use me_ecs::{Entity, SceneRecordId};
-    use me_scene::UiImage;
-
     let (slot, _) = game_slot(editor, size);
     let world = &mut editor.app.world;
-    let entity = world.query::<(Entity, &SceneRecordId)>().iter(world).find_map(|(entity, record)| (record.0 == 24).then_some(entity))
-        .ok_or("missing fixture OriginalSprite")?;
+    let entity = fixture_entity(world, 24)?;
     let original = world.get::<UiImage>(entity).cloned().ok_or("missing fixture OriginalSprite image")?;
     let mut previous = None;
     for (stage, bind) in [("original", false), ("bound", true), ("clear", false)] {
@@ -190,28 +215,54 @@ fn verify_sprite_restore(editor: &mut Editor, size: [u32; 2], truth: &pixels::Tr
     Ok(())
 }
 
-fn verify_feedback_transitions(editor: &mut Editor, slot: me_ui::UiRect, truth: &pixels::Truth) -> Result {
-    use me_ecs::{Entity, SceneRecordId};
-    use me_render::Camera3D;
-    use me_scene::UiImage;
+fn fixture_entity(world: &mut me_ecs::World, id: u64) -> Result<Entity> {
+    world.query::<(Entity, &SceneRecordId)>().iter(world).find_map(|(entity, record)| (record.0 == id).then_some(entity))
+        .ok_or_else(|| format!("missing fixture scene record {id}").into())
+}
 
-    let world = &mut editor.app.world;
-    let mut entities = world.query::<(Entity, &SceneRecordId)>();
-    let mut entity = |id| entities.iter(world).find_map(|(entity, record)| (record.0 == id).then_some(entity));
-    let camera = entity(2).ok_or("fixture lost AuxCam")?;
-    let image = entity(11).ok_or("fixture lost UiImage_Self")?;
-    let reference = world.get::<UiImage>(image).ok_or("fixture lost UiImage component")?.render_texture();
-    for (variant, active, link) in [("S2-2", true, false), ("S2-3", false, false), ("S2-4", true, false), ("S2-1", true, true)] {
-        editor.app.world.get_mut::<Camera3D>(camera).ok_or("fixture lost Camera3D")?.active = active;
-        editor.app.world.get_mut::<UiImage>(image).ok_or("fixture lost UiImage")?
-            .set_render_texture(if link { reference.clone() } else { Default::default() });
-        editor.app.tick(1.0 / 60.0);
-        let img = editor.compositor.capture_game(&mut editor.app, &mut editor.state, slot)?;
-        truth.check("feedback", variant, &img)?;
-        let frame = editor.app.world.resource::<RenderTextureFrameState>();
-        let warnings = frame.warnings_emitted.iter().filter(|warning| warning.starts_with("RenderTextureFeedbackLoop:")).count();
-        require(warnings == usize::from(link), format!("{variant} live transition emitted {warnings} feedback warnings"))?;
+fn apply_feedback_transition(world: &mut me_ecs::World, variant: &str, guid: me_base::AssetGuid) -> Result {
+    match variant {
+        "S2-1" | "S2-2" | "S2-5" => {
+            let image = fixture_entity(world, if variant == "S2-5" { 25 } else { 11 })?;
+            let reference = match variant {
+                "S2-1" => RenderTextureRef { guid: Some(guid), path: format!("{ROOT}/Mirror128.rendertexture.ron") },
+                "S2-5" => RenderTextureRef { guid: None, path: format!("{ROOT}/MissingRT.rendertexture.ron") },
+                _ => RenderTextureRef::default(),
+            };
+            world.get_mut::<UiImage>(image).ok_or("fixture lost UiImage")?.set_render_texture(reference);
+        }
+        "S2-3" | "S2-4" => {
+            let camera = fixture_entity(world, 2)?;
+            world.get_mut::<Camera3D>(camera).ok_or("fixture lost AuxCam Camera3D")?.active = variant == "S2-4";
+        }
+        _ => return Err(format!("unknown feedback transition {variant}").into()),
     }
+    Ok(())
+}
+
+fn capture_feedback_step(editor: &mut Editor, slot: me_ui::UiRect, truth: &pixels::Truth, variant: &str, guid: me_base::AssetGuid) -> Result {
+    let previous_serial = editor.app.world.get_resource::<RenderTextureFrameState>().map_or(0, |frame| frame.production_serial);
+    editor.app.tick(1.0 / 60.0);
+    let img = editor.compositor.capture_game(&mut editor.app, &mut editor.state, slot)?;
+    let frame = editor.app.world.resource::<RenderTextureFrameState>();
+    check_play_frame(editor, frame, variant, guid)?;
+    truth.check("feedback", variant, &img)?;
+    require(frame.production_serial == previous_serial + u64::from(variant != "S2-3"), format!("{variant} unexpected auxiliary production count"))?;
+    let warnings = frame.warnings_emitted.iter().filter(|warning| warning.starts_with("RenderTextureFeedbackLoop:")).count();
+    require(warnings == usize::from(variant == "S2-1"), format!("{variant} live transition emitted {warnings} feedback warnings"))
+}
+
+fn check_play_frame(editor: &Editor, frame: &RenderTextureFrameState, variant: &str, guid: me_base::AssetGuid) -> Result {
+    let tick = editor.app.world.resource::<me_app::Time>().frame_count;
+    require(frame.frame() == Some(tick), format!("{variant} tick {tick} reused RT frame {:?}", frame.frame()))?;
+    let asset = frame.asset(guid).ok_or("missing Play texture state")?;
+    let expected = match variant {
+        "S2-1" => RenderTextureStatus::CycleTruncated,
+        "S2-3" => RenderTextureStatus::IdleCleared,
+        _ => RenderTextureStatus::LiveProduced,
+    };
+    require(asset.status == expected, format!("{variant} tick {tick}: expected {expected:?}, got {:?}", asset.status))?;
+    println!("{variant}: Play tick {tick}, {:?}, size {:?}, slot {:?}, production {}", asset.status, asset.effective_size, asset.slot, frame.production_serial);
     Ok(())
 }
 

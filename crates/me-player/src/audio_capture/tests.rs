@@ -40,7 +40,7 @@ fn cooked_startup_captures_twelve_production_steps() {
 
     let mut app = crate::load_app(&project.root, Some(&selected.absolute), true).unwrap();
     let wav = root.join("captured.wav");
-    run(&mut app, &project.root, Some(project.manifest.script_entry.clone()), &wav, 12).unwrap();
+    run(&mut app, &project.root, Some(project.manifest.script_entry.clone()), &wav, 12, None).unwrap();
     assert_eq!(app.world.resource::<me_app::Time>().frame_count, 12);
     assert_eq!(engine(&app.world).device_status(), AudioDeviceStatus::Headless);
     let logs = app.world.non_send_mut::<me_script::ScriptHost>().drain_logs();
@@ -87,4 +87,102 @@ fn assert_first_frame(wav: &[u8], expected: [f32; CHANNELS]) {
         let value = f32::from_le_bytes(sample.try_into().unwrap());
         assert!((value - expected).abs() <= 1e-5, "first frame sample {value}, expected {expected}");
     }
+}
+
+#[test]
+fn spatial_audio_capture_tracks_switches_fallback_and_uninterrupted_voice() {
+    use me_audio::{AudioListener, AudioSource};
+    use me_base::Vec3;
+    use me_ecs::{LocalTransform, SceneRecordId, SiblingIndex, WorldTransform};
+    use me_render::Camera3D;
+    use serde_json::{Value, json};
+
+    let artifacts = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tmp/docs-artifacts");
+    fs::create_dir_all(&artifacts).unwrap();
+    let stage = StagingDir::new(&artifacts).unwrap();
+    let root = stage.path();
+    let mut app = crate::new_player_app(true);
+    for (order, (id, x, active)) in [(10, -10.0, true), (20, 10.0, false)].into_iter().enumerate() {
+        app.world.spawn((SceneRecordId(id), SiblingIndex(order as u32), LocalTransform::from_translation(Vec3::X * x), WorldTransform::IDENTITY,
+            Camera3D { active, ..Camera3D::default() }, AudioListener::default()));
+    }
+    app.world.spawn((SceneRecordId(30), LocalTransform::from_translation(Vec3::Z * 5.0), WorldTransform::IDENTITY, AudioListener { enabled: false }));
+    app.world.spawn((SceneRecordId(100), LocalTransform::IDENTITY, WorldTransform::IDENTITY, AudioSource {
+        clip_id: "beacon".into(), play_on_awake: true, looping: true, min_distance: 2.0, max_distance: 22.0, ..AudioSource::default()
+    }));
+    app.world.spawn((SceneRecordId(101), LocalTransform::from_translation(Vec3::X * 100.0), WorldTransform::IDENTITY, AudioSource {
+        clip_id: "beacon".into(), spatial: false, volume: 0.8, ..AudioSource::default()
+    }));
+    engine_mut(&mut app.world).register_clip("beacon", me_audio::generate_sine_clip(750.0, 1.0, MOCK_SAMPLE_RATE));
+
+    let actions = root.join("actions.json");
+    let wav = root.join("take.wav");
+    let report = root.join("report.json");
+    fs::write(&actions, r#"{
+        "version":1,"sources":[100,101],"steps":[
+            {"step":1,"label":"SP-04a"},
+            {"step":2,"label":"SP-04b","ops":[{"op":"set_camera_active","record_id":10,"active":false},{"op":"set_camera_active","record_id":20,"active":true}]},
+            {"step":3,"label":"L-SEL-08","ops":[{"op":"set_camera_active","record_id":20,"active":false}]},
+            {"step":4,"label":"SP-04c","ops":[{"op":"set_listener_enabled","record_id":20,"enabled":false},{"op":"set_listener_enabled","record_id":30,"enabled":true}]},
+            {"step":5,"label":"SP-05a","ops":[{"op":"set_listener_enabled","record_id":10,"enabled":false},{"op":"set_listener_enabled","record_id":30,"enabled":false},
+                {"op":"set_listener_enabled","record_id":20,"enabled":true},{"op":"set_camera_active","record_id":20,"active":true},{"op":"set_position","record_id":100,"position":[6,0,0]}]},
+            {"step":6,"label":"SP-05b","ops":[{"op":"remove_listener","record_id":20}]},
+            {"step":7,"label":"SP-05c","ops":[{"op":"create_listener","record_id":40,"position":[6,0,5]}]},
+            {"step":8,"label":"SP-03d","ops":[{"op":"set_position","record_id":40,"position":[0,0,0]},{"op":"set_position","record_id":100,"position":[22,0,0]}]},
+            {"step":9,"label":"SP-03e","ops":[{"op":"set_position","record_id":100,"position":[35,0,0]}]},
+            {"step":10,"label":"SP-03f","ops":[{"op":"set_position","record_id":100,"position":[7,0,0]}]},
+            {"step":11,"label":"SP-02b","ops":[{"op":"set_position","record_id":100,"position":[6,0,0]},{"op":"set_yaw","record_id":40,"degrees":90}]},
+            {"step":12,"label":"despawn","ops":[{"op":"despawn_entity","record_id":40}]},
+            {"step":13,"label":"SP-03g","ops":[{"op":"set_entity_active","record_id":100,"active":false},{"op":"play_source","record_id":101}]}
+        ]
+    }"#).unwrap();
+    run(&mut app, root, None, &wav, 13, Some((&actions, &report))).unwrap();
+
+    let report: Value = serde_json::from_slice(&fs::read(report).unwrap()).unwrap();
+    assert_eq!(report["window"], json!([512, 768]));
+    assert_eq!(report["frames_per_step"], 800);
+    let rows = report["steps"].as_array().unwrap();
+    assert_eq!(rows.len(), 13);
+    assert_eq!(rows[1]["ops"].as_array().unwrap().len(), 2);
+    assert_eq!(rows[2]["listener"]["conflict_record_ids"], json!([10, 20]));
+    assert_eq!(rows[5]["listener"]["position"], json!([0.0, 0.0, 0.0]));
+    assert_eq!(rows[5]["listener"]["right"], json!([1.0, 0.0, 0.0]));
+    assert!(rows[10]["listener"]["right"][2].as_f64().unwrap() < -0.999);
+    let expectations = [
+        (Some(10), Some(0), [0.0, 0.424264]), (Some(20), Some(0), [0.424264, 0.0]), (Some(10), Some(1), [0.0, 0.424264]),
+        (Some(30), Some(0), [0.425, 0.425]), (Some(20), Some(0), [0.636396, 0.0]), (None, None, [0.0, 0.565685]),
+        (Some(40), Some(0), [0.425, 0.425]), (Some(40), Some(0), [0.0, 0.0]), (Some(40), Some(0), [0.0, 0.0]),
+        (Some(40), Some(0), [0.0, 0.530330]), (Some(40), Some(0), [0.4, 0.4]), (None, None, [0.0, 0.565685]),
+    ];
+    let wav = fs::read(wav).unwrap();
+    let voice_id = rows[0]["voices"][0]["voice_id"].as_u64().unwrap();
+    let start_cursor = rows[0]["voices"][0]["cursor"].as_u64().unwrap();
+    for (index, (row, (id, tier, peaks))) in rows.iter().zip(expectations).enumerate() {
+        let listener = &row["listener"];
+        assert_eq!(listener["active_record_id"], json!(id), "step {}", index + 1);
+        assert_eq!(listener["tier"], json!(tier));
+        assert_eq!(listener["fallback_origin"], id.is_none());
+        let voice = &row["voices"][0];
+        assert_eq!(voice["voice_id"], voice_id);
+        assert_eq!(voice["cursor"], start_cursor + index as u64 * 800);
+        assert_eq!(voice["state"], "Playing");
+        for (channel, expected_peak) in peaks.into_iter().enumerate() {
+            let offset = 44 + index * STEP_FRAMES * FRAME_BYTES;
+            let window = &wav[offset + 512 * FRAME_BYTES..offset + 768 * FRAME_BYTES];
+            let samples = window.chunks_exact(FRAME_BYTES).map(|frame| f32::from_le_bytes(frame[channel * 4..channel * 4 + 4].try_into().unwrap()) as f64);
+            let peak = samples.clone().map(f64::abs).fold(0.0, f64::max);
+            let rms = (samples.map(|sample| sample * sample).sum::<f64>() / 256.0).sqrt();
+            assert_eq!(row["peak"][channel].as_f64().unwrap() as f32, peak as f32);
+            assert!((row["rms"][channel].as_f64().unwrap() - rms).abs() < 1e-9);
+            // The generated tone has half the amplitude of the specification fixture.
+            assert!((peak - expected_peak / 2.0).abs() <= 1.5e-3, "step {} channel {channel} peak {peak}", index + 1);
+            assert!((rms - expected_peak / (2.0 * 2.0_f64.sqrt())).abs() <= 1.5e-3);
+        }
+    }
+    assert_eq!(rows[12]["voices"][0]["state"], "Stopped");
+    assert_eq!(rows[12]["voices"][1]["state"], "Playing");
+    for sample in rows[12]["peak"].as_array().unwrap() {
+        assert!((sample.as_f64().unwrap() - 0.2).abs() <= 1.5e-3);
+    }
+    crate::end_player_session(&mut app);
 }
