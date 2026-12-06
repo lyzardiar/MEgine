@@ -168,6 +168,7 @@ mod sprite_normal_tests;
 mod sprite_atlas_ui;
 mod sprite_authoring_ui;
 mod inspector_skin2d;
+mod inspector_ik2d;
 #[cfg(test)]
 mod skin2d_editor_tests;
 mod scene_skin2d_overlay;
