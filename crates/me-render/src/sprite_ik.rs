@@ -9,9 +9,6 @@ use std::collections::BTreeSet;
 #[path = "sprite_ik_evidence.rs"]
 mod evidence;
 pub use evidence::SpriteIkGeometry2D;
-#[cfg(test)]
-#[path = "sprite_ik_tests.rs"]
-mod tests;
 
 pub const MAX_IK_SOLVERS_PER_SKIN: usize = 16;
 const MAX_JOINTS: usize = 64;

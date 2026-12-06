@@ -1,6 +1,5 @@
 use super::*;
-use me_asset::sprite_rig::SpriteRig2DAsset;
-use me_base::Vec2;
+use crate::sprite_ik::{IkEffector2D, IkFault2D, RuntimeIkTargetBinding, SpriteIk2D, SpriteIkReadout2D, TwoBoneIkChain2D, evaluate_sprite_ik_2d};
 
 fn rig_with_tip(extra: usize) -> std::sync::Arc<ResolvedSpriteRig2D> {
     let mut asset = SpriteRig2DAsset::default();

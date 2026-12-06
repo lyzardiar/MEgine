@@ -360,3 +360,6 @@ impl SceneRenderer {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+#[path = "sprite_ik_tests.rs"]
+mod ik_tests;
