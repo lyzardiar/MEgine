@@ -16,7 +16,6 @@ const METHOD: &str = "onEventTriggerAuthoringListenerWithLongName";
 const SCRIPT: &str = "assets/et-authoring-receiver.js";
 
 /// The host supplies an output directory. All edits target the generated scene inside it.
-#[allow(dead_code)] // Called by the host's authoring CLI registration.
 pub(crate) fn verify(output: &Path) -> std::result::Result<(), String> {
     std::thread::scope(|scope| {
         std::thread::Builder::new().name("canvas-event-trigger-authoring".into()).stack_size(8 * 1024 * 1024)

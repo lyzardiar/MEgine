@@ -5,7 +5,7 @@ use me_app::App;
 use me_gpu::{GpuDevice, GpuDeviceConfig};
 use me_ui_bridge::{CanvasRuntime, canvas_event_trigger_replay::{Replay, SIZE, Step, Trace, edit_layout}, canvas_replay::{CanvasEvent, KeyPhase}};
 use serde_json::json;
-use std::{path::Path, sync::Arc};
+use std::path::Path;
 
 pub(super) fn run(app: &mut App, project: &Path, legacy: Option<&Path>, script_entry: Option<String>, options: &Options, replay: Replay, report: &Path) -> Result<(), String> {
     let explicit_start = matches!(replay.steps.first(), Some(Step::Play));

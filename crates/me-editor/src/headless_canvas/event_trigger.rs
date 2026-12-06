@@ -27,6 +27,9 @@ fn run(args: &[String], flag: &str) -> VerifyResult {
     if !args.iter().any(|arg| arg == "--nographics") { return Err(format!("{flag} requires --nographics").into()); }
     let value = |name: &str| args.iter().position(|arg| arg == name).and_then(|index| args.get(index + 1))
         .filter(|arg| !arg.starts_with("--")).map(String::as_str).ok_or_else(|| format!("{flag} requires {name} with a value"));
+    if flag == AUTHOR && !args.iter().any(|arg| matches!(arg.as_str(), "--project" | "--scene" | "--valid-entity" | "--missing-entity")) {
+        return crate::headless_canvas_event_trigger_authoring::verify(Path::new(value(AUTHOR)?)).map_err(Into::into);
+    }
     let project = me_project::Project::open(Path::new(value("--project")?))?;
     let scene = project.scene(Some(Path::new(value("--scene")?)), me_project::Role::Editor, true)?.absolute;
     if flag == AUTHOR {
