@@ -195,6 +195,10 @@ mod tool_actions;
 mod tool_state;
 mod urp_settings;
 mod viewport_scene;
+mod nav_actions;
+mod nav_panel;
+mod inspector_nav;
+mod headless_nav3d;
 mod lod_viewport;
 mod viewport_tabs;
 mod workspace;
@@ -850,6 +854,10 @@ fn main() {
             std::process::exit(1);
         }
         return;
+    }
+    if args.iter().any(|arg| matches!(arg.as_str(), "--verify-static-navmesh-3d" | "--bake-static-navmesh-3d-fixture")) {
+        if let Err(error) = headless_nav3d::run(&args) { eprintln!("Static 3D navigation: {error}"); std::process::exit(1); }
+        return Ok(());
     }
     if args.iter().any(|arg| arg == "--verify-reverse-tab-fixed-step") {
         if !args.iter().any(|arg| arg == "--nographics") { eprintln!("--verify-reverse-tab-fixed-step requires --nographics"); std::process::exit(1); }
