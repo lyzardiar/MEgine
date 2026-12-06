@@ -133,9 +133,9 @@ fn input_field(editor: &mut Editor, input: &mut EditorInputController, output: &
 
 fn float_fields(editor: &mut Editor, input: &mut EditorInputController, output: &Path) -> Result<Value> {
     let owner = editor.entity("BonusLabel")?;
-    let mut value = binding(editor, owner).ok_or("fixture bonus binding missing")?;
-    value.params.insert("bonus".into(), Param::Float { value: 125.5, precision: 2 });
-    editor.app.world.entity_mut(owner).insert(value);
+    let mut original = binding(editor, owner).ok_or("fixture bonus binding missing")?;
+    original.params.insert("bonus".into(), Param::Float { value: 125.5, precision: 2 });
+    editor.app.world.entity_mut(owner).insert(original.clone());
     actions::refresh(&mut editor.app);
     ws::select_inspector_entity(editor, owner);
     let fields = ["Input_LocParamVal_bonus", "Input_LocParamPrec_bonus"];
@@ -144,10 +144,63 @@ fn float_fields(editor: &mut Editor, input: &mut EditorInputController, output: 
     let (tree, _) = ws::capture(editor, &output.join(frame))?;
     let geometry = geometry(&tree, &["Chk_UiTextLocalize", "Pick_UiTextLocTable", "Pick_UiTextLocKey", "Drop_LocParamType_bonus",
         "Btn_LocParamDel_bonus", "Btn_LocParamAddCustom"], &["Btn_UiText", "Btn_Loc"], &fields)?;
-    let value = ws::click(editor, input, &tree, fields[0])?;
-    let precision = click(editor, input, fields[1])?;
-    tap(editor, input, KeyCode::Escape);
-    Ok(json!({"pass": geometry["pass"], "geometry": geometry, "hit": [value, precision], "frame": frame}))
+    let inspector = ws::rect(&tree, "InspectorBody")?;
+    let (value, precision) = (ws::rect(&tree, fields[0])?, ws::rect(&tree, fields[1])?);
+    let gap = precision.x - (value.x + value.width);
+    let overlap = (-gap).max(0.0);
+    let overflow = (inspector.x + 8.0 - value.x).max(0.0) + (precision.x + precision.width - (inspector.x + inspector.width - 8.0)).max(0.0);
+    let layout_pass = value.width == 124.0 && precision.width == 56.0 && gap == 4.0 && value.y == precision.y && value.height == precision.height
+        && value.x == inspector.x + 8.0 && overlap == 0.0 && overflow == 0.0;
+    let mut trials = json!({});
+    let mut hits = Vec::new();
+    let mut edits_pass = true;
+    for (name, field, text, expected) in [
+        ("value", fields[0], "132.25", Some((132.25, 2))),
+        ("precision_max", fields[1], "6", Some((125.5, 6))),
+        ("precision_min", fields[1], "0", Some((125.5, 0))),
+        ("precision_above_max", fields[1], "7", None),
+        ("precision_below_min", fields[1], "-1", None),
+    ] {
+        let hit = match click(editor, input, field) {
+            Ok(hit) => hit,
+            Err(error) => {
+                trials[name] = json!({"pass": false, "error": error.to_string()});
+                edits_pass = false;
+                continue;
+            }
+        };
+        if hits.len() < 2 { hits.push(hit.clone()); }
+        let focused = actions::field_value(&editor.state, field, "").1;
+        let before = editor.transaction_depths();
+        type_text(editor, input, text);
+        let staged = actions::field_value(&editor.state, field, "") == (text, true)
+            && binding(editor, owner).as_ref() == Some(&original) && editor.transaction_depths() == before;
+        tap(editor, input, KeyCode::Enter);
+        let after = editor.transaction_depths();
+        let mut expected_binding = original.clone();
+        if let Some((value, precision)) = expected {
+            expected_binding.params.insert("bonus".into(), Param::Float { value, precision });
+        }
+        let actual = binding(editor, owner);
+        let committed = actual.as_ref() == Some(&expected_binding) && after == expected.map_or(before, |_| [before[0] + 1, 0]);
+        let edited_frame = (name == "precision_max").then_some("author_float_precision_6.png");
+        if let Some(frame) = edited_frame { ws::capture(editor, &output.join(frame))?; }
+        let undone = expected.map(|_| {
+            input.modifiers = ModifiersState::CONTROL;
+            tap(editor, input, KeyCode::KeyZ);
+            input.modifiers = ModifiersState::empty();
+            editor.transaction_depths()
+        });
+        let restored = binding(editor, owner).as_ref() == Some(&original) && undone.is_none_or(|depths| depths == [before[0], 1]);
+        let pass = focused && staged && committed && restored;
+        edits_pass &= pass;
+        trials[name] = json!({"pass": pass, "hit": hit, "input": text, "focused": focused, "staged": staged, "committed": committed,
+            "actual": actual.and_then(|mut binding| binding.params.remove("bonus")), "depths": [Some(before), Some(after), undone],
+            "restored": restored, "frame": edited_frame});
+    }
+    Ok(json!({"pass": geometry["pass"] == true && layout_pass && edits_pass, "geometry": geometry, "window": ws::SIZE,
+        "layout": {"pass": layout_pass, "value_width": value.width, "precision_width": precision.width, "gap": gap, "overflow_x": overflow, "overlap_x": overlap},
+        "hit": hits, "edits": trials, "frame": frame}))
 }
 
 fn trace(editor: &mut Editor, input: &mut EditorInputController, output: &Path, level: u8, locale: &str, name: &str, entry: u64, key: &str) -> Result<Value> {
