@@ -279,21 +279,33 @@ pub(crate) fn tooltip(tree: &mut UiTree, root: UiNodeId, state: &EditorState, [w
     let Some(view) = crate::workspace::find_rect(tree, "AnimatorSidebar") else { return false };
     let focus = state.animator2d.blend.focus.as_deref().filter(|_| state.focus_panel == FocusPanel::Animator);
     let candidate = [Some(state.hovered.as_str()), focus].into_iter().flatten().find_map(|id| {
-        if id != "AnimBtParam" && !id.starts_with("AnimBtClip_") && !id.starts_with("AnimBtRemove_") && !id.starts_with("AnimBtSample_") { return None; }
+        let directional = id == "AnimBtDirCenter" || id.starts_with("AnimBtDirClip_") || id.starts_with("AnimBtDirAxis_");
+        if !directional && id != "AnimBtParam" && !id.starts_with("AnimBtClip_") && !id.starts_with("AnimBtRemove_") && !id.starts_with("AnimBtSample_") { return None; }
         let (_, node) = tree.iter().find(|(_, node)| node.name == id)?;
         let rect = node.computed_rect;
         if rect.y < view.y || rect.y + rect.height > view.y + view.height { return None; }
+        if directional {
+            let caption = node.children.iter().filter_map(|&child| tree.get(child)).find(|child| child.name.ends_with("::lbl"))?;
+            let WidgetKind::Label { text, font_size } = &caption.kind else { return None };
+            let measured = kit::measure(text, *font_size, FontKind::Sans);
+            return (measured > caption.computed_rect.width || text.contains('\n')).then_some((text.clone(), rect, measured + 12.0, true));
+        }
         let text = node.accessible_label.as_ref()?;
         let needed = kit::measure(text, 12.0, FontKind::Sans) + 32.0;
-        (needed > rect.width).then_some((text.clone(), rect, needed))
+        (needed > rect.width).then_some((text.clone(), rect, needed, false))
     });
-    let Some((text, rect, needed)) = candidate else { return false };
+    let Some((text, rect, needed, directional)) = candidate else { return false };
     let w = needed.min(width);
     let x = rect.x.clamp(0.0, (width - w - 4.0).max(0.0));
-    let y = (rect.y + rect.height + 4.0).min(height - 22.0);
+    let h = if directional && (needed > w || text.contains('\n')) {
+        (kit::wrapped_text_height(&text, 12.0, FontKind::Sans, w - 8.0).ceil() + 6.0).clamp(22.0, height.max(22.0))
+    } else { 22.0 };
+    let below = rect.y + rect.height + 4.0;
+    let y = if directional && below + h > height { (rect.y - h - 4.0).max(0.0) } else { below.min(height - h) };
     let tip = tree.spawn("AnimBt::tooltip", WidgetKind::Label { text, font_size: 12.0 }, me_ui::UiStyle {
-        absolute_pos: Some([x, y]), popup: true, hit_test_transparent: true, width: Some(w), height: Some(22.0), padding: 4.0,
-        text_color: pk::HI, fill_color: pk::POPOVER, border_width: 1.0, border_color: pk::INPUT_BORDER, ellipsis: true, ..Default::default()
+        absolute_pos: Some([x, y]), popup: true, hit_test_transparent: true, width: Some(w), height: Some(h), padding: 4.0,
+        text_align: if directional { me_ui::TextAlign::Left } else { me_ui::TextAlign::Auto },
+        text_color: pk::HI, fill_color: pk::POPOVER, border_width: 1.0, border_color: pk::INPUT_BORDER, ellipsis: !directional, ..Default::default()
     });
     tree.add_child(root, tip);
     true
