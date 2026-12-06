@@ -21,7 +21,9 @@
 | SFE-09 归档与事务 | 复用 `subtask_ec38f766` 的 `cargo test -q -p me-scene --lib surface_effector_archive --message-format=short`，3 通过、0 失败，退出 0。覆盖旧 RON、MSCENE65／61、新 RON 与 BIN 往返、Play 快照、`.meta` 字节和组件撤销重做。 |
 | Editor 集成快检首次 | `cargo check -p me-editor --tests --message-format=short` 退出 1。共享 target 写入 `wgpu-core/448adb422ba04dc9/fingerprint/invoked.timestamp` 时发生 OS error 3，编译未到达 `me-editor`。 |
 | Editor 集成快检重试 | 同命令退出 101。`crates/me-editor/src/inspector_ik2d/tests.rs:51` 报 `E0425`，`press_slider` 定义在同级 `input` 模块且为私有。该调用来自基线提交 `5b1a5d5`，IK2D 源码与 `origin/rewrite/v2` 一致。日志为 `tmp/docs-artifacts/task_d11feff4/editor-check.log`，SHA-256 为 `35c4b76909b1ffd7c22f0c563020e0c7ec8041183e0fa1608e45d9f97a70a14b`。 |
-| 生产目标快检 | `cargo check -p me-editor --bin me-editor --message-format=short` 与 `cargo check -p me-player --bin me-player --message-format=short` 已按顺序提交执行。首次交接时前者仍在队列，后者等前者退出。 |
+| Editor 生产目标快检 | `cargo check -p me-editor --bin me-editor --message-format=short` 首次退出 101，`me-scene` 报依赖缺少 `me_physics::SurfaceEffector2D`（E0432/E0433）。源码确认已导出，首次日志未重编 `me-physics`。受管队列自动裁剪过期缓存后，同命令重编 `me-physics` 并通过，退出 0。日志为 `tmp/docs-artifacts/task_d11feff4/editor-bin-recheck.log`，SHA-256 为 `434b1909bc98b952dbc530335a397559e727d3f34b26ebf83657853ae6affedf`。 |
+| Player 生产目标首次快检 | `cargo check -p me-player --bin me-player --message-format=short` 退出 101，在 `me-scene` 报相同的 E0432/E0433，日志未显示重编 `me-physics`。更新本工作树 `crates/me-physics/src/lib.rs` 的时间戳未解决该问题，Git 内容无变化。日志为 `tmp/docs-artifacts/task_d11feff4/player-bin-check.log`，SHA-256 为 `e93a17622883197e74f03c22313dc07c983244cf23bdbcc88b0311ede9caff38`。 |
+| Player 生产目标复查 | 受管队列自动裁剪过期缓存后重跑同命令，仍退出 101，首处为 `crates/me-scene/src/format.rs:24` 的 E0432。日志仍未显示重编 `me-physics`，故依赖产物与已核对的源码导出不一致，需在受管队列确认 Player 使用当前候选的物理依赖后复验。日志为 `tmp/docs-artifacts/task_d11feff4/player-bin-recheck.log`，SHA-256 为 `4a646ad2c7a85b8565357220aa3d29f92c0ab7f2d0531634f46094d79143be33`。 |
 
 ## 批次验收交接
 
