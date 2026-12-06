@@ -63,6 +63,7 @@ pub enum CanvasComponentEdit {
     ToggleGroup(Option<UiToggleGroup>),
     DragSource(Option<UiDragSource>),
     DropZone(Option<UiDropZone>),
+    EventTrigger(Option<crate::UiEventTrigger>),
     Dropdown(Option<UiDropdown>),
     Navigation(Option<UiNavigation>),
     CanvasGroup(Option<CanvasGroup>),
@@ -187,6 +188,7 @@ impl CanvasComponentEdit {
             Self::ToggleGroup(value) => Self::ToggleGroup(swap(&mut entity, value)),
             Self::DragSource(value) => Self::DragSource(swap(&mut entity, value)),
             Self::DropZone(value) => Self::DropZone(swap(&mut entity, value)),
+            Self::EventTrigger(value) => Self::EventTrigger(swap(&mut entity, value)),
             Self::Dropdown(value) => Self::Dropdown(swap(&mut entity, value)),
             Self::Navigation(value) => Self::Navigation(swap(&mut entity, value)),
             Self::CanvasGroup(value) => Self::CanvasGroup(swap(&mut entity, &value.map(CanvasGroup::normalized))),
@@ -196,7 +198,7 @@ impl CanvasComponentEdit {
     fn attaches_control(&self) -> bool {
         matches!(self, Self::ContentSizeFitter(Some(_)) | Self::AspectRatioFitter(Some(_)) | Self::RectMask2D(Some(_)) | Self::UiMask(Some(_)) | Self::ScrollRect(Some(_)) | Self::VirtualList(Some(_)) | Self::InputField(Some(_)) | Self::Navigation(Some(_))
             | Self::Slider(Some(_)) | Self::Scrollbar(Some(_)) | Self::Toggle(Some(_)) | Self::Dropdown(Some(_)) | Self::CanvasGroup(Some(_))
-            | Self::DragSource(Some(_)) | Self::DropZone(Some(_)))
+            | Self::DragSource(Some(_)) | Self::DropZone(Some(_)) | Self::EventTrigger(Some(_)))
     }
 
     fn joint_binding(&mut self) -> Option<&mut RuntimeBodyBinding> {
@@ -245,6 +247,7 @@ impl CanvasComponentEdit {
             Self::Toggle(toggle) => *toggle = toggle.take().map(|toggle| toggle.map_bindings(rebind)),
             Self::DragSource(source) => *source = source.take().map(|source| source.map_bindings(rebind)),
             Self::DropZone(zone) => *zone = zone.take().map(|zone| zone.map_bindings(rebind)),
+            Self::EventTrigger(trigger) => *trigger = trigger.take().map(|trigger| trigger.map_targets(rebind)),
             Self::Dropdown(dropdown) => *dropdown = dropdown.take().map(|dropdown| dropdown.map_bindings(rebind)),
             _ => {}
         }
@@ -286,6 +289,7 @@ pub(super) fn apply_canvas_edit(world: &mut World, entity_bits: u64, component: 
         CanvasComponentEdit::Outline(value) => live.get::<UiOutline>() == value.as_ref(),
         CanvasComponentEdit::Scrollbar(value) => live.get::<UiScrollbar>() == value.as_ref(),
         CanvasComponentEdit::VirtualList(value) => live.get::<crate::UiVirtualList>() == value.as_ref(),
+        CanvasComponentEdit::EventTrigger(value) => live.get::<crate::UiEventTrigger>() == value.as_ref(),
         CanvasComponentEdit::AspectRatioFitter(value) => live.get::<AspectRatioFitter>() == value.as_ref(),
         CanvasComponentEdit::SurfaceEffector2D(value) => live.get::<SurfaceEffector2D>() == value.as_ref(),
         CanvasComponentEdit::AreaDirectionalForce2D(value) => live.get::<AreaDirectionalForce2D>().is_none_or(|old| old.is_normalized()) && live.get::<AreaDirectionalForce2D>() == value.as_ref(),

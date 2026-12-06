@@ -186,6 +186,7 @@ const CANVAS: &[Component] = &[
     component!(ui_input_field: interactable, text, character_limit, line_type, content_type, read_only, text_entity, placeholder_entity,
         normal_color, focused_color, disabled_color, on_value_changed, on_submit;),
     component!(ui_navigation: mode, select_on_up, select_on_down, select_on_left, select_on_right, wrap_around;),
+    component!(ui_event_trigger: click_to_focus, pointer_enter, pointer_exit, pointer_click, focus_gained, focus_lost;),
     component!(layout_group: enabled, padding, child_alignment, kind;),
     component!(layout_element: ignore_layout, min_width, min_height, preferred_width, preferred_height, flexible_width, flexible_height;),
     component!(content_size_fitter: enabled, horizontal_fit, vertical_fit;),

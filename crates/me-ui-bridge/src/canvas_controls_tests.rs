@@ -149,7 +149,7 @@ fn canvas_controls_scroll_initialization_resize_lost_focus_and_missing_content()
     route(&mut runtime, &mut world, [x, y], PointerAction::Press(Left));
     route(&mut runtime, &mut world, [x, y - 18.0], PointerAction::Move);
     assert!(runtime.active_scroll_drag(MOUSE_POINTER_ID).is_some());
-    runtime.focus_lost(&world);
+    runtime.focus_lost(&mut world);
     assert!(runtime.active_scroll_drag(MOUSE_POINTER_ID).is_none());
     assert!(route(&mut runtime, &mut world, [x, y], PointerAction::Release(Left)).click.is_none());
 
@@ -239,7 +239,7 @@ fn canvas_controls_scroll_pending_input_focus_is_cancelled_by_drag() {
     assert_eq!(runtime.focused_input(), None);
     route(&mut runtime, &mut world, [x, y - 5.9], PointerAction::Release(Left));
     assert_eq!(runtime.focused_input(), Some(input));
-    runtime.focus_lost(&world);
+    runtime.focus_lost(&mut world);
 
     route(&mut runtime, &mut world, [x, y], PointerAction::Press(Left));
     assert_eq!(route(&mut runtime, &mut world, [x, y - 6.0], PointerAction::Move).scroll.unwrap().receiver.entity, outer);
@@ -378,7 +378,7 @@ fn canvas_controls_password_masks_every_runtime_export_and_disabled_focus_is_rel
     runtime.route_ime(&mut world, CanvasImeEvent::Preedit("mi", None), 4);
     runtime.cancel_pointer();
     assert!(runtime.input_is_composing(), "cursor cancellation alone does not release keyboard focus");
-    runtime.focus_lost(&world);
+    runtime.focus_lost(&mut world);
     assert!(runtime.draw_commands(&world, |_, _, _| None).iter().all(|draw|
         !matches!(draw.primitive, CanvasPrimitive::Text { text, .. } if text.contains("私密") || text.contains("plaintext") || text.contains("mi"))));
     world.get_mut::<UiInputField>(field).unwrap().interactable = false;

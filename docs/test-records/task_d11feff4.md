@@ -2,7 +2,17 @@
 
 任务 `task_d11feff4` · [固定步传送带接触规格 §1～4](../designs/physics-2d-surface-effector.md)
 
-## 集成范围
+## 主干同步与 SFE-09 返工
+
+- 实现以主干 `f6cff8485d64d896aa5edf73d86227fd9cb13995` 合入。该主干已包含 SFE-04 比较器 `8495412` 和 IK Editor 测试编译修复 `b75a61f`。MSCENE65 保留主干冻结解码；MSCENE66 按 EventTrigger 版的 87 个作者字段解码；合并布局以 MSCENE67 写入，归档同时保留事件绑定和表面效应器字段。
+- MSCENE66 夹具取自该主干的 `me-scene` 生产 `encode_scene_bin`。用 `git archive f6cff84 Cargo.toml Cargo.lock crates third_party plugins assets/rigidbody-2d-interpolation` 提取源码及编译时嵌入资产到本单产物目录，在主干已有的 `canvas_event_trigger_round_trips_through_ron_and_cooked_binary` 测试中，仅在 MSCENE66 魔数断言后增加一行，将 `cooked` 写到 `$env:ME_SFE_MAINLINE_FIXTURE` 指定的文件。其余写入器和场景输入沿用该提交，测试仍执行原有绑定回读断言。
+- `$baseline` 指向 `tmp/docs-artifacts/task_d11feff4/mainline-f6cff84/Cargo.toml`，`$env:ME_SFE_MAINLINE_FIXTURE` 指向同一任务产物目录的 `mainline-event-trigger-v66.bin`。`cargo --config 'profile.dev.package.me-scene.debug=1' test -q --manifest-path $baseline -p me-scene --test canvas_event_trigger_archive canvas_event_trigger_round_trips_through_ron_and_cooked_binary --message-format=short` 退出 0，1 通过、0 失败，日志 `mainline-v66-writer-assets.log`。早期两次分别在共享缓存写入及缺少嵌入资产时报错，退出均为 101，日志为 `mainline-v66-writer.log`、`mainline-v66-writer-recheck.log`。
+- 夹具 `crates/me-scene/src/format/fixtures/surface_effector_mainline_v66.bin` 为 11,348 字节，由上述主干产物原样复制，SHA-256 为 `a9c364aaf858c261c3179f4b5c60df339ec111dced6d9e0d55c3bc00a1204027`。回归断言覆盖跨实体引用、未绑定项、自引用和显式缺失引用，保存并重开 RON 后通过生产 Cook 写入器编码 MSCENE67，再恢复事件绑定和表面效应器。
+- 本轮构建和测试产物统一位于 `tmp/docs-artifacts/task_d11feff4/`。Player 快检的 Cargo 命令仅对 `me-physics` 使用本次命令的 debug profile 覆盖，以区分共享缓存中的旧物理依赖，并核查日志中的 `Checking me-physics` 源路径。
+- `cargo --config 'profile.dev.package.me-physics.debug=0' check -p me-player --bin me-player --message-format=short` 退出 0。`player-v67-check.log` 第 253、295、300 行分别记录本候选工作树的 `me-physics`、`me-player` 与完成状态。日志 SHA-256 为 `51df2b4cd3cb2ba2415ed73d29af5b7b68bd42a4e0ea513164534ebe612c72be`。
+- `cargo --config 'profile.dev.package.me-physics.debug=1' --config 'profile.dev.package.me-script.debug=1' test -q -p me-editor surface_effector_ --message-format=short` 退出 0，3 通过、0 失败。覆盖作者事务、Play／Stop 恢复编辑态与历史、Scene 方向和可见性。日志 `editor-targeted-recheck.log`，SHA-256 为 `8c0e12db861507e0564e0f13deccb4f59759449054b5756ea84e544f29d4bcb3`。首次未加 `me-script` 命令级覆盖时，`me-ui-bridge` 因依赖缺少 `CanvasTriggerDispatch` 等导出而退出 101，日志 `editor-targeted.log`。
+
+## 首轮集成范围
 
 | 候选 | 主要路径与实现 |
 | --- | --- |
@@ -13,7 +23,7 @@
 
 四个候选均已由平台合入当前任务分支，`git merge-base --is-ancestor <候选> HEAD` 对四项均退出 0。`git diff --check b0da2bf..HEAD -- crates/me-physics crates/me-scene crates/me-editor crates/me-player docs/test-records` 退出 0。基线写入 MSCENE65，集成分支保留 `v65` 冻结读法并写入 MSCENE66。
 
-## 定向检查
+## 首轮定向检查
 
 | 范围 | 命令与实际结果 |
 | --- | --- |
@@ -28,6 +38,6 @@
 ## 批次验收交接
 
 - `task_868eab29` 的夹具和独立比较器随其任务集成，使用包含 `8495412` 的版本。SFE-04 的 X 位移从第 120 步求解后采样点计算，第 121 步仍须观察到一次 Exit。
-- 基线 IK2D 测试编译修复后，运行 `cargo test -q -p me-editor surface_effector_ --message-format=short`。该组 3 个用例覆盖 Inspector 事务、Play／Stop、Scene 方向与可见性，本轮未执行。
+- Editor 定向用例覆盖 Inspector 事务、Play／Stop、Scene 方向与可见性。本次返工的实际结果见上方记录。
 - `task_a7a77bce` 在同一集成提交冻结 Release Editor、Player 和生产 Cook CLI。使用 `assets/physics-2d-surface-effector/` 生产 Cook，Editor 指向作者项目，Player 指向 Cook 输出。两端命令均为 `--nographics --verify-surface-effector-2d <out.json> --surface-effector-project <project-dir>`，再运行 `python scripts/verify-surface-effector-2d.py --editor <editor.json> --player <player.json>`。报告、Cook 日志和二进制指纹由批次存档到 `tmp/docs-artifacts/task_a7a77bce/`。
 - 同批补齐 SFE-09 的原生保存、重开和 Play／Stop 运行证据；`task_9612d5af` 在同一候选完成 SFE-10 的离屏检查。重点观察方向、窄栏和单向叠加，以及 Game／Player 捕获隔离。

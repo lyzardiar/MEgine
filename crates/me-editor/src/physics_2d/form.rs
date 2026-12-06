@@ -226,6 +226,11 @@ fn build_collider(tree: &mut UiTree, form: &Form<'_>, parent: UiNodeId, entity: 
     component_header_checkable(tree, state, parent, "P2FoldCollider", enable, co.enabled, Some((ic::BOX, if co.is_sensor { SENSOR } else { SOLID })), "Collider 2D", open, menu);
     if !open { return; }
     let section = form.section(tree, parent, "P2ColliderSection");
+    let edge = matches!(co.shape, ColliderShape2D::Edge { .. });
+    if edge && form.width < 220.0 {
+        let style = tree.get(section).unwrap().style;
+        tree.set_style(section, UiStyle { pad: Some([12.0, 2.0, 12.0, 8.0]), ..style });
+    }
     if body.is_none_or(|b| !b.enabled) { form.message(tree, section, "P2Standalone", "Standalone static collider", pk::MUTED); }
     if !EditorState::is_entity_active(form.app, entity) { form.message(tree, section, "P2Inactive", "Inactive in Hierarchy", pk::MUTED); }
     let shape = match co.shape { ColliderShape2D::Cuboid { .. } => "Box", ColliderShape2D::Ball { .. } => "Circle",
@@ -233,7 +238,7 @@ fn build_collider(tree: &mut UiTree, form: &Form<'_>, parent: UiNodeId, entity: 
         ColliderShape2D::CapsuleX { .. } | ColliderShape2D::CapsuleY { .. } => "Capsule" };
     form.picker(tree, section, "P2Shape", "Shape", shape, co.enabled);
     if matches!(co.shape, ColliderShape2D::Polygon { .. } | ColliderShape2D::Edge { .. }) {
-        build_vertex_tools(tree, form, section, entity);
+        build_vertex_tools(tree, form, section, entity, edge);
     } else if let Some((_, message)) = collider_issue(form.app, entity, co) {
         form.message(tree, section, "P2ColliderIssue", message, pk::ERR);
     }
@@ -257,7 +262,7 @@ fn build_collider(tree: &mut UiTree, form: &Form<'_>, parent: UiNodeId, entity: 
     }
 }
 
-fn build_vertex_tools(tree: &mut UiTree, form: &Form<'_>, parent: UiNodeId, entity: Entity) {
+fn build_vertex_tools(tree: &mut UiTree, form: &Form<'_>, parent: UiNodeId, entity: Entity, open: bool) {
     let state = form.state;
     let Some(status) = crate::polygon_vertices::inspector_status(state, form.app, entity) else { return; };
     let title = if status.active { "Editing Vertices" } else { "Edit Vertices" };
@@ -270,7 +275,8 @@ fn build_vertex_tools(tree: &mut UiTree, form: &Form<'_>, parent: UiNodeId, enti
         tree.set_style(button, UiStyle { fill_color: pk::INPUT, hit_test_transparent: true, ..style });
     }
     tree.add_child(row, button);
-    let count = format!("{} / {MAX_POLYGON_VERTICES}", status.vertex_count);
+    let prefix = if open { "Vertices " } else { "" };
+    let count = format!("{prefix}{} / {MAX_POLYGON_VERTICES}", status.vertex_count);
     label(tree, if form.width < 220.0 { parent } else { row }, "P2PolygonCount", &count, pk::MUTED);
 
     for (index, message) in status.messages.iter().enumerate() {

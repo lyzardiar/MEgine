@@ -176,6 +176,7 @@ impl QuickJsVm {
                     if !has_own.call::<_, bool>((instance.clone(), function))? { return Ok(false); }
                     let handler: Value = instance.get(function)?;
                     if handler.is_undefined() || handler.is_null() { return Ok(false); }
+                    if matches!(callback.args, SlotArgs::CanvasTrigger { .. }) && !handler.is_function() { return Ok(false); }
                     handler.into_function().ok_or_else(|| exception(&ctx, &format!("script event handler {function} must be a function")))?
                 } else {
                     let hook = callback.args.hook().unwrap();
@@ -197,6 +198,12 @@ impl QuickJsVm {
                         function.call((This(instance), arg, event.to_js(&ctx, &freeze, sequence)?))?
                     }
                     SlotArgs::CanvasAction(action, source, count) => function.call((This(instance), arg, action, entity_object(&ctx, source)?, f64::from(count)))?,
+                    SlotArgs::CanvasTrigger { event, entered, .. } => {
+                        let freeze: Function = bridge.get("freeze")?;
+                        let event = event.to_js(&ctx, &freeze)?;
+                        entered.set(true);
+                        function.call((This(instance), arg, event))?
+                    }
                     SlotArgs::DragDrop(event, route) => {
                         let freeze = bridge.get::<_, Function>("freeze")?;
                         let event = crate::drag_drop::js::event(&ctx, &freeze, event)?;

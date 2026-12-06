@@ -6,9 +6,10 @@ use std::fs;
 const OLD_RON: &str = include_str!("../../tests/fixtures/edge-collider-round3/legacy61.mscene.ron");
 const OLD_BIN: &[u8] = include_bytes!("../../tests/fixtures/edge-collider-round3/legacy61.mscene.bin");
 const PREDECESSOR_BIN: &[u8] = include_bytes!("fixtures/surface_effector_legacy_v65.bin");
+const MAINLINE_TRIGGER_BIN: &[u8] = include_bytes!("fixtures/surface_effector_mainline_v66.bin");
 
 fn artifact_dir(label: &str) -> std::path::PathBuf {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("../../tmp/docs-artifacts/subtask_ec38f766/{label}-{}", std::process::id()));
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("../../tmp/docs-artifacts/task_d11feff4/{label}-{}", std::process::id()));
     fs::create_dir_all(&root).unwrap();
     root
 }
@@ -54,11 +55,50 @@ fn surface_effector_archive_opens_frozen_scenes_and_preserves_source_and_meta() 
     assert_eq!(fs::read(&meta_path).unwrap(), meta_bytes);
     save_scene_ron(&source, &ron).unwrap();
     let saved = fs::read_to_string(&source).unwrap();
-    assert!(saved.contains("schema_version: 66"));
+    assert!(saved.contains("schema_version: 67"));
     assert!(!saved.contains("surface_effector_2d"));
     assert_eq!(load_scene_ron(&source).unwrap(), ron);
     assert_eq!(fs::read(&meta_path).unwrap(), meta_bytes);
     assert_eq!(AssetMeta::read(&source, "legacy.mscene.ron", ImporterKind::Scene).unwrap().guid, meta.guid);
+}
+
+#[test]
+fn surface_effector_archive_reads_mainline_event_trigger_and_roundtrips_combined_layout() {
+    use crate::{CanvasEntityBinding, RuntimeCanvasEntityBinding, UiEventTrigger};
+
+    assert!(MAINLINE_TRIGGER_BIN.starts_with(b"MSCENE66"));
+    let mut scene = binary::decode_scene_bin(MAINLINE_TRIGGER_BIN).unwrap();
+    assert_eq!(scene.schema_version, SCENE_SCHEMA_VERSION);
+    assert!(scene.entities.iter().all(|record| record.surface_effector_2d.is_none()));
+    let owner = scene.entities.iter_mut().find(|record| record.stable_id == 101).unwrap();
+    let trigger = owner.ui_event_trigger.clone().unwrap();
+    assert!(trigger.click_to_focus);
+    assert_eq!(trigger.pointer_click.len(), 3);
+    assert_eq!((trigger.pointer_click[0].target, trigger.pointer_click[0].slot_id, trigger.pointer_click[0].method.as_str()),
+        (CanvasEntityBinding::Entity(202), Some(3), "third"));
+    assert_eq!(trigger.pointer_click[1], Default::default());
+    assert_eq!(trigger.pointer_click[2].target, CanvasEntityBinding::Entity(101));
+    assert_eq!(trigger.focus_gained[0].target, CanvasEntityBinding::Missing(202));
+    let authored = SurfaceEffector2D { enabled: true, speed: -1.25, affect_layers: 0x8000_0002 };
+    owner.surface_effector_2d = Some(authored);
+
+    let root = artifact_dir("mainline-v66");
+    let ron = root.join("combined.mscene.ron");
+    save_scene_ron(&ron, &scene).unwrap();
+    let reopened = load_scene_ron(&ron).unwrap();
+    assert_eq!(reopened, scene);
+    let bytes = binary::encode_scene_bin(&reopened).unwrap();
+    assert!(bytes.starts_with(b"MSCENE67"));
+    let cooked = binary::decode_scene_bin(&bytes).unwrap();
+    assert_eq!(cooked, scene);
+
+    let mut world = World::new();
+    let ids = try_restore_scene_snapshot(&mut world, &cooked).unwrap();
+    assert_eq!(world.get::<SurfaceEffector2D>(ids[&101]), Some(&authored));
+    let live = world.get::<UiEventTrigger>(ids[&101]).unwrap();
+    assert_eq!(live.pointer_click[0].target.resolve(&world), Some(ids[&202]));
+    assert_eq!(live.pointer_click[2].target.resolve(&world), Some(ids[&101]));
+    assert_eq!(live.focus_gained[0].target, RuntimeCanvasEntityBinding::Missing(202));
 }
 
 #[test]
@@ -76,7 +116,7 @@ fn surface_effector_archive_roundtrips_author_fields_through_cook_and_play_snaps
     assert_eq!(reopened.entities[1].surface_effector_2d, Some(SurfaceEffector2D { enabled: true, speed: 0.0, affect_layers: 0 }));
     binary::save_scene_bin(&cooked, &reopened).unwrap();
     let cooked_bytes = fs::read(&cooked).unwrap();
-    assert!(cooked_bytes.starts_with(b"MSCENE66"));
+    assert!(cooked_bytes.starts_with(b"MSCENE67"));
     assert_eq!(binary::decode_scene_bin(&binary::encode_scene_bin(&scene).unwrap()).unwrap(), reopened);
     assert_eq!(binary::load_scene_bin(&cooked).unwrap(), reopened);
     for scene in [reopened, binary::load_scene_bin(&cooked).unwrap()] {

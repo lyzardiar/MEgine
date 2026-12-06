@@ -3,13 +3,14 @@ use me_physics::edge2d::EdgeError;
 
 const H: [[f32; 2]; 3] = [[0., 0.], [2., 0.], [4., 0.]];
 const MOVED: [[f32; 2]; 3] = [[-1., 0.], [2., 0.], [4., 0.]];
+const U: [[f32; 2]; 4] = [[0., 2.], [0., 0.], [4., 0.], [4., 2.]];
 const CTRL: ModifiersState = ModifiersState::CONTROL;
 const NO_MODS: ModifiersState = ModifiersState::empty();
 
 pub(crate) fn run_edge_author_cases(output: &Path, filter: Option<&str>, capture: bool) -> Vec<Value> {
     let mut rows = Vec::new();
-    for (id, layout, size) in [("EC-07", "wide", super::super::MAIN), ("EC-07", "200px", super::super::NARROW),
-        ("EC-08.play-stop", "wide", super::super::MAIN)] {
+    for (id, layout, width, size) in [("EC-07", "wide", 320., super::super::MAIN), ("EC-07", "200px", 200., super::super::NARROW),
+        ("EC-08.play-stop", "wide", 320., super::super::MAIN), ("EC-08.play-stop", "200px", 200., super::super::NARROW)] {
         if !filter.is_none_or(|filter| id == filter || id.starts_with(&format!("{filter}."))) { continue; }
         let folder = output.join(format!("{id}-{layout}"));
         let project = folder.join("project");
@@ -20,13 +21,13 @@ pub(crate) fn run_edge_author_cases(output: &Path, filter: Option<&str>, capture
             std::fs::create_dir_all(&assets).map_err(super::super::io)?;
             let max: Vec<_> = (0..64).map(|i| [i as f32 / 16., 0.]).collect();
             for (name, points, scale) in [("edge", H.as_slice(), 1.), ("other", H.as_slice(), 1.),
-                ("minimum", &H[..2], 1.), ("maximum", max.as_slice(), 1.), ("flat", H.as_slice(), 0.)] {
+                ("minimum", &H[..2], 1.), ("maximum", max.as_slice(), 1.), ("flat", H.as_slice(), 0.), ("u-open", U.as_slice(), 1.)] {
                 let fixture = super::super::fixture_ron_for_shape(name, points, scale, "Edge");
                 std::fs::write(assets.join(format!("{name}.mscene.ron")), &fixture).map_err(super::super::io)?;
                 fixtures[name] = json!(blake3::hash(fixture.as_bytes()).to_hex().as_str());
             }
             let mut editor = Editor::new(&project, &folder, size, capture)?;
-            if layout == "200px" { editor.inspector_width = Some(200.); }
+            editor.inspector_width = Some(width);
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 if id == "EC-07" { author(&mut editor).and_then(|()| cancel(&mut editor)) } else { play_stop(&mut editor) }
             }));
@@ -35,7 +36,7 @@ pub(crate) fn run_edge_author_cases(output: &Path, filter: Option<&str>, capture
                 .or_else(|| panic.downcast_ref::<&str>().map(|text| (*text).into())).unwrap_or_else(|| "Edge author replay panicked".into())))
         })();
         rows.push(json!({"case": id, "host": "editor", "layout": layout, "size": size, "capture": capture,
-            "artifact_path": folder, "fixture_blake3": fixtures, "ok": result.is_ok(), "error": result.err(), "steps": steps}));
+            "requested_inspector_width": width, "artifact_path": folder, "fixture_blake3": fixtures, "ok": result.is_ok(), "error": result.err(), "steps": steps}));
     }
     rows
 }
@@ -64,8 +65,58 @@ fn uncaptured(observation: &Observation) -> Result {
     require(!observation.view.captured && observation.view.draft.is_none(), || "Scene still holds an author draft".into())
 }
 
+fn exact_inspector(editor: &mut Editor, tree: &UiTree) -> Result<UiRect> {
+    let inspector = workspace::find_rect(tree, "InspectorBody").ok_or("missing Inspector body")?;
+    let expected = editor.inspector_width.expect("Edge replay requires an exact width");
+    editor.steps.last_mut().unwrap()["inspector_width"] = json!(inspector.width);
+    require(inspector.width == expected, || format!("expected {expected} px Inspector, got {}", inspector.width))?;
+    Ok(inspector)
+}
+
+fn check_markers(tree: &UiTree, read_only: bool) -> Result {
+    let markers = |suffix| tree.iter().filter(move |(_, node)| node.name.strip_prefix("scene_view::polygon_edge_") == Some(suffix)).map(|(_, node)| node);
+    let triangle: Vec<_> = markers("first_triangle").collect();
+    require(triangle.len() >= 3 && triangle.iter().all(|node| node.style.hit_test_transparent), || "first triangle missing or intercepts Scene input".into())?;
+    for (name, radius, expected) in [("last_square", 0., 1), ("middle_circle", 5., usize::from(!read_only))] {
+        let nodes: Vec<_> = markers(name).collect();
+        require(nodes.len() == expected && nodes.iter().all(|node| node.style.hit_test_transparent && node.style.corner_radius == radius
+            && node.style.border_width > 0. && node.style.fill_color[3] == 0.),
+            || format!("{name} has an unexpected count, shape, fill, or input policy"))?;
+    }
+    require(markers("insert_plus").count() == if read_only { 0 } else { 4 }
+        && (markers("insert_diamond").count() > 0) != read_only, || "insertion diamonds or plus strokes do not match edit state".into())
+}
+
+fn open_u(editor: &mut Editor) -> Result {
+    editor.fresh("u-open")?;
+    editor.click(EDIT_VERTICES)?;
+    let open = editor.record("u-open", true)?;
+    open.author.expect(&U, false, 0, 0)?;
+    let edges = editor.tree().iter().filter(|(_, node)| node.name == "scene_view::polygon_outline").count();
+    let inserts = open.view.projected.iter().filter_map(|(handle, _)| match handle { Handle::Midpoint(i) => Some(*i), _ => None }).collect::<Vec<_>>();
+    require(edges == 3 && inserts == [0, 1, 2], || format!("U outline has {edges} segments and insertion indices {inserts:?}"))?;
+    editor.hover_handle(Handle::Midpoint(2), [4., 1.])?;
+    require(editor.view().hit == Some(Handle::Midpoint(2)), || "U last segment has no insertion hit".into())?;
+    editor.move_local([2., 2.])?;
+    let gap = editor.record("u-gap-hover", true)?;
+    require(gap.view.hit.is_none() && gap.view.hovered.is_none(), || "U opening has an insertion hit".into())?;
+    editor.edge(ElementState::Pressed);
+    require(!editor.view().captured, || "U opening captured a gesture".into())?;
+    editor.edge(ElementState::Released);
+    editor.record("u-gap-click", true)?.author.expect(&U, false, 0, 0)
+}
+
 fn author(editor: &mut Editor) -> Result {
     editor.fresh("edge")?;
+    let idle = editor.record("idle", true)?;
+    let tree = editor.tree();
+    let inspector = exact_inspector(editor, &tree)?;
+    let button = workspace::find_rect(&tree, EDIT_VERTICES).ok_or("missing idle Edit Vertices")?;
+    let count = workspace::find_rect(&tree, "P2PolygonCount").ok_or("missing idle vertex count")?;
+    let narrow = inspector.width == 200.;
+    require(!idle.view.active && button.height >= 24. && (count.y >= button.y + button.height) == narrow
+        && (!narrow || button.x == inspector.x + 12. && count.x == button.x),
+        || "idle tool or vertex count layout does not match the configured width".into())?;
     editor.click(EDIT_VERTICES)?;
     let base = editor.record("normal", true)?;
     base.author.expect(&H, false, 0, 0)?;
@@ -73,16 +124,10 @@ fn author(editor: &mut Editor) -> Result {
     require(handles == [Handle::Vertex(0), Handle::Vertex(1), Handle::Vertex(2), Handle::Midpoint(0), Handle::Midpoint(1)],
         || format!("expected only open-chain handles, got {handles:?}"))?;
     let tree = editor.tree();
-    let inspector = workspace::find_rect(&tree, "InspectorBody").ok_or("missing Inspector body")?;
-    editor.steps.last_mut().unwrap()["inspector_width"] = json!(inspector.width);
-    if let Some(limit) = editor.inspector_width {
-        require(inspector.width <= limit + 1., || format!("expected narrow Inspector at {limit} px, got {}", inspector.width))?;
-    }
+    exact_inspector(editor, &tree)?;
     let outline = tree.iter().filter(|(_, node)| node.name == "scene_view::polygon_outline").count();
     require(outline == 2, || format!("expected exactly two visible chain segments, got {outline}"))?;
-    let endpoints: Vec<_> = tree.iter().filter(|(_, node)| node.name == "scene_view::polygon_edge_endpoint").collect();
-    require(!endpoints.is_empty() && endpoints.iter().all(|(_, node)| node.style.hit_test_transparent),
-        || "endpoint decorations intercept Scene input".into())?;
+    check_markers(&tree, false)?;
     for index in [0, 2] {
         let handle = Handle::Vertex(index);
         editor.hover_handle(handle, H[index])?;
@@ -113,15 +158,26 @@ fn author(editor: &mut Editor) -> Result {
     uncaptured(&rejected)?;
     require(rejected.author == baseline.author && rejected.view.error == Some(VertexError::Edge(EdgeError::ShortSegment(0)))
         && rejected.view.rejected_outline.is_some(), || "invalid release failed to restore the author state or report segment 0".into())?;
-    require(rejected.view.inspector_text.join(" ").contains("Segment 0 is too short"),
-        || "Inspector omitted the rejected segment diagnosis".into())?;
+    let text = rejected.view.inspector_text.join(" ");
+    require(text.contains("Segment #0 is too short") && text.contains("Move #0 or #1 apart") && text.contains("Move reverted"),
+        || "Inspector omitted the rejected segment, repair instruction, or rollback".into())?;
     let rejected_tree = editor.tree();
     require(rejected_tree.iter().filter(|(_, node)| node.name.starts_with("P2PolygonStatus::")).all(|(_, node)| {
         let bounds = node.computed_rect;
         bounds.x + bounds.width <= inspector.x + inspector.width + 1.
     }), || "vertex diagnostic extends outside the Inspector".into())?;
+    let restored_x = rejected.view.screen_outline[0].ok_or("missing restored vertex")?[0];
+    let collapsed_x = rejected.view.screen_outline[1].ok_or("missing segment end")?[0];
+    let error_x = rejected_tree.iter().filter(|(_, node)| node.name == "scene_view::polygon_error_edge")
+        .map(|(_, node)| node.computed_rect.x).min_by(f32::total_cmp).ok_or("missing restored error stroke")?;
+    require((error_x - restored_x).abs() < 1.0 && collapsed_x - error_x > 8.0,
+        || "Scene error stroke is displaced from restored segment #0".into())?;
+    editor.steps.last_mut().unwrap()["restored_error_stroke_x"] = json!(error_x);
 
     editor.hover_handle(Handle::Midpoint(1), [3., 0.])?;
+    let insertion = editor.record("insert-hover", true)?;
+    require(insertion.view.hit == Some(Handle::Midpoint(1)) && insertion.view.hovered == insertion.view.hit,
+        || "last segment's insertion handle did not win Scene hit".into())?;
     editor.edge(ElementState::Pressed);
     editor.edge(ElementState::Released);
     let inserted = [MOVED[0], H[1], [3., 0.], H[2]];
@@ -153,7 +209,8 @@ fn author(editor: &mut Editor) -> Result {
     editor.fresh("flat")?;
     editor.click(EDIT_VERTICES)?;
     let flat = editor.record("degenerate", true)?;
-    require(flat.view.degenerate && flat.view.projected.is_empty(), || "degenerate mapping exposes edit handles".into())
+    require(flat.view.degenerate && flat.view.projected.is_empty(), || "degenerate mapping exposes edit handles".into())?;
+    open_u(editor)
 }
 
 fn cancel(editor: &mut Editor) -> Result {
@@ -240,15 +297,15 @@ fn play_stop(editor: &mut Editor) -> Result {
     editor.select(POLYGON_ID)?;
     let play = editor.record("play-locked", true)?;
     uncaptured(&play)?;
-    require(editor.state.is_playing && play.view.projected.is_empty() && play.view.inspector_text.iter().any(|text| text == "Locked · Play"),
-        || "Play left author handles enabled or omitted the Inspector lock".into())?;
+    require(editor.state.is_playing, || "Play did not start".into())?;
+    read_only(editor, &play, "Play · Read only")?;
     play.author.expect(&MOVED, before_play.author.dirty, 0, 0)?;
     ray(editor, true)?;
-    editor.edge(ElementState::Released);
     editor.click("PauseButton")?;
+    if editor.state.selected.is_none() { editor.select(POLYGON_ID)?; }
     let paused = editor.record("paused-locked", true)?;
-    require(editor.state.is_paused && paused.view.projected.is_empty() && paused.view.inspector_text.iter().any(|text| text == "Locked · Paused"),
-        || "Pause left author handles enabled or omitted the Inspector lock".into())?;
+    require(editor.state.is_paused, || "Play did not pause".into())?;
+    read_only(editor, &paused, "Paused · Read only")?;
     let entity = editor.entity(POLYGON_ID)?;
     let mut collider = editor.app.world.get_mut::<Collider2D>(entity).ok_or("runtime edge missing")?;
     collider.shape = ColliderShape2D::Edge { vertices: H.to_vec() };
@@ -265,4 +322,28 @@ fn play_stop(editor: &mut Editor) -> Result {
     let stopped = editor.record("second-stop", false)?;
     require(stopped.author == before_play.author && std::fs::read(path).map_err(super::super::io)? == bytes,
         || "second Stop changed the author state or saved scene".into())
+}
+
+fn read_only(editor: &mut Editor, observation: &Observation, label: &str) -> Result {
+    let tree = editor.tree();
+    exact_inspector(editor, &tree)?;
+    let strokes: Vec<_> = tree.iter().filter(|(_, node)| node.name == "scene_view::polygon_edge_read_only").collect();
+    require(observation.view.projected.is_empty() && observation.view.hovered.is_none() && observation.view.selected.is_none()
+        && observation.view.screen_outline.iter().flatten().count() == 3
+        && observation.view.inspector_text.iter().any(|text| text == label)
+        && workspace::find_rect(&tree, EDIT_VERTICES).is_none() && workspace::find_rect(&tree, "P2EditVertices::readonly").is_some()
+        && strokes.len() == 2 && strokes.iter().all(|(_, node)| node.style.fill_color == crate::theme_ext::pk::MUTED
+            && node.style.height == Some(1.) && node.style.hit_test_transparent)
+        && !tree.iter().any(|(_, node)| matches!(node.name.as_str(), "scene_view::polygon_edge_hover" | "scene_view::polygon_edge_selection")),
+        || format!("{label} did not preserve a neutral outline with disabled author controls"))?;
+    check_markers(&tree, true)?;
+    // Deliver the outstanding release from entering Play before testing a new click.
+    editor.edge(ElementState::Released);
+    editor.move_local([3., 0.])?;
+    require(editor.view().hit.is_none(), || format!("{label} exposes an insertion hit"))?;
+    editor.edge(ElementState::Pressed);
+    editor.edge(ElementState::Released);
+    let clicked = editor.record(if editor.state.is_paused { "paused-insert-blocked" } else { "play-insert-blocked" }, false)?;
+    uncaptured(&clicked)?;
+    require(clicked.author == observation.author, || format!("{label} allowed a midpoint click to change the edge"))
 }

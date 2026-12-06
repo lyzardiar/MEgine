@@ -3,7 +3,7 @@ use crate::state::FocusPanel;
 use me_render::sprite_ik::{IkFault2D, RuntimeIkTargetBinding, SpriteIkReadout2D};
 use me_scene::{animation_2d::AnimationRuntime2D, scene_record_id};
 
-pub(super) fn delete(ed: &mut Verification) -> VerifyResult {
+pub(super) fn delete(ed: &mut Verification, evidence: &Evidence) -> VerifyResult {
     let host = open(ed, "K5_TargetLifecycle")?;
     preview(ed, 15)?;
     angles(ed, host, &[90.0, 0.0])?;
@@ -16,6 +16,8 @@ pub(super) fn delete(ed: &mut Verification) -> VerifyResult {
     select(ed, removed)?;
     let undo = history(ed).0;
     let log_start = ed.state.console_logs.len();
+    evidence.state(ed, host, "before_delete")?;
+    evidence.write("key", serde_json::json!("Delete"))?;
     key(ed, KeyCode::Delete, PLAIN);
     for attempt in 0..3 {
         ensure(ed.app.world.get_entity(removed).is_err() && history(ed).0 == undo + 1, "Hierarchy Delete/Redo did not remove target in one transaction")?;
@@ -28,13 +30,21 @@ pub(super) fn delete(ed: &mut Verification) -> VerifyResult {
         expand_ik(ed)?;
         let tree = ed.tree();
         ensure(label_under(&tree, SLOT, &format!("Missing (#{id})")) && find_named_rect(&tree, "Banner_IkTargetMissing_1").is_some()
-            && find_named_rect(&tree, TARGET).is_none() && label_under(&tree, "scene_view", &format!("Target #{id} Missing")),
+            && find_named_rect(&tree, TARGET).is_none() && tree.iter().any(|(_, n)| n.name == "scene_view::ik2d_badge::text"
+                && n.style.text_color == crate::theme_ext::hex(0xF04D58)
+                && matches!(&n.kind, WidgetKind::Label { text, .. } if text == &format!("⊗ Target #{id} Missing"))),
             "missing target UI did not refresh in edit mode")?;
         for _ in 0..3 { ed.app.tick_edit_only(); ed.tree(); }
         let warnings = ed.state.console_logs.iter().skip(log_start).filter(|log| log.level == "WARN" && log.message.contains("TargetMissing")).count();
         ensure(warnings == 1, format!("expected one deduplicated TargetMissing console warning, got {warnings}"))?;
+        evidence.state(ed, host, &format!("missing-{attempt}"))?;
+        if attempt == 0 {
+            evidence.frame(ed, "missing-scene", "scene_view")?;
+            reveal(ed, "Banner_IkTargetMissing_1")?;
+            evidence.frame(ed, "missing-inspector", "InspectorBody")?;
+        }
 
-        key(ed, KeyCode::KeyZ, CTRL);
+        evidence.undo(ed)?;
         let restored = target(ed, host);
         ensure(restored != removed && scene_record_id(&ed.app.world, restored) == Some(id) && history(ed).0 == undo
             && ik(ed, host).solvers[0].target == RuntimeIkTargetBinding::Entity { entity: restored, stable_id: id }, "Undo did not restore a fresh generation and stable binding")?;
@@ -45,7 +55,12 @@ pub(super) fn delete(ed: &mut Verification) -> VerifyResult {
         ensure(find_named_rect(&tree, "Banner_IkTargetMissing_1").is_none() && !label_under(&tree, "scene_view", &format!("Target #{id} Missing"))
             && find_named_rect(&tree, TARGET).is_some() && label_under(&tree, SLOT, &format!("IkTarget (#{id})")), "Undo left missing diagnostics or did not reconnect the UI")?;
         removed = restored;
-        if attempt < 2 { key(ed, KeyCode::KeyY, CTRL); }
+        evidence.state(ed, host, &format!("restored-{attempt}"))?;
+        if attempt == 0 { evidence.frame(ed, "restored-scene", "scene_view")?; }
+        if attempt < 2 {
+            evidence.write("key", serde_json::json!("Ctrl+Y"))?;
+            key(ed, KeyCode::KeyY, CTRL);
+        }
     }
 
     select(ed, removed)?;
