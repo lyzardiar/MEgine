@@ -111,3 +111,39 @@ python "$E/pixels.py" $E G:/work/github/MEgine
 - 固定步 Tab：上游在 d7ee032 与 8c77a32 同断言失败；本记录上文 `3ab8d0f` 源码定向 9 项通过。获批候选 Release 的 Shift+Tab 生命周期回放通过（`editor/reverse-tab-release.log`），不等价于在该候选重新执行普通 Tab 单测。本轮相关源码测试日志仅有队列等待，不能报通过。
 
 复现双端矩阵：`crew-build -- python G:/work/github/MEgine/tmp/docs-artifacts/task_d4f324bc/6bf8a3e/trace/verify.py G:/work/github/MEgine/tmp/docs-artifacts/task_d4f324bc/6bf8a3e/trace G:/work/github/MEgine/tmp/shared-release-candidates/6bf8a3e`；原报告记录完整入口退出 1，单独 DD-01 退出 0，十个 Player 回放退出 0。各命令与日志在同目录。修复并完整通过后，视觉单应复用上述 Editor 指纹及同版原始回执。
+
+## 28016e3 获批候选复验
+
+结论：**DD-01～08 的现有自动门禁通过；CDDU 全矩阵尚未证实，不放行 task_56a2173a。** 本轮按制作人指定复用候选 `28016e38e00e8e046356016c475e335ce81f3bf0`，不重建。验收工作树 HEAD 为 `d038b75f75ce43665332cac3cfa71241e8b3c366`，集成引用 `origin/rewrite/v2` 为 `1f3bc3a0b0aadc6f5aa6c15a7c4a32045c1ddfe3`；本次只判定指定快照，非当前集成版本。夹具 `assets/canvas-drag-drop` 与候选无差异。工作树锁文件已变化，脚本改为核对候选 Git 对象的锁文件和 Cargo.toml，均匹配清单。
+
+共享根 `G:/work/github/MEgine/` 下的 `tmp/shared-release-candidates/28016e3/candidate.json` SHA-256 `9ea89ee0a79e016bf6036c48cbb5e364ca7ec15547006af15a7aae98af78f57f`；Editor `1309630912295a5a210d8f709ae696b01ec797872a3bf8697cbee44c0cf585ab`，Player `60b9d8fc8b8a34e717fb1a786862c7521a134e4769018260ccebd859bd8c502a`，CLI `6b1fa137053f8b8d2dfd7eefcce963e4bf8e9f95b9f687f82c3b241da020d91b`；清单及三端实物复算一致。配置为 Windows x86_64 MSVC、locked/offline、默认特性 Release，原构建退出 0。
+
+证据根目录 `G:/work/github/MEgine/tmp/docs-artifacts/task_d4f324bc/28016e3/`，以下命令在本工作树根运行，脚本仅运行冻结二进制，无编译；输出进程使用 `CREATE_NO_WINDOW`：
+
+```powershell
+python G:/work/github/MEgine/tmp/docs-artifacts/task_d4f324bc/28016e3/trace/verify.py G:/work/github/MEgine/tmp/docs-artifacts/task_d4f324bc/28016e3/trace G:/work/github/MEgine/tmp/shared-release-candidates/28016e3
+python G:/work/github/MEgine/tmp/docs-artifacts/task_d4f324bc/28016e3/visual/pixels.py G:/work/github/MEgine/tmp/docs-artifacts/task_d4f324bc/28016e3/visual G:/work/github/MEgine
+```
+
+两命令均退出 0。第一个脚本先执行 Editor `--nographics --verify-canvas-drag-drop` 和 DD-01 专项，再以 `--headless-capture` 执行 Player 十个回放；各进程均退出 0。Editor/Player 的 DD-01～05 在两尺寸分别为 112、211、135、147、119 条 CanvasTrace，均保序逐行全等，各端两尺寸也逐行相等。报告 `trace/reconcile.json` SHA-256 `1a7da53f8c4214437b5b074ff2b194b5dbe6d54c8dd2eb6dd6135a8934d3a063`。DD-04 的 Player 720p 第 9 步明确 `despawned_id=103`，随后依次为 `cancel: ReceiverInvalid`、Bag.Exit、`DragAbort(<despawned>)`；两端两尺寸一致，后续残余输入无投递。DD-03 越界后首点和 DD-05 互斥由回放及内置真值断言覆盖。DD-08 对账通过，不能替代下列未覆盖的 CDDU 子项。
+
+52 张 Player 离屏帧的 116 个固定 RGBA 检查全部通过，包括旧候选失败的 14 个幽灵色采样和 DD-04 清场；报告 `visual/pixels.json` SHA-256 `bea5ebd2c7352f47ed5ccb4c335b03ef5be85ab9f29d7cd6d5a22c24e8e8bd0e`。Editor 同版 DD-06/07 worker PASS；两份 RON SHA-256 均为 `8f0aa0ed42f8c3644ccb3055b76d7102b43b41ecf268995f5c2fcb898919acbf`，RON/BIN 的 DD-01 均为 112 行且相等；v18/v19 原版与迁移版分别 6/2 行相等，像素由内置探针检查。Stop 静默清场、恢复及二次 Play 有内部断言。
+
+| CDDU | 本候选结果与边界 |
+| --- | --- |
+| 01 | 幽灵零入档由 DD-06 通过；架构门禁和净增行沿用上文历史证据，接收区状态色不改写作者属性未有独立本版运行证据。 |
+| 02 | 同实体双挂、自动组件、Undo/Redo、徽标的 Editor 作者探针通过。 |
+| 03 | 频道裁剪与全空白归一探针通过；Missing 重连及射线快捷修复缺专项运行证据。 |
+| 04 | 阈值前点击、升级状态和像素通过；升级后拖回原按钮释放缺独立证据。 |
+| 05 | 单轴 AxisSplit 和滚动几何通过；双轴回退及滚轮遮住源的专项缺证据。 |
+| 06 | 零初跳和跨遮罩采样通过；源槽滚出视口缺专项证据。 |
+| 07 | 重叠、嵌套和模态阻断的事件及像素通过。 |
+| 08 | 拒绝色、钩子和投递守恒由回放真值及像素通过。 |
+| 09 | 失活穿透、禁用及销毁源、幽灵清场与残余输入通过；disabled_color 缺专项像素。 |
+| 10 | 越界后首点及 Esc、右键、失焦和残余松键的内部探针通过。 |
+| 11 | 同版 DD-06/07 探针通过，范围如上。 |
+| 12 | 880×640、200 px 的 25 控件几何和焦点键门禁内部通过，双端双尺寸 Trace 全等；缺独立窄栏 PNG 像素证据。 |
+
+**首个剩余未满足项为 CDDU-01 作者属性不变的独立运行证据缺失**，不是已观察到的产品断言失败；接续应给冻结候选增加可复用无头验证或由程序提供带相同输入与产物指纹的回执，再补上表缺项及 880×640 窄栏离屏帧。最小现有入口为上述第一条命令，查看 `trace/editor/editor.log` 的 authoring 和 DD-06 PASS；它不输出作者色前后值，故仅凭退出 0 无法证明该子项。视觉单待缺口补齐后使用上述 Editor 指纹及同目录原始回执。
+
+固定步 Tab：保留上游 d7ee032/8c77a32 同断言失败及本记录上文 3ab8d0f 的 9 项通过；本轮未重新运行该源码单测。`task_53550961` 的 6bf8a3e Release Shift+Tab 专项通过并非本候选普通 Tab 的独立结果；本候选普通 Tab 实测状态未更新。
