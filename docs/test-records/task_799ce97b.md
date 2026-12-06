@@ -36,6 +36,10 @@ QA 提交 `885fe8f057d28e6e0001425bd9969f7e4a1f6877` 对照冻结版 `98757a0` �
 
 ## 缺失证据与继续条件
 
+制作人补充现场 Editor 正在 CloudLan 的 MiYu 电脑运行。当前执行机 `DESKTOP-LRV0OVI` 的 CloudLan 隧道已连接，但名称 `miyu` 未解析出地址，现有 SSH 配置也未找到对应别名。本机未发现可作为现场的原生桌面 Editor 进程。核查日志为主工作区 `tmp/docs-artifacts/task_799ce97b/cloudlan-preflight.log`，SHA-256 `ea24c26719198cea75c03a58d0a1a4d372edc54da25ada6b88c02d2b88c8c7bb`。
+
+下一步先取得 MiYu 的 CloudLan 虚拟 IP 或完整主机名及现有授权的后台连接入口，或由现场方提供后台采样。保持当前 Editor 会话，优先核对主机名、Editor PID 和 Windows 会话、启动命令、项目及 EXE SHA-256，并按当前进程和主交换链保存短时 Present／CPU／GPU 原始数据。若现场故障仍在发生，记录采样期间的视口与操作时间点。由 `task_7eeea119` 补齐同机同场景的双视口数据和正常对照；`task_995926b9` 继续依赖 `task_7eeea119` 与本单，按原桌面性能门禁验收。
+
 | 缺失证据 | 提供方与继续条件 |
 | --- | --- |
 | 原故障复现输入 | 原复现人提供实际 EXE 或可校验的同一二进制、完整启动命令（含工作目录、参数和影响渲染的环境变量）、工程与场景路径、触发操作的顺序及停留时间，说明掉帧发生在 Scene、Game 或两者。QA 取得这些输入后复跑原路径。若有现成日志或逐帧采样，一并交给 `task_7eeea119`。 |
