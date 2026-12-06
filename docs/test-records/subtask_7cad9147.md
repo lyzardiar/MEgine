@@ -20,6 +20,7 @@
 - 固定夹具重开顺序为 `3,1`，旧行仍指向 `201 / 3 / onPointerClick`。同路径新槽 ID 为 `46`，替换场景重开后旧行仍显示 `Missing slot`。三份场景位于 `fixed/project/assets/`，依次为 `ET-06.mscene.ron`、`ET-06-missing.mscene.ron`、`ET-06-replaced.mscene.ron`。
 - Editor 同会话回放退出 `0`。成功序列为 `A.E, A.G, S1, S1`。第 3、6 步各成功调用槽 1 一次，槽 3 两次均因 `SlotMissing` 跳过。宿主仅在第 3 步记录一条缺失诊断，第 4 步保持 A 的焦点及 Game 输入捕获。`editor.jsonl` SHA-256 为 `3aed2a0897cc152bc250679041f1a7e195b1022c3368bea2a0562d6aa445760d`。
 - Editor 重放保存版退出 `0`，单次点击的成功槽序列为 `3,1`，见 `editor-saved.jsonl`。
+- Player 使用同一份缺失场景和七步回放 JSON，无头运行退出 `0`。两端成功回调、槽 3 跳过步号、第 4 步焦点和会话诊断计数的断言退出 `0`。第 4 步无成功回调且焦点仍为 A，第 6 步仅 S1 命中，两端各只有一条缺失诊断。`player.jsonl` 与 `editor.jsonl` SHA-256 相同。逐步状态及离屏产物见 `player.host.jsonl`、`player.route.jsonl`、`player.png`。
 - 原始证据目录为 `tmp/docs-artifacts/subtask_7cad9147/`。生产 Cook、历史归档及跨用例回归留待 QA 批次。
 
 ```powershell
