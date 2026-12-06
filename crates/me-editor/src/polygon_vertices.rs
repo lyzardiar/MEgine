@@ -14,6 +14,7 @@ pub(crate) use overlay::draw;
 
 const HIT_RADIUS: f32 = 8.0;
 const RESTORED: &str = "Edit rejected · outline restored";
+const EDGE_RESTORED: &str = "Move reverted";
 const DEGENERATE: &str = "! Degenerate transform · vertex drag unavailable";
 const MINIMUM: &str = "Minimum 3 vertices";
 const MAXIMUM: &str = "Maximum 64 vertices";
@@ -34,6 +35,11 @@ pub(crate) struct HandleSnapshot {
 pub(crate) struct RejectedOutline {
     pub vertices: Vec<[f32; 2]>,
     pub error: VertexError,
+    action: &'static str,
+}
+
+impl RejectedOutline {
+    fn message(&self, open: bool) -> &'static str { if open && self.action == "Move" { EDGE_RESTORED } else { RESTORED } }
 }
 
 #[derive(Clone, Debug)]
@@ -219,7 +225,7 @@ pub(crate) fn inspector_status(state: &EditorState, app: &App, entity: Entity) -
     let draft = tool.draft.as_ref().filter(|draft| same_source && draft.matrix == matrix);
     let rejected = tool.rejected.as_ref().filter(|_| same_source);
     let error = draft.map(|draft| draft.error).unwrap_or_else(|| rejected.map(|outline| outline.error).or(saved_error));
-    let locked = state.is_playing.then_some(if state.is_paused { "Locked · Paused" } else { "Locked · Play" });
+    let locked = state.is_playing.then_some(if open { edge_read_only(state) } else if state.is_paused { "Locked · Paused" } else { "Locked · Play" });
     let selected = tool.selected.filter(|_| same_source);
     let mut messages = Vec::new();
     if let Some(locked) = locked { messages.push(locked.into()); }
@@ -228,10 +234,23 @@ pub(crate) fn inspector_status(state: &EditorState, app: &App, entity: Entity) -
         messages.push("! Edge requires a static or position kinematic body · collider inactive".into());
     }
     if let Some(error) = error { messages.push(format!("! {}", error_text(error))); }
+    if let Some(VertexError::Edge(error)) = error {
+        messages.push(match error {
+            EdgeError::PointCount(_) => "Keep 2 to 64 vertices".into(),
+            EdgeError::NonFinite(i) => format!("Move #{i} to a finite position"),
+            EdgeError::ShortSegment(i) => format!("Move #{i} or #{} apart", i + 1),
+            EdgeError::DuplicatePoint(a, b) => format!("Move #{a} or #{b} apart"),
+            EdgeError::AdjacentOverlap(..) => "Move the shared vertex to remove the overlap".into(),
+            EdgeError::NonAdjacentIntersection(..) => "Move an endpoint of either segment to separate them".into(),
+        });
+    }
     if let Some(saved_error) = saved_error.filter(|saved| Some(*saved) != error) { messages.push(format!("Author outline · {}", error_text(saved_error))); }
-    if mapping.is_none() { messages.push(DEGENERATE.into()); }
+    if mapping.is_none() {
+        messages.push(DEGENERATE.into());
+        if open { messages.push("Check Transform scale".into()); }
+    }
     else if effective_invalid { messages.push(format!("! Effective {shape} is degenerate · collider inactive")); }
-    if rejected.is_some() { messages.push(RESTORED.into()); }
+    if let Some(rejected) = rejected { messages.push(rejected.message(open).into()); }
     if let Some(index) = selected { messages.push(format!("Vertex {index}")); }
     if authored.len() == minimum(open) { messages.push(minimum_text(open).into()); }
     if authored.len() == MAX_POLYGON_VERTICES { messages.push(MAXIMUM.into()); }
@@ -241,6 +260,7 @@ pub(crate) fn inspector_status(state: &EditorState, app: &App, entity: Entity) -
 pub(crate) fn error_text(error: VertexError) -> String {
     let error = match error {
         VertexError::Polygon(error) => error,
+        VertexError::Edge(EdgeError::ShortSegment(i)) => return format!("Segment #{i} is too short"),
         VertexError::Edge(error) => return error.to_string(),
     };
     match error {
@@ -254,8 +274,12 @@ pub(crate) fn error_text(error: VertexError) -> String {
     }
 }
 
-pub(crate) fn shows_author_outline(state: &EditorState, entity: Entity) -> bool {
-    state.scene_is_2d && !state.is_playing && state.selected == Some(entity) && !state.hidden_entities.contains(&entity.to_bits())
+fn edge_read_only(state: &EditorState) -> &'static str {
+    if state.is_paused { "Paused · Read only" } else { "Play · Read only" }
+}
+
+pub(crate) fn shows_author_outline(state: &EditorState, entity: Entity, open: bool) -> bool {
+    state.scene_is_2d && (!state.is_playing || open) && state.selected == Some(entity) && !state.hidden_entities.contains(&entity.to_bits())
 }
 
 fn project(state: &EditorState, viewport: UiRect, matrix: Mat4, offset: [f32; 2], mapping: Option<PolygonMapping>, vertex: [f32; 2]) -> Option<Vec2> {
@@ -271,8 +295,9 @@ fn midpoint(a: [f32; 2], b: [f32; 2]) -> [f32; 2] { Vec2::from_array(a).as_dvec2
 /// Handle coordinates include the viewport origin and match the pointer router.
 pub(crate) fn snapshot(state: &EditorState, app: &App, viewport: UiRect) -> Option<PolygonSnapshot> {
     let entity = state.selected?;
-    if !shows_author_outline(state, entity) || viewport.width <= 0.0 || viewport.height <= 0.0 { return None; }
     let current = component(app, entity)?;
+    let open = is_open(current.0);
+    if !shows_author_outline(state, entity, open) || viewport.width <= 0.0 || viewport.height <= 0.0 { return None; }
     let (matrix, enabled) = live_physics_transform_2d(&app.world, entity);
     if !enabled { return None; }
     let mapping = PolygonMapping::from_world(matrix, current.0.offset);
@@ -281,7 +306,6 @@ pub(crate) fn snapshot(state: &EditorState, app: &App, viewport: UiRect) -> Opti
     let same_source = active && tool.source.as_ref().is_some_and(|source| source.matches(current));
     let draft = tool.draft.as_ref().filter(|draft| same_source && draft.matrix == matrix);
     let points = draft.map_or(vertices(current.0)?, |draft| draft.vertices.as_slice());
-    let open = is_open(current.0);
     let at = |point| project(state, viewport, matrix, current.0.offset, mapping, point);
     let screen_vertices: Vec<_> = points.iter().map(|&p| at(p).map(|p| p.to_array())).collect();
     let mut handles = Vec::new();
@@ -406,18 +430,22 @@ pub(crate) fn delete_selected(state: &mut EditorState, app: &mut App, repeat: bo
     let Some(index) = tool.selected else { return true; };
     let mut points = vertices(&source.collider).expect("vertex tool source").to_vec();
     let open = is_open(&source.collider);
+    if open && PolygonMapping::from_world(live_physics_transform_2d(&app.world, source.entity).0, source.collider.offset).is_none() {
+        state.status_message = DEGENERATE.into();
+        return true;
+    }
     if points.len() <= minimum(open) { state.status_message = minimum_text(open).into(); return true; }
     points.remove(index);
     commit(state, app, points, None, "Delete");
     true
 }
 
-fn commit(state: &mut EditorState, app: &mut App, points: Vec<[f32; 2]>, selected: Option<usize>, action: &str) {
+fn commit(state: &mut EditorState, app: &mut App, points: Vec<[f32; 2]>, selected: Option<usize>, action: &'static str) {
     let Some(source) = state.polygon_vertices.source.as_ref() else { return; };
     let open = is_open(&source.collider);
     if equal_points(vertices(&source.collider).expect("vertex tool source"), &points) { return; }
     if let Err(error) = validate(open, &points) {
-        state.polygon_vertices.rejected = Some(RejectedOutline { vertices: points, error });
+        state.polygon_vertices.rejected = Some(RejectedOutline { vertices: points, error, action });
         return;
     }
     let entity = source.entity;

@@ -13,6 +13,8 @@ mod audio;
 pub use audio::{SceneStartupSnapshot, SerializedAudioListener, SerializedAudioSource};
 mod canvas;
 mod canvas_group;
+mod canvas_event_trigger;
+pub use canvas_event_trigger::{CanvasTriggerKind, SerializedUiEventTrigger, SerializedUiEventTriggerBinding, UiEventTrigger, UiEventTriggerBinding, UiEventTriggerBindingData, UiEventTriggerData};
 pub mod canvas_virtual_list;
 mod virtual_list_topology;
 mod virtual_list_template;

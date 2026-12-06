@@ -523,3 +523,4 @@ fn vorbis_crc_damage_releases_and_fades_without_using_a_cursor_as_output() {
 }
 
 #[path = "mixer_tests.rs"] mod mixer_runtime;
+#[path = "mixer_reverb_tests.rs"] mod mixer_reverb;

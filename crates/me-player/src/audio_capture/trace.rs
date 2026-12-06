@@ -19,10 +19,7 @@ impl CaptureTrace {
 
     pub(super) fn begin(self, world: &mut World) -> Result<TraceWriter, String> {
         let sources = self.replay.bind_sources(world)?;
-        create_output_parent(&self.output)?;
-        let parent = self.output.parent().filter(|path| !path.as_os_str().is_empty()).unwrap_or(Path::new("."));
-        let stage = StagingDir::new(parent).map_err(|error| error.to_string())?;
-        let report = StagedReport { stage, output: self.output };
+        let report = StagedReport::new(self.output)?;
         let mut writer = BufWriter::new(fs::File::create(report.temporary()).map_err(|error| report.error(error))?);
         write!(writer, "{{\"version\":{VERSION},\"step_hz\":60,\"sample_rate\":{MOCK_SAMPLE_RATE},\"frames_per_step\":{STEP_FRAMES},\"window\":[{},{}],\"steps\":[", WINDOW.start, WINDOW.end)
             .map_err(|error| report.error(error))?;
@@ -36,8 +33,15 @@ pub(super) struct StagedReport {
 }
 
 impl StagedReport {
-    fn temporary(&self) -> PathBuf { self.stage.path().join("capture.json") }
-    fn error(&self, error: impl std::fmt::Display) -> String { format!("write {}: {error}", self.output.display()) }
+    pub(super) fn new(output: PathBuf) -> Result<Self, String> {
+        create_output_parent(&output)?;
+        let parent = output.parent().filter(|path| !path.as_os_str().is_empty()).unwrap_or(Path::new("."));
+        let stage = StagingDir::new(parent).map_err(|error| error.to_string())?;
+        Ok(Self { stage, output })
+    }
+
+    pub(super) fn temporary(&self) -> PathBuf { self.stage.path().join("capture.json") }
+    pub(super) fn error(&self, error: impl std::fmt::Display) -> String { format!("write {}: {error}", self.output.display()) }
     pub(super) fn publish(self) -> Result<(), String> { fs::rename(self.temporary(), &self.output).map_err(|error| self.error(error)) }
 }
 

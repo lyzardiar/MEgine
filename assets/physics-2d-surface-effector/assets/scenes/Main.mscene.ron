@@ -1,0 +1,19 @@
+(
+    schema_version: 50,
+    name: "Surface Effector Conveyor",
+    physics_2d: (gravity: (0.0, -12.0)),
+    entities: [
+        (
+            stable_id: 1, name: "Platform", tag: "", parent_id: None, sibling_index: 0,
+            translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            collider_2d: Some((shape: Cuboid(half_extents: (8.0, 0.25)), friction: 1.0, restitution: 0.0)),
+            surface_effector_2d: Some((enabled: true, speed: 0.0, affect_layers: 4294967295)),
+        ),
+        (
+            stable_id: 2, name: "Dynamic Target", tag: "", parent_id: None, sibling_index: 1,
+            translation: (0.0, 0.7, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            rigid_body_2d: Some((kind: Dynamic, gravity_scale: 1.0, linear_damping: 0.0, angular_damping: 0.0, lock_rotation: true)),
+            collider_2d: Some((shape: Ball(radius: 0.25), density: 5.092958, friction: 1.0, restitution: 0.0)),
+        ),
+    ],
+)

@@ -42,6 +42,7 @@ impl CanvasRuntime {
         }
         if self.drag_drop.active(sample.pointer_id).is_none() && let Some(pointer) = self.pointers.get_mut(&sample.pointer_id) && pointer.left_down && pointer.pressed_row.is_none() && !pointer.scroll.consumes_pointer() {
             let cancel = CanvasPointerSample { pointer_id: sample.pointer_id, action: PointerAction::Cancel, position: Some(sample.position), time: sample.time };
+            if sample.pointer_id == MOUSE_POINTER_ID { self.triggers.cancel(CanvasCancelReason::Wheel); }
             self.cancels.extend(pointer.cancel_child(view.id, cancel, CanvasCancelReason::Wheel));
             pointer.scroll = ScrollGesture::Suppressed;
         }
@@ -233,6 +234,7 @@ impl CanvasRuntime {
     }
 
     pub fn route_wheel(&mut self, world: &mut World, sample: CanvasWheelSample) -> CanvasWheelResult {
+        let boundary = self.begin_trigger_input();
         self.tooltip_require_move();
         let id = sample.pointer_id;
         let pending = self.drag_drop.pending(id);
@@ -245,6 +247,7 @@ impl CanvasRuntime {
         let mut result = self.route_canvas_wheel(world, sample);
         if active { self.drag_drop.update(&self.frame, world, id, Some(sample.position), false, true); }
         result.consumed |= pending || active;
+        self.finish_trigger_boundary(world, boundary);
         result
     }
 }
