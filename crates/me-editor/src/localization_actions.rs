@@ -239,7 +239,7 @@ fn param_field(state: &mut EditorState, app: &mut App, owner: Entity, id: &str, 
     }
     if let Some(name) = id.strip_prefix("Input_LocParamPrec_") {
         let Ok(precision @ 0..=6) = text.parse::<u8>() else { state.log("WARN", "Localization precision must be 0–6"); return; };
-        edit_binding(state, app, owner, "Edit UI Text Localization Precision", |binding| {
+        edit_binding(state, app, owner, "Edit UI Text Localization Param", |binding| {
             if let Some(Param::Float { precision: value, .. }) = binding.params.get_mut(name) { *value = precision; }
         });
         return;

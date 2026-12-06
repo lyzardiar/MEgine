@@ -84,8 +84,12 @@ use winit::event_loop::EventLoopProxy;
 use winit::window::{Window, WindowId};
 
 fn new_player_app(headless: bool) -> App {
+    new_player_app_with_audio(me_audio::AudioPlugin { headless })
+}
+
+fn new_player_app_with_audio(audio: impl me_app::Plugin) -> App {
     let mut app = App::new();
-    app.add_plugin(CorePlugin).add_plugin(RenderPlugin).add_plugin(PhysicsPlugin).add_plugin(me_scene::tilemap_physics::TilemapPhysicsPlugin).add_plugin(ScriptPlugin).add_plugin(CameraFollow2DPlugin).add_plugin(GameUiBridgePlugin).add_plugin(me_scene::ScenePlugin).add_plugin(AnimationPlugin2D).add_plugin(me_scene::SceneParticlePlugin2D).add_plugin(me_anim::AnimPlugin).add_plugin(me_audio::AudioPlugin { headless });
+    app.add_plugin(CorePlugin).add_plugin(RenderPlugin).add_plugin(PhysicsPlugin).add_plugin(me_scene::tilemap_physics::TilemapPhysicsPlugin).add_plugin(ScriptPlugin).add_plugin(CameraFollow2DPlugin).add_plugin(GameUiBridgePlugin).add_plugin(me_scene::ScenePlugin).add_plugin(AnimationPlugin2D).add_plugin(me_scene::SceneParticlePlugin2D).add_plugin(me_anim::AnimPlugin).add_plugin(audio);
     app.add_plugin(me_scene::SceneParticlePlugin3D);
     app.add_systems(me_app::Stage::First, scene_switch::frame_boundary);
     me_render::tilemap::register_tile_animation_clock(&mut app);
@@ -93,7 +97,10 @@ fn new_player_app(headless: bool) -> App {
 }
 
 fn load_app(project: &Path, scene_path: Option<&Path>, headless: bool) -> Result<App, String> {
-    let mut app = new_player_app(headless);
+    load_app_scene(new_player_app(headless), project, scene_path)
+}
+
+fn load_app_scene(mut app: App, project: &Path, scene_path: Option<&Path>) -> Result<App, String> {
     if let Some(path) = scene_path.filter(|path| !legacy_scene::is_legacy(path)) {
         let path = project.join(path);
         let scene = read_player_scene(&path)?;
@@ -661,7 +668,9 @@ fn prepare_player_startup(options: &Options, reporter: &mut StartupReporter, ove
         return Err(ProjectError::new("AudioCaptureSceneRequired", "audio capture requires a startup .mscene.ron or .mscene.bin scene"));
     }
     reporter.acquire_project_activity(&project)?;
-    let mut app = load_app(&project, scene.as_deref(), options.is_headless()).map_err(|err| ProjectError::new("SceneCorruptOrUnsupported", err))?;
+    let app = if options.audio_capture.is_some() { load_app_scene(new_player_app_with_audio(audio_capture::CaptureAudioPlugin), &project, scene.as_deref()) }
+        else { load_app(&project, scene.as_deref(), options.is_headless()) };
+    let mut app = app.map_err(|err| ProjectError::new("SceneCorruptOrUnsupported", err))?;
     let overrides = options.input_overrides.clone().unwrap_or_else(|| overrides_dir.unwrap_or(&project).join(me_platform::action_model::INPUT_OVERRIDES_PATH));
     app.world.insert_resource(action_input::OverridePath(overrides));
     if let Some((catalog, path)) = runtime {

@@ -76,20 +76,26 @@ pub(crate) fn text_binding(tree: &mut UiTree, app: &App, state: &EditorState, pa
     let editable = !state.is_playing;
     button(tree, state, parent, "Chk_UiTextLocalize", if active { "✓ Localize Text" } else { "Localize Text" }, if active { CYAN } else { pk::TEXT }, editable);
     if !active { return; }
+    let narrow = crate::insp_widgets::inspector_available_width(tree, parent) < 260.0;
     let group = column(tree, parent, "UiTextLocGroup", pk::INPUT);
-    if let Some(node) = tree.get(group) {
-        let style = node.style;
-        tree.set_style(group, UiStyle { pad: Some([8.0, 4.0, 4.0, 4.0]), ..style });
-    }
+    let style = tree.get(group).unwrap().style;
+    tree.set_style(group, UiStyle { pad: Some(if narrow { [0.0, 4.0, 0.0, 4.0] } else { [8.0, 4.0, 4.0, 4.0] }), ..style });
     let bar = tree.spawn("UiTextLocGroup::BindBar", WidgetKind::Panel, UiStyle { absolute_pos: Some([0.0, 0.0]), width: Some(3.0), height: Some(24.0), corner_radius: 0.0, fill_color: CYAN, ..Default::default() });
     tree.add_child(group, bar);
+    // Keep the picker inset for the accent bar and give the narrow parameter rows the full section width.
+    let picker = if narrow {
+        let picker = column(tree, group, "UiTextLocGroup::picker", pk::CLEAR);
+        let style = tree.get(picker).unwrap().style;
+        tree.set_style(picker, UiStyle { pad: Some([8.0, 0.0, 4.0, 0.0]), ..style });
+        picker
+    } else { group };
     let table = resolved_entry(world, entity).map(|(source, _)| source.table.table_name.as_str()).or_else(|| binding.table.as_ref().map(|reference| reference.path.as_str()));
-    button(tree, state, group, "Pick_UiTextLocTable", &format!("Table · {}", table.unwrap_or("Auto (Project Tables Order)")), CYAN, editable);
+    button(tree, state, picker, "Pick_UiTextLocTable", &format!("Table · {}", table.unwrap_or("Auto (Project Tables Order)")), CYAN, editable);
     let key = resolved_entry(world, entity).map_or(binding.key.as_str(), |(_, entry)| entry.key.as_str());
     let entry = binding.entry_id.map_or_else(|| if key.is_empty() { "Pick an entry".into() } else { format!("{key} (by key)") }, |id| format!("{key} (#{id})"));
-    button(tree, state, group, "Pick_UiTextLocKey", &entry, CYAN, editable);
+    button(tree, state, picker, "Pick_UiTextLocKey", &entry, CYAN, editable);
     let row = kit::row(tree, "UiTextLocGroup::actions", 23.0, 2.0, [0.0; 2]);
-    tree.add_child(group, row);
+    tree.add_child(picker, row);
     button(tree, state, row, "Btn_UiTextPingLocTable", "Locate", pk::TEXT, table.is_some());
     button(tree, state, row, "Btn_UiTextLocateLocEntry", "Entry", pk::TEXT, resolved_entry(world, entity).is_some());
     button(tree, state, row, "Btn_UiTextLocClear", "Clear", pk::TEXT, editable);
@@ -107,6 +113,11 @@ pub(crate) fn param_text(value: &Param) -> String {
 
 fn params(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, world: &World, owner: Entity, binding: &Binding, result: Option<&Resolution>) {
     let body = column(tree, parent, "UiTextLocParamsList", pk::CLEAR);
+    let narrow = crate::insp_widgets::inspector_available_width(tree, body) < 260.0;
+    if narrow {
+        let style = tree.get(body).unwrap().style;
+        tree.set_style(body, UiStyle { pad: Some([0.0, 4.0, 0.0, 4.0]), ..style });
+    }
     let editable = !state.is_playing;
     let mut keys: BTreeSet<String> = binding.params.keys().cloned().collect();
     let mut active = BTreeSet::new();
@@ -121,7 +132,6 @@ fn params(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, world: &Worl
         button(tree, state, body, "Btn_LocParamFillAll", "[+ Bind All Missing]", pk::WARN, editable);
         let caption = "[+ Bind]";
         let bind_width = kit::text_btn_width(caption, false, false);
-        let narrow = crate::insp_widgets::inspector_available_width(tree, body) < 260.0;
         for name in result.missing_params.iter().collect::<BTreeSet<_>>() {
             let id = format!("LocMissingParamRow_{name}");
             let row = tree.spawn(&id, WidgetKind::Panel, UiStyle { direction: if narrow { FlexDir::Column } else { FlexDir::Row },
@@ -160,7 +170,14 @@ fn params(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, world: &Worl
                 let values = kit::row(tree, format!("UiTextLocParam_{name}::values"), 24.0, 4.0, [0.0; 2]);
                 tree.add_child(body, values);
                 input(tree, state, values, &field, &param_text(value), "Value", false, editable);
-                input(tree, state, values, &format!("Input_LocParamPrec_{name}"), &precision.to_string(), "Prec", false, editable);
+                let precision_parent = if narrow {
+                    let slot = kit::row(tree, format!("UiTextLocParam_{name}::precision"), 24.0, 0.0, [0.0; 2]);
+                    let style = tree.get(slot).unwrap().style;
+                    tree.set_style(slot, UiStyle { width: Some(56.0), ..style });
+                    tree.add_child(values, slot);
+                    slot
+                } else { values };
+                input(tree, state, precision_parent, &format!("Input_LocParamPrec_{name}"), &precision.to_string(), "Prec", false, editable);
             } else { input(tree, state, body, &field, &param_text(value), "Value", false, editable); }
             if matches!(value, Param::Text(text) if text.contains(['{', '}'])) {
                 label(tree, body, &format!("UiTextLocParam_{name}::literal"), "Literal (1-pass, no recursion)", CYAN);

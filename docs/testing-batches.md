@@ -7333,6 +7333,10 @@ HI-03／04 执行 `crew-build -- python -B tmp/docs-artifacts/hub-release-retest
 - `task_d451ba5c` 的复验记录 `774d9b0` 经 `bc3adce` 合入。使用 `python -B scripts/verify-additive-scene.py <冻结目录> --output <证据目录>`，作者工程两端 A1～A5 各 27 步通过，C1、C2 旧工程与重排、C4、C5 及纹理驻留通过，Editor C6 Play／Stop 通过。复用同批 Windows 正式 Cook 与包内 `--package` 回执，Cook、验证驱动和包内 Player 均退出 0，包内 27 步通过，原包 42 项指纹一致。本次未执行全仓测试或后续主干复验。[作者双端回执](../tmp/docs-artifacts/task_d451ba5c/b13f91f-author/summary.json) · [Cook 退出码](../tmp/docs-artifacts/task_e5c466e8/additive-cook.exit) · [包内回执](../tmp/docs-artifacts/task_e5c466e8/additive-validation/summary.json)
 - 历史候选 `260854a` 的包内 Ready 与装卸通过，`me-scene` 和 `me-script` 跨包定向共 5/5 通过。该候选的完整包内探针曾因 RON／BIN 路径断言退出 1，已由包含探针修复的 `b13f91f` 包内回执覆盖。[历史回执](../tmp/docs-artifacts/task_d451ba5c/rework/verification.log) · [历史探针失败](../tmp/docs-artifacts/task_d451ba5c/rework/packaged-additive.log)
 
+## Editor 性能恢复 · 原生桌面门禁（`task_995926b9`）
+
+- **修复已合入，Release 已冻结，MIYU 原生门禁尚未签收。** 修复候选 `6a98d434785f7a71af7fd8e700235fa6953c5486` 覆盖 `3d0f5eb` 与 `74cd253`，三端哈希均与清单一致。两版 Editor 的 Scene／Game 离屏 PNG 同视口逐字节一致，本地化回放失败 0。冻结 Player 离屏、CLI 启动均退出 0。历史 MIYU 前台样本为 21 帧、1.1640 FPS、p95 906.3752 ms。MIYU 会话在线且 PresentMon／WPR 可用，三次查询均无可附加的 Editor。两版 Scene／Game 原生复测均为 0/3 轮，无本次逐帧 Present 和同窗 CPU 栈。保留历史问题及原机人工复审。[任务记录](test-records/task_995926b9.md) · [原始逐帧证据](../tmp/docs-artifacts/task_7eeea119/miyu-after-click-present.csv) · [复算回执](../tmp/docs-artifacts/task_995926b9/historical-present-recheck.json)
+
 ## 第 3 轮｜混音、本地化与渲染纹理共享 Release
 
 - `task_8991cd35` 的回执 `d55b33e` 经 `6daeacc` 合入。Windows x64 Release `a00cbf10e2b47b2e2e0eb1d5d56541ea55c8624e` 纳入混音 `3a0417e`、`82ccc55`，本地化 `907abfd`、`3462663` 及渲染纹理 `1225ae0`。统一构建 Editor／Player／CLI 退出 0，三端指纹复核一致。[冻结清单](../tmp/shared-release-candidates/a00cbf1/candidate.json) · [批次原始回执](../tmp/docs-artifacts/task_8991cd35/a00cbf1/validation-final.json)
@@ -7343,6 +7347,8 @@ HI-03／04 执行 `crew-build -- python -B tmp/docs-artifacts/hub-release-retest
 
 - `task_811f9828` 的本地化作者入口回执 `9987e70` 经 `ff1a117` 合入。定向编译与 `--nographics --verify-localization-author-routes` 离屏回放退出 0，九组通过，21 张整窗帧。覆盖 Project 两处新建及 F2 后即时解析、InputField 导览与单步撤销、L1～L4 落点、设置四态与撤销／重做同步，以及 200 px Inspector 的 Float 和按钮几何。保留 `ea415ee` 的 18 张初轮原帧及历次失败，合入阶段独立 `cargo check` 无终态回执。共享 Release 作者入口待 `task_f08b24e3` 复验，随后由 `task_95567b32` 视觉复审。完整命令见 `git show 9987e70:docs/test-records/task_811f9828.md`。[最终报告与原帧](../tmp/docs-artifacts/task_811f9828/merge-settings-sync-final/)
 - `task_4b006823` 的 v57 旧档回执 `68e6ac9` 经 `92c433e` 合入，定向探针源码为 `0ea3174`。冻结 Player `ba47efd` 原样加载固定 RON／BIN，各退出 0，主屏相机均为稳定 ID `1`，无 RT 生产 Pass。定向探针在正式加载后为原 `UiImage` 补临时 Canvas、布局和素材。两档均实绘切片 `7` 和 9 个画布四边形，各通过 10/10 像素断言，最大 RGB 差为 0，RT 槽位及驻留字节均为 0。两份旧档指纹保持。探针首轮因共享缓存输出路径缺失退出 101，受管重试退出 0，1 通过、0 失败。`task_d77c1f64` 汇总该项。WebGPU／Android 正向发布与运行由 `task_e42e9571` 补验。完整命令见 `git show 68e6ac9:docs/test-records/task_4b006823.md`。[逐格式报告](../tmp/docs-artifacts/task_4b006823/v57-report.json) · [原样加载回执](../tmp/docs-artifacts/task_4b006823/candidate-observation.json)
+
+- `task_f08b24e3` 的回执 `759516f` 经 `994810d` 合入。冻结 Release Editor `10e6bc7` 包含作者入口探针 `9987e70`。构建、正式离屏回放和独立审计均退出 0，首轮回放因输出目录校验退出 1。九组作者入口、90 项按钮高度及 Editor 的 LC-01～08、UE-LC-01～06 自动门禁通过。`task_95567b32` 在同候选复审确认，200 px Inspector 的 Float 两框实测为 80／80 px，均可命中，§5.2 要求的 124／56 px 分配未通过，待修复后定向复验。Player 与 Cook 沿用原批次回执。完整命令见 `git show 759516f:docs/test-records/task_f08b24e3.md`。[冻结清单](../tmp/shared-release-candidates/10e6bc7/candidate.json) · [作者入口报告及原帧](../tmp/docs-artifacts/task_f08b24e3/10e6bc7/editor/) · [视觉尺寸审计](../tmp/docs-artifacts/task_95567b32/10e6bc7/visual-audit.json)
 
 ## 第 3 轮｜空间音频双端验收与作者工具复审
 
@@ -7371,7 +7377,11 @@ HI-03／04 执行 `crew-build -- python -B tmp/docs-artifacts/hub-release-retest
 
 ## 第 3 轮｜2D 折线共享 Release 双端验收
 
-- `task_4ec9bd36` 的回执 `275d0df` 经 `858decd` 合入。冻结 `02e4d9256f3316d2a41f4b6219bbc499afe61142` 纳入折线、开放边缘、双骨 IK 前置及 LR-06 修复 `d8373c1`。三端共享构建、Editor／Player `--nographics --verify-line-renderer-2d` 与像素对账各退出 0。LR-01～07 通过，双端 35 对 Game 帧 RGBA8 逐通道差为 0，缺图及失败探针均为 0。旧 RON／v61、存档重开和 BIN 加载均有原帧。保留 `ba47efd` 的 LR-06／07 失败回执。开放边缘和双骨 IK 由各自原单签收。折线 Scene 05a／05b 待 `task_54d1acec` 用包含修复的共享候选复验，再交 `task_924108f5` 视觉复审。完整命令见 `git show 275d0df:docs/test-records/task_4ec9bd36.md`。[候选清单](../tmp/shared-release-candidates/02e4d92/candidate.json) · [双端像素对账](../tmp/docs-artifacts/task_4ec9bd36/retest-02e4d92/pixel-comparison.json)
+- `task_4ec9bd36` 的回执 `275d0df` 经 `858decd` 合入。冻结 `02e4d9256f3316d2a41f4b6219bbc499afe61142` 纳入折线、开放边缘、双骨 IK 前置及 LR-06 修复 `d8373c1`。三端共享构建、Editor／Player `--nographics --verify-line-renderer-2d` 与像素对账各退出 0。LR-01～07 通过，双端 35 对 Game 帧 RGBA8 逐通道差为 0，缺图及失败探针均为 0。旧 RON／v61、存档重开和 BIN 加载均有原帧。保留 `ba47efd` 的 LR-06／07 失败回执。开放边缘和双骨 IK 由各自原单签收。完整命令见 `git show 275d0df:docs/test-records/task_4ec9bd36.md`。[候选清单](../tmp/shared-release-candidates/02e4d92/candidate.json) · [双端像素对账](../tmp/docs-artifacts/task_4ec9bd36/retest-02e4d92/pixel-comparison.json)
+- `task_3ea1b76f` 的修复 `6194594` 经 `10e6bc7` 合入。原单定向构建、Editor 离屏回放及探针均退出 0，65 个状态通过，其中 Scene 30 个。历史探针以浅黄直接对红底的 3:1 断言退出 1，记录保留。最终按实际两条衬线边界判定，13.09:1 与 4.69:1 均通过。完整命令见 `git show 6194594:docs/test-records/task_3ea1b76f.md`。[定向原帧与日志](../tmp/docs-artifacts/task_3ea1b76f/editor/authoring/)
+- `task_54d1acec` 的回执 `2cf8510` 经 `d765226` 合入。复验使用含修复的冻结 `994810d`。共享构建、双端无头回放及三个探针和对账命令均退出 0。Scene 普通编号和拥挤选中优先通过，插入后两处选中 `#1` 且只新增一笔事务。35 对双端 Game 帧逐通道差为 0，两端各自和 `02e4d92` 的 35 帧对照亦为 0。完整命令见 `git show 2cf8510:docs/test-records/task_54d1acec.md`。[冻结清单](../tmp/shared-release-candidates/994810d/candidate.json) · [复验原帧与回执](../tmp/docs-artifacts/task_54d1acec/)
+- `task_924108f5` 的回执 `9564052` 经 `98bf309` 合入。沿用 `994810d` 的五张 Scene 原帧和既有拖动、撤销回执，LR-05／07 离屏视觉复审通过，三项校验均退出 0。修复后的两项视觉差异关闭，本单无待测项。完整命令见 `git show 9564052:docs/test-records/task_924108f5.md`。[视觉复审日志](../tmp/docs-artifacts/task_924108f5/review-994810d.txt)
+
 
 ## 第 3 轮｜Canvas 拖放最终共享 Release 验收
 
