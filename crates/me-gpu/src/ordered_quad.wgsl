@@ -90,6 +90,9 @@ fn quad_output(position: vec4<f32>, corner: vec2<f32>, quad: QuadMaterial, tange
         // Trail material uses the flat color slots for linear endpoints and corner.x for interpolation.
         out.color = quad.color;
         out.normal_uv_clamp = quad.normal_uv_rect;
+    } else if (out.kind == 7u) {
+        // LineRenderer2D already stores straight-alpha linear RGBA.
+        out.color = quad.color;
     }
     return out;
 }
