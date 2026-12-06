@@ -258,6 +258,7 @@ pub fn handle_unity_command(
         }
         "SceneNavFlowBtn" => { state.canvas_nav.visualize = !state.canvas_nav.visualize; }
         "Scene2DBtn" => {
+            crate::scene_ik2d_overlay::finish(state, app, false);
             state.canvas_nav.pick = None;
             state.skin2d.brush.exit();
             state.scene_is_2d = !state.scene_is_2d;
@@ -267,6 +268,7 @@ pub fn handle_unity_command(
         "ToggleGizmosBtn" => state.show_gizmos = !state.show_gizmos,
         "CamPreset_Iso" => {
             if state.scene_is_2d {
+                crate::scene_ik2d_overlay::finish(state, app, false);
                 state.skin2d.brush.exit();
                 state.tile_brush.deactivate("Scene 2D closed");
                 crate::polygon_vertices::close(state);

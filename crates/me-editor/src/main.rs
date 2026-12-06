@@ -171,6 +171,7 @@ mod inspector_skin2d;
 mod inspector_ik2d;
 #[cfg(test)]
 mod skin2d_editor_tests;
+mod scene_ik2d_overlay;
 mod scene_skin2d_overlay;
 mod scene_sprite_mask_overlay;
 mod timeline_2d_bones;
@@ -618,7 +619,8 @@ impl NativeEditorRunner {
                     tile_anim_scene_preview::advance(&mut self.editor_state, &self.app, Instant::now());
                     comp.canvas.sync_swap_inspector(&mut self.app, &mut self.editor_state, &mut comp.scene_renderer);
                     let (mut tree, mut paint) = self.editor_state.build_live_viewport_tree(&mut self.app, [cfg.width, cfg.height], |tree| comp.collect_ui_paint(tree));
-                    if self.controls.refresh_rect_drag(&self.editor_state, &mut self.app, &tree) {
+                    let ik_cancelled = scene_ik2d_overlay::cancel_if_hidden(&mut self.editor_state, &mut self.app, &tree);
+                    if self.controls.refresh_rect_drag(&self.editor_state, &mut self.app, &tree) || ik_cancelled {
                         (tree, paint) = self.editor_state.build_live_viewport_tree(&mut self.app, [cfg.width, cfg.height], |tree| comp.collect_ui_paint(tree));
                     }
                     self.controls.sync_tile_brush_hover(&tree, &mut self.editor_state, &self.app);
