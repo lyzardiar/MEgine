@@ -74,3 +74,24 @@ MIYU 原 EXE 执行 `--nographics --verify-m3` 复现退出 101，原机日志 `
 - 对 11:21 有效前台 CSV 的 21 帧重算，显示内容变化间隔 p50／p95 为 850.6933／900.7841 ms，提交 Present 到上屏为 27.1263／34.3806 ms，GPU 开始延迟为 852.9265／904.6275 ms。视口仍未标记。这组时序将约 0.85 秒的长间隔缩小到 GPU 工作开始前，桌面合成和上屏耗时明显较短。两份补解 ETL 有同样的量级差异。复算 `tmp/docs-artifacts/task_3daef7bc/display-timing-summary.json` SHA-256 `19e116ada03d96b8e164c89503f2c22d85ffaf955f19d1d0f36e059dfcc1368d`。
 - `git merge-base --is-ancestor a4c71eb 2dcbdcd` 退出 0。故障检出已包含 Vulkan 跳过未用交换链信号量等待的修法。当前依赖 `wgpu-core 30.0.2` 的交换链 acquire 协议等待上限为 1000 ms。`get_current_texture` 仍是待归因区段，时间接近无法判定是否命中该等待。
 - 对 10:54 ETL 执行 `xperf -i <ETL> -o <CSV> -a dumper -range 1500000 2500000 -provider {3d6fa8d1-fe05-11d0-9dda-00c04fd7ba7c} {def2fe46-7bd6-4b80-bd94-f57fe20d0ce3}`，以及仅设短时间窗的导出，均退出 `-2147024846`（`0x80070032`），在 PID 11644 的事件上中止。原机回执 `tmp/docs-artifacts/task_3daef7bc/miyu-xperf-thread-range-retry.json`。独立 `Get-WinEvent` 的原机作业超时，回执 `miyu-etl-native-query.json`。
+
+## 原机 CPU 栈归因与性能修复
+
+- 在 MIYU 后台用 `EditorEtw.exe <ETL> <CSV>` 解析两份原始 WPR，`ProcessTrace` 两次成功。读取器与调度复算脚本保存在共享证据目录，读取器 SHA-256 为 `27c0438fb19620480d6876d5b936323ad97783b4f05f41b0e4737f82fa98f1a2`。原机原始提取在 `G:/work/git/MEgine_new/tmp/docs-artifacts/task_3daef7bc/editor-etw-{1054,1122}.csv`，SHA-256 分别为 `91244a9bbb9cb8ddc788da26935ce2d6f2c66ec35ec031b6cb428605d7ce7f9a`、`8aecf4515b531b8c40d609f4922d087bf512146ce21fe7369586f93b47c44e7a`。
+- 对 PID `16348` 的 DXGI Present 线程 TID `29984`，筛选 500–2000 ms 且调度覆盖差不超过 0.1 ms 的完整帧。10:54 的 8 帧中，Present 间隔、线程实际在 CPU 上运行、离开 CPU 的 p50 分别为 936.075、935.7345、0.413 ms。11:22 的 9 帧分别为 986.585、970.202、0.475 ms，原跟踪丢失 41,470,400 个事件，仅用于佐证。这两段 ETL 与 11:21 的前台 CSV 为不同采样窗。
+- 10:54 慢帧范围收集到 13,790 条栈记录，其中 6,823 条可映射用户栈，3,050 条命中 `ntdll.dll+0xa0b74`（`NtCreateFile` 调用桩）。用故障 EXE 和原机 PDB 解得 `build_scene_pane → rect_tool::draw → viewport_frame → CanvasFrame::rebuild → canvas_localization::refresh → StringTableIndex::paths → project_asset_files → normalize_asset_path`。检查故障版源码，`refresh` 每次执行本地化资产状态轮询，枚举项目资产树并查询文件元数据。约 0.94 秒的长帧集中在帧线程执行这条路径。共享原始复算为 `tmp/docs-artifacts/task_3daef7bc/miyu-etw-{scheduling-summary,1054-hot-stacks,1054-symbols,ntdll-exports}.json`。调度复算 SHA-256 为 `80e83282da2039cb588db2119e86fdcd7c9d3dccc6cfff223c22971f50ec02a9`。
+- `crates/me-ui-bridge/src/canvas_localization.rs` 将原生平台的外部变更扫描与目录加载移到后台，扫描完成后的下一次探测至少间隔 500 ms。Canvas 布局继续读取已发布目录，只接收已经完成的扫描结果。`crates/me-editor/src/localization_actions.rs`、`localization_settings_ui.rs`、`localization_table_ui.rs` 在作者实际保存时立即重载，并丢弃可能基于旧文件的后台结果。首次加载仍同步。`crates/me-ui-bridge/src/canvas_localization/tests.rs` 覆盖扫描未完成时继续使用现有目录、完成后更新目录以及保留脚本切换的语言。
+
+### 单包检查
+
+- 首次 `cargo test --locked -q -p me-ui-bridge --lib canvas_localization::tests` 退出 101，编译依赖时共享 target 内的两条 `.d` 写入路径报 `os error 3`。路径恢复后通过原队列重试。首次 `cargo check --locked -p me-editor --bin me-editor --message-format=short` 退出 101，`me-scene` 的运行时探针引用只在 `cfg(test)` 下暴露的 `SCENE_BIN_MAGIC`。按上游 `17d000b` 已有的导出方式同步 `crates/me-scene/src/format.rs` 的 crate 内可见性，使 Editor 的正常构建能引用该常量。初次日志见 `tmp/docs-artifacts/task_3daef7bc/fix-{localization-tests,editor-cargo-check}.log`。
+
+### 性能签收范围
+
+| 现场前台 Present | 修复前实际 FPS／p50／p95 | 修复后实际 FPS／p50／p95 |
+| --- | --- | --- |
+| 原机历史样本，活动视口未记录 | 1.164／854.638 ms／906.375 ms | 未采集 |
+| Scene | 未采集 | 未采集 |
+| Game | 未采集 | 未采集 |
+
+执行环境仅允许后台运行，原机被动检查未发现运行中的 Editor。本轮未产生候选 Release 制品或分视口桌面样本。候选应在 MIYU 固定场景、Scene／Game 视口尺寸、Release 构建及 GPU 后端后，按上文命令分视口采集 Present 与同窗 CPU 栈，核实两条路径的 FPS、p50、p95 和慢帧热点。历史故障原场景与操作序列没有记录，现场若无法还原，需为两版选择并固定可重放的统一工况。

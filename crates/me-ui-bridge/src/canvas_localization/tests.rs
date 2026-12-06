@@ -5,6 +5,34 @@ use me_scene::{ContentFitMode, ContentSizeFitter, RectTransform, SceneName, UiBu
 
 fn fixture() -> PathBuf { Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/canvas-localization") }
 
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn localization_layout_uses_current_catalog_until_background_scan_finishes() {
+    let mut world = World::new();
+    install(&mut world, &fixture(), None, true);
+    let original = Arc::clone(&world.resource::<LocalizationRuntime>().catalog);
+    let mut watch = world.resource_mut::<TableWatch>();
+    watch.stamps = Arc::default();
+    watch.next_scan = Instant::now();
+
+    refresh(&mut world);
+    assert!(world.resource::<TableWatch>().pending.is_some());
+    assert!(Arc::ptr_eq(&original, &world.resource::<LocalizationRuntime>().catalog));
+    assert!(world.resource_mut::<LocalizationRuntime>().set_locale("fr-FR"));
+
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !world.resource::<TableWatch>().pending.as_ref().unwrap().is_finished() {
+        assert!(Instant::now() < deadline, "localization fixture scan did not complete");
+        thread::sleep(Duration::from_millis(1));
+    }
+    refresh(&mut world);
+    let runtime = world.resource::<LocalizationRuntime>();
+    assert!(!Arc::ptr_eq(&original, &runtime.catalog));
+    assert_eq!(runtime.active_locale(), "fr-FR");
+    assert!(world.resource::<TableWatch>().pending.is_none());
+    assert!(!world.resource::<TableWatch>().stamps.is_empty());
+}
+
 #[test]
 fn localization_resolves_waterfall_renamed_id_and_deduplicates_missing_parameters() {
     let mut world = World::new();
