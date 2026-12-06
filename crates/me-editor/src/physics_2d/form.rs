@@ -46,7 +46,7 @@ impl Form<'_> {
 
     pub(super) fn row(&self, tree: &mut UiTree, parent: UiNodeId, id: &str, title: &str) -> UiNodeId {
         let caption_width = if self.width < 300.0 { 100.0 } else { 126.0 };
-        let narrow = self.width < 260.0 || self.width < 300.0 && id == "P2AreaForceMaskRow"
+        let narrow = self.width < 260.0 || self.width < 300.0 && matches!(id, "P2AreaForceMaskRow" | "P2SurfaceEffectorMaskRow")
             || (self.width < 300.0 || title.ends_with("(Auto-derived)")) && kit::measure(title, 11.5, FontKind::Sans) > caption_width;
         if narrow {
             let title_id = format!("{id}::title");
@@ -67,7 +67,7 @@ impl Form<'_> {
             self.entity.and_then(|entity| number.read(&self.app.world, entity, kind, true))
         } else { field.read(&self.app.world, self.entity) };
         let Some((values, allowed)) = data else { return };
-        let editable = allowed && !self.state.is_playing;
+        let editable = allowed && (!self.state.is_playing || field == Field::SurfaceSpeed);
         let group = if matches!(field, Field::Joint(..)) { format!("{}::row", field.key(0)) } else { format!("P2{}Row", field.name()) };
         let row = self.row(tree, parent, &group, title);
         let draft = self.state.physics_ui.draft.as_ref().filter(|d| d.field == field && d.entity == self.entity);
@@ -113,9 +113,9 @@ impl Form<'_> {
 
     pub(super) fn picker(&self, tree: &mut UiTree, parent: UiNodeId, id: &str, title: &str, value: &str, allowed: bool) -> UiNodeId {
         let row = self.row(tree, parent, &format!("{id}Row"), title);
-        let button = if allowed && !self.state.is_playing {
+        let button = if allowed && (!self.state.is_playing || id == super::surface_effector::MASK) {
             let open = self.state.open_menu == OpenMenu::CanvasPicker && self.state.canvas_picker.as_deref() == Some(id)
-                || self.state.open_menu == OpenMenu::PhysicsLayers && super::popup::area_popup_panel(self.state) == Some("P2LayerPopup") && id == super::area_force::MASK;
+                || super::popup::layer_popup_anchored(self.state, id);
             picker_field(tree, self.state, id, None, value, open)
         } else {
             let field = field_box(tree, &format!("{id}::readonly"), false);
@@ -173,7 +173,11 @@ pub(crate) fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState,
     let form = Form { app, state, entity: Some(entity), width };
     if !super::has_physics(&app.world, entity) { return; }
     if state.is_playing {
-        form.message(tree, parent, "P2ReadOnly", "Read-only while playing", pk::MUTED);
+        if super::surface_effector::get(&app.world, entity).is_some() {
+            form.message(tree, parent, "P2SurfaceEffectorPlay", "Surface Effector edits are temporary in Play", pk::MUTED);
+        } else {
+            form.message(tree, parent, "P2ReadOnly", "Read-only while playing", pk::MUTED);
+        }
         if state.is_paused { form.message(tree, parent, "P2PauseHint", "Paused · Step advances one fixed tick", pk::MUTED); }
     }
     let body = app.world.get::<RigidBody2D>(entity);
@@ -182,6 +186,7 @@ pub(crate) fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState,
     super::composite_form::build(tree, &form, parent, entity);
     super::joints_form::build(tree, &form, parent, entity);
     super::area_force::build(tree, &form, parent, entity);
+    super::surface_effector::build(tree, &form, parent, entity);
 }
 
 fn build_body(tree: &mut UiTree, form: &Form<'_>, parent: UiNodeId, rb: &RigidBody2D) {
