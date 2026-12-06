@@ -43,6 +43,8 @@ MIYU 会话 1 的 Editor PID `16348` 由 `cargo run --release -p me-editor` 启�
 
 ## MIYU 通道恢复与原机补查
 
+- 历史进程命令行仅 `"target\release\me-editor.exe"`，无 `--project`、`--scene` 或 `--mscene`。原版启动路径未传入场景时会选中内置 `HeroSphere`，只据此固定启动入口，故障时用户是否另行打开场景仍无记录。原始进程回执 `tmp/docs-artifacts/task_7eeea119/cloudlan-miyu-preflight.json`。
+- 历史现场 Profiler 帧 #4266 记录 Editor 帧工作耗时 934.238 ms、64 实体。核对 `2dcbdcd` 的 `main.rs`，该计时覆盖重绘回调内的更新、UI、交换链取帧及渲染提交，截止到 `queue.present` 前。Profiler 的各渲染 pass 数字为固定比例估值。该帧与 11:21 PresentMon 使用独立采样窗，不能按帧配对。前序证据说明 `tmp/docs-artifacts/task_7eeea119/miyu-profiler-frame-4266.md`。
 - 13:28（UTC+8）按 CloudLan 客户端 `SettingsStore.cs` 的配置读取方式复用既有授权。先前预检遗漏客户端传给 DPAPI 的参数，导致错误报告授权配置不可解。CloudLan 作业退出 0，确认目标为 MIYU 会话 1、检出仍为 `2dcbdcd87ed46c91afb3acb3cd4c88a393360ae8`。当时无 Editor 进程且前台 PID 为 27960。设备清单、原 EXE 文件及历史 ETL 均已从原机读取。预检 `tmp/docs-artifacts/task_3daef7bc/miyu-live-preflight.json` SHA-256 `3549453caec5d74e85c7f412f9cec77c26db18c8c18e61088abf27c66d094409`。
 - MIYU 原 `target/release/me-editor.exe` SHA-256 仍为 `1a7b4847a74898a3ea199b5eac17e907d8e820cca32cfa9a75dc016de20c3a50`。直接在原机用该 EXE 执行 `--nographics --capture-editor <PNG> --width 1600 --height 900`。内置默认场景 Scene 编辑态退出 0、进程总耗时 2207 ms，追加 `--game-tab --playing` 的 Game Play 态退出 0、进程总耗时 3015 ms。日志确认两者实际选用 RX 5700 XT／Vulkan、AMD driver 25.10.30.02。原机日志位于 `G:/work/git/MEgine_new/tmp/docs-artifacts/task_3daef7bc/{scene,game}.log`，共享回执为 `tmp/docs-artifacts/task_3daef7bc/miyu-original-exe-offscreen.json`。实际历史前台后端、原场景、原视口及点击目标仍缺证据。本次两视口为离屏单帧，进程总耗时含初始化和读回。
 - 在 MIYU 执行 `PresentMon-2.6.1-x64.exe --etl_file <原 ETL> --process_id 16348 --output_file <CSV> --no_console_stats` 两次，均退出 0。以下 CSV 已传回共享证据目录并校验原机 SHA-256。以正帧间隔的均值计算 FPS、中位数计算 p50、最近秩计算 p95。复算 `python G:/work/github/MEgine/tmp/docs-artifacts/task_3daef7bc/analyze-miyu-etl-present.py` 退出 0。
@@ -59,3 +61,9 @@ MIYU 会话 1 的 Editor PID `16348` 由 `cargo run --release -p me-editor` 启�
 ## 离屏性能探针修复
 
 MIYU 原 EXE 执行 `--nographics --verify-m3` 复现退出 101，原机日志 `G:/work/git/MEgine_new/tmp/docs-artifacts/task_3daef7bc/miyu-original-verify-m3.log`。将未合入的前序修法 `edf14e8` 接入 `crates/me-editor/src/headless.rs`。10,000 实体的 Play／Stop 夹具使用完整 Editor shell 注册 Canvas 运行时，以独立状态执行并断言 Play／Stop。30 帧离屏循环在进入独立夹具前输出 UI、场景提取、渲染提交均值与末次 GPU 排空耗时。桌面性能仍需实际 Present 复验。
+
+`d9f3e8fa15647bc72409cae16354e01a7105e820` 上执行 `cargo build --locked -p me-editor --bin me-editor --message-format=json`，退出 0。Cargo 制品位于主工作区 `target/debug/me-editor.exe`，Debug `opt_level=0`、`debuginfo=2`、断言开启。运行前后 EXE SHA-256 均为 `c21aa2032bad6ebee11e913306c3c6266038f9ae32ac5a39859fa5cf3428a283`。
+
+在 `DESKTOP-LRV0OVI` 上执行该 EXE 的 `--nographics --verify-m3`，退出 0。实际后端 RX 6800 XT／Vulkan，AMD 驱动 26.11.2。内置场景、离屏目标 2560×1440、单 Scene 渲染槽 1280×720。30 帧均值 12.711 ms（离屏吞吐 78.7 FPS），UI、场景提取、渲染提交各为 10.104、0.035、2.270 ms，末次 GPU 排空 2.522 ms。10,000 实体确实完成 Play／Stop，快照 1411.747 ms（未达到探针标示的 <5 ms 目标），恢复 1336.438 ms。该场景与现场帧 #4266 的 64 实体不同，两份回执无法判定同一瓶颈。当前无可比的 MIYU 前台修复前后数据。
+
+共享原始产物位于 `tmp/docs-artifacts/task_3daef7bc/`。构建流 `m3-build.jsonl`，执行回执 `m3-run.json`（SHA-256 `aceb36013d812997b91d1e7e7d90ac93b742db6759e5f230738956f0fd316a98`），运行日志 `m3-verify.log`（SHA-256 `2d98096acedca0ad7480eb171ab085d552f85a30b2e41b847f7df6874c30c915`）。
