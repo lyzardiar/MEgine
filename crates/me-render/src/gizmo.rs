@@ -289,7 +289,7 @@ fn ray_aabb_t(ray: Ray3, mn: Vec3, mx: Vec3, max_t: f32) -> Option<f32> {
     Some(tmin)
 }
 
-fn ray_triangle_t(origin: Vec3, dir: Vec3, v0: Vec3, v1: Vec3, v2: Vec3, max_t: f32) -> Option<f32> {
+pub fn ray_triangle_t(origin: Vec3, dir: Vec3, v0: Vec3, v1: Vec3, v2: Vec3, max_t: f32) -> Option<f32> {
     let e1 = v1 - v0;
     let e2 = v2 - v0;
     let p = dir.cross(e2);

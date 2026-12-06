@@ -333,6 +333,7 @@ pub fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState, w: f32
     crate::inspector_anim2d::build(tree, app, state, content, e, w);
     crate::inspector_2d::build(tree, app, state, content, e);
     crate::inspector_lighting_2d::build(tree, app, state, content, e);
+    crate::inspector_nav::build(tree, app, state, content, e);
     crate::inspector_particle_2d::build(tree, app, state, content, e, w);
     crate::inspector_particle_3d::build(tree, app, state, content, e, w);
     trail::build(tree, app, state, content, e, w);
@@ -341,6 +342,7 @@ pub fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState, w: f32
     crate::physics_2d::build_inspector(tree, app, state, content, e, w);
     crate::inspector_skin2d::swap::root(tree, state, app, content, e, w);
     crate::inspector_skin2d::component(tree, app, state, content, e, w);
+    crate::inspector_ik2d::component(tree, app, state, content, e, w);
     build_extended_components(tree, app, state, content, e);
     crate::state::audio::ui::build(tree, app, state, content, e, w);
     script::build(tree, app, state, content, e, w);

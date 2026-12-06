@@ -140,6 +140,7 @@ pub enum CompKind {
     AudioListener,
     Timeline,
     Animator,
+    NavAgent3D,
 }
 
 impl CompKind {
@@ -162,6 +163,7 @@ impl CompKind {
             Self::AudioListener => "Audio Listener",
             Self::Timeline => "Timeline Player",
             Self::Animator => "Animator Controller",
+            Self::NavAgent3D => "NavMesh Agent 3D",
         }
     }
 }

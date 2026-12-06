@@ -79,13 +79,14 @@ impl EditorInputController {
     pub fn handle_cursor_moved(&mut self, x: f32, y: f32, tree: Option<&UiTree>, state: &mut EditorState, app: &mut App) {
         let [dx, dy] = [x - self.cursor_px[0], y - self.cursor_px[1]];
         self.cursor_px = [x, y];
+        if self.ik_inspector_motion(app) || self.ik2d_motion(tree, state, app) { return; }
         if crate::state::audio::overlay::gizmos::motion(state, app, tree, self.cursor_px, self.modifiers.shift_key()) { return; }
         if self.move_particle_input(tree, state) { return; }
         if self.move_weight_brush(tree, state, app) { return; }
         if state.script_debug.paused.is_some() || self.motion_polygon_vertices(tree, state, app) { return; }
         if crate::inspector_panel::line_renderer_2d::scene::motion(state, app, tree, self.cursor_px,
             self.active_drag.is_none() && !self.space_held && !self.modifiers.alt_key(), self.modifiers.shift_key()) { return; }
-        if crate::inspector_panel::trail::motion(state, x) { return; }
+        if crate::nav_actions::scrub_motion(state, x, self.modifiers.shift_key()) || crate::inspector_panel::trail::motion(state, x) { return; }
         if crate::inspector_virtual_camera_2d::motion(state, x) || crate::inspector_camera_stack_2d::motion(state, self.cursor_px) || crate::inspector_graphic_effects::pointer_move(state, app, x) { return; }
         if crate::inspector_components::physics_3d::joint_tool::motion(state, app, self.cursor_px, self.modifiers.control_key(), self.modifiers.shift_key()) || crate::physics_2d::joints_gizmo::motion(state, app, self.cursor_px, self.modifiers.shift_key()) { return; }
         if crate::inspector_panel::tile_inspector_actions::input::motion(state, tree, self.cursor_px) { return; }
@@ -96,7 +97,6 @@ impl EditorInputController {
         if crate::inspector_particle_2d::pointer_move([x, y], state) { return; }
         if state.sprite_normal_preview.point(self.cursor_px) || self.motion_scene_handles(state, app) { return; }
         self.tile_brush_has_pointer = true;
-
         if self.active_drag.is_some() || self.space_held {
             state.tile_brush.pointer_left();
         } else if state.tile_brush.mode().is_some() {
@@ -104,7 +104,6 @@ impl EditorInputController {
             tile_brush::update_hover(state, app, tree, self.cursor_px);
             if captured { return; }
         }
-
         if let Some(t) = tree {
             update_menu_hover(t, x, y, state);
             if !self.canvas_range_drag(state) && state.skin_ui.draft.is_none() && state.game_pointer(t, self.cursor_px, PointerAction::Move) {
@@ -191,7 +190,7 @@ impl EditorInputController {
                     && let Some(t) = tree
                 {
                     let over = hover_name(t, x, y);
-                    state.camera_follow.drop_hover = over == crate::inspector_camera_follow_2d::PICK;
+                    crate::inspector_ik2d::hover_target(state, app, Some(&over), entity); state.camera_follow.drop_hover = over == crate::inspector_camera_follow_2d::PICK;
                     state.canvas_nav.drop_slot = crate::canvas_nav_actions::slot_id(&over);
                     state.hier_drop_target = if over == "HierSceneRoot" {
                         Some(SCENE_ROOT_KEY)
@@ -293,10 +292,11 @@ impl EditorInputController {
         app: &mut App,
         mut renderer: Option<&mut SceneRenderer>,
     ) {
+        if self.ik_inspector_pointer(button, btn_state, tree, state, app) || self.ik2d_pointer(button, btn_state, tree, state, app) { return; }
         let preview_3d = state.particle_preview.is_3d();
         use crate::inspector_panel::line_renderer_2d::scene as line;
         if button == MouseButton::Left && btn_state.is_pressed() { line::begin_pointer_press(state); }
-        if button == MouseButton::Left && btn_state == ElementState::Released && line::release(state, app, self.cursor_px) { return; }
+        if button == MouseButton::Left && btn_state == ElementState::Released && (crate::nav_actions::finish_scrub(state, app, self.cursor_px[0], self.modifiers.shift_key()) || line::release(state, app, self.cursor_px)) { return; }
         if btn_state.is_pressed() && (button != MouseButton::Left || crate::controls_ctx::hover_name(tree, self.cursor_px[0], self.cursor_px[1]) != "scene_view") { line::blur(state); }
         if crate::state::audio::overlay::gizmos::pointer(state, app, tree, self.cursor_px, button, btn_state,
             self.active_drag.is_none() && !self.space_held && !self.modifiers.alt_key() && state.tile_brush.mode().is_none() && state.script_debug.paused.is_none(), self.modifiers.shift_key()) { return; }
@@ -438,7 +438,8 @@ impl EditorInputController {
                 }
                 Some(ActiveDrag::HierReparent { entity, active: true, camera_canvas, .. }) => {
                     let hit = hover_name(tree, self.cursor_px[0], self.cursor_px[1]);
-                    if crate::inspector_camera_follow_2d::input::drop_target(state, app, &hit, entity) || crate::inspector_components::physics_3d::drop_joint_body(state, app, &hit, entity) || crate::physics_2d::drop_joint_body(state, app, &hit, entity) || crate::canvas_nav_actions::drop_entity(state, app, &hit, entity) || crate::inspector_virtual_list_actions::drop_entity(state, app, &hit, entity) || crate::inspector_canvas_control_actions::drop_entity(state, app, &hit, entity) || crate::inspector_panel::script_assets::drop_entity(state, app, &hit, entity) || crate::timeline_2d_actions::drop_entity(state, app, &hit, entity) {
+                    crate::inspector_ik2d::hover_target(state, app, None, entity);
+                    if crate::inspector_ik2d::drop_target(state, app, &hit, entity) || crate::inspector_camera_follow_2d::input::drop_target(state, app, &hit, entity) || crate::inspector_components::physics_3d::drop_joint_body(state, app, &hit, entity) || crate::physics_2d::drop_joint_body(state, app, &hit, entity) || crate::canvas_nav_actions::drop_entity(state, app, &hit, entity) || crate::inspector_virtual_list_actions::drop_entity(state, app, &hit, entity) || crate::inspector_canvas_control_actions::drop_entity(state, app, &hit, entity) || crate::inspector_panel::script_assets::drop_entity(state, app, &hit, entity) || crate::timeline_2d_actions::drop_entity(state, app, &hit, entity) {
                         state.hier_drop_target = None;
                     } else if hit == "CanvasCameraPickBtn"
                         && let Some(canvas) = camera_canvas
@@ -457,8 +458,7 @@ impl EditorInputController {
                     }
                     state.hier_drag_entity = None;
                     state.canvas_nav.drop_slot = None;
-                    state.hier_drop_edge = 0;
-                    return;
+                    state.hier_drop_edge = 0; return;
                 }
                 Some(ActiveDrag::HierReparent { entity, active: false, preserve_inspector: true, .. }) => {
                     state.focus_panel = FocusPanel::Hierarchy;
@@ -549,7 +549,6 @@ impl EditorInputController {
             state.hier_drop_target = None;
             return;
         }
-
         let Some((name, rect)) = crate::controls_ctx::pointer_hit(tree, self.cursor_px, button, state, app) else { return; };
         if button == MouseButton::Left && name == "ModalBackdrop" && let Some(path) = crate::localization_settings_ui::table_drag_source(tree, state, self.cursor_px) {
             self.active_drag = Some(ActiveDrag::SpriteAsset { path, key: None, folder: false, deferred_click: None, start: self.cursor_px, moved: false });
@@ -795,7 +794,7 @@ impl EditorInputController {
                     .is_some_and(|canvas| canvas.render_mode != me_scene::CanvasRenderMode::ScreenSpaceOverlay)
             });
             let preserve_inspector = camera_canvas.is_some() || crate::canvas_nav_actions::has_slots(state, &app.world) || crate::timeline_2d_actions::active_player(state, app).is_some()
-                || state.inspected_entity().is_some_and(|e| app.world.get::<me_render::CameraFollow2D>(e).is_some() || app.world.get::<me_scene::ScrollRect>(e).is_some() || app.world.get::<me_scene::UiInputField>(e).is_some() || crate::physics_2d::has_joint(&app.world, e));
+                || state.inspected_entity().is_some_and(|e| app.world.get::<me_render::SpriteIk2D>(e).is_some() || app.world.get::<me_render::CameraFollow2D>(e).is_some() || app.world.get::<me_scene::ScrollRect>(e).is_some() || app.world.get::<me_scene::UiInputField>(e).is_some() || crate::physics_2d::has_joint(&app.world, e));
             self.active_drag = Some(ActiveDrag::HierReparent { entity, start: self.cursor_px, active: false, camera_canvas, preserve_inspector });
             if preserve_inspector { return; }
         }
@@ -907,11 +906,11 @@ impl EditorInputController {
             return;
         }
         if state.open_menu != OpenMenu::SceneContext { state.scene_ctx_point_2d = None; }
-        if crate::inspector_panel::line_renderer_2d::keep_color_menu(state, &name) {
+        if crate::inspector_ik2d::keep_picker_open(state, &name) || crate::inspector_panel::line_renderer_2d::keep_color_menu(state, &name) {
             handle_unity_command(&name, state, app, renderer.as_deref_mut());
             return;
         }
-        if crate::inspector_components::physics_3d::is_attachment(&name) && crate::inspector_components::physics_3d::command(&name, state, app) { state.close_menus(); return; }
+        if crate::nav_actions::begin_scrub(state, app, &name, self.cursor_px[0]) || matches!(name.as_str(), "NavAddSurfaceBtn" | "NavAddAgentBtn") && crate::nav_actions::command(&name, state, app, renderer.as_deref()) { return; } else if crate::inspector_components::physics_3d::is_attachment(&name) && crate::inspector_components::physics_3d::command(&name, state, app) { state.close_menus(); return; }
         let keep_group_menu = state.open_menu == OpenMenu::Component && matches!(name.as_str(), crate::inspector_canvas_group_actions::ADD | "Add2D_Shadow" | "Add2D_Outline" | "Add2D_DragSource" | "Add2D_DropZone");
         let keep_audio_menu = crate::state::audio::input::is_popup(state.open_menu) && name.starts_with("Audio") || matches!(name.as_str(), "AddComp_AudioSrc" | "AddComp_AudioLst");
         let keep_physics_menu = state.open_menu == OpenMenu::Component && matches!(name.as_str(), "P2Add_FixedJoint2D" | "P2Add_HingeJoint2D" | "P2AddPolygon" | crate::physics_2d::composite::ADD | crate::physics_2d::area_force::ADD);
@@ -987,7 +986,7 @@ impl EditorInputController {
             "CamPreset_Persp" => state.set_camera_preset("Persp", app),
             "game_view" => state.focus_panel = FocusPanel::Game,
             "scene_view" => {
-                if !self.space_held && !self.modifiers.alt_key() && self.active_drag.is_none() && joint_handle.is_none()
+                if !self.space_held && !self.modifiers.alt_key() && crate::nav_actions::pick(state, app, self.cursor_px, rect, self.modifiers.shift_key(), self.modifiers.control_key(), renderer.as_deref()) { return; } else if !self.space_held && !self.modifiers.alt_key() && self.active_drag.is_none() && joint_handle.is_none()
                     && crate::inspector_panel::line_renderer_2d::scene::press(state, app, self.cursor_px, rect, self.modifiers.shift_key())
                 {
                     crate::inspector_panel::line_renderer_2d::scene::reveal_selection(state, tree);

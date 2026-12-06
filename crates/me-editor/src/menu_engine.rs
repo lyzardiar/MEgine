@@ -194,7 +194,7 @@ fn spawn_menu_card<'a>(
                 let hov = *enabled && state.hovered == *id;
                 let key_focus = *enabled && (crate::tile_palette::picker_focused(state, id) || crate::inspector_anim2d::blend::picker_focused(state, id) || crate::inspector_panel::trail::popup_focused(state, id));
                 let fg = if !enabled { pk::DIM } else if hov { pk::WHITE } else { pk::HI };
-                let node_id = if *enabled { id.clone() } else { format!("{card_id}_Disabled_{i}") };
+                let node_id = if *enabled || id == "AddComp_SpriteIk2D" { id.clone() } else { format!("{card_id}_Disabled_{i}") };
                 let r = tree.spawn(
                     node_id,
                     WidgetKind::Button { label: String::new(), hovered: false, pressed: false },
@@ -221,6 +221,7 @@ fn spawn_menu_card<'a>(
                         12.5,
                         if !enabled { pk::DIM } else if hov { pk::WHITE } else if *checked { pk::PINK }
                         else if id == crate::inspector_canvas_group_actions::ADD { pk::IC_CANVAS }
+                        else if id == "AddComp_SpriteIk2D" { pk::IC_ANIM }
                         else if id == crate::inspector_camera_follow_2d::actions::CREATE { pk::IC_CAMERA } else { pk::MUTED },
                     ),
                     None => fixed(tree, format!("{card_id}_{i}::ic"), 16.5, 16.5),

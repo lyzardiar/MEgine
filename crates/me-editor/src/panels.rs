@@ -345,6 +345,8 @@ fn build_entity_row(
     let selected = state.selected == Some(e) || is_drop;
     let renaming = state.focused_input == FocusedInput::HierarchyRename && state.rename_entity == Some(e);
     let hovered_row = state.hovered == id || state.hovered == format!("HierVis_{bits}") || state.hovered == format!("HierLock_{bits}");
+    let has_drag_badge = !renaming && n.controls.iter().any(|(name, _)| matches!(*name, "DRAG" | "DROP"));
+    let gap = if narrow && has_drag_badge { 2.0 } else { 4.0 };
 
     let (fill, bw, bc) = if let Some(color) = crate::state::audio::overlay::drop_color(state, &id) {
         (pk::SEL, 1.0, color)
@@ -360,8 +362,8 @@ fn build_entity_row(
         UiStyle {
             direction: FlexDir::Row,
             height: Some(ROW_H),
-            gap: 4.0,
-            pad: Some([4.0, 0.0, 8.0, 0.0]),
+            gap,
+            pad: Some([4.0, 0.0, 2.0 * gap, 0.0]),
             corner_radius: 0.0,
             border_width: bw,
             border_color: bc,
@@ -402,12 +404,13 @@ fn build_entity_row(
     if depth > 0 {
         let mut indent = depth as f32 * 14.0;
         let list_width = crate::inspector_virtual_list::badge_width(&app.world, e, n.row_template, narrow);
-        if n.image_mask || list_width > 0.0 {
-            let badge_width = |name: &str| kit::measure(name, 10.0, FontKind::Mono) + 12.0;
+        if n.image_mask || list_width > 0.0 || has_drag_badge {
+            let badge_width = |name: &str| crate::inspector_canvas_controls::badge_width(name) + gap;
             let group = n.group_badge.as_ref().map_or(0.0, |(name, _)| badge_width(name));
             let controls: f32 = n.controls.iter().map(|(name, _)| badge_width(name)).sum();
             let mask = if n.image_mask { if narrow { 26.0 } else { 80.0 } } else { 0.0 };
-            indent = indent.min((width - 112.0 - group - controls - mask - list_width).max(0.0));
+            let row_budget = 112.0 - (4.0 - gap) * 7.0;
+            indent = indent.min((width - row_budget - group - controls - mask - list_width).max(0.0));
         }
         let ind = kit::fixed(tree, format!("{id}::ind"), indent, ROW_H);
         tree.add_child(r, ind);

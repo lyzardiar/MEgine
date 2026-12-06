@@ -133,6 +133,7 @@ pub fn handle_unity_command(
     mut renderer: Option<&mut SceneRenderer>,
 ) -> bool {
     if crate::render_texture_actions::command(name, state, app) { return true; }
+    if crate::nav_actions::command(name, state, app, renderer.as_deref()) { return true; }
     if crate::inspector_panel::line_renderer_2d::command(name, state, app) || crate::inspector_panel::trail::command(name, state, app) || crate::inspector_graphic_effects::command(name, state, app) { return true; }
     if crate::sprite_draft_leave::command(name, state, app, renderer.as_deref_mut()) || crate::sprite_draft_leave::guard_command(name, state) { return true; }
     if crate::script_debug_ui::command(state, name) || crate::sprite_importer::tile_normal::command(state, name) { return true; }
@@ -159,6 +160,7 @@ pub fn handle_unity_command(
         || crate::sprite_importer::handle_command(name, state, app)
         || crate::sprite_atlas_ui::handle_command(name, state)
         || crate::inspector_skin2d::command(name, state, app)
+        || crate::inspector_ik2d::command(name, state, app)
         || state.canvas_control_menu(app, name) || crate::inspector_2d_actions::handle_command(name, state, app)
         || handle_tool_command(name, state, app)
     {
@@ -257,6 +259,7 @@ pub fn handle_unity_command(
         }
         "SceneNavFlowBtn" => { state.canvas_nav.visualize = !state.canvas_nav.visualize; }
         "Scene2DBtn" => {
+            crate::inspector_ik2d::cancel(state, app); crate::scene_ik2d_overlay::finish(state, app, false);
             state.canvas_nav.pick = None;
             state.skin2d.brush.exit();
             state.scene_is_2d = !state.scene_is_2d;
@@ -266,6 +269,7 @@ pub fn handle_unity_command(
         "ToggleGizmosBtn" => state.show_gizmos = !state.show_gizmos,
         "CamPreset_Iso" => {
             if state.scene_is_2d {
+                crate::inspector_ik2d::cancel(state, app); crate::scene_ik2d_overlay::finish(state, app, false);
                 state.skin2d.brush.exit();
                 state.tile_brush.deactivate("Scene 2D closed");
                 crate::polygon_vertices::close(state);
@@ -521,6 +525,7 @@ fn route_dock_widget_command(name: &str, state: &mut EditorState) -> bool {
             "inspector" => "Inspector",
             crate::state::input_actions_editor::ID => crate::state::input_actions_editor::TITLE,
             "lighting" => "Lighting",
+            "ai_navigation" => "Navigation",
             "profiler" => "Profiler",
             "audio_mixer" => "Audio Mixer",
             "timeline" => "Timeline",

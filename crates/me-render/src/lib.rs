@@ -21,6 +21,8 @@ mod frame_debug_preview;
 pub mod gizmo;
 mod gizmo_mesh;
 pub mod overlay;
+mod nav_gizmo;
+pub use nav_gizmo::{NavAgentBodyGizmo, NavAgentGizmo, NavMeshGizmo, NavPathGizmo};
 mod overlay_physics_3d;
 pub use overlay_physics_3d::{ColliderOutline3D, ColliderOutlineShape3D};
 mod passes;

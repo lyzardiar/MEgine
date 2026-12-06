@@ -171,8 +171,10 @@ mod sprite_normal_tests;
 mod sprite_atlas_ui;
 mod sprite_authoring_ui;
 mod inspector_skin2d;
+mod inspector_ik2d;
 #[cfg(test)]
 mod skin2d_editor_tests;
+mod scene_ik2d_overlay;
 mod scene_skin2d_overlay;
 mod scene_sprite_mask_overlay;
 mod timeline_2d_bones;
@@ -196,6 +198,10 @@ mod tool_actions;
 mod tool_state;
 mod urp_settings;
 mod viewport_scene;
+mod nav_actions;
+mod nav_panel;
+mod inspector_nav;
+mod headless_nav3d;
 mod lod_viewport;
 mod viewport_tabs;
 mod workspace;
@@ -624,7 +630,8 @@ impl NativeEditorRunner {
                     comp.canvas.sync_swap_inspector(&mut self.app, &mut self.editor_state, &mut comp.scene_renderer);
                     if let Some(timing) = &mut frame_timing { timing.ui_started = Some(Instant::now()); }
                     let (mut tree, mut paint) = self.editor_state.build_live_viewport_tree(&mut self.app, [cfg.width, cfg.height], |tree| comp.collect_ui_paint(tree));
-                    if self.controls.refresh_rect_drag(&self.editor_state, &mut self.app, &tree) {
+                    let ik_cancelled = scene_ik2d_overlay::cancel_if_hidden(&mut self.editor_state, &mut self.app, &tree);
+                    if self.controls.refresh_rect_drag(&self.editor_state, &mut self.app, &tree) || ik_cancelled {
                         (tree, paint) = self.editor_state.build_live_viewport_tree(&mut self.app, [cfg.width, cfg.height], |tree| comp.collect_ui_paint(tree));
                     }
                     self.controls.sync_tile_brush_hover(&tree, &mut self.editor_state, &self.app);
@@ -867,6 +874,15 @@ fn main() {
             eprintln!("Canvas Virtual List Editor: {error}");
             std::process::exit(1);
         }
+        return;
+    }
+    if args.iter().any(|arg| matches!(arg.as_str(), "--verify-static-navmesh-3d" | "--bake-static-navmesh-3d-fixture")) {
+        let result = std::thread::Builder::new().name("static-navmesh-3d".into()).stack_size(16 * 1024 * 1024)
+            .spawn(move || headless_nav3d::run(&args).map_err(|error| error.to_string()))
+            .map_err(|error| error.to_string())
+            .and_then(|worker| worker.join().map_err(|_| String::from("navigation worker panicked")))
+            .and_then(|result| result);
+        if let Err(error) = result { eprintln!("Static 3D navigation: {error}"); std::process::exit(1); }
         return;
     }
     if args.iter().any(|arg| arg == "--verify-reverse-tab-fixed-step") {

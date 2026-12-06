@@ -38,6 +38,8 @@ pub enum CanvasComponentEdit {
     Button(Option<UiButton>),
     Layer(Option<u8>),
     Active(Option<crate::SceneActive>),
+    Static(Option<crate::SceneStatic>),
+    NavSurface3D(Option<crate::NavMeshSurface3D>),
     RigidBody2D(Option<RigidBody2D>),
     FixedJoint2D(Option<FixedJoint2D>),
     HingeJoint2D(Option<HingeJoint2D>),
@@ -158,6 +160,8 @@ impl CanvasComponentEdit {
             Self::Button(value) => Self::Button(swap(&mut entity, value)),
             Self::Layer(layer) => Self::Layer(swap(&mut entity, &layer.map(SceneLayer)).map(|layer| layer.0)),
             Self::Active(value) => Self::Active(swap(&mut entity, value)),
+            Self::Static(value) => Self::Static(swap(&mut entity, value)),
+            Self::NavSurface3D(value) => Self::NavSurface3D(swap(&mut entity, value)),
             Self::RigidBody2D(value) => Self::RigidBody2D(swap(&mut entity, value)),
             Self::FixedJoint2D(value) => Self::FixedJoint2D(swap(&mut entity, value)),
             Self::HingeJoint2D(value) => Self::HingeJoint2D(swap(&mut entity, value)),
@@ -450,6 +454,7 @@ impl CommittedTransaction {
         self.spawned_entities.iter_mut().for_each(|entity| rebind_entity(entities, entity));
         for op in &mut self.forward_ops {
             match op {
+                SceneOp::CreateSpriteIkTarget2D { host_bits, .. } => rebind_bits(host_bits),
                 SceneOp::Spawn { .. } | SceneOp::SpawnParticle2D { .. } | SceneOp::SpawnPhysics3D { .. }
                 | SceneOp::SetPhysicsSettings2D(_) | SceneOp::SetPhysicsSettings3D(_) => {}
                 SceneOp::SpawnGltfModel { parent, .. } | SceneOp::SpawnCameraFollow2D { parent, .. } => {
@@ -543,6 +548,7 @@ impl InverseOp {
         let rebind = |entity: &mut Entity| rebind_entity(entities, entity);
         match self {
             Self::RestorePrefabNode(snapshot) => rebind(&mut snapshot.entity),
+            Self::RemoveCreatedSpriteIkTarget(created) => created.rebind(entities, stable_ids),
             Self::RestorePrefabOverrides(entity, _) => rebind(entity),
             Self::RestorePrefabInstance(instance) => instance.operations.iter_mut().for_each(|op| op.rebind(entities, stable_ids)),
             Self::RestorePrefabLinks(links) => {

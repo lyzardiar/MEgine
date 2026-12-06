@@ -84,6 +84,8 @@ impl EditorInputController {
         let ctrl = self.modifiers.control_key();
         let shift = self.modifiers.shift_key();
         let alt = self.modifiers.alt_key();
+        if pressed && let Some(key) = code && (key == KeyCode::Escape || ctrl && matches!(key, KeyCode::KeyS | KeyCode::KeyZ | KeyCode::KeyY))
+            && (self.cancel_ik_inspector(state, app) | crate::scene_ik2d_overlay::finish(state, app, false)) { self.editor_shortcut_keys.insert(key); return; }
         if matches!(code, Some(KeyCode::ShiftLeft | KeyCode::ShiftRight)) {
             crate::inspector_panel::line_renderer_2d::scene::shift(state, pressed);
         }
@@ -123,6 +125,7 @@ impl EditorInputController {
         }
         if !alt && !state.game_capture_owned() && crate::audio_mixer_input::key(input, ctrl, shift, state, app) { return; }
         if crate::state::audio::input::key(state, app, EditorKeyInput { code, pressed, repeat, text }, [ctrl, shift, alt]) { return; }
+        if pressed && state.active_modal == ActiveModal::None && crate::inspector_ik2d::picker_key(state, app, code, text, ctrl, alt) { return; }
         if state.game_capture_owned() && state.input_actions.consume_owned_key(&input) { return; }
         if self.route_captured_game_key(EditorKeyInput { code, pressed, repeat, text }, modifiers, state, app) { return; }
         if crate::state::input_actions_editor::key(&input, modifiers, state, app) { return; }
@@ -225,6 +228,7 @@ impl EditorInputController {
         if pressed && !ctrl && !alt && (state.open_menu == OpenMenu::Composite2DPicker || crate::physics_2d::interpolation::is_open(state)) && let Some(code) = code
             && crate::physics_2d::popup_key(code, shift, state, app) { return; }
         if pressed && let Some(code) = code && crate::inspector_panel::tile_inspector_actions::input::key(code, ctrl, shift, state, app) { return; }
+        if pressed && !ctrl && !alt && code.is_some_and(|code| crate::nav_actions::key(state, app, code, shift)) { return; }
         if code == Some(KeyCode::Escape) && pressed && !repeat
             && (crate::inspector_sprite_mask::cancel_number(state) || crate::sprite_authoring_ui::escape(self, state) || self.dismiss_canvas_authoring_escape(state, app)) {
             self.editor_shortcut_keys.insert(KeyCode::Escape);
@@ -314,6 +318,7 @@ impl EditorInputController {
                         FocusedInput::ConsoleSearch => { state.console_search.pop(); }
                         FocusedInput::None | FocusedInput::FrameDebugSearch | FocusedInput::FrameDebugGraphSearch | FocusedInput::TilePaletteSearch | FocusedInput::TileCreateName | FocusedInput::RuleTileCreateName | FocusedInput::RuleTileMatchGroup | FocusedInput::RuleTileConditionGroup | FocusedInput::InspectorScript | FocusedInput::ScriptMenuSearch | FocusedInput::CameraFollowTargetSearch | FocusedInput::CameraStackSearch | FocusedInput::PhysicsBodySearch | FocusedInput::RenderTextureSearch => {}
                     }
+                    crate::inspector_ik2d::preview_field(state, app);
                     return;
                 }
                 Some(KeyCode::Enter | KeyCode::NumpadEnter) => {
@@ -323,10 +328,10 @@ impl EditorInputController {
                             state.submit_agent_prompt(prompt, app, renderer);
                         }
                         FocusedInput::HierarchyRename => state.commit_rename(app),
-                        FocusedInput::ProjectRename => state.commit_asset_rename(),
+                        FocusedInput::ProjectRename => commit_project_rename(state, app),
                         FocusedInput::InspectorName => commit_inspector_name(state, app),
                         FocusedInput::InspectorNumber => commit_inspector_number(state, app),
-                        FocusedInput::InspectorCanvas => crate::inspector_2d_actions::commit_field(state, app),
+                        FocusedInput::InspectorCanvas => { if !crate::nav_actions::finish_field(state, app, true) { crate::inspector_2d_actions::commit_field(state, app); } }
                         _ => state.focused_input = FocusedInput::None,
                     }
                     return;
@@ -339,6 +344,7 @@ impl EditorInputController {
                 let clean: String = text.chars().filter(|c| !c.is_control()).collect();
                 if !clean.is_empty() {
                     push_text(state, &clean);
+                    crate::inspector_ik2d::preview_field(state, app);
                     state.hier_scroll = 0.0;
                     state.assets_scroll = 0.0;
                     state.project_scroll = 0.0;
@@ -519,7 +525,7 @@ impl EditorInputController {
                 crate::inspector_panel::script_actions::prepare_play(state, app);
                 if self.modifiers.alt_key() { state.step_play_frame(app); }
                 else if shift { state.toggle_audio_pause(app); }
-                else { finish_text_focus(state, app); toggle_play(state, app); }
+                else { self.cancel_ik_inspector(state, app); finish_text_focus(state, app); toggle_play(state, app); }
             }
             KeyCode::KeyS if ctrl => {
                 crate::inspector_panel::script_actions::prepare_play(state, app);
@@ -624,7 +630,14 @@ pub(crate) fn handle_ime_commit(state: &mut EditorState, text: &str) {
     }
 }
 
+fn commit_project_rename(state: &mut EditorState, app: &mut App) {
+    if state.commit_asset_rename() && state.selected_asset.as_deref().is_some_and(crate::localization_actions::is_table) {
+        crate::localization_actions::reload_authored_catalog(app);
+    }
+}
+
 pub(crate) fn finish_text_focus(state: &mut EditorState, app: &mut App) {
+    if crate::nav_actions::finish_field(state, app, true) { return; }
     if crate::localization_actions::finish_field(state, app) { return; }
     if crate::canvas_layout_actions::aspect::cancel_ratio(state) { return; }
     if crate::inspector_canvas_control_actions::cancel_softness_draft(state) { return; }
@@ -641,7 +654,7 @@ pub(crate) fn finish_text_focus(state: &mut EditorState, app: &mut App) {
     if crate::physics_2d::commit_field(state, app, false) { return; }
     match state.focused_input {
         FocusedInput::HierarchyRename => state.commit_rename(app),
-        FocusedInput::ProjectRename => state.commit_asset_rename(),
+        FocusedInput::ProjectRename => commit_project_rename(state, app),
         FocusedInput::InspectorName => commit_inspector_name(state, app),
         FocusedInput::InspectorNumber => commit_inspector_number(state, app),
         FocusedInput::InspectorCanvas => crate::inspector_2d_actions::commit_field(state, app),

@@ -394,6 +394,7 @@ pub(crate) fn component(tree: &mut UiTree, app: &App, state: &EditorState, paren
             wrapped(tree, frame, "Skin2d::sorting", &format!("Inherits SpriteRenderer ({}, Order {})", sprite.sorting_layer, sprite.order_in_layer), pk::MUTED, width);
         }
     } else { independent(tree, state, app, frame, entity, skin, width, w < 240.0); }
+    crate::inspector_ik2d::skin_shortcut(tree, app, state, frame, entity, width);
     let views = if w < 240.0 { frame } else { row(tree, frame, "Skin2d::views", width) };
     let view_width = if views == frame { width } else { (width - 4.0) / 2.0 };
     action(tree, state, views, "Chk_Skin2dShowBones", if state.skin2d.show_bones { "✓ Show Bones" } else { "□ Show Bones" }, pk::TEXT, view_width);
