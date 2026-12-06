@@ -66,8 +66,8 @@ impl ProbeEdit {
                 world.get_resource_or_insert_with(ScreenCameraTargets2D::default).set(entity, target);
             }
             Self::Raycast(name, enabled) => world.get_mut::<UiImage>(entity).ok_or_else(|| format!("missing UiImage on {name}"))?.raycast_target = enabled,
-            Self::ImageFrom(_, source) => {
-                let mut candidates = query.iter(world).filter(|(_, candidate)| candidate.0 == source);
+            Self::ImageFrom(_, ref source) => {
+                let mut candidates = query.iter(world).filter(|(_, candidate)| candidate.0 == *source);
                 let source_entity = match (candidates.next(), candidates.next()) {
                     (Some((entity, _)), None) => entity,
                     _ => return Err(format!("expected exactly one Image replay source {source}")),

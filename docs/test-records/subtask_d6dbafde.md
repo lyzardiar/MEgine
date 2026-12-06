@@ -35,5 +35,7 @@
 | Player 旧档回放 | `python scripts/replay-canvas-image-gradient.py --candidate 232dd233d54e5a46aac12187694c50bfd1473d18 --run-id legacy-source-check --case legacy-ron --case legacy-bin --route player-source --backend Vulkan --player <现有Debug Player>` | 两路退出 0，Vulkan，192×96，F1。PNG SHA-256 同为 `2eb0dbf411aed5f8cf9d9a9297b54531ad9620e23315f959ef01696dc2069f2f`。回执 `tmp/docs-artifacts/task_641bd2c9/232dd23/legacy-source-check/replay-report.json`，SHA-256 `b11b8ea798a44a593bbcb266ff7e2edbe6fdafbf92cd0904e55a0e05c4cc2c6f` |
 | 命令展开 | `python scripts/replay-canvas-image-gradient.py --candidate (git rev-parse 232dd23) --plan` | 三个渲染路线各 39 条，另有 Cook、Scene、双栏宽 Inspector 各 1 条 |
 | Editor 探针语法 | `rustfmt --edition 2024 --emit stdout crates/me-editor/src/headless_frame_debugger/camera_stack_probe/image_gradient.rs` | 解析退出 0 |
+| Editor 单包快检 | `cargo check -p me-editor --message-format=short` | 首次退出 1，`canvas_stack_probe.rs` 的 `ImageFrom` 分支触发 E0505，已由源名称借用修复。修复后以同命令复查 |
+| 旧档最终脚本复跑 | 同上方 Player 旧档命令，`--run-id legacy-final-script` | 两路退出 0，尺寸、后端、帧号及 PNG SHA-256 与首次一致。回执 `tmp/docs-artifacts/task_641bd2c9/232dd23/legacy-final-script/replay-report.json`，SHA-256 `103cf7f62de8bc842c5eeee074507ad791aef2ae09580263a8c1d7c73b35bdef` |
 
 待集成批次执行当前 schema 66 的 Cook、Editor／Player 渐变像素对账、Scene ROI、模板深度、CIG-05 源事务与两档 Inspector 回放。Editor CLI 调用依赖 gradient-inspector 的 `inspector_image_fill::gradient::probe`，schema 66 和渐变覆盖键依赖 gradient-data，生产显色依赖 gradient-render。
