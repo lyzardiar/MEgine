@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use std::{collections::{BTreeMap, BTreeSet}, fs, io::ErrorKind, path::Path};
 
 pub const PROJECT_AUDIO_MIXER_REL_PATH: &str = "ProjectSettings/AudioMixer.ron";
-pub const AUDIO_MIXER_SCHEMA_VERSION: u32 = 1;
+pub const AUDIO_MIXER_SCHEMA_VERSION: u32 = 2;
 pub const MAX_MIXER_DEPTH: usize = 8;
 pub const MAX_MIXER_GROUPS: usize = 64;
 pub const MAX_MIXER_SNAPSHOTS: usize = 64;
@@ -71,6 +71,19 @@ pub struct MixerGroupDef {
     pub volume: f32,
     #[serde(default)]
     pub muted: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reverb: Option<MixerReverbDef>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct MixerReverbDef {
+    pub bypass: bool,
+    pub wet: f32,
+    pub decay_seconds: f32,
+}
+
+impl Default for MixerReverbDef {
+    fn default() -> Self { Self { bypass: false, wet: 0.25, decay_seconds: 1.2 } }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -100,7 +113,7 @@ pub struct AudioMixerAsset {
     pub snapshots: Vec<MixerSnapshotDef>,
 }
 
-fn default_schema_v1() -> u32 { AUDIO_MIXER_SCHEMA_VERSION }
+fn default_schema_v1() -> u32 { 1 }
 fn default_snapshot_id() -> MixerSnapshotId { MixerSnapshotId::DEFAULT }
 fn default_unity_gain() -> f32 { 1.0 }
 
@@ -129,7 +142,7 @@ impl AudioMixerLoadState {
 impl AudioMixerAsset {
     pub fn builtin_default() -> Self {
         let groups = BUILTIN_GROUPS.into_iter().map(|(id, name)| MixerGroupDef {
-            id, name: name.into(), output: (id != MixerGroupId::MASTER).then_some(MixerGroupId::MASTER), volume: 1.0, muted: false,
+            id, name: name.into(), output: (id != MixerGroupId::MASTER).then_some(MixerGroupId::MASTER), volume: 1.0, muted: false, reverb: None,
         }).collect();
         let snapshots = vec![MixerSnapshotDef { id: MixerSnapshotId::DEFAULT, name: "Default".into(), overrides: BTreeMap::new() }];
         Self { schema_version: AUDIO_MIXER_SCHEMA_VERSION, default_snapshot: MixerSnapshotId::DEFAULT, scene_load_policy: SceneLoadMixerPolicy::default(), groups, snapshots }
@@ -226,11 +239,29 @@ fn decode(text: &str, path: &Path) -> std::result::Result<AudioMixerAsset, (Opti
     let text = text.trim_start_matches('\u{feff}');
     let invalid = |error| (None, ProjectError::at("InvalidAudioMixerRon", path, error));
     let probe: SchemaProbe = ron::from_str(text).map_err(invalid)?;
-    if probe.schema_version != AUDIO_MIXER_SCHEMA_VERSION {
+    if !matches!(probe.schema_version, 1 | AUDIO_MIXER_SCHEMA_VERSION) {
         let newer = (probe.schema_version > AUDIO_MIXER_SCHEMA_VERSION).then_some(probe.schema_version);
         return Err((newer, ProjectError::at("UnsupportedAudioMixerSchema", path, probe.schema_version)));
     }
-    let asset: AudioMixerAsset = ron::from_str(text).map_err(invalid)?;
+    if probe.schema_version == 1 {
+        // A v1 group cannot spell the v2 field, even with an explicit None.
+        #[derive(Deserialize)]
+        struct V1Groups {
+            #[serde(rename = "groups")]
+            _groups: Vec<V1Group>,
+        }
+        #[derive(Deserialize)]
+        struct V1Group {
+            #[serde(default, rename = "reverb", deserialize_with = "reject_reverb")]
+            _reverb: (),
+        }
+        fn reject_reverb<'de, D: serde::Deserializer<'de>>(_: D) -> std::result::Result<(), D::Error> {
+            Err(serde::de::Error::custom("reverb requires audio mixer schema version 2"))
+        }
+        ron::from_str::<V1Groups>(text).map_err(invalid)?;
+    }
+    let mut asset: AudioMixerAsset = ron::from_str(text).map_err(invalid)?;
+    asset.schema_version = AUDIO_MIXER_SCHEMA_VERSION;
     asset.validate_at(path).map_err(|error| (None, error))?;
     Ok(asset)
 }
@@ -261,6 +292,9 @@ fn validate_graph(asset: &AudioMixerAsset) -> Result<BTreeMap<MixerGroupId, usiz
     check_groups(groups, "MissingMixerOutput", |group| group.id != MixerGroupId::MASTER && group.output.is_none())?;
     check_groups(groups, "InvalidMixerGroupName", |group| !valid_name(&group.name))?;
     check_groups(groups, "InvalidMixerGroupVolume", |group| !valid_volume(group.volume))?;
+    check_groups(groups, "InvalidMixerMasterReverb", |group| group.id == MixerGroupId::MASTER && group.reverb.is_some())?;
+    check_groups(groups, "InvalidMixerReverbWet", |group| group.reverb.is_some_and(|reverb| !(0.0..=1.0).contains(&reverb.wet)))?;
+    check_groups(groups, "InvalidMixerReverbDecay", |group| group.reverb.is_some_and(|reverb| !(0.2..=5.0).contains(&reverb.decay_seconds)))?;
     check_groups(groups, "MixerSelfLoop", |group| group.output == Some(group.id))?;
     check_groups(groups, "DanglingOutputTarget", |group| group.output.is_some_and(|id| !parents.contains_key(&id)))?;
 

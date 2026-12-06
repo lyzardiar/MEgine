@@ -170,7 +170,7 @@ impl MixerEditor {
         if let Some(reason) = self.add_reason(parent) { return Err(reason.into()); }
         let id = MixerGroupId::new_v4().map_err(|error| error.to_string())?;
         let name = unique_name("New Group", |name| self.asset.groups.iter().any(|group| group.output == Some(parent) && group.name.eq_ignore_ascii_case(name)));
-        let changed = self.edit(|asset| asset.groups.push(MixerGroupDef { id, name, output: Some(parent), volume: 1.0, muted: false }))?;
+        let changed = self.edit(|asset| asset.groups.push(MixerGroupDef { id, name, output: Some(parent), volume: 1.0, muted: false, reverb: None }))?;
         if changed { self.group = id; }
         Ok(changed)
     }
