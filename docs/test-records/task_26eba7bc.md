@@ -1,6 +1,45 @@
 # task_26eba7bc · Input Actions 标准宽窗、200 px 与运行态走查
 
-按 `docs/designs/input-action-bindings-ue.md` §2–6 走查。先核对 Project Settings 宽窗的进入路径与布局预算，再核对 200 px 输入和几何，最后补抓运行态。操作断言通过，标准宽窗排布及运行态反馈验收失败。本文为本单唯一提交，抓帧、夹具和日志均为本地证据。
+按 `docs/designs/input-action-bindings-ue.md` §2–6 走查。冻结候选 `28016e3` 的 IAB-01、IAB-07～12 离屏复审通过。首轮 `14c7e3c` 的操作通过项、宽窗与运行态反馈失败项保留在本文。IAB-DESK-01 单列设备与桌面待验条件。
+
+## 整改复审｜共享 Release 28016e3
+
+复用 QA `87bd2eb` 在 `docs/test-records/task_2d90962b.md` 签收的候选 `28016e38e00e8e046356016c475e335ce81f3bf0`。本轮复算清单和 Editor／Player／CLI 指纹 4/4 一致，验收索引的原件 260/260 一致。清单 SHA-256 `9ea89ee0a79e016bf6036c48cbb5e364ca7ec15547006af15a7aae98af78f57f`，Editor SHA-256 `1309630912295a5a210d8f709ae696b01ec797872a3bf8697cbee44c0cf585ab`，QA 索引 SHA-256 `69d144193e3f21ba87b2e6418ba726e69782b6383e5116f10d09ff842a4bc3d3`。
+
+先用冻结 Editor 的真实命令分发和控件输入重跑 `OpenProjectSettingsBtn` → `SettingsCat_Input`，再打开 `Win_InputActions` 的 200 px 停靠布局。抽检新抓的宽窗和停靠原帧裁图。运行态抽检签收的 Player 原帧，并结合本轮 Editor Canvas 重放、双端事件及文件回执复核。同候选两档 `1280×720`、`1024×768` 的 Editor／Player F01～F18 各 18/18，四组退出 0。Player 冲突及恢复专项 14/14，超时及重新响应 4/4，均退出 0。以下路径中的 `run-*` 是每次 Editor 运行生成的回执目录。
+
+| 用例 | 操作、状态与证据 | 28016e3 判定 |
+| --- | --- | --- |
+| IAB-01 | 用 Edit → Project Settings → Input Actions 进入旧工程。Tab／Shift+Tab 在分类与建档按钮间流转，Enter 建档。默认 `720×470` 的 `iab-01/settings-wide.png` 显示左侧独立动作组、右侧动作名和主副槽同排。选 UI 组，点 Pause 主槽后按 I，`settings-wide-conflict.png` 三个选项同排且中心命中。再由 Window → Input Actions 和 Project 配置行流转共享草稿，验证 `Jump/2` 描红拒存、`Dash` 的 ShiftLeft／Mouse Right 双槽及 Ctrl+Z/Y/S。建档前零写入，保存无 `.meta`，场景脏标记和历史隔离。 | 通过。确认原宽窗失败已修正。 |
+| IAB-07 | 点 Jump 主槽。`arena-listening.png` 与 Player `feedback-scaled/listening.png` 显示粉色槽框、输入提示和取消入口。Editor 断言 2 px 零圆角倒计时与初始填充。F14 Escape 保留 Space，Pause 零触发。Editor 在 11 s 断言 timeout 文案及倒计时收起，Player `timeout/timeout.png` 的提示区两档检出 693／598 个琥珀像素，F14 对照均为 0，随后 Space 恢复触发。本轮另用 Player 点槽后录 `ControlLeft+E` 与鼠标右键，得到 `Ctrl + E`／`Mouse Right`，捕键帧零动作。 | 通过。已可区分主动取消与超时。 |
+| IAB-08 | 对 Jump 主槽监听后按 E。`arena-conflict.png` 与 Player `f15.png` 显示 Gameplay/Interact 主槽占用和卡内三选项，拒绝态 Jump/Interact 保持 Space/E。按 Escape 或点击 Cancel 保留原值，互换得到 E/Space，单次点击 Unbind Other & Bind 得到 E/Unbound。Player 对应实参和断言见 `feedback-scaled/conflict-{cancel,swap,replace}.log`。 | 通过。卡内夺取事务可直接完成。 |
+| IAB-09 | 点 Jump 主槽，F16 按 K 并保存覆盖。`arena-completed.png` 和 Player `f16.png` 显示 K、绿框、青色覆盖条与标记、默认 Space 对照和槽级恢复钮。F16 零 Jump，Player `f17-keys.log` 分帧验证松开 K、旧 Space 静默，重按 K 恰为 Started／Released。 | 通过。 |
+| IAB-10 | 用 F16 快照启动新 Player，`reopen.png` 首帧显示 K、覆盖标记和默认 Space；`reopen.log` 验证 K 立即触发。以坏档 `broken_ron(((` 启动，`corrupt-check.png` 有琥珀回退提示，进程退出 0，恰一条告警，坏档原文保留，Space 恢复。工程源配置及 QA 副本 SHA-256 均为 `c4b7d3f8d7880123bcb4b977cdacba788df5fcfc4f96ea7b1fc7383f98ae1379`。 | 通过。 |
+| IAB-11 | 从同一 K 快照分别执行槽级、动作级和全部恢复，补核动作组恢复。`arena-restored.png` 与 Player `full.png` 显示回到 Space，覆盖条和槽级恢复钮消隐。Player 逐键确认 K 失效、Space 恢复且覆盖文件为空。Editor Play 重绑及槽级恢复后 Stop，恢复作者草稿和场景脏标记，清空运行沙箱。 | 通过。 |
+| IAB-12 | 固定停靠栏 200 px。`iab-12/dock-200-{listening,conflict,picker}.png` 对应三子行、监听、冲突和 picker。Tab 到槽后 Enter／Space 保持监听，下一次按 J 才录入并可保存。实时矩形探针确认主按钮 122 px、父框横界、可交互按钮两两零重叠且中心全命中、倒计时 2 px 直角、覆盖条直角。冲突卡三按钮纵排，Escape 回同一捕键钮；打开 picker 验证 192 px 夹紧及条目命中，再以 Escape 关闭。3 px 覆盖条及 `172×22 px` 纵排按钮尺寸由同冻结源码核对。 | 通过。动态状态已有同候选原帧与断言。 |
+
+### 复现与产物
+
+- 冻结候选根目录为 `G:/work/github/MEgine/tmp/shared-release-candidates/28016e3/`。QA 原始回执根目录为 `G:/work/github/MEgine/tmp/docs-artifacts/task_2d90962b/28016e3/`，含 `editor/`、`player/` 和 `evidence-sha256.txt`。保留 QA 首轮 1024×768 坐标缩放错误退出 1 的记录，使用缩放修正后的 `feedback-scaled-summary.log` 14/14 回执判定。
+- 本轮产物在任务工作树 `tmp/docs-artifacts/task_26eba7bc/28016e3/`。`editor-1280/run-*/` 保存新抓原帧及交互回执，`editor-visual.jpg`、`player-visual.jpg` 是两张抽检裁图，`review.log` 列出核对的原帧指纹。补充 Player 的原始命令、退出码及检查点记录在 `modifier.log`、`mouse.log`。独立工程第一次缺场景夹具，第二次缺共享 Sprite 与 `.meta`，均退出 1。复制两套夹具后补测 2/2、退出 0。
+
+```powershell
+$c = 'G:/work/github/MEgine/tmp/shared-release-candidates/28016e3'
+$o = 'tmp/docs-artifacts/task_26eba7bc/28016e3'
+& "$c/me-editor.exe" --nographics --verify-input-actions "$o/editor-1280" --capture-input-actions-ui --width 1280 --height 720
+python -B "$o/review.py"
+python -B "$o/player-supplement.py"
+```
+
+三条命令最终均退出 0。`editor-1280.log`、`review.log`、`player-supplement.log` 的 SHA-256 依次为 `261ec39dc223b97a99f438582a87ec333eb5b374f1d0d20deff7f7ddee02743a4`、`3a2c40424147f162a9d6c5ae9470f305bb879404aed0f95ece23a07d7db12922`、`2fc79f3b20c9470c3bd27cb0fb9f8bfc27c9ba6f348116c708f8700336dcf215`。本单只更新本分片，未重编、打包或执行全量批次。
+
+### IAB-DESK-01｜设备与桌面待验
+
+原生适配层 7/7 与生产解析 1/1 继承 `21a1eaf` 的原始归属。冻结 `28016e3` 的双端 F11 已覆盖应用侧 IME 预编辑、提交 ` 你好`、Escape 退焦和游戏动作屏蔽。真实键盘防鬼键待接入目标实体键盘，由操作者物理同按目标组合。系统 IME 候选窗跟随待使用可交互 Windows 桌面，启用真实中文 IME 并观察候选窗与输入光标位置。两项本轮无实测；离屏项已完成。
+
+## 首轮留档｜共享 Release 14c7e3c
+
+操作断言通过，标准宽窗排布及运行态反馈验收失败。以下复现和修复建议记录首轮发现。
 
 ## 候选与证据定位
 
