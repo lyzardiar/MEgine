@@ -214,16 +214,19 @@ impl CanvasRuntime {
             let requests = self.virtual_lists.requests.remove(&binding.owner).unwrap_or_else(|| {
                 focus.map(|(index, _)| CanvasVirtualListScroll::Index(index, CanvasVirtualListAlign::Nearest)).into_iter().collect()
             });
+            let mut moved = false;
             for request in requests {
                 if let Some(target) = requested_offset(world, binding, request, height, offset)
                     && self.frame.fitted_scrolls.set_axis_offset(binding.scroll, 1, target)
                 {
-                    self.cancel_virtual_list_presses(binding.owner, crate::CanvasCancelReason::Wheel);
                     offset = target;
-                    changed = true;
+                    moved = true;
                 }
             }
             changed |= self.reconcile_virtual_list(world, binding, &mut pool, height, offset);
+            // Recycling invalidates the held row before scroll cancels surviving captures.
+            if moved { self.cancel_virtual_list_presses(binding.owner, crate::CanvasCancelReason::Wheel); }
+            changed |= moved;
             if let Some((index, slot)) = focus
                 && let Some(entity) = pool.active.iter().find(|&&row| identity(world, row).is_some_and(|row| row.index == index))
                     .and_then(|row| pool.slots[row].get(slot)).copied()
