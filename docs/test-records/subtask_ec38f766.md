@@ -27,7 +27,10 @@
 
 - 对齐 `b0da2bf` 中 `EntityRecord` 的声明顺序和类型，冻结结构逐字段一致。对 61 个改动 Rust 文件执行 `rustfmt --emit stdout --edition 2024 --config skip_children=true <路径>` 语法解析，退出码 0。
 - 合入前 Editor 对三份夹具分别执行 `me-editor --nographics --verify-sprite-skinning-2d-swap archive . <夹具路径> <输出目录>`，三次均退出 0。规范化 RON 字节完全一致，SHA-256 为 `75a32091a1d009f249977042f242f244a87259caa51c44270b6412bc73e1eb81`，产物位于 `tmp/docs-artifacts/subtask_ec38f766/baseline-decode/`。
-- 共享 target 的验证采用物理子单提交 `f952eff`。首次查询命中缺少导出类型的旧增量产物，`cargo check` 与定向测试编译均报 `E0432/E0433`，退出码 101。更新到正式物理提交并触发增量重检。
+- `cargo check -p me-scene --tests --message-format=short` 通过，退出码 0。共享 target 下核对并使用了物理子单提交 `f952eff` 的 7 个源码文件，日志位于 `tmp/docs-artifacts/subtask_ec38f766/cargo-check.log`，SHA-256 为 `c209145494b6e5df06f3a0d9b31035ed85f53d0c8d8c7b9c1f3b8222718189ee`。
+- `cargo test -q -p me-scene --lib surface_effector_archive --message-format=short` 实测 3 通过、0 失败、414 过滤，退出码 0。覆盖 MSCENE65、MSCENE61 与旧 RON 缺省、打开和 Play 快照源字节校验、显式保存保留 `.meta` 全字节及 GUID、新 RON 和生产 Cook 共用写入器往返、组件增删与字段撤销重做，以及删除子树后恢复组件。日志位于 `tmp/docs-artifacts/subtask_ec38f766/cargo-test-f952eff.log`，SHA-256 为 `c05af5c527c223d4c3bc4c1c6850c861385064c0b8711b2a562bea2baed689e1`。
+- 前一次运行命中缺少导出类型的旧增量产物，报 `E0432/E0433`，退出码 101。上述通过结果来自 `crew-build -- pwsh -NoProfile -File tmp/docs-artifacts/subtask_ec38f766/run-with-physics-fingerprint.ps1`，在同一共享 target 的受管队列锁内核对并刷新 `f952eff` 的 7 个物理源码文件后运行定向测试。验证后已清理这些临时源码。
+- 提交钩子运行 `python scripts/check-arch.py` 和 `python scripts/check-frost-asset-meta.py`，均退出 0。资产检查 142 项，缺失、未跟踪和错误均为 0。
 
 ## 批次验证
 
