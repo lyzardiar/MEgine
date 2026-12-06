@@ -171,6 +171,12 @@ impl ProjectedTriangle {
         Self::new(quad, clip, u.map(|u| [u, 0.0]))
     }
 
+    /// A solid straight-alpha linear-color triangle with independent world draw evidence.
+    pub fn world_line(clip: [Vec4; 3], color: [f32; 4], source: OrderedQuadSource) -> Option<Self> {
+        let quad = OrderedQuad::world_line_material(color).with_debug_source(source);
+        Self::new(quad, clip, [[0.0; 2]; 3])
+    }
+
     /// Use a quad's sampling and tint. The UV corners interpolate within its sampling rectangle.
     pub fn new(quad: OrderedQuad, [a, b, c]: [Vec4; 3], [uv_a, uv_b, uv_c]: [[f32; 2]; 3]) -> Option<Self> {
         let positions = [a, b, c];
