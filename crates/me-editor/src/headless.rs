@@ -6,12 +6,11 @@ use crate::state::{CompKind, DockDragPreview, EditorState};
 use crate::theme_ext::build_ide_theme;
 use crate::{build_editor_app, build_viewport_scene, gpu_label, overlay_cfg, state, workspace};
 use me_agent::{AgentHost, AgentRunState};
-use me_app::{App, CorePlugin};
 use me_base::Vec3;
 use me_ecs::{LocalTransform, WorldTransform};
 use me_gpu::{wgpu, GpuDevice, GpuDeviceConfig, OffscreenCaptureTarget};
 use me_render::{DebugViewMode, ExtractedScene, GizmoMode, PostFxPipelines};
-use me_scene::{SceneName, ScenePlugin};
+use me_scene::SceneName;
 use me_ui::{DockDropZone, UiRect};
 use me_ui_bridge::{UiAutomationSnapshot, UiAutomationToolProvider};
 use parking_lot::RwLock;
@@ -462,19 +461,35 @@ pub fn run_m3_verification() {
     let frames = 30u32;
     let t0 = Instant::now();
     let mut last_quads = 0usize;
+    let mut ui_time = std::time::Duration::ZERO;
+    let mut extract_time = std::time::Duration::ZERO;
+    let mut submit_time = std::time::Duration::ZERO;
     for _ in 0..frames {
+        let start = Instant::now();
         let tree = workspace::build_editor_ui_tree(&theme, &mut app, &editor_state, 2560.0, 1440.0);
         let paint = compositor.collect_ui_paint(&tree);
         last_quads = paint.text_quads.len() + paint.overlay_text_quads.len() + paint.popup_text_quads.len();
+        let ui_done = Instant::now();
         let sc = build_viewport_scene(&app, &editor_state, true, 16.0 / 9.0);
+        let extract_done = Instant::now();
         compositor.render_frame(&[(0, &sc, 1280, 720)], ov.clone(), false, &paint, &swap_sim.view, [2560, 1440]);
+        ui_time += ui_done - start;
+        extract_time += extract_done - ui_done;
+        submit_time += extract_done.elapsed();
     }
+    let drain_start = Instant::now();
     let _ = gpu.device.poll(wgpu::PollType::wait_indefinitely());
+    let drain_ms = drain_start.elapsed().as_secs_f64() * 1000.0;
     let full_ms = t0.elapsed().as_secs_f64() * 1000.0 / frames as f64;
     let full_fps = 1000.0 / full_ms;
 
-    let mut play_app = App::new();
-    play_app.add_plugin(CorePlugin).add_plugin(ScenePlugin);
+    println!("=== Native Editor Offscreen Verification (debug_assertions={}) ===", cfg!(debug_assertions));
+    println!("Full Frame (UiTree + Cached Text + Overlay + Depth Grid/Gizmo @1440p): {:.3} ms ({:.1} FPS, text_quads={})", full_ms, full_fps, last_quads);
+    let mean_ms = |duration: std::time::Duration| duration.as_secs_f64() * 1000.0 / f64::from(frames);
+    println!("CPU mean over {frames} frames: ui_ms={:.3} extract_ms={:.3} render_submit_ms={:.3}; final_gpu_drain_ms={drain_ms:.3}", mean_ms(ui_time), mean_ms(extract_time), mean_ms(submit_time));
+
+    let mut play_app = crate::build_editor_shell_app(true);
+    let mut play_state = EditorState::default();
     for i in 0..10_000u32 {
         play_app.world.spawn((
             SceneName(format!("Prop_{i}")),
@@ -482,11 +497,11 @@ pub fn run_m3_verification() {
             WorldTransform::IDENTITY,
         ));
     }
-    let enter_ms = editor_state.enter_play_mode(&mut play_app);
-    let exit_ms = editor_state.exit_play_mode(&mut play_app);
+    let enter_ms = play_state.enter_play_mode(&mut play_app);
+    assert!(play_state.is_playing && enter_ms > 0.0, "10k entity fixture must enter Play");
+    let exit_ms = play_state.exit_play_mode(&mut play_app);
+    assert!(!play_state.is_playing && exit_ms > 0.0, "10k entity fixture must exit Play");
 
-    println!("=== Unity-Aligned Native Editor Full-Loop Verification (Release) ===");
-    println!("Full Frame (UiTree + Cached Text + Overlay + Depth Grid/Gizmo @1440p): {:.3} ms ({:.1} FPS, text_quads={})", full_ms, full_fps, last_quads);
     println!("10k Play Mode snapshot                                              : {:.3} ms (target < 5.00 ms)", enter_ms);
     println!("10k Play Mode restore                                               : {:.3} ms", exit_ms);
     println!("Dynamic Dock + Cascading Menus + 3-Part Mesh + Depth Grid + Undo    : PASS");
