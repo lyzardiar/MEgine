@@ -5,6 +5,8 @@ use me_ui::{FontKind, UiNodeId, UiRect, UiStyle, UiTree, WidgetKind};
 
 const POINT_RADIUS: f32 = 8.0;
 const EDGE_RADIUS: f32 = 6.0;
+pub(super) const INSERT_COLOR: [f32; 4] = crate::theme_ext::hex(0xFFF09A);
+const INSERT_RADIUS: f32 = 10.0;
 
 #[derive(Default)]
 pub(super) struct Interaction {
@@ -197,24 +199,72 @@ pub(crate) fn draw(tree: &mut UiTree, parent: UiNodeId, app: &App, state: &Edito
         .and_then(|cursor| nearest_edge(&points, value.closed, view, cursor));
     for i in 0..edge_count(points.len(), value.closed) {
         let Some((a, b)) = points[i].zip(points[(i + 1) % points.len()]) else { continue; };
-        let highlighted = insertion.is_some_and(|(edge, _)| edge == i) || drag.is_some_and(|drag| drag.index == i || drag.index == (i + 1) % points.len());
+        if let Some((_, p)) = insertion.filter(|(edge, _)| *edge == i) {
+            let direction = (b - a).normalize();
+            let gap = INSERT_RADIUS + 2.0;
+            let segments = [(a, direction), (b, -direction)].map(|(end, toward_center)| {
+                let length = end.distance(p);
+                let take = (length - gap).max(length.min(3.0));
+                [end, end + toward_center * take]
+            });
+            insert_strokes(tree, parent, view, &segments, "scene_view::line_insert_edge");
+            continue;
+        }
+        let highlighted = drag.is_some_and(|drag| drag.index == i || drag.index == (i + 1) % points.len());
         named_stroke_segment(tree, parent, view, [a, b], if highlighted { pk::PINK } else { pk::TEXT }, if highlighted { 2.0 } else { 1.0 }, false, "scene_view::line_edge");
     }
-    for (i, &point) in points.iter().enumerate() {
-        let Some(point) = point.filter(|p| view.contains(p.x, p.y)) else { continue; };
+    let visible: Vec<_> = points.iter().enumerate().filter_map(|(i, point)| point.filter(|p| view.contains(p.x, p.y)).map(|p| (i, p))).collect();
+    for &(i, point) in &visible {
         let name = if selected == Some(i) { "line_selected" } else if hovered == Some(i) { "line_hover" } else { "line_point" };
         let active = selected == Some(i) || hovered == Some(i);
         marker(tree, parent, point, if active { 12.0 } else { 8.0 }, if active { pk::PINK } else { pk::HI }, name, selected == Some(i));
-        if active && (selected == Some(i) || selected.and_then(|i| points[i]).is_none_or(|p| p.distance(point) > 25.0)) {
-            let tag = kit::text(tree, "scene_view::line_index", &format!("#{i}"), 11.0, pk::HI, FontKind::Mono, Some(32.0));
-            tree.set_style(tag, UiStyle { absolute_pos: Some([(point.x + 9.0).min(width - 32.0).max(0.0), (point.y + 5.0).min(height - 18.0).max(0.0)]), overlay: true, ..tree.get(tag).unwrap().style });
+    }
+    draw_indices(tree, parent, view, &visible, selected, hovered, insertion.map(|(_, point)| point));
+    if let Some((_, point)) = insertion {
+        let corners = [Vec2::NEG_Y, Vec2::X, Vec2::Y, Vec2::NEG_X].map(|axis| point + axis * INSERT_RADIUS);
+        let diamond = [0, 1, 2, 3].map(|i| [corners[i], corners[(i + 1) % 4]]);
+        let plus = [Vec2::X, Vec2::Y].map(|axis| [point - axis * 4.0, point + axis * 4.0]);
+        insert_strokes(tree, parent, view, &diamond, "scene_view::line_insert");
+        insert_strokes(tree, parent, view, &plus, "scene_view::line_insert_plus");
+    }
+}
+
+fn insert_strokes(tree: &mut UiTree, parent: UiNodeId, view: UiRect, segments: &[[Vec2; 2]], name: &str) {
+    for &ends in segments { named_stroke_segment(tree, parent, view, ends, pk::TITLE, 5.0, false, "scene_view::line_insert_outline"); }
+    for &ends in segments { named_stroke_segment(tree, parent, view, ends, INSERT_COLOR, 2.0, false, name); }
+}
+
+fn draw_indices(tree: &mut UiTree, parent: UiNodeId, view: UiRect, visible: &[(usize, Vec2)], selected: Option<usize>, hovered: Option<usize>, insertion: Option<Vec2>) {
+    const FONT_SIZE: f32 = 11.0;
+    const HEIGHT: f32 = 17.0;
+    const GAP: f32 = 9.0;
+    let priority = |i| if selected == Some(i) { 0 } else if hovered == Some(i) { 1 } else { 2 };
+    let mut occupied: Vec<_> = visible.iter().map(|&(i, p)| {
+        let radius = if priority(i) < 2 { 7.0 } else { 5.0 };
+        (p - Vec2::splat(radius), p + Vec2::splat(radius))
+    }).collect();
+    if let Some(p) = insertion {
+        let radius = Vec2::splat(INSERT_RADIUS + 3.0);
+        occupied.push((p - radius, p + radius));
+    }
+    for rank in 0..3 {
+        for &(i, p) in visible.iter().filter(|(i, _)| priority(*i) == rank) {
+            let text = format!("#{i}");
+            let width = kit::measure(&text, FONT_SIZE, FontKind::Mono) + 4.0;
+            let size = Vec2::new(width, HEIGHT);
+            let x = (p.x - width * 0.5).clamp(0.0, (view.width - width).max(0.0));
+            let y = (p.y + 5.0).clamp(0.0, (view.height - HEIGHT).max(0.0));
+            let candidates = [Vec2::new(p.x + GAP, y), Vec2::new(p.x - GAP - width, y), Vec2::new(x, p.y - GAP - HEIGHT), Vec2::new(x, p.y + GAP)];
+            let Some(min) = candidates.into_iter().find(|&min| {
+                let max = min + size;
+                view.contains(min.x, min.y) && view.contains(max.x, max.y)
+                    && !occupied.iter().any(|&(a, b)| min.cmplt(b).all() && a.cmplt(max).all())
+            }) else { continue; };
+            occupied.push((min, min + size));
+            let tag = kit::text(tree, "scene_view::line_index", &text, FONT_SIZE, pk::HI, FontKind::Mono, Some(width));
+            tree.set_style(tag, UiStyle { absolute_pos: Some(min.to_array()), overlay: true, ..tree.get(tag).unwrap().style });
             tree.add_child(parent, tag);
         }
-    }
-    if let Some((_, point)) = insertion {
-        let corners = [Vec2::NEG_Y, Vec2::X, Vec2::Y, Vec2::NEG_X].map(|axis| point + axis * 7.0);
-        for i in 0..4 { named_stroke_segment(tree, parent, view, [corners[i], corners[(i + 1) % 4]], pk::PINK, 1.5, false, "scene_view::line_insert"); }
-        for axis in [Vec2::X, Vec2::Y] { named_stroke_segment(tree, parent, view, [point - axis * 3.0, point + axis * 3.0], pk::PINK, 1.0, false, "scene_view::line_insert_plus"); }
     }
 }
 
