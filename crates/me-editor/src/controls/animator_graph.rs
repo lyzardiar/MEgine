@@ -1,5 +1,5 @@
 use super::{ActiveDrag, EditorInputController, EditorState, FocusPanel, MouseButton, UiTree, hover_name};
-use crate::animator_sub_state_machine::LayoutNode;
+use crate::animator_sub_state_machine::{LayoutNode, LinkSource};
 use crate::control_actions::handle_unity_command;
 use me_anim::controller::{GraphScope2D, GraphSource2D};
 use me_app::App;
@@ -13,7 +13,7 @@ pub(super) fn move_layout(node: LayoutNode, group: Option<u64>, start_cursor: [f
     });
 }
 
-pub(super) fn release_link(source: GraphSource2D, start_cursor: [f32; 2], [x, y]: [f32; 2], tree: &UiTree, state: &mut EditorState, app: &mut App) {
+pub(super) fn release_link(source: LinkSource, start_cursor: [f32; 2], [x, y]: [f32; 2], tree: &UiTree, state: &mut EditorState, app: &mut App) {
     if (x - start_cursor[0]).hypot(y - start_cursor[1]) >= 3.5 {
         crate::animator_sub_state_machine::drop_link(source, &hover_name(tree, x, y), state, app);
     }
@@ -22,8 +22,11 @@ pub(super) fn release_link(source: GraphSource2D, start_cursor: [f32; 2], [x, y]
 impl EditorInputController {
     pub(super) fn press_graph(&mut self, name: &str, button: MouseButton, dbl: bool, state: &mut EditorState, app: &mut App) -> bool {
         if button == MouseButton::Left && !state.is_playing && let Some(id) = name.strip_prefix("AnimSSMPort_") {
-            let source = if id == "Any" { Some(GraphSource2D::AnyState(state.animator2d.graph.group.map_or(GraphScope2D::Root, GraphScope2D::Group))) }
-                else { id.parse().ok().map(GraphSource2D::Leaf) };
+            let source = match id {
+                "Entry" => Some(LinkSource::Entry),
+                "Any" => Some(LinkSource::Transition(GraphSource2D::AnyState(state.animator2d.graph.group.map_or(GraphScope2D::Root, GraphScope2D::Group)))),
+                _ => id.parse().ok().map(|id| LinkSource::Transition(GraphSource2D::Leaf(id))),
+            };
             if let Some(source) = source {
                 state.focus_panel = FocusPanel::Animator;
                 self.active_drag = Some(ActiveDrag::AnimGraphLink { source, start_cursor: self.cursor_px });

@@ -501,12 +501,16 @@ pub(super) fn run_sub_state_machine(project: &Path, output: &Path) -> Result<(),
     }
     command("AnimSSMCancel", &mut state, &mut app)?;
     let prior_selection = state.animator2d.graph.selection;
+    let drag_link = |input: &mut EditorInputController, tree: &UiTree, state: &mut EditorState, app: &mut App, from, to| -> Result<(), String> {
+        for (widget, event) in [(from, ElementState::Pressed), (to, ElementState::Released)] {
+            let rect = workspace::find_rect(tree, widget).ok_or_else(|| format!("missing {widget}"))?;
+            input.handle_cursor_moved(rect.x + rect.width * 0.5, rect.y + rect.height * 0.5, Some(tree), state, app);
+            input.handle_mouse_button(MouseButton::Left, event, tree, state, app, None);
+        }
+        Ok(())
+    };
     let tree = capture.layout(&state, &mut app);
-    for (widget, event) in [("AnimSSMPort_Any", ElementState::Pressed), ("AnimNode_Entry::box", ElementState::Released)] {
-        let rect = workspace::find_rect(&tree, widget).ok_or_else(|| format!("missing {widget}"))?;
-        input.handle_cursor_moved(rect.x + rect.width * 0.5, rect.y + rect.height * 0.5, Some(&tree), &mut state, &mut app);
-        input.handle_mouse_button(MouseButton::Left, event, &tree, &mut state, &mut app, None);
-    }
+    drag_link(&mut input, &tree, &mut state, &mut app, "AnimSSMPort_Any", "AnimNode_Entry::box")?;
     let tree = capture.layout(&state, &mut app);
     if workspace::find_rect(&tree, "AnimSSMError").is_none() || state.animator2d.graph.selection != prior_selection
         || doc::controller_history_lengths(&state) != Some((0, 0)) || snapshot(&state, &app)? != original {
@@ -521,14 +525,24 @@ pub(super) fn run_sub_state_machine(project: &Path, output: &Path) -> Result<(),
     if !doc::key(KeyCode::KeyZ, true, &mut state, &mut app) || snapshot(&state, &app)?.edges != original.edges {
         return Err("Undo did not remove the authored edge".into());
     }
+    let tree = graph_capture.layout(&state, &mut app);
+    drag_link(&mut input, &tree, &mut state, &mut app, "AnimSSMPort_Entry", "AnimState_2")?;
+    if doc::controller_history_lengths(&state) != Some((1, 0)) || snapshot(&state, &app)?.groups.iter().find(|group| group.id == 6).and_then(|group| group.default_leaf) != Some(3) {
+        return Err("Entry drag did not set A2 as the default in one transaction".into());
+    }
+    if !doc::key(KeyCode::KeyZ, true, &mut state, &mut app) || snapshot(&state, &app)?.groups != original.groups {
+        return Err("Undo did not restore the original group entry".into());
+    }
     command("AnimSSMRoot", &mut state, &mut app)?;
     let replay = Replay::for_scene(Path::new(scene))?[0];
     let edit_view = (state.animator2d.graph.group, state.animator2d.graph.selection, state.tools.anim_pan);
     start(replay, &mut state, &mut app)?;
     let owner = state.inspected_entity().ok_or("missing fixture owner")?;
+    let first_step = state.play_step_count;
     for (step, trigger) in [(1, "EnterA"), (2, "NextA"), (3, "EnterB"), (4, "Finish")] {
         app.world.resource_mut::<AnimationRuntime2D>().animator_mut(owner).ok_or("missing runtime Controller")?.fire_trigger(trigger);
         state.step_play_frame(&mut app);
+        if !state.is_paused || state.play_step_count != first_step + step { return Err(format!("F{step} did not advance exactly one paused step")); }
         if step >= 3 {
             let frame = app.world.resource::<AnimationRuntime2D>().animator_fixed_frame(owner).ok_or("missing fixed frame")?;
             let active = frame.transition.active.ok_or("missing active transition")?;
@@ -550,6 +564,17 @@ pub(super) fn run_sub_state_machine(project: &Path, output: &Path) -> Result<(),
                 }
                 graph_capture.frame(&format!("ssm-08c-f{step}-{view}"), &state, &mut app)?;
             }
+            if step == 3 {
+                command("PauseButton", &mut state, &mut app)?;
+                if state.is_paused { return Err("Pause button did not resume Play".into()); }
+                command("PauseButton", &mut state, &mut app)?;
+                graph_capture.layout(&state, &mut app);
+                let frame = app.world.resource::<AnimationRuntime2D>().animator_fixed_frame(owner).ok_or("Pause cleared the F3 frame")?;
+                if !state.is_paused || state.play_step_count != first_step + step || frame.leaf_id != Some(4)
+                    || frame.raw_tick != Some(0.0) || frame.transition.active.is_none_or(|edge| edge.transition_index != 2) {
+                    return Err("Pause did not hold the F3 route and phase".into());
+                }
+            }
         }
     }
     state.exit_play_mode(&mut app);
@@ -565,7 +590,7 @@ pub(super) fn run_sub_state_machine(project: &Path, output: &Path) -> Result<(),
     state.exit_play_mode(&mut app);
     let result = json!({"case": "SSM-08", "sidebar_width": 200, "groups": original.groups.iter().map(|group| group.id).collect::<Vec<_>>(),
         "edges": original.edges.iter().map(|edge| edge.id).collect::<Vec<_>>(), "delete_cancel": true, "undo_redo_reopen": true,
-        "invalid_direct_route": true, "invalid_pointer_connection": true, "play_steps": [3, 4], "stop_reenter": true});
+        "invalid_direct_route": true, "invalid_pointer_connection": true, "entry_drag_undo": true, "play_steps": [3, 4], "pause_and_single_step": true, "stop_reenter": true});
     fs::write(output.join("ssm-08.json"), serde_json::to_vec_pretty(&result).map_err(|error| error.to_string())?).map_err(|error| error.to_string())?;
     Ok(())
 }

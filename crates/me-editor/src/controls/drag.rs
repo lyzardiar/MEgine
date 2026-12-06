@@ -35,6 +35,6 @@ pub(crate) enum ActiveDrag {
     TimelineKey { track: u8, idx: usize, lane_x: f32, lane_w: f32 },
     AnimNode { state_idx: usize, start_cursor: [f32; 2], start_pos: [f32; 2] },
     AnimGraphLayout { node: crate::animator_sub_state_machine::LayoutNode, group: Option<u64>, start_cursor: [f32; 2], start_pos: [f32; 2] },
-    AnimGraphLink { source: me_anim::controller::GraphSource2D, start_cursor: [f32; 2] },
+    AnimGraphLink { source: crate::animator_sub_state_machine::LinkSource, start_cursor: [f32; 2] },
     AnimRmb { start_pos: [f32; 2], panning: bool },
 }

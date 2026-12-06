@@ -513,6 +513,7 @@ fn build_graph_canvas(
     spawn_special_node(tree, canvas, "AnimNode_Any", "Any State", "Interrupt", any_pos, pan, COL_ANY, graph.is_some());
     spawn_special_node(tree, canvas, "AnimNode_Exit", "Exit", "Machine Exit", exit_pos, pan, COL_EXIT, graph.is_some());
     if graph.is_some() && !state.is_playing {
+        spawn_link_port(tree, canvas, "AnimSSMPort_Entry", [entry_pos[0] + pan[0] + SPEC_W - 16.0, entry_pos[1] + pan[1] + 11.0]);
         spawn_link_port(tree, canvas, "AnimSSMPort_Any", [any_pos[0] + pan[0] + SPEC_W - 16.0, any_pos[1] + pan[1] + 11.0]);
     }
 

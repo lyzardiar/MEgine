@@ -9,6 +9,9 @@ use std::collections::HashMap;
 pub(crate) enum Selection { Node(GraphEntry2D), Edge(GraphId2D) }
 
 #[derive(Clone, Copy, Debug)]
+pub(crate) enum LinkSource { Entry, Transition(GraphSource2D) }
+
+#[derive(Clone, Copy, Debug)]
 pub(crate) enum LayoutNode { Group(GraphId2D), Entry, Any, Exit }
 
 impl LayoutNode {
@@ -173,15 +176,26 @@ fn targets(graph: &SubStateMachine2D, scope: GraphScope2D, source: GraphSource2D
     targets
 }
 
-pub(crate) fn drop_link(source: GraphSource2D, widget: &str, state: &mut EditorState, app: &App) {
+pub(crate) fn drop_link(source: LinkSource, widget: &str, state: &mut EditorState, app: &mut App) {
     if state.is_playing { return; }
     let Some(ctrl) = doc::controller(state, app) else { return };
     let Some(graph) = &ctrl.sub_state_machine_2d else { return };
     let local = scope(state);
-    let available = targets(graph, local, source);
     let leaf = widget.strip_prefix("AnimState_").and_then(|index| ctrl.states.get(index.parse::<usize>().ok()?))
         .and_then(|node| graph.leaves.iter().find(|leaf| leaf.state == node.name)).map(|leaf| GraphTarget2D::Leaf(leaf.id));
     let target = leaf.or_else(|| widget.strip_prefix("AnimSSMGroup_")?.parse().ok().map(GraphTarget2D::GroupEntry));
+    let LinkSource::Transition(source) = source else {
+        let mut candidate = ctrl.clone();
+        state.animator2d.graph.clear_link();
+        state.animator2d.graph.error = None;
+        match target.map(|target| candidate.set_graph_entry_2d(local, target_entry(target))) {
+            Some(Ok(())) => apply(state, app, candidate),
+            Some(Err(error)) => state.animator2d.graph.error = Some(error),
+            None => state.animator2d.graph.error = Some("入口只能连接当前图中的有效目标。".into()),
+        }
+        return;
+    };
+    let available = targets(graph, local, source);
     let via_exit = widget == "AnimNode_Exit::box" && available.iter().any(|route| matches!(route, GraphTarget2D::ViaExit(_)));
     let target = target.filter(|target| available.contains(target));
     let session = &mut state.animator2d.graph;

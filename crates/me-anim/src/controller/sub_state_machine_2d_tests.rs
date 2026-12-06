@@ -1,4 +1,5 @@
 use super::*;
+use crate::ClipRef;
 use crate::anim2d::{AnimatorClock2D, ClipTiming2D, FixedClock2D, WrapMode2D};
 
 const FIXTURE: &str = include_str!("../../../../assets/animator-sub-state-machine-2d/Animations/SubStateMachine.controller.ron");

@@ -12,13 +12,14 @@
 | 命令或检查 | 实际结果 |
 | --- | --- |
 | `cargo check -p me-scene --message-format=short` | 退出 0，类型检查通过。 |
+| `cargo check -p me-player --message-format=short` | 退出 0，类型检查通过。 |
 | `rustfmt --edition 2024 --config skip_children=true --emit stdout <变更的 Rust 文件>` | 32/32 文件解析通过，退出 0，无格式修改。 |
 | `npm run check:arch` | 退出 0，26 crates 检查完成，47 个软限告警。 |
 | `python scripts/verify-animator-sub-state-machine-2d.py --help` | 退出 0，参数入口可解析。 |
 | `npm run check:asset-meta` | 暂存后退出 0，Frostbound 检查 143 项，0 缺失、0 错误。另核对本任务 17 对资产与 `.meta`，0 个孤立文件。 |
 | `git diff --cached --check` 和 `git diff --cached --name-status -- docs` | 均退出 0，文档暂存区仅含本任务记录。 |
 
-受管队列已接收 Editor／Player 类型检查、`me-anim` 的 `ssm_`、`me-scene` 的 `ssm_vfs_` 和 `ssm_group_blend_trees`，以及 Editor／Player Debug 无头 trace。提交此记录时这些命令还未返回退出码，实测通过数待补录。
+首次 `cargo test -q -p me-anim ssm_` 退出 1，测试缺少 `ClipRef` 导入，已修正并重送队列。首次 Editor 类型检查和一次无头 trace 构建退出 1，编译报依赖产物缺少 `GraphScope2D` 等新接口。Editor 类型检查、`me-anim` 与 `me-scene` 的 `ssm_`、Editor／Player Debug 无头 trace 和图交互回放已送受管队列，实际结果待补录。
 
 ## 复跑步骤与证据路径
 
@@ -40,4 +41,4 @@ me-editor --nographics --project . --verify-animator-sub-state-machine-2d-graph 
 
 SSM-05／06 trace 落在 `editor/` 和 `player/`。SSM-08 的 `ssm-08.json` 与离屏抓帧落在 `graph/`。目录均相对于 `tmp/docs-artifacts/task_eaa3d0d8/`。
 
-批次验证包括旧场景 F29／F30、既有 1D／2D 混合树与片段事件回归。新增组内 1D／2D 定向用例检查参考相位、退出尾事件、跨界混合和重进入口。Editor 离屏回放检查撤销记录、非法拖线零事务、重开后的目标定位、F3／F4 两视图高亮及 Stop／重进。Pause 验收与截图视觉走查随 QA 候选执行。
+批次验证包括旧场景 F29／F30、既有 1D／2D 混合树与片段事件回归。新增组内 1D／2D 定向用例检查参考相位、退出尾事件、跨界混合和重进入口。Editor 离屏回放检查撤销记录、Entry 拖线单事务、非法拖线零事务、重开后的目标定位、F3／F4 两视图高亮、Pause 与单步及 Stop／重进。截图视觉走查随 QA 候选执行。
