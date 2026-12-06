@@ -12,6 +12,7 @@ pub mod sprite_parts_2d;
 mod audio;
 pub use audio::{SceneStartupSnapshot, SerializedAudioListener, SerializedAudioSource};
 mod canvas;
+mod canvas_image_gradient;
 mod canvas_group;
 pub mod canvas_virtual_list;
 mod virtual_list_topology;
@@ -68,6 +69,7 @@ pub mod box_cast_2d_probe;
 pub mod edge_collider_2d_probe;
 
 pub use canvas::{ButtonClickBinding, CanvasCameraBinding, CanvasRenderMode, CanvasScaleMode, CanvasScaler, RectTransform, RuntimeCanvasCameraBinding, UiButton, UiCanvas, UiImage, UiText, UiTextAlignH, UiTextAlignV, UiTextOverflow};
+pub use canvas_image_gradient::{UI_IMAGE_LINEAR_GRADIENT_KEY, UiImageGradientDirection, UiImageLinearGradient};
 mod canvas_effects;
 pub use canvas_effects::{UiOutline, UiShadow};
 mod canvas_text_links;
