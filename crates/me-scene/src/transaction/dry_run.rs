@@ -174,6 +174,7 @@ impl TransactionLog {
                 }
                 SceneOp::PasteSubtree { subtree, parent, .. } => {
                     spawns += subtree.len();
+                    if let Err(err) = subtree.validate_line_renderers() { errors.push(err.to_string()); }
                     if let Some(parent) = parent && world.get_entity(*parent).is_err() {
                         errors.push(format!("unknown parent entity {}", parent.to_bits()));
                     }
