@@ -78,6 +78,8 @@ pub(crate) fn locale(world: &World) -> &str { world.get_resource::<LocalizationR
 
 pub(crate) fn refresh(app: &mut App) { me_ui_bridge::canvas_localization::refresh(&mut app.world); }
 
+pub(crate) fn reload_authored_catalog(app: &mut App) { me_ui_bridge::canvas_localization::reload_authored_catalog(&mut app.world); }
+
 pub(crate) fn field_value<'a>(state: &'a EditorState, id: &str, value: &'a str) -> (&'a str, bool) {
     state.localization_authoring.field.as_ref().filter(|field| field.id == id).map_or((value, false), |field| (&field.value, true))
 }
@@ -224,6 +226,7 @@ pub(crate) fn create_and_bind(state: &mut EditorState, app: &mut App, owner: Ent
     let id = entry.entry_id;
     let reference = source.reference();
     asset.save(&path).map_err(|error| error.to_string())?;
+    reload_authored_catalog(app);
     select_entry(state, app, owner, None, Some(reference), id, key.into());
     Ok(())
 }
@@ -277,7 +280,12 @@ fn select_entity(state: &mut EditorState, app: &App, entity: Entity) {
 pub(crate) fn command(id: &str, state: &mut EditorState, app: &mut App) -> bool {
     if settings::command(id, state, app) || tables::command(id, state, app) || ui::picker_command(id, state, app) { return true; }
     if id == "Menu_CreateStringTable" {
-        if !state.is_playing && let Err(error) = create_table(state) { state.log("ERR", error); }
+        if !state.is_playing {
+            match create_table(state) {
+                Ok(()) => reload_authored_catalog(app),
+                Err(error) => state.log("ERR", error),
+            }
+        }
         return true;
     }
     let Some(owner) = state.inspected_entity() else { return false; };

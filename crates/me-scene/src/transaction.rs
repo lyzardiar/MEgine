@@ -122,6 +122,8 @@ pub enum TxError {
     InvalidParent(u64),
     #[error("2D creation parent must refer to an earlier entry")]
     InvalidSpawnParent,
+    #[error("invalid Sprite IK target for host {host}: {reason}")]
+    InvalidSpriteIkTarget { host: u64, reason: &'static str },
     #[error("2D gravity must contain only finite values")]
     InvalidPhysicsGravity,
     #[error("invalid 3D physics field: {0}")]
@@ -304,6 +306,8 @@ pub enum SceneOp {
     /// Author binding only. Renderer repairs can share the same batch via CanvasComponentEdit::Sprite.
     SetSharedSpriteSkeleton2D { entity_bits: u64, value: Option<me_render::sprite_skin::SharedSpriteSkeleton2D> },
     SetSpriteIk2D { entity_bits: u64, value: Option<crate::SerializedSpriteIk2D> },
+    #[serde(skip)]
+    CreateSpriteIkTarget2D { host_bits: u64, solver_id: u32, name: String, local: LocalTransform },
     SetSpriteSkin2D { entity_bits: u64, value: Option<SerializedSpriteSkin2D> },
     SetAudioSource { entity_bits: u64, value: Option<crate::SerializedAudioSource> },
     SetAudioListener { entity_bits: u64, present: bool },
@@ -380,6 +384,7 @@ enum InverseOp {
     RestoreLightingComponent(Entity, Box<LightingComponentBefore>),
     RestoreSpriteLightMode(Entity, LightMode2D),
     RestoreSpriteIk2D(Entity, Option<crate::SerializedSpriteIk2D>),
+    RemoveCreatedSpriteIkTarget(sprite_ik_transaction::CreatedTarget),
     RestoreSpriteSkin2D(Entity, Option<SerializedSpriteSkin2D>),
     RestoreSharedSpriteSkeleton2D(Entity, Option<me_render::sprite_skin::SharedSpriteSkeleton2D>),
     RestoreAudioSource(Entity, Option<crate::SerializedAudioSource>),
@@ -600,7 +605,7 @@ impl TransactionLog {
         let mut inverse_ops = Vec::with_capacity(batch.ops.len());
         let mut effects = PatchEffects::new(batch.ops.len(), true);
         for (op, replay) in batch.ops.iter().zip(&tx.prefab_replay) {
-            match prefab_transaction::replay(world, op, replay.as_ref(), &mut spawned, &mut effects, &mut inverse_ops) {
+            match prefab_transaction::replay(world, op, replay.as_ref(), &mut spawned, &mut effects, &mut inverse_ops, &tx.spawned_record_ids) {
                 Ok(()) => {}
                 Err(err) => {
                     self.redo_stack.push(CommittedTransaction { label: batch.label, forward_ops: batch.ops, ..tx });
@@ -750,6 +755,7 @@ fn apply_single_op(
         | SceneOp::SetSpriteLightMode { .. } => LightingOp::from_scene_op(op).apply(world),
         SceneOp::SetSharedSpriteSkeleton2D { entity_bits, value } => sprite_skin_2d_transaction::apply_shared(world, *entity_bits, value.as_ref()),
         SceneOp::SetSpriteIk2D { entity_bits, value } => sprite_ik_transaction::apply(world, *entity_bits, value.as_ref()),
+        SceneOp::CreateSpriteIkTarget2D { host_bits, solver_id, name, local } => sprite_ik_transaction::create_target(world, *host_bits, *solver_id, name, *local, None, spawned),
         SceneOp::SetSpriteSkin2D { entity_bits, value } => sprite_skin_2d_transaction::apply(world, *entity_bits, value.as_ref()),
         SceneOp::SetAudioSource { entity_bits, value } => audio_transaction::apply_source(world, *entity_bits, value.as_ref()),
         SceneOp::SetAudioListener { entity_bits, present } => audio_transaction::apply_listener(world, *entity_bits, *present),

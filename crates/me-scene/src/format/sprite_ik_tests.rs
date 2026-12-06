@@ -17,6 +17,98 @@ fn set_ik(world: &mut World, log: &mut TransactionLog, host: Entity, targets: &[
     log.apply(world, TransactionBatch { label: "Set IK".into(), ops: vec![SceneOp::SetSpriteIk2D { entity_bits: host.to_bits(), value }] }).unwrap();
 }
 
+fn create_target(host: Entity, solver_id: u32, local: LocalTransform) -> SceneOp {
+    SceneOp::CreateSpriteIkTarget2D { host_bits: host.to_bits(), solver_id, name: "Arm_Hand_Target".into(), local }
+}
+
+#[test]
+fn sprite_ik_2d_create_target_undo_redo_preserves_slot_and_document_id() {
+    for previous in [SerializedIkTargetBinding::Unassigned, SerializedIkTargetBinding::Entity(303), SerializedIkTargetBinding::Missing(404)] {
+        let mut world = World::new();
+        let parent = world.spawn((LocalTransform::IDENTITY, SceneRecordId(101))).id();
+        let host = world.spawn((LocalTransform::IDENTITY, ParentEntity(parent), SceneRecordId(202))).id();
+        let old_target = world.spawn((LocalTransform::IDENTITY, ParentEntity(parent), SceneRecordId(303))).id();
+        let mut log = TransactionLog::default();
+        let value = SerializedSpriteIk2D {
+            solvers: vec![
+                SerializedTwoBoneIkChain2D { id: 9, target: SerializedIkTargetBinding::Entity(303), ..Default::default() },
+                SerializedTwoBoneIkChain2D { id: 4, target: previous, ..Default::default() },
+            ],
+            ..Default::default()
+        };
+        let local = LocalTransform { translation: [3.0, -2.0, 0.0], rotation: [0.0, 0.0, 1.0, 0.0], ..LocalTransform::IDENTITY };
+        let batch = TransactionBatch { label: "Create IK target".into(), ops: vec![
+            SceneOp::SetSpriteIk2D { entity_bits: host.to_bits(), value: Some(value) },
+            create_target(host, 4, local),
+        ] };
+        let preview = log.dry_run(&world, &batch);
+        assert!(preview.valid, "{:?}", preview.errors);
+        assert_eq!(preview.spawns, 1);
+        log.apply(&mut world, TransactionBatch { label: "Set IK".into(), ops: vec![batch.ops[0].clone()] }).unwrap();
+        let original = binding(&world, host, 1);
+        let (_, spawned) = log.apply(&mut world, TransactionBatch { label: batch.label, ops: vec![batch.ops[1].clone()] }).unwrap();
+        let [target] = spawned[..] else { panic!("expected one spawned target") };
+        let id = scene_record_id(&world, target).unwrap();
+        assert_eq!(world.get::<ParentEntity>(target), Some(&ParentEntity(parent)));
+        assert_eq!(world.get::<LocalTransform>(target), Some(&local));
+        assert_eq!(world.get::<SceneName>(target).unwrap().0, "Arm_Hand_Target");
+        assert_eq!(binding(&world, host, 1), RuntimeIkTargetBinding::Entity { entity: target, stable_id: id });
+        assert_eq!(binding(&world, host, 0), RuntimeIkTargetBinding::Entity { entity: old_target, stable_id: 303 });
+        log.undo(&mut world).unwrap();
+        assert!(world.get_entity(target).is_err());
+        assert_eq!(binding(&world, host, 1), original);
+        log.redo(&mut world).unwrap();
+        let RuntimeIkTargetBinding::Entity { entity: recreated, stable_id } = binding(&world, host, 1) else { panic!("expected a live binding") };
+        assert_ne!(target, recreated);
+        assert_eq!(stable_id, id);
+        assert_eq!(scene_record_id(&world, recreated), Some(id));
+        assert_eq!(world.get::<ParentEntity>(recreated), Some(&ParentEntity(parent)));
+        assert_eq!(world.get::<LocalTransform>(recreated), Some(&local));
+
+        log.apply(&mut world, TransactionBatch { label: "Delete target".into(), ops: vec![SceneOp::Despawn { entity_bits: recreated.to_bits() }] }).unwrap();
+        assert_eq!(binding(&world, host, 1), RuntimeIkTargetBinding::Missing(id));
+        let (_, restored) = log.undo_with_restored(&mut world).unwrap();
+        assert_ne!(restored[0], recreated);
+        assert_eq!(binding(&world, host, 1), RuntimeIkTargetBinding::Entity { entity: restored[0], stable_id: id });
+        log.undo(&mut world).unwrap();
+        assert!(world.get_entity(restored[0]).is_err());
+        assert_eq!(binding(&world, host, 1), original);
+        log.redo(&mut world).unwrap();
+        log.redo(&mut world).unwrap();
+        assert_eq!(binding(&world, host, 1), RuntimeIkTargetBinding::Missing(id));
+    }
+}
+
+#[test]
+fn sprite_ik_2d_create_target_rejects_invalid_input_and_rolls_back_batch() {
+    let mut world = World::new();
+    let host = world.spawn(LocalTransform::IDENTITY).id();
+    let target = world.spawn(LocalTransform::IDENTITY).id();
+    let mut log = TransactionLog::default();
+    set_ik(&mut world, &mut log, host, &[target]);
+    let original = binding(&world, host, 0);
+    let parent = world.spawn_empty().id();
+    world.entity_mut(host).insert(ParentEntity(parent));
+    let bad_parent = TransactionBatch { label: "Invalid parent".into(), ops: vec![create_target(host, 1, LocalTransform::IDENTITY)] };
+    assert!(!log.dry_run(&world, &bad_parent).valid);
+    assert!(matches!(log.apply(&mut world, bad_parent), Err(crate::TxError::UnknownEntity(bits)) if bits == parent.to_bits()));
+    world.entity_mut(host).remove::<ParentEntity>();
+    let baseline = world.entities().count_spawned();
+    let depth = log.undo_len();
+    let bad_local = LocalTransform { translation: [f32::NAN, 0.0, 0.0], ..LocalTransform::IDENTITY };
+    let batch = TransactionBatch { label: "Roll back IK target".into(), ops: vec![
+        create_target(host, 1, LocalTransform::IDENTITY),
+        create_target(host, 99, LocalTransform::IDENTITY),
+    ] };
+    assert!(!log.dry_run(&world, &batch).valid);
+    assert!(matches!(log.apply(&mut world, batch), Err(crate::TxError::InvalidSpriteIkTarget { .. })));
+    let bad_transform = TransactionBatch { label: "Invalid transform".into(), ops: vec![create_target(host, 1, bad_local)] };
+    assert!(matches!(log.apply(&mut world, bad_transform), Err(crate::TxError::InvalidSpriteIkTarget { .. })));
+    assert_eq!(world.entities().count_spawned(), baseline);
+    assert_eq!(log.undo_len(), depth);
+    assert_eq!(binding(&world, host, 0), original);
+}
+
 #[test]
 fn sprite_ik_2d_binary_and_ron_restore_without_runtime_state() {
     let mut world = World::new();
