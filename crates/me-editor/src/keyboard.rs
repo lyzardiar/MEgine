@@ -327,7 +327,7 @@ impl EditorInputController {
                             state.submit_agent_prompt(prompt, app, renderer);
                         }
                         FocusedInput::HierarchyRename => state.commit_rename(app),
-                        FocusedInput::ProjectRename => state.commit_asset_rename(),
+                        FocusedInput::ProjectRename => commit_project_rename(state, app),
                         FocusedInput::InspectorName => commit_inspector_name(state, app),
                         FocusedInput::InspectorNumber => commit_inspector_number(state, app),
                         FocusedInput::InspectorCanvas => crate::inspector_2d_actions::commit_field(state, app),
@@ -629,6 +629,12 @@ pub(crate) fn handle_ime_commit(state: &mut EditorState, text: &str) {
     }
 }
 
+fn commit_project_rename(state: &mut EditorState, app: &mut App) {
+    if state.commit_asset_rename() && state.selected_asset.as_deref().is_some_and(crate::localization_actions::is_table) {
+        crate::localization_actions::reload_authored_catalog(app);
+    }
+}
+
 pub(crate) fn finish_text_focus(state: &mut EditorState, app: &mut App) {
     if crate::localization_actions::finish_field(state, app) { return; }
     if crate::canvas_layout_actions::aspect::cancel_ratio(state) { return; }
@@ -646,7 +652,7 @@ pub(crate) fn finish_text_focus(state: &mut EditorState, app: &mut App) {
     if crate::physics_2d::commit_field(state, app, false) { return; }
     match state.focused_input {
         FocusedInput::HierarchyRename => state.commit_rename(app),
-        FocusedInput::ProjectRename => state.commit_asset_rename(),
+        FocusedInput::ProjectRename => commit_project_rename(state, app),
         FocusedInput::InspectorName => commit_inspector_name(state, app),
         FocusedInput::InspectorNumber => commit_inspector_number(state, app),
         FocusedInput::InspectorCanvas => crate::inspector_2d_actions::commit_field(state, app),

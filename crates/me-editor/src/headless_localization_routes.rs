@@ -5,6 +5,7 @@ use crate::{controls::EditorInputController, keyboard::EditorKeyInput, localizat
 use me_asset::{AssetMeta, string_table::StringTableIndex};
 use me_ecs::Entity;
 use me_scene::{LocalizedTextBinding as Binding, LocalizedParamValue as Param};
+use me_script::localization_api::LocalizationRuntime;
 use me_ui::{UiTree, WidgetKind};
 use serde_json::{Value, json};
 use std::{fs, path::Path};
@@ -263,8 +264,6 @@ fn project_routes(editor: &mut Editor, input: &mut EditorInputController, output
     let renamed = old.with_file_name("UiQuestRenamed.loctable.ron");
     let relative = editor.state.rel_path(&renamed);
     let after = StringTableIndex::read(&relative, &renamed)?;
-    crate::localization_preview::sync(&mut editor.state, &mut editor.app.world);
-    actions::refresh(&mut editor.app);
     let resolved = actions::catalog(&editor.app.world).and_then(|catalog| catalog.entry(before_binding.table.as_ref(), before_binding.entry_id, &before_binding.key));
     let same_binding = binding(editor, owner).as_ref() == Some(&before_binding)
         && resolved.is_some_and(|(source, row)| source.path == relative && row.entry_id == 1 && row.key == "hud.btn_confirm");
@@ -291,9 +290,28 @@ fn settings_frame(editor: &mut Editor, output: &Path, name: &str, expected: &str
     Ok((tree, json!({"pass": pass, "text": text, "color": actual_color, "expected_color": color, "rect": rect, "frame": frame})))
 }
 
+fn settings_sync(editor: &mut Editor, output: &Path, name: &str, locale: &str, translation: &str) -> Result<Value> {
+    let disk = me_project::localization_settings::ProjectLocalizationSettings::load(&editor.state.project_root)?;
+    // Read before building the next live frame so polling cannot hide a missed authoring reload.
+    let catalog = actions::catalog(&editor.app.world).ok_or("settings catalog missing")?;
+    let matches_disk = catalog.settings == disk;
+    let revision = editor.app.world.resource::<LocalizationRuntime>().table_revision;
+    let frame = format!("author_settings_sync_{name}.png");
+    let (tree, _) = ws::capture(editor, &output.join(&frame))?;
+    let caption = ws::label_lines(&tree, "Drop_ProjLocDefault::lbl");
+    let confirm = editor.entity("ConfirmLabel")?;
+    let active = actions::locale(&editor.app.world);
+    let text = me_ui_bridge::canvas_localization::effective_ui_text(&editor.app.world, confirm);
+    let pass = matches_disk && disk.default_locale == locale && caption == format!("Default Locale · {locale}") && active == locale && text == Some(translation);
+    Ok(json!({"pass": pass, "disk_default": disk.default_locale, "catalog_matches_disk": matches_disk, "revision": revision,
+        "settings_caption": caption, "active_locale": active, "canvas_text": text, "frame": frame}))
+}
+
 fn settings(editor: &mut Editor, input: &mut EditorInputController, output: &Path) -> Result<Value> {
     let path = editor.state.project_root.join(SETTINGS);
     let original = fs::read(&path)?;
+    click(editor, input, SCENE_LOCALE)?;
+    click(editor, input, "Btn_LocalePick_Default")?;
     fs::remove_file(&path)?;
     let open = open_settings(editor, input)?;
     let (_, mut legacy) = settings_frame(editor, output, "legacy", "Legacy Default (Unsaved)", pk::INFO)?;
@@ -310,9 +328,9 @@ fn settings(editor: &mut Editor, input: &mut EditorInputController, output: &Pat
     let (_, mut saved) = settings_frame(editor, output, "saved", "Configured · Saved", pk::OK)?;
     click(editor, input, "ProjLocSection_0")?;
     saved["default_hit"] = click(editor, input, "Drop_ProjLocDefault")?;
-    saved["wrote_fr_fr"] = json!(me_project::localization_settings::ProjectLocalizationSettings::load(&editor.state.project_root)?.default_locale == "fr-FR");
+    saved["edit_sync"] = settings_sync(editor, output, "edit", "fr-FR", "CONFIRMER")?;
     saved["undo_hit"] = click(editor, input, "ProjLocUndoBtn")?;
-    saved["restored_en_us"] = json!(me_project::localization_settings::ProjectLocalizationSettings::load(&editor.state.project_root)?.default_locale == "en-US");
+    saved["undo_sync"] = settings_sync(editor, output, "undo", "en-US", "CONFIRM ORDER")?;
     click(editor, input, "ProjLocSection_1")?;
     for _ in 0..5 {
         if widget(&ws::tree(editor), "Input_ProjLocChain_zh-CN").is_some() { break; }
@@ -320,16 +338,22 @@ fn settings(editor: &mut Editor, input: &mut EditorInputController, output: &Pat
     }
     let cycle_input = click(editor, input, "Input_ProjLocChain_zh-CN")?;
     let before_cycle = fs::read(&path)?;
+    let before_revision = editor.app.world.resource::<LocalizationRuntime>().table_revision;
     type_text(editor, input, "zh-TW");
     tap(editor, input, KeyCode::Enter);
     let (tree, mut cycle) = settings_frame(editor, output, "cycle", "Fallback Cycle Blocked", pk::ERR)?;
     cycle["input_hit"] = cycle_input;
     cycle["disk_unchanged"] = json!(fs::read(&path)? == before_cycle);
+    cycle["catalog_revision"] = json!(editor.app.world.resource::<LocalizationRuntime>().table_revision);
+    cycle["catalog_unchanged"] = json!(cycle["catalog_revision"] == before_revision);
     cycle["error"] = json!(ws::label_lines(&tree, "ProjLocStateBadge::editError"));
     let red_edges = tree.iter().filter(|(_, node)| node.name.starts_with("ProjLocFallbackSection::cycleEdge") && node.style.text_color == pk::ERR)
         .filter_map(|(_, node)| super::label_text(node)).collect::<Vec<_>>();
     cycle["red_edges"] = json!(red_edges);
-    cycle["pass"] = json!(cycle["pass"] == true && cycle["disk_unchanged"] == true && red_edges == ["zh-CN → zh-TW", "zh-TW → zh-CN"]);
+    cycle["pass"] = json!(cycle["pass"] == true && cycle["disk_unchanged"] == true && cycle["catalog_unchanged"] == true && red_edges == ["zh-CN → zh-TW", "zh-TW → zh-CN"]);
+    click(editor, input, "ProjLocSection_0")?;
+    saved["redo_hit"] = click(editor, input, "ProjLocRedoBtn")?;
+    saved["redo_sync"] = settings_sync(editor, output, "redo", "fr-FR", "CONFIRMER")?;
     let corrupt = b"(schema_version: broken";
     fs::write(&path, corrupt)?;
     let (tree, mut quarantined) = settings_frame(editor, output, "quarantined", "Config Error (Quarantined)", pk::ERR)?;
@@ -346,7 +370,7 @@ fn settings(editor: &mut Editor, input: &mut EditorInputController, output: &Pat
         && me_project::localization_settings::ProjectLocalizationSettings::load(&editor.state.project_root)? == me_project::localization_settings::ProjectLocalizationSettings::default()
         && widget(&ws::tree(editor), "ProjLocStateBadge::detail").is_none());
     let pass = legacy["pass"] == true && legacy["zero_write"] == true && legacy["initialized"] == true && legacy["undo_removed_file"] == true
-        && saved["pass"] == true && saved["wrote_fr_fr"] == true && saved["restored_en_us"] == true && cycle["pass"] == true
+        && saved["pass"] == true && saved["edit_sync"]["pass"] == true && saved["undo_sync"]["pass"] == true && saved["redo_sync"]["pass"] == true && cycle["pass"] == true
         && quarantined["pass"] == true && location.is_some() && quarantined["writes_locked"] == true && quarantined["reload_preserved_bytes"] == true
         && quarantined["reset_saved_default"] == true;
     Ok(json!({"pass": pass, "open": open, "legacy": legacy, "saved": saved, "cycle": cycle, "quarantined": quarantined}))
