@@ -4,14 +4,20 @@ use crate::{audio_mixer_actions::builtin, kit, state::{EditorState, audio::impor
 use me_app::App;
 use me_audio::{AudioDeviceStatus, AudioEngine, MixerCurve};
 use me_project::audio_mixer::{MixerGroupDef, MixerGroupId, MixerSnapshotId, MAX_MIXER_SNAPSHOTS, SceneLoadMixerPolicy};
-use me_ui::{FlexDir, UiNodeId, UiStyle, UiTree, WidgetKind};
+use me_ui::{FlexDir, TextAlign, UiNodeId, UiStyle, UiTree, WidgetKind};
 
 pub const DURATIONS: [f64; 4] = [0.0, 0.1, 0.25, 1.0];
 pub const CURVES: [&str; 3] = ["Linear", "SmoothStep", "EqualPower"];
 
 pub(crate) fn button(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, id: &str, label: &str, width: f32, color: [f32; 4], enabled: bool) -> UiNodeId {
     let node = kit::text_btn(tree, state, id, None, label, false, 24.0, true, state.mixer.focus.as_deref() == Some(id), if enabled { color } else { pk::DIM });
-    tree.set_style(node, UiStyle { width: Some(width), flex_shrink: 0.0, ..tree.get(node).unwrap().style });
+    let mut style = UiStyle { width: Some(width), flex_shrink: 0.0, ..tree.get(node).unwrap().style };
+    if width <= 28.0 && matches!(label, "M" | "S" | "▶") {
+        style.pad = Some([2.0, 0.0, 2.0, 0.0]);
+        let text = tree.get(node).unwrap().children[0];
+        tree.set_style(text, UiStyle { text_align: TextAlign::Center, ..tree.get(text).unwrap().style });
+    }
+    tree.set_style(node, style);
     if enabled { state.mixer.focus_order.borrow_mut().push(id.into()); }
     else { tree.get_mut(node).unwrap().kind = WidgetKind::Panel; }
     tree.add_child(parent, node);
