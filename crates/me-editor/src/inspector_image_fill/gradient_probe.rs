@@ -210,6 +210,9 @@ fn transactions(editor: &mut Verification, owner: Entity, output: &Path, capture
     let base = depth(editor);
     let initial = saved(editor, owner).unwrap();
     assert!(crate::rect_tool::focus(&mut editor.state, &mut editor.app), "Frame the fixture Image in Scene");
+    let closed_tree = author_reveal(editor, STRIP);
+    let committed_strip = rect(&closed_tree, STRIP);
+    let initial_frame = capture.then(|| editor.capture_tree(&closed_tree, None, &output.join("CIG-UE-02-initial.png"))).transpose()?;
     author_click(editor, START);
     let tree = author_reveal(editor, STRIP);
     let track = rect(&tree, TRACKS[3]);
@@ -256,9 +259,9 @@ fn transactions(editor: &mut Verification, owner: Entity, output: &Path, capture
     assert_eq!(committed.start_color[3], drafted_alpha);
     assert_eq!(depth(editor), [base[0] + 1, 0]);
     assert!(key_set(editor, owner, KEY));
-    let committed_capture = if let Some(before) = before.as_ref() {
+    let committed_capture = if let Some(before) = initial_frame.as_ref() {
         let frame = editor.capture(&output.join("CIG-UE-02-confirmed.png"))?;
-        let counts = [pixel_diff(before, &frame, strip), pixel_diff(before, &frame, scene), pixel_diff(before, &frame, game)];
+        let counts = [pixel_diff(before, &frame, committed_strip), pixel_diff(before, &frame, scene), pixel_diff(before, &frame, game)];
         assert!(counts.into_iter().all(|count| count > 0), "Confirm diff [strip, Scene, Game] {counts:?}");
         Some((frame, counts))
     } else { None };
@@ -268,7 +271,7 @@ fn transactions(editor: &mut Verification, owner: Entity, output: &Path, capture
     assert_eq!(saved(editor, owner), Some(initial));
     assert!(!key_set(editor, owner, KEY));
     assert_eq!(depth(editor), [base[0], 1]);
-    let undo_pixels = if let Some(before) = before.as_ref() {
+    let undo_pixels = if let Some(before) = initial_frame.as_ref() {
         let frame = editor.capture(&output.join("CIG-UE-02-undo.png"))?;
         let changed = pixel_diff(before, &frame, game);
         assert_eq!(changed, 0, "Undo must restore Game pixels");
@@ -373,6 +376,6 @@ fn pixel_diff(before: &image::RgbaImage, after: &image::RgbaImage, rect: UiRect)
 #[cfg(test)]
 #[test]
 fn canvas_image_gradient_authoring_offscreen() {
-    let output = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tmp/docs-artifacts/subtask_0ac1c68e");
+    let output = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tmp/docs-artifacts/task_641bd2c9").join(me_project::unique_id().unwrap());
     verify(&output, true).unwrap();
 }

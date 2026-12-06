@@ -48,7 +48,7 @@ fn sprite_ik_inspector_authoring_and_compact_geometry() {
     assert_eq!(request.name, "Arm_IK Chain 1_Target");
     assert!(request.local.translation_vec().abs_diff_eq(Vec3::new(2.0, 0.0, 0.0), 1e-5));
     let count = app.world.resource::<TransactionLog>().undo_len();
-    assert!(press_slider(&mut state, &mut app, "Slider_IkChainWeight_1", 0.25));
+    assert!(super::input::press_slider(&mut state, &mut app, "Slider_IkChainWeight_1", 0.25));
     assert_eq!(app.world.get::<SpriteIk2D>(host).unwrap().solvers[0].weight, 0.25);
     assert!(cancel(&mut state, &mut app));
     assert_eq!(app.world.get::<SpriteIk2D>(host).unwrap().solvers[0].weight, 1.0);
