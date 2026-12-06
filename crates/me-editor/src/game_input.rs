@@ -159,9 +159,9 @@ impl EditorState {
                 let window_lost = !self.game_input.window_accepts_input();
                 app.world.resource_scope(|world, mut canvas: me_ecs::Mut<CanvasRuntime>| {
                     // Window focus loss owns the reason; other capture releases are host cancels.
-                    if window_lost { canvas.focus_lost(world); }
+                    if window_lost { canvas.set_canvas_event_trigger_input_active(world, false); }
                     let _ = canvas.handle_pointer(world, None, action);
-                    if !window_lost { canvas.focus_lost(world); }
+                    if !window_lost { canvas.set_canvas_event_trigger_input_active(world, false); }
                 });
                 *app.world.resource_mut::<GameInputState>() = GameInputState::default();
                 self.game_input.last_hit = None;
@@ -254,7 +254,11 @@ impl EditorState {
                 self.release_game_input();
                 self.flush_game_pointer(app);
             } else {
-                app.world.resource_scope(|world, mut canvas: me_ecs::Mut<CanvasRuntime>| canvas.focus_lost(world));
+                // The invalid layout already clears live focus and cancels its view. Preserve Play's
+                // pending default focus when no valid Game frame has committed yet.
+                if !self.is_playing {
+                    app.world.resource_scope(|world, mut canvas: me_ecs::Mut<CanvasRuntime>| canvas.focus_lost(world));
+                }
                 self.game_input.last_hit = None;
             }
             self.refresh_canvas_reference(app);
@@ -398,6 +402,11 @@ impl EditorState {
 
     pub(crate) fn game_pointer(&mut self, tree: &UiTree, cursor: [f32; 2], action: PointerAction) -> bool {
         let inside = game_view_hit(tree, cursor);
+        let slot = find_named_rect(tree, "game_view").and_then(physical_game_slot);
+        self.queue_game_pointer(slot, inside, cursor, action)
+    }
+
+    pub(crate) fn queue_game_pointer(&mut self, slot: Option<UiRect>, inside: bool, cursor: [f32; 2], action: PointerAction) -> bool {
         if !self.game_live() || !self.game_input.window_accepts_input() { return false; }
         if inside && action == PointerAction::Press(MouseButton::Left) {
             self.game_input.captured = true;
@@ -405,7 +414,7 @@ impl EditorState {
         }
         let captured = self.game_captured();
         if !captured && (action != PointerAction::Move || !inside && self.game_input.last_hit.is_none()) { return false; }
-        let Some(slot) = find_named_rect(tree, "game_view").and_then(physical_game_slot) else {
+        let Some(slot) = slot else {
             self.release_game_input();
             return false;
         };
@@ -594,6 +603,9 @@ pub(crate) fn sync_game_view(app: &mut App, state: &EditorState, slot: UiRect) -
 
 fn route_pointer_sample(world: &mut me_ecs::World, view: CanvasView, sample: CanvasPointerSample) -> CanvasPointerEvent {
     world.resource_scope(|world, mut canvas: me_ecs::Mut<CanvasRuntime>| {
+        if view.viewport.is_valid() && sample.position.is_some() && matches!(sample.action, PointerAction::Move | PointerAction::Press(MouseButton::Left)) {
+            canvas.set_canvas_event_trigger_input_active(world, true);
+        }
         layout_game_canvas(world, &mut canvas, view);
         canvas.route_pointer(world, sample)
     })
