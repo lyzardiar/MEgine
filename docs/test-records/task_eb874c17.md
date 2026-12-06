@@ -2,10 +2,72 @@
 
 判定：**退修，本批验收失败。** 依据 `docs/designs/canvas-virtual-list.md` §4.2～4.4 和 `docs/designs/canvas-virtual-list-ue.md` §5.2～5.3。正式回放保留原始夹具。独立贴底探针在临时副本中缩短事件序列，单独判断像素和命中。
 
-## 候选与输入
+## 主干复验候选 `98757a0`
+
+主干源码 `98757a0cc26f7069bbdc9a7b5f658ddc234dadd3`，tree `8e19b434c6e49eb17689c4a10f1f2375d6d303ae`。最初的 `a0f232a` 请求因排队时主干推进而取消，未构建或冻结。随后在同步后的托管工作树 `ae4b84783c217a0592843a898c0cdb18f474c9e3` 锁定生产输入。与目标主干的差异只有测试记录及既有桥接测试探针。复用共享 `target/`，Windows x64 MSVC Release、默认特性、`--locked --offline`，一次受管增量构建退出 `0`（Cargo 耗时 9m51s）。
+
+以 `G:/work/github/MEgine` 为基准，`C2=tmp/shared-release-candidates/98757a0`、`E2=tmp/docs-artifacts/task_eb874c17/98757a0`。构建命令为 `crew-build -- cargo build --release --locked --offline -p me-editor -p me-player -p me-cli --bins --message-format=short`。清单内登记配置、锁文件指纹、构建日志和三份二进制路径。冻结后复算指纹如下。
+
+| 文件 | SHA-256 |
+| --- | --- |
+| `C2/candidate.json` | `c5b04f7e19d9db3d045e020c227efe92fe5d779afffb65fe5f719f2b27986978` |
+| `C2/me-editor.exe` | `f53e37698692182bc4c8c0f33a2db24ec8cb3901140afdd7d88bac2056bee48f` |
+| `C2/me-player.exe` | `d990578b2613d14ea76247620fd5ff1c231bdcc7fad605e3d9c36a3e770fb8c6` |
+| `C2/me-cli.exe` | `c017736c0f9635c68da991e96d37b048ae08564007d9c8c3b45fd4e92da3a9be` |
+
+### 正式门禁与作者诊断
+
+从任务工作树根执行 `python -B G:/work/github/MEgine/tmp/docs-artifacts/task_eb874c17/98757a0/run-release-gates.py`。脚本验证候选指纹，保留每个进程的 `.command.json`、`.exit` 与 `.log`，Editor 使用 `--nographics --verify-canvas-virtual-list`，Player 用原始 `events-{720,768}p.ron` 与 `--headless-capture`。正式 Editor 退出 `-1073741571`（`0xC00000FD`），两次正式 Player 退出 `1`。表中诊断结果来自同源 Editor 临时副本，仅将 PE 栈保留字段从 1 MiB 调到 32 MiB；该进程退出 `1`，清单及冻结程序指纹均复核一致。
+
+| 门禁 | `98757a0` 实测 |
+| --- | --- |
+| VL-01 | 通过。正式 Editor 校验 5 个侧车并打开工程；资产检查退出 0，119 项，缺失与错误均为 0。 |
+| VL-02 | 正式未到达。诊断缺 Editor 事务日志，单笔 Undo／Redo 和作者 `Content` 判据未完成。 |
+| VL-03 | 失败。预期万行初始化后内容高 599990、active=6，实测初始化断言失败，RON／BIN 零瞬态写入及二次侧车校验未到达。 |
+| VL-04 | 失败。同一初始化断言阻断 Editor Game 中的 85,671 步全扫、容量和终点验证。算法扫掠与正式运行验收分别登记。 |
+| VL-05 | 失败。四组均在 F06 首差，正式 F07～F33 未到达。 |
+| VL-06 | 失败。万行初始化断言失败，Stop 后零残留和 `scene_dirty=false` 未到达。 |
+| VL-07 | 组合进程栈溢出。独立 Mask/Scroll/Input 退出 101，8 通过、1 失败，预期 `focused_input().is_none()`，实测仍有焦点。独立 Content Fit 退出 0，11 通过。 |
+| UE-VL-01 | 正式未到达。诊断首入口 `Menu_GameObject` 缺事务日志，单步撤销判据未完成。 |
+| UE-VL-02 | 正式未到达。诊断点击 Edit Template 后源模板未显示，Play／Stop 显隐与 Prefab 直绑未到达。 |
+| UE-VL-03 | 正式未到达。诊断缺事务日志，拖动合并、Esc 回退和删除重连判据未完成。 |
+| UE-VL-04 | 正式未到达。诊断缺事务日志，自愈一笔撤销判据未完成。 |
+| UE-VL-05 | 正式未到达。诊断缺少第 0 行 `FocusProbeInput`，IME、下拉和跟焦判据未到达。 |
+| UE-VL-06 | 正式未到达。诊断 200 px 窄栏的已实现检查通过。 |
+
+- F06 预期 `Digit1` 删除 `row_0001`，2 行、高 110、active/free/total=2/1/3、点击 1、取消 1 次且原因为 `RowIdentityStale`。四组实测 3 行、高 170、原三键、3/0/3、点击 1、取消 0。`E2/partial-replay-comparison.json` 的四组同尺寸双端观测相同，各自 F00～F05 匹配，F06 不符，对账退出 1。报告 SHA-256 `304ae1ee4675a882f7c909380502354f0040d50f7d1ae27c3b2e43926065d169`。四次正式采集均退出 1，逐帧工具因完整报告缺失退出 1，合成自测 11 项通过。
+- 诊断报告 `E2/diagnostic-stack/verification/virtual-list-gates.json`，SHA-256 `c2113e9d7580df4b7decf320babf4fa2b7b6a395ad00bc5e0b87d2984700ab11`。诊断副本身份登记在 `E2/diagnostic-stack/identity.json`。`task_2880787f` 使用 `C2` 的正式 Editor 开展作者走查，并可查阅这些门禁及独立探针证据。
+- `task_53550961` 的反向 Shift+Tab 固定步、失焦、冻结及重绑监听用例通过（Debug，1/1），引用 `tmp/docs-artifacts/task_53550961/reverse-tab-retry.log`，SHA-256 `f24f0e2d1cec8f6a52b6f48272b09d9f64d3e42fa24729721d1200591ffc7bea`。已核对 `game_input` 和 Canvas 导航桥在两候选之间无差异。虚拟列表行内控件的 ArrowDown 同槽跟焦另见桥接测试。
+- 独立 F19 用缩短回放直达末行。Player 两尺寸退出 0，偏移 599690、active/free/total=6/0/6，三点 RGBA 依次为绿 `(0,255,0,255)`、黑 `(0,0,0,255)`、青 `(0,255,255,255)`，均命中 `Underlay_GuardBtn`。1280×720 探针坐标为 `(200,419)/(200,420)/(200,450)`，1024×768 为 `(160,335)/(160,336)/(160,360)`。抓帧 `E2/player-{720,768}/isolated-f19.png`，`E2/isolated-f19-samples.json` SHA-256 `6788f43c3be0a4820c82e33eb1a8de57a2915d58d34768371f1b8a6e4e595711`。Editor 两档同样命中哨兵，读取像素前均失败于 `offscreen target size mismatch`，见 `E2/editor-isolated/out.log`。
+- 独立 F27～F33 复跑确认 F27 回调 `row_0002,index=0`。两种持按重排均失败，F29 预期键序 `0/1/2`，实测 `2/1/0`，F32 预期 `2/1/0`，实测 `0/1/2`。F30、F33 释放未到达。四次 Player 退出 1，两个 Editor 进程各跑两档后栈溢出。输入和参数见 `E2/player-{720,768}/isolated-reorder-*.command.json`、`E2/editor-reorder-{old-slot,new-slot}/out.command.json`。这两条独立路径使用临时事件脚本，完整夹具仍以 F06 首差为准。
+
+退修优先级：P1 处理双端 F06/F29/F32 事件到脚本的回放路径、Editor 万行运行前置以及组合探针栈溢出。三者分别阻断正式逐帧对账、归档与中途 Stop、以及作者门禁。P2 跟进 Editor F19 画幅、旧输入清焦点及行内同槽跟焦。复验仍使用原始双端夹具和完整报告，补跑三次 `RowIdentityStale`、F30/F33 释放与全扫终点。
+
+### `98757a0` 同候选渲染纹理交接
+
+Editor 的 `--nographics --verify-camera-render-texture` 退出 0，7 组作者检查与 9 状态 × 2 分辨率运行检查通过。Player 两档各六个合法状态退出 0。S2-5 两档均退出 1，报告 `MissingRenderTexture`，无 PNG。全画幅对账退出 0，12/12 像素完全相等，`MAE_RGB=0`、`MaxChannelDiff=0`。生成的 7 个 Player 临时工程已清理，留存报告及下游取证用的画面与复现参数。
+
+| 门禁 | 实测范围 |
+| --- | --- |
+| CRTU-01 | 架构、资产检查退出 0。未单独测量新建未引用资产的显存字节数。 |
+| CRTU-02 | 成对创建、尺寸拒绝与 Apply 到 512×256 后保槽通过。 |
+| CRTU-03 | 绑定、清空、移除各一笔，取消与拒绝零事务，S1-A 两档主副隔离通过。 |
+| CRTU-04 | 竞争诊断、获胜相机导航与 3 倍整数倍率通过。 |
+| CRTU-05 | 作者态 Sprite 保值、清除与撤销通过。Sprite-Restore 两档恢复画面逐字节相等。 |
+| CRTU-06 | S1-B 两档 Resize、信箱像素及生命周期断言通过。 |
+| CRTU-07 | S2-1 两档五帧各一条去重告警，S2-2 恢复通过。 |
+| CRTU-08 | S2-3 透明清屏与 S2-4 重启恢复通过。 |
+| CRTU-09 | 作者失效边框、S2-5 Editor 棋盘格及 Player 硬阻断通过。 |
+| CRTU-10 | 作者事务与 Play 写盘阻断通过，S1-Stop 两档首帧 256×256、原槽位、`scene_dirty=false`。 |
+| CRTU-11 | 200 px 三档各 24 控件，裁切、重叠为 0。S2-1 `report.ron` 留有 `AuxCameraPass:Mirror128` 及附件信息。 |
+| CRTU-12 | 12 对画面全等。复验暂存工程已清理，下游验收证据仍在 `E2`。 |
+
+供 `task_d77c1f64` 与 `task_e0a87178` 复用。`E2/camera-render-texture/authoring-report.json` SHA-256 `c20c59d70a3b94b722c6f9e54d20786343f8462af1ba5f577f878e399cde9f7b`，`E2/rt-player-results.json` 为 `0e51e926a17194cfeed43ac5accae412dd1f799b856350965286b72f77fb6cc4`，`E2/rt-image-comparison.json` 为 `b71b9506430e17bf22e3b0509c081ed2563d281845e362e6696b0e1a49657474`。
+
+## 首轮候选与输入
 
 - 启动时远端集成分支 `rewrite/v2` 为 `318231b86e463bff7e221d55b5f61676c3c794ef`，tree `f07120129257c8a39a1cbe8975e856fd9a320c67`。已验证包含实现回执 `5c7abda`、夹具 `f9b407a`、逐帧工具 `00037ce`。验收输入为 `assets/canvas-virtual-list/`、`scripts/collect-canvas-virtual-list.py`、`scripts/verify-canvas-virtual-list.py` 和固定真值。本工作树相对候选的差异是三份子 QA 记录与 `9a2c34f` 的桥接测试探针。
-- 以 `G:/work/github/MEgine` 为路径基准，`C=tmp/shared-release-candidates/318231b`，`E=tmp/docs-artifacts/task_eb874c17/318231b`。复用 `task_53550961` 构建的 Windows x64 MSVC Release，默认特性、locked/offline。原命令 `crew-build -- cargo build --release --locked --offline -p me-editor -p me-player -p me-cli --bins --message-format=short` 退出 0。本单 Release 构建次数为 0。
+- 以 `G:/work/github/MEgine` 为路径基准，`C=tmp/shared-release-candidates/318231b`，`E=tmp/docs-artifacts/task_eb874c17/318231b`。复用 `task_53550961` 构建的 Windows x64 MSVC Release，默认特性、locked/offline。原命令 `crew-build -- cargo build --release --locked --offline -p me-editor -p me-player -p me-cli --bins --message-format=short` 退出 0。首轮未重复构建。
 - 核对工作树 `Cargo.toml` 和 `Cargo.lock` 指纹与清单相同，分别为 `54d7dc41756d17918dc07570a7c1157108480fce954f026191087ca34b9fa6e3` 与 `99bfb8ba5c861735d036624d34deee80ba6cba4cd899a5c0d5214b3a25f69cb3`。主干在执行期间推进到 `75906d70798602fddd11dd977e4b9a9b01d44d44`，增量为本地化和音频；以下结果绑定启动时冻结候选。
 
 | 候选文件 | 复算的 SHA-256 |
@@ -66,12 +128,29 @@ try { & "$C/me-editor.exe" --nographics --verify-canvas-virtual-list "$E/editor-
 ## 跨包测试
 
 - `cargo test --locked --offline -q -p me-ui --test virtual_list` 退出 0，8 项通过。几何／复用算法实扫 85,671 个位置，0～599690 px，步长 7.0 px，峰值 active=8、total=8，每次 free≤4，末行存在。该结果是算法测试证据，正式 Editor Game 全行程仍按 VL-04 失败登记。
+- `cargo test --locked --offline -q -p me-ui-bridge --test canvas_virtual_list_runtime --config profile.test.package.me-script.opt-level=1` 在 `318231b` 生产源码及任务分支测试探针上实测退出 101，7 通过、1 失败。两种同键重排释放在桥接层通过。唯一失败 `cross_row_navigation_preserves_the_control_slot` 重现子 QA 同槽跟焦缺陷，实测 `(d, 14v0)`、预期 `(e, 16v0)`，25 px 最小滚动断言未到达。日志 `E/bridge.log` SHA-256 `15358867e4183a4fbc17c7fe997658f0ba1a218e0d392c327fcd48c8e42de1b2`。
 - 子 QA 的 `90102ca` 基线回执位于 `docs/test-records/subtask_45d6f9cc.md`。复算 7 份日志均与回执 SHA-256 相同，包含 8 项算法、7 项运行态、5 项历史归档、3 项脚本、2 项场景脚本和 1 项固定步 Tab 通过；同槽跟焦探针退出 101。按 ArrowDown 后实测焦点仍在 d 行的输入框，预期 e 行同槽并最小滚动 25 px，滚动断言尚未到达。复现：`cargo test --locked --offline -q -p me-ui-bridge --test canvas_virtual_list_runtime --config profile.test.package.me-script.opt-level=1 cross_row_navigation_preserves_the_control_slot`。固定步 Tab 用例和完整 Shift+Tab、实体删除后跟焦属于不同覆盖范围。
-- 提交首份退修回执时，`318231b` 源级桥接、归档、脚本与固定步 Tab 的补跑仍在受管队列，以下验收结论已可由冻结二进制的实际结果判定。
+- 提交首份退修回执时，`318231b` 源级桥接、归档、脚本与固定步 Tab 的补跑仍在受管队列。上方桥接结果为补跑后追加。
 
 ## 同候选渲染纹理并测
 
 - `task_d77c1f64` 的旧回执候选为 `3ab8d0f`。本轮用 `C/me-editor.exe --nographics --verify-camera-render-texture "$E/camera-render-texture"` 实测 `318231b`，退出 1。架构、资产及夹具自检分别退出 0，日志 `arch.log`、`assets.log`、`rt-fixtures.log`。作者报告在 `E/camera-render-texture/authoring-report.json`。
 - CRTU-01 架构、资产通过，零空闲显存未独立测量；02～05 已覆盖资产草稿应用、作者绑定、竞争和 Sprite 恢复子断言，03 的 S1-A 隔离两档通过；06 双尺寸 S1-B 的 P1-06/07/11 预期蓝/蓝/珊瑚，实测均为 [10,60,30]；07 S2-1 基准通过，S2-2 恢复像素 P2-05 预期白、实测黑；08 S2-3 清屏及 S2-4 的白块恢复失败；09 Editor S2-5 棋盘格失败，Player 两档均退出 1、报 `MissingRenderTexture` 且无 PNG；10 作者态写盘阻断断言通过，S1-Stop 两档在前置 Resize 断言失败；11 作者窄栏报告三档各 24 控件、裁切与重叠均为 0，S2-1 生成 Frame Debugger 证据；12 四对像素完全相等，八对缺 Editor 抓帧。
 - Player 用 `python -B scripts/generate-camera-render-texture-fixtures.py --project <临时项目> --state <状态>` 生成各独立场景，再用 `C/me-player.exe --project <临时项目> --frames 2 --width <宽> --height <高> --headless-capture <PNG>`。六合法状态 × 两尺寸共 12 次退出 0；`E/compare-rt.py` 双端全画幅核对退出 1，`E/rt-image-comparison.json` 中 S1-A、S2-1 各两档 MAE_RGB=0、MaxChannelDiff=0。详细证据可供 `task_d77c1f64`、`task_e0a87178` 引用。
+
+## 首轮栈溢出的诊断复跑
+
+将 `318231b` Editor 复制到本地诊断目录，仅把 PE 栈保留从 1 MiB 扩大至 32 MiB。使用相同离屏门禁和夹具复跑，退出 1，生成 14 条逐项结果。正式 Editor 的栈溢出结论仍以原始冻结文件的回执为准。
+
+| 门禁 | 诊断实测与复验判据 |
+| --- | --- |
+| VL-02 | 缺 Editor 事务日志。预期参数修改可单笔撤销、重做，且作者 `Content` 保持原样。 |
+| UE-VL-01 | 首个入口 `Menu_GameObject` 缺 Editor 事务日志。预期四入口均可创建预设并单步撤回。 |
+| UE-VL-02 | Edit Template 之后源模板未显示。Play／Stop 显隐和 Prefab 直绑断言未到达。 |
+| UE-VL-03 | 缺 Editor 事务日志。单笔拖动、Esc 回退、删除重连尚未完成断言。 |
+| UE-VL-04 | 缺 Editor 事务日志。一键自愈后应具备可单步撤销的事务。 |
+| UE-VL-05 | 未找到第 0 行 `FocusProbeInput`。IME、下拉回收与同槽跟焦断言未到达。 |
+| UE-VL-06 | 诊断进程内通过 200 px 宽度及结构检查。 |
+
+复现脚本为 `E/authoring-diagnostic/run.py`。报告 `E/authoring-diagnostic/diagnostic-stack/verification/virtual-list-gates.json` 的 SHA-256 为 `f4a3014a252552a5181cdf4d013a5a28b2e4348ed018be45fd507cfb2204cccc`。同目录 `identity.json` 记录原文件、诊断副本和栈保留字段，`verification.command.json` 记录实际启动参数。
 - 自动执行策略拒绝递归删除本单 14 个渲染纹理临时 Player 工程。约 300 KiB 生成工程留在工作树忽略目录 `tmp/docs-artifacts/testing-batches/camera-render-texture/`，未入版本。
