@@ -129,6 +129,8 @@ impl CanvasPreview {
 
     pub(crate) fn importer_lit_scene(&self) -> Option<&me_render::ExtractedScene> { self.normal_preview.scene() }
 
+    pub(crate) fn scene_canvas_runtime(&self) -> &CanvasRuntime { &self.scene_runtime }
+
     pub(crate) fn resolved_sprite(&self, reference: &SpriteReference) -> Option<LoadedSprite> {
         self.textures.get(&(reference.guid, reference.slice_id))?.get(&reference.path)?.sprite
     }
