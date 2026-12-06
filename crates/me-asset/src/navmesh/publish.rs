@@ -63,7 +63,7 @@ pub fn publish_navmesh(project: &Path, saved_guid: Option<AssetGuid>, saved_path
     };
     let guid = if let Some(meta) = index.sidecars.get(&path) {
         let (meta, _) = meta.as_ref().map_err(Clone::clone)?;
-        if index.by_guid[&meta.guid].len() != 1 { return Err(duplicate().into()); }
+        if index.by_guid[&meta.guid].len() != 1 { return Err(duplicate(meta.guid).into()); }
         file::atomic_replace(&full, &binary, guard)?;
         meta.guid
     } else {

@@ -1,4 +1,4 @@
-//! Fixed-step Sprite IK evidence through the offscreen Editor Game viewport.
+//! Fixed-step Game evidence and native authoring replay for Sprite IK.
 use super::{Verification, VerifyResult, copy_fixture, skinning_2d};
 use crate::state::GameAspect;
 use me_ecs::{Entity, SceneRecordId};
@@ -9,6 +9,8 @@ use std::{fs, path::Path};
 
 const PACK: &str = "assets/sprite-ik-2d";
 const SIZE: [u32; 2] = [320, 180];
+#[path = "headless_ik_2d/replay.rs"]
+mod replay;
 const CASES: &[(&str, &[u64])] = &[
     ("K1_ReachCcw", &[0]), ("K1_ReachCw", &[0]), ("K1_ThreeJointFree", &[0]), ("K1_ThreeJointConstrained", &[0]),
     ("K2_OverReach", &[0, 15, 30]), ("K2_InnerFold", &[0]),
@@ -33,11 +35,31 @@ pub(super) fn run_if_requested(args: &[String]) -> bool {
 fn verify(output: &Path) -> VerifyResult {
     fs::create_dir_all(output)?;
     let output = output.canonicalize()?;
-    let project = output.join("project");
+    let project = output.join(format!("project-{}", std::process::id()));
+    fs::create_dir(&project)?;
+    let result = std::panic::catch_unwind(|| verify_project(&output, &project));
+    let cleanup = fs::remove_dir_all(&project);
+    if let Err(ref error) = cleanup { eprintln!("Sprite IK project cleanup failed: {error}"); }
+    match result {
+        Ok(result) => result?,
+        Err(panic) => std::panic::resume_unwind(panic),
+    }
+    cleanup?;
+    Ok(())
+}
+
+fn verify_project(output: &Path, project: &Path) -> VerifyResult {
     let source = std::env::current_dir()?.join(PACK);
     copy_fixture(&source, &project.join(PACK))?;
-    me_asset::bake_sprite_atlases(&project, false)?;
-    let mut editor = Verification::with_dimensions(&project, [1024, 720])?;
+    me_asset::bake_sprite_atlases(project, false)?;
+    let fixed = fixed_steps(output, project);
+    let author = replay::run(output, project);
+    fixed?;
+    author
+}
+
+fn fixed_steps(output: &Path, project: &Path) -> VerifyResult {
+    let mut editor = Verification::with_dimensions(project, [1024, 720])?;
     let mut samples = serde_json::Map::new();
     for &(case, frames) in CASES {
         editor.state.open_scene_document(&project.join(PACK).join(format!("scenes/{case}.mscene.ron")), &mut editor.app)?;
@@ -72,7 +94,7 @@ fn verify(output: &Path) -> VerifyResult {
                 removed = Some((target, id));
             }
             let label = format!("{case}-f{frame}");
-            samples.insert(label.clone(), sample(&mut editor, &output, &label)?);
+            samples.insert(label.clone(), sample(&mut editor, output, &label)?);
         }
         if let Some((old, stable_id)) = removed {
             let host = find_host(&mut editor).ok_or("K5 host missing after deletion")?;
@@ -88,7 +110,7 @@ fn verify(output: &Path) -> VerifyResult {
                 return Err("K5 Undo did not clear TargetMissing".into());
             }
             let label = "K5_TargetLifecycle-f30-undo";
-            samples.insert(label.into(), sample(&mut editor, &output, label)?);
+            samples.insert(label.into(), sample(&mut editor, output, label)?);
         }
         editor.state.exit_play_mode(&mut editor.app);
         let host = find_host(&mut editor).ok_or("author IK host missing after Stop")?;

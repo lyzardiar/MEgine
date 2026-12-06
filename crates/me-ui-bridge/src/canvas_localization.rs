@@ -6,6 +6,8 @@ use me_project::localization_settings::{PROJECT_LOCALIZATION_REL_PATH, ProjectLo
 use me_scene::{LocalizedParamValue, LocalizedTextBinding, UiDropdown, UiText};
 use me_script::localization_api::{Catalog, LocalizationRuntime, Param, Resolution};
 use std::{collections::HashMap, fs, path::{Path, PathBuf}, sync::Arc, time::SystemTime};
+#[cfg(not(target_arch = "wasm32"))]
+use std::{thread::{self, JoinHandle}, time::{Duration, Instant}};
 
 #[cfg(test)]
 mod tests;
@@ -84,7 +86,7 @@ pub fn install(world: &mut World, project: &Path, writable: Option<&Path>, watch
     world.insert_resource(LocalizationRuntime::new(catalog, writable));
     world.remove_resource::<ResolvedCanvasTexts>();
     if watch {
-        world.insert_resource(TableWatch { project: project.to_owned(), stamps: stamps(project) });
+        world.insert_resource(TableWatch::new(project));
     } else {
         world.remove_resource::<TableWatch>();
     }
@@ -93,10 +95,54 @@ pub fn install(world: &mut World, project: &Path, writable: Option<&Path>, watch
 #[derive(Resource)]
 struct TableWatch {
     project: PathBuf,
-    stamps: Vec<(PathBuf, Option<(SystemTime, u64)>)>,
+    stamps: Arc<TableStamps>,
+    #[cfg(not(target_arch = "wasm32"))]
+    next_scan: Instant,
+    #[cfg(not(target_arch = "wasm32"))]
+    pending: Option<JoinHandle<Option<TableChange>>>,
 }
 
-fn stamps(project: &Path) -> Vec<(PathBuf, Option<(SystemTime, u64)>)> {
+type TableStamps = Vec<(PathBuf, Option<(SystemTime, u64)>)>;
+type TableChange = (TableStamps, Result<Catalog, String>);
+#[cfg(not(target_arch = "wasm32"))]
+const TABLE_SCAN_INTERVAL: Duration = Duration::from_millis(500);
+
+impl TableWatch {
+    fn new(project: &Path) -> Self {
+        Self { project: project.to_owned(), stamps: Arc::new(stamps(project)),
+            #[cfg(not(target_arch = "wasm32"))]
+            next_scan: Instant::now() + TABLE_SCAN_INTERVAL,
+            #[cfg(not(target_arch = "wasm32"))]
+            pending: None,
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn poll(&mut self) -> Option<TableChange> {
+        if let Some(job) = &self.pending {
+            if !job.is_finished() { return None; }
+            let result = self.pending.take().unwrap().join();
+            self.next_scan = Instant::now() + TABLE_SCAN_INTERVAL;
+            return result.unwrap_or_else(|_| { tracing::warn!("Project localization scan panicked"); None });
+        }
+        if Instant::now() < self.next_scan { return None; }
+        let project = self.project.clone();
+        let previous = Arc::clone(&self.stamps);
+        match thread::Builder::new().name("localization-scan".into()).spawn(move || scan_if_changed(&project, &previous)) {
+            Ok(job) => self.pending = Some(job),
+            Err(error) => {
+                self.next_scan = Instant::now() + TABLE_SCAN_INTERVAL;
+                tracing::warn!(%error, "Could not start project localization scan");
+            }
+        }
+        None
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    fn poll(&mut self) -> Option<TableChange> { scan_if_changed(&self.project, &self.stamps) }
+}
+
+fn stamps(project: &Path) -> TableStamps {
     let files = StringTableIndex::paths(project).unwrap_or_default();
     let mut paths = files.into_iter().flat_map(|(_, path)| [AssetMeta::sidecar_path(&path), path]).collect::<Vec<_>>();
     paths.push(project.join(PROJECT_LOCALIZATION_REL_PATH));
@@ -107,24 +153,35 @@ fn stamps(project: &Path) -> Vec<(PathBuf, Option<(SystemTime, u64)>)> {
     }).collect()
 }
 
-fn reload_if_changed(world: &mut World) {
-    let Some(watch) = world.get_resource::<TableWatch>() else { return; };
-    let next = stamps(&watch.project);
-    if next == watch.stamps { return; }
-    match load_catalog(&watch.project) {
-        Ok(catalog) => {
-            world.resource_mut::<TableWatch>().stamps = next;
-            world.resource_mut::<LocalizationRuntime>().reload(catalog);
-        }
-        Err(error) => {
-            world.resource_mut::<TableWatch>().stamps = next;
-            tracing::warn!(%error, "Could not reload project localization");
-        }
+fn scan_if_changed(project: &Path, previous: &TableStamps) -> Option<TableChange> {
+    let next = stamps(project);
+    (&next != previous).then(|| (next, load_catalog(project)))
+}
+
+fn apply_catalog_change(world: &mut World, (next, catalog): TableChange) {
+    world.resource_mut::<TableWatch>().stamps = Arc::new(next);
+    match catalog {
+        Ok(catalog) => world.resource_mut::<LocalizationRuntime>().reload(catalog),
+        Err(error) => tracing::warn!(%error, "Could not reload project localization"),
     }
 }
 
+/// Make a completed authoring write visible to Canvas immediately.
+pub fn reload_authored_catalog(world: &mut World) {
+    if let Some(mut watch) = world.get_resource_mut::<TableWatch>() {
+        // An in-flight scan may have started before the write. Discard its result.
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            watch.pending = None;
+            watch.next_scan = Instant::now() + TABLE_SCAN_INTERVAL;
+        }
+        if let Some(change) = scan_if_changed(&watch.project, &watch.stamps) { apply_catalog_change(world, change); }
+    }
+    refresh(world);
+}
+
 pub fn refresh(world: &mut World) {
-    reload_if_changed(world);
+    if let Some(change) = world.get_resource_mut::<TableWatch>().and_then(|mut watch| watch.poll()) { apply_catalog_change(world, change); }
     let Some(mut runtime) = world.remove_resource::<LocalizationRuntime>() else { return; };
     runtime.apply_pending();
     let catalog = runtime.catalog.clone();

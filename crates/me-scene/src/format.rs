@@ -117,10 +117,8 @@ mod canvas_text_links_tests;
 mod canvas_inline_sprites_tests;
 #[cfg(test)]
 mod tilemap_tests;
-pub(crate) use binary::decode_scene_bin;
+pub(crate) use binary::{SCENE_BIN_MAGIC, decode_scene_bin};
 pub use binary::{encode_scene_bin, load_scene_bin, save_scene_bin};
-#[cfg(test)]
-pub(crate) use binary::SCENE_BIN_MAGIC;
 #[cfg(test)]
 mod control_tests;
 #[cfg(test)]

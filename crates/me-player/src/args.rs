@@ -60,6 +60,8 @@ Capture and event script paths are relative to the current directory.
 Capture advances N fixed steps (default: 1, 0 captures the initial state).
 --animator-step-events applies JSON parameter events before numbered capture steps and logs the final Animator state.
 --particles-3d-report requires --headless-capture and records F0 through FN without input replay.
+--nav-state-report RON requires --headless-capture and records F0, acceptance steps and the final step.
+--nav-query-plan RON adds named start/goal/options queries at F0 to the navigation report.
 Frame Debugger writes report.ron and preview.png (default: last step).
 Animated Tiles writes F00 through F60 and frames.json from one continuous replay.
 Platformer state reports read the live scene after the last fixed step.
@@ -94,6 +96,8 @@ pub struct Options {
     pub physics_2d_joints_state: Option<PathBuf>,
     pub physics_3d_joints_replay: Option<(ReplayCase, PathBuf)>,
     pub platformer_state_report: Option<PathBuf>,
+    pub nav_state_report: Option<PathBuf>,
+    pub nav_query_plan: Option<PathBuf>,
     pub camera_follow_report: Option<PathBuf>,
     pub particle_2d_collision_report: Option<PathBuf>,
     pub particles_3d_report: Option<PathBuf>,
@@ -158,6 +162,8 @@ impl Options {
             physics_2d_joints_state: None,
             physics_3d_joints_replay: None,
             platformer_state_report: None,
+            nav_state_report: None,
+            nav_query_plan: None,
             camera_follow_report: None,
             particle_2d_collision_report: None,
             particles_3d_report: None,
@@ -222,6 +228,8 @@ impl Options {
                     joint_report = Some(PathBuf::from(path));
                 }
                 "--platformer-state-report" => options.platformer_state_report = Some(value()?.into()),
+                "--nav-state-report" => options.nav_state_report = Some(value()?.into()),
+                "--nav-query-plan" => options.nav_query_plan = Some(value()?.into()),
                 "--sprite-skin-report" => options.sprite_skin_report = Some(value()?.into()),
                 "--animator-step-events" => options.animator_step_events = Some(value()?.into()),
                 "--canvas-sprite-swap-report" => options.canvas_sprite_swap_report = Some(value()?.into()),
@@ -597,6 +605,27 @@ impl Options {
             }
         }
         if let Some(frames) = frames { options.frames = frames; }
+        if let Some(report) = &options.nav_state_report {
+            if options.capture.is_none() || options.width == 0 || options.height == 0 || !report.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("ron")) {
+                return Err("--nav-state-report requires a RON output and a nonzero --headless-capture viewport".into());
+            }
+            if options.benchmark.is_some() || options.static_mesh_lod_plan.is_some() || options.audio_report.is_some()
+                || options.audio_capture.is_some() || options.physics_3d_joints_replay.is_some() || options.cooked_physics_report_flag().is_some()
+                || options.animated_tiles_report.is_some() || options.screen_reader_replay.is_some() || options.localization_replay.is_some()
+                || options.animator_blend_tree_1d_trace.is_some() || options.event_script.is_some() || !options.clicks.is_empty()
+                || options.particle_2d_subemitter_actions.is_some()
+            {
+                return Err("--nav-state-report requires the standard fixed-step capture without external replay inputs".into());
+            }
+            if [&options.capture, &options.nav_query_plan, &options.hub_result, &options.physics_2d_joints_state, &options.camera_follow_report,
+                &options.platformer_state_report, &options.sprite_skin_report, &options.particle_2d_collision_report, &options.particle_2d_subemitters_report,
+                &options.particles_3d_report].into_iter().flatten().any(|path| me_project::same_absolute_path(path, report))
+            {
+                return Err("--nav-state-report requires a distinct output path".into());
+            }
+        } else if options.nav_query_plan.is_some() {
+            return Err("--nav-query-plan requires --nav-state-report".into());
+        }
         if options.animator_step_events.is_some() {
             if options.capture.is_none() || options.benchmark.is_some() || options.audio_report.is_some()
                 || options.physics_3d_joints_replay.is_some() || options.static_mesh_lod_plan.is_some()
