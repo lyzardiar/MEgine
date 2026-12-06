@@ -9,7 +9,8 @@
 ## 本次验证
 
 - `git diff --cached --check` 和 `git diff --cached --name-status -- docs` 均退出 0，暂存文档仅本任务记录。
-- `cargo test -q -p me-hub shell::detail_scroll::input_tests -- --nocapture` 使用共享 Debug 缓存，覆盖过期布局的工程根与显式值、锁失败重试、工程已移除、两种空态、重排与隐藏后的焦点、窄窗 Add 菜单和行菜单命中。几何检查覆盖 `1120×720 @100%`、`680×560 @100%`、`640×480 @100%`、`640×480 @150%` 及触发行菜单换行的 `760×480 @100%`。
+- 在集成候选 `459497d` 上运行 `cargo test -q -p me-hub shell::detail_scroll::input_tests -- --nocapture`，复用共享 Debug 缓存，退出 0，5 通过、0 失败、59 个过滤。覆盖过期布局的工程根与显式值、锁失败重试、工程已移除、两种空态、重排与隐藏后的焦点、窄窗 Add 菜单和行菜单命中。几何检查覆盖 `1120×720 @100%`、`680×560 @100%`、`640×480 @100%`、`640×480 @150%` 及触发行菜单换行的 `760×480 @100%`。夹具的占位场景打印 `SceneMetaMissing`，测试用例完成并通过。
+- `git merge-tree --write-tree agentcrew/task_8d048643 HEAD` 退出 0。合入差异仅含本单的五个 Rust 文件和本记录。
 - 离屏入口子单 `da8b1b6` 使用本单早一版源码和状态提交 `96c1679` 验证了 HPIN-06 四档窗口，退出 0。Debug Hub SHA-256 前 12 位为 `928a32bc2f7b`，证据在主工作区 `tmp/docs-artifacts/subtask_010e7553/`。
 
 ## 待批次验证
