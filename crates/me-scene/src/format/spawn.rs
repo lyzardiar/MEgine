@@ -176,7 +176,7 @@ pub(crate) fn spawn_record(world: &mut World, rec: &EntityRecord, sibling_index:
     if let Some(light) = &rec.light_2d { cmd.insert(light.clone()); }
     if let Some(caster) = &rec.shadow_caster_2d { cmd.insert(caster.clone()); }
     if let Some(source) = &rec.audio_source { cmd.insert(me_audio::AudioSource::from(source)); }
-    if rec.audio_listener.is_some() { cmd.insert(me_audio::AudioListener); }
+    if let Some(listener) = rec.audio_listener { cmd.insert(me_audio::AudioListener::from(listener)); }
     if let Some(particle) = &rec.particle_system_2d { cmd.insert(particle.clone()); }
     if let Some(particle) = &rec.particle_system_3d { cmd.insert(particle.clone()); }
     if let Some(group) = rec.ui_toggle_group { cmd.insert(group); }

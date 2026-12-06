@@ -89,6 +89,7 @@ struct HierNode {
     font_issue: bool,
     lighting_badges: crate::lighting_2d_panel::Badges,
     group_badge: Option<(String, [u32; 3])>,
+    row_template: bool,
     controls: Vec<(&'static str, [u32; 3])>,
     children: Vec<Entity>,
 }
@@ -121,9 +122,10 @@ fn build_hierarchy_section(tree: &mut UiTree, app: &mut App, state: &EditorState
     let mut roots: Vec<Entity> = Vec::new();
     let entities: Vec<Entity> = app
         .world
-        .query_filtered::<Entity, me_ecs::With<LocalTransform>>()
+        .query_filtered::<Entity, (me_ecs::With<LocalTransform>, me_ecs::Without<me_scene::TransientSceneEntity>)>()
         .iter(&app.world)
         .collect();
+    let row_templates = crate::inspector_virtual_list::templates(&app.world);
     for e in entities {
         let name = app.world.get::<SceneName>(e).map(|n| n.0.clone()).unwrap_or_else(|| format!("Entity#{}", e.index()));
         let active = EditorState::is_entity_active(app, e);
@@ -180,7 +182,8 @@ fn build_hierarchy_section(tree: &mut UiTree, app: &mut App, state: &EditorState
         else { None });
         let lighting_badges = crate::lighting_2d_panel::hierarchy_badges(app, state, e, active);
         let group_badge = app.world.get::<me_scene::CanvasGroup>(e).map(|group| crate::inspector_canvas_group::hierarchy_badge(*group, w < 220.0));
-        nodes.insert(e, HierNode { name, icon, color, active, prefab: crate::inspector_panel::prefab::hierarchy_mark(app, e), type_tags, image_mask: app.world.get::<me_scene::UiMask>(e).is_some(), rect_mask: app.world.get::<me_scene::RectMask2D>(e).is_some(), badge, lighting_badges, camera_follow_badge: crate::inspector_camera_follow_2d::has_badge(app, e), group_badge, font_issue: crate::inspector_font_ui::hierarchy_issue(app, e), controls: crate::inspector_canvas_controls::badges(&app.world, e).into_iter().chain(crate::inspector_standard_controls::badges(&app.world, e)).chain(crate::inspector_drag_drop::badges(&app.world, e)).collect(), children: Vec::new() });
+        let row_template = row_templates.contains(&e);
+        nodes.insert(e, HierNode { name, icon, color, active, prefab: crate::inspector_panel::prefab::hierarchy_mark(app, e), type_tags, image_mask: app.world.get::<me_scene::UiMask>(e).is_some(), rect_mask: app.world.get::<me_scene::RectMask2D>(e).is_some(), badge, lighting_badges, camera_follow_badge: crate::inspector_camera_follow_2d::has_badge(app, e), group_badge, row_template, font_issue: crate::inspector_font_ui::hierarchy_issue(app, e), controls: crate::inspector_canvas_controls::badges(&app.world, e).into_iter().chain(crate::inspector_standard_controls::badges(&app.world, e)).chain(crate::inspector_drag_drop::badges(&app.world, e)).collect(), children: Vec::new() });
         match app.world.get::<ParentEntity>(e) {
             Some(p) => parent_of.push((e, p.0)),
             None => roots.push(e),
@@ -398,12 +401,13 @@ fn build_entity_row(
     // Tree indent + chevron
     if depth > 0 {
         let mut indent = depth as f32 * 14.0;
-        if n.image_mask {
+        let list_width = crate::inspector_virtual_list::badge_width(&app.world, e, n.row_template, narrow);
+        if n.image_mask || list_width > 0.0 {
             let badge_width = |name: &str| kit::measure(name, 10.0, FontKind::Mono) + 12.0;
             let group = n.group_badge.as_ref().map_or(0.0, |(name, _)| badge_width(name));
             let controls: f32 = n.controls.iter().map(|(name, _)| badge_width(name)).sum();
-            let mask = if narrow { 26.0 } else { 80.0 };
-            indent = indent.min((width - 112.0 - group - controls - mask).max(0.0));
+            let mask = if n.image_mask { if narrow { 26.0 } else { 80.0 } } else { 0.0 };
+            indent = indent.min((width - 112.0 - group - controls - mask - list_width).max(0.0));
         }
         let ind = kit::fixed(tree, format!("{id}::ind"), indent, ROW_H);
         tree.add_child(r, ind);
@@ -474,6 +478,7 @@ fn build_entity_row(
         if n.font_issue { crate::inspector_canvas_controls::badge(tree, r, &id, "!Font", [0x3E1B20, 0xF04D58, 0xFF9EA5]); }
         if n.camera_follow_badge { crate::inspector_camera_follow_2d::badge(tree, r); }
         crate::lighting_2d_panel::draw_hierarchy_badges(tree, r, &id, &n.lighting_badges);
+        crate::inspector_virtual_list::badge(tree, r, &id, &app.world, e, n.active, n.row_template, narrow);
         if n.lighting_badges.iter().all(Option::is_none) && let Some((badge, color)) = &n.badge {
             let badge = kit::text(tree, format!("{id}::badge"), badge, 10.5, *color, FontKind::Mono, None);
             tree.add_child(r, badge);

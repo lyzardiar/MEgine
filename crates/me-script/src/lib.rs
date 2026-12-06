@@ -8,6 +8,7 @@ pub use action_input::ScriptActionState;
 mod anim_events;
 pub use anim_events::*;
 mod canvas_controls;
+pub mod virtual_list_api;
 mod canvas_group;
 pub mod localization_api;
 pub mod codegen;
@@ -198,6 +199,7 @@ pub struct ScriptPhysicsEvents;
 pub struct ScriptTeardownTrace;
 
 pub fn script_fixed_update_system(world: &mut World) {
+    if let Some(mut input) = world.get_resource_mut::<ScriptGameInput>() { input.begin_fixed_update(); }
     with_host(world, |host, world| {
         if let Some(session) = &mut host.session {
             #[cfg(not(target_arch = "wasm32"))]
@@ -205,7 +207,7 @@ pub fn script_fixed_update_system(world: &mut World) {
             session.fixed_update(world, &mut host.vm, &mut host.diagnostics);
         }
     });
-    if let Some(mut input) = world.get_resource_mut::<ScriptGameInput>() { input.consume_edges(); }
+    if let Some(mut input) = world.get_resource_mut::<ScriptGameInput>() { input.end_fixed_update(); }
 }
 
 fn script_physics_events_system(world: &mut World) {
@@ -216,6 +218,7 @@ fn script_physics_events_system(world: &mut World) {
 
 /// Exclusive ECS system executing slot updates, then the optional legacy POD batch.
 pub fn script_update_system(world: &mut World) {
+    if let Some(mut input) = world.get_resource_mut::<ScriptGameInput>() { input.begin_frame_update(); }
     with_host(world, |host, world| {
         if let Some(session) = &mut host.session {
             host.last_metrics = session.update(world, &mut host.vm, &mut host.diagnostics);
@@ -227,6 +230,7 @@ pub fn script_update_system(world: &mut World) {
             }
         }
     });
+    if let Some(mut input) = world.get_resource_mut::<ScriptGameInput>() { input.end_frame_update(); }
 }
 
 pub struct ScriptPlugin;

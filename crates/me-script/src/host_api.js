@@ -24,12 +24,16 @@
             wasActionJustCanceled: invoke("wasActionJustCanceled"),
             isActionMapEnabled: invoke("isActionMapEnabled"),
             getActionBindingLabel: invoke("getActionBindingLabel"),
+            getActionBindingState: (...args) => freeze(call(token, "input.getActionBindingState", args)),
             getRebindState: () => freeze(call(token, "input.getRebindState", [])),
+            hasCorruptInputOverrides: invoke("hasCorruptInputOverrides"),
             setActionMapEnabled: invoke("setActionMapEnabled"),
             startInteractiveRebind: invoke("startInteractiveRebind"),
             cancelInteractiveRebind: invoke("cancelInteractiveRebind"),
+            resolveRebindConflict: invoke("resolveRebindConflict"),
             bindAction: invoke("bindAction"),
             resetActionBindings: invoke("resetActionBindings"),
+            resetActionMapBindings: invoke("resetActionMapBindings"),
             saveInputOverrides: invoke("saveInputOverrides"),
         });
     };
@@ -203,6 +207,7 @@
             setLightShadows2D: write("setLightShadows2D"),
             setButtonInteractable: write("setButtonInteractable"),
             setTextColor: write("setTextColor"),
+            setImageColor: write("setImageColor"),
             setGridColumns: write("setGridColumns"),
             setGridSpacing: write("setGridSpacing"),
             setCanvasInputEnabled: write("setCanvasInputEnabled"),
@@ -219,6 +224,26 @@
             setToggleOn: controlWrite("setToggleOn"),
             setDropdownValue: controlWrite("setDropdownValue"),
             setDropdownOptions: controlWrite("setDropdownOptions"),
+            ...(nativeHost ? {
+                setVirtualListItems: controlWrite("virtualList.setVirtualListItems"),
+                insertVirtualListItem: controlWrite("virtualList.insertVirtualListItem"),
+                updateVirtualListItem: controlWrite("virtualList.updateVirtualListItem"),
+                removeVirtualListItem: controlWrite("virtualList.removeVirtualListItem"),
+                moveVirtualListItem: controlWrite("virtualList.moveVirtualListItem"),
+                clearVirtualListItems: controlWrite("virtualList.clearVirtualListItems"),
+                scrollVirtualListToOffset: controlWrite("virtualList.scrollVirtualListToOffset"),
+                scrollVirtualListToIndex: controlWrite("virtualList.scrollVirtualListToIndex"),
+                scrollVirtualListToKey: controlWrite("virtualList.scrollVirtualListToKey"),
+                getVirtualListCount: read("virtualList.getVirtualListCount"),
+                getVirtualRowIdentity(target = entity) {
+                    const row = call(token, "virtualList.getVirtualRowIdentity", target);
+                    if (row === null) return null;
+                    freeze(row.listEntity);
+                    freeze(row.rowEntity);
+                    return freeze(row);
+                },
+                findRowChild: controlWrite("virtualList.findRowChild"),
+            } : {}),
             log: freeze({
                 info: (message) => call(token, "info", message),
                 warn: (message) => call(token, "warn", message),

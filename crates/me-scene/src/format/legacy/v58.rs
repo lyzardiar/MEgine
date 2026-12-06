@@ -63,7 +63,7 @@ struct EntityV58 {
     fixed_joint_3d: Option<SerializedFixedJoint3D>,
     hinge_joint_3d: Option<SerializedHingeJoint3D>,
     audio_source: Option<SerializedAudioSource>,
-    audio_listener: Option<SerializedAudioListener>,
+    audio_listener: Option<super::common::AudioListenerUnit>,
     #[rkyv(with = rkyv::with::Skip)]
     snapshot_record_id: Option<u64>,
     prefab_link: Option<crate::SerializedPrefabLink>,
@@ -159,7 +159,7 @@ impl From<EntityV58> for EntityRecord {
             fixed_joint_3d: row.fixed_joint_3d,
             hinge_joint_3d: row.hinge_joint_3d,
             audio_source: row.audio_source,
-            audio_listener: row.audio_listener,
+            audio_listener: row.audio_listener.map(Into::into),
             snapshot_record_id: row.snapshot_record_id,
             prefab_link: row.prefab_link,
             ui_mask: row.ui_mask,
@@ -179,34 +179,47 @@ impl From<EntityV58> for EntityRecord {
             shared_sprite_skeleton_2d: row.shared_sprite_skeleton_2d,
             localized_text: row.localized_text,
             camera_target_texture: row.camera_target_texture,
-            ui_drag_source: None, ui_drop_zone: None,
+            ui_drag_source: None, ui_drop_zone: None, ui_virtual_list: None,
         }
     }
 }
 
-pub(in crate::format) fn decode_bin_v58(payload: &[u8]) -> Result<SceneAsset, SceneFormatError> {
-    let row = rkyv::from_bytes::<SceneV58, rkyv::rancor::Error>(payload)
-        .map_err(|error| SceneFormatError::Binary(error.to_string()))?;
-    if row.schema_version != 58 { return Err(SceneFormatError::UnsupportedVersion(row.schema_version)); }
+pub(super) const ENTITY_SIZE: usize = std::mem::size_of::<ArchivedEntityV58>();
+
+pub(super) fn decode_bin_v58(payload: &[u8]) -> Result<SceneAsset, SceneFormatError> {
+    use rkyv::rancor::Error;
+    let root = rkyv::access::<ArchivedSceneV58, Error>(payload).map_err(|error| SceneFormatError::Binary(error.to_string()))?;
+    if u32::from(root.schema_version) != 58 || !super::v57::entity_array_reaches_root(root.entities.as_slice(), root) {
+        return Err(SceneFormatError::Binary("payload is not the MSCENE58 render-texture layout".into()));
+    }
+    let row: SceneV58 = rkyv::deserialize::<_, Error>(root).map_err(|error| SceneFormatError::Binary(error.to_string()))?;
     Ok(SceneAsset {
         schema_version: row.schema_version, name: row.name, physics_2d: row.physics_2d, physics_3d: row.physics_3d,
         audio_startup_snapshot: row.audio_startup_snapshot, entities: row.entities.into_iter().map(Into::into).collect(),
     })
 }
 
-#[test]
-fn render_texture_v58_bin_preserves_bindings() {
-    let target_path = "assets/Monitor.rendertexture.ron".to_owned();
+#[cfg(test)]
+pub(super) fn render_texture_v58_bytes(target: &crate::CameraTargetTexture, image: &SerializedUiImage) -> Vec<u8> {
     let row = EntityV58 {
         stable_id: 1,
         name: "Monitor".into(),
-        camera_target_texture: Some(crate::CameraTargetTexture { target_guid: None, target_path: target_path.clone() }),
-        ui_image: Some(SerializedUiImage { render_texture_path: target_path.clone(), ..Default::default() }),
+        camera_target_texture: Some(target.clone()),
+        ui_image: Some(image.clone()),
         ..Default::default()
     };
     let archive = SceneV58 { schema_version: 58, entities: vec![row], ..Default::default() };
     let mut bytes = b"MSCENE58".to_vec();
     bytes.extend_from_slice(&rkyv::to_bytes::<rkyv::rancor::Error>(&archive).unwrap());
+    bytes
+}
+
+#[test]
+fn render_texture_v58_bin_preserves_bindings() {
+    let target_path = "assets/Monitor.rendertexture.ron".to_owned();
+    let target = crate::CameraTargetTexture { target_guid: None, target_path: target_path.clone() };
+    let image = SerializedUiImage { render_texture_path: target_path.clone(), ..Default::default() };
+    let bytes = render_texture_v58_bytes(&target, &image);
     let scene = crate::format::binary::decode_scene_bin(&bytes).unwrap();
     assert_eq!(scene.schema_version, SCENE_SCHEMA_VERSION);
     let row = &scene.entities[0];

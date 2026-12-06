@@ -7,6 +7,9 @@ use me_ecs::Entity;
 use me_ui::icons::lucide as ic;
 use me_ui::{FontKind, UiNodeId, UiTree};
 
+#[path = "inspector_audio_spatial.rs"]
+mod spatial;
+
 pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNodeId, entity: Entity, width: f32) {
     let source = actions::source(app, entity);
     let listener = app.world.get::<me_audio::AudioListener>(entity).is_some();
@@ -20,7 +23,7 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
     if listener {
         state.audio.focus_order.borrow_mut().push("Fold_AudioLst".into());
         component_header(tree, state, parent, "Fold_AudioLst", Some((ic::BELL, pk::IC_AUDIO)), "Audio Listener", !state.audio.fold_listener, Some(("CompMenu_AudioLst", ic::MORE_VERTICAL)));
-        if !state.audio.fold_listener { build_listener(tree, app, state, parent, entity, width); }
+        if !state.audio.fold_listener { spatial::build_listener(tree, app, state, parent, entity, width); }
     }
     component_header(tree, state, parent, "Fold_AudioMixer", Some((ic::ACTIVITY, pk::IC_AUDIO)), "Audio Mixer", state.audio.mixer_open, None);
     state.audio.focus_order.borrow_mut().push("Fold_AudioMixer".into());
@@ -58,12 +61,17 @@ fn build_source(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNod
 
     crate::inspector_audio_routing::build(tree, app, state, body, entity, w);
     ui::toggle(tree, state, body, "AudioPlayOnAwakeToggle", "Play On Awake", w, source.awake, true);
-    let loop_row = kit::row(tree, "AudioLoopRow", 24.0, 4.0, [0.0; 2]);
-    ui::toggle(tree, state, loop_row, "AudioLoopToggle", "Loop", 61.0, source.looping, true);
+    let loop_row = if narrow { body } else {
+        let row = kit::row(tree, "AudioLoopRow", 24.0, 4.0, [0.0; 2]);
+        tree.add_child(body, row);
+        row
+    };
+    let loop_width = if narrow { w } else { kit::text_btn_width("Loop", true, false) };
+    ui::toggle(tree, state, loop_row, "AudioLoopToggle", "Loop", loop_width, source.looping, true);
     if source.looping {
-        ui::toggle(tree, state, loop_row, "AudioLoopRegionCustomToggle", if narrow { "Custom Region" } else { "Custom Loop Region" }, (w - 65.0).min(158.0), source.region.is_some(), true);
+        let region_width = if narrow { w } else { (w - loop_width - 4.0).min(158.0) };
+        ui::toggle(tree, state, loop_row, "AudioLoopRegionCustomToggle", "Custom Loop Region", region_width, source.region.is_some(), true);
     }
-    tree.add_child(body, loop_row);
     if let (true, Some([start, end])) = (source.looping, source.region) {
         let invalid = start >= end || clip.frames > 0 && start >= end.min(clip.frames);
         number_pair(tree, state, body, [("AudioEdit_LoopStart", "Loop Start (f)", start.to_string()), ("AudioEdit_LoopEnd", "Loop End (f)", end.to_string())], w, invalid);
@@ -75,17 +83,7 @@ fn build_source(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNod
     scalar(tree, state, body, ("Slider_AudioVol", "AudioEdit_Volume"), &format!("Volume · {gain}"), format!("{:.2}", source.volume), source.volume * 0.5, w);
     scalar(tree, state, body, ("Slider_AudioPitch", "AudioEdit_Pitch"), "Pitch", format!("{:.2}", source.pitch), (source.pitch - 0.25) / 2.75, w);
     ui::toggle(tree, state, body, "AudioSpatialToggle", "3D Spatial", w, source.spatial, true);
-    if source.spatial {
-        number_pair(tree, state, body, [("AudioEdit_MinDist", "Min Distance (u)", format!("{:.2}", source.min)), ("AudioEdit_MaxDist", "Max Distance (u)", format!("{:.2}", source.max))], w, false);
-        let (pos, right) = actions::active_listeners(app).first().map_or((me_base::Vec3::ZERO, me_base::Vec3::X), |&entity| actions::position(app, entity));
-        let (gain, pan) = me_audio::compute_spatial_gain_pan(pos, right, actions::position(app, entity).0, source.min, source.max);
-        ui::text(tree, body, "AudioSpatialReadout", &format!("Dist {:.1}u · Gain {gain:.2} · Pan {pan:+.2}", pos.distance(actions::position(app, entity).0)), pk::MUTED, false);
-        if state.audio.distance_adjusted == Some(entity) {
-            ui::text(tree, body, "AudioDistanceWarning", "Adjusted to keep Max above Min", pk::WARN, false);
-        }
-    } else {
-        ui::text(tree, body, "AudioSpatialReadout", "2D · Gain 1.00 · Pan 0.00 (Center)", pk::MUTED, false);
-    }
+    spatial::build_source(tree, app, state, body, entity, source, w);
     build_transport(tree, app, state, body, entity, &clip, w, narrow);
 }
 
@@ -139,37 +137,6 @@ fn build_transport(tree: &mut UiTree, app: &App, state: &EditorState, parent: Ui
     }
 }
 
-fn build_listener(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNodeId, entity: Entity, width: f32) {
-    let body = ui::column(tree, "InspAudioListenerBody", width, 10.0);
-    tree.add_child(parent, body);
-    let w = width - 20.0;
-    let active = actions::active_listeners(app);
-    let status = |tree: &mut UiTree, text, color, icon| ui::notice(tree, body, "AudioListenerStatus", text, w, color, icon);
-    let name = |e| app.world.get::<me_scene::SceneName>(e).map_or("GameObject", |name| name.0.as_str());
-    if !active.contains(&entity) {
-        status(tree, "Inactive (GameObject disabled in hierarchy)", pk::MUTED, ic::INFO);
-        if active.is_empty() { ui::text(tree, body, "AudioListenerFallback", "Fallback: origin (0, 0, 0), Right +X", pk::MUTED, false); }
-    } else if active[0] == entity {
-        if active.len() == 1 { status(tree, "Active Spatial Listener", pk::OK, ic::CHECK); }
-        else {
-            status(tree, &format!("Active Primary Listener (1 of {} active · Duplicate listeners muted)", active.len()), pk::WARN, ic::TRIANGLE_ALERT);
-            for &other in &active[1..] {
-                ui::text(tree, body, &format!("AudioListenerDuplicate_{}", other.to_bits()), name(other), pk::MUTED, false);
-            }
-            ui::button(tree, state, body, "AudioLstSelectConflictBtn", Some(ic::LOCATE_FIXED), "Select Next Duplicate", w.min(164.0), pk::TEXT, true, false);
-        }
-        let (p, r) = actions::position(app, entity);
-        ui::text(tree, body, "AudioListenerPosition", &format!("Pos ({:.2}, {:.2}, {:.2})", p.x, p.y, p.z), pk::TEXT, true);
-        ui::text(tree, body, "AudioListenerRight", &format!("Right ({:.2}, {:.2}, {:.2})", r.x, r.y, r.z), pk::TEXT, true);
-    } else {
-        let winner = active[0];
-        let id = me_scene::scene_record_id(&app.world, winner).unwrap_or_else(|| winner.to_bits());
-        status(tree, &format!("Shadowed · '{}' (#{id}) is active earlier in hierarchy", name(winner)), pk::WARN, ic::TRIANGLE_ALERT);
-        ui::button(tree, state, body, "AudioLstSelectWinnerBtn", Some(ic::LOCATE_FIXED), "Select Active Listener", w.min(164.0), pk::TEXT, true, false);
-        ui::button(tree, state, body, "AudioLstRemoveSelfBtn", Some(ic::X), "Remove This Listener", w.min(164.0), pk::TEXT, !state.is_playing, false);
-    }
-}
-
 pub(crate) fn build_mixer(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNodeId, width: f32) {
     let body = ui::column(tree, "AudioMixerBody", width, 8.0);
     tree.add_child(parent, body);
@@ -203,7 +170,8 @@ fn number_pair(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, fields:
     for (id, label, value) in fields {
         let field = kit::row(tree, format!("{id}Row"), 24.0, 4.0, [0.0; 2]);
         if wide {
-            let caption = kit::text(tree, format!("{id}Label"), label, 11.0, pk::TEXT, FontKind::Sans, Some((w - 6.0) * 0.5 - 68.0));
+            let input_width = if actions::distance_field(id) { 80.0 } else { 64.0 };
+            let caption = kit::text(tree, format!("{id}Label"), label, 11.0, pk::TEXT, FontKind::Sans, Some((w - 6.0) * 0.5 - input_width - 4.0));
             tree.add_child(field, caption);
         } else { ui::text(tree, field, &format!("{id}Label"), label, pk::TEXT, false); }
         numeric(tree, state, field, id, &value, warning);
@@ -222,17 +190,21 @@ fn scalar(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, (slider, edi
 }
 
 fn numeric(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, id: &str, value: &str, warning: bool) {
-    let focused = state.audio.number.as_ref().is_some_and(|draft| draft.id == id);
-    let draft = if focused { &state.audio.number.as_ref().unwrap().text } else { value };
+    let distance = actions::distance_field(id);
+    let edit = state.audio.number.as_ref().filter(|draft| draft.id == id && draft.belongs_to(state));
+    let focused = edit.is_some();
+    let draft = edit.map_or(value, |draft| draft.text.as_str());
     let node = kit::search_box(tree, id, draft, "", focused, &state.ime_preedit);
     let mut style = tree.get(node).unwrap().style.clone();
-    style.width = Some(64.0);
+    style.width = Some(if distance { 80.0 } else { 64.0 });
+    if distance { style.font = FontKind::Mono; style.font_size = 11.0; style.pad = Some([5.0, 0.0, 5.0, 0.0]); }
     style.flex_grow = 0.0;
     style.flex_shrink = 0.0;
     style.border_color = if focused && !actions::valid_number(id, draft) { pk::ERR } else if warning { pk::WARN } else { style.border_color };
+    if distance && state.is_playing { style.text_color = pk::MUTED; style.hit_test_transparent = true; }
     tree.set_style(node, style);
     tree.add_child(parent, node);
-    state.audio.focus_order.borrow_mut().push(id.into());
+    if !distance || !state.is_playing { state.audio.focus_order.borrow_mut().push(id.into()); }
 }
 
 

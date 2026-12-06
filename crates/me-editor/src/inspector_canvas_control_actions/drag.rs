@@ -17,12 +17,13 @@ pub(crate) enum FieldDrag {
     ImageFill,
     UiMaskCutoff,
     SpriteMaskCutoff,
+    VirtualList(crate::inspector_virtual_list::input::Drag),
     Other(ScalarDrag),
 }
 
 impl std::fmt::Debug for FieldDrag {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self { Self::GroupAlpha => f.write_str("CanvasGroupAlphaDrag"), Self::DragDropAlpha => f.write_str("DragPreviewAlphaDrag"), Self::ImageFill => f.write_str("ImageFillAmountDrag"), Self::UiMaskCutoff => f.write_str("UiMaskCutoffDrag"), Self::SpriteMaskCutoff => f.write_str("SpriteMaskCutoffDrag"), Self::Other(drag) => drag.fmt(f) }
+        match self { Self::GroupAlpha => f.write_str("CanvasGroupAlphaDrag"), Self::DragDropAlpha => f.write_str("DragPreviewAlphaDrag"), Self::ImageFill => f.write_str("ImageFillAmountDrag"), Self::UiMaskCutoff => f.write_str("UiMaskCutoffDrag"), Self::SpriteMaskCutoff => f.write_str("SpriteMaskCutoffDrag"), Self::VirtualList(drag) => drag.fmt(f), Self::Other(drag) => drag.fmt(f) }
     }
 }
 
@@ -33,6 +34,7 @@ impl FieldDrag {
         else if name == mask::SLIDER { UiMaskCutoffDragSession::begin(state, app, rect).then_some(Self::UiMaskCutoff) }
         else if name == SPRITE_MASK_CUTOFF { CutoffDrag::begin(state, app, rect).then_some(Self::SpriteMaskCutoff) }
         else if name == fills::SLIDER { fills::begin_drag(state, app, rect).then_some(Self::ImageFill) }
+        else if crate::inspector_virtual_list::input::is_field(name) { crate::inspector_virtual_list::input::Drag::begin(name, x, state, app).map(Self::VirtualList) }
         else {
             let drag = ScalarDrag::begin(name, rect, x, state, app)?;
             if drag.is_softness() {
@@ -52,11 +54,11 @@ impl FieldDrag {
     }
 
     pub fn update(&self, x: f32, shift: bool, state: &EditorState, app: &mut App) {
-        match self { Self::GroupAlpha => AlphaDragSession::update(state, app, x), Self::DragDropAlpha => drag_drop::AlphaDrag::update(state, x), Self::ImageFill => fills::update_drag(state, app, x, shift), Self::UiMaskCutoff => UiMaskCutoffDragSession::update(state, app, x), Self::SpriteMaskCutoff => CutoffDrag::update(state, app, x), Self::Other(drag) => drag.update(x, state, app) }
+        match self { Self::GroupAlpha => AlphaDragSession::update(state, app, x), Self::DragDropAlpha => drag_drop::AlphaDrag::update(state, x), Self::ImageFill => fills::update_drag(state, app, x, shift), Self::UiMaskCutoff => UiMaskCutoffDragSession::update(state, app, x), Self::SpriteMaskCutoff => CutoffDrag::update(state, app, x), Self::VirtualList(drag) => drag.update(x, state, app), Self::Other(drag) => drag.update(x, state, app) }
     }
 
     pub fn finish(self, x: f32, shift: bool, state: &mut EditorState, app: &mut App, save: bool) {
-        match self { Self::GroupAlpha => AlphaDragSession::finish(state, app, x, save), Self::DragDropAlpha => drag_drop::AlphaDrag::finish(state, app, x, save), Self::ImageFill => fills::finish_drag(state, app, x, shift, save), Self::UiMaskCutoff => UiMaskCutoffDragSession::finish(state, app, x, save), Self::SpriteMaskCutoff => CutoffDrag::finish(state, app, x, save), Self::Other(drag) => drag.finish(x, state, app, save) }
+        match self { Self::GroupAlpha => AlphaDragSession::finish(state, app, x, save), Self::DragDropAlpha => drag_drop::AlphaDrag::finish(state, app, x, save), Self::ImageFill => fills::finish_drag(state, app, x, shift, save), Self::UiMaskCutoff => UiMaskCutoffDragSession::finish(state, app, x, save), Self::SpriteMaskCutoff => CutoffDrag::finish(state, app, x, save), Self::VirtualList(drag) => drag.finish(x, state, app, save), Self::Other(drag) => drag.finish(x, state, app, save) }
     }
 }
 

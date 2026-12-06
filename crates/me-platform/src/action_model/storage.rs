@@ -52,10 +52,14 @@ impl ActionBindings {
     pub fn load_overrides(&mut self, path: &Path) -> Result<(), ActionStorageError> {
         let bytes = read_optional(path)?;
         self.explicit.clear();
+        self.corrupt_overrides = false;
         if let Some(bytes) = bytes {
             match decode_ron::<UserInputOverrides>(&bytes) {
                 Ok(user) if user.schema_version == schema_v1() => self.apply_overrides(path, user),
-                _ => warn_once(path, "CorruptInputOverrides"),
+                _ => {
+                    self.corrupt_overrides = true;
+                    warn_once(path, "CorruptInputOverrides");
+                }
             }
         }
         if self.resolve() { warn_once(path, "InputOverrideDisplacesDefault"); }

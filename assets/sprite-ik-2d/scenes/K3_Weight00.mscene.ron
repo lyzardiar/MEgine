@@ -1,0 +1,33 @@
+(
+    schema_version: 62, name: "K3_Weight00", entities: [
+        (
+            stable_id: 1, name: "Camera", tag: "", parent_id: None, sibling_index: 1, active: true,
+            translation: (0.0, 0.0, 10.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            camera: Some((projection: Orthographic, orthographic_size: 4.5, clear_flags: SolidColor,
+                fov_y_degrees: 60.0, near: 0.1, far: 100.0, clear_color: (0.0, 0.0, 0.0, 1.0), active: true)),
+        ),
+        (
+            stable_id: 2, name: "Animation", tag: "", parent_id: None, sibling_index: 2, active: true,
+            translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            animation_player_2d: Some((
+                driver: Timeline((guid: ((217, 26, 252, 60, 58, 51, 88, 235, 176, 35, 180, 65, 226, 170, 88, 218)), path: "assets/sprite-ik-2d/Animations/ArmBend.anim2d.ron")),
+                enabled: true, play_on_awake: true, speed: 1.0, bindings: [(slot: 1, target: Entity(3))],
+            )),
+        ),
+        (
+            stable_id: 3, name: "TwoJointArm", tag: "", parent_id: None, sibling_index: 3, active: true,
+            translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            sprite: Some((sprite_guid: Some(((66, 25, 215, 33, 72, 6, 85, 127, 133, 142, 52, 69, 118, 98, 191, 160))), sprite_path: "assets/sprite-ik-2d/Sprites/TwoJointArm.png", sprite_slice_id: 5,
+                draw_mode: Simple, color: (1.0, 1.0, 1.0, 1.0), flip_x: false, sorting_layer: "Gameplay", order_in_layer: 0, light_mode: Unlit)),
+            sprite_skin_2d: Some((enabled: true, rig_guid: Some(((193, 12, 229, 159, 53, 37, 82, 27, 188, 77, 229, 249, 222, 250, 11, 114))), rig_path: "assets/sprite-ik-2d/Rigs/TwoJointArm.spriterig.ron")),
+            sprite_ik_2d: Some((enabled: true, weight: 0.0, next_solver_id: 2, solvers: [
+                (id: 1, name: "Limb IK", enabled: true, root_joint_id: 1, mid_joint_id: 2, effector: LocalOffset(offset: (1.0, 0.0)),
+                    target: Entity(4), bend_direction: CounterClockwise, mirror_mode: PreserveAnatomy, constrain_effector_rotation: false, weight: 1.0),
+            ])),
+        ),
+        (
+            stable_id: 4, name: "IkTarget", tag: "", parent_id: None, sibling_index: 4, active: true,
+            translation: (1.0, 1.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+        ),
+    ],
+)

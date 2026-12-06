@@ -208,6 +208,7 @@ pub fn populate_default_scene(app: &mut App) {
     app.world.spawn((
         SceneName("MainCamera".into()),
         Camera3D { clear_color: [0.0, 0.0, 0.0, 0.0], ..Default::default() },
+        me_audio::AudioListener::default(),
         LocalTransform::from_trs(Vec3::new(0.6, 2.2, 5.2), cam_rot, Vec3::ONE),
         WorldTransform::IDENTITY,
     ));

@@ -42,6 +42,7 @@ mod canvas_fit_scroll;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod scene_sprite_warmup;
 pub mod canvas_replay;
+pub mod canvas_virtual_list_replay;
 pub mod input_actions;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod canvas_alpha_hit_replay;
@@ -92,6 +93,10 @@ pub mod canvas_text_overflow_report;
 mod canvas_screen_tests;
 pub use canvas_projection::overlay_plane;
 pub use canvas_a11y::{CanvasA11y, CanvasA11yDispatch, CanvasA11yGate, CanvasA11yHostState, CanvasA11yPrepareError, CanvasA11yRequest, CanvasA11ySnapshot};
+mod canvas_virtual_list;
+mod canvas_virtual_list_script;
+pub use canvas_virtual_list::{CanvasVirtualListAlign, CanvasVirtualListEvent, CanvasVirtualListScroll, CanvasVirtualListState, CanvasVirtualRowControlValue, CanvasVirtualRowIdentity};
+pub use canvas_input::PressedRowIdentity;
 pub use canvas_actions::CanvasClick;
 pub use canvas_text_links::{CanvasLinkCancel, CanvasLinkCancelReason, CanvasLinkClick, CanvasRichTextPaint};
 pub use canvas_text_links_verify::verify_canvas_text_links;

@@ -26,7 +26,7 @@ pub(super) fn resolve(follow: SerializedCameraFollow2D, target: impl Fn(u64) -> 
 }
 
 pub(crate) fn reserve_missing_ids(world: &mut World, occupied: &mut HashSet<u64>) {
-    let mut query = world.query::<&CameraFollow2D>();
+    let mut query = world.query_filtered::<&CameraFollow2D, Without<crate::TransientSceneEntity>>();
     occupied.extend(query.iter(world).filter_map(|follow| match follow.target {
         RuntimeEntityBinding::Missing(id) => Some(id),
         RuntimeEntityBinding::Entity { entity, stable_id } if world.get::<LocalTransform>(entity).is_none() => Some(stable_id),
@@ -74,7 +74,7 @@ pub(crate) struct RemovedCameraFollows {
 impl RemovedCameraFollows {
     pub(crate) fn detach(world: &mut World, entity: Entity) -> Self {
         let own = world.get::<CameraFollow2D>(entity).copied();
-        let references: Vec<_> = world.query::<(Entity, &CameraFollow2D)>().iter(world).filter_map(|(owner, follow)| {
+        let references: Vec<_> = world.query_filtered::<(Entity, &CameraFollow2D), Without<crate::TransientSceneEntity>>().iter(world).filter_map(|(owner, follow)| {
             (owner != entity && matches!(follow.target, RuntimeEntityBinding::Entity { entity: target, .. } if target == entity)).then_some(owner)
         }).collect();
         let stable_id = record_id(world, entity);
@@ -106,7 +106,7 @@ impl RemovedCameraFollows {
 
 /// Assign the target's document ID before removing an entity participating in a follow binding.
 pub(crate) fn prepare_removal(world: &mut World, removed: Entity) {
-    let mut query = world.query::<(Entity, &CameraFollow2D)>();
+    let mut query = world.query_filtered::<(Entity, &CameraFollow2D), Without<crate::TransientSceneEntity>>();
     let needs_id = query.iter(world).any(|(owner, follow)| {
         matches!(follow.target, RuntimeEntityBinding::Entity { entity, .. }
             if (owner == removed || entity == removed)

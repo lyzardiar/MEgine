@@ -56,7 +56,7 @@ fn previous_archives_and_new_bindings_roundtrip() {
     assert_eq!(ron.matches("ui_drop_zone:").count(), 1);
     let authored = decode_scene_ron(&ron).unwrap();
     let bytes = binary::encode_scene_bin(&document).unwrap();
-    assert!(bytes.starts_with(b"MSCENE59"));
+    assert!(bytes.starts_with(binary::SCENE_BIN_MAGIC));
     let binary = binary::decode_scene_bin(&bytes).unwrap();
     assert_eq!(authored, binary);
     let host = binary.entities.iter().find(|row| row.stable_id == 11).unwrap();

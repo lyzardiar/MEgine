@@ -14,12 +14,13 @@ pub(super) use boundary::TooltipInput;
 impl CanvasRuntime {
     fn route_canvas_wheel(&mut self, world: &mut World, sample: CanvasWheelSample) -> CanvasWheelResult {
         if self.nav.paused { return CanvasWheelResult::default(); }
+        self.refresh_virtual_input(world);
         if self.standard.playing {
             let result = self.standard.dropdown.wheel(&self.frame, world, sample);
             let consumed = result.consumed;
             let layout_changed = self.apply_dropdown(world, result);
             if consumed { return CanvasWheelResult { consumed, layout_changed, scroll: None }; }
-            if self.pointers.get(&sample.pointer_id).is_some_and(|pointer| pointer.slider.pressed_receiver().is_some() || pointer.scrollbar.pressed_receiver().is_some()) {
+            if self.pointers.get(&sample.pointer_id).is_some_and(|pointer| pointer.pressed_row.is_none() && pointer.slider.pressed_receiver().is_some() || pointer.scrollbar.pressed_receiver().is_some()) {
                 return CanvasWheelResult { consumed: true, ..Default::default() };
             }
         }
@@ -34,13 +35,16 @@ impl CanvasRuntime {
         }
         let Some((geometry, lines)) = canvas_scroll::wheel_target(&self.frame, world, hit.entity, sample) else { return CanvasWheelResult::default(); };
         let view = self.frame.view().unwrap();
-        if self.drag_drop.active(sample.pointer_id).is_none() && let Some(pointer) = self.pointers.get_mut(&sample.pointer_id) && pointer.left_down && !pointer.scroll.consumes_pointer() {
+        let before = self.viewport_scrollbar_sample(world, geometry.target.receiver.entity);
+        let layout_changed = geometry.wheel(world, &mut self.frame.fitted_scrolls, lines);
+        if layout_changed && let Some(owner) = self.virtual_list_owner_for_scroll(geometry.target.receiver.entity) {
+            self.cancel_virtual_list_presses(owner, CanvasCancelReason::Wheel);
+        }
+        if self.drag_drop.active(sample.pointer_id).is_none() && let Some(pointer) = self.pointers.get_mut(&sample.pointer_id) && pointer.left_down && pointer.pressed_row.is_none() && !pointer.scroll.consumes_pointer() {
             let cancel = CanvasPointerSample { pointer_id: sample.pointer_id, action: PointerAction::Cancel, position: Some(sample.position), time: sample.time };
             self.cancels.extend(pointer.cancel_child(view.id, cancel, CanvasCancelReason::Wheel));
             pointer.scroll = ScrollGesture::Suppressed;
         }
-        let before = self.viewport_scrollbar_sample(world, geometry.target.receiver.entity);
-        let layout_changed = geometry.wheel(world, &mut self.frame.fitted_scrolls, lines);
         if layout_changed { self.relayout(world, view); }
         let scroll = self.store_scroll_position(world, geometry.target.receiver.entity);
         if layout_changed { self.finish_viewport_scrollbar_sample(world, before, CanvasScrollbarChangeSource::ViewportWheel); }

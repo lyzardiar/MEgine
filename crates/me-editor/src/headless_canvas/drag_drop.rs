@@ -15,6 +15,7 @@ use winit::keyboard::{KeyCode, ModifiersState};
 const FLAG: &str = "--verify-canvas-drag-drop";
 const WORKER: &str = "--verify-canvas-drag-drop-worker";
 const MINIMAL: &str = "--canvas-drag-drop-minimal";
+const DD01_ONLY: &str = "--canvas-drag-drop-dd01-only";
 const PACK: &str = "assets/canvas-drag-drop";
 const MAIN: &str = "assets/canvas-drag-drop/scenes/Main.mscene.ron";
 const POTION: &str = "Source_Potion";
@@ -39,7 +40,9 @@ fn run(args: &[String]) -> VerifyResult {
     fs::create_dir_all(out)?;
     let out = Path::new(out).canonicalize()?;
     let minimal = args.iter().any(|arg| arg == MINIMAL);
-    if args[index] == WORKER { return verify(&out, minimal); }
+    let dd01_only = args.iter().any(|arg| arg == DD01_ONLY);
+    ensure(!(minimal && dd01_only), format!("{MINIMAL} and {DD01_ONLY} are mutually exclusive"))?;
+    if args[index] == WORKER { return verify(&out, minimal, dd01_only); }
 
     // The shared Player/Editor CanvasTrace writer emits to stdout. Capture that
     // stream at the process boundary so comparisons use the same formatter.
@@ -51,6 +54,7 @@ fn run(args: &[String]) -> VerifyResult {
     }
     worker.arg("--nographics").arg(WORKER).arg(&out);
     if minimal { worker.arg(MINIMAL); }
+    if dd01_only { worker.arg(DD01_ONLY); }
     let result = worker.output()?;
     fs::write(out.join("editor.log"), &result.stdout)?;
     fs::write(out.join("editor.stderr.log"), &result.stderr)?;
@@ -60,12 +64,13 @@ fn run(args: &[String]) -> VerifyResult {
         eprint!("{}", String::from_utf8_lossy(&result.stderr));
         return Err(format!("offscreen worker exited {}; see {}", result.status, out.join("editor.log").display()).into());
     }
-    truth::verify_traces(&traces, minimal)?;
-    println!("Canvas drag/drop Editor PASS ({}) at {}", if minimal { "programmatic minimum" } else { "DD-01..DD-07, dual-resolution Editor trace" }, out.display());
+    truth::verify_traces(&traces, minimal, dd01_only)?;
+    let label = if minimal { "programmatic minimum" } else if dd01_only { "DD-01, dual-resolution Editor trace" } else { "DD-01..DD-07, dual-resolution Editor trace" };
+    println!("Canvas drag/drop Editor PASS ({label}) at {}", out.display());
     Ok(())
 }
 
-fn verify(out: &Path, minimal: bool) -> VerifyResult {
+fn verify(out: &Path, minimal: bool, dd01_only: bool) -> VerifyResult {
     let project = out.join("project");
     fs::create_dir_all(project.join("assets"))?;
     if !minimal {
@@ -77,10 +82,11 @@ fn verify(out: &Path, minimal: bool) -> VerifyResult {
     editor.app.world.insert_resource(crate::game_input::GameViewportMetrics { texture_limit, dpi_scale: 1.0 });
     editor.app.world.resource_mut::<me_render::RenderPipelineAsset>().render_scale = 1.0;
     editor.state.scene_is_2d = true;
-    authoring(&mut editor)?;
+    if !dd01_only { authoring(&mut editor)?; }
     if minimal { return minimal_replay(&mut editor, &project); }
+    let cases = if dd01_only { &CASES[..1] } else { &CASES };
     for (label, size) in [("720p", WIDE), ("540p", SMALL)] {
-        for case in CASES {
+        for &case in cases {
             let name = format!("{case}-{label}");
             let script = load_event_script(&project.join(PACK).join(format!("repros/{name}.ron")))?;
             ensure(!script.is_empty(), format!("{name} has no replay frames"))?;
@@ -88,6 +94,7 @@ fn verify(out: &Path, minimal: bool) -> VerifyResult {
             replay::run(&mut editor, size, &name, script, case == "dd05")?;
         }
     }
+    if dd01_only { return Ok(()); }
     replay::cancellation_inputs(&mut editor)?;
     archive_and_stop(&mut editor, &project, out)
 }
