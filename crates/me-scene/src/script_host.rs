@@ -113,6 +113,35 @@ mod tests {
 }
 
 impl ScriptHostAdapter for SceneScriptHost {
+    fn navigation_mesh(&self, world: &World) -> Option<std::sync::Arc<me_nav::NavMesh3D>> {
+        world.get_resource::<crate::NavMeshRegistry3D>()?.loaded_mesh.clone()
+    }
+
+    fn navigation_agent(&self, world: &World, entity: Entity) -> Option<me_script::ScriptAgentStatus3D> {
+        let agent = world.get::<crate::NavAgent3D>(entity)?;
+        let runtime = world.get::<crate::NavAgentRuntime3D>(entity);
+        let mut status = me_script::ScriptAgentStatus3D { enabled: agent.enabled, state: crate::AgentState::Stopped, path_status: None,
+            has_path: false, velocity: [0.0; 3], speed: 0.0, remaining_distance: 0.0, destination: None, waypoint_count: 0, current_waypoint_index: 0 };
+        if let Some(runtime) = runtime {
+            status.state = runtime.state;
+            status.path_status = runtime.last_path_status;
+            status.has_path = !runtime.waypoints.is_empty();
+            status.velocity = runtime.velocity.to_array();
+            status.speed = runtime.current_speed;
+            status.remaining_distance = runtime.remaining_distance;
+            status.destination = runtime.destination.map(|goal| goal.to_array());
+            status.waypoint_count = runtime.waypoints.len() as u32;
+            status.current_waypoint_index = if status.has_path { (runtime.current_segment + 1).min(runtime.waypoints.len() - 1) as u32 } else { 0 };
+        }
+        Some(status)
+    }
+
+    fn prepare_navigation_3d(&self, world: &mut World, project: &std::path::Path, editor: bool) {
+        crate::navigation::begin_navigation_play(world, project, editor);
+    }
+
+    fn teardown_navigation_3d(&self, world: &mut World) { crate::navigation::end_navigation_play(world); }
+
     fn virtual_list_count(&self, world: &World, list: Entity) -> Option<usize> { virtual_list::count(world, list) }
     fn virtual_list_keys(&self, world: &World, list: Entity) -> Option<std::collections::HashSet<String>> { virtual_list::keys(world, list) }
     fn virtual_row_identity(&self, world: &World, target: Entity) -> Option<me_script::virtual_list_api::ScriptVirtualRowIdentity> { virtual_list::identity(world, target) }
@@ -361,6 +390,8 @@ impl ScriptHostAdapter for SceneScriptHost {
     fn apply_runtime_command(&self, world: &mut World, entity: Entity, command: ScriptRuntimeCommand) {
         use ScriptRuntimeCommand::*;
         match command {
+            SetAgentDestination3D { goal, options } => crate::set_agent_destination_3d(world, entity, me_base::Vec3::from_array(goal), options),
+            StopAgent3D => crate::stop_nav_agent_3d(world, entity),
             CameraFollow(command) => crate::camera_follow_2d::apply_script_command(world, entity, command),
             CollisionMask3D(mask) => physics_3d::set_mask(world, entity, mask),
             Joint3D(command) => joints_3d::apply(world, entity, command),

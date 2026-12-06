@@ -7,7 +7,7 @@ use super::{Editor, Result, camera_stack_probe::{game_slot, start_game}, require
 use me_asset::{AssetMeta, ImporterKind, RenderTextureAssetIndex, RenderTextureRef};
 use me_ecs::{Entity, SceneRecordId};
 use me_gpu::{GpuDevice, GpuDeviceConfig, wgpu};
-use me_render::{Camera3D, RenderTextureFrameState, RenderTextureStatus, frame_debugger::PreviewOptions};
+use me_render::{Camera3D, RenderTextureFrameState, RenderTextureStatus, frame_debugger::{FrozenFrameSession, PreviewOptions}};
 use me_scene::{TransactionLog, UiImage};
 use std::{fs, future::Future, path::Path, task::{Context, Poll, Waker}};
 
@@ -20,7 +20,7 @@ pub(super) fn run_if_requested(args: &[String]) -> Option<Result> {
     Some((|| {
         require(args.iter().any(|arg| arg == "--nographics"), format!("{FLAG} requires --nographics"))?;
         let Some([project, state, width, height, out]) = args.get(index + 1..index + 6) else {
-            return Err(format!("expected {FLAG} <project> <state> <width> <height> <output directory>").into());
+            return Err(format!("expected {FLAG} <project> <state|Pool-And-Replay> <width> <height> <output directory>").into());
         };
         me_base::init_telemetry(false);
         run(Path::new(project), state, [width.parse()?, height.parse()?], Path::new(out))
@@ -29,20 +29,51 @@ pub(super) fn run_if_requested(args: &[String]) -> Option<Result> {
 
 pub(crate) fn run(project: &Path, variant: &str, size: [u32; 2], output: &Path) -> Result {
     let suite = match variant {
-        "S1-A" | "S1-B" | "S1-Stop" | "Sprite-Restore" => "isolation",
-        "S2-1" | "S2-2" | "S2-3" | "S2-4" | "S2-5" => "feedback",
+        "Pool-And-Replay" => None,
+        "S1-A" | "S1-B" | "S1-Stop" | "Sprite-Restore" => Some("isolation"),
+        "S2-1" | "S2-2" | "S2-3" | "S2-4" | "S2-5" => Some("feedback"),
         _ => return Err(format!("unknown render texture fixture state {variant}").into()),
     };
-    let truth = pixels::Truth::load(&project.join(ROOT).join("pixel-probes.json"), size)?;
+    let project = std::path::absolute(project)?;
     let gpu = GpuDevice::new_headless(GpuDeviceConfig::default())?;
     let validation = gpu.device.push_error_scope(wgpu::ErrorFilter::Validation);
-    let result = run_scoped(&mut Editor::new(gpu.clone(), std::path::absolute(project)?), suite, variant, size, &truth, output);
+    let result = if let Some(suite) = suite {
+        pixels::Truth::load(&project.join(ROOT).join("pixel-probes.json"), size)
+            .and_then(|truth| run_scoped(&mut Editor::new(gpu.clone(), project), suite, variant, size, &truth, output))
+    } else {
+        verify_pool_and_replay(&mut Editor::new(gpu.clone(), project), size, output)
+    };
     gpu.device.poll(wgpu::PollType::wait_indefinitely())?;
     match std::pin::pin!(validation.pop()).poll(&mut Context::from_waker(Waker::noop())) {
         Poll::Ready(None) => result,
         Poll::Ready(Some(error)) => Err(format!("WGPU validation failed for {variant}: {error}").into()),
         Poll::Pending => Err("WGPU validation scope did not resolve".into()),
     }
+}
+
+fn verify_pool_and_replay(editor: &mut Editor, size: [u32; 2], output: &Path) -> Result {
+    const NAME: &str = "MiniMap256";
+    fs::create_dir_all(output)?;
+    let usage = |editor: &Editor| editor.compositor.scene_renderer.render_texture_pool_usage();
+    let before_scan = usage(editor);
+    let index = RenderTextureAssetIndex::scan(&editor.state.project_root)?;
+    let guid = index.resolve_identifier(NAME)?.guid;
+    let after_scan = usage(editor);
+
+    editor.load(&format!("{ROOT}/IsolationAndResize.mscene.ron"))?;
+    editor.app.world.resource_mut::<me_render::RenderPipelineAsset>().render_scale = 1.0;
+    let (slot, _) = game_slot(editor, size);
+    editor.compositor.capture_game(&mut editor.app, &mut editor.state, slot)?;
+    let bound = usage(editor);
+    let adapter = editor.gpu.adapter.get_info();
+    let sample = |(resident_bytes, slots): (u64, usize)| serde_json::json!({"resident_bytes": resident_bytes, "slots": slots});
+    fs::write(output.join("pool-usage.json"), serde_json::to_vec_pretty(&serde_json::json!({
+        "adapter": adapter.name, "backend": format!("{:?}", adapter.backend), "descriptor": NAME, "viewport": size,
+        "before_scan": sample(before_scan), "after_scan": sample(after_scan), "bound": sample(bound),
+    }))?)?;
+    require(before_scan == (0, 0) && after_scan == (0, 0) && bound.0 > 0 && bound.1 > 0,
+        format!("Render Texture pool usage in (bytes, slots): before scan {before_scan:?}, after scan {after_scan:?}, bound {bound:?}"))?;
+    verify_frozen(editor, slot, NAME, guid, false, output)
 }
 
 fn run_scoped(editor: &mut Editor, suite: &str, variant: &str, size: [u32; 2], truth: &pixels::Truth, output: &Path) -> Result {
@@ -282,8 +313,28 @@ fn verify_frozen(editor: &mut Editor, slot: me_ui::UiRect, name: &str, guid: me_
         "Frame Debugger missing auxiliary depth attachment")?;
     let step = producer.event_range.0 as usize;
     write_ron(&output.join("report.ron"), report)?;
+    let attachment = output.join("attachment.png");
+    require(replay_attachment(editor, &mut frozen, step, &attachment)? == size, "auxiliary replay readback has the wrong dimensions")?;
+    let last = frozen.last_step() as usize;
+    let invalid_step = last + 1;
+    let invalid_attachment = output.join("out-of-range.png");
+    let Err(error) = replay_attachment(editor, &mut frozen, invalid_step, &invalid_attachment) else {
+        return Err(format!("Frame Debugger unexpectedly replayed step {invalid_step}").into());
+    };
+    let expected = format!("Frame Debugger replay step {invalid_step} is outside 0..={last}");
+    let invalid_attachment_exists = invalid_attachment.try_exists()?;
+    fs::write(output.join("replay-steps.json"), serde_json::to_vec_pretty(&serde_json::json!({
+        "valid_step": step, "valid_attachment": "attachment.png", "attachment_size": size, "last_step": last,
+        "invalid_step": invalid_step, "error": error.to_string(), "invalid_attachment_exists": invalid_attachment_exists,
+    }))?)?;
+    require(error.to_string() == expected && !invalid_attachment_exists,
+        format!("invalid replay expected '{expected}' and no attachment, got '{error}', attachment exists: {invalid_attachment_exists}"))
+}
+
+fn replay_attachment(editor: &mut Editor, frozen: &mut FrozenFrameSession, step: usize, path: &Path) -> super::Result<[u32; 2]> {
     let view = frozen.replay(&editor.gpu, &mut editor.compositor.scene_renderer, None, step, PreviewOptions::default())?;
-    let preview = frozen.preview().read_rgba8(&editor.gpu)?;
-    require([view.texture().width(), view.texture().height()] == size && preview.len() == (size[0] * size[1] * 4) as usize,
-        "auxiliary replay readback has the wrong dimensions")
+    let size = [view.texture().width(), view.texture().height()];
+    let rgba = frozen.preview().read_rgba8(&editor.gpu)?;
+    image::save_buffer(path, &rgba, size[0], size[1], image::ColorType::Rgba8)?;
+    Ok(size)
 }

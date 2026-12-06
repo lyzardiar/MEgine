@@ -35,6 +35,7 @@ impl GameFrame {
             .add_plugin(me_script::ScriptPlugin).add_plugin(GameUiBridgePlugin)
             .add_plugin(me_scene::animation_2d::AnimationPlugin2D)
             .add_plugin(me_scene::camera_follow_2d::CameraFollow2DPlugin)
+            .add_plugin(me_scene::NavigationPlugin3D)
             .add_plugin(me_anim::AnimPlugin).add_plugin(me_scene::SceneParticlePlugin2D);
         me_scene::restore_scene_from_vfs(&mut app.world, &vfs, scene_path)
             .map_err(|error| BootFailure::new("SceneLoadFailed", "scene_restore", error.to_string()).asset(scene_path))?;

@@ -75,6 +75,7 @@ pub enum ColliderShape2D {
     CapsuleY { half_height: f32, radius: f32 },
     CapsuleX { half_height: f32, radius: f32 },
     Polygon { vertices: Vec<[f32; 2]> },
+    Edge { vertices: Vec<[f32; 2]> },
 }
 
 impl Default for ColliderShape2D {
@@ -91,6 +92,7 @@ impl ColliderShape2D {
             Self::Ball { radius } => size(radius),
             Self::CapsuleY { half_height, radius } | Self::CapsuleX { half_height, radius } => half_height.is_finite() && half_height >= 0.0 && size(radius),
             Self::Polygon { ref vertices } => crate::polygon2d::validate_polygon(vertices).is_ok(),
+            Self::Edge { ref vertices } => crate::edge2d::validate_edge(vertices).is_ok(),
         }
     }
 
@@ -100,13 +102,13 @@ impl ColliderShape2D {
             (Self::Ball { radius: a }, Self::Ball { radius: b }) => same_dimension(*a, *b),
             (Self::CapsuleY { half_height: ah, radius: ar }, Self::CapsuleY { half_height: bh, radius: br })
             | (Self::CapsuleX { half_height: ah, radius: ar }, Self::CapsuleX { half_height: bh, radius: br }) => same_dimension(*ah, *bh) && same_dimension(*ar, *br),
-            (Self::Polygon { vertices: a }, Self::Polygon { vertices: b }) => a == b,
+            (Self::Polygon { vertices: a }, Self::Polygon { vertices: b }) | (Self::Edge { vertices: a }, Self::Edge { vertices: b }) => a == b,
             _ => false,
         }
     }
 
     pub(crate) fn scaled(&self, scale: Vec2) -> Option<Self> {
-        if matches!(self, Self::Polygon { .. }) || !self.is_valid() {
+        if matches!(self, Self::Polygon { .. } | Self::Edge { .. }) || !self.is_valid() {
             return None;
         }
         let result = match *self {
@@ -114,14 +116,14 @@ impl ColliderShape2D {
             Self::Ball { radius } => Self::Ball { radius: radius * scale.max_element() },
             Self::CapsuleY { half_height, radius } => Self::CapsuleY { half_height: half_height * scale.y, radius: radius * scale.x },
             Self::CapsuleX { half_height, radius } => Self::CapsuleX { half_height: half_height * scale.x, radius: radius * scale.y },
-            Self::Polygon { .. } => return None,
+            Self::Polygon { .. } | Self::Edge { .. } => return None,
         };
         let positive = |value: f32| value.is_finite() && value > 0.0;
         let finite = match result {
             Self::Cuboid { half_extents } => half_extents.into_iter().all(positive),
             Self::Ball { radius } => positive(radius),
             Self::CapsuleY { half_height, radius } | Self::CapsuleX { half_height, radius } => half_height.is_finite() && positive(radius),
-            Self::Polygon { .. } => return None,
+            Self::Polygon { .. } | Self::Edge { .. } => return None,
         };
         finite.then_some(result)
     }

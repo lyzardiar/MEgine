@@ -15,6 +15,7 @@ use reverse::{apply_inverse_op, rebind_entity, restored_stable_ids, reverse_ops}
 #[path = "particle_2d_transaction.rs"] mod particle_2d_transaction;
 pub use particle_2d_transaction::ParticleEdit;
 mod particle_3d;
+mod nav_3d;
 #[path = "trail_2d_transaction.rs"]
 mod trail_2d_transaction;
 pub use trail_2d_transaction::TrailEdit;
@@ -82,7 +83,7 @@ use removed_entity::RemovedEntity;
 use crate::joint_bindings;
 use crate::record_keys::{SceneRecordId, record_id, restore_spawned_document_ids};
 use crate::{CanvasBindingError, CanvasBindingSlot, RuntimeCanvasEntityBinding, SceneName, SceneTag, SerializedSpriteSkin2D};
-use tilemap_transaction::{PatchEffects, PatchPreview, entity_from_bits};
+use tilemap_transaction::{PatchEffects, PatchPreview, entity_from_bits, get_grid, get_tilemap};
 use bevy_ecs::prelude::*;
 use me_base::{Quat, Vec3};
 use me_ecs::{LocalTransform, ParentEntity, WorldTransform};
@@ -216,6 +217,8 @@ pub enum SceneOp {
     #[serde(skip)]
     EditParticle2D { entity_bits: u64, edit: ParticleEdit },
     SetParticle3D { entity_bits: u64, settings: Option<Box<me_vfx::ParticleSystem3D>> },
+    SetNavMeshSurface3D { entity_bits: u64, surface: Option<crate::NavMeshSurface3D> },
+    SetNavAgent3D { entity_bits: u64, agent: Option<crate::NavAgent3D> },
     #[serde(skip)]
     EditTrail2D { entity_bits: u64, edit: TrailEdit },
     #[serde(skip)]
@@ -371,6 +374,8 @@ enum InverseOp {
     RestorePrefabInstance(Box<prefab_transaction::PrefabInstanceBefore>),
     RestoreParticle(Entity, Option<Box<me_vfx::ParticleSystem2D>>),
     RestoreParticle3D(Entity, Option<Box<me_vfx::ParticleSystem3D>>),
+    RestoreNavMeshSurface3D(Entity, Option<crate::NavMeshSurface3D>),
+    RestoreNavAgent3D(Entity, Option<crate::NavAgent3D>),
     RestoreTrail(Entity, Option<Box<me_render::TrailRenderer2D>>),
     RestoreLineRenderer2D(Entity, Option<Box<me_render::LineRenderer2D>>),
     RestoreCanvasComponent(Entity, Box<CanvasComponentEdit>, canvas_transaction::AddedDependency),
@@ -656,16 +661,6 @@ fn preflight_mixed_patches(world: &World, ops: &[SceneOp], replay: bool) -> Resu
     Ok(())
 }
 
-fn get_grid(world: &World, entity: Entity) -> Result<Grid2D, TxError> {
-    let live = world.get_entity(entity).map_err(|_| TxError::UnknownEntity(entity.to_bits()))?;
-    live.get::<Grid2D>().copied().ok_or_else(|| tilemap_transaction::invalid(entity, "missing Grid2D"))
-}
-
-fn get_tilemap(world: &World, entity: Entity) -> Result<&Tilemap, TxError> {
-    let live = world.get_entity(entity).map_err(|_| TxError::UnknownEntity(entity.to_bits()))?;
-    world.get::<Tilemap>(live.id()).ok_or_else(|| tilemap_transaction::invalid(entity, "missing Tilemap"))
-}
-
 fn apply_single_op(
     world: &mut World,
     op: &SceneOp,
@@ -736,6 +731,8 @@ fn apply_single_op(
         SceneOp::SpawnParticle2D { local, sibling_index } => Ok(particle_2d_transaction::spawn(world, *local, *sibling_index, spawned)),
         SceneOp::EditParticle2D { entity_bits, edit } => particle_2d_transaction::apply(world, *entity_bits, edit),
         SceneOp::SetParticle3D { entity_bits, settings } => particle_3d::apply(world, *entity_bits, settings.as_deref()),
+        SceneOp::SetNavMeshSurface3D { entity_bits, surface } => nav_3d::apply_surface(world, *entity_bits, surface),
+        SceneOp::SetNavAgent3D { entity_bits, agent } => nav_3d::apply_agent(world, *entity_bits, *agent),
         SceneOp::EditTrail2D { entity_bits, edit } => trail_2d_transaction::apply(world, *entity_bits, edit),
         SceneOp::SetLineRenderer2D { entity_bits, value } => {
             let entity = validate_line_renderer_2d(world, *entity_bits, value.as_deref())?;

@@ -71,6 +71,8 @@ mod headless_lighting_2d;
 mod headless_sprite_normal_2d;
 mod headless_physics_3d;
 mod headless_polygon_collider_2d;
+mod edge_collider_2d_verification_args;
+mod headless_edge_collider_2d;
 mod headless_composite_collider_2d;
 mod headless_area_force_2d;
 mod headless_box_cast_2d;
@@ -758,6 +760,10 @@ fn main() {
     }
     if let Some(result) = headless_polygon_collider_2d::run_if_requested(&args) {
         if let Err(error) = result { eprintln!("Polygon Scene verification failed: {error}"); std::process::exit(1); }
+        return;
+    }
+    if let Some(result) = headless_edge_collider_2d::run_if_requested(&args_os) {
+        if let Err(error) = result { eprintln!("Edge Collider 2D verification failed: {error}"); std::process::exit(1); }
         return;
     }
     if let Some(result) = headless_joints_3d::run_if_requested(&args).or_else(|| headless_physics_3d::run_if_requested(&args)) {

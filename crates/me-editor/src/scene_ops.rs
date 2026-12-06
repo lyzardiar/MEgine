@@ -241,7 +241,6 @@ impl EditorState {
         crate::inspector_skin2d::swap::observe(self, app);
         self.log("INFO", format!("Stepped 1 frame ({:.2} ms, step #{})", step_dt * 1000.0, self.play_step_count));
     }
-
     pub fn exit_play_mode(&mut self, app: &mut App) -> f64 {
         crate::canvas_layout_actions::aspect::cancel_ratio(self);
         if crate::canvas_layout_actions::aspect::picked(self) { self.close_menus(); }
@@ -283,6 +282,7 @@ impl EditorState {
                 authored_ids.into_iter().filter_map(|(bits, id)| restored.get(&id).map(|&entity| (bits, entity))).collect()
             })
             .unwrap_or_else(|| { reset_physics_worlds(app); Default::default() });
+        me_scene::rebind_navmesh_editor_surface_3d(&mut app.world);
         if let Some(mut transactions) = self.edit_transactions.take() {
             transactions.rebind_scene_entities(&id_map);
             app.world.insert_resource(transactions);
