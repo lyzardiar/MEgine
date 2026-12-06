@@ -118,7 +118,7 @@ impl EditorInputController {
                 }
             }
         }
-        if pressed && code == Some(KeyCode::Escape) && matches!(self.active_drag, Some(crate::controls::ActiveDrag::Slider { ref id, .. }) if id.starts_with("MixerFader_")) {
+        if pressed && code == Some(KeyCode::Escape) && matches!(self.active_drag, Some(crate::controls::ActiveDrag::Slider { ref id, .. }) if crate::audio_mixer_reverb::mixer_slider(id)) {
             state.mixer.finish_drag(true, app, state.is_playing);
             self.active_drag = None;
             return;

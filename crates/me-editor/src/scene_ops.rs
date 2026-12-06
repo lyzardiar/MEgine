@@ -257,7 +257,7 @@ impl EditorState {
         audio::input::cancel_drag(self, app);
         self.audio.number = None;
         audio::importer::invalidate_preview(self, app);
-        audio::lifecycle(app, Lifecycle::ExitPlay);
+        audio::production::exit_play(self, app);
         me_scene::animation_2d::AnimationRuntime2D::report_event_summary(&app.world);
         me_scene::scene_switch::unload_additive_for_stop(&mut app.world);
         me_script::end_play_session(&mut app.world);

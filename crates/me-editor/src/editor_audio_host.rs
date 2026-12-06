@@ -30,8 +30,15 @@ pub(crate) fn enter_play(state: &mut crate::state::EditorState, app: &mut App) {
     super::lifecycle(app, Lifecycle::GameMute(state.game_mute_audio));
     for error in prepare_play(app, &state.project_root) { state.log("WARN", error); }
     state.mixer.finish_drag(false, app, false);
+    crate::audio_mixer_reverb::mode_changed(state);
     if let Err(error) = state.mixer.sync(app) { state.log("WARN", error); }
     super::lifecycle(app, Lifecycle::EnterPlay);
+}
+
+pub(crate) fn exit_play(state: &mut crate::state::EditorState, app: &mut App) {
+    state.mixer.finish_drag(true, app, true);
+    crate::audio_mixer_reverb::mode_changed(state);
+    super::lifecycle(app, Lifecycle::ExitPlay);
 }
 
 fn prepare_play(app: &mut App, root: &Path) -> Vec<String> {

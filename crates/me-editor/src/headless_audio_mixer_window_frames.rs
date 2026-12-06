@@ -15,13 +15,18 @@ pub(super) struct WindowFrames {
     gpu: Arc<GpuDevice>,
     compositor: Option<EditorCompositor>,
     evidence: Vec<Value>,
+    directory: &'static str,
 }
 
 impl WindowFrames {
     pub(super) fn new(output: &Path) -> Result<Self> {
+        Self::for_directory(output, DIRECTORY)
+    }
+
+    pub(super) fn for_directory(output: &Path, directory: &'static str) -> Result<Self> {
         let stage = StagingDir::new(output).map_err(err)?;
         let gpu = GpuDevice::new_headless(GpuDeviceConfig::default()).map_err(err)?;
-        Ok(Self { stage, gpu, compositor: None, evidence: Vec::new() })
+        Ok(Self { stage, gpu, compositor: None, evidence: Vec::new(), directory })
     }
 
     pub(super) fn save(&mut self, editor: &Editor, tree: &UiTree, name: &str) -> Result {
@@ -34,13 +39,13 @@ impl WindowFrames {
         compositor.render_frame(&[], crate::overlay_cfg(&editor.app, &editor.state), false, &paint, &target.view, size);
         let rgba = target.readback_rgba8(&self.gpu).map_err(err)?;
         image::save_buffer(self.stage.path().join(name), &rgba, size[0], size[1], image::ColorType::Rgba8).map_err(err)?;
-        self.evidence.push(json!({"path": format!("{DIRECTORY}/{name}"), "width": size[0], "height": size[1]}));
+        self.evidence.push(json!({"path": format!("{}/{name}", self.directory), "width": size[0], "height": size[1]}));
         if glyphs > 0 { self.evidence.last_mut().unwrap()["unclipped_glyph_quads"] = json!(glyphs); }
         Ok(())
     }
 
     pub(super) fn publish(self, output: &Path) -> Result<Value> {
-        self.stage.publish(&output.join(DIRECTORY)).map_err(err)?;
+        self.stage.publish(&output.join(self.directory)).map_err(err)?;
         Ok(json!(self.evidence))
     }
 }

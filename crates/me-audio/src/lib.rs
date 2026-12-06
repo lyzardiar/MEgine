@@ -25,7 +25,7 @@ pub use mixer_graph::AudioDeviceStatus;
 pub use mixer_snapshot::MixerCurve;
 pub use residency::AudioFileClip;
 pub use listener::{ListenerCandidate, ListenerFrame, listener_pose, resolve_active_listener};
-pub use scene::{AudioPlugin, AudioVoiceCommand, ListenerTelemetry, begin_play_session, end_play_session, stop_all_scene_voices, sync_audio_sources_system};
+pub use scene::{AudioPlugin, AudioVoiceCommand, ExternalHeadlessAudioClock, ListenerTelemetry, begin_play_session, end_play_session, stop_all_scene_voices, sync_audio_sources_system};
 pub use streaming::{COMPRESSED_SLOT_BUDGET_BYTES, STREAM_CHUNK_FRAMES, STREAM_POOL_BUDGET_BYTES, STREAM_READAHEAD_BYTES, STREAM_RING_CAPACITY_FRAMES, STREAM_SLOT_BUDGET_BYTES, STREAM_VOICE_LIMIT};
 pub use voice::{AudioEngine, AudioStats, VOICE_LIMIT};
 
