@@ -13,10 +13,12 @@
 | --- | --- | --- |
 | `rustfmt --edition 2024 --config skip_children=true --emit stdout <改动的 Rust 源码>` | 语法解析通过，未改格式 | 0 |
 | `git diff --check` | 通过 | 0 |
-| `cargo check -p me-ui-bridge --message-format=short` | 受管队列已接收，结果待补 | 待返回 |
-| `cargo test -q -p me-ui-bridge --test canvas_event_trigger event_trigger_committed_route` | 受管队列已接收，结果待补 | 待返回 |
+| `cargo check -p me-ui-bridge --message-format=short` | 复查通过。`canvas_virtual_list_script.rs` 有既有未使用导入警告 | 0 |
+| `cargo test -q -p me-ui-bridge --test canvas_event_trigger event_trigger_committed_route` | 1 通过，0 失败。核对 ET-01～05、ET-07 和 ET-08 的共享运行时断言 | 0 |
 
-单包检查使用主工作区共享 `target/`。场景组件与定槽调用依赖并行子任务，局部验证采用这两项接口的工作树快照，候选提交仅包含本单文件。命令行证据目录为 `tmp/docs-artifacts/subtask_4026f47f/`。
+单包检查使用主工作区共享 `target/`。场景组件与定槽调用依赖并行子任务，局部验证采用这两项接口的工作树快照，候选提交仅包含本单文件。局部依赖快照清单位于 `tmp/docs-artifacts/subtask_4026f47f/dependency-overlay.json`。
+
+首次快检命中缺少定槽接口的缓存产物，报 `E0432`，退出码 `101`。首次定向测试执行了 1 项，在 ET-04 的 Enter 提交断言失败，退出码 `101`。夹具在最后一次鼠标 Release 与 Enter Down 之间增加空闲导航帧，沿用同帧重复激活保护。补测排队后再次命中缺少接口的依赖产物，退出码 `1`。重新触发 Cargo 对临时依赖源码的检查后复测通过。验证结束后核对并清理了全部 74 个临时覆盖文件。
 
 ## 待批次验证
 

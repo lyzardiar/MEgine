@@ -242,6 +242,8 @@ fn builtin_and_navigation(project: &Project) {
     f.pointer(PointerAction::Move, C);
     f.click(C);
     f.click(C);
+    // Commit the pointer frame before testing a separate keyboard activation.
+    f.nav(CanvasNavInput::default());
     f.nav(CanvasNavInput { keys_down: vec![KeyCode::Enter], keys_just_pressed: vec![KeyCode::Enter], ..Default::default() });
     f.nav(CanvasNavInput { keys_just_released: vec![KeyCode::Enter], ..Default::default() });
     f.pointer(PointerAction::Move, B);
