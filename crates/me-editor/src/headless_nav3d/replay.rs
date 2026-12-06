@@ -8,23 +8,40 @@ pub(super) fn verify(editor: &mut Editor, output: &Path, mut capture: Option<Cap
     require(editor.registry().status == Asset::Ready, "fixture's committed navigation asset is not Ready")?;
     let original_binary = fs::read(editor.state.project_root.join(MESH))?;
     let original_meta = fs::read(editor.state.project_root.join(SIDE))?;
-    let result = (|| {
-        authoring(editor)?;
-        paths(editor)?;
-        play(editor, output, capture.as_mut())?;
-        partial_play(editor)?;
-        faults(editor)?;
-        if let Some(capture) = &mut capture { capture.verify(editor, output)?; }
+    let root = editor.state.project_root.clone();
+    let mut failures = Vec::new();
+    let mut section = |name: &str, editor: &mut Editor, result: Result| -> Result {
+        if let Err(error) = result {
+            eprintln!("{name}: {error}");
+            failures.push(format!("{name}: {error}"));
+            fs::write(root.join(MESH), &original_binary)?;
+            *editor = Editor::open(&root)?;
+        }
         Ok(())
-    })();
-    fs::write(editor.state.project_root.join(MESH), original_binary)?;
-    require(fs::read(editor.state.project_root.join(SIDE))? == original_meta, "rebake changed the fixture's original sidecar bytes")?;
-    result
+    };
+    let result = authoring(editor);
+    section("Authoring", editor, result)?;
+    let result = paths(editor);
+    section("Paths", editor, result)?;
+    if let Some(capture) = &mut capture {
+        let result = capture.verify(editor, output);
+        section("Viewport isolation", editor, result)?;
+    }
+    let result = play(editor, output, capture.as_mut());
+    section("Play", editor, result)?;
+    let result = partial_play(editor);
+    section("Partial path Play", editor, result)?;
+    let result = faults(editor);
+    section("Asset faults", editor, result)?;
+    fs::write(root.join(MESH), original_binary)?;
+    require(fs::read(root.join(SIDE))? == original_meta, "rebake changed the fixture's original sidecar bytes")?;
+    require(failures.is_empty(), failures.join(" | "))
 }
 
 fn authoring(editor: &mut Editor) -> Result {
     editor.command("Win_Navigation")?;
     require(editor.state.dock.is_tab_active("ai_navigation"), "Navigation dock did not activate")?;
+    bake_banner(editor, "Ready")?;
     let surface = editor.entity(3)?;
     let initial = editor.app.world.get::<NavMeshSurface3D>(surface).unwrap().clone();
     let depth = |editor: &Editor| editor.app.world.resource::<TransactionLog>().undo_len();
@@ -40,6 +57,7 @@ fn authoring(editor: &mut Editor) -> Result {
     require(editor.state.nav.error_field.as_deref() == Some("NavField_StepHeight") && depth(editor) == before, "invalid step height created a transaction or lost field feedback")?;
     edit(editor, "NavField_MaxSlope", "40")?;
     require(depth(editor) == before + 1, "editing a field must make exactly one transaction")?;
+    bake_banner(editor, "Baked NavMesh")?;
     editor.state.undo(&mut editor.app);
     require(editor.app.world.get::<NavMeshSurface3D>(surface).unwrap().settings == initial.settings, "Undo did not restore the edited settings")?;
     editor.state.redo(&mut editor.app);
@@ -47,6 +65,7 @@ fn authoring(editor: &mut Editor) -> Result {
     editor.state.undo(&mut editor.app);
     editor.command("NavClearBtn")?;
     require(depth(editor) == before + 1 && editor.app.world.get::<NavMeshSurface3D>(surface).unwrap().asset_guid.is_none(), "Clear did not make a single binding transaction")?;
+    bake_banner(editor, "No NavMesh baked")?;
     editor.state.undo(&mut editor.app);
     require(editor.app.world.get::<NavMeshSurface3D>(surface).unwrap().asset_guid == initial.asset_guid, "Undo Clear lost the GUID")?;
     editor.state.redo(&mut editor.app);
@@ -111,14 +130,18 @@ fn paths(editor: &mut Editor) -> Result {
     let island = editor.query([-4., 0., 0.], [16., 0., 0.], default);
     let partial = editor.query([-4., 0., 0.], [16., 0., 0.], NavQueryOptions3D { allow_partial: true, ..default });
     println!("N1 {:.6} m · N2-A {:.6} m · N3 {:?}/{:?}/{:?}/{:?} · N4 {:?}/{:?}", arc(&n1), arc(&n2), ramp.status, steep.status, beam.status, yard.status, island.status, partial.status);
-    require(n1.status == PathStatus::Complete && (arc(&n1) - 11.235488).abs() < 0.001, "N1 north route differs")?;
-    require(n2.status == PathStatus::Complete && (arc(&n2) - 17.662385).abs() < 0.001, "N2-A south route differs")?;
-    require(ramp.status == PathStatus::Complete && ramp.waypoints.iter().all(|p| (p.x + 45.8).abs() <= 1e-4)
-        && ramp.waypoints.windows(2).all(|p| p[0].y <= p[1].y) && ramp.waypoints.last().is_some_and(|p| (p.y - 2.0).abs() <= 1e-4), "N3-A1 slope path differs")?;
-    require(steep.status == PathStatus::Complete && arc(&steep) >= 24.50 && steep.waypoints.iter().any(|p| p.x <= -44.2), "N3-A2 bypass differs")?;
-    require(beam.status == PathStatus::InvalidTarget && yard.status == PathStatus::Unreachable, "N3-B invalid target or unreachable check failed")?;
-    require(island.status == PathStatus::Unreachable && partial.status == PathStatus::Partial && partial.waypoints.last().is_some_and(|p| (p.x - 9.4).abs() <= 1e-4), "N4 island or partial path differs")?;
-    preview(editor)?;
+    let assertions = [
+        (n1.status == PathStatus::Complete && (arc(&n1) - 11.235488).abs() < 0.001, "N1 north route differs"),
+        (n2.status == PathStatus::Complete && (arc(&n2) - 17.662385).abs() < 0.001, "N2-A south route differs"),
+        (ramp.status == PathStatus::Complete && ramp.waypoints.iter().all(|p| (p.x + 45.8).abs() <= 1e-4)
+            && ramp.waypoints.windows(2).all(|p| p[0].y <= p[1].y) && ramp.waypoints.last().is_some_and(|p| (p.y - 2.0).abs() <= 1e-4), "N3-A1 slope path differs"),
+        (steep.status == PathStatus::Complete && arc(&steep) >= 24.50 && steep.waypoints.iter().any(|p| p.x <= -44.2), "N3-A2 bypass differs"),
+        (beam.status == PathStatus::InvalidTarget && yard.status == PathStatus::Unreachable, "N3-B invalid target or unreachable check failed"),
+        (island.status == PathStatus::Unreachable && partial.status == PathStatus::Partial && partial.waypoints.last().is_some_and(|p| (p.x - 9.4).abs() <= 1e-4), "N4 island or partial path differs"),
+    ];
+    if !assertions[1].0 { eprintln!("N2-A waypoints: {:.4?}", n2.waypoints); }
+    let mut failures: Vec<_> = assertions.into_iter().filter_map(|(ok, message)| (!ok).then_some(message.to_owned())).collect();
+    if let Err(error) = preview(editor) { failures.push(error.to_string()); }
     let door = editor.entity(24)?;
     editor.app.world.entity_mut(door).insert(SceneActive(true));
     let sealed = (|| {
@@ -130,11 +153,13 @@ fn paths(editor: &mut Editor) -> Result {
     })();
     editor.app.world.entity_mut(door).insert(SceneActive(false));
     editor.bake()?;
-    sealed
+    if let Err(error) = sealed { failures.push(error.to_string()); }
+    require(failures.is_empty(), failures.join(" | "))
 }
 
 fn preview(editor: &mut Editor) -> Result {
     use me_base::Vec3;
+    editor.command("Win_Navigation")?;
     editor.command("NavTab_PathPreview")?;
     editor.state.nav.enabled = true;
     editor.state.show_gizmos = true;
@@ -199,6 +224,7 @@ fn play(editor: &mut Editor, output: &Path, mut capture: Option<&mut Capture>) -
     require(editor.state.is_playing, "Play failed to enter runtime")?;
     editor.command("PauseButton")?;
     let mut report = String::new();
+    let mut probe_failures = Vec::new();
     for frame in 0..=190 {
         if frame != 0 { editor.state.step_play_frame(&mut editor.app); }
         if matches!(frame, 0 | 30 | 60 | 90 | 150 | 183 | 190) {
@@ -209,7 +235,7 @@ fn play(editor: &mut Editor, output: &Path, mut capture: Option<&mut Capture>) -
             println!("{line}");
             report.push_str(&line);
             report.push('\n');
-            if let Some(capture) = &mut capture { capture.game_sample(editor, output, frame)?; }
+            if let Some(capture) = &mut capture && let Err(error) = capture.game_sample(editor, output, frame) { probe_failures.push(error.to_string()); }
         }
     }
     fs::write(output.join("editor-nav-state.txt"), report)?;
@@ -219,10 +245,14 @@ fn play(editor: &mut Editor, output: &Path, mut capture: Option<&mut Capture>) -
     editor.command("StopButton")?;
     let agent = editor.entity(11)?;
     require(!editor.state.is_playing && editor.state.scene_dirty == dirty && editor.app.world.get::<WorldTransform>(agent).unwrap().translation() == start
-        && editor.registry().status == Asset::Ready, "Stop did not restore the transform, dirty flag and Ready status")
+        && editor.registry().status == Asset::Ready, "Stop did not restore the transform, dirty flag and Ready status")?;
+    require(probe_failures.is_empty(), probe_failures.join(" | "))
 }
 
 fn faults(editor: &mut Editor) -> Result {
+    editor.command("Win_Navigation")?;
+    editor.command("NavTab_PathPreview")?;
+    if !editor.state.nav.enabled { editor.command("NavPreviewEnableToggle")?; }
     let binary = editor.state.project_root.join(MESH);
     let bytes = fs::read(&binary)?;
     editor.command("PlayButton")?;
@@ -245,12 +275,23 @@ fn faults(editor: &mut Editor) -> Result {
         }
         editor.refresh();
         require(editor.registry().status == fault, format!("N5 expected {fault:?}, got {:?}", editor.registry().status))?;
+        bake_banner(editor, &format!("{fault:?}"))?;
         require(editor.query([-4., 0., 0.], [4., 0., 0.], Default::default()).status == PathStatus::NavMeshUnavailable, "N5 invalid asset remained queryable")?;
         let mut tree = me_ui::UiTree::new();
         crate::nav_panel::build(&mut tree, &editor.app, &editor.state, 200.0, 640.0);
         require(tree.iter().any(|(_, n)| n.name == "NavPreviewResultCard" && matches!(&n.kind, me_ui::WidgetKind::Label { text, .. } if text.contains("NavMeshUnavailable"))), "N5 Path Preview card missing NavMeshUnavailable")?;
         editor.command("NavBakeBtn")?;
         require(editor.registry().status == Asset::Ready, format!("N5 Bake did not repair {fault:?}"))?;
+        bake_banner(editor, "Ready")?;
     }
     Ok(())
+}
+
+fn bake_banner(editor: &mut Editor, expected: &str) -> Result {
+    let tab = std::mem::replace(&mut editor.state.nav.tab, crate::nav_panel::Tab::Bake);
+    let mut tree = me_ui::UiTree::new();
+    crate::nav_panel::build(&mut tree, &editor.app, &editor.state, 200.0, 640.0);
+    editor.state.nav.tab = tab;
+    require(tree.iter().any(|(_, node)| node.name.starts_with("NavStatusBanner")
+        && matches!(&node.kind, me_ui::WidgetKind::Label { text, .. } if text.contains(expected))), format!("Bake banner missing {expected}"))
 }

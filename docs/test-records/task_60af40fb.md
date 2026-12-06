@@ -15,7 +15,10 @@
 | `npm.cmd run check:asset-meta` | 退出 0，142 项资产，缺失、未跟踪及错误均为 0。 |
 | `python scripts/check-arch.py` | 退出 0，26 个 crate，46 条软警告。 |
 | `git diff --cached --check` | 退出 0。 |
-| Debug Editor CPU 回放首轮 | 退出 1。200 px 栏内 `NavField_AgentRadius` 实测 14 px。已改用 `UiTree::set_style` 同步布局节点，修复版待复测。 |
+| Debug Editor CPU 回放 | 首轮退出 1，200 px 栏内 `NavField_AgentRadius` 实测 14 px。改用 `UiTree::set_style` 后，200 px 几何、焦点屏蔽、单笔 Undo/Redo 和 2048 拦截通过。第二轮退出 1，N2-A 实测 `17.817062 m`，规格 `17.662385 m`。N1 实测 `11.235487 m`。N3 查询状态依次为 `Complete / Complete / InvalidTarget / Unreachable`，N4 为 `Unreachable / Partial`。 |
+| Debug CPU 分段回放 | N2-A 额外途经 `(-16.2, 0, -2.2)`，南门通行，精确长度未达规格。N1 在 F183 到达 `(3.934149, 0, -0.075258)`，Stop 还原位姿和 dirty 标记。N4 部分路径停在 `X=9.299999 m`，速度为 0。F91 热删当步急停通过。 |
+| 隔离工程重复烘焙 | 退出 0。二进制与 `.meta` 的 SHA-256 均逐字节一致。 |
+| `git merge-tree --write-tree origin/rewrite/v2 HEAD` | `3408b42` 对 `915a81b` 合入预检退出 0。 |
 
 ## 回放和批次范围
 

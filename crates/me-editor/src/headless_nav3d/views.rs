@@ -22,9 +22,10 @@ impl Capture {
         editor.state.scene_is_2d = false;
         editor.state.selected = None;
         editor.command("Win_Navigation")?;
+        let mut palette_mismatches = Vec::new();
         for (size, p1, p6) in [([1280, 720], [640, 347], [493, 533]), ([1024, 768], [512, 370], [355, 569])] {
             let [w, h] = size;
-            let scene = crate::viewport_scene::build_viewport_scene(&editor.app, &editor.state, false, w as f32 / h as f32);
+            let scene = game_scene(editor, size)?;
             let cfg = crate::viewport_scene::overlay_cfg(&editor.app, &editor.state);
             require(cfg.navmesh_gizmo.is_some(), "Scene Navigation overlay unavailable")?;
             let scene_overlay = view_overlay(0, &scene, size, cfg.clone(), false);
@@ -38,31 +39,36 @@ impl Capture {
             let wall = sample(&scene_pixels, w, p1);
             let blue = sample(&scene_pixels, w, p6);
             let ground = sample(&game_pixels, w, p6);
+            let baseline = sample(&reference, w, p6);
             println!("NVU-05 {w}x{h} · P1 {wall:?} · P6 Scene {blue:?} Game {ground:?} · MAE {mae:.6}");
             image::save_buffer(output.join(format!("scene_{w}x{h}_f0.png")), &scene_pixels, w, h, image::ColorType::Rgba8)?;
             image::save_buffer(output.join(format!("game_{w}x{h}_f0.png")), &game_pixels, w, h, image::ColorType::Rgba8)?;
             require(wall[0] - wall[2] >= 80 && wall[0] - wall[1] >= 70, "P1 wall color changed in Scene")?;
             require(blue[2] >= blue[0] + 35 && blue[2] >= 95, "P6 blue overlay missing in Scene")?;
-            require((ground[2] - ground[0]).abs() <= 12 && mae <= 0.002, "P6 or image MAE indicates Game overlay bleed")?;
+            require(ground == baseline && mae <= 0.002, "P6 or image MAE indicates Game overlay bleed")?;
+            if (baseline[2] - baseline[0]).abs() > 12 {
+                palette_mismatches.push(format!("{w}x{h} P6 reference ground {baseline:?} exceeds the gray tolerance"));
+            }
         }
-        Ok(())
+        require(palette_mismatches.is_empty(), palette_mismatches.join(" | "))
     }
 
-    pub(super) fn game_sample(&mut self, editor: &Editor, output: &std::path::Path, frame: u32) -> Result {
+    pub(super) fn game_sample(&mut self, editor: &mut Editor, output: &std::path::Path, frame: u32) -> Result {
+        let mut failures = Vec::new();
         for (size, probes) in [
             ([1280, 720], [[444, 369], [628, 194], [773, 304], [833, 366]]),
             ([1024, 768], [[303, 394], [499, 207], [654, 325], [718, 390]]),
         ] {
             let [w, h] = size;
-            let scene = crate::viewport_scene::build_viewport_scene(&editor.app, &editor.state, false, w as f32 / h as f32);
+            let scene = game_scene(editor, size)?;
             let pixels = self.frame(&scene, size, FrameDebugTarget::GameView, None)?;
             image::save_buffer(output.join(format!("play_{w}x{h}_f{frame}.png")), &pixels, w, h, image::ColorType::Rgba8)?;
             if let Some(index) = [0, 90, 150, 190].iter().position(|f| *f == frame) {
                 let [r, g, b] = sample(&pixels, w, probes[index]);
-                require(g >= r + 55 && g >= b + 45, format!("Game {w}x{h} F{frame} agent probe expected green, got [{r}, {g}, {b}]"))?;
+                if g < r + 55 || g < b + 45 { failures.push(format!("Game {w}x{h} F{frame} agent probe expected green, got [{r}, {g}, {b}]")); }
             }
         }
-        Ok(())
+        require(failures.is_empty(), failures.join(" | "))
     }
 
     fn frame(&mut self, scene: &me_render::ExtractedScene, size: [u32; 2], target: FrameDebugTarget, overlay: Option<FrameDebugOverlay>) -> Result<Vec<u8>> {
@@ -71,6 +77,11 @@ impl Capture {
         let step = frame.last_step();
         Ok(self.renderer.replay_frame_debug(&mut frame, overlay_renderer, step, Default::default())?.read_rgba8(&self.gpu)?)
     }
+}
+
+fn game_scene(editor: &mut Editor, [w, h]: [u32; 2]) -> Result<me_render::ExtractedScene> {
+    let rect = me_ui::UiRect { x: 0.0, y: 0.0, width: w as f32, height: h as f32 };
+    crate::game_input::sync_game_view(&mut editor.app, &editor.state, rect).0.map(|(scene, _, _)| scene).ok_or_else(|| "Game viewport unavailable".into())
 }
 
 fn view_overlay(id: u32, scene: &me_render::ExtractedScene, size: [u32; 2], overlay: crate::compositor::ViewportOverlayConfig, game_gizmos: bool) -> Option<FrameDebugOverlay> {
