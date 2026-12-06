@@ -19,7 +19,16 @@
 | `target/debug/me-editor.exe --nographics --verify-m3`，另以 `RUST_BACKTRACE=1` 复跑 | 101 × 2，回溯确认 `enter_play_mode_dispatching` 的 `CanvasRuntime` 访问失败 | `tmp/docs-artifacts/task_799ce97b/debug.log`、`debug-backtrace.log` |
 | `git diff --check` | 0，无空白错误 | Git 差异检查 |
 
-修正后的单包 Debug 命令为 `cargo build --locked -p me-editor --bin me-editor --message-format=short`。本轮复核时仍在共享受管队列等待，前序的 `task_53550961` 正在构建 Release，本单尚无构建退出码。构建成功后，核验共享 Debug EXE 的来源和 SHA-256，再执行 `target/debug/me-editor.exe --nographics --verify-m3`。以进程退出 0、30 帧分阶段耗时完整、10,000 实体的 Play/Stop 断言通过为基准修复的验收条件。QA 可同时继续原桌面取证。
+## 探针修复定向验证
+
+原排队进程在上一轮结束后已不存在，旧日志无退出码，本轮在同一受管队列重提单包 Debug，复用共享 `target/`。构建输入为干净的托管工作树 `5520aa50ce3081126ea2c3e09706aa045a68b2b1`，Git tree `f00e6a1dae3307d8654caab5e7314ccbe9e24e30`。Cargo 的 `compiler-artifact` 指向本任务的 `crates/me-editor/Cargo.toml`，记录 `fresh=false`、`opt_level=0`、`debug_assertions=true` 和共享产物 `target/debug/me-editor.exe`。EXE 运行前后 SHA-256 一致，均为 `1780f7c8cf205c220ab8fdfab8dd1913c8d9f60024fb5eabc502c76ddd119f01`。
+
+| 实际命令 | 退出码与结果 | 主工作区原始证据 |
+| --- | --- | --- |
+| `cargo build --locked -p me-editor --bin me-editor --message-format=json-render-diagnostics` | 0，产出已核验来源的 Debug EXE | `tmp/docs-artifacts/task_799ce97b/probe-build.log`、`probe-cargo.jsonl`、`probe-cargo.stderr.log` |
+| `target/debug/me-editor.exe --nographics --verify-m3` | 0，30 帧分阶段输出齐全，万实体 Enter Play 与 Stop 两个断言均通过 | `tmp/docs-artifacts/task_799ce97b/probe-verify-m3.log`，SHA-256 `ad886e09ecc2a7519011c0b6d277ab05f144d9ef871bbb30593c71df7dadc41c` |
+
+实测 RX 6800 XT／Vulkan。默认场景 1440p 离屏 30 帧平均 **13.075 ms（76.5 FPS）**，平均 UI **10.260 ms**、场景提取 **0.040 ms**、CPU 渲染提交 **2.400 ms**，批末等待 GPU 排空 **4.607 ms**。Debug 万实体 Play **1529.828 ms**、Stop **1431.782 ms**。日志原有的 5 ms 提示未达到。本轮探针通过条件为退出 0、分阶段输出齐全及 Play/Stop 断言通过。真实桌面性能由 `task_995926b9` 依原门禁判定。
 
 ## QA 离屏对照回执
 
