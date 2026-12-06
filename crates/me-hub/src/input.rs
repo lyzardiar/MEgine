@@ -43,7 +43,7 @@ pub fn activate(state: &mut State, id: &str) -> Option<Effect> {
         "HubCancelLaunch" => state.cancel(),
         "HubDetailsToggle" => state.detail = !state.detail,
         "HubProjEnginePickBtn" => state.engine_menu = !state.engine_menu,
-        "HubClearSearch" => { state.query.clear(); state.offset = 0; }
+        "HubClearSearch" => state.set_query(String::new()),
         "HubModalCancel" => {
             if matches!(&state.modal, Some(Modal::New(_))) { state.set_focus("HubNewProjectBtn"); }
             if matches!(&state.modal, Some(Modal::Path { kind: Prompt::OfflinePackage, .. })) { state.set_focus("HubImportOfflinePackage"); }
@@ -223,7 +223,7 @@ pub fn key(state: &mut State, layout: &Layout, key: &Key, mods: ModifiersState, 
                 state.engine_menu = false;
                 state.set_focus("HubProjEnginePickBtn");
             }
-            else if state.focus == "HubSearchInput" { state.query.clear(); state.offset = 0; }
+            else if state.focus == "HubSearchInput" { state.set_query(String::new()); }
         }
         Key::Named(NamedKey::F5) if state.modal.is_none() => { state.row_menu = None; state.refresh(); }
         Key::Named(NamedKey::Delete) if state.modal.is_none() && state.focus != "HubSearchInput" && allowed("HubRemoveRecordBtn") => { state.row_menu = None; state.open_prompt(Prompt::Remove); }
