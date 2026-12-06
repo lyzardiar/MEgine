@@ -11,6 +11,8 @@
 - 本轮构建和测试产物统一位于 `tmp/docs-artifacts/task_d11feff4/`。Player 快检的 Cargo 命令仅对 `me-physics` 使用本次命令的 debug profile 覆盖，以区分共享缓存中的旧物理依赖，并核查日志中的 `Checking me-physics` 源路径。
 - `cargo --config 'profile.dev.package.me-physics.debug=0' check -p me-player --bin me-player --message-format=short` 退出 0。`player-v67-check.log` 第 253、295、300 行分别记录本候选工作树的 `me-physics`、`me-player` 与完成状态。日志 SHA-256 为 `51df2b4cd3cb2ba2415ed73d29af5b7b68bd42a4e0ea513164534ebe612c72be`。
 - `cargo --config 'profile.dev.package.me-physics.debug=1' --config 'profile.dev.package.me-script.debug=1' test -q -p me-editor surface_effector_ --message-format=short` 退出 0，3 通过、0 失败。覆盖作者事务、Play／Stop 恢复编辑态与历史、Scene 方向和可见性。日志 `editor-targeted-recheck.log`，SHA-256 为 `8c0e12db861507e0564e0f13deccb4f59759449054b5756ea84e544f29d4bcb3`。首次未加 `me-script` 命令级覆盖时，`me-ui-bridge` 因依赖缺少 `CanvasTriggerDispatch` 等导出而退出 101，日志 `editor-targeted.log`。
+- SFE-09 候选归档回归 `cargo --config 'profile.dev.package.me-physics.debug=1' --config 'profile.dev.package.me-script.debug=1' test -q -p me-scene --lib surface_effector_archive --message-format=short` 退出 0，4 通过、0 失败。覆盖主干 MSCENE66 事件绑定读回、MSCENE65／61 和旧 RON 兼容及源文件与 `.meta` 保持、新 RON 保存重开和 MSCENE67 生产写入器往返、Play 快照，以及组件和子树事务。日志 `scene-v67-archive.log`，SHA-256 为 `f1b6893ccc713e7fc350d9ca0518a3208d79e6351cdcc239f55dab6178d033e2`。
+- 代码候选 `356727ac15e02685fd116bcc5e7134041e573688` 已推送 `origin/agentcrew/task_d11feff4`。推送后获取主干 `7871c4a9125c7350a83e584f9eb658444d9d999b`，`git merge-tree --write-tree origin/rewrite/v2 356727a` 无冲突，退出 0，合并树 `4af9735d414449081e6e6fa2ae2b758a94967f2b`，日志 `merge-preflight.log`。
 
 ## 首轮集成范围
 
