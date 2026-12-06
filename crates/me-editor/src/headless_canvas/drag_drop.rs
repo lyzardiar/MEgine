@@ -1,5 +1,6 @@
 //! Offscreen Editor acceptance for Canvas drag and drop.
 
+mod author_evidence;
 mod replay;
 mod truth;
 
@@ -16,6 +17,7 @@ const FLAG: &str = "--verify-canvas-drag-drop";
 const WORKER: &str = "--verify-canvas-drag-drop-worker";
 const MINIMAL: &str = "--canvas-drag-drop-minimal";
 const DD01_ONLY: &str = "--canvas-drag-drop-dd01-only";
+const SUPPLEMENT_ONLY: &str = "--canvas-drag-drop-supplement-only";
 const PACK: &str = "assets/canvas-drag-drop";
 const MAIN: &str = "assets/canvas-drag-drop/scenes/Main.mscene.ron";
 const POTION: &str = "Source_Potion";
@@ -41,10 +43,11 @@ fn run(args: &[String]) -> VerifyResult {
     let out = Path::new(out).canonicalize()?;
     let minimal = args.iter().any(|arg| arg == MINIMAL);
     let dd01_only = args.iter().any(|arg| arg == DD01_ONLY);
-    ensure(!(minimal && dd01_only), format!("{MINIMAL} and {DD01_ONLY} are mutually exclusive"))?;
+    let supplement_only = args.iter().any(|arg| arg == SUPPLEMENT_ONLY);
+    ensure([minimal, dd01_only, supplement_only].into_iter().filter(|&active| active).count() <= 1, "drag/drop verification modes are mutually exclusive")?;
     if args[index] == WORKER {
         let worker = std::thread::Builder::new().name("canvas-drag-drop-verification".into()).stack_size(8 * 1024 * 1024);
-        return match worker.spawn(move || verify(&out, minimal, dd01_only).map_err(|error| error.to_string()))?.join() {
+        return match worker.spawn(move || verify(&out, minimal, dd01_only, supplement_only).map_err(|error| error.to_string()))?.join() {
             Ok(result) => result.map_err(Into::into),
             Err(panic) => std::panic::resume_unwind(panic),
         };
@@ -61,6 +64,7 @@ fn run(args: &[String]) -> VerifyResult {
     worker.arg("--nographics").arg(WORKER).arg(&out);
     if minimal { worker.arg(MINIMAL); }
     if dd01_only { worker.arg(DD01_ONLY); }
+    if supplement_only { worker.arg(SUPPLEMENT_ONLY); }
     let result = worker.output()?;
     fs::write(out.join("editor.log"), &result.stdout)?;
     fs::write(out.join("editor.stderr.log"), &result.stderr)?;
@@ -70,13 +74,13 @@ fn run(args: &[String]) -> VerifyResult {
         eprint!("{}", String::from_utf8_lossy(&result.stderr));
         return Err(format!("offscreen worker exited {}; see {}", result.status, out.join("editor.log").display()).into());
     }
-    truth::verify_traces(&traces, minimal, dd01_only)?;
-    let label = if minimal { "programmatic minimum" } else if dd01_only { "DD-01, dual-resolution Editor trace" } else { "DD-01..DD-07, dual-resolution Editor trace" };
+    if !supplement_only { truth::verify_traces(&traces, minimal, dd01_only)?; }
+    let label = if supplement_only { "CDDU-03/05/12 supplemental probes" } else if minimal { "programmatic minimum" } else if dd01_only { "DD-01, dual-resolution Editor trace" } else { "DD-01..DD-07, dual-resolution Editor trace" };
     println!("Canvas drag/drop Editor PASS ({label}) at {}", out.display());
     Ok(())
 }
 
-fn verify(out: &Path, minimal: bool, dd01_only: bool) -> VerifyResult {
+fn verify(out: &Path, minimal: bool, dd01_only: bool, supplement_only: bool) -> VerifyResult {
     let project = out.join("project");
     fs::create_dir_all(project.join("assets"))?;
     if !minimal {
@@ -88,8 +92,18 @@ fn verify(out: &Path, minimal: bool, dd01_only: bool) -> VerifyResult {
     editor.app.world.insert_resource(crate::game_input::GameViewportMetrics { texture_limit, dpi_scale: 1.0 });
     editor.app.world.resource_mut::<me_render::RenderPipelineAsset>().render_scale = 1.0;
     editor.state.scene_is_2d = true;
-    if !dd01_only { authoring(&mut editor)?; }
-    if minimal { return minimal_replay(&mut editor, &project); }
+    if minimal {
+        authoring(&mut editor, None)?;
+        return minimal_replay(&mut editor, &project);
+    }
+    if !dd01_only {
+        open(&mut editor, Path::new(MAIN))?;
+        author_evidence::repair(&mut editor, out)?;
+        open(&mut editor, Path::new(MAIN))?;
+        authoring(&mut editor, Some(out))?;
+        replay::wheel_occlusion(&mut editor, out)?;
+    }
+    if supplement_only { return Ok(()); }
     let cases = if dd01_only { &CASES[..1] } else { &CASES };
     for (label, size) in [("720p", WIDE), ("540p", SMALL)] {
         for &case in cases {
@@ -130,7 +144,7 @@ fn select(editor: &mut Verification, entity: Entity) {
 
 fn has(editor: &mut Verification, id: &str) -> bool { find_named_rect(&editor.tree(), id).is_some() }
 
-fn authoring(editor: &mut Verification) -> VerifyResult {
+fn authoring(editor: &mut Verification, out: Option<&Path>) -> VerifyResult {
     const COMPONENTS: [(&str, &str); 2] = [("Add2D_DragSource", "Fold_UiDragSource"), ("Add2D_DropZone", "Fold_UiDropZone")];
     let empty = editor.app.world.spawn((LocalTransform::default(), SceneName("DragDrop_AuthorProbe".into()))).id();
     select(editor, empty);
@@ -160,6 +174,7 @@ fn authoring(editor: &mut Verification) -> VerifyResult {
     replace_text(editor, "CanvasEdit_DropChannel_0", "   ");
     ensure(editor.app.world.get::<UiDropZone>(empty).is_some_and(|zone| zone.accepted_channels == ["default"]), "Drop Channel whitespace did not normalize to default")?;
     set_narrow_inspector(editor);
+    let mut geometry = Vec::new();
     for id in ["Chk_DragSourceInteractable", "CanvasEdit_DragChannel", "CanvasEdit_DragPayloadTag", "CanvasEdit_DragPayloadQty",
         "Chk_DragCustomThreshold", "CanvasEdit_DragThresholdPx", "Pick_DragScrollPolicy", "Pick_DragPreviewMode",
         "DragPreviewAlphaSlider", "CanvasEdit_DragPreviewAlpha", "CanvasEdit_DragOffsetX", "CanvasEdit_DragOffsetY", "Pick_DragEventKind",
@@ -172,9 +187,11 @@ fn authoring(editor: &mut Verification) -> VerifyResult {
         ensure(rect.width >= 20.0 && rect.height >= 20.0 && rect.x >= body.x - 0.5 && rect.x + rect.width <= body.x + body.width + 0.5
             && rect.y >= body.y - 0.5 && rect.y + rect.height <= body.y + body.height + 0.5,
             format!("200px Inspector clips {id}: {rect:?} in {body:?}"))?;
-        if let Some(caption) = find_named_rect(&tree, &format!("{id}::caption")) {
+        let caption = find_named_rect(&tree, &format!("{id}::caption"));
+        if let Some(caption) = caption {
             ensure(caption.y + caption.height <= rect.y + 0.5, format!("200px Inspector did not stack the {id} caption"))?;
         }
+        geometry.push(serde_json::json!({"control": id, "rect": author_evidence::bounds(rect), "body": author_evidence::bounds(body), "caption": caption.map(author_evidence::bounds)}));
     }
     let tree = editor.tree();
     let offset_x = author_node(&tree, "CanvasEdit_DragOffsetX").computed_rect;
@@ -182,11 +199,14 @@ fn authoring(editor: &mut Verification) -> VerifyResult {
     ensure(offset_x.y + offset_x.height <= offset_y.y, "200px Inspector did not put preview X/Y on separate rows")?;
     author_click(editor, "CanvasEdit_DragChannel");
     let gizmo = editor.state.gizmo_mode;
+    let mut focus = Vec::new();
     for key in [KeyCode::KeyQ, KeyCode::KeyW, KeyCode::KeyE, KeyCode::KeyR, KeyCode::KeyT, KeyCode::KeyF, KeyCode::Delete, KeyCode::Backspace] {
         super::author_key(editor, key, ModifiersState::empty());
         ensure(editor.state.focused_input == crate::state::FocusedInput::InspectorCanvas && editor.state.gizmo_mode == gizmo
             && editor.app.world.get::<SceneName>(empty).is_some(), format!("200px Inspector leaked {key:?} to the viewport"))?;
+        focus.push(format!("{key:?}"));
     }
+    if let Some(out) = out { author_evidence::workspace(editor, out, geometry, focus, offset_x, offset_y)?; }
     super::author_key(editor, KeyCode::Escape, ModifiersState::empty());
     ensure(editor.app.world.get::<UiDragSource>(empty).is_some_and(|source| source.channel == "item"), "Escape changed the authored Drag Channel")?;
     println!("Canvas drag/drop authoring PASS: co-mount, Undo/Redo, badges, 200px Inspector");

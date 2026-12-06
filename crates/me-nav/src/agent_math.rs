@@ -4,7 +4,7 @@ use std::f32::consts::{PI, TAU};
 
 const ARRIVAL_EPSILON: f32 = 1e-5;
 
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Hash)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum AgentState {
     #[default]
     Stopped,
