@@ -70,7 +70,7 @@ fn defaults_wake_tab_and_explicit_targets_respect_canvas_and_view() {
     present(&mut runtime, &mut world, 2);
     assert_eq!(runtime.focus_state(), CanvasFocusState::None);
     assert_eq!(pulse(&mut runtime, &mut world, KeyCode::ArrowRight).focused_entity, Some(target));
-    runtime.focus_lost(&world);
+    runtime.focus_lost(&mut world);
     assert_eq!(pulse(&mut runtime, &mut world, KeyCode::ArrowLeft).focused_entity, Some(source));
 }
 
@@ -152,7 +152,7 @@ fn stick_hysteresis_and_repeat_keep_phase_during_pause_and_cancel_when_unavailab
     assert_eq!(runtime.route_nav_input(&mut world, &stick(0.002, 0.42)).focused_entity, Some(last));
     assert!(runtime.route_nav_input(&mut world, &CanvasNavInput { keys_just_released: vec![KeyCode::Space], ..Default::default() }).clicks.is_empty());
     assert_eq!(runtime.route_nav_input(&mut world, &stick(0.1, -0.8)).focused_entity, Some(middle));
-    runtime.focus_lost(&world);
+    runtime.focus_lost(&mut world);
     assert_eq!(runtime.focused_entity(), None);
     assert_eq!(runtime.selectable_visual_state(&world, middle), SelectableVisualState::Normal);
     runtime.reset_interaction();

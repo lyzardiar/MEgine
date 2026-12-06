@@ -61,6 +61,7 @@ impl WebJsVm {
                 if !self.has_own.call2(&self.bridge, instance, &name.into())?.as_bool().unwrap_or(false) { return Ok(false); }
                 let handler = get(instance, name)?;
                 if handler.is_null() || handler.is_undefined() { return Ok(false); }
+                if matches!(callback.args, SlotArgs::CanvasTrigger { .. }) && !handler.is_function() { return Ok(false); }
                 handler.dyn_into().map_err(|_| type_error(&format!("script event handler {name} must be a function")))?
             } else {
                 let Some(function) = &behavior.hooks[callback.args.hook().unwrap() as usize] else { return Ok(false); };
@@ -82,6 +83,7 @@ impl WebJsVm {
                 return Ok(true);
             }
             let args = Array::of1(&context);
+            let mut entry = None;
             match callback.args {
                 SlotArgs::Lifecycle(Hook::Update) => { args.push(&callback.time.dt.into()); }
                 SlotArgs::Lifecycle(Hook::FixedUpdate) => { args.push(&callback.time.fixed_dt.into()); }
@@ -92,6 +94,18 @@ impl WebJsVm {
                 SlotArgs::TriggerEnter2D(sensor, other) => { args.push(&entity(sensor)); args.push(&entity(other)); }
                 SlotArgs::Physics3D(event, sequence) => { args.push(&physics_event(event, sequence)?); }
                 SlotArgs::CanvasAction(action, source, count) => { args.push(&action.into()); args.push(&entity(source)); args.push(&count.into()); }
+                SlotArgs::CanvasTrigger { event, entered, .. } => {
+                    let freeze = |value| self.freeze.call1(&self.bridge, &value);
+                    let event = freeze(object([
+                        ("kind", event.kind.as_str().into()),
+                        ("source", freeze(entity(event.source))?),
+                        ("canvas", freeze(entity(event.canvas))?),
+                        ("pointerId", event.pointer_id.map_or(JsValue::NULL, |id| (id as f64).into())),
+                        ("targetPx", event.target_px.map_or(Ok(JsValue::NULL), |px| freeze(array(px)))?),
+                    ])?)?;
+                    args.push(&event);
+                    entry = Some(entered);
+                }
                 SlotArgs::DragDrop(event, route) => {
                     if let Some(name) = route { args.push(&name.into()); }
                     args.push(&drag_event(event)?);
@@ -104,7 +118,7 @@ impl WebJsVm {
                 }
                 SlotArgs::Animation { .. } => unreachable!(),
             }
-            let result = self.call(&function, instance, &args)?;
+            let result = self.call_with_entry(&function, instance, &args, entry)?;
             if callback.args.is_drop() && result.as_bool() == Some(false) {
                 return Err(type_error("Canvas drop rejected by script"));
             }
@@ -143,12 +157,17 @@ impl WebJsVm {
     }
 
     pub(crate) fn call(&self, function: &Function, receiver: &JsValue, args: &Array) -> JsResult<JsValue> {
+        self.call_with_entry(function, receiver, args, None)
+    }
+
+    fn call_with_entry(&self, function: &Function, receiver: &JsValue, args: &Array, entered: Option<&std::cell::Cell<bool>>) -> JsResult<JsValue> {
         // A prelinked classic entry may define helpers on globalThis.
         let global = js_sys::global();
         let key = JsValue::from_str("ME");
         let previous = get(&global, "ME")?;
         let had_property = Reflect::has(&global, &key)?;
         set(&global, "ME", self.global_api.clone())?;
+        if let Some(entered) = entered { entered.set(true); }
         let result = Reflect::apply(function, receiver, args);
         if had_property { set(&global, "ME", previous)?; }
         else { Reflect::delete_property(&global, &key)?; }

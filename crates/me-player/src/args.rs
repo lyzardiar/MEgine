@@ -21,6 +21,7 @@ Usage: me-player [--project DIR] [--scene PATH] [--width PIXELS] [--height PIXEL
                  [--canvas-aspect-report JSON]
                  [--canvas-rect-mask-softness-report JSON]
                  [--canvas-text-overflow-report JSON]
+                 [--canvas-event-trigger-report JSONL]
                  [--physics-2d-joints-state JSON]
                  [--sprite-skin-report JSON]
                  [--platformer-state-report JSON] [--camera-follow-report JSON [--camera-follow-lifecycle-check]]
@@ -114,6 +115,7 @@ pub struct Options {
     pub canvas_aspect_report: Option<PathBuf>,
     pub canvas_rect_mask_softness_report: Option<PathBuf>,
     pub canvas_text_overflow_report: Option<PathBuf>,
+    pub canvas_event_trigger_report: Option<PathBuf>,
     pub screen_reader_replay: Option<ScreenReaderReplay>,
     pub localization_replay: Option<(PathBuf, PathBuf)>,
 }
@@ -180,6 +182,7 @@ impl Options {
             canvas_aspect_report: None,
             canvas_rect_mask_softness_report: None,
             canvas_text_overflow_report: None,
+            canvas_event_trigger_report: None,
             screen_reader_replay: None,
             localization_replay: None,
         };
@@ -303,6 +306,7 @@ impl Options {
                 "--canvas-aspect-report" => options.canvas_aspect_report = Some(value()?.into()),
                 "--canvas-rect-mask-softness-report" => options.canvas_rect_mask_softness_report = Some(value()?.into()),
                 "--canvas-text-overflow-report" => options.canvas_text_overflow_report = Some(value()?.into()),
+                "--canvas-event-trigger-report" => options.canvas_event_trigger_report = Some(value()?.into()),
                 "--canvas-screen-reader-script" => screen_reader_script = Some(PathBuf::from(value()?)),
                 "--canvas-screen-reader-report" => screen_reader_report = Some(PathBuf::from(value()?)),
                 "--canvas-screen-reader-evidence" => screen_reader_evidence = true,
@@ -454,6 +458,21 @@ impl Options {
         }
         if options.event_script.is_some() && !options.clicks.is_empty() {
             return Err("--canvas-event-script conflicts with --simulate-click".into());
+        }
+        if let Some(report) = &options.canvas_event_trigger_report {
+            let (Some(capture), Some(script)) = (&options.capture, &options.event_script) else {
+                return Err("--canvas-event-trigger-report requires --headless-capture and --canvas-event-script".into());
+            };
+            if frames.is_some_and(|count| count != 0) || [options.width, options.height] != me_ui_bridge::canvas_event_trigger_replay::SIZE {
+                return Err("EventTrigger replay uses --width 320 --height 180 and no additional --frames".into());
+            }
+            if me_project::same_absolute_path(capture, script) { return Err("EventTrigger capture requires a path distinct from the input script".into()); }
+            for path in me_ui_bridge::canvas_event_trigger_replay::Trace::paths(report)? {
+                if [Some(capture), Some(script), options.scene.as_ref()].into_iter().flatten().any(|input| me_project::same_absolute_path(input, &path)) {
+                    return Err("EventTrigger reports require paths distinct from input and capture".into());
+                }
+            }
+            frames = Some(0);
         }
         if let Some(report) = &options.canvas_aspect_report {
             if options.capture.is_none() || options.event_script.is_none() || !report.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("json")) {

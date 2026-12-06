@@ -210,7 +210,7 @@ fn entry_card(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNodeI
         let validation = params(value);
         ui::input(tree, state, card, &format!("LocEntryValueInput_{id}_{language}"), value, &placeholder, validation.is_err(), editable);
         match validation {
-            Err(offset) => ui::label(tree, card, &format!("LocEntrySyntaxErr_{id}"), &format!("Byte {offset}: use {{name}}, {{{{ or }}}}"), pk::ERR),
+            Err(offset) => { ui::label(tree, card, &format!("LocEntrySyntaxErr_{id}"), &format!("Byte {offset}: use {{name}}, {{{{ or }}}}"), pk::ERR); }
             Ok(names) => {
                 if language != default && !value.is_empty() && let Ok(expected) = params(translation(entry, default)) && names != expected {
                     let missing = expected.difference(&names).map(|name| format!("{{{name}}}")).collect::<Vec<_>>().join(" ");
