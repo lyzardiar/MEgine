@@ -10,8 +10,8 @@
 
 - 对 8 个变更 Rust 文件执行 `rustfmt --edition 2024 --emit stdout --config skip_children=true <file>` 仅解析，全部退出 0。未应用格式改动。
 - 6 条静态接线断言通过，覆盖 Add 搜索与面板入口、组件事务、层掩码确认／取消、预览隐藏门及 Scene 唯一绘制入口。发现 3 个定向测试，静态断言脚本退出 0。
-- `git diff --check` 退出 0。
-- `cargo check -p me-editor --tests --message-format=short` 使用受管 Cargo 与主工作区共享 `G:/work/github/MEgine/target`。提交前受管队列仍在等待，未进入本包编译，未取得 Cargo 退出码。当前基线 b0da2bf 上执行 `rg -n 'SurfaceEffector2D|effective_surface_effector_direction_2d' crates/me-physics/src crates/me-scene/src/canvas_transaction.rs` 退出 1，确认本分支缺少约定的物理导出和事务变体。先集成 task_d11feff4 的物理与归档改动，再按下列命令复验。
+- `git diff --check` 与 `git diff --cached --check` 均退出 0。提交钩子的架构检查通过（26 个 crate，46 条软警告），资产元数据检查报 0 个错误。
+- `cargo check -p me-editor --tests --message-format=short` 使用受管 Cargo 与主工作区共享 `G:/work/github/MEgine/target`。本次仍在受管队列等待时中止，命令会话退出 1。未进入本包编译，三项定向测试未执行。当前基线 b0da2bf 上执行 `rg -n 'SurfaceEffector2D|effective_surface_effector_direction_2d' crates/me-physics/src crates/me-scene/src/canvas_transaction.rs` 退出 1，确认本分支缺少约定的物理导出和事务变体。先集成 task_d11feff4 的物理与归档改动，再按下列命令复验。
 
 ## 集成候选复验
 
