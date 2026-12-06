@@ -412,7 +412,7 @@ pub fn handle_unity_command(
         "CreateLightBtn" => state.spawn_gameobject("point_light", None, app),
         "CreateSpotLightBtn" => state.spawn_gameobject("spot_light", None, app),
         "CreateCameraBtn" => state.spawn_gameobject("camera", None, app),
-        "CreateAudioBtn" => state.spawn_gameobject("audio_source", None, app),
+        "CreateAudioBtn" => audio::actions::create_source_from_menu(state, app),
         "CreateAudioListenerBtn" => state.spawn_gameobject("audio_listener", None, app),
         "CreateTimelineDirectorBtn" => state.spawn_gameobject("timeline_director", None, app),
         "AlignWithViewBtn" => state.align_selected_with_view(app),

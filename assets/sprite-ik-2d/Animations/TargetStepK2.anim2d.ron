@@ -1,0 +1,11 @@
+(
+    version: 1,
+    name: "TargetStepK2", ticks_per_second: 60, duration_ticks: 60, wrap_mode: Once,
+    tracks: [
+        (slot: 1, kind: LocalTranslation(interpolation: Stepped, keys: [
+            (tick: 0, value: (0.0, 3.0, 0.0)),
+            (tick: 15, value: (3.0, 0.0, 0.0)),
+            (tick: 30, value: (0.2, 0.0, 0.0)),
+        ])),
+    ],
+)

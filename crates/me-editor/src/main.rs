@@ -8,6 +8,7 @@ mod audio_mixer_input;
 mod audio_mixer_panel;
 mod inspector_audio_routing;
 mod headless_audio_mixer;
+mod headless_spatial_audio;
 mod animator_skin3d_ext;
 mod asset_cache;
 mod asset_db;
@@ -810,6 +811,10 @@ fn main() {
         }
         return;
     }
+    if let Some(result) = headless_spatial_audio::run_if_requested(&args) {
+        if let Err(error) = result { eprintln!("{error}"); std::process::exit(1); }
+        return;
+    }
     if let Some(result) = headless_audio_mixer::run_if_requested(&args) {
         if let Err(error) = result { eprintln!("{error}"); std::process::exit(1); }
         return;
@@ -833,6 +838,13 @@ fn main() {
             eprintln!("Canvas Virtual List Editor: {error}");
             std::process::exit(1);
         }
+        return;
+    }
+    if args.iter().any(|arg| arg == "--verify-reverse-tab-fixed-step") {
+        if !args.iter().any(|arg| arg == "--nographics") { eprintln!("--verify-reverse-tab-fixed-step requires --nographics"); std::process::exit(1); }
+        let result = std::thread::Builder::new().name("reverse-tab-replay".into()).stack_size(16 * 1024 * 1024).spawn(game_input::reverse_tab_fixed_steps_and_lifecycle_replay).expect("spawn reverse-tab replay").join();
+        if result.is_err() { eprintln!("reverse-tab fixed-step lifecycle replay FAILED"); std::process::exit(1); }
+        println!("reverse-tab fixed-step lifecycle replay PASS: reverse, fixed steps, freeze, focus loss, rebind and cancel");
         return;
     }
     if let Some(result) = headless_input_actions::run_if_requested(&args) {
