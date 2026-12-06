@@ -81,5 +81,5 @@ CPU 定向检查可添加 Editor 参数 `--nav-cpu-only`，输出全部 RON 和�
 
 ## 同步 N4-B2 校准后复验
 
-- 平台同步主干 `3bc2289` 后，Editor 生产回放采用 §4.2.3 的六个折点、`15.960768 m ± 0.0001 m`、`(+9.3,0,0)` 的 `1e-5 m` 位姿容差及 F300／F301 零速锁存。上节的旧基线结果保留用于复现历史差异。
+- 平台同步主干 `3bc2289` 后，Editor 生产回放采用 §4.2.3 的六个折点、`15.960768 m ± 0.0001 m`、`(+9.3,0,0)` 的 `1e-5 m` 位姿容差及 F300／F301 零速锁存。双端对账同步核对速度，Editor 零速帧要求 Player 也精确为零。上节的旧基线结果保留用于复现历史差异。
 - 后台复用共享 Debug 工位测试，`debug/build/me-nav/2425091f1a80862f/out/workstations-2425091f1a80862f.exe --exact n1_and_n4_paths_match_archive_reload_bit_for_bit --nocapture` 退出 0，1 项通过。新烘焙、归档重载和随库归档实测均为 `15.960769 m`，F254 首次到达，锁存至 F360。`integrated/n4-workstations.log` 的 SHA-256 为 `0b18988f3226a3a989479ec2a0c3dd757f5106c85bdfd5b50c8ae54f9e60892c`。

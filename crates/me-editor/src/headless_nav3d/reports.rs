@@ -172,6 +172,7 @@ pub(super) fn compare(editor_path: &Path, player_path: &Path) -> Result {
             && a.agents.len() == b.agents.len() && !a.agents.is_empty(), format!("F{} frame context differs", a.fixed_step))?;
         for (left, right) in a.agents.iter().zip(&b.agents) {
             let position = point_error(left.position, right.position);
+            let velocity = point_error(left.velocity, right.velocity);
             let l = left.rotation.map(f64::from);
             let r = right.rotation.map(f64::from);
             let dot = |a: [f64; 4], b: [f64; 4]| a.into_iter().zip(b).map(|(x, y)| x * y).sum::<f64>();
@@ -179,7 +180,9 @@ pub(super) fn compare(editor_path: &Path, player_path: &Path) -> Result {
             let angle = 2.0 * cosine.clamp(0.0, 1.0).acos();
             require(left.stable_id == right.stable_id && left.state == right.state && left.path_status == right.path_status
                 && left.start_poly == right.start_poly && left.end_poly == right.end_poly && points_equal(&left.waypoints, &right.waypoints)
-                && position <= 1e-5 && angle <= 1e-4, format!("F{} agent #{} differs (position {position:.8} m, rotation {angle:.8} rad)", a.fixed_step, left.stable_id))?;
+                && position <= 1e-5 && angle <= 1e-4 && velocity <= 1e-5
+                && (left.velocity != [0.; 3] || right.velocity == [0.; 3]),
+                format!("F{} agent #{} differs (position {position:.8} m, rotation {angle:.8} rad, velocity {velocity:.8} m/s)", a.fixed_step, left.stable_id))?;
             max_pos = max_pos.max(position);
             max_rot = max_rot.max(angle);
         }
