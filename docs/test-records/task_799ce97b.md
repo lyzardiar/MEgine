@@ -4,7 +4,7 @@
 
 - `crates/me-editor/src/headless.rs` 修复 `--verify-m3` 的 10,000 实体 Play/Stop 夹具。旧夹具只注册 Core 和 Scene，进入 Play 时在 `scene_ops.rs` 请求未安装的 `CanvasRuntime`，导致整个基准以 101 退出。新夹具复用正式 Editor shell 的插件初始化，使用独立 Editor 状态，并断言 Enter/Exit 都完成。
 - 默认场景的 30 帧离屏合成在 Play/Stop 夹具之前输出结果，分列 UI 构建与绘制数据收集、场景提取、CPU 渲染提交的平均耗时，以及最后一次 GPU 队列排空耗时。排空耗时是批末等待，真实桌面 GPU 逐帧耗时需另行采样。
-- 原桌面约 2 FPS 尚无复现数据。QA 对应 `task_7eeea119`（fps-repro），核查时看板为待执行，原始 EXE、完整启动命令、工程、场景与触发操作尚未提供。当前修复范围为离屏基准。
+- 原桌面约 2 FPS 尚无复现数据。本轮复核时，QA 的 `task_7eeea119`（fps-repro）已开始，任务工作树尚无该单的复现记录。本单当前修复范围为离屏基准。
 
 ## 构建与离屏复现
 
@@ -19,10 +19,15 @@
 | `target/debug/me-editor.exe --nographics --verify-m3`，另以 `RUST_BACKTRACE=1` 复跑 | 101 × 2，回溯确认 `enter_play_mode_dispatching` 的 `CanvasRuntime` 访问失败 | `tmp/docs-artifacts/task_799ce97b/debug.log`、`debug-backtrace.log` |
 | `git diff --check` | 0，无空白错误 | Git 差异检查 |
 
-修正后的单包 Debug 命令为 `cargo build --locked -p me-editor --bin me-editor --message-format=short`。提交时在共享受管队列等待，尚无构建退出码，完成后运行 `target/debug/me-editor.exe --nographics --verify-m3`。
+修正后的单包 Debug 命令为 `cargo build --locked -p me-editor --bin me-editor --message-format=short`。本轮复核时仍在共享受管队列等待，前序的 `task_53550961` 正在构建 Release，本单尚无构建退出码。构建成功后，核验共享 Debug EXE 的来源和 SHA-256，再执行 `target/debug/me-editor.exe --nographics --verify-m3`。以进程退出 0、30 帧分阶段耗时完整、10,000 实体的 Play/Stop 断言通过为基准修复的验收条件。QA 可同时继续原桌面取证。
 
-## 与 QA 对齐的待复验项
+## 缺失证据与继续条件
 
-1. 由 fps-repro 固定故障和正常编辑器的 EXE 指纹、源码、配置及实际后端，复用同一工程、场景、窗口尺寸、DPI、画质、焦点和触发序列。启动与稳态分开采样，Scene 编辑与 Game 运行各留逐帧 Present 数据、FPS、p50/p95 及首个异常操作。
-2. 对齐重绘间隔、CPU 更新/UI/视图准备、surface acquire、渲染提交、present 和 GPU 队列。当前 `main.rs` 的 CPU 计时包含 surface acquire，计时在 present 前停止，且只在成功取得 surface 纹理时更新。状态栏的 `record_frame_timing` 忽略 500 ms 及以上的帧间隔，验收需以外部逐帧 Present 数据为准。
-3. 根因修复后的同场景性能 A/B 由 `task_995926b9` 复用 QA 冻结候选与上述输入。默认场景的离屏基准可用于快速回归 UI、提取和渲染提交；桌面交换链、实际操作及 Game 稳态仍待取证。
+| 缺失证据 | 提供方与继续条件 |
+| --- | --- |
+| 原故障复现输入 | 原复现人提供实际 EXE 或可校验的同一二进制、完整启动命令（含工作目录、参数和影响渲染的环境变量）、工程与场景路径、触发操作的顺序及停留时间，说明掉帧发生在 Scene、Game 或两者。QA 取得这些输入后复跑原路径。若有现成日志或逐帧采样，一并交给 `task_7eeea119`。 |
+| 故障与正常版的来源及同场景采样 | QA 固定两份 EXE 的 SHA-256、源码 SHA、构建配置、实际 GPU、驱动和后端。复用同一机器、工程、场景、分辨率和 DPI、画质、焦点状态及操作序列。分别保留 Scene 编辑和 Game 运行的启动与稳态逐帧 Present 数据、FPS、帧间隔 p50/p95、重复次数和首个异常操作。正常对照需有桌面正常回执。 |
+| 约 500 ms 帧间隔对应的首个异常阶段 | QA 将触发操作、重绘间隔、CPU 更新／UI／视图准备、surface acquire、渲染提交、present 和 GPU 时间对齐到同一时间轴，原始数据保存到 `tmp/docs-artifacts/` 并提供路径。当前 `main.rs` 的 CPU 数据包含 surface acquire，并在 present 前停止。状态栏忽略 500 ms 及以上的帧间隔，验收以逐帧 Present 数据为准。 |
+| 根因修正效果 | 主程序收到同场景采样并定位首个异常阶段后，提交对应的最小代码修复或可复现的启动配置纠正。随后由 QA `task_995926b9` 冻结修正候选，按相同触发序列复测。在复测前根据正常对照的重复采样确定波动范围。通过条件为触发后约 2 FPS 不再出现，且 Scene、Game 的稳态 FPS 与 p95 均回到正常对照范围。 |
+
+默认场景的离屏数据已交叉核对二进制指纹和实际后端，可复用来检查 UI、提取与渲染提交。原场景、桌面交换链和 Game 稳态的证据来自 fps-repro 与候选复验两张任务单。
