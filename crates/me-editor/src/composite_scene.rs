@@ -89,7 +89,7 @@ impl Scope {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Kind { Outer, Hole, Authored, Fallback }
 
-struct Outline { kind: Kind, points: Vec<Vec2>, label: Option<String> }
+struct Outline { kind: Kind, points: Vec<Vec2>, label: Option<String>, open: bool }
 
 #[derive(Default)]
 pub(crate) struct SceneOutline {
@@ -118,6 +118,7 @@ impl SceneOutline {
                     let multiple = snapshot.rings.iter().filter(|ring| !ring.is_hole).take(2).count() == 2;
                     model.outlines.extend(snapshot.rings.iter().map(|ring| Outline {
                         kind: if ring.is_hole { Kind::Hole } else { Kind::Outer },
+                        open: false,
                         points: ring.vertices.iter().copied().map(Vec2::from_array).collect(),
                         label: if ring.is_hole { Some("Hole".into()) } else if multiple { Some(format!("Island {}", ring.island + 1)) } else { None },
                     }));
@@ -159,8 +160,9 @@ impl SceneOutline {
 
     fn add_source(&mut self, kind: Kind, collider: EffectiveCollider2D, label: String) {
         let rotation = Vec2::from_angle(collider.angle);
+        let open = matches!(collider.shape, me_physics::ColliderShape2D::Edge { .. });
         let points = crate::physics_2d::collider_boundary(collider.shape).into_iter().map(|point| collider.center + rotation.rotate(point)).collect();
-        self.outlines.push(Outline { kind, points, label: Some(label) });
+        self.outlines.push(Outline { kind, points, label: Some(label), open });
     }
 }
 
@@ -186,6 +188,7 @@ pub(crate) fn issue_text(issue: CompositeIssue2D) -> String {
         InactiveMember => "Source inactive",
         MissingCollider => "Collider missing",
         TilemapOnly => "Tilemap-only source",
+        OpenEdgeSource => "Edge Collider 2D has no area for a Composite",
         DisabledCollider => "Collider disabled",
         Sensor => "Sensor",
         MovingBody => "Moving body",
