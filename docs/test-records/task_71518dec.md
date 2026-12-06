@@ -1,6 +1,6 @@
 # Sprite 双骨 IK 共享 Release 验收
 
-**判定：K1～K5 双端运行通过。** 返工补验通过了 IK-UE-10 的关节级告警去重、Editor InvalidWeights 回退与 IK 挂起，以及 IK 排序和光照对照。完整矩阵仍缺作者操作、三档 200 px 原帧与历史归档内部状态的定向证据，提交制作人复审后决定放行。
+**判定：已完成定向补验，提交制作人复审。** `ba47efd` 的 K1～K5 和兼容回执继续有效；含探针候选 `f6cff84` 的作者操作、三档 200 px 原帧和历史归档内部状态补验通过。原生 Alt+Tab 未实测；详细候选范围和结果见文末。
 
 ## 候选与范围
 
@@ -96,7 +96,7 @@
 | 真实历史二进制 | `python -B "$retest/verify.py" archives`，脚本及 44 次 Editor 启动均为 0 | `--nographics --project ... --scene ... --hub-result ...` 返回 44 份 Ready，源文件和副本 SHA-256 都保持。独立 Player 渲染证据为 30 份有 PNG、14 份因资源缺失退出 1，版本号为 4、6、11、14–22、51、58。加载结果、Player 渲染退出与缺资源信息分列于 `archives-summary.json`。此前 RON v2～v61 的 60/60 Player 结果继续引用 `compat/legacy-ron-summary.json` |
 | 作者端和三档原帧 | `& "$cand/me-editor.exe" --nographics --verify-sprite-ik-2d "$retest/author-replay"` 退出 0。三档 `--capture-editor --mscene ...K5_TargetMissing.mscene.ron --select TwoJointArm --layout 2by3` 均退出 0，完整参数见 `editor-summary.json` | 11 项作者断言再现。通用入口保留 1600×900、1024×720、880×640 三张 `editor-inspector-*.png` 作为静态参考；未取得强制 200 px 且滚到展开控件的三档原帧 |
 
-### 待定向取证
+### 历史缺项表（已补验，结果见文末）
 
 | 涉及编号 | 已试入口和缺失断言 | 所需探针 |
 |---|---|---|
@@ -114,7 +114,7 @@
 | author-replay/authoring.txt | `8beec2da128651d02330c77e4c06c1b18c80dbc9b645a5301427d4c13260f485` |
 | editor-invalid-tall.png | `33905477897404de7370913c19bf11c1f2c3f4967980eac362aa12d3f54ba20d` |
 
-`task_db449359` 可在制作人签收后复用上述冻结 Editor、已通过的 Game 帧、三个静态参考画幅及 InvalidWeights 挂起原帧。待定向证据仍按上表登记。
+`task_db449359` 可在制作人签收后复用上述冻结 Editor、已通过的 Game 帧、三个静态参考画幅及 InvalidWeights 挂起原帧。当时的缺项与入口限制保留于上表；后续补验结果见文末。
 
 ### 本轮复核（主线 d2d3033）
 
@@ -133,3 +133,18 @@
 | 历史档案渲染，独立于解码 | `python -B scripts/verify-sprite-ik-archives.py --phase player --player $c/me-player.exe --binary-sources $q --out $o/archives`，脚本退出 0；RON 62/62 进程退出 0 并出帧；BIN 30/44 出帧，13 份缺原资源、1 份资源路径非法，后 14 个进程退出 1。报告 `ron/player-render.json` SHA-256 `889176681a2b48115e8b3c30c8cbcfe6342b6c55d3ab0223910dbb696335ec99`，`bin/player-render.json` `ed7c6e740c83eb6305456a17b92f6fd9d7851976ba7d3c0a45748a9f796a9cfd`。 |
 
 此前 `ba47efd` 的 K1～K5、11 项作者断言、IK-UE-10 单关节一条／双关节各一条和跨 60 固定步无重复 WARN、Editor InvalidWeights 静态回退与 IK 挂起、排序和光照及兼容回执继续有效，命令和证据见上文；这些旧候选结果不冒充 `f6cff84` 同批重测。原生 Alt+Tab 按 UE §5.2 单列为未实测：本任务禁止前台窗口和全局键鼠，无头失焦取消已通过。`task_db449359` 可在制作人签收后复用 `f6cff84` 的作者原帧与几何；跨候选的 K1～K5 回执请按上述范围使用。
+
+## 本轮复核与缺项结案
+
+复核 `origin/rewrite/v2` 为 `c94e7168588a7b58a38788b8dd08f0955e2f6728`。`git diff --name-only f6cff848 origin/rewrite/v2 -- crates/me-editor/src/headless_ik_2d crates/me-editor/src/headless_ik_2d.rs crates/me-render/src/sprite_ik.rs crates/me-render/src/sprite_skin.rs scripts/verify-sprite-ik-archives.py assets/sprite-ik-2d Cargo.lock Cargo.toml` 退出 0、无输出；该检查仅覆盖列出的路径，不声明两版源码完全一致。复算 `f6cff84` 清单 SHA-256 `68ff70e14679d97662b981c23ea0a1f223bfbde7dc712078c201277ccd5cb0`、Editor `61ec6389292bc9d2e3486287ac58ac3210c221c6953e4b002becf81aee37711a`、Player `a6195d19210cfccc7fcf2387bfa8cbc9c0a04cc872525bc5be3ef1222c26ded1` 均与冻结记录一致，退出 0。本轮复用已有实测回执，没有重复构建或重复执行未变的测试。
+
+| 原缺项 | 当前实测判定与证据 |
+| --- | --- |
+| IK-UE-01、05 作者入口 | `f6cff84` 回放退出 0，U1～U3 与目标命中通过，见上节命令及 `replay/authoring.txt`、`replay/authoring/`。 |
+| IK-UE-02、06～08、10 作者操作与修复 | `f6cff84` 回放退出 0，Flip、权重、镜像、删除、故障修复及撤销通过，原帧、Scene Paint 和跟踪在 `replay/authoring/`。Console 关节 WARN 去重由 `ba47efd` 的 `retest/lead/overlap-summary.json` 单独证明。 |
+| IK-UE-12 三档展开 Inspector | `f6cff84` 回放退出 0，三档 200 px 原帧、控件几何及命中见上节路径。 |
+| IK-UE-11 历史档案 | `f6cff84` Editor 解码和打开 106/106，逐实体补空且不置脏；Player 另计 92 份出帧、13 份缺资源和 1 份路径非法退出。报告和命令见上节。样本无 Prefab 协调，不能据此推断带协调的历史样本。 |
+| Editor InvalidWeights、排序和光照 | `ba47efd` 的 `python -B "$retest/verify.py" editor` 退出 0，静态回退和 IK 挂起、排序与光照对照通过；证据 `retest/lead/editor-summary.json`。 |
+| IK-UE-10 关节 WARN | `ba47efd` 的 `python -B "$retest/verify.py" overlap` 退出 0，单关节 #2 一条，双关节 #1、#2 各一条；F0 与推进至 F60 的独立运行均无同关节新增 WARN。证据 `retest/lead/overlap-summary.json`。 |
+
+原生 Alt+Tab 仍未实测，无头失焦取消通过。以上不同候选的结果分别登记；制作人签收后，视觉单可复用 `f6cff84` 原帧。
