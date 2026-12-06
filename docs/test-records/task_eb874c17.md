@@ -6,18 +6,18 @@
 
 主干源码 `98757a0cc26f7069bbdc9a7b5f658ddc234dadd3`，tree `8e19b434c6e49eb17689c4a10f1f2375d6d303ae`。最初的 `a0f232a` 请求因排队时主干推进而取消，未构建或冻结。随后在同步后的托管工作树 `ae4b84783c217a0592843a898c0cdb18f474c9e3` 锁定生产输入。与目标主干的差异只有测试记录及既有桥接测试探针。复用共享 `target/`，Windows x64 MSVC Release、默认特性、`--locked --offline`，一次受管增量构建退出 `0`（Cargo 耗时 9m51s）。
 
-以 `G:/work/github/MEgine` 为基准，`C2=tmp/shared-release-candidates/98757a0`、`E2=tmp/docs-artifacts/task_eb874c17/98757a0`。构建命令为 `crew-build -- cargo build --release --locked --offline -p me-editor -p me-player -p me-cli --bins --message-format=short`。清单内登记配置、锁文件指纹、构建日志和三份二进制路径。冻结后复算指纹如下。
+以 `G:/work/github/MEgine` 为基准，`C2=tmp/shared-release-candidates/98757a0`、`E2=tmp/docs-artifacts/task_eb874c17/98757a0`。本单构建命令为 `crew-build -- cargo build --release --locked --offline -p me-editor -p me-player -p me-cli --bins --message-format=short`。下表是本单该次构建和运行的原始指纹。并发发布更新共享目录后，原始清单按相同 SHA-256 归档到 `E2/candidate-first-run.json`。下游接力使用下方“并发发布后的隔离复验”记录。
 
 | 文件 | SHA-256 |
 | --- | --- |
-| `C2/candidate.json` | `c5b04f7e19d9db3d045e020c227efe92fe5d779afffb65fe5f719f2b27986978` |
-| `C2/me-editor.exe` | `f53e37698692182bc4c8c0f33a2db24ec8cb3901140afdd7d88bac2056bee48f` |
-| `C2/me-player.exe` | `d990578b2613d14ea76247620fd5ff1c231bdcc7fad605e3d9c36a3e770fb8c6` |
-| `C2/me-cli.exe` | `c017736c0f9635c68da991e96d37b048ae08564007d9c8c3b45fd4e92da3a9be` |
+| `E2/candidate-first-run.json` | `c5b04f7e19d9db3d045e020c227efe92fe5d779afffb65fe5f719f2b27986978` |
+| 首次运行 Editor | `f53e37698692182bc4c8c0f33a2db24ec8cb3901140afdd7d88bac2056bee48f` |
+| 首次运行 Player | `d990578b2613d14ea76247620fd5ff1c231bdcc7fad605e3d9c36a3e770fb8c6` |
+| 首次运行 CLI | `c017736c0f9635c68da991e96d37b048ae08564007d9c8c3b45fd4e92da3a9be` |
 
 ### 正式门禁与作者诊断
 
-从任务工作树根执行 `python -B G:/work/github/MEgine/tmp/docs-artifacts/task_eb874c17/98757a0/run-release-gates.py`。脚本验证候选指纹，保留每个进程的 `.command.json`、`.exit` 与 `.log`，Editor 使用 `--nographics --verify-canvas-virtual-list`，Player 用原始 `events-{720,768}p.ron` 与 `--headless-capture`。正式 Editor 退出 `-1073741571`（`0xC00000FD`），两次正式 Player 退出 `1`。表中诊断结果来自同源 Editor 临时副本，仅将 PE 栈保留字段从 1 MiB 调到 32 MiB；该进程退出 `1`，清单及冻结程序指纹均复核一致。
+首次运行脚本是 `E2/run-release-gates.py`。脚本验证候选指纹，保留每个进程的 `.command.json`、`.exit` 与 `.log`，Editor 使用 `--nographics --verify-canvas-virtual-list`，Player 用原始 `events-{720,768}p.ron` 与 `--headless-capture`。正式 Editor 退出 `-1073741571`（`0xC00000FD`），两次正式 Player 退出 `1`。表中诊断结果来自同源 Editor 临时副本，仅将 PE 栈保留字段从 1 MiB 调到 32 MiB；该进程退出 `1`。复现请使用下方绑定隔离候选的脚本。
 
 | 门禁 | `98757a0` 实测 |
 | --- | --- |
@@ -36,7 +36,7 @@
 | UE-VL-06 | 正式未到达。诊断 200 px 窄栏的已实现检查通过。 |
 
 - F06 预期 `Digit1` 删除 `row_0001`，2 行、高 110、active/free/total=2/1/3、点击 1、取消 1 次且原因为 `RowIdentityStale`。四组实测 3 行、高 170、原三键、3/0/3、点击 1、取消 0。`E2/partial-replay-comparison.json` 的四组同尺寸双端观测相同，各自 F00～F05 匹配，F06 不符，对账退出 1。报告 SHA-256 `304ae1ee4675a882f7c909380502354f0040d50f7d1ae27c3b2e43926065d169`。四次正式采集均退出 1，逐帧工具因完整报告缺失退出 1，合成自测 11 项通过。
-- 诊断报告 `E2/diagnostic-stack/verification/virtual-list-gates.json`，SHA-256 `c2113e9d7580df4b7decf320babf4fa2b7b6a395ad00bc5e0b87d2984700ab11`。诊断副本身份登记在 `E2/diagnostic-stack/identity.json`。`task_2880787f` 使用 `C2` 的正式 Editor 开展作者走查，并可查阅这些门禁及独立探针证据。
+- 诊断报告 `E2/diagnostic-stack/verification/virtual-list-gates.json`，SHA-256 `c2113e9d7580df4b7decf320babf4fa2b7b6a395ad00bc5e0b87d2984700ab11`。诊断副本身份登记在 `E2/diagnostic-stack/identity.json`。
 - `task_53550961` 的反向 Shift+Tab 固定步、失焦、冻结及重绑监听用例通过（Debug，1/1），引用 `tmp/docs-artifacts/task_53550961/reverse-tab-retry.log`，SHA-256 `f24f0e2d1cec8f6a52b6f48272b09d9f64d3e42fa24729721d1200591ffc7bea`。已核对 `game_input` 和 Canvas 导航桥在两候选之间无差异。虚拟列表行内控件的 ArrowDown 同槽跟焦另见桥接测试。
 - 独立 F19 用缩短回放直达末行。Player 两尺寸退出 0，偏移 599690、active/free/total=6/0/6，三点 RGBA 依次为绿 `(0,255,0,255)`、黑 `(0,0,0,255)`、青 `(0,255,255,255)`，均命中 `Underlay_GuardBtn`。1280×720 探针坐标为 `(200,419)/(200,420)/(200,450)`，1024×768 为 `(160,335)/(160,336)/(160,360)`。抓帧 `E2/player-{720,768}/isolated-f19.png`，`E2/isolated-f19-samples.json` SHA-256 `6788f43c3be0a4820c82e33eb1a8de57a2915d58d34768371f1b8a6e4e595711`。Editor 两档同样命中哨兵，读取像素前均失败于 `offscreen target size mismatch`，见 `E2/editor-isolated/out.log`。
 - 独立 F27～F33 复跑确认 F27 回调 `row_0002,index=0`。两种持按重排均失败，F29 预期键序 `0/1/2`，实测 `2/1/0`，F32 预期 `2/1/0`，实测 `0/1/2`。F30、F33 释放未到达。四次 Player 退出 1，两个 Editor 进程各跑两档后栈溢出。输入和参数见 `E2/player-{720,768}/isolated-reorder-*.command.json`、`E2/editor-reorder-{old-slot,new-slot}/out.command.json`。这两条独立路径使用临时事件脚本，完整夹具仍以 F06 首差为准。
@@ -67,6 +67,21 @@ Editor 的 `--nographics --verify-camera-render-texture` 退出 0，7 组作者�
 | CRTU-12 | 12 对画面全等。复验暂存工程已清理，下游验收证据仍在 `E2`。 |
 
 供 `task_d77c1f64` 与 `task_e0a87178` 复用。`E2/camera-render-texture/authoring-report.json` SHA-256 `c20c59d70a3b94b722c6f9e54d20786343f8462af1ba5f577f878e399cde9f7b`，`E2/rt-player-results.json` 为 `0e51e926a17194cfeed43ac5accae412dd1f799b856350965286b72f77fb6cc4`，`E2/rt-image-comparison.json` 为 `b71b9506430e17bf22e3b0509c081ed2563d281845e362e6696b0e1a49657474`。
+
+### 并发发布后的隔离复验
+
+最终复核时，同一主干 SHA 的共享根目录已被另一受管构建发布。共享根清单指纹更新为 `c2cc11500a3e53c317f72bae98f7639afbdc493f1205a458e282042fc2f95877`，其 Windows x64 MSVC Release 构建退出 0。原始记录与恢复出的首份清单留存于 `E2`。本单直接复用随后发布的三份文件，核对复制前后 SHA-256，冻结在 `C2/task_eb874c17/`，并对同一源提交的这套二进制重新执行离屏验收。该快照供 `task_2880787f`、`task_d77c1f64` 和 `task_e0a87178` 共用。
+
+| 快照文件 | SHA-256 |
+| --- | --- |
+| `C2/task_eb874c17/candidate.json` | `1e5a24b8559d143516456dea8ee3b787549b4099a4a7026cbd3664de1e5e2505` |
+| `C2/task_eb874c17/me-editor.exe` | `b9899cafedbc5abcb38485c1337d125faa44999d4925eea93b803f59afa87996` |
+| `C2/task_eb874c17/me-player.exe` | `02b01efaf5f7c04fc8364d7199c46e410db99378dc7f7f9524bf913e4815d516` |
+| `C2/task_eb874c17/me-cli.exe` | `7d0183264d2c56d9aa58cd1b6528cc724879bc088b85694cfab1c0239a0b9d18` |
+
+复现从任务工作树根执行 `python -B G:/work/github/MEgine/tmp/docs-artifacts/task_eb874c17/98757a0/published/run-release-gates.py`。以下证据均在 `E2/published/`。`partial-replay-comparison.json` SHA-256 为 `6fc3b382864eddbe2adad5747ec7dda63f69bb03f773f5acae563974198040b3`，`diagnostic-stack/verification/virtual-list-gates.json` 为 `ff2f7d493080da3d5552cef1df48a216c7acfda470656ed0b2367fd9e08a1419`。
+
+隔离快照复现同一判定。正式 Editor 退出 `-1073741571`，Player 双尺寸退出 `1`，四组均匹配 F00～F05、首差 F06。诊断副本退出 `1`，14 条门禁状态逐条一致。独立 Player F19 两档通过，Editor 命中哨兵后仍遇画幅不符。独立同键重排复现 F29、F32 失败，旧 Mask/Scroll/Input 退出 `101`，Content Fit 退出 `0`。渲染纹理 Editor 退出 `0`，Player 的 14 项合法与非法输入均符合各自预期，12 对画面像素完全一致。`isolated-f19-samples.json`、`rt-image-comparison.json` 和渲染纹理 `authoring-report.json` 分别复算，与首次实测的对应文件指纹相同。`driver.log` SHA-256 `bc9df6e6797cdcaf00c616eefada84bcb96a43bf11651af61e20e8a0130a7bf2`，保留每个子进程退出码。测试驱动退出 `0` 表示采集流程完成，功能判定以子门禁退出码为准。临时 RT 工程与诊断副本已清理，走查证据保留。
 
 ## 首轮候选与输入
 
