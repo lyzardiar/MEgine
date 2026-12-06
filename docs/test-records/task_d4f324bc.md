@@ -147,3 +147,21 @@ python G:/work/github/MEgine/tmp/docs-artifacts/task_d4f324bc/28016e3/visual/pix
 **首个剩余未满足项为 CDDU-01 作者属性不变的独立运行证据缺失**，不是已观察到的产品断言失败；接续应给冻结候选增加可复用无头验证或由程序提供带相同输入与产物指纹的回执，再补上表缺项及 880×640 窄栏离屏帧。最小现有入口为上述第一条命令，查看 `trace/editor/editor.log` 的 authoring 和 DD-06 PASS；它不输出作者色前后值，故仅凭退出 0 无法证明该子项。视觉单待缺口补齐后使用上述 Editor 指纹及同目录原始回执。
 
 固定步 Tab：保留上游 d7ee032/8c77a32 同断言失败及本记录上文 3ab8d0f 的 9 项通过；本轮未重新运行该源码单测。`task_53550961` 的 6bf8a3e Release Shift+Tab 专项通过并非本候选普通 Tab 的独立结果；本候选普通 Tab 实测状态未更新。
+
+## 28016e3 CDDU 补验（制作人返工）
+
+复核候选清单及 Editor、Player 实物 SHA-256，均与上节一致。工作树 HEAD `07cde86be4bcab4030a78fef0e0f4648faab9a17`、`origin/rewrite/v2` `2e3907f0b522d24f5b1bb6970d79b66b8d28a748`；仍按指定冻结版本测试，不编译。保留上节 DD-01～08 和 116 像素通过回执。本轮原始脚本、隔离 RON、命令、日志和离屏 PNG 均在共享根 `tmp/docs-artifacts/task_d4f324bc/28016e3/supplement/`。
+
+**首个实际失败：CDDU-09 禁用色与夹具真值不符。** 在工作树根运行 `python G:/work/github/MEgine/tmp/docs-artifacts/task_d4f324bc/28016e3/supplement/disabled-truth.py`，退出 1；调用同版 Player 的八次无头进程均退出 0。该脚本直接按 `visual-truth.json` 的 disabled 补充回放，720p 的 `(812,216)` 和 540p 的 `(609,162)` 在 Key(X) 后四步均实测 `[91,91,97,255]`，期望 `[73,73,77,255]`、容差 3，8/8 失败。最小复现是单步 `Key(X)`；完整命令和逐步值在 `disabled-truth.json`，SHA-256 `90155fd61583ce99c5ddc5b29cb2e6d3b043c58c95c1080d06c70cd86a91a951`。四步末尾 `RejectedDisabledTarget`、四钩子均为零、幽灵清除；色差归因需程序核对渲染混色契约与真值，不预判修哪一侧。不得放行 task_56a2173a。
+
+| 补验项 | 实测结果与剩余边界 |
+| --- | --- |
+| CDDU-01 | 回查冻结源码 `crates/me-editor/src/headless_canvas/drag_drop/replay.rs:159-173`：DD-07 在拖入 Bag 后捕获场景，逐实体比较全部 `UiImage` 与拖前值，断言相等；此前同版完整入口退出 0、`trace/editor/editor.log` 的 DD-06/07 PASS 可证明该状态切换未写作者色。 |
+| CDDU-03 | 现有作者探针执行频道清洗但没有删除引用实体、Undo 重连或射线快捷修复驱动，也没有对应 PASS。复现入口 `me-editor.exe --nographics --verify-canvas-drag-drop <新输出目录>` 退出 0 仍不覆盖此两项。所需探针：稳定 ID 删除目标、断言 Missing、Undo 后检查重新绑定，并对无射线图元实际点击修复按钮及检查结果。 |
+| CDDU-04 | `python .../supplement/probe.py` 退出 0；`return.ron` 执行 Press(200,240)、Move(216,240)、Move(200,240)、Release(200,240)，`return.log` 一次 Begin、一次 RejectedNoTarget、零 Canvas click，终态 Idle、无幽灵。 |
+| CDDU-05 | 同一命令的隔离 `both.mscene.ron` 将 ScrollRect 水平、垂直均设 true；竖向移动取得 DragCapture，滚动归一值持续 `[0.0,0.5]`，验证回退 SourceWins。`wheel.log` 的滚轮使纵向归一值 0.5→0.0、捕获保持且幽灵存在；由于滚轮坐标从 Bag 移到列表，Bag 正确 Exit，尚未证明来源被遮住时同一目标持续悬停。需要同点可滚动且可接收的隔离夹具，记录滚动前后来源几何、捕获和目标。 |
+| CDDU-06 | `python .../supplement/scroll-out.py` 退出 0；滚轮后列表归一值为 0.0，原来源点 `(240,460)` 为背景 `[20,31,41,255]`，再将幽灵移到裁剪区外：中心及四个边缘内点均 `[206,152,57,255]`，边外点为黑；`scroll-out.png` SHA-256 `918defbefa3de9f7c5b80f20e6933075859b9739740aee2986702626e6628173`，轨迹保持 DragCapture。 |
+| CDDU-09 | 见上方真实像素失败；原 DD-04 的失活、销毁与取消事件通过不等于禁用色通过。 |
+| CDDU-12 | 同版作者探针记录 25 项实际控件几何和焦点通过，但未输出该工作区 PNG。冻结的 `--capture-editor` 初始化默认世界，不能加载该作者探针的选择和滚动状态；不能把默认画面作为证据。需要在既有 `author_reveal` 检查后离屏导出 880×640 工作区截图，并标记对应裁剪区域和滚动状态。 |
+
+`probe.py` 的四次 Player 均退出 0，`supplement.json` SHA-256 `e8cb08f7797ffc23d112d03dd9d10d3e17bf6fd0f4d11e604609ee50f4bfd42a`。测试脚本首轮因 Windows 默认 GBK 解码真值 JSON 退出 1，指定 UTF-8 后产生上述有效结果；所有运行均为无头离屏。
