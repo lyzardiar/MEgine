@@ -1,7 +1,7 @@
 //! RV-07 authoring replay through the production Mixer controls.
 
 use super::{Editor, MASTER, Result, SFX, err, require, ui::{find, is_button, labels, rect}, window_frames::WindowFrames};
-use crate::{audio_mixer_input as input, audio_mixer_reverb as reverb, state::FocusPanel};
+use crate::{audio_mixer_reverb as reverb, state::FocusPanel};
 use me_audio::AudioEngine;
 use me_project::audio_mixer::{MixerGroupId, MixerReverbDef, PROJECT_AUDIO_MIXER_REL_PATH};
 use me_ui::UiTree;

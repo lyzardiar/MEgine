@@ -143,7 +143,7 @@ pub(super) fn capture(project: &Path, output: &Path, options: Options) -> Result
         let mut frame = start;
         let mut ticked = false;
         while frame < start + STEP {
-            if let Some(action) = actions.peek().filter(|action| action.frame == frame) {
+            if let Some(action) = actions.peek().copied().filter(|action| action.frame == frame) {
                 let before = editor.app.world.non_send::<AudioEngine>().stats().mock_frames;
                 require(before - origin == frame as u64, format!("clock mismatch before action at {frame}"))?;
                 if matches!(action.action, Operation::Step) {

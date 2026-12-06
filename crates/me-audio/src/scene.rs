@@ -5,7 +5,7 @@ use crate::{
 };
 use me_app::{App, Plugin, Stage, Time};
 use me_base::Vec3;
-use me_ecs::{Entity, HierarchyOrder, IntoScheduleConfigs, NonSendMut, Query, Res, Resource, SceneHierarchy, SceneRecordId, World, WorldTransform};
+use me_ecs::{Entity, HierarchyOrder, IntoScheduleConfigs, NonSendMut, Query, Res, Resource, SceneHierarchy, SceneRecordId, World, WorldTransform, bevy_ecs};
 use std::collections::HashMap;
 
 /// Keeps scene voice synchronization active while a headless host renders exact frame ranges.
