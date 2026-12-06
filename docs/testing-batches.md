@@ -7373,7 +7373,11 @@ HI-03／04 执行 `crew-build -- python -B tmp/docs-artifacts/hub-release-retest
 
 ## 第 3 轮｜2D 折线共享 Release 双端验收
 
-- `task_4ec9bd36` 的回执 `275d0df` 经 `858decd` 合入。冻结 `02e4d9256f3316d2a41f4b6219bbc499afe61142` 纳入折线、开放边缘、双骨 IK 前置及 LR-06 修复 `d8373c1`。三端共享构建、Editor／Player `--nographics --verify-line-renderer-2d` 与像素对账各退出 0。LR-01～07 通过，双端 35 对 Game 帧 RGBA8 逐通道差为 0，缺图及失败探针均为 0。旧 RON／v61、存档重开和 BIN 加载均有原帧。保留 `ba47efd` 的 LR-06／07 失败回执。开放边缘和双骨 IK 由各自原单签收。折线 Scene 05a／05b 待 `task_54d1acec` 用包含修复的共享候选复验，再交 `task_924108f5` 视觉复审。完整命令见 `git show 275d0df:docs/test-records/task_4ec9bd36.md`。[候选清单](../tmp/shared-release-candidates/02e4d92/candidate.json) · [双端像素对账](../tmp/docs-artifacts/task_4ec9bd36/retest-02e4d92/pixel-comparison.json)
+- `task_4ec9bd36` 的回执 `275d0df` 经 `858decd` 合入。冻结 `02e4d9256f3316d2a41f4b6219bbc499afe61142` 纳入折线、开放边缘、双骨 IK 前置及 LR-06 修复 `d8373c1`。三端共享构建、Editor／Player `--nographics --verify-line-renderer-2d` 与像素对账各退出 0。LR-01～07 通过，双端 35 对 Game 帧 RGBA8 逐通道差为 0，缺图及失败探针均为 0。旧 RON／v61、存档重开和 BIN 加载均有原帧。保留 `ba47efd` 的 LR-06／07 失败回执。开放边缘和双骨 IK 由各自原单签收。完整命令见 `git show 275d0df:docs/test-records/task_4ec9bd36.md`。[候选清单](../tmp/shared-release-candidates/02e4d92/candidate.json) · [双端像素对账](../tmp/docs-artifacts/task_4ec9bd36/retest-02e4d92/pixel-comparison.json)
+- `task_3ea1b76f` 的修复 `6194594` 经 `10e6bc7` 合入。原单定向构建、Editor 离屏回放及探针均退出 0，65 个状态通过，其中 Scene 30 个。历史探针以浅黄直接对红底的 3:1 断言退出 1，记录保留。最终按实际两条衬线边界判定，13.09:1 与 4.69:1 均通过。完整命令见 `git show 6194594:docs/test-records/task_3ea1b76f.md`。[定向原帧与日志](../tmp/docs-artifacts/task_3ea1b76f/editor/authoring/)
+- `task_54d1acec` 的回执 `2cf8510` 经 `d765226` 合入。复验使用含修复的冻结 `994810d`。共享构建、双端无头回放及三个探针和对账命令均退出 0。Scene 普通编号和拥挤选中优先通过，插入后两处选中 `#1` 且只新增一笔事务。35 对双端 Game 帧逐通道差为 0，两端各自和 `02e4d92` 的 35 帧对照亦为 0。完整命令见 `git show 2cf8510:docs/test-records/task_54d1acec.md`。[冻结清单](../tmp/shared-release-candidates/994810d/candidate.json) · [复验原帧与回执](../tmp/docs-artifacts/task_54d1acec/)
+- `task_924108f5` 的回执 `9564052` 经 `98bf309` 合入。沿用 `994810d` 的五张 Scene 原帧和既有拖动、撤销回执，LR-05／07 离屏视觉复审通过，三项校验均退出 0。修复后的两项视觉差异关闭，本单无待测项。完整命令见 `git show 9564052:docs/test-records/task_924108f5.md`。[视觉复审日志](../tmp/docs-artifacts/task_924108f5/review-994810d.txt)
+
 
 ## 第 3 轮｜Canvas 拖放最终共享 Release 验收
 
