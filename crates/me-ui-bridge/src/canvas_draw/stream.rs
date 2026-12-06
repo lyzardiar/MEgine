@@ -95,8 +95,8 @@ impl CanvasRuntime {
                 }).filter(|clips| !clips.is_empty());
                 let paint = PaintProjection::new(frame, node, &mut clips, soft_clips, preview);
                 if let Some(mask) = mask {
-                    let color = commands.iter().find(|command| command.mask_source).map(|command| command.color);
-                    let Some((push, pop)) = mask_pair(world, mask, &paint, color, parent_depth) else {
+                    let graphic = commands.iter().find(|command| command.mask_source);
+                    let Some((push, pop)) = mask_pair(world, mask, &paint, graphic, parent_depth) else {
                         pops.push(None);
                         continue;
                     };
@@ -151,7 +151,7 @@ impl CanvasRuntime {
             clips.push(popup_root_clip(root));
             clips.reverse();
             self.standard.dropdown.draw_popup(frame, root.entity, world, resolve_sprite, |draw| {
-                commands.push(CanvasDrawCommand { image_source: false, mask_source: false, entity: popup.host.entity, rect: draw.rect, clip: draw.clip, color: with_alpha(draw.color, alpha),
+                commands.push(CanvasDrawCommand { gradient: None, image_source: false, mask_source: false, entity: popup.host.entity, rect: draw.rect, clip: draw.clip, color: with_alpha(draw.color, alpha),
                     primitive: draw.primitive, projected: true, sectors: draw.sectors, text_source: caption.filter(|_| matches!(draw.primitive, CanvasPrimitive::Text { .. })), authored_font_size: None, sprite_guid: draw.sprite_guid, sprite_slice_id: draw.sprite_slice_id });
             });
             frame.fonts.with_draw_text(text_engine, |engine| self.emit_quads(world, commands, gpu, atlas, engine, &mut glyphs, |command, quad| {
@@ -168,17 +168,18 @@ fn append_effect(out: &mut Vec<OrderedPrimitive>, effect: Option<EffectHost>, pa
     if let Some(primitive) = effect.and_then(|effect| effect.finish(paint)) { out.push(primitive.with_stencil_depth(depth)); }
 }
 
-fn mask_pair(world: &World, mask: &crate::canvas_mask::MaskShape, paint: &PaintProjection<'_>, color: Option<[f32; 4]>, parent_depth: u8)
+fn mask_pair(world: &World, mask: &crate::canvas_mask::MaskShape, paint: &PaintProjection<'_>, graphic: Option<&CanvasDrawCommand<'_>>, parent_depth: u8)
     -> Option<(OrderedPrimitive, OrderedPrimitive)>
 {
     let image = world.get::<UiImage>(mask.entity)?;
     let source = OrderedQuadSource { entity_bits: mask.entity.to_bits(), sprite_guid: image.sprite_guid, sprite_slice_id: image.sprite_slice_id, sprite_sort_key: None };
     let sprite = mask.sprite;
-    let show_graphic = mask.show_graphic && color.is_some();
+    let show_graphic = mask.show_graphic && graphic.is_some();
     let pieces = mask.regions.iter().filter_map(|region| {
         let [x, y, right, bottom] = region.target;
-        let quad = OrderedQuad::sprite([x, y, right - x, bottom - y], sprite.uv_for_source(region.source), color.unwrap_or([1.0; 4]), sprite.texture, sprite.filter, None);
+        let quad = OrderedQuad::sprite([x, y, right - x, bottom - y], sprite.uv_for_source(region.source), graphic.map_or([1.0; 4], |command| command.color), sprite.texture, sprite.filter, None);
         let quad = sprite.isolate_sampling(quad, region.source, region.sample).with_debug_source(source);
+        let quad = graphic.map_or(quad, |command| command.apply_image_gradient(quad));
         paint.mask_quad(quad, show_graphic)
     }).collect();
     CanvasMask::new(pieces, mask.cutoff)?.pair(parent_depth, show_graphic)

@@ -77,6 +77,8 @@ impl QuadMaterial {
     const NEAREST_TEXEL: u32 = 2;
     const FILTER_MASK: u32 = 0xff;
     const LIGHT_ENABLED: u32 = 1 << 8;
+    const CANVAS_COVERAGE: u32 = 1 << 9;
+    const CANVAS_GRADIENT: u32 = 1 << 10;
     const LIGHT_SLICE_SHIFT: u32 = 16;
     pub(super) const UNCLIPPED: [f32; 4] = [f32::MIN, f32::MIN, f32::MAX, f32::MAX];
     const FULL_UV: [f32; 4] = [0.0, 0.0, 1.0, 1.0];
@@ -93,6 +95,7 @@ impl QuadMaterial {
 
     fn set_light_slice(&mut self, slice: u8) {
         let filter = &mut self.kind_texture_filter[2];
+        if *filter & Self::CANVAS_GRADIENT != 0 { return; }
         *filter = (*filter & (Self::FILTER_MASK | 0xff00_0000)) | Self::LIGHT_ENABLED | (u32::from(slice) << Self::LIGHT_SLICE_SHIFT);
     }
 
@@ -147,7 +150,25 @@ impl OrderedQuad {
 
     fn for_canvas_coverage(mut self) -> Self {
         let material = &mut self.instance.material;
-        material.kind_texture_filter[2] = (material.kind_texture_filter[2] & QuadMaterial::FILTER_MASK) | 0x200;
+        material.kind_texture_filter[2] = (material.kind_texture_filter[2] & (QuadMaterial::FILTER_MASK | QuadMaterial::CANVAS_GRADIENT)) | QuadMaterial::CANVAS_COVERAGE;
+        self
+    }
+
+    /// Apply an unlit Canvas gradient on one axis of the entire Image paint rect.
+    /// Endpoint colors are straight-alpha linear RGBA.
+    pub fn with_canvas_gradient(mut self, axis: usize, [origin, size]: [f32; 2], reverse: bool, start: [f32; 4], end: [f32; 4]) -> Self {
+        let quad = &mut self.instance;
+        let (position, span) = if axis == 0 { (quad.origin[0], quad.axis_x[0]) } else { (quad.origin[1], quad.axis_y[1]) };
+        let offset = (position - origin) / size;
+        let scale = span / size;
+        let material = &mut quad.material;
+        if size > 0.0 && offset.is_finite() && scale.is_finite() {
+            // Canvas never binds a normal map. Reuse its vertex attributes to keep the GLES layout within 16 slots.
+            material.kind_texture_filter[2] |= QuadMaterial::CANVAS_GRADIENT;
+            material.normal_uv_rect = start;
+            material.normal_uv_clamp = end;
+            material.normal_params[..3].copy_from_slice(&[offset.to_bits(), scale.to_bits(), (axis != 0) as u32 | ((reverse as u32) << 1)]);
+        }
         self
     }
     /// `bounds` and `clip` are pixel-space `[x, y, width, height]`. An empty clip suppresses the quad.
