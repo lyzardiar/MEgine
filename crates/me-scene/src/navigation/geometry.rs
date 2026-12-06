@@ -25,6 +25,8 @@ pub struct NavGeometryWarning {
 
 pub struct StaticNavGeometry3D {
     pub triangles: Vec<NavTriangle3D>,
+    pub mesh_triangle_count: usize,
+    pub collider_triangle_count: usize,
     pub source_geometry_blake3: [u8; 32],
     pub warnings: Vec<NavGeometryWarning>,
 }
@@ -49,16 +51,27 @@ pub fn collect_static_nav_geometry_3d<'a>(world: &mut World, settings: NavBakeSe
 
 pub(super) fn collect<'a>(world: &mut World, settings: NavBakeSettings3D,
     cooked: impl Fn(u32) -> Option<&'a PickMeshData>, build_triangles: bool) -> StaticNavGeometry3D {
+    collect_filtered(world, settings, cooked, build_triangles, |_| true)
+}
+
+pub fn collect_visible_nav_geometry_3d<'a>(world: &mut World, settings: NavBakeSettings3D,
+    cooked: impl Fn(u32) -> Option<&'a PickMeshData>, visible: impl Fn(Entity) -> bool) -> StaticNavGeometry3D {
+    collect_filtered(world, settings, cooked, true, visible)
+}
+
+fn collect_filtered<'a>(world: &mut World, settings: NavBakeSettings3D,
+    cooked: impl Fn(u32) -> Option<&'a PickMeshData>, build_triangles: bool, visible: impl Fn(Entity) -> bool) -> StaticNavGeometry3D {
     use NavGeometryWarningKind::*;
     let mut state: SystemState<(StaticSources, SceneHierarchy)> = SystemState::new(world);
     let (query, hierarchy) = state.get(world).expect("navigation source queries");
     let mut rows: Vec<_> = query.iter().filter(|(entity, flag, _, body, ..)| {
-        flag.0 && hierarchy.is_active(*entity) && !body.is_some_and(|body| body.enabled && matches!(body.kind, BodyKind::Dynamic | BodyKind::KinematicPosition))
+        flag.0 && visible(*entity) && hierarchy.is_active(*entity) && !body.is_some_and(|body| body.enabled && matches!(body.kind, BodyKind::Dynamic | BodyKind::KinematicPosition))
     }).collect();
     rows.sort_by_key(|(_, _, _, _, _, _, order, sibling, ordinal, ..)| {
         (order.map_or(u32::MAX, |order| order.0), sibling.map_or(u32::MAX, |index| index.0), ordinal.map_or(usize::MAX, |ordinal| ordinal.0))
     });
     let mut triangles = Vec::new();
+    let (mut mesh_triangle_count, mut collider_triangle_count) = (0, 0);
     let mut contributions = Vec::new();
     let mut warnings = Vec::new();
     for (entity, _, transform, _, render, collider, _, _, _, id, name) in rows {
@@ -77,6 +90,7 @@ pub(super) fn collect<'a>(world: &mut World, settings: NavBakeSettings3D,
         }
         let matrix = transform.to_mat4();
         let mut emit = |source: Source<'_>, warn: &mut dyn FnMut(NavGeometryWarningKind)| {
+            let before = triangles.len();
             let mirrored = source.matrix.determinant() < -1e-12;
             let mut admitted = false;
             for indices in source.mesh.indices.chunks_exact(3) {
@@ -98,24 +112,25 @@ pub(super) fn collect<'a>(world: &mut World, settings: NavBakeSettings3D,
                 triangles.push(points.map(|point| point.to_array()));
             }
             if admitted { contributions.push(source.contribution); }
+            triangles.len() - before
         };
         if let Some(render) = render {
             let mesh_id = render.mesh_id;
             if let Some(mesh) = builtin(mesh_id).or_else(|| cooked(mesh_id)) {
                 let topology = if mesh_id < 6 { NavGeometryTopology3D::BuiltinMesh { mesh_id } }
                     else { NavGeometryTopology3D::CookedMesh { geometry_blake3: mesh.geometry_blake3 } };
-                emit(Source { mesh, matrix, contribution: NavGeometryContribution3D { world_transform: transform.matrix, topology } }, &mut warn);
+                mesh_triangle_count += emit(Source { mesh, matrix, contribution: NavGeometryContribution3D { world_transform: transform.matrix, topology } }, &mut warn);
             } else { warn(MissingMeshData); }
         }
         if let Some(collider) = collider {
             match collider_mesh(collider, matrix) {
-                Some((mesh, proxy, topology)) => emit(Source { mesh: &mesh, matrix: proxy,
+                Some((mesh, proxy, topology)) => collider_triangle_count += emit(Source { mesh: &mesh, matrix: proxy,
                     contribution: NavGeometryContribution3D { world_transform: transform.matrix, topology } }, &mut warn),
                 None => warn(InvalidStaticColliderShape),
             }
         }
     }
-    StaticNavGeometry3D { triangles, source_geometry_blake3: compute_source_geometry_blake3(settings, &contributions), warnings }
+    StaticNavGeometry3D { triangles, mesh_triangle_count, collider_triangle_count, source_geometry_blake3: compute_source_geometry_blake3(settings, &contributions), warnings }
 }
 
 fn builtin(mesh_id: u32) -> Option<&'static PickMeshData> {

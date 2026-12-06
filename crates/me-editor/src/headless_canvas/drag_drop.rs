@@ -75,7 +75,7 @@ fn run(args: &[String]) -> VerifyResult {
         return Err(format!("offscreen worker exited {}; see {}", result.status, out.join("editor.log").display()).into());
     }
     if !supplement_only { truth::verify_traces(&traces, minimal, dd01_only)?; }
-    let label = if supplement_only { "CDDU-03/05/12 supplemental probes" } else if minimal { "programmatic minimum" } else if dd01_only { "DD-01, dual-resolution Editor trace" } else { "DD-01..DD-07, dual-resolution Editor trace" };
+    let label = if supplement_only { "CDDU-02/03/05/12 supplemental probes" } else if minimal { "programmatic minimum" } else if dd01_only { "DD-01, dual-resolution Editor trace" } else { "DD-01..DD-07, dual-resolution Editor trace" };
     println!("Canvas drag/drop Editor PASS ({label}) at {}", out.display());
     Ok(())
 }
@@ -148,32 +148,41 @@ fn authoring(editor: &mut Verification, out: Option<&Path>) -> VerifyResult {
     const COMPONENTS: [(&str, &str); 2] = [("Add2D_DragSource", "Fold_UiDragSource"), ("Add2D_DropZone", "Fold_UiDropZone")];
     let empty = editor.app.world.spawn((LocalTransform::default(), SceneName("DragDrop_AuthorProbe".into()))).id();
     select(editor, empty);
-    for (action, fold) in COMPONENTS {
+    set_narrow_inspector(editor);
+    let mut badges = Vec::new();
+    let before_mounts = history(editor).undo_len();
+    for ((action, fold), badge) in COMPONENTS.into_iter().zip(["DRAG", "DROP"]) {
         let before = history(editor).undo_len();
         mount(editor, action)?;
         ensure(history(editor).undo_len() == before + 1 && has(editor, fold), format!("{action} did not mount in one transaction"))?;
         ensure(editor.app.world.get::<RectTransform>(empty).is_some(), format!("{action} did not add RectTransform"))?;
+        badges.push(author_evidence::hierarchy_badges(editor, empty, action, &[badge])?);
         undo(editor);
         ensure(history(editor).undo_len() == before && !has(editor, fold), format!("{action} was not undone"))?;
         ensure(editor.app.world.get::<RectTransform>(empty).is_none(), format!("{action} left its generated RectTransform after Undo"))?;
+        badges.push(author_evidence::hierarchy_badges(editor, empty, &format!("{action} Undo"), &[])?);
         redo(editor);
         ensure(has(editor, fold) && editor.app.world.get::<RectTransform>(empty).is_some(), format!("{action} redo lost its component or dependency"))?;
         undo(editor);
     }
     for (action, _) in COMPONENTS { mount(editor, action)?; }
     for (_, fold) in COMPONENTS { ensure(has(editor, fold), format!("co-mounted entity lost {fold}"))?; }
-    let tree = editor.tree();
-    for badge in ["DRAG", "DROP"] {
-        let id = format!("EntityRow_{}::Badge::{badge}", empty.to_bits());
-        ensure(find_named_rect(&tree, &id).is_some(), format!("Hierarchy missing {id}"))?;
-    }
+    badges.push(author_evidence::hierarchy_badges(editor, empty, "co-mounted", &["DRAG", "DROP"])?);
+    author_evidence::hierarchy_hits(editor, empty)?;
+    undo(editor);
+    ensure(history(editor).undo_len() == before_mounts + 1 && editor.app.world.get::<RectTransform>(empty).is_some()
+        && has(editor, COMPONENTS[0].1) && !has(editor, COMPONENTS[1].1), "CDDU-02 co-mount Undo lost DRAG or retained DROP")?;
+    badges.push(author_evidence::hierarchy_badges(editor, empty, "co-mounted Undo", &["DRAG"])?);
+    redo(editor);
+    badges.push(author_evidence::hierarchy_badges(editor, empty, "co-mounted Redo", &["DRAG", "DROP"])?);
+    if let Some(out) = out { author_evidence::hierarchy_frame(editor, out, badges)?; }
+    println!("CDDU-02 PASS: 880x640, single/co-mounted glyph boxes, Undo/Redo, Hierarchy row/eye/lock clicks");
     if !has(editor, "CanvasEdit_DragThresholdPx") { author_click(editor, "Chk_DragCustomThreshold"); }
     replace_text(editor, "CanvasEdit_DragChannel", " item ");
     ensure(editor.app.world.get::<UiDragSource>(empty).is_some_and(|source| source.channel == "item"), "Drag Channel did not trim on commit")?;
     author_click(editor, "Btn_DropAddChannel");
     replace_text(editor, "CanvasEdit_DropChannel_0", "   ");
     ensure(editor.app.world.get::<UiDropZone>(empty).is_some_and(|zone| zone.accepted_channels == ["default"]), "Drop Channel whitespace did not normalize to default")?;
-    set_narrow_inspector(editor);
     let mut geometry = Vec::new();
     for id in ["Chk_DragSourceInteractable", "CanvasEdit_DragChannel", "CanvasEdit_DragPayloadTag", "CanvasEdit_DragPayloadQty",
         "Chk_DragCustomThreshold", "CanvasEdit_DragThresholdPx", "Pick_DragScrollPolicy", "Pick_DragPreviewMode",

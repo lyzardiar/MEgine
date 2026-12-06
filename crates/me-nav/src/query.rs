@@ -3,6 +3,8 @@ use me_base::Vec3;
 
 #[path = "bvh.rs"]
 mod bvh;
+#[path = "flat_path.rs"]
+mod flat_path;
 #[path = "funnel.rs"]
 mod funnel;
 #[path = "query_geometry.rs"]
@@ -116,6 +118,7 @@ impl NavMesh3D {
         }
         let Some(portals) = route::search(self, start, end) else { return NavPathResult3D::failure(Unreachable, start_poly) };
         let mut points = funnel::pull(&portals, start, end);
+        flat_path::straighten(self, &mut points);
         if points.len() > MAX_PATH_WAYPOINTS {
             points.truncate(MAX_PATH_WAYPOINTS);
             status = Partial;
