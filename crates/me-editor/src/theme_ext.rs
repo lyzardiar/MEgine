@@ -286,6 +286,7 @@ pub enum ColorTarget {
     Timeline2dRgb,
     ScriptField { slot_id: u32, field_name: String },
     Trail(crate::inspector_panel::trail::Field),
+    LineRenderer2D,
     ParticleStart,
     ParticleGradient,
     RuleTileTint,

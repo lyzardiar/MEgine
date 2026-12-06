@@ -177,7 +177,7 @@ macro_rules! archived_scene {
                     ui_text_overflow: $row.ui_text_overflow,
                     composite_collider_2d: $row.composite_collider_2d,
                     composite_member_2d: $row.composite_member_2d,
-                    trail_renderer_2d: $row.trail_renderer_2d,
+                    line_renderer_2d: None, trail_renderer_2d: $row.trail_renderer_2d,
                     sorting_group: $row.sorting_group,
                     area_directional_force_2d: $row.area_directional_force_2d,
                     virtual_camera_2d: $row.virtual_camera_2d,

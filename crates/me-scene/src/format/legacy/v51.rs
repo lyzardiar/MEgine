@@ -178,7 +178,7 @@ pub(in crate::format) fn decode_bin_v51(payload: &[u8]) -> Result<SceneAsset, Sc
             ui_text_overflow: row.ui_text_overflow,
             composite_collider_2d: row.composite_collider_2d,
             composite_member_2d: row.composite_member_2d,
-            trail_renderer_2d: row.trail_renderer_2d,
+            line_renderer_2d: None, trail_renderer_2d: row.trail_renderer_2d,
             sorting_group: row.sorting_group,
             shared_sprite_skeleton_2d: None,
             area_directional_force_2d: row.area_directional_force_2d,

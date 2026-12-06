@@ -22,7 +22,7 @@ use me_ecs::{LocalTransform, ParentEntity, SiblingIndex, SiblingOrdinal, sibling
 pub use me_ecs::SceneActive;
 pub use me_physics::SceneLayer;
 use me_physics::{AreaDirectionalForce2D, Collider2D, Collider3D, CompositeCollider2D, CompositeMember2D, PhysicsSettings2D, PhysicsSettings3D, PhysicsWorld2D, PhysicsWorld3D, RigidBody2D, RigidBody3D, SerializedTilemapCollider2D, reset_physics_2d, reset_physics_3d, set_physics_settings_2d, set_physics_settings_3d};
-use me_render::{Camera3D, DirectionalLight, MeshRenderer, PointLight, SpriteRenderer};
+use me_render::{Camera3D, DirectionalLight, LineRenderer2D, MeshRenderer, PointLight, SpriteRenderer};
 use me_render::sprite_skin::{SharedSpriteSkeleton2D, SpriteSkin2D};
 use me_script::model::{ScriptComponents, ScriptSlot};
 #[cfg(test)]
@@ -38,6 +38,8 @@ pub use crate::audio::{SerializedAudioListener, SerializedAudioSource};
 mod audio_tests;
 #[cfg(test)]
 mod edge_collider_archive_tests;
+#[cfg(test)]
+mod line_renderer_archive_tests;
 pub use crate::skinning_3d::SerializedSkinnedMesh3D;
 pub(crate) mod camera_follow;
 pub(crate) mod camera_stack;
@@ -447,6 +449,8 @@ pub struct EntityRecord {
     pub ui_drop_zone: Option<crate::SerializedUiDropZone>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ui_virtual_list: Option<crate::SerializedUiVirtualList>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line_renderer_2d: Option<LineRenderer2D>,
 }
 
 #[derive(
@@ -493,6 +497,8 @@ pub enum SceneFormatError {
     UnsupportedVersion(u32),
     #[error("invalid Prefab: {0}")]
     InvalidPrefab(String),
+    #[error("entity {entity} ({name}): invalid line_renderer_2d.{reason}")]
+    InvalidLineRenderer2D { entity: u64, name: String, reason: String },
     #[error("invalid world, owner or content for a transient virtual-list row")]
     InvalidVirtualListRowTarget,
     #[error("entity {entity}: {reason}")]
@@ -588,6 +594,7 @@ fn snapshot_record(world: &World, row: <SceneRecordData as QueryData>::Item<'_, 
     let skinned_mesh_3d = world.get::<me_render::SkinnedMesh3D>(e).map(Into::into);
     let mut record = EntityRecord {
         trail_renderer_2d: world.get::<me_render::TrailRenderer2D>(e).cloned(),
+        line_renderer_2d: world.get::<LineRenderer2D>(e).cloned(),
         sorting_group: world.get::<me_render::SortingGroup>(e).cloned(),
         shared_sprite_skeleton_2d: world.get::<SharedSpriteSkeleton2D>(e).cloned(),
         stable_id: id_of(world, e),
@@ -704,14 +711,23 @@ fn particle_record_errors(record: &EntityRecord) -> impl Iterator<Item = SceneFo
         .map(|source| SceneFormatError::InvalidParticle3DSettings { entity: record.stable_id, name: record.name.clone(), source }))
 }
 
+pub(crate) fn validate_line_renderers(records: &[EntityRecord]) -> Result<(), SceneFormatError> {
+    for record in records {
+        if let Some(line) = &record.line_renderer_2d {
+            line.validate().map_err(|reason| SceneFormatError::InvalidLineRenderer2D { entity: record.stable_id, name: record.name.clone(), reason })?;
+        }
+    }
+    Ok(())
+}
+
 /// Check records before replacing the scene. Keep bad authored emitter values available for repair.
 /// The particle simulation validates the same values and leaves those emitters inactive.
 pub fn validate_scene_for_restore(scene: &SceneAsset) -> Result<(), SceneFormatError> {
-    tilemap::prepare_records(&scene.entities).map(|_| ())
+    prepare_scene_records(scene).map(|_| ())
 }
 
 pub fn try_restore_scene_snapshot(world: &mut World, scene: &SceneAsset) -> Result<HashMap<u64, Entity>, SceneFormatError> {
-    let tilemaps = tilemap::prepare_records(&scene.entities)?;
+    let tilemaps = prepare_scene_records(scene)?;
     Ok(restore_prepared_scene(world, scene, tilemaps))
 }
 
@@ -752,6 +768,7 @@ pub(crate) fn restore_prepared_scene(world: &mut World, scene: &SceneAsset, tile
 }
 
 pub(crate) fn prepare_scene_records(scene: &SceneAsset) -> Result<Vec<Option<me_ecs::tilemap::Tilemap>>, SceneFormatError> {
+    validate_line_renderers(&scene.entities)?;
     tilemap::prepare_records(&scene.entities)
 }
 

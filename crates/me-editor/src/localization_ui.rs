@@ -30,7 +30,7 @@ pub(crate) fn label(tree: &mut UiTree, parent: UiNodeId, id: &str, text: &str, c
     tree.add_child(parent, node);
 }
 
-pub(crate) fn button(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, id: &str, text: &str, color: [f32; 4], enabled: bool) {
+pub(crate) fn button(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, id: &str, text: &str, color: [f32; 4], enabled: bool) -> UiNodeId {
     let node = kit::text_btn(tree, state, id, None, text, false, 23.0, true, false, if enabled { color } else { pk::MUTED });
     let style = tree.get(node).unwrap().style;
     let in_row = tree.get(parent).unwrap().style.direction == FlexDir::Row;
@@ -38,6 +38,7 @@ pub(crate) fn button(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, i
         border_width: if state.hovered == id && enabled { 1.5 } else { 1.0 }, border_color: if state.hovered == id && enabled { pk::PINK } else { pk::INPUT_BORDER }, ..style });
     if !enabled { tree.get_mut(node).unwrap().kind = WidgetKind::Panel; }
     tree.add_child(parent, node);
+    node
 }
 
 pub(crate) fn input(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, id: &str, value: &str, placeholder: &str, invalid: bool, enabled: bool) {
@@ -116,7 +117,29 @@ fn params(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, world: &Worl
     }
     let missing = result.map_or(0, |value| value.missing_params.len());
     label(tree, body, "UiTextLocParamsList::heading", &format!("Parameters ({} bound · {missing} missing)", binding.params.len()), pk::HI);
+    if let Some(result) = result.filter(|result| !result.missing_params.is_empty()) {
+        button(tree, state, body, "Btn_LocParamFillAll", "[+ Bind All Missing]", pk::WARN, editable);
+        let caption = "[+ Bind]";
+        let bind_width = kit::text_btn_width(caption, false, false);
+        let message_width = (crate::insp_widgets::inspector_available_width(tree, body) - 40.0 - bind_width).max(1.0);
+        for name in result.missing_params.iter().collect::<BTreeSet<_>>() {
+            let id = format!("LocMissingParamRow_{name}");
+            let row = tree.spawn(&id, WidgetKind::Panel, UiStyle { direction: FlexDir::Row, gap: 4.0, pad: Some([6.0, 4.0, 4.0, 4.0]),
+                align_items: Some(me_ui::Align::Center), flex_shrink: 0.0, ..Default::default() });
+            tree.add_child(body, row);
+            let bar = tree.spawn(format!("{id}::bar"), WidgetKind::Panel, UiStyle { absolute_pos: Some([0.0, 0.0]), width: Some(2.0), height: Some(24.0), corner_radius: 0.0, fill_color: pk::WARN, ..Default::default() });
+            tree.add_child(row, bar);
+            let message = tree.spawn(format!("{id}::notice"), WidgetKind::Panel, UiStyle { width: Some(0.0), flex_grow: 1.0, gap: 0.0, ..Default::default() });
+            tree.add_child(row, message);
+            crate::canvas_binding_ui::wrapped_label(tree, message, &format!("{id}::message"), &format!("⚠ {{{name}}} — Unbound (renders literal \"{{{name}}}\")"), pk::WARN, message_width);
+            let bind = button(tree, state, row, &format!("Btn_LocParamBind_{name}"), caption, pk::WARN, editable);
+            let style = &mut tree.get_mut(bind).unwrap().style;
+            style.width = Some(bind_width);
+            style.flex_grow = 0.0;
+        }
+    }
     for name in keys {
+        if result.is_some_and(|result| result.missing_params.contains(&name)) { continue; }
         let row = kit::row(tree, format!("UiTextLocParam_{name}::row"), 23.0, 2.0, [0.0; 2]);
         tree.add_child(body, row);
         label(tree, row, &format!("UiTextLocParam_{name}::name"), &format!("{{{name}}}"), if active.contains(&name) { CYAN } else { pk::MUTED });
@@ -138,7 +161,6 @@ fn params(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, world: &Worl
             button(tree, state, row, &format!("Btn_LocParamBind_{name}"), "Bind", pk::WARN, editable);
         }
     }
-    if missing != 0 { button(tree, state, body, "Btn_LocParamFillAll", "Fill Missing Parameters", pk::WARN, editable); }
     let (_, open) = actions::field_value(state, "Input_LocParamNewName", "");
     if open { input(tree, state, body, "Input_LocParamNewName", "", "Parameter name", false, editable); }
     else { button(tree, state, body, "Btn_LocParamAddCustom", "+ Add Param", pk::TEXT, editable); }

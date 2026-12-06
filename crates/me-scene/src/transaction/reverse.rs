@@ -1,5 +1,9 @@
-use super::{InverseOp, PatchEffects, apply_inverse_op, camera_follow, camera_stack, joint_bindings, record_id, script_transaction};
+use super::{InverseOp, PatchEffects, audio_transaction, camera_follow, camera_stack, camera_stack_transaction, canvas_transaction, joint_bindings, lod_group_transaction, particle_2d_transaction, particle_3d, prefab_transaction, record_id, replace_animator_motion, restore_line_renderer_2d, script_transaction, sprite_skin_2d_transaction, trail_2d_transaction};
 use bevy_ecs::prelude::{Entity, World};
+use crate::SceneName;
+use me_ecs::{ParentEntity, tilemap::{Grid2D, Tilemap}};
+use me_physics::set_physics_settings_2d;
+use me_render::{MeshRenderer, SpriteRenderer};
 use std::collections::HashMap;
 
 pub(super) fn reverse_ops(world: &mut World, inverses: impl IntoIterator<Item = InverseOp, IntoIter: DoubleEndedIterator>, mut effects: Option<&mut PatchEffects>) -> HashMap<u64, Entity> {
@@ -32,4 +36,90 @@ pub(super) fn reverse_ops(world: &mut World, inverses: impl IntoIterator<Item = 
     crate::format::lod_group::rebind_world(world, &remapped);
     crate::format::composite_2d::rebind_world(world, &remapped);
     remapped
+}
+
+pub(super) fn apply_inverse_op(world: &mut World, inv: InverseOp, rollback: bool) -> Option<(Entity, Entity)> {
+    match inv {
+        InverseOp::Noop | InverseOp::PatchTileCells(..) => {}
+        InverseOp::RestorePrefabInstance(_) => unreachable!("instance inverses expand in reverse_ops"),
+        InverseOp::RestorePrefabNode(snapshot) => snapshot.restore(world),
+        InverseOp::RestorePrefabOverrides(entity, previous) => {
+            if let Some(mut node) = world.get_mut::<crate::PrefabInstanceNode>(entity) { node.overridden_fields = previous; }
+        }
+        InverseOp::RestorePrefabLinks(links) => prefab_transaction::restore_links(world, links),
+        InverseOp::RestoreGrid2D(entity, grid) => {
+            if let Some(mut live) = world.get_mut::<Grid2D>(entity) { *live = grid; }
+        }
+        InverseOp::RestoreTilemapStyle(entity, style) => {
+            if let Some(mut live) = world.get_mut::<Tilemap>(entity) { style.apply_to(&mut live); }
+        }
+        InverseOp::DespawnCanvas(entities) => {
+            let sync = joint_bindings::mark_targets_removed(world, &entities);
+            for entity in entities.into_iter().rev() {
+                crate::format::composite_2d::DetachedMembers::detach(world, entity);
+                world.despawn(entity);
+            }
+            if sync { joint_bindings::sync_runtime_3d(world); }
+        }
+        InverseOp::RestoreCameraFollow(entity, previous) => previous.restore(world, entity),
+        InverseOp::RestoreVirtualCamera(entity, camera, rig) => crate::virtual_camera_2d::restore_author(world, entity, camera, rig),
+        InverseOp::RestoreCameraStack(entity, previous) => camera_stack_transaction::restore(world, entity, previous),
+        InverseOp::RestoreLodGroup(entity, previous) => lod_group_transaction::restore(world, entity, previous),
+        InverseOp::RestoreCamera3D(entity, previous) => if let Ok(mut owner) = world.get_entity_mut(entity) { owner.insert(previous); },
+        InverseOp::RestoreParticle(entity, previous) => particle_2d_transaction::restore(world, entity, previous),
+        InverseOp::RestoreParticle3D(entity, previous) => particle_3d::restore(world, entity, previous.map(|value| *value)),
+        InverseOp::RestoreTrail(entity, previous) => trail_2d_transaction::restore(world, entity, previous.map(|value| *value)),
+        InverseOp::RestoreLineRenderer2D(entity, previous) => restore_line_renderer_2d(world, entity, previous.map(|value| *value)),
+        InverseOp::RestoreCanvasComponent(entity, component, added) => canvas_transaction::restore_canvas_edit(world, entity, &component, added),
+        InverseOp::RestoreLightingComponent(entity, before) => before.restore(world, entity),
+        InverseOp::RestoreSpriteLightMode(entity, light_mode) => {
+            if let Some(mut sprite) = world.get_mut::<SpriteRenderer>(entity) { sprite.light_mode = light_mode; }
+        }
+        InverseOp::RestoreAudioSource(entity, value) => audio_transaction::restore_source(world, entity, value.as_ref()),
+        InverseOp::RestoreAudioListener(entity, value) => audio_transaction::restore_listener(world, entity, value),
+        InverseOp::RestoreSharedSpriteSkeleton2D(entity, value) => sprite_skin_2d_transaction::restore_shared(world, entity, value.as_ref()),
+        InverseOp::RestoreSpriteSkin2D(entity, value) => sprite_skin_2d_transaction::restore(world, entity, value.as_ref()),
+        InverseOp::RestorePhysicsSettings2D(settings) => set_physics_settings_2d(world, settings),
+        InverseOp::RestorePhysics3D(before) => before.restore(world),
+        InverseOp::RestoreJoint3D(before) => before.restore(world),
+        InverseOp::RestoreComposite2D(before) => before.restore(world),
+        InverseOp::RestoreControlBinding(entity, slot, binding) => slot.set(world, entity, binding),
+        InverseOp::RestoreScripts(entity, scripts) => script_transaction::restore(world, entity, scripts, rollback),
+        InverseOp::RestoreSkinBinding(entity, binding) => {
+            if let Ok(mut entity) = world.get_entity_mut(entity) { entity.insert(*binding); }
+        }
+        InverseOp::RestoreAnimatorMotion3D(entity, state, motion) => { replace_animator_motion(world, entity, &state, motion); }
+        InverseOp::DespawnSpawned(e) => {
+            let sync = joint_bindings::mark_targets_removed(world, &[e]);
+            crate::format::composite_2d::DetachedMembers::detach(world, e);
+            let _ = world.despawn(e);
+            if sync { joint_bindings::sync_runtime_3d(world); }
+        }
+        InverseOp::RespawnRemoved(removed) => return Some(removed.restore(world)),
+        InverseOp::RestoreName(e, prev) => {
+            if let Ok(mut em) = world.get_entity_mut(e) {
+                em.insert(SceneName(prev));
+            }
+        }
+        InverseOp::RestoreTransform(e, prev) => {
+            if let Ok(mut em) = world.get_entity_mut(e) {
+                em.insert(prev);
+            }
+        }
+        InverseOp::RestoreParent(e, prev) => {
+            if let Ok(mut em) = world.get_entity_mut(e) {
+                if let Some(p) = prev {
+                    em.insert(ParentEntity(p));
+                } else {
+                    em.remove::<ParentEntity>();
+                }
+            }
+        }
+        InverseOp::RestoreMesh(e, prev) => {
+            if let Ok(mut em) = world.get_entity_mut(e) {
+                if let Some(mesh) = prev { em.insert(mesh); } else { em.remove::<MeshRenderer>(); }
+            }
+        }
+    }
+    None
 }

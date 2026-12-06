@@ -131,6 +131,7 @@ mod lighting_2d_gizmos;
 mod camera_follow_gizmos;
 mod headless_camera_follow_2d;
 mod headless_rigidbody_2d_interpolation;
+mod headless_line_renderer_2d;
 mod headless_trail_renderer_2d;
 #[cfg(test)]
 mod camera_follow_editor_tests;
@@ -738,6 +739,10 @@ fn main() {
         return;
     }
     me_base::init_telemetry(true);
+    if let Some(result) = headless_line_renderer_2d::run_if_requested(&args_os) {
+        if let Err(error) = result { eprintln!("Line Renderer 2D verification failed: {error}"); std::process::exit(1); }
+        return;
+    }
     if let Some(result) = headless_trail_renderer_2d::run_if_requested(&args_os) {
         if let Err(error) = result { eprintln!("Trail Renderer 2D verification failed: {error}"); std::process::exit(1); }
         return;

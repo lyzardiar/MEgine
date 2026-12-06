@@ -1,4 +1,4 @@
-//! MSCENE61 introduced the configurable audio listener and still used the five-shape Collider2D layout.
+//! Frozen MSCENE61 layout with the spatial audio listener and five-shape Collider2D, before LineRenderer2D.
 use super::v57::{archived_scene, entity_array_reaches_root};
 use crate::format::*;
 

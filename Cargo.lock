@@ -2398,6 +2398,7 @@ dependencies = [
  "accesskit",
  "bevy_ecs",
  "blake3",
+ "image",
  "me-agent",
  "me-app",
  "me-asset",
