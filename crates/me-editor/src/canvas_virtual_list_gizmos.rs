@@ -41,13 +41,13 @@ pub(crate) fn draw(tree: &mut UiTree, parent: UiNodeId, frame: &CanvasFrame, wor
     let count = effective_count(world, owner, list);
     if count == 0 {
         let center = [(rect.min[0] + rect.max[0]) * 0.5, (rect.min[1] + rect.max[1]) * 0.5];
-        if let Some(position) = node_point(frame, viewport, center, None) {
+        if let Some(position) = node_point(frame, viewport, center, None).filter(|position| position.is_finite()) {
             let width = area.width.min(166.0);
             if width < 24.0 || area.height < 18.0 { return; }
             let label = crate::kit::text(tree, "scene_view::vl_empty_tag", "Virtual List · Empty (0 items)", 11.0, rgba(0x95AFC0FF), FontKind::Sans, Some(width));
             let style = tree.get(label).unwrap().style;
             tree.set_style(label, UiStyle { absolute_pos: Some([(position.x - width / 2.0).clamp(0.0, area.width - width), (position.y - 9.0).clamp(0.0, area.height - 18.0)]),
-                height: Some(18.0), fill_color: rgba(0x1B2430D9), border_width: 1.0, border_color: rgba(0x4B6584FF), corner_radius: 5.0,
+                height: Some(18.0), overlay: true, fill_color: rgba(0x1B2430D9), border_width: 1.0, border_color: rgba(0x4B6584FF), corner_radius: 9.0,
                 text_align: TextAlign::Center, hit_test_transparent: true, ..style });
             tree.add_child(parent, label);
         }

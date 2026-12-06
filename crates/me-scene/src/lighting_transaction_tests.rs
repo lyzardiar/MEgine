@@ -1,7 +1,7 @@
 use super::*;
 use crate::{PrefabAsset, SCENE_SCHEMA_VERSION, SiblingIndex, capture_scene_snapshot, capture_scene_subtree, instantiate_prefab, restore_scene_snapshot};
 use me_base::{AssetGuid, SpriteDrawMode};
-use me_render::{Light2DKind, ShadowShape2D, SortingLayerMask2D};
+use me_render::{Light2DKind, ShadowShape2D, SortingLayerMask2D, SpriteRenderer};
 
 fn batch(label: &str, ops: Vec<SceneOp>) -> TransactionBatch { TransactionBatch { label: label.into(), ops } }
 

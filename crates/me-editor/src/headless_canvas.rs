@@ -668,7 +668,7 @@ impl Verification {
         self.capture_tree(&tree, None, path)
     }
 
-    fn capture_tree(&mut self, tree: &UiTree, output: Option<(&OffscreenCaptureTarget, [u32; 2])>, path: &Path) -> Result<image::RgbaImage, Box<dyn std::error::Error>> {
+    pub(crate) fn capture_tree(&mut self, tree: &UiTree, output: Option<(&OffscreenCaptureTarget, [u32; 2])>, path: &Path) -> Result<image::RgbaImage, Box<dyn std::error::Error>> {
         let (target, size) = output.unwrap_or((&self.target, self.dimensions));
         let paint = self.compositor.collect_ui_paint(tree);
         let (scene, preview, game) = self.compositor.prepare_views(&mut self.app, &mut self.state, &paint);
