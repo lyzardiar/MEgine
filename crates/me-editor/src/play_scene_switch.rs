@@ -145,8 +145,15 @@ pub(crate) fn frame_boundary(world: &mut World) {
 }
 
 pub(crate) fn advance_with(world: &mut World, preflight: impl FnOnce(&mut World, &std::path::Path) -> Result<(), String>) -> Option<SceneChangeKind> {
-    scene_switch::apply_pending_with(world, |scratch, project, _, _| preflight(scratch, project), |world, kind, _, _| {
-        if kind == SceneChangeKind::Single { world.resource_mut::<CanvasRuntime>().reset_interaction(); }
+    scene_switch::apply_pending_with(world, |scratch, project, _, _| preflight(scratch, project), |world, _, _, replacement| {
+        if let Some(scene) = replacement {
+            world.resource_mut::<CanvasRuntime>().reset_interaction();
+            me_audio::stop_all_scene_voices(world);
+            if let Some(mut audio) = world.get_non_send_mut::<me_audio::AudioEngine>()
+                && let Err(error) = audio.reset_mixer_for_scene(scene.audio_startup_snapshot) {
+                tracing::error!(%error, "could not reset Editor scene mixer");
+            }
+        }
         world.remove_resource::<crate::game_input::GameParticleDrawFrame3D>();
     }, |world, _, kind| {
         if kind != SceneChangeKind::Single { return; }
