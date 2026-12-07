@@ -24,7 +24,7 @@ pub(crate) fn button(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, i
     node
 }
 
-fn row(tree: &mut UiTree, parent: UiNodeId, id: &str, gap: f32) -> UiNodeId {
+pub(super) fn row(tree: &mut UiTree, parent: UiNodeId, id: &str, gap: f32) -> UiNodeId {
     let node = kit::row(tree, id, 24.0, gap, [0.0; 2]);
     tree.add_child(parent, node);
     node
@@ -58,13 +58,16 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, width: f3
     button(tree, state, top, "MixerUndo", "↶", 22.0, pk::TEXT, editable && mix.can_undo());
     button(tree, state, top, "MixerRedo", "↷", 22.0, pk::TEXT, editable && mix.can_redo());
     button(tree, state, top, "Btn_SaveAudioMixer", save_label, save_width, pk::PINK, editable);
+    if mix.writable() {
+        let status = if mix.dirty() { "Unsaved changes" } else if mix.legacy() { "Built-in defaults · No mixer file" } else { "Saved" };
+        ui::wrapped_text(tree, body, "MixerSaveState", status, width, pk::DIM);
+    }
     if let Some(error) = mix.blocked() {
         let tint = if mix.corrupt() { pk::ERR } else { pk::WARN };
         ui::notice(tree, body, "MixerBlockedBanner", error, width, tint, me_ui::icons::lucide::TRIANGLE_ALERT);
         button(tree, state, body, "MixerReload", "Reload After External Fix", width, pk::TEXT, !state.is_playing);
         if mix.corrupt() { button(tree, state, body, "MixerRecover", "Backup & Reset Default", width, pk::ERR, !state.is_playing); }
     } else if mix.legacy() {
-        ui::notice(tree, body, "MixerBuiltinBanner", "Built-in Default Mixer (4 Groups · Read-only in memory)", width, pk::IC_AUDIO, me_ui::icons::lucide::MUSIC);
         button(tree, state, body, "Btn_CreateAudioMixer", "+ Create AudioMixer.ron", width, pk::PINK, editable);
     }
     if state.is_playing {
@@ -116,6 +119,7 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, width: f3
     if let Some(group) = mix.group(mix.group) {
         let (readout, muted) = crate::inspector_audio_routing::path_readout(mix, app, group.id, state.is_playing);
         ui::wrapped_text(tree, path_parent, "MixerPathPreview", &readout, path_width, if muted { pk::WARN } else { pk::INFO });
+        crate::audio_mixer_reverb::build(tree, app, state, path_parent, path_width, width < 284.0, group);
     }
     let bottom = row(tree, body, "MixerBottom", 8.0);
     let half = (width - 8.0) * 0.5;
