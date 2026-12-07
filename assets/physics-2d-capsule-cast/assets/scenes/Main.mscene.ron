@@ -1,5 +1,5 @@
 (
-    schema_version: 67,
+    schema_version: 65,
     name: "Physics 2D Capsule Cast",
     entities: [
         (

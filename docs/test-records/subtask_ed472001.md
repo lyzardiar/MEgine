@@ -3,7 +3,7 @@
 ## 变更
 
 - `assets/physics-2d-capsule-cast/meproject.ron` 以 `assets/scenes/Main.mscene.ron` 启动 Canvas2D 工程。
-- `assets/physics-2d-capsule-cast/assets/scenes/Main.mscene.ron` 定义 22 个固定身份和两组反转作者排列的等距目标。场景和脚本各带独立 `.meta`，场景的 `stable_id=1`／`slot_id=1` 按脚本 GUID 和路径挂载。
+- `assets/physics-2d-capsule-cast/assets/scenes/Main.mscene.ron` 使用现有 Debug Player 可读取的 schema 65，定义 22 个固定身份和两组反转作者排列的等距目标。场景和脚本各带独立 `.meta`，场景的 `stable_id=1`／`slot_id=1` 按脚本 GUID 和路径挂载。
 - `assets/physics-2d-capsule-cast/assets/scripts/CapsuleCastChecks.js` 在 `onAwake` 采样 F0，在 `onFixedUpdate` 计步并由随后的 `onUpdate` 采样已同步的固定步 1～3。每个边界按序输出 CC-01～08。CC-08 按每步前移 1 世界单位计算解析真值，距离依次为 3.5、4.5、5.5、6.5。
 
 ## 本单静态检查
@@ -43,8 +43,13 @@ if ($guids[$scene] -eq $guids[$script] -or $sceneText -notmatch
 'Scene and Script sidecar pairs and 22 stable identities verified'
 ```
 
+## Player 源工程启动快检
+
+- 首轮 schema 67 被已有 Debug Player 以退出码 1 拒绝。改用 schema 65 后，场景加载和三次固定步的进程退出码为 0。32 条引擎日志按 F0、fixed 1～3 和每组 CC-01～08 排列。32 条均报 `TypeError: not a function`，原因是该二进制尚无生产 CapsuleCast2D 查询桥。日志为 `tmp/docs-artifacts/subtask_ed472001/source-smoke.log`，SHA-256 为 `c5613676f759d7b211eb3d10bea98e66efcfec1a280f3c64a669333f2a0406b7`。
+- 复跑命令为 `& (Join-Path $env:CARGO_TARGET_DIR 'debug/me-player.exe') --project tmp/docs-artifacts/subtask_ed472001/source --scene assets/scenes/Main.mscene.ron --nographics --headless-audio-capture tmp/docs-artifacts/subtask_ed472001/source-smoke.wav --frames 3`。此入口以固定步无图形启动脚本，进程退出码仅表明启动和步进成功。
+
 ## 待批次验收
 
-- 本地归档预检使用已有 Debug CLI 和夹具副本。`crew-build -- (Join-Path $env:CARGO_TARGET_DIR 'debug/me-cli.exe') build tmp/docs-artifacts/subtask_ed472001/source --out tmp/docs-artifacts/subtask_ed472001/package` 已进入受管队列，当前无退出码。复跑前将本任务夹具目录复制为上述 `source` 目录。队列日志在 `tmp/docs-artifacts/subtask_ed472001/package.log`。
+- 本地归档预检使用已有 Debug CLI 和夹具副本。首轮 schema 67 退出 3，错误为 `SceneCorruptOrUnsupported`。将源夹具改为已通过 Player 加载的 schema 65 后，已提交同一命令复跑，当前在受管队列中。`crew-build -- (Join-Path $env:CARGO_TARGET_DIR 'debug/me-cli.exe') build tmp/docs-artifacts/subtask_ed472001/source --out tmp/docs-artifacts/subtask_ed472001/package`。复跑前将本任务夹具目录复制为上述 `source` 目录。首轮及复跑日志在 `tmp/docs-artifacts/subtask_ed472001/{package.log,package-v65.log}`。
 - 接入生产 CapsuleCast2D 查询桥后，从冻结候选分别验证 Editor 源工程和仅可访问 Cook 包的 Player。每端核对 F0 与固定步 1～3，共 32 条日志，再按规格对账稳定身份及浮点字段。
 - CC-07 的精确同层级实体位序、真实反序注册和同实体双盒子块由物理定向测试覆盖。作者场景的单个 `Collider2D` 只序列化一个形状。CC-05 的既有圆形查询对照由物理定向测试覆盖，脚本夹具使用独立的圆形真值。
