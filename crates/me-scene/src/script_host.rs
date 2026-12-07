@@ -372,6 +372,19 @@ impl ScriptHostAdapter for SceneScriptHost {
         Some(me_script::ScriptBoxCastHit2D { entity: hit.entity, distance: hit.distance, center: hit.center.to_array(), normal: hit.normal.to_array(), is_sensor: hit.is_sensor })
     }
 
+    fn capsule_cast_2d(&self, world: &World, query: me_script::ScriptCapsuleCastQuery2D) -> Option<me_script::ScriptCapsuleCastHit2D> {
+        let axis = match query.axis {
+            me_script::ScriptCapsuleAxis2D::Horizontal => me_physics::CapsuleAxis2D::Horizontal,
+            me_script::ScriptCapsuleAxis2D::Vertical => me_physics::CapsuleAxis2D::Vertical,
+        };
+        let query = query.sweep;
+        let filter = me_physics::QueryFilter2D { layer_mask: query.layer_mask, include_sensors: query.include_sensors,
+            include_solids: query.include_solids, exclude_entity: query.exclude_entity };
+        let hit: me_physics::PhysicsCapsuleCastHit2D = world.get_resource::<me_physics::PhysicsWorld2D>()?.capsule_cast(query.origin.into(), query.size.into(), axis, query.angle_degrees,
+            query.direction.into(), query.max_distance, filter)?;
+        Some(me_script::ScriptCapsuleCastHit2D { entity: hit.entity, distance: hit.distance, center: hit.center.to_array(), normal: hit.normal.to_array(), is_sensor: hit.is_sensor })
+    }
+
     fn raycast_3d(&self, world: &World, query: me_script::ScriptRayQuery3D) -> Option<me_script::ScriptRayHit3D> { physics_3d::raycast(world, query) }
 
     fn get_collision_mask_3d(&self, world: &World, entity: Entity) -> Option<u32> { physics_3d::mask(world, entity) }
