@@ -199,6 +199,7 @@ Rapier 默认不发送碰撞事件且默认忽略 `Kinematic` 与 `Fixed` 之间
 3. **`intersect_point(&self, point: Vec2, filter: QueryFilter2D) -> Vec<Entity>`**：
    - 返回包含世界点 `point` 的全部不重复实体，按 `(HierarchyOrder, Entity::to_bits())` 升序排列（若 `point` 非有限则返回空 `Vec`）。
 4. **零步进即时可查保证**：在 `sync_bodies_and_colliders_2d`（含 `enter_play_mode` 初始化及 `me-player` 启动初始化）完成插入或位姿更新后，必须同步刷新查询管线所需的 `broad_phase` 包围盒，确保在尚未执行任何 `step()` 的第 `0` 帧即可正确调用 `raycast` 与 `intersect_point`。
+5. **胶囊扫掠**：`PhysicsWorld2D::capsule_cast` 与脚本 `capsuleCast2D` 的参数、命中规则及验收见[第 3 轮胶囊扫掠规格](physics-2d-capsule-cast-round3.md)。
 
 ---
 
