@@ -32,7 +32,6 @@ use crate::insp_widgets::fmt_num;
 use crate::panels::SCENE_ROOT_KEY;
 use crate::state::{
     quat_to_euler_deg, DockDragPreview, EditorState, FocusPanel, FocusedInput, OpenMenu,
-    WindowAction,
 };
 use me_app::App;
 use me_base::{Quat, Vec3};
@@ -952,12 +951,8 @@ impl EditorInputController {
             if defer { return; }
         }
 
+        if window::title_action(state, &name, dbl) { return; }
         match name.as_str() {
-            "WinMinBtn" => state.window_action = Some(WindowAction::Minimize),
-            "WinMaxBtn" => state.window_action = Some(WindowAction::ToggleMaximize),
-            "WinCloseBtn" => state.window_action = Some(WindowAction::Close),
-            "TitleDragArea" => state.window_action = Some(if dbl { WindowAction::ToggleMaximize } else { WindowAction::Drag }),
-
             "AgentPromptInput" => state.focused_input = FocusedInput::AgentPrompt,
             "HierarchySearchInput" => { state.focused_input = FocusedInput::HierarchySearch; state.focus_panel = FocusPanel::Hierarchy; }
             "AssetSearchInput" => { state.focused_input = FocusedInput::AssetSearch; state.focus_panel = FocusPanel::Assets; }
