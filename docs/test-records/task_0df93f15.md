@@ -18,8 +18,10 @@
 | `npm run check:asset-meta` | 0 | 提交完整性检查零缺失、零错误。 |
 | 通过下方命令运行固定夹具的作者回放 | 0 | 保存重开顺序仍为 `3,1`。原绑定为 `101 → 201 / 3 / onPointerClick`，删除后同路径重新挂载得到槽 `46`，再次重开时原行仍显示 `Missing slot`。三份输出场景均有独立 `.meta`，Edit 回调计数为 0。 |
 | 用当前 Debug Editor 按下方命令回放缺失副本、旧 RON 及原始 BIN | 0、0、0 | 缺失用例第 3、6 步各成功调用槽 1 一次，槽 3 两次 `SlotMissing`，槽 46 回调 0。两份旧档各在第 4 步记录 C 的 `BuiltInAction` 1 次，Trigger 回调 0 次。引擎日志各有 1 条 `Receiver.js#7` 的 `BuiltInAction:7`。 |
+| `$env:RUST_MIN_STACK='16777216'; cargo test --locked --offline -q -p me-scene --lib format::legacy::v65:: --message-format=short` | 0 | 2 通过，0 失败。覆盖 `MSCENE65` 与两个 `MSCENE66` 分支布局。`archive.log` SHA-256 为 `fd5ce9c69c9edfa0789bb2ede92f56fa17ffcc156bf70a00a4fea089f7eb3d03`。 |
+| `git merge-tree --write-tree origin/rewrite/v2 HEAD` 及 `git merge-tree --write-tree agentcrew/task_53496679 HEAD` | 0、0 | 候选 `3cde6a5` 与基线、子 QA 分支的合入预检通过。 |
 
-集成分支的前两轮作者命令分别遇到归档声明语法错误和渐变探针闭包可变借用错误，均在编译阶段退出 `101`。归档首轮测试因两个 `MSCENE66` 测试输入依赖未实现的 `Default` 退出 `101`，修复后的单包测试已进入受管队列。日志见 `author-initial.log`、`author-gradient.log`、`archive-initial.log`。
+集成分支的前两轮作者命令分别遇到归档声明语法错误和渐变探针闭包可变借用错误，均在编译阶段退出 `101`。归档首轮测试因两个 `MSCENE66` 测试输入依赖未实现的 `Default` 退出 `101`。修复后作者回放与归档测试复测均通过。失败日志见 `author-initial.log`、`author-gradient.log`、`archive-initial.log`。
 
 当前 Debug Editor 的 SHA-256 为 `d25707f78bf70ed36c43361c9e625aad1a161441e0a21b3148eb17b03458e3b0`。作者报告 `author/inspector-authoring.json` 的 SHA-256 为 `68eb85c6984ec9c029d57917bf7cf9598b4025e2a35ae5ef4ee3c77c24fa1390`。事件报告 `current-missing.jsonl`、`current-legacy-ron.jsonl` 与 `current-legacy-binary.jsonl` 的 SHA-256 分别为 `3aed2a0897cc152bc250679041f1a7e195b1022c3368bea2a0562d6aa445760d`、`86190c16bd0bbc968890bc5b6b3d73e25508646a152d88b4e19394d6863b966a`、`a1696ef9355024060ed4853002d727964c16af63fbe7dbcb0f4e23c5c61e3307`。
 
