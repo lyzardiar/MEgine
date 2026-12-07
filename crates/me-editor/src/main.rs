@@ -78,6 +78,7 @@ mod edge_collider_2d_verification_args;
 mod headless_edge_collider_2d;
 mod headless_composite_collider_2d;
 mod headless_area_force_2d;
+mod headless_surface_effector_2d;
 mod headless_box_cast_2d;
 mod headless_joints_3d;
 mod headless_prefab_overrides;
@@ -731,6 +732,10 @@ fn main() {
     }
     if let Some(result) = headless_area_force_2d::run_if_requested(&args_os) {
         if let Err(error) = result { eprintln!("Area Directional Force 2D verification failed: {error}"); std::process::exit(1); }
+        return;
+    }
+    if let Some(result) = headless_surface_effector_2d::run_if_requested(&args_os) {
+        if let Err(error) = result { eprintln!("Surface Effector 2D verification failed: {error}"); std::process::exit(1); }
         return;
     }
     if let Some(result) = me_scene::box_cast_2d_probe::run_if_requested(&args_os, headless_box_cast_2d::run) {
