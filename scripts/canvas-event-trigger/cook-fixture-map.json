@@ -7,7 +7,7 @@
   "entries": {
     "editor": "me-editor --nographics --verify-canvas-event-trigger",
     "player": "me-player --headless-capture --canvas-event-script",
-    "author": "me-editor --nographics --verify-canvas-event-trigger-authoring",
+    "author": "me-editor --nographics --verify-canvas-event-trigger-authoring <authorOut> --project assets/canvas-event-trigger --scene assets/scenes/ET-06-authoring.mscene.ron",
     "cook": "me-cli build <project> --target windows --out <cooked>"
   },
   "entities": {
@@ -49,11 +49,17 @@
     "S3": {"sourceId": 101, "targetId": 201, "slotId": 3, "method": "onPointerClick"},
     "C.O": {"sourceId": 104, "targetId": 104, "slotId": 7, "method": "onCanvasClick"}
   },
+  "authorOutput": {"project": "<authorOut>/project", "report": "<authorOut>/inspector-authoring.json"},
   "generated": {
-    "saved": {"producer": "author", "scene": "assets/scenes/ET-06-saved.mscene.ron", "input": "assets/scenes/ET-06-authoring.mscene.ron"},
-    "missing": {"producer": "author", "scene": "assets/scenes/ET-06-missing.mscene.ron", "input": "saved"},
-    "replaced": {"producer": "author", "scene": "assets/scenes/ET-06-replaced.mscene.ron", "input": "missing"},
-    "cooked": {"producer": "cook", "input": "saved", "scene": "assets/scenes/ET-06-saved.mscene.bin"}
+    "saved": {"producer": "author", "scene": "assets/ET-06.mscene.ron", "reportField": "saved", "input": "assets/scenes/ET-06-authoring.mscene.ron"},
+    "missing": {"producer": "author", "scene": "assets/ET-06-missing.mscene.ron", "reportField": "missing", "input": "saved"},
+    "replaced": {"producer": "author", "scene": "assets/ET-06-replaced.mscene.ron", "reportField": "replacement", "input": "missing"},
+    "cooked": {"producer": "cook", "input": "saved", "scene": "assets/ET-06.mscene.bin"}
+  },
+  "isolatedCookInputs": {
+    "ET-06-missing": {"copyProject": "<authorOut>/project", "startup_scene": "assets/ET-06-missing.mscene.ron", "scenes": null},
+    "ET-06-legacy-ron": {"copyProject": "assets/canvas-event-trigger", "startup_scene": "assets/scenes/ET-06-legacy.mscene.ron", "scenes": null},
+    "ET-06-legacy-binary": {"copyProject": "assets/canvas-event-trigger", "startup_scene": "assets/scenes/ET-06-legacy.mscene.bin", "scenes": null}
   },
   "cases": {
     "ET-01-main": {"scene": "assets/scenes/Main.mscene.ron", "hosts": ["editor", "player"], "playerScene": "assets/scenes/Main.mscene.bin"},
@@ -73,9 +79,9 @@
     "ET-05-valid": {"scene": "assets/scenes/ET-05-valid.mscene.ron", "hosts": ["editor", "player"], "aClick": ["S1", "S2", "S3"], "playerScene": "assets/scenes/ET-05-valid.mscene.bin", "s2State": "valid"},
     "ET-05-throw": {"scene": "assets/scenes/ET-05-throw.mscene.ron", "hosts": ["editor", "player"], "aClick": ["S1", "S2", "S3"], "playerScene": "assets/scenes/ET-05-throw.mscene.bin", "s2State": "throw"},
     "ET-06-authoring": {"scene": "assets/scenes/ET-06-authoring.mscene.ron", "hosts": ["author"], "generates": ["saved", "missing", "replaced"]},
-    "ET-06-saved": {"scene": "assets/scenes/ET-06-saved.mscene.ron", "hosts": ["editor", "player"], "generated": "saved", "aClick": ["S3", "S1"], "playerScene": "assets/scenes/ET-06-saved.mscene.bin"},
-    "ET-06-cooked": {"scene": "assets/scenes/ET-06-saved.mscene.bin", "hosts": ["player"], "generated": "cooked", "aClick": ["S3", "S1"], "playerScene": "assets/scenes/ET-06-saved.mscene.bin"},
-    "ET-06-missing": {"scene": "assets/scenes/ET-06-missing.mscene.ron", "hosts": ["editor", "player"], "generated": "missing", "aClick": ["S3", "S1"], "replacement": "replaced", "playerScene": "assets/scenes/ET-06-missing.mscene.bin"},
+    "ET-06-saved": {"scene": "assets/ET-06.mscene.ron", "hosts": ["editor", "player"], "generated": "saved", "aClick": ["S3", "S1"], "playerScene": "assets/ET-06.mscene.bin"},
+    "ET-06-cooked": {"scene": "assets/ET-06.mscene.bin", "hosts": ["player"], "generated": "cooked", "aClick": ["S3", "S1"], "playerScene": "assets/ET-06.mscene.bin"},
+    "ET-06-missing": {"scene": "assets/ET-06-missing.mscene.ron", "hosts": ["editor", "player"], "generated": "missing", "aClick": ["S3", "S1"], "replacement": "replaced", "playerScene": "assets/ET-06-missing.mscene.bin"},
     "ET-06-legacy-ron": {"scene": "assets/scenes/ET-06-legacy.mscene.ron", "hosts": ["editor", "player"], "historical": true, "playerScene": "assets/scenes/ET-06-legacy.mscene.bin"},
     "ET-06-legacy-binary": {"scene": "assets/scenes/ET-06-legacy.mscene.bin", "hosts": ["editor", "player"], "historical": true, "playerScene": "assets/scenes/ET-06-legacy.mscene.bin"},
     "ET-07-focus-loss": {"scene": "assets/scenes/Main.mscene.ron", "hosts": ["editor", "player"], "playerScene": "assets/scenes/Main.mscene.bin"},

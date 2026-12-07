@@ -161,7 +161,8 @@ fn run(output: &Path, fixture: Option<(&Project, &Path)>) -> Result {
     assert!(!editor.state.scene_dirty);
     let missing_path = path.with_file_name("ET-06-missing.mscene.ron");
     let replaced_path = path.with_file_name("ET-06-replaced.mscene.ron");
-    fs::copy(&path, &missing_path)?;
+    let missing = load_scene_ron(&path)?;
+    crate::scene_document::save_scene_document(&missing_path, &editor.state.rel_path(&missing_path), &missing)?;
     undo(&mut editor);
     select(&mut editor, "A");
     assert_eq!(order(&editor, owner), [3, 1]);
