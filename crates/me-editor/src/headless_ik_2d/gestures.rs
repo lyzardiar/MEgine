@@ -24,11 +24,18 @@ fn center_target(ed: &mut Verification) -> Result<[f32; 2], Box<dyn std::error::
     Ok(p)
 }
 
-pub(super) fn rotate(ed: &mut Verification) -> VerifyResult {
+fn scene_config(ed: &mut Verification) -> Result<(UiRect, me_base::Vec3, f32), Box<dyn std::error::Error>> {
+    Ok((rect(&ed.tree(), "scene_view")?, ed.state.cam_target, ed.state.cam_distance))
+}
+
+pub(super) fn rotate(ed: &mut Verification, evidence: &Evidence) -> VerifyResult {
     let host = open(ed, "K1_ThreeJointFree")?;
     angles(ed, host, &[0.0, 90.0, 0.0])?;
     pixels(ed, &[([180, 56], [255, 255, 0]), ([194, 70], [0, 0, 0])])?;
     ensure(find_named_rect(&ed.tree(), ROTATE).is_none(), "unconstrained tip exposes rotation ring")?;
+    let config = scene_config(ed)?;
+    evidence.state(ed, host, "free-f0-state")?;
+    evidence.frame(ed, "free-f0", "scene_view")?;
     let host = open(ed, "K1_ThreeJointConstrained")?;
     angles(ed, host, &[0.0, 90.0, -90.0])?;
     pixels(ed, &[([180, 56], [0, 0, 0]), ([194, 70], [255, 255, 0])])?;
@@ -38,6 +45,9 @@ pub(super) fn rotate(ed: &mut Verification) -> VerifyResult {
     let dirty = ed.state.scene_dirty;
     let c = center_target(ed)?;
     rect(&ed.tree(), ROTATE)?;
+    ensure(scene_config(ed)? == config, "free and constrained Scene captures use different configurations")?;
+    evidence.state(ed, host, "constrained-f0-state")?;
+    evidence.frame(ed, "constrained-f0", "scene_view")?;
     let start = [c[0] + 22.0, c[1]];
     let phi = 38_f32.to_radians();
     let end = begin(ed, start, [22.0 * (phi.cos() - 1.0), -22.0 * phi.sin()], SHIFT);
@@ -49,23 +59,34 @@ pub(super) fn rotate(ed: &mut Verification) -> VerifyResult {
     let tip = geometry(ed, host)?.joints[2].direction;
     let x = b * me_base::Vec3::X;
     ensure(near(tip[0], x.x) && near(tip[1], x.y), "constrained tip did not follow target rotation in preview")?;
+    ensure(scene_config(ed)? == config && label_under(&ed.tree(), "scene_view", "Tip +X"), "rotation preview changed Scene configuration or lost the rotation readout")?;
+    evidence.write("rotation-motion", serde_json::json!({"start": start, "end": end, "motion_degrees": 38, "snapped_degrees": a.angle_between(b).to_degrees().abs()}))?;
+    evidence.state(ed, host, "rotation-drag-state")?;
+    evidence.frame(ed, "rotation-drag", "scene_view")?;
     key(ed, KeyCode::Escape, PLAIN);
     release(ed, end);
     ensure(same_transform(transform(ed, target), before) && history(ed) == undo && ed.state.scene_dirty == dirty && ed.state.selected == Some(host),
         "rotation Escape did not restore the exact author state")?;
-    angles(ed, host, &[0.0, 90.0, -90.0])
+    angles(ed, host, &[0.0, 90.0, -90.0])?;
+    evidence.state(ed, host, "rotation-escape-state")
 }
 
-pub(super) fn translate(ed: &mut Verification) -> VerifyResult {
+pub(super) fn translate(ed: &mut Verification, evidence: &Evidence) -> VerifyResult {
     let host = open(ed, "K2_OverReach")?;
     preview(ed, 0)?;
     assert_overreach(ed, host, [0.0, 2.0])?;
     ensure(label_under(&ed.tree(), "scene_view", "+1.00 u"), "Scene did not show the F0 overreach distance")?;
     pixels(ed, &[([156, 76], [255, 0, 0]), ([160, 58], [0, 255, 255]), ([160, 36], [0, 0, 0])])?;
+    let config = scene_config(ed)?;
+    evidence.state(ed, host, "overreach-f0-state")?;
+    evidence.frame(ed, "overreach-f0", "scene_view")?;
     seek(ed, 15)?;
     assert_overreach(ed, host, [2.0, 0.0])?;
     ensure(label_under(&ed.tree(), "scene_view", "+1.00 u"), "Scene did not show the F15 overreach distance")?;
     pixels(ed, &[([168, 94], [255, 0, 0]), ([192, 95], [0, 255, 255]), ([175, 90], [255, 0, 0])])?;
+    ensure(scene_config(ed)? == config, "F0 and F15 Scene captures use different configurations")?;
+    evidence.state(ed, host, "overreach-f15-state")?;
+    evidence.frame(ed, "overreach-f15", "scene_view")?;
     click(ed, "Btn_Tl2dTogglePreview")?;
     let entity = target(ed, host);
     let original = transform(ed, entity);
