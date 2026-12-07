@@ -36,7 +36,8 @@ fn main() -> ExitCode {
 
 fn run() -> Result<ExitCode, launch_runner::Failure> {
     let mut args: Vec<OsString> = std::env::args_os().skip(1).collect();
-    let state = if args.first().is_some_and(|arg| arg == "--state-dir") {
+    let explicit_state = args.first().is_some_and(|arg| arg == "--state-dir");
+    let state = if explicit_state {
         if args.len() < 2 || args[1].is_empty() || args[1].to_string_lossy().starts_with("--") {
             return Err(cli::error("--state-dir requires a directory").into());
         }
@@ -50,6 +51,13 @@ fn run() -> Result<ExitCode, launch_runner::Failure> {
     let store = Store::new(state);
     if args == ["--help"] || args == ["-h"] {
         println!("{}", cli::USAGE);
+        return Ok(ExitCode::SUCCESS);
+    }
+    if args.first().is_some_and(|arg| arg == "--verify-hub-pinning-ui") {
+        let invalid = || cli::error("usage: me-hub --state-dir DIR --verify-hub-pinning-ui DIR");
+        let [_, output] = args.as_slice() else { return Err(invalid().into()); };
+        if !explicit_state || output.is_empty() || output.to_string_lossy().starts_with("--") { return Err(invalid().into()); }
+        headless_ui::verify_pinning(store, std::path::Path::new(output))?;
         return Ok(ExitCode::SUCCESS);
     }
     if args.first().is_some_and(|arg| arg == "--verify-hub-cache-ui") {

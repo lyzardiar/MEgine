@@ -365,6 +365,7 @@ pub(crate) fn layout(tree: &mut UiTree, state: &EditorState) -> bool {
 fn sidebar_buttons(tree: &UiTree, id: UiNodeId, buttons: &mut Vec<(UiNodeId, String, me_ui::UiRect)>) {
     let Some(node) = tree.get(id) else { return };
     if matches!(node.kind, WidgetKind::Button { .. }) && (node.name.starts_with("AnimBt") || node.name.starts_with("Input_AnimBt")
+        || node.name.starts_with("AnimSSM") || node.name.starts_with("Input_AnimSSM")
         || matches!(node.name.as_str(), "Slot_AnimStateMotion2D" | "AnimStateLoopToggle" | "AnimBeginTransBtn" | "AnimSetDefaultBtn")) {
         buttons.push((id, node.name.clone(), node.computed_rect));
     }

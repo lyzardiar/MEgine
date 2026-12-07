@@ -263,8 +263,9 @@ impl AnimationRuntime2D {
                 }
                 for fault in state.take_tree_faults() {
                     if !self.tree_diagnostics.iter().any(|prior| prior.player == fault.player && prior.controller == fault.controller
-                        && prior.state == fault.state && prior.kind == fault.kind) {
-                        tracing::warn!(player = ?fault.player, detail = %fault.detail, "2D Animator blend tree fallback");
+                        && prior.state == fault.state && prior.kind == fault.kind
+                        && (fault.kind != BlendTreeFault2D::InvalidSubStateMachine || prior.detail == fault.detail)) {
+                        tracing::warn!(player = ?fault.player, detail = %fault.detail, "2D Animator diagnostic");
                         self.tree_diagnostics.push(fault);
                     }
                 }

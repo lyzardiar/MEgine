@@ -109,7 +109,8 @@ pub(crate) fn build_surface(tree: &mut UiTree, app: &App, state: &EditorState, b
     };
     let bound = surface.asset_guid.is_some() || !surface.asset_path.is_empty();
     button(tree, state, actions, &id("NavClearBtn"), "Clear", editable && bound, false, pk::TEXT);
-    button(tree, state, actions, &id("NavBakeBtn"), bake, editable && !grid.is_some_and(|grid| grid.exceeds_limit()), false, color);
+    let can_bake = editable && !grid.is_some_and(|grid| grid.exceeds_limit()) || crate::nav_actions::can_repair_in_play(state, app, entity);
+    button(tree, state, actions, &id("NavBakeBtn"), bake, can_bake, false, color);
 }
 
 fn status(surface: &NavMeshSurface3D, registry: Option<&NavMeshRegistry3D>) -> (String, [f32; 4], &'static str) {

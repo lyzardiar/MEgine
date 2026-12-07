@@ -1,0 +1,41 @@
+(
+    schema_version: 49,
+    name: "InvalidEntry",
+    entities: [
+        (
+            stable_id: 490, name: "Camera", parent_id: None, sibling_index: 0, tag: "", active: true,
+            translation: (0.0, 0.0, 10.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            camera: Some((projection: Orthographic, orthographic_size: 4.5, clear_flags: SolidColor,
+                fov_y_degrees: 60.0, near: 0.1, far: 100.0, clear_color: (0.055, 0.070, 0.100, 1.0), active: true)),
+        ),
+        (
+            stable_id: 501, name: "PlayerHost", parent_id: None, sibling_index: 1, tag: "", active: true,
+            translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            animation_player_2d: Some((
+                driver: Animator((guid: ((30, 78, 11, 26, 170, 240, 46, 119, 253, 114, 111, 219, 54, 8, 83, 154)), path: "assets/animator-sub-state-machine-2d/Animations/InvalidEntry.controller.ron")),
+                enabled: true, play_on_awake: true, speed: 1.0,
+                bindings: [(slot: 1, target: Entity(510)), (slot: 2, target: Entity(520))],
+            )),
+            scripts: [(slot_id: 1, enabled: true, script_guid: Some(((8, 229, 42, 239, 135, 12, 19, 15, 127, 70, 180, 154, 182, 8, 177, 121))), script_path: "assets/animator-sub-state-machine-2d/Scripts/Signals.js", fields: [])],
+        ),
+        (
+            stable_id: 510, name: "SignalSprite", parent_id: None, sibling_index: 2, tag: "", active: true,
+            translation: (-2.5, -0.8, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            sprite: Some((sprite_guid: Some(((212, 19, 183, 254, 151, 23, 164, 200, 87, 221, 181, 0, 106, 18, 35, 247))), sprite_path: "assets/animator-sub-state-machine-2d/Textures/Signals.png", sprite_slice_id: 4,
+                draw_mode: Simple, light_mode: Unlit, color: (1.0, 1.0, 1.0, 1.0))),
+        ),
+        (
+            stable_id: 500, name: "Canvas", parent_id: None, sibling_index: 3, tag: "", active: true,
+            translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            rect_transform: Some((anchor_min: (0.0, 0.0), anchor_max: (1.0, 1.0), size_delta: (0.0, 0.0))),
+            ui_canvas: Some((render_mode: ScreenSpaceOverlay, scale_mode: ScaleWithScreenSize, reference_resolution: (320.0, 180.0), match_width_or_height: 0.5)),
+        ),
+        (
+            stable_id: 520, name: "SignalImage", parent_id: Some(500), sibling_index: 0, tag: "", active: true,
+            translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            rect_transform: Some((anchor_min: (0.5, 0.7), anchor_max: (0.5, 0.7), pivot: (0.5, 0.5), anchored_position: (0.0, 0.0), size_delta: (32.0, 32.0))),
+            ui_image: Some((sprite_guid: Some(((212, 19, 183, 254, 151, 23, 164, 200, 87, 221, 181, 0, 106, 18, 35, 247))), sprite_path: "assets/animator-sub-state-machine-2d/Textures/Signals.png", sprite_slice_id: 4,
+                draw_mode: Simple, color: (1.0, 1.0, 1.0, 1.0), raycast_target: false)),
+        ),
+    ],
+)

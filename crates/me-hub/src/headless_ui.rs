@@ -14,6 +14,9 @@ pub(crate) mod templates;
 #[path = "headless_offline.rs"]
 mod offline;
 pub use offline::verify_offline;
+#[path = "headless_pinning.rs"]
+mod pinning;
+pub use pinning::verify_pinning;
 
 pub fn verify(store: Store, output: &Path) -> Result<()> {
     let error = |err: std::io::Error| ProjectError::at("UiVerificationFailed", output, err);

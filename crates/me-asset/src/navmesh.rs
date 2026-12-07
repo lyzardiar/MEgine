@@ -7,7 +7,7 @@ use me_platform::{Vfs, VfsError};
 use std::{collections::{BTreeMap, HashMap}, fs, io, path::{Path, PathBuf}, sync::Arc};
 
 mod publish;
-pub use publish::{NavMeshPublishError, default_navmesh_path, publish_navmesh};
+pub use publish::{NavMeshPublishError, default_navmesh_path, publish_navmesh, repair_navmesh};
 
 pub const NAVMESH_SUFFIX: &str = ".navmesh.bin";
 

@@ -5,6 +5,8 @@ use std::{collections::{HashMap, HashSet}, path::{Path, PathBuf}, sync::mpsc, th
 
 mod new_project;
 mod retry;
+#[cfg(test)]
+mod pinning_tests;
 mod cache;
 pub(crate) mod offline;
 mod offline_tx;
@@ -60,14 +62,9 @@ pub struct ProjectRow {
 }
 
 impl ProjectRow {
-    fn read(entry: Entry) -> Self {
+    fn read(mut entry: Entry) -> Self {
         let project = Project::open(&entry.root);
-        let mut entry = entry;
-        if let Ok(project) = &project {
-            entry.name.clone_from(&project.manifest.name);
-            entry.version.clone_from(&project.manifest.engine_version);
-            entry.template = project.manifest.template;
-        }
+        if let Ok(project) = &project { entry.refresh(project); }
         Self { entry, project }
     }
 }
@@ -121,6 +118,7 @@ pub struct State {
     pub engine_menu: bool,
     pub row_menu: Option<PathBuf>,
     pub state_error: Option<ProjectError>,
+    pub projects_loading: bool,
     pub notice: String,
     pub modal_error: Option<ProjectError>,
     pub offset: usize,
@@ -158,9 +156,10 @@ impl State {
     pub fn new(store: Store, headless: bool) -> Self {
         let (tx, rx) = mpsc::channel();
         let state_error = store.load().err();
+        let projects_loading = state_error.is_none();
         let mut state = Self { store, snapshot: Snapshot::default(), page: Page::Projects, query: String::new(), selected: None,
             focus: String::new(), ime: ImeState::default(), replace_text: false, modal: None, add_menu: false, engine_menu: false,
-            row_menu: None, state_error, notice: String::new(), modal_error: None, offset: 0, detail: true, detail_offset: 0, headless,
+            row_menu: None, state_error, projects_loading, notice: String::new(), modal_error: None, offset: 0, detail: true, detail_offset: 0, headless,
             active: HashSet::new(), cache: cache::Cache::default(), offline: offline::Offline::default(), timeouts: HashSet::new(), diagnostics: HashMap::new(), requests: HashMap::new(),
             attempts: HashMap::new(), scene_overrides: HashMap::new(), scene_prompt_root: None, retry_engines: HashMap::new(),
             queued_retries: HashSet::new(), verifying_engines: false, verified_generation: 0, generation: 0, tx, rx };
@@ -252,11 +251,12 @@ impl State {
     }
 
     fn accept_refresh(&mut self, id: u64, snapshot: Result<Snapshot>) {
+        self.projects_loading = false;
         let verifying = std::mem::take(&mut self.verifying_engines);
         match snapshot {
             Ok(snapshot) => {
                 let needs_scan = self.selected_row().is_none();
-                self.snapshot = snapshot;
+                self.update_project_rows(|state| state.snapshot = snapshot);
                 self.state_error = None;
                 if verifying { self.verified_generation = id; }
                 if needs_scan && self.selected_row().is_some() { self.scan_cache(); }
@@ -265,7 +265,9 @@ impl State {
             }
             Err(error) => self.state_error = Some(error),
         }
-        for root in std::mem::take(&mut self.queued_retries) { self.retry_project(&root); }
+        for root in std::mem::take(&mut self.queued_retries) {
+            if self.visible_rows().any(|(_, row)| row.entry.root == root) { self.retry_project(&root); }
+        }
     }
 
     pub fn select(&mut self, path: PathBuf) {
@@ -282,8 +284,10 @@ impl State {
 
     pub fn rows(&self, recent: bool) -> impl Iterator<Item = &ProjectRow> {
         let query = self.query.to_lowercase();
+        let pinned_only = self.snapshot.catalog.pinned_only;
         let rows = if recent { &self.snapshot.recent } else { &self.snapshot.discovered };
-        rows.iter().filter(move |row| row.entry.name.to_lowercase().contains(&query) || row.entry.root.to_string_lossy().to_lowercase().contains(&query))
+        rows.iter().filter(move |row| (!pinned_only || (recent && row.entry.pinned))
+            && (query.is_empty() || row.entry.name.to_lowercase().contains(&query) || row.entry.root.to_string_lossy().to_lowercase().contains(&query)))
     }
 
     pub fn visible_rows(&self) -> impl Iterator<Item = (bool, &ProjectRow)> {
@@ -292,13 +296,126 @@ impl State {
 
     pub fn selected_row(&self) -> Option<&ProjectRow> {
         let selected = self.selected.as_ref()?;
-        self.snapshot.recent.iter().chain(&self.snapshot.discovered).find(|row| &row.entry.root == selected)
+        self.visible_rows().map(|(_, row)| row).find(|row| &row.entry.root == selected)
     }
 
-    pub fn override_path(&self) -> Option<&Path> { self.scene_overrides.get(self.selected.as_ref()?).map(PathBuf::as_path) }
+    fn visible_index(&self, root: &Path) -> Option<usize> {
+        self.visible_rows().position(|(_, row)| row.entry.root == root)
+    }
+
+    fn project_focus(&self) -> Option<(&str, &Path)> {
+        let (action, index) = self.focus.rsplit_once('_')?;
+        if !action.starts_with("Proj") { return None; }
+        let (_, row) = self.visible_rows().nth(index.parse().ok()?)?;
+        Some((action, &row.entry.root))
+    }
+
+    fn update_project_rows(&mut self, update: impl FnOnce(&mut Self)) {
+        let indexed_focus = self.project_focus().map(|(action, root)| (action.to_owned(), root.to_owned()));
+        let anchor = self.visible_rows().nth(self.offset).map(|(_, row)| row.entry.root.clone());
+        update(self);
+
+        self.offset = anchor.and_then(|root| self.visible_index(&root)).unwrap_or(0);
+        if self.row_menu.as_deref().is_some_and(|root| self.visible_index(root).is_none()) {
+            self.row_menu = None;
+            self.offset = 0;
+        }
+        if self.selected.is_some() && self.selected_row().is_none() {
+            self.clear_project_selection();
+        }
+        if let Some((action, root)) = indexed_focus {
+            if let Some(index) = self.visible_index(&root) {
+                let action = if action.starts_with("ProjMenu") && self.row_menu.as_ref() != Some(&root) { "ProjMenu" } else { &action };
+                let focus = format!("{action}_{index}");
+                if self.focus != focus || self.offset > index {
+                    self.offset = index;
+                    self.set_focus(&focus);
+                }
+            } else {
+                self.offset = 0;
+                self.set_focus("HubPinnedOnly");
+            }
+        }
+    }
+
+    fn clear_project_selection(&mut self) {
+        self.selected = None;
+        self.row_menu = None;
+        self.engine_menu = false;
+        self.detail = false;
+        self.detail_offset = 0;
+        self.offset = 0;
+        self.cache_selection_changed();
+    }
+
+    pub fn set_query(&mut self, query: String) {
+        self.update_project_rows(|state| state.query = query);
+        self.offset = 0;
+    }
+
+    pub fn set_project_pinned(&mut self, root: &Path, pinned: bool) -> Result<()> {
+        let focused = self.project_focus().is_some_and(|(action, focused)| action.starts_with("ProjMenu") && focused == root);
+        let result = self.store.update_if_changed(|catalog| {
+            let index = catalog.lookup(root).ok_or_else(|| ProjectError::at("ProjectNotRegistered", root, "register the project first"))?;
+            let changed = catalog.entries[index].pinned != pinned;
+            catalog.entries[index].pinned = pinned;
+            Ok((catalog.clone(), changed))
+        });
+        if result.is_ok() {
+            self.row_menu = None;
+        } else if result.as_ref().is_err_and(|error| error.code == "ProjectNotRegistered") {
+            if self.selected.as_deref() == Some(root) { self.clear_project_selection(); }
+            if self.row_menu.as_deref() == Some(root) { self.row_menu = None; }
+            if focused { self.set_focus("HubPinnedOnly"); }
+        } else if focused && self.row_menu.is_none() && let Some(index) = self.visible_index(root) {
+            self.set_focus(&format!("ProjMenu_{index}"));
+        }
+        self.accept_pinning(result)
+    }
+
+    pub fn set_pinned_only(&mut self, pinned_only: bool) -> Result<()> {
+        let result = self.store.update_if_changed(|catalog| {
+            let changed = catalog.pinned_only != pinned_only;
+            catalog.pinned_only = pinned_only;
+            Ok((catalog.clone(), changed))
+        });
+        self.accept_pinning(result)
+    }
+
+    fn accept_pinning(&mut self, result: Result<Catalog>) -> Result<()> {
+        match result {
+            Ok(mut catalog) => {
+                self.update_project_rows(|state| {
+                    catalog.sorted();
+                    let mut cached: HashMap<_, _> = std::mem::take(&mut state.snapshot.recent)
+                        .into_iter().map(|row| (row.entry.root, row.project)).collect();
+                    state.snapshot.recent = catalog.entries.iter().cloned().map(|mut entry| {
+                        if let Some(project) = cached.remove(&entry.root) {
+                            if let Ok(project) = &project { entry.refresh(project); }
+                            ProjectRow { entry, project }
+                        } else {
+                            ProjectRow::read(entry)
+                        }
+                    }).collect();
+                    state.snapshot.discovered.retain(|row| catalog.lookup(&row.entry.root).is_none());
+                    state.snapshot.catalog = catalog;
+                });
+                self.notice.clear();
+                self.refresh_snapshot();
+                Ok(())
+            }
+            Err(error) => {
+                self.notice = error.to_string();
+                if error.code == "ProjectNotRegistered" { self.refresh_snapshot(); }
+                Err(error)
+            }
+        }
+    }
+
+    pub fn override_path(&self) -> Option<&Path> { self.scene_overrides.get(&self.selected_row()?.entry.root).map(PathBuf::as_path) }
 
     pub fn launch(&mut self, role: Role) {
-        let Some(root) = self.selected.clone() else { return; };
+        let Some(root) = self.selected_row().map(|row| row.entry.root.clone()) else { return; };
         self.start(Request { root, role, scene: None, engine: None, headless: self.headless });
     }
 
@@ -425,7 +542,6 @@ impl State {
 
     fn text_field(&mut self) -> Option<&mut String> {
         match (self.modal.as_mut(), self.focus.as_str()) {
-            (None, "HubSearchInput") => Some(&mut self.query),
             (Some(Modal::Path { value, .. }), "HubPathInput") => Some(value),
             (Some(Modal::New(draft)), id) if !draft.busy => match id {
                 "NewProjNameInput" => Some(&mut draft.name),
@@ -439,11 +555,18 @@ impl State {
 
     pub fn edit_text(&mut self, text: Option<&str>) {
         let replace = std::mem::take(&mut self.replace_text);
+        if self.modal.is_none() && self.focus == "HubSearchInput" {
+            let mut query = if replace { String::new() } else { self.query.clone() };
+            if let Some(text) = text { query.extend(text.chars().filter(|c| !c.is_control())); }
+            else if !replace { query.pop(); }
+            self.set_query(query);
+            self.modal_error = None;
+            return;
+        }
         let Some(field) = self.text_field() else { return; };
         if replace { field.clear(); }
         if let Some(text) = text { field.extend(text.chars().filter(|c| !c.is_control())); }
         else if !replace { field.pop(); }
-        if self.focus == "HubSearchInput" { self.offset = 0; }
         if let Some(Modal::New(draft)) = &mut self.modal {
             match self.focus.as_str() {
                 "NewProjNameInput" if !draft.manual_folder => {

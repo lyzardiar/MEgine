@@ -33,6 +33,7 @@ pub struct PlayerCanvas {
     max_texture_side: u32,
     sample_time: u64,
     input: CanvasInput,
+    focused: bool,
     actions: GameActionRuntime,
     action_frame: u64,
     action_frame_open: Cell<bool>,
@@ -52,7 +53,7 @@ pub(crate) enum RoutedCanvasInput<'a> {
 impl PlayerCanvas {
     pub fn new(app: &mut App, width: u32, height: u32, dpi: f32, max_texture_side: u32) -> Result<Self, String> {
         let mut canvas = Self { viewport: CanvasViewport::from_target(0, 0, dpi), view_id: 1, max_texture_side, sample_time: 0,
-            input: CanvasInput::default(), actions: GameActionRuntime::default(), action_frame: 0, action_frame_open: Cell::new(false), action_time: Duration::ZERO,
+            input: CanvasInput::default(), focused: true, actions: GameActionRuntime::default(), action_frame: 0, action_frame_open: Cell::new(false), action_time: Duration::ZERO,
             trace: CanvasTrace::default(), replay_input: Default::default(), replay_standard: false, trace_input_callbacks: true, inline_link_trace: None };
         canvas.set_size(app, width, height)?;
         app.world.init_resource::<GameInputState>();
@@ -133,11 +134,9 @@ impl PlayerCanvas {
         }
         let action_session = app.world.contains_resource::<me_script::ScriptActionState>();
         let mut refresh = false;
-        let mut focus_lost = false;
         let mut routed_keys = HashSet::new();
         let mut consumed_keys = HashSet::new();
         for (event, mut text) in events {
-            if matches!(event, CanvasEvent::FocusGained) { self.focus_gained(app); }
             match event {
                 CanvasEvent::Resize(width, height) => {
                     self.set_size(app, width, height)?;
@@ -149,7 +148,7 @@ impl PlayerCanvas {
                 }
                 event @ (CanvasEvent::Pointer(..) | CanvasEvent::MouseButton(..) | CanvasEvent::Wheel { .. } | CanvasEvent::Key { .. }
                     | CanvasEvent::Modifiers(_) | CanvasEvent::Text(_) | CanvasEvent::Ime(_) | CanvasEvent::GamepadButton(..) | CanvasEvent::GamepadStick(_)) => {
-                    if focus_lost { continue; }
+                    if !self.focused { continue; }
                     let mut actions = std::mem::take(&mut self.actions);
                     let mut clicked = false;
                     let result = actions.route_event(&mut app.world, action_input::evaluator, event, false, |world, event| {
@@ -164,14 +163,11 @@ impl PlayerCanvas {
                     if clicked { self.refresh(app); }
                 }
                 CanvasEvent::StepMs(ms) => dt += ms as f32 * 0.001,
-                CanvasEvent::FocusLost => {
-                    self.focus_lost(app);
-                    focus_lost = true;
-                }
-                CanvasEvent::FocusGained => focus_lost = false,
+                CanvasEvent::FocusLost => self.focus_lost(app),
+                CanvasEvent::FocusGained => self.focus_gained(app),
             }
         }
-        if focus_lost || !self.actions.is_active() {
+        if !self.focused || !self.actions.is_active() {
             if refresh { self.refresh(app); }
             return Ok(None);
         }
@@ -320,13 +316,14 @@ impl PlayerCanvas {
     }
 
     pub fn focus_lost(&mut self, app: &mut App) {
+        if !std::mem::replace(&mut self.focused, false) { return; }
         let _ = self.actions.route_event(&mut app.world, action_input::evaluator, CanvasEvent::FocusLost, false,
             |_, _| Ok::<_, std::convert::Infallible>(CanvasActionFeedback::default()));
         self.input = CanvasInput::default();
         *app.world.resource_mut::<GameInputState>() = GameInputState::default();
         let sample = CanvasPointerSample { pointer_id: MOUSE_POINTER_ID, action: PointerAction::Cancel, position: None, time: self.sample_time };
         app.world.resource_scope(|world, mut canvas: Mut<CanvasRuntime>| {
-            canvas.focus_lost(world);
+            canvas.set_canvas_event_trigger_input_active(world, false);
             canvas.route_pointer(world, sample);
         });
         self.replay_input = Default::default();
@@ -336,6 +333,8 @@ impl PlayerCanvas {
     }
 
     pub(crate) fn focus_gained(&mut self, app: &mut App) {
+        if std::mem::replace(&mut self.focused, true) { return; }
+        app.world.resource_scope(|world, mut canvas: Mut<CanvasRuntime>| canvas.set_canvas_event_trigger_input_active(world, true));
         let _ = self.actions.route_event(&mut app.world, action_input::evaluator, CanvasEvent::FocusGained, false,
             |_, _| Ok::<_, std::convert::Infallible>(CanvasActionFeedback::default()));
     }
@@ -537,6 +536,7 @@ mod tests {
         let mut events = parse_event_script(source, Path::new("focus-loss.ron")).unwrap().pop().unwrap();
         events.push(CanvasEvent::Dpi(1.5));
         canvas.apply_frame(&mut app, events, 0.0, &[], None).unwrap();
+        replay(&mut canvas, &mut app, r#"[Frame([Press(30,20), Release(30,20), Text("later"), KeyDown(Enter)])]"#);
 
         let runtime = app.world.resource::<CanvasRuntime>();
         assert_eq!(runtime.focused_input(), None);

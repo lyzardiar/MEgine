@@ -7,13 +7,28 @@ use serde::{Deserialize, Serialize};
 
 pub const SAMPLE_STEPS: [u64; 7] = [0, 30, 60, 90, 150, 183, 190];
 
-#[derive(Deserialize)]
+#[derive(Serialize, Deserialize)]
 pub struct Query {
     pub id: String,
     pub start: [f32; 3],
     pub goal: [f32; 3],
     #[serde(default)]
     pub options: NavQueryOptions3D,
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct Report {
+    pub schema_version: u32,
+    pub scene: String,
+    pub fixed_dt: f32,
+    pub queries: Vec<QueryResult>,
+    pub frames: Vec<Frame>,
+}
+
+impl Report {
+    pub fn begin(world: &mut World, scene: String, fixed_dt: f32, queries: Vec<Query>) -> Result<Self, String> {
+        Ok(Self { schema_version: 1, scene, fixed_dt, queries: run_queries(world, queries), frames: vec![sample(world, 0)?] })
+    }
 }
 
 #[derive(Serialize, Deserialize)]

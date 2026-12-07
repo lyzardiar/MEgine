@@ -214,6 +214,9 @@ impl AnimationAssets2D {
     }
 
     pub fn validate_controller_blend_trees(&self, guid: AssetGuid, controller: &AnimatorController) -> Result<(), String> {
+        if let Some(graph) = &controller.sub_state_machine_2d {
+            graph.validate(controller).map_err(|error| format!("Animator {guid} ({:?}): {error}", controller.controller_name))?;
+        }
         for state in reachable_states(controller) {
             if state.blend_tree_1d.is_none() && state.blend_tree_2d_directional.is_none() { continue; }
             if let Some(tree) = &state.blend_tree_1d { self.blend_tree_default(guid, controller, state, tree)?; }
@@ -284,6 +287,9 @@ pub fn reachable_clips(controller: &AnimatorController) -> Vec<ClipRef> {
 }
 
 fn reachable_states(controller: &AnimatorController) -> Vec<&AnimatorStateNode> {
+    if let Some(graph) = &controller.sub_state_machine_2d {
+        return graph.resolve(controller).reachable().into_iter().map(|index| &controller.states[index]).collect();
+    }
     let mut stack = vec![controller.default_state.as_str()];
     let mut reached = BTreeSet::new();
     let mut states = Vec::new();

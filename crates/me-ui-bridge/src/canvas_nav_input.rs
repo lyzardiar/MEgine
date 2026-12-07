@@ -208,6 +208,7 @@ impl CanvasRuntime {
     pub fn route_nav_samples(&mut self, world: &mut World, input: &CanvasNavInput,
         dispatch: impl FnOnce(&mut Self, &mut World, &CanvasNavOutput),
     ) -> CanvasNavOutput {
+        let trigger_boundary = self.begin_trigger_input();
         let mut output = CanvasNavOutput::default();
         let pointer_clicked = std::mem::take(&mut self.pointer_clicked);
         let pointer_ended_edit = std::mem::take(&mut self.pointer_ended_edit);
@@ -229,12 +230,15 @@ impl CanvasRuntime {
                 &filtered
             } else { input };
             self.route_nav_frame(world, effective, &pads, pointer_clicked, &mut output);
+            self.finish_trigger_boundary(world, trigger_boundary);
             dispatch(self, world, &output);
+            let trigger_boundary = self.begin_trigger_input();
             if self.standard.playing && self.flush_standard_values(world) {
                 self.refresh_after_nav_callback(world, true);
                 output.layout_changed = true;
             }
             self.nav.take_ownership(input, &pads, &mut output.consumption);
+            self.finish_trigger_boundary(world, trigger_boundary);
         }
         if let Some(mut published) = world.get_resource_mut::<ScriptGameInput>() {
             if output.consumption.blocked { *published = ScriptGameInput::default(); }
