@@ -37,6 +37,7 @@ struct Action { frame: usize, action: Operation }
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 enum Operation {
     StopSource { record_id: u64 },
+    SetVolume { group_id: String, volume: f32 },
     SetMute { group_id: String, muted: bool },
     SetSolo { group_id: String, solo: bool },
     Snapshot { key: String, #[serde(default)] duration_frames: u32 },
@@ -66,6 +67,7 @@ impl Operation {
                 let mut audio = world.non_send_mut::<AudioEngine>();
                 audio.stop_entity_voice(entity);
             }
+            Self::SetVolume { group_id, volume } => world.non_send_mut::<AudioEngine>().set_mixer_group_volume(parse(group_id)?, *volume, 0.0).map_err(err)?,
             Self::SetMute { group_id, muted } => world.non_send_mut::<AudioEngine>().set_mixer_group_muted(parse(group_id)?, *muted, 0.0).map_err(err)?,
             Self::SetSolo { group_id, solo } => world.non_send_mut::<AudioEngine>().set_mixer_group_solo(parse(group_id)?, *solo).map_err(err)?,
             Self::Snapshot { key, duration_frames } => {
@@ -205,8 +207,11 @@ fn mixer_bytes(path: &Path) -> Result<Option<Vec<u8>>> {
 
 fn observe(editor: &Editor) -> Value {
     let audio = editor.app.world.non_send::<AudioEngine>();
+    let group_volumes: serde_json::Map<String, Value> = editor.state.mixer.asset.groups.iter().filter_map(|group| {
+        audio.mixer_group_volume(group.id).map(|volume| (group.id.0.to_string(), json!(volume)))
+    }).collect();
     json!({"playing": editor.state.is_playing, "paused": audio.session_paused(), "steps": editor.state.play_step_count,
-        "mock_frames": audio.stats().mock_frames, "snapshot": audio.active_mixer_snapshot().1,
+        "mock_frames": audio.stats().mock_frames, "snapshot": audio.active_mixer_snapshot().1, "group_volumes": group_volumes,
         "scene": editor.app.world.get_resource::<SceneSwitchQueue>().map(|queue| &queue.current.path)})
 }
 
