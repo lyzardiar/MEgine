@@ -132,6 +132,7 @@ pub fn handle_unity_command(
     app: &mut App,
     mut renderer: Option<&mut SceneRenderer>,
 ) -> bool {
+    if crate::inspector_image_fill::gradient::command(name, state, app) { return true; }
     if crate::render_texture_actions::command(name, state, app) { return true; }
     if crate::nav_actions::command(name, state, app, renderer.as_deref()) { return true; }
     if crate::inspector_panel::line_renderer_2d::command(name, state, app) || crate::inspector_panel::trail::command(name, state, app) || crate::inspector_graphic_effects::command(name, state, app) { return true; }

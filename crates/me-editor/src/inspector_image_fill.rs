@@ -2,6 +2,8 @@
 
 use crate::inspector_2d::{action, number, picker, swatch};
 use crate::inspector_image_fill_actions as actions;
+
+pub(crate) mod gradient;
 use crate::insp_widgets::{checkbox_box, compact_inspector_section, field_box, inspector_available_width, picker_field};
 use crate::state::{EditorState, OpenMenu};
 use crate::theme_ext::pk;
@@ -22,7 +24,7 @@ const SPRITE: &str = "UiImgSpritePickBtn";
 const LOCATE: &str = "UiImgPingAssetBtn";
 const ASPECT: &str = "UiImgPreserveAspectToggle";
 
-pub(crate) fn build(tree: &mut UiTree, state: &EditorState, body: UiNodeId, image: &UiImage, template: Option<&UiImage>, preview_amount: Option<f32>, mask_enabled: bool, alpha_unavailable: bool) {
+pub(crate) fn build(tree: &mut UiTree, state: &EditorState, body: UiNodeId, image: &UiImage, template: Option<&UiImage>, preview_amount: Option<f32>, mask_enabled: bool, alpha_unavailable: bool, tint: [f32; 4]) {
     let width = inspector_available_width(tree, body);
     compact_inspector_section(tree, body, width);
     let mut source = source::resolve(state, image);
@@ -63,7 +65,8 @@ pub(crate) fn build(tree: &mut UiTree, state: &EditorState, body: UiNodeId, imag
         }
     }
 
-    swatch(tree, state, body, "OpenColor_UiImage", "Color", image.color);
+    swatch(tree, state, body, "OpenColor_UiImage", "Tint", image.color);
+    gradient::build(tree, state, body, image, tint);
     if rt || image.draw_mode == SpriteDrawMode::Simple { number(tree, state, body, "UiImageRadius", "Corner Radius", image.corner_radius); }
     if rt || source.size.is_some() && (filled || image.draw_mode == SpriteDrawMode::Simple) { check(tree, body, ASPECT, "Preserve Aspect", image.preserve_aspect); }
     check(tree, body, "UiImgRaycastToggle", "Raycast Target", image.raycast_target);
