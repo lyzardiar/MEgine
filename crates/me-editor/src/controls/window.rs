@@ -1,4 +1,16 @@
 use super::{App, EditorInputController, EditorState};
+use crate::state::WindowAction;
+
+pub(super) fn title_action(state: &mut EditorState, name: &str, double: bool) -> bool {
+    state.window_action = Some(match name {
+        "WinMinBtn" => WindowAction::Minimize,
+        "WinMaxBtn" => WindowAction::ToggleMaximize,
+        "WinCloseBtn" => WindowAction::Close,
+        "TitleDragArea" => if double { WindowAction::ToggleMaximize } else { WindowAction::Drag },
+        _ => return false,
+    });
+    true
+}
 
 impl EditorInputController {
     pub(super) fn move_rect_drag(&mut self, mut drag: crate::rect_tool::RectDrag, cursor: [f32; 2], tree: Option<&me_ui::UiTree>, state: &EditorState, app: &mut App) {

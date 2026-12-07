@@ -1,0 +1,160 @@
+{
+  "version": 1,
+  "scene": {
+    "targetPx": [
+      320,
+      180
+    ],
+    "dpi": 1,
+    "firstSelected": null,
+    "rectConvention": "left/top inclusive; right/bottom exclusive",
+    "points": {
+      "a": [
+        90,
+        40
+      ],
+      "b": [
+        110,
+        40
+      ],
+      "c": [
+        220,
+        40
+      ],
+      "d": [
+        40,
+        140
+      ],
+      "z": [
+        300,
+        150
+      ]
+    },
+    "nodes": {
+      "A": {
+        "rect": [
+          20,
+          20,
+          160,
+          100
+        ],
+        "type": "Image",
+        "clickToFocus": true
+      },
+      "B": {
+        "rect": [
+          80,
+          20,
+          180,
+          100
+        ],
+        "clip": [
+          100,
+          20,
+          180,
+          100
+        ],
+        "clipRaycast": false,
+        "type": "Image",
+        "clickToFocus": true
+      },
+      "C": {
+        "rect": [
+          200,
+          20,
+          260,
+          60
+        ],
+        "type": "Button",
+        "navigation": true,
+        "onClick": "C.onClick"
+      },
+      "D": {
+        "rect": [
+          20,
+          120,
+          100,
+          160
+        ],
+        "type": "Image",
+        "parent": "vertical ScrollRect",
+        "dragThresholdPx": 6,
+        "scrollable": true
+      }
+    },
+    "listeners": "Each A/B/C/D event has one independent active script slot; slotId is <source>.<kind>, method is on<kind>."
+  },
+  "cases": [
+    {
+      "case": "ET-01",
+      "reset": true,
+      "steps": [
+        {
+          "step": 0,
+          "scope": "shared",
+          "action": "Down(z)"
+        },
+        {
+          "step": 1,
+          "scope": "shared",
+          "action": "Up(z)"
+        },
+        {
+          "step": 2,
+          "scope": "shared",
+          "action": "Move(z)"
+        },
+        {
+          "step": 3,
+          "scope": "shared",
+          "action": "Move(a)"
+        },
+        {
+          "step": 4,
+          "scope": "shared",
+          "action": "Move(a)"
+        },
+        {
+          "step": 5,
+          "scope": "shared",
+          "action": "Down(a)"
+        },
+        {
+          "step": 6,
+          "scope": "shared",
+          "action": "Up(a)"
+        },
+        {
+          "step": 7,
+          "scope": "shared",
+          "action": "Move(b)"
+        },
+        {
+          "step": 8,
+          "scope": "shared",
+          "action": "Down(b)"
+        },
+        {
+          "step": 9,
+          "scope": "shared",
+          "action": "Up(b)"
+        },
+        {
+          "step": 10,
+          "scope": "shared",
+          "action": "Move(z)"
+        },
+        {
+          "step": 11,
+          "scope": "shared",
+          "action": "Down(z)"
+        },
+        {
+          "step": 12,
+          "scope": "shared",
+          "action": "Up(z)"
+        }
+      ]
+    }
+  ]
+}
