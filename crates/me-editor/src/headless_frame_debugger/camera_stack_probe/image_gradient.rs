@@ -108,7 +108,7 @@ fn prefab_transactions(gpu: std::sync::Arc<GpuDevice>, project: &Path, scene: &s
     editor.load(scene)?;
     let world = &mut editor.app.world;
     let mut names = world.query::<(me_ecs::Entity, &SceneName)>();
-    let owner = |name: &str| names.iter(world).find_map(|(entity, found)| (found.0 == name).then_some(entity)).ok_or("missing Prefab replay Image");
+    let mut owner = |name: &str| names.iter(world).find_map(|(entity, found)| (found.0 == name).then_some(entity)).ok_or("missing Prefab replay Image");
     let (covered, inherited) = (owner("Covered")?, owner("Inherited")?);
     let read = |editor: &Editor, entity| -> Result<(UiImage, PrefabInstanceNode)> {
         Ok((editor.app.world.get::<UiImage>(entity).ok_or("missing materialized Image")?.clone(),
