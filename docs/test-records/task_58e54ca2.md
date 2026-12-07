@@ -98,3 +98,31 @@ NVU 逐项：01 架构和资产正向通过，四类坏侧车／坏魔数负例�
 Android 首次默认环境构建退出 4：`AndroidJdkMissing`；配置 Android Studio JBR 后退出 4：`AndroidJdkUnsupported`（Java 25）。改用 `C:/Users/Administrator/.jdks/jbr-21.0.11`、既有 SDK、NDK r27c、Gradle 8.10.2 后执行 `crew-build -- powershell -NoProfile -File tmp/docs-artifacts/task_58e54ca2/android-a3.ps1`，受管队列等待超过八分钟后主动取消，退出 1，未产生新 APK 或实际启动回执。该次仅排队，不能计作 APK 构建失败或通过。旧候选 Android 启动不替代当前候选验收。
 
 **结论：不完整，不放行 task_2ee1321f。** 已冻结候选可供 task_d77c1f64 及视觉单按需复用；完整放行仍需本候选 Android 出包与无头启动、上列 NVU 缺项及其余工位双端跟随。遇失败须保留命令、退出码与证据。此前旧候选 N4-B2 不通过、侧车门禁、me-scene 13 项及缺件退出 3 均保留原始归属。
+
+## 定向返工与候选队列（2026-12-07）
+
+本轮按指定版本复验 `a3f0043`。实物复算三个 Release 二进制的字节数及 SHA-256，均与上节清单一致。上节六份 `compare-*.log` 实物核对一致，N1／N2-B 为七帧，N4-B2 为八帧，各报告位置与旋转最大差均为 0。N2-B 的源和 Cook 证据为 `player-n2-b-source.ron`／`player-n2-b-cooked.ron`，Cook 启动场景为 `NavObstacleCourse.mscene.bin`，目标代理稳定 ID 11。历史经办回执与当前证据分别保留。WebGPU 启动回执 `a3f0043/web-start/receipt.json` 显示退出 0、GPU 错误为空。
+
+- **NVU-01 已通过。** `python -B tmp/docs-artifacts/task_58e54ca2/nvu01-staged-matrix.py` 退出 0。检查脚本在 `a3f0043` 与本轮主干间无差异。使用冻结夹具归档和侧车，在五个独立临时 Git 索引运行正式门禁。正常配对退出 0，孤立归档、孤立侧车、`schema_version: 1`、`BADMAGIC` 均退出 1，分别命中缺侧车、无对应资产、期望 schema 2、无效 MENAVM01 诊断。证据 `tmp/docs-artifacts/task_58e54ca2/nvu01-staged-matrix.json`，SHA-256 `8a8e757a98e6c6efbb003f9f5162fc905cbf55a2b19c3357c472fe389b9bbd65`。
+- **主干候选。** 开工时远端为 `2658920de3b5647c293e7beef41cc3e1601a8ad4`，工作树 `f8e55ce` 与其仅有本验收分片差异。与 `a3f0043` 的锁文件相同，Editor、Player、Scene 与物理／脚本源码有变更。未找到匹配冻结候选，已用共享 `target/` 提交 `cargo build --release --locked --offline -p me-editor -p me-player -p me-cli --bins --message-format=short`，作业 `82864-51949-26ebc338-edd1-40e6-82f3-d3274ec520e0`，日志 `tmp/docs-artifacts/task_58e54ca2/2658920/build.log`。后续远端 `310bbe6` 对 `2658920` 仅新增 `docs/test-records/task_c6433227.md`，候选源码输入相同。
+- **Android。** 从 `a3f0043` Git 归档提取原版工作区输入，`Cargo.lock` SHA-256 与冻结清单一致。以 JBR 21.0.11、NDK r27c、Gradle 8.10.2 及共享 `target/` 提交 `crew-build -- powershell -NoProfile -File tmp/docs-artifacts/task_58e54ca2/android-a3-resume.ps1`，作业 `65064-55317-d61edfbe-ae20-41a1-a6e1-8e317383006c`。内部运行冻结 `me-cli.exe build <project> --target android-apk --abi arm64-v8a,x86_64 --release --out <android-release-retest>`，日志 `a3f0043/android-release-retest.log`。实际启动入口为 `python -B tmp/docs-artifacts/task_58e54ca2/a3f0043/android-navigation-start.py`，其回执将核对 APK SHA-256、Cook 导航资产、设备 Ready 首帧、运行时源码 ID 和启动场景。
+- **跨任务参考。** `task_4b006823/candidate-observation.json` 旧档归属 `ba47efd9950393fcdb83a636749be2db49aec15b`。`docs/test-records/task_e42e9571.md` 的渲染纹理平台回执分别归属 WebGPU `f6cff84`、Android `ba47efd`，供 `task_d77c1f64` 汇总时按原身份引用。
+
+复跑 `$e --nographics --verify-static-navmesh-3d tmp/docs-artifacts/task_58e54ca2/a3f0043-nvu-recheck`（`RUST_LOG=me_scene::navigation::registry=warn`）退出 0。日志 SHA-256 `89f36ecfd689f5ff9a2236dbb1b7f2fd4af06eeafb224106b75d32848a091ff2`。N5 文件 SHA-256 与上节一致，四组各 1 条 WARN，热删 F91 停止、F93 恢复移动；N4-B1／B2 均在 x=9.3 m 零速，N2-B F190 原位零速。对源和 Cook 现有报告复计，F0/30/60/90/150/183/190 各 7 次 Stopped、7 次零速度。源报告 SHA-256 `0c73a7e440c30a4ad0fba793d37ec72a7e7566856df61239218ed99827f4520e`，Cook 及 Web 启动报告分别为 `ed8312bc0743c48e64f7a2be18eb7ee660891351bf128e27b339868e485f3b02`、`df2b483f34b83d324efa0581ddec3a3b875555afe55e1298520d2408a6264f31`。
+
+| 项目 | 本轮状态与缺口 |
+| --- | --- |
+| N1～N5、NVU-05、NVU-10、NVU-12 | 指定候选沿用上节实测，复核 N2-B 双端与 N5 同会话复跑。三个已接入目标代理的用例具有双端位姿回执。全工位跟随覆盖见 NVU-11。 |
+| NVU-01 | 四类负例与正向对照通过，原正向架构和资产门禁保留。 |
+| NVU-02 | 面板入口、编辑及 Clear 事务通过。代码存在两个新增按钮及命令入口，点击挂载行为尚未实测。 |
+| NVU-03 | 参数拦截和轴上限通过。安全体素按钮存在代码入口，点击、值更新及诊断清除尚未实测。 |
+| NVU-04 | 失活反馈通过。源码层已有 F-01～F-14 准入测试，逐实体界面反馈尚未实测。 |
+| NVU-06 | 路径及数值通过。各工位翠绿折线视觉状态尚需独立对照。 |
+| NVU-07 | 查询和 ResultCard 状态已由探针验证。绯红搜索包络、阻断虚线及各负例样式尚需逐项核验。 |
+| NVU-08 | B1／B2 止挡与零速通过，B2 弧长、北绕及 Cook 双端回执通过。颜色、断口虚线与止挡标尚需补证。 |
+| NVU-09 | 静态修改触发陈旧、保 GUID 重烘和移动代理零误报通过。保存重开、相机及 Play/Stop 零误报分项尚需补证。 |
+| NVU-11 | Play/Stop 及 N1、N2-B、N4-B2 源／Cook 对账通过。N2-A、N3 各组、N4-A/B1 的跟随对账及 Pause/Step 遥测尚无完整回执。 |
+| WebGPU | 指定候选无头 Edge 启动导航场景通过，上述报告为实物复核。 |
+| Android / 主干 Release | 本段记录时两作业均为 `queued`，尚无终态、退出码或新增产物。 |
+
+此阶段复核未满足放行门槛，`task_2ee1321f` 暂缓放行。历史侧车门禁、me-scene 13 项、`0aecca8` 旧封门与 N4-B2 失败、`78e4ae7` 前置核对和 `e9a7c28` 实测保留。
