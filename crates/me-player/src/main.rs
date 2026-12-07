@@ -571,7 +571,7 @@ fn run() -> me_project::Result<()> {
     me_base::init_telemetry(false);
     let mut reporter = StartupReporter::new(options.hub_result.clone(), Role::Player, &options.project, options.scene.as_deref())?;
     let overrides_dir = executable_dir.as_deref().filter(|_| !local_project);
-    let PlayerStartup { mut app, project, scene, legacy, script_entry } = match prepare_player_startup(&options, &mut reporter, overrides_dir) {
+    let PlayerStartup { mut app, project, scene, legacy, script_entry } = match prepare_player_startup(&options, &mut reporter, overrides_dir, options.is_headless()) {
         Ok(prepared) => prepared,
         Err(err) => return publish_failure(&mut reporter, err),
     };
@@ -640,7 +640,7 @@ struct PlayerStartup {
     script_entry: Option<String>,
 }
 
-fn prepare_player_startup(options: &Options, reporter: &mut StartupReporter, overrides_dir: Option<&Path>) -> me_project::Result<PlayerStartup> {
+fn prepare_player_startup(options: &Options, reporter: &mut StartupReporter, overrides_dir: Option<&Path>, headless: bool) -> me_project::Result<PlayerStartup> {
     let project = options.project.canonicalize().map_err(|err| ProjectError::at("ProjectMissing", &options.project, err))?;
     if !project.is_dir() {
         return Err(ProjectError::at("ProjectUnreadable", &project, "expected a directory"));
@@ -677,7 +677,7 @@ fn prepare_player_startup(options: &Options, reporter: &mut StartupReporter, ove
     }
     reporter.acquire_project_activity(&project)?;
     let app = if options.audio_capture.is_some() { load_app_scene(new_player_app_with_audio(audio_capture::CaptureAudioPlugin), &project, scene.as_deref()) }
-        else { load_app(&project, scene.as_deref(), options.is_headless()) };
+        else { load_app(&project, scene.as_deref(), headless) };
     let mut app = app.map_err(|err| ProjectError::new("SceneCorruptOrUnsupported", err))?;
     let overrides = options.input_overrides.clone().unwrap_or_else(|| overrides_dir.unwrap_or(&project).join(me_platform::action_model::INPUT_OVERRIDES_PATH));
     app.world.insert_resource(action_input::OverridePath(overrides));

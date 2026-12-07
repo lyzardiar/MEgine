@@ -8,7 +8,7 @@ const VERIFY: &str = "--verify-physics-2d-capsule-cast";
 pub const SCENE: &str = "assets/scenes/Main.mscene.ron";
 const SCRIPT: &str = "assets/scripts/CapsuleCastChecks.js";
 pub const LAST_STEP: u64 = 3;
-const CASES: [&str; 8] = ["CC-01", "CC-02", "CC-03", "CC-04", "CC-05", "CC-06", "CC-07", "CC-08"];
+const CASES: [(&str, usize); 8] = [("CC-01", 4), ("CC-02", 3), ("CC-03", 6), ("CC-04", 4), ("CC-05", 48), ("CC-06", 10), ("CC-07", 5), ("CC-08", 1)];
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
 enum Phase {
@@ -94,12 +94,12 @@ impl Report {
                 Ok(case) => case,
                 Err(error) => { self.errors.push(format!("{phase:?} step {step}: invalid record {count}: {error}")); continue; }
             };
-            if expected.copied() != Some(case.id.as_str()) || case.phase != phase || case.step != step {
+            let Some(&(id, sample_count)) = expected.filter(|(id, _)| *id == case.id && case.phase == phase && case.step == step) else {
                 self.errors.push(format!("{phase:?} step {step}: expected {expected:?}, got {} {:?} step {}", case.id, case.phase, case.step));
                 continue;
-            }
-            if let Err(error) = case.resolve_details(world) {
-                self.errors.push(format!("{phase:?} step {step} {}: {error}", case.id));
+            };
+            if let Err(error) = case.resolve_details(world, sample_count) {
+                self.errors.push(format!("{phase:?} step {step} {id}: {error}"));
                 case.passed = false;
                 case.details = Details::Diagnostic(error);
             }
@@ -117,11 +117,11 @@ impl Report {
 }
 
 impl Case {
-    fn resolve_details(&mut self, world: &World) -> Result<(), String> {
+    fn resolve_details(&mut self, world: &World, sample_count: usize) -> Result<(), String> {
         let samples = match (&mut self.details, self.passed) {
-            (Details::Samples(samples), true) if !samples.is_empty() => samples,
+            (Details::Samples(samples), true) if samples.len() == sample_count => samples,
             (Details::Diagnostic(message), false) if !message.trim().is_empty() => return Ok(()),
-            _ => return Err("expected a nonempty sample list for success or a diagnostic for failure".into()),
+            _ => return Err(format!("expected {sample_count} samples for success or a diagnostic for failure")),
         };
         let mut labels = HashSet::new();
         for sample in samples {
@@ -190,3 +190,6 @@ fn parse(args: &[OsString]) -> Result<(PathBuf, PathBuf), String> {
     if !nographics { return Err(format!("{VERIFY} requires --nographics")); }
     Ok((output.ok_or("missing capsule cast output directory")?, project.ok_or("missing --capsule-cast-project directory")?))
 }
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests;

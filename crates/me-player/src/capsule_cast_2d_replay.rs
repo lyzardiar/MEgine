@@ -17,7 +17,7 @@ pub(crate) fn run(project: &Path, output: &Path) -> Result<Report, String> {
         .ok_or("missing Player verification options")?;
     let mut reporter = StartupReporter::new(None, Role::Player, project, None).map_err(|error| error.to_string())?;
     let PlayerStartup { mut app, project, script_entry, .. } =
-        crate::prepare_player_startup(&options, &mut reporter, None).map_err(|error| error.to_string())?;
+        crate::prepare_player_startup(&options, &mut reporter, None, true).map_err(|error| error.to_string())?;
     if let Err(error) = crate::begin_player_session(&mut app, &project, script_entry) {
         crate::end_player_session(&mut app);
         return Err(error);

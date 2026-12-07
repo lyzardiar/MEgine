@@ -8,6 +8,7 @@ from pathlib import Path
 
 
 CASES = tuple(f"CC-{index:02}" for index in range(1, 9))
+SAMPLE_COUNTS = dict(zip(CASES, (4, 3, 6, 4, 48, 10, 5, 1)))
 SCHEDULE = tuple(("F0" if step == 0 else "fixed", step, case) for step in range(4) for case in CASES)
 TOLERANCE = 1e-5
 CHAIN_DISTANCE = 2 + 2**-20
@@ -63,7 +64,8 @@ def read_report(path):
                 f"{where}: out-of-order record {record['phase']}/{record['step']}/{record['id']}")
         require(record["passed"] is True, f"{where}: failed case {record['details']!r}")
         samples = record["details"]
-        require(type(samples) is list and samples, f"{where}: missing samples")
+        require(type(samples) is list and len(samples) == SAMPLE_COUNTS[case],
+                f"{where}: expected {SAMPLE_COUNTS[case]} samples")
         labels = set()
         for sample in samples:
             fields(sample, {"label", "hit"}, where)
