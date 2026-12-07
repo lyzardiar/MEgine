@@ -30,6 +30,7 @@ pub fn current_color(app: &App, state: &EditorState) -> [f32; 4] {
     if let Some((_, color)) = state.canvas_nav.focus_color { return color; }
     if crate::inspector_particle_2d::color_target(state) { return crate::inspector_particle_2d::picker_color(state); }
     match &state.color_target {
+        Some(ColorTarget::ImageGradient(endpoint)) => crate::inspector_image_fill::gradient::picker_color(state, *endpoint),
         Some(ColorTarget::GraphicEffect(kind)) => crate::inspector_graphic_effects::color(state, app, *kind),
         Some(ColorTarget::Trail(field)) => crate::inspector_panel::trail::color(state, app, *field),
         Some(ColorTarget::LineRenderer2D) => crate::inspector_panel::line_renderer_2d::color(state),
@@ -74,6 +75,7 @@ pub fn current_color(app: &App, state: &EditorState) -> [f32; 4] {
 pub fn apply_color(app: &mut App, state: &mut EditorState, rgba: [f32; 4]) {
     if state.color_target == Some(ColorTarget::LineRenderer2D) { crate::inspector_panel::line_renderer_2d::stage_color(state, rgba); return; }
     if matches!(state.color_target, Some(ColorTarget::Trail(_))) { crate::inspector_panel::trail::stage_color(state, rgba); return; }
+    if matches!(state.color_target, Some(ColorTarget::ImageGradient(_))) { crate::inspector_image_fill::gradient::stage(state, rgba); return; }
     if matches!(state.color_target, Some(ColorTarget::GraphicEffect(_))) { crate::inspector_graphic_effects::stage_color(state, app, rgba); return; }
     if crate::inspector_particle_2d::color_target(state) { crate::inspector_particle_2d::stage_color(state, rgba); return; }
     if state.color_target == Some(ColorTarget::TileTint) { crate::inspector_panel::tile_inspector_actions::input::tint(state, rgba); return; }
@@ -234,11 +236,12 @@ pub fn attach_color_picker(
     let particle = crate::inspector_particle_2d::color_target(state);
     let graphic_effect = matches!(state.color_target, Some(ColorTarget::GraphicEffect(_)));
     let trail = matches!(state.color_target, Some(ColorTarget::Trail(_)));
-    let numeric_channels = graphic_effect || trail;
+    let gradient = matches!(state.color_target, Some(ColorTarget::ImageGradient(_)));
+    let numeric_channels = graphic_effect || trail || gradient;
     let w = if particle || trail { (win[0] - 16.0).clamp(176.0, 248.0) } else { 248.0 };
     let rgb_only = state.color_target == Some(ColorTarget::Canvas(crate::canvas_color::CanvasColor::Light2D));
     let line = state.color_target == Some(ColorTarget::LineRenderer2D);
-    let h = if numeric_channels { 296.0 } else if particle || line { 264.0 } else if rgb_only { 206.0 } else { 232.0 };
+    let h = if gradient { 328.0 } else if numeric_channels { 296.0 } else if particle || line { 264.0 } else if rgb_only { 206.0 } else { 232.0 };
     let x = (anchor.x - w - 8.0).max(8.0).min(win[0] - w - 8.0);
     let y = anchor.y.clamp(44.0, (win[1] - h - 28.0).max(44.0));
 
@@ -273,6 +276,7 @@ pub fn attach_color_picker(
         Some(ColorTarget::Canvas(crate::canvas_color::CanvasColor::Light2D)) => "Color · Light 2D (sRGB)",
         Some(ColorTarget::Timeline2dRgb) => "Color · Timeline RGB",
         Some(ColorTarget::GraphicEffect(kind)) => kind.title(),
+        Some(ColorTarget::ImageGradient(endpoint)) => endpoint.title(),
         Some(ColorTarget::RuleTileTint) => "Rule Tile Tint · Linear RGBA",
         Some(ColorTarget::TileTint) => "Tile Tint · Linear RGBA",
         Some(ColorTarget::ScriptField { .. }) => "Color · Script Field",
@@ -325,7 +329,7 @@ pub fn attach_color_picker(
         let hit = tree.spawn(
             id,
             WidgetKind::Panel,
-            UiStyle { width: Some(track_w), height: Some(if graphic_effect { 24.0 } else { 18.0 }), flex_shrink: 0.0, ..Default::default() },
+            UiStyle { width: Some(track_w), height: Some(if graphic_effect || gradient { 24.0 } else { 18.0 }), flex_shrink: 0.0, ..Default::default() },
         );
         let bg = tree.spawn(
             format!("{id}::bg"),
@@ -356,6 +360,11 @@ pub fn attach_color_picker(
             tree.add_child(pop, row);
             continue;
         }
+        if gradient {
+            crate::inspector_image_fill::gradient::picker_channel(tree, row, state, channel, val);
+            tree.add_child(pop, row);
+            continue;
+        }
         let vtxt = format!("{}", (val.clamp(0.0, 1.0) * 255.0).round() as u8);
         let vn = tree.spawn(
             format!("{id}::v"),
@@ -377,7 +386,7 @@ pub fn attach_color_picker(
                 WidgetKind::Button { label: String::new(), hovered: false, pressed: false },
                 UiStyle {
                     flex_grow: 1.0,
-                    height: Some(if graphic_effect { 20.0 } else { 18.0 }),
+                    height: Some(if graphic_effect || gradient { 20.0 } else { 18.0 }),
                     corner_radius: 3.0,
                     border_width: 1.0,
                     border_color: if state.hovered == format!("ColorSwatch_{idx}") { pk::WHITE } else { pk::INPUT_BORDER },
@@ -391,6 +400,7 @@ pub fn attach_color_picker(
         tree.add_child(pop, sr);
     }
 
+    if gradient { crate::inspector_image_fill::gradient::picker_footer(tree, pop, state, w); }
     if graphic_effect { crate::inspector_graphic_effects::picker_footer(tree, pop, state, w); }
     if trail { crate::inspector_panel::trail::color_footer(tree, pop, state); }
     if line { crate::inspector_panel::line_renderer_2d::color_footer(tree, pop, state); }
