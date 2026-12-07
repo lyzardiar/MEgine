@@ -63,21 +63,15 @@ impl PhysicsWorld2D {
             self.warn_once(entity, Diagnostic::InvalidOneWayNormal, "InvalidOneWayNormal2D: using local +Y");
         }
         let resolved = config.map(|config| ResolvedOneWayCollider::new(config, frame.tilemap_frame(matrix).signed_scale));
-        for binding in self.entity_to_colliders.get(&entity).into_iter().flat_map(|bindings| bindings.values()) {
-            let handle = binding.handle;
-            if self.one_way.colliders.get(&handle).copied() == resolved { continue; }
-            let mut hooks = if let Some(resolved) = resolved {
+        let changed: Vec<_> = self.collider_handles(entity).filter(|handle| self.one_way.colliders.get(handle).copied() != resolved).collect();
+        for handle in changed {
+            if let Some(resolved) = resolved {
                 self.one_way.colliders.insert(handle, resolved);
-                ActiveHooks::MODIFY_SOLVER_CONTACTS | ActiveHooks::FILTER_CONTACT_PAIRS
             } else {
                 self.one_way.colliders.remove(&handle);
-                ActiveHooks::empty()
-            };
-            if self.polygon_colliders.get(&handle).is_some_and(|polygon| polygon.needs_contact_filter()) {
-                hooks |= ActiveHooks::MODIFY_SOLVER_CONTACTS;
             }
+            let hooks = self.sync_contact_hooks(handle);
             let collider = &mut self.collider_set[handle];
-            collider.set_active_hooks(hooks);
             // Flags alone neither refresh sleeping pairs nor invalidate recycled contacts.
             if hooks.is_empty() { collider.set_shape(collider.shared_shape().clone()); }
             else { collider.set_position(*collider.position()); }

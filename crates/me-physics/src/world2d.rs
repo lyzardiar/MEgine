@@ -24,6 +24,7 @@ mod one_way;
 pub(crate) mod polygon;
 mod report;
 mod step;
+mod surface_effector;
 use joints::JointState;
 use composite::CompositeState;
 pub use composite::{CompositeIssue2D, CompositeMemberStatus2D, CompositeSnapshot2D};
@@ -115,6 +116,7 @@ pub struct PhysicsWorld2D {
     replaced_colliders: Vec<ColliderReplacement>,
     changed_sensors: HashSet<ColliderHandle>,
     one_way: OneWayState,
+    surface_effectors: surface_effector::SurfaceEffectors,
     diagnostics: HashSet<(Entity, Diagnostic)>,
     warned_gravity: bool,
 }
@@ -156,6 +158,7 @@ impl Default for PhysicsWorld2D {
             replaced_colliders: Vec::new(),
             changed_sensors: HashSet::new(),
             one_way: OneWayState::default(),
+            surface_effectors: surface_effector::SurfaceEffectors::default(),
             diagnostics: HashSet::new(),
             warned_gravity: false,
         }
@@ -300,6 +303,7 @@ impl PhysicsWorld2D {
         self.changed_sensors.remove(&handle);
         self.one_way.colliders.remove(&handle);
         self.one_way.dirty_colliders.remove(&handle);
+        self.surface_effectors.remove(handle);
         let composite = self.composite_colliders.remove(&handle).is_some();
         let touches_composite = self.overlaps.has_neighbor(handle, |other| self.composite_colliders.contains_key(&other) || self.composites.retired.contains(&other));
         let consumed = owner.slot == ColliderSlot::Single && self.composites.consumes(owner.entity);
@@ -374,6 +378,7 @@ impl PhysicsWorld2D {
                 if pose_dirty || surface_dirty {
                     let collider = &mut self.collider_set[binding.handle];
                     if surface_dirty {
+                        // A SceneLayer edit changes collision groups, so Rapier wakes and refreshes the affected pairs.
                         spec.surface.apply(collider);
                         owner.group = group;
                         if owner.is_sensor != spec.surface.sensor {
@@ -518,6 +523,7 @@ impl PhysicsWorld2D {
             let edge = self.sync_edge(entity, matrix, collider, handle.is_some_and(|handle| self.rigid_body_set[handle].is_dynamic()), true);
             self.sync_colliders(world, entity, frame, matrix, handle, polygon.or(edge), events);
             self.sync_one_way_colliders(world, entity, frame, matrix);
+            self.sync_surface_effector(world, entity, matrix, handle);
         }
         self.cleanup_pass_through();
         self.replaced_colliders.retain(|replacement| {
