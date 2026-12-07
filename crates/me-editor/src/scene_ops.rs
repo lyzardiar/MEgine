@@ -17,7 +17,6 @@ use me_scene::{
     capture_scene_document, capture_scene_snapshot, restore_scene_snapshot, save_prefab_subtree, scene_record_id, SceneActive, SceneName, SceneOp, TransactionBatch, TransactionLog,
 };
 use me_ui::DockTab;
-
 pub(crate) enum PlayStartup {
     Scripts(me_script::ScriptSessionOptions),
     AnimationEvents,

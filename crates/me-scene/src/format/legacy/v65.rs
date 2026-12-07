@@ -10,7 +10,8 @@ archived_scene!(@collider [Collider2D] EntityV65, SceneV65, UiImageBeforeGradien
     line_renderer_2d: Option<LineRenderer2D>,
     sprite_ik_2d: Option<SerializedSpriteIk2D>,
     navmesh_surface_3d: Option<crate::SerializedNavMeshSurface3D>,
-    nav_agent_3d: Option<crate::SerializedNavAgent3D
+    nav_agent_3d: Option<crate::SerializedNavAgent3D>);
+
 archived_scene!(@collider [Collider2D] GradientEntityV66, GradientSceneV66, SerializedUiImage, SerializedAudioListener, row, row.camera_target_texture, row.ui_virtual_list, row.ui_drag_source, row.ui_drop_zone, row.line_renderer_2d, row.sprite_ik_2d,
     camera_target_texture: Option<crate::CameraTargetTexture>,
     ui_drag_source: Option<crate::SerializedUiDragSource>,
@@ -31,7 +32,6 @@ archived_scene!(@collider [Collider2D] EventEntityV66, EventSceneV66, UiImageBef
     navmesh_surface_3d: Option<crate::SerializedNavMeshSurface3D>,
     nav_agent_3d: Option<crate::SerializedNavAgent3D>,
     ui_event_trigger: Option<crate::SerializedUiEventTrigger>);
->);
 
 pub(in crate::format) fn decode_bin_v65(payload: &[u8]) -> Result<SceneAsset, SceneFormatError> {
     decode_scene_layout!(payload, 65, ArchivedSceneV65, SceneV65, navmesh_surface_3d, nav_agent_3d);
@@ -49,15 +49,13 @@ fn reads_both_mscene66_branch_layouts() {
     let mut image = SerializedUiImage::default();
     image.linear_gradient = Some(crate::UiImageLinearGradient::default());
     let gradient_scene = GradientSceneV66 {
-        schema_version: 66,
+        schema_version: 66, name: "Gradient".into(), physics_2d: Default::default(), physics_3d: Default::default(), audio_startup_snapshot: None,
         entities: vec![GradientEntityV66 { stable_id: 1, ui_image: Some(image.clone()), ..Default::default() }],
-        ..Default::default()
     };
     let trigger = crate::SerializedUiEventTrigger { click_to_focus: true, ..Default::default() };
     let event_scene = EventSceneV66 {
-        schema_version: 66,
+        schema_version: 66, name: "EventTrigger".into(), physics_2d: Default::default(), physics_3d: Default::default(), audio_startup_snapshot: None,
         entities: vec![EventEntityV66 { stable_id: 2, ui_event_trigger: Some(trigger.clone()), ..Default::default() }],
-        ..Default::default()
     };
     for (payload, id, expected_image, expected_trigger) in [
         (rkyv::to_bytes::<rkyv::rancor::Error>(&gradient_scene).unwrap(), 1, Some(image), None),
