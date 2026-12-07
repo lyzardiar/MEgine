@@ -885,7 +885,7 @@ fn main() {
         }
         return;
     }
-    if args.iter().any(|arg| matches!(arg.as_str(), "--verify-static-navmesh-3d" | "--bake-static-navmesh-3d-fixture")) {
+    if args.iter().any(|arg| matches!(arg.as_str(), "--verify-static-navmesh-3d" | "--bake-static-navmesh-3d-fixture" | "--compare-static-navmesh-3d")) {
         let result = std::thread::Builder::new().name("static-navmesh-3d".into()).stack_size(16 * 1024 * 1024)
             .spawn(move || headless_nav3d::run(&args).map_err(|error| error.to_string()))
             .map_err(|error| error.to_string())

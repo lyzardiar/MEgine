@@ -33,6 +33,15 @@ pub enum NavMeshPublishError {
 /// with an existing sidecar leave every byte of that sidecar intact.
 pub fn publish_navmesh(project: &Path, saved_guid: Option<AssetGuid>, saved_path: &str, scene: &str, entity: &str, stable_id: u64,
     archive: &NavMeshArchiveV1) -> Result<(AssetGuid, String), NavMeshPublishError> {
+    publish(project, saved_guid, saved_path, scene, entity, stable_id, archive, false)
+}
+
+pub fn repair_navmesh(project: &Path, guid: AssetGuid, path: &str, archive: &NavMeshArchiveV1) -> Result<(AssetGuid, String), NavMeshPublishError> {
+    publish(project, Some(guid), path, "", "", 0, archive, true)
+}
+
+fn publish(project: &Path, saved_guid: Option<AssetGuid>, saved_path: &str, scene: &str, entity: &str, stable_id: u64,
+    archive: &NavMeshArchiveV1, repair: bool) -> Result<(AssetGuid, String), NavMeshPublishError> {
     static PUBLISH: parking_lot::Mutex<()> = parking_lot::const_mutex(());
     let _publish = PUBLISH.lock();
     let index = NavMeshAssetIndex::scan(project)?;
@@ -52,6 +61,14 @@ pub fn publish_navmesh(project: &Path, saved_guid: Option<AssetGuid>, saved_path
     } else {
         index.binding_path(saved_guid, saved_path)?.0
     };
+    let indexed_meta = index.sidecars.get(&path);
+    let repair_sidecar = if repair {
+        let Some((_, bytes)) = indexed_meta.and_then(|meta| meta.as_ref().ok())
+            .filter(|(meta, _)| Some(meta.guid) == saved_guid && path == saved_path) else {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, "Play repair requires the original navigation path and matching sidecar GUID").into());
+        };
+        Some(bytes)
+    } else { None };
     let binary = me_nav::encode_navmesh(archive)?;
     let full = checked_path(root, &path)?;
     let sidecar_relative = format!("{path}.meta");
@@ -59,9 +76,12 @@ pub fn publish_navmesh(project: &Path, saved_guid: Option<AssetGuid>, saved_path
     let guard = || {
         checked_path(root, &path)?;
         checked_path(root, &sidecar_relative)?;
+        if let Some(bytes) = repair_sidecar && fs::read(&sidecar)?.as_slice() != bytes.as_ref() {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, "Navigation sidecar changed during Play repair"));
+        }
         Ok(())
     };
-    let guid = if let Some(meta) = index.sidecars.get(&path) {
+    let guid = if let Some(meta) = indexed_meta {
         let (meta, _) = meta.as_ref().map_err(Clone::clone)?;
         if index.by_guid[&meta.guid].len() != 1 { return Err(duplicate(meta.guid).into()); }
         file::atomic_replace(&full, &binary, guard)?;
