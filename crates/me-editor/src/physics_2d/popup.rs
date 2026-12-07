@@ -1,6 +1,6 @@
 //! Scrollable 32-layer picker and atomic collision-mask draft.
 
-use super::{area_force, composite, composite_picker, has_physics, joints_picker, layer_label};
+use super::{area_force, composite, composite_picker, has_physics, joints_picker, layer_label, surface_effector as surface};
 use crate::canvas_ops::edit_components;
 use crate::kit;
 use crate::state::{ActiveModal, EditorState, OpenMenu, SettingsCategory};
@@ -30,10 +30,21 @@ pub(super) struct LayerPopup {
 }
 
 const AREA_MENU_PANEL: &str = "P2AreaForceActions";
+const SURFACE_MENU_PANEL: &str = "P2SurfaceEffectorActions";
+
+fn is_effect_mask(anchor: &str) -> bool { matches!(anchor, area_force::MASK | surface::MASK) }
+
+pub(super) fn layer_popup_anchored(state: &EditorState, id: &str) -> bool {
+    state.open_menu == OpenMenu::PhysicsLayers && state.physics_ui.popup.as_ref().is_some_and(|popup| popup.anchor == id)
+}
+
+fn component_menu_controls(anchor: &str) -> (&'static str, &'static str) {
+    if anchor == surface::MENU { (SURFACE_MENU_PANEL, surface::REMOVE) } else { (AREA_MENU_PANEL, area_force::REMOVE) }
+}
 
 pub(crate) fn area_popup_panel(state: &EditorState) -> Option<&'static str> {
-    if state.open_menu == OpenMenu::PhysicsLayers && state.physics_ui.popup.as_ref().is_some_and(|popup| popup.anchor == area_force::MASK) { Some("P2LayerPopup") }
-    else if state.open_menu == OpenMenu::PhysicsAreaMenu { Some(AREA_MENU_PANEL) }
+    if state.open_menu == OpenMenu::PhysicsLayers && state.physics_ui.popup.as_ref().is_some_and(|popup| is_effect_mask(popup.anchor)) { Some("P2LayerPopup") }
+    else if state.open_menu == OpenMenu::PhysicsAreaMenu { state.physics_ui.area_menu.map(|(_, anchor, _)| component_menu_controls(anchor).0) }
     else { None }
 }
 
@@ -48,32 +59,41 @@ pub(super) fn mask_label(mask: u32) -> String {
     }
 }
 
+fn effect_present(app: &App, entity: Entity, anchor: &str) -> bool {
+    if anchor == surface::MENU { surface::get(&app.world, entity).is_some() }
+    else { app.world.get::<AreaDirectionalForce2D>(entity).is_some() }
+}
+
 pub(crate) fn popup_press(name: &str, state: &mut EditorState, app: &mut App) -> bool {
-    if name == area_force::MENU {
-        if !state.is_playing && let Some(entity) = state.inspected_entity().filter(|&entity| app.world.get::<AreaDirectionalForce2D>(entity).is_some()) {
+    if matches!(name, area_force::MENU | surface::MENU) {
+        let anchor = if name == surface::MENU { surface::MENU } else { area_force::MENU };
+        if !state.is_playing && let Some(entity) = state.inspected_entity().filter(|&entity| effect_present(app, entity, anchor)) {
             state.close_menus();
-            area_force::focus(state, area_force::MENU);
-            state.physics_ui.area_menu = Some((entity, false));
+            area_force::focus(state, anchor);
+            state.physics_ui.area_menu = Some((entity, anchor, false));
             state.open_menu = OpenMenu::PhysicsAreaMenu;
         }
         return true;
     }
-    if state.open_menu == OpenMenu::PhysicsAreaMenu && matches!(name, AREA_MENU_PANEL | area_force::REMOVE) {
-        if name == area_force::REMOVE {
-            let owner = state.physics_ui.area_menu.map(|(entity, _)| entity);
+    if state.open_menu == OpenMenu::PhysicsAreaMenu && let Some((owner, anchor, _)) = state.physics_ui.area_menu {
+        let (panel, remove) = component_menu_controls(anchor);
+        if name == panel { return true; }
+        if name == remove {
             state.close_menus();
-            if !state.is_playing && let Some(entity) = owner.filter(|&entity| state.inspected_entity() == Some(entity) && app.world.get::<AreaDirectionalForce2D>(entity).is_some()) {
-                edit_components(state, app, entity, "Remove Area Directional Force 2D", [Edit::AreaDirectionalForce2D(None)]);
+            if !state.is_playing && state.inspected_entity() == Some(owner) && effect_present(app, owner, anchor) {
+                let (label, edit) = if anchor == surface::MENU { ("Remove Surface Effector 2D", Edit::SurfaceEffector2D(None)) }
+                    else { ("Remove Area Directional Force 2D", Edit::AreaDirectionalForce2D(None)) };
+                edit_components(state, app, owner, label, [edit]);
                 area_force::focus(state, area_force::ADD_COMPONENT);
             }
+            return true;
         }
-        return true;
     }
     if super::interpolation::press(name, state, app) { return true; }
     if composite_picker::press(name, state, app) { return true; }
     if joints_picker::press(name, state, app) { return true; }
     if state.open_menu == OpenMenu::PhysicsLayers && (name.starts_with("P2Popup") || matches!(name, "P2LayerPopup" | "P2LayerList")) {
-        if state.is_playing { state.close_menus(); return true; }
+        if state.is_playing && !layer_popup_anchored(state, surface::MASK) { state.close_menus(); return true; }
         let inspected = state.inspected_entity();
         let Some(popup) = state.physics_ui.popup.as_mut() else { return true };
         if inspected != Some(popup.entity) { state.close_menus(); return true; }
@@ -100,6 +120,11 @@ pub(crate) fn popup_press(name: &str, state: &mut EditorState, app: &mut App) ->
                             force.affected_layers = mask;
                             edit_components(state, app, entity, "Edit Affected Layers", [Edit::AreaDirectionalForce2D(Some(force))]);
                         }
+                    } else if anchor == surface::MASK {
+                        if let (Some(mask), Some(mut value)) = (mask, surface::get(&app.world, entity)) && value.affect_layers != mask {
+                            value.affect_layers = mask;
+                            edit_components(state, app, entity, "Edit Surface Effector Affect Layers", [Edit::SurfaceEffector2D(Some(value))]);
+                        }
                     } else if anchor == composite::MASK {
                         if let (Some(mask), Some(mut group)) = (mask, app.world.get::<CompositeCollider2D>(entity).copied()) && group.collision_mask != mask {
                             group.collision_mask = mask;
@@ -120,6 +145,7 @@ pub(crate) fn popup_press(name: &str, state: &mut EditorState, app: &mut App) ->
         "P2Mask" => "P2Mask",
         composite::MASK => composite::MASK,
         area_force::MASK => area_force::MASK,
+        surface::MASK => surface::MASK,
         _ => return false,
     };
     let Some(entity) = state.inspected_entity().filter(|&e| has_physics(&app.world, e)) else { return name != "InspLayerPick"; };
@@ -132,10 +158,13 @@ pub(crate) fn popup_press(name: &str, state: &mut EditorState, app: &mut App) ->
     } else if name == area_force::MASK {
         let Some(force) = app.world.get::<AreaDirectionalForce2D>(entity) else { return true; };
         Some(force.affected_layers)
+    } else if name == surface::MASK {
+        let Some(value) = surface::get(&app.world, entity) else { return true; };
+        Some(value.affect_layers)
     } else { None };
-    if state.is_playing || state.open_menu == OpenMenu::PhysicsLayers { state.close_menus(); return true; }
-    let (focus, scroll) = if anchor == area_force::MASK {
-        area_force::focus(state, area_force::MASK);
+    if state.is_playing && anchor != surface::MASK || state.open_menu == OpenMenu::PhysicsLayers { state.close_menus(); return true; }
+    let (focus, scroll) = if is_effect_mask(anchor) {
+        area_force::focus(state, anchor);
         (32, 0.0)
     } else {
         let layer = app.world.get::<SceneLayer>(entity).map_or(0, |l| l.0.min(31));
@@ -151,10 +180,10 @@ pub(crate) fn popup_key(code: KeyCode, backwards: bool, state: &mut EditorState,
         match code {
             KeyCode::Escape => state.close_menus(),
             KeyCode::ArrowDown | KeyCode::ArrowUp | KeyCode::Tab => {
-                if let Some((_, focused)) = state.physics_ui.area_menu.as_mut() { *focused = true; }
+                if let Some((_, _, focused)) = state.physics_ui.area_menu.as_mut() { *focused = true; }
             }
-            KeyCode::Enter | KeyCode::NumpadEnter | KeyCode::Space if state.physics_ui.area_menu.is_some_and(|(_, focused)| focused) => {
-                return popup_press(area_force::REMOVE, state, app);
+            KeyCode::Enter | KeyCode::NumpadEnter | KeyCode::Space => {
+                if let Some((_, anchor, true)) = state.physics_ui.area_menu { return popup_press(component_menu_controls(anchor).1, state, app); }
             }
             _ => {}
         }
@@ -164,7 +193,7 @@ pub(crate) fn popup_key(code: KeyCode, backwards: bool, state: &mut EditorState,
     if composite_picker::key(code, backwards, state, app) { return true; }
     if state.open_menu != OpenMenu::PhysicsLayers { return false; }
     let Some(popup) = state.physics_ui.popup.as_mut() else { return false; };
-    let area = popup.anchor == area_force::MASK;
+    let area = is_effect_mask(popup.anchor);
     match code {
         KeyCode::Escape if area => { state.close_menus(); return true; }
         KeyCode::ArrowDown | KeyCode::ArrowUp if area && popup.focus >= 32 => {
@@ -216,11 +245,12 @@ pub(crate) fn scroll(state: &mut EditorState, app: &mut App, tree: &UiTree, at: 
 
 pub(crate) fn attach_popup(tree: &mut UiTree, root: UiNodeId, state: &EditorState, app: &mut App, window: [f32; 2]) {
     if state.open_menu == OpenMenu::PhysicsAreaMenu {
-        let Some((entity, focused)) = state.physics_ui.area_menu else { return; };
-        if state.is_playing || state.inspected_entity() != Some(entity) || app.world.get::<AreaDirectionalForce2D>(entity).is_none() { return; }
-        let Some(anchor) = find_rect(tree, area_force::MENU) else { return; };
-        let panel = popup_panel(tree, AREA_MENU_PANEL, anchor, window, 166.0_f32.min(window[0]), 34.0);
-        let remove = kit::text_btn(tree, state, area_force::REMOVE, None, "Remove Component", false, 24.0, false, focused, pk::TEXT);
+        let Some((entity, anchor, focused)) = state.physics_ui.area_menu else { return; };
+        if state.is_playing || state.inspected_entity() != Some(entity) || !effect_present(app, entity, anchor) { return; }
+        let (panel, remove) = component_menu_controls(anchor);
+        let Some(anchor) = find_rect(tree, anchor) else { return; };
+        let panel = popup_panel(tree, panel, anchor, window, 166.0_f32.min(window[0]), 34.0);
+        let remove = kit::text_btn(tree, state, remove, None, "Remove Component", false, 24.0, false, focused, pk::TEXT);
         tree.add_child(panel, remove);
         tree.add_child(root, panel);
         return;
@@ -228,18 +258,18 @@ pub(crate) fn attach_popup(tree: &mut UiTree, root: UiNodeId, state: &EditorStat
     if state.open_menu == OpenMenu::Composite2DPicker { return composite_picker::attach(tree, root, state, window); }
     if state.open_menu == OpenMenu::PhysicsBodies { return joints_picker::attach(tree, root, state, app, window); }
     let Some(popup) = state.physics_ui.popup.as_ref() else { return; };
-    if state.inspected_entity() != Some(popup.entity) || state.is_playing { return; }
+    if state.inspected_entity() != Some(popup.entity) || state.is_playing && popup.anchor != surface::MASK { return; }
     let mask_popup = popup.mask.is_some();
     let anchor = find_rect(tree, popup.anchor).unwrap_or_default();
     let width = 242.0_f32.min(window[0]);
     let chrome = if mask_popup { 93.0 } else { 31.0 };
-    let area = popup.anchor == area_force::MASK;
+    let area = is_effect_mask(popup.anchor);
     let list_height = if area { (window[1] - chrome).clamp(0.0, 242.0) } else { (window[1] - 118.0).clamp(88.0, 242.0) };
     popup.list_height.set(list_height);
     let height = list_height + chrome;
     let panel = popup_panel(tree, "P2LayerPopup", anchor, window, width, height);
     let layer = app.world.get::<SceneLayer>(popup.entity).map_or(0, |l| l.0.min(31));
-    let title = if area { "Affected Layers".into() } else if mask_popup { format!("Collision Mask · {}", layer_label(layer)) } else { "Layer".into() };
+    let title = if popup.anchor == surface::MASK { "Affect Layers".into() } else if area { "Affected Layers".into() } else if mask_popup { format!("Collision Mask · {}", layer_label(layer)) } else { "Layer".into() };
     let header = kit::text(tree, "P2LayerPopup::title", &title, 11.5, pk::HI, FontKind::SansSemibold, None);
     tree.add_child(panel, header);
     if mask_popup { buttons(tree, panel, state, popup.focus, [(ALL, "Everything", 32), (NOTHING, "Nothing", 33)]); }

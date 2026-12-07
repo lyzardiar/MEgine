@@ -43,6 +43,9 @@ mod joints_3d_tests;
 #[path = "physics_3d_tests.rs"]
 mod physics_3d_tests;
 
+#[path = "physics_2d_tests.rs"]
+mod physics_2d_tests;
+
 struct Project(PathBuf);
 
 impl Project {

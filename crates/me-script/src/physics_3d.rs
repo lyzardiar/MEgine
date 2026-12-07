@@ -159,12 +159,12 @@ fn parse_ray<'js>(ctx: &Ctx<'js>, value: Value<'js>, owner: Option<Entity>) -> r
         if value.is_undefined() { Ok(default) } else { bool::from_js(ctx, value) }
     };
     query.solid = get_bool("solid", true)?;
-    (query.include_sensors, query.include_solids, query.layer_mask, query.exclude_entity) = parse_query_filter(ctx, &options, owner)?;
+    (query.include_sensors, query.include_solids, query.layer_mask, query.exclude_entity) = parse_query_filter(ctx, &options, owner, false)?;
     Ok(query)
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn parse_query_filter<'js>(ctx: &Ctx<'js>, options: &Object<'js>, owner: Option<Entity>) -> rquickjs::Result<(bool, bool, u32, Option<Entity>)> {
+pub(crate) fn parse_query_filter<'js>(ctx: &Ctx<'js>, options: &Object<'js>, owner: Option<Entity>, strict_entity: bool) -> rquickjs::Result<(bool, bool, u32, Option<Entity>)> {
     let get_bool = |key, default| -> rquickjs::Result<bool> {
         let value: Value = options.get(key)?;
         if value.is_undefined() { Ok(default) } else { bool::from_js(ctx, value) }
@@ -173,7 +173,10 @@ pub(crate) fn parse_query_filter<'js>(ctx: &Ctx<'js>, options: &Object<'js>, own
     let include_solids = get_bool("includeSolids", true)?;
     let mask: Value = options.get("layerMask")?;
     let layer_mask = if mask.is_undefined() { u32::MAX } else { unsigned_mask(ctx, mask)? };
-    let requested = parse_target(ctx, options.get("excludeEntity")?, None)?;
+    let exclude_entity: Value = options.get("excludeEntity")?;
+    let has_entity = !exclude_entity.is_undefined() && !exclude_entity.is_null();
+    let requested = parse_target(ctx, exclude_entity, None)?;
+    if strict_entity && has_entity && requested.is_none() { return Err(Exception::throw_type(ctx, "invalid entity reference")); }
     let exclude_self = if get_bool("excludeSelf", false)? { owner } else { None };
     if requested.zip(exclude_self).is_some_and(|(a, b)| a != b) {
         return Err(Exception::throw_type(ctx, "excludeSelf and excludeEntity must reference the same entity"));

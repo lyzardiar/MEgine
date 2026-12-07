@@ -55,8 +55,10 @@ impl EdgeGeometry {
         Ok(Arc::new(Self { vertices, solver, shape }))
     }
 
+    pub(crate) fn local_segments(&self) -> impl Iterator<Item = (Vec2, Vec2)> + '_ { self.vertices.windows(2).map(|pair| (pair[0], pair[1])) }
+
     pub(crate) fn world_segments(&self, pose: Pose) -> impl Iterator<Item = (DVec2, DVec2)> + '_ {
-        self.vertices.windows(2).map(move |pair| ((pose * pair[0]).as_dvec2(), (pose * pair[1]).as_dvec2()))
+        self.local_segments().map(move |(a, b)| ((pose * a).as_dvec2(), (pose * b).as_dvec2()))
     }
 
     pub(super) fn outline_vertices(&self) -> impl Iterator<Item = [f32; 2]> + '_ {
