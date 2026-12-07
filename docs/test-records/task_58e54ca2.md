@@ -134,3 +134,24 @@ Android 首次默认环境构建退出 4：`AndroidJdkMissing`；配置 Android 
 - `powershell -NoProfile -File tmp/docs-artifacts/task_58e54ca2/2658920/replay-source.ps1` 退出 0。实际执行一个 Editor 全工位回放、三个 Player 源场景回放、三个 Editor 对账，单项均退出 0。N1 和 N2-B 各七帧、N4-B2 八帧，位置和旋转最大误差均为 0。执行状态 `2658920/source-exits.json` SHA-256 `1a718f0bf8e95edf3a68a9454a1fffe467d2025a9d8df2e68e47d36052917a72`，`2658920/editor-n5.ron` SHA-256 与 `a3f0043` 的 N5 回执一致。
 - Android 首轮 JBR 21 续跑作业 `65064-55317-d61edfbe-ae20-41a1-a6e1-8e317383006c` 终态 `failed`、退出 5。原始日志 `a3f0043/android-release-retest.log` 显示 `AndroidCargoBuildFailed`，内层 Cargo 退出 101，`rquickjs-sys` 的 bindgen 未找到 `stdbool.h`。已加入既有成功发布配置的 `BINDGEN_EXTRA_CLANG_ARGS`，用 `crew-build -- powershell -NoProfile -File tmp/docs-artifacts/task_58e54ca2/android-a3-bindgen.ps1` 重试。作业 `81988-62963-f2a1f776-516f-4140-9bc9-15757d804232` 已进入 `running`，日志 `a3f0043/android-release-bindgen.log`，构建命令链在退出 0 后启动同一 AVD 探针。当前仍无 APK 指纹或 Android 启动通过回执。
 - 本单分片提交钩子执行架构检查，26 crates、49 软警告，退出 0。资产门禁 152 项、零错误，退出 0。`git diff --cached --check` 退出 0，文档暂存只有本单分片。主干候选的生产 Cook、剩余 UI／遥测和平台启动待分项复审，继续暂缓视觉单放行。
+
+## 分项复核与当前主干（2026-12-07）
+
+远端 `rewrite/v2` 为 `82b93250f33e43d10ac0c68986f1f1e8dfe2d449`。对 `5c791fc`（导航回放入口）、`4257991`（N4-B2）执行 `git merge-base --is-ancestor <提交> 82b9325`，均退出 0。对比 `2658920`，现主干变更涉及 `play_scene_switch.rs`、`headless_audio_mixer_sample.rs` 及分片；导航面板、导航回放、Player、me-nav、me-scene 导航源码及 `Cargo.lock` 无差异。Editor 源码已经变化，`2658920` 的二进制继续归属旧候选。现主干 Release 作业 `23648-53339-0e622bf7-ce4a-4332-9b13-5951010b52ea` 使用共享缓存，日志 `tmp/docs-artifacts/task_58e54ca2/82b9325/build.log`。
+
+| 范围 | 分项实测与签收边界 |
+| --- | --- |
+| N1、N2-B、N4-B2 生产 Cook，`2658920` | 复核 `docs/test-records/subtask_774453e6.md`。三次 CLI Cook 均退出 0，六次 Player 源／Cook 及六次 Editor 对账均退出 0，位置及旋转最大差均为 0。N2-B 源与 Cook 的 F0/30/60/90/150/183/190 均 Unreachable、零折点、Stopped、速度零。N4-B2 弧长 15.960767650 m，Cook F300 在 x=9.3 m 零速，F301 锁存。缺件 Cook 退出 3（NavMeshPreflightFailed）。 |
+| P1～P6，`2658920` | 同 Cook 子单。1280×720 和 1024×768 下抓取 F0/F90/F150/F190，源／Cook 共 16 次退出 0；两组各 92 项断言通过，Game／Player 最大 MAE 分别 0.000056／0。原始路径见子单 `tmp/docs-artifacts/subtask_774453e6/run/`。 |
+| NVU-01 | 正向架构／资产门禁和四类暂存区负例通过，历史侧车门禁及 me-scene 13 项仍保留。 |
+| NVU-02～04、06～09，`a3f0043` | `docs/test-records/subtask_6ba4936d.md` 的冻结 Editor 复跑退出 0。入口、字段编辑及 Clear 事务、参数拦截、失活卡片、完整与负例查询、B1/B2 数值止挡、静态变更陈旧、GUID 与移动代理零误报均有通过证据。两个新增按钮、安全体素按钮、F-01～F-14 逐实体界面、颜色／虚线／止挡柱、保存重开／相机／Play-Stop 零误报仍无相应运行断言。 |
+| NVU-05、10、12 | `a3f0043` 原冻结验收通过，`2658920` 重新跑通已有 Editor 探针与 Windows Cook 核心矩阵。两候选 N5 报告 SHA-256 相同。保留 F91 急停、四类 WARN 各一条、同会话 Bake 保 GUID、F93 恢复移动以及缺件退出 3。 |
+| NVU-11，补充探针 | `docs/test-records/subtask_229937d5.md` 的补充 Editor SHA-256 `23ee8579c3981d9310877d2b19f0a9f67e7c30e4cf5401a6b8bbabb7e5ba5436`。冻结 `a3f0043` CLI 与 Player 在 N2-A、N3-A1/A2/B1/B2、N4-A/B1 的源／Cook 共 14 项通过，逐项与补充 Editor 对账退出 0，七帧位置、旋转及剩余距离最大差 0。Pause 后执行 Step 正好一步，Stop 恢复位置、旋转、作者参数、scene_dirty、Ready 并销毁运行时组件。证据归属补充 Editor，冻结 Editor 全工位跟随、暂停期间时钟自然流逝与 Inspector 遥测文本仍未覆盖。 |
+| WebGPU | `a3f0043` Edge 无头实际启动导航场景通过。渲染纹理 WebGPU `f6cff84`、Android `ba47efd` 与 `task_4b006823` 的 `ba47efd` 分别保留原候选归属。 |
+| Android | 历史作业 `81988-62963-f2a1f776-516f-4140-9bc9-15757d804232` 的活跃和历史状态均已不可见，日志为空且没有退出文件或 APK，终态未知。已沿相同 JBR 21 + bindgen 配置续提 `73736-54793-03d202dd-f8df-48c8-95ae-7b14aca55946`，日志 `a3f0043/android-release-resumed.log`。初次检查为 `queued`。 |
+
+### 冻结 82b9325 与续跑
+
+- 受管 Cargo 作业 `23648-53339-0e622bf7-ce4a-4332-9b13-5951010b52ea` 退出 0，按开工时输入冻结于 `G:/work/github/MEgine/tmp/shared-release-candidates/82b9325/`。清单 SHA-256 `8c7ab5023b867abb2fde4b2cbac7f5fc2aed26d9cb30c2b69d9a90b5b632eac2`，Editor `fb7d077633bad6211fcdde007793849a7e469acb87ab615017de65e60e8bcf86`，Player `d4deae600313c5fa67207e5007fc95a2faaa420175054c6322616b0c8f40ac8e`，CLI `46a092521e8aa2497719fb06a21adccc2f5784572fecef7377104d91a0ca3e68`，三个实物复算字节数与 SHA-256 均匹配。验收中主干推进到 `e33ecd4`，包含 Canvas 指针源码变更；本批固定在 `82b9325`，未把其结果归属于 `e33ecd4`。
+- 冻结 Editor 执行 `--nographics --verify-static-navmesh-3d tmp/docs-artifacts/task_58e54ca2/82b9325` 退出 0，`editor.log` SHA-256 `819ac51a7db5d1bd5e68c7630f3c8440bc028b3835cd089bf2a15c2c6afd2b13`。N5 报告与 `a3f0043` 同 SHA-256。按 `2658920` 的相同 Player 参数执行冻结 `82b9325` 的源工程 N1、N2-B、N4-B2，三次 Player 及三次 Editor 对账均退出 0，位置／旋转最大差均为 0，退出记录 `current-source-exits.json`，逐用例 `current-source-*.compare.log`。生产 Cook 作业 `89340-51487-5a8061f8-8569-4988-b965-24e25cecf068` 已提交，入口 `crew-build -- powershell -NoProfile -File tmp/docs-artifacts/task_58e54ca2/82b9325/verify-windows.ps1`。
+- Android 作业 `73736-54793-03d202dd-f8df-48c8-95ae-7b14aca55946` 退出 5，内层 Cargo 退出 101。已越过 `stdbool.h`，日志 `a3f0043/android-release-resumed.log` 报 QA 源码暂存缺少 `assets/rigidbody-2d-interpolation` 的 `include_bytes!` 输入。已从相同提交 `a3f0043` 使用 `git archive ... a3f0043 assets` 补齐，并用原受管入口重试作业 `82408-55391-09f62321-bb00-4183-a534-77ca69a6dfbf`。重试日志为 `a3f0043/android-release-fixtures.log`。
