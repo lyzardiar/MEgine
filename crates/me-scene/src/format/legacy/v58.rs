@@ -1,5 +1,6 @@
 //! Frozen MSCENE58 layout, including the render-texture bindings.
 use crate::format::*;
+use super::UiImageBeforeGradient;
 
 #[derive(Archive, RkyvDeserialize)]
 #[cfg_attr(test, derive(Default, RkyvSerialize))]
@@ -23,7 +24,7 @@ struct EntityV58 {
     rect_transform: Option<SerializedRectTransform>,
     ui_canvas: Option<SerializedUiCanvas>,
     canvas_scaler: Option<CanvasScaler>,
-    ui_image: Option<SerializedUiImage>,
+    ui_image: Option<UiImageBeforeGradient>,
     ui_text: Option<SerializedUiText>,
     ui_shadow: Option<UiShadow>,
     ui_outline: Option<UiOutline>,
@@ -119,7 +120,7 @@ impl From<EntityV58> for EntityRecord {
             rect_transform: row.rect_transform,
             ui_canvas: row.ui_canvas,
             canvas_scaler: row.canvas_scaler,
-            ui_image: row.ui_image,
+            ui_image: row.ui_image.map(Into::into),
             ui_text: row.ui_text,
             ui_shadow: row.ui_shadow,
             ui_outline: row.ui_outline,
@@ -180,7 +181,7 @@ impl From<EntityV58> for EntityRecord {
             localized_text: row.localized_text,
             camera_target_texture: row.camera_target_texture,
             ui_drag_source: None, ui_drop_zone: None, ui_virtual_list: None,
-            sprite_ik_2d: None, navmesh_surface_3d: None, nav_agent_3d: None, ui_event_trigger: None,
+            sprite_ik_2d: None, navmesh_surface_3d: None, nav_agent_3d: None, ui_event_trigger: None, surface_effector_2d: None,
         }
     }
 }
@@ -206,7 +207,7 @@ pub(super) fn render_texture_v58_bytes(target: &crate::CameraTargetTexture, imag
         stable_id: 1,
         name: "Monitor".into(),
         camera_target_texture: Some(target.clone()),
-        ui_image: Some(image.clone()),
+        ui_image: Some(image.clone().into()),
         ..Default::default()
     };
     let archive = SceneV58 { schema_version: 58, entities: vec![row], ..Default::default() };

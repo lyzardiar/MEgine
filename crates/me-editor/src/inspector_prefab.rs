@@ -420,6 +420,7 @@ pub(crate) fn component_context_key(state: &EditorState) -> Option<String> {
     if state.open_menu == OpenMenu::PrefabComponentContext { return state.prefab_ui.target.clone(); }
     if state.open_menu == OpenMenu::CanvasPicker { return Some(match state.canvas_picker.as_deref()? {
         "P2BodyMenu" => "rigid_body_2d", "P2ColliderMenu" => "collider_2d",
+        crate::inspector_image_fill::gradient::MENU => "ui_image",
         "CompMenu_LayoutGroup" => "layout_group", "CompMenu_LayoutElement" => "layout_element",
         _ => return None,
     }.into()); }
@@ -459,6 +460,7 @@ pub(crate) fn place_focus(tree: &mut UiTree, app: &App, state: &EditorState) -> 
             let node = tree.get(id).unwrap();
             let name = node.name.as_str();
             if !name.contains("::") && (matches!(node.kind, WidgetKind::Button { .. } | WidgetKind::Toggle { .. } | WidgetKind::TextInput { .. } | WidgetKind::Slider { .. }) || name.starts_with("Fold_Script_"))
+                && (!crate::inspector_image_fill::gradient::tab_control(name) || !state.is_playing && !node.style.hit_test_transparent)
                 && (!crate::inspector_graphic_effects::is_control(name) || crate::inspector_graphic_effects::tab_control(state, name))
                 && (!name.starts_with("Prefab") && !name.starts_with("Revert") || fields::enabled(name, app, state, entity)) { order.push(name.into()); }
             nodes.extend(node.children.iter().rev());

@@ -275,12 +275,16 @@ pub fn build_console_context_menu(state: &EditorState) -> Vec<MenuEntry> {
 
 pub fn build_animator_context_menu(state: &EditorState) -> Vec<MenuEntry> {
     let has_state = matches!(state.tools.anim_selected, crate::tool_state::AnimatorSelection::State(_));
-    vec![
+    let mut entries = vec![
         item("AnimAddStateBtn", Some(ic::PLUS), "Create Empty State", ""),
         item_ex("AnimBeginTransBtn", Some(ic::ARROW_RIGHT), "Make Transition", "", has_state, false),
         item_ex("AnimSetDefaultBtn", Some(ic::STAR), "Set as Layer Default State", "", has_state, false),
         MenuEntry::Separator,
         item_ex("AnimDelStateBtn", Some(ic::TRASH_2), "Delete State", "Del", has_state, false),
         item("AnimResetViewBtn", Some(ic::CROSSHAIR), "Frame / Reset Graph Pan", ""),
-    ]
+    ];
+    if state.animator2d.active.is_some() && !state.is_playing && state.animator2d.graph.group.is_none() {
+        entries.insert(0, item("AnimSSMCreate", Some(ic::PLUS), "创建子状态机", ""));
+    }
+    entries
 }

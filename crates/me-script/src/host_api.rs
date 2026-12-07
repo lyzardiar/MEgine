@@ -87,6 +87,7 @@ pub trait ScriptHostAdapter {
 
     fn get_body_motion_2d(&self, _world: &World, _entity: Entity) -> Option<ScriptBodyMotion2D> { None }
     fn box_cast_2d(&self, _world: &World, _query: crate::ScriptBoxCastQuery2D) -> Option<crate::ScriptBoxCastHit2D> { None }
+    fn capsule_cast_2d(&self, _world: &World, _query: crate::ScriptCapsuleCastQuery2D) -> Option<crate::ScriptCapsuleCastHit2D> { None }
     fn get_fixed_joint_2d(&self, _world: &World, _entity: Entity) -> Option<ScriptFixedJoint2D> { None }
     fn get_hinge_joint_2d(&self, _world: &World, _entity: Entity) -> Option<ScriptHingeJoint2D> { None }
     fn get_fixed_joint_3d(&self, _world: &World, _entity: Entity) -> Option<ScriptFixedJoint3D> { None }

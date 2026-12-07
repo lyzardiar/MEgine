@@ -114,6 +114,7 @@ mod input_tests {
                 ProjectRow { entry: entry.clone(), project: Ok(project) },
                 ProjectRow { entry: missing, project: Err(ProjectError::new("ProjectMissing", "moved")) },
             ];
+            state.projects_loading = false;
             state.select(entry.root);
             state
         }
@@ -243,7 +244,7 @@ mod input_tests {
         let row = node(&layout, "ProjRow_0").unwrap().computed_rect;
         assert_eq!(menu.height, 42.0);
         assert_eq!(menu.x + menu.width, row.x + row.width);
-        for id in ["ProjMenuPlayer_0", "ProjMenuCache_0", "ProjMenuReveal_0", "ProjMenuRemove_0"] {
+        for id in ["ProjMenuPin_0", "ProjMenuPlayer_0", "ProjMenuCache_0", "ProjMenuReveal_0", "ProjMenuRemove_0"] {
             assert!(hit(&layout, id));
             input::key(&mut state, &layout, &Key::Named(NamedKey::Tab), ModifiersState::empty(), None);
             assert_eq!(state.focus, id);
@@ -274,6 +275,172 @@ mod input_tests {
                 let id = if page == Page::Installs { format!("HubInstall_{index}::role_editor") } else { format!("HubScanRoot_{index}::path") };
                 assert!(node(&layout, &id).is_some());
             }
+        }
+    }
+
+    fn pinning_state(fixture: &Fixture) -> State {
+        let mut state = fixture.state();
+        let entries = state.snapshot.recent.iter_mut().enumerate().map(|(index, row)| {
+            row.entry.registered_at = 10 - index as u64;
+            row.entry.clone()
+        }).collect::<Vec<_>>();
+        state.store.update(|catalog| { catalog.entries = entries; Ok(()) }).unwrap();
+        state
+    }
+
+    fn click(state: &mut State, layout: &Layout, id: &str) {
+        let rect = node(layout, id).unwrap().computed_rect;
+        let target = layout.hit(rect.x + rect.width / 2.0, rect.y + rect.height / 2.0).unwrap();
+        assert_eq!(target, id);
+        input::activate_in_layout(state, layout, &target);
+    }
+
+    #[test]
+    fn pinning_ui_stale_layout_keeps_root_and_explicit_value() {
+        let fixture = Fixture::new();
+        let mut state = pinning_state(&fixture);
+        let build = |state: &State| shell::build(state, [640, 480], 1.0, None);
+        let target = state.snapshot.recent[1].entry.root.clone();
+        let other = state.snapshot.recent[0].entry.root.clone();
+        let layout = build(&state);
+        click(&mut state, &layout, "ProjMenu_1");
+        let stale = build(&state);
+
+        let lock = state.store.lock().unwrap();
+        click(&mut state, &stale, "ProjMenuPin_1");
+        assert!(state.notice.contains("StateBusy"), "{}", state.notice);
+        assert_eq!(state.focus, "ProjMenuPin_1");
+        assert_eq!(state.row_menu.as_ref(), Some(&target));
+        assert!(state.store.load().unwrap().entries.iter().all(|entry| !entry.pinned));
+        drop(lock);
+
+        // A refresh can move the root and change its pin state before input reaches the old layout.
+        state.store.update(|catalog| {
+            let index = catalog.lookup(&target).unwrap();
+            catalog.entries[index].pinned = true;
+            Ok(())
+        }).unwrap();
+        state.snapshot.catalog = state.store.load().unwrap();
+        state.snapshot.recent.swap(0, 1);
+        state.snapshot.recent[0].entry.pinned = true;
+        click(&mut state, &stale, "ProjMenuPin_1");
+        let catalog = state.store.load().unwrap();
+        assert!(catalog.entries[catalog.lookup(&target).unwrap()].pinned);
+        assert!(!catalog.entries[catalog.lookup(&other).unwrap()].pinned);
+        assert_eq!(state.selected.as_ref(), Some(&target));
+        assert_eq!(state.focus, "ProjMenu_0");
+        assert!(state.row_menu.is_none());
+
+        let layout = build(&state);
+        click(&mut state, &layout, "ProjMenu_0");
+        let stale = build(&state);
+        state.store.update(|catalog| { catalog.entries.retain(|entry| entry.root != target); Ok(()) }).unwrap();
+        click(&mut state, &stale, "ProjMenuPin_0");
+        assert!(state.notice.contains("ProjectNotRegistered"), "{}", state.notice);
+        assert_eq!(state.focus, "HubPinnedOnly");
+        assert!(state.selected.is_none());
+        assert!(state.row_menu.is_none());
+        assert_eq!(state.store.load().unwrap().entries[0].root, other);
+    }
+
+    #[test]
+    fn pinning_ui_focus_filter_and_menu_geometry() {
+        for (size, dpi) in [([1120, 720], 1.0), ([680, 560], 1.0), ([640, 480], 1.0), ([960, 720], 1.5), ([760, 480], 1.0)] {
+            let fixture = Fixture::new();
+            let mut state = pinning_state(&fixture);
+            state.snapshot.recent[0].entry.name = "长中文工程名称".repeat(20);
+            let build = |state: &State| shell::build(state, size, dpi, None);
+            let key = |state: &mut State, key, mods| {
+                let layout = build(state);
+                input::key(state, &layout, &Key::Named(key), mods, None)
+            };
+            let missing = state.snapshot.recent[1].entry.root.clone();
+            state.set_focus("HubSearchInput");
+            key(&mut state, NamedKey::Tab, ModifiersState::empty());
+            assert_eq!(state.focus, "HubPinnedOnly", "{size:?}");
+            let layout = build(&state);
+            let toggle = node(&layout, "HubPinnedOnly").unwrap();
+            let rect = toggle.computed_rect;
+            assert!(rect.width >= 104.0 * dpi && rect.height >= 27.0 * dpi);
+            assert_eq!(toggle.style.border_color, shell::FOCUS_PINK);
+            assert_eq!(layout.hit(rect.x + 1.0, rect.y + 1.0).as_deref(), Some("HubPinnedOnly"));
+            assert!(hit(&layout, "ProjQuick_0"));
+            if size == [760, 480] {
+                let commands = node(&layout, "HubProjectToolbarCommands").unwrap();
+                assert!(commands.computed_rect.y > rect.y);
+                assert_eq!(node(&layout, "HubRefreshBtn").unwrap().computed_rect.y, node(&layout, "HubAddBtn").unwrap().computed_rect.y);
+            }
+            key(&mut state, NamedKey::Tab, ModifiersState::empty());
+            assert!(matches!(state.focus.as_str(), "HubRefreshBtn" | "HubAddBtn"));
+            key(&mut state, NamedKey::Tab, ModifiersState::SHIFT);
+            assert_eq!(state.focus, "HubPinnedOnly");
+            key(&mut state, NamedKey::Enter, ModifiersState::empty());
+            let layout = build(&state);
+            assert!(matches!(node(&layout, "HubPinnedOnly").unwrap().kind, WidgetKind::Toggle { checked: true, .. }));
+            assert!(matches!(&node(&layout, "HubNoMatch").unwrap().kind, WidgetKind::Label { text, .. } if text == "No pinned projects yet"));
+            assert!(node(&layout, "HubClearSearch").is_none());
+            key(&mut state, NamedKey::Space, ModifiersState::empty());
+            assert!(!state.snapshot.catalog.pinned_only);
+
+            for expanded in [true, false] {
+                state.detail = expanded;
+                state.offset = 0;
+                let layout = build(&state);
+                click(&mut state, &layout, "HubAddBtn");
+                let layout = build(&state);
+                assert!(hit(&layout, "HubAddFolder") && hit(&layout, "HubAddManifest"));
+                input::scroll(&mut state, &layout, false, true);
+                let layout = build(&state);
+                assert!(hit(&layout, "ProjQuick_1"));
+                click(&mut state, &layout, "ProjMenu_1");
+                assert_eq!(state.detail, expanded);
+                let layout = build(&state);
+                assert!(hit(&layout, "ProjMenuPin_1") && hit(&layout, "ProjMenuRemove_1"));
+                assert_eq!(node(&layout, "HubRowMenu::1").is_some(), size == [760, 480]);
+                key(&mut state, NamedKey::Tab, ModifiersState::empty());
+                assert_eq!(state.focus, "ProjMenuPin_1");
+                key(&mut state, NamedKey::Escape, ModifiersState::empty());
+                assert_eq!(state.focus, "ProjMenu_1");
+                assert!(state.row_menu.is_none());
+            }
+            key(&mut state, NamedKey::Enter, ModifiersState::empty());
+            key(&mut state, NamedKey::Tab, ModifiersState::empty());
+            key(&mut state, NamedKey::Space, ModifiersState::empty());
+            assert_eq!(state.selected.as_ref(), Some(&missing));
+            assert_eq!(state.focus, "ProjMenu_0");
+            let layout = build(&state);
+            let pin = node(&layout, "ProjRow_0::pin").unwrap();
+            assert_eq!(pin.accessible_label.as_deref(), Some("Pinned project"));
+            let rect = pin.computed_rect;
+            assert_eq!(layout.hit(rect.x + 1.0, rect.y + 1.0).as_deref(), Some("ProjRow_0"));
+            click(&mut state, &layout, "HubPinnedOnly");
+            state.set_query("does not match".into());
+            let layout = build(&state);
+            assert!(matches!(&node(&layout, "HubNoMatch").unwrap().kind, WidgetKind::Label { text, .. } if text == "No pinned projects match your search"));
+            click(&mut state, &layout, "HubShowAllProjects");
+            assert_eq!(state.query, "does not match");
+            assert!(!state.snapshot.catalog.pinned_only);
+            let layout = build(&state);
+            click(&mut state, &layout, "HubPinnedOnly");
+            let layout = build(&state);
+            click(&mut state, &layout, "HubClearSearch");
+            assert!(state.snapshot.catalog.pinned_only && state.query.is_empty());
+            assert!(state.selected_row().is_none());
+            state.set_query("Moved".into());
+            let layout = build(&state);
+            click(&mut state, &layout, "ProjMenu_0");
+            state.set_focus("HubSearchInput");
+            key(&mut state, NamedKey::Escape, ModifiersState::empty());
+            assert!(state.query.is_empty() && state.snapshot.catalog.pinned_only);
+            assert_eq!(state.row_menu.as_ref(), Some(&missing));
+            assert_eq!(state.focus, "HubSearchInput");
+            let layout = build(&state);
+            click(&mut state, &layout, "ProjMenuPin_0");
+            assert_eq!(state.focus, "HubPinnedOnly");
+            assert!(state.selected_row().is_none() && state.row_menu.is_none());
+            state.set_focus("ProjRow_0");
+            input::key(&mut state, &layout, &Key::Named(NamedKey::Enter), ModifiersState::empty(), None);
+            assert!(state.modal.is_none() && state.active.is_empty());
         }
     }
 

@@ -21,7 +21,7 @@ use me_base::Vec3;
 use me_ecs::{LocalTransform, ParentEntity, SiblingIndex, SiblingOrdinal, sibling_sort_key};
 pub use me_ecs::SceneActive;
 pub use me_physics::SceneLayer;
-use me_physics::{AreaDirectionalForce2D, Collider2D, Collider3D, CompositeCollider2D, CompositeMember2D, PhysicsSettings2D, PhysicsSettings3D, PhysicsWorld2D, PhysicsWorld3D, RigidBody2D, RigidBody3D, SerializedTilemapCollider2D, reset_physics_2d, reset_physics_3d, set_physics_settings_2d, set_physics_settings_3d};
+use me_physics::{AreaDirectionalForce2D, Collider2D, Collider3D, CompositeCollider2D, CompositeMember2D, PhysicsSettings2D, PhysicsSettings3D, PhysicsWorld2D, PhysicsWorld3D, RigidBody2D, RigidBody3D, SerializedTilemapCollider2D, SurfaceEffector2D, reset_physics_2d, reset_physics_3d, set_physics_settings_2d, set_physics_settings_3d};
 use me_render::{Camera3D, DirectionalLight, LineRenderer2D, MeshRenderer, PointLight, SpriteRenderer};
 use me_render::sprite_skin::{SharedSpriteSkeleton2D, SpriteSkin2D};
 use me_script::model::{ScriptComponents, ScriptSlot};
@@ -79,6 +79,8 @@ mod camera_follow_tests;
 mod image_fill_tests;
 #[cfg(test)]
 mod image_alpha_tests;
+#[cfg(test)]
+mod image_linear_gradient_tests;
 #[cfg(test)]
 mod joints_2d_tests;
 pub use joints_2d::{SerializedFixedJoint2D, SerializedHingeJoint2D};
@@ -150,6 +152,8 @@ mod physics_tests;
 #[cfg(test)]
 mod area_force_archive_tests;
 #[cfg(test)]
+mod surface_effector_archive_tests;
+#[cfg(test)]
 mod polygon_collider_tests;
 #[cfg(test)]
 mod physics_3d_tests;
@@ -172,7 +176,7 @@ pub type SerializedUiButton = UiButton;
 pub type SerializedRectMask2D = RectMask2D;
 pub type SerializedUiMask = UiMask;
 
-pub const SCENE_SCHEMA_VERSION: u32 = 66;
+pub const SCENE_SCHEMA_VERSION: u32 = 68;
 
 #[derive(Component, Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct SceneName(pub String);
@@ -461,6 +465,8 @@ pub struct EntityRecord {
     pub nav_agent_3d: Option<crate::SerializedNavAgent3D>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ui_event_trigger: Option<crate::SerializedUiEventTrigger>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub surface_effector_2d: Option<SurfaceEffector2D>,
 }
 
 #[derive(
@@ -665,6 +671,7 @@ fn snapshot_record(world: &World, row: <SceneRecordData as QueryData>::Item<'_, 
         ui_event_trigger: world.get::<crate::UiEventTrigger>(e).cloned().map(|trigger| trigger.map_targets(control_binding)),
         navmesh_surface_3d: world.get::<crate::NavMeshSurface3D>(e).cloned(),
         nav_agent_3d: world.get::<crate::NavAgent3D>(e).copied(),
+        surface_effector_2d: world.get::<SurfaceEffector2D>(e).map(|value| value.normalized()),
         ui_scroll_rect: scroll.copied().map(|scroll| scroll.map_bindings(control_binding)),
         ui_scrollbar: world.get::<crate::UiScrollbar>(e).copied().map(|bar| bar.map_bindings(control_binding)),
         ui_input_field: input.cloned().map(|input| input.map_bindings(control_binding)),

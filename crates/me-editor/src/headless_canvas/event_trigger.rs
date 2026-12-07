@@ -6,7 +6,7 @@ use me_app::App;
 use me_platform::KeyCode;
 use me_scene::{SceneAsset, TransactionLog, capture_scene_document, scene_record_id};
 use me_ui::UiRect;
-use me_ui_bridge::canvas_event_trigger_replay::{Replay, SIZE, Step, Trace, edit_layout, entity};
+use me_ui_bridge::canvas_event_trigger_replay::{Replay, SIZE, Step, Trace, attach_replacement_slot, edit_layout, entity};
 use serde_json::json;
 use std::{fs, path::Path};
 use winit::keyboard::KeyCode as NativeKey;
@@ -27,8 +27,18 @@ fn run(args: &[String], flag: &str) -> VerifyResult {
     if !args.iter().any(|arg| arg == "--nographics") { return Err(format!("{flag} requires --nographics").into()); }
     let value = |name: &str| args.iter().position(|arg| arg == name).and_then(|index| args.get(index + 1))
         .filter(|arg| !arg.starts_with("--")).map(String::as_str).ok_or_else(|| format!("{flag} requires {name} with a value"));
-    if flag == AUTHOR && !args.iter().any(|arg| matches!(arg.as_str(), "--project" | "--scene" | "--valid-entity" | "--missing-entity")) {
-        return crate::headless_canvas_event_trigger_authoring::verify(Path::new(value(AUTHOR)?)).map_err(Into::into);
+    if flag == AUTHOR && !args.iter().any(|arg| matches!(arg.as_str(), "--valid-entity" | "--missing-entity")) {
+        let fixture = if args.iter().any(|arg| matches!(arg.as_str(), "--project" | "--scene")) {
+            let project = me_project::Project::open(Path::new(value("--project")?))?;
+            let scene = if args.iter().any(|arg| arg == "--scene") {
+                let path = Path::new(value("--scene")?);
+                if path.is_absolute() { path.to_owned() } else { project.scene(Some(path), me_project::Role::Editor, true)?.absolute }
+            } else {
+                project.scene(Some(Path::new("assets/scenes/ET-06-authoring.mscene.ron")), me_project::Role::Editor, true)?.absolute
+            };
+            Some((project, scene))
+        } else { None };
+        return crate::headless_canvas_event_trigger_authoring::verify(Path::new(value(AUTHOR)?), fixture.as_ref().map(|(project, scene)| (project, scene.as_path()))).map_err(Into::into);
     }
     let project = me_project::Project::open(Path::new(value("--project")?))?;
     let scene = project.scene(Some(Path::new(value("--scene")?)), me_project::Role::Editor, true)?.absolute;
@@ -126,6 +136,11 @@ impl Game {
                 }
                 Step::Sync => self.sync(slot),
                 Step::Layout { edits } => { edit_layout(&mut self.app.world, edits)?; self.sync(slot); }
+                Step::AttachReplacementSlot { target_id, missing_slot_id, same_asset_as_slot_id } => {
+                    if !self.state.is_playing { return Err("AttachReplacementSlot requires Play mode".into()); }
+                    attach_replacement_slot(&mut self.app.world, *target_id, *missing_slot_id, *same_asset_as_slot_id)?;
+                    self.sync(slot);
+                }
                 Step::Focused { focused } => self.state.game_window_focus(&mut self.app, *focused),
                 Step::ReleaseCapture => self.state.release_game_input(),
                 Step::Select { entity: name } => {

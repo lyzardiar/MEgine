@@ -38,6 +38,7 @@ impl EditorState {
             crate::inspector_camera_stack_2d::cancel(self);
             crate::inspector_virtual_camera_2d::reset(self);
             crate::polygon_vertices::close(self);
+            crate::inspector_image_fill::gradient::cancel(self);
             crate::inspector_graphic_effects::cancel(self);
             crate::inspector_particle_2d::on_selection(self);
             crate::inspector_particle_3d::discard(self);

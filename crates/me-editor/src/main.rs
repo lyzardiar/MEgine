@@ -3,9 +3,11 @@
 
 mod agent_panel;
 mod animator_panel;
+mod animator_sub_state_machine;
 mod audio_mixer_actions;
 mod audio_mixer_input;
 mod audio_mixer_panel;
+mod audio_mixer_reverb;
 mod inspector_audio_routing;
 mod headless_audio_mixer;
 mod headless_spatial_audio;
@@ -76,7 +78,9 @@ mod edge_collider_2d_verification_args;
 mod headless_edge_collider_2d;
 mod headless_composite_collider_2d;
 mod headless_area_force_2d;
+mod headless_surface_effector_2d;
 mod headless_box_cast_2d;
+mod headless_capsule_cast_2d;
 mod headless_joints_3d;
 mod headless_prefab_overrides;
 mod headless_particles_2d;
@@ -731,8 +735,16 @@ fn main() {
         if let Err(error) = result { eprintln!("Area Directional Force 2D verification failed: {error}"); std::process::exit(1); }
         return;
     }
+    if let Some(result) = headless_surface_effector_2d::run_if_requested(&args_os) {
+        if let Err(error) = result { eprintln!("Surface Effector 2D verification failed: {error}"); std::process::exit(1); }
+        return;
+    }
     if let Some(result) = me_scene::box_cast_2d_probe::run_if_requested(&args_os, headless_box_cast_2d::run) {
         if let Err(error) = result { eprintln!("Box Cast 2D verification failed: {error}"); std::process::exit(1); }
+        return;
+    }
+    if let Some(result) = me_scene::capsule_cast_2d_probe::run_if_requested(&args_os, headless_capsule_cast_2d::run) {
+        if let Err(error) = result { eprintln!("Capsule Cast 2D verification failed: {error}"); std::process::exit(1); }
         return;
     }
     let args: Vec<_> = args_os.iter().map(|arg| arg.to_string_lossy().into_owned()).collect();
@@ -878,7 +890,7 @@ fn main() {
         }
         return;
     }
-    if args.iter().any(|arg| matches!(arg.as_str(), "--verify-static-navmesh-3d" | "--bake-static-navmesh-3d-fixture")) {
+    if args.iter().any(|arg| matches!(arg.as_str(), "--verify-static-navmesh-3d" | "--bake-static-navmesh-3d-fixture" | "--compare-static-navmesh-3d")) {
         let result = std::thread::Builder::new().name("static-navmesh-3d".into()).stack_size(16 * 1024 * 1024)
             .spawn(move || headless_nav3d::run(&args).map_err(|error| error.to_string()))
             .map_err(|error| error.to_string())

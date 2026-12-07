@@ -22,6 +22,7 @@ SIMPLE = {
     "Tab": {"action": "key", "key": "Tab", "down": True},
     "Disable(A)+Sync": {"action": "layout", "edits": [{"edit": "active", "entity": "A", "active": False}]},
     "Destroy(A)+Sync": {"action": "layout", "edits": [{"edit": "despawn", "entity": "A"}]},
+    "ReplaceS3WithSameName": {"action": "attach_replacement_slot", "target_id": 201, "missing_slot_id": 3, "same_asset_as_slot_id": 1},
 }
 
 

@@ -123,6 +123,7 @@ const CORE: &[Component] = &[
         field!(sprite_mask_2d, "sprite_mask_2d.upper.sorting_layer" => upper.sorting_layer), field!(sprite_mask_2d, "sprite_mask_2d.upper.order_in_layer" => upper.order_in_layer)),
     component!(rigid_body_2d: enabled, kind, gravity_scale, linear_damping, angular_damping, linear_velocity, angular_velocity, lock_rotation, ccd_enabled, can_sleep;),
     component!(collider_2d: enabled, shape, offset, friction, restitution, density, is_sensor, collision_mask;),
+    component!(surface_effector_2d: enabled, speed, affect_layers;),
     component!(area_directional_force_2d: enabled, direction_degrees, force_newtons, affected_layers;),
     component!(composite_collider_2d: enabled, friction, restitution, collision_mask;),
     component!(composite_member_2d: group;),
@@ -158,7 +159,7 @@ const CANVAS: &[Component] = &[
             },
         }),
     Component { whole: super::image_alpha::IMAGE, ..component!(ui_image: draw_mode, color, preserve_aspect, corner_radius, clip_children, raycast_target;
-        sprite!(ui_image), super::image_alpha::THRESHOLD,
+        sprite!(ui_image), super::image_alpha::THRESHOLD, super::image_alpha::GRADIENT,
         Field {
             key: "ui_image.render_texture",
             read: |record| record.ui_image.as_ref().map(|image| render_texture_value(&image.render_texture())).transpose(),

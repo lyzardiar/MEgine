@@ -1,4 +1,16 @@
 use super::{App, EditorInputController, EditorState};
+use crate::state::WindowAction;
+
+pub(super) fn title_action(state: &mut EditorState, name: &str, double: bool) -> bool {
+    state.window_action = Some(match name {
+        "WinMinBtn" => WindowAction::Minimize,
+        "WinMaxBtn" => WindowAction::ToggleMaximize,
+        "WinCloseBtn" => WindowAction::Close,
+        "TitleDragArea" => if double { WindowAction::ToggleMaximize } else { WindowAction::Drag },
+        _ => return false,
+    });
+    true
+}
 
 impl EditorInputController {
     pub(super) fn move_rect_drag(&mut self, mut drag: crate::rect_tool::RectDrag, cursor: [f32; 2], tree: Option<&me_ui::UiTree>, state: &EditorState, app: &mut App) {
@@ -86,6 +98,7 @@ impl EditorInputController {
         crate::inspector_camera_stack_2d::cancel(state);
         crate::inspector_virtual_camera_2d::reset(state);
         if crate::inspector_panel::trail::blur(state, app) { self.active_drag = None; }
+        crate::inspector_image_fill::gradient::cancel(state);
         if crate::inspector_graphic_effects::cancel(state) { self.active_drag = None; }
         crate::inspector_components::physics_3d::joint_tool::finish(state, app, false);
         crate::inspector_panel::prefab::apply::blur(state);

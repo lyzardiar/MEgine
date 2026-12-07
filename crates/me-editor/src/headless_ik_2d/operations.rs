@@ -128,12 +128,38 @@ pub(super) fn weights(ed: &mut Verification, e: &Evidence) -> VerifyResult {
     Ok(())
 }
 
+fn mirror_labels(ed: &mut Verification, e: &Evidence, checkpoint: &str, labels: [&str; 2]) -> Result<[UiRect; 2], Box<dyn std::error::Error>> {
+    let tree = ed.tree();
+    let viewport = rect(&tree, "scene_view")?;
+    let paint = ed.compositor.collect_ui_paint(&tree);
+    let mut boxes = [UiRect::default(); 2];
+    for (i, text) in labels.into_iter().enumerate() {
+        let (node, font_size) = tree.iter().find_map(|(_, node)| match &node.kind {
+            WidgetKind::Label { text: actual, font_size } if node.name == "scene_view::ik2d_badge::text" && actual == text => Some((node, *font_size)),
+            _ => None,
+        }).ok_or_else(|| format!("missing Scene badge {text}"))?;
+        let r = node.computed_rect;
+        let width = crate::kit::measure(text, font_size, node.style.font);
+        ensure(r.width >= width && viewport.contains(r.x, r.y) && viewport.contains(r.x + r.width, r.y + r.height),
+            format!("{text} is clipped or too narrow: {r:?}"))?;
+        let bounds = [r.x, r.y, r.width, r.height];
+        let glyphs = paint.overlay_text_quads.iter().filter(|quad| quad.color == node.style.text_color
+            && quad.clip_rect.into_iter().zip(bounds).all(|(a, b)| (a - b).abs() < 0.01)).count();
+        ensure(glyphs >= 2, format!("{text} did not emit visible text quads"))?;
+        e.write(checkpoint, json!({"badge": text, "rect": bounds, "measured_width": width, "paint_glyphs": glyphs}))?;
+        boxes[i] = r;
+    }
+    ensure(me_ui::rect_layout::intersect_rect(boxes[0], boxes[1]).is_none(), format!("{checkpoint} Scene badges overlap: {boxes:?}"))?;
+    Ok(boxes)
+}
+
 pub(super) fn mirror(ed: &mut Verification, e: &Evidence) -> VerifyResult {
     for case in ["K4_MirrorFlipX", "K4_MirrorNegScaleX"] {
         let host = open(ed, case)?;
         expand_ik(ed)?;
         let original = ik(ed, host).solvers[0].clone();
         let undo = history(ed).0;
+        let mut original_scene = None;
         for (phase, badge, sign, mid) in [("before", "Anat", "CCW", [-1.0, 0.0]), ("after", "World", "CW", [0.0, 1.0]), ("undo", "Anat", "CCW", [-1.0, 0.0])] {
             if phase == "after" {
                 e.click(ed, "Pick_IkMirrorMode_1")?;
@@ -146,11 +172,18 @@ pub(super) fn mirror(ed: &mut Verification, e: &Evidence) -> VerifyResult {
             let label = format!("{case}-{phase}");
             e.state(ed, host, &label)?;
             e.frame(ed, &label, "scene_view")?;
-            let tree = ed.tree();
-            ensure(label_under(&tree, "scene_view", &format!("⇄ σ=−1 · {badge}")) && label_under(&tree, "Lbl_IkMirrorHint_1::lbl", sign), "mirror badge or effective Inspector bend missing")?;
+            let bend = if sign == "CCW" { "↺ CCW" } else { "↻ CW" };
+            let boxes = mirror_labels(ed, e, &format!("{label}-badges"), [&format!("⇄ σ=−1 · {badge}"), bend])?;
+            ensure(label_under(&ed.tree(), "Lbl_IkMirrorHint_1::lbl", sign), "effective Inspector bend missing")?;
             reveal(ed, "Lbl_IkMirrorHint_1::lbl")?;
             e.frame(ed, &format!("{label}-inspector"), "InspectorBody")?;
             let g = geometry(ed, host)?;
+            if phase == "undo" {
+                ensure(original_scene.as_ref() == Some(&(boxes, g.vertices.iter().map(|v| v.map(f32::to_bits)).collect::<Vec<_>>())),
+                    "mirror Undo did not restore Scene badge positions and evaluated mesh")?;
+            } else if phase == "before" {
+                original_scene = Some((boxes, g.vertices.iter().map(|v| v.map(f32::to_bits)).collect()));
+            }
             e.write(&format!("{label}-geometry"), serde_json::to_value(&g)?)?;
             ensure(g.joints[1].position.into_iter().zip(mid).all(|(a, b)| near(a, b)), format!("{label} produced wrong elbow position"))?;
         }

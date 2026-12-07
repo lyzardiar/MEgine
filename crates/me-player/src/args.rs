@@ -40,7 +40,9 @@ Usage: me-player [--project DIR] [--scene PATH] [--width PIXELS] [--height PIXEL
        me-player --nographics --verify-polygon-collider-2d DIR [--polygon-collider-scene SAVED.mscene.ron]
        me-player --nographics --verify-edge-collider-2d DIR [--edge-collider-case EC-01] [--edge-collider-fixtures DIR] [--edge-collider-authored-scene SAVED.mscene.ron]
        me-player --nographics --verify-physics-2d-area-force DIR [--area-force-project DIR]
+       me-player --nographics --verify-surface-effector-2d JSON --surface-effector-project COOKED_DIR
        me-player --nographics --verify-physics-2d-box-cast DIR [--box-cast-project DIR]
+       me-player --nographics --verify-physics-2d-capsule-cast DIR --capsule-cast-project COOKED_DIR
        me-player --project DIR --scene PATH --physics-3d-joints-replay CASE --physics-3d-joints-report JSON
                  [--frames N] [--headless-capture PNG] [--width PIXELS] [--height PIXELS]
 3D joint replay cases: main, broken-ref, invalidate-f30, upper-limit. The replay is always headless.
@@ -236,7 +238,7 @@ impl Options {
                 "--sprite-skin-report" => options.sprite_skin_report = Some(value()?.into()),
                 "--animator-step-events" => options.animator_step_events = Some(value()?.into()),
                 "--canvas-sprite-swap-report" => options.canvas_sprite_swap_report = Some(value()?.into()),
-                "--animator-blend-tree-1d-trace" | "--animator-blend-tree-2d-directional-trace" => {
+                "--animator-blend-tree-1d-trace" | "--animator-blend-tree-2d-directional-trace" | "--animator-sub-state-machine-2d-trace" => {
                     let dir = value()?;
                     if dir.is_empty() || options.animator_blend_tree_1d_trace.is_some() { return Err(format!("{flag} requires one output directory")); }
                     options.animator_blend_tree_1d_trace = Some(dir.into());
