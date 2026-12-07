@@ -73,3 +73,28 @@ Web 与 APK 使用旧候选 CLI 分别发起 `crew-build -- <44f3bf0/me-cli.exe>
 按制作人“回放入口与 N4-B2 修复均合入后续跑”的要求，执行 `git fetch origin rewrite/v2` 后核对主干 `c619e4c892d0624f07974efc8279acadd2b2f67e`；工作树 HEAD `ffa59a78d3a1ab53d59b9327f257206acb054ea0` 与主干仅有本单记录差异。`git diff --quiet 469d94a origin/rewrite/v2 -- crates/me-nav/src/agent_math.rs` 和 `git diff --quiet d092544 origin/rewrite/v2 -- crates/me-editor/src/headless_nav3d/replay.rs` 均退出 0；运动推进和原 Editor 回放文件与旧版相同，F91 后仍先 Stop 再修复，未能确认指定两项前置修复已合入。共享目录没有 `c619e4c/candidate.json`，本轮未构建或宣称新候选通过。旧候选 N2-B 源工程通过及 N4-B2 失败证据保留在上节。
 
 **判定：前置未满足，不签收。** 待修复合入后，先核对同一集成 SHA 的 Editor／Player／CLI 候选，再执行 N2-B Cook 目标代理、N4-B2、七帧旋转、N5 同会话恢复与 WARN 去重、NVU 缺项及 Web／APK 启动；其中不通过项按命令、退出码与产物记录。暂不放行 `task_2ee1321f`，也没有可交 `task_d77c1f64` 的合格新候选。历史侧车门禁、me-scene 13 项和缺件退出 3 不受本次核对影响。
+
+## a3f0043 集成候选补验（2026-12-07）
+
+`origin/rewrite/v2` 为 `a3f0043f1d4c1fae6a7b0faf5dcd56fd67ed25bd`；本工作树 `276ddfee19c4c52961e14382003d2fa347f83cf2` 与其仅有本单记录差异，前置 `5c791fc`、`4257991` 均为祖先。无匹配候选，`cargo build --release --locked --offline -p me-editor -p me-player -p me-cli --bins --message-format=short` 使用继承的 `G:/work/github/MEgine/target`，退出 0。日志 `tmp/docs-artifacts/task_58e54ca2/a3f0043-build.log`。三端冻结于 `G:/work/github/MEgine/tmp/shared-release-candidates/a3f0043/`：
+
+| 文件 | SHA-256 |
+| --- | --- |
+| candidate.json | `d009fb263980d95087e48b0ddfc985f2e6c0e47ae3b3491df2a7ee0a6b0a7ac4` |
+| me-editor.exe | `0f1b71c9c1f8c28bf54e8b7546036640791e8bd94293a4a9ac8c988e36b88e92` |
+| me-player.exe | `7211d99acd2192783e2ad572c59347eb1da56c0f4af210f9c7c2d04860c04f92` |
+| me-cli.exe | `0fa2eceefcb7b95c6d374e420ac02dfa40da64479098b74dfea69247028211a8` |
+
+以下 `$s` 为本工作树 `tmp/docs-artifacts/task_58e54ca2/a3f0043`，`$e/$p/$c` 分别为该候选 Editor、Player、CLI。`$env:RUST_LOG='me_scene::navigation::registry=warn'; & $e --nographics --verify-static-navmesh-3d $s` 退出 0（`a3f0043-editor.log`）。N1 长 11.235487 m；N2-A 南门 17.662386 m、北缝 InvalidStart；N3 A1 7.543395 m、A2 24.563431 m，B1 InvalidTarget、B2 Unreachable；N4 A Unreachable、B1/B2 Partial。N4-B2 北绕弧长探针断言 15.960768±0.0001 m，F300 `(9.3,1.49e-8,0)` Arrived 零速，F301 零速锁存。N5 四组实际 WARN 每组 1 条；热删 F90、F91 同位置 `(-0.2510785,1.49e-8,-3.6)` Stopped 零速，点击 Bake 同 Play 会话保 GUID `5db822d2-4d13-448e-9b0c-c92d58a0071f` 和侧车，F93 Moving 到 `(-0.24774516,1.49e-8,-3.6)`。其余三种故障也恢复移动。报告 `editor-n5.ron` SHA-256 `db1988bb53cefe2830d7dfcf0e0d66a2ea5e498c85205ef88d3b3b32edda7235`。
+
+- `crew-build -- powershell -NoProfile -File tmp/docs-artifacts/task_58e54ca2/cook-a3.ps1` 对 N1、N2-B、N4-B2 分别运行 `$c build <source> --target windows --out <cooked>`，三次退出 0。各源／Cook 使用 `$p --project <source-or-cooked> --width 128 --height 96 --frames <190-or-300> --headless-capture <png> --nav-query-plan $s/<case>-queries.ron --nav-state-report <ron>`，六次退出 0。`$e --nographics --compare-static-navmesh-3d $s/editor-<case>.ron $s/player-<case>-<source-or-cooked>.ron` 六次退出 0：N1 九查询、N2-B 一查询各七帧，N4-B2 一查询八帧，位置和旋转最大误差均 0。报告与 `compare-*.log` 留在 `$s`。N2-B 源／Cook 均 Unreachable、无终点多边形、零折点，目标代理七帧 Stopped、速度零。Cook 报告 SHA-256 `ed8312bc0743c48e64f7a2be18eb7ee660891351bf128e27b339868e485f3b02`；N4-B2 Cook 报告 SHA-256 `72df5a7907cf3992ff23c2f98f208980cf2cf3eb3eb4e41e127473b921f96621`。
+- 两次 `$e --nographics --bake-static-navmesh-3d-fixture $s/project` 均退出 0，归档 SHA-256 均 `3effec313cca150584a6889881878341d22f8b5e97af4226d7e06556ce20782f`，侧车均 `cc5f434056c932a1ac78b552614369e2385a8b0da435c0d9faba57303c650b2d`。缺归档夹具执行 `crew-build -- powershell -NoProfile -File tmp/docs-artifacts/task_58e54ca2/platform-a3.ps1` 的 Windows CLI 构建退出 3，日志 `$s/build-missing-windows.log`。
+- 源和 Cook Player 在两种分辨率 F0/F90/F150/F190 各离屏抓帧均退出 0；分别执行 `python scripts/check-static-navmesh-3d-pixels.py $s $s` 均退出 0，92 项像素断言零失败，Game／Player 最大 MAE 0.000056。P1～P6 均通过本脚本；Scene/Game P6 和 Preview 描述符隔离由 Editor 探针通过，原帧在 `$s`。
+- `python scripts/check-arch.py` 退出 0，49 软警告；`npm.cmd run check:asset-meta` 退出 0，151 资产、零错误，日志在任务目录。保留先前侧车负例及 me-scene 13 项历史回执，不将旧版算作当前候选运行结果。
+- Web：首次默认环境 CLI 退出 4（缺 wasm-bindgen），设置现有 wasm-bindgen 0.2.130、`ME_ENGINE_ROOT`、`MENGINE_BUILD_ID` 后 `crew-build -- powershell -NoProfile -File tmp/docs-artifacts/task_58e54ca2/platform-configured-a3.ps1` 的 Web Release 出包退出 0。`python -B $s/web-start.py` 退出 0，Edge 无头原包加载导航场景、BrowserWebGpu Ready、GPU 错误 0，回执 `$s/web-start/receipt.json`。
+
+NVU 逐项：01 架构和资产正向通过，四类坏侧车／坏魔数负例本次未独立复验；02 面板入口、编辑与 Clear 单事务 Undo/Redo 通过，两个新增按钮未独立核验；03 坡度、台阶、2048 限制通过，安全体素按钮未独立核验；04 失活诊断通过，F-01～F-14 未逐项覆盖；05 双分辨率 P1/P6、Game／Player 隔离及 Preview 描述符通过；06 N1/N2-A/N3-A1/A2 路径通过；07 查询状态通过，阻断虚线及所有界面细项未单独覆盖；08 B1/B2 止挡与双端对账通过，全部颜色和止挡标细项未单独量化；09 静态变更陈旧、重烘、GUID 和移动代理零误报通过，保存重开／相机等零误报未逐项核验；10 N5 四故障、F91、WARN、同会话恢复和缺件退出 3 通过；11 Play/Stop、N1/N2-B/N4-B2 源／Cook 七帧对账通过，其他工位跟随及 Pause/Step 全部遥测未独立量化；12 窄栏盒模型和焦点屏蔽通过。各项未覆盖不记为通过。
+
+Android 首次默认环境构建退出 4：`AndroidJdkMissing`；配置 Android Studio JBR 后退出 4：`AndroidJdkUnsupported`（Java 25）。改用 `C:/Users/Administrator/.jdks/jbr-21.0.11`、既有 SDK、NDK r27c、Gradle 8.10.2 后执行 `crew-build -- powershell -NoProfile -File tmp/docs-artifacts/task_58e54ca2/android-a3.ps1`，受管队列等待超过八分钟后主动取消，退出 1，未产生新 APK 或实际启动回执。该次仅排队，不能计作 APK 构建失败或通过。旧候选 Android 启动不替代当前候选验收。
+
+**结论：不完整，不放行 task_2ee1321f。** 已冻结候选可供 task_d77c1f64 及视觉单按需复用；完整放行仍需本候选 Android 出包与无头启动、上列 NVU 缺项及其余工位双端跟随。遇失败须保留命令、退出码与证据。此前旧候选 N4-B2 不通过、侧车门禁、me-scene 13 项及缺件退出 3 均保留原始归属。
