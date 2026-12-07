@@ -49,12 +49,12 @@ fn reads_both_mscene66_branch_layouts() {
     let mut image = SerializedUiImage::default();
     image.linear_gradient = Some(crate::UiImageLinearGradient::default());
     let gradient_scene = GradientSceneV66 {
-        schema_version: 66, name: "Gradient".into(), physics_2d: Default::default(), physics_3d: Default::default(), audio_startup_snapshot: None,
+        schema_version: 66, name: "Canvas Image gradient".into(), physics_2d: Default::default(), physics_3d: Default::default(), audio_startup_snapshot: None,
         entities: vec![GradientEntityV66 { stable_id: 1, ui_image: Some(image.clone()), ..Default::default() }],
     };
     let trigger = crate::SerializedUiEventTrigger { click_to_focus: true, ..Default::default() };
     let event_scene = EventSceneV66 {
-        schema_version: 66, name: "EventTrigger".into(), physics_2d: Default::default(), physics_3d: Default::default(), audio_startup_snapshot: None,
+        schema_version: 66, name: "Canvas EventTrigger".into(), physics_2d: Default::default(), physics_3d: Default::default(), audio_startup_snapshot: None,
         entities: vec![EventEntityV66 { stable_id: 2, ui_event_trigger: Some(trigger.clone()), ..Default::default() }],
     };
     for (payload, id, expected_image, expected_trigger) in [

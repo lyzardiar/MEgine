@@ -1,0 +1,537 @@
+{
+  "version": 1,
+  "notation": {
+    "E": "PointerEnter",
+    "X": "PointerExit",
+    "K": "PointerClick",
+    "G": "FocusGained",
+    "L": "FocusLost",
+    "O": "BuiltInAction",
+    "S1/S2/S3": "A.PointerClick listener identity"
+  },
+  "cases": [
+    {
+      "case": "ET-01-main",
+      "sequence": [
+        "A.E",
+        "A.G",
+        "A.K",
+        "A.X",
+        "B.E",
+        "A.L",
+        "B.G",
+        "B.K",
+        "B.X",
+        "B.L"
+      ],
+      "assertions": [],
+      "counts": {
+        "A.E": 1,
+        "A.G": 1,
+        "A.K": 1,
+        "A.L": 1,
+        "A.X": 1,
+        "B.E": 1,
+        "B.G": 1,
+        "B.K": 1,
+        "B.L": 1,
+        "B.X": 1
+      },
+      "unlistedCallbackCount": 0
+    },
+    {
+      "case": "ET-01-blocked",
+      "sequence": [],
+      "assertions": [],
+      "counts": {},
+      "unlistedCallbackCount": 0
+    },
+    {
+      "case": "ET-01-unblocked",
+      "sequence": [
+        "B.E",
+        "B.G",
+        "B.K"
+      ],
+      "assertions": [],
+      "counts": {
+        "B.E": 1,
+        "B.G": 1,
+        "B.K": 1
+      },
+      "unlistedCallbackCount": 0
+    },
+    {
+      "case": "ET-02-return",
+      "sequence": [
+        "A.E",
+        "A.X",
+        "A.E",
+        "A.G",
+        "A.K"
+      ],
+      "assertions": [],
+      "counts": {
+        "A.E": 2,
+        "A.G": 1,
+        "A.K": 1,
+        "A.X": 1
+      },
+      "unlistedCallbackCount": 0
+    },
+    {
+      "case": "ET-02-outside",
+      "sequence": [
+        "B.E",
+        "B.X"
+      ],
+      "assertions": [],
+      "counts": {
+        "B.E": 1,
+        "B.X": 1
+      },
+      "unlistedCallbackCount": 0
+    },
+    {
+      "case": "ET-03-scroll",
+      "sequence": [
+        "D.E"
+      ],
+      "assertions": [
+        "one ScrollCapture cancel",
+        "D Click=0",
+        "D Gained=0"
+      ],
+      "counts": {
+        "D.E": 1
+      },
+      "unlistedCallbackCount": 0
+    },
+    {
+      "case": "ET-03-disable",
+      "sequence": [
+        "A.E",
+        "A.X"
+      ],
+      "assertions": [
+        "one invalidation cancel",
+        "A Click=0"
+      ],
+      "counts": {
+        "A.E": 1,
+        "A.X": 1
+      },
+      "unlistedCallbackCount": 0
+    },
+    {
+      "case": "ET-03-destroy",
+      "sequence": [
+        "A.E"
+      ],
+      "assertions": [
+        "one invalidation cancel",
+        "A Exit=0",
+        "A Click=0"
+      ],
+      "counts": {
+        "A.E": 1
+      },
+      "unlistedCallbackCount": 0
+    },
+    {
+      "case": "ET-04",
+      "sequence": [
+        "C.E",
+        "C.O",
+        "C.G",
+        "C.K",
+        "C.O",
+        "C.K",
+        "C.O",
+        "C.X",
+        "B.E",
+        "C.L",
+        "B.G",
+        "B.K",
+        "B.L",
+        "C.G"
+      ],
+      "assertions": [],
+      "counts": {
+        "B.E": 1,
+        "B.G": 1,
+        "B.K": 1,
+        "B.L": 1,
+        "C.E": 1,
+        "C.G": 2,
+        "C.K": 2,
+        "C.L": 1,
+        "C.O": 3,
+        "C.X": 1
+      },
+      "unlistedCallbackCount": 0
+    },
+    {
+      "case": "ET-05-slot-deleted",
+      "sequence": [
+        "A.E",
+        "A.G",
+        "S1",
+        "S3",
+        "S1",
+        "S3"
+      ],
+      "assertions": [
+        "S2 attempts=0 successes=0",
+        "same-reason diagnostic count=1"
+      ],
+      "counts": {
+        "A.E": 1,
+        "A.G": 1,
+        "S1": 2,
+        "S3": 2
+      },
+      "unlistedCallbackCount": 0
+    },
+    {
+      "case": "ET-05-slot-disabled",
+      "sequence": [
+        "A.E",
+        "A.G",
+        "S1",
+        "S3",
+        "S1",
+        "S3"
+      ],
+      "assertions": [
+        "S2 attempts=0 successes=0",
+        "same-reason diagnostic count=1"
+      ],
+      "counts": {
+        "A.E": 1,
+        "A.G": 1,
+        "S1": 2,
+        "S3": 2
+      },
+      "unlistedCallbackCount": 0
+    },
+    {
+      "case": "ET-05-method-missing",
+      "sequence": [
+        "A.E",
+        "A.G",
+        "S1",
+        "S3",
+        "S1",
+        "S3"
+      ],
+      "assertions": [
+        "S2 attempts=0 successes=0",
+        "same-reason diagnostic count=1"
+      ],
+      "counts": {
+        "A.E": 1,
+        "A.G": 1,
+        "S1": 2,
+        "S3": 2
+      },
+      "unlistedCallbackCount": 0
+    },
+    {
+      "case": "ET-05-slot-faulted",
+      "sequence": [
+        "A.E",
+        "A.G",
+        "S1",
+        "S3",
+        "S1",
+        "S3"
+      ],
+      "assertions": [
+        "S2 attempts=0 successes=0",
+        "same-reason diagnostic count=1"
+      ],
+      "counts": {
+        "A.E": 1,
+        "A.G": 1,
+        "S1": 2,
+        "S3": 2
+      },
+      "unlistedCallbackCount": 0
+    },
+    {
+      "case": "ET-05-target-deleted",
+      "sequence": [
+        "A.E",
+        "A.G",
+        "S1",
+        "S3",
+        "S1",
+        "S3"
+      ],
+      "assertions": [
+        "S2 attempts=0 successes=0",
+        "same-reason diagnostic count=1"
+      ],
+      "counts": {
+        "A.E": 1,
+        "A.G": 1,
+        "S1": 2,
+        "S3": 2
+      },
+      "unlistedCallbackCount": 0
+    },
+    {
+      "case": "ET-05-valid",
+      "sequence": [
+        "A.E",
+        "A.G",
+        "S1",
+        "S2",
+        "S3"
+      ],
+      "assertions": [],
+      "counts": {
+        "A.E": 1,
+        "A.G": 1,
+        "S1": 1,
+        "S2": 1,
+        "S3": 1
+      },
+      "unlistedCallbackCount": 0
+    },
+    {
+      "case": "ET-05-throw",
+      "sequence": [
+        "A.E",
+        "A.G",
+        "S1",
+        "S2.attempt",
+        "S3"
+      ],
+      "assertions": [
+        "S2 attempts=1 successes=0",
+        "S3 successes=1"
+      ],
+      "counts": {
+        "A.E": 1,
+        "A.G": 1,
+        "S1": 1,
+        "S2.attempt": 1,
+        "S3": 1
+      },
+      "unlistedCallbackCount": 0
+    },
+    {
+      "case": "ET-06-authoring",
+      "sequence": [],
+      "assertions": [
+        "after Undo move: S1,S3",
+        "after Redo: S3,S1",
+        "after Undo delete: S3,S1",
+        "no callbacks during editing",
+        "saved and cooked binding order S3,S1"
+      ],
+      "counts": {},
+      "unlistedCallbackCount": 0
+    },
+    {
+      "case": "ET-06-saved",
+      "sequence": [
+        "A.E",
+        "A.G",
+        "S3",
+        "S1"
+      ],
+      "assertions": [],
+      "counts": {
+        "A.E": 1,
+        "A.G": 1,
+        "S1": 1,
+        "S3": 1
+      },
+      "unlistedCallbackCount": 0
+    },
+    {
+      "case": "ET-06-cooked",
+      "sequence": [
+        "A.E",
+        "A.G",
+        "S3",
+        "S1"
+      ],
+      "assertions": [],
+      "counts": {
+        "A.E": 1,
+        "A.G": 1,
+        "S1": 1,
+        "S3": 1
+      },
+      "unlistedCallbackCount": 0
+    },
+    {
+      "case": "ET-06-missing",
+      "sequence": [
+        "A.E",
+        "A.G",
+        "S1",
+        "S1"
+      ],
+      "assertions": [
+        "original S3 slot ID preserved",
+        "S3 successes=0"
+      ],
+      "counts": {
+        "A.E": 1,
+        "A.G": 1,
+        "S1": 2
+      },
+      "unlistedCallbackCount": 0
+    },
+    {
+      "case": "ET-06-legacy-ron",
+      "sequence": [
+        "C.O"
+      ],
+      "assertions": [
+        "all Trigger callbacks=0"
+      ],
+      "counts": {
+        "C.O": 1
+      },
+      "unlistedCallbackCount": 0
+    },
+    {
+      "case": "ET-06-legacy-binary",
+      "sequence": [
+        "C.O"
+      ],
+      "assertions": [
+        "all Trigger callbacks=0"
+      ],
+      "counts": {
+        "C.O": 1
+      },
+      "unlistedCallbackCount": 0
+    },
+    {
+      "case": "ET-07-focus-loss",
+      "sequence": [
+        "A.E",
+        "A.G",
+        "A.K",
+        "A.X",
+        "A.L",
+        "A.E",
+        "A.G",
+        "A.K"
+      ],
+      "assertions": [
+        "one host cancel"
+      ],
+      "counts": {
+        "A.E": 2,
+        "A.G": 2,
+        "A.K": 2,
+        "A.L": 1,
+        "A.X": 1
+      },
+      "unlistedCallbackCount": 0
+    },
+    {
+      "case": "ET-07-pause",
+      "sequence": [
+        "A.E",
+        "A.G",
+        "A.K"
+      ],
+      "assertions": [
+        "one Pause cancel",
+        "after Resume focus=A",
+        "Exit=0",
+        "Lost=0"
+      ],
+      "counts": {
+        "A.E": 1,
+        "A.G": 1,
+        "A.K": 1
+      },
+      "unlistedCallbackCount": 0
+    },
+    {
+      "case": "ET-07-freeze",
+      "sequence": [
+        "A.E",
+        "A.G",
+        "A.K"
+      ],
+      "assertions": [
+        "one Freeze cancel",
+        "after Resume focus=A",
+        "Exit=0",
+        "Lost=0"
+      ],
+      "counts": {
+        "A.E": 1,
+        "A.G": 1,
+        "A.K": 1
+      },
+      "unlistedCallbackCount": 0
+    },
+    {
+      "case": "ET-07-editor-session",
+      "sequence": [
+        "C.G",
+        "A.E",
+        "C.L",
+        "C.G"
+      ],
+      "assertions": [
+        "Edit and Stop callbacks=0",
+        "second Play has no hover or press",
+        "Stop restores edit snapshot, selection, undo stack and dirty state"
+      ],
+      "counts": {
+        "A.E": 1,
+        "C.G": 2,
+        "C.L": 1
+      },
+      "unlistedCallbackCount": 0
+    },
+    {
+      "case": "ET-07-player-first-frame",
+      "sequence": [
+        "C.G"
+      ],
+      "assertions": [],
+      "counts": {
+        "C.G": 1
+      },
+      "unlistedCallbackCount": 0
+    },
+    {
+      "case": "ET-08",
+      "sequence": [
+        "A.E",
+        "A.G",
+        "A.K",
+        "A.X",
+        "B.E",
+        "A.L"
+      ],
+      "assertions": [
+        "B remains unfocused",
+        "second and third Sync callbacks=0"
+      ],
+      "counts": {
+        "A.E": 1,
+        "A.G": 1,
+        "A.K": 1,
+        "A.L": 1,
+        "A.X": 1,
+        "B.E": 1
+      },
+      "unlistedCallbackCount": 0
+    }
+  ]
+}

@@ -78,6 +78,7 @@ mod edge_collider_2d_verification_args;
 mod headless_edge_collider_2d;
 mod headless_composite_collider_2d;
 mod headless_area_force_2d;
+mod headless_surface_effector_2d;
 mod headless_box_cast_2d;
 mod headless_joints_3d;
 mod headless_prefab_overrides;
@@ -733,6 +734,10 @@ fn main() {
         if let Err(error) = result { eprintln!("Area Directional Force 2D verification failed: {error}"); std::process::exit(1); }
         return;
     }
+    if let Some(result) = headless_surface_effector_2d::run_if_requested(&args_os) {
+        if let Err(error) = result { eprintln!("Surface Effector 2D verification failed: {error}"); std::process::exit(1); }
+        return;
+    }
     if let Some(result) = me_scene::box_cast_2d_probe::run_if_requested(&args_os, headless_box_cast_2d::run) {
         if let Err(error) = result { eprintln!("Box Cast 2D verification failed: {error}"); std::process::exit(1); }
         return;
@@ -880,7 +885,7 @@ fn main() {
         }
         return;
     }
-    if args.iter().any(|arg| matches!(arg.as_str(), "--verify-static-navmesh-3d" | "--bake-static-navmesh-3d-fixture")) {
+    if args.iter().any(|arg| matches!(arg.as_str(), "--verify-static-navmesh-3d" | "--bake-static-navmesh-3d-fixture" | "--compare-static-navmesh-3d")) {
         let result = std::thread::Builder::new().name("static-navmesh-3d".into()).stack_size(16 * 1024 * 1024)
             .spawn(move || headless_nav3d::run(&args).map_err(|error| error.to_string()))
             .map_err(|error| error.to_string())

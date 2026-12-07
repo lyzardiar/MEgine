@@ -25,7 +25,8 @@ CRATES_DIR = ROOT / "crates"
 
 SOFT_LINE_LIMIT = 600
 HARD_LINE_LIMIT = 1000
-FLIPBOOK_LINE_LIMITS = {
+FILE_LINE_LIMITS = {
+    "crates/me-editor/src/controls.rs": 999,
     "crates/me-editor/src/inspector_particle_2d_flipbook.rs": 380,
     "crates/me-editor/src/inspector_particle_2d_flipbook_actions.rs": 320,
     "crates/me-editor/src/particle_preview_ui.rs": 268,
@@ -161,7 +162,7 @@ def main() -> int:
             rel = rs_file.relative_to(ROOT).as_posix()
             text = rs_file.read_text(encoding="utf-8", errors="replace")
             line_count = text.count("\n") + (1 if text and not text.endswith("\n") else 0)
-            hard_limit = 280 if name == "me-nav" else FLIPBOOK_LINE_LIMITS.get(rel, HARD_LINE_LIMIT)
+            hard_limit = 280 if name == "me-nav" else FILE_LINE_LIMITS.get(rel, HARD_LINE_LIMIT)
             if line_count > hard_limit:
                 errors.append(f"[file-size] `{rel}` has {line_count} lines (hard limit {hard_limit})")
             elif line_count > SOFT_LINE_LIMIT:

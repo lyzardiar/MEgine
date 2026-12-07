@@ -54,7 +54,7 @@ impl Capture {
         require(palette_mismatches.is_empty(), palette_mismatches.join(" | "))
     }
 
-    pub(super) fn game_sample(&mut self, editor: &mut Editor, output: &std::path::Path, frame: u32) -> Result {
+    pub(super) fn game_sample(&mut self, editor: &mut Editor, output: &std::path::Path, frame: u64) -> Result {
         let mut failures = Vec::new();
         for (size, probes) in [
             ([1280, 720], [[444, 369], [628, 194], [773, 304], [833, 366]]),
