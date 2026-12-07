@@ -126,3 +126,11 @@ Android 首次默认环境构建退出 4：`AndroidJdkMissing`；配置 Android 
 | Android / 主干 Release | 本段记录时两作业均为 `queued`，尚无终态、退出码或新增产物。 |
 
 此阶段复核未满足放行门槛，`task_2ee1321f` 暂缓放行。历史侧车门禁、me-scene 13 项、`0aecca8` 旧封门与 N4-B2 失败、`78e4ae7` 前置核对和 `e9a7c28` 实测保留。
+
+### 受管 Release 冻结与平台续跑
+
+- 主干候选 `2658920` 的受管 Cargo 作业退出 0，日志末尾 `Finished release profile`。构建完成时主干引用已推进到文档提交 `310bbe6`，首次归档检查按旧引用中止。按实际构建工作树 `f8e55ce`、队列成功状态和三件产物写入时间复核后直接完成冻结，未重编。复查 `2658920..310bbe6` 只有验收分片。清单位于 `G:/work/github/MEgine/tmp/shared-release-candidates/2658920/candidate.json`，SHA-256 `8f0b8dc53d289bfe345cef3feb7feb9951009c090490e2dd87789d356d69973f`。配置 Windows x64 MSVC、Release、默认特性、locked/offline，使用共享 `target/`。
+- 冻结实物 SHA-256 为 Editor `891332d0d8954e44a636290154206fc858d2b41c9e24749063d6f7f0117baec7`、Player `9d3ed3da3c21096de9ff1d7a7f262d52e8f9908f00a72ed80f37f198e012c206`、CLI `36833a3723653b131fc9a1b41ecd16d8d52627dbbe717b7e0bb7e6a1a80b5a70`。
+- `powershell -NoProfile -File tmp/docs-artifacts/task_58e54ca2/2658920/replay-source.ps1` 退出 0。实际执行一个 Editor 全工位回放、三个 Player 源场景回放、三个 Editor 对账，单项均退出 0。N1 和 N2-B 各七帧、N4-B2 八帧，位置和旋转最大误差均为 0。执行状态 `2658920/source-exits.json` SHA-256 `1a718f0bf8e95edf3a68a9454a1fffe467d2025a9d8df2e68e47d36052917a72`，`2658920/editor-n5.ron` SHA-256 与 `a3f0043` 的 N5 回执一致。
+- Android 首轮 JBR 21 续跑作业 `65064-55317-d61edfbe-ae20-41a1-a6e1-8e317383006c` 终态 `failed`、退出 5。原始日志 `a3f0043/android-release-retest.log` 显示 `AndroidCargoBuildFailed`，内层 Cargo 退出 101，`rquickjs-sys` 的 bindgen 未找到 `stdbool.h`。已加入既有成功发布配置的 `BINDGEN_EXTRA_CLANG_ARGS`，用 `crew-build -- powershell -NoProfile -File tmp/docs-artifacts/task_58e54ca2/android-a3-bindgen.ps1` 重试。作业 `81988-62963-f2a1f776-516f-4140-9bc9-15757d804232` 已进入 `running`，日志 `a3f0043/android-release-bindgen.log`，构建命令链在退出 0 后启动同一 AVD 探针。当前仍无 APK 指纹或 Android 启动通过回执。
+- 本单分片提交钩子执行架构检查，26 crates、49 软警告，退出 0。资产门禁 152 项、零错误，退出 0。`git diff --cached --check` 退出 0，文档暂存只有本单分片。主干候选的生产 Cook、剩余 UI／遥测和平台启动待分项复审，继续暂缓视觉单放行。
