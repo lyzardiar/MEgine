@@ -103,6 +103,7 @@ impl NavMesh3D {
         let Some(start) = self.project(start, extent) else { return NavPathResult3D::failure(InvalidStart, None) };
         let start_poly = Some(start.poly);
         let Some(mut end) = self.project(goal, extent) else { return NavPathResult3D::failure(InvalidTarget, start_poly) };
+        let projected_goal = end.position;
         let island = self.polygons()[start.poly as usize].island_id;
         let mut status = Complete;
         if self.polygons()[end.poly as usize].island_id != island {
@@ -119,6 +120,9 @@ impl NavMesh3D {
         let Some(portals) = route::search(self, start, end) else { return NavPathResult3D::failure(Unreachable, start_poly) };
         let mut points = funnel::pull(&portals, start, end);
         flat_path::straighten(self, &mut points);
+        if status == Partial && points.len() < MAX_PATH_WAYPOINTS {
+            flat_path::align_boundary_approach(self, &mut points, projected_goal);
+        }
         if points.len() > MAX_PATH_WAYPOINTS {
             points.truncate(MAX_PATH_WAYPOINTS);
             status = Partial;

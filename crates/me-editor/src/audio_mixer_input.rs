@@ -63,6 +63,8 @@ pub(crate) fn command(name: &str, state: &mut EditorState, app: &mut App) -> boo
     }
     if !is_control(name) { return false; }
     state.focus_panel = FocusPanel::AudioMixer;
+    if crate::audio_mixer_reverb::command(name, state, app) { return true; }
+    state.mixer.reverb_input.clear_draft();
     state.mixer.focus = Some(name.into());
     let result = apply(name, state, app);
     state.mixer.notice = result.err();
@@ -226,6 +228,7 @@ fn apply(name: &str, state: &mut EditorState, app: &mut App) -> Result<(), Strin
         }
     };
     if changed { mix.sync(app)?; }
+    if matches!(name, "MixerUndo" | "MixerRedo") { crate::audio_mixer_reverb::focus_group(state); }
     Ok(())
 }
 
@@ -236,6 +239,7 @@ fn toggle_menu(menu: &mut Option<String>, value: &str) {
 pub(crate) fn start_fader(name: &str, state: &mut EditorState, app: &App) -> bool {
     let Some(id) = name.strip_prefix("MixerFader_").and_then(group_id) else { return false; };
     state.focus_panel = FocusPanel::AudioMixer;
+    state.mixer.reverb_input.clear_draft();
     state.mixer.focus = Some(name.into());
     state.mixer.begin_drag(id, app, state.is_playing);
     true
@@ -254,8 +258,9 @@ pub(crate) fn slider_fraction(name: &str, rect: me_ui::UiRect, [x, y]: [f32; 2])
 
 impl crate::controls::EditorInputController {
     pub(crate) fn begin_mixer_fader(&mut self, name: &str, rect: me_ui::UiRect, state: &mut EditorState, app: &mut App) -> bool {
-        if !start_fader(name, state, app) { return false; }
-        set_fader(name, slider_fraction(name, rect, self.cursor_px), state, app);
+        if !crate::audio_mixer_reverb::start_drag(name, state, app) && !start_fader(name, state, app) { return false; }
+        let fraction = slider_fraction(name, rect, self.cursor_px);
+        if !crate::audio_mixer_reverb::set_slider(name, fraction, state, app) { set_fader(name, fraction, state, app); }
         self.active_drag = Some(crate::controls::ActiveDrag::Slider { id: name.into(), rect });
         true
     }
@@ -277,6 +282,7 @@ pub(crate) fn key(input: EditorKeyInput<'_>, ctrl: bool, shift: bool, state: &mu
         if !input.repeat { command(name, state, app); }
         return true;
     }
+    if crate::audio_mixer_reverb::key(&input, state, app) { return true; }
     if let Some((_, draft)) = &mut state.mixer.draft {
         match input.code {
             Some(KeyCode::Escape) => state.mixer.draft = None,

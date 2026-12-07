@@ -94,6 +94,7 @@ impl AnimatorStateMachine {
     /// Selects the active graph state's Motion before the first sample. The instance's initial time
     /// is interpreted against the Motion clip, including when the standalone clip is absent.
     pub fn bind_controller(&mut self, controller: &mut AnimatorController, initial_time: f32) {
+        if controller.sub_state_machine_2d.is_some() { return; }
         if !controller.states.iter().any(|state| state.name == controller.current_state) {
             controller.current_state.clone_from(&controller.default_state);
         }
@@ -165,7 +166,7 @@ impl AnimatorStateMachine {
 
     fn update_skin_playback(&mut self, dt: f64, controller: Option<&mut AnimatorController>) -> bool {
         let advancing = self.skin.playing && finite(self.speed) != 0.0 && dt.is_finite() && dt > 0.0;
-        let Some(controller) = controller else {
+        let Some(controller) = controller.filter(|controller| controller.sub_state_machine_2d.is_none()) else {
             let unbound = self.skin.controller_state.take().is_some();
             if unbound {
                 self.skin.state_speed = 1.0;

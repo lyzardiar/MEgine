@@ -1,8 +1,9 @@
 //! Frozen MSCENE61 layout with the spatial audio listener and five-shape Collider2D, before LineRenderer2D.
 use super::v57::{archived_scene, entity_array_reaches_root};
 use crate::format::*;
+use super::UiImageBeforeGradient;
 
-archived_scene!(EntityV61, SceneV61, SerializedUiImage, SerializedAudioListener, row, row.camera_target_texture, row.ui_virtual_list, row.ui_drag_source, row.ui_drop_zone, None, None,
+archived_scene!(EntityV61, SceneV61, UiImageBeforeGradient, SerializedAudioListener, row, row.camera_target_texture, row.ui_virtual_list, row.ui_drag_source, row.ui_drop_zone, None, None,
     camera_target_texture: Option<crate::CameraTargetTexture>,
     ui_drag_source: Option<crate::SerializedUiDragSource>,
     ui_drop_zone: Option<crate::SerializedUiDropZone>,

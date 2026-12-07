@@ -111,7 +111,7 @@ pub(crate) fn inspect_asset(state: &mut EditorState, path: PathBuf) {
 }
 
 pub fn apply_slider_value(id: &str, t: f32, state: &mut EditorState, app: &mut App) {
-    if crate::audio_mixer_input::set_fader(id, t, state, app) { return; }
+    if crate::audio_mixer_reverb::set_slider(id, t, state, app) || crate::audio_mixer_input::set_fader(id, t, state, app) { return; }
     use crate::sprite_importer::normal_map as normal;
     if crate::sprite_importer::tile_normal::drag(state, id, t) { return; }
     if id == normal::HEIGHT { state.sprite_normal_preview.height = normal::MIN_HEIGHT + t * (normal::MAX_HEIGHT - normal::MIN_HEIGHT); return; }
@@ -132,6 +132,7 @@ pub fn handle_unity_command(
     app: &mut App,
     mut renderer: Option<&mut SceneRenderer>,
 ) -> bool {
+    if crate::inspector_image_fill::gradient::command(name, state, app) { return true; }
     if crate::render_texture_actions::command(name, state, app) { return true; }
     if crate::nav_actions::command(name, state, app, renderer.as_deref()) { return true; }
     if crate::inspector_panel::line_renderer_2d::command(name, state, app) || crate::inspector_panel::trail::command(name, state, app) || crate::inspector_graphic_effects::command(name, state, app) { return true; }
@@ -152,6 +153,8 @@ pub fn handle_unity_command(
         || crate::inspector_tilemap::command(name, state, app)
         || crate::inspector_components::physics_3d::command(name, state, app)
         || crate::physics_2d::handle_command(name, state, app)
+        || crate::animator_sub_state_machine::input(name, state, app)
+        || crate::animator_sub_state_machine::command(name, state, app)
         || crate::inspector_anim2d::blend::command(name, state, app)
         || crate::inspector_anim2d::events::command(name, state, app)
         || crate::timeline_2d_actions::command(name, state, app)

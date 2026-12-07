@@ -3,7 +3,7 @@
 use super::asset::{AnimationClip2D, ClipRef, WrapMode2D};
 use super::blend::{ActiveBlend2D, AnimatorBlendFrame2D};
 use super::event_sweep::snap_raw_tick;
-use crate::controller::{AnimatorController, AnimatorParamValue, AnimatorStateNode};
+use crate::controller::{AnimatorController, AnimatorParamValue, AnimatorStateNode, ResolvedGraph2D};
 use std::fmt;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -138,21 +138,24 @@ impl std::error::Error for AnimatorError2D {}
 
 /// Uses a dedicated runtime copy of the controller graph. Its authored parameters
 /// remain available through the existing AnimatorController setters.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct AnimatorClock2D {
     clock: FixedClock2D,
     blend: Option<ActiveBlend2D>,
     exit_source_seconds: Option<f64>,
+    graph: Option<ResolvedGraph2D>,
 }
 
 impl AnimatorClock2D {
     pub fn seconds(&self) -> f64 { self.clock.seconds() }
 
+    pub fn graph(&self) -> Option<&ResolvedGraph2D> { self.graph.as_ref() }
+
     /// Unwrapped outgoing clock when the latest fixed step selected a transition.
     pub fn exit_source_seconds(&self) -> Option<f64> { self.exit_source_seconds }
 
     pub fn new(controller: &mut AnimatorController, fixed_dt: f64) -> Self {
-        let mut animator = Self { clock: FixedClock2D::new(fixed_dt), blend: None, exit_source_seconds: None };
+        let mut animator = Self { clock: FixedClock2D::new(fixed_dt), blend: None, exit_source_seconds: None, graph: None };
         animator.reset(controller);
         animator
     }
@@ -161,7 +164,11 @@ impl AnimatorClock2D {
         self.clock.reset();
         self.blend = None;
         self.exit_source_seconds = None;
-        controller.current_state.clone_from(&controller.default_state);
+        self.graph = controller.sub_state_machine_2d.as_ref().map(|graph| graph.resolve(controller));
+        if let Some(graph) = &self.graph {
+            controller.transitions = controller.sub_state_machine_2d.as_ref().unwrap().runtime_transitions(graph, &controller.states);
+            controller.current_state = graph.entry.map_or_else(String::new, |index| controller.states[index].name.clone());
+        } else { controller.current_state.clone_from(&controller.default_state); }
         controller.state_time = 0.0;
         controller.normalized_time = 0.0;
         controller.active_transition = None;
@@ -179,6 +186,7 @@ impl AnimatorClock2D {
 
     /// Sample using the host-selected reference timing for each state, including Blend Tree motions.
     pub fn sample_with_state_motion(&self, controller: &AnimatorController, resolve: impl Fn(&AnimatorStateNode) -> Result<Option<ClipTiming2D>, AnimatorError2D>) -> Result<AnimatorFrame2D, AnimatorError2D> {
+        if self.graph.is_some() && controller.current_state.is_empty() { return Ok(AnimatorFrame2D::default()); }
         let timing = state_timing(&controller.states[current_state_index(controller)?], &resolve)?;
         let tick = timing.pose_tick(self.clock.seconds());
         let blend = if let Some(blend) = &self.blend {
@@ -203,7 +211,7 @@ impl AnimatorClock2D {
     /// Advance using host-selected state reference timings. Transition evaluation still uses the runtime controller.
     pub fn step_with_state_motion(&mut self, controller: &mut AnimatorController, player_speed: f32, policy: AnimatorStepPolicy2D, resolve: impl Fn(&AnimatorStateNode) -> Result<Option<ClipTiming2D>, AnimatorError2D>) -> Result<AnimatorFrame2D, AnimatorError2D> {
         self.exit_source_seconds = None;
-        if !player_speed.is_finite() || player_speed <= 0.0 {
+        if self.graph.is_some() && controller.current_state.is_empty() || !player_speed.is_finite() || player_speed <= 0.0 {
             return self.sample_with_state_motion(controller, resolve);
         }
 
@@ -230,7 +238,7 @@ impl AnimatorClock2D {
         if self.blend.is_none_or(|blend| blend.config.interruptible) {
             let exit_time = if timing.crossed_loop_tail(previous_time, time) { 1.0 } else { normalized_time };
             let unwrapped_exit_time = if timing.wrap_mode == WrapMode2D::Loop { timing.raw_time(time) / timing.duration } else { normalized_time };
-            if let Some(index) = allowed_transition(controller, policy, exit_time, unwrapped_exit_time) {
+            if let Some(index) = allowed_transition(controller, policy, exit_time, unwrapped_exit_time, self.graph.as_ref().map(|graph| (graph, state_index))) {
                 return self.start_transition(controller, index, state_index, frame, speed, resolve);
             }
         }
@@ -279,7 +287,18 @@ impl AnimatorClock2D {
     }
 }
 
-fn allowed_transition(controller: &mut AnimatorController, policy: AnimatorStepPolicy2D, exit_time: f64, unwrapped_exit_time: f64) -> Option<usize> {
+fn allowed_transition(controller: &mut AnimatorController, policy: AnimatorStepPolicy2D, exit_time: f64, unwrapped_exit_time: f64, graph: Option<(&ResolvedGraph2D, usize)>) -> Option<usize> {
+    if let Some((graph, state)) = graph {
+        let (_, scope) = graph.state_identity(state)?;
+        let matches = |index: usize| graph.edges.get(index).copied().flatten().is_some_and(|edge| edge.matches(state, scope));
+        return match policy {
+            AnimatorStepPolicy2D::Natural => controller.take_matching_transition_where(
+                |threshold| { let time = if threshold > 1.0 { unwrapped_exit_time } else { exit_time }; time < f64::from(threshold) },
+                |index, _, _| matches(index)),
+            AnimatorStepPolicy2D::Suppress => None,
+            AnimatorStepPolicy2D::Force(index) => matches(index).then_some(index),
+        };
+    }
     match policy {
         AnimatorStepPolicy2D::Natural => controller.take_matching_transition_with(|threshold| {
             // Thresholds within the first cycle keep the recurring exit window.

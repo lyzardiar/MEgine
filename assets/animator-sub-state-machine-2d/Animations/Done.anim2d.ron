@@ -1,0 +1,12 @@
+(
+    version: 1, name: "Done", ticks_per_second: 60, duration_ticks: 4, wrap_mode: Once,
+    tracks: [
+        (slot: 1, kind: SpriteFrame(keys: [(tick: 0, value: (sprite_guid: ((212, 19, 183, 254, 151, 23, 164, 200, 87, 221, 181, 0, 106, 18, 35, 247)), sprite_path: "assets/animator-sub-state-machine-2d/Textures/Signals.png", sprite_slice_id: 4))])),
+        (slot: 2, kind: ImageFrame(keys: [(tick: 0, value: (sprite_guid: ((212, 19, 183, 254, 151, 23, 164, 200, 87, 221, 181, 0, 106, 18, 35, 247)), sprite_path: "assets/animator-sub-state-machine-2d/Textures/Signals.png", sprite_slice_id: 4))])),
+        (slot: 2, kind: AnchoredPosition(interpolation: Linear, keys: [(tick: 0, value: (80.0, 0.0))])),
+    ],
+    events: [
+        (tick: 0, slot: 0, function: "Done", param: String("Done")),
+        (tick: 1, slot: 0, function: "Done_step", param: String("Done.step")),
+    ],
+)

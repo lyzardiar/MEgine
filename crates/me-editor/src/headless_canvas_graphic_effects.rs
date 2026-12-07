@@ -163,7 +163,7 @@ fn capture(output: &Path, case: Option<&str>) -> Result {
 
 fn frame_name(id: &str, [width, height]: [u32; 2], view: &str) -> String { format!("{id}-{width}x{height}-{view}.png") }
 
-fn capture_view(compositor: &mut EditorCompositor, app: &mut App, state: &mut EditorState, [width, height]: [u32; 2], view_id: u32, path: &Path) -> Result<CaptureStats> {
+pub(crate) fn capture_view(compositor: &mut EditorCompositor, app: &mut App, state: &mut EditorState, [width, height]: [u32; 2], view_id: u32, path: &Path) -> Result<CaptureStats> {
     let rect = UiRect { x: 0.0, y: 0.0, width: width as f32, height: height as f32 };
     let mut paint = PaintOutput::default();
     paint.viewports.push(ViewportSlotRect { view_id, rect });

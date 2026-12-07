@@ -1,6 +1,6 @@
 //! Hub user state and read-only discovery.
 
-use me_project::{Project, ProjectError, ProjectTemplate, Result, SCHEMA_VERSION, asset_entry_visible, atomic_ron, open_plain_file, same_directory, unique_id};
+use me_project::{Project, ProjectError, ProjectTemplate, Result, SCHEMA_VERSION, asset_entry_visible, atomic_ron, open_plain_file, same_absolute_path, same_directory, unique_id};
 use serde::{Deserialize, Serialize};
 use std::{fs::{self, File}, io::Read, path::{Path, PathBuf}, thread, time::{Duration, Instant, SystemTime, UNIX_EPOCH}};
 
@@ -14,48 +14,56 @@ pub struct Entry {
     pub registered_at: u64,
     pub last_opened_at: Option<u64>,
     pub engine: Option<PathBuf>,
+    #[serde(default)]
+    pub pinned: bool,
 }
 
 impl Entry {
     pub fn from_project(project: &Project) -> Self {
         Self {
             root: project.root.clone(), name: project.manifest.name.clone(), version: project.manifest.engine_version.clone(),
-            template: project.manifest.template, registered_at: now(), last_opened_at: None, engine: None,
+            template: project.manifest.template, registered_at: now(), last_opened_at: None, engine: None, pinned: false,
         }
     }
 
-    fn refresh(&mut self, project: &Project) {
+    pub(crate) fn refresh(&mut self, project: &Project) {
         self.name.clone_from(&project.manifest.name);
         self.version.clone_from(&project.manifest.engine_version);
         self.template = project.manifest.template;
     }
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Catalog {
     schema_version: u32,
     pub entries: Vec<Entry>,
     pub scan_dirs: Vec<PathBuf>,
     pub engines: Vec<PathBuf>,
+    #[serde(default)]
+    pub pinned_only: bool,
     #[serde(skip)]
     pub(crate) state_dir: Option<PathBuf>,
 }
 
 impl Default for Catalog {
     fn default() -> Self {
-        Self { schema_version: SCHEMA_VERSION, entries: vec![], scan_dirs: vec![], engines: vec![], state_dir: None }
+        Self { schema_version: SCHEMA_VERSION, entries: vec![], scan_dirs: vec![], engines: vec![], pinned_only: false, state_dir: None }
     }
 }
 
 impl Catalog {
     pub fn sorted(&mut self) {
-        self.entries.sort_by(|a, b| b.last_opened_at.cmp(&a.last_opened_at)
+        self.entries.sort_by(|a, b| b.pinned.cmp(&a.pinned)
+            .then_with(|| b.last_opened_at.cmp(&a.last_opened_at))
             .then_with(|| if a.last_opened_at.is_none() { b.registered_at.cmp(&a.registered_at) } else { std::cmp::Ordering::Equal })
             .then_with(|| a.root.cmp(&b.root)));
     }
 
     pub fn lookup(&self, root: &Path) -> Option<usize> {
-        self.entries.iter().position(|entry| same_directory(&entry.root, root))
+        self.entries.iter().position(|entry| entry.root == root)
+            .or_else(|| self.entries.iter().position(|entry| same_directory(&entry.root, root)))
+            .or_else(|| self.entries.iter().position(|entry| same_absolute_path(&entry.root, root)
+                && (!entry.root.is_dir() || !root.is_dir())))
     }
 
     pub fn register(&mut self, project: &Project) -> (Entry, bool) {
@@ -173,6 +181,8 @@ impl Store {
                 if !merge {
                     return Err(ProjectError::at("DuplicateProject", &project.root, "target folder is already in the project list"));
                 }
+                let pinned = state.entries[index].pinned;
+                state.entries[other].pinned |= pinned;
                 let entry = state.entries[other].clone();
                 state.entries.remove(index);
                 return Ok(entry);
