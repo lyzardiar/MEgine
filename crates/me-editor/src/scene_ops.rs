@@ -980,12 +980,7 @@ impl EditorState {
         Ok(())
     }
 
-    pub fn load_sample_preset(
-        &mut self,
-        rel_scene: &str,
-        app: &mut App,
-        renderer: Option<&mut SceneRenderer>,
-    ) {
+    pub fn load_sample_preset(&mut self, rel_scene: &str, app: &mut App, renderer: Option<&mut SceneRenderer>) {
         let p = self.project_root.join(rel_scene);
         self.load_mscene_path_into_viewport(&p, app, renderer);
     }
