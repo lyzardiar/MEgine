@@ -3,6 +3,7 @@
 use super::*;
 use crate::canvas_toggle::ToggleActivation;
 use me_ecs::ParentEntity;
+use me_platform::MouseButton;
 use me_scene::{UiDropdown, UiToggle};
 
 impl CanvasRuntime {
@@ -76,7 +77,9 @@ impl CanvasRuntime {
             let mut event = pointer.cancel(view_id, sample, CanvasCancelReason::Host);
             if sample.action != PointerAction::Cancel {
                 let hit = sample.position.and_then(|point| self.frame.hit_test_detail(point));
-                event.consumed = hit.is_some();
+                let confirming_button = self.nav.submit.is_some() && sample.pointer_id == MOUSE_POINTER_ID;
+                let right_button = matches!(sample.action, PointerAction::Press(MouseButton::Right) | PointerAction::Release(MouseButton::Right));
+                event.consumed = hit.is_some() && !(confirming_button && right_button);
                 if matches!(sample.action, PointerAction::Press(_)) && let Some(focused) = self.focused_input()
                     && sample.position.and_then(|position| enabled_input(&self.frame, world, hit, position)).map(|target| target.entity) != Some(focused)
                 {
