@@ -374,6 +374,7 @@ impl EditorInputController {
             self.space_held = false;
             return;
         }
+        if pressed && crate::animator_sub_state_machine::key(code, ctrl, alt, state, app) { return; }
         if pressed && !alt && (crate::timeline_2d_actions::key(code, ctrl, state, app) || crate::inspector_anim2d::key(code, ctrl, state, app)) { return; }
         if pressed && ctrl && matches!(code, KeyCode::KeyZ | KeyCode::KeyY) {
             let redo = code == KeyCode::KeyY;

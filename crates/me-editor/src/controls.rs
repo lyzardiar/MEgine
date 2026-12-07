@@ -7,6 +7,7 @@
 #[path = "tile_brush.rs"]
 pub(crate) mod tile_brush;
 mod drag;
+mod animator_graph;
 mod sprite_asset;
 mod sprite_preview;
 mod wheel;
@@ -271,6 +272,8 @@ impl EditorInputController {
             ActiveDrag::AnimNode { state_idx, start_cursor, start_pos } => {
                 apply_anim_node_drag(state_idx, [x, y], start_cursor, start_pos, state, app);
             }
+            ActiveDrag::AnimGraphLayout { node, group, start_cursor, start_pos } => animator_graph::move_layout(node, group, start_cursor, start_pos, [x, y], state, app),
+            ActiveDrag::AnimGraphLink { .. } => {}
             ActiveDrag::AnimRmb { start_pos, mut panning } => {
                 if !panning && (x - start_pos[0]).hypot(y - start_pos[1]) >= 3.5 {
                     panning = true;
@@ -372,6 +375,7 @@ impl EditorInputController {
             crate::rule_tile_actions::finish_tint(state);
             crate::inspector_panel::tile_inspector_actions::input::finish_tint(state);
             match released {
+                Some(ActiveDrag::AnimGraphLink { source, start_cursor }) => { animator_graph::release_link(source, start_cursor, self.cursor_px, tree, state, app); return; }
                 Some(ActiveDrag::LocalizationParam(drag)) => { drag.finish(state, app, Some(self.cursor_px[0])); return; }
                 Some(ActiveDrag::Pan) if state.tile_brush.mode().is_some() && !self.space_held => {
                     tile_brush::update_hover(state, app, Some(tree), self.cursor_px);
@@ -719,6 +723,7 @@ impl EditorInputController {
             return;
         }
         let dbl = state.register_click(&name);
+        if self.press_graph(&name, button, dbl, state, app) { return; }
         if crate::script_debug_ui::jump_command(state, &name, dbl && self.modifiers.alt_key()) || crate::inspector_panel::script_input::press(state, app, &name, self.cursor_px, dbl) { return; }
         if matches!(name.as_str(), "Timeline2dRuler" | "Tl2dEventLane") || ["Tl2dEventMarker_", "Tl2dStepKey_", "Tl2dDiamond_", "Tl2dBoneKey_", "Tl2dLane_"].iter().any(|p| name.starts_with(p)) {
             state.close_menus();
@@ -832,19 +837,7 @@ impl EditorInputController {
             }
             return;
         }
-        if let Some(si) = name.strip_prefix("AnimState_").and_then(|s| s.parse::<usize>().ok()) {
-            state.close_menus();
-            let _ = handle_unity_command(&name, state, app, renderer.as_deref_mut());
-            if let Some(position) = crate::inspector_anim2d::controller(state, app).and_then(|ctrl| ctrl.states.get(si)).map(|st| st.position) {
-                crate::inspector_anim2d::begin_controller_drag(state);
-                self.active_drag = Some(ActiveDrag::AnimNode {
-                    state_idx: si,
-                    start_cursor: self.cursor_px,
-                    start_pos: position,
-                });
-            }
-            return;
-        }
+        if self.press_legacy_anim_state(&name, state, app, renderer.as_deref_mut()) { return; }
 
         if (button == MouseButton::Left && self.begin_mixer_fader(&name, rect, state, app)) || self.begin_canvas_field(&name, rect, state, app) { return; }
         if name.starts_with("Slider_") && name != "Slider_SliderValue" {

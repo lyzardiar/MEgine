@@ -4,6 +4,9 @@ use me_base::AssetGuid;
 #[derive(Clone, Debug, PartialEq)]
 pub struct AnimatorFixedFrame2D {
     pub state: String,
+    pub leaf_id: Option<u64>,
+    pub group_id: Option<u64>,
+    pub raw_tick: Option<f64>,
     pub state_time: f64,
     pub normalized_time: f32,
     pub trees: Vec<BlendTreeFrame2D>,
@@ -62,7 +65,7 @@ pub struct BlendTreeChildFrame2D {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum BlendTreeFault2D { InvalidTree, InvalidRuntimeParameter }
+pub enum BlendTreeFault2D { InvalidTree, InvalidRuntimeParameter, InvalidSubStateMachine }
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct BlendTreeDiagnostic2D {

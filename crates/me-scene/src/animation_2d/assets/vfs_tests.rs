@@ -4,14 +4,14 @@ use std::sync::Arc;
 
 const PACK: &str = "assets/animation-clip-events";
 
-fn fixture_vfs() -> (Vfs, Vec<String>) {
+fn fixture_vfs(pack: &str) -> (Vfs, Vec<String>) {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let mount = Arc::new(MemoryMount::new());
     let mut paths = Vec::new();
     for directory in ["Animations", "Textures", "scenes"] {
-        for entry in std::fs::read_dir(root.join(PACK).join(directory)).unwrap() {
+        for entry in std::fs::read_dir(root.join(pack).join(directory)).unwrap() {
             let entry = entry.unwrap();
-            let path = format!("{PACK}/{directory}/{}", entry.file_name().to_str().unwrap());
+            let path = format!("{pack}/{directory}/{}", entry.file_name().to_str().unwrap());
             mount.insert(&path, std::fs::read(entry.path()).unwrap()).unwrap();
             paths.push(path);
         }
@@ -23,7 +23,7 @@ fn fixture_vfs() -> (Vfs, Vec<String>) {
 
 #[test]
 fn animation_vfs_loads_timeline_and_reachable_animator_frames() {
-    let (mut vfs, paths) = fixture_vfs();
+    let (mut vfs, paths) = fixture_vfs(PACK);
     let mut world = World::new();
     crate::restore_scene_from_vfs(&mut world, &vfs, &format!("{PACK}/scenes/ForwardOnce.mscene.ron")).unwrap();
     let driver = world.query::<&AnimationPlayer2D>().single(&world).unwrap().driver.clone();
@@ -63,4 +63,55 @@ fn animation_vfs_loads_timeline_and_reachable_animator_frames() {
     let attack = clips.iter().find(|clip| clip.path.ends_with("/CombatAttack.anim2d.ron")).unwrap();
     assert!(incomplete.clip(attack).unwrap_err().contains("missing 2D motion asset"));
     assert!(incomplete.clip(clips.iter().find(|clip| *clip != attack).unwrap()).is_ok());
+}
+
+#[test]
+fn ssm_vfs_reaches_default_and_zero_weight_child_but_excludes_isolated_group() {
+    use me_anim::controller::{AnimatorParam, AnimatorParamValue, BlendTree1D, BlendTreeChild1D, GraphScope2D};
+    let pack = "assets/animator-sub-state-machine-2d";
+    let (mut vfs, mut paths) = fixture_vfs(pack);
+    let mut world = World::new();
+    let scene = format!("{pack}/scenes/SubStateMachine.mscene.ron");
+    crate::restore_scene_from_vfs(&mut world, &vfs, &scene).unwrap();
+    let driver = world.query::<&AnimationPlayer2D>().single(&world).unwrap().driver.clone();
+    let AnimationDriver2D::Animator(reference) = driver else { panic!("fixture must use Animator") };
+    let initial = AnimationAssets2D::load_from_vfs(&mut world, &vfs, &paths).unwrap();
+    let mut controller = initial.controller(&reference).unwrap().clone();
+    let mut zero = controller.states[0].motion_2d.clone().unwrap();
+    zero.guid = AssetGuid::from_hash(b"ssm-vfs-zero");
+    zero.path = format!("{pack}/Animations/Zero.anim2d.ron");
+    let mut isolated = zero.clone();
+    isolated.guid = AssetGuid::from_hash(b"ssm-vfs-isolated");
+    isolated.path = format!("{pack}/Animations/Isolated.anim2d.ron");
+    let mount = Arc::new(MemoryMount::new());
+    let template = initial.clip(controller.states[0].motion_2d.as_ref().unwrap()).unwrap().to_ron().unwrap();
+    for clip in [&zero, &isolated] {
+        let guid = ron::to_string(&clip.guid).unwrap();
+        let meta = format!("{}.meta", clip.path);
+        mount.insert(&meta, format!("(schema_version: 2, guid: {guid}, importer: Animation2DClip)").into_bytes()).unwrap();
+        mount.insert(&clip.path, template.as_bytes().to_vec()).unwrap();
+        paths.extend([clip.path.clone(), meta]);
+    }
+    controller.parameters.push(AnimatorParam { name: "X".into(), value: AnimatorParamValue::Float(0.0) });
+    let child = controller.states[1].motion_2d.clone().unwrap();
+    controller.states[1].blend_tree_1d = Some(BlendTree1D { parameter: "X".into(), children: vec![
+        BlendTreeChild1D { threshold: 0.0, clip: child }, BlendTreeChild1D { threshold: 1.0, clip: zero.clone() },
+    ] });
+    let group = controller.add_graph_group_2d("Isolated".into(), [0.0; 2], 1).unwrap();
+    let mut state = controller.states[0].clone();
+    state.name = "Isolated".into();
+    state.motion_2d = Some(isolated.clone());
+    controller.add_graph_leaf_2d(state, GraphScope2D::Group(group)).unwrap();
+    mount.insert(&reference.path, ron::to_string(&controller).unwrap().into_bytes()).unwrap();
+    vfs.mount(1, mount);
+    let assets = AnimationAssets2D::load_from_vfs(&mut world, &vfs, &paths).unwrap();
+    assert!(assets.validate_packaged_motions().is_ok());
+    assert!(assets.clip(&zero).is_ok());
+    assert!(assets.clip(&isolated).is_err());
+    assert_eq!(assets.sprite_references().iter().map(|sprite| sprite.slice_id).collect::<Vec<_>>(), [0, 1, 2, 3, 4]);
+
+    crate::restore_scene_from_vfs(&mut world, &vfs, &format!("{pack}/scenes/InvalidLinks.mscene.ron")).unwrap();
+    let assets = AnimationAssets2D::load_from_vfs(&mut world, &vfs, &paths).unwrap();
+    let error = assets.validate_packaged_motions().unwrap_err();
+    assert!(error.contains("edges[2].target") && error.contains("[ID 10]"), "{error}");
 }

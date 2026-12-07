@@ -375,8 +375,10 @@ pub fn handle_tool_command(name: &str, state: &mut EditorState, app: &mut App) -
 }
 
 fn handle_animator_dynamic_command(name: &str, state: &mut EditorState, app: &mut App) -> bool {
+    if crate::animator_sub_state_machine::command(name, state, app) { return true; }
     if let Some(si) = name.strip_prefix("AnimState_").and_then(|s| s.parse::<usize>().ok()) {
         state.focus_panel = FocusPanel::Animator;
+        if crate::animator_sub_state_machine::select_leaf(state, app, si) { return true; }
         if let Some(src) = state.tools.anim_pending_src.take() {
             crate::inspector_anim2d::blend::reset(state);
             let transition = crate::inspector_anim2d::edit_controller(state, app, |_, ctrl| {
