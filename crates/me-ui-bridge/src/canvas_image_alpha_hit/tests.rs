@@ -98,6 +98,28 @@ fn image_alpha_hit_threshold_equality_transparent_zero_and_rectangle() {
 }
 
 #[test]
+fn canvas_image_gradient_does_not_change_source_alpha_hits_or_capture() {
+    use me_scene::{UiImageLinearGradient, UiOutline};
+    let mut f = Fixture::new(SpriteDrawMode::Simple, [50.0; 2]);
+    let points = [5.0, 15.0, 25.0, 35.0, 45.0].map(|x| [x, 25.0]);
+    let expected = [f.top, f.under, f.top, f.top, f.under];
+    f.layout();
+    assert_eq!(points.map(|p| f.winner(p)), expected);
+    assert_eq!(f.route(points[0], PointerAction::Press(Left)).capture.unwrap().entity, f.top);
+    f.image().linear_gradient = Some(UiImageLinearGradient { start_color: [0.0; 4], end_color: [0.0; 4], reverse: true, ..Default::default() });
+    f.image().color = [0.0; 4];
+    f.world.entity_mut(f.top).insert(UiOutline { enabled: true, color: [1.0; 4], width: 1.0 });
+    f.layout();
+    assert_eq!(points.map(|p| f.winner(p)), expected);
+    assert!(f.runtime.take_pointer_cancels().is_empty());
+    assert_eq!(f.route(points[0], PointerAction::Release(Left)).click.unwrap().button, f.top);
+    assert_eq!(f.counts(), [1, 0]);
+    f.image().alpha_hit_threshold = None;
+    f.layout();
+    assert_eq!(points.map(|p| f.winner(p)), [f.top; 5]);
+}
+
+#[test]
 fn canvas_sprite_swap_keeps_authored_alpha_hit_through_hover_press_and_cancel() {
     use me_scene::{CanvasSpriteRef, CanvasSpriteSlots, SelectableTransition};
     use me_ui::SelectableVisualState;

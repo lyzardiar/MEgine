@@ -100,6 +100,7 @@ pub struct EditorState {
     pub(crate) particle_inspector: crate::inspector_particle_2d::Inspector,
     pub(crate) particle_3d_inspector: crate::inspector_particle_3d::Inspector,
     pub(crate) graphic_effects: crate::inspector_graphic_effects::Editor,
+    pub(crate) image_gradient_draft: Option<crate::inspector_image_fill::gradient::Draft>,
     pub(crate) canvas_controls: crate::inspector_canvas_controls::ControlUi,
     pub(crate) prefab_ui: crate::inspector_panel::prefab::PrefabUi,
     pub(crate) nested_prefab_asset: crate::inspector_panel::nested_asset::AssetWorkspace,
@@ -368,6 +369,7 @@ impl EditorState {
             trail_inspector: Default::default(),
             line_renderer_2d: Default::default(),
             graphic_effects: Default::default(),
+            image_gradient_draft: None,
             canvas_controls: Default::default(),
             prefab_ui: Default::default(),
             nested_prefab_asset: Default::default(),
@@ -686,6 +688,7 @@ impl EditorState {
         crate::inspector_canvas_sprite_swap::close_picker(self);
         crate::physics_2d::interpolation::close_picker(self);
         crate::inspector_panel::trail::close_popup(self);
+        crate::inspector_image_fill::gradient::cancel(self);
         if matches!(self.color_target, Some(ColorTarget::GraphicEffect(_))) { crate::inspector_graphic_effects::cancel(self); }
         self.prefab_ui.apply.close();
         crate::inspector_panel::tile_inspector_actions::input::finish_tint(self);

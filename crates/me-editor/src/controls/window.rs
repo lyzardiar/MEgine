@@ -86,6 +86,7 @@ impl EditorInputController {
         crate::inspector_camera_stack_2d::cancel(state);
         crate::inspector_virtual_camera_2d::reset(state);
         if crate::inspector_panel::trail::blur(state, app) { self.active_drag = None; }
+        crate::inspector_image_fill::gradient::cancel(state);
         if crate::inspector_graphic_effects::cancel(state) { self.active_drag = None; }
         crate::inspector_components::physics_3d::joint_tool::finish(state, app, false);
         crate::inspector_panel::prefab::apply::blur(state);

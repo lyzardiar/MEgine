@@ -271,6 +271,7 @@ fn keyboard(review: &Review<'_>, fixture: &Fixture) -> Result<()> {
     let mut state = fixture.state()?;
     let ring = review.layout(&state).focus;
     check(ring.first().is_some_and(|id| id == "Nav_Projects") && ring.ends_with(&["HubMinimize".into(), "HubMaximize".into(), "HubClose".into()])
+        && ring.windows(3).any(|pair| pair == ["HubSearchInput", "HubPinnedOnly", "HubAddBtn"])
         && ring.windows(2).any(|pair| pair == ["HubNewProjectBtn", "ProjRow_0"]), &format!("unexpected focus order: {ring:?}"))?;
     state.set_focus("Nav_Projects");
     for (shift, direction) in [(ModifiersState::empty(), 1), (ModifiersState::SHIFT, ring.len() - 1)] {
@@ -476,7 +477,7 @@ fn dpi_menu(review: &mut Review<'_>, fixture: &mut Fixture) -> Result<()> {
     review.click(&mut state, "ProjMenu_0")?;
     node(&review.layout(&state), "HubRowMenu")?;
     check(state.modal.is_none(), "row menu opened a modal")?;
-    for id in ["ProjMenuPlayer_0", "ProjMenuReveal_0", "ProjMenuRemove_0"] {
+    for id in ["ProjMenuPin_0", "ProjMenuPlayer_0", "ProjMenuCache_0", "ProjMenuReveal_0", "ProjMenuRemove_0"] {
         review.clickable(&state, id)?;
         review.key(&mut state, NamedKey::Tab, ModifiersState::empty());
         check(state.focus == id, &format!("row menu Tab skipped {id}"))?;

@@ -391,32 +391,34 @@ impl CanvasPreview {
                     state.log_canvas_diagnostic(issue);
                 }
                 state.log_content_fit_diagnostics(self.scene_runtime.take_content_fit_diagnostics());
-                if !show_camera_planes {
-                    let mut image_ghosts = Vec::new();
-                    if state.scene_is_2d && !state.scene_mask_clip {
-                        self.ghost_scene_runtime.prepare_visual_subpass(self.scene_runtime.frame());
-                        crate::canvas_clip_ghost::append(self.scene_runtime.frame(), &mut self.ghost_scene_runtime, &mut app.world, &mut resources, resolve, primitives, &mut image_ghosts);
+                crate::inspector_image_fill::gradient::with_scene_preview(state, &mut app.world, |world| {
+                    if !show_camera_planes {
+                        let mut image_ghosts = Vec::new();
+                        if state.scene_is_2d && !state.scene_mask_clip {
+                            self.ghost_scene_runtime.prepare_visual_subpass(self.scene_runtime.frame());
+                            crate::canvas_clip_ghost::append(self.scene_runtime.frame(), &mut self.ghost_scene_runtime, world, &mut resources, resolve, primitives, &mut image_ghosts);
+                        }
+                        self.scene_runtime.append_primitives(world, resources.gpu, resources.atlas, resources.text, resolve, primitives);
+                        primitives.extend(image_ghosts);
+                    } else {
+                        // Build the World/Overlay stream separately so Camera falls between both bands.
+                        let mut without_camera_planes = authoring;
+                        if let Some(camera) = &mut without_camera_planes.camera { camera.visible_rect = [0; 4]; }
+                        self.scene_without_camera_runtime.prepare_visual_subpass(self.scene_runtime.frame());
+                        self.scene_without_camera_runtime.layout_frame_with_text(world, without_camera_planes, &mut *resources.text);
+                        self.scene_without_camera_runtime.append_primitives(world, resources.gpu, resources.atlas, resources.text, resolve, primitives);
+                        // A zero-visible camera and disabled World preview leave the Overlay suffix.
+                        let mut overlay_only = without_camera_planes;
+                        overlay_only.world_preview = None;
+                        self.overlay_scene_runtime.prepare_visual_subpass(self.scene_runtime.frame());
+                        self.overlay_scene_runtime.layout_frame_with_text(world, overlay_only, &mut *resources.text);
+                        let mut suffix = Vec::new();
+                        self.overlay_scene_runtime.append_primitives(world, resources.gpu, resources.atlas, resources.text, resolve, &mut suffix);
+                        primitives.truncate(primitives.len().saturating_sub(suffix.len()));
+                        crate::canvas_scene_camera::append(&self.scene_runtime, world, &mut resources, resolve, primitives);
+                        primitives.extend(suffix);
                     }
-                    self.scene_runtime.append_primitives(&app.world, resources.gpu, resources.atlas, resources.text, resolve, primitives);
-                    primitives.extend(image_ghosts);
-                } else {
-                    // Build the World/Overlay stream separately so Camera falls between both bands.
-                    let mut without_camera_planes = authoring;
-                    if let Some(camera) = &mut without_camera_planes.camera { camera.visible_rect = [0; 4]; }
-                    self.scene_without_camera_runtime.prepare_visual_subpass(self.scene_runtime.frame());
-                    self.scene_without_camera_runtime.layout_frame_with_text(&mut app.world, without_camera_planes, &mut *resources.text);
-                    self.scene_without_camera_runtime.append_primitives(&app.world, resources.gpu, resources.atlas, resources.text, resolve, primitives);
-                    // A zero-visible camera and disabled World preview leave the Overlay suffix.
-                    let mut overlay_only = without_camera_planes;
-                    overlay_only.world_preview = None;
-                    self.overlay_scene_runtime.prepare_visual_subpass(self.scene_runtime.frame());
-                    self.overlay_scene_runtime.layout_frame_with_text(&mut app.world, overlay_only, &mut *resources.text);
-                    let mut suffix = Vec::new();
-                    self.overlay_scene_runtime.append_primitives(&app.world, resources.gpu, resources.atlas, resources.text, resolve, &mut suffix);
-                    primitives.truncate(primitives.len().saturating_sub(suffix.len()));
-                    crate::canvas_scene_camera::append(&self.scene_runtime, &app.world, &mut resources, resolve, primitives);
-                    primitives.extend(suffix);
-                }
+                });
                 let brush_texture = |cell| {
                     let frame = brush_animation.as_ref()?.frame(cell)?;
                     resolve(frame.guid, &frame.path, frame.slice_id)

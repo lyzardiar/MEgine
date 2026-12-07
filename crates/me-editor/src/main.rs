@@ -3,9 +3,11 @@
 
 mod agent_panel;
 mod animator_panel;
+mod animator_sub_state_machine;
 mod audio_mixer_actions;
 mod audio_mixer_input;
 mod audio_mixer_panel;
+mod audio_mixer_reverb;
 mod inspector_audio_routing;
 mod headless_audio_mixer;
 mod headless_spatial_audio;
