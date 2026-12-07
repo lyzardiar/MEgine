@@ -994,7 +994,6 @@ impl EditorState {
 #[cfg(test)]
 #[path = "scene_physics_3d_tests.rs"]
 mod physics_3d_tests;
-
 pub(crate) fn reset_physics_worlds(app: &mut App) {
     reset_physics_3d(&mut app.world, PhysicsSettings3D::default());
     reset_physics_2d(&mut app.world, PhysicsSettings2D::default());
