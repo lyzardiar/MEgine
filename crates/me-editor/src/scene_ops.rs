@@ -79,6 +79,7 @@ impl EditorState {
         crate::inspector_ik2d::cancel(self, app); crate::scene_ik2d_overlay::finish(self, app, false);
         crate::canvas_layout_actions::aspect::cancel_ratio(self);
         if crate::canvas_layout_actions::aspect::picked(self) { self.close_menus(); }
+        crate::inspector_image_fill::gradient::cancel(self);
         crate::inspector_graphic_effects::cancel(self);
         crate::inspector_panel::tile_inspector_actions::input::suspend(self);
         crate::prefab_input::finish(app, self, false);

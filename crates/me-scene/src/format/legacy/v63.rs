@@ -2,8 +2,9 @@
 use super::v57::{archived_scene, entity_array_reaches_root};
 use super::v62::decode_scene_layout;
 use crate::format::*;
+use super::UiImageBeforeGradient;
 
-archived_scene!(NavEntityV63, NavSceneV63, SerializedUiImage, SerializedAudioListener, row, row.camera_target_texture, row.ui_virtual_list, row.ui_drag_source, row.ui_drop_zone, row.line_renderer_2d, None,
+archived_scene!(NavEntityV63, NavSceneV63, UiImageBeforeGradient, SerializedAudioListener, row, row.camera_target_texture, row.ui_virtual_list, row.ui_drag_source, row.ui_drop_zone, row.line_renderer_2d, None,
     camera_target_texture: Option<crate::CameraTargetTexture>,
     ui_drag_source: Option<crate::SerializedUiDragSource>,
     ui_drop_zone: Option<crate::SerializedUiDropZone>,
@@ -12,7 +13,7 @@ archived_scene!(NavEntityV63, NavSceneV63, SerializedUiImage, SerializedAudioLis
     nav_agent_3d: Option<crate::SerializedNavAgent3D>,
     line_renderer_2d: Option<LineRenderer2D>);
 
-archived_scene!(IkEntityV63, IkSceneV63, SerializedUiImage, SerializedAudioListener, row, row.camera_target_texture, row.ui_virtual_list, row.ui_drag_source, row.ui_drop_zone, row.line_renderer_2d, None,
+archived_scene!(IkEntityV63, IkSceneV63, UiImageBeforeGradient, SerializedAudioListener, row, row.camera_target_texture, row.ui_virtual_list, row.ui_drag_source, row.ui_drop_zone, row.line_renderer_2d, None,
     camera_target_texture: Option<crate::CameraTargetTexture>,
     ui_drag_source: Option<crate::SerializedUiDragSource>,
     ui_drop_zone: Option<crate::SerializedUiDropZone>,

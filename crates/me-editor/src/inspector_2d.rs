@@ -123,12 +123,14 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
         }
     }
     if let Some(image) = world.get::<UiImage>(entity)
-        && let Some(body) = section(tree, state, parent, FOLDS[4], "UI Image", ic::IMAGE, pk::IC_UI_WIDGET)
+        && let Some(body) = image_section(tree, state, parent)
     {
         crate::render_texture_ui::image(tree, app, state, body, entity, image);
         let preview_amount = crate::timeline_2d_actions::image_fill_amount(state, app, entity);
+        let tint = image.linear_gradient.and_then(|_| world.get_resource::<me_ui_bridge::CanvasRuntime>())
+            .and_then(|runtime| runtime.effective_image_tint(world, entity)).unwrap_or(image.color);
         let alpha_unavailable = crate::inspector_image_fill::alpha::unavailable(world, entity, image);
-        crate::inspector_image_fill::build(tree, state, body, image, None, preview_amount, world.get::<me_scene::UiMask>(entity).is_some_and(|mask| mask.enabled), alpha_unavailable);
+        crate::inspector_image_fill::build(tree, state, body, image, None, preview_amount, world.get::<me_scene::UiMask>(entity).is_some_and(|mask| mask.enabled), alpha_unavailable, tint);
         if image.clip_children { clip_hints(tree, body, world, entity); }
     }
     inspector_ui_mask::build(tree, app, state, parent, entity);
@@ -415,6 +417,18 @@ pub(crate) fn camera_fields(tree: &mut UiTree, app: &App, state: &EditorState, b
             }
         }
     }
+}
+
+fn image_section(tree: &mut UiTree, state: &EditorState, parent: UiNodeId) -> Option<UiNodeId> {
+    let id = FOLDS[4];
+    let open = !state.canvas_fields_folded.contains(id);
+    let menu = crate::inspector_image_fill::gradient::MENU;
+    component_header(tree, state, parent, id, Some((ic::IMAGE, pk::IC_UI_WIDGET)), "UI Image", open, Some((menu, ic::MORE_VERTICAL)));
+    open.then(|| {
+        let body = section_body(tree, &format!("{id}Body"));
+        tree.add_child(parent, body);
+        body
+    })
 }
 
 pub(crate) fn section(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, id: &'static str, title: &str, icon: char, color: [f32; 4]) -> Option<UiNodeId> {

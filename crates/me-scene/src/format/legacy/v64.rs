@@ -2,8 +2,9 @@
 use super::v57::{archived_scene, entity_array_reaches_root};
 use super::v62::decode_scene_layout;
 use crate::format::*;
+use super::UiImageBeforeGradient;
 
-archived_scene!(NavEntityV64, NavSceneV64, SerializedUiImage, SerializedAudioListener, row, row.camera_target_texture, row.ui_virtual_list, row.ui_drag_source, row.ui_drop_zone, row.line_renderer_2d, row.sprite_ik_2d,
+archived_scene!(NavEntityV64, NavSceneV64, UiImageBeforeGradient, SerializedAudioListener, row, row.camera_target_texture, row.ui_virtual_list, row.ui_drag_source, row.ui_drop_zone, row.line_renderer_2d, row.sprite_ik_2d,
     camera_target_texture: Option<crate::CameraTargetTexture>,
     ui_drag_source: Option<crate::SerializedUiDragSource>,
     ui_drop_zone: Option<crate::SerializedUiDropZone>,
@@ -13,7 +14,7 @@ archived_scene!(NavEntityV64, NavSceneV64, SerializedUiImage, SerializedAudioLis
     navmesh_surface_3d: Option<crate::SerializedNavMeshSurface3D>,
     nav_agent_3d: Option<crate::SerializedNavAgent3D>);
 
-archived_scene!(@collider [Collider2D] EdgeEntityV64, EdgeSceneV64, SerializedUiImage, SerializedAudioListener, row, row.camera_target_texture, row.ui_virtual_list, row.ui_drag_source, row.ui_drop_zone, row.line_renderer_2d, None,
+archived_scene!(@collider [Collider2D] EdgeEntityV64, EdgeSceneV64, UiImageBeforeGradient, SerializedAudioListener, row, row.camera_target_texture, row.ui_virtual_list, row.ui_drag_source, row.ui_drop_zone, row.line_renderer_2d, None,
     camera_target_texture: Option<crate::CameraTargetTexture>,
     ui_drag_source: Option<crate::SerializedUiDragSource>,
     ui_drop_zone: Option<crate::SerializedUiDropZone>,
