@@ -194,12 +194,13 @@ impl Graphic {
         let rect = self.rect.top_down();
         let mut command = CanvasDrawCommand { entity: self.entity, rect, clip: rect, color: [1.0; 4], projected: true, sectors: None,
             primitive: CanvasPrimitive::Solid { corner_radius: 0.0 }, text_source: None, authored_font_size: None, sprite_guid: None, sprite_slice_id: 0,
-            mask_source: false, image_source: false };
+            mask_source: false, image_source: false, gradient: None };
         if let Some(image) = &self.image {
             let has_reference = image.sprite_guid.is_some() || !image.sprite_path.is_empty() || image.sprite_slice_id != 0;
             let sprite = has_reference.then(|| resolve_sprite(image.sprite_guid, &image.sprite_path, image.sprite_slice_id)).flatten();
             command.color = image.color;
             command.image_source = true;
+            command.gradient = ImageGradient::from_image(image, rect);
             command.sprite_guid = image.sprite_guid;
             command.sprite_slice_id = image.sprite_slice_id;
             command.primitive = if image.draw_mode == SpriteDrawMode::Filled {

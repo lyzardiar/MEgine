@@ -188,13 +188,13 @@ fn missing_param(editor: &mut Editor, input: &mut EditorInputController, path: &
 
 fn missing_param_glyphs(tree: &UiTree, paint: &PaintOutput, message_id: &str, bind_id: &str, button: UiRect) -> Result<Value> {
     let caption = widget(tree, &format!("{bind_id}::lbl")).ok_or("missing bind caption")?;
-    let (caption_report, caption_glyphs, caption_complete) = painted_label(tree, paint, caption)?;
+    let (caption_report, caption_glyphs, caption_complete) = painted_text(tree, paint, caption)?;
     let mut lines = Vec::new();
     let mut complete = caption_complete && label_text(caption) == Some("[+ Bind]");
     let mut button_hits = 0;
     let mut caption_hits = 0;
     for line in label_nodes(tree, message_id) {
-        let (line_report, glyphs, line_complete) = painted_label(tree, paint, line)?;
+        let (line_report, glyphs, line_complete) = painted_text(tree, paint, line)?;
         complete &= line_complete;
         for glyph in glyphs {
             button_hits += usize::from(intersect_rect(glyph, button).is_some());
@@ -206,8 +206,12 @@ fn missing_param_glyphs(tree: &UiTree, paint: &PaintOutput, message_id: &str, bi
         "message_lines": lines, "button_caption": caption_report, "message_glyphs_intersecting_button": button_hits, "intersecting_glyph_pairs": caption_hits}))
 }
 
-fn painted_label(tree: &UiTree, paint: &PaintOutput, node: &UiNode) -> Result<(Value, Vec<UiRect>, bool)> {
-    let WidgetKind::Label { text, font_size } = &node.kind else { return Err("expected a painted label".into()); };
+pub(super) fn painted_text(tree: &UiTree, paint: &PaintOutput, node: &UiNode) -> Result<(Value, Vec<UiRect>, bool)> {
+    let (text, font_size) = match &node.kind {
+        WidgetKind::Label { text, font_size } => (text.as_str(), *font_size),
+        WidgetKind::TextInput { value, focused: false, .. } if !value.is_empty() => (value.as_str(), node.style.font_size),
+        _ => return Err("expected a painted label or an unfocused input with a value".into()),
+    };
     let mut clip = node.computed_rect;
     let mut parent = node.parent;
     // Each label's paint clip is its own rect intersected with the clipping ancestors.
@@ -223,7 +227,7 @@ fn painted_label(tree: &UiTree, paint: &PaintOutput, node: &UiNode) -> Result<(V
     let expected = text.chars().filter(|ch| !ch.is_whitespace()).count();
     let clipped = glyphs.iter().filter(|&&glyph| intersect_rect(clip, glyph).map(rect_value) != Some(rect_value(glyph))).count();
     let [left, _, right, _] = node.style.padding_sides();
-    let full_text_fits = crate::kit::measure(text, *font_size, node.style.font) <= node.computed_rect.width - left - right;
+    let full_text_fits = crate::kit::measure(text, font_size, node.style.font) <= node.computed_rect.width - left - right;
     let report = json!({"text": text, "clip": clip_bounds, "expected_glyphs": expected, "glyph_bounds": glyphs.iter().copied().map(rect_value).collect::<Vec<_>>(),
         "clipped_glyphs": clipped, "full_text_fits": full_text_fits});
     let complete = full_text_fits && glyphs.len() == expected && clipped == 0;

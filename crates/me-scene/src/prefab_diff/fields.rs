@@ -159,7 +159,7 @@ const CANVAS: &[Component] = &[
             },
         }),
     Component { whole: super::image_alpha::IMAGE, ..component!(ui_image: draw_mode, color, preserve_aspect, corner_radius, clip_children, raycast_target;
-        sprite!(ui_image), super::image_alpha::THRESHOLD,
+        sprite!(ui_image), super::image_alpha::THRESHOLD, super::image_alpha::GRADIENT,
         Field {
             key: "ui_image.render_texture",
             read: |record| record.ui_image.as_ref().map(|image| render_texture_value(&image.render_texture())).transpose(),

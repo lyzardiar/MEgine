@@ -1,12 +1,15 @@
-//! Preserve authored alpha thresholds when Prefab snapshots carry historical non-finite values.
+//! Preserve historical Image field data through Prefab comparison and restoration.
 
 use super::{PrefabDiffError as Error, PrefabFieldValue as Value, fields::{Field, required}};
-use crate::UiImage;
+use crate::{EntityRecord, UI_IMAGE_LINEAR_GRADIENT_KEY, UiImage, UiImageGradientDirection, UiImageLinearGradient};
 use serde::{Serialize, de::DeserializeOwned};
 
-fn with_bits(value: &impl Serialize, comparable: &impl Serialize, bits: u32) -> Result<Value, Error> {
+type GradientBits = (UiImageGradientDirection, bool, [u32; 4], [u32; 4]);
+type ImageBits = (Option<u32>, Option<GradientBits>);
+
+fn with_bits(value: &impl Serialize, comparable: &impl Serialize, bits: &impl Serialize) -> Result<Value, Error> {
     let mut field = Value::project(value, comparable)?;
-    field.historical_bits = Some(bits.to_string());
+    field.historical_bits = Some(ron::to_string(bits).map_err(|error| Error::InvalidValue(error.to_string()))?);
     Ok(field)
 }
 
@@ -19,15 +22,34 @@ fn decode_threshold(value: &Value) -> Result<Option<f32>, Error> {
     parse(value.as_ron())
 }
 
+fn nonfinite_gradient_bits(gradient: UiImageLinearGradient) -> Option<GradientBits> {
+    gradient.start_color.iter().chain(&gradient.end_color).any(|value| !value.is_finite()).then(|| {
+        (gradient.direction, gradient.reverse, gradient.start_color.map(f32::to_bits), gradient.end_color.map(f32::to_bits))
+    })
+}
+
+fn gradient_from_bits((direction, reverse, start_color, end_color): GradientBits) -> UiImageLinearGradient {
+    UiImageLinearGradient { direction, reverse, start_color: start_color.map(f32::from_bits), end_color: end_color.map(f32::from_bits) }
+}
+
 fn read_image(image: &UiImage) -> Result<Value, Error> {
-    let Some(threshold) = image.alpha_hit_threshold.filter(|value| !value.is_finite()) else { return Value::new(image); };
-    let comparable = UiImage { alpha_hit_threshold: None, ..image.clone() };
-    with_bits(image, &(comparable, threshold.to_bits()), threshold.to_bits())
+    let threshold = image.alpha_hit_threshold.filter(|value| !value.is_finite()).map(f32::to_bits);
+    let gradient = image.linear_gradient.and_then(nonfinite_gradient_bits);
+    if threshold.is_none() && gradient.is_none() { return Value::new(image); }
+    let mut comparable = image.clone();
+    if threshold.is_some() { comparable.alpha_hit_threshold = None; }
+    if gradient.is_some() { comparable.linear_gradient = None; }
+    let bits = (threshold, gradient);
+    with_bits(image, &(comparable, bits), &bits)
 }
 
 fn decode_image(value: &Value) -> Result<UiImage, Error> {
     let mut image: UiImage = parse(value.as_ron())?;
-    if let Some(bits) = &value.historical_bits { image.alpha_hit_threshold = Some(f32::from_bits(parse(bits)?)); }
+    if let Some(bits) = &value.historical_bits {
+        let (threshold, gradient): ImageBits = parse(bits)?;
+        if let Some(threshold) = threshold { image.alpha_hit_threshold = Some(f32::from_bits(threshold)); }
+        if let Some(gradient) = gradient { image.linear_gradient = Some(gradient_from_bits(gradient)); }
+    }
     read_image(&image)?;
     Ok(image)
 }
@@ -43,7 +65,7 @@ pub(super) const THRESHOLD: Field = Field {
     read: |record| record.ui_image.as_ref().map(|image| {
         let threshold = image.alpha_hit_threshold;
         if let Some(value) = threshold.filter(|value| !value.is_finite()) {
-            return with_bits(&threshold, &value.to_bits(), value.to_bits());
+            return with_bits(&threshold, &value.to_bits(), &value.to_bits());
         }
         Value::new(&threshold)
     }).transpose(),
@@ -52,3 +74,32 @@ pub(super) const THRESHOLD: Field = Field {
         Ok(())
     },
 };
+
+pub(super) const GRADIENT: Field = Field {
+    key: UI_IMAGE_LINEAR_GRADIENT_KEY,
+    read: |record| record.ui_image.as_ref().map(|image| {
+        let gradient = image.linear_gradient;
+        if let Some(bits) = gradient.and_then(nonfinite_gradient_bits) {
+            return with_bits(&gradient, &bits, &bits);
+        }
+        Value::new(&gradient)
+    }).transpose(),
+    write: |record, value| {
+        let value = required(value)?;
+        let gradient = match &value.historical_bits {
+            Some(bits) => Some(gradient_from_bits(parse(bits)?)),
+            None => parse(value.as_ron())?,
+        };
+        record.ui_image.as_mut().ok_or(Error::ComponentMissing)?.linear_gradient = gradient;
+        Ok(())
+    },
+};
+
+pub(super) fn validate_edit(record: &mut EntityRecord, key: &str) -> Result<(), Error> {
+    if matches!(key, "ui_image" | UI_IMAGE_LINEAR_GRADIENT_KEY)
+        && let Some(image) = &mut record.ui_image
+        && let Some(gradient) = image.linear_gradient {
+        image.linear_gradient = Some(gradient.normalized_for_authoring().ok_or_else(|| Error::InvalidValue(UI_IMAGE_LINEAR_GRADIENT_KEY.into()))?);
+    }
+    Ok(())
+}

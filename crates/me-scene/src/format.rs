@@ -80,6 +80,8 @@ mod image_fill_tests;
 #[cfg(test)]
 mod image_alpha_tests;
 #[cfg(test)]
+mod image_linear_gradient_tests;
+#[cfg(test)]
 mod joints_2d_tests;
 pub use joints_2d::{SerializedFixedJoint2D, SerializedHingeJoint2D};
 pub(crate) use joints_2d::JointComponents;
@@ -174,7 +176,7 @@ pub type SerializedUiButton = UiButton;
 pub type SerializedRectMask2D = RectMask2D;
 pub type SerializedUiMask = UiMask;
 
-pub const SCENE_SCHEMA_VERSION: u32 = 67;
+pub const SCENE_SCHEMA_VERSION: u32 = 68;
 
 #[derive(Component, Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct SceneName(pub String);

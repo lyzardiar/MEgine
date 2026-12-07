@@ -1,0 +1,1 @@
+CameraStackProbe(frames:[(input:"[Press(8.5,9.5)]"),(before:[ImageFrom("Top","AfterEdit")],input:"[Release(8.5,9.5)]")])

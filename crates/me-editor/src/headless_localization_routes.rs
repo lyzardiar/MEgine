@@ -1,12 +1,12 @@
 //! Production editor input replay for Canvas localization authoring.
 
 use super::{Editor, Result, SCENE_LOCALE, authoring::widget, expect, workspace as ws};
-use crate::{controls::EditorInputController, keyboard::EditorKeyInput, localization_actions as actions, theme_ext::pk};
+use crate::{controls::{EditorInputController, hover_name}, keyboard::EditorKeyInput, localization_actions as actions, theme_ext::pk};
 use me_asset::{AssetMeta, string_table::StringTableIndex};
 use me_ecs::Entity;
 use me_scene::{LocalizedTextBinding as Binding, LocalizedParamValue as Param};
 use me_script::localization_api::LocalizationRuntime;
-use me_ui::{UiTree, WidgetKind};
+use me_ui::{PaintOutput, UiTree, WidgetKind, rect_layout::intersect_rect};
 use serde_json::{Value, json};
 use std::{fs, path::Path};
 use winit::{event::MouseButton, keyboard::{KeyCode, ModifiersState}};
@@ -141,15 +141,16 @@ fn float_fields(editor: &mut Editor, input: &mut EditorInputController, output: 
     let fields = ["Input_LocParamVal_bonus", "Input_LocParamPrec_bonus"];
     ws::reveal(editor, input, fields[0])?;
     let frame = "author_float.png";
-    let (tree, _) = ws::capture(editor, &output.join(frame))?;
+    let (tree, paint) = ws::capture(editor, &output.join(frame))?;
     let geometry = geometry(&tree, &["Chk_UiTextLocalize", "Pick_UiTextLocTable", "Pick_UiTextLocKey", "Drop_LocParamType_bonus",
         "Btn_LocParamDel_bonus", "Btn_LocParamAddCustom"], &["Btn_UiText", "Btn_Loc"], &fields)?;
     let inspector = ws::rect(&tree, "InspectorBody")?;
     let (value, precision) = (ws::rect(&tree, fields[0])?, ws::rect(&tree, fields[1])?);
+    let mut precision_text = json!({"default": precision_display(&tree, &paint, fields[1], "2")?});
     let gap = precision.x - (value.x + value.width);
     let overlap = (-gap).max(0.0);
     let overflow = (inspector.x + 8.0 - value.x).max(0.0) + (precision.x + precision.width - (inspector.x + inspector.width - 8.0)).max(0.0);
-    let layout_pass = value.width == 124.0 && precision.width == 56.0 && gap == 4.0 && value.y == precision.y && value.height == precision.height
+    let layout_pass = inspector.width == 200.0 && value.width == 124.0 && precision.width == 56.0 && gap == 4.0 && value.y == precision.y && value.height == precision.height
         && value.x == inspector.x + 8.0 && overlap == 0.0 && overflow == 0.0;
     let mut trials = json!({});
     let mut hits = Vec::new();
@@ -184,7 +185,10 @@ fn float_fields(editor: &mut Editor, input: &mut EditorInputController, output: 
         let actual = binding(editor, owner);
         let committed = actual.as_ref() == Some(&expected_binding) && after == expected.map_or(before, |_| [before[0] + 1, 0]);
         let edited_frame = (name == "precision_max").then_some("author_float_precision_6.png");
-        if let Some(frame) = edited_frame { ws::capture(editor, &output.join(frame))?; }
+        if let Some(frame) = edited_frame {
+            let (tree, paint) = ws::capture(editor, &output.join(frame))?;
+            precision_text["max"] = precision_display(&tree, &paint, fields[1], "6")?;
+        }
         let undone = expected.map(|_| {
             input.modifiers = ModifiersState::CONTROL;
             tap(editor, input, KeyCode::KeyZ);
@@ -198,9 +202,22 @@ fn float_fields(editor: &mut Editor, input: &mut EditorInputController, output: 
             "actual": actual.and_then(|mut binding| binding.params.remove("bonus")), "depths": [Some(before), Some(after), undone],
             "restored": restored, "frame": edited_frame});
     }
-    Ok(json!({"pass": geometry["pass"] == true && layout_pass && edits_pass, "geometry": geometry, "window": ws::SIZE,
-        "layout": {"pass": layout_pass, "value_width": value.width, "precision_width": precision.width, "gap": gap, "overflow_x": overflow, "overlap_x": overlap},
-        "hit": hits, "edits": trials, "frame": frame}))
+    Ok(json!({"pass": geometry["pass"] == true && layout_pass && edits_pass && precision_text["default"]["pass"] == true && precision_text["max"]["pass"] == true,
+        "geometry": geometry, "window": ws::SIZE, "layout": {"pass": layout_pass, "inspector": ws::rect_value(inspector),
+        "value_width": value.width, "precision_width": precision.width, "gap": gap, "overflow_x": overflow, "overlap_x": overlap},
+        "hit": hits, "edits": trials, "precision_text": precision_text, "frame": frame}))
+}
+
+fn precision_display(tree: &UiTree, paint: &PaintOutput, id: &str, expected: &str) -> Result<Value> {
+    let field = widget(tree, id).ok_or("missing precision input")?;
+    let caption = widget(tree, &format!("{id}::caption")).ok_or("missing precision caption")?;
+    let (label, _, label_complete) = ws::painted_text(tree, paint, caption)?;
+    let (value, glyphs, value_complete) = ws::painted_text(tree, paint, field)?;
+    let rect = caption.computed_rect;
+    let hit = hover_name(tree, rect.x + rect.width * 0.5, rect.y + rect.height * 0.5);
+    let disjoint = glyphs.iter().all(|&glyph| intersect_rect(rect, glyph).is_none());
+    Ok(json!({"pass": label_complete && value_complete && label["text"] == "Prec" && value["text"] == expected && disjoint && hit == id,
+        "label": label, "value": value, "disjoint": disjoint, "caption_hit": hit}))
 }
 
 fn trace(editor: &mut Editor, input: &mut EditorInputController, output: &Path, level: u8, locale: &str, name: &str, entry: u64, key: &str) -> Result<Value> {

@@ -59,6 +59,7 @@ const FIELDS: &[(&str, &[&str])] = &[
     ("ui_image.fill.amount", &[crate::inspector_image_fill_actions::NUMBER, crate::inspector_image_fill_actions::SLIDER]),
     ("ui_image.fill.clockwise", &[crate::inspector_image_fill_actions::CLOCKWISE]),
     (crate::inspector_image_fill_actions::alpha::OVERRIDE, &[crate::inspector_image_fill_actions::alpha::PICK, crate::inspector_image_fill_actions::alpha::NUMBER]),
+    (crate::inspector_image_fill::gradient::KEY, &[crate::inspector_image_fill::gradient::ENABLE]),
     ("ui_image.preserve_aspect", &["UiImgPreserveToggle"]), ("ui_image.raycast_target", &["UiImgRaycastToggle", "UiImageRaycastToggle"]),
     ("ui_navigation.select_on_up", &["UiNavUpPickBtn", "UiNavSelectUpBtn"]), ("ui_navigation.select_on_down", &["UiNavDownPickBtn", "UiNavSelectDownBtn"]),
     ("ui_navigation.select_on_left", &["UiNavLeftPickBtn", "UiNavSelectLeftBtn"]), ("ui_navigation.select_on_right", &["UiNavRightPickBtn", "UiNavSelectRightBtn"]),
@@ -188,7 +189,7 @@ pub(super) fn decorate_field(tree: &mut UiTree, state: &EditorState, node: &Pref
             tree.set_style(label, UiStyle { text_color: pk::HI, font: FontKind::SansSemibold, ..style });
         }
     } else { mark_label(tree, title.unwrap_or(row), width < 230.0); }
-    if matches!(key, "is_static" | "tag" | "layer") || row_toggle(key) || key == "name" && state.focused_input == FocusedInput::InspectorName { return; }
+    if matches!(key, "is_static" | "tag" | "layer" | crate::inspector_image_fill::gradient::KEY) || row_toggle(key) || key == "name" && state.focused_input == FocusedInput::InspectorName { return; }
     let revert = format!("RevertField_{key}");
     let (text, icon, button_width) = if key == "tilemap.cells" { ("Revert Cells", None, 82.0) } else { ("", Some(ic::ROTATE_CCW), 18.0) };
     let target = title.unwrap_or(row);

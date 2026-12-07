@@ -237,7 +237,7 @@ impl Options {
                 "--sprite-skin-report" => options.sprite_skin_report = Some(value()?.into()),
                 "--animator-step-events" => options.animator_step_events = Some(value()?.into()),
                 "--canvas-sprite-swap-report" => options.canvas_sprite_swap_report = Some(value()?.into()),
-                "--animator-blend-tree-1d-trace" | "--animator-blend-tree-2d-directional-trace" => {
+                "--animator-blend-tree-1d-trace" | "--animator-blend-tree-2d-directional-trace" | "--animator-sub-state-machine-2d-trace" => {
                     let dir = value()?;
                     if dir.is_empty() || options.animator_blend_tree_1d_trace.is_some() { return Err(format!("{flag} requires one output directory")); }
                     options.animator_blend_tree_1d_trace = Some(dir.into());

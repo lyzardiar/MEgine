@@ -94,6 +94,9 @@ impl OrderedDrawObserver for MaskTrace {
     }
 }
 
+#[path = "gradient.rs"]
+mod image_gradient;
+
 #[test]
 fn image_mask_effects_own_channels_preserve_stencil_offscreen() {
     use CanvasStencilState::{Pop, Push, Read};

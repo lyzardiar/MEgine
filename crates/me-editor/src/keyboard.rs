@@ -29,6 +29,7 @@ pub fn push_text(state: &mut EditorState, s: &str) {
     if crate::inspector_panel::trail::insert_text(state, s) { return; }
     if crate::inspector_panel::line_renderer_2d::insert_text(state, s) { return; }
     if crate::inspector_lod_group::text(state, s) { return; }
+    if crate::inspector_image_fill::gradient::insert_text(state, s) { return; }
     if crate::inspector_graphic_effects::insert_text(state, s) { return; }
     if crate::inspector_font_ui::text(state, s) { return; }
     if crate::state::audio::input::text_input(state, s) || crate::sprite_importer::normal_map::picker_text(state, s) || crate::rule_tile_actions::text(state, s) || crate::tile_palette::text(state, s) || crate::inspector_image_fill_actions::insert_text(state, s) { return; }
@@ -118,7 +119,7 @@ impl EditorInputController {
                 }
             }
         }
-        if pressed && code == Some(KeyCode::Escape) && matches!(self.active_drag, Some(crate::controls::ActiveDrag::Slider { ref id, .. }) if id.starts_with("MixerFader_")) {
+        if pressed && code == Some(KeyCode::Escape) && matches!(self.active_drag, Some(crate::controls::ActiveDrag::Slider { ref id, .. }) if crate::audio_mixer_reverb::mixer_slider(id)) {
             state.mixer.finish_drag(true, app, state.is_playing);
             self.active_drag = None;
             return;
@@ -246,6 +247,8 @@ impl EditorInputController {
             self.editor_shortcut_keys.insert(KeyCode::KeyZ);
             return;
         }
+        if pressed && (code.is_some_and(|code| crate::inspector_image_fill::gradient::key(code, ctrl, shift, alt, state, app))
+            || !ctrl && !alt && text.filter(|text| !text.chars().any(char::is_control)).is_some_and(|text| crate::inspector_image_fill::gradient::insert_text(state, text))) { return; }
         if pressed && let Some(code) = code && crate::inspector_graphic_effects::key(code, ctrl, shift, alt, state, app) {
             if code == KeyCode::Escape && matches!(self.active_drag, Some(crate::controls::ActiveDrag::Slider { ref id, .. }) if id.starts_with("Slider_Color")) { self.active_drag = None; }
             return;
@@ -371,6 +374,7 @@ impl EditorInputController {
             self.space_held = false;
             return;
         }
+        if pressed && crate::animator_sub_state_machine::key(code, ctrl, alt, state, app) { return; }
         if pressed && !alt && (crate::timeline_2d_actions::key(code, ctrl, state, app) || crate::inspector_anim2d::key(code, ctrl, state, app)) { return; }
         if pressed && ctrl && matches!(code, KeyCode::KeyZ | KeyCode::KeyY) {
             let redo = code == KeyCode::KeyY;

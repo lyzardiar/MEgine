@@ -195,6 +195,7 @@ fn write_field(record: &mut EntityRecord, key: &PrefabFieldId, value: Option<&Pr
             return Err(PrefabDiffError::InvalidValue(key.as_str().into()));
         }
         validate_authored_field(&mut edited, key)?;
+        image_alpha::validate_edit(&mut edited, key.as_str())?;
     }
     normalize_component(&mut edited, key.component_key());
     if key.component_key() == Some("tilemap") && let Some(tilemap) = &edited.tilemap {

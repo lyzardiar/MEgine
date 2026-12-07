@@ -1,9 +1,10 @@
 //! Shared EventTrigger acceptance input and trace interchange. Truth lives in the QA fixtures.
 
 use crate::{CanvasEventTriggerRoute, CanvasEventTriggerTraceRow, CanvasRuntime, PointerAction};
-use me_ecs::{Entity, Resource, World};
+use me_ecs::{Entity, Resource, SceneRecordId, World};
 use me_platform::{KeyCode, Modifiers};
 use me_scene::{RectMask2D, SceneActive, SceneName};
+use me_script::{ScriptComponents, ScriptSlot};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{fs, io::{BufWriter, Write}, path::{Path, PathBuf}};
@@ -37,6 +38,7 @@ pub enum Step {
     ReleaseCapture,
     Select { entity: String },
     Layout { edits: Vec<LayoutEdit> },
+    AttachReplacementSlot { target_id: u64, missing_slot_id: u32, same_asset_as_slot_id: u32 },
 }
 
 #[derive(Deserialize)]
@@ -101,6 +103,21 @@ pub fn edit_layout(world: &mut World, edits: &[LayoutEdit]) -> Result<(), String
             }
         }
     }
+    Ok(())
+}
+
+pub fn attach_replacement_slot(world: &mut World, target_id: u64, missing_slot_id: u32, same_asset_as_slot_id: u32) -> Result<(), String> {
+    let target = world.query::<(Entity, &SceneRecordId)>().iter(world).find(|(_, id)| id.0 == target_id)
+        .map(|(entity, _)| entity).ok_or_else(|| format!("missing fixture target #{target_id}"))?;
+    let mut scripts = world.get_mut::<ScriptComponents>(target).ok_or_else(|| format!("no script slots on fixture target #{target_id}"))?;
+    if missing_slot_id == 0 || scripts.slots.iter().any(|slot| slot.slot_id == missing_slot_id)
+        || scripts.next_slot_id.max(ScriptComponents::inferred_next_slot_id(&scripts.slots)) <= missing_slot_id {
+        return Err(format!("slot #{missing_slot_id} must be retired on fixture target #{target_id}"));
+    }
+    let source = scripts.slots.iter().find(|slot| slot.slot_id == same_asset_as_slot_id && !slot.script_path.is_empty())
+        .ok_or_else(|| format!("no script asset in slot #{same_asset_as_slot_id} on fixture target #{target_id}"))?;
+    let slot = ScriptSlot { script_guid: source.script_guid, script_path: source.script_path.clone(), ..Default::default() };
+    scripts.add_slot(slot).ok_or_else(|| format!("script slot IDs exhausted on fixture target #{target_id}"))?;
     Ok(())
 }
 

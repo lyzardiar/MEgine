@@ -2,7 +2,18 @@
 
 任务 `task_d11feff4` · [固定步传送带接触规格 §1～4](../designs/physics-2d-surface-effector.md)
 
-## 主干同步与 SFE-09 返工
+## MSCENE68 主干同步与 SFE-09 复验
+
+- 在 MSCENE65 热修合入后同步 `origin/rewrite/v2` 的 `dd985a2`。沿用主干修复后的 MSCENE65 布局和两种 MSCENE66（仅渐变、仅 EventTrigger）。新增冻结读法恢复主干 MSCENE67 的渐变和 EventTrigger。含表面效应器的新布局统一写 MSCENE68。
+- 主干 `8495412` 的 SFE-04 比较器、`b75a61f` 的 IK 测试修复均为当前主干祖先。比较器和 IK 测试与已同步主干版本一致。当前候选 `crates/me-physics` 与 `f952eff` 的文件相同，首轮 11 项定向结果仍适用于该求解器源代码。
+- 复验变更路径包括 `crates/me-scene/src/format.rs`、`format/{binary,legacy}.rs`、`format/legacy/{v65,v67}.rs`、`format/{image_linear_gradient_tests,surface_effector_archive_tests}.rs`、`format/fixtures/surface_effector_mainline_v67.bin` 和 `crates/me-scene/tests/canvas_event_trigger_archive.rs`。日志及临时产物位于 `tmp/docs-artifacts/task_d11feff4/`。
+- MSCENE67 夹具从主干 `5785a9f` 的生产 `encode_scene_bin` 取得。用 `git archive --format=tar -o <tar> 5785a9f Cargo.toml Cargo.lock crates third_party plugins assets/rigidbody-2d-interpolation` 提取到 `mainline-5785a9f/`，对齐后来合入主干的历史解码器括号热修。在原 EventTrigger 归档测试的绑定实体上添加非默认的垂直反向渐变，并将测试已有的 `cooked` 写入 `$env:ME_SFE_MAINLINE_FIXTURE`。此时主干的 `format.rs` 和 `binary.rs` 与最终同步的 `dd985a2` 相同。写入产物 `mainline-gradient-trigger-v67.bin` 原样复制入测试固定数据，11,428 字节，SHA-256 `f444509f0ead6e2175c09fa297d6e07e1cd6069fd6ee0df2485a733202c57ba8`。
+- `$baseline` 指向解包源码的 `mainline-5785a9f/Cargo.toml`，`$env:ME_SFE_MAINLINE_FIXTURE` 指向产物目录的 `mainline-gradient-trigger-v67.bin`。受管队列执行 `cargo --config 'profile.dev.package.me-scene.debug=1' --config 'profile.dev.package.me-script.debug=0' --config 'profile.dev.package.me-physics.debug=0' --config 'profile.dev.package.me-anim.debug=1' test -q --manifest-path $baseline -p me-scene --test canvas_event_trigger_archive canvas_event_trigger_round_trips_through_ron_and_cooked_binary --message-format=short`，退出 0，1 通过、0 失败，日志 `mainline-v67-writer-recheck.log`。首次执行缺少最后一项包配置，复用的旧 `me-anim` 缓存缺少子状态机 API，退出 101，日志 `mainline-v67-writer.log`。
+- Player 首次命令 `cargo --config 'profile.dev.package.me-physics.debug=0' --config 'profile.dev.package.me-physics.debug-assertions=false' check -p me-player --bin me-player --message-format=short` 退出 101，日志 `player-v68-check.log`。第 23 行确认从本任务工作树检查 `me-physics`，第 31 行报告 MSCENE02 实体构造缺少新增字段；已补回该版本的 `None` 缺省。
+- Editor 首次命令 `cargo --config 'profile.dev.package.me-physics.debug=1' --config 'profile.dev.package.me-script.debug=1' test -q -p me-editor surface_effector_ --message-format=short` 退出 101，日志 `editor-v68-targeted.log`。初次同步的主干版本中，渐变 Prefab 回放查询闭包缺少 `mut`，同步 MSCENE65 热修后已包含该修复。
+- 静态架构检查首次在主干旧版 `scene_ops.rs` 的 1001 行门槛失败。对齐 `74fdd3e` 后运行 `python scripts/check-arch.py` 退出 0，检查 26 个 crate，49 条软门槛警告，日志 `arch-v68.log`。
+
+## 上轮主干同步与 SFE-09 回执（1234852）
 
 - 实现以主干 `f6cff8485d64d896aa5edf73d86227fd9cb13995` 合入。该主干已包含 SFE-04 比较器 `8495412` 和 IK Editor 测试编译修复 `b75a61f`。MSCENE65 保留主干冻结解码；MSCENE66 按 EventTrigger 版的 87 个作者字段解码；合并布局以 MSCENE67 写入，归档同时保留事件绑定和表面效应器字段。
 - MSCENE66 夹具取自该主干的 `me-scene` 生产 `encode_scene_bin`。用 `git archive f6cff84 Cargo.toml Cargo.lock crates third_party plugins assets/rigidbody-2d-interpolation` 提取源码及编译时嵌入资产到本单产物目录，在主干已有的 `canvas_event_trigger_round_trips_through_ron_and_cooked_binary` 测试中，仅在 MSCENE66 魔数断言后增加一行，将 `cooked` 写到 `$env:ME_SFE_MAINLINE_FIXTURE` 指定的文件。其余写入器和场景输入沿用该提交，测试仍执行原有绑定回读断言。
@@ -41,5 +52,5 @@
 
 - `task_868eab29` 的夹具和独立比较器随其任务集成，使用包含 `8495412` 的版本。SFE-04 的 X 位移从第 120 步求解后采样点计算，第 121 步仍须观察到一次 Exit。
 - Editor 定向用例覆盖 Inspector 事务、Play／Stop、Scene 方向与可见性。本次返工的实际结果见上方记录。
-- `task_a7a77bce` 在同一集成提交冻结 Release Editor、Player 和生产 Cook CLI。使用 `assets/physics-2d-surface-effector/` 生产 Cook，Editor 指向作者项目，Player 指向 Cook 输出。两端命令均为 `--nographics --verify-surface-effector-2d <out.json> --surface-effector-project <project-dir>`，再运行 `python scripts/verify-surface-effector-2d.py --editor <editor.json> --player <player.json>`。报告、Cook 日志和二进制指纹由批次存档到 `tmp/docs-artifacts/task_a7a77bce/`。
+- `task_c6433227` 在同一集成提交统一冻结 Release Editor、Player 和生产 Cook CLI，交 `task_a7a77bce` 复用并验收。使用 `assets/physics-2d-surface-effector/` 生产 Cook，Editor 指向作者项目，Player 指向 Cook 输出。两端命令均为 `--nographics --verify-surface-effector-2d <out.json> --surface-effector-project <project-dir>`，再运行 `python scripts/verify-surface-effector-2d.py --editor <editor.json> --player <player.json>`。报告、Cook 日志和二进制指纹由批次存档到 `tmp/docs-artifacts/task_a7a77bce/`。
 - 同批补齐 SFE-09 的原生保存、重开和 Play／Stop 运行证据；`task_9612d5af` 在同一候选完成 SFE-10 的离屏检查。重点观察方向、窄栏和单向叠加，以及 Game／Player 捕获隔离。
