@@ -101,7 +101,14 @@ pub(super) fn constraint_column(tree: &mut UiTree, row: UiNodeId, label: &str, w
 pub(crate) fn attach_tooltip(tree: &mut UiTree, root: UiNodeId, app: &App, state: &EditorState, [w, h]: [f32; 2]) -> bool {
     if state.open_menu != OpenMenu::None { return false; }
     let id = state.hovered.as_str();
-    let tip = if id == "Btn_SceneToggleMaskClip" {
+    let event_tip = crate::inspector_event_trigger::hover_tip(&app.world, state, id).map(|tip| (id, tip)).or_else(|| {
+        let focus = state.canvas_controls.focus.as_deref().filter(|_| state.focus_panel == crate::state::FocusPanel::Inspector)?;
+        crate::inspector_event_trigger::hover_tip(&app.world, state, focus).map(|tip| (focus, tip))
+    });
+    let (id, event_tip) = event_tip.map_or((id, None), |(id, tip)| (id, Some(tip)));
+    let tip = if let Some(tip) = event_tip {
+        tip
+    } else if id == "Btn_SceneToggleMaskClip" {
         "Mask Clip · Toggle 25% overflow preview".into()
     } else if id == crate::viewport_tabs::canvas_image_mask_gizmos::TOGGLE {
         "Mask Aperture · Show pass-through and the Scene ray probe (Alt+M)".into()
@@ -136,14 +143,17 @@ pub(crate) fn attach_tooltip(tree: &mut UiTree, root: UiNodeId, app: &App, state
     let trigger = state.canvas_nav.drop_slot.filter(|_| state.hier_drag_entity.is_some()).unwrap_or(id);
     let anchor = trigger.starts_with("EntityRow_").then(|| crate::workspace::find_rect(tree, &format!("{trigger}::UiMaskBadge"))).flatten();
     let Some(anchor) = anchor.or_else(|| crate::workspace::find_rect(tree, trigger)) else { return false; };
-    let width = (kit::measure(&tip, 11.0, FontKind::Sans) + 14.0).clamp(20.0, (w - 8.0).max(20.0));
-    let scrollbar = trigger.starts_with("Slot_Scrollbar") || crate::inspector_canvas_sprite_swap::tab_control(trigger);
-    let tip = if scrollbar { crate::inspector_standard_controls::scrollbar::wrap(&tip, width - 14.0) } else { tip };
-    let height = if scrollbar { (tip.lines().count() as f32 * 16.0 + 6.0).max(22.0) } else { 22.0 };
+    if crate::inspector_event_trigger::is_control(trigger) && let Some(body) = crate::workspace::find_rect(tree, "InspectorBody")
+        && (anchor.y + anchor.height <= body.y || anchor.y >= body.y + body.height) { return false; }
+    let event_trigger = crate::inspector_event_trigger::is_control(trigger);
+    let width = (kit::measure(&tip, 11.0, FontKind::Sans) + if event_trigger { 17.0 } else { 14.0 }).clamp(20.0, (w - 8.0).max(20.0));
+    let wrap = trigger.starts_with("Slot_Scrollbar") || crate::inspector_canvas_sprite_swap::tab_control(trigger) || event_trigger;
+    let tip = if wrap { crate::inspector_standard_controls::scrollbar::wrap(&tip, width - 14.0) } else { tip };
+    let height = if wrap { (tip.lines().count() as f32 * 16.0 + 6.0).max(22.0) } else { 22.0 };
     let x = anchor.x.clamp(4.0, (w - width - 4.0).max(4.0));
     let y = if anchor.y + anchor.height + height + 4.0 < h { anchor.y + anchor.height + 3.0 } else { (anchor.y - height - 3.0).max(0.0) };
     let node = kit::text(tree, "CanvasControls::Tooltip", &tip, 11.0, pk::HI, FontKind::Sans, Some(width));
-    tree.set_style(node, UiStyle { absolute_pos: Some([x, y]), popup: true, height: Some(height), ellipsis: !scrollbar, padding: 5.0, fill_color: pk::INPUT,
+    tree.set_style(node, UiStyle { absolute_pos: Some([x, y]), popup: true, hit_test_transparent: event_trigger, height: Some(height), ellipsis: !wrap, padding: 5.0, fill_color: pk::INPUT,
         border_color: pk::INPUT_BORDER, border_width: 1.0, corner_radius: 4.0, ..tree.get(node).unwrap().style });
     tree.add_child(root, node);
     true

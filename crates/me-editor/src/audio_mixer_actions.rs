@@ -31,6 +31,7 @@ pub(crate) struct MixerEditor {
     lock: Option<WriteLock>,
     history: MixerAssetHistory,
     drag: Option<MixerFaderDragSession>,
+    pub reverb_input: crate::audio_mixer_reverb::Input,
     pub selected: MixerSnapshotId,
     pub group: MixerGroupId,
     pub solo: BTreeSet<MixerGroupId>,
@@ -59,7 +60,7 @@ impl MixerEditor {
         Self {
             saved: asset.clone(), selected: asset.default_snapshot, asset, legacy, lock, history: Default::default(), drag: None,
             group: MixerGroupId::MASTER, solo: Default::default(), duration: 2, curve: 0, audition: 0, menu: None,
-            draft: None, notice: None, leave: None, focus: None, reveal_focus: false, focus_order: Default::default(),
+            draft: None, notice: None, leave: None, focus: None, reveal_focus: false, focus_order: Default::default(), reverb_input: Default::default(),
         }
     }
 
@@ -72,6 +73,7 @@ impl MixerEditor {
     }
     pub fn can_undo(&self) -> bool { !self.history.undo.is_empty() }
     pub fn can_redo(&self) -> bool { !self.history.redo.is_empty() }
+    pub(crate) fn history_depths(&self) -> [usize; 2] { [self.history.undo.len(), self.history.redo.len()] }
 
     pub fn save(&mut self, root: &Path) -> Result<(), String> {
         if !self.writable() { return Err("AudioMixer.ron is write-locked".into()); }
@@ -128,7 +130,7 @@ impl MixerEditor {
         self.selected_snapshot().overrides.get(&group.id).map_or((group.volume, group.muted), |value| (value.volume, value.muted.unwrap_or(group.muted)))
     }
 
-    fn record(&mut self, before: AudioMixerAsset) {
+    pub(super) fn record(&mut self, before: AudioMixerAsset) {
         if before == self.asset { return; }
         self.history.undo.push(before);
         self.history.redo.clear();
@@ -170,7 +172,7 @@ impl MixerEditor {
         if let Some(reason) = self.add_reason(parent) { return Err(reason.into()); }
         let id = MixerGroupId::new_v4().map_err(|error| error.to_string())?;
         let name = unique_name("New Group", |name| self.asset.groups.iter().any(|group| group.output == Some(parent) && group.name.eq_ignore_ascii_case(name)));
-        let changed = self.edit(|asset| asset.groups.push(MixerGroupDef { id, name, output: Some(parent), volume: 1.0, muted: false }))?;
+        let changed = self.edit(|asset| asset.groups.push(MixerGroupDef { id, name, output: Some(parent), volume: 1.0, muted: false, reverb: None }))?;
         if changed { self.group = id; }
         Ok(changed)
     }
@@ -272,6 +274,7 @@ impl MixerEditor {
     }
 
     pub fn finish_drag(&mut self, cancel: bool, app: &mut App, playing: bool) -> bool {
+        if crate::audio_mixer_reverb::finish_drag(self, app, playing, cancel) { return true; }
         let Some(drag) = self.drag.take() else { return false; };
         if cancel {
             self.asset = drag.original;

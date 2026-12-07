@@ -306,7 +306,9 @@ pub(crate) fn diagnostic(tree: &mut UiTree, state: &EditorState, parent: UiNodeI
 }
 
 pub(crate) fn tooltip(tree: &mut UiTree, root: UiNodeId, app: &App, state: &EditorState, [w, h]: [f32; 2]) -> bool {
-    let id = state.hovered.as_str();
+    let id = if state.mixer.focus.as_deref() == Some("Btn_SaveAudioMixer") && state.focus_panel == crate::state::FocusPanel::AudioMixer {
+        "Btn_SaveAudioMixer"
+    } else { state.hovered.as_str() };
     let content = match id {
         "AudioAssetHdr" => {
             let Some(path) = state.selected_asset.as_deref() else { return false };
@@ -325,6 +327,11 @@ pub(crate) fn tooltip(tree: &mut UiTree, root: UiNodeId, app: &App, state: &Edit
             format!("Frame {} · Loop #{}", voice.frame, voice.loops)
         }
         "GameMuteBtn" => if state.game_mute_audio { "Unmute Game Audio".into() } else { "Mute Game Audio".into() },
+        "Btn_SaveAudioMixer" => {
+            let Some(rect) = crate::controls_ctx::find_named_rect(tree, id) else { return false; };
+            if rect.width > 28.0 { return false; }
+            "Save Mixer".into()
+        }
         _ => return false,
     };
     let Some(anchor) = crate::controls_ctx::find_named_rect(tree, id) else { return false };

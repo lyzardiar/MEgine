@@ -1,5 +1,6 @@
 //! Frozen entity layouts with the original unit listener, starting at MSCENE57.
 use crate::format::*;
+use super::UiImageBeforeGradient;
 
 use super::UiImageBeforeRenderTexture;
 
@@ -190,7 +191,7 @@ macro_rules! archived_scene {
                     ui_drag_source: $source,
                     ui_drop_zone: $zone,
                     navmesh_surface_3d: None,
-                    nav_agent_3d: None,
+                    nav_agent_3d: None, ui_event_trigger: None,
                 }
             }
         }
@@ -204,7 +205,7 @@ pub(super) use archived_scene;
 archived_scene!(EntityV57, SceneV57, UiImageBeforeRenderTexture, super::common::AudioListenerUnit, row, None, None, None, None, None, None);
 archived_scene!(VirtualListEntityV58, VirtualListSceneV58, UiImageBeforeRenderTexture, super::common::AudioListenerUnit, row, None, row.ui_virtual_list, None, None, None, None,
     ui_virtual_list: Option<crate::SerializedUiVirtualList>);
-archived_scene!(DragDropEntityV59, DragDropSceneV59, SerializedUiImage, super::common::AudioListenerUnit, row, row.camera_target_texture, None, row.ui_drag_source, row.ui_drop_zone, None, None,
+archived_scene!(DragDropEntityV59, DragDropSceneV59, UiImageBeforeGradient, super::common::AudioListenerUnit, row, row.camera_target_texture, None, row.ui_drag_source, row.ui_drop_zone, None, None,
     camera_target_texture: Option<crate::CameraTargetTexture>,
     ui_drag_source: Option<crate::SerializedUiDragSource>,
     ui_drop_zone: Option<crate::SerializedUiDropZone>);
@@ -312,7 +313,7 @@ fn mscene58_preserves_both_parent_layouts() {
         schema_version: 59, name: "DragDrop".into(), physics_2d: Default::default(), physics_3d: Default::default(),
         audio_startup_snapshot: None,
         entities: vec![DragDropEntityV59 { stable_id: 3, camera_target_texture: Some(target.clone()),
-            ui_image: Some(image.clone()), ui_drag_source: Some(source.clone()),
+            ui_image: Some(image.clone().into()), ui_drag_source: Some(source.clone()),
             ui_drop_zone: Some(zone.clone()), audio_listener: Some(super::common::AudioListenerUnit), ..Default::default() }],
     };
     let mut drag_bytes = b"MSCENE59".to_vec();

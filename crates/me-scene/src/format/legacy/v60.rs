@@ -1,8 +1,9 @@
 //! Frozen MSCENE60 layout with render textures, drag and drop, and virtual lists.
 use super::v57::{archived_scene, entity_array_reaches_root};
 use crate::format::*;
+use super::UiImageBeforeGradient;
 
-archived_scene!(EntityV60, SceneV60, SerializedUiImage, super::common::AudioListenerUnit, row, row.camera_target_texture, row.ui_virtual_list, row.ui_drag_source, row.ui_drop_zone, None, None,
+archived_scene!(EntityV60, SceneV60, UiImageBeforeGradient, super::common::AudioListenerUnit, row, row.camera_target_texture, row.ui_virtual_list, row.ui_drag_source, row.ui_drop_zone, None, None,
     camera_target_texture: Option<crate::CameraTargetTexture>,
     ui_drag_source: Option<crate::SerializedUiDragSource>,
     ui_drop_zone: Option<crate::SerializedUiDropZone>,
@@ -44,7 +45,7 @@ fn audio_scene_migrates_mscene60_and_keeps_canvas_and_mixer_data() {
         audio_startup_snapshot: Some(snapshot),
         entities: vec![EntityV60 { stable_id: 1, active: true, rotation: [0.0, 0.0, 0.0, 1.0], scale: [1.0; 3],
             audio_listener: Some(super::common::AudioListenerUnit), audio_source: Some(audio.clone()), camera_target_texture: Some(target.clone()),
-            ui_image: Some(image.clone()), ui_virtual_list: Some(list.clone()), ui_drag_source: Some(source.clone()), ui_drop_zone: Some(zone.clone()),
+            ui_image: Some(image.clone().into()), ui_virtual_list: Some(list.clone()), ui_drag_source: Some(source.clone()), ui_drop_zone: Some(zone.clone()),
             ..Default::default() }, EntityV60 { stable_id: 2, parent_id: Some(1), rotation: [0.0, 0.0, 0.0, 1.0], scale: [1.0; 3], ..Default::default() }],
     };
     let mut bytes = b"MSCENE60".to_vec();

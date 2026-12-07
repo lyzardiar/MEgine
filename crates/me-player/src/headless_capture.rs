@@ -4,6 +4,7 @@ mod text_overflow;
 mod rect_mask_softness;
 mod static_mesh_lod;
 mod animator_blend_tree_1d;
+mod event_trigger;
 
 use crate::{animated_tiles_report, animation_capture, begin_player_session, camera_follow_report, load_app, particles_3d_report, physics_joints_capture,
     platformer_benchmark, platformer_capture, presentation, tilemap_capture, write_png};
@@ -58,6 +59,18 @@ fn despawn_drag_fixture_source(world: &mut World) -> bool {
 }
 
 pub(crate) fn capture(app: &mut App, project: &Path, scene: Option<&Path>, legacy: Option<&Path>, script_entry: Option<String>, options: &Options) -> Result<(), String> {
+    if let Some(report) = &options.canvas_event_trigger_report {
+        use me_ui_bridge::canvas_event_trigger_replay::{Replay, Trace};
+        let script = options.event_script.as_deref().ok_or("EventTrigger requires an input script")?;
+        if let Some(scene) = scene {
+            let [events, routes, host] = Trace::paths(report)?;
+            if [Some(events.as_path()), Some(routes.as_path()), Some(host.as_path()), options.capture.as_deref()]
+                .into_iter().flatten().any(|output| me_project::same_absolute_path(output, scene)) {
+                return Err("EventTrigger outputs require paths distinct from the resolved scene".into());
+            }
+        }
+        return event_trigger::run(app, project, legacy, script_entry, options, Replay::load(script)?, report);
+    }
     let nav_queries = crate::nav_state_report::read_queries(options.nav_query_plan.as_deref())?;
     if let Some((input, output)) = &options.localization_replay {
         return crate::localization_replay::run(app, project, script_entry, options, input, output);
@@ -194,6 +207,9 @@ pub(crate) fn capture(app: &mut App, project: &Path, scene: Option<&Path>, legac
         if report_platformer { platformer_capture::take_script_exceptions(app, &mut script_exceptions); }
     }
     let scripted = options.event_script.is_some();
+    if frames.iter().any(|frame| frame.observe_stack) {
+        app.world.init_resource::<me_ui_bridge::canvas_text_overflow_report::TextOverflowEventTrace>();
+    }
     if frames.iter().any(|frame| frame.checks.iter().any(|check| check.virtual_list.is_some())) {
         app.world.init_resource::<me_ui_bridge::canvas_virtual_list_replay::Probe>();
         let [width, height] = canvas.target_size();
@@ -253,7 +269,9 @@ pub(crate) fn capture(app: &mut App, project: &Path, scene: Option<&Path>, legac
         for check in frame.checks { check.verify(app, &canvas, &mut presentation, &gpu, options.capture.as_deref())?; }
         let [width, height] = canvas.target_size();
         if frame.observe_stack {
-            println!("Canvas stack: {}", me_ui_bridge::canvas_stack_probe::snapshot(&mut app.world, [width, height], index + 1));
+            let mut row = me_ui_bridge::canvas_stack_probe::snapshot(&mut app.world, [width, height], index + 1);
+            row["pointer"] = serde_json::json!(me_ui_bridge::canvas_text_overflow_report::TextOverflowEventTrace::take(&mut app.world));
+            println!("Canvas stack: {row}");
         }
         if [width, height] != old_size {
             let [old_width, old_height] = old_size;

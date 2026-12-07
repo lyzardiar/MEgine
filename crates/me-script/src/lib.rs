@@ -8,6 +8,8 @@ pub use action_input::ScriptActionState;
 mod anim_events;
 pub use anim_events::*;
 mod canvas_controls;
+mod canvas_trigger;
+pub use canvas_trigger::*;
 pub mod virtual_list_api;
 mod canvas_group;
 pub mod localization_api;

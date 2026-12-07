@@ -59,8 +59,10 @@ pub fn capture_scene_subtree(world: &mut World, root: Entity) -> Option<SceneSub
         let scrollbar = record.ui_scrollbar.as_ref().map(|scrollbar| scrollbar.bindings());
         let toggle = record.ui_toggle.as_ref().map(|toggle| toggle.bindings());
         let dropdown = record.ui_dropdown.as_ref().map(|dropdown| dropdown.bindings());
+        let trigger_targets = record.ui_event_trigger.iter().flat_map(|trigger| crate::CanvasTriggerKind::ALL.into_iter()
+            .flat_map(|kind| trigger.bindings(kind).iter().map(|row| row.target)));
         for binding in scroll.into_iter().chain(list.into_iter().flatten()).chain(text).chain(first).chain(navigation.into_iter().flatten())
-            .chain(slider.into_iter().flatten()).chain(scrollbar.into_iter().flatten()).chain(toggle.into_iter().flatten()).chain(dropdown.into_iter().flatten())
+            .chain(slider.into_iter().flatten()).chain(scrollbar.into_iter().flatten()).chain(toggle.into_iter().flatten()).chain(dropdown.into_iter().flatten()).chain(trigger_targets)
         {
             if let CanvasEntityBinding::Entity(id) = binding && !ids.contains(&id) {
                 let target = Entity::from_bits(id);

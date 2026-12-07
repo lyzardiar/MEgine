@@ -63,7 +63,7 @@ impl State {
     }
 
     pub fn retry(&mut self) {
-        if let Some(root) = self.selected.clone() { self.retry_project(&root); }
+        if let Some(root) = self.selected_row().map(|row| row.entry.root.clone()) { self.retry_project(&root); }
     }
 
     pub(super) fn retry_project(&mut self, root: &Path) {

@@ -3,9 +3,11 @@
 
 mod agent_panel;
 mod animator_panel;
+mod animator_sub_state_machine;
 mod audio_mixer_actions;
 mod audio_mixer_input;
 mod audio_mixer_panel;
+mod audio_mixer_reverb;
 mod inspector_audio_routing;
 mod headless_audio_mixer;
 mod headless_spatial_audio;
@@ -56,6 +58,7 @@ mod headless_screen_reader;
 mod gizmo_drag;
 mod headless;
 mod headless_canvas;
+mod headless_canvas_event_trigger_authoring;
 mod headless_anim2d_events;
 mod headless_input_actions;
 mod headless_virtual_list;
@@ -114,6 +117,7 @@ mod inspector_image_fill;
 mod inspector_image_fill_actions;
 mod inspector_standard_controls;
 mod inspector_drag_drop;
+mod inspector_event_trigger;
 mod inspector_drag_drop_actions;
 mod inspector_standard_control_actions;
 mod inspector_components;

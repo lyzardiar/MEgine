@@ -5,8 +5,12 @@ use crate::{
 };
 use me_app::{App, Plugin, Stage, Time};
 use me_base::Vec3;
-use me_ecs::{Entity, HierarchyOrder, IntoScheduleConfigs, NonSendMut, Query, Res, SceneHierarchy, SceneRecordId, World, WorldTransform};
+use me_ecs::{Entity, HierarchyOrder, IntoScheduleConfigs, NonSendMut, Query, Res, Resource, SceneHierarchy, SceneRecordId, World, WorldTransform, bevy_ecs};
 use std::collections::HashMap;
+
+/// Keeps scene voice synchronization active while a headless host renders exact frame ranges.
+#[derive(Resource)]
+pub struct ExternalHeadlessAudioClock;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct ListenerTelemetry {
@@ -124,13 +128,14 @@ impl AudioEngine {
     pub fn end_play_session(&mut self) {
         self.stop_all_voices();
         self.stop_all_scene_voices();
-        self.mixer.set_paused(false);
+        self.mixer.end_reverb_session();
+        self.session_paused = false;
+        self.session_stepping = false;
         self.restore_author_mixer();
+        self.mixer.set_paused(false);
         self.session = AudioSessionMode::Edit;
         self.warned_listeners.clear();
         self.warned_no_listener = false;
-        self.session_paused = false;
-        self.session_stepping = false;
     }
 
     pub fn pause_session(&mut self) {
@@ -240,6 +245,7 @@ fn update_listener(audio: &mut AudioEngine, listener: ListenerTelemetry) {
 pub fn sync_audio_sources_system(
     engine: Option<NonSendMut<AudioEngine>>,
     time: Res<Time>,
+    external_clock: Option<Res<ExternalHeadlessAudioClock>>,
     hierarchy: SceneHierarchy,
     frame: Option<Res<ListenerFrame>>,
     q_listener: Query<(Entity, &AudioListener, Option<&WorldTransform>, Option<&HierarchyOrder>, Option<&SceneRecordId>)>,
@@ -298,7 +304,7 @@ pub fn sync_audio_sources_system(
     audio.mixer.flush();
     if audio.last_app_frame != time.frame_count {
         audio.last_app_frame = time.frame_count;
-        if !audio.session_paused || audio.session_stepping {
+        if !(external_clock.is_some() && audio.is_headless()) && (!audio.session_paused || audio.session_stepping) {
             let dt = if audio.session_stepping || time.delta_seconds == time.fixed_dt { time.fixed_step_seconds() } else { f64::from(time.delta_seconds) };
             audio.advance_audio_tick(dt);
         }

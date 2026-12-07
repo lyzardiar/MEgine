@@ -10,6 +10,7 @@ mod offline;
 pub const USAGE: &str = "\
 me-hub [--state-dir DIR] [--verify-hub-ui [--output-dir] DIR]
 me-hub [--state-dir DIR] ui-selfcheck --out-dir DIR
+me-hub [--state-dir DIR] --verify-hub-pinning-ui DIR
 me-hub [--state-dir DIR] --verify-hub-cache-ui DIR
 me-hub [--state-dir DIR] --verify-hub-offline-ui PACKAGE OUTPUT-DIR
 me-hub [--state-dir DIR] engine add DIR | engine describe
@@ -26,15 +27,32 @@ me-hub [--state-dir DIR] project cache-recover DIR --action rollback|purge [--cl
 #[derive(Serialize)]
 struct Listing {
     recent: Vec<Row>,
-    discovered: Vec<Entry>,
+    discovered: Vec<ListedEntry>,
     warnings: Vec<String>,
 }
 
 #[derive(Serialize)]
 struct Row {
-    entry: Entry,
+    entry: ListedEntry,
     status: String,
 }
+
+// Keep the established CLI output independent of fields added to the persisted UI state.
+#[derive(Serialize)]
+#[serde(remote = "Entry")]
+struct EntryOutput {
+    root: PathBuf,
+    name: String,
+    version: String,
+    template: Option<ProjectTemplate>,
+    registered_at: u64,
+    last_opened_at: Option<u64>,
+    engine: Option<PathBuf>,
+}
+
+#[derive(Serialize)]
+#[serde(transparent)]
+struct ListedEntry(#[serde(with = "EntryOutput")] Entry);
 
 pub fn error(message: impl Into<String>) -> ProjectError { ProjectError::new("InvalidArgument", message) }
 
@@ -62,11 +80,12 @@ pub fn execute(store: &Store, args: &[OsString]) -> Result<ExitCode, Failure> {
         ("project", "list", 2) => emit(&listing(store)?),
         ("project", "add", 3) => {
             let project = import_project(&path(2)?)?;
-            emit(&store.update(|catalog| Ok(catalog.register(&project)))?);
+            let (entry, duplicate) = store.update(|catalog| Ok(catalog.register(&project)))?;
+            emit(&(ListedEntry(entry), duplicate));
         }
         ("project", "relocate", 4) => {
             let project = import_project(&path(3)?)?;
-            emit(&store.relocate(&path(2)?.absolute_from_cwd()?, &project, false)?);
+            emit(&ListedEntry(store.relocate(&path(2)?.absolute_from_cwd()?, &project, false)?));
         }
         ("project", "new", _) if args.len() >= 3 => {
             let options = Options::parse(&args[3..], &["--engine", "--name", "--template"], &[])?;
@@ -142,13 +161,24 @@ fn listing(store: &Store) -> me_project::Result<Listing> {
             }
             Err(error) => error.code,
         };
-        Row { entry, status }
+        Row { entry: ListedEntry(entry), status }
     }).collect();
-    Ok(Listing { recent, discovered, warnings })
+    Ok(Listing { recent, discovered: discovered.into_iter().map(ListedEntry).collect(), warnings })
 }
 
 pub fn emit(value: &impl Serialize) {
     println!("{}", ron::ser::to_string_pretty(value, ron::ser::PrettyConfig::default()).expect("Hub result serializable"));
+}
+
+#[test]
+fn hpin_cli_preserves_the_listing_entry_shape() {
+    let entry = Entry { root: "project".into(), name: "中文".into(), version: "1.2.3".into(), template: None,
+        registered_at: 4, last_opened_at: Some(7), engine: None, pinned: true };
+    let listing = Listing { recent: vec![Row { entry: ListedEntry(entry.clone()), status: "Available".into() }],
+        discovered: vec![ListedEntry(entry)], warnings: vec![] };
+    assert_eq!(ron::to_string(&listing).unwrap(), concat!(
+        "(recent:[(entry:(root:\"project\",name:\"中文\",version:\"1.2.3\",template:None,registered_at:4,last_opened_at:Some(7),engine:None),status:\"Available\")],",
+        "discovered:[(root:\"project\",name:\"中文\",version:\"1.2.3\",template:None,registered_at:4,last_opened_at:Some(7),engine:None)],warnings:[])"));
 }
 
 pub fn failure_exit(failure: &Failure) -> u8 {
