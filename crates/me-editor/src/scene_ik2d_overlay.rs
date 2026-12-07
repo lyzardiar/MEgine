@@ -74,15 +74,35 @@ impl Draw<'_> {
     }
 
     fn badge(&mut self, point: Vec2, label: &str, color: [f32; 4]) {
+        self.badge_avoiding(point, label, color, None);
+    }
+
+    fn badge_avoiding(&mut self, point: Vec2, label: &str, color: [f32; 4], reserved: Option<UiRect>) -> Option<UiRect> {
         let min = Vec2::splat(-24.0);
         let max = Vec2::new(self.viewport.width, self.viewport.height) + Vec2::splat(24.0);
-        if point.cmplt(min).any() || point.cmpgt(max).any() { return; }
+        if point.cmplt(min).any() || point.cmpgt(max).any() { return None; }
         let width = kit::measure(label, 11.0, FontKind::SansSemibold) + 5.0;
-        let pos = point.clamp(Vec2::ZERO, Vec2::new((self.viewport.width - width).max(0.0), (self.viewport.height - 16.0).max(0.0)));
+        let height = (11.0_f32 * 1.5).ceil();
+        let limit = Vec2::new((self.viewport.width - width).max(0.0), (self.viewport.height - height).max(0.0));
+        let bounds = |p: Vec2| {
+            let p = p.clamp(Vec2::ZERO, limit);
+            UiRect { x: p.x, y: p.y, width, height }
+        };
+        let mut rect = bounds(point);
+        if let Some(other) = reserved.filter(|&other| me_ui::rect_layout::intersect_rect(rect, other).is_some()) {
+            let gap = 4.0;
+            rect = [
+                Vec2::new(rect.x, other.y + other.height + gap),
+                Vec2::new(rect.x, other.y - height - gap),
+                Vec2::new(other.x + other.width + gap, rect.y),
+                Vec2::new(other.x - width - gap, rect.y),
+            ].into_iter().map(bounds).find(|&candidate| me_ui::rect_layout::intersect_rect(candidate, other).is_none())?;
+        }
         let node = kit::text(self.tree, "scene_view::ik2d_badge::text", label, 11.0, faded(color, self.alpha), FontKind::SansSemibold, Some(width));
         let style = self.tree.get(node).unwrap().style;
-        self.tree.set_style(node, UiStyle { absolute_pos: Some(pos.to_array()), overlay: true, hit_test_transparent: true, ..style });
+        self.tree.set_style(node, UiStyle { absolute_pos: Some([rect.x, rect.y]), overlay: true, hit_test_transparent: true, ..style });
         self.tree.add_child(self.parent, node);
+        Some(rect)
     }
 }
 
@@ -161,11 +181,15 @@ fn draw_chain(draw: &mut Draw<'_>, host: &pose::Host<'_>, chain: &pose::Chain<'_
         let delta = (tip - mid).perp().normalize_or_zero() * 2.0;
         draw.line(mid + delta, tip + delta, hex(0xFF8E26), width, false);
     } else { draw.line(mid, tip, bone, width, false); }
+    let mirrored = host.plane.determinant() < 0.0;
+    let world = chain.authored.mirror_mode == me_render::sprite_ik::IkMirrorMode::WorldChirality;
+    let mirror_badge = if mirrored {
+        let label = if world { "⇄ σ=−1 · World" } else { "⇄ σ=−1 · Anat" };
+        draw.badge_avoiding(root + Vec2::new(8.0, -16.0), label, hex(0xD69BF5), None)
+    } else { None };
     let label = match reading {
         Reading::Reach | Reading::Partial => {
             let ccw = chain.authored.bend_direction == me_render::sprite_ik::BendDirection2D::CounterClockwise;
-            let mirrored = host.plane.determinant() < 0.0;
-            let world = chain.authored.mirror_mode == me_render::sprite_ik::IkMirrorMode::WorldChirality;
             let (direction, label, bend) = if ccw ^ (mirrored && world) { (-1.0, "↺ CCW", GREEN) } else { (1.0, "↻ CW", CYAN) };
             let axis = mid - root;
             let angle = axis.y.atan2(axis.x);
@@ -174,7 +198,7 @@ fn draw_chain(draw: &mut Draw<'_>, host: &pose::Host<'_>, chain: &pose::Chain<'_
             let end_pos = mid + offset(end, 15.0);
             draw.line(end_pos, mid + offset(end - direction * 0.29, 11.0), bend, 1.2, false);
             draw.line(end_pos, mid + offset(end - direction * 0.29, 19.0), bend, 1.2, false);
-            draw.badge(mid + Vec2::new(10.0, 10.0), label, bend);
+            draw.badge_avoiding(mid + Vec2::new(10.0, 10.0), label, bend, mirror_badge);
             if partial { format!("w={:.2}", chain.weight) } else { String::new() }
         }
         Reading::Over => {
@@ -194,13 +218,6 @@ fn draw_chain(draw: &mut Draw<'_>, host: &pose::Host<'_>, chain: &pose::Chain<'_
     };
     if !label.is_empty() { draw.badge(target + Vec2::new(12.0, 9.0), &label, color); }
     if partial && reading != Reading::Partial { draw.badge(target + Vec2::new(12.0, 25.0), &format!("w={:.2}", chain.weight), BLUE); }
-    if host.plane.determinant() < 0.0 {
-        let label = match chain.authored.mirror_mode {
-            me_render::sprite_ik::IkMirrorMode::PreserveAnatomy => "⇄ σ=−1 · Anat",
-            me_render::sprite_ik::IkMirrorMode::WorldChirality => "⇄ σ=−1 · World",
-        };
-        draw.badge(root + Vec2::new(8.0, -16.0), label, hex(0xD69BF5));
-    }
 }
 
 pub(crate) fn draw(tree: &mut UiTree, parent: UiNodeId, app: &App, state: &EditorState, size: [f32; 2]) {
