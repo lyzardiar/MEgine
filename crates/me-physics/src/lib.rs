@@ -53,6 +53,8 @@ pub use one_way2d::{OneWayPlatform2D, PassThroughTarget2D, effective_one_way_nor
 pub use queries2d::{PhysicsRayHit2D, QueryFilter2D};
 mod box_cast2d;
 pub use box_cast2d::PhysicsBoxCastHit2D;
+mod capsule_cast2d;
+pub use capsule_cast2d::{CapsuleAxis2D, PhysicsCapsuleCastHit2D};
 pub use colliders2d::ColliderSlot as ParticleColliderSlot2D;
 pub use queries2d_sweep::{ParticleCollisionLayers2D, ParticleOverlapProjection2D, ParticleSweepHit2D};
 pub use queries3d::{PhysicsRayHit3D, QueryFilter3D};
