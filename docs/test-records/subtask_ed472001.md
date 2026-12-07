@@ -1,0 +1,50 @@
+# subtask_ed472001 胶囊扫掠固定源与 Cook 夹具
+
+## 变更
+
+- `assets/physics-2d-capsule-cast/meproject.ron` 以 `assets/scenes/Main.mscene.ron` 启动 Canvas2D 工程。
+- `assets/physics-2d-capsule-cast/assets/scenes/Main.mscene.ron` 定义 22 个固定身份和两组反转作者排列的等距目标。场景和脚本各带独立 `.meta`，场景的 `stable_id=1`／`slot_id=1` 按脚本 GUID 和路径挂载。
+- `assets/physics-2d-capsule-cast/assets/scripts/CapsuleCastChecks.js` 在 `onAwake` 采样 F0，在 `onFixedUpdate` 计步并由随后的 `onUpdate` 采样已同步的固定步 1～3。每个边界按序输出 CC-01～08。CC-08 按每步前移 1 世界单位计算解析真值，距离依次为 3.5、4.5、5.5、6.5。
+
+## 本单静态检查
+
+- `Get-Content assets/physics-2d-capsule-cast/assets/scripts/CapsuleCastChecks.js -Raw | node --input-type=module --check` 退出 0。
+- `npm run check:asset-meta` 退出 0，152 项、零缺失、零错误。该命令覆盖本夹具的脚本侧车，场景侧车另用下列暂存区检查核对。暂存差异检查 `git diff --cached --check` 退出 0。
+- `node tmp/docs-artifacts/subtask_ed472001/verify-static.mjs` 退出 0。模拟两种脚本入口和三次固定步，检查 32 条日志的键、顺序、成功与诊断分支、采样去重，以及 CC-08 的预期序列。模拟仅覆盖回调和回执契约。日志在同目录 `static.log`，SHA-256 为 `c81d90bb908a9832e7511210c28421afe4f91c0cd9b35fed25e7d1f145a7fc83`。
+
+暂存身份、脚本引用和两个侧车的复跑命令如下。提交后也可从当前分支的 Git 索引读取。
+
+```powershell
+$fixture = 'assets/physics-2d-capsule-cast'
+$scene = 'assets/scenes/Main.mscene.ron'
+$script = 'assets/scripts/CapsuleCastChecks.js'
+$sceneText = git show ":$fixture/$scene" | Out-String
+$ids = [regex]::Matches($sceneText, 'stable_id: (\d+)').Groups |
+    Where-Object Name -eq '1' | ForEach-Object Value
+if ($ids.Count -ne 22 -or ($ids | Sort-Object -Unique).Count -ne 22) { throw 'Invalid stable identities' }
+$guids = @{}
+foreach ($asset in @($scene, $script)) {
+    git cat-file -e ":$fixture/$asset"
+    if ($LASTEXITCODE -ne 0) { throw "Missing asset $asset" }
+    $meta = git show ":$fixture/$asset.meta" | Out-String
+    $kind = if ($asset -eq $scene) { 'Scene' } else { 'Script' }
+    $guid = [regex]::Match($meta, 'guid: \(\(([\d, ]+)\)\)').Groups[1].Value
+    if ($meta -notmatch 'schema_version: 2,' -or $meta -notmatch "importer: $kind," -or
+        ($guid -split ', ').Count -ne 16 -or ($guid -split ', ' | Where-Object { [int]$_ -gt 255 })) {
+        throw "Invalid sidecar for $asset"
+    }
+    $guids[$asset] = $guid
+}
+if ($guids[$scene] -eq $guids[$script] -or $sceneText -notmatch
+    ('stable_id: 1,.*\r?\n.*\r?\n.*\r?\n.*slot_id: 1, enabled: true, script_guid: Some\(\(\(' +
+        [regex]::Escape($guids[$script]) + '\)\)\), script_path: "' + [regex]::Escape($script) + '"')) {
+    throw 'Invalid script attachment'
+}
+'Scene and Script sidecar pairs and 22 stable identities verified'
+```
+
+## 待批次验收
+
+- 本地归档预检使用已有 Debug CLI 和夹具副本。`crew-build -- (Join-Path $env:CARGO_TARGET_DIR 'debug/me-cli.exe') build tmp/docs-artifacts/subtask_ed472001/source --out tmp/docs-artifacts/subtask_ed472001/package` 已进入受管队列，当前无退出码。复跑前将本任务夹具目录复制为上述 `source` 目录。队列日志在 `tmp/docs-artifacts/subtask_ed472001/package.log`。
+- 接入生产 CapsuleCast2D 查询桥后，从冻结候选分别验证 Editor 源工程和仅可访问 Cook 包的 Player。每端核对 F0 与固定步 1～3，共 32 条日志，再按规格对账稳定身份及浮点字段。
+- CC-07 的精确同层级实体位序、真实反序注册和同实体双盒子块由物理定向测试覆盖。作者场景的单个 `Collider2D` 只序列化一个形状。CC-05 的既有圆形查询对照由物理定向测试覆盖，脚本夹具使用独立的圆形真值。
