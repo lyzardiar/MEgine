@@ -136,14 +136,15 @@ impl<'a> PaintProjection<'a> {
                 target_clip: node.clip.map(xywh).unwrap_or([0.0; 4]), clips: &[], soft_clips, empty: node.clip.is_none() };
         }
         clips.clear();
-        let empty = !append_ancestor_clips(frame, node, clips);
+        let mut visible = root.projection.visible;
+        let empty = !append_ancestor_clips(frame, node, clips, preview.is_none().then_some(&mut visible));
         if root.is_projected_overlay() || preview.is_some() {
             let size = root.local_rect.size();
             clips.push(OrientedClip::new([root.local_rect.min[0], root.local_rect.min[1], size.x, size.y], Mat4::IDENTITY));
         }
         clips.reverse();
         let local_to_plane = mat4_from_2d(node.paint_to_plane) * Mat4::from_scale(Vec3::new(1.0, -1.0, 1.0));
-        let (plane_to_clip, target_clip) = preview.unwrap_or((root.projection.plane_to_clip, xywh(root.projection.visible)));
+        let (plane_to_clip, target_clip) = preview.unwrap_or((root.projection.plane_to_clip, xywh(visible)));
         Self { node, local_to_plane, plane_to_clip, legacy_screen: None, target_clip, clips, soft_clips, empty }
     }
 

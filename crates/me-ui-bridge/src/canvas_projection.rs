@@ -18,6 +18,12 @@ impl ScreenMap {
     pub fn to_target(self, point: Vec2) -> Vec2 { self.origin() + point * self.scale() }
     pub fn to_plane(self, point: Vec2) -> Vec2 { (point - self.origin()) / self.scale() }
     pub fn target_from_plane(self) -> Mat4 { mat4_from_2d(Mat3::from_scale_angle_translation(self.scale(), 0.0, self.origin())) }
+
+    pub fn overlay_target(self, point: Vec2, snap: bool) -> Vec2 {
+        let x = f64::from(self.rect.x) + f64::from(point.x) * f64::from(self.rect.width) / f64::from(self.size.x);
+        let y = f64::from(self.rect.y) + (f64::from(self.size.y) - f64::from(point.y)) * f64::from(self.rect.height) / f64::from(self.size.y);
+        Vec2::from_array([x, y].map(|edge| if snap { edge.round() as f32 } else { edge as f32 }))
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -175,6 +181,34 @@ pub(crate) fn snap_to_screen(rect: CanvasRect, transform: Mat3, screen: ScreenMa
 pub(crate) fn axis_aligned(transform: Mat3) -> bool {
     let [x, y] = [transform.x_axis.truncate(), transform.y_axis.truncate()];
     (x.y.abs() <= 1e-6 && y.x.abs() <= 1e-6) || (x.x.abs() <= 1e-6 && y.y.abs() <= 1e-6)
+}
+
+pub(crate) fn snap_overlay_geometry(screen: ScreenMap, local: CanvasRect, logical: CanvasRect, mut transform: Mat3, legacy: bool) -> (Mat3, UiRect) {
+    let size = local.size();
+    let min = Vec2::from_array(local.min);
+    let [origin, x, y] = if legacy {
+        let [left, bottom] = logical.min;
+        let [right, top] = logical.max;
+        [Vec2::new(left, bottom), Vec2::new(right, bottom), Vec2::new(left, top)]
+    } else {
+        // Remove the off-axis components before rounding exact half-pixel edges.
+        if transform.x_axis.y.abs() <= 1e-6 && transform.y_axis.x.abs() <= 1e-6 {
+            transform.x_axis.y = 0.0;
+            transform.y_axis.x = 0.0;
+        } else {
+            transform.x_axis.x = 0.0;
+            transform.y_axis.y = 0.0;
+        }
+        [min, Vec2::new(local.max[0], min.y), Vec2::new(min.x, local.max[1])].map(|point| transform.transform_point2(point))
+    }.map(|point| screen.overlay_target(point, true));
+    let first = origin.min(x).min(y);
+    let extent = origin.max(x).max(y) - first;
+    let rect = UiRect { x: first.x, y: first.y, width: extent.x, height: extent.y };
+    if size.min_element() <= 0.0 { return (transform, rect); }
+    let plane_origin = screen.to_plane(origin);
+    let x = ((x - origin) / screen.scale()) / size.x;
+    let y = ((y - origin) / screen.scale()) / size.y;
+    (Mat3::from_cols(x.extend(0.0), y.extend(0.0), (plane_origin - x * min.x - y * min.y).extend(1.0)), rect)
 }
 
 pub(crate) fn paint_geometry(root: CanvasRoot, authored: UiCanvas, local: CanvasRect, logical: CanvasRect, plane_from_local: Mat3, legacy: bool) -> (Mat3, UiRect) {

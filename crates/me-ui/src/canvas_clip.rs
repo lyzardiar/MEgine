@@ -1,6 +1,6 @@
 //! Rectangle clip chains in a common Y-up Canvas plane.
 
-use crate::rect_layout::CanvasRect;
+use crate::{UiRect, rect_layout::{CanvasRect, contains_pixel}};
 use me_base::{Mat3, Vec2};
 
 /// Valid for the layout frame that created it.
@@ -11,6 +11,7 @@ pub struct ClipChainId(usize);
 pub struct ClipRect {
     pub rect: CanvasRect,
     pub plane_to_local: Option<Mat3>,
+    pub target_rect: Option<UiRect>,
     parent: Option<ClipChainId>,
     softness: [u32; 2],
     soft_chain: Option<ClipChainId>,
@@ -33,10 +34,17 @@ impl CanvasClip {
         self.push(parent, rect, Some(Mat3::IDENTITY), softness)
     }
 
+    /// Append an axis-aligned clip with exact bounds in the render target as well as its plane.
+    pub fn push_target_rect(&mut self, parent: Option<ClipChainId>, rect: CanvasRect, target_rect: UiRect, softness: [u32; 2]) -> ClipChainId {
+        let id = self.push_plane_rect(parent, rect, softness);
+        self.rects[id.0].target_rect = Some(target_rect);
+        id
+    }
+
     fn push(&mut self, parent: Option<ClipChainId>, rect: CanvasRect, plane_to_local: Option<Mat3>, softness: [u32; 2]) -> ClipChainId {
         let id = ClipChainId(self.rects.len());
         let soft_chain = if softness == [0; 2] { self.soft_chain_id(parent) } else { Some(id) };
-        self.rects.push(ClipRect { rect, plane_to_local, parent, softness, soft_chain });
+        self.rects.push(ClipRect { rect, plane_to_local, target_rect: None, parent, softness, soft_chain });
         id
     }
 
@@ -52,6 +60,13 @@ impl CanvasClip {
 
     pub fn contains(&self, id: Option<ClipChainId>, point: Vec2) -> bool {
         self.chain(id).all(|clip| clip.plane_to_local.is_some_and(|inverse| clip.rect.contains(inverse.transform_point2(point))))
+    }
+
+    pub fn contains_at(&self, id: Option<ClipChainId>, plane: Vec2, target: [f32; 2]) -> bool {
+        self.chain(id).all(|clip| match clip.target_rect {
+            Some(rect) => contains_pixel(rect, target),
+            None => clip.plane_to_local.is_some_and(|inverse| clip.rect.contains(inverse.transform_point2(plane))),
+        })
     }
 
     /// The innermost soft member identifies the paint chain, including across intervening hard clips.
