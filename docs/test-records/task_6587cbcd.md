@@ -18,9 +18,9 @@
 | `cargo check -p me-scene --message-format=short` | 原生运行时和 QuickJS 接线类型检查 | 首次退出 1。基线存在重复导入，共享缓存产物缺少当前源码已有的粒子类型。已移除重复导入，并为旧版粒子记录补齐当前 `ring_buffer` 字段的默认值。复检退出 1，Rapier 0.36.1 使用 `COMPUTE_RIGID_IMPULSES`。已修正，最终接线由场景集成回放编译。 |
 | `cargo test -p me-physics --lib -q ct2_` | CT2-01 至 CT2-09 几何、双侧法线、排序、失效、事件和读操作 | 首次退出 1，缺少 `bevy_ecs` 导入。补齐后运行 8 项，7 通过、1 失败，退出 1。CT2-07 已改用 `despawn_no_free` 和 `spawn_at` 确定性复用索引，复测已提交受管队列 |
 | `cargo test -p me-scene --test contacts_2d_replay -q` | QuickJS 实际场景宿主、回调边界、非法参数及深层冻结 | 退出 1，粒子依赖产物缺少当前源码已导出的 `ParticleScriptEmitResult2D` 和 `ParticleScriptEmitTarget2D`，探针未执行。复测已提交受管队列 |
-| `cargo check -p me-web-player --target wasm32-unknown-unknown --message-format=short` | Web WASM 类型检查 | 受管队列执行中 |
+| `cargo check -p me-web-player --target wasm32-unknown-unknown --message-format=short` | Web WASM 类型检查 | `me-physics`、`me-script`、`me-scene` 类型检查完成。全链路退出 101，`me-ui-bridge` 的 Canvas 模块与类型缺失等 7 项编译错误阻断 Web Player。详见 `wasm-check.txt` |
 
-Node 内存替身另验证了共享包装的 4 种入口组合（原生和 Web 模式各执行 `ctx`、`ME`），退出码 0。覆盖有符号块坐标、Layer 31、非法参数与冻结值。
+`node tmp/docs-artifacts/task_6587cbcd/wrapper-smoke.cjs` 验证了共享包装的 4 种入口组合（原生和 Web 模式各执行 `ctx`、`ME`），退出码 0。覆盖有符号块坐标、Layer 31、非法参数与冻结值。
 
 本地产物为 `tmp/docs-artifacts/task_6587cbcd/static-checks.txt` 、`tmp/docs-artifacts/task_6587cbcd/native-check-initial.txt` 、`tmp/docs-artifacts/task_6587cbcd/native-check-retry.txt` 和 `tmp/docs-artifacts/task_6587cbcd/physics-replay-initial.txt`。
 
