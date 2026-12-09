@@ -189,6 +189,16 @@ def main():
             if any(author.get(k) != v for k, v in expected_author.items()): raise ValueError('author report mismatch')
             if author.get('originalBinding', {}).get('slotId') != 3 or author.get('replacementSlot', {}).get('slotId') != 46 or author.get('replacementSlot', {}).get('oldBindingStatus') != 'Missing slot':
                 raise ValueError('author missing-slot replacement mismatch')
+            expected_rebind = {'slotId': 46, 'transactions': 1, 'method': 'onPointerClick', 'beforeStatus': 'Missing slot',
+                               'status': 'Available', 'order': [46, 1], 'undoStatus': 'Missing slot', 'undoOrder': [3, 1],
+                               'redoStatus': 'Available', 'redoOrder': [46, 1]}
+            if author.get('missingSlotRebind') != expected_rebind:
+                raise ValueError('author missing-slot rebind mismatch')
+            captures = author.get('captures', [])
+            if len(captures) != 4 or {(round(frame['contentWidth']), frame['status']) for frame in captures} != {(width, state) for width in (200, 640) for state in ('available', 'missing')}:
+                raise ValueError('author Inspector capture inventory mismatch')
+            if any(frame.get('focusedMethod') != 'onPointerClick' or not frame.get('focusedPath') or frame.get('focusOverlap') is not False or frame.get('actionsHit') is not True for frame in captures):
+                raise ValueError('author Inspector focus or action mismatch')
             print('author report matches')
         actual = {}
         for side in ('editor', 'player'):
