@@ -16,8 +16,9 @@
 
 - 用例位于 `crates/me-vfx/src/simulation/script_emit_tests.rs`。仅复跑本单用例可执行 `cargo test -q -p me-vfx --lib script_emit_tests`。同包回归命令为 `cargo test -q -p me-vfx --lib`。
 - 同包回归首轮退出码 1，编译报告三处夹具的 `lifetime` 类型错误 `E0308`。修正后复跑退出码 1，60 项通过，唯一失败的 PSE-06 发生在 Bevy 立即复用实体索引的夹具假设。改用仓库已有的批量回收方法。
-- 失败用例复跑命令为 `cargo test -q -p me-vfx --lib pse_06_zero_step_disable_parent_remove_and_despawn`，已进入受管队列。
+- 失败用例复跑 `cargo test -q -p me-vfx --lib pse_06_zero_step_disable_parent_remove_and_despawn` 退出码 0，1 项通过，0 项失败，过滤 60 项。修正仅涉及夹具。两次执行合计覆盖 61 项，同包其余通过项复用上轮结果。
 - `git diff --cached --check` 退出码 0。文档暂存检查仅包含本验证分片。
+- 提交门禁通过。架构检查报告 `simulation.rs` 为 625 行，超过 600 行软上限。
 - 本地验证证据为命令输出。
 
 | 用例 | 定向断言 |
