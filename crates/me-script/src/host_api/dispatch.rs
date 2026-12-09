@@ -21,6 +21,28 @@ pub(super) fn dispatch<'js>(ctx: &Ctx<'js>, current: &RefCell<Option<Invocation>
     };
     let overlay = reload.as_ref().and_then(super::reload::ReloadAccess::overlay);
     let a = a.unwrap_or_else(|| Value::new_undefined(ctx.clone()));
+    if matches!(op, "getSiblingIndex" | "setSiblingIndex") {
+        let target = match canvas_target(ctx, a, None, false, false, "Canvas sibling order") {
+            Ok(target) => target,
+            Err(error) => {
+                if error.is_exception() { ctx.catch(); }
+                None
+            }
+        };
+        let position = target.and_then(|target| snapshot.siblings.get(&target).copied());
+        if op == "getSiblingIndex" {
+            return position.map_or_else(|| Ok(Value::new_null(ctx.clone())), |position| position.index.into_js(ctx));
+        }
+        let write = target.zip(position).zip(b.as_ref().and_then(Value::as_number))
+            .and_then(|((target, position), index)| crate::canvas_sibling_order::MoveSibling::new(target, position, index));
+        let Some(write) = write else { return false.into_js(ctx); };
+        let staged = StagedOp::MoveSibling(write);
+        let mut active = current.borrow_mut();
+        let invocation = active.as_mut().unwrap();
+        invocation.stage_reload_write(Some(&staged)).map_err(|reason| reject(ctx, invocation, op, reason))?;
+        invocation.ops.push(staged);
+        return true.into_js(ctx);
+    }
     if matches!(op, LOCAL_POINT | CONTAINS_POINT | LAYOUT_RECT) {
         let target = canvas_target(ctx, a, None, false, false, "Canvas").unwrap_or_else(|_| { ctx.catch(); None });
         if op == LAYOUT_RECT {
