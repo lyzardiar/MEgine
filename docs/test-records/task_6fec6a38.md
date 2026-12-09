@@ -39,3 +39,10 @@ Web 测试入口编译用时 2 分钟，共享目标下的产物为 `target/wasm
 | --- | --- | --- | --- | --- | --- |
 | A | `(11,7,400,225)` | `1.25` | `(87.25,62.625)` | `(41,-24.5)` | `true` |
 | B | `(36,24,639,351)` | `1.5` | `(150.75,99.375)` | `(56.5,-30.25)` | `true` |
+
+## 后续复核（当前集成树）
+
+- 当前 HEAD `58a80a93df384ff307875bbde42e5bd6eebe6ae5`；本地 `origin/rewrite/v2` 为 `9cda5c9a0a56fa1087538404d0ee47c1d0421b85`。相对上述候选，Cargo.lock、脚本宿主、播放器和坐标回放 Rust 文件均有变化；旧候选与回放不能代表当前版本。
+- 旧候选 `7a01828` 的双端回放复核见 `docs/test-records/subtask_3f84ccef.md`：Web 45 阶段中 4 通过、0 回调中止、41 未执行；夹具在回调之间因实体索引复用假设失败，当前对应断言为 `crates/me-ui-bridge/tests/canvas_script_coordinates.rs:148`。QuickJS 45 阶段均未确认，复投日志只有队列等待，缺少退出码。上述结论仅适用于旧候选。
+- 旧版 Web Player 实际视口回放见 `G:/work/github/MEgine/tmp/docs-artifacts/task_6fec6a38/web-viewport.json`：A 档 CSS 320×180、backing 400×225、DPR 1.25；B 档 CSS 426×234、backing 639×351、DPR 1.5。两档均记录完整指针事件，浏览器退出 0。包与当前候选的一致性未建立。
+- 本次命令 `cargo test -q --locked --offline -p me-ui-bridge --test canvas_script_coordinates` 进入受管队列，等待约 8 分钟仍无编译或回放输出，随后取消，进程退出 1；该退出码不代表测试失败。当前版本 QuickJS 和 Web 各 45 阶段、当前候选的播放器集成均未完成；需队列可用后重跑，Web 使用 wasm-bindgen 0.2.130。未重新构建 Release。
