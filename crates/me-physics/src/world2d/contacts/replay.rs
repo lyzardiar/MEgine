@@ -4,7 +4,7 @@ use crate::{BodyDisplayPose2D, BodyKind, Collider2D, ColliderShape2D, ComputedTi
     reset_physics_2d, sync_bodies_and_colliders_2d};
 use me_app::{App, PhysicsFixedUpdate, Stage, Time};
 use me_base::Vec3;
-use me_ecs::{HierarchyOrder, IntoScheduleConfigs, LocalTransform, Resource, SceneRecordId};
+use me_ecs::{HierarchyOrder, IntoScheduleConfigs, LocalTransform, Resource, SceneRecordId, bevy_ecs};
 
 const SETTINGS: PhysicsSettings2D = PhysicsSettings2D { gravity: [0.0; 2] };
 const BALL: ColliderShape2D = ColliderShape2D::Ball { radius: 1.0 };

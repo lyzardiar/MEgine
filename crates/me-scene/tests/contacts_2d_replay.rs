@@ -1,5 +1,6 @@
-use super::SceneScriptHost;
-use crate::SceneName;
+#![cfg(not(target_arch = "wasm32"))]
+
+use me_scene::{SceneName, SceneScriptHost};
 use me_app::App;
 use me_base::{Vec2, Vec3};
 use me_ecs::{HierarchyOrder, LocalTransform, SceneRecordId};
@@ -14,7 +15,7 @@ impl ScriptSourceLoader for Source {
     fn load(&self, _: Option<me_base::AssetGuid>, path: &str) -> Result<LoadedScriptModule, ScriptError> {
         Ok(LoadedScriptModule {
             module_specifier: path.into(), source_map_v3: None, content_blake3: [1; 32],
-            executable_js: include_str!("contacts_probe.js").into(),
+            executable_js: include_str!("fixtures/ct2_probe.js").into(),
         })
     }
 }

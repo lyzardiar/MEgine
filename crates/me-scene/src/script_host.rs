@@ -20,8 +20,6 @@ mod joints_3d;
 mod virtual_list;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod audio_tests;
-#[cfg(all(test, not(target_arch = "wasm32")))]
-mod contacts_tests;
 
 pub struct SceneScriptHost;
 
