@@ -45,6 +45,7 @@ pub(super) struct JointState {
     entity_to_joints: BTreeMap<JointOwner, JointBinding>,
     joint_to_owner: HashMap<ImpulseJointHandle, JointOwner>,
     diagnostics: HashSet<(JointOwner, JointDiagnostic)>,
+    legacy_blocked_contacts: HashSet<SolidEntityPair>,
     blocked_contacts: HashSet<SolidEntityPair>,
     pub(super) suppressed_overlaps: Vec<ColliderPair>,
 }
@@ -144,8 +145,8 @@ impl PhysicsWorld2D {
     }
 
     /// Insert prepared edges after both Rapier bodies exist, and update retained edges in place.
-    pub(super) fn sync_joints(&mut self, pending: Vec<PendingJoint>, events: &mut PhysicsEvents2D) {
-        if pending.is_empty() && self.joints.blocked_contacts.is_empty() { return; }
+    pub(super) fn sync_joints(&mut self, pending: Vec<PendingJoint>) {
+        if pending.is_empty() && self.joints.legacy_blocked_contacts.is_empty() { return; }
         let mut blocked = HashSet::new();
         for next in pending {
             let (entity, kind) = next.owner;
@@ -170,7 +171,7 @@ impl PhysicsWorld2D {
                 self.wake_joint_bodies([a, b]);
             }
         }
-        self.sync_joint_contacts(blocked, events);
+        self.joints.legacy_blocked_contacts = blocked;
     }
 
     fn wake_joint_bodies(&mut self, bodies: [RigidBodyHandle; 2]) {
@@ -179,7 +180,8 @@ impl PhysicsWorld2D {
         }
     }
 
-    fn sync_joint_contacts(&mut self, blocked: HashSet<SolidEntityPair>, events: &mut PhysicsEvents2D) {
+    pub(super) fn publish_joint_contacts(&mut self, events: &mut PhysicsEvents2D) {
+        let blocked = self.joints.legacy_blocked_contacts.union(&self.relative_joints.blocked_contacts).copied().collect();
         let previously_blocked = std::mem::replace(&mut self.joints.blocked_contacts, blocked);
         let newly_blocked: HashSet<_> = self.joints.blocked_contacts.difference(&previously_blocked).copied().collect();
         if !newly_blocked.is_empty() {

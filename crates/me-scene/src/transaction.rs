@@ -469,7 +469,18 @@ impl TransactionLog {
     pub fn apply(
         &mut self,
         world: &mut World,
+        batch: TransactionBatch,
+    ) -> Result<(u64, Vec<Entity>), TxError> {
+        self.apply_with_follow_up(world, batch, |_| Vec::new())
+    }
+
+    /// Include edits derived from the applied world in the same history entry.
+    /// The callback returns operations and may refresh derived transforms.
+    pub fn apply_with_follow_up(
+        &mut self,
+        world: &mut World,
         mut batch: TransactionBatch,
+        follow_up: impl FnOnce(&mut World) -> Vec<SceneOp>,
     ) -> Result<(u64, Vec<Entity>), TxError> {
         for op in &batch.ops { transient::validate(world, op)?; }
         prefab_transaction::preflight_topology(world, &batch.ops)?;
@@ -480,23 +491,29 @@ impl TransactionLog {
         let mut effects = PatchEffects::new(batch.ops.len(), false);
 
         let mut prefab_replay = Vec::with_capacity(batch.ops.len());
-        for op in &batch.ops {
-            match prefab_transaction::apply_tracked(world, op, &mut spawned_entities, &mut effects, &mut inverse_ops) {
-                Ok(replay) => prefab_replay.push(replay),
-                Err(err) => {
-                    // Atomic rollback of partially applied ops
-                    let remapped = reverse_ops(world, inverse_ops, None);
-                    effects.rollback(world, &remapped);
-                    crate::hierarchy::refresh_group_order(world);
-                    self.rebind_history(&remapped, &restored_stable_ids(world, &remapped));
-                    return Err(err);
-                }
+        let result = (|| {
+            for op in &batch.ops {
+                prefab_replay.push(prefab_transaction::apply_tracked(world, op, &mut spawned_entities, &mut effects, &mut inverse_ops)?);
             }
+            let derived = follow_up(world);
+            for op in &derived { transient::validate(world, op)?; }
+            prefab_transaction::preflight_topology(world, &derived)?;
+            preflight_mixed_patches(world, &derived, false)?;
+            camera_follow_transaction::preflight(world, &derived)?;
+            for op in &derived {
+                prefab_replay.push(prefab_transaction::apply_tracked(world, op, &mut spawned_entities, &mut effects, &mut inverse_ops)?);
+            }
+            batch.ops.extend(derived);
+            Ok(())
+        })();
+        if let Err(err) = result {
+            let remapped = reverse_ops(world, inverse_ops, None);
+            effects.rollback(world, &remapped);
+            crate::hierarchy::refresh_group_order(world);
+            self.rebind_history(&remapped, &restored_stable_ids(world, &remapped));
+            return Err(err);
         }
-
-        if inverse_ops.iter().all(|op| matches!(op, InverseOp::Noop)) {
-            return Ok((NOOP_TRANSACTION_ID, spawned_entities));
-        }
+        if inverse_ops.iter().all(|op| matches!(op, InverseOp::Noop)) { return Ok((NOOP_TRANSACTION_ID, spawned_entities)); }
         for op in &mut batch.ops {
             if let SceneOp::PatchTileCells { edits, .. } = op { edits.retain(|edit| edit.before != edit.after); }
         }
