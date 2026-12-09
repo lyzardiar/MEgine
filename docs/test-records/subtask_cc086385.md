@@ -23,10 +23,10 @@
 | --- | --- |
 | 按字段比对 `git show 7a2642d:crates/me-scene/src/format.rs` 与 `format/legacy/{v57,v69}.rs` | 退出 0，89 个实体字段、6 个场景字段以及快照字段的归档跳过标记一致 |
 | `git diff --check` | 退出 0 |
-| `cargo test -q -p me-scene --test relative_joint_archive --message-format=short` | 已进入共享构建队列 |
-| `cargo test -q -p me-cli --test relative_joint_cook --message-format=short` | 已进入共享构建队列 |
+| `cargo test -q -p me-scene --test relative_joint_archive --message-format=short` | 复测退出 0，3 个通过、0 个失败。覆盖旧 RON 和真实 MSCENE69 解码与重存、场景和 Prefab 往返、引用恢复、数值归一 |
+| `cargo test -q -p me-cli --test relative_joint_cook --message-format=short` | solver 重编译后退出 0，1 个通过、0 个失败。Windows 生产 Cook 保留已提交偏移、实例目标、缺失 ID 和旧档组件 |
 
-定向检查使用 solver 子单 `subtask_2ded5534` 的源码快照。已逐一比较 10 个文件的 Git 对象，与 solver 提交 `5812663e7f40216b2af696c4b7dc9cdc4fb0e9ee` 全部一致。清单在 `tmp/docs-artifacts/subtask_cc086385/solver-snapshot.sha256`。solver 由对应子单独立交付。
+定向检查使用 solver 子单 `subtask_2ded5534` 的源码快照。10 个文件的 Git 对象与 solver 提交 `5812663e7f40216b2af696c4b7dc9cdc4fb0e9ee` 一致。场景测试首次退出 101，共享缓存中的 solver 库缺少相对关节类型。复测在 `crew-build` 队列内执行 `(Get-Item -LiteralPath crates/me-physics/src/lib.rs).LastWriteTimeUtc = [DateTime]::UtcNow` 后运行表中命令，复用共享 `target/`。快照清单保存在 `tmp/docs-artifacts/subtask_cc086385/solver-snapshot.sha256`。两项测试完成后已清理临时源码，solver 由对应子单独立交付。
 
 ## 待批次验证
 
