@@ -46,7 +46,7 @@ pub(crate) struct Session {
     views: HashMap<(AssetGuid, Option<GraphId2D>), View>,
     current_groups: HashMap<AssetGuid, Option<GraphId2D>>,
     edit_view: Option<(AssetGuid, Option<GraphId2D>, View)>,
-    pending: Option<(AnimatorController, String)>,
+    pending: Option<(AnimatorController, Vec<String>)>,
     restore_selection: Option<Selection>,
     source: Option<GraphSource2D>,
     target: Option<GraphTarget2D>,
@@ -59,6 +59,8 @@ pub(crate) struct Session {
 }
 
 impl Session {
+    pub(crate) fn has_preview(&self) -> bool { self.pending.is_some() }
+
     fn clear_link(&mut self) {
         self.source = None;
         self.target = None;
@@ -251,23 +253,33 @@ fn apply(state: &mut EditorState, app: &mut App, candidate: AnimatorController) 
 
 fn preview(state: &mut EditorState, before: &SubStateMachine2D, candidate: AnimatorController) {
     let after = candidate.sub_state_machine_2d.as_ref().unwrap();
-    let removed = before.edges.iter().filter(|edge| !after.edges.iter().any(|other| other.id == edge.id))
-        .map(|edge| format!("#{} → {}", edge.id, entry_name(before, target_entry(edge.target)))).collect::<Vec<_>>().join("、");
+    let removed: Vec<_> = before.edges.iter().filter(|edge| !after.edges.iter().any(|other| other.id == edge.id)).collect();
     let members = before.leaves.len().saturating_sub(after.leaves.len());
     let root = after.root_entry.map_or("空", |target| entry_name(after, target));
-    let defaults = after.groups.iter().filter_map(|group| {
+    let mut summary = vec![format!("移除 {members} 个叶"), format!("根入口 {root}"), format!("清除 {} 条边", removed.len())];
+    for edge in removed {
+        let source = match edge.source {
+            GraphSource2D::Leaf(id) => entry_name(before, GraphEntry2D::Leaf(id)),
+            GraphSource2D::AnyState(_) => "Any State",
+        };
+        let target = entry_name(before, target_entry(edge.target));
+        summary.push(format!("#{}  {source} → {target}", edge.id));
+    }
+    summary.extend(after.groups.iter().filter_map(|group| {
         let previous = before.groups.iter().find(|other| other.id == group.id)?;
-        (previous.default_leaf != group.default_leaf).then(|| format!("{} → {}", group.name,
+        (previous.default_leaf != group.default_leaf).then(|| format!("{} 默认入口 → {}", group.name,
             group.default_leaf.map_or("空", |id| entry_name(after, GraphEntry2D::Leaf(id)))))
-    }).collect::<Vec<_>>().join("、");
+    }));
     let layout = after.leaves.iter().find_map(|leaf| {
         let previous = before.leaves.iter().find(|other| other.id == leaf.id)?;
         if previous.scope == leaf.scope { return None; }
         let position = candidate.states.iter().find(|node| node.name == leaf.state)?.position;
-        Some(format!(" ｜ 位置 ({:.0}, {:.0})", position[0], position[1]))
-    }).unwrap_or_default();
-    let message = format!("移除 {members} 个叶 ｜ 清除边 {} ｜ 根入口 {root} {}{layout}", if removed.is_empty() { "无" } else { &removed }, defaults);
-    state.animator2d.graph.pending = Some((candidate, message));
+        Some(format!("位置 ({:.0}, {:.0})", position[0], position[1]))
+    });
+    summary.extend(layout);
+    doc::blend::clear_focus(state);
+    state.animator2d.blend.scroll.set(0.0);
+    state.animator2d.graph.pending = Some((candidate, summary));
 }
 
 pub(crate) fn command(name: &str, state: &mut EditorState, app: &mut App) -> bool {
@@ -306,6 +318,7 @@ pub(crate) fn command(name: &str, state: &mut EditorState, app: &mut App) -> boo
         state.animator2d.graph.pending = None;
         state.animator2d.graph.clear_link();
         state.animator2d.graph.error = None;
+        doc::blend::clear_focus(state);
         return true;
     }
     let before = candidate.sub_state_machine_2d.clone();
@@ -367,6 +380,7 @@ pub(crate) fn command(name: &str, state: &mut EditorState, app: &mut App) -> boo
             }
             "AnimSSMConfirm" => {
                 let Some((pending, _)) = state.animator2d.graph.pending.take() else { return Ok(()) };
+                doc::blend::clear_focus(state);
                 let after = pending.sub_state_machine_2d.as_ref().unwrap();
                 state.animator2d.graph.restore_selection = selected;
                 if let Some(Selection::Node(node)) = selected {
@@ -466,8 +480,9 @@ pub(crate) fn key(code: winit::keyboard::KeyCode, ctrl: bool, alt: bool, state: 
     use winit::keyboard::KeyCode::*;
     if state.focus_panel != FocusPanel::Animator || state.animator2d.active.is_none() || state.numeric_field.is_some() { return false; }
     match (code, ctrl, alt) {
-        (ArrowUp, false, true) if state.animator2d.graph.group.is_some() && state.open_menu == crate::theme_ext::OpenMenu::None => command("AnimSSMRoot", state, app),
-        (Enter, false, false) => match state.animator2d.graph.selection {
+        (ArrowUp, false, true) if state.animator2d.graph.group.is_some() && state.open_menu == crate::theme_ext::OpenMenu::None
+            && state.animator2d.blend.focus().is_none() && !state.animator2d.graph.has_preview() => command("AnimSSMRoot", state, app),
+        (Enter | NumpadEnter, false, false) if !state.animator2d.graph.has_preview() && state.open_menu == crate::theme_ext::OpenMenu::None => match state.animator2d.graph.selection {
             Some(Selection::Node(GraphEntry2D::GroupEntry(id))) => command(&format!("AnimSSMOpen_{id}"), state, app),
             _ => false,
         },
@@ -480,14 +495,18 @@ pub(crate) fn sidebar(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, 
     let Some(graph) = &ctrl.sub_state_machine_2d else { return };
     let button = |tree: &mut UiTree, id: &str, label: &str| doc::button(tree, state, parent, id, label, pk::TEXT);
     let line = |tree: &mut UiTree, id: &str, label: &str| {
-        let node = kit::text(tree, id, label, 11.0, pk::WARN, FontKind::Sans, Some(w - 20.0));
+        let width = w - 20.0;
+        let height = kit::wrapped_text_height(label, 11.0, FontKind::Sans, width).ceil().max(17.0);
+        let node = tree.spawn(id, me_ui::WidgetKind::Label { text: label.into(), font_size: 11.0 },
+            me_ui::UiStyle { width: Some(width), height: Some(height), flex_shrink: 0.0, text_color: pk::WARN,
+                text_align: me_ui::TextAlign::Left, ..Default::default() });
         tree.add_child(parent, node);
     };
     let session = &state.animator2d.graph;
     let local = scope(state);
     if let Some(error) = &session.error { line(tree, "AnimSSMError", error); }
-    if let Some((_, summary)) = &session.pending {
-        line(tree, "AnimSSMPreview", summary);
+    if !state.is_playing && let Some((_, summary)) = &session.pending {
+        for (index, row) in summary.iter().enumerate() { line(tree, &format!("AnimSSMPreview_{index}"), row); }
         button(tree, "AnimSSMConfirm", "确认");
         button(tree, "AnimSSMCancel", "取消");
         return;
