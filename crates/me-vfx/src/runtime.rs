@@ -8,6 +8,7 @@ use me_ecs::bevy_ecs::system::RunSystemOnce;
 
 use me_physics::PhysicsWorld2D;
 use crate::ParticleSystem2D;
+use crate::script_emit::ScriptEmitQueue;
 use crate::simulation::{EmitterInput2D, InvalidParticleFixedStep2D, ParticleDiagnostic2D, ParticleSimulation2D};
 
 type EmitterQuery<'w, 's> = Query<'w, 's, (Entity, &'static ParticleSystem2D, Option<&'static HierarchyOrder>, &'static WorldTransform)>;
@@ -70,8 +71,10 @@ impl ParticleRuntime2D {
 
 /// Reset and populate the F0 snapshot once the initial hierarchy has propagated.
 pub fn initialize_particle_simulation_2d(world: &mut World) -> Result<(), InvalidParticleFixedStep2D> {
-    reset_particle_simulation_2d(world);
-    let simulation = ParticleSimulation2D::new(world.resource::<Time>().fixed_step_seconds())?;
+    world.remove_resource::<ParticleRuntime2D>();
+    let startup = world.remove_resource::<ScriptEmitQueue>();
+    let mut simulation = ParticleSimulation2D::new(world.resource::<Time>().fixed_step_seconds())?;
+    simulation.script_emit = startup;
     world.insert_resource(ParticleRuntime2D { simulation, reported: HashMap::new(), budget_reported: HashMap::new() });
     sync_particle_simulation_2d(world);
     Ok(())
@@ -87,7 +90,10 @@ pub fn sync_particle_simulation_2d(world: &mut World) {
 }
 
 /// Clear the snapshot on Stop or scene replacement.
-pub fn reset_particle_simulation_2d(world: &mut World) { world.remove_resource::<ParticleRuntime2D>(); }
+pub fn reset_particle_simulation_2d(world: &mut World) {
+    world.remove_resource::<ParticleRuntime2D>();
+    world.remove_resource::<ScriptEmitQueue>();
+}
 
 /// Schedule in FixedUpdate after fixed scripts, physics writeback and hierarchy propagation.
 pub fn particle_fixed_update_2d(runtime: Option<ResMut<ParticleRuntime2D>>, emitters: EmitterQuery, hierarchy: SceneHierarchy, physics: Option<Res<PhysicsWorld2D>>, records: RecordQuery) {
