@@ -1,7 +1,9 @@
-//! Offscreen pixel, lifetime and Frame Debugger probes for the official RT fixtures.
+//! Offscreen pixel, input, lifetime and Frame Debugger probes for the official RT fixtures.
 
 #[path = "runtime_pixels.rs"]
 mod pixels;
+#[path = "runtime_pointer.rs"]
+mod pointer;
 
 use super::{Editor, Result, camera_stack_probe::{game_slot, start_game}, require, write_ron};
 use me_asset::{AssetMeta, ImporterKind, RenderTextureAssetIndex, RenderTextureRef};
@@ -13,6 +15,7 @@ use std::{fs, future::Future, path::Path, task::{Context, Poll, Waker}};
 
 const ROOT: &str = "assets/camera-render-texture";
 const FLAG: &str = "--verify-camera-render-texture-runtime";
+const POINTER_ISOLATION: &str = "RI-06-Pointer-Isolation";
 const FEEDBACK_TRANSITIONS: [&str; 4] = ["S2-2", "S2-3", "S2-4", "S2-5"];
 
 pub(super) fn run_if_requested(args: &[String]) -> Option<Result> {
@@ -20,16 +23,25 @@ pub(super) fn run_if_requested(args: &[String]) -> Option<Result> {
     Some((|| {
         require(args.iter().any(|arg| arg == "--nographics"), format!("{FLAG} requires --nographics"))?;
         let Some([project, state, width, height, out]) = args.get(index + 1..index + 6) else {
-            return Err(format!("expected {FLAG} <project> <state|Pool-And-Replay> <width> <height> <output directory>").into());
+            return Err(format!("expected {FLAG} <project> <state|Pool-And-Replay|RI-06-Pointer-Isolation> <width> <height> <output directory>").into());
         };
         me_base::init_telemetry(false);
-        run(Path::new(project), state, [width.parse()?, height.parse()?], Path::new(out))
+        let size = [width.parse()?, height.parse()?];
+        if state == POINTER_ISOLATION {
+            // The Editor fixture exceeds the default Windows main-thread stack in Debug builds.
+            return std::thread::scope(|scope| {
+                std::thread::Builder::new().name("rt-pointer-isolation".into()).stack_size(16 * 1024 * 1024)
+                    .spawn_scoped(scope, || run(Path::new(project), state, size, Path::new(out)).map_err(|error| error.to_string()))?
+                    .join().map_err(|_| "RI-06 pointer isolation worker panicked")?.map_err(Into::into)
+            });
+        }
+        run(Path::new(project), state, size, Path::new(out))
     })())
 }
 
 pub(crate) fn run(project: &Path, variant: &str, size: [u32; 2], output: &Path) -> Result {
     let suite = match variant {
-        "Pool-And-Replay" => None,
+        "Pool-And-Replay" | POINTER_ISOLATION => None,
         "S1-A" | "S1-B" | "S1-Stop" | "Sprite-Restore" => Some("isolation"),
         "S2-1" | "S2-2" | "S2-3" | "S2-4" | "S2-5" => Some("feedback"),
         _ => return Err(format!("unknown render texture fixture state {variant}").into()),
@@ -40,6 +52,8 @@ pub(crate) fn run(project: &Path, variant: &str, size: [u32; 2], output: &Path) 
     let result = if let Some(suite) = suite {
         pixels::Truth::load(&project.join(ROOT).join("pixel-probes.json"), size)
             .and_then(|truth| run_scoped(&mut Editor::new(gpu.clone(), project), suite, variant, size, &truth, output))
+    } else if variant == POINTER_ISOLATION {
+        pointer::verify(&mut Editor::new(gpu.clone(), project), size, output)
     } else {
         verify_pool_and_replay(&mut Editor::new(gpu.clone(), project), size, output)
     };
