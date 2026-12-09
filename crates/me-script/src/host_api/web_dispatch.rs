@@ -5,7 +5,7 @@ mod components;
 use super::{HostBridge, LOGS_PER_FRAME, MAX_TEXT_BYTES, staging::{EntitySnapshot, Snapshot, StagedOp}, truncate_utf8};
 use crate::{CanvasGroupWrite, ScriptLogLevel, web_vm::HostCall};
 use crate::web_value::*;
-use crate::canvas_coordinates::{CONTAINS_POINT, FLUSH_LAYOUT, LAYOUT_RECT, LOCAL_POINT};
+use crate::canvas_coordinates::{CONTAINS_POINT, FLUSH_LAYOUT, GET_SCROLL, LAYOUT_RECT, LOCAL_POINT, SET_SCROLL};
 use js_sys::Array;
 use me_ecs::{Entity, LocalTransform};
 use wasm_bindgen::{JsValue, closure::Closure};
@@ -24,6 +24,20 @@ pub(crate) fn bridge(host: &HostBridge) -> Closure<HostCall> {
                 .ok_or_else(|| type_error("script host API requires an active callback"))?;
             (invocation.entity, invocation.snapshot.clone())
         };
+        if matches!(op.as_str(), GET_SCROLL | SET_SCROLL) {
+            let target = (|| {
+                let world = crate::physics_3d::SCRIPT_ENTITY_WORLD.get()?;
+                if get(&target, "__meWorld").ok()?.as_string()?.parse::<usize>().ok()? != world { return None; }
+                parse_entity(&target, None).ok().flatten()
+            })();
+            let mut active = current.borrow_mut();
+            let invocation = active.as_mut().expect("active script invocation");
+            if op == SET_SCROLL {
+                let position = value.as_f64().zip(notify.as_f64()).map(|(x, y)| [x, y]);
+                return Ok(invocation.stage_scroll_rect(&raycast_scope, target, position).into());
+            }
+            return Ok(invocation.scroll_rect(&raycast_scope, target).map_or(JsValue::NULL, |(_, [x, y])| Array::of2(&x.into(), &y.into()).into()));
+        }
         if matches!(op.as_str(), LOCAL_POINT | CONTAINS_POINT | LAYOUT_RECT) {
             let target = parse_entity(&target, None).ok().flatten();
             if op == LAYOUT_RECT {
