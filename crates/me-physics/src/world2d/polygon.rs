@@ -295,6 +295,7 @@ impl PhysicsWorld2D {
                 let other_type = body_type(other);
                 if !collider.active_collision_types().test(collider_type, other_type) && !other.active_collision_types().test(collider_type, other_type) { continue; }
                 let pair = pair_key(handle, other_handle);
+                if self.ignored_collisions.handles.contains(&pair) { continue; }
                 if pair.0 != handle && other.is_sensor() { continue; }
                 let intersects = if let Some((edge, edge_collider, probe)) = self.edge_colliders.get(&handle).map(|edge| (edge, collider, other))
                     .or_else(|| self.edge_colliders.get(&other_handle).map(|edge| (edge, other, collider)))

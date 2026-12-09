@@ -20,6 +20,8 @@ mod joints_3d;
 mod virtual_list;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod audio_tests;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod ignore_collision_tests;
 
 pub struct SceneScriptHost;
 
@@ -113,6 +115,14 @@ mod tests {
 }
 
 impl ScriptHostAdapter for SceneScriptHost {
+    fn get_collider_ref_2d(&self, world: &World, entity: Entity) -> Option<String> {
+        Some(world.get_resource::<PhysicsWorld2D>()?.get_collider_ref_2d(world, entity)?.to_token())
+    }
+
+    fn ignore_collision_2d(&self, world: &World, a: &str, b: &str, ignore: bool) -> bool {
+        let (Some(a), Some(b)) = (me_physics::ColliderRef2D::from_token(a), me_physics::ColliderRef2D::from_token(b)) else { return false; };
+        world.get_resource::<PhysicsWorld2D>().is_some_and(|physics| physics.ignore_collision_2d(world, a, b, ignore))
+    }
     fn navigation_mesh(&self, world: &World) -> Option<std::sync::Arc<me_nav::NavMesh3D>> {
         world.get_resource::<crate::NavMeshRegistry3D>()?.loaded_mesh.clone()
     }

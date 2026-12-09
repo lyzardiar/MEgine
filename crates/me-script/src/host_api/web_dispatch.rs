@@ -24,6 +24,18 @@ pub(crate) fn bridge(host: &HostBridge) -> Closure<HostCall> {
                 .ok_or_else(|| type_error("script host API requires an active callback"))?;
             (invocation.entity, invocation.snapshot.clone())
         };
+        if op == "getColliderRef2D" {
+            let lo = number(&target)? as u32;
+            let hi = number(&value)? as u32;
+            let entity = Entity::try_from_bits(u64::from(lo) | (u64::from(hi) << 32)).ok_or_else(|| type_error("expected an EntityId"))?;
+            let id = raycast_scope.read(|world, adapter| adapter.get_collider_ref_2d(world, entity)).flatten();
+            return Ok(id.map_or(JsValue::NULL, JsValue::from));
+        }
+        if op == "ignoreCollision2D" {
+            let [a, b] = [string(&target)?, string(&value)?];
+            let ignore = boolean(&notify)?;
+            return Ok(raycast_scope.read(|world, adapter| adapter.ignore_collision_2d(world, &a, &b, ignore)).unwrap_or(false).into());
+        }
         if matches!(op.as_str(), LOCAL_POINT | CONTAINS_POINT | LAYOUT_RECT) {
             let target = parse_entity(&target, None).ok().flatten();
             if op == LAYOUT_RECT {

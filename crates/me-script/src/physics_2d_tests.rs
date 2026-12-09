@@ -99,3 +99,60 @@ fn capsule_cast_2d_sdk_requires_the_axis_on_the_shared_host_api() {
     assert!(host.contains("capsuleCast2D(origin: Readonly<ScriptVec2>, size: Readonly<ScriptVec2>, axis: CapsuleAxis2D, angleDegrees: number, direction: Readonly<ScriptVec2>, maxDistance: number, options?: ScriptBoxCastOptions2D): ScriptBoxCastHit2D | null;"));
     assert!(sdk.contains("const ME: ScriptHostApi;"));
 }
+
+#[test]
+fn ic2_quickjs_host_dispatch() {
+    use std::sync::{Arc, Mutex};
+
+    #[derive(Clone, Default)]
+    struct ColliderAdapter(Arc<Mutex<Vec<(u64, u64, bool)>>>);
+
+    impl ScriptHostAdapter for ColliderAdapter {
+        fn entity_name<'w>(&self, world: &'w World, entity: Entity) -> Option<&'w str> { Some(world.get::<TestScene>(entity)?.name) }
+
+        fn get_collider_ref_2d(&self, world: &World, entity: Entity) -> Option<String> {
+            world.get_entity(entity).ok().map(|_| entity.to_bits().to_string())
+        }
+
+        fn ignore_collision_2d(&self, _: &World, a: &str, b: &str, ignore: bool) -> bool {
+            let a = a.parse().unwrap();
+            let b = b.parse().unwrap();
+            self.0.lock().unwrap().push((a, b, ignore));
+            a != b
+        }
+    }
+
+    let project = Project::new();
+    project.write("assets/ic2.js", r#"
+        export default {
+            onAwake(ctx) {
+                this.a = ctx.getColliderRef2D(ctx.entity);
+                this.b = ME.getColliderRef2D(ME.findEntityByName("B"));
+                if (!this.a || !this.b || !Object.isFrozen(this.a) || Object.keys(this.a).length) throw Error("reference shape");
+            },
+            onCanvasClick(ctx) {
+                const rejects = [
+                    () => ME.ignoreCollision2D({...this.a}, this.b),
+                    () => ctx.ignoreCollision2D(this.a, this.b, 1),
+                    () => ME.getColliderRef2D({lo: -1, hi: 0})
+                ];
+                for (const invalid of rejects) {
+                    let caught = false;
+                    try { invalid(); } catch (error) { caught = error instanceof TypeError; }
+                    if (!caught) throw Error("TypeError expected");
+                }
+                if (!ctx.ignoreCollision2D(this.a, this.b) || !ME.ignoreCollision2D(this.b, this.a, false)) throw Error("pair request");
+                if (ME.ignoreCollision2D(this.a, ctx.getColliderRef2D(ctx.entity)) !== false) throw Error("self pair");
+                ctx.log.info("IC2");
+            }
+        };
+    "#);
+    let mut app = app();
+    let a = app.world.spawn((LocalTransform::IDENTITY, ScriptComponents::from_slots(vec![slot(1, "assets/ic2.js")], 2))).id();
+    let b = app.world.spawn(TestScene::new("B", 1)).id();
+    let adapter = ColliderAdapter::default();
+    begin_play_session(&mut app.world, ScriptSessionOptions::editor(project.root(), None).with_adapter(adapter.clone())).unwrap();
+    call_canvas_entity_click(&mut app.world, a, 1);
+    assert_eq!(trace(&mut app.world), ["IC2"]);
+    assert_eq!(*adapter.0.lock().unwrap(), [(a.to_bits(), b.to_bits(), true), (b.to_bits(), a.to_bits(), false), (a.to_bits(), a.to_bits(), true)]);
+}
