@@ -46,3 +46,11 @@ Web 测试入口编译用时 2 分钟，共享目标下的产物为 `target/wasm
 - 旧候选 `7a01828` 的双端回放复核见 `docs/test-records/subtask_3f84ccef.md`：Web 45 阶段中 4 通过、0 回调中止、41 未执行；夹具在回调之间因实体索引复用假设失败，当前对应断言为 `crates/me-ui-bridge/tests/canvas_script_coordinates.rs:148`。QuickJS 45 阶段均未确认，复投日志只有队列等待，缺少退出码。上述结论仅适用于旧候选。
 - 旧版 Web Player 实际视口回放见 `G:/work/github/MEgine/tmp/docs-artifacts/task_6fec6a38/web-viewport.json`：A 档 CSS 320×180、backing 400×225、DPR 1.25；B 档 CSS 426×234、backing 639×351、DPR 1.5。两档均记录完整指针事件，浏览器退出 0。包与当前候选的一致性未建立。
 - 本次命令 `cargo test -q --locked --offline -p me-ui-bridge --test canvas_script_coordinates` 进入受管队列，等待约 8 分钟仍无编译或回放输出，随后取消，进程退出 1；该退出码不代表测试失败。当前版本 QuickJS 和 Web 各 45 阶段、当前候选的播放器集成均未完成；需队列可用后重跑，Web 使用 wasm-bindgen 0.2.130。未重新构建 Release。
+
+## 返工复测（2026-12-10）
+
+- 测试提交 `324d93844fd76a68f248e6b941986e0c0927580d`；其代码及锁文件与本地 `origin/rewrite/v2` 的 `9cda5c9a0a56fa1087538404d0ee47c1d0421b85` 一致。扫描共享候选的提交与当前 `Cargo.toml`、`Cargo.lock`、`crates/`，无完全匹配项，未复用旧版本冒充当前候选。
+- QuickJS：`cargo test -q --locked --offline -p me-ui-bridge --test canvas_script_coordinates -- --nocapture`，受管命令退出 1，编译阶段报 E0252：`crates/me-script/src/physics_3d.rs:1` 与 `:4` 重复导入 `ScriptHostAdapter`。回放未启动，45 阶段均未执行。
+- Web：`cargo test --locked --offline -p me-ui-bridge --test canvas_script_coordinates --target wasm32-unknown-unknown --no-run --message-format=json`，退出 101。除上述 E0252 外，`crates/me-script/src/host_api/particle_emit.rs:4`、`host_api.rs:47`、`host_api/staging.rs:131` 引用的粒子脚本类型无法解析，共 11 条错误。回放未启动，45 阶段均未执行，故未进入 wasm-bindgen 0.2.130 阶段。诊断证据 `G:/work/github/MEgine/tmp/docs-artifacts/task_6fec6a38/current/wasm-cargo.jsonl` 和 `wasm-build.log`。
+- 当前 Release：`cargo build --release --locked --offline -p me-editor -p me-player -p me-cli --bins --message-format=short`，退出 101，同样因 `physics_3d.rs:4` 的 E0252 失败。日志 `G:/work/github/MEgine/tmp/docs-artifacts/task_6fec6a38/current/release-build.log`。未生成或冻结当前候选，当前版本原生和 Web Player 实际视口验收未执行。
+- 判定：本批不放行。修复上述编译错误后，重跑两端 45 阶段并重新构建或复用匹配候选，补测原生视口及 Web CSS、backing 和 DPR 变化；旧候选的结果仅作历史参考。
