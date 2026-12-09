@@ -222,7 +222,8 @@ mod tests {
             begin_play_session(&mut app.world, options).unwrap();
             assert_eq!(logs(&mut app.world), ["awake0:null"]);
             initialize_particle_simulation_2d(&mut app.world).unwrap();
-            app.tick(0.375);
+            app.world.resource_mut::<Time>().fixed_accumulator = 0.125;
+            app.tick(0.25);
             assert_eq!(logs(&mut app.world), ["fixed1:0,1,0", "collision1:2,1,0", "fixed2:2,1,0", "enter2:2,1,0", "fixed3:2,1,0", "exit3:0,0,0", "frame3:0,0,0"]);
             app.tick(0.0);
             assert_eq!(logs(&mut app.world), ["frame3:0,0,0"]);

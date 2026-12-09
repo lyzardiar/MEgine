@@ -46,7 +46,8 @@ fn pst_native_cooked_scene_replays_particle_state() {
     app.world.resource_mut::<Time>().fixed_dt = 0.125;
     begin_player_session(&mut app, root, None).unwrap();
     app.tick(0.0);
-    app.tick(0.375);
+    app.world.resource_mut::<Time>().fixed_accumulator = 0.125;
+    app.tick(0.25);
     app.tick(0.0);
     let logs: Vec<_> = app.world.non_send_mut::<ScriptHost>().drain_logs().into_iter().map(|log| log.message).collect();
     assert_eq!(logs, ["awake:null", "frame:0,1,0", "fixed:0,1,0", "fixed:2,1,0", "fixed:2,1,0", "frame:0,0,0", "frame:0,0,0"]);

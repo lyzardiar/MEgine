@@ -196,7 +196,9 @@ fn pst_04_clear_stop_and_restart() {
 #[cfg_attr(not(target_arch = "wasm32"), test)]
 fn pst_05_multistep_and_pst_07_session_reset() {
     let mut replay = Replay::new(burst(false));
-    replay.tick(0.375, &["fixed1:0,1,0", "fixed2:2,1,0", "fixed3:2,1,0", "frame3:0,0,0"]);
+    // Carry one pending step into the frame because Time caps frame deltas at 0.25 s.
+    replay.app.world.resource_mut::<Time>().fixed_accumulator = 0.125;
+    replay.tick(0.25, &["fixed1:0,1,0", "fixed2:2,1,0", "fixed3:2,1,0", "frame3:0,0,0"]);
     replay.tick(0.0, &["frame3:0,0,0"]);
     reset_particle_simulation_2d(&mut replay.app.world);
     replay.probe("null");
@@ -243,7 +245,8 @@ fn pst_08_manual_and_retained_particles() {
             ParticleColorKey { t: 1.0, value: [0.0; 4] }], ..burst(false) });
     retained.probe("0,1,0");
     retained.tick(0.125, &["fixed1:0,1,0", "frame1:1,1,0"]);
-    retained.tick(0.375, &["fixed2:1,1,0", "fixed3:1,1,0", "fixed4:1,1,0", "frame4:1,1,0"]);
+    retained.tick(0.25, &["fixed2:1,1,0", "fixed3:1,1,0", "frame3:1,1,0"]);
+    retained.tick(0.125, &["fixed4:1,1,0", "frame4:1,1,0"]);
     retained.control(ParticleSimulation2D::clear_emitter);
     retained.probe("0,1,0");
     retained.tick(0.125, &["fixed5:0,1,0", "frame5:0,0,0"]);
