@@ -15,7 +15,13 @@ pub(super) fn dispatch(args: &[String]) -> bool {
     let result = (|| -> VerifyResult {
         if !args.iter().any(|arg| arg == "--nographics") { return Err("Canvas sibling order verification requires --nographics".into()); }
         let root = args.get(index + 1).filter(|arg| !arg.starts_with("--")).ok_or("Canvas sibling order verification requires a fixture project")?;
-        verify(&std::path::absolute(root)?)
+        let root = std::path::absolute(root)?;
+        std::thread::scope(|scope| {
+            let worker = std::thread::Builder::new().name("canvas-sibling-order-verification".into()).stack_size(8 * 1024 * 1024);
+            let job = worker.spawn_scoped(scope, || verify(&root).map_err(|error| error.to_string()))?;
+            job.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic))?;
+            Ok(())
+        })
     })();
     if let Err(error) = result {
         eprintln!("Canvas sibling order: {error}");

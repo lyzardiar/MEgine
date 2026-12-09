@@ -45,17 +45,19 @@ cargo run -q --locked -p me-editor -- --nographics --verify-canvas-sibling-order
 | `node --check <两个新增的 .mjs 文件>` | 两个文件均退出 `0` |
 | Node 加载 `crates/me-script/src/host_api.js` 并检查 SDK 声明 | 两个方法仅在 `ctx` 上发布。转发保留回调令牌、目标和值。退出 `0` |
 | `cargo check -p me-ui-bridge --message-format=short` | 退出 `0`。`canvas_virtual_list_script.rs` 有一条未使用导入告警 |
-| `cargo run -q --locked -p me-ui-bridge --example canvas_sibling_order_replay` | 首轮编译退出 `1`，已改用 `non_send_mut`。下一轮到达 CSO-09 后退出 `101`，夹具已改为显式复用实体槽位。随后队列复跑引用了旧的 `me-script` 产物，因 `E0407` 退出 `1` |
-| `cargo build -q --locked -p me-ui-bridge --example canvas_sibling_order_replay --target wasm32-unknown-unknown` | 修正版退出 `0`。旧版绑定生成退出 `0`，随后 Node 回放在 CSO-09 实体索引断言处退出 `1`。修正版绑定和回放待回执 |
+| `cargo run -q --locked -p me-ui-bridge --example canvas_sibling_order_replay` | 退出 `0`。QuickJS 通过 CSO-01～12，含 49 个绘制流像素采样 |
+| `cargo build -q --locked -p me-ui-bridge --example canvas_sibling_order_replay --target wasm32-unknown-unknown` | 退出 `0` |
+| `crew-build -- $bindgen …` 和 `node scripts/replay-canvas-sibling-order-web.mjs …` | 分别退出 `0`。Web 通过同一夹具的 CSO-01～12，含 49 个绘制流像素采样 |
 | `cargo test -q --locked -p me-script canvas_sibling_order_drops_removed_or_reparented_targets_and_reclamps_remaining_writes` | 退出 `0`。CSO-13 通过 1 项，失败 0 项 |
 | `cargo check --locked -p me-editor -p me-player --message-format=short` | 退出 `0` |
 | QuickJS 夹具导出 `--write-project` | 退出 `0`。场景、脚本和 Player 输入文件写入 `tmp/docs-artifacts/task_e4bd92aa/project/` |
 | Player 离屏 `--headless-capture` | 退出 `0`。CSO-01、06、02 通过。`(80,80)` 的 GPU 像素依次为蓝、红、红。A/B 的累计 Click 次数依次为 `0/1`、`0/1`、`1/1` |
+| Editor `--nographics --verify-canvas-sibling-order` | 首轮 Debug 主线程栈溢出，退出 `-1073741571`（`0xC00000FD`）。验证入口已沿用其他 Canvas 验证的 8 MiB 工作线程，复跑待回执 |
 
-## 待批次验证与风险
+## 回放证据与待验证范围
 
-- QuickJS、Web 各回放 CSO-01～12，每端检查 49 个绘制流像素采样。CSO-13 验证提交时删除、换父和重新钳制。
-- Editor 检查 CSO-08 的父引用、稀疏键、Undo／Redo 历史、dirty、场景散列和重新 Play 的 Click。
-- 重点风险为同一宿主帧中的连续输入、布局驱动的槽位计算及 Stop 后旧捕获的清理。证据目录为 `tmp/docs-artifacts/task_e4bd92aa/`。
-- Player 离屏产物为 `tmp/docs-artifacts/task_e4bd92aa/player.png`（320×200，SHA-256 `e283202e8c89d8df54818202c6d0e50e7a6e1299f1191cfae4aecdb17114509a`）。生成场景缺少可选导入 sidecar，Player 记录 `SceneMetaMissing` 后完成所有检查点。
-- 共享目标目录若报告 `ScriptHostAdapter::is_canvas` 缺失，在持有受管队列票据的 PowerShell 脚本中刷新本任务改动源码的修改时间，再顺序运行定向命令。该操作保留共享增量缓存。本机复跑脚本为 `tmp/docs-artifacts/task_e4bd92aa/replay-managed.ps1`。
+- 证据目录为 `tmp/docs-artifacts/task_e4bd92aa/`。双端输出见 `quickjs.log`、`web.log`。Web 回放 Wasm 的 SHA-256 为 `6a9d1c19d9190f098f3a496458b2e12033775ae8038900375d43036c026c9f45`。
+- Player 产物 `player.png` 为 320×200，SHA-256 为 `e283202e8c89d8df54818202c6d0e50e7a6e1299f1191cfae4aecdb17114509a`。生成的临时场景触发 `SceneMetaMissing` 告警，三个检查点及抓帧均完成。
+- 首轮 QuickJS 编译的非 Send 资源访问方法修正为 `non_send_mut`。CSO-09 改用 `try_despawn_no_free` 和 `spawn_at` 显式复用同一实体槽位，覆盖旧代次拒绝。
+- 一次 QuickJS 复跑引用共享目录的旧 `me-script` 产物，因 `E0407` 退出 `1`。本机脚本 `replay-managed.ps1` 在持有受管队列票据后刷新本任务源码修改时间，再顺序执行定向命令。
+- Editor CSO-08 无头检查待回执。整库回归按测试批次执行。
