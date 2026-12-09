@@ -266,6 +266,8 @@ export type VirtualRowControl = VirtualRowSnapshot & Readonly<{ controlEntity: E
 export type VirtualRowClick = VirtualRowControl & Readonly<{ clickCount: number }>;
 export type VirtualRowValueChanged = VirtualRowControl & Readonly<{ value: boolean | number | string; optionText?: string }>;
 
+export type ParticleEmitResult2D = "NoOp" | "Unavailable" | "TargetMissing" | "UnsupportedBackend" | "Inactive" | "QueueFull" | "Queued";
+
 export interface ScriptHostApi {
   resizeRenderTexture(rt: string | ScriptAssetRef | EntityId, width: number, height: number): void;
   getRenderTextureSize(rt?: string | ScriptAssetRef | EntityId): readonly [number, number] | null;
@@ -426,6 +428,11 @@ export interface AnimationEventContext {
   readonly playerEntityId: EntityId;
 }
 export type AnimationEventHandler = (param: AnimationEventParam, eventCtx: AnimationEventContext, ctx: ScriptContext) => void;
+export interface ScriptGlobalHostApi extends ScriptHostApi {
+  /** Queue a count on an explicit target for the next eligible fixed step. */
+  emitParticles2D(target: EntityId, count: number): ParticleEmitResult2D;
+}
+
 export interface ScriptContext extends ScriptHostApi {
   setDestination(goal: ScriptVec3, options?: ScriptNavQueryOptions3D): void;
   setDestination(target: EntityId | null, goal: ScriptVec3, options?: ScriptNavQueryOptions3D): void;
@@ -529,9 +536,9 @@ export type BehaviourModule<F extends Record<string, ScriptFieldSchema> = Record
   onDestroy?(ctx: ScriptContext): void;
 } & ThisType<{[K in keyof F]: ScriptFieldTypes[F[K]["type"]]} & Record<string, unknown>>;
 declare global {
-  const ME: ScriptHostApi;
+  const ME: ScriptGlobalHostApi;
   const Localization: ScriptLocalization;
-  const me: ScriptHostApi;
+  const me: ScriptGlobalHostApi;
 }
 
 export type CanvasDragPhase = "BeginDrag" | "Drag" | "EndDrag" | "DragCancel" | "DropEnter" | "DropOver" | "DropExit" | "Drop";
