@@ -80,6 +80,7 @@ mod headless_composite_collider_2d;
 mod headless_area_force_2d;
 mod headless_surface_effector_2d;
 mod headless_box_cast_2d;
+mod headless_capsule_cast_2d;
 mod headless_joints_3d;
 mod headless_prefab_overrides;
 mod headless_particles_2d;
@@ -740,6 +741,10 @@ fn main() {
     }
     if let Some(result) = me_scene::box_cast_2d_probe::run_if_requested(&args_os, headless_box_cast_2d::run) {
         if let Err(error) = result { eprintln!("Box Cast 2D verification failed: {error}"); std::process::exit(1); }
+        return;
+    }
+    if let Some(result) = me_scene::capsule_cast_2d_probe::run_if_requested(&args_os, headless_capsule_cast_2d::run) {
+        if let Err(error) = result { eprintln!("Capsule Cast 2D verification failed: {error}"); std::process::exit(1); }
         return;
     }
     let args: Vec<_> = args_os.iter().map(|arg| arg.to_string_lossy().into_owned()).collect();
