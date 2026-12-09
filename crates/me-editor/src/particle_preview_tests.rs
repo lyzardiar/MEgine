@@ -640,3 +640,34 @@ fn flipbook_details_truncates_in_painter_order() {
     assert!(text.starts_with("Frames (Youngest→Oldest): ["));
     assert!(text.ends_with(&format!("{values},+4]")));
 }
+
+#[test]
+fn prewarm_scene_preview_restarts_scrubs_and_survives_game_play() {
+    let config = me_scene::particle_prewarm_evidence::fixture();
+    let (mut state, mut app, _, now) = fixture(config);
+    app.world.resource_mut::<Time>().fixed_dt = me_scene::particle_prewarm_evidence::DT;
+    sync(&mut state, &mut app, now);
+    let samples = |preview: &ParticlePreview| preview.motion_samples().into_iter().map(|p| (p.ordinal, p.age_ticks)).collect::<Vec<_>>();
+    let preview = &mut state.particle_preview;
+    assert_eq!(preview.prewarm_steps(), None);
+    preview.toggle(no_seed);
+    assert_eq!((preview.frame(), preview.prewarm_steps(), preview.seed()), (0, Some(4), Some(7)));
+    let f0 = [(2, 2), (3, 1), (4, 1), (5, 0)];
+    let f1 = [(3, 2), (4, 2), (5, 1), (6, 0), (7, 0)];
+    assert_eq!(samples(preview), f0);
+    preview.step(no_seed);
+    assert_eq!(samples(preview), f1);
+    preview.restart();
+    assert_eq!((preview.playback(), preview.frame(), preview.seed()), (Playback::Paused, 0, Some(7)));
+    assert_eq!(samples(preview), f0);
+    preview.seek_completed(1);
+    resolve_seek(preview);
+    assert_eq!(samples(preview), f1);
+    state.enter_play_mode(&mut app);
+    assert_eq!(state.particle_preview.playback(), Playback::Suspended);
+    state.exit_play_mode(&mut app);
+    sync(&mut state, &mut app, now);
+    let preview = &state.particle_preview;
+    assert_eq!((preview.playback(), preview.frame(), preview.prewarm_steps(), preview.seed()), (Playback::Paused, 1, Some(4), Some(7)));
+    assert_eq!(samples(preview), f1);
+}

@@ -1,3 +1,4 @@
+use crate::ScriptHostAdapter;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::host_api::{array, entity_object, finite_vector, parse_target};
 use crate::ScriptHostAdapter;

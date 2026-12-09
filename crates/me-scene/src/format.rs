@@ -69,6 +69,7 @@ pub(crate) mod font;
 #[cfg(test)]
 mod font_tests;
 mod legacy;
+pub(crate) use legacy::encode_ppw_v70;
 mod joints_2d;
 mod joints_3d;
 #[cfg(test)]

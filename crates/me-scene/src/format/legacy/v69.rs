@@ -4,8 +4,8 @@ use super::v62::decode_scene_layout;
 use crate::format::*;
 
 macro_rules! raw_image_scene {
-    ($particle:ty, $entity:ident, $scene:ident $(, $extra:ident: $ty:ty)*) => {
-        archived_scene!(@particle [Collider2D] [$particle] $entity, $scene, SerializedUiImage, SerializedAudioListener, row, row.camera_target_texture, row.ui_virtual_list, row.ui_drag_source, row.ui_drop_zone, row.line_renderer_2d, row.sprite_ik_2d,
+    ($particle:ty, $(#[$entity_attr:meta])* $entity:ident, $(#[$scene_attr:meta])* $scene:ident $(, $extra:ident: $ty:ty)*) => {
+        archived_scene!(@particle [Collider2D] [$particle] $(#[$entity_attr])* $entity, $(#[$scene_attr])* $scene, SerializedUiImage, SerializedAudioListener, row, row.camera_target_texture, row.ui_virtual_list, row.ui_drag_source, row.ui_drop_zone, row.line_renderer_2d, row.sprite_ik_2d,
             camera_target_texture: Option<crate::CameraTargetTexture>,
             ui_drag_source: Option<crate::SerializedUiDragSource>,
             ui_drop_zone: Option<crate::SerializedUiDropZone>,
@@ -21,10 +21,25 @@ macro_rules! raw_image_scene {
 }
 
 raw_image_scene!(super::particle_v69::ParticleV69, EntityV69, SceneV69);
-raw_image_scene!(SerializedParticleSystem2D, RingEntityV70, RingSceneV70);
+raw_image_scene!(super::particle_v71::ParticleV71, #[cfg_attr(not(test), derive(Default, rkyv::Serialize))] RingEntityV70,
+    #[cfg_attr(not(test), derive(rkyv::Serialize))] RingSceneV70);
 raw_image_scene!(super::particle_v69::ParticleV69, ForceEntityV70, ForceSceneV70, constant_force_2d: Option<ConstantForce2D>);
 
-raw_image_scene!(SerializedParticleSystem2D, EntityV71, SceneV71, constant_force_2d: Option<ConstantForce2D>);
+raw_image_scene!(super::particle_v71::ParticleV71, EntityV71, SceneV71, constant_force_2d: Option<ConstantForce2D>);
+
+/// Write the pre-Prewarm ring-buffer layout for the shared replay only.
+pub(crate) fn encode_ppw_v70(scene: SceneAsset) -> Result<Vec<u8>, SceneFormatError> {
+    let entities = scene.entities.into_iter().map(|row| RingEntityV70 {
+        stable_id: row.stable_id, name: row.name, active: row.active, translation: row.translation, rotation: row.rotation, scale: row.scale,
+        camera: row.camera, particle_system_2d: row.particle_system_2d.map(Into::into), ..Default::default()
+    }).collect();
+    let legacy = RingSceneV70 { schema_version: 70, name: scene.name, physics_2d: scene.physics_2d, physics_3d: scene.physics_3d,
+        audio_startup_snapshot: None, entities };
+    let payload = rkyv::to_bytes::<rkyv::rancor::Error>(&legacy).map_err(|err| SceneFormatError::Binary(err.to_string()))?;
+    let mut bytes = b"MSCENE70".to_vec();
+    bytes.extend_from_slice(&payload);
+    Ok(bytes)
+}
 
 pub(in crate::format) fn decode_bin_v71(payload: &[u8]) -> Result<SceneAsset, SceneFormatError> {
     decode_scene_layout!(payload, 71, ArchivedSceneV71, SceneV71, navmesh_surface_3d, nav_agent_3d, ui_event_trigger, surface_effector_2d, ui_raw_image, constant_force_2d);
@@ -64,7 +79,7 @@ const _: () = assert!(
 );
 
 #[test]
-fn mscene70_migrates_both_parent_layouts() {
+fn prewarm_mscene70_migrates_both_parent_layouts() {
     fn decode(payload: &[u8]) -> SceneAsset {
         let mut bytes = b"MSCENE70".to_vec();
         bytes.extend_from_slice(payload);
@@ -79,9 +94,23 @@ fn mscene70_migrates_both_parent_layouts() {
 
     let ring_buffer = me_vfx::ParticleRingBuffer2D::PauseUntilReplaced;
     let particle = SerializedParticleSystem2D { ring_buffer, ..Default::default() };
-    let ring_scene = RingSceneV70 { schema_version: 70, entities: vec![RingEntityV70 { stable_id: 2, particle_system_2d: Some(particle), ..Default::default() }], ..Default::default() };
+    let ring_scene = RingSceneV70 { schema_version: 70, entities: vec![RingEntityV70 { stable_id: 2, particle_system_2d: Some(particle.clone().into()), ..Default::default() }], ..Default::default() };
     let ring_scene = decode(&rkyv::to_bytes::<rkyv::rancor::Error>(&ring_scene).unwrap());
     assert_eq!(ring_scene.schema_version, SCENE_SCHEMA_VERSION);
-    assert_eq!(ring_scene.entities[0].particle_system_2d.as_ref().unwrap().ring_buffer, ring_buffer);
+    assert_eq!(ring_scene.entities[0].particle_system_2d, Some(particle));
     assert!(ring_scene.entities[0].constant_force_2d.is_none());
+}
+
+#[test]
+fn prewarm_mscene71_migrates_particle_and_constant_force() {
+    let particle = SerializedParticleSystem2D { ring_buffer: me_vfx::ParticleRingBuffer2D::PauseUntilReplaced, trigger_only: true, ..Default::default() };
+    let force = ConstantForce2D { world_force: [2.0, -3.0], ..Default::default() };
+    let old = SceneV71 { schema_version: 71, entities: vec![EntityV71 { stable_id: 1, particle_system_2d: Some(particle.clone().into()),
+        constant_force_2d: Some(force), ..Default::default() }], ..Default::default() };
+    let mut bytes = b"MSCENE71".to_vec();
+    bytes.extend_from_slice(&rkyv::to_bytes::<rkyv::rancor::Error>(&old).unwrap());
+    let scene = decode_scene_bin(&bytes).unwrap();
+    assert_eq!(scene.schema_version, SCENE_SCHEMA_VERSION);
+    assert_eq!(scene.entities[0].particle_system_2d, Some(particle));
+    assert_eq!(scene.entities[0].constant_force_2d, Some(force));
 }
