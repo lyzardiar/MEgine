@@ -94,13 +94,16 @@ pub(super) fn states(editor: &Verification, project: &Path, output: &Path) -> Re
     for (case, expected) in [("none","None"),("local","raw-image.png"),("missing-long","Missing Texture"),("wrong-type","Unsupported Texture"),("bad-uv","raw-image.png")] {
         let path = if case == "missing-long" { long_scene.clone() } else { project.join(format!("assets/scenes/{case}.mscene.ron")) };
         probe.state.open_scene_document(&path, &mut probe.app)?;
-        set_inspector_width(&mut probe, 200.);
-        let entity = select(&mut probe, "Raw");
         let folder = output.join(case);
         fs::create_dir_all(&folder)?;
+        set_inspector_width(&mut probe, 360.);
+        select(&mut probe, "Raw");
+        let layout_wide = super::inspector::layout(&mut probe, &folder, 360., expected)?;
+        set_inspector_width(&mut probe, 200.);
+        let entity = select(&mut probe, "Raw");
         let layout = super::inspector::layout(&mut probe, &folder, 200., expected)?;
         let frame = game(&mut probe, &folder, "before")?;
-        let mut result = json!({"layout":layout,"game_samples":points(&frame),"region_colors":colors(&frame)});
+        let mut result = json!({"layout":layout,"layout_360":layout_wide,"game_samples":points(&frame),"region_colors":colors(&frame)});
         match case {
             "none" => {
                 result["passed"] = json!(colors(&frame) == 1 && points(&frame).into_iter().all(|actual| pixel_matches(actual,[71,137,99,255])));

@@ -85,18 +85,28 @@ pub(super) fn painted_text(editor: &mut Verification, tree: &UiTree, id: &str, e
     let r = n.computed_rect;
     let [left, _, right, _] = n.style.padding_sides();
     let available = r.width - left - right;
-    let required = editor.compositor.text_engine.measure_with(text, *font_size, n.style.font, 4096.).width;
+    let available_height = r.height;
+    let wrap = !n.style.ellipsis;
+    let required = editor.compositor.text_engine.measure_with(text, *font_size, n.style.font, if wrap { available } else { 4096. });
+    let clip = if n.style.popup {
+        Some(UiRect { x: 0., y: 0., width: editor.dimensions[0] as f32, height: editor.dimensions[1] as f32 })
+    } else { inspector_clip(tree, id) };
+    let visible = clip.and_then(|clip| me_ui::rect_layout::intersect_rect(r, clip))
+        .is_some_and(|hit| (hit.width - r.width).abs() < 0.01 && (hit.height - r.height).abs() < 0.01);
     let paint = editor.compositor.collect_ui_paint(tree);
-    let glyphs: Vec<_> = paint.text_quads.iter().filter(|quad| {
+    let text_quads = if n.style.popup { &paint.popup_text_quads } else { &paint.text_quads };
+    let glyphs: Vec<_> = text_quads.iter().filter(|quad| {
         let [x, y, w, h] = quad.bounds;
         let [cx, cy, cw, ch] = quad.clip_rect;
         quad.color == n.style.text_color && r.contains(x + w * 0.5, y + h * 0.5)
             && (cw <= 0. || ch <= 0. || (x >= cx - 0.5 && y >= cy - 0.5 && x+w <= cx+cw+0.5 && y+h <= cy+ch+0.5))
     }).map(|quad| quad.bounds).collect();
     let count = text.chars().filter(|c| !c.is_whitespace()).count();
-    let passed = expected.is_none_or(|s| s == text) && fully_visible(tree, id) && required <= available + 0.5 && glyphs.len() >= count;
-    json!({"id":id,"text":text,"expected":expected,"bounds":bounds(r),"clip":inspector_clip(tree,id).map(bounds),
-        "required_width":required,"available_width":available,"glyphs":glyphs,"expected_glyphs":count,"passed":passed})
+    let fits = required.width <= available + 0.5 && (!wrap || required.height <= available_height + 0.5);
+    let passed = expected.is_none_or(|s| s == text) && visible && fits && glyphs.len() >= count;
+    json!({"id":id,"text":text,"expected":expected,"bounds":bounds(r),"clip":clip.map(bounds),
+        "required_width":required.width,"available_width":available,"required_height":required.height,"available_height":available_height,
+        "glyphs":glyphs,"expected_glyphs":count,"passed":passed})
 }
 
 fn focused(editor: &Verification) -> String {
@@ -122,6 +132,7 @@ pub(super) fn long_reference(editor: &mut Verification, output: &Path, relative:
     let hover_tree = editor.tree();
     let hovered = editor.state.hovered.clone();
     let hover = reference(editor, &hover_tree, relative);
+    let hover_tip = tooltip(editor, &hover_tree, relative);
     editor.capture_tree(&hover_tree, None, &output.join("hover.png"))?;
 
     editor.state.hovered.clear();
@@ -130,9 +141,18 @@ pub(super) fn long_reference(editor: &mut Verification, output: &Path, relative:
     let traversal: Vec<_> = (0..3).map(|_| tab(editor, true)).collect();
     let focus_tree = editor.tree();
     let focus = reference(editor, &focus_tree, relative);
+    let focus_tip = tooltip(editor, &focus_tree, relative);
     editor.capture_tree(&focus_tree, None, &output.join("focus.png"))?;
-    let passed = hovered == picker && traversal.last().is_some_and(|id| id == picker) && hover["passed"] == true && focus["passed"] == true;
-    Ok(json!({"reference":relative,"hover_target":hovered,"focus_traversal":traversal,"hover":hover,"focus":focus,"passed":passed}))
+    let passed = hovered == picker && traversal.last().is_some_and(|id| id == picker)
+        && [&hover, &focus, &hover_tip, &focus_tip].into_iter().all(|evidence| evidence["passed"] == true);
+    Ok(json!({"reference":relative,"hover_target":hovered,"focus_traversal":traversal,"hover":hover,"focus":focus,
+        "hover_tooltip":hover_tip,"focus_tooltip":focus_tip,"passed":passed}))
+}
+
+fn tooltip(editor: &mut Verification, tree: &UiTree, relative: &str) -> Value {
+    let id = "CanvasControls::Tooltip";
+    if find_named_rect(tree, id).is_none() { return json!({"id":id,"expected":relative,"passed":false}); }
+    painted_text(editor, tree, id, Some(relative))
 }
 
 fn reference(editor: &mut Verification, tree: &UiTree, relative: &str) -> Value {
