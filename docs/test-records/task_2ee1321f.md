@@ -28,3 +28,26 @@ Scene 可见性按冻结 `crates/me-editor/src/nav_actions/viewport.rs::visible`
 - 上游冻结 Editor `me-editor.exe --nographics --verify-static-navmesh-3d <独立输出目录>` 退出 0，记录见 `D/editor.json`。从 MEgine 仓库根启动，夹具使用候选源码版本。复现 NVU-07 在日志查询 `rg 'Target \(Island —\)' <editor.log>`。复现 NVU-09 布局偏差用 `git show b92cd5b:crates/me-editor/src/nav_panel.rs` 查 `NavSceneStaleBar` 的绝对位置。两项发程序修复后在新冻结候选复验。
 - 本轮 Python Pillow 从原 PNG 独立复算两档 3×3 探针和 Game RGB MAE，退出 0。取样坐标按 `views.rs`，1280×720 为 P1 (640,347)、P6 (493,533)，1024×768 为 P1 (512,370)、P6 (355,569)。仅抽检 1280×720 的 Scene 和 Game，降采样为 1024×576 JPEG 后查看。本地衍生图位于隔离工作树 `tmp/docs-artifacts/task_2ee1321f/{scene,game}.jpg`，正式证据为 QA 原帧。
 - 本轮复用冻结运行结果、独立复算像素并走查源码。没有新构建或运行宽范围批次。业务源文件未修改。
+
+## 三项返工复核
+
+`1d977e1` 的通过项及 `b92cd5b` 的两处偏差保留在上表。本节只更新 NVU-07 目标岛、NVU-09 Scene 提示位置及 NVU-12 整窗证据。
+
+- `git ls-remote origin refs/heads/rewrite/v2` 退出 0，返回 `9856b7b341caeeccbd16edc70780c31affa990bf`。`git merge-base --is-ancestor c90ec36 9856b7b` 退出 0，确认交付线已含修复。
+- 递归检查 `G:/work/github/MEgine/tmp/shared-release-candidates/` 中 7 份 `candidate.json`。取各清单的 `binary_source_commit`、`build_worktree_commit` 或 `commit`（按此优先级）执行 `git merge-base --is-ancestor c90ec36 <构建源码提交>`，均退出 1。该结果判定候选覆盖门槛未满足。`task_d77c1f64` 签收仍绑定 `b92cd5b`。
+
+| 项目 | 修复单证据与同候选判定 |
+| --- | --- |
+| NVU-07 | `crates/me-editor/src/headless_nav3d/feedback.rs` 校验 N2-B、N3-B2、N4-A 的起终岛号和严格模式零折点。修复单定向回放记录分别为 #2→#1、#1→#0、#1→#2。同候选复验未执行。 |
+| NVU-09 | `crates/me-editor/src/nav_panel.rs` 调整提示位置，`crates/me-editor/src/headless_nav3d/narrow.rs` 检查 372 px Scene 内提示和重烘按钮位于右下三个开关左侧，验证重烘命中及恢复 Ready。同候选复验未执行。 |
+| NVU-12 | 同一 `narrow.rs` 探针覆盖 880×640 整窗的 200 px Navigation 三页签和 Inspector 导航组件，检查文字边界、滚动后命中、Backspace 清除选中内容与删除单字符。修复单回放记录为 68 个控件、139 个文本标签。同候选复验未执行。 |
+
+修复单定向回放退出 0，记录见 `docs/test-records/task_18e4165a.md`，范围为 CPU UI 树与事件路由。共享验证需提供包含 `c90ec36` 的 Windows x86_64 MSVC Release／default Editor 清单与二进制 SHA-256。取得后，从匹配候选源码根目录执行以下定向无头命令，将实际退出码、日志指纹和三项判定回填本分片。
+
+```powershell
+& $frozenEditor --nographics --verify-static-navmesh-3d tmp/docs-artifacts/task_2ee1321f/nav-ui-recheck --nav-ui-only *> tmp/docs-artifacts/task_2ee1321f/nav-ui-recheck.log
+$LASTEXITCODE
+Get-FileHash tmp/docs-artifacts/task_2ee1321f/nav-ui-recheck.log -Algorithm SHA256
+```
+
+本轮执行 Git 与清单核验。新增抓帧 0 张，业务源码零改动。
