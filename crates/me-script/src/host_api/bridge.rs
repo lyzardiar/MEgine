@@ -76,7 +76,7 @@ impl HostBridge {
                 let args = [a.0, b.0, notify.0].map(|value| value.unwrap_or_else(|| Value::new_undefined(ctx.clone())));
                 return crate::navigation_api::native::dispatch(&ctx, &current, token, &op, args);
             }
-            dispatch(&ctx, &current, token, &op, a.0, b.0, notify.0)
+            dispatch(&ctx, &current, &raycast_scope, token, &op, [a.0, b.0, notify.0])
         })?;
         let check_async = Function::new(ctx.clone(), move |ctx: Ctx<'js>, api: String| {
             if let Some(invocation) = async_current.borrow_mut().as_mut() && invocation.reload.is_some() {

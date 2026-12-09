@@ -12,7 +12,16 @@ use std::cell::RefCell;
 mod localization;
 mod drag_drop;
 
-pub(super) fn dispatch<'js>(ctx: &Ctx<'js>, current: &RefCell<Option<Invocation>>, token: u32, op: &str, a: Option<Value<'js>>, b: Option<Value<'js>>, notify: Option<Value<'js>>) -> rquickjs::Result<Value<'js>> {
+pub(super) fn dispatch<'js>(ctx: &Ctx<'js>, current: &RefCell<Option<Invocation>>, scope: &crate::physics_3d::RaycastScope, token: u32, op: &str, [a, b, notify]: [Option<Value<'js>>; 3]) -> rquickjs::Result<Value<'js>> {
+    if let Some(local) = super::point_velocity_space(op) {
+        let active = valid_invocation(current.borrow().as_ref(), token).map(|invocation| invocation.entity);
+        let result = (|| {
+            let target = parse_target(ctx, a.unwrap_or_else(|| Value::new_undefined(ctx.clone())), active?).inspect_err(|_| { ctx.catch(); }).ok()??;
+            let point = finite_vector(ctx, b?, "point must be finite").inspect_err(|_| { ctx.catch(); }).ok()?;
+            super::point_velocity(scope, target, point, local)
+        })();
+        return Ok(match result { Some(velocity) => array(ctx, velocity)?.into_value(), None => Value::new_null(ctx.clone()) });
+    }
     let (entity, snapshot, reload) = {
         let active = current.borrow();
         let invocation = valid_invocation(active.as_ref(), token)

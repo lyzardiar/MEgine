@@ -145,6 +145,7 @@ fn synchronize_physics(world: &mut World, dt: Option<f32>) {
         } else {
             physics.refresh_queries();
         }
+        physics.publish_point_velocities();
         physics.record_display_samples(world, dt.is_some());
         events.sort(&physics.orders);
         if dt.is_some() {
