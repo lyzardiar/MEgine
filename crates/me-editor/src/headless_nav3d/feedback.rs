@@ -10,6 +10,17 @@ pub(super) fn preview(editor: &Editor, case: &str, expected: Status) -> Result {
     let path = crate::nav_actions::overlays(&editor.app, &editor.state).1.and_then(|gizmo| gizmo.path)
         .ok_or_else(|| format!("{case} has no Scene path overlay"))?;
     require(path.result.status == expected && card.contains(&format!("{expected:?}")), format!("{case} missing {expected:?} feedback: {card}"))?;
+    if expected == Status::Unreachable {
+        let target = editor.registry().find_path(path.goal, path.goal, editor.state.nav.options);
+        let mesh = editor.registry().loaded_mesh.as_ref().ok_or("preview mesh missing")?;
+        let island = |poly: Option<u32>| poly.and_then(|p| mesh.polygons().get(p as usize)).map(|p| p.island_id);
+        let start = island(path.result.start_poly).ok_or("strict start projection missing")?;
+        let goal = island(target.end_poly).ok_or("target self-query did not project")?;
+        require(start != goal && path.result.waypoints.is_empty() && path.result.end_poly.is_none()
+            && card.contains(&format!("Start (Island #{start})")) && card.contains(&format!("Target (Island #{goal})")),
+            format!("{case} strict path or island readout differs: {card}"))?;
+        println!("NVU-07 {case} · start island #{start} · target island #{goal} · 0 waypoints");
+    }
     let lift = Vec3::Y * 0.035;
     let green = [0.34, 0.89, 0.54, 0.95];
     let amber = [0.96, 0.65, 0.14, 0.95];
