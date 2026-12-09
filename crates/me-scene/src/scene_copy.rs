@@ -77,6 +77,13 @@ pub fn capture_scene_subtree(world: &mut World, root: Entity) -> Option<SceneSub
             external_targets.insert(id, target);
             external_binding_ids.insert(id, record_id(world, target));
         }
+        if let Some(joint) = record.relative_joint_2d
+            && let crate::format::SerializedRelativeBodyBinding2D::Entity(id) = joint.connected_body && !ids.contains(&id)
+        {
+            let target = Entity::from_bits(id);
+            external_targets.insert(id, target);
+            external_binding_ids.insert(id, record_id(world, target));
+        }
         let joints = record.fixed_joint_2d.as_ref().map(|joint| joint.connected_body)
             .into_iter().chain(record.hinge_joint_2d.as_ref().map(|joint| joint.connected_body));
         for binding in joints {
