@@ -51,7 +51,8 @@ pub(crate) fn run(args: &[String]) -> Result {
     me_project::Project::open(&project)?;
     let mut editor = Editor::open(&project)?;
     if args.iter().any(|arg| arg == "--nav-ui-only") {
-        return narrow::verify(&mut editor);
+        let capture = args.iter().any(|arg| arg == "--nav-ui-frames").then(|| views::WindowCapture::new(path)).transpose()?;
+        return narrow::verify(&mut editor, capture);
     }
     let options = args.iter().any(|arg| arg == "--nav-cpu-only");
     let images = if options { None } else { Some(views::Capture::new()?) };
