@@ -749,6 +749,7 @@ fn main() {
         return;
     }
     let args: Vec<_> = args_os.iter().map(|arg| arg.to_string_lossy().into_owned()).collect();
+    if headless_canvas::pixel_snap::run_if_requested(&args_os) { return; }
     if let Some(result) = headless_canvas_alpha_hit::run_if_requested(&args_os) {
         if let Err(error) = result { eprintln!("Canvas Image Alpha verification failed: {error}"); std::process::exit(1); }
         return;
