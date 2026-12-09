@@ -219,9 +219,9 @@ fn pst_06_stale_sdk_handle_and_replacement() {
     replay.app.world.entity_mut(replay.emitter).insert(burst(true));
     replay.probe("null");
     replay.tick(0.125, &["fixed2:null", "frame2:2,1,0"]);
-    replay.app.world.despawn(replay.emitter);
+    let replacement = replay.app.world.despawn_no_free(replay.emitter).unwrap();
     replay.probe("null");
-    let replacement = replay.app.world.spawn((Name("emitter"), LocalTransform::IDENTITY, WorldTransform::IDENTITY, burst(true))).id();
+    replay.app.world.spawn_at(replacement, (Name("emitter"), LocalTransform::IDENTITY, WorldTransform::IDENTITY, burst(true))).unwrap();
     assert_eq!(replay.emitter.index(), replacement.index());
     assert_ne!(replay.emitter, replacement);
     call_canvas_entity_click(&mut replay.app.world, replay.reader, 1);

@@ -135,7 +135,13 @@ mod tests {
         }
 
         log.apply(&mut app.world, batch(vec![SceneOp::Despawn { entity_bits: first.to_bits() }])).unwrap();
-        let replacement = emitter(&mut app.world);
+        assert_eq!(get_particle_state_2d(&app.world, first), None);
+        // Bevy returns freed IDs to the allocator in batches.
+        let placeholders: Vec<_> = (0..256).map(|_| app.world.spawn_empty().id()).collect();
+        for placeholder in placeholders { app.world.despawn(placeholder); }
+        let replacement = (0..256).map(|_| app.world.spawn_empty().id()).find(|entity| entity.index() == first.index())
+            .expect("allocator reused the deleted emitter index");
+        app.world.entity_mut(replacement).insert((LocalTransform::IDENTITY, WorldTransform::IDENTITY, ParentEntity(parent), settings));
         assert_eq!(first.index(), replacement.index());
         assert_ne!(first, replacement);
         assert_eq!(get_particle_state_2d(&app.world, first), None);
