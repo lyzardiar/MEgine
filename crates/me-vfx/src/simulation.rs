@@ -93,6 +93,8 @@ pub struct EmitterSnapshot2D<'a> {
     pub config: &'a ParticleSystem2D,
     pub frame: u64,
     pub actual_seed: Option<u32>,
+    pub prewarm_steps: u64,
+    pub prewarm_clipped_from: Option<u64>,
     pub stats: ParticleStats2D,
     pub diagnostic: Option<&'a ParticleDiagnostic2D>,
     pub session_generation: Option<u64>,
@@ -177,7 +179,12 @@ impl ParticleSimulation2D {
             has_sources |= !input.config.trigger_only && !input.config.sub_emitters.is_empty();
         }
         reset |= self.emitters.len() != self.order.len();
-        self.emitters.retain(|_, emitter| emitter.generation == generation);
+        let mut alive = 0;
+        self.emitters.retain(|_, emitter| {
+            if emitter.generation != generation { return false; }
+            alive += emitter.alive_count();
+            true
+        });
         self.order.sort_unstable_by_key(|key| (self.emitters[key].hierarchy_order, *key));
         self.sub_emitters.sync_records(has_sources, record_ids);
         for key in &self.order {
@@ -185,24 +192,32 @@ impl ParticleSimulation2D {
             if emitter.awake {
                 emitter.awake = false;
                 emitter.start(&mut *self.seed_source, &mut *self.sub_emitter_seed_source, &mut self.session_generation);
+                alive += emitter.prewarm(self.fixed_dt, self.capacity.saturating_sub(alive));
                 reset = true;
             }
         }
         if reset { self.reset_sub_emitter_reports(); }
     }
 
+    fn alive_count(&self) -> usize { self.emitters.values().map(Emitter::alive_count).sum() }
+
     pub fn play(&mut self, key: u64) -> bool {
+        let alive = self.alive_count();
         let Some(emitter) = self.emitters.get_mut(&key) else { return false };
         if !emitter.eligible() || emitter.running() && !emitter.session.as_ref().is_some_and(|session| session.manual) { return false; }
+        let available = self.capacity.saturating_sub(alive - emitter.alive_count());
         emitter.cancel_emits();
         emitter.start(&mut *self.seed_source, &mut *self.sub_emitter_seed_source, &mut self.session_generation);
+        emitter.prewarm(self.fixed_dt, available);
         self.reset_sub_emitter_reports();
         true
     }
 
     pub fn restart(&mut self, key: u64) -> bool {
+        let alive = self.alive_count();
         let Some(emitter) = self.emitters.get_mut(&key) else { return false };
         if !emitter.eligible() { return false; }
+        let available = self.capacity.saturating_sub(alive - emitter.alive_count());
         emitter.cancel_emits();
         if let Some(session) = &emitter.session {
             let seed = session.seed;
@@ -210,7 +225,7 @@ impl ParticleSimulation2D {
         } else {
             emitter.start(&mut *self.seed_source, &mut *self.sub_emitter_seed_source, &mut self.session_generation);
         }
-        emitter.dynamic_diagnostic = None;
+        emitter.prewarm(self.fixed_dt, available);
         self.reset_sub_emitter_reports();
         true
     }
@@ -338,7 +353,7 @@ impl ParticleSimulation2D {
                 emitter.start(&mut *self.seed_source, &mut *self.sub_emitter_seed_source, &mut self.session_generation);
                 emitter.session.as_mut().unwrap().manual = true;
             }
-            alive += emitter.emit(self.fixed_dt, self.capacity.saturating_sub(alive));
+            alive += emitter.emit(self.fixed_dt, self.capacity.saturating_sub(alive), true);
         }
         self.sub_emitters.consume(&mut self.emitters, self.capacity.saturating_sub(alive), self.fixed_dt, child_alive);
         if self.capture_ring_buffer_trace {
@@ -469,6 +484,22 @@ impl Emitter {
         self.dynamic_diagnostic = None;
     }
 
+    fn alive_count(&self) -> usize { self.session.as_ref().map_or(0, |session| session.particles.len()) }
+
+    fn prewarm(&mut self, fixed_dt: f64, capacity: usize) -> usize {
+        if !self.config.prewarm || !self.config.looping || self.config.trigger_only { return 0; }
+        let duration = self.schedule.as_ref().unwrap().duration;
+        let steps = duration.min(600);
+        let session = self.session.as_mut().unwrap();
+        session.prewarm_steps = steps;
+        session.prewarm_clipped_from = (steps < duration).then_some(duration);
+        for _ in 0..steps {
+            let survivors = self.advance_particles(fixed_dt as f32, None);
+            self.emit(fixed_dt, capacity.saturating_sub(survivors), false);
+        }
+        self.alive_count()
+    }
+
     fn snapshot(&self, key: u64) -> EmitterSnapshot2D<'_> {
         EmitterSnapshot2D {
             key,
@@ -477,6 +508,8 @@ impl Emitter {
             config: &self.config,
             frame: self.session.as_ref().map_or(0, |session| session.frame),
             actual_seed: self.session.as_ref().map(|session| session.seed),
+            prewarm_steps: self.session.as_ref().map_or(0, |session| session.prewarm_steps),
+            prewarm_clipped_from: self.session.as_ref().and_then(|session| session.prewarm_clipped_from),
             session_generation: self.session.as_ref().map(|session| session.generation),
             stats: self.session.as_ref().map_or_else(ParticleStats2D::default, |session| session.stats),
             diagnostic: self.schedule.as_ref().err().or_else(|| {
@@ -610,14 +643,17 @@ impl Emitter {
         session.stats.alive
     }
 
-    fn emit(&mut self, fixed_dt: f64, available: usize) -> usize {
+    fn emit(&mut self, fixed_dt: f64, available: usize, normal_step: bool) -> usize {
         let (Some(session), Ok(schedule), Some(plane)) = (&mut self.session, &self.schedule, self.plane) else { return 0 };
         if !session.running { return 0; }
-        session.frame += 1;
+        if normal_step { session.frame += 1; }
+        session.emission_step += 1;
         if self.config.trigger_only { return 0; }
-        let [burst, rate] = if session.manual { [0, 0] } else { schedule.request_counts(session.frame, &mut session.phase, self.config.looping) };
-        self.pending_emit_batches = 0;
-        let explicit = std::mem::take(&mut self.pending_emit_count);
+        let [burst, rate] = if session.manual { [0, 0] } else { schedule.request_counts(session.emission_step, &mut session.phase, self.config.looping) };
+        let explicit = if normal_step {
+            self.pending_emit_batches = 0;
+            std::mem::take(&mut self.pending_emit_count)
+        } else { 0 };
         let groups = [(burst, ParticleBirthKind2D::Burst), (rate, ParticleBirthKind2D::Rate), (explicit, ParticleBirthKind2D::Explicit)];
         let previous_alive = session.particles.len();
         let births = OrdinaryBirths { config: &self.config, plane, fixed_dt, available, diagnostic: &mut self.dynamic_diagnostic };
@@ -708,6 +744,9 @@ fn clear_step_collision(session: &mut Session, diagnostic: &mut Option<ParticleD
 struct Session {
     generation: u64,
     frame: u64,
+    emission_step: u64,
+    prewarm_steps: u64,
+    prewarm_clipped_from: Option<u64>,
     seed: u32,
     phase: u64,
     running: bool,
@@ -722,7 +761,7 @@ struct Session {
 
 impl Session {
     fn new(seed: u32, generation: u64) -> Self {
-        Self { generation, frame: 0, seed, phase: 0, running: true, manual: false, stats: ParticleStats2D::default(), particles: VecDeque::new(), trace: Vec::new(),
+        Self { generation, frame: 0, emission_step: 0, prewarm_steps: 0, prewarm_clipped_from: None, seed, phase: 0, running: true, manual: false, stats: ParticleStats2D::default(), particles: VecDeque::new(), trace: Vec::new(),
             ring_buffer_trace: None, sub_rejections: [0; 2], sub_drops: 0 }
     }
 

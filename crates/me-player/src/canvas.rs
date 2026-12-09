@@ -57,6 +57,8 @@ impl PlayerCanvas {
             trace: CanvasTrace::default(), replay_input: Default::default(), replay_standard: false, trace_input_callbacks: true, inline_link_trace: None };
         canvas.set_size(app, width, height)?;
         app.world.init_resource::<GameInputState>();
+        if canvas.viewport.is_valid() { app.tick_edit_only(); }
+        canvas.prepare_script_layout(app);
         Ok(canvas)
     }
 
@@ -64,7 +66,7 @@ impl PlayerCanvas {
 
     pub fn invalidate_view(&mut self, world: &mut World) {
         self.view_id = self.view_id.checked_add(1).expect("Player Canvas view ID exhausted");
-        me_script::ScriptCanvasCoordinates::invalidate(world);
+        me_script::ScriptCanvasLayoutSource::invalidate(world);
     }
 
     pub fn redact_input_trace(&mut self) { self.trace_input_callbacks = false; }
@@ -92,7 +94,7 @@ impl PlayerCanvas {
             return Err(format!("requested Canvas target {width}x{height} exceeds GPU limit {}", self.max_texture_side));
         }
         let viewport = CanvasViewport::from_target(width, height, self.viewport.dpi_scale);
-        if viewport != self.viewport { me_script::ScriptCanvasCoordinates::invalidate(&mut app.world); }
+        if viewport != self.viewport { me_script::ScriptCanvasLayoutSource::invalidate(&mut app.world); }
         if viewport.is_valid() != self.viewport.is_valid() { self.invalidate_view(&mut app.world); }
         self.viewport = viewport;
         crate::sync_camera_follow_viewport(app, self.viewport.target_size, self.max_texture_side);
@@ -147,7 +149,7 @@ impl PlayerCanvas {
                     self.refresh(app);
                 }
                 CanvasEvent::Dpi(dpi) => {
-                    if self.viewport.dpi_scale != dpi { me_script::ScriptCanvasCoordinates::invalidate(&mut app.world); }
+                    if self.viewport.dpi_scale != dpi { me_script::ScriptCanvasLayoutSource::invalidate(&mut app.world); }
                     self.viewport.dpi_scale = dpi;
                     self.sync_layout(app);
                 }
@@ -345,6 +347,7 @@ impl PlayerCanvas {
     }
 
     pub fn tick(&self, app: &mut App, delta_seconds: f32, prepare_canvas: impl FnOnce(&mut App)) {
+        self.prepare_script_layout_if_needed(app);
         if self.viewport.is_valid() { app.tick(delta_seconds); }
         prepare_canvas(app);
         self.finish_frame(app);
@@ -355,6 +358,7 @@ impl PlayerCanvas {
     }
 
     pub fn tick_fixed_preparing_canvas(&self, app: &mut App, prepare_canvas: impl FnOnce(&mut App)) -> bool {
+        self.prepare_script_layout_if_needed(app);
         let stepped = self.viewport.is_valid();
         if stepped { app.tick_fixed_once(); }
         prepare_canvas(app);
@@ -413,13 +417,30 @@ impl PlayerCanvas {
         println!("Canvas standard input: {}", serde_json::json!({"frame": index, "wheel": wheel, "east": east, "escape": escape}));
     }
 
-    pub(crate) fn sync_layout(&self, app: &mut App) {
+    fn prepare_script_layout_if_needed(&self, app: &mut App) {
+        if self.viewport.is_valid() && !app.world.contains_resource::<me_script::ScriptCanvasLayoutSource>() { self.prepare_script_layout(app); }
+    }
+
+    fn prepare_script_layout(&self, app: &mut App) {
+        let (view, plan) = self.screen_view(app);
+        let screen = plan.as_ref().map(|screen| screen.canvas_plan());
+        app.world.resource_scope(|world, mut canvas: Mut<CanvasRuntime>| canvas.prepare_script_view(world, view, screen));
+    }
+
+    fn screen_view(&self, app: &mut App) -> (CanvasView, Option<Arc<CanvasScreenPresentation>>) {
         let view = CanvasView::from_extracted(self.view_id, self.viewport, app.world.resource::<ExtractedScene>(), self.max_texture_side);
         let target = CameraStackTarget2D { size: self.target_size(), max_texture_side: self.max_texture_side, has_depth: false };
         let plan = app.world.resource_scope(|world, scene: Mut<ExtractedScene>| CanvasScreenPresentation::build(world, &scene, target));
+        (view, plan)
+    }
+
+    pub(crate) fn sync_layout(&self, app: &mut App) {
+        let (view, plan) = self.screen_view(app);
         if self.viewport.is_valid() { CanvasScreenPresentation::report_diagnostics(&mut app.world, plan.as_deref()); }
+        let script_plan = plan.as_ref().map(|screen| screen.canvas_plan());
         app.world.insert_resource(PlayerScreenPlan(plan));
         app.world.resource_scope(|world, mut canvas: Mut<CanvasRuntime>| {
+            canvas.prepare_script_view(world, view, script_plan);
             layout_canvas(world, &mut canvas, view);
             canvas.take_content_fit_diagnostics();
             canvas.take_diagnostics();

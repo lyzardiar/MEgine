@@ -145,6 +145,14 @@
                 const entity = call(token, "findEntityByName", name);
                 return entity === null ? null : freeze(entity);
             },
+            forceUpdateCanvases: () => call(token, "forceUpdateCanvases"),
+            getCanvasLayoutRect(target) {
+                const rect = call(token, "getCanvasLayoutRect", target);
+                if (rect === null) return null;
+                freeze(rect.local);
+                freeze(rect.parent);
+                return freeze(rect);
+            },
             screenPointToLocalPointInRectangle(target, screenPoint) {
                 return freeze(call(token, "screenPointToLocalPointInRectangle", target, coordinatePair(screenPoint)));
             },
@@ -183,6 +191,15 @@
             boxCast2D(origin, size, angleDegrees, direction, maxDistance, options) {
                 return freezeSweepHit(call(token, "boxCast2D", { origin, size, angleDegrees, direction, maxDistance, options }));
             },
+            overlapCapsule2D(center, size, axis, angleDegrees, options) {
+                const hits = call(token, "overlapCapsule2D", { center, size, axis, angleDegrees, options }) ?? [];
+                for (const hit of hits) {
+                    freeze(hit.entity);
+                    freeze(hit.slot);
+                    freeze(hit);
+                }
+                return freeze(hits);
+            },
             capsuleCast2D(origin, size, axis, angleDegrees, direction, maxDistance, options) {
                 return freezeSweepHit(call(token, "capsuleCast2D", { origin, size, axis, angleDegrees, direction, maxDistance, options }));
             },
@@ -197,6 +214,12 @@
                     freeze(result.pointB);
                     freeze(result.normal);
                     return freeze(result);
+                },
+
+                overlapPoint2D(point, options) {
+                    const hits = call(token, "overlapPoint2D", { point: coordinatePair(point), options });
+                    for (let i = 0; i < hits.length; i++) freeze(hits[i]);
+                    return freeze(hits);
                 },
             } : {}),
             findPath3D(start, goal, options) {

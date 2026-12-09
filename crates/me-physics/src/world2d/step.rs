@@ -1,10 +1,10 @@
 use super::{PhysicsStepEvents2D, PhysicsWorld2D, polygon::{PolygonGeometry, filter_boundary_contacts}};
 use crate::{BodyKind, Collider2D, PhysicsEvents2D, PhysicsSettings2D, RigidBody2D, TileColliderProvider2D, TilemapCollider2D,
-    composite2d_geometry::CompositeGeometry2D, events2d::EventCollector, one_way2d::OneWayHooks, transforms2d::{TransformFrame, hierarchy_transform}};
+    composite2d_geometry::CompositeGeometry2D, events2d::{EventCollector, SolidEntityPair, solid_entity_pair}, one_way2d::OneWayHooks, transforms2d::{TransformFrame, hierarchy_transform}};
 use me_app::Time;
 use me_ecs::{Entity, HierarchyOrder, LocalTransform, Or, With, World};
 use rapier2d::prelude::{ColliderHandle, ContactModificationContext, PairFilterContext, PhysicsHooks, SolverFlags};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 pub(super) fn particle_body_enabled(world: &World, entity: Entity) -> bool {
@@ -138,12 +138,21 @@ fn synchronize_physics(world: &mut World, dt: Option<f32>) {
         physics.push_transforms(frames, dt);
         if let Some(dt) = dt {
             physics.apply_area_forces(world, dt);
+            physics.apply_constant_forces(world, dt);
+            let saved_iterations = physics.sync_relative_joints(world, Some(dt));
+            physics.publish_joint_contacts(&mut events);
             physics.run_simulation(world, dt, &mut events);
+            for (handle, iterations) in saved_iterations {
+                physics.rigid_body_set[handle].set_additional_solver_iterations(iterations);
+            }
             physics.writeback(world);
             physics.fixed_steps += 1;
         } else {
             physics.refresh_queries();
+            physics.sync_relative_joints(world, None);
+            physics.publish_joint_contacts(&mut events);
         }
+        if dt.is_some() || physics.fixed_steps == 0 { physics.finish_relative_joint_reports(); }
         physics.record_display_samples(world, dt.is_some());
         events.sort(&physics.orders);
         if dt.is_some() {
@@ -178,7 +187,7 @@ impl PhysicsWorld2D {
             let collector = EventCollector::default();
             let hooks = SolverHooks { one_way: OneWayHooks { state: &self.one_way, owners: &self.collider_to_entity, dt },
                 polygons: &self.polygon_colliders, composites: &self.composite_colliders, edges: &self.edge_colliders,
-                surface_effectors: &self.surface_effectors };
+                surface_effectors: &self.surface_effectors, relative_blocked: &self.relative_joints.blocked_contacts };
             self.physics_pipeline.step(self.gravity, &self.integration_parameters, &mut self.island_manager, &mut self.broad_phase,
                 &mut self.narrow_phase, &mut self.rigid_body_set, &mut self.collider_set, &mut self.impulse_joint_set,
                 &mut self.multibody_joint_set, &mut self.soft_body_set, &mut self.ccd_solver, &hooks, &collector);
@@ -213,10 +222,19 @@ struct SolverHooks<'a> {
     composites: &'a HashMap<ColliderHandle, CompositeGeometry2D>,
     edges: &'a HashMap<ColliderHandle, Arc<super::edge::EdgeGeometry>>,
     surface_effectors: &'a super::surface_effector::SurfaceEffectors,
+    relative_blocked: &'a HashSet<SolidEntityPair>,
 }
 
 impl PhysicsHooks for SolverHooks<'_> {
-    fn filter_contact_pair(&self, context: &PairFilterContext) -> Option<SolverFlags> { self.one_way.filter_contact_pair(context) }
+    fn filter_contact_pair(&self, context: &PairFilterContext) -> Option<SolverFlags> {
+        let [a, b] = [context.collider1, context.collider2].map(|handle| self.one_way.owners.get(&handle));
+        if let (Some(a), Some(b)) = (a, b)
+            && !a.is_sensor && !b.is_sensor && self.relative_blocked.contains(&solid_entity_pair(a.entity, b.entity))
+        {
+            return None;
+        }
+        self.one_way.filter_contact_pair(context)
+    }
 
     fn modify_solver_contacts(&self, context: &mut ContactModificationContext) {
         filter_boundary_contacts(self.polygons, self.composites, context);

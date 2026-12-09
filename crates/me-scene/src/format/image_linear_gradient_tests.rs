@@ -67,7 +67,7 @@ fn image_linear_gradient_scene_prefab_variant_and_cook_data_roundtrip() {
     sibling.ui_image.as_mut().unwrap().linear_gradient = None;
     scene.entities.push(sibling);
     let bytes = encode_scene_bin(&scene).unwrap();
-    assert_eq!(&bytes[..8], SCENE_BIN_MAGIC);
+    assert!(bytes.starts_with(super::SCENE_BIN_MAGIC));
     assert_eq!(decode_scene_bin(&bytes).unwrap(), scene);
     assert_eq!(decode_scene_ron(&ron::to_string(&scene).unwrap()).unwrap(), scene);
 

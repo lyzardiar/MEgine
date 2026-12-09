@@ -1,21 +1,94 @@
 use me_ecs::{Entity, Resource, World};
-use std::sync::Arc;
+use std::{any::Any, sync::{Arc, atomic::{AtomicBool, Ordering}}};
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CanvasLayoutRects {
+    pub local: [f32; 4],
+    pub parent: [f32; 4],
+}
+
+type PointQuery = dyn Fn(Entity, [f32; 2]) -> Option<([f32; 2], bool)> + Send + Sync;
+type RectQuery = dyn Fn(Entity) -> Option<CanvasLayoutRects> + Send + Sync;
+
+struct CanvasGeometry {
+    point: Box<PointQuery>,
+    rect: Box<RectQuery>,
+}
 
 /// Immutable geometry from a completed layout of the main Game view.
 #[derive(Clone, Resource)]
-pub struct ScriptCanvasCoordinates(Arc<dyn Fn(Entity, [f32; 2]) -> Option<([f32; 2], bool)> + Send + Sync>);
+pub struct ScriptCanvasCoordinates {
+    geometry: Arc<CanvasGeometry>,
+    layout_key: Option<Arc<dyn Any + Send + Sync>>,
+}
 
 impl ScriptCanvasCoordinates {
-    pub fn new(query: impl Fn(Entity, [f32; 2]) -> Option<([f32; 2], bool)> + Send + Sync + 'static) -> Self { Self(Arc::new(query)) }
+    pub fn new(query: impl Fn(Entity, [f32; 2]) -> Option<([f32; 2], bool)> + Send + Sync + 'static) -> Self {
+        Self::with_layout(query, |_| None)
+    }
 
+    pub fn with_layout(
+        point: impl Fn(Entity, [f32; 2]) -> Option<([f32; 2], bool)> + Send + Sync + 'static,
+        rect: impl Fn(Entity) -> Option<CanvasLayoutRects> + Send + Sync + 'static,
+    ) -> Self {
+        Self { geometry: Arc::new(CanvasGeometry { point: Box::new(point), rect: Box::new(rect) }), layout_key: None }
+    }
+
+    pub fn with_layout_key(mut self, key: impl Any + Send + Sync) -> Self {
+        self.layout_key = Some(Arc::new(key));
+        self
+    }
+
+    pub fn layout_key<T: Any>(&self) -> Option<&T> { self.layout_key.as_ref()?.downcast_ref() }
     pub fn invalidate(world: &mut World) { world.remove_resource::<Self>(); }
-
-    pub(crate) fn query(&self, entity: Entity, point: [f32; 2]) -> Option<([f32; 2], bool)> { (self.0)(entity, point) }
+    pub(crate) fn query(&self, entity: Entity, point: [f32; 2]) -> Option<([f32; 2], bool)> { (self.geometry.point)(entity, point) }
+    pub fn rect(&self, entity: Entity) -> Option<CanvasLayoutRects> { (self.geometry.rect)(entity) }
 }
 
 impl PartialEq for ScriptCanvasCoordinates {
-    fn eq(&self, other: &Self) -> bool { Arc::ptr_eq(&self.0, &other.0) }
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.geometry, &other.geometry) && match (&self.layout_key, &other.layout_key) {
+            (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+            (None, None) => true,
+            _ => false,
+        }
+    }
+}
+
+type SolveLayout = dyn Fn(&World, &[(Entity, String)], Option<&ScriptCanvasCoordinates>) -> Result<Option<ScriptCanvasCoordinates>, ()> + Send + Sync;
+
+/// The host publishes one source for each world's main Game view.
+#[derive(Clone, Resource)]
+pub struct ScriptCanvasLayoutSource {
+    solve: Arc<SolveLayout>,
+    solving: Arc<AtomicBool>,
+}
+
+impl ScriptCanvasLayoutSource {
+    pub fn new(solve: impl Fn(&World, &[(Entity, String)], Option<&ScriptCanvasCoordinates>) -> Result<Option<ScriptCanvasCoordinates>, ()> + Send + Sync + 'static) -> Self {
+        Self { solve: Arc::new(solve), solving: Arc::new(AtomicBool::new(false)) }
+    }
+
+    pub fn invalidate(world: &mut World) {
+        world.remove_resource::<Self>();
+        ScriptCanvasCoordinates::invalidate(world);
+    }
+
+    /// Keep the guard alive through candidate publication.
+    pub fn try_enter(&self) -> Option<impl Drop + '_> {
+        struct Guard<'a>(&'a AtomicBool);
+        impl Drop for Guard<'_> { fn drop(&mut self) { self.0.store(false, Ordering::Release); } }
+        self.solving.compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire).ok()?;
+        Some(Guard(&self.solving))
+    }
+
+    /// Return a complete candidate, an unchanged baseline, or a failed candidate.
+    pub fn solve(&self, world: &World, text: &[(Entity, String)], previous: Option<&ScriptCanvasCoordinates>) -> Result<Option<ScriptCanvasCoordinates>, ()> {
+        (self.solve)(world, text, previous)
+    }
 }
 
 pub(crate) const LOCAL_POINT: &str = "screenPointToLocalPointInRectangle";
 pub(crate) const CONTAINS_POINT: &str = "rectangleContainsScreenPoint";
+pub(crate) const LAYOUT_RECT: &str = "getCanvasLayoutRect";
+pub(crate) const FLUSH_LAYOUT: &str = "forceUpdateCanvases";

@@ -7,7 +7,10 @@ use super::UiImageBeforeRenderTexture;
 // Both parents wrote MSCENE58 with different entity layouts. MSCENE57 shared the
 // base field order. MSCENE59 extends the render-texture layout with drag and drop.
 macro_rules! archived_scene {
-    (@collider [$collider:ty] $entity:ident, $scene:ident, $image:ty, $listener:ty, $row:ident, $target:expr, $list:expr, $source:expr, $zone:expr, $line:expr, $ik:expr $(, $extra:ident: $ty:ty)*) => {
+    (@collider [$collider:ty] $($layout:tt)*) => {
+        archived_scene!(@particle [$collider] [$crate::format::legacy::particle_v69::ParticleV69] $($layout)*);
+    };
+    (@particle [$collider:ty] [$particle:ty] $entity:ident, $scene:ident, $image:ty, $listener:ty, $row:ident, $target:expr, $list:expr, $source:expr, $zone:expr, $line:expr, $ik:expr $(, $extra:ident: $ty:ty)*) => {
         #[derive(Archive, RkyvDeserialize)]
         #[cfg_attr(test, derive(Default, rkyv::Serialize))]
         struct $entity {
@@ -52,7 +55,7 @@ macro_rules! archived_scene {
             scripts_next_slot_id: Option<u32>,
             light_2d: Option<SerializedLight2D>,
             shadow_caster_2d: Option<SerializedShadowCaster2D>,
-            particle_system_2d: Option<$crate::format::legacy::particle_v69::ParticleV69>,
+            particle_system_2d: Option<$particle>,
             particle_system_3d: Option<SerializedParticleSystem3D>,
             content_size_fitter: Option<ContentSizeFitter>,
             ui_slider: Option<SerializedUiSlider>,
@@ -191,7 +194,7 @@ macro_rules! archived_scene {
                     ui_drag_source: $source,
                     ui_drop_zone: $zone,
                     navmesh_surface_3d: None,
-                    nav_agent_3d: None, ui_event_trigger: None, surface_effector_2d: None, ui_raw_image: None,
+                    nav_agent_3d: None, ui_event_trigger: None, surface_effector_2d: None, ui_raw_image: None, constant_force_2d: None, relative_joint_2d: None,
                 }
             }
         }

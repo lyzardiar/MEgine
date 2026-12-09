@@ -1,8 +1,8 @@
-use crate::{PhysicsWorld2D, QueryFilter2D, events2d::order_key};
+use crate::{ColliderSlot, PhysicsWorld2D, QueryFilter2D, events2d::order_key};
 use me_base::Vec2;
 use me_ecs::Entity;
 use rapier2d::glamx::glam::DVec2;
-use rapier2d::{parry::{bounding_volume::Aabb, shape::Shape}, prelude::{Collider, Pose, QueryFilter}};
+use rapier2d::{parry::{bounding_volume::Aabb, shape::Shape}, prelude::{Collider, ColliderHandle, Pose, QueryFilter}};
 use std::collections::HashMap;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -24,26 +24,48 @@ impl PhysicsWorld2D {
     /// Sweep a capsule of full width and height at a fixed counterclockwise angle.
     /// The inclusive limit and the returned distance are in world units.
     pub fn capsule_cast(&self, origin: Vec2, size: Vec2, axis: CapsuleAxis2D, angle_degrees: f32, direction: Vec2, max_distance: f32, filter: QueryFilter2D) -> Option<PhysicsCapsuleCastHit2D> {
-        let (length, diameter) = match axis { CapsuleAxis2D::Horizontal => (size.x, size.y), CapsuleAxis2D::Vertical => (size.y, size.x) };
-        if !origin.is_finite() || !size.is_finite() || length < diameter || diameter * 0.5 <= 0.0 || !angle_degrees.is_finite()
-            || !direction.is_finite() || !max_distance.is_finite() || max_distance < 0.0 { return None; }
+        let capsule = Capsule::new(origin, size, axis, angle_degrees)?;
+        if !direction.is_finite() || !max_distance.is_finite() || max_distance < 0.0 { return None; }
         let direction = direction.as_dvec2();
         // Squaring any finite f32 direction is safe after promotion to f64.
         if direction.length_squared() < 1e-12 { return None; }
         let direction = direction.normalize();
-        let axis = match axis { CapsuleAxis2D::Horizontal => DVec2::X, CapsuleAxis2D::Vertical => DVec2::Y };
-        let rotation = match angle_degrees % 360.0 {
-            0.0 => DVec2::X,
-            90.0 | -270.0 => DVec2::Y,
-            180.0 | -180.0 => DVec2::NEG_X,
-            270.0 | -90.0 => DVec2::NEG_Y,
-            angle => DVec2::from_angle(f64::from(angle).to_radians()),
-        };
-        let offset = rotation.rotate(axis) * ((f64::from(length) - f64::from(diameter)) * 0.5);
-        let origin = origin.as_dvec2();
+        let origin = capsule.center;
+        let mut hits = HashMap::new();
+        self.visit_capsule_contacts(capsule, direction, f64::from(max_distance), filter, |handle, contact| {
+            let owner = self.collider_to_entity[&handle];
+            let key = handle.into_raw_parts();
+            let candidate = (contact, key, owner.is_sensor);
+            let best = hits.entry(owner.entity).or_insert(candidate);
+            if (contact.distance, key) < (best.0.distance, best.1) { *best = candidate; }
+        });
+        let earliest = hits.values().map(|(hit, _, _)| hit.distance).reduce(f64::min)?;
+        let (entity, (hit, _, is_sensor)) = hits.into_iter().filter(|(_, (hit, _, _))| hit.distance - earliest <= 1e-6)
+            .min_by_key(|(entity, _)| order_key(&self.orders, *entity))?;
+        let center = (origin + direction * hit.distance).as_vec2();
+        center.is_finite().then_some(PhysicsCapsuleCastHit2D {
+            entity, distance: hit.distance as f32, center, normal: direction.rotate(hit.normal).as_vec2(), is_sensor,
+        })
+    }
+
+    /// Return one hit per overlapping collider slot, ordered by hierarchy, entity and slot.
+    pub fn overlap_capsule(&self, center: Vec2, size: Vec2, axis: CapsuleAxis2D, angle_degrees: f32, filter: QueryFilter2D) -> Vec<PhysicsCapsuleOverlapHit2D> {
+        let Some(capsule) = Capsule::new(center, size, axis, angle_degrees) else { return Vec::new(); };
+        let mut hits = Vec::new();
+        self.visit_capsule_contacts(capsule, DVec2::X, 0.0, filter, |handle, _| {
+            let owner = self.collider_to_entity[&handle];
+            hits.push(PhysicsCapsuleOverlapHit2D { entity: owner.entity, slot: owner.slot, is_sensor: owner.is_sensor });
+        });
+        hits.sort_unstable_by_key(|hit| (order_key(&self.orders, hit.entity), hit.slot));
+        hits.dedup_by_key(|hit| (hit.entity, hit.slot));
+        hits
+    }
+
+    fn visit_capsule_contacts(&self, capsule: Capsule, direction: DVec2, limit: f64, filter: QueryFilter2D, mut visit: impl FnMut(ColliderHandle, Contact)) {
+        let origin = capsule.center;
         let to_sweep = |v: DVec2| DVec2::new(direction.dot(v), direction.perp_dot(v));
-        let sweep = Sweep { offset: to_sweep(offset), radius: f64::from(diameter) * 0.5, limit: f64::from(max_distance) };
-        let extent = offset.abs() + DVec2::splat(sweep.radius);
+        let sweep = Sweep { offset: to_sweep(capsule.offset), radius: capsule.radius, limit };
+        let extent = capsule.offset.abs() + DVec2::splat(sweep.radius);
         let travel = direction * sweep.limit;
         let min = (origin + travel.min(DVec2::ZERO) - extent).as_vec2();
         let max = (origin + travel.max(DVec2::ZERO) + extent).as_vec2();
@@ -52,7 +74,6 @@ impl PhysicsWorld2D {
         let predicate = |handle, collider: &Collider| collider.is_enabled() && self.accepts_query(handle, filter);
         let queries = self.broad_phase.as_query_pipeline(self.narrow_phase.query_dispatcher(), &self.rigid_body_set,
             &self.collider_set, QueryFilter { predicate: Some(&predicate), ..Default::default() });
-        let mut hits = HashMap::new();
         for (handle, collider) in queries.intersect_aabb_conservative(bounds) {
             let pose = collider.position();
             let target = Frame { origin: to_sweep(pose.translation.as_dvec2() - origin), x: to_sweep((pose.rotation * Vec2::X).as_dvec2()) };
@@ -62,20 +83,38 @@ impl PhysicsWorld2D {
             } else {
                 sweep.cast_shape(target, collider.shape())
             };
-            let Some(contact) = contact else { continue; };
-            let owner = self.collider_to_entity[&handle];
-            let key = handle.into_raw_parts();
-            let candidate = (contact, key, owner.is_sensor);
-            let best = hits.entry(owner.entity).or_insert(candidate);
-            if (contact.distance, key) < (best.0.distance, best.1) { *best = candidate; }
+            if let Some(contact) = contact { visit(handle, contact); }
         }
-        let earliest = hits.values().map(|(hit, _, _)| hit.distance).reduce(f64::min)?;
-        let (entity, (hit, _, is_sensor)) = hits.into_iter().filter(|(_, (hit, _, _))| hit.distance - earliest <= 1e-6)
-            .min_by_key(|(entity, _)| order_key(&self.orders, *entity))?;
-        let center = (origin + direction * hit.distance).as_vec2();
-        center.is_finite().then_some(PhysicsCapsuleCastHit2D {
-            entity, distance: hit.distance as f32, center, normal: direction.rotate(hit.normal).as_vec2(), is_sensor,
-        })
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PhysicsCapsuleOverlapHit2D {
+    pub entity: Entity,
+    pub slot: ColliderSlot,
+    pub is_sensor: bool,
+}
+
+struct Capsule {
+    center: DVec2,
+    offset: DVec2,
+    radius: f64,
+}
+
+impl Capsule {
+    fn new(center: Vec2, size: Vec2, axis: CapsuleAxis2D, angle_degrees: f32) -> Option<Self> {
+        let (length, diameter) = match axis { CapsuleAxis2D::Horizontal => (size.x, size.y), CapsuleAxis2D::Vertical => (size.y, size.x) };
+        if !center.is_finite() || !size.is_finite() || length < diameter || diameter * 0.5 <= 0.0 || !angle_degrees.is_finite() { return None; }
+        let axis = match axis { CapsuleAxis2D::Horizontal => DVec2::X, CapsuleAxis2D::Vertical => DVec2::Y };
+        let rotation = match angle_degrees % 360.0 {
+            0.0 => DVec2::X,
+            90.0 | -270.0 => DVec2::Y,
+            180.0 | -180.0 => DVec2::NEG_X,
+            270.0 | -90.0 => DVec2::NEG_Y,
+            angle => DVec2::from_angle(f64::from(angle).to_radians()),
+        };
+        let offset = rotation.rotate(axis) * ((f64::from(length) - f64::from(diameter)) * 0.5);
+        Some(Self { center: center.as_dvec2(), offset, radius: f64::from(diameter) * 0.5 })
     }
 }
 
@@ -197,3 +236,6 @@ fn append_hull_chain(hull: &mut Vec<DVec2>, points: impl Iterator<Item = DVec2>)
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod overlap_tests;
