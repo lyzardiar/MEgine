@@ -13,6 +13,7 @@ use std::{cell::Cell, rc::Rc};
 #[cfg(not(target_arch = "wasm32"))]
 mod dispatch;
 mod staging;
+mod particle_emit;
 #[cfg(not(target_arch = "wasm32"))]
 mod actions;
 pub(crate) use staging::{CommitOutcome, HostBridge, Invocation, ScriptTime};
@@ -43,6 +44,12 @@ pub(crate) use bridge::context_object;
 /// Setters are infallible and ignore a missing component.
 /// Callers validate all operations before setters run.
 pub trait ScriptHostAdapter {
+    fn check_particle_emit_2d(&self, _world: &World, _target: Entity, _staged: usize) -> Result<me_vfx::ParticleScriptEmitTarget2D, me_vfx::ParticleScriptEmitResult2D> {
+        Err(me_vfx::ParticleScriptEmitResult2D::Unavailable)
+    }
+    fn commit_particle_emit_2d(&self, _world: &mut World, _entity: Entity, _target: me_vfx::ParticleScriptEmitTarget2D, _count: u32) {}
+    fn entity_deactivated(&self, _world: &mut World, _entity: Entity) {}
+
     #[cfg(not(target_arch = "wasm32"))]
     fn resolve_audio_group(&self, _world: &World, _key: &str) -> Option<ScriptAudioGroup> { None }
     #[cfg(not(target_arch = "wasm32"))]

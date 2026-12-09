@@ -97,7 +97,7 @@ fn capsule_cast_2d_sdk_requires_the_axis_on_the_shared_host_api() {
     let (host, _) = host.split_once("export interface ScriptContext extends ScriptHostApi {").unwrap();
     assert!(sdk.contains("export type CapsuleAxis2D = \"horizontal\" | \"vertical\";"));
     assert!(host.contains("capsuleCast2D(origin: Readonly<ScriptVec2>, size: Readonly<ScriptVec2>, axis: CapsuleAxis2D, angleDegrees: number, direction: Readonly<ScriptVec2>, maxDistance: number, options?: ScriptBoxCastOptions2D): ScriptBoxCastHit2D | null;"));
-    assert!(sdk.contains("const ME: ScriptHostApi;"));
+    assert!(sdk.contains("const ME: ScriptGlobalHostApi;"));
 }
 
 struct DistanceAdapter;

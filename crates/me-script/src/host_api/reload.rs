@@ -23,6 +23,7 @@ pub(super) struct ReloadValues {
 
 #[derive(Default)]
 pub(super) struct Overlay {
+    pub(super) particle_emits: usize,
     values: HashMap<Entity, ReloadValues>,
     entries: usize,
     bytes: usize,
@@ -93,7 +94,7 @@ impl ReloadAccess {
         match self {
             Self::Module => Err("host writes and logs are disabled during reload module preparation"),
             Self::Retirement => Err("host writes and logs are disabled during reload retirement"),
-            Self::Candidate(_) if log || matches!(op, "setPosition" | "setTransform" | "setText" | "setSpriteOrder" | "setSpriteColor") => Ok(()),
+            Self::Candidate(_) if log || matches!(op, "emitParticles2D" | "setPosition" | "setTransform" | "setText" | "setSpriteOrder" | "setSpriteColor") => Ok(()),
             Self::Candidate(_) => Err("operation is not supported in a reload host batch"),
         }
     }

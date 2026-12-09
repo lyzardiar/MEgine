@@ -220,7 +220,7 @@ pub(super) fn dispatch<'js>(ctx: &Ctx<'js>, current: &RefCell<Option<Invocation>
 pub(super) fn is_write(op: &str, value_supplied: bool) -> bool {
     if let Some(op) = op.strip_prefix("audio.") { return op.starts_with("set") || op == "transitionToSnapshot"; }
     if op.starts_with("localization.") { return op == "localization.setLocale"; }
-    value_supplied || op.starts_with("uiText.") || op.starts_with("set") || matches!(op, "snapCameraFollow" | "replayAnimation" | "consumeCanvasInput" | "scene.load" | "scene.loadByIndex")
+    value_supplied || op.starts_with("uiText.") || op.starts_with("set") || matches!(op, "emitParticles2D" | "snapCameraFollow" | "replayAnimation" | "consumeCanvasInput" | "scene.load" | "scene.loadByIndex")
 }
 
 fn scene_api<'js>(ctx: &Ctx<'js>, current: &RefCell<Option<Invocation>>, op: &str, value: Value<'js>, snapshot: &Snapshot) -> rquickjs::Result<Value<'js>> {

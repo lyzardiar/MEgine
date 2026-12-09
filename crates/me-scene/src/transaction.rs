@@ -12,7 +12,7 @@ pub(crate) use transient::reject_transient;
 mod reverse;
 use reverse::{apply_inverse_op, rebind_entity, restored_stable_ids, reverse_ops};
 #[path = "audio_transaction.rs"] mod audio_transaction;
-#[path = "particle_2d_transaction.rs"] mod particle_2d_transaction;
+#[path = "particle_2d_transaction.rs"] pub(crate) mod particle_2d_transaction;
 pub use particle_2d_transaction::ParticleEdit;
 mod particle_3d;
 mod nav_3d;
@@ -750,7 +750,13 @@ fn apply_single_op(
         | SceneOp::RevertPrefabInstance { .. } | SceneOp::RevertPrefabInstanceWithOrigin { .. } | SceneOp::UnpackPrefabInstance { .. } =>
             prefab_transaction::apply_command(world, op, spawned),
         SceneOp::SpawnParticle2D { local, sibling_index } => Ok(particle_2d_transaction::spawn(world, *local, *sibling_index, spawned)),
-        SceneOp::EditParticle2D { entity_bits, edit } => particle_2d_transaction::apply(world, *entity_bits, edit),
+        SceneOp::EditParticle2D { entity_bits, edit } => {
+            let inverse = particle_2d_transaction::apply(world, *entity_bits, edit)?;
+            if let InverseOp::RestoreParticle(entity, Some(_)) = &inverse {
+                effects.track_particle_edit(world, *entity);
+            }
+            Ok(inverse)
+        }
         SceneOp::SetParticle3D { entity_bits, settings } => particle_3d::apply(world, *entity_bits, settings.as_deref()),
         SceneOp::SetNavMeshSurface3D { entity_bits, surface } => nav_3d::apply_surface(world, *entity_bits, surface),
         SceneOp::SetNavAgent3D { entity_bits, agent } => nav_3d::apply_agent(world, *entity_bits, *agent),
@@ -768,7 +774,12 @@ fn apply_single_op(
                 let live = world.get_entity_mut(entity_from_bits(*entity_bits)?).map_err(|_| TxError::UnknownEntity(*entity_bits))?;
                 return Ok(lighting_transaction::exchange_component(live, component));
             }
-            apply_canvas_edit(world, *entity_bits, component)
+            let inverse = apply_canvas_edit(world, *entity_bits, component)?;
+            if matches!(component.as_ref(), CanvasComponentEdit::Active(Some(crate::SceneActive(false))))
+                && !matches!(inverse, InverseOp::Noop) {
+                effects.track_particle_hierarchy(world, entity_from_bits(*entity_bits)?);
+            }
+            Ok(inverse)
         }
         SceneOp::BindCanvasControl { owner, slot, target } => apply_control_binding(world, *owner, *slot, *target, spawned),
         SceneOp::AddLight2D { .. } | SceneOp::UpdateLight2D { .. } | SceneOp::RemoveLight2D { .. }
@@ -853,7 +864,13 @@ fn apply_single_op(
             spawned.push(e);
             Ok(InverseOp::DespawnSpawned(e))
         }
-        SceneOp::Despawn { entity_bits } => prefab_transaction::despawn(world, entity_from_bits(*entity_bits)?),
+        SceneOp::Despawn { entity_bits } => {
+            let entity = entity_from_bits(*entity_bits)?;
+            let affected = particle_2d_transaction::emitters_under(world, entity);
+            let inverse = prefab_transaction::despawn(world, entity)?;
+            effects.removed_particle_emitters(world, affected);
+            Ok(inverse)
+        }
         SceneOp::SetName { entity_bits, name } => {
             let e = Entity::from_bits(*entity_bits);
             let Ok(mut em) = world.get_entity_mut(e) else {
@@ -912,6 +929,7 @@ fn apply_single_op(
             } else {
                 world.entity_mut(e).remove::<ParentEntity>();
             }
+            if prev != new_parent { effects.track_particle_hierarchy(world, e); }
             Ok(InverseOp::RestoreParent(e, prev))
         }
         SceneOp::SetMeshColor {

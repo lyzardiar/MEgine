@@ -245,6 +245,7 @@ pub fn handle_inspector_command(
         "InspActiveToggle" => {
             let next = !app.world.get::<SceneActive>(e).map(|a| a.0).unwrap_or(true);
             app.world.entity_mut(e).insert(SceneActive(next));
+            if !next && state.is_playing { me_scene::SceneScriptHost::invalidate_deactivated_particle_targets(&mut app.world, e); }
         }
         "InspStaticToggle" => {
             let next = !app.world.get::<SceneStatic>(e).map(|s| s.0).unwrap_or(false);

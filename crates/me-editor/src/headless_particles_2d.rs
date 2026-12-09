@@ -86,7 +86,16 @@ impl From<ParticleEmitterDrawStats2D> for Emitter {
     }
 }
 
-pub(crate) fn run_if_requested(args: &[String]) -> Option<Result> {
+pub(crate) fn run_cli(args: &[String]) -> bool {
+    let Some(result) = run_if_requested(args).or_else(|| crate::headless_particles_2d_flipbook::run_if_requested(args)) else { return false; };
+    if let Err(error) = result {
+        eprintln!("2D particle verification failed: {error}");
+        std::process::exit(1);
+    }
+    true
+}
+
+fn run_if_requested(args: &[String]) -> Option<Result> {
     if let Some(index) = args.iter().position(|arg| arg == "--verify-particles-2d-subemitters") {
         return Some(subemitters::run_requested(args, index));
     }

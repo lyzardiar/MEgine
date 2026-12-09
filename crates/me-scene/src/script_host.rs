@@ -24,6 +24,11 @@ mod audio_tests;
 pub struct SceneScriptHost;
 
 impl SceneScriptHost {
+    pub fn invalidate_deactivated_particle_targets(world: &mut World, entity: Entity) {
+        for emitter in crate::transaction::particle_2d_transaction::emitters_under(world, entity) {
+            me_vfx::invalidate_particle_script_emit_target_2d(world, emitter);
+        }
+    }
     pub fn reset_canvas_drop_counts(world: &mut World) { world.remove_resource::<drag_drop::CanvasDropRuntimeCounts>(); }
 
     pub fn publish_canvas_drop_count(world: &mut World, zone: Entity, count: u32) {
@@ -113,6 +118,17 @@ mod tests {
 }
 
 impl ScriptHostAdapter for SceneScriptHost {
+    fn check_particle_emit_2d(&self, world: &World, target: Entity, staged: usize) -> Result<me_vfx::ParticleScriptEmitTarget2D, me_vfx::ParticleScriptEmitResult2D> {
+        me_vfx::check_particle_script_emit_2d(world, target, staged)
+    }
+
+    fn commit_particle_emit_2d(&self, world: &mut World, entity: Entity, target: me_vfx::ParticleScriptEmitTarget2D, count: u32) {
+        me_vfx::commit_particle_script_emit_2d(world, entity, target, count);
+    }
+
+    fn entity_deactivated(&self, world: &mut World, entity: Entity) {
+        Self::invalidate_deactivated_particle_targets(world, entity);
+    }
     fn is_canvas(&self, world: &World, entity: Entity) -> bool { world.get::<UiCanvas>(entity).is_some() }
 
     fn navigation_mesh(&self, world: &World) -> Option<std::sync::Arc<me_nav::NavMesh3D>> {

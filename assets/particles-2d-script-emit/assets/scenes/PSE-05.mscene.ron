@@ -1,0 +1,18 @@
+(
+    schema_version: 69, name: "PSE-05", entities: [
+        (
+            stable_id: 1, name: "Emitter", tag: "", parent_id: None, sibling_index: 0,
+            translation: (0,0,0), rotation: (0,0,0,1), scale: (1,1,1),
+            particle_system_2d: Some((
+                play_on_awake: true, duration: 1.0, looping: true, rate_per_second: 0.0, bursts: [],
+                max_particles: 8, simulation_space: World, shape: Box(half_extents: (1,1)),
+                start_speed: (0,0), acceleration: (0,0), lifetime: (0.5,0.5), seed: Fixed(7),
+            )),
+        ),
+        (
+            stable_id: 2, name: "Driver", tag: "", parent_id: None, sibling_index: 1,
+            translation: (5,0,0), rotation: (0,0,0,1), scale: (1,1,1),
+            scripts: [(slot_id: 1, enabled: true, script_path: "assets/scripts/PSE-05.js", script_guid: Some(((156, 93, 196, 91, 80, 141, 91, 2, 159, 215, 191, 18, 213, 178, 168, 213))), fields: [])],
+        ),
+    ],
+)
