@@ -145,6 +145,15 @@
                 const entity = call(token, "findEntityByName", name);
                 return entity === null ? null : freeze(entity);
             },
+            raycastCanvasAll(screenPoint) {
+                const hits = call(token, "raycastCanvasAll", coordinatePair(screenPoint));
+                for (let i = 0; i < hits.length; i++) {
+                    freeze(hits[i].entity);
+                    freeze(hits[i].canvas);
+                    freeze(hits[i]);
+                }
+                return freeze(hits);
+            },
             forceUpdateCanvases: () => call(token, "forceUpdateCanvases"),
             getCanvasLayoutRect(target) {
                 const rect = call(token, "getCanvasLayoutRect", target);

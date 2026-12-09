@@ -77,6 +77,11 @@ const TEXT: &str = "Status_CounterText";
 const CRATE: &str = "Sprite_Crate";
 
 pub(crate) fn run_if_requested(args: &[String]) -> bool {
+    if args.iter().any(|arg| arg == "--verify-canvas-raycast-all") {
+        me_ui_bridge::verify_canvas_raycast_all(2, crate::game_input::layout_game_canvas, |_, _, _, _| {});
+        println!("Editor Play CRA-01..10 passed");
+        return true;
+    }
     if raw_image::dispatch(args) { return true; }
     if event_trigger::dispatch(args) { return true; }
     if drag_drop::dispatch(args) { return true; }

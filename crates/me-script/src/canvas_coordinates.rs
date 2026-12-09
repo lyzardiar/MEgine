@@ -7,6 +7,14 @@ pub struct CanvasLayoutRects {
     pub parent: [f32; 4],
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CanvasRaycastHit {
+    pub entity: Entity,
+    pub canvas: Entity,
+    pub interactable: bool,
+}
+
+type RaycastQuery = dyn Fn([f32; 2]) -> Vec<CanvasRaycastHit> + Send + Sync;
 type PointQuery = dyn Fn(Entity, [f32; 2]) -> Option<([f32; 2], bool)> + Send + Sync;
 type RectQuery = dyn Fn(Entity) -> Option<CanvasLayoutRects> + Send + Sync;
 
@@ -19,6 +27,7 @@ struct CanvasGeometry {
 #[derive(Clone, Resource)]
 pub struct ScriptCanvasCoordinates {
     geometry: Arc<CanvasGeometry>,
+    raycast: Option<Arc<RaycastQuery>>,
     layout_key: Option<Arc<dyn Any + Send + Sync>>,
 }
 
@@ -31,7 +40,16 @@ impl ScriptCanvasCoordinates {
         point: impl Fn(Entity, [f32; 2]) -> Option<([f32; 2], bool)> + Send + Sync + 'static,
         rect: impl Fn(Entity) -> Option<CanvasLayoutRects> + Send + Sync + 'static,
     ) -> Self {
-        Self { geometry: Arc::new(CanvasGeometry { point: Box::new(point), rect: Box::new(rect) }), layout_key: None }
+        Self { geometry: Arc::new(CanvasGeometry { point: Box::new(point), rect: Box::new(rect) }), raycast: None, layout_key: None }
+    }
+
+    pub fn with_raycast(mut self, query: impl Fn([f32; 2]) -> Vec<CanvasRaycastHit> + Send + Sync + 'static) -> Self {
+        self.raycast = Some(Arc::new(query));
+        self
+    }
+
+    pub fn raycast_all(&self, point: [f32; 2]) -> Vec<CanvasRaycastHit> {
+        self.raycast.as_ref().map_or_else(Vec::new, |query| query(point))
     }
 
     pub fn with_layout_key(mut self, key: impl Any + Send + Sync) -> Self {
@@ -47,7 +65,12 @@ impl ScriptCanvasCoordinates {
 
 impl PartialEq for ScriptCanvasCoordinates {
     fn eq(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.geometry, &other.geometry) && match (&self.layout_key, &other.layout_key) {
+        let same_raycast = match (&self.raycast, &other.raycast) {
+            (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+            (None, None) => true,
+            _ => false,
+        };
+        same_raycast && Arc::ptr_eq(&self.geometry, &other.geometry) && match (&self.layout_key, &other.layout_key) {
             (Some(a), Some(b)) => Arc::ptr_eq(a, b),
             (None, None) => true,
             _ => false,
@@ -88,6 +111,7 @@ impl ScriptCanvasLayoutSource {
     }
 }
 
+pub(crate) const RAYCAST_ALL: &str = "raycastCanvasAll";
 pub(crate) const LOCAL_POINT: &str = "screenPointToLocalPointInRectangle";
 pub(crate) const CONTAINS_POINT: &str = "rectangleContainsScreenPoint";
 pub(crate) const LAYOUT_RECT: &str = "getCanvasLayoutRect";

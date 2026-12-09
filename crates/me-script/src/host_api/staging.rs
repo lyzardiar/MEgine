@@ -346,11 +346,22 @@ impl Invocation {
 
 }
 
+impl Snapshot {
+    pub(super) fn canvas_raycast_all(&self, point: Option<[f64; 2]>) -> Vec<crate::CanvasRaycastHit> {
+        // Invocation.canvas_coordinates may have been replaced by a temporary layout flush.
+        self.canvas_coordinates.as_ref().zip(finite_canvas_point(point))
+            .map_or_else(Vec::new, |(geometry, point)| geometry.raycast_all(point))
+    }
+}
+
+fn finite_canvas_point(point: Option<[f64; 2]>) -> Option<[f32; 2]> {
+    let point = point?.map(|value| value as f32);
+    point.into_iter().all(f32::is_finite).then_some(point)
+}
+
 pub(super) fn canvas_point(geometry: Option<(Entity, ScriptCanvasCoordinates)>, point: Option<[f64; 2]>) -> Option<([f32; 2], bool)> {
     let (entity, geometry) = geometry?;
-    let point = point?.map(|value| value as f32);
-    if !point.into_iter().all(f32::is_finite) { return None; }
-    geometry.query(entity, point)
+    geometry.query(entity, finite_canvas_point(point)?)
 }
 
 pub(super) fn flush_canvas_layout(current: &RefCell<Option<Invocation>>, token: u32, scope: &RaycastScope, allow: bool) -> Option<&'static str> {

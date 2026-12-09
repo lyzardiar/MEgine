@@ -156,7 +156,10 @@ fn configure_view(app: &mut App, size: [u32; 2], max_texture_side: u32) {
 
 fn prepare_script_view(app: &mut App, viewport: CanvasViewport, max_texture_side: u32) {
     let view = CanvasView::from_extracted(1, viewport, app.world.resource::<ExtractedScene>(), max_texture_side);
-    app.world.resource_scope(|world, mut canvas: me_ecs::Mut<CanvasRuntime>| canvas.prepare_script_view(world, view, None));
+    app.world.resource_scope(|world, mut canvas: me_ecs::Mut<CanvasRuntime>| {
+        canvas.prepare_script_game_view(world, view);
+        canvas.prepare_script_view(world, view, None);
+    });
 }
 
 fn read_font_settings(vfs: &Vfs) -> Result<ProjectFontSettings, BootFailure> {

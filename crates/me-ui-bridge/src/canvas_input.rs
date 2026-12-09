@@ -195,6 +195,7 @@ pub struct CanvasRuntime {
     new_aspect_fit_issues: Vec<CanvasAspectFitDiagnostic>,
     pub(crate) visual_subpass: bool,
     script_viewport: Option<CanvasViewport>,
+    script_view_id: Option<u64>,
     pub(crate) standard: StandardControls,
     pub(crate) scrollbar_changes: Vec<CanvasScrollbarChange>,
     pub(crate) a11y_session: u64,
@@ -238,10 +239,18 @@ impl CanvasRuntime {
 
     /// Withdraw the old script view before routing input or ticking a resized surface.
     pub fn prepare_script_viewport(&mut self, world: &mut World, viewport: CanvasViewport) {
-        self.script_viewport = Some(viewport);
-        if self.frame.view().is_none_or(|view| view.viewport != viewport) {
+        let changed = self.script_viewport.replace(viewport) != Some(viewport);
+        if changed || !viewport.is_valid() || self.frame.view().is_none_or(|view| view.viewport != viewport) {
             me_script::ScriptCanvasCoordinates::invalidate(world);
         }
+    }
+
+    pub fn prepare_script_game_view(&mut self, world: &mut World, view: CanvasView) {
+        if !view.is_main_game() { return; }
+        if self.script_view_id.replace(view.id) != Some(view.id) {
+            me_script::ScriptCanvasCoordinates::invalidate(world);
+        }
+        self.prepare_script_viewport(world, view.viewport);
     }
 
     /// Supply the same extracted camera and target size used to render this frame.
@@ -274,8 +283,8 @@ impl CanvasRuntime {
     }
 
     fn relayout_tracking_owners(&mut self, world: &mut World, view: CanvasView, track_owners: bool) -> &CanvasFrame {
-        let publishes_coordinates = !self.visual_subpass && !self.frame.scene_ghost_layout
-            && view.id != 0 && view.id != crate::render_texture::AUX_CANVAS_VIEW && view.world_preview.is_none() && view.overlay_preview.is_none()
+        let publishes_coordinates = !self.visual_subpass && !self.frame.scene_ghost_layout && view.is_main_game()
+            && self.script_view_id.is_none_or(|id| id == view.id)
             && self.script_viewport.is_none_or(|viewport| viewport == view.viewport);
         if publishes_coordinates && self.frame.view().is_none_or(|old| old.id != view.id || old.viewport != view.viewport) {
             me_script::ScriptCanvasCoordinates::invalidate(world);

@@ -511,6 +511,11 @@ fn run() -> me_project::Result<()> {
     if let Some(result) = trail_evidence::run_if_requested(&args) {
         return result.map_err(|error| ProjectError::new("TrailRenderer2DVerificationFailed", error));
     }
+    if args.iter().any(|arg| arg == "--verify-canvas-raycast-all") {
+        me_ui_bridge::verify_canvas_raycast_all(1, canvas::layout_canvas, |_, _, _, _| {});
+        println!("Native Player CRA-01..10 passed");
+        return Ok(());
+    }
     if let Some(result) = headless_canvas_pixel_snap::run_if_requested(&args) {
         return result.map_err(|error| ProjectError::new("CanvasPixelSnapVerificationFailed", error));
     }
