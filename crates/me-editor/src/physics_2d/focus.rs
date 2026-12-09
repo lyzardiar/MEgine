@@ -30,7 +30,7 @@ pub(crate) fn register(tree: &mut UiTree, app: &App, state: &EditorState) {
             if node.style.hit_test_transparent { continue; }
             let read_only = matches!(node.kind, me_ui::WidgetKind::Panel) && (name.starts_with("CanvasEdit_Rect") || name == crate::canvas_layout_actions::aspect::FIELD);
             name == "InspLayerPick" || area::is_control(name) || surface::is_control(name) || name == area::ADD_COMPONENT && area_entry
-                || name.starts_with("CanvasEdit_") && !read_only || button && super::composite::is_control(name) || (button && super::joints::is_joint_control(name) && !name.starts_with("P2Fold") && !name.ends_with("Menu")) || button
+                || name.starts_with("CanvasEdit_") && !read_only || button && (super::composite::is_control(name) || super::relative::is_control(name)) || (button && super::joints::is_joint_control(name) && !name.starts_with("P2Fold") && !name.ends_with("Menu")) || button
                 && (name == crate::canvas_layout_actions::aspect::PICK || crate::inspector_canvas_control_actions::is_field(name) || crate::inspector_canvas_control_actions::is_check(name) || crate::inspector_standard_control_actions::is_scrollbar_control(name) || crate::inspector_canvas_sprite_swap::tab_control(name)) || matches!(name,
                 "P2FoldBody" | "P2FoldCollider" | "P2FoldSurface" | "P2BodyEnabled" | "P2ColliderEnabled" | "P2BodyMenu" | "P2ColliderMenu"
                 | "P2BodyKind" | super::interpolation::PICK | "P2Shape" | "P2EditVertices" | "P2Direction" | "P2Lock" | "P2Ccd" | "P2Sleep" | "P2Trigger" | "P2Mask")
@@ -113,7 +113,7 @@ pub(crate) fn navigate(key: KeyCode, reverse: bool, state: &mut EditorState, app
         }
         if settings_focus(state) {
             state.physics_ui.settings_scroll = (state.physics_ui.settings_scroll + offset).max(0.0);
-        } else if area_focus_active(state) || area::is_control(&name) || surface::is_control(&name) {
+        } else if area_focus_active(state) || area::is_control(&name) || surface::is_control(&name) || super::relative::is_control(&name) || name.starts_with("CanvasEdit_P2_Relative") {
             *state.physics_ui.reveal.get_mut() = Some(name.clone());
         } else {
             state.insp_scroll = (state.insp_scroll + offset).max(0.0);
