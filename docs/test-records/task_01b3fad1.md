@@ -18,9 +18,11 @@
 | `node --check crates/me-ui-bridge/tests/fixtures/canvas_script_scroll_position.js` | 退出 0 |
 | `cargo test -q -p me-ui-bridge --test canvas_virtual_list_runtime clamps_and_reconciles_shrinking_list_in_the_same_frame` | 退出 0，1 通过，0 失败，7 筛除 |
 | `cargo test -q -p me-ui-bridge --test canvas_script_coordinates -- --cspos` | 首次运行退出 101，CSPOS-01 夹具以固定高度计算纵向偏移。已改为比较发布帧中的视口和内容边缘，重跑已进入受管队列 |
-| `cargo test -p me-ui-bridge --test canvas_script_coordinates --target wasm32-unknown-unknown --no-run --message-format=json` | WASM 测试目标编译退出 0，使用修正纵向断言前的夹具 |
+| `cargo test -p me-ui-bridge --test canvas_script_coordinates --target wasm32-unknown-unknown --no-run --message-format=json` | 修正断言后的 WASM 测试目标编译退出 0 |
 
 原始日志位于 `tmp/docs-artifacts/task_01b3fad1/`。
+
+第一次 QuickJS 重跑退出 101。`quickjs-final.log` 记录共享缓存中的 `me_vfx` 产物缺少当前源码已有的 `prewarm` 字段。更新任务工作树本地源码时间戳后编译成功。随后 `quickjs-cache-retry.log` 与 `web-replay-final.log` 均记录 CSPOS-02 阶段 7 未执行，分别退出 101 和 1。夹具现先验证回滚位置和账本，再重启故障脚本来验证读取。首次 Node 回放用旧夹具，退出 1，栈位于纵向偏移断言。
 
 WASM 回放用 `crew-build -- wasm-bindgen --target nodejs --out-dir tmp/docs-artifacts/task_01b3fad1/web --out-name canvas_script_coordinates <WASM 测试产物>` 生成 Node 模块。WASM 产物取上表编译命令输出中 `target.name` 为 `canvas_script_coordinates` 的 `compiler-artifact.executable`。执行 `node -e 'console.log(require("./tmp/docs-artifacts/task_01b3fad1/web/canvas_script_coordinates.js").run_canvas_script_scroll_position())'`。
 

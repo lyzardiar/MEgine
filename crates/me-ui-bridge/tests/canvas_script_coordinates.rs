@@ -238,6 +238,5 @@ fn main() {
         run_canvas_script_coordinates();
         println!("QuickJS CSC-01..15: 45 callback phases passed");
         println!("{}", canvas_script_layout_flush::run_canvas_script_layout_flush());
-        println!("{}", canvas_script_scroll_position::run_canvas_script_scroll_position());
     }
 }

@@ -71,6 +71,7 @@ impl Replay {
     fn publish(&mut self) { self.runtime.layout_frame(&mut self.world, self.view); }
     fn step(&mut self, phase: u32) { replay_phase(&mut self.world, self.runner, phase); }
 
+    #[track_caller]
     fn offset(&self, [x, y]: [f32; 2]) {
         let frame = self.runtime.frame();
         let rect = frame.effective_layout_rect(self.content).unwrap();
@@ -79,6 +80,7 @@ impl Replay {
         close(rect.max[1] - viewport.max[1], y);
     }
 
+    #[track_caller]
     fn handles(&self, front: [f32; 3], lengths: [f32; 3]) {
         for (i, &bar) in self.bars.iter().enumerate() {
             let status = self.runtime.frame().scrollbar_status(bar).unwrap();
@@ -106,10 +108,34 @@ impl Replay {
     }
 }
 
+#[track_caller]
 fn close(actual: f32, expected: f32) { assert!((actual - expected).abs() <= 1e-4, "{actual} != {expected}"); }
 
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen::prelude::wasm_bindgen)]
 pub fn run_canvas_script_scroll_position() -> String {
+    #[cfg(target_arch = "wasm32")]
+    std::panic::set_hook(Box::new(|info| {
+        #[wasm_bindgen::prelude::wasm_bindgen]
+        extern "C" {
+            #[wasm_bindgen(js_namespace = console, js_name = error)]
+            fn log_panic(message: &str);
+        }
+        log_panic(&info.to_string());
+    }));
+    let cases: [fn(); 10] = [coordinates, publish_and_rollback, resize_and_order, invalid_targets, axes,
+        duplicate_writes, scrollbar_replay, unrestricted, lifecycle, fitted_resize];
+    #[cfg(target_arch = "wasm32")]
+    for case in cases { case(); }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let failures: Vec<_> = cases.into_iter().enumerate().filter_map(|(index, case)|
+            std::panic::catch_unwind(case).err().map(|_| format!("CSPOS-{:02}", index + 1))).collect();
+        assert!(failures.is_empty(), "Failed cases: {}", failures.join(", "));
+    }
+    "CSPOS-01..10 shared ScrollRect position replay passed".into()
+}
+
+fn coordinates() {
     let mut replay = Replay::new();
     replay.step(1);
     replay.publish();
@@ -117,7 +143,9 @@ pub fn run_canvas_script_scroll_position() -> String {
     replay.step(2);
     replay.publish();
     replay.offset([200.0, 160.0]);
+}
 
+fn publish_and_rollback() {
     let mut replay = Replay::new();
     replay.step(3);
     replay.offset([0.0, 0.0]);
@@ -130,11 +158,15 @@ pub fn run_canvas_script_scroll_position() -> String {
     let logs = rollback.world.get_non_send_mut::<ScriptHost>().unwrap().drain_logs();
     assert_eq!(logs.len(), 1);
     assert!(logs[0].formatted_message().contains("CSPOS intentional rollback"));
-    rollback.step(7);
     rollback.publish();
     rollback.offset([0.0; 2]);
     assert!(rollback.runtime.take_scrollbar_changes().is_empty());
+    me_script::end_play_session(&mut rollback.world);
+    rollback.start();
+    rollback.step(7);
+}
 
+fn resize_and_order() {
     let mut replay = Replay::new();
     replay.step(1);
     replay.publish();
@@ -163,7 +195,9 @@ pub fn run_canvas_script_scroll_position() -> String {
     replay.step(24);
     replay.publish();
     replay.offset([180.0, 180.0]);
+}
 
+fn invalid_targets() {
     let mut replay = Replay::new();
     let (stale, _) = scroll(&mut replay.world, replay.root, "Stale", [300.0, -10.0]);
     let (closed, _) = scroll(&mut replay.world, replay.root, "Closed", [300.0, -10.0]);
@@ -188,7 +222,9 @@ pub fn run_canvas_script_scroll_position() -> String {
     let mut foreign = Replay::new();
     foreign.step(26);
     Replay::new().step(25);
+}
 
+fn axes() {
     let mut replay = Replay::new();
     replay.step(12);
     replay.publish();
@@ -208,7 +244,9 @@ pub fn run_canvas_script_scroll_position() -> String {
     replay.step(15);
     replay.publish();
     replay.offset([30.0, 80.0]);
+}
 
+fn duplicate_writes() {
     let mut replay = Replay::new();
     replay.step(16);
     replay.publish();
@@ -222,9 +260,9 @@ pub fn run_canvas_script_scroll_position() -> String {
     replay.publish();
     replay.offset([0.0; 2]);
     assert_eq!(replay.runtime.take_scrollbar_changes().len(), 4);
+}
 
-    scrollbar_replay();
-
+fn unrestricted() {
     let mut replay = Replay::new();
     replay.world.get_mut::<ScrollRect>(replay.scroll).unwrap().movement_type = ScrollMovementType::Unrestricted;
     replay.publish();
@@ -234,7 +272,9 @@ pub fn run_canvas_script_scroll_position() -> String {
     replay.step(20);
     assert!(replay.runtime.frame().scrollbar_status(replay.bars[0]).unwrap().issue.is_some());
     assert!(replay.runtime.take_scrollbar_changes().is_empty());
+}
 
+fn lifecycle() {
     let mut replay = Replay::new();
     replay.fitted([320.0, 240.0]);
     let author = *replay.world.get::<RectTransform>(replay.content).unwrap();
@@ -250,7 +290,9 @@ pub fn run_canvas_script_scroll_position() -> String {
 
     #[cfg(not(target_arch = "wasm32"))]
     hot_reload_replay();
+}
 
+fn fitted_resize() {
     let mut replay = Replay::new();
     for bar in replay.bars { replay.world.despawn(bar); }
     replay.fitted([320.0, 240.0]);
@@ -264,7 +306,6 @@ pub fn run_canvas_script_scroll_position() -> String {
     replay.offset([20.0, 40.0]);
     replay.step(23);
     assert!(replay.runtime.take_scrollbar_changes().is_empty());
-    "CSPOS-01..10 shared ScrollRect position replay passed".into()
 }
 
 fn scrollbar_replay() {
