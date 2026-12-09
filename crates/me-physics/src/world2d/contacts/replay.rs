@@ -230,9 +230,10 @@ fn ct2_06_zero_step_keeps_contacts_and_exit_publishes_empty() {
 fn ct2_07_destroyed_and_reused_entities_expire_on_both_sides() {
     let (mut app, a, b) = circle_pair(1.75);
     app.tick_fixed_once();
-    assert!(app.world.despawn(b));
+    let new_b = app.world.despawn_no_free(b).unwrap();
     assert!(read(&app, a).is_empty() && read(&app, b).is_empty());
-    let new_b = spawn(&mut app, BALL, [1.75, 0.0], 2, 2, false);
+    app.world.spawn_at(new_b, (LocalTransform::from_translation(Vec3::new(1.75, 0.0, 0.0)),
+        Collider2D { shape: BALL, ..Default::default() }, HierarchyOrder(2), SceneLayer(2), SceneRecordId(1002))).unwrap();
     assert_eq!(new_b.index(), b.index());
     assert_ne!(new_b, b);
     sync(&mut app);
