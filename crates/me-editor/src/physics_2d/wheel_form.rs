@@ -69,6 +69,8 @@ fn runtime_status(status: Option<Status>) -> (&'static str, [f32; 4]) {
         Some(Status::Disabled) => return ("Joint disabled", pk::MUTED),
         Some(Status::Unassigned) => return ("No connected body", pk::WARN),
         Some(Status::SolveUnavailable) => return ("Joint solve unavailable", pk::WARN),
+        Some(Status::InvalidPose { host: true }) => return ("Host pose unavailable", pk::WARN),
+        Some(Status::InvalidPose { host: false }) => return ("Target pose unavailable", pk::WARN),
         Some(Status::Invalid(reason)) => reason,
         None => return ("Host physics body unavailable", pk::WARN),
     };
@@ -104,8 +106,18 @@ pub(super) fn build(tree: &mut UiTree, form: &Form<'_>, parent: UiNodeId, owner:
         Err(id) => Err(format!("Missing (#{id})")),
     };
     if playing {
-        let (status, color) = runtime_status(w::runtime_status(world, owner));
-        form.message(tree, section, "P2WheelStatus", status, color);
+        let report = w::runtime_report(world, owner);
+        if let Some(report) = report.filter(|report| report.endpoint_issues.iter().any(Option::is_some)) {
+            for (id, issue) in ["P2WheelHostStatus", "P2WheelTargetStatus"].into_iter().zip(report.endpoint_issues) {
+                if issue.is_some() {
+                    let (status, color) = runtime_status(issue);
+                    form.message(tree, section, id, status, color);
+                }
+            }
+        } else {
+            let (status, color) = runtime_status(report.map(|report| report.status));
+            form.message(tree, section, "P2WheelStatus", status, color);
+        }
     } else {
         if !joint.enabled { form.message(tree, section, "P2WheelStatus", "Joint disabled", pk::MUTED); }
         if let Err(error) = host { form.message(tree, section, "P2WheelHostStatus", error, pk::WARN); }

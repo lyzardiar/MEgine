@@ -136,6 +136,6 @@ pub(super) fn authored_joint(state: &EditorState, world: &World, owner: Entity) 
         motor_enabled: saved.motor_enabled, target_speed_deg_per_sec: saved.target_speed_deg_per_sec, max_motor_torque: saved.max_motor_torque })
 }
 
-pub(super) fn runtime_status(world: &World, owner: Entity) -> Option<me_physics::WheelJointStatus2D> {
-    Some(world.get_resource::<PhysicsWorld2D>()?.wheel_joint_report(owner)?.status)
+pub(super) fn runtime_report(world: &World, owner: Entity) -> Option<&me_physics::WheelJointReport2D> {
+    world.get_resource::<PhysicsWorld2D>()?.wheel_joint_report(owner)
 }

@@ -223,6 +223,29 @@ fn wheel_joint_wj2_06_binding_loss_recovery_and_filter() {
 }
 
 #[test]
+fn wheel_joint_wj2_06_solve_failure_drops_only_its_filter() {
+    let (mut app, a, b) = fixture(H, Vec2::ZERO, Vec2::X, BodyKind::Fixed);
+    for entity in [a, b] { app.world.get_mut::<Collider2D>(entity).unwrap().collision_mask = u32::MAX; }
+    let invalid = WheelJoint2D { local_anchor_a: [0.0, -f32::MAX], suspension_axis_deg: 0.0,
+        motor_enabled: true, target_speed_deg_per_sec: 90.0, ..joint(b) };
+    app.world.entity_mut(a).insert((invalid, crate::RelativeJoint2D {
+        connected_body: RelativeBodyBinding2D::Entity { entity: b, stable_id: B_ID }, max_force: 0.0, max_torque: 0.0, ..Default::default()
+    }));
+    app.tick_fixed_once();
+    let r = report(&app, a, 1, H, [0.0; 3]);
+    assert_eq!(r.status, WheelJointStatus2D::SolveUnavailable);
+    assert_eq!(r.diagnostic_count, 1);
+    near(r.owner_body.unwrap().angular_velocity, 0.0, 2e-3);
+    assert!(!app.world.resource::<PhysicsWorld2D>().has_active_collision_pair(a, b));
+    app.world.entity_mut(a).remove::<crate::RelativeJoint2D>();
+    app.tick_fixed_once();
+    let r = report(&app, a, 2, H, [0.0; 3]);
+    assert_eq!(r.status, WheelJointStatus2D::SolveUnavailable);
+    assert_eq!(r.diagnostic_count, 1);
+    assert!(app.world.resource::<PhysicsWorld2D>().has_active_collision_pair(a, b));
+}
+
+#[test]
 fn wheel_joint_wj2_07_mirrored_anchor_capture() {
     let (mut app, a, b) = fixture(H, Vec2::ZERO, Vec2::ZERO, BodyKind::Fixed);
     app.world.entity_mut(a).insert(LocalTransform::from_trs(Vec3::new(4.0, 5.0, 0.0), Quat::from_rotation_z(std::f32::consts::PI), Vec3::new(-2.0, 3.0, 1.0)));

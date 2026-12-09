@@ -160,7 +160,7 @@ impl PhysicsWorld2D {
         saved
     }
 
-    pub(super) fn relative_body_handle(&self, world: &World, entity: Entity, active: bool, host: bool) -> Result<RigidBodyHandle, RelativeJointBindingIssue2D> {
+    fn relative_body_handle(&self, world: &World, entity: Entity, active: bool, host: bool) -> Result<RigidBodyHandle, RelativeJointBindingIssue2D> {
         use RelativeJointBindingIssue2D::*;
         if !active { return Err(if host { HostInactive } else { TargetInactive }); }
         let config = world.get::<RigidBody2D>(entity).ok_or(if host { HostNoRigidBody } else { TargetNoRigidBody })?;

@@ -4,20 +4,24 @@ use crate::state::EditorState;
 use me_app::App;
 use me_project::Project;
 use me_scene::{SceneAsset, relative_joint_2d_probe::{self as probe, Host}};
+use me_scene::wheel_joint_2d_probe as wheel;
 use std::{ffi::OsString, path::Path};
 
 pub(crate) fn run_if_requested(args: &[OsString]) -> Option<Result<(), String>> {
     if let Some(options) = probe::options(args, probe::VERIFY_UI) {
         return Some(options.and_then(|(report, project)| ui::run(&project, &report)));
     }
-    probe::options(args, probe::VERIFY).map(|options| {
+    let wheel_requested = wheel::options(args);
+    let is_wheel = wheel_requested.is_some();
+    wheel_requested.or_else(|| probe::options(args, probe::VERIFY)).map(|options| {
         let (report, root) = options?;
         let project = Project::open(&root).map_err(|error| error.to_string())?;
         let mut host = Editor {
             state: EditorState::for_project(project.root.clone(), project.assets.clone()),
             app: crate::build_editor_app(true),
         };
-        probe::run(&mut host, &project, probe::Source::Author, &report)
+        if is_wheel { wheel::run(&mut host, &project, probe::Source::Author, &report) }
+        else { probe::run(&mut host, &project, probe::Source::Author, &report) }
     })
 }
 

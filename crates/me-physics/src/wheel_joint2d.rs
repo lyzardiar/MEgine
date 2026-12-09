@@ -1,6 +1,11 @@
-use crate::{RuntimeBodyBinding, components2d::finite_or, transforms2d::{TransformFrame, live_physics_transform_2d}};
+use crate::{RuntimeBodyBinding, components2d::finite_or, transforms2d::{TransformFrame, hierarchy_transform}};
 use me_base::{DVec2, Vec2};
-use me_ecs::{Component, Entity, LocalTransform, World, bevy_ecs};
+use me_ecs::{Component, Entity, LocalTransform, Resource, World, bevy_ecs};
+use std::collections::HashMap;
+
+/// Supplies scene ownership when a world contains more than one scene instance.
+#[derive(Resource)]
+pub struct WheelJointSceneFilter2D(pub fn(&World, Entity, Entity) -> bool);
 
 #[derive(Component, Clone, Copy, Debug, PartialEq)]
 pub struct WheelJoint2D {
@@ -88,7 +93,9 @@ pub struct WheelJointGeometry2D {
 
 pub fn wheel_joint_frame_2d(world: &World, entity: Entity) -> Option<WheelJointFrame2D> {
     let local = world.get::<LocalTransform>(entity)?;
-    WheelJointFrame2D::from_transform(TransformFrame::new(live_physics_transform_2d(world, entity).0, local))
+    let node = hierarchy_transform(world, entity, &mut HashMap::new());
+    if !node.complete { return None; }
+    WheelJointFrame2D::from_transform(TransformFrame::new(node.matrix, local))
 }
 
 pub fn capture_wheel_joint_anchor_2d(a: WheelJointFrame2D, b: WheelJointFrame2D, local_anchor_a: [f32; 2]) -> Option<[f32; 2]> {

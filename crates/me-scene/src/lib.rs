@@ -67,6 +67,7 @@ pub mod tilemap_physics;
 pub mod rigidbody_2d_interpolation_probe;
 pub mod area_force_2d_probe;
 pub mod relative_joint_2d_probe;
+pub mod wheel_joint_2d_probe;
 mod wheel_joint_transaction;
 pub mod surface_effector_2d_probe;
 pub mod constant_force_2d_probe;
@@ -137,6 +138,10 @@ impl Plugin for ScenePlugin {
 
     fn build(&self, app: &mut App) {
         app.add_plugin(NavigationPlugin3D);
+        app.world.get_resource_or_insert_with(|| me_physics::WheelJointSceneFilter2D(|world, a, b| {
+            let generation = |entity| world.get::<scene_switch::SceneInstance>(entity).map(|instance| instance.generation);
+            generation(a) == generation(b)
+        }));
         app.world.register_component::<UiDragSource>();
         app.world.register_component::<UiDropZone>();
         app.world.register_component::<me_render::CameraFollow2D>();

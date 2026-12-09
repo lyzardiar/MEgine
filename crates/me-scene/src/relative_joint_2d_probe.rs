@@ -25,6 +25,10 @@ pub trait Host {
 }
 
 pub fn options(args: &[OsString], flag: &str) -> Option<Result<(PathBuf, PathBuf), String>> {
+    probe_options(args, flag, PROJECT_FLAG)
+}
+
+pub(super) fn probe_options(args: &[OsString], flag: &str, project_flag: &str) -> Option<Result<(PathBuf, PathBuf), String>> {
     args.iter().any(|arg| arg == flag).then(|| {
         let mut args = args.iter();
         let (mut headless, mut report, mut project) = (false, None, None);
@@ -32,7 +36,7 @@ pub fn options(args: &[OsString], flag: &str) -> Option<Result<(PathBuf, PathBuf
             let target = match arg.to_str() {
                 Some("--nographics") if !headless => { headless = true; continue; }
                 Some(name) if name == flag && report.is_none() => &mut report,
-                Some(PROJECT_FLAG) if project.is_none() => &mut project,
+                Some(name) if name == project_flag && project.is_none() => &mut project,
                 _ => return Err(format!("unexpected option {arg:?}")),
             };
             let path = args.next().filter(|value| !value.is_empty() && !value.to_string_lossy().starts_with("--"))
@@ -59,12 +63,12 @@ pub fn executable_sha256() -> Result<String, String> {
 
 fn sha256(bytes: &[u8]) -> String { format!("{:x}", Sha256::digest(bytes)) }
 
-fn relative(case: &str, source: Source) -> String {
+pub(super) fn relative(case: &str, source: Source) -> String {
     let extension = if source == Source::Cooked { "bin" } else { "ron" };
     format!("assets/scenes/{case}.mscene.{extension}")
 }
 
-fn read(project: &Project, relative: &str, binary: bool) -> Result<(PathBuf, SceneAsset, Value), String> {
+pub(super) fn read(project: &Project, relative: &str, binary: bool) -> Result<(PathBuf, SceneAsset, Value), String> {
     let path = contained_file(&project.root, Path::new(relative), "RelativeJointSceneMissing").map_err(message)?;
     let bytes = fs::read(&path).map_err(message)?;
     let (scene, version, format) = if binary {
@@ -146,7 +150,7 @@ pub fn run(host: &mut impl Host, project: &Project, source: Source, output: &Pat
     }))
 }
 
-fn entity(world: &mut World, id: u64) -> Result<Entity, String> {
+pub(super) fn entity(world: &mut World, id: u64) -> Result<Entity, String> {
     let mut ids = world.query::<(Entity, &SceneRecordId)>();
     let mut found = ids.iter(world).filter_map(|(entity, stable)| (stable.0 == id).then_some(entity));
     let entity = found.next().ok_or_else(|| format!("missing stable ID {id}"))?;

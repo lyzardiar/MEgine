@@ -1,5 +1,5 @@
 use super::{PhysicsWorld2D, RelativeJointBindingIssue2D, RelativeJointBodySample2D, relative_joint::{pose, resolve_binding, same_scene}};
-use crate::{RelativeBodyBinding2D, RuntimeBodyBinding, WheelJoint2D, WheelJointFrame2D, WheelJointGeometry2D, wheel_joint_geometry_2d,
+use crate::{BodyKind, RelativeBodyBinding2D, RigidBody2D, RuntimeBodyBinding, WheelJoint2D, WheelJointFrame2D, WheelJointGeometry2D, WheelJointSceneFilter2D, wheel_joint_geometry_2d,
     events2d::{SolidEntityPair, solid_entity_pair}, transforms2d::{HierarchyTransform, TransformFrame, hierarchy_transform}};
 use me_base::Vec2;
 use me_ecs::{Entity, LocalTransform, SceneRecordId, World};
@@ -11,12 +11,13 @@ pub enum WheelJointStatus2D {
     Disabled,
     Unassigned,
     Invalid(RelativeJointBindingIssue2D),
+    InvalidPose { host: bool },
     Active { entity: Entity, stable_id: u64 },
     SolveUnavailable,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum WheelJointDiagnostic2D { Binding(RelativeJointBindingIssue2D), NormalizedInput, SolveUnavailable }
+pub enum WheelJointDiagnostic2D { Binding(RelativeJointBindingIssue2D), InvalidPose { host: bool }, NormalizedInput, SolveUnavailable }
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct WheelJointReport2D {
@@ -26,6 +27,7 @@ pub struct WheelJointReport2D {
     pub stable_id: Option<u64>,
     pub settings: WheelJoint2D,
     pub status: WheelJointStatus2D,
+    pub endpoint_issues: [Option<WheelJointStatus2D>; 2],
     pub anchor_a: Option<Vec2>,
     pub geometry: Option<WheelJointGeometry2D>,
     /// Net signed impulses in transverse, suspension and motor row order.
@@ -52,8 +54,8 @@ impl PhysicsWorld2D {
         self.wheel_joints.reports.values().filter(|report| matches!(report.status, WheelJointStatus2D::Active { .. })).count()
     }
 
-    pub(super) fn sync_wheel_joints(&mut self, world: &mut World, dt: Option<f32>) {
-        if dt.is_none() && self.fixed_steps != 0 { return; }
+    pub(super) fn sync_wheel_joints(&mut self, world: &mut World, dt: Option<f32>) -> Vec<drive::StagedBodyForces> {
+        if dt.is_none() && self.fixed_steps != 0 { return Vec::new(); }
         let mut query = world.query::<(Entity, Option<&SceneRecordId>, &WheelJoint2D)>();
         let mut owners: Vec<_> = query.iter(world).map(|(owner, id, joint)| (owner, id.map(|id| id.0), *joint)).collect();
         owners.sort_unstable_by_key(|&(owner, id, _)| (id.is_none(), id.unwrap_or_default(), owner.to_bits()));
@@ -61,6 +63,7 @@ impl PhysicsWorld2D {
         let mut ids = None;
         let mut hierarchy = HashMap::new();
         let mut rows = Vec::new();
+        let mut free_owners = Vec::new();
         let mut reports = Vec::with_capacity(owners.len());
         for (owner, stable_id, raw) in owners {
             let mut settings = raw.normalized();
@@ -73,29 +76,35 @@ impl PhysicsWorld2D {
             }
             let owner_frame = frame(world, &mut hierarchy, owner);
             let mut report = WheelJointReport2D { fixed_step: self.fixed_steps + u64::from(dt.is_some()), fixed_dt: dt.unwrap_or(0.0),
-                owner, stable_id, settings, status: WheelJointStatus2D::Disabled, anchor_a: None, geometry: None, impulses: [0.0; 3], diagnostics,
+                owner, stable_id, settings, status: WheelJointStatus2D::Disabled, endpoint_issues: [None; 2], anchor_a: None, geometry: None, impulses: [0.0; 3], diagnostics,
                 diagnostic_count: 0, owner_body: None, connected_body: None, frames: None, owner_frame };
-            if settings.enabled {
-                match self.wheel_joint_endpoints(world, &mut hierarchy, owner, binding) {
-                    Ok((handles, frames, entity, stable_id)) => {
-                        report.frames = Some(frames);
-                        report.status = WheelJointStatus2D::Active { entity, stable_id };
-                        if wheel_joint_geometry_2d(frames[0], frames[1], settings).is_none() {
-                            report.status = WheelJointStatus2D::SolveUnavailable;
-                            report.diagnostics.push(WheelJointDiagnostic2D::SolveUnavailable);
-                        } else if dt.is_some() {
-                            rows.push(drive::Rows::new(self, reports.len(), handles, frames, settings));
-                        }
-                    }
-                    Err(status) => {
-                        report.status = status;
-                        if let WheelJointStatus2D::Invalid(reason) = status { report.diagnostics.push(WheelJointDiagnostic2D::Binding(reason)); }
+            let a = self.wheel_joint_endpoint(world, &mut hierarchy, owner, true);
+            let b = self.wheel_joint_target(world, &mut hierarchy, owner, binding);
+            if let (Ok((handle_a, frame_a)), Ok(((handle_b, frame_b), entity, stable_id))) = (a, b) {
+                let frames = [frame_a, frame_b];
+                report.frames = Some(frames);
+                if settings.enabled {
+                    report.status = WheelJointStatus2D::Active { entity, stable_id };
+                    if wheel_joint_geometry_2d(frame_a, frame_b, settings).is_none() {
+                        report.status = WheelJointStatus2D::SolveUnavailable;
+                        report.diagnostics.push(WheelJointDiagnostic2D::SolveUnavailable);
+                    } else if dt.is_some() {
+                        rows.push(drive::Rows::new(self, reports.len(), [handle_a, handle_b], frames, settings));
                     }
                 }
-            } else if let Ok((_, frames, _, _)) = self.wheel_joint_endpoints(world, &mut hierarchy, owner, binding) { report.frames = Some(frames); }
+            } else if settings.enabled {
+                if let (Some(_), Ok((handle, _))) = (dt, a) { free_owners.push(handle); }
+                report.endpoint_issues = [a.err(), b.err()];
+                report.status = report.endpoint_issues[0].or(report.endpoint_issues[1]).unwrap();
+                report.diagnostics.extend(report.endpoint_issues.into_iter().flatten().filter_map(|status| match status {
+                    WheelJointStatus2D::Invalid(reason) => Some(WheelJointDiagnostic2D::Binding(reason)),
+                    WheelJointStatus2D::InvalidPose { host } => Some(WheelJointDiagnostic2D::InvalidPose { host }),
+                    _ => None,
+                }));
+            }
             reports.push(report);
         }
-        if let Some(dt) = dt { self.solve_wheel_rows(&mut rows, &mut reports, dt); }
+        let staged = dt.map_or_else(Vec::new, |dt| self.solve_wheel_rows(&mut rows, &mut reports, free_owners, dt));
         let mut blocked = HashSet::new();
         for mut report in reports {
             if let WheelJointStatus2D::Active { entity, .. } = report.status && !report.settings.collide_connected {
@@ -120,32 +129,39 @@ impl PhysicsWorld2D {
             for handle in handles { self.sync_contact_hooks(handle); }
             self.wheel_joints.blocked_contacts = blocked;
         }
+        staged
     }
 
-    fn wheel_joint_endpoints(&self, world: &World, hierarchy: &mut HashMap<Entity, HierarchyTransform>, owner: Entity, binding: RuntimeBodyBinding)
-        -> Result<([RigidBodyHandle; 2], [WheelJointFrame2D; 2], Entity, u64), WheelJointStatus2D> {
+    fn wheel_joint_endpoint(&self, world: &World, hierarchy: &mut HashMap<Entity, HierarchyTransform>, entity: Entity, host: bool)
+        -> Result<(RigidBodyHandle, WheelJointFrame2D), WheelJointStatus2D> {
+        use RelativeJointBindingIssue2D::*;
+        use WheelJointStatus2D::Invalid;
+        let body = world.get::<RigidBody2D>(entity).ok_or(Invalid(if host { HostNoRigidBody } else { TargetNoRigidBody }))?;
+        if !body.enabled { return Err(Invalid(if host { HostBodyDisabled } else { TargetBodyDisabled })); }
+        if !hierarchy_transform(world, entity, hierarchy).active { return Err(Invalid(if host { HostInactive } else { TargetInactive })); }
+        if self.body_is_frozen(entity) { return Err(Invalid(if host { HostFrozen } else { TargetFrozen })); }
+        if host && body.kind != BodyKind::Dynamic { return Err(Invalid(HostNotDynamic)); }
+        let mut frame = frame(world, hierarchy, entity).ok_or(WheelJointStatus2D::InvalidPose { host })?;
+        let unavailable = Invalid(if host { HostBodyUnavailable } else { TargetBodyUnavailable });
+        let handle = self.body_handle(entity).ok_or(unavailable)?;
+        let current = pose(self.rigid_body_set.get(handle).ok_or(unavailable)?);
+        frame.position = current.position;
+        frame.angle_rad = current.angle_rad;
+        Ok((handle, frame))
+    }
+
+    fn wheel_joint_target(&self, world: &World, hierarchy: &mut HashMap<Entity, HierarchyTransform>, owner: Entity, binding: RuntimeBodyBinding)
+        -> Result<((RigidBodyHandle, WheelJointFrame2D), Entity, u64), WheelJointStatus2D> {
         use RelativeJointBindingIssue2D::*;
         use WheelJointStatus2D::{Invalid, Unassigned};
-        let mut endpoint = |entity, host| {
-            let node = hierarchy_transform(world, entity, hierarchy);
-            let handle = self.relative_body_handle(world, entity, node.active, host).map_err(Invalid)?;
-            let unavailable = Invalid(if host { HostBodyUnavailable } else { TargetBodyUnavailable });
-            let mut frame = frame(world, hierarchy, entity).ok_or(unavailable)?;
-            let current = pose(&self.rigid_body_set[handle]);
-            frame.position = current.position;
-            frame.angle_rad = current.angle_rad;
-            Ok((handle, frame))
-        };
-        let a = endpoint(owner, true)?;
         let (entity, stable_id) = match binding {
             RuntimeBodyBinding::Unassigned => return Err(Unassigned),
             RuntimeBodyBinding::Missing(_) => return Err(Invalid(MissingTarget)),
             RuntimeBodyBinding::Entity { entity, stable_id } => (entity, stable_id),
         };
         if entity == owner { return Err(Invalid(SelfConnection)); }
-        if !same_scene(world, owner, entity) { return Err(Invalid(CrossScene)); }
-        let b = endpoint(entity, false)?;
-        Ok(([a.0, b.0], [a.1, b.1], entity, stable_id))
+        if !same_wheel_scene(world, owner, entity) { return Err(Invalid(CrossScene)); }
+        Ok((self.wheel_joint_endpoint(world, hierarchy, entity, false)?, entity, stable_id))
     }
 
     pub(super) fn finish_wheel_joint_reports(&mut self) {
@@ -180,7 +196,9 @@ impl PhysicsWorld2D {
 
 fn frame(world: &World, hierarchy: &mut HashMap<Entity, HierarchyTransform>, entity: Entity) -> Option<WheelJointFrame2D> {
     let local = world.get::<LocalTransform>(entity)?;
-    WheelJointFrame2D::from_transform(TransformFrame::new(hierarchy_transform(world, entity, hierarchy).matrix, local))
+    let node = hierarchy_transform(world, entity, hierarchy);
+    if !node.complete { return None; }
+    WheelJointFrame2D::from_transform(TransformFrame::new(node.matrix, local))
 }
 
 fn binding_id(binding: RuntimeBodyBinding) -> Option<u64> {
@@ -191,16 +209,23 @@ fn binding_id(binding: RuntimeBodyBinding) -> Option<u64> {
 }
 
 fn refresh_binding(world: &mut World, owner: Entity, binding: RuntimeBodyBinding, ids: &mut Option<HashMap<u64, Option<Entity>>>) -> RuntimeBodyBinding {
-    let binding = match binding {
+    let relative = match binding {
         RuntimeBodyBinding::Unassigned => return binding,
         RuntimeBodyBinding::Entity { entity, stable_id } => RelativeBodyBinding2D::Entity { entity, stable_id },
         RuntimeBodyBinding::Missing(stable_id) => RelativeBodyBinding2D::Missing(stable_id),
     };
-    match resolve_binding(world, owner, binding, ids) {
+    match resolve_binding(world, owner, relative, ids) {
         RelativeBodyBinding2D::World => RuntimeBodyBinding::Unassigned,
-        RelativeBodyBinding2D::Entity { entity, stable_id } => RuntimeBodyBinding::Entity { entity, stable_id },
+        RelativeBodyBinding2D::Entity { entity, stable_id } => {
+            let resolved = RuntimeBodyBinding::Entity { entity, stable_id };
+            if resolved == binding || same_wheel_scene(world, owner, entity) { resolved } else { RuntimeBodyBinding::Missing(stable_id) }
+        }
         RelativeBodyBinding2D::Missing(stable_id) => RuntimeBodyBinding::Missing(stable_id),
     }
+}
+
+fn same_wheel_scene(world: &World, owner: Entity, target: Entity) -> bool {
+    same_scene(world, owner, target) && world.get_resource::<WheelJointSceneFilter2D>().is_none_or(|filter| (filter.0)(world, owner, target))
 }
 
 mod drive;

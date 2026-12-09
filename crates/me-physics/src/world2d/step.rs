@@ -140,9 +140,10 @@ fn synchronize_physics(world: &mut World, dt: Option<f32>) {
             physics.apply_area_forces(world, dt);
             physics.apply_constant_forces(world, dt);
             let saved_iterations = physics.sync_relative_joints(world, Some(dt));
-            physics.sync_wheel_joints(world, Some(dt));
+            let staged_wheel_forces = physics.sync_wheel_joints(world, Some(dt));
             physics.publish_joint_contacts(&mut events);
             physics.run_simulation(world, dt, &mut events);
+            physics.restore_wheel_body_forces(staged_wheel_forces);
             for (handle, iterations) in saved_iterations {
                 physics.rigid_body_set[handle].set_additional_solver_iterations(iterations);
             }
