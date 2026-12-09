@@ -150,6 +150,9 @@ pub(crate) fn apply_record_patch(
     component!(ui_button);
     component!(rigid_body_2d);
     component!(collider_2d);
+    if before.constant_force_2d != after.constant_force_2d {
+        put(&mut owner, after.constant_force_2d.map(me_physics::ConstantForce2D::normalized));
+    }
     if before.surface_effector_2d != after.surface_effector_2d {
         put(&mut owner, after.surface_effector_2d.map(me_physics::SurfaceEffector2D::normalized));
     }
