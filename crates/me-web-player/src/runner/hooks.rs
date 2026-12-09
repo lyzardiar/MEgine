@@ -121,6 +121,7 @@ pub(super) fn on_gpu_event(issues: &Arc<Mutex<gpu::DeviceIssues>>) {
 
 fn fail(player: &mut Runner, problem: BootFailure) -> JsValue {
     player.stopped = true;
+    player.frame.stop();
     player.sync_report();
     player.report["status"] = json!("Failed");
     player.report["boot_stage"] = json!("running");

@@ -16,6 +16,12 @@ struct Effects { runtime: usize, canvas: usize, animations: Vec<Entity> }
 struct Adapter;
 
 impl ScriptHostAdapter for Adapter {
+    fn check_particle_emit_2d(&self, world: &World, entity: Entity, staged: usize) -> Result<me_vfx::ParticleScriptEmitTarget2D, me_vfx::ParticleScriptEmitResult2D> {
+        me_vfx::check_particle_script_emit_2d(world, entity, staged)
+    }
+    fn commit_particle_emit_2d(&self, world: &mut World, entity: Entity, target: me_vfx::ParticleScriptEmitTarget2D, count: u32) {
+        assert!(me_vfx::commit_particle_script_emit_2d(world, entity, target, count));
+    }
     fn entity_name<'w>(&self, world: &'w World, entity: Entity) -> Option<&'w str> {
         world.get::<Fields>(entity).map(|_| "subject")
     }
@@ -34,6 +40,32 @@ impl ScriptHostAdapter for Adapter {
         let mut effects = world.resource_mut::<Effects>();
         effects.runtime += 1;
         if matches!(command, ScriptRuntimeCommand::ReplayAnimation) { effects.animations.push(entity); }
+    }
+}
+
+#[test]
+fn particle_emit_reload_rollback_and_success_pse10() {
+    use me_vfx::{MAX_PARTICLE_SCRIPT_EMIT_REQUESTS_2D, ParticleScriptEmitResult2D, ParticleSystem2D, begin_particle_script_emit_session_2d, check_particle_script_emit_2d};
+    let (mut world, entity, mut vm) = setup();
+    world.entity_mut(entity).insert(ParticleSystem2D::default());
+    begin_particle_script_emit_session_2d(&mut world);
+    let almost_full = MAX_PARTICLE_SCRIPT_EMIT_REQUESTS_2D - 1;
+    let mut diagnostics = ScriptDiagnostics::default();
+    for fail in [true, false] {
+        let mut batch = ReloadHostBatch::new(&mut world, &Adapter);
+        batch.run_callback(&mut vm, origin(entity, 1), |vm, _| vm.script.host.with_raycast(&world, &Adapter, || {
+            eval(vm, r#"
+                if (ME.emitParticles2D(ME.findEntityByName('subject'), 2) !== 'Queued') throw Error('emit rejected');
+            "#)
+        })).unwrap();
+        if fail {
+            assert!(stage(&mut batch, &mut vm, entity, 2, "throw Error('candidate failed');").is_err());
+            assert!(batch.prepare(&mut world, &Adapter, PATH).is_err());
+            assert!(check_particle_script_emit_2d(&world, entity, almost_full).is_ok());
+        } else {
+            batch.prepare(&mut world, &Adapter, PATH).unwrap().publish(&mut diagnostics, |_| {});
+            assert_eq!(check_particle_script_emit_2d(&world, entity, almost_full), Err(ParticleScriptEmitResult2D::QueueFull));
+        }
     }
 }
 

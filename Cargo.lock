@@ -2356,6 +2356,7 @@ dependencies = [
  "me-nav",
  "me-platform",
  "me-project",
+ "me-vfx",
  "rkyv",
  "ron",
  "rquickjs",

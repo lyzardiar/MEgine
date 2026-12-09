@@ -11,7 +11,20 @@ use wasm_bindgen::{JsValue, closure::Closure};
 
 pub(crate) fn bridge(host: &HostBridge) -> Closure<HostCall> {
     let current = host.current.clone();
+    let raycast_scope = host.raycast_scope.clone();
     Closure::wrap_aborting(Box::new(move |token: u32, op: String, target: JsValue, value: JsValue, notify: JsValue| {
+        if op == "emitParticles2D" {
+            use super::particle_emit::{stage_emit, unsigned_integer};
+            let bad_target = || type_error("expected an entity reference");
+            if !target.is_object() { return Err(bad_target()); }
+            let half = |key| get(&target, key)?.as_f64().and_then(unsigned_integer).ok_or_else(bad_target);
+            let entity = Entity::try_from_bits(u64::from(half("lo")?) | (u64::from(half("hi")?) << 32)).ok_or_else(bad_target)?;
+            let count = value.as_f64().ok_or_else(|| type_error("particle count must be a number"))?;
+            let count = unsigned_integer(count).ok_or_else(|| range_error("particle count must be an integer from 0 to 4294967295"))?;
+            let mut active = current.borrow_mut();
+            let invocation = active.as_mut().filter(|invocation| token == 0 || invocation.token == token);
+            return Ok(JsValue::from_str(stage_emit(&raycast_scope, invocation, entity, count)));
+        }
         let (entity, snapshot) = {
             let active = current.borrow();
             let invocation = active.as_ref().filter(|invocation| token == 0 || invocation.token == token)

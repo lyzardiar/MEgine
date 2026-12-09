@@ -14,7 +14,10 @@ pub(super) fn remove_scene(world: &mut World, entities: &HashSet<Entity>) {
     if let Some(mut audio) = world.get_non_send_mut::<me_audio::AudioEngine>() {
         for &entity in entities { audio.stop_entity_voice(entity); }
     }
-    for &entity in entities { world.despawn(entity); }
+    for &entity in entities {
+        if world.get::<me_vfx::ParticleSystem2D>(entity).is_some() { me_vfx::invalidate_particle_script_emit_target_2d(world, entity); }
+        world.despawn(entity);
+    }
     crate::hierarchy::update_hierarchy_order(world);
     AnimationRuntime2D::remove_scene(world, entities);
     synchronize(world);

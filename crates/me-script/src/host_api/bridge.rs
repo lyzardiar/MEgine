@@ -1,6 +1,6 @@
-use super::{HostBridge, ScriptHostAdapter, ScriptTime, actions, dispatch::{dispatch, is_write, valid_invocation}, entity_object};
-use me_ecs::{Entity, World};
-use rquickjs::{Ctx, Exception, Function, Object, Persistent, Value, function::Opt, object::Property};
+use super::{HostBridge, ScriptTime, actions, dispatch::{dispatch, is_write, valid_invocation}, entity_object};
+use me_ecs::Entity;
+use rquickjs::{Ctx, Exception, Function, IntoJs, Object, Persistent, Value, function::Opt, object::Property};
 
 impl HostBridge {
     pub fn install<'js>(&self, ctx: &Ctx<'js>) -> rquickjs::Result<Persistent<Object<'static>>> {
@@ -19,6 +19,21 @@ impl HostBridge {
             }
             if read_only.get() && (write || matches!(op.as_str(), "info" | "warn" | "error")) {
                 return Err(Exception::throw_type(&ctx, "World mutation is disabled during debugger evaluation"));
+            }
+            if op == "emitParticles2D" {
+                use super::particle_emit::{stage_emit, unsigned_integer};
+                let bad_target = || Exception::throw_type(&ctx, "expected an entity reference");
+                let target = a.0.as_ref().and_then(Value::as_object).ok_or_else(bad_target)?;
+                let half = |key| -> rquickjs::Result<u32> {
+                    let value: Value = target.get(key)?;
+                    value.as_number().and_then(unsigned_integer).ok_or_else(bad_target)
+                };
+                let entity = Entity::try_from_bits(u64::from(half("lo")?) | (u64::from(half("hi")?) << 32)).ok_or_else(bad_target)?;
+                let count = b.0.as_ref().and_then(Value::as_number).ok_or_else(|| Exception::throw_type(&ctx, "particle count must be a number"))?;
+                let count = unsigned_integer(count).ok_or_else(|| Exception::throw_range(&ctx, "particle count must be an integer from 0 to 4294967295"))?;
+                let mut active = current.borrow_mut();
+                let invocation = active.as_mut().filter(|invocation| token == 0 || invocation.token == token);
+                return stage_emit(&raycast_scope, invocation, entity, count).into_js(&ctx);
             }
             if let Some(op) = op.strip_prefix("input.") {
                 let mut active = current.borrow_mut();
@@ -89,10 +104,6 @@ impl HostBridge {
         ctx.globals().prop("ME", Property::from(global.clone()))?;
         ctx.globals().prop("me", Property::from(global))?;
         Ok(Persistent::save(ctx, bridge))
-    }
-
-    pub(crate) fn with_raycast<R>(&self, world: &World, adapter: &dyn ScriptHostAdapter, run: impl FnOnce() -> R) -> R {
-        self.raycast_scope.run(world, adapter, run)
     }
 }
 

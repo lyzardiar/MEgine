@@ -1,11 +1,9 @@
+use crate::ScriptHostAdapter;
 #[cfg(not(target_arch = "wasm32"))]
-use crate::{ScriptHostAdapter, host_api::{array, entity_object, finite_vector, parse_target}};
-use me_ecs::Entity;
-#[cfg(not(target_arch = "wasm32"))]
-use me_ecs::World;
+use crate::host_api::{array, entity_object, finite_vector, parse_target};
+use me_ecs::{Entity, World};
 #[cfg(not(target_arch = "wasm32"))]
 use rquickjs::{Ctx, Exception, FromJs, Function, Object, Value};
-#[cfg(not(target_arch = "wasm32"))]
 use std::{cell::Cell, ptr::NonNull};
 
 /// Distances are world units along the normalized direction.
@@ -78,15 +76,12 @@ pub struct ScriptPhysicsEventCursor3D {
     pub ordered: usize,
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 struct RaycastView<'a> { world: &'a World, adapter: &'a dyn ScriptHostAdapter }
 
-/// Scoped, read-only access for the synchronous native function held by QuickJS.
-#[cfg(not(target_arch = "wasm32"))]
+/// Scoped, read-only world access for synchronous host calls.
 #[derive(Default)]
 pub(crate) struct RaycastScope(Cell<Option<NonNull<()>>>);
 
-#[cfg(not(target_arch = "wasm32"))]
 impl RaycastScope {
     pub(crate) fn run<R>(&self, world: &World, adapter: &dyn ScriptHostAdapter, run: impl FnOnce() -> R) -> R {
         struct Restore<'a>(&'a Cell<Option<NonNull<()>>>, Option<NonNull<()>>);
@@ -107,6 +102,7 @@ impl RaycastScope {
         Some(read(view.world, view.adapter))
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn query<T>(&self, read: impl FnOnce(&World, &dyn ScriptHostAdapter) -> Option<(Entity, T)>) -> Option<T> {
         self.read(|world, adapter| {
             let (entity, hit) = read(world, adapter)?;
@@ -114,6 +110,7 @@ impl RaycastScope {
         }).flatten()
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn dispatch<'js>(&self, ctx: &Ctx<'js>, value: Value<'js>, owner: Option<Entity>) -> rquickjs::Result<Value<'js>> {
         let query = parse_ray(ctx, value, owner)?;
         let Some(hit) = self.query(|world, adapter| adapter.raycast_3d(world, query).map(|hit| (hit.entity, hit)))
