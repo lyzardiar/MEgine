@@ -1,9 +1,9 @@
-use crate::{inspector_2d as ui, state::{EditorState, FocusedInput, FocusPanel, OpenMenu}};
+use crate::{insp_widgets, inspector_2d as ui, kit, state::{EditorState, FocusedInput, FocusPanel, OpenMenu}};
 use me_app::App;
 use me_asset::color_texture::ColorTextureIndex;
 use me_ecs::Entity;
 use me_scene::{CanvasComponentEdit as Edit, RawImageTexture, UiRawImage};
-use me_ui::{UiNodeId, UiTree, icons::lucide as ic};
+use me_ui::{FontKind, UiNodeId, UiTree, icons::lucide as ic};
 use crate::theme_ext::pk;
 use std::path::Path;
 
@@ -72,8 +72,10 @@ pub(crate) fn tint_footer(tree: &mut UiTree, parent: UiNodeId, state: &EditorSta
 pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNodeId, entity: Entity) {
     let Some(raw) = app.world.get::<UiRawImage>(entity) else { return; };
     let Some(body) = ui::section(tree, state, parent, FOLD, "Raw Image", ic::IMAGE, pk::IC_UI_WIDGET) else { return; };
-    let width = (crate::insp_widgets::inspector_available_width(tree, body) - 16.0).max(96.0);
-    crate::insp_widgets::compact_inspector_section(tree, body, width);
+    let section_width = insp_widgets::inspector_available_width(tree, body);
+    insp_widgets::compact_inspector_section(tree, body, section_width);
+    let [left, _, right, _] = tree.get(body).unwrap().style.padding_sides();
+    let width = (section_width - left - right - 4.0).max(24.0);
     let bound = !raw.texture.is_empty();
     let available = bound.then(|| ColorTextureIndex::scan(&state.project_root).and_then(|index| {
         let source = index.resolve(raw.texture.guid, &raw.texture.path)?;
@@ -88,17 +90,25 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
     };
     ui::label(tree, body, "RawImageTextureLabel", "Texture", pk::TEXT);
     if editable(state, entity) {
-        let picker = crate::insp_widgets::picker_field(tree, state, PICK, None, &display, state.canvas_picker.as_deref() == Some(PICK));
-        tree.add_child(body, picker);
-        if matches!(available, Some(Ok(_))) { ui::action(tree, state, body, LOCATE, "Locate"); }
-        if bound { ui::action(tree, state, body, CLEAR, "Clear"); }
+        let row = kit::row(tree, "RawImageTextureRow", insp_widgets::FIELD_H, 6.0, [0.0; 2]);
+        let picker = insp_widgets::picker_field(tree, state, PICK, None, &display, state.canvas_picker.as_deref() == Some(PICK));
+        tree.add_child(row, picker);
+        tree.add_child(body, row);
+        if bound {
+            let actions = kit::row(tree, "RawImageTextureActions", insp_widgets::FIELD_H, 6.0, [0.0; 2]);
+            if matches!(available, Some(Ok(_))) { ui::action(tree, state, actions, LOCATE, "Locate"); }
+            ui::action(tree, state, actions, CLEAR, "Clear");
+            tree.add_child(body, actions);
+        }
     } else {
         ui::label(tree, body, "RawImageTextureReadOnly", &display, pk::TEXT);
     }
     if let Some(result) = &available {
-        let detail = result.as_deref().unwrap_or_else(|_| if raw.texture.path.is_empty() { "Bound texture" } else { &raw.texture.path });
-        let detail = if detail == "Bound texture" { raw.texture.guid.map_or_else(String::new, |guid| guid.to_string()) } else { detail.to_owned() };
-        crate::canvas_binding_ui::wrapped_label(tree, body, "RawImageTextureReference", &detail, pk::MUTED, width);
+        let detail = result.as_ref().map_or_else(|_| texture_reference(&raw.texture), Clone::clone);
+        let height = kit::wrapped_text_height(&detail, 11.0, FontKind::Sans, width).ceil().max(17.0);
+        let reference = kit::text(tree, "RawImageTextureReference", &detail, 11.0, pk::MUTED, FontKind::Sans, Some(width));
+        tree.set_style(reference, me_ui::UiStyle { height: Some(height), ellipsis: false, flex_shrink: 0.0, ..tree.get(reference).unwrap().style });
+        tree.add_child(body, reference);
     }
     ui::label(tree, body, "RawImageUvLabel", "UV Rect", pk::TEXT);
     crate::canvas_binding_ui::wrapped_label(tree, body, "RawImageUvHelp", "Bottom-left origin, 0–1", pk::MUTED, width);
@@ -115,7 +125,12 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
     if editable(state, entity) {
         ui::action(tree, state, body, RESET, "Reset UV");
         ui::swatch(tree, state, body, TINT, "Tint", raw.preview_tint());
-        crate::insp_widgets::checkbox_row(tree, body, RAYCAST, "Raycast Target", raw.raycast_target);
+        let row = kit::row(tree, "RawImageRaycast_Row", insp_widgets::FIELD_H, 5.0, [0.0; 2]);
+        let label = kit::text_grow(tree, "RawImageRaycast_Row::lbl", "Raycast Target", 12.0, pk::TEXT, FontKind::Sans);
+        let checkbox = insp_widgets::checkbox_box(tree, RAYCAST, raw.raycast_target);
+        tree.add_child(row, label);
+        tree.add_child(row, checkbox);
+        tree.add_child(body, row);
     } else {
         crate::canvas_binding_ui::wrapped_label(tree, body, "RawImageReadOnly", &format!("Tint {:?} · Raycast Target {}", raw.tint, raw.raycast_target), pk::TEXT, width);
     }
@@ -123,6 +138,19 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
 
 pub(crate) fn is_field(name: &str) -> bool { UV.contains(&name) }
 pub(crate) fn tab_control(name: &str) -> bool { matches!(name, PICK | LOCATE | CLEAR | RESET | TINT | RAYCAST) }
+
+fn texture_reference(texture: &RawImageTexture) -> String {
+    if texture.path.is_empty() { texture.guid.map_or_else(String::new, |guid| guid.to_string()) }
+    else { texture.path.clone() }
+}
+
+pub(crate) fn texture_tip<'a>(app: &App, state: &EditorState, id: &'a str) -> Option<(&'a str, String)> {
+    let anchor = id.split("::").next().filter(|&name| name == PICK)?;
+    let raw = app.world.get::<UiRawImage>(state.inspected_entity()?)?;
+    let tip = if raw.texture.is_empty() { "Select Texture".into() } else { texture_reference(&raw.texture) };
+    Some((anchor, tip))
+}
+
 pub(crate) fn same_group(state: &EditorState, command: &str) -> bool {
     state.numeric_field.as_deref().is_some_and(is_field) && command.strip_prefix("CanvasEdit_").is_some_and(is_field)
 }
