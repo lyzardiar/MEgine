@@ -194,6 +194,13 @@
             capsuleCast2D(origin, size, axis, angleDegrees, direction, maxDistance, options) {
                 return freezeSweepHit(call(token, "capsuleCast2D", { origin, size, axis, angleDegrees, direction, maxDistance, options }));
             },
+            ...(nativeHost ? {
+                overlapPoint2D(point, options) {
+                    const hits = call(token, "overlapPoint2D", { point: coordinatePair(point), options });
+                    for (let i = 0; i < hits.length; i++) freeze(hits[i]);
+                    return freeze(hits);
+                },
+            } : {}),
             findPath3D(start, goal, options) {
                 const result = call(token, "findPath3D", start, goal, options);
                 for (const point of result.waypoints) freeze(point);
