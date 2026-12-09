@@ -12,6 +12,9 @@ SAMPLES = ASSET + "Samples.png"
 # Keep the published sprite identity when regenerating its sidecar and references.
 SAMPLES_GUID = "((11,118,228,242,212,148,80,163,174,239,231,211,77,234,39,235))"
 SIZE = [192, 96]
+CAMERA_HALF_HEIGHT = 0.48
+SCENE_PREVIEW = SCENE + "opaque-scene-preview.mscene.ron"
+SCENE_PREVIEW_TOP_LEFT = [-1, 0.5]
 WHITE = "1,1,1,1"
 RED_BLUE = ("1,0,0,1", "0,0,1,1")
 ALPHA = ("1,0,0,0", "0,0,1,1")
@@ -76,15 +79,15 @@ def entity(i, name, parent=None, *parts, position="0,0,0", scale="1,1,1"):
 
 def camera(i=1, alpha=1, projection="Orthographic", position="0,0,10", color="0,0,0", extra=()):
     return entity(i, f"Camera{i}", None,
-                  f"camera:Some((projection:{projection},orthographic_size:0.48,fov_y_degrees:60,near:0.01,far:100,"
+                  f"camera:Some((projection:{projection},orthographic_size:{CAMERA_HALF_HEIGHT},fov_y_degrees:60,near:0.01,far:100,"
                   f"clear_flags:SolidColor,clear_color:({color},{alpha}),active:true))",
                   *extra, position=position)
 
 
-def canvas(i=2, mode="ScreenSpaceOverlay", factor=1, position="0,0,0", camera_id=1, perfect=True):
+def canvas(i=2, mode="ScreenSpaceOverlay", factor=1, position="0,0,0", camera_id=1, perfect=True, ppu=100):
     return entity(i, f"Canvas{i}", None, rect(0, 0, *SIZE),
                   f"ui_canvas:Some((render_mode:{mode},scale_mode:ConstantPixelSize,scale_factor:{factor},pixel_perfect:{str(perfect).lower()},"
-                  f"camera_binding:Entity({camera_id}),world_pixels_per_unit:100))", position=position)
+                  f"camera_binding:Entity({camera_id}),world_pixels_per_unit:{ppu}))", position=position)
 
 
 def node(i, name, bounds, body, *extra, parent=2, rotate=0, scale="1,1,1"):
@@ -122,6 +125,13 @@ def main():
                     nodes.append(node(index + 3, key, bounds, image(gradient(ALPHA if alpha else RED_BLUE, axis, reverse), sprite)))
                     rois[key] = bounds
         scene("CIG-01", label, nodes, rois)
+        if not alpha:
+            # The Scene camera clamps its requested 0.48 half-height to 0.5.
+            # At 96 px per world unit, the 192×96 target spans [-1,1] × [-0.5,0.5].
+            x, y = SCENE_PREVIEW_TOP_LEFT
+            preview_canvas = canvas(mode="WorldSpace", position=f"{x},{y},0", ppu=SIZE[1])
+            write(SCENE_PREVIEW, doc("opaque-scene-preview", [camera(), preview_canvas, *nodes]))
+            meta(SCENE_PREVIEW, "Scene")
 
     scene("CIG-01", "alpha-transparent", [node(3, "alpha", (8, 8, 4, 4), image(gradient(ALPHA)))], {"alpha": [8, 8, 4, 4]},
           roots=[camera(alpha=0), canvas()], clear=(0, 0, 0, 0))
@@ -268,7 +278,8 @@ def main():
     write("manifest.json", json.dumps({
         "schema_version": 1, "coordinate_space": "target-pixels-top-left", "roi_encoding": "x,y,width,height",
         "render_routes": ["editor-game", "player-source", "player-cook"],
-        "scene_route": {"case": "opaque", "frame": 0},
+        "scene_route": {"case": "opaque", "scene": SCENE_PREVIEW, "frame": 0, "game_camera_half_height": CAMERA_HALF_HEIGHT,
+                        "canvas_top_left_world": SCENE_PREVIEW_TOP_LEFT, "canvas_pixels_per_world_unit": SIZE[1]},
         "inspector": {"ids": ["CIG-UE-01", "CIG-UE-02"], "window": [880, 640], "widths": [320, 200], "case": "prefab"},
         "cases": cases,
     }, indent=2) + "\n")
