@@ -45,7 +45,8 @@ def prepare(project):
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(MATERIAL / (name + suffix), target)
     for name, last in (("decoy", 16), ("closed", 17), ("prefab", 18), ("override", 19)):
-        shutil.copyfile(MATERIAL / "raw-image.png", project / f"assets/{name}.png")
+        source = "mask.png" if name == "decoy" else "raw-image.png"
+        shutil.copyfile(MATERIAL / source, project / f"assets/{name}.png")
         write(project / f"assets/{name}.png.meta",
               (MATERIAL / "raw-image.png.meta").read_text(encoding="utf-8").replace("201, 17", f"200, {last}"))
     camera = node(1, "Camera", None,
@@ -61,7 +62,7 @@ def prepare(project):
     local = "0.25,0.5,0.5,0.5"
     clip = node(4, "Clip", 2, rect(48, 40, 48, 48), "ui_rect_mask_2d:Some(())")
     mask = node(5, "Mask", 4, rect(-8, -8, 64, 64),
-                f'ui_image:Some((sprite_guid:Some(({GUID}18))),sprite_path:"assets/mask.png"))',
+                f'ui_image:Some((sprite_guid:Some(({GUID}18))),sprite_path:"assets/mask.png",raycast_target:false))',
                 "ui_mask:Some((alpha_cutoff:0.5,show_mask_graphic:false))")
     prefab_path = "assets/Raw.prefab.ron"
     prefab_guid = "((49,141,200,66,156,53,85,233,166,60,246,110,151,248,93,55))"
@@ -75,18 +76,19 @@ def prepare(project):
         "local": [node(6, "Raw", 2, rect(40, 32, 64, 64), raw(uv=local))],
         "tint": [node(6, "Raw", 2, rect(40, 32, 64, 64), raw(uv=local, tint=tint), group)],
         "none": [node(6, "Raw", 2, rect(40, 32, 64, 64), raw("", "None", local, tint), group)],
-        "clip": [node(4, "Scroll", 2, rect(56, 32, 48, 64),
+        "clip": [under, node(4, "Scroll", 2, rect(56, 32, 48, 64),
                       "ui_scroll_rect:Some((viewport:Entity(5),content:Entity(6),horizontal:false,vertical:true,movement_type:Clamped,normalized_position:(0,1)))"),
                  node(5, "Viewport", 4, rect(0, 0, 48, 64), "ui_rect_mask_2d:Some(())"),
                  node(6, "Content", 5, rect(0, 0, 48, 96)),
                  node(7, "Raw", 6, rect(-16, 0, 64, 64), raw())],
         "soft": [node(4, "Clip", 2, rect(40, 32, 64, 48), "ui_rect_mask_2d:Some((softness:(9,0)))"),
                  node(6, "Raw", 4, rect(0, 0, 64, 64), raw("", "None"))],
-        "missing": [node(6, "Raw", 2, rect(40, 32, 64, 64), raw("assets/a-very-long-folder/missing-texture.png", "None"))],
+        "missing": [node(6, "Raw", 2, rect(40, 32, 64, 64), raw("assets/a-very-long-folder/missing-texture.png", "None", local, tint), group),
+                    node(7, "TextureSource", 2, rect(400, 0, 64, 64), raw(raycast="false"))],
         "wrong-type": [node(6, "Raw", 2, rect(40, 32, 64, 64), raw("assets/mask.png", "None"))],
         "renamed": [node(6, "Raw", 2, rect(40, 32, 64, 64), raw("assets/decoy.png"))],
         "wrong-guid": [node(6, "Raw", 2, rect(40, 32, 64, 64), raw(guid=f"Some(({GUID}99)))"))],
-        "rotated": [node(6, "Raw", 2, rect(104, 32, 64, 64, 90), raw())],
+        "rotated": [node(6, "Raw", 2, rect(104, 96, 64, 64, 180), raw())],
         "project-camera": [node(6, "Raw", 2, rect(40, 32, 64, 64), raw())],
         "project-world": [node(6, "Raw", 2, rect(40, 32, 64, 64), raw())],
         "bad-uv": [node(6, "Raw", 2, rect(40, 32, 64, 64), raw(uv="0.5,0,1,1"))],
@@ -94,8 +96,8 @@ def prepare(project):
         "prefab-dependency": [
             node(6, "Raw", 2, rect(40, 32, 64, 64), prefab_image,
                  prefab_link + "instance_root_id:6,source_entity_id:10))"),
-            node(7, "Override", 2, rect(120, 32, 64, 64), raw("assets/override.png", "None"),
-                 prefab_link + 'instance_root_id:7,source_entity_id:10,overridden_fields:["name","rect_transform.anchored_position","ui_raw_image.texture"]))'),
+            node(7, "Override", 2, rect(120, 32, 64, 64), raw("assets/override.png", "None", local, tint),
+                 prefab_link + 'instance_root_id:7,source_entity_id:10,overridden_fields:["name","rect_transform.anchored_position","ui_raw_image.texture","ui_raw_image.uv_rect"]))'),
         ],
     }
     for name, image, extra in (
@@ -133,10 +135,13 @@ def check_frame(path, case, scale):
     full = [(x, y, value) for y, row in zip((40, 56, 72, 88), FULL)
             for x, value in zip((48, 64, 80, 96), row.split())]
     probes = {
-        "full": full, "renamed": full, "bad-uv": full,
+        "full": full, "renamed": full, "bad-uv": full, "project-camera": full, "project-world": full,
+        "rotated": [(144 - x, 128 - y, value) for x, y, value in full],
         "local": [(56, 48, "00FF00FF"), (88, 48, "0000FFFF"), (56, 80, "00FFFFFF"), (88, 80, "FFFFFFFF")],
-        "tint": [(88, 80, "478963FF")], "none": [(56, 48, "478963FF"), (88, 80, "478963FF")],
+        "tint": [(88, 80, "478963FF")], "recovered": [(88, 80, "478963FF")],
+        "none": [(56, 48, "478963FF"), (88, 80, "478963FF")],
         "clip": [(55, 40, BLACK), (56, 40, "00FF00FF"), (64, 40, "00FF00FF"), (80, 40, "0000FFFF")],
+        "clip-scroll": [(55, 40, BLACK), (64, 40, "0080FFFF"), (80, 40, "80FF00FF"), (64, 72, BLACK)],
         "soft": [(44, 56, "BCBCBCFF" if scale == 1 else "B7B7B7FF")],
     }
     if case.startswith("mask"):
@@ -219,16 +224,25 @@ def main():
         return
     width, height = str(320 * args.scale), str(180 * args.scale)
     ran = probes = 0
-    for case in args.case or cases or ("full", "local", "mask"):
+    for case in args.case or ((*cases, "clip-scroll", "recovered") if cases else ("full", "local", "mask")):
         cooked = (project / "build-manifest.ron").is_file()
-        scene = f"assets/scenes/{case}.mscene.{'bin' if cooked else 'ron'}"
+        source = {"clip-scroll": "clip", "recovered": "missing"}.get(case, case)
+        scene = f"assets/scenes/{source}.mscene.{'bin' if cooked else 'ron'}"
         replay = output / f"replay-{case}-{args.scale}x.ron"
         events = []
         if case.startswith("mask"):
             for x in (80, 64, 44):
                 point = f"{x * args.scale + 0.5},{56 * args.scale + 0.5}"
                 events.extend((f"Press({point})", f"Release({point})"))
-        write(replay, 'CameraStackProbe(frames:[(input:"[' + ",".join(events) + ']")])\n')
+        if case == "clip-scroll":
+            events.append(f"Wheel({64 * args.scale + 0.5},{40 * args.scale + 0.5},0,-2)")
+            for x, y in ((64, 40), (55, 40), (64, 72)):
+                point = f"{x * args.scale + 0.5},{y * args.scale + 0.5}"
+                events.extend((f"Press({point})", f"Release({point})"))
+        frames = '(input:"[' + ",".join(events) + ']")'
+        if case == "recovered":
+            frames = '(),(before:[RawImageTextureFrom("Raw","TextureSource")])'
+        write(replay, f'CameraStackProbe(frames:[{frames}])\n')
         for route, host in (("editor", args.editor), ("player", args.player)):
             if host is None:
                 continue

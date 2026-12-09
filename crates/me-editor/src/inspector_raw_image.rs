@@ -14,6 +14,8 @@ const CLEAR: &str = "RawImageTextureClear";
 const RESET: &str = "RawImageResetUv";
 const RAYCAST: &str = "RawImageRaycast";
 const TINT: &str = "OpenColor_UiRawImage";
+const APPLY_TINT: &str = "RawImageApplyTint";
+const CANCEL_TINT: &str = "RawImageCancelTint";
 const UV: [&str; 4] = ["RawUvX", "RawUvY", "RawUvW", "RawUvH"];
 
 pub(crate) struct Draft {
@@ -24,6 +26,47 @@ pub(crate) struct Draft {
 
 pub(crate) fn editable(state: &EditorState, entity: Entity) -> bool {
     !state.is_playing && !state.locked_entities.contains(&entity.to_bits())
+}
+
+pub(crate) fn tint_command(name: &str, state: &mut EditorState, app: &mut App) -> bool {
+    match name {
+        TINT => {
+            let was_open = state.raw_image_tint_draft.is_some() && state.open_menu == OpenMenu::ColorPicker;
+            state.close_menus();
+            if !was_open && let Some(entity) = state.inspected_entity().filter(|&entity| editable(state, entity))
+                && let Some(raw) = app.world.get::<UiRawImage>(entity) {
+                state.raw_image_tint_draft = Some((entity, raw.preview_tint()));
+                state.color_target = Some(crate::state::ColorTarget::Canvas(crate::canvas_color::CanvasColor::RawImage));
+                state.open_menu = OpenMenu::ColorPicker;
+            }
+        }
+        APPLY_TINT | CANCEL_TINT => { finish_tint(state, app, name == APPLY_TINT); }
+        _ => return false,
+    }
+    true
+}
+
+pub(crate) fn finish_tint(state: &mut EditorState, app: &mut App, commit: bool) -> bool {
+    if state.open_menu != OpenMenu::ColorPicker { return false; }
+    let Some((entity, tint)) = state.raw_image_tint_draft.take() else { return false; };
+    state.color_target = None;
+    state.close_menus();
+    if commit && state.inspected_entity() == Some(entity) { edit(state, app, entity, "Edit Raw Image Tint", |raw| raw.tint = tint); }
+    true
+}
+
+pub(crate) fn keep_menu(state: &EditorState, name: &str) -> bool {
+    (state.open_menu == OpenMenu::ColorPicker && state.raw_image_tint_draft.is_some()
+        && (matches!(name, TINT | APPLY_TINT | CANCEL_TINT) || name.starts_with("ColorSwatch_")))
+        || (state.open_menu == OpenMenu::CanvasPicker && state.canvas_picker.as_deref() == Some(PICK)
+            && matches!(name, "CanvasPickerNext" | "CanvasPickerPrevious"))
+}
+
+pub(crate) fn tint_footer(tree: &mut UiTree, parent: UiNodeId, state: &EditorState) {
+    let row = tree.spawn("RawImageTintActions", me_ui::WidgetKind::Panel, me_ui::UiStyle { direction: me_ui::FlexDir::Row, gap: 6.0, ..Default::default() });
+    ui::action(tree, state, row, CANCEL_TINT, "Cancel");
+    ui::action(tree, state, row, APPLY_TINT, "Apply");
+    tree.add_child(parent, row);
 }
 
 pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNodeId, entity: Entity) {

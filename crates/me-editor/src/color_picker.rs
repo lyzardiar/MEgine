@@ -28,6 +28,7 @@ pub const SWATCHES: [[f32; 4]; 12] = [
 
 pub fn current_color(app: &App, state: &EditorState) -> [f32; 4] {
     if let Some((_, color)) = state.canvas_nav.focus_color { return color; }
+    if let Some((_, tint)) = state.raw_image_tint_draft { return tint; }
     if crate::inspector_particle_2d::color_target(state) { return crate::inspector_particle_2d::picker_color(state); }
     match &state.color_target {
         Some(ColorTarget::ImageGradient(endpoint)) => crate::inspector_image_fill::gradient::picker_color(state, *endpoint),
@@ -73,6 +74,10 @@ pub fn current_color(app: &App, state: &EditorState) -> [f32; 4] {
 }
 
 pub fn apply_color(app: &mut App, state: &mut EditorState, rgba: [f32; 4]) {
+    if let Some((_, tint)) = &mut state.raw_image_tint_draft {
+        if me_scene::UiRawImage::valid_tint(rgba) { *tint = rgba; }
+        return;
+    }
     if state.color_target == Some(ColorTarget::LineRenderer2D) { crate::inspector_panel::line_renderer_2d::stage_color(state, rgba); return; }
     if matches!(state.color_target, Some(ColorTarget::Trail(_))) { crate::inspector_panel::trail::stage_color(state, rgba); return; }
     if matches!(state.color_target, Some(ColorTarget::ImageGradient(_))) { crate::inspector_image_fill::gradient::stage(state, rgba); return; }
@@ -169,7 +174,7 @@ pub fn apply_color(app: &mut App, state: &mut EditorState, rgba: [f32; 4]) {
 pub(crate) fn begin_input_color_drag(app: &App, state: &mut EditorState) {
     if let Some(ColorTarget::Canvas(target)) = state.color_target && let Some(e) = state.inspected_entity() {
         if target == crate::canvas_color::CanvasColor::Focus { state.canvas_nav.focus_color = Some((e, target.get(&app.world, e))); }
-        else if target.transactional() && color_editable(state, target, e) { state.canvas_controls.color_drag = Some((e, target, target.get(&app.world, e))); }
+        else if target != crate::canvas_color::CanvasColor::RawImage && target.transactional() && color_editable(state, target, e) { state.canvas_controls.color_drag = Some((e, target, target.get(&app.world, e))); }
     }
 }
 
@@ -240,6 +245,7 @@ pub fn attach_color_picker(
 ) {
     let rgba = current_color(app, state);
     let particle = crate::inspector_particle_2d::color_target(state);
+    let raw_image = state.raw_image_tint_draft.is_some();
     let graphic_effect = matches!(state.color_target, Some(ColorTarget::GraphicEffect(_)));
     let trail = matches!(state.color_target, Some(ColorTarget::Trail(_)));
     let gradient = matches!(state.color_target, Some(ColorTarget::ImageGradient(_)));
@@ -247,7 +253,7 @@ pub fn attach_color_picker(
     let w = if particle || trail { (win[0] - 16.0).clamp(176.0, 248.0) } else { 248.0 };
     let rgb_only = state.color_target == Some(ColorTarget::Canvas(crate::canvas_color::CanvasColor::Light2D));
     let line = state.color_target == Some(ColorTarget::LineRenderer2D);
-    let h = if gradient { 328.0 } else if numeric_channels { 296.0 } else if particle || line { 264.0 } else if rgb_only { 206.0 } else { 232.0 };
+    let h = if gradient { 328.0 } else if numeric_channels { 296.0 } else if particle || line || raw_image { 264.0 } else if rgb_only { 206.0 } else { 232.0 };
     let x = (anchor.x - w - 8.0).max(8.0).min(win[0] - w - 8.0);
     let y = anchor.y.clamp(44.0, (win[1] - h - 28.0).max(44.0));
 
@@ -411,5 +417,6 @@ pub fn attach_color_picker(
     if trail { crate::inspector_panel::trail::color_footer(tree, pop, state); }
     if line { crate::inspector_panel::line_renderer_2d::color_footer(tree, pop, state); }
     if particle { crate::inspector_particle_2d::color_actions(tree, state, pop); }
+    if raw_image { crate::inspector_raw_image::tint_footer(tree, pop, state); }
     tree.add_child(root, pop);
 }

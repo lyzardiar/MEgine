@@ -164,6 +164,12 @@ impl EditorInputController {
             return;
         }
         if pressed && state.active_modal == ActiveModal::None {
+            if !repeat && let Some(code @ (KeyCode::Escape | KeyCode::Enter)) = code
+                && crate::inspector_raw_image::finish_tint(state, app, code == KeyCode::Enter) {
+                if matches!(self.active_drag, Some(crate::controls::ActiveDrag::Slider { ref id, .. }) if id.starts_with("Slider_Color")) { self.active_drag = None; }
+                self.editor_shortcut_keys.insert(code);
+                return;
+            }
             use crate::inspector_panel::line_renderer_2d as line;
             if let Some(code) = code && line::key(state, app, code, ctrl || modifiers.super_key, shift, alt, repeat) {
                 self.editor_shortcut_keys.insert(code);
