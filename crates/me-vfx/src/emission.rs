@@ -20,8 +20,13 @@ impl EmissionSchedule {
     }
 
     pub(crate) fn requests(&self, fixed_step: u64, phase: &mut u64, looping: bool) -> u64 {
+        let (bursts, continuous) = self.requests_by_source(fixed_step, phase, looping);
+        bursts + continuous
+    }
+
+    pub(crate) fn requests_by_source(&self, fixed_step: u64, phase: &mut u64, looping: bool) -> (u64, u64) {
         let index = fixed_step - 1;
-        if !looping && index >= self.duration { return 0; }
+        if !looping && index >= self.duration { return (0, 0); }
         let tick = index % self.duration;
         let first = self.bursts.partition_point(|burst| burst.0 < tick);
         let end = self.bursts.partition_point(|burst| burst.0 <= tick);
@@ -30,6 +35,6 @@ impl EmissionSchedule {
         *phase += self.increment;
         let continuous = *phase / EMISSION_PHASE_UNIT;
         *phase %= EMISSION_PHASE_UNIT;
-        burst_count + continuous
+        (burst_count, continuous)
     }
 }
