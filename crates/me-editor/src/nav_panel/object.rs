@@ -8,10 +8,14 @@ use me_scene::{NavMeshSurface3D, SceneName, SceneStatic};
 use me_ui::{UiNodeId, UiTree};
 
 pub(crate) fn refresh(app: &mut App, state: &mut EditorState, renderer: &SceneRenderer) {
+    refresh_geometry(app, state, |id| renderer.cpu_mesh(id));
+}
+
+pub(crate) fn refresh_geometry<'a>(app: &mut App, state: &mut EditorState, cooked: impl Fn(u32) -> Option<&'a me_render::gizmo::PickMeshData>) {
     if state.nav.tab != super::Tab::Object || !state.dock.is_tab_active("ai_navigation") { return; }
     state.nav.object_geometry = state.selected.map(|entity| {
         let settings = nav_actions::surface(app, state).and_then(|owner| app.world.get::<NavMeshSurface3D>(owner)).map(|s| s.settings).unwrap_or_default();
-        let sources = me_scene::collect_visible_nav_geometry_3d(&mut app.world, settings, |id| renderer.cpu_mesh(id), |candidate| candidate == entity);
+        let sources = me_scene::collect_visible_nav_geometry_3d(&mut app.world, settings, cooked, |candidate| candidate == entity);
         (entity, sources.mesh_triangle_count, sources.collider_triangle_count)
     });
 }
