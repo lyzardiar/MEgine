@@ -24,15 +24,23 @@ impl HostBridge {
             if read_only.get() && (write || matches!(op.as_str(), "info" | "warn" | "error")) {
                 return Err(Exception::throw_type(&ctx, "World mutation is disabled during debugger evaluation"));
             }
-            if op == "emitParticles2D" {
-                use super::particle_emit::{stage_emit, unsigned_integer};
+            if matches!(op.as_str(), "getParticleState2D" | "emitParticles2D") {
+                use super::particle_emit::{entity_reference, read_state, stage_emit, unsigned_integer};
                 let bad_target = || Exception::throw_type(&ctx, "expected an entity reference");
                 let target = a.0.as_ref().and_then(Value::as_object).ok_or_else(bad_target)?;
-                let half = |key| -> rquickjs::Result<u32> {
+                let half = |key| -> rquickjs::Result<Option<f64>> {
                     let value: Value = target.get(key)?;
-                    value.as_number().and_then(unsigned_integer).ok_or_else(bad_target)
+                    Ok(value.as_number())
                 };
-                let entity = Entity::try_from_bits(u64::from(half("lo")?) | (u64::from(half("hi")?) << 32)).ok_or_else(bad_target)?;
+                let entity = entity_reference(half("lo")?, half("hi")?).ok_or_else(bad_target)?;
+                if op == "getParticleState2D" {
+                    let Some(state) = read_state(&raycast_scope, entity) else { return Ok(Value::new_null(ctx)); };
+                    let result = Object::new(ctx)?;
+                    result.set("particleCount", state.particle_count as f64)?;
+                    result.set("isPlaying", state.is_playing)?;
+                    result.set("isPaused", state.is_paused)?;
+                    return Ok(result.into_value());
+                }
                 let count = b.0.as_ref().and_then(Value::as_number).ok_or_else(|| Exception::throw_type(&ctx, "particle count must be a number"))?;
                 let count = unsigned_integer(count).ok_or_else(|| Exception::throw_range(&ctx, "particle count must be an integer from 0 to 4294967295"))?;
                 let mut active = current.borrow_mut();

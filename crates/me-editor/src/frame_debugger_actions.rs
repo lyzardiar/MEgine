@@ -199,15 +199,16 @@ impl EditorState {
         if self.is_playing && fd.pre_debug_paused.is_none() {
             fd.pre_debug_paused = Some(self.is_paused);
             fd.auto_paused = !self.is_paused;
-            self.is_paused = true;
+            self.set_play_paused(true);
         }
     }
 
     fn restore_debug_pause(&mut self) {
         let fd = &mut self.tools.frame_dbg;
-        if fd.pre_debug_paused.take() == Some(false) && self.is_playing && !fd.user_overrode_pause { self.is_paused = false; }
+        let resume = fd.pre_debug_paused.take() == Some(false) && self.is_playing && !fd.user_overrode_pause;
         fd.auto_paused = false;
         fd.user_overrode_pause = false;
+        if resume { self.set_play_paused(false); }
     }
 
     pub(crate) fn close_frame_debugger(&mut self, reason: Option<&str>) {

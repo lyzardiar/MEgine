@@ -171,4 +171,61 @@ mod tests {
         app.tick(0.0);
         assert!(logs(&mut app.world).is_empty());
     }
+
+    #[test]
+    fn pst_05_physics_callbacks_read_the_completed_particle_step() {
+        use me_vfx::{ParticleBurst, ParticleSystem2D, begin_particle_script_emit_session_2d, initialize_particle_simulation_2d};
+
+        struct ParticleProbe;
+        impl ScriptSourceLoader for ParticleProbe {
+            fn load(&self, _: Option<AssetGuid>, path: &str) -> Result<LoadedScriptModule, ScriptError> {
+                Ok(LoadedScriptModule { module_specifier: path.into(), source_map_v3: None, content_blake3: [1; 32], executable_js: r#"
+                    let step = 0;
+                    function read(ctx, hook) {
+                        const sample = ME.getParticleState2D(ctx.entity);
+                        const copy = ME.getParticleState2D(ctx.entity);
+                        if (sample) sample.particleCount = -1;
+                        if (JSON.stringify(copy) !== JSON.stringify(ME.getParticleState2D(ctx.entity))) throw Error('state changed');
+                        ctx.log.info(hook + step + ':' + (copy ? [copy.particleCount, +copy.isPlaying, +copy.isPaused] : 'null'));
+                    }
+                    export default {
+                        onAwake(ctx) { read(ctx, 'awake'); },
+                        onFixedUpdate(ctx) { ++step; read(ctx, 'fixed'); },
+                        onCollisionEnter3D(ctx) { read(ctx, 'collision'); },
+                        onTriggerEnter3D(ctx) { read(ctx, 'enter'); },
+                        onTriggerExit3D(ctx) { read(ctx, 'exit'); },
+                        onUpdate(ctx) { read(ctx, 'frame'); },
+                    };
+                "#.into() })
+            }
+        }
+
+        for mode in [ScriptSessionMode::Editor, ScriptSessionMode::Player] {
+            let mut app = App::new();
+            app.add_plugin(PhysicsPlugin).add_plugin(ScriptPlugin).add_plugin(crate::SceneParticlePlugin2D);
+            app.world.resource_mut::<Time>().fixed_dt = 0.125;
+            let zone = app.world.spawn((Collider3D::default(), HierarchyOrder(2), LocalTransform::from_translation(Vec3::X * 0.2))).id();
+            app.world.spawn((Collider3D::default(), HierarchyOrder(1), LocalTransform::IDENTITY, me_ecs::WorldTransform::IDENTITY,
+                RigidBody3D { kind: BodyKind::KinematicPosition, ..Default::default() },
+                ParticleSystem2D { duration: 0.25, lifetime: [0.25; 2], looping: false, rate_per_second: 0.0,
+                    bursts: vec![ParticleBurst { time_seconds: 0.0, count: 2 }], ..Default::default() },
+                ScriptComponents::from_slots(vec![ScriptSlot { slot_id: 1, script_path: "assets/pst.js".into(), ..Default::default() }], 2)));
+            app.insert_resource(PairEdit { zone, step: 0 });
+            app.add_systems(Stage::FixedUpdate, reclassify_then_despawn.after(ScriptFixedUpdate).before(PhysicsFixedUpdate));
+            begin_particle_script_emit_session_2d(&mut app.world);
+            let options = match mode {
+                ScriptSessionMode::Editor => ScriptSessionOptions::editor(".", None),
+                ScriptSessionMode::Player => ScriptSessionOptions::player(".", None),
+            };
+            let mut options = options.with_adapter(SceneScriptHost);
+            options.loader = Some(Arc::new(ParticleProbe));
+            begin_play_session(&mut app.world, options).unwrap();
+            assert_eq!(logs(&mut app.world), ["awake0:null"]);
+            initialize_particle_simulation_2d(&mut app.world).unwrap();
+            app.tick(0.375);
+            assert_eq!(logs(&mut app.world), ["fixed1:0,1,0", "collision1:2,1,0", "fixed2:2,1,0", "enter2:2,1,0", "fixed3:2,1,0", "exit3:0,0,0", "frame3:0,0,0"]);
+            app.tick(0.0);
+            assert_eq!(logs(&mut app.world), ["frame3:0,0,0"]);
+        }
+    }
 }

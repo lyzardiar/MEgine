@@ -47,7 +47,7 @@ fn relative_joint_migrates_mscene71_with_ring_and_force() {
     let force = ConstantForce2D { world_force: [2.0, -3.0], ..Default::default() };
     let ring_buffer = me_vfx::ParticleRingBuffer2D::PauseUntilReplaced;
     let particle = SerializedParticleSystem2D { ring_buffer, ..Default::default() };
-    let entity = EntityV71 { stable_id: 1, constant_force_2d: Some(force), particle_system_2d: Some(particle), ..Default::default() };
+    let entity = EntityV71 { stable_id: 1, constant_force_2d: Some(force), particle_system_2d: Some(particle.into()), ..Default::default() };
     let scene = SceneV71 { schema_version: 71, entities: vec![entity], ..Default::default() };
     let mut bytes = b"MSCENE71".to_vec();
     bytes.extend_from_slice(&rkyv::to_bytes::<rkyv::rancor::Error>(&scene).unwrap());

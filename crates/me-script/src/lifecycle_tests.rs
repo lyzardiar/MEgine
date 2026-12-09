@@ -49,6 +49,9 @@ mod physics_2d_tests;
 #[path = "particle_emit_tests.rs"]
 mod particle_emit_tests;
 
+#[path = "particle_state_tests.rs"]
+mod particle_state_tests;
+
 struct Project(PathBuf);
 
 impl Project {

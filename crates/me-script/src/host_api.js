@@ -326,7 +326,8 @@
         };
     };
     return freeze({
-        global: freeze({ ...methods(0, undefined), emitParticles2D: (target, count) => call(0, "emitParticles2D", target, count) }),
+        global: freeze({ ...methods(0, undefined), emitParticles2D: (target, count) => call(0, "emitParticles2D", target, count),
+            getParticleState2D: (target) => call(0, "getParticleState2D", target) }),
         context(token, entity, slotId, time) {
             return freeze({
                 ...methods(token, freeze(entity)), entity, slotId, time: freeze(time),

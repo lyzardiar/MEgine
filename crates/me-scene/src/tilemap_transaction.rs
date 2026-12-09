@@ -331,12 +331,22 @@ pub(super) struct PatchEffects {
     original: HashMap<Entity, Tilemap>,
     changes: HashMap<Entity, TilemapChanges>,
     particle_invalidations: HashSet<Entity>,
+    particle_detachments: HashSet<Entity>,
 }
 
 impl PatchEffects {
+    pub(super) fn track_prefab_particle_changes(&mut self, world: &mut World, (entity, particle, hierarchy): (Entity, bool, bool)) {
+        if particle { self.track_particle_edit(world, entity); }
+        if hierarchy { self.track_particle_hierarchy(world, entity); }
+    }
+
     pub(super) fn track_particle_edit(&mut self, world: &World, entity: Entity) {
         use me_vfx::{ParticleRuntime2D, ParticleSystem2D};
-        if world.get::<ParticleSystem2D>(entity).is_none_or(|settings| !settings.enabled || settings.trigger_only)
+        let Some(settings) = world.get::<ParticleSystem2D>(entity) else {
+            self.particle_detachments.insert(entity);
+            return;
+        };
+        if !settings.enabled || settings.trigger_only
             || world.get_resource::<ParticleRuntime2D>().is_some_and(|runtime| runtime.simulation().actual_seed(entity.to_bits()).is_some()) {
             self.particle_invalidations.insert(entity);
         }
@@ -349,7 +359,7 @@ impl PatchEffects {
     }
 
     pub(super) fn removed_particle_emitters(&mut self, world: &World, emitters: Vec<Entity>) {
-        self.particle_invalidations.extend(emitters.into_iter().filter(|&entity| world.get::<me_vfx::ParticleSystem2D>(entity).is_none()));
+        self.particle_detachments.extend(emitters.into_iter().filter(|&entity| world.get::<me_vfx::ParticleSystem2D>(entity).is_none()));
     }
 
     pub(super) fn new(ops: usize, replay: bool) -> Self {
@@ -399,7 +409,8 @@ impl PatchEffects {
     }
 
     pub(super) fn publish(self, world: &mut World) {
-        for entity in self.particle_invalidations { me_vfx::invalidate_particle_script_emit_target_2d(world, entity); }
+        for &entity in self.particle_invalidations.difference(&self.particle_detachments) { me_vfx::invalidate_particle_script_emit_target_2d(world, entity); }
+        for entity in self.particle_detachments { me_vfx::detach_particle_runtime_target_2d(world, entity); }
         let mut changes: Vec<_> = self.changes.into_iter().collect();
         changes.sort_unstable_by_key(|(entity, _)| entity.to_bits());
         for (entity, changes) in changes {

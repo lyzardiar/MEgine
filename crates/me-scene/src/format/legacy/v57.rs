@@ -97,7 +97,7 @@ macro_rules! archived_scene {
         }
 
         #[derive(Archive, RkyvDeserialize)]
-        #[cfg_attr(test, derive(rkyv::Serialize))]
+        #[cfg_attr(test, derive(Default, rkyv::Serialize))]
         struct $scene {
             schema_version: u32,
             name: String,
