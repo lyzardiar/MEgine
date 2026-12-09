@@ -1,4 +1,7 @@
 //! Offscreen RawImage Inspector replay using the production control tree and input handlers.
+mod frames;
+mod inspector;
+
 use super::{Verification, VerifyResult, authoring_input::{bounds, fully_visible, position_field, rect},
     auto_layout::{center, click, history, key, redo, select, undo}, content_fit::set_inspector_width};
 use crate::controls_ctx::{find_named_rect, hover_name};
@@ -14,13 +17,18 @@ pub(super) fn dispatch(args: &[String]) -> bool {
     let Some(index) = args.iter().position(|arg| arg == FLAG) else { return false; };
     let result = (|| -> VerifyResult {
         let Some([project, scene, output, options @ ..]) = args.get(index + 1..) else {
-            return Err(format!("usage: me-editor --nographics {FLAG} PROJECT SCENE OUTPUT [--layout-only]").into());
+            return Err(format!("usage: me-editor --nographics {FLAG} PROJECT SCENE OUTPUT [--layout-only|--ue]").into());
         };
         if !args.iter().any(|arg| arg == "--nographics") { return Err("--nographics is required".into()); }
-        if !options.is_empty() && !matches!(options, [flag] if flag == "--layout-only") { return Err("invalid RawImage authoring option".into()); }
+        let (layout_only, ue) = match options {
+            [] => (false, false),
+            [flag] if flag == "--layout-only" => (true, false),
+            [flag] if flag == "--ue" => (false, true),
+            _ => return Err("invalid RawImage authoring option".into()),
+        };
         std::thread::scope(|scope| {
             std::thread::Builder::new().name("raw-image-authoring".into()).stack_size(8 * 1024 * 1024)
-                .spawn_scoped(scope, || verify(Path::new(project), scene, Path::new(output), !options.is_empty()).map_err(|error| error.to_string()))?
+                .spawn_scoped(scope, || verify(Path::new(project), scene, Path::new(output), layout_only, ue).map_err(|error| error.to_string()))?
                 .join().unwrap_or_else(|panic| std::panic::resume_unwind(panic))?;
             Ok(())
         })
@@ -29,7 +37,7 @@ pub(super) fn dispatch(args: &[String]) -> bool {
     true
 }
 
-fn verify(project: &Path, scene: &str, output: &Path, layout_only: bool) -> VerifyResult {
+fn verify(project: &Path, scene: &str, output: &Path, layout_only: bool, ue: bool) -> VerifyResult {
     fs::create_dir_all(output)?;
     let cwd = std::env::current_dir()?;
     let project = cwd.join(project);
@@ -62,17 +70,39 @@ fn verify(project: &Path, scene: &str, output: &Path, layout_only: bool) -> Veri
         fs::write(output.join("authoring.json"), serde_json::to_vec_pretty(&report)?)?;
         return Ok(());
     }
+    let mut inspector_evidence = Vec::new();
+    let raw_entity = editor.entity("Raw");
+    let expected_name = &raw(&editor, raw_entity).texture.path;
+    let expected_name = Path::new(expected_name).file_name().unwrap_or_default().to_string_lossy().into_owned();
+    if ue {
+        for width in [360., 200.] {
+            set_inspector_width(&mut editor, width);
+            select(&mut editor, "Raw");
+            inspector_evidence.push(serde_json::json!({
+                "layout": inspector::layout(&mut editor, output, width, &expected_name)?,
+                "keyboard": inspector::keyboard(&mut editor, output, width)?,
+            }));
+        }
+    }
     set_inspector_width(&mut editor, 360.);
     let after_uv = verify_uv(&mut editor);
     let after_tint = verify_creation(&mut editor, &project)?;
-    verify_play_and_archives(&mut editor, output, &after_uv, &after_tint)?;
-    let prefab = verify_prefab(&editor, &project, output)?;
+    let transactions = verify_play_and_archives(&mut editor, output, &after_uv, &after_tint, ue.then_some(expected_name.as_str()))?;
+    let (prefab, prefab_game) = verify_prefab(&editor, &project, output, ue)?;
     fs::write(output.join("authoring.json"), serde_json::to_vec_pretty(&serde_json::json!({
         "checks":["layout-visible-and-clickable","clear-undo-redo","invalid-uv-zero-history","uv-cancel-zero-history","unchanged-uv-zero-history","uv-tab","uv-undo-redo",
             "create-undo-redo","bind-undo-redo","locate","picker","unchanged-bind-zero-history","tint-cancel-zero-history","tint-undo-redo",
             "ron-reopen","binary-reopen","play-stop","prefab-source-propagation","prefab-single-key-revert","prefab-materialization"],
         "controls":report,"uv":after_uv.uv_rect,"authored":{"Raw":after_uv,"Raw Image":after_tint},"prefab":prefab,
     }))?)?;
+    if ue {
+        let states = frames::states(&editor, &project, output)?;
+        let evidence = serde_json::json!({"inspector": inspector_evidence, "states": states, "transactions": transactions, "prefab_game": prefab_game});
+        let mut failures = Vec::new();
+        inspector::failed_checks(&evidence, "", &mut failures);
+        fs::write(output.join("ue.json"), serde_json::to_vec_pretty(&serde_json::json!({"evidence":evidence,"failed_checks":failures}))?)?;
+        if !failures.is_empty() { return Err(format!("{} RawImage UE checks failed. See {}", failures.len(), output.join("ue.json").display()).into()); }
+    }
     Ok(())
 }
 
@@ -171,12 +201,20 @@ fn verify_creation(editor: &mut Verification, project: &Path) -> Result<UiRawIma
     Ok(tinted)
 }
 
-fn verify_play_and_archives(editor: &mut Verification, output: &Path, uv: &UiRawImage, tint: &UiRawImage) -> VerifyResult {
+fn verify_play_and_archives(editor: &mut Verification, output: &Path, uv: &UiRawImage, tint: &UiRawImage, texture_name: Option<&str>) -> Result<serde_json::Value, Box<dyn std::error::Error>> {
     let expected = [("Raw", uv), ("Raw Image", tint)];
     let author_history = history(editor).undo_labels();
     let depth = history_depth(editor);
+    let ue = texture_name.is_some();
+    let before = ue.then(|| frames::game(editor, output, "before-play")).transpose()?;
     click(editor, "PlayButton");
     assert!(editor.state.is_playing);
+    let starting = ue.then(|| frames::game(editor, output, "play-start")).transpose()?;
+    if ue {
+        let tree = editor.tree();
+        assert!(find_named_rect(&tree, "RawImageTextureReadOnly").is_some());
+        assert!(inspector::CONTROLS.iter().all(|id| find_named_rect(&tree, id).is_none()));
+    }
     for (name, value) in expected {
         let entity = editor.entity(name);
         assert_eq!(raw(editor, entity), value, "Play start: {name}");
@@ -186,6 +224,7 @@ fn verify_play_and_archives(editor: &mut Verification, output: &Path, uv: &UiRaw
         runtime.tint = [0.; 4];
         runtime.raycast_target = !value.raycast_target;
     }
+    let runtime = ue.then(|| frames::game(editor, output, "play-runtime")).transpose()?;
     click(editor, "PlayButton");
     assert!(!editor.state.is_playing);
     for (name, value) in expected {
@@ -194,23 +233,35 @@ fn verify_play_and_archives(editor: &mut Verification, output: &Path, uv: &UiRaw
     }
     assert_eq!(history(editor).undo_labels(), author_history);
     assert_eq!(history_depth(editor), depth);
+    let play_game = frames::verify_play(editor, output, before, starting, runtime)?;
 
     let scene = capture_scene_document(&mut editor.app.world, "RawImage authoring");
     let ron = output.join("authoring.mscene.ron");
     let binary = output.join("authoring.mscene.bin");
     save_scene_ron(&ron, &scene)?;
     save_scene_bin(&binary, &scene)?;
+    let mut reopen = Vec::new();
     for path in [ron, binary] {
         editor.state.open_scene_document(&path, &mut editor.app)?;
         for (name, value) in expected {
             let entity = editor.entity(name);
             assert_eq!(raw(editor, entity), value, "{}: {name}", path.display());
         }
+        if let Some(texture_name) = texture_name {
+            let folder = output.join(format!("reopen-{}", path.extension().unwrap().to_string_lossy()));
+            fs::create_dir_all(&folder)?;
+            for width in [360., 200.] {
+                set_inspector_width(editor, width);
+                let entity = select(editor, "Raw");
+                let layout = inspector::layout(editor, &folder, width, texture_name)?;
+                reopen.push(serde_json::json!({"archive":path.file_name().and_then(|name| name.to_str()),"raw":raw(editor,entity),"layout":layout}));
+            }
+        }
     }
-    Ok(())
+    Ok(serde_json::json!({"play_game":play_game,"reopen":reopen}))
 }
 
-fn verify_prefab(editor: &Verification, project: &Path, output: &Path) -> Result<serde_json::Value, Box<dyn std::error::Error>> {
+fn verify_prefab(editor: &Verification, project: &Path, output: &Path, ue: bool) -> Result<(serde_json::Value, serde_json::Value), Box<dyn std::error::Error>> {
     const SCENE: &str = "assets/scenes/prefab-dependency.mscene.ron";
     const PREFAB: &str = "assets/Raw.prefab.ron";
     const UV: &str = "ui_raw_image.uv_rect";
@@ -263,6 +314,7 @@ fn verify_prefab(editor: &Verification, project: &Path, output: &Path) -> Result
     assert_eq!(link.overridden_fields, keys);
     let record_id = me_scene::scene_record_id(&replay.app.world, entity).ok_or("Prefab scene record ID absent")?;
     let depth = history(&replay).undo_len();
+    let before_game = ue.then(|| frames::game(&mut replay, output, "prefab-before-revert")).transpose()?;
     click(&mut replay, "PrefabOverridesBtn");
     click(&mut replay, &format!("PrefabOvrRevert_{record_id}_{UV}"));
     let reverted = UiRawImage { uv_rect: updated.uv_rect, ..propagated.clone() };
@@ -271,6 +323,7 @@ fn verify_prefab(editor: &Verification, project: &Path, output: &Path) -> Result
     remaining.remove(UV);
     assert_eq!(replay.app.world.get::<PrefabInstanceNode>(entity).unwrap().overridden_fields, remaining);
     assert_eq!(history_depth(&replay), (depth + 1, 0), "Prefab UV revert");
+    let prefab_game = frames::verify_prefab(&mut replay, output, before_game)?;
 
     replay.state.close_menus();
     click(&mut replay, "PrefabUnpackBtn");
@@ -284,8 +337,9 @@ fn verify_prefab(editor: &Verification, project: &Path, output: &Path) -> Result
     let entity = replay.entity("Override");
     assert!(replay.app.world.get::<PrefabInstanceNode>(entity).is_none());
     assert_eq!(raw(&replay, entity), &reverted, "materialized RawImage after reopen");
-    Ok(serde_json::json!({"source_before":source_before,"source_after":updated,"propagated":propagated,
-        "materialized":reverted,"remaining_override_keys":remaining}))
+    let fields = serde_json::json!({"source_before":source_before,"source_after":updated,"propagated":propagated,
+        "materialized":reverted,"remaining_override_keys":remaining});
+    Ok((fields, prefab_game))
 }
 
 fn texture_ref(project: &Path, relative: &str) -> Result<RawImageTexture, Box<dyn std::error::Error>> {
