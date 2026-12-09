@@ -12,13 +12,15 @@
 | 命令 | 结果 |
 | --- | --- |
 | `git diff --check` | 退出 0 |
+| `npm run check:arch` | 平台同步后退出 0，检查 26 个包 |
 | `rustfmt --edition 2024 --config skip_children=true --emit stdout <本任务 Rust 文件>` | 物理、归档和 Inspector 已做语法解析，退出 0 |
 | `cargo test -q -p me-physics constant_force_` | 退出 0，7 通过，0 失败。覆盖 CF2-03 F0～F4 局部轴复算和分批步进、纯正扭矩、偏心质心、宿主类型、冻结、禁用、休眠、溢出和区域力叠加 |
 | `python scripts/verify-constant-force-2d.py fixture --out tmp/docs-artifacts/task_3f46c5ed/authored` | 退出 0，生成作者项目 |
 | `python scripts/verify-constant-force-2d.py fixture --legacy --out tmp/docs-artifacts/task_3f46c5ed/legacy-authored` | 退出 0，生成旧档项目 |
-| `cargo test -q -p me-scene --lib constant_force` | 首次退出 1，共享缓存命中旧 me-physics 元数据，已重投 |
-| `cargo test -q -p me-editor constant_force_2d_inspector_replay` | 首次退出 1，共享回放的 Result 类型已补全，已重投 |
-| `cargo check -p me-player --message-format=short` | 首次退出 1，共享缓存命中旧 me-physics 元数据，已重投 |
+| `python scripts/verify-constant-force-2d.py compare <Editor 报告> <Player 报告>` | 合成报告相等时退出 0，比较 1 个变体和 1 个采样。F0 速度注入偏差时退出 1，定位至 CF2-03 spinning 的 F0 velocity。输入见本地 comparator-smoke-*.json 和 comparator-matching-player.json |
+| `cargo test -q -p me-scene --lib constant_force` | 复跑退出 0，5 通过，0 失败。涵盖 MSCENE69 与旧 RON 读取、归档规范化、单笔双组件撤销、非法值零历史、孤立重开及 CF2-03 共享回放 |
+| `cargo test -q -p me-editor constant_force_2d_inspector_replay` | 复跑退出 0，1 通过，0 失败。360 px 和 200 px 各通过 CF2-UE-01～08，共 16 个场景 |
+| `cargo check -q -p me-player --message-format=short` | 复跑退出 0，Player 无头回放入口通过类型检查 |
 
 以冻结 Editor `dd83e6e` 的后台归档入口检查旧 RON 和 BIN，两个读取命令均退出 0，规范化输出 SHA-256 均为 `5ced2913796f365494e12ab03c36245026ea8926445e95a076b1f020f0652a85`。旧二进制夹具 `crates/me-scene/src/format/fixtures/constant_force_2d_v69.mscene.bin` 的 SHA-256 为 `64210816af459aa4c92abc2425dca1ad7666f2dae48ac98ea71366fa0fbfd389`。
 
@@ -27,6 +29,10 @@ $frozen = 'G:/work/github/MEgine/tmp/shared-release-candidates/dd83e6e/me-editor
 & $frozen --nographics --verify-sprite-skinning-2d-swap archive crates/me-scene/src/format/fixtures constant_force_2d_v69.mscene.ron tmp/docs-artifacts/task_3f46c5ed/legacy-v69/legacy-reader-ron-lf
 & $frozen --nographics --verify-sprite-skinning-2d-swap archive crates/me-scene/src/format/fixtures constant_force_2d_v69.mscene.bin tmp/docs-artifacts/task_3f46c5ed/legacy-v69/legacy-reader-bin
 ```
+
+Inspector 无头报告为 `tmp/docs-artifacts/task_3f46c5ed/inspector-test-33280/report.json`，SHA-256 为 `a1f7fda8c96c0eb13a3b2ae7e14aa32b7446e73ac105c901336bceca94acf02f`。
+
+本地证据根目录为 `tmp/docs-artifacts/task_3f46c5ed/`。场景、Editor 和 Player 复跑在同一受管队列票据内串行执行，保留共享增量缓存。退出码见 `check-exits.txt`，执行输出见 `scene-check.log`、`editor-check.log` 和 `player-check.log`。
 
 ## 候选验收
 
