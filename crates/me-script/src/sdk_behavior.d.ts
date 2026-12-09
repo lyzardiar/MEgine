@@ -146,6 +146,18 @@ export type ScriptBoxCastHit2D = Readonly<{
   isSensor: boolean;
 }>;
 
+declare const colliderDistanceRef2DBrand: unique symbol;
+export type ScriptColliderDistanceRef2D = Readonly<{ [colliderDistanceRef2DBrand]: true }>;
+
+export type ScriptColliderDistance2D = Readonly<{
+  isValid: boolean;
+  isOverlapped: boolean;
+  pointA: Readonly<ScriptVec2>;
+  pointB: Readonly<ScriptVec2>;
+  normal: Readonly<ScriptVec2>;
+  distance: number;
+}>;
+
 export interface ScriptRayOptions3D {
   /** Unsigned 32-bit target-layer mask. Defaults to 0xffffffff. */
   layerMask?: number;
@@ -292,6 +304,10 @@ export interface ScriptHostApi {
   rectangleContainsScreenPoint(target: EntityId, screenPoint: readonly [number, number]): boolean;
   boxCast2D(origin: Readonly<ScriptVec2>, size: Readonly<ScriptVec2>, angleDegrees: number, direction: Readonly<ScriptVec2>, maxDistance: number, options?: ScriptBoxCastOptions2D): ScriptBoxCastHit2D | null;
   capsuleCast2D(origin: Readonly<ScriptVec2>, size: Readonly<ScriptVec2>, axis: CapsuleAxis2D, angleDegrees: number, direction: Readonly<ScriptVec2>, maxDistance: number, options?: ScriptBoxCastOptions2D): ScriptBoxCastHit2D | null;
+  /** Native host. Returns a reference to the entity's published Single collider. */
+  colliderDistanceRef2D(entity: EntityId): ScriptColliderDistanceRef2D | null;
+  /** Native host. A positive distance is separation and a negative distance is penetration. */
+  colliderDistance2D(a: ScriptColliderDistanceRef2D | null, b: ScriptColliderDistanceRef2D | null): ScriptColliderDistance2D;
   findPath3D(start: ScriptVec3, goal: ScriptVec3, options?: ScriptNavQueryOptions3D): ScriptNavPathResult3D;
   getAgentStatus(target?: EntityId | null): ScriptAgentStatus3D | null;
   setDestination(target: EntityId | null, goal: ScriptVec3, options?: ScriptNavQueryOptions3D): void;

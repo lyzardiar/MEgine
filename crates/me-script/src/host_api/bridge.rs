@@ -27,6 +27,12 @@ impl HostBridge {
                 let args = a.0.and_then(Value::into_array).ok_or_else(|| Exception::throw_type(&ctx, "expected input action arguments"))?;
                 return actions::dispatch(&ctx, invocation, op, args);
             }
+            if matches!(op.as_str(), "colliderDistanceRef2D" | "colliderDistance2D") {
+                use crate::physics_2d::distance;
+                let active = valid_invocation(current.borrow().as_ref(), token).is_some();
+                return if op == "colliderDistanceRef2D" { distance::reference(&raycast_scope, &ctx, a.0.filter(|_| active)) }
+                    else { distance::query(&raycast_scope, &ctx, a.0.filter(|_| active), b.0) };
+            }
             if matches!(op.as_str(), "raycast3D" | "boxCast2D" | "capsuleCast2D") {
                 let capsule = op == "capsuleCast2D";
                 let Some(entity) = valid_invocation(current.borrow().as_ref(), token).map(|invocation| invocation.entity) else {

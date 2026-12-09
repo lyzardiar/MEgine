@@ -154,6 +154,7 @@ fn synchronize_physics(world: &mut World, dt: Option<f32>) {
         }
         world.resource_mut::<PhysicsEvents2D>().append(events);
         physics.orders.retain(|entity, _| world.get_entity(*entity).is_ok());
+        physics.publish_collider_distances();
     });
 }
 
