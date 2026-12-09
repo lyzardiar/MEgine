@@ -30,12 +30,13 @@ pub(crate) fn begin_offscreen_session(app: &mut App, project: &Path, legacy: Opt
 pub(crate) fn begin_offscreen_session_with(app: &mut App, project: &Path, legacy: Option<&Path>, script_entry: Option<String>, options: &Options, gpu: &Arc<GpuDevice>,
     (writable, before_initial_events): (Option<&Path>, impl FnOnce(&mut App) -> Result<(), String>)) -> Result<(PlayerCanvas, Presentation), String> {
     let canvas = PlayerCanvas::new(app, options.width, options.height, 1.0, gpu.device.limits().max_texture_dimension_2d)?;
+    let text = Presentation::prepare_canvas_fonts(app, gpu, project);
     if let Some(writable) = writable { crate::begin_player_session_with_roots(app, project, script_entry, None, writable)?; }
     else { begin_player_session(app, project, script_entry)?; }
     if options.capture.is_some() || options.particle_2d_collision_report.is_some() {
         me_scene::particle_collision_evidence::enable(&mut app.world);
     }
-    let presentation = Presentation::new(app, Arc::clone(gpu), HEADLESS_FORMAT, project, legacy)?;
+    let presentation = Presentation::with_canvas_fonts(app, Arc::clone(gpu), HEADLESS_FORMAT, project, legacy, Some(text))?;
     before_initial_events(app)?;
     me_scene::animation_2d::AnimationRuntime2D::dispatch_initial_events(&mut app.world);
     begin_play_camera_follow_2d(&mut app.world);

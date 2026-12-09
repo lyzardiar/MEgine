@@ -309,6 +309,7 @@ impl ApplicationHandler<PlayerUserEvent> for PlayerWindowApp {
                 return;
             }
         };
+        let text = Presentation::prepare_canvas_fonts(&mut self.app, &gpu, &self.project);
         if let Err(err) = begin_player_session(&mut self.app, &self.project, self.script_entry.take()) {
             self.error = Some(err);
             event_loop.exit();
@@ -327,7 +328,7 @@ impl ApplicationHandler<PlayerUserEvent> for PlayerWindowApp {
         config.format = format;
         config.present_mode = wgpu::PresentMode::AutoVsync;
         surface.configure(&gpu.device, &config);
-        let presentation = match Presentation::new(&mut self.app, Arc::clone(&gpu), format, &self.project, self.legacy_scene.as_deref()) {
+        let presentation = match Presentation::with_canvas_fonts(&mut self.app, Arc::clone(&gpu), format, &self.project, self.legacy_scene.as_deref(), Some(text)) {
             Ok(presentation) => presentation,
             Err(err) => {
                 self.error = Some(err);

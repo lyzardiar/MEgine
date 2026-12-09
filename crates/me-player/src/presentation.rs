@@ -66,6 +66,10 @@ pub(crate) fn prepare_shared_sprite_parts(world: &mut me_ecs::World, project: &P
 
 impl Presentation {
     pub fn new(app: &mut App, gpu: Arc<GpuDevice>, format: wgpu::TextureFormat, project: &Path, legacy: Option<&Path>) -> Result<Self, String> {
+        Self::with_canvas_fonts(app, gpu, format, project, legacy, None)
+    }
+
+    pub(crate) fn with_canvas_fonts(app: &mut App, gpu: Arc<GpuDevice>, format: wgpu::TextureFormat, project: &Path, legacy: Option<&Path>, text: Option<GlyphAtlas>) -> Result<Self, String> {
         let mut renderer = SceneRenderer::new(Arc::clone(&gpu), format);
         if let Some(path) = legacy {
             crate::legacy_scene::load(app, &mut renderer, path)?;
@@ -75,17 +79,22 @@ impl Presentation {
         me_ui_bridge::render_texture::validate_player(&mut app.world, &render_texture_index)?;
         let mut assets = None;
         let sprites = Self::load_scene_assets(app, &mut renderer, &mut assets, project, format == HEADLESS_FORMAT)?;
+        let text = text.unwrap_or_else(|| Self::prepare_canvas_fonts(app, &gpu, project));
+        app.world.insert_resource(me_scene::scene_switch::RenderDrivenSceneSwitch);
+        Ok(Self { renderer, scene_revision: scene_revision(app), sprites, text, primitives: Vec::new(), screen: None, spans: Vec::new(), assets, sprite_masks: SpriteMaskAssets::default(), project: project.to_path_buf(),
+            render_textures: Default::default(), render_texture_index })
+    }
+
+    pub(crate) fn prepare_canvas_fonts(app: &mut App, gpu: &GpuDevice, project: &Path) -> GlyphAtlas {
         let (settings, issue) = me_project::ProjectFontSettings::load_state(project).for_runtime();
         if let Some(issue) = issue { tracing::warn!(%issue, "Player Canvas font settings use legacy fallback"); }
         let fonts = me_asset::FontAssetIndex::scan(project).unwrap_or_else(|error| {
             tracing::warn!(%error, "Player Canvas font index is unavailable");
             me_asset::FontAssetIndex::default()
         });
-        let mut text = GlyphAtlas::new(&gpu, 2048);
-        app.world.insert_resource(CanvasFontAssets::new(Arc::new(fonts), settings, &gpu, &mut text));
-        app.world.insert_resource(me_scene::scene_switch::RenderDrivenSceneSwitch);
-        Ok(Self { renderer, scene_revision: scene_revision(app), sprites, text, primitives: Vec::new(), screen: None, spans: Vec::new(), assets, sprite_masks: SpriteMaskAssets::default(), project: project.to_path_buf(),
-            render_textures: Default::default(), render_texture_index })
+        let mut text = GlyphAtlas::new(gpu, 2048);
+        app.world.insert_resource(CanvasFontAssets::new(Arc::new(fonts), settings, gpu, &mut text));
+        text
     }
 
     fn load_scene_assets(app: &mut App, renderer: &mut SceneRenderer, assets: &mut Option<Result<SpriteAssets, String>>, project: &Path, headless: bool) -> Result<SceneSprites, String> {

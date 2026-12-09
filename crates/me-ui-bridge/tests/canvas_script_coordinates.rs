@@ -7,15 +7,22 @@ use me_ui::UiRect;
 use me_ui_bridge::{CanvasRuntime, CanvasView, CanvasViewport};
 use std::sync::Arc;
 
+#[path = "fixtures/canvas_script_layout_flush.rs"]
+mod canvas_script_layout_flush;
+
 const PATH: &str = "canvas_script_coordinates.js";
 const BEHAVIOR: &str = include_str!("fixtures/canvas_script_coordinates.js");
 
-struct ReplaySource;
+#[derive(Clone, Copy)]
+struct ReplaySource {
+    path: &'static str,
+    behavior: &'static str,
+}
 
 impl ScriptSourceLoader for ReplaySource {
     fn load(&self, _: Option<AssetGuid>, path: &str) -> Result<LoadedScriptModule, ScriptError> {
-        assert_eq!(path, PATH);
-        let executable_js = format!("export default {BEHAVIOR};");
+        assert_eq!(path, self.path);
+        let executable_js = format!("export default {};", self.behavior);
         let content_blake3 = *blake3::hash(executable_js.as_bytes()).as_bytes();
         Ok(LoadedScriptModule {
             module_specifier: path.into(), executable_js, content_blake3,
@@ -25,16 +32,16 @@ impl ScriptSourceLoader for ReplaySource {
     }
 }
 
-fn begin_replay(world: &mut World) {
+fn begin_replay(world: &mut World, source: ReplaySource) {
     #[cfg(target_arch = "wasm32")]
     {
-        let namespace = js_sys::eval(&format!("({{ default: {BEHAVIOR} }})")).unwrap();
+        let namespace = js_sys::eval(&format!("({{ default: {} }})", source.behavior)).unwrap();
         let mut modules = me_script::WebJsModules::default();
-        modules.insert(PATH, ReplaySource.load(None, PATH).unwrap().content_blake3, namespace).unwrap();
+        modules.insert(source.path, source.load(None, source.path).unwrap().content_blake3, namespace).unwrap();
         world.insert_non_send(modules);
     }
     let mut options = ScriptSessionOptions::editor(".", None).with_adapter(SceneScriptHost);
-    options.loader = Some(Arc::new(ReplaySource));
+    options.loader = Some(Arc::new(source));
     me_script::begin_play_session(world, options).unwrap();
 }
 
@@ -209,11 +216,12 @@ pub fn run_canvas_script_coordinates() {
     let mut runtime = CanvasRuntime::default();
     let mut world = World::new();
     let scene = spawn_replay_scene(&mut world);
-    begin_replay(&mut world);
+    let source = ReplaySource { path: PATH, behavior: BEHAVIOR };
+    begin_replay(&mut world, source);
     replay_tier(0, &mut world, &mut runtime, &scene);
     replay_tier(1, &mut world, &mut runtime, &scene);
     me_script::end_play_session(&mut world);
-    begin_replay(&mut world);
+    begin_replay(&mut world, source);
     replay_phase(&mut world, scene.runner, 100);
     me_script::end_play_session(&mut world);
 }
@@ -223,5 +231,6 @@ fn main() {
     {
         run_canvas_script_coordinates();
         println!("QuickJS CSC-01..15: 45 callback phases passed");
+        println!("{}", canvas_script_layout_flush::run_canvas_script_layout_flush());
     }
 }

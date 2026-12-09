@@ -77,13 +77,13 @@ impl CanvasAutoLayout {
         self.issues.clear();
     }
 
-    pub fn solve_root(&mut self, world: &World, hierarchy: &CanvasHierarchy, root: &mut CanvasRoot, view_id: u64, fonts: &CanvasFrameFonts, text_inputs: &LayoutTextInputs, slider_rects: &HashMap<Entity, RectTransform>) {
+    pub fn solve_root(&mut self, world: &World, hierarchy: &CanvasHierarchy, root: &mut CanvasRoot, view_id: u64, fonts: &CanvasFrameFonts, text_inputs: &LayoutTextInputs, slider_rects: &HashMap<Entity, RectTransform>, preview: bool) -> Result<(), ()> {
         let mut nodes = self.collect(world, hierarchy, *root, view_id, slider_rects);
         for axis in 0..2 {
             for index in (0..nodes.len()).rev() {
                 let node = &nodes[index];
                 if node.rect.is_none() && index != 0 { continue; }
-                let fallback = self.measure_node(world, &nodes, index, axis, fonts, text_inputs);
+                let fallback = self.measure_node(world, &nodes, index, axis, fonts, text_inputs, preview)?;
                 let node = &mut nodes[index];
                 node.fallback.min[axis] = fallback[0];
                 node.fallback.preferred[axis] = fallback[1];
@@ -119,6 +119,7 @@ impl CanvasAutoLayout {
             }
             if let Some(info) = node.group.and_then(|group| group.info) { self.groups.insert(node.entity, info); }
         }
+        Ok(())
     }
 
     fn collect(&mut self, world: &World, hierarchy: &CanvasHierarchy, root: CanvasRoot, view_id: u64, slider_rects: &HashMap<Entity, RectTransform>) -> Vec<SolveNode> {
@@ -194,16 +195,18 @@ impl CanvasAutoLayout {
     }
 
     fn measure_node(&mut self, world: &World, nodes: &[SolveNode], index: usize, axis: usize,
-        fonts: &CanvasFrameFonts, text_inputs: &LayoutTextInputs,
-    ) -> [f32; 2] {
+        fonts: &CanvasFrameFonts, text_inputs: &LayoutTextInputs, preview: bool,
+    ) -> Result<[f32; 2], ()> {
         let node = &nodes[index];
         if let Some(label) = world.get::<UiText>(node.entity).filter(|_| node.children.is_empty()) {
             let intrinsic = self.text.entry(node.entity).or_default();
-            let (display, layout, edit) = text_inputs.overrides.get(&node.entity).map_or_else(|| (crate::canvas_localization::effective_ui_text(world, node.entity).unwrap_or_default(), canvas_text_layout(label, false), false), |value| value.parts());
+            let (display, layout, edit) = text_inputs.overrides.get(&node.entity).map_or_else(|| (text_inputs.displays.get(&node.entity).map_or("", |text| text.as_ref()), canvas_text_layout(label, false), false), |value| value.parts());
             let width = (axis == 1 && layout.wrap).then(|| node.local.size().x.max(1.0));
-            let metrics = if let Some(parsed) = text_inputs.markup.get(&node.entity) {
+            let measured = world.get_resource::<crate::canvas_script_layout::CanvasLayoutMeasure>().map_or(Ok(None), |measure| measure.text(node.entity, display, width));
+            let measured = if preview { measured? } else { measured.unwrap_or(None) };
+            let metrics = measured.unwrap_or_else(|| if let Some(parsed) = text_inputs.markup.get(&node.entity) {
                 fonts.measure_rich(node.entity, label, parsed, layout, width)
-            } else { fonts.shape(Some(node.entity), display, label.font_size, layout, width, edit).metrics() };
+            } else { fonts.shape(Some(node.entity), display, label.font_size, layout, width, edit).metrics() });
             if axis == 0 { intrinsic.preferred_width = metrics.width.ceil(); }
             else {
                 intrinsic.line_count = metrics.line_count;
@@ -211,7 +214,7 @@ impl CanvasAutoLayout {
                 intrinsic.preferred_height = metrics.height;
             }
         }
-        if node.cycles[axis] { return [0.0, node.authored[axis]]; }
+        if node.cycles[axis] { return Ok([0.0, node.authored[axis]]); }
         if let Some(group) = &node.group {
             let items: Vec<_> = group.children.iter().map(|&child| {
                 let child = &nodes[child];
@@ -227,18 +230,18 @@ impl CanvasAutoLayout {
                 },
                 _ => None,
             };
-            return math::measure_axis(group.config, &items, axis, cross_extent);
+            return Ok(math::measure_axis(group.config, &items, axis, cross_extent));
         }
         if let Some(text) = self.text.get(&node.entity) {
-            return [0.0, [text.preferred_width, text.preferred_height][axis]];
+            return Ok([0.0, [text.preferred_width, text.preferred_height][axis]]);
         }
         if node.source[axis] == CanvasLayoutAxisSource::SelfFitter {
             let children = node.children.iter().map(|&child| &nodes[child])
                 .filter(|child| child.rect.is_some() && !world.get::<UiLayoutElement>(child.entity).is_some_and(|element| element.ignore_layout));
             if let Some(size) = children.map(|child| [child.item.measure.min[axis], child.item.measure.preferred[axis]])
-                .reduce(|sizes, child| [sizes[0].max(child[0]), sizes[1].max(child[1])]) { return size; }
+                .reduce(|sizes, child| [sizes[0].max(child[0]), sizes[1].max(child[1])]) { return Ok(size); }
         }
-        [0.0, node.authored[axis]]
+        Ok([0.0, node.authored[axis]])
     }
 }
 

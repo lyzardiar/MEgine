@@ -180,6 +180,7 @@ impl EditorState {
         self.input_actions.sync_runtime(app);
         self.script_debug.play_changed(true);
         crate::inspector_virtual_list_actions::hide_play_templates(&mut app.world);
+        self.prepare_startup_game_layout(app);
         let script_ready = match run(self, app, PlayStartup::Scripts(scripts)) {
             Ok(()) => true,
             Err(error) => { self.log("ERR", error.to_string()); false }
