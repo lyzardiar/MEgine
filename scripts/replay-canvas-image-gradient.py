@@ -1,6 +1,7 @@
 """Run the shared gradient fixture with frozen Editor, Player and CLI binaries."""
 import argparse
 import hashlib
+import importlib
 import json
 import os
 import re
@@ -80,6 +81,9 @@ def validate_manifest(pack, manifest):
         elif Path(f"{file}.meta") not in assets:
             raise ValueError(f"missing sidecar: {file.name}")
     validate_sample_references(pack, assets)
+    scene_route = manifest["scene_route"]
+    if scene_route["case"] not in manifest["cases"] or pack / scene_route["scene"] not in assets:
+        raise ValueError("missing Scene parity fixture")
     for name, case in manifest["cases"].items():
         if not re.fullmatch(r"[a-z0-9-]+", name):
             raise ValueError(f"invalid fixture name {name}")
@@ -115,15 +119,17 @@ def plan(root, manifest, cases, routes, binaries):
     jobs = []
     if "player-cook" in routes or "editor-cook" in routes:
         jobs.append(("package", None, [root / "tools" / binaries["cli"].name, "build", root / "cook-input", "--target", "windows", "--out", cooked]))
-    scene_name = manifest["scene_route"]["case"]
+    scene_route = manifest["scene_route"]
     for name, case in cases.items():
         w, h = map(str, case["size"])
         scene, replay = case["scene"], source / case["replay"]
         for route in routes:
             directory = root / route / name
-            if route in ("editor-game", "editor-cook") or (route == "scene" and name == scene_name):
+            if route in ("editor-game", "editor-cook") or (route == "scene" and name == scene_route["case"]):
                 project = cooked if route == "editor-cook" else source
                 selected = case.get("cook_scene", str(Path(scene).with_suffix(".bin"))) if route == "editor-cook" else scene
+                if route == "scene":
+                    selected = scene_route["scene"]
                 jobs.append((route, name, [binaries["editor"], "--nographics", "--capture-canvas-image-gradient",
                                            "scene" if route == "scene" else "game", project, selected, w, h, replay, directory]))
             if route in ("player-source", "player-cook"):
@@ -204,6 +210,38 @@ def oracle_probes(case, row, routes):
         probes.append(dict(name="target", kind="soft-clip", roi=rois["target"], local=[0, 0],
                            coverage_image=routes["soft-coverage-alpha"]["editor_source"]))
     return probes
+
+
+def scene_parity(root, fixture, size, frames, probes):
+    oracle = importlib.import_module("verify-canvas-image-linear-gradient")
+    rois = oracle.verify_scene_pair(root, frames, size, probes)
+    width, height = size
+    aspect = width / height
+    # The capture requests 0.005 world units per reference pixel of half-height.
+    # Build the camera model with the same clamp as EditorState::build_scene_camera.
+    requested_half_height = height * 0.005
+    half_height = max(requested_half_height, 0.5)
+    pixels_per_unit = height / (2 * half_height)
+    canvas_ppu = fixture["canvas_pixels_per_world_unit"]
+    x, y = fixture["canvas_top_left_world"]
+    report = {
+        "size": size,
+        "frames": {route: {"path": path, "sha256": sha(root / path)} for route, path in frames.items()},
+        "projection": {
+            "editor_source": {"canvas": "ScreenSpaceOverlay", "camera_half_height": fixture["game_camera_half_height"],
+                              "canvas_origin_px": [0, 0], "canvas_scale_px": [1, 1]},
+            "scene": {"canvas": "WorldSpace", "camera_requested_half_height": requested_half_height,
+                      "camera_half_height": half_height, "camera_half_width": half_height * aspect, "aspect": aspect,
+                      "camera_pixels_per_world_unit": pixels_per_unit, "canvas_pixels_per_world_unit": canvas_ppu,
+                      "canvas_top_left_world": [x, y], "canvas_origin_px": [width / 2 + x * pixels_per_unit, height / 2 - y * pixels_per_unit],
+                      "canvas_scale_px": [pixels_per_unit / canvas_ppu] * 2},
+        },
+        "rois": rois,
+        "failed_rois": sum(not roi["pass"] for roi in rois),
+    }
+    path = root / "scene-parity-report.json"
+    write_json(path, report)
+    return {"path": path.name, "sha256": sha(path), "rois": len(rois), "failed_rois": report["failed_rois"]}
 
 
 def main():
@@ -300,6 +338,15 @@ def main():
         write_json(root / "replay-report.json", report)
     if len(backends) > 1:
         report["error"] = f"runtime routes selected different backends: {sorted(backends)}"
+    scene_fixture = manifest["scene_route"]
+    name = scene_fixture["case"]
+    paths = image_routes.get(name, {})
+    if {"editor_source", "scene"} <= paths.keys():
+        frames = {route: paths[route] for route in ("editor_source", "scene")}
+        try:
+            report["scene_parity"] = scene_parity(root, scene_fixture, cases[name]["size"], frames, oracle_probes(name, cases[name], image_routes))
+        except (ImportError, OSError, ValueError, KeyError) as error:
+            report["scene_parity"] = {"error": str(error)}
     oracle = {}
     for name, paths in image_routes.items():
         if {"editor_source", "player_source", "player_cook"} <= paths.keys():
@@ -311,7 +358,10 @@ def main():
     report["failed_runs"] = failures
     write_json(root / "replay-report.json", report)
     print(f"{len(jobs)} runs, {failures} failed; {root / 'replay-report.json'}")
-    return int(failures > 0 or "error" in report)
+    parity = report.get("scene_parity", {})
+    if parity:
+        print(parity.get("error") or f"Scene/Game: {parity['rois']} ROIs, {parity['failed_rois']} failed; {parity['path']}")
+    return int(failures > 0 or "error" in report or "error" in parity or parity.get("failed_rois", 0) > 0)
 
 
 if __name__ == "__main__":
