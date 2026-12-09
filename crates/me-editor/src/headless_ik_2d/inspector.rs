@@ -133,7 +133,9 @@ pub(super) fn narrow(ed: &mut Verification, evidence: &Evidence) -> VerifyResult
             && !n.style.hit_test_transparent
             && matches!(n.kind, WidgetKind::Button { .. } | WidgetKind::Toggle { .. } | WidgetKind::Slider { .. } | WidgetKind::TextInput { .. })
     }).map(|(_, n)| (n.name.clone(), n.computed_rect)).collect();
-    ensure(controls.len() >= 15, "IK Inspector layout omitted interactive controls")?;
+    ensure(controls.len() == 26, format!("expected 26 interactive IK Inspector controls, found {}", controls.len()))?;
+    let min_width = controls.iter().map(|(_, r)| r.width).fold(f32::INFINITY, f32::min);
+    ensure(near(min_width, 20.0), format!("expected a 20 px minimum control width, found {min_width}"))?;
     for (i, (id, r)) in controls.iter().enumerate() {
         ensure(r.width >= 20.0 && r.x >= bounds.x - 0.01 && r.x + r.width <= bounds.x + bounds.width + 0.01, format!("{id} clipped or narrower than 20 px: {r:?}"))?;
         for (other, s) in &controls[..i] {

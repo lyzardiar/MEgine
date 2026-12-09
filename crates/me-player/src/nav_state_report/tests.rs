@@ -34,7 +34,7 @@ fn nav_state_report_replays_cooked_scene_offscreen() {
     crate::headless_capture::capture(&mut app, project, Some(&cooked), None, None, &options).unwrap();
     crate::end_player_session(&mut app);
     assert_eq!(image::image_dimensions(&png).unwrap(), (128, 96));
-    let report: Report = ron::from_str(&fs::read_to_string(report).unwrap()).unwrap();
+    let report: Evidence = ron::from_str(&fs::read_to_string(report).unwrap()).unwrap();
     assert_eq!(report.scene, cooked.to_string_lossy().replace('\\', "/"));
     assert_eq!(report.queries[0].status, NavPathStatus3D::Complete);
     assert!(report.queries[0].waypoints.len() > 2);

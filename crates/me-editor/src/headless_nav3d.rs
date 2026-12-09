@@ -1,7 +1,12 @@
 //! Offline fixture generation and Editor navigation acceptance replay.
 
+mod faults;
+mod authoring;
 mod replay;
+mod reports;
+mod feedback;
 mod views;
+mod narrow;
 
 use crate::state::EditorState;
 use me_app::App;
@@ -18,6 +23,11 @@ const SIDE: &str = "assets/static-navmesh-3d/NavObstacleCourse_Surface.navmesh.b
 const GUID: AssetGuid = AssetGuid([93, 184, 34, 210, 77, 19, 68, 142, 155, 12, 201, 45, 88, 160, 7, 31]);
 
 pub(crate) fn run(args: &[String]) -> Result {
+    if let Some(index) = args.iter().position(|arg| arg == "--compare-static-navmesh-3d") {
+        require(args.iter().any(|arg| arg == "--nographics"), "navigation report comparison requires --nographics")?;
+        let [left, right, ..] = &args[index + 1..] else { return Err("comparison requires Editor and Player RON paths".into()); };
+        return reports::compare(Path::new(left), Path::new(right));
+    }
     let (index, flag) = args.iter().enumerate().find(|(_, arg)| matches!(arg.as_str(), "--verify-static-navmesh-3d" | "--bake-static-navmesh-3d-fixture"))
         .ok_or("missing static navigation command")?;
     require(args.iter().any(|arg| arg == "--nographics"), "static navigation commands require --nographics")?;
@@ -40,6 +50,9 @@ pub(crate) fn run(args: &[String]) -> Result {
     fs::write(project.join(me_project::PROJECT_FILE), format!("(name: \"Static Navigation 3D\", engine_version: {:?}, startup_scene: {:?})", me_project::ENGINE_VERSION, SCENE))?;
     me_project::Project::open(&project)?;
     let mut editor = Editor::open(&project)?;
+    if args.iter().any(|arg| arg == "--nav-ui-only") {
+        return narrow::verify(&mut editor);
+    }
     let options = args.iter().any(|arg| arg == "--nav-cpu-only");
     let images = if options { None } else { Some(views::Capture::new()?) };
     replay::verify(&mut editor, path, images)

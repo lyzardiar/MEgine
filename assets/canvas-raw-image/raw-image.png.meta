@@ -1,0 +1,6 @@
+(
+    schema_version: 2,
+    guid: ((112, 213, 184, 19, 64, 111, 76, 169, 157, 1, 66, 129, 91, 153, 201, 17)),
+    importer: TextureColor,
+    texture: (srgb: true, normal_map: false, generate_mips: false, max_size: 4096),
+)

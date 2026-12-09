@@ -130,9 +130,15 @@ fn commit(state: &mut EditorState, app: &mut App, label: &str, op: SceneOp) {
 }
 
 pub(crate) fn bake(state: &mut EditorState, app: &mut App, entity: Entity, renderer: Option<&SceneRenderer>) -> Result<(), String> {
-    if state.is_playing { return Err("Read-only while playing".into()); }
     let binding = app.world.get::<NavMeshSurface3D>(entity).cloned().ok_or("Select a navigation surface")?;
     fields::validate(binding.settings).map_err(|(_, error)| error)?;
+    if state.is_playing {
+        if !can_repair_in_play(state, app, entity) { return Err("Read-only while playing".into()); }
+        let (snapshot, ids) = state.edit_snapshot.as_ref().ok_or("Missing authored scene snapshot")?;
+        let id = *ids.get(&entity.to_bits()).ok_or("Missing authored navigation surface")?;
+        return me_scene::navigation::repair_scene_navmesh_3d(&mut app.world, &state.project_root, snapshot, id, &binding,
+            |mesh| renderer.and_then(|renderer| renderer.cpu_mesh(mesh)));
+    }
     let name = state.active_scene_path.as_deref().and_then(|p| p.file_name()).and_then(|name| name.to_str()).unwrap_or("Untitled");
     let scene = name.split(".mscene").next().unwrap_or(name).to_owned();
     let (guid, path) = me_scene::bake_scene_navmesh_3d(&mut app.world, &state.project_root, &scene, entity, |id| renderer.and_then(|r| r.cpu_mesh(id)))
@@ -148,6 +154,14 @@ pub(crate) fn bake(state: &mut EditorState, app: &mut App, entity: Entity, rende
     }
     state.nav.next_estimate = None;
     Ok(())
+}
+
+pub(crate) fn can_repair_in_play(state: &EditorState, app: &App, entity: Entity) -> bool {
+    use me_scene::NavMeshAssetStatus3D::*;
+    state.is_playing && state.edit_snapshot.as_ref().is_some_and(|(_, ids)| ids.contains_key(&entity.to_bits()))
+        && app.world.get::<NavMeshSurface3D>(entity).is_some_and(|surface| surface.asset_guid.is_some() && !surface.asset_path.is_empty())
+        && app.world.get_resource::<NavMeshRegistry3D>().is_some_and(|registry| registry.active_surface == Some(entity)
+            && matches!(registry.status, MissingAsset | CorruptNavMesh | UnsupportedVersion))
 }
 
 pub(crate) fn command(id: &str, state: &mut EditorState, app: &mut App, renderer: Option<&SceneRenderer>) -> bool {
@@ -204,7 +218,7 @@ pub(crate) fn command(id: &str, state: &mut EditorState, app: &mut App, renderer
 fn edit_command(name: &str, owner: Option<Entity>, state: &mut EditorState, app: &mut App, renderer: Option<&SceneRenderer>) -> bool {
     if !matches!(name, "NavAddSurfaceBtn" | "NavCreateSurfaceBtn" | "NavAddAgentBtn" | "NavObjStaticToggle" | "NavBakeBtn" | "NavSceneQuickRebakeBtn"
         | "NavClearBtn" | "NavSurfaceEnabledToggle" | "NavAgentEnabledToggle" | "NavAgentAutoBrakingToggle" | "NavIncludeCollidersToggle" | "NavBoundsOverrideToggle" | "NavSwapBoundsBtn" | "NavApplySafeCellBtn") { return false; }
-    if state.is_playing { return true; }
+    if state.is_playing && !(name == "NavBakeBtn" && owner.is_some_and(|entity| can_repair_in_play(state, app, entity))) { return true; }
     state.nav.error = None;
     state.nav.error_field = None;
     match name {

@@ -15,11 +15,11 @@
 
 | 模块路径 | 行数预算 | 核心职责边界 |
 | :--- | :---: | :--- |
-| `crates/me-editor/src/render_texture_ui.rs`（新增） | `<= 340` 行 | 定义空闲预览视口常量 `RT_PREVIEW_VIEW_ID: u32 = 7`；构建 `.rendertexture.ron` 资产面板 `RenderTextureInspector`、`Fold_Camera` 内的 `Target Texture` 绑定与角色反馈区、`Fold_UiImage` 内的 `Render Texture` 采样与底层 Sprite 保留区及 `200 px` 窄栏折行。 |
+| `crates/me-editor/src/render_texture_ui.rs`（新增） | `<= 340` 行 | 使用共享预览视口常量 `RT_PREVIEW_VIEW_ID = 10`；构建 `.rendertexture.ron` 资产面板 `RenderTextureInspector`、`Fold_Camera` 内的 `Target Texture` 绑定与角色反馈区、`Fold_UiImage` 内的 `Render Texture` 采样与底层 Sprite 保留区及 `200 px` 窄栏折行。 |
 | `crates/me-editor/src/render_texture_actions.rs`（新增） | `<= 320` 行 | 处理 `AssetCreate_RenderTexture` 成对创建（`.rendertexture.ron` + `.meta`）、资产草稿校验与 `[Apply]`／`[Revert]`、`RtAssetPickerPopup` 搜索弹层、Project 拖拽绑定／拒绝拦截、一键解绑与单事务 `CanvasComponentEdit` 提交。 |
 | `crates/me-editor/src/inspector_panel.rs`（微调） | `<= 405` 行 | 在资产分支将 `*.rendertexture.ron` 路由至 `render_texture_ui::build_asset`；在 `Fold_Camera` 接入 `Target Texture` 块与离屏角色标题切换。 |
 | `crates/me-editor/src/inspector_2d.rs`（微调） | `<= 550` 行 | 在 `Fold_UiImage` 顶部接入 `Render Texture` 采样块与底层 `Source Image` 受保护只读态；在 `camera_fields` 允许活动获胜辅助相机按 `[w_eff, h_eff]` 展示 `Pixel Perfect 2D` 倍率读数。 |
-| `crates/me-editor/src/compositor.rs`（微调） | `<= 330` 行 | 每编辑器帧仅执行 **1 次**阶段 1 离屏生产发布 `sampled_tex`，供 `Scene (0)`、`Game (2)`、`FrameDebugger (6)` 与 `RT_PREVIEW_VIEW_ID (7)` 共享采样。 |
+| `crates/me-editor/src/compositor.rs`（微调） | `<= 330` 行 | 每编辑器帧仅执行 **1 次**阶段 1 离屏生产发布 `sampled_tex`，供 `Scene (0)`、`Game (2)`、`FrameDebugger (6)` 与 `RT_PREVIEW_VIEW_ID (10)` 共享采样。Tile Inspector 使用独立视口 `7`。 |
 | `crates/me-editor/src/headless_render_texture/`（新增） | 单文件 `<= 420` 行 | 承载 `--nographics --verify-camera-render-texture <out_dir>` 的创建、绑定、解绑恢复、Resize、`200 px` 窄栏几何及双夹具全探针自动化走查。 |
 
 ### 0.2 状态与诊断视觉色彩令牌
@@ -37,7 +37,7 @@
 ### 0.3 自绘 UI 与主副画面隔离三条强制铁律
 
 1. **装饰子节点 `"::"` 命中冒泡铁律**：拾取按钮、预设按钮、复选框与状态条内部所有文本／图标子节点 ID 必须包含 `"::"`（如 `"CamTargetTexPickBtn::label"`、`"UiImgRtPickBtn::icon"`），确保指针点击准确冒泡至父级交互控件。
-2. **预览视口描边与留白框显式 `corner_radius: 0.0`**：`RtLivePreview`（`view_id: 7`）、`CamOffscreenPreview`、信箱留边指示框与像素级内接外框必须显式声明 `corner_radius: 0.0`，避免默认圆角裁切边缘纹素（如 `P1-10`、`P1-11` 边界探针）。
+2. **预览视口描边与留白框显式 `corner_radius: 0.0`**：`RtLivePreview`（`view_id: 10`）、`CamOffscreenPreview`、信箱留边指示框与像素级内接外框必须显式声明 `corner_radius: 0.0`，避免默认圆角裁切边缘纹素（如 `P1-10`、`P1-11` 边界探针）。
 3. **主副镜头原型与覆盖层绝对隔离铁律**：
    - 凡挂载 `CameraTargetTexture` 的实体（即便引用为空 `Unbound`、资产缺失或竞争落选）永不进入主屏 `ExtractedScene.active_camera`；
    - 阶段 1 辅助相机离屏渲染**严禁执行 `EditorOverlayRenderer`**（零网格、零碰撞／关节线框、零选框 Gizmo、零 `hidden_entities` 隐藏），且**严禁混入任何 `ScreenSpaceOverlay` 画布或主相机专属画布**。
@@ -74,7 +74,7 @@
   Live Status             ● Live · Producer: AuxCam (#12) · 256 × 256 px · Slot #19
   Preview Tools           [ Fit ]  [ 1:1 ]
   ┌─────────────────────────────────────────────────────────────────────┐
-  │                     RtLivePreview (view_id = 7)                     │
+  │                    RtLivePreview (view_id = 10)                     │
   │            正立直通采样 sampled_tex (flip_y = false, 暗棋盘格底)      │
   └─────────────────────────────────────────────────────────────────────┘
 ```
@@ -86,7 +86,7 @@
 | `Filter Mode` | `RtFilterPickBtn` | `Linear`（默认）\| `Nearest` | `Linear` 启用半纹素内缩防边缘溢色；`Nearest` 走整数纹素精确读取（像素风小地图／UI 专用）。 |
 | `Depth Buffer` | `RtDepthToggle` | `true`（默认）\| `false` | 实时更新 `RtVramSummary`：精确按 $4 \cdot w_{\text{eff}} \cdot h_{\text{eff}} \cdot (2 + [\text{has\_depth}])$ 计算双颜色纹理＋可选 `Depth32Float` 字节数及全局池配额（桌面 `256 MiB`／移动与 Web `128 MiB`，最多 `64` 实例；超限显示红字 `RenderTextureVramBudgetExceeded`）。 |
 | `[Revert]` / `[Apply]` | `RtRevertBtn`<br/>`RtApplyBtn` | `Edit` 态可用；`Play` 态禁用写盘 | • `[Revert]` 丢弃未保存草稿还原为磁盘已应用值。<br/>• `[Apply]` 原子写回 `.rendertexture.ron`，**同帧触发 S1 $\to$ S5 管线**：就地 `replace_external(slot)` 替换驻留纹理（`slot` 不变）、同帧刷新 `C_aux` 宽高比 $w_{\text{eff}} / h_{\text{eff}}$ 与消费端 `UiImage` `preserve_aspect` 内接矩形，零黑帧闪烁。<br/>• **Play 态保护**：Play 期间置灰 `[Apply]` 并显示 `"Asset file is read-only while playing"`；若脚本调用 `resizeRenderTexture` 产生运行期尺寸覆写，状态栏实时对比显示 `"Runtime Override: <w_eff> × <h_eff> px (Asset: <w_asset> × <h_asset> px · reverts on Stop)"`。 |
-| 实时预览视口 | `RtLivePreview`（`view_id = 7`）<br/>`RtPreviewFitBtn` / `RtPreviewOneToOneBtn` | `Fit`（居中内接默认）\| `1:1`（原大居中裁剪／滚轮缩放） | 直接复用当帧阶段 1 已发布的 `sampled_tex`（正立 UV `[0,0,1,1]`，绝不重复跑第 2 次离屏渲染）；背景铺设 `8 × 8 px` 暗灰棋盘格以直观区分 `clear_color.a == 0` 透明立绘与 `S2: IdleCleared` 透明黑态。 |
+| 实时预览视口 | `RtLivePreview`（`view_id = 10`）<br/>`RtPreviewFitBtn` / `RtPreviewOneToOneBtn` | `Fit`（居中内接默认）\| `1:1`（原大居中裁剪／滚轮缩放） | 直接复用当帧阶段 1 已发布的 `sampled_tex`（正立 UV `[0,0,1,1]`，绝不重复跑第 2 次离屏渲染）；背景铺设 `8 × 8 px` 暗灰棋盘格以直观区分 `clear_color.a == 0` 透明立绘与 `S2: IdleCleared` 透明黑态。 |
 
 ---
 
@@ -202,7 +202,7 @@
 
 | 面板与控件行 | 宽栏（`iw >= 260 px`） | 极限窄栏（`200 <= iw < 260 px`，含 `880×640` 下 `200 px` 宽 Inspector） |
 | :--- | :--- | :--- |
-| `RenderTextureInspector` 尺寸与预设 | 左标题 + 右数值框；`[128..2048]` 单行排列；`[Revert] [Apply]` 同行双列 | 标题置顶 + 下行全宽输入框；`< 220 px` 时预设钮自动流式折为两行（每钮宽 `>= 36 px`）；`[Revert]` 与 `[Apply]` 各占半宽或全宽叠放，预览框宽 `iw - 16 px`、高自适应 `>= 100 px`。 |
+| `RenderTextureInspector` 尺寸与预设 | 左标题 + 右数值框；`[128..2048]` 单行排列；`[Revert] [Apply]` 同行双列 | 标题置顶 + 下行全宽输入框；`< 220 px` 时五个预设按 `3＋2` 排列（每钮宽 `>= 36 px`）；`[Revert]` 与 `[Apply]` 各占半宽或全宽叠放，预览框宽 `iw - 16 px`、高自适应 `>= 100 px`。 |
 | `Camera` `Target Texture` 行 | 左标题 + `CamTargetTexPickBtn` + 同行 `[Locate] [✕] [Main]` | 复用 `canvas_binding_ui::property_row`：上行标题 + 中行全宽拾取框（中间省略保留名称与尺寸）+ 下行 `CamTargetActions` 放置紧凑图标／短钮（每钮 `>= 22 × 24 px`）。 |
 | `UI Image` `Render Texture` 与保留行 | 左标题 + `UiImgRtPickBtn` + 同行 `[Locate] [✕]`；保留行单行展示 | 上行标题 + 中行全宽拾取框 + 下行 `UiImgRtActions`；`Source Image (Preserved)`、内接比例说明与五态诊断横幅统一经 `wrapped_label` 按 `iw - 20 px` 词边界折行，零横向溢出、零重叠。 |
 

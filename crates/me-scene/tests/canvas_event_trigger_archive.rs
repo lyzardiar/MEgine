@@ -38,7 +38,7 @@ fn canvas_event_trigger_round_trips_through_ron_and_cooked_binary() {
     let reopened = load_scene_from_vfs(&vfs, ron_path).unwrap();
     assert_eq!(reopened, document);
     let cooked = encode_scene_bin(&reopened).unwrap();
-    assert!(cooked.starts_with(b"MSCENE67"));
+    assert!(cooked.starts_with(b"MSCENE68"));
     mount.insert(bin_path, cooked).unwrap();
     assert_eq!(load_scene_from_vfs(&vfs, bin_path).unwrap(), document);
 

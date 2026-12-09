@@ -1,6 +1,6 @@
 use super::{Editor, MESH, Result, SIDE, require, views::Capture};
 use me_ecs::WorldTransform;
-use me_scene::{NavAgentRuntime3D, NavMeshAssetStatus3D as Asset, NavMeshSurface3D, NavPathStatus3D as PathStatus, NavQueryOptions3D, SceneActive, transaction::TransactionLog};
+use me_scene::{NavAgentRuntime3D, NavMeshAssetStatus3D as Asset, NavMeshSurface3D, NavPathStatus3D as PathStatus, NavQueryOptions3D, transaction::TransactionLog};
 use std::{fs, path::Path};
 use winit::keyboard::KeyCode;
 
@@ -21,6 +21,8 @@ pub(super) fn verify(editor: &mut Editor, output: &Path, mut capture: Option<Cap
     };
     let result = authoring(editor);
     section("Authoring", editor, result)?;
+    let result = super::authoring::verify(editor);
+    section("Authoring feedback", editor, result)?;
     let result = paths(editor);
     section("Paths", editor, result)?;
     if let Some(capture) = &mut capture {
@@ -31,7 +33,9 @@ pub(super) fn verify(editor: &mut Editor, output: &Path, mut capture: Option<Cap
     section("Play", editor, result)?;
     let result = partial_play(editor);
     section("Partial path Play", editor, result)?;
-    let result = faults(editor);
+    let result = super::reports::variants(editor, output);
+    section("N2-B / N4-B2", editor, result)?;
+    let result = super::faults::verify(editor, output);
     section("Asset faults", editor, result)?;
     fs::write(root.join(MESH), original_binary)?;
     require(fs::read(root.join(SIDE))? == original_meta, "rebake changed the fixture's original sidecar bytes")?;
@@ -76,6 +80,7 @@ fn authoring(editor: &mut Editor) -> Result {
     require(crate::nav_actions::estimate(&editor.app, &editor.state, surface).is_some_and(|grid| grid.exceeds_limit()), "oversize bounds did not trip the voxel limit")?;
     editor.command("NavBakeBtn")?;
     require(editor.state.nav.error.as_deref().is_some_and(|error| error.contains("2048")), "oversize bake did not report its limit")?;
+    super::authoring::safe_voxels(editor, surface)?;
     editor.state.undo(&mut editor.app);
     editor.state.undo(&mut editor.app);
     editor.refresh();
@@ -158,21 +163,6 @@ fn paths(editor: &mut Editor) -> Result {
     ];
     let mut failures: Vec<_> = assertions.into_iter().filter_map(|(ok, message)| (!ok).then_some(message.to_owned())).collect();
     if let Err(error) = preview(editor) { failures.push(error.to_string()); }
-    let door = editor.entity(24)?;
-    editor.app.world.entity_mut(door).insert(SceneActive(true));
-    let sealed = (|| {
-        editor.refresh();
-        require(editor.registry().status == Asset::StaleGeometry, "N2-B door activation must mark the asset stale")?;
-        editor.command("NavSceneQuickRebakeBtn")?;
-        let sealed_islands = editor.registry().loaded_mesh.as_ref().map(|mesh| mesh.baked().island_count);
-        let sealed_path = editor.query([-15., 0., -4.], [-21., 0., -4.], default);
-        println!("N2-B sealed islands {sealed_islands:?} · {:?} · {} waypoints", sealed_path.status, sealed_path.waypoints.len());
-        require(sealed_islands == Some(4), "N2-B closed door did not produce four islands")?;
-        require(sealed_path.status == PathStatus::Unreachable && sealed_path.waypoints.is_empty(), "N2-B closed door was traversable")
-    })();
-    editor.app.world.entity_mut(door).insert(SceneActive(false));
-    editor.bake()?;
-    if let Err(error) = sealed { failures.push(error.to_string()); }
     require(failures.is_empty(), failures.join(" | "))
 }
 
@@ -192,25 +182,35 @@ fn preview(editor: &mut Editor) -> Result {
     require(crate::nav_actions::pick(&mut editor.state, &mut editor.app, [440., 320.], rect, false, true, None)
         && editor.state.nav.goal.distance(ground) < 0.01, "Ctrl+click did not pick the target")?;
     for (start, goal, allow_partial, expected) in [
-        ([-4., 0., 0.], [4., 0., 0.], false, PathStatus::Complete),
-        ([-4., 0., 0.], [16., 0., 0.], false, PathStatus::Unreachable),
-        ([-4., 0., 0.], [16., 0., 0.], true, PathStatus::Partial),
         ([-4., 50., 0.], [4., 0., 0.], false, PathStatus::InvalidStart),
         ([-4., 0., 0.], [4., 50., 0.], false, PathStatus::InvalidTarget),
     ] {
         editor.state.nav.start = start.into();
         editor.state.nav.goal = goal.into();
         editor.state.nav.options.allow_partial = allow_partial;
-        let path = crate::nav_actions::overlays(&editor.app, &editor.state).1.and_then(|gizmo| gizmo.path);
-        require(path.is_some_and(|path| path.result.status == expected), format!("Scene preview descriptor missing {expected:?}"))?;
-        let mut tree = me_ui::UiTree::new();
-        crate::nav_panel::build(&mut tree, &editor.app, &editor.state, 200.0, 640.0);
-        require(tree.iter().any(|(_, n)| n.name == "NavPreviewResultCard" && matches!(&n.kind, me_ui::WidgetKind::Label { text, .. } if text.contains(&format!("{expected:?}")))), format!("Path Preview card missing {expected:?}"))?;
+        check_preview(editor, expected)?;
     }
+    for (case, query, expected) in super::reports::course() {
+        if case == "n2-b" { continue; }
+        editor.state.nav.start = query.start.into();
+        editor.state.nav.goal = query.goal.into();
+        editor.state.nav.options = NavQueryOptions3D { allow_partial: false, ..query.options };
+        if query.options.allow_partial { editor.command("NavPreviewAllowPartialToggle")?; }
+        super::feedback::preview(editor, case, expected)?;
+    }
+    editor.state.nav.options = NavQueryOptions3D::default();
     editor.state.nav.start = -Vec3::X * 4.0;
     editor.state.nav.goal = Vec3::X * 4.0;
     editor.state.nav.options.allow_partial = false;
     Ok(())
+}
+
+pub(super) fn check_preview(editor: &Editor, expected: PathStatus) -> Result {
+    let path = crate::nav_actions::overlays(&editor.app, &editor.state).1.and_then(|gizmo| gizmo.path);
+    require(path.is_some_and(|path| path.result.status == expected), format!("Scene preview descriptor missing {expected:?}"))?;
+    let mut tree = me_ui::UiTree::new();
+    crate::nav_panel::build(&mut tree, &editor.app, &editor.state, 200.0, 640.0);
+    require(tree.iter().any(|(_, n)| n.name == "NavPreviewResultCard" && matches!(&n.kind, me_ui::WidgetKind::Label { text, .. } if text.contains(&format!("{expected:?}")))), format!("Path Preview card missing {expected:?}"))
 }
 
 fn partial_play(editor: &mut Editor) -> Result {
@@ -236,81 +236,37 @@ fn partial_play(editor: &mut Editor) -> Result {
 }
 
 fn play(editor: &mut Editor, output: &Path, mut capture: Option<&mut Capture>) -> Result {
-    let agent = editor.entity(11)?;
-    let start = editor.app.world.get::<WorldTransform>(agent).unwrap().translation();
-    let dirty = editor.state.scene_dirty;
+    let authored = super::feedback::authored(editor, 11)?;
     editor.command("PlayButton")?;
     require(editor.state.is_playing, "Play failed to enter runtime")?;
     editor.command("PauseButton")?;
-    let mut report = String::new();
+    let mut report = super::reports::begin(editor, output, "n1")?;
+    super::feedback::paused_clock(editor, 11)?;
     let mut probe_failures = Vec::new();
     for frame in 0..=190 {
-        if frame != 0 { editor.state.step_play_frame(&mut editor.app); }
-        if matches!(frame, 0 | 30 | 60 | 90 | 150 | 183 | 190) {
-            let agent = editor.entity(11)?;
-            let position = editor.app.world.get::<WorldTransform>(agent).unwrap().translation();
-            let runtime = editor.app.world.get::<NavAgentRuntime3D>(agent).ok_or("agent runtime missing in Play")?;
-            let line = format!("N1 F{frame} · {position:.6?} · {:?} · {:.6} m/s · {:.6} m remaining", runtime.state, runtime.current_speed, runtime.remaining_distance);
-            println!("{line}");
-            report.push_str(&line);
-            report.push('\n');
-            if let Some(capture) = &mut capture && let Err(error) = capture.game_sample(editor, output, frame) { probe_failures.push(error.to_string()); }
+        if frame != 0 { super::reports::step(editor, &mut report, frame, 190)?; }
+        if me_scene::navigation::evidence::SAMPLE_STEPS.contains(&frame)
+            && let Some(capture) = &mut capture && let Err(error) = capture.game_sample(editor, output, frame) {
+            probe_failures.push(error.to_string());
         }
     }
-    fs::write(output.join("editor-nav-state.txt"), report)?;
+    super::reports::write(output, "n1", &report)?;
     let agent = editor.entity(11)?;
     let runtime = editor.app.world.get::<NavAgentRuntime3D>(agent).ok_or("agent runtime missing at F190")?;
     require(runtime.state == me_nav::AgentState::Arrived, "N1 agent did not arrive by F190")?;
     editor.command("StopButton")?;
-    let agent = editor.entity(11)?;
-    require(!editor.state.is_playing && editor.state.scene_dirty == dirty && editor.app.world.get::<WorldTransform>(agent).unwrap().translation() == start
-        && editor.registry().status == Asset::Ready, "Stop did not restore the transform, dirty flag and Ready status")?;
+    super::feedback::restored(editor, "n1", 11, authored)?;
     require(probe_failures.is_empty(), probe_failures.join(" | "))
 }
 
-fn faults(editor: &mut Editor) -> Result {
-    editor.command("Win_Navigation")?;
-    editor.command("NavTab_PathPreview")?;
-    if !editor.state.nav.enabled { editor.command("NavPreviewEnableToggle")?; }
-    let binary = editor.state.project_root.join(MESH);
-    let bytes = fs::read(&binary)?;
-    editor.command("PlayButton")?;
-    for _ in 0..90 { editor.state.step_play_frame(&mut editor.app); }
-    let agent = editor.entity(11)?;
-    let before = editor.app.world.get::<WorldTransform>(agent).unwrap().translation();
-    fs::remove_file(&binary)?;
-    editor.state.step_play_frame(&mut editor.app);
-    let runtime = editor.app.world.get::<NavAgentRuntime3D>(agent).ok_or("agent runtime missing at F91")?;
-    require(runtime.last_path_status == Some(PathStatus::NavMeshUnavailable) && runtime.current_speed == 0.0
-        && editor.app.world.get::<WorldTransform>(agent).unwrap().translation() == before, "N5 F91 hot deletion did not stop the agent in place")?;
-    editor.command("StopButton")?;
-    fs::write(&binary, &bytes)?;
-    for fault in [Asset::MissingAsset, Asset::CorruptNavMesh, Asset::UnsupportedVersion] {
-        match fault {
-            Asset::MissingAsset => fs::remove_file(&binary)?,
-            Asset::CorruptNavMesh => { let mut changed = bytes.clone(); changed[48] ^= 1; fs::write(&binary, changed)?; }
-            Asset::UnsupportedVersion => { let mut changed = bytes.clone(); changed[..8].copy_from_slice(b"MENAVM02"); fs::write(&binary, changed)?; }
-            _ => unreachable!(),
-        }
-        editor.refresh();
-        require(editor.registry().status == fault, format!("N5 expected {fault:?}, got {:?}", editor.registry().status))?;
-        bake_banner(editor, &format!("{fault:?}"))?;
-        require(editor.query([-4., 0., 0.], [4., 0., 0.], Default::default()).status == PathStatus::NavMeshUnavailable, "N5 invalid asset remained queryable")?;
-        let mut tree = me_ui::UiTree::new();
-        crate::nav_panel::build(&mut tree, &editor.app, &editor.state, 200.0, 640.0);
-        require(tree.iter().any(|(_, n)| n.name == "NavPreviewResultCard" && matches!(&n.kind, me_ui::WidgetKind::Label { text, .. } if text.contains("NavMeshUnavailable"))), "N5 Path Preview card missing NavMeshUnavailable")?;
-        editor.command("NavBakeBtn")?;
-        require(editor.registry().status == Asset::Ready, format!("N5 Bake did not repair {fault:?}"))?;
-        bake_banner(editor, "Ready")?;
-    }
-    Ok(())
-}
-
-fn bake_banner(editor: &mut Editor, expected: &str) -> Result {
+pub(super) fn bake_banner(editor: &mut Editor, expected: &str) -> Result {
     let tab = std::mem::replace(&mut editor.state.nav.tab, crate::nav_panel::Tab::Bake);
     let mut tree = me_ui::UiTree::new();
     crate::nav_panel::build(&mut tree, &editor.app, &editor.state, 200.0, 640.0);
     editor.state.nav.tab = tab;
-    require(tree.iter().any(|(_, node)| node.name.starts_with("NavStatusBanner")
-        && matches!(&node.kind, me_ui::WidgetKind::Label { text, .. } if text.contains(expected))), format!("Bake banner missing {expected}"))
+    let banner = tree.iter().filter_map(|(_, node)| match &node.kind {
+        me_ui::WidgetKind::Label { text, .. } if node.name.starts_with("NavStatusBanner") => Some(text.as_str()),
+        _ => None,
+    }).collect::<Vec<_>>().join(" ");
+    require(banner.contains(expected), format!("Bake banner missing {expected}: {banner}"))
 }

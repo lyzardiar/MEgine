@@ -416,9 +416,18 @@ impl Capture {
             Some(json!({"node": node.name, "text": text, "visible": visible, "ellipsis": node.style.ellipsis, "hit_test_transparent": node.style.hit_test_transparent,
                 "rect": [rect.x, rect.y, rect.width, rect.height]}))
         });
+        let ssm_nodes: Vec<_> = tree.iter().filter_map(|(_, node)| {
+            let text = match &node.kind {
+                WidgetKind::Button { label, .. } if node.name.starts_with("AnimSSMEdge_") => label,
+                WidgetKind::Label { text, .. } if node.name.starts_with("AnimSSMPreview_") => text,
+                _ => return None,
+            };
+            let r = node.computed_rect;
+            Some(json!({"node": node.name, "text": text, "rect": [r.x, r.y, r.width, r.height], "ellipsis": node.style.ellipsis}))
+        }).collect();
         let report = json!({"sidebar_width": sidebar.width, "focus": state.animator2d.blend.focus(), "hovered": state.hovered, "tooltip": tooltip,
             "error": state.animator2d.blend.issue(), "picker": state.canvas_picker,
-            "scroll": state.animator2d.blend.scroll.get(), "labels": labels(&tree)});
+            "scroll": state.animator2d.blend.scroll.get(), "labels": labels(&tree), "ssm_nodes": ssm_nodes});
         fs::write(self.output.join(format!("{name}.json")), serde_json::to_vec_pretty(&report).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
         Ok(report)
     }
@@ -429,6 +438,34 @@ fn labels(tree: &UiTree) -> Vec<&str> {
         WidgetKind::Label { text, .. } => Some(text.as_str()),
         _ => None,
     }).collect()
+}
+
+fn click_ssm(input: &mut EditorInputController, tree: &UiTree, state: &mut EditorState, app: &mut App, id: &str) -> Result<(), String> {
+    use winit::event::{ElementState, MouseButton};
+    let rect = workspace::find_rect(tree, id).ok_or_else(|| format!("missing {id}"))?;
+    let (x, y) = (rect.x + rect.width * 0.5, rect.y + rect.height * 0.5);
+    let hit = crate::controls_ctx::hover_name(tree, x, y);
+    if hit != id { return Err(format!("{id} center hit {hit:?}")); }
+    input.handle_cursor_moved(x, y, Some(tree), state, app);
+    for event in [ElementState::Pressed, ElementState::Released] {
+        input.handle_mouse_button(MouseButton::Left, event, tree, state, app, None);
+    }
+    Ok(())
+}
+
+fn ssm_tab(input: &mut EditorInputController, cap: &Capture, state: &mut EditorState, app: &mut App, reverse: bool, id: &str) -> Result<(), String> {
+    input.modifiers = if reverse { ModifiersState::SHIFT } else { ModifiersState::empty() };
+    key(input, KeyCode::Tab, state, app);
+    input.modifiers = ModifiersState::empty();
+    let tree = cap.layout(state, app);
+    let sidebar = workspace::find_rect(&tree, "AnimatorSidebar").ok_or("missing keyboard replay sidebar")?;
+    let (_, node) = tree.iter().find(|(_, node)| node.name == id).ok_or_else(|| format!("missing focus stop {id}"))?;
+    let r = node.computed_rect;
+    if state.animator2d.blend.focus() != Some(id) || node.style.border_color != doc::CYAN || (sidebar.width - 200.0).abs() > 0.02
+        || !sidebar.contains(r.x + 0.1, r.y + 0.1) || !sidebar.contains(r.x + r.width - 0.1, r.y + r.height - 0.1) {
+        return Err(format!("200 px sidebar did not reveal focus on {id}, focus: {:?}", state.animator2d.blend.focus()));
+    }
+    Ok(())
 }
 
 pub(super) fn run_sub_state_machine(project: &Path, output: &Path) -> Result<(), String> {
@@ -459,19 +496,75 @@ pub(super) fn run_sub_state_machine(project: &Path, output: &Path) -> Result<(),
     }
     capture.frame("ssm-08a-sidebar-200", &state, &mut app)?;
     graph_capture.frame("ssm-08a-group-a", &state, &mut app)?;
+    let tree = graph_capture.layout(&state, &mut app);
+    click_ssm(&mut input, &tree, &mut state, &mut app, "AnimSSMRoot")?;
+    for _ in 0..2 {
+        let tree = graph_capture.layout(&state, &mut app);
+        click_ssm(&mut input, &tree, &mut state, &mut app, "AnimSSMGroup_6")?;
+    }
+    if state.animator2d.graph.group != Some(6) || doc::controller_history_lengths(&state) != Some((0, 0)) {
+        return Err("double-click did not open A with zero transactions".into());
+    }
+    input.modifiers = ModifiersState::ALT;
+    key(&mut input, KeyCode::ArrowUp, &mut state, &mut app);
+    input.modifiers = ModifiersState::empty();
+    if state.animator2d.graph.group.is_some() { return Err("Alt+Up did not return to root".into()); }
+    for (id, widget) in [(11, "AnimSSMEdge_11"), (12, "AnimSSMEdge_12")] {
+        let tree = graph_capture.layout(&state, &mut app);
+        click_ssm(&mut input, &tree, &mut state, &mut app, widget)?;
+        if state.animator2d.graph.selection != Some(Selection::Edge(id)) { return Err(format!("click did not select edge #{id}")); }
+        graph_capture.frame(&format!("ssm-08a-edit-edge-{id}"), &state, &mut app)?;
+    }
+    command("AnimSSMOpen_6", &mut state, &mut app)?;
     command("AnimSSMEdge_10", &mut state, &mut app)?;
-    command("AnimSSMTarget", &mut state, &mut app)?;
+    capture.layout(&state, &mut app);
+    ssm_tab(&mut input, &capture, &mut state, &mut app, false, "AnimSSMSource")?;
+    ssm_tab(&mut input, &capture, &mut state, &mut app, false, "AnimSSMTarget")?;
+    ssm_tab(&mut input, &capture, &mut state, &mut app, true, "AnimSSMSource")?;
+    capture.frame("ssm-08a-focus-source", &state, &mut app)?;
+    key(&mut input, KeyCode::Enter, &mut state, &mut app);
+    if state.animator2d.graph.group != Some(6) || state.animator2d.graph.selection != Some(Selection::Node(GraphEntry2D::Leaf(3))) {
+        return Err("keyboard source did not focus A2".into());
+    }
+    command("AnimSSMEdge_10", &mut state, &mut app)?;
+    capture.layout(&state, &mut app);
+    ssm_tab(&mut input, &capture, &mut state, &mut app, false, "AnimSSMSource")?;
+    ssm_tab(&mut input, &capture, &mut state, &mut app, false, "AnimSSMTarget")?;
+    capture.frame("ssm-08a-focus-target", &state, &mut app)?;
+    key(&mut input, KeyCode::Enter, &mut state, &mut app);
     if state.animator2d.graph.group != Some(7) || state.animator2d.graph.selection != Some(Selection::Node(GraphEntry2D::Leaf(4))) {
         return Err("cross-graph target did not focus B Entry's default leaf".into());
     }
     command("AnimSSMRoot", &mut state, &mut app)?;
     command("AnimSSMGroup_7", &mut state, &mut app)?;
     command("AnimDelStateBtn", &mut state, &mut app)?;
-    capture.frame("ssm-08b-delete-preview", &state, &mut app)?;
-    key(&mut input, KeyCode::Escape, &mut state, &mut app);
-    if doc::controller_history_lengths(&state) != Some((0, 0)) { return Err("cancel added a transaction".into()); }
+    let preview = capture.frame("ssm-08b-delete-preview", &state, &mut app)?;
+    let tree = capture.layout(&state, &mut app);
+    let sidebar = workspace::find_rect(&tree, "AnimatorSidebar").ok_or("missing delete preview viewport")?;
+    for (index, expected) in ["移除 1 个叶", "根入口 Idle", "清除 4 条边", "#10  A2 → B", "#11  B1 → Done", "#12  Done → B", "#13  B1 → Idle"].into_iter().enumerate() {
+        let id = format!("AnimSSMPreview_{index}");
+        let (_, node) = tree.iter().find(|(_, node)| node.name == id).ok_or_else(|| format!("missing preview row {id}"))?;
+        let r = node.computed_rect;
+        if node.style.ellipsis || !matches!(&node.kind, WidgetKind::Label { text, .. } if text == expected)
+            || !sidebar.contains(r.x + 0.1, r.y + 0.1) || !sidebar.contains(r.x + r.width - 0.1, r.y + r.height - 0.1) {
+            return Err(format!("delete preview hid {expected}: {}", preview["ssm_nodes"]));
+        }
+    }
+    ssm_tab(&mut input, &capture, &mut state, &mut app, false, "AnimSSMConfirm")?;
+    ssm_tab(&mut input, &capture, &mut state, &mut app, true, "AnimSSMCancel")?;
+    capture.frame("ssm-08b-focus-cancel", &state, &mut app)?;
+    key(&mut input, KeyCode::Enter, &mut state, &mut app);
+    if state.animator2d.graph.has_preview() || doc::controller_history_lengths(&state) != Some((0, 0)) || snapshot(&state, &app)? != original {
+        return Err("keyboard cancel changed the graph or left the preview open".into());
+    }
     command("AnimDelStateBtn", &mut state, &mut app)?;
-    command("AnimSSMConfirm", &mut state, &mut app)?;
+    key(&mut input, KeyCode::Escape, &mut state, &mut app);
+    if state.animator2d.graph.has_preview() || doc::controller_history_lengths(&state) != Some((0, 0)) { return Err("Escape did not cancel with zero transactions".into()); }
+    command("AnimDelStateBtn", &mut state, &mut app)?;
+    capture.layout(&state, &mut app);
+    ssm_tab(&mut input, &capture, &mut state, &mut app, false, "AnimSSMConfirm")?;
+    capture.frame("ssm-08b-focus-confirm", &state, &mut app)?;
+    key(&mut input, KeyCode::Enter, &mut state, &mut app);
     if doc::controller_history_lengths(&state) != Some((1, 0)) || snapshot(&state, &app)?.groups.iter().any(|group| group.id == 7) {
         return Err("delete did not commit exactly once".into());
     }
@@ -543,9 +636,13 @@ pub(super) fn run_sub_state_machine(project: &Path, output: &Path) -> Result<(),
     let owner = state.inspected_entity().ok_or("missing fixture owner")?;
     let first_step = state.play_step_count;
     for (step, trigger) in [(1, "EnterA"), (2, "NextA"), (3, "EnterB"), (4, "Finish")] {
+        let view_before_step = (state.animator2d.graph.group, state.animator2d.graph.selection, state.tools.anim_pan);
         app.world.resource_mut::<AnimationRuntime2D>().animator_mut(owner).ok_or("missing runtime Controller")?.fire_trigger(trigger);
         state.step_play_frame(&mut app);
         if !state.is_paused || state.play_step_count != first_step + step { return Err(format!("F{step} did not advance exactly one paused step")); }
+        if (state.animator2d.graph.group, state.animator2d.graph.selection, state.tools.anim_pan) != view_before_step {
+            return Err(format!("F{step} changed the inspected graph view"));
+        }
         if step >= 3 {
             let frame = app.world.resource::<AnimationRuntime2D>().animator_fixed_frame(owner).ok_or("missing fixed frame")?;
             let active = frame.transition.active.ok_or("missing active transition")?;
@@ -553,25 +650,39 @@ pub(super) fn run_sub_state_machine(project: &Path, output: &Path) -> Result<(),
             if (frame.leaf_id.unwrap_or_default(), active.transition_index, active.source_is_frozen) != expected {
                 return Err(format!("F{step} has incorrect active route"));
             }
-            let (active_id, source_group, old_id) = if step == 3 { (10, 6, None) } else { (11, 7, Some(10)) };
+            let (active_id, source_group) = if step == 3 { (10, 6) } else { (11, 7) };
             for (view, cmd) in [("root", "AnimSSMRoot".to_owned()), ("source", format!("AnimSSMOpen_{source_group}"))] {
                 command(&cmd, &mut state, &mut app)?;
                 let tree = graph_capture.layout(&state, &mut app);
-                let highlighted = |id| tree.iter().any(|(_, node)| node.name == format!("AnimSSMEdge_{id}")
-                    && matches!(&node.kind, WidgetKind::Button { label, .. } if label.ends_with('%')));
-                if !highlighted(active_id) || old_id.is_some_and(highlighted) {
-                    let badges: Vec<_> = tree.iter().filter_map(|(_, node)| match &node.kind {
-                        WidgetKind::Button { label, .. } if node.name.starts_with("AnimSSMEdge_") => Some((&node.name, label)),
-                        _ => None,
-                    }).collect();
-                    return Err(format!("F{step} {view} did not highlight edge {active_id} alone. Badges: {badges:?}"));
+                let highlighted: Vec<_> = tree.iter().filter_map(|(_, node)| match &node.kind {
+                    WidgetKind::Button { label, .. } if label.ends_with('%') => node.name.strip_prefix("AnimSSMEdge_")?.parse::<u64>().ok(),
+                    _ => None,
+                }).collect();
+                if highlighted != [active_id] {
+                    return Err(format!("F{step} {view} expected active edge {active_id}, got {highlighted:?}"));
                 }
                 if step == 4 && workspace::find_rect(&tree, "AnimSSMFrozenSource").is_none() {
                     return Err("F4 did not label the frozen source".into());
                 }
+                if step == 4 && view == "root" {
+                    let badge = |id| workspace::find_rect(&tree, id).ok_or_else(|| format!("missing F4 badge {id}"));
+                    let (forward, reverse) = (badge("AnimSSMEdge_11")?, badge("AnimSSMEdge_12")?);
+                    if forward.x + forward.width + 3.0 > reverse.x && reverse.x + reverse.width + 3.0 > forward.x
+                        && forward.y + forward.height + 3.0 > reverse.y && reverse.y + reverse.height + 3.0 > forward.y {
+                        return Err(format!("F4 reverse badges have less than 3 px separation: {forward:?} / {reverse:?}"));
+                    }
+                }
                 graph_capture.frame(&format!("ssm-08c-f{step}-{view}"), &state, &mut app)?;
             }
             if step == 3 {
+                let tree = graph_capture.layout(&state, &mut app);
+                click_ssm(&mut input, &tree, &mut state, &mut app, "AnimSSMLocate")?;
+                let tree = graph_capture.layout(&state, &mut app);
+                if state.animator2d.graph.group != Some(7) || state.animator2d.graph.selection != Some(Selection::Node(GraphEntry2D::Leaf(4)))
+                    || workspace::find_rect(&tree, "AnimState_3::prog").is_none() {
+                    return Err("F3 Locate Current State did not reveal active B1 in the target subgraph".into());
+                }
+                graph_capture.frame("ssm-08c-f3-target", &state, &mut app)?;
                 command("PauseButton", &mut state, &mut app)?;
                 if state.is_paused { return Err("Pause button did not resume Play".into()); }
                 command("PauseButton", &mut state, &mut app)?;
@@ -597,7 +708,9 @@ pub(super) fn run_sub_state_machine(project: &Path, output: &Path) -> Result<(),
     state.exit_play_mode(&mut app);
     let result = json!({"case": "SSM-08", "sidebar_width": 200, "groups": original.groups.iter().map(|group| group.id).collect::<Vec<_>>(),
         "edges": original.edges.iter().map(|edge| edge.id).collect::<Vec<_>>(), "delete_cancel": true, "undo_redo_reopen": true,
-        "invalid_direct_route": true, "invalid_pointer_connection": true, "entry_drag_undo": true, "play_steps": [3, 4], "pause_and_single_step": true, "stop_reenter": true});
+        "keyboard_actions": ["source", "target", "confirm", "cancel"], "double_click_and_alt_up": true, "delete_preview_rows": 7,
+        "reverse_edges": [11, 12], "f4_badge_gap_min_px": 3, "f3_located_leaf": 4, "invalid_direct_route": true,
+        "invalid_pointer_connection": true, "entry_drag_undo": true, "play_steps": [3, 4], "pause_and_single_step": true, "stop_reenter": true});
     fs::write(output.join("ssm-08.json"), serde_json::to_vec_pretty(&result).map_err(|error| error.to_string())?).map_err(|error| error.to_string())?;
     Ok(())
 }
