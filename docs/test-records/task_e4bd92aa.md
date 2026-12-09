@@ -52,7 +52,7 @@ cargo run -q --locked -p me-editor -- --nographics --verify-canvas-sibling-order
 | `cargo check --locked -p me-editor -p me-player --message-format=short` | 退出 `0` |
 | QuickJS 夹具导出 `--write-project` | 退出 `0`。场景、脚本和 Player 输入文件写入 `tmp/docs-artifacts/task_e4bd92aa/project/` |
 | Player 离屏 `--headless-capture` | 退出 `0`。CSO-01、06、02 通过。`(80,80)` 的 GPU 像素依次为蓝、红、红。A/B 的累计 Click 次数依次为 `0/1`、`0/1`、`1/1` |
-| Editor `--nographics --verify-canvas-sibling-order` | 首轮 Debug 主线程栈溢出，退出 `-1073741571`（`0xC00000FD`）。验证入口已沿用其他 Canvas 验证的 8 MiB 工作线程，复跑待回执 |
+| Editor `--nographics --verify-canvas-sibling-order` | 复跑退出 `0`。CSO-08 通过。Stop 恢复稀疏键 `10/30/70`、父引用、Undo／Redo 和 dirty。场景文件 BLAKE3 保持 `f007416f36007a5b160997ecb18990251bd41b6252a352072414d72d7f42d3d1`。重新 Play 时孤立抬起无 Click，完整点击命中 B |
 
 ## 回放证据与待验证范围
 
@@ -60,4 +60,5 @@ cargo run -q --locked -p me-editor -- --nographics --verify-canvas-sibling-order
 - Player 产物 `player.png` 为 320×200，SHA-256 为 `e283202e8c89d8df54818202c6d0e50e7a6e1299f1191cfae4aecdb17114509a`。生成的临时场景触发 `SceneMetaMissing` 告警，三个检查点及抓帧均完成。
 - 首轮 QuickJS 编译的非 Send 资源访问方法修正为 `non_send_mut`。CSO-09 改用 `try_despawn_no_free` 和 `spawn_at` 显式复用同一实体槽位，覆盖旧代次拒绝。
 - 一次 QuickJS 复跑引用共享目录的旧 `me-script` 产物，因 `E0407` 退出 `1`。本机脚本 `replay-managed.ps1` 在持有受管队列票据后刷新本任务源码修改时间，再顺序执行定向命令。
-- Editor CSO-08 无头检查待回执。整库回归按测试批次执行。
+- 首轮 Editor Debug 验证在主线程栈溢出，退出 `-1073741571`（`0xC00000FD`）。复跑沿用其他 Canvas 验证入口的 8 MiB 工作线程。结果见 `editor.final.txt`。
+- CSO-01～13 的定向验证已完成。整库回归按测试批次执行。
