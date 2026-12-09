@@ -144,6 +144,7 @@ fn particle_frozen_v17_and_v18_keep_their_original_layouts() {
         assert_eq!(particle.duration, 1.25);
         assert_eq!(particle.light_mode, ParticleLightMode2D::Lit);
         assert_eq!((&*particle.sprite_path, particle.sprite_slice_id), ("assets/Frame.png", 5));
+        assert_eq!(particle.ring_buffer, me_vfx::ParticleRingBuffer2D::Disabled);
         assert!(particle.flipbook.is_default());
     }
 }
