@@ -226,6 +226,26 @@ impl CanvasRoot {
 }
 
 impl CanvasFrame {
+    pub(crate) fn publish_script_coordinates(&self, world: &mut World, viewport: CanvasViewport) {
+        if !viewport.is_valid() {
+            me_script::ScriptCanvasCoordinates::invalidate(world);
+            return;
+        }
+        let projections: Vec<_> = self.roots.iter().map(|root| root.projection).collect();
+        let nodes: HashMap<_, _> = self.nodes.iter().filter_map(|node| {
+            world.get::<RectTransform>(node.entity)?;
+            let inverse = node.plane_from_local.try_inverse().filter(Mat3::is_finite)?;
+            Some((node.entity, (node.root_index, node.local_rect, inverse)))
+        }).collect();
+        world.insert_resource(me_script::ScriptCanvasCoordinates::new(move |entity, point| {
+            let &(root, rect, inverse) = nodes.get(&entity)?;
+            let target = viewport.window_to_target_unbounded(point)?;
+            let plane = projections[root].unproject_forward(target.into())?;
+            let local = inverse.transform_point2(plane);
+            local.is_finite().then(|| (local.to_array(), rect.contains(local)))
+        }));
+    }
+
     pub fn view(&self) -> Option<CanvasView> { self.view }
 
     /// Borrow the engine pinned to this frame's fonts. Append methods accept that same borrowed engine.
