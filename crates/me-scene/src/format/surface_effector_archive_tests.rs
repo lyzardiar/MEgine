@@ -105,7 +105,7 @@ fn assert_mainline_bindings_roundtrip(label: &str, bytes: &[u8], expected_gradie
     let reopened = load_scene_ron(&ron).unwrap();
     assert_eq!(reopened, scene);
     let bytes = binary::encode_scene_bin(&reopened).unwrap();
-    assert!(bytes.starts_with(b"MSCENE68"));
+    assert!(bytes.starts_with(SCENE_BIN_MAGIC));
     let cooked = binary::decode_scene_bin(&bytes).unwrap();
     assert_eq!(cooked, scene);
 
@@ -134,7 +134,7 @@ fn surface_effector_archive_roundtrips_author_fields_through_cook_and_play_snaps
     assert_eq!(reopened.entities[1].surface_effector_2d, Some(SurfaceEffector2D { enabled: true, speed: 0.0, affect_layers: 0 }));
     binary::save_scene_bin(&cooked, &reopened).unwrap();
     let cooked_bytes = fs::read(&cooked).unwrap();
-    assert!(cooked_bytes.starts_with(b"MSCENE68"));
+    assert!(cooked_bytes.starts_with(SCENE_BIN_MAGIC));
     assert_eq!(binary::decode_scene_bin(&binary::encode_scene_bin(&scene).unwrap()).unwrap(), reopened);
     assert_eq!(binary::load_scene_bin(&cooked).unwrap(), reopened);
     for scene in [reopened, binary::load_scene_bin(&cooked).unwrap()] {

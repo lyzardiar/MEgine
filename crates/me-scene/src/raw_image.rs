@@ -72,7 +72,7 @@ mod tests {
         let scene = capture_scene_snapshot(&mut world, "Raw");
         let text = ron::to_string(&scene).unwrap();
         let archive = crate::format::encode_scene_bin(&scene).unwrap();
-        assert_eq!(&archive[..8], b"MSCENE69");
+        assert_eq!(&archive[..8], crate::format::SCENE_BIN_MAGIC);
         for decoded in [ron::from_str(&text).unwrap(), crate::format::decode_scene_bin(&archive).unwrap()] {
             assert_eq!(decoded.entities[0].ui_raw_image.as_ref(), Some(&raw));
             let restored = restore_scene_snapshot(&mut world, &decoded);
