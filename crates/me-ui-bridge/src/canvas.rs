@@ -260,7 +260,7 @@ impl CanvasFrame {
             local.is_finite().then(|| (local.to_array(), rect.contains(local)))
         }, move |entity| {
             let &(_, local, parent, _) = nodes.get(&entity)?;
-            Some(me_script::ScriptCanvasLayoutRects { local: to_tuple(local), parent: to_tuple(parent) })
+            Some(me_script::CanvasLayoutRects { local: to_tuple(local), parent: to_tuple(parent) })
         });
         match key { Some(key) => snapshot.with_layout_key(key), None => snapshot }
     }

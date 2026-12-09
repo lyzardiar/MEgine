@@ -7,9 +7,11 @@ use me_scene::{CanvasGroup, UiButton, UiInputField, UiScrollbar};
 use me_ui::{EffectiveCanvasGroup, resolve_effective_group};
 use std::collections::HashMap;
 
-pub(crate) fn resolve_groups(world: &mut World, active_preorder: &[Entity]) -> HashMap<Entity, EffectiveCanvasGroup> {
+pub(crate) fn resolve_groups(world: &World, active_preorder: &[Entity]) -> HashMap<Entity, EffectiveCanvasGroup> {
     let mut groups = HashMap::new();
-    if world.query_filtered::<Entity, Or<(With<CanvasGroup>, With<crate::canvas_virtual_list::VirtualRowInteractable>)>>().iter(world).next().is_none() { return groups; }
+    let has_groups = world.try_query::<&CanvasGroup>().is_some_and(|mut query| query.iter(world).next().is_some());
+    let has_virtual_rows = || world.try_query::<&crate::canvas_virtual_list::VirtualRowInteractable>().is_some_and(|mut query| query.iter(world).next().is_some());
+    if !has_groups && !has_virtual_rows() { return groups; }
     for &entity in active_preorder {
         let parent = world.get::<ParentEntity>(entity).and_then(|parent| groups.get(&parent.0)).copied().unwrap_or_default();
         let local = world.get::<CanvasGroup>(entity).copied().map(Into::into);
