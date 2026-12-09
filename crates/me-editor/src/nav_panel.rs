@@ -5,6 +5,7 @@ mod surface;
 
 pub(crate) use surface::build_surface;
 pub(crate) use object::refresh as refresh_object;
+pub(crate) use object::refresh_geometry as refresh_object_geometry;
 
 use crate::{canvas_binding_ui::wrapped_label, insp_widgets, kit, nav_actions, state::EditorState, theme_ext::{hex, pk}, tool_state::FocusedInput};
 use me_app::App;
@@ -82,14 +83,15 @@ fn path_feedback(result: &NavPathResult3D, registry: Option<&NavMeshRegistry3D>,
         .map_or_else(|| "—".into(), |p| format!("#{}", p.island_id));
     let from = island(result.start_poly);
     let to = island(result.end_poly);
+    let arc = || result.waypoints.windows(2).map(|p| p[0].distance(p[1])).sum::<f32>();
     match result.status {
         NavPathStatus3D::Complete => {
-            let arc: f32 = result.waypoints.windows(2).map(|p| p[0].distance(p[1])).sum();
+            let arc = arc();
             (format!("✓ Complete · {} waypoints · Arc length {arc:.3} m · Island {from} (poly {:?} → {:?})", result.waypoints.len(), result.start_poly, result.end_poly), COMPLETE_COLOR)
         }
         NavPathStatus3D::Partial => {
             let p = result.waypoints.last().copied().unwrap_or(goal);
-            (format!("⚠ Partial · Reached closest point ({:.4}, {:.4}, {:.4}) on Island {from} · {:.2} m from target", p.x, p.y, p.z, p.distance(goal)), pk::WARN)
+            (format!("⚠ Partial · Reached closest point ({:.4}, {:.4}, {:.4}) on Island {from} · Arc length {:.3} m · {:.2} m from target", p.x, p.y, p.z, arc(), p.distance(goal)), pk::WARN)
         }
         NavPathStatus3D::Unreachable => (format!("✖ Unreachable · Start (Island {from}) and Target (Island {to}) have no portal path (Allow Partial is OFF)"), pk::ERR),
         NavPathStatus3D::InvalidStart => (format!("✖ InvalidStart · Start has no NavMesh polygon within extents {extents:?} m"), pk::ERR),

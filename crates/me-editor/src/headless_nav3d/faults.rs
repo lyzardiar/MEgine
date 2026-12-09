@@ -46,6 +46,7 @@ pub(super) fn verify(editor: &mut Editor, output: &Path) -> Result {
             && agent.velocity == [0.; 3] && agent.position == before.unwrap_or([-4., 0., 0.]),
             format!("{label} did not stop in place at F{}", at_step + 1))?;
         let stopped_position = agent.position;
+        super::feedback::telemetry(editor, 11, at_step + 1)?;
         frames.push(stopped);
         editor.state.step_play_frame(&mut editor.app);
         let surface = editor.entity(3)?;
@@ -81,6 +82,7 @@ pub(super) fn verify(editor: &mut Editor, output: &Path) -> Result {
             && agent.velocity != [0.; 3] && agent.position != stopped_position,
             format!("{label} agent failed to resume on the next step"))?;
         println!("N5 END {label}: F{} stopped {:?}; F{} moving {:?}", at_step + 1, stopped_position, at_step + 3, agent.position);
+        super::feedback::telemetry(editor, 11, at_step + 3)?;
         frames.push(resumed);
         editor.command("StopButton")?;
     }

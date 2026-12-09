@@ -2,6 +2,7 @@
 import argparse
 import hashlib
 import json
+import os
 import re
 import shutil
 import struct
@@ -29,9 +30,38 @@ def sha(path):
 
 
 def fingerprint(root):
+    if os.name == "nt":
+        # Cooked atlas generations can exceed MAX_PATH in a managed worktree.
+        absolute = str(root.resolve())
+        if not absolute.startswith("\\\\?\\"):
+            prefix = "\\\\?\\UNC\\" if absolute.startswith("\\\\") else "\\\\?\\"
+            absolute = prefix + absolute.removeprefix("\\\\")
+        root = Path(absolute)
     entries = {file.relative_to(root).as_posix(): sha(file) for file in sorted(root.rglob("*"))
                if file.is_file() and file.suffix.lower() not in (".exe", ".pdb")}
     return {"sha256": hashlib.sha256(json.dumps(entries, sort_keys=True).encode()).hexdigest(), "files": entries}
+
+
+def validate_sample_references(pack, assets):
+    path = "assets/Samples.png"
+    sidecar = (pack / f"{path}.meta").read_text(encoding="utf-8")
+    guid_field = r"\(\(([\d,]+)\)\)"
+    guid = re.search(r"\bguid:" + guid_field, sidecar)[1]
+    slices = set(re.findall(r"\(id:(\d+),name:", sidecar))
+    atlas = pack / "assets/Samples.spriteatlas.ron"
+    atlas_source = atlas.read_text(encoding="utf-8")
+    if not re.search(r"\bmax_page_size:(2048|4096),", atlas_source):
+        raise ValueError(f"{atlas.name}: unsupported page size")
+    atlas_refs = re.findall(r'Sprite\(guid:' + guid_field + r',path:"assets/Samples\.png",slice_id:(\d+)\)', atlas_source)
+    if sorted(atlas_refs) != sorted((guid, slice_id) for slice_id in ("1", "2", "3")) or slices != {"1", "2", "3"}:
+        raise ValueError(f"{atlas.name}: GUID or slice IDs differ from {path}.meta")
+    for scene in sorted(assets):
+        if not scene.name.endswith(".mscene.ron"):
+            continue
+        source = scene.read_text(encoding="utf-8")
+        refs = re.findall(r'sprite_guid:Some\(' + guid_field + r'\),sprite_path:"assets/Samples\.png",sprite_slice_id:(\d+)', source)
+        if len(refs) != source.count(f'sprite_path:"{path}"') or any(value != guid or slice_id not in slices for value, slice_id in refs):
+            raise ValueError(f"{scene.name}: GUID or slice ID differs from {path}.meta")
 
 
 def validate_manifest(pack, manifest):
@@ -49,6 +79,7 @@ def validate_manifest(pack, manifest):
             guids.add(guid[1])
         elif Path(f"{file}.meta") not in assets:
             raise ValueError(f"missing sidecar: {file.name}")
+    validate_sample_references(pack, assets)
     for name, case in manifest["cases"].items():
         if not re.fullmatch(r"[a-z0-9-]+", name):
             raise ValueError(f"invalid fixture name {name}")
@@ -183,6 +214,7 @@ def main():
     parser.add_argument("--case", action="append", default=[], help="fixture name or CIG ID, repeatable")
     parser.add_argument("--route", choices=(*ROUTES, "editor-cook"), action="append", default=[])
     parser.add_argument("--backend", help="required adapter backend reported by each runtime route")
+    parser.add_argument("--output-root", type=Path, default=OUT, help="parent directory for candidate evidence")
     parser.add_argument("--run-id", default="replay", help="output subdirectory within the candidate evidence directory")
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--check-fixture", action="store_true")
@@ -201,7 +233,7 @@ def main():
         parser.error("unknown --case")
     if not re.fullmatch(r"[a-zA-Z0-9_-]+", args.run_id):
         parser.error("invalid --run-id")
-    root = OUT / args.candidate[:7] / args.run_id
+    root = args.output_root.resolve() / args.candidate[:7] / args.run_id
     cases = {name: case for name, case in manifest["cases"].items() if not args.case or name in args.case or case["id"] in args.case}
     routes = args.route or ROUTES
     if args.case and not args.route:

@@ -26,6 +26,7 @@ pub(crate) use popup::{attach_popup, popup_key, popup_press, scroll};
 pub(crate) use joints_picker::{connected_search_key, connected_search_text};
 pub(crate) use joints::{drop_entity as drop_joint_body, is_joint_control};
 pub(crate) use wireframe::draw;
+pub(crate) use wireframe::{ONE_WAY_ARROW, SURFACE_ARROW, SURFACE_LABEL, SuppressSurfaceEffectorPreview};
 pub(crate) use wireframe::{boundary as collider_boundary, clip_segment as clip_outline_segment};
 
 use crate::canvas_ops::{edit_components, next_sibling};

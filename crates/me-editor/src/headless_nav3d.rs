@@ -1,8 +1,10 @@
 //! Offline fixture generation and Editor navigation acceptance replay.
 
 mod faults;
+mod authoring;
 mod replay;
 mod reports;
+mod feedback;
 mod views;
 
 use crate::state::EditorState;
