@@ -1,0 +1,41 @@
+# task_6fec6a38 Canvas 脚本坐标转换批次验收
+
+## 验收输入
+
+- 集成提交 `7a0182831766030e4e4ec7401eeee6afc4899eda`。查询时远端 `rewrite/v2` 指向该提交，远端 `main` 指向初始提交 `35136de2abb3e12b8db41807f030dd4621dd4684`。上游修正提交 `ea2371a1e00516fcbedfc6f10242be9d8c5b40e7` 与本批的 Cargo 配置、锁文件、脚本宿主、UI 桥和双播放器文件一致。
+- 用例以 `docs/designs/canvas-script-coordinates.md` 的 CSC-01～15 为准。回放入口来自 `docs/test-records/task_cdb5abd1.md`，使用 `crates/me-ui-bridge/tests/canvas_script_coordinates.rs` 和 `crates/me-ui-bridge/tests/fixtures/canvas_script_coordinates.js`。每端覆盖 A、B 两档各 22 个阶段及重启后的 1 个阶段。实际运行视口与浏览器尺寸变化单独登记。
+- 比较 `G:/work/github/MEgine/tmp/shared-release-candidates/` 中 14 份现有清单。`3851378`、`d3eace0` 分别有 27、30 个构建输入路径有差异，两者的锁文件指纹均不同。其余清单也未命中。详细结果见 `tmp/docs-artifacts/task_6fec6a38/candidate-scan.json`，SHA-256 为 `c402af0caf6dd58cdf10492b0c5b6dad64fdf4ca11f458170529e70b6dff4880`。
+- 上游 QuickJS 首轮 Cargo 退出 `101`，测试入口退出 `1`。回调名修正后提交的队列条目 `102172-51196-a1053d02-fdf3-4015-8994-86e9d6eff86c` 起初处于排队状态，条目从活动队列移除后未找到历史退出码。本批补投同一入口。
+- Web 使用官方 Windows x86_64 `wasm-bindgen 0.2.130`。发行压缩包 SHA-256 与同版发布校验文件一致，为 `844d23f1b56097549b936dd2e0d561fadebc1e8c9e985d5068b6b919654104ad`，`wasm-bindgen --version` 退出 `0`。
+
+证据根目录为 `G:/work/github/MEgine/tmp/docs-artifacts/task_6fec6a38/`。下文的相对证据路径均以该目录为基准。
+
+## 回放命令与构建证据
+
+| 阶段 | 命令 | 退出码 | 证据 |
+| --- | --- | --- | --- |
+| Web 测试入口编译 | `cargo test --locked --offline -p me-ui-bridge --test canvas_script_coordinates --target wasm32-unknown-unknown --no-run --message-format=json` | `0` | `wasm-build.log`、`wasm-cargo.jsonl`、`web-replay/inputs.json` |
+| Windows Release | `cargo build --release --locked --offline -p me-editor -p me-player -p me-cli --bins --message-format=short` | `0` | `release-build.log`，用时 15 分 52 秒 |
+| QuickJS 首次补投 | `cargo test -q --locked --offline -p me-ui-bridge --test canvas_script_coordinates` | `101` | `quickjs.log`。编译 `equivalent` 的 `.d` 时共享缓存路径不存在，系统错误 3。回放未启动 |
+| 原生 Player 视口 | `pwsh -File <证据根>/verify-native-viewport.ps1 -Evidence <证据根> -Candidate <候选根>` | Player `0`，断言 `0` | `native-viewport.run.json`、`native-viewport.json`、`native-viewport.log` |
+
+Web 测试入口编译用时 2 分钟，共享目标下的产物为 `target/wasm32-unknown-unknown/debug/build/me-ui-bridge/0ed425528942fa1a/out/canvas_script_coordinates-0ed425528942fa1a.wasm`，SHA-256 为 `950372853c32cba052f6c7ad36ab38d736c722bf82d6dd22273290b235ef48eb`。绑定工具文件 SHA-256 为 `7260ba9be5cc80e09d72a61160bc52849327c3fb54b64b5ecdf4cf9fb522b38`，回放宿主为 Node `v26.13.1`。
+
+## Windows 冻结候选
+
+候选根为 `G:/work/github/MEgine/tmp/shared-release-candidates/7a01828/`。`candidate.json` 的 SHA-256 为 `2206fae853c82addad9d7086923a2269e84ca304b280dabae2a9c447b379ec60`。配置为 Windows x86_64 MSVC、Release、默认特性，锁文件 SHA-256 为 `8058b2d888b7585794bacd5c28341a6b77ae3f45660bbd2a73c02ffd81be609c`。
+
+| 二进制 | SHA-256 |
+| --- | --- |
+| `me-editor.exe` | `755755ac21b4fb46ad38c001f7515b9a1936b496c5dd27c5baca83602380d855` |
+| `me-player.exe` | `9b4e1fa1d3125e233ff100ed48172d7c300786d94c9d3b35dba1623b44dff2d2` |
+| `me-cli.exe` | `cdaf2edf643fb9717b7659395eb9ad9145bdddb4d7d8b670a4c48ece4374fa9d` |
+
+## 实际 Game 视口
+
+原生回放复用冻结 Player，通过 `--nographics --canvas-screen-reader-script --canvas-screen-reader-report --canvas-screen-reader-evidence` 运行临时工程 `viewport-probe/` 和输入 `player-viewport.ron`。每档在真实布局发布后，通过 Canvas 拖拽回调读取物理输入位置，校验 `ctx` 和 `ME` 的局部坐标及矩形包含值，再将结果写入可访问性标签。证据 `native-viewport.run.json` 包含完整参数与退出码，SHA-256 为 `94c5f7fab4e4c3484ee5f728ec66f6697d537952765e2bb67ba5064291c7c1b3`。
+
+| 档位 | 实测 Game 视口 `(x,y,w,h)` | DPR | 回调屏幕点 | 实测局部点 | 矩形内 |
+| --- | --- | --- | --- | --- | --- |
+| A | `(11,7,400,225)` | `1.25` | `(87.25,62.625)` | `(41,-24.5)` | `true` |
+| B | `(36,24,639,351)` | `1.5` | `(150.75,99.375)` | `(56.5,-30.25)` | `true` |
