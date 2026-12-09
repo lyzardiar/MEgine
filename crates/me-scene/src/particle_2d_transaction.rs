@@ -2,8 +2,20 @@
 
 use super::{CanvasSpawn, InverseOp, TxError, entity_from_bits};
 use bevy_ecs::prelude::*;
-use me_ecs::LocalTransform;
+use me_ecs::{LocalTransform, ParentEntity};
 use me_vfx::ParticleSystem2D;
+
+pub(crate) fn emitters_under(world: &mut World, root: Entity) -> Vec<Entity> {
+    world.query_filtered::<Entity, With<ParticleSystem2D>>().iter(world).filter(|&emitter| {
+        let mut cursor = emitter;
+        for _ in 0..world.entities().len() {
+            if cursor == root { return true; }
+            let Some(parent) = world.get::<ParentEntity>(cursor) else { break; };
+            cursor = parent.0;
+        }
+        false
+    }).collect()
+}
 
 #[derive(Clone, Debug)]
 pub enum ParticleEdit {
@@ -72,6 +84,50 @@ mod tests {
 
     fn replace(entity: Entity, settings: ParticleSystem2D) -> SceneOp {
         edit(entity, ParticleEdit::Replace(Box::new(settings)))
+    }
+
+    #[test]
+    fn particle_emit_lifecycle_invalidates_committed_zero_step_changes_pse06() {
+        use crate::{SceneActive, SceneScriptHost, transaction::CanvasComponentEdit};
+        use me_script::ScriptHostAdapter;
+        use me_vfx::{MAX_PARTICLE_SCRIPT_EMIT_REQUESTS_2D, ParticleScriptEmitResult2D, begin_particle_script_emit_session_2d};
+
+        let mut world = World::new();
+        let parent = world.spawn(SceneActive(true)).id();
+        let settings = ParticleSystem2D::default();
+        let target = world.spawn((ParentEntity(parent), settings.clone())).id();
+        let mut log = TransactionLog::default();
+        let near_capacity = MAX_PARTICLE_SCRIPT_EMIT_REQUESTS_2D - 1;
+        let host = SceneScriptHost;
+        begin_particle_script_emit_session_2d(&mut world);
+        let set_parent_active = |active| SceneOp::SetCanvasComponent {
+            entity_bits: parent.to_bits(), component: Box::new(CanvasComponentEdit::Active(Some(SceneActive(active)))),
+        };
+        for changes in [
+            vec![replace(target, ParticleSystem2D { enabled: false, ..settings.clone() }), replace(target, settings.clone())],
+            vec![set_parent_active(false), set_parent_active(true)],
+            vec![edit(target, ParticleEdit::Remove), edit(target, ParticleEdit::Attach)],
+        ] {
+            let stale = host.check_particle_emit_2d(&world, target, 0).unwrap();
+            host.commit_particle_emit_2d(&mut world, target, stale, 2);
+            assert_eq!(host.check_particle_emit_2d(&world, target, near_capacity), Err(ParticleScriptEmitResult2D::QueueFull));
+            log.apply(&mut world, batch(changes)).unwrap();
+            let current = host.check_particle_emit_2d(&world, target, near_capacity).unwrap();
+            assert_ne!(current, stale);
+            host.commit_particle_emit_2d(&mut world, target, stale, 2);
+            assert_eq!(host.check_particle_emit_2d(&world, target, near_capacity), Ok(current));
+        }
+        let before_rollback = host.check_particle_emit_2d(&world, target, 0).unwrap();
+        host.commit_particle_emit_2d(&mut world, target, before_rollback, 2);
+        assert!(log.apply(&mut world, batch(vec![set_parent_active(false), edit(parent, ParticleEdit::Remove)])).is_err());
+        assert_eq!(host.check_particle_emit_2d(&world, target, 0), Ok(before_rollback));
+        assert_eq!(host.check_particle_emit_2d(&world, target, near_capacity), Err(ParticleScriptEmitResult2D::QueueFull));
+        log.apply(&mut world, batch(vec![set_parent_active(false)])).unwrap();
+        assert_eq!(host.check_particle_emit_2d(&world, target, 0), Err(ParticleScriptEmitResult2D::Inactive));
+        log.apply(&mut world, batch(vec![SceneOp::Despawn { entity_bits: target.to_bits() }])).unwrap();
+        let replacement = world.spawn(settings).id();
+        assert_eq!(host.check_particle_emit_2d(&world, target, 0), Err(ParticleScriptEmitResult2D::TargetMissing));
+        assert!(host.check_particle_emit_2d(&world, replacement, near_capacity).is_ok());
     }
 
     #[test]

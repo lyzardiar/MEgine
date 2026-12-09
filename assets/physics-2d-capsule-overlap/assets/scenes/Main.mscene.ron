@@ -1,0 +1,62 @@
+(
+    schema_version: 65,
+    name: "Physics 2D Capsule Overlap",
+    entities: [
+        (
+            stable_id: 1, name: "Probe", tag: "", parent_id: None, sibling_index: 0, layer: 0,
+            translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            scripts: [(slot_id: 1, enabled: true, script_guid: Some(((60, 51, 248, 32, 128, 148, 65, 96, 188, 100, 120, 119, 61, 184, 106, 159))), script_path: "assets/scripts/CapsuleOverlapChecks.js", fields: [])],
+            scripts_next_slot_id: Some(2),
+        ),
+        (
+            stable_id: 2, name: "M", tag: "", parent_id: None, sibling_index: 30, layer: 0,
+            translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            collider_2d: Some((collision_mask: 0, is_sensor: false, shape: Ball(radius: 0.25))),
+        ),
+        (
+            stable_id: 3, name: "C", tag: "", parent_id: None, sibling_index: 5, layer: 0,
+            translation: (2.0, 1.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            collider_2d: Some((collision_mask: 0, is_sensor: false, shape: Ball(radius: 0.25))),
+        ),
+        (
+            stable_id: 4, name: "R", tag: "", parent_id: None, sibling_index: 10, layer: 31,
+            translation: (2.25, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            collider_2d: Some((collision_mask: 0, is_sensor: false, shape: Ball(radius: 0.25))),
+        ),
+        (
+            stable_id: 5, name: "S", tag: "", parent_id: None, sibling_index: 15, layer: 0,
+            translation: (-1.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            collider_2d: Some((collision_mask: 0, is_sensor: true, shape: Ball(radius: 0.25))),
+        ),
+        (
+            stable_id: 6, name: "G", tag: "", parent_id: None, sibling_index: 40, layer: 31,
+            translation: (2.3125, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            collider_2d: Some((collision_mask: 0, is_sensor: false, shape: Ball(radius: 0.25))),
+        ),
+        (
+            stable_id: 7, name: "D", tag: "", parent_id: None, sibling_index: 8, layer: 0,
+            translation: (1.875, 1.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            collider_2d: Some((collision_mask: 0, is_sensor: false, shape: Ball(radius: 0.25))),
+        ),
+        (
+            stable_id: 8, name: "T", tag: "", parent_id: None, sibling_index: 20, layer: 0,
+            translation: (0.0, 1.25, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            collider_2d: Some((collision_mask: 0, is_sensor: false, shape: Ball(radius: 0.25))),
+        ),
+        (
+            stable_id: 9, name: "U", tag: "", parent_id: None, sibling_index: 12, layer: 0,
+            translation: (0.0, 2.25, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            collider_2d: Some((collision_mask: 0, is_sensor: false, shape: Ball(radius: 0.25))),
+        ),
+        (
+            stable_id: 10, name: "B", tag: "", parent_id: None, sibling_index: 50, layer: 0,
+            translation: (0.0, 10.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            collider_2d: Some((collision_mask: 0, is_sensor: false, shape: Ball(radius: 0.25))),
+        ),
+        (
+            stable_id: 11, name: "E", tag: "", parent_id: None, sibling_index: 51, layer: 0,
+            translation: (1.0, 10.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            collider_2d: Some((collision_mask: 0, is_sensor: false, shape: Ball(radius: 0.25))),
+        ),
+    ],
+)

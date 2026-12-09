@@ -1,0 +1,72 @@
+use super::{Diagnostic, PhysicsWorld2D};
+use crate::ConstantForce2D;
+use me_base::Vec2;
+use me_ecs::{Entity, World};
+use rapier2d::prelude::RigidBody;
+
+#[cfg(test)]
+mod tests;
+
+impl PhysicsWorld2D {
+    pub(super) fn apply_constant_forces(&mut self, world: &mut World, dt: f32) {
+        let mut query = world.query::<(Entity, &ConstantForce2D)>();
+        for (entity, config) in query.iter(world) {
+            if !config.enabled { continue; }
+            let Some(binding) = self.entity_to_body.get(&entity).filter(|binding| binding.frozen.is_none()) else { continue; };
+            let Some(body) = self.rigid_body_set.get_mut(binding.handle).filter(|body| body.is_enabled() && body.is_dynamic()) else { continue; };
+            let angle = f64::from(body.rotation().angle());
+            if !angle.is_finite() || !body.translation().is_finite() { continue; }
+            let config = config.normalized();
+            body.recompute_mass_properties_from_colliders(&self.collider_set);
+
+            let linear = linear_impulse(body, config, angle, f64::from(dt));
+            if let Ok(impulse) = linear && impulse != Vec2::ZERO { body.apply_impulse(impulse, true); }
+            let angular = if binding.config.lock_rotation {
+                Ok(0.0)
+            } else {
+                checked_impulse(f64::from(config.torque) * f64::from(dt), body.mass_properties().effective_world_inv_inertia, body.angvel())
+            };
+            if let Ok(impulse) = angular && impulse != 0.0 { body.apply_torque_impulse(impulse, true); }
+
+            self.constant_force_diagnostic(entity, Diagnostic::ConstantForceLinearOverflow, linear.is_err(), "ConstantForce2D: linear impulse or velocity out of range");
+            self.constant_force_diagnostic(entity, Diagnostic::ConstantForceAngularOverflow, angular.is_err(), "ConstantForce2D: angular impulse or velocity out of range");
+        }
+    }
+
+    fn constant_force_diagnostic(&mut self, entity: Entity, code: Diagnostic, overflow: bool, message: &'static str) {
+        if overflow {
+            self.warn_once(entity, code, message);
+        } else {
+            self.diagnostics.remove(&(entity, code));
+        }
+    }
+}
+
+fn linear_impulse(body: &RigidBody, config: ConstantForce2D, angle: f64, dt: f64) -> Result<Vec2, ()> {
+    let inverse = body.mass_properties().effective_inv_mass;
+    if !inverse.is_finite() { return Ok(Vec2::ZERO); }
+    if !responds(inverse.x) && !responds(inverse.y) { return Ok(Vec2::ZERO); }
+    let [wx, wy] = config.world_force.map(f64::from);
+    let [lx, ly] = config.local_force.map(f64::from);
+    let (sin, cos) = angle.sin_cos();
+    let tolerance = 8.0 * f64::EPSILON * (wx.abs().max(wy.abs()) + lx.abs().max(ly.abs()));
+    let impulse = |force: f64| if force.abs() <= tolerance { 0.0 } else { force * dt };
+    let velocity = body.linvel();
+    Ok(Vec2::new(checked_impulse(impulse(wx + (cos * lx - sin * ly)), inverse.x, velocity.x)?,
+        checked_impulse(impulse(wy + (sin * lx + cos * ly)), inverse.y, velocity.y)?))
+}
+
+fn responds(inverse: f32) -> bool { inverse.is_finite() && inverse > 0.0 }
+
+fn checked_impulse(impulse: f64, inverse: f32, velocity: f32) -> Result<f32, ()> {
+    if impulse == 0.0 { return Ok(0.0); }
+    if !impulse.is_finite() || impulse.abs() > f64::from(f32::MAX) { return Err(()); }
+    if !responds(inverse) { return Ok(0.0); }
+    let delta = impulse * f64::from(inverse);
+    let result = f64::from(velocity) + delta;
+    let impulse = impulse as f32;
+    let applied_delta = impulse * inverse;
+    let limit = f64::from(f32::MAX);
+    if !result.is_finite() || delta.abs() > limit || result.abs() > limit || !(velocity + applied_delta).is_finite() { return Err(()); }
+    Ok(if applied_delta == 0.0 { 0.0 } else { impulse })
+}

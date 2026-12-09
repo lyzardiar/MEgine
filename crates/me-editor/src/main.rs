@@ -78,13 +78,15 @@ mod edge_collider_2d_verification_args;
 mod headless_edge_collider_2d;
 mod headless_composite_collider_2d;
 mod headless_area_force_2d;
-mod headless_surface_effector_2d;
+mod headless_constant_force_2d;
+mod headless_relative_joint_2d;
 mod headless_box_cast_2d;
-mod headless_capsule_cast_2d;
+mod headless_physics_queries_2d;
 mod headless_joints_3d;
 mod headless_prefab_overrides;
 mod headless_particles_2d;
 mod headless_particles_2d_flipbook;
+mod headless_particles_2d_script_emit;
 mod headless_particles_3d;
 mod particle_prefab;
 mod headless_platformer_sample;
@@ -720,6 +722,10 @@ impl NativeEditorRunner {
 
 fn main() {
     let args_os: Vec<_> = std::env::args_os().skip(1).collect();
+    if let Some(result) = headless_particles_2d_script_emit::run_if_requested(&args_os) {
+        if let Err(error) = result { eprintln!("ParticleScriptEmit2DVerificationFailed: {error}"); std::process::exit(1); }
+        return;
+    }
     if let Some(result) = play_scene_switch::verify_additive::run_if_requested(&args_os) {
         if let Err(error) = result { eprintln!("AdditiveSceneVerificationFailed: {error}"); std::process::exit(1); }
         return;
@@ -732,23 +738,22 @@ fn main() {
         me_project::print_engine_info(me_project::Role::Editor);
         return;
     }
-    if let Some(result) = headless_area_force_2d::run_if_requested(&args_os) {
-        if let Err(error) = result { eprintln!("Area Directional Force 2D verification failed: {error}"); std::process::exit(1); }
-        return;
-    }
-    if let Some(result) = headless_surface_effector_2d::run_if_requested(&args_os) {
-        if let Err(error) = result { eprintln!("Surface Effector 2D verification failed: {error}"); std::process::exit(1); }
+    if let Some(result) = headless_area_force_2d::run_if_requested(&args_os).map(|result| result.map_err(|error| format!("Area Directional Force 2D verification failed: {error}")))
+        .or_else(|| headless_relative_joint_2d::run_if_requested(&args_os).map(|result| result.map_err(|error| format!("Relative Joint 2D verification failed: {error}"))))
+        .or_else(|| headless_constant_force_2d::run_effectors_if_requested(&args_os)) {
+        if let Err(error) = result { eprintln!("{error}"); std::process::exit(1); }
         return;
     }
     if let Some(result) = me_scene::box_cast_2d_probe::run_if_requested(&args_os, headless_box_cast_2d::run) {
         if let Err(error) = result { eprintln!("Box Cast 2D verification failed: {error}"); std::process::exit(1); }
         return;
     }
-    if let Some(result) = me_scene::capsule_cast_2d_probe::run_if_requested(&args_os, headless_capsule_cast_2d::run) {
-        if let Err(error) = result { eprintln!("Capsule Cast 2D verification failed: {error}"); std::process::exit(1); }
+    if let Some(result) = headless_physics_queries_2d::run_if_requested(&args_os) {
+        if let Err(error) = result { eprintln!("{error}"); std::process::exit(1); }
         return;
     }
     let args: Vec<_> = args_os.iter().map(|arg| arg.to_string_lossy().into_owned()).collect();
+    if headless_canvas::pixel_snap::run_if_requested(&args_os) { return; }
     if let Some(result) = headless_canvas_alpha_hit::run_if_requested(&args_os) {
         if let Err(error) = result { eprintln!("Canvas Image Alpha verification failed: {error}"); std::process::exit(1); }
         return;
@@ -831,13 +836,7 @@ fn main() {
         }
         return;
     }
-    if let Some(result) = headless_particles_2d::run_if_requested(&args).or_else(|| headless_particles_2d_flipbook::run_if_requested(&args)) {
-        if let Err(error) = result {
-            eprintln!("2D particle verification failed: {error}");
-            std::process::exit(1);
-        }
-        return;
-    }
+    if headless_particles_2d::run_cli(&args) { return; }
     if let Some(result) = headless_particles_3d::run_if_requested(&args) {
         if let Err(error) = result {
             eprintln!("3D particle verification failed: {error}");

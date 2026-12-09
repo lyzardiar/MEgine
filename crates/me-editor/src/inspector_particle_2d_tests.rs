@@ -77,6 +77,147 @@ impl Editor {
     fn assert_issue(&self, field: &str) { assert_eq!(self.state.particle_inspector.issue.as_ref().unwrap().field, field); }
 }
 
+const LOOP_START: &str = "Particle2DField_ring_buffer.start";
+const LOOP_END: &str = "Particle2DField_ring_buffer.end";
+
+#[test]
+fn particle_ring_buffer_inspector_layout_and_keyboard() {
+    let mut editor = Editor::new();
+    let emitter = editor.attach_fixture(ParticleSystem2D::default());
+    for width in [360.0, 200.0] {
+        let tree = |editor: &mut Editor| {
+            let mut tree = UiTree::new();
+            let root = tree.spawn("EditorRoot", WidgetKind::Panel, UiStyle { width: Some(width), height: Some(680.0), ..Default::default() });
+            let body = tree.spawn("InspectorBody", WidgetKind::Panel, UiStyle { width: Some(width), height: Some(680.0), clip_children: true, ..Default::default() });
+            tree.add_child(root, body);
+            build(&mut tree, &editor.app, &editor.state, body, emitter, width);
+            tree.set_root(root);
+            tree.compute_layout(width, 680.0);
+            crate::menus::attach_active_popover(&mut tree, root, &mut editor.app, &editor.state, width, 680.0);
+            tree.compute_layout(width, 680.0);
+            register_focus(&mut tree, &editor.state);
+            tree
+        };
+        let current = tree(&mut editor);
+        assert!(find_rect(&current, LOOP_START).is_none());
+        let mode = find_rect(&current, RING_MODE).unwrap();
+        editor.pointer(&current, [mode.x + mode.width * 0.5, mode.y + mode.height * 0.5], ElementState::Pressed);
+        let current = tree(&mut editor);
+        for index in 0..3 {
+            let id = format!("CanvasPick_{RING_MODE}_{index}");
+            let rect = find_rect(&current, &id).unwrap();
+            assert!(rect.width >= 20.0 && rect.height >= 20.0 && rect.x >= 0.0 && rect.x + rect.width <= width);
+            assert_eq!(hover_name(&current, rect.x + rect.width * 0.5, rect.y + rect.height * 0.5), id);
+        }
+        editor.key(KeyCode::Escape);
+        editor.key(KeyCode::Space);
+        editor.key(KeyCode::ArrowUp);
+        editor.key(KeyCode::Enter);
+        assert_eq!(editor.settings().ring_buffer, ParticleRingBuffer2D::LoopUntilReplaced { start: 0.0, end: 1.0 });
+        let current = tree(&mut editor);
+        let [start, end, space] = [LOOP_START, LOOP_END, "Particle2DSpace"].map(|id| find_rect(&current, id).unwrap());
+        assert_eq!(start.y == end.y, width >= 260.0);
+        assert!(end.y + end.height <= space.y);
+        for (rect, id) in [(start, LOOP_START), (end, LOOP_END), (space, "Particle2DSpace")] {
+            assert!(rect.width >= 20.0 && rect.height >= 20.0 && rect.x >= 0.0 && rect.x + rect.width <= width);
+            assert_eq!(hover_name(&current, rect.x + rect.width * 0.5, rect.y + rect.height * 0.5), id);
+        }
+        editor.key(KeyCode::Tab);
+        assert_eq!(fields::current(&editor.state), Some(fields::LOOP_RANGE[0]));
+        editor.key(KeyCode::Tab);
+        assert_eq!(fields::current(&editor.state), Some(fields::LOOP_RANGE[1]));
+        editor.controls.modifiers = winit::keyboard::ModifiersState::SHIFT;
+        editor.key(KeyCode::Tab);
+        editor.controls.modifiers = winit::keyboard::ModifiersState::empty();
+        assert_eq!(fields::current(&editor.state), Some(fields::LOOP_RANGE[0]));
+        assert!(editor.state.undo(&mut editor.app).is_some());
+        assert_eq!(editor.settings().ring_buffer, ParticleRingBuffer2D::Disabled);
+        assert_eq!(editor.state.particle_inspector.focus.as_deref(), Some(RING_MODE));
+    }
+}
+
+#[test]
+fn particle_ring_buffer_inspector_range_history_and_repair() {
+    let mut editor = Editor::new();
+    editor.attach_fixture(ParticleSystem2D::default());
+    editor.click(RING_MODE);
+    editor.click(&format!("CanvasPick_{RING_MODE}_2"));
+    editor.type_field(fields::LOOP_RANGE[0], ".25");
+    editor.type_field(fields::LOOP_RANGE[1], ".75");
+    editor.key(KeyCode::Enter);
+    let quarter = ParticleRingBuffer2D::LoopUntilReplaced { start: 0.25, end: 0.75 };
+    assert_eq!(editor.settings().ring_buffer, quarter);
+    assert_eq!(editor.history(), (2, 0));
+    for (index, (start, end, invalid)) in [
+        ("", ".75", [true, false]), ("abc", ".75", [true, false]), ("NaN", ".75", [true, false]),
+        ("0", "inf", [false, true]), ("-.1", ".75", [true, false]), (".25", "1.1", [false, true]),
+        (".5", ".5", [true, true]), (".8", ".2", [true, true]),
+    ].into_iter().enumerate() {
+        editor.state.scene_dirty = false;
+        if start.is_empty() { editor.click(LOOP_START); editor.key(KeyCode::Backspace); }
+        else { editor.type_field(fields::LOOP_RANGE[0], start); }
+        editor.type_field(fields::LOOP_RANGE[1], end);
+        if index % 2 == 0 {
+            editor.key(KeyCode::Enter);
+            assert_eq!(fields::current(&editor.state), Some(fields::LOOP_RANGE[1]));
+        } else {
+            editor.key(KeyCode::Tab);
+            assert!(fields::current(&editor.state).is_none());
+            assert_eq!(fields::display(&editor.state, fields::LOOP_RANGE[0], ".25"), start);
+            editor.click(LOOP_END);
+        }
+        assert_eq!(editor.state.particle_inspector.loop_draft.invalid, invalid);
+        assert_eq!(editor.settings().ring_buffer, quarter);
+        assert_eq!(editor.history(), (2, 0));
+        assert!(!editor.state.scene_dirty);
+        assert!(find_rect(&editor.tree(), "Particle2D::note-loop-range-error::line-0").is_some());
+        editor.key(KeyCode::Escape);
+        assert_eq!(editor.state.particle_inspector.loop_draft.invalid, [false; 2]);
+    }
+    editor.type_field(fields::LOOP_RANGE[0], ".8");
+    editor.key(KeyCode::Tab);
+    assert_eq!(editor.settings().ring_buffer, quarter);
+    editor.controls.handle_ime_commit("9e-1", &mut editor.state);
+    editor.key(KeyCode::Enter);
+    assert_eq!(editor.settings().ring_buffer, ParticleRingBuffer2D::LoopUntilReplaced { start: 0.8, end: 0.9 });
+    assert_eq!(editor.history(), (3, 0));
+    editor.type_field(fields::LOOP_RANGE[0], "0");
+    editor.type_field(fields::LOOP_RANGE[1], "1");
+    editor.key(KeyCode::Enter);
+    let default_loop = ParticleRingBuffer2D::LoopUntilReplaced { start: 0.0, end: 1.0 };
+    assert_eq!(editor.settings().ring_buffer, default_loop);
+    assert_eq!(editor.history(), (4, 0));
+    assert!(editor.state.undo(&mut editor.app).is_some());
+    assert!(editor.state.undo(&mut editor.app).is_some());
+    editor.click(RING_MODE);
+    editor.click(&format!("CanvasPick_{RING_MODE}_1"));
+    assert!(find_rect(&editor.tree(), LOOP_START).is_none());
+    for (label, value) in [("Change Particle Ring Buffer Mode", quarter), ("Edit Particle Loop Range", default_loop), ("Change Particle Ring Buffer Mode", ParticleRingBuffer2D::Disabled)] {
+        assert_eq!(editor.state.undo(&mut editor.app).as_deref(), Some(label));
+        assert_eq!(editor.settings().ring_buffer, value);
+    }
+    for value in [default_loop, quarter, ParticleRingBuffer2D::PauseUntilReplaced] {
+        assert!(editor.state.redo(&mut editor.app).is_some());
+        assert_eq!(editor.settings().ring_buffer, value);
+    }
+    editor.click(RING_MODE);
+    editor.click(&format!("CanvasPick_{RING_MODE}_2"));
+    assert_eq!(editor.settings().ring_buffer, default_loop);
+    let before = editor.history();
+    editor.click(RING_MODE);
+    editor.click(&format!("CanvasPick_{RING_MODE}_2"));
+    assert_eq!(editor.history(), before);
+
+    let entity = editor.state.selected.unwrap();
+    editor.app.world.get_mut::<ParticleSystem2D>(entity).unwrap().ring_buffer = ParticleRingBuffer2D::LoopUntilReplaced { start: 0.8, end: 0.2 };
+    editor.click("Particle2DRepair");
+    editor.type_field(fields::LOOP_RANGE[0], "0");
+    editor.type_field(fields::LOOP_RANGE[1], "1");
+    editor.click("Particle2DRepairApply");
+    assert_eq!(editor.settings().ring_buffer, default_loop);
+    assert_eq!(editor.history().0, before.0 + 1);
+}
+
 #[test]
 fn particle_2d_inspector_menu_creation_attachment_reset_and_remove() {
     let mut editor = Editor::new();
@@ -667,3 +808,65 @@ fn flipbook_static_geometry_hits_and_rebind_preserves_a_missing_reference() {
 }
 #[path = "inspector_particle_2d_collision_tests.rs"] mod collision_tests;
 #[path = "inspector_particle_2d_sub_emitter_tests.rs"] mod sub_emitter_tests;
+
+#[test]
+fn prewarm_inspector_undo_preserves_disabled_value_and_ignores_input() {
+    let mut editor = Editor::new();
+    let emitter = editor.attach_fixture(ParticleSystem2D::default());
+    editor.click("Particle2DPrewarm");
+    assert!(editor.settings().prewarm);
+    assert_eq!(editor.history(), (1, 0));
+    editor.click("Particle2DLoop");
+    assert!(editor.settings().prewarm && !editor.settings().looping);
+    editor.click("Particle2DPrewarm");
+    assert_eq!(editor.history(), (2, 0));
+    for (label, expected) in [("Toggle Loop", true), ("Toggle Particle Prewarm", false)] {
+        assert_eq!(editor.state.undo(&mut editor.app).as_deref(), Some(label));
+        assert_eq!(editor.settings().prewarm, expected);
+        assert!(editor.settings().looping);
+    }
+    for label in ["Toggle Particle Prewarm", "Toggle Loop"] {
+        assert_eq!(editor.state.redo(&mut editor.app).as_deref(), Some(label));
+        assert!(editor.settings().prewarm);
+    }
+    assert!(!editor.settings().looping);
+
+    editor.app.world.get_mut::<ParticleSystem2D>(emitter).unwrap().trigger_only = true;
+    let mut tree = UiTree::new();
+    let root = tree.spawn("InspectorBody", WidgetKind::Panel, UiStyle { width: Some(200.0), ..Default::default() });
+    build(&mut tree, &editor.app, &editor.state, root, emitter, 200.0);
+    tree.set_root(root);
+    tree.compute_layout(200.0, 600.0);
+    let (_, node) = tree.iter().find(|(_, node)| node.name == "Particle2DPrewarm").unwrap();
+    assert!(matches!(node.kind, WidgetKind::Panel));
+    assert!(tree.iter().any(|(_, node)| node.name == "Particle2DPrewarm::ck"));
+    let help: Vec<_> = tree.iter().filter(|(_, node)| node.name.starts_with("Particle2D::note-prewarm::text-")).filter_map(|(_, node)| {
+        if let WidgetKind::Label { text, .. } = &node.kind { Some(text.as_str()) } else { None }
+    }).collect();
+    assert_eq!(help.join(" "), "Enable Loop and turn off Trigger Only to use Prewarm.");
+}
+
+#[test]
+fn prewarm_inspector_uses_author_snapshot_during_play_and_reset_defaults_off() {
+    let mut editor = Editor::new();
+    let emitter = editor.attach_fixture(ParticleSystem2D { prewarm: true, ..Default::default() });
+    editor.state.enter_play_mode(&mut editor.app);
+    editor.state.is_paused = true;
+    {
+        let mut live = editor.app.world.get_mut::<ParticleSystem2D>(emitter).unwrap();
+        live.prewarm = false;
+        live.looping = false;
+    }
+    let mut tree = UiTree::new();
+    let root = tree.spawn("InspectorBody", WidgetKind::Panel, UiStyle { width: Some(360.0), ..Default::default() });
+    build(&mut tree, &editor.app, &editor.state, root, emitter, 360.0);
+    let (_, control) = tree.iter().find(|(_, node)| node.name == "Particle2DPrewarm").unwrap();
+    assert!(matches!(control.kind, WidgetKind::Panel));
+    assert!(tree.iter().any(|(_, node)| node.name == "Particle2DPrewarm::ck"));
+    handle("Particle2DPrewarm", &mut editor.state, &mut editor.app);
+    assert_eq!(editor.history(), (0, 0));
+    editor.state.exit_play_mode(&mut editor.app);
+    assert!(editor.settings().prewarm && editor.settings().looping);
+    handle("Particle2DReset", &mut editor.state, &mut editor.app);
+    assert!(!editor.settings().prewarm);
+}

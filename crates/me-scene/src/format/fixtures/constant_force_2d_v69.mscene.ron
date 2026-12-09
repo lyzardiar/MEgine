@@ -1,0 +1,30 @@
+(
+    schema_version: 69,
+    name: "Constant Force 2D Legacy Witness",
+    physics_2d: (gravity: (0.0, 0.0)),
+    entities: [
+        (
+            stable_id: 6901,
+            name: "Legacy moving body",
+            tag: "",
+            parent_id: None,
+            active: true,
+            translation: (0.0, 0.0, 0.0),
+            rotation: (0.0, 0.0, 0.0, 1.0),
+            scale: (1.0, 1.0, 1.0),
+            rigid_body_2d: Some((linear_velocity: (1.0, 0.0), angular_damping: 0.0, can_sleep: false)),
+            collider_2d: Some((shape: Cuboid(half_extents: (1.0, 1.0)), density: 1.5)),
+        ),
+        (
+            stable_id: 6902,
+            name: "Legacy Raw Image",
+            tag: "",
+            parent_id: None,
+            active: true,
+            translation: (0.0, 0.0, 0.0),
+            rotation: (0.0, 0.0, 0.0, 1.0),
+            scale: (1.0, 1.0, 1.0),
+            ui_raw_image: Some((raycast_target: false)),
+        ),
+    ],
+)

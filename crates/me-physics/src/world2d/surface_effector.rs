@@ -72,6 +72,9 @@ impl PhysicsWorld2D {
         if self.one_way.colliders.contains_key(&handle) {
             hooks |= ActiveHooks::MODIFY_SOLVER_CONTACTS | ActiveHooks::FILTER_CONTACT_PAIRS;
         }
+        if !self.collider_set[handle].is_sensor() && self.relative_joints.contact_owners.contains(&self.collider_to_entity[&handle].entity) {
+            hooks |= ActiveHooks::FILTER_CONTACT_PAIRS;
+        }
         if self.edge_colliders.contains_key(&handle) || self.composite_colliders.get(&handle).is_some_and(|geometry| geometry.needs_contact_filter())
             || self.polygon_colliders.get(&handle).is_some_and(|polygon| polygon.needs_contact_filter())
             || self.surface_effectors.active.contains_key(&handle) || self.surface_effectors.previous.contains_key(&handle)

@@ -203,7 +203,7 @@ pub fn install(self, world: &mut World) -> Result<(), ScriptSessionStartError> {
 
 /// Run reverse-order teardown, destroy the VM and retain pending logs for the host to drain.
 pub fn end_play_session(world: &mut World) {
-    crate::ScriptCanvasCoordinates::invalidate(world);
+    crate::ScriptCanvasLayoutSource::invalidate(world);
     let Some(mut host) = world.remove_non_send::<ScriptHost>() else { return; };
     if !host.enabled {
         world.insert_non_send(host);
@@ -234,6 +234,7 @@ fn shutdown(world: &mut World, host: &mut ScriptHost) {
     }
     host.diagnostics.pause_requested = false;
     world.remove_resource::<ScriptGameInput>();
+    world.remove_resource::<crate::canvas_sibling_order::CanvasSiblingOrderRevision>();
     let canvases: Vec<_> = world.query_filtered::<Entity, me_ecs::With<ScriptCanvasState>>().iter(world).collect();
     for canvas in canvases { world.entity_mut(canvas).remove::<ScriptCanvasState>(); }
 }

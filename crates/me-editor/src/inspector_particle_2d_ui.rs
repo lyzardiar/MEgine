@@ -1,6 +1,6 @@
 //! Particle Inspector sections and responsive property rows.
 
-use super::{COLOR, FOLDS, Issue, LIGHT_MODE_LIT, LIGHT_MODE_UNLIT, MENU, SPRITE, collision, fields, flipbook, settings, sprite_ref, sub_emitters};
+use super::{COLOR, FOLDS, Issue, LIGHT_MODE_LIT, LIGHT_MODE_UNLIT, MENU, RING_CHOICES, RING_MODE, SPRITE, collision, fields, flipbook, ring_index, settings, sprite_ref, sub_emitters};
 use crate::{
     canvas_preview::SpriteAssetProblem,
     insp_widgets::{checkbox_box, color_swatch_btn, component_header, component_header_checkable, field_box, picker_field, section_body},
@@ -10,7 +10,7 @@ use me_app::App;
 use me_ecs::Entity;
 use me_ui::icons::lucide as ic;
 use me_ui::{FontKind, TextAlign, UiNodeId, UiStyle, UiTree, WidgetKind};
-use me_vfx::{ParticleBlendMode, ParticleSeed, ParticleShape, ParticleSimulationSpace, ParticleSortMode, ParticleSystem2D};
+use me_vfx::{ParticleBlendMode, ParticleRingBuffer2D, ParticleSeed, ParticleShape, ParticleSimulationSpace, ParticleSortMode, ParticleSystem2D};
 
 pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNodeId, entity: Entity, width: f32) {
     let Some(authored) = app.world.get::<ParticleSystem2D>(entity) else { return; };
@@ -18,7 +18,10 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
     let repairing = state.particle_inspector.repair.is_some();
     let editable = !state.is_playing && (invalid.is_none() || repairing);
     let open = state.particle_inspector.folds[0];
-    let value = settings(state, app).unwrap_or(authored);
+    let value = if state.is_playing {
+        state.tools.play_backup.as_ref().and_then(|backup| backup.particles.iter().find(|(bits, _)| *bits == entity.to_bits()))
+            .map_or(authored, |(_, config)| config)
+    } else { settings(state, app).unwrap_or(authored) };
     component_header_checkable(tree, state, parent, "Particle2DFoldComponent", "Particle2DEnabled", value.enabled,
         Some((ic::SPARKLES, pk::IC_CANVAS)), "Particle System 2D", open, MENU);
     if !editable { lock(tree, "Particle2DEnabled"); }
@@ -129,9 +132,18 @@ impl Form<'_> {
     }
 
     pub(super) fn check(&mut self, id: &str, title: &str, checked: bool) {
+        self.check_enabled(id, title, checked, true);
+    }
+
+    fn check_enabled(&mut self, id: &str, title: &str, checked: bool, enabled: bool) {
         let row = property(self.tree, self.body, id, title, self.width);
         let check = checkbox_box(self.tree, id, checked);
-        if !self.editable { self.tree.get_mut(check).unwrap().kind = WidgetKind::Panel; }
+        let node = self.tree.get_mut(check).unwrap();
+        if id == "Particle2DPrewarm" {
+            node.style.width = Some(20.0);
+            node.style.height = Some(20.0);
+        }
+        if !self.editable || !enabled { node.kind = WidgetKind::Panel; }
         self.tree.add_child(row, check);
     }
 
@@ -150,16 +162,54 @@ impl Form<'_> {
 
 fn main(form: &mut Form, value: &ParticleSystem2D) {
     form.field("Duration (s)", "duration", value.duration);
-    form.note("duration", "Emission duration. Existing particles live until their lifetime ends.", pk::MUTED, false);
+    form.note("duration", "Automatic emission duration.", pk::MUTED, false);
     form.check("Particle2DLoop", "Loop", value.looping);
+    form.check_enabled("Particle2DPrewarm", "Prewarm", value.prewarm, value.looping && !value.trigger_only);
+    let help = match (value.looping, value.trigger_only) {
+        (true, false) => "Simulate one emission cycle before playback, up to 600 fixed steps.",
+        (false, false) => "Enable Loop to use Prewarm.",
+        (true, true) => "Turn off Trigger Only to use Prewarm.",
+        (false, true) => "Enable Loop and turn off Trigger Only to use Prewarm.",
+    };
+    form.note("prewarm", help, pk::MUTED, false);
     form.check("Particle2DAwake", "Play On Awake", value.play_on_awake);
     form.field("Max Particles", "max_particles", value.max_particles);
     form.note("capacity", "Emitter limit · session budget 262144", pk::MUTED, false);
+    ring_buffer(form, value.ring_buffer);
     form.pick("Particle2DSpace", "Simulation Space", if value.simulation_space == ParticleSimulationSpace::Local { "Local" } else { "World" }, None);
     let fixed = matches!(value.seed, ParticleSeed::Fixed(_));
     form.pick("Particle2DSeedMode", "Seed Mode", if fixed { "Fixed" } else { "Random On Play" }, None);
     if let ParticleSeed::Fixed(seed) = value.seed { form.field("Fixed Seed", "seed", seed); }
     else { form.note("seed", "Chosen at session start", pk::MUTED, false); }
+}
+
+fn ring_buffer(form: &mut Form, mode: ParticleRingBuffer2D) {
+    form.pick(RING_MODE, "Ring Buffer Mode", RING_CHOICES[ring_index(mode)], None);
+    let help = match mode {
+        ParticleRingBuffer2D::Disabled => "Particles expire at the end of their lifetime.",
+        ParticleRingBuffer2D::PauseUntilReplaced => "Particles freeze at the end of their lifetime. A full buffer replaces the oldest particle.",
+        ParticleRingBuffer2D::LoopUntilReplaced { .. } => "Particle age loops in the range. A full buffer replaces the oldest particle.",
+    };
+    form.note("ring-buffer-mode", help, pk::MUTED, false);
+    let ParticleRingBuffer2D::LoopUntilReplaced { start, end } = mode else { return; };
+    let title = kit::text(form.tree, "Particle2DLoopRange::title", "Loop Range", 12.0, pk::TEXT, FontKind::Sans, None);
+    form.tree.add_child(form.body, title);
+    let narrow = form.width < 260.0;
+    let row = kit::row(form.tree, "Particle2DLoopRange::row", 24.0, 5.0, [0.0, 0.0]);
+    form.tree.add_child(form.body, row);
+    for (index, (field, (marker, value))) in fields::LOOP_RANGE.into_iter().zip([("Start", start), ("End", end)]).enumerate() {
+        let row = if narrow && index != 0 {
+            let row = kit::row(form.tree, "Particle2DLoopRange::end-row", 24.0, 5.0, [0.0, 0.0]);
+            form.tree.add_child(form.body, row);
+            row
+        } else { row };
+        let input = numeric_input(form.tree, form.state, field, marker, &value.to_string(), form.editable);
+        form.tree.add_child(row, input);
+    }
+    form.note("loop-range", "Lifetime fraction (0–1). Start is included. End is excluded.", pk::MUTED, false);
+    if form.state.particle_inspector.loop_draft.invalid.into_iter().any(|invalid| invalid) {
+        form.note("loop-range-error", fields::LOOP_ERROR, pk::WARN, true);
+    }
 }
 
 fn noise(form: &mut Form, value: &ParticleSystem2D) {
@@ -297,7 +347,7 @@ fn lock(tree: &mut UiTree, name: &str) {
 
 fn property(tree: &mut UiTree, parent: UiNodeId, id: &str, title: &str, width: f32) -> UiNodeId {
     let label_width = if width < 260.0 { 76.0 } else if width < 300.0 { 91.0 } else { 120.0 };
-    let stacked = (width < 260.0 && id.starts_with("Particle2DField_collision."))
+    let stacked = (width < 260.0 && (id == RING_MODE || id.starts_with("Particle2DField_collision.")))
         || (width < 300.0 && (id.starts_with("Particle2DField_noise.") || kit::measure(title, 12.0, FontKind::Sans) + 2.0 > label_width));
     let label = kit::text(tree, format!("{id}::label"), title, 12.0, pk::TEXT, FontKind::Sans, if stacked { None } else { Some(label_width) });
     let row = kit::row(tree, format!("{id}::row"), 24.0, 5.0, [0.0, 0.0]);
@@ -349,7 +399,8 @@ pub(super) fn numeric_input(tree: &mut UiTree, state: &EditorState, field: &str,
     let input = field_box(tree, &id, state.hovered == id);
     if !editable { tree.get_mut(input).unwrap().kind = WidgetKind::Panel; }
     let focused = editable && fields::current(state) == Some(field);
-    let invalid = state.particle_inspector.issue.as_ref().is_some_and(|issue| issue.field == field);
+    let invalid = state.particle_inspector.issue.as_ref().is_some_and(|issue| issue.field == field)
+        || fields::loop_field(field).is_some_and(|index| state.particle_inspector.loop_draft.invalid[index]);
     if focused || invalid {
         let style = tree.get(input).unwrap().style;
         tree.set_style(input, UiStyle { border_color: if invalid { pk::ERR } else { pk::PINK }, ..style });

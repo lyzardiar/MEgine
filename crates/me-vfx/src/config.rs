@@ -83,6 +83,18 @@ pub struct ParticleColorKey {
     pub value: [f32; 4],
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize, Archive, RkyvSerialize, RkyvDeserialize)]
+pub enum ParticleRingBuffer2D {
+    #[default]
+    Disabled,
+    PauseUntilReplaced,
+    LoopUntilReplaced { start: f32, end: f32 },
+}
+
+impl ParticleRingBuffer2D {
+    pub fn is_disabled(&self) -> bool { matches!(self, Self::Disabled) }
+}
+
 #[derive(Component, Clone, Debug, PartialEq, Serialize, Deserialize, Archive, RkyvSerialize, RkyvDeserialize)]
 #[serde(default)]
 pub struct ParticleSystem2D {
@@ -90,9 +102,13 @@ pub struct ParticleSystem2D {
     pub play_on_awake: bool,
     pub duration: f64,
     pub looping: bool,
+    #[serde(skip_serializing_if = "is_false")]
+    pub prewarm: bool,
     pub rate_per_second: f64,
     pub bursts: Vec<ParticleBurst>,
     pub max_particles: u32,
+    #[serde(default, skip_serializing_if = "ParticleRingBuffer2D::is_disabled")]
+    pub ring_buffer: ParticleRingBuffer2D,
     pub shape: ParticleShape,
     pub direction_degrees: [f32; 2],
     pub start_speed: [f32; 2],
@@ -137,9 +153,11 @@ impl Default for ParticleSystem2D {
             play_on_awake: true,
             duration: 5.0,
             looping: true,
+            prewarm: false,
             rate_per_second: 10.0,
             bursts: Vec::new(),
             max_particles: 256,
+            ring_buffer: ParticleRingBuffer2D::Disabled,
             shape: ParticleShape::default(),
             direction_degrees: [0.0, 360.0],
             start_speed: [1.0; 2],
@@ -180,6 +198,7 @@ pub enum ParticleValidationReason {
     NonFinite,
     OutOfRange(&'static str),
     ReversedRange,
+    EmptyRange,
     DirectionSpan,
     InnerRadiusExceedsRadius,
     KeyTimesNotIncreasing,
@@ -191,6 +210,7 @@ impl fmt::Display for ParticleValidationReason {
         match self {
             Self::NonFinite => f.write_str("must be finite"),
             Self::OutOfRange(range) => write!(f, "must be in {range}"),
+            Self::EmptyRange => f.write_str("start must be less than end"),
             Self::ReversedRange => f.write_str("minimum must not exceed maximum"),
             Self::DirectionSpan => f.write_str("direction span must not exceed 360 degrees"),
             Self::InnerRadiusExceedsRadius => f.write_str("inner radius must not exceed radius"),
@@ -219,6 +239,12 @@ impl ParticleSystem2D {
             if burst.count > 16_384 { return Err(invalid(format_args!("bursts[{row}].count"), OutOfRange("[0, 16384]"))); }
         }
         if !(1..=16_384).contains(&self.max_particles) { return Err(invalid("max_particles", OutOfRange("[1, 16384]"))); }
+
+        if let ParticleRingBuffer2D::LoopUntilReplaced { start, end } = self.ring_buffer {
+            check_number(f64::from(start), &(0.0..=1.0), "[0, 1]", "ring_buffer.start")?;
+            check_number(f64::from(end), &(0.0..=1.0), "[0, 1]", "ring_buffer.end")?;
+            if start >= end { return Err(invalid("ring_buffer", EmptyRange)); }
+        }
 
         match self.shape {
             ParticleShape::Point => {}

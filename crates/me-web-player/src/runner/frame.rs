@@ -29,7 +29,7 @@ pub(super) struct GameFrame {
 
 impl GameFrame {
     pub fn load(gpu: Arc<GpuDevice>, format: wgpu::TextureFormat, vfs: Arc<Vfs>, mounted_paths: &[String], scene_path: &str,
-        script_entry: Option<String>, prelinked_scripts: JsValue) -> Result<Self, BootFailure> {
+        script_entry: Option<String>, prelinked_scripts: JsValue, viewport: CanvasViewport) -> Result<Self, BootFailure> {
         let mut app = App::new();
         app.add_plugin(CorePlugin).add_plugin(RenderPlugin).add_plugin(me_physics::PhysicsPlugin)
             .add_plugin(me_script::ScriptPlugin).add_plugin(GameUiBridgePlugin)
@@ -64,8 +64,16 @@ impl GameFrame {
 
         let (loader, modules) = super::script_loader::load(Arc::clone(&vfs), mounted_paths, &prelinked_scripts)?;
         app.world.insert_non_send(modules);
+        let max_texture_side = gpu.device.limits().max_texture_dimension_2d;
+        if viewport.is_valid() {
+            configure_view(&mut app, viewport.target_size, max_texture_side);
+            app.tick_edit_only();
+        }
+        prepare_script_view(&mut app, viewport, max_texture_side);
         let options = me_script::ScriptSessionOptions::web_player(loader, script_entry.clone()).with_adapter(SceneScriptHost);
+        me_vfx::begin_particle_script_emit_session_2d(&mut app.world);
         me_script::begin_play_session(&mut app.world, options).map_err(|error| {
+            me_vfx::reset_particle_simulation_2d(&mut app.world);
             let mut failure = BootFailure::new("ScriptInitFailed", "scene_restore", error.to_string());
             failure.detail["script_entry"] = serde_json::json!(script_entry);
             failure
@@ -76,10 +84,18 @@ impl GameFrame {
         me_scene::camera_follow_2d::begin_play_camera_follow_2d(&mut app.world);
         me_physics::sync_bodies_and_colliders_2d(&mut app.world);
         me_vfx::initialize_particle_simulation_2d(&mut app.world)
-            .map_err(|error| BootFailure::new("SceneLoadFailed", "scene_restore", error.to_string()))?;
+            .map_err(|error| {
+                me_vfx::reset_particle_simulation_2d(&mut app.world);
+                BootFailure::new("SceneLoadFailed", "scene_restore", error.to_string())
+            })?;
 
         Ok(Self { app, font_epoch, mounted_fonts, fonts, settings, renderer, sprites, atlas, primitives: Vec::new(), gpu,
             render_textures: Default::default(), render_texture_index })
+    }
+
+    pub fn stop(&mut self) {
+        me_vfx::reset_particle_simulation_2d(&mut self.app.world);
+        me_script::end_play_session(&mut self.app.world);
     }
 
     pub fn refresh(&mut self, size: [u32; 2], dpr: f32, steps: u32) {
@@ -97,16 +113,12 @@ impl GameFrame {
 
     pub fn prepare_canvas_viewport(&mut self, size: [u32; 2], dpr: f32) {
         let viewport = CanvasViewport::from_target(size[0], size[1], dpr);
-        self.app.world.resource_scope(|world, mut canvas: me_ecs::Mut<CanvasRuntime>| canvas.prepare_script_viewport(world, viewport));
+        prepare_script_view(&mut self.app, viewport, self.gpu.device.limits().max_texture_dimension_2d);
     }
 
     fn configure_view(&mut self, size: [u32; 2]) -> u32 {
         let max_texture_side = self.gpu.device.limits().max_texture_dimension_2d;
-        if let Some(mut follow) = self.app.world.get_resource_mut::<me_render::CameraFollowViewport2D>() {
-            follow.target_size = size;
-            follow.max_texture_side = max_texture_side;
-        }
-        self.app.world.resource_mut::<ExtractedScene>().aspect = size[0] as f32 / size[1] as f32;
+        configure_view(&mut self.app, size, max_texture_side);
         max_texture_side
     }
 
@@ -142,6 +154,19 @@ impl GameFrame {
         let canvas = self.app.world.resource::<CanvasRuntime>();
         canvas.frame().nodes.iter().map(|node| u64::from(canvas.click_count(node.entity))).sum()
     }
+}
+
+fn configure_view(app: &mut App, size: [u32; 2], max_texture_side: u32) {
+    if let Some(mut follow) = app.world.get_resource_mut::<me_render::CameraFollowViewport2D>() {
+        follow.target_size = size;
+        follow.max_texture_side = max_texture_side;
+    }
+    app.world.resource_mut::<ExtractedScene>().aspect = size[0] as f32 / size[1] as f32;
+}
+
+fn prepare_script_view(app: &mut App, viewport: CanvasViewport, max_texture_side: u32) {
+    let view = CanvasView::from_extracted(1, viewport, app.world.resource::<ExtractedScene>(), max_texture_side);
+    app.world.resource_scope(|world, mut canvas: me_ecs::Mut<CanvasRuntime>| canvas.prepare_script_view(world, view, None));
 }
 
 fn read_font_settings(vfs: &Vfs) -> Result<ProjectFontSettings, BootFailure> {

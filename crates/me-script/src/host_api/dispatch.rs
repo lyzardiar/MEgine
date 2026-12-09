@@ -4,7 +4,7 @@ use super::{Invocation, LOGS_PER_FRAME, MAX_TEXT_BYTES, Snapshot, StagedOp, arra
 use crate::{ScriptLogLevel, camera_follow::CameraFollowApi, canvas_controls::parse_canvas_write, canvas_group::GroupField, image_fill::ImageFillApi, physics_3d::unsigned_mask};
 use crate::runtime_api::{ScriptRuntimeCommand, parse_runtime_write};
 use crate::joints_3d_host;
-use crate::canvas_coordinates::{CONTAINS_POINT, LOCAL_POINT};
+use crate::canvas_coordinates::{CONTAINS_POINT, LAYOUT_RECT, LOCAL_POINT};
 use me_ecs::{Entity, LocalTransform};
 use rquickjs::{Array, Ctx, Exception, FromJs, IntoJs, Object, Value};
 use std::cell::RefCell;
@@ -21,8 +21,38 @@ pub(super) fn dispatch<'js>(ctx: &Ctx<'js>, current: &RefCell<Option<Invocation>
     };
     let overlay = reload.as_ref().and_then(super::reload::ReloadAccess::overlay);
     let a = a.unwrap_or_else(|| Value::new_undefined(ctx.clone()));
-    if matches!(op, LOCAL_POINT | CONTAINS_POINT) {
+    if matches!(op, "getSiblingIndex" | "setSiblingIndex") {
+        let target = match canvas_target(ctx, a, None, false, false, "Canvas sibling order") {
+            Ok(target) => target,
+            Err(error) => {
+                if error.is_exception() { ctx.catch(); }
+                None
+            }
+        };
+        let position = target.and_then(|target| snapshot.siblings.get(&target).copied());
+        if op == "getSiblingIndex" {
+            return position.map_or_else(|| Ok(Value::new_null(ctx.clone())), |position| position.index.into_js(ctx));
+        }
+        let write = target.zip(position).zip(b.as_ref().and_then(Value::as_number))
+            .and_then(|((target, position), index)| crate::canvas_sibling_order::MoveSibling::new(target, position, index));
+        let Some(write) = write else { return false.into_js(ctx); };
+        let staged = StagedOp::MoveSibling(write);
+        let mut active = current.borrow_mut();
+        let invocation = active.as_mut().unwrap();
+        invocation.stage_reload_write(Some(&staged)).map_err(|reason| reject(ctx, invocation, op, reason))?;
+        invocation.ops.push(staged);
+        return true.into_js(ctx);
+    }
+    if matches!(op, LOCAL_POINT | CONTAINS_POINT | LAYOUT_RECT) {
         let target = canvas_target(ctx, a, None, false, false, "Canvas").unwrap_or_else(|_| { ctx.catch(); None });
+        if op == LAYOUT_RECT {
+            let geometry = current.borrow().as_ref().and_then(|invocation| invocation.canvas_geometry(target));
+            let Some(rect) = geometry.and_then(|(entity, geometry)| geometry.rect(entity)) else { return Ok(Value::new_null(ctx.clone())); };
+            let value = Object::new(ctx.clone())?;
+            value.set("local", array(ctx, rect.local)?)?;
+            value.set("parent", array(ctx, rect.parent)?)?;
+            return Ok(value.into_value());
+        }
         let point = b.and_then(|value| {
             let pair = value.as_array()?;
             if pair.len() != 2 { return None; }
@@ -32,7 +62,8 @@ pub(super) fn dispatch<'js>(ctx: &Ctx<'js>, current: &RefCell<Option<Invocation>
             };
             Some([get(0)?, get(1)?])
         });
-        let result = snapshot.canvas_point(target, point);
+        let geometry = current.borrow().as_ref().and_then(|invocation| invocation.canvas_geometry(target));
+        let result = super::staging::canvas_point(geometry, point);
         return if op == CONTAINS_POINT { result.is_some_and(|(_, contains)| contains).into_js(ctx) }
             else { result.map_or_else(|| Ok(Value::new_null(ctx.clone())), |(point, _)| array(ctx, point).map(Array::into_value)) };
     }
@@ -189,7 +220,7 @@ pub(super) fn dispatch<'js>(ctx: &Ctx<'js>, current: &RefCell<Option<Invocation>
 pub(super) fn is_write(op: &str, value_supplied: bool) -> bool {
     if let Some(op) = op.strip_prefix("audio.") { return op.starts_with("set") || op == "transitionToSnapshot"; }
     if op.starts_with("localization.") { return op == "localization.setLocale"; }
-    value_supplied || op.starts_with("uiText.") || op.starts_with("set") || matches!(op, "snapCameraFollow" | "replayAnimation" | "consumeCanvasInput" | "scene.load" | "scene.loadByIndex")
+    value_supplied || op.starts_with("uiText.") || op.starts_with("set") || matches!(op, "emitParticles2D" | "snapCameraFollow" | "replayAnimation" | "consumeCanvasInput" | "scene.load" | "scene.loadByIndex")
 }
 
 fn scene_api<'js>(ctx: &Ctx<'js>, current: &RefCell<Option<Invocation>>, op: &str, value: Value<'js>, snapshot: &Snapshot) -> rquickjs::Result<Value<'js>> {

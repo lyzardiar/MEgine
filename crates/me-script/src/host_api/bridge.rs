@@ -1,6 +1,6 @@
-use super::{HostBridge, ScriptHostAdapter, ScriptTime, actions, dispatch::{dispatch, is_write, valid_invocation}, entity_object};
-use me_ecs::{Entity, World};
-use rquickjs::{Ctx, Exception, Function, Object, Persistent, Value, function::Opt, object::Property};
+use super::{HostBridge, ScriptTime, actions, dispatch::{dispatch, is_write, valid_invocation}, entity_object};
+use me_ecs::Entity;
+use rquickjs::{Ctx, Exception, Function, IntoJs, Object, Persistent, Value, function::Opt, object::Property};
 
 impl HostBridge {
     pub fn install<'js>(&self, ctx: &Ctx<'js>) -> rquickjs::Result<Persistent<Object<'static>>> {
@@ -9,6 +9,10 @@ impl HostBridge {
         let read_only = self.read_only.clone();
         let raycast_scope = self.raycast_scope.clone();
         let call = Function::new(ctx.clone(), move |ctx: Ctx<'js>, token: u32, op: String, a: Opt<Value<'js>>, b: Opt<Value<'js>>, notify: Opt<Value<'js>>| {
+            if op == crate::canvas_coordinates::FLUSH_LAYOUT {
+                return super::staging::flush_canvas_layout(&current, token, &raycast_scope, !read_only.get())
+                    .ok_or_else(|| Exception::throw_type(&ctx, "script host API requires an active callback"))?.into_js(&ctx);
+            }
             let virtual_list = op.strip_prefix("virtualList.");
             let write = if crate::navigation_api::handles(&op) { crate::navigation_api::is_write(&op) }
                 else { virtual_list.map_or_else(|| actions::is_write(&op) || is_write(&op, b.0.is_some()), crate::virtual_list_api::quickjs::is_write) };
@@ -20,6 +24,21 @@ impl HostBridge {
             if read_only.get() && (write || matches!(op.as_str(), "info" | "warn" | "error")) {
                 return Err(Exception::throw_type(&ctx, "World mutation is disabled during debugger evaluation"));
             }
+            if op == "emitParticles2D" {
+                use super::particle_emit::{stage_emit, unsigned_integer};
+                let bad_target = || Exception::throw_type(&ctx, "expected an entity reference");
+                let target = a.0.as_ref().and_then(Value::as_object).ok_or_else(bad_target)?;
+                let half = |key| -> rquickjs::Result<u32> {
+                    let value: Value = target.get(key)?;
+                    value.as_number().and_then(unsigned_integer).ok_or_else(bad_target)
+                };
+                let entity = Entity::try_from_bits(u64::from(half("lo")?) | (u64::from(half("hi")?) << 32)).ok_or_else(bad_target)?;
+                let count = b.0.as_ref().and_then(Value::as_number).ok_or_else(|| Exception::throw_type(&ctx, "particle count must be a number"))?;
+                let count = unsigned_integer(count).ok_or_else(|| Exception::throw_range(&ctx, "particle count must be an integer from 0 to 4294967295"))?;
+                let mut active = current.borrow_mut();
+                let invocation = active.as_mut().filter(|invocation| token == 0 || invocation.token == token);
+                return stage_emit(&raycast_scope, invocation, entity, count).into_js(&ctx);
+            }
             if let Some(op) = op.strip_prefix("input.") {
                 let mut active = current.borrow_mut();
                 let invocation = active.as_mut().filter(|invocation| token == 0 || invocation.token == token)
@@ -27,7 +46,19 @@ impl HostBridge {
                 let args = a.0.and_then(Value::into_array).ok_or_else(|| Exception::throw_type(&ctx, "expected input action arguments"))?;
                 return actions::dispatch(&ctx, invocation, op, args);
             }
-            if matches!(op.as_str(), "raycast3D" | "boxCast2D" | "capsuleCast2D") {
+            if matches!(op.as_str(), "colliderDistanceRef2D" | "colliderDistance2D") {
+                use crate::physics_2d::distance;
+                let active = valid_invocation(current.borrow().as_ref(), token).is_some();
+                return if op == "colliderDistanceRef2D" { distance::reference(&raycast_scope, &ctx, a.0.filter(|_| active)) }
+                    else { distance::query(&raycast_scope, &ctx, a.0.filter(|_| active), b.0) };
+            }
+            if op == "overlapCapsule2D" {
+                let Some(entity) = valid_invocation(current.borrow().as_ref(), token).map(|invocation| invocation.entity)
+                    else { return Ok(rquickjs::Array::new(ctx.clone())?.into_value()); };
+                let request = a.0.unwrap_or_else(|| Value::new_undefined(ctx.clone()));
+                return crate::physics_2d::dispatch_capsule_overlap(&raycast_scope, &ctx, request, entity);
+            }
+            if matches!(op.as_str(), "raycast3D" | "boxCast2D" | "capsuleCast2D" | "overlapPoint2D") {
                 let capsule = op == "capsuleCast2D";
                 let Some(entity) = valid_invocation(current.borrow().as_ref(), token).map(|invocation| invocation.entity) else {
                     if capsule { return Ok(Value::new_null(ctx.clone())); }
@@ -35,6 +66,7 @@ impl HostBridge {
                 };
                 let request = a.0.unwrap_or_else(|| Value::new_undefined(ctx.clone()));
                 return if op == "raycast3D" { raycast_scope.dispatch(&ctx, request, entity) }
+                    else if op == "overlapPoint2D" { crate::physics_2d::dispatch_overlap(&raycast_scope, &ctx, request, entity) }
                     else { crate::physics_2d::dispatch(&raycast_scope, &ctx, request, entity, capsule) };
             }
             if let Some(op) = op.strip_prefix("audio.") {
@@ -89,10 +121,6 @@ impl HostBridge {
         ctx.globals().prop("ME", Property::from(global.clone()))?;
         ctx.globals().prop("me", Property::from(global))?;
         Ok(Persistent::save(ctx, bridge))
-    }
-
-    pub(crate) fn with_raycast<R>(&self, world: &World, adapter: &dyn ScriptHostAdapter, run: impl FnOnce() -> R) -> R {
-        self.raycast_scope.run(world, adapter, run)
     }
 }
 

@@ -10,12 +10,14 @@ mod emission;
 mod noise;
 mod simulation;
 mod runtime;
+mod script_emit;
 mod sub_emitters;
 mod config_3d;
 mod simulation_3d;
 mod runtime_3d;
 
 pub use simulation::*;
+pub use script_emit::{MAX_PARTICLE_SCRIPT_EMIT_REQUESTS_2D, ParticleBirthSource2D, ParticleScriptEmitResult2D, ParticleScriptEmitTarget2D, ParticleStepBirth2D, ParticleStepEmitter2D, begin_particle_script_emit_session_2d, check_particle_script_emit_2d, commit_particle_script_emit_2d, invalidate_particle_script_emit_target_2d};
 pub use noise::ParticleNoise2D;
 pub use sub_emitters::*;
 pub use runtime::{ParticlePlugin2D, ParticleRuntime2D, initialize_particle_simulation_2d, particle_fixed_update_2d, reset_particle_simulation_2d};
@@ -26,7 +28,7 @@ pub use runtime::sync_particle_simulation_2d;
 pub use runtime_3d::sync_particle_simulation_3d;
 
 pub use config::{
-    ParticleBlendMode, ParticleBurst, ParticleColorKey, ParticleLightMode2D, ParticleSeed, ParticleShape,
+    ParticleBlendMode, ParticleBurst, ParticleColorKey, ParticleLightMode2D, ParticleRingBuffer2D, ParticleSeed, ParticleShape,
     ParticleSimulationSpace, ParticleSizeKey, ParticleSortMode, ParticleSystem2D,
     ParticleValidationError, ParticleValidationReason, SerializedParticleSystem2D,
     sample_color_gradient, sample_size_curve,
