@@ -1,5 +1,6 @@
 use crate::{CanvasControlCommand, CanvasGroupState, CanvasGroupWrite, CanvasValueChange, ScriptImageFillPatch, ScriptImageFillState};
 use crate::runtime_api::{ScriptBodyMotion2D, ScriptFixedJoint2D, ScriptHingeJoint2D, ScriptRuntimeCommand};
+
 use crate::{ScriptPhysicsEvent3D, ScriptPhysicsEventCursor3D, ScriptRayHit3D, ScriptRayQuery3D, ScriptFixedJoint3D, ScriptHingeJoint3D};
 use me_ecs::{Entity, World};
 #[cfg(not(target_arch = "wasm32"))]
@@ -32,6 +33,18 @@ pub(crate) mod web_dispatch;
 
 pub(crate) const MAX_TEXT_BYTES: usize = 16 * 1024;
 pub(crate) const LOGS_PER_FRAME: usize = 64;
+
+fn point_velocity_space(op: &str) -> Option<bool> {
+    match op {
+        "getBodyPointVelocity2D" => Some(false),
+        "getBodyRelativePointVelocity2D" => Some(true),
+        _ => None,
+    }
+}
+
+fn point_velocity(scope: &crate::physics_3d::RaycastScope, entity: Entity, point: [f32; 2], local: bool) -> Option<[f32; 2]> {
+    scope.read(|world, adapter| adapter.get_body_point_velocity_2d(world, entity, point, local)).flatten()
+}
 
 #[cfg(not(target_arch = "wasm32"))]
 mod bridge;
@@ -94,6 +107,7 @@ pub trait ScriptHostAdapter {
     fn set_sprite_color(&self, _world: &mut World, _entity: Entity, _rgba: [f32; 4]) {}
 
     fn get_body_motion_2d(&self, _world: &World, _entity: Entity) -> Option<ScriptBodyMotion2D> { None }
+    fn get_body_point_velocity_2d(&self, _world: &World, _entity: Entity, _point: [f32; 2], _local: bool) -> Option<[f32; 2]> { None }
     fn box_cast_2d(&self, _world: &World, _query: crate::ScriptBoxCastQuery2D) -> Option<crate::ScriptBoxCastHit2D> { None }
     fn overlap_capsule_2d(&self, _world: &World, _query: crate::ScriptCapsuleOverlapQuery2D) -> Vec<crate::ScriptCapsuleOverlapHit2D> { Vec::new() }
     fn get_contacts_2d(&self, _world: &World, _entity: Entity, _query: crate::ScriptContactQuery2D) -> Vec<crate::ScriptContactPoint2D> { Vec::new() }
