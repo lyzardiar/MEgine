@@ -100,7 +100,7 @@ impl CanvasFrame {
                 let is_handle = scrollbars.handles.contains_key(&entity);
                 let independent_raycast_target = !is_handle && (is_input || crate::canvas_standard_controls::interactable(world, entity).is_some()
                     || world.get::<UiText>(entity).is_some_and(|text| text.raycast_target));
-                let image_raycast_target = !is_handle && image.is_some_and(|image| image.raycast_target);
+                let image_raycast_target = !is_handle && image.map_or_else(|| world.get::<me_scene::UiRawImage>(entity).is_some_and(|raw| raw.raycast_target), |image| image.raycast_target);
                 let receiver_group = receiver.and_then(|entity| self.group_states.get(&entity)).copied().unwrap_or_default();
                 let receiver_interactable = receiver.and_then(|entity| crate::canvas_group::own_interactable(world, entity))
                     .map(|enabled| enabled && receiver_group.effective_interactable);

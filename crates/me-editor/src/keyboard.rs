@@ -164,6 +164,12 @@ impl EditorInputController {
             return;
         }
         if pressed && state.active_modal == ActiveModal::None {
+            if !repeat && let Some(code @ (KeyCode::Escape | KeyCode::Enter)) = code
+                && crate::inspector_raw_image::finish_tint(state, app, code == KeyCode::Enter) {
+                if matches!(self.active_drag, Some(crate::controls::ActiveDrag::Slider { ref id, .. }) if id.starts_with("Slider_Color")) { self.active_drag = None; }
+                self.editor_shortcut_keys.insert(code);
+                return;
+            }
             use crate::inspector_panel::line_renderer_2d as line;
             if let Some(code) = code && line::key(state, app, code, ctrl || modifiers.super_key, shift, alt, repeat) {
                 self.editor_shortcut_keys.insert(code);
@@ -265,8 +271,10 @@ impl EditorInputController {
             && crate::inspector_standard_control_actions::scrollbar_picker_key(code, state, app) { return; }
         if pressed && !repeat && !ctrl && !alt && !shift && !self.modifiers.super_key() && matches!(code, Some(KeyCode::Enter | KeyCode::NumpadEnter | KeyCode::Space))
             && state.focus_panel == FocusPanel::Inspector && state.focused_input == FocusedInput::None && state.open_menu == OpenMenu::None
-            && let Some(id) = state.canvas_controls.focus.clone().filter(|id| crate::inspector_event_trigger::tab_control(id))
-            && crate::inspector_event_trigger::command(&id, state, app) { return; }
+            && let Some(id) = state.canvas_controls.focus.clone().filter(|id| crate::inspector_event_trigger::tab_control(id) || crate::inspector_raw_image::tab_control(id))
+            && (crate::inspector_event_trigger::command(&id, state, app)
+                || crate::inspector_raw_image::tab_control(&id) && (crate::inspector_2d_actions::handle_command(&id, state, app)
+                    || crate::inspector_actions::handle_inspector_command(&id, state, app, None))) { return; }
         if pressed && !ctrl && !alt && !self.modifiers.super_key() && !(shift && code == Some(KeyCode::Space))
             && state.active_modal == ActiveModal::None && let Some(code) = code
             && (crate::inspector_panel::prefab::variant_asset::key(code, shift, repeat, state, app)
@@ -596,6 +604,7 @@ impl EditorInputController {
         if state.focused_input == FocusedInput::FrameDebugGraphSearch { return frame_debugger_graph::search_key(Some(KeyCode::Escape), state); }
         if state.focused_input == FocusedInput::FrameDebugSearch { return frame_debugger::search_key(Some(KeyCode::Escape), state); }
         if state.focus_panel == FocusPanel::FrameDebugger && frame_debugger::key(KeyCode::Escape, state, self.modifiers.control_key(), self.modifiers.shift_key(), self.modifiers.alt_key()) { return true; }
+        if crate::inspector_raw_image::cancel(state) { return true; }
         if self.cancel_sprite_asset_drag(state) { return true; }
         if state.focused_input != FocusedInput::None {
             crate::inspector_components::physics_3d::cancel_field(state);

@@ -96,6 +96,8 @@ use std::collections::HashMap;
 
 #[derive(Debug, thiserror::Error)]
 pub enum TxError {
+    #[error("Invalid Raw Image: {0}")]
+    InvalidRawImage(&'static str),
     #[error("entity {0} does not exist or was despawned")]
     UnknownEntity(u64),
     #[error("cannot edit transient scene entity {0}")]

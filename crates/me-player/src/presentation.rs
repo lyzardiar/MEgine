@@ -160,6 +160,7 @@ impl Presentation {
             }
         }
         CanvasInlineSpriteAssets::sync(world, renderer, assets, project, None);
+        me_ui_bridge::CanvasRawImageAssets::sync(world, renderer, project);
         CanvasMaskAssets::sync(world, renderer, assets, project);
         me_ui_bridge::canvas_sprite_swap::CanvasSpriteSwapAssets::sync(world, renderer, assets, project, None);
         particles::preflight(world, renderer, assets, project)?;
@@ -360,6 +361,7 @@ impl Presentation {
     pub(crate) fn sync_canvas_mask_assets(&mut self, app: &mut App) -> bool {
         // Inline and state Sprites change paint only. The return value requests a mask layout rebuild.
         CanvasInlineSpriteAssets::sync(&mut app.world, &mut self.renderer, &mut self.assets, &self.project, None);
+        me_ui_bridge::CanvasRawImageAssets::sync(&mut app.world, &mut self.renderer, &self.project);
         let masks_changed = CanvasMaskAssets::sync(&mut app.world, &mut self.renderer, &mut self.assets, &self.project);
         me_ui_bridge::canvas_sprite_swap::CanvasSpriteSwapAssets::sync(&mut app.world, &mut self.renderer, &mut self.assets, &self.project, None);
         masks_changed

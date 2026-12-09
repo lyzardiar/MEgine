@@ -75,6 +75,7 @@ const TEXT: &str = "Status_CounterText";
 const CRATE: &str = "Sprite_Crate";
 
 pub(crate) fn run_if_requested(args: &[String]) -> bool {
+    if raw_image::dispatch(args) { return true; }
     if event_trigger::dispatch(args) { return true; }
     if drag_drop::dispatch(args) { return true; }
     if skinning_2d_swap::dispatch(args) { return true; }
@@ -230,6 +231,8 @@ pub(crate) fn run_if_requested(args: &[String]) -> bool {
     verify(Path::new(output)).expect("Canvas editor verification");
     true
 }
+
+mod raw_image;
 
 fn verify(output: &Path) -> Result<(), Box<dyn std::error::Error>> {
     let root = std::env::current_dir()?;
