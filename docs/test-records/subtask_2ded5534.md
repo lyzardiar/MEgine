@@ -14,10 +14,11 @@
 - `git diff --cached --check` 退出 0。`git diff --cached --name-status -- docs` 只列出本单的记录。
 - `cargo check -p me-physics --message-format=short` 退出 0，增量检查用时 16.17 秒。
 - 首轮 `cargo test -q -p me-physics relative_joint` 退出 1，10 通过、5 失败。Rapier 默认角积分为 `n * atan(ωh/n)`，RJ-01 首步角误差为 `0.00986594 rad`。修复按受角驱动的刚体估算 Rapier 子步需求，每步上限 256，碰撞求解结束后恢复此前配置。关节冲量仍按固定步只求一次。
-- 复测命令 `cargo test -q -p me-physics -- relative_joint joints2d` 已进入受管队列。
-- 临时验证产物路径无。单包检查判定取命令退出码和 Cargo 测试摘要。
+- 候选 `df8b906a65de2a1d4ec854316ead2afc6f0f0da2` 执行 `cargo test -q -p me-physics -- relative_joint joints2d` 退出 0，22 通过、0 失败。其中相对关节 15 项，现有 2D 关节 7 项。
+- 同一测试二进制执行 `--quiet one_way surface_effector` 退出 0，24 通过、0 失败。二进制位于共享 `target/debug/build/me-physics/fb4439f6e2d7e833/out/me_physics-fb4439f6e2d7e833.exe`，SHA-256 为 `08975a0ce32ec76a176800c0f206448197ff404102b849020ec0665a42186bd3`。
 
 ## 待批次验证
 
 - 在同候选中运行 RJ-03 作者事务、RJ-05 Play／Stop、RJ-08 旧档和 RJ-09 生产 Cook。Editor 与 Player 用同夹具逐步复核。
 - 场景及 Prefab 层须在加载、实例展开及撤销时解析稳定 ID。承载可叠加场景的场景入口须注册 `RelativeJointSceneFilter2D(pub fn(&World, Entity, Entity) -> bool)`，用 `SceneInstance.generation` 校验跨场景引用。相对关节收到跨场景判定时保留原引用并报告 `CrossScene`，丢失引用也只能绑定回同场景目标。集成批次须覆盖该入口及相邻关节的接触、触发与 CCD。
+- 角积分子步上限限制极端角速度下的求解开销。高速转动和大型相连碰撞岛的耗时留待集成批次观测。
