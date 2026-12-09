@@ -166,7 +166,7 @@ impl CanvasFrame {
     pub(crate) fn scrollbar_contains(&self, status: CanvasScrollbarStatus, point: crate::CanvasLocalPoint) -> bool {
         let Some(node) = self.node(status.receiver.entity) else { return false; };
         node.group_accepts_pointer() && point.in_view && point.in_frustum && point.in_rect && point.in_clip && status.track_rect.contains(point.local.into())
-            && self.clips.contains(node.clip_chain, point.plane.into())
+            && self.clips.contains_at(node.clip_chain, point.plane.into(), point.target)
     }
 }
 
