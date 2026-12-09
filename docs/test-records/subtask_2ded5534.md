@@ -9,8 +9,9 @@
 
 ## 定向验证
 
-- `crates/me-physics/src/world2d/relative_joint/tests.rs` 覆盖 RJ-01～07 的求解。包含旋转运动学目标、自动捕获计算、环绕、独立限幅、半步长、禁用／移除、恢复、双动态反冲、锁转和偏心施力。补充检查稳定 ID 顺序、跨场景筛选、固体过滤与传感器、数值归一和睡眠。
+- `crates/me-physics/src/world2d/relative_joint/tests.rs` 覆盖 RJ-01～07 的求解。包含旋转运动学目标、自动捕获计算、环绕、独立限幅、半步长、禁用／移除、恢复、双动态反冲、锁转和偏心施力。补充检查稳定 ID 顺序、跨场景筛选、固体过滤与传感器、数值归一、线驱动非法时的角驱动和睡眠。
 - 对四个新增 Rust 文件逐个执行 `rustfmt --edition 2024 --config skip_children=true --emit stdout <文件>`。语法解析全部退出 0，输出回显已丢弃，源文件无格式改写。
+- `git diff --cached --check` 退出 0。`git diff --cached --name-status -- docs` 只列出本单的记录。
 - 命令 `cargo check -p me-physics --message-format=short` 和 `cargo test -q -p me-physics relative_joint` 已提交受管队列，等待命令退出码。
 - 临时验证产物路径无。单包检查判定取命令退出码和 Cargo 测试摘要。
 

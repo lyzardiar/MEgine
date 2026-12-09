@@ -411,12 +411,27 @@ fn relative_joint_defensive_normalization_reports_once() {
 }
 
 #[test]
+fn relative_joint_nonfinite_linear_goal_still_applies_angular_drive() {
+    let mut app = app(H);
+    let a = body(&mut app, A_ID, Vec2::ZERO, 0.0, BodyKind::Dynamic);
+    let b = app.world.spawn((SceneRecordId(B_ID), transform(Vec2::X * f32::MAX, 0.0),
+        RigidBody2D { kind: BodyKind::Fixed, ..Default::default() })).id();
+    app.world.entity_mut(a).insert(joint(binding(b), [f32::MAX, 0.0], 90.0));
+    app.tick_fixed_once();
+    let r = report(&app, a);
+    assert_eq!(r.diagnostics, [RelativeJointDiagnostic2D::InvalidLinearDrive]);
+    motion(r.owner_body.unwrap(), Vec2::ZERO, PI / 4.0, Vec2::ZERO, 16.0 * PI);
+    impulse(r, Vec2::ZERO, 16.0 * PI);
+}
+
+#[test]
 fn relative_joint_zero_impulse_keeps_sleep_and_zero_step_preserves_report() {
     let mut app = app(H);
     let a = body(&mut app, A_ID, Vec2::ZERO, 0.0, BodyKind::Dynamic);
     app.world.get_mut::<RigidBody2D>(a).unwrap().can_sleep = true;
     app.world.entity_mut(a).insert(joint(RelativeBodyBinding2D::World, [0.0; 2], 0.0));
     sync_bodies_and_colliders_2d(&mut app.world);
+    app.tick_fixed_once();
     assert!(app.world.resource_mut::<PhysicsWorld2D>().set_probe_body_motion(a, Vec2::ZERO, 0.0, true));
     app.tick_fixed_once();
     let handle = physics(&app).body_handle(a).unwrap();
@@ -425,7 +440,7 @@ fn relative_joint_zero_impulse_keeps_sleep_and_zero_step_preserves_report() {
     app.world.get_mut::<RelativeJoint2D>(a).unwrap().linear_offset = [1.0, 0.0];
     sync_bodies_and_colliders_2d(&mut app.world);
     assert_eq!(report(&app, a).settings.linear_offset, [0.0; 2]);
-    assert_eq!(report(&app, a).fixed_step, 1);
+    assert_eq!(report(&app, a).fixed_step, 2);
     app.tick_fixed_once();
     assert!(!physics(&app).rigid_body_set[handle].is_sleeping());
     impulse(report(&app, a), Vec2::X * 48.0, 0.0);
