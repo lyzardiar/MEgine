@@ -86,8 +86,8 @@ fn point_velocity_binding_follows_publication() {
     world.get_mut::<SceneActive>(parent).unwrap().0 = true;
     sync_bodies_and_colliders_2d(world);
     expect(world, entity, Some(Vec2::new(3.0, -4.0)));
-    world.despawn(entity);
-    let replacement = spawn(world, RigidBody2D { linear_velocity: [9.0, 1.0], ..body });
+    let replacement = world.despawn_no_free(entity).unwrap();
+    world.spawn_at(replacement, RigidBody2D { linear_velocity: [9.0, 1.0], ..body }).unwrap();
     assert_eq!(replacement.index(), entity.index());
     assert_ne!(replacement, entity);
     expect(world, replacement, None);
