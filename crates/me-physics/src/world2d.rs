@@ -14,6 +14,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
 mod area_force;
+mod collider_distance2d;
 mod constant_force;
 mod composite;
 #[cfg(test)]
@@ -31,6 +32,7 @@ mod surface_effector;
 use joints::JointState;
 use composite::CompositeState;
 pub use composite::{CompositeIssue2D, CompositeMemberStatus2D, CompositeSnapshot2D};
+pub use collider_distance2d::{ColliderDistance2D, ColliderDistanceRef2D};
 use display::{BodyDisplayHistory, with_solver_config};
 pub use display::{BodyDisplayPose2D, BodyDisplaySample2D, PhysicsStepEvents2D, refresh_display_bindings};
 pub use edge::{EdgeColliderDiagnostic2D, EdgeColliderIssue2D};
@@ -106,6 +108,7 @@ pub struct PhysicsWorld2D {
     entity_to_body: HashMap<Entity, BodyBinding>,
     body_to_entity: HashMap<RigidBodyHandle, Entity>,
     entity_to_colliders: HashMap<Entity, BTreeMap<ColliderSlot, ColliderBinding>>,
+    distance_session: Option<std::num::NonZeroU64>,
     pub(crate) collider_to_entity: HashMap<ColliderHandle, ColliderOwner>,
     pub(crate) polygon_colliders: HashMap<ColliderHandle, Arc<PolygonGeometry>>,
     pub(crate) edge_colliders: HashMap<ColliderHandle, Arc<edge::EdgeGeometry>>,
@@ -150,6 +153,7 @@ impl Default for PhysicsWorld2D {
             entity_to_body: HashMap::new(),
             body_to_entity: HashMap::new(),
             entity_to_colliders: HashMap::new(),
+            distance_session: None,
             collider_to_entity: HashMap::new(),
             polygon_colliders: HashMap::new(),
             edge_colliders: HashMap::new(),

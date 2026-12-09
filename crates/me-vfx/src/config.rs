@@ -102,6 +102,8 @@ pub struct ParticleSystem2D {
     pub play_on_awake: bool,
     pub duration: f64,
     pub looping: bool,
+    #[serde(skip_serializing_if = "is_false")]
+    pub prewarm: bool,
     pub rate_per_second: f64,
     pub bursts: Vec<ParticleBurst>,
     pub max_particles: u32,
@@ -151,6 +153,7 @@ impl Default for ParticleSystem2D {
             play_on_awake: true,
             duration: 5.0,
             looping: true,
+            prewarm: false,
             rate_per_second: 10.0,
             bursts: Vec::new(),
             max_particles: 256,

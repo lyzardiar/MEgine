@@ -4,7 +4,7 @@
 
 对照 Unity `Collider2D.Distance`／`Physics2D.Distance` 和 `ColliderDistance2D`。A 为第一参数，B 为第二参数。`point_a`、`point_b` 分别属于 A、B，距离为世界 XY 单位。正值表示分离，零表示相切，负值表示穿透。`is_valid` 决定其余结果能否使用，`is_overlapped` 仅在有效且距离为负时为真。法线按 Unity 的 B 指向 A 约定定向，穿透和相切的精确定义见第 2 节。 [Unity Distance](https://docs.unity3d.com/2022.3/Documentation/ScriptReference/Physics2D.Distance.html) · [Unity ColliderDistance2D](https://docs.unity3d.com/2022.3/Documentation/ScriptReference/ColliderDistance2D.html) · [Unity normal](https://docs.unity3d.com/2022.3/Documentation/ScriptReference/ColliderDistance2D-normal.html)
 
-首版提供 `me_physics` 原生只读接口。`ColliderDistanceRef2D` 为不透明运行时引用，由查询世界按实体的 `Single` 槽发放，保留完整实体代数、槽位发布代及物理世界会话身份。脚本绑定、编辑器面板和场景序列化留待后续任务。
+首版提供 `me_physics` 原生只读接口。`ColliderDistanceRef2D` 为不透明运行时引用，由查询世界按实体的 `Single` 槽发放，保留完整实体代数、槽位发布代及物理世界会话身份。
 
 ```rust
 impl PhysicsWorld2D {
@@ -21,6 +21,8 @@ pub struct ColliderDistance2D {
     pub distance: f32,
 }
 ```
+
+在运行时脚本回调内，通过 `ctx` 或 `ME` 调用 `colliderDistanceRef2D(entity)` 获取引用。没有已发布且受支持的碰撞体时返回 `null`。用 `colliderDistance2D(a, b)` 返回只读的 `{ isValid, isOverlapped, pointA, pointB, normal, distance }`，点和法线为只读二维向量。脚本引用遵循第 3 节的生命周期，可以保留到后续回调。
 
 | 已发布几何 | 首版行为 |
 | --- | --- |

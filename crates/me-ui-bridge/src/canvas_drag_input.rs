@@ -234,6 +234,7 @@ impl CanvasRuntime {
     }
 
     pub fn route_wheel(&mut self, world: &mut World, sample: CanvasWheelSample) -> CanvasWheelResult {
+        self.refresh_sibling_order(world);
         let boundary = self.begin_trigger_input();
         self.tooltip_require_move();
         let id = sample.pointer_id;
@@ -248,6 +249,7 @@ impl CanvasRuntime {
         if active { self.drag_drop.update(&self.frame, world, id, Some(sample.position), false, true); }
         result.consumed |= pending || active;
         self.finish_trigger_boundary(world, boundary);
+        result.layout_changed |= self.refresh_sibling_order(world);
         result
     }
 }

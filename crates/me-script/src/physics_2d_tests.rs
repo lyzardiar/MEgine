@@ -97,7 +97,67 @@ fn capsule_cast_2d_sdk_requires_the_axis_on_the_shared_host_api() {
     let (host, _) = host.split_once("export interface ScriptContext extends ScriptHostApi {").unwrap();
     assert!(sdk.contains("export type CapsuleAxis2D = \"horizontal\" | \"vertical\";"));
     assert!(host.contains("capsuleCast2D(origin: Readonly<ScriptVec2>, size: Readonly<ScriptVec2>, axis: CapsuleAxis2D, angleDegrees: number, direction: Readonly<ScriptVec2>, maxDistance: number, options?: ScriptBoxCastOptions2D): ScriptBoxCastHit2D | null;"));
-    assert!(sdk.contains("const ME: ScriptHostApi;"));
+    assert!(sdk.contains("const ME: ScriptGlobalHostApi;"));
+}
+
+struct DistanceAdapter;
+
+impl ScriptHostAdapter for DistanceAdapter {
+    fn collider_distance_ref_2d(&self, world: &World, entity: Entity) -> Option<ScriptColliderDistanceRef2D> {
+        world.get_entity(entity).ok().map(|_| ScriptColliderDistanceRef2D::new(entity))
+    }
+
+    fn collider_distance_2d(&self, world: &World, a: &ScriptColliderDistanceRef2D, b: &ScriptColliderDistanceRef2D) -> ScriptColliderDistance2D {
+        let (Some(&a), Some(&b)) = (a.downcast_ref::<Entity>(), b.downcast_ref::<Entity>()) else { return Default::default(); };
+        let Some(&TestPhysicsSnapshot(target)) = world.get_resource::<TestPhysicsSnapshot>() else { return Default::default(); };
+        if a == b || world.get_entity(a).is_err() || world.get_entity(b).is_err() { return Default::default(); }
+        let (point_a, point_b, normal) = if b == target { ([1.0, 0.0], [3.0, 0.0], [-1.0, 0.0]) } else { ([3.0, 0.0], [1.0, 0.0], [1.0, 0.0]) };
+        ScriptColliderDistance2D { is_valid: true, is_overlapped: false, point_a, point_b, normal, distance: 2.0 }
+    }
+
+    fn entity_name<'w>(&self, world: &'w World, entity: Entity) -> Option<&'w str> { Some(world.get::<TestScene>(entity)?.name) }
+}
+
+#[test]
+fn collider_distance_2d_ctx_and_me_reuse_frozen_opaque_references() {
+    let project = Project::new();
+    project.write("assets/distance.js", r#"
+        let a, b;
+        function invalid(hit) {
+            return hit.isValid === false && hit.isOverlapped === false && Object.is(hit.distance, 0) &&
+                [hit.pointA, hit.pointB, hit.normal].every(v => v.join() === '0,0');
+        }
+        export default { onCanvasClick(ctx, count) {
+            if (count === 1) {
+                a = ctx.colliderDistanceRef2D();
+                b = ME.colliderDistanceRef2D(ctx.findEntityByName('target'));
+                if (!a || !b || ![a,b].every(Object.isFrozen) || ctx.colliderDistanceRef2D({}) !== null)
+                    throw Error('reference issuance');
+                for (const api of [ctx, ME]) {
+                    const hit = api.colliderDistance2D(a, b);
+                    const reverse = api.colliderDistance2D(b, a);
+                    if (!hit.isValid || hit.isOverlapped || hit.distance !== 2 || hit.pointA.join() !== '1,0' ||
+                        hit.pointB.join() !== '3,0' || hit.normal.join() !== '-1,0' ||
+                        ![hit, hit.pointA, hit.pointB, hit.normal].every(Object.isFrozen) ||
+                        reverse.pointA.join() !== '3,0' || reverse.pointB.join() !== '1,0' || reverse.normal.join() !== '1,0' ||
+                        !invalid(api.colliderDistance2D({}, b)) || !invalid(api.colliderDistance2D(a, a)))
+                        throw Error('distance result');
+                }
+            } else if (count === 2) {
+                if (!ME.colliderDistance2D(a, b).isValid) throw Error('reference did not survive callback');
+            } else if (!invalid(ctx.colliderDistance2D(a, b))) throw Error('stale reference');
+            ctx.log.info('distance callback ' + count);
+        } };
+    "#);
+    let mut app = app();
+    let owner = app.world.spawn((LocalTransform::IDENTITY, ScriptComponents::from_slots(vec![slot(1, "assets/distance.js")], 2))).id();
+    let target = app.world.spawn(TestScene::new("target", 1)).id();
+    app.world.insert_resource(TestPhysicsSnapshot(target));
+    begin_play_session(&mut app.world, ScriptSessionOptions::editor(project.root(), None).with_adapter(DistanceAdapter)).unwrap();
+    for count in 1..=2 { call_canvas_entity_click(&mut app.world, owner, count); }
+    assert!(app.world.despawn(target));
+    call_canvas_entity_click(&mut app.world, owner, 3);
+    assert_eq!(trace(&mut app.world), ["distance callback 1", "distance callback 2", "distance callback 3"]);
 }
 
 #[test]
