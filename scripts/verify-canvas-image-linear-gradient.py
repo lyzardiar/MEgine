@@ -176,6 +176,34 @@ def compare_images(left, right, roi, transparent, reference_roi=None, **labels):
     return compare(samples, roi, transparent, **labels)
 
 
+def verify_scene_pair(base, frames, size, probes):
+    images = {route: read_image(base, path) for route, path in frames.items()}
+    if any(image.size != tuple(size) for image in images.values()):
+        raise ValueError("Scene parity capture dimensions differ from the fixture")
+    if len(probes) != 8 or any(probe["roi"][2:] != [4, 4] for probe in probes):
+        raise ValueError("Scene parity requires eight 4×4 probes")
+
+    foreground = {route: image.convert("RGB") for route, image in images.items()}
+    results = []
+    for probe in probes:
+        roi, truth = prepare_probe(probe, base, size, False)
+        x, y, width, height = roi
+        guard = (x - 1, y - 1, x + width + 1, y + height + 1)
+        observed, comparisons = {}, {}
+        for route, image in images.items():
+            bounds = foreground[route].crop(guard).getbbox()
+            observed[route] = ([guard[0] + bounds[0], guard[1] + bounds[1], bounds[2] - bounds[0], bounds[3] - bounds[1]]
+                               if bounds else None)
+            samples = ((actual, expected, limit) for actual, (expected, limit) in zip(pixels(image, roi), truth))
+            comparisons[f"{route}_vs_truth"] = compare(samples, roi, False)
+        comparisons["scene_vs_game"] = compare_images(images["scene"], images["editor_source"], roi, False)
+        results.append({"name": probe["name"], "roi": roi, "observed_rois": observed,
+                        "truth_rgba8_row_major": [rgba for rgba, _ in truth], "comparisons": comparisons,
+                        "pass": all(bounds == list(roi) for bounds in observed.values())
+                        and all(row["over_limit_pixels"] == 0 for row in comparisons.values())})
+    return results
+
+
 def verify(manifest, base):
     results = []
     frames = manifest["frames"]

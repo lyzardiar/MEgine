@@ -1,9 +1,41 @@
 use super::{Editor, Result, require};
-use me_gpu::{GpuDevice, GpuDeviceConfig, wgpu};
+use me_gpu::{GpuDevice, GpuDeviceConfig, OffscreenCaptureTarget, wgpu};
 use me_render::{CanvasDraw, EditorOverlayRenderer, FrameDebugCaptureInput, FrameDebugOverlay, FrameDebugTarget, SceneRenderer};
-use std::sync::Arc;
+use me_ui::{UiRect, UiTree};
+use std::{path::Path, sync::Arc};
 
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
+
+pub(super) struct WindowCapture<'a> {
+    gpu: Arc<GpuDevice>,
+    compositor: crate::compositor::EditorCompositor,
+    target: OffscreenCaptureTarget,
+    output: &'a Path,
+}
+
+impl<'a> WindowCapture<'a> {
+    pub(super) fn new(output: &'a Path) -> Result<Self> {
+        let gpu = GpuDevice::new_headless(GpuDeviceConfig::default())?;
+        let [width, height] = super::narrow::WINDOW_SIZE;
+        let target = OffscreenCaptureTarget::try_new(&gpu, width, height)?;
+        let compositor = crate::compositor::EditorCompositor::new(gpu.clone(), target.format);
+        Ok(Self { gpu, compositor, target, output })
+    }
+
+    pub(super) fn save(&mut self, editor: &mut Editor, tree: &UiTree, viewport: UiRect, file: &str) -> Result {
+        let paint = self.compositor.collect_ui_paint(tree);
+        let slot = paint.viewports.iter().find(|slot| slot.view_id == 0).ok_or("Scene missing from window paint")?;
+        require(slot.rect == viewport, format!("Scene paint slot {:?} differs from UI layout {viewport:?}", slot.rect))?;
+        let (scene, _, _) = self.compositor.prepare_views(&mut editor.app, &mut editor.state, &paint);
+        let (scene, width, height) = scene.ok_or("Scene missing from prepared window views")?;
+        self.compositor.render_frame(&[(0, &scene, width, height)], crate::overlay_cfg(&editor.app, &editor.state), false,
+            &paint, &self.target.view, super::narrow::WINDOW_SIZE);
+        let pixels = self.target.readback_rgba8(&self.gpu)?;
+        image::save_buffer(self.output.join(file), &pixels, self.target.width, self.target.height, image::ColorType::Rgba8)?;
+        println!("{file} · 880×640 · Scene {viewport:?}");
+        Ok(())
+    }
+}
 
 pub(super) struct Capture {
     gpu: Arc<GpuDevice>,
