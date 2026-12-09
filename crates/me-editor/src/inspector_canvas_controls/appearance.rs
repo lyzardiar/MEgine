@@ -143,15 +143,31 @@ pub(crate) fn attach_tooltip(tree: &mut UiTree, root: UiNodeId, app: &App, state
     let trigger = state.canvas_nav.drop_slot.filter(|_| state.hier_drag_entity.is_some()).unwrap_or(id);
     let anchor = trigger.starts_with("EntityRow_").then(|| crate::workspace::find_rect(tree, &format!("{trigger}::UiMaskBadge"))).flatten();
     let Some(anchor) = anchor.or_else(|| crate::workspace::find_rect(tree, trigger)) else { return false; };
-    if crate::inspector_event_trigger::is_control(trigger) && let Some(body) = crate::workspace::find_rect(tree, "InspectorBody")
-        && (anchor.y + anchor.height <= body.y || anchor.y >= body.y + body.height) { return false; }
     let event_trigger = crate::inspector_event_trigger::is_control(trigger);
-    let width = (kit::measure(&tip, 11.0, FontKind::Sans) + if event_trigger { 17.0 } else { 14.0 }).clamp(20.0, (w - 8.0).max(20.0));
+    let inspector = event_trigger.then(|| crate::workspace::find_rect(tree, "InspectorBody")).flatten();
+    if inspector.is_some_and(|body| anchor.y + anchor.height <= body.y || anchor.y >= body.y + body.height) { return false; }
+    let sidebar = inspector.and_then(|body| {
+        let left = body.x - 8.0;
+        let right = w - body.x - body.width - 8.0;
+        let (width, on_left) = if left >= right { (left, true) } else { (right, false) };
+        (width >= 120.0).then_some((width, on_left, body))
+    });
+    let max_width = sidebar.map_or(w - 8.0, |(width, _, _)| width);
+    let width = (kit::measure(&tip, 11.0, FontKind::Sans) + if event_trigger { 17.0 } else { 14.0 }).clamp(20.0, max_width.max(20.0));
     let wrap = trigger.starts_with("Slot_Scrollbar") || crate::inspector_canvas_sprite_swap::tab_control(trigger) || event_trigger;
     let tip = if wrap { crate::inspector_standard_controls::scrollbar::wrap(&tip, width - 14.0) } else { tip };
     let height = if wrap { (tip.lines().count() as f32 * 16.0 + 6.0).max(22.0) } else { 22.0 };
     let x = anchor.x.clamp(4.0, (w - width - 4.0).max(4.0));
-    let y = if anchor.y + anchor.height + height + 4.0 < h { anchor.y + anchor.height + 3.0 } else { (anchor.y - height - 3.0).max(0.0) };
+    let (x, y) = if let Some((_, on_left, body)) = sidebar {
+        let x = if on_left { body.x - width - 4.0 } else { body.x + body.width + 4.0 };
+        (x, (anchor.y + (anchor.height - height) * 0.5).clamp(4.0, (h - height - 4.0).max(4.0)))
+    } else if let Some(body) = inspector {
+        let y = body.y - height - 4.0;
+        if y < 0.0 { return false; }
+        (x, y)
+    } else {
+        (x, if anchor.y + anchor.height + height + 4.0 < h { anchor.y + anchor.height + 3.0 } else { (anchor.y - height - 3.0).max(0.0) })
+    };
     let node = kit::text(tree, "CanvasControls::Tooltip", &tip, 11.0, pk::HI, FontKind::Sans, Some(width));
     tree.set_style(node, UiStyle { absolute_pos: Some([x, y]), popup: true, hit_test_transparent: event_trigger, height: Some(height), ellipsis: !wrap, padding: 5.0, fill_color: pk::INPUT,
         border_color: pk::INPUT_BORDER, border_width: 1.0, corner_radius: 4.0, ..tree.get(node).unwrap().style });

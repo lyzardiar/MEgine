@@ -101,6 +101,7 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
     if !expanded { return; }
     let width = widgets::inspector_available_width(tree, parent);
     let wide = width >= 500.0;
+    let narrow_caption_width = ["Target", "Slot", "Method"].into_iter().map(|field| kit::measure(field, 11.0, FontKind::Sans)).fold(0.0_f32, f32::max).ceil() + 6.0;
     let body = widgets::section_body(tree, "EventTriggerBody");
     tree.add_child(parent, body);
     widgets::compact_inspector_section(tree, body, width);
@@ -137,7 +138,8 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
                 let id = row_id(group, index, field);
                 let field_row = if wide { fields } else {
                     let field_row = kit::row(tree, format!("{id}Line"), 24.0, 5.0, [0.0; 2]);
-                    let label = kit::text(tree, format!("{id}Caption"), field, 11.0, pk::MUTED, FontKind::Sans, Some(38.0));
+                    let label = kit::text(tree, format!("{id}Caption"), field, 11.0, pk::MUTED, FontKind::Sans, Some(narrow_caption_width));
+                    tree.get_mut(label).unwrap().style.flex_shrink = 0.0;
                     tree.add_child(field_row, label);
                     tree.add_child(fields, field_row);
                     field_row
