@@ -734,7 +734,7 @@ fn main() {
         return;
     }
     if let Some(result) = headless_area_force_2d::run_if_requested(&args_os).map(|result| result.map_err(|error| format!("Area Directional Force 2D verification failed: {error}")))
-        .or_else(|| headless_relative_joint_2d::dispatch(&args_os).map(|(name, result)| result.map_err(|error| format!("{name} verification failed: {error}"))))
+        .or_else(|| headless_relative_joint_2d::run_if_requested(&args_os).map(|result| result.map_err(|error| format!("Relative Joint 2D verification failed: {error}"))))
         .or_else(|| headless_constant_force_2d::run_effectors_if_requested(&args_os)) {
         if let Err(error) = result { eprintln!("{error}"); std::process::exit(1); }
         return;

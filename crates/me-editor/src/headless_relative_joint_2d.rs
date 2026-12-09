@@ -6,12 +6,7 @@ use me_project::Project;
 use me_scene::{SceneAsset, relative_joint_2d_probe::{self as probe, Host}};
 use std::{ffi::OsString, path::Path};
 
-pub(crate) fn dispatch(args: &[OsString]) -> Option<(&'static str, Result<(), String>)> {
-    crate::headless_area_force_2d::run_if_requested(args).map(|result| ("Area Directional Force 2D", result))
-        .or_else(|| run_if_requested(args).map(|result| ("Relative Joint 2D", result)))
-}
-
-fn run_if_requested(args: &[OsString]) -> Option<Result<(), String>> {
+pub(crate) fn run_if_requested(args: &[OsString]) -> Option<Result<(), String>> {
     if let Some(options) = probe::options(args, probe::VERIFY_UI) {
         return Some(options.and_then(|(report, project)| ui::run(&project, &report)));
     }
