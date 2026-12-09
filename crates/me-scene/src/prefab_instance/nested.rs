@@ -111,6 +111,7 @@ fn references_closed(records: &[EntityRecord]) -> Result<(), NestedPrefabFailure
     for record in records {
         let mut bad = None;
         map_references(&mut record.clone(), |key, id, missing| {
+            if missing && key == crate::format::relative_joint_2d::BINDING_FIELD { return Some((id, missing)); }
             if missing || !ids.contains(&id) { bad = Some(format!("member {} field {key} targets {id}", record.stable_id)); }
             Some((id, missing))
         });

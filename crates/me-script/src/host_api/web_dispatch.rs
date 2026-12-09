@@ -27,6 +27,18 @@ pub(crate) fn bridge(host: &HostBridge) -> Closure<HostCall> {
             return super::staging::flush_canvas_layout(&current, token, &raycast_scope, true).map(JsValue::from)
                 .ok_or_else(|| type_error("script host API requires an active callback"));
         }
+        if op == "emitParticles2D" {
+            use super::particle_emit::{stage_emit, unsigned_integer};
+            let bad_target = || type_error("expected an entity reference");
+            if !target.is_object() { return Err(bad_target()); }
+            let half = |key| get(&target, key)?.as_f64().and_then(unsigned_integer).ok_or_else(bad_target);
+            let entity = Entity::try_from_bits(u64::from(half("lo")?) | (u64::from(half("hi")?) << 32)).ok_or_else(bad_target)?;
+            let count = value.as_f64().ok_or_else(|| type_error("particle count must be a number"))?;
+            let count = unsigned_integer(count).ok_or_else(|| range_error("particle count must be an integer from 0 to 4294967295"))?;
+            let mut active = current.borrow_mut();
+            let invocation = active.as_mut().filter(|invocation| token == 0 || invocation.token == token);
+            return Ok(JsValue::from_str(stage_emit(&raycast_scope, invocation, entity, count)));
+        }
         let (entity, snapshot) = {
             let active = current.borrow();
             let invocation = active.as_ref().filter(|invocation| token == 0 || invocation.token == token)
@@ -52,6 +64,16 @@ pub(crate) fn bridge(host: &HostBridge) -> Closure<HostCall> {
         }
         if crate::navigation_api::handles(&op) {
             return crate::navigation_api::web::dispatch(&current, &snapshot, entity, &op, [&target, &value, &notify]);
+        }
+        if matches!(op.as_str(), "getSiblingIndex" | "setSiblingIndex") {
+            let target = parse_entity(&target, None).ok().flatten();
+            let position = target.and_then(|target| snapshot.siblings.get(&target).copied());
+            if op == "getSiblingIndex" { return Ok(position.map_or(JsValue::NULL, |position| position.index.into())); }
+            let write = target.zip(position).zip(value.as_f64())
+                .and_then(|((target, position), index)| crate::canvas_sibling_order::MoveSibling::new(target, position, index));
+            let Some(write) = write else { return Ok(false.into()); };
+            current.borrow_mut().as_mut().unwrap().ops.push(StagedOp::MoveSibling(write));
+            return Ok(true.into());
         }
         let level = match op.as_str() {
             "info" => Some(ScriptLogLevel::Info), "warn" => Some(ScriptLogLevel::Warn), "error" => Some(ScriptLogLevel::Error), _ => None,

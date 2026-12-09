@@ -211,6 +211,7 @@ pub fn apply_pending_with(
     stop_requests(world);
     let (kind, added) = match change {
         Change::Single { scene, animations, scripts, active } => {
+            me_vfx::reset_particle_simulation_2d(world);
             remove_additive_for_teardown(world);
             me_script::end_play_session(world);
             teardown(world, SceneChangeKind::Single, &project, Some(scene.asset()));
@@ -296,7 +297,11 @@ fn replace_scene(world: &mut World, scene: instances::PreparedScene, animations:
     crate::sprite_parts_2d::SpritePartRuntime2D::prepare(world, project);
     me_render::TrailRuntime2D::begin_session(world);
     AnimationRuntime2D::begin(world, animations);
-    if let Err(error) = scripts.install(world) { tracing::error!(%error, "could not initialize replacement scene scripts"); }
+    if world.contains_resource::<Time>() { me_vfx::begin_particle_script_emit_session_2d(world); }
+    if let Err(error) = scripts.install(world) {
+        me_vfx::reset_particle_simulation_2d(world);
+        tracing::error!(%error, "could not initialize replacement scene scripts");
+    }
     let _ = world.run_system_once(me_ecs::propagate_transforms_system);
     if world.contains_resource::<me_physics::PhysicsWorld2D>() { me_physics::sync_bodies_and_colliders_2d(world); }
     if world.contains_resource::<me_physics::PhysicsWorld3D>() { me_physics::sync_bodies_and_colliders_3d(world); }

@@ -1,0 +1,15 @@
+(
+    schema_version: 69,
+    name: "RJ-08 Legacy",
+    entities: [(
+        stable_id: 81,
+        name: "RJ-08 Witness",
+        tag: "",
+        parent_id: None,
+        translation: (0.0, 0.0, 0.0),
+        rotation: (0.0, 0.0, 0.0, 1.0),
+        scale: (1.0, 1.0, 1.0),
+        rigid_body_2d: Some((kind: Dynamic, gravity_scale: 0.0, linear_velocity: (1.0, 0.0), can_sleep: false)),
+        collider_2d: Some((shape: Cuboid(half_extents: (0.5, 0.5)), friction: 0.5, restitution: 0.0)),
+    )],
+)

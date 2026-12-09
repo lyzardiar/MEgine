@@ -202,9 +202,37 @@
             boxCast2D(origin, size, angleDegrees, direction, maxDistance, options) {
                 return freezeSweepHit(call(token, "boxCast2D", { origin, size, angleDegrees, direction, maxDistance, options }));
             },
+            overlapCapsule2D(center, size, axis, angleDegrees, options) {
+                const hits = call(token, "overlapCapsule2D", { center, size, axis, angleDegrees, options }) ?? [];
+                for (const hit of hits) {
+                    freeze(hit.entity);
+                    freeze(hit.slot);
+                    freeze(hit);
+                }
+                return freeze(hits);
+            },
             capsuleCast2D(origin, size, axis, angleDegrees, direction, maxDistance, options) {
                 return freezeSweepHit(call(token, "capsuleCast2D", { origin, size, axis, angleDegrees, direction, maxDistance, options }));
             },
+            ...(nativeHost ? {
+                colliderDistanceRef2D(target = entity) {
+                    const reference = call(token, "colliderDistanceRef2D", target);
+                    return reference === null ? null : freeze(reference);
+                },
+                colliderDistance2D(a, b) {
+                    const result = call(token, "colliderDistance2D", a, b);
+                    freeze(result.pointA);
+                    freeze(result.pointB);
+                    freeze(result.normal);
+                    return freeze(result);
+                },
+
+                overlapPoint2D(point, options) {
+                    const hits = call(token, "overlapPoint2D", { point: coordinatePair(point), options });
+                    for (let i = 0; i < hits.length; i++) freeze(hits[i]);
+                    return freeze(hits);
+                },
+            } : {}),
             findPath3D(start, goal, options) {
                 const result = call(token, "findPath3D", start, goal, options);
                 for (const point of result.waypoints) freeze(point);
@@ -309,9 +337,13 @@
         };
     };
     return freeze({
-        global: freeze(methods(0, undefined)),
+        global: freeze({ ...methods(0, undefined), emitParticles2D: (target, count) => call(0, "emitParticles2D", target, count) }),
         context(token, entity, slotId, time) {
-            return freeze({ ...methods(token, freeze(entity)), entity, slotId, time: freeze(time) });
+            return freeze({
+                ...methods(token, freeze(entity)), entity, slotId, time: freeze(time),
+                getSiblingIndex: (target) => call(token, "getSiblingIndex", target),
+                setSiblingIndex: (target, index) => call(token, "setSiblingIndex", target, index),
+            });
         },
         ignorePromise(promise) { void promise.catch(() => {}); },
         freeze,
