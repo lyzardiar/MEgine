@@ -113,6 +113,8 @@ mod tests {
 }
 
 impl ScriptHostAdapter for SceneScriptHost {
+    fn is_canvas(&self, world: &World, entity: Entity) -> bool { world.get::<UiCanvas>(entity).is_some() }
+
     fn navigation_mesh(&self, world: &World) -> Option<std::sync::Arc<me_nav::NavMesh3D>> {
         world.get_resource::<crate::NavMeshRegistry3D>()?.loaded_mesh.clone()
     }
