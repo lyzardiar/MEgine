@@ -292,6 +292,8 @@ export interface ScriptHostApi {
   rectangleContainsScreenPoint(target: EntityId, screenPoint: readonly [number, number]): boolean;
   boxCast2D(origin: Readonly<ScriptVec2>, size: Readonly<ScriptVec2>, angleDegrees: number, direction: Readonly<ScriptVec2>, maxDistance: number, options?: ScriptBoxCastOptions2D): ScriptBoxCastHit2D | null;
   capsuleCast2D(origin: Readonly<ScriptVec2>, size: Readonly<ScriptVec2>, axis: CapsuleAxis2D, angleDegrees: number, direction: Readonly<ScriptVec2>, maxDistance: number, options?: ScriptBoxCastOptions2D): ScriptBoxCastHit2D | null;
+  /** Native runtime. Returns entities in published physics hierarchy order. */
+  overlapPoint2D(point: Readonly<ScriptVec2>, options?: ScriptBoxCastOptions2D): ReadonlyArray<Readonly<EntityId>>;
   findPath3D(start: ScriptVec3, goal: ScriptVec3, options?: ScriptNavQueryOptions3D): ScriptNavPathResult3D;
   getAgentStatus(target?: EntityId | null): ScriptAgentStatus3D | null;
   setDestination(target: EntityId | null, goal: ScriptVec3, options?: ScriptNavQueryOptions3D): void;

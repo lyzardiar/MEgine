@@ -35,6 +35,7 @@ mod area_force_2d_replay;
 mod surface_effector_2d_replay;
 mod box_cast_2d_replay;
 mod capsule_cast_2d_replay;
+mod overlap_point_2d_replay;
 mod physics_3d_capture;
 mod physics_3d_joints_replay;
 mod physics_2d_mvp_report;
@@ -549,6 +550,9 @@ fn run() -> me_project::Result<()> {
     }
     if let Some(result) = me_scene::capsule_cast_2d_probe::run_if_requested(&args, capsule_cast_2d_replay::run) {
         return result.map_err(|error| ProjectError::new("CapsuleCast2DVerificationFailed", error));
+    }
+    if let Some(result) = me_scene::overlap_point_2d_probe::run_if_requested(&args, "cooked-player", overlap_point_2d_replay::run) {
+        return result.map_err(|error| ProjectError::new("OverlapPoint2DVerificationFailed", error));
     }
     if let Some(result) = particle_noise_replay::run_if_requested(&args) {
         return result.map_err(|error| ProjectError::new("ParticleNoiseVerificationFailed", error));
