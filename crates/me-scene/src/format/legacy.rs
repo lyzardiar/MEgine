@@ -151,6 +151,7 @@ mod particle_v71;
 mod v68;
 pub(super) use v68::decode_bin_v68;
 mod v69;
+pub(crate) use v69::encode_ppw_v70;
 pub(super) use v69::{decode_bin_v69, decode_bin_v70, decode_bin_v71, decode_bin_v72};
 mod v67;
 pub(super) use v67::decode_bin_v67;
