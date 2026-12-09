@@ -289,7 +289,7 @@ impl CanvasFrame {
         let Some(shape) = self.masks.source(node) else { return false; };
         let rect = if node.legacy {
             node.clip.is_some_and(|clip| me_ui::rect_layout::contains_pixel(clip, point.target))
-        } else { self.clips.contains(node.clip_chain, point.plane.into()) };
+        } else { self.clips.contains_at(node.clip_chain, point.plane.into(), point.target) };
         !node.clipped_out && rect && self.masks.contains(shape.parent, point.plane.into(), point.target.into())
     }
 

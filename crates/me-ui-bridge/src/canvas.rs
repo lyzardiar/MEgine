@@ -145,6 +145,7 @@ pub struct CanvasNode {
     pub(crate) legacy: bool,
     pub(crate) target_scale_y: f32,
     pub(crate) pixel_perfect: bool,
+    pub(crate) target_aligned: bool,
     authored_preferred: [f32; 2],
     pub(crate) independent_raycast_target: bool,
     pub(crate) image_raycast_target: bool,
@@ -318,7 +319,7 @@ impl CanvasFrame {
         let viewport = self.view?.viewport;
         let old_target = viewport.window_to_target(window);
         let mut target = viewport.window_to_target_unbounded(window)?;
-        if node.legacy { target = old_target.unwrap_or(target); }
+        if node.legacy && !node.target_aligned { target = old_target.unwrap_or(target); }
         let sample = self.roots[node.root_index].projection.unproject(target.into())?;
         self.local_at(node, target, old_target, sample)
     }
@@ -335,11 +336,15 @@ impl CanvasFrame {
         let in_frustum = in_frustum && (!root.is_projected_overlay() || root.local_rect.contains(plane));
         let local = node.local_from_plane?.transform_point2(plane);
         if !local.is_finite() { return None; }
-        let (in_view, in_rect, in_clip) = if node.legacy {
+        let (in_view, in_rect, in_clip) = if node.target_aligned {
+            let in_clip = if node.legacy { node.clip.is_some_and(|clip| contains_pixel(clip, target)) }
+                else { self.clips.contains_at(node.clip_chain, plane, target) };
+            (contains_pixel(projection.visible, target), contains_pixel(node.target_rect, target), in_clip)
+        } else if node.legacy {
             let pixel = old_target.unwrap_or(target);
             (old_target.is_some(), contains_pixel(node.target_rect, pixel), node.clip.is_some_and(|clip| contains_pixel(clip, pixel)))
         } else {
-            (contains_pixel(projection.visible, target), node.local_rect.contains(local), !node.clipped_out && self.clips.contains(node.clip_chain, plane))
+            (contains_pixel(projection.visible, target), node.local_rect.contains(local), self.clips.contains_at(node.clip_chain, plane, target))
         };
         let in_clip = in_clip && !node.clipped_out && self.masks.contains(node.hit_mask, plane, target.into());
         Some(CanvasLocalPoint { target, plane: plane.to_array(), local: local.to_array(), in_view, in_frustum, in_rect, in_clip })
@@ -360,7 +365,7 @@ impl CanvasFrame {
             if self.scrollbar_ancestor_covers(node, window) { return None; }
             let projection = self.roots[node.root_index].projection;
             let point = if node.legacy {
-                let pixel = old_target?;
+                let pixel = if node.target_aligned { target } else { old_target? };
                 if !contains_pixel(node.target_rect, pixel) || !node.clip.is_some_and(|clip| contains_pixel(clip, pixel)) { return None; }
                 self.local_at(node, pixel, old_target, projection.unproject(pixel.into())?)?
             } else {
