@@ -1,6 +1,6 @@
 use super::*;
 use crate::{Collider2D, ColliderShape2D, ComputedTileColliderChunks2D, PhysicsEvents2D, SceneLayer, TileChunkCollisionShape2D,
-    TileColliderChunk2D, TileColliderGeometryMode, TilemapCollider2D, reset_physics_2d, sync_bodies_and_colliders_2d};
+    TileColliderChunk2D, TileColliderGeometryMode, TilemapCollider2D, reset_physics_2d, sample_physics_2d, sync_bodies_and_colliders_2d};
 use me_base::Vec3;
 use me_ecs::{HierarchyOrder, LocalTransform, World};
 
@@ -46,12 +46,13 @@ fn ocp_01_to_04_capsule_overlap_geometry_order_and_filter() {
     let physics = world.resource::<PhysicsWorld2D>();
     let states = || physics.collider_set.iter().map(|(handle, collider)| (handle, *collider.position())).collect::<Vec<_>>();
     let events = world.resource::<PhysicsEvents2D>();
-    let before = (physics.fixed_steps, physics.collider_count(), states(), format!("{events:?}"));
+    let fixed_step = || sample_physics_2d(&world, &[], &[], &[]).fixed_step;
+    let before = (fixed_step(), physics.collider_count(), states(), format!("{events:?}"));
     let default = QueryFilter2D::default();
     let all = QueryFilter2D { include_sensors: true, ..default };
     assert_eq!(query(&world, default), [r, t, m], "OCP-01 default");
     assert_eq!(query(&world, default), [r, t, m], "OCP-01 repeat");
-    assert_eq!((physics.fixed_steps, physics.collider_count(), states(), format!("{events:?}")), before, "OCP-01 snapshot");
+    assert_eq!((fixed_step(), physics.collider_count(), states(), format!("{events:?}")), before, "OCP-01 snapshot");
 
     for (label, filter, expected) in [
         ("all", all, vec![r, s, t, m]),
@@ -118,7 +119,7 @@ fn ocp_06_to_07_capsule_overlap_sync_and_invalid_inputs() {
     sync_bodies_and_colliders_2d(&mut world);
     assert_eq!(query(&world, filter), [r2, t, m], "OCP-06 replacement");
     let physics = world.resource::<PhysicsWorld2D>();
-    assert_eq!(physics.fixed_steps, 0);
+    assert_eq!(sample_physics_2d(&world, &[], &[], &[]).fixed_step, 0);
 
     for (center, size, axis, angle) in [
         (Vec2::new(f32::NAN, 0.0), SIZE, H, 0.0), (Vec2::new(0.0, f32::INFINITY), SIZE, H, 0.0),
