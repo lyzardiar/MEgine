@@ -14,6 +14,15 @@ pub(crate) fn bridge(host: &HostBridge) -> Closure<HostCall> {
     let current = host.current.clone();
     let raycast_scope = host.raycast_scope.clone();
     Closure::wrap_aborting(Box::new(move |token: u32, op: String, target: JsValue, value: JsValue, notify: JsValue| {
+        if let Some(local) = super::point_velocity_space(&op) {
+            let active = current.borrow().as_ref().filter(|invocation| token == 0 || invocation.token == token).map(|invocation| invocation.entity);
+            let result = (|| {
+                let entity = parse_entity(&target, active?).ok()??;
+                let point = vector(&value).ok()?;
+                super::point_velocity(&raycast_scope, entity, point, local)
+            })();
+            return Ok(or_null(result.map(array)));
+        }
         if op == FLUSH_LAYOUT {
             return super::staging::flush_canvas_layout(&current, token, &raycast_scope, true).map(JsValue::from)
                 .ok_or_else(|| type_error("script host API requires an active callback"));

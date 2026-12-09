@@ -349,6 +349,10 @@ export interface ScriptHostApi {
   getBodyVelocity2D(target?: EntityId | null): ScriptVec2 | null;
   /** Read the last published solver mass, centers of mass and inertia about the center of mass. */
   getBodyMassProperties2D(target?: EntityId | null): ScriptBodyMassProperties2D | null;
+  getBodyPointVelocity2D(worldPoint: readonly [number, number]): ScriptVec2 | null;
+  getBodyPointVelocity2D(target: EntityId | null, worldPoint: readonly [number, number]): ScriptVec2 | null;
+  getBodyRelativePointVelocity2D(localPoint: readonly [number, number]): ScriptVec2 | null;
+  getBodyRelativePointVelocity2D(target: EntityId | null, localPoint: readonly [number, number]): ScriptVec2 | null;
   getFixedJoint2D(target?: EntityId | null): ScriptFixedJoint2D | null;
   getHingeJoint2D(target?: EntityId | null): ScriptHingeJoint2D | null;
   getFixedJoint3D(target?: EntityId | null): ScriptFixedJoint3D | null;
