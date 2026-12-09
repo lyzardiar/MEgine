@@ -1,0 +1,15 @@
+(
+    schema_version: 69,
+    name: "Relative Joint 2D Projection",
+    physics_2d: (gravity: (0.0, 0.0)),
+    entities: [
+        (stable_id: 1, name: "Owner", tag: "", parent_id: None, translation: (2.0,2.0,0.0),
+            rotation: (0.0,0.0,0.0,1.0), scale: (1.0,1.0,1.0),
+            rigid_body_2d: Some((kind: Dynamic, gravity_scale: 0.0, can_sleep: false)),
+            relative_joint_2d: Some((connected_body: Entity(2), auto_configure_offset: false,
+                linear_offset: (1.0,-2.0), angular_offset_deg: 90.0))),
+        (stable_id: 2, name: "Static Pivot", tag: "", parent_id: None, translation: (3.0,4.0,0.0),
+            rotation: (0.0,0.0,0.707106781,0.707106781), scale: (1.0,1.0,1.0),
+            rigid_body_2d: Some((kind: Fixed))),
+    ],
+)
