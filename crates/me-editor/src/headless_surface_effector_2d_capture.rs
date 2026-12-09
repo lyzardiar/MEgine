@@ -70,6 +70,7 @@ impl Probe<'_> {
     fn capture_pair(&mut self) -> Result<Vec<Value>> {
         self.state.enter_play_mode(&mut self.app);
         if !self.state.is_playing { return Err("failed to enter Editor Play mode".into()); }
+        self.app.world.resource_mut::<me_render::RenderPipelineAsset>().render_scale = 1.0;
         self.state.open_dock_panel("scene_view", "Scene", &["game_view"]);
         let baseline = self.events();
         let mut rows = Vec::new();
@@ -79,7 +80,8 @@ impl Probe<'_> {
             let scene = self.scene_frame(&format!("scene-overlay-{label}"), false, overlay.then_some(Vec2::ZERO), overlay.then_some("0 units/s"), false)?;
             let slot = UiRect { x: 0.0, y: 0.0, width: GAME[0] as f32, height: GAME[1] as f32 };
             let (packet, w, h) = self.compositor.prepare_game_capture(&mut self.app, &mut self.state, slot).ok_or("Game viewport unavailable")?;
-            if [w, h] != GAME || packet.active_camera.is_none() { return Err("unexpected Game sample size or missing camera".into()); }
+            if [w, h] != GAME { return Err(format!("unexpected Game sample size {w}x{h}, expected {}x{}", GAME[0], GAME[1]).into()); }
+            if packet.active_camera.is_none() { return Err("missing Game camera".into()); }
             let frame_camera = (packet.active_camera, packet.camera.view, packet.camera.proj);
             if camera.is_some_and(|before| before != frame_camera) { return Err("Game camera changed between samples".into()); }
             camera = Some(frame_camera);
