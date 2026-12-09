@@ -18,10 +18,13 @@ $out = 'tmp/docs-artifacts/subtask_624e3d17'
 $source = "$out/source"
 New-Item -ItemType Directory -Force $out | Out-Null
 Copy-Item -LiteralPath assets/canvas-pixel-snap -Destination $source -Recurse
+# 有候选 CLI 时，将 $cli 指向其路径并跳过下面两行。
+cargo build --locked -p me-cli --bin me-cli --message-format=short
 $cli = Join-Path $env:CARGO_TARGET_DIR 'debug/me-cli.exe'
-crew-build -- $cli build $source --target windows --out "$out/cook"
+$cook = "$out/cook"
+crew-build -- $cli build $source --target windows --out $cook
 cargo run --locked -q -p me-editor -- --nographics --project $source --verify-canvas-pixel-snap "$out/editor"
-cargo run --locked -q -p me-player -- --nographics --project "$out/cook" --verify-canvas-pixel-snap "$out/player"
+cargo run --locked -q -p me-player -- --nographics --project $cook --verify-canvas-pixel-snap "$out/player"
 ```
 
 CPS-09 在仅含回放驱动的提交上冻结，两端各记录一次。冻结版本对应共享像素对齐实现合入前的引擎。QA 用同一集成候选重建两端，并以 `--baseline` 指向对应冻结目录。冻结与候选使用同一夹具、相机、GPU 后端和 Cook 流程。
@@ -46,7 +49,9 @@ cargo run --locked -q -p me-player -- --nographics --project $cook --verify-canv
 | `npm run check:asset-meta` | 152 项，缺失、未跟踪和错误均为 0。任务夹具配对另由静态核对覆盖。 | 0 |
 | `cargo check --locked -p me-editor --bin me-editor --message-format=short` | 回放初版通过，日志 `editor-check.log`。分派移入 Canvas 无头模块后的复查已排队，日志 `editor-final-check.log`。 | 0（初版） |
 | `cargo check --locked -p me-player --bin me-player --message-format=short` | 通过。日志 `player-check.log`。 | 0 |
+| `crew-build -- $cli build $source --target windows --out "$out/cook"`，使用共享缓存中的旧 Debug CLI | CLI 拒绝 schema 69，报 `SceneCorruptOrUnsupported`。日志 `cook.log`。上方复现命令要求候选 CLI。 | 3 |
+| 同一 Cook 命令，改用已生成的较新 CLI，输出改为 `cook-current-cli` | 重试在受管队列中。日志 `cook-current-cli.log` 和 CLI 指纹 `cook-cli-sha256.txt`。 | 未取得 |
 | `python scripts/check-arch.py` | 通过。首次提交门禁发现 Editor 的 `main.rs` 超过 1000 行。将回放分派移入现有 Canvas 无头模块后改为 1000 行。日志 `arch-check.log`。 | 0 |
 | `git diff --cached --check` | 通过。 | 0 |
 
-Native Cook 快检已提交受管队列，提交时仍在等待构建锁，尚无退出码。队列日志为 `cook.log`。集成批次需执行 Cook、双端画面与 Click、CPS-09 冻结对账、旧二进制与保存重开。原始日志和回放输出均位于 `tmp/docs-artifacts/subtask_624e3d17/`。
+集成批次需使用同一候选执行 Cook、双端画面与 Click、CPS-09 冻结对账、旧二进制与保存重开。原始日志和回放输出均位于 `tmp/docs-artifacts/subtask_624e3d17/`。
