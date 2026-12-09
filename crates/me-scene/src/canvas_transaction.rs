@@ -29,6 +29,7 @@ pub enum CanvasComponentEdit {
     Canvas(Option<UiCanvas>),
     Scaler(Option<CanvasScaler>),
     Image(Option<UiImage>),
+    RawImage(Option<crate::UiRawImage>),
     Text(Option<UiText>),
     LocalizedText(Option<crate::LocalizedTextBinding>),
     TextOverflow(Option<UiTextOverflow>),
@@ -119,6 +120,8 @@ impl CanvasComponentEdit {
             Self::AspectRatioFitter(Some(value)) if value.validated_ratio().is_none() => Err(TxError::InvalidAspectRatio),
             Self::Shadow(Some(value)) if !value.is_valid() => Err(TxError::InvalidCanvasGraphicEffect("Shadow")),
             Self::Outline(Some(value)) if !value.is_valid() => Err(TxError::InvalidCanvasGraphicEffect("Outline")),
+            Self::RawImage(Some(value)) if !crate::UiRawImage::valid_uv(value.uv_rect) => Err(TxError::InvalidRawImage("UV Rect")),
+            Self::RawImage(Some(value)) if !crate::UiRawImage::valid_tint(value.tint) => Err(TxError::InvalidRawImage("Tint")),
             Self::Text(Some(value)) => value.validate_inline_sprite_bindings().map_err(Into::into),
             _ => Ok(()),
         }
@@ -153,6 +156,7 @@ impl CanvasComponentEdit {
             Self::Rect(value) => Self::Rect(swap(&mut entity, &value.map(RectTransform::normalized))),
             Self::Canvas(value) => Self::Canvas(swap(&mut entity, value)),
             Self::Scaler(value) => Self::Scaler(swap(&mut entity, value)),
+            Self::RawImage(value) => Self::RawImage(swap(&mut entity, value)),
             Self::Image(value) => Self::Image(swap(&mut entity, &value.clone().map(UiImage::normalized))),
             Self::Text(value) => Self::Text(swap(&mut entity, value)),
             Self::LocalizedText(value) => Self::LocalizedText(swap(&mut entity, value)),
@@ -196,7 +200,7 @@ impl CanvasComponentEdit {
     }
 
     fn attaches_control(&self) -> bool {
-        matches!(self, Self::ContentSizeFitter(Some(_)) | Self::AspectRatioFitter(Some(_)) | Self::RectMask2D(Some(_)) | Self::UiMask(Some(_)) | Self::ScrollRect(Some(_)) | Self::VirtualList(Some(_)) | Self::InputField(Some(_)) | Self::Navigation(Some(_))
+        matches!(self, Self::RawImage(Some(_)) | Self::ContentSizeFitter(Some(_)) | Self::AspectRatioFitter(Some(_)) | Self::RectMask2D(Some(_)) | Self::UiMask(Some(_)) | Self::ScrollRect(Some(_)) | Self::VirtualList(Some(_)) | Self::InputField(Some(_)) | Self::Navigation(Some(_))
             | Self::Slider(Some(_)) | Self::Scrollbar(Some(_)) | Self::Toggle(Some(_)) | Self::Dropdown(Some(_)) | Self::CanvasGroup(Some(_))
             | Self::DragSource(Some(_)) | Self::DropZone(Some(_)) | Self::EventTrigger(Some(_)))
     }
@@ -271,8 +275,22 @@ pub(super) fn apply_canvas_edit(world: &mut World, entity_bits: u64, component: 
     let entity = Entity::from_bits(entity_bits);
     let component = component.resolve_joint(world);
     let live = world.get_entity_mut(entity).map_err(|_| TxError::UnknownEntity(entity_bits))?;
-    // A mode edit may retain an invalid ratio already loaded from an archive.
-    if !matches!(component.as_ref(), CanvasComponentEdit::AspectRatioFitter(Some(value))
+    if matches!(component.as_ref(), CanvasComponentEdit::RawImage(Some(_))) && live.contains::<UiImage>()
+        || matches!(component.as_ref(), CanvasComponentEdit::Image(Some(_))) && live.contains::<crate::UiRawImage>() && !live.contains::<UiImage>() {
+        return Err(TxError::InvalidRawImage("a graphic component already exists"));
+    }
+    // Keep an invalid archived field intact when the user edits another field.
+    if let CanvasComponentEdit::RawImage(Some(value)) = component.as_ref() {
+        let old = live.get::<crate::UiRawImage>();
+        if !crate::UiRawImage::valid_uv(value.uv_rect)
+            && !old.is_some_and(|old| old.uv_rect.map(f32::to_bits) == value.uv_rect.map(f32::to_bits)) {
+            return Err(TxError::InvalidRawImage("UV Rect"));
+        }
+        if !crate::UiRawImage::valid_tint(value.tint)
+            && !old.is_some_and(|old| old.tint.map(f32::to_bits) == value.tint.map(f32::to_bits)) {
+            return Err(TxError::InvalidRawImage("Tint"));
+        }
+    } else if !matches!(component.as_ref(), CanvasComponentEdit::AspectRatioFitter(Some(value))
         if live.get::<AspectRatioFitter>().is_some_and(|old| old.aspect_ratio.to_bits() == value.aspect_ratio.to_bits())) {
         component.validate_author_value()?;
     }
@@ -280,6 +298,13 @@ pub(super) fn apply_canvas_edit(world: &mut World, entity_bits: u64, component: 
     let unchanged = match component.as_ref() {
         CanvasComponentEdit::CameraTargetTexture(value) => live.get::<crate::CameraTargetTexture>() == value.as_ref(),
         CanvasComponentEdit::ImageRenderTexture(value) => live.get::<UiImage>().ok_or(TxError::MissingRenderTextureImage(entity_bits))?.render_texture() == *value,
+        CanvasComponentEdit::RawImage(value) => match (live.get::<crate::UiRawImage>(), value) {
+            (Some(old), Some(new)) => old.texture == new.texture && old.raycast_target == new.raycast_target
+                && old.uv_rect.map(f32::to_bits) == new.uv_rect.map(f32::to_bits)
+                && old.tint.map(f32::to_bits) == new.tint.map(f32::to_bits),
+            (None, None) => true,
+            _ => false,
+        },
         CanvasComponentEdit::Text(value) => live.get::<UiText>() == value.as_ref(),
         CanvasComponentEdit::LocalizedText(value) => live.get::<crate::LocalizedTextBinding>() == value.as_ref(),
         CanvasComponentEdit::Dropdown(value) => live.get::<UiDropdown>() == value.as_ref(),
@@ -397,6 +422,10 @@ pub struct CanvasSpawn {
 pub(super) fn validate_canvas_spawn(world: &World, records: &[CanvasSpawn]) -> Result<(), TxError> {
     for (index, record) in records.iter().enumerate() {
         for component in &record.components { component.validate_author_value()?; }
+        if record.components.iter().any(|edit| matches!(edit, CanvasComponentEdit::RawImage(Some(_))))
+            && record.components.iter().any(|edit| matches!(edit, CanvasComponentEdit::Image(Some(_)))) {
+            return Err(TxError::InvalidRawImage("a graphic component already exists"));
+        }
         match record.parent {
             Some(CanvasSpawnParent::Earlier(parent)) if parent >= index => return Err(TxError::InvalidSpawnParent),
             Some(CanvasSpawnParent::Existing(parent)) if world.get_entity(parent).is_err() => return Err(TxError::UnknownEntity(parent.to_bits())),

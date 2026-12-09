@@ -35,6 +35,7 @@ pub enum CanvasPrimitive<'a> {
     Solid { corner_radius: f32 },
     Sprite(CanvasSprite),
     SpriteTile { sprite: CanvasSprite, source: [f32; 4], sample: [f32; 4] },
+    RawTexture { texture: u16, uv: [f32; 4] },
     MissingSprite,
     RenderTextureFeedback,
     Text { text: &'a str, font_size: f32, horizontal: TextAlign, layout: CanvasTextLayout, rich: Option<crate::CanvasRichTextPaint<'a>> },
@@ -303,6 +304,23 @@ impl CanvasRuntime {
                         text_source: None, authored_font_size: None, sprite_guid: image.sprite_guid, sprite_slice_id: image.sprite_slice_id });
                 }
             }
+            if world.get::<UiImage>(node.entity).is_none() && let Some(raw) = world.get::<me_scene::UiRawImage>(node.entity) {
+                let primitive = if raw.texture.is_empty() {
+                    CanvasPrimitive::Solid { corner_radius: 0.0 }
+                } else if let Some(texture) = crate::CanvasRawImageAssets::texture(world, node.entity) {
+                    let [x, y, w, h] = raw.preview_uv();
+                    CanvasPrimitive::RawTexture { texture, uv: [x, 1.0 - (y + h), x + w, 1.0 - y] }
+                } else {
+                    CanvasPrimitive::MissingSprite
+                };
+                // OrderedQuad accepts an sRGB tint, which the shader decodes before multiplying.
+                let mut color = raw.preview_tint();
+                for rgb in &mut color[..3] {
+                    *rgb = if *rgb <= 0.0031308 { *rgb * 12.92 } else { 1.055 * rgb.powf(1.0 / 2.4) - 0.055 };
+                }
+                commands.push(CanvasDrawCommand { gradient: None, image_source: false, mask_source: false, entity: node.entity, rect, clip,
+                    color: with_alpha(color, alpha), primitive, projected, sectors: None, text_source: None, authored_font_size: None, sprite_guid: raw.texture.guid, sprite_slice_id: 0 });
+            }
             let mut solid = |rect, clip, color| {
                 if !coverage { push_solid(&mut commands, node.entity, rect, clip, with_alpha(color, alpha), projected); }
             };
@@ -391,6 +409,7 @@ impl CanvasRuntime {
                     tracing::trace!(target: "me_ui_bridge::canvas_geometry", entity = ?command.entity, target_rect = ?rect, source_rect = ?source, ?uv, ?uv_clamp, "Submit Canvas sprite region");
                     sprite.isolate_sampling(OrderedQuad::sprite(rect, uv, command.color, sprite.texture, sprite.filter, clip), source, sample)
                 }
+                CanvasPrimitive::RawTexture { texture, uv } => OrderedQuad::sprite(rect, uv, command.color, texture, me_gpu::QuadFilter::Nearest, clip),
                 CanvasPrimitive::MissingSprite => OrderedQuad::missing_sprite(rect, clip)
                     .with_opacity(self.frame().effective_group(command.entity).effective_alpha),
                 CanvasPrimitive::Text { rich, .. } => {

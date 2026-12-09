@@ -159,7 +159,7 @@ impl EditorState {
                 records.push(record);
                 0
             }
-            "Panel" | "Image" | "Text" | "Button" | "HBox" | "VBox" | "Grid" => {
+            "Panel" | "Image" | "RawImage" | "Text" | "Button" | "HBox" | "VBox" | "Grid" => {
                 let layout_kind = crate::canvas_layout_actions::kind_named(kind);
                 let parent = dropped_parent.or(self.selected)
                     .filter(|&e| canvas_ancestor(&app.world, e).is_some())
@@ -172,6 +172,7 @@ impl EditorState {
                 let mut rect = RectTransform::default();
                 let mut components = Vec::new();
                 match kind {
+                    "RawImage" => components.push(Edit::RawImage(Some(me_scene::UiRawImage::default()))),
                     "Text" => {
                         rect.size_delta = [200.0, 40.0];
                         components.push(Edit::Text(Some(UiText::default())));
@@ -210,7 +211,7 @@ impl EditorState {
                 }
                 components.insert(0, Edit::Rect(Some(rect)));
                 records.push(CanvasSpawn {
-                    name: layout_kind.map_or_else(|| kind.into(), |layout| format!("{} Group", crate::canvas_layout_actions::KINDS[crate::canvas_layout_actions::kind_index(layout)])),
+                    name: layout_kind.map_or_else(|| if kind == "RawImage" { "Raw Image".into() } else { kind.into() }, |layout| format!("{} Group", crate::canvas_layout_actions::KINDS[crate::canvas_layout_actions::kind_index(layout)])),
                     parent: Some(hierarchy_parent), layer: 5,
                     sibling_index: parent.map_or(0, |e| next_sibling(&app.world, Some(e))), components, ..Default::default()
                 });
