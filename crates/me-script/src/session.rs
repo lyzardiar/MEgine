@@ -232,6 +232,7 @@ fn shutdown(world: &mut World, host: &mut ScriptHost) {
     }
     host.diagnostics.pause_requested = false;
     world.remove_resource::<ScriptGameInput>();
+    world.remove_resource::<crate::canvas_sibling_order::CanvasSiblingOrderRevision>();
     let canvases: Vec<_> = world.query_filtered::<Entity, me_ecs::With<ScriptCanvasState>>().iter(world).collect();
     for canvas in canvases { world.entity_mut(canvas).remove::<ScriptCanvasState>(); }
 }

@@ -3,6 +3,7 @@ use super::{CanvasControlCommand, CanvasGroupState, CanvasGroupWrite, Entity, Sc
 use crate::{CanvasValueEvent, MAX_UI_CALLBACK_DEPTH, ScriptLogLevel, canvas_controls::CanvasDispatch, canvas_group::CanvasGroupLayoutChanged};
 use crate::runtime_api::{CanvasLinkLayoutChanged, ScriptCanvasInputClaim, ScriptGameInput, ScriptInputSample};
 use crate::{ScriptFixedJoint3D, ScriptHingeJoint3D};
+use crate::canvas_sibling_order::{MoveSibling, SiblingPosition, canvas_sibling_order_revision, snapshot_positions};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::physics_3d::RaycastScope;
 use me_app::Time;
@@ -36,6 +37,8 @@ pub(crate) struct Snapshot {
     pub(super) names: HashMap<String, Entity>,
     pub(super) input: ScriptInputSample,
     pub(crate) entities: HashMap<Entity, EntitySnapshot>,
+    pub(super) siblings: HashMap<Entity, SiblingPosition>,
+    sibling_revision: u64,
     pub(super) scene: Option<crate::ActiveRuntimeScene>,
     pub(super) additive_scene: Option<crate::ActiveRuntimeScene>,
     scene_tearing_down: bool,
@@ -118,6 +121,8 @@ impl Snapshot {
             });
         }
         snapshot.names = ordered_names.into_iter().map(|(name, (_, entity))| (name.into(), entity)).collect();
+        snapshot.siblings = snapshot_positions(world, adapter, snapshot.entities.iter().filter_map(|(&entity, state)| state.transform.is_some().then_some(entity)));
+        snapshot.sibling_revision = canvas_sibling_order_revision(world);
         snapshot
     }
 }
@@ -128,6 +133,7 @@ pub(crate) enum StagedOp {
     LocalizationDiagnostic(Box<crate::localization_api::Resolution>),
     LocalizedText(Entity, crate::localization_api::BindingWrite),
     CanvasGroup(Entity, CanvasGroupWrite),
+    MoveSibling(MoveSibling),
     CanvasDrag(Entity, crate::ScriptCanvasDragWrite),
     ImageFill(Entity, ScriptImageFillPatch),
     Position(Entity, [f32; 3]),
@@ -148,6 +154,7 @@ pub(crate) enum StagedOp {
 impl StagedOp {
     pub(super) fn target(&self) -> Option<Entity> {
         match self {
+            Self::MoveSibling(command) => Some(command.target),
             #[cfg(not(target_arch = "wasm32"))]
             Self::VirtualList(entity, _) => Some(*entity),
             Self::LocalizedText(entity, _) | Self::CanvasGroup(entity, _) | Self::CanvasDrag(entity, _) | Self::ImageFill(entity, _) | Self::Position(entity, _) | Self::Transform(entity, _) | Self::Text(entity, _)
@@ -160,6 +167,7 @@ impl StagedOp {
 
     pub(super) fn commit(self, world: &mut World, adapter: &dyn ScriptHostAdapter, snapshot: Option<&mut EntitySnapshot>, layout_changed: Option<&mut bool>) -> bool {
         match self {
+            Self::MoveSibling(_) => unreachable!("sibling moves update the host snapshot and Canvas layout together"),
             Self::LocalizationDiagnostic(result) => {
                 if let Some(mut runtime) = world.get_resource_mut::<crate::localization_api::LocalizationRuntime>() { runtime.warn(&result); }
             }
@@ -276,6 +284,9 @@ impl StagedOp {
     }
 }
 
+#[cfg(test)]
+mod sibling_order_tests;
+
 pub(crate) struct Invocation {
     pub(crate) token: u32,
     pub(crate) entity: Option<Entity>,
@@ -381,6 +392,9 @@ impl HostBridge {
     pub fn drain_canvas_events(&mut self) -> Vec<CanvasValueEvent> { std::mem::take(&mut self.canvas_events) }
 
     pub fn begin(&mut self, world: &mut World, adapter: &dyn ScriptHostAdapter, entity: Option<Entity>) -> u32 {
+        if self.snapshot.as_ref().is_some_and(|snapshot| snapshot.sibling_revision != canvas_sibling_order_revision(world)) {
+            self.invalidate_snapshot();
+        }
         let snapshot = self.snapshot.get_or_insert_with(|| Rc::new(Snapshot::capture(world, adapter))).clone();
         let token = self.begin_snapshot(snapshot, entity);
         #[cfg(not(target_arch = "wasm32"))]
@@ -433,6 +447,12 @@ impl HostBridge {
                 if let Some(mut runtime) = world.get_resource_mut::<crate::localization_api::LocalizationRuntime>() {
                     runtime.set_locale(&tag);
                     if let Some(snapshot) = cached.as_deref_mut() { snapshot.language = runtime.snapshot(); }
+                }
+            } else if let StagedOp::MoveSibling(command) = op {
+                if command.commit(world, adapter) {
+                    cached = None;
+                    invalidate_snapshot = true;
+                    if let Some(changed) = &mut layout_changed { *changed = true; }
                 }
             } else if let StagedOp::Canvas(entity, command, notify) = op {
                 let replaces_options = matches!(command, CanvasControlCommand::SetDropdownOptions(_));

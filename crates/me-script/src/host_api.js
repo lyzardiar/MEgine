@@ -278,7 +278,11 @@
     return freeze({
         global: freeze(methods(0, undefined)),
         context(token, entity, slotId, time) {
-            return freeze({ ...methods(token, freeze(entity)), entity, slotId, time: freeze(time) });
+            return freeze({
+                ...methods(token, freeze(entity)), entity, slotId, time: freeze(time),
+                getSiblingIndex: (target) => call(token, "getSiblingIndex", target),
+                setSiblingIndex: (target, index) => call(token, "setSiblingIndex", target, index),
+            });
         },
         ignorePromise(promise) { void promise.catch(() => {}); },
         freeze,

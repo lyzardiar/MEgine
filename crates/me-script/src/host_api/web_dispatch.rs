@@ -21,6 +21,16 @@ pub(crate) fn bridge(host: &HostBridge) -> Closure<HostCall> {
         if crate::navigation_api::handles(&op) {
             return crate::navigation_api::web::dispatch(&current, &snapshot, entity, &op, [&target, &value, &notify]);
         }
+        if matches!(op.as_str(), "getSiblingIndex" | "setSiblingIndex") {
+            let target = parse_entity(&target, None).ok().flatten();
+            let position = target.and_then(|target| snapshot.siblings.get(&target).copied());
+            if op == "getSiblingIndex" { return Ok(position.map_or(JsValue::NULL, |position| position.index.into())); }
+            let write = target.zip(position).zip(value.as_f64())
+                .and_then(|((target, position), index)| crate::canvas_sibling_order::MoveSibling::new(target, position, index));
+            let Some(write) = write else { return Ok(false.into()); };
+            current.borrow_mut().as_mut().unwrap().ops.push(StagedOp::MoveSibling(write));
+            return Ok(true.into());
+        }
         let level = match op.as_str() {
             "info" => Some(ScriptLogLevel::Info), "warn" => Some(ScriptLogLevel::Warn), "error" => Some(ScriptLogLevel::Error), _ => None,
         };

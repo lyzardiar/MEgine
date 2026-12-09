@@ -74,6 +74,8 @@ pub mod watcher;
 
 pub use canvas_controls::{CanvasControlCommand, CanvasControlValue, CanvasValueChange, CanvasValueEvent, MAX_SCRIPT_DROPDOWN_OPTIONS, MAX_UI_CALLBACK_DEPTH, ScriptDropdownOption};
 pub use canvas_group::{CanvasGroupState, CanvasGroupWrite, take_canvas_group_layout_changed};
+mod canvas_sibling_order;
+pub use canvas_sibling_order::canvas_sibling_order_revision;
 pub use codegen::generate_sdk_dts;
 #[cfg(not(target_arch = "wasm32"))]
 pub use debug_protocol::*;
