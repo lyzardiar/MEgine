@@ -16,6 +16,11 @@ use sub_emitters::{SubEmitterRuntime, TriggerCapture};
 
 pub const MAX_PARTICLES_PER_SESSION_2D: usize = 262_144;
 
+/// Optional seed source for the next host replay initialization. Removed before F0 sync.
+#[doc(hidden)]
+#[derive(me_ecs::Resource)]
+pub struct ParticleReplaySeedSource2D(pub Box<dyn FnMut() -> u32 + Send + Sync>);
+
 #[derive(Clone, Copy, Debug)]
 pub struct EmitterInput2D<'a> {
     pub key: u64,
@@ -131,6 +136,8 @@ impl ParticleSimulation2D {
             sub_emitters: SubEmitterRuntime::default(),
         })
     }
+
+    pub(crate) fn set_replay_seed_source(&mut self, source: ParticleReplaySeedSource2D) { self.seed_source = source.0; }
 
     pub fn fixed_dt(&self) -> f64 { self.fixed_dt }
 

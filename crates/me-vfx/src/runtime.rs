@@ -73,6 +73,9 @@ pub fn initialize_particle_simulation_2d(world: &mut World) -> Result<(), Invali
     reset_particle_simulation_2d(world);
     let simulation = ParticleSimulation2D::new(world.resource::<Time>().fixed_step_seconds())?;
     world.insert_resource(ParticleRuntime2D { simulation, reported: HashMap::new(), budget_reported: HashMap::new() });
+    if let Some(source) = world.remove_resource::<crate::ParticleReplaySeedSource2D>() {
+        world.resource_mut::<ParticleRuntime2D>().simulation.set_replay_seed_source(source);
+    }
     sync_particle_simulation_2d(world);
     Ok(())
 }
