@@ -25,6 +25,10 @@ mod stream;
 mod ui;
 #[path = "headless_audio_mixer_window_frames.rs"]
 mod window_frames;
+#[path = "headless_audio_mixer_reverb.rs"]
+mod reverb;
+#[path = "headless_audio_mixer_sample.rs"]
+mod sample;
 
 pub(crate) fn run_if_requested(args: &[String]) -> Option<Result> {
     let capture_frames = args.iter().any(|arg| arg == "--capture-audio-mixer-frames");
@@ -38,12 +42,17 @@ pub(crate) fn run_if_requested(args: &[String]) -> Option<Result> {
         let project = args.iter().position(|arg| arg == "--project").and_then(|index| args.get(index + 1))
             .map(PathBuf::from).unwrap_or_else(|| "assets/audio-mixer-snapshots".into());
         let output = PathBuf::from(output);
+        let samples = sample::Options::parse(args)?;
         std::thread::Builder::new().name("audio-mixer-verification".into()).stack_size(8 * 1024 * 1024)
-            .spawn(move || verify(&project, &output, capture_frames)).map_err(err)?.join().map_err(|_| "mixer probe panicked")?
+            .spawn(move || {
+                let output = evidence_output(&output)?;
+                if let Some(samples) = samples { sample::capture(&project, &output, samples) }
+                else { verify(&project, &output, capture_frames) }
+            }).map_err(err)?.join().map_err(|_| "mixer probe panicked")?
     })())
 }
 
-fn verify(project: &Path, output: &Path, capture_frames: bool) -> Result {
+fn evidence_output(output: &Path) -> Result<PathBuf> {
     let output = std::path::absolute(output).map_err(err)?;
     let allowed = std::path::absolute("tmp/docs-artifacts").map_err(err)?;
     require(output.starts_with(&allowed) && !output.components().any(|component| component == std::path::Component::ParentDir), "output must be within tmp/docs-artifacts")?;
@@ -58,13 +67,18 @@ fn verify(project: &Path, output: &Path, capture_frames: bool) -> Result {
     fs::create_dir_all(&output).map_err(err)?;
     let output = output.canonicalize().map_err(err)?;
     require(output.starts_with(&allowed), "artifact path escapes the evidence root")?;
+    Ok(output)
+}
+
+fn verify(project: &Path, output: &Path, capture_frames: bool) -> Result {
     let source = me_project::Project::open(project).map_err(err)?;
     let stage = me_project::StagingDir::new(&output).map_err(err)?;
-    let cases: [(&str, fn(&mut Editor) -> Result<Value>); 11] = [
+    let cases: [(&str, fn(&mut Editor) -> Result<Value>); 12] = [
         ("AMX-04", Editor::orphan), ("AMX-05", Editor::transport), ("AMX-08", Editor::stream),
         ("AMX-01", Editor::graph), ("AMX-02", Editor::faders), ("AMX-03", Editor::gates),
         ("AMX-06", Editor::snapshots), ("AMX-07", Editor::interrupt), ("AMX-09", Editor::restore),
         ("AMX-10", Editor::blocked), ("AMX-11", if capture_frames { Editor::layout_with_frames } else { Editor::layout }),
+        ("RV-07", if capture_frames { Editor::reverb_with_frames } else { Editor::reverb_authoring }),
     ];
     let mut checks = serde_json::Map::new();
     let mut failures = 0;
@@ -77,7 +91,7 @@ fn verify(project: &Path, output: &Path, capture_frames: bool) -> Result {
     }
     let report = json!({"schema": 1, "host": "editor", "sample_rate": 48000, "frames_per_step": STEP, "checks": checks});
     fs::write(output.join("audio-mixer-editor.json"), serde_json::to_vec_pretty(&report).map_err(err)?).map_err(err)?;
-    println!("Audio Mixer Editor: {} passed, {failures} failed", 11 - failures);
+    println!("Audio Mixer Editor: {} passed, {failures} failed", cases.len() - failures);
     let captures = capture::run(&source.root, &output);
     match (failures, captures) {
         (0, result) => result,
@@ -410,6 +424,12 @@ fn rms(samples: &[f32]) -> f32 {
 fn write_wav(path: &Path, samples: &[f32]) -> Result {
     let bytes = (samples.len() * size_of::<f32>()) as u32;
     let mut wav = Vec::with_capacity(bytes as usize + 44);
+    wav.extend(wav_header(bytes));
+    for sample in samples { wav.extend(sample.to_le_bytes()); }
+    fs::write(path, wav).map_err(err)
+}
+fn wav_header(bytes: u32) -> Vec<u8> {
+    let mut wav = Vec::with_capacity(44);
     wav.extend(b"RIFF");
     wav.extend((bytes + 36).to_le_bytes());
     wav.extend(b"WAVEfmt ");
@@ -422,6 +442,5 @@ fn write_wav(path: &Path, samples: &[f32]) -> Result {
     wav.extend(32u16.to_le_bytes());
     wav.extend(b"data");
     wav.extend(bytes.to_le_bytes());
-    for sample in samples { wav.extend(sample.to_le_bytes()); }
-    fs::write(path, wav).map_err(err)
+    wav
 }

@@ -22,7 +22,7 @@ impl Fixture {
         store.update(|catalog| {
             catalog.engines.push(old_root.clone());
             catalog.entries.push(Entry { root: root.path().join("project"), name: "Legacy".into(), version: "2.0.0".into(), template: None,
-                registered_at: 7, last_opened_at: Some(11), engine: Some(old_root.clone()) });
+                registered_at: 7, last_opened_at: Some(11), engine: Some(old_root.clone()), pinned: false });
             Ok(())
         }).unwrap();
         let mut old_state = fs::read(store.path()).unwrap();

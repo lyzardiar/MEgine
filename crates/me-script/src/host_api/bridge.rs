@@ -27,12 +27,15 @@ impl HostBridge {
                 let args = a.0.and_then(Value::into_array).ok_or_else(|| Exception::throw_type(&ctx, "expected input action arguments"))?;
                 return actions::dispatch(&ctx, invocation, op, args);
             }
-            if matches!(op.as_str(), "raycast3D" | "boxCast2D") {
-                let entity = valid_invocation(current.borrow().as_ref(), token)
-                    .ok_or_else(|| Exception::throw_type(&ctx, "script host API requires an active callback"))?.entity;
+            if matches!(op.as_str(), "raycast3D" | "boxCast2D" | "capsuleCast2D") {
+                let capsule = op == "capsuleCast2D";
+                let Some(entity) = valid_invocation(current.borrow().as_ref(), token).map(|invocation| invocation.entity) else {
+                    if capsule { return Ok(Value::new_null(ctx.clone())); }
+                    return Err(Exception::throw_type(&ctx, "script host API requires an active callback"));
+                };
                 let request = a.0.unwrap_or_else(|| Value::new_undefined(ctx.clone()));
-                return if op == "boxCast2D" { crate::physics_2d::dispatch(&raycast_scope, &ctx, request, entity) }
-                    else { raycast_scope.dispatch(&ctx, request, entity) };
+                return if op == "raycast3D" { raycast_scope.dispatch(&ctx, request, entity) }
+                    else { crate::physics_2d::dispatch(&raycast_scope, &ctx, request, entity, capsule) };
             }
             if let Some(op) = op.strip_prefix("audio.") {
                 return super::audio_mixer::dispatch(&ctx, &current, &raycast_scope, token, op, [a.0, b.0, notify.0]);

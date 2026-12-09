@@ -38,6 +38,7 @@ impl EditorState {
             crate::inspector_camera_stack_2d::cancel(self);
             crate::inspector_virtual_camera_2d::reset(self);
             crate::polygon_vertices::close(self);
+            crate::inspector_image_fill::gradient::cancel(self);
             crate::inspector_graphic_effects::cancel(self);
             crate::inspector_particle_2d::on_selection(self);
             crate::inspector_particle_3d::discard(self);
@@ -196,6 +197,8 @@ impl EditorState {
         crate::inspector_ik2d::reset_console(&mut app.world);
         crate::inspector_panel::line_renderer_2d::reset(self);
         self.skin2d.brush.exit();
+        crate::nav_actions::finish_field(self, app, false);
+        self.nav.reset_document();
         self.lod_views = Default::default();
         crate::inspector_sprite_mask::cancel_authoring(self);
         crate::inspector_camera_stack_2d::cancel(self);

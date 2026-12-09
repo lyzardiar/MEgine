@@ -322,7 +322,12 @@ pub(crate) fn layout(tree: &mut UiTree, state: &EditorState) -> bool {
     let reveal = sidebar.reveal.replace(false);
     let mut next_scroll = sidebar.scroll.get().min(max);
     let mut buttons = Vec::new();
-    if !state.is_playing { sidebar_buttons(tree, content_id, &mut buttons); }
+    sidebar_buttons(tree, content_id, &mut buttons);
+    if state.is_playing {
+        buttons.retain(|(_, name, _)| matches!(name.as_str(), "AnimSSMSource" | "AnimSSMTarget") || name.starts_with("AnimSSMOpen_"));
+    } else if state.animator2d.graph.has_preview() {
+        buttons.retain(|(_, name, _)| matches!(name.as_str(), "AnimSSMConfirm" | "AnimSSMCancel"));
+    }
     for idx in 1..buttons.len() {
         for (clip, remove) in [("AnimBtClip_", "AnimBtRemove_"), ("AnimBtDirClip_", "AnimBtDirRemove_")] {
             if let Some(row) = buttons[idx].1.strip_prefix(clip)
@@ -365,7 +370,8 @@ pub(crate) fn layout(tree: &mut UiTree, state: &EditorState) -> bool {
 fn sidebar_buttons(tree: &UiTree, id: UiNodeId, buttons: &mut Vec<(UiNodeId, String, me_ui::UiRect)>) {
     let Some(node) = tree.get(id) else { return };
     if matches!(node.kind, WidgetKind::Button { .. }) && (node.name.starts_with("AnimBt") || node.name.starts_with("Input_AnimBt")
-        || matches!(node.name.as_str(), "Slot_AnimStateMotion2D" | "AnimStateLoopToggle" | "AnimBeginTransBtn" | "AnimSetDefaultBtn")) {
+        || node.name.starts_with("AnimSSM") || node.name.starts_with("Input_AnimSSM")
+        || matches!(node.name.as_str(), "Slot_AnimStateMotion2D" | "AnimStateLoopToggle" | "AnimBeginTransBtn" | "AnimSetDefaultBtn" | "AnimDelStateBtn")) {
         buttons.push((id, node.name.clone(), node.computed_rect));
     }
     for &child in &node.children { sidebar_buttons(tree, child, buttons); }

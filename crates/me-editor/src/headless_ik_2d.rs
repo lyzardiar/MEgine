@@ -11,6 +11,8 @@ const PACK: &str = "assets/sprite-ik-2d";
 const SIZE: [u32; 2] = [320, 180];
 #[path = "headless_ik_2d/replay.rs"]
 mod replay;
+#[path = "headless_ik_2d/archive.rs"]
+mod archive;
 const CASES: &[(&str, &[u64])] = &[
     ("K1_ReachCcw", &[0]), ("K1_ReachCw", &[0]), ("K1_ThreeJointFree", &[0]), ("K1_ThreeJointConstrained", &[0]),
     ("K2_OverReach", &[0, 15, 30]), ("K2_InnerFold", &[0]),
@@ -19,6 +21,19 @@ const CASES: &[(&str, &[u64])] = &[
 ];
 
 pub(super) fn run_if_requested(args: &[String]) -> bool {
+    if let Some(index) = args.iter().position(|arg| arg == "--verify-sprite-ik-archives") {
+        let result = (|| -> VerifyResult {
+            if !args.iter().any(|arg| arg == "--nographics") { return Err("--verify-sprite-ik-archives requires --nographics".into()); }
+            let Some([output, project, manifest]) = args.get(index + 1..index + 4) else { return Err("usage: --verify-sprite-ik-archives <output.json> <project> <manifest.json>".into()); };
+            let (output, project, manifest) = (output.clone(), project.clone(), manifest.clone());
+            std::thread::Builder::new().name("verify-sprite-ik-archives".into()).stack_size(8 * 1024 * 1024)
+                .spawn(move || archive::run(Path::new(&output), Path::new(&project), Path::new(&manifest)).map_err(|error| error.to_string()))?
+                .join().map_err(|_| "Sprite IK archive verification panicked")??;
+            Ok(())
+        })();
+        if let Err(error) = result { eprintln!("Sprite IK archive verification: {error}"); std::process::exit(1); }
+        return true;
+    }
     let Some(index) = args.iter().position(|arg| arg == "--verify-sprite-ik-2d") else { return false; };
     let run = || -> VerifyResult {
         if !args.iter().any(|arg| arg == "--nographics") { return Err("--verify-sprite-ik-2d requires --nographics".into()); }

@@ -9,7 +9,7 @@ use crate::{AnimationPlayer2D, AspectRatioFitter, CanvasBindingError, CanvasBind
     SceneLayer, SceneName, ScrollRect, SiblingIndex, UiButton, UiCanvas, UiDropdown, UiImage, UiInputField, UiLayoutElement, UiLayoutGroup, UiNavigation, UiScrollbar, UiSlider, UiText, UiToggle, UiToggleGroup, UiDragSource, UiDropZone};
 use bevy_ecs::prelude::*;
 use me_ecs::{LocalTransform, ParentEntity, WorldTransform};
-use me_physics::{AreaDirectionalForce2D, Collider2D, FixedJoint2D, HingeJoint2D, PhysicsSettings2D, RigidBody2D, RuntimeBodyBinding, TilemapCollider2D, set_physics_settings_2d};
+use me_physics::{AreaDirectionalForce2D, Collider2D, FixedJoint2D, HingeJoint2D, PhysicsSettings2D, RigidBody2D, RuntimeBodyBinding, SurfaceEffector2D, TilemapCollider2D, set_physics_settings_2d};
 use me_render::{Camera3D, Light2D, LightMode2D, ShadowCaster2D, SpriteMask2D, SpriteRenderer};
 
 #[derive(Clone, Debug)]
@@ -38,11 +38,14 @@ pub enum CanvasComponentEdit {
     Button(Option<UiButton>),
     Layer(Option<u8>),
     Active(Option<crate::SceneActive>),
+    Static(Option<crate::SceneStatic>),
+    NavSurface3D(Option<crate::NavMeshSurface3D>),
     RigidBody2D(Option<RigidBody2D>),
     FixedJoint2D(Option<FixedJoint2D>),
     HingeJoint2D(Option<HingeJoint2D>),
     Collider2D(Option<Collider2D>),
     AreaDirectionalForce2D(Option<AreaDirectionalForce2D>),
+    SurfaceEffector2D(Option<SurfaceEffector2D>),
     TilemapCollider2D(Option<TilemapCollider2D>),
     AnimationPlayer2D(Option<AnimationPlayer2D>),
     LayoutGroup(Option<UiLayoutGroup>),
@@ -60,6 +63,7 @@ pub enum CanvasComponentEdit {
     ToggleGroup(Option<UiToggleGroup>),
     DragSource(Option<UiDragSource>),
     DropZone(Option<UiDropZone>),
+    EventTrigger(Option<crate::UiEventTrigger>),
     Dropdown(Option<UiDropdown>),
     Navigation(Option<UiNavigation>),
     CanvasGroup(Option<CanvasGroup>),
@@ -83,6 +87,7 @@ impl CanvasComponentEdit {
             Self::Shadow(Some(value)) if *value != value.normalized() => Cow::Owned(Self::Shadow(Some(value.normalized()))),
             Self::Outline(Some(value)) if *value != value.normalized() => Cow::Owned(Self::Outline(Some(value.normalized()))),
             Self::AreaDirectionalForce2D(Some(value)) if !value.is_normalized() => Cow::Owned(Self::AreaDirectionalForce2D(Some(value.normalized()))),
+            Self::SurfaceEffector2D(Some(value)) if *value != value.normalized() => Cow::Owned(Self::SurfaceEffector2D(Some(value.normalized()))),
             Self::Scrollbar(Some(value)) if (value.value, value.size) != value.effective_values() => {
                 let mut value = *value;
                 value.normalize_values();
@@ -158,11 +163,14 @@ impl CanvasComponentEdit {
             Self::Button(value) => Self::Button(swap(&mut entity, value)),
             Self::Layer(layer) => Self::Layer(swap(&mut entity, &layer.map(SceneLayer)).map(|layer| layer.0)),
             Self::Active(value) => Self::Active(swap(&mut entity, value)),
+            Self::Static(value) => Self::Static(swap(&mut entity, value)),
+            Self::NavSurface3D(value) => Self::NavSurface3D(swap(&mut entity, value)),
             Self::RigidBody2D(value) => Self::RigidBody2D(swap(&mut entity, value)),
             Self::FixedJoint2D(value) => Self::FixedJoint2D(swap(&mut entity, value)),
             Self::HingeJoint2D(value) => Self::HingeJoint2D(swap(&mut entity, value)),
             Self::Collider2D(value) => Self::Collider2D(swap(&mut entity, value)),
             Self::AreaDirectionalForce2D(value) => Self::AreaDirectionalForce2D(swap(&mut entity, value)),
+            Self::SurfaceEffector2D(value) => Self::SurfaceEffector2D(swap(&mut entity, value)),
             Self::TilemapCollider2D(value) => Self::TilemapCollider2D(swap(&mut entity, value)),
             Self::AnimationPlayer2D(value) => Self::AnimationPlayer2D(swap(&mut entity, value)),
             Self::LayoutGroup(value) => Self::LayoutGroup(swap(&mut entity, value)),
@@ -180,6 +188,7 @@ impl CanvasComponentEdit {
             Self::ToggleGroup(value) => Self::ToggleGroup(swap(&mut entity, value)),
             Self::DragSource(value) => Self::DragSource(swap(&mut entity, value)),
             Self::DropZone(value) => Self::DropZone(swap(&mut entity, value)),
+            Self::EventTrigger(value) => Self::EventTrigger(swap(&mut entity, value)),
             Self::Dropdown(value) => Self::Dropdown(swap(&mut entity, value)),
             Self::Navigation(value) => Self::Navigation(swap(&mut entity, value)),
             Self::CanvasGroup(value) => Self::CanvasGroup(swap(&mut entity, &value.map(CanvasGroup::normalized))),
@@ -189,7 +198,7 @@ impl CanvasComponentEdit {
     fn attaches_control(&self) -> bool {
         matches!(self, Self::ContentSizeFitter(Some(_)) | Self::AspectRatioFitter(Some(_)) | Self::RectMask2D(Some(_)) | Self::UiMask(Some(_)) | Self::ScrollRect(Some(_)) | Self::VirtualList(Some(_)) | Self::InputField(Some(_)) | Self::Navigation(Some(_))
             | Self::Slider(Some(_)) | Self::Scrollbar(Some(_)) | Self::Toggle(Some(_)) | Self::Dropdown(Some(_)) | Self::CanvasGroup(Some(_))
-            | Self::DragSource(Some(_)) | Self::DropZone(Some(_)))
+            | Self::DragSource(Some(_)) | Self::DropZone(Some(_)) | Self::EventTrigger(Some(_)))
     }
 
     fn joint_binding(&mut self) -> Option<&mut RuntimeBodyBinding> {
@@ -238,6 +247,7 @@ impl CanvasComponentEdit {
             Self::Toggle(toggle) => *toggle = toggle.take().map(|toggle| toggle.map_bindings(rebind)),
             Self::DragSource(source) => *source = source.take().map(|source| source.map_bindings(rebind)),
             Self::DropZone(zone) => *zone = zone.take().map(|zone| zone.map_bindings(rebind)),
+            Self::EventTrigger(trigger) => *trigger = trigger.take().map(|trigger| trigger.map_targets(rebind)),
             Self::Dropdown(dropdown) => *dropdown = dropdown.take().map(|dropdown| dropdown.map_bindings(rebind)),
             _ => {}
         }
@@ -279,7 +289,9 @@ pub(super) fn apply_canvas_edit(world: &mut World, entity_bits: u64, component: 
         CanvasComponentEdit::Outline(value) => live.get::<UiOutline>() == value.as_ref(),
         CanvasComponentEdit::Scrollbar(value) => live.get::<UiScrollbar>() == value.as_ref(),
         CanvasComponentEdit::VirtualList(value) => live.get::<crate::UiVirtualList>() == value.as_ref(),
+        CanvasComponentEdit::EventTrigger(value) => live.get::<crate::UiEventTrigger>() == value.as_ref(),
         CanvasComponentEdit::AspectRatioFitter(value) => live.get::<AspectRatioFitter>() == value.as_ref(),
+        CanvasComponentEdit::SurfaceEffector2D(value) => live.get::<SurfaceEffector2D>() == value.as_ref(),
         CanvasComponentEdit::AreaDirectionalForce2D(value) => live.get::<AreaDirectionalForce2D>().is_none_or(|old| old.is_normalized()) && live.get::<AreaDirectionalForce2D>() == value.as_ref(),
         _ => false,
     };

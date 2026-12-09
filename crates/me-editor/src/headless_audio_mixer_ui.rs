@@ -80,7 +80,7 @@ impl Editor {
         Ok(json!({"tiers": tiers, "inspector": inspector, "runtime": live, "clipped_focus_revealed": true, "route_undo": 1}))
     }
 
-    fn docked(&mut self, panel: &str, width: f32, height: f32) -> UiTree {
+    pub(super) fn docked(&mut self, panel: &str, width: f32, height: f32) -> UiTree {
         let tabs = |id: &str| Box::new(DockNode::Tabs { tabs: vec![DockTab::new(id, id, true)], active: 0 });
         self.state.show_activity_bar = false;
         self.state.dock.maximized = None;
@@ -96,7 +96,7 @@ impl Editor {
         if inspector { self.state.audio.keyboard.clone() } else { self.state.mixer.focus.clone() }
     }
 
-    fn key(&mut self, code: KeyCode, shift: bool, text: Option<&str>) -> Result {
+    pub(super) fn key(&mut self, code: KeyCode, shift: bool, text: Option<&str>) -> Result {
         let key = EditorKeyInput { code: Some(code), pressed: true, repeat: false, text };
         require(input::key(key, false, shift, &mut self.state, &mut self.app), format!("{code:?} was not routed"))
     }
@@ -155,7 +155,7 @@ impl Editor {
         let mut deep = MixerGroupId::UI;
         for depth in 3..=8 {
             let id = MixerGroupId::new_v4().map_err(super::err)?;
-            self.state.mixer.asset.groups.push(MixerGroupDef { id, name: format!("Depth {depth}"), output: Some(deep), volume: 1.0, muted: false });
+            self.state.mixer.asset.groups.push(MixerGroupDef { id, name: format!("Depth {depth}"), output: Some(deep), volume: 1.0, muted: false, reverb: None });
             deep = id;
         }
         let before = self.state.mixer.asset.clone();
@@ -283,7 +283,7 @@ impl Editor {
         Ok(json!({"transition": status, "stepped": stepped_status, "progress_width": fill.width, "solo_muted": "Music", "voices": 1, "device": device}))
     }
 
-    fn click(&mut self, tree: &UiTree, id: &str, decoration: &str) -> Result {
+    pub(super) fn click(&mut self, tree: &UiTree, id: &str, decoration: &str) -> Result {
         let r = rect(tree, &format!("{id}{decoration}"))?;
         let name = hover_name(tree, r.x + r.width * 0.5, r.y + r.height * 0.5);
         require(name == id, format!("{decoration} did not hit {id}: {name}"))?;
@@ -291,11 +291,11 @@ impl Editor {
     }
 }
 
-fn rect(tree: &UiTree, id: &str) -> Result<UiRect> { find_named_rect(tree, id).ok_or_else(|| format!("missing rect {id}")) }
-fn find<'a>(tree: &'a UiTree, id: &str) -> Result<&'a UiNode> {
+pub(super) fn rect(tree: &UiTree, id: &str) -> Result<UiRect> { find_named_rect(tree, id).ok_or_else(|| format!("missing rect {id}")) }
+pub(super) fn find<'a>(tree: &'a UiTree, id: &str) -> Result<&'a UiNode> {
     tree.iter().find(|(_, node)| node.name == id).map(|(_, node)| node).ok_or_else(|| format!("missing control {id}"))
 }
-fn is_button(node: &UiNode) -> bool { matches!(node.kind, WidgetKind::Button { .. }) }
+pub(super) fn is_button(node: &UiNode) -> bool { matches!(node.kind, WidgetKind::Button { .. }) }
 
 fn belongs(tree: &UiTree, node: &UiNode, name: &str) -> bool {
     let mut parent = node.parent.and_then(|parent| tree.get(parent));
@@ -306,7 +306,7 @@ fn belongs(tree: &UiTree, node: &UiNode, name: &str) -> bool {
     false
 }
 
-fn labels(tree: &UiTree, id: &str) -> String {
+pub(super) fn labels(tree: &UiTree, id: &str) -> String {
     tree.iter().filter_map(|(_, node)| {
         if (node.name == id || belongs(tree, node, id)) && let WidgetKind::Label { text, .. } = &node.kind { Some(text.as_str()) } else { None }
     }).collect::<Vec<_>>().join(" ")

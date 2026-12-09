@@ -440,7 +440,7 @@ fn a11y_alpha_mask_bounds_and_thread_safe_withdrawal() {
     assert_eq!(f.runtime.total_clicks(), 0);
 
     let queued = f.prepare(2, "开始", Action::Click, None).unwrap();
-    f.runtime.focus_lost(&f.world);
+    f.runtime.focus_lost(&mut f.world);
     assert_eq!(f.dispatch(queued), CanvasA11yDispatch::Stale);
     f.sync(LIVE);
     let queued = f.prepare(3, "开始", Action::Click, None).unwrap();

@@ -61,6 +61,8 @@ struct VsOut {
     @location(13) @interpolate(flat) soft_clip_range: vec3<u32>,
 };
 
+const CANVAS_GRADIENT: u32 = 0x400u;
+
 fn srgb_to_linear(rgb: vec3<f32>) -> vec3<f32> {
     let c = clamp(rgb, vec3<f32>(0.0), vec3<f32>(1.0));
     return select(pow((c + 0.055) / 1.055, vec3<f32>(2.4)), c / 12.92, c <= vec3<f32>(0.04045));
@@ -90,6 +92,15 @@ fn quad_output(position: vec4<f32>, corner: vec2<f32>, quad: QuadMaterial, tange
         // Trail material uses the flat color slots for linear endpoints and corner.x for interpolation.
         out.color = quad.color;
         out.normal_uv_clamp = quad.normal_uv_rect;
+    } else if (out.kind == 7u) {
+        // LineRenderer2D already stores straight-alpha linear RGBA.
+        out.color = quad.color;
+    } else if ((out.filter_light & CANVAS_GRADIENT) != 0u) {
+        // Carry the unclamped coordinate through perspective interpolation, including clipped vertices.
+        let axis = select(corner.x, corner.y, (quad.normal_params.z & 1u) != 0u);
+        out.normal_uv = vec2<f32>(bitcast<f32>(quad.normal_params.x) + axis * bitcast<f32>(quad.normal_params.y), 0.0);
+        out.normal_uv_clamp = quad.normal_uv_rect;
+        out.tangent_basis = quad.normal_uv_clamp;
     }
     return out;
 }
@@ -105,7 +116,7 @@ fn vs_main(@builtin(vertex_index) vid: u32, geometry: QuadGeometry, quad: QuadMa
     let corner = vec2<f32>(f32(vid & 1u), f32(vid >> 1u));
     let world = geometry.origin + geometry.axis_x * corner.x + geometry.axis_y * corner.y;
     var tangent_basis = vec4<f32>(1.0, 0.0, 0.0, 1.0);
-    if ((quad.normal_params.y & 0x100u) != 0u) {
+    if ((quad.kind_texture_filter.z & CANVAS_GRADIENT) == 0u && (quad.normal_params.y & 0x100u) != 0u) {
         let sx = select(1.0, -1.0, (quad.normal_params.y & 0x200u) != 0u);
         let sy = select(1.0, -1.0, (quad.normal_params.y & 0x400u) != 0u);
         tangent_basis = vec4<f32>(
@@ -224,6 +235,11 @@ fn soft_clip_coverage(in: VsOut) -> f32 {
     return coverage;
 }
 
+fn canvas_gradient(in: VsOut) -> vec4<f32> {
+    let t = clamp(in.normal_uv.x, 0.0, 1.0);
+    return mix(in.normal_uv_clamp, in.tangent_basis, select(t, 1.0 - t, (in.normal_params.z & 2u) != 0u));
+}
+
 fn mask_color(in: VsOut) -> vec4<f32> {
     if (any(in.position.xy < in.clip_edges.xy) || any(in.position.xy >= in.clip_edges.zw)) {
         discard;
@@ -233,7 +249,10 @@ fn mask_color(in: VsOut) -> vec4<f32> {
     if (!(sprite.a > 0.0 && sprite.a >= alpha_cutoff)) {
         discard;
     }
-    let color = in.color * sprite;
+    var color = in.color * sprite;
+    if ((in.filter_light & CANVAS_GRADIENT) != 0u) {
+        color *= canvas_gradient(in);
+    }
     return vec4<f32>(select(color.rgb, linear_to_srgb(color.rgb), encode_srgb), color.a);
 }
 
@@ -285,6 +304,9 @@ fn quad_color(in: VsOut) -> vec4<f32> {
         let delta = abs((in.corner - 0.5) * in.rect_size_radius.xy) - half_size + radius;
         let distance = length(max(delta, vec2<f32>(0.0))) + min(max(delta.x, delta.y), 0.0) - radius;
         color.a *= 1.0 - smoothstep(-0.5, 0.5, distance);
+    }
+    if ((in.filter_light & CANVAS_GRADIENT) != 0u) {
+        color *= canvas_gradient(in);
     }
     if ((in.filter_light & 0x100u) != 0u && in.kind != 3u) {
         color = vec4<f32>(color.rgb * light_energy(in, normal_dx, normal_dy), color.a);

@@ -424,12 +424,13 @@ pub(crate) fn route_wheel_scroll(cursor_px: [f32; 2], delta: MouseScrollDelta, t
             t,
             cursor_px[0],
             cursor_px[1],
-            &["MaterialPreviewViewport", "scene_view", "scene_view::weight_brush_details", "HierarchySection", "AssetsSection", "ProjectFolders", "ProjectMain", "ConsoleBody", "List_Shadow2dPolyVerts", "InspectorBody", "LightingScroll", "AnimatorSidebar", "Tl2dTracks", "FdTreeScroll", "FdStateScroll"],
+            &["MaterialPreviewViewport", "scene_view", "scene_view::weight_brush_details", "HierarchySection", "AssetsSection", "ProjectFolders", "ProjectMain", "ConsoleBody", "List_Shadow2dPolyVerts", "InspectorBody", "LightingScroll", "NavPanelScroll", "AnimatorSidebar", "Tl2dTracks", "FdTreeScroll", "FdStateScroll"],
         )
     });
     let max = state.scroll_max.get();
     let step = lines * 3.0 * 22.0;
     match region.as_deref() {
+        Some("NavPanelScroll") => state.nav.scroll = (state.nav.scroll - step).clamp(0.0, state.nav.scroll_max.get()),
         Some("MaterialPreviewViewport") => state.preview_zoom = (state.preview_zoom * (1.0 - lines * 0.10)).clamp(0.45, 3.0),
         Some("HierarchySection") => state.hier_scroll = (state.hier_scroll - step).clamp(0.0, max[0]),
         Some("AssetsSection" | "ProjectFolders") => state.assets_scroll = (state.assets_scroll - step).clamp(0.0, max[1]),

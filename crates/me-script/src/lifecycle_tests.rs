@@ -25,6 +25,8 @@ mod canvas_group_tests;
 mod drag_drop_tests;
 #[path = "canvas_link_tests.rs"]
 mod canvas_link_tests;
+#[path = "canvas_trigger_tests.rs"]
+mod canvas_trigger_tests;
 #[path = "virtual_list_api/tests.rs"]
 mod virtual_list_tests;
 
@@ -40,6 +42,9 @@ mod joints_3d_tests;
 
 #[path = "physics_3d_tests.rs"]
 mod physics_3d_tests;
+
+#[path = "physics_2d_tests.rs"]
+mod physics_2d_tests;
 
 struct Project(PathBuf);
 

@@ -1,0 +1,10 @@
+# Android 冻结 APK 无头采样与恢复首帧
+
+- 候选：`ba47efd9950393fcdb83a636749be2db49aec15b`；`G:/work/github/MEgine/tmp/docs-artifacts/task_e42e9571/candidate.json`。只安装原 APK `G:/work/github/MEgine/tmp/docs-artifacts/task_e42e9571/android-apk/camera-render-texture-fixtures-debug.apk`；`Get-FileHash ... -Algorithm SHA256` 退出 0，SHA-256 `9ac69704347e8f87cd569ea704a8b6a51777845dc9ad4ec91b84ef9001fa950f`。
+- 环境：API 36 x86_64，AVD `MEgine_AnimQA_79a0539`，端口 5650，720x1280、rotation 1、SwiftShader Vulkan，无窗口。构建输入未变，未重新构建 APK。
+- 命令：`python -B -u scripts/probe-android-first-frame.py tmp/docs-artifacts/subtask_bc53d7bc/production.json --avd-home G:/work/github/MEgine/tmp/an79-avd --avd MEgine_AnimQA_79a0539 --port 5650 --display-size 720x1280 --rotation 1 --out tmp/docs-artifacts/subtask_bc53d7bc/device --mode swiftshader-vulkan --ordinary-scene`；退出码 **1**。命令及各子命令退出码、模拟器日志、原始 logcat 和截图位于 `tmp/docs-artifacts/subtask_bc53d7bc/device/swiftshader-vulkan/`，输入适配文件在 `tmp/docs-artifacts/subtask_bc53d7bc/production.json`。
+- 启动 Ready：3.031 秒内观测到，报告 `rendered_frames=1`、Vulkan、场景 `IsolationAndResize.mscene.bin`。初始抓帧为 Ready 之后采样，并非有帧边界证明的首帧。
+- 挂起与恢复：PID 均为 2426；挂起日志 `rendered_frames=66`、`surface_dropped=true`；恢复日志 `rendered_frames=67`、`frame_restored=true`。后续 Resized 日志帧号 68、71。`resumed.log` 为原始日志；`initial.png`、`home.png`、`restored.png` 为实测截图。恢复截图在 `am start -W` 返回后再等待 1 秒取得，帧号未采集，不能归属于第 67 帧；因此恢复首个应用帧画面及其 ROI 判定 **未验证**。
+- 对初始及上述较晚恢复截图（1280x720）逐像素判定：P1-05 `(1160,120)=(250,210,20)`，P1-06 `(1090,50)=(10,60,30)`，P1-07 `(1244,204)=(10,60,30)`，均符合 §4.2 S1-A；监视器 ROI `[1060,1260)×[20,220)` 40000 像素中主 HUD 品红、青色和主世界红色污染数 0。两张截图 SHA-256 均为 `28b966ed8d3d6ddd9fab800c382baa0357d527653081858ba954a8280366a33a`。
+- 脚本汇总判失败的可定位原因：`production.json` 的 `MENGINE_BUILD_ID` 取 APK manifest 的 `android-apk-release-3e6072ddc2b8905c`，运行时 Ready 报告为源码提交 `ba47efd9950393fcdb83a636749be2db49aec15b`；`scripts/probe-android-first-frame.py:251` 强制二者相等。保留原始退出码，不能将汇总判失败冒充通过。
+- §3.2 后台 RT 显存归零、保槽及运行期缩放尺寸保持未由本次日志或画面证明；首帧 ROI 与这些内部状态仍需冻结候选可观测探针或相应无头测试验证。当前证据不足以判定该项通过，也不足以据此断言实现缺陷。

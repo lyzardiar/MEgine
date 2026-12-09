@@ -1,0 +1,6 @@
+(
+    version: 1,
+    name: "FaultBeforeClick", ticks_per_second: 60, duration_ticks: 1, wrap_mode: Once,
+    tracks: [],
+    events: [(tick: 0, slot: 0, function: "onPrimeFault", param: None)],
+)

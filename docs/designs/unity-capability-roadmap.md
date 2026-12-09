@@ -4,6 +4,7 @@
 - **基线分支与提交**：`rewrite/v2`（基线提交 `93dc3b4`）
 - **关联首期规格**：[canvas-2d-mvp.md](canvas-2d-mvp.md)
 - **验证台账基线**：[testing-batches.md](../testing-batches.md)
+- **已实现能力盘点**：[implemented-capabilities.md](../implemented-capabilities.md)，含固定基线、可达入口及验收状态
 - **架构门禁脚本**：[check-arch.py](../../scripts/check-arch.py)
 
 ---

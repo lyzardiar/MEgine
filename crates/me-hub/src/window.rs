@@ -1,4 +1,4 @@
-use crate::{catalog::Store, input, renderer::Renderer, shell::{self, Layout}, state::{Effect, Modal, State}};
+use crate::{catalog::Store, input, renderer::Renderer, shell::{self, Layout, ProjectBinding}, state::{Effect, Modal, State}};
 use me_gpu::{GpuDevice, GpuDeviceConfig, wgpu};
 use me_project::{ProjectError, Result};
 use std::{path::{Path, PathBuf}, process::Command, sync::Arc, time::{Duration, Instant}};
@@ -20,7 +20,7 @@ struct HubWindow {
     layout: Option<Layout>,
     cursor: Option<PhysicalPosition<f64>>,
     hover: Option<String>,
-    down: Option<String>,
+    down: Option<(String, Option<ProjectBinding>)>,
     mods: ModifiersState,
     error: Option<ProjectError>,
 }
@@ -196,13 +196,19 @@ impl ApplicationHandler for HubWindow {
                     self.down = None;
                     return;
                 }
-                self.down = self.hit();
-                if self.down.as_deref() == Some("HubDragTitle") { self.state.row_menu = None; self.effect(event_loop, Some(Effect::Drag)); }
+                self.down = self.hit().and_then(|target| {
+                    let binding = self.layout.as_ref()?.project_binding(&target);
+                    Some((target, binding))
+                });
+                if self.down.as_ref().is_some_and(|(target, _)| target == "HubDragTitle") {
+                    self.state.row_menu = None;
+                    self.effect(event_loop, Some(Effect::Drag));
+                }
             }
             WindowEvent::MouseInput { button: MouseButton::Left, state: ElementState::Released, .. } => {
-                let target = self.down.take();
-                if let Some(target) = target && target != "HubDragTitle" && Some(&target) == self.hit().as_ref() {
-                    let effect = input::activate(&mut self.state, &target);
+                if let Some((target, binding)) = self.down.take() && target != "HubDragTitle" && Some(&target) == self.hit().as_ref()
+                    && let Some(layout) = &self.layout && binding == layout.project_binding(&target) {
+                    let effect = input::activate_in_layout(&mut self.state, layout, &target);
                     self.effect(event_loop, effect);
                 }
             }

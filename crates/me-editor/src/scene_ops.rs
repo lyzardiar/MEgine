@@ -79,6 +79,7 @@ impl EditorState {
         crate::inspector_ik2d::cancel(self, app); crate::scene_ik2d_overlay::finish(self, app, false);
         crate::canvas_layout_actions::aspect::cancel_ratio(self);
         if crate::canvas_layout_actions::aspect::picked(self) { self.close_menus(); }
+        crate::inspector_image_fill::gradient::cancel(self);
         crate::inspector_graphic_effects::cancel(self);
         crate::inspector_panel::tile_inspector_actions::input::suspend(self);
         crate::prefab_input::finish(app, self, false);
@@ -120,9 +121,8 @@ impl EditorState {
         crate::inspector_particle_2d::discard(self);
         self.tile_palette.deactivate();
         crate::inspector_tilemap::commit_field(self, app);
-        if self.console_clear_on_play {
-            self.clear_console();
-        }
+        if self.console_clear_on_play { self.clear_console(); }
+        crate::nav_actions::finish_field(self, app, true);
         crate::inspector_components::physics_3d::commit_field(self, app, false);
         crate::physics_2d::commit_field(self, app, false);
         crate::inspector_panel::script_actions::prepare_play(self, app);
@@ -148,6 +148,7 @@ impl EditorState {
         crate::tile_anim_scene_preview::reset_runtime(app);
         me_render::TrailRuntime2D::begin_session(&mut app.world);
         self.tools.play_backup = Some(crate::tool_state::PlayModeRuntimeBackup::capture(app, self.selected));
+        crate::animator_sub_state_machine::begin_play(self, app);
         me_scene::skinning_3d::restart_skinning_3d(&mut app.world, &self.project_root);
         let project = me_project::Project::open(&self.project_root);
         let script_entry = match &project {
@@ -258,7 +259,7 @@ impl EditorState {
         audio::input::cancel_drag(self, app);
         self.audio.number = None;
         audio::importer::invalidate_preview(self, app);
-        audio::lifecycle(app, Lifecycle::ExitPlay);
+        audio::production::exit_play(self, app);
         me_scene::animation_2d::AnimationRuntime2D::report_event_summary(&app.world);
         me_scene::scene_switch::unload_additive_for_stop(&mut app.world);
         me_script::end_play_session(&mut app.world);
@@ -320,6 +321,7 @@ impl EditorState {
         let toolbar_focus = self.canvas_controls.focus.as_deref() == Some("PlayButton");
         self.selected = None;
         self.select_entity(restored_sel, app);
+        crate::animator_sub_state_machine::end_play(self, app);
         if toolbar_focus { self.canvas_controls.focus = Some("PlayButton".into()); }
         else if self.focus_panel == crate::state::FocusPanel::Inspector {
             if same_selection { self.canvas_controls.focus = part_focus; }
@@ -340,7 +342,6 @@ impl EditorState {
         self.log("INFO", format!("Exited Play Mode & restored ({ms:.2} ms)"));
         ms
     }
-
     pub fn commit_tx(&mut self, app: &mut App, batch: TransactionBatch) -> Option<Vec<Entity>> {
         if self.is_playing && batch.ops.iter().any(|op| matches!(op, SceneOp::RevertPrefabField { .. } | SceneOp::RevertPrefabComponent { .. }
             | SceneOp::RevertPrefabInstance { .. } | SceneOp::RevertPrefabInstanceWithOrigin { .. } | SceneOp::UnpackPrefabInstance { .. })) { return None; }
@@ -979,12 +980,7 @@ impl EditorState {
         Ok(())
     }
 
-    pub fn load_sample_preset(
-        &mut self,
-        rel_scene: &str,
-        app: &mut App,
-        renderer: Option<&mut SceneRenderer>,
-    ) {
+    pub fn load_sample_preset(&mut self, rel_scene: &str, app: &mut App, renderer: Option<&mut SceneRenderer>) {
         let p = self.project_root.join(rel_scene);
         self.load_mscene_path_into_viewport(&p, app, renderer);
     }

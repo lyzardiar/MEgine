@@ -1,6 +1,7 @@
 use super::*;
 use crate::headless_polygon_collider_2d::replay::Editor;
 use me_scene::{TransactionLog, format::SCENE_SCHEMA_VERSION};
+use me_ui::{UiTree, WidgetKind};
 use serde_json::{Value, json};
 use std::{fs, path::{Path, PathBuf}};
 use winit::{event::ElementState, keyboard::ModifiersState};
@@ -28,6 +29,7 @@ pub(crate) fn run_line_renderer_2d_authoring(output: &Path) -> Result<Vec<Value>
     let mut replay = Replay { editor: Editor::new(&dir, &dir, [1440, 1080], true)?, assets, cases: Vec::new() };
     for (tag, scenario) in [
         ("05a–05e", Replay::history as fn(&mut Replay) -> Result),
+        ("05a", Replay::crowded_indices),
         ("05f", Replay::cancellation),
         ("05g", Replay::invalid),
         ("05h", Replay::empty),
@@ -44,6 +46,16 @@ pub(crate) fn run_line_renderer_2d_authoring(output: &Path) -> Result<Vec<Value>
 }
 
 struct Replay { editor: Editor, assets: PathBuf, cases: Vec<Value> }
+
+fn indices(tree: &UiTree) -> Vec<(&str, [f32; 4])> {
+    tree.iter().filter_map(|(_, node)| match &node.kind {
+        WidgetKind::Label { text, .. } if node.name == "scene_view::line_index" => {
+            let rect = node.computed_rect;
+            Some((text.as_str(), [rect.x, rect.y, rect.width, rect.height]))
+        }
+        _ => None,
+    }).collect()
+}
 
 impl Replay {
     fn open(&mut self, name: &str, points: &[[f32; 2]]) -> Result {
@@ -96,6 +108,27 @@ impl Replay {
             if index.is_some() && (!has(&format!("{ROW_PREFIX}{}", index.unwrap())) || !has("scene_view::line_selected")) {
                 return Err("Inspector row or corresponding Scene handle missing".into());
             }
+            if matches!(label, "scene_select" | "inspector_select" | "insert_hint" | "inserted" | "crowded_selected_priority") {
+                let labels: std::collections::BTreeMap<_, _> = indices(&tree).into_iter().collect();
+                if label != "crowded_selected_priority" && (labels.len() != points.len() || (0..points.len()).any(|i| !labels.contains_key(format!("#{i}").as_str()))) {
+                    return Err(format!("Scene indices do not match the author point order: {:?}", labels.keys()));
+                }
+                row["scene_index_rects"] = json!(labels);
+            }
+            if label == "insert_hint" {
+                for (name, count) in [("line_insert_edge", 2), ("line_insert", 4), ("line_insert_plus", 2)] {
+                    let name = format!("scene_view::{name}");
+                    let strokes: Vec<_> = tree.iter().filter(|(_, node)| node.name == name).map(|(_, node)| node).collect();
+                    if strokes.len() < count || strokes.iter().any(|node| node.style.fill_color != scene::INSERT_COLOR) {
+                        return Err(format!("Missing contrasting insertion geometry for {name}"));
+                    }
+                }
+                row["segment_screen"] = json!([self.editor.project(A)?, self.editor.project(B)?]);
+                row["insertion_screen"] = json!(self.editor.project(INSERTED)?);
+            }
+            if matches!(label, "shift_point_priority" | "hint_out_of_range" | "hint_shift_released" | "inserted") && has("scene_view::line_insert") {
+                return Err(format!("Unexpected insertion hint in {label}"));
+            }
             if matches!(label, "insert_hint" | "closing_hint") && !has("scene_view::line_insert") { return Err("Scene insertion hint missing".into()); }
             if label == "dragging" && !has("Line2DMoving") { return Err("Inspector is missing the active drag readout".into()); }
             if label.starts_with("invalid_") && !has("Line2DFieldError") { return Err("Inspector is missing inline validation feedback".into()); }
@@ -133,19 +166,45 @@ impl Replay {
 
     fn click_point(&mut self, point: [f32; 2]) -> Result { self.press(point)?; self.release(); Ok(()) }
 
+    fn crowded_indices(&mut self) -> Result {
+        let points = [B; 6];
+        self.open("crowded", &points)?;
+        self.click_point(B)?;
+        let first = indices(&self.editor.tree()).into_iter().find(|(text, _)| *text == "#0").map(|(_, pos)| pos).ok_or("Missing selected #0")?;
+        self.editor.click("Line2DPoint_5")?;
+        let tree = self.editor.tree();
+        let labels = indices(&tree);
+        if labels.len() >= points.len() || !labels.contains(&("#5", first)) {
+            return Err(format!("Crowded overlay did not reserve the preferred position for the selected point: {labels:?}"));
+        }
+        self.record("05a", "crowded_selected_priority", &points, Some(5), [0, 0], false, true)
+    }
+
     fn history(&mut self) -> Result {
         self.open("history", &INITIAL)?;
         self.click_point(B)?;
         self.record("05a", "scene_select", &INITIAL, Some(1), [0, 0], false, true)?;
         self.editor.click("Line2DPoint_2")?;
-        self.record("05a", "inspector_select", &INITIAL, Some(2), [0, 0], false, false)?;
-        self.click_point(B)?;
+        self.record("05a", "inspector_select", &INITIAL, Some(2), [0, 0], false, true)?;
         self.editor.input.modifiers = SHIFT;
+        self.press(B)?;
+        self.move_to([0.0, -2.0])?;
+        self.release();
+        self.record("05b", "shift_point_priority", &INITIAL, Some(1), [0, 0], false, false)?;
         self.move_to(INSERTED)?;
         self.record("05b", "insert_hint", &INITIAL, Some(1), [0, 0], false, true)?;
-        self.click_point(INSERTED)?;
+        self.move_to([0.0, -2.0])?;
+        self.record("05b", "hint_out_of_range", &INITIAL, Some(1), [0, 0], false, false)?;
+        self.move_to(INSERTED)?;
+        self.editor.key(KeyCode::ShiftLeft, PLAIN);
+        self.record("05b", "hint_shift_released", &INITIAL, Some(1), [0, 0], false, false)?;
+        self.editor.input.modifiers = SHIFT;
+        let [x, y] = self.editor.project(INSERTED)?;
+        self.editor.move_to([x, y + 4.0]);
+        self.editor.edge(ElementState::Pressed);
+        self.release();
         self.editor.input.modifiers = PLAIN;
-        self.record("05b", "inserted", &AFTER_INSERT, Some(1), [1, 0], true, false)?;
+        self.record("05b", "inserted", &AFTER_INSERT, Some(1), [1, 0], true, true)?;
         self.press(INSERTED)?;
         self.move_to(MOVED)?;
         self.record("05c", "dragging", &AFTER_INSERT, Some(1), [1, 0], true, true)?;

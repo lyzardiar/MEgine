@@ -176,11 +176,13 @@ pub struct UiImage {
     pub render_texture_guid: Option<AssetGuid>,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub render_texture_path: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub linear_gradient: Option<crate::UiImageLinearGradient>,
 }
 
 impl Default for UiImage {
     fn default() -> Self {
-        Self { sprite_guid: None, sprite_path: String::new(), sprite_slice_id: 0, draw_mode: me_base::SpriteDrawMode::Simple, color: [1.0; 4], preserve_aspect: false, corner_radius: 0.0, clip_children: false, raycast_target: true, fill: me_base::ImageFillConfig::DEFAULT, alpha_hit_threshold: None, render_texture_guid: None, render_texture_path: String::new() }
+        Self { sprite_guid: None, sprite_path: String::new(), sprite_slice_id: 0, draw_mode: me_base::SpriteDrawMode::Simple, color: [1.0; 4], preserve_aspect: false, corner_radius: 0.0, clip_children: false, raycast_target: true, fill: me_base::ImageFillConfig::DEFAULT, alpha_hit_threshold: None, render_texture_guid: None, render_texture_path: String::new(), linear_gradient: None }
     }
 }
 

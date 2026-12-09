@@ -24,11 +24,18 @@ fn center_target(ed: &mut Verification) -> Result<[f32; 2], Box<dyn std::error::
     Ok(p)
 }
 
-pub(super) fn rotate(ed: &mut Verification) -> VerifyResult {
+fn scene_config(ed: &mut Verification) -> Result<(UiRect, me_base::Vec3, f32), Box<dyn std::error::Error>> {
+    Ok((rect(&ed.tree(), "scene_view")?, ed.state.cam_target, ed.state.cam_distance))
+}
+
+pub(super) fn rotate(ed: &mut Verification, evidence: &Evidence) -> VerifyResult {
     let host = open(ed, "K1_ThreeJointFree")?;
     angles(ed, host, &[0.0, 90.0, 0.0])?;
     pixels(ed, &[([180, 56], [255, 255, 0]), ([194, 70], [0, 0, 0])])?;
     ensure(find_named_rect(&ed.tree(), ROTATE).is_none(), "unconstrained tip exposes rotation ring")?;
+    let config = scene_config(ed)?;
+    evidence.state(ed, host, "free-f0-state")?;
+    evidence.frame(ed, "free-f0", "scene_view")?;
     let host = open(ed, "K1_ThreeJointConstrained")?;
     angles(ed, host, &[0.0, 90.0, -90.0])?;
     pixels(ed, &[([180, 56], [0, 0, 0]), ([194, 70], [255, 255, 0])])?;
@@ -38,6 +45,9 @@ pub(super) fn rotate(ed: &mut Verification) -> VerifyResult {
     let dirty = ed.state.scene_dirty;
     let c = center_target(ed)?;
     rect(&ed.tree(), ROTATE)?;
+    ensure(scene_config(ed)? == config, "free and constrained Scene captures use different configurations")?;
+    evidence.state(ed, host, "constrained-f0-state")?;
+    evidence.frame(ed, "constrained-f0", "scene_view")?;
     let start = [c[0] + 22.0, c[1]];
     let phi = 38_f32.to_radians();
     let end = begin(ed, start, [22.0 * (phi.cos() - 1.0), -22.0 * phi.sin()], SHIFT);
@@ -49,23 +59,34 @@ pub(super) fn rotate(ed: &mut Verification) -> VerifyResult {
     let tip = geometry(ed, host)?.joints[2].direction;
     let x = b * me_base::Vec3::X;
     ensure(near(tip[0], x.x) && near(tip[1], x.y), "constrained tip did not follow target rotation in preview")?;
+    ensure(scene_config(ed)? == config && label_under(&ed.tree(), "scene_view", "Tip +X"), "rotation preview changed Scene configuration or lost the rotation readout")?;
+    evidence.write("rotation-motion", serde_json::json!({"start": start, "end": end, "motion_degrees": 38, "snapped_degrees": a.angle_between(b).to_degrees().abs()}))?;
+    evidence.state(ed, host, "rotation-drag-state")?;
+    evidence.frame(ed, "rotation-drag", "scene_view")?;
     key(ed, KeyCode::Escape, PLAIN);
     release(ed, end);
     ensure(same_transform(transform(ed, target), before) && history(ed) == undo && ed.state.scene_dirty == dirty && ed.state.selected == Some(host),
         "rotation Escape did not restore the exact author state")?;
-    angles(ed, host, &[0.0, 90.0, -90.0])
+    angles(ed, host, &[0.0, 90.0, -90.0])?;
+    evidence.state(ed, host, "rotation-escape-state")
 }
 
-pub(super) fn translate(ed: &mut Verification) -> VerifyResult {
+pub(super) fn translate(ed: &mut Verification, evidence: &Evidence) -> VerifyResult {
     let host = open(ed, "K2_OverReach")?;
     preview(ed, 0)?;
     assert_overreach(ed, host, [0.0, 2.0])?;
     ensure(label_under(&ed.tree(), "scene_view", "+1.00 u"), "Scene did not show the F0 overreach distance")?;
     pixels(ed, &[([156, 76], [255, 0, 0]), ([160, 58], [0, 255, 255]), ([160, 36], [0, 0, 0])])?;
+    let config = scene_config(ed)?;
+    evidence.state(ed, host, "overreach-f0-state")?;
+    evidence.frame(ed, "overreach-f0", "scene_view")?;
     seek(ed, 15)?;
     assert_overreach(ed, host, [2.0, 0.0])?;
     ensure(label_under(&ed.tree(), "scene_view", "+1.00 u"), "Scene did not show the F15 overreach distance")?;
     pixels(ed, &[([168, 94], [255, 0, 0]), ([192, 95], [0, 255, 255]), ([175, 90], [255, 0, 0])])?;
+    ensure(scene_config(ed)? == config, "F0 and F15 Scene captures use different configurations")?;
+    evidence.state(ed, host, "overreach-f15-state")?;
+    evidence.frame(ed, "overreach-f15", "scene_view")?;
     click(ed, "Btn_Tl2dTogglePreview")?;
     let entity = target(ed, host);
     let original = transform(ed, entity);
@@ -101,7 +122,7 @@ fn assert_overreach(ed: &mut Verification, host: Entity, expected: [f32; 2]) -> 
         format!("overreach stretched a bone or stopped at the wrong point: {tip:?}"))
 }
 
-pub(super) fn priority(ed: &mut Verification) -> VerifyResult {
+pub(super) fn priority(ed: &mut Verification, evidence: &Evidence) -> VerifyResult {
     let host = open(ed, "K2_InnerFold")?;
     let g = geometry(ed, host)?;
     ensure(near(g.effectors[0].position[0], 0.6) && near(g.effectors[0].position[1], 0.0), "unequal limbs did not stop at the inner radius")?;
@@ -110,16 +131,35 @@ pub(super) fn priority(ed: &mut Verification) -> VerifyResult {
     let entity = target(ed, host);
     let original = transform(ed, entity);
     let p = center_target(ed)?;
+    let tree = ed.tree();
+    let r = rect(&tree, TARGET)?;
+    let mut grid = Vec::new();
+    let pixel = |edge: f32| (edge - 0.5).ceil() as i32;
+    for y in pixel(r.y)..pixel(r.y + r.height) {
+        for x in pixel(r.x)..pixel(r.x + r.width) {
+            let p = [x as f32 + 0.5, y as f32 + 0.5];
+            grid.push((p, hover_name(&tree, p[0], p[1])));
+        }
+    }
+    evidence.write("target_grid", serde_json::json!({"target": evidence::named_node(&tree, TARGET)?, "samples": grid}))?;
+    ensure(!grid.is_empty() && grid.iter().all(|(_, hit)| hit == TARGET), "a target-grid sample was routed elsewhere")?;
+    evidence.frame(ed, "inner-fold", "scene_view")?;
     let history_before = history(ed);
+    evidence.state(ed, host, "before_drag")?;
+    evidence.write("drag", serde_json::json!({"press": p, "delta": [18.0, -12.0]}))?;
     let end = begin(ed, p, [18.0, -12.0], PLAIN);
     ensure(ed.state.selected == Some(host) && !same_transform(original, transform(ed, entity)),
         "overlapping skin mesh took the target pointer or changed selection")?;
     ensure(history(ed) == history_before, "inner-fold drag committed on move")?;
+    evidence.state(ed, host, "during_drag")?;
     key(ed, KeyCode::Escape, PLAIN);
     release(ed, end);
+    ensure(same_transform(original, transform(ed, entity)) && history(ed) == history_before, "target drag rollback changed author state")?;
+    evidence.state(ed, host, "after_escape")?;
     let host = open(ed, "K2_OverReach")?;
     preview(ed, 30)?;
     ensure(!label_under(&ed.tree(), "scene_view", "Dead-Zone"), "equal-length limbs incorrectly displayed an inner dead zone")?;
+    evidence.frame(ed, "sharp-fold", "scene_view")?;
     angles(ed, host, &[-84.2608, 168.5217])
 }
 

@@ -1,0 +1,5 @@
+(schema_version:65,name:"legacy-ron",entities:[
+    (stable_id:1,name:"Camera1",tag:"",parent_id:None,sibling_index:1,translation:(0,0,10),rotation:(0,0,0,1),scale:(1,1,1),camera:Some((projection:Orthographic,orthographic_size:0.48,fov_y_degrees:60,near:0.01,far:100,clear_flags:SolidColor,clear_color:(0,0,0,1),active:true))),
+    (stable_id:2,name:"Canvas2",tag:"",parent_id:None,sibling_index:2,translation:(0,0,0),rotation:(0,0,0,1),scale:(1,1,1),rect_transform:Some((anchor_min:(0,1),anchor_max:(0,1),pivot:(0,1),anchored_position:(0,0),size_delta:(192,96),rotation_degrees:0)),ui_canvas:Some((render_mode:ScreenSpaceOverlay,scale_mode:ConstantPixelSize,scale_factor:1,pixel_perfect:true,camera_binding:Entity(1),world_pixels_per_unit:100))),
+    (stable_id:3,name:"LegacyImage",tag:"",parent_id:Some(2),sibling_index:3,translation:(0,0,0),rotation:(0,0,0,1),scale:(1,1,1),rect_transform:Some((anchor_min:(0,1),anchor_max:(0,1),pivot:(0,1),anchored_position:(8,-8),size_delta:(4,4),rotation_degrees:0)),ui_image:Some((color:(1,1,1,1)))),
+])

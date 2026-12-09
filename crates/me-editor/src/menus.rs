@@ -101,7 +101,8 @@ pub fn attach_active_popover(
                 else if picker.starts_with("Tl2dBoneMore_") { "Btn_Tl2dAddTrack" }
                 else if picker.starts_with("Rule") { state.rule_tile.picker_anchor.as_deref().unwrap_or(picker) }
                 else if matches!(picker, "SpriteAtlasAddSpriteBtn" | "SpriteAtlasAddFolderBtn") { "SpriteAtlasAddBtn" } else if picker.starts_with("TileFrameNewSourcePick_") { state.tile_asset_draft.picker_anchor.as_deref().unwrap_or(picker) } else { picker };
-            (anchor, prefab::augment_component_entries(app, state, crate::inspector_2d_actions::picker_entries(state, app)))
+            let entries = crate::inspector_image_fill::gradient::picker_entries(state, app, picker).unwrap_or_else(|| crate::inspector_2d_actions::picker_entries(state, app));
+            (anchor, prefab::augment_component_entries(app, state, entries))
         },
         OpenMenu::Skin3dPicker => {
             let Some((anchor, entries)) = crate::skinning_3d::picker_entries(state, app, win_h) else { return };
@@ -244,6 +245,7 @@ pub fn attach_active_popover(
                     "Rendering",
                     vec![item_ex("Win_Lighting", Some(ic::SUN), "Lighting", "", true, state.dock.is_tab_active("lighting"))],
                 ),
+                submenu("win-ai", None, "AI", vec![item_ex("Win_Navigation", None, "Navigation", "", true, state.dock.is_tab_active("ai_navigation"))]),
                 submenu("win-audio", Some(ic::MUSIC), "Audio", vec![item_ex("Win_AudioMixer", Some(ic::MUSIC), "Audio Mixer", "", true, state.dock.is_tab_active("audio_mixer"))]),
                 submenu(
                     "win-analysis",
@@ -365,6 +367,7 @@ pub fn attach_active_popover(
                 Some(ColorTarget::CameraClear) => "OpenColor_Camera",
                 Some(ColorTarget::Canvas(target)) => target.trigger(),
                 Some(ColorTarget::GraphicEffect(kind)) => kind.color(),
+                Some(ColorTarget::ImageGradient(endpoint)) => endpoint.id(),
                 Some(ColorTarget::Trail(field)) => field.id(),
                 Some(ColorTarget::LineRenderer2D) => crate::inspector_panel::line_renderer_2d::COLOR,
                 Some(ColorTarget::Timeline2dRgb) => "Btn_Tl2dRgb",
@@ -503,7 +506,7 @@ fn build_component_menu_tree(state: &EditorState, app: &App, enabled: bool) -> V
     let audio = audio_component_menu(app, state, target);
     if !enabled {
         let follow = || crate::inspector_camera_follow_2d::actions::entry(state, app, None);
-        return vec![submenu("comp-render-2d", Some(ic::IMAGE), "Rendering 2D", vec![crate::inspector_ik2d::add_menu_item(app, state, false), follow()]), submenu("comp-render", Some(ic::SUN), "Rendering", vec![follow()]), scripts, crate::inspector_components::physics_3d::component_menu(state, app, target), crate::physics_2d::component_menu(state, app), effects, audio, item_ex("AddComp_Mesh", Some(ic::HEXAGON), "Select a GameObject first", "", false, false)];
+        return vec![submenu("comp-render-2d", Some(ic::IMAGE), "Rendering 2D", vec![crate::inspector_ik2d::add_menu_item(app, state, false), follow()]), submenu("comp-render", Some(ic::SUN), "Rendering", vec![follow()]), scripts, crate::nav_actions::component_menu(app, state, target), crate::inspector_components::physics_3d::component_menu(state, app, target), crate::physics_2d::component_menu(state, app), effects, audio, item_ex("AddComp_Mesh", Some(ic::HEXAGON), "Select a GameObject first", "", false, false)];
     }
     let mut entries = vec![
         scripts,
@@ -527,6 +530,7 @@ fn build_component_menu_tree(state: &EditorState, app: &App, enabled: bool) -> V
                 item("AddComp_Light", Some(ic::LIGHTBULB), "Point Light", ""),
             ],
         ),
+        crate::nav_actions::component_menu(app, state, target),
         crate::inspector_components::physics_3d::component_menu(state, app, target),
         audio,
         submenu(

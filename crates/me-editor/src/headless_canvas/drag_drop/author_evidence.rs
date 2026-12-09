@@ -106,3 +106,79 @@ pub(super) fn bounds(rect: UiRect) -> [f32; 4] { [rect.x, rect.y, rect.width, re
 fn contains(outer: UiRect, inner: UiRect) -> bool {
     outer.contains(inner.x, inner.y) && outer.contains(inner.x + inner.width, inner.y + inner.height)
 }
+
+pub(super) fn hierarchy_badges(editor: &mut Verification, entity: me_ecs::Entity, stage: &str, expected: &[&str]) -> Result<Value, Box<dyn std::error::Error>> {
+    let tree = editor.tree();
+    let row_id = format!("EntityRow_{}", entity.to_bits());
+    let row = author_node(&tree, &row_id).computed_rect;
+    let body = author_node(&tree, "HierarchyBody").computed_rect;
+    let name = author_node(&tree, &format!("{row_id}::lbl")).computed_rect;
+    let paint = me_ui::UiPainter::collect_with_text(&tree, &editor.gpu, &mut editor.compositor.glyph_atlas, &mut editor.compositor.text_engine);
+    let mut boxes = Vec::new();
+    let mut left = name.x + name.width;
+    for label in ["DRAG", "DROP"] {
+        let id = format!("{row_id}::Badge::{label}");
+        let present = super::find_named_rect(&tree, &id).is_some();
+        ensure(present == expected.contains(&label), format!("CDDU-02 {stage}: unexpected {label} presence ({present})"))?;
+        if !present { continue; }
+        let node = author_node(&tree, &id);
+        let rect = node.computed_rect;
+        let me_ui::WidgetKind::Label { text, font_size } = &node.kind else { return Err(format!("CDDU-02 {stage}: {label} is not a label").into()); };
+        let [pl, _, pr, _] = node.style.padding_sides();
+        let text_box = UiRect { x: rect.x + pl, width: rect.width - pl - pr, ..rect };
+        let measured = editor.compositor.text_engine.measure_with(text, *font_size, node.style.font, 4096.0);
+        ensure(text == label && rect.x >= left && contains(row, rect) && contains(body, rect) && measured.width <= text_box.width,
+            format!("CDDU-02 {stage}: {label} clips or overlaps, row {row:?}, badge {rect:?}, text {text_box:?}, required width {}", measured.width))?;
+        let mut glyphs = Vec::new();
+        for quad in paint.text_quads.iter().filter(|quad| quad.color == node.style.text_color && row.contains(quad.bounds[0], quad.bounds[1])) {
+            let [x, y, width, height] = quad.bounds;
+            let glyph = UiRect { x, y, width, height };
+            let [x, y, width, height] = quad.clip_rect;
+            let clip = UiRect { x, y, width, height };
+            ensure(contains(text_box, glyph) && contains(clip, glyph), format!("CDDU-02 {stage}: {label} glyph {glyph:?} clipped by {clip:?} or outside {text_box:?}"))?;
+            glyphs.push(bounds(glyph));
+        }
+        ensure(glyphs.len() == label.len(), format!("CDDU-02 {stage}: {label} emitted {} of {} glyphs", glyphs.len(), label.len()))?;
+        boxes.push(json!({"label": label, "badge": bounds(rect), "text_box": bounds(text_box), "glyphs": glyphs}));
+        left = rect.x + rect.width;
+    }
+    Ok(json!({"stage": stage, "row": bounds(row), "name": bounds(name), "badges": boxes}))
+}
+
+pub(super) fn hierarchy_hits(editor: &mut Verification, entity: me_ecs::Entity) -> VerifyResult {
+    let bits = entity.to_bits();
+    let row = format!("EntityRow_{bits}");
+    for label in ["DRAG", "DROP"] {
+        editor.state.select_entity(None, &mut editor.app);
+        editor.click(&format!("{row}::Badge::{label}"));
+        ensure(editor.state.selected == Some(entity) && editor.state.focus_panel == crate::state::FocusPanel::Hierarchy,
+            format!("CDDU-02 {label} click did not select its Hierarchy row"))?;
+    }
+    editor.state.select_entity(None, &mut editor.app);
+    let eye = format!("HierVis_{bits}");
+    editor.click(&eye);
+    ensure(editor.state.hidden_entities.contains(&bits) && editor.state.selected.is_none(), "CDDU-02 eye click did not toggle visibility independently")?;
+    editor.click(&eye);
+    ensure(!editor.state.hidden_entities.contains(&bits), "CDDU-02 eye click did not restore visibility")?;
+    let lock = format!("HierLock_{bits}");
+    editor.click(&lock);
+    ensure(editor.state.locked_entities.contains(&bits) && editor.state.selected.is_none(), "CDDU-02 lock click did not toggle picking independently")?;
+    editor.click(&lock);
+    ensure(!editor.state.locked_entities.contains(&bits), "CDDU-02 lock click did not restore picking")?;
+    select(editor, entity);
+    Ok(())
+}
+
+pub(super) fn hierarchy_frame(editor: &mut Verification, out: &Path, stages: Vec<Value>) -> VerifyResult {
+    const FILE: &str = "cddu-02-hierarchy-880x640.png";
+    let size = editor.dimensions;
+    ensure(size == [880, 640], "CDDU-02 frame must be 880x640")?;
+    let tree = editor.tree();
+    let target = me_gpu::OffscreenCaptureTarget::new(&editor.gpu, size[0], size[1]);
+    let frame = editor.capture_tree(&tree, Some((&target, size)), &out.join(FILE))?;
+    ensure([frame.width(), frame.height()] == size, "CDDU-02 PNG dimensions differ from layout")?;
+    fs::write(out.join("cddu-02-hierarchy.json"), serde_json::to_vec_pretty(&json!({
+        "frame": FILE, "size": size, "stages": stages, "clicks": ["DRAG selects row", "DROP selects row", "visibility toggles twice", "picking lock toggles twice"]
+    }))?)?;
+    Ok(())
+}

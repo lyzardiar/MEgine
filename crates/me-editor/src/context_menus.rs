@@ -180,7 +180,7 @@ pub fn build_project_context_menu(state: &EditorState) -> Vec<MenuEntry> {
 
 pub fn build_component_context_menu(state: &EditorState, app: &me_app::App) -> Vec<MenuEntry> {
     let kind = state.context_comp.unwrap_or(CompKind::Transform);
-    let editable = !state.is_playing || !matches!(kind, CompKind::RigidBody | CompKind::Collider | CompKind::GraphicEffect(_) | CompKind::AudioSource | CompKind::AudioListener);
+    let editable = !state.is_playing || !matches!(kind, CompKind::RigidBody | CompKind::Collider | CompKind::GraphicEffect(_) | CompKind::AudioSource | CompKind::AudioListener | CompKind::NavAgent3D);
     let reason = if !editable { "Read-only while playing" } else { crate::inspector_camera_follow_2d::actions::camera_remove_reason(state, app, kind) };
     let can_remove = reason.is_empty() && !matches!(kind, CompKind::Transform | CompKind::Material);
     let can_reset = editable && (kind != CompKind::AudioListener || state.inspected_entity().and_then(|entity| app.world.get::<me_audio::AudioListener>(entity)).is_some_and(|listener| !listener.enabled));
@@ -275,12 +275,16 @@ pub fn build_console_context_menu(state: &EditorState) -> Vec<MenuEntry> {
 
 pub fn build_animator_context_menu(state: &EditorState) -> Vec<MenuEntry> {
     let has_state = matches!(state.tools.anim_selected, crate::tool_state::AnimatorSelection::State(_));
-    vec![
+    let mut entries = vec![
         item("AnimAddStateBtn", Some(ic::PLUS), "Create Empty State", ""),
         item_ex("AnimBeginTransBtn", Some(ic::ARROW_RIGHT), "Make Transition", "", has_state, false),
         item_ex("AnimSetDefaultBtn", Some(ic::STAR), "Set as Layer Default State", "", has_state, false),
         MenuEntry::Separator,
         item_ex("AnimDelStateBtn", Some(ic::TRASH_2), "Delete State", "Del", has_state, false),
         item("AnimResetViewBtn", Some(ic::CROSSHAIR), "Frame / Reset Graph Pan", ""),
-    ]
+    ];
+    if state.animator2d.active.is_some() && !state.is_playing && state.animator2d.graph.group.is_none() {
+        entries.insert(0, item("AnimSSMCreate", Some(ic::PLUS), "创建子状态机", ""));
+    }
+    entries
 }

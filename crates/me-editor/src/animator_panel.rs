@@ -3,6 +3,8 @@
 //! - Right interactive Blueprint Graph Canvas: `Entry` (green), `Any State` (teal), `Exit` (red), `Default` (Unity orange), and custom State cards
 //! - Directed transition links with clickable condition badges, live state progress bars, LMB state node dragging, & MMB/RMB canvas panning.
 
+use crate::animator_sub_state_machine as ssm;
+use me_anim::controller::{GraphEntry2D, GraphScope2D, GraphSource2D, GraphTarget2D};
 use crate::insp_widgets::{checkbox_box, checkbox_row, slider_row};
 use crate::kit;
 use crate::state::EditorState;
@@ -74,6 +76,12 @@ pub fn build_animator_body(tree: &mut UiTree, app: &App, state: &EditorState, w:
     let v1 = kit::vsep(tree, "AnimatorBar::v1", 16.0);
     tree.add_child(bar, v1);
     let title = if compact { ctrl.controller_name.clone() } else { format!("{ent_name} · {}.controller", ctrl.controller_name) };
+    let group = ctrl.sub_state_machine_2d.as_ref().and_then(|graph| graph.groups.iter().find(|group| Some(group.id) == state.animator2d.graph.group));
+    let title = group.map_or(title.clone(), |group| format!("{} › {}", ctrl.controller_name, group.name));
+    if group.is_some() { crate::inspector_anim2d::button(tree, state, bar, "AnimSSMRoot", &ctrl.controller_name, pk::INFO); }
+    if ctrl.sub_state_machine_2d.is_some() && state.is_playing {
+        crate::inspector_anim2d::button(tree, state, bar, "AnimSSMLocate", "定位当前状态", pk::INFO);
+    }
     let (name, title, color) = state.tools.anim_pending_src.as_ref().map_or(("AnimatorBar::ctrl", title, pk::HI),
         |src| ("AnimatorBar::pend", format!("Click target state for '{src} → ...'"), pk::WARN));
     let badge = kit::text_grow(tree, name, &title, 11.5, color, FontKind::SansSemibold);
@@ -290,6 +298,14 @@ fn build_animator_sidebar(
         ctrl.states.iter().position(|node| node.name == ctrl.current_state).map_or(AnimatorSelection::None, AnimatorSelection::State)
     } else { state.tools.anim_selected };
     let side = selection;
+    if state.is_playing && ctrl.sub_state_machine_2d.is_some()
+        && let Some(frame) = state.inspected_entity().and_then(|entity| app.world.get_resource::<me_scene::animation_2d::AnimationRuntime2D>()?.animator_fixed_frame(entity))
+        && frame.transition.active.is_some_and(|blend| blend.source_is_frozen) {
+        let frozen = kit::text(tree, "AnimSSMFrozenSource", "源：冻结姿态", 11.0, pk::INFO, FontKind::Sans, None);
+        tree.add_child(side, frozen);
+    }
+    ssm::sidebar(tree, state, side, ctrl, w);
+    if !state.is_playing && state.animator2d.graph.has_preview() { return viewport; }
     match selected {
         AnimatorSelection::State(si) if si < ctrl.states.len() => {
             let st = &ctrl.states[si];
@@ -358,6 +374,11 @@ fn build_graph_canvas(
         },
     );
 
+    let graph = ctrl.sub_state_machine_2d.as_ref();
+    let resolved = graph.map(|graph| graph.resolve(ctrl));
+    let local = state.animator2d.graph.group.map_or(GraphScope2D::Root, GraphScope2D::Group);
+    let group = graph.and_then(|graph| graph.groups.iter().find(|group| Some(group.id) == state.animator2d.graph.group));
+    let (entry_pos, any_pos, exit_pos) = group.map_or((ctrl.entry_pos, ctrl.any_state_pos, ctrl.exit_pos), |group| (group.entry_pos, group.any_state_pos, group.exit_pos));
     let pan = state.tools.anim_pan;
     // Blueprint gridlines
     let step = 48.0f32;
@@ -401,13 +422,13 @@ fn build_graph_canvas(
     };
 
     // Entry -> Default State orange wire
-    if let (Some(ra), Some(rb)) = (node_box("Entry"), node_box(&ctrl.default_state)) {
+    if graph.is_none() && let (Some(ra), Some(rb)) = (node_box("Entry"), node_box(&ctrl.default_state)) {
         let (a, b) = edge_ports(ra, rb, 0.0);
         draw_wire(tree, canvas, "AnimWire_Entry", a, b, COL_DEFAULT, None, false, state);
     }
 
     // All Transitions (anchored cleanly to box borders + right-hand lane separation for bidirectional pairs!)
-    for (ti, tr) in ctrl.transitions.iter().enumerate() {
+    for (ti, tr) in ctrl.transitions.iter().enumerate().filter(|_| graph.is_none()) {
         let (Some(ra), Some(rb)) = (node_box(&tr.from_state), node_box(&tr.to_state)) else {
             continue;
         };
@@ -435,15 +456,85 @@ fn build_graph_canvas(
     }
 
     // Built-in Special Nodes (`Entry`, `Any State`, `Exit`)
-    spawn_special_node(tree, canvas, "AnimNode_Entry", "Entry", "Default Entry", ctrl.entry_pos, pan, COL_ENTRY);
-    spawn_special_node(tree, canvas, "AnimNode_Any", "Any State", "Global Interrupt", ctrl.any_state_pos, pan, COL_ANY);
-    spawn_special_node(tree, canvas, "AnimNode_Exit", "Exit", "Machine Exit", ctrl.exit_pos, pan, COL_EXIT);
+    let active_leaf = graph.and_then(|graph| graph.leaves.iter().find(|leaf| leaf.state == ctrl.current_state && state.is_playing));
+    if let Some(graph) = graph && let Some(resolved) = &resolved {
+        let rect = |position: [f32; 2], special: bool| [position[0] + pan[0], position[1] + pan[1],
+            if special { SPEC_W } else { NODE_W }, if special { SPEC_H } else { NODE_H }];
+        let leaf = |id| resolved.leaves.get(&id).map(|&(index, _)| rect(ctrl.states[index].position, false));
+        let group_rect = |id| graph.groups.iter().find(|group| group.id == id).map(|group| rect(group.position, true));
+        let target = |node| match node { GraphEntry2D::Leaf(id) => leaf(id), GraphEntry2D::GroupEntry(id) => group_rect(id) };
+        let default = group.map_or(graph.root_entry, |group| group.default_leaf.map(GraphEntry2D::Leaf));
+        if let Some(default) = default.and_then(target) {
+            let (a, b) = edge_ports(rect(entry_pos, true), default, 0.0);
+            draw_wire(tree, canvas, "AnimWire_Entry", a, b, COL_DEFAULT, None, false, state);
+        }
+        let mut lanes = std::collections::HashMap::new();
+        let mut badges = Vec::new();
+        for (index, edge) in graph.edges.iter().enumerate().filter(|(index, _)| resolved.edges[*index].is_some()) {
+            let (source, source_scope) = match edge.source {
+                GraphSource2D::Leaf(id) => (leaf(id), resolved.leaves[&id].1),
+                GraphSource2D::AnyState(scope) => (Some(rect(any_pos, true)), scope),
+            };
+            let exit = matches!(edge.target, GraphTarget2D::ViaExit(_));
+            let destination = ssm::target_entry(edge.target);
+            let endpoints = match (source_scope, local, exit) {
+                (source_scope, local, false) if source_scope == local => (source, target(destination)),
+                (source_scope, local, true) if source_scope == local => (source, Some(rect(exit_pos, true))),
+                (GraphScope2D::Group(id), GraphScope2D::Root, true) => (group_rect(id), target(destination)),
+                _ => continue,
+            };
+            let (Some(from), Some(to)) = endpoints else { continue };
+            let pair = (from.map(f32::to_bits), to.map(f32::to_bits));
+            let lane = lanes.entry(pair).or_insert(0);
+            let (a, b) = edge_ports(from, to, 6.0 + *lane as f32 * 12.0);
+            *lane += 1;
+            let active = ctrl.active_transition.filter(|(active, _)| *active == index);
+            let selected = state.animator2d.graph.selection == Some(ssm::Selection::Edge(edge.id));
+            let mut label = format!("#{} {}", edge.id, ssm::entry_name(graph, destination));
+            let width = badge_width(&format!("{label} 100%"));
+            if let Some((_, weight)) = active { label = format!("{label} {:.0}%", weight * 100.0); }
+            let color = if active.is_some() { pk::OK } else if selected { pk::WARN } else { pk::INFO };
+            let id = format!("AnimSSMEdge_{}", edge.id);
+            let highlight = selected || active.is_some();
+            draw_wire(tree, canvas, &id, a, b, color, None, highlight, state);
+            let center = graph_badge_center(a, b, width, badges.iter().map(|(_, _, center, width, _, _)| (*center, *width)));
+            badges.push((id, label, center, width, color, highlight));
+        }
+        for (id, label, center, width, color, highlight) in badges {
+            draw_badge(tree, canvas, &id, center, &label, width, color, highlight, state);
+        }
+        if local == GraphScope2D::Root {
+            for group in &graph.groups {
+                let active = active_leaf.is_some_and(|leaf| leaf.scope == GraphScope2D::Group(group.id));
+                let entry = match group.default_leaf {
+                    None => "未设置入口",
+                    Some(_) if resolved.issues.iter().any(|issue| issue.id == Some(group.id) && issue.field.ends_with(".default_leaf")) => "入口无效",
+                    Some(id) => ssm::entry_name(graph, GraphEntry2D::Leaf(id)),
+                };
+                let members = graph.leaves.iter().filter(|leaf| leaf.scope == GraphScope2D::Group(group.id)).count();
+                let label = format!("▣ {}{}", group.name, if active { " ▶" } else { "" });
+                let selected = state.animator2d.graph.selection == Some(ssm::Selection::Node(GraphEntry2D::GroupEntry(group.id)));
+                let color = if active { pk::OK } else if selected { pk::WARN } else { pk::INFO };
+                spawn_special_node(tree, canvas, &format!("AnimSSMGroup_{}", group.id), &label, &format!("{entry} · {members}"), group.position, pan, color, true);
+            }
+        }
+    }
+    spawn_special_node(tree, canvas, "AnimNode_Entry", "Entry", "Default Entry", entry_pos, pan, COL_ENTRY, graph.is_some());
+    spawn_special_node(tree, canvas, "AnimNode_Any", "Any State", "Interrupt", any_pos, pan, COL_ANY, graph.is_some());
+    spawn_special_node(tree, canvas, "AnimNode_Exit", "Exit", "Machine Exit", exit_pos, pan, COL_EXIT, graph.is_some());
+    if graph.is_some() && !state.is_playing {
+        spawn_link_port(tree, canvas, "AnimSSMPort_Entry", [entry_pos[0] + pan[0] + SPEC_W - 16.0, entry_pos[1] + pan[1] + 11.0]);
+        spawn_link_port(tree, canvas, "AnimSSMPort_Any", [any_pos[0] + pan[0] + SPEC_W - 16.0, any_pos[1] + pan[1] + 11.0]);
+    }
 
     // Authorable Locomotion States
     for (si, st) in ctrl.states.iter().enumerate() {
         let id = format!("AnimState_{si}");
-        let is_def = st.name == ctrl.default_state;
-        let is_cur = st.name == ctrl.current_state;
+        let leaf = resolved.as_ref().and_then(|graph| graph.state_identity(si));
+        if graph.is_some() && leaf.is_none_or(|(_, scope)| scope != local) { continue; }
+        let default = group.map_or_else(|| graph.and_then(|graph| graph.root_entry), |group| group.default_leaf.map(GraphEntry2D::Leaf));
+        let is_def = if graph.is_some() { leaf.is_some_and(|(id, _)| default == Some(GraphEntry2D::Leaf(id))) } else { st.name == ctrl.default_state };
+        let is_cur = st.name == ctrl.current_state && (graph.is_none() || state.is_playing);
         let is_sel = state.tools.anim_selected == AnimatorSelection::State(si);
         let hdr_col = if is_def {
             COL_DEFAULT
@@ -499,15 +590,27 @@ fn build_graph_canvas(
             tree.add_child(card, pbar);
         }
         tree.add_child(canvas, card);
+        if let Some((id, _)) = leaf && !state.is_playing {
+            spawn_link_port(tree, canvas, &format!("AnimSSMPort_{id}"), [nx + NODE_W - 16.0, ny + NODE_H - 18.0]);
+        }
     }
     canvas
 }
 
+fn spawn_link_port(tree: &mut UiTree, canvas: UiNodeId, id: &str, position: [f32; 2]) {
+    let node = tree.spawn(id, WidgetKind::Button { label: "→".into(), hovered: false, pressed: false }, UiStyle {
+        width: Some(16.0), height: Some(16.0), corner_radius: 4.0, fill_color: pk::INPUT_BORDER, text_color: pk::WHITE,
+        text_align: TextAlign::Center, absolute_pos: Some(position), ..Default::default()
+    });
+    tree.add_child(canvas, node);
+}
+
 #[allow(clippy::too_many_arguments)]
-fn spawn_special_node(tree: &mut UiTree, canvas: UiNodeId, id: &str, title: &str, sub: &str, pos: [f32; 2], pan: [f32; 2], col: [f32; 4]) {
+fn spawn_special_node(tree: &mut UiTree, canvas: UiNodeId, id: &str, title: &str, sub: &str, pos: [f32; 2], pan: [f32; 2], col: [f32; 4], interactive: bool) {
+    let group = id.starts_with("AnimSSMGroup_");
     let card = tree.spawn(
-        format!("{id}::box"),
-        WidgetKind::Panel,
+        if group { id.to_owned() } else { format!("{id}::box") },
+        if interactive { WidgetKind::Button { label: String::new(), hovered: false, pressed: false } } else { WidgetKind::Panel },
         UiStyle {
             direction: FlexDir::Column,
             width: Some(SPEC_W),
@@ -551,6 +654,25 @@ fn edge_ports(ra: [f32; 4], rb: [f32; 4], lane_offset: f32) -> ([f32; 2], [f32; 
     ([ca[0] + ox + ux * da, ca[1] + oy + uy * da], [cb[0] + ox - ux * db, cb[1] + oy - uy * db])
 }
 
+fn badge_width(text: &str) -> f32 {
+    (kit::measure(text, 9.0, FontKind::Mono) + 12.0).max(46.0)
+}
+
+fn graph_badge_center(a: [f32; 2], b: [f32; 2], width: f32, occupied: impl Iterator<Item = ([f32; 2], f32)> + Clone) -> [f32; 2] {
+    let mid = [(a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5];
+    let [dx, dy] = [b[0] - a[0], b[1] - a[1]];
+    // Separate along the axis closest to perpendicular to the wire.
+    let (axis, stride) = if dx.abs() >= dy.abs() { (1, 21.0_f32.copysign(dx)) } else { (0, (width + 4.0).copysign(-dy)) };
+    for lane in 0.. {
+        let magnitude = ((lane + 1) / 2) as f32;
+        let mut center = mid;
+        center[axis] += if lane % 2 == 0 { -magnitude } else { magnitude } * stride;
+        if occupied.clone().all(|(other, other_width)| (center[0] - other[0]).abs() >= (width + other_width) * 0.5 + 4.0
+            || (center[1] - other[1]).abs() >= 21.0) { return center; }
+    }
+    unreachable!()
+}
+
 #[allow(clippy::too_many_arguments)]
 fn draw_wire(
     tree: &mut UiTree,
@@ -572,34 +694,36 @@ fn draw_wire(
         let dot = tree.spawn(
             format!("{id}::d{s}"),
             WidgetKind::Panel,
-            UiStyle { width: Some(sz), height: Some(sz), corner_radius: sz * 0.5, fill_color: col, absolute_pos: Some([px - sz * 0.5, py - sz * 0.5]), ..Default::default() },
+            UiStyle { width: Some(sz), height: Some(sz), corner_radius: sz * 0.5, fill_color: col, absolute_pos: Some([px - sz * 0.5, py - sz * 0.5]), hit_test_transparent: true, ..Default::default() },
         );
         tree.add_child(canvas, dot);
     }
     if let Some(txt) = badge {
-        let mx = (a[0] + b[0]) * 0.5;
-        let my = (a[1] + b[1]) * 0.5;
-        let pw = (kit::measure(txt, 9.0, FontKind::Mono) + 12.0).max(46.0);
-        let pill = tree.spawn(
-            id,
-            WidgetKind::Button { label: txt.into(), hovered: false, pressed: false },
-            UiStyle {
-                width: Some(pw),
-                height: Some(17.0),
-                corner_radius: 8.5,
-                border_width: 1.0,
-                border_color: if highlight { pk::WHITE } else { col },
-                fill_color: if state.hovered == id { pk::HOVER } else { [0.09, 0.11, 0.15, 0.95] },
-                text_color: if highlight { pk::WARN } else { pk::HI },
-                font: FontKind::Mono,
-                font_size: 9.0,
-                text_align: TextAlign::Center,
-                absolute_pos: Some([mx - pw * 0.5, my - 8.5]),
-                ..Default::default()
-            },
-        );
-        tree.add_child(canvas, pill);
+        draw_badge(tree, canvas, id, [(a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5], txt, badge_width(txt), col, highlight, state);
     }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_badge(tree: &mut UiTree, canvas: UiNodeId, id: &str, [mx, my]: [f32; 2], txt: &str, pw: f32, col: [f32; 4], highlight: bool, state: &EditorState) {
+    let pill = tree.spawn(
+        id,
+        WidgetKind::Button { label: txt.into(), hovered: false, pressed: false },
+        UiStyle {
+            width: Some(pw),
+            height: Some(17.0),
+            corner_radius: 8.5,
+            border_width: 1.0,
+            border_color: if highlight { pk::WHITE } else { col },
+            fill_color: if state.hovered == id { pk::HOVER } else { [0.09, 0.11, 0.15, 0.95] },
+            text_color: if highlight { pk::WARN } else { pk::HI },
+            font: FontKind::Mono,
+            font_size: 9.0,
+            text_align: TextAlign::Center,
+            absolute_pos: Some([mx - pw * 0.5, my - 8.5]),
+            ..Default::default()
+        },
+    );
+    tree.add_child(canvas, pill);
 }
 
 #[allow(clippy::too_many_arguments)]

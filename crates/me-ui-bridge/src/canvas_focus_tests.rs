@@ -1,6 +1,6 @@
 use crate::*;
 use me_ecs::{ParentEntity, SceneActive, SiblingIndex};
-use me_platform::{GamepadButton, GamepadId, GamepadState, KeyCode, Modifiers, MouseButton::Left, NavDirection};
+use me_platform::{GamepadButton, GamepadId, GamepadState, KeyCode, Modifiers, MouseButton::{Left, Right}, NavDirection};
 use me_scene::{ButtonClickBinding, CanvasScaleMode, CanvasScaler, NavigationMode, RectMask2D, RectTransform, RuntimeCanvasEntityBinding as Binding, SceneName, ScrollRect, UiButton, UiCanvas, UiImage, UiNavigation};
 use me_ui::UiRect;
 
@@ -70,7 +70,7 @@ fn defaults_wake_tab_and_explicit_targets_respect_canvas_and_view() {
     present(&mut runtime, &mut world, 2);
     assert_eq!(runtime.focus_state(), CanvasFocusState::None);
     assert_eq!(pulse(&mut runtime, &mut world, KeyCode::ArrowRight).focused_entity, Some(target));
-    runtime.focus_lost(&world);
+    runtime.focus_lost(&mut world);
     assert_eq!(pulse(&mut runtime, &mut world, KeyCode::ArrowLeft).focused_entity, Some(source));
 }
 
@@ -104,17 +104,24 @@ fn same_physical_confirm_release_recovers_and_suppresses_pointer_duplicates() {
     assert_eq!(runtime.selectable_visual_state(&world, fallback), SelectableVisualState::Focused);
 
     runtime.route_nav_input(&mut world, &down);
-    let right = pointer(&mut runtime, &mut world, PointerAction::Press(me_platform::MouseButton::Right), [280.0, 150.0]);
-    assert!(!right.consumed && right.click.is_none());
+    for action in [PointerAction::Press(Right), PointerAction::Release(Right)] {
+        let right = pointer(&mut runtime, &mut world, action, [280.0, 150.0]);
+        eprintln!("right {action:?} during confirm: consumed={} click={:?}", right.consumed, right.click);
+        assert!(!right.consumed);
+        assert_eq!(right.click, None);
+    }
     assert_eq!(runtime.selectable_visual_state(&world, fallback), SelectableVisualState::Pressed);
     pointer(&mut runtime, &mut world, PointerAction::Press(Left), [280.0, 150.0]);
     let click = pointer(&mut runtime, &mut world, PointerAction::Release(Left), [280.0, 150.0]).click.unwrap();
     assert_eq!(click, CanvasClick { button: fallback, count: 1 });
     assert!(pulse(&mut runtime, &mut world, KeyCode::NumpadEnter).clicks.is_empty());
 
-    runtime.route_nav_input(&mut world, &CanvasNavInput { gamepads: vec![(pad, south)], ..Default::default() });
+    runtime.route_nav_input(&mut world, &CanvasNavInput { gamepads: vec![(pad, south.clone())], ..Default::default() });
     let gone = GamepadState { just_released: [GamepadButton::South].into_iter().collect(), ..Default::default() };
-    assert!(runtime.route_nav_input(&mut world, &CanvasNavInput { gamepads: vec![(pad, gone)], ..Default::default() }).clicks.is_empty());
+    assert!(runtime.route_nav_input(&mut world, &CanvasNavInput { gamepads: vec![(pad, gone.clone())], ..Default::default() }).clicks.is_empty());
+    assert!(runtime.route_nav_input(&mut world, &CanvasNavInput { gamepads: vec![(pad, south)], ..Default::default() }).clicks.is_empty());
+    let up = GamepadState { connected: true, ..gone };
+    assert_eq!(runtime.route_nav_input(&mut world, &CanvasNavInput { gamepads: vec![(pad, up)], ..Default::default() }).clicks, vec![CanvasClick { button: fallback, count: 2 }]);
 
     world.get_mut::<UiButton>(source).unwrap().interactable = true;
     world.entity_mut(fallback).insert(SceneActive(false));
@@ -152,7 +159,7 @@ fn stick_hysteresis_and_repeat_keep_phase_during_pause_and_cancel_when_unavailab
     assert_eq!(runtime.route_nav_input(&mut world, &stick(0.002, 0.42)).focused_entity, Some(last));
     assert!(runtime.route_nav_input(&mut world, &CanvasNavInput { keys_just_released: vec![KeyCode::Space], ..Default::default() }).clicks.is_empty());
     assert_eq!(runtime.route_nav_input(&mut world, &stick(0.1, -0.8)).focused_entity, Some(middle));
-    runtime.focus_lost(&world);
+    runtime.focus_lost(&mut world);
     assert_eq!(runtime.focused_entity(), None);
     assert_eq!(runtime.selectable_visual_state(&world, middle), SelectableVisualState::Normal);
     runtime.reset_interaction();

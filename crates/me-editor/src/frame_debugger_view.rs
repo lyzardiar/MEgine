@@ -60,12 +60,13 @@ fn image_rect(rect: UiRect, [w, h]: [u32; 2], native: bool, pan: [f32; 2]) -> [f
      (rect.y + (rect.height - dims[1]) * 0.5 + pan[1].clamp(-max_pan[1], max_pan[1])).round(), dims[0], dims[1]]
 }
 
-pub(super) fn viewport_overlay(id: u32, scene: &ExtractedScene, size: [u32; 2], texture_limit: u32,
+pub(crate) fn viewport_overlay(id: u32, scene: &ExtractedScene, size: [u32; 2], texture_limit: u32,
     mut overlay: ViewportOverlayConfig, game_gizmos: bool, lod: Option<&LodViewPlan>, hud: Option<LodHudContext>) -> Option<(ViewportOverlayConfig, Mat4, bool)> {
+    if id != 0 { overlay.navmesh_gizmo = None; overlay.nav_agent_gizmo = None; }
     if id == 0 && let Some(plan) = lod && let Some(camera) = plan.frame_camera() {
         overlay.lod_reference = hud.and_then(|hud| plan.selection(hud.group)?.world_sphere).map(|sphere| LodReferenceOverlay { sphere, camera });
     }
-    if id == 0 && !(overlay.show_grid || overlay.show_gizmos || !overlay.physics_outlines.is_empty() || overlay.lod_reference.is_some())
+    if id == 0 && !(overlay.show_grid || overlay.show_gizmos || overlay.navmesh_gizmo.is_some() || overlay.nav_agent_gizmo.is_some() || !overlay.physics_outlines.is_empty() || overlay.lod_reference.is_some())
         || id == 2 && !(game_gizmos && scene.active_camera.is_some()) || !matches!(id, 0 | 2) {
         return None;
     }

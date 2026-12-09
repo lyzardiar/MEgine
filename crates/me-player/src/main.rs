@@ -31,7 +31,9 @@ mod platformer_benchmark;
 mod platformer_capture;
 mod physics_joints_capture;
 mod area_force_2d_replay;
+mod surface_effector_2d_replay;
 mod box_cast_2d_replay;
+mod capsule_cast_2d_replay;
 mod physics_3d_capture;
 mod physics_3d_joints_replay;
 mod physics_2d_mvp_report;
@@ -84,8 +86,12 @@ use winit::event_loop::EventLoopProxy;
 use winit::window::{Window, WindowId};
 
 fn new_player_app(headless: bool) -> App {
+    new_player_app_with_audio(me_audio::AudioPlugin { headless })
+}
+
+fn new_player_app_with_audio(audio: impl me_app::Plugin) -> App {
     let mut app = App::new();
-    app.add_plugin(CorePlugin).add_plugin(RenderPlugin).add_plugin(PhysicsPlugin).add_plugin(me_scene::tilemap_physics::TilemapPhysicsPlugin).add_plugin(ScriptPlugin).add_plugin(CameraFollow2DPlugin).add_plugin(GameUiBridgePlugin).add_plugin(me_scene::ScenePlugin).add_plugin(AnimationPlugin2D).add_plugin(me_scene::SceneParticlePlugin2D).add_plugin(me_anim::AnimPlugin).add_plugin(me_audio::AudioPlugin { headless });
+    app.add_plugin(CorePlugin).add_plugin(RenderPlugin).add_plugin(PhysicsPlugin).add_plugin(me_scene::tilemap_physics::TilemapPhysicsPlugin).add_plugin(ScriptPlugin).add_plugin(CameraFollow2DPlugin).add_plugin(GameUiBridgePlugin).add_plugin(me_scene::ScenePlugin).add_plugin(AnimationPlugin2D).add_plugin(me_scene::SceneParticlePlugin2D).add_plugin(me_anim::AnimPlugin).add_plugin(audio);
     app.add_plugin(me_scene::SceneParticlePlugin3D);
     app.add_systems(me_app::Stage::First, scene_switch::frame_boundary);
     me_render::tilemap::register_tile_animation_clock(&mut app);
@@ -93,7 +99,10 @@ fn new_player_app(headless: bool) -> App {
 }
 
 fn load_app(project: &Path, scene_path: Option<&Path>, headless: bool) -> Result<App, String> {
-    let mut app = new_player_app(headless);
+    load_app_scene(new_player_app(headless), project, scene_path)
+}
+
+fn load_app_scene(mut app: App, project: &Path, scene_path: Option<&Path>) -> Result<App, String> {
     if let Some(path) = scene_path.filter(|path| !legacy_scene::is_legacy(path)) {
         let path = project.join(path);
         let scene = read_player_scene(&path)?;
@@ -528,8 +537,14 @@ fn run() -> me_project::Result<()> {
     if let Some(result) = area_force_2d_replay::run_if_requested(&args) {
         return result.map_err(|error| ProjectError::new("AreaForce2DVerificationFailed", error));
     }
+    if let Some(result) = surface_effector_2d_replay::run_if_requested(&args) {
+        return result.map_err(|error| ProjectError::new("SurfaceEffector2DVerificationFailed", error));
+    }
     if let Some(result) = me_scene::box_cast_2d_probe::run_if_requested(&args, box_cast_2d_replay::run) {
         return result.map_err(|error| ProjectError::new("BoxCast2DVerificationFailed", error));
+    }
+    if let Some(result) = me_scene::capsule_cast_2d_probe::run_if_requested(&args, capsule_cast_2d_replay::run) {
+        return result.map_err(|error| ProjectError::new("CapsuleCast2DVerificationFailed", error));
     }
     if let Some(result) = particle_noise_replay::run_if_requested(&args) {
         return result.map_err(|error| ProjectError::new("ParticleNoiseVerificationFailed", error));
@@ -556,7 +571,7 @@ fn run() -> me_project::Result<()> {
     me_base::init_telemetry(false);
     let mut reporter = StartupReporter::new(options.hub_result.clone(), Role::Player, &options.project, options.scene.as_deref())?;
     let overrides_dir = executable_dir.as_deref().filter(|_| !local_project);
-    let PlayerStartup { mut app, project, scene, legacy, script_entry } = match prepare_player_startup(&options, &mut reporter, overrides_dir) {
+    let PlayerStartup { mut app, project, scene, legacy, script_entry } = match prepare_player_startup(&options, &mut reporter, overrides_dir, options.is_headless()) {
         Ok(prepared) => prepared,
         Err(err) => return publish_failure(&mut reporter, err),
     };
@@ -625,7 +640,7 @@ struct PlayerStartup {
     script_entry: Option<String>,
 }
 
-fn prepare_player_startup(options: &Options, reporter: &mut StartupReporter, overrides_dir: Option<&Path>) -> me_project::Result<PlayerStartup> {
+fn prepare_player_startup(options: &Options, reporter: &mut StartupReporter, overrides_dir: Option<&Path>, headless: bool) -> me_project::Result<PlayerStartup> {
     let project = options.project.canonicalize().map_err(|err| ProjectError::at("ProjectMissing", &options.project, err))?;
     if !project.is_dir() {
         return Err(ProjectError::at("ProjectUnreadable", &project, "expected a directory"));
@@ -661,7 +676,9 @@ fn prepare_player_startup(options: &Options, reporter: &mut StartupReporter, ove
         return Err(ProjectError::new("AudioCaptureSceneRequired", "audio capture requires a startup .mscene.ron or .mscene.bin scene"));
     }
     reporter.acquire_project_activity(&project)?;
-    let mut app = load_app(&project, scene.as_deref(), options.is_headless()).map_err(|err| ProjectError::new("SceneCorruptOrUnsupported", err))?;
+    let app = if options.audio_capture.is_some() { load_app_scene(new_player_app_with_audio(audio_capture::CaptureAudioPlugin), &project, scene.as_deref()) }
+        else { load_app(&project, scene.as_deref(), headless) };
+    let mut app = app.map_err(|err| ProjectError::new("SceneCorruptOrUnsupported", err))?;
     let overrides = options.input_overrides.clone().unwrap_or_else(|| overrides_dir.unwrap_or(&project).join(me_platform::action_model::INPUT_OVERRIDES_PATH));
     app.world.insert_resource(action_input::OverridePath(overrides));
     if let Some((catalog, path)) = runtime {
