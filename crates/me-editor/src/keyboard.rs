@@ -190,6 +190,9 @@ impl EditorInputController {
             }
         }
         if pressed && let Some(code) = code && crate::inspector_particle_3d::key(code, ctrl, shift, alt, state, app) { return; }
+        if pressed && let Some(code) = code && (crate::inspector_particle_2d::ring_menu_open(state)
+            || code == KeyCode::Escape && crate::inspector_particle_2d::loop_range_editing(state))
+            && crate::inspector_particle_2d::key(code, ctrl, shift, alt, state, app) { return; }
         if pressed && let Some(code) = code && crate::inspector_particle_2d::curve_open(state)
             && crate::inspector_particle_2d::key(code, ctrl, shift, alt, state, app) { return; }
         if pressed && !ctrl && !alt && !modifiers.super_key && let Some(code) = code && (crate::inspector_2d::text_overflow::key(code, shift, state, app) || crate::inspector_tilemap::key(code, shift, state, app)) {
@@ -214,7 +217,7 @@ impl EditorInputController {
         if pressed && crate::inspector_font_ui::key(state, app, code, text, ctrl, shift, alt) { return; }
         if pressed && crate::localization_actions::key(state, app, code, text, ctrl, shift, alt) { return; }
         // A focused particle control owns navigation before other Inspector sections offer their Tab stops.
-        let particle_focus_key = code.filter(|code| matches!(code, KeyCode::Tab | KeyCode::Enter | KeyCode::Space));
+        let particle_focus_key = code.filter(|code| matches!(code, KeyCode::Tab | KeyCode::Enter | KeyCode::NumpadEnter | KeyCode::Space));
         if pressed && let Some(code) = particle_focus_key && crate::inspector_particle_2d::key(code, ctrl, shift, alt, state, app) { return; }
         if pressed && !ctrl && !alt && let Some(code) = particle_focus_key && crate::inspector_skin2d::brush::inspector_key(code, shift, state, app) { return; }
         if pressed && state.lod_inspector.has_focus() && crate::inspector_lod_group::key(state, app, code, text, ctrl || modifiers.super_key, shift, alt) { return; }
@@ -261,6 +264,9 @@ impl EditorInputController {
         }
         if pressed && let Some(code) = code && crate::inspector_image_fill_actions::key(code, ctrl, shift, alt, state, app) { return; }
         if pressed && ctrl && matches!(code, Some(KeyCode::KeyS | KeyCode::KeyZ | KeyCode::KeyY | KeyCode::KeyP)) {
+            if matches!(code, Some(KeyCode::KeyZ | KeyCode::KeyY)) && crate::inspector_particle_2d::loop_range_editing(state) {
+                crate::inspector_particle_2d::cancel_ring_input(state);
+            }
             self.cancel_bone_drag(state);
             if self.cancel_joint_drag_for_history(code.unwrap(), state, app) { return; }
             if crate::skinning_3d::finish_slider(state, app, None, false) { self.active_drag = None; }
@@ -541,7 +547,7 @@ impl EditorInputController {
                 crate::inspector_panel::script_actions::prepare_play(state, app);
                 if self.modifiers.alt_key() { state.step_play_frame(app); }
                 else if shift { state.toggle_audio_pause(app); }
-                else { self.cancel_ik_inspector(state, app); finish_text_focus(state, app); toggle_play(state, app); }
+                else { self.cancel_ik_inspector(state, app); crate::inspector_particle_2d::cancel_ring_input(state); finish_text_focus(state, app); toggle_play(state, app); }
             }
             KeyCode::KeyS if ctrl => {
                 crate::inspector_panel::script_actions::prepare_play(state, app);
