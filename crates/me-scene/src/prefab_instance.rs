@@ -178,9 +178,10 @@ pub fn save_prefab_subtree(world: &mut World, root: Entity, project: &Path, rela
 }
 
 /// Validate and normalize an authoring template in memory with the scene migration rules.
-pub fn upgrade_prefab(prefab: PrefabAsset) -> Result<PrefabAsset, SceneFormatError> {
+pub fn upgrade_prefab(mut prefab: PrefabAsset) -> Result<PrefabAsset, SceneFormatError> {
     if prefab.schema_version < 2 { return Err(invalid(format!("schema version {} is below 2", prefab.schema_version))); }
     if prefab.schema_version > SCENE_SCHEMA_VERSION { return Err(SceneFormatError::UnsupportedVersion(prefab.schema_version)); }
+    crate::format::wheel_joint_2d::normalize_records(&mut prefab.entities);
     for record in &prefab.entities {
         crate::prefab_diff::validate_prefab_fields(record).map_err(|error| invalid(format!("entity {}: {error}", record.stable_id)))?;
     }

@@ -160,7 +160,7 @@ impl PhysicsWorld2D {
         saved
     }
 
-    fn relative_body_handle(&self, world: &World, entity: Entity, active: bool, host: bool) -> Result<RigidBodyHandle, RelativeJointBindingIssue2D> {
+    pub(super) fn relative_body_handle(&self, world: &World, entity: Entity, active: bool, host: bool) -> Result<RigidBodyHandle, RelativeJointBindingIssue2D> {
         use RelativeJointBindingIssue2D::*;
         if !active { return Err(if host { HostInactive } else { TargetInactive }); }
         let config = world.get::<RigidBody2D>(entity).ok_or(if host { HostNoRigidBody } else { TargetNoRigidBody })?;
@@ -207,11 +207,11 @@ fn binding_id(binding: RelativeBodyBinding2D) -> Option<u64> {
     }
 }
 
-fn same_scene(world: &World, owner: Entity, target: Entity) -> bool {
+pub(super) fn same_scene(world: &World, owner: Entity, target: Entity) -> bool {
     world.get_resource::<RelativeJointSceneFilter2D>().is_none_or(|filter| (filter.0)(world, owner, target))
 }
 
-fn resolve_binding(world: &mut World, owner: Entity, binding: RelativeBodyBinding2D, ids: &mut Option<HashMap<u64, Option<Entity>>>) -> RelativeBodyBinding2D {
+pub(super) fn resolve_binding(world: &mut World, owner: Entity, binding: RelativeBodyBinding2D, ids: &mut Option<HashMap<u64, Option<Entity>>>) -> RelativeBodyBinding2D {
     let Some(stable_id) = binding_id(binding) else { return binding; };
     if let RelativeBodyBinding2D::Entity { entity, .. } = binding
         && world.get_entity(entity).is_ok()
@@ -233,7 +233,7 @@ fn resolve_binding(world: &mut World, owner: Entity, binding: RelativeBodyBindin
         .map_or(RelativeBodyBinding2D::Missing(stable_id), |entity| RelativeBodyBinding2D::Entity { entity, stable_id })
 }
 
-fn pose(body: &RigidBody) -> RelativeJointPose2D {
+pub(super) fn pose(body: &RigidBody) -> RelativeJointPose2D {
     RelativeJointPose2D { position: body.translation(), angle_rad: body.rotation().angle() }
 }
 

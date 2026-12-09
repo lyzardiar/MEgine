@@ -85,7 +85,8 @@ pub fn capture_scene_subtree(world: &mut World, root: Entity) -> Option<SceneSub
             external_binding_ids.insert(id, record_id(world, target));
         }
         let joints = record.fixed_joint_2d.as_ref().map(|joint| joint.connected_body)
-            .into_iter().chain(record.hinge_joint_2d.as_ref().map(|joint| joint.connected_body));
+            .into_iter().chain(record.hinge_joint_2d.as_ref().map(|joint| joint.connected_body))
+            .chain(record.wheel_joint_2d.map(|joint| joint.connected_body));
         for binding in joints {
             if let SerializedBodyBinding::Entity(id) = binding && !ids.contains(&id) {
                 let target = Entity::from_bits(id);

@@ -236,13 +236,14 @@ fn normalize_component(record: &mut EntityRecord, component: Option<&str>) {
         Some("animation_player_2d") => { if let Some(player) = &mut record.animation_player_2d { player.speed = crate::animation_2d::valid_speed(player.speed); } }
         Some("constant_force_2d") => record.constant_force_2d = record.constant_force_2d.map(me_physics::ConstantForce2D::normalized),
         Some("area_directional_force_2d") => record.area_directional_force_2d = record.area_directional_force_2d.map(me_physics::AreaDirectionalForce2D::normalized),
+        Some("wheel_joint_2d") => record.wheel_joint_2d = record.wheel_joint_2d.map(crate::SerializedWheelJoint2D::normalized),
         Some("relative_joint_2d") => record.relative_joint_2d = record.relative_joint_2d.map(crate::SerializedRelativeJoint2D::normalized),
         _ => {}
     }
 }
 
 pub(crate) fn normalize(record: &mut EntityRecord) {
-    for component in ["rect_transform", "ui_image", "ui_shadow", "ui_outline", "ui_virtual_list", "ui_scrollbar", "ui_slider", "ui_dropdown", "ui_drag_source", "ui_drop_zone", "light_2d", "shadow_caster_2d", "animation_player_2d", "area_directional_force_2d", "constant_force_2d", "relative_joint_2d"] {
+    for component in ["rect_transform", "ui_image", "ui_shadow", "ui_outline", "ui_virtual_list", "ui_scrollbar", "ui_slider", "ui_dropdown", "ui_drag_source", "ui_drop_zone", "light_2d", "shadow_caster_2d", "animation_player_2d", "area_directional_force_2d", "constant_force_2d", "relative_joint_2d", "wheel_joint_2d"] {
         normalize_component(record, Some(component));
     }
 }

@@ -229,6 +229,10 @@ pub(super) fn bind(state: &mut EditorState, app: &mut App, owner: Entity, kind: 
 }
 
 pub(crate) fn drop_entity(state: &mut EditorState, app: &mut App, hit: &str, entity: Entity, id: u64) -> bool {
+    if hit == super::wheel::PICK {
+        if let Some(owner) = state.inspected_entity() { super::wheel::bind(state, app, owner, Some((entity, id))); }
+        return true;
+    }
     if hit == super::relative::PICK {
         if let Some(owner) = state.inspected_entity() { super::relative::bind(state, app, owner, Some((entity, id))); }
         return true;

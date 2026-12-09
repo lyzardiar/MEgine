@@ -1,4 +1,4 @@
-//! Frozen layouts for MSCENE69, both MSCENE70 writers, and MSCENE71.
+//! Frozen layouts for MSCENE69, both MSCENE70 writers, MSCENE71, and MSCENE72.
 use super::v57::{archived_scene, entity_array_reaches_root};
 use super::v62::decode_scene_layout;
 use crate::format::*;
@@ -25,6 +25,38 @@ raw_image_scene!(super::particle_v71::ParticleV71, RingEntityV70, RingSceneV70);
 raw_image_scene!(super::particle_v69::ParticleV69, ForceEntityV70, ForceSceneV70, constant_force_2d: Option<ConstantForce2D>);
 
 raw_image_scene!(super::particle_v71::ParticleV71, EntityV71, SceneV71, constant_force_2d: Option<ConstantForce2D>);
+
+raw_image_scene!(SerializedParticleSystem2D, EntityV72, SceneV72, constant_force_2d: Option<ConstantForce2D>, relative_joint_2d: Option<SerializedRelativeJoint2D>);
+
+pub(in crate::format) fn decode_bin_v72(payload: &[u8]) -> Result<SceneAsset, SceneFormatError> {
+    decode_scene_layout!(payload, 72, ArchivedSceneV72, SceneV72, navmesh_surface_3d, nav_agent_3d, ui_event_trigger, surface_effector_2d, ui_raw_image, constant_force_2d, relative_joint_2d);
+    Err(SceneFormatError::Binary("unrecognized MSCENE72 entity layout".into()))
+}
+
+#[test]
+fn wheel_joint_migrates_mscene72_with_relative_joint_and_prewarm() {
+    let relative = SerializedRelativeJoint2D { linear_offset: [3.0, -2.0], ..Default::default() };
+    let old = SceneV72 { schema_version: 72, name: "Before wheel joint".into(), entities: vec![EntityV72 { stable_id: 42,
+        relative_joint_2d: Some(relative), particle_system_2d: Some(SerializedParticleSystem2D { prewarm: true, ..Default::default() }),
+        ..Default::default() }], ..Default::default() };
+    let mut bytes = b"MSCENE72".to_vec();
+    bytes.extend_from_slice(&rkyv::to_bytes::<rkyv::rancor::Error>(&old).unwrap());
+    let scene = decode_scene_bin(&bytes).unwrap();
+    assert_eq!(scene.schema_version, SCENE_SCHEMA_VERSION);
+    let row = &scene.entities[0];
+    assert!(row.wheel_joint_2d.is_none());
+    assert_eq!(row.relative_joint_2d, Some(relative));
+    assert!(row.particle_system_2d.as_ref().unwrap().prewarm);
+    let resaved = crate::format::encode_scene_bin(&scene).unwrap();
+    assert_eq!(&resaved[..8], b"MSCENE73");
+    assert_eq!(decode_scene_bin(&resaved).unwrap(), scene);
+    let text = r#"(schema_version:72,name:"Old scene",entities:[
+        (stable_id:42,name:"Old body",tag:"",translation:(1.,2.,0.),rotation:(0.,0.,0.,1.),scale:(1.,1.,1.))
+    ])"#;
+    let old = upgrade_scene(ron::from_str(text).unwrap()).unwrap();
+    assert_eq!(old.entities[0].translation, [1.0, 2.0, 0.0]);
+    assert!(old.entities[0].wheel_joint_2d.is_none());
+}
 
 pub(in crate::format) fn decode_bin_v71(payload: &[u8]) -> Result<SceneAsset, SceneFormatError> {
     decode_scene_layout!(payload, 71, ArchivedSceneV71, SceneV71, navmesh_surface_3d, nav_agent_3d, ui_event_trigger, surface_effector_2d, ui_raw_image, constant_force_2d);

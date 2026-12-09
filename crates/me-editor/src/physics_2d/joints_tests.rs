@@ -116,6 +116,68 @@ fn center(r: UiRect) -> [f32; 2] { [r.x + r.width / 2.0, r.y + r.height / 2.0] }
 fn node(tree: &UiTree, name: &str) -> [f32; 4] { tree.iter().find(|(_, n)| n.name == name).unwrap().1.style.border_color }
 
 #[test]
+fn wheel_joint_inspector_preserves_auto_capture_and_atomic_drag() {
+    use me_physics::{WheelJoint2D, wheel_joint_frame_2d, wheel_joint_geometry_2d};
+    let mut ed = Editor::new();
+    let owner = ed.spawn("Wheel", 4.0);
+    let target = ed.body("Chassis", 1.0);
+    let transforms = [(owner, [4.0, 5.0, 0.0], [-2.0, 3.0, 1.0], std::f32::consts::PI),
+        (target, [1.0, 2.0, 0.0], [2.0, 4.0, 1.0], std::f32::consts::FRAC_PI_2)];
+    for (entity, translation, scale, angle) in transforms {
+        ed.app.world.entity_mut(entity).insert(LocalTransform { translation, scale, rotation: me_base::Quat::from_rotation_z(angle).to_array() });
+    }
+    ed.select(owner);
+    ed.state.open_menu = OpenMenu::Component;
+    ed.command(super::wheel::ADD);
+    ed.command(super::wheel::ADD);
+    assert_eq!(ed.count(), 1);
+    let read = |ed: &Editor| *ed.app.world.get::<WheelJoint2D>(owner).unwrap();
+    let id = super::relative::stable_id(&ed.app.world, target);
+    assert!(super::drop_joint_body(&mut ed.state, &mut ed.app, super::wheel::PICK, target, id));
+    assert_eq!(ed.count(), 2);
+    let x_id = "CanvasEdit_P2_WheelAnchorA_0";
+    let y_id = "CanvasEdit_P2_WheelAnchorA_1";
+    for width in [200.0, 360.0] {
+        let tree = ed.inspector(width, None);
+        let (x, y) = (rect(&tree, x_id), rect(&tree, y_id));
+        assert!(x.width >= 20.0 && y.width >= 20.0 && x.x + x.width <= width && y.x + y.width <= width);
+        if width == 200.0 { assert!(x.y < y.y); } else { assert_eq!(x.y, y.y); assert!((x.width - y.width).abs() < 0.01); }
+    }
+    assert!(super::begin_field(x_id, &mut ed.state, &ed.app));
+    ed.state.numeric_draft = "1".into();
+    assert!(super::begin_field(y_id, &mut ed.state, &ed.app));
+    ed.state.numeric_draft = "NaN".into();
+    ed.key(KeyCode::Enter, ModifiersState::empty());
+    assert_eq!(ed.count(), 2);
+    ed.state.numeric_draft = "1".into();
+    ed.key(KeyCode::Enter, ModifiersState::empty());
+    assert_eq!(ed.count(), 3);
+    let joint = read(&ed);
+    assert_eq!(joint.local_anchor_a, [1.0, 1.0]);
+    assert!(Vec2::from_array(joint.local_anchor_b).distance(Vec2::new(3.0, -0.25)) < 1e-5);
+    let a = wheel_joint_frame_2d(&ed.app.world, owner).unwrap();
+    let b = wheel_joint_frame_2d(&ed.app.world, target).unwrap();
+    let geometry = wheel_joint_geometry_2d(a, b, joint).unwrap();
+    assert!(geometry.anchor_a.distance(Vec2::new(2.0, 8.0)) < 1e-5);
+    assert!(geometry.anchor_b.distance(geometry.anchor_a) < 1e-5);
+    assert!(geometry.axis.distance(Vec2::NEG_X) < 1e-5);
+    ed.state.show_gizmos = true;
+    let tree = ed.scene();
+    let start = center(rect(&tree, "P2Handle_WheelAnchorA"));
+    let end = [start[0] + 12.0, start[1] + 9.0];
+    ed.cursor(&tree, start);
+    ed.button(&tree, ElementState::Pressed);
+    assert!(joints_gizmo::active(&ed.state));
+    ed.cursor(&tree, end);
+    assert_eq!(read(&ed), joint);
+    ed.button(&tree, ElementState::Released);
+    assert_eq!(ed.count(), 4);
+    assert_ne!(read(&ed).local_anchor_b, joint.local_anchor_b);
+    ed.state.undo(&mut ed.app).unwrap();
+    assert_eq!(read(&ed), joint);
+}
+
+#[test]
 fn relative_joint_captures_parent_motion_and_reconnects_by_document_id() {
     use me_ecs::WorldTransform;
     use me_physics::{RelativeBodyBinding2D, RelativeJoint2D};

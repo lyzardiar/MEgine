@@ -181,7 +181,8 @@ impl PhysicsWorld2D {
     }
 
     pub(super) fn publish_joint_contacts(&mut self, events: &mut PhysicsEvents2D) {
-        let blocked = self.joints.legacy_blocked_contacts.union(&self.relative_joints.blocked_contacts).copied().collect();
+        let blocked = self.joints.legacy_blocked_contacts.union(&self.relative_joints.blocked_contacts)
+            .chain(&self.wheel_joints.blocked_contacts).copied().collect();
         let previously_blocked = std::mem::replace(&mut self.joints.blocked_contacts, blocked);
         let newly_blocked: HashSet<_> = self.joints.blocked_contacts.difference(&previously_blocked).copied().collect();
         if !newly_blocked.is_empty() {

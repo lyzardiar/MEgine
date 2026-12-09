@@ -599,7 +599,7 @@ fn prewarm_old_scene_and_prefab_defaults_and_new_roundtrip() {
     assert!(old.entities.iter().filter_map(|row| row.particle_system_2d.as_ref()).all(|value| !value.prewarm));
     scene.entities[0].particle_system_2d = Some(SerializedParticleSystem2D { prewarm: true, looping: false, ..Default::default() });
     let bin = encode_scene_bin(&scene).unwrap();
-    assert!(bin.starts_with(b"MSCENE72"));
+    assert!(bin.starts_with(format!("MSCENE{SCENE_SCHEMA_VERSION:02}").as_bytes()));
     assert_eq!(decode_scene_bin(&bin).unwrap(), scene);
     assert_eq!(decode_scene_ron(&ron::to_string(&scene).unwrap()).unwrap(), scene);
 

@@ -10,6 +10,7 @@ mod events2d;
 mod events3d;
 pub mod joint_binding;
 pub mod relative_joint2d;
+pub mod wheel_joint2d;
 pub mod joints2d;
 pub mod joints2d_math;
 pub mod joints3d;
@@ -51,6 +52,8 @@ pub use joint_binding::{RuntimeBodyBinding, SerializedBodyBinding};
 pub use relative_joint2d::{RelativeBodyBinding2D, RelativeJoint2D, RelativeJointPose2D, RelativeJointSceneFilter2D,
     capture_relative_joint_offset_2d, wrap_relative_joint_angle_2d};
 pub use world2d::{RelativeJointBindingIssue2D, RelativeJointBodySample2D, RelativeJointDiagnostic2D, RelativeJointReport2D, RelativeJointStatus2D};
+pub use wheel_joint2d::{WheelJoint2D, WheelJointFrame2D, WheelJointGeometry2D, capture_wheel_joint_anchor_2d, wheel_joint_frame_2d, wheel_joint_geometry_2d};
+pub use world2d::{WheelJointDiagnostic2D, WheelJointReport2D, WheelJointStatus2D};
 pub use joints2d::{FixedJoint2D, HingeJoint2D, JointAngleLimits2D, JointKind2D, JointMotor2D};
 pub use joints2d_math::{EffectiveJointGizmo2D, effective_joint_gizmo_2d, effective_runtime_joint_gizmo_2d, joint_anchor_local_to_world_2d, joint_anchor_world_to_local_2d, wrap_joint_angle_2d};
 pub use joints3d::{FixedJoint3D, HingeJoint3D, JointAngleLimits3D, JointKind3D, JointMotor3D, SerializedFixedJoint3D, SerializedHingeJoint3D};

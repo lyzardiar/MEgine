@@ -85,12 +85,13 @@ pub(crate) struct JointComponents {
     pub(crate) fixed: Option<FixedJoint2D>,
     pub(crate) hinge: Option<HingeJoint2D>,
     pub(crate) relative: Option<RelativeJoint2D>,
+    pub(crate) wheel: Option<me_physics::WheelJoint2D>,
 }
 
 impl JointComponents {
     pub(crate) fn capture(world: &World, entity: Entity) -> Self {
         Self { fixed: world.get::<FixedJoint2D>(entity).copied(), hinge: world.get::<HingeJoint2D>(entity).copied(),
-            relative: world.get::<RelativeJoint2D>(entity).copied() }
+            relative: world.get::<RelativeJoint2D>(entity).copied(), wheel: world.get::<me_physics::WheelJoint2D>(entity).copied() }
     }
 
     pub(super) fn resolve(record: &EntityRecord, resolve_binding: impl Fn(SerializedBodyBinding) -> RuntimeBodyBinding) -> Self {
@@ -98,10 +99,11 @@ impl JointComponents {
             hinge: record.hinge_joint_2d.as_ref().map(|joint| joint.resolve(&resolve_binding)),
             relative: record.relative_joint_2d.map(|joint| joint.resolve(|id| {
                 crate::joint_bindings::relative_from_body(resolve_binding(SerializedBodyBinding::Entity(id)))
-            })) }
+            })), wheel: record.wheel_joint_2d.map(|joint| joint.resolve(&resolve_binding)) }
     }
 
     pub(crate) fn resolve_live(&mut self, world: &mut World) {
+        if let Some(joint) = &mut self.wheel { joint.connected_body = crate::joint_bindings::resolve_live_binding(world, joint.connected_body); }
         if let Some(joint) = &mut self.fixed { joint.connected_body = crate::joint_bindings::resolve_live_binding(world, joint.connected_body); }
         if let Some(joint) = &mut self.hinge { joint.connected_body = crate::joint_bindings::resolve_live_binding(world, joint.connected_body); }
         if let Some(joint) = &mut self.relative {
@@ -111,6 +113,7 @@ impl JointComponents {
     }
 
     pub(crate) fn insert(self, owner: &mut EntityWorldMut<'_>) {
+        if let Some(joint) = self.wheel { owner.insert(joint); }
         if let Some(joint) = self.relative { owner.insert(joint); }
         if self.fixed.is_none() && self.hinge.is_none() { return; }
         let had_body = owner.contains::<RigidBody2D>();

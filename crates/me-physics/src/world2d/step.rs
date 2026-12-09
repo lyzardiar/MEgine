@@ -140,6 +140,7 @@ fn synchronize_physics(world: &mut World, dt: Option<f32>) {
             physics.apply_area_forces(world, dt);
             physics.apply_constant_forces(world, dt);
             let saved_iterations = physics.sync_relative_joints(world, Some(dt));
+            physics.sync_wheel_joints(world, Some(dt));
             physics.publish_joint_contacts(&mut events);
             physics.run_simulation(world, dt, &mut events);
             for (handle, iterations) in saved_iterations {
@@ -150,10 +151,14 @@ fn synchronize_physics(world: &mut World, dt: Option<f32>) {
         } else {
             physics.refresh_queries();
             physics.sync_relative_joints(world, None);
+            physics.sync_wheel_joints(world, None);
             physics.publish_joint_contacts(&mut events);
         }
         physics.publish_point_velocities();
-        if dt.is_some() || physics.fixed_steps == 0 { physics.finish_relative_joint_reports(); }
+        if dt.is_some() || physics.fixed_steps == 0 {
+            physics.finish_relative_joint_reports();
+            physics.finish_wheel_joint_reports();
+        }
         physics.record_display_samples(world, dt.is_some());
         events.sort(&physics.orders);
         if dt.is_some() {
@@ -188,7 +193,7 @@ impl PhysicsWorld2D {
             let collector = EventCollector::default();
             let hooks = SolverHooks { one_way: OneWayHooks { state: &self.one_way, owners: &self.collider_to_entity, dt },
                 polygons: &self.polygon_colliders, composites: &self.composite_colliders, edges: &self.edge_colliders,
-                surface_effectors: &self.surface_effectors, relative_blocked: &self.relative_joints.blocked_contacts };
+                surface_effectors: &self.surface_effectors, relative_blocked: &self.relative_joints.blocked_contacts, wheel_blocked: &self.wheel_joints.blocked_contacts };
             self.physics_pipeline.step(self.gravity, &self.integration_parameters, &mut self.island_manager, &mut self.broad_phase,
                 &mut self.narrow_phase, &mut self.rigid_body_set, &mut self.collider_set, &mut self.impulse_joint_set,
                 &mut self.multibody_joint_set, &mut self.soft_body_set, &mut self.ccd_solver, &hooks, &collector);
@@ -224,13 +229,17 @@ struct SolverHooks<'a> {
     edges: &'a HashMap<ColliderHandle, Arc<super::edge::EdgeGeometry>>,
     surface_effectors: &'a super::surface_effector::SurfaceEffectors,
     relative_blocked: &'a HashSet<SolidEntityPair>,
+    wheel_blocked: &'a HashSet<SolidEntityPair>,
 }
 
 impl PhysicsHooks for SolverHooks<'_> {
     fn filter_contact_pair(&self, context: &PairFilterContext) -> Option<SolverFlags> {
         let [a, b] = [context.collider1, context.collider2].map(|handle| self.one_way.owners.get(&handle));
         if let (Some(a), Some(b)) = (a, b)
-            && !a.is_sensor && !b.is_sensor && self.relative_blocked.contains(&solid_entity_pair(a.entity, b.entity))
+            && !a.is_sensor && !b.is_sensor && {
+                let pair = solid_entity_pair(a.entity, b.entity);
+                self.relative_blocked.contains(&pair) || self.wheel_blocked.contains(&pair)
+            }
         {
             return None;
         }

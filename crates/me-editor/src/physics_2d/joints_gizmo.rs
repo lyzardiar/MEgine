@@ -21,6 +21,8 @@ const ARC: [f32; 4] = [SOLID[0], SOLID[1], SOLID[2], 204.0 / 255.0];
 const NEEDLE: [f32; 4] = [1.0, 1.0, 1.0, 230.0 / 255.0];
 
 mod relative;
+mod wheel;
+pub(super) use wheel::Drag as WheelDrag;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Handle { A, B, Min, Max }
@@ -46,7 +48,7 @@ pub(crate) struct Drag {
     coincident_limits: bool,
 }
 
-pub(crate) fn active(state: &EditorState) -> bool { state.physics_ui.joint_drag.is_some() }
+pub(crate) fn active(state: &EditorState) -> bool { state.physics_ui.joint_drag.is_some() || state.physics_ui.wheel_drag.is_some() }
 
 fn editable(state: &EditorState, app: &App, owner: Entity, kind: JointKind2D) -> bool {
     if state.is_playing || !state.scene_is_2d || state.tile_brush.mode().is_some() || state.selected != Some(owner)
@@ -79,6 +81,7 @@ fn positions(state: &EditorState, viewport: UiRect, g: EffectiveJointGizmo2D) ->
 pub(crate) fn press(state: &mut EditorState, app: &App, cursor: [f32; 2], viewport: UiRect, hit: Option<&str>) -> bool {
     let Some(owner) = state.selected else { return false; };
     if !viewport.contains(cursor[0], cursor[1]) || active(state) { return false; }
+    if hit.is_none_or(|id| id.starts_with("P2Handle_Wheel")) && wheel::press(state, app, owner, cursor, viewport) { return true; }
     let cursor = Vec2::from_array(cursor);
     let mut best = None;
     let mut distance = f32::INFINITY;
@@ -105,6 +108,7 @@ pub(crate) fn press(state: &mut EditorState, app: &App, cursor: [f32; 2], viewpo
 }
 
 pub(crate) fn motion(state: &mut EditorState, app: &mut App, cursor: [f32; 2], shift: bool) -> bool {
+    if wheel::motion(state, app, cursor) { return true; }
     let Some(mut drag) = state.physics_ui.joint_drag.take() else { return false; };
     if !editable(state, app, drag.owner, drag.kind) {
         drag.before.preview(&mut app.world, drag.owner);
@@ -157,6 +161,7 @@ pub(crate) fn motion(state: &mut EditorState, app: &mut App, cursor: [f32; 2], s
 }
 
 pub(crate) fn finish(state: &mut EditorState, app: &mut App, commit: bool) -> bool {
+    if wheel::finish(state, app, commit) { return true; }
     let Some(drag) = state.physics_ui.joint_drag.take() else { return false; };
     let after = Joint::read(&app.world, drag.owner, drag.kind);
     let can_commit = commit && editable(state, app, drag.owner, drag.kind);
@@ -225,6 +230,7 @@ pub(crate) fn draw(tree: &mut UiTree, parent: UiNodeId, app: &mut App, state: &E
             }
         }
     }
+    wheel::draw(tree, parent, app, state, viewport);
 }
 
 fn owners<T: me_ecs::Component>(world: &mut World) -> Vec<Entity> {

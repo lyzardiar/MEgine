@@ -1,6 +1,6 @@
 //! Searchable connected-body picker using the physics popover layout.
 
-use super::{joints, popup::{ROW, popup_panel}, relative};
+use super::{joints, popup::{ROW, popup_panel}, relative, wheel};
 use crate::kit;
 use crate::state::{EditorState, FocusPanel, FocusedInput, OpenMenu};
 use crate::theme_ext::pk;
@@ -16,9 +16,20 @@ const LIST: &str = "P2ConnectedBodyList";
 const SEARCH: &str = "P2ConnectedBodySearch";
 const NONE: &str = "P2ConnectedBodyNone";
 const WORLD: &str = "P2RelativeBodyWorld";
+const WHEEL_NONE: &str = "P2WheelBodyNone";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum PickerKind { Anchor(JointKind2D), Relative }
+enum PickerKind { Anchor(JointKind2D), Relative, Wheel }
+
+impl PickerKind {
+    fn stable_rows(self) -> Option<(&'static str, &'static str, &'static str)> {
+        match self {
+            Self::Relative => Some((relative::PICK, WORLD, "P2RelativeBody_")),
+            Self::Wheel => Some((wheel::PICK, WHEEL_NONE, "P2WheelBody_")),
+            Self::Anchor(_) => None,
+        }
+    }
+}
 
 pub(super) struct ConnectedBodyPopup {
     owner: Entity,
@@ -37,6 +48,8 @@ pub(super) fn open_relative(state: &mut EditorState, owner: Entity) {
     open(state, owner, PickerKind::Relative);
 }
 
+pub(super) fn open_wheel(state: &mut EditorState, owner: Entity) { open(state, owner, PickerKind::Wheel); }
+
 fn open(state: &mut EditorState, owner: Entity, kind: PickerKind) {
     state.open_menu = OpenMenu::PhysicsBodies;
     state.focus_panel = FocusPanel::Inspector;
@@ -52,10 +65,15 @@ pub(super) fn relative_open(state: &EditorState, owner: Entity) -> bool {
     popup(state).is_some_and(|p| p.owner == owner && p.kind == PickerKind::Relative)
 }
 
-pub(crate) fn dismiss_relative(state: &mut EditorState) -> bool {
-    if state.open_menu != OpenMenu::PhysicsBodies || !state.physics_ui.connected_popup.as_ref().is_some_and(|p| p.kind == PickerKind::Relative) { return false; }
+pub(super) fn wheel_open(state: &EditorState, owner: Entity) -> bool {
+    popup(state).is_some_and(|p| p.owner == owner && p.kind == PickerKind::Wheel)
+}
+
+pub(crate) fn dismiss_stable_picker(state: &mut EditorState) -> bool {
+    if state.open_menu != OpenMenu::PhysicsBodies { return false; }
+    let Some((slot, _, _)) = state.physics_ui.connected_popup.as_ref().and_then(|p| p.kind.stable_rows()) else { return false; };
     state.close_menus();
-    relative::focus(state, relative::PICK);
+    relative::focus(state, slot);
     true
 }
 
@@ -76,7 +94,7 @@ pub(crate) fn connected_search_key(code: KeyCode, backward: bool, ctrl: bool, st
     let Some(popup) = popup(state) else { return false; };
     match code {
         KeyCode::Escape => {
-            if popup.kind == PickerKind::Relative { dismiss_relative(state); } else { state.close_menus(); }
+            if !dismiss_stable_picker(state) { state.close_menus(); }
             return true;
         }
         KeyCode::Backspace | KeyCode::KeyA if code == KeyCode::Backspace || ctrl => {
@@ -110,13 +128,13 @@ pub(crate) fn connected_search_key(code: KeyCode, backward: bool, ctrl: bool, st
 
 pub(super) fn press(name: &str, state: &mut EditorState, app: &mut App) -> bool {
     let Some(popup) = popup(state) else { return false; };
-    if popup.kind == PickerKind::Relative {
-        if name == WORLD { select(state, app, None); }
-        else if let Some((bits, id)) = name.strip_prefix("P2RelativeBody_").and_then(|name| name.split_once('_'))
+    if let Some((_, none, prefix)) = popup.kind.stable_rows() {
+        if name == none { select(state, app, None); }
+        else if let Some((bits, id)) = name.strip_prefix(prefix).and_then(|name| name.split_once('_'))
             && let Some(entity) = bits.parse().ok().and_then(Entity::try_from_bits) && let Ok(id) = id.parse() {
             select(state, app, Some((entity, id)));
         } else if !matches!(name, PANEL | LIST | SEARCH) {
-            dismiss_relative(state);
+            dismiss_stable_picker(state);
         }
         return true;
     }
@@ -132,7 +150,8 @@ fn select(state: &mut EditorState, app: &mut App, target: Option<(Entity, u64)>)
     if let Some(p) = popup(state) {
         let (owner, kind) = (p.owner, p.kind);
         match kind {
-            PickerKind::Relative => { dismiss_relative(state); relative::bind(state, app, owner, target); }
+            PickerKind::Relative => { dismiss_stable_picker(state); relative::bind(state, app, owner, target); }
+            PickerKind::Wheel => { dismiss_stable_picker(state); wheel::bind(state, app, owner, target); }
             PickerKind::Anchor(kind) => { state.close_menus(); joints::bind(state, app, owner, kind, target.map(|(entity, _)| entity)); }
         }
     }
@@ -141,7 +160,7 @@ fn select(state: &mut EditorState, app: &mut App, target: Option<(Entity, u64)>)
 fn rows(app: &mut App, popup: &ConnectedBodyPopup) -> Vec<(Option<(Entity, u64)>, String)> {
     let query = popup.search.trim().to_lowercase();
     let mut bodies = app.world.query_filtered::<Entity, me_ecs::With<RigidBody2D>>();
-    let allowed = if popup.kind == PickerKind::Relative { relative::target_allowed } else { joints::target_allowed };
+    let allowed = match popup.kind { PickerKind::Relative => relative::target_allowed, PickerKind::Wheel => wheel::target_allowed, PickerKind::Anchor(_) => joints::target_allowed };
     let mut rows: Vec<_> = bodies.iter(&app.world).filter(|&entity| allowed(&app.world, popup.owner, entity).is_ok()).filter_map(|entity| {
         let label = joints::body_label(&app.world, entity);
         label.to_lowercase().contains(&query).then_some((Some((entity, relative::stable_id(&app.world, entity))), label))
@@ -162,7 +181,9 @@ pub(super) fn scroll(state: &mut EditorState, app: &mut App, tree: &UiTree, at: 
 
 pub(super) fn attach(tree: &mut UiTree, root: UiNodeId, state: &EditorState, app: &mut App, window: [f32; 2]) {
     let Some(p) = popup(state) else { return; };
-    let anchor_id = match p.kind { PickerKind::Anchor(kind) => joints::control(kind, "BodyPick"), PickerKind::Relative => relative::PICK.into() };
+    let anchor_id = match p.kind {
+        PickerKind::Anchor(kind) => joints::control(kind, "BodyPick"), PickerKind::Relative => relative::PICK.into(), PickerKind::Wheel => wheel::PICK.into(),
+    };
     let Some(anchor) = find_rect(tree, &anchor_id) else { return; };
     let width = window[0].min(300.0);
     let rows = rows(app, p);
@@ -179,21 +200,23 @@ pub(super) fn attach(tree: &mut UiTree, root: UiNodeId, state: &EditorState, app
         fill_color: pk::INPUT, ..Default::default() });
     let scroll = p.scroll.min((rows.len() as f32 * ROW - height).max(0.0));
     for (i, (target, label)) in rows.iter().enumerate().skip((scroll / ROW).floor() as usize).take((height / ROW).ceil() as usize + 1) {
-        let id = match (p.kind, target) {
-            (PickerKind::Relative, Some((entity, id))) => format!("P2RelativeBody_{}_{id}", entity.to_bits()),
-            (PickerKind::Relative, None) => WORLD.into(),
-            (PickerKind::Anchor(_), Some((e, _))) => format!("P2ConnectedBody_{}", e.to_bits()),
-            (PickerKind::Anchor(_), None) => NONE.into(),
+        let id = match (p.kind.stable_rows(), target) {
+            (Some((_, _, prefix)), Some((entity, id))) => format!("{prefix}{}_{id}", entity.to_bits()),
+            (Some((_, none, _)), None) => none.into(),
+            (None, Some((e, _))) => format!("P2ConnectedBody_{}", e.to_bits()),
+            (None, None) => NONE.into(),
         };
-        let label = joints::fit_label(label, width - 44.0);
+        let display = joints::fit_label(label, width - 44.0);
         let entity = target.map(|(entity, _)| entity);
         let selected = match p.kind {
             PickerKind::Relative => app.world.get::<me_physics::RelativeJoint2D>(p.owner).is_some_and(|joint| relative::resolve(&app.world, joint.connected_body) == Ok(entity)),
+            PickerKind::Wheel => app.world.get::<me_physics::WheelJoint2D>(p.owner).is_some_and(|joint| wheel::resolve(&app.world, joint.connected_body) == Ok(entity)),
             PickerKind::Anchor(kind) => joints::Joint::read(&app.world, p.owner, kind).is_some_and(|joint| {
                 if let Some(e) = entity { joint.target(&app.world) == Some(e) } else { joint.common.connected_body == me_physics::RuntimeBodyBinding::Unassigned }
             }),
         };
-        let row = kit::text_btn(tree, state, &id, selected.then_some(me_ui::icons::lucide::CHECK), &label, false, ROW, false, i == p.focus, pk::TEXT);
+        let row = kit::text_btn(tree, state, &id, selected.then_some(me_ui::icons::lucide::CHECK), &display, false, ROW, false, i == p.focus, pk::TEXT);
+        if p.kind == PickerKind::Wheel { tree.get_mut(row).unwrap().accessible_label = Some(label.clone()); }
         tree.set_style(row, UiStyle { absolute_pos: Some([0.0, i as f32 * ROW - scroll]), width: Some(width - 12.0), ..tree.get(row).unwrap().style });
         tree.add_child(list, row);
     }

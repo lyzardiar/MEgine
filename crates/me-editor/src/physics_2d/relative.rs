@@ -147,7 +147,7 @@ pub(super) fn target_allowed(world: &World, owner: Entity, target: Entity) -> Re
     eligibility(world, target, false)
 }
 
-fn eligibility(world: &World, entity: Entity, host: bool) -> Result<(), &'static str> {
+pub(super) fn eligibility(world: &World, entity: Entity, host: bool) -> Result<(), &'static str> {
     let mut ancestor = Some(entity);
     let mut active = false;
     for _ in 0..=world.entities().len() {

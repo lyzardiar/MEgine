@@ -56,13 +56,13 @@ pub(super) fn draw(tree: &mut UiTree, parent: UiNodeId, app: &App, state: &Edito
     if !shared_heading { canvas.line(tree, "RelativeJointTargetHeading", goal, goal + direction * 20.0, 1.0, target_color, false); }
 }
 
-fn square(half: f32) -> [Vec2; 4] { [Vec2::new(-half, -half), Vec2::new(half, -half), Vec2::new(half, half), Vec2::new(-half, half)] }
+pub(super) fn square(half: f32) -> [Vec2; 4] { [Vec2::new(-half, -half), Vec2::new(half, -half), Vec2::new(half, half), Vec2::new(-half, half)] }
 
-fn outline(tree: &mut UiTree, canvas: &Overlay, id: &str, center: Vec2, corners: [Vec2; 4], color: [f32; 4]) {
+pub(super) fn outline(tree: &mut UiTree, canvas: &Overlay, id: &str, center: Vec2, corners: [Vec2; 4], color: [f32; 4]) {
     for index in 0..corners.len() { canvas.line(tree, id, center + corners[index], center + corners[(index + 1) % corners.len()], 1.0, color, false); }
 }
 
-fn label(tree: &mut UiTree, canvas: &Overlay, id: &str, text: &str, at: Vec2) {
+pub(super) fn label(tree: &mut UiTree, canvas: &Overlay, id: &str, text: &str, at: Vec2) {
     if !at.is_finite() || at.min_element() < 0.0 || at.x >= canvas.bounds.x || at.y >= canvas.bounds.y { return; }
     let width = kit::measure(text, 11.0, FontKind::Sans) + 2.0;
     let position = (at + Vec2::new(7.0, -8.0)).min((canvas.bounds - Vec2::new(width, 16.0)).max(Vec2::ZERO)).max(Vec2::ZERO);

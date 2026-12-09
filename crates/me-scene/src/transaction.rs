@@ -202,6 +202,8 @@ pub enum TxError {
     InvalidLodGroup(&'static str),
     #[error("Camera Stack 2D on entity {owner} has an ineligible overlay at index {index}")]
     InvalidCameraStackOverlay { owner: u64, index: usize },
+    #[error("{0}")]
+    InvalidWheelJoint2D(&'static str),
     #[error("transaction stack is empty")]
     NothingToUndo,
     #[error("redo stack is empty")]
@@ -486,6 +488,7 @@ impl TransactionLog {
         prefab_transaction::preflight_topology(world, &batch.ops)?;
         preflight_mixed_patches(world, &batch.ops, false)?;
         camera_follow_transaction::preflight(world, &batch.ops)?;
+        let wheel_before = crate::wheel_joint_transaction::snapshot(world, &batch.ops);
         let mut inverse_ops = Vec::with_capacity(batch.ops.len());
         let mut spawned_entities = Vec::new();
         let mut effects = PatchEffects::new(batch.ops.len(), false);
@@ -495,7 +498,8 @@ impl TransactionLog {
             for op in &batch.ops {
                 prefab_replay.push(prefab_transaction::apply_tracked(world, op, &mut spawned_entities, &mut effects, &mut inverse_ops)?);
             }
-            let derived = follow_up(world);
+            let mut derived = follow_up(world);
+            derived.extend(crate::wheel_joint_transaction::captures(world, wheel_before));
             for op in &derived { transient::validate(world, op)?; }
             prefab_transaction::preflight_topology(world, &derived)?;
             preflight_mixed_patches(world, &derived, false)?;

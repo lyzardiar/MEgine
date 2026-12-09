@@ -29,6 +29,7 @@ pub(crate) mod polygon;
 mod point_velocity_tests;
 mod report;
 mod relative_joint;
+mod wheel_joint;
 mod step;
 mod surface_effector;
 use joints::JointState;
@@ -43,6 +44,7 @@ use polygon::{CachedPolygon, PolygonGeometry};
 pub use polygon::{PolygonColliderDiagnostic2D, PolygonColliderIssue2D};
 pub use report::{PhysicsBodySample2D, PhysicsContactSample2D, PhysicsRayProbe2D, PhysicsStepSample2D, sample_physics_2d};
 pub use relative_joint::{RelativeJointBindingIssue2D, RelativeJointBodySample2D, RelativeJointDiagnostic2D, RelativeJointReport2D, RelativeJointStatus2D};
+pub use wheel_joint::{WheelJointDiagnostic2D, WheelJointReport2D, WheelJointStatus2D};
 pub(crate) use step::step_physics_2d_system;
 pub use step::{ParticleQuerySnapshot2D, reset_physics_2d, set_physics_settings_2d, sync_bodies_and_colliders_2d};
 
@@ -111,6 +113,7 @@ pub struct PhysicsWorld2D {
     impulse_joint_set: ImpulseJointSet,
     joints: JointState,
     relative_joints: relative_joint::RelativeJointState,
+    wheel_joints: wheel_joint::WheelJointState,
     multibody_joint_set: MultibodyJointSet,
     soft_body_set: SoftBodySet,
     ccd_solver: CCDSolver,
@@ -155,6 +158,7 @@ impl Default for PhysicsWorld2D {
             impulse_joint_set: ImpulseJointSet::new(),
             joints: JointState::default(),
             relative_joints: relative_joint::RelativeJointState::default(),
+            wheel_joints: wheel_joint::WheelJointState::default(),
             multibody_joint_set: MultibodyJointSet::new(),
             soft_body_set: SoftBodySet::new(),
             ccd_solver: CCDSolver::new(),
@@ -495,7 +499,7 @@ impl PhysicsWorld2D {
                 if let crate::colliders2d::Geometry::Edge(edge) = &spec.geometry {
                     self.edge_colliders.insert(handle, Arc::clone(edge));
                 }
-                if self.relative_joints.contact_owners.contains(&entity) { self.sync_contact_hooks(handle); }
+                if self.relative_joints.contact_owners.contains(&entity) || self.wheel_joints.contact_owners.contains(&entity) { self.sync_contact_hooks(handle); }
                 current.insert(slot, ColliderBinding { handle, spec });
             }
         }

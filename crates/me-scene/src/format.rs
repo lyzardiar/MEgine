@@ -85,6 +85,8 @@ mod image_linear_gradient_tests;
 mod joints_2d_tests;
 pub use joints_2d::{SerializedFixedJoint2D, SerializedHingeJoint2D};
 pub(crate) mod relative_joint_2d;
+pub(crate) mod wheel_joint_2d;
+pub use wheel_joint_2d::SerializedWheelJoint2D;
 pub use relative_joint_2d::{SerializedRelativeBodyBinding2D, SerializedRelativeJoint2D};
 pub(crate) use joints_2d::JointComponents;
 pub use joints_3d::{SerializedFixedJoint3D, SerializedHingeJoint3D};
@@ -180,7 +182,7 @@ pub type SerializedUiButton = UiButton;
 pub type SerializedRectMask2D = RectMask2D;
 pub type SerializedUiMask = UiMask;
 
-pub const SCENE_SCHEMA_VERSION: u32 = 72;
+pub const SCENE_SCHEMA_VERSION: u32 = 73;
 
 #[derive(Component, Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct SceneName(pub String);
@@ -477,6 +479,8 @@ pub struct EntityRecord {
     pub constant_force_2d: Option<ConstantForce2D>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub relative_joint_2d: Option<SerializedRelativeJoint2D>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wheel_joint_2d: Option<SerializedWheelJoint2D>,
 }
 
 #[derive(
@@ -559,7 +563,7 @@ type SceneRecordData = (
 /// Uses ECS handle bits for Play/Stop and existing callers that rebind by those bits.
 pub fn capture_scene_snapshot(world: &mut World, name: impl Into<String>) -> SceneAsset {
     let mut snapshot = capture_scene(world, name.into(), |_, entity| entity.to_bits());
-    let has_id_bindings = snapshot.entities.iter().any(|record| record.prefab_link.is_some() || record.audio_source.is_some() || record.audio_listener.is_some() || joints_3d::has_joint(record) || record.fixed_joint_2d.is_some() || record.hinge_joint_2d.is_some() || record.relative_joint_2d.is_some() || record.sprite_skin_2d.is_some() || record.sprite_ik_2d.is_some() || record.camera_follow_2d.is_some() || record.camera_stack_2d.is_some() || record.virtual_camera_rig_2d.is_some()
+    let has_id_bindings = snapshot.entities.iter().any(|record| record.prefab_link.is_some() || record.audio_source.is_some() || record.audio_listener.is_some() || joints_3d::has_joint(record) || record.fixed_joint_2d.is_some() || record.hinge_joint_2d.is_some() || (record.relative_joint_2d.is_some() || record.wheel_joint_2d.is_some()) || record.sprite_skin_2d.is_some() || record.sprite_ik_2d.is_some() || record.camera_follow_2d.is_some() || record.camera_stack_2d.is_some() || record.virtual_camera_rig_2d.is_some()
         || record.particle_system_2d.as_ref().is_some_and(|particle| particle.trigger_only || !particle.sub_emitters.is_empty()));
     let has_id_bindings = has_id_bindings || snapshot.entities.iter().any(|record| record.ui_event_trigger.is_some() || record.ui_virtual_list.is_some() || record.ui_scrollbar.is_some() || drag_drop::has_components(record) || record.lod_group.is_some() || record.composite_collider_2d.is_some() || record.composite_member_2d.is_some());
     if has_id_bindings { assign_document_ids(world); }
@@ -660,6 +664,7 @@ fn snapshot_record(world: &World, row: <SceneRecordData as QueryData>::Item<'_, 
         ui_image: image.cloned().map(UiImage::normalized),
         ui_raw_image: world.get::<crate::UiRawImage>(e).cloned(),
         relative_joint_2d: joints.relative.map(|joint| SerializedRelativeJoint2D::capture(joint, target_id)),
+        wheel_joint_2d: joints.wheel.map(|joint| SerializedWheelJoint2D::capture(joint, target_id)),
         ui_text: text.cloned().map(font::normalize_ui_text_fonts),
         ui_text_overflow: UiTextOverflow::canonical(world.get::<UiTextOverflow>(e).copied()),
         ui_shadow: world.get::<UiShadow>(e).copied(),
@@ -822,9 +827,10 @@ pub fn instantiate_prefab_with_map(world: &mut World, prefab: &PrefabAsset, root
         return HashMap::new();
     }
     let mut canonical;
-    let (records, document_ids) = if prefab.entities.iter().any(|record| record.relative_joint_2d.is_some()) {
+    let (records, document_ids) = if prefab.entities.iter().any(|record| record.relative_joint_2d.is_some() || record.wheel_joint_2d.is_some()) {
         canonical = prefab.entities.clone();
         relative_joint_2d::normalize_records(&mut canonical);
+        wheel_joint_2d::normalize_records(&mut canonical);
         let ids = crate::prefab_instance::allocate_instance_ids(world, &canonical);
         (canonical.as_slice(), Some(ids))
     } else {

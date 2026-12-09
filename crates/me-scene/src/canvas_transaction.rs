@@ -44,6 +44,7 @@ pub enum CanvasComponentEdit {
     RigidBody2D(Option<RigidBody2D>),
     FixedJoint2D(Option<FixedJoint2D>),
     RelativeJoint2D(Option<me_physics::RelativeJoint2D>),
+    WheelJoint2D(Option<me_physics::WheelJoint2D>),
     HingeJoint2D(Option<HingeJoint2D>),
     Collider2D(Option<Collider2D>),
     AreaDirectionalForce2D(Option<AreaDirectionalForce2D>),
@@ -91,6 +92,7 @@ impl CanvasComponentEdit {
             Self::Outline(Some(value)) if *value != value.normalized() => Cow::Owned(Self::Outline(Some(value.normalized()))),
             Self::AreaDirectionalForce2D(Some(value)) if !value.is_normalized() => Cow::Owned(Self::AreaDirectionalForce2D(Some(value.normalized()))),
             Self::ConstantForce2D(Some(value)) if !value.is_normalized() => Cow::Owned(Self::ConstantForce2D(Some(value.normalized()))),
+            Self::WheelJoint2D(Some(value)) if value.needs_normalization(value.normalized()) => Cow::Owned(Self::WheelJoint2D(Some(value.normalized()))),
             Self::SurfaceEffector2D(Some(value)) if *value != value.normalized() => Cow::Owned(Self::SurfaceEffector2D(Some(value.normalized()))),
             Self::Scrollbar(Some(value)) if (value.value, value.size) != value.effective_values() => {
                 let mut value = *value;
@@ -121,6 +123,7 @@ impl CanvasComponentEdit {
             Self::CameraTargetTexture(Some(value)) => validate_render_texture_path(&value.target_path),
             Self::ImageRenderTexture(value) => validate_render_texture_path(&value.path),
             Self::ConstantForce2D(Some(value)) if !value.world_force.into_iter().chain(value.local_force).chain([value.torque]).all(f32::is_finite) => Err(TxError::InvalidConstantForce2D),
+            Self::WheelJoint2D(Some(value)) if !crate::wheel_joint_transaction::numbers_finite(*value) => Err(TxError::InvalidWheelJoint2D("Enter a finite number")),
             Self::AspectRatioFitter(Some(value)) if value.validated_ratio().is_none() => Err(TxError::InvalidAspectRatio),
             Self::Shadow(Some(value)) if !value.is_valid() => Err(TxError::InvalidCanvasGraphicEffect("Shadow")),
             Self::Outline(Some(value)) if !value.is_valid() => Err(TxError::InvalidCanvasGraphicEffect("Outline")),
@@ -176,6 +179,12 @@ impl CanvasComponentEdit {
             Self::RigidBody2D(value) => Self::RigidBody2D(swap(&mut entity, value)),
             Self::FixedJoint2D(value) => Self::FixedJoint2D(swap(&mut entity, value)),
             Self::RelativeJoint2D(value) => Self::RelativeJoint2D(swap(&mut entity, value)),
+            Self::WheelJoint2D(value) => {
+                if value.is_some() && !entity.contains::<me_physics::WheelJoint2D>() && !entity.contains::<RigidBody2D>() {
+                    entity.insert(RigidBody2D::default());
+                }
+                Self::WheelJoint2D(swap(&mut entity, value))
+            }
             Self::HingeJoint2D(value) => Self::HingeJoint2D(swap(&mut entity, value)),
             Self::Collider2D(value) => Self::Collider2D(swap(&mut entity, value)),
             Self::AreaDirectionalForce2D(value) => Self::AreaDirectionalForce2D(swap(&mut entity, value)),
@@ -215,16 +224,17 @@ impl CanvasComponentEdit {
         match self {
             Self::FixedJoint2D(Some(joint)) => Some(&mut joint.connected_body),
             Self::HingeJoint2D(Some(joint)) => Some(&mut joint.connected_body),
+            Self::WheelJoint2D(Some(joint)) => Some(&mut joint.connected_body),
             _ => None,
         }
     }
 
     fn attaches_joint(&self) -> bool {
-        matches!(self, Self::FixedJoint2D(Some(_)) | Self::HingeJoint2D(Some(_)))
+        matches!(self, Self::FixedJoint2D(Some(_)) | Self::HingeJoint2D(Some(_)) | Self::WheelJoint2D(Some(_)))
     }
 
     fn resolve_joint<'a>(&'a self, world: &mut World) -> Cow<'a, Self> {
-        if !self.attaches_joint() { return Cow::Borrowed(self); }
+        if !self.attaches_joint() || matches!(self, Self::WheelJoint2D(_)) { return Cow::Borrowed(self); }
         let mut component = self.clone();
         if let Some(binding) = component.joint_binding() { *binding = joint_bindings::resolve_live_binding(world, *binding); }
         Cow::Owned(component)
@@ -284,6 +294,9 @@ fn validate_render_texture_path(path: &str) -> Result<(), TxError> {
 
 pub(super) fn apply_canvas_edit(world: &mut World, entity_bits: u64, component: &CanvasComponentEdit) -> Result<InverseOp, TxError> {
     let entity = Entity::from_bits(entity_bits);
+    if let CanvasComponentEdit::WheelJoint2D(Some(joint)) = component {
+        crate::wheel_joint_transaction::validate_binding_edit(world, entity, *joint)?;
+    }
     let component = component.resolve_joint(world);
     let live = world.get_entity_mut(entity).map_err(|_| TxError::UnknownEntity(entity_bits))?;
     if matches!(component.as_ref(), CanvasComponentEdit::RawImage(Some(_))) && live.contains::<UiImage>()
@@ -330,6 +343,8 @@ pub(super) fn apply_canvas_edit(world: &mut World, entity_bits: u64, component: 
         CanvasComponentEdit::SurfaceEffector2D(value) => live.get::<SurfaceEffector2D>() == value.as_ref(),
         CanvasComponentEdit::ConstantForce2D(value) => live.get::<ConstantForce2D>().is_none_or(|old| old.is_normalized()) && live.get::<ConstantForce2D>() == value.as_ref(),
         CanvasComponentEdit::RelativeJoint2D(value) => live.get::<me_physics::RelativeJoint2D>() == value.as_ref(),
+        CanvasComponentEdit::WheelJoint2D(value) => live.get::<me_physics::WheelJoint2D>().is_none_or(|old| !old.needs_normalization(old.normalized()))
+            && live.get::<me_physics::WheelJoint2D>() == value.as_ref(),
         CanvasComponentEdit::AreaDirectionalForce2D(value) => live.get::<AreaDirectionalForce2D>().is_none_or(|old| old.is_normalized()) && live.get::<AreaDirectionalForce2D>() == value.as_ref(),
         _ => false,
     };

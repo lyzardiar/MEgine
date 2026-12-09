@@ -155,6 +155,14 @@ pub(crate) fn apply_record_patch(
                 |(entity, stable_id)| me_physics::RelativeBodyBinding2D::Entity { entity, stable_id })
         })));
     }
+    if before.wheel_joint_2d != after.wheel_joint_2d {
+        put(&mut owner, after.wheel_joint_2d.map(|joint| joint.resolve(|binding| match binding {
+            me_physics::SerializedBodyBinding::Unassigned => me_physics::RuntimeBodyBinding::Unassigned,
+            me_physics::SerializedBodyBinding::Missing(id) => me_physics::RuntimeBodyBinding::Missing(id),
+            me_physics::SerializedBodyBinding::Entity(id) => stable(id).map_or(me_physics::RuntimeBodyBinding::Missing(id),
+                |(entity, stable_id)| me_physics::RuntimeBodyBinding::Entity { entity, stable_id }),
+        })));
+    }
     component!(collider_2d);
     if before.constant_force_2d != after.constant_force_2d {
         put(&mut owner, after.constant_force_2d.map(me_physics::ConstantForce2D::normalized));
