@@ -62,7 +62,8 @@ pub use queries2d::{PhysicsRayHit2D, QueryFilter2D};
 mod box_cast2d;
 pub use box_cast2d::PhysicsBoxCastHit2D;
 mod capsule_cast2d;
-pub use capsule_cast2d::{CapsuleAxis2D, PhysicsCapsuleCastHit2D};
+pub use capsule_cast2d::{CapsuleAxis2D, PhysicsCapsuleCastHit2D, PhysicsCapsuleOverlapHit2D};
+pub use colliders2d::ColliderSlot;
 pub use colliders2d::ColliderSlot as ParticleColliderSlot2D;
 pub use queries2d_sweep::{ParticleCollisionLayers2D, ParticleOverlapProjection2D, ParticleSweepHit2D};
 pub use queries3d::{PhysicsRayHit3D, QueryFilter3D};
@@ -76,6 +77,7 @@ pub use world2d::{BodyDisplayPose2D, BodyDisplaySample2D, PhysicsStepEvents2D, r
 pub use world2d::{PhysicsBodySample2D, PhysicsContactSample2D, PhysicsRayProbe2D, PhysicsStepSample2D, PolygonColliderDiagnostic2D, PolygonColliderIssue2D, sample_physics_2d};
 pub use composite2d_geometry::{CompositeBuildError2D, CompositeRing2D};
 pub use world2d::{CompositeIssue2D, CompositeMemberStatus2D, CompositeSnapshot2D};
+pub use world2d::{ColliderDistance2D, ColliderDistanceRef2D};
 pub use world2d::{EdgeColliderDiagnostic2D, EdgeColliderIssue2D};
 pub use world3d::{PhysicsWorld3D, reset_physics_3d, set_physics_settings_3d, sync_bodies_and_colliders_3d};
 

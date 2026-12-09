@@ -438,6 +438,11 @@ impl ParticlePreview {
         }
     }
 
+    pub(crate) fn prewarm_steps(&self) -> Option<u64> {
+        let Simulation::TwoD(simulation) = &self.completed.as_ref()?.simulation else { return None; };
+        Some(simulation.emitter(scene::EMITTER)?.prewarm_steps)
+    }
+
     pub(crate) fn seed(&self) -> Option<u32> { self.completed.as_ref().map(|frame| frame.seeds.parent) }
 
     pub(crate) fn sampled_emitter(&self, entity: Entity) -> Option<(&ParticleSimulation2D, u64)> {

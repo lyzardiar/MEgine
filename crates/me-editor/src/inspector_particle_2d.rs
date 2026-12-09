@@ -186,7 +186,11 @@ pub(crate) fn loop_range_editing(state: &EditorState) -> bool { fields::current(
 pub(crate) fn discard_for_history(state: &mut EditorState, app: &App) {
     let ring_focus = state.particle_inspector.focus.as_deref().is_some_and(|id| id == RING_MODE
         || id.strip_prefix(fields::PREFIX).and_then(fields::loop_field).is_some());
+    let prewarm_focus = state.particle_inspector.focus.as_deref() == Some("Particle2DPrewarm");
     discard(state);
+    if prewarm_focus && let Some(value) = authored(state, app) {
+        state.particle_inspector.focus = Some(if value.looping && !value.trigger_only { "Particle2DPrewarm" } else { "Particle2DLoop" }.into());
+    }
     if ring_focus && authored(state, app).is_some() { state.particle_inspector.focus = Some(RING_MODE.into()); }
 }
 
@@ -295,6 +299,7 @@ pub(crate) fn handle(name: &str, state: &mut EditorState, app: &mut App) -> bool
     let Some(command) = name.strip_prefix("Particle2D") else { return false; };
     let Some(entity) = state.inspected_entity() else { return true; };
     if authored(state, app).is_none() { return true; }
+    if command == "Prewarm" && !settings(state, app).is_some_and(|value| value.looping && !value.trigger_only) { return true; }
     state.focus_panel = FocusPanel::Inspector;
     state.particle_inspector.focus = Some(name.into());
     if let Some(fold) = command.strip_prefix("Fold").and_then(|fold| FOLDS.iter().position(|&group| group == fold)) {
@@ -371,6 +376,7 @@ fn author_command(name: &str, command: &str, state: &mut EditorState, app: &mut 
             "Enabled" => change(state, app, "Toggle Particle System 2D", |value| value.enabled ^= true),
             "NoiseEnabled" => change(state, app, "Toggle Particle Noise", |value| value.noise.enabled ^= true),
             "Awake" => change(state, app, "Toggle Play On Awake", |value| value.play_on_awake ^= true),
+            "Prewarm" => change(state, app, "Toggle Particle Prewarm", |value| value.prewarm ^= true),
             "Loop" => change(state, app, "Toggle Loop", |value| value.looping ^= true),
             "AddBurst" => change(state, app, "Add Particle Burst", |value| { if value.bursts.len() < 64 { value.bursts.push(ParticleBurst::default()); } }),
             "SizeCurve" | "ColorCurve" => {
@@ -512,7 +518,8 @@ pub(crate) fn register_focus(tree: &mut UiTree, state: &EditorState) {
     if let Some((id, style)) = highlight {
         let flipbook = inspector.focus.as_deref().is_some_and(|name| name.starts_with(flipbook_actions::PREFIX) || name.starts_with("Particle2DField_flipbook.") || name == "Particle2DFoldFlipbook");
         let border_color = if style.border_color == pk::ERR && !flipbook { pk::ERR } else { pk::PINK };
-        tree.set_style(id, UiStyle { border_width: 1.0, border_color, ..style });
+        let border_width = if matches!(inspector.focus.as_deref(), Some("Particle2DPrewarm" | "Particle2DLoop" | "Particle2DAwake")) { 2.0 } else { 1.0 };
+        tree.set_style(id, UiStyle { border_width, border_color, ..style });
     }
 }
 
@@ -620,6 +627,10 @@ pub(crate) fn key(key: KeyCode, ctrl: bool, shift: bool, alt: bool, state: &mut 
     if ctrl || alt || state.active_modal != ActiveModal::None || state.focus_panel != FocusPanel::Inspector
         || !matches!(state.focused_input, FocusedInput::None | FocusedInput::InspectorCanvas)
         || state.open_menu != OpenMenu::None && !color_target(state) { return false; }
+    if !state.is_playing && state.particle_inspector.focus.as_deref() == Some("Particle2DPrewarm")
+        && settings(state, app).is_some_and(|value| !value.looping || value.trigger_only) {
+        state.particle_inspector.focus = Some("Particle2DLoop".into());
+    }
     if key == KeyCode::Tab && (state.particle_inspector.focus.is_some() || state.particle_inspector.curve.is_some()) {
         return tab(state, app, shift);
     }

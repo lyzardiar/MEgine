@@ -8,13 +8,14 @@ use me_scene::{UiDropdown, UiToggle};
 
 impl CanvasRuntime {
     pub fn route_pointer(&mut self, world: &mut World, sample: CanvasPointerSample) -> CanvasPointerEvent {
+        self.refresh_sibling_order(world);
         let boundary = self.begin_trigger_input();
         let cancel_start = self.cancels.len();
         let trace_hit = if boundary {
             self.note_trigger_pointer(sample);
             sample.position.filter(|_| self.open_dropdown().is_none()).and_then(|point| self.frame.hit_test_detail(point))
         } else { None };
-        let event = self.route_canvas_pointer(world, sample);
+        let mut event = self.route_canvas_pointer(world, sample);
         if boundary && sample.pointer_id == MOUSE_POINTER_ID {
             let cancelled = self.cancels[cancel_start..].iter().find(|event| event.sample.pointer_id == MOUSE_POINTER_ID)
                 .and_then(|event| event.cancel_reason);
@@ -30,6 +31,7 @@ impl CanvasRuntime {
         if boundary && sample.pointer_id == MOUSE_POINTER_ID && sample.action == PointerAction::Release(Left) {
             self.triggers.finish_release();
         }
+        event.layout_changed |= self.refresh_sibling_order(world);
         event
     }
 

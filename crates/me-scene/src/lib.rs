@@ -72,6 +72,7 @@ pub mod constant_force_2d_probe;
 pub mod sprite_swap_replay;
 pub mod box_cast_2d_probe;
 pub mod capsule_cast_2d_probe;
+pub mod capsule_overlap_2d_probe;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod overlap_point_2d_probe;
 pub mod edge_collider_2d_probe;
@@ -185,5 +186,6 @@ impl Plugin for SceneParticlePlugin3D {
 pub mod trail_evidence;
 pub mod trail_legacy_evidence;
 pub mod particle_collision_evidence;
+pub mod particle_prewarm_evidence;
 pub mod particle_subemitter_evidence;
 pub mod toggle_group;
