@@ -8,6 +8,7 @@
 - `35a94ed` 在 `crates/me-scene/src/format/legacy/v14/particle_v17.rs` 补上 V17 粒子的 `ring_buffer` 默认值。首轮检查因该依赖的 `E0063` 停止。旧数据使用与其他迁移一致的 `Disabled`。
 - `37660ec` 在 `crates/me-ui-bridge/src/canvas.rs` 使用已导出的 `CanvasLayoutRects` 类型，并将 `canvas_group.rs` 的继承查询接到只读世界。首轮 CLF 编译报告了原接线的 `E0422` 与 `E0308`。
 - CRA 回放使用 `37660ec` 与独立候选 `9617214`。临时源码合并 `canvas.rs` 的正式拾取发布与 `canvas_input.rs` 的主视图登记。合并预检在这两个文件产生冲突，回放副本保留共享登记与正式帧拾取快照。回放副本位于本地证据目录。
+- `crates/me-ui-bridge/tests/canvas_script_coordinates.rs` 与 `tests/fixtures/canvas_script_layout_flush.rs` 使用 `despawn_no_free` 和 `spawn_at` 显式复用实体槽位，稳定覆盖相同索引下的旧代际句柄。
 
 ## 校验命令与结果
 
@@ -20,14 +21,16 @@
 | `git diff --check 046953c 8dfb126` | 退出 0。 | `static.log` |
 | `node` 用 `new Function('return (' + source + ')')` 解析 CLF 与 CRA JS 夹具 | 2 个夹具通过，退出 0。 | `static.log` |
 | `rustfmt --edition 2024 --config skip_children=true --emit stdout` 与 `git diff --check 046953c 37660ec` | 最终代码候选 14 个 Rust 文件和 CRA 合并副本的 4 个入口文件均通过语法解析，差异检查退出 0。 | `final-static.log` |
-| `cargo check -p me-ui-bridge --message-format=short` | 首轮在 `particle_v17.rs:64` 编译失败，退出 101。补齐迁移默认值后复测已提交队列。 | `cargo-check-first.log`、`cargo-check.log` |
-| `cargo test -q -p me-ui-bridge --test canvas_script_coordinates -- --nocapture` | 首轮编译退出 101。完成类型和只读继承接线后复测已提交队列。 | `clf-first.log`、`clf.log` |
-| `python -B tmp/docs-artifacts/task_eb85095c/prepare-cra.py` | 临时源码准备完成，退出 0。 | `cra-input.log` |
-| `cargo test -q --manifest-path tmp/docs-artifacts/task_eb85095c/cra-source/Cargo.toml -p me-ui-bridge --test canvas_raycast_all -- --nocapture` | 首轮临时源码缺少 `plugins/me-plugin-sample/Cargo.toml`，退出 101。补齐并验证全部成员清单后复测已提交队列。 | `cra-first.log`、`cra.log` |
+| `cargo check -p me-ui-bridge --message-format=short` | 首轮在 `particle_v17.rs:64` 编译失败，退出 101。补齐迁移默认值后复测通过，退出 0。现有虚拟列表脚本模块有未使用导入警告。 | `cargo-check-first.log`、`cargo-check.log` |
+| `cargo test -q -p me-ui-bridge --test canvas_script_coordinates -- --nocapture` | 首轮编译退出 101。完成类型和只读继承接线后，复测编译报告了当前分支粒子类型中不存在的 `prewarm` 字段，退出 101。刷新本地 `me-vfx/src/config.rs` 修改时间后完成编译。前置 CSC 回放在实体复用断言失败，退出 101，CLF 0 项执行。修复夹具后提交复测。 | `clf-first.log`、`clf-cache-mismatch.log`、`clf-slot-reuse.log`、`clf.log` |
+| `python -B tmp/docs-artifacts/task_eb85095c/prepare-cra.py` | 临时源码准备完成，退出 0。准备脚本提取工作区源码、清单与编译时嵌入的插值和像素对齐资产。 | `cra-input.log` |
+| `cargo test -q --manifest-path tmp/docs-artifacts/task_eb85095c/cra-source/Cargo.toml -p me-ui-bridge --test canvas_raycast_all -- --nocapture` | 首轮缺少示例插件清单，退出 101。第二轮报告插值样例资产缺失及粒子 `prewarm` 字段不匹配，退出 101。补齐资产及刷新粒子类型修改时间后，第三轮在 `me-ui-bridge` 编译时报 CRA 类型和方法缺失，退出 101，CRA 0 项执行。副本源文件已含这些接口，刷新副本 `me-script/src/lib.rs` 和 `canvas_coordinates.rs` 修改时间后提交复测。 | `cra-first.log`、`cra-retry.log`、`cra-cache-mismatch.log`、`cra.log` |
 
 `static.log` SHA-256 `3e0ded70d90e307a05ceeb229e41edb75b3f17f2d8f51f025c394785ae85e0cc`。
 
 `final-static.log` SHA-256 `8915ff589177b844d7cfa1fae0fbf04c0c6faa4d514d12ce718a80d0ba3ccbb5`。
+
+`cargo-check.log` SHA-256 `4c44f07d95b52134965fafe58d7f642d08d4d0853bf595917e71d2ed349f6d37`。
 
 ## 待批次验证
 

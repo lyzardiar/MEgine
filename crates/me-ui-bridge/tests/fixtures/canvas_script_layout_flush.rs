@@ -1,4 +1,4 @@
-use super::{child, rect};
+use super::{child, rect, replace_child};
 use me_ecs::{Entity, LocalTransform, SceneActive, World};
 use me_scene::{RectTransform, SceneName, SceneScriptHost, UiText};
 use me_script::{ScriptCanvasCoordinates, ScriptCanvasLayoutSource, ScriptHost, ScriptSessionOptions};
@@ -129,10 +129,7 @@ pub fn run_canvas_script_layout_flush() -> String {
     replay.world.spawn((SceneName("orphan".into()), RectTransform::default()));
     replay.publish();
     replay.callback(40);
-    assert!(replay.world.despawn(stale));
-    let replacement = child(&mut replay.world, replay.canvas, "N", target_rect);
-    assert_eq!(stale.index(), replacement.index());
-    assert_ne!(stale, replacement);
+    replace_child(&mut replay.world, stale, replay.canvas, "N", target_rect);
     replay.callback(41);
     receipts.push("CLF-04 invalid targets: old generation null, replacement readable");
 
