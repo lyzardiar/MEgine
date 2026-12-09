@@ -162,6 +162,11 @@ impl Editor {
         self.state.dock.maximized = None;
     }
 
+    pub(crate) fn set_inspector_width(&mut self, width: f32) {
+        self.inspector_width = Some(width);
+        self.layout();
+    }
+
     fn scene_path(&self, name: &str) -> PathBuf { self.state.project_root.join("assets").join(format!("{name}.mscene.ron")) }
 
     fn open(&mut self, name: &str) -> Result {

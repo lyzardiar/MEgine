@@ -1,4 +1,4 @@
-//! Frozen layouts for MSCENE69 and the two MSCENE70 writers.
+//! Frozen layouts for MSCENE69, both MSCENE70 writers, and MSCENE71.
 use super::v57::{archived_scene, entity_array_reaches_root};
 use super::v62::decode_scene_layout;
 use crate::format::*;
@@ -40,6 +40,22 @@ pub(in crate::format) fn decode_bin_v70(payload: &[u8]) -> Result<SceneAsset, Sc
     decode_scene_layout!(payload, 70, ArchivedForceSceneV70, ForceSceneV70, navmesh_surface_3d, nav_agent_3d, ui_event_trigger, surface_effector_2d, ui_raw_image, constant_force_2d);
     decode_scene_layout!(payload, 70, ArchivedRingSceneV70, RingSceneV70, navmesh_surface_3d, nav_agent_3d, ui_event_trigger, surface_effector_2d, ui_raw_image);
     Err(SceneFormatError::Binary("unrecognized MSCENE70 entity layout".into()))
+}
+
+#[test]
+fn relative_joint_migrates_mscene71_with_ring_and_force() {
+    let force = ConstantForce2D { world_force: [2.0, -3.0], ..Default::default() };
+    let ring_buffer = me_vfx::ParticleRingBuffer2D::PauseUntilReplaced;
+    let particle = SerializedParticleSystem2D { ring_buffer, ..Default::default() };
+    let entity = EntityV71 { stable_id: 1, constant_force_2d: Some(force), particle_system_2d: Some(particle), ..Default::default() };
+    let scene = SceneV71 { schema_version: 71, entities: vec![entity], ..Default::default() };
+    let mut bytes = b"MSCENE71".to_vec();
+    bytes.extend_from_slice(&rkyv::to_bytes::<rkyv::rancor::Error>(&scene).unwrap());
+    let upgraded = decode_scene_bin(&bytes).unwrap();
+    assert_eq!(upgraded.schema_version, SCENE_SCHEMA_VERSION);
+    assert_eq!(upgraded.entities[0].constant_force_2d, Some(force));
+    assert_eq!(upgraded.entities[0].particle_system_2d.as_ref().unwrap().ring_buffer, ring_buffer);
+    assert!(upgraded.entities[0].relative_joint_2d.is_none());
 }
 
 const _: () = assert!(
