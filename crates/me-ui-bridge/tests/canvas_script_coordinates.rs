@@ -103,7 +103,7 @@ fn spawn_replay_scene(world: &mut World) -> ReplayScene {
         plane_distance: 4.0, ..Default::default() }, scaler)).id();
     child(world, camera_root, "camera", rect([20.25,90.5], base.size_delta, base.pivot, 0.0));
     let world_root = world.spawn((UiCanvas { render_mode: CanvasRenderMode::WorldSpace, camera_binding: binding,
-        world_pixels_per_unit: 20.0, ..Default::default() }, RectTransform { size_delta: [80.,60.], ..Default::default() }, SceneName("world".into()))).id();
+        world_pixels_per_unit: 20.0, ..Default::default() }, RectTransform { size_delta: [80.,60.], ..Default::default() }, LocalTransform::default(), SceneName("world".into()))).id();
     let slots = ScriptComponents::from_slots(vec![ScriptSlot { slot_id: 1, script_path: PATH.into(), ..Default::default() }], 2);
     let runner = world.spawn((LocalTransform::default(), slots)).id();
     ReplayScene { overlay, camera, other_camera, camera_root, world_root, runner, base }

@@ -13,7 +13,7 @@
 - `node --check crates/me-script/src/host_api.js` 退出 0。用 Node 的 `new Function` 解析回放 JS 对象表达式，退出 0。
 - 以 Node 执行共享 `host_api.js` 工厂，连接记录调用参数的替身宿主。5 个调用验证了 `ME` 和 `ctx` 的令牌、坐标转发、结果冻结及非法数组回退，退出 0。
 - `rustfmt --edition 2024 --config skip_children=true --emit stdout crates/me-script/src/canvas_coordinates.rs crates/me-ui-bridge/tests/canvas_script_coordinates.rs` 退出 0。命令只解析，未改写文件。
-- `cargo check -p me-ui-bridge --message-format=short` 和 `cargo test -q -p me-ui-bridge --test canvas_script_coordinates` 已提交受管队列。提交候选时仍在排队，尚无退出码。
+- `cargo check -p me-ui-bridge --message-format=short` 和 `cargo test -q -p me-ui-bridge --test canvas_script_coordinates` 已提交受管队列。末次检查时两个任务仍在等待共享构建队列，尚无输出或退出码。
 
 ## 复测入口
 
@@ -34,10 +34,12 @@ $bindgen = if ($env:ME_WASM_BINDGEN_BIN) { $env:ME_WASM_BINDGEN_BIN } else { 'wa
 crew-build -- $bindgen --target nodejs --out-dir $out --out-name canvas_script_coordinates $wasm
 if ($LASTEXITCODE -ne 0) { throw "wasm-bindgen exit=$LASTEXITCODE" }
 node -e 'require("./tmp/docs-artifacts/task_cdb5abd1/web/canvas_script_coordinates.js").run_canvas_script_coordinates(); console.log("Web CSC-01..15: 45 callback phases passed")'
-Write-Output "Web replay exit=$LASTEXITCODE"
+$replayExit = $LASTEXITCODE
+Write-Output "Web replay exit=$replayExit"
+if ($replayExit -ne 0) { throw "Web replay failed" }
 ```
 
 ## 批次验证
 
-- Web WASM 回放和播放器集成待批次执行。Web 回放使用合成布局，无需窗口或 GPU。播放器集成另核对实际 Game 视口、浏览器 CSS 与 backing 尺寸变化时的输入坐标。
+- Web WASM 回放和播放器集成待批次执行。Web 回放使用合成布局，无需窗口或 GPU。本机 PATH 未找到匹配项目锁定版本的 `wasm-bindgen`，执行回放时需通过 PATH 或 `ME_WASM_BINDGEN_BIN` 提供。播放器集成另核对实际 Game 视口、浏览器 CSS 与 backing 尺寸变化时的输入坐标。
 - 产物目录为 `tmp/docs-artifacts/task_cdb5abd1/`。本次快速检查只产生控制台输出。
