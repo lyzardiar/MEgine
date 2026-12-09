@@ -1,6 +1,43 @@
 use me_ecs::Entity;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ScriptOverlapPointQuery2D {
+    pub point: [f32; 2],
+    pub layer_mask: u32,
+    pub include_sensors: bool,
+    pub include_solids: bool,
+    pub exclude_entity: Option<Entity>,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn dispatch_overlap<'js>(scope: &crate::physics_3d::RaycastScope, ctx: &rquickjs::Ctx<'js>, request: rquickjs::Value<'js>, owner: Option<Entity>) -> rquickjs::Result<rquickjs::Value<'js>> {
+    use crate::{host_api::{entity_object, finite_vector}, physics_3d::parse_query_filter};
+    use rquickjs::{Array, Error, FromJs, Object, Value};
+
+    let result = Array::new(ctx.clone())?;
+    let parse = || -> rquickjs::Result<Option<ScriptOverlapPointQuery2D>> {
+        let request = Object::from_js(ctx, request)?;
+        let point = finite_vector(ctx, request.get("point")?, "non-finite overlap point")?;
+        let options: Value = request.get("options")?;
+        if options.is_array() || options.is_function() { return Ok(None); }
+        let (include_sensors, include_solids, layer_mask, exclude_entity) = if options.is_undefined() { (false, true, u32::MAX, None) }
+            else { parse_query_filter(ctx, &Object::from_js(ctx, options)?, owner, true)? };
+        Ok(Some(ScriptOverlapPointQuery2D { point, layer_mask, include_sensors, include_solids, exclude_entity }))
+    };
+    let query = match parse() {
+        Ok(Some(query)) => query,
+        Ok(None) | Err(Error::FromJs { .. } | Error::Utf8(_)) => return Ok(result.into_value()),
+        Err(Error::Exception) => { ctx.catch(); return Ok(result.into_value()); }
+        Err(error) => return Err(error),
+    };
+    let hits = scope.read(|world, adapter| adapter.overlap_point_2d(world, query)).unwrap_or_default();
+    for (index, entity) in hits.into_iter().enumerate() {
+        result.set(index, entity_object(ctx, entity)?)?;
+    }
+    Ok(result.into_value())
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ScriptBoxCastQuery2D {
     pub origin: [f32; 2],
     pub size: [f32; 2],
@@ -56,7 +93,7 @@ pub struct ScriptCapsuleOverlapHit2D {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn dispatch_overlap<'js>(scope: &crate::physics_3d::RaycastScope, ctx: &rquickjs::Ctx<'js>, value: rquickjs::Value<'js>, owner: Option<Entity>) -> rquickjs::Result<rquickjs::Value<'js>> {
+pub(crate) fn dispatch_capsule_overlap<'js>(scope: &crate::physics_3d::RaycastScope, ctx: &rquickjs::Ctx<'js>, value: rquickjs::Value<'js>, owner: Option<Entity>) -> rquickjs::Result<rquickjs::Value<'js>> {
     use crate::host_api::entity_object;
     use rquickjs::{Array, Error, Object};
 

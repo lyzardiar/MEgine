@@ -9,6 +9,7 @@ mod composite2d_geometry;
 mod events2d;
 mod events3d;
 pub mod joint_binding;
+pub mod relative_joint2d;
 pub mod joints2d;
 pub mod joints2d_math;
 pub mod joints3d;
@@ -39,12 +40,17 @@ mod physics_3d_tests;
 
 mod area_force2d;
 pub use area_force2d::AreaDirectionalForce2D;
+mod constant_force2d;
+pub use constant_force2d::ConstantForce2D;
 pub use components2d::{Collider2D, ColliderShape2D, MIN_COLLIDER_SIZE_2D, PhysicsSettings2D, RigidBody2D, RigidBodyInterpolation2D, SceneLayer};
 pub use components3d::{BodyKind, Collider3D, ColliderShape3D, MIN_COLLIDER_SIZE_3D, PhysicsSettings3D, RigidBody3D};
 pub use composite2d::{CompositeCollider2D, CompositeMember2D};
 pub use events2d::{CollisionEvent2D, PhysicsEventKind, PhysicsEvents2D, TriggerEvent2D};
 pub use events3d::{CollisionEvent3D, PhysicsEvent3D, PhysicsEvents3D, TriggerEvent3D};
 pub use joint_binding::{RuntimeBodyBinding, SerializedBodyBinding};
+pub use relative_joint2d::{RelativeBodyBinding2D, RelativeJoint2D, RelativeJointPose2D, RelativeJointSceneFilter2D,
+    capture_relative_joint_offset_2d, wrap_relative_joint_angle_2d};
+pub use world2d::{RelativeJointBindingIssue2D, RelativeJointBodySample2D, RelativeJointDiagnostic2D, RelativeJointReport2D, RelativeJointStatus2D};
 pub use joints2d::{FixedJoint2D, HingeJoint2D, JointAngleLimits2D, JointKind2D, JointMotor2D};
 pub use joints2d_math::{EffectiveJointGizmo2D, effective_joint_gizmo_2d, effective_runtime_joint_gizmo_2d, joint_anchor_local_to_world_2d, joint_anchor_world_to_local_2d, wrap_joint_angle_2d};
 pub use joints3d::{FixedJoint3D, HingeJoint3D, JointAngleLimits3D, JointKind3D, JointMotor3D, SerializedFixedJoint3D, SerializedHingeJoint3D};

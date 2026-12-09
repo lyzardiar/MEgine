@@ -149,6 +149,8 @@ impl CanvasPreview {
         self.resolved_sprite(reference).map(|sprite| sprite.texture.filter).ok_or("Editor Canvas draw binding is unavailable".into())
     }
 
+    pub(crate) fn scene_frame(&self) -> &me_ui_bridge::CanvasFrame { self.scene_runtime.frame() }
+
     pub(crate) fn primitives(&self, view_id: u32) -> &[OrderedPrimitive] {
         self.canvas_primitives.get(&view_id).map_or(&[], Vec::as_slice)
     }

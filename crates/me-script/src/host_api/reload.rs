@@ -85,6 +85,7 @@ impl ReloadAccess {
         if op == "boxCast2D" { return Err("reload callbacks require snapshot reads; live box casts are unavailable"); }
         if op == "overlapCapsule2D" { return Err("reload callbacks require snapshot reads; live capsule overlaps are unavailable"); }
         if op == "capsuleCast2D" { return Err("reload callbacks require snapshot reads; live capsule casts are unavailable"); }
+        if op == "overlapPoint2D" { return Err("reload callbacks require snapshot reads; live point overlaps are unavailable"); }
         if op.starts_with("audio.") && !write { return Err("live audio reads are unavailable during hot reload"); }
         let log = matches!(op, "info" | "warn" | "error");
         if !write && !log { return Ok(()); }

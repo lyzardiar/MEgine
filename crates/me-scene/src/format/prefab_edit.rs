@@ -149,7 +149,16 @@ pub(crate) fn apply_record_patch(
     component!(ui_outline);
     component!(ui_button);
     component!(rigid_body_2d);
+    if before.relative_joint_2d != after.relative_joint_2d {
+        put(&mut owner, after.relative_joint_2d.map(|joint| joint.resolve(|id| {
+            stable(id).map_or(me_physics::RelativeBodyBinding2D::Missing(id),
+                |(entity, stable_id)| me_physics::RelativeBodyBinding2D::Entity { entity, stable_id })
+        })));
+    }
     component!(collider_2d);
+    if before.constant_force_2d != after.constant_force_2d {
+        put(&mut owner, after.constant_force_2d.map(me_physics::ConstantForce2D::normalized));
+    }
     if before.surface_effector_2d != after.surface_effector_2d {
         put(&mut owner, after.surface_effector_2d.map(me_physics::SurfaceEffector2D::normalized));
     }

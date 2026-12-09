@@ -1,4 +1,4 @@
-use super::{Emitter, Particle, Plane2D};
+use super::{Emitter, Particle, ParticleBirthKind2D, ParticleDiagnostic2D, ParticleRingBuffer2D, Plane2D};
 use crate::{MAX_SUB_EMITTER_BIRTHS_PER_STEP_2D, ParticleSimulationSpace, ParticleSubEmitterBirth2D, ParticleSubEmitterDrop2D as Drop,
     ParticleSubEmitterRejection2D as Rejection, ParticleSubEmitterRequest2D, ParticleSubEmitterSlot2D, ParticleSubEmitterStep2D,
     ParticleSubEmitterTrigger2D as Trigger, ParticleSubEmitterWarning2D, ParticleSubEmitters2D};
@@ -53,6 +53,7 @@ impl SubEmitterRuntime {
     pub(super) fn consume(&mut self, emitters: &mut HashMap<u64, Emitter>, mut session_slots: usize, fixed_dt: f64, child_alive: usize) {
         self.stats.alive = child_alive;
         if self.pending.is_empty() { return; }
+        let mut step_slots = self.max_births as usize;
         let mut pending = std::mem::take(&mut self.pending);
         for event in pending.drain(..) {
             let mut report = ParticleSubEmitterRequest2D {
@@ -62,10 +63,13 @@ impl SubEmitterRuntime {
             };
             let accepted = self.target_key(&event).and_then(|key| {
                 let target = emitters.get_mut(&key).ok_or(Rejection::SubEmitterTargetIneligible)?;
-                self.spawn(target, &mut report, event.origin, session_slots, fixed_dt)
+                self.spawn(target, &mut report, event.origin, session_slots, &mut step_slots, fixed_dt)
             });
             match accepted {
-                Ok(count) => session_slots -= count,
+                Ok(count) => {
+                    session_slots -= count;
+                    self.stats.alive += count;
+                }
                 Err(reason) => {
                     self.stats.rejected[reason as usize] += 1;
                     report.rejected = Some(reason);
@@ -84,7 +88,6 @@ impl SubEmitterRuntime {
             if self.capture { self.requests.push(report); }
         }
         self.pending = pending;
-        self.stats.alive += self.stats.born as usize;
     }
 
     fn target_key(&self, event: &TriggerEvent) -> Result<u64, Rejection> {
@@ -93,7 +96,8 @@ impl SubEmitterRuntime {
         Ok(key)
     }
 
-    fn spawn(&mut self, target: &mut Emitter, report: &mut ParticleSubEmitterRequest2D, origin: Vec3, session_slots: usize, fixed_dt: f64) -> Result<usize, Rejection> {
+    fn spawn(&mut self, target: &mut Emitter, report: &mut ParticleSubEmitterRequest2D, origin: Vec3, session_slots: usize,
+        step_slots: &mut usize, fixed_dt: f64) -> Result<usize, Rejection> {
         let config = &target.config;
         if !config.trigger_only || !config.sub_emitters.is_empty() || target.schedule.is_err() { return Err(Rejection::SubEmitterTargetIneligible); }
         if !target.active { return Err(Rejection::SubEmitterTargetInactive); }
@@ -103,48 +107,75 @@ impl SubEmitterRuntime {
 
         let count = report.count as usize;
         let target_slots = (config.max_particles as usize).saturating_sub(session.particles.len());
-        let step_slots = (self.max_births - self.stats.born) as usize;
-        let accepted = count.min(target_slots).min(session_slots).min(step_slots);
         let first = session.stats.requested;
         let before = session.particles.len();
-        for ordinal in first..first + accepted as u64 {
-            let particle = Particle::at_birth(config, plane, session.seed, ordinal, fixed_dt, Some(origin));
-            if !particle.is_finite(config, plane) {
-                session.particles.truncate(before);
-                return Err(Rejection::SubEmitterInvalidTransform);
+        let (accepted, born, drop) = if config.ring_buffer == ParticleRingBuffer2D::Disabled {
+            let accepted = count.min(target_slots).min(session_slots).min(*step_slots);
+            for ordinal in first..first + accepted as u64 {
+                let particle = Particle::at_birth(config, plane, session.seed, ordinal, fixed_dt, Some(origin));
+                if !particle.is_finite(config, plane) {
+                    session.particles.truncate(before);
+                    return Err(Rejection::SubEmitterInvalidTransform);
+                }
+                session.particles.push_back(particle);
             }
-            session.particles.push(particle);
-        }
+            for particle in session.particles.iter().skip(before) {
+                if let Some(trace) = &mut session.ring_buffer_trace { trace.birth(particle.ordinal, ParticleBirthKind2D::SubEmitter, None); }
+                self.capture_birth(report, particle, config.simulation_space, plane, session.seed);
+            }
+            let drop = if accepted == target_slots { Drop::TargetCapacity }
+                else if accepted == session_slots { Drop::SessionCapacity } else { Drop::StepBudget };
+            (accepted, accepted, drop)
+        } else {
+            let mut accepted = 0;
+            let mut born = 0;
+            let mut drop = Drop::StepBudget;
+            for ordinal in first..first + count as u64 {
+                let replace = session.particles.len() == config.max_particles as usize;
+                if !replace && session.particles.len() - before == session_slots { drop = Drop::SessionCapacity; break; }
+                if accepted == *step_slots { break; }
+                accepted += 1;
+                let particle = Particle::at_birth(config, plane, session.seed, ordinal, fixed_dt, Some(origin));
+                if !particle.is_finite(config, plane) {
+                    target.dynamic_diagnostic = Some(ParticleDiagnostic2D::NonFiniteState);
+                    continue;
+                }
+                self.capture_birth(report, &particle, config.simulation_space, plane, session.seed);
+                session.push_birth(particle, ParticleBirthKind2D::SubEmitter, replace);
+                born += 1;
+            }
+            (accepted, born, drop)
+        };
+        *step_slots -= accepted;
 
         report.first_target_ordinal = Some(first);
-        report.born = accepted as u32;
+        report.born = born as u32;
         self.stats.requested += u64::from(report.count);
         self.stats.born += report.born;
         session.stats.requested += u64::from(report.count);
         session.stats.spawned += accepted as u64;
         session.stats.alive = session.particles.len();
         if accepted < count {
-            let reason = if accepted == target_slots { Drop::TargetCapacity }
-                else if accepted == session_slots { Drop::SessionCapacity } else { Drop::StepBudget };
             let dropped = (count - accepted) as u64;
-            report.dropped = Some(reason);
-            self.stats.dropped[reason as usize] += dropped;
+            report.dropped = Some(drop);
+            self.stats.dropped[drop as usize] += dropped;
             session.stats.dropped_capacity += dropped;
-            let flag = 1 << reason as u8;
+            let flag = 1 << drop as u8;
             if session.sub_drops & flag == 0 {
-                tracing::warn!(target_id = report.target_id, ?reason, "ParticleSystem2D sub emitter capacity exhausted");
+                tracing::warn!(target_id = report.target_id, reason = ?drop, "ParticleSystem2D sub emitter capacity exhausted");
                 session.sub_drops |= flag;
             }
         }
-        if self.capture {
-            self.births.extend(session.particles[before..].iter().map(|particle| ParticleSubEmitterBirth2D {
-                step: report.step, parent_id: report.parent_id, parent_ordinal: report.parent_ordinal, trigger: report.trigger,
-                target_id: report.target_id, target_ordinal: particle.ordinal, world_xyz: particle.center(plane),
-                local_xyz: (config.simulation_space == ParticleSimulationSpace::Local).then_some(particle.position),
-                actual_seed: session.seed, age_ticks: particle.age,
-            }));
-        }
-        Ok(accepted)
+        Ok(session.particles.len() - before)
+    }
+
+    fn capture_birth(&mut self, report: &ParticleSubEmitterRequest2D, particle: &Particle, space: ParticleSimulationSpace, plane: Plane2D, seed: u32) {
+        if !self.capture { return; }
+        self.births.push(ParticleSubEmitterBirth2D {
+            step: report.step, parent_id: report.parent_id, parent_ordinal: report.parent_ordinal, trigger: report.trigger,
+            target_id: report.target_id, target_ordinal: particle.ordinal, world_xyz: particle.center(plane),
+            local_xyz: (space == ParticleSimulationSpace::Local).then_some(particle.position), actual_seed: seed, age_ticks: particle.age,
+        });
     }
 }
 
