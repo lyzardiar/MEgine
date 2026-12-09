@@ -70,6 +70,15 @@
         const controlWrite = (op) => (target, value, notify) => call(token, op, target, value, notify);
         const scopedWrite = (op) => entity === undefined ? controlWrite(op) : write(op);
         const read = (op) => (target = entity) => call(token, op, target);
+        const pointVelocity = (op) => (...args) => {
+            if (args.length !== 1 && args.length !== 2) return null;
+            const target = args.length === 1 ? entity : args[0] ?? null;
+            if (args.length === 2 && (target === null || typeof target !== "object")) return null;
+            try { if (isArray(target)) return null; } catch { return null; }
+            const point = coordinatePair(args[args.length - 1]);
+            if (point === null || typeof point[0] !== "number" || typeof point[1] !== "number") return null;
+            return call(token, op, target, point);
+        };
         const frozenRead = (op) => (target = entity) => {
             const snapshot = call(token, op, target);
             return snapshot === null ? null : freeze(snapshot);
@@ -213,6 +222,8 @@
             isActive: read("isActive"),
             getInput: read("getInput"),
             getBodyVelocity2D: read("getBodyVelocity2D"),
+            getBodyPointVelocity2D: pointVelocity("getBodyPointVelocity2D"),
+            getBodyRelativePointVelocity2D: pointVelocity("getBodyRelativePointVelocity2D"),
             boxCast2D(origin, size, angleDegrees, direction, maxDistance, options) {
                 return freezeSweepHit(call(token, "boxCast2D", { origin, size, angleDegrees, direction, maxDistance, options }));
             },
