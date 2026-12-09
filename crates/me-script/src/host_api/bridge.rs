@@ -27,6 +27,12 @@ impl HostBridge {
                 let args = a.0.and_then(Value::into_array).ok_or_else(|| Exception::throw_type(&ctx, "expected input action arguments"))?;
                 return actions::dispatch(&ctx, invocation, op, args);
             }
+            if op == "overlapCapsule2D" {
+                let entity = valid_invocation(current.borrow().as_ref(), token).map(|invocation| invocation.entity);
+                let Some(entity) = entity else { return Ok(rquickjs::Array::new(ctx.clone())?.into_value()); };
+                let request = a.0.unwrap_or_else(|| Value::new_undefined(ctx.clone()));
+                return crate::physics_2d::dispatch_overlap(&raycast_scope, &ctx, request, Some(entity));
+            }
             if matches!(op.as_str(), "raycast3D" | "boxCast2D" | "capsuleCast2D") {
                 let capsule = op == "capsuleCast2D";
                 let Some(entity) = valid_invocation(current.borrow().as_ref(), token).map(|invocation| invocation.entity) else {

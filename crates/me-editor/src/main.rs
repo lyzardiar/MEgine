@@ -744,10 +744,7 @@ fn main() {
         if let Err(error) = result { eprintln!("Box Cast 2D verification failed: {error}"); std::process::exit(1); }
         return;
     }
-    if let Some(result) = me_scene::capsule_cast_2d_probe::run_if_requested(&args_os, headless_capsule_cast_2d::run) {
-        if let Err(error) = result { eprintln!("Capsule Cast 2D verification failed: {error}"); std::process::exit(1); }
-        return;
-    }
+    if headless_capsule_cast_2d::run_if_requested(&args_os) { return; }
     let args: Vec<_> = args_os.iter().map(|arg| arg.to_string_lossy().into_owned()).collect();
     if let Some(result) = headless_canvas_alpha_hit::run_if_requested(&args_os) {
         if let Err(error) = result { eprintln!("Canvas Image Alpha verification failed: {error}"); std::process::exit(1); }
