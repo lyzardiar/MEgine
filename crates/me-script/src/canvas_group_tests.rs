@@ -198,7 +198,7 @@ fn sdk_declares_global_targets_and_context_overloads() {
     let sdk = generate_sdk_dts(&me_base::TypeRegistry::default());
     let (_, api) = sdk.split_once("export interface ScriptHostApi {").unwrap();
     let (global, context) = api.split_once("export interface ScriptContext extends ScriptHostApi {").unwrap();
-    assert!(sdk.contains("const ME: ScriptHostApi;"));
+    assert!(sdk.contains("const ME: ScriptGlobalHostApi;"));
     for (field, ty) in [("Alpha", "number"), ("Interactable", "boolean"), ("BlocksRaycasts", "boolean"), ("IgnoreParentGroups", "boolean")] {
         let explicit = format!("setCanvasGroup{field}(target: EntityId | null, value: {ty}): void;");
         assert!(global.contains(&explicit) && context.contains(&explicit));

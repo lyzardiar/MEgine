@@ -152,6 +152,7 @@ fn synchronize_physics(world: &mut World, dt: Option<f32>) {
             physics.sync_relative_joints(world, None);
             physics.publish_joint_contacts(&mut events);
         }
+        physics.publish_point_velocities();
         if dt.is_some() || physics.fixed_steps == 0 { physics.finish_relative_joint_reports(); }
         physics.record_display_samples(world, dt.is_some());
         events.sort(&physics.orders);
@@ -163,6 +164,7 @@ fn synchronize_physics(world: &mut World, dt: Option<f32>) {
         }
         world.resource_mut::<PhysicsEvents2D>().append(events);
         physics.orders.retain(|entity, _| world.get_entity(*entity).is_ok());
+        physics.publish_collider_distances();
     });
 }
 

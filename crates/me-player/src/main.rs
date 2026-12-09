@@ -44,6 +44,7 @@ mod physics_2d_mvp_report;
 mod rigidbody_2d_interpolation_report;
 mod composite_collider_replay;
 mod particle_noise_replay;
+mod particle_script_emit_replay;
 mod particles_3d_report;
 mod polygon_collider_replay;
 #[path = "../../me-editor/src/edge_collider_2d_verification_args.rs"]
@@ -154,6 +155,13 @@ fn begin_player_session_with_roots(app: &mut App, project: &Path, script_entry: 
     sync_bodies_and_colliders_2d(&mut app.world);
     audio_session::begin(app, project, audio_copy)?;
     let scripts = me_script::ScriptSessionOptions::player(project, script_entry).with_adapter(me_scene::SceneScriptHost);
+    me_vfx::begin_particle_script_emit_session_2d(&mut app.world);
+    let result = initialize_player_session(app, scripts);
+    if result.is_err() { me_vfx::reset_particle_simulation_2d(&mut app.world); }
+    result
+}
+
+fn initialize_player_session(app: &mut App, scripts: me_script::ScriptSessionOptions) -> Result<(), String> {
     me_script::begin_play_session(&mut app.world, scripts).map_err(|error| error.to_string())?;
     app.world.resource_scope(|world, mut canvas: me_ecs::Mut<CanvasRuntime>| canvas.begin_play(world));
     // Commit startup script and Canvas writes to the initial physics poses.
@@ -495,6 +503,9 @@ fn write_png(path: &Path, rgba: &[u8], width: u32, height: u32) -> Result<(), St
 
 fn run() -> me_project::Result<()> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
+    if let Some(result) = particle_script_emit_replay::run_if_requested(&args) {
+        return result.map_err(|error| ProjectError::new("ParticleScriptEmit2DVerificationFailed", error));
+    }
     if let Some(result) = scene_switch::additive_verification::run_if_requested(&args) {
         return result.map_err(|error| ProjectError::new("AdditiveSceneVerificationFailed", error.to_string()));
     }
@@ -711,6 +722,7 @@ fn prepare_player_startup(options: &Options, reporter: &mut StartupReporter, ove
 }
 
 fn end_player_session(app: &mut App) {
+    me_vfx::reset_particle_simulation_2d(&mut app.world);
     me_scene::scene_switch::unload_additive_for_stop(&mut app.world);
     me_render::TrailRuntime2D::end_session(&mut app.world);
     me_vfx::reset_particle_simulation_3d(&mut app.world);

@@ -330,9 +330,28 @@ pub(super) struct PatchEffects {
     replay: bool,
     original: HashMap<Entity, Tilemap>,
     changes: HashMap<Entity, TilemapChanges>,
+    particle_invalidations: HashSet<Entity>,
 }
 
 impl PatchEffects {
+    pub(super) fn track_particle_edit(&mut self, world: &World, entity: Entity) {
+        use me_vfx::{ParticleRuntime2D, ParticleSystem2D};
+        if world.get::<ParticleSystem2D>(entity).is_none_or(|settings| !settings.enabled || settings.trigger_only)
+            || world.get_resource::<ParticleRuntime2D>().is_some_and(|runtime| runtime.simulation().actual_seed(entity.to_bits()).is_some()) {
+            self.particle_invalidations.insert(entity);
+        }
+    }
+
+    pub(super) fn track_particle_hierarchy(&mut self, world: &mut World, root: Entity) {
+        if !crate::camera_follow_2d::hierarchy_active(world, root) {
+            self.particle_invalidations.extend(super::particle_2d_transaction::emitters_under(world, root));
+        }
+    }
+
+    pub(super) fn removed_particle_emitters(&mut self, world: &World, emitters: Vec<Entity>) {
+        self.particle_invalidations.extend(emitters.into_iter().filter(|&entity| world.get::<me_vfx::ParticleSystem2D>(entity).is_none()));
+    }
+
     pub(super) fn new(ops: usize, replay: bool) -> Self {
         Self { preserve_rollback: ops > 1, replay, ..Default::default() }
     }
@@ -380,6 +399,7 @@ impl PatchEffects {
     }
 
     pub(super) fn publish(self, world: &mut World) {
+        for entity in self.particle_invalidations { me_vfx::invalidate_particle_script_emit_target_2d(world, entity); }
         let mut changes: Vec<_> = self.changes.into_iter().collect();
         changes.sort_unstable_by_key(|(entity, _)| entity.to_bits());
         for (entity, changes) in changes {
