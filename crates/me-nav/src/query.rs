@@ -91,15 +91,24 @@ impl NavMesh3D {
     pub fn vertices(&self) -> &[[f32; 3]] { &self.baked.vertices }
     pub fn spatial_grid(&self) -> &NavSpatialGrid3D { &self.spatial_grid }
 
+    fn query_extent(extents: [f32; 3]) -> Vec3 {
+        Vec3::from_array(std::array::from_fn(|i| {
+            let value = extents[i];
+            if value.is_finite() { value.max(0.0) } else { DEFAULT_NAV_QUERY_EXTENTS[i] }
+        }))
+    }
+
+    /// Returns the island of the point's projection under the same rules as a path query.
+    pub fn project_island(&self, point: Vec3, extents: [f32; 3]) -> Option<u32> {
+        self.project(point, Self::query_extent(extents)).map(|hit| self.polygons()[hit.poly as usize].island_id)
+    }
+
     pub fn find_path(&self, start: Vec3, goal: Vec3, options: NavQueryOptions3D) -> NavPathResult3D {
         use NavPathStatus3D::*;
         if self.is_empty() {
             return NavPathResult3D::failure(NavMeshUnavailable, None);
         }
-        let extent = Vec3::from_array(std::array::from_fn(|i| {
-            let value = options.query_extents[i];
-            if value.is_finite() { value.max(0.0) } else { DEFAULT_NAV_QUERY_EXTENTS[i] }
-        }));
+        let extent = Self::query_extent(options.query_extents);
         let Some(start) = self.project(start, extent) else { return NavPathResult3D::failure(InvalidStart, None) };
         let start_poly = Some(start.poly);
         let Some(mut end) = self.project(goal, extent) else { return NavPathResult3D::failure(InvalidTarget, start_poly) };
