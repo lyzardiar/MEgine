@@ -177,7 +177,7 @@ pub(crate) fn cancel_linked_color_drag(app: &mut App, state: &mut EditorState) -
     let owner = state.canvas_nav.focus_color.as_ref().map(|(entity, _)| *entity)
         .or_else(|| state.canvas_controls.color_drag.as_ref().map(|(entity, _, _)| *entity));
     if owner.is_some_and(|entity| app.world.get::<me_scene::PrefabInstanceNode>(entity).is_some())
-        || state.canvas_controls.color_drag.is_some_and(|(_, target, _)| matches!(target, crate::canvas_color::CanvasColor::DropZone(_))) {
+        || state.canvas_controls.color_drag.is_some_and(|(_, target, _)| matches!(target, crate::canvas_color::CanvasColor::DropZone(_) | crate::canvas_color::CanvasColor::RawImage)) {
         return finish_input_color_drag(app, state, false);
     }
     false
@@ -206,7 +206,11 @@ fn set_button_focus_color(app: &mut App, state: &mut EditorState, e: me_ecs::Ent
 }
 
 fn color_editable(state: &EditorState, target: crate::canvas_color::CanvasColor, e: me_ecs::Entity) -> bool {
-    !matches!(target, crate::canvas_color::CanvasColor::DropZone(_)) || crate::inspector_drag_drop_actions::editable(state, e)
+    match target {
+        crate::canvas_color::CanvasColor::RawImage => crate::inspector_raw_image::editable(state, e),
+        crate::canvas_color::CanvasColor::DropZone(_) => crate::inspector_drag_drop_actions::editable(state, e),
+        _ => true,
+    }
 }
 
 fn set_input_color(app: &mut App, state: &mut EditorState, e: me_ecs::Entity, target: crate::canvas_color::CanvasColor, color: [f32; 4]) {
@@ -214,6 +218,8 @@ fn set_input_color(app: &mut App, state: &mut EditorState, e: me_ecs::Entity, ta
     if !color_editable(state, target, e) { return; }
     if state.canvas_controls.color_drag.is_some() {
         target.set(&mut app.world, e, color);
+    } else if target == CanvasColor::RawImage {
+        crate::inspector_raw_image::edit(state, app, e, "Edit Raw Image Tint", |raw| raw.tint = color);
     } else if let CanvasColor::Standard(target) = target {
         target.commit(state, app, e, color);
     } else if let CanvasColor::DropZone(target) = target {

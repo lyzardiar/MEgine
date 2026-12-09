@@ -41,6 +41,7 @@ pub(crate) fn binding_name(binding: &Binding) -> &'static str {
 
 pub(crate) fn picker_entries(state: &EditorState, app: &App) -> Vec<MenuEntry> {
     let Some(picker) = state.canvas_picker.as_deref() else { return Vec::new() };
+    if let Some(entries) = crate::inspector_raw_image::picker(state, picker) { return entries; }
     if let Some(entries) = crate::inspector_event_trigger::picker_entries(state, app, picker) { return entries; }
     if let Some(entries) = crate::inspector_ik2d::picker_entries(state, app, picker) { return entries; }
     if let Some(entries) = crate::inspector_canvas_sprite_swap::picker_entries(state, app, picker) { return entries; }
@@ -146,6 +147,7 @@ pub(crate) fn handle_command(name: &str, state: &mut EditorState, app: &mut App)
         return state.selected.is_some_and(|entity| if name == aspect::ADD { aspect::handle(name, state, app, entity) } else { groups::handle(name, state, app, entity) });
     }
     let Some(entity) = state.inspected_entity() else { return false };
+    if crate::inspector_raw_image::command(name, state, app, entity) { return true; }
     if crate::inspector_canvas_sprite_swap::command(name, state, app, entity) { return true; }
     if text_overflow::command(name, state, app, entity) { return true; }
     if groups::handle(name, state, app, entity) || fills::handle(name, state, app, entity) { return true; }
@@ -221,7 +223,8 @@ pub(crate) fn add_component(state: &mut EditorState, app: &mut App, entity: Enti
             if world.get::<CanvasScaler>(entity).is_none() { edits.push(Edit::Scaler(Some(CanvasScaler::default()))); }
             edits.push(Edit::Canvas(Some(UiCanvas::default())));
         }
-        "Image" if world.get::<UiImage>(entity).is_none() => edits.push(Edit::Image(Some(UiImage::default()))),
+        "RawImage" if !state.is_playing && world.get::<UiImage>(entity).is_none() && world.get::<me_scene::UiRawImage>(entity).is_none() => edits.push(Edit::RawImage(Some(me_scene::UiRawImage::default()))),
+        "Image" if world.get::<me_scene::UiRawImage>(entity).is_none() && world.get::<UiImage>(entity).is_none() => edits.push(Edit::Image(Some(UiImage::default()))),
         "Text" if world.get::<UiText>(entity).is_none() => edits.push(Edit::Text(Some(UiText::default()))),
         "Button" if world.get::<UiButton>(entity).is_none() => {
             if world.get::<UiImage>(entity).is_none() { edits.push(Edit::Image(Some(UiImage::default()))); }
@@ -438,16 +441,17 @@ pub(crate) fn tab_field(state: &mut EditorState, app: &mut App, reverse: bool) -
     let sprite_swap = crate::inspector_canvas_sprite_swap::tab_control(&field);
     let gradient_control = crate::inspector_image_fill::gradient::tab_control(&field);
     let event_trigger = crate::inspector_event_trigger::tab_control(&field);
-    let direct = event_trigger || gradient_control || sprite_swap || grid_control || swap_control || field == aspect::PICK || text_control || graphic_effect || trail_control || scrollbar_control || controls::is_field(&field) || controls::is_check(&field) || fills::is_control(&field) || crate::inspector_virtual_list::input::is_field(&field);
+    let raw_control = crate::inspector_raw_image::tab_control(&field);
+    let direct = raw_control || event_trigger || gradient_control || sprite_swap || grid_control || swap_control || field == aspect::PICK || text_control || graphic_effect || trail_control || scrollbar_control || controls::is_field(&field) || controls::is_check(&field) || fills::is_control(&field) || crate::inspector_virtual_list::input::is_field(&field);
     let command = if direct { field.clone() } else { format!("CanvasEdit_{field}") };
-    if state.focused_input == FocusedInput::InspectorCanvas && !crate::physics_2d::same_draft_group(state, &command) {
+    if state.focused_input == FocusedInput::InspectorCanvas && !crate::physics_2d::same_draft_group(state, &command) && !crate::inspector_raw_image::same_group(state, &command) {
         if !aspect::cancel_ratio(state) && !controls::cancel_softness_draft(state) && !fills::finish_draft(state, app, false) { commit_field(state, app); }
         if state.focused_input == FocusedInput::InspectorCanvas { return true; }
     }
     let offset = if rect.y < body.y { rect.y - body.y } else { (rect.y + rect.height - body.y - body.height).max(0.0) };
     if field.starts_with("P2_Gravity_") { state.physics_ui.settings_scroll = (state.physics_ui.settings_scroll + offset).max(0.0); }
     else { state.insp_scroll = (state.insp_scroll + offset).max(0.0); }
-    state.canvas_controls.focus = (event_trigger || gradient_control || sprite_swap || grid_control || swap_control || command == aspect::PICK || text_control || graphic_effect || trail_control || scrollbar_control || controls::is_check(&command) || fills::is_control(&command)).then_some(command.clone());
+    state.canvas_controls.focus = (raw_control || event_trigger || gradient_control || sprite_swap || grid_control || swap_control || command == aspect::PICK || text_control || graphic_effect || trail_control || scrollbar_control || controls::is_check(&command) || fills::is_control(&command)).then_some(command.clone());
     if state.canvas_controls.focus.is_none() && !crate::inspector_tilemap::command(&command, state, app) && !crate::physics_2d::begin_field(&command, state, app) { handle_command(&command, state, app); }
     true
 }
@@ -460,6 +464,7 @@ pub(crate) fn pixel_camera_value(input: &str) -> Option<u32> {
 }
 
 pub(crate) fn commit_field(state: &mut EditorState, app: &mut App) {
+    if crate::inspector_raw_image::finish(state, app) { return; }
     use crate::inspector_canvas_control_actions as controls;
     if aspect::finish_ratio(state, app) { return; }
     if crate::inspector_camera_follow_2d::actions::finish_field(state, app).is_some() { return; }

@@ -105,6 +105,7 @@ pub struct EditorState {
     pub(crate) prefab_ui: crate::inspector_panel::prefab::PrefabUi,
     pub(crate) nested_prefab_asset: crate::inspector_panel::nested_asset::AssetWorkspace,
     pub(crate) prefab_drag: Option<crate::prefab_input::PrefabDrag>,
+    pub(crate) raw_image_draft: Option<crate::inspector_raw_image::Draft>,
     pub(crate) canvas_tab_order: RefCell<(UiRect, Vec<(String, UiRect)>)>,
     pub context_dock_target: Option<(String, usize)>,
 
@@ -374,6 +375,7 @@ impl EditorState {
             prefab_ui: Default::default(),
             nested_prefab_asset: Default::default(),
             prefab_drag: None,
+            raw_image_draft: None,
             canvas_tab_order: RefCell::default(),
             context_dock_target: None,
             selected: None,

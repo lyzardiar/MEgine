@@ -34,6 +34,7 @@ mod script_index;
 pub mod server;
 pub mod sprite_atlas;
 mod sprite_index;
+pub mod color_texture;
 pub mod sprite_rig;
 pub mod sprite_parts;
 pub mod string_table;

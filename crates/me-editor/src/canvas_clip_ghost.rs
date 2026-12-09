@@ -104,6 +104,7 @@ pub(crate) fn append(clipped: &CanvasFrame, ghost: &mut CanvasRuntime, world: &m
             }
             CanvasPrimitive::SpriteTile { sprite, source, sample } =>
                 emit(command.rect, &mut |clip| sprite.isolate_sampling(OrderedQuad::sprite(rect, sprite.uv_for_source(source), command.color, sprite.texture, sprite.filter, clip), source, sample)),
+            CanvasPrimitive::RawTexture { texture, uv } => emit(command.rect, &mut |clip| OrderedQuad::sprite(rect, uv, command.color, texture, me_gpu::QuadFilter::Nearest, clip)),
             CanvasPrimitive::MissingSprite => emit(command.rect, &mut |clip| OrderedQuad::solid(rect, [0.85, 0.15, 0.7, 0.25], 0.0, clip)),
             CanvasPrimitive::Text { .. } => {
                 frame.emit_command_text_quads(world, resources.gpu, resources.atlas, &command, &mut glyphs, |quad| {

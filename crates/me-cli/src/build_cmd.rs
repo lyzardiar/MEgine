@@ -147,22 +147,25 @@ impl From<BuildError> for String {
 pub fn build_project(project_dir: &Path, out_dir: &Path, mixer: AudioMixerPack) -> Result<(CookSummary, PathBuf), BuildError> {
     let scenes = PackageScenes::read(project_dir, true)?;
     let render_textures = crate::render_texture_pkg::RenderTexturePack::collect(project_dir, scenes.iter()).map_err(BuildError::ScenePreflight)?;
+    let raw_images = crate::raw_image_pkg::RawImagePack::collect(project_dir, scenes.iter())?;
     let fonts = FontPack::collect(project_dir, true, scenes.iter())?;
     let (mut summary, payload) = SpritePayload::cook_for_windows(project_dir, &scenes)?;
     summary.fonts_packaged = fonts.count();
     summary.font_bytes = fonts.bytes();
     Ok(stage_package(out_dir, |stage| {
+        raw_images.stage(stage)?;
         render_textures.stage(stage).map_err(|error| error.to_string())?;
-        publish_desktop(project_dir, stage, summary, payload, &fonts, &scenes, mixer)
+        publish_desktop(project_dir, stage, summary, payload, &fonts, &scenes, mixer, raw_images.generic_color_copies())
     })?)
 }
 
-fn publish_desktop(project_dir: &Path, out_dir: &Path, summary: CookSummary, payload: SpritePayload, fonts: &FontPack, scenes: &PackageScenes, mixer: AudioMixerPack) -> Result<(CookSummary, PathBuf), String> {
+fn publish_desktop(project_dir: &Path, out_dir: &Path, summary: CookSummary, payload: SpritePayload, fonts: &FontPack, scenes: &PackageScenes, mixer: AudioMixerPack, generic_color_copies: &BTreeSet<PathBuf>) -> Result<(CookSummary, PathBuf), String> {
     let cache_src = project_dir.join("Library").join("Cache");
     if cache_src.exists() || !summary.audio.is_empty() {
         let atlas_cache = SpriteAtlasCatalog::index_path(project_dir);
         let mut excluded: BTreeSet<_> = summary.audio.iter().filter_map(|clip| clip.stream_cache_path(&cache_src)).collect();
         excluded.extend(atlas_cache.parent().map(Path::to_path_buf));
+        excluded.extend(generic_color_copies.iter().cloned());
         copy_dir_recursive(&cache_src, &out_dir.join("Library").join("Cache"), &excluded)?;
         audio_assets::stage_windows(&cache_src, out_dir, &summary.audio)?;
     }
