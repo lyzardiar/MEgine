@@ -72,3 +72,12 @@
 - 旧档：`cargo test --locked --offline -q -p me-scene render_texture_v57_ron_and_bin_use_public_loaders --lib` 退出 0，1 passed；当前工作树与 ba47efd 的 `crates/me-scene` 无差异。测试经公开 RON/BIN 加载比较归档、恢复 Camera3D 和 Sprite 字段以及保存字段省略；没有断言主相机角色或旧 Sprite 实际画面，因此这两项仍未完成。
 - CLI：`crew-build -- python <证据根>/build-check.py` 退出 0，九项结果见 `build/results.json` 和各日志；Windows 正向退出 0，MiniMap 描述符和侧车分别与输入 SHA-256 `88945e6b025658bb7f1e482f55ff51650e7aeec3f68a7626c381e82d98d96b46`、`5fd9e69cad237a3b391d9fa06f1623129b1e2c1b873ee66c5c2f30e27b94be90` 一致，未引用 Mirror 及侧车计数 0。缺失和损坏引用在 windows、web-wasm、android-apk 六次均退出 3。
 - WebGPU 正向退出 4，`WasmBindgenCliMissing`，要求 wasm-bindgen-cli 0.2.130；Android 正向退出 4，`AndroidJdkMissing`，要求 JDK 17～21。两者均无包，manifest／APK 索引、WebGPU 采样及反馈、Android 挂起恢复首帧未执行；不以 Windows 结果替代。修复工具链后重跑 `build-check.py` 相应正向目标及平台无头用例。
+
+## 续验：平台签收与候选可用性复核（2026-12-09）
+
+- 结论：CRTU 全项未签收。保留上面的 ba47efd Windows 实测结论及 3ab8d0f 失败回执；旧 v57 RON／BIN 的主相机角色和 Sprite 实际画面仍未验证，不放行 task_e0a87178 和本单要求的 task_2880787f 共享 Editor。
+- `git ls-remote origin refs/heads/rewrite/v2` 退出 0，远端为 `a9f81ac0e208127e0d6a8124d5e08c74c24f3b48`；本地 `origin/rewrite/v2` 为 `52217f2537621d2e0ae0374b9f1fb71352c69ee9`。`git merge-base --is-ancestor ba47efd origin/rewrite/v2` 退出 0。候选与当前主干输入已变化，历史结论只归属原候选。
+- `Test-Path G:/work/github/MEgine/tmp/shared-release-candidates/ba47efd/candidate.json`、`Test-Path G:/work/github/MEgine/tmp/docs-artifacts/task_d77c1f64/ba47efd` 和 `Test-Path G:/work/github/MEgine/tmp/docs-artifacts/task_e42e9571` 均为 False。当前共享目录有 b92cd5b、c2d6a7e 等，但不具备指定 ba47efd 的二进制指纹；本轮无法复算指定清单和程序，也无法复跑旧档画面。没有用其他候选冒充指定版本。
+- 引用已签收 `cdfe0a9:docs/test-records/task_e42e9571.md`：WebGPU 发布及 Edge 属于 f6cff84，发布 WASM SHA-256 `13f6fde75fdb682ec5634c4dd6e7f90d31beea8066867ba646ba0b9f2f3d2cdb`；两档 8 状态 32 项像素通过、GPU 错误 0，回执 SHA-256 `cc1aea080cf3c9f1114b749b5b3c7c6178aa1b5f7b79aaa99dd05b2ed1fb665c`。首轮反馈夹具失败及修正仍保留在该分片。
+- Android 发布及 x86_64 原包采样恢复属于 ba47efd，APK SHA-256 `9ac69704347e8f87cd569ea704a8b6a51777845dc9ad4ec91b84ef9001fa950f`；恢复首帧读回属于独立探针 APK `7251fa939c6b41bd2f39d41514422b76973f659d197717918cbce988f501a98c`，池记账属于另一独立探针 APK `0981878ecc446a1d76fcf2cee0654ba238c7f1a9fe77060019f4d9070f06a759`。不得将探针结果称为原包首帧观测。各平台证据为历史签收记录，本轮原始文件不可复核。
+- 旧档缺口定位 `crates/me-scene/src/format/legacy/v57/tests.rs:2`：已有加载测试未给出主相机角色和 Sprite 实际画面断言。恢复指定 ba47efd 三端和原始证据后，应为固定 RON／BIN 配置有效 Sprite 资产并用同一 Player 离屏采集与对照主相机角色和像素，再交同一 Editor 给下游。需要重新冻结时由统筹指定同批候选并重测受影响项。
