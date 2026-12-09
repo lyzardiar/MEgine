@@ -9,4 +9,3 @@
 - 缺陷：`crates/me-ui-bridge/tests/fixtures/canvas_script_layout_flush.rs:142` 的 CLF-05 脚本重入在外层调用前单独持锁执行；`:45` 测量钩子仅调用 `source.try_enter()` 并检查事先复制的快照，未在外层测量期间执行脚本刷新及即时查询。因此不满足规格的实际嵌套重入及零额外回调验证。
 - 测试入口缺口：`crates/me-ui-bridge/tests/canvas_script_coordinates.rs:229` 的 native main 只运行组件夹具；尚未发现将 CLF 夹具接入 Editor Play 或 Native Player 的回放入口。不能以组件夹具代替双端运行回执。
 - 待补：同一集成提交受管 Release 冻结 Editor、Player 和 Web WASM 指纹；实现真实重入及双端回放探针；重跑 CLF-01～08、ScrollRect、Canvas 命中和正常帧绘制并记录逐帧结果。
-
