@@ -110,7 +110,7 @@ fn point_velocity_uses_published_motion_and_reads_without_side_effects() {
     let locked = spawn(&mut app.world, RigidBody2D { lock_rotation: true, ..moving });
     let kinematic = spawn(&mut app.world, RigidBody2D { kind: BodyKind::KinematicPosition, linear_velocity: [16.0, -8.0], angular_velocity: 0.0, ..moving });
     for (index, entity) in [fixed, frozen, sleeping, locked, kinematic].into_iter().enumerate() {
-        app.world.get_mut::<LocalTransform>(entity).unwrap().translation.x = index as f32 * 10.0;
+        app.world.get_mut::<LocalTransform>(entity).unwrap().translation[0] = index as f32 * 10.0;
     }
     sync_bodies_and_colliders_2d(&mut app.world);
     {
