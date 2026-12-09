@@ -5,19 +5,42 @@ mod components;
 use super::{HostBridge, LOGS_PER_FRAME, MAX_TEXT_BYTES, staging::{EntitySnapshot, Snapshot, StagedOp}, truncate_utf8};
 use crate::{CanvasGroupWrite, ScriptLogLevel, web_vm::HostCall};
 use crate::web_value::*;
+use crate::canvas_coordinates::{CONTAINS_POINT, FLUSH_LAYOUT, LAYOUT_RECT, LOCAL_POINT};
 use js_sys::Array;
 use me_ecs::{Entity, LocalTransform};
 use wasm_bindgen::{JsValue, closure::Closure};
 
 pub(crate) fn bridge(host: &HostBridge) -> Closure<HostCall> {
     let current = host.current.clone();
+    let raycast_scope = host.raycast_scope.clone();
     Closure::wrap_aborting(Box::new(move |token: u32, op: String, target: JsValue, value: JsValue, notify: JsValue| {
+        if op == FLUSH_LAYOUT {
+            return super::staging::flush_canvas_layout(&current, token, &raycast_scope, true).map(JsValue::from)
+                .ok_or_else(|| type_error("script host API requires an active callback"));
+        }
         let (entity, snapshot) = {
             let active = current.borrow();
             let invocation = active.as_ref().filter(|invocation| token == 0 || invocation.token == token)
                 .ok_or_else(|| type_error("script host API requires an active callback"))?;
             (invocation.entity, invocation.snapshot.clone())
         };
+        if matches!(op.as_str(), LOCAL_POINT | CONTAINS_POINT | LAYOUT_RECT) {
+            let target = parse_entity(&target, None).ok().flatten();
+            if op == LAYOUT_RECT {
+                let geometry = current.borrow().as_ref().and_then(|invocation| invocation.canvas_geometry(target));
+                let Some(rect) = geometry.and_then(|(entity, geometry)| geometry.rect(entity)) else { return Ok(JsValue::NULL); };
+                return object([("local", array(rect.local)), ("parent", array(rect.parent))]);
+            }
+            let point = (|| {
+                if !Array::is_array(&value) { return None; }
+                if get(&value, "length").ok()?.as_f64()? != 2.0 { return None; }
+                Some([get(&value, "0").ok()?.as_f64()?, get(&value, "1").ok()?.as_f64()?])
+            })();
+            let geometry = current.borrow().as_ref().and_then(|invocation| invocation.canvas_geometry(target));
+            let result = super::staging::canvas_point(geometry, point);
+            return Ok(if op == CONTAINS_POINT { result.is_some_and(|(_, contains)| contains).into() }
+                else { result.map_or(JsValue::NULL, |(point, _)| array(point)) });
+        }
         if crate::navigation_api::handles(&op) {
             return crate::navigation_api::web::dispatch(&current, &snapshot, entity, &op, [&target, &value, &notify]);
         }

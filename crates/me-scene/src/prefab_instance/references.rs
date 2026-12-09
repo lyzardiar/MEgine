@@ -186,6 +186,19 @@ pub(crate) fn map_references(record: &mut EntityRecord, mut map: impl FnMut(&str
     };
     if let Some(value) = &mut record.fixed_joint_2d { body("fixed_joint_2d.connected_body", &mut value.connected_body); }
     if let Some(value) = &mut record.hinge_joint_2d { body("hinge_joint_2d.connected_body", &mut value.connected_body); }
+    if let Some(value) = &mut record.relative_joint_2d {
+        use crate::format::SerializedRelativeBodyBinding2D::*;
+        let (id, missing) = match value.connected_body {
+            Entity(id) => (id, false),
+            Missing(id) => (id, true),
+            World => return,
+        };
+        value.connected_body = match map(crate::format::relative_joint_2d::BINDING_FIELD, id, missing) {
+            Some((id, false)) => Entity(id),
+            Some((id, true)) => Missing(id),
+            None => Missing(id),
+        };
+    }
 }
 
 pub(crate) fn reserve_missing_record_ids(records: Vec<EntityRecord>, occupied: &mut HashSet<u64>) {

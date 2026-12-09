@@ -59,7 +59,7 @@ pub(crate) fn spawn_prepared_records(
     let has_ik = records.iter().any(|rec| rec.sprite_ik_2d.is_some());
     if has_ik { crate::record_keys::assign_document_ids(world); }
     if external_targets.is_some_and(|targets| targets.values().any(|&entity| world.get::<LocalTransform>(entity).is_none()))
-        && (has_ik || records.iter().any(|rec| rec.fixed_joint_2d.is_some() || rec.hinge_joint_2d.is_some() || joints_3d::has_joint(rec)))
+        && (has_ik || records.iter().any(|rec| rec.fixed_joint_2d.is_some() || rec.hinge_joint_2d.is_some() || rec.relative_joint_2d.is_some() || joints_3d::has_joint(rec)))
     {
         authored_targets.extend(world.query_filtered::<(Entity, &SceneRecordId), With<LocalTransform>>()
             .iter(world).map(|(entity, id)| (id.0, entity)));
@@ -209,6 +209,7 @@ pub(crate) fn spawn_record(world: &mut World, rec: &EntityRecord, sibling_index:
     if let Some(collider) = &rec.collider_2d { cmd.insert(collider.clone()); }
     if let Some(area) = rec.area_directional_force_2d { cmd.insert(area.normalized()); }
     if let Some(effector) = rec.surface_effector_2d { cmd.insert(effector.normalized()); }
+    if let Some(force) = rec.constant_force_2d { cmd.insert(force.normalized()); }
     if let Some(group) = rec.composite_collider_2d { cmd.insert(group); }
     if let Some(surface) = &rec.navmesh_surface_3d { cmd.insert(surface.clone()); }
     if let Some(agent) = rec.nav_agent_3d { cmd.insert(agent); }

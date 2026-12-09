@@ -100,9 +100,7 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
         && let Some(body) = section(tree, state, parent, FOLDS[2], "Canvas", ic::LAYOUT_GRID, pk::IC_CANVAS)
     {
         crate::canvas_binding_ui::build_canvas(tree, app, state, body, entity, *canvas);
-        if canvas.render_mode != me_scene::CanvasRenderMode::WorldSpace {
-            checkbox_row(tree, body, "CanvasPixelPerfectToggle", "Pixel Perfect", canvas.pixel_perfect);
-        }
+        crate::canvas_binding_ui::pixel_perfect(tree, body, *canvas);
         field(tree, state, body, "CanvasSortOrder", "Sort Order", &canvas.sorting_order.to_string(), 24.0);
         crate::canvas_nav_ui::canvas(tree, state, app, body, entity, *canvas);
     }
@@ -459,7 +457,7 @@ pub(crate) fn swatch(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, i
 }
 
 pub(crate) fn picker(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, id: &str, title: &str, value: &str) -> UiNodeId {
-    let row = if matches!(id, "CanvasRenderModePickBtn" | "CanvasScaleModePickBtn" | "UiBtnActionPickBtn") || crate::inspector_image_fill_actions::is_picker(id) {
+    let row = if matches!(id, "CanvasScaleModePickBtn" | "UiBtnActionPickBtn") || crate::inspector_image_fill_actions::is_picker(id) {
         crate::canvas_binding_ui::property_row(tree, parent, &format!("{id}Row"), title)
     } else if id.starts_with("SpriteAtlas") || id.starts_with("SpriteSlice") || matches!(id, "SpriteTexTypePickBtn" | "SpriteModePickBtn" | "SpriteFilterPickBtn" | "SpritePivotPickBtn" | "CamProjPickBtn" | "CamClearFlagsPickBtn") {
         crate::sprite_authoring_ui::property_row(tree, parent, &format!("{id}Row"), title)

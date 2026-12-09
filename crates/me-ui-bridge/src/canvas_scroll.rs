@@ -265,7 +265,7 @@ pub(crate) fn pointer_geometry(frame: &CanvasFrame, world: &World, target: Scrol
 fn visible_viewport(frame: &CanvasFrame, target: ScrollTarget, position: [f32; 2]) -> bool {
     let Some(point) = frame.window_to_local(target.viewport, position) else { return false };
     let Some(node) = frame.node(target.viewport) else { return false };
-    !node.children_clipped_out && point.in_view && point.in_frustum && point.in_rect && point.in_clip && frame.clips().contains(node.children_clip_chain, point.plane.into())
+    !node.children_clipped_out && point.in_view && point.in_frustum && point.in_rect && point.in_clip && frame.clips().contains_at(node.children_clip_chain, point.plane.into(), point.target)
 }
 
 pub(crate) fn candidates(frame: &CanvasFrame, world: &World, leaf: Entity, position: [f32; 2]) -> Vec<ScrollTarget> {

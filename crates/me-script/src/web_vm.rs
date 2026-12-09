@@ -122,7 +122,7 @@ impl WebJsVm {
         let args = Array::of4(&dt.into(), &(count as u32).into(), &input.buffer(), &output.buffer());
 
         self.script.host.begin(world, adapter, None);
-        let result = self.call(&callback, &global, &args);
+        let result = self.script.host.with_raycast(world, adapter, || self.call(&callback, &global, &args));
         let mut invocation = self.script.host.finish();
         collect_logs(&mut invocation);
         let value = result.map_err(to_fault)?;

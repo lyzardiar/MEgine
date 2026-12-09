@@ -1,6 +1,6 @@
 # Canvas Image 按源纹理 Alpha 命中
 
-任务 `task_3c2931f7`。承接 [Image Mask §3–4](canvas-image-mask.md) 的纹素采样、坐标与捕获语义，以及 [Canvas 三种渲染模式和输入](canvas-render-modes-and-input.md) 的投影与排序。适用 Editor Game 与原生 Player。
+适用 Editor Game 与原生 Player。沿用 `task_3c2931f7` 的源 Alpha 契约，`task_2303e295` 细化模式、翻转、叠层和验收边界。相关规则见 [Image Mask §3–4](canvas-image-mask.md) 和 [Canvas 三种渲染模式和输入](canvas-render-modes-and-input.md)。
 
 ## 1. 场景字段与 Inspector
 
@@ -14,6 +14,21 @@
 2. 复用 Image Mask 的 CPU Alpha 存储及 `CpuMaskSampler`，扩展发布范围至启用 Alpha 命中的图像。按 Sprite 引用解析源切片，已 Cook 的有效图集页可提供相同基础层 Alpha，页不可用时走同一源图回退；页布局无法无损对应源切片时同样走源图。以 Sprite **源导入**的 `Point`／`Bilinear` 为命中滤波权威，打包页的绘制滤波覆盖值不改变结果。`Point` 取纹素，`Bilinear` 按半纹素中心钳制到切片或九宫子块，尾片沿用完整源子块边界。Alpha、切片布局、源滤波和资源版本必须作为同一快照发布；换图、丢失、重烘焙或热重载时下一次布局及输入使用新快照。
 3. `A > 0 && A >= τ` 才命中，边界相等放行，`τ=0` 仍穿过纯透明，`τ=1` 仅完全不透明放行。使用源纹理 Alpha，忽略 tint、控件状态颜色、`CanvasGroup.alpha` 数值、圆角着色和绘制混合；已有整体可见性、Raycast 分组及模态规则照常判定。留白、未覆盖的九宫区域或点在图像区域外视为 `A=0`。空绑定、无效 GUID／切片、确实无可读 Alpha 均使图像贡献不命中并继续向下寻找，资源诊断按视图、实体与原因去重。矩形模式无需读取 Alpha，保持该节点原有命中结果。
 4. Alpha 门限只过滤当前节点的 **UiImage** 候选。若一个按钮依赖同实体图像提供命中，过滤后也就没有由这张图像路由的按钮命中。后代或同节点的文本链接、独立输入框及其他有独立命中贡献的控件仍按自身区域和既有优先级判定。Alpha 门限不加入裁剪链，不修改绘制、后代布局、`UiMask` 阈值、`clip_children` 或 `RectMask2D`，也不改变导航／读屏通过语义渠道的激活。宿主同时挂 `UiMask` 时，宿主图像需要同时通过其既有 Mask 命中链及本门限，后代只受既有 Mask 链约束。
+
+### 2.1 首期采样范围
+
+| 场景 | 命中坐标与回退 |
+| --- | --- |
+| `Simple` | 将反投影点换算到该帧绘制矩形，按矩形内相对位置映射至图像源切片。启用 `Preserve Aspect` 时，采样矩形为居中的等比框，留白直接穿透。 |
+| 图集裁切 | 按有效 `Sprite` 引用和切片 ID 确定源区域。首期支持保持尺寸与朝向的矩形图集子图。先映射至切片内，再加实际源图或图集页的像素偏移。padding 和相邻子图均在取样范围之外。页缺失或不能对应原切片（例如旋转打包或裁掉透明边）时，尝试原始源切片。两条路线都无可用像素时只跳过该图像贡献。 |
+| 翻转 | `UiImage` 首期无独立 `Flip X/Y` 或负 UV 功能。`Simple`、`Sliced`、`Tiled` 都按本地绘制分区的源方向采样。若有效 World Canvas 变换使屏幕上的画面镜像，先按同一变换反投影回本地，再取样一次。局部纹素方向固定，屏幕上的透明孔随图像镜像。 |
+| `Sliced` / `Tiled` | 先选绘制实际覆盖的分区，再用该区源矩形参数取样。`Sliced` 使用九宫边及压缩后的中心。`Tiled` 使用实际重复相位与尾片，滤波限制在完整源子块内。请求超过 4096 块时使用绘制回退后的 `Sliced` 分区。 |
+| `Filled` | 首期使用完整 `RectTransform` 的既有矩形命中，仍通过视口、遮罩和 `Raycast Target`。水平、垂直和径向填充统一适用，含 `fill.amount=0` 和未绘出的区域。切回支持的模式时使用保留的阈值和当前源快照。 |
+| 动态 GPU 像素 | 首期读取 Sprite 基础层源 Alpha。仅绑定 RenderTexture 时没有 Sprite Alpha 来源，启用门限的受支持模式按无可用像素处理。运行时 GPU 读回和 RenderTexture 覆盖 Sprite 后的逐像素匹配留待后续。 |
+
+### 2.2 候选顺序与接收者
+
+Editor Game 与 Player 都以 `me-ui-bridge` 的 `CanvasFrame::hit_test_detail` 和 `CanvasRuntime` 为准。候选按已发布节点的绘制逆序拾取。Canvas 根沿用相机顺序、渲染模式、`sorting_order`、深度及同键层级顺序，根内沿用父子和兄弟绘制顺序。通过 Alpha 门限的候选保留原位置。候选只有图像贡献且门限失败时，迭代继续扫描后面的候选，直至找到有效命中或返回空。禁用但仍挡射线的控件及模态阻挡按各自既有规则处理，原始命中实体与事件接收者由既有路由确定。
 
 ## 3. 捕获与采样更新
 
@@ -32,9 +47,12 @@ Press、未捕获 Move 和目标选取时的滚轮均使用最新的命中树。
 | AH-05 裁剪、独立贡献与投影 | 在 Overlay 以基准和 0.75 倍客户端运行 AH-01。Camera／World 各用既有投影把同样的局部点送入（World 加有向变换），赢家不变。祖先 `RectMask2D`、祖先 `UiMask` 分别排除本来通过的 X=5，图像均落选。图像自身 X=15 未通过时，放在其上同位置的独立子按钮、以及共址的独立输入区／文本链接分别仍可命中。宿主加 `UiMask` 后，将宿主阈值设 `129/255`、Mask 阈值设 `128/255`，X=25 子按钮仍可命中；移开子按钮后宿主图像落选。覆盖 tint 降为 0、分组禁止射线及 `Filled` 切回的兼容行为。 |
 | AH-06 捕获期间变化 | 在 X=25 对依赖图像的 Top 按钮 Press。同坐标将阈值从 `128/255` 升为 `129/255`、换成透明切片、使绑定失效三组分别复跑。重建后立即失去按压外观，捕获仍为 Top，Cancel=0；Release 时 Top=0、Under=0，随后在该点重新 Press／Release 只使 Under 点击一次。另复跑松手前恢复原采样，Top 恰点击一次。由有效图像起手接管滚动的变体跨透明区域及采样变化后继续拖动，禁止底层串击。追加真正使 `UiMask` 祖先失效的变体，仍发一次 `ReceiverInvalid`。 |
 | AH-07 Inspector 与序列化 | 200 px Inspector 做键盘开启、同值、Esc、合法值、非法值、`Raycast Target`／`Filled` 锁定和缺图恢复。检查撤销深度、Prefab 覆盖恢复、旧档 `None`、场景 RON 保存重开、新版 Cook 读取，Editor 和 Player 对恢复后的场景重跑 AH-01。 |
+| AH-08 World 镜像 | 沿用 50×50 `Simple`、Point 和 `128/255`。正交相机正对 Canvas 并保持 1:1 屏幕尺度。将 Canvas 轴心设在两个图像的共同中心，根 X 轴缩放设为 `-1`，局部 `(x,y)` 映至屏幕框 `(50-x,y)`。用屏幕框内 X=`5,15,25,35,45`、Y=25 探测，局部 X=`45,35,25,15,5`，Alpha=`0,255,128,0,255`，赢家为 `Under,Top,Top,Under,Top`。 |
+| AH-09 排序、缺图和完整手势 | 同一父节点下，重叠的 `Top`、`Under` 均可接收点击。按 AH-01 初始绘制顺序在 `(25,25)` 完整点击，累计 `(Top, Under)=(1,0)`。阈值升至 `129/255` 后在同点再完整点击，累计 `(1,1)`。清空源绑定后在 `(5,25)` 完整点击，累计 `(1,2)`。禁用 `Under` 的 `Raycast Target` 后同点原始命中为空。恢复初始绑定、阈值和 `Under` 的 `Raycast Target`，调换两者兄弟顺序，使 `Under` 后绘制。同点完整点击只增加 `Under`，累计 `(1,3)`。 |
+| AH-10 Filled 回退 | 保持 `Top` 在上、门限 `128/255`，同一外框对 Horizontal、Vertical、Radial90、Radial180、Radial360 各设 `fill.amount=0`，在透明列 `(15,25)` 完整点击均只触发 `Top` 一次。设 `Horizontal + Left` 及 `fill.amount=0.25`，绘制只覆盖左侧 12.5 像素，在 `(15,25)` 完整点击仍只触发 `Top` 一次。恢复 `Simple` 后在同点完整点击只触发 `Under` 一次。 |
 
 ## 5. 无头证据与候选复用
 
-程序提供 `me-editor --nographics --verify-canvas-image-alpha-hit <报告目录>` 和 `me-player --nographics --project <共享已 Cook 工程> --canvas-image-alpha-hit-report <报告目录>`，共用场景与事件序列并走生产输入。报告按用例记录窗口和局部点、源路线、滤波、Alpha 或失败原因、阈值、候选实体与最终接收者、捕获、Cancel 和实际点击计数；断言失败返回非零。Editor 可另输出 AH-05／07 的最少离屏证据。
+程序提供 `me-editor --nographics --verify-canvas-image-alpha-hit <报告目录>` 和 `me-player --nographics --project <共享已 Cook 工程> --canvas-image-alpha-hit-report <报告目录>`，共用场景与事件序列并走生产输入。报告按用例记录窗口和局部点、源路线、滤波、Alpha 或失败原因、阈值、候选实体与最终接收者、捕获、Cancel 和实际点击计数。断言失败返回非零。AH-07 的 Inspector 作者操作使用 `me-editor --nographics --verify-canvas-image-alpha-hit-authoring <报告目录>`，需离屏取证时可加 `--canvas-image-alpha-hit-capture`。
 
-QA 按集成提交或默认三特性批次复用已冻结 Release，统一位于 `tmp/shared-release-candidates/<shortSha>/`。仅缺同版本候选时由本候选单构建一次，记双方二进制和夹具／Cook 指纹。执行 AH-01–07 和既有 Canvas Image Mask／Image Fill／指针捕获跨包回归。报告和走查证据存于 `tmp/docs-artifacts/canvas-image-alpha-hit/`，视觉只消费同一候选的 AH-05／07 取证。
+QA 按集成提交或默认三特性批次复用已冻结 Release，统一位于 `tmp/shared-release-candidates/<shortSha>/`。仅缺同版本候选时由本候选单构建一次，记双方二进制和夹具／Cook 指纹。复用 AH-01～07 的回放和作者验证。AH-08～10 是新增规格断言，以相同的生产输入入口补测。批次同时覆盖既有 Canvas Image Mask、Image Fill 和指针捕获回归。报告和走查证据存于 `tmp/docs-artifacts/canvas-image-alpha-hit/`，视觉消费同一候选的 AH-05／07 取证。

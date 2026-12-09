@@ -169,6 +169,7 @@ impl PhysicsHooks for OneWayHooks<'_> {
         let colliders = handles.map(|handle| &context.colliders[handle]);
         if colliders.iter().any(|collider| collider.is_sensor()) { return Some(SolverFlags::default()); }
         let configs = handles.map(|handle| self.state.colliders.get(&handle));
+        if configs.iter().all(Option::is_none) { return Some(SolverFlags::default()); }
         for (side, config) in configs.iter().enumerate() {
             if config.is_some() && self.state.pass_through.is_exempt(self.owners[&handles[side]].entity, self.owners[&handles[1 - side]].entity) {
                 return None;

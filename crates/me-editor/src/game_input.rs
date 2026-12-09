@@ -266,6 +266,14 @@ impl EditorState {
         self.log_canvas_diagnostics(app);
     }
 
+    pub(crate) fn prepare_startup_game_layout(&self, app: &mut App) {
+        if let Some(slot) = app.world.get_resource::<GameContentSlot>().and_then(|slot| slot.0) {
+            sync_game_view(app, self, slot);
+        } else {
+            me_script::ScriptCanvasLayoutSource::invalidate(&mut app.world);
+        }
+    }
+
     pub(crate) fn build_live_viewport_tree(&mut self, app: &mut App, size: [u32; 2], mut collect: impl FnMut(&UiTree) -> PaintOutput) -> (UiTree, PaintOutput) {
         let [width, height] = size.map(|axis| axis as f32);
         crate::localization_preview::sync(self, &mut app.world);
@@ -553,7 +561,11 @@ pub(crate) fn sync_game_view(app: &mut App, state: &EditorState, slot: UiRect) -
         let target_size = if metrics.dpi_scale.is_finite() && metrics.dpi_scale > 0.0 {
             [slot.width, slot.height].map(|axis| if axis.is_finite() && axis >= 1.0 { axis.round() as u32 } else { 0 })
         } else { [0; 2] };
-        return (None, CanvasView::new(2, CanvasViewport { window_slot: slot, target_size, dpi_scale: metrics.dpi_scale }, None));
+        let view = CanvasView::new(2, CanvasViewport { window_slot: slot, target_size, dpi_scale: metrics.dpi_scale }, None);
+        if state.is_playing {
+            app.world.resource_scope(|world, mut canvas: me_ecs::Mut<CanvasRuntime>| canvas.prepare_script_view(world, view, None));
+        }
+        return (None, view);
     };
     let aspect = physical.width / physical.height;
     if let Some(mut viewport) = app.world.get_resource_mut::<me_render::CameraFollowViewport2D>() {
@@ -596,8 +608,12 @@ pub(crate) fn sync_game_view(app: &mut App, state: &EditorState, slot: UiRect) -
     }
     let [w, h] = viewport.target_size;
     CanvasScreenPresentation::report_diagnostics(&mut app.world, plan.as_deref());
-    app.world.insert_resource(GameScreenPlan(plan));
     let view = CanvasView::from_extracted(2, viewport, &scene, metrics.texture_limit);
+    if state.is_playing {
+        let script_plan = plan.as_ref().map(|screen| screen.canvas_plan());
+        app.world.resource_scope(|world, mut canvas: me_ecs::Mut<CanvasRuntime>| canvas.prepare_script_view(world, view, script_plan));
+    }
+    app.world.insert_resource(GameScreenPlan(plan));
     (valid_game_slot(viewport).map(|_| (scene, w, h)), view)
 }
 

@@ -14,6 +14,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
 mod area_force;
+mod constant_force;
 mod composite;
 #[cfg(test)]
 mod composite_tests;
@@ -23,6 +24,7 @@ mod joints;
 mod one_way;
 pub(crate) mod polygon;
 mod report;
+mod relative_joint;
 mod step;
 mod surface_effector;
 use joints::JointState;
@@ -35,6 +37,7 @@ pub(crate) use display::remove_display_binding;
 use polygon::{CachedPolygon, PolygonGeometry};
 pub use polygon::{PolygonColliderDiagnostic2D, PolygonColliderIssue2D};
 pub use report::{PhysicsBodySample2D, PhysicsContactSample2D, PhysicsRayProbe2D, PhysicsStepSample2D, sample_physics_2d};
+pub use relative_joint::{RelativeJointBindingIssue2D, RelativeJointBodySample2D, RelativeJointDiagnostic2D, RelativeJointReport2D, RelativeJointStatus2D};
 pub(crate) use step::step_physics_2d_system;
 pub use step::{ParticleQuerySnapshot2D, reset_physics_2d, set_physics_settings_2d, sync_bodies_and_colliders_2d};
 
@@ -76,6 +79,8 @@ enum Diagnostic {
     InvalidPose,
     InvalidOneWayNormal,
     OneWayOnSensor,
+    ConstantForceLinearOverflow,
+    ConstantForceAngularOverflow,
 }
 
 type PhysicsEntities = Or<(With<RigidBody2D>, With<Collider2D>, With<TilemapCollider2D>)>;
@@ -92,6 +97,7 @@ pub struct PhysicsWorld2D {
     pub(crate) collider_set: ColliderSet,
     impulse_joint_set: ImpulseJointSet,
     joints: JointState,
+    relative_joints: relative_joint::RelativeJointState,
     multibody_joint_set: MultibodyJointSet,
     soft_body_set: SoftBodySet,
     ccd_solver: CCDSolver,
@@ -134,6 +140,7 @@ impl Default for PhysicsWorld2D {
             collider_set: ColliderSet::new(),
             impulse_joint_set: ImpulseJointSet::new(),
             joints: JointState::default(),
+            relative_joints: relative_joint::RelativeJointState::default(),
             multibody_joint_set: MultibodyJointSet::new(),
             soft_body_set: SoftBodySet::new(),
             ccd_solver: CCDSolver::new(),
@@ -182,6 +189,17 @@ impl PhysicsWorld2D {
     pub fn body_is_sleeping(&self, entity: Entity) -> Option<bool> {
         let body = self.rigid_body_set.get(self.body_handle(entity)?)?;
         body.is_dynamic().then(|| body.is_sleeping())
+    }
+
+    /// Whether an explicitly frozen dynamic body still has a live binding.
+    pub fn body_is_frozen(&self, entity: Entity) -> bool {
+        self.entity_to_body.get(&entity).is_some_and(|binding| binding.frozen.is_some())
+    }
+
+    /// The current rigid-body pose without display interpolation.
+    pub fn relative_joint_body_pose(&self, entity: Entity) -> Option<crate::RelativeJointPose2D> {
+        let body = self.rigid_body_set.get(self.body_handle(entity)?)?;
+        Some(crate::RelativeJointPose2D { position: body.translation(), angle_rad: body.rotation().angle() })
     }
 
     /// Set a live body's extra Rapier solver iterations for the current binding.
@@ -430,6 +448,7 @@ impl PhysicsWorld2D {
                 if let crate::colliders2d::Geometry::Edge(edge) = &spec.geometry {
                     self.edge_colliders.insert(handle, Arc::clone(edge));
                 }
+                if self.relative_joints.contact_owners.contains(&entity) { self.sync_contact_hooks(handle); }
                 current.insert(slot, ColliderBinding { handle, spec });
             }
         }
@@ -536,7 +555,7 @@ impl PhysicsWorld2D {
             if !retain { self.overlaps.remove_collider(replacement.handle, world, &self.orders, events); }
             retain
         });
-        if let Some(pending_joints) = pending_joints { self.sync_joints(pending_joints, events); }
+        if let Some(pending_joints) = pending_joints { self.sync_joints(pending_joints); }
         frames
     }
 

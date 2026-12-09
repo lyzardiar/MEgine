@@ -1,5 +1,5 @@
 use super::{Motion, ParticleMotionSample2D, ParticleQuad2D, quantize_ticks};
-use crate::{ParticleSimulationSpace, ParticleSystem2D, sampling::sample_birth};
+use crate::{ParticleRingBuffer2D, ParticleShape, ParticleSimulationSpace, ParticleSystem2D, sampling::sample_birth};
 use me_base::{Mat4, Vec2, Vec3};
 
 #[derive(Clone, Copy)]
@@ -44,7 +44,10 @@ pub(super) struct Particle {
     pub(super) velocity: Vec3,
     pub(super) acceleration: Vec3,
     birth_basis: Option<[Vec3; 2]>,
+    loop_bounds: Option<[u64; 2]>,
 }
+
+pub(super) enum AgeProgress { Advance, Frozen, Expired }
 
 impl Particle {
     pub(super) fn perturb(&mut self, noise: crate::ParticleNoise2D, dt: f32) {
@@ -57,6 +60,29 @@ impl Particle {
         Self::at_birth(config, plane, seed, ordinal, fixed_dt, None)
     }
 
+    /// Resolve batches whose finite-state admission is independent of the sampled ordinal.
+    pub(super) fn uniform_birth_finiteness(config: &ParticleSystem2D, plane: Plane2D, fixed_dt: f64) -> Option<bool> {
+        // Validated ordinary births use coefficients bounded by 1024. Leave room for both
+        // basis products and the origin through all single-precision additions.
+        if [plane.origin, plane.basis[0], plane.basis[1]].into_iter().all(|v| v.abs().max_element() <= f32::MAX / 4096.0) {
+            return Some(true);
+        }
+        let fixed_position = match config.shape {
+            ParticleShape::Point => true,
+            ParticleShape::Box { half_extents } => half_extents == [0.0; 2],
+            ParticleShape::Disk { radius, .. } => radius == 0.0,
+        };
+        let fixed_speed = config.start_speed[0] == config.start_speed[1];
+        let fixed_direction = config.direction_degrees[0] == config.direction_degrees[1] || config.start_speed[1] == 0.0;
+        let fixed_size = config.start_size[0] == config.start_size[1];
+        if fixed_position && fixed_speed && fixed_direction && fixed_size {
+            return Some(Self::new(config, plane, 0, 0, fixed_dt).is_finite(config, plane));
+        }
+        let acceleration = Vec3::new(config.acceleration[0], config.acceleration[1], 0.0);
+        if config.simulation_space == ParticleSimulationSpace::World && !plane.vector(acceleration).is_finite() { return Some(false); }
+        None
+    }
+
     pub(super) fn at_birth(config: &ParticleSystem2D, plane: Plane2D, seed: u32, ordinal: u64, fixed_dt: f64, event: Option<Vec3>) -> Self {
         let sample = sample_birth(config, seed, ordinal);
         let acceleration = Vec3::new(config.acceleration[0], config.acceleration[1], 0.0);
@@ -65,16 +91,40 @@ impl Particle {
         } else {
             (event.map_or(sample.position, |origin| plane.inverse_point(origin + plane.vector(sample.position))), sample.velocity, acceleration, None)
         };
+        let life = quantize_ticks(sample.lifetime, fixed_dt).max(1);
+        let loop_bounds = match config.ring_buffer {
+            ParticleRingBuffer2D::LoopUntilReplaced { start, end } => {
+                let ticks = |fraction| (f64::from(fraction) * life as f64).round() as u64;
+                let lower = ticks(start).min(life - 1);
+                Some([lower, ticks(end).clamp(lower + 1, life)])
+            }
+            _ => None,
+        };
         Self {
             ordinal,
             age: 0,
-            life: quantize_ticks(sample.lifetime, fixed_dt).max(1),
+            life,
             start_offset: config.flipbook.sample_start_offset(seed, ordinal),
             size: sample.size,
             position,
             velocity,
             acceleration,
             birth_basis,
+            loop_bounds,
+        }
+    }
+
+    pub(super) fn advance_age(&mut self, mode: ParticleRingBuffer2D) -> AgeProgress {
+        self.age = (self.age + 1).min(self.life);
+        self.wrap_age();
+        if self.age < self.life { AgeProgress::Advance }
+        else if matches!(mode, ParticleRingBuffer2D::PauseUntilReplaced) { AgeProgress::Frozen }
+        else { AgeProgress::Expired }
+    }
+
+    pub(super) fn wrap_age(&mut self) {
+        if let Some([lower, upper]) = self.loop_bounds && self.age >= upper {
+            self.age = lower + (self.age - upper) % (upper - lower);
         }
     }
 
@@ -119,7 +169,7 @@ impl Particle {
         let color = std::array::from_fn(|i| config.start_color[i] * gradient[i]);
         (size > 0.0 && color[3] > 0.0 && center.is_finite() && edge_x.is_finite() && edge_y.is_finite()).then(|| ParticleQuad2D {
             ordinal: self.ordinal, center, edge_x, edge_y, color,
-            frame_index: config.flipbook.frame_index(self.start_offset, self.age, self.life, fixed_dt),
+            frame_index: config.flipbook.frame_index(self.start_offset, self.age.min(self.life - 1), self.life, fixed_dt),
         })
     }
 }

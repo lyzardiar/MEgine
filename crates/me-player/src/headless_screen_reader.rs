@@ -182,7 +182,7 @@ impl PlayerHost<'_> {
                 self.client_origin = client_origin_px;
             }
             HostEvent::RefreshViewport => {
-                self.canvas.invalidate_view();
+                self.canvas.invalidate_view(&mut self.app.world);
                 self.canvas.refresh(self.app);
             }
             HostEvent::OpenScene(path) => {
@@ -202,7 +202,7 @@ impl PlayerHost<'_> {
             HostEvent::DestroyWindow => {
                 self.focus(false);
                 self.open = false;
-                self.canvas.invalidate_view();
+                self.canvas.invalidate_view(&mut self.app.world);
                 self.canvas.refresh(self.app);
             }
             HostEvent::ScrollbarEdit(edit) => {

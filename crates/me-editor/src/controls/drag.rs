@@ -19,7 +19,7 @@ pub(crate) enum ActiveDrag {
     SpriteAsset { path: std::path::PathBuf, key: Option<me_asset::SpriteKey>, folder: bool, deferred_click: Option<bool>, start: [f32; 2], moved: bool },
     SpriteSlice(Box<crate::sprite_slice_editor::SliceDrag>),
     SpritePreviewPan(sprite_preview::PreviewPan),
-    HierReparent { entity: Entity, start: [f32; 2], active: bool, camera_canvas: Option<Entity>, preserve_inspector: bool },
+    HierReparent { entity: Entity, stable_id: u64, start: [f32; 2], active: bool, camera_canvas: Option<Entity>, preserve_inspector: bool },
     DockTab { src_path: String, src_idx: usize, label: String, start_pos: [f32; 2], active: bool },
     DockSplitter { path: String, axis: SplitAxis, parent_rect: UiRect },
     FloatMove { wid: u64, offset: [f32; 2] },

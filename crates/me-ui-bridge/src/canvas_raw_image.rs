@@ -1,4 +1,8 @@
 //! Shared desktop Canvas residency and diagnostics for static RawImage textures.
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[path = "canvas_pixel_snap_tests.rs"]
+mod pixel_snap_tests;
+
 use bevy_ecs::prelude::*;
 use me_asset::{CookCache, color_texture::{ColorTextureIndex, PACKAGE_INDEX, PackagedColorTexture, normalized_reference}};
 use me_render::SceneRenderer;

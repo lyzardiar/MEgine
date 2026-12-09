@@ -40,6 +40,8 @@ pub(crate) use content_fit::set_narrow_inspector;
 #[path = "headless_rigidbody_2d_interpolation/author.rs"]
 mod rigidbody_2d_interpolation_author;
 mod image_fill;
+#[path = "headless_canvas_pixel_snap.rs"]
+pub(crate) mod pixel_snap;
 mod image_alpha_hit_authoring;
 pub(crate) use image_alpha_hit_authoring::verify as verify_canvas_image_alpha_hit_authoring;
 mod inline_sprite_game;
