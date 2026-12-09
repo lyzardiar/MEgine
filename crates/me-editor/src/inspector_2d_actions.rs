@@ -147,6 +147,7 @@ pub(crate) fn handle_command(name: &str, state: &mut EditorState, app: &mut App)
         return state.selected.is_some_and(|entity| if name == aspect::ADD { aspect::handle(name, state, app, entity) } else { groups::handle(name, state, app, entity) });
     }
     let Some(entity) = state.inspected_entity() else { return false };
+    if crate::canvas_binding_ui::command(name, state, app.world.get::<UiCanvas>(entity)) { return true; }
     if crate::inspector_raw_image::command(name, state, app, entity) { return true; }
     if crate::inspector_canvas_sprite_swap::command(name, state, app, entity) { return true; }
     if text_overflow::command(name, state, app, entity) { return true; }
@@ -174,7 +175,7 @@ pub(crate) fn handle_command(name: &str, state: &mut EditorState, app: &mut App)
         }
         return true;
     }
-    if matches!(name, "CanvasRenderModePickBtn" | "CanvasCameraPickBtn" | "SortingLayerPickBtn" | "CamProjPickBtn" | "CamClearFlagsPickBtn" | "CanvasScaleModePickBtn"
+    if matches!(name, "CanvasCameraPickBtn" | "SortingLayerPickBtn" | "CamProjPickBtn" | "CamClearFlagsPickBtn" | "CanvasScaleModePickBtn"
         | "UiAlignHPickBtn" | "UiAlignVPickBtn" | "UiBtnActionPickBtn" | "SpriteAssetPickBtn" | "UiImgSpritePickBtn" | "SpriteDrawModePickBtn") {
         state.canvas_picker = Some(name.into());
         state.canvas_picker_page = 0;
@@ -261,6 +262,7 @@ fn toggle(world: &World, entity: Entity, name: &str) -> Option<Edit> {
         }
         "CanvasPixelPerfectToggle" => {
             let mut v = *world.get::<UiCanvas>(entity)?;
+            if v.render_mode == me_scene::CanvasRenderMode::WorldSpace { return None; }
             v.pixel_perfect = !v.pixel_perfect;
             Edit::Canvas(Some(v))
         }
@@ -442,7 +444,8 @@ pub(crate) fn tab_field(state: &mut EditorState, app: &mut App, reverse: bool) -
     let gradient_control = crate::inspector_image_fill::gradient::tab_control(&field);
     let event_trigger = crate::inspector_event_trigger::tab_control(&field);
     let raw_control = crate::inspector_raw_image::tab_control(&field);
-    let direct = raw_control || event_trigger || gradient_control || sprite_swap || grid_control || swap_control || field == aspect::PICK || text_control || graphic_effect || trail_control || scrollbar_control || controls::is_field(&field) || controls::is_check(&field) || fills::is_control(&field) || crate::inspector_virtual_list::input::is_field(&field);
+    let canvas_control = crate::canvas_binding_ui::tab_control(&field);
+    let direct = canvas_control || raw_control || event_trigger || gradient_control || sprite_swap || grid_control || swap_control || field == aspect::PICK || text_control || graphic_effect || trail_control || scrollbar_control || controls::is_field(&field) || controls::is_check(&field) || fills::is_control(&field) || crate::inspector_virtual_list::input::is_field(&field);
     let command = if direct { field.clone() } else { format!("CanvasEdit_{field}") };
     if state.focused_input == FocusedInput::InspectorCanvas && !crate::physics_2d::same_draft_group(state, &command) && !crate::inspector_raw_image::same_group(state, &command) {
         if !aspect::cancel_ratio(state) && !controls::cancel_softness_draft(state) && !fills::finish_draft(state, app, false) { commit_field(state, app); }
@@ -451,7 +454,7 @@ pub(crate) fn tab_field(state: &mut EditorState, app: &mut App, reverse: bool) -
     let offset = if rect.y < body.y { rect.y - body.y } else { (rect.y + rect.height - body.y - body.height).max(0.0) };
     if field.starts_with("P2_Gravity_") { state.physics_ui.settings_scroll = (state.physics_ui.settings_scroll + offset).max(0.0); }
     else { state.insp_scroll = (state.insp_scroll + offset).max(0.0); }
-    state.canvas_controls.focus = (raw_control || event_trigger || gradient_control || sprite_swap || grid_control || swap_control || command == aspect::PICK || text_control || graphic_effect || trail_control || scrollbar_control || controls::is_check(&command) || fills::is_control(&command)).then_some(command.clone());
+    state.canvas_controls.focus = (canvas_control || raw_control || event_trigger || gradient_control || sprite_swap || grid_control || swap_control || command == aspect::PICK || text_control || graphic_effect || trail_control || scrollbar_control || controls::is_check(&command) || fills::is_control(&command)).then_some(command.clone());
     if state.canvas_controls.focus.is_none() && !crate::inspector_tilemap::command(&command, state, app) && !crate::physics_2d::begin_field(&command, state, app) { handle_command(&command, state, app); }
     true
 }
