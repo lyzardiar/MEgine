@@ -585,6 +585,8 @@ impl EditorInputController {
     pub(crate) fn dismiss_editor_escape(&mut self, state: &mut EditorState, app: &mut App) -> bool {
         if crate::skinning_3d::finish_slider(state, app, None, false) { self.active_drag = None; return true; }
         if crate::inspector_anim2d::blend::escape(state) { return true; }
+        if state.open_menu == OpenMenu::None
+            && crate::animator_sub_state_machine::key(KeyCode::Escape, self.modifiers.control_key(), self.modifiers.alt_key(), state, app) { return true; }
         if state.open_menu == OpenMenu::None && crate::timeline_2d_actions::events::escape(state) { return true; }
         if self.dismiss_canvas_authoring_escape(state, app) { return true; }
         if state.sprite_normal_preview.drag.take().is_some() { return true; }

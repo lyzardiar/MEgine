@@ -4,6 +4,7 @@ mod console;
 mod dap;
 mod files;
 mod native;
+pub(crate) use native::advance_clock_frame;
 mod navigation;
 mod view;
 #[cfg(test)]

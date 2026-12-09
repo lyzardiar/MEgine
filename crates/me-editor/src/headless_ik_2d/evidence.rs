@@ -70,15 +70,16 @@ impl Evidence {
         let crop = format!("{label}-crop.png");
         image::imageops::crop_imm(&rgba, x, y, right - x, bottom - y).to_image().save(self.dir.join(&crop))?;
         let paint = me_ui::UiPainter::collect(&tree);
-        if region == "scene_view" {
+        let scene_camera = if region == "scene_view" {
             let paint_path = self.dir.join(format!("{label}-paint.json"));
             let instances = paint.overlay_sdf_rects.iter().filter(|i| bounds.contains(i.bounds[0] + i.bounds[2] * 0.5, i.bounds[1] + i.bounds[3] * 0.5))
-                .map(|i| json!({"rect": i.bounds, "clip": i.clip_rect, "fill_rgba": i.fill_color, "border_rgba": i.border_color})).collect::<Vec<_>>();
+                .map(|i| json!({"rect": i.bounds, "clip": i.clip_rect, "fill_rgba": i.fill_color, "border_rgba": i.border_color, "border_width": i.border_width})).collect::<Vec<_>>();
             fs::write(paint_path, serde_json::to_vec(&instances)?)?;
-        }
+            Some(json!({"target": ed.state.cam_target.to_array(), "distance": ed.state.cam_distance}))
+        } else { None };
         self.write(label, json!({"region": region, "frame": frame, "crop": crop,
             "window": [rgba.width(), rgba.height()], "crop_rect": [x, y, right - x, bottom - y],
-            "nodes": nodes, "viewports": paint.viewports.iter().map(|v| (v.view_id, xywh(v.rect))).collect::<Vec<_>>() }))
+            "nodes": nodes, "scene_camera": scene_camera, "viewports": paint.viewports.iter().map(|v| (v.view_id, xywh(v.rect))).collect::<Vec<_>>() }))
     }
 }
 

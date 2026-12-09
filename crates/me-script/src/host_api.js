@@ -1,6 +1,13 @@
 ((call, checkAsync, nativeHost) => {
     const freeze = Object.freeze;
     const hasOwn = Object.hasOwn;
+    const freezeSweepHit = (hit) => {
+        if (hit === null) return null;
+        freeze(hit.entity);
+        freeze(hit.center);
+        freeze(hit.normal);
+        return freeze(hit);
+    };
     if (checkAsync) {
         const apply = Reflect.apply;
         const guard = (owner, key) => {
@@ -160,12 +167,10 @@
             getInput: read("getInput"),
             getBodyVelocity2D: read("getBodyVelocity2D"),
             boxCast2D(origin, size, angleDegrees, direction, maxDistance, options) {
-                const hit = call(token, "boxCast2D", { origin, size, angleDegrees, direction, maxDistance, options });
-                if (hit === null) return null;
-                freeze(hit.entity);
-                freeze(hit.center);
-                freeze(hit.normal);
-                return freeze(hit);
+                return freezeSweepHit(call(token, "boxCast2D", { origin, size, angleDegrees, direction, maxDistance, options }));
+            },
+            capsuleCast2D(origin, size, axis, angleDegrees, direction, maxDistance, options) {
+                return freezeSweepHit(call(token, "capsuleCast2D", { origin, size, axis, angleDegrees, direction, maxDistance, options }));
             },
             findPath3D(start, goal, options) {
                 const result = call(token, "findPath3D", start, goal, options);

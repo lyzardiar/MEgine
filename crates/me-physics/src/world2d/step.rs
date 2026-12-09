@@ -169,13 +169,15 @@ impl PhysicsWorld2D {
 
     fn run_simulation(&mut self, world: &World, dt: f32, events: &mut PhysicsEvents2D) {
         self.wake_one_way_pairs();
+        self.wake_surface_effector_pairs();
         if !self.rigid_body_set.is_empty() || !self.collider_set.is_empty() {
             self.integration_parameters.dt = dt;
             let intersections = self.overlaps.reclassify_sensors(&self.changed_sensors, &self.collider_to_entity, &self.orders, events);
             self.changed_sensors.clear();
             let collector = EventCollector::default();
             let hooks = SolverHooks { one_way: OneWayHooks { state: &self.one_way, owners: &self.collider_to_entity, dt },
-                polygons: &self.polygon_colliders, composites: &self.composite_colliders, edges: &self.edge_colliders };
+                polygons: &self.polygon_colliders, composites: &self.composite_colliders, edges: &self.edge_colliders,
+                surface_effectors: &self.surface_effectors };
             self.physics_pipeline.step(self.gravity, &self.integration_parameters, &mut self.island_manager, &mut self.broad_phase,
                 &mut self.narrow_phase, &mut self.rigid_body_set, &mut self.collider_set, &mut self.impulse_joint_set,
                 &mut self.multibody_joint_set, &mut self.soft_body_set, &mut self.ccd_solver, &hooks, &collector);
@@ -194,6 +196,7 @@ impl PhysicsWorld2D {
             self.overlaps.collect(collector, &self.collider_to_entity, final_state, triggers, &self.orders, events);
         }
         self.one_way.dirty_colliders.clear();
+        self.finish_surface_effector_step();
         for replacement in self.replaced_colliders.drain(..) {
             self.overlaps.remove_collider(replacement.handle, world, &self.orders, events);
         }
@@ -208,6 +211,7 @@ struct SolverHooks<'a> {
     polygons: &'a HashMap<ColliderHandle, Arc<PolygonGeometry>>,
     composites: &'a HashMap<ColliderHandle, CompositeGeometry2D>,
     edges: &'a HashMap<ColliderHandle, Arc<super::edge::EdgeGeometry>>,
+    surface_effectors: &'a super::surface_effector::SurfaceEffectors,
 }
 
 impl PhysicsHooks for SolverHooks<'_> {
@@ -217,5 +221,6 @@ impl PhysicsHooks for SolverHooks<'_> {
         filter_boundary_contacts(self.polygons, self.composites, context);
         super::edge::filter_edge_contacts(self.edges, context);
         self.one_way.modify_solver_contacts(context);
+        self.surface_effectors.modify_solver_contacts(self.one_way.owners, context);
     }
 }
