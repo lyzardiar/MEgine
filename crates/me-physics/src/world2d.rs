@@ -188,6 +188,16 @@ impl PhysicsWorld2D {
         body.is_dynamic().then(|| body.is_sleeping())
     }
 
+    pub fn body_is_frozen(&self, entity: Entity) -> bool {
+        self.entity_to_body.get(&entity).is_some_and(|binding| binding.frozen.is_some())
+    }
+
+    /// The current rigid-body pose without display interpolation.
+    pub fn relative_joint_body_pose(&self, entity: Entity) -> Option<crate::RelativeJointPose2D> {
+        let body = self.rigid_body_set.get(self.body_handle(entity)?)?;
+        Some(crate::RelativeJointPose2D { position: body.translation(), angle_rad: body.rotation().angle() })
+    }
+
     /// Set a live body's extra Rapier solver iterations for the current binding.
     pub fn set_body_additional_solver_iterations(&mut self, entity: Entity, iterations: u16) -> bool {
         let Some(handle) = self.body_handle(entity) else { return false; };

@@ -108,6 +108,7 @@ impl EditorState {
         if self.rule_tile.create.is_some() { crate::rule_tile_actions::cancel(self); }
         crate::rule_tile_variant::clear_input(self);
         crate::rule_tile_actions::commit_text(self);
+        crate::physics_2d::cancel_relative_draft(self);
         if self.focused_input == crate::state::FocusedInput::InspectorCanvas {
             crate::keyboard::finish_text_focus(self, app);
         }
@@ -348,7 +349,7 @@ impl EditorState {
         crate::physics_2d::joints_gizmo::finish(self, app, false);
         let label = batch.label.clone();
         let mut log = app.world.remove_resource::<TransactionLog>()?;
-        let res = log.apply(&mut app.world, batch);
+        let res = crate::physics_2d::relative::apply(&mut log, &mut app.world, batch, self.is_playing);
         app.world.insert_resource(log);
         match res {
             Ok((tx_id, spawned)) if tx_id == me_scene::transaction::NOOP_TRANSACTION_ID => Some(spawned),

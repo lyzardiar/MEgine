@@ -108,7 +108,7 @@ pub use format::{
     SerializedRectMask2D, SerializedUiCanvas, SerializedUiImage, SerializedUiMask, SerializedUiText,
 };
 pub use me_ecs::{HierarchyOrder, SiblingIndex, SiblingOrdinal, sibling_sort_key};
-pub use record_keys::scene_record_id;
+pub use record_keys::{ensure_relative_joint_target_id, scene_record_id};
 mod audio_listener;
 pub use audio_listener::resolve_scene_audio_listener;
 pub use transaction::CanvasComponentEdit;
