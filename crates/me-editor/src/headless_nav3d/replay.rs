@@ -21,6 +21,8 @@ pub(super) fn verify(editor: &mut Editor, output: &Path, mut capture: Option<Cap
     };
     let result = authoring(editor);
     section("Authoring", editor, result)?;
+    let result = super::authoring::verify(editor);
+    section("Authoring feedback", editor, result)?;
     let result = paths(editor);
     section("Paths", editor, result)?;
     if let Some(capture) = &mut capture {
@@ -78,6 +80,7 @@ fn authoring(editor: &mut Editor) -> Result {
     require(crate::nav_actions::estimate(&editor.app, &editor.state, surface).is_some_and(|grid| grid.exceeds_limit()), "oversize bounds did not trip the voxel limit")?;
     editor.command("NavBakeBtn")?;
     require(editor.state.nav.error.as_deref().is_some_and(|error| error.contains("2048")), "oversize bake did not report its limit")?;
+    super::authoring::safe_voxels(editor, surface)?;
     editor.state.undo(&mut editor.app);
     editor.state.undo(&mut editor.app);
     editor.refresh();
@@ -179,9 +182,6 @@ fn preview(editor: &mut Editor) -> Result {
     require(crate::nav_actions::pick(&mut editor.state, &mut editor.app, [440., 320.], rect, false, true, None)
         && editor.state.nav.goal.distance(ground) < 0.01, "Ctrl+click did not pick the target")?;
     for (start, goal, allow_partial, expected) in [
-        ([-4., 0., 0.], [4., 0., 0.], false, PathStatus::Complete),
-        ([-4., 0., 0.], [16., 0., 0.], false, PathStatus::Unreachable),
-        ([-4., 0., 0.], [16., 0., 0.], true, PathStatus::Partial),
         ([-4., 50., 0.], [4., 0., 0.], false, PathStatus::InvalidStart),
         ([-4., 0., 0.], [4., 50., 0.], false, PathStatus::InvalidTarget),
     ] {
@@ -190,13 +190,15 @@ fn preview(editor: &mut Editor) -> Result {
         editor.state.nav.options.allow_partial = allow_partial;
         check_preview(editor, expected)?;
     }
-    editor.state.nav.start = [-40., 0., 4.].into();
-    editor.state.nav.goal = [-40., 0., -3.].into();
-    editor.state.nav.options.query_extents = [0.4, 0.5, 0.4];
-    check_preview(editor, PathStatus::InvalidTarget)?;
+    for (case, query, expected) in super::reports::course() {
+        if case == "n2-b" { continue; }
+        editor.state.nav.start = query.start.into();
+        editor.state.nav.goal = query.goal.into();
+        editor.state.nav.options = NavQueryOptions3D { allow_partial: false, ..query.options };
+        if query.options.allow_partial { editor.command("NavPreviewAllowPartialToggle")?; }
+        super::feedback::preview(editor, case, expected)?;
+    }
     editor.state.nav.options = NavQueryOptions3D::default();
-    editor.state.nav.goal = [-40., 0., -7.5].into();
-    check_preview(editor, PathStatus::Unreachable)?;
     editor.state.nav.start = -Vec3::X * 4.0;
     editor.state.nav.goal = Vec3::X * 4.0;
     editor.state.nav.options.allow_partial = false;
@@ -234,14 +236,12 @@ fn partial_play(editor: &mut Editor) -> Result {
 }
 
 fn play(editor: &mut Editor, output: &Path, mut capture: Option<&mut Capture>) -> Result {
-    let agent = editor.entity(11)?;
-    let start = editor.app.world.get::<WorldTransform>(agent).unwrap().translation();
-    let rotation = editor.app.world.get::<me_ecs::LocalTransform>(agent).ok_or("missing authored agent transform")?.rotation;
-    let dirty = editor.state.scene_dirty;
+    let authored = super::feedback::authored(editor, 11)?;
     editor.command("PlayButton")?;
     require(editor.state.is_playing, "Play failed to enter runtime")?;
     editor.command("PauseButton")?;
     let mut report = super::reports::begin(editor, output, "n1")?;
+    super::feedback::paused_clock(editor, 11)?;
     let mut probe_failures = Vec::new();
     for frame in 0..=190 {
         if frame != 0 { super::reports::step(editor, &mut report, frame, 190)?; }
@@ -255,10 +255,7 @@ fn play(editor: &mut Editor, output: &Path, mut capture: Option<&mut Capture>) -
     let runtime = editor.app.world.get::<NavAgentRuntime3D>(agent).ok_or("agent runtime missing at F190")?;
     require(runtime.state == me_nav::AgentState::Arrived, "N1 agent did not arrive by F190")?;
     editor.command("StopButton")?;
-    let agent = editor.entity(11)?;
-    require(!editor.state.is_playing && editor.state.scene_dirty == dirty && editor.app.world.get::<WorldTransform>(agent).unwrap().translation() == start
-        && editor.app.world.get::<me_ecs::LocalTransform>(agent).is_some_and(|transform| transform.rotation == rotation)
-        && editor.registry().status == Asset::Ready, "Stop did not restore the pose, dirty flag and Ready status")?;
+    super::feedback::restored(editor, "n1", 11, authored)?;
     require(probe_failures.is_empty(), probe_failures.join(" | "))
 }
 

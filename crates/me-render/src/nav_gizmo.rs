@@ -197,6 +197,15 @@ fn path_lines(out: &mut Vec<LineVertex>, path: &NavPathGizmo) {
     }
 }
 
+impl NavPathGizmo {
+    /// Scene overlay segments in world space, with the RGBA sent to the line renderer.
+    pub fn line_segments(&self) -> impl Iterator<Item = ([Vec3; 2], [f32; 4])> {
+        let mut vertices = Vec::new();
+        path_lines(&mut vertices, self);
+        (0..vertices.len()).step_by(2).map(move |i| ([Vec3::from_array(vertices[i].pos), Vec3::from_array(vertices[i + 1].pos)], vertices[i].color))
+    }
+}
+
 fn ring(out: &mut Vec<LineVertex>, point: Vec3, radius: f32, color: [f32; 4]) { emit_circle(out, point, Vec3::X, Vec3::Z, radius, 24, color); }
 
 fn cylinder(out: &mut Vec<LineVertex>, base: Vec3, radius: f32, height: f32, color: [f32; 4]) {
