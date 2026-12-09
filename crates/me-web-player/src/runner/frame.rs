@@ -70,6 +70,7 @@ impl GameFrame {
             app.tick_edit_only();
         }
         prepare_script_view(&mut app, viewport, max_texture_side);
+        me_physics::sync_bodies_and_colliders_2d(&mut app.world);
         let options = me_script::ScriptSessionOptions::web_player(loader, script_entry.clone()).with_adapter(SceneScriptHost);
         me_vfx::begin_particle_script_emit_session_2d(&mut app.world);
         me_script::begin_play_session(&mut app.world, options).map_err(|error| {

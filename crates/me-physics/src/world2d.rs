@@ -38,7 +38,7 @@ pub use edge::{EdgeColliderDiagnostic2D, EdgeColliderIssue2D};
 pub(crate) use display::remove_display_binding;
 use polygon::{CachedPolygon, PolygonGeometry};
 pub use polygon::{PolygonColliderDiagnostic2D, PolygonColliderIssue2D};
-pub use report::{PhysicsBodySample2D, PhysicsContactSample2D, PhysicsRayProbe2D, PhysicsStepSample2D, sample_physics_2d};
+pub use report::{BodyMassProperties2D, PhysicsBodySample2D, PhysicsContactSample2D, PhysicsRayProbe2D, PhysicsStepSample2D, sample_physics_2d};
 pub use relative_joint::{RelativeJointBindingIssue2D, RelativeJointBodySample2D, RelativeJointDiagnostic2D, RelativeJointReport2D, RelativeJointStatus2D};
 pub(crate) use step::step_physics_2d_system;
 pub use step::{ParticleQuerySnapshot2D, reset_physics_2d, set_physics_settings_2d, sync_bodies_and_colliders_2d};
@@ -104,6 +104,7 @@ pub struct PhysicsWorld2D {
     soft_body_set: SoftBodySet,
     ccd_solver: CCDSolver,
     entity_to_body: HashMap<Entity, BodyBinding>,
+    body_mass_properties: HashMap<Entity, BodyMassProperties2D>,
     body_to_entity: HashMap<RigidBodyHandle, Entity>,
     entity_to_colliders: HashMap<Entity, BTreeMap<ColliderSlot, ColliderBinding>>,
     distance_session: Option<std::num::NonZeroU64>,
@@ -148,6 +149,7 @@ impl Default for PhysicsWorld2D {
             soft_body_set: SoftBodySet::new(),
             ccd_solver: CCDSolver::new(),
             entity_to_body: HashMap::new(),
+            body_mass_properties: HashMap::new(),
             body_to_entity: HashMap::new(),
             entity_to_colliders: HashMap::new(),
             distance_session: None,

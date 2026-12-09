@@ -293,6 +293,13 @@ export type CanvasLayoutRects = Readonly<{ local: CanvasLayoutRect; parent: Canv
 export type CanvasLayoutFlushResult = "fresh" | "unchanged" | "unavailable" | "reentrant" | "failed";
 export type ParticleEmitResult2D = "NoOp" | "Unavailable" | "TargetMissing" | "UnsupportedBackend" | "Inactive" | "QueueFull" | "Queued";
 
+export interface ScriptBodyMassProperties2D {
+  mass: number;
+  localCenterOfMass: ScriptVec2;
+  worldCenterOfMass: ScriptVec2;
+  inertia: number;
+}
+
 export interface ScriptHostApi {
   resizeRenderTexture(rt: string | ScriptAssetRef | EntityId, width: number, height: number): void;
   getRenderTextureSize(rt?: string | ScriptAssetRef | EntityId): readonly [number, number] | null;
@@ -340,6 +347,8 @@ export interface ScriptHostApi {
   setCollisionMask3D(target: EntityId | null, mask: number): void;
   getInput(): ScriptInputSample;
   getBodyVelocity2D(target?: EntityId | null): ScriptVec2 | null;
+  /** Read the last published solver mass, centers of mass and inertia about the center of mass. */
+  getBodyMassProperties2D(target?: EntityId | null): ScriptBodyMassProperties2D | null;
   getFixedJoint2D(target?: EntityId | null): ScriptFixedJoint2D | null;
   getHingeJoint2D(target?: EntityId | null): ScriptHingeJoint2D | null;
   getFixedJoint3D(target?: EntityId | null): ScriptFixedJoint3D | null;

@@ -196,6 +196,7 @@ impl EditorState {
         if script_ready && let Err(error) = run(self, app, PlayStartup::AnimationEvents) { self.log("ERR", error.to_string()); }
         if self.script_debug.action == Some(crate::script_debug_ui::DebugAction::Stop) || app.world.get_non_send::<me_script::ScriptHost>().is_some_and(me_script::ScriptHost::debugger_stopped) { me_vfx::reset_particle_simulation_2d(&mut app.world); return 0.0; }
         app.world.run_system_once(me_ecs::propagate_transforms_system).expect("propagate the initial Play hierarchy");
+        sync_bodies_and_colliders_2d(&mut app.world);
         sync_bodies_and_colliders_3d(&mut app.world);
         audio::production::enter_play(self, app);
         if let Err(error) = me_vfx::initialize_particle_simulation_2d(&mut app.world) { self.log("ERR", error.to_string()); }

@@ -188,6 +188,9 @@
             isActive: read("isActive"),
             getInput: read("getInput"),
             getBodyVelocity2D: read("getBodyVelocity2D"),
+            getBodyMassProperties2D(...args) {
+                return args.length <= 1 ? call(token, "getBodyMassProperties2D", args[0]) : null;
+            },
             boxCast2D(origin, size, angleDegrees, direction, maxDistance, options) {
                 return freezeSweepHit(call(token, "boxCast2D", { origin, size, angleDegrees, direction, maxDistance, options }));
             },
