@@ -124,6 +124,7 @@ const CORE: &[Component] = &[
     component!(rigid_body_2d: enabled, kind, gravity_scale, linear_damping, angular_damping, linear_velocity, angular_velocity, lock_rotation, ccd_enabled, can_sleep;),
     component!(collider_2d: enabled, shape, offset, friction, restitution, density, is_sensor, collision_mask;),
     component!(surface_effector_2d: enabled, speed, affect_layers;),
+    component!(one_way_platform_2d: enabled, local_up, surface_arc_deg, max_penetration;),
     component!(constant_force_2d: enabled, world_force, local_force, torque;),
     component!(relative_joint_2d: enabled, connected_body, auto_configure_offset, linear_offset, angular_offset_deg,
         max_force, max_torque, correction_factor, collide_connected;),

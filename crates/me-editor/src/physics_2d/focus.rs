@@ -1,6 +1,6 @@
 //! Keyboard traversal of the Physics Inspector and scene gravity form.
 
-use super::{area_force as area, constant_force as constant, surface_effector as surface};
+use super::{area_force as area, constant_force as constant, platform_effector as platform, surface_effector as surface};
 use crate::state::{ActiveModal, EditorState, FocusPanel, FocusedInput, OpenMenu, SettingsCategory};
 use crate::theme_ext::pk;
 use crate::workspace::find_rect;
@@ -18,7 +18,7 @@ pub(crate) fn register(tree: &mut UiTree, app: &App, state: &EditorState) {
         || !state.inspected_entity().is_some_and(|e| super::has_physics(&app.world, e) || area_focus_active(state))) { return; }
     let Some(bounds) = find_rect(tree, if settings { "SettingsPane" } else { "InspectorBody" }) else { return };
     order.0 = bounds;
-    let area_entry = !state.is_playing && (area_focus_active(state) || state.inspected_entity().is_some_and(|e| app.world.get::<me_physics::AreaDirectionalForce2D>(e).is_some() || surface::get(&app.world, e).is_some() || constant::get(&app.world, e).is_some()));
+    let area_entry = !state.is_playing && (area_focus_active(state) || state.inspected_entity().is_some_and(|e| app.world.get::<me_physics::AreaDirectionalForce2D>(e).is_some() || surface::get(&app.world, e).is_some() || constant::get(&app.world, e).is_some() || platform::get(&app.world, e).is_some()));
     let mut highlight = None;
     for (id, node) in tree.iter() {
         let name = node.name.as_str();
@@ -29,7 +29,7 @@ pub(crate) fn register(tree: &mut UiTree, app: &App, state: &EditorState) {
             let button = matches!(node.kind, me_ui::WidgetKind::Button { .. });
             if node.style.hit_test_transparent { continue; }
             let read_only = matches!(node.kind, me_ui::WidgetKind::Panel) && (name.starts_with("CanvasEdit_Rect") || name == crate::canvas_layout_actions::aspect::FIELD);
-            name == "InspLayerPick" || area::is_control(name) || surface::is_control(name) || constant::is_control(name) || name == area::ADD_COMPONENT && area_entry
+            name == "InspLayerPick" || area::is_control(name) || surface::is_control(name) || constant::is_control(name) || platform::is_control(name) || name == area::ADD_COMPONENT && area_entry
                 || name.starts_with("CanvasEdit_") && !read_only || button && (super::composite::is_control(name) || super::relative::is_control(name)) || (button && super::joints::is_joint_control(name) && !name.starts_with("P2Fold") && !name.ends_with("Menu")) || button
                 && (name == crate::canvas_layout_actions::aspect::PICK || crate::inspector_canvas_control_actions::is_field(name) || crate::inspector_canvas_control_actions::is_check(name) || crate::inspector_standard_control_actions::is_scrollbar_control(name) || crate::inspector_canvas_sprite_swap::tab_control(name)) || matches!(name,
                 "P2FoldBody" | "P2FoldCollider" | "P2FoldSurface" | "P2BodyEnabled" | "P2ColliderEnabled" | "P2BodyMenu" | "P2ColliderMenu"
@@ -42,8 +42,11 @@ pub(crate) fn register(tree: &mut UiTree, app: &App, state: &EditorState) {
         }
     }
     let constant_header = find_rect(tree, constant::FOLD);
+    let platform_header = find_rect(tree, platform::FOLD);
     let top = |name: &str, rect: UiRect| {
-        if matches!(name, constant::ENABLE | constant::MENU) { constant_header.map_or(rect.y, |header| header.y) } else { rect.y }
+        if matches!(name, constant::ENABLE | constant::MENU) { constant_header.map_or(rect.y, |header| header.y) }
+        else if matches!(name, platform::ENABLE | platform::MENU) { platform_header.map_or(rect.y, |header| header.y) }
+        else { rect.y }
     };
     order.1.sort_by(|a, b| top(&a.0, a.1).total_cmp(&top(&b.0, b.1)).then(a.1.x.total_cmp(&b.1.x)));
     if let Some(menu) = order.1.iter().position(|(name, _)| name == area::MENU)
@@ -59,7 +62,7 @@ pub(crate) fn register(tree: &mut UiTree, app: &App, state: &EditorState) {
 
 pub(crate) fn area_focus_active(state: &EditorState) -> bool {
     state.focus_panel == FocusPanel::Inspector
-        && state.physics_ui.keyboard_target.as_deref().is_some_and(|id| area::is_control(id) || surface::is_control(id) || constant::is_control(id) || id == area::ADD_COMPONENT)
+        && state.physics_ui.keyboard_target.as_deref().is_some_and(|id| area::is_control(id) || surface::is_control(id) || constant::is_control(id) || platform::is_control(id) || id == area::ADD_COMPONENT)
 }
 
 pub(crate) fn reveal(tree: &mut UiTree, state: &EditorState) -> bool {
@@ -88,6 +91,7 @@ pub(crate) fn navigate(key: KeyCode, reverse: bool, state: &mut EditorState, app
     if state.open_menu != OpenMenu::None || (state.focus_panel != FocusPanel::Inspector && !settings_focus(state))
         || !matches!(state.focused_input, FocusedInput::None | FocusedInput::InspectorCanvas) { return false; }
     if !settings_focus(state) && crate::inspector_canvas_control_actions::inspector_key(key, reverse, state, app) { return true; }
+    if platform::slider_key(key, state, app) { return true; }
     if key == KeyCode::Tab {
         let is_check = crate::inspector_canvas_control_actions::is_check;
         let numeric = state.numeric_field.as_ref().map(|field| if crate::inspector_canvas_control_actions::is_field(field) { field.clone() } else { format!("CanvasEdit_{field}") });
@@ -117,7 +121,7 @@ pub(crate) fn navigate(key: KeyCode, reverse: bool, state: &mut EditorState, app
         }
         if settings_focus(state) {
             state.physics_ui.settings_scroll = (state.physics_ui.settings_scroll + offset).max(0.0);
-        } else if area_focus_active(state) || area::is_control(&name) || surface::is_control(&name) || constant::is_control(&name) || super::relative::is_control(&name) || name.starts_with("CanvasEdit_P2_Relative") {
+        } else if area_focus_active(state) || area::is_control(&name) || surface::is_control(&name) || constant::is_control(&name) || platform::is_control(&name) || super::relative::is_control(&name) || name.starts_with("CanvasEdit_P2_Relative") {
             *state.physics_ui.reveal.get_mut() = Some(name.clone());
         } else {
             state.insp_scroll = (state.insp_scroll + offset).max(0.0);

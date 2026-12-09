@@ -168,7 +168,8 @@ pub(crate) fn search_entries(state: &EditorState, entries: Vec<MenuEntry>) -> Ve
     fn collect(entries: Vec<MenuEntry>, query: &[&str], result: &mut Vec<MenuEntry>) {
         for entry in entries {
             match entry {
-                MenuEntry::Item { ref label, .. } if query.iter().all(|word| label.to_lowercase().contains(word)) => result.push(entry),
+                MenuEntry::Item { ref id, ref label, .. } if query.iter().all(|word| label.to_lowercase().contains(word))
+                    || id == crate::physics_2d::platform_effector::ADD && query.iter().all(|word| crate::physics_2d::platform_effector::ALIAS.contains(word)) => result.push(entry),
                 MenuEntry::Submenu { children, .. } => collect(children, query, result),
                 _ => {}
             }

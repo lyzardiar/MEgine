@@ -9,7 +9,7 @@ use crate::{AnimationPlayer2D, AspectRatioFitter, CanvasBindingError, CanvasBind
     SceneLayer, SceneName, ScrollRect, SiblingIndex, UiButton, UiCanvas, UiDropdown, UiImage, UiInputField, UiLayoutElement, UiLayoutGroup, UiNavigation, UiScrollbar, UiSlider, UiText, UiToggle, UiToggleGroup, UiDragSource, UiDropZone};
 use bevy_ecs::prelude::*;
 use me_ecs::{LocalTransform, ParentEntity, WorldTransform};
-use me_physics::{AreaDirectionalForce2D, Collider2D, ConstantForce2D, FixedJoint2D, HingeJoint2D, PhysicsSettings2D, RigidBody2D, RuntimeBodyBinding, SurfaceEffector2D, TilemapCollider2D, set_physics_settings_2d};
+use me_physics::{AreaDirectionalForce2D, Collider2D, ConstantForce2D, FixedJoint2D, HingeJoint2D, OneWayPlatform2D, PhysicsSettings2D, RigidBody2D, RuntimeBodyBinding, SurfaceEffector2D, TilemapCollider2D, set_physics_settings_2d};
 use me_render::{Camera3D, Light2D, LightMode2D, ShadowCaster2D, SpriteMask2D, SpriteRenderer};
 
 #[derive(Clone, Debug)]
@@ -48,6 +48,7 @@ pub enum CanvasComponentEdit {
     Collider2D(Option<Collider2D>),
     AreaDirectionalForce2D(Option<AreaDirectionalForce2D>),
     SurfaceEffector2D(Option<SurfaceEffector2D>),
+    OneWayPlatform2D(Option<OneWayPlatform2D>),
     ConstantForce2D(Option<ConstantForce2D>),
     TilemapCollider2D(Option<TilemapCollider2D>),
     AnimationPlayer2D(Option<AnimationPlayer2D>),
@@ -180,6 +181,7 @@ impl CanvasComponentEdit {
             Self::Collider2D(value) => Self::Collider2D(swap(&mut entity, value)),
             Self::AreaDirectionalForce2D(value) => Self::AreaDirectionalForce2D(swap(&mut entity, value)),
             Self::SurfaceEffector2D(value) => Self::SurfaceEffector2D(swap(&mut entity, value)),
+            Self::OneWayPlatform2D(value) => Self::OneWayPlatform2D(swap(&mut entity, value)),
             Self::ConstantForce2D(value) => Self::ConstantForce2D(swap(&mut entity, value)),
             Self::TilemapCollider2D(value) => Self::TilemapCollider2D(swap(&mut entity, value)),
             Self::AnimationPlayer2D(value) => Self::AnimationPlayer2D(swap(&mut entity, value)),
@@ -328,6 +330,7 @@ pub(super) fn apply_canvas_edit(world: &mut World, entity_bits: u64, component: 
         CanvasComponentEdit::EventTrigger(value) => live.get::<crate::UiEventTrigger>() == value.as_ref(),
         CanvasComponentEdit::AspectRatioFitter(value) => live.get::<AspectRatioFitter>() == value.as_ref(),
         CanvasComponentEdit::SurfaceEffector2D(value) => live.get::<SurfaceEffector2D>() == value.as_ref(),
+        CanvasComponentEdit::OneWayPlatform2D(value) => live.get::<OneWayPlatform2D>() == value.as_ref(),
         CanvasComponentEdit::ConstantForce2D(value) => live.get::<ConstantForce2D>().is_none_or(|old| old.is_normalized()) && live.get::<ConstantForce2D>() == value.as_ref(),
         CanvasComponentEdit::RelativeJoint2D(value) => live.get::<me_physics::RelativeJoint2D>() == value.as_ref(),
         CanvasComponentEdit::AreaDirectionalForce2D(value) => live.get::<AreaDirectionalForce2D>().is_none_or(|old| old.is_normalized()) && live.get::<AreaDirectionalForce2D>() == value.as_ref(),

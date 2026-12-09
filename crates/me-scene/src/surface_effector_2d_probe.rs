@@ -11,7 +11,7 @@ use std::{collections::BTreeMap, ffi::OsString, path::{Path, PathBuf}};
 const FLAG: &str = "--verify-surface-effector-2d";
 const PROJECT_FLAG: &str = "--surface-effector-project";
 const DT: f32 = 1.0 / 60.0;
-const IDS: [u64; 2] = [1, 2];
+pub(crate) const IDS: [u64; 2] = [1, 2];
 
 pub trait Host {
     fn reset(&mut self) -> Result<&mut App, String>;
@@ -47,13 +47,13 @@ struct Report { schema: u32, fixed_dt: f32, cases: Vec<Trace> }
 struct Trace { id: &'static str, variant: &'static str, frames: Vec<Frame> }
 
 #[derive(Serialize, PartialEq)]
-struct Frame { step: u64, actors: BTreeMap<u64, Actor>, events: Vec<Event> }
+pub(crate) struct Frame { pub step: u64, pub actors: BTreeMap<u64, Actor>, pub events: Vec<Event> }
 
 #[derive(Serialize, PartialEq)]
-struct Actor { position: [f32; 2], velocity: [f32; 2] }
+pub(crate) struct Actor { pub position: [f32; 2], pub velocity: [f32; 2] }
 
 #[derive(Serialize, PartialEq)]
-struct Event { kind: &'static str, a: u64, b: u64, point: Option<[f32; 2]>, normal: Option<[f32; 2]> }
+pub(crate) struct Event { pub kind: &'static str, pub a: u64, pub b: u64, point: Option<[f32; 2]>, pub normal: Option<[f32; 2]> }
 
 pub fn run(host: &mut impl Host, output: &Path) -> Result<(), String> {
     let mut traces = Vec::with_capacity(Case::ALL.len());
@@ -163,7 +163,7 @@ fn after_step(world: &mut World) {
     }
 }
 
-fn sample(world: &World, entities: [Entity; 2], step: u64) -> Result<Frame, String> {
+pub(crate) fn sample(world: &World, entities: [Entity; 2], step: u64) -> Result<Frame, String> {
     let physics = sample_physics_2d(world, &[], &[], &entities);
     if physics.fixed_step != step { return Err(format!("expected fixed step {step}, observed {}", physics.fixed_step)); }
     let target = physics.bodies[1].ok_or("missing actor physics body")?;
@@ -180,7 +180,7 @@ fn sample(world: &World, entities: [Entity; 2], step: u64) -> Result<Frame, Stri
     Ok(Frame { step, actors, events: Vec::new() })
 }
 
-fn normalize(events: PhysicsEvents2D, entities: [Entity; 2]) -> Result<Vec<Event>, String> {
+pub(crate) fn normalize(events: PhysicsEvents2D, entities: [Entity; 2]) -> Result<Vec<Event>, String> {
     let stable = |entity| entities.iter().position(|&candidate| candidate == entity).map(|index| IDS[index])
         .ok_or_else(|| format!("unmapped physics event entity {entity:?}"));
     let mut normalized = Vec::new();

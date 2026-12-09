@@ -1,6 +1,6 @@
 //! Scrollable 32-layer picker and atomic collision-mask draft.
 
-use super::{area_force, composite, composite_picker, constant_force as constant, has_physics, joints_picker, layer_label, surface_effector as surface};
+use super::{area_force, composite, composite_picker, constant_force as constant, has_physics, joints_picker, layer_label, platform_effector as platform, surface_effector as surface};
 use crate::canvas_ops::edit_components;
 use crate::kit;
 use crate::state::{ActiveModal, EditorState, OpenMenu, SettingsCategory};
@@ -43,6 +43,7 @@ fn component_menu_controls(anchor: &str) -> (&'static str, &'static str) {
     match anchor {
         surface::MENU => (SURFACE_MENU_PANEL, surface::REMOVE),
         constant::MENU => (CONSTANT_MENU_PANEL, constant::REMOVE),
+        platform::MENU => ("P2PlatformEffectorActions", platform::REMOVE),
         _ => (AREA_MENU_PANEL, area_force::REMOVE),
     }
 }
@@ -64,17 +65,18 @@ pub(super) fn mask_label(mask: u32) -> String {
     }
 }
 
-fn effect_present(app: &App, entity: Entity, anchor: &str) -> bool {
+fn effect_present(app: &App, state: &EditorState, entity: Entity, anchor: &str) -> bool {
     match anchor {
         surface::MENU => surface::get(&app.world, entity).is_some(),
         constant::MENU => constant::get(&app.world, entity).is_some(),
+        platform::MENU => platform::editable(state, app, entity) && platform::get(&app.world, entity).is_some(),
         _ => app.world.get::<AreaDirectionalForce2D>(entity).is_some(),
     }
 }
 
 pub(crate) fn popup_press(name: &str, state: &mut EditorState, app: &mut App) -> bool {
-    if let Some(anchor) = [area_force::MENU, surface::MENU, constant::MENU].into_iter().find(|anchor| *anchor == name) {
-        if !state.is_playing && let Some(entity) = state.inspected_entity().filter(|&entity| effect_present(app, entity, anchor)) {
+    if let Some(anchor) = [area_force::MENU, surface::MENU, constant::MENU, platform::MENU].into_iter().find(|anchor| *anchor == name) {
+        if !state.is_playing && let Some(entity) = state.inspected_entity().filter(|&entity| effect_present(app, state, entity, anchor)) {
             state.close_menus();
             area_force::focus(state, anchor);
             state.physics_ui.area_menu = Some((entity, anchor, false));
@@ -87,10 +89,14 @@ pub(crate) fn popup_press(name: &str, state: &mut EditorState, app: &mut App) ->
         if name == panel { return true; }
         if name == remove {
             state.close_menus();
-            if !state.is_playing && state.inspected_entity() == Some(owner) && effect_present(app, owner, anchor) {
+            if !state.is_playing && state.inspected_entity() == Some(owner) && effect_present(app, state, owner, anchor) {
                 let (label, edit) = match anchor {
                     surface::MENU => ("Remove Surface Effector 2D", Edit::SurfaceEffector2D(None)),
                     constant::MENU => ("Remove Constant Force 2D", Edit::ConstantForce2D(None)),
+                    platform::MENU => {
+                        state.physics_ui.platform_errors = Default::default();
+                        ("Remove Platform Effector 2D", Edit::OneWayPlatform2D(None))
+                    }
                     _ => ("Remove Area Directional Force 2D", Edit::AreaDirectionalForce2D(None)),
                 };
                 edit_components(state, app, owner, label, [edit]);
@@ -256,7 +262,7 @@ pub(crate) fn scroll(state: &mut EditorState, app: &mut App, tree: &UiTree, at: 
 pub(crate) fn attach_popup(tree: &mut UiTree, root: UiNodeId, state: &EditorState, app: &mut App, window: [f32; 2]) {
     if state.open_menu == OpenMenu::PhysicsAreaMenu {
         let Some((entity, anchor, focused)) = state.physics_ui.area_menu else { return; };
-        if state.is_playing || state.inspected_entity() != Some(entity) || !effect_present(app, entity, anchor) { return; }
+        if state.is_playing || state.inspected_entity() != Some(entity) || !effect_present(app, state, entity, anchor) { return; }
         let (panel, remove) = component_menu_controls(anchor);
         let Some(anchor) = find_rect(tree, anchor) else { return; };
         let panel = popup_panel(tree, panel, anchor, window, 166.0_f32.min(window[0]), 34.0);

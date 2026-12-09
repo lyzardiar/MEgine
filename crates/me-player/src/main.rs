@@ -559,6 +559,9 @@ fn run() -> me_project::Result<()> {
     if let Some(result) = relative_joint_2d_replay::run_if_requested(&args) {
         return result.map_err(|error| ProjectError::new("RelativeJoint2DVerificationFailed", error));
     }
+    if let Some(result) = surface_effector_2d_replay::run_platform_if_requested(&args) {
+        return result.map_err(|error| ProjectError::new("PlatformEffector2DVerificationFailed", error));
+    }
     if let Some(result) = surface_effector_2d_replay::run_if_requested(&args) {
         return result.map_err(|error| ProjectError::new("SurfaceEffector2DVerificationFailed", error));
     }

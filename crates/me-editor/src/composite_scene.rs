@@ -34,9 +34,14 @@ pub(crate) fn refresh_edit_snapshot(app: &mut App, state: &EditorState) {
         return;
     }
     let mut composites = app.world.query_filtered::<Entity, Or<(With<CompositeCollider2D>, With<CompositeMember2D>)>>();
-    if composites.iter(&app.world).next().is_none() {
+    let one_way_tile = state.selected.is_some_and(|entity| app.world.get::<me_physics::OneWayPlatform2D>(entity).is_some()
+        && app.world.get::<me_physics::TilemapCollider2D>(entity).is_some_and(|config| config.enabled));
+    if composites.iter(&app.world).next().is_none() && !one_way_tile {
         *preview = None;
         return;
+    }
+    if one_way_tile && let Some(refresh) = app.world.get_resource::<me_physics::TileColliderProvider2D>().map(|provider| provider.0) {
+        refresh(&mut app.world);
     }
     preview.get_or_insert_with(PhysicsWorld2D::default).sync_composite_preview_2d(&mut app.world);
 }

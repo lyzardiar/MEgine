@@ -1,13 +1,18 @@
 use me_app::App;
 use me_project::{Project, Role, RuntimeSceneCatalog, StartupReporter};
+use me_scene::platform_effector_2d_probe as platform;
 use me_scene::{SceneAsset, surface_effector_2d_probe::{self as probe, Host}};
 use std::{ffi::OsString, path::Path};
 
 pub(crate) fn run_if_requested(args: &[OsString]) -> Option<Result<(), String>> {
-    probe::arguments(args).map(|options| options.and_then(|(output, project)| run(&output, &project)))
+    probe::arguments(args).map(|options| options.and_then(|(output, project)| run(&output, &project, None)))
 }
 
-fn run(output: &Path, root: &Path) -> Result<(), String> {
+pub(crate) fn run_platform_if_requested(args: &[OsString]) -> Option<Result<(), String>> {
+    platform::arguments(args).map(|options| options.and_then(|options| run(&options.output, &options.project, Some(&options))))
+}
+
+fn run(output: &Path, root: &Path, verification: Option<&platform::Options>) -> Result<(), String> {
     me_base::init_telemetry(true);
     let project = Project::open(root).map_err(|error| error.to_string())?;
     let built = RuntimeSceneCatalog::from_build(&project).map_err(|error| error.to_string())?;
@@ -16,6 +21,9 @@ fn run(output: &Path, root: &Path) -> Result<(), String> {
     if !scene.relative.file_name().is_some_and(|name| name.to_string_lossy().ends_with(".mscene.bin")) {
         return Err("Player startup scene must be a production-cooked .mscene.bin".into());
     }
+    if let Some(archive) = verification.and_then(|options| options.archive) {
+        archive.validate_source(false, &std::fs::read(&scene.absolute).map_err(|error| error.to_string())?)?;
+    }
     let catalog = match built { Some(catalog) => catalog, None => project.scene_list().map_err(|error| error.to_string())?.catalog };
     let relative = scene.relative.to_string_lossy().replace('\\', "/");
     let active = catalog.active_entry(&relative).map_or(relative.as_str(), |entry| entry.path.as_str());
@@ -23,7 +31,10 @@ fn run(output: &Path, root: &Path) -> Result<(), String> {
     reporter.acquire_project_activity(&project.root).map_err(|error| error.to_string())?;
     let asset = crate::read_player_scene(&scene.absolute)?;
     let mut host = PlayerGame { project: &project, scene: &scene.absolute, asset: &asset, catalog: &catalog, active, app: crate::new_player_app(true), started: false };
-    let result = probe::run(&mut host, output);
+    let result = match verification {
+        Some(options) => platform::run(&mut host, options, "player"),
+        None => probe::run(&mut host, output),
+    };
     host.stop();
     result
 }

@@ -86,6 +86,8 @@ impl EditorInputController {
         let shift = self.modifiers.shift_key();
         let alt = self.modifiers.alt_key();
         if pressed && let Some(key) = code && (key == KeyCode::Escape || ctrl && matches!(key, KeyCode::KeyS | KeyCode::KeyZ | KeyCode::KeyY))
+            && crate::physics_2d::platform_effector::cancel_drag(state) && key == KeyCode::Escape { self.editor_shortcut_keys.insert(key); return; }
+        if pressed && let Some(key) = code && (key == KeyCode::Escape || ctrl && matches!(key, KeyCode::KeyS | KeyCode::KeyZ | KeyCode::KeyY))
             && (self.cancel_ik_inspector(state, app) | crate::scene_ik2d_overlay::finish(state, app, false)) { self.editor_shortcut_keys.insert(key); return; }
         if matches!(code, Some(KeyCode::ShiftLeft | KeyCode::ShiftRight)) {
             crate::inspector_panel::line_renderer_2d::scene::shift(state, pressed);
@@ -138,7 +140,7 @@ impl EditorInputController {
             return;
         }
         if repeat && code == Some(KeyCode::Space) && state.focus_panel == FocusPanel::Inspector
-            && state.physics_ui.keyboard_target.as_deref() == Some(crate::physics_2d::constant_force::ENABLE) { return; }
+            && matches!(state.physics_ui.keyboard_target.as_deref(), Some(crate::physics_2d::constant_force::ENABLE) | Some(crate::physics_2d::platform_effector::ENABLE)) { return; }
         if crate::physics_2d::area_draft_active(state) {
             if !pressed { return; }
             match code {

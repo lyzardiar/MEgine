@@ -1,0 +1,18 @@
+(
+    schema_version: 70,
+    name: "Platform Effector Legacy",
+    physics_2d: (gravity: (0.0, 12.0)),
+    entities: [
+        (
+            stable_id: 1, name: "Platform", tag: "", parent_id: None, sibling_index: 0,
+            translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            collider_2d: Some((shape: Cuboid(half_extents: (3.0, 0.2)), friction: 0.0, restitution: 0.0)),
+        ),
+        (
+            stable_id: 2, name: "Actor", tag: "", parent_id: None, sibling_index: 1,
+            translation: (0.0, -1.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            rigid_body_2d: Some((kind: Dynamic, linear_velocity: (0.0, 3.0), linear_damping: 0.0, angular_damping: 0.0, lock_rotation: true)),
+            collider_2d: Some((shape: Ball(radius: 0.2), friction: 0.0, restitution: 0.0)),
+        ),
+    ],
+)

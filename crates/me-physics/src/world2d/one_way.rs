@@ -52,18 +52,26 @@ impl PhysicsWorld2D {
     pub fn one_way_pass_through_count(&self) -> usize { self.one_way.pass_through.durations.len() }
 
     pub(super) fn sync_one_way_colliders(&mut self, world: &World, entity: Entity, frame: TransformFrame, matrix: Mat4) {
-        let config = world.get::<OneWayPlatform2D>(entity).copied().filter(|config| config.enabled);
-        if config.is_none() && self.one_way.colliders.is_empty() { return; }
-        let sensor = config.is_some() && has_sensor(world, entity);
-        if sensor {
+        let authored = world.get::<OneWayPlatform2D>(entity).copied();
+        if authored.is_none() && self.one_way.colliders.is_empty() { return; }
+        let sensor = authored.is_some() && has_sensor(world, entity);
+        let signed_scale = frame.tilemap_frame(matrix).signed_scale;
+        if let Some(config) = authored {
+            self.one_way.preview.insert(entity, crate::one_way2d::OneWayPreviewFrame {
+                config, signed_scale, z: frame.world_z, has_trigger: sensor,
+            });
+        }
+        let config = authored.filter(|config| config.enabled);
+        if sensor && config.is_some() {
             self.warn_once(entity, Diagnostic::OneWayOnSensor, "OneWayOnSensorIgnored");
         }
         let config = config.filter(|_| !sensor).filter(|_| self.entity_to_colliders.contains_key(&entity));
         if config.is_some_and(|config| !config.has_valid_local_up()) {
             self.warn_once(entity, Diagnostic::InvalidOneWayNormal, "InvalidOneWayNormal2D: using local +Y");
         }
-        let resolved = config.map(|config| ResolvedOneWayCollider::new(config, frame.tilemap_frame(matrix).signed_scale));
-        let changed: Vec<_> = self.collider_handles(entity).filter(|handle| self.one_way.colliders.get(handle).copied() != resolved).collect();
+        let resolved = config.map(|config| ResolvedOneWayCollider::new(config, signed_scale));
+        let changed: Vec<_> = self.entity_to_colliders.get(&entity).into_iter().flat_map(|bindings| bindings.values())
+            .map(|binding| binding.handle).filter(|handle| self.one_way.colliders.get(handle).copied() != resolved).collect();
         for handle in changed {
             if let Some(resolved) = resolved {
                 self.one_way.colliders.insert(handle, resolved);
@@ -77,6 +85,36 @@ impl PhysicsWorld2D {
             else { collider.set_position(*collider.position()); }
             self.one_way.dirty_colliders.insert(handle);
         }
+    }
+
+    /// Whether a trigger disabled the selected platform's most recent physics mount.
+    pub fn one_way_preview_has_trigger_2d(&self, entity: Entity) -> bool {
+        self.one_way.preview.get(&entity).is_some_and(|frame| frame.has_trigger)
+    }
+
+    /// Scene preview of the most recently synchronized mount. Edit mode may supply a draft.
+    pub fn one_way_preview_2d(&self, entity: Entity, draft: Option<OneWayPlatform2D>) -> Option<(Vec2, f32, Vec2, OneWayPlatform2D)> {
+        let frame = self.one_way.preview.get(&entity)?;
+        if frame.has_trigger { return None; }
+        let config = draft.unwrap_or(frame.config).sanitized();
+        let z = frame.z;
+        let up = ResolvedOneWayCollider::new(config, frame.signed_scale).collider_up;
+        let bindings = self.entity_to_colliders.get(&entity)?;
+        let mut bounds = None;
+        let mut single = None;
+        for (slot, binding) in bindings {
+            let collider = &self.collider_set[binding.handle];
+            if collider.is_sensor() { continue; }
+            let pose = collider.position();
+            if matches!(slot, super::ColliderSlot::Single) {
+                single = Some((pose.translation, z, pose.rotation * up, config));
+                continue;
+            }
+            let aabb = collider.compute_aabb();
+            let (min, max, _) = bounds.unwrap_or((aabb.mins, aabb.maxs, pose.rotation));
+            bounds = Some((min.min(aabb.mins), max.max(aabb.maxs), pose.rotation));
+        }
+        bounds.map(|(min, max, rotation)| ((min + max) * 0.5, z, rotation * up, config)).or(single)
     }
 
     pub(super) fn cleanup_pass_through(&mut self) {

@@ -21,7 +21,7 @@ use me_base::Vec3;
 use me_ecs::{LocalTransform, ParentEntity, SiblingIndex, SiblingOrdinal, sibling_sort_key};
 pub use me_ecs::SceneActive;
 pub use me_physics::SceneLayer;
-use me_physics::{AreaDirectionalForce2D, Collider2D, Collider3D, CompositeCollider2D, CompositeMember2D, ConstantForce2D, PhysicsSettings2D, PhysicsSettings3D, PhysicsWorld2D, PhysicsWorld3D, RigidBody2D, RigidBody3D, SerializedTilemapCollider2D, SurfaceEffector2D, reset_physics_2d, reset_physics_3d, set_physics_settings_2d, set_physics_settings_3d};
+use me_physics::{AreaDirectionalForce2D, Collider2D, Collider3D, CompositeCollider2D, CompositeMember2D, ConstantForce2D, OneWayPlatform2D, PhysicsSettings2D, PhysicsSettings3D, PhysicsWorld2D, PhysicsWorld3D, RigidBody2D, RigidBody3D, SerializedTilemapCollider2D, SurfaceEffector2D, reset_physics_2d, reset_physics_3d, set_physics_settings_2d, set_physics_settings_3d};
 use me_render::{Camera3D, DirectionalLight, LineRenderer2D, MeshRenderer, PointLight, SpriteRenderer};
 use me_render::sprite_skin::{SharedSpriteSkeleton2D, SpriteSkin2D};
 use me_script::model::{ScriptComponents, ScriptSlot};
@@ -180,7 +180,7 @@ pub type SerializedUiButton = UiButton;
 pub type SerializedRectMask2D = RectMask2D;
 pub type SerializedUiMask = UiMask;
 
-pub const SCENE_SCHEMA_VERSION: u32 = 72;
+pub const SCENE_SCHEMA_VERSION: u32 = 73;
 
 #[derive(Component, Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct SceneName(pub String);
@@ -477,6 +477,8 @@ pub struct EntityRecord {
     pub constant_force_2d: Option<ConstantForce2D>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub relative_joint_2d: Option<SerializedRelativeJoint2D>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub one_way_platform_2d: Option<OneWayPlatform2D>,
 }
 
 #[derive(
@@ -684,6 +686,7 @@ fn snapshot_record(world: &World, row: <SceneRecordData as QueryData>::Item<'_, 
         navmesh_surface_3d: world.get::<crate::NavMeshSurface3D>(e).cloned(),
         nav_agent_3d: world.get::<crate::NavAgent3D>(e).copied(),
         surface_effector_2d: world.get::<SurfaceEffector2D>(e).map(|value| value.normalized()),
+        one_way_platform_2d: world.get::<OneWayPlatform2D>(e).copied(),
         constant_force_2d: world.get::<ConstantForce2D>(e).map(|value| value.normalized()),
         ui_scroll_rect: scroll.copied().map(|scroll| scroll.map_bindings(control_binding)),
         ui_scrollbar: world.get::<crate::UiScrollbar>(e).copied().map(|bar| bar.map_bindings(control_binding)),

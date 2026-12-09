@@ -159,6 +159,9 @@ pub(crate) fn apply_record_patch(
     if before.constant_force_2d != after.constant_force_2d {
         put(&mut owner, after.constant_force_2d.map(me_physics::ConstantForce2D::normalized));
     }
+    if before.one_way_platform_2d != after.one_way_platform_2d {
+        put(&mut owner, after.one_way_platform_2d);
+    }
     if before.surface_effector_2d != after.surface_effector_2d {
         put(&mut owner, after.surface_effector_2d.map(me_physics::SurfaceEffector2D::normalized));
     }

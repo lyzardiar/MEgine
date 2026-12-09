@@ -538,6 +538,7 @@ impl PhysicsWorld2D {
     }
 
     fn synchronize(&mut self, world: &mut World, events: &mut PhysicsEvents2D, preview: bool) -> Vec<(Entity, TransformFrame)> {
+        self.one_way.preview.clear();
         self.apply_settings(world.get_resource::<PhysicsSettings2D>().copied().unwrap_or_default());
         let mut hierarchy = HashMap::new();
         let mut frames = Vec::new();

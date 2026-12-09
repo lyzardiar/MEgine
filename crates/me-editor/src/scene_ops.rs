@@ -101,6 +101,7 @@ impl EditorState {
         audio::importer::invalidate_preview(self, app);
         crate::controls::scene_2d_gizmo_input::cancel_camera(self, app);
         crate::physics_2d::joints_gizmo::finish(self, app, false);
+        crate::physics_2d::platform_effector::cancel_drag(self);
         crate::inspector_canvas_control_actions::cancel_range_previews(self, app);
         crate::lighting_2d_input::finish(self, app, false);
         self.sprite_normal_preview.drag = None;
@@ -110,9 +111,7 @@ impl EditorState {
         crate::rule_tile_variant::clear_input(self);
         crate::rule_tile_actions::commit_text(self);
         crate::physics_2d::cancel_relative_draft(self);
-        if self.focused_input == crate::state::FocusedInput::InspectorCanvas {
-            crate::keyboard::finish_text_focus(self, app);
-        }
+        if self.focused_input == crate::state::FocusedInput::InspectorCanvas { crate::keyboard::finish_text_focus(self, app); }
         crate::inspector_skin2d::swap::leave_binding(self);
         self.close_menus();
         self.tile_brush.deactivate("Play Mode");
@@ -374,6 +373,7 @@ impl EditorState {
         }
     }
     pub fn undo(&mut self, app: &mut App) -> Option<String> {
+        crate::physics_2d::platform_effector::before_history(self);
         crate::inspector_particle_2d::cancel_ring_input(self);
         if crate::inspector_ik2d::cancel(self, app) | crate::scene_ik2d_overlay::finish(self, app, false) { return None; }
         crate::inspector_panel::line_renderer_2d::scene::cancel(self);
@@ -409,6 +409,7 @@ impl EditorState {
         res
     }
     pub fn redo(&mut self, app: &mut App) -> Option<String> {
+        crate::physics_2d::platform_effector::before_history(self);
         crate::inspector_particle_2d::cancel_ring_input(self);
         if crate::inspector_ik2d::cancel(self, app) | crate::scene_ik2d_overlay::finish(self, app, false) { return None; }
         crate::inspector_panel::line_renderer_2d::scene::cancel(self);

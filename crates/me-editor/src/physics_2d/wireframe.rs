@@ -1,11 +1,11 @@
 //! Scene-only collision outlines based on the effective Rapier geometry.
 
-use super::{SENSOR, SOLID, surface_effector};
+use super::{SENSOR, SOLID, platform_effector, surface_effector};
 use crate::state::EditorState;
 use me_app::App;
 use me_base::{Mat4, Vec2, Vec3};
 use me_ecs::{Entity, LocalTransform, WorldTransform, bevy_ecs};
-use me_physics::{AreaDirectionalForce2D, Collider2D, ColliderShape2D, OneWayPlatform2D, PhysicsWorld2D, effective_collider_2d, effective_one_way_normal_2d};
+use me_physics::{AreaDirectionalForce2D, Collider2D, ColliderShape2D, OneWayPlatform2D, PhysicsWorld2D, TilemapCollider2D, effective_collider_2d, effective_one_way_normal_2d, live_physics_transform_2d};
 use me_ui::{FontKind, UiNodeId, UiStyle, UiTree, WidgetKind};
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
@@ -37,7 +37,6 @@ pub(crate) fn draw(tree: &mut UiTree, parent: UiNodeId, app: &mut App, state: &E
     let mut query = app.world.query::<(Entity, &Collider2D, &LocalTransform, &WorldTransform)>();
     let mut outlines = Vec::new();
     let mut arrow = None;
-    let mut one_way = None;
     for (entity, collider, local, world) in query.iter(&app.world) {
         if suppressed.contains(&entity) { continue; }
         let selected = state.selected == Some(entity);
@@ -62,11 +61,6 @@ pub(crate) fn draw(tree: &mut UiTree, parent: UiNodeId, app: &mut App, state: &E
                 && let Some(unit) = (ahead - origin).try_normalize() {
                 arrow = Some((origin, unit, ready));
             }
-        }
-        if selected && state.show_gizmos && !collider.is_sensor
-            && let Some(platform) = app.world.get::<OneWayPlatform2D>(entity) {
-            let direction = effective_one_way_normal_2d(platform, local, world);
-            one_way = projected_direction(matrix, viewport, effective.center, z, direction).map(|(origin, unit)| (origin, unit, platform.sanitized()));
         }
         if author_outline { continue; }
         let points = boundary(effective.shape).into_iter().map(|point| {
@@ -93,7 +87,10 @@ pub(crate) fn draw(tree: &mut UiTree, parent: UiNodeId, app: &mut App, state: &E
             line.draw(tree, tip, tip - Vec2::from_angle(angle).rotate(unit) * 7.0, 0.0);
         }
     }
-    if let Some((origin, unit, platform)) = one_way {
+    if state.show_gizmos
+        && let Some(entity) = state.selected.filter(|entity| !state.hidden_entities.contains(&entity.to_bits()))
+        && let Ok((center, z, direction, platform)) = one_way_mount(app, state, entity)
+        && let Some((origin, unit)) = projected_direction(matrix, viewport, center, z, direction) {
         let color = if platform.enabled { ONE_WAY_TEAL } else { crate::theme_ext::pk::MUTED };
         let line = Outline { parent, viewport, width: 1.5, color, dashed: !platform.enabled, name: ONE_WAY_ARROW, hit_test_transparent: true };
         draw_arrow(tree, &line, origin, unit, 25.0);
@@ -101,12 +98,16 @@ pub(crate) fn draw(tree: &mut UiTree, parent: UiNodeId, app: &mut App, state: &E
         let arc = Outline { color: [color[0], color[1], color[2], 0.5], dashed: true, ..line };
         let mut travelled = 0.0;
         for i in 0..12 {
-            let point = |i: usize| origin + Vec2::from_angle(-half_arc + 2.0 * half_arc * i as f32 / 12.0).rotate(unit) * 19.0;
-            let (start, end) = (point(i), point(i + 1));
+            let point = |i: usize| {
+                let ray = Vec2::from_angle(-half_arc + 2.0 * half_arc * i as f32 / 12.0).rotate(direction);
+                projected_direction(matrix, viewport, center, z, ray).map(|(_, ray)| origin + ray * 19.0)
+            };
+            let (Some(start), Some(end)) = (point(i), point(i + 1)) else { continue; };
             arc.draw(tree, start, end, travelled);
             travelled += start.distance(end);
         }
-        preview_label(tree, &line, "scene_view::one_way_platform_label", "One Way", origin, 30.0);
+        let label = if platform.enabled { "One Way" } else { "One Way (Disabled)" };
+        preview_label(tree, &line, "scene_view::one_way_platform_label", label, origin, 30.0);
     }
     if state.show_gizmos && !app.world.contains_resource::<SuppressSurfaceEffectorPreview>()
         && let Some(entity) = state.selected.filter(|entity| !suppressed.contains(entity) && !state.hidden_entities.contains(&entity.to_bits()))
@@ -122,6 +123,43 @@ pub(crate) fn draw(tree: &mut UiTree, parent: UiNodeId, app: &mut App, state: &E
         } else { return; }
         preview_label(tree, &line, SURFACE_LABEL, &format!("{} units/s", speed.abs()), origin, -32.0);
     }
+}
+
+pub(super) type OneWayMount = (Vec2, f32, Vec2, OneWayPlatform2D);
+
+pub(super) fn one_way_mount(app: &App, state: &EditorState, entity: Entity) -> Result<OneWayMount, &'static str> {
+    const MISSING: &str = "Requires an enabled solid 2D collider.";
+    const TRIGGER: &str = "One-way filtering is skipped while a Trigger is enabled.";
+    let frame = crate::composite_scene::frame(app, state);
+    if state.is_playing {
+        let frame = frame.ok_or(MISSING)?;
+        if frame.one_way_preview_has_trigger_2d(entity) { return Err(TRIGGER); }
+        return frame.one_way_preview_2d(entity, None).ok_or(MISSING);
+    }
+    let collider = app.world.get::<Collider2D>(entity);
+    if collider.is_some_and(|value| value.enabled && value.is_sensor)
+        || app.world.get::<TilemapCollider2D>(entity).is_some_and(|value| value.enabled && value.is_sensor) {
+        return Err(TRIGGER);
+    }
+    let value = platform_effector::preview_value(state, app, entity).ok_or(MISSING)?.sanitized();
+    let (matrix, active) = live_physics_transform_2d(&app.world, entity);
+    if !active { return Err(MISSING); }
+    if app.world.get::<TilemapCollider2D>(entity).is_some_and(|value| value.enabled)
+        && let Some(preview) = frame.as_ref().and_then(|frame| frame.one_way_preview_2d(entity, Some(value))) {
+        return Ok(preview);
+    }
+    let consumed = frame.as_ref().is_some_and(|frame| matches!(frame.composite_member_status(entity), Some(me_physics::CompositeMemberStatus2D::Consumed { .. })));
+    if let Some(collider) = collider.filter(|_| !consumed)
+        && !(matches!(collider.shape, ColliderShape2D::Edge { .. }) && app.world.get::<me_physics::RigidBody2D>(entity)
+            .is_some_and(|body| body.enabled && body.kind == me_physics::BodyKind::Dynamic))
+        && let Some(local) = app.world.get::<LocalTransform>(entity) {
+        let world = WorldTransform { matrix: matrix.to_cols_array() };
+        if let Some(geometry) = effective_collider_2d(collider, local, &world) {
+            let direction = effective_one_way_normal_2d(&value, local, &world);
+            return Ok((geometry.center, matrix.w_axis.z, direction, value));
+        }
+    }
+    Err(MISSING)
 }
 
 fn draw_arrow(tree: &mut UiTree, line: &Outline, origin: Vec2, unit: Vec2, length: f32) {

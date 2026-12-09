@@ -113,7 +113,7 @@ impl PassThroughTable2D {
 
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) struct ResolvedOneWayCollider {
-    collider_up: Vec2,
+    pub(crate) collider_up: Vec2,
     arc_cosine: f32,
     max_penetration: f32,
 }
@@ -150,10 +150,18 @@ impl ResolvedOneWayCollider {
     }
 }
 
+pub(crate) struct OneWayPreviewFrame {
+    pub config: OneWayPlatform2D,
+    pub signed_scale: Vec2,
+    pub z: f32,
+    pub has_trigger: bool,
+}
+
 #[derive(Default)]
 pub(crate) struct OneWayState {
     pub colliders: HashMap<ColliderHandle, ResolvedOneWayCollider>,
     pub dirty_colliders: HashSet<ColliderHandle>,
+    pub preview: HashMap<Entity, OneWayPreviewFrame>,
     pub pass_through: PassThroughTable2D,
 }
 
@@ -233,4 +241,14 @@ impl PhysicsHooks for OneWayHooks<'_> {
         }
         if !allow_pair { manifold.solver_contacts.clear(); }
     }
+}
+
+#[cfg(test)]
+#[test]
+fn one_way_keeps_solver_contact_at_exact_arc_boundary() {
+    let config = ResolvedOneWayCollider::new(OneWayPlatform2D::default(), Vec2::ONE);
+    let normal = Vec2::new((1.0 - config.arc_cosine.powi(2)).sqrt(), config.arc_cosine);
+    let mut contacts = SolverContacts::new();
+    contacts.push(SolverContact { anchor1: Vec2::ZERO, anchor2: Vec2::ZERO, dist: 0.0, tangent_velocity: Vec2::ZERO, contact_id: [0] });
+    assert_eq!(config.contact_state(UNKNOWN, normal.dot(config.collider_up), &contacts, |_| 0.0, 1.0 / 60.0), (true, ALLOWED));
 }

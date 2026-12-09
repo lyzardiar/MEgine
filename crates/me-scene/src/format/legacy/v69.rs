@@ -1,4 +1,4 @@
-//! Frozen layouts for MSCENE69, both MSCENE70 writers, and MSCENE71.
+//! Frozen layouts for MSCENE69, both MSCENE70 writers, MSCENE71, and MSCENE72.
 use super::v57::{archived_scene, entity_array_reaches_root};
 use super::v62::decode_scene_layout;
 use crate::format::*;
@@ -26,6 +26,13 @@ raw_image_scene!(super::particle_v69::ParticleV69, ForceEntityV70, ForceSceneV70
 
 raw_image_scene!(super::particle_v71::ParticleV71, EntityV71, SceneV71, constant_force_2d: Option<ConstantForce2D>);
 
+raw_image_scene!(SerializedParticleSystem2D, EntityV72, SceneV72, constant_force_2d: Option<ConstantForce2D>, relative_joint_2d: Option<SerializedRelativeJoint2D>);
+
+pub(in crate::format) fn decode_bin_v72(payload: &[u8]) -> Result<SceneAsset, SceneFormatError> {
+    decode_scene_layout!(payload, 72, ArchivedSceneV72, SceneV72, navmesh_surface_3d, nav_agent_3d, ui_event_trigger, surface_effector_2d, ui_raw_image, constant_force_2d, relative_joint_2d);
+    Err(SceneFormatError::Binary("unrecognized MSCENE72 entity layout".into()))
+}
+
 pub(in crate::format) fn decode_bin_v71(payload: &[u8]) -> Result<SceneAsset, SceneFormatError> {
     decode_scene_layout!(payload, 71, ArchivedSceneV71, SceneV71, navmesh_surface_3d, nav_agent_3d, ui_event_trigger, surface_effector_2d, ui_raw_image, constant_force_2d);
     Err(SceneFormatError::Binary("unrecognized MSCENE71 entity layout".into()))
@@ -40,6 +47,27 @@ pub(in crate::format) fn decode_bin_v70(payload: &[u8]) -> Result<SceneAsset, Sc
     decode_scene_layout!(payload, 70, ArchivedForceSceneV70, ForceSceneV70, navmesh_surface_3d, nav_agent_3d, ui_event_trigger, surface_effector_2d, ui_raw_image, constant_force_2d);
     decode_scene_layout!(payload, 70, ArchivedRingSceneV70, RingSceneV70, navmesh_surface_3d, nav_agent_3d, ui_event_trigger, surface_effector_2d, ui_raw_image);
     Err(SceneFormatError::Binary("unrecognized MSCENE70 entity layout".into()))
+}
+
+#[test]
+fn platform_effector_preserves_mscene72_physics_fields() {
+    let collider = Collider2D { offset: [0.125, -0.25], ..Default::default() };
+    let force = ConstantForce2D { world_force: [2.0, 3.0], ..Default::default() };
+    let joint = SerializedRelativeJoint2D::default();
+    let particle = SerializedParticleSystem2D { prewarm: true, ..Default::default() };
+    let old = SceneV72 { schema_version: 72, entities: vec![EntityV72 { stable_id: 1,
+        name: "Platform".into(), collider_2d: Some(collider.clone()), constant_force_2d: Some(force),
+        relative_joint_2d: Some(joint.clone()), particle_system_2d: Some(particle.clone()), ..Default::default()
+    }], ..Default::default() };
+    let payload = rkyv::to_bytes::<rkyv::rancor::Error>(&old).unwrap();
+    let scene = decode_bin_v72(&payload).unwrap();
+    let entity = &scene.entities[0];
+    assert_eq!(entity.name, "Platform");
+    assert_eq!(entity.collider_2d, Some(collider));
+    assert_eq!(entity.constant_force_2d, Some(force));
+    assert_eq!(entity.relative_joint_2d, Some(joint));
+    assert_eq!(entity.particle_system_2d, Some(particle));
+    assert!(entity.one_way_platform_2d.is_none());
 }
 
 #[test]

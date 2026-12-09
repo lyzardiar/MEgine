@@ -242,6 +242,7 @@ pub(crate) fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState,
     super::relative_form::build(tree, &form, parent, entity);
     super::area_force::build(tree, &form, parent, entity);
     super::surface_effector::build(tree, &form, parent, entity);
+    super::platform_effector::build(tree, &form, parent, entity);
 }
 
 fn build_body(tree: &mut UiTree, form: &Form<'_>, parent: UiNodeId, rb: &RigidBody2D) {

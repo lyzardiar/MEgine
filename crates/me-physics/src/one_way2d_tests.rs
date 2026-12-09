@@ -343,3 +343,22 @@ fn one_way_hot_edit_wakes_sleeping_neighbor_and_reclassifies_latched_contact() {
     assert_eq!(run(&mut app, 1), [PhysicsEventKind::Enter]);
     assert!(!physics(&app).one_way_platform_has_active_hooks(platform));
 }
+
+#[test]
+fn one_way_preview_uses_published_chunk_bounds_and_disabled_config() {
+    let mut app = app([0.0; 2]);
+    let chunks = BTreeMap::from([([0, 0], -1.0), ([1, 0], 3.0)].map(|(coord, x)| (coord, TileColliderChunk2D {
+        revision: 1, shape: TileChunkCollisionShape2D::Rectangles(vec![([x, 0.0], [1.0, 0.2])]),
+    })));
+    let config = OneWayPlatform2D { enabled: false, local_up: [1.0, 0.0], surface_arc_deg: 90.0, ..Default::default() };
+    let platform = app.world.spawn((TilemapCollider2D { offset: [0.5, 0.25], ..Default::default() },
+        config, ComputedTileColliderChunks2D { chunks })).id();
+    assert!(run(&mut app, 1).is_empty());
+    let expected = (Vec2::new(1.5, 0.25), 0.0, Vec2::X, config);
+    assert_eq!(physics(&app).one_way_preview_2d(platform, None), Some(expected));
+    app.world.get_mut::<OneWayPlatform2D>(platform).unwrap().enabled = true;
+    app.world.get_mut::<TilemapCollider2D>(platform).unwrap().is_sensor = true;
+    assert_eq!(physics(&app).one_way_preview_2d(platform, None), Some(expected));
+    assert!(run(&mut app, 1).is_empty());
+    assert!(physics(&app).one_way_preview_2d(platform, None).is_none());
+}

@@ -56,7 +56,7 @@ fn surface_effector_archive_opens_frozen_scenes_and_preserves_source_and_meta() 
     assert_eq!(fs::read(&meta_path).unwrap(), meta_bytes);
     save_scene_ron(&source, &ron).unwrap();
     let saved = fs::read_to_string(&source).unwrap();
-    assert!(saved.contains("schema_version: 68"));
+    assert!(saved.contains(&format!("schema_version: {SCENE_SCHEMA_VERSION}")));
     assert!(!saved.contains("surface_effector_2d"));
     assert_eq!(load_scene_ron(&source).unwrap(), ron);
     assert_eq!(fs::read(&meta_path).unwrap(), meta_bytes);

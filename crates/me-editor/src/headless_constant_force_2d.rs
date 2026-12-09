@@ -10,6 +10,9 @@ mod surface;
 mod inspector;
 
 pub(crate) fn run_effectors_if_requested(args: &[OsString]) -> Option<Result<(), String>> {
+    if let Some(result) = surface::run_platform_if_requested(args) {
+        return Some(result.map_err(|error| format!("Platform Effector 2D verification failed: {error}")));
+    }
     if let Some(result) = surface::run_if_requested(args) {
         return Some(result.map_err(|error| format!("Surface Effector 2D verification failed: {error}")));
     }

@@ -1,6 +1,7 @@
 use crate::state::{EditorState, ViewportTab};
 use me_app::App;
 use me_project::{Project, Role, StartupReporter};
+use me_scene::platform_effector_2d_probe as platform;
 use me_scene::surface_effector_2d_probe::{self as probe, Host};
 use std::{ffi::OsString, path::{Path, PathBuf}};
 
@@ -10,20 +11,30 @@ mod capture;
 pub(crate) fn run_if_requested(args: &[OsString]) -> Option<Result<(), String>> {
     // The fixed-step parser also claims the project flag shared by both commands.
     capture::capture_if_requested(args).map(|result| result.map_err(|error| format!("SFE-10 capture: {error}")))
-        .or_else(|| probe::arguments(args).map(|options| options.and_then(|(output, project)| run(&output, &project))))
+        .or_else(|| probe::arguments(args).map(|options| options.and_then(|(output, project)| run(&output, &project, None))))
 }
 
-fn run(output: &Path, root: &Path) -> Result<(), String> {
+pub(super) fn run_platform_if_requested(args: &[OsString]) -> Option<Result<(), String>> {
+    platform::arguments(args).map(|options| options.and_then(|options| run(&options.output, &options.project, Some(&options))))
+}
+
+fn run(output: &Path, root: &Path, verification: Option<&platform::Options>) -> Result<(), String> {
     me_base::init_telemetry(true);
     let project = Project::open(root).map_err(|error| error.to_string())?;
     let scene = project.scene(None, Role::Editor, true).map_err(|error| error.to_string())?;
     if !scene.relative.file_name().is_some_and(|name| name.to_string_lossy().ends_with(".mscene.ron")) {
         return Err("Editor startup scene must be an authored .mscene.ron".into());
     }
+    if let Some(archive) = verification.and_then(|options| options.archive) {
+        archive.validate_source(true, &std::fs::read(&scene.absolute).map_err(|error| error.to_string())?)?;
+    }
     let mut reporter = StartupReporter::new(None, Role::Editor, root, None).map_err(|error| error.to_string())?;
     reporter.acquire_project_activity(&project.root).map_err(|error| error.to_string())?;
     let mut host = EditorGame { state: EditorState::for_project(project.root, project.assets), app: crate::build_editor_app(true), scene: scene.absolute };
-    let result = probe::run(&mut host, output);
+    let result = match verification {
+        Some(options) => platform::run(&mut host, options, "editor"),
+        None => probe::run(&mut host, output),
+    };
     host.stop();
     result
 }
