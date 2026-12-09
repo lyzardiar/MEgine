@@ -104,7 +104,7 @@ impl Fixture {
 
     fn action(&mut self, action: &str) {
         assert!(call_canvas_action(&mut self.world, self.a, action, self.b, 1), "{action}");
-        let logs = self.world.non_send_resource_mut::<ScriptHost>().drain_logs();
+        let logs = self.world.non_send_mut::<ScriptHost>().drain_logs();
         if action == "abort" {
             assert_eq!(logs.len(), 1, "{logs:?}");
             assert!(format!("{:?}", logs[0]).contains("CSO-10 rollback"), "{logs:?}");
@@ -221,8 +221,8 @@ fn replay_cases(module: &Module) -> String {
                 let cyclic = child(&mut f.world, cycle, "Cyclic", 0, empty);
                 f.world.entity_mut(cycle).insert(ParentEntity(cyclic));
                 let parent = f.world.get::<ParentEntity>(f.old).unwrap().0;
-                assert!(f.world.despawn(f.old));
-                let replacement = child(&mut f.world, parent, "Replacement", 7, rect(0.0, 0.0, 0.0, 0.0));
+                let next_generation = f.world.try_despawn_no_free(f.old).unwrap();
+                let replacement = f.world.spawn_at(next_generation, (LocalTransform::default(), ParentEntity(parent), SceneName("Replacement".into()), SiblingIndex(7), empty)).unwrap().id();
                 assert_eq!(replacement.index(), f.old.index());
                 assert_ne!(replacement, f.old);
                 f.action("invalid"); f.keys([b, c, a, replacement], [0, 1, 2, 7]);
@@ -305,4 +305,14 @@ fn main() {}
 
 #[cfg(target_arch = "wasm32")]
 #[wasm_bindgen::prelude::wasm_bindgen]
-pub fn replay_canvas_sibling_order(module: Module) -> String { replay_cases(&module) }
+extern "C" {
+    #[wasm_bindgen(js_namespace = console, js_name = error)]
+    fn report_panic(message: &str);
+}
+
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen::prelude::wasm_bindgen]
+pub fn replay_canvas_sibling_order(module: Module) -> String {
+    std::panic::set_hook(Box::new(|panic| report_panic(&panic.to_string())));
+    replay_cases(&module)
+}

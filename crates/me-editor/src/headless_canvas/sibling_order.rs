@@ -1,5 +1,5 @@
 use super::{Verification, VerifyResult};
-use me_ecs::{Entity, Mut, ParentEntity, SiblingIndex};
+use me_ecs::{Mut, ParentEntity, SiblingIndex};
 use me_platform::MouseButton::Left;
 use me_scene::{SceneOp, TransactionBatch, TransactionLog};
 use me_ui::UiRect;
@@ -59,7 +59,7 @@ fn verify(root: &Path) -> VerifyResult {
     assert!(editor.state.is_playing);
     let [a, b] = ["A", "B"].map(|name| editor.entity(name));
     assert!(me_script::call_canvas_action(&mut editor.app.world, a, "initial", b, 0));
-    assert!(editor.app.world.non_send_resource_mut::<me_script::ScriptHost>().drain_logs().is_empty());
+    assert!(editor.app.world.non_send_mut::<me_script::ScriptHost>().drain_logs().is_empty());
     let release = editor.state.route_game_pointer(&mut editor.app, SLOT, Some(POINT), PointerAction::Release(Left));
     assert!(release.click.is_none());
     let world = &editor.app.world;
