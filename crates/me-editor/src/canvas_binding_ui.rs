@@ -1,10 +1,10 @@
 //! Inspector and Hierarchy controls for Canvas projection and camera references.
 
 use crate::canvas_ops::{edit_components, order_key};
-use crate::insp_widgets::{compact_inspector_section, inspector_available_width, picker_field, prop_row};
-use crate::inspector_2d::{action, field, label, number, pair, picker};
+use crate::insp_widgets::{checkbox_box, compact_inspector_section, field_box, inspector_available_width, picker_field, prop_row};
+use crate::inspector_2d::{action, field, label, number, pair};
 use crate::kit;
-use crate::menu_engine::{item, MenuEntry};
+use crate::menu_engine::{item, item_ex, MenuEntry};
 use crate::state::{EditorState, FocusPanel, OpenMenu};
 use crate::theme_ext::pk;
 use me_app::App;
@@ -12,7 +12,7 @@ use me_ecs::{Entity, ParentEntity, World};
 use me_render::{Camera3D, ExtractedScene};
 use me_scene::transaction::CanvasComponentEdit as Edit;
 use me_scene::{CanvasRenderMode as Mode, RectTransform, RuntimeCanvasCameraBinding as Binding, SceneName, UiCanvas};
-use me_ui::{FontKind, UiNodeId, UiStyle, UiTree, WidgetKind};
+use me_ui::{FlexDir, FontKind, UiNodeId, UiStyle, UiTree, WidgetKind};
 use me_ui_bridge::{CanvasIssue, CanvasRuntime};
 
 const MODES: [(Mode, &str); 3] = [
@@ -20,6 +20,48 @@ const MODES: [(Mode, &str); 3] = [
     (Mode::ScreenSpaceCamera, "Screen Space - Camera"),
     (Mode::WorldSpace, "World Space"),
 ];
+
+mod input;
+#[cfg(test)]
+mod tests;
+pub(crate) use input::{command, key, owns_picker, reconcile_focus, tab_control};
+pub(crate) const MODE_PICKER: &str = "CanvasRenderModePickBtn";
+pub(crate) const PIXEL_TOGGLE: &str = "CanvasPixelPerfectToggle";
+pub(crate) const PIXEL_ROW: &str = "CanvasPixelPerfectToggle_Row";
+
+pub(crate) fn pixel_perfect(tree: &mut UiTree, body: UiNodeId, canvas: UiCanvas) {
+    if canvas.render_mode == Mode::WorldSpace {
+        let width = inspector_available_width(tree, body) - 32.0;
+        wrapped_label(tree, body, "CanvasPixelPerfectWorldHint", "Pixel Perfect is not applied in World Space.", pk::MUTED, width);
+    } else {
+        let row = prop_row(tree, body, PIXEL_ROW, "Pixel Perfect");
+        let caption = tree.get(row).unwrap().children[0];
+        let style = &mut tree.get_mut(caption).unwrap().style;
+        style.width = Some(style.width.unwrap_or_default().max(kit::measure("Pixel Perfect", 12.0, FontKind::Sans) + 2.0));
+        let checkbox = checkbox_box(tree, PIXEL_TOGGLE, canvas.pixel_perfect);
+        tree.add_child(row, checkbox);
+    }
+}
+
+fn projection_picker(tree: &mut UiTree, state: &EditorState, body: UiNodeId, row: UiNodeId, id: &str, lead: Option<(char, [f32; 4])>, value: &str) {
+    let open = state.open_menu == OpenMenu::CanvasPicker && state.canvas_picker.as_deref() == Some(id);
+    let narrow = inspector_available_width(tree, body) < 260.0;
+    let text_width = inspector_available_width(tree, body) - 58.0 - if lead.is_some() { 19.0 } else { 0.0 };
+    let control = if narrow && kit::measure(value, 12.0, FontKind::Sans) > text_width {
+        let control = field_box(tree, id, open || state.hovered == id);
+        let text = tree.spawn(format!("{id}::caption"), WidgetKind::Panel, UiStyle { direction: FlexDir::Column, flex_grow: 1.0, width: Some(0.0), ..Default::default() });
+        wrapped_label_size(tree, text, &format!("{id}::lbl"), value, pk::HI, text_width.max(12.0), 12.0);
+        let height = 6.0 + 18.0 * tree.get(text).unwrap().children.len() as f32;
+        if let Some((glyph, color)) = lead { let icon = kit::icon(tree, format!("{id}::ic"), glyph, 13.0, color); tree.add_child(control, icon); }
+        tree.add_child(control, text);
+        let chevron = kit::icon(tree, format!("{id}::chev"), me_ui::icons::lucide::CHEVRON_DOWN, 11.5, pk::MUTED);
+        tree.add_child(control, chevron);
+        tree.get_mut(row).unwrap().style.height = Some(height);
+        tree.get_mut(control).unwrap().style.height = Some(height);
+        control
+    } else { picker_field(tree, state, id, lead, value, open) };
+    tree.add_child(row, control);
+}
 
 pub(crate) fn presented(world: &World) -> Option<Entity> {
     world.resource::<ExtractedScene>().active_camera
@@ -73,7 +115,8 @@ pub(crate) fn build_canvas(tree: &mut UiTree, app: &App, state: &EditorState, bo
     let mode = canvas.render_mode;
     let narrow = inspector_available_width(tree, body) < 260.0;
     let label_mode = MODES.iter().find(|&&(value, _)| value == mode).unwrap().1;
-    picker(tree, state, body, "CanvasRenderModePickBtn", "Render Mode", label_mode);
+    let row = property_row(tree, body, "CanvasRenderModePickBtnRow", "Render Mode");
+    projection_picker(tree, state, body, row, MODE_PICKER, None, label_mode);
     if mode == Mode::ScreenSpaceOverlay { return; }
 
     let reason = issue(world, entity);
@@ -89,14 +132,12 @@ pub(crate) fn build_canvas(tree: &mut UiTree, app: &App, state: &EditorState, bo
     let title = if camera { "Render Camera" } else { "Event Camera" };
     let id = "CanvasCameraPickBtn";
     let row = property_row(tree, body, "CanvasCameraPickBtnRow", title);
-    let open = state.open_menu == OpenMenu::CanvasPicker && state.canvas_picker.as_deref() == Some(id);
     let lead = match reason {
         Some(CanvasIssue::CameraMissing) => Some((me_ui::icons::lucide::CIRCLE_X, pk::ERR)),
         Some(_) => Some((me_ui::icons::lucide::VIDEO, pk::WARN)),
         None => None,
     };
-    let control = picker_field(tree, state, id, lead, &caption, open);
-    tree.add_child(row, control);
+    projection_picker(tree, state, body, row, id, lead, &caption);
     if binding != Binding::Unassigned {
         let buttons = if narrow {
             let row = kit::row(tree, "CanvasCameraActions", 24.0, 5.0, [0.0; 2]);
@@ -117,7 +158,7 @@ pub(crate) fn build_canvas(tree: &mut UiTree, app: &App, state: &EditorState, bo
 
     let Some(reason) = reason else {
         if let Some(camera) = active {
-            label(tree, body, "CanvasStatusBanner::label", &format!("Rendering via {}", entity_name(world, camera)), pk::OK);
+            wrapped_label(tree, body, "CanvasStatusBanner::label", &format!("Rendering via {}", entity_name(world, camera)), pk::OK, inspector_available_width(tree, body) - 32.0);
         }
         return;
     };
@@ -127,7 +168,7 @@ pub(crate) fn build_canvas(tree: &mut UiTree, app: &App, state: &EditorState, bo
     let (message, fix) = match reason {
         CanvasIssue::CameraRequired | CanvasIssue::CameraMissing | CanvasIssue::CameraNotPresented =>
             ("Assign the presenting camera.", active.map(|_| ("CanvasBindActiveCamBtn", "Bind Active Camera"))),
-        CanvasIssue::NoPresentedSceneCamera => ("Game needs a scene camera.", Some(("GameCreateCam2DBtn", "Create 2D Camera"))),
+        CanvasIssue::NoPresentedSceneCamera => ("Game needs a scene camera.", Some(("CanvasCreateCam2DBtn", "Create 2D Camera"))),
         CanvasIssue::CameraInactive => ("Enable the camera and its parents.", None),
         CanvasIssue::CameraComponentMissing => ("Add a Camera component.", None),
         CanvasIssue::InvalidPlaneDistance => ("Use a distance inside the clip range.", Some(("CanvasClampPlaneBtn", "Fit Plane Distance"))),
@@ -208,7 +249,10 @@ fn hierarchy_key(world: &World, entity: Entity) -> Vec<(u32, usize, u32)> {
 
 pub(crate) fn picker_entries(state: &EditorState, app: &App, picker: &str) -> Option<Vec<MenuEntry>> {
     match picker {
-        "CanvasRenderModePickBtn" => Some(MODES.iter().enumerate().map(|(i, (_, name))| item(format!("CanvasPick_{picker}_{i}"), None, *name, "")).collect()),
+        MODE_PICKER => {
+            let mode = state.inspected_entity().and_then(|entity| app.world.get::<UiCanvas>(entity)).map(|canvas| canvas.render_mode);
+            Some(MODES.iter().enumerate().map(|(i, (value, name))| item_ex(format!("CanvasPick_{picker}_{i}"), None, *name, "", true, Some(*value) == mode)).collect())
+        }
         "CanvasCameraPickBtn" => {
             let world = &app.world;
             let camera_mode = state.inspected_entity().and_then(|e| world.get::<UiCanvas>(e)).is_some_and(|c| c.render_mode == Mode::ScreenSpaceCamera);
@@ -246,6 +290,7 @@ pub(crate) fn bind_camera(state: &mut EditorState, app: &mut App, canvas: Entity
 
 pub(crate) fn handle_command(name: &str, state: &mut EditorState, app: &mut App, entity: Entity) -> bool {
     match name {
+        "CanvasCreateCam2DBtn" => state.create_canvas_object(app, "MainCamera2D", None, None, None),
         "CanvasClearCameraBtn" => bind_camera(state, app, entity, None),
         "CanvasBindActiveCamBtn" => { if let Some(camera) = presented(&app.world) { bind_camera(state, app, entity, Some(camera)); } }
         "CanvasPingCameraBtn" => {
@@ -297,7 +342,9 @@ pub(crate) fn apply_picker(state: &mut EditorState, app: &mut App, entity: Entit
             if value == "none" { bind_camera(state, app, entity, None); }
             else if let Ok(bits) = value.parse() && let Some(camera) = Entity::try_from_bits(bits) { bind_camera(state, app, entity, Some(camera)); }
         }
-        "CanvasRenderModePickBtn" => {
+        MODE_PICKER => {
+            state.focus_panel = FocusPanel::Inspector;
+            state.canvas_controls.focus = Some(MODE_PICKER.into());
             if let Some(&mode) = value.parse::<usize>().ok().and_then(|i| MODES.get(i)).map(|(mode, _)| mode)
                 && let Some(mut canvas) = app.world.get::<UiCanvas>(entity).copied() && canvas.render_mode != mode
             {

@@ -37,11 +37,12 @@ pub(crate) fn build_live_editor_ui_tree(app: &mut App, state: &EditorState, widt
 pub(crate) fn layout_inspector_focus(app: &mut App, state: &mut EditorState, mut build: impl FnMut(&mut App, &EditorState) -> UiTree) -> UiTree {
     crate::inspector_virtual_camera_2d::sync_preview_focus(app, state);
     let tree = build(app, state);
+    let canvas_focus = crate::canvas_binding_ui::reconcile_focus(state);
     let stop_focus = std::mem::take(&mut state.skin2d.stop_focus_first)
         && state.focus_panel == crate::state::FocusPanel::Inspector && state.canvas_controls.focus.is_none()
         && crate::inspector_2d_actions::tab_field(state, app, false);
     let mixer_focus = crate::audio_mixer_input::reveal_focus(&tree, state);
-    if mixer_focus || crate::inspector_virtual_camera_2d::reveal_focus(&tree, state) || stop_focus
+    if canvas_focus || mixer_focus || crate::inspector_virtual_camera_2d::reveal_focus(&tree, state) || stop_focus
         || crate::inspector_skin2d::scroll_to_issue(&tree, state) { build(app, state) } else { tree }
 }
 
@@ -166,7 +167,7 @@ fn build_workspace(app: &mut App, state: &EditorState, width: f32, height: f32, 
             if !settings && matches!(node.kind, WidgetKind::Button { .. }) && crate::inspector_event_trigger::tab_control(&node.name) { return Some((node.name.clone(), node.computed_rect)); }
             if !settings && !node.style.hit_test_transparent && crate::inspector_virtual_list::input::is_field(&node.name) { return Some((node.name.clone(), node.computed_rect)); }
             if !settings && (node.name == crate::canvas_layout_actions::aspect::PICK || crate::inspector_tilemap::tab_control(&node.name) && !node.style.hit_test_transparent) && matches!(node.kind, WidgetKind::Button { .. }) { return Some((node.name.clone(), node.computed_rect)); }
-            if !settings && matches!(node.kind, WidgetKind::Button { .. }) && (canvas::is_field(&node.name) || canvas::is_check(&node.name) || crate::inspector_2d::text_overflow::tab_control(&node.name) || crate::inspector_image_fill_actions::is_control(&node.name) || crate::inspector_graphic_effects::tab_control(state, &node.name) || crate::inspector_panel::trail::tab_control(state, &node.name) || crate::inspector_standard_control_actions::is_scrollbar_control(&node.name) || crate::inspector_canvas_sprite_swap::tab_control(&node.name)) {
+            if !settings && matches!(node.kind, WidgetKind::Button { .. }) && (crate::canvas_binding_ui::tab_control(&node.name) || canvas::is_field(&node.name) || canvas::is_check(&node.name) || crate::inspector_2d::text_overflow::tab_control(&node.name) || crate::inspector_image_fill_actions::is_control(&node.name) || crate::inspector_graphic_effects::tab_control(state, &node.name) || crate::inspector_panel::trail::tab_control(state, &node.name) || crate::inspector_standard_control_actions::is_scrollbar_control(&node.name) || crate::inspector_canvas_sprite_swap::tab_control(&node.name)) {
                 return Some((node.name.clone(), node.computed_rect));
             }
             if !settings && matches!(node.kind, WidgetKind::Button { .. }) && crate::inspector_skin2d::swap::tab_control(&node.name) {
@@ -191,7 +192,7 @@ fn build_workspace(app: &mut App, state: &EditorState, width: f32, height: f32, 
     drop(tab_order);
     if state.focus_panel == crate::state::FocusPanel::Inspector
         && let Some(id) = state.canvas_controls.focus.as_deref()
-        && (matches!(id, "Fold_UiScrollbar" | "Menu_UiScrollbar") || crate::inspector_2d::text_overflow::tab_control(id) || crate::inspector_event_trigger::tab_control(id)) {
+        && (crate::canvas_binding_ui::tab_control(id) || matches!(id, "Fold_UiScrollbar" | "Menu_UiScrollbar") || crate::inspector_2d::text_overflow::tab_control(id) || crate::inspector_event_trigger::tab_control(id)) {
         crate::inspector_canvas_controls::highlight_check(&mut tree, state, id);
     }
     if let (Some(c), Some(b)) = (find_rect(&tree, "InspectorContent"), find_rect(&tree, "InspectorBody")) {
