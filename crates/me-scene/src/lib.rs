@@ -186,5 +186,6 @@ impl Plugin for SceneParticlePlugin3D {
 pub mod trail_evidence;
 pub mod trail_legacy_evidence;
 pub mod particle_collision_evidence;
+pub mod particle_prewarm_evidence;
 pub mod particle_subemitter_evidence;
 pub mod toggle_group;

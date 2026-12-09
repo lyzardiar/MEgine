@@ -31,6 +31,7 @@ pub struct ParticleRuntime2D {
     simulation: ParticleSimulation2D,
     reported: HashMap<u64, ParticleDiagnostic2D>,
     budget_reported: HashMap<u64, u64>,
+    prewarm_reported: HashMap<u64, u64>,
 }
 
 impl ParticleRuntime2D {
@@ -51,7 +52,13 @@ impl ParticleRuntime2D {
         let simulation = &self.simulation;
         self.budget_reported.retain(|key, generation| simulation.emitter(*key).and_then(|emitter| emitter.session_generation) == Some(*generation));
         self.reported.retain(|key, _| simulation.emitter(*key).is_some_and(|emitter| emitter.diagnostic.is_some()));
+        self.prewarm_reported.retain(|key, generation| simulation.emitter(*key).and_then(|emitter| emitter.session_generation) == Some(*generation));
         for emitter in simulation.emitters() {
+            if let (Some(duration_steps), Some(generation)) = (emitter.prewarm_clipped_from, emitter.session_generation)
+                && self.prewarm_reported.insert(emitter.key, generation) != Some(generation) {
+                tracing::warn!(entity = emitter.key, generation, duration_steps, prewarm_steps = emitter.prewarm_steps,
+                    fixed_dt = simulation.fixed_dt(), "ParticleSystem2D prewarm clipped");
+            }
             if emitter.diagnostic == Some(&ParticleDiagnostic2D::CollisionBudgetExhausted) {
                 if let Some(generation) = emitter.session_generation && self.budget_reported.insert(emitter.key, generation) != Some(generation) {
                     tracing::warn!(entity = emitter.key, diagnostic = %ParticleDiagnostic2D::CollisionBudgetExhausted, "ParticleSystem2D");
@@ -72,7 +79,7 @@ impl ParticleRuntime2D {
 pub fn initialize_particle_simulation_2d(world: &mut World) -> Result<(), InvalidParticleFixedStep2D> {
     reset_particle_simulation_2d(world);
     let simulation = ParticleSimulation2D::new(world.resource::<Time>().fixed_step_seconds())?;
-    world.insert_resource(ParticleRuntime2D { simulation, reported: HashMap::new(), budget_reported: HashMap::new() });
+    world.insert_resource(ParticleRuntime2D { simulation, reported: HashMap::new(), budget_reported: HashMap::new(), prewarm_reported: HashMap::new() });
     sync_particle_simulation_2d(world);
     Ok(())
 }
