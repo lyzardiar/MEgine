@@ -27,3 +27,23 @@
 - Player 辅助对照：用冻结 CLI 对临时 `disabled-project` 执行 `crew-build -- <me-cli.exe> build tmp/docs-artifacts/task_a7a77bce/disabled-project --target windows --out tmp/docs-artifacts/task_a7a77bce/disabled-cooked`，退出 0；包内 Player SHA-256 与冻结程序一致。冻结 Player 分别对原 Cook 与禁用组件的 Cook 执行 `--headless-capture <png> --frames 0 --width 944 --height 530`，均退出 0，`player-frame.png`／`player-disabled.png` 的 RGBA 差异像素数 0。但两端均报告 `draws=0`，且更改的是组件 enabled 而不是 Scene overlay，故不能作为 SFE-10 Player 有可见场景的 overlay 同态对照通过证据。
 
 **SFE-10 验收门禁未通过：** 尚缺可见场景、只切 Scene overlay 的 Editor Game／Player 同态 RGBA 基线和完整方向状态原帧。复现上述抓帧命令及查看 `player-disabled.log` 可见无绘制。请制作人安排补齐可见夹具及 overlay 对照探针；不能据空白帧放行。原帧和日志均在 `tmp/docs-artifacts/task_a7a77bce/`。
+
+## 5ce493a 返工复验
+
+最新主干 `5ce493a5a7f0e5371bb3aaeba19c952619beb489`；本工作树 `88ce171fbc67165ca5419608df9dc04665fd4219` 的 Cargo 清单、锁文件、crates、夹具及比较脚本与该主干一致。现有候选不含抓帧探针，使用共享缓存执行 `crew-build -- cargo build --release -p me-editor -p me-player -p me-cli --message-format=short`，退出 0，日志 `tmp/docs-artifacts/task_a7a77bce/retest-5ce493a/build.log`。冻结 `G:/work/github/MEgine/tmp/shared-release-candidates/5ce493a/task_a7a77bce/`，`candidate.json` SHA-256 `815d960f70064b70f9daa8f96a5bf2adb94ca1f9b3522e4f6f9b1a6d23e74b2b`，Windows x64 Release 默认特性：
+
+- Editor `502698c3742ce9e1baaefe387d3e0d8824cffc8e28aae9bcad3c142815b6fe42`
+- Player `b288d7f314c8a22e2b7986992e3e26cff2813d7e3e4c49c381ed48e38ddd1725`
+- CLI `b2ee13d396fc8f73848e78c8604d495d5d8cbff4f4e64ce8cf8b853564220e53`
+
+本节证据根 `tmp/docs-artifacts/task_a7a77bce/retest-5ce493a/`；`<candidate>` 指上述冻结目录。
+
+- 生产 Cook：`crew-build -- python scripts/verify-surface-effector-2d-overlay.py --editor <candidate>/me-editor.exe --cli <candidate>/me-cli.exe --out <证据根>/overlay`；Cook 子命令退出 0，生成 `overlay/cooked/assets/scenes/Main.mscene.bin`，SHA-256 `fea91a10507e91d834b934b186fa5106d799f94a3eafe3265e930c7172991e93`；打包 Player 指纹与候选一致。完整命令和各退出码见 `overlay/report.json`。
+- SFE-01～07：冻结 Editor `--nographics --verify-surface-effector-2d <证据根>/editor.json --surface-effector-project assets/physics-2d-surface-effector`、冻结 Player 同参数输出 `player.json` 并指定 `overlay/cooked`，各退出 0。`python scripts/verify-surface-effector-2d.py --editor <证据根>/editor.json --player <证据根>/player.json` 退出 0，两端各 26 个变体的独立真值及逐固定步比较通过，日志 `compare.log`。
+- SFE-08：共享 target 下 `crew-build -- cargo test -q -p me-physics surface_effector --message-format=short`，退出 0，11 通过，日志 `physics-test.log`。测试运行当前源码；不是冻结程序内置测试。
+- SFE-09 归档：共享 target 下 `crew-build -- cargo --config 'profile.dev.package.me-physics.debug=1' --config 'profile.dev.package.me-script.debug=1' --config 'profile.dev.package.me-anim.debug=1' test -q -p me-scene --lib surface_effector_archive --message-format=short`，退出 0，4 通过，日志 `scene-test.log`。测试运行当前源码。新档生产 Cook 和两端正向轨迹见上；旧档双端实跑及事件原版比较未单独完成。
+- SFE-10 Player：生产 Player 对同一 Cook 场景分别抓帧，均退出 0；两帧有 2 个 world batch、24 个 quad、2184 个非背景像素，RGBA 差异像素 0、最大通道差 0，固定步及新增事件均为 0。原帧与细节见 `overlay/player-overlay-{on,off}.png` 和 `overlay/report.json`。
+- **SFE-10 Editor 失败**：上面的 overlay 脚本退出 1。首个失败为 `me-editor.exe --nographics --capture-surface-effector-2d <证据根>/overlay --surface-effector-project assets/physics-2d-surface-effector` 退出 1，输出 `Surface Effector 2D verification failed: unexpected surface effector argument "--capture-surface-effector-2d"`，见 `overlay/editor.log`。`crates/me-editor/src/headless_surface_effector_2d.rs:11` 先调用 `probe::arguments`，其对共享 `--surface-effector-project` 提前触发并拒绝抓帧参数，抓帧分支未执行。需修复入口后在同源候选重跑脚本；Editor Game 对照和 Scene 方向状态尚未取得，不能放行 SFE-10 或视觉单。
+
+- SFE-09／10 编辑器源码测试：`crew-build -- cargo --config 'profile.dev.package.me-physics.debug=1' --config 'profile.dev.package.me-script.debug=1' --config 'profile.dev.package.me-anim.debug=1' test -q -p me-editor surface_effector_ --message-format=short`，退出 0，3 通过，日志 `editor-test.log`；覆盖事务、Play／Stop 和预览树断言，不替代像素对照。
+- 同候选 Inspector：`<candidate>/me-editor.exe --capture-editor <证据根>/inspector.png --mscene assets/physics-2d-surface-effector/assets/scenes/Main.mscene.ron --select Platform`，退出 0，SHA-256 `1f1f34ddfbcf1836280a248801cf02c42be147fe50ab3f2f4dd8bf6cb84900b8`，日志 `inspector.log`。方向状态需待抓帧入口修复。
