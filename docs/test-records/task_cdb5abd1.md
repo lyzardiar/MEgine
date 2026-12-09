@@ -13,7 +13,8 @@
 - `node --check crates/me-script/src/host_api.js` 退出 0。用 Node 的 `new Function` 解析回放 JS 对象表达式，退出 0。
 - 以 Node 执行共享 `host_api.js` 工厂，连接记录调用参数的替身宿主。5 个调用验证了 `ME` 和 `ctx` 的令牌、坐标转发、结果冻结及非法数组回退，退出 0。
 - `rustfmt --edition 2024 --config skip_children=true --emit stdout crates/me-script/src/canvas_coordinates.rs crates/me-ui-bridge/tests/canvas_script_coordinates.rs` 退出 0。命令只解析，未改写文件。
-- `cargo check -p me-ui-bridge --message-format=short` 和 `cargo test -q -p me-ui-bridge --test canvas_script_coordinates` 已提交受管队列。末次检查时两个任务仍在等待共享构建队列，尚无输出或退出码。
+- `cargo check -p me-ui-bridge --message-format=short` 退出 0，编译用时 1 分 22 秒。报告 `canvas_virtual_list_script.rs:2` 的既有未使用导入警告。
+- `cargo test -q -p me-ui-bridge --test canvas_script_coordinates` 首轮编译完成，回放退出 1。第 0 阶段的提交标记保持为 `0.0`，排查确认夹具使用了 `onClick`，而宿主派发 `onCanvasClick`。已修正夹具并按同一命令提交复测。末次检查时复测仍在等待共享构建队列，尚无退出码。
 
 ## 复测入口
 

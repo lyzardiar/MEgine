@@ -1,5 +1,5 @@
 {
-    onClick(ctx, phase) {
+    onCanvasClick(ctx, phase) {
         const tier = Math.floor(phase / 100);
         const step = phase % 100;
         const samples = [
