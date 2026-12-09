@@ -25,7 +25,7 @@ fn app() -> App {
 
 fn config() -> ParticleSystem2D {
     ParticleSystem2D { rate_per_second: 0.0, seed: ParticleSeed::Fixed(7), max_particles: 8,
-        shape: ParticleShape::Box { half_extents: [1.0; 2] }, start_speed: [0.0; 2], lifetime: [1.0; 2],
+        shape: ParticleShape::Box { half_extents: [1.0; 2] }, start_speed: [0.0; 2], lifetime: [4.0 * DT; 2],
         ..Default::default() }
 }
 
@@ -142,7 +142,7 @@ fn pse_04_author_order_and_no_script_baseline() {
 fn pse_05_startup_restart_and_play_generation() {
     for policy in [ParticleSeed::Fixed(7), ParticleSeed::RandomOnPlay] {
         let mut app = app();
-        let target = spawn(&mut app, ParticleSystem2D { seed: policy, play_on_awake: false, ..config() }, 0);
+        let target = spawn(&mut app, ParticleSystem2D { seed: policy, play_on_awake: policy == ParticleSeed::Fixed(7), ..config() }, 0);
         let seeds = Arc::new(AtomicU32::new(7));
         let install_seed_source = |app: &mut App| {
             let seeds = seeds.clone();
@@ -210,7 +210,16 @@ fn pse_06_zero_step_disable_parent_remove_and_despawn() {
             "disable" => app.world.get_mut::<ParticleSystem2D>(target).unwrap().enabled = true,
             "parent" => app.world.get_mut::<SceneActive>(parent).unwrap().0 = true,
             "remove" => { app.world.entity_mut(target).insert(config()); }
-            "despawn" => { target = spawn(&mut app, config(), 1); assert_eq!(old.index(), target.index()); }
+            "despawn" => {
+                // Bevy batches freed IDs before returning them to the allocator.
+                let placeholders: Vec<_> = (0..256).map(|_| app.world.spawn_empty().id()).collect();
+                for placeholder in placeholders { app.world.despawn(placeholder); }
+                target = (0..256).map(|_| app.world.spawn_empty().id()).find(|entity| entity.index() == old.index())
+                    .expect("allocator reused the deleted emitter index");
+                app.world.entity_mut(target).insert((config(), HierarchyOrder(1), WorldTransform::IDENTITY));
+                assert_ne!(target, old);
+                assert_eq!(check_particle_script_emit_2d(&app.world, old, 0), Err(ResultCode::TargetMissing));
+            }
             _ => unreachable!(),
         }
         assert!(!commit_particle_script_emit_2d(&mut app.world, old, stale, 1));
