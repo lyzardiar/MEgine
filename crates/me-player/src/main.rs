@@ -40,6 +40,7 @@ mod physics_2d_mvp_report;
 mod rigidbody_2d_interpolation_report;
 mod composite_collider_replay;
 mod particle_noise_replay;
+mod particle_script_emit_replay;
 mod particles_3d_report;
 mod polygon_collider_replay;
 #[path = "../../me-editor/src/edge_collider_2d_verification_args.rs"]
@@ -497,6 +498,9 @@ fn write_png(path: &Path, rgba: &[u8], width: u32, height: u32) -> Result<(), St
 
 fn run() -> me_project::Result<()> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
+    if let Some(result) = particle_script_emit_replay::run_if_requested(&args) {
+        return result.map_err(|error| ProjectError::new("ParticleScriptEmit2DVerificationFailed", error));
+    }
     if let Some(result) = scene_switch::additive_verification::run_if_requested(&args) {
         return result.map_err(|error| ProjectError::new("AdditiveSceneVerificationFailed", error.to_string()));
     }

@@ -85,6 +85,7 @@ mod headless_joints_3d;
 mod headless_prefab_overrides;
 mod headless_particles_2d;
 mod headless_particles_2d_flipbook;
+mod headless_particles_2d_script_emit;
 mod headless_particles_3d;
 mod particle_prefab;
 mod headless_platformer_sample;
@@ -720,6 +721,10 @@ impl NativeEditorRunner {
 
 fn main() {
     let args_os: Vec<_> = std::env::args_os().skip(1).collect();
+    if let Some(result) = headless_particles_2d_script_emit::run_if_requested(&args_os) {
+        if let Err(error) = result { eprintln!("ParticleScriptEmit2DVerificationFailed: {error}"); std::process::exit(1); }
+        return;
+    }
     if let Some(result) = play_scene_switch::verify_additive::run_if_requested(&args_os) {
         if let Err(error) = result { eprintln!("AdditiveSceneVerificationFailed: {error}"); std::process::exit(1); }
         return;
@@ -831,13 +836,7 @@ fn main() {
         }
         return;
     }
-    if let Some(result) = headless_particles_2d::run_if_requested(&args).or_else(|| headless_particles_2d_flipbook::run_if_requested(&args)) {
-        if let Err(error) = result {
-            eprintln!("2D particle verification failed: {error}");
-            std::process::exit(1);
-        }
-        return;
-    }
+    if headless_particles_2d::run_cli(&args) { return; }
     if let Some(result) = headless_particles_3d::run_if_requested(&args) {
         if let Err(error) = result {
             eprintln!("3D particle verification failed: {error}");

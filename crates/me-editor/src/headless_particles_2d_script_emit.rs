@@ -3,9 +3,10 @@ mod shared;
 
 use crate::state::{EditorLayout, EditorState};
 use me_app::App;
+use std::ffi::OsString;
 use std::path::Path;
 
-pub(crate) fn run_if_requested(args: &[String]) -> Option<Result<(), String>> {
+pub(crate) fn run_if_requested(args: &[OsString]) -> Option<Result<(), String>> {
     shared::dispatch(args, |project, output| shared::run("Editor", project, output, open, start, stop))
 }
 
