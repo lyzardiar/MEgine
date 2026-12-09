@@ -164,3 +164,46 @@ Android 首次默认环境构建退出 4：`AndroidJdkMissing`；配置 Android 
 - **`a3f0043` Android 启动通过。** 作业 `82408-55391-09f62321-bb00-4183-a534-77ca69a6dfbf` 终态 `succeeded`、退出 0，见 `a3f0043/android-release-fixtures.log`。`a3f0043/android-release-retest/static-navigation-3d-debug.apk` 实物 SHA-256 `64a93090c6324c5679349cf656b32d1107eb10cd71d3bc067618ec2f50abded9`，97,318,833 B，与发布清单匹配。清单的 `cargo_profile=release`、`debuggable=false`，包内有 arm64-v8a 与 x86_64。执行 `python -B tmp/docs-artifacts/task_58e54ca2/a3f0043/android-navigation-start.py` 退出 0。API 36 x86_64 无窗口 AVD 上 Vulkan 上报 `Ready` 和首帧，Cook 启动场景为 `assets/static-navmesh-3d/NavObstacleCourse.mscene.bin`，运行时源码 ID 与 `a3f0043` 一致。回执 `a3f0043/android-nav-start.json` SHA-256 `8b842fc792c65ec8ec8162cc131b31c4b062b4d76d18327de659545b49858ddc`。WebGPU 的无头实际启动证据仍归属 `a3f0043`。
 
 **放行判定：本轮仍未达到完整验收门槛。** NVU-02～04、06～09、11 的未覆盖子项见上表。复现现有覆盖缺口可执行冻结 Editor 的 `--nographics --verify-static-navmesh-3d <stage>` 并核对 `crates/me-editor/src/headless_nav3d/{replay,reports}.rs` 的断言及生成物。入口仅覆盖已列明的按钮、诊断、预览和部分工位。补充探针结果作为诊断回执保留。平台启动已在指定 `a3f0043` 实测，`82b9325` 的平台运行未执行。`task_2ee1321f` 暂缓放行。供 `task_d77c1f64` 取证的 `82b9325` Windows 候选、`a3f0043` 平台回执、`task_4b006823` 旧档及 `task_e42e9571` 平台回执使用各自候选身份。
+
+## 含 task_917f016d 修复的 Release 复验
+
+2026-12-09，开工时 `git fetch origin rewrite/v2` 得到 `b92cd5bde59582c1f841d37da39958a226a47222`。对 `5c791fc`、`4257991`、`20e02f0` 执行 `git merge-base --is-ancestor <sha> b92cd5b`，均退出 0。共享目录现有 `8cd6831`、`71bcbdde` 的 Editor 源码均与该集成提交有差异，未发现匹配清单。用 `git archive b92cd5b Cargo.toml Cargo.lock crates assets plugins scripts third_party` 固定构建输入。工作树业务源码无改动。
+
+- Windows x64 MSVC，默认特性，Release，locked/offline。使用受管 PATH 中的 Cargo 和继承的共享 `G:/work/github/MEgine/target`，执行 `cargo build --manifest-path tmp/docs-artifacts/task_58e54ca2/b92cd5b/source/Cargo.toml --release --locked --offline -p me-editor -p me-player -p me-cli --bins --message-format=short`。作业 `78920-57148-97ad4360-6b2b-4bfe-9074-8632fd73c730` 成功，退出 0。构建日志 SHA-256 `272971c5f1b052e7dec0f3722ffdaf6a73c649e0166d7f690cab538c839fabe9`。
+- 共享候选 `G:/work/github/MEgine/tmp/shared-release-candidates/b92cd5b/`。清单 SHA-256 `eeb93b9c42cac864e6369cb7e4d270105fead3375dd64a0f04858348b8d2152d`。冻结 Editor `dbc26b11b004fa14e3aacd0a7d53e28d215f9ddbc525f93aeb9dd8b3a77fa380`，Player `ee6e587b8f61b60a1cb8dcee1a622e3c8640b5ea4bdfe3bc125427e652caf9b2`，CLI `49c95c9b8bc1738512c4ccfdefb26e7bcf2933ac01d3d1765ef06d1e0ee774d7`。实物字节数和 SHA-256 全部复核一致。
+- 下文 `D` 为主工作区的 `tmp/docs-artifacts/task_58e54ca2/b92cd5b/`。包含原始 RON、日志、退出码、离屏原帧、Cook 清单和脚本。执行时使用本任务工作树下同名目录，并从 `D/source` 启动二进制以读取固定夹具。证据归档保留 Cook 清单和 Player 指纹，完整包可由冻结 CLI 重建。
+
+### 工位、Cook 与像素
+
+| 工位 | 冻结 Release 实测结果 |
+| --- | --- |
+| N1 | 源／Cook 北绕通过，9 查询、7 帧对账各退出 0。 |
+| N2-A／B | N2-A 绕南门通过。N2-B 封门重烘为四岛。源／Cook 均为 `Unreachable`，零折点，七帧均 `Stopped`、速度零。 |
+| N3-A1／A2／B1／B2 | 缓坡贴合、绕陡坡、矮梁包络失效、后院不可达均通过。四工位源／Cook 各 7 帧对账退出 0。 |
+| N4-A／B1／B2 | 悬空岛不可达通过。B1 在 F190 为 `x=9.299999 m`，B2 在 F300 为 `x=9.3 m`，源／Cook 均 `Arrived` 零速。Editor 检查停稳后锁存。B2 六折点复算 `15.960768359 m`，界面显示 `15.961 m`、距目标 `6.60 m`，止挡位于 `(9.4000, 0.0000, 0.0000)`。 |
+| N5 | 同一 Play 会话 F91 在 `(-0.2510785, 1.4901161e-8, -3.6)` 原位急停，速度零。点击 Bake 后 GUID 恒等、恢复 Ready，F93 重新移动。启动缺件、热删、坏校验和、坏魔数各一条 WARN。报告 `D/editor/editor-n5.ron` 的 SHA-256 为 `db1988bb53cefe2830d7dfcf0e0d66a2ea5e498c85205ef88d3b3b32edda7235`。 |
+
+- Editor `--nographics --verify-static-navmesh-3d <stage>` 退出 0，使用了图形离屏回放。日志 `D/editor.log` 的 SHA-256 为 `69931dd97f5b50b623aa8e79e0da01333d20be287baca2ee5a424e44adccbc77`。
+- 执行 `crew-build -- python -B tmp/docs-artifacts/task_58e54ca2/b92cd5b/verify.py cook`，作业 `102456-56149-7d53d689-840f-4d80-88e1-ebd83d86374f` 成功退出 0。内部冻结 CLI `build <project> --target windows --out <package>` 的十次正向 Cook 均退出 0，十个包内 Player 都与冻结 Player 同指纹。内部缺件 Cook 退出 3，见 `D/build-missing.log`。包内 Player 实测指纹见 `D/packaged-player.json`，SHA-256 `183da901cd7fb4ab0f268a6f4d634c2a565ce140ecb94e3f464c7c1c7ff9032d`。
+- 运行 `python -B tmp/docs-artifacts/task_58e54ca2/b92cd5b/verify.py replay --kind source` 与 `--kind cooked`，均退出 0。冻结 Player 以 `--project <path> --width 128 --height 96 --frames <190|300> --headless-capture <png> --nav-query-plan <plan> --nav-state-report <ron>` 回放；冻结 Editor 以 `--nographics --compare-static-navmesh-3d <editor.ron> <player.ron>` 对账。十工位源／Cook 共 20 次回放和 20 次对账均退出 0。F0／30／60／90／150／183／190 位置、旋转及剩余距离最大差均为 0，N4-B2 另含 F300。逐工位命令与退出码见 `D/{player,compare}-<case>-{source,cooked}.json`，报告及对账输出同名。独立核对 `python -B D/check-receipts.py D` 退出 0。
+- `--nographics --bake-static-navmesh-3d-fixture <隔离项目>` 两次退出 0。归档 SHA-256 均为 `3effec313cca150584a6889881878341d22f8b5e97af4226d7e06556ce20782f`，侧车均为 `cc5f434056c932a1ac78b552614369e2385a8b0da435c0d9faba57303c650b2d`。见 `D/bake.json`。
+- 1280×720、1024×768 各取 F0／90／150／190，源／Cook 各 8 张 Player 离屏帧。 `python -B scripts/check-static-navmesh-3d-pixels.py <stage> <frames>` 源／Cook 各 92 项均通过，最大 Game／Player MAE 均为 `0.000056`。见 `D/check-pixels-{source,cooked}.log`、`D/editor/` 与 `D/pixels-{source,cooked}/`。
+
+### NVU 逐项复验
+
+| 编号 | 结果及证据 |
+| --- | --- |
+| NVU-01 | 候选输入上的 `python -B scripts/check-arch.py` 退出 0，26 crate，49 条软提示，见 `D/check-arch.log`。沿用上文已通过的四类侧车／魔数负例、提交门禁及 me-scene 13 项；本阶段未重跑这些历史用例。 |
+| NVU-02 | 通过。Navigation 菜单、Surface 和 Agent 新增按钮、默认参数、修改与 Clear 单事务 Undo／Redo。 |
+| NVU-03 | 通过。坡度、台阶和轴上限参数校验；安全体素按钮从 0.2000 m 修正到 0.2049 m，诊断清除，Undo／Redo 成功。 |
+| NVU-04 | 通过。F-01～F-14 各卡片的纳入或排除反馈、网格和 Collider 三角形计数。 |
+| NVU-05 | 通过。两档 Scene 蓝网、Game／Preview／Player 隔离及 P1～P6 像素断言。 |
+| NVU-06 | 通过。N1、N2-A、N3-A1/A2 Complete 结果和翠绿连续路径。 |
+| NVU-07 | 通过。N2-B、N3-B2、N4-A 的 Unreachable 绯红虚线，N3-B1 的 InvalidTarget 绯红包络。 |
+| NVU-08 | 通过。N4-B1/B2 Partial 琥珀路径和止挡、余段绯红虚线，弧长、位置及双端跟随见工位表。 |
+| NVU-09 | 通过。静态输入变更触发陈旧和重烘，保存重开、Scene 相机、移动代理、Play／Stop 保持 Ready。封门重烘侧车字节不变。 |
+| NVU-10 | 通过。N5 四故障去重、F91、同会话 Bake 保 GUID、F93 恢复和缺件退出 3。 |
+| NVU-11 | 通过。十工位 Inspector 状态、速度、剩余距离，十次推进暂停时钟 500 ms 均保持原固定步，Step 精确推进一步，Stop 恢复作者位姿、参数、dirty、Ready 并移除运行组件。20 次源／Cook 对账通过。 |
+| NVU-12 | 通过。200 px 面板布局、控件尺寸与焦点屏蔽。 |
+
+NVU-02～12 的 Editor 入口及退出码见 `D/editor.json`，逐项断言输出见 `D/editor.log`。历史 `82b9325` Windows、N5 和像素结果及 `a3f0043` WebGPU／APK 启动回执均保留原归属；本批未在 `b92cd5b` 重跑平台启动。供 `task_d77c1f64` 取证的候选归属按上述记录，并保留 `task_4b006823` 与 `task_e42e9571` 各自平台回执。主验收已复跑通过，待子 QA 交叉复核后签收 `task_2ee1321f`。
