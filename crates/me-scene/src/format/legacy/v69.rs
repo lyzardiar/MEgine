@@ -62,8 +62,8 @@ fn relative_joint_migrates_mscene71_with_ring_and_force() {
     let force = ConstantForce2D { world_force: [2.0, -3.0], ..Default::default() };
     let ring_buffer = me_vfx::ParticleRingBuffer2D::PauseUntilReplaced;
     let particle = SerializedParticleSystem2D { ring_buffer, ..Default::default() };
-    let entity = EntityV71 { stable_id: 1, constant_force_2d: Some(force), particle_system_2d: Some(particle), ..Default::default() };
-    let scene = SceneV71 { schema_version: 71, entities: vec![entity], ..Default::default() };
+    let entity = EntityV71 { stable_id: 1, constant_force_2d: Some(force), particle_system_2d: Some(particle.into()), ..Default::default() };
+    let scene = SceneV71 { schema_version: 71, name: String::new(), physics_2d: Default::default(), physics_3d: Default::default(), audio_startup_snapshot: None, entities: vec![entity] };
     let mut bytes = b"MSCENE71".to_vec();
     bytes.extend_from_slice(&rkyv::to_bytes::<rkyv::rancor::Error>(&scene).unwrap());
     let upgraded = decode_scene_bin(&bytes).unwrap();
@@ -87,14 +87,16 @@ fn prewarm_mscene70_migrates_both_parent_layouts() {
     }
 
     let force = ConstantForce2D { world_force: [2.0, -3.0], ..Default::default() };
-    let force_scene = ForceSceneV70 { schema_version: 70, entities: vec![ForceEntityV70 { stable_id: 1, constant_force_2d: Some(force), ..Default::default() }], ..Default::default() };
+    let force_scene = ForceSceneV70 { schema_version: 70, name: String::new(), physics_2d: Default::default(), physics_3d: Default::default(), audio_startup_snapshot: None,
+        entities: vec![ForceEntityV70 { stable_id: 1, constant_force_2d: Some(force), ..Default::default() }] };
     let force_scene = decode(&rkyv::to_bytes::<rkyv::rancor::Error>(&force_scene).unwrap());
     assert_eq!(force_scene.schema_version, SCENE_SCHEMA_VERSION);
     assert_eq!(force_scene.entities[0].constant_force_2d, Some(force));
 
     let ring_buffer = me_vfx::ParticleRingBuffer2D::PauseUntilReplaced;
     let particle = SerializedParticleSystem2D { ring_buffer, ..Default::default() };
-    let ring_scene = RingSceneV70 { schema_version: 70, entities: vec![RingEntityV70 { stable_id: 2, particle_system_2d: Some(particle.clone().into()), ..Default::default() }], ..Default::default() };
+    let ring_scene = RingSceneV70 { schema_version: 70, name: String::new(), physics_2d: Default::default(), physics_3d: Default::default(), audio_startup_snapshot: None,
+        entities: vec![RingEntityV70 { stable_id: 2, particle_system_2d: Some(particle.clone().into()), ..Default::default() }] };
     let ring_scene = decode(&rkyv::to_bytes::<rkyv::rancor::Error>(&ring_scene).unwrap());
     assert_eq!(ring_scene.schema_version, SCENE_SCHEMA_VERSION);
     assert_eq!(ring_scene.entities[0].particle_system_2d, Some(particle));
@@ -105,8 +107,8 @@ fn prewarm_mscene70_migrates_both_parent_layouts() {
 fn prewarm_mscene71_migrates_particle_and_constant_force() {
     let particle = SerializedParticleSystem2D { ring_buffer: me_vfx::ParticleRingBuffer2D::PauseUntilReplaced, trigger_only: true, ..Default::default() };
     let force = ConstantForce2D { world_force: [2.0, -3.0], ..Default::default() };
-    let old = SceneV71 { schema_version: 71, entities: vec![EntityV71 { stable_id: 1, particle_system_2d: Some(particle.clone().into()),
-        constant_force_2d: Some(force), ..Default::default() }], ..Default::default() };
+    let old = SceneV71 { schema_version: 71, name: String::new(), physics_2d: Default::default(), physics_3d: Default::default(), audio_startup_snapshot: None,
+        entities: vec![EntityV71 { stable_id: 1, particle_system_2d: Some(particle.clone().into()), constant_force_2d: Some(force), ..Default::default() }] };
     let mut bytes = b"MSCENE71".to_vec();
     bytes.extend_from_slice(&rkyv::to_bytes::<rkyv::rancor::Error>(&old).unwrap());
     let scene = decode_scene_bin(&bytes).unwrap();
