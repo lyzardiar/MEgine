@@ -8,6 +8,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1] / "assets/canvas-image-gradient"
 ASSET = "assets/"
 SCENE = "assets/scenes/"
+SAMPLES = ASSET + "Samples.png"
+# Keep the published sprite identity when regenerating its sidecar and references.
+SAMPLES_GUID = "((11,118,228,242,212,148,80,163,174,239,231,211,77,234,39,235))"
 SIZE = [192, 96]
 WHITE = "1,1,1,1"
 RED_BLUE = ("1,0,0,1", "0,0,1,1")
@@ -22,6 +25,8 @@ BUTTON = "ui_button:Some((normal_color:(1,1,1,1),hovered_color:(1,1,1,1),pressed
 
 
 def guid(name):
+    if name == SAMPLES:
+        return SAMPLES_GUID
     return "((" + ",".join(map(str, uuid.uuid5(uuid.NAMESPACE_URL, "me/canvas-image-gradient/" + name).bytes)) + "))"
 
 
@@ -53,7 +58,7 @@ def gradient(colors=RED_BLUE, direction="Horizontal", reverse=False):
 
 
 def image(grad=None, sprite=0, tint=WHITE, **fields):
-    source = f'sprite_guid:Some({guid("Samples.png")}),sprite_path:"assets/Samples.png",sprite_slice_id:{sprite},' if sprite else ""
+    source = f'sprite_guid:Some({guid(SAMPLES)}),sprite_path:"{SAMPLES}",sprite_slice_id:{sprite},' if sprite else ""
     props = [f"color:({tint})"] + ([grad] if grad else []) + [f"{key}:{value}" for key, value in fields.items()]
     return "ui_image:Some((" + source + ",".join(props) + "))"
 
@@ -100,10 +105,10 @@ def main():
         cases[label] = dict(id=group, scene=SCENE + name, size=SIZE, replay=f"replays/{replay}.ron",
                             frame=1, clear_rgba8=clear, rois=rois, **({"routes": routes} if routes else {}))
 
-    rgba_png(ASSET + "Samples.png")
+    rgba_png(SAMPLES)
     atlas = ASSET + "Samples.spriteatlas.ron"
-    entries = ",".join(f'Sprite(guid:{guid("Samples.png")},path:"assets/Samples.png",slice_id:{index})' for index in (1, 2, 3))
-    write(atlas, f"(schema_version:1,max_page_size:64,padding_px:2,entries:[{entries}])\n")
+    entries = ",".join(f'Sprite(guid:{guid(SAMPLES)},path:"{SAMPLES}",slice_id:{index})' for index in (1, 2, 3))
+    write(atlas, f"(schema_version:1,max_page_size:2048,padding_px:2,entries:[{entries}])\n")
     meta(atlas, "SpriteAtlas")
     write("replays/idle.ron", "CameraStackProbe(frames:[()])\n")
     for alpha, label in ((False, "opaque"), (True, "alpha")):

@@ -4,13 +4,17 @@ use super::{SENSOR, SOLID, surface_effector};
 use crate::state::EditorState;
 use me_app::App;
 use me_base::{Mat4, Vec2, Vec3};
-use me_ecs::{Entity, LocalTransform, WorldTransform};
+use me_ecs::{Entity, LocalTransform, WorldTransform, bevy_ecs};
 use me_physics::{AreaDirectionalForce2D, Collider2D, ColliderShape2D, OneWayPlatform2D, PhysicsWorld2D, effective_collider_2d, effective_one_way_normal_2d};
 use me_ui::{FontKind, UiNodeId, UiStyle, UiTree, WidgetKind};
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
-const SURFACE_ARROW: &str = "scene_view::surface_effector_arrow";
-const ONE_WAY_ARROW: &str = "scene_view::one_way_platform_arrow";
+pub(crate) const SURFACE_ARROW: &str = "scene_view::surface_effector_arrow";
+pub(crate) const SURFACE_LABEL: &str = "scene_view::surface_effector_speed";
+pub(crate) const ONE_WAY_ARROW: &str = "scene_view::one_way_platform_arrow";
+
+#[derive(me_ecs::Resource)]
+pub(crate) struct SuppressSurfaceEffectorPreview;
 const SURFACE_CYAN: [f32; 4] = [0.26, 0.93, 1.0, 1.0];
 const ONE_WAY_TEAL: [f32; 4] = [0.27, 0.80, 0.65, 1.0];
 
@@ -104,7 +108,8 @@ pub(crate) fn draw(tree: &mut UiTree, parent: UiNodeId, app: &mut App, state: &E
         }
         preview_label(tree, &line, "scene_view::one_way_platform_label", "One Way", origin, 30.0);
     }
-    if state.show_gizmos && let Some(entity) = state.selected.filter(|entity| !suppressed.contains(entity) && !state.hidden_entities.contains(&entity.to_bits()))
+    if state.show_gizmos && !app.world.contains_resource::<SuppressSurfaceEffectorPreview>()
+        && let Some(entity) = state.selected.filter(|entity| !suppressed.contains(entity) && !state.hidden_entities.contains(&entity.to_bits()))
         && let Some(value) = surface_effector::get(&app.world, entity).filter(|value| value.enabled && value.affect_layers != 0)
         && let Ok(mount) = surface_effector::mount(app, state, entity)
         && let Some(origin) = project(matrix, viewport, mount.center, mount.z) {
@@ -115,7 +120,7 @@ pub(crate) fn draw(tree: &mut UiTree, parent: UiNodeId, app: &mut App, state: &E
         } else if let Some((_, unit)) = projected_direction(matrix, viewport, mount.center, mount.z, mount.direction * speed.signum()) {
             draw_arrow(tree, &line, origin, unit, 36.0);
         } else { return; }
-        preview_label(tree, &line, "scene_view::surface_effector_speed", &format!("{} units/s", speed.abs()), origin, -32.0);
+        preview_label(tree, &line, SURFACE_LABEL, &format!("{} units/s", speed.abs()), origin, -32.0);
     }
 }
 
