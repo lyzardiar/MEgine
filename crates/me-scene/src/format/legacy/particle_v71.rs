@@ -4,8 +4,7 @@ use me_base::AssetGuid;
 use me_vfx::{ParticleBlendMode, ParticleBurst, ParticleCollision2D, ParticleColorKey, ParticleFlipbook2D, ParticleLightMode2D, ParticleNoise2D, ParticleRingBuffer2D, ParticleSeed, ParticleShape, ParticleSimulationSpace, ParticleSizeKey, ParticleSortMode, ParticleSubEmitters2D, SerializedParticleSystem2D};
 use rkyv::{Archive, Deserialize};
 
-#[derive(Archive, Deserialize)]
-#[cfg_attr(test, derive(rkyv::Serialize))]
+#[derive(Archive, Deserialize, rkyv::Serialize)]
 pub(in crate::format) struct ParticleV71 {
     enabled: bool,
     play_on_awake: bool,
@@ -81,7 +80,6 @@ impl From<ParticleV71> for SerializedParticleSystem2D {
     }
 }
 
-#[cfg(test)]
 impl From<SerializedParticleSystem2D> for ParticleV71 {
     fn from(value: SerializedParticleSystem2D) -> Self {
         Self {

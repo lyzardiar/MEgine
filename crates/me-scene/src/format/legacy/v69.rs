@@ -4,8 +4,8 @@ use super::v62::decode_scene_layout;
 use crate::format::*;
 
 macro_rules! raw_image_scene {
-    ($particle:ty, $entity:ident, $scene:ident $(, $extra:ident: $ty:ty)*) => {
-        archived_scene!(@particle [Collider2D] [$particle] $entity, $scene, SerializedUiImage, SerializedAudioListener, row, row.camera_target_texture, row.ui_virtual_list, row.ui_drag_source, row.ui_drop_zone, row.line_renderer_2d, row.sprite_ik_2d,
+    ($particle:ty, $(#[$entity_attr:meta])* $entity:ident, $(#[$scene_attr:meta])* $scene:ident $(, $extra:ident: $ty:ty)*) => {
+        archived_scene!(@particle [Collider2D] [$particle] $(#[$entity_attr])* $entity, $(#[$scene_attr])* $scene, SerializedUiImage, SerializedAudioListener, row, row.camera_target_texture, row.ui_virtual_list, row.ui_drag_source, row.ui_drop_zone, row.line_renderer_2d, row.sprite_ik_2d,
             camera_target_texture: Option<crate::CameraTargetTexture>,
             ui_drag_source: Option<crate::SerializedUiDragSource>,
             ui_drop_zone: Option<crate::SerializedUiDropZone>,
@@ -21,10 +21,25 @@ macro_rules! raw_image_scene {
 }
 
 raw_image_scene!(super::particle_v69::ParticleV69, EntityV69, SceneV69);
-raw_image_scene!(super::particle_v71::ParticleV71, RingEntityV70, RingSceneV70);
+raw_image_scene!(super::particle_v71::ParticleV71, #[cfg_attr(not(test), derive(Default, rkyv::Serialize))] RingEntityV70,
+    #[cfg_attr(not(test), derive(rkyv::Serialize))] RingSceneV70);
 raw_image_scene!(super::particle_v69::ParticleV69, ForceEntityV70, ForceSceneV70, constant_force_2d: Option<ConstantForce2D>);
 
 raw_image_scene!(super::particle_v71::ParticleV71, EntityV71, SceneV71, constant_force_2d: Option<ConstantForce2D>);
+
+/// Write the pre-Prewarm ring-buffer layout for the shared replay only.
+pub(crate) fn encode_ppw_v70(scene: SceneAsset) -> Result<Vec<u8>, SceneFormatError> {
+    let entities = scene.entities.into_iter().map(|row| RingEntityV70 {
+        stable_id: row.stable_id, name: row.name, active: row.active, translation: row.translation, rotation: row.rotation, scale: row.scale,
+        camera: row.camera, particle_system_2d: row.particle_system_2d.map(Into::into), ..Default::default()
+    }).collect();
+    let legacy = RingSceneV70 { schema_version: 70, name: scene.name, physics_2d: scene.physics_2d, physics_3d: scene.physics_3d,
+        audio_startup_snapshot: None, entities };
+    let payload = rkyv::to_bytes::<rkyv::rancor::Error>(&legacy).map_err(|err| SceneFormatError::Binary(err.to_string()))?;
+    let mut bytes = b"MSCENE70".to_vec();
+    bytes.extend_from_slice(&payload);
+    Ok(bytes)
+}
 
 pub(in crate::format) fn decode_bin_v71(payload: &[u8]) -> Result<SceneAsset, SceneFormatError> {
     decode_scene_layout!(payload, 71, ArchivedSceneV71, SceneV71, navmesh_surface_3d, nav_agent_3d, ui_event_trigger, surface_effector_2d, ui_raw_image, constant_force_2d);
