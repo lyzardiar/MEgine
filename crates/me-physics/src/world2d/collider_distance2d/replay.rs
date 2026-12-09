@@ -142,13 +142,15 @@ fn cd2_06_destroy_and_recreate() {
     let (mut app, a, b) = balls(4.0, 0.0, 1.0);
     let (a, old) = (reference(&app, a), reference(&app, b));
     check(&app, "CD2-06 initial", a, old, Some(GAP_TWO));
-    assert!(app.world.despawn(b));
+    let new = app.world.despawn_no_free(b).unwrap();
     check(&app, "CD2-06 destroyed before sync", a, old, Some(GAP_TWO));
     sync(&mut app);
     check(&app, "CD2-06 destroyed after sync", a, old, None);
-    let new = ball(&mut app, 5.0, 0.0, 1.0);
+    app.world.spawn_at(new, (LocalTransform::from_translation(Vec3::new(5.0, 0.0, 0.0)),
+        Collider2D { shape: ColliderShape2D::Ball { radius: 1.0 }, ..Default::default() })).unwrap();
+    assert_eq!(new.index(), b.index());
     assert_ne!(new.to_bits(), b.to_bits());
-    println!("CD2-06 recycled index={}", new.index() == b.index());
+    println!("CD2-06 recycled index=true");
     sync(&mut app);
     check(&app, "CD2-06 recreated old reference", a, old, None);
     check(&app, "CD2-06 recreated new reference", a, reference(&app, new), Some(GAP_THREE));
