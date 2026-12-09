@@ -5,10 +5,10 @@ use me_app::App;
 use me_asset::{RenderTextureAssetSource, RenderTextureRef};
 use me_ecs::Entity;
 use me_scene::{CameraTargetTexture, RenderTextureFrameState, RenderTextureState, RenderTextureStatus as Status, UiImage};
-use me_ui::{FlexDir, FontKind, UiNodeId, UiStyle, UiTree, WidgetKind};
+use me_ui::{FlexDir, FontKind, TextAlign, UiNodeId, UiStyle, UiTree, WidgetKind};
 use std::path::Path;
 
-pub(crate) const RT_PREVIEW_VIEW_ID: u32 = 10;
+pub(crate) use me_ui_bridge::render_texture::RT_PREVIEW_VIEW_ID;
 const ASSET_PREVIEW_BACKGROUND: &str = "RtLivePreview::background";
 
 pub(crate) fn pixel_status(app: &App, state: &EditorState, camera: &me_render::Camera3D, entity: Entity) -> crate::game_input::GamePixelStatus {
@@ -30,13 +30,16 @@ pub(crate) fn pixel_status(app: &App, state: &EditorState, camera: &me_render::C
 
 pub(crate) fn button(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, id: &str, label: &str, enabled: bool) {
     let row = tree.get(parent).unwrap().style.direction == FlexDir::Row;
-    let style = UiStyle { height: Some(24.0), width: row.then_some(22.0), flex_grow: if row { 1.0 } else { 0.0 },
+    let font_size = 11.5;
+    let width = row.then(|| (kit::measure(label, font_size, FontKind::Sans) + 8.0).max(22.0));
+    let style = UiStyle { height: Some(24.0), width, flex_grow: if row { 1.0 } else { 0.0 },
         padding: 3.0, flex_shrink: if row { 1.0 } else { 0.0 }, clip_children: true, hit_test_transparent: !enabled,
         fill_color: if enabled && state.hovered == id { pk::HOVER } else { pk::INPUT },
-        border_color: pk::INPUT_BORDER, border_width: 1.0, text_color: if enabled { pk::HI } else { pk::MUTED }, font_size: 11.5, ..Default::default() };
+        border_color: pk::INPUT_BORDER, border_width: 1.0, text_color: if enabled { pk::HI } else { pk::MUTED }, ..Default::default() };
     let kind = if enabled { WidgetKind::Button { label: String::new(), hovered: false, pressed: false } } else { WidgetKind::Panel };
     let node = tree.spawn(id, kind, style);
-    let text = kit::text_grow(tree, format!("{id}::label"), label, 11.5, style.text_color, FontKind::Sans);
+    let text = tree.spawn(format!("{id}::label"), WidgetKind::Label { text: label.to_owned(), font_size },
+        UiStyle { flex_grow: 1.0, text_color: style.text_color, text_align: TextAlign::Center, ellipsis: true, hit_test_transparent: true, ..Default::default() });
     tree.add_child(node, text);
     tree.add_child(parent, node);
 }

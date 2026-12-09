@@ -53,7 +53,7 @@ fn node<'a>(tree: &'a UiTree, id: &str) -> &'a me_ui::UiNode {
 
 fn centre(rect: UiRect) -> [f32; 2] { [rect.x + rect.width / 2.0, rect.y + rect.height / 2.0] }
 
-fn geometry(app: &mut App, state: &mut EditorState, size: [f32; 2], controls: &[&str]) -> usize {
+fn geometry(app: &mut App, state: &mut EditorState, size: [f32; 2], controls: &[&str], labels: &mut Vec<Value>) -> usize {
     let [w, h] = size;
     let previous_scroll = state.insp_scroll;
     state.insp_scroll = 0.0;
@@ -82,9 +82,24 @@ fn geometry(app: &mut App, state: &mut EditorState, size: [f32; 2], controls: &[
         let rect = node(&scrolled, id).computed_rect;
         assert!(rect.height > 0.0 && rect.y >= outer.y - 0.5 && rect.y + rect.height <= outer.y + outer.height + 0.5, "vertical clip {id}: {rect:?} / {outer:?}");
         let [x, y] = centre(node(&scrolled, id).computed_rect);
-        if matches!(node(&scrolled, id).kind, WidgetKind::Button { .. }) {
+        let enabled = matches!(node(&scrolled, id).kind, WidgetKind::Button { .. });
+        if enabled {
             assert_eq!(crate::controls_ctx::hover_name(&scrolled, x, y), *id, "unreachable {id}");
         }
+        let label_id = format!("{id}::label");
+        if let Some((_, label)) = scrolled.iter().find(|(_, n)| n.name == label_id) {
+            let WidgetKind::Label { text, font_size } = &label.kind else { panic!("missing text for {id}"); };
+            let ink_width = crate::kit::measure(text, *font_size, label.style.font);
+            let r = label.computed_rect;
+            assert!(ink_width > 0.0 && r.width >= ink_width && r.height >= (*font_size * 1.5).ceil(), "truncated text for {id}: {text} / {r:?}");
+            assert!(r.x >= rect.x && r.y >= rect.y && r.x + r.width <= rect.x + rect.width && r.y + r.height <= rect.y + rect.height, "label outside {id}: {r:?} / {rect:?}");
+            labels.push(json!({"id": id, "text": text, "enabled": enabled, "rect": [cell.x, cell.y, cell.width, cell.height], "scroll": state.insp_scroll}));
+        }
+    }
+    if controls.contains(&"RtPreset_128") {
+        let presets = [128, 256, 512, 1024, 2048].map(|n| node(&layout, &format!("RtPreset_{n}")).computed_rect);
+        assert!(presets.iter().all(|r| r.width >= 36.0));
+        assert!(presets[..3].iter().all(|r| r.y == presets[0].y) && presets[3].y > presets[0].y && presets[4].y == presets[3].y, "presets must wrap 3 + 2");
     }
     state.insp_scroll = previous_scroll;
     rects.len()
@@ -148,6 +163,13 @@ fn replay(project: &Path, checks: &mut Vec<Value>) -> Result {
     assert!(!asset.has_depth);
     assert_eq!(asset.filter_mode, me_asset::SpriteFilterMode::Nearest);
     assert_eq!(AssetMeta::read(&path, &state.rel_path(&path), ImporterKind::RenderTexture)?.guid, sidecar.guid);
+    let metrics = crate::game_input::game_viewport_metrics(&app.world);
+    app.world.insert_resource(crate::game_input::GameViewportMetrics { texture_limit: 256, ..metrics });
+    let clamped = inspector(&app, &state, 640.0);
+    assert!(matches!(&node(&clamped, "RtVramSummary").kind, WidgetKind::Label { text, .. } if text.starts_with("VRAM Estimate · 512.0 KiB")));
+    assert_eq!(node(&clamped, "RtDeviceClampWarn").style.text_color, crate::theme_ext::pk::WARN);
+    assert_eq!(fs::read(&path)?, bytes);
+    app.world.insert_resource(metrics);
     let asset_tree = inspector(&app, &state, 640.0);
     assert!(matches!(node(&asset_tree, "RtLivePreview").kind, WidgetKind::ViewportSlot { view_id: RT_PREVIEW_VIEW_ID, .. }));
     assert_eq!(crate::render_texture_ui::preview_request(&state, &app), Some((sidecar.guid, None)));
@@ -163,7 +185,7 @@ fn replay(project: &Path, checks: &mut Vec<Value>) -> Result {
     assert_eq!(crate::render_texture_ui::preview_request(&state, &app), Some((sidecar.guid, Some(1.15))));
     command(&mut state, &mut app, "RtPreviewFitBtn");
     state.insp_scroll = 0.0;
-    checks.push(json!({ "case": "CRTU-02", "paired_assets": 2, "rejected_dimensions": 5, "applied_size": [512, 256], "slot": RT_PREVIEW_VIEW_ID }));
+    checks.push(json!({ "case": "CRTU-02", "paired_assets": 2, "rejected_dimensions": 5, "applied_size": [512, 256], "preview_view_id": RT_PREVIEW_VIEW_ID, "clamped_vram_kib": 512 }));
 
     let cam = app.world.spawn((LocalTransform::default(), crate::canvas_ops::orthographic_camera(), SceneName("AuxCam".into()))).id();
     let winner = app.world.spawn((LocalTransform::default(), crate::canvas_ops::orthographic_camera(), SceneName("Winner".into()))).id();
@@ -276,7 +298,9 @@ fn replay(project: &Path, checks: &mut Vec<Value>) -> Result {
     frame.set_consumer(image, RenderTextureState { status: RenderTextureStatus::CycleTruncated, guid: Some(sidecar.guid), producer: Some(cam), ..Default::default() });
     let cycle = inspector(&app, &state, 640.0);
     assert_eq!(node(&cycle, "UiImgCycleBanner").style.text_color, crate::theme_ext::pk::WARN);
-    node(&cycle, "UiImgLocateProducerBtn");
+    let mut bound_image_labels = Vec::new();
+    geometry(&mut app, &mut state, [880.0, 640.0], &["UiImgPingRtBtn", "UiImgClearRtBtn", "UiImgLocateProducerBtn"], &mut bound_image_labels);
+    assert_eq!(bound_image_labels.len(), 3, "missing bound UiImage labels");
     command(&mut state, &mut app, "UiImgClearRtBtn");
     count += 1;
     assert_eq!(tx(&app), count);
@@ -325,17 +349,19 @@ fn replay(project: &Path, checks: &mut Vec<Value>) -> Result {
     let mut layouts = Vec::new();
     for [w, h] in [[1600, 900], [1024, 720], [880, 640]] {
         let size = [w as f32, h as f32];
+        let mut labels = Vec::new();
         state.focus_panel = FocusPanel::Project;
         crate::control_actions::inspect_asset(&mut state, path.clone());
         field(&mut state, &mut app, "CanvasEdit_RtWidth", "513");
-        let asset_count = geometry(&mut app, &mut state, size, &["CanvasEdit_RtName", "CanvasEdit_RtWidth", "CanvasEdit_RtHeight", "RtPreset_128", "RtPreset_256", "RtPreset_512", "RtPreset_1024", "RtPreset_2048", "RtFilterPickBtn", "RtDepthToggle", "RtRevertBtn", "RtApplyBtn", "RtPreviewFitBtn", "RtPreviewOneToOneBtn"]);
+        let asset_count = geometry(&mut app, &mut state, size, &["CanvasEdit_RtName", "CanvasEdit_RtWidth", "CanvasEdit_RtHeight", "RtPreset_128", "RtPreset_256", "RtPreset_512", "RtPreset_1024", "RtPreset_2048", "RtFilterPickBtn", "RtDepthToggle", "RtRevertBtn", "RtApplyBtn", "RtPreviewFitBtn", "RtPreviewOneToOneBtn"], &mut labels);
         select(&mut state, &app, cam);
-        let cam_count = geometry(&mut app, &mut state, size, &camera_controls);
+        let cam_count = geometry(&mut app, &mut state, size, &camera_controls, &mut labels);
         select(&mut state, &app, image);
-        let image_count = geometry(&mut app, &mut state, size, &[actions::IMAGE, "UiImgClearRtBtn", "UiImgRtRebindBtn", "UiImgPreserveAspectToggle"]);
-        layouts.push(json!({"window": [w, h], "inspector_width": 200, "controls": asset_count + cam_count + image_count, "clips": 0, "overlaps": 0}));
+        let image_count = geometry(&mut app, &mut state, size, &[actions::IMAGE, "UiImgClearRtBtn", "UiImgRtRebindBtn", "UiImgPreserveAspectToggle"], &mut labels);
+        assert_eq!(labels.len(), 18, "missing button labels");
+        layouts.push(json!({"window": [w, h], "inspector_width": 200, "controls": asset_count + cam_count + image_count, "preset_rows": [3, 2], "labels": labels, "clips": 0, "overlaps": 0}));
     }
-    checks.push(json!({ "case": "CRTU-11", "geometry": layouts }));
+    checks.push(json!({ "case": "CRTU-11", "geometry": layouts, "bound_image_labels_880x640": bound_image_labels }));
     Ok(())
 }
 
