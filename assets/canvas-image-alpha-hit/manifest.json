@@ -1123,6 +1123,90 @@
           "prefab": "assets/prefabs/AlphaBase.prefab.ron"
         }
       ]
+    },
+    {
+      "id": "AH-08",
+      "events": "replays/AH-08.events.json",
+      "truth": "replays/AH-08.truth.json",
+      "scenarios": [
+        {
+          "id": "WorldMirror",
+          "scene": "assets/scenes/WorldMirror.mscene.ron",
+          "target_size": [
+            1024,
+            768
+          ],
+          "entities": {
+            "Under": 3,
+            "Top": 4
+          },
+          "projection": "world-mirror-x",
+          "box": [
+            25,
+            25,
+            50,
+            50
+          ],
+          "setup": [],
+          "source_filter": "Point"
+        }
+      ]
+    },
+    {
+      "id": "AH-09",
+      "events": "replays/AH-09.events.json",
+      "truth": "replays/AH-09.truth.json",
+      "scenarios": [
+        {
+          "id": "SiblingOrder",
+          "scene": "assets/scenes/HitCompatibility.mscene.ron",
+          "target_size": [
+            1024,
+            768
+          ],
+          "entities": {
+            "Under": 3,
+            "Top": 4
+          },
+          "projection": "overlay",
+          "box": [
+            40,
+            40,
+            50,
+            50
+          ],
+          "setup": [],
+          "source_filter": "Point"
+        }
+      ]
+    },
+    {
+      "id": "AH-10",
+      "events": "replays/AH-10.events.json",
+      "truth": "replays/AH-10.truth.json",
+      "scenarios": [
+        {
+          "id": "FilledRectangle",
+          "scene": "assets/scenes/HitCompatibility.mscene.ron",
+          "target_size": [
+            1024,
+            768
+          ],
+          "entities": {
+            "Under": 5,
+            "Top": 6
+          },
+          "projection": "overlay",
+          "box": [
+            120,
+            40,
+            50,
+            50
+          ],
+          "setup": [],
+          "source_filter": "Point"
+        }
+      ]
     }
   ]
 }

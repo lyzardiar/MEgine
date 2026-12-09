@@ -1,0 +1,20 @@
+{
+  "SiblingOrder": [
+    {"step": 1, "op": "press", "window_xy": [65.0, 65.0]},
+    {"step": 2, "op": "release", "window_xy": [65.0, 65.0]},
+    {"step": 3, "op": "set_threshold", "entity": "Top", "value": 0.5058823529411764},
+    {"step": 4, "op": "press", "window_xy": [65.0, 65.0]},
+    {"step": 5, "op": "release", "window_xy": [65.0, 65.0]},
+    {"step": 6, "op": "set_binding", "entity": "Top", "source": null, "slice_id": 0},
+    {"step": 7, "op": "press", "window_xy": [45.0, 65.0]},
+    {"step": 8, "op": "release", "window_xy": [45.0, 65.0]},
+    {"step": 9, "op": "set_raycast", "entity": "Under", "value": false},
+    {"step": 10, "op": "move", "window_xy": [45.0, 65.0]},
+    {"step": 11, "op": "set_binding", "entity": "Top", "source": "assets/textures/LoosePoint.png", "slice_id": 1},
+    {"step": 12, "op": "set_threshold", "entity": "Top", "value": 0.5019607843137255},
+    {"step": 13, "op": "set_raycast", "entity": "Under", "value": true},
+    {"step": 14, "op": "swap_siblings"},
+    {"step": 15, "op": "press", "window_xy": [45.0, 65.0]},
+    {"step": 16, "op": "release", "window_xy": [45.0, 65.0]}
+  ]
+}

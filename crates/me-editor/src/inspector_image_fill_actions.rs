@@ -53,8 +53,23 @@ fn options(picker: &str, state: &EditorState, image: &UiImage) -> Option<&'stati
 
 pub(crate) fn picker_entries(state: &EditorState, app: &App, picker: &str) -> Option<Vec<MenuEntry>> {
     if !is_picker(picker) { return None; }
-    let values = state.inspected_entity().and_then(|entity| editable(state, app, entity)).and_then(|image| options(picker, state, image)).unwrap_or_default();
-    Some(values.iter().enumerate().map(|(i, label)| item(format!("CanvasPick_{picker}_{i}"), None, *label, "")).collect())
+    let image = state.inspected_entity().and_then(|entity| editable(state, app, entity));
+    let values = image.and_then(|image| options(picker, state, image)).unwrap_or_default();
+    let selected = image.filter(|_| picker == alpha::PICK).map(|image| usize::from(image.alpha_hit_threshold.is_some()));
+    Some(values.iter().enumerate().map(|(i, label)| {
+        let mut entry = item(format!("CanvasPick_{picker}_{i}"), None, *label, "");
+        if let MenuEntry::Item { checked, .. } = &mut entry { *checked = selected == Some(i); }
+        entry
+    }).collect())
+}
+
+pub(crate) fn alpha_picker_open(state: &EditorState) -> bool {
+    state.open_menu == OpenMenu::CanvasPicker && state.canvas_picker.as_deref() == Some(alpha::PICK)
+}
+
+pub(crate) fn alpha_picker_focused(state: &EditorState, id: &str) -> bool {
+    alpha_picker_open(state) && id.strip_prefix("CanvasPick_").and_then(|id| id.rsplit_once('_'))
+        .is_some_and(|(picker, index)| picker == alpha::PICK && index.parse::<usize>().ok().is_some_and(|index| state.canvas_controls.image_fill.menu_index == Some(index)))
 }
 
 pub(crate) fn handle(id: &str, state: &mut EditorState, app: &mut App, entity: Entity) -> bool {

@@ -2,7 +2,7 @@
 
 use super::authoring_input::{bounds, fully_visible, position_field, rect};
 use super::auto_layout::{center, click, history, key, label, node, redo, select, undo};
-use super::content_fit::set_narrow_inspector;
+use super::content_fit::{set_inspector_width, set_narrow_inspector};
 use super::{Verification, VerifyResult};
 use crate::controls_ctx::hover_name;
 use crate::inspector_image_fill::alpha::{LOCK_REASON, RANGE_ERROR, SOURCE_WARNING};
@@ -24,8 +24,7 @@ const WINDOW: [u32; 2] = [880, 640];
 const IMAGE: &str = "Alpha Image";
 const SCENE: &str = "assets/ImageAlphaAuthoring.mscene.ron";
 const PREFAB: &str = "assets/ImageAlphaAuthoring.prefab.ron";
-const SPRITE: &str = "assets/canvas-image-fill/textures/quad_gauge.png";
-const SPRITE_META: &str = "assets/canvas-image-fill/textures/quad_gauge.png.meta";
+const SPRITE: &str = "assets/textures/LoosePoint.png";
 const RAYCAST: &str = "UiImgRaycastToggle";
 
 pub(crate) fn verify(output: &Path, capture: bool) -> VerifyResult {
@@ -45,7 +44,7 @@ fn verify_replay(output: &Path, capture: bool) -> VerifyResult {
         let reason = error.downcast_ref::<String>().map(String::as_str).or_else(|| error.downcast_ref::<&str>().copied()).unwrap_or("authoring assertion failed");
         Err(reason.to_owned().into())
     });
-    let bytes = serde_json::to_vec_pretty(&json!({ "case": "AH-07", "window": WINDOW, "inspector_target_px": 200, "checks": checks, "frames": frames,
+    let bytes = serde_json::to_vec_pretty(&json!({ "case": "AH-07", "window": WINDOW, "inspector_target_px": [360, 200], "checks": checks, "frames": frames,
         "exit_code": u8::from(result.is_err()), "error": result.as_ref().err().map(ToString::to_string) }))?;
     let report = output.join("editor-authoring-report.json");
     fs::write(&report, &bytes)?;
@@ -57,7 +56,7 @@ fn fixture(project: &Path) -> Result<Verification, Box<dyn std::error::Error>> {
     fs::create_dir_all(project.join("assets"))?;
     let mut source = World::new();
     source.spawn((SceneName(IMAGE.into()), LocalTransform::IDENTITY, RectTransform { size_delta: [80.0, 80.0], ..Default::default() },
-        UiImage { sprite_path: SPRITE.into(), ..Default::default() }));
+        UiImage { sprite_path: SPRITE.into(), sprite_slice_id: 1, ..Default::default() }));
     let scene = capture_scene_document(&mut source, IMAGE);
     let prefab = PrefabAsset { schema_version: scene.schema_version, name: scene.name, entities: scene.entities };
     let meta = AssetMeta::for_path(PREFAB, ImporterKind::Prefab);
@@ -88,6 +87,7 @@ fn replay(output: &Path, checks: &mut Vec<Value>, mut frames: Option<&mut Vec<Va
     let link = editor.app.world.get::<PrefabInstanceNode>(owner).unwrap();
     assert_eq!(link.instance_root, owner, "fixture Prefab root must resolve after reopening");
     assert_eq!(Some(link.instance_root_id), me_scene::scene_record_id(&editor.app.world, owner));
+    verify_wide_inspector(&mut editor, owner, checks);
     set_narrow_inspector(&mut editor);
     let base = history(&editor).undo_len();
     expect(&editor, owner, None, base);
@@ -100,7 +100,7 @@ fn replay(output: &Path, checks: &mut Vec<Value>, mut frames: Option<&mut Vec<Va
     capture(&mut editor, "rectangle", PICK)?;
     click(&mut editor, PICK);
     let tree = editor.tree();
-    for index in [0, 1] { assert_clickable(&tree, &option(PICK, index)); }
+    assert_shape_menu(&tree, 0);
     tap(&mut editor, KeyCode::Escape);
     expect(&editor, owner, None, base);
     tap(&mut editor, KeyCode::Enter);
@@ -173,7 +173,8 @@ fn replay(output: &Path, checks: &mut Vec<Value>, mut frames: Option<&mut Vec<Va
     assert!(find_rect(&editor.tree(), SOURCE_WARNING).is_some());
     capture(&mut editor, "source_missing", SOURCE_WARNING)?;
     fs::create_dir_all(project.join(SPRITE).parent().unwrap())?;
-    for path in [SPRITE, SPRITE_META] { fs::copy(Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").join(path), project.join(path))?; }
+    fs::write(project.join(SPRITE), include_bytes!("../../../../assets/canvas-image-alpha-hit/assets/textures/LoosePoint.png"))?;
+    fs::write(project.join(format!("{SPRITE}.meta")), include_bytes!("../../../../assets/canvas-image-alpha-hit/assets/textures/LoosePoint.png.meta"))?;
     sync(&mut editor);
     assert!(editor.app.world.resource::<CanvasRuntime>().frame().image_alpha_source(owner).is_some_and(|source| source.is_ok()));
     assert!(find_rect(&editor.tree(), SOURCE_WARNING).is_none());
@@ -204,6 +205,39 @@ fn replay(output: &Path, checks: &mut Vec<Value>, mut frames: Option<&mut Vec<Va
     assert!(editor.app.world.get::<PrefabInstanceNode>(owner).unwrap().overridden_fields.contains(OVERRIDE));
     checks.push(json!({ "step": "prefab_revert_save_reopen", "field": OVERRIDE, "restored_none": true, "saved_threshold": 0.0 }));
     Ok(())
+}
+
+fn verify_wide_inspector(editor: &mut Verification, owner: Entity, checks: &mut Vec<Value>) {
+    set_inspector_width(editor, 360.0);
+    let base = history(editor).undo_len();
+    reveal(editor, PICK);
+    let tree = editor.tree();
+    assert_eq!(label(&tree, &format!("{PICK}::lbl")), "Rectangle");
+    assert!(find_rect(&tree, NUMBER).is_none());
+    click(editor, PICK);
+    tap(editor, KeyCode::Escape);
+    tap(editor, KeyCode::Space);
+    let tree = editor.tree();
+    assert_shape_menu(&tree, 0);
+    tap(editor, KeyCode::ArrowDown);
+    assert_shape_menu(&editor.tree(), 1);
+    tap(editor, KeyCode::Space);
+    expect(editor, owner, Some(DEFAULT_THRESHOLD), base + 1);
+    tap(editor, KeyCode::Tab);
+    let tree = editor.tree();
+    let body = rect(&tree, "InspectorBody");
+    let shape = rect(&tree, PICK);
+    let threshold = rect(&tree, NUMBER);
+    for (control, caption) in [(shape, rect(&tree, &format!("{PICK}Row::lbl"))), (threshold, rect(&tree, "UiImgAlphaThresholdRow::lbl"))] {
+        assert!((caption.width - 96.0).abs() < 1.0);
+        assert!((control.x - caption.x - caption.width - 8.0).abs() < 1.0);
+        assert!((center(control)[1] - center(caption)[1]).abs() < 1.0);
+        assert!((control.height - 24.0).abs() < 1.0);
+    }
+    assert_eq!(node(&tree, NUMBER).style.border_color, crate::theme_ext::pk::PINK);
+    undo(editor);
+    expect(editor, owner, None, base);
+    checks.push(json!({ "step": "wide_keyboard_layout", "width": body.width, "shape": bounds(shape), "threshold": bounds(threshold), "undo_delta": 0 }));
 }
 
 fn capture_inspector(editor: &mut Verification, output: &Path, step: &str, control: &str) -> Result<Value, Box<dyn std::error::Error>> {
@@ -266,6 +300,19 @@ fn reveal(editor: &mut Verification, id: &str) {
 fn assert_clickable(tree: &me_ui::UiTree, id: &str) {
     let [x, y] = center(rect(tree, id));
     assert_eq!(hover_name(tree, x, y), id, "{id} pointer target");
+}
+
+fn assert_shape_menu(tree: &me_ui::UiTree, focus: usize) {
+    let body = rect(tree, "InspectorBody");
+    let menu = rect(tree, "ActivePopoverMenu");
+    assert!(menu.x >= body.x && menu.x + menu.width <= body.x + body.width);
+    assert!(menu.y >= body.y && menu.y + menu.height <= body.y + body.height);
+    for (index, title) in ["Rectangle", "Sprite Alpha"].into_iter().enumerate() {
+        let id = option(PICK, index);
+        assert_clickable(tree, &id);
+        assert_eq!(label(tree, &format!("ActivePopoverMenu_{index}::lbl")), title);
+        assert_eq!(node(tree, &id).style.border_width, if index == focus { 1.0 } else { 0.0 });
+    }
 }
 
 fn pick(editor: &mut Verification, id: &str, index: usize) {

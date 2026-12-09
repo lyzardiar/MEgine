@@ -1,14 +1,14 @@
 use super::{Host, ReplayResult};
 use crate::{CanvasRuntime, canvas_replay::CanvasEvent};
 use me_asset::{AssetMeta, ImporterKind, SpriteAssetIndex, SpriteAtlasCatalog};
-use me_ecs::{Entity, World};
+use me_ecs::{Entity, SiblingIndex, World};
 use me_platform::MouseButton;
 use me_scene::{RectTransform, UiImage, scene_record_id};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{collections::{BTreeMap, HashSet}, fs, path::{Component, Path, PathBuf}};
 
-const REQUIRED: [&str; 5] = ["AH-01", "AH-02", "AH-04", "AH-06", "AH-07"];
+const REQUIRED: [&str; 10] = ["AH-01", "AH-02", "AH-03", "AH-04", "AH-05", "AH-06", "AH-07", "AH-08", "AH-09", "AH-10"];
 
 #[derive(Deserialize)]
 pub struct Fixture {
@@ -79,7 +79,7 @@ pub struct Binding { source: Option<String>, slice_id: u32 }
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Operation {
-    Move, Press, Release, SetThreshold, SetRaycast, SetDrawMode, SetBinding, HideAtlasPage, SetAtlasDrawFilter,
+    Move, Press, Release, SetThreshold, SetRaycast, SetDrawMode, SetFill, SetBinding, SwapSiblings, HideAtlasPage, SetAtlasDrawFilter,
     HideSource, RestoreSource, InvalidateMask, MoveEntityLocal, LoadArchiveImage, SetInspectorWidth, KeyboardHitShape,
     KeyboardCommitThreshold, KeyboardEscapeThreshold, Undo, Redo, PrefabApplyOverride, PrefabRestoreOverride, SaveReopenScene, CookReopenedScene,
 }
@@ -106,7 +106,7 @@ impl Fixture {
         if fixture.schema_version != 1 || fixture.alpha_tolerance != super::TOLERANCE { return Err("unsupported Alpha fixture schema or tolerance".into()); }
         let mut ids = HashSet::new();
         for case in &fixture.cases {
-            if !matches!(case.id.as_str(), "AH-01" | "AH-02" | "AH-03" | "AH-04" | "AH-05" | "AH-06" | "AH-07")
+            if !REQUIRED.contains(&case.id.as_str())
                 || !ids.insert(case.id.as_str()) || case.scenarios.is_empty() {
                 return Err(format!("invalid or duplicate Alpha fixture case {}", case.id).into());
             }
@@ -186,15 +186,28 @@ impl Edit {
         let entity = self.entity.as_deref().map(|role| scenario.entity(world, role)).transpose()?;
         let mut evidence = Value::Null;
         match self.op {
-            SetThreshold | SetRaycast | SetDrawMode | SetBinding => {
+            SetThreshold | SetRaycast | SetDrawMode | SetFill | SetBinding => {
                 let mut image = world.get_mut::<UiImage>(entity.ok_or("missing edit role")?).ok_or("edit target has no UiImage")?;
                 match self.op {
                     SetThreshold => image.alpha_hit_threshold = serde_json::from_value(self.value.clone().unwrap_or(Value::Null))?,
                     SetRaycast => image.raycast_target = serde_json::from_value(self.value.clone().ok_or("missing raycast value")?)?,
                     SetDrawMode => image.draw_mode = serde_json::from_value(self.value.clone().ok_or("missing draw mode value")?)?,
+                    SetFill => {
+                        image.fill = serde_json::from_value(self.value.clone().ok_or("missing fill config")?)?;
+                        evidence = json!({"fill": image.fill});
+                    }
                     SetBinding => bind(root, &mut image, self.source.as_deref(), self.slice_id.ok_or("missing binding slice")?)?,
                     _ => unreachable!(),
                 }
+            }
+            SwapSiblings => {
+                let top = scenario.entity(world, "Top")?;
+                let under = scenario.entity(world, "Under")?;
+                let top_index = *world.get::<SiblingIndex>(top).ok_or("Top has no sibling index")?;
+                let under_index = *world.get::<SiblingIndex>(under).ok_or("Under has no sibling index")?;
+                *world.get_mut::<SiblingIndex>(top).unwrap() = under_index;
+                *world.get_mut::<SiblingIndex>(under).unwrap() = top_index;
+                evidence = json!({"Top": under_index.0, "Under": top_index.0});
             }
             HideAtlasPage => {
                 let atlas = self.atlas.as_deref().ok_or("missing atlas name")?;

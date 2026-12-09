@@ -101,7 +101,8 @@ pub fn menu_popover(
 ) {
     let (w, h) = measure_menu_box(entries);
     let ring = crate::inspector_particle_2d::ring_menu_open(state);
-    let body = ring.then(|| crate::workspace::find_rect(tree, "InspectorBody")).flatten();
+    let inspector_picker = ring || crate::inspector_image_fill_actions::alpha_picker_open(state);
+    let body = inspector_picker.then(|| crate::workspace::find_rect(tree, "InspectorBody")).flatten();
     let w = if state.open_menu == crate::state::OpenMenu::LocalePreview {
         (w - 14.0).max(228.0).min((win[0] - 12.0).max(1.0))
     } else if let Some(body) = body {
@@ -111,7 +112,7 @@ pub fn menu_popover(
         else { anchor[0].min((win[0] - w - 6.0).max(4.0)).max(4.0) };
     let h = if let Some(body) = body {
         let visible = h.min((body.height - 8.0).max(1.0));
-        state.particle_inspector.ring_menu_scroll_max.set(h - visible);
+        if ring { state.particle_inspector.ring_menu_scroll_max.set(h - visible); }
         visible
     } else { h };
     let below = anchor[1] + anchor[3] + 2.0;
@@ -211,7 +212,9 @@ fn spawn_menu_card<'a>(
             }
             MenuEntry::Item { id, icon: ic_opt, label, shortcut, enabled, checked } => {
                 let hov = *enabled && state.hovered == *id;
-                let key_focus = *enabled && (crate::tile_palette::picker_focused(state, id) || crate::inspector_anim2d::blend::picker_focused(state, id) || crate::inspector_panel::trail::popup_focused(state, id) || crate::inspector_image_fill::gradient::popup_focused(state, id) || crate::inspector_particle_2d::ring_menu_focused(state, id));
+                let key_focus = *enabled && (crate::tile_palette::picker_focused(state, id) || crate::inspector_anim2d::blend::picker_focused(state, id)
+                    || crate::inspector_panel::trail::popup_focused(state, id) || crate::inspector_image_fill::gradient::popup_focused(state, id)
+                    || crate::inspector_image_fill_actions::alpha_picker_focused(state, id) || crate::inspector_particle_2d::ring_menu_focused(state, id));
                 let fg = if !enabled { pk::DIM } else if hov { pk::WHITE } else { pk::HI };
                 let node_id = if *enabled || id == "AddComp_SpriteIk2D" { id.clone() } else { format!("{card_id}_Disabled_{i}") };
                 let r = tree.spawn(

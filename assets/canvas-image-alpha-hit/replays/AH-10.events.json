@@ -1,0 +1,25 @@
+{
+  "FilledRectangle": [
+    {"step": 1, "op": "set_fill", "entity": "Top", "value": {"method": "Horizontal", "origin": 0, "amount": 0}},
+    {"step": 2, "op": "press", "window_xy": [135.0, 65.0]},
+    {"step": 3, "op": "release", "window_xy": [135.0, 65.0]},
+    {"step": 4, "op": "set_fill", "entity": "Top", "value": {"method": "Vertical", "origin": 0, "amount": 0}},
+    {"step": 5, "op": "press", "window_xy": [135.0, 65.0]},
+    {"step": 6, "op": "release", "window_xy": [135.0, 65.0]},
+    {"step": 7, "op": "set_fill", "entity": "Top", "value": {"method": "Radial90", "origin": 0, "amount": 0}},
+    {"step": 8, "op": "press", "window_xy": [135.0, 65.0]},
+    {"step": 9, "op": "release", "window_xy": [135.0, 65.0]},
+    {"step": 10, "op": "set_fill", "entity": "Top", "value": {"method": "Radial180", "origin": 0, "amount": 0}},
+    {"step": 11, "op": "press", "window_xy": [135.0, 65.0]},
+    {"step": 12, "op": "release", "window_xy": [135.0, 65.0]},
+    {"step": 13, "op": "set_fill", "entity": "Top", "value": {"method": "Radial360", "origin": 0, "amount": 0}},
+    {"step": 14, "op": "press", "window_xy": [135.0, 65.0]},
+    {"step": 15, "op": "release", "window_xy": [135.0, 65.0]},
+    {"step": 16, "op": "set_fill", "entity": "Top", "value": {"method": "Horizontal", "origin": 0, "amount": 0.25}},
+    {"step": 17, "op": "press", "window_xy": [135.0, 65.0]},
+    {"step": 18, "op": "release", "window_xy": [135.0, 65.0]},
+    {"step": 19, "op": "set_draw_mode", "entity": "Top", "value": "Simple"},
+    {"step": 20, "op": "press", "window_xy": [135.0, 65.0]},
+    {"step": 21, "op": "release", "window_xy": [135.0, 65.0]}
+  ]
+}

@@ -102,7 +102,7 @@ def image(source=None, threshold=T, *, mode="Simple", slice_id=1, raycast=True, 
 
 
 class Scene:
-    def __init__(self, name, mode="ScreenSpaceOverlay"):
+    def __init__(self, name, mode="ScreenSpaceOverlay", *, mirror=False):
         self.name = name
         self.path = f"assets/scenes/{name}.mscene.ron"
         self.entities = []
@@ -113,13 +113,14 @@ class Scene:
                                f"ui_canvas: Some((render_mode: {mode}, camera_binding: Entity(1), plane_distance: 1.0, "
                                "world_pixels_per_unit: 100.0, pixel_perfect: false, scale_mode: ScaleWithScreenSize, "
                                "reference_resolution: (1024,768)))",
-                               rotation="(0.0,0.2588190451,0.0,0.9659258263)" if world else "(0,0,0,1)")
+                               rotation="(0.0,0.2588190451,0.0,0.9659258263)" if world and not mirror else "(0,0,0,1)",
+                               scale="(-1,1,1)" if mirror else "(1,1,1)")
 
-    def add(self, name, *components, parent=None, z=0, rotation="(0,0,0,1)"):
+    def add(self, name, *components, parent=None, z=0, rotation="(0,0,0,1)", scale="(1,1,1)"):
         key = len(self.entities) + 1
         parent_id = "None" if parent is None else f"Some({parent})"
         self.entities.append(f'    (stable_id: {key}, name: "{name}", tag: "", parent_id: {parent_id}, sibling_index: {key}, '
-                             f"translation: (0,0,{z}), rotation: {rotation}, scale: (1,1,1),\n        " +
+                             f"translation: (0,0,{z}), rotation: {rotation}, scale: {scale},\n        " +
                              ",\n        ".join(components) + "),")
         return key
 
@@ -187,6 +188,8 @@ class Scenario:
             scale = self.entry["target_size"][0] / SIZE[0]
             if self.entry["projection"] == "world-yaw-30":
                 xy = [SIZE[0] / 2 + (bx + x - 50) * (3 ** .5 / 2), SIZE[1] / 2 + by + y - 50]
+            elif self.entry["projection"] == "world-mirror-x":
+                xy = [SIZE[0] / 2 - (bx + x - 50), SIZE[1] / 2 + by + y - 50]
             else:
                 xy = [(bx + x) * scale, (by + y) * scale]
             event["window_xy"] = truth["window_xy"] = xy
@@ -450,6 +453,47 @@ def authoring_cases(cases):
     asset(item.entry["prefab"], f'(schema_version: 44, name: "AlphaBase", entities: [{member}])\n', "Prefab")
 
 
+def compatibility_cases(cases):
+    box = (25, 25, 50, 50)
+    scene = Scene("WorldMirror", "WorldSpace", mirror=True)
+    ids = scene.panel("Mirror", box, image("LoosePoint"))
+    mirror = Scenario("AH-08", "WorldMirror", scene, ids, box, projection="world-mirror-x")
+    plain(mirror, FIVE[::-1], ROW[::-1])
+    mirror.save_into(cases)
+    scene.save()
+
+    scene = Scene("HitCompatibility")
+    box = (40, 40, 50, 50)
+    ids = scene.panel("SiblingOrder", box, image("LoosePoint"))
+    order = Scenario("AH-09", "SiblingOrder", scene, ids, box)
+    order.click((25, 25), T, "Top", route="loose_source")
+    order.step("set_threshold", entity="Top", value=T_HIGH)
+    order.click((25, 25), T, "Under", route="loose_source", threshold=T_HIGH)
+    order.step("set_binding", entity="Top", source=None, slice_id=0)
+    order.click((5, 25), None, "Under", route="empty_binding", threshold=T_HIGH)
+    order.step("set_raycast", entity="Under", value=False)
+    order.step("move", local=(5, 25), route="empty_binding", threshold=T_HIGH)
+    order.step("set_binding", entity="Top", source=texture("LoosePoint"), slice_id=1)
+    order.step("set_threshold", entity="Top", value=T)
+    order.step("set_raycast", entity="Under", value=True)
+    order.step("swap_siblings")
+    order.click((5, 25), 1, "Under", route="loose_source")
+    order.save_into(cases)
+
+    box = (120, 40, 50, 50)
+    ids = scene.panel("Filled", box, image("LoosePoint", mode="Filled"))
+    filled = Scenario("AH-10", "FilledRectangle", scene, ids, box)
+    for method in ("Horizontal", "Vertical", "Radial90", "Radial180", "Radial360"):
+        filled.step("set_fill", entity="Top", value=dict(method=method, origin=0, amount=0))
+        filled.click((15, 25), None, "Top", route="filled_rectangle")
+    filled.step("set_fill", entity="Top", value=dict(method="Horizontal", origin=0, amount=0.25))
+    filled.click((15, 25), None, "Top", route="filled_rectangle")
+    filled.step("set_draw_mode", entity="Top", value="Simple")
+    filled.click((15, 25), 0, "Under", route="loose_source")
+    filled.save_into(cases)
+    scene.save()
+
+
 def step_file(key, scenarios):
     blocks = []
     for item in scenarios:
@@ -474,12 +518,20 @@ def files():
                     archive={extension: dict(path=f"{ARCHIVE_ROOT}/image_alpha_hit_v44.{extension}",
                                              commit=ARCHIVE_COMMIT, sha256=sha)
                              for extension, sha in ARCHIVE_HASHES.items()}, cases=[])
-    for case, scenarios in cases.items():
-        event_path, truth_path = f"replays/{case}.events.json", f"replays/{case}.truth.json"
-        asset(event_path, step_file("events", scenarios), "Raw")
-        asset(truth_path, step_file("steps", scenarios), "Raw")
-        manifest["cases"].append(dict(id=case, events=event_path, truth=truth_path, scenarios=[s.entry for s in scenarios]))
+    def add_replays(group):
+        for case, scenarios in group.items():
+            event_path, truth_path = f"replays/{case}.events.json", f"replays/{case}.truth.json"
+            asset(event_path, step_file("events", scenarios), "Raw")
+            asset(truth_path, step_file("steps", scenarios), "Raw")
+            manifest["cases"].append(dict(id=case, events=event_path, truth=truth_path, scenarios=[s.entry for s in scenarios]))
+
+    add_replays(cases)
+    # Allocate the existing manifest GUID before adding new fixture assets.
     asset("manifest.json", json_file(manifest), "Raw")
+    added_cases = {}
+    compatibility_cases(added_cases)
+    add_replays(added_cases)
+    ASSETS["manifest.json"] = json_file(manifest).encode("utf-8")
     return manifest
 
 
