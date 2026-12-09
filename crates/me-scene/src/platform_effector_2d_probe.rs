@@ -5,7 +5,7 @@ mod truth;
 mod tests;
 
 use cases::Case;
-use me_app::{App, PhysicsFixedUpdate, Stage, Time};
+use me_app::{PhysicsFixedUpdate, Stage, Time};
 use me_ecs::{Entity, IntoScheduleConfigs, Resource, SceneRecordId, World, bevy_ecs};
 use me_physics::{OneWayPlatform2D, PhysicsWorld2D};
 use serde::Serialize;

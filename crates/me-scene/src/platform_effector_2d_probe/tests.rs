@@ -1,6 +1,6 @@
 use super::*;
 use crate::{SceneAsset, capture_scene_snapshot, load_scene_bin, load_scene_ron, save_scene_bin, save_scene_ron, try_restore_scene_snapshot};
-use me_app::CorePlugin;
+use me_app::{App, CorePlugin};
 use me_physics::PhysicsPlugin;
 use std::path::Path;
 
