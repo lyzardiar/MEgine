@@ -15,13 +15,17 @@
 | --- | --- |
 | `python scripts/generate-canvas-image-alpha-hit-fixture.py --stage-check` | 退出 0。10 用例、49 变体、606 步、39 对资产与侧车，暂存内容与生成内容一致 |
 | `npm run check:asset-meta` 和 `git diff --cached --check` | 各退出 0 |
+| 四个改动 Rust 文件执行 `rustfmt --edition 2024 --config skip_children=true --emit stdout <文件>` | 各退出 0，解析通过 |
 | 共享 Debug Editor 对基线夹具执行 `--nographics --verify-canvas-image-alpha-hit <目录> --project <基线夹具> --canvas-image-alpha-hit-case AH-01` 及 `AH-05` | 各退出 0。阈值边界、旧档、下层点击共 90 步。缩放、投影、祖先遮罩、独立控件共 64 步。报告在 `baseline-AH-01/` 和 `baseline-AH-05/` |
 | 同一 Debug Editor 执行 `--nographics --verify-canvas-image-alpha-hit-authoring <目录>` | 退出 0。200 px 作者操作 6 组，包括缺图警告清除、Prefab 撤销、重做及保存重开。报告 BLAKE3 `e5727fb2382d64edc4928761af3b483685631d18de19ef08aab0b0f071f2db06`，见 `baseline-authoring/` |
 | `python tmp/docs-artifacts/task_753a7bcb/baseline-adapter.py` 后在同一 Debug Editor 中回放 AH-05 槽位 | 各退出 0。新增 AH-08～10 的场景和真值经旧驱动回放 40 步，覆盖镜像、缺图、换序前后和全部 Filled 情形。适配脚本将换序和填充参数写进独立场景，动态编辑由候选复跑覆盖。报告 SHA-256 `44f8a47e99ab89dc53d0a69aecc19f4bad3e49851f823b6535a547b481ca7d60`，见 `baseline-AH-08-10-verified/` |
+| 下列 `cargo run -q -p me-editor` 作者命令 | 退出 101。基线 `crates/me-scene/src/format/legacy/v14/particle_v17.rs:64` 构造 `ParticleSystem2D` 缺少 `ring_buffer`（E0063）。编译中止，候选 Editor 未生成，360 px 作者验证未执行。日志 `editor-authoring.log` |
 
 共享 Debug Editor SHA-256 为 `ae135851f45fab704aca78707b703009f4b22e360ce51fc24942ab760af3fa98`。基线夹具来自 `git archive --format=zip f1a7616:assets/canvas-image-alpha-hit`。
 
 ## 候选复跑
+
+粒子归档迁移的编译阻塞由制作人派程序修复。候选编译通过后复跑以下命令，确认新版菜单和 AH-09／10 的动态编辑。
 
 ```powershell
 $fixture = 'assets/canvas-image-alpha-hit'
