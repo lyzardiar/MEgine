@@ -12,7 +12,9 @@
 - `crates/me-physics/src/world2d/relative_joint/tests.rs` 覆盖 RJ-01～07 的求解。包含旋转运动学目标、自动捕获计算、环绕、独立限幅、半步长、禁用／移除、恢复、双动态反冲、锁转和偏心施力。补充检查稳定 ID 顺序、跨场景筛选、固体过滤与传感器、数值归一、线驱动非法时的角驱动和睡眠。
 - 对四个新增 Rust 文件逐个执行 `rustfmt --edition 2024 --config skip_children=true --emit stdout <文件>`。语法解析全部退出 0，输出回显已丢弃，源文件无格式改写。
 - `git diff --cached --check` 退出 0。`git diff --cached --name-status -- docs` 只列出本单的记录。
-- 命令 `cargo check -p me-physics --message-format=short` 和 `cargo test -q -p me-physics relative_joint` 已提交受管队列，等待命令退出码。
+- `cargo check -p me-physics --message-format=short` 退出 0，增量检查用时 16.17 秒。
+- 首轮 `cargo test -q -p me-physics relative_joint` 退出 1，10 通过、5 失败。Rapier 默认角积分为 `n * atan(ωh/n)`，RJ-01 首步角误差为 `0.00986594 rad`。修复按受角驱动的刚体估算 Rapier 子步需求，每步上限 256，碰撞求解结束后恢复此前配置。关节冲量仍按固定步只求一次。
+- 复测命令 `cargo test -q -p me-physics -- relative_joint joints2d` 已进入受管队列。
 - 临时验证产物路径无。单包检查判定取命令退出码和 Cargo 测试摘要。
 
 ## 待批次验证

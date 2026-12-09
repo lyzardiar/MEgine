@@ -138,9 +138,12 @@ fn synchronize_physics(world: &mut World, dt: Option<f32>) {
         physics.push_transforms(frames, dt);
         if let Some(dt) = dt {
             physics.apply_area_forces(world, dt);
-            physics.sync_relative_joints(world, Some(dt));
+            let saved_iterations = physics.sync_relative_joints(world, Some(dt));
             physics.publish_joint_contacts(&mut events);
             physics.run_simulation(world, dt, &mut events);
+            for (handle, iterations) in saved_iterations {
+                physics.rigid_body_set[handle].set_additional_solver_iterations(iterations);
+            }
             physics.writeback(world);
             physics.fixed_steps += 1;
         } else {

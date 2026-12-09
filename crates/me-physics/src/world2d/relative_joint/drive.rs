@@ -25,8 +25,10 @@ impl DriveBody {
 }
 
 impl PhysicsWorld2D {
-    pub(super) fn drive_relative_joint(&mut self, a: RigidBodyHandle, b: Option<RigidBodyHandle>, joint: RelativeJoint2D, dt: f32, report: &mut RelativeJointReport2D) {
+    pub(super) fn drive_relative_joint(&mut self, a: RigidBodyHandle, b: Option<RigidBodyHandle>, joint: RelativeJoint2D, dt: f32,
+        report: &mut RelativeJointReport2D) -> [Option<RigidBodyHandle>; 2] {
         let handles = [Some(a), b];
+        let mut angular_driven = [None; 2];
         let ends = handles.map(|handle| handle.map(|handle| &self.rigid_body_set[handle]));
         let [pa, pb] = ends.map(|body| body.map_or(Pose::IDENTITY, |body| *body.position()));
         let bias = f64::from(joint.correction_factor) / f64::from(dt);
@@ -44,6 +46,7 @@ impl PhysicsWorld2D {
                                 if motion[i].inv_mass != Vec2::ZERO { self.rigid_body_set[handle].set_linvel(linear[i], true); }
                                 if motion[i].inv_inertia != 0.0 && angular[i] != motion[i].angular {
                                     self.rigid_body_set[handle].set_angvel(angular[i], true);
+                                    angular_driven[i] = Some(handle);
                                 }
                             }
                             motion[i].angular = angular[i];
@@ -62,6 +65,7 @@ impl PhysicsWorld2D {
                         for (i, handle) in handles.into_iter().enumerate() {
                             if let Some(handle) = handle && motion[i].inv_inertia != 0.0 {
                                 self.rigid_body_set[handle].set_angvel(angular[i], true);
+                                angular_driven[i] = Some(handle);
                             }
                         }
                     }
@@ -69,6 +73,7 @@ impl PhysicsWorld2D {
                 None => report.diagnostics.push(RelativeJointDiagnostic2D::InvalidAngularDrive),
             }
         }
+        angular_driven
     }
 }
 

@@ -64,8 +64,8 @@ impl PhysicsWorld2D {
     /// Latest completed fixed step, or the initial synchronization sample at step zero.
     pub fn relative_joint_report(&self, owner: Entity) -> Option<&RelativeJointReport2D> { self.relative_joints.reports.get(&owner) }
 
-    pub(super) fn sync_relative_joints(&mut self, world: &mut World, dt: Option<f32>) {
-        if dt.is_none() && self.fixed_steps != 0 { return; }
+    pub(super) fn sync_relative_joints(&mut self, world: &mut World, dt: Option<f32>) -> Vec<(RigidBodyHandle, usize)> {
+        if dt.is_none() && self.fixed_steps != 0 { return Vec::new(); }
         let mut query = world.query::<(Entity, Option<&SceneRecordId>, &RelativeJoint2D)>();
         let mut owners: Vec<_> = query.iter(world).map(|(entity, id, joint)| (entity, id.map(|id| id.0), *joint)).collect();
         owners.sort_unstable_by_key(|&(entity, id, _)| (id.is_none(), id.unwrap_or_default(), entity.to_bits()));
@@ -74,16 +74,15 @@ impl PhysicsWorld2D {
         let mut hierarchy = HashMap::new();
         let mut refreshed = HashSet::new();
         let mut blocked = HashSet::new();
+        let mut angular_driven = HashSet::new();
         for (owner, stable_id, mut settings) in owners {
             let mut reported = Vec::new();
             let normalized = settings.normalized();
             if settings.needs_normalization(normalized) { reported.push(RelativeJointDiagnostic2D::NormalizedInput); }
-            if settings.enabled {
-                let binding = resolve_binding(world, owner, settings.connected_body, &mut ids);
-                if binding != settings.connected_body {
-                    settings.connected_body = binding;
-                    world.get_mut::<RelativeJoint2D>(owner).unwrap().connected_body = binding;
-                }
+            let binding = resolve_binding(world, owner, settings.connected_body, &mut ids);
+            if binding != settings.connected_body {
+                settings.connected_body = binding;
+                world.get_mut::<RelativeJoint2D>(owner).unwrap().connected_body = binding;
             }
             let mut resolve = |physics: &Self, entity, host| {
                 let active = hierarchy_transform(world, entity, &mut hierarchy).active;
@@ -113,7 +112,8 @@ impl PhysicsWorld2D {
                         for handle in [Some(a), b].into_iter().flatten().filter(|&handle| refreshed.insert(handle)) {
                             self.rigid_body_set[handle].recompute_mass_properties_from_colliders(&self.collider_set);
                         }
-                        self.drive_relative_joint(a, b, RelativeJoint2D { connected_body: settings.connected_body, ..normalized }, dt, &mut report);
+                        angular_driven.extend(self.drive_relative_joint(a, b,
+                            RelativeJoint2D { connected_body: settings.connected_body, ..normalized }, dt, &mut report).into_iter().flatten());
                     }
                 } else {
                     let mut issues = [host.err(), target.err()].into_iter().flatten();
@@ -133,6 +133,31 @@ impl PhysicsWorld2D {
             self.relative_joints.reports.insert(owner, report);
         }
         self.sync_relative_contact_hooks(blocked);
+        dt.map_or_else(Vec::new, |dt| self.refine_relative_angular_integration(angular_driven, dt))
+    }
+
+    fn refine_relative_angular_integration(&mut self, angular_driven: HashSet<RigidBodyHandle>, dt: f32) -> Vec<(RigidBodyHandle, usize)> {
+        // Rapier advances by atan(omega * substep), with an error bounded by angle^3 / (3 * n^2)
+        // at constant speed over n substeps. Refine the affected solve groups for this step only.
+        const ANGULAR_ERROR_RAD: f64 = 2e-6;
+        const MAX_SUBSTEPS: usize = 256;
+        let base = self.integration_parameters.num_solver_iterations;
+        let mut saved = Vec::new();
+        let mut handles: Vec<_> = angular_driven.into_iter().collect();
+        handles.sort_unstable_by_key(|handle| handle.into_raw_parts());
+        for handle in handles {
+            let body = &self.rigid_body_set[handle];
+            let angle = f64::from(body.angvel().abs()) * f64::from(dt);
+            let required = (angle.powi(3) / (3.0 * ANGULAR_ERROR_RAD)).sqrt().ceil() as usize;
+            let substeps = required.min(MAX_SUBSTEPS).next_power_of_two();
+            let extra = substeps.saturating_sub(base);
+            let previous = body.additional_solver_iterations();
+            if extra > previous {
+                self.rigid_body_set[handle].set_additional_solver_iterations(extra);
+                saved.push((handle, previous));
+            }
+        }
+        saved
     }
 
     fn relative_body_handle(&self, world: &World, entity: Entity, active: bool, host: bool) -> Result<RigidBodyHandle, RelativeJointBindingIssue2D> {

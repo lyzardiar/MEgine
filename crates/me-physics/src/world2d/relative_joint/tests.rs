@@ -83,6 +83,7 @@ fn relative_joint_rj01_static_target() {
         let target = r.connected_body.unwrap();
         assert_eq!((target.pose.position, target.linear_velocity, target.angular_velocity), (Vec2::new(3.0, 4.0), Vec2::ZERO, 0.0));
         impulse(r, Vec2::X * (1.5 * (v - previous_v)), w - previous_w);
+        assert_eq!(physics(&app).rigid_body_set[physics(&app).body_handle(a).unwrap()].additional_solver_iterations(), 0);
         (previous_v, previous_w) = (v, w);
     }
 }
@@ -363,6 +364,22 @@ fn relative_joint_rj06_cross_scene_filter_rejects_live_and_recovered_binding() {
     app.world.entity_mut(b).remove::<crate::SceneLayer>();
     app.tick_fixed_once();
     assert_eq!(report(&app, a).status, RelativeJointStatus2D::Entity { entity: b, stable_id: B_ID });
+}
+
+#[test]
+fn relative_joint_rj06_disabled_owner_preserves_deleted_target_id() {
+    let mut app = app(H);
+    let a = body(&mut app, A_ID, Vec2::ZERO, 0.0, BodyKind::Dynamic);
+    let b = body(&mut app, B_ID, Vec2::ZERO, 0.0, BodyKind::Fixed);
+    app.world.entity_mut(a).insert(RelativeJoint2D { enabled: false, ..joint(binding(b), [1.0, 0.0], 0.0) });
+    assert!(app.world.despawn(b));
+    app.tick_fixed_once();
+    let r = report(&app, a);
+    assert_eq!(r.status, RelativeJointStatus2D::Disabled);
+    assert_eq!(r.settings.connected_body, RelativeBodyBinding2D::Missing(B_ID));
+    assert_eq!(r.settings.linear_offset, [1.0, 0.0]);
+    assert_eq!(r.diagnostic_count, 0);
+    impulse(r, Vec2::ZERO, 0.0);
 }
 
 #[test]
