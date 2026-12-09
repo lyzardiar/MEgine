@@ -247,8 +247,8 @@ fn mp2_body_types_and_display_read_isolation() {
     let published = read(&app, actor).unwrap();
     assert!((published.world_center_of_mass[0] - display.current.position.x).abs() <= 1e-5);
     assert!((published.world_center_of_mass[0] - display.previous.interpolate(display.current, 0.5).position.x).abs() > 1e-3);
-    let before = sample_physics_2d(&app.world, &[actor], &[], &[]);
+    let before = sample_physics_2d(&app.world, &[], &[], &[actor]);
     for _ in 0..16 { assert!(read(&app, actor) == Some(published)); }
-    let after = sample_physics_2d(&app.world, &[actor], &[], &[]);
+    let after = sample_physics_2d(&app.world, &[], &[], &[actor]);
     assert_eq!((before.fixed_step, before.events.triggers, before.events.collisions), (after.fixed_step, after.events.triggers, after.events.collisions));
 }

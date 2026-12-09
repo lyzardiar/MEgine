@@ -5,12 +5,21 @@
 - `crates/me-physics/src/world2d.rs`、`world2d/step.rs`、`world2d/report.rs` 在无步进同步和固定步写回后，从 Rapier 发布整条质量属性记录。绑定撤下与物理世界重置清除相应记录。
 - `crates/me-scene/src/script_host.rs` 校验实体代数与生存状态。`crates/me-script/src/host_api*` 和 `sdk_behavior.d.ts` 提供 QuickJS、Web WASM、`ME` 与 `ctx` 的统一入口。
 - `crates/me-web-player/src/runner/frame.rs` 在脚本初始化前同步。`crates/me-editor/src/scene_ops.rs` 在启动脚本后补一次同步，使延迟执行的 `onStart` 可读取启动期间已应用的变更。原生 Player 沿用 `crates/me-player/src/main.rs` 中现有的启动前后两次同步。
-- `crates/me-script/src/physics_3d.rs` 删除基线的重复导入，修复定向回放遇到的 `E0252` 编译阻断。
-- `crates/me-scene/src/format/legacy/v14/particle_v17.rs` 为旧场景迁移补齐禁用的粒子环形缓冲默认值，修复 WASM 检查遇到的 `E0063` 编译阻断。
+- 合入 `rewrite/v2` 后，3D 物理重复导入修复和旧粒子场景迁移默认值已包含在基线中。
+
+## 合入预检
+
+合入提交 `3276745b0dff39145b91c7d1272932df5be9068a` 已包含基线 `a71c3afabadc6f853907c0882e590cf5e2fcf796`。`git merge -X ignore-cr-at-eol rewrite/v2` 返回 `Already up to date`，退出码 0。`git merge-tree --write-tree rewrite/v2 HEAD` 返回当前提交的树，无冲突，退出码 0。`git diff --check rewrite/v2...HEAD` 通过，退出码 0。
+
+验证期间基线更新至 `f7d3b22bba8b39e7b4ffb5db9357d542d478d756`。同一合入命令退出码 0，生成并推送合入提交 `ed8ff8c0791f52f6787c937e331870b8de1f013e`。本次基线增量只涉及旧粒子场景测试与该任务的验证记录。
+
+核对了 `crates/me-scene/src/script_host.rs`、`crates/me-script/src/host_api.js`、`crates/me-script/src/host_api.rs` 和 `crates/me-script/src/sdk_behavior.d.ts` 的质量属性和点速度入口。执行 `node tmp/docs-artifacts/task_b67f215f/mp2-sdk-post-merge.cjs`，QuickJS 与 Web 模式的 SDK 桩校验共通过 28 项，退出码 0。日志位于 `tmp/docs-artifacts/task_b67f215f/mp2-sdk-post-merge.log`。
 
 ## 定向验证
 
 共享物理与 QuickJS 回放位于 `crates/me-scene/src/body_mass_properties_2d_tests.rs`。独立夹具覆盖居中体、偏心复合体、旋转、密度变更、绑定退休与重用、合法零值、显示隔离和启动发布。数值阈值为质量与惯量绝对误差 ≤ `1e-4`，质心每轴绝对误差 ≤ `1e-5`。
+
+合入后执行 `cargo test -q -p me-scene --lib mp2_ -- --nocapture`，退出码 101。编译引用的共享 `me-script` 和 `me-physics` 产物缺少当前源码已导出的 MP2 API。编译还发现 MP2-07 的两次物理采样把实体列表传给了射线探针参数，已将实体传给 `bodies` 参数。该轮未进入回放，日志位于 `tmp/docs-artifacts/task_b67f215f/mp2-quickjs-post-merge.log`。
 
 | 命令 | 范围 | 结果 |
 | --- | --- | --- |
