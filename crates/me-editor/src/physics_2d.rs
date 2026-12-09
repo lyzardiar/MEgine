@@ -4,6 +4,7 @@ pub(crate) mod area_force;
 pub(crate) mod composite;
 mod composite_form;
 pub(crate) mod composite_picker;
+pub(crate) mod constant_force;
 mod focus;
 mod form;
 pub(crate) mod interpolation;
@@ -17,11 +18,14 @@ mod joints_tests;
 mod polygon_tests;
 pub(crate) mod joints_gizmo;
 pub(crate) mod popup;
+pub(crate) mod relative;
+mod relative_form;
 mod wireframe;
 pub(crate) mod surface_effector;
 
 pub(crate) use focus::{area_focus_active, navigate as navigate_focus, register as register_focus, reveal as reveal_focus};
 pub(crate) use form::{build_inspector, build_settings};
+pub(crate) use joints_picker::dismiss_relative;
 pub(crate) use popup::{attach_popup, popup_key, popup_press, scroll};
 pub(crate) use joints_picker::{connected_search_key, connected_search_text};
 pub(crate) use joints::{drop_entity as drop_joint_body, is_joint_control};
@@ -70,6 +74,8 @@ pub(crate) struct PhysicsUi {
     connected_popup: Option<joints_picker::ConnectedBodyPopup>,
     composite_picker: Option<composite_picker::Picker>,
     composite_error: Option<(Entity, String)>,
+    relative_binding_error: Option<(Entity, &'static str)>,
+    relative_number_feedback: Option<(Entity, relative_form::Number, String, bool)>,
     pub(crate) joint_drag: Option<joints_gizmo::Drag>,
     diagnosed: HashSet<(Entity, &'static str)>,
 }
@@ -82,7 +88,7 @@ impl PhysicsUi {
 
 pub(crate) fn pointer_focus(name: &str, state: &mut EditorState) {
     if state.open_menu != OpenMenu::Composite2DPicker && !popup::area_popup_open(state) { state.physics_ui.keyboard_target = None; }
-    if composite::is_control(name) || name == interpolation::PICK || area_force::is_control(name) || surface_effector::is_control(name) {
+    if composite::is_control(name) || name == interpolation::PICK || area_force::is_control(name) || surface_effector::is_control(name) || constant_force::is_control(name) || relative::is_control(name) {
         state.focus_panel = FocusPanel::Inspector;
         state.physics_ui.keyboard_target = Some(name.into());
     }
@@ -101,16 +107,17 @@ enum Field {
     Gravity, GravityScale, LinearDamping, AngularDamping, Velocity, AngularVelocity,
     Extents, Offset, Radius, HalfLength, Friction, Restitution, Density,
     CompositeFriction, CompositeRestitution,
-    AreaDirection, AreaForce, SurfaceSpeed,
+    AreaDirection, AreaForce, SurfaceSpeed, ConstantWorld, ConstantLocal, ConstantTorque,
     Joint(me_physics::JointKind2D, joints::Number),
+    Relative(relative_form::Number),
 }
 
 impl Field {
-    const ALL: [Self; 18] = [
+    const ALL: [Self; 21] = [
         Self::Gravity, Self::GravityScale, Self::LinearDamping, Self::AngularDamping, Self::Velocity, Self::AngularVelocity,
         Self::Extents, Self::Offset, Self::Radius, Self::HalfLength, Self::Friction, Self::Restitution, Self::Density,
         Self::CompositeFriction, Self::CompositeRestitution,
-        Self::AreaDirection, Self::AreaForce, Self::SurfaceSpeed,
+        Self::AreaDirection, Self::AreaForce, Self::SurfaceSpeed, Self::ConstantWorld, Self::ConstantLocal, Self::ConstantTorque,
     ];
 
     fn name(self) -> &'static str {
@@ -121,13 +128,17 @@ impl Field {
             Self::Friction => "Friction", Self::Restitution => "Restitution", Self::Density => "Density",
             Self::CompositeFriction => "CompositeFriction", Self::CompositeRestitution => "CompositeRestitution",
             Self::AreaDirection => "AreaDirection", Self::AreaForce => "AreaForce", Self::SurfaceSpeed => "SurfaceSpeed",
+            Self::ConstantWorld => "ConstantWorld", Self::ConstantLocal => "ConstantLocal", Self::ConstantTorque => "ConstantTorque",
             Self::Joint(_, number) => number.name(),
+            Self::Relative(number) => number.name(),
         }
     }
 
     fn count(self) -> usize {
-        if matches!(self, Self::Gravity | Self::Velocity | Self::Extents | Self::Offset | Self::Joint(_, joints::Number::AnchorA | joints::Number::AnchorB)) { 2 } else { 1 }
+        if matches!(self, Self::Gravity | Self::Velocity | Self::Extents | Self::Offset | Self::ConstantWorld | Self::ConstantLocal | Self::Joint(_, joints::Number::AnchorA | joints::Number::AnchorB) | Self::Relative(relative_form::Number::Linear)) { 2 } else { 1 }
     }
+
+    fn is_constant_force(self) -> bool { matches!(self, Self::ConstantWorld | Self::ConstantLocal | Self::ConstantTorque) }
 
     fn key(self, axis: usize) -> String {
         let prefix = if let Self::Joint(kind, _) = self { joints::prefix(kind) } else { "" };
@@ -136,14 +147,17 @@ impl Field {
 
     fn parse_key(key: &str) -> Option<(Self, usize)> {
         let (name, axis) = key.strip_prefix("P2_")?.rsplit_once('_')?;
-        let field = Self::ALL.into_iter().find(|f| f.name() == name).or_else(|| joints::Number::parse(name))?;
+        let field = Self::ALL.into_iter().find(|f| f.name() == name).or_else(|| joints::Number::parse(name)).or_else(|| relative_form::Number::parse(name).map(Self::Relative))?;
         let axis = axis.parse::<usize>().ok().filter(|&i| i < field.count())?;
         Some((field, axis))
     }
 
     fn validate(self, text: &str) -> Result<f32, &'static str> {
         if self == Self::SurfaceSpeed { return text.trim().parse::<f32>().map(surface_effector::speed).map_err(|_| "Enter a signed number"); }
-        let value = text.trim().parse::<f32>().ok().filter(|v| v.is_finite()).ok_or("Enter a finite number")?;
+        if self.is_constant_force() {
+            return text.trim().parse::<f32>().ok().filter(|value| value.is_finite()).map(|value| if value == 0.0 { 0.0 } else { value }).ok_or("Enter a finite number.");
+        }
+        let value = text.trim().parse::<f32>().ok().filter(|v| v.is_finite()).ok_or(if matches!(self, Self::Relative(_)) { "Enter a finite number." } else { "Enter a finite number" })?;
         match self {
             Self::Radius | Self::Extents | Self::Density if value < MIN_COLLIDER_SIZE_2D => Err("Must be at least 0.0001"),
             Self::LinearDamping | Self::AngularDamping | Self::HalfLength | Self::Friction | Self::CompositeFriction | Self::Joint(_, joints::Number::MotorTorque) if value < 0.0 => Err("Must be at least 0"),
@@ -161,7 +175,16 @@ impl Field {
             return scalar(if self == Self::AreaDirection { value.direction_degrees } else { value.force_newtons }, true);
         }
         if self == Self::SurfaceSpeed { return scalar(surface_effector::speed(surface_effector::get(world, entity)?.speed), true); }
+        if self.is_constant_force() {
+            let value = constant_force::get(world, entity)?.normalized();
+            return Some((match self {
+                Self::ConstantWorld => value.world_force,
+                Self::ConstantLocal => value.local_force,
+                _ => [value.torque, 0.0],
+            }, true));
+        }
         if let Self::Joint(kind, number) = self { return number.read(world, entity, kind, false); }
+        if let Self::Relative(number) = self { return number.read(world, entity); }
         if matches!(self, Self::CompositeFriction | Self::CompositeRestitution) {
             let group = world.get::<me_physics::CompositeCollider2D>(entity)?;
             return scalar(if self == Self::CompositeFriction { group.friction } else { group.restitution }, true);
@@ -201,6 +224,7 @@ impl Field {
     }
 
     fn edit(self, world: &World, entity: Entity, v: [f32; 2]) -> Option<Edit> {
+        if let Self::Relative(number) = self { return Some(Edit::RelativeJoint2D(Some(number.write(*world.get::<me_physics::RelativeJoint2D>(entity)?, v)))); }
         if matches!(self, Self::AreaDirection | Self::AreaForce) {
             let original = world.get::<AreaDirectionalForce2D>(entity)?.normalized();
             let mut value = original;
@@ -212,6 +236,15 @@ impl Field {
             let mut value = surface_effector::get(world, entity)?;
             value.speed = v[0];
             return Some(Edit::SurfaceEffector2D(Some(value)));
+        }
+        if self.is_constant_force() {
+            let mut value = constant_force::get(world, entity)?;
+            match self {
+                Self::ConstantWorld => value.world_force = v,
+                Self::ConstantLocal => value.local_force = v,
+                _ => value.torque = v[0],
+            }
+            return Some(Edit::ConstantForce2D(Some(value)));
         }
         if let Self::Joint(kind, number) = self { return number.edit(world, entity, kind, v); }
         if matches!(self, Self::GravityScale | Self::LinearDamping | Self::AngularDamping | Self::Velocity | Self::AngularVelocity) {
@@ -252,13 +285,13 @@ pub(crate) fn settings(world: &World) -> PhysicsSettings2D {
 }
 
 pub(crate) fn has_joint(world: &World, entity: Entity) -> bool {
-    world.get::<me_physics::FixedJoint2D>(entity).is_some() || world.get::<me_physics::HingeJoint2D>(entity).is_some()
+    world.get::<me_physics::FixedJoint2D>(entity).is_some() || world.get::<me_physics::HingeJoint2D>(entity).is_some() || world.get::<me_physics::RelativeJoint2D>(entity).is_some()
 }
 
 pub(crate) fn has_physics(world: &World, entity: Entity) -> bool {
     world.get::<RigidBody2D>(entity).is_some() || world.get::<Collider2D>(entity).is_some()
         || has_joint(world, entity) || world.get::<me_physics::TilemapCollider2D>(entity).is_some()
-        || world.get::<AreaDirectionalForce2D>(entity).is_some() || surface_effector::get(world, entity).is_some()
+        || world.get::<AreaDirectionalForce2D>(entity).is_some() || surface_effector::get(world, entity).is_some() || constant_force::get(world, entity).is_some()
         || world.get::<me_physics::CompositeCollider2D>(entity).is_some() || world.get::<me_physics::CompositeMember2D>(entity).is_some()
 }
 
@@ -267,11 +300,22 @@ pub(crate) fn layer_label(layer: u8) -> String {
 }
 
 pub(crate) fn same_draft_group(state: &EditorState, button: &str) -> bool {
-    button.strip_prefix("CanvasEdit_").and_then(Field::parse_key).zip(state.physics_ui.draft.as_ref()).is_some_and(|((field, _), draft)| draft.field == field)
+    let key = button.strip_prefix("CanvasEdit_");
+    key.and_then(Field::parse_key).zip(state.physics_ui.draft.as_ref()).is_some_and(|((field, _), draft)| {
+        draft.field == field && (!field.is_constant_force() || state.numeric_field.as_deref() == key)
+    })
 }
 
 pub(crate) fn area_draft_active(state: &EditorState) -> bool {
-    state.physics_ui.draft.as_ref().is_some_and(|draft| matches!(draft.field, Field::AreaDirection | Field::AreaForce | Field::SurfaceSpeed))
+    state.physics_ui.draft.as_ref().is_some_and(|draft| matches!(draft.field, Field::AreaDirection | Field::AreaForce | Field::SurfaceSpeed | Field::Relative(_)) || draft.field.is_constant_force())
+}
+
+pub(crate) fn relative_draft_active(state: &EditorState) -> bool {
+    state.physics_ui.draft.as_ref().is_some_and(|draft| matches!(draft.field, Field::Relative(_)))
+}
+
+pub(crate) fn cancel_relative_draft(state: &mut EditorState) {
+    if relative_draft_active(state) { cancel_draft(state); }
 }
 
 fn remember_axis(state: &mut EditorState) {
@@ -289,6 +333,7 @@ pub(crate) fn begin_field(name: &str, state: &mut EditorState, app: &App) -> boo
     let entity = if field == Field::Gravity { None } else { state.inspected_entity() };
     if state.is_playing && field != Field::SurfaceSpeed { return true; }
     let Some((values, true)) = field.read(&app.world, entity) else { return true };
+    if matches!(field, Field::Relative(_)) { state.physics_ui.relative_number_feedback = None; }
     remember_axis(state);
     let draft = state.physics_ui.draft.get_or_insert_with(|| Draft {
         entity, field, text: values.map(|v| v.to_string()), changed: [false; 2], error: None,
@@ -298,6 +343,7 @@ pub(crate) fn begin_field(name: &str, state: &mut EditorState, app: &App) -> boo
     }
     state.focused_input = FocusedInput::InspectorCanvas;
     state.focus_panel = FocusPanel::Inspector;
+    if field.is_constant_force() { state.physics_ui.keyboard_target = Some(name.into()); }
     state.numeric_field = Some(field.key(axis));
     state.numeric_draft.clone_from(&draft.text[axis]);
     state.canvas_replace_draft = true;
@@ -308,6 +354,7 @@ pub(crate) fn cancel_draft(state: &mut EditorState) {
     if state.physics_ui.draft.take().is_some() && state.numeric_field.as_deref().and_then(Field::parse_key).is_some() {
         state.focused_input = FocusedInput::None;
         state.numeric_field = None;
+        state.canvas_replace_draft = false;
         state.ime_preedit.clear();
     }
 }
@@ -319,11 +366,12 @@ pub(crate) fn commit_field(state: &mut EditorState, app: &mut App, keep_invalid:
     state.focused_input = FocusedInput::None;
     state.numeric_field = None;
     state.canvas_replace_draft = false;
+    if draft.field.is_constant_force() { state.ime_preedit.clear(); }
     if (state.is_playing && draft.field != Field::SurfaceSpeed) || !draft.changed.contains(&true) { return true; }
     let Some((old, true)) = draft.field.read(&app.world, draft.entity) else { return true };
     let mut next = old;
     for (axis, value) in next.iter_mut().enumerate().take(draft.field.count()) {
-        if matches!(draft.field, Field::Joint(..)) && !draft.changed[axis] { continue; }
+        if (matches!(draft.field, Field::Joint(..)) || draft.field.is_constant_force()) && !draft.changed[axis] { continue; }
         match draft.field.validate(&draft.text[axis]) {
             Ok(parsed) => *value = parsed,
             Err(error) => {
@@ -333,12 +381,23 @@ pub(crate) fn commit_field(state: &mut EditorState, app: &mut App, keep_invalid:
                     state.numeric_draft.clone_from(&draft.text[axis]);
                     state.focused_input = FocusedInput::InspectorCanvas;
                     state.physics_ui.draft = Some(draft);
+                } else if let (Field::Relative(number), Some(entity)) = (draft.field, draft.entity) {
+                    state.physics_ui.relative_number_feedback = Some((entity, number, "Invalid number. Previous value restored.".into(), true));
                 } else {
-                    state.status_message = format!("{error} · Reverted to the last valid value");
+                    state.status_message = if draft.field.is_constant_force() { "Invalid number. Reverted to the last valid value.".into() }
+                        else { format!("{error} · Reverted to the last valid value") };
                 }
                 return true;
             }
         }
+    }
+    if let (Field::Relative(number), Some(entity)) = (draft.field, draft.entity)
+        && let Some(joint) = app.world.get::<me_physics::RelativeJoint2D>(entity) {
+        let normalized = number.values(number.write(*joint, next));
+        if normalized.map(f32::to_bits) != next.map(f32::to_bits) && normalized != next {
+            state.physics_ui.relative_number_feedback = Some((entity, number, format!("Using {}", normalized[0]), false));
+        }
+        next = normalized;
     }
     if next.map(f32::to_bits) != old.map(f32::to_bits) {
         if draft.field == Field::Gravity { set_gravity(state, app, next); }
@@ -349,7 +408,8 @@ pub(crate) fn commit_field(state: &mut EditorState, app: &mut App, keep_invalid:
                     composite::set_group(state, app, entity, Some(group), "Edit Composite Surface");
                 }
             } else if let Some(edit) = draft.field.edit(&app.world, entity, next) {
-                let label = if draft.field == Field::SurfaceSpeed { "Edit Surface Effector Speed" } else { "Edit Physics 2D" };
+                let label = if draft.field.is_constant_force() { "Edit Constant Force 2D" }
+                    else if draft.field == Field::SurfaceSpeed { "Edit Surface Effector Speed" } else { "Edit Physics 2D" };
                 edit_components(state, app, entity, label, [edit]);
             }
         }
@@ -386,11 +446,12 @@ pub(crate) fn component_menu(state: &EditorState, app: &App) -> MenuEntry {
             else if entity.is_some_and(|e| app.world.get::<me_physics::CompositeCollider2D>(e).is_some()) { composite::GROUP_CONFLICT }
             else if present { if body { "Already added" } else { "Already added · use Shape to change" } } else { "" };
         item_ex(id, Some(ic::PACKAGE), name, hint, hint.is_empty(), false)
-    }).chain([area_force::menu_entry(state, app, entity), surface_effector::menu_entry(state, app, entity), composite::menu_entry(state, app, entity)]).chain(joints::menu_entries(state, app, entity)).collect();
+    }).chain([constant_force::menu_entry(state, app, entity), area_force::menu_entry(state, app, entity), surface_effector::menu_entry(state, app, entity), composite::menu_entry(state, app, entity)]).chain(joints::menu_entries(state, app, entity)).chain([relative::menu_entry(state, app, entity)]).collect();
     submenu("comp-physics-2d", Some(ic::PACKAGE), "Physics 2D", entries)
 }
 
 pub(crate) fn picker_entries(picker: &str) -> Option<Vec<MenuEntry>> {
+    if picker == relative::MENU { return Some(vec![item(relative::REMOVE, None, "Remove Component", "")]); }
     if let Some(entries) = joints::picker_entries(picker) { return Some(entries); }
     let options: &[(&str, &str)] = match picker {
         "P2BodyKind" => &[("P2KindFixed", "Fixed"), ("P2KindDynamic", "Dynamic"), ("P2KindKinematic", "Kinematic")],
@@ -496,9 +557,9 @@ fn collider_edit(name: &str, current: Option<&Collider2D>) -> Option<Edit> {
 pub(crate) fn handle_command(name: &str, state: &mut EditorState, app: &mut App) -> bool {
     if begin_field(name, state, app) { return true; }
     if !name.starts_with("P2") { return false; }
-    if area_force::command(name, state, app) || surface_effector::command(name, state, app) { return true; }
+    if constant_force::command(name, state, app) || area_force::command(name, state, app) || surface_effector::command(name, state, app) { return true; }
     if interpolation::press(name, state, app) { return true; }
-    if composite::command(name, state, app) || joints::repair(name, state, app) || joints::handle(name, state, app) { return true; }
+    if composite::command(name, state, app) || relative::handle(name, state, app) || joints::repair(name, state, app) || joints::handle(name, state, app) { return true; }
     if let Some(fold) = ["P2FoldBody", "P2FoldCollider", "P2FoldSurface"].into_iter().find(|&fold| fold == name) {
         if !state.canvas_fields_folded.remove(fold) { state.canvas_fields_folded.insert(fold); }
         return true;
@@ -541,6 +602,7 @@ pub(crate) fn handle_command(name: &str, state: &mut EditorState, app: &mut App)
         let label = if name.starts_with("P2Add") { "Add Physics 2D Component" }
             else if name.starts_with("P2Remove") { "Remove Physics 2D Component" } else { "Edit Physics 2D" };
         edit_components(state, app, e, label, [edit]);
+        if name == "P2RemoveBody" && constant_force::get(&app.world, e).is_some() { constant_force::reveal(state); }
         if name.starts_with("P2Add") { state.scene_is_2d = true; }
     }
     true

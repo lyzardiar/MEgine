@@ -4,6 +4,12 @@ use crate::{FlipbookStartPhase2D, FlipbookWrap2D, ParticleFlipbook2D, ParticleFl
 use crate::ParticleBurst;
 use crate::sampling::sample_unit;
 
+#[path = "simulation/ring_buffer_tests.rs"]
+mod ring_buffer;
+
+#[path = "simulation/prewarm_tests.rs"]
+mod prewarm;
+
 const STEP: f64 = 1.0 / 60.0;
 
 fn burst(time_seconds: f64, count: u32) -> ParticleBurst { ParticleBurst { time_seconds, count } }

@@ -191,6 +191,15 @@ fn capsule_cast_2d_preserves_reload_snapshot_boundary() {
 }
 
 #[test]
+fn overlap_point_2d_rejects_reload_callbacks_even_when_caught() {
+    let (mut world, entity, mut vm) = setup();
+    let mut batch = ReloadHostBatch::new(&mut world, &Adapter);
+    let error = stage(&mut batch, &mut vm, entity, 1, "try { ME.overlapPoint2D([0,0]); } catch (_) {}").unwrap_err();
+    assert!(error.message.contains("live point overlaps are unavailable"), "{error:?}");
+    assert!(batch.prepare(&mut world, &Adapter, PATH).is_err());
+}
+
+#[test]
 fn reload_host_missing_component_and_batch_capacity_reject_atomically() {
     let (mut world, entity, mut vm) = setup();
     world.entity_mut(entity).remove::<LocalTransform>();

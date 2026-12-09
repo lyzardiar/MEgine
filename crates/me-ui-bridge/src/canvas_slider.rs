@@ -49,8 +49,8 @@ fn derive_rect(mut rect: RectTransform, direction: SliderDirection, normalized: 
 }
 
 /// Collect once per rebuild. Use the same spec for both local and legacy root-space solves.
-pub(crate) fn slider_rects(world: &mut World, hierarchy: &CanvasHierarchy) -> HashMap<Entity, RectTransform> {
-    let mut query = world.query::<(Entity, &UiSlider)>();
+pub(crate) fn slider_rects(world: &World, hierarchy: &CanvasHierarchy) -> HashMap<Entity, RectTransform> {
+    let Some(mut query) = world.try_query::<(Entity, &UiSlider)>() else { return HashMap::new(); };
     let mut sliders: Vec<_> = query.iter(world).filter(|(entity, _)| hierarchy.is_active(*entity)).collect();
     sliders.sort_unstable_by_key(|(entity, _)| entity.to_bits());
     let mut rects = HashMap::new();

@@ -2405,6 +2405,7 @@ dependencies = [
  "bevy_ecs",
  "blake3",
  "image",
+ "js-sys",
  "me-agent",
  "me-app",
  "me-asset",
@@ -2423,6 +2424,7 @@ dependencies = [
  "serde_json",
  "thiserror 2.0.21",
  "tracing",
+ "wasm-bindgen",
  "web-time",
 ]
 

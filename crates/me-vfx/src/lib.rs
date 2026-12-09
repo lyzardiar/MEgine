@@ -28,7 +28,7 @@ pub use runtime::sync_particle_simulation_2d;
 pub use runtime_3d::sync_particle_simulation_3d;
 
 pub use config::{
-    ParticleBlendMode, ParticleBurst, ParticleColorKey, ParticleLightMode2D, ParticleSeed, ParticleShape,
+    ParticleBlendMode, ParticleBurst, ParticleColorKey, ParticleLightMode2D, ParticleRingBuffer2D, ParticleSeed, ParticleShape,
     ParticleSimulationSpace, ParticleSizeKey, ParticleSortMode, ParticleSystem2D,
     ParticleValidationError, ParticleValidationReason, SerializedParticleSystem2D,
     sample_color_gradient, sample_size_curve,

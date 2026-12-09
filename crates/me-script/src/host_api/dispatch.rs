@@ -4,6 +4,7 @@ use super::{Invocation, LOGS_PER_FRAME, MAX_TEXT_BYTES, Snapshot, StagedOp, arra
 use crate::{ScriptLogLevel, camera_follow::CameraFollowApi, canvas_controls::parse_canvas_write, canvas_group::GroupField, image_fill::ImageFillApi, physics_3d::unsigned_mask};
 use crate::runtime_api::{ScriptRuntimeCommand, parse_runtime_write};
 use crate::joints_3d_host;
+use crate::canvas_coordinates::{CONTAINS_POINT, LAYOUT_RECT, LOCAL_POINT};
 use me_ecs::{Entity, LocalTransform};
 use rquickjs::{Array, Ctx, Exception, FromJs, IntoJs, Object, Value};
 use std::cell::RefCell;
@@ -20,6 +21,30 @@ pub(super) fn dispatch<'js>(ctx: &Ctx<'js>, current: &RefCell<Option<Invocation>
     };
     let overlay = reload.as_ref().and_then(super::reload::ReloadAccess::overlay);
     let a = a.unwrap_or_else(|| Value::new_undefined(ctx.clone()));
+    if matches!(op, LOCAL_POINT | CONTAINS_POINT | LAYOUT_RECT) {
+        let target = canvas_target(ctx, a, None, false, false, "Canvas").unwrap_or_else(|_| { ctx.catch(); None });
+        if op == LAYOUT_RECT {
+            let geometry = current.borrow().as_ref().and_then(|invocation| invocation.canvas_geometry(target));
+            let Some(rect) = geometry.and_then(|(entity, geometry)| geometry.rect(entity)) else { return Ok(Value::new_null(ctx.clone())); };
+            let value = Object::new(ctx.clone())?;
+            value.set("local", array(ctx, rect.local)?)?;
+            value.set("parent", array(ctx, rect.parent)?)?;
+            return Ok(value.into_value());
+        }
+        let point = b.and_then(|value| {
+            let pair = value.as_array()?;
+            if pair.len() != 2 { return None; }
+            let get = |i| match pair.get::<Value>(i) {
+                Ok(value) => value.as_number(),
+                Err(_) => { ctx.catch(); None }
+            };
+            Some([get(0)?, get(1)?])
+        });
+        let geometry = current.borrow().as_ref().and_then(|invocation| invocation.canvas_geometry(target));
+        let result = super::staging::canvas_point(geometry, point);
+        return if op == CONTAINS_POINT { result.is_some_and(|(_, contains)| contains).into_js(ctx) }
+            else { result.map_or_else(|| Ok(Value::new_null(ctx.clone())), |(point, _)| array(ctx, point).map(Array::into_value)) };
+    }
     if op == "getRenderTextureSize" {
         let sizes = &snapshot.render_texture_sizes;
         let size = if a.is_undefined() { entity.and_then(|entity| sizes.entities.get(&entity).copied()) }

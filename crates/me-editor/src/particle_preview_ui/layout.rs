@@ -64,7 +64,7 @@ impl Layout {
         };
         let ms = frame as f64 * target.dt * 1000.0;
         let three_d = preview.is_3d();
-        let status = if three_d {
+        let mut status = if three_d {
             match preview.playback() {
                 Playback::Suspended => wrap(&playback, inner),
                 Playback::Seeking(target) if density == Density::Docked => vec![format!("F{frame} · {ms:.1} ms"), format!("Seeking F{target}…")],
@@ -79,8 +79,16 @@ impl Layout {
         let issue = target.error.as_deref().map(str::to_owned).or_else(|| preview.feedback.map(str::to_owned))
             .or_else(|| preview.completed.as_ref().and_then(|completed| scene::diagnostic(completed.simulation.two_d()?)).map(ToString::to_string));
         let mut diagnostics = issue.as_ref().map_or_else(Vec::new, |issue| wrap(&format!("!  {issue}"), inner));
+        if let Some(simulation) = preview.completed.as_ref().and_then(|frame| frame.simulation.two_d())
+            && let Some(emitter) = simulation.emitter(scene::EMITTER) && let Some(duration) = emitter.prewarm_clipped_from {
+            diagnostics.extend(wrap(&format!("!  Prewarm clipped: {} / {duration} steps · dt {} s", emitter.prewarm_steps, simulation.fixed_dt()), inner));
+        }
         let stats = preview.stats();
         let seed = preview.seed().map_or("—".into(), |seed| seed.to_string());
+        let ring = target.config.two_d().is_some_and(|config| config.ring_buffer != me_vfx::ParticleRingBuffer2D::Disabled);
+        if ring && !preview.suspended && stats.alive > 0 && preview.completed.as_ref().and_then(|frame| frame.simulation.two_d()).is_some_and(|sim| sim.emission_ended(scene::EMITTER)) {
+            status.extend(wrap("Emission ended · Particles retained", inner));
+        }
         let counts = if let Some(config) = target.config.three_d() {
             let stats = preview.stats_3d();
             if stats.dropped_capacity > 0 { diagnostics.extend(wrap("!  Max Alive reached · Requests dropped", inner)); }
@@ -91,6 +99,8 @@ impl Layout {
                 diagnostics.extend(wrap(&format!("!  {reason}"), inner));
             }
             wrap(&format!("Alive {}/{} · Dropped {}", stats.alive, config.max_particles, stats.dropped_capacity), inner)
+        } else if ring && preview.input.details_open {
+            wrap(&format!("Seed {seed} · Alive {} / {} · Replaced {} · Dropped {}", stats.alive, target.config.two_d().unwrap().max_particles, stats.replaced, stats.dropped_capacity), inner)
         } else if density != Density::Docked || preview.input.details_open {
             wrap(&format!("Seed {seed} · Alive {}/{} · Dropped {}", stats.alive, target.config.two_d().unwrap().max_particles, stats.dropped_capacity), inner)
         } else { Vec::new() };
@@ -101,6 +111,9 @@ impl Layout {
                     stats.requested, stats.spawned, stats.expired, stats.invalid, me_vfx::MAX_PARTICLES_PER_PREVIEW_3D), inner)
             } else { wrap(&format!("Requested {} · Spawned {} · Expired {}", stats.requested, stats.spawned, stats.expired), inner) }
         } else { Vec::new() };
+        if preview.input.details_open && let Some(steps) = preview.prewarm_steps() {
+            details.extend(wrap(&format!("Prewarm steps: {steps}"), inner));
+        }
         if let Some(config) = target.config.two_d().filter(|config| config.collision.enabled) && (density != Density::Docked || preview.input.details_open) {
             let c = stats.collision;
             details.extend(wrap(&format!("Queries {}/{} · Hits {}/{} · Killed {}/{} · Skipped {}/{} · Clamped {}/{}",

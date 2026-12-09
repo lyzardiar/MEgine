@@ -66,10 +66,15 @@ pub mod transaction;
 pub mod tilemap_physics;
 pub mod rigidbody_2d_interpolation_probe;
 pub mod area_force_2d_probe;
+pub mod relative_joint_2d_probe;
 pub mod surface_effector_2d_probe;
+pub mod constant_force_2d_probe;
 pub mod sprite_swap_replay;
 pub mod box_cast_2d_probe;
 pub mod capsule_cast_2d_probe;
+pub mod capsule_overlap_2d_probe;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod overlap_point_2d_probe;
 pub mod edge_collider_2d_probe;
 
 mod raw_image;
@@ -94,7 +99,7 @@ pub use canvas_controls::{BoolValueBinding, DROPDOWN_MAX_OPTIONS, DropdownOption
 pub use me_ui::slider_math::{SliderDirection, SliderValues, normalize_slider};
 pub use canvas_navigation::{CanvasEntityBinding, NavigationMode, RuntimeCanvasEntityBinding, SerializedUiNavigation, UiNavigation};
 pub use control_bindings::{CanvasBindingError, CanvasBindingSlot, ScrollbarScrollTarget, apply_canvas_group_overrides, resolve_canvas_group_target, resolve_scrollbar_scroll_rect};
-pub use format::{SerializedSpriteIk2D, SerializedTwoBoneIkChain2D};
+pub use format::{SerializedRelativeBodyBinding2D, SerializedRelativeJoint2D, SerializedSpriteIk2D, SerializedTwoBoneIkChain2D};
 pub use transaction::bind_sprite_ik_target;
 pub use format::{
     capture_scene_document, capture_scene_snapshot, instantiate_prefab, load_scene_bin, load_scene_ron,
@@ -107,7 +112,7 @@ pub use format::{
     SerializedRectMask2D, SerializedUiCanvas, SerializedUiImage, SerializedUiMask, SerializedUiText,
 };
 pub use me_ecs::{HierarchyOrder, SiblingIndex, SiblingOrdinal, sibling_sort_key};
-pub use record_keys::scene_record_id;
+pub use record_keys::{ensure_relative_joint_target_id, scene_record_id};
 mod audio_listener;
 pub use audio_listener::resolve_scene_audio_listener;
 pub use transaction::CanvasComponentEdit;
@@ -181,5 +186,6 @@ impl Plugin for SceneParticlePlugin3D {
 pub mod trail_evidence;
 pub mod trail_legacy_evidence;
 pub mod particle_collision_evidence;
+pub mod particle_prewarm_evidence;
 pub mod particle_subemitter_evidence;
 pub mod toggle_group;

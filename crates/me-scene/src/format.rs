@@ -21,7 +21,7 @@ use me_base::Vec3;
 use me_ecs::{LocalTransform, ParentEntity, SiblingIndex, SiblingOrdinal, sibling_sort_key};
 pub use me_ecs::SceneActive;
 pub use me_physics::SceneLayer;
-use me_physics::{AreaDirectionalForce2D, Collider2D, Collider3D, CompositeCollider2D, CompositeMember2D, PhysicsSettings2D, PhysicsSettings3D, PhysicsWorld2D, PhysicsWorld3D, RigidBody2D, RigidBody3D, SerializedTilemapCollider2D, SurfaceEffector2D, reset_physics_2d, reset_physics_3d, set_physics_settings_2d, set_physics_settings_3d};
+use me_physics::{AreaDirectionalForce2D, Collider2D, Collider3D, CompositeCollider2D, CompositeMember2D, ConstantForce2D, PhysicsSettings2D, PhysicsSettings3D, PhysicsWorld2D, PhysicsWorld3D, RigidBody2D, RigidBody3D, SerializedTilemapCollider2D, SurfaceEffector2D, reset_physics_2d, reset_physics_3d, set_physics_settings_2d, set_physics_settings_3d};
 use me_render::{Camera3D, DirectionalLight, LineRenderer2D, MeshRenderer, PointLight, SpriteRenderer};
 use me_render::sprite_skin::{SharedSpriteSkeleton2D, SpriteSkin2D};
 use me_script::model::{ScriptComponents, ScriptSlot};
@@ -84,6 +84,8 @@ mod image_linear_gradient_tests;
 #[cfg(test)]
 mod joints_2d_tests;
 pub use joints_2d::{SerializedFixedJoint2D, SerializedHingeJoint2D};
+pub(crate) mod relative_joint_2d;
+pub use relative_joint_2d::{SerializedRelativeBodyBinding2D, SerializedRelativeJoint2D};
 pub(crate) use joints_2d::JointComponents;
 pub use joints_3d::{SerializedFixedJoint3D, SerializedHingeJoint3D};
 pub(crate) use joints_3d::JointComponents3D;
@@ -154,6 +156,8 @@ mod area_force_archive_tests;
 #[cfg(test)]
 mod surface_effector_archive_tests;
 #[cfg(test)]
+mod constant_force_archive_tests;
+#[cfg(test)]
 mod polygon_collider_tests;
 #[cfg(test)]
 mod physics_3d_tests;
@@ -176,7 +180,7 @@ pub type SerializedUiButton = UiButton;
 pub type SerializedRectMask2D = RectMask2D;
 pub type SerializedUiMask = UiMask;
 
-pub const SCENE_SCHEMA_VERSION: u32 = 69;
+pub const SCENE_SCHEMA_VERSION: u32 = 72;
 
 #[derive(Component, Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct SceneName(pub String);
@@ -469,6 +473,10 @@ pub struct EntityRecord {
     pub surface_effector_2d: Option<SurfaceEffector2D>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ui_raw_image: Option<crate::UiRawImage>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub constant_force_2d: Option<ConstantForce2D>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub relative_joint_2d: Option<SerializedRelativeJoint2D>,
 }
 
 #[derive(
@@ -551,7 +559,7 @@ type SceneRecordData = (
 /// Uses ECS handle bits for Play/Stop and existing callers that rebind by those bits.
 pub fn capture_scene_snapshot(world: &mut World, name: impl Into<String>) -> SceneAsset {
     let mut snapshot = capture_scene(world, name.into(), |_, entity| entity.to_bits());
-    let has_id_bindings = snapshot.entities.iter().any(|record| record.prefab_link.is_some() || record.audio_source.is_some() || record.audio_listener.is_some() || joints_3d::has_joint(record) || record.fixed_joint_2d.is_some() || record.hinge_joint_2d.is_some() || record.sprite_skin_2d.is_some() || record.sprite_ik_2d.is_some() || record.camera_follow_2d.is_some() || record.camera_stack_2d.is_some() || record.virtual_camera_rig_2d.is_some()
+    let has_id_bindings = snapshot.entities.iter().any(|record| record.prefab_link.is_some() || record.audio_source.is_some() || record.audio_listener.is_some() || joints_3d::has_joint(record) || record.fixed_joint_2d.is_some() || record.hinge_joint_2d.is_some() || record.relative_joint_2d.is_some() || record.sprite_skin_2d.is_some() || record.sprite_ik_2d.is_some() || record.camera_follow_2d.is_some() || record.camera_stack_2d.is_some() || record.virtual_camera_rig_2d.is_some()
         || record.particle_system_2d.as_ref().is_some_and(|particle| particle.trigger_only || !particle.sub_emitters.is_empty()));
     let has_id_bindings = has_id_bindings || snapshot.entities.iter().any(|record| record.ui_event_trigger.is_some() || record.ui_virtual_list.is_some() || record.ui_scrollbar.is_some() || drag_drop::has_components(record) || record.lod_group.is_some() || record.composite_collider_2d.is_some() || record.composite_member_2d.is_some());
     if has_id_bindings { assign_document_ids(world); }
@@ -651,6 +659,7 @@ fn snapshot_record(world: &World, row: <SceneRecordData as QueryData>::Item<'_, 
         canvas_scaler: scaler.copied().filter(|_| canvas.is_none()),
         ui_image: image.cloned().map(UiImage::normalized),
         ui_raw_image: world.get::<crate::UiRawImage>(e).cloned(),
+        relative_joint_2d: joints.relative.map(|joint| SerializedRelativeJoint2D::capture(joint, target_id)),
         ui_text: text.cloned().map(font::normalize_ui_text_fonts),
         ui_text_overflow: UiTextOverflow::canonical(world.get::<UiTextOverflow>(e).copied()),
         ui_shadow: world.get::<UiShadow>(e).copied(),
@@ -675,6 +684,7 @@ fn snapshot_record(world: &World, row: <SceneRecordData as QueryData>::Item<'_, 
         navmesh_surface_3d: world.get::<crate::NavMeshSurface3D>(e).cloned(),
         nav_agent_3d: world.get::<crate::NavAgent3D>(e).copied(),
         surface_effector_2d: world.get::<SurfaceEffector2D>(e).map(|value| value.normalized()),
+        constant_force_2d: world.get::<ConstantForce2D>(e).map(|value| value.normalized()),
         ui_scroll_rect: scroll.copied().map(|scroll| scroll.map_bindings(control_binding)),
         ui_scrollbar: world.get::<crate::UiScrollbar>(e).copied().map(|bar| bar.map_bindings(control_binding)),
         ui_input_field: input.cloned().map(|input| input.map_bindings(control_binding)),
@@ -807,9 +817,20 @@ pub fn instantiate_prefab(
 
 /// Instantiate a Prefab and retain the source stable ID for each spawned entity.
 pub fn instantiate_prefab_with_map(world: &mut World, prefab: &PrefabAsset, root_offset: Vec3, overrides: &[PrefabOverride]) -> HashMap<u64, Entity> {
-    let map = match crate::particle_references::validate_prefab_closure(&prefab.entities)
-        .and_then(|()| spawn_records(world, &prefab.entities, prefab.schema_version, Some(root_offset), None, None, None))
-    {
+    if let Err(err) = crate::particle_references::validate_prefab_closure(&prefab.entities) {
+        tracing::warn!(%err, "prefab instantiation rejected");
+        return HashMap::new();
+    }
+    let mut canonical;
+    let (records, document_ids) = if prefab.entities.iter().any(|record| record.relative_joint_2d.is_some()) {
+        canonical = prefab.entities.clone();
+        relative_joint_2d::normalize_records(&mut canonical);
+        let ids = crate::prefab_instance::allocate_instance_ids(world, &canonical);
+        (canonical.as_slice(), Some(ids))
+    } else {
+        (prefab.entities.as_slice(), None)
+    };
+    let map = match spawn_records(world, records, prefab.schema_version, Some(root_offset), None, None, document_ids.as_ref()) {
         Ok(map) => map,
         Err(err) => {
             tracing::warn!(%err, "prefab instantiation rejected");

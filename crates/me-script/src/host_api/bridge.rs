@@ -9,6 +9,10 @@ impl HostBridge {
         let read_only = self.read_only.clone();
         let raycast_scope = self.raycast_scope.clone();
         let call = Function::new(ctx.clone(), move |ctx: Ctx<'js>, token: u32, op: String, a: Opt<Value<'js>>, b: Opt<Value<'js>>, notify: Opt<Value<'js>>| {
+            if op == crate::canvas_coordinates::FLUSH_LAYOUT {
+                return super::staging::flush_canvas_layout(&current, token, &raycast_scope, !read_only.get())
+                    .ok_or_else(|| Exception::throw_type(&ctx, "script host API requires an active callback"))?.into_js(&ctx);
+            }
             let virtual_list = op.strip_prefix("virtualList.");
             let write = if crate::navigation_api::handles(&op) { crate::navigation_api::is_write(&op) }
                 else { virtual_list.map_or_else(|| actions::is_write(&op) || is_write(&op, b.0.is_some()), crate::virtual_list_api::quickjs::is_write) };
@@ -42,7 +46,13 @@ impl HostBridge {
                 let args = a.0.and_then(Value::into_array).ok_or_else(|| Exception::throw_type(&ctx, "expected input action arguments"))?;
                 return actions::dispatch(&ctx, invocation, op, args);
             }
-            if matches!(op.as_str(), "raycast3D" | "boxCast2D" | "capsuleCast2D") {
+            if op == "overlapCapsule2D" {
+                let Some(entity) = valid_invocation(current.borrow().as_ref(), token).map(|invocation| invocation.entity)
+                    else { return Ok(rquickjs::Array::new(ctx.clone())?.into_value()); };
+                let request = a.0.unwrap_or_else(|| Value::new_undefined(ctx.clone()));
+                return crate::physics_2d::dispatch_capsule_overlap(&raycast_scope, &ctx, request, entity);
+            }
+            if matches!(op.as_str(), "raycast3D" | "boxCast2D" | "capsuleCast2D" | "overlapPoint2D") {
                 let capsule = op == "capsuleCast2D";
                 let Some(entity) = valid_invocation(current.borrow().as_ref(), token).map(|invocation| invocation.entity) else {
                     if capsule { return Ok(Value::new_null(ctx.clone())); }
@@ -50,6 +60,7 @@ impl HostBridge {
                 };
                 let request = a.0.unwrap_or_else(|| Value::new_undefined(ctx.clone()));
                 return if op == "raycast3D" { raycast_scope.dispatch(&ctx, request, entity) }
+                    else if op == "overlapPoint2D" { crate::physics_2d::dispatch_overlap(&raycast_scope, &ctx, request, entity) }
                     else { crate::physics_2d::dispatch(&raycast_scope, &ctx, request, entity, capsule) };
             }
             if let Some(op) = op.strip_prefix("audio.") {
