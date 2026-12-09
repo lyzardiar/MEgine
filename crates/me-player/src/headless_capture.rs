@@ -126,12 +126,14 @@ pub(crate) fn capture(app: &mut App, project: &Path, scene: Option<&Path>, legac
         if options.frames == 0 || probe_animator || options.camera_follow_report.is_some() || options.animated_tiles_report.is_some() || options.particles_3d_report.is_some() { canvas.refresh(app); }
         Ok((canvas, presentation))
     };
-    if let Some(report) = &options.particle_2d_prewarm_report {
-        if scene.is_some_and(|scene| me_project::same_absolute_path(report, scene)) {
+    let prewarm_scene = if let Some(report) = &options.particle_2d_prewarm_report {
+        let scene = scene.ok_or("PPW report requires a replay scene")?;
+        if me_project::same_absolute_path(report, scene) {
             return Err("PPW report and source scene need distinct paths".into());
         }
         app.world.resource_mut::<me_app::Time>().fixed_dt = ppw::DT;
-    }
+        Some(scene)
+    } else { None };
     let (mut canvas, mut presentation) = setup(app, script_entry.clone())?;
     if let Some((probe, script)) = softness_probe {
         let scene = scene.ok_or("RectMaskSoftnessProbe requires a scene")?;
@@ -180,7 +182,7 @@ pub(crate) fn capture(app: &mut App, project: &Path, scene: Option<&Path>, legac
     };
     sample_particles(app, fixed_steps)?;
     let mut prewarm_frames = Vec::new();
-    if options.particle_2d_prewarm_report.is_some() { prewarm_frames.push(ppw::sample(&app.world, 0)?); }
+    if let Some(scene) = prewarm_scene { prewarm_frames.push(ppw::sample(&app.world, scene, 0)?); }
     let mut particles_3d = if options.particles_3d_report.is_some() {
         let mut report = particles_3d_report::Report::new(&app.world, &gpu, scene, canvas.target_size())?;
         let cameras = presentation.particle_3d_cameras(app, canvas.target_size())?;
@@ -205,9 +207,9 @@ pub(crate) fn capture(app: &mut App, project: &Path, scene: Option<&Path>, legac
         if probe_animator && fixed_steps != u64::from(step) { return Err(format!("Player did not reach animator fixed step F{step}")); }
         sample_follow(app, &canvas)?;
         sample_particles(app, fixed_steps)?;
-        if options.particle_2d_prewarm_report.is_some() {
+        if let Some(scene) = prewarm_scene {
             if fixed_steps != u64::from(step) { return Err(format!("Player did not reach PPW F{step}")); }
-            prewarm_frames.push(ppw::sample(&app.world, fixed_steps)?);
+            prewarm_frames.push(ppw::sample(&app.world, scene, fixed_steps)?);
         }
         if let Some(report) = &mut particles_3d {
             let cameras = presentation.particle_3d_cameras(app, canvas.target_size())?;
