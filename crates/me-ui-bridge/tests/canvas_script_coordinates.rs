@@ -60,11 +60,12 @@ fn child(world: &mut World, parent: Entity, name: &str, rect: RectTransform) -> 
     world.spawn((ParentEntity(parent), SceneName(name.into()), rect)).id()
 }
 
-fn replace_child(world: &mut World, stale: Entity, parent: Entity, name: &str, rect: RectTransform) {
+fn replace_child(world: &mut World, stale: Entity, parent: Entity, name: &str, rect: RectTransform) -> Entity {
     let replacement = world.despawn_no_free(stale).unwrap();
     assert_eq!(replacement.index(), stale.index());
     assert_ne!(replacement, stale);
     world.spawn_at(replacement, (ParentEntity(parent), SceneName(name.into()), rect)).unwrap();
+    replacement
 }
 
 fn frame_camera(entity: Entity, target: [u32; 2], tier: u32, projection: CameraProjection) -> FrameCamera {
@@ -150,7 +151,7 @@ fn replay_tier(tier: u32, world: &mut World, runtime: &mut CanvasRuntime, scene:
     world.get_mut::<UiCanvas>(overlay).unwrap().pixel_perfect = false;
     publish(runtime, world, orthographic);
     replay(world, 2);
-    replace_child(world, stale, overlay, "replacement", base);
+    let replacement = replace_child(world, stale, overlay, "replacement", base);
     publish(runtime, world, perspective);
     replay(world, 3);
 
