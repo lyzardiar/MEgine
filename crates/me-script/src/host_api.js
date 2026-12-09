@@ -204,6 +204,18 @@
                 return freezeSweepHit(call(token, "capsuleCast2D", { origin, size, axis, angleDegrees, direction, maxDistance, options }));
             },
             ...(nativeHost ? {
+                colliderDistanceRef2D(target = entity) {
+                    const reference = call(token, "colliderDistanceRef2D", target);
+                    return reference === null ? null : freeze(reference);
+                },
+                colliderDistance2D(a, b) {
+                    const result = call(token, "colliderDistance2D", a, b);
+                    freeze(result.pointA);
+                    freeze(result.pointB);
+                    freeze(result.normal);
+                    return freeze(result);
+                },
+
                 overlapPoint2D(point, options) {
                     const hits = call(token, "overlapPoint2D", { point: coordinatePair(point), options });
                     for (let i = 0; i < hits.length; i++) freeze(hits[i]);

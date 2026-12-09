@@ -90,6 +90,8 @@ pub trait ScriptHostAdapter {
     fn box_cast_2d(&self, _world: &World, _query: crate::ScriptBoxCastQuery2D) -> Option<crate::ScriptBoxCastHit2D> { None }
     fn overlap_capsule_2d(&self, _world: &World, _query: crate::ScriptCapsuleOverlapQuery2D) -> Vec<crate::ScriptCapsuleOverlapHit2D> { Vec::new() }
     fn capsule_cast_2d(&self, _world: &World, _query: crate::ScriptCapsuleCastQuery2D) -> Option<crate::ScriptCapsuleCastHit2D> { None }
+    fn collider_distance_ref_2d(&self, _world: &World, _entity: Entity) -> Option<crate::ScriptColliderDistanceRef2D> { None }
+    fn collider_distance_2d(&self, _world: &World, _a: &crate::ScriptColliderDistanceRef2D, _b: &crate::ScriptColliderDistanceRef2D) -> crate::ScriptColliderDistance2D { Default::default() }
     fn overlap_point_2d(&self, _world: &World, _query: crate::ScriptOverlapPointQuery2D) -> Vec<Entity> { Vec::new() }
     fn get_fixed_joint_2d(&self, _world: &World, _entity: Entity) -> Option<ScriptFixedJoint2D> { None }
     fn get_hinge_joint_2d(&self, _world: &World, _entity: Entity) -> Option<ScriptHingeJoint2D> { None }

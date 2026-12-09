@@ -398,6 +398,18 @@ impl ScriptHostAdapter for SceneScriptHost {
         Some(me_script::ScriptCapsuleCastHit2D { entity: hit.entity, distance: hit.distance, center: hit.center.to_array(), normal: hit.normal.to_array(), is_sensor: hit.is_sensor })
     }
 
+    fn collider_distance_ref_2d(&self, world: &World, entity: Entity) -> Option<me_script::ScriptColliderDistanceRef2D> {
+        let reference = world.get_resource::<me_physics::PhysicsWorld2D>()?.collider_distance_ref(entity)?;
+        Some(me_script::ScriptColliderDistanceRef2D::new(reference))
+    }
+
+    fn collider_distance_2d(&self, world: &World, a: &me_script::ScriptColliderDistanceRef2D, b: &me_script::ScriptColliderDistanceRef2D) -> me_script::ScriptColliderDistance2D {
+        let (Some(physics), Some(&a), Some(&b)) = (world.get_resource::<me_physics::PhysicsWorld2D>(), a.downcast_ref(), b.downcast_ref()) else { return Default::default(); };
+        let result = physics.collider_distance(a, b);
+        me_script::ScriptColliderDistance2D { is_valid: result.is_valid, is_overlapped: result.is_overlapped, point_a: result.point_a.to_array(),
+            point_b: result.point_b.to_array(), normal: result.normal.to_array(), distance: result.distance }
+    }
+
     fn overlap_point_2d(&self, world: &World, query: me_script::ScriptOverlapPointQuery2D) -> Vec<Entity> {
         let filter = me_physics::QueryFilter2D { layer_mask: query.layer_mask, include_sensors: query.include_sensors,
             include_solids: query.include_solids, exclude_entity: query.exclude_entity };
