@@ -31,7 +31,7 @@ impl HostBridge {
                 let args = a.0.and_then(Value::into_array).ok_or_else(|| Exception::throw_type(&ctx, "expected input action arguments"))?;
                 return actions::dispatch(&ctx, invocation, op, args);
             }
-            if matches!(op.as_str(), "raycast3D" | "boxCast2D" | "capsuleCast2D") {
+            if matches!(op.as_str(), "raycast3D" | "boxCast2D" | "capsuleCast2D" | "overlapPoint2D") {
                 let capsule = op == "capsuleCast2D";
                 let Some(entity) = valid_invocation(current.borrow().as_ref(), token).map(|invocation| invocation.entity) else {
                     if capsule { return Ok(Value::new_null(ctx.clone())); }
@@ -39,6 +39,7 @@ impl HostBridge {
                 };
                 let request = a.0.unwrap_or_else(|| Value::new_undefined(ctx.clone()));
                 return if op == "raycast3D" { raycast_scope.dispatch(&ctx, request, entity) }
+                    else if op == "overlapPoint2D" { crate::physics_2d::dispatch_overlap(&raycast_scope, &ctx, request, entity) }
                     else { crate::physics_2d::dispatch(&raycast_scope, &ctx, request, entity, capsule) };
             }
             if let Some(op) = op.strip_prefix("audio.") {
