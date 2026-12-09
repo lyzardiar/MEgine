@@ -196,6 +196,7 @@ fn run(output: &Path, fixture: Option<(&Project, &Path)>) -> Result {
     let receiver = editor.entity(receiver_name);
     assert!(scripts(&editor, receiver).slots.iter().any(|slot| slot.slot_id == new_slot_id && slot.script_path == script));
     assert!(!scripts(&editor, receiver).slots.iter().any(|slot| slot.slot_id == 3));
+    let rebind = rebind_missing_slot(&mut editor, new_slot_id);
     reopen(&mut editor, &path, "Available")?;
     assert!(editor.state.console_logs.iter().all(|log| !["ET-author-callback", "PointerEnter:", "PointerClick:", "FocusGained:"].iter().any(|marker| log.message.contains(marker))));
     assert_eq!(capture_scene_document(&mut editor.app.world, &saved.name), saved);
@@ -226,6 +227,7 @@ fn run(output: &Path, fixture: Option<(&Project, &Path)>) -> Result {
         "saved": path, "missing": missing_path, "replacement": replaced_path, "editCallbacks": 0,
         "originalBinding": {"ownerId": OWNER_ID, "targetId": RECEIVER_ID, "slotId": 3, "method": METHOD},
         "replacementSlot": {"slotId": new_slot_id, "scriptPath": script, "oldBindingStatus": "Missing slot"},
+        "missingSlotRebind": rebind,
         "reopenedOrder": [3, 1]
     }))?)?;
     Ok(())
@@ -245,10 +247,47 @@ fn reopen(editor: &mut Verification, path: &Path, status: &str) -> Result {
     Ok(())
 }
 
+fn rebind_missing_slot(editor: &mut Verification, slot: u32) -> Value {
+    set_width(editor, 200.0);
+    let owner = editor.entity("A");
+    let missing = trigger(editor, owner).clone();
+    let before = history(editor);
+    let status = |editor: &mut Verification| text(&editor.tree(), "EventTriggerRow_2_0_Status");
+    let before_status = status(editor);
+    assert_eq!(before_status, "Missing slot");
+    pick(editor, 0, "Slot", &slot.to_string(), true);
+    let mut rebound = missing.clone();
+    rebound.pointer_click[0].slot_id = Some(slot);
+    assert_eq!(trigger(editor, owner), &rebound);
+    let transactions = history(editor) - before;
+    let after_status = status(editor);
+    let after_order = order(editor, owner);
+    assert_eq!(after_status, "Available");
+
+    undo(editor);
+    assert_eq!(history(editor), before);
+    assert_eq!(trigger(editor, owner), &missing);
+    let undo_status = status(editor);
+    let undo_order = order(editor, owner);
+    assert_eq!(undo_status, "Missing slot");
+
+    author_key(editor, KeyCode::KeyY, ModifiersState::CONTROL);
+    assert_eq!(history(editor), before + 1);
+    assert_eq!(trigger(editor, owner), &rebound);
+    let redo_status = status(editor);
+    let redo_order = order(editor, owner);
+    assert_eq!(redo_status, "Available");
+    assert_eq!(text(&editor.tree(), "EventTriggerRow_2_1_Status"), "Available");
+    json!({"slotId": slot, "transactions": transactions, "method": rebound.pointer_click[0].method,
+        "beforeStatus": before_status, "status": after_status, "order": after_order,
+        "undoStatus": undo_status, "undoOrder": undo_order, "redoStatus": redo_status, "redoOrder": redo_order})
+}
+
 fn capture_states(editor: &mut Verification, output: &Path, owner: Entity, receiver_name: &str, script: &str, state: &str, receipts: &mut Vec<Value>) -> Result {
     for (label, width) in [("wide", 640.0), ("200px", 200.0)] {
         set_width(editor, width);
         editor.state.canvas_controls.focus = None;
+        move_cursor(editor, [20.0, 80.0]);
         editor.state.insp_scroll = 0.0;
         let tree = editor.tree();
         editor.state.insp_scroll = (rect(&tree, "Fold_EventTrigger").y - rect(&tree, "InspectorBody").y - 8.0).max(0.0);
@@ -272,6 +311,10 @@ fn capture_states(editor: &mut Verification, output: &Path, owner: Entity, recei
             rows.push(json!({"id": id, "width": bounds.width, "height": bounds.height}));
         }
         let (target, slot, method, action) = (rect(&tree, "EventTriggerRow_2_0_Target"), rect(&tree, "EventTriggerRow_2_0_Slot"), rect(&tree, "EventTriggerRow_2_0_Method"), rect(&tree, "EventTriggerRow_2_0_Down"));
+        let caption_id = if label == "200px" { "EventTriggerRow_2_0_MethodCaption" } else { "EventTriggerGroupClickMethodColumn" };
+        assert_eq!(text(&tree, caption_id), "Method");
+        let method_caption_width = rect(&tree, caption_id).width;
+        assert!(method_caption_width >= crate::kit::measure("Method", 11.0, FontKind::Sans) + 2.0);
         if label == "200px" {
             assert!(target.y + target.height <= slot.y && slot.y + slot.height <= method.y && method.y + method.height <= action.y);
         } else {
@@ -280,7 +323,8 @@ fn capture_states(editor: &mut Verification, output: &Path, owner: Entity, recei
         }
         let path = format!("inspector-{label}-{state}.png");
         editor.capture(&output.join(&path))?;
-        for id in ["EventTriggerRow_2_0_Target", "EventTriggerRow_2_0_Slot", "EventTriggerRow_2_0_Method", "EventTriggerRow_2_0_Down", "EventTriggerRow_2_0_Delete", "EventTriggerRow_2_1_Up"] {
+        let actions = ["EventTriggerRow_2_0_Down", "EventTriggerRow_2_0_Delete", "EventTriggerRow_2_1_Up", "EventTriggerRow_2_1_Delete"];
+        for id in ["EventTriggerRow_2_0_Target", "EventTriggerRow_2_0_Slot", "EventTriggerRow_2_0_Method"].into_iter().chain(actions) {
             let point = reveal(editor, id);
             assert_eq!(hover_name(&editor.tree(), point[0], point[1]), id, "{label} hit test");
         }
@@ -292,15 +336,35 @@ fn capture_states(editor: &mut Verification, output: &Path, owner: Entity, recei
             assert!(tip.starts_with(&expected), "{label} full binding name {tip}");
             if expected == "#3" && state == "available" { assert_eq!(tip, format!("#3 {script}")); }
         }
-        if label == "200px" {
-            click(editor, "EventTriggerRow_2_0_Slot", true);
-            click(editor, "EventTriggerCancel", false);
-            move_cursor(editor, [20.0, 80.0]);
-            author_key(editor, KeyCode::Tab, ModifiersState::empty());
-            assert_eq!(editor.state.canvas_controls.focus.as_deref(), Some("EventTriggerRow_2_0_Method"));
-            assert_eq!(text(&editor.tree(), "CanvasControls::Tooltip"), METHOD);
+        click(editor, "EventTriggerRow_2_0_Slot", true);
+        click(editor, "EventTriggerCancel", false);
+        move_cursor(editor, [20.0, 80.0]);
+        author_key(editor, KeyCode::Tab, ModifiersState::empty());
+        assert_eq!(editor.state.canvas_controls.focus.as_deref(), Some("EventTriggerRow_2_0_Method"));
+        let focused = editor.tree();
+        assert_eq!(text(&focused, "CanvasControls::Tooltip"), METHOD);
+        let tip = rect(&focused, "CanvasControls::Tooltip");
+        assert!(tip.width >= crate::kit::measure(METHOD, 11.0, FontKind::Sans) + 10.0);
+        let methods_and_actions = ["EventTriggerRow_2_0_Method", "EventTriggerRow_2_0_Up", "EventTriggerRow_2_1_Down"].into_iter().chain(actions);
+        for id in methods_and_actions {
+            let control = rect(&focused, id);
+            assert!(tip.x + tip.width <= control.x || control.x + control.width <= tip.x || tip.y + tip.height <= control.y || control.y + control.height <= tip.y, "{label} {state} focus tip overlaps {id}");
         }
-        receipts.push(json!({"path": path, "contentWidth": body.width, "status": state, "controls": rows}));
+        let viewport = rect(&focused, "InspectorBody");
+        for id in &actions[..2] {
+            let control = rect(&focused, id);
+            assert!(control.y >= viewport.y && control.y + control.height <= viewport.y + viewport.height, "{label} {state} {id} is outside the focused frame");
+            let [x, y] = center(control);
+            assert_eq!(hover_name(&focused, x, y), *id);
+        }
+        let focused_path = format!("inspector-{label}-{state}-method-focused.png");
+        editor.capture(&output.join(&focused_path))?;
+        for id in actions {
+            let [x, y] = reveal(editor, id);
+            assert_eq!(hover_name(&editor.tree(), x, y), id, "{label} {state} action hit test with method focus");
+        }
+        receipts.push(json!({"path": path, "focusedPath": focused_path, "contentWidth": body.width, "status": state, "controls": rows,
+            "methodCaptionWidth": method_caption_width, "focusedMethod": METHOD, "focusOverlap": false, "actionsHit": true}));
     }
     Ok(())
 }
@@ -334,7 +398,13 @@ fn bind(editor: &mut Verification, group: usize, row: usize, target: Entity, slo
 fn pick_in_group(editor: &mut Verification, group: usize, row: usize, field: &str, value: &str, changed: bool) {
     let before = history(editor);
     click(editor, &format!("EventTriggerRow_{group}_{row}_{field}"), true);
-    click(editor, &format!("EventTriggerPick_{value}"), false);
+    let choice = format!("EventTriggerPick_{value}");
+    while find_named_rect(&editor.tree(), &choice).is_none() {
+        let page = editor.state.canvas_picker_page;
+        click(editor, "EventTriggerNext", false);
+        assert_eq!(editor.state.canvas_picker_page, page + 1);
+    }
+    click(editor, &choice, false);
     assert_eq!(history(editor), before + usize::from(changed), "{field} {value}");
 }
 
@@ -388,5 +458,11 @@ fn move_cursor(editor: &mut Verification, [x, y]: [f32; 2]) {
 #[test]
 #[ignore = "requires a headless GPU"]
 fn canvas_event_trigger_inspector_offscreen() -> std::result::Result<(), String> {
-    verify(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tmp/docs-artifacts/subtask_7cad9147/standalone"), None)
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let project_root = root.join("assets/canvas-event-trigger");
+    let project = Project::open(&project_root).map_err(|error| error.to_string())?;
+    let scene = project_root.join("assets/scenes/ET-06-authoring.mscene.ron");
+    let output = root.join("tmp/docs-artifacts/task_04451284");
+    verify(&output.join("author"), Some((&project, &scene)))?;
+    verify(&output.join("long-name"), None)
 }
