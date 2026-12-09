@@ -16,10 +16,12 @@ pub struct PhysicsRayProbe2D {
 #[derive(Clone, Copy, Debug)]
 pub struct PhysicsBodySample2D {
     pub position: Vec2,
+    pub center_of_mass: Vec2,
     pub angle: f32,
     pub linear_velocity: Vec2,
     pub angular_velocity: f32,
     pub mass: f32,
+    pub angular_inertia: f32,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -97,8 +99,9 @@ pub fn sample_physics_2d(
         points: points.iter().map(|&(point, filter)| physics.intersect_point(point, filter)).collect(),
         bodies: bodies.iter().map(|&entity| {
             let body = physics.rigid_body_set.get(physics.body_handle(entity)?)?;
-            Some(PhysicsBodySample2D { position: body.translation(), angle: body.rotation().angle(),
-                linear_velocity: body.linvel(), angular_velocity: body.angvel(), mass: body.mass() })
+            Some(PhysicsBodySample2D { position: body.translation(), center_of_mass: body.center_of_mass(), angle: body.rotation().angle(),
+                linear_velocity: body.linvel(), angular_velocity: body.angvel(), mass: body.mass(),
+                angular_inertia: body.mass_properties().local_mprops.principal_inertia() })
         }).collect(),
         contacts,
         polygon_diagnostics,

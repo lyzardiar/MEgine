@@ -14,6 +14,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
 mod area_force;
+mod constant_force;
 mod composite;
 #[cfg(test)]
 mod composite_tests;
@@ -76,6 +77,8 @@ enum Diagnostic {
     InvalidPose,
     InvalidOneWayNormal,
     OneWayOnSensor,
+    ConstantForceLinearOverflow,
+    ConstantForceAngularOverflow,
 }
 
 type PhysicsEntities = Or<(With<RigidBody2D>, With<Collider2D>, With<TilemapCollider2D>)>;
@@ -182,6 +185,11 @@ impl PhysicsWorld2D {
     pub fn body_is_sleeping(&self, entity: Entity) -> Option<bool> {
         let body = self.rigid_body_set.get(self.body_handle(entity)?)?;
         body.is_dynamic().then(|| body.is_sleeping())
+    }
+
+    /// Whether an explicitly frozen dynamic body still has a live binding.
+    pub fn body_is_frozen(&self, entity: Entity) -> bool {
+        self.entity_to_body.get(&entity).is_some_and(|binding| binding.frozen.is_some())
     }
 
     /// Set a live body's extra Rapier solver iterations for the current binding.
