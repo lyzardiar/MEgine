@@ -1,6 +1,6 @@
 //! Scrollable 32-layer picker and atomic collision-mask draft.
 
-use super::{area_force, composite, composite_picker, has_physics, joints_picker, layer_label, surface_effector as surface};
+use super::{area_force, composite, composite_picker, constant_force as constant, has_physics, joints_picker, layer_label, surface_effector as surface};
 use crate::canvas_ops::edit_components;
 use crate::kit;
 use crate::state::{ActiveModal, EditorState, OpenMenu, SettingsCategory};
@@ -31,6 +31,7 @@ pub(super) struct LayerPopup {
 
 const AREA_MENU_PANEL: &str = "P2AreaForceActions";
 const SURFACE_MENU_PANEL: &str = "P2SurfaceEffectorActions";
+const CONSTANT_MENU_PANEL: &str = "P2ConstantForceActions";
 
 fn is_effect_mask(anchor: &str) -> bool { matches!(anchor, area_force::MASK | surface::MASK) }
 
@@ -39,7 +40,11 @@ pub(super) fn layer_popup_anchored(state: &EditorState, id: &str) -> bool {
 }
 
 fn component_menu_controls(anchor: &str) -> (&'static str, &'static str) {
-    if anchor == surface::MENU { (SURFACE_MENU_PANEL, surface::REMOVE) } else { (AREA_MENU_PANEL, area_force::REMOVE) }
+    match anchor {
+        surface::MENU => (SURFACE_MENU_PANEL, surface::REMOVE),
+        constant::MENU => (CONSTANT_MENU_PANEL, constant::REMOVE),
+        _ => (AREA_MENU_PANEL, area_force::REMOVE),
+    }
 }
 
 pub(crate) fn area_popup_panel(state: &EditorState) -> Option<&'static str> {
@@ -60,13 +65,15 @@ pub(super) fn mask_label(mask: u32) -> String {
 }
 
 fn effect_present(app: &App, entity: Entity, anchor: &str) -> bool {
-    if anchor == surface::MENU { surface::get(&app.world, entity).is_some() }
-    else { app.world.get::<AreaDirectionalForce2D>(entity).is_some() }
+    match anchor {
+        surface::MENU => surface::get(&app.world, entity).is_some(),
+        constant::MENU => constant::get(&app.world, entity).is_some(),
+        _ => app.world.get::<AreaDirectionalForce2D>(entity).is_some(),
+    }
 }
 
 pub(crate) fn popup_press(name: &str, state: &mut EditorState, app: &mut App) -> bool {
-    if matches!(name, area_force::MENU | surface::MENU) {
-        let anchor = if name == surface::MENU { surface::MENU } else { area_force::MENU };
+    if let Some(anchor) = [area_force::MENU, surface::MENU, constant::MENU].into_iter().find(|anchor| *anchor == name) {
         if !state.is_playing && let Some(entity) = state.inspected_entity().filter(|&entity| effect_present(app, entity, anchor)) {
             state.close_menus();
             area_force::focus(state, anchor);
@@ -81,8 +88,11 @@ pub(crate) fn popup_press(name: &str, state: &mut EditorState, app: &mut App) ->
         if name == remove {
             state.close_menus();
             if !state.is_playing && state.inspected_entity() == Some(owner) && effect_present(app, owner, anchor) {
-                let (label, edit) = if anchor == surface::MENU { ("Remove Surface Effector 2D", Edit::SurfaceEffector2D(None)) }
-                    else { ("Remove Area Directional Force 2D", Edit::AreaDirectionalForce2D(None)) };
+                let (label, edit) = match anchor {
+                    surface::MENU => ("Remove Surface Effector 2D", Edit::SurfaceEffector2D(None)),
+                    constant::MENU => ("Remove Constant Force 2D", Edit::ConstantForce2D(None)),
+                    _ => ("Remove Area Directional Force 2D", Edit::AreaDirectionalForce2D(None)),
+                };
                 edit_components(state, app, owner, label, [edit]);
                 area_force::focus(state, area_force::ADD_COMPONENT);
             }

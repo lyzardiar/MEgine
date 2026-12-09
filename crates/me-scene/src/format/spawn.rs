@@ -209,6 +209,7 @@ pub(crate) fn spawn_record(world: &mut World, rec: &EntityRecord, sibling_index:
     if let Some(collider) = &rec.collider_2d { cmd.insert(collider.clone()); }
     if let Some(area) = rec.area_directional_force_2d { cmd.insert(area.normalized()); }
     if let Some(effector) = rec.surface_effector_2d { cmd.insert(effector.normalized()); }
+    if let Some(force) = rec.constant_force_2d { cmd.insert(force.normalized()); }
     if let Some(group) = rec.composite_collider_2d { cmd.insert(group); }
     if let Some(surface) = &rec.navmesh_surface_3d { cmd.insert(surface.clone()); }
     if let Some(agent) = rec.nav_agent_3d { cmd.insert(agent); }

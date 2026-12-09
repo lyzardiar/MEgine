@@ -165,6 +165,7 @@ impl SceneSubtree {
     }
 
     pub fn has_skinning_3d(&self) -> bool { self.records.iter().any(|record| record.skinned_mesh_3d.is_some()) }
+    pub fn has_constant_force_2d(&self) -> bool { self.records.iter().any(|record| record.constant_force_2d.is_some()) }
 
     pub fn rename_root(&mut self, name: String) { self.records[0].name = name; }
 

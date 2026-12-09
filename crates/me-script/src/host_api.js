@@ -1,6 +1,14 @@
 ((call, checkAsync, nativeHost) => {
     const freeze = Object.freeze;
     const hasOwn = Object.hasOwn;
+    const isArray = Array.isArray;
+    const coordinatePair = (point) => {
+        try {
+            return isArray(point) && point.length === 2 && hasOwn(point, 0) && hasOwn(point, 1) ? [point[0], point[1]] : null;
+        } catch {
+            return null;
+        }
+    };
     const freezeSweepHit = (hit) => {
         if (hit === null) return null;
         freeze(hit.entity);
@@ -136,6 +144,20 @@
             findEntityByName(name) {
                 const entity = call(token, "findEntityByName", name);
                 return entity === null ? null : freeze(entity);
+            },
+            forceUpdateCanvases: () => call(token, "forceUpdateCanvases"),
+            getCanvasLayoutRect(target) {
+                const rect = call(token, "getCanvasLayoutRect", target);
+                if (rect === null) return null;
+                freeze(rect.local);
+                freeze(rect.parent);
+                return freeze(rect);
+            },
+            screenPointToLocalPointInRectangle(target, screenPoint) {
+                return freeze(call(token, "screenPointToLocalPointInRectangle", target, coordinatePair(screenPoint)));
+            },
+            rectangleContainsScreenPoint(target, screenPoint) {
+                return call(token, "rectangleContainsScreenPoint", target, coordinatePair(screenPoint));
             },
             getTransform: read("getTransform"),
             getText: read("getText"),

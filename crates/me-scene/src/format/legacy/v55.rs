@@ -49,7 +49,7 @@ struct EntityV55 {
     scripts_next_slot_id: Option<u32>,
     light_2d: Option<SerializedLight2D>,
     shadow_caster_2d: Option<SerializedShadowCaster2D>,
-    particle_system_2d: Option<SerializedParticleSystem2D>,
+    particle_system_2d: Option<super::particle_v69::ParticleV69>,
     particle_system_3d: Option<SerializedParticleSystem3D>,
     content_size_fitter: Option<ContentSizeFitter>,
     ui_slider: Option<SerializedUiSlider>,
@@ -154,7 +154,7 @@ impl From<EntityV55> for EntityRecord {
             scripts_next_slot_id: row.scripts_next_slot_id,
             light_2d: row.light_2d,
             shadow_caster_2d: row.shadow_caster_2d,
-            particle_system_2d: row.particle_system_2d,
+            particle_system_2d: row.particle_system_2d.map(Into::into),
             particle_system_3d: row.particle_system_3d,
             content_size_fitter: row.content_size_fitter,
             ui_slider: row.ui_slider,
@@ -191,7 +191,7 @@ impl From<EntityV55> for EntityRecord {
             virtual_camera_rig_2d: row.virtual_camera_rig_2d,
             shared_sprite_skeleton_2d: row.shared_sprite_skeleton_2d,
             localized_text: None, camera_target_texture: None, ui_drag_source: None, ui_drop_zone: None, ui_virtual_list: None,
-            sprite_ik_2d: None, navmesh_surface_3d: None, nav_agent_3d: None, ui_event_trigger: None, surface_effector_2d: None, ui_raw_image: None, relative_joint_2d: None,
+            sprite_ik_2d: None, navmesh_surface_3d: None, nav_agent_3d: None, ui_event_trigger: None, surface_effector_2d: None, ui_raw_image: None, constant_force_2d: None, relative_joint_2d: None,
         }
     }
 }

@@ -2,9 +2,7 @@
 use super::{CanvasControlCommand, CanvasGroupState, CanvasGroupWrite, Entity, ScriptBodyMotion2D, ScriptFixedJoint2D, ScriptHingeJoint2D, ScriptImageFillPatch, ScriptImageFillState, ScriptRuntimeCommand, ScriptHostAdapter, World};
 use crate::{CanvasValueEvent, MAX_UI_CALLBACK_DEPTH, ScriptLogLevel, canvas_controls::CanvasDispatch, canvas_group::CanvasGroupLayoutChanged};
 use crate::runtime_api::{CanvasLinkLayoutChanged, ScriptCanvasInputClaim, ScriptGameInput, ScriptInputSample};
-use crate::{ScriptFixedJoint3D, ScriptHingeJoint3D};
-#[cfg(not(target_arch = "wasm32"))]
-use crate::physics_3d::RaycastScope;
+use crate::{ScriptCanvasCoordinates, ScriptCanvasLayoutSource, ScriptFixedJoint3D, ScriptHingeJoint3D, physics_3d::RaycastScope};
 use me_app::Time;
 use me_ecs::{HierarchyOrder, LocalTransform, SceneActive, SceneHierarchy, bevy_ecs::system::SystemState};
 #[cfg(not(target_arch = "wasm32"))]
@@ -29,6 +27,7 @@ impl ScriptTime {
 #[derive(Default)]
 #[cfg_attr(not(target_arch = "wasm32"), derive(PartialEq))]
 pub(crate) struct Snapshot {
+    canvas_coordinates: Option<crate::ScriptCanvasCoordinates>,
     pub(crate) nav_mesh: crate::navigation_api::NavMeshSnapshot,
     pub(super) render_texture_sizes: crate::RenderTextureSizes,
     pub(super) language: crate::localization_api::LanguageSnapshot,
@@ -73,6 +72,7 @@ impl Snapshot {
         let mut state: SystemState<(me_ecs::Query<(Entity, Option<&HierarchyOrder>)>, SceneHierarchy)> = SystemState::new(world);
         let (query, hierarchy) = state.get(world).expect("optional scene queries are available");
         let mut snapshot = Self { input: world.get_resource::<ScriptGameInput>().map_or_else(ScriptInputSample::default, |input| input.sample().clone()), ..Self::default() };
+        snapshot.canvas_coordinates = world.get_resource::<crate::ScriptCanvasCoordinates>().cloned();
         snapshot.nav_mesh.0 = adapter.navigation_mesh(world);
         snapshot.render_texture_sizes = world.get_resource::<crate::RenderTextureSizes>().cloned().unwrap_or_default();
         if let Some(runtime) = world.get_resource::<crate::localization_api::LocalizationRuntime>() {
@@ -280,6 +280,7 @@ pub(crate) struct Invocation {
     pub(crate) token: u32,
     pub(crate) entity: Option<Entity>,
     pub(crate) snapshot: Rc<Snapshot>,
+    canvas_coordinates: Option<ScriptCanvasCoordinates>,
     pub(crate) ops: Vec<StagedOp>,
     pub(crate) invalid: Option<String>,
     #[cfg(not(target_arch = "wasm32"))]
@@ -294,6 +295,11 @@ pub(crate) struct Invocation {
 impl Invocation {
     pub fn invalid(&self) -> Option<&str> { self.invalid.as_deref() }
     pub fn operation_count(&self) -> usize { self.ops.len() }
+
+    pub(super) fn canvas_geometry(&self, target: Option<Entity>) -> Option<(Entity, ScriptCanvasCoordinates)> {
+        let entity = target.filter(|entity| self.snapshot.entities.contains_key(entity))?;
+        Some((entity, self.canvas_coordinates.clone()?))
+    }
 
     pub(super) fn request_scene_switch(&mut self, target: impl FnOnce() -> Option<crate::SceneSwitchTarget>) -> bool {
         if self.snapshot.scene_tearing_down {
@@ -340,6 +346,50 @@ impl Invocation {
 
 }
 
+pub(super) fn canvas_point(geometry: Option<(Entity, ScriptCanvasCoordinates)>, point: Option<[f64; 2]>) -> Option<([f32; 2], bool)> {
+    let (entity, geometry) = geometry?;
+    let point = point?.map(|value| value as f32);
+    if !point.into_iter().all(f32::is_finite) { return None; }
+    geometry.query(entity, point)
+}
+
+pub(super) fn flush_canvas_layout(current: &RefCell<Option<Invocation>>, token: u32, scope: &RaycastScope, allow: bool) -> Option<&'static str> {
+    let token = {
+        let active = current.borrow();
+        let invocation = active.as_ref().filter(|invocation| token == 0 || invocation.token == token)?;
+        #[cfg(not(target_arch = "wasm32"))]
+        if invocation.reload.is_some() { return Some("unavailable"); }
+        invocation.token
+    };
+    if !allow { return Some("unavailable"); }
+    Some(scope.read(|world, _| {
+        if world.get_resource::<crate::SceneSwitchQueue>().is_some_and(|queue| queue.is_tearing_down()) { return "unavailable"; }
+        let Some(source) = world.get_resource::<ScriptCanvasLayoutSource>() else { return "unavailable"; };
+        let Some(_guard) = source.try_enter() else { return "reentrant"; };
+        let (text, previous) = {
+            let active = current.borrow();
+            let invocation = active.as_ref().expect("the synchronous callback is active");
+            let text = invocation.ops.iter().filter_map(|op| match op {
+                StagedOp::Text(entity, text) => Some((*entity, text.clone())),
+                _ => None,
+            }).collect::<Vec<_>>();
+            (text, invocation.canvas_coordinates.clone())
+        };
+        // A nested query observes the completed version while the candidate is being solved.
+        match source.solve(world, &text, previous.as_ref()) {
+            Ok(Some(candidate)) => {
+                let mut active = current.borrow_mut();
+                let invocation = active.as_mut().filter(|invocation| invocation.token == token)
+                    .expect("the synchronous callback is active");
+                invocation.canvas_coordinates = Some(candidate);
+                "fresh"
+            }
+            Ok(None) => "unchanged",
+            Err(()) => "failed",
+        }
+    }).unwrap_or("unavailable"))
+}
+
 fn validate_transform(values: impl IntoIterator<Item = f32>) -> Result<(), crate::ScriptError> {
     if values.into_iter().all(f32::is_finite) { return Ok(()); }
     Err(crate::ScriptError::Js("non-finite transform".into()))
@@ -350,7 +400,6 @@ pub(crate) struct HostBridge {
     pub(super) current: Rc<RefCell<Option<Invocation>>>,
     #[cfg(not(target_arch = "wasm32"))]
     pub(super) read_only: Rc<Cell<bool>>,
-    #[cfg(not(target_arch = "wasm32"))]
     pub(super) raycast_scope: Rc<RaycastScope>,
     pub(super) snapshot: Option<Rc<Snapshot>>,
     next_token: u32,
@@ -368,7 +417,9 @@ pub(crate) struct CommitOutcome {
 
 #[cfg(target_arch = "wasm32")]
 impl HostBridge {
-    pub(crate) fn with_raycast<R>(&self, _world: &World, _adapter: &dyn ScriptHostAdapter, run: impl FnOnce() -> R) -> R { run() }
+    pub(crate) fn with_raycast<R>(&self, world: &World, adapter: &dyn ScriptHostAdapter, run: impl FnOnce() -> R) -> R {
+        self.raycast_scope.run(world, adapter, run)
+    }
 }
 
 impl HostBridge {
@@ -381,6 +432,10 @@ impl HostBridge {
     pub fn drain_canvas_events(&mut self) -> Vec<CanvasValueEvent> { std::mem::take(&mut self.canvas_events) }
 
     pub fn begin(&mut self, world: &mut World, adapter: &dyn ScriptHostAdapter, entity: Option<Entity>) -> u32 {
+        let canvas = world.get_resource::<crate::ScriptCanvasCoordinates>();
+        if self.snapshot.as_ref().is_some_and(|snapshot| snapshot.canvas_coordinates.as_ref() != canvas) {
+            self.invalidate_snapshot();
+        }
         let snapshot = self.snapshot.get_or_insert_with(|| Rc::new(Snapshot::capture(world, adapter))).clone();
         let token = self.begin_snapshot(snapshot, entity);
         #[cfg(not(target_arch = "wasm32"))]
@@ -392,7 +447,7 @@ impl HostBridge {
         let token = self.next_token.checked_add(1).expect("script bridge token exhausted");
         self.next_token = token;
         let invocation = Invocation {
-            token, entity, snapshot, ops: Vec::new(), invalid: None, logs: Vec::new(),
+            token, entity, canvas_coordinates: snapshot.canvas_coordinates.clone(), snapshot, ops: Vec::new(), invalid: None, logs: Vec::new(),
             #[cfg(not(target_arch = "wasm32"))]
             virtual_list_keys: HashMap::new(),
             #[cfg(not(target_arch = "wasm32"))]

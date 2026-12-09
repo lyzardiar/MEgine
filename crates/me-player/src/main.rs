@@ -15,6 +15,7 @@ mod headless_capture;
 mod nav_state_report;
 mod virtual_camera_2d_replay;
 mod headless_canvas_alpha_hit;
+mod headless_canvas_pixel_snap;
 mod headless_inline_sprites;
 mod headless_screen_reader;
 mod localization_replay;
@@ -33,6 +34,7 @@ mod physics_joints_capture;
 mod area_force_2d_replay;
 mod relative_joint_2d_replay;
 mod surface_effector_2d_replay;
+mod constant_force_2d_replay;
 mod box_cast_2d_replay;
 mod capsule_cast_2d_replay;
 mod physics_3d_capture;
@@ -309,6 +311,7 @@ impl ApplicationHandler<PlayerUserEvent> for PlayerWindowApp {
                 return;
             }
         };
+        let text = Presentation::prepare_canvas_fonts(&mut self.app, &gpu, &self.project);
         if let Err(err) = begin_player_session(&mut self.app, &self.project, self.script_entry.take()) {
             self.error = Some(err);
             event_loop.exit();
@@ -327,7 +330,7 @@ impl ApplicationHandler<PlayerUserEvent> for PlayerWindowApp {
         config.format = format;
         config.present_mode = wgpu::PresentMode::AutoVsync;
         surface.configure(&gpu.device, &config);
-        let presentation = match Presentation::new(&mut self.app, Arc::clone(&gpu), format, &self.project, self.legacy_scene.as_deref()) {
+        let presentation = match Presentation::with_canvas_fonts(&mut self.app, Arc::clone(&gpu), format, &self.project, self.legacy_scene.as_deref(), Some(text)) {
             Ok(presentation) => presentation,
             Err(err) => {
                 self.error = Some(err);
@@ -509,6 +512,9 @@ fn run() -> me_project::Result<()> {
     if let Some(result) = trail_evidence::run_if_requested(&args) {
         return result.map_err(|error| ProjectError::new("TrailRenderer2DVerificationFailed", error));
     }
+    if let Some(result) = headless_canvas_pixel_snap::run_if_requested(&args) {
+        return result.map_err(|error| ProjectError::new("CanvasPixelSnapVerificationFailed", error));
+    }
     if let Some(result) = headless_canvas_alpha_hit::run_if_requested(&args) {
         return result.map_err(|error| ProjectError::new("CanvasImageAlphaVerificationFailed", error));
     }
@@ -543,6 +549,9 @@ fn run() -> me_project::Result<()> {
     }
     if let Some(result) = surface_effector_2d_replay::run_if_requested(&args) {
         return result.map_err(|error| ProjectError::new("SurfaceEffector2DVerificationFailed", error));
+    }
+    if let Some(result) = constant_force_2d_replay::run_if_requested(&args) {
+        return result.map_err(|error| ProjectError::new("ConstantForce2DVerificationFailed", error));
     }
     if let Some(result) = me_scene::box_cast_2d_probe::run_if_requested(&args, box_cast_2d_replay::run) {
         return result.map_err(|error| ProjectError::new("BoxCast2DVerificationFailed", error));

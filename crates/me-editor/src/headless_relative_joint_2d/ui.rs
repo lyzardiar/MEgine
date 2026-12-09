@@ -154,12 +154,18 @@ impl Replay<'_> {
                 check(after.connected_body == RelativeBodyBinding2D::Missing(2) && after.linear_offset == before.linear_offset
                     && after.angular_offset_deg == before.angular_offset_deg,
                     "Deleting B did not preserve stable ID and offsets")?;
-                check(find_rect(&self.editor.tree(), "P2RelativeTargetStatus").is_some(), "Missing reference diagnostic was not shown")?;
-                check(guide_nodes(&self.editor.tree()).is_empty(), "Missing body rendered a guide")?;
+                let tree = self.editor.tree();
+                check(find_rect(&tree, "P2RelativeTargetStatus").is_some(), "Missing reference diagnostic was not shown")?;
+                let guide = guide_nodes(&tree);
+                check(guide.iter().any(|(id, _)| id == "RelativeJointInactive") && guide.iter().any(|(id, _)| id == "RelativeJointActual")
+                    && guide.iter().all(|(id, _)| matches!(id.as_str(), "RelativeJointInactive" | "RelativeJointActual" | "RelativeJointActualHeading")),
+                    "Missing body must show only the inactive host pose")?;
                 self.frame("missing.png")?;
                 self.key(Key::KeyZ, CONTROL);
                 self.bound(2)?;
-                check(self.joint(1)?.linear_offset == before.linear_offset, "Undo did not restore offsets")
+                let restored = self.joint(1)?;
+                check(restored.linear_offset == before.linear_offset && restored.angular_offset_deg == before.angular_offset_deg,
+                    "Undo did not restore both offsets")
             }
             4 => {
                 self.pick(2, "Static Pivot")?;

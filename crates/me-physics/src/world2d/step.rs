@@ -138,6 +138,7 @@ fn synchronize_physics(world: &mut World, dt: Option<f32>) {
         physics.push_transforms(frames, dt);
         if let Some(dt) = dt {
             physics.apply_area_forces(world, dt);
+            physics.apply_constant_forces(world, dt);
             let saved_iterations = physics.sync_relative_joints(world, Some(dt));
             physics.publish_joint_contacts(&mut events);
             physics.run_simulation(world, dt, &mut events);

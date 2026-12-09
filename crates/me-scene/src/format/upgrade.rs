@@ -8,6 +8,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 const TEXT_LINKS_SCHEMA_VERSION: u32 = 34;
+const CONSTANT_FORCE_SCHEMA_VERSION: u32 = 70;
 
 /// Preserve the exact bytes of an unchanged legacy document when saving back to it.
 pub(super) fn matches_existing_scene_ron(path: &Path, canonical: &str) -> bool {
@@ -41,6 +42,7 @@ pub(super) fn upgrade_scene(mut scene: SceneAsset) -> Result<SceneAsset, SceneFo
     let legacy_text = scene.schema_version < TEXT_LINKS_SCHEMA_VERSION;
     let shared_inline_fixture_version = scene.schema_version == TEXT_LINKS_SCHEMA_VERSION - 1;
     let legacy_focus = scene.schema_version < 13;
+    let legacy_constant_force = scene.schema_version < CONSTANT_FORCE_SCHEMA_VERSION;
     match scene.schema_version {
         SCENE_SCHEMA_VERSION => {}
         3..SCENE_SCHEMA_VERSION => scene.schema_version = SCENE_SCHEMA_VERSION,
@@ -90,6 +92,7 @@ pub(super) fn upgrade_scene(mut scene: SceneAsset) -> Result<SceneAsset, SceneFo
         super::drag_drop::normalize(record);
         record.area_directional_force_2d = record.area_directional_force_2d.map(me_physics::AreaDirectionalForce2D::normalized);
         record.surface_effector_2d = record.surface_effector_2d.map(me_physics::SurfaceEffector2D::normalized);
+        record.constant_force_2d = if legacy_constant_force { None } else { record.constant_force_2d.map(me_physics::ConstantForce2D::normalized) };
     }
     tilemap::validate_records(&scene.entities)?;
     canvas_group::normalize_records(&mut scene.entities);
@@ -109,6 +112,7 @@ pub(crate) fn scene_for_save(scene: &SceneAsset) -> Result<Cow<'_, SceneAsset>, 
     let normalize = scene.entities.iter().any(|record| record.rect_transform.is_some_and(RectTransform::rotation_needs_normalization)
         || record.area_directional_force_2d.is_some_and(|value| !value.is_normalized())
         || record.surface_effector_2d.is_some_and(|value| value != value.normalized())
+        || record.constant_force_2d.is_some_and(|value| !value.is_normalized())
         || record.ui_shadow.is_some_and(|value| value != value.normalized())
         || record.ui_outline.is_some_and(|value| value != value.normalized())
         || record.ui_text.as_ref().is_some_and(font::needs_normalization)

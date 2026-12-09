@@ -8,6 +8,8 @@ pub use action_input::ScriptActionState;
 mod anim_events;
 pub use anim_events::*;
 mod canvas_controls;
+mod canvas_coordinates;
+pub use canvas_coordinates::{CanvasLayoutRects, ScriptCanvasCoordinates, ScriptCanvasLayoutSource};
 mod canvas_trigger;
 pub use canvas_trigger::*;
 pub mod virtual_list_api;

@@ -1,6 +1,6 @@
 use super::{HostBridge, ScriptHostAdapter, ScriptTime, actions, dispatch::{dispatch, is_write, valid_invocation}, entity_object};
 use me_ecs::{Entity, World};
-use rquickjs::{Ctx, Exception, Function, Object, Persistent, Value, function::Opt, object::Property};
+use rquickjs::{Ctx, Exception, Function, IntoJs, Object, Persistent, Value, function::Opt, object::Property};
 
 impl HostBridge {
     pub fn install<'js>(&self, ctx: &Ctx<'js>) -> rquickjs::Result<Persistent<Object<'static>>> {
@@ -9,6 +9,10 @@ impl HostBridge {
         let read_only = self.read_only.clone();
         let raycast_scope = self.raycast_scope.clone();
         let call = Function::new(ctx.clone(), move |ctx: Ctx<'js>, token: u32, op: String, a: Opt<Value<'js>>, b: Opt<Value<'js>>, notify: Opt<Value<'js>>| {
+            if op == crate::canvas_coordinates::FLUSH_LAYOUT {
+                return super::staging::flush_canvas_layout(&current, token, &raycast_scope, !read_only.get())
+                    .ok_or_else(|| Exception::throw_type(&ctx, "script host API requires an active callback"))?.into_js(&ctx);
+            }
             let virtual_list = op.strip_prefix("virtualList.");
             let write = if crate::navigation_api::handles(&op) { crate::navigation_api::is_write(&op) }
                 else { virtual_list.map_or_else(|| actions::is_write(&op) || is_write(&op, b.0.is_some()), crate::virtual_list_api::quickjs::is_write) };

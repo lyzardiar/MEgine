@@ -128,6 +128,8 @@ pub enum TxError {
     InvalidSpriteIkTarget { host: u64, reason: &'static str },
     #[error("2D gravity must contain only finite values")]
     InvalidPhysicsGravity,
+    #[error("Constant Force 2D values must be finite")]
+    InvalidConstantForce2D,
     #[error("invalid 3D physics field: {0}")]
     InvalidPhysics3DField(&'static str),
     #[error("a 3D joint cannot connect to its own entity")]
