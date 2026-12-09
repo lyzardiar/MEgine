@@ -62,6 +62,7 @@ Capture and event script paths are relative to the current directory.
 --input-overrides PATH selects the local action overrides file (default: Save/input_overrides.ron under the project or executable directory).
 Capture advances N fixed steps (default: 1, 0 captures the initial state).
 --animator-step-events applies JSON parameter events before numbered capture steps and logs the final Animator state.
+--particle-2d-prewarm-report JSON records the PPW fixture at F0 through F2 with --headless-capture.
 --particles-3d-report requires --headless-capture and records F0 through FN without input replay.
 --nav-state-report RON requires --headless-capture and records F0, acceptance steps and the final step.
 --nav-query-plan RON adds named start/goal/options queries at F0 to the navigation report.
@@ -103,6 +104,7 @@ pub struct Options {
     pub nav_query_plan: Option<PathBuf>,
     pub camera_follow_report: Option<PathBuf>,
     pub particle_2d_collision_report: Option<PathBuf>,
+    pub particle_2d_prewarm_report: Option<PathBuf>,
     pub particles_3d_report: Option<PathBuf>,
     pub particle_2d_subemitters_report: Option<PathBuf>,
     pub particle_2d_subemitter_actions: Option<PathBuf>,
@@ -170,6 +172,7 @@ impl Options {
             nav_query_plan: None,
             camera_follow_report: None,
             particle_2d_collision_report: None,
+            particle_2d_prewarm_report: None,
             particles_3d_report: None,
             particle_2d_subemitters_report: None,
             particle_2d_subemitter_actions: None,
@@ -259,6 +262,7 @@ impl Options {
                     }
                     options.audio_capture = Some(path);
                 }
+                "--particle-2d-prewarm-report" => options.particle_2d_prewarm_report = Some(value()?.into()),
                 "--particle-2d-collision-report" => options.particle_2d_collision_report = Some(value()?.into()),
                 "--particle-2d-subemitters-report" => options.particle_2d_subemitters_report = Some(value()?.into()),
                 ACTIONS => {
@@ -408,6 +412,13 @@ impl Options {
             || [&options.sprite_skin_report, &options.physics_2d_joints_state, &options.canvas_aspect_report,
                 &options.canvas_rect_mask_softness_report, &options.canvas_text_overflow_report].into_iter().any(Option::is_some)) {
             return Err("--headless-audio-capture requires its own fixed-step run without graphics or input replay".into());
+        }
+        if let Some(report) = &options.particle_2d_prewarm_report {
+            let png = options.capture.as_ref().ok_or("--particle-2d-prewarm-report requires --headless-capture")?;
+            if me_project::same_absolute_path(report, png) { return Err("PPW report and capture need distinct output paths".into()); }
+            if frames.unwrap_or(options.frames) > 2 || options.event_script.is_some() || !options.clicks.is_empty() || warmup.is_some() || samples.is_some() {
+                return Err("--particle-2d-prewarm-report requires --frames 0, 1 or 2 without input replay or benchmarking".into());
+            }
         }
         if let Some(report) = &options.particles_3d_report {
             if options.capture.is_none() { return Err("--particles-3d-report requires --headless-capture".into()); }

@@ -15,16 +15,19 @@ pub enum PrefabParticleField {
     Flipbook,
     #[serde(rename = "particle_system_2d.noise")]
     Noise,
+    #[serde(rename = "particle_system_2d.prewarm")]
+    Prewarm,
 }
 
 impl PrefabParticleField {
-    pub const ALL: [Self; 3] = [Self::Sprite, Self::Flipbook, Self::Noise];
+    pub const ALL: [Self; 4] = [Self::Sprite, Self::Flipbook, Self::Noise, Self::Prewarm];
 
     pub const fn key(self) -> &'static str {
         match self {
             Self::Sprite => "particle_system_2d.sprite",
             Self::Flipbook => "particle_system_2d.flipbook",
             Self::Noise => "particle_system_2d.noise",
+            Self::Prewarm => "particle_system_2d.prewarm",
         }
     }
 
@@ -32,6 +35,7 @@ impl PrefabParticleField {
         match self {
             Self::Sprite => sprite_eq((a.sprite_guid, &a.sprite_path, a.sprite_slice_id), (b.sprite_guid, &b.sprite_path, b.sprite_slice_id)),
             Self::Noise => a.noise == b.noise,
+            Self::Prewarm => a.prewarm == b.prewarm,
             Self::Flipbook => {
                 let (a, b) = (&a.flipbook, &b.flipbook);
                 a.enabled == b.enabled && a.mode == b.mode && a.start_phase == b.start_phase && a.wrap == b.wrap
@@ -51,6 +55,7 @@ impl PrefabParticleField {
             }
             Self::Flipbook => to.flipbook.clone_from(&from.flipbook),
             Self::Noise => to.noise = from.noise,
+            Self::Prewarm => to.prewarm = from.prewarm,
         }
     }
 }
