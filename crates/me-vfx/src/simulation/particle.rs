@@ -1,5 +1,5 @@
 use super::{Motion, ParticleMotionSample2D, ParticleQuad2D, quantize_ticks};
-use crate::{ParticleRingBuffer2D, ParticleSimulationSpace, ParticleSystem2D, sampling::sample_birth};
+use crate::{ParticleRingBuffer2D, ParticleShape, ParticleSimulationSpace, ParticleSystem2D, sampling::sample_birth};
 use me_base::{Mat4, Vec2, Vec3};
 
 #[derive(Clone, Copy)]
@@ -25,11 +25,6 @@ impl Plane2D {
 
     pub(super) fn inverse_point(self, world: Vec3) -> Vec3 {
         self.inverse_vector((world.truncate().as_dvec2() - self.origin.truncate().as_dvec2()).to_array()).extend(world.z - self.origin.z)
-    }
-
-    /// Validated ordinary birth samples and their geometry cannot overflow within this pose bound.
-    pub(super) fn guarantees_finite_birth(self) -> bool {
-        [self.origin, self.basis[0], self.basis[1]].into_iter().all(|v| v.abs().max_element() <= 1.0e30)
     }
 
     fn inverse_vector(self, [u, v]: [f64; 2]) -> Vec2 {
@@ -63,6 +58,29 @@ impl Particle {
 
     pub(super) fn new(config: &ParticleSystem2D, plane: Plane2D, seed: u32, ordinal: u64, fixed_dt: f64) -> Self {
         Self::at_birth(config, plane, seed, ordinal, fixed_dt, None)
+    }
+
+    /// Resolve batches whose finite-state admission is independent of the sampled ordinal.
+    pub(super) fn uniform_birth_finiteness(config: &ParticleSystem2D, plane: Plane2D, fixed_dt: f64) -> Option<bool> {
+        // Validated ordinary births use coefficients bounded by 1024. Leave room for both
+        // basis products and the origin through all single-precision additions.
+        if [plane.origin, plane.basis[0], plane.basis[1]].into_iter().all(|v| v.abs().max_element() <= f32::MAX / 4096.0) {
+            return Some(true);
+        }
+        let fixed_position = match config.shape {
+            ParticleShape::Point => true,
+            ParticleShape::Box { half_extents } => half_extents == [0.0; 2],
+            ParticleShape::Disk { radius, .. } => radius == 0.0,
+        };
+        let fixed_speed = config.start_speed[0] == config.start_speed[1];
+        let fixed_direction = config.direction_degrees[0] == config.direction_degrees[1] || config.start_speed[1] == 0.0;
+        let fixed_size = config.start_size[0] == config.start_size[1];
+        if fixed_position && fixed_speed && fixed_direction && fixed_size {
+            return Some(Self::new(config, plane, 0, 0, fixed_dt).is_finite(config, plane));
+        }
+        let acceleration = Vec3::new(config.acceleration[0], config.acceleration[1], 0.0);
+        if config.simulation_space == ParticleSimulationSpace::World && !plane.vector(acceleration).is_finite() { return Some(false); }
+        None
     }
 
     pub(super) fn at_birth(config: &ParticleSystem2D, plane: Plane2D, seed: u32, ordinal: u64, fixed_dt: f64, event: Option<Vec3>) -> Self {

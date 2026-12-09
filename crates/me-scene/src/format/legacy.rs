@@ -149,8 +149,6 @@ pub(super) use v65::{decode_bin_v65, decode_bin_v66};
 mod particle_v69;
 mod v69;
 pub(super) use v69::decode_bin_v69;
-#[cfg(test)]
-pub(super) use v69::encode_v69_particle_for_test;
 mod v68;
 pub(super) use v68::decode_bin_v68;
 mod v67;

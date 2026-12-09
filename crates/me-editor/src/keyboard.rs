@@ -190,7 +190,8 @@ impl EditorInputController {
             }
         }
         if pressed && let Some(code) = code && crate::inspector_particle_3d::key(code, ctrl, shift, alt, state, app) { return; }
-        if pressed && let Some(code) = code && crate::inspector_particle_2d::ring_menu_open(state)
+        if pressed && let Some(code) = code && (crate::inspector_particle_2d::ring_menu_open(state)
+            || code == KeyCode::Escape && crate::inspector_particle_2d::loop_range_editing(state))
             && crate::inspector_particle_2d::key(code, ctrl, shift, alt, state, app) { return; }
         if pressed && let Some(code) = code && crate::inspector_particle_2d::curve_open(state)
             && crate::inspector_particle_2d::key(code, ctrl, shift, alt, state, app) { return; }
@@ -263,6 +264,9 @@ impl EditorInputController {
         }
         if pressed && let Some(code) = code && crate::inspector_image_fill_actions::key(code, ctrl, shift, alt, state, app) { return; }
         if pressed && ctrl && matches!(code, Some(KeyCode::KeyS | KeyCode::KeyZ | KeyCode::KeyY | KeyCode::KeyP)) {
+            if matches!(code, Some(KeyCode::KeyZ | KeyCode::KeyY)) && crate::inspector_particle_2d::loop_range_editing(state) {
+                crate::inspector_particle_2d::cancel_ring_input(state);
+            }
             self.cancel_bone_drag(state);
             if self.cancel_joint_drag_for_history(code.unwrap(), state, app) { return; }
             if crate::skinning_3d::finish_slider(state, app, None, false) { self.active_drag = None; }

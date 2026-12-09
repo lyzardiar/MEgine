@@ -181,6 +181,8 @@ pub(crate) fn cancel_ring_input(state: &mut EditorState) {
     fields::cancel_loop(state);
 }
 
+pub(crate) fn loop_range_editing(state: &EditorState) -> bool { fields::current(state).and_then(fields::loop_field).is_some() }
+
 pub(crate) fn discard_for_history(state: &mut EditorState, app: &App) {
     let ring_focus = state.particle_inspector.focus.as_deref().is_some_and(|id| id == RING_MODE
         || id.strip_prefix(fields::PREFIX).and_then(fields::loop_field).is_some());
