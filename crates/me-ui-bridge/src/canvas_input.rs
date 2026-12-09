@@ -194,6 +194,7 @@ pub struct CanvasRuntime {
     previous_aspect_fit_issues: HashMap<u64, HashSet<AspectFitIssueKey>>,
     new_aspect_fit_issues: Vec<CanvasAspectFitDiagnostic>,
     pub(crate) visual_subpass: bool,
+    script_viewport: Option<CanvasViewport>,
     pub(crate) standard: StandardControls,
     pub(crate) scrollbar_changes: Vec<CanvasScrollbarChange>,
     pub(crate) a11y_session: u64,
@@ -220,6 +221,7 @@ pub struct CanvasAspectFitDiagnostic {
 
 impl CanvasRuntime {
     pub fn begin_play(&mut self, world: &mut World) {
+        me_script::ScriptCanvasCoordinates::invalidate(world);
         self.reset_virtual_lists(world);
         self.reset_interaction();
         me_scene::SceneScriptHost::reset_canvas_drop_counts(world);
@@ -233,6 +235,14 @@ impl CanvasRuntime {
     }
 
     pub fn frame(&self) -> &CanvasFrame { &self.frame }
+
+    /// Withdraw the old script view before routing input or ticking a resized surface.
+    pub fn prepare_script_viewport(&mut self, world: &mut World, viewport: CanvasViewport) {
+        self.script_viewport = Some(viewport);
+        if self.frame.view().is_none_or(|view| view.viewport != viewport) {
+            me_script::ScriptCanvasCoordinates::invalidate(world);
+        }
+    }
 
     /// Supply the same extracted camera and target size used to render this frame.
     pub fn layout_frame(&mut self, world: &mut World, view: impl Into<CanvasView>) -> &CanvasFrame {
@@ -264,6 +274,12 @@ impl CanvasRuntime {
     }
 
     fn relayout_tracking_owners(&mut self, world: &mut World, view: CanvasView, track_owners: bool) -> &CanvasFrame {
+        let publishes_coordinates = !self.visual_subpass && !self.frame.scene_ghost_layout
+            && view.id != 0 && view.id != crate::render_texture::AUX_CANVAS_VIEW && view.world_preview.is_none() && view.overlay_preview.is_none()
+            && self.script_viewport.is_none_or(|viewport| viewport == view.viewport);
+        if publishes_coordinates && self.frame.view().is_none_or(|old| old.id != view.id || old.viewport != view.viewport) {
+            me_script::ScriptCanvasCoordinates::invalidate(world);
+        }
         let trigger_boundary = self.begin_trigger_layout(view);
         let old_id = self.frame.view().map_or(view.id, |old| old.id);
         if old_id != view.id {
@@ -337,6 +353,7 @@ impl CanvasRuntime {
         if view.viewport.is_valid() {
             self.record_diagnostics(world, view.id);
         }
+        if publishes_coordinates { self.frame.publish_script_coordinates(world, view.viewport); }
         self.finish_trigger_boundary(world, trigger_boundary);
         &self.frame
     }

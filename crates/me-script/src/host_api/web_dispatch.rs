@@ -5,6 +5,7 @@ mod components;
 use super::{HostBridge, LOGS_PER_FRAME, MAX_TEXT_BYTES, staging::{EntitySnapshot, Snapshot, StagedOp}, truncate_utf8};
 use crate::{CanvasGroupWrite, ScriptLogLevel, web_vm::HostCall};
 use crate::web_value::*;
+use crate::canvas_coordinates::{CONTAINS_POINT, LOCAL_POINT};
 use js_sys::Array;
 use me_ecs::{Entity, LocalTransform};
 use wasm_bindgen::{JsValue, closure::Closure};
@@ -18,6 +19,17 @@ pub(crate) fn bridge(host: &HostBridge) -> Closure<HostCall> {
                 .ok_or_else(|| type_error("script host API requires an active callback"))?;
             (invocation.entity, invocation.snapshot.clone())
         };
+        if matches!(op.as_str(), LOCAL_POINT | CONTAINS_POINT) {
+            let target = parse_entity(&target, None).ok().flatten();
+            let point = (|| {
+                if !Array::is_array(&value) { return None; }
+                if get(&value, "length").ok()?.as_f64()? != 2.0 { return None; }
+                Some([get(&value, "0").ok()?.as_f64()?, get(&value, "1").ok()?.as_f64()?])
+            })();
+            let result = snapshot.canvas_point(target, point);
+            return Ok(if op == CONTAINS_POINT { result.is_some_and(|(_, contains)| contains).into() }
+                else { result.map_or(JsValue::NULL, |(point, _)| array(point)) });
+        }
         if crate::navigation_api::handles(&op) {
             return crate::navigation_api::web::dispatch(&current, &snapshot, entity, &op, [&target, &value, &notify]);
         }
