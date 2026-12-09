@@ -52,6 +52,12 @@ impl HostBridge {
                 return if op == "colliderDistanceRef2D" { distance::reference(&raycast_scope, &ctx, a.0.filter(|_| active)) }
                     else { distance::query(&raycast_scope, &ctx, a.0.filter(|_| active), b.0) };
             }
+            if op == "getContacts2D" {
+                if valid_invocation(current.borrow().as_ref(), token).is_none() {
+                    return Err(Exception::throw_type(&ctx, "script host API requires an active callback"));
+                }
+                return crate::contacts_2d::quickjs(&raycast_scope, &ctx, a.0, b.0, notify.0);
+            }
             if op == "overlapCapsule2D" {
                 let Some(entity) = valid_invocation(current.borrow().as_ref(), token).map(|invocation| invocation.entity)
                     else { return Ok(rquickjs::Array::new(ctx.clone())?.into_value()); };

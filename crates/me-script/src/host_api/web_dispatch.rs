@@ -36,6 +36,9 @@ pub(crate) fn bridge(host: &HostBridge) -> Closure<HostCall> {
                 .ok_or_else(|| type_error("script host API requires an active callback"))?;
             (invocation.entity, invocation.snapshot.clone())
         };
+        if op == "getContacts2D" {
+            return crate::contacts_2d::web(&raycast_scope, &target, &value, &notify);
+        }
         if matches!(op.as_str(), LOCAL_POINT | CONTAINS_POINT | LAYOUT_RECT) {
             let target = parse_entity(&target, None).ok().flatten();
             if op == LAYOUT_RECT {

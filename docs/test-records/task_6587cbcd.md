@@ -1,0 +1,30 @@
+# task_6587cbcd · 2D 接触点查询
+
+## 变更范围
+
+- `crates/me-physics/src/world2d/contacts.rs` 在固定步写回后发布固体求解接触。每点保存两个槽端，查询按本侧定向、按发布层和槽位筛选，并剔除已销毁实体及换代槽。
+- `crates/me-script/src/contacts_2d.rs`、`host_api.js`、`host_api/bridge.rs`、`host_api/web_dispatch.rs` 和 `sdk_behavior.d.ts` 接入 QuickJS、Web WASM、`ctx` 与 `ME`。结果为冻结的值拷贝。
+- `crates/me-scene/src/script_host.rs` 把两个宿主接到同一个原生接触查询。
+- `crates/me-physics/src/world2d/contacts/replay.rs` 和 `crates/me-scene/src/script_host/contacts_tests.rs` 提供原生 CT2-01 至 CT2-09 以及实际 QuickJS 场景回调回放。脚本探针为 `crates/me-scene/src/script_host/contacts_probe.js`。
+
+## 检查回执
+
+| 命令 | 范围 | 实际结果与退出码 |
+| --- | --- | --- |
+| `git diff --check` | 差异空白 | 通过，0 |
+| `node --check crates/me-script/src/host_api.js` | 共享宿主包装语法 | 通过，0 |
+| `Get-Content -Raw crates/me-scene/src/script_host/contacts_probe.js \| node --input-type=module --check` | 脚本探针语法 | 通过，0 |
+| `rustfmt --edition 2024 --config skip_children=true --emit stdout <本任务新增 .rs>` | Rust 语法解析 | 通过，0 |
+| `cargo check -p me-scene --message-format=short` | 原生运行时和 QuickJS 接线类型检查 | 首次退出 1。基线存在重复导入，共享缓存产物缺少当前源码已有的粒子类型。已移除重复导入并使 Cargo 重新检查该依赖。 |
+| `cargo test -p me-physics --lib -q ct2_` | CT2-01 至 CT2-09 几何、双侧法线、排序、失效、事件和读操作 | 受管队列执行中 |
+| `cargo test -p me-scene --lib -q ct2_script_replay` | QuickJS 实际场景宿主、回调边界、非法参数及深层冻结 | 受管队列执行中 |
+| `cargo check -p me-web-player --target wasm32-unknown-unknown --message-format=short` | Web WASM 类型检查 | 受管队列执行中 |
+
+Node 内存替身另验证了共享包装的 4 种入口组合（原生和 Web 模式各执行 `ctx`、`ME`），退出码 0。覆盖有符号块坐标、Layer 31、非法参数与冻结值。
+
+本地产物为 `tmp/docs-artifacts/task_6587cbcd/static-checks.txt` 和 `tmp/docs-artifacts/task_6587cbcd/native-check-initial.txt`。
+
+## 待批次验证
+
+- 无头 Editor Play、Cooked Player 与 Web 运行时按 CT2 几何真值核对接口。QA 将运行回执保存到 `tmp/docs-artifacts/task_6587cbcd/`。
+- CT2-10 在配对忽略功能合入后执行，核对零步快照、首次生效步 Exit 与恢复步 Enter。
