@@ -249,6 +249,14 @@ pub(crate) fn validate_authored_field(record: &mut EntityRecord, key: &PrefabFie
     if matches!(key.as_str(), "ui_text" | "ui_text.inline_sprite_bindings") && let Some(text) = &record.ui_text {
         text.validate_inline_sprite_bindings().map_err(|error| PrefabDiffError::InvalidValue(error.to_string()))?;
     }
+    if let Some(raw) = &record.ui_raw_image {
+        let field = key.as_str();
+        let whole = field == "ui_raw_image";
+        if whole && record.ui_image.is_some() || (whole || field == "ui_raw_image.uv_rect") && !crate::UiRawImage::valid_uv(raw.uv_rect)
+            || (whole || field == "ui_raw_image.tint") && !crate::UiRawImage::valid_tint(raw.tint) {
+            return Err(PrefabDiffError::InvalidValue(field.into()));
+        }
+    }
     graphic_effects::validate_edit(record, key.as_str())
 }
 

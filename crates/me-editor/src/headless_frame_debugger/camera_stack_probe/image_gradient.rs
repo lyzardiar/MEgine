@@ -21,11 +21,12 @@ pub(super) fn run_if_requested(args: &[String]) -> Option<Result> {
             probe::verify(Path::new(output), args.iter().any(|arg| arg == "--capture"))
         })());
     }
-    let index = args.iter().position(|arg| arg == FLAG)?;
+    let index = args.iter().position(|arg| matches!(arg.as_str(), FLAG | "--capture-canvas-raw-image"))?;
+    let flag = &args[index];
     Some((|| {
-        require(args.iter().any(|arg| arg == "--nographics"), format!("{FLAG} requires --nographics"))?;
+        require(args.iter().any(|arg| arg == "--nographics"), format!("{flag} requires --nographics"))?;
         let Some([mode, project, scene, width, height, replay, output]) = args.get(index + 1..) else {
-            return Err(format!("usage: me-editor --nographics {FLAG} game|scene PROJECT SCENE WIDTH HEIGHT REPLAY OUTPUT").into());
+            return Err(format!("usage: me-editor --nographics {flag} game|scene PROJECT SCENE WIDTH HEIGHT REPLAY OUTPUT").into());
         };
         let size: [u32; 2] = [width.parse()?, height.parse()?];
         require(!size.contains(&0) && matches!(mode.as_str(), "game" | "scene"), "invalid Capture mode or size")?;

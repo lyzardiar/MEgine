@@ -139,6 +139,7 @@ pub(crate) fn apply_record_patch(
         put::<CanvasScaler>(&mut owner, after.canvas_scaler);
     }
     component!(ui_image);
+    component!(ui_raw_image);
     component!(camera_target_texture);
     component!(ui_text);
     component!(ui_text_overflow);

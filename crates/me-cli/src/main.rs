@@ -15,6 +15,7 @@ mod navmesh_pack;
 mod package_output;
 mod package_scenes;
 mod render_texture_pkg;
+mod raw_image_pkg;
 mod scaffold;
 mod sprite_normals;
 mod toolchain_check;
