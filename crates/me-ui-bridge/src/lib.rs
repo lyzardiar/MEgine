@@ -61,6 +61,8 @@ mod canvas_projection;
 mod canvas_screen;
 mod canvas_scroll;
 mod canvas_scrollbar;
+mod canvas_script_layout;
+pub use canvas_script_layout::CanvasLayoutMeasure;
 #[cfg(test)]
 mod canvas_controls_tests;
 #[cfg(test)]

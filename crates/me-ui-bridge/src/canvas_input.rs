@@ -195,6 +195,7 @@ pub struct CanvasRuntime {
     new_aspect_fit_issues: Vec<CanvasAspectFitDiagnostic>,
     pub(crate) visual_subpass: bool,
     script_viewport: Option<CanvasViewport>,
+    prepared_script_view: Option<(CanvasView, Option<std::sync::Arc<CanvasScreenPlan>>)>,
     pub(crate) standard: StandardControls,
     pub(crate) scrollbar_changes: Vec<CanvasScrollbarChange>,
     pub(crate) a11y_session: u64,
@@ -221,7 +222,9 @@ pub struct CanvasAspectFitDiagnostic {
 
 impl CanvasRuntime {
     pub fn begin_play(&mut self, world: &mut World) {
-        me_script::ScriptCanvasCoordinates::invalidate(world);
+        let prepared = self.prepared_script_view.take().filter(|_| world.contains_resource::<me_script::ScriptCanvasLayoutSource>());
+        me_script::ScriptCanvasLayoutSource::invalidate(world);
+        self.script_viewport = None;
         self.reset_virtual_lists(world);
         self.reset_interaction();
         me_scene::SceneScriptHost::reset_canvas_drop_counts(world);
@@ -229,6 +232,7 @@ impl CanvasRuntime {
         self.initialize_scrolls = true;
         self.focus.pending_start = true;
         CanvasInputFields::normalize_scene(world);
+        if let Some((view, screen)) = prepared { self.prepare_script_view(world, view, screen); }
         sync_demo_counters(world);
         self.start_standard_controls(world);
         self.triggers.start();
@@ -240,8 +244,24 @@ impl CanvasRuntime {
     pub fn prepare_script_viewport(&mut self, world: &mut World, viewport: CanvasViewport) {
         self.script_viewport = Some(viewport);
         if self.frame.view().is_none_or(|view| view.viewport != viewport) {
-            me_script::ScriptCanvasCoordinates::invalidate(world);
+            me_script::ScriptCanvasLayoutSource::invalidate(world);
         }
+    }
+
+    /// Install the main Game view before callbacks, including before its first layout.
+    pub fn prepare_script_view(&mut self, world: &mut World, view: CanvasView, screen: Option<std::sync::Arc<CanvasScreenPlan>>) {
+        if !view.is_main_game() { return; }
+        let view = screen.as_ref().map_or(view, |plan| plan.view(view.id, view.viewport));
+        let previous_id = self.prepared_script_view.as_ref().map(|(view, _)| view.id).or_else(|| self.frame.view().filter(|view| view.is_main_game()).map(|view| view.id));
+        let previous_viewport = self.script_viewport.or_else(|| self.frame.view().filter(|view| view.is_main_game()).map(|view| view.viewport));
+        if previous_id != Some(view.id) || previous_viewport != Some(view.viewport) || !view.viewport.is_valid() {
+            me_script::ScriptCanvasLayoutSource::invalidate(world);
+        }
+        self.script_viewport = Some(view.viewport);
+        if view.viewport.is_valid() {
+            world.insert_resource(crate::canvas_script_layout::layout_source(&self.frame, view, screen.clone(), &self.inputs));
+        }
+        self.prepared_script_view = Some((view, screen));
     }
 
     /// Supply the same extracted camera and target size used to render this frame.
@@ -275,7 +295,7 @@ impl CanvasRuntime {
 
     fn relayout_tracking_owners(&mut self, world: &mut World, view: CanvasView, track_owners: bool) -> &CanvasFrame {
         let publishes_coordinates = !self.visual_subpass && !self.frame.scene_ghost_layout
-            && view.id != 0 && view.id != crate::render_texture::AUX_CANVAS_VIEW && view.world_preview.is_none() && view.overlay_preview.is_none()
+            && view.is_main_game() && self.prepared_script_view.as_ref().is_none_or(|(prepared, _)| prepared.id == view.id)
             && self.script_viewport.is_none_or(|viewport| viewport == view.viewport);
         if publishes_coordinates && self.frame.view().is_none_or(|old| old.id != view.id || old.viewport != view.viewport) {
             me_script::ScriptCanvasCoordinates::invalidate(world);
@@ -353,7 +373,12 @@ impl CanvasRuntime {
         if view.viewport.is_valid() {
             self.record_diagnostics(world, view.id);
         }
-        if publishes_coordinates { self.frame.publish_script_coordinates(world, view.viewport); }
+        if publishes_coordinates {
+            if view.viewport.is_valid() {
+                world.insert_resource(crate::canvas_script_layout::layout_source(&self.frame, view, self.frame.screen.clone(), &self.inputs));
+            }
+            self.frame.publish_script_coordinates(world, view.viewport);
+        }
         self.finish_trigger_boundary(world, trigger_boundary);
         &self.frame
     }
