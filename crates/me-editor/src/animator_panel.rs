@@ -305,6 +305,7 @@ fn build_animator_sidebar(
         tree.add_child(side, frozen);
     }
     ssm::sidebar(tree, state, side, ctrl, w);
+    if !state.is_playing && state.animator2d.graph.has_preview() { return viewport; }
     match selected {
         AnimatorSelection::State(si) if si < ctrl.states.len() => {
             let st = &ctrl.states[si];
@@ -468,6 +469,7 @@ fn build_graph_canvas(
             draw_wire(tree, canvas, "AnimWire_Entry", a, b, COL_DEFAULT, None, false, state);
         }
         let mut lanes = std::collections::HashMap::new();
+        let mut badges = Vec::new();
         for (index, edge) in graph.edges.iter().enumerate().filter(|(index, _)| resolved.edges[*index].is_some()) {
             let (source, source_scope) = match edge.source {
                 GraphSource2D::Leaf(id) => (leaf(id), resolved.leaves[&id].1),
@@ -484,14 +486,22 @@ fn build_graph_canvas(
             let (Some(from), Some(to)) = endpoints else { continue };
             let pair = (from.map(f32::to_bits), to.map(f32::to_bits));
             let lane = lanes.entry(pair).or_insert(0);
-            let (a, b) = edge_ports(from, to, *lane as f32 * 12.0);
+            let (a, b) = edge_ports(from, to, 6.0 + *lane as f32 * 12.0);
             *lane += 1;
             let active = ctrl.active_transition.filter(|(active, _)| *active == index);
             let selected = state.animator2d.graph.selection == Some(ssm::Selection::Edge(edge.id));
-            let mut label = ssm::entry_name(graph, destination).to_owned();
+            let mut label = format!("#{} {}", edge.id, ssm::entry_name(graph, destination));
+            let width = badge_width(&format!("{label} 100%"));
             if let Some((_, weight)) = active { label = format!("{label} {:.0}%", weight * 100.0); }
             let color = if active.is_some() { pk::OK } else if selected { pk::WARN } else { pk::INFO };
-            draw_wire(tree, canvas, &format!("AnimSSMEdge_{}", edge.id), a, b, color, Some(&label), selected || active.is_some(), state);
+            let id = format!("AnimSSMEdge_{}", edge.id);
+            let highlight = selected || active.is_some();
+            draw_wire(tree, canvas, &id, a, b, color, None, highlight, state);
+            let center = graph_badge_center(a, b, width, badges.iter().map(|(_, _, center, width, _, _)| (*center, *width)));
+            badges.push((id, label, center, width, color, highlight));
+        }
+        for (id, label, center, width, color, highlight) in badges {
+            draw_badge(tree, canvas, &id, center, &label, width, color, highlight, state);
         }
         if local == GraphScope2D::Root {
             for group in &graph.groups {
@@ -644,6 +654,25 @@ fn edge_ports(ra: [f32; 4], rb: [f32; 4], lane_offset: f32) -> ([f32; 2], [f32; 
     ([ca[0] + ox + ux * da, ca[1] + oy + uy * da], [cb[0] + ox - ux * db, cb[1] + oy - uy * db])
 }
 
+fn badge_width(text: &str) -> f32 {
+    (kit::measure(text, 9.0, FontKind::Mono) + 12.0).max(46.0)
+}
+
+fn graph_badge_center(a: [f32; 2], b: [f32; 2], width: f32, occupied: impl Iterator<Item = ([f32; 2], f32)> + Clone) -> [f32; 2] {
+    let mid = [(a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5];
+    let [dx, dy] = [b[0] - a[0], b[1] - a[1]];
+    // Separate along the axis closest to perpendicular to the wire.
+    let (axis, stride) = if dx.abs() >= dy.abs() { (1, 21.0_f32.copysign(dx)) } else { (0, (width + 4.0).copysign(-dy)) };
+    for lane in 0.. {
+        let magnitude = ((lane + 1) / 2) as f32;
+        let mut center = mid;
+        center[axis] += if lane % 2 == 0 { -magnitude } else { magnitude } * stride;
+        if occupied.clone().all(|(other, other_width)| (center[0] - other[0]).abs() >= (width + other_width) * 0.5 + 4.0
+            || (center[1] - other[1]).abs() >= 21.0) { return center; }
+    }
+    unreachable!()
+}
+
 #[allow(clippy::too_many_arguments)]
 fn draw_wire(
     tree: &mut UiTree,
@@ -665,34 +694,36 @@ fn draw_wire(
         let dot = tree.spawn(
             format!("{id}::d{s}"),
             WidgetKind::Panel,
-            UiStyle { width: Some(sz), height: Some(sz), corner_radius: sz * 0.5, fill_color: col, absolute_pos: Some([px - sz * 0.5, py - sz * 0.5]), ..Default::default() },
+            UiStyle { width: Some(sz), height: Some(sz), corner_radius: sz * 0.5, fill_color: col, absolute_pos: Some([px - sz * 0.5, py - sz * 0.5]), hit_test_transparent: true, ..Default::default() },
         );
         tree.add_child(canvas, dot);
     }
     if let Some(txt) = badge {
-        let mx = (a[0] + b[0]) * 0.5;
-        let my = (a[1] + b[1]) * 0.5;
-        let pw = (kit::measure(txt, 9.0, FontKind::Mono) + 12.0).max(46.0);
-        let pill = tree.spawn(
-            id,
-            WidgetKind::Button { label: txt.into(), hovered: false, pressed: false },
-            UiStyle {
-                width: Some(pw),
-                height: Some(17.0),
-                corner_radius: 8.5,
-                border_width: 1.0,
-                border_color: if highlight { pk::WHITE } else { col },
-                fill_color: if state.hovered == id { pk::HOVER } else { [0.09, 0.11, 0.15, 0.95] },
-                text_color: if highlight { pk::WARN } else { pk::HI },
-                font: FontKind::Mono,
-                font_size: 9.0,
-                text_align: TextAlign::Center,
-                absolute_pos: Some([mx - pw * 0.5, my - 8.5]),
-                ..Default::default()
-            },
-        );
-        tree.add_child(canvas, pill);
+        draw_badge(tree, canvas, id, [(a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5], txt, badge_width(txt), col, highlight, state);
     }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_badge(tree: &mut UiTree, canvas: UiNodeId, id: &str, [mx, my]: [f32; 2], txt: &str, pw: f32, col: [f32; 4], highlight: bool, state: &EditorState) {
+    let pill = tree.spawn(
+        id,
+        WidgetKind::Button { label: txt.into(), hovered: false, pressed: false },
+        UiStyle {
+            width: Some(pw),
+            height: Some(17.0),
+            corner_radius: 8.5,
+            border_width: 1.0,
+            border_color: if highlight { pk::WHITE } else { col },
+            fill_color: if state.hovered == id { pk::HOVER } else { [0.09, 0.11, 0.15, 0.95] },
+            text_color: if highlight { pk::WARN } else { pk::HI },
+            font: FontKind::Mono,
+            font_size: 9.0,
+            text_align: TextAlign::Center,
+            absolute_pos: Some([mx - pw * 0.5, my - 8.5]),
+            ..Default::default()
+        },
+    );
+    tree.add_child(canvas, pill);
 }
 
 #[allow(clippy::too_many_arguments)]

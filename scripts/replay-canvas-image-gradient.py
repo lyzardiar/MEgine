@@ -1,7 +1,9 @@
 """Run the shared gradient fixture with frozen Editor, Player and CLI binaries."""
 import argparse
 import hashlib
+import importlib
 import json
+import os
 import re
 import shutil
 import struct
@@ -29,9 +31,38 @@ def sha(path):
 
 
 def fingerprint(root):
+    if os.name == "nt":
+        # Cooked atlas generations can exceed MAX_PATH in a managed worktree.
+        absolute = str(root.resolve())
+        if not absolute.startswith("\\\\?\\"):
+            prefix = "\\\\?\\UNC\\" if absolute.startswith("\\\\") else "\\\\?\\"
+            absolute = prefix + absolute.removeprefix("\\\\")
+        root = Path(absolute)
     entries = {file.relative_to(root).as_posix(): sha(file) for file in sorted(root.rglob("*"))
                if file.is_file() and file.suffix.lower() not in (".exe", ".pdb")}
     return {"sha256": hashlib.sha256(json.dumps(entries, sort_keys=True).encode()).hexdigest(), "files": entries}
+
+
+def validate_sample_references(pack, assets):
+    path = "assets/Samples.png"
+    sidecar = (pack / f"{path}.meta").read_text(encoding="utf-8")
+    guid_field = r"\(\(([\d,]+)\)\)"
+    guid = re.search(r"\bguid:" + guid_field, sidecar)[1]
+    slices = set(re.findall(r"\(id:(\d+),name:", sidecar))
+    atlas = pack / "assets/Samples.spriteatlas.ron"
+    atlas_source = atlas.read_text(encoding="utf-8")
+    if not re.search(r"\bmax_page_size:(2048|4096),", atlas_source):
+        raise ValueError(f"{atlas.name}: unsupported page size")
+    atlas_refs = re.findall(r'Sprite\(guid:' + guid_field + r',path:"assets/Samples\.png",slice_id:(\d+)\)', atlas_source)
+    if sorted(atlas_refs) != sorted((guid, slice_id) for slice_id in ("1", "2", "3")) or slices != {"1", "2", "3"}:
+        raise ValueError(f"{atlas.name}: GUID or slice IDs differ from {path}.meta")
+    for scene in sorted(assets):
+        if not scene.name.endswith(".mscene.ron"):
+            continue
+        source = scene.read_text(encoding="utf-8")
+        refs = re.findall(r'sprite_guid:Some\(' + guid_field + r'\),sprite_path:"assets/Samples\.png",sprite_slice_id:(\d+)', source)
+        if len(refs) != source.count(f'sprite_path:"{path}"') or any(value != guid or slice_id not in slices for value, slice_id in refs):
+            raise ValueError(f"{scene.name}: GUID or slice ID differs from {path}.meta")
 
 
 def validate_manifest(pack, manifest):
@@ -49,6 +80,10 @@ def validate_manifest(pack, manifest):
             guids.add(guid[1])
         elif Path(f"{file}.meta") not in assets:
             raise ValueError(f"missing sidecar: {file.name}")
+    validate_sample_references(pack, assets)
+    scene_route = manifest["scene_route"]
+    if scene_route["case"] not in manifest["cases"] or pack / scene_route["scene"] not in assets:
+        raise ValueError("missing Scene parity fixture")
     for name, case in manifest["cases"].items():
         if not re.fullmatch(r"[a-z0-9-]+", name):
             raise ValueError(f"invalid fixture name {name}")
@@ -84,15 +119,17 @@ def plan(root, manifest, cases, routes, binaries):
     jobs = []
     if "player-cook" in routes or "editor-cook" in routes:
         jobs.append(("package", None, [root / "tools" / binaries["cli"].name, "build", root / "cook-input", "--target", "windows", "--out", cooked]))
-    scene_name = manifest["scene_route"]["case"]
+    scene_route = manifest["scene_route"]
     for name, case in cases.items():
         w, h = map(str, case["size"])
         scene, replay = case["scene"], source / case["replay"]
         for route in routes:
             directory = root / route / name
-            if route in ("editor-game", "editor-cook") or (route == "scene" and name == scene_name):
+            if route in ("editor-game", "editor-cook") or (route == "scene" and name == scene_route["case"]):
                 project = cooked if route == "editor-cook" else source
                 selected = case.get("cook_scene", str(Path(scene).with_suffix(".bin"))) if route == "editor-cook" else scene
+                if route == "scene":
+                    selected = scene_route["scene"]
                 jobs.append((route, name, [binaries["editor"], "--nographics", "--capture-canvas-image-gradient",
                                            "scene" if route == "scene" else "game", project, selected, w, h, replay, directory]))
             if route in ("player-source", "player-cook"):
@@ -175,6 +212,38 @@ def oracle_probes(case, row, routes):
     return probes
 
 
+def scene_parity(root, fixture, size, frames, probes):
+    oracle = importlib.import_module("verify-canvas-image-linear-gradient")
+    rois = oracle.verify_scene_pair(root, frames, size, probes)
+    width, height = size
+    aspect = width / height
+    # The capture requests 0.005 world units per reference pixel of half-height.
+    # Build the camera model with the same clamp as EditorState::build_scene_camera.
+    requested_half_height = height * 0.005
+    half_height = max(requested_half_height, 0.5)
+    pixels_per_unit = height / (2 * half_height)
+    canvas_ppu = fixture["canvas_pixels_per_world_unit"]
+    x, y = fixture["canvas_top_left_world"]
+    report = {
+        "size": size,
+        "frames": {route: {"path": path, "sha256": sha(root / path)} for route, path in frames.items()},
+        "projection": {
+            "editor_source": {"canvas": "ScreenSpaceOverlay", "camera_half_height": fixture["game_camera_half_height"],
+                              "canvas_origin_px": [0, 0], "canvas_scale_px": [1, 1]},
+            "scene": {"canvas": "WorldSpace", "camera_requested_half_height": requested_half_height,
+                      "camera_half_height": half_height, "camera_half_width": half_height * aspect, "aspect": aspect,
+                      "camera_pixels_per_world_unit": pixels_per_unit, "canvas_pixels_per_world_unit": canvas_ppu,
+                      "canvas_top_left_world": [x, y], "canvas_origin_px": [width / 2 + x * pixels_per_unit, height / 2 - y * pixels_per_unit],
+                      "canvas_scale_px": [pixels_per_unit / canvas_ppu] * 2},
+        },
+        "rois": rois,
+        "failed_rois": sum(not roi["pass"] for roi in rois),
+    }
+    path = root / "scene-parity-report.json"
+    write_json(path, report)
+    return {"path": path.name, "sha256": sha(path), "rois": len(rois), "failed_rois": report["failed_rois"]}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for role in ("editor", "player", "cli"):
@@ -183,6 +252,7 @@ def main():
     parser.add_argument("--case", action="append", default=[], help="fixture name or CIG ID, repeatable")
     parser.add_argument("--route", choices=(*ROUTES, "editor-cook"), action="append", default=[])
     parser.add_argument("--backend", help="required adapter backend reported by each runtime route")
+    parser.add_argument("--output-root", type=Path, default=OUT, help="parent directory for candidate evidence")
     parser.add_argument("--run-id", default="replay", help="output subdirectory within the candidate evidence directory")
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--check-fixture", action="store_true")
@@ -201,7 +271,7 @@ def main():
         parser.error("unknown --case")
     if not re.fullmatch(r"[a-zA-Z0-9_-]+", args.run_id):
         parser.error("invalid --run-id")
-    root = OUT / args.candidate[:7] / args.run_id
+    root = args.output_root.resolve() / args.candidate[:7] / args.run_id
     cases = {name: case for name, case in manifest["cases"].items() if not args.case or name in args.case or case["id"] in args.case}
     routes = args.route or ROUTES
     if args.case and not args.route:
@@ -268,6 +338,15 @@ def main():
         write_json(root / "replay-report.json", report)
     if len(backends) > 1:
         report["error"] = f"runtime routes selected different backends: {sorted(backends)}"
+    scene_fixture = manifest["scene_route"]
+    name = scene_fixture["case"]
+    paths = image_routes.get(name, {})
+    if {"editor_source", "scene"} <= paths.keys():
+        frames = {route: paths[route] for route in ("editor_source", "scene")}
+        try:
+            report["scene_parity"] = scene_parity(root, scene_fixture, cases[name]["size"], frames, oracle_probes(name, cases[name], image_routes))
+        except (ImportError, OSError, ValueError, KeyError) as error:
+            report["scene_parity"] = {"error": str(error)}
     oracle = {}
     for name, paths in image_routes.items():
         if {"editor_source", "player_source", "player_cook"} <= paths.keys():
@@ -279,7 +358,10 @@ def main():
     report["failed_runs"] = failures
     write_json(root / "replay-report.json", report)
     print(f"{len(jobs)} runs, {failures} failed; {root / 'replay-report.json'}")
-    return int(failures > 0 or "error" in report)
+    parity = report.get("scene_parity", {})
+    if parity:
+        print(parity.get("error") or f"Scene/Game: {parity['rois']} ROIs, {parity['failed_rois']} failed; {parity['path']}")
+    return int(failures > 0 or "error" in report or "error" in parity or parity.get("failed_rois", 0) > 0)
 
 
 if __name__ == "__main__":

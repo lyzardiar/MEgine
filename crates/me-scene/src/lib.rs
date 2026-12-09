@@ -72,6 +72,8 @@ pub mod box_cast_2d_probe;
 pub mod capsule_cast_2d_probe;
 pub mod edge_collider_2d_probe;
 
+mod raw_image;
+pub use raw_image::{RawImageTexture, UiRawImage};
 pub use canvas::{ButtonClickBinding, CanvasCameraBinding, CanvasRenderMode, CanvasScaleMode, CanvasScaler, RectTransform, RuntimeCanvasCameraBinding, UiButton, UiCanvas, UiImage, UiText, UiTextAlignH, UiTextAlignV, UiTextOverflow};
 pub use canvas_image_gradient::{UI_IMAGE_LINEAR_GRADIENT_KEY, UiImageGradientDirection, UiImageLinearGradient};
 mod canvas_effects;

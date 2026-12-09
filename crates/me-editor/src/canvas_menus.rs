@@ -25,6 +25,7 @@ pub(crate) fn ui_menu(playing: bool) -> MenuEntry {
         item("CreateUiCanvasBtn", Some(ic::LAYOUT_GRID), "Canvas", ""),
         item("CreateUiPanelBtn", Some(ic::SQUARE), "Panel", ""),
         item("CreateUiImageBtn", Some(ic::IMAGE), "Image", ""),
+        item("CreateUiRawImageBtn", Some(ic::IMAGE), "Raw Image", ""),
         item_ex("Menu_CreateUiMask", Some(crate::inspector_2d::inspector_ui_mask_actions::SCAN), "Mask", "", !playing, false),
         item("CreateUiTextBtn", Some(ic::FILE_TEXT), "Text", ""),
         item("CreateUiButtonBtn", Some(ic::MOUSE_POINTER_2), "Button", ""),
@@ -66,6 +67,8 @@ pub(crate) fn component_entries(app: &App, entity: Option<Entity>, enabled: bool
     let fitter_reason = fit::add_reason(&app.world, entity);
     let has_rect = enabled && entity.is_some_and(|e| app.world.get::<RectTransform>(e).is_some());
     let navigation = entity.is_some_and(|e| app.world.get::<me_scene::UiNavigation>(e).is_some());
+    let has_graphic = entity.is_some_and(|e| app.world.get::<me_scene::UiImage>(e).is_some() || app.world.get::<me_scene::UiRawImage>(e).is_some());
+    let graphic = |id, label| item_ex(id, Some(ic::IMAGE), label, if has_graphic { "A graphic component already exists" } else { "" }, enabled && !has_graphic && !state.is_playing, false);
     let canvas_root = entity.is_some_and(|e| app.world.get::<UiCanvas>(e).is_some());
     let entry = |name: &str, id: &str, glyph| item_ex(id, Some(glyph), name, "", enabled, false);
     let input_entry = |id: &str, icon, title: &str, added: bool| {
@@ -91,7 +94,7 @@ pub(crate) fn component_entries(app: &App, entity: Option<Entity>, enabled: bool
         }),
         submenu("comp-ui", Some(ic::LAYOUT_GRID), "UI", {
             let mut entries = vec![
-                entry("Canvas", "Add2D_Canvas", ic::LAYOUT_GRID), entry("Image", "Add2D_Image", ic::IMAGE),
+                entry("Canvas", "Add2D_Canvas", ic::LAYOUT_GRID), graphic("Add2D_Image", "Image"), graphic("Add2D_RawImage", "Raw Image"),
                 crate::inspector_2d::inspector_ui_mask_actions::add_entry(&app.world, group_target, group_editable),
                 entry("Text", "Add2D_Text", ic::FILE_TEXT), input_entry("Add2D_Button", ic::MOUSE_POINTER_2, "Button", false),
                 crate::inspector_canvas_group_actions::add_entry(&app.world, group_target, group_editable),

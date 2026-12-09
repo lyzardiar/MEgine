@@ -1,9 +1,12 @@
 //! Offline fixture generation and Editor navigation acceptance replay.
 
 mod faults;
+mod authoring;
 mod replay;
 mod reports;
+mod feedback;
 mod views;
+mod narrow;
 
 use crate::state::EditorState;
 use me_app::App;
@@ -47,6 +50,9 @@ pub(crate) fn run(args: &[String]) -> Result {
     fs::write(project.join(me_project::PROJECT_FILE), format!("(name: \"Static Navigation 3D\", engine_version: {:?}, startup_scene: {:?})", me_project::ENGINE_VERSION, SCENE))?;
     me_project::Project::open(&project)?;
     let mut editor = Editor::open(&project)?;
+    if args.iter().any(|arg| arg == "--nav-ui-only") {
+        return narrow::verify(&mut editor);
+    }
     let options = args.iter().any(|arg| arg == "--nav-cpu-only");
     let images = if options { None } else { Some(views::Capture::new()?) };
     replay::verify(&mut editor, path, images)

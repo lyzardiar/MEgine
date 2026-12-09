@@ -106,6 +106,8 @@ pub use canvas_text_links_verify::verify_canvas_text_links;
 pub use canvas_content_fit::{CanvasAspectFitIssue, CanvasAspectFitStatus, CanvasLayoutAxis, CanvasLayoutAxisSource, CanvasTextIntrinsic, ContentFitIssue, ContentFitIssueKind};
 pub use canvas_controls::{CanvasControlDiagnostic, CanvasControlIssue};
 pub use canvas_image_alpha_hit::{CanvasImageAlphaHitFailure, CanvasImageAlphaHitProbe, CanvasImageAlphaSourceIssue};
+mod canvas_raw_image;
+pub use canvas_raw_image::CanvasRawImageAssets;
 pub use canvas_draw::{CanvasDrawCommand, CanvasPrimitive, CanvasSprite, evaluate_image_gradient};
 pub use canvas_mask::{CanvasImageAlphaSnapshot, CanvasImageAlphaUnavailable, CanvasMaskAssets, CanvasMaskObservation, CanvasMaskSampler};
 pub use canvas_inline_sprites::{CanvasInlineSpriteAssets, CanvasInlineSpriteBox, CanvasInlineSpriteProbe};

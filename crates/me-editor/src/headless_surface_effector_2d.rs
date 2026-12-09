@@ -4,8 +4,13 @@ use me_project::{Project, Role, StartupReporter};
 use me_scene::surface_effector_2d_probe::{self as probe, Host};
 use std::{ffi::OsString, path::{Path, PathBuf}};
 
+#[path = "headless_surface_effector_2d_capture.rs"]
+mod capture;
+
 pub(crate) fn run_if_requested(args: &[OsString]) -> Option<Result<(), String>> {
-    probe::arguments(args).map(|options| options.and_then(|(output, project)| run(&output, &project)))
+    // The fixed-step parser also claims the project flag shared by both commands.
+    capture::capture_if_requested(args).map(|result| result.map_err(|error| format!("SFE-10 capture: {error}")))
+        .or_else(|| probe::arguments(args).map(|options| options.and_then(|(output, project)| run(&output, &project))))
 }
 
 fn run(output: &Path, root: &Path) -> Result<(), String> {

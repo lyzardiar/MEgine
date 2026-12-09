@@ -8,7 +8,13 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1] / "assets/canvas-image-gradient"
 ASSET = "assets/"
 SCENE = "assets/scenes/"
+SAMPLES = ASSET + "Samples.png"
+# Keep the published sprite identity when regenerating its sidecar and references.
+SAMPLES_GUID = "((11,118,228,242,212,148,80,163,174,239,231,211,77,234,39,235))"
 SIZE = [192, 96]
+CAMERA_HALF_HEIGHT = 0.48
+SCENE_PREVIEW = SCENE + "opaque-scene-preview.mscene.ron"
+SCENE_PREVIEW_TOP_LEFT = [-1, 0.5]
 WHITE = "1,1,1,1"
 RED_BLUE = ("1,0,0,1", "0,0,1,1")
 ALPHA = ("1,0,0,0", "0,0,1,1")
@@ -22,6 +28,8 @@ BUTTON = "ui_button:Some((normal_color:(1,1,1,1),hovered_color:(1,1,1,1),pressed
 
 
 def guid(name):
+    if name == SAMPLES:
+        return SAMPLES_GUID
     return "((" + ",".join(map(str, uuid.uuid5(uuid.NAMESPACE_URL, "me/canvas-image-gradient/" + name).bytes)) + "))"
 
 
@@ -53,7 +61,7 @@ def gradient(colors=RED_BLUE, direction="Horizontal", reverse=False):
 
 
 def image(grad=None, sprite=0, tint=WHITE, **fields):
-    source = f'sprite_guid:Some({guid("Samples.png")}),sprite_path:"assets/Samples.png",sprite_slice_id:{sprite},' if sprite else ""
+    source = f'sprite_guid:Some({guid(SAMPLES)}),sprite_path:"{SAMPLES}",sprite_slice_id:{sprite},' if sprite else ""
     props = [f"color:({tint})"] + ([grad] if grad else []) + [f"{key}:{value}" for key, value in fields.items()]
     return "ui_image:Some((" + source + ",".join(props) + "))"
 
@@ -71,15 +79,15 @@ def entity(i, name, parent=None, *parts, position="0,0,0", scale="1,1,1"):
 
 def camera(i=1, alpha=1, projection="Orthographic", position="0,0,10", color="0,0,0", extra=()):
     return entity(i, f"Camera{i}", None,
-                  f"camera:Some((projection:{projection},orthographic_size:0.48,fov_y_degrees:60,near:0.01,far:100,"
+                  f"camera:Some((projection:{projection},orthographic_size:{CAMERA_HALF_HEIGHT},fov_y_degrees:60,near:0.01,far:100,"
                   f"clear_flags:SolidColor,clear_color:({color},{alpha}),active:true))",
                   *extra, position=position)
 
 
-def canvas(i=2, mode="ScreenSpaceOverlay", factor=1, position="0,0,0", camera_id=1, perfect=True):
+def canvas(i=2, mode="ScreenSpaceOverlay", factor=1, position="0,0,0", camera_id=1, perfect=True, ppu=100):
     return entity(i, f"Canvas{i}", None, rect(0, 0, *SIZE),
                   f"ui_canvas:Some((render_mode:{mode},scale_mode:ConstantPixelSize,scale_factor:{factor},pixel_perfect:{str(perfect).lower()},"
-                  f"camera_binding:Entity({camera_id}),world_pixels_per_unit:100))", position=position)
+                  f"camera_binding:Entity({camera_id}),world_pixels_per_unit:{ppu}))", position=position)
 
 
 def node(i, name, bounds, body, *extra, parent=2, rotate=0, scale="1,1,1"):
@@ -100,10 +108,10 @@ def main():
         cases[label] = dict(id=group, scene=SCENE + name, size=SIZE, replay=f"replays/{replay}.ron",
                             frame=1, clear_rgba8=clear, rois=rois, **({"routes": routes} if routes else {}))
 
-    rgba_png(ASSET + "Samples.png")
+    rgba_png(SAMPLES)
     atlas = ASSET + "Samples.spriteatlas.ron"
-    entries = ",".join(f'Sprite(guid:{guid("Samples.png")},path:"assets/Samples.png",slice_id:{index})' for index in (1, 2, 3))
-    write(atlas, f"(schema_version:1,max_page_size:64,padding_px:2,entries:[{entries}])\n")
+    entries = ",".join(f'Sprite(guid:{guid(SAMPLES)},path:"{SAMPLES}",slice_id:{index})' for index in (1, 2, 3))
+    write(atlas, f"(schema_version:1,max_page_size:2048,padding_px:2,entries:[{entries}])\n")
     meta(atlas, "SpriteAtlas")
     write("replays/idle.ron", "CameraStackProbe(frames:[()])\n")
     for alpha, label in ((False, "opaque"), (True, "alpha")):
@@ -117,6 +125,13 @@ def main():
                     nodes.append(node(index + 3, key, bounds, image(gradient(ALPHA if alpha else RED_BLUE, axis, reverse), sprite)))
                     rois[key] = bounds
         scene("CIG-01", label, nodes, rois)
+        if not alpha:
+            # The Scene camera clamps its requested 0.48 half-height to 0.5.
+            # At 96 px per world unit, the 192×96 target spans [-1,1] × [-0.5,0.5].
+            x, y = SCENE_PREVIEW_TOP_LEFT
+            preview_canvas = canvas(mode="WorldSpace", position=f"{x},{y},0", ppu=SIZE[1])
+            write(SCENE_PREVIEW, doc("opaque-scene-preview", [camera(), preview_canvas, *nodes]))
+            meta(SCENE_PREVIEW, "Scene")
 
     scene("CIG-01", "alpha-transparent", [node(3, "alpha", (8, 8, 4, 4), image(gradient(ALPHA)))], {"alpha": [8, 8, 4, 4]},
           roots=[camera(alpha=0), canvas()], clear=(0, 0, 0, 0))
@@ -263,7 +278,8 @@ def main():
     write("manifest.json", json.dumps({
         "schema_version": 1, "coordinate_space": "target-pixels-top-left", "roi_encoding": "x,y,width,height",
         "render_routes": ["editor-game", "player-source", "player-cook"],
-        "scene_route": {"case": "opaque", "frame": 0},
+        "scene_route": {"case": "opaque", "scene": SCENE_PREVIEW, "frame": 0, "game_camera_half_height": CAMERA_HALF_HEIGHT,
+                        "canvas_top_left_world": SCENE_PREVIEW_TOP_LEFT, "canvas_pixels_per_world_unit": SIZE[1]},
         "inspector": {"ids": ["CIG-UE-01", "CIG-UE-02"], "window": [880, 640], "widths": [320, 200], "case": "prefab"},
         "cases": cases,
     }, indent=2) + "\n")

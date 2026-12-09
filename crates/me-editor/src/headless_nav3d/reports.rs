@@ -1,4 +1,4 @@
-use super::{Editor, PACK, Result, SCENE, replay::{bake_banner, check_preview}, require};
+use super::{Editor, PACK, Result, SCENE, feedback, replay::bake_banner, require};
 use me_base::Vec3;
 use me_scene::{AgentState, NavMeshAssetStatus3D as Asset, NavPathStatus3D as Status, NavQueryOptions3D};
 use me_scene::navigation::evidence::{Query, Report, SAMPLE_STEPS, sample};
@@ -10,41 +10,47 @@ const ISLAND: [f32; 3] = [16., 0., 0.];
 const NARROW: [f32; 3] = [-15., 0., -4.];
 const BEYOND: [f32; 3] = [-21., 0., -4.];
 
-fn queries(case: &str) -> Vec<Query> {
+pub(super) fn course() -> impl Iterator<Item = (&'static str, Query, Status)> {
     let plain = NavQueryOptions3D::default();
     let partial = NavQueryOptions3D { allow_partial: true, ..plain };
     let beam = NavQueryOptions3D { query_extents: [0.4, 0.5, 0.4], ..plain };
-    let plan = match case {
-        "n2-b" => vec![("N2-B", NARROW, BEYOND, plain)],
-        "n4-b2" => vec![("N4-B2", WEST, ISLAND, partial)],
-        _ => vec![
-            ("N1", WEST, [4., 0., 0.], plain), ("N2-A", NARROW, BEYOND, plain),
-            ("N3-A1", [-45.8, 0., 4.], [-45.8, 2., -3.], plain), ("N3-A2", [-34.2, 0., 4.], [-34.2, 2., -3.], plain),
-            ("N3-B1", [-40., 0., 4.], [-40., 0., -3.], beam), ("N3-B2", [-40., 0., 4.], [-40., 0., -7.5], plain),
-            ("N4-A", WEST, ISLAND, plain), ("N4-B1", [4., 0., 0.], ISLAND, partial), ("N4-B2", WEST, ISLAND, partial),
-        ],
-    };
-    plan.into_iter().map(|(id, start, goal, options)| Query { id: id.into(), start, goal, options }).collect()
+    [
+        ("n1", WEST, [4., 0., 0.], plain, Status::Complete),
+        ("n2-a", NARROW, BEYOND, plain, Status::Complete),
+        ("n2-b", NARROW, BEYOND, plain, Status::Unreachable),
+        ("n3-a1", [-45.8, 0., 4.], [-45.8, 2., -3.], plain, Status::Complete),
+        ("n3-a2", [-34.2, 0., 4.], [-34.2, 2., -3.], plain, Status::Complete),
+        ("n3-b1", [-40., 0., 4.], [-40., 0., -3.], beam, Status::InvalidTarget),
+        ("n3-b2", [-40., 0., 4.], [-40., 0., -7.5], plain, Status::Unreachable),
+        ("n4-a", WEST, ISLAND, plain, Status::Unreachable),
+        ("n4-b1", [4., 0., 0.], ISLAND, partial, Status::Partial),
+        ("n4-b2", WEST, ISLAND, partial, Status::Partial),
+    ].into_iter().map(|(case, start, goal, options, status)| (case, Query { id: case.to_ascii_uppercase(), start, goal, options }, status))
 }
 
 pub(super) fn begin(editor: &mut Editor, output: &Path, case: &str) -> Result<Report> {
     require(editor.state.is_playing, format!("{case} failed to enter Play"))?;
-    let queries = queries(case);
+    let queries: Vec<_> = course().filter_map(|(id, query, _)| ((case == "n1" && id != "n2-b") || id == case).then_some(query)).collect();
     me_project::atomic_ron(&std::path::absolute(output.join(format!("{case}-queries.ron")))?, &queries, true)?;
     let dt = editor.app.world.resource::<me_app::Time>().fixed_dt;
     let report = Report::begin(&mut editor.app.world, SCENE.into(), dt, queries)?;
-    require(report.frames[0].agents.iter().map(|agent| agent.stable_id).eq([AGENT]), format!("{case} expected only agent #{AGENT}"))?;
+    require(report.frames[0].asset_status == Asset::Ready && report.frames[0].agents.iter().map(|agent| agent.stable_id).eq([AGENT]),
+        format!("{case} Play must keep Ready and contain only agent #{AGENT}"))?;
     Ok(report)
 }
 
 pub(super) fn step(editor: &mut Editor, report: &mut Report, frame: u64, last: u64) -> Result {
-    editor.state.step_play_frame(&mut editor.app);
-    require(editor.state.play_step_count == frame, format!("Editor did not reach fixed step F{frame}"))?;
+    require(crate::control_actions::handle_unity_command("StepButton", &mut editor.state, &mut editor.app, None)
+        && editor.state.is_paused, "Step button did not leave Play paused")?;
+    require(editor.state.play_step_count == frame && editor.app.world.resource::<me_app::Time>().fixed_steps_this_frame == 1,
+        format!("Editor did not advance exactly one fixed step to F{frame}"))?;
     if frame == last || SAMPLE_STEPS.contains(&frame) {
         let observation = sample(&mut editor.app.world, frame)?;
-        require(observation.agents.iter().map(|agent| agent.stable_id).eq([AGENT]), format!("F{frame} expected only agent #{AGENT}"))?;
+        require(observation.asset_status == Asset::Ready && observation.agents.iter().map(|agent| agent.stable_id).eq([AGENT]),
+            format!("F{frame} Play must keep Ready and contain only agent #{AGENT}"))?;
         report.frames.push(observation);
     }
+    if frame == 1 || frame == last || SAMPLE_STEPS.contains(&frame) { feedback::telemetry(editor, AGENT, frame)?; }
     Ok(())
 }
 
@@ -55,18 +61,18 @@ pub(super) fn write(output: &Path, case: &str, report: &Report) -> Result {
 
 pub(super) fn variants(editor: &Editor, output: &Path) -> Result {
     let mut failures = Vec::new();
-    for (case, sealed, start, goal, final_frame) in [
-        ("n2-b", true, NARROW, BEYOND, 190),
-        ("n4-b2", false, WEST, ISLAND, 300),
-    ] {
-        if let Err(error) = variant(editor, output, case, sealed, start, goal, final_frame) {
+    for (case, query, expected) in course().filter(|(case, _, _)| *case != "n1") {
+        if let Err(error) = variant(editor, output, case, query, expected) {
             failures.push(format!("{case}: {error}"));
         }
     }
     require(failures.is_empty(), failures.join(" | "))
 }
 
-fn variant(editor: &Editor, output: &Path, case: &str, sealed: bool, start: [f32; 3], goal: [f32; 3], final_frame: u64) -> Result {
+fn variant(editor: &Editor, output: &Path, case: &str, query: Query, expected: Status) -> Result {
+    let Query { start, goal, options, .. } = query;
+    let sealed = case == "n2-b";
+    let final_frame = if case == "n4-b2" { 300 } else { 190 };
     let source = &editor.state.project_root;
     let project = output.join(format!("project-{case}"));
     require(source.join(PACK).canonicalize()? != project.join(PACK).canonicalize().unwrap_or_default(), "variant must use an isolated project")?;
@@ -81,8 +87,14 @@ fn variant(editor: &Editor, output: &Path, case: &str, sealed: bool, start: [f32
     let script = agent.scripts.first_mut().ok_or("missing NavGoalDriver script")?;
     script.fields = vec![
         me_script::ScriptFieldEntry { name: "targetPos".into(), value: me_script::ScriptFieldValue::Vec3(goal) },
-        me_script::ScriptFieldEntry { name: "allowPartial".into(), value: me_script::ScriptFieldValue::Bool(!sealed) },
+        me_script::ScriptFieldEntry { name: "allowPartial".into(), value: me_script::ScriptFieldValue::Bool(options.allow_partial) },
     ];
+    if options.query_extents != NavQueryOptions3D::default().query_extents {
+        let driver = project.join(PACK).join("scripts/NavGoalDriver.js");
+        let source = fs::read_to_string(&driver)?;
+        let (before, after) = source.split_once("allowPartial: this.allowPartial").ok_or("NavGoalDriver options changed")?;
+        fs::write(driver, format!("{before}allowPartial: this.allowPartial, queryExtents: {:?}{after}", options.query_extents))?;
+    }
     me_scene::save_scene_ron(&scene_path, &scene)?;
     let mut editor = Editor::open(&project)?;
     editor.command("Win_Navigation")?;
@@ -96,22 +108,24 @@ fn variant(editor: &Editor, output: &Path, case: &str, sealed: bool, start: [f32
             && fs::read(&side)? == metadata, "sealed bake must produce four islands and preserve sidecar bytes")?;
         bake_banner(&mut editor, "4 islands")?;
     }
-    let expected = if sealed { Status::Unreachable } else { Status::Partial };
     editor.command("NavTab_PathPreview")?;
     editor.state.nav.enabled = true;
     editor.state.show_gizmos = true;
     editor.state.scene_is_2d = false;
     editor.state.nav.start = start.into();
     editor.state.nav.goal = goal.into();
-    if !sealed { editor.command("NavPreviewAllowPartialToggle")?; }
-    check_preview(&editor, expected)?;
+    editor.state.nav.options = options;
+    if sealed || expected == Status::Partial { feedback::preview(&editor, case, expected)?; }
+    let authored = feedback::authored(&mut editor, AGENT)?;
     editor.command("PlayButton")?;
     editor.command("PauseButton")?;
     let owner = editor.entity(AGENT)?;
     let runtime = editor.app.world.get::<me_scene::NavAgentRuntime3D>(owner).ok_or("fixture's active agent has no runtime")?;
-    require(runtime.destination == Some(goal.into()) && runtime.last_query_options.allow_partial != sealed,
-        format!("{case} agent #{AGENT} did not receive the authored destination and partial flag"))?;
+    require(runtime.destination == Some(goal.into()) && runtime.last_query_options.allow_partial == options.allow_partial
+        && runtime.last_query_options.query_extents == options.query_extents,
+        format!("{case} agent #{AGENT} did not receive the authored destination and query options"))?;
     let mut report = begin(&mut editor, output, case)?;
+    feedback::paused_clock(&mut editor, AGENT)?;
     for frame in 1..=final_frame { step(&mut editor, &mut report, frame, final_frame)?; }
     write(output, case, &report)?;
     let first = &report.frames[0].agents[0];
@@ -120,22 +134,13 @@ fn variant(editor: &Editor, output: &Path, case: &str, sealed: bool, start: [f32
     println!("{case} agent #{} F{final_frame} {:?} {:?} velocity {:?}", last.stable_id, last.state, last.position, last.velocity);
     require(first.position == start && first.path_status == Some(expected) && first.waypoints == query.waypoints && query.status == expected,
         format!("{case} Script onAwake route does not match its authored query"))?;
-    if sealed {
-        require(query.end_poly.is_none() && query.waypoints.is_empty() && report.frames.iter().all(|f| {
+    if matches!(expected, Status::Unreachable | Status::InvalidTarget) {
+        require(query.waypoints.is_empty() && report.frames.iter().all(|f| {
             matches!(f.agents.as_slice(), [agent] if agent.stable_id == AGENT && agent.state == AgentState::Stopped
-                && agent.path_status == Some(Status::Unreachable) && agent.velocity == [0.; 3] && agent.position == start)
-        }), "N2-B sealed agent must remain Stopped at its N2 start with zero velocity")?;
-        let owner = editor.entity(AGENT)?;
-        let mut tree = me_ui::UiTree::new();
-        let root = crate::nav_panel::build(&mut tree, &editor.app, &editor.state, 200.0, 640.0);
-        crate::inspector_nav::build(&mut tree, &editor.app, &editor.state, root, owner);
-        let labels = tree.iter().filter_map(|(_, node)| match &node.kind {
-            me_ui::WidgetKind::Label { text, .. } if node.name.starts_with("NavAgentTelemetry") => Some(text.as_str()),
-            _ => None,
-        }).collect::<Vec<_>>().join(" ");
-        require(["Stopped", "Unreachable", "0.00 m/s"].iter().all(|part| labels.contains(part)),
-            format!("N2-B agent #{AGENT} Inspector telemetry differs: {labels}"))?;
-    } else {
+                && agent.path_status == Some(expected) && agent.velocity == [0.; 3] && agent.position == start)
+        }), format!("{case} blocked agent must remain Stopped at its start with zero velocity"))?;
+        if sealed { require(query.end_poly.is_none(), "N2-B sealed query returned an end polygon")?; }
+    } else if case == "n4-b2" {
         let route: Vec<Vec3> = first.waypoints.iter().copied().map(Vec3::from_array).collect();
         let length: f32 = route.windows(2).map(|pair| pair[0].distance(pair[1])).sum();
         let expected = [WEST, [-1.2, 0., -3.2], [-0.8, 0., -3.6], [0.8, 0., -3.6], [7.2, 0., 0.], [9.4, 0., 0.]];
@@ -149,8 +154,14 @@ fn variant(editor: &Editor, output: &Path, case: &str, sealed: bool, start: [f32
         require(matches!(locked.agents.as_slice(), [agent] if agent.stable_id == AGENT && agent.state == AgentState::Arrived
             && agent.position == last.position && agent.velocity == [0.; 3]), "N4-B2 drifted after arrival")?;
         require((length - 15.960768).abs() <= 0.0001, format!("N4-B2 arc {length:.6} m differs from 15.960768 m ± 0.0001 m"))?;
+    } else if case == "n4-b1" {
+        require(last.state == AgentState::Arrived && last.velocity == [0.; 3]
+            && Vec3::from_array(last.position).distance(Vec3::X * 9.3) <= 1e-5, "N4-B1 did not stop at x=9.3 m")?;
+    } else {
+        require(report.frames.iter().any(|frame| frame.agents[0].velocity != [0.; 3]), format!("{case} complete agent never followed its route"))?;
     }
-    editor.command("StopButton")
+    editor.command("StopButton")?;
+    feedback::restored(&mut editor, case, AGENT, authored)
 }
 
 pub(super) fn compare(editor_path: &Path, player_path: &Path) -> Result {
@@ -166,13 +177,14 @@ pub(super) fn compare(editor_path: &Path, player_path: &Path) -> Result {
             && points_equal(&a.waypoints, &b.waypoints), format!("query {} differs", a.id))?;
     }
     require(editor.frames.iter().map(|f| f.fixed_step).take(7).eq(SAMPLE_STEPS), "Editor is missing the seven required frames")?;
-    let (mut max_pos, mut max_rot) = (0.0_f32, 0.0_f64);
+    let (mut max_pos, mut max_rot, mut max_remaining) = (0.0_f32, 0.0_f64, 0.0_f32);
     for (a, b) in editor.frames.iter().zip(&player.frames) {
         require(a.fixed_step == b.fixed_step && a.asset_status == b.asset_status && a.asset_guid == b.asset_guid && a.asset_path == b.asset_path
             && a.agents.len() == b.agents.len() && !a.agents.is_empty(), format!("F{} frame context differs", a.fixed_step))?;
         for (left, right) in a.agents.iter().zip(&b.agents) {
             let position = point_error(left.position, right.position);
             let velocity = point_error(left.velocity, right.velocity);
+            let remaining = (left.remaining_distance - right.remaining_distance).abs();
             let l = left.rotation.map(f64::from);
             let r = right.rotation.map(f64::from);
             let dot = |a: [f64; 4], b: [f64; 4]| a.into_iter().zip(b).map(|(x, y)| x * y).sum::<f64>();
@@ -180,13 +192,14 @@ pub(super) fn compare(editor_path: &Path, player_path: &Path) -> Result {
             let angle = 2.0 * cosine.clamp(0.0, 1.0).acos();
             require(left.stable_id == right.stable_id && left.state == right.state && left.path_status == right.path_status
                 && left.start_poly == right.start_poly && left.end_poly == right.end_poly && points_equal(&left.waypoints, &right.waypoints)
-                && position <= 1e-5 && angle <= 1e-4 && velocity <= 1e-5
+                && position <= 1e-5 && angle <= 1e-4 && velocity <= 1e-5 && remaining <= 1e-5
                 && (left.velocity != [0.; 3] || right.velocity == [0.; 3]),
-                format!("F{} agent #{} differs (position {position:.8} m, rotation {angle:.8} rad, velocity {velocity:.8} m/s)", a.fixed_step, left.stable_id))?;
+                format!("F{} agent #{} differs (position {position:.8} m, rotation {angle:.8} rad, velocity {velocity:.8} m/s, remaining {remaining:.8} m)", a.fixed_step, left.stable_id))?;
             max_pos = max_pos.max(position);
             max_rot = max_rot.max(angle);
+            max_remaining = max_remaining.max(remaining);
         }
     }
-    println!("{} queries, {} frames, max position {max_pos:.8} m, max rotation {max_rot:.8} rad", editor.queries.len(), editor.frames.len());
+    println!("{} queries, {} frames, max position {max_pos:.8} m, max rotation {max_rot:.8} rad, max remaining {max_remaining:.8} m", editor.queries.len(), editor.frames.len());
     Ok(())
 }

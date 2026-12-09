@@ -5,6 +5,7 @@ mod surface;
 
 pub(crate) use surface::build_surface;
 pub(crate) use object::refresh as refresh_object;
+pub(crate) use object::refresh_geometry as refresh_object_geometry;
 
 use crate::{canvas_binding_ui::wrapped_label, insp_widgets, kit, nav_actions, state::EditorState, theme_ext::{hex, pk}, tool_state::FocusedInput};
 use me_app::App;
@@ -81,17 +82,21 @@ fn path_feedback(result: &NavPathResult3D, registry: Option<&NavMeshRegistry3D>,
     let island = |poly: Option<u32>| poly.and_then(|p| registry?.loaded_mesh.as_ref()?.polygons().get(p as usize))
         .map_or_else(|| "—".into(), |p| format!("#{}", p.island_id));
     let from = island(result.start_poly);
-    let to = island(result.end_poly);
+    let arc = || result.waypoints.windows(2).map(|p| p[0].distance(p[1])).sum::<f32>();
     match result.status {
         NavPathStatus3D::Complete => {
-            let arc: f32 = result.waypoints.windows(2).map(|p| p[0].distance(p[1])).sum();
+            let arc = arc();
             (format!("✓ Complete · {} waypoints · Arc length {arc:.3} m · Island {from} (poly {:?} → {:?})", result.waypoints.len(), result.start_poly, result.end_poly), COMPLETE_COLOR)
         }
         NavPathStatus3D::Partial => {
             let p = result.waypoints.last().copied().unwrap_or(goal);
-            (format!("⚠ Partial · Reached closest point ({:.4}, {:.4}, {:.4}) on Island {from} · {:.2} m from target", p.x, p.y, p.z, p.distance(goal)), pk::WARN)
+            (format!("⚠ Partial · Reached closest point ({:.4}, {:.4}, {:.4}) on Island {from} · Arc length {:.3} m · {:.2} m from target", p.x, p.y, p.z, arc(), p.distance(goal)), pk::WARN)
         }
-        NavPathStatus3D::Unreachable => (format!("✖ Unreachable · Start (Island {from}) and Target (Island {to}) have no portal path (Allow Partial is OFF)"), pk::ERR),
+        NavPathStatus3D::Unreachable => {
+            let to = registry.and_then(|r| r.loaded_mesh.as_ref()?.project_island(goal, extents))
+                .map_or_else(|| "—".into(), |id| format!("#{id}"));
+            (format!("✖ Unreachable · Start (Island {from}) and Target (Island {to}) have no portal path (Allow Partial is OFF)"), pk::ERR)
+        }
         NavPathStatus3D::InvalidStart => (format!("✖ InvalidStart · Start has no NavMesh polygon within extents {extents:?} m"), pk::ERR),
         NavPathStatus3D::InvalidTarget => (format!("✖ InvalidTarget · Target has no NavMesh polygon within extents {extents:?} m"), pk::ERR),
         NavPathStatus3D::NavMeshUnavailable => ("✖ NavMeshUnavailable · No valid NavMesh loaded".into(), pk::ERR),
@@ -100,29 +105,38 @@ fn path_feedback(result: &NavPathResult3D, registry: Option<&NavMeshRegistry3D>,
 
 pub(crate) fn overlay(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNodeId, w: f32, h: f32) {
     if !nav_actions::visible(app, state) || w < 76.0 || h < 50.0 { return; }
-    let width = (w - 16.0).min(278.0);
+    let stale = app.world.get_resource::<NavMeshRegistry3D>().is_some_and(|registry| registry.status == NavMeshAssetStatus3D::StaleGeometry);
+    let notice = "⚠ Out of Date";
+    let notice_width = kit::measure(notice, 12.0, FontKind::Sans) + 2.0;
+    let rebake_width = kit::text_btn_width("Rebake", false, false);
+    let stale_width = stale.then_some(notice_width + rebake_width + 6.0).unwrap_or(0.0);
+    let width = (w - 16.0).min(278.0 + stale_width);
     let bar = kit::row(tree, "NavSceneOverlayBar", 28.0, 3.0, [4.0, 4.0]);
     tree.set_style(bar, UiStyle {
         width: Some(width), absolute_pos: Some([w - width - 8.0, h - 36.0]), overlay: true,
         corner_radius: 0.0, fill_color: pk::FLOAT_BG, border_color: pk::INPUT_BORDER, border_width: 1.0, ..tree.get(bar).unwrap().style
     });
-    for (id, title, checked) in [
-        ("NavOverlayMeshToggle", if width < 200.0 { "Mesh" } else { "NavMesh" }, state.nav.mesh),
-        ("NavOverlayIslandsToggle", "Islands", state.nav.islands),
-        ("NavOverlayPathToggle", if width < 200.0 { "Path" } else { "Agent & Path" }, state.nav.path),
-    ] { toggle(tree, state, bar, id, title, checked, true); }
-    tree.add_child(parent, bar);
-    if app.world.get_resource::<NavMeshRegistry3D>().is_some_and(|registry| registry.status == NavMeshAssetStatus3D::StaleGeometry) {
-        let stale = kit::row(tree, "NavSceneStaleBar", 28.0, 4.0, [4.0, 4.0]);
-        tree.set_style(stale, UiStyle {
-            width: Some(width), absolute_pos: Some([w - width - 8.0, 10.0]), overlay: true, corner_radius: 0.0,
-            fill_color: pk::FLOAT_BG, border_color: pk::WARN, border_width: 1.0, ..tree.get(stale).unwrap().style
-        });
-        let msg = kit::text_grow(tree, "NavSceneStaleBar::lbl", "⚠ Out of Date", 12.0, pk::WARN, FontKind::Sans);
-        tree.add_child(stale, msg);
-        button(tree, state, stale, "NavSceneQuickRebakeBtn", "Rebake", !state.is_playing, false, pk::WARN);
-        tree.add_child(parent, stale);
+    if stale {
+        let msg = kit::text(tree, "NavSceneOverlayBar::stale", notice, 12.0, pk::WARN, FontKind::Sans, Some(notice_width));
+        tree.add_child(bar, msg);
+        let rebake = button(tree, state, bar, "NavSceneQuickRebakeBtn", "Rebake", !state.is_playing, false, pk::WARN);
+        let style = &mut tree.get_mut(rebake).unwrap().style;
+        style.width = Some(rebake_width.min(width - 20.0));
+        style.flex_grow = 0.0;
     }
+    let ids = ["NavOverlayMeshToggle", "NavOverlayIslandsToggle", "NavOverlayPathToggle"];
+    let labels = |[mesh, islands, path]: [&str; 3]| [(mesh, state.nav.mesh), (islands, state.nav.islands), (path, state.nav.path)]
+        .map(|(title, checked)| (format!("{} {title}", if checked { "✓" } else { "□" }), checked));
+    let full = labels(["NavMesh", "Islands", "Agent & Path"]);
+    let budget = width - 14.0 - stale_width;
+    let preferred = |label: &str| kit::text_btn_width(label, false, false);
+    let labels = if full.iter().map(|(label, _)| preferred(label)).sum::<f32>() <= budget { full } else { labels(["Mesh", "Islands", "Path"]) };
+    let total = labels.iter().map(|(label, _)| preferred(label)).sum::<f32>();
+    for (id, (label, checked)) in ids.into_iter().zip(labels) {
+        let node = button(tree, state, bar, id, &label, true, checked, pk::TEXT);
+        tree.get_mut(node).unwrap().style.width = Some(preferred(&label) * (budget / total).clamp(0.0, 1.0));
+    }
+    tree.add_child(parent, bar);
 }
 
 pub(super) fn gate(tree: &mut UiTree, node: UiNodeId, enabled: bool) {

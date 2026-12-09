@@ -26,7 +26,7 @@ pub(crate) mod inspector_ui_mask_actions;
 #[path = "inspector_ui_mask_diag.rs"]
 pub(crate) mod inspector_ui_mask_diag;
 
-pub(crate) const FOLDS: [&str; 12] = ["Fold_Rect", "Fold_Sprite", "Fold_Canvas", "Fold_CanvasScaler", "Fold_UiImage", "Fold_UiText", "Fold_UiButton", "Fold_PixelPerfect2D", crate::canvas_nav_actions::FOLD, crate::inspector_canvas_group_actions::FOLD, inspector_ui_mask_actions::FOLD, crate::inspector_sprite_mask::FOLD];
+pub(crate) const FOLDS: [&str; 13] = ["Fold_Rect", "Fold_Sprite", "Fold_Canvas", "Fold_CanvasScaler", "Fold_UiImage", "Fold_UiText", "Fold_UiButton", "Fold_PixelPerfect2D", crate::canvas_nav_actions::FOLD, crate::inspector_canvas_group_actions::FOLD, inspector_ui_mask_actions::FOLD, crate::inspector_sprite_mask::FOLD, crate::inspector_raw_image::FOLD];
 
 pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNodeId, entity: Entity) {
     let world = &app.world;
@@ -133,6 +133,7 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
         crate::inspector_image_fill::build(tree, state, body, image, None, preview_amount, world.get::<me_scene::UiMask>(entity).is_some_and(|mask| mask.enabled), alpha_unavailable, tint);
         if image.clip_children { clip_hints(tree, body, world, entity); }
     }
+    crate::inspector_raw_image::build(tree, app, state, parent, entity);
     inspector_ui_mask::build(tree, app, state, parent, entity);
     if let Some(value) = world.get::<UiText>(entity)
         && let Some(body) = section(tree, state, parent, FOLDS[5], "UI Text", ic::FILE_TEXT, pk::IC_UI_WIDGET)

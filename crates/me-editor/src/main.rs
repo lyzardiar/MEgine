@@ -99,6 +99,7 @@ mod insp_widgets;
 mod inspector_actions;
 mod prefab_input;
 mod inspector_2d;
+mod inspector_raw_image;
 mod inspector_inline_sprite_assets;
 mod inspector_particle_2d;
 mod inspector_particle_3d;

@@ -176,7 +176,7 @@ pub type SerializedUiButton = UiButton;
 pub type SerializedRectMask2D = RectMask2D;
 pub type SerializedUiMask = UiMask;
 
-pub const SCENE_SCHEMA_VERSION: u32 = 68;
+pub const SCENE_SCHEMA_VERSION: u32 = 69;
 
 #[derive(Component, Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct SceneName(pub String);
@@ -467,6 +467,8 @@ pub struct EntityRecord {
     pub ui_event_trigger: Option<crate::SerializedUiEventTrigger>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub surface_effector_2d: Option<SurfaceEffector2D>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ui_raw_image: Option<crate::UiRawImage>,
 }
 
 #[derive(
@@ -648,6 +650,7 @@ fn snapshot_record(world: &World, row: <SceneRecordData as QueryData>::Item<'_, 
         ui_canvas: canvas.map(|c| SerializedUiCanvas::from_components(*c, scaler.copied().unwrap_or_default(), target_id)),
         canvas_scaler: scaler.copied().filter(|_| canvas.is_none()),
         ui_image: image.cloned().map(UiImage::normalized),
+        ui_raw_image: world.get::<crate::UiRawImage>(e).cloned(),
         ui_text: text.cloned().map(font::normalize_ui_text_fonts),
         ui_text_overflow: UiTextOverflow::canonical(world.get::<UiTextOverflow>(e).copied()),
         ui_shadow: world.get::<UiShadow>(e).copied(),
