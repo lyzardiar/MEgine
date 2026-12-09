@@ -3,7 +3,7 @@
 ## 变更与验证范围
 
 - `crates/me-physics/src/constant_force2d.rs` 和 `crates/me-physics/src/world2d/`。共享固定步按当前求解器角度转换局部力，在区域力之后分别提交质心线冲量和角冲量。覆盖 CF2-01～08。
-- `crates/me-scene/src/format/`、`canvas_transaction.rs` 和 Prefab 差异路径。MSCENE70 持久化可选组件，MSCENE69 和旧 RON 升级后保持组件缺席。覆盖 CF2-09 以及 CF2-11 的归档和事务。
+- `crates/me-scene/src/format/`、`canvas_transaction.rs` 和 Prefab 差异路径。合并后 MSCENE71 持久化可选组件，兼容恒力和粒子环形缓冲各自写出的 MSCENE70；MSCENE69 和旧 RON 升级后保持恒力组件缺席。覆盖 CF2-09 以及 CF2-11 的归档和事务。
 - `crates/me-editor/src/physics_2d/` 和 `headless_constant_force_2d_ue.rs`。覆盖双添加入口、单笔双组件撤销／重做、非法输入、孤立重开、两档宽度和 Play／Stop，验收编号 CF2-UE-01～08。
 - `crates/me-scene/src/constant_force_2d_probe.rs`、Editor／Player 无头入口和 `scripts/verify-constant-force-2d.py`。作者项目和生产 Cook 使用同一套固定步真值，Player 入口要求二进制启动场景。
 
@@ -52,3 +52,9 @@ python scripts/verify-constant-force-2d.py compare "$evidence/editor.json" "$evi
 ```
 
 旧档使用生成的旧 RON 项目及其生产 Cook 输出，双端命令增加 `--constant-force-legacy`，报告路径分开。
+
+## 基线合并复核
+
+- 已解决编辑器菜单和场景归档的冲突。MSCENE71 写入合并后的格式。MSCENE70 保留两种旧布局的读取分支。
+- 对八个冲突及归档衔接文件运行 `rustfmt --edition 2024 --config skip_children=true --emit stdout <文件>`，语法解析退出 0。`git diff --cached --check` 退出 0，`git ls-files -u` 为空。
+- 待批次验证。`cargo check -p me-editor --message-format=short` 和 `cargo test -q -p me-scene --lib mscene70_migrates_both_parent_layouts` 在受管构建队列中等待，本次无退出码。归档回归覆盖两个 MSCENE70 写入布局。

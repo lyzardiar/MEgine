@@ -130,7 +130,7 @@ const CORE: &[Component] = &[
     component!(composite_member_2d: group;),
     component!(light_2d: enabled, kind, color, intensity, target_sorting_layers, inner_radius, outer_radius, falloff_exponent, shadows_enabled, shadow_strength;),
     component!(shadow_caster_2d: enabled, shape, self_shadows, target_sorting_layers;),
-    component!(particle_system_2d: enabled, play_on_awake, duration, looping, rate_per_second, bursts, max_particles, shape, direction_degrees,
+    component!(particle_system_2d: enabled, play_on_awake, duration, looping, rate_per_second, bursts, max_particles, ring_buffer, shape, direction_degrees,
         start_speed, lifetime, acceleration, start_size, size_curve, start_color, color_gradient, seed, simulation_space, sorting_layer,
         order_in_layer, sort_mode, blend_mode, light_mode, trigger_only; sprite!(particle_system_2d),
         field!(particle_system_2d, crate::particle_references::COLLISION => sub_emitters.on_collision),

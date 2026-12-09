@@ -1,22 +1,64 @@
-//! Frozen MSCENE69 layout with Raw Image and without Constant Force 2D.
+//! Frozen layouts for MSCENE69 and the two MSCENE70 writers.
 use super::v57::{archived_scene, entity_array_reaches_root};
 use super::v62::decode_scene_layout;
 use crate::format::*;
 
-archived_scene!(@collider [Collider2D] EntityV69, SceneV69, SerializedUiImage, SerializedAudioListener, row, row.camera_target_texture, row.ui_virtual_list, row.ui_drag_source, row.ui_drop_zone, row.line_renderer_2d, row.sprite_ik_2d,
-    camera_target_texture: Option<crate::CameraTargetTexture>,
-    ui_drag_source: Option<crate::SerializedUiDragSource>,
-    ui_drop_zone: Option<crate::SerializedUiDropZone>,
-    ui_virtual_list: Option<crate::SerializedUiVirtualList>,
-    line_renderer_2d: Option<LineRenderer2D>,
-    sprite_ik_2d: Option<SerializedSpriteIk2D>,
-    navmesh_surface_3d: Option<crate::SerializedNavMeshSurface3D>,
-    nav_agent_3d: Option<crate::SerializedNavAgent3D>,
-    ui_event_trigger: Option<crate::SerializedUiEventTrigger>,
-    surface_effector_2d: Option<me_physics::SurfaceEffector2D>,
-    ui_raw_image: Option<crate::UiRawImage>);
+macro_rules! raw_image_scene {
+    ($particle:ty, $entity:ident, $scene:ident $(, $extra:ident: $ty:ty)*) => {
+        archived_scene!(@particle [Collider2D] [$particle] $entity, $scene, SerializedUiImage, SerializedAudioListener, row, row.camera_target_texture, row.ui_virtual_list, row.ui_drag_source, row.ui_drop_zone, row.line_renderer_2d, row.sprite_ik_2d,
+            camera_target_texture: Option<crate::CameraTargetTexture>,
+            ui_drag_source: Option<crate::SerializedUiDragSource>,
+            ui_drop_zone: Option<crate::SerializedUiDropZone>,
+            ui_virtual_list: Option<crate::SerializedUiVirtualList>,
+            line_renderer_2d: Option<LineRenderer2D>,
+            sprite_ik_2d: Option<SerializedSpriteIk2D>,
+            navmesh_surface_3d: Option<crate::SerializedNavMeshSurface3D>,
+            nav_agent_3d: Option<crate::SerializedNavAgent3D>,
+            ui_event_trigger: Option<crate::SerializedUiEventTrigger>,
+            surface_effector_2d: Option<me_physics::SurfaceEffector2D>,
+            ui_raw_image: Option<crate::UiRawImage> $(, $extra: $ty)*);
+    };
+}
+
+raw_image_scene!(super::particle_v69::ParticleV69, EntityV69, SceneV69);
+raw_image_scene!(SerializedParticleSystem2D, RingEntityV70, RingSceneV70);
+raw_image_scene!(super::particle_v69::ParticleV69, ForceEntityV70, ForceSceneV70, constant_force_2d: Option<ConstantForce2D>);
 
 pub(in crate::format) fn decode_bin_v69(payload: &[u8]) -> Result<SceneAsset, SceneFormatError> {
     decode_scene_layout!(payload, 69, ArchivedSceneV69, SceneV69, navmesh_surface_3d, nav_agent_3d, ui_event_trigger, surface_effector_2d, ui_raw_image);
     Err(SceneFormatError::Binary("unrecognized MSCENE69 entity layout".into()))
+}
+
+pub(in crate::format) fn decode_bin_v70(payload: &[u8]) -> Result<SceneAsset, SceneFormatError> {
+    decode_scene_layout!(payload, 70, ArchivedForceSceneV70, ForceSceneV70, navmesh_surface_3d, nav_agent_3d, ui_event_trigger, surface_effector_2d, ui_raw_image, constant_force_2d);
+    decode_scene_layout!(payload, 70, ArchivedRingSceneV70, RingSceneV70, navmesh_surface_3d, nav_agent_3d, ui_event_trigger, surface_effector_2d, ui_raw_image);
+    Err(SceneFormatError::Binary("unrecognized MSCENE70 entity layout".into()))
+}
+
+const _: () = assert!(
+    std::mem::size_of::<ArchivedForceEntityV70>().abs_diff(std::mem::size_of::<ArchivedRingEntityV70>())
+        >= std::mem::align_of::<ArchivedForceSceneV70>()
+);
+
+#[test]
+fn mscene70_migrates_both_parent_layouts() {
+    fn decode(payload: &[u8]) -> SceneAsset {
+        let mut bytes = b"MSCENE70".to_vec();
+        bytes.extend_from_slice(payload);
+        decode_scene_bin(&bytes).unwrap()
+    }
+
+    let force = ConstantForce2D { world_force: [2.0, -3.0], ..Default::default() };
+    let force_scene = ForceSceneV70 { schema_version: 70, entities: vec![ForceEntityV70 { stable_id: 1, constant_force_2d: Some(force), ..Default::default() }], ..Default::default() };
+    let force_scene = decode(&rkyv::to_bytes::<rkyv::rancor::Error>(&force_scene).unwrap());
+    assert_eq!(force_scene.schema_version, SCENE_SCHEMA_VERSION);
+    assert_eq!(force_scene.entities[0].constant_force_2d, Some(force));
+
+    let ring_buffer = me_vfx::ParticleRingBuffer2D::PauseUntilReplaced;
+    let particle = SerializedParticleSystem2D { ring_buffer, ..Default::default() };
+    let ring_scene = RingSceneV70 { schema_version: 70, entities: vec![RingEntityV70 { stable_id: 2, particle_system_2d: Some(particle), ..Default::default() }], ..Default::default() };
+    let ring_scene = decode(&rkyv::to_bytes::<rkyv::rancor::Error>(&ring_scene).unwrap());
+    assert_eq!(ring_scene.schema_version, SCENE_SCHEMA_VERSION);
+    assert_eq!(ring_scene.entities[0].particle_system_2d.as_ref().unwrap().ring_buffer, ring_buffer);
+    assert!(ring_scene.entities[0].constant_force_2d.is_none());
 }

@@ -1,0 +1,4 @@
+(schema_version: 68, name: "LegacyEmpty", entities: [
+    (stable_id: 1, name: "Camera", tag: "", parent_id: None, sibling_index: 1, translation: (0,0,10), rotation: (0,0,0,1), scale: (1,1,1),
+        camera: Some((projection: Orthographic, orthographic_size: 0.9, fov_y_degrees: 60, near: 0.1, far: 100, clear_flags: SolidColor, clear_color: (0,0,0,1), active: true))),
+])

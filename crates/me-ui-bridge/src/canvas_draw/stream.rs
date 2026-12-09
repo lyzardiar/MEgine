@@ -147,7 +147,7 @@ impl CanvasRuntime {
             let mut commands = Vec::new();
             let has_filled_icons = node.hit_mask.is_none() && filled_caption(frame, world, root.entity, node.entity).is_some();
             clips.clear();
-            let visible_filled_icons = !node.clipped_out && (!has_filled_icons || append_ancestor_clips(frame, node, &mut clips));
+            let visible_filled_icons = !node.clipped_out && (!has_filled_icons || append_ancestor_clips(frame, node, &mut clips, None));
             clips.push(popup_root_clip(root));
             clips.reverse();
             self.standard.dropdown.draw_popup(frame, root.entity, world, resolve_sprite, |draw| {

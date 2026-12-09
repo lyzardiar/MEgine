@@ -95,6 +95,11 @@ impl GameFrame {
         self.layout(size, dpr, max_texture_side);
     }
 
+    pub fn prepare_canvas_viewport(&mut self, size: [u32; 2], dpr: f32) {
+        let viewport = CanvasViewport::from_target(size[0], size[1], dpr);
+        self.app.world.resource_scope(|world, mut canvas: me_ecs::Mut<CanvasRuntime>| canvas.prepare_script_viewport(world, viewport));
+    }
+
     fn configure_view(&mut self, size: [u32; 2]) -> u32 {
         let max_texture_side = self.gpu.device.limits().max_texture_dimension_2d;
         if let Some(mut follow) = self.app.world.get_resource_mut::<me_render::CameraFollowViewport2D>() {

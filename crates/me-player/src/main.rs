@@ -15,6 +15,7 @@ mod headless_capture;
 mod nav_state_report;
 mod virtual_camera_2d_replay;
 mod headless_canvas_alpha_hit;
+mod headless_canvas_pixel_snap;
 mod headless_inline_sprites;
 mod headless_screen_reader;
 mod localization_replay;
@@ -508,6 +509,9 @@ fn run() -> me_project::Result<()> {
     }
     if let Some(result) = trail_evidence::run_if_requested(&args) {
         return result.map_err(|error| ProjectError::new("TrailRenderer2DVerificationFailed", error));
+    }
+    if let Some(result) = headless_canvas_pixel_snap::run_if_requested(&args) {
+        return result.map_err(|error| ProjectError::new("CanvasPixelSnapVerificationFailed", error));
     }
     if let Some(result) = headless_canvas_alpha_hit::run_if_requested(&args) {
         return result.map_err(|error| ProjectError::new("CanvasImageAlphaVerificationFailed", error));

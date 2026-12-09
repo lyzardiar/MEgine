@@ -47,6 +47,7 @@ pub mod canvas_virtual_list_replay;
 pub mod input_actions;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod canvas_alpha_hit_replay;
+pub mod canvas_pixel_snap_replay;
 pub mod canvas_replay_trace;
 mod canvas_focus_geometry;
 mod canvas_input;
