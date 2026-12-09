@@ -62,6 +62,19 @@ impl Form<'_> {
         row
     }
 
+    fn constant_force_row(&self, tree: &mut UiTree, parent: UiNodeId, id: &str, title: &str) -> (UiNodeId, f32) {
+        let width = self.width - 16.0;
+        let stacked = width < 280.0;
+        let row = kit::row(tree, id, 24.0, 8.0, [0.0; 2]);
+        if stacked { label(tree, parent, &format!("{id}::title"), title, pk::TEXT); }
+        else {
+            let caption = kit::text(tree, format!("{id}::title"), title, 11.5, pk::TEXT, FontKind::Sans, Some(112.0));
+            tree.add_child(row, caption);
+        }
+        tree.add_child(parent, row);
+        (row, if stacked { width } else { width - 120.0 })
+    }
+
     pub(super) fn number(&self, tree: &mut UiTree, parent: UiNodeId, field: Field, title: &str) {
         let data = if let Field::Joint(kind, number) = field && self.state.is_playing {
             self.entity.and_then(|entity| number.read(&self.app.world, entity, kind, true))
@@ -69,34 +82,49 @@ impl Form<'_> {
         let Some((values, allowed)) = data else { return };
         let editable = allowed && (!self.state.is_playing || field == Field::SurfaceSpeed);
         let group = if matches!(field, Field::Joint(..)) { format!("{}::row", field.key(0)) } else { format!("P2{}Row", field.name()) };
-        let row = self.row(tree, parent, &group, title);
+        let constant_force = field.is_constant_force();
+        let (row, input_width) = if constant_force { self.constant_force_row(tree, parent, &group, title) }
+            else { (self.row(tree, parent, &group, title), 0.0) };
         let draft = self.state.physics_ui.draft.as_ref().filter(|d| d.field == field && d.entity == self.entity);
         for (axis, value) in values.into_iter().enumerate().take(field.count()) {
             let mut row = row;
-            if axis == 1 && self.width < 220.0 {
+            if axis == 1 && self.width < 220.0 && !constant_force {
                 row = kit::row(tree, if matches!(field, Field::Joint(..)) { format!("{group}::Y") } else { format!("{group}Y") }, 24.0, 5.0, [0.0; 2]);
                 tree.add_child(parent, row);
             }
-            if field.count() == 2 {
+            if field.count() == 2 && !constant_force {
                 let axis = kit::text(tree, format!("{group}::axis{axis}"), ["X", "Y"][axis], 11.0, pk::MUTED, FontKind::Sans, Some(12.0));
                 tree.add_child(row, axis);
             }
             let key = field.key(axis);
             let id = if editable { format!("CanvasEdit_{key}") } else { format!("P2Readonly::{key}") };
             let button = field_box(tree, &id, editable && self.state.hovered == id);
+            if constant_force {
+                let accessible = if field.count() == 2 { format!("{title} {}", ["X", "Y"][axis]) } else { title.into() };
+                tree.get_mut(button).unwrap().accessible_label = Some(accessible);
+            }
             let focused = editable && self.state.focused_input == FocusedInput::InspectorCanvas && self.state.numeric_field.as_deref() == Some(&key);
             let invalid = draft.is_some_and(|d| d.error.is_some_and(|(i, _)| i == axis))
                 || (matches!(field, Field::Extents | Field::Radius | Field::HalfLength | Field::Joint(..)) && field.validate(&value.to_string()).is_err());
             let style = tree.get(button).unwrap().style;
             let composite = matches!(field, Field::CompositeFriction | Field::CompositeRestitution);
-            let read_only = !editable && (composite || matches!(field, Field::AreaDirection | Field::AreaForce));
-            if focused || invalid || read_only {
-                tree.set_style(button, UiStyle { border_color: if invalid { pk::ERR } else if focused { pk::PINK } else { style.border_color }, hit_test_transparent: read_only, ..style });
+            let read_only = !editable && (constant_force || composite || matches!(field, Field::AreaDirection | Field::AreaForce));
+            if focused || invalid || read_only || constant_force {
+                tree.set_style(button, UiStyle { border_color: if invalid { pk::ERR } else if focused { pk::PINK } else { style.border_color }, hit_test_transparent: read_only, clip_children: constant_force || style.clip_children, ..style });
+            }
+            if constant_force && field.count() == 2 {
+                let axis = kit::text(tree, format!("{group}::axis{axis}"), ["X", "Y"][axis], 11.0, pk::MUTED, FontKind::Sans, Some(10.0));
+                tree.add_child(button, axis);
             }
             let value = if focused {
+                let numeric = self.state.numeric_draft.as_str();
+                let shown = if constant_force {
+                    let available = if field.count() == 2 { (input_width - 8.0) * 0.5 - 30.0 } else { input_width - 14.0 };
+                    visible_numeric_suffix(numeric, available - kit::measure(&self.state.ime_preedit, 12.0, FontKind::Sans))
+                } else { numeric };
                 tree.spawn(format!("{id}::draft"), WidgetKind::TextInput {
-                    value: self.state.numeric_draft.clone(), placeholder: String::new(), focused: true, ime_preedit: self.state.ime_preedit.clone(),
-                }, UiStyle { flex_grow: 1.0, height: Some(24.0), text_color: pk::HI, font_size: 12.0, ..Default::default() })
+                    value: shown.into(), placeholder: String::new(), focused: true, ime_preedit: self.state.ime_preedit.clone(),
+                }, UiStyle { width: constant_force.then_some(0.0), flex_grow: 1.0, height: Some(24.0), text_color: pk::HI, font_size: 12.0, ..Default::default() })
             } else {
                 let text = draft.map_or_else(|| value.to_string(), |d| d.text[axis].clone());
                 kit::text_grow(tree, format!("{id}::value"), &text, 12.0, if editable { pk::HI } else { pk::MUTED }, FontKind::Sans)
@@ -104,8 +132,9 @@ impl Form<'_> {
             tree.add_child(button, value);
             tree.add_child(row, button);
         }
-        if let Some((_, error)) = draft.and_then(|d| d.error) {
-            self.message(tree, parent, &format!("{group}Error"), error, pk::ERR);
+        if let Some((axis, error)) = draft.and_then(|d| d.error) {
+            let error = if constant_force && field.count() == 2 { format!("{}: {error}", ["X", "Y"][axis]) } else { error.into() };
+            self.message(tree, parent, &format!("{group}Error"), &error, pk::ERR);
         } else if let Some(effective) = fallback(field, values) {
             self.message(tree, parent, &format!("{group}Fallback"), &format!("Runtime uses {effective} · enter a valid value to repair"), pk::MUTED);
         }
@@ -145,6 +174,16 @@ impl Form<'_> {
     }
 }
 
+fn visible_numeric_suffix(text: &str, available: f32) -> &str {
+    let available = available - kit::measure("|", 12.0, FontKind::Sans);
+    let mut start = text.len();
+    for (index, _) in text.char_indices().rev() {
+        if kit::measure(&text[index..], 12.0, FontKind::Sans) > available { break; }
+        start = index;
+    }
+    &text[start..]
+}
+
 fn fallback(field: Field, values: [f32; 2]) -> Option<String> {
     if values[..field.count()].iter().all(|v| field.validate(&v.to_string()).is_ok()) { return None; }
     let v = values[0];
@@ -182,6 +221,7 @@ pub(crate) fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState,
     }
     let body = app.world.get::<RigidBody2D>(entity);
     if let Some(rb) = body { build_body(tree, &form, parent, rb); }
+    super::constant_force::build(tree, &form, parent, entity);
     if let Some(co) = app.world.get::<Collider2D>(entity) { build_collider(tree, &form, parent, entity, co, body); }
     super::composite_form::build(tree, &form, parent, entity);
     super::joints_form::build(tree, &form, parent, entity);

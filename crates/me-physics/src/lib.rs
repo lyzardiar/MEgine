@@ -39,6 +39,8 @@ mod physics_3d_tests;
 
 mod area_force2d;
 pub use area_force2d::AreaDirectionalForce2D;
+mod constant_force2d;
+pub use constant_force2d::ConstantForce2D;
 pub use components2d::{Collider2D, ColliderShape2D, MIN_COLLIDER_SIZE_2D, PhysicsSettings2D, RigidBody2D, RigidBodyInterpolation2D, SceneLayer};
 pub use components3d::{BodyKind, Collider3D, ColliderShape3D, MIN_COLLIDER_SIZE_3D, PhysicsSettings3D, RigidBody3D};
 pub use composite2d::{CompositeCollider2D, CompositeMember2D};

@@ -137,6 +137,8 @@ impl EditorInputController {
             }
             return;
         }
+        if repeat && code == Some(KeyCode::Space) && state.focus_panel == FocusPanel::Inspector
+            && state.physics_ui.keyboard_target.as_deref() == Some(crate::physics_2d::constant_force::ENABLE) { return; }
         if crate::physics_2d::area_draft_active(state) {
             if !pressed { return; }
             match code {
