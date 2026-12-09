@@ -69,7 +69,7 @@ impl PhysicsWorld2D {
             let (Some((a, a_groups)), Some((b, b_groups))) = (endpoint(pair.collider1), endpoint(pair.collider2)) else { continue; };
             if !a_groups.test_and(b_groups) || self.joints.blocks_contacts(solid_entity_pair(a.entity, b.entity)) { continue; }
             for manifold in pair.solver_manifolds() {
-                if !manifold.data.solver_flags.contains(SolverFlags::COMPUTE_IMPULSES) { continue; }
+                if !manifold.data.solver_flags.contains(SolverFlags::COMPUTE_RIGID_IMPULSES) { continue; }
                 let Some(normal) = manifold.data.normal.try_normalize() else { continue; };
                 for contact in &manifold.data.solver_contacts {
                     let (p_a, p_b) = manifold.data.solver_contact_world_points(contact, &self.rigid_body_set);

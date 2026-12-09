@@ -15,14 +15,14 @@
 | `node --check crates/me-script/src/host_api.js` | 共享宿主包装语法 | 通过，0 |
 | `Get-Content -Raw crates/me-scene/tests/fixtures/ct2_probe.js \| node --input-type=module --check` | 脚本探针语法 | 通过，0 |
 | `rustfmt --edition 2024 --config skip_children=true --emit stdout <本任务新增 .rs>` | Rust 语法解析 | 通过，0 |
-| `cargo check -p me-scene --message-format=short` | 原生运行时和 QuickJS 接线类型检查 | 首次退出 1。基线存在重复导入，共享缓存产物缺少当前源码已有的粒子类型。已移除重复导入，并为旧版粒子记录补齐当前 `ring_buffer` 字段的默认值。最终接线由场景集成回放编译。 |
+| `cargo check -p me-scene --message-format=short` | 原生运行时和 QuickJS 接线类型检查 | 首次退出 1。基线存在重复导入，共享缓存产物缺少当前源码已有的粒子类型。已移除重复导入，并为旧版粒子记录补齐当前 `ring_buffer` 字段的默认值。复检退出 1，Rapier 0.36.1 使用 `COMPUTE_RIGID_IMPULSES`。已修正，最终接线由场景集成回放编译。 |
 | `cargo test -p me-physics --lib -q ct2_` | CT2-01 至 CT2-09 几何、双侧法线、排序、失效、事件和读操作 | 首次退出 1，测试模块缺少 `bevy_ecs` 导入。已补齐，复测在受管队列中 |
 | `cargo test -p me-scene --test contacts_2d_replay -q` | QuickJS 实际场景宿主、回调边界、非法参数及深层冻结 | 受管队列执行中 |
 | `cargo check -p me-web-player --target wasm32-unknown-unknown --message-format=short` | Web WASM 类型检查 | 受管队列执行中 |
 
 Node 内存替身另验证了共享包装的 4 种入口组合（原生和 Web 模式各执行 `ctx`、`ME`），退出码 0。覆盖有符号块坐标、Layer 31、非法参数与冻结值。
 
-本地产物为 `tmp/docs-artifacts/task_6587cbcd/static-checks.txt` 、`tmp/docs-artifacts/task_6587cbcd/native-check-initial.txt` 和 `tmp/docs-artifacts/task_6587cbcd/physics-replay-initial.txt`。
+本地产物为 `tmp/docs-artifacts/task_6587cbcd/static-checks.txt` 、`tmp/docs-artifacts/task_6587cbcd/native-check-initial.txt` 、`tmp/docs-artifacts/task_6587cbcd/native-check-retry.txt` 和 `tmp/docs-artifacts/task_6587cbcd/physics-replay-initial.txt`。
 
 ## 待批次验证
 
