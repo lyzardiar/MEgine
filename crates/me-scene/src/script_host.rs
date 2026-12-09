@@ -113,6 +113,8 @@ mod tests {
 }
 
 impl ScriptHostAdapter for SceneScriptHost {
+    fn is_canvas(&self, world: &World, entity: Entity) -> bool { world.get::<UiCanvas>(entity).is_some() }
+
     fn navigation_mesh(&self, world: &World) -> Option<std::sync::Arc<me_nav::NavMesh3D>> {
         world.get_resource::<crate::NavMeshRegistry3D>()?.loaded_mesh.clone()
     }
@@ -372,17 +374,34 @@ impl ScriptHostAdapter for SceneScriptHost {
         Some(me_script::ScriptBoxCastHit2D { entity: hit.entity, distance: hit.distance, center: hit.center.to_array(), normal: hit.normal.to_array(), is_sensor: hit.is_sensor })
     }
 
+    fn overlap_capsule_2d(&self, world: &World, query: me_script::ScriptCapsuleOverlapQuery2D) -> Vec<me_script::ScriptCapsuleOverlapHit2D> {
+        let Some(physics) = world.get_resource::<me_physics::PhysicsWorld2D>() else { return Vec::new(); };
+        let axis = capsule_axis(query.axis);
+        let filter = me_physics::QueryFilter2D { layer_mask: query.layer_mask, include_sensors: query.include_sensors,
+            include_solids: query.include_solids, exclude_entity: query.exclude_entity };
+        physics.overlap_capsule(query.center.into(), query.size.into(), axis, query.angle_degrees, filter).into_iter().map(|hit| {
+            let slot = match hit.slot {
+                me_physics::ColliderSlot::Single => me_script::ScriptColliderSlot2D::Single,
+                me_physics::ColliderSlot::Chunk(chunk) => me_script::ScriptColliderSlot2D::Chunk(chunk),
+            };
+            me_script::ScriptCapsuleOverlapHit2D { entity: hit.entity, slot, is_sensor: hit.is_sensor }
+        }).collect()
+    }
+
     fn capsule_cast_2d(&self, world: &World, query: me_script::ScriptCapsuleCastQuery2D) -> Option<me_script::ScriptCapsuleCastHit2D> {
-        let axis = match query.axis {
-            me_script::ScriptCapsuleAxis2D::Horizontal => me_physics::CapsuleAxis2D::Horizontal,
-            me_script::ScriptCapsuleAxis2D::Vertical => me_physics::CapsuleAxis2D::Vertical,
-        };
+        let axis = capsule_axis(query.axis);
         let query = query.sweep;
         let filter = me_physics::QueryFilter2D { layer_mask: query.layer_mask, include_sensors: query.include_sensors,
             include_solids: query.include_solids, exclude_entity: query.exclude_entity };
         let hit: me_physics::PhysicsCapsuleCastHit2D = world.get_resource::<me_physics::PhysicsWorld2D>()?.capsule_cast(query.origin.into(), query.size.into(), axis, query.angle_degrees,
             query.direction.into(), query.max_distance, filter)?;
         Some(me_script::ScriptCapsuleCastHit2D { entity: hit.entity, distance: hit.distance, center: hit.center.to_array(), normal: hit.normal.to_array(), is_sensor: hit.is_sensor })
+    }
+
+    fn overlap_point_2d(&self, world: &World, query: me_script::ScriptOverlapPointQuery2D) -> Vec<Entity> {
+        let filter = me_physics::QueryFilter2D { layer_mask: query.layer_mask, include_sensors: query.include_sensors,
+            include_solids: query.include_solids, exclude_entity: query.exclude_entity };
+        world.get_resource::<me_physics::PhysicsWorld2D>().map(|physics| physics.intersect_point(query.point.into(), filter)).unwrap_or_default()
     }
 
     fn raycast_3d(&self, world: &World, query: me_script::ScriptRayQuery3D) -> Option<me_script::ScriptRayHit3D> { physics_3d::raycast(world, query) }
@@ -564,4 +583,11 @@ fn is_canvas_descendant(world: &World, mut entity: Entity, canvas: Entity) -> bo
         entity = parent.0;
     }
     false
+}
+
+fn capsule_axis(axis: me_script::ScriptCapsuleAxis2D) -> me_physics::CapsuleAxis2D {
+    match axis {
+        me_script::ScriptCapsuleAxis2D::Horizontal => me_physics::CapsuleAxis2D::Horizontal,
+        me_script::ScriptCapsuleAxis2D::Vertical => me_physics::CapsuleAxis2D::Vertical,
+    }
 }

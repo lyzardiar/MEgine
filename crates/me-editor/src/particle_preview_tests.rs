@@ -489,6 +489,67 @@ fn play_stop_restores_the_edit_preview_and_author_settings() {
 }
 
 #[test]
+fn particle_ring_buffer_scene_preview_feedback_and_toolbar_restore() {
+    use me_vfx::{ParticleRingBuffer2D, ParticleRuntime2D};
+    const DT: f64 = 0.125;
+    let config = ParticleSystem2D {
+        duration: 7.0 * DT, looping: false, rate_per_second: 0.0,
+        bursts: [(0, 1), (1, 1), (2, 1), (5, 1), (6, 3)].map(|(step, count)| ParticleBurst { time_seconds: f64::from(step) * DT, count }).to_vec(),
+        max_particles: 2, start_speed: [0.0; 2], acceleration: [0.0; 2], lifetime: [4.0 * DT; 2], seed: ParticleSeed::Fixed(7),
+        ring_buffer: ParticleRingBuffer2D::LoopUntilReplaced { start: 0.25, end: 0.75 }, ..Default::default()
+    };
+    let (mut state, mut app, entity, now) = fixture(config.clone());
+    app.world.resource_mut::<Time>().fixed_dt = DT as f32;
+    sync(&mut state, &mut app, now);
+    for _ in 0..5 { state.particle_preview.step(no_seed); }
+    let edit_quads = state.particle_preview.quads().to_vec();
+    assert_eq!(edit_quads.iter().map(|quad| quad.ordinal).collect::<Vec<_>>(), [1, 2]);
+    assert_eq!(state.particle_preview.stats().replaced, 1);
+    let history = app.world.resource::<me_scene::TransactionLog>().undo_len();
+    let dirty = state.scene_dirty;
+    let mut controls = EditorInputController::default();
+    let toolbar = |state: &EditorState, app: &mut App| crate::workspace::build_editor_ui_tree(&crate::theme_ext::build_ide_theme(), app, state, 1600.0, 900.0);
+    let tree = toolbar(&state, &mut app);
+    click(&mut controls, &tree, &mut state, &mut app, "PlayButton");
+    assert_eq!(state.particle_preview.playback(), Playback::Suspended);
+    let runtime_frame = |app: &App, entity: Entity| app.world.resource::<ParticleRuntime2D>().simulation().frame(entity.to_bits());
+    assert_eq!(runtime_frame(&app, entity), Some(0));
+    let tree = toolbar(&state, &mut app);
+    click(&mut controls, &tree, &mut state, &mut app, "PauseButton");
+    let tree = toolbar(&state, &mut app);
+    click(&mut controls, &tree, &mut state, &mut app, "StepButton");
+    assert_eq!(runtime_frame(&app, entity), Some(1));
+    let tree = toolbar(&state, &mut app);
+    click(&mut controls, &tree, &mut state, &mut app, "PlayButton");
+    sync(&mut state, &mut app, now);
+    let restored = state.selected.unwrap();
+    assert_eq!(app.world.get::<ParticleSystem2D>(restored), Some(&config));
+    assert!(!app.world.contains_resource::<ParticleRuntime2D>());
+    assert_eq!((state.particle_preview.playback(), state.particle_preview.frame(), state.particle_preview.seed()), (Playback::Paused, 5, Some(7)));
+    assert_eq!(state.particle_preview.quads(), edit_quads);
+    assert_eq!(state.particle_preview.stats().replaced, 1);
+    assert_eq!(app.world.resource::<me_scene::TransactionLog>().undo_len(), history);
+    assert_eq!(state.scene_dirty, dirty);
+    state.particle_preview.step(no_seed);
+    assert_eq!(state.particle_preview.quads().iter().map(|quad| quad.ordinal).collect::<Vec<_>>(), [2, 3]);
+    assert_eq!(state.particle_preview.stats().replaced, 2);
+    state.particle_preview.step(no_seed);
+    assert_eq!(state.particle_preview.quads().iter().map(|quad| quad.ordinal).collect::<Vec<_>>(), [5, 6]);
+    assert_eq!(state.particle_preview.stats().replaced, 5);
+    state.particle_preview.input.details_open = true;
+    let tree = pane(&state, &mut app, 360.0);
+    let text = |group: &str| tree.iter().filter_map(|(_, node)| match &node.kind {
+        WidgetKind::Label { text, .. } if node.name.starts_with(group) => Some(text.as_str()), _ => None,
+    }).collect::<Vec<_>>().join(" ");
+    assert!(text("ParticlePreview::Status").contains("Emission ended · Particles retained"));
+    let counts = text("ParticlePreview::Counts");
+    assert!(counts.contains("Alive 2 / 2") && counts.contains("Replaced 5"));
+    let tree = toolbar(&state, &mut app);
+    click(&mut controls, &tree, &mut state, &mut app, "PlayButton");
+    assert_eq!(runtime_frame(&app, restored), Some(0));
+}
+
+#[test]
 fn flipbook_completed_frame_readout_replays_and_survives_play_stop() {
     use me_vfx::ParticleFlipbookFrame2D;
     let mut config = seed_probe(ParticleSeed::Fixed(7));
@@ -578,4 +639,35 @@ fn flipbook_details_truncates_in_painter_order() {
     assert!(state.particle_preview.quads().len() == 20);
     assert!(text.starts_with("Frames (Youngest→Oldest): ["));
     assert!(text.ends_with(&format!("{values},+4]")));
+}
+
+#[test]
+fn prewarm_scene_preview_restarts_scrubs_and_survives_game_play() {
+    let config = me_scene::particle_prewarm_evidence::fixture();
+    let (mut state, mut app, _, now) = fixture(config);
+    app.world.resource_mut::<Time>().fixed_dt = me_scene::particle_prewarm_evidence::DT;
+    sync(&mut state, &mut app, now);
+    let samples = |preview: &ParticlePreview| preview.motion_samples().into_iter().map(|p| (p.ordinal, p.age_ticks)).collect::<Vec<_>>();
+    let preview = &mut state.particle_preview;
+    assert_eq!(preview.prewarm_steps(), None);
+    preview.toggle(no_seed);
+    assert_eq!((preview.frame(), preview.prewarm_steps(), preview.seed()), (0, Some(4), Some(7)));
+    let f0 = [(2, 2), (3, 1), (4, 1), (5, 0)];
+    let f1 = [(3, 2), (4, 2), (5, 1), (6, 0), (7, 0)];
+    assert_eq!(samples(preview), f0);
+    preview.step(no_seed);
+    assert_eq!(samples(preview), f1);
+    preview.restart();
+    assert_eq!((preview.playback(), preview.frame(), preview.seed()), (Playback::Paused, 0, Some(7)));
+    assert_eq!(samples(preview), f0);
+    preview.seek_completed(1);
+    resolve_seek(preview);
+    assert_eq!(samples(preview), f1);
+    state.enter_play_mode(&mut app);
+    assert_eq!(state.particle_preview.playback(), Playback::Suspended);
+    state.exit_play_mode(&mut app);
+    sync(&mut state, &mut app, now);
+    let preview = &state.particle_preview;
+    assert_eq!((preview.playback(), preview.frame(), preview.prewarm_steps(), preview.seed()), (Playback::Paused, 1, Some(4), Some(7)));
+    assert_eq!(samples(preview), f1);
 }

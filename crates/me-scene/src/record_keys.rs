@@ -15,6 +15,12 @@ pub fn scene_record_id(world: &World, entity: Entity) -> Option<u64> {
     world.get::<SceneRecordId>(entity).map(|id| id.0)
 }
 
+/// Give a validated authoring target its document ID before storing a relative joint reference.
+pub fn ensure_relative_joint_target_id(world: &mut World, entity: Entity) -> u64 {
+    if scene_record_id(world, entity).is_none() { assign_document_ids(world); }
+    record_id(world, entity)
+}
+
 /// Return both live document IDs and IDs held by unresolved entity references.
 pub(crate) fn occupied_document_ids(world: &mut World) -> HashSet<u64> {
     let mut occupied: HashSet<_> = world.query_filtered::<&SceneRecordId, Without<TransientSceneEntity>>().iter(world).map(|id| id.0).collect();

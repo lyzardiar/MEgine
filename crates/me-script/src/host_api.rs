@@ -59,6 +59,7 @@ pub trait ScriptHostAdapter {
 
     fn entity_name<'w>(&self, _world: &'w World, _entity: Entity) -> Option<&'w str> { None }
     fn entity_stable_id(&self, _world: &World, _entity: Entity) -> Option<u64> { None }
+    fn is_canvas(&self, _world: &World, _entity: Entity) -> bool { false }
     fn get_text<'w>(&self, _world: &'w World, _entity: Entity) -> Option<&'w str> { None }
     fn get_sprite_order(&self, _world: &World, _entity: Entity) -> Option<i32> { None }
     fn get_sprite_color(&self, _world: &World, _entity: Entity) -> Option<[f32; 4]> { None }
@@ -87,7 +88,9 @@ pub trait ScriptHostAdapter {
 
     fn get_body_motion_2d(&self, _world: &World, _entity: Entity) -> Option<ScriptBodyMotion2D> { None }
     fn box_cast_2d(&self, _world: &World, _query: crate::ScriptBoxCastQuery2D) -> Option<crate::ScriptBoxCastHit2D> { None }
+    fn overlap_capsule_2d(&self, _world: &World, _query: crate::ScriptCapsuleOverlapQuery2D) -> Vec<crate::ScriptCapsuleOverlapHit2D> { Vec::new() }
     fn capsule_cast_2d(&self, _world: &World, _query: crate::ScriptCapsuleCastQuery2D) -> Option<crate::ScriptCapsuleCastHit2D> { None }
+    fn overlap_point_2d(&self, _world: &World, _query: crate::ScriptOverlapPointQuery2D) -> Vec<Entity> { Vec::new() }
     fn get_fixed_joint_2d(&self, _world: &World, _entity: Entity) -> Option<ScriptFixedJoint2D> { None }
     fn get_hinge_joint_2d(&self, _world: &World, _entity: Entity) -> Option<ScriptHingeJoint2D> { None }
     fn get_fixed_joint_3d(&self, _world: &World, _entity: Entity) -> Option<ScriptFixedJoint3D> { None }

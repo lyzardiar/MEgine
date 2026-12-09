@@ -168,6 +168,7 @@ impl RoutedPointer {
 #[derive(Resource, Default)]
 pub struct CanvasRuntime {
     pub(crate) frame: CanvasFrame,
+    sibling_order_revision: u64,
     pub(crate) virtual_lists: crate::canvas_virtual_list::VirtualLists,
     pub(crate) virtual_focus_pending: Option<Entity>,
     pub(crate) virtual_submit: Option<crate::PressedRowIdentity>,
@@ -194,6 +195,7 @@ pub struct CanvasRuntime {
     previous_aspect_fit_issues: HashMap<u64, HashSet<AspectFitIssueKey>>,
     new_aspect_fit_issues: Vec<CanvasAspectFitDiagnostic>,
     pub(crate) visual_subpass: bool,
+    script_viewport: Option<CanvasViewport>,
     pub(crate) standard: StandardControls,
     pub(crate) scrollbar_changes: Vec<CanvasScrollbarChange>,
     pub(crate) a11y_session: u64,
@@ -220,6 +222,7 @@ pub struct CanvasAspectFitDiagnostic {
 
 impl CanvasRuntime {
     pub fn begin_play(&mut self, world: &mut World) {
+        me_script::ScriptCanvasCoordinates::invalidate(world);
         self.reset_virtual_lists(world);
         self.reset_interaction();
         me_scene::SceneScriptHost::reset_canvas_drop_counts(world);
@@ -233,6 +236,14 @@ impl CanvasRuntime {
     }
 
     pub fn frame(&self) -> &CanvasFrame { &self.frame }
+
+    /// Withdraw the old script view before routing input or ticking a resized surface.
+    pub fn prepare_script_viewport(&mut self, world: &mut World, viewport: CanvasViewport) {
+        self.script_viewport = Some(viewport);
+        if self.frame.view().is_none_or(|view| view.viewport != viewport) {
+            me_script::ScriptCanvasCoordinates::invalidate(world);
+        }
+    }
 
     /// Supply the same extracted camera and target size used to render this frame.
     pub fn layout_frame(&mut self, world: &mut World, view: impl Into<CanvasView>) -> &CanvasFrame {
@@ -249,7 +260,7 @@ impl CanvasRuntime {
     /// Compatibility entry point. Canvas shaping is owned by the frame's font publication.
     pub fn layout_frame_with_text<'a>(&mut self, world: &mut World, view: impl Into<CanvasView>, _text: impl Into<Option<&'a mut me_ui::TextEngine>>) -> &CanvasFrame {
         let was_screen = self.frame.screen.take().is_some();
-        self.relayout_tracking_owners(world, view.into(), was_screen)
+        self.relayout_tracking_owners(world, view.into(), was_screen, true)
     }
 
     /// Rebuild the single interactive screen from the plan shared with rendering.
@@ -260,11 +271,25 @@ impl CanvasRuntime {
     }
 
     pub(crate) fn relayout(&mut self, world: &mut World, view: CanvasView) -> &CanvasFrame {
-        self.relayout_tracking_owners(world, view, self.frame.screen.is_some())
+        self.relayout_tracking_owners(world, view, self.frame.screen.is_some(), true)
     }
 
-    fn relayout_tracking_owners(&mut self, world: &mut World, view: CanvasView, track_owners: bool) -> &CanvasFrame {
-        let trigger_boundary = self.begin_trigger_layout(view);
+    pub(crate) fn refresh_sibling_order(&mut self, world: &mut World) -> bool {
+        if self.sibling_order_revision == me_script::canvas_sibling_order_revision(world) { return false; }
+        let Some(view) = self.frame.view() else { return false; };
+        // Publish geometry before the next sample. EventTrigger transitions run at its normal boundary.
+        self.relayout_tracking_owners(world, view, self.frame.screen.is_some(), false);
+        true
+    }
+
+    fn relayout_tracking_owners(&mut self, world: &mut World, view: CanvasView, track_owners: bool, route_triggers: bool) -> &CanvasFrame {
+        let publishes_coordinates = !self.visual_subpass && !self.frame.scene_ghost_layout
+            && view.id != 0 && view.id != crate::render_texture::AUX_CANVAS_VIEW && view.world_preview.is_none() && view.overlay_preview.is_none()
+            && self.script_viewport.is_none_or(|viewport| viewport == view.viewport);
+        if publishes_coordinates && self.frame.view().is_none_or(|old| old.id != view.id || old.viewport != view.viewport) {
+            me_script::ScriptCanvasCoordinates::invalidate(world);
+        }
+        let trigger_boundary = route_triggers && self.begin_trigger_layout(view);
         let old_id = self.frame.view().map_or(view.id, |old| old.id);
         if old_id != view.id {
             self.a11y_input_epoch += 1;
@@ -283,6 +308,7 @@ impl CanvasRuntime {
         let old_focus = self.focused_entity().and_then(|entity| self.frame.node(entity).map(|node| (entity, node.canvas)));
         self.dispatch_pending_script_values(world);
         let fonts_changed = self.frame.fonts.begin(world);
+        self.sibling_order_revision = me_script::canvas_sibling_order_revision(world);
         self.rebuild_virtual_frame(world, view);
         self.refresh_virtual_input(world);
         if !self.visual_subpass && view.viewport.is_valid() && view.world_preview.is_none() && view.overlay_preview.is_none() {
@@ -337,7 +363,9 @@ impl CanvasRuntime {
         if view.viewport.is_valid() {
             self.record_diagnostics(world, view.id);
         }
+        if publishes_coordinates { self.frame.publish_script_coordinates(world, view.viewport); }
         self.finish_trigger_boundary(world, trigger_boundary);
+        if trigger_boundary { self.refresh_sibling_order(world); }
         &self.frame
     }
 

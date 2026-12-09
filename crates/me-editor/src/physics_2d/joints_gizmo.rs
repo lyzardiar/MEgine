@@ -20,6 +20,8 @@ const SECTOR: [f32; 4] = [SOLID[0], SOLID[1], SOLID[2], 41.0 / 255.0];
 const ARC: [f32; 4] = [SOLID[0], SOLID[1], SOLID[2], 204.0 / 255.0];
 const NEEDLE: [f32; 4] = [1.0, 1.0, 1.0, 230.0 / 255.0];
 
+mod relative;
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Handle { A, B, Min, Max }
 
@@ -169,6 +171,7 @@ pub(crate) fn finish(state: &mut EditorState, app: &mut App, commit: bool) -> bo
 pub(crate) fn draw(tree: &mut UiTree, parent: UiNodeId, app: &mut App, state: &EditorState, [w, h]: [f32; 2]) {
     if !state.scene_is_2d || w <= 0.0 || h <= 0.0 { return; }
     let viewport = UiRect { x: 0.0, y: 0.0, width: w, height: h };
+    relative::draw(tree, parent, app, state, viewport);
     let mut pairs = Vec::new();
     if state.show_gizmos {
         pairs.extend(owners::<FixedJoint2D>(&mut app.world).into_iter().map(|e| (e, JointKind2D::Fixed)));
@@ -185,7 +188,7 @@ pub(crate) fn draw(tree: &mut UiTree, parent: UiNodeId, app: &mut App, state: &E
         let projecting = |point| screen(state, viewport, point);
         let a = projecting(g.world_anchor_a);
         let b = g.world_anchor_b.map(projecting);
-        let canvas = Overlay { parent, bounds: Vec2::new(w, h) };
+        let canvas = Overlay { parent, bounds: Vec2::new(w, h), transparent: false };
         let bone = if g.active { BONE } else { INACTIVE };
         let dash = !g.active;
         canvas.line(tree, "scene_view::joint_bone", projecting(g.center_a), a, 1.5, bone, dash);
@@ -228,7 +231,7 @@ fn owners<T: me_ecs::Component>(world: &mut World) -> Vec<Entity> {
     world.query_filtered::<Entity, me_ecs::With<T>>().iter(world).collect()
 }
 
-struct Overlay { parent: UiNodeId, bounds: Vec2 }
+struct Overlay { parent: UiNodeId, bounds: Vec2, transparent: bool }
 
 impl Overlay {
     fn rect(&self, tree: &mut UiTree, id: &str, pos: Vec2, size: Vec2, color: [f32; 4]) {
@@ -236,7 +239,7 @@ impl Overlay {
         let size = (pos + size).min(self.bounds) - min;
         if !pos.is_finite() || size.min_element() <= 0.0 { return; }
         let node = tree.spawn(id, WidgetKind::Panel, UiStyle { absolute_pos: Some(min.to_array()), width: Some(size.x), height: Some(size.y),
-            overlay: true, fill_color: color, corner_radius: 0.0, ..Default::default() });
+            overlay: true, hit_test_transparent: self.transparent, fill_color: color, corner_radius: 0.0, ..Default::default() });
         tree.add_child(self.parent, node);
     }
 
