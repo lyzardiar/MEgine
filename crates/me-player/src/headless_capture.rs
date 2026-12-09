@@ -309,6 +309,9 @@ pub(crate) fn capture(app: &mut App, project: &Path, scene: Option<&Path>, legac
             }
             presentation::report_particles(app, fixed_steps);
             println!("me-player headless capture OK -> {} ({width}x{height}, draws={}, mean_luma={:.3})", path.display(), stats.draw_count, stats.mean_luma);
+            let events = app.world.get_resource::<me_physics::PhysicsEvents2D>();
+            println!("Player frame evidence: fixed_steps={fixed_steps} world_batches={} world_quads={} collisions={} triggers={}",
+                stats.frame_2d.world.batches, stats.frame_2d.world.quads, events.map_or(0, |e| e.collisions.len()), events.map_or(0, |e| e.triggers.len()));
             if report_platformer {
                 let probes = platformer_capture::pixel_probes(app, &rgba, [width, height], gpu.device.limits().max_texture_dimension_2d);
                 render_evidence = Some((stats, probes));

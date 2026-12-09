@@ -50,6 +50,11 @@ fn set_focus(state: &mut EditorState, id: &str) {
     state.animator2d.blend.reveal.set(true);
 }
 
+pub(crate) fn clear_focus(state: &mut EditorState) {
+    state.animator2d.blend.focus = None;
+    state.animator2d.blend.reveal.set(false);
+}
+
 pub(crate) fn reset(state: &mut EditorState) {
     if state.numeric_field.as_deref().is_some_and(|id| id.starts_with("Input_AnimBt") || id.starts_with("Input_AnimSSM")) {
         state.numeric_field = None;
@@ -508,7 +513,8 @@ pub(crate) fn escape(state: &mut EditorState) -> bool {
 }
 
 pub(crate) fn navigate(state: &mut EditorState, app: &mut App, code: KeyCode, shift: bool) -> bool {
-    if state.is_playing || state.focus_panel != FocusPanel::Animator { return false; }
+    if state.focus_panel != FocusPanel::Animator { return false; }
+    if state.is_playing && (state.animator2d.active.is_none() || state.focused_input != FocusedInput::None) { return false; }
     if state.open_menu == OpenMenu::CanvasPicker && let Some(anchor) = state.canvas_picker.clone().filter(|id| id.starts_with("AnimBt")) {
         return picker_key(state, app, &anchor, code, shift);
     }

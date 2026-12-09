@@ -21,6 +21,11 @@ pub(super) fn release_link(source: LinkSource, start_cursor: [f32; 2], [x, y]: [
 
 impl EditorInputController {
     pub(super) fn press_graph(&mut self, name: &str, button: MouseButton, dbl: bool, state: &mut EditorState, app: &mut App) -> bool {
+        if name == "AnimatorCanvas" || name.starts_with("AnimSSMEdge_") || name.starts_with("AnimSSMGroup_")
+            || name.starts_with("AnimSSMPort_") || name.starts_with("AnimNode_") || name.starts_with("AnimState_") {
+            state.focus_panel = FocusPanel::Animator;
+            crate::inspector_anim2d::blend::clear_focus(state);
+        }
         if button == MouseButton::Left && !state.is_playing && let Some(id) = name.strip_prefix("AnimSSMPort_") {
             let source = match id {
                 "Entry" => Some(LinkSource::Entry),
