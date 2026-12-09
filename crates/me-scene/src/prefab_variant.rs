@@ -196,7 +196,9 @@ fn apply_field(record: &mut EntityRecord, key: &PrefabFieldId, value: Option<&Pr
         let mut outside = None;
         map_references(record, |reference, id, missing| {
             let selected = reference == key.as_str() || key.is_variant_presence() && reference.strip_prefix(key.as_str()).is_some_and(|suffix| suffix.starts_with('.'));
-            let allowed = if missing { matches!(reference, crate::format::lod_group::LEVELS | crate::format::composite_2d::GROUP_FIELD) } else { ids.contains(&id) };
+            let allowed = if missing {
+                matches!(reference, crate::format::lod_group::LEVELS | crate::format::composite_2d::GROUP_FIELD | crate::format::relative_joint_2d::BINDING_FIELD)
+            } else { ids.contains(&id) };
             if selected && !allowed { outside = Some(id); }
             Some((id, missing))
         });
@@ -233,6 +235,9 @@ fn validate_dormant_reference(key: &PrefabFieldId, value: &PrefabFieldValue, ids
         },
         "camera_follow_2d.target" => match value.decode()? {
             SceneEntityBinding::Entity(id) => Some((id, false)), SceneEntityBinding::Missing(id) => Some((id, true)), _ => None,
+        },
+        crate::format::relative_joint_2d::BINDING_FIELD => match value.decode()? {
+            crate::SerializedRelativeBodyBinding2D::Entity(id) => Some((id, false)), _ => None,
         },
         key if crate::particle_references::is_slot(key) => value.decode::<Option<me_vfx::ParticleSubEmitterSlot2D>>()?.map(|slot| {
             (slot.target.record_id(), matches!(slot.target, me_vfx::ParticleSubEmitterTarget2D::Missing(_)))

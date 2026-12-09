@@ -191,7 +191,7 @@ macro_rules! archived_scene {
                     ui_drag_source: $source,
                     ui_drop_zone: $zone,
                     navmesh_surface_3d: None,
-                    nav_agent_3d: None, ui_event_trigger: None, surface_effector_2d: None, ui_raw_image: None,
+                    nav_agent_3d: None, ui_event_trigger: None, surface_effector_2d: None, ui_raw_image: None, relative_joint_2d: None,
                 }
             }
         }

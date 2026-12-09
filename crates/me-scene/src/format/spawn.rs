@@ -59,7 +59,7 @@ pub(crate) fn spawn_prepared_records(
     let has_ik = records.iter().any(|rec| rec.sprite_ik_2d.is_some());
     if has_ik { crate::record_keys::assign_document_ids(world); }
     if external_targets.is_some_and(|targets| targets.values().any(|&entity| world.get::<LocalTransform>(entity).is_none()))
-        && (has_ik || records.iter().any(|rec| rec.fixed_joint_2d.is_some() || rec.hinge_joint_2d.is_some() || joints_3d::has_joint(rec)))
+        && (has_ik || records.iter().any(|rec| rec.fixed_joint_2d.is_some() || rec.hinge_joint_2d.is_some() || rec.relative_joint_2d.is_some() || joints_3d::has_joint(rec)))
     {
         authored_targets.extend(world.query_filtered::<(Entity, &SceneRecordId), With<LocalTransform>>()
             .iter(world).map(|(entity, id)| (id.0, entity)));
