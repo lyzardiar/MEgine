@@ -541,8 +541,18 @@ fn map_glyph_to_paint(glyph: &mut TextQuadInstance, layout: CanvasTextLayout, ge
     glyph.bounds = [x, y, paint.width, paint.height];
 }
 
-fn append_ancestor_clips(frame: &CanvasFrame, node: &CanvasNode, clips: &mut Vec<OrientedClip>) -> bool {
+fn append_ancestor_clips(frame: &CanvasFrame, node: &CanvasNode, clips: &mut Vec<OrientedClip>, mut target: Option<&mut UiRect>) -> bool {
+    let screen = frame.roots[node.root_index].projection.screen;
     for clip in frame.clips().chain(node.clip_chain) {
+        if let Some((rect, screen)) = clip.target_rect.zip(screen) {
+            if let Some(target) = target.as_deref_mut() {
+                let Some(visible) = intersect_rect(*target, rect) else { return false; };
+                *target = visible;
+            } else {
+                clips.push(OrientedClip::new(xywh(rect), screen.target_from_plane()));
+            }
+            continue;
+        }
         let Some(inv) = clip.plane_to_local else { return false; };
         let size = clip.rect.size();
         clips.push(OrientedClip::new([clip.rect.min[0], clip.rect.min[1], size.x, size.y], mat4_from_2d(inv)));

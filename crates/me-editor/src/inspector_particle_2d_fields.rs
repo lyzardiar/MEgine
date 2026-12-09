@@ -3,10 +3,47 @@
 use super::{Curve, Issue, flipbook_actions::{CYCLES, EDIT_MODE, FPS, START}, settings};
 use crate::state::{EditorState, FocusPanel, FocusedInput};
 use me_app::App;
-use me_vfx::{FlipbookStartPhase2D as Phase, ParticleFlipbookMode2D as Mode, ParticleSeed, ParticleShape, ParticleSystem2D};
+use me_vfx::{FlipbookStartPhase2D as Phase, ParticleFlipbookMode2D as Mode, ParticleRingBuffer2D, ParticleSeed, ParticleShape, ParticleSystem2D};
 use std::collections::BTreeMap;
 
 pub(super) const PREFIX: &str = "Particle2DField_";
+pub(super) const LOOP_RANGE: [&str; 2] = ["ring_buffer.start", "ring_buffer.end"];
+pub(super) const LOOP_ERROR: &str = "Enter finite values with 0 ≤ Start < End ≤ 1.";
+
+#[derive(Default)]
+pub(super) struct LoopDraft {
+    values: [Option<String>; 2],
+    pub(super) invalid: [bool; 2],
+}
+
+pub(super) fn loop_field(field: &str) -> Option<usize> { LOOP_RANGE.iter().position(|&candidate| candidate == field) }
+
+pub(super) fn cancel_loop(state: &mut EditorState) {
+    if current(state).and_then(loop_field).is_some() { blur(state); }
+    state.particle_inspector.loop_draft = LoopDraft::default();
+}
+
+fn finish_loop(state: &mut EditorState, app: &mut App, enter: bool) {
+    let Some(mut candidate) = settings(state, app).filter(|_| super::editable(state, app)).cloned() else { cancel_loop(state); return; };
+    let ParticleRingBuffer2D::LoopUntilReplaced { start, end } = candidate.ring_buffer else { cancel_loop(state); return; };
+    let values = &mut state.particle_inspector.loop_draft.values;
+    let [start, end] = [start, end].map(|value| value.to_string());
+    let parse = |value: &str| value.trim().parse::<f32>().ok().filter(|value| value.is_finite() && (0.0..=1.0).contains(value));
+    let [start, end] = [parse(values[0].as_deref().unwrap_or(&start)), parse(values[1].as_deref().unwrap_or(&end))];
+    match (start, end) {
+        (Some(start), Some(end)) if start < end => {
+            candidate.ring_buffer = ParticleRingBuffer2D::LoopUntilReplaced { start, end };
+            cancel_loop(state);
+            let result = super::apply_fields(state, app, candidate, "Edit Particle Loop Range");
+            super::show_result(state, result);
+        }
+        (start, end) => {
+            let order_invalid = start.is_some() && end.is_some();
+            state.particle_inspector.loop_draft.invalid = [start.is_none() || order_invalid, end.is_none() || order_invalid];
+            if !enter { blur(state); }
+        }
+    }
+}
 
 pub(super) struct NumericScrub { x: f32, initial: f32, min: f32, max: f32, moved: bool }
 
@@ -52,6 +89,7 @@ fn group(field: &str) -> &str {
     if field.starts_with("bursts[") { return field.split_once('.').map_or(field, |(group, _)| group); }
     if field.starts_with("key.") { return "key"; }
     if field.starts_with("shape.") { return "shape"; }
+    if loop_field(field).is_some() { return "ring_buffer"; }
     field.split_once('[').map_or(field, |(group, _)| group)
 }
 
@@ -66,7 +104,8 @@ pub(crate) fn same_group(state: &EditorState, name: &str) -> bool {
 
 fn store_current(state: &mut EditorState) {
     if let Some(field) = current(state).map(str::to_owned) {
-        state.particle_inspector.text.values.insert(field, state.numeric_draft.clone());
+        if let Some(index) = loop_field(&field) { state.particle_inspector.loop_draft.values[index] = Some(state.numeric_draft.clone()); }
+        else { state.particle_inspector.text.values.insert(field, state.numeric_draft.clone()); }
     }
 }
 
@@ -78,20 +117,21 @@ pub(super) fn begin(field: &str, state: &mut EditorState, app: &App) {
     } else { settings(state, app).and_then(|value| read(value, field)) };
     let Some(value) = value else { return; };
     store_current(state);
+    state.numeric_draft = display(state, field, &value).to_owned();
     state.focused_input = FocusedInput::InspectorCanvas;
     state.focus_panel = FocusPanel::Inspector;
     state.numeric_field = Some(format!("{PREFIX}{field}"));
-    state.numeric_draft = state.particle_inspector.text.values.get(field).cloned().unwrap_or(value);
     state.canvas_replace_draft = true;
     state.ime_preedit.clear();
 }
 
 pub(super) fn display<'a>(state: &'a EditorState, field: &str, value: &'a str) -> &'a str {
     if current(state) == Some(field) { &state.numeric_draft }
+    else if let Some(index) = loop_field(field) { state.particle_inspector.loop_draft.values[index].as_deref().unwrap_or(value) }
     else { state.particle_inspector.text.values.get(field).map_or(value, String::as_str) }
 }
 
-pub(super) fn cancel(state: &mut EditorState) {
+fn blur(state: &mut EditorState) {
     if current(state).is_some() {
         state.numeric_field = None;
         state.focused_input = FocusedInput::None;
@@ -99,12 +139,17 @@ pub(super) fn cancel(state: &mut EditorState) {
         state.ime_preedit.clear();
         state.canvas_replace_draft = false;
     }
+}
+
+pub(super) fn cancel(state: &mut EditorState) {
+    blur(state);
     state.particle_inspector.text = Draft::default();
 }
 
 pub(crate) fn finish(state: &mut EditorState, app: &mut App, enter: bool) -> bool {
     let Some(field) = current(state).map(str::to_owned) else { return false; };
     store_current(state);
+    if loop_field(&field).is_some() { finish_loop(state, app, enter); return true; }
     let values = &state.particle_inspector.text.values;
     let result = if state.is_playing { Ok(()) }
     else if field.starts_with("key.") {
@@ -158,6 +203,10 @@ fn indexed(field: &str) -> Option<(&str, usize, &str)> {
 }
 
 fn read(value: &ParticleSystem2D, field: &str) -> Option<String> {
+    if let Some(index) = loop_field(field) {
+        let ParticleRingBuffer2D::LoopUntilReplaced { start, end } = value.ring_buffer else { return None; };
+        return Some([start, end][index].to_string());
+    }
     match field {
         "noise.strength" => return Some(value.noise.strength.to_string()),
         "noise.frequency" => return Some(value.noise.frequency.to_string()),

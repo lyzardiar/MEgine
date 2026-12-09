@@ -131,7 +131,7 @@ impl From<ParticleV14> for ParticleSystem2D {
             seed, simulation_space, sprite_guid: old.sprite_guid, sprite_path: old.sprite_path, sprite_slice_id: old.sprite_slice_id,
             sorting_layer: old.sorting_layer, order_in_layer: old.order_in_layer, sort_mode, blend_mode, light_mode: ParticleLightMode2D::Unlit,
             flipbook: Default::default(), collision: Default::default(),
-            trigger_only: false, sub_emitters: Default::default(), noise: Default::default(),
+            trigger_only: false, sub_emitters: Default::default(), noise: Default::default(), ring_buffer: Default::default(),
         }
     }
 }
@@ -205,7 +205,7 @@ impl From<EntityV14> for EntityRecord {
             ui_mask: None,
             sprite_mask_2d: None,
             ui_text_links: None, localized_text: None, camera_target_texture: None, ui_drag_source: None, ui_drop_zone: None, ui_virtual_list: None,
-            sprite_ik_2d: None, navmesh_surface_3d: None, nav_agent_3d: None, ui_event_trigger: None, surface_effector_2d: None, ui_raw_image: None,
+            sprite_ik_2d: None, navmesh_surface_3d: None, nav_agent_3d: None, ui_event_trigger: None, surface_effector_2d: None, ui_raw_image: None, constant_force_2d: None,
             camera_stack_2d: None,
             fixed_joint_2d: None,
             hinge_joint_2d: None,

@@ -67,6 +67,7 @@ pub mod tilemap_physics;
 pub mod rigidbody_2d_interpolation_probe;
 pub mod area_force_2d_probe;
 pub mod surface_effector_2d_probe;
+pub mod constant_force_2d_probe;
 pub mod sprite_swap_replay;
 pub mod box_cast_2d_probe;
 pub mod capsule_cast_2d_probe;
