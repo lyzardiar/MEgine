@@ -51,3 +51,27 @@ Get-FileHash tmp/docs-artifacts/task_2ee1321f/nav-ui-recheck.log -Algorithm SHA2
 ```
 
 本轮执行 Git 与清单核验。新增抓帧 0 张，业务源码零改动。
+
+## 3851378 共享 Release 返工签收
+
+复用 `task_a7e31425` 的 Windows x64 MSVC Release / default 候选 `3851378f1623c75d52cd8a6b7d3da5b70777a00b`。上节的候选缺口是历史记录。既有判定继续绑定 `1d977e1` 与 `b92cd5b`，本节收口 NVU-07、09、12 的指定返工范围。
+
+- `git merge-base --is-ancestor c90ec36 3851378` 与 `git merge-base --is-ancestor 7f3a96f1 3851378` 均退出 0。`git rev-parse '3851378^{tree}'` 返回 `04415a486b439dc922e0bfb37aacaedf3305509e`，与清单一致。
+- 主工作区 `tmp/shared-release-candidates/3851378/candidate.json` SHA-256 为 `f1afeea552b58e3c6d18f51c9eeb9c91d35e59f7e3d7e8484aa44ac81e35dd62`。Editor SHA-256 为 `d4a151d0b4e568e874c077563dfbc184cf47676873762354e4b229fadcbb2f17`。
+- 下表路径相对于主工作区 `tmp/docs-artifacts/task_a7e31425/3851378/`。`nav.log` SHA-256 为 `fe480ff55c06e0cc0df32ddcc5902bc98eba650fa96a9940a8355b1b94f77b94`。本轮用 `Get-FileHash` 核对清单、Editor、日志和三张原帧，用 `python -B -` 与 Pillow 完整解码三帧，均退出 0。三帧均为 880×640 RGBA。候选 `crates/me-editor/src/headless_nav3d/narrow.rs` 的布局探针断言 Scene 宽 372 px，日志记录三帧的实测矩形均为 `(304,177,372,439)` px。
+
+| 项目 | 判定与原帧证据 |
+| --- | --- |
+| NVU-07 | **目标岛通过。** `feedback.rs` 与回放日志确认 N2-B #2→#1、N3-B2 #1→#0、N4-A #1→#2。三组结果卡显示对应目标岛，严格模式均不可达、零折点，红色阻断虚线探针通过。`nav/nvu-07-target-island.png` 完成解码和指纹核验，SHA-256 `179939e5070d887e5f482d742ac41d604b87f86d86a77470287a5b92c2537940`。 |
+| NVU-09 | **提示位置通过。** 抽检画面确认琥珀色 Out of Date 与 Rebake 同处 Scene 右下控制条，并位于 Mesh、Islands、Path 左侧。回放确认点击命中，重烘恢复 Ready 与四岛，GUID 及 sidecar 字节不变。`nav/nvu-09-stale-scene.png` SHA-256 `60874fa54f576ad20092f0a34a1893d10b67f1dcc858eb66434a76ab4c59474d`。 |
+| NVU-12 | **200 px 整窗文字、滚动与 Backspace 通过。** 三页签和 Inspector 的 Surface、Agent 组件合计检查 68 个控件与 140 个文本标签。布局与事件探针校验文字边界、控件尺寸、滚动后可见及命中。抽检 Preview 可见页签、单列操作与 XYZ 三行，Start X 保持焦点并显示 `-45.800`。回放记录滚动 33 px 后命中 Start X，隔离 Q/W/E/R/T/F/Delete/Backspace，且 Backspace 先清空选区，再将 `-45.8000` 删为 `-45.800`。`nav/nvu-12-narrow-panel.png` SHA-256 `f9d095c994a50a465a2708760b9e4d317d2768b134c2106151f9b561db2f141d`。 |
+
+上游在候选源码根目录执行下列命令，构建和 Vulkan 无头回放均退出 0。复跑时使用独立输出目录。
+
+```powershell
+$r = 'G:/work/github/MEgine'
+& "$r/tmp/shared-release-candidates/3851378/me-editor.exe" --nographics --verify-static-navmesh-3d tmp/docs-artifacts/task_2ee1321f/nav-ui-recheck --nav-ui-only --nav-ui-frames
+$LASTEXITCODE
+```
+
+本轮抽检 NVU-09、12 各一张降采样 JPEG，衍生图位于隔离工作树 `tmp/docs-artifacts/task_2ee1321f/3851378/`。复用共享回放，无新增构建或批次运行。三项指定返工均已核验，原表记录的历史覆盖范围仍适用于对应候选。
