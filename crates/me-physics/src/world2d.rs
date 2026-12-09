@@ -9,6 +9,7 @@ use crate::{
 pub use crate::components2d::{Collider2D, ColliderShape2D, RigidBody2D};
 use me_base::{Mat4, Vec2};
 use me_ecs::{Entity, HierarchyOrder, LocalTransform, Or, ParentEntity, Resource, With, World, bevy_ecs};
+use rapier2d::glamx::glam::DVec2;
 use rapier2d::prelude::*;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
@@ -24,6 +25,8 @@ pub(crate) mod edge;
 mod joints;
 mod one_way;
 pub(crate) mod polygon;
+#[cfg(test)]
+mod point_velocity_tests;
 mod report;
 mod relative_joint;
 mod step;
@@ -49,6 +52,14 @@ struct BodyBinding {
     observed_pose: Pose,
     frozen: Option<FrozenBody>,
     display: BodyDisplayHistory,
+    point_velocity: Option<BodyPointVelocity2D>,
+}
+
+struct BodyPointVelocity2D {
+    pose: Pose,
+    local_center: Vec2,
+    linear: Vec2,
+    angular: f32,
 }
 
 #[derive(Clone, Copy)]
@@ -187,6 +198,38 @@ impl PhysicsWorld2D {
     pub fn body_velocity(&self, entity: Entity) -> Option<Vec2> {
         let body = self.rigid_body_set.get(self.body_handle(entity)?)?;
         body.is_dynamic().then(|| body.linvel())
+    }
+
+    /// Read world-space point velocity from the last completed physics publication.
+    /// Local points are relative to the body's unscaled physics origin.
+    pub fn body_point_velocity(&self, entity: Entity, point: Vec2, local: bool) -> Option<Vec2> {
+        if !point.is_finite() { return None; }
+        let sample = self.entity_to_body.get(&entity)?.point_velocity.as_ref()?;
+        if sample.angular == 0.0 { return sample.linear.is_finite().then_some(sample.linear); }
+        let axis = (sample.pose.rotation * Vec2::X).as_dvec2();
+        let rotate = |point: DVec2| axis * point.x + axis.perp() * point.y;
+        let point = point.as_dvec2();
+        let center = sample.local_center.as_dvec2();
+        let radius = if local {
+            rotate(point - center)
+        } else {
+            (point - sample.pose.translation.as_dvec2()) - rotate(center)
+        };
+        let velocity = (sample.linear.as_dvec2() + radius.perp() * f64::from(sample.angular)).as_vec2();
+        velocity.is_finite().then_some(velocity)
+    }
+
+    fn publish_point_velocities(&mut self) {
+        for binding in self.entity_to_body.values_mut() {
+            let body = &self.rigid_body_set[binding.handle];
+            let moving = !body.is_fixed() && (!body.is_dynamic() || (!body.is_sleeping() && binding.frozen.is_none()));
+            binding.point_velocity = Some(BodyPointVelocity2D {
+                pose: *body.position(),
+                local_center: body.local_center_of_mass(),
+                linear: if moving { body.linvel() } else { Vec2::ZERO },
+                angular: if moving && !(body.is_dynamic() && binding.config.lock_rotation) { body.angvel() } else { 0.0 },
+            });
+        }
     }
 
     /// Read the Rapier sleep state of a registered dynamic body.
@@ -372,7 +415,7 @@ impl PhysicsWorld2D {
             }
         }
         let handle = self.rigid_body_set.insert(body);
-        self.entity_to_body.insert(entity, BodyBinding { handle, config, observed_pose: frame.pose, frozen: None, display: BodyDisplayHistory::default() });
+        self.entity_to_body.insert(entity, BodyBinding { handle, config, observed_pose: frame.pose, frozen: None, display: BodyDisplayHistory::default(), point_velocity: None });
         self.body_to_entity.insert(handle, entity);
         Some(handle)
     }

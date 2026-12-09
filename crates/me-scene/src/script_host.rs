@@ -20,6 +20,8 @@ mod joints_3d;
 mod virtual_list;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod audio_tests;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod point_velocity_tests;
 
 pub struct SceneScriptHost;
 
@@ -335,6 +337,12 @@ impl ScriptHostAdapter for SceneScriptHost {
         let physics = world.get_resource::<PhysicsWorld2D>()?;
         let velocity = physics.body_velocity(entity).map_or(body.linear_velocity, |velocity| velocity.to_array());
         Some(ScriptBodyMotion2D { velocity, grounded: physics.body_grounded(entity) })
+    }
+
+    fn get_body_point_velocity_2d(&self, world: &World, entity: Entity, point: [f32; 2], local: bool) -> Option<[f32; 2]> {
+        world.get_entity(entity).ok()?;
+        let physics = world.get_resource::<PhysicsWorld2D>()?;
+        Some(physics.body_point_velocity(entity, Vec2::from_array(point), local)?.to_array())
     }
 
     fn get_fixed_joint_2d(&self, world: &World, entity: Entity) -> Option<ScriptFixedJoint2D> {
