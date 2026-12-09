@@ -12,7 +12,7 @@
 - `npm run check:asset-meta` 退出 0，检查 153 项，缺失和错误各 0。场景及脚本的 sidecar 随资产提交。
 - 暂存 Rust 文件用 `rustfmt --edition 2024 --config skip_children=true --emit stdout` 解析，退出 0。Node 用替代的原生返回值验证生产 JS 包装层的 `ctx` 与 `ME` 参数转发、空数组和深冻结，退出 0。
 - `cargo test -q -p me-physics --lib capsule_cast2d:: --message-format=short` 首轮退出 101，测试夹具读取了私有固定步字段，见 `tmp/docs-artifacts/task_a6f1f431/physics-first.log`。修正为读取公开快照，重跑日志为 `tmp/docs-artifacts/task_a6f1f431/physics.log`。
-- `cargo test -q -p me-scene --lib capsule_ --message-format=short -- --nocapture` 待受管队列执行，日志 `tmp/docs-artifacts/task_a6f1f431/scene.log`。
+- `cargo test -q -p me-scene --lib capsule_ --message-format=short -- --nocapture` 首轮退出 101，修正 QuickJS 桥中重复包装的回调实体参数。首轮日志为 `tmp/docs-artifacts/task_a6f1f431/scene-first.log`，重跑日志为 `tmp/docs-artifacts/task_a6f1f431/scene.log`。
 
 ## 批次验证
 
