@@ -266,6 +266,10 @@ export type VirtualRowControl = VirtualRowSnapshot & Readonly<{ controlEntity: E
 export type VirtualRowClick = VirtualRowControl & Readonly<{ clickCount: number }>;
 export type VirtualRowValueChanged = VirtualRowControl & Readonly<{ value: boolean | number | string; optionText?: string }>;
 
+export type CanvasLayoutRect = readonly [minX: number, minY: number, width: number, height: number];
+export type CanvasLayoutRects = Readonly<{ local: CanvasLayoutRect; parent: CanvasLayoutRect }>;
+export type CanvasLayoutFlushResult = "fresh" | "unchanged" | "unavailable" | "reentrant" | "failed";
+
 export interface ScriptHostApi {
   resizeRenderTexture(rt: string | ScriptAssetRef | EntityId, width: number, height: number): void;
   getRenderTextureSize(rt?: string | ScriptAssetRef | EntityId): readonly [number, number] | null;
@@ -286,6 +290,10 @@ export interface ScriptHostApi {
   };
   /** Query during a callback. Direction is normalized and toi is measured in world units. By default only solid targets are included. */
   raycast3D(origin: Readonly<ScriptVec3>, direction: Readonly<ScriptVec3>, maxDistance: number, options?: ScriptRayOptions3D): ScriptRayHit3D | null;
+  /** Refresh the main Game view's Canvas geometry for this callback, including staged setText writes. */
+  forceUpdateCanvases(): CanvasLayoutFlushResult;
+  /** Read the target's pivot-local and parent-local layout rectangles in Y-up Canvas units. */
+  getCanvasLayoutRect(target: EntityId): CanvasLayoutRects | null;
   /** Convert a physical Game-view point to the target pivot's Y-up layout coordinates. */
   screenPointToLocalPointInRectangle(target: EntityId, screenPoint: readonly [number, number]): readonly [number, number] | null;
   /** Test the target's layout rectangle at a physical Game-view point. */

@@ -16,7 +16,7 @@ use me_ui::rect_layout::{CanvasRect, intersect_rect};
 use me_ui::scroll_math::padded_mask_rect;
 
 impl CanvasFrame {
-    pub(super) fn append_root(&mut self, world: &World, hierarchy: &CanvasHierarchy, view: CanvasView, root_index: usize, scrolls: &ScrollBindings, scrollbars: &ScrollbarBindings, slider_rects: &std::collections::HashMap<Entity, RectTransform>) {
+    pub(super) fn append_root(&mut self, world: &World, hierarchy: &CanvasHierarchy, view: CanvasView, root_index: usize, scrolls: &ScrollBindings, scrollbars: &ScrollbarBindings, slider_rects: &std::collections::HashMap<Entity, RectTransform>, preview: bool) {
         let root = self.roots[root_index];
         let authored = *world.get::<UiCanvas>(root.entity).unwrap();
         let overlay = root.mode == CanvasRenderMode::ScreenSpaceOverlay;
@@ -138,7 +138,7 @@ impl CanvasFrame {
                     effective_group, button, receiver_interactable, receiver_accepts_pointer, input,
                     authored_preferred: authored_rect.map_or([0.0; 2], authored_preferred_size),
                 };
-                if !self.scene_ghost_layout && !node.clipped_out && let Some(mask) = world.get::<UiMask>(entity).filter(|mask| mask.enabled) {
+                if !preview && !self.scene_ghost_layout && !node.clipped_out && let Some(mask) = world.get::<UiMask>(entity).filter(|mask| mask.enabled) {
                     if !mask.alpha_cutoff.is_finite() {
                         self.report(world, view.id, root.entity, entity, authored, CanvasIssue::InvalidMaskCutoff);
                     }
@@ -157,7 +157,7 @@ impl CanvasFrame {
                         }
                     }
                 }
-                if !self.scene_ghost_layout && let Some(image) = image {
+                if !preview && !self.scene_ghost_layout && let Some(image) = image {
                     self.build_image_alpha_hit(world, view.id, &node, image);
                 }
                 self.node_indices.insert(entity, self.nodes.len());

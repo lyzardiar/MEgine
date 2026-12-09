@@ -51,9 +51,9 @@ pub(crate) struct ScrollbarBindings {
 impl ScrollbarBindings {
     pub fn is_receiver(&self, entity: Entity) -> bool { self.bars.get(&entity).is_some_and(|binding| !binding.conflicting_control) }
 
-    pub fn collect(world: &mut World) -> Self {
+    pub fn collect(world: &World) -> Self {
         let mut bindings = Self::default();
-        let mut query = world.query::<(Entity, &UiScrollbar)>();
+        let Some(mut query) = world.try_query::<(Entity, &UiScrollbar)>() else { return bindings; };
         for (entity, bar) in query.iter(world) {
             let handle = CanvasBindingSlot::ScrollbarHandle.resolve(world, entity);
             let target = resolve_scrollbar_scroll_rect(world, entity);

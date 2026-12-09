@@ -219,6 +219,7 @@ pub fn apply_pending_with(
         }
         Change::Load { scene, animations, entry, active } => {
             teardown(world, SceneChangeKind::AdditiveLoad, &project, None);
+            me_script::ScriptCanvasCoordinates::invalidate(world);
             let generation = instances::next_generation(world);
             let entities = scene.append(world, generation);
             world.get_non_send_mut::<RuntimeScenes>().expect("scene switch requires an active runtime").additive = Some(AdditiveScene { entry, generation });
@@ -234,6 +235,7 @@ pub fn apply_pending_with(
             me_script::destroy_scene_entities(world, &entities);
             teardown(world, SceneChangeKind::AdditiveUnload, &project, None);
             finish_unload(world, &entities);
+            me_script::ScriptCanvasCoordinates::invalidate(world);
             (SceneChangeKind::AdditiveUnload, None)
         }
     };
