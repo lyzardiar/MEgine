@@ -9,7 +9,14 @@
   ],
   "scene_route": {
     "case": "opaque",
-    "frame": 0
+    "scene": "assets/scenes/opaque-scene-preview.mscene.ron",
+    "frame": 0,
+    "game_camera_half_height": 0.48,
+    "canvas_top_left_world": [
+      -1,
+      0.5
+    ],
+    "canvas_pixels_per_world_unit": 96
   },
   "inspector": {
     "ids": [
