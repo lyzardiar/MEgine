@@ -1,19 +1,21 @@
-//! Whole-window Navigation and Inspector replay without a display or GPU.
+//! Whole-window Navigation and Inspector replay with optional offscreen frames.
 
-use super::{Editor, Result, SCENE, SIDE, feedback, reports, require};
+use super::{Editor, Result, SCENE, SIDE, feedback, reports, require, views::WindowCapture};
 use crate::{controls::EditorInputController, controls_ctx::hover_name, keyboard::EditorKeyInput, nav_panel::Tab, workspace::find_rect};
 use me_scene::{NavMeshAssetStatus3D as Asset, NavPathStatus3D as Status};
 use me_ui::{DockNode, DockTab, SplitAxis, UiNodeId, UiRect, UiTree, WidgetKind};
 use std::fs;
 use winit::{event::MouseScrollDelta, keyboard::KeyCode};
 
-const WIDTH: f32 = 880.0;
-const HEIGHT: f32 = 640.0;
+pub(super) const WINDOW_SIZE: [u32; 2] = [880, 640];
+const WIDTH: f32 = WINDOW_SIZE[0] as f32;
+const HEIGHT: f32 = WINDOW_SIZE[1] as f32;
 const COLUMN: f32 = 200.0;
 
-pub(super) fn verify(editor: &mut Editor) -> Result {
+pub(super) fn verify(editor: &mut Editor, mut capture: Option<WindowCapture<'_>>) -> Result {
     expect_paths(editor, &["n3-b2", "n4-a"])?;
-    window(editor)?;
+    if let Some(capture) = &mut capture { target_island_frame(editor, capture)?; }
+    window(editor, capture.as_mut())?;
     let project = editor.state.project_root.clone();
     let metadata = fs::read(project.join(SIDE))?;
     let scene_path = project.join(SCENE);
@@ -24,7 +26,7 @@ pub(super) fn verify(editor: &mut Editor) -> Result {
     dock(editor, false);
     require(editor.registry().status == Asset::StaleGeometry, "sealed door must mark the mesh stale")?;
     let tree = layout(editor);
-    let viewport = rect(&tree, "scene_view")?;
+    let viewport = scene_rect(&tree)?;
     let bar = rect(&tree, "NavSceneOverlayBar")?;
     require((right(viewport) - right(bar) - 8.0).abs() < 0.1 && (bottom(viewport) - bottom(bar) - 8.0).abs() < 0.1,
         format!("stale overlay is not in the Scene lower right: {bar:?} within {viewport:?}"))?;
@@ -43,12 +45,17 @@ pub(super) fn verify(editor: &mut Editor) -> Result {
     let [x, y] = center(button);
     let command = hover_name(&tree, x, y);
     require(command == "NavSceneQuickRebakeBtn", format!("Rebake center hits {command:?}"))?;
+    if let Some(capture) = &mut capture {
+        frame_station(editor, [-18., 0., -4.], 18.0);
+        let tree = layout(editor);
+        capture.save(editor, &tree, scene_rect(&tree)?, "nvu-09-stale-scene.png")?;
+    }
     editor.command(&command)?;
     require(editor.registry().status == Asset::Ready && editor.registry().active_guid == Some(super::GUID)
         && editor.registry().loaded_mesh.as_ref().is_some_and(|mesh| mesh.baked().island_count == 4)
         && fs::read(project.join(SIDE))? == metadata, "Scene Rebake must restore Ready, retain GUID/sidecar bytes, and bake four islands")?;
     require(find_rect(&layout(editor), "NavSceneQuickRebakeBtn").is_none(), "stale action remained after Rebake")?;
-    println!("NVU-09 · lower-right badge and Rebake before three toggles · Ready · four islands · GUID and sidecar unchanged");
+    println!("NVU-09 · 880×640 Scene {viewport:?} · lower-right badge and Rebake before three toggles · Ready · four islands · GUID and sidecar unchanged");
     expect_paths(editor, &["n2-b"])
 }
 
@@ -66,6 +73,34 @@ fn expect_paths(editor: &mut Editor, cases: &[&str]) -> Result {
         feedback::preview(editor, case, expected)?;
     }
     Ok(())
+}
+
+fn target_island_frame(editor: &mut Editor, capture: &mut WindowCapture<'_>) -> Result {
+    dock(editor, false);
+    editor.state.nav.scroll = 0.0;
+    frame_station(editor, ((editor.state.nav.start + editor.state.nav.goal) * 0.5).to_array(), 47.0);
+    let mut controls = EditorInputController::default();
+    let tree = layout(editor);
+    scroll_panel(editor, &mut controls, &tree, -100.0)?;
+    let tree = layout(editor);
+    let panel = rect(&tree, "NavPanelScroll")?;
+    let lines = tree.iter().filter(|(_, node)| node.name.starts_with("NavPreviewResultCard"));
+    let mut count = 0;
+    for (_, node) in lines {
+        count += 1;
+        require(vertical_contains(panel, node.computed_rect), format!("{} outside the visible result card area", node.name))?;
+        check_label(node)?;
+    }
+    require(count > 0, "target island result card missing from window")?;
+    capture.save(editor, &tree, scene_rect(&tree)?, "nvu-07-target-island.png")
+}
+
+fn frame_station(editor: &mut Editor, target: [f32; 3], distance: f32) {
+    editor.state.cam_target = target.into();
+    editor.state.cam_yaw = 0.0;
+    editor.state.cam_pitch = -1.22;
+    editor.state.cam_distance = distance;
+    editor.state.scene_is_iso = true;
 }
 
 fn dock(editor: &mut Editor, inspector: bool) {
@@ -88,7 +123,7 @@ fn dock(editor: &mut Editor, inspector: bool) {
     editor.state.show_gizmos = true;
 }
 
-pub(super) fn window(editor: &mut Editor) -> Result {
+fn window(editor: &mut Editor, capture: Option<&mut WindowCapture<'_>>) -> Result {
     let mut controls = EditorInputController::default();
     dock(editor, false);
     editor.state.nav.enabled = true;
@@ -115,11 +150,16 @@ pub(super) fn window(editor: &mut Editor) -> Result {
         }
     }
     let tree = layout(editor);
-    let [x, y] = center(rect(&tree, "NavPanelScroll")?);
-    controls.cursor_px = [x, y];
-    controls.handle_wheel(MouseScrollDelta::LineDelta(0.0, 100.0), Some(&tree), &mut editor.state, &mut editor.app);
+    scroll_panel(editor, &mut controls, &tree, 100.0)?;
+    require(editor.state.nav.scroll == 0.0, "wheel must return Preview to the top")?;
     let tree = layout(editor);
-    let [x, y] = center(rect(&tree, "NavPreviewStart_X")?);
+    scroll_panel(editor, &mut controls, &tree, -0.5)?;
+    let scroll = editor.state.nav.scroll;
+    require(scroll > 0.0, "Preview wheel must move the 200 px panel")?;
+    let tree = layout(editor);
+    let input = rect(&tree, "NavPreviewStart_X")?;
+    require(vertical_contains(rect(&tree, "NavPanelScroll")?, input), "Start X must be fully visible after scrolling")?;
+    let [x, y] = center(input);
     let field = hover_name(&tree, x, y);
     require(field == "NavPreviewStart_X", format!("Start X center hits {field:?}"))?;
     editor.command(&field)?;
@@ -135,11 +175,17 @@ pub(super) fn window(editor: &mut Editor) -> Result {
             && editor.state.numeric_field.as_deref() == Some(&field), format!("{code:?} escaped the focused Nav field"))?;
     }
     require(editor.state.numeric_draft.is_empty(), "Backspace must clear the initially selected value")?;
-    editor.state.numeric_draft = "-45.8000".into();
+    controls.route_key(EditorKeyInput { code: None, pressed: true, repeat: false, text: Some("-45.8000") }, &mut editor.state, &mut editor.app, None);
+    require(editor.state.numeric_draft == "-45.8000", "focused Start X did not receive numeric text")?;
     controls.route_key(EditorKeyInput { code: Some(KeyCode::Backspace), pressed: true, repeat: false, text: None }, &mut editor.state, &mut editor.app, None);
     require(editor.state.numeric_draft == "-45.800", "Backspace must erase one digit after selection is cleared")?;
+    if let Some(capture) = capture {
+        frame_station(editor, [-45.8, 0., 4.], 22.0);
+        let tree = layout(editor);
+        capture.save(editor, &tree, scene_rect(&tree)?, "nvu-12-narrow-panel.png")?;
+    }
     crate::nav_actions::finish_field(&mut editor.state, &mut editor.app, false);
-    println!("NVU-12 · Q/W/E/R/T/F/Delete/Backspace isolated · Backspace edited numeric draft");
+    println!("NVU-12 · 200 px Preview scrolled {scroll} px · Start X hit · Q/W/E/R/T/F/Delete/Backspace isolated · Backspace cleared selection, then -45.8000 → -45.800");
 
     dock(editor, true);
     for (owner, body, prefix) in [(3, "Fold_NavSurface3DBody", "NavField_MaxSlope"), (11, "Fold_NavAgent3DBody", "NavAgent_Speed")] {
@@ -150,6 +196,19 @@ pub(super) fn window(editor: &mut Editor) -> Result {
         probe(editor, &mut controls, tree, body, "InspectorBody", &format!("{prefix}@{}", entity.to_bits()))?;
     }
     Ok(())
+}
+
+fn scroll_panel(editor: &mut Editor, controls: &mut EditorInputController, tree: &UiTree, lines: f32) -> Result {
+    controls.cursor_px = center(rect(tree, "NavPanelScroll")?);
+    controls.handle_wheel(MouseScrollDelta::LineDelta(0.0, lines), Some(tree), &mut editor.state, &mut editor.app);
+    Ok(())
+}
+
+fn scene_rect(tree: &UiTree) -> Result<UiRect> {
+    let viewport = rect(tree, "scene_view")?;
+    require(viewport.width == 372.0 && viewport.height > 0.0 && viewport.x >= 0.0 && viewport.y >= 0.0
+        && right(viewport) <= WIDTH && bottom(viewport) <= HEIGHT, format!("expected a 372 px Scene in the 880×640 window, got {viewport:?}"))?;
+    Ok(viewport)
 }
 
 fn layout(editor: &mut Editor) -> UiTree {
