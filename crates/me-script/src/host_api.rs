@@ -59,6 +59,7 @@ pub trait ScriptHostAdapter {
 
     fn entity_name<'w>(&self, _world: &'w World, _entity: Entity) -> Option<&'w str> { None }
     fn entity_stable_id(&self, _world: &World, _entity: Entity) -> Option<u64> { None }
+    fn is_canvas(&self, _world: &World, _entity: Entity) -> bool { false }
     fn get_text<'w>(&self, _world: &'w World, _entity: Entity) -> Option<&'w str> { None }
     fn get_sprite_order(&self, _world: &World, _entity: Entity) -> Option<i32> { None }
     fn get_sprite_color(&self, _world: &World, _entity: Entity) -> Option<[f32; 4]> { None }

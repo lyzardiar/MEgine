@@ -1,0 +1,13 @@
+CanvasAcceptance(
+    frames: [
+        (input: r#"[Press(80, 80), Release(80, 80)]"#, checks: [(
+            id: "CSO-01", pixels: [(80, 80, (0, 0, 255))], clicks: [("A", 0), ("B", 1)],
+        )]),
+        (input: r#"[Press(80, 80), Move(176, 160), Release(80, 80)]"#, checks: [(
+            id: "CSO-06", pixels: [(80, 80, (255, 0, 0))], clicks: [("A", 0), ("B", 1)],
+        )]),
+        (input: r#"[Press(80, 80), Release(80, 80)]"#, checks: [(
+            id: "CSO-02", pixels: [(80, 80, (255, 0, 0))], clicks: [("A", 1), ("B", 1)],
+        )]),
+    ],
+)

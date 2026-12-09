@@ -453,6 +453,10 @@ export interface AnimationEventContext {
 }
 export type AnimationEventHandler = (param: AnimationEventParam, eventCtx: AnimationEventContext, ctx: ScriptContext) => void;
 export interface ScriptContext extends ScriptHostApi {
+  /** Read the committed zero-based position in the Canvas target's direct sibling group. */
+  getSiblingIndex(target: EntityId | null): number | null;
+  /** Queue a move for a Canvas descendant. The index must be a safe integer and is clamped on commit. */
+  setSiblingIndex(target: EntityId | null, index: number): boolean;
   setDestination(goal: ScriptVec3, options?: ScriptNavQueryOptions3D): void;
   setDestination(target: EntityId | null, goal: ScriptVec3, options?: ScriptNavQueryOptions3D): void;
   getImageFill(target?: EntityId | null): ScriptImageFill | null;
