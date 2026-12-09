@@ -208,6 +208,7 @@ impl CanvasRuntime {
     pub fn route_nav_samples(&mut self, world: &mut World, input: &CanvasNavInput,
         dispatch: impl FnOnce(&mut Self, &mut World, &CanvasNavOutput),
     ) -> CanvasNavOutput {
+        self.refresh_sibling_order(world);
         let trigger_boundary = self.begin_trigger_input();
         let mut output = CanvasNavOutput::default();
         let pointer_clicked = std::mem::take(&mut self.pointer_clicked);
@@ -244,6 +245,7 @@ impl CanvasRuntime {
             if output.consumption.blocked { *published = ScriptGameInput::default(); }
             else { published.submit(script_input(input, &output.consumption)); }
         }
+        output.layout_changed |= self.refresh_sibling_order(world);
         output.layout_changed |= std::mem::take(&mut self.nav.layout_changed);
         output.clicks.append(&mut self.semantic_clicks);
         output.focused_entity = self.focused_entity();

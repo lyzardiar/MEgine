@@ -589,3 +589,32 @@ fn prb_ue_09_invalid_ring_range_is_repairable_and_cook_rejects_it() {
     let archive = encode_scene_bin(&scene).unwrap();
     assert_eq!(decode_scene_bin(&archive).unwrap(), scene);
 }
+
+#[test]
+fn prewarm_old_scene_and_prefab_defaults_and_new_roundtrip() {
+    let mut scene = decode_scene_ron(PARTICLE_RON).unwrap();
+    assert!(!scene.entities[0].particle_system_2d.as_ref().unwrap().prewarm);
+    let old = decode_scene_bin(include_bytes!("../../tests/fixtures/particle-ring-buffer-v69.bin")).unwrap();
+    assert!(old.entities.iter().any(|row| row.particle_system_2d.is_some()));
+    assert!(old.entities.iter().filter_map(|row| row.particle_system_2d.as_ref()).all(|value| !value.prewarm));
+    scene.entities[0].particle_system_2d = Some(SerializedParticleSystem2D { prewarm: true, looping: false, ..Default::default() });
+    let bin = encode_scene_bin(&scene).unwrap();
+    assert!(bin.starts_with(b"MSCENE72"));
+    assert_eq!(decode_scene_bin(&bin).unwrap(), scene);
+    assert_eq!(decode_scene_ron(&ron::to_string(&scene).unwrap()).unwrap(), scene);
+
+    let old_prefab = PARTICLE_RON.replace("schema_version: 14", "schema_version: 1");
+    let mut prefab: PrefabAsset = ron::from_str(&old_prefab).unwrap();
+    let source = prefab.entities[0].stable_id;
+    let cfg = scene.entities[0].particle_system_2d.as_ref().unwrap();
+    assert!(!prefab.entities[0].particle_system_2d.as_ref().unwrap().prewarm);
+    assert!(prefab.particle_overrides(source, cfg).unwrap().contains(&crate::PrefabParticleField::Prewarm));
+    let mut world = me_ecs::World::new();
+    let entity = world.spawn(cfg.clone()).id();
+    let mut log = crate::TransactionLog::default();
+    prefab.revert_particle_override(source, crate::PrefabParticleField::Prewarm, &mut world, entity, &mut log).unwrap();
+    assert!(!world.get::<SerializedParticleSystem2D>(entity).unwrap().prewarm);
+    assert!(prefab.apply_particle_override(source, crate::PrefabParticleField::Prewarm, cfg).unwrap());
+    let reopened: PrefabAsset = ron::from_str(&ron::to_string(&prefab).unwrap()).unwrap();
+    assert!(reopened.entities[0].particle_system_2d.as_ref().unwrap().prewarm);
+}

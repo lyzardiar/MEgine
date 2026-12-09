@@ -22,6 +22,7 @@ pub(crate) fn pointer_hit(tree: &UiTree, [x, y]: [f32; 2], button: MouseButton, 
         state.close_menus();
         return None;
     }
+    if (button != MouseButton::Left || region_at(tree, x, y, &["ConnectedBodyPopup"]).is_none()) && crate::physics_2d::dismiss_relative(state) { return None; }
     let hit = tree.hit_test(x, y).and_then(|id| resolve_hit(tree, id));
     if hit.is_none() {
         if crate::physics_2d::area_draft_active(state) { crate::keyboard::finish_text_focus(state, app); }

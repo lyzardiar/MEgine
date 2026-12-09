@@ -20,10 +20,17 @@ mod joints_3d;
 mod virtual_list;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod audio_tests;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod point_velocity_tests;
 
 pub struct SceneScriptHost;
 
 impl SceneScriptHost {
+    pub fn invalidate_deactivated_particle_targets(world: &mut World, entity: Entity) {
+        for emitter in crate::transaction::particle_2d_transaction::emitters_under(world, entity) {
+            me_vfx::invalidate_particle_script_emit_target_2d(world, emitter);
+        }
+    }
     pub fn reset_canvas_drop_counts(world: &mut World) { world.remove_resource::<drag_drop::CanvasDropRuntimeCounts>(); }
 
     pub fn publish_canvas_drop_count(world: &mut World, zone: Entity, count: u32) {
@@ -113,6 +120,19 @@ mod tests {
 }
 
 impl ScriptHostAdapter for SceneScriptHost {
+    fn check_particle_emit_2d(&self, world: &World, target: Entity, staged: usize) -> Result<me_vfx::ParticleScriptEmitTarget2D, me_vfx::ParticleScriptEmitResult2D> {
+        me_vfx::check_particle_script_emit_2d(world, target, staged)
+    }
+
+    fn commit_particle_emit_2d(&self, world: &mut World, entity: Entity, target: me_vfx::ParticleScriptEmitTarget2D, count: u32) {
+        me_vfx::commit_particle_script_emit_2d(world, entity, target, count);
+    }
+
+    fn entity_deactivated(&self, world: &mut World, entity: Entity) {
+        Self::invalidate_deactivated_particle_targets(world, entity);
+    }
+    fn is_canvas(&self, world: &World, entity: Entity) -> bool { world.get::<UiCanvas>(entity).is_some() }
+
     fn navigation_mesh(&self, world: &World) -> Option<std::sync::Arc<me_nav::NavMesh3D>> {
         world.get_resource::<crate::NavMeshRegistry3D>()?.loaded_mesh.clone()
     }
@@ -319,6 +339,12 @@ impl ScriptHostAdapter for SceneScriptHost {
         Some(ScriptBodyMotion2D { velocity, grounded: physics.body_grounded(entity) })
     }
 
+    fn get_body_point_velocity_2d(&self, world: &World, entity: Entity, point: [f32; 2], local: bool) -> Option<[f32; 2]> {
+        world.get_entity(entity).ok()?;
+        let physics = world.get_resource::<PhysicsWorld2D>()?;
+        Some(physics.body_point_velocity(entity, Vec2::from_array(point), local)?.to_array())
+    }
+
     fn get_fixed_joint_2d(&self, world: &World, entity: Entity) -> Option<ScriptFixedJoint2D> {
         let joint = world.get::<FixedJoint2D>(entity)?;
         Some(ScriptFixedJoint2D {
@@ -372,17 +398,40 @@ impl ScriptHostAdapter for SceneScriptHost {
         Some(me_script::ScriptBoxCastHit2D { entity: hit.entity, distance: hit.distance, center: hit.center.to_array(), normal: hit.normal.to_array(), is_sensor: hit.is_sensor })
     }
 
+    fn overlap_capsule_2d(&self, world: &World, query: me_script::ScriptCapsuleOverlapQuery2D) -> Vec<me_script::ScriptCapsuleOverlapHit2D> {
+        let Some(physics) = world.get_resource::<me_physics::PhysicsWorld2D>() else { return Vec::new(); };
+        let axis = capsule_axis(query.axis);
+        let filter = me_physics::QueryFilter2D { layer_mask: query.layer_mask, include_sensors: query.include_sensors,
+            include_solids: query.include_solids, exclude_entity: query.exclude_entity };
+        physics.overlap_capsule(query.center.into(), query.size.into(), axis, query.angle_degrees, filter).into_iter().map(|hit| {
+            let slot = match hit.slot {
+                me_physics::ColliderSlot::Single => me_script::ScriptColliderSlot2D::Single,
+                me_physics::ColliderSlot::Chunk(chunk) => me_script::ScriptColliderSlot2D::Chunk(chunk),
+            };
+            me_script::ScriptCapsuleOverlapHit2D { entity: hit.entity, slot, is_sensor: hit.is_sensor }
+        }).collect()
+    }
+
     fn capsule_cast_2d(&self, world: &World, query: me_script::ScriptCapsuleCastQuery2D) -> Option<me_script::ScriptCapsuleCastHit2D> {
-        let axis = match query.axis {
-            me_script::ScriptCapsuleAxis2D::Horizontal => me_physics::CapsuleAxis2D::Horizontal,
-            me_script::ScriptCapsuleAxis2D::Vertical => me_physics::CapsuleAxis2D::Vertical,
-        };
+        let axis = capsule_axis(query.axis);
         let query = query.sweep;
         let filter = me_physics::QueryFilter2D { layer_mask: query.layer_mask, include_sensors: query.include_sensors,
             include_solids: query.include_solids, exclude_entity: query.exclude_entity };
         let hit: me_physics::PhysicsCapsuleCastHit2D = world.get_resource::<me_physics::PhysicsWorld2D>()?.capsule_cast(query.origin.into(), query.size.into(), axis, query.angle_degrees,
             query.direction.into(), query.max_distance, filter)?;
         Some(me_script::ScriptCapsuleCastHit2D { entity: hit.entity, distance: hit.distance, center: hit.center.to_array(), normal: hit.normal.to_array(), is_sensor: hit.is_sensor })
+    }
+
+    fn collider_distance_ref_2d(&self, world: &World, entity: Entity) -> Option<me_script::ScriptColliderDistanceRef2D> {
+        let reference = world.get_resource::<me_physics::PhysicsWorld2D>()?.collider_distance_ref(entity)?;
+        Some(me_script::ScriptColliderDistanceRef2D::new(reference))
+    }
+
+    fn collider_distance_2d(&self, world: &World, a: &me_script::ScriptColliderDistanceRef2D, b: &me_script::ScriptColliderDistanceRef2D) -> me_script::ScriptColliderDistance2D {
+        let (Some(physics), Some(&a), Some(&b)) = (world.get_resource::<me_physics::PhysicsWorld2D>(), a.downcast_ref(), b.downcast_ref()) else { return Default::default(); };
+        let result = physics.collider_distance(a, b);
+        me_script::ScriptColliderDistance2D { is_valid: result.is_valid, is_overlapped: result.is_overlapped, point_a: result.point_a.to_array(),
+            point_b: result.point_b.to_array(), normal: result.normal.to_array(), distance: result.distance }
     }
 
     fn overlap_point_2d(&self, world: &World, query: me_script::ScriptOverlapPointQuery2D) -> Vec<Entity> {
@@ -570,4 +619,11 @@ fn is_canvas_descendant(world: &World, mut entity: Entity, canvas: Entity) -> bo
         entity = parent.0;
     }
     false
+}
+
+fn capsule_axis(axis: me_script::ScriptCapsuleAxis2D) -> me_physics::CapsuleAxis2D {
+    match axis {
+        me_script::ScriptCapsuleAxis2D::Horizontal => me_physics::CapsuleAxis2D::Horizontal,
+        me_script::ScriptCapsuleAxis2D::Vertical => me_physics::CapsuleAxis2D::Vertical,
+    }
 }

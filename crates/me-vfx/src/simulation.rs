@@ -6,6 +6,7 @@ use me_base::{Mat4, Vec2, Vec3};
 use crate::emission::{EmissionSchedule, quantize_ticks};
 use crate::collision::{CollisionStep, Motion, MotionResult, QueryBudget, DEFAULT_MAX_COLLISION_QUERIES_PER_STEP_2D, NoopParticleCollisionQuery2D,
     ParticleCollisionQuery2D, ParticleCollisionStats2D, ParticleCollisionTrace2D, ParticleMotionSample2D};
+use crate::script_emit::{ParticleBirthSource2D, ParticleStepBirth2D, ParticleStepEmitter2D, ScriptEmitQueue};
 
 use crate::{MAX_SUB_EMITTER_BIRTHS_PER_STEP_2D, ParticleRingBuffer2D, ParticleSeed, ParticleSortMode, ParticleSubEmitterBirth2D, ParticleSubEmitterRequest2D,
     ParticleSubEmitterStep2D, ParticleSystem2D, ParticleValidationError};
@@ -21,6 +22,11 @@ pub const MAX_PENDING_PARTICLE_EMITS_2D: usize = 4096;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ParticleEmitResult2D { NoOp, TargetMissing, Inactive, QueueFull, Queued }
+
+/// Optional seed source for the next host replay initialization. Removed before F0 sync.
+#[doc(hidden)]
+#[derive(me_ecs::Resource)]
+pub struct ParticleReplaySeedSource2D(pub Box<dyn FnMut() -> u32 + Send + Sync>);
 
 #[derive(Clone, Copy, Debug)]
 pub struct EmitterInput2D<'a> {
@@ -93,6 +99,8 @@ pub struct EmitterSnapshot2D<'a> {
     pub config: &'a ParticleSystem2D,
     pub frame: u64,
     pub actual_seed: Option<u32>,
+    pub prewarm_steps: u64,
+    pub prewarm_clipped_from: Option<u64>,
     pub stats: ParticleStats2D,
     pub diagnostic: Option<&'a ParticleDiagnostic2D>,
     pub session_generation: Option<u64>,
@@ -111,6 +119,9 @@ pub struct ParticleSimulation2D {
     capture_collision_trace: bool,
     capture_ring_buffer_trace: bool,
     sub_emitters: SubEmitterRuntime,
+    pub(crate) script_emit: Option<ScriptEmitQueue>,
+    capture_step_births: bool,
+    step_births: Vec<ParticleStepBirth2D>,
 }
 
 fn random_seed() -> u32 { RandomState::new().build_hasher().finish() as u32 }
@@ -141,13 +152,20 @@ impl ParticleSimulation2D {
             capture_collision_trace: false,
             capture_ring_buffer_trace: false,
             sub_emitters: SubEmitterRuntime::default(),
+            script_emit: None,
+            capture_step_births: false,
+            step_births: Vec::new(),
         })
     }
+
+    pub(crate) fn set_replay_seed_source(&mut self, source: ParticleReplaySeedSource2D) { self.seed_source = source.0; }
 
     pub fn fixed_dt(&self) -> f64 { self.fixed_dt }
 
     /// Clear all emitter identities and session state, retaining fixed-step and seed configuration.
     pub fn clear(&mut self) {
+        self.script_emit = self.script_emit.as_ref().map(|_| ScriptEmitQueue::new());
+        self.step_births.clear();
         self.emitters.clear();
         self.order.clear();
         self.query_budget.used = 0;
@@ -173,11 +191,19 @@ impl ParticleSimulation2D {
         for input in inputs {
             let emitter = self.emitters.entry(input.key).or_insert_with(|| Emitter::new(input.config, self.fixed_dt, self.capture_ring_buffer_trace));
             if emitter.generation != generation { self.order.push(input.key); }
-            reset |= emitter.sync(input, generation, self.fixed_dt);
+            reset |= emitter.sync(input, generation, self.fixed_dt, self.script_emit.as_mut());
             has_sources |= !input.config.trigger_only && !input.config.sub_emitters.is_empty();
         }
         reset |= self.emitters.len() != self.order.len();
-        self.emitters.retain(|_, emitter| emitter.generation == generation);
+        let mut alive = 0;
+        self.emitters.retain(|key, emitter| {
+            if emitter.generation != generation {
+                if let Some(queue) = self.script_emit.as_mut() { queue.invalidate(*key); }
+                return false;
+            }
+            alive += emitter.alive_count();
+            true
+        });
         self.order.sort_unstable_by_key(|key| (self.emitters[key].hierarchy_order, *key));
         self.sub_emitters.sync_records(has_sources, record_ids);
         for key in &self.order {
@@ -185,24 +211,33 @@ impl ParticleSimulation2D {
             if emitter.awake {
                 emitter.awake = false;
                 emitter.start(&mut *self.seed_source, &mut *self.sub_emitter_seed_source, &mut self.session_generation);
+                alive += emitter.prewarm(self.fixed_dt, self.capacity.saturating_sub(alive));
                 reset = true;
             }
         }
         if reset { self.reset_sub_emitter_reports(); }
     }
 
+    fn alive_count(&self) -> usize { self.emitters.values().map(Emitter::alive_count).sum() }
+
     pub fn play(&mut self, key: u64) -> bool {
+        let alive = self.alive_count();
         let Some(emitter) = self.emitters.get_mut(&key) else { return false };
-        if !emitter.eligible() || emitter.running() && !emitter.session.as_ref().is_some_and(|session| session.manual) { return false; }
+        if !emitter.eligible() || emitter.automatic_running() { return false; }
+        let available = self.capacity.saturating_sub(alive - emitter.alive_count());
         emitter.cancel_emits();
         emitter.start(&mut *self.seed_source, &mut *self.sub_emitter_seed_source, &mut self.session_generation);
+        if let Some(queue) = self.script_emit.as_mut() { queue.invalidate(key); }
+        emitter.prewarm(self.fixed_dt, available);
         self.reset_sub_emitter_reports();
         true
     }
 
     pub fn restart(&mut self, key: u64) -> bool {
+        let alive = self.alive_count();
         let Some(emitter) = self.emitters.get_mut(&key) else { return false };
         if !emitter.eligible() { return false; }
+        let available = self.capacity.saturating_sub(alive - emitter.alive_count());
         emitter.cancel_emits();
         if let Some(session) = &emitter.session {
             let seed = session.seed;
@@ -210,12 +245,14 @@ impl ParticleSimulation2D {
         } else {
             emitter.start(&mut *self.seed_source, &mut *self.sub_emitter_seed_source, &mut self.session_generation);
         }
-        emitter.dynamic_diagnostic = None;
+        if let Some(queue) = self.script_emit.as_mut() { queue.invalidate(key); }
+        emitter.prewarm(self.fixed_dt, available);
         self.reset_sub_emitter_reports();
         true
     }
 
     pub fn stop(&mut self, key: u64) -> bool {
+        if let Some(queue) = self.script_emit.as_mut() { queue.invalidate(key); }
         let Some(emitter) = self.emitters.get_mut(&key) else { return false };
         emitter.dynamic_diagnostic = None;
         let removed = emitter.session.take().is_some() | emitter.cancel_emits();
@@ -223,8 +260,39 @@ impl ParticleSimulation2D {
         removed
     }
 
+    pub(crate) fn invalidate_script_emit_target(&mut self, key: u64) {
+        if let Some(queue) = self.script_emit.as_mut() { queue.invalidate(key); }
+        if let Some(emitter) = self.emitters.get_mut(&key) {
+            emitter.active = false;
+            emitter.awake = false;
+            emitter.dynamic_diagnostic = None;
+            if emitter.session.take().is_some() | emitter.cancel_emits() { self.reset_sub_emitter_reports(); }
+        }
+    }
+
+    pub fn capture_step_births(&mut self, capture: bool) {
+        self.capture_step_births = capture;
+        if !capture { self.step_births.clear(); }
+    }
+
+    pub fn step_births(&self) -> &[ParticleStepBirth2D] { &self.step_births }
+
+    pub fn step_emitter(&self, key: u64) -> Option<ParticleStepEmitter2D> {
+        let emitter = self.emitter(key)?;
+        Some(ParticleStepEmitter2D {
+            key,
+            play_generation: self.script_emit.as_ref().map(ScriptEmitQueue::play_generation),
+            emitter_generation: self.script_emit.as_ref().map_or(0, |queue| queue.generation(key)),
+            global_step: self.sub_emitters.stats.step,
+            local_step: emitter.frame,
+            actual_seed: emitter.actual_seed,
+            stats: emitter.stats,
+        })
+    }
+
     /// Clear the emitter's particles and queued births while preserving its session and clock.
     pub fn clear_emitter(&mut self, key: u64) -> bool {
+        if let Some(queue) = self.script_emit.as_mut() { queue.invalidate(key); }
         let Some(emitter) = self.emitters.get_mut(&key) else { return false };
         let cancelled = emitter.cancel_emits();
         let Some(session) = &mut emitter.session else { return cancelled };
@@ -312,6 +380,8 @@ impl ParticleSimulation2D {
     }
 
     pub fn step_with_collision(&mut self, query: &dyn ParticleCollisionQuery2D) {
+        let mut pending = self.script_emit.as_mut().map(ScriptEmitQueue::take_pending).unwrap_or_default();
+        self.step_births.clear();
         self.query_budget.used = 0;
         self.sub_emitters.stats.step = self.sub_emitters.stats.step.wrapping_add(1);
         self.sub_emitters.clear_reports();
@@ -334,11 +404,21 @@ impl ParticleSimulation2D {
         }
         for key in &self.order {
             let emitter = self.emitters.get_mut(key).unwrap();
-            if emitter.pending_emit_count > 0 && !emitter.running() {
+            let requests = pending.remove(key).filter(|_| emitter.eligible() && !emitter.config.trigger_only).unwrap_or_default();
+            if (!requests.is_empty() || emitter.pending_emit_count > 0) && !emitter.running() {
                 emitter.start(&mut *self.seed_source, &mut *self.sub_emitter_seed_source, &mut self.session_generation);
                 emitter.session.as_mut().unwrap().manual = true;
             }
-            alive += emitter.emit(self.fixed_dt, self.capacity.saturating_sub(alive));
+            let mut record = self.capture_step_births.then(|| {
+                let play_generation = self.script_emit.as_ref().map(ScriptEmitQueue::play_generation);
+                let emitter_generation = self.script_emit.as_ref().map_or(0, |queue| queue.generation(*key));
+                let global_step = self.sub_emitters.stats.step;
+                let births = &mut self.step_births;
+                move |source, ordinal, actual_seed, local_step, age_ticks| {
+                    births.push(ParticleStepBirth2D { key: *key, play_generation, emitter_generation, global_step, local_step, source, ordinal, actual_seed, age_ticks });
+                }
+            });
+            alive += emitter.emit(self.fixed_dt, self.capacity.saturating_sub(alive), true, &requests, record.as_mut().map(|record| record as &mut BirthRecorder<'_>));
         }
         self.sub_emitters.consume(&mut self.emitters, self.capacity.saturating_sub(alive), self.fixed_dt, child_alive);
         if self.capture_ring_buffer_trace {
@@ -417,15 +497,16 @@ impl Emitter {
 
     fn eligible(&self) -> bool { self.active && self.schedule.is_ok() && self.plane.is_some() }
     fn running(&self) -> bool { self.session.as_ref().is_some_and(|session| session.running) }
+    fn automatic_running(&self) -> bool { self.session.as_ref().is_some_and(|session| session.running && !session.manual) }
 
     fn cancel_emits(&mut self) -> bool {
         self.pending_emit_batches = 0;
         std::mem::take(&mut self.pending_emit_count) > 0
     }
 
-    fn sync(&mut self, input: EmitterInput2D<'_>, generation: u64, fixed_dt: f64) -> bool {
+    fn sync(&mut self, input: EmitterInput2D<'_>, generation: u64, fixed_dt: f64, queue: Option<&mut ScriptEmitQueue>) -> bool {
         let was_eligible = self.eligible();
-        let was_running = self.running();
+        let was_running = self.automatic_running();
         let allow_resize = self.schedule.is_ok() && self.config.ring_buffer != ParticleRingBuffer2D::Disabled
             && (1..=16_384).contains(&input.config.max_particles);
         if allow_resize && self.config.max_particles != input.config.max_particles {
@@ -442,13 +523,17 @@ impl Emitter {
             self.config.clone_from(input.config);
             self.schedule = Self::schedule(input.config, fixed_dt);
         }
-        let reset = config_changed || (self.session.is_some() || self.pending_emit_batches != 0) && !self.eligible();
+        let eligible = self.eligible();
+        if let Some(queue) = queue && (config_changed && self.session.is_some() || was_eligible && !eligible) {
+            queue.invalidate(input.key);
+        }
+        let reset = config_changed || (self.session.is_some() || self.pending_emit_batches != 0) && !eligible;
         if reset {
             self.session = None;
             self.dynamic_diagnostic = None;
             self.cancel_emits();
         }
-        self.awake = self.eligible() && ((!was_eligible || config_changed) && self.config.play_on_awake || config_changed && was_running);
+        self.awake = eligible && ((!was_eligible || config_changed) && self.config.play_on_awake || config_changed && was_running);
         reset
     }
 
@@ -469,6 +554,22 @@ impl Emitter {
         self.dynamic_diagnostic = None;
     }
 
+    fn alive_count(&self) -> usize { self.session.as_ref().map_or(0, |session| session.particles.len()) }
+
+    fn prewarm(&mut self, fixed_dt: f64, capacity: usize) -> usize {
+        if !self.config.prewarm || !self.config.looping || self.config.trigger_only { return 0; }
+        let duration = self.schedule.as_ref().unwrap().duration;
+        let steps = duration.min(600);
+        let session = self.session.as_mut().unwrap();
+        session.prewarm_steps = steps;
+        session.prewarm_clipped_from = (steps < duration).then_some(duration);
+        for _ in 0..steps {
+            let survivors = self.advance_particles(fixed_dt as f32, None);
+            self.emit(fixed_dt, capacity.saturating_sub(survivors), false, &[], None);
+        }
+        self.alive_count()
+    }
+
     fn snapshot(&self, key: u64) -> EmitterSnapshot2D<'_> {
         EmitterSnapshot2D {
             key,
@@ -477,6 +578,8 @@ impl Emitter {
             config: &self.config,
             frame: self.session.as_ref().map_or(0, |session| session.frame),
             actual_seed: self.session.as_ref().map(|session| session.seed),
+            prewarm_steps: self.session.as_ref().map_or(0, |session| session.prewarm_steps),
+            prewarm_clipped_from: self.session.as_ref().and_then(|session| session.prewarm_clipped_from),
             session_generation: self.session.as_ref().map(|session| session.generation),
             stats: self.session.as_ref().map_or_else(ParticleStats2D::default, |session| session.stats),
             diagnostic: self.schedule.as_ref().err().or_else(|| {
@@ -610,18 +713,22 @@ impl Emitter {
         session.stats.alive
     }
 
-    fn emit(&mut self, fixed_dt: f64, available: usize) -> usize {
+    fn emit(&mut self, fixed_dt: f64, available: usize, normal_step: bool, script: &[u32], record: Option<&mut BirthRecorder<'_>>) -> usize {
         let (Some(session), Ok(schedule), Some(plane)) = (&mut self.session, &self.schedule, self.plane) else { return 0 };
         if !session.running { return 0; }
-        session.frame += 1;
+        if normal_step { session.frame += 1; }
+        session.emission_step += 1;
         if self.config.trigger_only { return 0; }
-        let [burst, rate] = if session.manual { [0, 0] } else { schedule.request_counts(session.frame, &mut session.phase, self.config.looping) };
-        self.pending_emit_batches = 0;
-        let explicit = std::mem::take(&mut self.pending_emit_count);
-        let groups = [(burst, ParticleBirthKind2D::Burst), (rate, ParticleBirthKind2D::Rate), (explicit, ParticleBirthKind2D::Explicit)];
+        let [burst, rate] = if session.manual { [0, 0] } else { schedule.request_counts(session.emission_step, &mut session.phase, self.config.looping) };
+        let explicit = if normal_step {
+            self.pending_emit_batches = 0;
+            std::mem::take(&mut self.pending_emit_count)
+        } else { 0 };
+        let groups = [(burst, ParticleBirthKind2D::Burst), (rate, ParticleBirthKind2D::Rate), (explicit, ParticleBirthKind2D::Explicit)]
+            .into_iter().chain(script.iter().map(|&count| (u64::from(count), ParticleBirthKind2D::Explicit)));
         let previous_alive = session.particles.len();
         let births = OrdinaryBirths { config: &self.config, plane, fixed_dt, available, diagnostic: &mut self.dynamic_diagnostic };
-        births.consume(session, groups);
+        births.consume(session, groups, record);
         session.stats.alive = session.particles.len();
         if !session.manual && !self.config.looping && session.frame >= schedule.duration && session.particles.is_empty() { session.running = false; }
         session.stats.alive - previous_alive
@@ -637,7 +744,7 @@ struct OrdinaryBirths<'a> {
 }
 
 impl OrdinaryBirths<'_> {
-    fn consume(mut self, session: &mut Session, groups: [(u64, ParticleBirthKind2D); 3]) {
+    fn consume(mut self, session: &mut Session, groups: impl IntoIterator<Item = (u64, ParticleBirthKind2D)>, mut record: Option<&mut BirthRecorder<'_>>) {
         if self.config.ring_buffer == ParticleRingBuffer2D::Disabled {
             // Capacity admission is measured before validating the candidate's finite state.
             let mut slots = self.available.min(self.config.max_particles as usize - session.particles.len()) as u64;
@@ -648,7 +755,7 @@ impl OrdinaryBirths<'_> {
                 session.stats.spawned += accepted;
                 session.stats.dropped_capacity += count - accepted;
                 slots -= accepted;
-                for ordinal in first..first + accepted { self.spawn(session, ordinal, kind, false); }
+                for ordinal in first..first + accepted { self.spawn(session, ordinal, kind, false, &mut record); }
             }
             return;
         }
@@ -672,7 +779,7 @@ impl OrdinaryBirths<'_> {
                 let replace = session.particles.len() == capacity;
                 if !replace && self.available == 0 { session.stats.dropped_capacity += end - ordinal; break; }
                 if replace && end - ordinal > capacity as u64 && uniform_finite == Some(true)
-                    && session.ring_buffer_trace.as_ref().is_none_or(|trace| trace.can_skip_replacements()) {
+                    && record.is_none() && session.ring_buffer_trace.as_ref().is_none_or(|trace| trace.can_skip_replacements()) {
                     // The final capacity births replace every survivor. Count the intervening
                     // replacements without sampling them once the diagnostic prefix is full.
                     let skipped = end - ordinal - capacity as u64;
@@ -682,22 +789,33 @@ impl OrdinaryBirths<'_> {
                     ordinal += skipped;
                 }
                 session.stats.spawned += 1;
-                if self.spawn(session, ordinal, kind, replace) && !replace { self.available -= 1; }
+                if self.spawn(session, ordinal, kind, replace, &mut record) && !replace { self.available -= 1; }
                 ordinal += 1;
             }
         }
     }
 
-    fn spawn(&mut self, session: &mut Session, ordinal: u64, kind: ParticleBirthKind2D, replace: bool) -> bool {
+    fn spawn(&mut self, session: &mut Session, ordinal: u64, kind: ParticleBirthKind2D, replace: bool, record: &mut Option<&mut BirthRecorder<'_>>) -> bool {
         let particle = Particle::new(self.config, self.plane, session.seed, ordinal, self.fixed_dt);
         if !particle.is_finite(self.config, self.plane) {
             *self.diagnostic = Some(ParticleDiagnostic2D::NonFiniteState);
             return false;
         }
+        if let Some(record) = record {
+            let source = match kind {
+                ParticleBirthKind2D::Burst => ParticleBirthSource2D::Burst,
+                ParticleBirthKind2D::Rate => ParticleBirthSource2D::Continuous,
+                ParticleBirthKind2D::Explicit => ParticleBirthSource2D::Script,
+                ParticleBirthKind2D::SubEmitter => unreachable!(),
+            };
+            record(source, particle.ordinal, session.seed, session.frame, particle.age);
+        }
         session.push_birth(particle, kind, replace);
         true
     }
 }
+
+type BirthRecorder<'a> = dyn FnMut(ParticleBirthSource2D, u64, u32, u64, u64) + 'a;
 
 fn clear_step_collision(session: &mut Session, diagnostic: &mut Option<ParticleDiagnostic2D>) {
     session.stats.collision.begin_step();
@@ -708,6 +826,9 @@ fn clear_step_collision(session: &mut Session, diagnostic: &mut Option<ParticleD
 struct Session {
     generation: u64,
     frame: u64,
+    emission_step: u64,
+    prewarm_steps: u64,
+    prewarm_clipped_from: Option<u64>,
     seed: u32,
     phase: u64,
     running: bool,
@@ -722,7 +843,7 @@ struct Session {
 
 impl Session {
     fn new(seed: u32, generation: u64) -> Self {
-        Self { generation, frame: 0, seed, phase: 0, running: true, manual: false, stats: ParticleStats2D::default(), particles: VecDeque::new(), trace: Vec::new(),
+        Self { generation, frame: 0, emission_step: 0, prewarm_steps: 0, prewarm_clipped_from: None, seed, phase: 0, running: true, manual: false, stats: ParticleStats2D::default(), particles: VecDeque::new(), trace: Vec::new(),
             ring_buffer_trace: None, sub_rejections: [0; 2], sub_drops: 0 }
     }
 
@@ -749,3 +870,5 @@ impl Session {
 mod tests;
 #[cfg(test)]
 mod sub_emitter_tests;
+#[cfg(test)]
+mod script_emit_tests;

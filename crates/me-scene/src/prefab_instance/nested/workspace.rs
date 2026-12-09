@@ -144,7 +144,9 @@ impl NestedPrefabWorkspace {
                 inbound_references.push((record.stable_id, "parent_id".into(), parent));
             }
             map_references(&mut record.clone(), |key, id, missing| {
-                if ids.contains(&id) { inbound_references.push((record.stable_id, key.to_owned(), id)); }
+                if ids.contains(&id) && !(missing && key == crate::format::relative_joint_2d::BINDING_FIELD) {
+                    inbound_references.push((record.stable_id, key.to_owned(), id));
+                }
                 Some((id, missing))
             });
         }
