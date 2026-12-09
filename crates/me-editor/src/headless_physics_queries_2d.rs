@@ -5,9 +5,7 @@ use std::{ffi::OsString, path::Path};
 mod capsule;
 
 pub(crate) fn run_if_requested(args: &[OsString]) -> Option<Result<(), String>> {
-    if let Some(result) = me_scene::capsule_cast_2d_probe::run_if_requested(args, capsule::run) {
-        return Some(result.map_err(|error| format!("Capsule Cast 2D verification failed: {error}")));
-    }
+    if capsule::run_if_requested(args) { return Some(Ok(())); }
     probe::run_if_requested(args, "editor-play", run_overlap_point)
         .map(|result| result.map_err(|error| format!("Overlap Point 2D verification failed: {error}")))
 }

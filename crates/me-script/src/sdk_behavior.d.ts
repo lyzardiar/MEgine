@@ -146,6 +146,16 @@ export type ScriptBoxCastHit2D = Readonly<{
   isSensor: boolean;
 }>;
 
+export type ScriptCapsuleOverlapOptions2D = ScriptBoxCastOptions2D;
+
+export type ScriptColliderSlot2D = Readonly<{ kind: "single" } | { kind: "chunk"; x: number; y: number }>;
+
+export type ScriptCapsuleOverlapHit2D = Readonly<{
+  entity: Readonly<EntityId>;
+  slot: ScriptColliderSlot2D;
+  isSensor: boolean;
+}>;
+
 export interface ScriptRayOptions3D {
   /** Unsigned 32-bit target-layer mask. Defaults to 0xffffffff. */
   layerMask?: number;
@@ -299,6 +309,8 @@ export interface ScriptHostApi {
   /** Test the target's layout rectangle at a physical Game-view point. */
   rectangleContainsScreenPoint(target: EntityId, screenPoint: readonly [number, number]): boolean;
   boxCast2D(origin: Readonly<ScriptVec2>, size: Readonly<ScriptVec2>, angleDegrees: number, direction: Readonly<ScriptVec2>, maxDistance: number, options?: ScriptBoxCastOptions2D): ScriptBoxCastHit2D | null;
+  /** Full width and height, counterclockwise degrees. Returns ordered hits from the current physics snapshot. */
+  overlapCapsule2D(center: Readonly<ScriptVec2>, size: Readonly<ScriptVec2>, axis: CapsuleAxis2D, angleDegrees: number, options?: ScriptCapsuleOverlapOptions2D): readonly ScriptCapsuleOverlapHit2D[];
   capsuleCast2D(origin: Readonly<ScriptVec2>, size: Readonly<ScriptVec2>, axis: CapsuleAxis2D, angleDegrees: number, direction: Readonly<ScriptVec2>, maxDistance: number, options?: ScriptBoxCastOptions2D): ScriptBoxCastHit2D | null;
   /** Native runtime. Returns entities in published physics hierarchy order. */
   overlapPoint2D(point: Readonly<ScriptVec2>, options?: ScriptBoxCastOptions2D): ReadonlyArray<Readonly<EntityId>>;

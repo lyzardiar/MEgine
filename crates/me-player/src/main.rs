@@ -557,6 +557,10 @@ fn run() -> me_project::Result<()> {
     if let Some(result) = me_scene::box_cast_2d_probe::run_if_requested(&args, box_cast_2d_replay::run) {
         return result.map_err(|error| ProjectError::new("BoxCast2DVerificationFailed", error));
     }
+    use me_scene::capsule_overlap_2d_probe as overlap;
+    if let Some(result) = overlap::run_if_requested(&args, |project, output| capsule_cast_2d_replay::run_fixture(project, output, overlap::SCENE, overlap::LAST_STEP, overlap::Report::collect)) {
+        return result.map_err(|error| ProjectError::new("CapsuleOverlap2DVerificationFailed", error));
+    }
     if let Some(result) = me_scene::capsule_cast_2d_probe::run_if_requested(&args, capsule_cast_2d_replay::run) {
         return result.map_err(|error| ProjectError::new("CapsuleCast2DVerificationFailed", error));
     }
