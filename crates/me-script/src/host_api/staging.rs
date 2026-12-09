@@ -29,6 +29,7 @@ impl ScriptTime {
 #[derive(Default)]
 #[cfg_attr(not(target_arch = "wasm32"), derive(PartialEq))]
 pub(crate) struct Snapshot {
+    canvas_coordinates: Option<crate::ScriptCanvasCoordinates>,
     pub(crate) nav_mesh: crate::navigation_api::NavMeshSnapshot,
     pub(super) render_texture_sizes: crate::RenderTextureSizes,
     pub(super) language: crate::localization_api::LanguageSnapshot,
@@ -69,10 +70,18 @@ pub(crate) struct EntitySnapshot {
 }
 
 impl Snapshot {
+    pub(super) fn canvas_point(&self, target: Option<Entity>, point: Option<[f64; 2]>) -> Option<([f32; 2], bool)> {
+        let entity = target?;
+        let point = point?.map(|value| value as f32);
+        if !self.entities.contains_key(&entity) || !point.into_iter().all(f32::is_finite) { return None; }
+        self.canvas_coordinates.as_ref()?.query(entity, point)
+    }
+
     pub(super) fn capture(world: &mut World, adapter: &dyn ScriptHostAdapter) -> Self {
         let mut state: SystemState<(me_ecs::Query<(Entity, Option<&HierarchyOrder>)>, SceneHierarchy)> = SystemState::new(world);
         let (query, hierarchy) = state.get(world).expect("optional scene queries are available");
         let mut snapshot = Self { input: world.get_resource::<ScriptGameInput>().map_or_else(ScriptInputSample::default, |input| input.sample().clone()), ..Self::default() };
+        snapshot.canvas_coordinates = world.get_resource::<crate::ScriptCanvasCoordinates>().cloned();
         snapshot.nav_mesh.0 = adapter.navigation_mesh(world);
         snapshot.render_texture_sizes = world.get_resource::<crate::RenderTextureSizes>().cloned().unwrap_or_default();
         if let Some(runtime) = world.get_resource::<crate::localization_api::LocalizationRuntime>() {
@@ -381,6 +390,10 @@ impl HostBridge {
     pub fn drain_canvas_events(&mut self) -> Vec<CanvasValueEvent> { std::mem::take(&mut self.canvas_events) }
 
     pub fn begin(&mut self, world: &mut World, adapter: &dyn ScriptHostAdapter, entity: Option<Entity>) -> u32 {
+        let canvas = world.get_resource::<crate::ScriptCanvasCoordinates>();
+        if self.snapshot.as_ref().is_some_and(|snapshot| snapshot.canvas_coordinates.as_ref() != canvas) {
+            self.invalidate_snapshot();
+        }
         let snapshot = self.snapshot.get_or_insert_with(|| Rc::new(Snapshot::capture(world, adapter))).clone();
         let token = self.begin_snapshot(snapshot, entity);
         #[cfg(not(target_arch = "wasm32"))]

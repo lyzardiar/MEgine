@@ -62,7 +62,10 @@ impl PlayerCanvas {
 
     pub fn target_size(&self) -> [u32; 2] { self.viewport.target_size }
 
-    pub fn invalidate_view(&mut self) { self.view_id = self.view_id.checked_add(1).expect("Player Canvas view ID exhausted"); }
+    pub fn invalidate_view(&mut self, world: &mut World) {
+        self.view_id = self.view_id.checked_add(1).expect("Player Canvas view ID exhausted");
+        me_script::ScriptCanvasCoordinates::invalidate(world);
+    }
 
     pub fn redact_input_trace(&mut self) { self.trace_input_callbacks = false; }
 
@@ -89,7 +92,8 @@ impl PlayerCanvas {
             return Err(format!("requested Canvas target {width}x{height} exceeds GPU limit {}", self.max_texture_side));
         }
         let viewport = CanvasViewport::from_target(width, height, self.viewport.dpi_scale);
-        if viewport.is_valid() != self.viewport.is_valid() { self.invalidate_view(); }
+        if viewport != self.viewport { me_script::ScriptCanvasCoordinates::invalidate(&mut app.world); }
+        if viewport.is_valid() != self.viewport.is_valid() { self.invalidate_view(&mut app.world); }
         self.viewport = viewport;
         crate::sync_camera_follow_viewport(app, self.viewport.target_size, self.max_texture_side);
         if self.viewport.is_valid() {
@@ -143,6 +147,7 @@ impl PlayerCanvas {
                     self.refresh(app);
                 }
                 CanvasEvent::Dpi(dpi) => {
+                    if self.viewport.dpi_scale != dpi { me_script::ScriptCanvasCoordinates::invalidate(&mut app.world); }
                     self.viewport.dpi_scale = dpi;
                     self.sync_layout(app);
                 }

@@ -104,7 +104,11 @@ impl Runner {
     fn tick(&mut self, mode: Tick) -> Result<(), BootFailure> {
         self.check_device()?;
         self.browser.configure(&self.window, &self.canvas, &self.options);
-        self.input.drain_into(&mut self.frame.app.world, self.browser.size, self.browser.css);
+        let rect = self.canvas.get_bounding_client_rect();
+        let has_viewport = self.options.size().is_some() || (rect.width() > 0.0 && rect.height() > 0.0);
+        let script_size = if has_viewport { self.browser.size } else { [0; 2] };
+        self.frame.prepare_canvas_viewport(script_size, self.browser.dpr as f32);
+        self.input.drain_into(&mut self.frame.app.world, self.browser.size);
         let [width, height] = self.browser.size;
         match mode {
             Tick::Fixed(steps) => {
