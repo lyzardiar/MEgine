@@ -13,6 +13,7 @@
 - 三个 RON 旧档各打开两次，在 360 px 和 200 px 的 Inspector 树上核对提示和回显。负 Max Force 归零，提示只列 `Max Force`。多字段旧档只列 `Linear Offset`、`Angular Offset`、`Max Force`、`Correction Factor`，归档值与对应回显一致。有效旧档回显 Max Force 为 `3`，无归一提示。断言确认撤销／重做栈为空、场景保持未修改、源文件字节保持一致。
 - 证据归档根为 `G:\work\github\MEgine\tmp\docs-artifacts\task_c31cd0ff\`。通过日志为 `post-canvas-8870ae6/replay.log`，SHA-256 `98df72382c60b71b5b625d08553596fb5a95e13a4026a1b3e0cd116b921859a8`。三个旧档夹具位于 `replay-1796869724494143800/assets/`。下文三份 Canvas 合入后的失败日志也已保留在该根目录。
 - 待批次验证二进制旧档及双宽度完整交互。本次覆盖场景打开入口和 Inspector 树，二进制迁移及完整交互尚无本单的运行判定。
+- 回放通过后，对齐主线 `61474a3` 的等价 `bevy_ecs` 导入写法以消除合入冲突。回放结果对应上述验证代码提交。
 
 ## 复现
 
