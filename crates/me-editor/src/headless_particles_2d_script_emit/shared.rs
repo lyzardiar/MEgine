@@ -1,6 +1,6 @@
 //! Production frame replay shared by Editor Play and Native Player.
 use me_app::{App, Stage, Time};
-use me_ecs::{Entity, Resource, SceneRecordId, World, bevy_ecs::schedule::IntoScheduleConfigs};
+use me_ecs::{Entity, Resource, SceneRecordId, World, bevy_ecs, bevy_ecs::schedule::IntoScheduleConfigs};
 use me_vfx::{ParticleBirthSource2D, ParticleReplaySeedSource2D, ParticleRuntime2D, ParticleSeed, ParticleSystem2D};
 use serde_json::{Value, json};
 use std::{ffi::OsStr, fs, path::{Path, PathBuf}, sync::{Arc, atomic::{AtomicU32, Ordering}}};
