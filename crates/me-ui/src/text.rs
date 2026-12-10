@@ -60,7 +60,7 @@ pub enum TextAlignV {
     Bottom,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CanvasTextLayout {
     pub line_height_scale: f32,
     pub vertical: TextAlignV,

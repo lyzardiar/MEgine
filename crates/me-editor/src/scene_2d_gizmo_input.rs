@@ -47,6 +47,11 @@ impl EditorInputController {
     }
 
     pub(super) fn press_scene_view(&mut self, state: &mut EditorState, app: &mut App, rect: UiRect, joint_handle: Option<&str>, renderer: Option<&SceneRenderer>) {
+        self.press_scene_view_inner(state, app, rect, joint_handle, renderer);
+        if crate::physics_2d::relative_draft_active(state) { crate::keyboard::finish_text_focus(state, app); }
+    }
+
+    fn press_scene_view_inner(&mut self, state: &mut EditorState, app: &mut App, rect: UiRect, joint_handle: Option<&str>, renderer: Option<&SceneRenderer>) {
         state.focus_panel = FocusPanel::Scene;
         let alt = self.modifiers.alt_key();
         if !self.space_held && !alt && self.active_drag.is_none() && crate::polygon_vertices::press(state, app, self.cursor_px, rect) { return; }

@@ -2,7 +2,7 @@
 
 use super::EntityRecord;
 use bevy_ecs::prelude::*;
-use me_physics::{FixedJoint2D, HingeJoint2D, JointAngleLimits2D, JointMotor2D, RigidBody2D, RuntimeBodyBinding, SerializedBodyBinding};
+use me_physics::{FixedJoint2D, HingeJoint2D, JointAngleLimits2D, JointMotor2D, RelativeJoint2D, RigidBody2D, RuntimeBodyBinding, SerializedBodyBinding};
 use rkyv::{Archive, Deserialize as RkyvDeserialize, Serialize as RkyvSerialize};
 use serde::{Deserialize, Serialize};
 
@@ -84,24 +84,34 @@ impl SerializedHingeJoint2D {
 pub(crate) struct JointComponents {
     pub(crate) fixed: Option<FixedJoint2D>,
     pub(crate) hinge: Option<HingeJoint2D>,
+    pub(crate) relative: Option<RelativeJoint2D>,
 }
 
 impl JointComponents {
     pub(crate) fn capture(world: &World, entity: Entity) -> Self {
-        Self { fixed: world.get::<FixedJoint2D>(entity).copied(), hinge: world.get::<HingeJoint2D>(entity).copied() }
+        Self { fixed: world.get::<FixedJoint2D>(entity).copied(), hinge: world.get::<HingeJoint2D>(entity).copied(),
+            relative: world.get::<RelativeJoint2D>(entity).copied() }
     }
 
     pub(super) fn resolve(record: &EntityRecord, resolve_binding: impl Fn(SerializedBodyBinding) -> RuntimeBodyBinding) -> Self {
         Self { fixed: record.fixed_joint_2d.as_ref().map(|joint| joint.resolve(&resolve_binding)),
-            hinge: record.hinge_joint_2d.as_ref().map(|joint| joint.resolve(&resolve_binding)) }
+            hinge: record.hinge_joint_2d.as_ref().map(|joint| joint.resolve(&resolve_binding)),
+            relative: record.relative_joint_2d.map(|joint| joint.resolve(|id| {
+                crate::joint_bindings::relative_from_body(resolve_binding(SerializedBodyBinding::Entity(id)))
+            })) }
     }
 
     pub(crate) fn resolve_live(&mut self, world: &mut World) {
         if let Some(joint) = &mut self.fixed { joint.connected_body = crate::joint_bindings::resolve_live_binding(world, joint.connected_body); }
         if let Some(joint) = &mut self.hinge { joint.connected_body = crate::joint_bindings::resolve_live_binding(world, joint.connected_body); }
+        if let Some(joint) = &mut self.relative {
+            use crate::joint_bindings::{relative_as_body, relative_from_body, resolve_live_binding};
+            joint.connected_body = relative_from_body(resolve_live_binding(world, relative_as_body(joint.connected_body)));
+        }
     }
 
     pub(crate) fn insert(self, owner: &mut EntityWorldMut<'_>) {
+        if let Some(joint) = self.relative { owner.insert(joint); }
         if self.fixed.is_none() && self.hinge.is_none() { return; }
         let had_body = owner.contains::<RigidBody2D>();
         if let Some(joint) = self.fixed { owner.insert(joint); }

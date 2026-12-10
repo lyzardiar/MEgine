@@ -18,7 +18,10 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
     let repairing = state.particle_inspector.repair.is_some();
     let editable = !state.is_playing && (invalid.is_none() || repairing);
     let open = state.particle_inspector.folds[0];
-    let value = settings(state, app).unwrap_or(authored);
+    let value = if state.is_playing {
+        state.tools.play_backup.as_ref().and_then(|backup| backup.particles.iter().find(|(bits, _)| *bits == entity.to_bits()))
+            .map_or(authored, |(_, config)| config)
+    } else { settings(state, app).unwrap_or(authored) };
     component_header_checkable(tree, state, parent, "Particle2DFoldComponent", "Particle2DEnabled", value.enabled,
         Some((ic::SPARKLES, pk::IC_CANVAS)), "Particle System 2D", open, MENU);
     if !editable { lock(tree, "Particle2DEnabled"); }
@@ -129,9 +132,18 @@ impl Form<'_> {
     }
 
     pub(super) fn check(&mut self, id: &str, title: &str, checked: bool) {
+        self.check_enabled(id, title, checked, true);
+    }
+
+    fn check_enabled(&mut self, id: &str, title: &str, checked: bool, enabled: bool) {
         let row = property(self.tree, self.body, id, title, self.width);
         let check = checkbox_box(self.tree, id, checked);
-        if !self.editable { self.tree.get_mut(check).unwrap().kind = WidgetKind::Panel; }
+        let node = self.tree.get_mut(check).unwrap();
+        if id == "Particle2DPrewarm" {
+            node.style.width = Some(20.0);
+            node.style.height = Some(20.0);
+        }
+        if !self.editable || !enabled { node.kind = WidgetKind::Panel; }
         self.tree.add_child(row, check);
     }
 
@@ -152,6 +164,14 @@ fn main(form: &mut Form, value: &ParticleSystem2D) {
     form.field("Duration (s)", "duration", value.duration);
     form.note("duration", "Automatic emission duration.", pk::MUTED, false);
     form.check("Particle2DLoop", "Loop", value.looping);
+    form.check_enabled("Particle2DPrewarm", "Prewarm", value.prewarm, value.looping && !value.trigger_only);
+    let help = match (value.looping, value.trigger_only) {
+        (true, false) => "Simulate one emission cycle before playback, up to 600 fixed steps.",
+        (false, false) => "Enable Loop to use Prewarm.",
+        (true, true) => "Turn off Trigger Only to use Prewarm.",
+        (false, true) => "Enable Loop and turn off Trigger Only to use Prewarm.",
+    };
+    form.note("prewarm", help, pk::MUTED, false);
     form.check("Particle2DAwake", "Play On Awake", value.play_on_awake);
     form.field("Max Particles", "max_particles", value.max_particles);
     form.note("capacity", "Emitter limit · session budget 262144", pk::MUTED, false);
