@@ -15,6 +15,8 @@ mod headless_capture;
 mod nav_state_report;
 mod virtual_camera_2d_replay;
 mod headless_canvas_alpha_hit;
+#[cfg(feature = "canvas-layout-replay")]
+mod headless_canvas_layout_flush;
 mod headless_canvas_pixel_snap;
 mod headless_inline_sprites;
 mod headless_screen_reader;
@@ -503,6 +505,15 @@ fn write_png(path: &Path, rgba: &[u8], width: u32, height: u32) -> Result<(), St
 
 fn run() -> me_project::Result<()> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
+    #[cfg(not(feature = "canvas-layout-replay"))]
+    if args.iter().any(|arg| arg == "--verify-canvas-layout-flush") {
+        return Err(ProjectError::new("InvalidArgument", "--verify-canvas-layout-flush requires the canvas-layout-replay feature"));
+    }
+    #[cfg(feature = "canvas-layout-replay")]
+    if let Some(path) = me_ui_bridge::canvas_layout_flush_replay::output_arg(&args) {
+        return path.map_err(str::to_owned).and_then(headless_canvas_layout_flush::run)
+            .map_err(|error| ProjectError::new("CanvasLayoutFlushVerificationFailed", error));
+    }
     if let Some(result) = particle_script_emit_replay::run_if_requested(&args) {
         return result.map_err(|error| ProjectError::new("ParticleScriptEmit2DVerificationFailed", error));
     }
