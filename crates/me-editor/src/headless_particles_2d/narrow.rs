@@ -3,6 +3,7 @@
 mod collision;
 mod scene;
 mod prewarm;
+pub(super) mod ring_buffer;
 
 use super::{Contract, Editor, OffscreenCaptureTarget, Result, evidence_dir, inspector_capture::{bounds, node, visible}, require};
 use crate::{controls::EditorInputController, controls_ctx::hover_name, keyboard::EditorKeyInput, state::{EditorLayout, FocusPanel}, theme_ext::pk};
@@ -151,7 +152,11 @@ impl Probe {
     }
 
     fn key(&mut self, code: KeyCode, shift: bool, text: Option<&str>) {
-        self.input.modifiers = if shift { ModifiersState::SHIFT } else { ModifiersState::empty() };
+        self.key_with_modifiers(code, if shift { ModifiersState::SHIFT } else { ModifiersState::empty() }, text);
+    }
+
+    fn key_with_modifiers(&mut self, code: KeyCode, modifiers: ModifiersState, text: Option<&str>) {
+        self.input.modifiers = modifiers;
         for pressed in [true, false] {
             self.input.route_key(EditorKeyInput { code: Some(code), pressed, repeat: false, text: text.filter(|_| pressed) },
                 &mut self.editor.state, &mut self.editor.app, None);

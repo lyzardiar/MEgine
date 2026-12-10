@@ -157,14 +157,14 @@ fn particle_ring_buffer_inspector_range_history_and_repair() {
         if start.is_empty() { editor.click(LOOP_START); editor.key(KeyCode::Backspace); }
         else { editor.type_field(fields::LOOP_RANGE[0], start); }
         editor.type_field(fields::LOOP_RANGE[1], end);
-        if index % 2 == 0 {
+        if index % 2 == 0 && start != ".5" {
             editor.key(KeyCode::Enter);
             assert_eq!(fields::current(&editor.state), Some(fields::LOOP_RANGE[1]));
         } else {
             editor.key(KeyCode::Tab);
             assert!(fields::current(&editor.state).is_none());
+            assert_eq!(editor.state.particle_inspector.focus.as_deref(), Some("Particle2DSpace"));
             assert_eq!(fields::display(&editor.state, fields::LOOP_RANGE[0], ".25"), start);
-            editor.click(LOOP_END);
         }
         assert_eq!(editor.state.particle_inspector.loop_draft.invalid, invalid);
         assert_eq!(editor.settings().ring_buffer, quarter);
@@ -173,6 +173,11 @@ fn particle_ring_buffer_inspector_range_history_and_repair() {
         assert!(find_rect(&editor.tree(), "Particle2D::note-loop-range-error::line-0").is_some());
         editor.key(KeyCode::Escape);
         assert_eq!(editor.state.particle_inspector.loop_draft.invalid, [false; 2]);
+        assert_eq!(fields::display(&editor.state, fields::LOOP_RANGE[0], "0.25"), "0.25");
+        assert_eq!(fields::display(&editor.state, fields::LOOP_RANGE[1], "0.75"), "0.75");
+        assert!(find_rect(&editor.tree(), "Particle2D::note-loop-range-error::line-0").is_none());
+        assert_eq!(editor.history(), (2, 0));
+        assert!(!editor.state.scene_dirty);
     }
     editor.type_field(fields::LOOP_RANGE[0], ".8");
     editor.key(KeyCode::Tab);

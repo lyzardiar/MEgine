@@ -183,6 +183,13 @@ pub(crate) fn cancel_ring_input(state: &mut EditorState) {
 
 pub(crate) fn loop_range_editing(state: &EditorState) -> bool { fields::current(state).and_then(fields::loop_field).is_some() }
 
+pub(crate) fn loop_range_can_cancel(state: &EditorState) -> bool {
+    state.active_modal == ActiveModal::None && state.focus_panel == FocusPanel::Inspector
+        && (loop_range_editing(state) || state.focused_input == FocusedInput::None && state.particle_inspector.loop_draft.invalid.contains(&true))
+}
+
+pub(crate) fn focused_control(state: &EditorState) -> Option<&str> { state.particle_inspector.focus.as_deref() }
+
 pub(crate) fn discard_for_history(state: &mut EditorState, app: &App) {
     let ring_focus = state.particle_inspector.focus.as_deref().is_some_and(|id| id == RING_MODE
         || id.strip_prefix(fields::PREFIX).and_then(fields::loop_field).is_some());
@@ -613,7 +620,7 @@ pub(crate) fn key(key: KeyCode, ctrl: bool, shift: bool, alt: bool, state: &mut 
         if collision::end_drag(state, app, true) { return true; }
         if color_target(state) && state.open_menu == OpenMenu::ColorPicker { clear_color(state); return true; }
         if state.open_menu != OpenMenu::None { return false; }
-        if fields::current(state).and_then(fields::loop_field).is_some() { fields::cancel_loop(state); return true; }
+        if loop_range_can_cancel(state) { fields::cancel_loop(state); return true; }
         if fields::end_scrub(state, app, true) || fields::current(state).is_some() {
             fields::cancel(state);
             state.particle_inspector.issue = None;
