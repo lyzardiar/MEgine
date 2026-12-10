@@ -179,14 +179,14 @@ pub fn verify_canvas_raycast_all(id: u64, layout: impl Fn(&mut World, &mut Canva
         let mut r = fresh();
         let world = &mut r.world;
         let canvas = root(world, "R0", UiCanvas::default());
-        let l = node(world, canvas, "L", R, 0);
+        let l = image(world, canvas, "L", R, 0);
         world.entity_mut(l).insert(UiButton::default());
         let parent = if disabled_group {
             let group = node(world, canvas, "DisabledGroup", [0.0, 0.0, 320.0, 200.0], 1);
             world.entity_mut(group).insert(CanvasGroup { interactable: false, ..Default::default() });
             group
         } else { canvas };
-        let b = node(world, parent, "B", R, 1);
+        let b = image(world, parent, "B", R, 1);
         world.entity_mut(b).insert(UiButton { interactable: disabled_group, ..Default::default() });
         let i = image(world, canvas, "I", R, 2);
         world.get_mut::<UiImage>(i).unwrap().raycast_target = false;
@@ -195,7 +195,7 @@ pub fn verify_canvas_raycast_all(id: u64, layout: impl Fn(&mut World, &mut Canva
         image(world, group, "G", R, 0);
         let inactive = node(world, canvas, "Inactive", [0.0, 0.0, 320.0, 200.0], 4);
         world.entity_mut(inactive).insert(SceneActive(false));
-        let u = node(world, inactive, "U", R, 0);
+        let u = image(world, inactive, "U", R, 0);
         world.entity_mut(u).insert(UiButton::default());
         r.publish(&layout);
         r.check(P, &[(b, canvas, false), (l, canvas, true)]);
