@@ -17,3 +17,11 @@
 - `cargo test --locked --offline -p me-ui-bridge --test canvas_script_coordinates --target wasm32-unknown-unknown --no-run --message-format=short`：退出 1，同一 E0063。没有 WASM 产物或指纹，Web 回放未运行。
 - `cargo build --release --locked --offline -p me-editor -p me-player --bins --message-format=short`：退出 1，`me-scene` 16 项编译错误。包括 `crates/me-scene/src/format.rs:24:106` 未解析 `me_physics::ConstantForce2D`、`crates/me-scene/src/prefab_diff/fields.rs:133:119` 无 `ring_buffer` 字段、`crates/me-scene/src/constant_force_2d_probe.rs:236:15` 无 `center_of_mass` 字段。构建依赖接口不一致；需先修复并以同一源码提交重试。
 - 实测结论：候选未生成；Editor／Player 指纹不存在。四端 CLF-01～08、逐帧回执、ScrollRect 和 Canvas 命中均未执行。不能用旧候选认定通过。此前 CLF-05 测试夹具的真实嵌套重入覆盖缺口仍存在。
+
+## 返工核查（集成提交 676cfc48）
+
+- 当前 `676cfc48e03633ee75b64cd1166b626137dbaf0a` 的业务源码与远端 `rewrite/v2` 的 `3a1e8ab7f4d48d33b3a962499cfcbc7d644eac64` 一致，差异仅为本任务旧记录。两个前置提交 `42bf6c2`、`bc72a65` 均为当前提交的祖先。`Cargo.lock` SHA-256：`3085ee56341ca117eaad8b24becf405dc275d341214837d692d30a16c0f8d888`。
+- 检查主工作区共享候选清单，未发现与当前 `crates/`、根清单及锁文件相同的候选。`da694ab` 仅有 Editor，且源码及锁文件不同。未冻结本次候选，Editor、Player 和 Web WASM 指纹不存在。
+- `cargo check --locked --message-format=short -p me-scene -p me-script -p me-ui-bridge`：受管队列报告等待前置编译释放锁，本单没有开始编译。等待后终止本单排队进程，退出码 -1；日志 `tmp/docs-artifacts/task_edfa4982/check-676cfc48.log`。不能判断三包编译通过或失败。
+- 上游 `docs/test-records/task_698e615a.md` 报告 QuickJS CLF 8/8，CLF-05 在外层垂直测量时实际嵌套调用，返回 `reentrant`，外层 `fresh`，随后 `unchanged`。当前源码中 `crates/me-ui-bridge/tests/fixtures/canvas_script_layout_flush.rs:45` 已调用脚本续体；本记录早期关于该夹具没有真实嵌套的缺陷结论不再适用。该上游回执不等于当前候选四端验证。
+- 未执行：本次 CLF-01～08 四端逐帧回放、ScrollRect 和 Canvas 命中回归、CSO 绘制与点击顺序/活动捕获/Stop 恢复，以及 Release 构建。未找到 Editor 或 Player 的 CLF 专用回放入口；`crates/me-ui-bridge/tests/canvas_script_coordinates.rs:247` 目前运行组件夹具。需补齐或提供双端逐帧入口，并在定向编译通过后冻结候选执行。
