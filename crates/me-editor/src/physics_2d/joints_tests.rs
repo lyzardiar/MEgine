@@ -12,7 +12,7 @@ use me_ecs::{Entity, LocalTransform, ParentEntity};
 use me_physics::{BodyKind, FixedJoint2D, HingeJoint2D, JointKind2D, PhysicsWorld2D, RigidBody2D, RuntimeBodyBinding, effective_joint_gizmo_2d};
 use me_scene::{SceneName, TransactionLog};
 use me_ui::{UiRect, UiStyle, UiTree, WidgetKind};
-use winit::event::{ElementState, MouseButton};
+use winit::event::{ElementState, MouseButton, MouseScrollDelta};
 use winit::keyboard::{KeyCode, ModifiersState};
 
 const SIZE: [f32; 2] = [800.0, 480.0];
@@ -274,9 +274,25 @@ fn joint_picker_search_narrow_layout_and_keyboard_focus() {
     assert!(find_rect(&narrowed, &format!("P2ConnectedBody_{}", target.to_bits())).is_some());
     ed.key(KeyCode::Enter, ModifiersState::empty());
     assert!(matches!(ed.hinge(owner).connected_body, RuntimeBodyBinding::Entity { entity, .. } if entity == target));
-    let tree = ed.inspector(200.0, None);
-    ed.click(&tree, "CanvasEdit_P2_HingeAnchorA_0");
+    let anchor = "CanvasEdit_P2_HingeAnchorA_0";
+    let mut tree = ed.inspector(200.0, None);
+    let body = rect(&tree, "InspectorBody");
+    let bounds = rect(&tree, anchor);
+    let [x, y] = center(bounds);
+    let hit = crate::controls_ctx::hover_name(&tree, x, y);
+    eprintln!("After binding: Anchor X center ({x}, {y}), Inspector {body:?}, hit {hit:?}");
+    let overflow = bounds.y + bounds.height - body.y - body.height;
+    if overflow > 0.0 {
+        crate::panels::set_scroll_max(&ed.state, 3, rect(&tree, "InspectorContent").height - body.height + 16.0);
+        ed.cursor(&tree, center(body));
+        ed.input.handle_wheel(MouseScrollDelta::LineDelta(0.0, -(overflow + 12.0) / 66.0), Some(&tree), &mut ed.state, &mut ed.app);
+        tree = ed.inspector(200.0, None);
+    }
+    let [x, y] = center(rect(&tree, anchor));
+    assert_eq!(crate::controls_ctx::hover_name(&tree, x, y), anchor);
+    ed.click(&tree, anchor);
     assert_eq!(ed.state.focused_input, FocusedInput::InspectorCanvas);
+    assert_eq!(ed.state.numeric_field.as_deref(), Some("P2_HingeAnchorA_0"));
     ed.key(KeyCode::Tab, ModifiersState::empty());
     assert_eq!(ed.state.numeric_field.as_deref(), Some("P2_HingeAnchorA_1"));
     ed.key(KeyCode::Delete, ModifiersState::empty());
