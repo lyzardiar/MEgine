@@ -13,11 +13,19 @@
 
 验证期间基线推进到 `f7d3b22bba8b39e7b4ffb5db9357d542d478d756`，已无冲突合入 `17fdabfb12d14fe71d6fce998c7587884e9d5707`。`git diff --exit-code e44449f HEAD -- crates/me-physics crates/me-script crates/me-scene/tests crates/me-scene/src/script_host.rs` 退出 0，复用物理回放结果。Node 语法和四种入口组合复检均退出 0。
 
+合入 ScrollRect SDK 基线 `95288de06754ed05a00d578627768c3cbe2b2db5` 时，在 `crates/me-script/src/host_api/web_dispatch.rs` 保留接触查询和滚动位置的独立分派分支，合并提交为 `09829052eaed5bdb1ff6f7eff9f85bc41432e071`。`host_api.js` 自动合并，Node 语法、四种 CT2 包装组合及与 ScrollRect 同时调用的四种组合均退出 0。联合探针命令为 `node tmp/docs-artifacts/task_6587cbcd/scrollrect-wrapper-smoke.cjs`。`git diff --check rewrite/v2...HEAD` 退出 0。
+
 合入后首次执行 `cargo test -p me-physics --lib -q ct2_` 退出 101。`rustc` 写入 `equivalent`、`pin-project-lite` 与 `foldhash` 的依赖文件时报告路径缺失（Windows 3），未启动用例。日志为 `tmp/docs-artifacts/task_6587cbcd/physics-replay-post-merge.txt`。
 
 同一命令复跑通过，8 项通过、0 项失败，退出 0。覆盖 CT2-01 至 CT2-09 的双侧结果、稳定排序、实体与槽位失效、事件和读取前后的状态。日志为 `tmp/docs-artifacts/task_6587cbcd/physics-replay-post-merge-retry.txt`。
 
 合入后首次执行 `cargo test -p me-scene --test contacts_2d_replay -q` 退出 101。链接前编译读到的 `me-physics`、`me-script` 依赖元数据缺少当前源码已导出的 CT2 类型与方法，未启动场景回放。日志为 `tmp/docs-artifacts/task_6587cbcd/quickjs-replay-post-merge.txt`。
+
+在共享 `target/` 中加 `--config profile.test.package.me-script.debug=1 --config profile.test.package.me-physics.debug=1` 复验，`me-script` 类型错误消失。`me-physics` 元数据仍缺少 `ContactQuery2D` 和 `get_contacts`，退出 101。日志为 `tmp/docs-artifacts/task_6587cbcd/quickjs-replay-post-merge-retry.txt`。
+
+在 ScrollRect 合并提交上运行 `cargo test -p me-scene --test contacts_2d_replay -q --config profile.test.package.me-script.debug=1 --config profile.test.package.me-physics.debug=1 --config profile.test.package.me-physics.codegen-units=19`，1 项通过、0 项失败，退出 0。8 个样本覆盖真实 QuickJS `ctx` 与 `ME`、双侧真值、零步、销毁、退出、非法参数和深层冻结。日志为 `tmp/docs-artifacts/task_6587cbcd/quickjs-replay-post-merge-physics-refresh.txt`。
+
+`cargo check -p me-script --target wasm32-unknown-unknown --message-format=short` 在同一合并提交通过，退出 0，覆盖 Web 宿主分派及 SDK 类型接线。日志为 `tmp/docs-artifacts/task_6587cbcd/wasm-sdk-post-merge.txt`。Web Player 全链路留待批次复验。
 
 | 命令 | 范围 | 实际结果与退出码 |
 | --- | --- | --- |
@@ -26,8 +34,8 @@
 | `Get-Content -Raw crates/me-scene/tests/fixtures/ct2_probe.js \| node --input-type=module --check` | 脚本探针语法 | 通过，0 |
 | `rustfmt --edition 2024 --config skip_children=true --emit stdout <本任务新增 .rs>` | Rust 语法解析 | 通过，0 |
 | `cargo check -p me-scene --message-format=short` | 原生运行时和 QuickJS 接线类型检查 | 首次退出 1。基线存在重复导入，共享缓存产物缺少当前源码已有的粒子类型。已移除重复导入，并为旧版粒子记录补齐当前 `ring_buffer` 字段的默认值。复检退出 1，Rapier 0.36.1 使用 `COMPUTE_RIGID_IMPULSES`。已修正，最终接线由场景集成回放编译。 |
-| `cargo test -p me-physics --lib -q ct2_` | CT2-01 至 CT2-09 几何、双侧法线、排序、失效、事件和读操作 | 首次退出 1，缺少 `bevy_ecs` 导入。补齐后运行 8 项，7 通过、1 失败，退出 1。CT2-07 已改用 `despawn_no_free` 和 `spawn_at` 确定性复用索引，复测已提交受管队列 |
-| `cargo test -p me-scene --test contacts_2d_replay -q` | QuickJS 实际场景宿主、回调边界、非法参数及深层冻结 | 退出 1，粒子依赖产物缺少当前源码已导出的 `ParticleScriptEmitResult2D` 和 `ParticleScriptEmitTarget2D`，探针未执行。复测已提交受管队列 |
+| `cargo test -p me-physics --lib -q ct2_` | CT2-01 至 CT2-09 几何、双侧法线、排序、失效、事件和读操作 | 首次退出 1，缺少 `bevy_ecs` 导入。补齐后运行 8 项，7 通过、1 失败，退出 1。CT2-07 改用 `despawn_no_free` 和 `spawn_at` 确定性复用索引，合入后复测通过 |
+| `cargo test -p me-scene --test contacts_2d_replay -q` | QuickJS 实际场景宿主、回调边界、非法参数及深层冻结 | 初检退出 1，粒子依赖产物缺少当前源码已导出的 `ParticleScriptEmitResult2D` 和 `ParticleScriptEmitTarget2D`，探针未执行。合入后结果见上文 |
 | `cargo check -p me-web-player --target wasm32-unknown-unknown --message-format=short` | Web WASM 类型检查 | `me-physics`、`me-script`、`me-scene` 类型检查完成。全链路退出 101，`me-ui-bridge` 的 Canvas 模块与类型缺失等 7 项编译错误阻断 Web Player。详见 `wasm-check.txt` |
 
 `node tmp/docs-artifacts/task_6587cbcd/wrapper-smoke.cjs` 验证了共享包装的 4 种入口组合（原生和 Web 模式各执行 `ctx`、`ME`），退出码 0。覆盖有符号块坐标、Layer 31、非法参数与冻结值。
