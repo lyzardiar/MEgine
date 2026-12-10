@@ -110,3 +110,53 @@ PRB-01～10 和 PSE-01～10 按上述分层覆盖通过。PSE-07 按规格使用
 相对关节验收存在两项缺陷。修正 RJ-06-disabled 夹具的实体接触后重跑两端真值。修复 `--verify-relative-joint-2d-ui` 主线程栈溢出后重跑两个宽度的 14 项交互。旧档归一与已完成的隔离包对账有独立通过证据。
 
 交付时复核远端已前进至 `18e394edb643fb111784473a347aadf606733dc0`。增量 `0ec67d1` 只修改 Canvas 布局无头入口 `crates/me-editor/src/headless_canvas_layout_flush.rs` 与其测试记录。该修复使用独立线程为 Canvas 回放增加栈空间，关节回放入口没有相应改动。本单实测仍归属 `2746eca`。与新主干的 Git 合入预检通过。
+
+## 返工复验 · `d71eb17`
+
+**RJ-06-disabled 双端独立真值通过，RJ-UE-01～07 两档全部通过。** 固定候选为开工时的主干 `d71eb17d7ca71e762818ac0d84e91c5239b16b0f`，包含修复 `5e14d20eee3753873adfbf25f74f7058e485d859`。核对 `scripts/relative_joint_2d_fixture.py` 的传感器夹具和 `crates/me-editor/src/headless_relative_joint_2d/ui.rs` 的无头回放。工作树构建提交为 `66e7b9979130687081eeeb44488f4b9b0db0cfb3`，与固定主干的差异均在 `docs/test-records/`。构建期间主干前进至 `a72559f`，该 Canvas 探针增量未纳入本次固定候选。
+
+共享目录没有匹配候选。使用共享 `target/` 执行一次受管增量构建，Cargo 退出 `0`，耗时 11 分 36 秒。目标为 `x86_64-pc-windows-msvc`，Release 默认特性。Git 源树为 `d0e13c65b9930e1251a1edf02da44cf56d2ad913`，`Cargo.lock` 的 SHA-256 为 `3085ee56341ca117eaad8b24becf405dc275d341214837d692d30a16c0f8d888`。
+
+冻结目录为 `G:/work/github/MEgine/tmp/shared-release-candidates/d71eb17/`。
+
+| 文件 | SHA-256 |
+| --- | --- |
+| `candidate.json` | `b417e314a912df5032524f247f6ac4de54348aadf701e8a3cf1990380204a8f8` |
+| `me-editor.exe` | `f1f599ebd4ca2f8ea05a2b0147e5bdbfe815c60492d5bb02b575b25397da8695` |
+| `me-player.exe` | `65a69efc2cecc01af0932a218b599126638c287caf9b3b1209f2c9efb08318bf` |
+| `me-cli.exe` | `8bcb8525b4499d12eb4975727d761bfa3ecde23a38c0ee26dfd50bff5c8c5903` |
+
+证据根目录为 `G:/work/github/MEgine/tmp/docs-artifacts/task_cb831a8c/`。下列命令在任务工作树根目录执行。复跑应使用新的输出位置。冻结脚本内调用 `cargo build --release --locked --offline -p me-editor -p me-player -p me-cli --bins --message-format=short`。
+
+```powershell
+$evidence = 'G:/work/github/MEgine/tmp/docs-artifacts/task_cb831a8c'
+$candidate = 'G:/work/github/MEgine/tmp/shared-release-candidates/d71eb17'
+$scripts = "$evidence/d71eb17"
+$out = $scripts # 复跑时将 $out 指向新的证据目录。
+$uiOracle = 'G:/work/github/MEgine/tmp/docs-artifacts/task_f98b5a2f/validate-ui.py'
+crew-build -- pwsh -NoProfile -NonInteractive -File "$scripts/freeze-release.ps1"
+python -B "$scripts/stage-fixture.py" "$out/rj"
+python -B "$evidence/2746eca/replay/verify-candidate-followup.py" joints $candidate "$out/rj"
+python -B "$scripts/verify-ui.py" $candidate "$out/rj/author" "$out/ui" $uiOracle
+```
+
+| 步骤 | 退出码 | 实测 |
+| --- | ---: | --- |
+| 构建及冻结 | 0 | `d71eb17/release.log`、`release.exit`。构建日志 SHA-256 `1e396ddcbb78bb62f1a59a147e31691d029c7cfb158cdab656bc0470ee6b1423`。 |
+| 布置夹具 | 0 | 校验两份 RJ-08 原档的指纹，`d71eb17/stage.log`。 |
+| Editor 作者 RON 固定步 | 0 | 独立真值 25 通过、0 失败、0 未执行，共 104 个采样。`d71eb17/rj/editor.json`。 |
+| 生产 Cook 与隔离 Player 固定步 | 0／0 | Cook 采用 `crew-build -- <冻结 CLI> build <作者项目> --target windows --out <隔离包>`。包内 Player SHA-256 与冻结文件一致。隔离 Player 独立真值 25 通过、0 失败、0 未执行，共 104 个采样。逐场景核对已加载 BIN 指纹。`d71eb17/rj/cooked/`、`player.json`。 |
+| 双端对账及启动 BIN 缺失对照 | 0／1（预期） | 25 条轨迹、104 对采样全部一致。移走 `RJ-01.mscene.bin` 后，Player 在同名 RON 仍在包内时退出 `1`，日志明确指出缺失 BIN，且未生成回放报告。随后恢复 BIN。`d71eb17/rj/commands.jsonl`、`missing-supplement.log`。 |
+| Editor `--nographics --verify-relative-joint-2d-ui` 及独立校验 | 0／0 | 实测 360 px 和 200 px，RJ-UE-01～07 各 7 通过、0 失败、0 未执行。抽查 RJ-UE-01 中宽栏 X／Y 同行、窄栏分行。完整命令、报告和原帧见 `d71eb17/ui/`。 |
+
+RJ-06-disabled 两端各通过 F0～F4 的 5 个真值检查点。F0～F2 绑定状态均为 `TargetBodyDisabled`，A 位置为 `(0, 0) m`，线冲量为 `(0, 0) N·s`，角冲量为 `0 N·m·s`。F3 恢复到 `Entity`，A 位置为 `(0.5, -0.5) m`。两端 5 个检查点的实心接触数均为 0。
+
+| 复验证据（相对证据根目录） | SHA-256 |
+| --- | --- |
+| `d71eb17/rj/supplement.json` | `b8d7f8b3bf6de9a12a63858cb77c5d606dae2c22a6e48068327a90146ce6ddf7` |
+| `d71eb17/rj/editor.json` | `3acfde69b133b38145445e8e4fac27ecc8f0a0c2922cbade30acafcf9076fbd5` |
+| `d71eb17/rj/player.json` | `26eed89e6546735091f4ca2caaed285496a2f4927b1047e1e3c54f90808154e8` |
+| `d71eb17/rj/cooked/assets/scenes/RJ-06-disabled.mscene.bin` | `3a15840600d9abf86409941a6f800eea647852c0d9622717910217b563d8f777` |
+| `d71eb17/ui/editor-ui.json` | `6b50782050721c9996e1cf114b9a38cc3a349a5352bd90bced7e7ac15737293d` |
+
+相对关节视觉走查可复用 `d71eb17` 的冻结 Editor 和 `d71eb17/ui/relative-joint-ui-frames/` 中的 14 组原帧。粒子环形缓冲视觉走查可使用同一冻结 Editor，并查阅 `2746eca/replay/prb-inspector.png`、`2746eca/replay/prb/verdict.json` 及原作者回放。PRB-01～10、PSE-01～10、旧 RON／BIN 数值归一提示和原关节回执保留在 `2746eca` 名下。此次返工复验重跑了关节固定步、生产 Cook 和双宽无头回放。
