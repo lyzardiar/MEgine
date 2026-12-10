@@ -21,7 +21,7 @@ def ron_tuple(*values):
 
 
 def body(stable, name, kind=None, xy=(0, 0), angle=0, velocity=(0, 0), omega=0,
-         locked=False, enabled=True, active=True, joint=None, parent=None, link=None):
+         locked=False, enabled=True, active=True, joint=None, parent=None, link=None, sensor=False):
     half = math.radians(angle) / 2
     fields = [
         f'stable_id:{stable}, name:"{name}", tag:""',
@@ -30,11 +30,12 @@ def body(stable, name, kind=None, xy=(0, 0), angle=0, velocity=(0, 0), omega=0,
         f"scale:(1,1,1), active:{str(active).lower()}",
     ]
     if kind:
+        sensor_field = ", is_sensor:true" if sensor else ""
         fields += [
             f"rigid_body_2d:Some((kind:{kind}, enabled:{str(enabled).lower()}, gravity_scale:0,"
             f" linear_damping:0, angular_damping:0, linear_velocity:{ron_tuple(*velocity)},"
             f" angular_velocity:{omega}, lock_rotation:{str(locked).lower()}, can_sleep:false))",
-            "collider_2d:Some((shape:Cuboid(half_extents:(1,1)), density:0.375, friction:0, restitution:0))",
+            f"collider_2d:Some((shape:Cuboid(half_extents:(1,1)), density:0.375, friction:0, restitution:0{sensor_field}))",
         ]
     if joint:
         fields.append(f"relative_joint_2d:Some({joint})")
@@ -123,7 +124,7 @@ def stage(project, legacy_fixtures=WITNESS):
     world = dict(xy=(1, -1), angle=-90)
     for variant, binding, b in [
         ("world", "World", None), ("missing", "Missing(99)", None), ("self", "Entity(1)", None),
-        ("disabled", entity, target(enabled=False)), ("no-body", entity, target(None)), ("inactive", entity, target()),
+        ("disabled", entity, target(enabled=False, sensor=True)), ("no-body", entity, target(None)), ("inactive", entity, target()),
     ]:
         case(f"RJ-06-{variant}", owner(joint(binding, **world), active=variant != "inactive"), b)
     for variant, correction in [("dynamic", 0.5), ("match", 0)]:

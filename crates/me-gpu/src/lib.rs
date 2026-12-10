@@ -21,7 +21,7 @@ mod surface;
 pub mod ui_text;
 pub mod viewport_blit;
 
-pub use device::{GpuCapabilities, GpuDevice, GpuDeviceConfig};
+pub use device::{GpuCapabilities, GpuDevice, GpuDeviceConfig, submit_render_commands};
 pub use draw_truncate::{DrawTruncateCursor, OrderedDrawInfo, OrderedDrawObserver, OrderedDrawSource, OrderedParticleQuad2D, OrderedQuadKind, OrderedQuadSource};
 pub use glyph_atlas::{GlyphAtlas, GlyphRegion};
 pub use lightmap_2d::{LIGHTMAP_2D_FORMAT, LIGHTMAP_2D_PASS, LightMap2D, LightMap2DDirectionalFrame, LightMap2DDirectionalPoint, LightMap2DDirectionalSlice, LightMap2DEvent, LightMap2DEventKind, LightMap2DFrame, LightMap2DObserver, LightMap2DPassInfo, LightMap2DPoint, LightMap2DRenderer, LightMap2DShadow, LightMap2DSlice};
