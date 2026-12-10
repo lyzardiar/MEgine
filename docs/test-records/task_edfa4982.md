@@ -33,3 +33,55 @@
 - 同基线默认候选 `G:/work/github/MEgine/tmp/shared-release-candidates/a5bea29/candidate.json`：构建退出 0，Editor SHA-256 `01e2e0860f45b170751340e6f7c003b5aaeef7fbaa0a21c424858bcc2512adb0`，Player SHA-256 `b4ab8577b91c117bfaa30cbec1fc0cfff92207f2c8d5d0d0aaefe58eba2cb564`。配置为 default，未启用 `canvas-layout-replay`，不满足 CLF 逐帧入口，不能当作本批回放候选。
 - `cargo build --locked --release -p me-editor -p me-player --features me-editor/canvas-layout-replay,me-player/canvas-layout-replay --message-format=short`：受管队列排队中，尚无退出码，日志 `tmp/docs-artifacts/task_edfa4982/release-a5bea29.log`。不得判定成功或失败；不得覆盖默认候选。需追踪终态并按特性单独冻结。
 - 未执行：带特性 Editor／Player 候选冻结、Web WASM 构建与指纹、CLF-01～08 四端逐帧回放、ScrollRect 与 Canvas 命中、同候选 CSO 顺序／捕获／Stop。上游 CLF-05 实际嵌套刷新通过回执见 `docs/test-records/task_698e615a.md`，不代替本批四端结果。
+
+## 最新集成验收（2746eca）
+
+- 集成提交 `2746ecaffd53a66f3393b556f2eac771065cee79`，实际构建工作树提交 `66f301f7c64d89586495db7921e275a2019da1a5`。`git diff --name-only HEAD rewrite/v2 -- . ':!docs'` 无输出。CLF-05 夹具提交 `42bf6c2` 和 CSO 合入提交 `9958d18` 均为祖先。Cargo.lock SHA-256 为 `3085ee56341ca117eaad8b24becf405dc275d341214837d692d30a16c0f8d888`。
+- 既有清单无匹配当前源码及 `canvas-layout-replay` 的 Release 产物。此前 `a5bea29` 带特性日志已进入编译，末尾停在 Player 警告，无终态或候选指纹。两个提交的 Cargo 构建输入有 18 个文件差异。旧记录中的退出 `-1` 为排队取消，编译未执行。
+- `cargo check --locked --message-format=short -p me-scene -p me-script -p me-ui-bridge` 退出 `0`。三包定向类型检查通过。`check-2746eca.log` SHA-256 `6ac9d2b176d633039a6f73872d387ad51bd06492233e7f0e2a5b98fdd806580b`。日志和逐帧证据目录为 `tmp/docs-artifacts/task_edfa4982/`。
+
+### 复现命令
+
+在仓库根目录运行。`$out` 为本任务证据目录的绝对路径。`$candidate` 指向共享清单所在目录。`$bindgen` 指向版本 0.2.130 的可执行文件。
+
+```powershell
+cargo build --locked --release -p me-editor -p me-player --features me-editor/canvas-layout-replay,me-player/canvas-layout-replay --message-format=short
+cargo build --locked --release -p me-web-player --lib --target wasm32-unknown-unknown --features canvas-layout-replay --message-format=short
+crew-build -- $bindgen --target nodejs --out-dir "$candidate/web-node" --out-name clf-web "$candidate/me_web_player.wasm"
+cargo test --locked -q -p me-ui-bridge --features canvas-layout-replay --test canvas_script_coordinates -- --clf-jsonl "$out/component.jsonl"
+& "$candidate/me-editor.exe" --nographics --verify-canvas-layout-flush "$out/editor-play.jsonl"
+& "$candidate/me-player.exe" --nographics --verify-canvas-layout-flush "$out/native-player.jsonl"
+node scripts/replay-canvas-layout-flush-web.mjs "$candidate/web-node/clf-web.js" "$out/web-wasm.jsonl"
+python "$out/compare-clf.py" $out
+
+cargo test --locked -q -p me-ui-bridge --features canvas-layout-replay --test canvas_script_coordinates -- --cspos
+cargo test --locked -q -p me-ui-bridge --features canvas-layout-replay --test canvas_scrollbar_runtime --test canvas_raycast_all
+& "$candidate/me-editor.exe" --nographics --verify-canvas-raycast-all
+& "$candidate/me-player.exe" --nographics --verify-canvas-raycast-all
+
+cargo run -q --locked -p me-ui-bridge --example canvas_sibling_order_replay -- --write-project "$out/cso-project"
+& "$candidate/me-editor.exe" --nographics --verify-canvas-sibling-order "$out/cso-project"
+& "$candidate/me-player.exe" --project "$out/cso-project" --headless-capture "$out/cso-player.png" --width 320 --height 200 --frames 0 --canvas-event-script "$out/cso-project/player-replay.ron"
+```
+
+### Windows Release 与原生回放
+
+- Windows x64 MSVC Release 构建退出 `0`，耗时 9m 47s，日志 `release-native-2746eca.log`。两份程序冻结在 `G:/work/github/MEgine/tmp/shared-release-candidates/2746eca/canvas-layout-replay/`。Editor SHA-256 `5422822414a8a6db9a3254d2e02fc1f59e08ec7410bafd0572e7252a7c953393`，Player SHA-256 `b41c195a2289763092fbb8ba2fb85c063602bd3a6b5f54f69dd83b42f8a020fd`。
+- Native Player CLF-01～08 退出 `0`，8/8 通过，50 条 JSONL、48 个检查点。`native-player.jsonl` SHA-256 `0f4a86eac57c48704f9cbe9f599200b37eee409ced80e43da2ade15c29cd64ad`。独立断言核对 CLF-02 两种文本路径的命中与绘制高度，以及 CLF-05 垂直测量宽 76、深度 1 实际刷新保留 R1、外层发布 R3 和后续 `unchanged`。
+- **Editor Play CLF 入口失败。** 同一冻结 Editor 两次均退出 `-1073741571`（Windows `0xC00000FD`）。日志 `editor-play-2746eca.log` 和 `editor-play-retry-2746eca.log` 均为 `thread 'main' has overflowed its stack`。`editor-play.jsonl` 仅有 `stage=start`，SHA-256 `372dd9ded7d8096a006929bc2fc788d48fd190ccc9f6f89eb3fab680d97cc2a4`。CLF-01～08 在此端均未取得判定，四端对账门禁失败。`crates/me-editor/src/headless.rs` 的 CLF 分派在主线程执行。可参考 `crates/me-editor/src/headless_canvas/sibling_order.rs` 现有 8 MiB 后台线程入口修复，再重跑冻结 Editor 的无头命令。
+- Canvas 命中：冻结 Editor 和 Native Player 各执行 `--nographics --verify-canvas-raycast-all`，均退出 `0`，各通过 CRA-01～10。日志 `cra-editor-2746eca.log`、`cra-player-2746eca.log`。
+
+### QuickJS、ScrollRect 与 CSO
+
+- 三个定向测试目标使用 `cargo test --locked -q -p me-ui-bridge --features canvas-layout-replay --test canvas_script_coordinates --test canvas_scrollbar_runtime --test canvas_raycast_all --no-run --message-format=json` 一次编译，退出 `0`。随后直接运行 Cargo 返回的可执行文件。各文件路径和 SHA-256 见 `test-binaries-2746eca.json`。
+- QuickJS CLF-01～08 退出 `0`，8/8 通过，50 条 JSONL、48 个检查点。`component.jsonl` SHA-256 `1802c8f8a790bd19209fc1e49f434850db9ac9c106ca9a0d6d4dd177fb2fe4a9`。`compare-clf.py` 对 QuickJS 和 Native Player 的检查点逐字段对账，退出 `0`，见 `compare-component-native-2746eca.json`。
+- QuickJS ScrollRect `--cspos` 退出 `0`，CSPOS-01～10 通过。Scrollbar 10 通过、0 失败，退出 `0`，含旧版滚轮与拖拽、捕获取消、裁剪和尺寸变更。QuickJS CRA-01～10 通过，退出 `0`。日志分别为 `scroll-script-2746eca.log`、`scrollbar-2746eca.log` 和 `canvas-hit-2746eca.log`。
+- CSO 夹具生成退出 `0`。冻结 Player 的 CSO-01、06、02 各通过。GPU 点 `(80,80)` 依次为蓝、红、红，A/B 累计点击依次为 `0/1`、`0/1`、`1/1`。冻结 Editor 的 CSO-08 退出 `0`。Stop 前确认捕获 A，Stop 恢复同级稀疏键、父引用、dirty 和 Undo/Redo。作者场景 BLAKE3 保持 `7a26b3dc1086cc02d72d53a25f3d636f97d1cef36ba07c5ab3d63581124fe0dc`。重新进入 Play 的孤立抬起无点击，新点击命中 B。日志 `cso-editor-2746eca.log`、`cso-player-2746eca.log`，原帧 `cso-player-CSO-{01,06,02}.png`。CSO 的 QuickJS 和 Web 见证引用 `docs/test-records/task_e4bd92aa.md`。
+- 原始回执也存于主工作区 `G:/work/github/MEgine/tmp/docs-artifacts/task_edfa4982/`，供任务工作树回收后复核。
+
+### Web WASM 和门禁结论
+
+- Web WASM Release 构建和 `wasm-bindgen 0.2.130` 均退出 `0`。共享 `tmp/shared-release-candidates/2746eca/canvas-layout-replay/candidate.json` SHA-256 `195469eb3c330efa9b0727c2b1dc8c9fa9e4504c4460971a09287006bb0d72bd`。清单 7 个产物的大小和 SHA-256 复核通过。原始 `me_web_player.wasm` SHA-256 `b20322448f2ab28a73266b742af52f93c51b804e6284fe32939b5caedb023ac3`。Node 载入的 `web-node/clf-web_bg.wasm` SHA-256 `4517ed0f31d730fd39d8d3d2e52713da13eb70b20f07537a6560610387136ec6`。
+- Web 回放退出 `0`，CLF-01～08 全通过，50 条 JSONL。`web-wasm.jsonl` SHA-256 `9c8ca977b7f21add662b4da977557570ad8925548e156410cd88dda6e29739be`。日志 `release-web-2746eca.log`、`bindgen-2746eca.log`、`web-wasm-2746eca.log`。
+- `python "$out/compare-clf.py" $out component native-player web-wasm` 退出 `0`，三端 48 个检查点逐条一致。对日志中的预期 CLF-06 回滚诊断仅比较出现次数和消息正文。CLF-02 换行及折行均从未命中切换到命中 T，绘制矩形高度由 20 变为 40。CLF-05 均记录外层测量宽 76，测量期间实际调用脚本续体，深度 1 返回 `reentrant` 并保留 R1，外层返回 `fresh` 并得 R3，随后 `unchanged`。正常帧只在后续发布点切到 R3。现有 JSONL 无同步刷新期间的独立渲染提交和输入分发计数。
+- **四端验收失败。** `python "$out/compare-clf.py" $out` 退出 `1`，缺失 Editor 完成回执，见 `compare-four-hosts-2746eca.log`。本单结案判定为共享候选已冻结、三个宿主各 8/8、Editor 启动失败、ScrollRect／Canvas 命中和定向 CSO 通过。请修复 Editor 无头入口并在包含修复的候选上复验四端。
