@@ -114,6 +114,8 @@ pub trait ScriptHostAdapter {
     fn collider_distance_ref_2d(&self, _world: &World, _entity: Entity) -> Option<crate::ScriptColliderDistanceRef2D> { None }
     fn collider_distance_2d(&self, _world: &World, _a: &crate::ScriptColliderDistanceRef2D, _b: &crate::ScriptColliderDistanceRef2D) -> crate::ScriptColliderDistance2D { Default::default() }
     fn overlap_point_2d(&self, _world: &World, _query: crate::ScriptOverlapPointQuery2D) -> Vec<Entity> { Vec::new() }
+    fn get_collider_ref_2d(&self, _world: &World, _entity: Entity) -> Option<String> { None }
+    fn ignore_collision_2d(&self, _world: &World, _a: &str, _b: &str, _ignore: bool) -> bool { false }
     fn get_fixed_joint_2d(&self, _world: &World, _entity: Entity) -> Option<ScriptFixedJoint2D> { None }
     fn get_hinge_joint_2d(&self, _world: &World, _entity: Entity) -> Option<ScriptHingeJoint2D> { None }
     fn get_fixed_joint_3d(&self, _world: &World, _entity: Entity) -> Option<ScriptFixedJoint3D> { None }

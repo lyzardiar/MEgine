@@ -105,6 +105,12 @@ pub(crate) fn pair_key(a: ColliderHandle, b: ColliderHandle) -> ColliderPair {
 }
 
 impl EventCollector {
+    pub(crate) fn discard_pairs(&self, pairs: &HashSet<ColliderPair>) {
+        if !pairs.is_empty() {
+            self.0.lock().unwrap().retain(|raw| !pairs.contains(&pair_key(raw.event.collider1(), raw.event.collider2())));
+        }
+    }
+
     pub fn reconcile_boundary_contacts(&self, narrow: &NarrowPhase, bodies: &RigidBodySet,
         handles: impl Iterator<Item = ColliderHandle>, is_boundary: impl Fn(ColliderHandle) -> bool, overlaps: &Overlaps,
     ) {
@@ -198,6 +204,12 @@ pub(crate) struct Overlaps {
 }
 
 impl Overlaps {
+    pub(crate) fn close_pair(&mut self, handles: ColliderPair, orders: &HashMap<Entity, u32>, events: &mut PhysicsEvents2D) {
+        if let Some(pair) = self.remove_pair(handles) {
+            pair.emit(events, orders, PhysicsEventKind::Exit, Contact::default(), pair.first);
+        }
+    }
+
     pub(crate) fn has_solid_pair(&self, a: Entity, b: Entity) -> bool {
         let (first, second) = solid_entity_pair(a, b);
         self.counts.contains_key(&EntityPair { first, second, kind: PairKind::Solid })

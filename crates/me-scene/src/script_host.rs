@@ -21,6 +21,8 @@ mod virtual_list;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod audio_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
+mod ignore_collision_tests;
+#[cfg(all(test, not(target_arch = "wasm32")))]
 mod point_velocity_tests;
 
 pub struct SceneScriptHost;
@@ -120,6 +122,15 @@ mod tests {
 }
 
 impl ScriptHostAdapter for SceneScriptHost {
+    fn get_collider_ref_2d(&self, world: &World, entity: Entity) -> Option<String> {
+        Some(world.get_resource::<PhysicsWorld2D>()?.get_collider_ref_2d(world, entity)?.to_token())
+    }
+
+    fn ignore_collision_2d(&self, world: &World, a: &str, b: &str, ignore: bool) -> bool {
+        let (Some(a), Some(b)) = (me_physics::ColliderRef2D::from_token(a), me_physics::ColliderRef2D::from_token(b)) else { return false; };
+        world.get_resource::<PhysicsWorld2D>().is_some_and(|physics| physics.ignore_collision_2d(world, a, b, ignore))
+    }
+
     fn check_particle_emit_2d(&self, world: &World, target: Entity, staged: usize) -> Result<me_vfx::ParticleScriptEmitTarget2D, me_vfx::ParticleScriptEmitResult2D> {
         me_vfx::check_particle_script_emit_2d(world, target, staged)
     }
