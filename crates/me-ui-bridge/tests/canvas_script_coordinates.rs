@@ -9,6 +9,8 @@ use std::sync::Arc;
 
 #[path = "fixtures/canvas_script_layout_flush.rs"]
 mod canvas_script_layout_flush;
+#[path = "fixtures/canvas_script_scroll_position.rs"]
+mod canvas_script_scroll_position;
 
 const PATH: &str = "canvas_script_coordinates.js";
 const BEHAVIOR: &str = include_str!("fixtures/canvas_script_coordinates.js");
@@ -229,6 +231,10 @@ pub fn run_canvas_script_coordinates() {
 fn main() {
     #[cfg(not(target_arch = "wasm32"))]
     {
+        if std::env::args().any(|arg| arg == "--cspos") {
+            println!("{}", canvas_script_scroll_position::run_canvas_script_scroll_position());
+            return;
+        }
         run_canvas_script_coordinates();
         println!("QuickJS CSC-01..15: 45 callback phases passed");
         println!("{}", canvas_script_layout_flush::run_canvas_script_layout_flush());

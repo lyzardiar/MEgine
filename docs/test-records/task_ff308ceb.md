@@ -13,6 +13,8 @@
 
 返工合入 `rewrite/v2` 的 `a71c3af` 和 `f7d3b22`，对应提交为 `600ab09` 和 `5ffef78`。`script_host.rs` 保留碰撞体对接口及上游宿主扩展。`git merge-tree --write-tree HEAD origin/rewrite/v2` 在合入前返回退出码 0。旧回执中的归档错误与此轮首测的重复导入错误已在基线修复。
 
+复测通过后基线前进至 `95288de`。合入时解决 `crates/me-script/src/host_api/web_dispatch.rs` 的冲突，保留碰撞体对及 ScrollRect 调度。浏览器侧 SDK 测试和语法检查在该合入版本再次通过。
+
 | 命令 | 结果 |
 | --- | --- |
 | `node --test crates/me-script/tests/ignore_collision_sdk.mjs` | 1 通过，0 失败，退出码 0 |

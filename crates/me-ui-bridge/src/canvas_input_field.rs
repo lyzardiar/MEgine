@@ -173,6 +173,10 @@ impl CanvasInputFields {
         input_display(field, edit, engine, query).0.text
     }
 
+    pub(crate) fn layout_edit(&self) -> Option<(Entity, TextEdit)> {
+        self.focus.as_ref().map(|focus| (focus.receiver.entity, focus.edit.clone()))
+    }
+
     fn state(&self, frame: &CanvasFrame, world: &World, owner: Entity) -> Option<CanvasInputState> {
         let field = world.get::<UiInputField>(owner)?;
         let text_entity = CanvasBindingSlot::InputText.resolve(world, owner).ok()?;
