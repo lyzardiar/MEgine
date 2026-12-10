@@ -44,23 +44,32 @@ fn pe2_01_through_08_fixed_step_replay() {
 }
 
 #[test]
-fn pe2_09_legacy_and_current_archive_replay() {
+fn pe2_09_legacy_ron_replay() {
     let source = fixtures().join("legacy70.mscene.ron");
-    let binary = fixtures().join("legacy70.mscene.bin");
     Archive::LegacyRon.validate_source(true, &std::fs::read(&source).unwrap()).unwrap();
-    Archive::LegacyBin.validate_source(false, &std::fs::read(&binary).unwrap()).unwrap();
-    let old_ron = load_scene_ron(&source).unwrap();
-    let old_bin = load_scene_bin(&binary).unwrap();
-    assert_eq!(old_ron, old_bin);
-    let dir = artifacts();
-    let replay = |scene, archive: Archive, phase| {
-        run(&mut SceneHost::new(scene), &Options {
-            output: dir.join(format!("pe2-09-{}-{phase}.json", archive.name())), project: dir.clone(), archive: Some(archive),
-        }, "scene-test").unwrap();
-    };
-    replay(old_ron.clone(), Archive::LegacyRon, "source");
-    replay(old_bin, Archive::LegacyBin, "binary");
+    replay_archive(load_scene_ron(&source).unwrap(), Archive::LegacyRon, "source");
+}
 
+#[test]
+fn pe2_09_legacy_bin_replay() {
+    let binary = fixtures().join("legacy70.mscene.bin");
+    Archive::LegacyBin.validate_source(false, &std::fs::read(&binary).unwrap()).unwrap();
+    let scene = load_scene_bin(&binary).unwrap();
+    assert_eq!(scene, load_scene_ron(&fixtures().join("legacy70.mscene.ron")).unwrap());
+    replay_archive(scene, Archive::LegacyBin, "binary");
+}
+
+fn replay_archive(scene: SceneAsset, archive: Archive, phase: &str) {
+    let dir = artifacts();
+    run(&mut SceneHost::new(scene), &Options {
+        output: dir.join(format!("pe2-09-{}-{phase}.json", archive.name())), project: dir, archive: Some(archive),
+    }, "scene-test").unwrap();
+}
+
+#[test]
+fn pe2_09_current_archive_roundtrip() {
+    let old_ron = load_scene_ron(&fixtures().join("legacy70.mscene.ron")).unwrap();
+    let dir = artifacts();
     for archive in [Archive::Omitted, Archive::Disabled, Archive::Enabled] {
         let mut scene = old_ron.clone();
         if archive != Archive::Omitted {
@@ -79,10 +88,10 @@ fn pe2_09_legacy_and_current_archive_replay() {
         Archive::validate_source(archive, true, &std::fs::read(&source).unwrap()).unwrap();
         let reopened = load_scene_ron(&source).unwrap();
         assert_eq!(reopened.entities[0].one_way_platform_2d, scene.entities[0].one_way_platform_2d);
-        replay(reopened.clone(), archive, "source");
+        replay_archive(reopened.clone(), archive, "source");
         let cooked = dir.join(format!("{}.mscene.bin", archive.name()));
         save_scene_bin(&cooked, &reopened).unwrap();
         Archive::validate_source(archive, false, &std::fs::read(&cooked).unwrap()).unwrap();
-        replay(load_scene_bin(&cooked).unwrap(), archive, "binary");
+        replay_archive(load_scene_bin(&cooked).unwrap(), archive, "binary");
     }
 }
