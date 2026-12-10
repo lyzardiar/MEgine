@@ -148,6 +148,7 @@ pub(crate) enum StagedOp {
     Canvas(Entity, CanvasControlCommand, bool),
     #[cfg(not(target_arch = "wasm32"))]
     VirtualList(Entity, crate::virtual_list_api::VirtualListCommand),
+    ScrollRect(crate::ScriptScrollRectBinding, [f64; 2]),
     Runtime(Entity, ScriptRuntimeCommand),
     #[cfg(not(target_arch = "wasm32"))]
     Audio(crate::ScriptAudioCommand),
@@ -160,6 +161,7 @@ impl StagedOp {
             Self::MoveSibling(command) => Some(command.target),
             #[cfg(not(target_arch = "wasm32"))]
             Self::VirtualList(entity, _) => Some(*entity),
+            Self::ScrollRect(binding, _) => Some(binding.owner),
             Self::LocalizedText(entity, _) | Self::CanvasGroup(entity, _) | Self::CanvasDrag(entity, _) | Self::ImageFill(entity, _) | Self::Position(entity, _) | Self::Transform(entity, _) | Self::Text(entity, _)
             | Self::SpriteOrder(entity, _) | Self::SpriteColor(entity, _) | Self::Active(entity, _) | Self::Canvas(entity, _, _) | Self::Runtime(entity, _)
             | Self::EmitParticles2D(entity, ..) => Some(*entity),
@@ -267,6 +269,11 @@ impl StagedOp {
                     }
                 }
             },
+            Self::ScrollRect(binding, value) => {
+                let changed = world.get_resource::<ScriptCanvasLayoutSource>().cloned()
+                    .is_some_and(|source| source.commit_scroll(world, binding, value));
+                if let Some(layout_changed) = layout_changed { *layout_changed |= changed; }
+            }
             Self::Canvas(..) => unreachable!("canvas writes need the full snapshot and event queue"),
             #[cfg(not(target_arch = "wasm32"))]
             Self::VirtualList(..) => unreachable!("virtual list writes need the Canvas callback cause"),
@@ -317,6 +324,21 @@ impl Invocation {
     pub(super) fn canvas_geometry(&self, target: Option<Entity>) -> Option<(Entity, ScriptCanvasCoordinates)> {
         let entity = target.filter(|entity| self.snapshot.entities.contains_key(entity))?;
         Some((entity, self.canvas_coordinates.clone()?))
+    }
+
+    pub(super) fn scroll_rect(&self, scope: &RaycastScope, target: Option<Entity>) -> Option<(crate::ScriptScrollRectBinding, [f64; 2])> {
+        let (entity, geometry) = self.canvas_geometry(target)?;
+        let (binding, value) = geometry.scroll(entity)?;
+        scope.read(|world, _| world.get_resource::<ScriptCanvasLayoutSource>()
+            .is_some_and(|source| source.validate_scroll(world, binding))).filter(|valid| *valid)?;
+        Some((binding, value))
+    }
+
+    pub(super) fn stage_scroll_rect(&mut self, scope: &RaycastScope, target: Option<Entity>, value: Option<[f64; 2]>) -> bool {
+        let Some(value) = value.filter(|value| value.iter().all(|axis| axis.is_finite())) else { return false; };
+        let Some((binding, _)) = self.scroll_rect(scope, target) else { return false; };
+        self.ops.push(StagedOp::ScrollRect(binding, value));
+        true
     }
 
     pub(super) fn request_scene_switch(&mut self, target: impl FnOnce() -> Option<crate::SceneSwitchTarget>) -> bool {

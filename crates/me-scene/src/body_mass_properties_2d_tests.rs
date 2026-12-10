@@ -102,9 +102,10 @@ fn mp2_liveness_binding_retirement_and_zero() {
         check(&app, actor, "MP2-05 restored binding", CENTERED);
     }
 
-    assert!(app.world.despawn(actor));
+    let replacement = app.world.despawn_no_free(actor).unwrap();
     assert!(read(&app, actor).is_none());
-    let replacement = rect(&mut app, [-4.0, 5.0], 0.0, 1.0);
+    app.world.spawn_at(replacement, (LocalTransform::from_translation(Vec3::new(-4.0, 5.0, 0.0)), RigidBody2D::default(),
+        Collider2D { shape: ColliderShape2D::Cuboid { half_extents: [1.0; 2] }, density: 1.0, ..Default::default() })).unwrap();
     assert_eq!(actor.index(), replacement.index());
     assert_ne!(actor, replacement);
     assert!(read(&app, replacement).is_none());
@@ -181,7 +182,7 @@ fn mp2_quickjs_fixed_step_and_startup_replay() {
                 },
                 onStart(ctx) {
                     const value = ctx.getBodyMassProperties2D();
-                    if (value.mass === 8) check(ctx, "MP2-08/StartInitial", value, initial);
+                    if (Math.abs(value.mass - initial[0]) <= 1e-4) check(ctx, "MP2-08/StartInitial", value, initial);
                     else check(ctx, "MP2-08/StartUpdated", value, updated);
                 },
                 onFixedUpdate(ctx) { check(ctx, "MP2-04/Fixed", ME.getBodyMassProperties2D(), initial); },
@@ -203,9 +204,10 @@ fn mp2_quickjs_fixed_step_and_startup_replay() {
             assert_eq!(sample_physics_2d(&app.world, &[], &[], &[]).fixed_step, 0);
         } else {
             app.add_systems(Stage::FixedUpdate, (move |world: &mut World| {
-                assert_eq!(SceneScriptHost.get_body_mass_properties_2d(world, actor).unwrap().mass, 8.0);
+                let before = SceneScriptHost.get_body_mass_properties_2d(world, actor).unwrap();
+                assert!((before.mass - ROTATED[0]).abs() <= 1e-4);
                 world.get_mut::<Collider2D>(actor).unwrap().density = 3.0;
-                assert_eq!(SceneScriptHost.get_body_mass_properties_2d(world, actor).unwrap().mass, 8.0);
+                assert!(SceneScriptHost.get_body_mass_properties_2d(world, actor) == Some(before));
             }).after(ScriptFixedUpdate).before(PhysicsFixedUpdate));
             app.tick_fixed_once();
             script_report(&mut app, &["MP2-08/StartInitial", "MP2-04/Fixed", "MP2-04/Enter", "MP2-04/Update"]);

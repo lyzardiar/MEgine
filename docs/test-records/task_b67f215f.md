@@ -13,13 +13,19 @@
 
 验证期间基线更新至 `f7d3b22bba8b39e7b4ffb5db9357d542d478d756`。同一合入命令退出码 0，生成并推送合入提交 `ed8ff8c0791f52f6787c937e331870b8de1f013e`。本次基线增量只涉及旧粒子场景测试与该任务的验证记录。
 
-核对了 `crates/me-scene/src/script_host.rs`、`crates/me-script/src/host_api.js`、`crates/me-script/src/host_api.rs` 和 `crates/me-script/src/sdk_behavior.d.ts` 的质量属性和点速度入口。执行 `node tmp/docs-artifacts/task_b67f215f/mp2-sdk-post-merge.cjs`，QuickJS 与 Web 模式的 SDK 桩校验共通过 28 项，退出码 0。日志位于 `tmp/docs-artifacts/task_b67f215f/mp2-sdk-post-merge.log`。
+提交预检再合入 `95288de06754ed05a00d578627768c3cbe2b2db5`。在 `crates/me-script/src/host_api/web_dispatch.rs` 解决 MP2 与 ScrollRect 的相邻分派冲突，保留两条独立分支。最终 MP2 QuickJS 回放在此基线增量合入前完成。
+
+核对了 `crates/me-scene/src/script_host.rs`、`crates/me-script/src/host_api.js`、`crates/me-script/src/host_api.rs` 和 `crates/me-script/src/sdk_behavior.d.ts` 的质量属性和点速度入口。执行 `node tmp/docs-artifacts/task_b67f215f/mp2-sdk-post-merge.cjs`。QuickJS 与 Web 模式的 SDK 桩校验在两次合入后均通过 28 项，退出码均为 0。日志位于 `tmp/docs-artifacts/task_b67f215f/mp2-sdk-post-merge.log` 和 `tmp/docs-artifacts/task_b67f215f/mp2-sdk-scrollrect-merge.log`。
 
 ## 定向验证
 
 共享物理与 QuickJS 回放位于 `crates/me-scene/src/body_mass_properties_2d_tests.rs`。独立夹具覆盖居中体、偏心复合体、旋转、密度变更、绑定退休与重用、合法零值、显示隔离和启动发布。数值阈值为质量与惯量绝对误差 ≤ `1e-4`，质心每轴绝对误差 ≤ `1e-5`。
 
 合入后执行 `cargo test -q -p me-scene --lib mp2_ -- --nocapture`，退出码 101。编译引用的共享 `me-script` 和 `me-physics` 产物缺少当前源码已导出的 MP2 API。编译还发现 MP2-07 的两次物理采样把实体列表传给了射线探针参数，已将实体传给 `bodies` 参数。该轮未进入回放，日志位于 `tmp/docs-artifacts/task_b67f215f/mp2-quickjs-post-merge.log`。
+
+使用共享 `target/`，以包级 Debug 配置区分 `me-vfx`、`me-physics` 和 `me-script` 产物。命令为 `cargo --config profile.dev.package.me-vfx.debug=1 --config profile.dev.package.me-physics.debug=1 --config profile.dev.package.me-script.debug=1 test -q -p me-scene --lib mp2_ -- --nocapture`。首轮执行通过 2 例、失败 2 例，退出码 101。已显式复用实体索引并按契约容差比较质量，修正夹具的两个失败条件。日志位于 `tmp/docs-artifacts/task_b67f215f/mp2-quickjs-post-merge-retry.log`。
+
+同一命令重跑通过 4 例，失败 0 例，退出码 0。MP2-01～08 的局部质心、世界质心、质量和惯量均在容差内，所有记录中的最大分量绝对误差为 `1.1444092e-5`，来自无步进同步后的惯量。固定步前仍读旧记录，步后进入事件和 `onUpdate` 读取更新记录，启动同步后的 `onStart` 在步号 0 读取更新记录。重复查询保持步号、睡眠与事件计数，修改脚本结果后可读回原值。日志位于 `tmp/docs-artifacts/task_b67f215f/mp2-quickjs-post-merge-final.log`，SHA-256 为 `febc1d9b857ecab79a14e1e9486876600f96b9c3d3192b8cf1ce2afec9d7e0ec`。
 
 | 命令 | 范围 | 结果 |
 | --- | --- | --- |
