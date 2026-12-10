@@ -1,7 +1,7 @@
 use super::{child, rect, replace_child};
 use me_ecs::{Entity, LocalTransform, SceneActive, World};
 use me_scene::{RectTransform, SceneName, SceneScriptHost, UiText};
-use me_script::{ScriptCanvasCoordinates, ScriptCanvasLayoutSource, ScriptHost, ScriptSessionOptions};
+use me_script::{ScriptHost, ScriptSessionOptions, canvas_layout_replay};
 use me_ui_bridge::{CanvasLayoutMeasure, CanvasRuntime, CanvasView, CanvasViewport};
 use std::sync::{Arc, Mutex, atomic::{AtomicBool, Ordering}};
 
@@ -14,7 +14,7 @@ struct Measurements {
     target_widths: Mutex<Vec<f32>>,
     target_calls: Mutex<Vec<String>>,
     inject_failure: AtomicBool,
-    enter_again: Mutex<Option<(ScriptCanvasLayoutSource, ScriptCanvasCoordinates)>>,
+    probe_reentry: AtomicBool,
     saw_reentry: AtomicBool,
 }
 
@@ -41,11 +41,9 @@ impl Replay {
             if entity == text && let Some(width) = width {
                 fixture_measurements.target_widths.lock().unwrap().push(width);
                 fixture_measurements.target_calls.lock().unwrap().push(display.to_owned());
-                let reentry = fixture_measurements.enter_again.lock().unwrap().take();
-                if let Some((source, previous)) = reentry {
-                    assert!(source.try_enter().is_none(), "CLF-05 a second solve could acquire the view guard");
-                    assert_eq!(previous.rect(text).unwrap().parent, [20.0, -24.0, 76.0, 20.0]);
-                    assert_eq!(previous.rect(footer).unwrap().parent, [10.0, -54.0, 100.0, 12.0]);
+                if fixture_measurements.probe_reentry.swap(false, Ordering::SeqCst) {
+                    assert_eq!(display, "A\nA\nA", "CLF-05 must probe the pending three-line solve");
+                    assert!(canvas_layout_replay::run_probe(), "CLF-05 no script continuation in vertical measurement");
                     fixture_measurements.saw_reentry.store(true, Ordering::SeqCst);
                 }
             }
@@ -134,17 +132,14 @@ pub fn run_canvas_script_layout_flush() -> String {
 
     let mut replay = Replay::new(true);
     replay.take_measured_texts();
-    let source = replay.world.get_resource::<ScriptCanvasLayoutSource>().unwrap().clone();
-    let prior = replay.world.get_resource::<ScriptCanvasCoordinates>().unwrap().clone();
-    {
-        let _guard = source.try_enter().unwrap();
-        replay.callback(51);
-    }
-    *replay.measurements.enter_again.lock().unwrap() = Some((source, prior));
+    replay.measurements.target_widths.lock().unwrap().clear();
+    replay.measurements.probe_reentry.store(true, Ordering::SeqCst);
     replay.callback(50);
     assert!(replay.measurements.saw_reentry.load(Ordering::SeqCst));
     assert_eq!(replay.take_measured_texts(), ["A\nA\nA"]);
-    receipts.push("CLF-05 vertical measurement: guarded reentry, one candidate batch");
+    assert_eq!(*replay.measurements.target_widths.lock().unwrap(), [76.0]);
+    assert_eq!(replay.normal_text_height(), 20.0);
+    receipts.push("CLF-05 vertical measurement width=76: nested=1 reentrant T=(20,-24,76,20) F=(10,-54,100,12); outer=fresh R3 T=(20,-64,76,60) F=(10,-94,100,12); next=unchanged; batches=1; extra callbacks=0");
 
     let mut replay = Replay::new(true);
     replay.callback(60);

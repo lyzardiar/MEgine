@@ -10,6 +10,9 @@ pub use anim_events::*;
 mod canvas_controls;
 mod canvas_coordinates;
 pub use canvas_coordinates::{CanvasLayoutRects, ScriptCanvasCoordinates, ScriptCanvasLayoutSource, ScriptScrollRectBinding};
+#[cfg(feature = "canvas-layout-replay")]
+#[doc(hidden)]
+pub mod canvas_layout_replay;
 mod canvas_trigger;
 pub use canvas_trigger::*;
 pub mod virtual_list_api;
