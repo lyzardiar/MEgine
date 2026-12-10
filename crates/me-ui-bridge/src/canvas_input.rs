@@ -168,6 +168,7 @@ impl RoutedPointer {
 #[derive(Resource, Default)]
 pub struct CanvasRuntime {
     pub(crate) frame: CanvasFrame,
+    sibling_order_revision: u64,
     pub(crate) virtual_lists: crate::canvas_virtual_list::VirtualLists,
     pub(crate) virtual_focus_pending: Option<Entity>,
     pub(crate) virtual_submit: Option<crate::PressedRowIdentity>,
@@ -280,7 +281,7 @@ impl CanvasRuntime {
     /// Compatibility entry point. Canvas shaping is owned by the frame's font publication.
     pub fn layout_frame_with_text<'a>(&mut self, world: &mut World, view: impl Into<CanvasView>, _text: impl Into<Option<&'a mut me_ui::TextEngine>>) -> &CanvasFrame {
         let was_screen = self.frame.screen.take().is_some();
-        self.relayout_tracking_owners(world, view.into(), was_screen);
+        self.relayout_tracking_owners(world, view.into(), was_screen, true);
         self.publish_script_scrolls_before_input(world);
         &self.frame
     }
@@ -295,17 +296,25 @@ impl CanvasRuntime {
     }
 
     pub(crate) fn relayout(&mut self, world: &mut World, view: CanvasView) -> &CanvasFrame {
-        self.relayout_tracking_owners(world, view, self.frame.screen.is_some())
+        self.relayout_tracking_owners(world, view, self.frame.screen.is_some(), true)
     }
 
-    fn relayout_tracking_owners(&mut self, world: &mut World, view: CanvasView, track_owners: bool) -> &CanvasFrame {
+    pub(crate) fn refresh_sibling_order(&mut self, world: &mut World) -> bool {
+        if self.sibling_order_revision == me_script::canvas_sibling_order_revision(world) { return false; }
+        let Some(view) = self.frame.view() else { return false; };
+        // Publish geometry before the next sample. EventTrigger transitions run at its normal boundary.
+        self.relayout_tracking_owners(world, view, self.frame.screen.is_some(), false);
+        true
+    }
+
+    fn relayout_tracking_owners(&mut self, world: &mut World, view: CanvasView, track_owners: bool, route_triggers: bool) -> &CanvasFrame {
         let publishes_coordinates = !self.visual_subpass && !self.frame.scene_ghost_layout
             && view.is_main_game() && self.prepared_script_view.as_ref().is_none_or(|(prepared, _)| prepared.id == view.id)
             && self.script_viewport.is_none_or(|viewport| viewport == view.viewport);
         if publishes_coordinates && self.frame.view().is_none_or(|old| old.id != view.id || old.viewport != view.viewport) {
             me_script::ScriptCanvasCoordinates::invalidate(world);
         }
-        let trigger_boundary = self.begin_trigger_layout(view);
+        let trigger_boundary = route_triggers && self.begin_trigger_layout(view);
         let old_id = self.frame.view().map_or(view.id, |old| old.id);
         if old_id != view.id {
             self.a11y_input_epoch += 1;
@@ -325,6 +334,7 @@ impl CanvasRuntime {
         self.dispatch_pending_script_values(world);
         if publishes_coordinates { self.apply_script_scrolls(world, view.id); }
         let fonts_changed = self.frame.fonts.begin(world);
+        self.sibling_order_revision = me_script::canvas_sibling_order_revision(world);
         self.rebuild_virtual_frame(world, view);
         self.refresh_virtual_input(world);
         if !self.visual_subpass && view.viewport.is_valid() && view.world_preview.is_none() && view.overlay_preview.is_none() {
@@ -386,6 +396,7 @@ impl CanvasRuntime {
             self.frame.publish_script_coordinates(world, view.viewport);
         }
         self.finish_trigger_boundary(world, trigger_boundary);
+        if trigger_boundary { self.refresh_sibling_order(world); }
         &self.frame
     }
 

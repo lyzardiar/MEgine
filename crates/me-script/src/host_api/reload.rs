@@ -23,6 +23,7 @@ pub(super) struct ReloadValues {
 
 #[derive(Default)]
 pub(super) struct Overlay {
+    pub(super) particle_emits: usize,
     values: HashMap<Entity, ReloadValues>,
     entries: usize,
     bytes: usize,
@@ -85,6 +86,7 @@ impl ReloadAccess {
         if op == "boxCast2D" { return Err("reload callbacks require snapshot reads; live box casts are unavailable"); }
         if op == "overlapCapsule2D" { return Err("reload callbacks require snapshot reads; live capsule overlaps are unavailable"); }
         if op == "capsuleCast2D" { return Err("reload callbacks require snapshot reads; live capsule casts are unavailable"); }
+        if matches!(op, "colliderDistanceRef2D" | "colliderDistance2D") { return Err("reload callbacks require snapshot reads; live collider distance queries are unavailable"); }
         if op == "overlapPoint2D" { return Err("reload callbacks require snapshot reads; live point overlaps are unavailable"); }
         if op.starts_with("audio.") && !write { return Err("live audio reads are unavailable during hot reload"); }
         let log = matches!(op, "info" | "warn" | "error");
@@ -92,7 +94,7 @@ impl ReloadAccess {
         match self {
             Self::Module => Err("host writes and logs are disabled during reload module preparation"),
             Self::Retirement => Err("host writes and logs are disabled during reload retirement"),
-            Self::Candidate(_) if log || matches!(op, "setPosition" | "setTransform" | "setText" | "setSpriteOrder" | "setSpriteColor") => Ok(()),
+            Self::Candidate(_) if log || matches!(op, "emitParticles2D" | "setPosition" | "setTransform" | "setText" | "setSpriteOrder" | "setSpriteColor") => Ok(()),
             Self::Candidate(_) => Err("operation is not supported in a reload host batch"),
         }
     }

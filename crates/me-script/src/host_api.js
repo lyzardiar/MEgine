@@ -60,6 +60,15 @@
         const controlWrite = (op) => (target, value, notify) => call(token, op, target, value, notify);
         const scopedWrite = (op) => entity === undefined ? controlWrite(op) : write(op);
         const read = (op) => (target = entity) => call(token, op, target);
+        const pointVelocity = (op) => (...args) => {
+            if (args.length !== 1 && args.length !== 2) return null;
+            const target = args.length === 1 ? entity : args[0] ?? null;
+            if (args.length === 2 && (target === null || typeof target !== "object")) return null;
+            try { if (isArray(target)) return null; } catch { return null; }
+            const point = coordinatePair(args[args.length - 1]);
+            if (point === null || typeof point[0] !== "number" || typeof point[1] !== "number") return null;
+            return call(token, op, target, point);
+        };
         const frozenRead = (op) => (target = entity) => {
             const snapshot = call(token, op, target);
             return snapshot === null ? null : freeze(snapshot);
@@ -190,6 +199,8 @@
             isActive: read("isActive"),
             getInput: read("getInput"),
             getBodyVelocity2D: read("getBodyVelocity2D"),
+            getBodyPointVelocity2D: pointVelocity("getBodyPointVelocity2D"),
+            getBodyRelativePointVelocity2D: pointVelocity("getBodyRelativePointVelocity2D"),
             boxCast2D(origin, size, angleDegrees, direction, maxDistance, options) {
                 return freezeSweepHit(call(token, "boxCast2D", { origin, size, angleDegrees, direction, maxDistance, options }));
             },
@@ -206,6 +217,18 @@
                 return freezeSweepHit(call(token, "capsuleCast2D", { origin, size, axis, angleDegrees, direction, maxDistance, options }));
             },
             ...(nativeHost ? {
+                colliderDistanceRef2D(target = entity) {
+                    const reference = call(token, "colliderDistanceRef2D", target);
+                    return reference === null ? null : freeze(reference);
+                },
+                colliderDistance2D(a, b) {
+                    const result = call(token, "colliderDistance2D", a, b);
+                    freeze(result.pointA);
+                    freeze(result.pointB);
+                    freeze(result.normal);
+                    return freeze(result);
+                },
+
                 overlapPoint2D(point, options) {
                     const hits = call(token, "overlapPoint2D", { point: coordinatePair(point), options });
                     for (let i = 0; i < hits.length; i++) freeze(hits[i]);
@@ -316,9 +339,13 @@
         };
     };
     return freeze({
-        global: freeze(methods(0, undefined)),
+        global: freeze({ ...methods(0, undefined), emitParticles2D: (target, count) => call(0, "emitParticles2D", target, count) }),
         context(token, entity, slotId, time) {
-            return freeze({ ...methods(token, freeze(entity)), entity, slotId, time: freeze(time) });
+            return freeze({
+                ...methods(token, freeze(entity)), entity, slotId, time: freeze(time),
+                getSiblingIndex: (target) => call(token, "getSiblingIndex", target),
+                setSiblingIndex: (target, index) => call(token, "setSiblingIndex", target, index),
+            });
         },
         ignorePromise(promise) { void promise.catch(() => {}); },
         freeze,

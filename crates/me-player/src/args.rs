@@ -63,7 +63,7 @@ Capture and event script paths are relative to the current directory.
 --input-overrides PATH selects the local action overrides file (default: Save/input_overrides.ron under the project or executable directory).
 Capture advances N fixed steps (default: 1, 0 captures the initial state).
 --animator-step-events applies JSON parameter events before numbered capture steps and logs the final Animator state.
---particle-2d-prewarm-report JSON records the PPW fixture at F0 through F2 with --headless-capture.
+--particle-2d-prewarm-report JSON records the PPW fixture at F0 through F7 with --headless-capture.
 --particles-3d-report requires --headless-capture and records F0 through FN without input replay.
 --nav-state-report RON requires --headless-capture and records F0, acceptance steps and the final step.
 --nav-query-plan RON adds named start/goal/options queries at F0 to the navigation report.
@@ -417,8 +417,8 @@ impl Options {
         if let Some(report) = &options.particle_2d_prewarm_report {
             let png = options.capture.as_ref().ok_or("--particle-2d-prewarm-report requires --headless-capture")?;
             if me_project::same_absolute_path(report, png) { return Err("PPW report and capture need distinct output paths".into()); }
-            if frames.unwrap_or(options.frames) > 2 || options.event_script.is_some() || !options.clicks.is_empty() || warmup.is_some() || samples.is_some() {
-                return Err("--particle-2d-prewarm-report requires --frames 0, 1 or 2 without input replay or benchmarking".into());
+            if u64::from(frames.unwrap_or(options.frames)) > me_scene::particle_prewarm_evidence::LAST_FRAME || options.event_script.is_some() || !options.clicks.is_empty() || warmup.is_some() || samples.is_some() {
+                return Err("--particle-2d-prewarm-report requires --frames 0 through 7 without input replay or benchmarking".into());
             }
         }
         if let Some(report) = &options.particles_3d_report {

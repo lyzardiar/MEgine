@@ -1,5 +1,5 @@
-use super::{HostBridge, ScriptHostAdapter, ScriptTime, actions, dispatch::{dispatch, is_write, valid_invocation}, entity_object};
-use me_ecs::{Entity, World};
+use super::{HostBridge, ScriptTime, actions, dispatch::{dispatch, is_write, valid_invocation}, entity_object};
+use me_ecs::Entity;
 use rquickjs::{Ctx, Exception, Function, IntoJs, Object, Persistent, Value, function::Opt, object::Property};
 use crate::canvas_coordinates::{GET_SCROLL, SET_SCROLL};
 
@@ -49,12 +49,33 @@ impl HostBridge {
                     None => Ok(Value::new_null(ctx.clone())),
                 };
             }
+            if op == "emitParticles2D" {
+                use super::particle_emit::{stage_emit, unsigned_integer};
+                let bad_target = || Exception::throw_type(&ctx, "expected an entity reference");
+                let target = a.0.as_ref().and_then(Value::as_object).ok_or_else(bad_target)?;
+                let half = |key| -> rquickjs::Result<u32> {
+                    let value: Value = target.get(key)?;
+                    value.as_number().and_then(unsigned_integer).ok_or_else(bad_target)
+                };
+                let entity = Entity::try_from_bits(u64::from(half("lo")?) | (u64::from(half("hi")?) << 32)).ok_or_else(bad_target)?;
+                let count = b.0.as_ref().and_then(Value::as_number).ok_or_else(|| Exception::throw_type(&ctx, "particle count must be a number"))?;
+                let count = unsigned_integer(count).ok_or_else(|| Exception::throw_range(&ctx, "particle count must be an integer from 0 to 4294967295"))?;
+                let mut active = current.borrow_mut();
+                let invocation = active.as_mut().filter(|invocation| token == 0 || invocation.token == token);
+                return stage_emit(&raycast_scope, invocation, entity, count).into_js(&ctx);
+            }
             if let Some(op) = op.strip_prefix("input.") {
                 let mut active = current.borrow_mut();
                 let invocation = active.as_mut().filter(|invocation| token == 0 || invocation.token == token)
                     .ok_or_else(|| Exception::throw_type(&ctx, "script host API requires an active callback"))?;
                 let args = a.0.and_then(Value::into_array).ok_or_else(|| Exception::throw_type(&ctx, "expected input action arguments"))?;
                 return actions::dispatch(&ctx, invocation, op, args);
+            }
+            if matches!(op.as_str(), "colliderDistanceRef2D" | "colliderDistance2D") {
+                use crate::physics_2d::distance;
+                let active = valid_invocation(current.borrow().as_ref(), token).is_some();
+                return if op == "colliderDistanceRef2D" { distance::reference(&raycast_scope, &ctx, a.0.filter(|_| active)) }
+                    else { distance::query(&raycast_scope, &ctx, a.0.filter(|_| active), b.0) };
             }
             if op == "overlapCapsule2D" {
                 let Some(entity) = valid_invocation(current.borrow().as_ref(), token).map(|invocation| invocation.entity)
@@ -108,7 +129,7 @@ impl HostBridge {
                 let args = [a.0, b.0, notify.0].map(|value| value.unwrap_or_else(|| Value::new_undefined(ctx.clone())));
                 return crate::navigation_api::native::dispatch(&ctx, &current, token, &op, args);
             }
-            dispatch(&ctx, &current, token, &op, a.0, b.0, notify.0)
+            dispatch(&ctx, &current, &raycast_scope, token, &op, [a.0, b.0, notify.0])
         })?;
         let check_async = Function::new(ctx.clone(), move |ctx: Ctx<'js>, api: String| {
             if let Some(invocation) = async_current.borrow_mut().as_mut() && invocation.reload.is_some() {
@@ -125,10 +146,6 @@ impl HostBridge {
         ctx.globals().prop("ME", Property::from(global.clone()))?;
         ctx.globals().prop("me", Property::from(global))?;
         Ok(Persistent::save(ctx, bridge))
-    }
-
-    pub(crate) fn with_raycast<R>(&self, world: &World, adapter: &dyn ScriptHostAdapter, run: impl FnOnce() -> R) -> R {
-        self.raycast_scope.run(world, adapter, run)
     }
 }
 
