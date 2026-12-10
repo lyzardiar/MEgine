@@ -9,6 +9,8 @@ use std::sync::Arc;
 
 #[path = "fixtures/canvas_script_layout_flush.rs"]
 mod canvas_script_layout_flush;
+#[path = "fixtures/canvas_script_scroll_position.rs"]
+mod canvas_script_scroll_position;
 
 const PATH: &str = "canvas_script_coordinates.js";
 const BEHAVIOR: &str = include_str!("fixtures/canvas_script_coordinates.js");
@@ -58,6 +60,14 @@ fn rect(position: [f32; 2], size: [f32; 2], pivot: [f32; 2], rotation_degrees: f
 
 fn child(world: &mut World, parent: Entity, name: &str, rect: RectTransform) -> Entity {
     world.spawn((ParentEntity(parent), SceneName(name.into()), rect)).id()
+}
+
+fn replace_child(world: &mut World, stale: Entity, parent: Entity, name: &str, rect: RectTransform) -> Entity {
+    let replacement = world.despawn_no_free(stale).unwrap();
+    assert_eq!(replacement.index(), stale.index());
+    assert_ne!(replacement, stale);
+    world.spawn_at(replacement, (ParentEntity(parent), SceneName(name.into()), rect)).unwrap();
+    replacement
 }
 
 fn frame_camera(entity: Entity, target: [u32; 2], tier: u32, projection: CameraProjection) -> FrameCamera {
@@ -143,10 +153,7 @@ fn replay_tier(tier: u32, world: &mut World, runtime: &mut CanvasRuntime, scene:
     world.get_mut::<UiCanvas>(overlay).unwrap().pixel_perfect = false;
     publish(runtime, world, orthographic);
     replay(world, 2);
-    assert!(world.despawn(stale));
-    let replacement = child(world, overlay, "replacement", base);
-    assert_eq!(replacement.index(), stale.index());
-    assert_ne!(replacement, stale);
+    let replacement = replace_child(world, stale, overlay, "replacement", base);
     publish(runtime, world, perspective);
     replay(world, 3);
 
@@ -229,6 +236,10 @@ pub fn run_canvas_script_coordinates() {
 fn main() {
     #[cfg(not(target_arch = "wasm32"))]
     {
+        if std::env::args().any(|arg| arg == "--cspos") {
+            println!("{}", canvas_script_scroll_position::run_canvas_script_scroll_position());
+            return;
+        }
         run_canvas_script_coordinates();
         println!("QuickJS CSC-01..15: 45 callback phases passed");
         println!("{}", canvas_script_layout_flush::run_canvas_script_layout_flush());

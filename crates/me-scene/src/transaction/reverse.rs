@@ -28,6 +28,10 @@ pub(super) fn reverse_ops(world: &mut World, inverses: impl IntoIterator<Item = 
             InverseOp::RestoreParticle(entity, _) if world.get::<me_vfx::ParticleSystem2D>(*entity).is_some() => Some(*entity),
             _ => None,
         };
+        let prefab_particle = match (&effects, &inverse) {
+            (Some(_), InverseOp::RestorePrefabNode(node)) => Some(node.particle_changes(true)),
+            _ => None,
+        };
         let particle_hierarchy = match &inverse {
             InverseOp::RestoreParent(entity, _) => Some(*entity),
             InverseOp::RestoreCanvasComponent(entity, component, _) if matches!(component.as_ref(), canvas_transaction::CanvasComponentEdit::Active(Some(crate::SceneActive(false)))) => Some(*entity),
@@ -45,6 +49,7 @@ pub(super) fn reverse_ops(world: &mut World, inverses: impl IntoIterator<Item = 
             stable_ids.insert(record_id(world, restored), restored);
         }
         if let Some(effects) = &mut effects {
+            if let Some(changes) = prefab_particle { effects.track_prefab_particle_changes(world, changes); }
             if let Some(entity) = particle_edit { effects.track_particle_edit(world, entity); }
             if let Some(entity) = particle_hierarchy { effects.track_particle_hierarchy(world, entity); }
             effects.removed_particle_emitters(world, removed_emitters);

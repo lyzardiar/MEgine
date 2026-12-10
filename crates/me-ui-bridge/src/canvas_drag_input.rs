@@ -234,6 +234,7 @@ impl CanvasRuntime {
     }
 
     pub fn route_wheel(&mut self, world: &mut World, sample: CanvasWheelSample) -> CanvasWheelResult {
+        self.publish_script_scrolls_before_input(world);
         self.refresh_sibling_order(world);
         let boundary = self.begin_trigger_input();
         self.tooltip_require_move();
