@@ -6,8 +6,7 @@ use rapier2d::{glamx::glam::DVec2, prelude::{ColliderHandle, Pose}};
 use std::{num::NonZeroU64, sync::atomic::{AtomicU64, Ordering}};
 
 mod geometry;
-#[cfg(test)]
-mod replay;
+pub mod replay;
 
 use geometry::DistanceShape;
 

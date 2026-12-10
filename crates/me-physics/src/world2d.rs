@@ -37,6 +37,8 @@ use joints::JointState;
 use composite::CompositeState;
 pub use composite::{CompositeIssue2D, CompositeMemberStatus2D, CompositeSnapshot2D};
 pub use collider_distance2d::{ColliderDistance2D, ColliderDistanceRef2D};
+#[doc(hidden)]
+pub use collider_distance2d::replay as collider_distance_replay;
 pub use contacts::{ContactPoint2D, ContactQuery2D};
 use display::{BodyDisplayHistory, with_solver_config};
 pub use display::{BodyDisplayPose2D, BodyDisplaySample2D, PhysicsStepEvents2D, refresh_display_bindings};
