@@ -1,7 +1,7 @@
 use super::*;
 use me_app::{App, Time};
 use me_base::Vec3;
-use me_ecs::LocalTransform;
+use me_ecs::{HierarchyOrder, LocalTransform};
 use me_physics::{Collider2D, ColliderShape2D, PhysicsPlugin, PhysicsSettings2D, reset_physics_2d, sync_bodies_and_colliders_2d};
 use me_script::{LoadedScriptModule, ScriptComponents, ScriptError, ScriptHost, ScriptPlugin, ScriptSessionMode, ScriptSessionOptions,
     ScriptSlot, ScriptSourceLoader, begin_play_session, end_play_session};
@@ -27,10 +27,10 @@ fn ic2_quickjs_trigger_requests_commit_on_the_next_substep() {
             let a = app.world.spawn((LocalTransform::from_translation(Vec3::new(0.0, -0.5, 0.0)),
                 Collider2D { shape: ColliderShape2D::Cuboid { half_extents: [4.0, 0.5] }, is_sensor: true, ..Default::default() },
                 ScriptComponents::from_slots(vec![ScriptSlot { slot_id: 1, script_path: "assets/IC2.js".into(), ..Default::default() }], 2))).id();
-            let mut spawn = |name: &str, x| app.world.spawn((SceneName(name.into()), LocalTransform::from_translation(Vec3::new(x, 0.49, 0.0)),
+            let mut spawn = |name: &str, x, order| app.world.spawn((SceneName(name.into()), HierarchyOrder(order), LocalTransform::from_translation(Vec3::new(x, 0.49, 0.0)),
                 RigidBody2D::default(), Collider2D { shape: ColliderShape2D::Ball { radius: 0.5 }, ..Default::default() })).id();
-            let b = spawn("B", -2.0);
-            let c = spawn("C", 2.0);
+            let b = spawn("B", -2.0, 1);
+            let c = spawn("C", 2.0, 2);
             let mut options = match mode {
                 ScriptSessionMode::Editor => ScriptSessionOptions::editor(".", None),
                 ScriptSessionMode::Player => ScriptSessionOptions::player(".", None),

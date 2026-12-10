@@ -7,21 +7,22 @@
 - `crates/me-physics/src/world2d/ignore_collision.rs` 保存碰撞体发布代际、待提交请求和生效配对。`world2d/step.rs` 在同步后提交请求。固体、CCD、传感器及最终位姿补判使用同一份过滤状态。
 - `crates/me-physics/src/components2d.rs` 在移除组件时撤销引用。连续发布的几何换柄保留引用。世界重置会替换配对、事件和引用状态。
 - `crates/me-scene/src/script_host.rs` 接入共享物理。`crates/me-script/src/host_api.js`、`host_api/bridge.rs`、`host_api/web_dispatch.rs`、`web_vm.rs` 和 `sdk_behavior.d.ts` 接入 QuickJS、Web WASM 与 SDK 类型。
-- `crates/me-physics/src/world2d/ignore_collision/tests.rs` 覆盖原生 IC2-01 至 IC2-10。`crates/me-scene/src/script_host/ignore_collision_tests.rs` 和 `ignore_collision_tests/IC2.js` 共用一份 QuickJS 脚本回放。`crates/me-script/src/physics_2d_tests.rs` 校验 QuickJS 宿主派发。`crates/me-script/tests/ignore_collision_sdk.mjs` 校验浏览器侧共享 JS 桥。
+- `crates/me-physics/src/world2d/ignore_collision/tests.rs` 覆盖原生 IC2-01 至 IC2-10。`crates/me-scene/src/script_host/ignore_collision_tests.rs` 为 B、C 指定 `HierarchyOrder`，用同一份 `ignore_collision_tests/IC2.js` 回放校验物理事件和脚本日志的顺序。`crates/me-script/src/physics_2d_tests.rs` 校验 QuickJS 宿主派发。`crates/me-script/tests/ignore_collision_sdk.mjs` 校验浏览器侧共享 JS 桥。
 
 ## 定向验证
+
+返工合入 `rewrite/v2` 的 `a71c3af` 和 `f7d3b22`，对应提交为 `600ab09` 和 `5ffef78`。`script_host.rs` 保留碰撞体对接口及上游宿主扩展。`git merge-tree --write-tree HEAD origin/rewrite/v2` 在合入前返回退出码 0。旧回执中的归档错误与此轮首测的重复导入错误已在基线修复。
 
 | 命令 | 结果 |
 | --- | --- |
 | `node --test crates/me-script/tests/ignore_collision_sdk.mjs` | 1 通过，0 失败，退出码 0 |
 | `node --check crates/me-script/src/host_api.js` | 退出码 0 |
 | `Get-Content -Raw crates/me-scene/src/script_host/ignore_collision_tests/IC2.js \| node --input-type=module --check` | 退出码 0 |
-| `cargo test -p me-physics --lib -q ic2_` | 复测 10 通过，0 失败，退出码 0。首轮 9 通过，1 失败，退出码 1。IC2-05 的夹具已改用 Bevy 槽位复用 API，以固定实体索引复用条件。 |
-| `cargo test -p me-script --lib -q ic2_quickjs_host_dispatch` | 1 通过，0 失败，退出码 0 |
-| `cargo test -p me-scene --lib -q ic2_quickjs` | 退出码 1。编译在归档门禁失败，未运行用例。 |
-| `cargo check -p me-web-player --target wasm32-unknown-unknown --message-format=short` | 退出码 1。WASM 目标已完成 `me-physics` 和 `me-script` 类型检查。构建在 `me-scene` 归档门禁失败。 |
-
-场景归档门禁位于 `crates/me-scene/src/format/legacy/v14/particle_v17.rs:64`（E0063，缺少 `ring_buffer`）与 `crates/me-scene/src/format/legacy/v69.rs:51/75/82`（E0277，三个旧版本场景类型缺少 `Default`）。这些路径在候选差异中无变更。
+| `cargo test -p me-physics --lib -q ic2_` | 合入基线后 10 通过，0 失败，退出码 0。编译报告上游 `collider_distance2d.rs` 的 `fetch_update` 弃用警告。 |
+| `cargo test -p me-script --lib -q ic2_quickjs_host_dispatch` | 原实现回执 1 通过，0 失败，退出码 0。 |
+| `cargo test -p me-scene --lib -q ic2_quickjs` | 首轮退出码 101，`physics_3d.rs` 重复导入 `ScriptHostAdapter`。合入 `a71c3af` 后重跑退出码 101，报 E0407、E0433、E0599。任务源码包含报错所指的 `ScriptHostAdapter` 方法和 `ColliderRef2D`，需刷新本工作树源码时间戳后重跑。两轮均执行 0 个用例。 |
+| `cargo test --locked --offline -p me-scene --lib -q ic2_quickjs` | 刷新 `me-physics`、`me-script` 和 `me-scene` 的 `src/lib.rs` 时间戳后完成编译。首轮 0 通过，1 失败，退出码 101，S1 两个 `Enter` 顺序与夹具预期相反。补充 `HierarchyOrder` 后复测 1 通过，0 失败，退出码 0，覆盖 Editor／Player 内存会话与同帧双子步／零步帧四条路径。 |
+| `cargo check -p me-web-player --target wasm32-unknown-unknown --message-format=short` | 原实现回执退出码 1。WASM 目标完成 `me-physics` 和 `me-script` 类型检查，随后在 `me-scene` 归档编译失败。本轮待批次重跑。 |
 
 ## 逐步断言范围
 
@@ -40,5 +41,5 @@
 
 ## 待批次验证
 
-- 修复场景归档编译错误后，先重跑使用内存加载器的 QuickJS Editor 和 Player 会话回放，再执行同一 IC2 场景及脚本的无头 Editor Play、Cooked Player 与 Web 浏览器运行验收。
+- 重跑表中 Web WASM 目标检查，执行同一 IC2 场景及脚本的无头 Editor Play、Cooked Player 和 Web 浏览器运行验收。
 - 无持久化运行产物。检查和回放结果由命令标准输出提供。
