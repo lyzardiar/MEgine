@@ -100,8 +100,7 @@ impl EditorState {
         audio::input::finish_number(self, app, false);
         audio::importer::invalidate_preview(self, app);
         crate::controls::scene_2d_gizmo_input::cancel_camera(self, app);
-        crate::physics_2d::joints_gizmo::finish(self, app, false);
-        crate::physics_2d::platform_effector::cancel_drag(self);
+        crate::physics_2d::joints_gizmo::finish(self, app, false); crate::physics_2d::platform_effector::cancel_drag(self);
         crate::inspector_canvas_control_actions::cancel_range_previews(self, app);
         crate::lighting_2d_input::finish(self, app, false);
         self.sprite_normal_preview.drag = None;
