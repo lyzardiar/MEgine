@@ -304,6 +304,12 @@ export type CanvasLayoutRects = Readonly<{ local: CanvasLayoutRect; parent: Canv
 export type CanvasLayoutFlushResult = "fresh" | "unchanged" | "unavailable" | "reentrant" | "failed";
 export type ParticleEmitResult2D = "NoOp" | "Unavailable" | "TargetMissing" | "UnsupportedBackend" | "Inactive" | "QueueFull" | "Queued";
 
+export interface ParticleState2D {
+  particleCount: number;
+  isPlaying: boolean;
+  isPaused: boolean;
+}
+
 declare const scriptColliderRef2DBrand: unique symbol;
 export type ScriptColliderRef2D = { readonly [scriptColliderRef2DBrand]: true };
 
@@ -496,6 +502,8 @@ export type AnimationEventHandler = (param: AnimationEventParam, eventCtx: Anima
 export interface ScriptGlobalHostApi extends ScriptHostApi {
   /** Queue a count on an explicit target for the next eligible fixed step. */
   emitParticles2D(target: EntityId, count: number): ParticleEmitResult2D;
+  /** Read a copy of the latest CPU particle state in the current Play session. */
+  getParticleState2D(target: EntityId): ParticleState2D | null;
 }
 
 export interface ScriptContext extends ScriptHostApi {

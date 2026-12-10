@@ -275,6 +275,14 @@ impl ParticleSimulation2D {
         if !capture { self.step_births.clear(); }
     }
 
+    pub(crate) fn detach_emitter(&mut self, key: u64) {
+        if let Some(queue) = self.script_emit.as_mut() { queue.invalidate(key); }
+        if self.emitters.remove(&key).is_some() {
+            self.order.retain(|&current| current != key);
+            self.reset_sub_emitter_reports();
+        }
+    }
+
     pub fn step_births(&self) -> &[ParticleStepBirth2D] { &self.step_births }
 
     pub fn step_emitter(&self, key: u64) -> Option<ParticleStepEmitter2D> {

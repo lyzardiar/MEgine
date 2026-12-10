@@ -7,6 +7,16 @@ pub(super) fn unsigned_integer(number: f64) -> Option<u32> {
     ((0.0..=f64::from(u32::MAX)).contains(&number) && number.fract() == 0.0).then_some(number as u32)
 }
 
+pub(super) fn entity_reference(lo: Option<f64>, hi: Option<f64>) -> Option<Entity> {
+    let lo = u64::from(unsigned_integer(lo?)?);
+    let hi = u64::from(unsigned_integer(hi?)?);
+    Entity::try_from_bits(lo | (hi << 32))
+}
+
+pub(super) fn read_state(scope: &RaycastScope, entity: Entity) -> Option<me_vfx::ParticleState2D> {
+    scope.read(|world, _| me_vfx::get_particle_state_2d(world, entity)).flatten()
+}
+
 pub(super) fn stage_emit(scope: &RaycastScope, invocation: Option<&mut Invocation>, entity: Entity, count: u32) -> &'static str {
     use ResultCode::*;
     let result = if count == 0 { NoOp } else if let Some(invocation) = invocation {

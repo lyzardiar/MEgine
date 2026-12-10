@@ -451,6 +451,41 @@ fn global_toolbar_step_calls_the_exact_fixed_entry_at_240_hz() {
 }
 
 #[test]
+fn pst_03_and_07_editor_play_pause_step_and_stop() {
+    use me_vfx::{ParticleState2D, get_particle_state_2d};
+
+    let config = ParticleSystem2D { duration: 0.5, looping: true, rate_per_second: 0.0, lifetime: [0.25; 2],
+        bursts: vec![ParticleBurst { time_seconds: 0.0, count: 2 }], ..Default::default() };
+    let (mut state, mut app, entity, _) = fixture(config);
+    app.world.resource_mut::<Time>().fixed_dt = 0.125;
+    let sample = |app: &App, entity, count, paused| assert_eq!(get_particle_state_2d(&app.world, entity),
+        Some(ParticleState2D { particle_count: count, is_playing: !paused, is_paused: paused }));
+    assert_eq!(get_particle_state_2d(&app.world, entity), None);
+    state.enter_play_mode(&mut app);
+    sample(&app, entity, 0, false);
+    app.tick(0.125);
+    sample(&app, entity, 2, false);
+    state.toggle_pause();
+    sample(&app, entity, 2, true);
+    app.tick_edit_only();
+    app.tick_edit_only();
+    sample(&app, entity, 2, true);
+    state.step_play_frame(&mut app);
+    sample(&app, entity, 2, true);
+    state.toggle_pause();
+    sample(&app, entity, 2, false);
+    app.tick(0.125);
+    sample(&app, entity, 0, false);
+    state.exit_play_mode(&mut app);
+    assert_eq!(get_particle_state_2d(&app.world, entity), None);
+    let restored = state.selected.unwrap();
+    state.enter_play_mode(&mut app);
+    sample(&app, restored, 0, false);
+    app.tick(0.125);
+    sample(&app, restored, 2, false);
+}
+
+#[test]
 fn play_stop_restores_the_edit_preview_and_author_settings() {
     use me_vfx::ParticleRuntime2D;
 
