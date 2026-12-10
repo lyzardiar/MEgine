@@ -56,6 +56,10 @@ mod canvas_scrollbar_input;
 mod canvas_mask;
 mod canvas_input_field;
 mod canvas_layout;
+#[cfg(feature = "canvas-layout-replay")]
+extern crate self as me_ui_bridge;
+#[cfg(feature = "canvas-layout-replay")]
+pub mod canvas_layout_flush_replay;
 pub mod canvas_localization;
 mod canvas_nav_input;
 mod canvas_projection;

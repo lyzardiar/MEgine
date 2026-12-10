@@ -104,6 +104,13 @@ impl PlayerCanvas {
         Ok(())
     }
 
+    #[cfg(feature = "canvas-layout-replay")]
+    pub(crate) fn prepare_replay_view(&mut self, app: &mut App, [width, height]: [u32; 2]) -> Result<(), String> {
+        self.set_size(app, width, height)?;
+        self.prepare_script_layout(app);
+        Ok(())
+    }
+
     pub fn apply_frame(&mut self, app: &mut App, events: Vec<CanvasEvent>, dt: f32, pads: &[(GamepadId, GamepadState)], clipboard: Option<String>) -> Result<Option<String>, String> {
         self.apply_frame_with_a11y(app, events, dt, pads, clipboard, |_, _| {})
     }
