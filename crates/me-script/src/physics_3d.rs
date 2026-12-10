@@ -1,6 +1,5 @@
 #[cfg(not(target_arch = "wasm32"))]
 use crate::host_api::{array, entity_object, finite_vector, parse_target};
-use crate::ScriptHostAdapter;
 use me_ecs::{Entity, World};
 #[cfg(not(target_arch = "wasm32"))]
 use rquickjs::{Ctx, Exception, FromJs, Function, Object, Value};
@@ -82,15 +81,23 @@ struct RaycastView<'a> { world: &'a World, adapter: &'a dyn ScriptHostAdapter }
 #[derive(Default)]
 pub(crate) struct RaycastScope(Cell<Option<NonNull<()>>>);
 
+thread_local! {
+    pub(crate) static SCRIPT_ENTITY_WORLD: Cell<Option<usize>> = const { Cell::new(None) };
+}
+
 impl RaycastScope {
     pub(crate) fn run<R>(&self, world: &World, adapter: &dyn ScriptHostAdapter, run: impl FnOnce() -> R) -> R {
-        struct Restore<'a>(&'a Cell<Option<NonNull<()>>>, Option<NonNull<()>>);
+        use me_ecs::bevy_ecs::storage::SparseSetIndex;
+        struct Restore<'a>(&'a Cell<Option<NonNull<()>>>, Option<NonNull<()>>, Option<usize>);
         impl Drop for Restore<'_> {
-            fn drop(&mut self) { self.0.set(self.1); }
+            fn drop(&mut self) {
+                self.0.set(self.1);
+                SCRIPT_ENTITY_WORLD.set(self.2);
+            }
         }
         let view = RaycastView { world, adapter };
         let previous = self.0.replace(Some(NonNull::from(&view).cast()));
-        let _restore = Restore(&self.0, previous);
+        let _restore = Restore(&self.0, previous, SCRIPT_ENTITY_WORLD.replace(Some(world.id().sparse_set_index())));
         run()
     }
 

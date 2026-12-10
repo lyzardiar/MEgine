@@ -160,6 +160,9 @@ pub(crate) fn entity_object<'js>(ctx: &Ctx<'js>, entity: Entity) -> rquickjs::Re
     let object = Object::new(ctx.clone())?;
     object.prop("lo", Property::from(f64::from(bits as u32)).enumerable())?;
     object.prop("hi", Property::from(f64::from((bits >> 32) as u32)).enumerable())?;
+    if let Some(world) = crate::physics_3d::SCRIPT_ENTITY_WORLD.get() {
+        object.prop("__meWorld", Property::from(world.to_string()))?;
+    }
     Ok(object)
 }
 

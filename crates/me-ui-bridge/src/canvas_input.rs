@@ -225,6 +225,7 @@ impl CanvasRuntime {
     pub fn begin_play(&mut self, world: &mut World) {
         let prepared = self.prepared_script_view.take().filter(|_| world.contains_resource::<me_script::ScriptCanvasLayoutSource>());
         me_script::ScriptCanvasLayoutSource::invalidate(world);
+        world.remove_resource::<crate::canvas_script_scroll::PendingScriptScrolls>();
         self.script_viewport = None;
         self.reset_virtual_lists(world);
         self.reset_interaction();
@@ -280,14 +281,18 @@ impl CanvasRuntime {
     /// Compatibility entry point. Canvas shaping is owned by the frame's font publication.
     pub fn layout_frame_with_text<'a>(&mut self, world: &mut World, view: impl Into<CanvasView>, _text: impl Into<Option<&'a mut me_ui::TextEngine>>) -> &CanvasFrame {
         let was_screen = self.frame.screen.take().is_some();
-        self.relayout_tracking_owners(world, view.into(), was_screen, true)
+        self.relayout_tracking_owners(world, view.into(), was_screen, true);
+        self.publish_script_scrolls_before_input(world);
+        &self.frame
     }
 
     /// Rebuild the single interactive screen from the plan shared with rendering.
     pub fn layout_screen(&mut self, world: &mut World, id: u64, viewport: CanvasViewport, plan: std::sync::Arc<CanvasScreenPlan>) -> &CanvasFrame {
         let view = plan.view(id, viewport);
         self.frame.screen = Some(plan);
-        self.relayout(world, view)
+        self.relayout(world, view);
+        self.publish_script_scrolls_before_input(world);
+        &self.frame
     }
 
     pub(crate) fn relayout(&mut self, world: &mut World, view: CanvasView) -> &CanvasFrame {
@@ -327,6 +332,7 @@ impl CanvasRuntime {
         } else { Vec::new() };
         let old_focus = self.focused_entity().and_then(|entity| self.frame.node(entity).map(|node| (entity, node.canvas)));
         self.dispatch_pending_script_values(world);
+        if publishes_coordinates { self.apply_script_scrolls(world, view.id); }
         let fonts_changed = self.frame.fonts.begin(world);
         self.sibling_order_revision = me_script::canvas_sibling_order_revision(world);
         self.rebuild_virtual_frame(world, view);

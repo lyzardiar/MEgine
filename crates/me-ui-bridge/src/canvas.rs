@@ -223,7 +223,7 @@ pub struct CanvasFrame {
     pub(crate) scrollbars: HashMap<Entity, CanvasScrollbarStatus>,
     pub(crate) scrollbar_handles: HashMap<Entity, Entity>,
     pub(crate) scrollbar_visual_subpass: bool,
-    scrollbar_legacy_layouts: HashMap<Entity, ScrollbarLegacyLayout>,
+    pub(crate) scrollbar_legacy_layouts: HashMap<Entity, ScrollbarLegacyLayout>,
     pub(crate) text_links: HashMap<Entity, crate::canvas_text_links::LinkLayout>,
     pub(crate) script_geometry_key: Option<CanvasGeometryKey>,
 }
@@ -261,7 +261,10 @@ impl CanvasFrame {
         }, move |entity| {
             let &(_, local, parent, _) = nodes.get(&entity)?;
             Some(me_script::CanvasLayoutRects { local: to_tuple(local), parent: to_tuple(parent) })
-        });
+        }).with_scrolls(self.nodes.iter().filter_map(|node| {
+            let scroll = crate::canvas_scroll::script_scroll_geometry(self, world, node.entity)?;
+            Some((scroll.script_binding(), scroll.script_position()))
+        }));
         match key { Some(key) => snapshot.with_layout_key(key), None => snapshot }
     }
 

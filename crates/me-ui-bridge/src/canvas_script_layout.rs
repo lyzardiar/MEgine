@@ -138,11 +138,15 @@ pub(crate) fn layout_source(frame: &CanvasFrame, view: CanvasView, screen: Optio
     let fitted_scrolls = frame.view().filter(|last| last.id == view.id).map_or_else(FittedScrolls::default, |_| frame.fitted_scrolls.clone());
     let virtual_contents = frame.virtual_contents.clone();
     let edit = inputs.layout_edit();
-    ScriptCanvasLayoutSource::new(move |world, writes, previous| {
+    let legacy = frame.scrollbar_legacy_layouts.clone();
+    let solve = move |world: &World, writes: &[(Entity, String)], previous: Option<&ScriptCanvasCoordinates>| {
         let mut candidate = CanvasFrame::default();
         candidate.screen = screen.clone();
         candidate.fitted_scrolls = fitted_scrolls.clone();
         candidate.virtual_contents = virtual_contents.clone();
+        if let Some(pending) = world.get_resource::<crate::canvas_script_scroll::PendingScriptScrolls>() {
+            pending.seed_fitted(view.id, &mut candidate.fitted_scrolls);
+        }
         let hierarchy = candidate.prepare_geometry(world, view);
         let sliders = crate::canvas_slider::slider_rects(world, &hierarchy);
         let entities = hierarchy.canvas_entities(world, &candidate.roots);
@@ -156,6 +160,15 @@ pub(crate) fn layout_source(frame: &CanvasFrame, view: CanvasView, screen: Optio
         if previous.and_then(ScriptCanvasCoordinates::layout_key) == Some(&key) { return Ok(None); }
         let scrollbars = ScrollbarBindings::collect(world);
         candidate.solve_geometry(world, view, &hierarchy, &scrollbars, &sliders, &text, true)?;
-        Ok(Some(candidate.script_coordinates(world, view.viewport, Some(key))))
+        Ok(Some((candidate, key, scrollbars)))
+    };
+    let solve = Arc::new(solve);
+    let refresh = solve.clone();
+    ScriptCanvasLayoutSource::new(move |world, writes, previous| {
+        Ok(refresh(world, writes, previous)?.map(|(candidate, key, _)| candidate.script_coordinates(world, view.viewport, Some(key))))
+    }).with_scroll(crate::canvas_script_scroll::valid_binding, move |world, binding, value| {
+        let Ok(Some((mut candidate, _, bars))) = solve(world, &[], None) else { return false; };
+        candidate.rebuild_scrollbars(world, bars);
+        crate::canvas_script_scroll::commit(&mut candidate, world, binding, value, legacy.get(&binding.owner).copied())
     })
 }

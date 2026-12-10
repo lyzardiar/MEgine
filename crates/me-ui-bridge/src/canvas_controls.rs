@@ -34,6 +34,11 @@ impl CanvasControlDiagnostic {
 impl CanvasFrame {
     pub(crate) fn active_in_world(&self, world: &World, entity: Entity, canvas: Entity) -> bool {
         if self.owners.get(&entity) != Some(&canvas) { return false; }
+        active_under_canvas(world, entity, canvas)
+    }
+}
+
+pub(crate) fn active_under_canvas(world: &World, entity: Entity, canvas: Entity) -> bool {
         let mut ancestor = entity;
         let mut reached_canvas = false;
         for _ in 0..=world.entities().len() {
@@ -47,8 +52,9 @@ impl CanvasFrame {
             ancestor = parent.0;
         }
         false
-    }
+}
 
+impl CanvasFrame {
     pub(crate) fn validate_control_bindings(&mut self, world: &World, view_id: u64) {
         for node in &self.nodes {
             let issue = if world.get::<ScrollRect>(node.entity).is_some() {

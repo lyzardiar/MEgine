@@ -9,9 +9,8 @@ use std::collections::HashMap;
 
 pub(crate) fn resolve_groups(world: &World, active_preorder: &[Entity]) -> HashMap<Entity, EffectiveCanvasGroup> {
     let mut groups = HashMap::new();
-    let has_groups = world.try_query::<&CanvasGroup>().is_some_and(|mut query| query.iter(world).next().is_some());
-    let has_virtual_rows = || world.try_query::<&crate::canvas_virtual_list::VirtualRowInteractable>().is_some_and(|mut query| query.iter(world).next().is_some());
-    if !has_groups && !has_virtual_rows() { return groups; }
+    if world.try_query::<&CanvasGroup>().is_none_or(|mut query| query.iter(world).next().is_none())
+        && world.try_query::<&crate::canvas_virtual_list::VirtualRowInteractable>().is_none_or(|mut query| query.iter(world).next().is_none()) { return groups; }
     for &entity in active_preorder {
         let parent = world.get::<ParentEntity>(entity).and_then(|parent| groups.get(&parent.0)).copied().unwrap_or_default();
         let local = world.get::<CanvasGroup>(entity).copied().map(Into::into);
