@@ -68,7 +68,10 @@ impl PhysicsWorld2D {
 
     pub(super) fn sync_contact_hooks(&mut self, handle: ColliderHandle) -> ActiveHooks {
         let current = self.collider_set[handle].active_hooks();
-        let mut hooks = current - (ActiveHooks::MODIFY_SOLVER_CONTACTS | ActiveHooks::FILTER_CONTACT_PAIRS);
+        let mut hooks = current - (ActiveHooks::MODIFY_SOLVER_CONTACTS | ActiveHooks::FILTER_CONTACT_PAIRS | ActiveHooks::FILTER_INTERSECTION_PAIR);
+        if self.ignored_collisions.endpoints.contains(&handle) {
+            hooks |= ActiveHooks::FILTER_CONTACT_PAIRS | ActiveHooks::FILTER_INTERSECTION_PAIR;
+        }
         if self.one_way.colliders.contains_key(&handle) {
             hooks |= ActiveHooks::MODIFY_SOLVER_CONTACTS | ActiveHooks::FILTER_CONTACT_PAIRS;
         }

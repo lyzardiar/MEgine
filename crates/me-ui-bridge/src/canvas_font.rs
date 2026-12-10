@@ -331,10 +331,9 @@ pub(crate) fn layout_text_inputs<'a>(world: &'a World, entities: &[Entity], inpu
         {
             // Intrinsic layout can affect public bounds. Keep password geometry independent of its value and preedit.
             let display = if field.content_type == InputContentType::Password { "M".into() }
-            else if let Some(display) = preview.and_then(|preview| preview.edit_display(owner, &field.text)) { display.to_owned() }
             else { fonts.with_text(|engine| {
                 if let Some(inputs) = inputs { inputs.layout_display(owner, field, engine, fonts.query(Some(entity))) }
-                else { crate::canvas_input_field::input_display(field, None, engine, fonts.query(Some(entity))).0.text }
+                else { crate::canvas_input_field::input_display(field, preview.and_then(|preview| preview.edit(owner, field)), engine, fonts.query(Some(entity))).0.text }
             }) };
             overrides.insert(entity, LayoutTextOverride { display: display.into(), layout: input_text_layout(text, field, false), edit: true });
         }

@@ -5,7 +5,7 @@ use me_base::{Mat4, Vec3};
 use me_ecs::Entity;
 
 /// The camera used by this scene extraction at the supplied final target size.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FrameCamera {
     /// The presented scene camera. Editor and runtime fallback cameras have no entity.
     pub entity: Option<Entity>,
