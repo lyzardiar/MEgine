@@ -37,7 +37,18 @@ QuickJS 回放验证 `ME` 和 `ctx` 以省略目标、显式 `undefined` 和显�
 
 合流首轮 `cargo check -p me-script -p me-scene --tests --message-format=short` 和包级 Debug MP2 回放均退出 101。新基线的五个归档测试模块仍依赖 `format::upgrade_scene`。在 `crates/me-scene/src/format.rs` 补齐测试专用转接，由现有 `upgrade_scene_with_diagnostics` 执行迁移。首轮 WASM 检查选到缺少质量属性接口的 `me-physics` 缓存产物，退出 101，复跑时为该包指定 Debug 配置。首轮证据为 `merged-native-check.log`、`merged-mp2.log` 和 `merged-wasm-check.log`。
 
-补齐转接后，`python scripts/check-arch.py` 再次退出 0，证据为 `final-check-arch.log`。最终原生编译、MP2 回放和 WASM 编译已进入受管队列，证据分别写入 `final-native-check.log`、`final-mp2.log` 和 `final-wasm-check.log`。
+补齐转接后的候选为 `259f0d6d3c6fd0413753e7a19dbdb471e0cc3fb4`。
+
+| 命令 | 结果 | 本地证据 |
+| --- | --- | --- |
+| `cargo check -p me-script -p me-scene --tests --message-format=short` | 退出 0。原生包与测试通过类型检查。 | `final-native-check.log` |
+| `cargo test -q -p me-scene --lib mp2_ --config profile.test.package.me-script.debug=1 --config profile.test.package.me-physics.debug=1 -- --nocapture` | 退出 0。4 例通过，0 例失败。31 条数值记录的最大绝对分量误差为 `1.1444092e-5`，来自转动惯量。 | `final-mp2.log` |
+| `cargo check -p me-script -p me-web-player --target wasm32-unknown-unknown --config profile.dev.package.me-physics.debug=1 --message-format=short` | 退出 0。WASM 脚本分派与 Web Player 启动入口通过类型检查。 | `final-wasm-check.log` |
+| `python scripts/check-arch.py` | 退出 0。检查 26 个 crate，报告 58 条警告。 | `final-check-arch.log` |
+
+`final-mp2.log` 的 SHA-256 为 `93c4a71cd4d0e064df737194d52e84f7560a449024810a332cbe58f34a763394`。`final-wasm-check.log` 的 SHA-256 为 `23b6d92029091c5f46b4328c29c01f8d1902b4b763b0d6b3f4946af9c467cfe2`。
+
+对后续基线 `567dfe4` 执行合入预检，退出 0。该基线已通过 `task_77891643` 补齐相同的归档测试转接，预检树只包含一份实现，与受测候选的代码一致。
 
 ## 待批次验证
 
