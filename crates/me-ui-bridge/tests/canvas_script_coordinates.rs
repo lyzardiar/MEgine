@@ -143,10 +143,10 @@ fn replay_tier(tier: u32, world: &mut World, runtime: &mut CanvasRuntime, scene:
     world.get_mut::<UiCanvas>(overlay).unwrap().pixel_perfect = false;
     publish(runtime, world, orthographic);
     replay(world, 2);
-    assert!(world.despawn(stale));
-    let replacement = child(world, overlay, "replacement", base);
+    let replacement = world.despawn_no_free(stale).unwrap();
+    world.spawn_at(replacement, (ParentEntity(overlay), SceneName("replacement".into()), base)).unwrap();
     assert_eq!(replacement.index(), stale.index());
-    assert_ne!(replacement, stale);
+    assert_ne!(replacement.generation(), stale.generation());
     publish(runtime, world, perspective);
     replay(world, 3);
 
