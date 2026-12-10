@@ -15,9 +15,26 @@ cargo test -q -p me-editor relative_joint_legacy_normalization_replay -- --nocap
 $LASTEXITCODE
 ```
 
-日志在 `tmp/docs-artifacts/task_c31cd0ff/replay.log`。回放夹具由测试写入同目录下的 `replay-*`。
+## 前置修复合入后的回放
 
-## 实际结果与待测
+- 验证提交为 `d6a9ac370c82cb15c3b4f54eef69f6aa822549c7`。`git merge-base --is-ancestor <提交> HEAD` 核对 `d5f817a`、`d53acb2`、`8352b6d`、`d17fa99` 和 `d8d7e2c` 均已包含，退出码均为 0。
+- 在干净工作树运行回放。`me-script` 和 `me-scene` 均由根 `Cargo.toml` 的本地路径解析，来自同一提交。`git rev-parse HEAD:crates/me-script HEAD:crates/me-scene` 返回 `8519ebaa532a17ec32596ee191a432a388f373ac` 和 `852f06ddd6b7cc753bbac38a0ab1007913043de5`。
+- 使用 PATH 中的受管 Cargo 和共享 `G:\work\github\MEgine\target`。
+
+```powershell
+$dir = 'tmp/docs-artifacts/task_c31cd0ff/post-integration'
+New-Item -ItemType Directory -Force $dir | Out-Null
+cargo test -q -p me-editor relative_joint_legacy_normalization_replay -- --nocapture *> "$dir/replay.log"
+$LASTEXITCODE
+Get-FileHash "$dir/replay.log" -Algorithm SHA256
+```
+
+- 退出码 `101`。通过 0，失败 0，未执行 1。编译进入 `me-ui-bridge`，本日志未重现前两轮的 `me-scene` 诊断。测试程序未启动，本次没有生成回放夹具。
+- 首错为 `crates/me-ui-bridge/src/canvas.rs:21` 的 E0432，`canvas_script_layout` 未在 crate 根解析。`canvas_font.rs:317`、`canvas_content_fit.rs:205` 同报 E0433。`canvas.rs:262` 报 E0422，脚本导出为 `CanvasLayoutRects`，调用仍使用 `ScriptCanvasLayoutRects`。`canvas.rs:511` 报 E0308，`resolve_groups` 需要 `&mut World`，调用传入 `&World`。五项均需在 Canvas 集成线上处理。
+- 日志 `tmp/docs-artifacts/task_c31cd0ff/post-integration/replay.log`，SHA-256 `00c27e50879585a7b86fa38eabc027be64e55552228b1fc29a9bf4932b7afd33`。
+- 已审查定向断言。负 `Max Force` 预期回显 `0` 且只列 `Max Force`。多字段旧档预期只列 `Linear Offset`、`Angular Offset`、`Max Force`、`Correction Factor`，对应回显逐项与归档值比较。有效旧档预期回显 `3` 且无提示。Canvas 集成修复合入后，用上面的命令在同一提交验证三组断言。二进制旧档独立回放和完整双宽度交互列入批次。
+
+## 合入前的检查和阻塞记录
 
 - `git diff --check` 退出码 0。
 - 修改的 8 个 Rust 文件经 `rustfmt --edition 2024 --config skip_children=true --emit stdout <修改的 Rust 文件>` 解析，退出码 0。
