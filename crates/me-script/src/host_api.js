@@ -1,7 +1,43 @@
-((call, checkAsync, nativeHost) => {
+((call, checkAsync, nativeHost, colliderRefs = new WeakMap()) => {
     const freeze = Object.freeze;
     const hasOwn = Object.hasOwn;
     const isArray = Array.isArray;
+    const isInteger = Number.isInteger;
+    const contactRequest = (target, options) => {
+        const isRecord = value => value !== null && typeof value === "object" && !isArray(value);
+        const u32 = value => isInteger(value) && value >= 0 && value <= 0xffffffff;
+        const i32 = value => isInteger(value) && value >= -0x80000000 && value <= 0x7fffffff;
+        const entity = value => {
+            if (!isRecord(value)) return undefined;
+            const { lo, hi } = value;
+            return u32(lo) && u32(hi) ? { lo, hi } : undefined;
+        };
+        try {
+            const own = entity(target);
+            if (!own || (options !== undefined && !isRecord(options))) return [];
+            const { selfSlot, otherEntity, layerMask = 0xffffffff } = options ?? {};
+            const other = entity(otherEntity);
+            if (!u32(layerMask) || (otherEntity !== undefined && !other)) return [];
+            if (selfSlot === undefined) return [own, other, [layerMask]];
+            if (!isRecord(selfSlot)) return [];
+            const kind = selfSlot.kind;
+            if (kind === "single") return [own, other, [layerMask, null]];
+            if (kind !== "chunk") return [];
+            const { x, y } = selfSlot;
+            return i32(x) && i32(y) ? [own, other, [layerMask, x, y]] : [];
+        } catch {
+            return [];
+        }
+    };
+    const colliderToken = colliderRefs.get.bind(colliderRefs);
+    const saveColliderToken = colliderRefs.set.bind(colliderRefs);
+    const entityParts = (entity) => {
+        if (entity !== null && typeof entity === "object") {
+            const { lo, hi } = entity;
+            if (isInteger(lo) && isInteger(hi) && lo >= 0 && hi >= 0 && lo <= 0xffffffff && hi <= 0xffffffff) return [lo, hi];
+        }
+        throw new TypeError("expected an EntityId");
+    };
     const coordinatePair = (point) => {
         try {
             return isArray(point) && point.length === 2 && hasOwn(point, 0) && hasOwn(point, 1) ? [point[0], point[1]] : null;
@@ -101,6 +137,21 @@
             else call(token, "setCameraFollowTarget", args[0], args[1], args[2]);
         };
         return {
+            getColliderRef2D(target) {
+                const [lo, hi] = entityParts(target);
+                const id = call(token, "getColliderRef2D", lo, hi);
+                if (id === null) return null;
+                const reference = freeze({});
+                saveColliderToken(reference, id);
+                return reference;
+            },
+            ignoreCollision2D(a, b, ignore = true) {
+                const first = colliderToken(a);
+                const second = colliderToken(b);
+                if (first === undefined || second === undefined) throw new TypeError("expected two ScriptColliderRef2D references");
+                if (typeof ignore !== "boolean") throw new TypeError("ignore must be a boolean");
+                return call(token, "ignoreCollision2D", first, second, ignore);
+            },
             resizeRenderTexture: (rt, width, height) => call(token, "resizeRenderTexture", rt, width, height),
             getRenderTextureSize: (rt) => {
                 const size = call(token, "getRenderTextureSize", rt);
@@ -199,6 +250,19 @@
             isActive: read("isActive"),
             getInput: read("getInput"),
             getBodyVelocity2D: read("getBodyVelocity2D"),
+            getContacts2D(target, options) {
+                const hits = call(token, "getContacts2D", ...contactRequest(target, options));
+                for (const hit of hits) {
+                    freeze(hit.selfEntity);
+                    freeze(hit.selfSlot);
+                    freeze(hit.otherEntity);
+                    freeze(hit.otherSlot);
+                    freeze(hit.point);
+                    freeze(hit.normal);
+                    freeze(hit);
+                }
+                return freeze(hits);
+            },
             getBodyPointVelocity2D: pointVelocity("getBodyPointVelocity2D"),
             getBodyRelativePointVelocity2D: pointVelocity("getBodyRelativePointVelocity2D"),
             boxCast2D(origin, size, angleDegrees, direction, maxDistance, options) {

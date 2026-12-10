@@ -16,7 +16,7 @@ impl HostBridge {
             }
             let virtual_list = op.strip_prefix("virtualList.");
             let write = if crate::navigation_api::handles(&op) { crate::navigation_api::is_write(&op) }
-                else { virtual_list.map_or_else(|| actions::is_write(&op) || is_write(&op, b.0.is_some()), crate::virtual_list_api::quickjs::is_write) };
+                else { virtual_list.map_or_else(|| op == "ignoreCollision2D" || actions::is_write(&op) || is_write(&op, b.0.is_some()), crate::virtual_list_api::quickjs::is_write) };
             if let Some(invocation) = current.borrow_mut().as_mut().filter(|invocation| token == 0 || invocation.token == token)
                 && let Some(access) = &invocation.reload && let Err(reason) = access.check(&op, write) {
                 invocation.invalid.get_or_insert_with(|| format!("{op}: {reason}"));
@@ -85,11 +85,40 @@ impl HostBridge {
                 return if op == "colliderDistanceRef2D" { distance::reference(&raycast_scope, &ctx, a.0.filter(|_| active)) }
                     else { distance::query(&raycast_scope, &ctx, a.0.filter(|_| active), b.0) };
             }
+            if op == "getContacts2D" {
+                if valid_invocation(current.borrow().as_ref(), token).is_none() {
+                    return Err(Exception::throw_type(&ctx, "script host API requires an active callback"));
+                }
+                return crate::contacts_2d::quickjs(&raycast_scope, &ctx, a.0, b.0, notify.0);
+            }
             if op == "overlapCapsule2D" {
                 let Some(entity) = valid_invocation(current.borrow().as_ref(), token).map(|invocation| invocation.entity)
                     else { return Ok(rquickjs::Array::new(ctx.clone())?.into_value()); };
                 let request = a.0.unwrap_or_else(|| Value::new_undefined(ctx.clone()));
                 return crate::physics_2d::dispatch_capsule_overlap(&raycast_scope, &ctx, request, entity);
+            }
+            if matches!(op.as_str(), "getColliderRef2D" | "ignoreCollision2D") {
+                if valid_invocation(current.borrow().as_ref(), token).is_none() {
+                    return Err(Exception::throw_type(&ctx, "script host API requires an active callback"));
+                }
+                if op == "getColliderRef2D" {
+                    let part = |arg: Opt<Value<'js>>| arg.0.and_then(|value| value.as_number()).map(|part| part as u32)
+                        .ok_or_else(|| Exception::throw_type(&ctx, "expected an EntityId"));
+                    let (lo, hi) = (part(a)?, part(b)?);
+                    let entity = Entity::try_from_bits(u64::from(lo) | (u64::from(hi) << 32))
+                        .ok_or_else(|| Exception::throw_type(&ctx, "expected an EntityId"))?;
+                    return match raycast_scope.read(|world, adapter| adapter.get_collider_ref_2d(world, entity)).flatten() {
+                        Some(id) => id.into_js(&ctx),
+                        None => Ok(Value::new_null(ctx.clone())),
+                    };
+                }
+                let reference = |arg: Opt<Value<'js>>| {
+                    arg.0.and_then(Value::into_string).ok_or_else(|| Exception::throw_type(&ctx, "expected a ScriptColliderRef2D"))?.to_string()
+                };
+                let a = reference(a)?;
+                let b = reference(b)?;
+                let ignore = notify.0.and_then(|value| value.as_bool()).ok_or_else(|| Exception::throw_type(&ctx, "ignore must be a boolean"))?;
+                return raycast_scope.read(|world, adapter| adapter.ignore_collision_2d(world, &a, &b, ignore)).unwrap_or(false).into_js(&ctx);
             }
             if matches!(op.as_str(), "raycast3D" | "boxCast2D" | "capsuleCast2D" | "overlapPoint2D") {
                 let capsule = op == "capsuleCast2D";

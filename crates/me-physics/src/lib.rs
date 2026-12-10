@@ -72,12 +72,13 @@ pub use tilemap_contract::{
 };
 pub use transforms2d::{EffectiveCollider2D, effective_collider_2d, live_physics_transform_2d};
 pub use transforms3d::{EffectiveCollider3D, effective_collider_3d};
-pub use world2d::{ParticleQuerySnapshot2D, PhysicsWorld2D, reset_physics_2d, set_physics_settings_2d, sync_bodies_and_colliders_2d};
+pub use world2d::{ColliderRef2D, ParticleQuerySnapshot2D, PhysicsWorld2D, reset_physics_2d, set_physics_settings_2d, sync_bodies_and_colliders_2d};
 pub use world2d::{BodyDisplayPose2D, BodyDisplaySample2D, PhysicsStepEvents2D, refresh_display_bindings};
 pub use world2d::{PhysicsBodySample2D, PhysicsContactSample2D, PhysicsRayProbe2D, PhysicsStepSample2D, PolygonColliderDiagnostic2D, PolygonColliderIssue2D, sample_physics_2d};
 pub use composite2d_geometry::{CompositeBuildError2D, CompositeRing2D};
 pub use world2d::{CompositeIssue2D, CompositeMemberStatus2D, CompositeSnapshot2D};
 pub use world2d::{ColliderDistance2D, ColliderDistanceRef2D};
+pub use world2d::{ContactPoint2D, ContactQuery2D};
 pub use world2d::{EdgeColliderDiagnostic2D, EdgeColliderIssue2D};
 pub use world3d::{PhysicsWorld3D, reset_physics_3d, set_physics_settings_3d, sync_bodies_and_colliders_3d};
 
