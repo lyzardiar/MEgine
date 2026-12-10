@@ -1,6 +1,6 @@
 //! Keyboard traversal of the Physics Inspector and scene gravity form.
 
-use super::{area_force as area, constant_force as constant, surface_effector as surface};
+use super::{area_force as area, constant_force as constant, relative, surface_effector as surface};
 use crate::state::{ActiveModal, EditorState, FocusPanel, FocusedInput, OpenMenu, SettingsCategory};
 use crate::theme_ext::pk;
 use crate::workspace::find_rect;
@@ -42,8 +42,11 @@ pub(crate) fn register(tree: &mut UiTree, app: &App, state: &EditorState) {
         }
     }
     let constant_header = find_rect(tree, constant::FOLD);
-    let top = |name: &str, rect: UiRect| {
-        if matches!(name, constant::ENABLE | constant::MENU) { constant_header.map_or(rect.y, |header| header.y) } else { rect.y }
+    let relative_header = find_rect(tree, relative::FOLD);
+    let top = |name: &str, rect: UiRect| match name {
+        constant::ENABLE | constant::MENU => constant_header.map_or(rect.y, |header| header.y),
+        relative::ENABLE | relative::MENU => relative_header.map_or(rect.y, |header| header.y),
+        _ => rect.y,
     };
     order.1.sort_by(|a, b| top(&a.0, a.1).total_cmp(&top(&b.0, b.1)).then(a.1.x.total_cmp(&b.1.x)));
     if let Some(menu) = order.1.iter().position(|(name, _)| name == area::MENU)
