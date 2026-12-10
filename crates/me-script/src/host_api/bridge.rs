@@ -11,8 +11,13 @@ impl HostBridge {
         let raycast_scope = self.raycast_scope.clone();
         let call = Function::new(ctx.clone(), move |ctx: Ctx<'js>, token: u32, op: String, a: Opt<Value<'js>>, b: Opt<Value<'js>>, notify: Opt<Value<'js>>| {
             if op == crate::canvas_coordinates::FLUSH_LAYOUT {
-                return super::staging::flush_canvas_layout(&current, token, &raycast_scope, !read_only.get())
-                    .ok_or_else(|| Exception::throw_type(&ctx, "script host API requires an active callback"))?.into_js(&ctx);
+                let flush = || super::staging::flush_canvas_layout(&current, token, &raycast_scope, !read_only.get())
+                    .ok_or_else(|| Exception::throw_type(&ctx, "script host API requires an active callback"));
+                #[cfg(feature = "canvas-layout-replay")]
+                if let Some(probe) = ctx.globals().get::<_, Option<Function>>(crate::canvas_layout_replay::PROBE_GLOBAL)? {
+                    return crate::canvas_layout_replay::with_probe(|| probe.call::<_, ()>(()), flush)?.into_js(&ctx);
+                }
+                return flush()?.into_js(&ctx);
             }
             let virtual_list = op.strip_prefix("virtualList.");
             let write = if crate::navigation_api::handles(&op) { crate::navigation_api::is_write(&op) }
