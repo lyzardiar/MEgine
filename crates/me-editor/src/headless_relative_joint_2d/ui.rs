@@ -11,6 +11,9 @@ use winit::{event::ElementState, keyboard::{KeyCode as Key, ModifiersState as Mo
 type Result<T = ()> = std::result::Result<T, String>;
 const ADD: &str = "P2Add_RelativeJoint2D";
 const PHYSICS_MENU: &str = "MenuSub_comp-physics-2d";
+const FOLD: &str = "P2FoldRelativeJoint";
+const ENABLE: &str = "P2RelativeEnabled";
+const MENU: &str = "P2RelativeMenu";
 const BODY: &str = "P2RelativeBodyPick";
 const AUTO: &str = "P2RelativeAutoConfigureOffset";
 const ANGLE: &str = "CanvasEdit_P2_RelativeAngularOffset_0";
@@ -30,6 +33,15 @@ pub(super) fn run(project: &Path, report: &Path) -> Result {
         let job = worker.spawn_scoped(scope, || replay_cases(project, report)).map_err(|error| error.to_string())?;
         job.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic))
     })
+}
+
+#[cfg(test)]
+#[test]
+#[ignore = "requires the Relative Joint 2D UI fixture and an offscreen GPU adapter"]
+fn relative_joint_ui_offscreen() {
+    let project = std::env::var_os("ME_RELATIVE_JOINT_UI_PROJECT").expect("set ME_RELATIVE_JOINT_UI_PROJECT to the UI fixture project");
+    let report = std::env::var_os("ME_RELATIVE_JOINT_UI_REPORT").expect("set ME_RELATIVE_JOINT_UI_REPORT to the output JSON path");
+    run(Path::new(&project), Path::new(&report)).unwrap();
 }
 
 fn replay_cases(project: &Path, report: &Path) -> Result {
@@ -81,6 +93,7 @@ impl Replay<'_> {
         if case < 6 { self.add(false)?; }
         match case {
             1 => {
+                self.traverse_header()?;
                 let added = self.history();
                 self.click("Menu_Component")?;
                 self.open_physics_menu()?;
@@ -419,6 +432,16 @@ impl Replay<'_> {
         self.editor.key(key, modifiers);
         let tree = self.editor.tree();
         self.record(&tree, json!({"key": format!("{key:?}"), "modifiers": format!("{modifiers:?}")}));
+    }
+
+    fn traverse_header(&mut self) -> Result {
+        check(self.editor.state.physics_ui.keyboard_target.as_deref() == Some(FOLD), "Adding the joint did not focus its fold control")?;
+        for (modifiers, expected) in [(NO_MODS, ENABLE), (NO_MODS, MENU), (Mods::SHIFT, ENABLE), (Mods::SHIFT, FOLD)] {
+            self.key(Key::Tab, modifiers);
+            let actual = self.editor.state.physics_ui.keyboard_target.as_deref();
+            check(actual == Some(expected), format!("Header Tab {modifiers:?}: expected {expected}, got {actual:?}"))?;
+        }
+        Ok(())
     }
 
     fn traverse_fields(&mut self, modifiers: Mods) -> Result {
