@@ -22,10 +22,12 @@
 | `python tmp/docs-artifacts/task_753a7bcb/baseline-adapter.py` 后在同一 Debug Editor 中回放 AH-05 槽位 | 各退出 0。新增 AH-08～10 的场景和真值经旧驱动回放 40 步，覆盖镜像、缺图、换序前后和全部 Filled 情形。适配脚本将换序和填充参数写进独立场景，动态编辑由候选复跑覆盖。报告 SHA-256 `44f8a47e99ab89dc53d0a69aecc19f4bad3e49851f823b6535a547b481ca7d60`，见 `baseline-AH-08-10-verified/` |
 | 迁移修复前执行 `cargo run -q -p me-editor --message-format=short -- --nographics --verify-canvas-image-alpha-hit-authoring <报告目录>` | 退出 101。`crates/me-scene/src/format/legacy/v14/particle_v17.rs:64` 构造 `ParticleSystem2D` 缺少 `ring_buffer`（E0063）。日志 `editor-authoring.log` |
 | 集成提交 `02283fd61388bf92fa9c329802110bcfdd94c46f` 执行 `cargo check -p me-editor --message-format=short` | 通过 PATH 中的受管 Cargo 复用共享 `target/`。退出 101。`me-scene` 已通过检查。首错为 `crates/me-ui-bridge/src/canvas.rs:21` 无法导入 `crate::canvas_script_layout`（E0432）。另有两处缺少同一模块、缺少 `me_script::ScriptCanvasLayoutRects`，以及 `canvas.rs:511` 的可变性不匹配。日志 `me-editor-check-post-v17.log`，SHA-256 `585d0d385e125073aee5143b89f79793f4c93d215b799e6fe41872325cc92c47` |
+| 集成提交 `4fa8df3cfea254d6924e24d7f55dd5312762aa80` 执行 `cargo check -p me-editor --message-format=short` | 通过 PATH 中的受管 Cargo 复用共享 `target/`。`me-scene` 和 `me-ui-bridge` 通过，E0063 和 E0432 均未复现。Editor 退出 101，唯一编译错误为 `crates/me-editor/src/headless_particles_2d_script_emit/shared.rs:72:10` 的 `#[derive(Resource, Default)]` 无法解析 `bevy_ecs`（E0433）。日志 `me-editor-check-4fa8df3.log`，SHA-256 `345f2ab97d2f7059cb2c741a87cfe37a2606c4c1b64b2dd4e1c4cd26da6dd041` |
+| 同一集成提交执行 `python scripts/generate-canvas-image-alpha-hit-fixture.py --check` | 退出 0。10 用例、49 场景、606 步和 39 对资产与侧车 |
 
 共享 Debug Editor SHA-256 为 `ae135851f45fab704aca78707b703009f4b22e360ce51fc24942ab760af3fa98`。基线夹具来自 `git archive --format=zip f1a7616:assets/canvas-image-alpha-hit`。
 
-本次检查的首错与缺失类型来自 Canvas 脚本布局接线提交 `0863a81`（`task_4fc622a8`）。请制作人派单修复集成依赖，再执行同一单包检查。候选 Editor 尚未通过编译门禁。
+`task_eb85095c` 和 `task_ec39786e` 的修复均已进入本次复验提交。Editor 编译门禁仍受粒子脚本探针阻塞。请制作人将 E0433 派给粒子脚本探针责任方，修复合入后用 `cargo check -p me-editor --message-format=short` 复验并记录退出码。
 
 ## 待批次验证
 
