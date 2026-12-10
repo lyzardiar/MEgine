@@ -63,3 +63,12 @@ Web 测试入口编译用时 2 分钟，共享目标下的产物为 `target/wasm
 - `cargo build --release --locked --offline -p me-editor -p me-player -p me-cli --bins --message-format=short` 退出 101，5 条 `me-ui-bridge` 错误。`recheck/release-build.log` SHA-256 `07b9d66fa534bee1558a81ed2d178c248bca9736fcc5660b33c17685bae0778a`。证据路径均相对于 `G:/work/github/MEgine/tmp/docs-artifacts/task_6fec6a38/`。本次无新候选、无候选指纹，当前原生与 Web Player 视口未执行。
 - 共同缺陷：`crates/me-ui-bridge/src/canvas.rs:21` 及 `canvas_font.rs:317`、`canvas_content_fit.rs:205` 引用未接入的 `canvas_script_layout`；`canvas.rs:262` 引用不存在的 `me_script::ScriptCanvasLayoutRects`；`canvas.rs:511` 传入 `&World`，而 `canvas_group.rs:10` 要求 `&mut World`。WASM 另在 `canvas_pixel_snap_replay.rs:2`、`:253` 无法解析 `image`。
 - 历史 Web 在 `canvas_script_coordinates.rs` 的实体索引复用断言失败；该断言现位于 `:148`，仍要求 despawn 后立即复用同一索引。当前版本因编译失败未执行，不能判定此缺陷已修复。修复编译后需重跑双端各 45 阶段，并以 wasm-bindgen 0.2.130 和同提交候选补齐两端实际视口验收。
+
+## 本轮返工复核（集成提交 575beb0）
+
+- 输入提交 `575beb04adb0b9afcfd1b37b6dcd66d80d7d974d`；本地 `origin/rewrite/v2` 为 `f7d3b22bba8b39e7b4ffb5db9357d542d478d756`，两者在 Cargo 配置、锁文件、`crates/` 和 `third_party/` 无差异。上游 `d17fa99f7f575bec62db615d77a336ae4d7b911b` 是当前提交祖先。源码检查确认 `physics_3d.rs` 仅一次导入 `ScriptHostAdapter`，`me-vfx` 已导出粒子脚本类型；未能通过编译验证。
+- 共享候选清单无上述提交；旧 `7a01828` 的锁文件和源码与当前版本不同，不可复用。当前锁文件 SHA-256 `a0514c2051fe8dd32f25f0f68f4c6cf57e0be482fd1b5ed4f24f6c37ee7af210`。本轮没有新候选或二进制指纹。
+- 夹具 `crates/me-ui-bridge/tests/canvas_script_coordinates.rs:141` 发布正交视图后执行阶段 20；JS 中 CSC-04/05 的输入和期望与规格一致，B 档 CSC-04 要求 `true`，尽管被实际表面裁剪。第 148 行假定销毁后下一实体立即复用同一索引；规格要求测试已复用索引的陈旧代次，但不保证分配顺序，旧 Web 回放曾在此中止。当前版本未执行，不能判定当前是否重现。
+- 受管队列分别提交 `cargo test -q -p me-ui-bridge --test canvas_script_coordinates`、`cargo test --locked --offline -p me-ui-bridge --test canvas_script_coordinates --target wasm32-unknown-unknown --no-run --message-format=json`、`cargo build --release --locked --offline -p me-player --bin me-player --message-format=short`。等待超过 8 分钟后均仍排队，手动中断；三个命令的外层退出码均为 1，仅表示中断，未产生编译或测试判定。QuickJS 和 Web 分别为 0 阶段已验证、45 阶段未执行；原生及 Web Player 视口、CSS、backing 和指针回调均未执行。
+- 已核验 `wasm-bindgen 0.2.130`，工具 SHA-256 `7260ba9be5cc80e09d72a61160bc52849327c3fb54b64b5ecdf4cf9fb522b38`，本轮尚未运行绑定生成。证据位于 `G:/work/github/MEgine/tmp/docs-artifacts/task_6fec6a38/rework-575beb0/`；`quickjs.log` 和 `release.log` SHA-256 均为 `2c121be089c858d14d37a183375e135ad6d40b6cbc67dcd4fa762abe836c7733`，Web 输出为空。
+- 判定：本轮不放行。需要队列执行上述命令，使用锁定绑定工具跑 Web 45 阶段，并冻结同输入候选，复测两端实际视口；按实测结果处理夹具的索引复用断言。
