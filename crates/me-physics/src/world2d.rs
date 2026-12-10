@@ -18,6 +18,7 @@ mod area_force;
 mod collider_distance2d;
 mod constant_force;
 mod composite;
+mod contacts;
 #[cfg(test)]
 mod composite_tests;
 mod display;
@@ -36,6 +37,7 @@ use joints::JointState;
 use composite::CompositeState;
 pub use composite::{CompositeIssue2D, CompositeMemberStatus2D, CompositeSnapshot2D};
 pub use collider_distance2d::{ColliderDistance2D, ColliderDistanceRef2D};
+pub use contacts::{ContactPoint2D, ContactQuery2D};
 use display::{BodyDisplayHistory, with_solver_config};
 pub use display::{BodyDisplayPose2D, BodyDisplaySample2D, PhysicsStepEvents2D, refresh_display_bindings};
 pub use edge::{EdgeColliderDiagnostic2D, EdgeColliderIssue2D};
@@ -78,6 +80,7 @@ pub(crate) struct ColliderOwner {
     pub is_sensor: bool,
     pub slot: ColliderSlot,
     pub particle_enabled: bool,
+    pub sensor_generation: u64,
 }
 
 struct ColliderReplacement {
@@ -133,6 +136,7 @@ pub struct PhysicsWorld2D {
     overlaps: Overlaps,
     ignored_collisions: ignore_collision::IgnoredCollisions,
     fixed_steps: u64,
+    contacts: contacts::ContactSnapshot,
     display_revision: u64,
     step_event_capture: Option<Vec<PhysicsStepEvents2D>>,
     area_force_contributions: HashMap<Entity, u32>,
@@ -178,6 +182,7 @@ impl Default for PhysicsWorld2D {
             overlaps: Overlaps::default(),
             ignored_collisions: ignore_collision::IgnoredCollisions::default(),
             fixed_steps: 0,
+            contacts: contacts::ContactSnapshot::default(),
             display_revision: 0,
             step_event_capture: None,
             area_force_contributions: HashMap::new(),
@@ -454,6 +459,7 @@ impl PhysicsWorld2D {
                         if owner.is_sensor != spec.surface.sensor {
                             collider.set_sensor(spec.surface.sensor);
                             owner.is_sensor = spec.surface.sensor;
+                            owner.sensor_generation += 1;
                             self.changed_sensors.insert(binding.handle);
                         }
                         binding.spec.surface = spec.surface;
@@ -493,7 +499,7 @@ impl PhysicsWorld2D {
                 } else {
                     self.collider_set.insert(collider)
                 };
-                self.collider_to_entity.insert(handle, ColliderOwner { entity, group, is_sensor: spec.surface.sensor, slot, particle_enabled });
+                self.collider_to_entity.insert(handle, ColliderOwner { entity, group, is_sensor: spec.surface.sensor, slot, particle_enabled, sensor_generation: 0 });
                 if let crate::colliders2d::Geometry::Polygon(polygon) = &spec.geometry {
                     self.polygon_colliders.insert(handle, Arc::clone(polygon));
                 }

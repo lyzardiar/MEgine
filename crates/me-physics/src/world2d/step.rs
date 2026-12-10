@@ -147,6 +147,7 @@ fn synchronize_physics(world: &mut World, dt: Option<f32>) {
             }
             physics.writeback(world);
             physics.fixed_steps += 1;
+            physics.publish_contacts(world);
         } else {
             physics.refresh_queries();
             physics.sync_relative_joints(world, None);
