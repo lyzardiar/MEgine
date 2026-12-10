@@ -63,7 +63,7 @@ fn is_fitted_content(world: &World, content: Entity) -> bool {
         || world.get::<UiLayoutGroup>(content).is_some_and(|group| group.enabled)
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct FittedScroll {
     viewport: Entity,
     content: Entity,
@@ -86,7 +86,7 @@ pub(crate) struct FittedScrolls {
     seen: HashSet<Entity>,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub(crate) struct LegacyScroll {
     pub viewport: Entity,
     pub content: Entity,
@@ -102,10 +102,8 @@ pub(crate) fn authored_position(scroll: ScrollRect) -> [f32; 2] {
 }
 
 impl FittedScrolls {
-    pub(crate) fn layout_input(&self) -> Vec<(Entity, FittedScroll)> {
-        let mut entries: Vec<_> = self.entries.iter().map(|(&entity, &entry)| (entity, entry)).collect();
-        entries.sort_unstable_by_key(|&(entity, _)| entity);
-        entries
+    pub(crate) fn same_layout_input(&self, other: &Self) -> bool {
+        self.entries == other.entries && self.legacy == other.legacy
     }
 
     pub fn clear(&mut self) { self.entries.clear(); self.legacy.clear(); self.managed_contents.clear(); self.seen.clear(); }
