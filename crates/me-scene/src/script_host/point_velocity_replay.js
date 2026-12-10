@@ -1,4 +1,4 @@
-function expect(label, actual, expected) {
+export function expect(label, actual, expected) {
     const error = Array.isArray(actual) && actual.length === 2
         ? Math.max(Math.abs(actual[0] - expected?.[0]), Math.abs(actual[1] - expected?.[1])) : NaN;
     if (expected === null ? actual !== null : !(error <= 1e-4)) {

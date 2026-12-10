@@ -40,6 +40,7 @@ mod constant_force_2d_replay;
 mod box_cast_2d_replay;
 mod capsule_cast_2d_replay;
 mod overlap_point_2d_replay;
+mod collider_distance_2d_replay;
 mod physics_3d_capture;
 mod physics_3d_joints_replay;
 mod physics_2d_mvp_report;
@@ -47,6 +48,7 @@ mod rigidbody_2d_interpolation_report;
 mod composite_collider_replay;
 mod particle_noise_replay;
 mod particle_script_emit_replay;
+mod physics_read_2d_replay;
 mod particles_3d_report;
 mod polygon_collider_replay;
 #[path = "../../me-editor/src/edge_collider_2d_verification_args.rs"]
@@ -165,6 +167,9 @@ fn begin_player_session_with_roots(app: &mut App, project: &Path, script_entry: 
 
 fn initialize_player_session(app: &mut App, scripts: me_script::ScriptSessionOptions) -> Result<(), String> {
     me_script::begin_play_session(&mut app.world, scripts).map_err(|error| error.to_string())?;
+    if app.world.remove_resource::<physics_read_2d_replay::StartupProbe>().is_some() {
+        me_scene::physics_read_2d_replay::apply_awake_request(app);
+    }
     app.world.resource_scope(|world, mut canvas: me_ecs::Mut<CanvasRuntime>| canvas.begin_play(world));
     // Commit startup script and Canvas writes to the initial physics poses.
     sync_bodies_and_colliders_2d(&mut app.world);
@@ -505,6 +510,9 @@ fn write_png(path: &Path, rgba: &[u8], width: u32, height: u32) -> Result<(), St
 
 fn run() -> me_project::Result<()> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
+    if let Some(result) = physics_read_2d_replay::run_if_requested(&args) {
+        return result.map_err(|error| ProjectError::new("PhysicsReadReplayFailed", error));
+    }
     #[cfg(not(feature = "canvas-layout-replay"))]
     if args.iter().any(|arg| arg == "--verify-canvas-layout-flush") {
         return Err(ProjectError::new("InvalidArgument", "--verify-canvas-layout-flush requires the canvas-layout-replay feature"));
@@ -593,6 +601,9 @@ fn run() -> me_project::Result<()> {
     }
     if let Some(result) = me_scene::overlap_point_2d_probe::run_if_requested(&args, "cooked-player", overlap_point_2d_replay::run) {
         return result.map_err(|error| ProjectError::new("OverlapPoint2DVerificationFailed", error));
+    }
+    if let Some(result) = me_scene::collider_distance_2d_probe::run_if_requested(&args, "cooked-player", collider_distance_2d_replay::run) {
+        return result.map_err(|error| ProjectError::new("ColliderDistance2DVerificationFailed", error));
     }
     if let Some(result) = particle_noise_replay::run_if_requested(&args) {
         return result.map_err(|error| ProjectError::new("ParticleNoiseVerificationFailed", error));
