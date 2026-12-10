@@ -1,5 +1,5 @@
 use super::*;
-use me_scene::{CanvasComponentEdit, SceneName, SceneOp, TransactionBatch, UiText};
+use me_scene::{CanvasComponentEdit, SceneName, SceneOp, TransactionBatch, UiText, load_scene_ron};
 use std::{fs, time::{SystemTime, UNIX_EPOCH}};
 
 const RELATIVE: &str = "assets/scenes/LegacyLiteral.mscene.ron";
@@ -69,4 +69,67 @@ fn lk09_editor_save_preserves_legacy_ron_and_existing_sidecar() {
     assert_eq!(fs::read(&meta).unwrap(), sidecar.as_bytes());
     println!("LK-09 no-op changed_bytes=0 edited_reopen=true second_noop=true meta_changed_bytes=0 before_blake3={} edited_blake3={} meta_blake3={} output={}",
         blake3::hash(authored.as_bytes()), blake3::hash(&edited), blake3::hash(sidecar.as_bytes()), root.display());
+}
+
+#[test]
+fn relative_joint_legacy_normalization_replay() {
+    use crate::{state::EditorLayout, theme_ext::build_ide_theme, workspace::build_editor_ui_tree};
+    use me_ui::WidgetKind;
+
+    let nonce = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("../../tmp/docs-artifacts/task_c31cd0ff/replay-{nonce}"));
+    fs::create_dir_all(root.join("assets")).unwrap();
+    let root = root.canonicalize().unwrap();
+    let mut app = crate::build_editor_app(true);
+    let mut state = EditorState::for_project(root.clone(), root.join("assets"));
+    state.apply_layout(EditorLayout::Default);
+    state.show_activity_bar = false;
+    let theme = build_ide_theme();
+    let fixture = r#"(schema_version: 69, name: "Relative Joint Legacy", entities: [(
+        stable_id: 7, name: "Host", tag: "", parent_id: None, sibling_index: 0,
+        translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+        relative_joint_2d: Some((max_force: FORCE)),
+    )])"#;
+    for (name, original, expected, expected_notice) in [
+        ("Negative", "-3.0", 0.0, "Stored values normalized. Max Force"),
+        ("Multiple", "-3.0, linear_offset: (-0.0, -0.0), angular_offset_deg: 180.0, correction_factor: 1.5",
+            0.0, "Stored values normalized. Linear Offset, Angular Offset, Max Force, Correction Factor"),
+        ("Valid", "3.0", 3.0, ""),
+    ] {
+        let path = root.join("assets").join(format!("{name}.mscene.ron"));
+        let source = fixture.replace("FORCE", original);
+        fs::write(&path, &source).unwrap();
+        let archive = load_scene_ron(&path).unwrap().entities[0].relative_joint_2d.unwrap();
+        assert_eq!(archive.max_force, expected);
+        // Open twice through the regular editor command and select the same authored host.
+        for _ in 0..2 {
+            state.open_scene_document(&path, &mut app).unwrap();
+            state.select_by_name(&mut app, "Host");
+            for (width, viewport, height) in [(360.0, 1600.0, 900.0), (200.0, 880.0, 640.0)] {
+                let span = viewport - crate::dock_host::DOCK_SPLIT_PX;
+                state.dock.set_split_ratio("r", (span - width + 0.5) / span);
+                let tree = build_editor_ui_tree(&theme, &mut app, &state, viewport, height);
+                let actual_width = crate::workspace::find_rect(&tree, "InspectorBody").unwrap().width;
+                assert!((actual_width - width).abs() <= 1.0, "Inspector width {actual_width}, expected {width}");
+                let labels = |name: &str| tree.iter().filter_map(|(_, node)| {
+                    if (node.name == name || node.name.strip_prefix(name).is_some_and(|suffix| suffix.starts_with("::")))
+                        && let WidgetKind::Label { text, .. } = &node.kind { Some(text.as_str()) }
+                    else { None }
+                }).collect::<Vec<_>>();
+                assert_eq!(labels("P2RelativeNormalized").join(" "), expected_notice);
+                assert_eq!(labels("CanvasEdit_P2_RelativeMaxForce_0::value"), [archive.max_force.to_string()]);
+                if name == "Multiple" {
+                    assert_eq!(labels("P2Readonly::P2_RelativeLinearOffset_0::value"), [archive.linear_offset[0].to_string()]);
+                    assert_eq!(labels("P2Readonly::P2_RelativeLinearOffset_1::value"), [archive.linear_offset[1].to_string()]);
+                    assert_eq!(labels("P2Readonly::P2_RelativeAngularOffset_0::value"), [archive.angular_offset_deg.to_string()]);
+                    assert_eq!(labels("CanvasEdit_P2_RelativeCorrectionFactor_0::value"), [archive.correction_factor.to_string()]);
+                }
+            }
+            let history = app.world.resource::<TransactionLog>();
+            assert_eq!((history.undo_len(), history.redo_len(), state.scene_dirty), (0, 0, false));
+        }
+        assert_eq!(fs::read_to_string(&path).unwrap(), source);
+        println!("{name}: Max Force={}, notice={expected_notice:?}", archive.max_force);
+    }
+    println!("relative joint replay inputs: {}", root.display());
 }
