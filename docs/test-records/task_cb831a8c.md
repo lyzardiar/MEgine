@@ -108,3 +108,5 @@ python <证据>/2746eca/replay/verify-candidate-followup.py particles <候选> t
 PRB-01～10 和 PSE-01～10 按上述分层覆盖通过。PSE-07 按规格使用 GPU 路由替身并执行实际 CPU 提交。当前候选的生产 2D 粒子模拟入口为 CPU，真实 GPU Compute 和硬件回退未执行。
 
 相对关节验收存在两项缺陷。修正 RJ-06-disabled 夹具的实体接触后重跑两端真值。修复 `--verify-relative-joint-2d-ui` 主线程栈溢出后重跑两个宽度的 14 项交互。旧档归一与已完成的隔离包对账有独立通过证据。
+
+交付时复核远端已前进至 `18e394edb643fb111784473a347aadf606733dc0`。增量 `0ec67d1` 只修改 Canvas 布局无头入口 `crates/me-editor/src/headless_canvas_layout_flush.rs` 与其测试记录。该修复使用独立线程为 Canvas 回放增加栈空间，关节回放入口没有相应改动。本单实测仍归属 `2746eca`。与新主干的 Git 合入预检通过。
