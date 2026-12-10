@@ -6,14 +6,31 @@
 - `crates/me-editor/src/scene_document.rs`、`physics_2d.rs` 和 `physics_2d/relative_form.rs` 将本次加载的字段清单显示在关节状态区。
 - `crates/me-editor/src/scene_document/tests.rs` 经场景打开入口回放两次。覆盖旧 RON 的负 Max Force、多字段归一和有效旧档，并在 360 px、200 px Inspector 核对提示、回显、撤销记录和源文件内容。
 
+## 集成验证结果
+
+- 验证代码提交 `8870ae6371489bfc248c1fd709fe038e34dabb24`。该提交包含两处编辑器测试编译修复和回放断言修正，`me-script` 与 `me-scene` 均取自该提交，Git 树与下文 `6bc5b48` 的记录一致。使用 PATH 中的受管 Cargo 和共享 `G:\work\github\MEgine\target`。
+- 定向无头回放退出码 0。通过 1、失败 0、未执行 0。399 项被过滤，超出本次定向范围。测试耗时 0.13 秒。
+- 三个 RON 旧档各打开两次，在 360 px 和 200 px 的 Inspector 树上核对提示和回显。负 Max Force 归零，提示只列 `Max Force`。多字段旧档只列 `Linear Offset`、`Angular Offset`、`Max Force`、`Correction Factor`，归档值与对应回显一致。有效旧档回显 Max Force 为 `3`，无归一提示。断言确认撤销／重做栈为空、场景保持未修改、源文件字节保持一致。
+- 证据归档根为 `G:\work\github\MEgine\tmp\docs-artifacts\task_c31cd0ff\`。通过日志为 `post-canvas-8870ae6/replay.log`，SHA-256 `98df72382c60b71b5b625d08553596fb5a95e13a4026a1b3e0cd116b921859a8`。三个旧档夹具位于 `replay-1796869724494143800/assets/`。下文三份 Canvas 合入后的失败日志也已保留在该根目录。
+- 待批次验证二进制旧档及双宽度完整交互。本次覆盖场景打开入口和 Inspector 树，二进制迁移及完整交互尚无本单的运行判定。
+
 ## 复现
 
 ```powershell
-New-Item -ItemType Directory -Force tmp/docs-artifacts/task_c31cd0ff | Out-Null
-cargo test -q -p me-editor relative_joint_legacy_normalization_replay -- --nocapture 2>&1 |
-    Tee-Object -FilePath tmp/docs-artifacts/task_c31cd0ff/replay.log
+$dir = "tmp/docs-artifacts/task_c31cd0ff/post-canvas-$(git rev-parse --short HEAD)"
+New-Item -ItemType Directory -Force $dir | Out-Null
+cargo test -q -p me-editor relative_joint_legacy_normalization_replay -- --nocapture *> "$dir/replay.log"
 $LASTEXITCODE
+Get-FileHash "$dir/replay.log" -Algorithm SHA256
 ```
+
+## Canvas 修复合入后的集成回放
+
+- 首次回放在干净集成提交 `6bc5b482ee43287508968c3939eb3d336fc1337d` 执行，已包含 Canvas 修复 `501367456b7923b47c06e38b5a0db26be00647fd`。根 `Cargo.toml` 将 `me-script` 和 `me-scene` 解析到同一工作树。两包在该提交的 Git 树分别为 `907d528aaa3316aef71d7948e654cf99b04741d5` 和 `605fea0dce119ebc60b850cfdffcc13efed431a1`。
+- 编译通过 `me-ui-bridge`，随后在 `crates/me-editor/src/headless_particles_2d_script_emit/shared.rs:72` 遇到 E0433，`Resource` 派生宏无法解析 `bevy_ecs`。退出码 101，通过 0、失败 0、未执行 1。日志 `tmp/docs-artifacts/task_c31cd0ff/post-canvas-6bc5b48/replay.log`，SHA-256 `e24ab4b0ea46151387ec95571acd15af19ce0a7662e7fa0d8a4a6f882b6e1e54`。
+- 提交 `c05061b0c0c3e2f1c22617e09ed5e1a0d7c7c04a` 在该模块导入 `me_ecs` 已导出的 `bevy_ecs`，用于解析派生宏生成的路径。场景和脚本包的 Git 树与上一集成提交一致。
+- 在 `c05061b` 复跑时已越过 E0433。`crates/me-editor/src/particle_preview_tests.rs:461` 的 `paused` 闭包参数报 E0282，退出码 101，通过 0、失败 0、未执行 1。日志 `tmp/docs-artifacts/task_c31cd0ff/post-canvas-c05061b/replay.log`，SHA-256 `ffc332a3a42be1afee76f7d92054d7de4104d2f2f2871190c4f67fcd2a59d9bd`。提交 `78ec1fcb3bb703ba16e655d790816e5b051116fb` 将该参数声明为 `bool`。
+- 在 `78ec1fc` 编译成功并启动测试，退出码 101，通过 0、失败 1、未执行 0。负 Max Force 夹具通过。多字段夹具的提示与 Max Force 回显通过，线性偏移定位断言失败。旧档默认开启自动偏移，偏移值显示在 `P2Readonly` 控件。提交 `8870ae6371489bfc248c1fd709fe038e34dabb24` 修正三个偏移值断言的控件名。失败日志 `tmp/docs-artifacts/task_c31cd0ff/post-canvas-78ec1fc/replay.log`，SHA-256 `b6d328dc9eabaedcfc20690147961ad866f65738bbc1a1899e06d024d2c32ee9`。
 
 ## 前置修复合入后的回放
 
