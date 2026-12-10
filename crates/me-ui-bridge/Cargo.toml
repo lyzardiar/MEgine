@@ -6,6 +6,9 @@ license.workspace = true
 authors.workspace = true
 description = "MEngine v2 Layer-4 thin bridge connecting ECS in-game UI and AccessKit ui.* tools to me-agent (keeps me-ui 100% physically ECS-free)"
 
+[features]
+canvas-layout-replay = ["me-script/canvas-layout-replay", "dep:js-sys"]
+
 [dependencies]
 me-ecs.workspace = true
 me-app.workspace = true
@@ -36,6 +39,7 @@ me-script = { workspace = true, features = ["canvas-layout-replay"] }
 image.workspace = true
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
+js-sys = { version = "0.3.107", optional = true }
 web-time = "1.1.0"
 
 [target.'cfg(target_arch = "wasm32")'.dev-dependencies]

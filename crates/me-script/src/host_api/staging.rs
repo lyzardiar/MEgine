@@ -403,6 +403,18 @@ pub(super) fn canvas_point(geometry: Option<(Entity, ScriptCanvasCoordinates)>, 
 }
 
 pub(super) fn flush_canvas_layout(current: &RefCell<Option<Invocation>>, token: u32, scope: &RaycastScope, allow: bool) -> Option<&'static str> {
+    let flush = || solve_canvas_layout(current, token, scope, allow);
+    #[cfg(feature = "canvas-layout-replay")]
+    return crate::canvas_layout_replay::record_flush(flush, |target| {
+        let active = current.borrow();
+        let (entity, geometry) = active.as_ref().filter(|invocation| token == 0 || invocation.token == token)?.canvas_geometry(Some(target))?;
+        geometry.rect(entity)
+    });
+    #[cfg(not(feature = "canvas-layout-replay"))]
+    flush()
+}
+
+fn solve_canvas_layout(current: &RefCell<Option<Invocation>>, token: u32, scope: &RaycastScope, allow: bool) -> Option<&'static str> {
     let token = {
         let active = current.borrow();
         let invocation = active.as_ref().filter(|invocation| token == 0 || invocation.token == token)?;
