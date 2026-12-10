@@ -19,9 +19,17 @@
 | `python tmp/docs-artifacts/task_f21dd377/verify-web-startup.py` | 退出 0。确认场景恢复后、初始 Awake/Enable 前走无步进发布路径。脚本初始化返回后再次同步，期间未执行固定步。 | `verify-web-startup.log` |
 | `node tmp/docs-artifacts/task_f21dd377/sdk-bridge.cjs` | 退出 0。QuickJS 与 Web 两种 SDK 配置各验证 15 次宿主调用，覆盖 `ME`、`ctx`、参数传递及结果独立性。 | `sdk-bridge.log` |
 | `git diff --cached --check` | 退出 0。 | Git 暂存区 |
-| `cargo check -p me-script -p me-scene --message-format=short` | 已提交受管队列，待退出码。 | `native-check.log` |
-| `cargo test -q -p me-scene --lib mp2_ -- --nocapture` | 待受管定向编译完成后运行。 | `mp2-replay.log` |
-| `cargo check -p me-script -p me-web-player --target wasm32-unknown-unknown --message-format=short` | 待定向回放完成后运行。 | `wasm-check.log` |
+| `cargo check -p me-script -p me-scene --message-format=short` | 退出 0。两个目标包均通过受管类型检查。 | `native-check.log` |
+| `cargo test -q -p me-scene --lib mp2_ -- --nocapture` | 两轮均退出 101。首轮报告共享缓存缺少 `bitflags`、`rquickjs` 等依赖元数据。第二轮选中的 `me-script` 和 `me-physics` 产物缺少当前源码的质量属性接口。两轮均未启动测试。 | `mp2-replay.log`、`mp2-replay-retry.log` |
+| `cargo check -p me-scene --tests --message-format=short` | 退出 0。MP2 测试夹具通过类型检查。 | `mp2-replay-check.log` |
+| `cargo test -q -p me-scene --lib mp2_ --config profile.test.package.me-script.debug=1 --config profile.test.package.me-physics.debug=1 -- --nocapture` | 退出 0。4 例通过，0 例失败。包级 Debug 配置刷新这两个依赖的构建指纹，复用共享 `target/`。 | `mp2-replay-package-debug.log` |
+| `cargo check -p me-script -p me-web-player --target wasm32-unknown-unknown --message-format=short` | 退出 0。WASM 脚本分派与 Web Player 启动入口均通过受管类型检查。 | `wasm-check.log` |
+
+QuickJS 回放验证 `ME` 和 `ctx` 以省略目标、显式 `undefined` 和显式实体读取同一发布值。改写返回对象和坐标数组后，后续查询仍读取原值。固定步前读取旧值，触发进入事件和 `onUpdate` 读取步后新值。启动用例在 `onAwake` 读取初始值，显式同步后 `onStart` 读取新值，固定步号仍为 0。31 条数值记录的最大绝对分量误差为 `1.1444092e-5`，来自转动惯量，低于规格容差 `1e-4`。
+
+`mp2-replay-package-debug.log` 的 SHA-256 为 `312cd35a0e77ab0bc984ec8c160c8e63eec5c925ae2670f94fd11f44430c5f86`。`wasm-check.log` 的 SHA-256 为 `c2a94dced0ba99b3d068756ef3490f8832ee6e9bd5103c0cb46a58e458d35e17`。
+
+候选实现 `b030d634167fc5e3fe691a5cbfb43f69e6922c44` 的 `git merge-tree --write-tree origin/rewrite/v2 HEAD` 退出 0，预检树为 `06e830313d4737596f84db0511a3d540d620df25`。
 
 ## 待批次验证
 
