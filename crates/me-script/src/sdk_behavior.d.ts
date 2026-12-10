@@ -291,6 +291,7 @@ export type VirtualListScrollAlign = "nearest" | "start" | "center" | "end";
 export type VirtualRowValue = boolean | number | string | readonly [number, number, number, number]
   | Readonly<{ guid?: string | null; path: string; sliceId: number }>;
 export type VirtualRowItem = string | Readonly<{ key: string; interactable?: boolean; fields?: Readonly<Record<string, VirtualRowValue>> }>;
+export type CanvasScrollPosition = readonly [x: number, y: number];
 export type VirtualRowSnapshot = Readonly<{ rowEntity: EntityId; key: string; index: number; generation: number }>;
 export type VirtualRowIdentity = VirtualRowSnapshot & Readonly<{ listEntity: EntityId }>;
 export type VirtualRowBind = VirtualRowSnapshot & Readonly<{ interactable: boolean; fields: Readonly<Record<string, VirtualRowValue>> }>;
@@ -325,6 +326,8 @@ export interface ScriptHostApi {
   raycast3D(origin: Readonly<ScriptVec3>, direction: Readonly<ScriptVec3>, maxDistance: number, options?: ScriptRayOptions3D): ScriptRayHit3D | null;
   /** Refresh the main Game view's Canvas geometry for this callback, including staged setText writes. */
   forceUpdateCanvases(): CanvasLayoutFlushResult;
+  getScrollRectNormalizedPosition(target: EntityId): CanvasScrollPosition | null;
+  setScrollRectNormalizedPosition(target: EntityId, x: number, y: number): boolean;
   /** Read the target's pivot-local and parent-local layout rectangles in Y-up Canvas units. */
   getCanvasLayoutRect(target: EntityId): CanvasLayoutRects | null;
   /** Convert a physical Game-view point to the target pivot's Y-up layout coordinates. */

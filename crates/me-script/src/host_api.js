@@ -182,6 +182,8 @@
                 return entity === null ? null : freeze(entity);
             },
             forceUpdateCanvases: () => call(token, "forceUpdateCanvases"),
+            getScrollRectNormalizedPosition: (target) => freeze(call(token, "getScrollRectNormalizedPosition", target)),
+            setScrollRectNormalizedPosition: (target, x, y) => call(token, "setScrollRectNormalizedPosition", target, x, y),
             getCanvasLayoutRect(target) {
                 const rect = call(token, "getCanvasLayoutRect", target);
                 if (rect === null) return null;
