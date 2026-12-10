@@ -5,9 +5,18 @@ use bevy_ecs::prelude::*;
 use me_physics::{RelativeBodyBinding2D, RelativeJoint2D};
 use rkyv::{Archive, Deserialize as RkyvDeserialize, Serialize as RkyvSerialize};
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 pub(crate) const BINDING_FIELD: &str = "relative_joint_2d.connected_body";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RelativeJointNumericField {
+    LinearOffset,
+    AngularOffset,
+    MaxForce,
+    MaxTorque,
+    CorrectionFactor,
+}
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, Archive, RkyvSerialize, RkyvDeserialize)]
 pub enum SerializedRelativeBodyBinding2D {
@@ -89,13 +98,22 @@ pub(super) fn needs_record_normalization(records: &[EntityRecord]) -> bool {
     targets.any(|id| !ids.contains(&id))
 }
 
-pub(super) fn normalize_records(records: &mut [EntityRecord]) {
-    if !records.iter().any(|record| record.relative_joint_2d.is_some()) { return; }
+pub(super) fn normalize_records(records: &mut [EntityRecord]) -> HashMap<u64, Vec<RelativeJointNumericField>> {
+    use RelativeJointNumericField::*;
+    const FIELDS: [RelativeJointNumericField; 6] = [LinearOffset, LinearOffset, AngularOffset, MaxForce, MaxTorque, CorrectionFactor];
+    let mut adjustments = HashMap::new();
+    if !records.iter().any(|record| record.relative_joint_2d.is_some()) { return adjustments; }
     let ids: HashSet<_> = records.iter().map(|record| record.stable_id).collect();
     for record in records {
         let Some(joint) = &mut record.relative_joint_2d else { continue; };
         let normalized = joint.normalized();
-        if joint.numeric_bits() != normalized.numeric_bits() {
+        let before = joint.numeric_bits();
+        let after = normalized.numeric_bits();
+        if before != after {
+            let mut fields: Vec<_> = FIELDS.into_iter().zip(before.into_iter().zip(after))
+                .filter_map(|(field, (before, after))| (before != after).then_some(field)).collect();
+            fields.dedup();
+            adjustments.insert(record.snapshot_record_id.unwrap_or(record.stable_id), fields);
             tracing::warn!(entity_id = record.stable_id, "normalized invalid Relative Joint 2D archive values");
         }
         *joint = normalized;
@@ -103,4 +121,5 @@ pub(super) fn normalize_records(records: &mut [EntityRecord]) {
             joint.connected_body = SerializedRelativeBodyBinding2D::Missing(id);
         }
     }
+    adjustments
 }

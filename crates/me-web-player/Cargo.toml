@@ -9,6 +9,9 @@ description = "MEngine WebGPU Player entry point"
 [lib]
 crate-type = ["cdylib", "rlib"]
 
+[features]
+canvas-layout-replay = ["me-ui-bridge/canvas-layout-replay"]
+
 [dependencies]
 me-base.workspace = true
 me-platform.workspace = true

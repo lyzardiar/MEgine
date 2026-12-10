@@ -31,6 +31,14 @@ QuickJS 回放验证 `ME` 和 `ctx` 以省略目标、显式 `undefined` 和显�
 
 候选实现 `b030d634167fc5e3fe691a5cbfb43f69e6922c44` 的 `git merge-tree --write-tree origin/rewrite/v2 HEAD` 退出 0，预检树为 `06e830313d4737596f84db0511a3d540d620df25`。
 
+## 更新基线后的合流复核
+
+合入 `rewrite/v2` 的 `a5bea29`。在 `host_api/dispatch.rs` 和 `host_api/web_dispatch.rs` 同时保留质量查询与 Canvas 射线查询分派。Web Player 新基线通过 `start_scripts` 启动脚本。静态顺序检查确认初始同步位于第 67 行，启动调用位于第 69 行，补充同步位于第 78 行。`python scripts/check-arch.py`、SDK 桩和 Web 启动顺序检查均退出 0，证据分别为 `merged-check-arch.log`、`merged-sdk-bridge.log`、`merged-verify-web-startup.log`。架构检查覆盖 26 个 crate，报告 58 条警告。
+
+合流首轮 `cargo check -p me-script -p me-scene --tests --message-format=short` 和包级 Debug MP2 回放均退出 101。新基线的五个归档测试模块仍依赖 `format::upgrade_scene`。在 `crates/me-scene/src/format.rs` 补齐测试专用转接，由现有 `upgrade_scene_with_diagnostics` 执行迁移。首轮 WASM 检查选到缺少质量属性接口的 `me-physics` 缓存产物，退出 101，复跑时为该包指定 Debug 配置。首轮证据为 `merged-native-check.log`、`merged-mp2.log` 和 `merged-wasm-check.log`。
+
+补齐转接后，`python scripts/check-arch.py` 再次退出 0，证据为 `final-check-arch.log`。最终原生编译、MP2 回放和 WASM 编译已进入受管队列，证据分别写入 `final-native-check.log`、`final-mp2.log` 和 `final-wasm-check.log`。
+
 ## 待批次验证
 
 Editor Play、原生 Player 和浏览器 Web Player 的同候选运行由 `task_e40018fd` 执行。重点验证 MP2-04 固定步前后读值，以及 MP2-08 在 Awake 和 Start 的数值、发布时序与零步号。本次 Web 启动顺序检查读取生产源码，SDK 桩检查覆盖 JavaScript 包装层。浏览器运行需在同候选中复测。

@@ -40,7 +40,7 @@ pub struct CanvasScreenPlan {
 }
 
 impl CanvasScreenPlan {
-    fn new(target_size: [u32; 2], stacked: bool, uses_runtime_display: bool, cameras: impl IntoIterator<Item = CanvasScreenCamera>, presented_auxiliary: impl IntoIterator<Item = Entity>) -> Self {
+    pub(crate) fn new(target_size: [u32; 2], stacked: bool, uses_runtime_display: bool, cameras: impl IntoIterator<Item = CanvasScreenCamera>, presented_auxiliary: impl IntoIterator<Item = Entity>) -> Self {
         Self { target_size, stacked, uses_runtime_display, cameras: cameras.into_iter().collect(), presented_auxiliary: presented_auxiliary.into_iter().collect() }
     }
 

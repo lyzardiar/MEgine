@@ -30,13 +30,7 @@ pub(super) struct GameFrame {
 impl GameFrame {
     pub fn load(gpu: Arc<GpuDevice>, format: wgpu::TextureFormat, vfs: Arc<Vfs>, mounted_paths: &[String], scene_path: &str,
         script_entry: Option<String>, prelinked_scripts: JsValue, viewport: CanvasViewport) -> Result<Self, BootFailure> {
-        let mut app = App::new();
-        app.add_plugin(CorePlugin).add_plugin(RenderPlugin).add_plugin(me_physics::PhysicsPlugin)
-            .add_plugin(me_script::ScriptPlugin).add_plugin(GameUiBridgePlugin)
-            .add_plugin(me_scene::animation_2d::AnimationPlugin2D)
-            .add_plugin(me_scene::camera_follow_2d::CameraFollow2DPlugin)
-            .add_plugin(me_scene::NavigationPlugin3D)
-            .add_plugin(me_anim::AnimPlugin).add_plugin(me_scene::SceneParticlePlugin2D);
+        let mut app = new_game_app();
         me_scene::restore_scene_from_vfs(&mut app.world, &vfs, scene_path)
             .map_err(|error| BootFailure::new("SceneLoadFailed", "scene_restore", error.to_string()).asset(scene_path))?;
         let rt_error = |error: String| BootFailure::new("SceneLoadFailed", "scene_restore", error).asset(scene_path);
@@ -72,14 +66,12 @@ impl GameFrame {
         prepare_script_view(&mut app, viewport, max_texture_side);
         me_physics::sync_bodies_and_colliders_2d(&mut app.world);
         let options = me_script::ScriptSessionOptions::web_player(loader, script_entry.clone()).with_adapter(SceneScriptHost);
-        me_vfx::begin_particle_script_emit_session_2d(&mut app.world);
-        me_script::begin_play_session(&mut app.world, options).map_err(|error| {
+        start_scripts(&mut app, options).map_err(|error| {
             me_vfx::reset_particle_simulation_2d(&mut app.world);
             let mut failure = BootFailure::new("ScriptInitFailed", "scene_restore", error.to_string());
             failure.detail["script_entry"] = serde_json::json!(script_entry);
             failure
         })?;
-        app.world.resource_scope(|world, mut canvas: me_ecs::Mut<CanvasRuntime>| canvas.begin_play(world));
         AnimationRuntime2D::begin(&mut app.world, animations);
         AnimationRuntime2D::dispatch_initial_events(&mut app.world);
         me_scene::camera_follow_2d::begin_play_camera_follow_2d(&mut app.world);
@@ -130,10 +122,7 @@ impl GameFrame {
         let sprites = &self.sprites;
         self.render_textures.prepare(&mut self.app.world, &scene, &mut self.renderer, &self.gpu, &mut self.atlas,
             |guid, path, slice| sprites.get(guid, path, slice), &self.render_texture_index, frame, true, None, viewport);
-        let view = CanvasView::from_extracted(1, viewport, self.app.world.resource::<ExtractedScene>(), max_texture_side);
-        self.app.world.resource_scope(|world, mut canvas: me_ecs::Mut<CanvasRuntime>| {
-            canvas.layout_frame(world, view);
-        });
+        publish_canvas_layout(&mut self.app, viewport, max_texture_side);
     }
 
     pub fn draw(&mut self, target: FrameTarget<'_>) {
@@ -157,6 +146,24 @@ impl GameFrame {
     }
 }
 
+fn new_game_app() -> App {
+    let mut app = App::new();
+    app.add_plugin(CorePlugin).add_plugin(RenderPlugin).add_plugin(me_physics::PhysicsPlugin)
+        .add_plugin(me_script::ScriptPlugin).add_plugin(GameUiBridgePlugin)
+        .add_plugin(me_scene::animation_2d::AnimationPlugin2D)
+        .add_plugin(me_scene::camera_follow_2d::CameraFollow2DPlugin)
+        .add_plugin(me_scene::NavigationPlugin3D)
+        .add_plugin(me_anim::AnimPlugin).add_plugin(me_scene::SceneParticlePlugin2D);
+    app
+}
+
+fn start_scripts(app: &mut App, options: me_script::ScriptSessionOptions) -> Result<(), me_script::ScriptSessionStartError> {
+    me_vfx::begin_particle_script_emit_session_2d(&mut app.world);
+    me_script::begin_play_session(&mut app.world, options)?;
+    app.world.resource_scope(|world, mut canvas: me_ecs::Mut<CanvasRuntime>| canvas.begin_play(world));
+    Ok(())
+}
+
 fn configure_view(app: &mut App, size: [u32; 2], max_texture_side: u32) {
     if let Some(mut follow) = app.world.get_resource_mut::<me_render::CameraFollowViewport2D>() {
         follow.target_size = size;
@@ -169,6 +176,15 @@ fn prepare_script_view(app: &mut App, viewport: CanvasViewport, max_texture_side
     let view = CanvasView::from_extracted(1, viewport, app.world.resource::<ExtractedScene>(), max_texture_side);
     app.world.resource_scope(|world, mut canvas: me_ecs::Mut<CanvasRuntime>| canvas.prepare_script_view(world, view, None));
 }
+
+fn publish_canvas_layout(app: &mut App, viewport: CanvasViewport, max_texture_side: u32) {
+    let view = CanvasView::from_extracted(1, viewport, app.world.resource::<ExtractedScene>(), max_texture_side);
+    app.world.resource_scope(|world, mut canvas: me_ecs::Mut<CanvasRuntime>| { canvas.layout_frame(world, view); });
+}
+
+#[cfg(feature = "canvas-layout-replay")]
+#[path = "frame/canvas_layout_flush_replay.rs"]
+mod canvas_layout_flush_replay;
 
 fn read_font_settings(vfs: &Vfs) -> Result<ProjectFontSettings, BootFailure> {
     let path = PROJECT_FONT_SETTINGS_REL_PATH;

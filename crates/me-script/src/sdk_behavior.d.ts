@@ -299,6 +299,7 @@ export type VirtualRowControl = VirtualRowSnapshot & Readonly<{ controlEntity: E
 export type VirtualRowClick = VirtualRowControl & Readonly<{ clickCount: number }>;
 export type VirtualRowValueChanged = VirtualRowControl & Readonly<{ value: boolean | number | string; optionText?: string }>;
 
+export type CanvasRaycastHit = Readonly<{ entity: EntityId; canvas: EntityId; interactable: boolean }>;
 export type CanvasLayoutRect = readonly [minX: number, minY: number, width: number, height: number];
 export type CanvasLayoutRects = Readonly<{ local: CanvasLayoutRect; parent: CanvasLayoutRect }>;
 export type CanvasLayoutFlushResult = "fresh" | "unchanged" | "unavailable" | "reentrant" | "failed";
@@ -342,6 +343,8 @@ export interface ScriptHostApi {
   raycast3D(origin: Readonly<ScriptVec3>, direction: Readonly<ScriptVec3>, maxDistance: number, options?: ScriptRayOptions3D): ScriptRayHit3D | null;
   /** Refresh the main Game view's Canvas geometry for this callback, including staged setText writes. */
   forceUpdateCanvases(): CanvasLayoutFlushResult;
+  /** Return the last published Game Canvas hits, front to back, at a physical window pixel. */
+  raycastCanvasAll(screenPoint: readonly [number, number]): readonly CanvasRaycastHit[];
   getScrollRectNormalizedPosition(target: EntityId): CanvasScrollPosition | null;
   setScrollRectNormalizedPosition(target: EntityId, x: number, y: number): boolean;
   /** Read the target's pivot-local and parent-local layout rectangles in Y-up Canvas units. */
