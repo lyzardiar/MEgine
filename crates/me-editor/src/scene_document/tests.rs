@@ -119,9 +119,9 @@ fn relative_joint_legacy_normalization_replay() {
                 assert_eq!(labels("P2RelativeNormalized").join(" "), expected_notice);
                 assert_eq!(labels("CanvasEdit_P2_RelativeMaxForce_0::value"), [archive.max_force.to_string()]);
                 if name == "Multiple" {
-                    assert_eq!(labels("CanvasEdit_P2_RelativeLinearOffset_0::value"), [archive.linear_offset[0].to_string()]);
-                    assert_eq!(labels("CanvasEdit_P2_RelativeLinearOffset_1::value"), [archive.linear_offset[1].to_string()]);
-                    assert_eq!(labels("CanvasEdit_P2_RelativeAngularOffset_0::value"), [archive.angular_offset_deg.to_string()]);
+                    assert_eq!(labels("P2Readonly::P2_RelativeLinearOffset_0::value"), [archive.linear_offset[0].to_string()]);
+                    assert_eq!(labels("P2Readonly::P2_RelativeLinearOffset_1::value"), [archive.linear_offset[1].to_string()]);
+                    assert_eq!(labels("P2Readonly::P2_RelativeAngularOffset_0::value"), [archive.angular_offset_deg.to_string()]);
                     assert_eq!(labels("CanvasEdit_P2_RelativeCorrectionFactor_0::value"), [archive.correction_factor.to_string()]);
                 }
             }
