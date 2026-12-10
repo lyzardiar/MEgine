@@ -108,3 +108,52 @@ pub fn sample_physics_2d(
         events: world.resource::<PhysicsEvents2D>().clone(),
     }
 }
+/// Solver mass properties committed together at a physics publication.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BodyMassProperties2D {
+    pub mass: f32,
+    pub local_center_of_mass: Vec2,
+    pub world_center_of_mass: Vec2,
+    pub inertia: f32,
+}
+
+impl BodyMassProperties2D {
+    fn is_valid(self) -> bool {
+        self.mass.is_finite() && self.mass >= 0.0 && self.inertia.is_finite() && self.inertia >= 0.0
+            && self.local_center_of_mass.is_finite() && self.world_center_of_mass.is_finite()
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn mp2_invalid_values_reject_the_entire_record() {
+    let valid = BodyMassProperties2D { mass: 0.0, local_center_of_mass: Vec2::ZERO, world_center_of_mass: Vec2::new(2.0, -3.0), inertia: 0.0 };
+    assert!(valid.is_valid());
+    for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+        assert!(!BodyMassProperties2D { mass: bad, ..valid }.is_valid());
+        assert!(!BodyMassProperties2D { inertia: bad, ..valid }.is_valid());
+        for center in [Vec2::new(bad, 0.0), Vec2::new(0.0, bad)] {
+            assert!(!BodyMassProperties2D { local_center_of_mass: center, ..valid }.is_valid());
+            assert!(!BodyMassProperties2D { world_center_of_mass: center, ..valid }.is_valid());
+        }
+    }
+    assert!(!BodyMassProperties2D { mass: -1.0, ..valid }.is_valid());
+    assert!(!BodyMassProperties2D { inertia: -1.0, ..valid }.is_valid());
+}
+
+impl PhysicsWorld2D {
+    /// Read the last published record for this binding. The caller checks ECS liveness.
+    pub fn body_mass_properties(&self, entity: Entity) -> Option<BodyMassProperties2D> {
+        self.body_mass_properties.get(&entity).copied()
+    }
+
+    pub(super) fn publish_body_mass_properties(&mut self) {
+        self.body_mass_properties.clear();
+        self.body_mass_properties.extend(self.entity_to_body.iter().filter_map(|(&entity, binding)| {
+            let body = self.rigid_body_set.get(binding.handle)?;
+            let properties = BodyMassProperties2D { mass: body.mass(), local_center_of_mass: body.local_center_of_mass(),
+                world_center_of_mass: body.center_of_mass(), inertia: body.mass_properties().local_mprops.principal_inertia() };
+            properties.is_valid().then_some((entity, properties))
+        }));
+    }
+}
