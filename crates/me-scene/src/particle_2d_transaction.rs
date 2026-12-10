@@ -160,7 +160,7 @@ mod tests {
         let mut world = World::new();
         let parent = world.spawn(SceneActive(true)).id();
         let settings = ParticleSystem2D::default();
-        let target = world.spawn((ParentEntity(parent), settings.clone())).id();
+        let target = world.spawn((LocalTransform::IDENTITY, ParentEntity(parent), settings.clone())).id();
         let mut log = TransactionLog::default();
         let near_capacity = MAX_PARTICLE_SCRIPT_EMIT_REQUESTS_2D - 1;
         let host = SceneScriptHost;
