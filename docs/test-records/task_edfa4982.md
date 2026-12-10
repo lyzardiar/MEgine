@@ -25,3 +25,11 @@
 - `cargo check --locked --message-format=short -p me-scene -p me-script -p me-ui-bridge`：受管队列报告等待前置编译释放锁，本单没有开始编译。等待后终止本单排队进程，退出码 -1；日志 `tmp/docs-artifacts/task_edfa4982/check-676cfc48.log`。不能判断三包编译通过或失败。
 - 上游 `docs/test-records/task_698e615a.md` 报告 QuickJS CLF 8/8，CLF-05 在外层垂直测量时实际嵌套调用，返回 `reentrant`，外层 `fresh`，随后 `unchanged`。当前源码中 `crates/me-ui-bridge/tests/fixtures/canvas_script_layout_flush.rs:45` 已调用脚本续体；本记录早期关于该夹具没有真实嵌套的缺陷结论不再适用。该上游回执不等于当前候选四端验证。
 - 未执行：本次 CLF-01～08 四端逐帧回放、ScrollRect 和 Canvas 命中回归、CSO 绘制与点击顺序/活动捕获/Stop 恢复，以及 Release 构建。未找到 Editor 或 Player 的 CLF 专用回放入口；`crates/me-ui-bridge/tests/canvas_script_coordinates.rs:247` 目前运行组件夹具。需补齐或提供双端逐帧入口，并在定向编译通过后冻结候选执行。
+
+## 本轮集成检查（a5bea29）
+
+- 集成基线 `a5bea29fff5486ce564e518b7f486231d0fd7975`；本分支 `d1a86916f1f8c805bd61ed5eb08217dd7ec03d5b` 与基线只差本记录，业务源码和锁文件一致。
+- `cargo check --locked --message-format=short -p me-scene -p me-script -p me-ui-bridge`：退出 0。日志 `tmp/docs-artifacts/task_edfa4982/check-a5bea29.log`。`me-physics` 的 `fetch_update` 弃用和 `me-ui-bridge` 的未使用导入各产生警告。
+- 同基线默认候选 `G:/work/github/MEgine/tmp/shared-release-candidates/a5bea29/candidate.json`：构建退出 0，Editor SHA-256 `01e2e0860f45b170751340e6f7c003b5aaeef7fbaa0a21c424858bcc2512adb0`，Player SHA-256 `b4ab8577b91c117bfaa30cbec1fc0cfff92207f2c8d5d0d0aaefe58eba2cb564`。配置为 default，未启用 `canvas-layout-replay`，不满足 CLF 逐帧入口，不能当作本批回放候选。
+- `cargo build --locked --release -p me-editor -p me-player --features me-editor/canvas-layout-replay,me-player/canvas-layout-replay --message-format=short`：受管队列排队中，尚无退出码，日志 `tmp/docs-artifacts/task_edfa4982/release-a5bea29.log`。不得判定成功或失败；不得覆盖默认候选。需追踪终态并按特性单独冻结。
+- 未执行：带特性 Editor／Player 候选冻结、Web WASM 构建与指纹、CLF-01～08 四端逐帧回放、ScrollRect 与 Canvas 命中、同候选 CSO 顺序／捕获／Stop。上游 CLF-05 实际嵌套刷新通过回执见 `docs/test-records/task_698e615a.md`，不代替本批四端结果。
