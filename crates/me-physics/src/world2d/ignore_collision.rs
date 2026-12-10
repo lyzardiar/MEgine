@@ -37,6 +37,8 @@ pub(super) struct IgnoredCollisions {
 }
 
 impl IgnoredCollisions {
+    pub(super) fn pending_count(&self) -> usize { self.pending.lock().unwrap().len() }
+
     pub(super) fn publish(&mut self, world: WorldId, entity: Entity) {
         self.world = Some(world);
         self.publications.entry(entity).or_insert_with(|| {

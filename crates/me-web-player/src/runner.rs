@@ -35,6 +35,7 @@ struct BootOptions {
     session_id: Option<String>,
     no_gpu_timestamps: bool,
     strict_gpu: bool,
+    physics_read_replay: bool,
 }
 
 impl BootOptions {
@@ -209,8 +210,11 @@ async fn boot(bundle: WebBundle, scripts: JsValue, canvas: HtmlCanvasElement, op
     browser.configure(&window, &canvas, &options);
     let [width, height] = script_viewport_size(&canvas, &browser, &options);
     let viewport = me_ui_bridge::CanvasViewport::from_target(width, height, browser.dpr as f32);
+    if options.physics_read_replay && (options.frames != Some(0) || startup != me_scene::physics_read_2d_replay::COOKED_SCENE) {
+        return Err(BootFailure::new("InvalidReplayFixture", "scene_restore", "Physics read replay requires the cooked replay scene and frames=0"));
+    }
     let frame = GameFrame::load(Arc::clone(&gpu), browser.render_format, Arc::new(vfs), &mounted_paths, startup,
-        manifest.script_entry.clone(), scripts, viewport)?;
+        manifest.script_entry.clone(), scripts, viewport, options.physics_read_replay)?;
     sequence += 1;
     let snapshot_seq = sequence;
     let report = json!({

@@ -77,6 +77,7 @@ pub mod capsule_cast_2d_probe;
 pub mod capsule_overlap_2d_probe;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod overlap_point_2d_probe;
+pub mod physics_read_2d_replay;
 pub mod edge_collider_2d_probe;
 
 mod raw_image;
