@@ -2,7 +2,7 @@
 
 use js_sys::{Array, Object, Reflect};
 use me_ecs::Entity;
-use wasm_bindgen::JsValue;
+use wasm_bindgen::{JsCast, JsValue};
 
 pub(crate) type JsResult<T> = Result<T, JsValue>;
 
@@ -26,7 +26,13 @@ pub(crate) fn array<const N: usize>(values: [f32; N]) -> JsValue {
 
 pub(crate) fn entity(e: Entity) -> JsValue {
     let bits = e.to_bits();
-    object([("lo", (bits as u32).into()), ("hi", ((bits >> 32) as u32).into())]).expect("fresh entity object")
+    let value = object([("lo", (bits as u32).into()), ("hi", ((bits >> 32) as u32).into())]).expect("fresh entity object");
+    if let Some(world) = crate::physics_3d::SCRIPT_ENTITY_WORLD.get() {
+        let descriptor = object([("value", world.to_string().into())]).expect("fresh property descriptor");
+        let handle: &Object = value.unchecked_ref();
+        Object::define_property(handle, &"__meWorld".into(), descriptor.unchecked_ref());
+    }
+    value
 }
 
 pub(crate) fn optional_entity(target: Option<Entity>) -> JsValue {

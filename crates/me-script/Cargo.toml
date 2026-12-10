@@ -4,6 +4,9 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[features]
+canvas-layout-replay = ["dep:scoped-tls-hkt"]
+
 [dependencies]
 me-nav.workspace = true
 me-base   = { workspace = true }
@@ -17,6 +20,7 @@ bevy_ecs  = { workspace = true }
 blake3    = { workspace = true }
 bytemuck  = { workspace = true }
 rkyv      = { workspace = true }
+scoped-tls-hkt = { version = "0.1.5", optional = true }
 serde     = { workspace = true }
 thiserror = { workspace = true }
 tracing   = { workspace = true }
@@ -34,3 +38,7 @@ rquickjs-sys = { version = "=0.15.0", features = ["bindgen"] }
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 js-sys = "0.3.107"
 wasm-bindgen = "0.2.130"
+
+[[test]]
+name = "particle_state_wasm"
+harness = false

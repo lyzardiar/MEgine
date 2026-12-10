@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::sync::{Arc, atomic::{AtomicBool, Ordering}};
 
 use me_app::{App, ParticleFixedUpdate2D, PhysicsFixedUpdate, Plugin, Stage, Time};
 use me_ecs::bevy_ecs::schedule::{IntoScheduleConfigs, common_conditions::{any_with_component, resource_exists}};
@@ -33,6 +34,32 @@ pub struct ParticleRuntime2D {
     reported: HashMap<u64, ParticleDiagnostic2D>,
     budget_reported: HashMap<u64, u64>,
     prewarm_reported: HashMap<u64, u64>,
+}
+
+/// Shared with hosts that own the global Play pause control.
+#[derive(Clone, Default, Resource)]
+pub struct ParticlePause2D(Arc<AtomicBool>);
+
+impl ParticlePause2D {
+    pub fn set(&self, paused: bool) { self.0.store(paused, Ordering::Relaxed); }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ParticleState2D {
+    pub particle_count: usize,
+    pub is_playing: bool,
+    pub is_paused: bool,
+}
+
+/// The CPU simulation is observable only between its exclusive sync, step and control operations.
+pub fn get_particle_state_2d(world: &World, entity: Entity) -> Option<ParticleState2D> {
+    world.get::<ParticleSystem2D>(entity)?;
+    let simulation = world.get_resource::<ParticleRuntime2D>()?.simulation();
+    let key = entity.to_bits();
+    let particle_count = simulation.stats(key)?.alive;
+    let running = simulation.is_playing(key);
+    let paused = world.get_resource::<ParticlePause2D>().is_some_and(|pause| pause.0.load(Ordering::Relaxed));
+    Some(ParticleState2D { particle_count, is_playing: running && !paused, is_paused: running && paused })
 }
 
 impl ParticleRuntime2D {
