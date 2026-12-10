@@ -288,6 +288,7 @@ impl CanvasA11y {
             return Blocked;
         }
         let boundary = runtime.begin_trigger_input();
+        me_base::canvas_layout_probe::input_dispatch();
         let result = dispatch_action(runtime, world, current, action);
         runtime.finish_trigger_boundary(world, boundary);
         result

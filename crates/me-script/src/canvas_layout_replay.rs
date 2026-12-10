@@ -1,6 +1,7 @@
 //! Opt-in Canvas layout replay receipts and continuation into the active script invocation.
 
 use crate::CanvasLayoutRects;
+use me_base::canvas_layout_probe::{Counts, Window};
 use me_ecs::Entity;
 use serde::Serialize;
 use std::cell::{Cell, RefCell};
@@ -20,7 +21,7 @@ struct Receipt<'a> {
 #[serde(tag = "event", rename_all = "snake_case")]
 pub enum Event {
     FlushBegin { depth: usize },
-    FlushEnd { depth: usize, status: Option<&'static str>, rects: Vec<ObservedRect> },
+    FlushEnd { depth: usize, status: Option<&'static str>, rects: Vec<ObservedRect>, side_effects: Window },
     MeasurementProbe { depth: usize },
 }
 
@@ -44,12 +45,14 @@ pub(crate) fn record_flush(flush: impl FnOnce() -> Option<&'static str>, rect: i
         let depth = receipt.depth.get();
         receipt.depth.set(depth + 1);
         receipt.events.borrow_mut().push(Event::FlushBegin { depth });
+        let before = Counts::snapshot();
         let status = flush();
+        let side_effects = Window::since(before);
         let rects = receipt.targets.iter().map(|&(target, entity)| {
             let rect = rect(entity);
             ObservedRect { target, local: rect.map(|rect| rect.local), parent: rect.map(|rect| rect.parent) }
         }).collect();
-        receipt.events.borrow_mut().push(Event::FlushEnd { depth, status, rects });
+        receipt.events.borrow_mut().push(Event::FlushEnd { depth, status, rects, side_effects });
         receipt.depth.set(depth);
         status
     })
@@ -121,14 +124,15 @@ mod tests {
         let (_, events) = capture(&[("T", entity)], || call_canvas_entity_click(&mut world, entity, 50));
         assert!(world.non_send_mut::<ScriptHost>().drain_logs().is_empty());
         let observed = |height| vec![ObservedRect { target: "T", local: Some(rect(height).local), parent: Some(rect(height).parent) }];
+        let side_effects = Window::since(Counts::snapshot());
         assert_eq!(events, [
             Event::FlushBegin { depth: 0 },
             Event::MeasurementProbe { depth: 0 },
             Event::FlushBegin { depth: 1 },
-            Event::FlushEnd { depth: 1, status: Some("reentrant"), rects: observed(20.0) },
-            Event::FlushEnd { depth: 0, status: Some("fresh"), rects: observed(60.0) },
+            Event::FlushEnd { depth: 1, status: Some("reentrant"), rects: observed(20.0), side_effects },
+            Event::FlushEnd { depth: 0, status: Some("fresh"), rects: observed(60.0), side_effects },
             Event::FlushBegin { depth: 0 },
-            Event::FlushEnd { depth: 0, status: Some("unchanged"), rects: observed(60.0) },
+            Event::FlushEnd { depth: 0, status: Some("unchanged"), rects: observed(60.0), side_effects },
         ]);
         assert_eq!(world.resource::<ScriptCanvasCoordinates>().rect(entity), Some(rect(20.0)));
         for event in events { println!("{event:?}"); }

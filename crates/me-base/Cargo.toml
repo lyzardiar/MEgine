@@ -6,6 +6,9 @@ license.workspace = true
 authors.workspace = true
 description = "MEngine v2 foundation: math, GUID/handles, flat generational pools, reflection metadata, aligned POD codec, and telemetry"
 
+[features]
+canvas-layout-replay = []
+
 [dependencies]
 glam.workspace = true
 bytemuck.workspace = true

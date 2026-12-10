@@ -184,6 +184,7 @@ impl QuickJsVm {
                     handler.clone().restore(&ctx)?
                 };
                 let arg = context_object(&ctx, bridge.clone(), callback.token, callback.entity, callback.slot_id, callback.time)?;
+                me_base::canvas_layout_probe::script_callback();
                 let value: Value = match callback.args {
                     SlotArgs::Lifecycle(Hook::Update) => function.call((This(instance), arg, callback.time.dt))?,
                     SlotArgs::Lifecycle(Hook::FixedUpdate) => function.call((This(instance), arg, callback.time.fixed_dt))?,
@@ -241,6 +242,7 @@ impl QuickJsVm {
                 let bridge = self.script.bridge.as_ref().unwrap().clone().restore(&ctx)?;
                 let freeze: Function = bridge.get("freeze")?;
                 let entity = freeze.call((entity_object(&ctx, entity)?,))?;
+                me_base::canvas_layout_probe::script_callback();
                 ensure_synchronous(&ctx, call_canvas_value(&function, globals, entity, value)?)
             };
             result().map_err(|error| js_fault(&ctx, error, path, ScriptFaultKind::RuntimeException))
