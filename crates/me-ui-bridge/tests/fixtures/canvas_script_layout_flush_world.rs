@@ -1,6 +1,6 @@
 use me_base::AssetGuid;
 use me_ecs::{Entity, LocalTransform, ParentEntity, SiblingIndex, World};
-use me_scene::{ContentFitMode, ContentSizeFitter, LayoutGroupKind, LayoutPadding, LinearLayout, RectTransform, SceneName,
+use me_scene::{CanvasScaleMode, CanvasScaler, ContentFitMode, ContentSizeFitter, LayoutGroupKind, LayoutPadding, LinearLayout, RectTransform, SceneName,
     UiCanvas, UiLayoutElement, UiLayoutGroup, UiText};
 use me_script::{LoadedScriptModule, ScriptComponents, ScriptError, ScriptHost, ScriptSessionOptions, ScriptSlot, ScriptSourceLoader};
 use me_ui::ShapedTextMetrics;
@@ -16,6 +16,7 @@ pub struct Scene {
     pub other: Entity,
     pub footer: Entity,
     pub runner: Entity,
+    pub rollback_runner: Entity,
 }
 
 struct Source;
@@ -64,8 +65,9 @@ pub fn measure(display: &str, width: Option<f32>) -> ShapedTextMetrics {
 }
 
 pub fn spawn(world: &mut World) -> Scene {
-    let canvas = world.spawn(UiCanvas { pixel_perfect: false, ..Default::default() }).id();
-    let canvas_b = world.spawn(UiCanvas { pixel_perfect: false, sorting_order: 1, ..Default::default() }).id();
+    let scaler = CanvasScaler { scale_mode: CanvasScaleMode::ConstantPixelSize, ..Default::default() };
+    let canvas = world.spawn((UiCanvas { pixel_perfect: false, ..Default::default() }, scaler)).id();
+    let canvas_b = world.spawn((UiCanvas { pixel_perfect: false, sorting_order: 1, ..Default::default() }, scaler)).id();
     let top_left = [0.0, 1.0];
     let p = child(world, canvas, "P", rect([10.0, 220.0], [120.0, 0.0], top_left, 0.0));
     world.entity_mut(p).insert((
@@ -108,8 +110,9 @@ pub fn spawn(world: &mut World) -> Scene {
         UiText { text: "A".into(), font_size: 18.0, line_height_scale: 1.0, ..Default::default() },
     ));
     let slots = ScriptComponents::from_slots(vec![ScriptSlot { slot_id: 1, script_path: PATH.into(), ..Default::default() }], 2);
-    let runner = world.spawn((LocalTransform::default(), slots)).id();
-    Scene { canvas, text, other, footer, runner }
+    let runner = world.spawn((LocalTransform::default(), slots.clone())).id();
+    let rollback_runner = world.spawn((LocalTransform::default(), slots)).id();
+    Scene { canvas, text, other, footer, runner, rollback_runner }
 }
 
 fn rect(position: [f32; 2], size: [f32; 2], pivot: [f32; 2], rotation_degrees: f32) -> RectTransform {

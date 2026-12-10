@@ -17,7 +17,7 @@ pub struct ClipRect {
     soft_chain: Option<ClipChainId>,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct CanvasClip {
     rects: Vec<ClipRect>,
 }

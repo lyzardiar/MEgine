@@ -50,6 +50,10 @@ pub(super) struct JointState {
     pub(super) suppressed_overlaps: Vec<ColliderPair>,
 }
 
+impl JointState {
+    pub(super) fn blocks_contacts(&self, pair: SolidEntityPair) -> bool { self.blocked_contacts.contains(&pair) }
+}
+
 impl PhysicsWorld2D {
     pub fn joint_count(&self) -> usize { self.impulse_joint_set.len() }
 

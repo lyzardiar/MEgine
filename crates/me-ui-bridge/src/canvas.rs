@@ -23,7 +23,7 @@ use crate::canvas_script_layout::CanvasGeometryKey;
 #[path = "canvas_nodes.rs"]
 mod nodes;
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CanvasView {
     pub id: u64,
     pub viewport: CanvasViewport,
@@ -100,7 +100,7 @@ impl CanvasDiagnostic {
     }
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CanvasRoot {
     pub entity: Entity,
     pub mode: CanvasRenderMode,
@@ -223,7 +223,7 @@ pub struct CanvasFrame {
     pub(crate) scrollbars: HashMap<Entity, CanvasScrollbarStatus>,
     pub(crate) scrollbar_handles: HashMap<Entity, Entity>,
     pub(crate) scrollbar_visual_subpass: bool,
-    scrollbar_legacy_layouts: HashMap<Entity, ScrollbarLegacyLayout>,
+    pub(crate) scrollbar_legacy_layouts: HashMap<Entity, ScrollbarLegacyLayout>,
     pub(crate) text_links: HashMap<Entity, crate::canvas_text_links::LinkLayout>,
     pub(crate) script_geometry_key: Option<CanvasGeometryKey>,
 }
@@ -235,10 +235,27 @@ impl CanvasRoot {
 impl CanvasFrame {
     pub(crate) fn publish_script_coordinates(&self, world: &mut World, viewport: CanvasViewport) {
         if !viewport.is_valid() {
-            me_script::ScriptCanvasCoordinates::invalidate(world);
+            me_script::ScriptCanvasLayoutSource::invalidate(world);
             return;
         }
-        world.insert_resource(self.script_coordinates(world, viewport, self.script_geometry_key));
+        let picking = self.picking_snapshot();
+        let key = self.script_geometry_key.clone().map(|key| key.with_scrolls(&self.fitted_scrolls));
+        let coordinates = self.script_coordinates(world, viewport, key).with_raycast(move |point| {
+            picking.hits_filtered(point, |_| true).into_iter().flatten().map(|hit| me_script::CanvasRaycastHit {
+                entity: hit.entity, canvas: hit.canvas, interactable: hit.interactable,
+            }).collect()
+        });
+        world.insert_resource(coordinates);
+    }
+
+    /// Copy the data read by picking so repaints and runtime mutations cannot change a publication.
+    fn picking_snapshot(&self) -> Self {
+        Self {
+            roots: self.roots.clone(), nodes: self.nodes.clone(), view: self.view,
+            clips: self.clips.clone(), masks: self.masks.picking_snapshot(), image_alpha_hits: self.image_alpha_hits.clone(),
+            node_indices: self.node_indices.clone(), scrollbars: self.scrollbars.clone(), scrollbar_handles: self.scrollbar_handles.clone(),
+            text_links: self.text_links.clone(), ..Self::default()
+        }
     }
 
     pub(crate) fn script_coordinates(&self, world: &World, viewport: CanvasViewport, key: Option<CanvasGeometryKey>) -> me_script::ScriptCanvasCoordinates {
@@ -259,8 +276,11 @@ impl CanvasFrame {
             local.is_finite().then(|| (local.to_array(), rect.contains(local)))
         }, move |entity| {
             let &(_, local, parent, _) = nodes.get(&entity)?;
-            Some(me_script::ScriptCanvasLayoutRects { local: to_tuple(local), parent: to_tuple(parent) })
-        });
+            Some(me_script::CanvasLayoutRects { local: to_tuple(local), parent: to_tuple(parent) })
+        }).with_scrolls(self.nodes.iter().filter_map(|node| {
+            let scroll = crate::canvas_scroll::script_scroll_geometry(self, world, node.entity)?;
+            Some((scroll.script_binding(), scroll.script_position()))
+        }));
         match key { Some(key) => snapshot.with_layout_key(key), None => snapshot }
     }
 
@@ -372,13 +392,17 @@ impl CanvasFrame {
     }
 
     pub(crate) fn hit_test_detail_filtered(&self, window: [f32; 2], include: impl Fn(Entity) -> bool) -> Option<CanvasHitDetail> {
+        self.hits_filtered(window, include)?.next()
+    }
+
+    fn hits_filtered(&self, window: [f32; 2], include: impl Fn(Entity) -> bool) -> Option<impl Iterator<Item = CanvasHitDetail>> {
         let viewport = self.view?.viewport;
         let target = viewport.window_to_target_unbounded(window)?;
         let old_target = viewport.window_to_target(window);
         let mut current_root = None;
         let mut sample = None;
-        self.nodes.iter().rev().filter(|node| (node.raycast_candidate() || node.effective_group.effective_blocks_raycasts
-            && self.text_raycast_candidate(node.entity)) && !node.clipped_out && self.scrollbar_handle_owner(node.entity).is_none()).find_map(|node| {
+        Some(self.nodes.iter().rev().filter(move |node| (node.raycast_candidate() || node.effective_group.effective_blocks_raycasts
+            && self.text_raycast_candidate(node.entity)) && !node.clipped_out && self.scrollbar_handle_owner(node.entity).is_none()).filter_map(move |node| {
             if self.scrollbar_ancestor_covers(node, window) { return None; }
             let projection = self.roots[node.root_index].projection;
             let point = if node.legacy {
@@ -402,7 +426,7 @@ impl CanvasFrame {
                 entity: node.entity, canvas: node.canvas, button: node.button.filter(|_| !text_shields), input: node.input.filter(|_| !text_shields),
                 interactable: !text_shields && node.effective_group.effective_interactable && node.receiver_interactable == Some(true) && node.receiver_accepts_pointer, point,
             })
-        })
+        }))
     }
 
     pub(crate) fn scrollbar_ancestor_covers(&self, node: &CanvasNode, window: [f32; 2]) -> bool {
@@ -474,7 +498,7 @@ impl CanvasFrame {
             CanvasGeometryKey::new(world, view, &self.roots, &entities, &text_inputs, &slider_rects, &self.virtual_contents, self.fonts.identity())
         });
         let legacy = self.solve_geometry(world, view, &hierarchy, scrollbars, &slider_rects, &text_inputs, false).expect("normal Canvas measurement uses its fallback");
-        self.script_geometry_key = key.map(|key| key.with_scrolls(&self.fitted_scrolls));
+        self.script_geometry_key = key;
         self.validate_control_bindings(world, view.id);
         self.rebuild_text_links(world, text_inputs.markup, &text_inputs.overflow);
         legacy

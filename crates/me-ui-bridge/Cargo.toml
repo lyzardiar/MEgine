@@ -29,6 +29,9 @@ serde_json.workspace = true
 tracing.workspace = true
 thiserror.workspace = true
 
+[dev-dependencies]
+me-script = { workspace = true, features = ["canvas-layout-replay"] }
+
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 image.workspace = true
 
@@ -41,4 +44,8 @@ wasm-bindgen = "0.2.130"
 
 [[test]]
 name = "canvas_script_coordinates"
+harness = false
+
+[[test]]
+name = "canvas_raycast_all"
 harness = false

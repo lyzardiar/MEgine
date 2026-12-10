@@ -1,6 +1,6 @@
 use super::{PhysicsStepEvents2D, PhysicsWorld2D, polygon::{PolygonGeometry, filter_boundary_contacts}};
 use crate::{BodyKind, Collider2D, PhysicsEvents2D, PhysicsSettings2D, RigidBody2D, TileColliderProvider2D, TilemapCollider2D,
-    composite2d_geometry::CompositeGeometry2D, events2d::{EventCollector, SolidEntityPair, solid_entity_pair}, one_way2d::OneWayHooks, transforms2d::{TransformFrame, hierarchy_transform}};
+    composite2d_geometry::CompositeGeometry2D, events2d::{ColliderPair, EventCollector, SolidEntityPair, pair_key, solid_entity_pair}, one_way2d::OneWayHooks, transforms2d::{TransformFrame, hierarchy_transform}};
 use me_app::Time;
 use me_ecs::{Entity, HierarchyOrder, LocalTransform, Or, With, World};
 use rapier2d::prelude::{ColliderHandle, ContactModificationContext, PairFilterContext, PhysicsHooks, SolverFlags};
@@ -147,11 +147,13 @@ fn synchronize_physics(world: &mut World, dt: Option<f32>) {
             }
             physics.writeback(world);
             physics.fixed_steps += 1;
+            physics.publish_contacts(world);
         } else {
             physics.refresh_queries();
             physics.sync_relative_joints(world, None);
             physics.publish_joint_contacts(&mut events);
         }
+        physics.publish_point_velocities();
         if dt.is_some() || physics.fixed_steps == 0 { physics.finish_relative_joint_reports(); }
         physics.record_display_samples(world, dt.is_some());
         events.sort(&physics.orders);
@@ -163,6 +165,7 @@ fn synchronize_physics(world: &mut World, dt: Option<f32>) {
         }
         world.resource_mut::<PhysicsEvents2D>().append(events);
         physics.orders.retain(|entity, _| world.get_entity(*entity).is_ok());
+        physics.publish_collider_distances();
     });
 }
 
@@ -177,6 +180,7 @@ impl PhysicsWorld2D {
     }
 
     fn run_simulation(&mut self, world: &World, dt: f32, events: &mut PhysicsEvents2D) {
+        self.commit_ignored_collisions(events);
         self.wake_one_way_pairs();
         self.wake_surface_effector_pairs();
         if !self.rigid_body_set.is_empty() || !self.collider_set.is_empty() {
@@ -186,7 +190,8 @@ impl PhysicsWorld2D {
             let collector = EventCollector::default();
             let hooks = SolverHooks { one_way: OneWayHooks { state: &self.one_way, owners: &self.collider_to_entity, dt },
                 polygons: &self.polygon_colliders, composites: &self.composite_colliders, edges: &self.edge_colliders,
-                surface_effectors: &self.surface_effectors, relative_blocked: &self.relative_joints.blocked_contacts };
+                surface_effectors: &self.surface_effectors, relative_blocked: &self.relative_joints.blocked_contacts,
+                ignored: &self.ignored_collisions.handles };
             self.physics_pipeline.step(self.gravity, &self.integration_parameters, &mut self.island_manager, &mut self.broad_phase,
                 &mut self.narrow_phase, &mut self.rigid_body_set, &mut self.collider_set, &mut self.impulse_joint_set,
                 &mut self.multibody_joint_set, &mut self.soft_body_set, &mut self.ccd_solver, &hooks, &collector);
@@ -200,6 +205,7 @@ impl PhysicsWorld2D {
                 |handle| self.composite_colliders.contains_key(&handle) || self.edge_colliders.contains_key(&handle), &self.overlaps);
             let tilemap_handles = self.composite_member_tilemap_handles();
             let triggers = self.final_pose_trigger_pairs();
+            collector.discard_pairs(&self.ignored_collisions.handles);
             let final_state = |handle, sensor| self.polygon_colliders.contains_key(&handle) || self.composite_colliders.contains_key(&handle) || self.edge_colliders.contains_key(&handle)
                 || (sensor && tilemap_handles.contains(&handle));
             self.overlaps.collect(collector, &self.collider_to_entity, final_state, triggers, &self.orders, events);
@@ -222,10 +228,13 @@ struct SolverHooks<'a> {
     edges: &'a HashMap<ColliderHandle, Arc<super::edge::EdgeGeometry>>,
     surface_effectors: &'a super::surface_effector::SurfaceEffectors,
     relative_blocked: &'a HashSet<SolidEntityPair>,
+    ignored: &'a HashSet<ColliderPair>,
 }
 
 impl PhysicsHooks for SolverHooks<'_> {
     fn filter_contact_pair(&self, context: &PairFilterContext) -> Option<SolverFlags> {
+        // CCD also calls this hook for sensor sweeps.
+        if !self.filter_intersection_pair(context) { return None; }
         let [a, b] = [context.collider1, context.collider2].map(|handle| self.one_way.owners.get(&handle));
         if let (Some(a), Some(b)) = (a, b)
             && !a.is_sensor && !b.is_sensor && self.relative_blocked.contains(&solid_entity_pair(a.entity, b.entity))
@@ -233,6 +242,10 @@ impl PhysicsHooks for SolverHooks<'_> {
             return None;
         }
         self.one_way.filter_contact_pair(context)
+    }
+
+    fn filter_intersection_pair(&self, context: &PairFilterContext) -> bool {
+        self.ignored.is_empty() || !self.ignored.contains(&pair_key(context.collider1, context.collider2))
     }
 
     fn modify_solver_contacts(&self, context: &mut ContactModificationContext) {

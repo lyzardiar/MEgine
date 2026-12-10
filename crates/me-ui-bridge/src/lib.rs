@@ -47,6 +47,7 @@ pub mod canvas_virtual_list_replay;
 pub mod input_actions;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod canvas_alpha_hit_replay;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod canvas_pixel_snap_replay;
 pub mod canvas_replay_trace;
 mod canvas_focus_geometry;
@@ -60,7 +61,10 @@ mod canvas_nav_input;
 mod canvas_projection;
 mod canvas_screen;
 mod canvas_scroll;
+mod canvas_script_scroll;
 mod canvas_scrollbar;
+mod canvas_script_layout;
+pub use canvas_script_layout::CanvasLayoutMeasure;
 #[cfg(test)]
 mod canvas_controls_tests;
 #[cfg(test)]
@@ -103,6 +107,8 @@ pub use canvas_virtual_list::{CanvasVirtualListAlign, CanvasVirtualListEvent, Ca
 pub use canvas_input::PressedRowIdentity;
 pub use canvas_actions::CanvasClick;
 pub use canvas_text_links::{CanvasLinkCancel, CanvasLinkCancelReason, CanvasLinkClick, CanvasRichTextPaint};
+mod canvas_raycast_replay;
+pub use canvas_raycast_replay::verify_canvas_raycast_all;
 pub use canvas_text_links_verify::verify_canvas_text_links;
 pub use canvas_content_fit::{CanvasAspectFitIssue, CanvasAspectFitStatus, CanvasLayoutAxis, CanvasLayoutAxisSource, CanvasTextIntrinsic, ContentFitIssue, ContentFitIssueKind};
 pub use canvas_controls::{CanvasControlDiagnostic, CanvasControlIssue};

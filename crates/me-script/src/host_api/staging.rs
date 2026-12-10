@@ -128,6 +128,7 @@ impl Snapshot {
 }
 
 pub(crate) enum StagedOp {
+    EmitParticles2D(Entity, me_vfx::ParticleScriptEmitTarget2D, u32),
     ResizeRenderTexture(crate::RenderTextureIdentifier, [u32; 2]),
     Locale(String),
     LocalizationDiagnostic(Box<crate::localization_api::Resolution>),
@@ -145,6 +146,7 @@ pub(crate) enum StagedOp {
     Canvas(Entity, CanvasControlCommand, bool),
     #[cfg(not(target_arch = "wasm32"))]
     VirtualList(Entity, crate::virtual_list_api::VirtualListCommand),
+    ScrollRect(crate::ScriptScrollRectBinding, [f64; 2]),
     Runtime(Entity, ScriptRuntimeCommand),
     #[cfg(not(target_arch = "wasm32"))]
     Audio(crate::ScriptAudioCommand),
@@ -157,8 +159,10 @@ impl StagedOp {
             Self::MoveSibling(command) => Some(command.target),
             #[cfg(not(target_arch = "wasm32"))]
             Self::VirtualList(entity, _) => Some(*entity),
+            Self::ScrollRect(binding, _) => Some(binding.owner),
             Self::LocalizedText(entity, _) | Self::CanvasGroup(entity, _) | Self::CanvasDrag(entity, _) | Self::ImageFill(entity, _) | Self::Position(entity, _) | Self::Transform(entity, _) | Self::Text(entity, _)
-            | Self::SpriteOrder(entity, _) | Self::SpriteColor(entity, _) | Self::Active(entity, _) | Self::Canvas(entity, _, _) | Self::Runtime(entity, _) => Some(*entity),
+            | Self::SpriteOrder(entity, _) | Self::SpriteColor(entity, _) | Self::Active(entity, _) | Self::Canvas(entity, _, _) | Self::Runtime(entity, _)
+            | Self::EmitParticles2D(entity, ..) => Some(*entity),
             #[cfg(not(target_arch = "wasm32"))]
             Self::Audio(_) => None,
             Self::RequestSceneSwitch(_) | Self::Locale(_) | Self::LocalizationDiagnostic(_) | Self::ResizeRenderTexture(..) => None,
@@ -167,6 +171,7 @@ impl StagedOp {
 
     pub(super) fn commit(self, world: &mut World, adapter: &dyn ScriptHostAdapter, snapshot: Option<&mut EntitySnapshot>, layout_changed: Option<&mut bool>) -> bool {
         match self {
+            Self::EmitParticles2D(entity, target, count) => adapter.commit_particle_emit_2d(world, entity, target, count),
             Self::MoveSibling(_) => unreachable!("sibling moves update the host snapshot and Canvas layout together"),
             Self::LocalizationDiagnostic(result) => {
                 if let Some(mut runtime) = world.get_resource_mut::<crate::localization_api::LocalizationRuntime>() { runtime.warn(&result); }
@@ -262,20 +267,26 @@ impl StagedOp {
                     }
                 }
             },
+            Self::ScrollRect(binding, value) => {
+                let changed = world.get_resource::<ScriptCanvasLayoutSource>().cloned()
+                    .is_some_and(|source| source.commit_scroll(world, binding, value));
+                if let Some(layout_changed) = layout_changed { *layout_changed |= changed; }
+            }
             Self::Canvas(..) => unreachable!("canvas writes need the full snapshot and event queue"),
             #[cfg(not(target_arch = "wasm32"))]
             Self::VirtualList(..) => unreachable!("virtual list writes need the Canvas callback cause"),
             Self::ResizeRenderTexture(target, size) => world.get_resource_or_init::<crate::RenderTextureResizes>().0.push((target, size)),
             Self::Active(entity, value) => {
-                if let Ok(mut entity) = world.get_entity_mut(entity) {
-                    if let Some(mut active) = entity.get_mut::<SceneActive>() {
+                if let Ok(mut target) = world.get_entity_mut(entity) {
+                    if let Some(mut active) = target.get_mut::<SceneActive>() {
                         if active.0 == value { return false; }
                         active.0 = value;
                     } else if value {
                         return false;
                     } else {
-                        entity.insert(SceneActive(value));
+                        target.insert(SceneActive(value));
                     }
+                    if !value { adapter.entity_deactivated(world, entity); }
                     return true;
                 }
             }
@@ -288,6 +299,7 @@ impl StagedOp {
 mod sibling_order_tests;
 
 pub(crate) struct Invocation {
+    pub(super) staged_particle_emits: usize,
     pub(crate) token: u32,
     pub(crate) entity: Option<Entity>,
     pub(crate) snapshot: Rc<Snapshot>,
@@ -310,6 +322,21 @@ impl Invocation {
     pub(super) fn canvas_geometry(&self, target: Option<Entity>) -> Option<(Entity, ScriptCanvasCoordinates)> {
         let entity = target.filter(|entity| self.snapshot.entities.contains_key(entity))?;
         Some((entity, self.canvas_coordinates.clone()?))
+    }
+
+    pub(super) fn scroll_rect(&self, scope: &RaycastScope, target: Option<Entity>) -> Option<(crate::ScriptScrollRectBinding, [f64; 2])> {
+        let (entity, geometry) = self.canvas_geometry(target)?;
+        let (binding, value) = geometry.scroll(entity)?;
+        scope.read(|world, _| world.get_resource::<ScriptCanvasLayoutSource>()
+            .is_some_and(|source| source.validate_scroll(world, binding))).filter(|valid| *valid)?;
+        Some((binding, value))
+    }
+
+    pub(super) fn stage_scroll_rect(&mut self, scope: &RaycastScope, target: Option<Entity>, value: Option<[f64; 2]>) -> bool {
+        let Some(value) = value.filter(|value| value.iter().all(|axis| axis.is_finite())) else { return false; };
+        let Some((binding, _)) = self.scroll_rect(scope, target) else { return false; };
+        self.ops.push(StagedOp::ScrollRect(binding, value));
+        true
     }
 
     pub(super) fn request_scene_switch(&mut self, target: impl FnOnce() -> Option<crate::SceneSwitchTarget>) -> bool {
@@ -357,11 +384,22 @@ impl Invocation {
 
 }
 
+impl Snapshot {
+    pub(super) fn canvas_raycast_all(&self, point: Option<[f64; 2]>) -> Vec<crate::CanvasRaycastHit> {
+        // Invocation.canvas_coordinates may have been replaced by a temporary layout flush.
+        self.canvas_coordinates.as_ref().zip(finite_canvas_point(point))
+            .map_or_else(Vec::new, |(geometry, point)| geometry.raycast_all(point))
+    }
+}
+
+fn finite_canvas_point(point: Option<[f64; 2]>) -> Option<[f32; 2]> {
+    let point = point?.map(|value| value as f32);
+    point.into_iter().all(f32::is_finite).then_some(point)
+}
+
 pub(super) fn canvas_point(geometry: Option<(Entity, ScriptCanvasCoordinates)>, point: Option<[f64; 2]>) -> Option<([f32; 2], bool)> {
     let (entity, geometry) = geometry?;
-    let point = point?.map(|value| value as f32);
-    if !point.into_iter().all(f32::is_finite) { return None; }
-    geometry.query(entity, point)
+    geometry.query(entity, finite_canvas_point(point)?)
 }
 
 pub(super) fn flush_canvas_layout(current: &RefCell<Option<Invocation>>, token: u32, scope: &RaycastScope, allow: bool) -> Option<&'static str> {
@@ -426,7 +464,6 @@ pub(crate) struct CommitOutcome {
     pub missing_canvas_groups: Vec<Entity>,
 }
 
-#[cfg(target_arch = "wasm32")]
 impl HostBridge {
     pub(crate) fn with_raycast<R>(&self, world: &World, adapter: &dyn ScriptHostAdapter, run: impl FnOnce() -> R) -> R {
         self.raycast_scope.run(world, adapter, run)
@@ -458,7 +495,7 @@ impl HostBridge {
         let token = self.next_token.checked_add(1).expect("script bridge token exhausted");
         self.next_token = token;
         let invocation = Invocation {
-            token, entity, canvas_coordinates: snapshot.canvas_coordinates.clone(), snapshot, ops: Vec::new(), invalid: None, logs: Vec::new(),
+            token, entity, canvas_coordinates: snapshot.canvas_coordinates.clone(), snapshot, ops: Vec::new(), invalid: None, logs: Vec::new(), staged_particle_emits: 0,
             #[cfg(not(target_arch = "wasm32"))]
             virtual_list_keys: HashMap::new(),
             #[cfg(not(target_arch = "wasm32"))]

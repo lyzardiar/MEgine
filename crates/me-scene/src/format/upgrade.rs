@@ -38,7 +38,7 @@ pub(super) fn next_legacy_index(siblings: &mut HashMap<Option<u64>, u32>, parent
     index
 }
 
-pub(super) fn upgrade_scene(mut scene: SceneAsset) -> Result<SceneAsset, SceneFormatError> {
+pub(super) fn upgrade_scene_with_diagnostics(mut scene: SceneAsset, diagnostics: &mut super::SceneLoadDiagnostics) -> Result<SceneAsset, SceneFormatError> {
     let legacy_text = scene.schema_version < TEXT_LINKS_SCHEMA_VERSION;
     let shared_inline_fixture_version = scene.schema_version == TEXT_LINKS_SCHEMA_VERSION - 1;
     let legacy_focus = scene.schema_version < 13;
@@ -100,7 +100,7 @@ pub(super) fn upgrade_scene(mut scene: SceneAsset) -> Result<SceneAsset, SceneFo
     canvas_bindings::normalize_standard_controls(&mut scene.entities);
     super::virtual_list::normalize_records(&mut scene.entities);
     joints_3d::normalize_bindings(&mut scene.entities);
-    super::relative_joint_2d::normalize_records(&mut scene.entities);
+    diagnostics.relative_joint_normalization = super::relative_joint_2d::normalize_records(&mut scene.entities);
     scene.entities.iter_mut().for_each(lighting_2d::normalize_layer_masks);
     Ok(scene)
 }
@@ -135,7 +135,7 @@ pub(crate) fn scene_for_save(scene: &SceneAsset) -> Result<Cow<'_, SceneAsset>, 
             return Ok(Cow::Borrowed(scene));
         }
     }
-    let mut scene = upgrade_scene(scene.clone())?;
+    let mut scene = upgrade_scene_with_diagnostics(scene.clone(), &mut super::SceneLoadDiagnostics::default())?;
     for record in &mut scene.entities {
         record.rect_transform = record.rect_transform.map(RectTransform::normalized);
         if let Some(tilemap) = &mut record.tilemap { tilemap.canonicalize(); }

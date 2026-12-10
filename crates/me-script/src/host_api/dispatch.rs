@@ -4,7 +4,7 @@ use super::{Invocation, LOGS_PER_FRAME, MAX_TEXT_BYTES, Snapshot, StagedOp, arra
 use crate::{ScriptLogLevel, camera_follow::CameraFollowApi, canvas_controls::parse_canvas_write, canvas_group::GroupField, image_fill::ImageFillApi, physics_3d::unsigned_mask};
 use crate::runtime_api::{ScriptRuntimeCommand, parse_runtime_write};
 use crate::joints_3d_host;
-use crate::canvas_coordinates::{CONTAINS_POINT, LAYOUT_RECT, LOCAL_POINT};
+use crate::canvas_coordinates::{CONTAINS_POINT, LAYOUT_RECT, LOCAL_POINT, RAYCAST_ALL};
 use me_ecs::{Entity, LocalTransform};
 use rquickjs::{Array, Ctx, Exception, FromJs, IntoJs, Object, Value};
 use std::cell::RefCell;
@@ -12,7 +12,16 @@ use std::cell::RefCell;
 mod localization;
 mod drag_drop;
 
-pub(super) fn dispatch<'js>(ctx: &Ctx<'js>, current: &RefCell<Option<Invocation>>, token: u32, op: &str, a: Option<Value<'js>>, b: Option<Value<'js>>, notify: Option<Value<'js>>) -> rquickjs::Result<Value<'js>> {
+pub(super) fn dispatch<'js>(ctx: &Ctx<'js>, current: &RefCell<Option<Invocation>>, scope: &crate::physics_3d::RaycastScope, token: u32, op: &str, [a, b, notify]: [Option<Value<'js>>; 3]) -> rquickjs::Result<Value<'js>> {
+    if let Some(local) = super::point_velocity_space(op) {
+        let active = valid_invocation(current.borrow().as_ref(), token).map(|invocation| invocation.entity);
+        let result = (|| {
+            let target = parse_target(ctx, a.unwrap_or_else(|| Value::new_undefined(ctx.clone())), active?).inspect_err(|_| { ctx.catch(); }).ok()??;
+            let point = finite_vector(ctx, b?, "point must be finite").inspect_err(|_| { ctx.catch(); }).ok()?;
+            super::point_velocity(scope, target, point, local)
+        })();
+        return Ok(match result { Some(velocity) => array(ctx, velocity)?.into_value(), None => Value::new_null(ctx.clone()) });
+    }
     let (entity, snapshot, reload) = {
         let active = current.borrow();
         let invocation = valid_invocation(active.as_ref(), token)
@@ -21,6 +30,17 @@ pub(super) fn dispatch<'js>(ctx: &Ctx<'js>, current: &RefCell<Option<Invocation>
     };
     let overlay = reload.as_ref().and_then(super::reload::ReloadAccess::overlay);
     let a = a.unwrap_or_else(|| Value::new_undefined(ctx.clone()));
+    if op == RAYCAST_ALL {
+        let hits = Array::new(ctx.clone())?;
+        for (index, hit) in snapshot.canvas_raycast_all(coordinate_pair(ctx, a)).into_iter().enumerate() {
+            let value = Object::new(ctx.clone())?;
+            value.set("entity", entity_object(ctx, hit.entity)?)?;
+            value.set("canvas", entity_object(ctx, hit.canvas)?)?;
+            value.set("interactable", hit.interactable)?;
+            hits.set(index, value)?;
+        }
+        return Ok(hits.into_value());
+    }
     if matches!(op, "getSiblingIndex" | "setSiblingIndex") {
         let target = match canvas_target(ctx, a, None, false, false, "Canvas sibling order") {
             Ok(target) => target,
@@ -53,15 +73,7 @@ pub(super) fn dispatch<'js>(ctx: &Ctx<'js>, current: &RefCell<Option<Invocation>
             value.set("parent", array(ctx, rect.parent)?)?;
             return Ok(value.into_value());
         }
-        let point = b.and_then(|value| {
-            let pair = value.as_array()?;
-            if pair.len() != 2 { return None; }
-            let get = |i| match pair.get::<Value>(i) {
-                Ok(value) => value.as_number(),
-                Err(_) => { ctx.catch(); None }
-            };
-            Some([get(0)?, get(1)?])
-        });
+        let point = b.and_then(|value| coordinate_pair(ctx, value));
         let geometry = current.borrow().as_ref().and_then(|invocation| invocation.canvas_geometry(target));
         let result = super::staging::canvas_point(geometry, point);
         return if op == CONTAINS_POINT { result.is_some_and(|(_, contains)| contains).into_js(ctx) }
@@ -220,7 +232,7 @@ pub(super) fn dispatch<'js>(ctx: &Ctx<'js>, current: &RefCell<Option<Invocation>
 pub(super) fn is_write(op: &str, value_supplied: bool) -> bool {
     if let Some(op) = op.strip_prefix("audio.") { return op.starts_with("set") || op == "transitionToSnapshot"; }
     if op.starts_with("localization.") { return op == "localization.setLocale"; }
-    value_supplied || op.starts_with("uiText.") || op.starts_with("set") || matches!(op, "snapCameraFollow" | "replayAnimation" | "consumeCanvasInput" | "scene.load" | "scene.loadByIndex")
+    value_supplied || op.starts_with("uiText.") || op.starts_with("set") || matches!(op, "emitParticles2D" | "snapCameraFollow" | "replayAnimation" | "consumeCanvasInput" | "scene.load" | "scene.loadByIndex")
 }
 
 fn scene_api<'js>(ctx: &Ctx<'js>, current: &RefCell<Option<Invocation>>, op: &str, value: Value<'js>, snapshot: &Snapshot) -> rquickjs::Result<Value<'js>> {
@@ -263,6 +275,16 @@ fn reject(ctx: &Ctx<'_>, invocation: &mut Invocation, op: &str, reason: &str) ->
 
 fn or_null<'js>(ctx: &Ctx<'js>, value: Option<impl IntoJs<'js>>) -> rquickjs::Result<Value<'js>> {
     value.map_or_else(|| Ok(Value::new_null(ctx.clone())), |value| value.into_js(ctx))
+}
+
+fn coordinate_pair<'js>(ctx: &Ctx<'js>, value: Value<'js>) -> Option<[f64; 2]> {
+    let pair = value.as_array()?;
+    if pair.len() != 2 { return None; }
+    let get = |i| match pair.get::<Value>(i) {
+        Ok(value) => value.as_number(),
+        Err(_) => { ctx.catch(); None }
+    };
+    Some([get(0)?, get(1)?])
 }
 
 pub(super) fn valid_invocation(invocation: Option<&Invocation>, token: u32) -> Option<&Invocation> {
@@ -379,4 +401,39 @@ fn transform_object<'js>(ctx: &Ctx<'js>, transform: LocalTransform) -> rquickjs:
     object.set("rotation", array(ctx, transform.rotation)?)?;
     object.set("scale", array(ctx, transform.scale)?)?;
     Ok(object)
+}
+
+#[cfg(test)]
+#[test]
+fn canvas_raycast_dispatch_is_read_only() {
+    use crate::{CanvasRaycastHit, ScriptCanvasCoordinates};
+    use super::{HostBridge, NoScriptHostAdapter};
+
+    let mut world = me_ecs::World::new();
+    let runner = world.spawn(LocalTransform::default()).id();
+    world.insert_resource(ScriptCanvasCoordinates::new(|_, _| None).with_raycast(move |point| {
+        assert_eq!(point, [84.5, 90.25]);
+        vec![CanvasRaycastHit { entity: runner, canvas: runner, interactable: true }]
+    }));
+    let adapter = NoScriptHostAdapter;
+    let mut host = HostBridge::default();
+    host.begin(&mut world, &adapter, Some(runner));
+    let runtime = rquickjs::Runtime::new().unwrap();
+    let context = rquickjs::Context::full(&runtime).unwrap();
+    context.with(|ctx| {
+        let _bridge = host.install(&ctx).unwrap();
+        ctx.globals().set("runner", entity_object(&ctx, runner).unwrap()).unwrap();
+        assert!(ctx.eval::<bool, _>(r#"
+            ME.setPosition(runner, [1, 2, 3]);
+            const [hit] = ME.raycastCanvasAll([84.5, 90.25]);
+            hit.entity.lo === runner.lo && hit.entity.hi === runner.hi &&
+                hit.canvas.lo === runner.lo && hit.canvas.hi === runner.hi && hit.interactable &&
+                [undefined, ["84", 90], [1e100, 90], [84], [84, 90, 0]]
+                    .every(point => ME.raycastCanvasAll(point).length === 0)
+        "#).unwrap());
+    });
+    let invocation = host.finish();
+    assert_eq!(invocation.operation_count(), 1);
+    assert!(invocation.invalid().is_none());
+    assert!(invocation.logs.is_empty());
 }

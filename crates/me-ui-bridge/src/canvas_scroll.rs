@@ -6,6 +6,7 @@ use bevy_ecs::prelude::*;
 use me_base::{Mat3, Vec2};
 use me_ecs::ParentEntity;
 use me_scene::{CanvasBindingError, CanvasBindingSlot, RectMask2D, RectTransform, ScrollMovementType, ScrollRect, ScrollbarAxis, UiImage};
+use me_ui::rect_layout::CanvasRect;
 use me_ui::scroll_math::{ScrollBounds, ScrollMovement, padded_mask_rect, scroll_drag_delta, scroll_wheel_delta};
 use std::collections::{HashMap, HashSet};
 
@@ -111,10 +112,42 @@ pub(crate) struct ScrollGeometry {
     fitted: Option<FittedScroll>,
     viewport_size: [f32; 2],
     content_size: [f32; 2],
+    content_rect: CanvasRect,
     offset: [f32; 2],
 }
 
 impl ScrollGeometry {
+    pub(crate) fn script_binding(self) -> me_script::ScriptScrollRectBinding {
+        me_script::ScriptScrollRectBinding { owner: self.target.receiver.entity, canvas: self.target.receiver.canvas,
+            viewport: self.target.viewport, content: self.target.content }
+    }
+
+    pub(crate) fn script_position(self) -> [f64; 2] { self.bounds.normalized_position_f64() }
+
+    pub(crate) fn set_script_position(self, world: &mut World, fitted: &mut FittedScrolls, value: [f64; 2], resized: [bool; 2]) -> Option<CanvasScrollStatus> {
+        let (delta, position, axes) = self.bounds.checked_normalized_delta(value)?;
+        let applied = Vec2::from_array(delta.map(|axis| axis as f32));
+        let parent_delta = self.parent_from_viewport.transform_vector2(applied);
+        if !parent_delta.is_finite() || !(Vec2::from_array(self.content_rect.min) + applied).is_finite()
+            || !(Vec2::from_array(self.content_rect.max) + applied).is_finite() { return None; }
+        if self.fitted.is_none() && !(Vec2::from_array(world.get::<RectTransform>(self.target.content)?.anchored_position) + parent_delta).is_finite() {
+            return None;
+        }
+        let reconcile = (0..2).any(|i| axes[i] && resized[i]);
+        if !self.move_content(world, fitted, applied) && !reconcile { return None; }
+        let mut status = self.status();
+        for i in 0..2 {
+            if axes[i] {
+                status.normalized_position[i] = position[i] as f32;
+                status.offset[i] += if i == 0 { -applied.x } else { applied.y };
+            }
+        }
+        if self.fitted.is_none() && self.scroll.movement_type == ScrollMovementType::Clamped {
+            self.store_legacy_axes(world, status.normalized_position, axes);
+        }
+        Some(status)
+    }
+
     pub fn status(self) -> CanvasScrollStatus {
         CanvasScrollStatus {
             receiver: self.target.receiver, viewport: self.target.viewport, content: self.target.content,
@@ -214,11 +247,15 @@ pub(crate) fn scroll_binding(world: &World, owner: Entity) -> Result<(Entity, En
 }
 
 pub(crate) fn scroll_geometry(frame: &CanvasFrame, world: &World, owner: Entity) -> Option<ScrollGeometry> {
-    compute_scroll_geometry(frame, world, owner, false)
+    compute_scroll_geometry(frame, world, owner, ScrollUse::Pointer)
 }
 
 pub(crate) fn scrollbar_target_geometry(frame: &CanvasFrame, world: &World, owner: Entity) -> Option<ScrollGeometry> {
-    compute_scroll_geometry(frame, world, owner, true)
+    compute_scroll_geometry(frame, world, owner, ScrollUse::Scrollbar)
+}
+
+pub(crate) fn script_scroll_geometry(frame: &CanvasFrame, world: &World, owner: Entity) -> Option<ScrollGeometry> {
+    compute_scroll_geometry(frame, world, owner, ScrollUse::Script)
 }
 
 pub(crate) fn legacy_scroll_snapshot(frame: &CanvasFrame, world: &World, owner: Entity) -> Option<LegacyScroll> {
@@ -228,17 +265,20 @@ pub(crate) fn legacy_scroll_snapshot(frame: &CanvasFrame, world: &World, owner: 
         authored: authored_position(geometry.scroll), offset: geometry.offset })
 }
 
-fn compute_scroll_geometry(frame: &CanvasFrame, world: &World, owner: Entity, for_scrollbar: bool) -> Option<ScrollGeometry> {
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ScrollUse { Pointer, Scrollbar, Script }
+
+fn compute_scroll_geometry(frame: &CanvasFrame, world: &World, owner: Entity, usage: ScrollUse) -> Option<ScrollGeometry> {
     let scroll = *world.get::<ScrollRect>(owner)?;
-    if !scroll.enabled || (!scroll.horizontal && !scroll.vertical) { return None; }
+    if !scroll.enabled || (usage != ScrollUse::Script && !scroll.horizontal && !scroll.vertical) { return None; }
     let owner_node = frame.node(owner)?;
     let (viewport, content) = scroll_binding(world, owner).ok()?;
     let viewport_node = frame.node(viewport)?;
     let content_node = frame.node(content)?;
-    if viewport_node.children_clipped_out || !viewport_node.local_rect.size().cmpgt(Vec2::ZERO).all()
-        || for_scrollbar && viewport_node.local_from_plane.is_none() { return None; }
+    if usage != ScrollUse::Script && viewport_node.children_clipped_out || !viewport_node.local_rect.size().cmpgt(Vec2::ZERO).all()
+        || usage == ScrollUse::Scrollbar && viewport_node.local_from_plane.is_none() { return None; }
     let fitted = frame.fitted_scrolls.get(owner, viewport, content);
-    if fitted.is_none() && (frame.fitted_scrolls.manages(content) || !for_scrollbar && !content_node.local_rect.size().cmpgt(Vec2::ZERO).all()) { return None; }
+    if fitted.is_none() && (frame.fitted_scrolls.manages(content) || usage == ScrollUse::Pointer && !content_node.local_rect.size().cmpgt(Vec2::ZERO).all()) { return None; }
     if ![owner, viewport, content].into_iter().all(|entity| frame.active_in_world(world, entity, owner_node.canvas)) { return None; }
     let viewport_from_content = viewport_node.plane_from_local.try_inverse()? * content_node.plane_from_local;
     let parent_from_viewport = content_node.plane_from_parent.try_inverse()? * viewport_node.plane_from_local;
@@ -246,11 +286,13 @@ fn compute_scroll_geometry(frame: &CanvasFrame, world: &World, owner: Entity, fo
     if !parent_from_viewport.is_finite() { return None; }
     let viewport_rect = viewport_node.local_rect;
     let offset = [viewport_rect.min[0] - content_rect.min[0], content_rect.max[1] - viewport_rect.max[1]];
+    if usage == ScrollUse::Script && (!viewport_rect.size().is_finite() || !content_rect.size().is_finite()
+        || !offset.into_iter().all(f32::is_finite)) { return None; }
     let movement = if scroll.movement_type == ScrollMovementType::Clamped { ScrollMovement::Clamped } else { ScrollMovement::Unrestricted };
     let bounds = ScrollBounds::new(viewport_rect, content_rect, [scroll.horizontal, scroll.vertical], movement);
     let receiver = CanvasReceiver { entity: owner, canvas: owner_node.canvas };
     Some(ScrollGeometry { target: ScrollTarget { receiver, viewport, content }, scroll, bounds, parent_from_viewport, fitted,
-        viewport_size: viewport_rect.size().to_array(), content_size: content_rect.size().to_array(), offset })
+        viewport_size: viewport_rect.size().to_array(), content_size: content_rect.size().to_array(), content_rect, offset })
 }
 
 pub(crate) fn geometry_for(frame: &CanvasFrame, world: &World, target: ScrollTarget) -> Option<ScrollGeometry> {

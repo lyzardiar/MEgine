@@ -20,10 +20,19 @@ mod joints_3d;
 mod virtual_list;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod audio_tests;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod ignore_collision_tests;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod point_velocity_tests;
 
 pub struct SceneScriptHost;
 
 impl SceneScriptHost {
+    pub fn invalidate_deactivated_particle_targets(world: &mut World, entity: Entity) {
+        for emitter in crate::transaction::particle_2d_transaction::emitters_under(world, entity) {
+            me_vfx::invalidate_particle_script_emit_target_2d(world, emitter);
+        }
+    }
     pub fn reset_canvas_drop_counts(world: &mut World) { world.remove_resource::<drag_drop::CanvasDropRuntimeCounts>(); }
 
     pub fn publish_canvas_drop_count(world: &mut World, zone: Entity, count: u32) {
@@ -113,6 +122,26 @@ mod tests {
 }
 
 impl ScriptHostAdapter for SceneScriptHost {
+    fn get_collider_ref_2d(&self, world: &World, entity: Entity) -> Option<String> {
+        Some(world.get_resource::<PhysicsWorld2D>()?.get_collider_ref_2d(world, entity)?.to_token())
+    }
+
+    fn ignore_collision_2d(&self, world: &World, a: &str, b: &str, ignore: bool) -> bool {
+        let (Some(a), Some(b)) = (me_physics::ColliderRef2D::from_token(a), me_physics::ColliderRef2D::from_token(b)) else { return false; };
+        world.get_resource::<PhysicsWorld2D>().is_some_and(|physics| physics.ignore_collision_2d(world, a, b, ignore))
+    }
+
+    fn check_particle_emit_2d(&self, world: &World, target: Entity, staged: usize) -> Result<me_vfx::ParticleScriptEmitTarget2D, me_vfx::ParticleScriptEmitResult2D> {
+        me_vfx::check_particle_script_emit_2d(world, target, staged)
+    }
+
+    fn commit_particle_emit_2d(&self, world: &mut World, entity: Entity, target: me_vfx::ParticleScriptEmitTarget2D, count: u32) {
+        me_vfx::commit_particle_script_emit_2d(world, entity, target, count);
+    }
+
+    fn entity_deactivated(&self, world: &mut World, entity: Entity) {
+        Self::invalidate_deactivated_particle_targets(world, entity);
+    }
     fn is_canvas(&self, world: &World, entity: Entity) -> bool { world.get::<UiCanvas>(entity).is_some() }
 
     fn navigation_mesh(&self, world: &World) -> Option<std::sync::Arc<me_nav::NavMesh3D>> {
@@ -321,6 +350,12 @@ impl ScriptHostAdapter for SceneScriptHost {
         Some(ScriptBodyMotion2D { velocity, grounded: physics.body_grounded(entity) })
     }
 
+    fn get_body_point_velocity_2d(&self, world: &World, entity: Entity, point: [f32; 2], local: bool) -> Option<[f32; 2]> {
+        world.get_entity(entity).ok()?;
+        let physics = world.get_resource::<PhysicsWorld2D>()?;
+        Some(physics.body_point_velocity(entity, Vec2::from_array(point), local)?.to_array())
+    }
+
     fn get_fixed_joint_2d(&self, world: &World, entity: Entity) -> Option<ScriptFixedJoint2D> {
         let joint = world.get::<FixedJoint2D>(entity)?;
         Some(ScriptFixedJoint2D {
@@ -374,6 +409,24 @@ impl ScriptHostAdapter for SceneScriptHost {
         Some(me_script::ScriptBoxCastHit2D { entity: hit.entity, distance: hit.distance, center: hit.center.to_array(), normal: hit.normal.to_array(), is_sensor: hit.is_sensor })
     }
 
+    fn get_contacts_2d(&self, world: &World, entity: Entity, query: me_script::ScriptContactQuery2D) -> Vec<me_script::ScriptContactPoint2D> {
+        use me_physics::{ColliderSlot, ContactQuery2D, PhysicsWorld2D};
+        use me_script::{ScriptColliderSlot2D, ScriptContactPoint2D};
+        let Some(physics) = world.get_resource::<PhysicsWorld2D>() else { return Vec::new(); };
+        let self_slot = query.self_slot.map(|slot| match slot {
+            ScriptColliderSlot2D::Single => ColliderSlot::Single,
+            ScriptColliderSlot2D::Chunk(chunk) => ColliderSlot::Chunk(chunk),
+        });
+        let script_slot = |slot| match slot {
+            ColliderSlot::Single => ScriptColliderSlot2D::Single,
+            ColliderSlot::Chunk(chunk) => ScriptColliderSlot2D::Chunk(chunk),
+        };
+        physics.get_contacts(world, entity, ContactQuery2D { self_slot, other_entity: query.other_entity, layer_mask: query.layer_mask })
+            .into_iter().map(|hit| ScriptContactPoint2D { self_entity: hit.self_entity, self_slot: script_slot(hit.self_slot),
+                other_entity: hit.other_entity, other_slot: script_slot(hit.other_slot), point: hit.point.to_array(),
+                normal: hit.normal.to_array(), separation: hit.separation }).collect()
+    }
+
     fn overlap_capsule_2d(&self, world: &World, query: me_script::ScriptCapsuleOverlapQuery2D) -> Vec<me_script::ScriptCapsuleOverlapHit2D> {
         let Some(physics) = world.get_resource::<me_physics::PhysicsWorld2D>() else { return Vec::new(); };
         let axis = capsule_axis(query.axis);
@@ -396,6 +449,18 @@ impl ScriptHostAdapter for SceneScriptHost {
         let hit: me_physics::PhysicsCapsuleCastHit2D = world.get_resource::<me_physics::PhysicsWorld2D>()?.capsule_cast(query.origin.into(), query.size.into(), axis, query.angle_degrees,
             query.direction.into(), query.max_distance, filter)?;
         Some(me_script::ScriptCapsuleCastHit2D { entity: hit.entity, distance: hit.distance, center: hit.center.to_array(), normal: hit.normal.to_array(), is_sensor: hit.is_sensor })
+    }
+
+    fn collider_distance_ref_2d(&self, world: &World, entity: Entity) -> Option<me_script::ScriptColliderDistanceRef2D> {
+        let reference = world.get_resource::<me_physics::PhysicsWorld2D>()?.collider_distance_ref(entity)?;
+        Some(me_script::ScriptColliderDistanceRef2D::new(reference))
+    }
+
+    fn collider_distance_2d(&self, world: &World, a: &me_script::ScriptColliderDistanceRef2D, b: &me_script::ScriptColliderDistanceRef2D) -> me_script::ScriptColliderDistance2D {
+        let (Some(physics), Some(&a), Some(&b)) = (world.get_resource::<me_physics::PhysicsWorld2D>(), a.downcast_ref(), b.downcast_ref()) else { return Default::default(); };
+        let result = physics.collider_distance(a, b);
+        me_script::ScriptColliderDistance2D { is_valid: result.is_valid, is_overlapped: result.is_overlapped, point_a: result.point_a.to_array(),
+            point_b: result.point_b.to_array(), normal: result.normal.to_array(), distance: result.distance }
     }
 
     fn overlap_point_2d(&self, world: &World, query: me_script::ScriptOverlapPointQuery2D) -> Vec<Entity> {

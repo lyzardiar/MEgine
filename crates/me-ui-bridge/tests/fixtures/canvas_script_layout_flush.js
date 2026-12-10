@@ -1,5 +1,6 @@
 {
     onCanvasClick(ctx, phase) {
+        this.clickCount = (this.clickCount ?? 0) + 1;
         const fixture = Math.floor(phase / 10);
         const step = phase % 10;
         const [p, r, t, f, s] = ["P", "R", "T", "F", "S"].map(name => ctx.findEntityByName(name));
@@ -103,17 +104,27 @@
                 parent(ctx.findEntityByName("N"), [260,10,16,10], "new generation");
                 break;
             }
-            case 5:
-                if (step === 1) {
+            case 5: {
+                let nested = 0;
+                ctx.setText(t, three);
+                globalThis.__meCanvasLayoutReplayProbe = () => {
+                    delete globalThis.__meCanvasLayoutReplayProbe;
+                    ++nested;
                     flush(ctx, "reentrant");
                     layout(1);
-                } else {
-                    ctx.setText(t, three);
+                };
+                try {
                     flush(ctx, "fresh");
-                    layout(3);
-                    flush(ME, "unchanged");
+                } finally {
+                    delete globalThis.__meCanvasLayoutReplayProbe;
                 }
+                equal(nested, 1, "nested refreshes during the outer solve");
+                layout(3);
+                flush(ME, "unchanged");
+                layout(3);
+                equal(this.clickCount, 1, "input-dispatched script callbacks");
                 break;
+            }
             case 6:
                 if (step === 0 || step === 3) {
                     ctx.setText(t, two);

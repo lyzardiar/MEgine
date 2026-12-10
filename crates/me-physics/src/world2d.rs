@@ -9,20 +9,26 @@ use crate::{
 pub use crate::components2d::{Collider2D, ColliderShape2D, RigidBody2D};
 use me_base::{Mat4, Vec2};
 use me_ecs::{Entity, HierarchyOrder, LocalTransform, Or, ParentEntity, Resource, With, World, bevy_ecs};
+use rapier2d::glamx::glam::DVec2;
 use rapier2d::prelude::*;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
 mod area_force;
+mod collider_distance2d;
 mod constant_force;
 mod composite;
+mod contacts;
 #[cfg(test)]
 mod composite_tests;
 mod display;
 pub(crate) mod edge;
+pub(crate) mod ignore_collision;
 mod joints;
 mod one_way;
 pub(crate) mod polygon;
+#[cfg(test)]
+mod point_velocity_tests;
 mod report;
 mod relative_joint;
 mod step;
@@ -30,9 +36,12 @@ mod surface_effector;
 use joints::JointState;
 use composite::CompositeState;
 pub use composite::{CompositeIssue2D, CompositeMemberStatus2D, CompositeSnapshot2D};
+pub use collider_distance2d::{ColliderDistance2D, ColliderDistanceRef2D};
+pub use contacts::{ContactPoint2D, ContactQuery2D};
 use display::{BodyDisplayHistory, with_solver_config};
 pub use display::{BodyDisplayPose2D, BodyDisplaySample2D, PhysicsStepEvents2D, refresh_display_bindings};
 pub use edge::{EdgeColliderDiagnostic2D, EdgeColliderIssue2D};
+pub use ignore_collision::ColliderRef2D;
 pub(crate) use display::remove_display_binding;
 use polygon::{CachedPolygon, PolygonGeometry};
 pub use polygon::{PolygonColliderDiagnostic2D, PolygonColliderIssue2D};
@@ -47,6 +56,14 @@ struct BodyBinding {
     observed_pose: Pose,
     frozen: Option<FrozenBody>,
     display: BodyDisplayHistory,
+    point_velocity: Option<BodyPointVelocity2D>,
+}
+
+struct BodyPointVelocity2D {
+    pose: Pose,
+    local_center: Vec2,
+    linear: Vec2,
+    angular: f32,
 }
 
 #[derive(Clone, Copy)]
@@ -63,6 +80,7 @@ pub(crate) struct ColliderOwner {
     pub is_sensor: bool,
     pub slot: ColliderSlot,
     pub particle_enabled: bool,
+    pub sensor_generation: u64,
 }
 
 struct ColliderReplacement {
@@ -104,6 +122,7 @@ pub struct PhysicsWorld2D {
     entity_to_body: HashMap<Entity, BodyBinding>,
     body_to_entity: HashMap<RigidBodyHandle, Entity>,
     entity_to_colliders: HashMap<Entity, BTreeMap<ColliderSlot, ColliderBinding>>,
+    distance_session: Option<std::num::NonZeroU64>,
     pub(crate) collider_to_entity: HashMap<ColliderHandle, ColliderOwner>,
     pub(crate) polygon_colliders: HashMap<ColliderHandle, Arc<PolygonGeometry>>,
     pub(crate) edge_colliders: HashMap<ColliderHandle, Arc<edge::EdgeGeometry>>,
@@ -115,7 +134,9 @@ pub struct PhysicsWorld2D {
     composites: CompositeState,
     pub(crate) orders: HashMap<Entity, u32>,
     overlaps: Overlaps,
+    ignored_collisions: ignore_collision::IgnoredCollisions,
     fixed_steps: u64,
+    contacts: contacts::ContactSnapshot,
     display_revision: u64,
     step_event_capture: Option<Vec<PhysicsStepEvents2D>>,
     area_force_contributions: HashMap<Entity, u32>,
@@ -147,6 +168,7 @@ impl Default for PhysicsWorld2D {
             entity_to_body: HashMap::new(),
             body_to_entity: HashMap::new(),
             entity_to_colliders: HashMap::new(),
+            distance_session: None,
             collider_to_entity: HashMap::new(),
             polygon_colliders: HashMap::new(),
             edge_colliders: HashMap::new(),
@@ -158,7 +180,9 @@ impl Default for PhysicsWorld2D {
             composites: CompositeState::default(),
             orders: HashMap::new(),
             overlaps: Overlaps::default(),
+            ignored_collisions: ignore_collision::IgnoredCollisions::default(),
             fixed_steps: 0,
+            contacts: contacts::ContactSnapshot::default(),
             display_revision: 0,
             step_event_capture: None,
             area_force_contributions: HashMap::new(),
@@ -183,6 +207,38 @@ impl PhysicsWorld2D {
     pub fn body_velocity(&self, entity: Entity) -> Option<Vec2> {
         let body = self.rigid_body_set.get(self.body_handle(entity)?)?;
         body.is_dynamic().then(|| body.linvel())
+    }
+
+    /// Read world-space point velocity from the last completed physics publication.
+    /// Local points are relative to the body's unscaled physics origin.
+    pub fn body_point_velocity(&self, entity: Entity, point: Vec2, local: bool) -> Option<Vec2> {
+        if !point.is_finite() { return None; }
+        let sample = self.entity_to_body.get(&entity)?.point_velocity.as_ref()?;
+        if sample.angular == 0.0 { return sample.linear.is_finite().then_some(sample.linear); }
+        let axis = (sample.pose.rotation * Vec2::X).as_dvec2();
+        let rotate = |point: DVec2| axis * point.x + axis.perp() * point.y;
+        let point = point.as_dvec2();
+        let center = sample.local_center.as_dvec2();
+        let radius = if local {
+            rotate(point - center)
+        } else {
+            (point - sample.pose.translation.as_dvec2()) - rotate(center)
+        };
+        let velocity = (sample.linear.as_dvec2() + radius.perp() * f64::from(sample.angular)).as_vec2();
+        velocity.is_finite().then_some(velocity)
+    }
+
+    fn publish_point_velocities(&mut self) {
+        for binding in self.entity_to_body.values_mut() {
+            let body = &self.rigid_body_set[binding.handle];
+            let moving = !body.is_fixed() && (!body.is_dynamic() || (!body.is_sleeping() && binding.frozen.is_none()));
+            binding.point_velocity = Some(BodyPointVelocity2D {
+                pose: *body.position(),
+                local_center: body.local_center_of_mass(),
+                linear: if moving { body.linvel() } else { Vec2::ZERO },
+                angular: if moving && !(body.is_dynamic() && binding.config.lock_rotation) { body.angvel() } else { 0.0 },
+            });
+        }
     }
 
     /// Read the Rapier sleep state of a registered dynamic body.
@@ -290,6 +346,7 @@ impl PhysicsWorld2D {
         let mut removed: Vec<_> = self.orders.keys().copied().filter(|entity| !active.contains(entity)).collect();
         removed.sort_by_key(|entity| order_key(&self.orders, *entity));
         for entity in removed {
+            self.ignored_collisions.revoke(entity);
             self.remove_body_and_colliders(world, entity, events);
             if world.get::<Collider2D>(entity).is_none() { self.edge_cache.remove(&entity); }
             if world.get_entity(entity).is_err() {
@@ -368,7 +425,7 @@ impl PhysicsWorld2D {
             }
         }
         let handle = self.rigid_body_set.insert(body);
-        self.entity_to_body.insert(entity, BodyBinding { handle, config, observed_pose: frame.pose, frozen: None, display: BodyDisplayHistory::default() });
+        self.entity_to_body.insert(entity, BodyBinding { handle, config, observed_pose: frame.pose, frozen: None, display: BodyDisplayHistory::default(), point_velocity: None });
         self.body_to_entity.insert(handle, entity);
         Some(handle)
     }
@@ -402,6 +459,7 @@ impl PhysicsWorld2D {
                         if owner.is_sensor != spec.surface.sensor {
                             collider.set_sensor(spec.surface.sensor);
                             owner.is_sensor = spec.surface.sensor;
+                            owner.sensor_generation += 1;
                             self.changed_sensors.insert(binding.handle);
                         }
                         binding.spec.surface = spec.surface;
@@ -441,7 +499,7 @@ impl PhysicsWorld2D {
                 } else {
                     self.collider_set.insert(collider)
                 };
-                self.collider_to_entity.insert(handle, ColliderOwner { entity, group, is_sensor: spec.surface.sensor, slot, particle_enabled });
+                self.collider_to_entity.insert(handle, ColliderOwner { entity, group, is_sensor: spec.surface.sensor, slot, particle_enabled, sensor_generation: 0 });
                 if let crate::colliders2d::Geometry::Polygon(polygon) = &spec.geometry {
                     self.polygon_colliders.insert(handle, Arc::clone(polygon));
                 }
@@ -492,6 +550,7 @@ impl PhysicsWorld2D {
 
     fn synchronize(&mut self, world: &mut World, events: &mut PhysicsEvents2D, preview: bool) -> Vec<(Entity, TransformFrame)> {
         self.apply_settings(world.get_resource::<PhysicsSettings2D>().copied().unwrap_or_default());
+        self.unpublish_removed_colliders(world, events);
         let mut hierarchy = HashMap::new();
         let mut frames = Vec::new();
         let mut active = HashSet::new();
@@ -541,6 +600,13 @@ impl PhysicsWorld2D {
             let polygon = self.sync_polygon(entity, matrix, collider, true).map(|(polygon, offset)| (crate::colliders2d::Geometry::Polygon(polygon), offset));
             let edge = self.sync_edge(entity, matrix, collider, handle.is_some_and(|handle| self.rigid_body_set[handle].is_dynamic()), true);
             self.sync_colliders(world, entity, frame, matrix, handle, polygon.or(edge), events);
+            if !preview {
+                if self.entity_to_colliders.get(&entity).is_some_and(|bindings| bindings.contains_key(&ColliderSlot::Single)) {
+                    self.ignored_collisions.publish(world.id(), entity);
+                } else {
+                    self.ignored_collisions.revoke(entity);
+                }
+            }
             self.sync_one_way_colliders(world, entity, frame, matrix);
             self.sync_surface_effector(world, entity, matrix, handle);
         }

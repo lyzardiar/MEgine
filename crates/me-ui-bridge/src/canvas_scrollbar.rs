@@ -79,8 +79,8 @@ impl ScrollbarBindings {
 
 #[derive(Clone, Copy)]
 pub(crate) struct ScrollbarLegacyLayout {
-    status: CanvasScrollStatus,
-    axes: [bool; 2],
+    pub status: CanvasScrollStatus,
+    pub axes: [bool; 2],
 }
 
 impl CanvasFrame {
