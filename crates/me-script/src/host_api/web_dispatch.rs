@@ -48,6 +48,18 @@ pub(crate) fn bridge(host: &HostBridge) -> Closure<HostCall> {
         if op == "getContacts2D" {
             return crate::contacts_2d::web(&raycast_scope, &target, &value, &notify);
         }
+        if op == "getColliderRef2D" {
+            let lo = number(&target)? as u32;
+            let hi = number(&value)? as u32;
+            let entity = Entity::try_from_bits(u64::from(lo) | (u64::from(hi) << 32)).ok_or_else(|| type_error("expected an EntityId"))?;
+            let id = raycast_scope.read(|world, adapter| adapter.get_collider_ref_2d(world, entity)).flatten();
+            return Ok(id.map_or(JsValue::NULL, JsValue::from));
+        }
+        if op == "ignoreCollision2D" {
+            let [a, b] = [string(&target)?, string(&value)?];
+            let ignore = boolean(&notify)?;
+            return Ok(raycast_scope.read(|world, adapter| adapter.ignore_collision_2d(world, &a, &b, ignore)).unwrap_or(false).into());
+        }
         if matches!(op.as_str(), GET_SCROLL | SET_SCROLL) {
             let target = (|| {
                 let world = crate::physics_3d::SCRIPT_ENTITY_WORLD.get()?;

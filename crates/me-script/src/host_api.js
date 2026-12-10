@@ -1,4 +1,4 @@
-((call, checkAsync, nativeHost) => {
+((call, checkAsync, nativeHost, colliderRefs = new WeakMap()) => {
     const freeze = Object.freeze;
     const hasOwn = Object.hasOwn;
     const isArray = Array.isArray;
@@ -28,6 +28,15 @@
         } catch {
             return [];
         }
+    };
+    const colliderToken = colliderRefs.get.bind(colliderRefs);
+    const saveColliderToken = colliderRefs.set.bind(colliderRefs);
+    const entityParts = (entity) => {
+        if (entity !== null && typeof entity === "object") {
+            const { lo, hi } = entity;
+            if (isInteger(lo) && isInteger(hi) && lo >= 0 && hi >= 0 && lo <= 0xffffffff && hi <= 0xffffffff) return [lo, hi];
+        }
+        throw new TypeError("expected an EntityId");
     };
     const coordinatePair = (point) => {
         try {
@@ -128,6 +137,21 @@
             else call(token, "setCameraFollowTarget", args[0], args[1], args[2]);
         };
         return {
+            getColliderRef2D(target) {
+                const [lo, hi] = entityParts(target);
+                const id = call(token, "getColliderRef2D", lo, hi);
+                if (id === null) return null;
+                const reference = freeze({});
+                saveColliderToken(reference, id);
+                return reference;
+            },
+            ignoreCollision2D(a, b, ignore = true) {
+                const first = colliderToken(a);
+                const second = colliderToken(b);
+                if (first === undefined || second === undefined) throw new TypeError("expected two ScriptColliderRef2D references");
+                if (typeof ignore !== "boolean") throw new TypeError("ignore must be a boolean");
+                return call(token, "ignoreCollision2D", first, second, ignore);
+            },
             resizeRenderTexture: (rt, width, height) => call(token, "resizeRenderTexture", rt, width, height),
             getRenderTextureSize: (rt) => {
                 const size = call(token, "getRenderTextureSize", rt);
