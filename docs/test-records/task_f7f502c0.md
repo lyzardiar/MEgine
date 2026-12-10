@@ -16,6 +16,12 @@
 | `cargo check -p me-editor --message-format=short` | Inspector、Scene 2D 与编辑器离屏入口 | 受管队列执行中。 |
 | `cargo test -q -p me-scene wheel_joint` | 锚点事务、场景和 Prefab 归档、schema 72 | 受管队列执行中。 |
 
+## 合并补验
+
+- 合并提交 `2d19996ad252cd35b0d2a2ed3cf725457f99a163` 已纳入 `rewrite/v2` 的 `a71c3afabadc6f853907c0882e590cf5e2fcf796`。冲突文件为 `crates/me-scene/src/format/legacy.rs` 和 `crates/me-scene/src/format/legacy/v69.rs`，保留 MSCENE70 回放编码、MSCENE72 解码及迁移测试。
+- `git merge -X ignore-cr-at-eol rewrite/v2` 退出码 0，基线已纳入。`git merge-tree --write-tree rewrite/v2 HEAD` 退出码 0，合并树与当时的 `HEAD` 树一致。
+- `cargo check -p me-scene --tests --message-format=short` 使用共享 `target/`，退出码 0。库与测试目标通过类型检查。迁移用例执行纳入批次验证。本次未生成本地验证产物。
+
 ## 待测与风险
 
 - 同一冻结 Windows 候选运行 `python scripts/verify-wheel-joint-2d.py --candidate <候选目录> --commit <候选提交> --out tmp/docs-artifacts/task_f7f502c0/wj2-candidate`。脚本记录 Editor、生产 Cook、Player 的退出码和逐步判定。WJ2-UE-01～07 在同一个 Editor 候选上执行离屏 UI 回放。
