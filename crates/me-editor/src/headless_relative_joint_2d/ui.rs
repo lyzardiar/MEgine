@@ -10,6 +10,7 @@ use winit::{event::ElementState, keyboard::{KeyCode as Key, ModifiersState as Mo
 
 type Result<T = ()> = std::result::Result<T, String>;
 const ADD: &str = "P2Add_RelativeJoint2D";
+const PHYSICS_MENU: &str = "MenuSub_comp-physics-2d";
 const BODY: &str = "P2RelativeBodyPick";
 const AUTO: &str = "P2RelativeAutoConfigureOffset";
 const ANGLE: &str = "CanvasEdit_P2_RelativeAngularOffset_0";
@@ -23,6 +24,15 @@ const CONTROL: Mods = Mods::CONTROL;
 const NO_MODS: Mods = Mods::empty();
 
 pub(super) fn run(project: &Path, report: &Path) -> Result {
+    // The offscreen replay constructs the full Editor shell and enters Play.
+    std::thread::scope(|scope| {
+        let worker = std::thread::Builder::new().name("relative-joint-2d-ui-verification".into()).stack_size(16 * 1024 * 1024);
+        let job = worker.spawn_scoped(scope, || replay_cases(project, report)).map_err(|error| error.to_string())?;
+        job.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+    })
+}
+
+fn replay_cases(project: &Path, report: &Path) -> Result {
     let output = report.parent().filter(|parent| !parent.as_os_str().is_empty()).unwrap_or(Path::new("."));
     let output = output.join("relative-joint-ui-frames");
     let project = project.canonicalize().map_err(|error| error.to_string())?;
@@ -73,7 +83,7 @@ impl Replay<'_> {
             1 => {
                 let added = self.history();
                 self.click("Menu_Component")?;
-                self.click("MenuSub_comp-physics-2d")?;
+                self.open_physics_menu()?;
                 let duplicate_menu = self.editor.tree();
                 check(duplicate_menu.iter().any(|(_, node)| matches!(&node.kind,
                     WidgetKind::Label { text, .. } if text == "Already added")), "duplicate-add reason is missing")?;
@@ -225,7 +235,14 @@ impl Replay<'_> {
                 self.mark(&guide, "RelativeJointTargetHeading", [target[0] - 10.0, target[1]])?;
                 self.frame("scene-guide.png")?;
                 self.select(2)?;
-                self.edit("Scrub_Scale_X", "-2", Key::Enter)?;
+                self.edit("Scrub_Scale_X", "2", Key::Enter)?;
+                let target_entity = self.editor.entity(2)?;
+                check(self.editor.app.world.get::<LocalTransform>(target_entity).is_some_and(|transform| transform.scale[0] == 2.0),
+                    "Inspector scale edit did not reach the connected body")?;
+                // Inspector scale entry clamps to positive values. Apply the mirrored pose as a scene transaction.
+                self.editor.state.edit_selected_transform(&mut self.editor.app, |transform| transform.scale[0] = -2.0, "Mirror relative joint target");
+                check(self.editor.app.world.get::<LocalTransform>(target_entity).is_some_and(|transform| transform.scale[0] == -2.0),
+                    "Transform transaction did not mirror the connected body")?;
                 self.select(1)?;
                 let target = self.editor.project([5.0, 5.0])?;
                 let guide = guide_nodes(&self.editor.tree());
@@ -275,8 +292,18 @@ impl Replay<'_> {
 
     fn add(&mut self, inspector: bool) -> Result {
         self.click(if inspector { "OpenAddCompBtn" } else { "Menu_Component" })?;
-        self.click("MenuSub_comp-physics-2d")?;
+        self.open_physics_menu()?;
         self.click(ADD)
+    }
+
+    fn open_physics_menu(&mut self) -> Result {
+        let tree = self.editor.tree();
+        let [x, y] = center(rect(&tree, PHYSICS_MENU)?);
+        let hit = hover_name(&tree, x, y);
+        check(hit == PHYSICS_MENU, format!("{PHYSICS_MENU}: expected hit, got {hit:?}"))?;
+        self.editor.move_to([x, y]);
+        self.record(&tree, json!({"hover": PHYSICS_MENU, "hit": hit}));
+        Ok(())
     }
 
     fn history(&self) -> [usize; 2] {
@@ -376,7 +403,13 @@ impl Replay<'_> {
 
     fn edit(&mut self, field: &str, value: &str, key: Key) -> Result {
         self.click(field)?;
-        self.key(Key::KeyA, CONTROL);
+        if field.starts_with("Scrub_") {
+            // Transform inputs handle Backspace on their numeric draft.
+            for _ in 0..self.editor.state.numeric_draft.chars().count() { self.key(Key::Backspace, NO_MODS); }
+            check(self.editor.state.numeric_draft.is_empty(), format!("{field}: failed to clear the numeric draft"))?;
+        } else {
+            self.key(Key::KeyA, CONTROL);
+        }
         if value.is_empty() { self.key(Key::Backspace, NO_MODS); } else { self.editor.text(value); }
         self.key(key, NO_MODS);
         Ok(())
