@@ -23,7 +23,7 @@ use crate::canvas_script_layout::CanvasGeometryKey;
 #[path = "canvas_nodes.rs"]
 mod nodes;
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CanvasView {
     pub id: u64,
     pub viewport: CanvasViewport,
@@ -100,7 +100,7 @@ impl CanvasDiagnostic {
     }
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CanvasRoot {
     pub entity: Entity,
     pub mode: CanvasRenderMode,
@@ -223,7 +223,7 @@ pub struct CanvasFrame {
     pub(crate) scrollbars: HashMap<Entity, CanvasScrollbarStatus>,
     pub(crate) scrollbar_handles: HashMap<Entity, Entity>,
     pub(crate) scrollbar_visual_subpass: bool,
-    scrollbar_legacy_layouts: HashMap<Entity, ScrollbarLegacyLayout>,
+    pub(crate) scrollbar_legacy_layouts: HashMap<Entity, ScrollbarLegacyLayout>,
     pub(crate) text_links: HashMap<Entity, crate::canvas_text_links::LinkLayout>,
     pub(crate) script_geometry_key: Option<CanvasGeometryKey>,
 }
@@ -235,10 +235,11 @@ impl CanvasRoot {
 impl CanvasFrame {
     pub(crate) fn publish_script_coordinates(&self, world: &mut World, viewport: CanvasViewport) {
         if !viewport.is_valid() {
-            me_script::ScriptCanvasCoordinates::invalidate(world);
+            me_script::ScriptCanvasLayoutSource::invalidate(world);
             return;
         }
-        world.insert_resource(self.script_coordinates(world, viewport, self.script_geometry_key));
+        let key = self.script_geometry_key.clone().map(|key| key.with_scrolls(&self.fitted_scrolls));
+        world.insert_resource(self.script_coordinates(world, viewport, key));
     }
 
     pub(crate) fn script_coordinates(&self, world: &World, viewport: CanvasViewport, key: Option<CanvasGeometryKey>) -> me_script::ScriptCanvasCoordinates {
@@ -259,8 +260,11 @@ impl CanvasFrame {
             local.is_finite().then(|| (local.to_array(), rect.contains(local)))
         }, move |entity| {
             let &(_, local, parent, _) = nodes.get(&entity)?;
-            Some(me_script::ScriptCanvasLayoutRects { local: to_tuple(local), parent: to_tuple(parent) })
-        });
+            Some(me_script::CanvasLayoutRects { local: to_tuple(local), parent: to_tuple(parent) })
+        }).with_scrolls(self.nodes.iter().filter_map(|node| {
+            let scroll = crate::canvas_scroll::script_scroll_geometry(self, world, node.entity)?;
+            Some((scroll.script_binding(), scroll.script_position()))
+        }));
         match key { Some(key) => snapshot.with_layout_key(key), None => snapshot }
     }
 
@@ -474,7 +478,7 @@ impl CanvasFrame {
             CanvasGeometryKey::new(world, view, &self.roots, &entities, &text_inputs, &slider_rects, &self.virtual_contents, self.fonts.identity())
         });
         let legacy = self.solve_geometry(world, view, &hierarchy, scrollbars, &slider_rects, &text_inputs, false).expect("normal Canvas measurement uses its fallback");
-        self.script_geometry_key = key.map(|key| key.with_scrolls(&self.fitted_scrolls));
+        self.script_geometry_key = key;
         self.validate_control_bindings(world, view.id);
         self.rebuild_text_links(world, text_inputs.markup, &text_inputs.overflow);
         legacy

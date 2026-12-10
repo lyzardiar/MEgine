@@ -136,6 +136,13 @@ pub fn invalidate_particle_script_emit_target_2d(world: &mut World, entity: Enti
     if let Some(mut runtime) = world.get_resource_mut::<ParticleRuntime2D>() { runtime.simulation_mut().invalidate_script_emit_target(key); }
 }
 
+/// Retire the old CPU membership after component removal commits, even if it was reattached.
+pub fn detach_particle_runtime_target_2d(world: &mut World, entity: Entity) {
+    let key = entity.to_bits();
+    if let Some(mut queue) = world.get_resource_mut::<ScriptEmitQueue>() { queue.invalidate(key); }
+    if let Some(mut runtime) = world.get_resource_mut::<ParticleRuntime2D>() { runtime.simulation_mut().detach_emitter(key); }
+}
+
 fn hierarchy_active(world: &World, mut entity: Entity) -> bool {
     // Match SceneHierarchy: a missing parent ends the chain and a cycle is inactive.
     for _ in 0..world.entities().len() {
