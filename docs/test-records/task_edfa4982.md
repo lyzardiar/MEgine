@@ -104,3 +104,9 @@ cargo run -q --locked -p me-ui-bridge --example canvas_sibling_order_replay -- -
 - `cargo check --locked --message-format=short -p me-scene -p me-script -p me-ui-bridge`：在 `cb34884` 和同步后的 `2a9fb0b` 各尝试一次，均仅输出受管队列等待提示；因主干更新和队列持续等待分别取消，外层进程退出 1，编译未执行，不能视为编译失败或通过。日志 `tmp/docs-artifacts/task_edfa4982/check-cb34884.log`、`tmp/docs-artifacts/task_edfa4982/check-2a9fb0b.log`。
 - 保留 `18e394e` 的四端各 8/8、48 检查点一致和 ScrollRect、Canvas 命中、CSO 证据，见上节；其清单 SHA-256 再次核对为 `e2db68dda4e8f3b6c7a6f20db7ec191c5fbd82a9bd6733ba87f0e345385b0025`。这些结果不证明新集成提交或计数要求通过。
 - 未执行：本集成提交的 Release 冻结、Web WASM 指纹、四端回放和受影响回归。探针合入后，在一致源码上先完成三包检查，复用指纹匹配的带特性共享候选或按上节命令构建一次，再验证 CLF-05 三项计数、测量窗口、正对照及受影响回归。
+
+## 探针合入前复核（2026-12-10）
+
+- 主干 `2a9fb0b7260c133486943d9423ef419d012dfbbc`；`agentcrew/task_331a361d` 当前指向 `cb34884fe81ab9fb1b47fd88124114431faed58b`，未包含探针交付提交。主干 `canvas_layout_flush_replay.rs:267` 仍输出固定 `extra callbacks=0`。本次未执行探针复验，按要求须待该任务合入后执行。
+- 新出现的 `G:/work/github/MEgine/tmp/shared-release-candidates/cb34884/candidate.json` 记载 Release 构建退出 0，但 features 为 `default`，而且该源码与当前主干存在 `crates/me-scene/src/overlap_point_2d_probe.rs` 差异；不能用于本单带 `canvas-layout-replay` 的当前集成候选。未新建候选，也未新增构建或测试结果。既有 `18e394e` 证据保持不变。
+- 检查命令：`git log -1 --format='%H %s' agentcrew/task_331a361d`、`git diff --name-only cb34884 rewrite/v2 -- crates Cargo.toml Cargo.lock`、`git diff --check`，均退出 0。后续按上节复验命令和计数要求执行。
