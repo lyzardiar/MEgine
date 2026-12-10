@@ -1,6 +1,6 @@
-use crate::ScriptHostAdapter;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::host_api::{array, entity_object, finite_vector, parse_target};
+use crate::ScriptHostAdapter;
 use me_ecs::{Entity, World};
 #[cfg(not(target_arch = "wasm32"))]
 use rquickjs::{Ctx, Exception, FromJs, Function, Object, Value};

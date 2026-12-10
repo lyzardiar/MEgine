@@ -62,6 +62,14 @@ fn child(world: &mut World, parent: Entity, name: &str, rect: RectTransform) -> 
     world.spawn((ParentEntity(parent), SceneName(name.into()), rect)).id()
 }
 
+fn replace_child(world: &mut World, stale: Entity, parent: Entity, name: &str, rect: RectTransform) -> Entity {
+    let replacement = world.despawn_no_free(stale).unwrap();
+    assert_eq!(replacement.index(), stale.index());
+    assert_ne!(replacement, stale);
+    world.spawn_at(replacement, (ParentEntity(parent), SceneName(name.into()), rect)).unwrap();
+    replacement
+}
+
 fn frame_camera(entity: Entity, target: [u32; 2], tier: u32, projection: CameraProjection) -> FrameCamera {
     let mut camera = ExtractedCamera::from_pose_perspective(Vec3::ZERO, Vec3::NEG_Z, Vec3::Y, 90.0, if tier == 0 { 625.0 / 375.0 } else { 1.6 }, 1.0, 10.0);
     if projection == CameraProjection::Orthographic {
@@ -145,10 +153,7 @@ fn replay_tier(tier: u32, world: &mut World, runtime: &mut CanvasRuntime, scene:
     world.get_mut::<UiCanvas>(overlay).unwrap().pixel_perfect = false;
     publish(runtime, world, orthographic);
     replay(world, 2);
-    assert!(world.despawn(stale));
-    let replacement = child(world, overlay, "replacement", base);
-    assert_eq!(replacement.index(), stale.index());
-    assert_ne!(replacement, stale);
+    let replacement = replace_child(world, stale, overlay, "replacement", base);
     publish(runtime, world, perspective);
     replay(world, 3);
 
