@@ -113,6 +113,14 @@ impl BodyBinding {
 }
 
 impl PhysicsWorld2D {
+    /// Set the previous presentation sample without republishing physics for a replay.
+    #[doc(hidden)]
+    pub fn set_probe_previous_display_pose(&mut self, entity: Entity, pose: BodyDisplayPose2D) -> bool {
+        let Some(sample) = self.entity_to_body.get_mut(&entity).and_then(|binding| binding.display.sample.as_mut()) else { return false; };
+        sample.previous = pose;
+        true
+    }
+
     /// Latest committed display pair for a live body. Reading never advances the solver.
     pub fn display_sample(&self, entity: Entity) -> Option<BodyDisplaySample2D> {
         self.entity_to_body.get(&entity)?.display.sample
