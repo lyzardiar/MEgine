@@ -1,0 +1,14 @@
+(
+    schema_version: 72,
+    name: "Physics 2D Collider Distance",
+    physics_2d: (gravity: (0.0, 0.0)),
+    entities: [
+        (stable_id: 701, name: "CD2-07 A", tag: "", parent_id: None, sibling_index: 0, layer: 0,
+            translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            collider_2d: Some((shape: Ball(radius: 1.0)))),
+        (stable_id: 702, name: "CD2-07 B", tag: "", parent_id: None, sibling_index: 1, layer: 0,
+            translation: (4.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            rigid_body_2d: Some((kind: KinematicPosition, linear_velocity: (64.0, 0.0))),
+            collider_2d: Some((shape: Ball(radius: 1.0)))),
+    ],
+)

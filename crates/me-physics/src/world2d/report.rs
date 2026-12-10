@@ -157,3 +157,24 @@ impl PhysicsWorld2D {
         }));
     }
 }
+
+impl PhysicsWorld2D {
+    /// Inspect the deferred 2D writes used by the script replay without consuming them.
+    #[doc(hidden)]
+    pub fn probe_pending_writes(&self) -> [usize; 2] {
+        [self.ignored_collisions.pending_count(), self.entity_to_body.values().filter(|binding| binding.display.pending_reset.is_some()).count()]
+    }
+
+    /// Drive the mass publication validator with an authored test sample.
+    #[doc(hidden)]
+    pub fn set_probe_mass_sample(&mut self, entity: Entity, sample: BodyMassProperties2D) {
+        self.body_mass_properties.remove(&entity);
+        if sample.is_valid() && self.body_handle(entity).is_some() { self.body_mass_properties.insert(entity, sample); }
+    }
+
+    #[doc(hidden)]
+    pub fn probe_chunk_bounds(&self, entity: Entity, key: [i32; 2]) -> Option<[Vec2; 2]> {
+        let bounds = self.collider_set.get(self.chunk_collider_handle(entity, key)?)?.compute_aabb();
+        Some([bounds.mins, bounds.maxs])
+    }
+}

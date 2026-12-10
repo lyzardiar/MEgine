@@ -29,7 +29,7 @@ pub(super) struct GameFrame {
 
 impl GameFrame {
     pub fn load(gpu: Arc<GpuDevice>, format: wgpu::TextureFormat, vfs: Arc<Vfs>, mounted_paths: &[String], scene_path: &str,
-        script_entry: Option<String>, prelinked_scripts: JsValue, viewport: CanvasViewport) -> Result<Self, BootFailure> {
+        script_entry: Option<String>, prelinked_scripts: JsValue, viewport: CanvasViewport, physics_read_replay: bool) -> Result<Self, BootFailure> {
         let mut app = new_game_app();
         me_scene::restore_scene_from_vfs(&mut app.world, &vfs, scene_path)
             .map_err(|error| BootFailure::new("SceneLoadFailed", "scene_restore", error.to_string()).asset(scene_path))?;
@@ -64,6 +64,8 @@ impl GameFrame {
             app.tick_edit_only();
         }
         prepare_script_view(&mut app, viewport, max_texture_side);
+        let replay_error = |error| BootFailure::new("PhysicsReadReplayFailed", "scene_restore", error);
+        if physics_read_replay { me_scene::physics_read_2d_replay::prepare_startup(&mut app).map_err(replay_error)?; }
         me_physics::sync_bodies_and_colliders_2d(&mut app.world);
         let options = me_script::ScriptSessionOptions::web_player(loader, script_entry.clone()).with_adapter(SceneScriptHost);
         start_scripts(&mut app, options).map_err(|error| {
@@ -72,6 +74,7 @@ impl GameFrame {
             failure.detail["script_entry"] = serde_json::json!(script_entry);
             failure
         })?;
+        if physics_read_replay { me_scene::physics_read_2d_replay::apply_awake_request(&mut app); }
         AnimationRuntime2D::begin(&mut app.world, animations);
         AnimationRuntime2D::dispatch_initial_events(&mut app.world);
         me_scene::camera_follow_2d::begin_play_camera_follow_2d(&mut app.world);

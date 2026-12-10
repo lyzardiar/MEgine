@@ -157,6 +157,7 @@ function bootOptions() {
     return {
         width, height, dpr,
         frames: uint('frames', undefined), scene: params.get('scene') ?? undefined,
+        physics_read_replay: params.get('physics-read-replay') === '1',
         no_gpu_timestamps: params.get('no_gpu_timestamps') === '1', strict_gpu: params.get('strict_gpu') === '1',
         session_id: window.__MENGINE_LAUNCH_REPORT__.session_id,
     };

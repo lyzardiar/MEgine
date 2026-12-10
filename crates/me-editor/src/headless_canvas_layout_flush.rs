@@ -14,6 +14,7 @@ struct EditorReplay {
 impl EditorReplay {
     fn new(project: &Path) -> Self {
         let mut app = build_editor_shell_app(true);
+        app.world.resource_mut::<me_render::RenderPipelineAsset>().render_scale = 1.0;
         app.world.insert_resource(GameViewportMetrics { texture_limit: 4096, dpi_scale: 1.0 });
         let [width, height] = fixture::SIZE;
         let slot = UiRect { x: 0.0, y: 0.0, width: width as f32, height: height as f32 };
@@ -47,6 +48,13 @@ impl fixture::Host for EditorReplay {
 }
 
 pub(crate) fn run(path: &Path) -> Result<(), String> {
-    let project = path.with_extension("fixture-project");
-    fixture::write_report(path, "editor-play", || EditorReplay::new(&project)).map_err(|error| error.to_string())
+    // Editor Play initializes the full editor shell within the replay stack.
+    std::thread::scope(|scope| {
+        let worker = std::thread::Builder::new().name("canvas-layout-flush-verification".into()).stack_size(8 * 1024 * 1024);
+        let job = worker.spawn_scoped(scope, || {
+            let project = path.with_extension("fixture-project");
+            fixture::write_report(path, "editor-play", || EditorReplay::new(&project)).map_err(|error| error.to_string())
+        }).map_err(|error| error.to_string())?;
+        job.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+    })
 }
