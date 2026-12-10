@@ -65,7 +65,7 @@ fn child(world: &mut World, parent: Entity, name: &str, rect: RectTransform) -> 
 fn replace_child(world: &mut World, stale: Entity, parent: Entity, name: &str, rect: RectTransform) -> Entity {
     let replacement = world.despawn_no_free(stale).unwrap();
     assert_eq!(replacement.index(), stale.index());
-    assert_ne!(replacement, stale);
+    assert_ne!(replacement.generation(), stale.generation());
     world.spawn_at(replacement, (ParentEntity(parent), SceneName(name.into()), rect)).unwrap();
     replacement
 }
@@ -156,6 +156,8 @@ fn replay_tier(tier: u32, world: &mut World, runtime: &mut CanvasRuntime, scene:
     let replacement = replace_child(world, stale, overlay, "replacement", base);
     publish(runtime, world, perspective);
     replay(world, 3);
+    #[cfg(not(target_arch = "wasm32"))]
+    println!("QuickJS CSC-11 tier {tier}: replacement and stale handle queries passed, callback write committed");
 
     for root in [camera_root, world_root] {
         world.get_mut::<UiCanvas>(root).unwrap().camera_binding = RuntimeCanvasCameraBinding::Missing(999);

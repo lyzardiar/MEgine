@@ -27,6 +27,7 @@
             case 0: check("CSC-15", overlay, samples[0], null); break;
             case 1:
                 this.stale = ctx.findEntityByName("stale");
+                check("CSC-11 original", this.stale, samples[0], [2.5,-3.25], true);
                 check("CSC-01/15", overlay, samples[0], [2.5,-3.25], true);
                 check("CSC-02", overlay, samples[1], [31,-3.25]);
                 check("CSC-03", overlay, samples[2], [-120,8]);
@@ -43,7 +44,9 @@
                 break;
             case 2: check("CSC-01 pixel_perfect off", overlay, samples[0], [2.5,-3.25], true); break;
             case 3: {
-                for (const target of [null, undefined, 42, {}, { lo: "1", hi: 0 }, this.stale, ctx.entity, ctx.findEntityByName("orphan")]) {
+                check("CSC-11 replacement", ctx.findEntityByName("replacement"), samples[0], [2.5,-3.25], true);
+                check("CSC-11 stale", this.stale, samples[0], null);
+                for (const target of [null, undefined, 42, {}, { lo: "1", hi: 0 }, ctx.entity, ctx.findEntityByName("orphan")]) {
                     check("CSC-11 target", target, samples[0], null);
                 }
                 for (const point of [undefined, null, [1], [1,2,3], [,2], [1,"2"], [NaN,1], [Infinity,0], [1e300,1], {0:1,1:2,length:2}]) {
