@@ -38,7 +38,7 @@ pub struct CanvasLinkCancel {
     pub reason: CanvasLinkCancelReason,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(crate) struct LinkLayout {
     pub source: String,
     pub parsed: ParsedRichText,

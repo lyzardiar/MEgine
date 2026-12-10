@@ -458,7 +458,7 @@ fn pst_03_and_07_editor_play_pause_step_and_stop() {
         bursts: vec![ParticleBurst { time_seconds: 0.0, count: 2 }], ..Default::default() };
     let (mut state, mut app, entity, _) = fixture(config);
     app.world.resource_mut::<Time>().fixed_dt = 0.125;
-    let sample = |app: &App, entity, count, paused| assert_eq!(get_particle_state_2d(&app.world, entity),
+    let sample = |app: &App, entity, count, paused: bool| assert_eq!(get_particle_state_2d(&app.world, entity),
         Some(ParticleState2D { particle_count: count, is_playing: !paused, is_paused: paused }));
     assert_eq!(get_particle_state_2d(&app.world, entity), None);
     state.enter_play_mode(&mut app);

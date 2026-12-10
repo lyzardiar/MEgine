@@ -76,6 +76,7 @@ pub(crate) struct PhysicsUi {
     composite_error: Option<(Entity, String)>,
     relative_binding_error: Option<(Entity, &'static str)>,
     relative_number_feedback: Option<(Entity, relative_form::Number, String, bool)>,
+    pub(crate) archive_diagnostics: me_scene::format::SceneLoadDiagnostics,
     pub(crate) joint_drag: Option<joints_gizmo::Drag>,
     diagnosed: HashSet<(Entity, &'static str)>,
 }
