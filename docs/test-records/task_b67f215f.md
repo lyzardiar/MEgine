@@ -27,6 +27,10 @@
 
 同一命令重跑通过 4 例，失败 0 例，退出码 0。MP2-01～08 的局部质心、世界质心、质量和惯量均在容差内，所有记录中的最大分量绝对误差为 `1.1444092e-5`，来自无步进同步后的惯量。固定步前仍读旧记录，步后进入事件和 `onUpdate` 读取更新记录，启动同步后的 `onStart` 在步号 0 读取更新记录。重复查询保持步号、睡眠与事件计数，修改脚本结果后可读回原值。日志位于 `tmp/docs-artifacts/task_b67f215f/mp2-quickjs-post-merge-final.log`，SHA-256 为 `febc1d9b857ecab79a14e1e9486876600f96b9c3d3192b8cf1ce2afec9d7e0ec`。
 
+ScrollRect 合入后执行 `cargo check -p me-script --target wasm32-unknown-unknown --message-format=short`，WASM SDK 类型检查通过，退出码 0。日志位于 `tmp/docs-artifacts/task_b67f215f/mp2-wasm-post-merge.log`，SHA-256 为 `eb234e53c97d2dd358165dc81d8062816d6c07f94e9a72c0c1ef27db51d5427a`。
+
+此前的诊断记录如下。
+
 | 命令 | 范围 | 结果 |
 | --- | --- | --- |
 | `cargo test -q -p me-scene --lib mp2_ -- --nocapture` | MP2-01～08 共享物理与 QuickJS | 首轮退出码 101，基线重复导入 `E0252`。删除重复导入后，第二轮退出码 101，选用的 `me-vfx` 产物缺少当前源码已导出的粒子 API。第三轮刷新相关源码时间戳后仍退出 101。`me-script` 编译报 10 项粒子 API 缺失及派生错误，回放未启动。诊断见 `tmp/docs-artifacts/task_b67f215f/mp2-quickjs-refreshed.log`。 |
