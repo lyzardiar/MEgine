@@ -46,6 +46,12 @@ pub struct GpuDevice {
     pub caps: GpuCapabilities,
 }
 
+/// Submit encoded rendering work through the shared render queue boundary.
+pub fn submit_render_commands(queue: &wgpu::Queue, commands: impl IntoIterator<Item = wgpu::CommandBuffer>) -> wgpu::SubmissionIndex {
+    me_base::canvas_layout_probe::render_submit();
+    queue.submit(commands)
+}
+
 impl GpuDevice {
     #[cfg(not(target_arch = "wasm32"))]
     pub fn new_headless(config: GpuDeviceConfig) -> Result<Arc<Self>, GpuError> {

@@ -208,6 +208,7 @@ impl CanvasRuntime {
     pub fn route_nav_samples(&mut self, world: &mut World, input: &CanvasNavInput,
         dispatch: impl FnOnce(&mut Self, &mut World, &CanvasNavOutput),
     ) -> CanvasNavOutput {
+        me_base::canvas_layout_probe::input_dispatch();
         self.refresh_sibling_order(world);
         let trigger_boundary = self.begin_trigger_input();
         let mut output = CanvasNavOutput::default();

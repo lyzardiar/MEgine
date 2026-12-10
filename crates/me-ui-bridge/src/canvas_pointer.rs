@@ -8,6 +8,7 @@ use me_scene::{UiDropdown, UiToggle};
 
 impl CanvasRuntime {
     pub fn route_pointer(&mut self, world: &mut World, sample: CanvasPointerSample) -> CanvasPointerEvent {
+        me_base::canvas_layout_probe::input_dispatch();
         self.publish_script_scrolls_before_input(world);
         self.refresh_sibling_order(world);
         let boundary = self.begin_trigger_input();

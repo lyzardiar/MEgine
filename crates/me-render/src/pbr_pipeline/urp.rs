@@ -545,6 +545,6 @@ impl SceneRenderer {
         if let Some(capture) = debug {
             capture.end_submit(&mut encoder);
         }
-        self.gpu.queue.submit(Some(encoder.finish()));
+        me_gpu::submit_render_commands(&self.gpu.queue, Some(encoder.finish()));
     }
 }

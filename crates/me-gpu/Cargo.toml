@@ -6,6 +6,9 @@ license.workspace = true
 authors.workspace = true
 description = "MEngine v2 Layer-2 GPU kernel (single GpuDevice, executable DAG RenderGraph, Bindless/MegaBuffer/StagingRing, 48B QuadBatch, SDF UI, etagere GlyphAtlas — physically zero ECS dependency)"
 
+[features]
+canvas-layout-replay = ["wgpu/noop"]
+
 [dependencies]
 me-base.workspace = true
 me-asset.workspace = true

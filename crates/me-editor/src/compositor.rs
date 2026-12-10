@@ -595,7 +595,7 @@ impl EditorCompositor {
         if !paint.popup_text_quads.is_empty() {
             self.popup_text_renderer.render(&self.gpu, &mut enc, swapchain_view, swapchain_size, &self.glyph_atlas, &paint.popup_text_quads);
         }
-        self.gpu.queue.submit(Some(enc.finish()));
+        me_gpu::submit_render_commands(&self.gpu.queue, Some(enc.finish()));
         game_stats
     }
 }

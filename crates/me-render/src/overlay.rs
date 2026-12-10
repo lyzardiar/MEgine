@@ -472,7 +472,7 @@ impl EditorOverlayRenderer {
         if let Some(capture) = debug {
             capture.end_submit(&mut enc);
         }
-        gpu.queue.submit(Some(enc.finish()));
+        me_gpu::submit_render_commands(&gpu.queue, Some(enc.finish()));
     }
 }
 

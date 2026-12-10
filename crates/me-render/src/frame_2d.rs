@@ -389,7 +389,7 @@ impl SceneRenderer {
             clear_target(gpu, &mut encoder, &mut debug, "clear_2d_target", target.color, color, target.depth);
         }
         if let Some(debug) = debug { debug.end_submit(&mut encoder); }
-        gpu.queue.submit(Some(encoder.finish()));
+        me_gpu::submit_render_commands(&gpu.queue, Some(encoder.finish()));
         stats
     }
 }

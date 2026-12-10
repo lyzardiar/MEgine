@@ -1,10 +1,12 @@
 //! Shared assertions and frame receipts for CLF-01 through CLF-08.
 
+use me_base::canvas_layout_probe::{Counts, Window};
 use me_ecs::{Entity, LocalTransform, SceneActive, World};
+use me_gpu::wgpu;
 use me_scene::{RectTransform, SceneName, UiText};
 use me_script::{ScriptHost, canvas_layout_replay::{self, Event}};
 use me_ui::rect_layout::CanvasRect;
-use me_ui_bridge::{CanvasFrame, CanvasLayoutMeasure, CanvasRuntime};
+use me_ui_bridge::{CanvasFrame, CanvasLayoutMeasure, CanvasPointerSample, CanvasRuntime, MOUSE_POINTER_ID, PointerAction};
 use serde_json::{Value, json};
 use std::{cell::RefCell, io::Write};
 use std::sync::{Arc, Mutex, atomic::{AtomicBool, Ordering}};
@@ -183,6 +185,29 @@ impl<'a, H: Host> Replay<'a, H> {
 
 fn tuple(rect: CanvasRect) -> [f32; 4] { [rect.min[0], rect.min[1], rect.size().x, rect.size().y] }
 
+fn render_submit_control() -> Window {
+    let (device, queue) = wgpu::Device::noop(&wgpu::DeviceDescriptor::default());
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("CLF-05 offscreen target"), size: wgpu::Extent3d::default(), mip_level_count: 1, sample_count: 1,
+        dimension: wgpu::TextureDimension::D2, format: wgpu::TextureFormat::Rgba8Unorm, usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+        view_formats: &[],
+    });
+    let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+    drop(encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+        label: Some("CLF-05 positive control"),
+        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+            view: &view, depth_slice: None, resolve_target: None,
+            ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store },
+        })],
+        ..Default::default()
+    }));
+    let commands = encoder.finish();
+    let before = Counts::snapshot();
+    me_gpu::submit_render_commands(&queue, Some(commands));
+    Window::since(before)
+}
+
 pub fn run<H: Host>(mut host: impl FnMut() -> H, emit: impl Fn(Value)) -> String {
     let mut new = |fixture, publish| Replay::new(host(), fixture, publish, &emit);
     let mut receipts = Vec::new();
@@ -240,16 +265,23 @@ pub fn run<H: Host>(mut host: impl FnMut() -> H, emit: impl Fn(Value)) -> String
     replay.take_measured_texts();
     replay.measurements.target_widths.lock().unwrap().clear();
     replay.measurements.probe_reentry.store(true, Ordering::SeqCst);
+    let before_callback = Counts::snapshot();
     let events = replay.callback(50);
+    let driver_callback = Window::since(before_callback);
     let [
         Event::FlushBegin { depth: 0 },
         Event::MeasurementProbe { depth: 0 },
         Event::FlushBegin { depth: 1 },
-        Event::FlushEnd { depth: 1, status: Some("reentrant"), rects: inner },
-        Event::FlushEnd { depth: 0, status: Some("fresh"), rects: outer },
+        Event::FlushEnd { depth: 1, status: Some("reentrant"), rects: inner, side_effects: nested_effects },
+        Event::FlushEnd { depth: 0, status: Some("fresh"), rects: outer, side_effects: outer_effects },
         Event::FlushBegin { depth: 0 },
-        Event::FlushEnd { depth: 0, status: Some("unchanged"), rects: repeated },
+        Event::FlushEnd { depth: 0, status: Some("unchanged"), rects: repeated, side_effects: repeat_effects },
     ] = events.as_slice() else { panic!("CLF-05 unexpected flush sequence: {events:?}"); };
+    for (status, window) in [("reentrant", nested_effects), ("fresh", outer_effects), ("unchanged", repeat_effects)] {
+        assert_eq!(window.delta, Counts::default(), "CLF-05 {status} side effects: {window:?}");
+    }
+    assert_eq!(driver_callback.delta, Counts { script_callbacks: 1, ..Counts::default() }, "CLF-05 driver callback control");
+    assert_eq!(outer_effects.before, driver_callback.after, "CLF-05 driver must enter before the first refresh");
     for (rects, t, f) in [
         (inner, [20.0, -24.0, 76.0, 20.0], [10.0, -54.0, 100.0, 12.0]),
         (outer, [20.0, -64.0, 76.0, 60.0], [10.0, -94.0, 100.0, 12.0]),
@@ -264,7 +296,19 @@ pub fn run<H: Host>(mut host: impl FnMut() -> H, emit: impl Fn(Value)) -> String
     assert_eq!(replay.normal_text_height(), 20.0);
     replay.publish();
     assert_eq!(replay.normal_text_height(), 60.0);
-    receipts.push("CLF-05 vertical measurement width=76: nested=1 reentrant T=(20,-24,76,20) F=(10,-54,100,12); outer=fresh R3 T=(20,-64,76,60) F=(10,-94,100,12); next=unchanged; batches=1; extra callbacks=0");
+    let render = render_submit_control();
+    let before_input = Counts::snapshot();
+    let event = replay.host.world_mut().resource_scope(|world, mut runtime: me_ecs::Mut<CanvasRuntime>| {
+        runtime.route_pointer(world, CanvasPointerSample { pointer_id: MOUSE_POINTER_ID, action: PointerAction::Move, position: Some(PICK), time: 1 })
+    });
+    let input = Window::since(before_input);
+    assert_eq!(event.hit.map(|hit| hit.entity), Some(replay.scene.text));
+    assert_eq!(render.delta, Counts { render_submissions: 1, ..Counts::default() }, "CLF-05 render submit control");
+    assert_eq!(input.delta, Counts { input_dispatches: 1, ..Counts::default() }, "CLF-05 input dispatch control");
+    replay.record("side_effect_positive_controls", json!({"driver_callback": driver_callback, "offscreen_render_submit": render, "pointer_move_dispatch": input}));
+    let Counts { render_submissions, input_dispatches, script_callbacks } = outer_effects.delta;
+    let reentry_receipt = format!("CLF-05 vertical measurement width=76: nested=1 reentrant T=(20,-24,76,20) F=(10,-54,100,12); outer=fresh R3 T=(20,-64,76,60) F=(10,-94,100,12); next=unchanged; batches=1; flush deltas: render={render_submissions} input={input_dispatches} callbacks={script_callbacks}");
+    receipts.push(&reentry_receipt);
 
     let mut replay = new("CLF-06/commit", true);
     replay.callback(60);

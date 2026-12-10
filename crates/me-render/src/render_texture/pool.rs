@@ -174,7 +174,7 @@ impl SceneRenderer {
             let view = texture.create_view(&Default::default());
             table.replace_external(entry.slot, texture, view);
         }
-        self.gpu.queue.submit(Some(encoder.finish()));
+        me_gpu::submit_render_commands(&self.gpu.queue, Some(encoder.finish()));
         Some(table)
     }
 
@@ -205,7 +205,7 @@ impl SceneRenderer {
             });
         }
         encoder.copy_texture_to_texture(targets.attachment.as_image_copy(), targets.sampled.as_image_copy(), targets.attachment.size());
-        self.gpu.queue.submit(Some(encoder.finish()));
+        me_gpu::submit_render_commands(&self.gpu.queue, Some(encoder.finish()));
     }
 
     pub(crate) fn swap_auxiliary_render_caches(&mut self) {

@@ -62,7 +62,7 @@ impl FrameDebugPreview {
                 ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color { r, g, b, a }), store: wgpu::StoreOp::Store } })],
             ..Default::default()
         }));
-        gpu.queue.submit(Some(encoder.finish()));
+        me_gpu::submit_render_commands(&gpu.queue, Some(encoder.finish()));
         self.attachment = Some(InspectAttachmentKind::Stencil);
     }
 
