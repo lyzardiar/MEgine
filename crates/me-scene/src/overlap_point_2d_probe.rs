@@ -183,8 +183,9 @@ fn replay_stages(app: &mut App, step_once: impl FnOnce(&mut App), report: &mut R
     let pose = *world.get::<LocalTransform>(old).ok_or("missing Q transform")?;
     let body = *world.get::<me_physics::RigidBody2D>(old).ok_or("missing Q rigid body")?;
     let collider = world.entity_mut(old).take::<Collider2D>().ok_or("missing Q collider")?;
-    world.despawn(old);
-    let replacement = world.spawn((SceneRecordId(902), crate::SceneName("Q2".into()), pose, body, collider)).id();
+    let replacement = world.try_despawn_no_free(old).map_err(|error| format!("OP2-09 failed to despawn Q: {error}"))?;
+    world.spawn_at(replacement, (SceneRecordId(902), crate::SceneName("Q2".into()), pose, body, collider))
+        .map_err(|error| format!("OP2-09 failed to spawn Q2: {error}"))?;
     if old.index() != replacement.index() || old == replacement { return Err("OP2-09 replacement did not reuse Q's entity index".into()); }
     sync_bodies_and_colliders_2d(world);
     report.capture(world, marker, "replacement", "after-sync", Some(replacement), 1)?;
