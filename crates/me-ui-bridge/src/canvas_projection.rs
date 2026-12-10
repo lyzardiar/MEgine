@@ -6,7 +6,7 @@ use me_scene::UiCanvas;
 use me_ui::UiRect;
 use me_ui::rect_layout::{CanvasRect, CanvasViewport};
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct ScreenMap {
     pub rect: UiRect,
     pub size: Vec2,
@@ -26,7 +26,7 @@ impl ScreenMap {
     }
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct CanvasProjection {
     pub plane_to_clip: Mat4,
     pub visible: UiRect,
@@ -114,7 +114,7 @@ fn ndc(camera: FrameCamera, target: Vec2) -> Vec2 {
     Vec2::new(2.0 * fraction.x - 1.0, 1.0 - 2.0 * fraction.y)
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 struct Plane {
     origin: Vec3,
     normal: Vec3,
