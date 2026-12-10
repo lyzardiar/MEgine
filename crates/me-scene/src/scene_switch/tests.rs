@@ -45,6 +45,42 @@ fn destroy_log(world: &mut World) -> Vec<String> {
 }
 
 #[test]
+fn pst_07_single_scene_replacement_publishes_new_f0_after_startup() {
+    use me_vfx::{ParticleBurst, ParticlePlugin2D, ParticleState2D, ParticleSystem2D, get_particle_state_2d, initialize_particle_simulation_2d};
+
+    let output = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tmp/docs-artifacts/task_f1cc7f3b/task_03335691/single-scene");
+    let root = verify::prepare(&output).unwrap().canonicalize().unwrap();
+    let project = Project::open(&root).unwrap();
+    let catalog = project.scene_list().unwrap().catalog;
+    let mut incoming = scene(&root, "incoming", [0.0, 0.0]);
+    let config = ParticleSystem2D { rate_per_second: 0.0, bursts: vec![ParticleBurst { time_seconds: 0.0, count: 2 }], ..Default::default() };
+    incoming.entities.iter_mut().find(|record| record.stable_id == 1).unwrap().particle_system_2d = Some(config.clone());
+    fs::write(root.join("scripts/incoming.js"), r#"
+        export default { onAwake(ctx) { ctx.log.info('incoming awake:' + ME.getParticleState2D(ctx.entity)); } };
+    "#).unwrap();
+    let next = catalog.resolve(&SceneAddress::Index(1)).unwrap();
+    save_scene_ron(&root.join(next.load_path()), &incoming).unwrap();
+    let mut app = me_app::App::new();
+    app.add_plugin(ParticlePlugin2D);
+    let old = app.world.spawn((LocalTransform::IDENTITY, me_ecs::WorldTransform::IDENTITY, SceneRecordId(1), config)).id();
+    let options = ScriptSessionOptions::player(&root, None).with_adapter(crate::SceneScriptHost);
+    begin(&mut app.world, catalog, verify::OUTPOST, options.clone(), 0);
+    me_script::begin_play_session(&mut app.world, options).unwrap();
+    initialize_particle_simulation_2d(&mut app.world).unwrap();
+    app.tick_fixed_once();
+    let state = |count| Some(ParticleState2D { particle_count: count, is_paused: false, is_playing: true });
+    assert_eq!(get_particle_state_2d(&app.world, old), state(2));
+    assert_eq!(advance(&mut app.world, SceneSwitchTarget::Index(1), 2, false, &Cell::new(0)), Some(SceneChangeKind::Single));
+    assert_eq!(destroy_log(&mut app.world), ["incoming awake:null"]);
+    let current = app.world.query_filtered::<Entity, me_ecs::With<ParticleSystem2D>>().single(&app.world).unwrap();
+    assert_ne!(old, current);
+    assert_eq!(get_particle_state_2d(&app.world, old), None);
+    assert_eq!(get_particle_state_2d(&app.world, current), state(0));
+    app.tick_fixed_once();
+    assert_eq!(get_particle_state_2d(&app.world, current), state(2));
+}
+
+#[test]
 fn additive_transaction_isolates_instances_and_preserves_single_atomicity() {
     let output = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tmp/docs-artifacts/subtask_04b4849d/unit");
     let root = verify::prepare(&output).unwrap().canonicalize().unwrap();

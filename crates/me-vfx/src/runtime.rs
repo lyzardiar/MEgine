@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::sync::{Arc, atomic::{AtomicBool, Ordering}};
 
 use me_app::{App, ParticleFixedUpdate2D, PhysicsFixedUpdate, Plugin, Stage, Time};
 use me_ecs::bevy_ecs::schedule::{IntoScheduleConfigs, common_conditions::{any_with_component, resource_exists}};
@@ -8,6 +9,7 @@ use me_ecs::bevy_ecs::system::RunSystemOnce;
 
 use me_physics::PhysicsWorld2D;
 use crate::ParticleSystem2D;
+use crate::script_emit::ScriptEmitQueue;
 use crate::simulation::{EmitterInput2D, InvalidParticleFixedStep2D, ParticleDiagnostic2D, ParticleSimulation2D};
 
 type EmitterQuery<'w, 's> = Query<'w, 's, (Entity, &'static ParticleSystem2D, Option<&'static HierarchyOrder>, &'static WorldTransform)>;
@@ -31,6 +33,33 @@ pub struct ParticleRuntime2D {
     simulation: ParticleSimulation2D,
     reported: HashMap<u64, ParticleDiagnostic2D>,
     budget_reported: HashMap<u64, u64>,
+    prewarm_reported: HashMap<u64, u64>,
+}
+
+/// Shared with hosts that own the global Play pause control.
+#[derive(Clone, Default, Resource)]
+pub struct ParticlePause2D(Arc<AtomicBool>);
+
+impl ParticlePause2D {
+    pub fn set(&self, paused: bool) { self.0.store(paused, Ordering::Relaxed); }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ParticleState2D {
+    pub particle_count: usize,
+    pub is_playing: bool,
+    pub is_paused: bool,
+}
+
+/// The CPU simulation is observable only between its exclusive sync, step and control operations.
+pub fn get_particle_state_2d(world: &World, entity: Entity) -> Option<ParticleState2D> {
+    world.get::<ParticleSystem2D>(entity)?;
+    let simulation = world.get_resource::<ParticleRuntime2D>()?.simulation();
+    let key = entity.to_bits();
+    let particle_count = simulation.stats(key)?.alive;
+    let running = simulation.is_playing(key);
+    let paused = world.get_resource::<ParticlePause2D>().is_some_and(|pause| pause.0.load(Ordering::Relaxed));
+    Some(ParticleState2D { particle_count, is_playing: running && !paused, is_paused: running && paused })
 }
 
 impl ParticleRuntime2D {
@@ -51,7 +80,13 @@ impl ParticleRuntime2D {
         let simulation = &self.simulation;
         self.budget_reported.retain(|key, generation| simulation.emitter(*key).and_then(|emitter| emitter.session_generation) == Some(*generation));
         self.reported.retain(|key, _| simulation.emitter(*key).is_some_and(|emitter| emitter.diagnostic.is_some()));
+        self.prewarm_reported.retain(|key, generation| simulation.emitter(*key).and_then(|emitter| emitter.session_generation) == Some(*generation));
         for emitter in simulation.emitters() {
+            if let (Some(duration_steps), Some(generation)) = (emitter.prewarm_clipped_from, emitter.session_generation)
+                && self.prewarm_reported.insert(emitter.key, generation) != Some(generation) {
+                tracing::warn!(entity = emitter.key, generation, duration_steps, prewarm_steps = emitter.prewarm_steps,
+                    fixed_dt = simulation.fixed_dt(), "ParticleSystem2D prewarm clipped");
+            }
             if emitter.diagnostic == Some(&ParticleDiagnostic2D::CollisionBudgetExhausted) {
                 if let Some(generation) = emitter.session_generation && self.budget_reported.insert(emitter.key, generation) != Some(generation) {
                     tracing::warn!(entity = emitter.key, diagnostic = %ParticleDiagnostic2D::CollisionBudgetExhausted, "ParticleSystem2D");
@@ -70,9 +105,14 @@ impl ParticleRuntime2D {
 
 /// Reset and populate the F0 snapshot once the initial hierarchy has propagated.
 pub fn initialize_particle_simulation_2d(world: &mut World) -> Result<(), InvalidParticleFixedStep2D> {
-    reset_particle_simulation_2d(world);
-    let simulation = ParticleSimulation2D::new(world.resource::<Time>().fixed_step_seconds())?;
-    world.insert_resource(ParticleRuntime2D { simulation, reported: HashMap::new(), budget_reported: HashMap::new() });
+    world.remove_resource::<ParticleRuntime2D>();
+    let startup = world.remove_resource::<ScriptEmitQueue>();
+    let mut simulation = ParticleSimulation2D::new(world.resource::<Time>().fixed_step_seconds())?;
+    simulation.script_emit = startup;
+    world.insert_resource(ParticleRuntime2D { simulation, reported: HashMap::new(), budget_reported: HashMap::new(), prewarm_reported: HashMap::new() });
+    if let Some(source) = world.remove_resource::<crate::ParticleReplaySeedSource2D>() {
+        world.resource_mut::<ParticleRuntime2D>().simulation.set_replay_seed_source(source);
+    }
     sync_particle_simulation_2d(world);
     Ok(())
 }
@@ -87,7 +127,10 @@ pub fn sync_particle_simulation_2d(world: &mut World) {
 }
 
 /// Clear the snapshot on Stop or scene replacement.
-pub fn reset_particle_simulation_2d(world: &mut World) { world.remove_resource::<ParticleRuntime2D>(); }
+pub fn reset_particle_simulation_2d(world: &mut World) {
+    world.remove_resource::<ParticleRuntime2D>();
+    world.remove_resource::<ScriptEmitQueue>();
+}
 
 /// Schedule in FixedUpdate after fixed scripts, physics writeback and hierarchy propagation.
 pub fn particle_fixed_update_2d(runtime: Option<ResMut<ParticleRuntime2D>>, emitters: EmitterQuery, hierarchy: SceneHierarchy, physics: Option<Res<PhysicsWorld2D>>, records: RecordQuery) {

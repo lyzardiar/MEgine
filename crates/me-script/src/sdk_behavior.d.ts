@@ -146,6 +146,38 @@ export type ScriptBoxCastHit2D = Readonly<{
   isSensor: boolean;
 }>;
 
+declare const colliderDistanceRef2DBrand: unique symbol;
+export type ScriptColliderDistanceRef2D = Readonly<{ [colliderDistanceRef2DBrand]: true }>;
+
+export type ScriptColliderDistance2D = Readonly<{
+  isValid: boolean;
+  isOverlapped: boolean;
+  pointA: Readonly<ScriptVec2>;
+  pointB: Readonly<ScriptVec2>;
+  normal: Readonly<ScriptVec2>;
+  distance: number;
+}>;
+
+export type ScriptCapsuleOverlapOptions2D = ScriptBoxCastOptions2D;
+
+export type ScriptColliderSlot2D = Readonly<{ kind: "single" } | { kind: "chunk"; x: number; y: number }>;
+export type ScriptContactQuery2D = Readonly<{ selfSlot?: ScriptColliderSlot2D; otherEntity?: EntityId; layerMask?: number }>;
+export type ScriptContactPoint2D = Readonly<{
+  selfEntity: Readonly<EntityId>;
+  selfSlot: ScriptColliderSlot2D;
+  otherEntity: Readonly<EntityId>;
+  otherSlot: ScriptColliderSlot2D;
+  point: Readonly<ScriptVec2>;
+  normal: Readonly<ScriptVec2>;
+  separation: number;
+}>;
+
+export type ScriptCapsuleOverlapHit2D = Readonly<{
+  entity: Readonly<EntityId>;
+  slot: ScriptColliderSlot2D;
+  isSensor: boolean;
+}>;
+
 export interface ScriptRayOptions3D {
   /** Unsigned 32-bit target-layer mask. Defaults to 0xffffffff. */
   layerMask?: number;
@@ -259,6 +291,7 @@ export type VirtualListScrollAlign = "nearest" | "start" | "center" | "end";
 export type VirtualRowValue = boolean | number | string | readonly [number, number, number, number]
   | Readonly<{ guid?: string | null; path: string; sliceId: number }>;
 export type VirtualRowItem = string | Readonly<{ key: string; interactable?: boolean; fields?: Readonly<Record<string, VirtualRowValue>> }>;
+export type CanvasScrollPosition = readonly [x: number, y: number];
 export type VirtualRowSnapshot = Readonly<{ rowEntity: EntityId; key: string; index: number; generation: number }>;
 export type VirtualRowIdentity = VirtualRowSnapshot & Readonly<{ listEntity: EntityId }>;
 export type VirtualRowBind = VirtualRowSnapshot & Readonly<{ interactable: boolean; fields: Readonly<Record<string, VirtualRowValue>> }>;
@@ -270,6 +303,16 @@ export type CanvasRaycastHit = Readonly<{ entity: EntityId; canvas: EntityId; in
 export type CanvasLayoutRect = readonly [minX: number, minY: number, width: number, height: number];
 export type CanvasLayoutRects = Readonly<{ local: CanvasLayoutRect; parent: CanvasLayoutRect }>;
 export type CanvasLayoutFlushResult = "fresh" | "unchanged" | "unavailable" | "reentrant" | "failed";
+export type ParticleEmitResult2D = "NoOp" | "Unavailable" | "TargetMissing" | "UnsupportedBackend" | "Inactive" | "QueueFull" | "Queued";
+
+export interface ParticleState2D {
+  particleCount: number;
+  isPlaying: boolean;
+  isPaused: boolean;
+}
+
+declare const scriptColliderRef2DBrand: unique symbol;
+export type ScriptColliderRef2D = { readonly [scriptColliderRef2DBrand]: true };
 
 export interface ScriptHostApi {
   resizeRenderTexture(rt: string | ScriptAssetRef | EntityId, width: number, height: number): void;
@@ -295,6 +338,8 @@ export interface ScriptHostApi {
   forceUpdateCanvases(): CanvasLayoutFlushResult;
   /** Return the last published Game Canvas hits, front to back, at a physical window pixel. */
   raycastCanvasAll(screenPoint: readonly [number, number]): readonly CanvasRaycastHit[];
+  getScrollRectNormalizedPosition(target: EntityId): CanvasScrollPosition | null;
+  setScrollRectNormalizedPosition(target: EntityId, x: number, y: number): boolean;
   /** Read the target's pivot-local and parent-local layout rectangles in Y-up Canvas units. */
   getCanvasLayoutRect(target: EntityId): CanvasLayoutRects | null;
   /** Convert a physical Game-view point to the target pivot's Y-up layout coordinates. */
@@ -302,7 +347,19 @@ export interface ScriptHostApi {
   /** Test the target's layout rectangle at a physical Game-view point. */
   rectangleContainsScreenPoint(target: EntityId, screenPoint: readonly [number, number]): boolean;
   boxCast2D(origin: Readonly<ScriptVec2>, size: Readonly<ScriptVec2>, angleDegrees: number, direction: Readonly<ScriptVec2>, maxDistance: number, options?: ScriptBoxCastOptions2D): ScriptBoxCastHit2D | null;
+  /** Full width and height, counterclockwise degrees. Returns ordered hits from the current physics snapshot. */
+  overlapCapsule2D(center: Readonly<ScriptVec2>, size: Readonly<ScriptVec2>, axis: CapsuleAxis2D, angleDegrees: number, options?: ScriptCapsuleOverlapOptions2D): readonly ScriptCapsuleOverlapHit2D[];
+  /** Read solid contact points from the latest completed fixed step. */
+  getContacts2D(entity: EntityId, options?: ScriptContactQuery2D): readonly ScriptContactPoint2D[];
   capsuleCast2D(origin: Readonly<ScriptVec2>, size: Readonly<ScriptVec2>, axis: CapsuleAxis2D, angleDegrees: number, direction: Readonly<ScriptVec2>, maxDistance: number, options?: ScriptBoxCastOptions2D): ScriptBoxCastHit2D | null;
+  /** Native host. Returns a reference to the entity's published Single collider. */
+  colliderDistanceRef2D(entity: EntityId): ScriptColliderDistanceRef2D | null;
+  /** Native host. A positive distance is separation and a negative distance is penetration. */
+  colliderDistance2D(a: ScriptColliderDistanceRef2D | null, b: ScriptColliderDistanceRef2D | null): ScriptColliderDistance2D;
+  /** Native runtime. Returns entities in published physics hierarchy order. */
+  overlapPoint2D(point: Readonly<ScriptVec2>, options?: ScriptBoxCastOptions2D): ReadonlyArray<Readonly<EntityId>>;
+  getColliderRef2D(entity: Readonly<EntityId>): ScriptColliderRef2D | null;
+  ignoreCollision2D(a: ScriptColliderRef2D, b: ScriptColliderRef2D, ignore?: boolean): boolean;
   findPath3D(start: ScriptVec3, goal: ScriptVec3, options?: ScriptNavQueryOptions3D): ScriptNavPathResult3D;
   getAgentStatus(target?: EntityId | null): ScriptAgentStatus3D | null;
   setDestination(target: EntityId | null, goal: ScriptVec3, options?: ScriptNavQueryOptions3D): void;
@@ -312,6 +369,10 @@ export interface ScriptHostApi {
   setCollisionMask3D(target: EntityId | null, mask: number): void;
   getInput(): ScriptInputSample;
   getBodyVelocity2D(target?: EntityId | null): ScriptVec2 | null;
+  getBodyPointVelocity2D(worldPoint: readonly [number, number]): ScriptVec2 | null;
+  getBodyPointVelocity2D(target: EntityId | null, worldPoint: readonly [number, number]): ScriptVec2 | null;
+  getBodyRelativePointVelocity2D(localPoint: readonly [number, number]): ScriptVec2 | null;
+  getBodyRelativePointVelocity2D(target: EntityId | null, localPoint: readonly [number, number]): ScriptVec2 | null;
   getFixedJoint2D(target?: EntityId | null): ScriptFixedJoint2D | null;
   getHingeJoint2D(target?: EntityId | null): ScriptHingeJoint2D | null;
   getFixedJoint3D(target?: EntityId | null): ScriptFixedJoint3D | null;
@@ -441,7 +502,18 @@ export interface AnimationEventContext {
   readonly playerEntityId: EntityId;
 }
 export type AnimationEventHandler = (param: AnimationEventParam, eventCtx: AnimationEventContext, ctx: ScriptContext) => void;
+export interface ScriptGlobalHostApi extends ScriptHostApi {
+  /** Queue a count on an explicit target for the next eligible fixed step. */
+  emitParticles2D(target: EntityId, count: number): ParticleEmitResult2D;
+  /** Read a copy of the latest CPU particle state in the current Play session. */
+  getParticleState2D(target: EntityId): ParticleState2D | null;
+}
+
 export interface ScriptContext extends ScriptHostApi {
+  /** Read the committed zero-based position in the Canvas target's direct sibling group. */
+  getSiblingIndex(target: EntityId | null): number | null;
+  /** Queue a move for a Canvas descendant. The index must be a safe integer and is clamped on commit. */
+  setSiblingIndex(target: EntityId | null, index: number): boolean;
   setDestination(goal: ScriptVec3, options?: ScriptNavQueryOptions3D): void;
   setDestination(target: EntityId | null, goal: ScriptVec3, options?: ScriptNavQueryOptions3D): void;
   getImageFill(target?: EntityId | null): ScriptImageFill | null;
@@ -544,9 +616,9 @@ export type BehaviourModule<F extends Record<string, ScriptFieldSchema> = Record
   onDestroy?(ctx: ScriptContext): void;
 } & ThisType<{[K in keyof F]: ScriptFieldTypes[F[K]["type"]]} & Record<string, unknown>>;
 declare global {
-  const ME: ScriptHostApi;
+  const ME: ScriptGlobalHostApi;
   const Localization: ScriptLocalization;
-  const me: ScriptHostApi;
+  const me: ScriptGlobalHostApi;
 }
 
 export type CanvasDragPhase = "BeginDrag" | "Drag" | "EndDrag" | "DragCancel" | "DropEnter" | "DropOver" | "DropExit" | "Drop";

@@ -18,6 +18,7 @@ const PATH: &str = "canvas_raycast_replay.js";
 const BEHAVIOR: &str = include_str!("canvas_raycast_replay.js");
 const P: [f32; 2] = [84.0, 90.0];
 const R: [f32; 4] = [40.0, 30.0, 100.0, 60.0];
+const DPI_SCALE: f32 = 2.0;
 
 struct Source;
 
@@ -60,23 +61,23 @@ impl Replay {
             let lines = text.lines().count();
             Ok(Some(ShapedTextMetrics { width: 16.0, height: lines as f32 * 12.0, line_height: 12.0, line_count: lines, ..Default::default() }))
         }));
-        let viewport = CanvasViewport { window_slot: UiRect { x: 24.0, y: 40.0, width: 320.0, height: 200.0 }, target_size: [640, 400], dpi_scale: 2.0 };
+        let viewport = CanvasViewport { window_slot: UiRect { x: 24.0, y: 40.0, width: 320.0, height: 200.0 }, target_size: [640, 400], dpi_scale: DPI_SCALE };
         let mut runtime = CanvasRuntime::default();
         runtime.canvas_event_trigger_trace_step("CRA", 0);
         Self { world, runtime, view: CanvasView::new(id, viewport, None), runner, layouts }
     }
 
     fn publish(&mut self, layout: &impl Fn(&mut World, &mut CanvasRuntime, CanvasView)) {
-        self.runtime.prepare_script_game_view(&mut self.world, self.view);
+        self.runtime.prepare_script_view(&mut self.world, self.view, None);
         layout(&mut self.world, &mut self.runtime, self.view);
     }
 
     fn check(&mut self, point: [f32; 2], expected: &[(Entity, Entity, bool)]) {
         let hits = self.world.get_resource::<ScriptCanvasCoordinates>().unwrap().raycast_all(point);
         let expected: Vec<_> = expected.iter().map(|&(entity, canvas, interactable)| CanvasRaycastHit { entity, canvas, interactable }).collect();
-        assert_eq!(hits, expected);
+        assert_eq!(hits, expected, "Canvas raycast stack at {point:?}");
         let raw = self.runtime.frame().hit_test_detail(point).map(|hit| CanvasRaycastHit { entity: hit.entity, canvas: hit.canvas, interactable: hit.interactable });
-        assert_eq!(raw.as_ref(), expected.first());
+        assert_eq!(raw.as_ref(), expected.first(), "Raw Canvas pointer hit at {point:?}");
     }
 
     fn phase(&mut self, phase: u32) {
@@ -113,8 +114,9 @@ fn rect([x, y, w, h]: [f32; 4]) -> RectTransform {
 }
 
 fn root(world: &mut World, name: &str, canvas: UiCanvas) -> Entity {
+    // ConstantPixelSize multiplies the authored scale by DPR. Keep one layout unit per slot pixel.
     world.spawn((SceneName(name.into()), UiCanvas { pixel_perfect: false, ..canvas },
-        CanvasScaler { scale_mode: CanvasScaleMode::ConstantPixelSize, scale_factor: 1.0, ..Default::default() })).id()
+        CanvasScaler { scale_mode: CanvasScaleMode::ConstantPixelSize, scale_factor: 1.0 / DPI_SCALE, ..Default::default() })).id()
 }
 
 fn node(world: &mut World, parent: Entity, name: &str, bounds: [f32; 4], index: u32) -> Entity {
@@ -163,6 +165,8 @@ pub fn verify_canvas_raycast_all(id: u64, layout: impl Fn(&mut World, &mut Canva
     let m = image(world, mask, "M", [0.0, 0.0, 100.0, 60.0], 0);
     let scroll = node(world, canvas, "Scroll", R, 2);
     let viewport = node(world, scroll, "Viewport", [0.0, 0.0, 20.0, 60.0], 0);
+    // Match the default Scroll View, whose viewport mask clips its content.
+    world.entity_mut(viewport).insert(RectMask2D::default());
     let content = node(world, viewport, "Content", [0.0, 0.0, 100.0, 60.0], 0);
     let h = image(world, content, "H", [0.0, 0.0, 100.0, 60.0], 0);
     world.entity_mut(scroll).insert(ScrollRect { viewport: RuntimeCanvasEntityBinding::bind(viewport), content: RuntimeCanvasEntityBinding::bind(content), ..Default::default() });
@@ -232,7 +236,7 @@ fn replay_publication(mut r: Replay, layout: &impl Fn(&mut World, &mut CanvasRun
     layout(&mut r.world, &mut r.runtime, original);
     check(&mut r, 55);
     r.view = original;
-    r.runtime.prepare_script_game_view(&mut r.world, r.view);
+    r.runtime.prepare_script_view(&mut r.world, r.view, None);
     check(&mut r, 53);
     let mut offscreen = CanvasRuntime::default();
     offscreen.layout_frame(&mut r.world, CanvasView { id: 0, ..original });
@@ -244,7 +248,7 @@ fn replay_publication(mut r: Replay, layout: &impl Fn(&mut World, &mut CanvasRun
 
     // A delayed layout for the old view identity also cannot restore the publication.
     r.view.id += 4;
-    r.runtime.prepare_script_game_view(&mut r.world, r.view);
+    r.runtime.prepare_script_view(&mut r.world, r.view, None);
     layout(&mut r.world, &mut r.runtime, original);
     check(&mut r, 55);
     r.publish(layout);
@@ -268,7 +272,6 @@ fn replay_flush(mut r: Replay, layout: &impl Fn(&mut World, &mut CanvasRuntime, 
     let t = image(&mut r.world, canvas, "T", [40.0, 30.0, 100.0, 12.0], 1);
     r.world.entity_mut(t).insert((UiText { text: "one".into(), raycast_target: false, ..Default::default() },
         ContentSizeFitter { vertical_fit: ContentFitMode::PreferredSize, ..Default::default() }));
-    r.runtime.prepare_script_view(&mut r.world, r.view, None);
     r.publish(layout);
     assert_eq!(r.runtime.frame().node(t).unwrap().local_rect.size().y, 12.0);
     r.check(P, &[(l, canvas, false)]);
@@ -338,10 +341,10 @@ fn replay_generation(mut r: Replay, layout: &impl Fn(&mut World, &mut CanvasRunt
     r.publish(layout);
     r.check(P, &[(a, canvas, false), (l, canvas, false)]);
     r.phase(100);
-    assert!(r.world.despawn(a));
-    let b = image(&mut r.world, canvas, "B", R, 1);
-    assert_eq!(a.index_u32(), b.index_u32());
-    assert_ne!(a, b);
+    let b = r.world.despawn_no_free(a).unwrap();
+    r.world.spawn_at(b, (ParentEntity(canvas), SceneName("B".into()), rect(R), SiblingIndex(1), UiImage::default())).unwrap();
+    assert_eq!(a.index(), b.index());
+    assert_ne!(a.generation(), b.generation());
     r.check(P, &[(a, canvas, false), (l, canvas, false)]);
     r.phase(101);
     r.publish(layout);

@@ -62,6 +62,7 @@ mod sprite_swap;
 mod focus_nav;
 mod drag_drop;
 mod event_trigger;
+mod sibling_order;
 mod legacy_composite;
 mod modes;
 mod physics;
@@ -84,6 +85,7 @@ pub(crate) fn run_if_requested(args: &[String]) -> bool {
     }
     if raw_image::dispatch(args) { return true; }
     if event_trigger::dispatch(args) { return true; }
+    if sibling_order::dispatch(args) { return true; }
     if drag_drop::dispatch(args) { return true; }
     if skinning_2d_swap::dispatch(args) { return true; }
     if let Some(index) = args.iter().position(|arg| arg == scrollbar_authoring::FLAG) {

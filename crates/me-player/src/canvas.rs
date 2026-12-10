@@ -424,10 +424,7 @@ impl PlayerCanvas {
     fn prepare_script_layout(&self, app: &mut App) {
         let (view, plan) = self.screen_view(app);
         let screen = plan.as_ref().map(|screen| screen.canvas_plan());
-        app.world.resource_scope(|world, mut canvas: Mut<CanvasRuntime>| {
-            canvas.prepare_script_game_view(world, view);
-            canvas.prepare_script_view(world, view, screen);
-        });
+        app.world.resource_scope(|world, mut canvas: Mut<CanvasRuntime>| canvas.prepare_script_view(world, view, screen));
     }
 
     fn screen_view(&self, app: &mut App) -> (CanvasView, Option<Arc<CanvasScreenPresentation>>) {
@@ -443,7 +440,6 @@ impl PlayerCanvas {
         let script_plan = plan.as_ref().map(|screen| screen.canvas_plan());
         app.world.insert_resource(PlayerScreenPlan(plan));
         app.world.resource_scope(|world, mut canvas: Mut<CanvasRuntime>| {
-            canvas.prepare_script_game_view(world, view);
             canvas.prepare_script_view(world, view, script_plan);
             layout_canvas(world, &mut canvas, view);
             canvas.take_content_fit_diagnostics();

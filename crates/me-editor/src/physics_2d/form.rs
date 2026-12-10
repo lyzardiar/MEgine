@@ -24,17 +24,18 @@ impl Form<'_> {
     pub(super) fn message(&self, tree: &mut UiTree, parent: UiNodeId, id: &str, text: &str, color: [f32; 4]) {
         let padding = tree.get(parent).and_then(|node| node.style.pad).map_or(0.0, |[left, _, right, _]| left + right);
         let width = self.width - (padding + 2.0).max(22.0);
+        let line_id = |index| if index == 0 && id.starts_with("P2Relative") { id.to_owned() } else { format!("{id}::{index}") };
         let mut line = String::new();
         let mut index = 0;
         for word in text.split_whitespace() {
             let next = if line.is_empty() { word.into() } else { format!("{line} {word}") };
             if !line.is_empty() && kit::measure(&next, 11.0, FontKind::Sans) > width {
-                label(tree, parent, &format!("{id}::{index}"), &line, color);
+                label(tree, parent, &line_id(index), &line, color);
                 index += 1;
                 line = word.into();
             } else { line = next; }
         }
-        label(tree, parent, &format!("{id}::{index}"), &line, color);
+        label(tree, parent, &line_id(index), &line, color);
     }
 
     pub(super) fn section(&self, tree: &mut UiTree, parent: UiNodeId, id: &str) -> UiNodeId {
@@ -76,21 +77,31 @@ impl Form<'_> {
     }
 
     pub(super) fn number(&self, tree: &mut UiTree, parent: UiNodeId, field: Field, title: &str) {
-        let data = if let Field::Joint(kind, number) = field && self.state.is_playing {
+        let data = if let Field::Relative(number) = field && self.state.is_playing {
+            self.entity.and_then(|entity| super::relative::authored_joint(self.state, &self.app.world, entity)).map(|joint| (number.values(joint), false))
+        } else if let Field::Joint(kind, number) = field && self.state.is_playing {
             self.entity.and_then(|entity| number.read(&self.app.world, entity, kind, true))
         } else { field.read(&self.app.world, self.entity) };
         let Some((values, allowed)) = data else { return };
         let editable = allowed && (!self.state.is_playing || field == Field::SurfaceSpeed);
         let group = if matches!(field, Field::Joint(..)) { format!("{}::row", field.key(0)) } else { format!("P2{}Row", field.name()) };
+        let relative = matches!(field, Field::Relative(_));
         let constant_force = field.is_constant_force();
         let (row, input_width) = if constant_force { self.constant_force_row(tree, parent, &group, title) }
+            else if relative { (super::relative_form::row(tree, self, parent, &group, title), 0.0) }
             else { (self.row(tree, parent, &group, title), 0.0) };
         let draft = self.state.physics_ui.draft.as_ref().filter(|d| d.field == field && d.entity == self.entity);
         for (axis, value) in values.into_iter().enumerate().take(field.count()) {
             let mut row = row;
-            if axis == 1 && self.width < 220.0 && !constant_force {
+            if axis == 1 && !constant_force && self.width < if relative { 280.0 } else { 220.0 } {
                 row = kit::row(tree, if matches!(field, Field::Joint(..)) { format!("{group}::Y") } else { format!("{group}Y") }, 24.0, 5.0, [0.0; 2]);
                 tree.add_child(parent, row);
+            }
+            if relative && field.count() == 2 && self.width >= 280.0 {
+                let pair = kit::row(tree, format!("{group}::pair{axis}"), 24.0, 4.0, [0.0; 2]);
+                tree.set_style(pair, UiStyle { width: Some(0.0), flex_grow: 1.0, ..tree.get(pair).unwrap().style });
+                tree.add_child(row, pair);
+                row = pair;
             }
             if field.count() == 2 && !constant_force {
                 let axis = kit::text(tree, format!("{group}::axis{axis}"), ["X", "Y"][axis], 11.0, pk::MUTED, FontKind::Sans, Some(12.0));
@@ -108,9 +119,9 @@ impl Form<'_> {
                 || (matches!(field, Field::Extents | Field::Radius | Field::HalfLength | Field::Joint(..)) && field.validate(&value.to_string()).is_err());
             let style = tree.get(button).unwrap().style;
             let composite = matches!(field, Field::CompositeFriction | Field::CompositeRestitution);
-            let read_only = !editable && (constant_force || composite || matches!(field, Field::AreaDirection | Field::AreaForce));
-            if focused || invalid || read_only || constant_force {
-                tree.set_style(button, UiStyle { border_color: if invalid { pk::ERR } else if focused { pk::PINK } else { style.border_color }, hit_test_transparent: read_only, clip_children: constant_force || style.clip_children, ..style });
+            let read_only = !editable && (relative || constant_force || composite || matches!(field, Field::AreaDirection | Field::AreaForce));
+            if focused || invalid || read_only || relative || constant_force {
+                tree.set_style(button, UiStyle { border_color: if invalid { pk::ERR } else if focused { pk::PINK } else { style.border_color }, hit_test_transparent: read_only, clip_children: relative || constant_force || style.clip_children, ..style });
             }
             if constant_force && field.count() == 2 {
                 let axis = kit::text(tree, format!("{group}::axis{axis}"), ["X", "Y"][axis], 11.0, pk::MUTED, FontKind::Sans, Some(10.0));
@@ -133,8 +144,11 @@ impl Form<'_> {
             tree.add_child(row, button);
         }
         if let Some((axis, error)) = draft.and_then(|d| d.error) {
-            let error = if constant_force && field.count() == 2 { format!("{}: {error}", ["X", "Y"][axis]) } else { error.into() };
+            let error = if (relative || constant_force) && field.count() == 2 { format!("{} · {error}", ["X", "Y"][axis]) } else { error.into() };
             self.message(tree, parent, &format!("{group}Error"), &error, pk::ERR);
+        } else if let Field::Relative(number) = field
+            && let Some((_, _, text, invalid)) = self.state.physics_ui.relative_number_feedback.as_ref().filter(|(entity, n, _, _)| Some(*entity) == self.entity && *n == number) {
+            self.message(tree, parent, &format!("{group}Feedback"), text, if *invalid { pk::ERR } else { pk::MUTED });
         } else if let Some(effective) = fallback(field, values) {
             self.message(tree, parent, &format!("{group}Fallback"), &format!("Runtime uses {effective} · enter a valid value to repair"), pk::MUTED);
         }
@@ -159,7 +173,7 @@ impl Form<'_> {
     pub(super) fn toggle(&self, tree: &mut UiTree, parent: UiNodeId, id: &str, title: &str, value: bool, allowed: bool) {
         let enabled = allowed && !self.state.is_playing;
         let control = if enabled { id.to_owned() } else { format!("{id}::readonly") };
-        let joint = super::joints::is_joint_control(id);
+        let joint = super::joints::is_joint_control(id) || super::relative::is_control(id);
         let row_id = if joint { control.clone() } else { format!("{id}Row") };
         let row = kit::row(tree, row_id, 22.0, 7.0, [0.0; 2]);
         if joint { tree.get_mut(row).unwrap().kind = WidgetKind::Button { label: String::new(), hovered: false, pressed: false }; }
@@ -225,6 +239,7 @@ pub(crate) fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState,
     if let Some(co) = app.world.get::<Collider2D>(entity) { build_collider(tree, &form, parent, entity, co, body); }
     super::composite_form::build(tree, &form, parent, entity);
     super::joints_form::build(tree, &form, parent, entity);
+    super::relative_form::build(tree, &form, parent, entity);
     super::area_force::build(tree, &form, parent, entity);
     super::surface_effector::build(tree, &form, parent, entity);
 }

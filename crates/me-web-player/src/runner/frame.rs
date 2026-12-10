@@ -71,7 +71,9 @@ impl GameFrame {
         }
         prepare_script_view(&mut app, viewport, max_texture_side);
         let options = me_script::ScriptSessionOptions::web_player(loader, script_entry.clone()).with_adapter(SceneScriptHost);
+        me_vfx::begin_particle_script_emit_session_2d(&mut app.world);
         me_script::begin_play_session(&mut app.world, options).map_err(|error| {
+            me_vfx::reset_particle_simulation_2d(&mut app.world);
             let mut failure = BootFailure::new("ScriptInitFailed", "scene_restore", error.to_string());
             failure.detail["script_entry"] = serde_json::json!(script_entry);
             failure
@@ -82,10 +84,18 @@ impl GameFrame {
         me_scene::camera_follow_2d::begin_play_camera_follow_2d(&mut app.world);
         me_physics::sync_bodies_and_colliders_2d(&mut app.world);
         me_vfx::initialize_particle_simulation_2d(&mut app.world)
-            .map_err(|error| BootFailure::new("SceneLoadFailed", "scene_restore", error.to_string()))?;
+            .map_err(|error| {
+                me_vfx::reset_particle_simulation_2d(&mut app.world);
+                BootFailure::new("SceneLoadFailed", "scene_restore", error.to_string())
+            })?;
 
         Ok(Self { app, font_epoch, mounted_fonts, fonts, settings, renderer, sprites, atlas, primitives: Vec::new(), gpu,
             render_textures: Default::default(), render_texture_index })
+    }
+
+    pub fn stop(&mut self) {
+        me_vfx::reset_particle_simulation_2d(&mut self.app.world);
+        me_script::end_play_session(&mut self.app.world);
     }
 
     pub fn refresh(&mut self, size: [u32; 2], dpr: f32, steps: u32) {
@@ -156,10 +166,7 @@ fn configure_view(app: &mut App, size: [u32; 2], max_texture_side: u32) {
 
 fn prepare_script_view(app: &mut App, viewport: CanvasViewport, max_texture_side: u32) {
     let view = CanvasView::from_extracted(1, viewport, app.world.resource::<ExtractedScene>(), max_texture_side);
-    app.world.resource_scope(|world, mut canvas: me_ecs::Mut<CanvasRuntime>| {
-        canvas.prepare_script_game_view(world, view);
-        canvas.prepare_script_view(world, view, None);
-    });
+    app.world.resource_scope(|world, mut canvas: me_ecs::Mut<CanvasRuntime>| canvas.prepare_script_view(world, view, None));
 }
 
 fn read_font_settings(vfs: &Vfs) -> Result<ProjectFontSettings, BootFailure> {

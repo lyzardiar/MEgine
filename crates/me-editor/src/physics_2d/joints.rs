@@ -228,7 +228,11 @@ pub(super) fn bind(state: &mut EditorState, app: &mut App, owner: Entity, kind: 
     edit_components(state, app, owner, "Bind Connected Body 2D", [joint.edit()]);
 }
 
-pub(crate) fn drop_entity(state: &mut EditorState, app: &mut App, hit: &str, entity: Entity) -> bool {
+pub(crate) fn drop_entity(state: &mut EditorState, app: &mut App, hit: &str, entity: Entity, id: u64) -> bool {
+    if hit == super::relative::PICK {
+        if let Some(owner) = state.inspected_entity() { super::relative::bind(state, app, owner, Some((entity, id))); }
+        return true;
+    }
     let Some(kind) = body_slot(hit) else { return false; };
     if let Some(owner) = state.inspected_entity() { bind(state, app, owner, kind, Some(entity)); }
     true

@@ -563,10 +563,7 @@ pub(crate) fn sync_game_view(app: &mut App, state: &EditorState, slot: UiRect) -
         } else { [0; 2] };
         let view = CanvasView::new(2, CanvasViewport { window_slot: slot, target_size, dpi_scale: metrics.dpi_scale }, None);
         if state.is_playing {
-            app.world.resource_scope(|world, mut canvas: me_ecs::Mut<CanvasRuntime>| {
-                canvas.prepare_script_game_view(world, view);
-                canvas.prepare_script_view(world, view, None);
-            });
+            app.world.resource_scope(|world, mut canvas: me_ecs::Mut<CanvasRuntime>| canvas.prepare_script_view(world, view, None));
         }
         return (None, view);
     };
@@ -614,10 +611,7 @@ pub(crate) fn sync_game_view(app: &mut App, state: &EditorState, slot: UiRect) -
     let view = CanvasView::from_extracted(2, viewport, &scene, metrics.texture_limit);
     if state.is_playing {
         let script_plan = plan.as_ref().map(|screen| screen.canvas_plan());
-        app.world.resource_scope(|world, mut canvas: me_ecs::Mut<CanvasRuntime>| {
-            canvas.prepare_script_game_view(world, view);
-            canvas.prepare_script_view(world, view, script_plan);
-        });
+        app.world.resource_scope(|world, mut canvas: me_ecs::Mut<CanvasRuntime>| canvas.prepare_script_view(world, view, script_plan));
     }
     app.world.insert_resource(GameScreenPlan(plan));
     (valid_game_slot(viewport).map(|_| (scene, w, h)), view)
