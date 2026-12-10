@@ -86,7 +86,7 @@ mod image_linear_gradient_tests;
 mod joints_2d_tests;
 pub use joints_2d::{SerializedFixedJoint2D, SerializedHingeJoint2D};
 pub(crate) mod relative_joint_2d;
-pub use relative_joint_2d::{SerializedRelativeBodyBinding2D, SerializedRelativeJoint2D};
+pub use relative_joint_2d::{RelativeJointNumericField, SerializedRelativeBodyBinding2D, SerializedRelativeJoint2D};
 pub(crate) use joints_2d::JointComponents;
 pub use joints_3d::{SerializedFixedJoint3D, SerializedHingeJoint3D};
 pub(crate) use joints_3d::JointComponents3D;
@@ -109,7 +109,7 @@ pub use sprite_skin_2d::SerializedSpriteSkin2D;
 pub(crate) use spawn::spawn_prepared_records;
 pub(crate) use spawn::{spawn_record, spawn_records};
 pub(crate) use upgrade::scene_for_save;
-use upgrade::upgrade_scene;
+use upgrade::upgrade_scene_with_diagnostics;
 #[cfg(test)]
 mod canvas_group_tests;
 #[cfg(test)]
@@ -123,7 +123,7 @@ mod canvas_inline_sprites_tests;
 #[cfg(test)]
 mod tilemap_tests;
 pub(crate) use binary::{SCENE_BIN_MAGIC, decode_scene_bin};
-pub use binary::{encode_scene_bin, load_scene_bin, save_scene_bin};
+pub use binary::{encode_scene_bin, load_scene_bin, load_scene_bin_with_diagnostics, save_scene_bin};
 #[cfg(test)]
 mod control_tests;
 #[cfg(test)]
@@ -494,6 +494,12 @@ pub struct SceneAsset {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub audio_startup_snapshot: Option<me_project::audio_mixer::MixerSnapshotId>,
     pub entities: Vec<EntityRecord>,
+}
+
+/// Diagnostics for one archive read, keyed by the authored entity ID.
+#[derive(Default)]
+pub struct SceneLoadDiagnostics {
+    pub relative_joint_normalization: HashMap<u64, Vec<RelativeJointNumericField>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -886,9 +892,19 @@ pub fn save_scene_ron(path: &Path, scene: &SceneAsset) -> Result<(), SceneFormat
 }
 
 pub fn load_scene_ron(path: &Path) -> Result<SceneAsset, SceneFormatError> {
-    decode_scene_ron(&std::fs::read_to_string(path)?).map(|scene| crate::render_texture_binding::backfill_for_load(path, scene))
+    load_scene_ron_with_diagnostics(path).map(|(scene, _)| scene)
+}
+
+pub fn load_scene_ron_with_diagnostics(path: &Path) -> Result<(SceneAsset, SceneLoadDiagnostics), SceneFormatError> {
+    let mut diagnostics = SceneLoadDiagnostics::default();
+    let scene = decode_scene_ron_with_diagnostics(&std::fs::read_to_string(path)?, &mut diagnostics)?;
+    Ok((crate::render_texture_binding::backfill_for_load(path, scene), diagnostics))
 }
 
 pub(crate) fn decode_scene_ron(text: &str) -> Result<SceneAsset, SceneFormatError> {
-    upgrade_scene(ron::from_str(text)?)
+    decode_scene_ron_with_diagnostics(text, &mut SceneLoadDiagnostics::default())
+}
+
+fn decode_scene_ron_with_diagnostics(text: &str, diagnostics: &mut SceneLoadDiagnostics) -> Result<SceneAsset, SceneFormatError> {
+    upgrade_scene_with_diagnostics(ron::from_str(text)?, diagnostics)
 }
