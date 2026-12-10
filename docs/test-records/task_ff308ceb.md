@@ -24,6 +24,7 @@
 | `cargo test -p me-script --lib -q ic2_quickjs_host_dispatch` | 原实现回执 1 通过，0 失败，退出码 0。 |
 | `cargo test -p me-scene --lib -q ic2_quickjs` | 首轮退出码 101，`physics_3d.rs` 重复导入 `ScriptHostAdapter`。合入 `a71c3af` 后重跑退出码 101，报 E0407、E0433、E0599。任务源码包含报错所指的 `ScriptHostAdapter` 方法和 `ColliderRef2D`，需刷新本工作树源码时间戳后重跑。两轮均执行 0 个用例。 |
 | `cargo test --locked --offline -p me-scene --lib -q ic2_quickjs` | 刷新 `me-physics`、`me-script` 和 `me-scene` 的 `src/lib.rs` 时间戳后完成编译。首轮 0 通过，1 失败，退出码 101，S1 两个 `Enter` 顺序与夹具预期相反。补充 `HierarchyOrder` 后复测 1 通过，0 失败，退出码 0，覆盖 Editor／Player 内存会话与同帧双子步／零步帧四条路径。 |
+| `cargo check --locked --offline -p me-script --target wasm32-unknown-unknown --message-format=short` | 在合入提交 `2b8fda3` 上通过，退出码 0。保留上游未使用项和 `fetch_update` 弃用警告。 |
 | `cargo check -p me-web-player --target wasm32-unknown-unknown --message-format=short` | 原实现回执退出码 1。WASM 目标完成 `me-physics` 和 `me-script` 类型检查，随后在 `me-scene` 归档编译失败。本轮待批次重跑。 |
 
 ## 逐步断言范围
