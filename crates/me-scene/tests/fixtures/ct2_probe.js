@@ -2,13 +2,13 @@ let fixed = 0;
 let saved, retired, previousContext;
 let replayPair = false;
 
-function expectEmpty(result) {
+export function expectEmpty(result) {
     if (!Array.isArray(result) || result.length !== 0 || !Object.isFrozen(result)) throw Error("CT2 expected frozen empty array");
 }
 
 function sameEntity(a, b) { return a.lo === b.lo && a.hi === b.hi; }
 
-function expectCircle(result, own, other, nx) {
+export function expectCircle(result, own, other, nx) {
     if (result.length !== 1) throw Error("CT2 expected one circle contact");
     const hit = result[0];
     if (!sameEntity(hit.selfEntity, own) || !sameEntity(hit.otherEntity, other) || hit.selfSlot.kind !== "single" || hit.otherSlot.kind !== "single" ||

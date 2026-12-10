@@ -38,6 +38,22 @@ pub(super) fn install(player: &Rc<RefCell<Runner>>) -> Result<(), JsValue> {
     define(window.as_ref(), CAPTURE_PNG, &png.into_js_value())?;
     define(window.as_ref(), ADVANCE, &advance.into_js_value())?;
     define(window.as_ref(), FIRST_FRAME, &freeze(&js(&player.borrow().report["canvas_font_first_frame"])))?;
+    if player.borrow().options.physics_read_replay {
+        let weak = Rc::downgrade(player);
+        let mut ran = false;
+        let replay = Closure::<dyn FnMut() -> Result<JsValue, JsValue>>::new(move || {
+            let player = weak.upgrade().ok_or_else(not_running)?;
+            let mut player = player.try_borrow_mut().map_err(|_| JsValue::from_str("Player is rendering"))?;
+            if player.stopped || player.busy || std::mem::replace(&mut ran, true) {
+                return Err(JsValue::from_str("Physics read replay requires an idle, fresh player"));
+            }
+            let report = me_scene::physics_read_2d_replay::run(&mut player.frame.app, "browser-web-player", |app, fixed| {
+                if fixed { app.tick_fixed_once(); } else { app.tick(0.0); }
+            });
+            Ok(freeze(&js(&report)))
+        });
+        define(window.as_ref(), "__MENGINE_PHYSICS_READ_2D_REPLAY__", &replay.into_js_value())?;
+    }
     if player.borrow().options.frames.is_none() { schedule(player)?; }
     Ok(())
 }

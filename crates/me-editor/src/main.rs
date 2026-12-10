@@ -87,6 +87,7 @@ mod headless_prefab_overrides;
 mod headless_particles_2d;
 mod headless_particles_2d_flipbook;
 mod headless_particles_2d_script_emit;
+mod headless_physics_read_2d;
 mod headless_particles_3d;
 mod particle_prefab;
 mod headless_platformer_sample;
@@ -738,6 +739,10 @@ fn main() {
         return;
     }
     if let Some(result) = headless_physics_queries_2d::run_if_requested(&args_os) {
+        if let Err(error) = result { eprintln!("{error}"); std::process::exit(1); }
+        return;
+    }
+    if let Some(result) = headless_physics_read_2d::run_if_requested(&args_os) {
         if let Err(error) = result { eprintln!("{error}"); std::process::exit(1); }
         return;
     }
