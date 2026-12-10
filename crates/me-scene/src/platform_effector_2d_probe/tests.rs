@@ -1,6 +1,6 @@
 use super::*;
 use crate::format::try_restore_scene_snapshot;
-use crate::{SceneAsset, capture_scene_snapshot, load_scene_bin, load_scene_ron, save_scene_bin, save_scene_ron};
+use crate::{SceneAsset, capture_scene_document, load_scene_bin, load_scene_ron, save_scene_bin, save_scene_ron};
 use me_app::{App, CorePlugin};
 use me_physics::PhysicsPlugin;
 use std::path::Path;
@@ -82,7 +82,7 @@ fn pe2_09_current_archive_roundtrip() {
         }
         let mut editor = SceneHost::new(scene.clone());
         let world = &mut editor.reset().unwrap().world;
-        let captured = capture_scene_snapshot(world, &scene.name);
+        let captured = capture_scene_document(world, &scene.name);
         let source = dir.join(format!("{}.mscene.ron", archive.name()));
         save_scene_ron(&source, &captured).unwrap();
         Archive::validate_source(archive, true, &std::fs::read(&source).unwrap()).unwrap();
