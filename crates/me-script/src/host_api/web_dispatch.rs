@@ -24,8 +24,17 @@ pub(crate) fn bridge(host: &HostBridge) -> Closure<HostCall> {
             return Ok(or_null(result.map(array)));
         }
         if op == FLUSH_LAYOUT {
-            return super::staging::flush_canvas_layout(&current, token, &raycast_scope, true).map(JsValue::from)
+            let flush = || super::staging::flush_canvas_layout(&current, token, &raycast_scope, true).map(JsValue::from)
                 .ok_or_else(|| type_error("script host API requires an active callback"));
+            #[cfg(feature = "canvas-layout-replay")]
+            {
+                use wasm_bindgen::JsCast;
+                let global = js_sys::global();
+                if let Ok(probe) = get(global.as_ref(), crate::canvas_layout_replay::PROBE_GLOBAL)?.dyn_into::<js_sys::Function>() {
+                    return crate::canvas_layout_replay::with_probe(|| probe.call0(&JsValue::UNDEFINED).map(|_| ()), flush);
+                }
+            }
+            return flush();
         }
         if matches!(op.as_str(), "getParticleState2D" | "emitParticles2D") {
             use super::particle_emit::{entity_reference, read_state, stage_emit, unsigned_integer};
