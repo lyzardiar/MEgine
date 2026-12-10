@@ -117,7 +117,7 @@ pub fn reset_physics_2d(world: &mut World, settings: PhysicsSettings2D) {
 }
 
 /// Register or refresh live bodies, collider bounds, and joints without advancing time or the solver.
-/// Call after startup scripts to seed the initial display poses. Runtime zero-step frames read
+/// Call before startup scripts to publish initial mass properties and after startup writes to seed display poses. Runtime zero-step frames read
 /// those committed poses without this synchronization. Explicit pose resets wait for a fixed step.
 pub fn sync_bodies_and_colliders_2d(world: &mut World) {
     synchronize_physics(world, None);
@@ -166,6 +166,7 @@ fn synchronize_physics(world: &mut World, dt: Option<f32>) {
         world.resource_mut::<PhysicsEvents2D>().append(events);
         physics.orders.retain(|entity, _| world.get_entity(*entity).is_ok());
         physics.publish_collider_distances();
+        physics.publish_body_mass_properties();
     });
 }
 

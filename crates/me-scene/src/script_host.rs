@@ -350,6 +350,13 @@ impl ScriptHostAdapter for SceneScriptHost {
         Some(ScriptBodyMotion2D { velocity, grounded: physics.body_grounded(entity) })
     }
 
+    fn get_body_mass_properties_2d(&self, world: &World, entity: Entity) -> Option<me_script::ScriptBodyMassProperties2D> {
+        world.get_entity(entity).ok()?;
+        let properties = world.get_resource::<PhysicsWorld2D>()?.body_mass_properties(entity)?;
+        Some(me_script::ScriptBodyMassProperties2D { mass: properties.mass, local_center_of_mass: properties.local_center_of_mass.to_array(),
+            world_center_of_mass: properties.world_center_of_mass.to_array(), inertia: properties.inertia })
+    }
+
     fn get_body_point_velocity_2d(&self, world: &World, entity: Entity, point: [f32; 2], local: bool) -> Option<[f32; 2]> {
         world.get_entity(entity).ok()?;
         let physics = world.get_resource::<PhysicsWorld2D>()?;
