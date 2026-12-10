@@ -54,6 +54,9 @@ pub(crate) fn bridge(host: &HostBridge) -> Closure<HostCall> {
                 ("worldCenterOfMass", array(properties.world_center_of_mass)), ("inertia", properties.inertia.into()),
             ]));
         }
+        if op == "getContacts2D" {
+            return crate::contacts_2d::web(&raycast_scope, &target, &value, &notify);
+        }
         if op == "getColliderRef2D" {
             let lo = number(&target)? as u32;
             let hi = number(&value)? as u32;

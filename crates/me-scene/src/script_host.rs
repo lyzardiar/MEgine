@@ -416,6 +416,24 @@ impl ScriptHostAdapter for SceneScriptHost {
         Some(me_script::ScriptBoxCastHit2D { entity: hit.entity, distance: hit.distance, center: hit.center.to_array(), normal: hit.normal.to_array(), is_sensor: hit.is_sensor })
     }
 
+    fn get_contacts_2d(&self, world: &World, entity: Entity, query: me_script::ScriptContactQuery2D) -> Vec<me_script::ScriptContactPoint2D> {
+        use me_physics::{ColliderSlot, ContactQuery2D, PhysicsWorld2D};
+        use me_script::{ScriptColliderSlot2D, ScriptContactPoint2D};
+        let Some(physics) = world.get_resource::<PhysicsWorld2D>() else { return Vec::new(); };
+        let self_slot = query.self_slot.map(|slot| match slot {
+            ScriptColliderSlot2D::Single => ColliderSlot::Single,
+            ScriptColliderSlot2D::Chunk(chunk) => ColliderSlot::Chunk(chunk),
+        });
+        let script_slot = |slot| match slot {
+            ColliderSlot::Single => ScriptColliderSlot2D::Single,
+            ColliderSlot::Chunk(chunk) => ScriptColliderSlot2D::Chunk(chunk),
+        };
+        physics.get_contacts(world, entity, ContactQuery2D { self_slot, other_entity: query.other_entity, layer_mask: query.layer_mask })
+            .into_iter().map(|hit| ScriptContactPoint2D { self_entity: hit.self_entity, self_slot: script_slot(hit.self_slot),
+                other_entity: hit.other_entity, other_slot: script_slot(hit.other_slot), point: hit.point.to_array(),
+                normal: hit.normal.to_array(), separation: hit.separation }).collect()
+    }
+
     fn overlap_capsule_2d(&self, world: &World, query: me_script::ScriptCapsuleOverlapQuery2D) -> Vec<me_script::ScriptCapsuleOverlapHit2D> {
         let Some(physics) = world.get_resource::<me_physics::PhysicsWorld2D>() else { return Vec::new(); };
         let axis = capsule_axis(query.axis);

@@ -78,6 +78,7 @@ pub use world2d::{BodyMassProperties2D, PhysicsBodySample2D, PhysicsContactSampl
 pub use composite2d_geometry::{CompositeBuildError2D, CompositeRing2D};
 pub use world2d::{CompositeIssue2D, CompositeMemberStatus2D, CompositeSnapshot2D};
 pub use world2d::{ColliderDistance2D, ColliderDistanceRef2D};
+pub use world2d::{ContactPoint2D, ContactQuery2D};
 pub use world2d::{EdgeColliderDiagnostic2D, EdgeColliderIssue2D};
 pub use world3d::{PhysicsWorld3D, reset_physics_3d, set_physics_settings_3d, sync_bodies_and_colliders_3d};
 

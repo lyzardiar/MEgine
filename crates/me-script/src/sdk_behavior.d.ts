@@ -161,6 +161,16 @@ export type ScriptColliderDistance2D = Readonly<{
 export type ScriptCapsuleOverlapOptions2D = ScriptBoxCastOptions2D;
 
 export type ScriptColliderSlot2D = Readonly<{ kind: "single" } | { kind: "chunk"; x: number; y: number }>;
+export type ScriptContactQuery2D = Readonly<{ selfSlot?: ScriptColliderSlot2D; otherEntity?: EntityId; layerMask?: number }>;
+export type ScriptContactPoint2D = Readonly<{
+  selfEntity: Readonly<EntityId>;
+  selfSlot: ScriptColliderSlot2D;
+  otherEntity: Readonly<EntityId>;
+  otherSlot: ScriptColliderSlot2D;
+  point: Readonly<ScriptVec2>;
+  normal: Readonly<ScriptVec2>;
+  separation: number;
+}>;
 
 export type ScriptCapsuleOverlapHit2D = Readonly<{
   entity: Readonly<EntityId>;
@@ -337,6 +347,8 @@ export interface ScriptHostApi {
   boxCast2D(origin: Readonly<ScriptVec2>, size: Readonly<ScriptVec2>, angleDegrees: number, direction: Readonly<ScriptVec2>, maxDistance: number, options?: ScriptBoxCastOptions2D): ScriptBoxCastHit2D | null;
   /** Full width and height, counterclockwise degrees. Returns ordered hits from the current physics snapshot. */
   overlapCapsule2D(center: Readonly<ScriptVec2>, size: Readonly<ScriptVec2>, axis: CapsuleAxis2D, angleDegrees: number, options?: ScriptCapsuleOverlapOptions2D): readonly ScriptCapsuleOverlapHit2D[];
+  /** Read solid contact points from the latest completed fixed step. */
+  getContacts2D(entity: EntityId, options?: ScriptContactQuery2D): readonly ScriptContactPoint2D[];
   capsuleCast2D(origin: Readonly<ScriptVec2>, size: Readonly<ScriptVec2>, axis: CapsuleAxis2D, angleDegrees: number, direction: Readonly<ScriptVec2>, maxDistance: number, options?: ScriptBoxCastOptions2D): ScriptBoxCastHit2D | null;
   /** Native host. Returns a reference to the entity's published Single collider. */
   colliderDistanceRef2D(entity: EntityId): ScriptColliderDistanceRef2D | null;

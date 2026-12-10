@@ -111,6 +111,7 @@ pub trait ScriptHostAdapter {
     fn get_body_point_velocity_2d(&self, _world: &World, _entity: Entity, _point: [f32; 2], _local: bool) -> Option<[f32; 2]> { None }
     fn box_cast_2d(&self, _world: &World, _query: crate::ScriptBoxCastQuery2D) -> Option<crate::ScriptBoxCastHit2D> { None }
     fn overlap_capsule_2d(&self, _world: &World, _query: crate::ScriptCapsuleOverlapQuery2D) -> Vec<crate::ScriptCapsuleOverlapHit2D> { Vec::new() }
+    fn get_contacts_2d(&self, _world: &World, _entity: Entity, _query: crate::ScriptContactQuery2D) -> Vec<crate::ScriptContactPoint2D> { Vec::new() }
     fn capsule_cast_2d(&self, _world: &World, _query: crate::ScriptCapsuleCastQuery2D) -> Option<crate::ScriptCapsuleCastHit2D> { None }
     fn collider_distance_ref_2d(&self, _world: &World, _entity: Entity) -> Option<crate::ScriptColliderDistanceRef2D> { None }
     fn collider_distance_2d(&self, _world: &World, _a: &crate::ScriptColliderDistanceRef2D, _b: &crate::ScriptColliderDistanceRef2D) -> crate::ScriptColliderDistance2D { Default::default() }
