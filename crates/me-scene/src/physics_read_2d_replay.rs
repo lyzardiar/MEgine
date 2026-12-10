@@ -81,6 +81,7 @@ fn apply_density(world: &mut World) -> Result {
 
 #[cfg(not(target_arch = "wasm32"))]
 pub fn stage(project: &std::path::Path) -> Result {
+    use me_asset::{AssetMeta, ImporterKind};
     use std::fs;
     let root = project.join("assets/physics-read");
     fs::create_dir_all(&root).map_err(|e| e.to_string())?;
@@ -97,9 +98,11 @@ pub fn stage(project: &std::path::Path) -> Result {
             slot_id: i as u32 + 1, script_path: format!("assets/physics-read/{path}"), ..Default::default()
         }).collect(), 3)));
     let scene = crate::capture_scene_document(&mut app.world, "Physics read replay");
-    crate::save_scene_ron(&project.join(SCENE), &scene).map_err(|e| e.to_string())?;
+    let scene_path = project.join(SCENE);
+    crate::save_scene_ron(&scene_path, &scene).map_err(|e| e.to_string())?;
+    AssetMeta::load_or_create(&scene_path, SCENE, ImporterKind::Scene).map_err(|e| e.to_string())?;
     for (name, source) in [
-        ("entry.js", "export default {};"),
+        ("entry.js", "// Replay logic lives in the scene's script components.\n"),
         ("probe.js", include_str!("physics_read_2d_replay/probe.js")),
         ("pv-step.js", include_str!("physics_read_2d_replay/pv-step.js")),
         ("pv-observer.js", include_str!("physics_read_2d_replay/pv-observer.js")),
@@ -305,29 +308,41 @@ pub fn cli_arg<'a>(args: &'a [std::ffi::OsString], flag: &str) -> Result<&'a std
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[test]
 fn physics_read_2d_replay_receipts() {
-    let project = std::env::temp_dir().join(me_project::unique_id().unwrap());
-    let check = || {
-        stage(&project).unwrap();
-        let scene = crate::load_scene_ron(&project.join(SCENE)).unwrap();
-        let mut app = App::new();
-        app.add_plugin(me_physics::PhysicsPlugin).add_plugin(me_script::ScriptPlugin);
-        crate::restore_scene_snapshot(&mut app.world, &scene);
-        prepare_startup(&mut app).unwrap();
-        sync_bodies_and_colliders_2d(&mut app.world);
-        let options = me_script::ScriptSessionOptions::player(&project, None).with_adapter(crate::SceneScriptHost);
-        me_script::begin_play_session(&mut app.world, options).unwrap();
-        apply_awake_request(&mut app);
-        sync_bodies_and_colliders_2d(&mut app.world);
-        let report = run(&mut app, "quickjs", |app, fixed| if fixed { app.tick_fixed_once(); } else { app.tick(0.0); });
-        let errors: Vec<_> = report["rows"].as_array().unwrap().iter().filter(|row| row.get("error").is_some()).collect();
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tmp/docs-artifacts/task_54d65b90/quickjs.json");
-        let saved = write_report(&path, report.clone());
-        assert_eq!(report["status"], "passed", "errors={errors:?}");
-        saved.unwrap();
-        assert_eq!(report["cases"].as_array().unwrap().len(), 28);
-        println!("physics-read quickjs 28 cases, {} samples", report["rows"].as_array().unwrap().len());
-    };
-    let outcome = std::panic::catch_unwind(check);
-    std::fs::remove_dir_all(&project).unwrap();
-    if let Err(panic) = outcome { std::panic::resume_unwind(panic); }
+    use me_asset::{AssetMeta, ImporterKind};
+
+    struct ReplayDebugHook;
+    impl me_script::ScriptDebugHook for ReplayDebugHook {}
+
+    let evidence = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tmp/docs-artifacts/task_488a7e22").join(me_project::unique_id().unwrap());
+    let project = evidence.join("project");
+    std::fs::create_dir_all(&evidence).unwrap();
+    std::fs::create_dir(&project).unwrap();
+    println!("physics-read fixture: {}", project.canonicalize().unwrap().display());
+    stage(&project).unwrap();
+
+    let manifest = me_project::Project::open(&project).unwrap().manifest;
+    assert_eq!(manifest.startup_scene, SCENE);
+    assert!(!manifest.script_entry.is_empty());
+    let scene_path = project.join(&manifest.startup_scene);
+    let meta = AssetMeta::read(&scene_path, SCENE, ImporterKind::Scene).unwrap();
+    assert_eq!(meta.importer, ImporterKind::Scene);
+    assert!(!meta.guid.is_zero());
+    let scene = crate::load_scene_ron(&scene_path).unwrap();
+    let mut app = App::new();
+    app.add_plugin(me_physics::PhysicsPlugin).add_plugin(me_script::ScriptPlugin);
+    crate::restore_scene_snapshot(&mut app.world, &scene);
+    prepare_startup(&mut app).unwrap();
+    sync_bodies_and_colliders_2d(&mut app.world);
+    let mut options = me_script::ScriptSessionOptions::editor(&project, Some(manifest.script_entry)).with_adapter(crate::SceneScriptHost);
+    options.debug_hook = Some(std::rc::Rc::new(std::cell::RefCell::new(ReplayDebugHook)));
+    me_script::begin_play_session(&mut app.world, options).unwrap();
+    apply_awake_request(&mut app);
+    sync_bodies_and_colliders_2d(&mut app.world);
+    let report = run(&mut app, "quickjs", |app, fixed| if fixed { app.tick_fixed_once(); } else { app.tick(0.0); });
+    let errors: Vec<_> = report["rows"].as_array().unwrap().iter().filter(|row| row.get("error").is_some()).collect();
+    let saved = write_report(&evidence.join("quickjs.json"), report.clone());
+    assert_eq!(report["status"], "passed", "errors={errors:?}");
+    saved.unwrap();
+    assert_eq!(report["cases"].as_array().unwrap().len(), 28);
+    println!("physics-read quickjs 28 cases, {} samples", report["rows"].as_array().unwrap().len());
 }
