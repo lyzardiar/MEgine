@@ -43,7 +43,7 @@
                 this.stale = ctx.findEntityByName("Stale");
                 break;
             case 11:
-                ctx.setActive(ctx.findEntityByName("Content"), false);
+                ctx.setActive(ctx.findEntityByName("ScrollContent"), false);
                 put(0.25, 0.25);
                 put(0.75, 0.5, ctx.findEntityByName("Second"));
                 break;
@@ -60,7 +60,7 @@
             case 22: read(0.125, 0.625); break;
             case 23: read(1, 0); break;
             case 24:
-                ctx.setText(ctx.findEntityByName("Content"), "Tall");
+                ctx.setText(ctx.findEntityByName("ScrollContent"), "Tall");
                 if (!ctx.setScrollRectNormalizedPosition(target, 0.5, 0.25)) throw Error("CSPOS ordered write rejected");
                 refresh();
                 read(0, 1);

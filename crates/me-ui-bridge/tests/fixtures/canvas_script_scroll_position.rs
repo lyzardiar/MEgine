@@ -1,6 +1,6 @@
 use super::{ReplaySource, begin_replay, child, replay_phase};
 use accesskit::{Action, ActionData, ActionRequest, Role, TreeId};
-use me_ecs::{Entity, LocalTransform, World};
+use me_ecs::{Entity, LocalTransform, SceneActive, World};
 use me_scene::{CanvasScaleMode, CanvasScaler, ContentFitMode, ContentSizeFitter, RectMask2D, RectTransform, RuntimeCanvasEntityBinding as Binding,
     SceneName, ScrollMovementType, ScrollRect, ScrollbarAxis, UiCanvas, UiImage, UiLayoutElement, UiScrollbar, UiText};
 use me_script::{ScriptComponents, ScriptHost, ScriptSlot};
@@ -16,7 +16,7 @@ fn top_left(position: [f32; 2], size_delta: [f32; 2]) -> RectTransform {
 
 fn scroll(world: &mut World, root: Entity, name: &str, position: [f32; 2]) -> (Entity, Entity) {
     let owner = child(world, root, name, top_left(position, [120.0, 80.0]));
-    let content = child(world, owner, "Content", top_left([0.0; 2], [320.0, 240.0]));
+    let content = child(world, owner, &format!("{name}Content"), top_left([0.0; 2], [320.0, 240.0]));
     world.entity_mut(owner).insert((RectMask2D::default(), ScrollRect { horizontal: true, vertical: true, content: Binding::bind(content), ..Default::default() }));
     (owner, content)
 }
@@ -217,6 +217,7 @@ fn invalid_targets() {
     replay.step(10);
     replay.step(11);
     replay.publish();
+    assert_eq!(replay.world.get::<SceneActive>(replay.content).map(|active| active.0), Some(false));
     assert_eq!(replay.world.get::<RectTransform>(replay.content).unwrap().anchored_position, [0.0; 2]);
     assert_eq!(replay.runtime.scroll_status(&replay.world, second).unwrap().offset, [150.0, 80.0]);
     let mut foreign = Replay::new();
