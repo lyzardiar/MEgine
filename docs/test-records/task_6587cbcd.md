@@ -9,6 +9,16 @@
 
 ## 检查回执
 
+合入预检基线为 `a71c3afabadc6f853907c0882e590cf5e2fcf796`。任务分支在 `e44449f1277ce8a382a98bb22c6a9ed88c31f077` 已包含该基线。执行 `git merge -X ignore-cr-at-eol rewrite/v2` 返回 `Already up to date.`，退出 0。`git diff --check rewrite/v2...HEAD` 退出 0。合并后的 `crates/me-script/src/host_api.js` 保留基线入口和 CT2 包装。复跑 Node 语法检查和包装探针均退出 0，四种入口组合通过。
+
+验证期间基线推进到 `f7d3b22bba8b39e7b4ffb5db9357d542d478d756`，已无冲突合入 `17fdabfb12d14fe71d6fce998c7587884e9d5707`。`git diff --exit-code e44449f HEAD -- crates/me-physics crates/me-script crates/me-scene/tests crates/me-scene/src/script_host.rs` 退出 0，复用物理回放结果。Node 语法和四种入口组合复检均退出 0。
+
+合入后首次执行 `cargo test -p me-physics --lib -q ct2_` 退出 101。`rustc` 写入 `equivalent`、`pin-project-lite` 与 `foldhash` 的依赖文件时报告路径缺失（Windows 3），未启动用例。日志为 `tmp/docs-artifacts/task_6587cbcd/physics-replay-post-merge.txt`。
+
+同一命令复跑通过，8 项通过、0 项失败，退出 0。覆盖 CT2-01 至 CT2-09 的双侧结果、稳定排序、实体与槽位失效、事件和读取前后的状态。日志为 `tmp/docs-artifacts/task_6587cbcd/physics-replay-post-merge-retry.txt`。
+
+合入后首次执行 `cargo test -p me-scene --test contacts_2d_replay -q` 退出 101。链接前编译读到的 `me-physics`、`me-script` 依赖元数据缺少当前源码已导出的 CT2 类型与方法，未启动场景回放。日志为 `tmp/docs-artifacts/task_6587cbcd/quickjs-replay-post-merge.txt`。
+
 | 命令 | 范围 | 实际结果与退出码 |
 | --- | --- | --- |
 | `git diff --check` | 差异空白 | 通过，0 |
