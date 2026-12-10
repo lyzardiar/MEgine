@@ -9,7 +9,7 @@ mod anim_events;
 pub use anim_events::*;
 mod canvas_controls;
 mod canvas_coordinates;
-pub use canvas_coordinates::{CanvasLayoutRects, ScriptCanvasCoordinates, ScriptCanvasLayoutSource, ScriptScrollRectBinding};
+pub use canvas_coordinates::{CanvasLayoutRects, CanvasRaycastHit, ScriptCanvasCoordinates, ScriptCanvasLayoutSource, ScriptScrollRectBinding};
 #[cfg(feature = "canvas-layout-replay")]
 #[doc(hidden)]
 pub mod canvas_layout_replay;

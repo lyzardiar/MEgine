@@ -45,3 +45,7 @@ wasm-bindgen = "0.2.130"
 [[test]]
 name = "canvas_script_coordinates"
 harness = false
+
+[[test]]
+name = "canvas_raycast_all"
+harness = false
