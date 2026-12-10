@@ -1,6 +1,6 @@
 //! Versioned binary scene reader and writer.
 
-use super::{ArchivedSceneAsset, SCENE_SCHEMA_VERSION, SceneAsset, SceneFormatError, legacy, scene_for_save, upgrade_scene};
+use super::{ArchivedSceneAsset, SCENE_SCHEMA_VERSION, SceneAsset, SceneFormatError, SceneLoadDiagnostics, legacy, scene_for_save, upgrade_scene_with_diagnostics};
 use std::path::Path;
 
 pub(crate) const SCENE_BIN_MAGIC: &[u8; 8] = b"MSCENE72";
@@ -91,10 +91,21 @@ pub fn encode_scene_bin(scene: &SceneAsset) -> Result<Vec<u8>, SceneFormatError>
 }
 
 pub fn load_scene_bin(path: &Path) -> Result<SceneAsset, SceneFormatError> {
-    decode_scene_bin(&std::fs::read(path)?).map(|scene| crate::render_texture_binding::backfill_for_load(path, scene))
+    load_scene_bin_with_diagnostics(path).map(|(scene, _)| scene)
+}
+
+pub fn load_scene_bin_with_diagnostics(path: &Path) -> Result<(SceneAsset, SceneLoadDiagnostics), SceneFormatError> {
+    let mut diagnostics = SceneLoadDiagnostics::default();
+    let scene = decode_scene_bin_with_diagnostics(&std::fs::read(path)?, &mut diagnostics)?;
+    Ok((crate::render_texture_binding::backfill_for_load(path, scene), diagnostics))
 }
 
 pub(crate) fn decode_scene_bin(bytes: &[u8]) -> Result<SceneAsset, SceneFormatError> {
+    decode_scene_bin_with_diagnostics(bytes, &mut SceneLoadDiagnostics::default())
+}
+
+fn decode_scene_bin_with_diagnostics(bytes: &[u8], diagnostics: &mut SceneLoadDiagnostics) -> Result<SceneAsset, SceneFormatError> {
+    let mut upgrade_scene = |scene| upgrade_scene_with_diagnostics(scene, diagnostics);
     // VFS callers can provide a slice with arbitrary alignment.
     let mut aligned = rkyv::util::AlignedVec::<16>::new();
     let bytes = if bytes.as_ptr().align_offset(16) == 0 { bytes } else {

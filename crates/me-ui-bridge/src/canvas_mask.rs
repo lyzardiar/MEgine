@@ -37,7 +37,6 @@ pub enum CanvasImageAlphaUnavailable {
 }
 
 impl CanvasImageAlphaSnapshot {
-    #[cfg(test)]
     pub(crate) fn probe(source: me_asset::SpriteRegion, backing: CanvasSprite, sampling: SpriteSampling, version: u64, alpha: Arc<[u8]>) -> Self {
         let sampler = CpuMaskSampler::new(alpha, backing.texture_size, backing.rect_px, sprite_filter(source.filter_mode)).unwrap();
         Self { source, backing, sampling, version, sampler }
@@ -95,7 +94,6 @@ impl CanvasMaskAssets {
         self.sprites.insert(SpriteReference { guid: None, path: path.into(), slice_id: 0 }, MaskSprite::new(sprite, Arc::from(alpha)));
     }
 
-    #[cfg(test)]
     pub(crate) fn insert_image_alpha_probe(&mut self, path: &str, source: Result<CanvasImageAlphaSnapshot, CanvasImageAlphaUnavailable>) {
         self.image_alpha.insert(SpriteReference { guid: None, path: path.into(), slice_id: 0 }, source);
     }
@@ -187,6 +185,7 @@ pub(crate) struct CanvasMasks {
     visibility: Mutex<HashMap<Entity, bool>>,
 }
 
+#[derive(Clone)]
 pub(crate) struct MaskShape {
     pub entity: Entity,
     pub sprite: CanvasSprite,
@@ -204,6 +203,10 @@ pub(crate) struct MaskShape {
 }
 
 impl CanvasMasks {
+    pub(crate) fn picking_snapshot(&self) -> Self {
+        Self { shapes: self.shapes.clone(), ..Self::default() }
+    }
+
     pub fn clear(&mut self) {
         self.shapes.clear();
         self.visibility.get_mut().unwrap().clear();

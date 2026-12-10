@@ -20,6 +20,39 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Instant;
 
+#[cfg(feature = "canvas-layout-replay")]
+#[path = "headless_canvas_layout_flush.rs"]
+mod headless_canvas_layout_flush;
+
+pub(crate) fn run_early_verifier(args: &[std::ffi::OsString]) -> bool {
+    #[cfg(not(feature = "canvas-layout-replay"))]
+    if args.iter().any(|arg| arg == "--verify-canvas-layout-flush") {
+        eprintln!("--verify-canvas-layout-flush requires the canvas-layout-replay feature");
+        std::process::exit(1);
+    }
+    #[cfg(feature = "canvas-layout-replay")]
+    if let Some(path) = me_ui_bridge::canvas_layout_flush_replay::output_arg(args) {
+        if let Err(error) = path.map_err(str::to_owned).and_then(headless_canvas_layout_flush::run) {
+            eprintln!("CanvasLayoutFlushVerificationFailed: {error}");
+            std::process::exit(1);
+        }
+        return true;
+    }
+    if let Some(result) = crate::headless_particles_2d_script_emit::run_if_requested(args) {
+        if let Err(error) = result { eprintln!("ParticleScriptEmit2DVerificationFailed: {error}"); std::process::exit(1); }
+        return true;
+    }
+    if let Some(result) = crate::play_scene_switch::verify_additive::run_if_requested(args) {
+        if let Err(error) = result { eprintln!("AdditiveSceneVerificationFailed: {error}"); std::process::exit(1); }
+        return true;
+    }
+    if let Some(result) = crate::play_scene_switch::run_if_requested(args) {
+        if let Err(error) = result { eprintln!("ProjectSceneListVerificationFailed: {error}"); std::process::exit(1); }
+        return true;
+    }
+    false
+}
+
 fn arg_value<'a>(args: &'a [String], flag: &str) -> Option<&'a str> {
     args.iter().position(|a| a == flag).and_then(|i| args.get(i + 1)).map(|s| s.as_str())
 }

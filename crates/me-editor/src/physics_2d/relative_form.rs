@@ -4,6 +4,7 @@ use super::{Field, form::Form, joints, joints_picker, relative as r};
 use crate::{insp_widgets::{component_header_checkable, picker_field}, kit, theme_ext::pk};
 use me_ecs::{Entity, World};
 use me_physics::{RelativeBodyBinding2D as Binding, RelativeJoint2D as Joint};
+use me_scene::format::RelativeJointNumericField;
 use me_ui::{FontKind, UiNodeId, UiStyle, UiTree, WidgetKind};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -90,9 +91,15 @@ pub(super) fn build(tree: &mut UiTree, form: &Form<'_>, parent: UiNodeId, owner:
     if joint.auto_configure_offset && (host.is_err() || connected.is_err()) {
         form.message(tree, section, "P2RelativeCaptureStatus", "Last saved offsets retained.", pk::MUTED);
     }
-    let fields: Vec<_> = Number::ALL.into_iter().zip(["Linear Offset", "Angular Offset", "Max Force", "Max Torque", "Correction Factor"])
-        .filter_map(|(number, label)| (number.values(joint).map(f32::to_bits) != number.values(joint.normalized()).map(f32::to_bits)).then_some(label)).collect();
-    if !fields.is_empty() { form.message(tree, section, "P2RelativeNormalized", &format!("Stored values normalized. {}", fields.join(", ")), pk::WARN); }
+    let adjustments = &form.state.physics_ui.archive_diagnostics.relative_joint_normalization;
+    if let Some(fields) = me_scene::scene_record_id(world, owner).and_then(|id| adjustments.get(&id)) {
+        use RelativeJointNumericField::*;
+        let labels: Vec<_> = fields.iter().map(|field| match field {
+            LinearOffset => "Linear Offset", AngularOffset => "Angular Offset", MaxForce => "Max Force",
+            MaxTorque => "Max Torque", CorrectionFactor => "Correction Factor",
+        }).collect();
+        form.message(tree, section, "P2RelativeNormalized", &format!("Stored values normalized. {}", labels.join(", ")), pk::WARN);
+    }
 
     let label = match target {
         Ok(None) => "World".into(),

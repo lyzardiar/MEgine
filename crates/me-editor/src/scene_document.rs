@@ -6,7 +6,8 @@ mod tests;
 use crate::state::EditorState;
 use me_app::App;
 use me_asset::{AssetMeta, ImporterKind};
-use me_scene::{PrefabSourceRegistry, SceneAsset, TransactionLog, capture_scene_document, load_scene_bin, load_scene_ron};
+use me_scene::{PrefabSourceRegistry, SceneAsset, TransactionLog, capture_scene_document};
+use me_scene::format::{load_scene_bin_with_diagnostics, load_scene_ron_with_diagnostics};
 use me_scene::prefab_diff::reconcile_scene_prefabs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -116,8 +117,8 @@ impl EditorState {
     pub(crate) fn open_scene_document(&mut self, path: &Path, app: &mut App) -> Result<(), String> {
         if crate::state::audio::importer::guard(self, crate::state::audio::importer::Deferred::Scene(path.to_owned())) { return Ok(()); }
         let path = self.absolute_scene_path(path);
-        let load = if is_binary_scene(&path) { load_scene_bin } else { load_scene_ron };
-        let mut scene = load(&path).map_err(|err| format!("Open {} failed: {err}", path.display()))?;
+        let load = if is_binary_scene(&path) { load_scene_bin_with_diagnostics } else { load_scene_ron_with_diagnostics };
+        let (mut scene, diagnostics) = load(&path).map_err(|err| format!("Open {} failed: {err}", path.display()))?;
         if self.is_playing {
             self.exit_play_mode(app);
         }
@@ -143,6 +144,7 @@ impl EditorState {
             return Err(format!("Open {} failed: {error}", path.display()));
         }
         self.reset_scene_editor_state(app);
+        self.physics_ui.archive_diagnostics = diagnostics;
         for warning in warnings { self.log("WARN", warning); }
         if let Some(report) = reconciliation.filter(|report| report.has_effective_change) {
             self.scene_dirty = true;

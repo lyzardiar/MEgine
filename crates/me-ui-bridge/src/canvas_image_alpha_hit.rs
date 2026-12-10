@@ -45,6 +45,7 @@ pub struct CanvasImageAlphaHitProbe<'a> {
     pub failure: Option<CanvasImageAlphaHitFailure>,
 }
 
+#[derive(Clone)]
 pub(crate) struct ImageAlphaHit {
     threshold: f32,
     source: Result<CanvasImageAlphaSnapshot, CanvasImageAlphaSourceIssue>,
