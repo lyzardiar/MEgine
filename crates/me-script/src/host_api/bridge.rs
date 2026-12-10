@@ -1,6 +1,7 @@
 use super::{HostBridge, ScriptTime, actions, dispatch::{dispatch, is_write, valid_invocation}, entity_object};
 use me_ecs::Entity;
 use rquickjs::{Ctx, Exception, Function, IntoJs, Object, Persistent, Value, function::Opt, object::Property};
+use crate::canvas_coordinates::{GET_SCROLL, SET_SCROLL};
 
 impl HostBridge {
     pub fn install<'js>(&self, ctx: &Ctx<'js>) -> rquickjs::Result<Persistent<Object<'static>>> {
@@ -23,6 +24,30 @@ impl HostBridge {
             }
             if read_only.get() && (write || matches!(op.as_str(), "info" | "warn" | "error")) {
                 return Err(Exception::throw_type(&ctx, "World mutation is disabled during debugger evaluation"));
+            }
+            if matches!(op.as_str(), GET_SCROLL | SET_SCROLL) {
+                let target = a.0.and_then(|value| {
+                    let world = crate::physics_3d::SCRIPT_ENTITY_WORLD.get()?;
+                    let origin = value.as_object()?.get::<_, Value>("__meWorld").ok().or_else(|| { ctx.catch(); None })?;
+                    if origin.as_string()?.to_string().ok()?.parse::<usize>().ok()? != world { return None; }
+                    super::canvas_target(&ctx, value, None, false, false, "ScrollRect").unwrap_or_else(|_| { ctx.catch(); None })
+                });
+                let mut active = current.borrow_mut();
+                let invocation = active.as_mut().filter(|invocation| token == 0 || invocation.token == token)
+                    .ok_or_else(|| Exception::throw_type(&ctx, "script host API requires an active callback"))?;
+                if op == SET_SCROLL {
+                    let value = b.0.and_then(|x| Some([x.as_number()?, notify.0?.as_number()?]));
+                    return invocation.stage_scroll_rect(&raycast_scope, target, value).into_js(&ctx);
+                }
+                return match invocation.scroll_rect(&raycast_scope, target) {
+                    Some((_, value)) => {
+                        let pair = rquickjs::Array::new(ctx.clone())?;
+                        pair.set(0, value[0])?;
+                        pair.set(1, value[1])?;
+                        Ok(pair.into_value())
+                    }
+                    None => Ok(Value::new_null(ctx.clone())),
+                };
             }
             if matches!(op.as_str(), "getParticleState2D" | "emitParticles2D") {
                 use super::particle_emit::{entity_reference, read_state, stage_emit, unsigned_integer};
@@ -112,7 +137,7 @@ impl HostBridge {
                 let args = [a.0, b.0, notify.0].map(|value| value.unwrap_or_else(|| Value::new_undefined(ctx.clone())));
                 return crate::navigation_api::native::dispatch(&ctx, &current, token, &op, args);
             }
-            dispatch(&ctx, &current, token, &op, a.0, b.0, notify.0)
+            dispatch(&ctx, &current, &raycast_scope, token, &op, [a.0, b.0, notify.0])
         })?;
         let check_async = Function::new(ctx.clone(), move |ctx: Ctx<'js>, api: String| {
             if let Some(invocation) = async_current.borrow_mut().as_mut() && invocation.reload.is_some() {
