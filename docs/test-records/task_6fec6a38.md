@@ -88,3 +88,12 @@ Web 测试入口编译用时 2 分钟，共享目标下的产物为 `target/wasm
 - QuickJS：`cargo test -q -p me-ui-bridge --test canvas_script_coordinates` 仍在受管队列中，无退出码；CSC-01～15 的 45 阶段均未执行，队列日志快照 `tmp/docs-artifacts/task_6fec6a38/run-1e88bc4/quickjs-queue.log`。`5c134a6` 的通过结果不能复用：`git diff --quiet 5c134a6 HEAD -- Cargo.toml Cargo.lock crates third_party` 退出 1。
 - Web：`cargo test --locked --offline -p me-ui-bridge --test canvas_script_coordinates --target wasm32-unknown-unknown --no-run --message-format=json` 仍在受管队列中，无退出码；45 阶段均未执行，输出 `tmp/docs-artifacts/task_6fec6a38/run-1e88bc4/wasm.jsonl`、`wasm.log`。`G:/work/github/MEgine/tmp/docs-artifacts/task_6fec6a38/tools/wasm-bindgen-0.2.130-x86_64-pc-windows-msvc/wasm-bindgen.exe --version` 退出 0，版本 0.2.130，SHA-256 `7260ba9be5cc80e09d72a61160bc52849327c3fb54b64b5ecdf4cf9fb522b38`；绑定和回放尚未执行。
 - 原生 Player 两档视口、Web Player 两档 CSS 和 backing 尺寸及真实指针回调均未执行。风险：当前集成版本的双端行为和播放器输入尚无运行证据；待上述作业完成后取得退出码，冻结匹配候选并补齐逐阶段及播放器回执。本轮不放行。
+
+## 2026-12-10 当前集成复核 cb46ff2
+
+- 集成提交 `cb46ff27874a792e5c5600279e40eee93d16e888`；主干 `90c8e17bf470c00fa49c675da6cdb86adeb94899`。`git diff --quiet rewrite/v2 HEAD -- Cargo.toml Cargo.lock crates third_party` 退出 0；Cargo.lock SHA-256 `3085ee56341ca117eaad8b24becf405dc275d341214837d692d30a16c0f8d888`，Cargo.toml SHA-256 `54d7dc41756d17918dc07570a7c1157108480fce954f026191087ca34b9fa6e3`。
+- 夹具 `crates/me-ui-bridge/tests/canvas_script_coordinates.rs:65` 使用 `despawn_no_free` 和 `spawn_at` 指定同索引新代次，不再假定下一次普通分配立即复用。第 141 行附近 Web 夹具需通过实际回放判定；本轮未取得运行结果。
+- 共享目录 `G:/work/github/MEgine/tmp/shared-release-candidates/` 的 candidate.json 无当前集成提交或主干提交；旧候选不能证明输入匹配。另一受管 Release 作业 PID 82484，命令 `cargo build --release --locked --offline -p me-editor -p me-player --bins --message-format=short`，输入工作树及终态未确认，未重复提交 Release。当前无匹配候选指纹。
+- QuickJS：`cargo test -q --locked --offline -p me-ui-bridge --test canvas_script_coordinates -- --nocapture`，队列进程 PID 11528，尚无退出码；日志 `tmp/docs-artifacts/task_6fec6a38/cb46ff2/quickjs.log` 显示等待构建锁。CSC-01～15 的 45 个阶段均未执行，不能判定通过。
+- Web：`cargo test --locked --offline -p me-ui-bridge --test canvas_script_coordinates --target wasm32-unknown-unknown --no-run --message-format=json`，队列进程 PID 66628，尚无退出码；输出 `tmp/docs-artifacts/task_6fec6a38/cb46ff2/wasm.jsonl`、`wasm.log`。编译和绑定未完成，CSC-01～15 的 45 个阶段均未执行。`wasm-bindgen --version` 退出 0，版本 0.2.130，工具 SHA-256 `7260ba9be5cc80e09d72a61160bc52849327c3fb54b64b5ecdf4cf9fb522b38`。
+- 原生 Player 两档视口，以及 Web Player 两档 CSS、backing 和真实指针回调均未执行。等待上述作业终态、核对 Release 构建输入后，使用匹配候选补跑；旧版播放器证据不可视为当前版本通过。本轮不放行。
