@@ -1,5 +1,5 @@
 use crate::{CanvasControlCommand, CanvasGroupState, CanvasGroupWrite, CanvasValueChange, ScriptImageFillPatch, ScriptImageFillState};
-use crate::runtime_api::{ScriptBodyMotion2D, ScriptFixedJoint2D, ScriptHingeJoint2D, ScriptRuntimeCommand};
+use crate::runtime_api::{ScriptBodyMassProperties2D, ScriptBodyMotion2D, ScriptFixedJoint2D, ScriptHingeJoint2D, ScriptRuntimeCommand};
 
 use crate::{ScriptPhysicsEvent3D, ScriptPhysicsEventCursor3D, ScriptRayHit3D, ScriptRayQuery3D, ScriptFixedJoint3D, ScriptHingeJoint3D};
 use me_ecs::{Entity, World};
@@ -107,6 +107,7 @@ pub trait ScriptHostAdapter {
     fn set_sprite_color(&self, _world: &mut World, _entity: Entity, _rgba: [f32; 4]) {}
 
     fn get_body_motion_2d(&self, _world: &World, _entity: Entity) -> Option<ScriptBodyMotion2D> { None }
+    fn get_body_mass_properties_2d(&self, _world: &World, _entity: Entity) -> Option<ScriptBodyMassProperties2D> { None }
     fn get_body_point_velocity_2d(&self, _world: &World, _entity: Entity, _point: [f32; 2], _local: bool) -> Option<[f32; 2]> { None }
     fn box_cast_2d(&self, _world: &World, _query: crate::ScriptBoxCastQuery2D) -> Option<crate::ScriptBoxCastHit2D> { None }
     fn overlap_capsule_2d(&self, _world: &World, _query: crate::ScriptCapsuleOverlapQuery2D) -> Vec<crate::ScriptCapsuleOverlapHit2D> { Vec::new() }

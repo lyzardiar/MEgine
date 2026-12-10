@@ -250,6 +250,9 @@
             isActive: read("isActive"),
             getInput: read("getInput"),
             getBodyVelocity2D: read("getBodyVelocity2D"),
+            getBodyMassProperties2D(...args) {
+                return args.length <= 1 ? call(token, "getBodyMassProperties2D", args[0]) : null;
+            },
             getContacts2D(target, options) {
                 const hits = call(token, "getContacts2D", ...contactRequest(target, options));
                 for (const hit of hits) {

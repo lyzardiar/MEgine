@@ -313,6 +313,13 @@ export interface ParticleState2D {
 declare const scriptColliderRef2DBrand: unique symbol;
 export type ScriptColliderRef2D = { readonly [scriptColliderRef2DBrand]: true };
 
+export interface ScriptBodyMassProperties2D {
+  mass: number;
+  localCenterOfMass: ScriptVec2;
+  worldCenterOfMass: ScriptVec2;
+  inertia: number;
+}
+
 export interface ScriptHostApi {
   resizeRenderTexture(rt: string | ScriptAssetRef | EntityId, width: number, height: number): void;
   getRenderTextureSize(rt?: string | ScriptAssetRef | EntityId): readonly [number, number] | null;
@@ -366,6 +373,8 @@ export interface ScriptHostApi {
   setCollisionMask3D(target: EntityId | null, mask: number): void;
   getInput(): ScriptInputSample;
   getBodyVelocity2D(target?: EntityId | null): ScriptVec2 | null;
+  /** Read the last published solver mass, centers of mass and inertia about the center of mass. */
+  getBodyMassProperties2D(target?: EntityId | null): ScriptBodyMassProperties2D | null;
   getBodyPointVelocity2D(worldPoint: readonly [number, number]): ScriptVec2 | null;
   getBodyPointVelocity2D(target: EntityId | null, worldPoint: readonly [number, number]): ScriptVec2 | null;
   getBodyRelativePointVelocity2D(localPoint: readonly [number, number]): ScriptVec2 | null;

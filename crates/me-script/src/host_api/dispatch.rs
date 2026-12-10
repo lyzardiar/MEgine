@@ -24,12 +24,32 @@ pub(super) fn dispatch<'js>(ctx: &Ctx<'js>, current: &RefCell<Option<Invocation>
     }
     let (entity, snapshot, reload) = {
         let active = current.borrow();
-        let invocation = valid_invocation(active.as_ref(), token)
-            .ok_or_else(|| Exception::throw_type(ctx, "script host API requires an active callback"))?;
+        let Some(invocation) = valid_invocation(active.as_ref(), token) else {
+            if op == "getBodyMassProperties2D" { return Ok(Value::new_null(ctx.clone())); }
+            return Err(Exception::throw_type(ctx, "script host API requires an active callback"));
+        };
         (invocation.entity, invocation.snapshot.clone(), invocation.reload.clone())
     };
     let overlay = reload.as_ref().and_then(super::reload::ReloadAccess::overlay);
     let a = a.unwrap_or_else(|| Value::new_undefined(ctx.clone()));
+    if op == "getBodyMassProperties2D" {
+        let target = match parse_target(ctx, a, entity) {
+            Ok(target) => target,
+            Err(error) => {
+                if error.is_exception() { ctx.catch(); }
+                None
+            }
+        };
+        let Some(properties) = target.and_then(|entity| snapshot.entities.get(&entity)?.body_mass_properties) else {
+            return Ok(Value::new_null(ctx.clone()));
+        };
+        let result = Object::new(ctx.clone())?;
+        result.set("mass", properties.mass)?;
+        result.set("localCenterOfMass", array(ctx, properties.local_center_of_mass)?)?;
+        result.set("worldCenterOfMass", array(ctx, properties.world_center_of_mass)?)?;
+        result.set("inertia", properties.inertia)?;
+        return Ok(result.into_value());
+    }
     if matches!(op, "getSiblingIndex" | "setSiblingIndex") {
         let target = match canvas_target(ctx, a, None, false, false, "Canvas sibling order") {
             Ok(target) => target,

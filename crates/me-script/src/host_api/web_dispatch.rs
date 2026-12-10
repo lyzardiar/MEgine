@@ -53,10 +53,19 @@ pub(crate) fn bridge(host: &HostBridge) -> Closure<HostCall> {
         }
         let (entity, snapshot) = {
             let active = current.borrow();
-            let invocation = active.as_ref().filter(|invocation| token == 0 || invocation.token == token)
-                .ok_or_else(|| type_error("script host API requires an active callback"))?;
+            let Some(invocation) = active.as_ref().filter(|invocation| token == 0 || invocation.token == token) else {
+                if op == "getBodyMassProperties2D" { return Ok(JsValue::NULL); }
+                return Err(type_error("script host API requires an active callback"));
+            };
             (invocation.entity, invocation.snapshot.clone())
         };
+        if op == "getBodyMassProperties2D" {
+            let properties = parse_entity(&target, entity).ok().flatten().and_then(|entity| snapshot.entities.get(&entity)?.body_mass_properties);
+            return properties.map_or(Ok(JsValue::NULL), |properties| object([
+                ("mass", properties.mass.into()), ("localCenterOfMass", array(properties.local_center_of_mass)),
+                ("worldCenterOfMass", array(properties.world_center_of_mass)), ("inertia", properties.inertia.into()),
+            ]));
+        }
         if op == "getContacts2D" {
             return crate::contacts_2d::web(&raycast_scope, &target, &value, &notify);
         }
