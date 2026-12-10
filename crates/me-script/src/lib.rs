@@ -9,7 +9,7 @@ mod anim_events;
 pub use anim_events::*;
 mod canvas_controls;
 mod canvas_coordinates;
-pub use canvas_coordinates::{CanvasLayoutRects, ScriptCanvasCoordinates, ScriptCanvasLayoutSource};
+pub use canvas_coordinates::{CanvasLayoutRects, ScriptCanvasCoordinates, ScriptCanvasLayoutSource, ScriptScrollRectBinding};
 mod canvas_trigger;
 pub use canvas_trigger::*;
 pub mod virtual_list_api;
@@ -76,6 +76,8 @@ pub mod watcher;
 
 pub use canvas_controls::{CanvasControlCommand, CanvasControlValue, CanvasValueChange, CanvasValueEvent, MAX_SCRIPT_DROPDOWN_OPTIONS, MAX_UI_CALLBACK_DEPTH, ScriptDropdownOption};
 pub use canvas_group::{CanvasGroupState, CanvasGroupWrite, take_canvas_group_layout_changed};
+mod canvas_sibling_order;
+pub use canvas_sibling_order::canvas_sibling_order_revision;
 pub use codegen::generate_sdk_dts;
 #[cfg(not(target_arch = "wasm32"))]
 pub use debug_protocol::*;
@@ -87,7 +89,9 @@ pub use diagnostics::{DebugResumeAction, JsStackInspector, ScriptDebugHook};
 pub use host_api::{NoScriptHostAdapter, ScriptHostAdapter};
 pub use camera_follow::ScriptCameraFollowCommand;
 pub use image_fill::{ScriptImageFillPatch, ScriptImageFillState};
-pub use physics_2d::{ScriptBoxCastHit2D, ScriptBoxCastQuery2D, ScriptCapsuleAxis2D, ScriptCapsuleCastHit2D, ScriptCapsuleCastQuery2D};
+pub use physics_2d::{ScriptBoxCastHit2D, ScriptBoxCastQuery2D, ScriptCapsuleAxis2D, ScriptCapsuleCastHit2D, ScriptCapsuleCastQuery2D, ScriptColliderDistance2D, ScriptColliderDistanceRef2D, ScriptCapsuleOverlapHit2D, ScriptCapsuleOverlapQuery2D, ScriptColliderSlot2D, ScriptOverlapPointQuery2D};
+mod contacts_2d;
+pub use contacts_2d::{ScriptContactPoint2D, ScriptContactQuery2D};
 pub use physics_3d::{ScriptPhysicsEvent3D, ScriptPhysicsEventCursor3D, ScriptPhysicsEventKind3D, ScriptRayHit3D, ScriptRayQuery3D};
 pub use lifecycle::ScriptSlotStatus;
 pub use loader::{LoadedScriptModule, ScriptSourceLoader};

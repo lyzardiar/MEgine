@@ -5,7 +5,7 @@ mod components;
 use super::{HostBridge, LOGS_PER_FRAME, MAX_TEXT_BYTES, staging::{EntitySnapshot, Snapshot, StagedOp}, truncate_utf8};
 use crate::{CanvasGroupWrite, ScriptLogLevel, web_vm::HostCall};
 use crate::web_value::*;
-use crate::canvas_coordinates::{CONTAINS_POINT, FLUSH_LAYOUT, LAYOUT_RECT, LOCAL_POINT};
+use crate::canvas_coordinates::{CONTAINS_POINT, FLUSH_LAYOUT, GET_SCROLL, LAYOUT_RECT, LOCAL_POINT, SET_SCROLL};
 use js_sys::Array;
 use me_ecs::{Entity, LocalTransform};
 use wasm_bindgen::{JsValue, closure::Closure};
@@ -14,9 +14,33 @@ pub(crate) fn bridge(host: &HostBridge) -> Closure<HostCall> {
     let current = host.current.clone();
     let raycast_scope = host.raycast_scope.clone();
     Closure::wrap_aborting(Box::new(move |token: u32, op: String, target: JsValue, value: JsValue, notify: JsValue| {
+        if let Some(local) = super::point_velocity_space(&op) {
+            let active = current.borrow().as_ref().filter(|invocation| token == 0 || invocation.token == token).map(|invocation| invocation.entity);
+            let result = (|| {
+                let entity = parse_entity(&target, active?).ok()??;
+                let point = vector(&value).ok()?;
+                super::point_velocity(&raycast_scope, entity, point, local)
+            })();
+            return Ok(or_null(result.map(array)));
+        }
         if op == FLUSH_LAYOUT {
             return super::staging::flush_canvas_layout(&current, token, &raycast_scope, true).map(JsValue::from)
                 .ok_or_else(|| type_error("script host API requires an active callback"));
+        }
+        if matches!(op.as_str(), "getParticleState2D" | "emitParticles2D") {
+            use super::particle_emit::{entity_reference, read_state, stage_emit, unsigned_integer};
+            let bad_target = || type_error("expected an entity reference");
+            if !target.is_object() { return Err(bad_target()); }
+            let entity = entity_reference(get(&target, "lo")?.as_f64(), get(&target, "hi")?.as_f64()).ok_or_else(bad_target)?;
+            if op == "getParticleState2D" {
+                let Some(state) = read_state(&raycast_scope, entity) else { return Ok(JsValue::NULL); };
+                return object([("particleCount", (state.particle_count as f64).into()), ("isPlaying", state.is_playing.into()), ("isPaused", state.is_paused.into())]);
+            }
+            let count = value.as_f64().ok_or_else(|| type_error("particle count must be a number"))?;
+            let count = unsigned_integer(count).ok_or_else(|| range_error("particle count must be an integer from 0 to 4294967295"))?;
+            let mut active = current.borrow_mut();
+            let invocation = active.as_mut().filter(|invocation| token == 0 || invocation.token == token);
+            return Ok(JsValue::from_str(stage_emit(&raycast_scope, invocation, entity, count)));
         }
         let (entity, snapshot) = {
             let active = current.borrow();
@@ -24,6 +48,35 @@ pub(crate) fn bridge(host: &HostBridge) -> Closure<HostCall> {
                 .ok_or_else(|| type_error("script host API requires an active callback"))?;
             (invocation.entity, invocation.snapshot.clone())
         };
+        if op == "getContacts2D" {
+            return crate::contacts_2d::web(&raycast_scope, &target, &value, &notify);
+        }
+        if op == "getColliderRef2D" {
+            let lo = number(&target)? as u32;
+            let hi = number(&value)? as u32;
+            let entity = Entity::try_from_bits(u64::from(lo) | (u64::from(hi) << 32)).ok_or_else(|| type_error("expected an EntityId"))?;
+            let id = raycast_scope.read(|world, adapter| adapter.get_collider_ref_2d(world, entity)).flatten();
+            return Ok(id.map_or(JsValue::NULL, JsValue::from));
+        }
+        if op == "ignoreCollision2D" {
+            let [a, b] = [string(&target)?, string(&value)?];
+            let ignore = boolean(&notify)?;
+            return Ok(raycast_scope.read(|world, adapter| adapter.ignore_collision_2d(world, &a, &b, ignore)).unwrap_or(false).into());
+        }
+        if matches!(op.as_str(), GET_SCROLL | SET_SCROLL) {
+            let target = (|| {
+                let world = crate::physics_3d::SCRIPT_ENTITY_WORLD.get()?;
+                if get(&target, "__meWorld").ok()?.as_string()?.parse::<usize>().ok()? != world { return None; }
+                parse_entity(&target, None).ok().flatten()
+            })();
+            let mut active = current.borrow_mut();
+            let invocation = active.as_mut().expect("active script invocation");
+            if op == SET_SCROLL {
+                let position = value.as_f64().zip(notify.as_f64()).map(|(x, y)| [x, y]);
+                return Ok(invocation.stage_scroll_rect(&raycast_scope, target, position).into());
+            }
+            return Ok(invocation.scroll_rect(&raycast_scope, target).map_or(JsValue::NULL, |(_, [x, y])| Array::of2(&x.into(), &y.into()).into()));
+        }
         if matches!(op.as_str(), LOCAL_POINT | CONTAINS_POINT | LAYOUT_RECT) {
             let target = parse_entity(&target, None).ok().flatten();
             if op == LAYOUT_RECT {
@@ -43,6 +96,16 @@ pub(crate) fn bridge(host: &HostBridge) -> Closure<HostCall> {
         }
         if crate::navigation_api::handles(&op) {
             return crate::navigation_api::web::dispatch(&current, &snapshot, entity, &op, [&target, &value, &notify]);
+        }
+        if matches!(op.as_str(), "getSiblingIndex" | "setSiblingIndex") {
+            let target = parse_entity(&target, None).ok().flatten();
+            let position = target.and_then(|target| snapshot.siblings.get(&target).copied());
+            if op == "getSiblingIndex" { return Ok(position.map_or(JsValue::NULL, |position| position.index.into())); }
+            let write = target.zip(position).zip(value.as_f64())
+                .and_then(|((target, position), index)| crate::canvas_sibling_order::MoveSibling::new(target, position, index));
+            let Some(write) = write else { return Ok(false.into()); };
+            current.borrow_mut().as_mut().unwrap().ops.push(StagedOp::MoveSibling(write));
+            return Ok(true.into());
         }
         let level = match op.as_str() {
             "info" => Some(ScriptLogLevel::Info), "warn" => Some(ScriptLogLevel::Warn), "error" => Some(ScriptLogLevel::Error), _ => None,

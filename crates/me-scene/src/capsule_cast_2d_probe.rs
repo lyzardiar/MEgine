@@ -154,7 +154,7 @@ impl Hit {
 
 pub fn run_if_requested(args: &[OsString], run: impl FnOnce(&Path, &Path) -> Result<Report, String>) -> Option<Result<(), String>> {
     args.iter().any(|arg| arg == VERIFY).then(|| {
-        let (output, project) = parse(args)?;
+        let (output, project) = parse_replay_paths(args, VERIFY, "--capsule-cast-project")?;
         fs::create_dir_all(&output).map_err(|error| format!("create output {}: {error}", output.display()))?;
         let path = output.join("capsule-cast-2d.json");
         let report = fs::canonicalize(&project).map_err(|error| format!("fixture {}: {error}", project.display()))
@@ -171,7 +171,7 @@ pub fn run_if_requested(args: &[OsString], run: impl FnOnce(&Path, &Path) -> Res
     })
 }
 
-fn parse(args: &[OsString]) -> Result<(PathBuf, PathBuf), String> {
+pub(crate) fn parse_replay_paths(args: &[OsString], verify: &str, project_arg: &str) -> Result<(PathBuf, PathBuf), String> {
     let mut output = None;
     let mut project = None;
     let mut nographics = false;
@@ -179,16 +179,16 @@ fn parse(args: &[OsString]) -> Result<(PathBuf, PathBuf), String> {
     while let Some(arg) = args.next() {
         let target = match arg.to_str() {
             Some("--nographics") if !nographics => { nographics = true; continue; }
-            Some(VERIFY) if output.is_none() => &mut output,
-            Some("--capsule-cast-project") if project.is_none() => &mut project,
-            _ => return Err(format!("unexpected capsule cast option {arg:?}")),
+            Some(flag) if flag == verify && output.is_none() => &mut output,
+            Some(flag) if flag == project_arg && project.is_none() => &mut project,
+            _ => return Err(format!("unexpected {verify} option {arg:?}")),
         };
         let value = args.next().filter(|value| !value.is_empty() && !value.to_string_lossy().starts_with("--"))
             .ok_or_else(|| format!("missing path for {arg:?}"))?;
         *target = Some(PathBuf::from(value));
     }
-    if !nographics { return Err(format!("{VERIFY} requires --nographics")); }
-    Ok((output.ok_or("missing capsule cast output directory")?, project.ok_or("missing --capsule-cast-project directory")?))
+    if !nographics { return Err(format!("{verify} requires --nographics")); }
+    Ok((output.ok_or_else(|| format!("missing {verify} output directory"))?, project.ok_or_else(|| format!("missing {project_arg} directory"))?))
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]

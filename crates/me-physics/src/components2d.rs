@@ -131,6 +131,7 @@ impl ColliderShape2D {
 
 #[derive(Component, Clone, Debug, PartialEq, Serialize, Deserialize, Archive, RkyvSerialize, RkyvDeserialize)]
 #[require(LocalTransform, WorldTransform)]
+#[component(on_remove = crate::world2d::ignore_collision::remove_collider_publication)]
 #[serde(default)]
 pub struct Collider2D {
     pub enabled: bool,

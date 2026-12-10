@@ -43,6 +43,7 @@ pub enum CanvasComponentEdit {
     NavSurface3D(Option<crate::NavMeshSurface3D>),
     RigidBody2D(Option<RigidBody2D>),
     FixedJoint2D(Option<FixedJoint2D>),
+    RelativeJoint2D(Option<me_physics::RelativeJoint2D>),
     HingeJoint2D(Option<HingeJoint2D>),
     Collider2D(Option<Collider2D>),
     AreaDirectionalForce2D(Option<AreaDirectionalForce2D>),
@@ -174,6 +175,7 @@ impl CanvasComponentEdit {
             Self::NavSurface3D(value) => Self::NavSurface3D(swap(&mut entity, value)),
             Self::RigidBody2D(value) => Self::RigidBody2D(swap(&mut entity, value)),
             Self::FixedJoint2D(value) => Self::FixedJoint2D(swap(&mut entity, value)),
+            Self::RelativeJoint2D(value) => Self::RelativeJoint2D(swap(&mut entity, value)),
             Self::HingeJoint2D(value) => Self::HingeJoint2D(swap(&mut entity, value)),
             Self::Collider2D(value) => Self::Collider2D(swap(&mut entity, value)),
             Self::AreaDirectionalForce2D(value) => Self::AreaDirectionalForce2D(swap(&mut entity, value)),
@@ -230,6 +232,11 @@ impl CanvasComponentEdit {
 
     fn rebind(&mut self, entities: &HashMap<u64, Entity>, stable_ids: &HashMap<u64, Entity>) {
         if let Some(binding) = self.joint_binding() { joint_bindings::rebind(binding, entities, stable_ids); }
+        if let Self::RelativeJoint2D(Some(joint)) = self {
+            let mut binding = joint_bindings::relative_as_body(joint.connected_body);
+            joint_bindings::rebind(&mut binding, entities, stable_ids);
+            joint.connected_body = joint_bindings::relative_from_body(binding);
+        }
         let rebind = |mut binding| {
             rebind_control_binding(entities, &mut binding);
             binding
@@ -322,6 +329,7 @@ pub(super) fn apply_canvas_edit(world: &mut World, entity_bits: u64, component: 
         CanvasComponentEdit::AspectRatioFitter(value) => live.get::<AspectRatioFitter>() == value.as_ref(),
         CanvasComponentEdit::SurfaceEffector2D(value) => live.get::<SurfaceEffector2D>() == value.as_ref(),
         CanvasComponentEdit::ConstantForce2D(value) => live.get::<ConstantForce2D>().is_none_or(|old| old.is_normalized()) && live.get::<ConstantForce2D>() == value.as_ref(),
+        CanvasComponentEdit::RelativeJoint2D(value) => live.get::<me_physics::RelativeJoint2D>() == value.as_ref(),
         CanvasComponentEdit::AreaDirectionalForce2D(value) => live.get::<AreaDirectionalForce2D>().is_none_or(|old| old.is_normalized()) && live.get::<AreaDirectionalForce2D>() == value.as_ref(),
         _ => false,
     };

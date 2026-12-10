@@ -19,7 +19,7 @@ use me_gpu::{GpuDevice, GpuDeviceConfig};
 use me_platform::KeyCode;
 use me_scene::{SceneName, UiText, scene_record_id};
 use me_scene::camera_follow_2d::begin_play_camera_follow_2d;
-use me_scene::particle_subemitter_evidence;
+use me_scene::{particle_prewarm_evidence as ppw, particle_subemitter_evidence};
 use me_ui_bridge::canvas_text_overflow_report::OUTPUT_ROOT as TEXT_OVERFLOW_OUTPUT;
 use std::{path::Path, sync::Arc};
 
@@ -126,6 +126,14 @@ pub(crate) fn capture(app: &mut App, project: &Path, scene: Option<&Path>, legac
         if options.frames == 0 || probe_animator || options.camera_follow_report.is_some() || options.animated_tiles_report.is_some() || options.particles_3d_report.is_some() { canvas.refresh(app); }
         Ok((canvas, presentation))
     };
+    let prewarm_scene = if let Some(report) = &options.particle_2d_prewarm_report {
+        let scene = scene.ok_or("PPW report requires a replay scene")?;
+        if me_project::same_absolute_path(report, scene) {
+            return Err("PPW report and source scene need distinct paths".into());
+        }
+        app.world.resource_mut::<me_app::Time>().fixed_dt = ppw::DT;
+        Some(scene)
+    } else { None };
     let (mut canvas, mut presentation) = setup(app, script_entry.clone())?;
     if let Some((probe, script)) = softness_probe {
         let scene = scene.ok_or("RectMaskSoftnessProbe requires a scene")?;
@@ -173,6 +181,8 @@ pub(crate) fn capture(app: &mut App, project: &Path, scene: Option<&Path>, legac
         Ok(())
     };
     sample_particles(app, fixed_steps)?;
+    let mut prewarm_frames = Vec::new();
+    if let Some(scene) = prewarm_scene { prewarm_frames.push(ppw::sample(&app.world, scene, 0)?); }
     let mut particles_3d = if options.particles_3d_report.is_some() {
         let mut report = particles_3d_report::Report::new(&app.world, &gpu, scene, canvas.target_size())?;
         let cameras = presentation.particle_3d_cameras(app, canvas.target_size())?;
@@ -197,6 +207,10 @@ pub(crate) fn capture(app: &mut App, project: &Path, scene: Option<&Path>, legac
         if probe_animator && fixed_steps != u64::from(step) { return Err(format!("Player did not reach animator fixed step F{step}")); }
         sample_follow(app, &canvas)?;
         sample_particles(app, fixed_steps)?;
+        if let Some(scene) = prewarm_scene {
+            if fixed_steps != u64::from(step) { return Err(format!("Player did not reach PPW F{step}")); }
+            prewarm_frames.push(ppw::sample(&app.world, scene, fixed_steps)?);
+        }
         if let Some(report) = &mut particles_3d {
             let cameras = presentation.particle_3d_cameras(app, canvas.target_size())?;
             report.sample(&app.world, u64::from(step), cameras)?;
@@ -294,6 +308,9 @@ pub(crate) fn capture(app: &mut App, project: &Path, scene: Option<&Path>, legac
         presentation.capture_frame_debug(app, &gpu, [width, height], options.replay_step, dir)?;
     }
     let mut render_evidence = None;
+    if let Some(path) = &options.particle_2d_prewarm_report {
+        platformer_capture::write_json(path, &serde_json::json!({ "frames": prewarm_frames }))?;
+    }
     if let Some(path) = &options.capture {
         if width == 0 || height == 0 {
             println!("me-player headless capture suspended ({width}x{height})");

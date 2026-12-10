@@ -77,7 +77,7 @@ impl TextEditOptions {
 
 /// The host owns the committed value and focus snapshot. All positions below are
 /// Unicode scalar offsets, independent of UTF-8 byte lengths.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct TextEdit {
     caret: usize,
     anchor: usize,

@@ -1,4 +1,4 @@
-use super::{child, rect};
+use super::{child, rect, replace_child};
 use me_ecs::{Entity, LocalTransform, SceneActive, World};
 use me_scene::{RectTransform, SceneName, SceneScriptHost, UiText};
 use me_script::{ScriptCanvasCoordinates, ScriptCanvasLayoutSource, ScriptHost, ScriptSessionOptions};
@@ -27,13 +27,14 @@ struct Replay {
     other: Entity,
     footer: Entity,
     runner: Entity,
+    rollback_runner: Entity,
     measurements: Arc<Measurements>,
 }
 
 impl Replay {
     fn new(publish: bool) -> Self {
         let mut world = World::new();
-        let Scene { canvas, text, other, footer, runner } = spawn(&mut world);
+        let Scene { canvas, text, other, footer, runner, rollback_runner } = spawn(&mut world);
         let measurements = Arc::new(Measurements::default());
         let fixture_measurements = measurements.clone();
         world.insert_resource(CanvasLayoutMeasure::new(move |entity, display, width| {
@@ -56,7 +57,7 @@ impl Replay {
         let runtime = CanvasRuntime::default();
         let view = CanvasView::new(1, CanvasViewport::from_target(320, 240, 1.0), None);
         install(&mut world, ScriptSessionOptions::editor(".", None).with_adapter(SceneScriptHost));
-        let mut replay = Self { world, runtime, view, canvas, text, other, footer, runner, measurements };
+        let mut replay = Self { world, runtime, view, canvas, text, other, footer, runner, rollback_runner, measurements };
         replay.prepare(view);
         if publish { replay.publish(); }
         replay
@@ -69,8 +70,6 @@ impl Replay {
     fn publish(&mut self) {
         self.runtime.layout_frame(&mut self.world, self.view);
     }
-
-    fn marker(&self) -> f32 { self.world.get::<LocalTransform>(self.runner).unwrap().translation_vec().x }
 
     fn callback(&mut self, step: u32) { phase(&mut self.world, self.runner, step); }
 
@@ -129,10 +128,7 @@ pub fn run_canvas_script_layout_flush() -> String {
     replay.world.spawn((SceneName("orphan".into()), RectTransform::default()));
     replay.publish();
     replay.callback(40);
-    assert!(replay.world.despawn(stale));
-    let replacement = child(&mut replay.world, replay.canvas, "N", target_rect);
-    assert_eq!(stale.index(), replacement.index());
-    assert_ne!(stale, replacement);
+    replace_child(&mut replay.world, stale, replay.canvas, "N", target_rect);
     replay.callback(41);
     receipts.push("CLF-04 invalid targets: old generation null, replacement readable");
 
@@ -159,11 +155,12 @@ pub fn run_canvas_script_layout_flush() -> String {
     replay.callback(62);
     assert_eq!(replay.normal_text_height(), 40.0);
     let mut replay = Replay::new(true);
-    me_script::call_canvas_entity_click(&mut replay.world, replay.runner, 63);
+    // The runtime disables a faulted slot. Read the post-rollback layout from the healthy slot.
+    me_script::call_canvas_entity_click(&mut replay.world, replay.rollback_runner, 63);
     let logs = replay.world.get_non_send_mut::<ScriptHost>().unwrap().drain_logs();
     assert_eq!(logs.len(), 1);
     assert!(logs[0].formatted_message().contains("CLF-06 intentional rollback"));
-    assert_eq!(replay.marker(), 0.0);
+    assert_eq!(replay.world.get::<LocalTransform>(replay.rollback_runner).unwrap().translation_vec().x, 0.0);
     replay.assert_texts("A", "A");
     replay.callback(64);
     replay.publish();

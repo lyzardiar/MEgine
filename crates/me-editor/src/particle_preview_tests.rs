@@ -451,6 +451,41 @@ fn global_toolbar_step_calls_the_exact_fixed_entry_at_240_hz() {
 }
 
 #[test]
+fn pst_03_and_07_editor_play_pause_step_and_stop() {
+    use me_vfx::{ParticleState2D, get_particle_state_2d};
+
+    let config = ParticleSystem2D { duration: 0.5, looping: true, rate_per_second: 0.0, lifetime: [0.25; 2],
+        bursts: vec![ParticleBurst { time_seconds: 0.0, count: 2 }], ..Default::default() };
+    let (mut state, mut app, entity, _) = fixture(config);
+    app.world.resource_mut::<Time>().fixed_dt = 0.125;
+    let sample = |app: &App, entity, count, paused| assert_eq!(get_particle_state_2d(&app.world, entity),
+        Some(ParticleState2D { particle_count: count, is_playing: !paused, is_paused: paused }));
+    assert_eq!(get_particle_state_2d(&app.world, entity), None);
+    state.enter_play_mode(&mut app);
+    sample(&app, entity, 0, false);
+    app.tick(0.125);
+    sample(&app, entity, 2, false);
+    state.toggle_pause();
+    sample(&app, entity, 2, true);
+    app.tick_edit_only();
+    app.tick_edit_only();
+    sample(&app, entity, 2, true);
+    state.step_play_frame(&mut app);
+    sample(&app, entity, 2, true);
+    state.toggle_pause();
+    sample(&app, entity, 2, false);
+    app.tick(0.125);
+    sample(&app, entity, 0, false);
+    state.exit_play_mode(&mut app);
+    assert_eq!(get_particle_state_2d(&app.world, entity), None);
+    let restored = state.selected.unwrap();
+    state.enter_play_mode(&mut app);
+    sample(&app, restored, 0, false);
+    app.tick(0.125);
+    sample(&app, restored, 2, false);
+}
+
+#[test]
 fn play_stop_restores_the_edit_preview_and_author_settings() {
     use me_vfx::ParticleRuntime2D;
 
@@ -639,4 +674,35 @@ fn flipbook_details_truncates_in_painter_order() {
     assert!(state.particle_preview.quads().len() == 20);
     assert!(text.starts_with("Frames (Youngest→Oldest): ["));
     assert!(text.ends_with(&format!("{values},+4]")));
+}
+
+#[test]
+fn prewarm_scene_preview_restarts_scrubs_and_survives_game_play() {
+    let config = me_scene::particle_prewarm_evidence::fixture();
+    let (mut state, mut app, _, now) = fixture(config);
+    app.world.resource_mut::<Time>().fixed_dt = me_scene::particle_prewarm_evidence::DT;
+    sync(&mut state, &mut app, now);
+    let samples = |preview: &ParticlePreview| preview.motion_samples().into_iter().map(|p| (p.ordinal, p.age_ticks)).collect::<Vec<_>>();
+    let preview = &mut state.particle_preview;
+    assert_eq!(preview.prewarm_steps(), None);
+    preview.toggle(no_seed);
+    assert_eq!((preview.frame(), preview.prewarm_steps(), preview.seed()), (0, Some(4), Some(7)));
+    let f0 = [(2, 2), (3, 1), (4, 1), (5, 0)];
+    let f1 = [(3, 2), (4, 2), (5, 1), (6, 0), (7, 0)];
+    assert_eq!(samples(preview), f0);
+    preview.step(no_seed);
+    assert_eq!(samples(preview), f1);
+    preview.restart();
+    assert_eq!((preview.playback(), preview.frame(), preview.seed()), (Playback::Paused, 0, Some(7)));
+    assert_eq!(samples(preview), f0);
+    preview.seek_completed(1);
+    resolve_seek(preview);
+    assert_eq!(samples(preview), f1);
+    state.enter_play_mode(&mut app);
+    assert_eq!(state.particle_preview.playback(), Playback::Suspended);
+    state.exit_play_mode(&mut app);
+    sync(&mut state, &mut app, now);
+    let preview = &state.particle_preview;
+    assert_eq!((preview.playback(), preview.frame(), preview.prewarm_steps(), preview.seed()), (Playback::Paused, 1, Some(4), Some(7)));
+    assert_eq!(samples(preview), f1);
 }

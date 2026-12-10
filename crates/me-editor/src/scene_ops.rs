@@ -109,6 +109,7 @@ impl EditorState {
         if self.rule_tile.create.is_some() { crate::rule_tile_actions::cancel(self); }
         crate::rule_tile_variant::clear_input(self);
         crate::rule_tile_actions::commit_text(self);
+        crate::physics_2d::cancel_relative_draft(self);
         if self.focused_input == crate::state::FocusedInput::InspectorCanvas {
             crate::keyboard::finish_text_focus(self, app);
         }
@@ -175,24 +176,26 @@ impl EditorState {
         self.skin2d.brush.cancel();
         self.is_playing = true;
         crate::localization_preview::install(self, &mut app.world);
-        self.is_paused = false;
+        self.set_play_paused(false);
+        app.world.insert_resource(self.particle_pause_2d.clone());
         if let Err(error) = self.game_input.actions.start(app, &self.project_root) { self.log("WARN", error); }
         self.input_actions.sync_runtime(app);
         self.script_debug.play_changed(true);
         crate::inspector_virtual_list_actions::hide_play_templates(&mut app.world);
         self.prepare_startup_game_layout(app);
+        me_vfx::begin_particle_script_emit_session_2d(&mut app.world);
         let script_ready = match run(self, app, PlayStartup::Scripts(scripts)) {
             Ok(()) => true,
-            Err(error) => { self.log("ERR", error.to_string()); false }
+            Err(error) => { me_vfx::reset_particle_simulation_2d(&mut app.world); self.log("ERR", error.to_string()); false }
         };
-        if self.script_debug.action == Some(crate::script_debug_ui::DebugAction::Stop) || app.world.get_non_send::<me_script::ScriptHost>().is_some_and(me_script::ScriptHost::debugger_stopped) { return 0.0; }
+        if self.script_debug.action == Some(crate::script_debug_ui::DebugAction::Stop) || app.world.get_non_send::<me_script::ScriptHost>().is_some_and(me_script::ScriptHost::debugger_stopped) { me_vfx::reset_particle_simulation_2d(&mut app.world); return 0.0; }
         crate::script_hot_reload::poll(self, app);
         app.world.resource_scope(|world, mut canvas: me_ecs::Mut<me_ui_bridge::CanvasRuntime>| canvas.begin_play(world));
         for mut tl in app.world.query::<&mut TimelinePlayer>().iter_mut(&mut app.world) { tl.playing = true; }
         crate::inspector_anim2d::blend::reset(self);
         crate::timeline_2d_actions::begin_play(self, app);
         if script_ready && let Err(error) = run(self, app, PlayStartup::AnimationEvents) { self.log("ERR", error.to_string()); }
-        if self.script_debug.action == Some(crate::script_debug_ui::DebugAction::Stop) || app.world.get_non_send::<me_script::ScriptHost>().is_some_and(me_script::ScriptHost::debugger_stopped) { return 0.0; }
+        if self.script_debug.action == Some(crate::script_debug_ui::DebugAction::Stop) || app.world.get_non_send::<me_script::ScriptHost>().is_some_and(me_script::ScriptHost::debugger_stopped) { me_vfx::reset_particle_simulation_2d(&mut app.world); return 0.0; }
         app.world.run_system_once(me_ecs::propagate_transforms_system).expect("propagate the initial Play hierarchy");
         sync_bodies_and_colliders_3d(&mut app.world);
         audio::production::enter_play(self, app);
@@ -214,7 +217,7 @@ impl EditorState {
             return;
         }
         self.frame_debug_pause_override();
-        self.is_paused = !self.is_paused;
+        self.set_play_paused(!self.is_paused);
         self.play_clock = None;
         self.log("INFO", if self.is_paused { "Simulation paused" } else { "Simulation resumed" });
     }
@@ -230,7 +233,7 @@ impl EditorState {
             if !self.is_playing { return; }
         }
         self.frame_debug_pause_override();
-        self.is_paused = true;
+        self.set_play_paused(true);
         self.play_clock = None;
         crate::script_hot_reload::before_manual_step(self, app);
         let step_dt = app.world.resource::<Time>().fixed_dt;
@@ -263,13 +266,13 @@ impl EditorState {
         audio::importer::invalidate_preview(self, app);
         audio::production::exit_play(self, app);
         me_scene::animation_2d::AnimationRuntime2D::report_event_summary(&app.world);
+        me_vfx::reset_particle_simulation_2d(&mut app.world);
         me_scene::scene_switch::unload_additive_for_stop(&mut app.world);
         me_script::end_play_session(&mut app.world);
         self.game_input.actions.stop(app);
         self.input_actions.sync_runtime(app);
         me_scene::scene_switch::clear(&mut app.world);
         crate::inspector_virtual_list_actions::stop_canvas_play(&mut app.world);
-        me_vfx::reset_particle_simulation_2d(&mut app.world);
         me_vfx::reset_particle_simulation_3d(&mut app.world);
         app.world.remove_resource::<crate::game_input::GameParticleDrawFrame3D>();
         me_render::TrailRuntime2D::end_session(&mut app.world);
@@ -305,7 +308,8 @@ impl EditorState {
         crate::localization_preview::install(self, &mut app.world);
         self.tile_preview_clock.reset();
         self.script_debug.play_changed(false);
-        self.is_paused = false;
+        self.set_play_paused(false);
+        app.world.remove_resource::<me_vfx::ParticlePause2D>();
         self.play_clock = None;
         self.release_game_input();
         self.game_input.frozen = false;
@@ -350,7 +354,7 @@ impl EditorState {
         crate::physics_2d::joints_gizmo::finish(self, app, false);
         let label = batch.label.clone();
         let mut log = app.world.remove_resource::<TransactionLog>()?;
-        let res = log.apply(&mut app.world, batch);
+        let res = crate::physics_2d::relative::apply(&mut log, &mut app.world, batch, self.is_playing);
         app.world.insert_resource(log);
         match res {
             Ok((tx_id, spawned)) if tx_id == me_scene::transaction::NOOP_TRANSACTION_ID => Some(spawned),
@@ -700,6 +704,7 @@ impl EditorState {
         let Some(e) = self.selected else { return };
         let next = !app.world.get::<SceneActive>(e).map(|a| a.0).unwrap_or(true);
         app.world.entity_mut(e).insert(SceneActive(next));
+        if !next && self.is_playing { me_scene::SceneScriptHost::invalidate_deactivated_particle_targets(&mut app.world, e); }
         self.scene_dirty = true;
         app.tick_edit_only();
         self.log("INFO", if next { "Activated GameObject" } else { "Deactivated GameObject" });
