@@ -130,6 +130,7 @@ pub struct EditorState {
     pub hovered_gizmo_axis: Option<GizmoAxis>,
     pub is_playing: bool,
     pub is_paused: bool,
+    pub(crate) particle_pause_2d: me_vfx::ParticlePause2D,
     pub play_step_count: u64,
     pub(crate) play_clock: Option<std::time::Instant>,
     pub time_scale: f32,
@@ -342,6 +343,11 @@ impl Default for EditorState {
 }
 
 impl EditorState {
+    pub(crate) fn set_play_paused(&mut self, paused: bool) {
+        self.is_paused = paused;
+        self.particle_pause_2d.set(paused);
+    }
+
     pub(crate) fn for_project(root: PathBuf, assets_root: PathBuf) -> Self {
         let saved_dock = std::fs::read_to_string(root.join("Library/EditorLayouts/custom.ron"))
             .ok()
@@ -400,6 +406,7 @@ impl EditorState {
             hovered_gizmo_axis: None,
             is_playing: false,
             is_paused: false,
+            particle_pause_2d: Default::default(),
             play_step_count: 0,
             play_clock: None,
             time_scale: 1.0,
@@ -739,7 +746,7 @@ impl EditorState {
         let time = format!("{:02}:{:02}:{:02}.{:03}", secs / 3600, (secs / 60) % 60, secs % 60, t.subsec_millis());
         self.console_logs.push_back(ConsoleEntry { time, level, message, origin });
         if auto_pause && level == "ERR" && self.is_playing && self.console_error_pause {
-            self.is_paused = true;
+            self.set_play_paused(true);
         }
     }
 

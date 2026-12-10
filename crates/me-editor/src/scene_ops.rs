@@ -175,7 +175,8 @@ impl EditorState {
         self.skin2d.brush.cancel();
         self.is_playing = true;
         crate::localization_preview::install(self, &mut app.world);
-        self.is_paused = false;
+        self.set_play_paused(false);
+        app.world.insert_resource(self.particle_pause_2d.clone());
         if let Err(error) = self.game_input.actions.start(app, &self.project_root) { self.log("WARN", error); }
         self.input_actions.sync_runtime(app);
         self.script_debug.play_changed(true);
@@ -215,7 +216,7 @@ impl EditorState {
             return;
         }
         self.frame_debug_pause_override();
-        self.is_paused = !self.is_paused;
+        self.set_play_paused(!self.is_paused);
         self.play_clock = None;
         self.log("INFO", if self.is_paused { "Simulation paused" } else { "Simulation resumed" });
     }
@@ -231,7 +232,7 @@ impl EditorState {
             if !self.is_playing { return; }
         }
         self.frame_debug_pause_override();
-        self.is_paused = true;
+        self.set_play_paused(true);
         self.play_clock = None;
         crate::script_hot_reload::before_manual_step(self, app);
         let step_dt = app.world.resource::<Time>().fixed_dt;
@@ -306,7 +307,8 @@ impl EditorState {
         crate::localization_preview::install(self, &mut app.world);
         self.tile_preview_clock.reset();
         self.script_debug.play_changed(false);
-        self.is_paused = false;
+        self.set_play_paused(false);
+        app.world.remove_resource::<me_vfx::ParticlePause2D>();
         self.play_clock = None;
         self.release_game_input();
         self.game_input.frozen = false;

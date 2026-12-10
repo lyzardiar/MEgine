@@ -271,6 +271,12 @@ fn validate_after(world: &World, entity: Entity, before: &EntityRecord, after: &
 }
 
 impl PrefabNodeSnapshot {
+    pub(super) fn particle_changes(&self, undo: bool) -> (Entity, bool, bool) {
+        let (before, after) = if undo { (&self.after, &self.before) } else { (&self.before, &self.after) };
+        (self.entity, before.particle_system_2d.is_some() && before.particle_system_2d != after.particle_system_2d,
+            before.active != after.active || before.parent_id != after.parent_id)
+    }
+
     pub(super) fn restore(self, world: &mut World) {
         let ids = live_ids(world);
         let Some(entity) = ids.get(&self.before.stable_id).copied() else {
@@ -584,6 +590,7 @@ pub(super) fn apply_tracked(
     }
     let edit = capture_edit(world, op, spawned)?;
     let mut applied = apply_native(world, op, spawned, effects)?;
+    track_particle_changes(world, effects, &applied);
     let replay = match &mut applied {
         InverseOp::RestorePrefabNode(node) if edit.is_none() => Some(PrefabReplay::Node(node.clone())),
         InverseOp::RestorePrefabInstance(instance) => instance.replay.take().map(PrefabReplay::Instance),
@@ -603,6 +610,14 @@ pub(super) fn apply_tracked(
     Ok(replay)
 }
 
+fn track_particle_changes(world: &mut World, effects: &mut super::PatchEffects, applied: &InverseOp) {
+    match applied {
+        InverseOp::RestorePrefabNode(node) => effects.track_prefab_particle_changes(world, node.particle_changes(false)),
+        InverseOp::RestorePrefabInstance(instance) => for op in &instance.operations { track_particle_changes(world, effects, op); },
+        _ => {}
+    }
+}
+
 pub(super) fn replay(
     world: &mut World, op: &SceneOp, replay: Option<&PrefabReplay>, spawned: &mut Vec<Entity>,
     effects: &mut super::PatchEffects, inverse: &mut Vec<InverseOp>, spawned_record_ids: &[Option<me_ecs::SceneRecordId>],
@@ -614,9 +629,14 @@ pub(super) fn replay(
             if ids.get(&node.before.stable_id) != Some(&node.entity) { return Err(TxError::UnknownEntity(node.entity.to_bits())); }
             let tilemap = prepare_map_patch(world, node.entity, &node.before, &node.after)?;
             apply_record_patch(world, node.entity, &node.before, &node.after, &ids, tilemap);
+            effects.track_prefab_particle_changes(world, node.particle_changes(false));
             inverse.push(InverseOp::RestorePrefabNode(node.clone()));
         }
-        Some(PrefabReplay::Instance(plan)) => inverse.push(InverseOp::RestorePrefabInstance(Box::new(apply_instance(world, plan, spawned)?))),
+        Some(PrefabReplay::Instance(plan)) => {
+            let applied = InverseOp::RestorePrefabInstance(Box::new(apply_instance(world, plan, spawned)?));
+            track_particle_changes(world, effects, &applied);
+            inverse.push(applied);
+        }
         Some(PrefabReplay::Overrides(updates)) => {
             if let Some((entity, _)) = updates.iter().find(|(entity, _)| world.get::<PrefabInstanceNode>(*entity).is_none()) {
                 return Err(TxError::InvalidPrefabRoot(entity.to_bits()));

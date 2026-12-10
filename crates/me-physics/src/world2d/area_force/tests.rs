@@ -46,7 +46,7 @@ fn area_force_deduplicates_multiple_target_shapes_in_either_order() {
                 let collider = ColliderBuilder::cuboid(0.25, 0.5).translation(Vec2::new(offset, 0.0)).build();
                 let physics = &mut *physics;
                 let handle = physics.collider_set.insert_with_parent(collider, parent, &mut physics.rigid_body_set);
-                physics.collider_to_entity.insert(handle, super::super::ColliderOwner { entity: body, group: 1, is_sensor: false, slot: ColliderSlot::Single, particle_enabled: true });
+                physics.collider_to_entity.insert(handle, super::super::ColliderOwner { entity: body, group: 1, is_sensor: false, slot: ColliderSlot::Single, particle_enabled: true, sensor_generation: 0 });
             }
             physics.apply_area_forces(world, 1.0 / 60.0);
             assert_eq!(physics.body_area_force_contributions(body), 1);

@@ -227,7 +227,7 @@ impl PhysicsWorld2D {
                     let mut collider = surface.build(geometry.shape().clone(), Pose::IDENTITY);
                     if geometry.needs_contact_filter() { collider.set_active_hooks(ActiveHooks::MODIFY_SOLVER_CONTACTS); }
                     let handle = self.collider_set.insert(collider);
-                    self.collider_to_entity.insert(handle, ColliderOwner { entity: group, group: layer, is_sensor: false, slot: ColliderSlot::Single, particle_enabled: true });
+                    self.collider_to_entity.insert(handle, ColliderOwner { entity: group, group: layer, is_sensor: false, slot: ColliderSlot::Single, particle_enabled: true, sensor_generation: 0 });
                     self.composites.next_generation += 1;
                     entry.snapshot = Some(CompositeSnapshot2D { generation: self.composites.next_generation, rings: geometry.rings().to_vec(), area: geometry.area(), handles: vec![handle] });
                     self.composite_colliders.insert(handle, geometry);

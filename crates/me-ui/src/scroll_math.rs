@@ -87,12 +87,32 @@ impl ScrollBounds {
     }
 
     pub fn normalized_position(self) -> Vec2 {
-        Vec2::from_array(std::array::from_fn(|i| {
+        Vec2::from_array(self.normalized_position_f64().map(finite_f32))
+    }
+
+    pub fn normalized_position_f64(self) -> [f64; 2] {
+        std::array::from_fn(|i| {
             let axis = self.axes[i];
-            if axis.travel == 0.0 { return i as f32; }
+            if axis.travel == 0.0 { return i as f64; }
             let value = axis.start / axis.travel;
-            finite_f32(if self.movement == ScrollMovement::Clamped { value.clamp(0.0, 1.0) } else { value })
-        }))
+            if self.movement == ScrollMovement::Clamped { value.clamp(0.0, 1.0) } else { value }
+        })
+    }
+
+    /// Solve both writable axes before narrowing. Fitting and disabled axes retain their position.
+    pub fn checked_normalized_delta(self, value: [f64; 2]) -> Option<([f64; 2], [f64; 2], [bool; 2])> {
+        let writable = self.axes.map(|axis| axis.enabled && axis.travel > 0.0);
+        let mut position = self.normalized_position_f64();
+        let mut delta = [0.0; 2];
+        for i in 0..2 {
+            if !writable[i] { continue; }
+            let axis = self.axes[i];
+            let target = if self.movement == ScrollMovement::Clamped { value[i].clamp(0.0, 1.0) } else { value[i] };
+            delta[i] = axis.start - target * axis.travel;
+            if !delta[i].is_finite() { return None; }
+            position[i] = target;
+        }
+        Some((delta, position, writable))
     }
 
     fn axis_delta(self, i: usize, delta: f64) -> f32 {
