@@ -193,7 +193,7 @@ impl EditorInputController {
         }
         if pressed && let Some(code) = code && crate::inspector_particle_3d::key(code, ctrl, shift, alt, state, app) { return; }
         if pressed && let Some(code) = code && (crate::inspector_particle_2d::ring_menu_open(state)
-            || code == KeyCode::Escape && crate::inspector_particle_2d::loop_range_editing(state))
+            || code == KeyCode::Escape && crate::inspector_particle_2d::loop_range_can_cancel(state))
             && crate::inspector_particle_2d::key(code, ctrl, shift, alt, state, app) { return; }
         if pressed && let Some(code) = code && crate::inspector_particle_2d::curve_open(state)
             && crate::inspector_particle_2d::key(code, ctrl, shift, alt, state, app) { return; }
