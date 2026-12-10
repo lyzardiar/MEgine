@@ -96,3 +96,11 @@ cargo run -q --locked -p me-ui-bridge --example canvas_sibling_order_replay -- -
 - Canvas 命中：同候选 Editor 和 Player 分别执行 `--nographics --verify-canvas-raycast-all`，各退出 0、CRA-01～10 通过，日志 `cra-editor-18e394e.log`、`cra-player-18e394e.log`。ScrollRect 复用 `2746eca` 未变源码回执：CSPOS-01～10 与 scrollbar 10/10，均退出 0，日志 `scroll-script-2746eca.log`、`scrollbar-2746eca.log`。
 - CSO：`& "$d/me-editor.exe" --nographics --verify-canvas-sibling-order "$o/cso-project"` 与 `& "$d/me-player.exe" --project "$o/cso-project" --headless-capture "$o/cso-player-18e394e.png" --width 320 --height 200 --frames 0 --canvas-event-script "$o/cso-project/player-replay.ron"` 均退出 0。Player CSO-01、06、02 像素和点击检查通过；Editor CSO-08 活动捕获、Stop 恢复和重新进入 Play 点击通过。日志 `cso-editor-18e394e.log`、`cso-player-18e394e.log`。QuickJS／Web 见证沿用 `docs/test-records/task_e4bd92aa.md`。
 - 所有相对日志和原帧均在 `tmp/docs-artifacts/task_edfa4982/`。历史 `2746eca` 三端证据保留。除上述计数缺口外，本批已执行项目无失败。
+
+## 复核：2a9fb0b（2026-12-10）
+
+- 集成提交 `2a9fb0b7260c133486943d9423ef419d012dfbbc`，同步工作树提交 `43cadfb8f6751eef66f474ea69c9e73943056546`。与 `18e394e` 相比，构建输入已有物理等源码变动；共享目录仅 `18e394e` 和 `2746eca` 的候选启用 `canvas-layout-replay`，不能作为本集成提交的候选。`90c8e17` 为默认 features，亦不可用。未生成新候选或新二进制指纹。
+- 计数探针尚未合入：`crates/me-ui-bridge/src/canvas_layout_flush_replay.rs` 的 `invoke` 回执只记录 phase、flushes、vertical_widths、marker、diagnostics；CLF-05 断言没有渲染提交、输入分发和额外脚本回调的实际计数及正对照，末尾 `extra callbacks=0` 为固定字符串。该文件相对 `18e394e` 未变。文件 SHA-256 `0f3a45b541e353351910a692dafe775bcb0b4324dc8846f93b0d3f7c8d71dca`。因此 CLF-05 计数门禁失败，须由程序补齐测量窗口、三项实际计数和正对照。
+- `cargo check --locked --message-format=short -p me-scene -p me-script -p me-ui-bridge`：在 `cb34884` 和同步后的 `2a9fb0b` 各尝试一次，均仅输出受管队列等待提示；因主干更新和队列持续等待分别取消，外层进程退出 1，编译未执行，不能视为编译失败或通过。日志 `tmp/docs-artifacts/task_edfa4982/check-cb34884.log`、`tmp/docs-artifacts/task_edfa4982/check-2a9fb0b.log`。
+- 保留 `18e394e` 的四端各 8/8、48 检查点一致和 ScrollRect、Canvas 命中、CSO 证据，见上节；其清单 SHA-256 再次核对为 `e2db68dda4e8f3b6c7a6f20db7ec191c5fbd82a9bd6733ba87f0e345385b0025`。这些结果不证明新集成提交或计数要求通过。
+- 未执行：本集成提交的 Release 冻结、Web WASM 指纹、四端回放和受影响回归。探针合入后，在一致源码上先完成三包检查，复用指纹匹配的带特性共享候选或按上节命令构建一次，再验证 CLF-05 三项计数、测量窗口、正对照及受影响回归。
