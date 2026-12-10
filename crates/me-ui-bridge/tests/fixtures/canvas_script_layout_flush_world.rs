@@ -16,6 +16,7 @@ pub struct Scene {
     pub other: Entity,
     pub footer: Entity,
     pub runner: Entity,
+    pub rollback_runner: Entity,
 }
 
 struct Source;
@@ -109,8 +110,9 @@ pub fn spawn(world: &mut World) -> Scene {
         UiText { text: "A".into(), font_size: 18.0, line_height_scale: 1.0, ..Default::default() },
     ));
     let slots = ScriptComponents::from_slots(vec![ScriptSlot { slot_id: 1, script_path: PATH.into(), ..Default::default() }], 2);
-    let runner = world.spawn((LocalTransform::default(), slots)).id();
-    Scene { canvas, text, other, footer, runner }
+    let runner = world.spawn((LocalTransform::default(), slots.clone())).id();
+    let rollback_runner = world.spawn((LocalTransform::default(), slots)).id();
+    Scene { canvas, text, other, footer, runner, rollback_runner }
 }
 
 fn rect(position: [f32; 2], size: [f32; 2], pivot: [f32; 2], rotation_degrees: f32) -> RectTransform {
