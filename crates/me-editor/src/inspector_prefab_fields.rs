@@ -190,7 +190,10 @@ pub(super) fn decorate_field(tree: &mut UiTree, state: &EditorState, node: &Pref
             let style = tree.get(label).unwrap().style;
             tree.set_style(label, UiStyle { text_color: pk::HI, font: FontKind::SansSemibold, ..style });
         }
-    } else { mark_label(tree, title.unwrap_or(row), width < 230.0); }
+    } else {
+        let compact_label = width < 230.0 && key != crate::inspector_image_fill::gradient::KEY;
+        mark_label(tree, title.unwrap_or(row), compact_label);
+    }
     if matches!(key, "is_static" | "tag" | "layer" | crate::inspector_image_fill::gradient::KEY) || row_toggle(key) || key == "name" && state.focused_input == FocusedInput::InspectorName { return; }
     let revert = format!("RevertField_{key}");
     let (text, icon, button_width) = if key == "tilemap.cells" { ("Revert Cells", None, 82.0) } else { ("", Some(ic::ROTATE_CCW), 18.0) };
