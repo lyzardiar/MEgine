@@ -559,6 +559,7 @@ impl CanvasRuntime {
     }
 
     pub fn route_key(&mut self, world: &mut World, sample: CanvasKeySample, clipboard: Option<&str>) -> CanvasTextResult {
+        me_base::canvas_layout_probe::input_dispatch();
         self.tooltip_require_move();
         if sample.key == me_platform::KeyCode::Escape && self.consume_canvas_drag_cancel(world, crate::CanvasDragCancel::Escape) {
             return CanvasTextResult { consumed: true, ..Default::default() };
@@ -569,6 +570,7 @@ impl CanvasRuntime {
     }
 
     pub fn route_text(&mut self, world: &mut World, text: &str, time: u64) -> CanvasTextResult {
+        me_base::canvas_layout_probe::input_dispatch();
         self.tooltip_require_move();
         let result = self.inputs.route_text(&self.frame, world, text, time);
         self.record_virtual_text_result(world, &result);
@@ -576,6 +578,7 @@ impl CanvasRuntime {
     }
 
     pub fn route_ime(&mut self, world: &mut World, event: CanvasImeEvent<'_>, time: u64) -> CanvasTextResult {
+        me_base::canvas_layout_probe::input_dispatch();
         self.tooltip_require_move();
         let result = self.inputs.route_ime(&self.frame, world, event, time);
         self.record_virtual_text_result(world, &result);

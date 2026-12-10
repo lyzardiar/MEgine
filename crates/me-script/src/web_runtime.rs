@@ -168,6 +168,7 @@ impl WebJsVm {
         let had_property = Reflect::has(&global, &key)?;
         set(&global, "ME", self.global_api.clone())?;
         if let Some(entered) = entered { entered.set(true); }
+        me_base::canvas_layout_probe::script_callback();
         let result = Reflect::apply(function, receiver, args);
         if had_property { set(&global, "ME", previous)?; }
         else { Reflect::delete_property(&global, &key)?; }

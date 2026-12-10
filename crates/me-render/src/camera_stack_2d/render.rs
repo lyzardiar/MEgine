@@ -162,7 +162,7 @@ impl SceneRenderer {
                 self.frame_2d.world_masks.present(gpu, &mut encoder, &color, target.color, &mut debug);
             }
             if let Some(trace) = &mut debug { trace.end_submit(&mut encoder); }
-            gpu.queue.submit(Some(encoder.finish()));
+            me_gpu::submit_render_commands(&gpu.queue, Some(encoder.finish()));
         }
         Ok(stats)
     }
@@ -178,7 +178,7 @@ impl SceneRenderer {
         if let Some(trace) = debug { trace.begin_submit(label); }
         let (draws, effects) = self.frame_2d.paint_canvas(gpu, &mut encoder, target, CanvasPaint::Ordered(canvas), debug);
         if let Some(trace) = debug { trace.end_submit(&mut encoder); }
-        gpu.queue.submit(Some(encoder.finish()));
+        me_gpu::submit_render_commands(&gpu.queue, Some(encoder.finish()));
         CameraStackCanvasStats2D { draws, effects }
     }
 }

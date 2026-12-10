@@ -177,7 +177,7 @@ impl PostFxPipelines {
             let groups = face.div_ceil(8);
             cpass.dispatch_workgroups(groups, groups, 6);
         }
-        gpu.queue.submit(Some(enc.finish()));
+        me_gpu::submit_render_commands(&gpu.queue, Some(enc.finish()));
 
         // Bloom & SSAO fullscreen pipelines
         let fx_shader = gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor {
