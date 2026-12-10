@@ -8,7 +8,7 @@ use crate::{CanvasFrame, CanvasRoot, CanvasScreenPlan, CanvasView};
 use bevy_ecs::{prelude::*, world::WorldId};
 use me_ecs::ParentEntity;
 use me_scene::{AspectRatioFitter, ContentSizeFitter, LocalizedTextBinding, RectTransform, ScrollRect, UiDropdown, UiInputField, UiLayoutElement, UiLayoutGroup, UiScrollbar, UiText};
-use me_script::{ScriptCanvasCoordinates, ScriptCanvasLayoutSource, localization_api::LocalizationRuntime};
+use me_script::{ScriptCanvasCoordinates, ScriptCanvasLayoutSource, localization_api::{LanguageSnapshot, LocalizationRuntime}};
 use me_ui::{CanvasTextLayout, ShapedTextMetrics, text_edit::TextEdit};
 use std::{borrow::Cow, collections::HashMap, sync::Arc};
 
@@ -35,6 +35,7 @@ impl PartialEq for CanvasLayoutMeasure {
 pub(crate) struct LayoutPreview<'a> {
     text: HashMap<Entity, &'a str>,
     edit: Option<&'a (Entity, TextEdit)>,
+    language: Option<LanguageSnapshot>,
 }
 
 impl<'a> LayoutPreview<'a> {
@@ -42,20 +43,20 @@ impl<'a> LayoutPreview<'a> {
         let Some(label) = world.get::<UiText>(entity) else { return "".into(); };
         // The committed setText path replaces the literal and disables its binding.
         if let Some(&literal) = self.text.get(&entity) { return literal.into(); }
-        if let Some(runtime) = world.get_resource::<LocalizationRuntime>()
+        if let Some(language) = &self.language
             && let Some(binding) = world.get::<LocalizedTextBinding>(entity).filter(|binding| binding.enabled)
         {
-            return crate::canvas_localization::resolve_binding(&runtime.catalog, runtime.layout_locale(), binding, &label.text).text.into();
+            return crate::canvas_localization::resolve_binding(&language.catalog, &language.locale, binding, &label.text).text.into();
         }
         crate::canvas_localization::effective_ui_text(world, entity).unwrap_or_default().into()
     }
 
     pub(crate) fn caption_text(&self, world: &'a World, owner: Entity, control: &'a UiDropdown) -> Cow<'a, str> {
-        if let Some(runtime) = world.get_resource::<LocalizationRuntime>() {
+        if let Some(language) = &self.language {
             let index = control.effective_value() as usize;
             if let Some(option) = control.options.get(index).filter(|_| index < me_scene::DROPDOWN_MAX_OPTIONS) {
                 if option.localization_key.is_empty() { return option.text.as_str().into(); }
-                return runtime.catalog.resolve(runtime.layout_locale(), None, None, &option.localization_key, "", |_| None).text.into();
+                return language.catalog.resolve(&language.locale, None, None, &option.localization_key, "", |_| None).text.into();
             }
         }
         crate::canvas_dropdown::caption_text(world, owner, control).into()
@@ -147,7 +148,8 @@ pub(crate) fn layout_source(frame: &CanvasFrame, view: CanvasView, screen: Optio
         let entities = hierarchy.canvas_entities(world, &candidate.roots);
         candidate.fonts.begin(world);
         candidate.fonts.resolve_nodes(world, &entities, false);
-        let preview = LayoutPreview { text: writes.iter().map(|(entity, value)| (*entity, value.as_str())).collect(), edit: edit.as_ref() };
+        let preview = LayoutPreview { text: writes.iter().map(|(entity, value)| (*entity, value.as_str())).collect(), edit: edit.as_ref(),
+            language: world.get_resource::<LocalizationRuntime>().map(LocalizationRuntime::snapshot) };
         let text = layout_text_inputs(world, &entities, None, &candidate.fonts, Some(&preview));
         let key = CanvasGeometryKey::new(world, view, &candidate.roots, &entities, &text, &sliders, &candidate.virtual_contents, candidate.fonts.identity())
             .with_scrolls(&candidate.fitted_scrolls);

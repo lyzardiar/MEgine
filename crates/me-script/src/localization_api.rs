@@ -164,9 +164,6 @@ impl LocalizationRuntime {
         if self.active.is_empty() { &self.catalog.settings.default_locale } else { &self.active }
     }
 
-    /// The locale the next layout will use after applying the committed request.
-    pub fn layout_locale(&self) -> &str { self.pending.as_deref().unwrap_or_else(|| self.active_locale()) }
-
     pub fn set_locale(&mut self, tag: &str) -> bool {
         match self.catalog.normalize_supported_locale(tag) {
             Some(tag) => {
