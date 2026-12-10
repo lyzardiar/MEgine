@@ -62,6 +62,7 @@ pub(crate) struct EntitySnapshot {
     pub(super) toggle_on: Option<bool>,
     pub(super) dropdown_value: Option<i32>,
     pub(super) body_motion: Option<ScriptBodyMotion2D>,
+    pub(super) body_mass_properties: Option<crate::ScriptBodyMassProperties2D>,
     pub(super) collision_mask_3d: Option<u32>,
     pub(super) fixed_joint: Option<Box<ScriptFixedJoint2D>>,
     pub(super) hinge_joint: Option<Box<ScriptHingeJoint2D>>,
@@ -112,6 +113,7 @@ impl Snapshot {
                 toggle_on: adapter.get_toggle_on(world, entity),
                 dropdown_value: adapter.get_dropdown_value(world, entity),
                 body_motion: adapter.get_body_motion_2d(world, entity),
+                body_mass_properties: adapter.get_body_mass_properties_2d(world, entity),
                 collision_mask_3d: adapter.get_collision_mask_3d(world, entity),
                 fixed_joint: adapter.get_fixed_joint_2d(world, entity).map(Box::new),
                 hinge_joint: adapter.get_hinge_joint_2d(world, entity).map(Box::new),
@@ -384,14 +386,37 @@ impl Invocation {
 
 }
 
+impl Snapshot {
+    pub(super) fn canvas_raycast_all(&self, point: Option<[f64; 2]>) -> Vec<crate::CanvasRaycastHit> {
+        // Invocation.canvas_coordinates may have been replaced by a temporary layout flush.
+        self.canvas_coordinates.as_ref().zip(finite_canvas_point(point))
+            .map_or_else(Vec::new, |(geometry, point)| geometry.raycast_all(point))
+    }
+}
+
+fn finite_canvas_point(point: Option<[f64; 2]>) -> Option<[f32; 2]> {
+    let point = point?.map(|value| value as f32);
+    point.into_iter().all(f32::is_finite).then_some(point)
+}
+
 pub(super) fn canvas_point(geometry: Option<(Entity, ScriptCanvasCoordinates)>, point: Option<[f64; 2]>) -> Option<([f32; 2], bool)> {
     let (entity, geometry) = geometry?;
-    let point = point?.map(|value| value as f32);
-    if !point.into_iter().all(f32::is_finite) { return None; }
-    geometry.query(entity, point)
+    geometry.query(entity, finite_canvas_point(point)?)
 }
 
 pub(super) fn flush_canvas_layout(current: &RefCell<Option<Invocation>>, token: u32, scope: &RaycastScope, allow: bool) -> Option<&'static str> {
+    let flush = || solve_canvas_layout(current, token, scope, allow);
+    #[cfg(feature = "canvas-layout-replay")]
+    return crate::canvas_layout_replay::record_flush(flush, |target| {
+        let active = current.borrow();
+        let (entity, geometry) = active.as_ref().filter(|invocation| token == 0 || invocation.token == token)?.canvas_geometry(Some(target))?;
+        geometry.rect(entity)
+    });
+    #[cfg(not(feature = "canvas-layout-replay"))]
+    flush()
+}
+
+fn solve_canvas_layout(current: &RefCell<Option<Invocation>>, token: u32, scope: &RaycastScope, allow: bool) -> Option<&'static str> {
     let token = {
         let active = current.borrow();
         let invocation = active.as_ref().filter(|invocation| token == 0 || invocation.token == token)?;

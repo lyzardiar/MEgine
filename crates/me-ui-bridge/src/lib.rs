@@ -56,6 +56,10 @@ mod canvas_scrollbar_input;
 mod canvas_mask;
 mod canvas_input_field;
 mod canvas_layout;
+#[cfg(feature = "canvas-layout-replay")]
+extern crate self as me_ui_bridge;
+#[cfg(feature = "canvas-layout-replay")]
+pub mod canvas_layout_flush_replay;
 pub mod canvas_localization;
 mod canvas_nav_input;
 mod canvas_projection;
@@ -107,6 +111,8 @@ pub use canvas_virtual_list::{CanvasVirtualListAlign, CanvasVirtualListEvent, Ca
 pub use canvas_input::PressedRowIdentity;
 pub use canvas_actions::CanvasClick;
 pub use canvas_text_links::{CanvasLinkCancel, CanvasLinkCancelReason, CanvasLinkClick, CanvasRichTextPaint};
+mod canvas_raycast_replay;
+pub use canvas_raycast_replay::verify_canvas_raycast_all;
 pub use canvas_text_links_verify::verify_canvas_text_links;
 pub use canvas_content_fit::{CanvasAspectFitIssue, CanvasAspectFitStatus, CanvasLayoutAxis, CanvasLayoutAxisSource, CanvasTextIntrinsic, ContentFitIssue, ContentFitIssueKind};
 pub use canvas_controls::{CanvasControlDiagnostic, CanvasControlIssue};

@@ -9,7 +9,7 @@ mod anim_events;
 pub use anim_events::*;
 mod canvas_controls;
 mod canvas_coordinates;
-pub use canvas_coordinates::{CanvasLayoutRects, ScriptCanvasCoordinates, ScriptCanvasLayoutSource, ScriptScrollRectBinding};
+pub use canvas_coordinates::{CanvasLayoutRects, CanvasRaycastHit, ScriptCanvasCoordinates, ScriptCanvasLayoutSource, ScriptScrollRectBinding};
 #[cfg(feature = "canvas-layout-replay")]
 #[doc(hidden)]
 pub mod canvas_layout_replay;
@@ -105,7 +105,7 @@ pub use loader::revision as source_revision;
 pub use model::{ScriptComponents, ScriptEntityRef, ScriptFieldEntry, ScriptFieldValue, ScriptSlot};
 mod navigation_api;
 pub use navigation_api::ScriptAgentStatus3D;
-pub use runtime_api::{ScriptBodyMotion2D, ScriptCanvasState, ScriptFixedJoint2D, ScriptGameInput, ScriptHingeJoint2D, ScriptInputSample, ScriptRuntimeCommand};
+pub use runtime_api::{ScriptBodyMassProperties2D, ScriptBodyMotion2D, ScriptCanvasState, ScriptFixedJoint2D, ScriptGameInput, ScriptHingeJoint2D, ScriptInputSample, ScriptRuntimeCommand};
 #[cfg(not(target_arch = "wasm32"))]
 pub use runtime_api::{ScriptAudioCommand, ScriptAudioCurve, ScriptAudioGroup};
 mod joints_3d_host;

@@ -7,8 +7,11 @@ use me_ui::UiRect;
 use me_ui_bridge::{CanvasRuntime, CanvasView, CanvasViewport};
 use std::sync::Arc;
 
-#[path = "fixtures/canvas_script_layout_flush.rs"]
+#[cfg(not(feature = "canvas-layout-replay"))]
+#[path = "../src/canvas_layout_flush_replay.rs"]
 mod canvas_script_layout_flush;
+#[cfg(feature = "canvas-layout-replay")]
+use me_ui_bridge::canvas_layout_flush_replay as canvas_script_layout_flush;
 #[path = "fixtures/canvas_script_scroll_position.rs"]
 mod canvas_script_scroll_position;
 
@@ -235,15 +238,58 @@ pub fn run_canvas_script_coordinates() {
     me_script::end_play_session(&mut world);
 }
 
+struct ComponentReplay {
+    world: World,
+    view: CanvasView,
+}
+
+impl ComponentReplay {
+    fn new() -> Self {
+        let mut world = World::new();
+        world.init_resource::<CanvasRuntime>();
+        let [width, height] = canvas_script_layout_flush::SIZE;
+        let view = CanvasView::new(1, CanvasViewport::from_target(width, height, 1.0), None);
+        Self { world, view }
+    }
+}
+
+impl canvas_script_layout_flush::Host for ComponentReplay {
+    fn world(&self) -> &World { &self.world }
+    fn world_mut(&mut self) -> &mut World { &mut self.world }
+    fn start(&mut self) {
+        let options = ScriptSessionOptions::editor(".", None).with_adapter(SceneScriptHost);
+        let options = canvas_script_layout_flush::script_options(&mut self.world, options);
+        me_script::begin_play_session(&mut self.world, options).unwrap();
+    }
+    fn prepare_view(&mut self, [width, height]: [u32; 2]) {
+        self.view = CanvasView::new(1, CanvasViewport::from_target(width, height, 1.0), None);
+        self.world.resource_scope(|world, mut canvas: me_ecs::Mut<CanvasRuntime>| canvas.prepare_script_view(world, self.view, None));
+    }
+    fn frame(&mut self) {
+        self.world.resource_scope(|world, mut canvas: me_ecs::Mut<CanvasRuntime>| { canvas.layout_frame(world, self.view); });
+    }
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen::prelude::wasm_bindgen)]
+pub fn run_canvas_script_layout_flush() -> String {
+    canvas_script_layout_flush::run(ComponentReplay::new, |_| {})
+}
+
 fn main() {
     #[cfg(not(target_arch = "wasm32"))]
     {
+        if let Some(index) = std::env::args_os().position(|arg| arg == "--clf-jsonl") {
+            let path = std::env::args_os().nth(index + 1).expect("--clf-jsonl requires a path");
+            let writer = std::fs::File::create(path).unwrap();
+            canvas_script_layout_flush::write_jsonl(writer, "component", ComponentReplay::new).unwrap();
+            return;
+        }
         if std::env::args().any(|arg| arg == "--cspos") {
             println!("{}", canvas_script_scroll_position::run_canvas_script_scroll_position());
             return;
         }
         run_canvas_script_coordinates();
         println!("QuickJS CSC-01..15: 45 callback phases passed");
-        println!("{}", canvas_script_layout_flush::run_canvas_script_layout_flush());
+        println!("{}", run_canvas_script_layout_flush());
     }
 }

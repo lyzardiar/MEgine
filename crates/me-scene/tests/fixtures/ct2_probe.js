@@ -1,5 +1,6 @@
 let fixed = 0;
 let saved, retired, previousContext;
+let replayPair = false;
 
 function expectEmpty(result) {
     if (!Array.isArray(result) || result.length !== 0 || !Object.isFrozen(result)) throw Error("CT2 expected frozen empty array");
@@ -18,8 +19,45 @@ function expectCircle(result, own, other, nx) {
     }
 }
 
+function samplePair(ctx, count) {
+    const a = ctx.entity;
+    const b = ctx.findEntityByName("B");
+    const [sample, step, touching] = [
+        ["f1", 1, true], ["ignore-zero", 1, true], ["f2", 2, false], ["restore-zero", 2, false], ["f3", 3, true],
+    ][count - 4];
+    if (fixed !== step) throw Error("CT2-10 unexpected fixed step " + fixed);
+    const ids = ["9007199254740993", "9007199254740995"];
+    const results = {};
+    for (const [name, api] of [["ctx", ctx], ["ME", ME]]) {
+        const forward = api.getContacts2D(a, { layerMask: 0x80000000 });
+        const reverse = api.getContacts2D(b, { layerMask: 1 });
+        if (touching) {
+            expectCircle(forward, a, b, 1);
+            expectCircle(reverse, b, a, -1);
+            const [left, right] = [forward[0], reverse[0]];
+            if (!left.point.every((value, i) => value === right.point[i]) || !left.normal.every((value, i) => value === -right.normal[i]) ||
+                left.separation !== right.separation) throw Error("CT2-10 asymmetric circle contacts");
+        } else {
+            expectEmpty(forward);
+            expectEmpty(reverse);
+        }
+        results[name] = [forward, reverse].map((points, i) => points.map(hit => ({ ...hit, selfEntity: ids[i], otherEntity: ids[1 - i] })));
+    }
+    if (count === 4 || count === 6) {
+        const first = ctx.getColliderRef2D(a);
+        const second = ME.getColliderRef2D(b);
+        const queued = count === 4 ? ctx.ignoreCollision2D(first, second) : ME.ignoreCollision2D(second, first, false);
+        if (!queued) throw Error("CT2-10 pair request rejected at " + sample);
+    }
+    ctx.log.info("CT2-10 " + JSON.stringify({ sample, fixed_step: fixed, ids, frozen: true, results }));
+}
+
 export default {
     onFixedUpdate(ctx) {
+        if (replayPair) {
+            fixed++;
+            return;
+        }
         const b = ctx.findEntityByName("B");
         for (const api of [ctx, ME]) {
             const points = api.getContacts2D(ctx.entity);
@@ -31,12 +69,17 @@ export default {
     },
 
     onUpdate(ctx) {
-        if (fixed !== 3) return;
+        if (replayPair || fixed !== 3) return;
         for (const api of [ctx, ME]) expectEmpty(api.getContacts2D(ctx.entity));
         ctx.log.info("CT2 frame 3 empty");
     },
 
     onCanvasClick(ctx, count) {
+        if (count >= 4 && count <= 8) {
+            replayPair = true;
+            samplePair(ctx, count);
+            return;
+        }
         const a = ctx.entity;
         if (count === 3) {
             for (const api of [ctx, ME]) expectEmpty(api.getContacts2D(a));

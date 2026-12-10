@@ -6,6 +6,9 @@ license.workspace = true
 authors.workspace = true
 description = "MEngine v2 Layer-5 Windows desktop player (windowed DX12 + headless capture verification)"
 
+[features]
+canvas-layout-replay = ["me-ui-bridge/canvas-layout-replay"]
+
 [dependencies]
 accesskit = { workspace = true, features = ["serde"] }
 blake3.workspace = true

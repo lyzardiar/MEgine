@@ -4,11 +4,16 @@ mod components;
 
 use super::{HostBridge, LOGS_PER_FRAME, MAX_TEXT_BYTES, staging::{EntitySnapshot, Snapshot, StagedOp}, truncate_utf8};
 use crate::{CanvasGroupWrite, ScriptLogLevel, web_vm::HostCall};
-use crate::web_value::*;
-use crate::canvas_coordinates::{CONTAINS_POINT, FLUSH_LAYOUT, GET_SCROLL, LAYOUT_RECT, LOCAL_POINT, SET_SCROLL};
+use crate::web_value::{entity as entity_value, *};
+use crate::canvas_coordinates::{CONTAINS_POINT, FLUSH_LAYOUT, GET_SCROLL, LAYOUT_RECT, LOCAL_POINT, RAYCAST_ALL, SET_SCROLL};
 use js_sys::Array;
 use me_ecs::{Entity, LocalTransform};
 use wasm_bindgen::{JsValue, closure::Closure};
+
+fn coordinate_pair(value: &JsValue) -> Option<[f64; 2]> {
+    if !Array::is_array(value) || get(value, "length").ok()?.as_f64()? != 2.0 { return None; }
+    Some([get(value, "0").ok()?.as_f64()?, get(value, "1").ok()?.as_f64()?])
+}
 
 pub(crate) fn bridge(host: &HostBridge) -> Closure<HostCall> {
     let current = host.current.clone();
@@ -53,10 +58,26 @@ pub(crate) fn bridge(host: &HostBridge) -> Closure<HostCall> {
         }
         let (entity, snapshot) = {
             let active = current.borrow();
-            let invocation = active.as_ref().filter(|invocation| token == 0 || invocation.token == token)
-                .ok_or_else(|| type_error("script host API requires an active callback"))?;
+            let Some(invocation) = active.as_ref().filter(|invocation| token == 0 || invocation.token == token) else {
+                if op == "getBodyMassProperties2D" { return Ok(JsValue::NULL); }
+                return Err(type_error("script host API requires an active callback"));
+            };
             (invocation.entity, invocation.snapshot.clone())
         };
+        if op == "getBodyMassProperties2D" {
+            let properties = parse_entity(&target, entity).ok().flatten().and_then(|entity| snapshot.entities.get(&entity)?.body_mass_properties);
+            return properties.map_or(Ok(JsValue::NULL), |properties| object([
+                ("mass", properties.mass.into()), ("localCenterOfMass", array(properties.local_center_of_mass)),
+                ("worldCenterOfMass", array(properties.world_center_of_mass)), ("inertia", properties.inertia.into()),
+            ]));
+        }
+        if op == RAYCAST_ALL {
+            let hits = Array::new();
+            for hit in snapshot.canvas_raycast_all(coordinate_pair(&target)) {
+                hits.push(&object([("entity", entity_value(hit.entity)), ("canvas", entity_value(hit.canvas)), ("interactable", hit.interactable.into())])?);
+            }
+            return Ok(hits.into());
+        }
         if op == "getContacts2D" {
             return crate::contacts_2d::web(&raycast_scope, &target, &value, &notify);
         }
@@ -93,11 +114,7 @@ pub(crate) fn bridge(host: &HostBridge) -> Closure<HostCall> {
                 let Some(rect) = geometry.and_then(|(entity, geometry)| geometry.rect(entity)) else { return Ok(JsValue::NULL); };
                 return object([("local", array(rect.local)), ("parent", array(rect.parent))]);
             }
-            let point = (|| {
-                if !Array::is_array(&value) { return None; }
-                if get(&value, "length").ok()?.as_f64()? != 2.0 { return None; }
-                Some([get(&value, "0").ok()?.as_f64()?, get(&value, "1").ok()?.as_f64()?])
-            })();
+            let point = coordinate_pair(&value);
             let geometry = current.borrow().as_ref().and_then(|invocation| invocation.canvas_geometry(target));
             let result = super::staging::canvas_point(geometry, point);
             return Ok(if op == CONTAINS_POINT { result.is_some_and(|(_, contains)| contains).into() }
