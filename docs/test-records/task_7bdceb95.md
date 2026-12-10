@@ -17,6 +17,20 @@
 | `git diff --cached --check` | 暂存差异检查通过 | 0 | 本任务命令回执 |
 | `cargo check --locked --offline -p me-editor --message-format=short` | 首轮依赖产物缺少 `collider_distance_replay` 导出，报 E0432 | 101 | `check-editor.log` |
 | `cargo test --locked --offline -q -p me-scene --lib collider_distance_2d_source_and_binary_replay -- --nocapture --test-threads=1` | 首轮快照辅助函数的 `impl Trait` 生命周期捕获错误。已改用独立函数 | 101 | `scene-matrix.log` |
+| 同上 | 复检读取到缺少 `collider_distance_replay` 导出的共享依赖产物，报 E0432 | 101 | `scene-matrix-retry.log` |
+| `cargo check --locked --offline -p me-player --message-format=short` | Player 单包检查通过 | 0 | `check-player.log` |
+| `cargo check --locked --offline -p me-editor --message-format=short --config profile.dev.package.me-physics.debug=1 --config profile.dev.package.me-scene.debug=1` | Editor 单包复检通过 | 0 | `check-editor-retry.log` |
+| `rustfmt --edition 2024 --config skip_children=true --emit stdout crates/me-editor/src/headless_physics_queries_2d.rs` | Editor 单包复检后修正了相对项目目录的场景拼接。该行通过语法解析 | 0 | 本任务命令回执 |
+| `cargo test --locked --offline -q -p me-scene --lib --config profile.dev.package.me-physics.debug=1 --config profile.dev.package.me-scene.debug=1 collider_distance_2d_source_and_binary_replay -- --nocapture --test-threads=1` | 1 通过、0 失败。源 RON 和二进制场景生成相同报告，47 对断言和 10 条登记检查通过 | 0 | `scene-matrix-final.log` |
+
+| 已通过的日志 | SHA-256 |
+| --- | --- |
+| `asset-meta.log` | `7861e462a301993776c26b2c0e381f4da6f97286af4a443e4f710acb781aff28` |
+| `check-player.log` | `cf74a08cc7e505b6de43bba154d9304bfa263c95acf1482a0b070b2c1b80573d` |
+| `check-editor-retry.log` | `8cb4073bd84047a3e9c4259e5945f895d09116799adbdc2b87edfa66054ce09b` |
+| `scene-matrix-final.log` | `49c8011bc6dc0fad440489de92717d8a3dc31f180dd5f35d08cd2d2be05068fa` |
+
+日志包含 47 条逐对数据，35 对有效、12 对无效、7 对重叠。CD2-01～12 各有 `1,3,1,1,6,5,3,3,1,4,18,1` 条。所有样本的 `query_state_unchanged` 和 `repeat_equal` 均为 `true`。CD2-11 的跨世界、重置前引用及更换形状后的旧引用均无效。移除组件和祖先失活均在同步时撤下碰撞体，恢复只接受新引用。
 
 ## 待批次验证
 

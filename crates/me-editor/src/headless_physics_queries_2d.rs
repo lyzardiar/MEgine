@@ -28,7 +28,7 @@ fn run_play_scene<R>(project: &Path, scene: &str, run: impl FnOnce(&mut me_app::
     me_base::init_telemetry(true);
     let mut app = crate::build_editor_app(true);
     let mut editor = crate::state::EditorState::for_project(project.to_owned(), me_project::asset_mount(project));
-    editor.open_scene_document(&project.join(scene), &mut app)?;
+    editor.open_scene_document(Path::new(scene), &mut app)?;
     editor.enter_play_mode_with(&mut app, |_, app, scripts| me_script::begin_play_session(&mut app.world, scripts));
     if !editor.is_playing || editor.play_step_count != 0 { return Err("Editor did not enter Play at frame zero".into()); }
     let report = run(&mut app, &mut editor);
