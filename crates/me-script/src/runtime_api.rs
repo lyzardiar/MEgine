@@ -14,6 +14,14 @@ pub struct ScriptBodyMotion2D {
 }
 
 #[derive(Clone, Copy, PartialEq)]
+pub struct ScriptBodyMassProperties2D {
+    pub mass: f32,
+    pub local_center_of_mass: [f32; 2],
+    pub world_center_of_mass: [f32; 2],
+    pub inertia: f32,
+}
+
+#[derive(Clone, Copy, PartialEq)]
 pub struct ScriptFixedJoint2D {
     pub enabled: bool,
     pub connected_entity: Option<Entity>,

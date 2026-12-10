@@ -908,3 +908,8 @@ pub(crate) fn decode_scene_ron(text: &str) -> Result<SceneAsset, SceneFormatErro
 fn decode_scene_ron_with_diagnostics(text: &str, diagnostics: &mut SceneLoadDiagnostics) -> Result<SceneAsset, SceneFormatError> {
     upgrade_scene_with_diagnostics(ron::from_str(text)?, diagnostics)
 }
+
+#[cfg(test)]
+fn upgrade_scene(scene: SceneAsset) -> Result<SceneAsset, SceneFormatError> {
+    upgrade_scene_with_diagnostics(scene, &mut SceneLoadDiagnostics::default())
+}
