@@ -101,6 +101,32 @@ fn snapshot(editor: &mut Verification, owner: Entity) -> Result<Option<Gradient>
     Ok(document.entities.iter().find(|record| record.stable_id == id).and_then(|record| record.ui_image.as_ref()).and_then(|image| image.linear_gradient))
 }
 
+fn covered_toggle_geometry(tree: &UiTree) -> Value {
+    let body = rect(tree, "InspectorBody");
+    let label_id = format!("{ENABLE}Row::lbl");
+    let marker_id = format!("{ENABLE}Row::ovr_bar");
+    let label = tree.iter().find_map(|(_, node)| (node.name == label_id).then_some(node)).unwrap();
+    let WidgetKind::Label { text, font_size } = &label.kind else { panic!("Missing gradient toggle label") };
+    assert_eq!(text, "Linear Gradient");
+    assert_eq!(label.style.font, FontKind::SansSemibold);
+    let text_width = kit::measure(text, *font_size, label.style.font);
+    let caption = rect(tree, &label_id);
+    let marker = rect(tree, &marker_id);
+    let toggle = rect(tree, ENABLE);
+    assert!(caption.width >= text_width, "Gradient label width {} is below {text_width}", caption.width);
+    assert!(marker.width > 0.0 && marker.height > 0.0 && marker.x + marker.width <= caption.x);
+    assert!(caption.x + caption.width <= toggle.x);
+    assert!(toggle.width >= 20.0 && toggle.height >= 20.0);
+    let receiver = hit(tree, toggle);
+    assert_eq!(receiver, ENABLE);
+    for node in [marker, caption, toggle] {
+        assert!(node.x >= body.x && node.x + node.width <= body.x + body.width, "Covered gradient row overflows horizontally");
+        assert!(node.y >= body.y && node.y + node.height <= body.y + body.height, "Covered gradient row is vertically clipped");
+    }
+    json!({"label": text, "label_xywh": xywh(caption), "label_text_width": text_width, "marker_xywh": xywh(marker),
+        "toggle_xywh": xywh(toggle), "center_receiver": receiver, "body_xywh": xywh(body), "horizontal_overflow": 0})
+}
+
 fn geometry(editor: &mut Verification, width: f32, output: &Path, capture: bool, events: &mut Vec<Value>) -> Result {
     layout(editor, width);
     let ids = [ENABLE, DIRECTION, REVERSE, START, END, STRIP];
@@ -184,11 +210,23 @@ fn geometry(editor: &mut Verification, width: f32, output: &Path, capture: bool,
     }).collect();
     tap(editor, KeyCode::Escape);
     let tree = author_reveal(editor, STRIP);
+    let owner = editor.state.inspected_entity().unwrap();
+    let gradient = saved(editor, owner).unwrap();
+    assert_eq!(gradient.direction, Direction::Vertical);
+    assert!(gradient.reverse && key_set(editor, owner, KEY));
+    let covered_toggle = covered_toggle_geometry(&tree);
     if capture { editor.capture_tree(&tree, None, &output.join(format!("CIG-UE-01-{width:.0}-vertical-reversed.png")))?; }
+    author_click(editor, START);
+    assert!(editor.state.image_gradient_draft.is_some());
+    tap(editor, KeyCode::Escape);
+    assert!(editor.state.image_gradient_draft.is_none());
+    let covered_esc_focus = crate::inspector_panel::prefab::prefab_ops::keyboard_target(&editor.state);
+    assert_eq!(covered_esc_focus.as_deref(), Some(START));
     author_click(editor, MENU);
     author_click(editor, REVERT);
     events.push(json!({"case": "inspector_navigation", "requested_width": width, "focus": focus,
-        "shift_tab": START, "esc_focus": START, "picker_xywh": xywh(popup), "picker": picker, "menu": menu}));
+        "shift_tab": START, "esc_focus": START, "picker_xywh": xywh(popup), "picker": picker, "menu": menu,
+        "covered_toggle": covered_toggle, "covered_esc_focus": covered_esc_focus}));
     Ok(())
 }
 
