@@ -16,3 +16,5 @@ CPC-U03 的 Preview 中心 `(7,0)`、应用前 Game 中心 `(5,0)`、Game 像素
 2. P1：`scripts/verify-camera-polygon-2d.py:242` 对成功项也提前求值 `editor_run['error']`，但 `crates/me-editor/src/headless_camera_follow_2d.rs:163` 成功回执不包含该键。上游兼容回放 `G:/work/github/MEgine/tmp/docs-artifacts/task_a1575f9c/replay-c543583-compat/commands.jsonl` 记录 Player 退出 0，`summary.json` 记录 13 个 `'error'` 失败。对该目录 `editor/summary.json` 首项执行 `require(a['passed'], f"Editor: {a['error']}")`，实测 `passed=True`、缺少 `error`，退出 1，`KeyError('error')`。修复首项后仍需修复此项并重跑标准驱动。
 
 未改业务代码，未重新编译。复核只验证原始回执与帧的一致性、断言结果及诊断计数；Scene 与窄栏无实抓截图证据。`recheck.py` 为本地临时验证脚本，不纳入版本。
+
+本次标准命令使用 run-id `subtask_aa909e6a_repro` 实测退出 1，输出 `0 dual-end runs, 13 failures`；回执为当前工作树 `tmp/docs-artifacts/task_c3a0222b/subtask_aa909e6a_repro/summary.json`，首个 Player 日志为其 `player/CPC01-oblique.log`。
