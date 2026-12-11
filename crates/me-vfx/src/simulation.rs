@@ -13,9 +13,13 @@ use crate::{MAX_SUB_EMITTER_BIRTHS_PER_STEP_2D, ParticleRingBuffer2D, ParticleSe
 mod particle;
 mod ring_buffer;
 mod sub_emitters;
+mod trails;
 use particle::{AgeProgress, Particle, Plane2D};
 pub use ring_buffer::*;
 use sub_emitters::{SubEmitterRuntime, TriggerCapture};
+use trails::TrailRuntime;
+pub use trails::{EmitterTrails2D, MAX_PARTICLE_TRAIL_POINTS_PER_SESSION_2D, ParticleTrail2D, ParticleTrailPoint2D,
+    ParticleTrailPoints2D, ParticleTrailStats2D};
 
 pub const MAX_PARTICLES_PER_SESSION_2D: usize = 262_144;
 pub const MAX_PENDING_PARTICLE_EMITS_2D: usize = 4096;
@@ -122,6 +126,8 @@ pub struct ParticleSimulation2D {
     pub(crate) script_emit: Option<ScriptEmitQueue>,
     capture_step_births: bool,
     step_births: Vec<ParticleStepBirth2D>,
+    trails: TrailRuntime,
+    trail_emitters: Vec<u64>,
 }
 
 fn random_seed() -> u32 { RandomState::new().build_hasher().finish() as u32 }
@@ -155,6 +161,8 @@ impl ParticleSimulation2D {
             script_emit: None,
             capture_step_births: false,
             step_births: Vec::new(),
+            trails: TrailRuntime::default(),
+            trail_emitters: Vec::new(),
         })
     }
 
@@ -168,6 +176,8 @@ impl ParticleSimulation2D {
         self.step_births.clear();
         self.emitters.clear();
         self.order.clear();
+        self.trails.clear();
+        self.trail_emitters.clear();
         self.query_budget.used = 0;
         self.sub_emitters.stats.step = 0;
         self.sub_emitters.clear_reports();
@@ -206,12 +216,15 @@ impl ParticleSimulation2D {
         });
         self.order.sort_unstable_by_key(|key| (self.emitters[key].hierarchy_order, *key));
         self.sub_emitters.sync_records(has_sources, record_ids);
+        if reset { self.trails.reclaim(&self.emitters); }
+        self.trail_emitters.clear();
         for key in &self.order {
             let emitter = self.emitters.get_mut(key).unwrap();
+            if emitter.eligible() && emitter.config.trails.is_some() { self.trail_emitters.push(*key); }
             if emitter.awake {
                 emitter.awake = false;
                 emitter.start(&mut *self.seed_source, &mut *self.sub_emitter_seed_source, &mut self.session_generation);
-                alive += emitter.prewarm(self.fixed_dt, self.capacity.saturating_sub(alive));
+                alive += emitter.prewarm(self.fixed_dt, self.capacity.saturating_sub(alive), *key, &mut self.trails);
                 reset = true;
             }
         }
@@ -228,7 +241,8 @@ impl ParticleSimulation2D {
         emitter.cancel_emits();
         emitter.start(&mut *self.seed_source, &mut *self.sub_emitter_seed_source, &mut self.session_generation);
         if let Some(queue) = self.script_emit.as_mut() { queue.invalidate(key); }
-        emitter.prewarm(self.fixed_dt, available);
+        self.trails.remove_emitter(key);
+        emitter.prewarm(self.fixed_dt, available, key, &mut self.trails);
         self.reset_sub_emitter_reports();
         true
     }
@@ -246,7 +260,8 @@ impl ParticleSimulation2D {
             emitter.start(&mut *self.seed_source, &mut *self.sub_emitter_seed_source, &mut self.session_generation);
         }
         if let Some(queue) = self.script_emit.as_mut() { queue.invalidate(key); }
-        emitter.prewarm(self.fixed_dt, available);
+        self.trails.remove_emitter(key);
+        emitter.prewarm(self.fixed_dt, available, key, &mut self.trails);
         self.reset_sub_emitter_reports();
         true
     }
@@ -256,6 +271,7 @@ impl ParticleSimulation2D {
         let Some(emitter) = self.emitters.get_mut(&key) else { return false };
         emitter.dynamic_diagnostic = None;
         let removed = emitter.session.take().is_some() | emitter.cancel_emits();
+        self.trails.remove_emitter(key);
         if removed { self.reset_sub_emitter_reports(); }
         removed
     }
@@ -266,6 +282,8 @@ impl ParticleSimulation2D {
             emitter.active = false;
             emitter.awake = false;
             emitter.dynamic_diagnostic = None;
+            self.trails.remove_emitter(key);
+            self.trail_emitters.retain(|&current| current != key);
             if emitter.session.take().is_some() | emitter.cancel_emits() { self.reset_sub_emitter_reports(); }
         }
     }
@@ -279,6 +297,8 @@ impl ParticleSimulation2D {
         if let Some(queue) = self.script_emit.as_mut() { queue.invalidate(key); }
         if self.emitters.remove(&key).is_some() {
             self.order.retain(|&current| current != key);
+            self.trails.remove_emitter(key);
+            self.trail_emitters.retain(|&current| current != key);
             self.reset_sub_emitter_reports();
         }
     }
@@ -305,6 +325,7 @@ impl ParticleSimulation2D {
         let cancelled = emitter.cancel_emits();
         let Some(session) = &mut emitter.session else { return cancelled };
         session.particles.clear();
+        self.trails.remove_emitter(key);
         session.stats.alive = 0;
         session.trace.clear();
         if let Some(trace) = &mut session.ring_buffer_trace { trace.begin_step(); }
@@ -429,6 +450,13 @@ impl ParticleSimulation2D {
             alive += emitter.emit(self.fixed_dt, self.capacity.saturating_sub(alive), true, &requests, record.as_mut().map(|record| record as &mut BirthRecorder<'_>));
         }
         self.sub_emitters.consume(&mut self.emitters, self.capacity.saturating_sub(alive), self.fixed_dt, child_alive);
+        if !self.trail_emitters.is_empty() {
+            self.trails.reclaim(&self.emitters);
+            for &key in &self.trail_emitters {
+                let emitter = &self.emitters[&key];
+                self.trails.sample(key, emitter, emitter.config.trails.as_ref().unwrap());
+            }
+        }
         if self.capture_ring_buffer_trace {
             for emitter in self.emitters.values_mut() { emitter.finish_ring_buffer_trace(self.fixed_dt); }
         }
@@ -448,6 +476,17 @@ impl ParticleSimulation2D {
     pub fn stats(&self, key: u64) -> Option<ParticleStats2D> { self.emitter(key).map(|emitter| emitter.stats) }
     pub fn is_playing(&self, key: u64) -> bool { self.emitters.get(&key).is_some_and(Emitter::running) }
     pub fn emission_ended(&self, key: u64) -> bool { self.emitters.get(&key).is_some_and(Emitter::emission_ended) }
+
+    /// Read the current emitter histories and the transform needed to draw their ribbons.
+    pub fn trails(&self, key: u64) -> Option<EmitterTrails2D<'_>> {
+        self.trails.snapshot(key, self.emitters.get(&key)?)
+    }
+
+    /// Session-wide counts. The enabled flag covers eligible emitters with authored trails.
+    pub fn trail_stats(&self) -> ParticleTrailStats2D { self.trails.stats(!self.trail_emitters.is_empty()) }
+
+    /// Set a smaller budget for subsequent point admissions. Existing histories can still roll.
+    pub fn set_max_trail_points_per_session(&mut self, count: usize) { self.trails.set_limit(count); }
 
     /// Bounds of the surviving spawn ordinals, including particles with no visible quad.
     pub fn alive_ordinals(&self, key: u64) -> Option<[u64; 2]> {
@@ -564,7 +603,7 @@ impl Emitter {
 
     fn alive_count(&self) -> usize { self.session.as_ref().map_or(0, |session| session.particles.len()) }
 
-    fn prewarm(&mut self, fixed_dt: f64, capacity: usize) -> usize {
+    fn prewarm(&mut self, fixed_dt: f64, capacity: usize, key: u64, trails: &mut TrailRuntime) -> usize {
         if !self.config.prewarm || !self.config.looping || self.config.trigger_only { return 0; }
         let duration = self.schedule.as_ref().unwrap().duration;
         let steps = duration.min(600);
@@ -574,6 +613,7 @@ impl Emitter {
         for _ in 0..steps {
             let survivors = self.advance_particles(fixed_dt as f32, None);
             self.emit(fixed_dt, capacity.saturating_sub(survivors), false, &[], None);
+            trails.sample_prewarm(key, self);
         }
         self.alive_count()
     }
@@ -880,3 +920,5 @@ mod tests;
 mod sub_emitter_tests;
 #[cfg(test)]
 mod script_emit_tests;
+#[cfg(test)]
+mod trails_tests;

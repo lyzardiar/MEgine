@@ -18,6 +18,10 @@ impl Plane2D {
     }
 
     fn vector(self, vector: Vec3) -> Vec3 { self.basis[0] * vector.x + self.basis[1] * vector.y }
+    pub(super) fn matrix(self) -> Mat4 {
+        Mat4::from_cols(self.basis[0].extend(0.0), self.basis[1].extend(0.0), Vec3::Z.extend(0.0), self.origin.extend(1.0))
+    }
+
     fn point(self, point: Vec3) -> Vec3 {
         let world = self.origin + self.vector(point);
         if point.z == 0.0 { world } else { world.with_z(world.z + point.z) }
@@ -163,10 +167,14 @@ impl Particle {
         center.is_finite() && edge_x.is_finite() && edge_y.is_finite() && self.velocity.is_finite() && self.acceleration.is_finite()
     }
 
+    pub(super) fn color(&self, config: &ParticleSystem2D) -> [f32; 4] {
+        let gradient = config.sample_color_gradient(self.normalized_age());
+        std::array::from_fn(|i| config.start_color[i] * gradient[i])
+    }
+
     pub(super) fn quad(&self, config: &ParticleSystem2D, plane: Plane2D, fixed_dt: f64) -> Option<ParticleQuad2D> {
         let (center, [edge_x, edge_y], size) = self.geometry(config, plane);
-        let gradient = config.sample_color_gradient(self.normalized_age());
-        let color = std::array::from_fn(|i| config.start_color[i] * gradient[i]);
+        let color = self.color(config);
         (size > 0.0 && color[3] > 0.0 && center.is_finite() && edge_x.is_finite() && edge_y.is_finite()).then(|| ParticleQuad2D {
             ordinal: self.ordinal, center, edge_x, edge_y, color,
             frame_index: config.flipbook.frame_index(self.start_offset, self.age.min(self.life - 1), self.life, fixed_dt),
