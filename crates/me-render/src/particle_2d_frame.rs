@@ -1,16 +1,18 @@
 //! Production particle extraction and per-view draw packets.
 
+mod ribbons;
 mod sprites;
 pub use sprites::{preflight_particle_sprites, warm_particle_sprites};
 pub(crate) use sprites::ParticleSpriteWarnings;
 
+use self::ribbons::ParticleRibbons;
 use self::sprites::{ParticleSprites, SpriteFrameResolver};
 use crate::particle_2d_assets::{ParticleSpriteError, ParticleSpritePolicy, ParticleSpriteState, ordered_quad, particle_quad_blend};
 use crate::sprite_assets::{SpriteAssets, SpriteReference};
 use crate::{LightMode2D, SceneRenderer, World2dDraw, World2dDrawKind, World2dOrder, world_sort_key};
 use me_ecs::{Entity, HierarchyOrder, Resource, Res, ResMut};
 use me_gpu::{OrderedQuad, OrderedQuadDraw, OrderedQuadSource, QuadBlend};
-use me_vfx::{ParticleBlendMode, ParticleLightMode2D, ParticleQuad2D, ParticleRuntime2D, ParticleStats2D, ParticleSystem2D};
+use me_vfx::{EmitterTrails2D, ParticleBlendMode, ParticleLightMode2D, ParticleQuad2D, ParticleRuntime2D, ParticleSortMode, ParticleStats2D, ParticleSystem2D};
 use std::collections::HashMap;
 use std::ops::Range;
 use std::path::Path;
@@ -27,6 +29,8 @@ pub struct ParticleEmitterDrawStats2D {
     pub stats: ParticleStats2D,
     pub alive_ordinals: Option<[u64; 2]>,
     pub quads: usize,
+    /// Geometry submitted before viewport clipping, in pairs of triangles.
+    pub trail_segments: usize,
 }
 
 pub struct ExtractedParticleEmitter2D {
@@ -34,6 +38,8 @@ pub struct ExtractedParticleEmitter2D {
     pub quads: Vec<ParticleQuad2D>,
     pub blend: ParticleBlendMode,
     pub light_mode: ParticleLightMode2D,
+    sort_mode: ParticleSortMode,
+    ribbons: Option<Arc<ParticleRibbons>>,
     sprites: ParticleSprites,
     /// Simulation statistics. The submitted quad count is populated during frame preparation.
     pub stats: ParticleEmitterDrawStats2D,
@@ -56,14 +62,17 @@ pub(crate) fn extract_particles_2d(mut out: ResMut<ExtractedParticles2D>, runtim
         let entity = Entity::from_bits(emitter.key);
         let hierarchy = (emitter.hierarchy_order != u32::MAX).then_some(HierarchyOrder(emitter.hierarchy_order));
         let key = world_sort_key(&emitter.config.sorting_layer, emitter.config.order_in_layer, emitter.world_z, entity, hierarchy.as_ref());
+        let order = World2dOrder::new(key, entity, World2dDrawKind::Particle);
         out.emitters.push(ExtractedParticleEmitter2D {
-            order: World2dOrder::new(key, entity, World2dDrawKind::Particle),
+            order,
             quads: simulation.quads(emitter.key),
             blend: emitter.config.blend_mode,
             light_mode: emitter.config.light_mode,
+            sort_mode: emitter.config.sort_mode,
+            ribbons: ParticleRibbons::extract(order, simulation.trails(emitter.key)),
             sprites: ParticleSprites::from(emitter.config),
             stats: ParticleEmitterDrawStats2D { entity, frame: emitter.frame, seed: emitter.actual_seed,
-                stats: emitter.stats, alive_ordinals: simulation.alive_ordinals(emitter.key), quads: 0 },
+                stats: emitter.stats, alive_ordinals: simulation.alive_ordinals(emitter.key), quads: 0, trail_segments: 0 },
         });
     }
     out.emitters.sort_by_key(|emitter| emitter.order);
@@ -75,6 +84,7 @@ pub struct ParticleDrawFrame2D(Option<Arc<ParticleDrawData2D>>);
 #[derive(Default)]
 struct ParticleDrawData2D {
     quads: Vec<OrderedQuad>,
+    ribbons: Vec<Arc<ParticleRibbons>>,
     groups: Vec<ParticleDrawGroup2D>,
     stats: Vec<ParticleEmitterDrawStats2D>,
     frame_indices: HashMap<Entity, Vec<u8>>,
@@ -82,9 +92,14 @@ struct ParticleDrawData2D {
 
 struct ParticleDrawGroup2D {
     order: World2dOrder,
-    range: Range<usize>,
+    geometry: ParticleDrawRange,
     blend: QuadBlend,
     light_mode: ParticleLightMode2D,
+}
+
+enum ParticleDrawRange {
+    Quads(Range<usize>),
+    Ribbons { emitter: usize, triangles: Range<usize> },
 }
 
 struct ParticleDrawInput<'a> {
@@ -93,16 +108,43 @@ struct ParticleDrawInput<'a> {
     light_mode: ParticleLightMode2D,
     samples: &'a [ParticleQuad2D],
     sprites: &'a ParticleSprites,
+    sort_mode: ParticleSortMode,
+    ribbons: Option<&'a Arc<ParticleRibbons>>,
 }
 
 impl ParticleDrawData2D {
     fn append(&mut self, input: ParticleDrawInput<'_>, resolver: &mut SpriteFrameResolver<'_>) -> Result<usize, ParticleSpriteError> {
-        let ParticleDrawInput { order, blend, light_mode, samples, sprites } = input;
+        let ParticleDrawInput { order, blend, light_mode, samples, sprites, sort_mode, ribbons } = input;
         let entity = Entity::from_bits(order.entity_bits());
+        let blend = particle_quad_blend(blend);
         let start = self.quads.len();
-        let with_debug_source = |quad: OrderedQuad, sample: &ParticleQuad2D, guid, slice_id| {
+        let mut quad_start = start;
+        let ribbon_emitter = self.ribbons.len();
+        let mut ribbons = ribbons.map_or(&[][..], |geometry| {
+            self.ribbons.push(Arc::clone(geometry));
+            &geometry.particles[..]
+        });
+        let groups = &mut self.groups;
+        let quads = &mut self.quads;
+        let quad_group = |range| ParticleDrawGroup2D { order, geometry: ParticleDrawRange::Quads(range), blend, light_mode };
+        let ribbon_group = |runs: &[(u64, Range<usize>)]| ParticleDrawGroup2D { order,
+            geometry: ParticleDrawRange::Ribbons { emitter: ribbon_emitter, triangles: runs[0].1.start..runs[runs.len() - 1].1.end },
+            blend, light_mode: ParticleLightMode2D::Unlit };
+        let mut submit_quad = |quad: OrderedQuad, sample: &ParticleQuad2D, guid, slice_id| {
+            // Merge by ordinal after sprite/size rejection. Histories of omitted bodies keep their paint slot.
+            let count = ribbons.iter().take_while(|(ordinal, _)| match sort_mode {
+                ParticleSortMode::OldestFirst => *ordinal <= sample.ordinal,
+                ParticleSortMode::YoungestFirst => *ordinal >= sample.ordinal,
+            }).count();
+            if count > 0 {
+                if quad_start < quads.len() { groups.push(quad_group(quad_start..quads.len())); }
+                let (before, rest) = ribbons.split_at(count);
+                groups.push(ribbon_group(before));
+                ribbons = rest;
+                quad_start = quads.len();
+            }
             let source = OrderedQuadSource { entity_bits: order.entity_bits(), sprite_guid: guid, sprite_slice_id: slice_id, sprite_sort_key: Some(order.key) };
-            quad.with_particle_2d_debug_source(source, sample.ordinal, sample.frame_index)
+            quads.push(quad.with_particle_2d_debug_source(source, sample.ordinal, sample.frame_index));
         };
         match sprites {
             ParticleSprites::Single { reference, empty_table } => {
@@ -110,9 +152,9 @@ impl ParticleDrawData2D {
                 if !samples.is_empty() {
                     let sprite = resolver.resolve(entity, reference, None)?;
                     let guid = sprite.sprite_key().map(|key| key.guid);
-                    self.quads.extend(samples.iter().filter_map(|sample| {
-                        ordered_quad(sample, &sprite).map(|quad| with_debug_source(quad, sample, guid, reference.slice_id))
-                    }));
+                    for sample in samples {
+                        if let Some(quad) = ordered_quad(sample, &sprite) { submit_quad(quad, sample, guid, reference.slice_id); }
+                    }
                 }
             }
             ParticleSprites::Flipbook(frames) => {
@@ -130,17 +172,16 @@ impl ParticleDrawData2D {
                                 ParticleSpriteState::Sampled { key, .. } => (Some(key.guid), key.slice_id),
                                 ParticleSpriteState::Missing(err) => (err.reference.guid, err.reference.slice_id),
                             };
-                            self.quads.push(with_debug_source(quad, sample, guid, slice_id));
+                            submit_quad(quad, sample, guid, slice_id);
                             if indices.len() < MAX_REPORTED_PARTICLE_FRAMES { indices.push(index); }
                         }
                     }
                 }
             }
         }
-        let end = self.quads.len();
-        if start != end {
-            self.groups.push(ParticleDrawGroup2D { order, range: start..end, blend: particle_quad_blend(blend), light_mode });
-        }
+        let end = quads.len();
+        if quad_start < end { groups.push(quad_group(quad_start..end)); }
+        if !ribbons.is_empty() { groups.push(ribbon_group(ribbons)); }
         Ok(end - start)
     }
 }
@@ -156,7 +197,8 @@ impl ParticleDrawFrame2D {
             let mut stats = emitter.stats;
             if !include(stats.entity) { continue; }
             stats.quads = data.append(ParticleDrawInput { order: emitter.order, blend: emitter.blend, light_mode: emitter.light_mode,
-                samples: &emitter.quads, sprites: &emitter.sprites }, &mut resolver)?;
+                samples: &emitter.quads, sprites: &emitter.sprites, sort_mode: emitter.sort_mode, ribbons: emitter.ribbons.as_ref() }, &mut resolver)?;
+            stats.trail_segments = emitter.ribbons.as_ref().map_or(0, |ribbons| ribbons.triangles.len() / 2);
             data.stats.push(stats);
         }
         Ok(Self(Some(Arc::new(data))))
@@ -172,13 +214,23 @@ impl ParticleDrawFrame2D {
     pub fn prepare_preview_emitters<'a>(emitters: impl IntoIterator<Item = (World2dOrder, &'a ParticleSystem2D, &'a [ParticleQuad2D])>,
         renderer: &mut SceneRenderer, assets: &mut Option<Result<SpriteAssets, String>>, project: &Path,
     ) -> Result<Self, ParticleSpriteError> {
+        Self::prepare_preview_emitters_with_trails(emitters.into_iter().map(|(order, system, samples)| (order, system, samples, None)), renderer, assets, project)
+    }
+
+    /// Prepare quads and read-only histories from the same completed simulation step.
+    /// Inputs for each emitter use the painter order of `system.sort_mode`.
+    pub fn prepare_preview_emitters_with_trails<'a>(
+        emitters: impl IntoIterator<Item = (World2dOrder, &'a ParticleSystem2D, &'a [ParticleQuad2D], Option<EmitterTrails2D<'a>>)>,
+        renderer: &mut SceneRenderer, assets: &mut Option<Result<SpriteAssets, String>>, project: &Path,
+    ) -> Result<Self, ParticleSpriteError> {
         let mut emitters = emitters.into_iter().peekable();
         if emitters.peek().is_none() { return Ok(Self::default()); }
         let mut data = ParticleDrawData2D::default();
         let mut resolver = SpriteFrameResolver::new(renderer, assets, project, ParticleSpritePolicy::Editor);
-        for (order, system, samples) in emitters {
+        for (order, system, samples, histories) in emitters {
+            let ribbons = ParticleRibbons::extract(order, histories);
             data.append(ParticleDrawInput { order, blend: system.blend_mode, light_mode: system.light_mode,
-                samples, sprites: &ParticleSprites::from(system) }, &mut resolver)?;
+                samples, sprites: &ParticleSprites::from(system), sort_mode: system.sort_mode, ribbons: ribbons.as_ref() }, &mut resolver)?;
         }
         Ok(Self(Some(Arc::new(data))))
     }
@@ -192,10 +244,13 @@ impl ParticleDrawFrame2D {
     pub fn from_preview_with_light_mode(quads: Vec<OrderedQuad>, order: World2dOrder, blend: QuadBlend, light_mode: ParticleLightMode2D) -> Self {
         if quads.is_empty() { return Self::default(); }
         let range = 0..quads.len();
-        Self(Some(Arc::new(ParticleDrawData2D { quads, groups: vec![ParticleDrawGroup2D { order, range, blend, light_mode }], ..Default::default() })))
+        Self(Some(Arc::new(ParticleDrawData2D { quads, groups: vec![ParticleDrawGroup2D { order, geometry: ParticleDrawRange::Quads(range), blend, light_mode }], ..Default::default() })))
     }
 
     pub fn stats(&self) -> &[ParticleEmitterDrawStats2D] { self.0.as_ref().map_or(&[], |data| data.stats.as_slice()) }
+
+    /// Total ribbon segments prepared for the view, including independent preview emitters.
+    pub fn trail_segments(&self) -> usize { self.0.as_ref().map_or(0, |data| data.ribbons.iter().map(|ribbons| ribbons.triangles.len() / 2).sum()) }
 
     /// The first 64 submitted slots, in paint order. Inactive and empty tables have no slot list.
     pub fn frame_indices(&self, entity: Entity) -> Option<&[u8]> {
@@ -205,7 +260,11 @@ impl ParticleDrawFrame2D {
     pub fn draws(&self) -> impl Iterator<Item = World2dDraw<'_>> {
         self.0.iter().flat_map(|data| data.groups.iter().map(|group| {
             let light_mode = match group.light_mode { ParticleLightMode2D::Lit => LightMode2D::Lit, ParticleLightMode2D::Unlit => LightMode2D::Unlit };
-            World2dDraw::new(group.order, OrderedQuadDraw::stream(&data.quads[group.range.clone()], group.blend)).with_light_mode(light_mode)
+            let draw = match &group.geometry {
+                ParticleDrawRange::Quads(range) => OrderedQuadDraw::stream(&data.quads[range.clone()], group.blend),
+                ParticleDrawRange::Ribbons { emitter, triangles } => OrderedQuadDraw::triangles(&data.ribbons[*emitter].triangles[triangles.clone()], group.blend),
+            };
+            World2dDraw::new(group.order, draw).with_light_mode(light_mode)
         }))
     }
 }
@@ -275,3 +334,6 @@ mod tests {
         assert!(app.world.resource::<ExtractedParticles2D>().emitters().is_empty());
     }
 }
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod trail_tests;

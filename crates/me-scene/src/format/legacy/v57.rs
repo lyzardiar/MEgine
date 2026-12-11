@@ -20,7 +20,7 @@ macro_rules! archived_scene {
     (@with_sprite [$sprite:ty] $($layout:tt)*) => {
         archived_scene!(@with_camera [$crate::format::legacy::CameraFollowV72] [$sprite] $($layout)*);
     };
-    (@with_camera [$camera_follow:ty] [$sprite:ty] [$collider:ty] [$particle:ty] [$($before_snapshot:tt)*] $(#[$entity_attr:meta])* $entity:ident, $(#[$scene_attr:meta])* $scene:ident, $image:ty, $listener:ty, $row:ident, $target:expr, $list:expr, $source:expr, $zone:expr, $line:expr, $ik:expr $(, $extra:ident: $ty:ty)*) => {
+    (@with_camera [$camera:ty] [$sprite:ty] [$collider:ty] [$particle:ty] [$($before_snapshot:tt)*] $(#[$entity_attr:meta])* $entity:ident, $(#[$scene_attr:meta])* $scene:ident, $image:ty, $listener:ty, $row:ident, $target:expr, $list:expr, $source:expr, $zone:expr, $line:expr, $ik:expr $(, $extra:ident: $ty:ty)*) => {
         #[derive(Archive, RkyvDeserialize)]
         #[cfg_attr(test, derive(Default, rkyv::Serialize))]
         $(#[$entity_attr])*
@@ -78,7 +78,7 @@ macro_rules! archived_scene {
             hinge_joint_2d: Option<SerializedHingeJoint2D>,
             skinned_mesh_3d: Option<SerializedSkinnedMesh3D>,
             sprite_skin_2d: Option<SerializedSpriteSkin2D>,
-            camera_follow_2d: Option<$camera_follow>,
+            camera_follow_2d: Option<$camera>,
             rigid_body_3d: Option<RigidBody3D>,
             collider_3d: Option<Collider3D>,
             fixed_joint_3d: Option<SerializedFixedJoint3D>,

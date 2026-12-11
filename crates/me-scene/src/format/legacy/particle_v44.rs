@@ -72,7 +72,8 @@ impl From<ParticleV44> for SerializedParticleSystem2D {
             collision: old.collision,
             trigger_only: old.trigger_only,
             sub_emitters: old.sub_emitters,
-            noise: Default::default(), ring_buffer: Default::default(), prewarm: false, limit_velocity: Default::default(),
+            noise: Default::default(), ring_buffer: Default::default(), prewarm: false,
+            trails: None, limit_velocity: Default::default(),
         }
     }
 }

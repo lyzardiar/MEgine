@@ -83,6 +83,40 @@ pub struct ParticleColorKey {
     pub value: [f32; 4],
 }
 
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Archive, RkyvSerialize, RkyvDeserialize)]
+#[serde(default)]
+pub struct ParticleTrails2D {
+    pub max_points_per_particle: u32,
+    pub min_vertex_distance: f32,
+    pub width: f32,
+    /// Linear RGBA from the oldest point to the newest.
+    pub color_gradient: Vec<ParticleColorKey>,
+}
+
+impl Default for ParticleTrails2D {
+    fn default() -> Self {
+        Self {
+            max_points_per_particle: 16,
+            min_vertex_distance: 0.05,
+            width: 0.1,
+            color_gradient: vec![ParticleColorKey { t: 0.0, value: [1.0, 1.0, 1.0, 0.0] }, ParticleColorKey { t: 1.0, value: [1.0; 4] }],
+        }
+    }
+}
+
+impl ParticleTrails2D {
+    pub fn validate(&self) -> Result<(), ParticleValidationError> {
+        if !(2..=64).contains(&self.max_points_per_particle) {
+            return Err(invalid("trails.max_points_per_particle", ParticleValidationReason::OutOfRange("[2, 64]")));
+        }
+        check_number(self.min_vertex_distance, &(0.0..=1024.0), "[0, 1024]", "trails.min_vertex_distance")?;
+        check_number(self.width, &(0.0..=64.0), "[0, 64]", "trails.width")?;
+        check_curve("trails.color_gradient", &self.color_gradient, |key| key.t, |row, key| {
+            check_elements(key.value, &(0.0..=1.0), "[0, 1]", format_args!("trails.color_gradient[{row}].value"))
+        })
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize, Archive, RkyvSerialize, RkyvDeserialize)]
 pub enum ParticleRingBuffer2D {
     #[default]
@@ -141,6 +175,8 @@ pub struct ParticleSystem2D {
     pub noise: crate::ParticleNoise2D,
     #[serde(skip_serializing_if = "crate::ParticleLimitVelocity2D::is_default")]
     pub limit_velocity: crate::ParticleLimitVelocity2D,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trails: Option<ParticleTrails2D>,
 }
 
 fn is_false(value: &bool) -> bool { !value }
@@ -184,6 +220,7 @@ impl Default for ParticleSystem2D {
             trigger_only: false,
             sub_emitters: crate::ParticleSubEmitters2D::default(),
             noise: crate::ParticleNoise2D::default(),
+            trails: None,
             limit_velocity: crate::ParticleLimitVelocity2D::default(),
         }
     }
@@ -297,6 +334,7 @@ impl ParticleSystem2D {
         check_number(self.noise.frequency, &(0.001..=64.0), "[0.001, 64]", "noise.frequency")?;
         check_number(self.limit_velocity.speed_limit, &(0.0..=1000.0), "[0, 1000]", "limit_velocity.speed_limit")?;
         check_number(self.limit_velocity.dampen, &(0.0..=1.0), "[0, 1]", "limit_velocity.dampen")?;
+        if let Some(trails) = &self.trails { trails.validate()?; }
         Ok(())
     }
 

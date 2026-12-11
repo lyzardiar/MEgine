@@ -4,7 +4,9 @@ mod collision;
 mod limit_velocity;
 mod scene;
 mod prewarm;
+mod pt2;
 pub(super) mod ring_buffer;
+pub(super) use pt2::run as run_pt2;
 
 use super::{Contract, Editor, OffscreenCaptureTarget, Result, evidence_dir, inspector_capture::{bounds, node, visible}, require};
 use crate::{controls::EditorInputController, controls_ctx::hover_name, keyboard::EditorKeyInput, state::{EditorLayout, FocusPanel}, theme_ext::pk};
@@ -44,6 +46,8 @@ pub(super) fn run(output: &Path) -> Result {
                 probe.record("collision-rows-and-layer-popup", Probe::layers);
                 probe.record("t5-warning-and-recovery", Probe::warning);
                 probe.record("scene-transport-input-isolation", Probe::isolation);
+                probe.record("PT2-U01/U04 Scene transport", Probe::pt2_transport);
+                probe.record("PT2-U01/U02/U03/U05 Inspector route and archive", |p| p.pt2_author(WIDTH));
             }
         }
     }

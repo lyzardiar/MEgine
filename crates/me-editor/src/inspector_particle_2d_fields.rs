@@ -227,6 +227,7 @@ fn indexed(field: &str) -> Option<(&str, usize, &str)> {
 }
 
 fn read(value: &ParticleSystem2D, field: &str) -> Option<String> {
+    if super::trails::numeric(field) { return super::trails::read(value.trails.as_ref()?, field); }
     if let Some(index) = loop_field(field) {
         let ParticleRingBuffer2D::LoopUntilReplaced { start, end } = value.ring_buffer else { return None; };
         return Some([start, end][index].to_string());
@@ -272,6 +273,10 @@ fn read(value: &ParticleSystem2D, field: &str) -> Option<String> {
 }
 
 fn assign(value: &mut ParticleSystem2D, field: &str, raw: &str) -> Result<(), Issue> {
+    if super::trails::numeric(field) {
+        let trails = value.trails.as_mut().ok_or_else(|| Issue::new(field, "Enable Trails to edit trail settings."))?;
+        return super::trails::assign(trails, field, raw);
+    }
     match field {
         "noise.strength" => { value.noise.strength = parse_f32(field, raw)?; return Ok(()); }
         "noise.frequency" => { value.noise.frequency = parse_f32(field, raw)?; return Ok(()); }
@@ -324,7 +329,7 @@ impl Curve {
     pub(crate) fn assign(&mut self, fields: &BTreeMap<String, String>) -> Result<(), Issue> {
         let Some(key) = self.selected else { return Ok(()); };
         for (field, raw) in fields {
-            let value = parse_f32(field, raw)?;
+            let value = if self.trails() { super::trails::parse_float(field, raw, 1.0)? } else { parse_f32(field, raw)? };
             match field.as_str() {
                 "key.t" => self.set_time(key, value),
                 "key.multiplier" => self.set_size(key, value),
