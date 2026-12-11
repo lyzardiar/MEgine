@@ -13,9 +13,13 @@
 | `rustfmt --edition 2024 --config skip_children=true --emit stdout <变更的 .rs 文件>` | 11 个 Rust 文件语法解析通过，输出丢弃 | 0 |
 | `git diff --cached --check` | 暂存差异空白检查通过 | 0 |
 | `rg -n 'struct MixerEchoDef\|fn (mixer_group_echo\|set_mixer_group_echo)\(' crates/me-project/src crates/me-audio/src` | 未找到数据结构和音频热改接口，当前分支基线 `75bcd94` 的 Mixer 档案版本为 v3 | 1 |
-| `cargo check -p me-editor --message-format=short` | 已提交到受管队列，记录时尚未开始编译 | 未返回 |
+| `cargo check -p me-editor --message-format=short` | 基线缺少 `MixerEchoDef`、`MixerGroupDef::echo`、`mixer_group_echo` 和 `set_mixer_group_echo`，共 12 条编译错误 | 101 |
+| `git merge-tree --write-tree 3dc06cd 9268037` | Editor 候选与包含 Echo 依赖的父分支提交无合并冲突，合并树为 `345163eac6214fea6eef624d1c6c95aec82368cd` | 0 |
+| `cargo check -p me-editor --message-format=short` | 临时引入 `3dc06cd` 的 `me-project`、`me-audio` 源文件后复测。日志中两项依赖均未重新检查，Editor 仍报同样的 12 条符号缺失。复测后已恢复工作树 | 101 |
+| `git merge-tree --write-tree 81d9475 9268037` | Mixer v4 子单合入后，低通档案版本断言存在冲突。本次补交已统一该断言 | 1 |
 
-本地诊断路径为 `tmp/docs-artifacts/subtask_acc532e5/cargo-check.log`。
+基线日志为 `tmp/docs-artifacts/subtask_acc532e5/cargo-check.log`。SHA-256 为 `a7c3bbbd321935b02cfe75d2b7d604c2377bd80ad2e423c276ac7867d93eeb51`。
+临时依赖复测日志为 `tmp/docs-artifacts/subtask_acc532e5/cargo-check-integrated.log`。SHA-256 为 `84dfebc56dd1018a6bb1b601cac3ff8b09e0fd0d9984c89d9211117b56b733a8`。
 
 ## 待批次验证
 
