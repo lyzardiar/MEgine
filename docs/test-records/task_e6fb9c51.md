@@ -20,3 +20,27 @@
 - 浮力跨包回归 `cargo test --locked -q -p me-cli --test buoyancy_effector_cook` 退出 101，0/1。`crates/me-cli/tests/buoyancy_effector_cook.rs:96` 的 `Inherited` 断言读取 `None`，预期为启用的浮力组件。日志 `buoyancy-cook-test.log`。需排查 Prefab 继承与 Cook 读回。
 - 区域 Cook 首次 `cargo test -q --locked --offline -p me-cli --test area_force_cook -- --nocapture` 退出 101：测试将系统临时目录发布到 G 盘，Windows 返回跨盘移动错误 `os error 17`（`crates/me-cli/tests/area_force_cook.rs:88`）。重试改用工作树同盘临时目录，正在队列等待；生产 BIN 启动尚无结果。首次日志 `area-cook-test.log`。
 - 同盘区域 Cook 复跑与 `cargo test --locked -q -p me-ui-bridge --test canvas_multi_touch_replay` 在受管队列等待期间撤回，未产生退出码或测试结论。复跑命令见 `$out/run-area-cook.ps1`。区域生产 BIN、BE2 Player 首步对账、完整 AE2-U01～U07／BE2-U01～U06 视觉矩阵和宿主 Web／Android 检查未完成。区域与触控已有前置回执不得替代本候选尚未执行的项目。
+
+
+## 返工复验：18fe4b2
+
+冻结提交 `18fe4b26014b92f16fe22e87bfb3d54e83883b3a`；与同期主干 `c54358336d01b99c4c1873ac31bc955f34a0bba6` 的 Cargo 配置、锁文件、crates 和 assets 无差异。旧候选源码不匹配，使用共享 target 排队执行 `cargo build --locked --release -p me-cli -p me-editor -p me-player --bins --message-format=short`，退出 0。目标 `x86_64-pc-windows-msvc`、Release、默认 features；清单 `G:/work/github/MEgine/tmp/shared-release-candidates/18fe4b2/candidate.json`。Cargo.lock SHA-256 `99377ccc077b0836254c04f5b22a7d02ba42d7a3974284d2d022f40fc7a33cc3`。
+
+| 程序 | SHA-256 |
+| --- | --- |
+| me-editor.exe | `cca46bc1eea14f60f5d4dfa0a8a9ec49de70d077914299329dc887d9b5866c5c` |
+| me-player.exe | `54356552b88f5ff3dce78a4631de044959c19f473b30b3c4879b815be789c106` |
+| me-cli.exe | `1f71d12062c7798fd289daf3e243db3333270e35f4b0c8967e9929bc00a4028a` |
+
+证据根目录 `G:/work/github/MEgine/tmp/docs-artifacts/task_e6fb9c51/rework/`。实际命令与输入见 `replays.ps1`、`visual.ps1`、`area-package.ps1`，退出码见 `results.txt`；构建日志位于上一级 `rework-build.log`。
+
+- 区域：冻结 Editor／Player 分别执行 `--nographics --verify-physics-2d-area-force`，均退出 0；报告完全一致，30 条轨迹共 159 步，包含接触事件。
+- 区域生产 Cook 定向回归：同盘输入设置 `ME_AE2_COOK_INPUT` 后执行 `cargo test -q --locked --offline -p me-cli --test area_force_cook -- --nocapture`，退出 0，1 项通过；覆盖 9 场景、25 个源 SHA-256 和 7 组作者／BIN 固定步对账，日志 `area-cook-test.log`。
+- 多点触控：冻结 Editor／Player 执行 `--verify-canvas-multi-touch`，均退出 0，CMT-01～10 各 10 通过、0 失败，报告完全一致。`cargo test -q --locked -p me-ui-bridge --test canvas_multi_touch_replay` 退出 0，7 通过，日志 `cmt-test.log`。
+- 浮力：Editor `--nographics --verify-buoyancy-effector-2d` 退出 1，6/7 通过；BE2-U01 失败，报告 `Apply did not commit exactly Layer 31`，断言位于 `crates/me-editor/src/physics_2d/buoyancy_effector/verification.rs:194`；BE2-07、U02～U06 通过。此结果不能确定是实现还是驱动缺陷。
+- 离屏采样：区域 ready、零力、缺 Sensor、Concave、Game，Player Box／Concave，以及浮力 150% Scene／Game 共 9 次抓帧均退出 0。区域缺失态、Game 和 Player 未见区域编辑箭头；浮力 Scene 可见液面，Game 未见液面线。Player Box／Concave 仅含背景及目标两色。图像 `area-montage.jpg`、`buoyancy-montage.jpg` 和各原始帧可供视觉复核；这些采样不等于完整 AE2-U01～U07、BE2-U01～U06 像素矩阵。
+
+- 区域生产启动：`crew-build -- <候选 me-cli.exe> build <同盘 area-cook-input> --target windows --out <area-cooked>` 退出 0；包内 `me-player.exe` SHA-256 与上表一致。九个 BIN（Enabled、Disabled、Absent、PrefabInherited、PrefabOverride、PrefabReenabled、PrefabVariant、LegacyRon、LegacyV49）分别以 `--nographics --project <area-cooked> --scene assets/scenes/<名称>.mscene.bin --frames 6 --out <目录> --hub-result <回执>` 启动（Enabled 使用默认场景），均退出 0，回执为 Ready 且场景路径正确。原脚本将 RON 双反斜杠逐个替换导致误报 `receipt=False`；重新按转义路径读取九份回执，结果 `area-receipt-recheck.txt` 均为 True。此项是启动和路径核对；逐步对账来自上面的 Cook 测试，不声称九个包内场景均逐步对账。
+- 浮力生产 Cook：`crew-build -- <候选 me-cli.exe> build assets/physics-2d-buoyancy --target windows --out <buoyancy-cooked>` 退出 0；包内 Player SHA-256 与上表一致，离屏抓帧退出 0。包内 Player 浮力回放退出 1。冻结 Player 直接复现：`--nographics --verify-buoyancy-effector-2d <报告> --buoyancy-effector-project assets/physics-2d-buoyancy` 提示 `--nographics requires --out DIR`；增加 `--out <目录>` 后提示 `unexpected buoyancy option "--out"`，两次均退出 1。涉及 `crates/me-player/src/buoyancy_effector_2d_replay.rs:12`、`crates/me-player/src/args.rs:456`、`crates/me-scene/src/buoyancy_effector_2d_probe.rs:26`。日志 `buoyancy-player*.log`；双端浮力逐步对账未完成。
+- 区域 Editor 定向回归：`cargo test -q --locked -p me-editor --bin me-editor --message-format=short -- physics_2d::area_force::tests physics_2d::wireframe::area_tests composite_scene::tests --show-output` 退出 101，12 通过、1 失败。`physics_2d::area_force::tests::af04_layout_keyboard_and_mask` 在 `crates/me-editor/src/physics_2d/area_force.rs:152` 查找 `P2FoldAreaForce::lbl` 后对 None 调用 unwrap，窄栏布局失败。日志 `area-editor-tests.log`。完整 AE2-U01～U07 视觉矩阵未通过，需修复后重测。
+- 浮力 Prefab Cook 回归：`cargo test --locked -q -p me-cli --test buoyancy_effector_cook` 首次退出 101，因共享缓存 `target/debug/build/unicode-ident/016187c8ef6d8211/out` 缺失而未执行用例，日志 `buoyancy-cook-test.log`。只补建该目录后相同命令重跑，退出 101，0 通过、1 失败：`production_cook_preserves_buoyancy_presence_and_prefab_overrides` 的 Inherited 读回 None，预期 Some 浮力组件，断言 `crates/me-cli/tests/buoyancy_effector_cook.rs:96`；日志 `buoyancy-cook-retry.log`。

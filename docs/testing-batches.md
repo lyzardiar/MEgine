@@ -7406,3 +7406,11 @@ HI-03／04 执行 `crew-build -- python -B tmp/docs-artifacts/hub-release-retest
 - 浮力生产 Cook 退出 0，包内 Player 指纹与候选一致，离屏启动退出 0。Player 专用回放失败：内部参数缺少 `--out`，外部补该参数又被拒绝。具体位置、复现和日志见分片；双端逐步对账未完成。
 - 浮力生产 Cook 定向测试退出 101：`Inherited` 场景读回浮力组件为 `None`，预期为有效组件（`crates/me-cli/tests/buoyancy_effector_cook.rs:96`）。区域 Cook 首轮遇跨盘移动错误，已改用同盘目录排队复跑。
 - 为及时交付失败项，区域 Cook 同盘重试和触控共享单测在队列等待期间撤回，均无退出码。区域生产 BIN 和完整视觉矩阵仍未执行；浮力 Player 回放待修复后重测。
+
+
+### `task_e6fb9c51` 返工复验（`18fe4b2`）
+
+- 冻结 Windows Release Editor／Player／CLI；候选清单及 SHA-256 位于 `G:/work/github/MEgine/tmp/shared-release-candidates/18fe4b2/candidate.json`，构建退出 0。验证细节、命令和证据见 [任务分片](test-records/task_e6fb9c51.md) 与 `G:/work/github/MEgine/tmp/docs-artifacts/task_e6fb9c51/rework/`。
+- 区域双端 30 条轨迹、159 步一致；生产 Cook 定向回归 1 通过，九个生产 BIN 启动与 Ready 路径通过，包内 Player 指纹匹配。Editor 定向回归 12 通过、1 失败：窄栏标题查找在 `crates/me-editor/src/physics_2d/area_force.rs:152` 触发 unwrap。九张区域／浮力离屏采样完成，完整视觉矩阵未签收。
+- 多点触控 CMT-01～10 双端各 10/10 且报告一致，定向单测 7 通过。浮力 Editor 6/7，BE2-U01 Layer 31 Apply 失败；浮力生产 Cook 和 Player 离屏启动成功，Player 专用回放因 `--out` 参数冲突失败，双端逐步对账未完成。待程序修复后重测失败项。
+- 浮力 Prefab Cook 在本候选定向重跑 0 通过、1 失败：Inherited 读回 None，预期浮力组件，断言 `crates/me-cli/tests/buoyancy_effector_cook.rs:96`。首次运行因共享缓存目录缺失未进用例，补建该目录后复现，详见任务分片及 `buoyancy-cook-retry.log`。
