@@ -119,7 +119,7 @@ impl Editor {
         self.command(SAVE)?;
         let saved = fs::read(&path).map_err(err)?;
         let text = std::str::from_utf8(&saved).map_err(err)?;
-        require(text.contains("schema_version: 3") && text.contains("low_pass:"), "explicit save did not write v3 Low Pass fields")?;
+        require(text.contains("schema_version: 4") && text.contains("low_pass:"), "explicit save did not write v4 Low Pass fields")?;
         fs::write(self.output.join("lp-07.saved.AudioMixer.ron"), &saved).map_err(err)?;
         self.command("MixerReload")?;
         require(self.authored_low_pass(group) == Some(SAVED) && self.authored_low_pass(SFX) == Some(DEFAULT)
@@ -247,7 +247,7 @@ impl Editor {
     }
 
     fn check_low_pass_locked(&mut self, path: &std::path::Path, saved: &[u8], frames: &mut Option<&mut WindowFrames>, states: &mut Vec<Value>) -> Result {
-        let newer = std::str::from_utf8(saved).map_err(err)?.replacen("schema_version: 3", "schema_version: 999", 1);
+        let newer = std::str::from_utf8(saved).map_err(err)?.replacen("schema_version: 4", "schema_version: 999", 1);
         fs::write(path, &newer).map_err(err)?;
         self.command("MixerReload")?;
         self.select_low_pass_group(SFX)?;
