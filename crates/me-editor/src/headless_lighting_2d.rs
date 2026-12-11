@@ -150,7 +150,7 @@ impl Editor {
         Ok(())
     }
 
-    fn reveal_control(&mut self, id: &str) -> Result<UiTree> {
+    pub(super) fn reveal_control(&mut self, id: &str) -> Result<UiTree> {
         let tree = self.tree();
         let mut ancestor = tree.iter().find(|(_, node)| node.name == id).and_then(|(_, node)| node.parent);
         while let Some(parent) = ancestor.and_then(|id| tree.get(id)) {
