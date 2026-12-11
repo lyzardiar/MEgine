@@ -6,6 +6,7 @@ use super::particle_v44::ParticleV44;
 use super::v22::ImageV22;
 use super::v14::particle_v23::{ParticleCollisionV31, ParticleV23};
 use super::v25::SpriteV25;
+use super::sprite_renderer::LegacySpriteRenderer;
 use super::v6::{ColliderV6, RigidBodyV6};
 use crate::{UiTextAlignH, UiTextAlignV};
 use me_base::FontAssetRef;
@@ -275,7 +276,7 @@ pub(in crate::format) fn decode_bin_v34(payload: &[u8]) -> Result<SceneAsset, Sc
 
 pub(in crate::format) fn decode_bin_v36(payload: &[u8]) -> Result<SceneAsset, SceneFormatError> {
     type LinkScene = SceneV34<TextV36, ParticleV44, Option<UiTextLinks>, ColliderV35>;
-    type SpriteMaskScene = SceneV34<TextV33, ParticleV44, (), ColliderV35, SerializedSpriteRenderer, Option<SerializedSpriteMask2D>>;
+    type SpriteMaskScene = SceneV34<TextV33, ParticleV44, (), ColliderV35, LegacySpriteRenderer, Option<SerializedSpriteMask2D>>;
     let links = rkyv::from_bytes::<LinkScene, Error>(payload).ok().filter(|scene| scene.schema_version == 36
         && rkyv::to_bytes::<Error>(scene).is_ok_and(|bytes| bytes.as_slice() == payload))
         .map(|scene| into_current(scene, Into::into, |links, ()| (links, None, None)));
@@ -293,7 +294,7 @@ pub(in crate::format) fn decode_bin_v37(payload: &[u8]) -> Result<SceneAsset, Sc
     type CameraScene = SceneV34<TextV36, ParticleV44, Option<UiTextLinks>, ColliderV35, SpriteV25, Option<SerializedCameraStack2D>>;
     type InlineScene = SceneV34<InlineTextV37, ParticleV44, Option<UiTextLinks>, ColliderV35>;
     // The Sprite Mask candidate appended text links after its mask field.
-    type MaskScene = SceneV34<TextV36, ParticleV44, Option<SerializedSpriteMask2D>, ColliderV35, SerializedSpriteRenderer, Option<UiTextLinks>>;
+    type MaskScene = SceneV34<TextV36, ParticleV44, Option<SerializedSpriteMask2D>, ColliderV35, LegacySpriteRenderer, Option<UiTextLinks>>;
     let camera = rkyv::from_bytes::<CameraScene, Error>(payload).ok().filter(|scene| scene.schema_version == 37
         && rkyv::to_bytes::<Error>(scene).is_ok_and(|bytes| bytes.as_slice() == payload))
         .map(|scene| into_current(scene, Into::into, |links, stack| (links, None, stack)));
@@ -389,7 +390,7 @@ fn into_current<T: Into<UiText>, P, L, C: Into<Collider2D>, S: Into<SerializedSp
             prefab_link: row.prefab_link,
             ui_mask: row.ui_mask,
             ui_text_links, sprite_mask_2d, camera_stack_2d, localized_text: None, camera_target_texture: None, ui_drag_source: None, ui_drop_zone: None, ui_virtual_list: None,
-            sprite_ik_2d: None, navmesh_surface_3d: None, nav_agent_3d: None, ui_event_trigger: None, surface_effector_2d: None, ui_raw_image: None, constant_force_2d: None, relative_joint_2d: None,
+            sprite_ik_2d: None, navmesh_surface_3d: None, nav_agent_3d: None, ui_event_trigger: None, surface_effector_2d: None, ui_raw_image: None, constant_force_2d: None, relative_joint_2d: None, sprite_shape_2d: None,
         }}).collect(),
     }
 }
@@ -497,7 +498,7 @@ mod tests {
             color: [1.0; 4], h_align: UiTextAlignH::Left, v_align: UiTextAlignV::Top, wrap: true, raycast_target: false };
         let sprite = SerializedSpriteRenderer { mask_interaction: me_render::SpriteMaskInteraction::VisibleOutside, ..Default::default() };
         let mask = SerializedSpriteMask2D { sprite_path: "assets/coverage.png".into(), sprite_slice_id: 7, flip_x: true, ..Default::default() };
-        let mut mask_scene = scene_with_mask(text, None::<ParticleV44>, (), None::<ColliderV35>, Some(sprite.clone()), Some(mask.clone()));
+        let mut mask_scene = scene_with_mask(text, None::<ParticleV44>, (), None::<ColliderV35>, Some(LegacySpriteRenderer::from(sprite.clone())), Some(mask.clone()));
         mask_scene.schema_version = 36;
         let mut merged = read(b"MSCENE36", &rkyv::to_bytes::<Error>(&mask_scene).unwrap());
         let row = &mut merged.entities[0];
@@ -544,7 +545,7 @@ mod tests {
 
         let sprite = SerializedSpriteRenderer { mask_interaction: me_render::SpriteMaskInteraction::VisibleInside, ..Default::default() };
         let mask = SerializedSpriteMask2D { sprite_slice_id: 23, sprite_path: "assets/coverage.png".into(), ..Default::default() };
-        let mut masks = scene_with_mask(text(), None::<ParticleV44>, Some(mask.clone()), None::<ColliderV35>, Some(sprite.clone()), Some(links.clone()));
+        let mut masks = scene_with_mask(text(), None::<ParticleV44>, Some(mask.clone()), None::<ColliderV35>, Some(LegacySpriteRenderer::from(sprite.clone())), Some(links.clone()));
         masks.schema_version = 37;
         let mut combined = read(b"MSCENE37", &rkyv::to_bytes::<Error>(&masks).unwrap());
         let row = &mut combined.entities[0];

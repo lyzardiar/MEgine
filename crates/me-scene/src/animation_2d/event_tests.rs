@@ -7,6 +7,9 @@ use std::sync::Arc;
 #[path = "blend_tree_tests.rs"]
 mod blend_tree_tests;
 
+#[path = "override_layer_tests.rs"]
+mod override_layer_tests;
+
 struct Behavior(&'static str);
 impl ScriptSourceLoader for Behavior {
     fn load(&self, _: Option<AssetGuid>, path: &str) -> Result<LoadedScriptModule, ScriptError> {

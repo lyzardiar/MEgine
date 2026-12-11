@@ -5,9 +5,9 @@ use crate::frame_2d::sprite_normals;
 use crate::lighting_frame_2d::{LitQuadRange, quad_visible};
 use crate::{LightMode2D, QuadChannel2D, QuadVisualOverrides2D, sorting_layer_rank};
 use me_asset::SpriteFilterMode;
-use me_base::{AssetGuid, Mat4, SpriteDrawMode, Vec2, Vec3};
-use me_base::sprite_geometry::{SpriteGeometry, SpriteGeometryIssue, warn_sprite_geometry};
-use me_ecs::{Component, Entity, HierarchyOrder, LocalTransform, Query, SceneHierarchy, WorldTransform};
+use me_base::{AssetGuid, Mat4, SpriteDrawMode, SpriteTileMode, Vec2, Vec3};
+use me_base::sprite_geometry::{DEFAULT_ADAPTIVE_THRESHOLD, SpriteCenterMode, SpriteGeometry, SpriteGeometryIssue, effective_adaptive_threshold, warn_sprite_geometry};
+use me_ecs::{Component, Entity, HierarchyOrder, LocalTransform, Query, Resource, SceneHierarchy, WorldTransform};
 use me_ecs::transform::RuntimeDisplayTransforms;
 use me_gpu::{OrderedQuad, OrderedQuadSource, QuadFilter};
 use std::collections::HashMap;
@@ -34,23 +34,50 @@ pub struct SpriteRenderer {
     pub normal_scale: f32,
     #[serde(default, skip_serializing_if = "crate::SpriteMaskInteraction::is_none")]
     pub mask_interaction: crate::SpriteMaskInteraction,
+    #[serde(default, skip_serializing_if = "is_continuous")]
+    pub tile_mode: SpriteTileMode,
+    #[serde(default = "default_adaptive_threshold", deserialize_with = "deserialize_adaptive_threshold", serialize_with = "serialize_adaptive_threshold", skip_serializing_if = "is_default_adaptive_threshold")]
+    pub adaptive_threshold: f32,
 }
 
 fn default_normal_scale() -> f32 { 1.0 }
 fn is_default_normal_scale(value: &f32) -> bool { *value == default_normal_scale() }
+fn is_continuous(mode: &SpriteTileMode) -> bool { *mode == SpriteTileMode::Continuous }
+fn default_adaptive_threshold() -> f32 { DEFAULT_ADAPTIVE_THRESHOLD }
+fn is_default_adaptive_threshold(value: &f32) -> bool { effective_adaptive_threshold(*value) == DEFAULT_ADAPTIVE_THRESHOLD }
+
+fn serialize_adaptive_threshold<S: serde::Serializer>(value: &f32, serializer: S) -> Result<S::Ok, S::Error> {
+    serializer.serialize_f32(effective_adaptive_threshold(*value))
+}
+
+fn deserialize_adaptive_threshold<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<f32, D::Error> {
+    serde::Deserialize::deserialize(deserializer).map(effective_adaptive_threshold)
+}
 
 impl Default for SpriteRenderer {
     fn default() -> Self {
         Self { enabled: true, sprite_guid: None, sprite_path: String::new(), sprite_slice_id: 0, draw_mode: SpriteDrawMode::Simple, size: None, color: [1.0; 4],
             flip_x: false, flip_y: false, sorting_layer: "Default".into(), order_in_layer: 0, light_mode: LightMode2D::Lit, normal_scale: default_normal_scale(),
-            mask_interaction: Default::default() }
+            mask_interaction: Default::default(), tile_mode: SpriteTileMode::Continuous, adaptive_threshold: DEFAULT_ADAPTIVE_THRESHOLD }
     }
 }
 
 impl SpriteRenderer {
+    pub fn effective_adaptive_threshold(&self) -> f32 { effective_adaptive_threshold(self.adaptive_threshold) }
+
     /// Effective strength and issue for runtime diagnostics. The authored value is preserved.
     pub fn effective_normal_scale(&self) -> (f32, Option<me_asset::SpriteNormalScaleIssue>) {
         me_asset::effective_sprite_normal_scale(self.normal_scale)
+    }
+}
+
+/// Transient authoring input. Extraction applies it to the matching Sprite without writing its ECS component.
+#[derive(Resource, Clone, Debug)]
+pub struct SpriteAdaptivePreview(pub Entity, pub f32, pub std::sync::Weak<()>);
+
+impl SpriteAdaptivePreview {
+    pub fn for_entity(&self, entity: Entity) -> Option<f32> {
+        (self.0 == entity && self.2.strong_count() != 0).then_some(self.1)
     }
 }
 
@@ -87,6 +114,8 @@ pub struct ExtractedSprite {
     pub sprite_path: String,
     pub sprite_slice_id: u32,
     pub draw_mode: SpriteDrawMode,
+    pub tile_mode: SpriteTileMode,
+    pub adaptive_threshold: f32,
     pub size: Option<[f32; 2]>,
     /// The host tried to resolve the source and could not use it, even if an old GPU slot is still cached.
     pub missing_texture: bool,
@@ -108,6 +137,7 @@ pub(crate) type SpriteQuery<'w, 's> = Query<'w, 's, (Entity, &'static SpriteRend
 
 pub(crate) fn extract_sprites(out: &mut Vec<ExtractedSprite>, receivers: &mut HashMap<Entity, crate::SpriteMaskInteraction>, sprites: &SpriteQuery,
     hierarchy: &SceneHierarchy, display: Option<&RuntimeDisplayTransforms>, visuals: Option<&QuadVisualOverrides2D>, rigs: Option<&SpriteRigAssets2D>,
+    adaptive_preview: Option<&SpriteAdaptivePreview>,
 ) {
     out.clear();
     receivers.clear();
@@ -130,8 +160,9 @@ pub(crate) fn extract_sprites(out: &mut Vec<ExtractedSprite>, receivers: &mut Ha
         let skin = shared.map(|draw| draw.0.clone()).or_else(|| skin.filter(|binding| binding.enabled && !member).and_then(|binding| rigs?.resolve(binding).ok())
             .map(|rig| ExtractedSpriteSkin2D { rig: rig.clone(), pose: ik.and_then(|ik| ik.pose()).or(pose).cloned().unwrap_or_default(), shared: None }));
         if !sprite.mask_interaction.is_none() { receivers.insert(entity, sprite.mask_interaction); }
+        let adaptive_threshold = adaptive_preview.and_then(|preview| preview.for_entity(entity)).unwrap_or(sprite.adaptive_threshold);
         out.push(ExtractedSprite { entity, sort_key, sprite_guid, sprite_path, sprite_slice_id,
-            draw_mode: sprite.draw_mode, size: sprite.size, missing_texture: shared.is_none() && missing.is_some(), light_mode: sprite.light_mode, normal_scale: sprite.effective_normal_scale().0,
+            draw_mode: sprite.draw_mode, tile_mode: sprite.tile_mode, adaptive_threshold, size: sprite.size, missing_texture: shared.is_none() && missing.is_some(), light_mode: sprite.light_mode, normal_scale: sprite.effective_normal_scale().0,
             model, color, flip_x: sprite.flip_x, flip_y: sprite.flip_y, skin });
     }
     out.sort_unstable_by_key(|sprite| World2dOrder::new(sprite.sort_key, sprite.entity, World2dDrawKind::Sprite));
@@ -149,6 +180,15 @@ pub struct SpriteTexture {
     pub filter: QuadFilter,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SpriteGeometryReadout {
+    pub size: [f32; 2],
+    pub invalid_size: bool,
+    pub invalid_border: bool,
+    pub tile_limit: bool,
+    pub center_modes: [SpriteCenterMode; 2],
+}
+
 impl Default for SpriteTexture {
     fn default() -> Self {
         Self { texture: 0, texture_size: [1; 2], rect_px: [0, 0, 1, 1], pixels_per_unit: 100.0, pivot: [0.5; 2], border: [0.0; 4], filter: QuadFilter::Linear }
@@ -164,6 +204,23 @@ impl SpriteTexture {
     pub fn local_bounds(self, mode: SpriteDrawMode, size: Option<[f32; 2]>) -> [Vec2; 2] {
         let (natural, pivot) = self.geometry_settings();
         sprite_local_bounds(sprite_size(natural, mode, size), pivot)
+    }
+
+    pub fn geometry_readout(self, sprite: &SpriteRenderer, threshold_override: Option<f32>) -> SpriteGeometryReadout {
+        let mode = effective_draw_mode(sprite.draw_mode);
+        let size = sprite_size(self.geometry_settings().0, mode, sprite.size);
+        let threshold = (sprite.tile_mode == SpriteTileMode::Adaptive).then_some(threshold_override.unwrap_or(sprite.adaptive_threshold));
+        let geometry = SpriteGeometry::inspect_world(mode, size, self.size(), self.border, self.pixels_per_unit, threshold);
+        SpriteGeometryReadout { size, invalid_size: invalid_sprite_size(mode, sprite.size), invalid_border: geometry.invalid_border,
+            tile_limit: geometry.tile_limit, center_modes: geometry.center_modes }
+    }
+
+    fn build_geometry(self, mode: SpriteDrawMode, size: [f32; 2], tile_mode: SpriteTileMode, threshold: f32, flip: [bool; 2]) -> SpriteGeometry {
+        if mode == SpriteDrawMode::Tiled && tile_mode == SpriteTileMode::Adaptive {
+            SpriteGeometry::build_adaptive(size, self.size(), self.border, self.pixels_per_unit, flip, threshold)
+        } else {
+            SpriteGeometry::build(mode, size, self.size(), self.border, [1.0 / self.pixels_per_unit.max(1.0); 2], flip)
+        }
     }
 
     fn geometry_settings(self) -> ([f32; 2], [f32; 2]) {
@@ -287,6 +344,14 @@ fn sprite_size(natural: [f32; 2], mode: SpriteDrawMode, size: Option<[f32; 2]>) 
     size.filter(|size| matches!(mode, SpriteDrawMode::Sliced | SpriteDrawMode::Tiled) && size.iter().all(|v| v.is_finite() && *v >= 0.0)).unwrap_or(natural)
 }
 
+fn effective_draw_mode(mode: SpriteDrawMode) -> SpriteDrawMode {
+    if mode == SpriteDrawMode::Filled { SpriteDrawMode::Simple } else { mode }
+}
+
+fn invalid_sprite_size(mode: SpriteDrawMode, size: Option<[f32; 2]>) -> bool {
+    mode != SpriteDrawMode::Simple && size.is_some_and(|size| size.into_iter().any(|v| !v.is_finite() || v < 0.0))
+}
+
 /// Reports the first property that prevents a Sprite from snapping to the active camera grid.
 pub fn sprite_pixel_grid_issue([right, up]: [Vec3; 2], pixels_per_unit: f32, nearest: bool, camera_ppu: u32) -> Option<&'static str> {
     if pixels_per_unit != camera_ppu as f32 { return Some("Sprite PPU differs from camera Assets PPU"); }
@@ -314,8 +379,8 @@ pub(crate) fn sprite_axes(model: Mat4, mut origin: Vec3, texture: Option<SpriteT
 
 fn append_sprite_quads(sprite: &ExtractedSprite, texture: Option<SpriteTexture>, quads: &mut Vec<OrderedQuad>, pixel_grid: Option<PixelGrid2D>, normal: Option<SpriteTexture>) -> Option<(Vec3, [Vec3; 2])> {
     let warn = |issue| warn_sprite_geometry(sprite.sprite_guid, &sprite.sprite_path, sprite.sprite_slice_id, issue);
-    let mode = if sprite.draw_mode == SpriteDrawMode::Filled { SpriteDrawMode::Simple } else { sprite.draw_mode };
-    if mode != SpriteDrawMode::Simple && sprite.size.is_some_and(|size| size.into_iter().any(|v| !v.is_finite() || v < 0.0)) {
+    let mode = effective_draw_mode(sprite.draw_mode);
+    if invalid_sprite_size(mode, sprite.size) {
         warn(SpriteGeometryIssue::InvalidSize);
     }
     let (natural, pivot) = texture.map_or(([1.0; 2], [0.5; 2]), SpriteTexture::geometry_settings);
@@ -349,7 +414,7 @@ fn append_sprite_quads(sprite: &ExtractedSprite, texture: Option<SpriteTexture>,
         quads.push(make_quad(origin.to_array(), edge_vectors(w, h), source, sample));
         return bounds;
     }
-    let geometry = SpriteGeometry::build(mode, [w, h], texture.size(), texture.border, [1.0 / texture.pixels_per_unit.max(1.0); 2], [sprite.flip_x, sprite.flip_y]);
+    let geometry = texture.build_geometry(mode, [w, h], sprite.tile_mode, sprite.adaptive_threshold, flip);
     if geometry.invalid_border { warn(SpriteGeometryIssue::InvalidBorder); }
     if geometry.tile_limit { warn(SpriteGeometryIssue::TileLimit); }
     for region in geometry.quads {

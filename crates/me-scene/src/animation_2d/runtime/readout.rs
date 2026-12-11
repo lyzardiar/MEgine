@@ -1,7 +1,7 @@
 use me_anim::{anim2d::AnimatorBlendFrame2D, controller::AnimatorParamValue};
 use me_base::AssetGuid;
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct AnimatorFixedFrame2D {
     pub state: String,
     pub leaf_id: Option<u64>,
@@ -11,6 +11,13 @@ pub struct AnimatorFixedFrame2D {
     pub normalized_time: f32,
     pub trees: Vec<BlendTreeFrame2D>,
     pub transition: AnimatorTransitionFrame2D,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct AnimatorOverrideFrame2D {
+    pub step: u64,
+    pub weight: f32,
+    pub frame: AnimatorFixedFrame2D,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -65,7 +72,7 @@ pub struct BlendTreeChildFrame2D {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum BlendTreeFault2D { InvalidTree, InvalidRuntimeParameter, InvalidSubStateMachine }
+pub enum BlendTreeFault2D { InvalidTree, InvalidRuntimeParameter, InvalidSubStateMachine, InvalidOverrideLayer, InvalidOverrideWeight }
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct BlendTreeDiagnostic2D {

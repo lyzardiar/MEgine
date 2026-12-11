@@ -42,6 +42,7 @@ pub struct AnimationRuntime2D {
     steps: u64,
     assets: AnimationAssets2D,
     players: HashMap<Entity, PlayerState>,
+    pending_restarts: HashMap<Entity, PlayerState>,
     baselines: HashMap<AnimationChannel2D, AnimationValue2D>,
     diagnostics: Vec<AnimationDiagnostic2D>,
     tree_diagnostics: Vec<BlendTreeDiagnostic2D>,
@@ -94,7 +95,7 @@ impl AnimationRuntime2D {
         SpritePartRuntime2D::begin(world);
         let fixed_dt = world.get_resource::<Time>().map_or(FixedClock2D::DEFAULT_DT, |time| FixedClock2D::host_fixed_dt(time.fixed_dt));
         let has_event_clips = assets.has_events();
-        world.insert_resource(Self { fixed_dt, steps: 0, assets, players: HashMap::new(), baselines: HashMap::new(), diagnostics: Vec::new(),
+        world.insert_resource(Self { fixed_dt, steps: 0, assets, players: HashMap::new(), pending_restarts: HashMap::new(), baselines: HashMap::new(), diagnostics: Vec::new(),
             pose: AnimationPose2D::default(), events: EventTrace::default(), tree_diagnostics: Vec::new(), has_event_clips, prepared_parts: Default::default(),
             initial_events_dispatched: false, ignored_shared_tracks: Default::default() });
         Self::refresh(world);
@@ -134,10 +135,11 @@ impl AnimationRuntime2D {
         if !world.contains_resource::<Self>() { return; }
         world.resource_scope(|world, mut runtime: Mut<Self>| {
             if let Some(player) = world.get::<AnimationPlayer2D>(entity) {
+                runtime.pending_restarts.remove(&entity);
                 if let Some(state) = runtime.players.get_mut(&entity) && state.mode == Playback::Paused && state.driver == player.driver {
                     state.mode = Playback::Playing;
                 } else {
-                    let mut state = PlayerState::new(player, &runtime.assets, runtime.fixed_dt);
+                    let mut state = PlayerState::new(player, &runtime.assets, runtime.fixed_dt, entity);
                     state.mode = Playback::Playing;
                     runtime.players.insert(entity, state);
                 }
@@ -151,29 +153,39 @@ impl AnimationRuntime2D {
         if !world.contains_resource::<Self>() { return; }
         world.resource_scope(|world, mut runtime: Mut<Self>| {
             if let Some(player) = world.get::<AnimationPlayer2D>(entity) {
-                let mut state = PlayerState::new(player, &runtime.assets, runtime.fixed_dt);
+                let mut state = PlayerState::new(player, &runtime.assets, runtime.fixed_dt, entity);
                 state.mode = Playback::Playing;
-                runtime.players.insert(entity, state);
+                if state.is_layered() {
+                    runtime.pending_restarts.insert(entity, state);
+                } else {
+                    runtime.players.insert(entity, state);
+                }
             }
         });
     }
 
     pub fn pause_player(&mut self, entity: Entity) {
-        if let Some(state) = self.players.get_mut(&entity) && state.mode == Playback::Playing {
+        if let Some(state) = self.player_input(entity) && state.mode == Playback::Playing {
             state.mode = Playback::Paused;
         }
     }
 
     pub fn resume_player(&mut self, entity: Entity) {
-        if let Some(state) = self.players.get_mut(&entity) && state.mode == Playback::Paused {
+        if let Some(state) = self.player_input(entity) && state.mode == Playback::Paused {
             state.mode = Playback::Playing;
         }
+    }
+
+    /// Advance one fixed step on the next animation stage, then remain paused.
+    pub fn step_player(&mut self, entity: Entity) {
+        if let Some(state) = self.player_input(entity) { state.request_step(); }
     }
 
     pub fn stop_player(world: &mut World, entity: Entity) {
         if !world.contains_resource::<Self>() { return; }
         world.resource_scope(|world, mut runtime: Mut<Self>| {
-            if let Some(state) = runtime.players.get_mut(&entity) { state.mode = Playback::Stopped; }
+            runtime.pending_restarts.remove(&entity);
+            if let Some(state) = runtime.players.get_mut(&entity) { state.stop(); }
             runtime.publish(world, false, None);
         });
     }
@@ -203,6 +215,16 @@ impl AnimationRuntime2D {
         player.fixed_frame()
     }
 
+    /// Applied weight and overlay state from the last published player step.
+    pub fn override_fixed_frame(&self, entity: Entity) -> Option<&AnimatorOverrideFrame2D> {
+        self.players.get(&entity)?.override_fixed_frame()
+    }
+
+    /// Queue a layer weight for the next active fixed step. Invalid inputs retain the last request.
+    pub fn set_override_weight(&mut self, entity: Entity, weight: f32) -> bool {
+        self.player_input(entity).is_some_and(|state| state.set_override_weight(weight))
+    }
+
     /// Successful script deliveries for the current fixed step, in dispatch order across players.
     pub fn delivered_events(&self) -> &[AnimationEventDelivery2D] { &self.events.delivered }
 
@@ -219,7 +241,11 @@ impl AnimationRuntime2D {
     pub fn take_diagnostics(&mut self) -> Vec<AnimationDiagnostic2D> { std::mem::take(&mut self.diagnostics) }
 
     pub fn animator_mut(&mut self, entity: Entity) -> Option<&mut AnimatorController> {
-        self.players.get_mut(&entity)?.animator_mut()
+        self.player_input(entity)?.animator_mut()
+    }
+
+    fn player_input(&mut self, entity: Entity) -> Option<&mut PlayerState> {
+        self.pending_restarts.get_mut(&entity).or_else(|| self.players.get_mut(&entity))
     }
 
     pub(super) fn animator_evidence(&self, entity: Entity) -> Option<(&AnimatorController, &[super::AnimationWrite2D])> {
@@ -238,33 +264,48 @@ impl AnimationRuntime2D {
         if pending.is_some() { crate::record_keys::assign_document_ids(world); }
         let mut pose = AnimationPose2D::default();
         self.players.retain(|entity, _| world.get::<AnimationPlayer2D>(*entity).is_some());
+        self.pending_restarts.retain(|entity, state| world.get::<AnimationPlayer2D>(*entity).is_some_and(|player| state.driver == player.driver));
         if world.query::<&AnimationPlayer2D>().iter(world).next().is_some() {
             for owner in crate::hierarchy::scene_preorder(world) {
                 let Some(player) = world.get::<AnimationPlayer2D>(owner) else { continue };
-                let fresh = self.players.get(&owner).is_none_or(|state| state.driver != player.driver);
-                if fresh { self.players.insert(owner, PlayerState::new(player, &self.assets, self.fixed_dt)); }
+                let mut fresh = self.players.get(&owner).is_none_or(|state| state.driver != player.driver);
+                if advance && let Some(state) = self.pending_restarts.remove(&owner) {
+                    self.players.insert(owner, state);
+                    fresh = true;
+                } else if fresh { self.players.insert(owner, PlayerState::new(player, &self.assets, self.fixed_dt, owner)); }
                 let state = self.players.get_mut(&owner).unwrap();
                 if !player.enabled || state.mode == Playback::Stopped || !ancestry(world, owner).0 {
                     state.frame = None;
                     continue;
                 }
-                if state.holds_pose() && state.frame.is_some() {
+                let playing = state.playing_this_step(advance);
+                let sweep = pending.as_deref_mut().filter(|pending| pending.includes(owner)).map(|pending| pending.player(owner, world));
+                if state.frame.is_some() && state.is_layered() && (!playing || !advance && sweep.is_none()) {
+                    state.publish_frozen(&mut pose, world);
+                    continue;
+                }
+                if !playing && state.holds_pose() && state.frame.is_some() {
                     if advance { state.clear_transition_boundaries(); }
                     state.publish_frozen(&mut pose, world);
                     continue;
                 }
-                let sweep = pending.as_deref_mut().filter(|pending| pending.includes(owner)).map(|pending| pending.player(owner, world));
-                match state.sample(&self.assets, owner, valid_speed(player.speed), advance && !fresh, sweep) {
-                    Ok(sample) => state.publish_pose(&mut pose, world, owner, player, sample, &self.assets, &self.baselines),
+                let advance_player = advance && playing && !fresh;
+                let publish_step = state.frame.is_none() || advance_player;
+                match state.sample(&self.assets, owner, valid_speed(player.speed), advance_player, playing, sweep) {
+                    Ok(sample) => {
+                        state.publish_pose(&mut pose, world, owner, player, sample, &self.assets, &self.baselines);
+                        if publish_step { state.set_override_step(self.steps); }
+                    }
                     Err((guid, detail)) => {
                         state.frame = None;
                         pose.motion_missing(owner, guid, detail);
                     }
                 }
                 for fault in state.take_tree_faults() {
-                    if !self.tree_diagnostics.iter().any(|prior| prior.player == fault.player && prior.controller == fault.controller
+                    let layer = matches!(fault.kind, BlendTreeFault2D::InvalidOverrideLayer | BlendTreeFault2D::InvalidOverrideWeight);
+                    if !self.tree_diagnostics.iter().any(|prior| (layer || prior.player == fault.player) && prior.controller == fault.controller
                         && prior.state == fault.state && prior.kind == fault.kind
-                        && (fault.kind != BlendTreeFault2D::InvalidSubStateMachine || prior.detail == fault.detail)) {
+                        && (!(layer || fault.kind == BlendTreeFault2D::InvalidSubStateMachine) || prior.detail == fault.detail)) {
                         tracing::warn!(player = ?fault.player, detail = %fault.detail, "2D Animator diagnostic");
                         self.tree_diagnostics.push(fault);
                     }

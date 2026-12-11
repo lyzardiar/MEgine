@@ -9,7 +9,9 @@ use me_ecs::{bevy_ecs, Component, LocalTransform};
 use serde::{Deserialize, Serialize};
 
 mod blend_tree_1d;
+mod override_layer_2d;
 mod sub_state_machine_2d;
+pub use override_layer_2d::OverrideLayer2D;
 pub use sub_state_machine_2d::*;
 mod blend_tree_2d_directional;
 pub use blend_tree_2d_directional::{BlendTree2DDirectional, BlendTreeDirection2D};
@@ -121,6 +123,8 @@ pub struct AnimatorController {
     pub parameters: Vec<AnimatorParam>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sub_state_machine_2d: Option<SubStateMachine2D>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub override_layer_2d: Option<OverrideLayer2D>,
     pub current_state: String,
     pub state_time: f32,
     pub normalized_time: f32,
@@ -262,6 +266,7 @@ impl AnimatorController {
                 AnimatorParam { name: "ComboStep".into(), value: AnimatorParamValue::Int(0) },
             ],
             sub_state_machine_2d: None,
+            override_layer_2d: None,
             current_state: "Idle".into(),
             state_time: 0.0,
             normalized_time: 0.0,
@@ -288,8 +293,13 @@ impl AnimatorController {
         }
     }
 
+    pub fn incompatible_3d_extension(&self) -> Option<&'static str> {
+        if self.override_layer_2d.is_some() { return Some("override_layer_2d"); }
+        self.sub_state_machine_2d.as_ref().map(|_| "sub_state_machine_2d")
+    }
+
     pub fn evaluate_transitions(&mut self) -> Option<(String, f32)> {
-        if self.sub_state_machine_2d.is_some() { return None; }
+        if self.incompatible_3d_extension().is_some() { return None; }
         let idx = self.take_matching_transition(f64::from(self.normalized_time))?;
         let next = self.transitions[idx].to_state.clone();
         let dur = self.transitions[idx].duration;
@@ -345,7 +355,7 @@ impl AnimatorController {
     }
 
     pub fn advance(&mut self, dt: f32, tr: Option<&mut LocalTransform>) -> Option<(String, f32)> {
-        if self.sub_state_machine_2d.is_some() { return None; }
+        if self.incompatible_3d_extension().is_some() { return None; }
         if self.current_state.is_empty() {
             self.current_state = self.default_state.clone();
         }

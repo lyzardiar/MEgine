@@ -221,19 +221,22 @@ impl ScrollGeometry {
         self.move_content(world, fitted, self.bounds.clamp_delta(scroll_wheel_delta(lines, self.scroll.scroll_sensitivity)))
     }
 
-    pub fn drag(self, world: &mut World, frame: &mut CanvasFrame, axis: ScrollAxis, from: [f32; 2], to: [f32; 2]) -> (bool, bool) {
+    pub fn drag(self, world: &mut World, frame: &mut CanvasFrame, axis: ScrollAxis, from: [f32; 2], to: [f32; 2], touch: bool) -> (bool, bool) {
         if !self.can_drag(axis) { return (false, true); }
-        let Some(previous) = frame.window_to_local(self.target.viewport, from) else { return (false, true); };
-        let Some(current) = frame.window_to_local(self.target.viewport, to) else { return (false, true); };
-        if !previous.in_frustum || !current.in_frustum { return (false, true); }
-        let requested = scroll_drag_delta(previous.local.into(), current.local.into());
+        let project = |position| {
+            if touch { frame.window_to_touch_local(self.target.viewport, position) } else { frame.window_to_local(self.target.viewport, position) }
+        };
+        let Some((previous, current)) = project(from).zip(project(to)) else { return (false, !touch); };
+        if !previous.in_frustum || !current.in_frustum { return (false, !touch); }
+        let mut requested = scroll_drag_delta(previous.local.into(), current.local.into());
+        if touch { requested[1 - axis.index()] = 0.0; }
         let applied = self.bounds.clamp_delta(requested);
         let changed = self.move_content(world, &mut frame.fitted_scrolls, applied);
         let axis = axis.index();
         let clamped = self.scroll.movement_type == ScrollMovementType::Clamped;
         let limit = self.bounds.clamp_delta(Vec2::splat(requested[axis].signum() * f32::MAX));
         let at_edge = clamped && requested[axis] != 0.0 && (applied[axis] - limit[axis]).abs() <= 0.0001;
-        (changed, at_edge)
+        (changed, at_edge && !touch)
     }
 }
 
@@ -325,7 +328,7 @@ pub(crate) fn candidates(frame: &CanvasFrame, world: &World, leaf: Entity, posit
     result
 }
 
-pub(crate) fn upgrade_drag(frame: &CanvasFrame, world: &World, origin: Vec2, position: Vec2, targets: &[ScrollTarget]) -> Option<ScrollGesture> {
+pub(crate) fn upgrade_drag(frame: &CanvasFrame, world: &World, origin: Vec2, position: Vec2, targets: &[ScrollTarget], threshold_scale: f32) -> Option<ScrollGesture> {
     let displacement = position - origin;
     if !displacement.is_finite() || displacement == Vec2::ZERO { return None; }
     let distance = displacement.length();
@@ -333,7 +336,7 @@ pub(crate) fn upgrade_drag(frame: &CanvasFrame, world: &World, origin: Vec2, pos
     let mut crossed_threshold = false;
     for &target in targets {
         let Some(geometry) = pointer_geometry(frame, world, target) else { continue; };
-        if distance < geometry.threshold() { continue; }
+        if distance < geometry.threshold() * threshold_scale { continue; }
         crossed_threshold = true;
         if geometry.supports(axis) {
             return Some(if geometry.can_drag(axis) { ScrollGesture::Drag { target, axis } } else { ScrollGesture::Suppressed });

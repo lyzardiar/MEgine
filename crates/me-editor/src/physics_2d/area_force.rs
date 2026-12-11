@@ -4,11 +4,11 @@ use super::{Field, form::Form};
 use crate::canvas_ops::edit_components;
 use crate::insp_widgets::component_header_checkable;
 use crate::menu_engine::{MenuEntry, item_ex};
-use crate::state::{EditorState, FocusPanel, OpenMenu};
+use crate::state::{EditorState, FocusPanel, FocusedInput, OpenMenu};
 use crate::{kit, theme_ext::pk};
 use me_app::App;
 use me_ecs::{Entity, LocalTransform, World, WorldTransform};
-use me_physics::{AreaDirectionalForce2D, Collider2D, effective_collider_2d, live_physics_transform_2d};
+use me_physics::{AreaDirectionalForce2D, Collider2D, PhysicsWorld2D, effective_collider_2d, live_physics_transform_2d};
 use me_scene::CanvasComponentEdit as Edit;
 use me_ui::{FlexDir, FontKind, UiNodeId, UiStyle, UiTree, WidgetKind, icons::lucide as ic};
 
@@ -25,7 +25,13 @@ pub(super) fn is_control(name: &str) -> bool {
     matches!(name, FOLD | ENABLE | MASK | MENU | "CanvasEdit_P2_AreaDirection_0" | "CanvasEdit_P2_AreaForce_0")
 }
 
+fn add_target(state: &EditorState, app: &App, target: Option<Entity>) -> Option<Entity> {
+    state.selected?;
+    target.filter(|&entity| app.world.get::<LocalTransform>(entity).is_some())
+}
+
 pub(super) fn menu_entry(state: &EditorState, app: &App, target: Option<Entity>) -> MenuEntry {
+    let target = add_target(state, app, target);
     let hint = if state.is_playing { "Read-only while playing" }
         else if target.is_none() { "Select an object" }
         else if target.is_some_and(|entity| app.world.get::<AreaDirectionalForce2D>(entity).is_some()) { "Already added" }
@@ -40,6 +46,7 @@ pub(super) fn command(name: &str, state: &mut EditorState, app: &mut App) -> boo
         return true;
     }
     let target = if state.open_menu == OpenMenu::Component { state.selected } else { state.inspected_entity() };
+    let target = if name == ADD { add_target(state, app, target) } else { target };
     if name == ADD { state.close_menus(); }
     if state.is_playing { return true; }
     let Some(entity) = target else { return true; };
@@ -65,22 +72,67 @@ pub(super) fn focus(state: &mut EditorState, id: &str) {
     *state.physics_ui.reveal.get_mut() = Some(id.into());
 }
 
-struct Status(&'static str, Option<&'static str>);
+pub(super) struct NumberDrag {
+    start_x: f32,
+    initial: f32,
+    moved: bool,
+}
 
-fn status(world: &World, entity: Entity, force: AreaDirectionalForce2D) -> Status {
+pub(crate) fn begin_number_drag(state: &mut EditorState, control: &str, x: f32) {
+    let Some(field) = control.strip_prefix("CanvasEdit_") else { return; };
+    if state.is_playing || state.focused_input != FocusedInput::InspectorCanvas || state.numeric_field.as_deref() != Some(field)
+        || !matches!(field, "P2_AreaDirection_0" | "P2_AreaForce_0") { return; }
+    let Ok(initial) = state.numeric_draft.parse::<f32>() else { return; };
+    if initial.is_finite() { state.physics_ui.area_number_drag = Some(NumberDrag { start_x: x, initial, moved: false }); }
+}
+
+pub(crate) fn move_number_drag(state: &mut EditorState, x: f32) -> bool {
+    let Some(drag) = state.physics_ui.area_number_drag.as_mut() else { return false; };
+    let delta = x - drag.start_x;
+    drag.moved |= delta.abs() >= 3.0;
+    if drag.moved {
+        state.numeric_draft = (drag.initial + delta).to_string();
+        state.canvas_replace_draft = false;
+        if let Some(draft) = state.physics_ui.draft.as_mut() { draft.error = None; }
+    }
+    true
+}
+
+pub(crate) fn finish_number_drag(state: &mut EditorState, app: &mut App, x: f32) -> bool {
+    if !move_number_drag(state, x) { return false; }
+    if state.physics_ui.area_number_drag.take().is_some_and(|drag| drag.moved) { super::commit_field(state, app, false); }
+    true
+}
+
+pub(crate) fn cancel_number_drag(state: &mut EditorState) {
+    if state.physics_ui.area_number_drag.is_some() { super::cancel_draft(state); }
+}
+
+struct Status(&'static str, Option<&'static str>, [f32; 4]);
+
+pub(super) fn stopped_reason(force: AreaDirectionalForce2D) -> Option<&'static str> {
+    let force = force.normalized();
+    if !force.enabled { Some("Area force is disabled") }
+    else if force.force_newtons == 0.0 { Some("Force is 0 N") }
+    else if force.affected_layers == 0 { Some("No affected layers selected") }
+    else { None }
+}
+
+fn status(world: &World, entity: Entity, force: AreaDirectionalForce2D, playing: bool) -> Status {
     let (matrix, active) = live_physics_transform_2d(world, entity);
-    if !active { return Status("Object or parent is inactive", None); }
+    if !active { return Status("Object or parent is inactive", None, pk::WARN); }
     let Some(collider) = world.get::<Collider2D>(entity) else {
-        return Status("No Collider 2D on this object", Some("Enable Is Trigger on a Collider 2D to use it as the Sensor."));
+        return Status("No Collider 2D on this object", Some("Add Collider 2D to this object and enable Is Trigger."), pk::WARN);
     };
-    if !collider.enabled { return Status("Collider 2D is disabled", Some("Enable Collider 2D to use it as the Sensor.")); }
-    if !collider.is_sensor { return Status("Collider 2D is not a Sensor", Some("Enable Is Trigger on Collider 2D.")); }
-    let effective = world.get::<LocalTransform>(entity).and_then(|local| effective_collider_2d(collider, local, &WorldTransform { matrix: matrix.to_cols_array() }));
-    if effective.is_none() { return Status("Sensor geometry is invalid", Some("Check Shape and Transform.")); }
-    Status(if !force.enabled { "Area force is disabled" }
-        else if force.force_newtons == 0.0 { "Force is 0 N" }
-        else if force.affected_layers == 0 { "No affected layers selected" }
-        else { "Ready to apply force" }, None)
+    if !collider.enabled { return Status("Collider 2D is disabled", Some("Enable Collider 2D to use it as the Sensor."), pk::WARN); }
+    if !collider.is_sensor { return Status("Collider 2D is not a Sensor", Some("Enable Is Trigger on Collider 2D."), pk::WARN); }
+    let effective = if playing {
+        world.get_resource::<PhysicsWorld2D>().and_then(|physics| physics.independent_collider_2d(entity))
+    } else {
+        world.get::<LocalTransform>(entity).and_then(|local| effective_collider_2d(collider, local, &WorldTransform { matrix: matrix.to_cols_array() }))
+    };
+    if effective.is_none() { return Status("Sensor geometry is invalid", Some("Check Shape and Transform."), pk::WARN); }
+    Status(stopped_reason(force).unwrap_or("Ready to apply force"), None, pk::MUTED)
 }
 
 pub(super) fn build(tree: &mut UiTree, form: &Form<'_>, parent: UiNodeId, entity: Entity) {
@@ -113,8 +165,8 @@ pub(super) fn build(tree: &mut UiTree, form: &Form<'_>, parent: UiNodeId, entity
     form.number(tree, section, Field::AreaDirection, "Direction (°)");
     form.number(tree, section, Field::AreaForce, "Force (N)");
     form.picker(tree, section, MASK, "Affected Layers", &super::popup::mask_label(force.affected_layers), true);
-    let Status(message, hint) = status(&form.app.world, entity, force);
-    form.message(tree, section, "P2AreaForceStatus", message, if hint.is_some() { pk::WARN } else { pk::MUTED });
+    let Status(message, hint, color) = status(&form.app.world, entity, force, state.is_playing);
+    form.message(tree, section, "P2AreaForceStatus", message, color);
     if let Some(hint) = hint { form.message(tree, section, "P2AreaForceHint", hint, pk::MUTED); }
 }
 

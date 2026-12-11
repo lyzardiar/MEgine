@@ -16,7 +16,7 @@ pub(crate) fn draw(tree: &mut UiTree, parent: UiNodeId, app: &App, state: &Edito
     let mut paint = Overlay { tree, parent, viewport, tags: Vec::new() };
     let Some(model) = snapshot(state, app, viewport) else { return; };
     if state.is_playing {
-        paint.read_only_edge(&model);
+        if !replace_outline { paint.read_only_edge(&model); }
         paint.status(0, edge_read_only(state), pk::MUTED);
         paint.labels(&[], [None; 2]);
         return;

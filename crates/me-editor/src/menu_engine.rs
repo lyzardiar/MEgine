@@ -211,7 +211,7 @@ fn spawn_menu_card<'a>(
             }
             MenuEntry::Item { id, icon: ic_opt, label, shortcut, enabled, checked } => {
                 let hov = *enabled && state.hovered == *id;
-                let key_focus = *enabled && (crate::tile_palette::picker_focused(state, id) || crate::inspector_anim2d::blend::picker_focused(state, id) || crate::inspector_panel::trail::popup_focused(state, id) || crate::inspector_image_fill::gradient::popup_focused(state, id) || crate::inspector_particle_2d::ring_menu_focused(state, id));
+                let key_focus = *enabled && (crate::inspector_2d::adaptive::popup_focused(state, id) || crate::tile_palette::picker_focused(state, id) || crate::inspector_anim2d::blend::picker_focused(state, id) || crate::inspector_panel::trail::popup_focused(state, id) || crate::inspector_image_fill::gradient::popup_focused(state, id) || crate::inspector_particle_2d::ring_menu_focused(state, id));
                 let fg = if !enabled { pk::DIM } else if hov { pk::WHITE } else { pk::HI };
                 let node_id = if *enabled || id == "AddComp_SpriteIk2D" { id.clone() } else { format!("{card_id}_Disabled_{i}") };
                 let r = tree.spawn(

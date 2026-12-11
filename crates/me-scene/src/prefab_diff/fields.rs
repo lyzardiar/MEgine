@@ -47,16 +47,19 @@ macro_rules! field {
 
 macro_rules! sprite {
     ($component:ident) => {
+        sprite!($component, "sprite" => sprite_guid, sprite_path, sprite_slice_id)
+    };
+    ($component:ident, $key:literal => $guid:ident, $path:ident, $slice:ident) => {
         Field {
-            key: concat!(stringify!($component), ".sprite"),
+            key: concat!(stringify!($component), ".", $key),
             read: |record| record.$component.as_ref().map(|value| {
-                let identity = (value.sprite_guid, value.sprite_path.as_str(), value.sprite_slice_id);
+                let identity = (value.$guid, value.$path.as_str(), value.$slice);
                 Value::project(&identity, &asset_identity(identity))
             }).transpose(),
             write: |record, value| {
                 let value = required(value)?.decode()?;
                 let component = record.$component.as_mut().ok_or(Error::ComponentMissing)?;
-                (component.sprite_guid, component.sprite_path, component.sprite_slice_id) = value;
+                (component.$guid, component.$path, component.$slice) = value;
                 Ok(())
             },
         }
@@ -115,7 +118,22 @@ const CORE: &[Component] = &[
     component!(lod_group: local_center, local_diameter, levels;),
     component!(dir_light: color, intensity, cast_shadows;),
     component!(point_light: color, intensity, range;),
-    component!(sprite: enabled, draw_mode, size, color, flip_x, flip_y, sorting_layer, order_in_layer, light_mode, mask_interaction; sprite!(sprite)),
+    component!(sprite: enabled, draw_mode, tile_mode, size, color, flip_x, flip_y, sorting_layer, order_in_layer, light_mode, mask_interaction;
+        sprite!(sprite),
+        Field {
+            key: "sprite.adaptive_threshold",
+            read: |record| record.sprite.as_ref().map(|sprite| Value::new(&sprite.effective_adaptive_threshold())).transpose(),
+            write: |record, value| {
+                let value = required(value)?.decode()?;
+                let sprite = record.sprite.as_mut().ok_or(Error::ComponentMissing)?;
+                sprite.adaptive_threshold = me_base::sprite_geometry::effective_adaptive_threshold(value);
+                Ok(())
+            },
+        }),
+    component!(sprite_shape_2d: enabled, control_points, spline_detail_tolerance, fill_enabled, fill_color, fill_pixels_per_unit_scale, fill_uv_offset,
+        edge_enabled, edge_color, edge_width, edge_offset, edge_uv_mode, miter_limit, sorting_layer, order_in_layer, light_mode;
+        sprite!(sprite_shape_2d, "fill_sprite" => fill_sprite_guid, fill_sprite_path, fill_sprite_slice_id),
+        sprite!(sprite_shape_2d, "edge_sprite" => edge_sprite_guid, edge_sprite_path, edge_sprite_slice_id)),
     component!(trail_renderer_2d: enabled, min_sample_distance, lifetime_seconds, teleport_distance, head_width, tail_width, head_color, tail_color, max_samples, sorting_layer, order_in_layer;),
     component!(sorting_group: enabled, sorting_layer, order_in_layer, sort_at_root;),
     component!(sprite_mask_2d: enabled, sprite_guid, sprite_path, sprite_slice_id, alpha_cutoff, flip_x, flip_y, range_enabled;

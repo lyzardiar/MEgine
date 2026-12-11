@@ -66,6 +66,29 @@ fn animation_vfs_loads_timeline_and_reachable_animator_frames() {
 }
 
 #[test]
+fn override_layer_vfs_preserves_base_when_the_extension_has_an_invalid_type() {
+    let (mut vfs, paths) = fixture_vfs(PACK);
+    let mut world = World::new();
+    crate::restore_scene_from_vfs(&mut world, &vfs, &format!("{PACK}/scenes/AnimatorSwitch.mscene.ron")).unwrap();
+    let driver = world.query::<&AnimationPlayer2D>().single(&world).unwrap().driver.clone();
+    let AnimationDriver2D::Animator(reference) = driver else { panic!("fixture must use Animator") };
+    let original = AnimationAssets2D::load_from_vfs(&mut world, &vfs, &paths).unwrap();
+    let base = original.controller(&reference).unwrap();
+    let source = ron::to_string(base).unwrap();
+    let broken = format!("{}, override_layer_2d: Some((weight: false, default_state: \"\", states: [], transitions: [])))", source.strip_suffix(')').unwrap());
+    let mount = Arc::new(MemoryMount::new());
+    mount.insert(&reference.path, broken.into_bytes()).unwrap();
+    vfs.mount(1, mount);
+
+    let assets = AnimationAssets2D::load_from_vfs(&mut world, &vfs, &paths).unwrap();
+    let recovered = assets.controller(&reference).unwrap();
+    assert_eq!(ron::to_string(recovered).unwrap(), source);
+    assert!(reachable_clips(recovered).iter().all(|clip| assets.clip(clip).is_ok()));
+    let error = assets.validate_packaged_motions().unwrap_err();
+    assert!(error.contains("override_layer_2d") && error.contains("Expected float"), "{error}");
+}
+
+#[test]
 fn ssm_vfs_reaches_default_and_zero_weight_child_but_excludes_isolated_group() {
     use me_anim::controller::{AnimatorParam, AnimatorParamValue, BlendTree1D, BlendTreeChild1D, GraphScope2D};
     let pack = "assets/animator-sub-state-machine-2d";

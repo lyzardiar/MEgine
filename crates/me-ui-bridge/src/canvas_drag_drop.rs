@@ -106,19 +106,22 @@ impl CanvasDragDropSession {
         match self.states.get(&id)? { DragState::Active(active) => Some(active.event.source), _ => None }
     }
 
-    pub fn press(&mut self, frame: &CanvasFrame, world: &World, hit: CanvasHitDetail, sample: CanvasPointerSample) {
-        let Some(origin) = sample.position else { return; };
-        let Some(entity) = ancestor(frame, world, hit, |entity| world.get::<UiDragSource>(entity).is_some()) else { return; };
+    /// A valid drag source may keep a single pending or active pointer.
+    pub fn try_press(&mut self, frame: &CanvasFrame, world: &World, hit: CanvasHitDetail, sample: CanvasPointerSample) -> bool {
+        let Some(origin) = sample.position else { return true; };
+        let Some(entity) = ancestor(frame, world, hit, |entity| world.get::<UiDragSource>(entity).is_some()) else { return true; };
         let source = CanvasReceiver { entity, canvas: hit.canvas };
         let component = world.get::<UiDragSource>(entity).unwrap();
-        if !source_valid(frame, world, source) || self.states.values().any(|state| match state {
+        if !source_valid(frame, world, source) { return true; }
+        if self.states.values().any(|state| match state {
             DragState::Pending(pending) => pending.source.entity == entity,
             DragState::Active(active) => active.event.source.entity == entity,
             _ => false,
-        }) { return; }
+        }) { return false; }
         self.states.insert(sample.pointer_id, DragState::Pending(PendingDrag { source, origin,
             threshold: normalize_drag_threshold(component.drag_threshold_px).unwrap_or(DEFAULT_DRAG_THRESHOLD_PX),
             policy: component.scroll_conflict_policy, source_locked: false }));
+        true
     }
 
     pub fn begin(&mut self, frame: &CanvasFrame, world: &mut World, id: u64, position: [f32; 2]) {

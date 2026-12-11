@@ -1,6 +1,7 @@
 //! Shared drag input and Tooltip capture boundaries.
 
 use super::*;
+use super::touch_route::touch_dpi;
 use crate::canvas_drag_drop::DragState;
 use crate::{CanvasDragCancel, CanvasDragCapture, CanvasDragCounters, CanvasDragDispatch, CanvasDragStatus};
 use me_platform::MouseButton;
@@ -27,13 +28,20 @@ impl CanvasRuntime {
         let Some(hit) = self.frame.hit_test_detail(sample.position) else { return CanvasWheelResult::default(); };
         let bar = self.standard.playing.then(|| canvas_scrollbar_input::hit_owner(&self.frame, world, hit.entity, sample.position)).flatten();
         if let Some(owner) = bar && let Some((target, progress)) = canvas_scrollbar_input::wheel_progress(&self.frame, world, owner, sample) {
+            if canvas_scrollbar_input::actionable_status(&self.frame, world, owner).is_some_and(|status| self.scrollbar_busy(world, Some(sample.pointer_id), status)) {
+                return CanvasWheelResult { consumed: true, ..Default::default() };
+            }
             let layout_changed = self.set_scrollbar_progress(world, owner, progress, CanvasScrollbarChangeSource::TrackWheel);
             return CanvasWheelResult { consumed: true, layout_changed, scroll: self.scroll_status(world, target) };
         }
         if bar.is_none_or(|owner| !self.frame.group_interactable(owner)) && self.frame.hit_shields(hit.entity) {
             return CanvasWheelResult { consumed: true, ..Default::default() };
         }
-        let Some((geometry, lines)) = canvas_scroll::wheel_target(&self.frame, world, hit.entity, sample) else { return CanvasWheelResult::default(); };
+        let Some((geometry, mut lines)) = canvas_scroll::wheel_target(&self.frame, world, hit.entity, sample) else { return CanvasWheelResult::default(); };
+        let owner = geometry.target.receiver.entity;
+        if self.scroll_channel_busy(world, Some(sample.pointer_id), owner, canvas_scroll::ScrollAxis::Horizontal) { lines.x = 0.0; }
+        if self.scroll_channel_busy(world, Some(sample.pointer_id), owner, canvas_scroll::ScrollAxis::Vertical) { lines.y = 0.0; }
+        if lines == me_base::Vec2::ZERO { return CanvasWheelResult { consumed: true, ..Default::default() }; }
         let view = self.frame.view().unwrap();
         let before = self.viewport_scrollbar_sample(world, geometry.target.receiver.entity);
         let layout_changed = geometry.wheel(world, &mut self.frame.fitted_scrolls, lines);
@@ -104,7 +112,8 @@ impl CanvasRuntime {
 
     pub fn tooltip_input_boundary(&self) -> TooltipInputBoundary {
         let suppressed_by_capture = !self.tooltip_input.held.is_empty() || self.open_dropdown().is_some()
-            || !self.drag_drop.states.is_empty() || self.pointers.values().any(|p| p.left_down || p.active_receiver().is_some());
+            || self.drag_drop.states.contains_key(&MOUSE_POINTER_ID)
+            || self.pointers.get(&MOUSE_POINTER_ID).is_some_and(|pointer| pointer.left_down || pointer.active_receiver().is_some());
         TooltipInputBoundary { suppressed_by_capture, ..self.tooltip_input.boundary }
     }
 
@@ -140,7 +149,14 @@ impl CanvasRuntime {
         if self.visual_subpass { return; }
         if self.frame.view().is_none_or(|view| !view.viewport.is_valid()) { self.tooltip_input.reset(); }
         self.tooltip_input.track_scrolls(&self.frame, world);
-        for (id, reason) in self.drag_drop.reconcile(&self.frame, world, changed_owners) { self.strip_drag_press(id, reason, true); }
+        let active: HashMap<_, _> = self.pointer_down_order.iter().filter_map(|&id| Some((id, self.drag_drop.active(id)?))).collect();
+        for (id, reason) in self.drag_drop.reconcile(&self.frame, world, changed_owners) {
+            if let Some(&source) = active.get(&id) && let Some(pointer) = self.pointers.get(&id) {
+                let sample = CanvasPointerSample { pointer_id: id, action: PointerAction::Cancel, position: pointer.position, time: pointer.time };
+                self.cancels.push(pointer.cancel_event(self.frame.view().map_or(0, |view| view.id), sample, Some(source), reason));
+            }
+            self.strip_drag_press(id, reason, true);
+        }
     }
 
     pub(super) fn route_existing_drag(&mut self, world: &mut World, view_id: u64, sample: CanvasPointerSample) -> Option<CanvasPointerEvent> {
@@ -164,14 +180,15 @@ impl CanvasRuntime {
             self.drag_drop.cancel(id, reason, retain);
             self.strip_drag_press(id, CanvasCancelReason::Host, retain);
             self.drag_drop.flush(&self.frame, world);
-            return Some(drag_event(view_id, sample, capture, true));
+            return Some(CanvasPointerEvent { cancel_reason: capture.map(|_| CanvasCancelReason::Host), ..drag_event(view_id, sample, capture, true) });
         }
         let capture = capture?;
         if !crate::canvas_drag_drop::source_valid(&self.frame, world, capture) {
             self.drag_drop.cancel(id, CanvasDragCancel::ReceiverInvalid, sample.action != PointerAction::Release(Left));
             self.strip_drag_press(id, CanvasCancelReason::ReceiverInvalid, sample.action != PointerAction::Release(Left));
             self.drag_drop.flush(&self.frame, world);
-            return Some(drag_event(view_id, sample, Some(capture), true));
+            let cancel = CanvasPointerSample { action: PointerAction::Cancel, ..sample };
+            return Some(CanvasPointerEvent { cancel_reason: Some(CanvasCancelReason::ReceiverInvalid), ..drag_event(view_id, cancel, Some(capture), true) });
         }
         match sample.action {
             PointerAction::Move => self.drag_drop.update(&self.frame, world, id, sample.position, true, false),
@@ -198,14 +215,15 @@ impl CanvasRuntime {
             use canvas_scroll::ScrollAxis::{Horizontal, Vertical};
             let horizontal = geometry.supports(Horizontal);
             let vertical = geometry.supports(Vertical);
-            match axis_split_scroll_wins(delta, pending.threshold, geometry.threshold(), horizontal, vertical) {
+            match axis_split_scroll_wins(delta, pending.threshold, geometry.threshold() * touch_dpi(&self.frame, id), horizontal, vertical) {
                 Some(true) => {
                     let axis = if horizontal { Horizontal } else { Vertical };
                     pointer.position = Some(pending.origin);
                     let cancel = pointer.cancel_child(view_id, sample, CanvasCancelReason::ScrollCapture)
                         .unwrap_or_else(|| pointer.cancel_event(view_id, sample, Some(target.receiver), CanvasCancelReason::ScrollCapture));
                     self.cancels.push(cancel);
-                    pointer.scroll = if geometry.can_drag(axis) { ScrollGesture::Drag { target, axis } } else { ScrollGesture::Suppressed };
+                    let gesture = if geometry.can_drag(axis) { ScrollGesture::Drag { target, axis } } else { ScrollGesture::Suppressed };
+                    pointer.scroll = self.claim_scroll_channel(world, id, gesture);
                     self.drag_drop.states.remove(&id);
                     return None;
                 }
