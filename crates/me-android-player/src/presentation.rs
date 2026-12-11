@@ -1,17 +1,20 @@
-use std::{collections::{BTreeMap, BTreeSet}, sync::Arc};
+use std::{collections::{BTreeMap, BTreeSet}, sync::Arc, time::Instant};
 
 use me_app::{App, CorePlugin};
 use me_asset::{AssetError, AssetMeta, CookedTexture, CookedTextureFormat, FontAssetIndex, ImporterKind, MipSlice};
 use me_audio::{AudioDeviceStatus, AudioEngine, AudioPlugin};
 use me_ecs::{Mut, World};
 use me_gpu::{GlyphAtlas, GpuDevice, OrderedPrimitive, wgpu};
-use me_platform::{MouseButton, Vfs};
+use me_platform::Vfs;
 use me_render::{CanvasDraw, ExtractedScene, FrameTarget, SceneRenderer, SpriteRenderer, sprite_assets::{SpriteReference, VfsSpriteAssets}};
 use me_scene::{UiImage, animation_2d::AnimationRuntime2D};
-use me_ui_bridge::{CanvasPointerSample, CanvasRuntime, CanvasView, CanvasViewport, GameUiBridgePlugin, PointerAction};
-use winit::event::{Touch, TouchPhase};
+use me_ui_bridge::{CanvasRuntime, CanvasTouchInput, CanvasTouchKey, CanvasTouchPhase, CanvasView, CanvasViewport, GameUiBridgePlugin, begin_game_touches, publish_game_touch};
+use winit::event::{DeviceId, Touch, TouchPhase};
 
 use crate::{BootAssets, BootError, BootStage, ErrorCode, session};
+
+const ANDROID_WINDOW: u64 = 1;
+const ANDROID_VIEW: u64 = 1;
 
 pub(crate) struct Presentation {
     pub app: App,
@@ -20,8 +23,9 @@ pub(crate) struct Presentation {
     atlas: GlyphAtlas,
     sprites: BTreeMap<SpriteReference, me_render::SpriteTexture>,
     primitives: Vec<OrderedPrimitive>,
-    contacts: BTreeSet<u64>,
-    primary_touch: Option<u64>,
+    contacts: CanvasTouchInput<DeviceId>,
+    input_started: Instant,
+    legacy_primary_touch: bool,
     audio_retry_attempted: bool,
     pub format: wgpu::TextureFormat,
     render_textures: me_ui_bridge::render_texture::RenderTextureFrame,
@@ -30,7 +34,7 @@ pub(crate) struct Presentation {
 
 impl Presentation {
     pub fn new(gpu: Arc<GpuDevice>, format: wgpu::TextureFormat, boot: BootAssets,
-        apk: &me_platform::vfs_android::AndroidAssetMount) -> Result<Self, BootError> {
+        apk: &me_platform::vfs_android::AndroidAssetMount, legacy_primary_touch: bool) -> Result<Self, BootError> {
         let mut app = App::new();
         app.add_plugin(CorePlugin).add_plugin(me_render::RenderPlugin).add_plugin(me_physics::PhysicsPlugin)
             .add_plugin(me_scene::camera_follow_2d::CameraFollow2DPlugin).add_plugin(GameUiBridgePlugin)
@@ -59,8 +63,8 @@ impl Presentation {
         let mut renderer = SceneRenderer::new(Arc::clone(&gpu), format);
         tracing::info!(stage = "sprite_upload", "Android startup progress");
         let sprites = load_sprites(&mut app.world, &mut renderer, vfs, &paths, boot.texture_payload).map_err(scene_error)?;
-        Ok(Self { app, gpu, renderer, atlas, sprites, primitives: Vec::new(), contacts: BTreeSet::new(), primary_touch: None,
-            audio_retry_attempted: false, format, render_textures: Default::default(), render_texture_index })
+        Ok(Self { app, gpu, renderer, atlas, sprites, primitives: Vec::new(), contacts: CanvasTouchInput::default(), input_started: Instant::now(),
+            legacy_primary_touch, audio_retry_attempted: false, format, render_textures: Default::default(), render_texture_index })
     }
 
     pub fn draw(&mut self, target: FrameTarget<'_>, dpr: f32, dt: Option<f32>) {
@@ -71,7 +75,10 @@ impl Presentation {
             viewport.max_texture_side = limit;
         }
         self.app.world.resource_mut::<ExtractedScene>().aspect = size[0] as f32 / size[1] as f32;
-        if let Some(dt) = dt { self.app.tick(dt); } else { self.app.tick_edit_only(); }
+        if let Some(dt) = dt {
+            self.app.tick(dt);
+            begin_game_touches(&mut self.app.world);
+        } else { self.app.tick_edit_only(); }
         match self.audio().device_status() {
             AudioDeviceStatus::Hardware => self.audio_retry_attempted = false,
             AudioDeviceStatus::DeviceLost if !self.audio_retry_attempted => {
@@ -86,7 +93,7 @@ impl Presentation {
         let sprites = &self.sprites;
         self.render_textures.prepare(&mut self.app.world, &scene, &mut self.renderer, &self.gpu, &mut self.atlas,
             |guid, path, slice_id| sprites.get(&SpriteReference { guid, path: path.into(), slice_id }).copied(), &self.render_texture_index, frame, true, None, viewport);
-        let view = CanvasView::from_extracted(1, viewport, self.app.world.resource::<ExtractedScene>(), limit);
+        let view = CanvasView::from_extracted(ANDROID_VIEW, viewport, self.app.world.resource::<ExtractedScene>(), limit);
         self.app.world.resource_scope(|world, mut canvas: Mut<CanvasRuntime>| { canvas.layout_frame(world, view); });
         let canvas = self.app.world.resource::<CanvasRuntime>();
         let frame = canvas.frame();
@@ -103,32 +110,43 @@ impl Presentation {
         canvas.frame().nodes.iter().map(|node| u64::from(canvas.click_count(node.entity))).sum()
     }
 
-    pub fn touch(&mut self, event: Touch, time: u64) {
-        let action = match event.phase {
-            TouchPhase::Started => {
-                if self.contacts.is_empty() { self.primary_touch = Some(event.id); }
-                self.contacts.insert(event.id);
-                PointerAction::Press(MouseButton::Left)
-            }
-            TouchPhase::Moved => PointerAction::Move,
-            TouchPhase::Ended => PointerAction::Release(MouseButton::Left),
-            TouchPhase::Cancelled => PointerAction::Cancel,
+    fn input_view(&self, viewport: CanvasViewport) -> CanvasView {
+        CanvasView::from_extracted(ANDROID_VIEW, viewport, self.app.world.resource::<ExtractedScene>(), self.gpu.device.limits().max_texture_dimension_2d)
+    }
+
+    pub fn resize_input(&mut self, size: [u32; 2], dpr: f32) {
+        let view = self.input_view(CanvasViewport::from_target(size[0], size[1], dpr));
+        self.app.world.resource_scope(|world, mut canvas: Mut<CanvasRuntime>| sync_input_view(world, &mut canvas, view));
+    }
+
+    pub fn touch(&mut self, event: Touch, size: [u32; 2], dpr: f32) {
+        let phase = match event.phase {
+            TouchPhase::Started => CanvasTouchPhase::Down,
+            TouchPhase::Moved => CanvasTouchPhase::Move,
+            TouchPhase::Ended => CanvasTouchPhase::Up,
+            TouchPhase::Cancelled => CanvasTouchPhase::Cancel,
         };
-        if self.primary_touch == Some(event.id) {
-            let sample = CanvasPointerSample { pointer_id: event.id, action,
-                position: Some([event.location.x as f32, event.location.y as f32]), time };
-            self.app.world.resource_scope(|world, mut canvas: Mut<CanvasRuntime>| { canvas.route_pointer(world, sample); });
-        }
-        if matches!(event.phase, TouchPhase::Ended | TouchPhase::Cancelled) {
-            self.contacts.remove(&event.id);
-            if self.primary_touch == Some(event.id) { self.primary_touch = None; }
-        }
+        let key = CanvasTouchKey { window: ANDROID_WINDOW, device: event.device_id, raw_id: i128::from(event.id) };
+        let point = [event.location.x as f32, event.location.y as f32];
+        let can_admit = !self.legacy_primary_touch || self.contacts.active_count() == 0;
+        let down_view = (can_admit && point.into_iter().zip(size).all(|(axis, size)| (0.0..size as f32).contains(&axis))).then_some(ANDROID_VIEW);
+        let time = self.input_started.elapsed().as_millis() as u64;
+        let Some(event) = self.contacts.ingest(key, phase, Some(point), time, down_view) else { return; };
+        let consumed = event.view_id.is_some() && {
+            let view = self.input_view(CanvasViewport::from_target(size[0], size[1], dpr));
+            self.app.world.resource_scope(|world, mut canvas: Mut<CanvasRuntime>| {
+                sync_input_view(world, &mut canvas, view);
+                canvas.route_pointer(world, event.sample).consumed
+            })
+        };
+        publish_game_touch(&mut self.app.world, event, consumed);
     }
 
     pub fn cancel_input(&mut self) {
-        self.contacts.clear();
-        self.primary_touch = None;
-        self.app.world.resource_scope(|world, mut canvas: Mut<CanvasRuntime>| { canvas.focus_lost(world); });
+        let time = self.input_started.elapsed().as_millis() as u64;
+        let cancels = self.contacts.cancel_window(ANDROID_WINDOW, time);
+        self.app.world.resource_scope(|world, mut canvas: Mut<CanvasRuntime>| canvas.focus_lost(world));
+        for event in cancels { publish_game_touch(&mut self.app.world, event, false); }
     }
 
     pub fn audio(&mut self) -> &mut AudioEngine { self.app.world.non_send_mut::<AudioEngine>().into_inner() }
@@ -147,6 +165,13 @@ impl Presentation {
     pub fn trim(&mut self) {
         self.primitives.shrink_to_fit();
         self.audio().trim_unused_clips();
+    }
+}
+
+fn sync_input_view(world: &mut World, canvas: &mut CanvasRuntime, view: CanvasView) {
+    if canvas.frame().view() != Some(view) {
+        canvas.prepare_script_view(world, view, None);
+        canvas.layout_frame(world, view);
     }
 }
 

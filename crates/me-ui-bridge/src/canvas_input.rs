@@ -17,6 +17,8 @@ use me_scene::UiSlider;
 
 #[path = "canvas_pointer.rs"]
 mod pointer;
+#[path = "canvas_touch_route.rs"]
+mod touch_route;
 #[path = "canvas_event_trigger.rs"]
 mod event_trigger;
 pub(crate) use event_trigger::ordinary_trigger_focus_eligible;
@@ -111,6 +113,7 @@ struct RoutedPointer {
     standard_press: Option<(CanvasReceiver, [f32; 2])>,
     link: LinkPointer,
     capture_scope: Option<PointerCaptureScope>,
+    touch_slider_start: Option<(CanvasReceiver, f32)>,
 }
 
 #[derive(Clone, Copy)]
@@ -178,6 +181,10 @@ pub struct CanvasRuntime {
     pub(crate) pointer_clicked: bool,
     pub(crate) pointer_ended_edit: bool,
     pointers: HashMap<u64, RoutedPointer>,
+    touches: HashMap<u64, touch_route::TouchRoute>,
+    touch_focus: Option<u64>,
+    pointer_down_order: Vec<u64>,
+    slider_rollbacks: Vec<(CanvasReceiver, f32)>,
     pub(crate) drag_drop: crate::canvas_drag_drop::CanvasDragDropSession,
     tooltip_input: TooltipInput,
     history: HashMap<Entity, ButtonHistory>,
@@ -316,17 +323,17 @@ impl CanvasRuntime {
         }
         let trigger_boundary = route_triggers && self.begin_trigger_layout(view);
         let old_id = self.frame.view().map_or(view.id, |old| old.id);
-        if old_id != view.id {
+        if old_id != view.id || self.frame.view().is_some_and(|old| old.viewport.is_valid() && !view.viewport.is_valid()) {
             self.a11y_input_epoch += 1;
-            self.drag_drop.cancel_all(crate::CanvasDragCancel::ViewChanged, false);
             self.tooltip_input.reset();
-            self.cancel_all(if view.viewport.is_valid() { CanvasCancelReason::ViewChanged } else { CanvasCancelReason::ViewUnavailable });
+            self.cancel_all(if view.viewport.is_valid() { CanvasCancelReason::ViewChanged } else { CanvasCancelReason::ViewUnavailable }, crate::CanvasDragCancel::ViewChanged);
             self.reset_dropdown(world);
             if !self.nav.paused { self.clear_focus(); }
             self.nav.clear_holds();
             self.pointer_clicked = false;
             self.pointer_ended_edit = false;
         }
+        self.restore_cancelled_sliders(world);
         let old_owners: Vec<_> = if track_owners && old_id == view.id {
             self.frame.roots.iter().map(|root| (root.entity, root.owner)).collect()
         } else { Vec::new() };
@@ -357,6 +364,7 @@ impl CanvasRuntime {
         }).collect();
         self.reconcile_drag_layout(world, &changed_owners);
         self.refresh_pointers_after_layout(world, view.id, &changed_owners);
+        if self.restore_cancelled_sliders(world) { self.rebuild_virtual_frame(world, view); }
         if self.open_dropdown().is_some_and(|popup| changed_owners.contains(&popup.host.canvas)) {
             let result = self.standard.dropdown.close(false, Default::default());
             self.apply_dropdown(world, result);
@@ -413,21 +421,34 @@ impl CanvasRuntime {
             self.cancels.push(pointer.cancel_event(view_id, sample, Some(receiver), reason));
             pointer.suppress();
         }
-        for (&id, pointer) in &mut self.pointers {
+        let mut ids = self.pointer_down_order.clone();
+        if !ids.contains(&MOUSE_POINTER_ID) { ids.push(MOUSE_POINTER_ID); }
+        for id in ids {
+            let Some(pointer) = self.pointers.get_mut(&id) else { continue; };
             let sample = CanvasPointerSample { pointer_id: id, action: PointerAction::Cancel, position: pointer.position, time: pointer.time };
+            let rollback = pointer.touch_slider_start;
+            let popup_blocks = id != MOUSE_POINTER_ID && self.standard.dropdown.opened().is_some() && self.standard.dropdown.capture_press(id).is_none();
             let moved = pointer.active_receiver().or_else(|| pointer.slider.pressed_receiver()).filter(|receiver| changed_owners.contains(&receiver.canvas));
-            if let Some(receiver) = moved {
-                let mut event = pointer.cancel_event(view_id, sample, Some(receiver), CanvasCancelReason::CameraOwnerChanged);
-                event.link_cancel = pointer.link.cancel(CanvasLinkCancelReason::ClippedOrMovedOut);
+            let blocked = popup_blocks.then(|| pointer.active_receiver().or_else(|| pointer.slider.pressed_receiver())).flatten();
+            if let Some(receiver) = moved.or(blocked) {
+                let reason = if moved.is_some() { CanvasCancelReason::CameraOwnerChanged } else { CanvasCancelReason::ReceiverInvalid };
+                let mut event = pointer.cancel_event(view_id, sample, Some(receiver), reason);
+                let link_reason = if moved.is_some() { CanvasLinkCancelReason::ClippedOrMovedOut } else { CanvasLinkCancelReason::ModalOccluded };
+                event.link_cancel = pointer.link.cancel(link_reason);
                 self.cancels.push(event);
+                self.slider_rollbacks.extend(rollback);
                 if pointer.left_down { pointer.suppress(); } else { *pointer = RoutedPointer::default(); }
             } else {
                 if let Some(cancel) = pointer.link.refresh(frame, world, pointer.position, self.standard.dropdown.opened().is_some()) {
                     self.cancels.push(pointer.link_cancel_event(view_id, sample, cancel));
                 }
-                self.cancels.extend(validate_pointer(frame, world, pointer, view_id, sample));
+                if id != MOUSE_POINTER_ID { pointer.link.hover = None; }
+                if let Some(cancel) = validate_pointer(frame, world, pointer, view_id, sample) {
+                    self.cancels.push(cancel);
+                    self.slider_rollbacks.extend(rollback);
+                }
             }
-            let hit = pointer.position.and_then(|point| frame.hit_test_detail(point));
+            let hit = pointer.position.and_then(|point| if id == MOUSE_POINTER_ID { frame.hit_test_detail(point) } else { frame.hit_test_detail_touch(world, point) });
             let over_link = hit.is_some_and(|hit| frame.raycast_text_link(hit.entity, hit.point).is_some());
             let over_bar = pointer.position.zip(hit).is_some_and(|(position, hit)| canvas_scrollbar_input::hit_owner(frame, world, hit.entity, position).is_some());
             let over_standard = self.standard.playing && hit.is_some_and(|hit| standard_receiver(frame, world, hit).is_some());
@@ -455,7 +476,7 @@ impl CanvasRuntime {
 
     pub(crate) fn text_link_visual(&self, entity: Entity) -> (Option<u32>, Option<u32>) {
         let span = |target: crate::canvas_text_links::LinkTarget| (target.receiver.entity == entity).then_some(target.span_index);
-        let hover = self.pointers.values().filter_map(|pointer| pointer.link.hover.and_then(&span)).min();
+        let hover = self.pointers.get(&MOUSE_POINTER_ID).and_then(|pointer| pointer.link.hover.and_then(&span));
         let press = self.pointers.values().filter_map(|pointer| pointer.link.capture().and_then(&span)).min();
         (hover, press)
     }
@@ -541,7 +562,7 @@ impl CanvasRuntime {
     }
 
     pub fn pointer_capture(&self, pointer_id: u64) -> Option<CanvasReceiver> {
-        self.drag_drop.active(pointer_id).or_else(|| self.pointers.get(&pointer_id)?.capture())
+        self.drag_drop.active(pointer_id).or_else(|| self.standard.dropdown.capture_press(pointer_id)).or_else(|| self.pointers.get(&pointer_id)?.capture())
     }
 
     pub fn active_scroll_drag(&self, pointer_id: u64) -> Option<CanvasReceiver> {
@@ -589,12 +610,12 @@ impl CanvasRuntime {
     pub fn focus_lost(&mut self, world: &mut World) {
         let trigger_boundary = self.begin_trigger_focus_loss();
         self.a11y_input_epoch += 1;
-        self.drag_drop.cancel_all(crate::CanvasDragCancel::FocusLost, true);
         self.tooltip_input.reset();
-        self.cancel_all(CanvasCancelReason::Host);
+        self.cancel_all(CanvasCancelReason::Host, crate::CanvasDragCancel::FocusLost);
         self.reset_dropdown(world);
-        self.clear_focus();
         self.focus.pending_start = false;
+        if self.restore_cancelled_sliders(world) && let Some(view) = self.frame.view() { self.relayout(world, view); }
+        self.clear_focus();
         self.nav.clear_holds();
         self.pointer_clicked = false;
         self.pointer_ended_edit = false;
@@ -613,6 +634,7 @@ impl CanvasRuntime {
         } else {
             self.clear_focus();
         }
+        self.commit_pointer_focus(MOUSE_POINTER_ID);
         self.inputs.refresh(&self.frame, world);
         true
     }
@@ -634,9 +656,13 @@ impl CanvasRuntime {
 
     /// Capture a live receiver explicitly, for controls that consume drag samples.
     pub fn capture_pointer(&mut self, pointer_id: u64, receiver: CanvasReceiver) -> bool {
-        if self.frame.owners.get(&receiver.entity) != Some(&receiver.canvas) { return false; }
+        if self.frame.owners.get(&receiver.entity) != Some(&receiver.canvas)
+            || self.frame.clipped_screen_rect(receiver.entity).is_none() || !self.frame.group_accepts_pointer(receiver.entity) { return false; }
+        if pointer_id != MOUSE_POINTER_ID && (self.touches.get(&pointer_id).is_none_or(|touch| !touch.consumed || self.frame.view().is_none_or(|view| view.id != touch.view_id))
+            || self.pointer_suppressed(pointer_id)) { return false; }
+        if let Some(current) = self.drag_drop.active(pointer_id) { return current == receiver; }
         let pointer = self.pointers.entry(pointer_id).or_default();
-        if let Some(current) = pointer.capture() { return current == receiver; }
+        if let Some(current) = pointer.active_receiver().or_else(|| pointer.slider.pressed_receiver()) { return current == receiver; }
         if pointer.button.captured().is_none() {
             pointer.button.capture(receiver);
             pointer.button_capture = false;
@@ -645,8 +671,17 @@ impl CanvasRuntime {
     }
 
     pub fn release_pointer_capture(&mut self, pointer_id: u64) -> Option<CanvasReceiver> {
+        let capture = self.drag_drop.active(pointer_id).or_else(|| self.standard.dropdown.capture_press(pointer_id))
+            .or_else(|| self.pointers.get(&pointer_id).and_then(|pointer| pointer.active_receiver().or_else(|| pointer.slider.pressed_receiver())))?;
+        if pointer_id != MOUSE_POINTER_ID {
+            self.drag_drop.cancel(pointer_id, crate::CanvasDragCancel::Host, true);
+            self.standard.dropdown.cancel_pointer(pointer_id);
+            let pointer = self.pointers.entry(pointer_id).or_default();
+            self.slider_rollbacks.extend(pointer.touch_slider_start.take());
+            pointer.suppress();
+            return Some(capture);
+        }
         let pointer = self.pointers.get_mut(&pointer_id)?;
-        let capture = pointer.active_receiver()?;
         if pointer_id == MOUSE_POINTER_ID { self.triggers.cancel(CanvasCancelReason::Host); }
         if pointer.scrollbar.pressed_receiver().is_some() { pointer.suppress(); return Some(capture); }
         if !matches!(pointer.scroll, ScrollGesture::Idle) { pointer.scroll = ScrollGesture::Suppressed; }
@@ -661,36 +696,55 @@ impl CanvasRuntime {
 
     pub fn cancel_pointer_id(&mut self, pointer_id: u64) -> Option<CanvasPointerEvent> {
         if pointer_id == MOUSE_POINTER_ID { self.triggers.cancel(CanvasCancelReason::Host); }
-        let drag = self.drag_drop.active(pointer_id);
-        self.drag_drop.cancel(pointer_id, crate::CanvasDragCancel::Host, true);
+        let drag = self.drag_drop.active(pointer_id).or_else(|| self.standard.dropdown.capture_press(pointer_id));
+        self.drag_drop.cancel(pointer_id, crate::CanvasDragCancel::Host, pointer_id == MOUSE_POINTER_ID);
+        self.standard.dropdown.cancel_pointer(pointer_id);
+        let touch = self.touches.remove(&pointer_id);
+        if self.touch_focus == Some(pointer_id) { self.touch_focus = None; }
+        self.pointer_down_order.retain(|&id| id != pointer_id);
         let mut pointer = self.pointers.remove(&pointer_id)?;
-        let capture = drag.or_else(|| pointer.active_receiver())?;
+        let capture = drag.or_else(|| pointer.active_receiver()).or_else(|| pointer.slider.pressed_receiver());
+        self.slider_rollbacks.extend(pointer.touch_slider_start.take());
+        if capture.is_none() && touch.is_none() { return None; }
         let sample = CanvasPointerSample { pointer_id, action: PointerAction::Cancel, position: pointer.position, time: pointer.time };
         let event = pointer.cancel(self.frame.view().map_or(0, |view| view.id), sample, CanvasCancelReason::Host);
-        Some(CanvasPointerEvent { capture: Some(capture), receiver: Some(capture), consumed: true, ..event })
+        Some(CanvasPointerEvent { capture, receiver: capture, consumed: touch.map_or(capture.is_some(), |touch| touch.consumed),
+            cancel_reason: Some(CanvasCancelReason::Host), ..event })
     }
 
     pub fn cancel_pointer(&mut self) {
-        self.drag_drop.cancel_all(crate::CanvasDragCancel::Host, true);
-        self.cancel_all(CanvasCancelReason::Host);
+        self.cancel_all(CanvasCancelReason::Host, crate::CanvasDragCancel::Host);
     }
 
-    fn cancel_all(&mut self, reason: CanvasCancelReason) {
+    pub fn cancel_pointer_with_world(&mut self, world: &mut World) {
+        self.cancel_pointer();
+        if self.restore_cancelled_sliders(world) && let Some(view) = self.frame.view() { self.relayout(world, view); }
+        self.drag_drop.flush(&self.frame, world);
+    }
+
+    fn cancel_all(&mut self, reason: CanvasCancelReason, drag_reason: crate::CanvasDragCancel) {
         self.triggers.cancel(reason);
         let view_id = self.frame.view().map_or(0, |view| view.id);
-        if self.frame.screen.is_some() {
-            for (id, receiver) in self.standard.dropdown.take_capture_presses() {
-                let pointer = self.pointers.entry(id).or_default();
-                let sample = CanvasPointerSample { pointer_id: id, action: PointerAction::Cancel, position: pointer.position, time: pointer.time };
-                self.cancels.push(pointer.cancel_event(view_id, sample, Some(receiver), reason));
-                pointer.suppress();
-            }
-        }
-        for (id, mut pointer) in self.pointers.drain() {
-            if pointer.active_receiver().is_none() { continue; }
+        let popup: HashMap<_, _> = self.standard.dropdown.take_capture_presses().into_iter().collect();
+        let mut ids = std::mem::take(&mut self.pointer_down_order);
+        if !ids.contains(&MOUSE_POINTER_ID) { ids.push(MOUSE_POINTER_ID); }
+        for id in ids {
+            let drag = self.drag_drop.active(id);
+            self.drag_drop.cancel(id, drag_reason, false);
+            let touch = self.touches.remove(&id);
+            let mut pointer = self.pointers.remove(&id).unwrap_or_default();
+            let capture = drag.or(popup.get(&id).copied()).or_else(|| pointer.active_receiver()).or_else(|| pointer.slider.pressed_receiver());
+            self.slider_rollbacks.extend(pointer.touch_slider_start.take());
+            if capture.is_none() && touch.is_none() { continue; }
             let sample = CanvasPointerSample { pointer_id: id, action: PointerAction::Cancel, position: pointer.position, time: pointer.time };
-            self.cancels.push(pointer.cancel(view_id, sample, reason));
+            let event = pointer.cancel(view_id, sample, reason);
+            self.cancels.push(CanvasPointerEvent { capture, receiver: capture, consumed: touch.map_or(capture.is_some(), |touch| touch.consumed),
+                cancel_reason: Some(reason), ..event });
         }
+        self.drag_drop.cancel_all(drag_reason, false);
+        self.pointers.clear();
+        self.touches.clear();
+        self.touch_focus = None;
     }
 
     pub fn reset_interaction(&mut self) {
@@ -703,6 +757,7 @@ impl CanvasRuntime {
         self.standard = StandardControls::default();
         self.scrollbar_changes.clear();
         self.cancel_pointer();
+        self.slider_rollbacks.clear();
         self.cancels.clear();
         self.drag_drop.reset();
         self.tooltip_input.reset();
@@ -750,7 +805,7 @@ impl CanvasRuntime {
         if self.nav.submit.is_some_and(|latch| latch.entity == entity) { self.nav.submit = None; }
     }
 
-    pub(crate) fn pointer_press_active(&self) -> bool { self.pointers.values().any(|pointer| pointer.left_down) }
+    pub(crate) fn pointer_press_active(&self) -> bool { self.pointers.get(&MOUSE_POINTER_ID).is_some_and(|pointer| pointer.left_down) }
 
     pub fn selectable_visual_state(&self, world: &World, entity: Entity) -> SelectableVisualState {
         let hovered_input = world.get::<me_scene::UiInputField>(entity).and_then(|_| self.hovered_input(world));
@@ -769,7 +824,13 @@ impl CanvasRuntime {
         }
         if let Some(field) = world.get::<me_scene::UiInputField>(entity) {
             let hovered = hovered_input == Some(entity);
-            let pressed = hovered && self.pointers.get(&MOUSE_POINTER_ID).is_some_and(|pointer| pointer.input_press.is_some_and(|receiver| receiver.entity == entity));
+            let pressed = self.pointers.iter().any(|(&id, pointer)| {
+                if pointer.input_press.is_none_or(|receiver| receiver.entity != entity) { return false; }
+                if id == MOUSE_POINTER_ID { return hovered; }
+                pointer.position.is_some_and(|position| {
+                    enabled_input(&self.frame, world, self.frame.hit_test_detail_touch(world, position), position) == pointer.input_press
+                })
+            });
             return SelectableVisualState::resolve(field.interactable, pressed, focused, hovered);
         }
         if let Some(enabled) = canvas_standard_controls::interactable(world, entity) {
@@ -780,22 +841,35 @@ impl CanvasRuntime {
                     || hovered && pointer.standard_press.is_some_and(|(receiver, _)| receiver.entity == entity);
                 (pressed, hovered)
             });
+            let pressed = pressed || self.slider_writer(entity).is_some() || self.pointers.iter().any(|(&id, pointer)| {
+                id != MOUSE_POINTER_ID && pointer.standard_press.is_some_and(|(receiver, _)| {
+                    receiver.entity == entity && pointer.position.and_then(|position| self.frame.hit_test_detail_touch(world, position))
+                        .filter(|hit| hit.interactable).and_then(|hit| standard_receiver(&self.frame, world, hit)) == Some(receiver)
+                })
+            });
             let confirmed = focused && self.nav.toggle_confirmed == Some(entity) && world.get::<me_scene::UiToggle>(entity)
                 .is_some_and(|toggle| toggle.transition == me_scene::SelectableTransition::SpriteSwap);
             return SelectableVisualState::resolve(enabled, pressed || confirmed, focused, hovered);
         }
         let enabled = world.get::<UiButton>(entity).is_none_or(|button| button.interactable);
-        if let (Some(pointer), Some(&canvas)) = (self.pointers.get(&MOUSE_POINTER_ID), self.frame.owners.get(&entity)) {
-            return pointer.button.selectable_state(CanvasReceiver { entity, canvas }, enabled, focused, latched);
+        if let Some(&canvas) = self.frame.owners.get(&entity) {
+            let receiver = CanvasReceiver { entity, canvas };
+            let pressed = self.pointers.iter().any(|(&id, pointer)| id != MOUSE_POINTER_ID && pointer.button.state(receiver, true) == ButtonState::Pressed);
+            if let Some(pointer) = self.pointers.get(&MOUSE_POINTER_ID) {
+                return pointer.button.selectable_state(receiver, enabled, focused, latched || pressed);
+            }
+            return SelectableVisualState::resolve(enabled, latched || pressed, focused, false);
         }
         SelectableVisualState::resolve(enabled, latched, focused, false)
     }
 
     pub fn button_state(&self, entity: Entity, interactable: bool) -> ButtonState {
         if !interactable || !self.frame.group_interactable(entity) { return ButtonState::Disabled; }
-        match (self.pointers.get(&MOUSE_POINTER_ID), self.frame.owners.get(&entity)) {
-            (Some(pointer), Some(&canvas)) => pointer.button.state(CanvasReceiver { entity, canvas }, true),
-            _ => ButtonState::Normal,
+        let Some(&canvas) = self.frame.owners.get(&entity) else { return ButtonState::Normal; };
+        let receiver = CanvasReceiver { entity, canvas };
+        if self.pointers.iter().any(|(&id, pointer)| id != MOUSE_POINTER_ID && pointer.button.state(receiver, true) == ButtonState::Pressed) {
+            return ButtonState::Pressed;
         }
+        self.pointers.get(&MOUSE_POINTER_ID).map_or(ButtonState::Normal, |pointer| pointer.button.state(receiver, true))
     }
 }

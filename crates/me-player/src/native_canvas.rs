@@ -6,9 +6,9 @@ use me_app::App;
 use me_ecs::{Entity, World};
 use me_platform::{GamepadButtonSet, GamepadId, KeyCode, Modifiers, MouseButton, NativeGamepads, clipboard};
 use me_platform::text_input::{ImeSession, logical_candidate_area, set_ime_cursor_area};
-use me_ui_bridge::{CanvasRuntime, CanvasWheelDelta, PointerAction};
+use me_ui_bridge::{CanvasRuntime, CanvasTouchInput, CanvasTouchKey, CanvasTouchPhase, CanvasWheelDelta, PointerAction};
 use std::collections::HashSet;
-use winit::event::{Ime, MouseButton as NativeButton, MouseScrollDelta, WindowEvent};
+use winit::event::{DeviceId, Ime, MouseButton as NativeButton, MouseScrollDelta, TouchPhase, WindowEvent};
 use winit::keyboard::PhysicalKey;
 use winit::window::{CursorIcon, Window};
 
@@ -20,6 +20,8 @@ pub struct NativeCanvasInput {
     focus: Option<Entity>,
     ime: ImeSession<Entity>,
     pending: Vec<(CanvasEvent, Option<String>)>,
+    touches: CanvasTouchInput<DeviceId>,
+    touch_view: Option<(u64, [u32; 2])>,
     gamepads: NativeGamepads,
     focused: bool,
     reset_gamepads: bool,
@@ -54,10 +56,14 @@ impl NativeCanvasInput {
     }
 
     fn route_window_event(&mut self, window: Option<&Window>, canvas: &mut PlayerCanvas, app: &mut App, event: WindowEvent) -> Result<(), String> {
+        let window_id = window.map_or(0, |window| u64::from(window.id()));
         let event = match event {
             WindowEvent::Focused(focused) => {
                 self.change_focus(canvas, app, focused)?;
-                if !focused { self.sync_window_state(window, app); }
+                if !focused {
+                    self.touches.cancel_window(window_id, 0);
+                    self.sync_window_state(window, app);
+                }
                 return Ok(());
             }
             WindowEvent::KeyboardInput { event, is_synthetic, .. } => {
@@ -65,8 +71,31 @@ impl NativeCanvasInput {
                 return Ok(());
             }
             WindowEvent::ScaleFactorChanged { scale_factor, .. } => CanvasEvent::Dpi(scale_factor as f32),
-            WindowEvent::Resized(size) => CanvasEvent::Resize(size.width, size.height),
+            WindowEvent::Resized(size) => {
+                let (view_id, slot) = self.touch_view.get_or_insert_with(|| (canvas.view_id(), canvas.target_size()));
+                let next = [size.width, size.height];
+                if next.contains(&0) != slot.contains(&0) {
+                    *view_id = view_id.checked_add(1).expect("Player Canvas view ID exhausted");
+                    self.touches.cancel_window(window_id, 0);
+                }
+                *slot = next;
+                CanvasEvent::Resize(size.width, size.height)
+            }
             _ if !self.focused => return Ok(()),
+            WindowEvent::Touch(touch) => {
+                let phase = match touch.phase {
+                    TouchPhase::Started => CanvasTouchPhase::Down,
+                    TouchPhase::Moved => CanvasTouchPhase::Move,
+                    TouchPhase::Ended => CanvasTouchPhase::Up,
+                    TouchPhase::Cancelled => CanvasTouchPhase::Cancel,
+                };
+                let position = [touch.location.x as f32, touch.location.y as f32];
+                let (view_id, size) = self.touch_view.unwrap_or_else(|| (canvas.view_id(), canvas.target_size()));
+                let inside = position.into_iter().zip(size).all(|(point, extent)| (0.0..extent as f32).contains(&point));
+                let key = CanvasTouchKey { window: window_id, device: touch.device_id, raw_id: touch.id.into() };
+                let Some(event) = self.touches.ingest(key, phase, Some(position), 0, inside.then_some(view_id)) else { return Ok(()); };
+                CanvasEvent::Touch(event)
+            }
             WindowEvent::CursorMoved { position, .. } => {
                 self.cursor = Some([position.x as f32, position.y as f32]);
                 self.last_cursor = self.cursor;
@@ -243,6 +272,10 @@ mod tests {
             self.event(WindowEvent::MouseInput { device_id: DeviceId::dummy(), state, button });
         }
 
+        fn touch(&mut self, id: u64, phase: TouchPhase, x: f64, y: f64) {
+            self.event(WindowEvent::Touch(winit::event::Touch { device_id: DeviceId::dummy(), phase, location: PhysicalPosition::new(x, y), force: None, id }));
+        }
+
         fn key(&mut self, key: NativeKey, pressed: bool, repeat: bool, text: Option<&str>) {
             self.input.queue_keyboard(PhysicalKey::Code(key), pressed, repeat, text, false);
         }
@@ -281,6 +314,40 @@ mod tests {
             probe.expect(&[(action, Released)], &[]);
             println!("Player native mouse {button:?}: Started / Released");
         }
+    }
+
+    #[test]
+    fn offscreen_window_touch_recycles_contacts_without_mouse_edges() {
+        use me_ui_bridge::{CanvasGameTouches, CanvasTouchPhase};
+        let mut probe = Probe::new(crate::build_app(std::path::Path::new("."), None, None).unwrap());
+        probe.touch(0, TouchPhase::Started, 0.0, 0.0);
+        probe.touch(9, TouchPhase::Started, 20.0, 20.0);
+        probe.touch(0, TouchPhase::Started, 30.0, 30.0);
+        probe.event(WindowEvent::Focused(false));
+        assert_eq!(probe.input.touches.active_count(), 0);
+        let game = probe.app.world.resource::<CanvasGameTouches>();
+        let got = game.edges().iter().map(|event| (event.phase, event.raw_id, event.sample.pointer_id)).collect::<Vec<_>>();
+        let [(CanvasTouchPhase::Down, 0, a), (CanvasTouchPhase::Down, 9, b), (CanvasTouchPhase::Cancel, 0, ca), (CanvasTouchPhase::Cancel, 9, cb)] = got.as_slice() else {
+            panic!("unexpected native touch sequence: {got:?}");
+        };
+        assert!(*a > 0 && *b > *a && a == ca && b == cb);
+        assert_eq!(game.held().count(), 0);
+        assert!(probe.actions().events().is_empty());
+        assert_eq!(probe.app.world.resource::<crate::canvas_input::GameInputState>().keyboard_pointer.mouse_buttons_down().count(), 0);
+        let old_id = *a;
+        assert!(probe.canvas.tick_fixed(&mut probe.app));
+
+        probe.event(WindowEvent::Focused(true));
+        probe.touch(0, TouchPhase::Ended, 25.0, 25.0);
+        probe.touch(0, TouchPhase::Started, 25.0, 25.0);
+        probe.touch(0, TouchPhase::Ended, 25.0, 25.0);
+        probe.flush();
+        let game = probe.app.world.resource::<CanvasGameTouches>();
+        let [down, up] = game.edges() else { panic!("expected one fresh native touch tap"); };
+        assert_eq!((down.phase, up.phase), (CanvasTouchPhase::Down, CanvasTouchPhase::Up));
+        assert!(down.sample.pointer_id > old_id);
+        assert_eq!(down.sample.pointer_id, up.sample.pointer_id);
+        assert!(probe.actions().events().is_empty());
     }
 
     #[test]

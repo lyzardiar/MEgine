@@ -236,8 +236,8 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Instant;
 use winit::application::ApplicationHandler;
-use winit::event::{ElementState, MouseButton, WindowEvent};
-use winit::event_loop::{ActiveEventLoop, EventLoop};
+use winit::event::{DeviceId, ElementState, MouseButton, WindowEvent};
+use winit::event_loop::ActiveEventLoop;
 use winit::window::{CursorIcon, ResizeDirection, Window, WindowId};
 
 pub(crate) use game_input::viewport_dimensions;
@@ -301,6 +301,7 @@ struct NativeEditorRunner {
     last_frame_instant: Instant,
     last_traced_redraw_end: Option<Instant>,
     cursor_phys: (f64, f64),
+    editor_touch: Option<(me_ui_bridge::CanvasTouchKey<DeviceId>, [f32; 2])>,
     window: Option<Arc<Window>>,
     gpu: Option<Arc<GpuDevice>>,
     surface: Option<wgpu::Surface<'static>>,
@@ -315,17 +316,6 @@ impl NativeEditorRunner {
         self.startup_error = Some(error);
         event_loop.exit();
     }
-    fn sync_game_layout(&mut self, size: [u32; 2]) {
-        use me_ui::UiRect;
-        if size.contains(&0) {
-            self.last_tree = None;
-            self.editor_state.sync_game_slot(&mut self.app, UiRect::default());
-        } else {
-            let (tree, _) = self.editor_state.build_live_viewport_tree(&mut self.app, size, me_ui::UiPainter::collect);
-            self.last_tree = Some(tree);
-        }
-    }
-
     fn resize_direction(&self) -> Option<ResizeDirection> {
         let w = self.window.as_ref()?;
         if w.is_maximized() {
@@ -362,7 +352,8 @@ impl NativeEditorRunner {
 
 impl ApplicationHandler<EditorUserEvent> for NativeEditorRunner {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
-        if self.window.is_some() {
+        if let Some(window) = &self.window {
+            self.editor_state.game_window_focus(&mut self.app, window.has_focus());
             return;
         }
         let attrs = Window::default_attributes()
@@ -424,6 +415,12 @@ impl ApplicationHandler<EditorUserEvent> for NativeEditorRunner {
         self.compositor = Some(compositor);
     }
 
+    fn suspended(&mut self, event_loop: &ActiveEventLoop) {
+        self.handle_window_event(event_loop, WindowEvent::Focused(false));
+    }
+
+    fn exiting(&mut self, _: &ActiveEventLoop) { if self.editor_state.game_input.captured { self.editor_state.game_window_focus(&mut self.app, false); } }
+
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
         #[cfg(windows)]
         if let (Some(reader), Some(window)) = (&mut self.screen_reader, &self.window) { reader.process_event(window, &event); }
@@ -469,6 +466,7 @@ impl NativeEditorRunner {
             }
             WindowEvent::Focused(false) => {
                 script_hot_reload::focus_changed(&mut self.editor_state);
+                self.editor_touch = None;
                 self.controls.cancel_canvas_drag(&mut self.editor_state, &mut self.app);
                 if self.editor_state.numeric_field.as_deref().is_some_and(crate::inspector_canvas_group_actions::is_alpha_field) {
                     crate::keyboard::finish_text_focus(&mut self.editor_state, &mut self.app);
@@ -500,6 +498,7 @@ impl NativeEditorRunner {
                 self.controls.modifiers = mods.state();
                 self.editor_state.game_modifiers(&mut self.app, me_platform::Modifiers::from_winit(mods.state()));
             }
+            WindowEvent::Touch(touch) => self.handle_touch(event_loop, touch),
             WindowEvent::CursorMoved { position, .. } => {
                 self.cursor_phys = (position.x, position.y);
                 let icon = match self.resize_direction() {
@@ -622,10 +621,12 @@ impl NativeEditorRunner {
                     me_scene::tilemap_physics::set_tilemap_physics_project(&mut self.app.world, &self.editor_state.project_root, self.editor_state.asset_index_revision);
                     let mut close = false;
                     let mut native = script_debug_ui::NativePauseFrame { window: self.window.as_deref(), gpu, surface, config: cfg, compositor: comp, close: &mut close };
+                    let input_frame = self.app.world.resource::<me_app::Time>().frame_count;
                     if native.advance(&mut self.editor_state, &mut self.app, now) {
                         self.last_frame_instant = Instant::now();
                         self.controls.active_drag = None;
                     }
+                    if self.app.world.resource::<me_app::Time>().frame_count != input_frame { me_ui_bridge::begin_game_touches(&mut self.app.world); }
                     self.editor_state.flush_game_action_save(&mut self.app);
                     if close { event_loop.exit(); return; }
                     state::audio::production::advance_edit_preview(&mut self.app, f64::from(dt_sec));
@@ -726,6 +727,10 @@ impl NativeEditorRunner {
 
 fn main() {
     let args_os: Vec<_> = std::env::args_os().skip(1).collect();
+    if let Some(result) = game_input::touch::verify_if_requested(&args_os) {
+        if let Err(error) = result { eprintln!("{error}"); std::process::exit(1); }
+        return;
+    }
     if headless::run_early_verifier(&args_os) { return; }
     if args_os.len() == 1 && args_os[0] == "--engine-info" {
         me_project::print_engine_info(me_project::Role::Editor);
@@ -960,7 +965,7 @@ fn run_editor(args: &[std::ffi::OsString]) -> me_project::Result<()> {
         }
         return reporter.ready();
     }
-    let event_loop = EventLoop::<EditorUserEvent>::with_user_event().build().map_err(|err| {
+    let event_loop = me_platform::input::build_touch_event_loop::<EditorUserEvent>().map_err(|err| {
         let err = me_project::ProjectError::new("GraphicsInitFailed", err.to_string());
         if let Err(report_error) = reporter.failed(&err) { eprintln!("{report_error}"); }
         err
@@ -984,6 +989,7 @@ fn run_editor(args: &[std::ffi::OsString]) -> me_project::Result<()> {
         last_frame_instant: Instant::now(),
         last_traced_redraw_end: None,
         cursor_phys: (0.0, 0.0),
+        editor_touch: None,
         window: None,
         gpu: None,
         surface: None,
