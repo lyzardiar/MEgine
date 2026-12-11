@@ -16,8 +16,8 @@
 | 架构门禁 | `python scripts/check-arch.py` | 退出码 0。检查 26 个包，57 项软告警 |
 | 历史归档布局 | 将冻结 MSCENE72 实体宏展开字段与基线归档比较 | 91 个字段的类型与顺序一致。含旧版矩形跟随字段 |
 | 无头夹具生成 | `python scripts/verify-camera-polygon-2d.py --fixtures-only --run-id fixture-preflight` | 退出码 0。每端 13 个场景和 48 个采样点 |
-| 共用几何定向单测 | `cargo test -p me-base -q camera_polygon_2d` | 首次退出码 1。求解闭包参数触发 E0282，已明确参数类型。复测进入受管队列 |
-| 编辑器类型检查 | `cargo check -p me-editor --message-format=short -q` | 首次退出码 1。作者工具产生 E0106 和 E0502，已明确草稿生命周期并在修改前读取拖动索引。复测进入受管队列 |
+| 共用几何定向单测 | `cargo test -p me-base -q camera_polygon_2d` | 首次退出码 1。修正 E0282 后复测退出码 0。4 项通过，0 项失败，31 项过滤 |
+| 编辑器类型检查 | `cargo check -p me-editor --message-format=short -q` | 首次退出码 1。作者工具产生 E0106 和 E0502，已修正草稿生命周期和拖动借用。复测退出码 1，`version_check` 等依赖写入共享 `target/` 时触发 OS error 3。已提交重试 |
 
 夹具预检产物位于 `tmp/docs-artifacts/task_c3a0222b/fixture-preflight/summary.json`，SHA-256 为 `408707c7cbb689d30a4fad1d13be638bc961bff22e76e1466adea179aad8defa`。新建同类回执时使用新的 `--run-id`。
 
