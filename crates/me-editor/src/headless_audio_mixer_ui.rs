@@ -312,7 +312,7 @@ pub(super) fn labels(tree: &UiTree, id: &str) -> String {
     }).collect::<Vec<_>>().join(" ")
 }
 
-fn verify_text(tree: &UiTree, id: &str) -> Result {
+pub(super) fn verify_text(tree: &UiTree, id: &str) -> Result {
     for (_, node) in tree.iter().filter(|(_, node)| belongs(tree, node, id)) {
         if let WidgetKind::Label { text, font_size } = &node.kind {
             require(crate::kit::measure(text, *font_size, node.style.font) <= node.computed_rect.width + 0.01,
