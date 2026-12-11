@@ -329,7 +329,7 @@ pub(super) fn build(ui: &mut Panel<'_>, app: &App, body: UiNodeId, camera: Entit
     }
 }
 
-fn start(state: &mut EditorState, camera: Entity, follow: &CameraFollow2D) -> &mut Draft {
+fn start<'a>(state: &'a mut EditorState, camera: Entity, follow: &CameraFollow2D) -> &'a mut Draft {
     state.camera_follow.polygon.get_or_insert_with(|| Draft::new(camera, follow))
 }
 
@@ -531,7 +531,8 @@ pub(crate) fn dragging(state: &EditorState) -> bool { state.camera_follow.polygo
 pub(crate) fn motion(state: &mut EditorState, cursor: [f32; 2]) -> bool {
     let Some(drag) = state.camera_follow.polygon.as_ref().and_then(|draft| draft.drag.as_ref()) else { return false; };
     let point = crate::rect_tool::world_at(state, cursor, drag.viewport).truncate() - drag.start + drag.point;
-    if point.is_finite() { state.camera_follow.polygon.as_mut().unwrap().vertices[drag.index] = as_vertex(point.to_array()); }
+    let index = drag.index;
+    if point.is_finite() { state.camera_follow.polygon.as_mut().unwrap().vertices[index] = as_vertex(point.to_array()); }
     true
 }
 
