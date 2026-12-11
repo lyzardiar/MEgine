@@ -26,7 +26,18 @@ impl crate::NativeEditorRunner {
 }
 
 impl EditorInputController {
+    pub(super) fn authoring_motion(&mut self, tree: Option<&UiTree>, state: &mut EditorState, app: &mut App) -> bool {
+        let x = self.cursor_px[0];
+        self.move_frame_debugger_picker(tree, state);
+        crate::nav_actions::link::input::motion(state, app, self.cursor_px, self.modifiers.control_key())
+            || crate::inspector_2d::adaptive::motion(state, app, x)
+            || crate::physics_2d::area_force::move_number_drag(state, x)
+            || self.ik_inspector_motion(app)
+            || self.ik2d_motion(tree, state, app)
+    }
+
     pub(super) fn authoring_pointer(&mut self, button: MouseButton, btn_state: ElementState, tree: &UiTree, state: &mut EditorState, app: &mut App, renderer: Option<&SceneRenderer>) -> bool {
+        if btn_state == ElementState::Released && self.release_frame_debugger(button, tree, state) { return true; }
         if button == MouseButton::Left && !btn_state.is_pressed() && crate::inspector_2d::adaptive::release(state, app, self.cursor_px[0]) { return true; }
         if button == MouseButton::Left && !btn_state.is_pressed() && crate::physics_2d::area_force::finish_number_drag(state, app, self.cursor_px[0]) { return true; }
         if crate::nav_actions::link::input::pointer(state, app, tree, self.cursor_px, button, btn_state,
@@ -105,6 +116,8 @@ impl EditorInputController {
     }
 
     pub(crate) fn handle_window_focus_lost(&mut self, state: &mut EditorState, app: &mut App) {
+        state.tools.frame_dbg.pixel_history.cancel_pick();
+        if matches!(self.active_drag, Some(super::ActiveDrag::FrameDebugPick { .. } | super::ActiveDrag::FrameDebugPan { .. })) { self.active_drag = None; }
         crate::nav_actions::link::input::finish_drag(state, app, false);
         crate::nav_actions::link::input::finish_draft(state, app, false, false);
         state.nav.link.direction = None;
@@ -167,6 +180,7 @@ impl EditorInputController {
     }
 
     pub(crate) fn handle_window_cursor_left(&mut self, state: &mut EditorState, app: &mut App) {
+        state.tools.frame_dbg.pixel_history.hovered = None;
         crate::nav_actions::link::input::finish_drag(state, app, false);
         state.ik2d_hover = None;
         crate::state::audio::overlay::gizmos::pointer_left(state);

@@ -1,11 +1,39 @@
 use super::frame_debugger_actions::{self as debugger, Status};
 use super::frame_debugger_graph_actions::{self as graph_actions, RgFocus, RgSection, RgZoom};
-use crate::{control_actions::apply_slider_value, controls::{ActiveDrag, EditorInputController}, controls_ctx::{find_named_rect, region_at}, state::{EditorState, FocusPanel, FocusedInput}};
+use super::frame_debugger_pixel_history::{PICK_DRAG_DISTANCE, PixelFocus};
+use crate::{control_actions::apply_slider_value, controls::{ActiveDrag, EditorInputController}, controls_ctx::{find_named_rect, hover_name, region_at}, state::{EditorState, FocusPanel, FocusedInput}};
 use me_app::App;
 use me_ui::{UiRect, UiTree};
 use winit::event::{MouseButton, MouseScrollDelta};
 
 impl EditorInputController {
+    pub(crate) fn move_frame_debugger_picker(&self, tree: Option<&UiTree>, state: &mut EditorState) {
+        let history = &mut state.tools.frame_dbg.pixel_history;
+        if history.picking {
+            history.pointer_active = true;
+            history.hovered = tree.and_then(|tree| (hover_name(tree, self.cursor_px[0], self.cursor_px[1]) == "FdAttachmentViewport").then_some(self.cursor_px));
+        }
+    }
+
+    pub(crate) fn pan_frame_debugger(rect: UiRect, [dx, dy]: [f32; 2], state: &mut EditorState) {
+        let fd = &mut state.tools.frame_dbg;
+        if let Some(size) = fd.attachment(fd.options.attachment).map(|a| a.size) {
+            let max = [((size[0] as f32 - rect.width) * 0.5).max(0.0), ((size[1] as f32 - rect.height) * 0.5).max(0.0)];
+            fd.pan = [(fd.pan[0] + dx).clamp(-max[0], max[0]), (fd.pan[1] + dy).clamp(-max[1], max[1])];
+        }
+    }
+
+    pub(crate) fn release_frame_debugger(&mut self, button: MouseButton, tree: &UiTree, state: &mut EditorState) -> bool {
+        if button != MouseButton::Left { return false; }
+        let Some(ActiveDrag::FrameDebugPick { start, dragged, can_confirm, .. }) = self.active_drag else { return false; };
+        self.active_drag = None;
+        let [x, y] = self.cursor_px;
+        if can_confirm && !dragged && (x - start[0]).hypot(y - start[1]) < PICK_DRAG_DISTANCE && hover_name(tree, x, y) == "FdAttachmentViewport" {
+            state.tools.frame_dbg.confirm_pixel_at(self.cursor_px);
+        }
+        true
+    }
+
     pub(crate) fn wheel_frame_debugger_graph(&mut self, tree: &UiTree, delta: MouseScrollDelta, state: &mut EditorState) -> bool {
         let [x, y] = self.cursor_px;
         let Some(region) = region_at(tree, x, y, &["FdRgNodeScroll", "FdRgLifetimeScroll", "FdRgLifetimeNames", "FdRgDetailScroll"]) else { return false };
@@ -45,6 +73,7 @@ impl EditorInputController {
             self.space_held = false;
             if let Some(domain) = region_at(tree, x, y, &["FdGraphPane", "FdStatePane", "FdTreePane"]) {
                 state.tools.frame_dbg.graph.focus = match domain.as_str() { "FdGraphPane" => RgFocus::Graph, "FdStatePane" => RgFocus::State, _ => RgFocus::Tree };
+                state.tools.frame_dbg.pixel_history.focus = PixelFocus::None;
             }
             if button == MouseButton::Left || button == MouseButton::Middle && name == "FdAttachmentViewport" {
                 if let Some(section) = region_at(tree, x, y, &["FdRgNodeSection", "FdRgLifetimeSection"]) {
@@ -62,6 +91,11 @@ impl EditorInputController {
                 } else if name.starts_with("Slider_Fd") && state.tools.frame_dbg.status == Status::Frozen {
                     apply_slider_value(name, ((x - rect.x) / rect.width.max(1.0)).clamp(0.0, 1.0), state, app);
                     self.active_drag = Some(ActiveDrag::Slider { id: name.to_owned(), rect });
+                } else if name == "FdAttachmentViewport" && button == MouseButton::Left && state.tools.frame_dbg.pixel_history.picking {
+                    let fd = &mut state.tools.frame_dbg;
+                    fd.pixel_history.focus = PixelFocus::Image;
+                    let can_confirm = fd.pixel_geometry().and_then(|geometry| geometry.pixel_at(self.cursor_px)).is_some();
+                    self.active_drag = Some(ActiveDrag::FrameDebugPick { rect, start: self.cursor_px, dragged: false, can_confirm });
                 } else if name == "FdAttachmentViewport" && state.tools.frame_dbg.zoom_pixel {
                     self.active_drag = Some(ActiveDrag::FrameDebugPan { rect });
                 } else if matches!(name, "FdSplitLeft" | "FdSplitRight") {
@@ -77,6 +111,7 @@ impl EditorInputController {
         }
         state.tools.frame_dbg.menu = None;
         state.tools.frame_dbg.graph.menu = None;
+        if button == MouseButton::Left { state.tools.frame_dbg.pixel_history.focus = PixelFocus::None; }
         if button == MouseButton::Left && name == "Btn_FrozenResumeLive" {
             state.close_frame_debugger(None);
             return true;
