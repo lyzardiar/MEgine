@@ -48,6 +48,20 @@ fn frozen_v72_and_legacy_ron_keep_component_absent() {
 }
 
 #[test]
+fn mscene74_keeps_buoyancy_and_sprite_shape_on_the_same_entity() {
+    let mut scene = source_scene();
+    let shape = SerializedSpriteShape2D::default();
+    scene.entities[0].sprite_shape_2d = Some(shape.clone());
+    scene.entities[0].buoyancy_effector_2d = Some(AUTHORED);
+    let bytes = encode_scene_bin(&scene).unwrap();
+    assert!(bytes.starts_with(b"MSCENE74"));
+    let decoded = decode_scene_bin(&bytes).unwrap();
+    assert_eq!(decoded.schema_version, 74);
+    assert_eq!(decoded.entities[0].sprite_shape_2d, Some(shape));
+    assert_eq!(decoded.entities[0].buoyancy_effector_2d, Some(AUTHORED));
+}
+
+#[test]
 fn ron_and_bin_keep_presence_defaults_and_normalized_author_values() {
     let raw = BuoyancyEffector2D { enabled: false, surface_offset: -0.0, density: -2.0, linear_drag: f32::NAN, angular_drag: f32::INFINITY, affected_layers: 0 };
     let normalized = BuoyancyEffector2D { enabled: false, surface_offset: 0.0, density: 0.0, linear_drag: 0.0, angular_drag: 0.0, affected_layers: 0 };

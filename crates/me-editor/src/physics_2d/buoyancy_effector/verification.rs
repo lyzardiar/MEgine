@@ -238,7 +238,7 @@ fn add_and_feedback() -> Result<Value, String> {
     check(&mut editor, "Liquid height is invalid", "—")?;
     editor.app.world.get_mut::<LocalTransform>(entity).unwrap().translation = [0.0; 3];
     editor.seed(BuoyancyEffector2D::default());
-    for (kind, enabled) in [(BodyKind::Dynamic, true), (BodyKind::Kinematic, true), (BodyKind::Fixed, false), (BodyKind::Fixed, true)] {
+    for (kind, enabled) in [(BodyKind::Dynamic, true), (BodyKind::KinematicPosition, true), (BodyKind::Fixed, false), (BodyKind::Fixed, true)] {
         editor.app.world.entity_mut(entity).insert(RigidBody2D { kind, enabled, ..Default::default() });
         check(&mut editor, if kind == BodyKind::Fixed && enabled { "Liquid configured" } else { "Liquid requires an enabled Fixed body or no body" }, "0 m")?;
     }

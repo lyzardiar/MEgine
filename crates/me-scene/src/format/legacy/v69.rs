@@ -131,7 +131,7 @@ fn prewarm_mscene71_migrates_particle_and_constant_force() {
 }
 
 #[test]
-fn parallel_mscene73_layouts_preserve_their_components() {
+fn buoyancy_effector_archive_tests_preserve_both_mscene73_layouts() {
     let decode = |payload: &[u8]| {
         let mut bytes = b"MSCENE73".to_vec();
         bytes.extend_from_slice(payload);
