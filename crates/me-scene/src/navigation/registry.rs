@@ -89,11 +89,11 @@ pub fn unavailable_path() -> NavPathResult3D {
 }
 
 #[derive(Clone, Default, Resource)]
-pub(super) struct PublishedNavigation3D {
+pub(crate) struct PublishedNavigation3D {
     pub mesh: Option<Arc<NavMesh3D>>,
     pub edges: Arc<[NavLinkEdge3D]>,
     pub diagnostics: Arc<HashMap<Entity, NavMeshLinkDiagnostic3D>>,
-    pub surface: Option<SurfaceIdentity>,
+    pub(in crate::navigation) surface: Option<SurfaceIdentity>,
     pub revision: u64,
 }
 
@@ -104,7 +104,7 @@ impl From<&NavMeshRegistry3D> for PublishedNavigation3D {
     }
 }
 
-pub(super) fn published_navigation(world: &World) -> PublishedNavigation3D {
+pub(crate) fn published_navigation(world: &World) -> PublishedNavigation3D {
     world.get_resource::<PublishedNavigation3D>().cloned()
         .or_else(|| world.get_resource::<NavMeshRegistry3D>().map(PublishedNavigation3D::from)).unwrap_or_default()
 }
