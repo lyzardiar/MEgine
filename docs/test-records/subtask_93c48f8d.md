@@ -23,10 +23,18 @@ me_scene::published_navmesh_link_diagnostic_3d(&World, Entity) -> Option<NavMesh
 | --- | --- | --- |
 | `node --check crates/me-script/src/host_api.js` | 通过。 | `0` |
 | `rustfmt --edition 2024 --emit stdout` 检查本单导航 Rust 文件 | 语法解析通过。 | `0` |
-| `cargo check -p me-scene --message-format=short` | 首次发现脚本宿主无法访问快照读取函数（`E0603`）。已修复可见性，复检待回执。 | 首次 `1` |
-| `cargo test -q -p me-scene --lib --message-format=short navigation::link_tests::nl3_ -- --show-output` | 首次编译读到过期的 `me-nav` 和 `me-script` 产物，并发现夹具缺少变换填充字段。夹具已改用 `LocalTransform::from_trs`，复跑在同一受管构建时段刷新这两个包的源文件时间戳。 | 首次 `101` |
+| `git diff --cached --check` | 暂存差异通过。 | `0` |
+| `cargo check -p me-scene --message-format=short` | 复跑通过。首次发现快照读取函数可见性错误（`E0603`），已修复。第二次在共享缓存写入 `tracing-core` 依赖文件时遇到路径缺失（OS 错误 3）。 | `0`（前两次 `1`、`101`） |
+| `cargo test -q -p me-scene --lib --message-format=short navigation::link_tests::nl3_ -- --show-output` | 12 项通过，0 项失败，457 项被筛除。首次编译读到旧的 `me-nav` 和 `me-script` 产物，且夹具的变换缺少填充字段。夹具已改用 `LocalTransform::from_trs`。 | `0`（首次 `101`） |
 
-定向范围为 NL3-01 至 NL3-09、NL3-11 的长链点上限，以及脚本 ID、旧载荷和固定步发布一致性。首次测试日志为 `tmp/docs-artifacts/subtask_93c48f8d/nl3-fixed-step.log`，SHA-256 为 `c85c3e81fc932883b55267f2b121fed113cdf4b89a9609d1213cbe212d2085ef`。
+定向范围为 NL3-01 至 NL3-09、NL3-11 的长链点上限，以及脚本完整 ID、旧载荷和固定步发布一致性。NL3-09 实测失效步停在 X=6 m，随后退至 5 m 和 4 m。NL3-11 实测保留 256 点与 127 个完整链接段。
+
+本地产物位于 `tmp/docs-artifacts/subtask_93c48f8d/`。本机复跑命令为 `crew-build -- pwsh -NoProfile -File tmp/docs-artifacts/subtask_93c48f8d/run-nl3.ps1`。脚本在同一受管构建时段刷新 `me-nav`、`me-script` 和 `me-scene` 的库源文件时间戳。检测到快检日志中的编译错误后复跑快检，再执行定向测试。
+
+| 日志 | SHA-256 |
+| --- | --- |
+| `me-scene-check-rerun.log` | `9dda8c02dd712ae441319fe4f7f1565c20804929139e87e1bcd24f5ffcc64534` |
+| `nl3-fixed-step-rerun.log` | `59c49a0cef8b1cdb8dc11d01b03ca7accdbb3d6eeee4f527a75098b16a7f9d2a` |
 
 ## 批次验证
 
