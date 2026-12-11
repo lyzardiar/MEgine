@@ -72,7 +72,7 @@ pub(crate) fn run(app: &mut App, project: &Path, script_entry: Option<String>, o
         match serde_json::from_slice::<Version>(&bytes).map_err(|error| invalid(error.to_string()))?.version {
             me_scene::spatial_audio_replay::VERSION => Some(trace::CaptureTrace::load(input, report, steps)?),
             sample::VERSION => {
-                sample = Some(sample::SampleCapture::load(&bytes, report, steps).map_err(invalid)?);
+                sample = Some(sample::SampleCapture::load(&bytes, report, steps, project).map_err(invalid)?);
                 None
             }
             version => return Err(invalid(format!("unsupported version {version}"))),
@@ -88,7 +88,7 @@ pub(crate) fn run(app: &mut App, project: &Path, script_entry: Option<String>, o
     AnimationRuntime2D::dispatch_initial_events(&mut app.world);
     me_scene::camera_follow_2d::begin_play_camera_follow_2d(&mut app.world);
     let mut trace = trace.map(|trace| trace.begin(&mut app.world)).transpose()?;
-    let render_origin = sample.as_ref().map(|_| engine(&app.world).stats().mock_frames);
+    if let Some(sample) = &mut sample { sample.begin(&app.world); }
 
     create_output_parent(output)?;
     let parent = output.parent().filter(|path| !path.as_os_str().is_empty()).unwrap_or(Path::new("."));
@@ -102,6 +102,7 @@ pub(crate) fn run(app: &mut App, project: &Path, script_entry: Option<String>, o
     let mut bytes = [0_u8; STEP_FRAMES * FRAME_BYTES];
     for step in 1..=steps {
         if let Some(sample) = &mut sample {
+            sample.before_step(&mut app.world)?;
             app.world.insert_resource(ExternalAudioClock::default());
             app.tick_fixed_once();
             app.world.remove_resource::<ExternalAudioClock>().and_then(|clock| clock.0).ok_or("sample capture audio sync did not run")??;
@@ -120,14 +121,9 @@ pub(crate) fn run(app: &mut App, project: &Path, script_entry: Option<String>, o
         }
         writer.write_all(&bytes).map_err(map_io)?;
     }
-    if let Some(origin) = render_origin {
-        let rendered = engine(&app.world).stats().mock_frames - origin;
-        let expected = u64::from(steps) * STEP_FRAMES as u64;
-        if rendered != expected { return Err(format!("production mixer rendered {rendered} frames, expected {expected}")); }
-    }
     writer.flush().map_err(map_io)?;
     drop(writer);
-    let report = if let Some(sample) = sample { Some(sample.finish()?) } else { trace.map(trace::TraceWriter::finish).transpose()? };
+    let report = if let Some(sample) = sample { Some(sample.finish(&app.world)?) } else { trace.map(trace::TraceWriter::finish).transpose()? };
     fs::rename(&wav, output).map_err(map_io)?;
     if let Some(report) = report { report.publish()?; }
     Ok(())
