@@ -186,7 +186,7 @@ pub type SerializedUiButton = UiButton;
 pub type SerializedRectMask2D = RectMask2D;
 pub type SerializedUiMask = UiMask;
 
-pub const SCENE_SCHEMA_VERSION: u32 = 74;
+pub const SCENE_SCHEMA_VERSION: u32 = 75;
 
 #[derive(Component, Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct SceneName(pub String);
@@ -485,6 +485,8 @@ pub struct EntityRecord {
     pub constant_force_2d: Option<ConstantForce2D>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub relative_joint_2d: Option<SerializedRelativeJoint2D>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub navmesh_link_3d: Option<crate::NavMeshLink3D>,
 }
 
 #[derive(
@@ -575,7 +577,7 @@ pub fn capture_scene_snapshot(world: &mut World, name: impl Into<String>) -> Sce
     let mut snapshot = capture_scene(world, name.into(), |_, entity| entity.to_bits());
     let has_id_bindings = snapshot.entities.iter().any(|record| record.prefab_link.is_some() || record.audio_source.is_some() || record.audio_listener.is_some() || joints_3d::has_joint(record) || record.fixed_joint_2d.is_some() || record.hinge_joint_2d.is_some() || record.relative_joint_2d.is_some() || record.sprite_skin_2d.is_some() || record.sprite_ik_2d.is_some() || record.camera_follow_2d.is_some() || record.camera_stack_2d.is_some() || record.virtual_camera_rig_2d.is_some()
         || record.particle_system_2d.as_ref().is_some_and(|particle| particle.trigger_only || !particle.sub_emitters.is_empty()));
-    let has_id_bindings = has_id_bindings || snapshot.entities.iter().any(|record| record.ui_event_trigger.is_some() || record.ui_virtual_list.is_some() || record.ui_scrollbar.is_some() || drag_drop::has_components(record) || record.lod_group.is_some() || record.composite_collider_2d.is_some() || record.composite_member_2d.is_some());
+    let has_id_bindings = has_id_bindings || snapshot.entities.iter().any(|record| record.ui_event_trigger.is_some() || record.ui_virtual_list.is_some() || record.ui_scrollbar.is_some() || drag_drop::has_components(record) || record.lod_group.is_some() || record.composite_collider_2d.is_some() || record.composite_member_2d.is_some() || record.navmesh_link_3d.is_some());
     if has_id_bindings { assign_document_ids(world); }
     if has_id_bindings || snapshot.physics_3d != PhysicsSettings3D::default()
         || snapshot.entities.iter().any(|record| record.rigid_body_3d.is_some() || record.collider_3d.is_some() || record.ui_mask.is_some()
@@ -696,6 +698,7 @@ fn snapshot_record(world: &World, row: <SceneRecordData as QueryData>::Item<'_, 
         ui_virtual_list: virtual_list::capture(world, e, control_binding),
         ui_event_trigger: world.get::<crate::UiEventTrigger>(e).cloned().map(|trigger| trigger.map_targets(control_binding)),
         navmesh_surface_3d: world.get::<crate::NavMeshSurface3D>(e).cloned(),
+        navmesh_link_3d: world.get::<crate::NavMeshLink3D>(e).copied(),
         nav_agent_3d: world.get::<crate::NavAgent3D>(e).copied(),
         surface_effector_2d: world.get::<SurfaceEffector2D>(e).map(|value| value.normalized()),
         constant_force_2d: world.get::<ConstantForce2D>(e).map(|value| value.normalized()),
@@ -853,7 +856,7 @@ pub fn instantiate_prefab_with_map(world: &mut World, prefab: &PrefabAsset, root
         }
     };
     let particle_bindings = prefab.entities.iter().any(crate::particle_references::has_slots);
-    if particle_bindings || prefab.entities.iter().any(|record| record.camera_follow_2d.is_some() || record.camera_stack_2d.is_some() || record.virtual_camera_rig_2d.is_some() || record.ui_scrollbar.is_some() || drag_drop::has_components(record) || record.lod_group.is_some() || record.composite_member_2d.is_some()) { assign_document_ids(world); }
+    if particle_bindings || prefab.entities.iter().any(|record| record.camera_follow_2d.is_some() || record.camera_stack_2d.is_some() || record.virtual_camera_rig_2d.is_some() || record.ui_scrollbar.is_some() || drag_drop::has_components(record) || record.lod_group.is_some() || record.composite_member_2d.is_some() || record.navmesh_link_3d.is_some()) { assign_document_ids(world); }
     if particle_bindings {
         let ids = map.iter().map(|(&source, &entity)| (source, record_id(world, entity))).collect();
         crate::particle_references::remap_live(world, map.values().copied(), &ids);

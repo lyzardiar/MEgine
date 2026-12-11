@@ -1,5 +1,6 @@
 //! Navigation authoring commands and viewport integration.
 mod fields;
+pub(crate) mod link;
 mod viewport;
 pub(crate) use fields::{begin_scrub, finish_field, finish_scrub, is_field, key, scrub_motion};
 pub(crate) use viewport::{overlays, pick, visible};
@@ -15,6 +16,7 @@ use me_scene::transaction::{CanvasComponentEdit, CanvasSpawn, SceneOp, Transacti
 use std::{cell::{Cell, RefCell}, time::{Duration, Instant}};
 
 pub(crate) struct State {
+    pub(crate) link: link::State,
     pub tab: Tab,
     pub enabled: bool,
     pub start: Vec3,
@@ -39,7 +41,7 @@ pub(crate) struct State {
 
 impl Default for State {
     fn default() -> Self {
-        Self { tab: Tab::Bake, enabled: false, start: -Vec3::X * 4.0, goal: Vec3::X * 4.0, options: Default::default(),
+        Self { link: Default::default(), tab: Tab::Bake, enabled: false, start: -Vec3::X * 4.0, goal: Vec3::X * 4.0, options: Default::default(),
             mesh: true, islands: false, path: true, error: None, error_field: None, field_owner: None, surface: None,
             surface_picker: false, scroll: 0.0, scroll_max: Cell::default(), focus_order: RefCell::default(), object_geometry: None, scrub: None, estimates: Vec::new(), next_estimate: None }
     }
@@ -111,9 +113,11 @@ pub(crate) fn component_menu(app: &App, state: &EditorState, target: Option<Enti
         let reason = if state.is_playing { "Read-only while playing" } else if target.is_none() { "Select an object" } else if exists { "Already added" } else { "" };
         item_ex(id, None, label, reason, reason.is_empty(), false)
     };
+    let link_reason = link::add_reason(state, app, target);
     submenu("comp-ai", None, "AI", vec![
         entry("NavAddSurfaceBtn", "NavMesh Surface 3D", target.is_some_and(|e| app.world.get::<NavMeshSurface3D>(e).is_some())),
         entry("NavAddAgentBtn", "NavMesh Agent 3D", target.is_some_and(|e| app.world.get::<NavAgent3D>(e).is_some())),
+        item_ex("NavAddLinkBtn", None, "NavMesh Link 3D", link_reason, link_reason.is_empty(), false),
     ])
 }
 
@@ -172,6 +176,7 @@ pub(crate) fn command(id: &str, state: &mut EditorState, app: &mut App, renderer
         return true;
     }
     let (name, owner) = fields::owner(id, state, app);
+    if link::command(id, name, owner, state, app) { return true; }
     match name {
         "Fold_NavSurface3D" | "Fold_NavAgent3D" => {
             let fold = if name == "Fold_NavSurface3D" { "Fold_NavSurface3D" } else { "Fold_NavAgent3D" };
