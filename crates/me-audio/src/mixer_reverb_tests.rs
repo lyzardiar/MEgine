@@ -1,6 +1,6 @@
 use super::*;
 use me_base::AssetGuid;
-use me_project::audio_mixer::{AudioMixerAsset, AudioMixerLoadState, MixerGroupDef, MixerGroupOverride, MixerSnapshotDef, PROJECT_AUDIO_MIXER_REL_PATH, SceneLoadMixerPolicy};
+use me_project::audio_mixer::{AUDIO_MIXER_SCHEMA_VERSION, AudioMixerAsset, AudioMixerLoadState, MixerGroupDef, MixerGroupOverride, MixerSnapshotDef, PROJECT_AUDIO_MIXER_REL_PATH, SceneLoadMixerPolicy};
 
 const A: MixerGroupId = MixerGroupId(AssetGuid([21; 16]));
 const B: MixerGroupId = MixerGroupId(AssetGuid([22; 16]));
@@ -12,7 +12,7 @@ const FULL: MixerReverbDef = MixerReverbDef { wet: 1.0, decay_seconds: 0.5, bypa
 fn graph(insert: MixerGroupId, reverb: MixerReverbDef) -> AudioMixerAsset {
     let mut asset = AudioMixerAsset::builtin_default();
     for (id, name) in [(A, "A"), (B, "B")] {
-        asset.groups.push(MixerGroupDef { id, name: name.into(), output: Some(MixerGroupId::SFX), volume: 1.0, muted: false, reverb: None });
+        asset.groups.push(MixerGroupDef { id, name: name.into(), output: Some(MixerGroupId::SFX), volume: 1.0, muted: false, reverb: None, low_pass: None });
     }
     asset.groups.iter_mut().find(|g| g.id == insert).unwrap().reverb = Some(reverb);
     for (id, name, volume, muted) in [(LOW, "Low", 0.25, false), (MUTE, "Mute", 1.0, true)] {
@@ -25,19 +25,6 @@ fn engine(insert: MixerGroupId, reverb: MixerReverbDef) -> AudioEngine {
     let mut engine = AudioEngine::new_headless();
     engine.apply_mixer_asset(graph(insert, reverb)).unwrap();
     engine
-}
-
-fn play(engine: &mut AudioEngine, bus: AudioBus, group: Option<MixerGroupId>, frames: Vec<Frame>) -> VoiceId {
-    let mut world = me_ecs::World::new();
-    let entity = world.spawn_empty().id();
-    play_on(engine, entity, bus, group, frames)
-}
-
-fn play_on(engine: &mut AudioEngine, entity: me_ecs::Entity, bus: AudioBus, group: Option<MixerGroupId>, frames: Vec<Frame>) -> VoiceId {
-    let clip_id = format!("fixture-{entity:?}");
-    engine.register_clip(&clip_id, StaticSoundData { sample_rate: MOCK_SAMPLE_RATE, frames: frames.into(), settings: Default::default(), slice: None });
-    let output_group = group.map(|id| MixerGroupRef { id, name_hint: "fixture".into() });
-    engine.play_entity_voice(entity, &AudioSource { clip_id, bus, output_group, ..Default::default() }, 1.0, 0.0).unwrap()
 }
 
 fn pulse(engine: &mut AudioEngine) -> VoiceId {
@@ -84,27 +71,30 @@ fn rv01_dry_bits_legacy_and_insert_states() {
     let pattern = [Frame::new(0.5, -0.25), Frame::new(-0.125, 0.0625), Frame::ZERO, Frame::new(0.0, -0.5)];
     let input: Vec<_> = pattern.into_iter().cycle().take(5_000).collect();
     let mut baseline = Vec::new();
-    for mode in 0..6 {
+    for mode in 0..8 {
         let mut engine = AudioEngine::new_headless();
         let mut asset = AudioMixerAsset::builtin_default();
         let mut source = None;
         match mode {
             0 => assert!(matches!(AudioMixerAsset::load_state(&root), AudioMixerLoadState::Legacy)),
-            1 | 2 => {
-                // Use canonical group and snapshot values with either legacy version spelling.
+            1..=3 => {
+                // Use canonical group and snapshot values with each legacy version spelling.
                 asset.save(&root).unwrap();
-                let v2 = fs::read_to_string(&path).unwrap();
-                let legacy = if mode == 1 { v2.replace("schema_version: 2,", "schema_version: 1,") } else { v2.replace("schema_version: 2,", "") };
-                assert_ne!(legacy, v2);
+                let current = fs::read_to_string(&path).unwrap();
+                let version = match mode { 1 => "schema_version: 1,", 2 => "", _ => "schema_version: 2," };
+                let legacy = current.replace(&format!("schema_version: {AUDIO_MIXER_SCHEMA_VERSION},"), version);
+                assert_ne!(legacy, current);
                 fs::write(&path, legacy.as_bytes()).unwrap();
                 source = Some(legacy.into_bytes());
             }
             _ => {
-                asset.groups.iter_mut().find(|g| g.id == MixerGroupId::SFX).unwrap().reverb = match mode {
-                    4 => Some(MixerReverbDef { bypass: true, ..FULL }),
-                    5 => Some(MixerReverbDef { wet: 0.0, ..FULL }),
+                let group = asset.groups.iter_mut().find(|g| g.id == MixerGroupId::SFX).unwrap();
+                group.reverb = match mode {
+                    5 => Some(MixerReverbDef { bypass: true, ..FULL }),
+                    6 => Some(MixerReverbDef { wet: 0.0, ..FULL }),
                     _ => None,
                 };
+                if mode == 7 { group.low_pass = Some(MixerLowPassDef { cutoff_hz: 1000.0, bypass: true }); }
                 asset.save(&root).unwrap();
                 source = Some(fs::read(&path).unwrap());
             }

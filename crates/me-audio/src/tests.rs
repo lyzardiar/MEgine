@@ -60,6 +60,18 @@ fn add(engine: &mut AudioEngine, header: AudioClipHeader, file: &FileFixture, of
 
 fn looping(bus: AudioBus) -> VoiceParams { VoiceParams { bus, looping: true, ..Default::default() } }
 
+fn play(engine: &mut AudioEngine, bus: AudioBus, group: Option<MixerGroupId>, frames: Vec<Frame>) -> VoiceId {
+    let mut world = me_ecs::World::new();
+    play_on(engine, world.spawn_empty().id(), bus, group, frames)
+}
+
+fn play_on(engine: &mut AudioEngine, entity: me_ecs::Entity, bus: AudioBus, group: Option<MixerGroupId>, frames: Vec<Frame>) -> VoiceId {
+    let clip_id = format!("fixture-{entity:?}");
+    engine.register_clip(&clip_id, StaticSoundData { sample_rate: MOCK_SAMPLE_RATE, frames: frames.into(), settings: Default::default(), slice: None });
+    let output_group = group.map(|id| MixerGroupRef { id, name_hint: "fixture".into() });
+    engine.play_entity_voice(entity, &AudioSource { clip_id, bus, output_group, ..Default::default() }, 1.0, 0.0).unwrap()
+}
+
 fn render(engine: &mut AudioEngine, frames: usize) -> Vec<f32> {
     let mut output = vec![f32::NAN; frames * 2];
     assert_eq!(engine.render_mock_into(&mut output), frames);
@@ -523,4 +535,5 @@ fn vorbis_crc_damage_releases_and_fades_without_using_a_cursor_as_output() {
 }
 
 #[path = "mixer_tests.rs"] mod mixer_runtime;
+#[path = "mixer_low_pass_tests.rs"] mod mixer_low_pass;
 #[path = "mixer_reverb_tests.rs"] mod mixer_reverb;

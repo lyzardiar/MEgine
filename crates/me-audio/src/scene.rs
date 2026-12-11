@@ -128,7 +128,7 @@ impl AudioEngine {
     pub fn end_play_session(&mut self) {
         self.stop_all_voices();
         self.stop_all_scene_voices();
-        self.mixer.end_reverb_session();
+        self.mixer.end_insert_session();
         self.session_paused = false;
         self.session_stepping = false;
         self.restore_author_mixer();
