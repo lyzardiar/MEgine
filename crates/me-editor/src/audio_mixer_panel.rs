@@ -67,7 +67,10 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, width: f3
     button(tree, state, top, "MixerUndo", "↶", 22.0, pk::TEXT, editable && mix.can_undo());
     button(tree, state, top, "MixerRedo", "↷", 22.0, pk::TEXT, editable && mix.can_redo());
     button(tree, state, top, "Btn_SaveAudioMixer", save_label, save_width, pk::PINK, editable);
-    if mix.writable() {
+    if width < 284.0 && editable && (mix.focus.as_deref() == Some("Btn_SaveAudioMixer") || state.hovered == "Btn_SaveAudioMixer") {
+        ui::wrapped_text(tree, body, "MixerSaveHint", "Save Mixer", width, pk::TEXT);
+    }
+    if mix.writable() || mix.dirty() {
         let status = if mix.dirty() { "Unsaved changes" } else if mix.legacy() { "Built-in defaults · No mixer file" } else { "Saved" };
         ui::wrapped_text(tree, body, "MixerSaveState", status, width, pk::DIM);
     }
@@ -85,7 +88,7 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, width: f3
     if let Some(audio) = app.world.get_non_send::<AudioEngine>() {
         runtime_feedback(tree, body, state, &audio, width);
     }
-    if let Some(notice) = &mix.notice { ui::notice(tree, body, "MixerNotice", notice, width, pk::ERR, me_ui::icons::lucide::TRIANGLE_ALERT); }
+    if let Some(notice) = &mix.notice && Some(notice.as_str()) != mix.blocked() { ui::notice(tree, body, "MixerNotice", notice, width, pk::ERR, me_ui::icons::lucide::TRIANGLE_ALERT); }
     if !state.is_playing {
         let audition = row(tree, body, "MixerAudition", 4.0);
         button(tree, state, audition, "MixerAuditionClipPick", ["Audition: Chime", "Audition: Beep"][mix.audition], width - 64.0, pk::IC_AUDIO, true);
@@ -130,6 +133,7 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, width: f3
         ui::wrapped_text(tree, path_parent, "MixerPathPreview", &readout, path_width, if muted { pk::WARN } else { pk::INFO });
         crate::audio_mixer_low_pass::build(tree, app, state, path_parent, path_width, width < 284.0, group);
         crate::audio_mixer_reverb::build(tree, app, state, path_parent, path_width, width < 284.0, group);
+        crate::audio_mixer_echo::build(tree, app, state, path_parent, path_width, width < 284.0, group);
         crate::audio_mixer_compressor::build(tree, app, state, path_parent, path_width, width < 284.0, group);
     }
     let bottom = row(tree, body, "MixerBottom", 8.0);

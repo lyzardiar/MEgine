@@ -315,6 +315,7 @@ impl EditorState {
         crate::physics_2d::refresh_auto_anchors(&mut app.world);
         let mut snapshot = capture_scene_document(&mut app.world, title);
         canonicalize_sprite_references(&self.project_root, &mut snapshot);
+        let _ = me_scene::sprite_shape_references::normalize_sprite_shape_references_for_save(&self.project_root, &mut snapshot.entities);
         crate::state::audio::production::canonicalize_paths(app, &self.project_root, &mut snapshot);
         crate::inspector_audio_routing::update_name_hints(&self.mixer, &mut snapshot);
         if let Ok(index) = me_asset::ScriptAssetIndex::scan(&self.project_root) { snapshot.refresh_script_paths(&index); }

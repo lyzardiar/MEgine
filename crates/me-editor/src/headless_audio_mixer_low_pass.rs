@@ -295,6 +295,7 @@ impl Editor {
 
     fn low_pass_tab_scroll(&mut self, frames: &mut Option<&mut WindowFrames>) -> Result<Value> {
         let mut order = insert_stops(&self.state);
+        order.push(crate::audio_mixer_echo::ADD.into());
         order.extend(["MixerCompressorAdd".into(), "Btn_MixerAddGroup".into(), "Btn_MixerClearAllSolo".into()]);
         let all = self.state.mixer.focus_order.borrow();
         let start = all.iter().position(|id| id == BYPASS).and_then(|index| index.checked_sub(1)).map(|index| all[index].clone()).ok_or("missing focus stop before Low Pass")?;

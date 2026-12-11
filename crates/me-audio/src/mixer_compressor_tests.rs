@@ -151,7 +151,7 @@ fn cmp06_shared_graph_sums_children_before_compression_and_fader() {
     let sfx = asset.groups.iter_mut().find(|group| group.id == MixerGroupId::SFX).unwrap();
     sfx.compressor = Some(SETUP);
     sfx.volume = 0.5;
-    asset.groups.push(MixerGroupDef { id: CHILD, name: "Child".into(), output: Some(MixerGroupId::SFX), volume: 1.0, muted: false, reverb: None, low_pass: None, compressor: None });
+    asset.groups.push(MixerGroupDef { id: CHILD, name: "Child".into(), output: Some(MixerGroupId::SFX), volume: 1.0, muted: false, reverb: None, low_pass: None, echo: None, compressor: None });
     let mut audio = AudioEngine::new_headless();
     audio.apply_mixer_asset(asset).unwrap();
     let mut world = me_ecs::World::new();

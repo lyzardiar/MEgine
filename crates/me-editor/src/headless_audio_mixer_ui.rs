@@ -155,7 +155,7 @@ impl Editor {
         let mut deep = MixerGroupId::UI;
         for depth in 3..=8 {
             let id = MixerGroupId::new_v4().map_err(super::err)?;
-            self.state.mixer.asset.groups.push(MixerGroupDef { id, name: format!("Depth {depth}"), output: Some(deep), volume: 1.0, muted: false, low_pass: None, reverb: None, compressor: None });
+            self.state.mixer.asset.groups.push(MixerGroupDef { id, name: format!("Depth {depth}"), output: Some(deep), volume: 1.0, muted: false, low_pass: None, reverb: None, compressor: None, echo: None });
             deep = id;
         }
         let before = self.state.mixer.asset.clone();
@@ -312,7 +312,7 @@ pub(super) fn labels(tree: &UiTree, id: &str) -> String {
     }).collect::<Vec<_>>().join(" ")
 }
 
-fn verify_text(tree: &UiTree, id: &str) -> Result {
+pub(super) fn verify_text(tree: &UiTree, id: &str) -> Result {
     for (_, node) in tree.iter().filter(|(_, node)| belongs(tree, node, id)) {
         if let WidgetKind::Label { text, font_size } = &node.kind {
             require(crate::kit::measure(text, *font_size, node.style.font) <= node.computed_rect.width + 0.01,

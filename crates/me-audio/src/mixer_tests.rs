@@ -7,7 +7,7 @@ const QUIET: MixerSnapshotId = MixerSnapshotId(me_base::AssetGuid([10; 16]));
 
 fn asset() -> AudioMixerAsset {
     let mut asset = AudioMixerAsset::builtin_default();
-    asset.groups.push(MixerGroupDef { id: WEAPONS, name: "Weapons".into(), output: Some(MixerGroupId::SFX), volume: 0.5, muted: false, reverb: None, low_pass: None, compressor: None });
+    asset.groups.push(MixerGroupDef { id: WEAPONS, name: "Weapons".into(), output: Some(MixerGroupId::SFX), volume: 0.5, muted: false, reverb: None, low_pass: None, compressor: None, echo: None });
     asset.snapshots.push(MixerSnapshotDef {
         id: COMBAT, name: "Combat".into(), overrides: [
             (WEAPONS, MixerGroupOverride { volume: 1.0, muted: None }),

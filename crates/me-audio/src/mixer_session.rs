@@ -1,4 +1,4 @@
-use crate::{AudioBus, AudioDeviceStatus, AudioEngine, AudioError, BusState, MixerCurve, MixerCompressorDef, MixerGroupId, MixerGroupRef, MixerLowPassDef, MixerReverbDef, MixerSnapshotId, mixer_graph::Mixer};
+use crate::{AudioBus, AudioDeviceStatus, AudioEngine, AudioError, BusState, MixerCurve, MixerCompressorDef, MixerEchoDef, MixerGroupId, MixerGroupRef, MixerLowPassDef, MixerReverbDef, MixerSnapshotId, mixer_graph::Mixer};
 use me_project::audio_mixer::{AudioMixerAsset, AudioMixerLoadState, MAX_MIXER_GROUPS, SceneLoadMixerPolicy, validate_mixer_graph};
 use std::{collections::BTreeSet, path::{Path, PathBuf}};
 
@@ -148,6 +148,24 @@ impl AudioEngine {
         };
         if !compressor.is_valid() { return Err(AudioError::InvalidMixer("compressor parameter outside its valid range".into())); }
         if current != compressor { self.mixer.queue_compressor(slot, compressor); }
+        Ok(())
+    }
+
+    /// Returns the last accepted insert parameters, including changes waiting for a render boundary.
+    pub fn mixer_group_echo(&self, id: MixerGroupId) -> Option<MixerEchoDef> {
+        self.mixer.asset.groups[self.mixer.slot(id)?].echo
+    }
+
+    /// Edits an existing insert in place. Adding or removing an insert requires applying a mixer asset.
+    pub fn set_mixer_group_echo(&mut self, id: MixerGroupId, echo: MixerEchoDef) -> Result<(), AudioError> {
+        let slot = self.mixer.slot(id).ok_or(AudioError::MixerGroupNotFound(id))?;
+        let Some(current) = self.mixer.asset.groups[slot].echo else {
+            return Err(AudioError::InvalidMixer("mixer group has no echo insert".into()));
+        };
+        if !(1.0..=2000.0).contains(&echo.delay_ms) || !(0.0..=0.95).contains(&echo.feedback) || !(0.0..=1.0).contains(&echo.wet) {
+            return Err(AudioError::InvalidMixer("echo delay_ms must be in 1..=2000, feedback in 0..=0.95 and wet in 0..=1".into()));
+        }
+        if current != echo { self.mixer.queue_echo(slot, echo); }
         Ok(())
     }
 

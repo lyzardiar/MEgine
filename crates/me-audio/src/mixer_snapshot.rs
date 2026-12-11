@@ -1,4 +1,4 @@
-use crate::{AudioEngine, AudioError, BusState, MixerCompressorDef, MixerGroupId, MixerLowPassDef, MixerReverbDef, MixerSnapshotId, MOCK_SAMPLE_RATE, mixer_compressor::GroupCompressor, mixer_insert::InsertBoundary, mixer_low_pass::GroupLowPass, mixer_reverb::GroupReverb, sanitize_gain};
+use crate::{AudioEngine, AudioError, BusState, MixerCompressorDef, MixerEchoDef, MixerGroupId, MixerLowPassDef, MixerReverbDef, MixerSnapshotId, MOCK_SAMPLE_RATE, mixer_compressor::GroupCompressor, mixer_echo::GroupEcho, mixer_insert::InsertBoundary, mixer_low_pass::GroupLowPass, mixer_reverb::GroupReverb, sanitize_gain};
 use kira::{Frame, command::CommandReader, effect::{Effect, EffectBuilder}, info::Info};
 use me_project::audio_mixer::{AudioMixerAsset, MAX_MIXER_GROUPS};
 use std::sync::{Arc, Mutex, atomic::{AtomicBool, AtomicU64, Ordering::{Acquire, Relaxed, Release}}};
@@ -37,6 +37,7 @@ pub(crate) struct GroupCommand {
     pub low_pass: Option<(u64, MixerLowPassDef)>,
     pub reverb: Option<(u64, MixerReverbDef)>,
     pub compressor: Option<(u64, MixerCompressorDef)>,
+    pub echo: Option<(u64, MixerEchoDef)>,
 }
 
 pub(crate) type MixBatch = [GroupCommand; MAX_MIXER_GROUPS];
@@ -71,6 +72,7 @@ struct Fader {
     low_pass: Option<(u64, MixerLowPassDef)>,
     reverb: Option<(u64, MixerReverbDef)>,
     compressor: Option<(u64, MixerCompressorDef)>,
+    echo: Option<(u64, MixerEchoDef)>,
 }
 
 impl Fader {
@@ -79,7 +81,7 @@ impl Fader {
             volume: Ramp::new(state.volume, state.volume, 0, MixerCurve::default()),
             gain: Ramp::new(state.effective_gain(), state.effective_gain(), 0, MixerCurve::default()),
             target_muted: state.muted, keep_gate_closed: state.muted, serial: 0, snapshot: false,
-            snapshot_time: Ramp::new(0.0, 0.0, 0, MixerCurve::default()), low_pass: None, reverb: None, compressor: None,
+            snapshot_time: Ramp::new(0.0, 0.0, 0, MixerCurve::default()), low_pass: None, reverb: None, compressor: None, echo: None,
         }
     }
 
@@ -89,6 +91,7 @@ impl Fader {
         self.low_pass = cmd.low_pass;
         self.reverb = cmd.reverb;
         self.compressor = cmd.compressor;
+        self.echo = cmd.echo;
         if cmd.serial == self.serial || cmd.serial == 0 { return; }
         self.serial = cmd.serial;
         let volume = cmd.volume.unwrap_or_else(|| self.volume.value());
@@ -231,11 +234,12 @@ pub(crate) struct LinearGainEffect {
     pub low_pass: Option<(MixerLowPassDef, u64)>,
     pub reverb: Option<(MixerReverbDef, u64)>,
     pub compressor: Option<(MixerCompressorDef, u64)>,
+    pub echo: Option<(MixerEchoDef, u64)>,
 }
 
 impl EffectBuilder for LinearGainEffect {
     type Handle = ();
-    fn build(self) -> (Box<dyn Effect>, ()) { (Box::new(TrackEffect { gain: self, low_pass: None, reverb: None, compressor: None }), ()) }
+    fn build(self) -> (Box<dyn Effect>, ()) { (Box::new(TrackEffect { gain: self, low_pass: None, reverb: None, compressor: None, echo: None }), ()) }
 }
 
 struct TrackEffect {
@@ -243,6 +247,7 @@ struct TrackEffect {
     low_pass: Option<GroupLowPass>,
     reverb: Option<GroupReverb>,
     compressor: Option<GroupCompressor>,
+    echo: Option<GroupEcho>,
 }
 
 impl Effect for TrackEffect {
@@ -250,12 +255,14 @@ impl Effect for TrackEffect {
         self.low_pass = self.gain.low_pass.map(|(target, serial)| GroupLowPass::new(target, serial, sample_rate));
         self.reverb = self.gain.reverb.map(|(target, serial)| GroupReverb::new(target, serial, sample_rate));
         self.compressor = self.gain.compressor.map(|(target, serial)| GroupCompressor::new(target, serial, sample_rate));
+        self.echo = self.gain.echo.map(|(target, serial)| GroupEcho::new(target, serial, sample_rate));
     }
 
     fn on_change_sample_rate(&mut self, sample_rate: u32) {
         if let Some(low_pass) = &mut self.low_pass { low_pass.change_sample_rate(sample_rate); }
         if let Some(reverb) = &mut self.reverb { reverb.change_sample_rate(sample_rate); }
         if let Some(compressor) = &mut self.compressor { compressor.change_sample_rate(sample_rate); }
+        if let Some(echo) = &mut self.echo { echo.change_sample_rate(sample_rate); }
     }
 
     fn on_start_processing(&mut self) {
@@ -285,11 +292,12 @@ impl Effect for TrackEffect {
             let advancing = control.active_frames(frames.len(), dt);
             let step = dt * f64::from(MOCK_SAMPLE_RATE);
             let fader = &mut render.0[index];
-            if self.low_pass.is_some() || self.reverb.is_some() || self.compressor.is_some() {
+            if self.low_pass.is_some() || self.reverb.is_some() || self.compressor.is_some() || self.echo.is_some() {
                 let boundary = InsertBoundary { scene: control.latched_insert_scene.load(Relaxed), solo: control.latched_solo.load(Relaxed), session: control.latched_insert_session.load(Relaxed) };
                 if let Some(low_pass) = &mut self.low_pass { low_pass.process(frames, advancing, boundary, fader.low_pass); }
                 if let Some(reverb) = &mut self.reverb { reverb.process(frames, advancing, boundary, fader.reverb); }
                 if let Some(compressor) = &mut self.compressor { compressor.process(frames, advancing, boundary, fader.compressor); }
+                if let Some(echo) = &mut self.echo { echo.process(frames, advancing, boundary, fader.echo); }
             }
             for (offset, frame) in frames.iter_mut().enumerate() {
                 let gain = fader.gain.value();

@@ -1,5 +1,5 @@
 use me_asset::{AssetMeta, ImporterKind};
-use me_project::audio_mixer::{AudioMixerAsset, MixerCompressorDef, MixerLowPassDef, MixerReverbDef, PROJECT_AUDIO_MIXER_REL_PATH as MIXER_PATH, read_mixer_ron};
+use me_project::audio_mixer::{AudioMixerAsset, MixerCompressorDef, MixerEchoDef, MixerLowPassDef, MixerReverbDef, PROJECT_AUDIO_MIXER_REL_PATH as MIXER_PATH, read_mixer_ron};
 use sha2::{Digest, Sha256};
 use std::{collections::BTreeMap, fs, io, path::{Path, PathBuf}, process::{Command, Output}};
 
@@ -63,7 +63,7 @@ fn audio_mixer_invalid_config_exits_three_before_cook_or_publish() {
     decay.groups[1].reverb = Some(MixerReverbDef { decay_seconds: 5.1, ..MixerReverbDef::default() });
     let mut master = AudioMixerAsset::builtin_default();
     master.groups[0].reverb = Some(MixerReverbDef::default());
-    let legacy_insert = ron::to_string(&decay).unwrap().replace("schema_version:5,", "schema_version:1,");
+    let legacy_insert = ron::to_string(&decay).unwrap().replacen("schema_version:5,", "schema_version:1,", 1);
     let mut master_low_pass = AudioMixerAsset::builtin_default();
     master_low_pass.groups[0].low_pass = Some(MixerLowPassDef::default());
     let stage = me_project::StagingDir::new(&std::env::temp_dir()).unwrap();
@@ -79,6 +79,7 @@ fn audio_mixer_invalid_config_exits_three_before_cook_or_publish() {
     fs::copy(&source, valid_project.join("assets/Clip.wav")).unwrap();
     let mut valid = AudioMixerAsset::builtin_default();
     valid.groups[1].low_pass = Some(MixerLowPassDef::default());
+    valid.groups[2].echo = Some(MixerEchoDef::default());
     valid.save(&valid_project).unwrap();
     let published = stage.path().join("published");
     let result = cli("build", &valid_project, &["--target", "windows"], Some(&published));
@@ -97,12 +98,14 @@ fn audio_mixer_invalid_config_exits_three_before_cook_or_publish() {
         ("legacy-insert", legacy_insert, "reverb requires audio mixer schema version 2"),
         ("master-low-pass", ron::to_string(&master_low_pass).unwrap(), "InvalidMixerMasterLowPass"),
     ];
+    let mut legacy_base = valid.clone();
+    legacy_base.groups[2].echo = None;
     for (kind, cutoff_hz) in [("too-low", 19.9), ("too-high", 20_000.1), ("nan", f32::NAN), ("positive-infinity", f32::INFINITY), ("negative-infinity", f32::NEG_INFINITY)] {
-        let mut invalid = valid.clone();
+        let mut invalid = legacy_base.clone();
         invalid.groups[1].low_pass = Some(MixerLowPassDef { cutoff_hz, bypass: true });
         cases.push((kind, ron::to_string(&invalid).unwrap(), "InvalidMixerLowPassCutoff"));
     }
-    let with_low_pass = ron::to_string(&valid).unwrap();
+    let with_low_pass = ron::to_string(&legacy_base).unwrap();
     let with_none = ron::to_string(&AudioMixerAsset::builtin_default()).unwrap().replacen("name:\"Music\",", "name:\"Music\",low_pass:None,", 1);
     for (kind, fields, version) in [
         ("implicit-v1-low-pass", &with_low_pass, ""), ("implicit-v1-none", &with_none, ""),
@@ -111,7 +114,37 @@ fn audio_mixer_invalid_config_exits_three_before_cook_or_publish() {
     ] {
         cases.push((kind, fields.replacen("schema_version:5,", version, 1), "low_pass requires audio mixer schema version 3"));
     }
-    let mut compressor = valid.clone();
+    let no_insert = ron::to_string(&AudioMixerAsset::builtin_default()).unwrap();
+    for (version, none_case, some_case) in [
+        ("", "implicit-v1-echo-none", "implicit-v1-echo-some"),
+        ("schema_version:1,", "v1-echo-none", "v1-echo-some"),
+        ("schema_version:2,", "v2-echo-none", "v2-echo-some"),
+        ("schema_version:3,", "v3-echo-none", "v3-echo-some"),
+    ] {
+        let legacy = no_insert.replacen("schema_version:5,", version, 1);
+        for (kind, value) in [(none_case, "None"), (some_case, "Some((delay_ms:250.0,feedback:0.35,wet:0.25,bypass:false))")] {
+            let text = legacy.replacen("name:\"Music\",", &format!("name:\"Music\",echo:{value},"), 1);
+            cases.push((kind, text, "echo requires audio mixer schema version 4"));
+        }
+    }
+    let echo = MixerEchoDef { bypass: true, ..MixerEchoDef::default() };
+    for (kind, index, effect, diagnostic) in [
+        ("master-echo", 0, echo, "InvalidMixerMasterEcho"),
+        ("echo-delay-nan", 2, MixerEchoDef { delay_ms: f32::NAN, ..echo }, "InvalidMixerEchoDelay"),
+        ("echo-delay-low", 2, MixerEchoDef { delay_ms: 0.9, ..echo }, "InvalidMixerEchoDelay"),
+        ("echo-delay-high", 2, MixerEchoDef { delay_ms: 2000.1, ..echo }, "InvalidMixerEchoDelay"),
+        ("echo-feedback-infinite", 2, MixerEchoDef { feedback: f32::INFINITY, ..echo }, "InvalidMixerEchoFeedback"),
+        ("echo-feedback-low", 2, MixerEchoDef { feedback: -0.001, ..echo }, "InvalidMixerEchoFeedback"),
+        ("echo-feedback-high", 2, MixerEchoDef { feedback: 0.951, ..echo }, "InvalidMixerEchoFeedback"),
+        ("echo-wet-neg-infinite", 2, MixerEchoDef { wet: f32::NEG_INFINITY, ..echo }, "InvalidMixerEchoWet"),
+        ("echo-wet-low", 2, MixerEchoDef { wet: -0.001, ..echo }, "InvalidMixerEchoWet"),
+        ("echo-wet-high", 2, MixerEchoDef { wet: 1.001, ..echo }, "InvalidMixerEchoWet"),
+    ] {
+        let mut invalid = valid.clone();
+        invalid.groups[index].echo = Some(effect);
+        cases.push((kind, ron::to_string(&invalid).unwrap(), diagnostic));
+    }
+    let mut compressor = legacy_base.clone();
     compressor.groups[1].compressor = Some(MixerCompressorDef::default());
     let with_compressor = ron::to_string(&compressor).unwrap();
     let without_value = with_low_pass.replacen("name:\"Music\",", "name:\"Music\",compressor:None,", 1);
@@ -128,6 +161,7 @@ fn audio_mixer_invalid_config_exits_three_before_cook_or_publish() {
             let stderr = String::from_utf8_lossy(&result.stderr);
             assert_eq!(result.status.code(), Some(3), "{kind}/{target}: {stderr}");
             assert!(stderr.contains("AudioMixerPreflightFailed") && stderr.contains(MIXER_PATH) && stderr.contains(diagnostic), "{stderr}");
+            assert!(stderr.contains("echo settings"), "{stderr}");
             assert!(!project.join("Library").exists());
             assert!(!AssetMeta::sidecar_path(&source).exists());
             assert_eq!(fs::read_to_string(&mixer).unwrap(), text);
@@ -156,19 +190,19 @@ fn audio_mixer_windows_packages_original_text_and_rebuilds_without_it() {
     let mut asset = AudioMixerAsset::builtin_default();
     let no_insert = ron::to_string(&asset).unwrap();
     asset.groups[1].reverb = Some(MixerReverbDef { bypass: true, wet: 0.75, decay_seconds: 2.5 });
-    let v2 = ron::to_string(&asset).unwrap().replace("schema_version:5,", "schema_version:2,");
+    let v2 = ron::to_string(&asset).unwrap().replacen("schema_version:5,", "schema_version:2,", 1);
+    asset.groups[1].low_pass = Some(MixerLowPassDef { cutoff_hz: 1234.5, bypass: true });
+    let v3 = ron::to_string(&asset).unwrap().replacen("schema_version:5,", "schema_version:3,", 1);
+    asset.groups[1].echo = Some(MixerEchoDef { delay_ms: 123.5, feedback: 0.625, wet: 0.375, bypass: true });
+    let v4 = ron::to_string(&asset).unwrap().replacen("schema_version:5,", "schema_version:4,", 1);
     fs::create_dir_all(mixer.parent().unwrap()).unwrap();
     fs::create_dir_all(project.join("assets")).unwrap();
     fs::write(project.join("assets/Clip.wav"), wav()).unwrap();
-    for text in [no_insert.replace("schema_version:5,", "schema_version:1,"), no_insert.replace("schema_version:5,", ""), v2, no_insert] {
+    for text in [no_insert.replacen("schema_version:5,", "schema_version:1,", 1), no_insert.replacen("schema_version:5,", "", 1), v2, v3, v4, no_insert] {
         let exact = format!("\u{feff}// retain author formatting\r\n{text}\r\n");
         fs::write(&mixer, exact).unwrap();
         assert_windows_mixer_package(&project, &output, &mixer, &packaged);
     }
-    asset.groups[1].low_pass = Some(MixerLowPassDef { cutoff_hz: 1234.5, bypass: true });
-    let v3 = ron::to_string(&asset).unwrap().replacen("schema_version:5,", "schema_version:3,", 1);
-    fs::write(&mixer, v3).unwrap();
-    assert_windows_mixer_package(&project, &output, &mixer, &packaged);
     asset.groups[1].compressor = Some(MixerCompressorDef { threshold_db: -18.25, ratio: 2.75, attack_ms: 10.25, release_ms: 123.5, bypass: true });
     let v5 = ron::to_string(&asset).unwrap();
     fs::write(&mixer, format!("\u{feff}// retain v5 compressor formatting\r\n{v5}\r\n")).unwrap();

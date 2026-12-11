@@ -31,3 +31,9 @@
 
 - 回声代码合入后验证 v4 迁移至 v5、回声字段保持、低通 → 混响 → 回声 → 压缩器顺序，以及两入口 200 px 下全部插入的焦点顺序。
 - 在同一共享候选上验证 Editor 与隔离 Cooked Player 的完整样本矩阵。记录候选哈希、二进制 SHA-256、首个推进帧、最大误差、逐位判定、退出码和离屏帧路径。
+
+## 与 rewrite/v2 合并
+
+- 混音档案读取 v1～v5，保存使用 v5。v4 回声字段可正常读取。分组处理顺序为低通、混响、回声、压缩、推子和门控。Editor 与 Player 保留回声和压缩器的调参入口。
+- `rustfmt --edition 2024 --config skip_children=true --emit stdout <变更文件>` 检查相对基线变更的 30 个 Rust 文件，退出 `0`。`git diff --cached --check MERGE_HEAD` 退出 `0`。
+- 合并候选的定向类型检查命令为 `cargo check -p me-project -p me-audio -p me-cli -p me-editor -p me-player --tests --message-format=short`。无头作者回放和 Cook／Player 运行验证保留在批次范围内。

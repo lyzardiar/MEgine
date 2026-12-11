@@ -29,6 +29,7 @@ pub(crate) fn install(app: &mut App, headless: bool) {
 pub(crate) fn enter_play(state: &mut crate::state::EditorState, app: &mut App) {
     super::lifecycle(app, Lifecycle::GameMute(state.game_mute_audio));
     for error in prepare_play(app, &state.project_root) { state.log("WARN", error); }
+    crate::audio_mixer_echo::finish_drag(&mut state.mixer, app, false, true);
     let cancel = state.mixer.compressor_input.dragging();
     state.mixer.finish_drag(cancel, app, false);
     crate::audio_mixer_input::mode_changed(state, true);

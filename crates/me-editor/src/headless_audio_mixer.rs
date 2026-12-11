@@ -31,6 +31,8 @@ mod reverb;
 mod low_pass;
 #[path = "headless_audio_mixer_compressor.rs"]
 mod compressor;
+#[path = "headless_audio_mixer_echo.rs"]
+mod echo;
 #[path = "headless_audio_mixer_sample.rs"]
 mod sample;
 
@@ -93,13 +95,16 @@ fn evidence_output(output: &Path) -> Result<PathBuf> {
 fn verify(project: &Path, output: &Path, capture_frames: bool) -> Result {
     let source = me_project::Project::open(project).map_err(err)?;
     let stage = me_project::StagingDir::new(&output).map_err(err)?;
-    let cases: [(&str, fn(&mut Editor) -> Result<Value>); 14] = [
+    let cases: [(&str, fn(&mut Editor) -> Result<Value>); 20] = [
         ("AMX-04", Editor::orphan), ("AMX-05", Editor::transport), ("AMX-08", Editor::stream),
         ("AMX-01", Editor::graph), ("AMX-02", Editor::faders), ("AMX-03", Editor::gates),
         ("AMX-06", Editor::snapshots), ("AMX-07", Editor::interrupt), ("AMX-09", Editor::restore),
         ("AMX-10", Editor::blocked), ("AMX-11", if capture_frames { Editor::layout_with_frames } else { Editor::layout }),
         ("RV-07", if capture_frames { Editor::reverb_with_frames } else { Editor::reverb_authoring }),
         ("LP-07", if capture_frames { Editor::low_pass_with_frames } else { Editor::low_pass_authoring }),
+        ("ECHO-U01", Editor::echo_insertion), ("ECHO-U02", Editor::echo_validation), ("ECHO-U03", Editor::echo_history),
+        ("ECHO-U04", Editor::echo_persistence), ("ECHO-U05", Editor::echo_play),
+        ("ECHO-U06", if capture_frames { Editor::echo_with_frames } else { Editor::echo_layout }),
         ("CMP-U", if capture_frames { Editor::compressor_with_frames } else { Editor::compressor_authoring }),
     ];
     let mut checks = serde_json::Map::new();

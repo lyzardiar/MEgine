@@ -157,6 +157,7 @@ pub fn save_prefab_subtree(world: &mut World, root: Entity, project: &Path, rela
         }
         Some(info)
     } else { None };
+    let _ = crate::sprite_shape_references::normalize_sprite_shape_references_for_save(project, &mut prefab.entities);
     let text = ron::ser::to_string_pretty(&prefab, ron::ser::PrettyConfig::default())?;
     let asset = create_prefab_asset(project, relative, text.as_bytes()).map_err(index_error)?;
     let source = PrefabSourceRef::from(&asset);
