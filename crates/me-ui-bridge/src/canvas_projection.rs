@@ -6,7 +6,7 @@ use me_scene::UiCanvas;
 use me_ui::UiRect;
 use me_ui::rect_layout::{CanvasRect, CanvasViewport};
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct ScreenMap {
     pub rect: UiRect,
     pub size: Vec2,
@@ -18,9 +18,15 @@ impl ScreenMap {
     pub fn to_target(self, point: Vec2) -> Vec2 { self.origin() + point * self.scale() }
     pub fn to_plane(self, point: Vec2) -> Vec2 { (point - self.origin()) / self.scale() }
     pub fn target_from_plane(self) -> Mat4 { mat4_from_2d(Mat3::from_scale_angle_translation(self.scale(), 0.0, self.origin())) }
+
+    pub fn overlay_target(self, point: Vec2, snap: bool) -> Vec2 {
+        let x = f64::from(self.rect.x) + f64::from(point.x) * f64::from(self.rect.width) / f64::from(self.size.x);
+        let y = f64::from(self.rect.y) + (f64::from(self.size.y) - f64::from(point.y)) * f64::from(self.rect.height) / f64::from(self.size.y);
+        Vec2::from_array([x, y].map(|edge| if snap { edge.round() as f32 } else { edge as f32 }))
+    }
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct CanvasProjection {
     pub plane_to_clip: Mat4,
     pub visible: UiRect,
@@ -82,16 +88,33 @@ impl CanvasProjection {
 
     pub fn unproject(self, target: Vec2) -> Option<(Vec2, bool)> {
         let Some((camera, plane)) = self.world else { return Some((self.screen?.to_plane(target), true)); };
-        let [x, y, w, h] = camera.projection_rect.map(|v| v as f32);
-        let fraction = (target - Vec2::new(x, y)) / Vec2::new(w, h);
-        let ndc = Vec2::new(2.0 * fraction.x - 1.0, 1.0 - 2.0 * fraction.y);
-        let (point, in_frustum) = ray(camera, ndc)?.intersect(plane.origin, plane.normal)?;
+        let ray = ray(camera, ndc(camera, target))?;
+        let (point, in_frustum) = ray.intersect(plane.origin, plane.normal)?;
         let point = plane.target_to_plane.map_or_else(|| plane.inverse.transform_point3(point).truncate(), |inverse| inverse.transform_point2(target));
         point.is_finite().then_some((point, in_frustum))
     }
+
+    pub(crate) fn unproject_forward(self, target: Vec2) -> Option<Vec2> {
+        let point = if let Some((camera, plane)) = self.world {
+            if !camera.inv_view_proj.is_finite() || camera.projection_rect[2] <= 0 || camera.projection_rect[3] <= 0 { return None; }
+            let ray = ray(camera, ndc(camera, target))?;
+            let distance = ray.intersection_distance(plane.origin, plane.normal)?;
+            if distance < 0.0 { return None; }
+            plane.inverse.transform_point3(ray.start + distance * ray.direction).truncate()
+        } else {
+            self.screen?.to_plane(target)
+        };
+        point.is_finite().then_some(point)
+    }
 }
 
-#[derive(Clone, Copy, Debug)]
+fn ndc(camera: FrameCamera, target: Vec2) -> Vec2 {
+    let [x, y, w, h] = camera.projection_rect.map(|v| v as f32);
+    let fraction = (target - Vec2::new(x, y)) / Vec2::new(w, h);
+    Vec2::new(2.0 * fraction.x - 1.0, 1.0 - 2.0 * fraction.y)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
 struct Plane {
     origin: Vec3,
     normal: Vec3,
@@ -116,10 +139,15 @@ struct RaySegment {
 }
 
 impl RaySegment {
-    fn intersect(&self, plane_origin: Vec3, plane_normal: Vec3) -> Option<(Vec3, bool)> {
+    fn intersection_distance(&self, plane_origin: Vec3, plane_normal: Vec3) -> Option<f32> {
         let denom = plane_normal.dot(self.direction);
         if denom.abs() <= 1e-6 { return None; }
         let distance = plane_normal.dot(plane_origin - self.start) / denom;
+        distance.is_finite().then_some(distance)
+    }
+
+    fn intersect(&self, plane_origin: Vec3, plane_normal: Vec3) -> Option<(Vec3, bool)> {
+        let distance = self.intersection_distance(plane_origin, plane_normal)?;
         let point = self.start + distance * self.direction;
         point.is_finite().then_some((point, distance >= 0.0 && distance <= self.length))
     }
@@ -128,10 +156,10 @@ impl RaySegment {
 fn ray(camera: FrameCamera, ndc: Vec2) -> Option<RaySegment> {
     let unproject = |z| {
         let p = camera.inv_view_proj * Vec4::new(ndc.x, ndc.y, z, 1.0);
-        p.truncate() / p.w
+        (p.is_finite() && p.w != 0.0).then(|| p.truncate() / p.w)
     };
-    let start = unproject(0.0);
-    let delta = unproject(1.0) - start;
+    let start = unproject(0.0)?;
+    let delta = unproject(1.0)? - start;
     Some(RaySegment { start, direction: delta.try_normalize()?, length: delta.length() })
 }
 
@@ -175,6 +203,34 @@ pub(crate) fn snap_to_screen(rect: CanvasRect, transform: Mat3, screen: ScreenMa
 pub(crate) fn axis_aligned(transform: Mat3) -> bool {
     let [x, y] = [transform.x_axis.truncate(), transform.y_axis.truncate()];
     (x.y.abs() <= 1e-6 && y.x.abs() <= 1e-6) || (x.x.abs() <= 1e-6 && y.y.abs() <= 1e-6)
+}
+
+pub(crate) fn snap_overlay_geometry(screen: ScreenMap, local: CanvasRect, logical: CanvasRect, mut transform: Mat3, legacy: bool) -> (Mat3, UiRect) {
+    let size = local.size();
+    let min = Vec2::from_array(local.min);
+    let [origin, x, y] = if legacy {
+        let [left, bottom] = logical.min;
+        let [right, top] = logical.max;
+        [Vec2::new(left, bottom), Vec2::new(right, bottom), Vec2::new(left, top)]
+    } else {
+        // Remove the off-axis components before rounding exact half-pixel edges.
+        if transform.x_axis.y.abs() <= 1e-6 && transform.y_axis.x.abs() <= 1e-6 {
+            transform.x_axis.y = 0.0;
+            transform.y_axis.x = 0.0;
+        } else {
+            transform.x_axis.x = 0.0;
+            transform.y_axis.y = 0.0;
+        }
+        [min, Vec2::new(local.max[0], min.y), Vec2::new(min.x, local.max[1])].map(|point| transform.transform_point2(point))
+    }.map(|point| screen.overlay_target(point, true));
+    let first = origin.min(x).min(y);
+    let extent = origin.max(x).max(y) - first;
+    let rect = UiRect { x: first.x, y: first.y, width: extent.x, height: extent.y };
+    if size.min_element() <= 0.0 { return (transform, rect); }
+    let plane_origin = screen.to_plane(origin);
+    let x = ((x - origin) / screen.scale()) / size.x;
+    let y = ((y - origin) / screen.scale()) / size.y;
+    (Mat3::from_cols(x.extend(0.0), y.extend(0.0), (plane_origin - x * min.x - y * min.y).extend(1.0)), rect)
 }
 
 pub(crate) fn paint_geometry(root: CanvasRoot, authored: UiCanvas, local: CanvasRect, logical: CanvasRect, plane_from_local: Mat3, legacy: bool) -> (Mat3, UiRect) {

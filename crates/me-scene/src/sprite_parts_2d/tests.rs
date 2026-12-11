@@ -36,10 +36,12 @@ fn fixture() -> (App, Entity, Entity, Entity, AssetGuid) {
 }
 
 fn load(world: &mut World, guid: AssetGuid) {
-    SpritePartRuntime2D::load_with(world, true, |_| BTreeMap::from([(guid, Ok(Arc::new(Catalog {
-        joints: HashSet::from([1, 2]),
+    let badge = fixture_part(5);
+    let bind_poses = badge.rig.asset().skeleton.joints.iter().map(|joint| (joint.id, joint.bind_pose)).collect();
+    SpritePartRuntime2D::load_with(world, true, None, |_| BTreeMap::from([(guid, Ok(Arc::new(Catalog {
+        bind_poses,
         parts: BTreeMap::from([
-            (10, BTreeMap::from([(101, Ok(fixture_part(5)))])),
+            (10, BTreeMap::from([(101, Ok(badge))])),
             (20, BTreeMap::from([(201, Ok(fixture_part(5))), (202, Ok(fixture_part(6))),
                 (203, Err(SpritePartFault2D::BoneAssetMismatch)), (204, Err(SpritePartFault2D::MissingSlice("test slice".into()))),
                 (205, Err(SpritePartFault2D::InvalidWeights("test weight".into())))])),

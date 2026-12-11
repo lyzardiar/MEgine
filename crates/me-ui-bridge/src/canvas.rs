@@ -18,11 +18,12 @@ use me_ui::canvas_clip::{CanvasClip, ClipChainId};
 use me_ui::rect_layout::{CanvasLayout, CanvasRect, CanvasScaleSpec, CanvasViewport, RectTransformSpec, contains_pixel};
 use std::collections::{HashMap, HashSet};
 use crate::canvas_font::CanvasFrameFonts;
+use crate::canvas_script_layout::CanvasGeometryKey;
 
 #[path = "canvas_nodes.rs"]
 mod nodes;
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CanvasView {
     pub id: u64,
     pub viewport: CanvasViewport,
@@ -44,6 +45,10 @@ impl CanvasView {
 
     pub fn from_extracted(id: u64, viewport: CanvasViewport, scene: &ExtractedScene, max_texture_side: u32) -> Self {
         Self { presented_camera: scene.active_camera, uses_runtime_display: scene.uses_runtime_display, ..Self::new(id, viewport, scene.frame_camera(viewport.target_size, max_texture_side)) }
+    }
+
+    pub(crate) fn is_main_game(self) -> bool {
+        self.id != 0 && self.id != crate::render_texture::AUX_CANVAS_VIEW && self.world_preview.is_none() && self.overlay_preview.is_none()
     }
 }
 
@@ -95,7 +100,7 @@ impl CanvasDiagnostic {
     }
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CanvasRoot {
     pub entity: Entity,
     pub mode: CanvasRenderMode,
@@ -145,6 +150,7 @@ pub struct CanvasNode {
     pub(crate) legacy: bool,
     pub(crate) target_scale_y: f32,
     pub(crate) pixel_perfect: bool,
+    pub(crate) target_aligned: bool,
     authored_preferred: [f32; 2],
     pub(crate) independent_raycast_target: bool,
     pub(crate) image_raycast_target: bool,
@@ -204,6 +210,8 @@ pub struct CanvasFrame {
     pub(crate) image_alpha_hits: HashMap<Entity, crate::canvas_image_alpha_hit::ImageAlphaHit>,
     pub(crate) scene_ghost_layout: bool,
     pub(crate) owners: HashMap<Entity, Entity>,
+    pub row_owners: HashMap<Entity, Entity>,
+    pub(crate) virtual_contents: HashMap<Entity, (Entity, f32)>,
     pub(crate) group_states: HashMap<Entity, me_ui::EffectiveCanvasGroup>,
     pub(crate) diagnostics: Vec<CanvasDiagnostic>,
     pub(crate) control_diagnostics: Vec<CanvasControlDiagnostic>,
@@ -215,8 +223,9 @@ pub struct CanvasFrame {
     pub(crate) scrollbars: HashMap<Entity, CanvasScrollbarStatus>,
     pub(crate) scrollbar_handles: HashMap<Entity, Entity>,
     pub(crate) scrollbar_visual_subpass: bool,
-    scrollbar_legacy_layouts: HashMap<Entity, ScrollbarLegacyLayout>,
+    pub(crate) scrollbar_legacy_layouts: HashMap<Entity, ScrollbarLegacyLayout>,
     pub(crate) text_links: HashMap<Entity, crate::canvas_text_links::LinkLayout>,
+    pub(crate) script_geometry_key: Option<CanvasGeometryKey>,
 }
 
 impl CanvasRoot {
@@ -224,6 +233,57 @@ impl CanvasRoot {
 }
 
 impl CanvasFrame {
+    pub(crate) fn publish_script_coordinates(&self, world: &mut World, viewport: CanvasViewport) {
+        if !viewport.is_valid() {
+            me_script::ScriptCanvasLayoutSource::invalidate(world);
+            return;
+        }
+        let picking = self.picking_snapshot();
+        let key = self.script_geometry_key.clone().map(|key| key.with_scrolls(&self.fitted_scrolls));
+        let coordinates = self.script_coordinates(world, viewport, key).with_raycast(move |point| {
+            picking.hits_filtered(point, |_| true).into_iter().flatten().map(|hit| me_script::CanvasRaycastHit {
+                entity: hit.entity, canvas: hit.canvas, interactable: hit.interactable,
+            }).collect()
+        });
+        world.insert_resource(coordinates);
+    }
+
+    /// Copy the data read by picking so repaints and runtime mutations cannot change a publication.
+    fn picking_snapshot(&self) -> Self {
+        Self {
+            roots: self.roots.clone(), nodes: self.nodes.clone(), view: self.view,
+            clips: self.clips.clone(), masks: self.masks.picking_snapshot(), image_alpha_hits: self.image_alpha_hits.clone(),
+            node_indices: self.node_indices.clone(), scrollbars: self.scrollbars.clone(), scrollbar_handles: self.scrollbar_handles.clone(),
+            text_links: self.text_links.clone(), ..Self::default()
+        }
+    }
+
+    pub(crate) fn script_coordinates(&self, world: &World, viewport: CanvasViewport, key: Option<CanvasGeometryKey>) -> me_script::ScriptCanvasCoordinates {
+        let projections: Vec<_> = self.roots.iter().map(|root| root.projection).collect();
+        let nodes: HashMap<_, _> = self.nodes.iter().filter_map(|node| {
+            world.get::<RectTransform>(node.entity)?;
+            let inverse = node.plane_from_local.try_inverse().filter(Mat3::is_finite);
+            Some((node.entity, (node.root_index, node.local_rect, node.effective_parent_rect, inverse)))
+        }).collect();
+        let nodes = std::sync::Arc::new(nodes);
+        let point_nodes = nodes.clone();
+        let to_tuple = |rect: CanvasRect| [rect.min[0], rect.min[1], rect.size().x, rect.size().y];
+        let snapshot = me_script::ScriptCanvasCoordinates::with_layout(move |entity, point| {
+            let &(root, rect, _, inverse) = point_nodes.get(&entity)?;
+            let target = viewport.window_to_target_unbounded(point)?;
+            let plane = projections[root].unproject_forward(target.into())?;
+            let local = inverse?.transform_point2(plane);
+            local.is_finite().then(|| (local.to_array(), rect.contains(local)))
+        }, move |entity| {
+            let &(_, local, parent, _) = nodes.get(&entity)?;
+            Some(me_script::CanvasLayoutRects { local: to_tuple(local), parent: to_tuple(parent) })
+        }).with_scrolls(self.nodes.iter().filter_map(|node| {
+            let scroll = crate::canvas_scroll::script_scroll_geometry(self, world, node.entity)?;
+            Some((scroll.script_binding(), scroll.script_position()))
+        }));
+        match key { Some(key) => snapshot.with_layout_key(key), None => snapshot }
+    }
+
     pub fn view(&self) -> Option<CanvasView> { self.view }
 
     /// Borrow the engine pinned to this frame's fonts. Append methods accept that same borrowed engine.
@@ -296,7 +356,7 @@ impl CanvasFrame {
         let viewport = self.view?.viewport;
         let old_target = viewport.window_to_target(window);
         let mut target = viewport.window_to_target_unbounded(window)?;
-        if node.legacy { target = old_target.unwrap_or(target); }
+        if node.legacy && !node.target_aligned { target = old_target.unwrap_or(target); }
         let sample = self.roots[node.root_index].projection.unproject(target.into())?;
         self.local_at(node, target, old_target, sample)
     }
@@ -313,28 +373,40 @@ impl CanvasFrame {
         let in_frustum = in_frustum && (!root.is_projected_overlay() || root.local_rect.contains(plane));
         let local = node.local_from_plane?.transform_point2(plane);
         if !local.is_finite() { return None; }
-        let (in_view, in_rect, in_clip) = if node.legacy {
+        let (in_view, in_rect, in_clip) = if node.target_aligned {
+            let in_clip = if node.legacy { node.clip.is_some_and(|clip| contains_pixel(clip, target)) }
+                else { self.clips.contains_at(node.clip_chain, plane, target) };
+            (contains_pixel(projection.visible, target), contains_pixel(node.target_rect, target), in_clip)
+        } else if node.legacy {
             let pixel = old_target.unwrap_or(target);
             (old_target.is_some(), contains_pixel(node.target_rect, pixel), node.clip.is_some_and(|clip| contains_pixel(clip, pixel)))
         } else {
-            (contains_pixel(projection.visible, target), node.local_rect.contains(local), !node.clipped_out && self.clips.contains(node.clip_chain, plane))
+            (contains_pixel(projection.visible, target), node.local_rect.contains(local), self.clips.contains_at(node.clip_chain, plane, target))
         };
         let in_clip = in_clip && !node.clipped_out && self.masks.contains(node.hit_mask, plane, target.into());
         Some(CanvasLocalPoint { target, plane: plane.to_array(), local: local.to_array(), in_view, in_frustum, in_rect, in_clip })
     }
 
     pub fn hit_test_detail(&self, window: [f32; 2]) -> Option<CanvasHitDetail> {
+        self.hit_test_detail_filtered(window, |_| true)
+    }
+
+    pub(crate) fn hit_test_detail_filtered(&self, window: [f32; 2], include: impl Fn(Entity) -> bool) -> Option<CanvasHitDetail> {
+        self.hits_filtered(window, include)?.next()
+    }
+
+    fn hits_filtered(&self, window: [f32; 2], include: impl Fn(Entity) -> bool) -> Option<impl Iterator<Item = CanvasHitDetail>> {
         let viewport = self.view?.viewport;
         let target = viewport.window_to_target_unbounded(window)?;
         let old_target = viewport.window_to_target(window);
         let mut current_root = None;
         let mut sample = None;
-        self.nodes.iter().rev().filter(|node| (node.raycast_candidate() || node.effective_group.effective_blocks_raycasts
-            && self.text_raycast_candidate(node.entity)) && !node.clipped_out && self.scrollbar_handle_owner(node.entity).is_none()).find_map(|node| {
+        Some(self.nodes.iter().rev().filter(move |node| (node.raycast_candidate() || node.effective_group.effective_blocks_raycasts
+            && self.text_raycast_candidate(node.entity)) && !node.clipped_out && self.scrollbar_handle_owner(node.entity).is_none()).filter_map(move |node| {
             if self.scrollbar_ancestor_covers(node, window) { return None; }
             let projection = self.roots[node.root_index].projection;
             let point = if node.legacy {
-                let pixel = old_target?;
+                let pixel = if node.target_aligned { target } else { old_target? };
                 if !contains_pixel(node.target_rect, pixel) || !node.clip.is_some_and(|clip| contains_pixel(clip, pixel)) { return None; }
                 self.local_at(node, pixel, old_target, projection.unproject(pixel.into())?)?
             } else {
@@ -347,13 +419,14 @@ impl CanvasFrame {
             };
             if self.outside_scrollbar_hit(node, point) { return None; }
             if !(point.in_view && point.in_frustum && point.in_rect && point.in_clip) { return None; }
+            if !include(node.entity) { return None; }
             let text_shields = self.text_blocks_control_fallback(node.entity, point);
             (text_shields || node.independent_raycast_target || node.image_raycast_target && self.image_alpha_passes(node, point)
                 || self.raycast_text_link(node.entity, point).is_some()).then_some(CanvasHitDetail {
                 entity: node.entity, canvas: node.canvas, button: node.button.filter(|_| !text_shields), input: node.input.filter(|_| !text_shields),
                 interactable: !text_shields && node.effective_group.effective_interactable && node.receiver_interactable == Some(true) && node.receiver_accepts_pointer, point,
             })
-        })
+        }))
     }
 
     pub(crate) fn scrollbar_ancestor_covers(&self, node: &CanvasNode, window: [f32; 2]) -> bool {
@@ -374,6 +447,7 @@ impl CanvasFrame {
     }
 
     pub(crate) fn rebuild(&mut self, world: &mut World, view: CanvasView, inputs: Option<&CanvasInputFields>) {
+        crate::canvas_localization::refresh(world);
         if self.view.is_some_and(|previous| previous.id != view.id) {
             self.fitted_scrolls.clear();
             self.scrollbar_legacy_layouts.clear();
@@ -407,10 +481,34 @@ impl CanvasFrame {
         }
     }
 
-    fn rebuild_geometry(&mut self, world: &mut World, view: CanvasView, inputs: Option<&CanvasInputFields>, scrollbars: &ScrollbarBindings) -> Vec<Entity> {
+    pub(crate) fn rebuild_paint_only(&mut self, world: &mut World, view: CanvasView) {
+        self.fonts.begin(world);
+        self.scrollbar_visual_subpass = true;
+        self.rebuild(world, view, None);
+        self.scrollbar_visual_subpass = false;
+    }
+
+    fn rebuild_geometry(&mut self, world: &World, view: CanvasView, inputs: Option<&CanvasInputFields>, scrollbars: &ScrollbarBindings) -> Vec<Entity> {
+        let hierarchy = self.prepare_geometry(world, view);
+        let slider_rects = crate::canvas_slider::slider_rects(world, &hierarchy);
+        let entities = hierarchy.canvas_entities(world, &self.roots);
+        self.fonts.resolve_nodes(world, &entities, true);
+        let text_inputs = crate::canvas_font::layout_text_inputs(world, &entities, inputs, &self.fonts, None);
+        let key = (view.is_main_game() && view.viewport.is_valid() && !self.scrollbar_visual_subpass).then(|| {
+            CanvasGeometryKey::new(world, view, &self.roots, &entities, &text_inputs, &slider_rects, &self.virtual_contents, self.fonts.identity())
+        });
+        let legacy = self.solve_geometry(world, view, &hierarchy, scrollbars, &slider_rects, &text_inputs, false).expect("normal Canvas measurement uses its fallback");
+        self.script_geometry_key = key;
+        self.validate_control_bindings(world, view.id);
+        self.rebuild_text_links(world, text_inputs.markup, &text_inputs.overflow);
+        legacy
+    }
+
+    pub(crate) fn prepare_geometry(&mut self, world: &World, view: CanvasView) -> CanvasHierarchy {
         self.nodes.clear();
         self.roots.clear();
         self.owners.clear();
+        self.row_owners.clear();
         self.group_states.clear();
         self.clips.clear();
         self.masks.clear();
@@ -420,14 +518,20 @@ impl CanvasFrame {
         self.auto_layout.clear();
         self.control_diagnostics.clear();
         self.input_text_owners.clear();
+        self.script_geometry_key = None;
         self.view = Some(view);
-        if !view.viewport.is_valid() { self.text_links.clear(); return Vec::new(); }
-        if world.query::<&UiCanvas>().iter(world).next().is_none() {
+        if !view.viewport.is_valid() { self.text_links.clear(); return CanvasHierarchy::default(); }
+        if world.try_query::<&UiCanvas>().is_none_or(|mut query| query.iter(world).next().is_none()) {
             self.fitted_scrolls.clear();
             self.text_links.clear();
-            return Vec::new();
+            return CanvasHierarchy::default();
         }
         let hierarchy = CanvasHierarchy::extract(world);
+        for &entity in &hierarchy.active_preorder {
+            let row = if world.get::<me_scene::VirtualListRowInstance>(entity).is_some_and(|row| row.bound_key.is_some()) { Some(entity) }
+                else { world.get::<ParentEntity>(entity).and_then(|parent| self.row_owners.get(&parent.0)).copied() };
+            if let Some(row) = row { self.row_owners.insert(entity, row); }
+        }
         self.group_states = crate::canvas_group::resolve_groups(world, &hierarchy.active_preorder);
         let mut roots = Vec::new();
         for &entity in &hierarchy.active_preorder {
@@ -443,22 +547,20 @@ impl CanvasFrame {
                 .then_with(|| b.depth.partial_cmp(&a.depth).unwrap_or(std::cmp::Ordering::Equal))
         });
         self.roots = roots;
-        let slider_rects = crate::canvas_slider::slider_rects(world, &hierarchy);
-        let entities = hierarchy.canvas_entities(world, &self.roots);
-        self.fonts.resolve_nodes(world, &entities);
-        let text_inputs = crate::canvas_font::layout_text_inputs(world, &entities, inputs, &self.fonts);
+        hierarchy
+    }
+
+    pub(crate) fn solve_geometry(&mut self, world: &World, view: CanvasView, hierarchy: &CanvasHierarchy, scrollbars: &ScrollbarBindings, slider_rects: &HashMap<Entity, RectTransform>, text_inputs: &crate::canvas_font::LayoutTextInputs, preview: bool) -> Result<Vec<Entity>, ()> {
         for index in 0..self.roots.len() {
-            self.auto_layout.solve_root(world, &hierarchy, &mut self.roots[index], view.id, &self.fonts, &text_inputs, &slider_rects);
+            self.auto_layout.solve_root(world, hierarchy, &mut self.roots[index], view.id, &self.fonts, text_inputs, slider_rects, preview)?;
         }
-        let scrolls = ScrollBindings::collect(world, &hierarchy, self, &scrollbars.axes);
+        let scrolls = ScrollBindings::collect(world, hierarchy, self, &scrollbars.axes);
         self.fitted_scrolls.begin_frame(scrolls.fitted.keys().copied());
         for index in 0..self.roots.len() {
-            self.append_root(world, &hierarchy, view, index, &scrolls, scrollbars, &slider_rects);
+            self.append_root(world, hierarchy, view, index, &scrolls, scrollbars, slider_rects, preview);
         }
         self.fitted_scrolls.end_frame();
-        self.validate_control_bindings(world, view.id);
-        self.rebuild_text_links(world, text_inputs.markup, &text_inputs.overflow);
-        scrolls.legacy_owners
+        Ok(scrolls.legacy_owners)
     }
 
     fn report(&mut self, world: &World, view_id: u64, canvas: Entity, entity: Entity, authored: UiCanvas, reason: CanvasIssue) {
@@ -494,6 +596,20 @@ fn prepare_root(world: &World, hierarchy: &CanvasHierarchy, view: CanvasView, sc
     let viewport = view.viewport;
     let target_size = viewport.target_size;
     let mode = canvas.render_mode;
+    if view.id == crate::render_texture::AUX_CANVAS_VIEW {
+        match (mode, canvas.camera_binding) {
+            (CanvasRenderMode::WorldSpace, RuntimeCanvasCameraBinding::Unassigned) => {}
+            (CanvasRenderMode::WorldSpace | CanvasRenderMode::ScreenSpaceCamera, RuntimeCanvasCameraBinding::Entity { entity, .. })
+                if Some(entity) == view.presented_camera => {}
+            _ => return Ok(None),
+        }
+    } else if mode != CanvasRenderMode::ScreenSpaceOverlay
+        && let RuntimeCanvasCameraBinding::Entity { entity, .. } = canvas.camera_binding
+        && world.get::<me_render::CameraTargetTexture>(entity).is_some()
+        && view.world_preview.is_none() {
+        if crate::render_texture::auxiliary_presented(world, entity) { return Ok(None); }
+        return Err(CanvasIssue::CameraNotPresented);
+    }
     let mut owner = CanvasOwner::Overlay;
     let mut camera_order = usize::MAX;
     let (layout, local_rect, projection, depth) = if mode == CanvasRenderMode::ScreenSpaceOverlay {
@@ -588,9 +704,10 @@ pub(crate) fn rect_is_finite(rect: &RectTransform) -> bool {
 }
 
 
+#[derive(Default)]
 pub(crate) struct CanvasHierarchy {
     children: HashMap<Entity, Vec<Child>>,
-    active_preorder: Vec<Entity>,
+    pub(crate) active_preorder: Vec<Entity>,
     active: HashSet<Entity>,
 }
 
@@ -605,7 +722,7 @@ impl CanvasHierarchy {
 
     pub fn in_canvas(&self, world: &World, entity: Entity) -> bool { self.is_active(entity) && world.get::<UiCanvas>(entity).is_none() }
 
-    fn canvas_entities(&self, world: &World, roots: &[CanvasRoot]) -> Vec<Entity> {
+    pub(crate) fn canvas_entities(&self, world: &World, roots: &[CanvasRoot]) -> Vec<Entity> {
         let mut entities = Vec::new();
         let mut pending = Vec::new();
         for root in roots {
@@ -618,10 +735,12 @@ impl CanvasHierarchy {
         entities
     }
 
-    fn extract(world: &mut World) -> Self {
+    pub(crate) fn extract(world: &World) -> Self {
         let mut roots = Vec::new();
         let mut children: HashMap<Entity, Vec<_>> = HashMap::new();
-        for (entity, parent, sibling, ordinal) in world.query::<(Entity, Option<&ParentEntity>, Option<&SiblingIndex>, Option<&SiblingOrdinal>)>().iter(world) {
+        for node in world.iter_entities() {
+            let entity = node.id();
+            let (parent, sibling, ordinal) = (node.get::<ParentEntity>(), node.get::<SiblingIndex>(), node.get::<SiblingOrdinal>());
             let entry = (sibling_sort_key(entity, sibling, ordinal), entity);
             if let Some(parent) = parent && world.get_entity(parent.0).is_ok() {
                 children.entry(parent.0).or_default().push(entry);

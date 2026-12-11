@@ -21,6 +21,7 @@ pub(crate) const MAGENTA: [f32; 4] = hex(0xFF7A9C);
 pub(crate) struct ControllerDocuments {
     pub active: Option<ControllerRef>,
     pub blend: blend::Sidebar,
+    pub graph: crate::animator_sub_state_machine::Session,
     docs: HashMap<AssetGuid, tl::History<AnimatorController>>,
     pub drag_before: Option<AnimatorController>,
     asset_revision: Option<u64>,
@@ -37,6 +38,7 @@ pub(crate) fn sync_controller(state: &mut EditorState, app: &App) {
         .and_then(|player| match &player.driver { AnimationDriver2D::Animator(reference) => Some(reference.clone()), _ => None });
     let switched = state.animator2d.active != reference;
     if !switched && state.animator2d.asset_revision == Some(state.asset_index_revision) { return; }
+    if switched { crate::animator_sub_state_machine::save_view(state); }
     state.animator2d.active = reference;
     state.animator2d.asset_revision = Some(state.asset_index_revision);
     state.animator2d.missing = false;
@@ -44,6 +46,7 @@ pub(crate) fn sync_controller(state: &mut EditorState, app: &App) {
         blend::reset(state);
         state.tools.anim_selected = AnimatorSelection::None;
         state.tools.anim_pending_src = None;
+        crate::animator_sub_state_machine::restore_controller_view(state);
     }
     let Some(reference) = state.animator2d.active.clone() else { return };
     let load = || -> Result<tl::History<AnimatorController>, String> {
@@ -59,11 +62,16 @@ pub(crate) fn sync_controller(state: &mut EditorState, app: &App) {
                 && serialize(&prior.value).is_ok_and(|current| current == prior.saved))
             {
                 if state.animator2d.docs.contains_key(&reference.guid) { blend::reset(state); }
+                if let Some(graph) = &doc.value.sub_state_machine_2d {
+                    let mark = state.animator2d.graph.watermark.entry(reference.guid).or_insert(graph.next_id);
+                    *mark = (*mark).max(graph.next_id);
+                }
                 state.animator2d.docs.insert(reference.guid, doc);
             }
         }
         Err(error) => { state.animator2d.missing = true; state.log("WARN", format!("Animation 2D: {error}")); }
     }
+    crate::animator_sub_state_machine::sync_selection(state, app);
 }
 
 pub(crate) fn controller<'a>(state: &'a EditorState, app: &'a App) -> Option<&'a AnimatorController> {
@@ -74,13 +82,23 @@ pub(crate) fn controller<'a>(state: &'a EditorState, app: &'a App) -> Option<&'a
 
 pub(crate) fn live_controller(state: &EditorState, app: &App, authored: &AnimatorController) -> Option<AnimatorController> {
     let runtime = app.world.get_resource::<me_scene::animation_2d::AnimationRuntime2D>()?;
-    let frame = runtime.frame(state.inspected_entity()?)?;
+    let entity = state.inspected_entity()?;
+    let fixed = runtime.animator_fixed_frame(entity);
     let mut live = authored.clone();
+    if live.sub_state_machine_2d.is_some() {
+        let fixed = fixed?;
+        live.current_state.clone_from(&fixed.state);
+        live.active_transition = fixed.transition.active.map(|blend| (blend.transition_index, blend.weight as f32));
+        live.state_time = fixed.state_time as f32;
+        live.normalized_time = fixed.normalized_time;
+        return Some(live);
+    }
+    let frame = runtime.frame(entity)?;
     live.current_state.clone_from(frame.state.as_ref()?);
     live.active_transition = None;
     live.state_time = 0.0;
     live.normalized_time = 0.0;
-    if let Some(fixed) = runtime.animator_fixed_frame(state.inspected_entity()?) {
+    if let Some(fixed) = fixed {
         live.state_time = fixed.state_time as f32;
         live.normalized_time = fixed.normalized_time;
     } else if let Some((tick, clip)) = frame.tick.zip(live.states.iter().find(|node| node.name == live.current_state)
@@ -105,8 +123,9 @@ pub(crate) fn edit_controller<R>(state: &mut EditorState, app: &mut App, edit: i
         let before = doc.value.clone();
         let out = edit(state, &mut doc.value);
         if before.parameters != doc.value.parameters
-            && let Some(node) = before.states.iter().find(|node| node.blend_tree_1d.as_ref().is_some_and(|tree| {
-                blend::valid_float(&before.parameters, &tree.parameter) && !blend::valid_float(&doc.value.parameters, &tree.parameter)
+            && let Some(node) = before.states.iter().find(|node| before.parameters.iter().any(|parameter| {
+                blend::directional::references_parameter(node, &parameter.name)
+                    && blend::valid_float(&before.parameters, &parameter.name) && !blend::valid_float(&doc.value.parameters, &parameter.name)
             }))
         {
             blend::parameter_error(state, &node.name);
@@ -134,7 +153,7 @@ pub(crate) fn set_motion(state: &mut EditorState, value: Option<ClipRef>) {
     let AnimatorSelection::State(index) = state.tools.anim_selected else { return };
     let Some(doc) = state.animator2d.active.as_ref().and_then(|r| state.animator2d.docs.get_mut(&r.guid)) else { return };
     let before = doc.value.clone();
-    if let Some(node) = doc.value.states.get_mut(index) && node.blend_tree_1d.is_none() && state.animator2d.blend.draft.is_none() && node.motion_2d != value {
+    if let Some(node) = doc.value.states.get_mut(index) && node.blend_tree_1d.is_none() && node.blend_tree_2d_directional.is_none() && state.animator2d.blend.draft.is_none() && node.motion_2d != value {
         node.motion_2d = value;
         doc.checkpoint(before);
     }
@@ -179,9 +198,13 @@ pub(crate) fn key(code: winit::keyboard::KeyCode, ctrl: bool, state: &mut Editor
                     _ => None,
                 };
                 doc.step(code == KeyY);
+                if let Some(graph) = &mut doc.value.sub_state_machine_2d && let Some(mark) = state.animator2d.active.as_ref().and_then(|reference| state.animator2d.graph.watermark.get(&reference.guid)) {
+                    graph.next_id = graph.next_id.max(*mark);
+                }
                 state.tools.anim_selected = selected.as_ref().and_then(|name| doc.value.states.iter().position(|node| &node.name == name))
                     .map_or(AnimatorSelection::None, AnimatorSelection::State);
             }
+            crate::animator_sub_state_machine::after_history(state, app, code == KeyY);
         },
         (KeyS, true) => { save_controller(state); }
         (Delete | Backspace, _) => { crate::tool_actions::handle_tool_command("AnimDelStateBtn", state, app); }

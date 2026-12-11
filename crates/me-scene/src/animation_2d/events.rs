@@ -13,6 +13,7 @@ use std::{collections::HashSet, fmt};
 pub(super) struct PendingAnimationEvents2D {
     markers: Vec<PendingEvent>,
     capped: Vec<(Entity, AssetGuid)>,
+    scene: Option<HashSet<Entity>>,
 }
 
 struct PendingEvent {
@@ -27,6 +28,10 @@ struct PendingEvent {
 }
 
 impl PendingAnimationEvents2D {
+    pub fn for_scene(scene: HashSet<Entity>) -> Self { Self { scene: Some(scene), ..Self::default() } }
+
+    pub fn includes(&self, entity: Entity) -> bool { self.scene.as_ref().is_none_or(|scene| scene.contains(&entity)) }
+
     pub fn player<'a>(&'a mut self, player: Entity, world: &'a World) -> PlayerSweep<'a> {
         PlayerSweep { player, world, remaining: MAX_EVENTS_PER_STEP_PER_PLAYER, queue: self }
     }
@@ -100,6 +105,14 @@ pub(super) struct EventTrace {
     capped: HashSet<(Entity, AssetGuid)>,
 }
 
+impl EventTrace {
+    pub fn remove_scene(&mut self, entities: &HashSet<Entity>) {
+        self.delivered.retain(|event| !entities.contains(&event.player));
+        self.faults.retain(|fault| !entities.contains(&fault.player));
+        self.capped.retain(|(entity, _)| !entities.contains(entity));
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct AnimationEventDelivery2D {
     pub sequence: u64,
@@ -110,6 +123,7 @@ pub struct AnimationEventDelivery2D {
     pub state: Option<String>,
     pub clip: AssetGuid,
     pub marker_index: usize,
+    pub committed_script_slots: Vec<u32>,
     pub marker: AnimationEventMarker2D,
 }
 
@@ -178,7 +192,8 @@ fn dispatch_event(world: &mut World, step: u64, event: PendingEvent) {
     trace.summary.dispatched += 1;
     let seq = trace.summary.dispatched;
     trace.delivered.push(AnimationEventDelivery2D { sequence: seq, step, player: event.player, player_id, target_id,
-        state: event.state.clone(), clip: event.clip, marker_index: event.idx, marker: marker.clone() });
+        state: event.state.clone(), clip: event.clip, marker_index: event.idx, marker: marker.clone(),
+        committed_script_slots: receipt.slots.iter().filter_map(|slot| matches!(slot.outcome, ScriptAnimationEventSlotOutcome::Committed { .. }).then_some(slot.slot_id)).collect() });
     let mut commits = 0;
     let mut rollbacks = 0;
     for slot in receipt.slots {

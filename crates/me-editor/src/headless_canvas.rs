@@ -20,6 +20,10 @@ mod animated_tiles;
 mod atlas;
 #[path = "headless_anim2d.rs"]
 pub(crate) mod anim2d;
+#[path = "headless_anim2d_blend.rs"]
+pub(crate) mod anim2d_blend;
+#[path = "headless_ik_2d.rs"]
+mod ik_2d;
 #[path = "headless_skinning_2d.rs"]
 mod skinning_2d;
 #[path = "headless_skinning_2d/swap.rs"]
@@ -36,6 +40,8 @@ pub(crate) use content_fit::set_narrow_inspector;
 #[path = "headless_rigidbody_2d_interpolation/author.rs"]
 mod rigidbody_2d_interpolation_author;
 mod image_fill;
+#[path = "headless_canvas_pixel_snap.rs"]
+pub(crate) mod pixel_snap;
 mod image_alpha_hit_authoring;
 pub(crate) use image_alpha_hit_authoring::verify as verify_canvas_image_alpha_hit_authoring;
 mod inline_sprite_game;
@@ -47,11 +53,16 @@ mod scrollbar_authoring;
 pub(crate) use scrollbar_authoring::verify as verify_scrollbar_authoring;
 #[path = "headless_canvas_controls.rs"]
 mod controls;
+pub(crate) use controls::verify as verify_mask_scroll_input;
+pub(crate) use content_fit::verify as verify_content_fit;
 #[path = "headless_canvas_standard_controls.rs"]
 mod standard_controls;
 mod narrow;
 mod sprite_swap;
 mod focus_nav;
+mod drag_drop;
+mod event_trigger;
+mod sibling_order;
 mod legacy_composite;
 mod modes;
 mod physics;
@@ -67,6 +78,15 @@ const TEXT: &str = "Status_CounterText";
 const CRATE: &str = "Sprite_Crate";
 
 pub(crate) fn run_if_requested(args: &[String]) -> bool {
+    if args.iter().any(|arg| arg == "--verify-canvas-raycast-all") {
+        me_ui_bridge::verify_canvas_raycast_all(2, crate::game_input::layout_game_canvas, |_, _, _, _| {});
+        println!("Editor Play CRA-01..10 passed");
+        return true;
+    }
+    if raw_image::dispatch(args) { return true; }
+    if event_trigger::dispatch(args) { return true; }
+    if sibling_order::dispatch(args) { return true; }
+    if drag_drop::dispatch(args) { return true; }
     if skinning_2d_swap::dispatch(args) { return true; }
     if let Some(index) = args.iter().position(|arg| arg == scrollbar_authoring::FLAG) {
         let result = (|| -> VerifyResult {
@@ -93,6 +113,7 @@ pub(crate) fn run_if_requested(args: &[String]) -> bool {
         }
         return true;
     }
+    if ik_2d::run_if_requested(args) { return true; }
     if skinning_2d::run_if_requested(args) { return true; }
     if let Some(index) = args.iter().position(|arg| arg == "--verify-canvas-group") { return canvas_group::run(args, index); }
     if let Some(index) = args.iter().position(|arg| arg == "--verify-canvas-image-fill") { return image_fill::run(args, index); }
@@ -219,6 +240,8 @@ pub(crate) fn run_if_requested(args: &[String]) -> bool {
     verify(Path::new(output)).expect("Canvas editor verification");
     true
 }
+
+mod raw_image;
 
 fn verify(output: &Path) -> Result<(), Box<dyn std::error::Error>> {
     let root = std::env::current_dir()?;
@@ -536,7 +559,7 @@ fn pixel_count(image: &image::RgbaImage, rect: UiRect, predicate: impl Fn([u8; 4
 pub(crate) struct Verification {
     pub(crate) app: App,
     pub(crate) state: EditorState,
-    controls: EditorInputController,
+    pub(crate) controls: EditorInputController,
     compositor: EditorCompositor,
     gpu: Arc<GpuDevice>,
     target: OffscreenCaptureTarget,
@@ -578,7 +601,8 @@ impl Verification {
 
     fn build_tree(&mut self) -> UiTree {
         let [w, h] = self.dimensions;
-        workspace::build_editor_ui_tree(&crate::theme_ext::build_ide_theme(), &mut self.app, &self.state, w as f32, h as f32)
+        let theme = crate::theme_ext::build_ide_theme();
+        workspace::layout_inspector_focus(&mut self.app, &mut self.state, |app, state| workspace::build_editor_ui_tree(&theme, app, state, w as f32, h as f32))
     }
 
     fn click(&mut self, id: &str) {
@@ -593,12 +617,12 @@ impl Verification {
         self.pointer(position, ElementState::Released);
     }
 
-    fn move_cursor(&mut self, position: [f32; 2]) {
+    pub(crate) fn move_cursor(&mut self, position: [f32; 2]) {
         let tree = self.tree();
         self.controls.handle_cursor_moved(position[0], position[1], Some(&tree), &mut self.state, &mut self.app);
     }
 
-    fn pointer(&mut self, position: [f32; 2], action: ElementState) {
+    pub(crate) fn pointer(&mut self, position: [f32; 2], action: ElementState) {
         self.move_cursor(position);
         let tree = self.tree();
         self.controls.handle_mouse_button(MouseButton::Left, action, &tree, &mut self.state, &mut self.app, Some(&mut self.compositor.scene_renderer));
@@ -661,7 +685,7 @@ impl Verification {
         self.capture_tree(&tree, None, path)
     }
 
-    fn capture_tree(&mut self, tree: &UiTree, output: Option<(&OffscreenCaptureTarget, [u32; 2])>, path: &Path) -> Result<image::RgbaImage, Box<dyn std::error::Error>> {
+    pub(crate) fn capture_tree(&mut self, tree: &UiTree, output: Option<(&OffscreenCaptureTarget, [u32; 2])>, path: &Path) -> Result<image::RgbaImage, Box<dyn std::error::Error>> {
         let (target, size) = output.unwrap_or((&self.target, self.dimensions));
         let paint = self.compositor.collect_ui_paint(tree);
         let (scene, preview, game) = self.compositor.prepare_views(&mut self.app, &mut self.state, &paint);
@@ -681,7 +705,7 @@ impl Verification {
 #[ignore = "targeted SS-04 offscreen Inspector replay"]
 fn canvas_sprite_swap_inspector_offscreen() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let output = root.join("tmp/docs-artifacts/task_2db4d08c").join(me_project::unique_id().unwrap());
+    let output = root.join("tmp/docs-artifacts/task_d69695c6").join(me_project::unique_id().unwrap());
     std::thread::Builder::new().stack_size(8 * 1024 * 1024).spawn(move || sprite_swap::verify(&output).expect("SS-04 Inspector replay")).unwrap().join().unwrap();
 }
 

@@ -24,7 +24,7 @@ mod urp;
 mod capture;
 pub use capture::CaptureStats;
 
-struct BloomMipPyramid {
+pub(crate) struct BloomMipPyramid {
     base_size: (u32, u32),
     _textures: Vec<wgpu::Texture>,
     views: Vec<wgpu::TextureView>,
@@ -51,7 +51,8 @@ pub struct SceneRenderer {
     skin_meshes: skinning::SkinMeshes,
     skin_palette: SkinPaletteBuffer,
     pool: TransientTexturePool,
-    bloom_pyramid: Option<BloomMipPyramid>,
+    pub(crate) bloom_pyramid: Option<BloomMipPyramid>,
+    pub(crate) render_textures: crate::render_texture::RenderTexturePool,
 }
 
 impl SceneRenderer {
@@ -124,6 +125,7 @@ impl SceneRenderer {
             skin_palette,
             pool: TransientTexturePool::new(),
             bloom_pyramid: None,
+            render_textures: Default::default(),
         };
         // Android 2D scenes can run on GLES adapters with limited 3D pipeline capabilities.
         if !cfg!(target_os = "android") { renderer.shared_pipelines(); }
@@ -224,6 +226,8 @@ impl SceneRenderer {
         self.invalidate_frame_debug_resources();
         self.textures.upload_default_studio_environment(&self.gpu);
     }
+
+    pub fn cpu_mesh(&self, mesh_id: u32) -> Option<&crate::gizmo::PickMeshData> { self.pick_meshes.get(mesh_id as usize) }
 
     pub fn upload_mesh(&mut self, mesh: &CookedMesh) -> Option<u32> {
         let next = self.meshes.len();

@@ -1,4 +1,16 @@
 use super::{App, EditorInputController, EditorState};
+use crate::state::WindowAction;
+
+pub(super) fn title_action(state: &mut EditorState, name: &str, double: bool) -> bool {
+    state.window_action = Some(match name {
+        "WinMinBtn" => WindowAction::Minimize,
+        "WinMaxBtn" => WindowAction::ToggleMaximize,
+        "WinCloseBtn" => WindowAction::Close,
+        "TitleDragArea" => if double { WindowAction::ToggleMaximize } else { WindowAction::Drag },
+        _ => return false,
+    });
+    true
+}
 
 impl EditorInputController {
     pub(super) fn move_rect_drag(&mut self, mut drag: crate::rect_tool::RectDrag, cursor: [f32; 2], tree: Option<&me_ui::UiTree>, state: &EditorState, app: &mut App) {
@@ -71,14 +83,23 @@ impl EditorInputController {
     }
 
     pub(crate) fn handle_window_focus_lost(&mut self, state: &mut EditorState, app: &mut App) {
+        crate::scene_ik2d_overlay::finish(state, app, false);
+        state.ik2d_hover = None;
+        self.cancel_ik_inspector(state, app);
+        crate::state::audio::overlay::gizmos::finish(state, app, false);
+        crate::state::audio::overlay::gizmos::pointer_left(state);
+        state.input_actions.focus_lost();
         state.mixer.finish_drag(true, app, state.is_playing);
+        state.mixer.clear_insert_drafts();
         crate::canvas_layout_actions::aspect::cancel_ratio(state);
         crate::inspector_canvas_control_actions::cancel_softness_draft(state);
         if crate::canvas_layout_actions::aspect::picked(state) { state.close_menus(); }
         crate::polygon_vertices::blur(state);
+        crate::inspector_panel::line_renderer_2d::scene::blur(state);
         crate::inspector_camera_stack_2d::cancel(state);
         crate::inspector_virtual_camera_2d::reset(state);
         if crate::inspector_panel::trail::blur(state, app) { self.active_drag = None; }
+        crate::inspector_image_fill::gradient::cancel(state);
         if crate::inspector_graphic_effects::cancel(state) { self.active_drag = None; }
         crate::inspector_components::physics_3d::joint_tool::finish(state, app, false);
         crate::inspector_panel::prefab::apply::blur(state);
@@ -100,7 +121,7 @@ impl EditorInputController {
         crate::particle_preview::input::window_blur(&mut state.particle_preview);
         state.tile_brush.cancel("Window lost focus");
         self.cancel_scene_handles(state, app);
-        if crate::inspector_camera_follow_2d::picker::is_open(state) || crate::sprite_importer::normal_map::picker_open(state) { state.close_menus(); }
+        if crate::render_texture_actions::is_open(state) || crate::inspector_camera_follow_2d::picker::is_open(state) || crate::sprite_importer::normal_map::picker_open(state) { state.close_menus(); }
         self.tile_brush_pointer_left(state);
         self.cancel_sprite_asset_drag(state);
         self.cancel_sprite_preview_drag(state);
@@ -116,7 +137,10 @@ impl EditorInputController {
     }
 
     pub(crate) fn handle_window_cursor_left(&mut self, state: &mut EditorState, app: &mut App) {
+        state.ik2d_hover = None;
+        crate::state::audio::overlay::gizmos::pointer_left(state);
         crate::polygon_vertices::blur(state);
+        crate::inspector_panel::line_renderer_2d::scene::blur(state);
         crate::inspector_camera_stack_2d::cancel(state);
         crate::inspector_virtual_camera_2d::reset(state);
         if crate::inspector_panel::trail::dragging(state) || matches!(state.color_target, Some(crate::state::ColorTarget::Trail(_)))

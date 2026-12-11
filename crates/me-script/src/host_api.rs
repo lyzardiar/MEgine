@@ -1,5 +1,6 @@
 use crate::{CanvasControlCommand, CanvasGroupState, CanvasGroupWrite, CanvasValueChange, ScriptImageFillPatch, ScriptImageFillState};
-use crate::runtime_api::{ScriptBodyMotion2D, ScriptFixedJoint2D, ScriptHingeJoint2D, ScriptRuntimeCommand};
+use crate::runtime_api::{ScriptBodyMassProperties2D, ScriptBodyMotion2D, ScriptFixedJoint2D, ScriptHingeJoint2D, ScriptRuntimeCommand};
+
 use crate::{ScriptPhysicsEvent3D, ScriptPhysicsEventCursor3D, ScriptRayHit3D, ScriptRayQuery3D, ScriptFixedJoint3D, ScriptHingeJoint3D};
 use me_ecs::{Entity, World};
 #[cfg(not(target_arch = "wasm32"))]
@@ -13,13 +14,17 @@ use std::{cell::Cell, rc::Rc};
 #[cfg(not(target_arch = "wasm32"))]
 mod dispatch;
 mod staging;
+mod particle_emit;
 #[cfg(not(target_arch = "wasm32"))]
 mod actions;
 pub(crate) use staging::{CommitOutcome, HostBridge, Invocation, ScriptTime};
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod reload;
 #[cfg(not(target_arch = "wasm32"))]
-use staging::{Snapshot, StagedOp};
+use staging::Snapshot;
+#[cfg(target_arch = "wasm32")]
+pub(crate) use staging::Snapshot as NavigationSnapshot;
+pub(crate) use staging::StagedOp;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use dispatch::{canvas_target, finite_vector, parse_target};
 
@@ -28,6 +33,18 @@ pub(crate) mod web_dispatch;
 
 pub(crate) const MAX_TEXT_BYTES: usize = 16 * 1024;
 pub(crate) const LOGS_PER_FRAME: usize = 64;
+
+fn point_velocity_space(op: &str) -> Option<bool> {
+    match op {
+        "getBodyPointVelocity2D" => Some(false),
+        "getBodyRelativePointVelocity2D" => Some(true),
+        _ => None,
+    }
+}
+
+fn point_velocity(scope: &crate::physics_3d::RaycastScope, entity: Entity, point: [f32; 2], local: bool) -> Option<[f32; 2]> {
+    scope.read(|world, adapter| adapter.get_body_point_velocity_2d(world, entity, point, local)).flatten()
+}
 
 #[cfg(not(target_arch = "wasm32"))]
 mod bridge;
@@ -40,6 +57,12 @@ pub(crate) use bridge::context_object;
 /// Setters are infallible and ignore a missing component.
 /// Callers validate all operations before setters run.
 pub trait ScriptHostAdapter {
+    fn check_particle_emit_2d(&self, _world: &World, _target: Entity, _staged: usize) -> Result<me_vfx::ParticleScriptEmitTarget2D, me_vfx::ParticleScriptEmitResult2D> {
+        Err(me_vfx::ParticleScriptEmitResult2D::Unavailable)
+    }
+    fn commit_particle_emit_2d(&self, _world: &mut World, _entity: Entity, _target: me_vfx::ParticleScriptEmitTarget2D, _count: u32) {}
+    fn entity_deactivated(&self, _world: &mut World, _entity: Entity) {}
+
     #[cfg(not(target_arch = "wasm32"))]
     fn resolve_audio_group(&self, _world: &World, _key: &str) -> Option<ScriptAudioGroup> { None }
     #[cfg(not(target_arch = "wasm32"))]
@@ -56,12 +79,17 @@ pub trait ScriptHostAdapter {
 
     fn entity_name<'w>(&self, _world: &'w World, _entity: Entity) -> Option<&'w str> { None }
     fn entity_stable_id(&self, _world: &World, _entity: Entity) -> Option<u64> { None }
+    fn is_canvas(&self, _world: &World, _entity: Entity) -> bool { false }
     fn get_text<'w>(&self, _world: &'w World, _entity: Entity) -> Option<&'w str> { None }
     fn get_sprite_order(&self, _world: &World, _entity: Entity) -> Option<i32> { None }
     fn get_sprite_color(&self, _world: &World, _entity: Entity) -> Option<[f32; 4]> { None }
     fn get_slider_value(&self, _world: &World, _entity: Entity) -> Option<f32> { None }
     fn get_toggle_on(&self, _world: &World, _entity: Entity) -> Option<bool> { None }
     fn get_dropdown_value(&self, _world: &World, _entity: Entity) -> Option<i32> { None }
+    fn get_drag_source(&self, _world: &World, _entity: Entity) -> Option<crate::ScriptDragSourceState> { None }
+    fn get_drop_zone(&self, _world: &World, _entity: Entity) -> Option<crate::ScriptDropZoneState> { None }
+    /// Applies a staged write after the event is accepted. Returns whether component state changed.
+    fn apply_canvas_drag(&self, _world: &mut World, _entity: Entity, _write: crate::ScriptCanvasDragWrite) -> bool { false }
     fn get_canvas_group(&self, _world: &World, _entity: Entity) -> Option<CanvasGroupState> { None }
     fn get_image_fill(&self, _world: &World, _entity: Entity) -> Option<ScriptImageFillState> { None }
 
@@ -71,16 +99,33 @@ pub trait ScriptHostAdapter {
     /// Edit an attached group, returning whether it changed. None means no group exists.
     fn apply_canvas_group(&self, _world: &mut World, _entity: Entity, _write: CanvasGroupWrite) -> Option<bool> { None }
 
+    fn supports_localization(&self, _world: &World, _entity: Entity) -> bool { false }
+    fn localization_enabled(&self, _world: &World, _entity: Entity) -> bool { false }
+    fn apply_localized_text(&self, _world: &mut World, _entity: Entity, _write: crate::localization_api::BindingWrite) -> bool { false }
     fn set_text(&self, _world: &mut World, _entity: Entity, _text: String) {}
     fn set_sprite_order(&self, _world: &mut World, _entity: Entity, _order: i32) {}
     fn set_sprite_color(&self, _world: &mut World, _entity: Entity, _rgba: [f32; 4]) {}
 
     fn get_body_motion_2d(&self, _world: &World, _entity: Entity) -> Option<ScriptBodyMotion2D> { None }
+    fn get_body_mass_properties_2d(&self, _world: &World, _entity: Entity) -> Option<ScriptBodyMassProperties2D> { None }
+    fn get_body_point_velocity_2d(&self, _world: &World, _entity: Entity, _point: [f32; 2], _local: bool) -> Option<[f32; 2]> { None }
     fn box_cast_2d(&self, _world: &World, _query: crate::ScriptBoxCastQuery2D) -> Option<crate::ScriptBoxCastHit2D> { None }
+    fn overlap_capsule_2d(&self, _world: &World, _query: crate::ScriptCapsuleOverlapQuery2D) -> Vec<crate::ScriptCapsuleOverlapHit2D> { Vec::new() }
+    fn get_contacts_2d(&self, _world: &World, _entity: Entity, _query: crate::ScriptContactQuery2D) -> Vec<crate::ScriptContactPoint2D> { Vec::new() }
+    fn capsule_cast_2d(&self, _world: &World, _query: crate::ScriptCapsuleCastQuery2D) -> Option<crate::ScriptCapsuleCastHit2D> { None }
+    fn collider_distance_ref_2d(&self, _world: &World, _entity: Entity) -> Option<crate::ScriptColliderDistanceRef2D> { None }
+    fn collider_distance_2d(&self, _world: &World, _a: &crate::ScriptColliderDistanceRef2D, _b: &crate::ScriptColliderDistanceRef2D) -> crate::ScriptColliderDistance2D { Default::default() }
+    fn overlap_point_2d(&self, _world: &World, _query: crate::ScriptOverlapPointQuery2D) -> Vec<Entity> { Vec::new() }
+    fn get_collider_ref_2d(&self, _world: &World, _entity: Entity) -> Option<String> { None }
+    fn ignore_collision_2d(&self, _world: &World, _a: &str, _b: &str, _ignore: bool) -> bool { false }
     fn get_fixed_joint_2d(&self, _world: &World, _entity: Entity) -> Option<ScriptFixedJoint2D> { None }
     fn get_hinge_joint_2d(&self, _world: &World, _entity: Entity) -> Option<ScriptHingeJoint2D> { None }
     fn get_fixed_joint_3d(&self, _world: &World, _entity: Entity) -> Option<ScriptFixedJoint3D> { None }
     fn get_hinge_joint_3d(&self, _world: &World, _entity: Entity) -> Option<ScriptHingeJoint3D> { None }
+    fn navigation_mesh(&self, _world: &World) -> Option<std::sync::Arc<me_nav::NavMesh3D>> { None }
+    fn navigation_agent(&self, _world: &World, _entity: Entity) -> Option<crate::ScriptAgentStatus3D> { None }
+    fn prepare_navigation_3d(&self, _world: &mut World, _project: &std::path::Path, _editor: bool) {}
+    fn teardown_navigation_3d(&self, _world: &mut World) {}
     fn apply_runtime_command(&self, _world: &mut World, _entity: Entity, _command: ScriptRuntimeCommand) {}
     /// Refresh registrations for F0 queries before initial script callbacks.
     fn prepare_physics_3d(&self, _world: &mut World) {}
@@ -95,6 +140,13 @@ pub trait ScriptHostAdapter {
     /// Replacing options also refreshes the selection and caption silently and returns no changes.
     /// The script host queues notifications after commit; this method must never dispatch callbacks.
     fn apply_canvas_control(&self, _world: &mut World, _entity: Entity, _command: CanvasControlCommand) -> Vec<CanvasValueChange> { Vec::new() }
+
+    fn virtual_list_count(&self, _world: &World, _list: Entity) -> Option<usize> { None }
+    fn virtual_list_keys(&self, _world: &World, _list: Entity) -> Option<std::collections::HashSet<String>> { None }
+    fn virtual_row_identity(&self, _world: &World, _target: Entity) -> Option<crate::virtual_list_api::ScriptVirtualRowIdentity> { None }
+    fn find_virtual_row_child(&self, _world: &World, _row: Entity, _name: &str) -> Option<Entity> { None }
+    fn apply_virtual_list(&self, _world: &mut World, _list: Entity, _command: crate::virtual_list_api::VirtualListCommand) -> bool { false }
+    fn virtual_row_password_mask(&self, _world: &World, _control: Entity, _text: &str) -> Option<String> { None }
 }
 
 #[derive(Default)]
@@ -112,6 +164,9 @@ pub(crate) fn entity_object<'js>(ctx: &Ctx<'js>, entity: Entity) -> rquickjs::Re
     let object = Object::new(ctx.clone())?;
     object.prop("lo", Property::from(f64::from(bits as u32)).enumerable())?;
     object.prop("hi", Property::from(f64::from((bits >> 32) as u32)).enumerable())?;
+    if let Some(world) = crate::physics_3d::SCRIPT_ENTITY_WORLD.get() {
+        object.prop("__meWorld", Property::from(world.to_string()))?;
+    }
     Ok(object)
 }
 

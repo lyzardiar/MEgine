@@ -1,19 +1,31 @@
 //! Scene-only collision outlines based on the effective Rapier geometry.
 
-use super::{SENSOR, SOLID};
+use super::{SENSOR, SOLID, surface_effector};
 use crate::state::EditorState;
 use me_app::App;
 use me_base::{Mat4, Vec2, Vec3};
-use me_ecs::{Entity, LocalTransform, WorldTransform};
-use me_physics::{AreaDirectionalForce2D, Collider2D, ColliderShape2D, PhysicsWorld2D, effective_collider_2d};
-use me_ui::{UiNodeId, UiStyle, UiTree, WidgetKind};
+use me_ecs::{Entity, LocalTransform, WorldTransform, bevy_ecs};
+use me_physics::{AreaDirectionalForce2D, Collider2D, ColliderShape2D, OneWayPlatform2D, PhysicsWorld2D, effective_collider_2d, effective_one_way_normal_2d};
+use me_ui::{FontKind, UiNodeId, UiStyle, UiTree, WidgetKind};
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
+
+pub(crate) const SURFACE_ARROW: &str = "scene_view::surface_effector_arrow";
+pub(crate) const SURFACE_LABEL: &str = "scene_view::surface_effector_speed";
+pub(crate) const ONE_WAY_ARROW: &str = "scene_view::one_way_platform_arrow";
+
+#[derive(me_ecs::Resource)]
+pub(crate) struct SuppressSurfaceEffectorPreview;
+const SURFACE_CYAN: [f32; 4] = [0.26, 0.93, 1.0, 1.0];
+const ONE_WAY_TEAL: [f32; 4] = [0.27, 0.80, 0.65, 1.0];
 
 const AREA_ARROW: &str = "scene_view::area_force_arrow";
 
 #[cfg(test)]
 #[path = "wireframe_area_tests.rs"]
 mod area_tests;
+#[cfg(test)]
+#[path = "surface_effector_tests.rs"]
+mod surface_tests;
 
 pub(crate) fn draw(tree: &mut UiTree, parent: UiNodeId, app: &mut App, state: &EditorState, [w, h]: [f32; 2], suppressed: &std::collections::HashSet<Entity>) {
     if !state.scene_is_2d || w <= 0.0 || h <= 0.0 { return; }
@@ -25,13 +37,15 @@ pub(crate) fn draw(tree: &mut UiTree, parent: UiNodeId, app: &mut App, state: &E
     let mut query = app.world.query::<(Entity, &Collider2D, &LocalTransform, &WorldTransform)>();
     let mut outlines = Vec::new();
     let mut arrow = None;
+    let mut one_way = None;
     for (entity, collider, local, world) in query.iter(&app.world) {
         if suppressed.contains(&entity) { continue; }
         let selected = state.selected == Some(entity);
         if !collider.enabled || (!selected && !state.show_gizmos) || state.hidden_entities.contains(&entity.to_bits())
             || !EditorState::is_entity_active(app, entity) { continue; }
         let force = if selected && state.show_gizmos && collider.is_sensor { app.world.get::<AreaDirectionalForce2D>(entity) } else { None };
-        let author_outline = matches!(collider.shape, ColliderShape2D::Polygon { .. }) && crate::polygon_vertices::shows_author_outline(state, entity);
+        let open = matches!(collider.shape, ColliderShape2D::Edge { .. });
+        let author_outline = (open || matches!(collider.shape, ColliderShape2D::Polygon { .. })) && crate::polygon_vertices::shows_author_outline(state, entity, open);
         if author_outline && force.is_none() { continue; }
         // In Play, frame scripts can edit the ECS transform before the next physics commit.
         let effective = if state.is_playing {
@@ -49,18 +63,23 @@ pub(crate) fn draw(tree: &mut UiTree, parent: UiNodeId, app: &mut App, state: &E
                 arrow = Some((origin, unit, ready));
             }
         }
+        if selected && state.show_gizmos && !collider.is_sensor
+            && let Some(platform) = app.world.get::<OneWayPlatform2D>(entity) {
+            let direction = effective_one_way_normal_2d(platform, local, world);
+            one_way = projected_direction(matrix, viewport, effective.center, z, direction).map(|(origin, unit)| (origin, unit, platform.sanitized()));
+        }
         if author_outline { continue; }
         let points = boundary(effective.shape).into_iter().map(|point| {
             let position = effective.center + Vec2::from_angle(effective.angle).rotate(point);
             project(matrix, viewport, position, z)
         }).collect::<Option<Vec<_>>>();
-        if let Some(points) = points { outlines.push((selected, entity, collider.is_sensor, points)); }
+        if let Some(points) = points { outlines.push((selected, entity, collider.is_sensor, open, points)); }
     }
     outlines.sort_unstable_by_key(|(selected, entity, ..)| (*selected, entity.to_bits()));
-    for (selected, _, sensor, points) in outlines {
+    for (selected, _, sensor, open, points) in outlines {
         let line = Outline { parent, viewport, width: if selected { 2.0 } else { 1.0 }, color: if sensor { SENSOR } else { SOLID }, dashed: sensor, name: "scene_view::physics_outline", hit_test_transparent: false };
         let mut travelled = 0.0;
-        for (&start, &end) in points.iter().zip(points.iter().cycle().skip(1)) {
+        for (&start, &end) in crate::polygon_vertices::topology_pairs(&points, open) {
             line.draw(tree, start, end, travelled);
             travelled += start.distance(end);
         }
@@ -74,6 +93,64 @@ pub(crate) fn draw(tree: &mut UiTree, parent: UiNodeId, app: &mut App, state: &E
             line.draw(tree, tip, tip - Vec2::from_angle(angle).rotate(unit) * 7.0, 0.0);
         }
     }
+    if let Some((origin, unit, platform)) = one_way {
+        let color = if platform.enabled { ONE_WAY_TEAL } else { crate::theme_ext::pk::MUTED };
+        let line = Outline { parent, viewport, width: 1.5, color, dashed: !platform.enabled, name: ONE_WAY_ARROW, hit_test_transparent: true };
+        draw_arrow(tree, &line, origin, unit, 25.0);
+        let half_arc = platform.surface_arc_deg.to_radians() * 0.5;
+        let arc = Outline { color: [color[0], color[1], color[2], 0.5], dashed: true, ..line };
+        let mut travelled = 0.0;
+        for i in 0..12 {
+            let point = |i: usize| origin + Vec2::from_angle(-half_arc + 2.0 * half_arc * i as f32 / 12.0).rotate(unit) * 19.0;
+            let (start, end) = (point(i), point(i + 1));
+            arc.draw(tree, start, end, travelled);
+            travelled += start.distance(end);
+        }
+        preview_label(tree, &line, "scene_view::one_way_platform_label", "One Way", origin, 30.0);
+    }
+    if state.show_gizmos && !app.world.contains_resource::<SuppressSurfaceEffectorPreview>()
+        && let Some(entity) = state.selected.filter(|entity| !suppressed.contains(entity) && !state.hidden_entities.contains(&entity.to_bits()))
+        && let Some(value) = surface_effector::get(&app.world, entity).filter(|value| value.enabled && value.affect_layers != 0)
+        && let Ok(mount) = surface_effector::mount(app, state, entity)
+        && let Some(origin) = project(matrix, viewport, mount.center, mount.z) {
+        let speed = surface_effector::speed(value.speed);
+        let line = Outline { parent, viewport, width: 2.0, color: if speed == 0.0 { crate::theme_ext::pk::MUTED } else { SURFACE_CYAN }, dashed: false, name: SURFACE_ARROW, hit_test_transparent: true };
+        if speed == 0.0 {
+            line.draw(tree, origin - Vec2::X * 6.0, origin + Vec2::X * 6.0, 0.0);
+        } else if let Some((_, unit)) = projected_direction(matrix, viewport, mount.center, mount.z, mount.direction * speed.signum()) {
+            draw_arrow(tree, &line, origin, unit, 36.0);
+        } else { return; }
+        preview_label(tree, &line, SURFACE_LABEL, &format!("{} units/s", speed.abs()), origin, -32.0);
+    }
+}
+
+fn draw_arrow(tree: &mut UiTree, line: &Outline, origin: Vec2, unit: Vec2, length: f32) {
+    let tip = origin + unit * length;
+    line.draw(tree, origin, tip, 0.0);
+    for angle in [-PI / 6.0, PI / 6.0] {
+        line.draw(tree, tip, tip - Vec2::from_angle(angle).rotate(unit) * 7.0, 0.0);
+    }
+}
+
+fn preview_label(tree: &mut UiTree, line: &Outline, id: &str, text: &str, origin: Vec2, dy: f32) {
+    const HEIGHT: f32 = 16.0;
+    let width = crate::kit::measure(text, 11.0, FontKind::SansSemibold) + 8.0;
+    let y = origin.y + dy;
+    // Keep labels in separate rows and let the clipped arrows survive narrow panes.
+    if line.viewport.x < width + 72.0 || y < 0.0 || y + HEIGHT > line.viewport.y
+        || origin.x < 0.0 || origin.x > line.viewport.x { return; }
+    let x = if origin.x + 12.0 + width <= line.viewport.x { origin.x + 12.0 } else { (origin.x - 12.0 - width).max(0.0) };
+    let label = crate::kit::text(tree, id, text, 11.0, line.color, FontKind::SansSemibold, Some(width));
+    let style = tree.get(label).unwrap().style;
+    tree.set_style(label, UiStyle { absolute_pos: Some([x, y]), height: Some(HEIGHT), overlay: true, hit_test_transparent: true, ..style });
+    tree.add_child(line.parent, label);
+}
+
+fn projected_direction(matrix: Mat4, viewport: Vec2, center: Vec2, z: f32, direction: Vec2) -> Option<(Vec2, Vec2)> {
+    let origin = project(matrix, viewport, center, z)?;
+    let ahead = project(matrix, viewport, center + direction, z)?;
+    Some((origin, (ahead - origin).try_normalize()?))
+
 }
 
 fn project(matrix: Mat4, viewport: Vec2, position: Vec2, z: f32) -> Option<Vec2> {
@@ -86,7 +163,7 @@ pub(crate) fn boundary(shape: ColliderShape2D) -> Vec<Vec2> {
     match shape {
         ColliderShape2D::Cuboid { half_extents: [x, y] } => vec![Vec2::new(-x, -y), Vec2::new(x, -y), Vec2::new(x, y), Vec2::new(-x, y)],
         ColliderShape2D::Ball { radius } => (0..64).map(|i| Vec2::from_angle(TAU * i as f32 / 64.0) * radius).collect(),
-        ColliderShape2D::Polygon { vertices } => vertices.into_iter().map(Vec2::from_array).collect(),
+        ColliderShape2D::Polygon { vertices } | ColliderShape2D::Edge { vertices } => vertices.into_iter().map(Vec2::from_array).collect(),
         ColliderShape2D::CapsuleX { half_height, radius } | ColliderShape2D::CapsuleY { half_height, radius } => {
             let axis = if matches!(shape, ColliderShape2D::CapsuleX { .. }) { -FRAC_PI_2 } else { 0.0 };
             let mut points = Vec::with_capacity(66);

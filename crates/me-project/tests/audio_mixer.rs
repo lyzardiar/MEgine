@@ -27,6 +27,7 @@ fn fixed_ids_and_ron() {
         assert_eq!(group.output, (name != "Master").then_some(MixerGroupId::MASTER));
         assert_eq!(group.volume, 1.0);
         assert!(!group.muted);
+        assert!(group.low_pass.is_none());
     }
     assert_eq!(mixer.groups.len(), expected.len());
     assert_eq!(mixer.snapshots.len(), 1);
@@ -38,7 +39,7 @@ fn fixed_ids_and_ron() {
     assert!(default.overrides.is_empty());
 
     let ron = ron::to_string(&mixer).unwrap();
-    let aliases = ron.replace("schema_version:1,", "").replace("default_snapshot:", "startup_snapshot:").replace("output:", "parent:");
+    let aliases = ron.replace("schema_version:3,", "").replace("default_snapshot:", "startup_snapshot:").replace("output:", "parent:");
     let aliases = aliases.replace(",volume:1.0,muted:false", "").replace("scene_load_policy:ResetToStartupSnapshot,", "");
     assert_eq!(AudioMixerAsset::from_ron(&aliases).unwrap(), mixer);
 
@@ -89,7 +90,132 @@ fn stable_identity() {
 fn custom_id(n: u8) -> MixerGroupId { MixerGroupId(AssetGuid([n; 16])) }
 
 fn group(id: MixerGroupId, name: &str, parent: MixerGroupId) -> MixerGroupDef {
-    MixerGroupDef { id, name: name.into(), output: Some(parent), volume: 1.0, muted: false }
+    MixerGroupDef { id, name: name.into(), output: Some(parent), volume: 1.0, muted: false, reverb: None, low_pass: None }
+}
+
+#[test]
+fn mixer_legacy_read_is_lossless_until_explicit_v3_save() {
+    let stage = StagingDir::new(&std::env::temp_dir()).unwrap();
+    let project = stage.path();
+    let path = project.join(PROJECT_AUDIO_MIXER_REL_PATH);
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let mut authored = AudioMixerAsset::builtin_default();
+    assert_eq!(authored.schema_version, 3);
+    authored.groups[1].volume = 0.5;
+    let v3 = ron::to_string(&authored).unwrap();
+    for legacy in [v3.replace("schema_version:3,", "schema_version:1,"), v3.replace("schema_version:3,", "")] {
+        let exact = format!("\u{feff}// Keep legacy text\r\n{legacy}\r\n");
+        fs::write(&path, &exact).unwrap();
+        let AudioMixerLoadState::Ready(loaded) = AudioMixerAsset::load_state(project) else { panic!("legacy mixer did not load"); };
+        assert_eq!(loaded, authored);
+        assert!(loaded.groups.iter().all(|group| group.reverb.is_none()));
+        assert_eq!(read_mixer_ron(project).unwrap().as_deref(), Some(exact.as_str()));
+        assert_eq!(fs::read(&path).unwrap(), exact.as_bytes());
+        loaded.save(project).unwrap();
+        let saved = fs::read_to_string(&path).unwrap();
+        assert!(saved.contains("schema_version: 3"));
+        assert!(!saved.contains("reverb:"));
+        assert!(!saved.contains("low_pass:"));
+        assert_eq!(AudioMixerAsset::from_ron(&saved).unwrap(), loaded);
+
+        for insert in ["None", "Some((bypass:false,wet:0.25,decay_seconds:1.2))"] {
+            let forbidden = legacy.replacen("name:\"Music\",", &format!("name:\"Music\",reverb:{insert},"), 1);
+            fs::write(&path, &forbidden).unwrap();
+            assert!(matches!(AudioMixerAsset::load_state(project), AudioMixerLoadState::BlockedCorruptFile(_)));
+            assert!(read_mixer_ron(project).unwrap_err().message.contains("reverb requires"));
+            assert!(loaded.save(project).is_err());
+            assert_eq!(fs::read(&path).unwrap(), forbidden.as_bytes());
+        }
+    }
+
+    authored.groups[1].reverb = Some(MixerReverbDef { bypass: true, wet: 0.75, decay_seconds: 2.5 });
+    let v2 = ron::to_string(&authored).unwrap().replace("schema_version:3,", "schema_version:2,");
+    let exact = format!("\u{feff}// Keep v2 reverb text\r\n{v2}\r\n");
+    fs::write(&path, &exact).unwrap();
+    assert!(matches!(AudioMixerAsset::load_state(project), AudioMixerLoadState::Ready(loaded) if loaded == authored));
+    assert_eq!(read_mixer_ron(project).unwrap().as_deref(), Some(exact.as_str()));
+    assert_eq!(fs::read(&path).unwrap(), exact.as_bytes());
+    authored.save(project).unwrap();
+    let saved = fs::read_to_string(&path).unwrap();
+    assert!(saved.contains("schema_version: 3"));
+    assert!(!saved.contains("low_pass:"));
+    assert_eq!(AudioMixerAsset::from_ron(&saved).unwrap(), authored);
+
+    for legacy in [v3.replace("schema_version:3,", ""), v3.replace("schema_version:3,", "schema_version:1,"), v2] {
+        for insert in ["None", "Some((cutoff_hz:5000.0,bypass:false))"] {
+            let forbidden = legacy.replacen("name:\"Music\",", &format!("name:\"Music\",low_pass:{insert},"), 1);
+            fs::write(&path, &forbidden).unwrap();
+            assert!(matches!(AudioMixerAsset::load_state(project), AudioMixerLoadState::BlockedCorruptFile(_)));
+            assert!(read_mixer_ron(project).unwrap_err().message.contains("low_pass requires audio mixer schema version 3"));
+            assert!(authored.save(project).unwrap_err().message.contains("low_pass requires audio mixer schema version 3"));
+            assert_eq!(fs::read(&path).unwrap(), forbidden.as_bytes());
+        }
+    }
+}
+
+#[test]
+fn mixer_reverb_validation_is_shared_by_load_and_save() {
+    let stage = StagingDir::new(&std::env::temp_dir()).unwrap();
+    let project = stage.path();
+    let path = project.join(PROJECT_AUDIO_MIXER_REL_PATH);
+    let mut asset = AudioMixerAsset::builtin_default();
+    let default = MixerReverbDef::default();
+    assert_eq!(default, MixerReverbDef { bypass: false, wet: 0.25, decay_seconds: 1.2 });
+    asset.groups[1].reverb = Some(MixerReverbDef { bypass: true, wet: 0.0, decay_seconds: 0.2 });
+    asset.groups[2].reverb = Some(MixerReverbDef { wet: 1.0, decay_seconds: 5.0, ..default });
+    asset.save(project).unwrap();
+    let saved = fs::read(&path).unwrap();
+    assert!(matches!(AudioMixerAsset::load_state(project), AudioMixerLoadState::Ready(loaded) if loaded == asset));
+
+    let mut cases = vec![(0, default, "InvalidMixerMasterReverb")];
+    for wet in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, -0.01, 1.01] {
+        cases.push((1, MixerReverbDef { bypass: true, wet, ..default }, "InvalidMixerReverbWet"));
+    }
+    for decay_seconds in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, 0.19, 5.01] {
+        cases.push((1, MixerReverbDef { bypass: true, decay_seconds, ..default }, "InvalidMixerReverbDecay"));
+    }
+    for (index, reverb, code) in cases {
+        let mut invalid = asset.clone();
+        invalid.groups[index].reverb = Some(reverb);
+        assert_eq!(invalid.save(project).unwrap_err().code, code);
+        assert_eq!(fs::read(&path).unwrap(), saved);
+        assert_eq!(AudioMixerAsset::from_ron(&ron::to_string(&invalid).unwrap()).unwrap_err().code, code);
+    }
+}
+
+#[test]
+fn mixer_v3_low_pass_round_trip_and_write_protection() {
+    let stage = StagingDir::new(&std::env::temp_dir()).unwrap();
+    let project = stage.path();
+    let path = project.join(PROJECT_AUDIO_MIXER_REL_PATH);
+    let mut asset = AudioMixerAsset::builtin_default();
+    let default = MixerLowPassDef::default();
+    assert_eq!(default, MixerLowPassDef { cutoff_hz: 5000.0, bypass: false });
+    asset.groups[1].reverb = Some(MixerReverbDef { wet: 1.0, decay_seconds: 0.5, ..MixerReverbDef::default() });
+    asset.groups[1].low_pass = Some(MixerLowPassDef { cutoff_hz: 20.0, ..default });
+    asset.groups[2].low_pass = Some(MixerLowPassDef { cutoff_hz: 20_000.0, bypass: true });
+    asset.save(project).unwrap();
+    let saved = fs::read_to_string(&path).unwrap();
+    assert_eq!(saved.matches("low_pass:").count(), 2);
+    assert_eq!(AudioMixerAsset::from_ron(&saved).unwrap(), asset);
+    assert!(matches!(AudioMixerAsset::load_state(project), AudioMixerLoadState::Ready(loaded) if loaded == asset));
+
+    let mut cases = vec![(0, default, "InvalidMixerMasterLowPass")];
+    for cutoff_hz in [19.9, 20_000.1, f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+        cases.push((1, MixerLowPassDef { cutoff_hz, bypass: true }, "InvalidMixerLowPassCutoff"));
+    }
+    for (index, low_pass, code) in cases {
+        let mut invalid = asset.clone();
+        invalid.groups[index].low_pass = Some(low_pass);
+        assert_eq!(invalid.save(project).unwrap_err().code, code);
+        assert_eq!(fs::read_to_string(&path).unwrap(), saved);
+        assert_eq!(AudioMixerAsset::from_ron(&ron::to_string(&invalid).unwrap()).unwrap_err().code, code);
+    }
+    let future = saved.replace("schema_version: 3", "schema_version: 4");
+    fs::write(&path, &future).unwrap();
+    assert!(matches!(AudioMixerAsset::load_state(project), AudioMixerLoadState::BlockedNewerSchema { version: 4, .. }));
+    assert_eq!(asset.save(project).unwrap_err().code, "UnsupportedAudioMixerSchema");
+    assert_eq!(fs::read_to_string(&path).unwrap(), future);
 }
 
 fn add_chain(mixer: &mut AudioMixerAsset, depth: usize) {

@@ -51,9 +51,9 @@ pub(crate) struct ScrollbarBindings {
 impl ScrollbarBindings {
     pub fn is_receiver(&self, entity: Entity) -> bool { self.bars.get(&entity).is_some_and(|binding| !binding.conflicting_control) }
 
-    pub fn collect(world: &mut World) -> Self {
+    pub fn collect(world: &World) -> Self {
         let mut bindings = Self::default();
-        let mut query = world.query::<(Entity, &UiScrollbar)>();
+        let Some(mut query) = world.try_query::<(Entity, &UiScrollbar)>() else { return bindings; };
         for (entity, bar) in query.iter(world) {
             let handle = CanvasBindingSlot::ScrollbarHandle.resolve(world, entity);
             let target = resolve_scrollbar_scroll_rect(world, entity);
@@ -79,8 +79,8 @@ impl ScrollbarBindings {
 
 #[derive(Clone, Copy)]
 pub(crate) struct ScrollbarLegacyLayout {
-    status: CanvasScrollStatus,
-    axes: [bool; 2],
+    pub status: CanvasScrollStatus,
+    pub axes: [bool; 2],
 }
 
 impl CanvasFrame {
@@ -166,7 +166,7 @@ impl CanvasFrame {
     pub(crate) fn scrollbar_contains(&self, status: CanvasScrollbarStatus, point: crate::CanvasLocalPoint) -> bool {
         let Some(node) = self.node(status.receiver.entity) else { return false; };
         node.group_accepts_pointer() && point.in_view && point.in_frustum && point.in_rect && point.in_clip && status.track_rect.contains(point.local.into())
-            && self.clips.contains(node.clip_chain, point.plane.into())
+            && self.clips.contains_at(node.clip_chain, point.plane.into(), point.target)
     }
 }
 

@@ -23,11 +23,27 @@ fn button(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, id: &str, va
 
 fn issue(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, controls: &[&str], width: f32) {
     if let Some((field, reason)) = &state.animator2d.blend.error && controls.contains(&field.as_str()) {
-        for (index, line) in reason.lines().enumerate() {
+        let directional = field.contains("AnimBtDir");
+        let lines = if directional { wrapped_lines(reason, width - 14.0) } else { reason.lines().map(str::to_owned).collect() };
+        for (index, line) in lines.iter().enumerate() {
             let id = if index == 0 { "AnimBt::error".into() } else { format!("AnimBt::error_{index}") };
             label(tree, parent, &id, &format!("{} {line}", if index == 0 { "!" } else { " " }), pk::ERR, width);
         }
     }
+}
+
+fn wrapped_lines(message: &str, width: f32) -> Vec<String> {
+    let mut lines = Vec::new();
+    let mut line = String::new();
+    for word in message.split_whitespace() {
+        if !line.is_empty() && kit::measure(&format!("{line} {word}"), 11.0, FontKind::Sans) > width {
+            lines.push(std::mem::take(&mut line));
+        }
+        if !line.is_empty() { line.push(' '); }
+        line.push_str(word);
+    }
+    if !line.is_empty() { lines.push(line); }
+    lines
 }
 
 pub(super) fn clip_name(clip: &ClipRef) -> &str {
@@ -40,13 +56,18 @@ pub(crate) fn build(tree_ui: &mut UiTree, state: &EditorState, app: &App, parent
         readout(tree_ui, state, app, parent, node, width);
         return;
     }
+    let directional = directional::tree(state, node);
     let blend = tree(state, node);
     let draft = state.animator2d.blend.draft.is_some() && !state.animator2d.blend.adding;
     let narrow = width < 195.0;
     let mode = kit::row(tree_ui, "AnimBt::mode", 22.0, 4.0, [0.0, 0.0]);
     label(tree_ui, mode, "AnimBt::motionLabel", "Motion", pk::HI, 44.0);
-    button(tree_ui, state, mode, "AnimBtMotion", if blend.is_some() { "1D Blend Tree" } else { "Clip" }, width - 48.0, true);
+    button(tree_ui, state, mode, "AnimBtMotion", if directional.is_some() { "2D Directional" } else if blend.is_some() { "1D Blend Tree" } else { "Clip" }, width - 48.0, true);
     tree_ui.add_child(parent, mode);
+    if let Some(blend) = directional {
+        build_directional(tree_ui, state, app, parent, node, blend, width);
+        return;
+    }
     let Some(blend) = blend else {
         anim::animator_state(tree_ui, state, parent, node.motion_2d.as_ref(), width);
         return;
@@ -99,6 +120,62 @@ pub(crate) fn build(tree_ui: &mut UiTree, state: &EditorState, app: &App, parent
     if let Some(clip) = &node.motion_2d { label(tree_ui, parent, "AnimBt::fallback", &format!("Fallback  {}", clip_name(clip)), pk::MUTED, width); }
 }
 
+fn build_directional(tree: &mut UiTree, state: &EditorState, app: &App, parent: UiNodeId, node: &AnimatorStateNode,
+    blend: &me_anim::controller::BlendTree2DDirectional, width: f32) {
+    for (axis, caption, name) in [(0, "X Float", &blend.parameter_x), (1, "Y Float", &blend.parameter_y)] {
+        let id = format!("AnimBtDirAxis_{axis}");
+        let row = kit::row(tree, format!("AnimBt::axis_{axis}"), 22.0, 4.0, [0.0, 0.0]);
+        label(tree, row, &format!("AnimBt::axisLabel_{axis}"), caption, pk::MUTED, 44.0);
+        button(tree, state, row, &id, if name.is_empty() { "Select Float" } else { name }, width - 48.0, true);
+        tree.add_child(parent, row);
+        issue(tree, state, parent, &[&id], width);
+    }
+    let center = kit::row(tree, "AnimBt::centerRow", 22.0, 4.0, [0.0, 0.0]);
+    label(tree, center, "AnimBt::centerLabel", "Center", pk::MUTED, 44.0);
+    button(tree, state, center, "AnimBtDirCenter", blend.center.as_ref().map_or("None", clip_name),
+        width - if blend.center.is_some() { 76.0 } else { 48.0 }, true);
+    if blend.center.is_some() {
+        let clear = button(tree, state, center, "AnimBtDirClear", "×", 24.0, false);
+        tree.get_mut(clear).unwrap().accessible_label = Some("Clear Center Clip".into());
+    }
+    tree.add_child(parent, center);
+    issue(tree, state, parent, &["AnimBtDirCenter", "AnimBtDirClear"], width);
+    for (row, direction) in blend.directions.iter().enumerate() {
+        let x = format!("Input_AnimBtDirX_{row}");
+        let y = format!("Input_AnimBtDirY_{row}");
+        let clip = format!("AnimBtDirClip_{row}");
+        let remove = format!("AnimBtDirRemove_{row}");
+        let line = kit::row(tree, format!("AnimBt::direction_{row}"), 22.0, 4.0, [0.0, 0.0]);
+        let values = directional::coordinates(state, row, direction);
+        for (axis, id, value) in [("X", &x, &values[0]), ("Y", &y, &values[1])] {
+            label(tree, line, &format!("AnimBt::dir{axis}Label"), axis, pk::MUTED, 12.0);
+            anim::field(tree, state, line, id, (width - 64.0) * 0.5, value);
+            let field = *tree.get(line).unwrap().children.last().unwrap();
+            tree.get_mut(field).unwrap().accessible_label = Some(format!("Direction {} {axis} {value}", row + 1));
+        }
+        let remove_node = button(tree, state, line, &remove, "×", 24.0, false);
+        tree.get_mut(remove_node).unwrap().accessible_label = Some(format!("Remove direction {}", row + 1));
+        tree.add_child(parent, line);
+        button(tree, state, parent, &clip, clip_name(&direction.clip), width, true);
+        issue(tree, state, parent, &[&x, &y, &clip, &remove], width);
+    }
+    button(tree, state, parent, "AnimBtDirAdd", "+ Add Direction", width, false);
+    if state.animator2d.blend.directional.draft.is_some() {
+        let footer = kit::row(tree, "AnimBt::directionalFooter", 22.0, 4.0, [0.0, 0.0]);
+        button(tree, state, footer, "AnimBtDirApply", "Apply", (width - 4.0) * 0.5, false);
+        button(tree, state, footer, "AnimBtCancel", "Cancel", (width - 4.0) * 0.5, false);
+        tree.add_child(parent, footer);
+        issue(tree, state, parent, &["AnimBtDirApply"], width);
+    } else if let Some(ctrl) = controller(state, app) {
+        let issue = if node.blend_tree_1d.is_some() { Some("Two Motion trees are configured".into()) } else { directional::author_issue(state, ctrl, blend) };
+        if let Some(message) = issue {
+            for (index, line) in wrapped_lines(&message, width).iter().enumerate() {
+                label(tree, parent, &format!("AnimBt::invalidDirectional_{index}"), line, pk::ERR, width);
+            }
+        }
+    }
+}
+
 pub(crate) fn parameter(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, index: usize, param: &AnimatorParam, width: f32) {
     let name = format!("Input_AnimBtName_{index}");
     let default = format!("Input_AnimBtDefault_{index}");
@@ -120,10 +197,10 @@ pub(crate) fn parameter(tree: &mut UiTree, state: &EditorState, parent: UiNodeId
 
 fn readout(tree: &mut UiTree, state: &EditorState, app: &App, parent: UiNodeId, node: &AnimatorStateNode, width: f32) {
     label(tree, parent, "AnimBt::liveHeader", "Play · Read Only", pk::HI, width);
-    let Some(authored) = &node.blend_tree_1d else {
+    if node.blend_tree_1d.is_none() && node.blend_tree_2d_directional.is_none() {
         label(tree, parent, "AnimBt::liveClip", node.motion_2d.as_ref().map_or("Empty Pose", clip_name), pk::TEXT, width);
         return;
-    };
+    }
     let runtime = app.world.get_resource::<AnimationRuntime2D>();
     let frame = state.inspected_entity().and_then(|entity| runtime?.animator_fixed_frame(entity));
     let mut frames = frame.into_iter().flat_map(|frame| &frame.trees).filter(|frame| frame.state == node.name).peekable();
@@ -134,6 +211,31 @@ fn readout(tree: &mut UiTree, state: &EditorState, app: &App, parent: UiNodeId, 
         let role = format!("{:?}", sample.role);
         let narrow = width < 195.0;
         let step = runtime.map_or(0, AnimationRuntime2D::steps);
+        if let Some(xy) = &sample.directional {
+            label(tree, parent, &format!("AnimBt::live{role}"), &format!("F{step}  X {}  Y {}", xy.effective[0], xy.effective[1]), pk::HI, width);
+            if xy.fallback.contains(&true) {
+                let axes = match xy.fallback { [true, true] => "X/Y", [true, false] => "X", _ => "Y" };
+                label(tree, parent, &format!("AnimBt::live{role}Input"), &format!("{axes} uses author default"), pk::WARN, width);
+            }
+            let authored = node.blend_tree_2d_directional.as_ref();
+            for child in &sample.children {
+                let clip = authored.and_then(|authored| {
+                    if child.direction.is_none() { authored.center.as_ref() }
+                    else { authored.directions.get(child.index - usize::from(authored.center.is_some())).map(|row| &row.clip) }
+                });
+                let coordinate = child.direction.map_or("Center".into(), |[x, y]| format!("({x}, {y})"));
+                let color = if child.dominant { CYAN } else { pk::TEXT };
+                let caption = format!("{coordinate}  {}", clip.map_or("Clip", clip_name));
+                let line = kit::row(tree, format!("AnimBt::liveDirection_{role}_{}", child.index), 16.0, 4.0, [0.0, 0.0]);
+                let item = label(tree, line, &format!("AnimBtSample_{role}_{}", child.index), &caption, color, width - 60.0);
+                label(tree, line, &format!("AnimBt::liveWeight_{role}_{}", child.index), &format!("{:.1}%", child.weight * 100.0), color, 56.0);
+                tree.get_mut(item).unwrap().accessible_label = Some(caption);
+                tree.add_child(parent, line);
+                if child.dominant { label(tree, parent, &format!("AnimBt::timing{role}"), &format!("Dominant · tick {:.4}", child.local_tick), CYAN, width); }
+            }
+            continue;
+        }
+        let Some(authored) = &node.blend_tree_1d else { continue };
         label(tree, parent, &format!("AnimBt::live{role}"), &format!("F{step} · {} = {}", sample.parameter, sample.parameter_effective), pk::HI, width);
         if !matches!(sample.parameter_input, Some(AnimatorParamValue::Float(value)) if value == sample.parameter_effective) {
             let input = sample.parameter_input.as_ref().map_or("missing".into(), |input| format!("{input:?}"));
@@ -177,21 +279,33 @@ pub(crate) fn tooltip(tree: &mut UiTree, root: UiNodeId, state: &EditorState, [w
     let Some(view) = crate::workspace::find_rect(tree, "AnimatorSidebar") else { return false };
     let focus = state.animator2d.blend.focus.as_deref().filter(|_| state.focus_panel == FocusPanel::Animator);
     let candidate = [Some(state.hovered.as_str()), focus].into_iter().flatten().find_map(|id| {
-        if id != "AnimBtParam" && !id.starts_with("AnimBtClip_") && !id.starts_with("AnimBtRemove_") && !id.starts_with("AnimBtSample_") { return None; }
+        let directional = id == "AnimBtDirCenter" || id.starts_with("AnimBtDirClip_") || id.starts_with("AnimBtDirAxis_");
+        if !directional && id != "AnimBtParam" && !id.starts_with("AnimBtClip_") && !id.starts_with("AnimBtRemove_") && !id.starts_with("AnimBtSample_") { return None; }
         let (_, node) = tree.iter().find(|(_, node)| node.name == id)?;
         let rect = node.computed_rect;
         if rect.y < view.y || rect.y + rect.height > view.y + view.height { return None; }
+        if directional {
+            let caption = node.children.iter().filter_map(|&child| tree.get(child)).find(|child| child.name.ends_with("::lbl"))?;
+            let WidgetKind::Label { text, font_size } = &caption.kind else { return None };
+            let measured = kit::measure(text, *font_size, FontKind::Sans);
+            return (measured > caption.computed_rect.width || text.contains('\n')).then_some((text.clone(), rect, measured + 12.0, true));
+        }
         let text = node.accessible_label.as_ref()?;
         let needed = kit::measure(text, 12.0, FontKind::Sans) + 32.0;
-        (needed > rect.width).then_some((text.clone(), rect, needed))
+        (needed > rect.width).then_some((text.clone(), rect, needed, false))
     });
-    let Some((text, rect, needed)) = candidate else { return false };
+    let Some((text, rect, needed, directional)) = candidate else { return false };
     let w = needed.min(width);
     let x = rect.x.clamp(0.0, (width - w - 4.0).max(0.0));
-    let y = (rect.y + rect.height + 4.0).min(height - 22.0);
+    let h = if directional && (needed > w || text.contains('\n')) {
+        (kit::wrapped_text_height(&text, 12.0, FontKind::Sans, w - 8.0).ceil() + 6.0).clamp(22.0, height.max(22.0))
+    } else { 22.0 };
+    let below = rect.y + rect.height + 4.0;
+    let y = if directional && below + h > height { (rect.y - h - 4.0).max(0.0) } else { below.min(height - h) };
     let tip = tree.spawn("AnimBt::tooltip", WidgetKind::Label { text, font_size: 12.0 }, me_ui::UiStyle {
-        absolute_pos: Some([x, y]), popup: true, hit_test_transparent: true, width: Some(w), height: Some(22.0), padding: 4.0,
-        text_color: pk::HI, fill_color: pk::POPOVER, border_width: 1.0, border_color: pk::INPUT_BORDER, ellipsis: true, ..Default::default()
+        absolute_pos: Some([x, y]), popup: true, hit_test_transparent: true, width: Some(w), height: Some(h), padding: 4.0,
+        text_align: if directional { me_ui::TextAlign::Left } else { me_ui::TextAlign::Auto },
+        text_color: pk::HI, fill_color: pk::POPOVER, border_width: 1.0, border_color: pk::INPUT_BORDER, ellipsis: !directional, ..Default::default()
     });
     tree.add_child(root, tip);
     true
@@ -208,10 +322,17 @@ pub(crate) fn layout(tree: &mut UiTree, state: &EditorState) -> bool {
     let reveal = sidebar.reveal.replace(false);
     let mut next_scroll = sidebar.scroll.get().min(max);
     let mut buttons = Vec::new();
-    if !state.is_playing { sidebar_buttons(tree, content_id, &mut buttons); }
+    sidebar_buttons(tree, content_id, &mut buttons);
+    if state.is_playing {
+        buttons.retain(|(_, name, _)| matches!(name.as_str(), "AnimSSMSource" | "AnimSSMTarget") || name.starts_with("AnimSSMOpen_"));
+    } else if state.animator2d.graph.has_preview() {
+        buttons.retain(|(_, name, _)| matches!(name.as_str(), "AnimSSMConfirm" | "AnimSSMCancel"));
+    }
     for idx in 1..buttons.len() {
-        if let Some(row) = buttons[idx].1.strip_prefix("AnimBtClip_")
-            && buttons[idx - 1].1.strip_prefix("AnimBtRemove_") == Some(row) { buttons.swap(idx - 1, idx); }
+        for (clip, remove) in [("AnimBtClip_", "AnimBtRemove_"), ("AnimBtDirClip_", "AnimBtDirRemove_")] {
+            if let Some(row) = buttons[idx].1.strip_prefix(clip)
+                && buttons[idx - 1].1.strip_prefix(remove) == Some(row) { buttons.swap(idx - 1, idx); }
+        }
     }
     let error_end = tree.iter().filter(|(_, node)| node.name.starts_with("AnimBt::error"))
         .map(|(_, node)| node.computed_rect.y + node.computed_rect.height).reduce(f32::max);
@@ -249,7 +370,8 @@ pub(crate) fn layout(tree: &mut UiTree, state: &EditorState) -> bool {
 fn sidebar_buttons(tree: &UiTree, id: UiNodeId, buttons: &mut Vec<(UiNodeId, String, me_ui::UiRect)>) {
     let Some(node) = tree.get(id) else { return };
     if matches!(node.kind, WidgetKind::Button { .. }) && (node.name.starts_with("AnimBt") || node.name.starts_with("Input_AnimBt")
-        || matches!(node.name.as_str(), "Slot_AnimStateMotion2D" | "AnimStateLoopToggle" | "AnimBeginTransBtn" | "AnimSetDefaultBtn")) {
+        || node.name.starts_with("AnimSSM") || node.name.starts_with("Input_AnimSSM")
+        || matches!(node.name.as_str(), "Slot_AnimStateMotion2D" | "AnimStateLoopToggle" | "AnimBeginTransBtn" | "AnimSetDefaultBtn" | "AnimDelStateBtn")) {
         buttons.push((id, node.name.clone(), node.computed_rect));
     }
     for &child in &node.children { sidebar_buttons(tree, child, buttons); }

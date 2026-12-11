@@ -11,7 +11,7 @@ use me_ecs::{Entity, World};
 use crate::ScriptDebugHook;
 #[cfg(not(target_arch = "wasm32"))]
 use std::cell::RefCell;
-use std::{collections::{HashMap, VecDeque}, fmt, path::PathBuf, rc::Rc, sync::Arc};
+use std::{collections::{HashMap, HashSet, VecDeque}, fmt, path::PathBuf, rc::Rc, sync::Arc};
 use crate::canvas_group::missing_group_message;
 
 const LEGACY_PATH: &str = "mengine:legacy";
@@ -153,6 +153,7 @@ pub fn prepare_play_session(world: &mut World, options: ScriptSessionOptions, st
 impl PreparedPlaySession {
 pub fn install(self, world: &mut World) -> Result<(), ScriptSessionStartError> {
     let Self { options, loader, mapper, host: mut next } = self;
+    crate::ScriptCanvasCoordinates::invalidate(world);
     if let Some(mut previous) = world.remove_non_send::<ScriptHost>() {
         shutdown(world, &mut previous);
         next.diagnostics.queue = std::mem::take(&mut previous.diagnostics.queue);
@@ -169,6 +170,7 @@ pub fn install(self, world: &mut World) -> Result<(), ScriptSessionStartError> {
         mapper
     });
     options.adapter.prepare_physics_3d(world);
+    options.adapter.prepare_navigation_3d(world, &options.project_root, options.mode == ScriptSessionMode::Editor);
     #[cfg(not(target_arch = "wasm32"))]
     if options.mode == ScriptSessionMode::Editor && options.loader.is_none() {
         next.hot_reload = Some(crate::hot_reload::PlayHotReload::new(options.project_root, options.script_entry.clone(), world));
@@ -201,6 +203,7 @@ pub fn install(self, world: &mut World) -> Result<(), ScriptSessionStartError> {
 
 /// Run reverse-order teardown, destroy the VM and retain pending logs for the host to drain.
 pub fn end_play_session(world: &mut World) {
+    crate::ScriptCanvasLayoutSource::invalidate(world);
     let Some(mut host) = world.remove_non_send::<ScriptHost>() else { return; };
     if !host.enabled {
         world.insert_non_send(host);
@@ -227,9 +230,11 @@ fn shutdown(world: &mut World, host: &mut ScriptHost) {
     if let Some(debug) = &host.vm.script.debug { debug.quiesce(); }
     if let Some(mut session) = host.session.take() {
         session.stop(world, &mut host.vm, &mut host.diagnostics);
+        session.adapter.teardown_navigation_3d(world);
     }
     host.diagnostics.pause_requested = false;
     world.remove_resource::<ScriptGameInput>();
+    world.remove_resource::<crate::canvas_sibling_order::CanvasSiblingOrderRevision>();
     let canvases: Vec<_> = world.query_filtered::<Entity, me_ecs::With<ScriptCanvasState>>().iter(world).collect();
     for canvas in canvases { world.entity_mut(canvas).remove::<ScriptCanvasState>(); }
 }
@@ -237,6 +242,22 @@ fn shutdown(world: &mut World, host: &mut ScriptHost) {
 /// Apply runtime field edits and reconcile activation immediately at an external mutation boundary.
 pub fn sync_play_session(world: &mut World) {
     with_host(world, synchronize);
+}
+
+/// Initialize the selected scene slots in the current play session before they tick.
+pub fn activate_scene_entities(world: &mut World, entities: &HashSet<Entity>) {
+    if entities.is_empty() { return; }
+    with_host(world, |host, world| {
+        if let Some(session) = &mut host.session { session.activate_entities(world, &mut host.vm, &mut host.diagnostics, entities); }
+    });
+}
+
+/// Teardown the selected slots before their entities are despawned by the scene host.
+pub fn destroy_scene_entities(world: &mut World, entities: &HashSet<Entity>) {
+    if entities.is_empty() { return; }
+    with_host(world, |host, world| {
+        if let Some(session) = &mut host.session { session.destroy_entities(world, &mut host.vm, &mut host.diagnostics, entities); }
+    });
 }
 
 /// Like `sync_play_session`, preserving cascade depth for lifecycle hooks triggered by a
@@ -339,6 +360,35 @@ pub fn dispatch_canvas_link_click(
 
 fn invoke_entity(host: &mut ScriptHost, world: &mut World, entity: Entity, args: SlotArgs<'_>) {
     if let Some(session) = &mut host.session { session.canvas_callback(world, &mut host.vm, &mut host.diagnostics, entity, args); }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub fn dispatch_virtual_list_row(world: &mut World, identity: &crate::virtual_list_api::ScriptVirtualRowIdentity, event: crate::virtual_list_api::VirtualListRowEvent<'_>, cause: Option<&crate::virtual_list_api::VirtualListCallbackCause>) -> bool {
+    use crate::virtual_list_api::{VirtualListControlValue, VirtualListRowEvent};
+    with_host(world, |host, world| {
+        let Some(session) = &mut host.session else { return false; };
+        let mut dispatch = cause.map(|cause| cause.0.clone()).unwrap_or_default();
+        if dispatch.depth >= MAX_UI_CALLBACK_DEPTH {
+            if dispatch.first_overflow() {
+                let origin = origin(world, session.adapter.as_ref(), &session.global_path, Some(identity.list_entity), None, SlotArgs::VirtualRow(identity, event).name());
+                host.diagnostics.diagnostic(origin, ScriptLogLevel::Warn, format!("Canvas callback depth limit ({MAX_UI_CALLBACK_DEPTH}) reached"));
+            }
+            return false;
+        }
+        let mask;
+        let event = match event {
+            VirtualListRowEvent::ValueChanged { control, control_name, value: VirtualListControlValue::InputText(text) } => {
+                mask = session.adapter.virtual_row_password_mask(world, control, text);
+                VirtualListRowEvent::ValueChanged { control, control_name, value: VirtualListControlValue::InputText(mask.as_deref().unwrap_or(text)) }
+            }
+            event => event,
+        };
+        dispatch.depth += 1;
+        let previous = host.vm.script.host.replace_canvas_dispatch(Some(dispatch));
+        let called = session.canvas_callback(world, &mut host.vm, &mut host.diagnostics, identity.list_entity, SlotArgs::VirtualRow(identity, event));
+        host.vm.script.host.replace_canvas_dispatch(previous);
+        called
+    }).unwrap_or(false)
 }
 
 fn invoke_canvas_global(

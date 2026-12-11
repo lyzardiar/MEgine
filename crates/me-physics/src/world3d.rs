@@ -125,9 +125,12 @@ impl PhysicsWorld3D {
         let Some(handle) = self.collider_handle(entity) else { return (0, 0); };
         let contacts = self.narrow_phase.contact_pairs_with(handle).filter(|pair| {
             let other = if pair.collider1 == handle { pair.collider2 } else { pair.collider1 };
-            pair.has_any_active_contact() && self.collider_entity(other).is_none_or(|other| !self.blocks_solid_contact_3d(entity, other))
+            pair.has_any_active_contact() && self.collider_entity(other).is_some_and(|other| !self.blocks_solid_contact_3d(entity, other))
         }).count();
-        let overlaps = self.narrow_phase.intersection_pairs_with(handle).filter(|(_, _, intersects)| *intersects).count();
+        let overlaps = self.narrow_phase.intersection_pairs_with(handle).filter(|(a, b, intersects)| {
+            let other = if *a == handle { *b } else { *a };
+            *intersects && self.collider_entity(other).is_some()
+        }).count();
         (contacts, overlaps)
     }
 
@@ -137,6 +140,12 @@ impl PhysicsWorld3D {
     pub fn collider_handle(&self, entity: Entity) -> Option<ColliderHandle> { self.entity_to_collider.get(&entity).map(|binding| binding.handle) }
     pub fn body_entity(&self, handle: RigidBodyHandle) -> Option<Entity> { self.body_to_entity.get(&handle).copied() }
     pub fn collider_entity(&self, handle: ColliderHandle) -> Option<Entity> { self.collider_to_entity.get(&handle).map(|owner| owner.entity) }
+
+    /// Drop contact bookkeeping for entities already removed by a scene boundary sync.
+    pub fn forget_scene_entities(&mut self, removed: &HashSet<Entity>) {
+        self.overlaps.remove_entities(removed);
+        self.orders.retain(|entity, _| !removed.contains(entity));
+    }
 
     fn wake_body(&mut self, entity: Entity) {
         if let Some(handle) = self.body_handle(entity) {

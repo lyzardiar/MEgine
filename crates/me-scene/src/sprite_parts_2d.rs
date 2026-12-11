@@ -1,7 +1,7 @@
 //! Shared 2D Sprite part selection, fixed-step queue and render publication.
 
 use bevy_ecs::prelude::*;
-use me_base::SpriteDrawMode;
+use me_base::{JointPose2D, SpriteDrawMode};
 use me_ecs::{ParentEntity, SceneRecordId};
 use me_render::{SpriteRenderer, SpriteSkin2D, SpriteSkinPose2D, sprite_assets::SpriteReference};
 use me_render::sprite_skin::{ExtractedSpriteSkin2D, ResolvedSpriteRig2D, SharedSpriteDraw2D, SharedSpriteSkeleton2D, SharedSpriteSkinMatrices2D, SpriteSkinMatrices2D};
@@ -82,7 +82,7 @@ type Parts = BTreeMap<u32, BTreeMap<u32, Result<Part, SpritePartFault2D>>>;
 
 #[derive(Clone)]
 struct Catalog {
-    joints: HashSet<u32>,
+    bind_poses: HashMap<u32, JointPose2D>,
     parts: Parts,
 }
 
@@ -127,17 +127,37 @@ pub(crate) struct PreparedSpriteParts2D(BTreeMap<SpritePartSlot2D, u32>);
 impl SpritePartRuntime2D {
     /// Resolve authored bindings and usable parts from an Editor project or the Player's cooked root.
     pub fn load(world: &mut World, project: &Path) {
-        Self::load_with(world, true, |bindings| assets::load(project, bindings));
+        Self::load_with(world, true, None, |bindings| assets::load(project, bindings));
     }
 
     /// Resolve the scene for Play before sampling or publishing F0.
     pub fn prepare(world: &mut World, project: &Path) {
-        Self::load_with(world, false, |bindings| assets::load(project, bindings));
+        Self::load_with(world, false, None, |bindings| assets::load(project, bindings));
+    }
+
+    pub(crate) fn add_scene(world: &mut World, project: &Path, entities: &HashSet<Entity>) {
+        Self::load_with(world, false, Some(entities), |bindings| assets::load(project, bindings));
+    }
+
+    pub(crate) fn remove_scene(world: &mut World, entities: &HashSet<Entity>) {
+        let removed_ids: HashSet<_> = entities.iter().map(|&entity| crate::record_keys::record_id(world, entity)).collect();
+        let Some(mut runtime) = world.get_resource_mut::<Self>() else { return; };
+        runtime.groups.retain(|_, group| !entities.contains(&group.root));
+        runtime.members.retain(|_, member| !entities.contains(&member.entity));
+        let runtime = &mut *runtime;
+        let live = |slot: &SpritePartSlot2D| runtime.groups.contains_key(&slot.group_root_id) && runtime.members.contains_key(slot);
+        runtime.draws.retain(|entity| !entities.contains(entity));
+        runtime.faults.retain(|fault| !removed_ids.contains(&fault.member_id));
+        runtime.queue.retain(|request| live(&request.slot));
+        runtime.active.retain(|slot, _| live(slot));
+        runtime.last_rejections.retain(|slot, _| live(slot));
+        runtime.seen_rejections.retain(|rejection| live(&rejection.request.slot));
+        runtime.rejections.retain(|rejection| live(&rejection.request.slot));
     }
 
     /// Rebind the prepared catalogs to the entities of an isolated author preview.
     pub fn load_preview(world: &mut World, author: &World) {
-        Self::load_with(world, false, |_| {
+        Self::load_with(world, false, None, |_| {
             author.get_resource::<Self>().into_iter().flat_map(|runtime| runtime.groups.values()).filter_map(|group| {
                 let binding = author.get::<SharedSpriteSkeleton2D>(group.root)?;
                 Some((binding.library_guid, group.catalog.clone()))
@@ -145,14 +165,20 @@ impl SpritePartRuntime2D {
         });
     }
 
-    fn load_with(world: &mut World, publish_author: bool, load_catalogs: impl FnOnce(Vec<SharedSpriteSkeleton2D>) -> assets::Catalogs) {
-        let mut runtime = Self::default();
-        if let Some(previous) = world.remove_resource::<Self>() {
-            for member in previous.draws {
-                if let Ok(mut entity) = world.get_entity_mut(member) { entity.remove::<SharedSpriteDraw2D>(); }
+    fn load_with(world: &mut World, publish_author: bool, added: Option<&HashSet<Entity>>, load_catalogs: impl FnOnce(Vec<SharedSpriteSkeleton2D>) -> assets::Catalogs) {
+        let previous = world.remove_resource::<Self>();
+        let mut runtime = if added.is_some() {
+            previous.unwrap_or_else(|| Self { playing: true, ..Self::default() })
+        } else {
+            if let Some(previous) = previous {
+                for member in previous.draws {
+                    if let Ok(mut entity) = world.get_entity_mut(member) { entity.remove::<SharedSpriteDraw2D>(); }
+                }
             }
-        }
+            Self::default()
+        };
         let roots: Vec<_> = world.query::<(Entity, &SceneRecordId, &SharedSpriteSkeleton2D)>().iter(world)
+            .filter(|(entity, ..)| added.is_none_or(|added| added.contains(entity)))
             .map(|(entity, id, binding)| (entity, id.0, binding.clone())).collect();
         let catalogs = load_catalogs(roots.iter().map(|(_, _, binding)| binding.clone()).collect());
         for (root, id, binding) in roots {
@@ -160,6 +186,7 @@ impl SpritePartRuntime2D {
             runtime.groups.insert(id, Group { root, catalog, matrices: None, matrix_evaluations: 0 });
         }
         let authored: Vec<_> = world.query::<(Entity, &SpriteSkin2D)>().iter(world).filter_map(|(entity, skin)| {
+            if added.is_some_and(|added| !added.contains(&entity)) { return None; }
             let binding = skin.shared_member?;
             Some((entity, skin, binding, SpritePartSlot2D { group_root_id: binding.group_root_id, category_id: binding.category_id }))
         }).collect();
@@ -339,10 +366,10 @@ impl SpritePartRuntime2D {
         }
     }
 
-    pub(crate) fn group_has_joint(world: &World, root: Entity, joint: u32) -> Option<bool> {
+    pub(crate) fn group_bind_poses(world: &World, root: Entity) -> Option<&HashMap<u32, JointPose2D>> {
         let id = world.get::<SceneRecordId>(root)?.0;
         let group = world.get_resource::<Self>()?.groups.get(&id)?;
-        Some(group.catalog.as_ref().ok()?.joints.contains(&joint))
+        Some(&group.catalog.as_ref().ok()?.bind_poses)
     }
 
     fn publish(&mut self, world: &mut World, fixed: bool) {

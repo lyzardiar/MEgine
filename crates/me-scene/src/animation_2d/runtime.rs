@@ -8,7 +8,7 @@ use me_anim::{anim2d::{FixedClock2D, TrackProperty2D}, controller::AnimatorContr
 use me_app::{App, Plugin, Stage, Time};
 use me_base::AssetGuid;
 use me_render::QuadVisualOverrides2D;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 mod player;
 mod readout;
@@ -24,7 +24,8 @@ impl Plugin for AnimationPlugin2D {
         app.add_systems(Stage::FixedUpdate, (take_part_requests.before(me_script::ScriptFixedUpdate).before(me_script::ScriptPhysicsEvents)
             .before(me_app::PhysicsFixedUpdate).before(me_app::ParticleFixedUpdate2D),
             fixed_step.after(me_script::ScriptFixedUpdate).after(me_script::ScriptPhysicsEvents)).chain())
-            .add_systems(Stage::Animation, AnimationRuntime2D::refresh);
+            .add_systems(Stage::Animation, AnimationRuntime2D::refresh)
+            .add_systems(Stage::PostUpdate, me_render::sprite_ik::solve_sprite_ik_2d_system.after(me_ecs::propagate_transforms_system));
     }
 }
 
@@ -53,6 +54,39 @@ pub struct AnimationRuntime2D {
 }
 
 impl AnimationRuntime2D {
+    pub(crate) fn add_scene(world: &mut World, assets: AnimationAssets2D) {
+        if let Some(mut runtime) = world.get_resource_mut::<Self>() {
+            runtime.assets.extend(assets);
+            runtime.has_event_clips = runtime.assets.has_events();
+            Self::refresh(world);
+        } else {
+            Self::begin(world, assets);
+        }
+    }
+
+    pub(crate) fn remove_scene(world: &mut World, entities: &HashSet<Entity>) {
+        if !world.contains_resource::<Self>() { return; }
+        world.resource_scope(|world, mut runtime: Mut<Self>| {
+            runtime.assets.retain_scene_motions(world);
+            runtime.has_event_clips = runtime.assets.has_events();
+            runtime.events.remove_scene(entities);
+            runtime.tree_diagnostics.retain(|fault| !entities.contains(&fault.player));
+            runtime.ignored_shared_tracks.retain(|(entity, _)| !entities.contains(entity));
+            runtime.publish(world, false, None);
+        });
+    }
+
+    pub(crate) fn dispatch_scene_initial_events(world: &mut World, entities: &HashSet<Entity>) {
+        if world.get_resource::<Self>().is_none_or(|runtime| !runtime.has_event_clips)
+            || world.get_non_send::<me_script::ScriptHost>().is_none_or(|host| !host.enabled || host.debugger_stopped()) { return; }
+        let (step, pending) = world.resource_scope(|world, mut runtime: Mut<Self>| {
+            let mut pending = PendingAnimationEvents2D::for_scene(entities.clone());
+            runtime.publish(world, false, Some(&mut pending));
+            (runtime.steps, pending)
+        });
+        events::dispatch(world, step, pending);
+    }
+
     /// Start a session and publish F0 immediately, before any input, layout or extraction.
     /// As part of loading, the host validates Sprite sources or performs strict GPU preflight.
     pub fn begin(world: &mut World, assets: AnimationAssets2D) {
@@ -219,7 +253,7 @@ impl AnimationRuntime2D {
                     state.publish_frozen(&mut pose, world);
                     continue;
                 }
-                let sweep = pending.as_deref_mut().map(|pending| pending.player(owner, world));
+                let sweep = pending.as_deref_mut().filter(|pending| pending.includes(owner)).map(|pending| pending.player(owner, world));
                 match state.sample(&self.assets, owner, valid_speed(player.speed), advance && !fresh, sweep) {
                     Ok(sample) => state.publish_pose(&mut pose, world, owner, player, sample, &self.assets, &self.baselines),
                     Err((guid, detail)) => {
@@ -229,8 +263,9 @@ impl AnimationRuntime2D {
                 }
                 for fault in state.take_tree_faults() {
                     if !self.tree_diagnostics.iter().any(|prior| prior.player == fault.player && prior.controller == fault.controller
-                        && prior.state == fault.state && prior.kind == fault.kind) {
-                        tracing::warn!(player = ?fault.player, detail = %fault.detail, "2D Animator blend tree fallback");
+                        && prior.state == fault.state && prior.kind == fault.kind
+                        && (fault.kind != BlendTreeFault2D::InvalidSubStateMachine || prior.detail == fault.detail)) {
+                        tracing::warn!(player = ?fault.player, detail = %fault.detail, "2D Animator diagnostic");
                         self.tree_diagnostics.push(fault);
                     }
                 }

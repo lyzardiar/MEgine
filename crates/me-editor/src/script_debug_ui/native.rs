@@ -121,15 +121,11 @@ impl NativePauseFrame<'_> {
                     self.run(state, || app.tick_fixed_once());
                 });
             }
-        } else if state.game_live() {
-            if let Some(last) = state.play_clock.replace(now) {
-                let dt = now.duration_since(last).as_secs_f32() * state.time_scale.clamp(0.0, 4.0);
+        } else {
+            advance_clock_frame(state, app, now, |state, app, dt| {
                 if state.script_debug.port().is_some() { self.run(state, || app.tick(dt)); }
                 else { app.tick(dt); }
-            } else { app.tick_edit_only(); }
-        } else {
-            state.play_clock = None;
-            app.tick_edit_only();
+            });
         }
         let waited = super::frame_unwound(state, app);
         if waited { script_hot_reload::poll(state, app); }
@@ -146,4 +142,16 @@ impl NativePauseFrame<'_> {
             { let _ = (self, state); tick() }
         })
     }
+}
+
+pub(crate) fn advance_clock_frame(state: &mut EditorState, app: &mut App, now: Instant, tick: impl FnOnce(&mut EditorState, &mut App, f32)) {
+    if state.game_live() {
+        if let Some(last) = state.play_clock.replace(now) {
+            tick(state, app, now.duration_since(last).as_secs_f32() * state.time_scale.clamp(0.0, 4.0));
+            return;
+        }
+    } else {
+        state.play_clock = None;
+    }
+    app.tick_edit_only();
 }

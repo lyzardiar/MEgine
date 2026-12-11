@@ -25,13 +25,16 @@ pub(crate) fn ui_menu(playing: bool) -> MenuEntry {
         item("CreateUiCanvasBtn", Some(ic::LAYOUT_GRID), "Canvas", ""),
         item("CreateUiPanelBtn", Some(ic::SQUARE), "Panel", ""),
         item("CreateUiImageBtn", Some(ic::IMAGE), "Image", ""),
+        item("CreateUiRawImageBtn", Some(ic::IMAGE), "Raw Image", ""),
         item_ex("Menu_CreateUiMask", Some(crate::inspector_2d::inspector_ui_mask_actions::SCAN), "Mask", "", !playing, false),
         item("CreateUiTextBtn", Some(ic::FILE_TEXT), "Text", ""),
         item("CreateUiButtonBtn", Some(ic::MOUSE_POINTER_2), "Button", ""),
         item("Menu_CreateUiScrollView", Some(ic::LAYOUT_GRID), "Scroll View", ""),
         item_ex(fit::CREATE, Some(ic::MAXIMIZE_2), "Auto-Fit Scroll View", if playing { "Read-only while playing" } else { "" }, !playing, false),
+        item_ex(crate::inspector_virtual_list_actions::CREATE, Some(ic::LIST), "Virtual List", if playing { "Read-only while playing" } else { "" }, !playing, false),
         item("Menu_CreateUiInputField", Some(ic::FILE_TEXT), "Input Field", ""),
     ];
+    entries.extend(crate::inspector_drag_drop_actions::create_entries(playing));
     entries.extend(StandardControl::ALL.into_iter().filter_map(|kind| kind.create_id().map(|id|
         item_ex(id, Some(kind.icon()), kind.title(), "", !playing || kind != StandardControl::Scrollbar, false))));
     entries.extend([
@@ -64,6 +67,8 @@ pub(crate) fn component_entries(app: &App, entity: Option<Entity>, enabled: bool
     let fitter_reason = fit::add_reason(&app.world, entity);
     let has_rect = enabled && entity.is_some_and(|e| app.world.get::<RectTransform>(e).is_some());
     let navigation = entity.is_some_and(|e| app.world.get::<me_scene::UiNavigation>(e).is_some());
+    let has_graphic = entity.is_some_and(|e| app.world.get::<me_scene::UiImage>(e).is_some() || app.world.get::<me_scene::UiRawImage>(e).is_some());
+    let graphic = |id, label| item_ex(id, Some(ic::IMAGE), label, if has_graphic { "A graphic component already exists" } else { "" }, enabled && !has_graphic && !state.is_playing, false);
     let canvas_root = entity.is_some_and(|e| app.world.get::<UiCanvas>(e).is_some());
     let entry = |name: &str, id: &str, glyph| item_ex(id, Some(glyph), name, "", enabled, false);
     let input_entry = |id: &str, icon, title: &str, added: bool| {
@@ -82,20 +87,24 @@ pub(crate) fn component_entries(app: &App, entity: Option<Entity>, enabled: bool
             entries.push(item_ex("AddComp_SharedSpriteSkeleton2D", Some(ic::SHAPES), "Shared Sprite Skeleton", "", enabled && !has_shared && !state.is_playing, false));
             let has_skin = entity.is_some_and(|e| app.world.get::<me_render::SpriteSkin2D>(e).is_some());
             entries.push(item_ex("AddComp_SpriteSkin2D", Some(ic::SHAPES), "Sprite Skin 2D", if has_skin { "Already added" } else { "" }, enabled && !has_skin && !state.is_playing, false));
+            entries.push(crate::inspector_ik2d::add_menu_item(app, state, enabled));
             entries.push(crate::inspector_camera_follow_2d::actions::entry(state, app, group_target));
             entries.extend(crate::lighting_2d_actions::component_entries(&app.world, entity));
             entries
         }),
         submenu("comp-ui", Some(ic::LAYOUT_GRID), "UI", {
             let mut entries = vec![
-                entry("Canvas", "Add2D_Canvas", ic::LAYOUT_GRID), entry("Image", "Add2D_Image", ic::IMAGE),
+                entry("Canvas", "Add2D_Canvas", ic::LAYOUT_GRID), graphic("Add2D_Image", "Image"), graphic("Add2D_RawImage", "Raw Image"),
                 crate::inspector_2d::inspector_ui_mask_actions::add_entry(&app.world, group_target, group_editable),
                 entry("Text", "Add2D_Text", ic::FILE_TEXT), input_entry("Add2D_Button", ic::MOUSE_POINTER_2, "Button", false),
                 crate::inspector_canvas_group_actions::add_entry(&app.world, group_target, group_editable),
+                crate::inspector_event_trigger::add_entry(state, &app.world, group_target, enabled),
                 MenuEntry::Separator,
                 control(crate::inspector_canvas_control_actions::Control::Mask), control(crate::inspector_canvas_control_actions::Control::Scroll),
+                crate::inspector_virtual_list_actions::add_entry(state, &app.world, group_target, enabled),
                 control(crate::inspector_canvas_control_actions::Control::Input),
             ];
+            entries.extend(crate::inspector_drag_drop_actions::add_entries(state, &app.world, group_target, enabled));
             entries.extend(crate::inspector_graphic_effects::entries(state, app, group_target));
             entries.extend(StandardControl::ALL.into_iter().map(|kind| {
                 let added = entity.is_some_and(|e| kind.present(&app.world, e));

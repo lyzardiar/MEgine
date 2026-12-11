@@ -4,6 +4,56 @@ use me_base::Vec2;
 use me_physics::{PhysicsWorld2D, QueryFilter2D};
 use me_scene::SceneName;
 
+mod render_texture_v57;
+
+#[test]
+fn pst_native_cooked_scene_replays_particle_state() {
+    use me_script::{ScriptComponents, ScriptHost, ScriptSlot};
+    use me_vfx::{ParticleBurst, ParticleSystem2D};
+    use std::fs;
+
+    let artifacts = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tmp/docs-artifacts/task_f1cc7f3b/task_03335691");
+    fs::create_dir_all(&artifacts).unwrap();
+    let stage = me_project::StagingDir::new(&artifacts).unwrap();
+    let root = stage.path();
+    let script = "assets/pst.js";
+    fs::create_dir_all(root.join("assets")).unwrap();
+    fs::write(root.join(script), r#"
+        function read(ctx, hook) {
+            const state = ME.getParticleState2D(ctx.entity);
+            const expected = JSON.stringify(state);
+            if (state) state.particleCount = 999;
+            const copy = ME.getParticleState2D(ctx.entity);
+            if (expected !== JSON.stringify(copy)) throw Error('state changed');
+            ctx.log.info(hook + ':' + (copy ? [copy.particleCount, +copy.isPlaying, +copy.isPaused] : 'null'));
+        }
+        export default {
+            onAwake(ctx) { read(ctx, 'awake'); },
+            onFixedUpdate(ctx) { read(ctx, 'fixed'); },
+            onUpdate(ctx) { read(ctx, 'frame'); },
+        };
+    "#).unwrap();
+    let meta = me_asset::AssetMeta::for_path(script, me_asset::ImporterKind::Script);
+    meta.write(&root.join(script)).unwrap();
+    let mut world = me_ecs::World::new();
+    world.spawn((SceneName("Emitter".into()), LocalTransform::IDENTITY,
+        ParticleSystem2D { duration: 0.25, lifetime: [0.25; 2], looping: false, rate_per_second: 0.0,
+            bursts: vec![ParticleBurst { time_seconds: 0.0, count: 2 }], ..Default::default() },
+        ScriptComponents::from_slots(vec![ScriptSlot { slot_id: 1, script_path: script.into(), script_guid: Some(meta.guid), ..Default::default() }], 2)));
+    let scene_file = root.join("pst.mscene.bin");
+    me_scene::save_scene_bin(&scene_file, &me_scene::capture_scene_document(&mut world, "PST")).unwrap();
+    let mut app = load_app(root, Some(&scene_file), true).unwrap();
+    app.world.resource_mut::<Time>().fixed_dt = 0.125;
+    begin_player_session(&mut app, root, None).unwrap();
+    app.tick(0.0);
+    app.world.resource_mut::<Time>().fixed_accumulator = 0.125;
+    app.tick(0.25);
+    app.tick(0.0);
+    let logs: Vec<_> = app.world.non_send_mut::<ScriptHost>().drain_logs().into_iter().map(|log| log.message).collect();
+    assert_eq!(logs, ["awake:null", "frame:0,1,0", "fixed:0,1,0", "fixed:2,1,0", "fixed:2,1,0", "frame:0,0,0", "frame:0,0,0"]);
+    end_player_session(&mut app);
+}
+
 #[test]
 fn skinning_3d_build_app_rejects_active_missing_model_before_scripts() {
     let artifacts = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tmp/docs-artifacts");

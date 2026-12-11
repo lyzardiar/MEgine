@@ -1,11 +1,16 @@
 use crate::{
     AudioBus, AudioDeviceStatus, AudioEngine, AudioError, AudioSessionMode, AudioSource, AudioListener, BusState, BusTelemetry,
-    PlaybackState, VoiceParams, compute_spatial_gain_pan, mixer_graph::Mixer, mixer_snapshot::duration_frames, sanitize_gain,
+    ListenerCandidate, ListenerFrame, PlaybackState, VoiceParams,
+    mixer_graph::Mixer, mixer_snapshot::duration_frames, resolve_active_listener, sanitize_gain,
 };
 use me_app::{App, Plugin, Stage, Time};
 use me_base::Vec3;
-use me_ecs::{Entity, HierarchyOrder, IntoScheduleConfigs, NonSendMut, Query, Res, SceneHierarchy, With, World, WorldTransform};
+use me_ecs::{Entity, HierarchyOrder, IntoScheduleConfigs, NonSendMut, Query, Res, Resource, SceneHierarchy, SceneRecordId, World, WorldTransform, bevy_ecs};
 use std::collections::HashMap;
+
+/// Keeps scene voice synchronization active while a headless host renders exact frame ranges.
+#[derive(Resource)]
+pub struct ExternalHeadlessAudioClock;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct ListenerTelemetry {
@@ -13,10 +18,14 @@ pub struct ListenerTelemetry {
     pub position: Vec3,
     pub right: Vec3,
     pub conflicts: Vec<Entity>,
+    pub active_record_id: Option<u64>,
+    pub tier: Option<u8>,
+    /// Winner followed by the other listeners in the winning tier, when there is a conflict.
+    pub conflict_record_ids: Vec<u64>,
 }
 
 impl Default for ListenerTelemetry {
-    fn default() -> Self { Self { active: None, position: Vec3::ZERO, right: Vec3::X, conflicts: Vec::new() } }
+    fn default() -> Self { Self { active: None, position: Vec3::ZERO, right: Vec3::X, conflicts: Vec::new(), active_record_id: None, tier: None, conflict_record_ids: Vec::new() } }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -101,7 +110,7 @@ impl AudioEngine {
     pub fn session_paused(&self) -> bool { self.session_paused }
     pub fn listener_telemetry(&self) -> &ListenerTelemetry { &self.listener }
 
-    /// The scene host supplies stable record IDs without introducing a scene-crate dependency.
+    /// Legacy identity override for hosts without scene record components.
     pub fn set_listener_record_id(&mut self, entity: Entity, record_id: u64) { self.record_ids.insert(entity, record_id); }
 
     pub fn begin_play_session(&mut self) {
@@ -110,6 +119,8 @@ impl AudioEngine {
         self.reset_mixer_for_scene(Some(self.mixer.asset.default_snapshot)).expect("validated startup snapshot");
         self.mixer.set_paused(false);
         self.session = AudioSessionMode::Play;
+        self.warned_listeners.clear();
+        self.warned_no_listener = false;
         self.session_paused = false;
         self.session_stepping = false;
     }
@@ -117,11 +128,14 @@ impl AudioEngine {
     pub fn end_play_session(&mut self) {
         self.stop_all_voices();
         self.stop_all_scene_voices();
-        self.mixer.set_paused(false);
-        self.restore_author_mixer();
-        self.session = AudioSessionMode::Edit;
+        self.mixer.end_insert_session();
         self.session_paused = false;
         self.session_stepping = false;
+        self.restore_author_mixer();
+        self.mixer.set_paused(false);
+        self.session = AudioSessionMode::Edit;
+        self.warned_listeners.clear();
+        self.warned_no_listener = false;
     }
 
     pub fn pause_session(&mut self) {
@@ -211,38 +225,30 @@ pub fn stop_all_scene_voices(world: &mut World) {
         audio.record_ids.clear();
         audio.listener = Default::default();
         audio.warned_listeners.clear();
+        audio.warned_no_listener = false;
     }
 }
 
-fn listener(
-    audio: &mut AudioEngine,
-    q_listener: &Query<(Entity, Option<&WorldTransform>, Option<&HierarchyOrder>), With<AudioListener>>,
-    hierarchy: &SceneHierarchy,
-) {
-    let mut candidates: Vec<_> = q_listener.iter().filter(|(entity, _, _)| hierarchy.is_active(*entity)).collect();
-    candidates.sort_unstable_by_key(|(entity, _, order)| (order.map_or(u32::MAX, |order| order.0), audio.record_ids.get(entity).copied().unwrap_or_else(|| entity.to_bits()), entity.to_bits()));
-    let Some((active, transform, _)) = candidates.first().copied() else { audio.listener = Default::default(); return; };
-    let (position, right) = transform.map_or((Vec3::ZERO, Vec3::X), |world| {
-        let right = Vec3::new(world.matrix[0], world.matrix[1], world.matrix[2]).normalize_or_zero();
-        (world.translation(), if right.length_squared() > 1e-4 { right } else { Vec3::X })
-    });
-    let conflicts: Vec<_> = candidates.iter().skip(1).map(|(entity, _, _)| *entity).collect();
-    if !conflicts.is_empty() {
-        let mut key: Vec<_> = candidates.iter().map(|(entity, _, _)| entity.to_bits()).collect();
+fn update_listener(audio: &mut AudioEngine, listener: ListenerTelemetry) {
+    if listener.active.is_some() { audio.warned_no_listener = false; }
+    if !listener.conflict_record_ids.is_empty() {
+        let mut key = listener.conflict_record_ids.clone();
         key.sort_unstable();
         if audio.warned_listeners.insert(key) {
             audio.totals.listener_conflict_warnings += 1;
-            tracing::warn!(?active, ?conflicts, "multiple active AudioListeners");
+            tracing::warn!(record_ids = ?listener.conflict_record_ids, "MultipleActiveListeners");
         }
     }
-    audio.listener = ListenerTelemetry { active: Some(active), position, right, conflicts };
+    audio.listener = listener;
 }
 
 pub fn sync_audio_sources_system(
     engine: Option<NonSendMut<AudioEngine>>,
     time: Res<Time>,
+    external_clock: Option<Res<ExternalHeadlessAudioClock>>,
     hierarchy: SceneHierarchy,
-    q_listener: Query<(Entity, Option<&WorldTransform>, Option<&HierarchyOrder>), With<AudioListener>>,
+    frame: Option<Res<ListenerFrame>>,
+    q_listener: Query<(Entity, &AudioListener, Option<&WorldTransform>, Option<&HierarchyOrder>, Option<&SceneRecordId>)>,
     mut q_sources: Query<(Entity, Option<&WorldTransform>, &mut AudioSource)>,
 ) {
     let Some(mut audio) = engine else { return; };
@@ -252,8 +258,14 @@ pub fn sync_audio_sources_system(
     for entity in inactive { audio.stop_entity_voice(entity); }
     audio.awake.retain(|&entity| hierarchy.is_active(entity) && q_sources.get(entity).is_ok());
     audio.record_ids.retain(|&entity, _| q_listener.get(entity).is_ok() || q_sources.get(entity).is_ok());
-    listener(&mut audio, &q_listener, &hierarchy);
+    let listener = frame.map_or_else(|| resolve_active_listener(q_listener.iter().filter_map(|(entity, listener, transform, order, record)| {
+        if !listener.enabled || !hierarchy.is_active(entity) { return None; }
+        Some(ListenerCandidate { entity, transform: transform?, camera_active: None, hierarchy_order: order.map(|order| order.0), record_id: record.map(|record| record.0).or_else(|| audio.record_ids.get(&entity).copied()) })
+    })), |frame| frame.0.clone());
+    update_listener(&mut audio, listener);
 
+    let diagnose_fallback = audio.session == AudioSessionMode::Play && audio.listener.active.is_none() && !audio.warned_no_listener;
+    let mut playing_spatial = false;
     let mut commands: HashMap<_, _> = std::mem::take(&mut audio.commands);
     for (entity, world, mut source) in &mut q_sources {
         let mut command = commands.remove(&entity).unwrap_or_default();
@@ -267,13 +279,10 @@ pub fn sync_audio_sources_system(
         } else if requested && !source.clip_id.is_empty() {
             command.play = true;
         }
-        let spatial = audio.listener_telemetry();
-        let (gain, pan) = if source.spatial {
-            compute_spatial_gain_pan(spatial.position, spatial.right, world.map_or(Vec3::ZERO, WorldTransform::translation), source.min_distance, source.max_distance)
-        } else { (1.0, 0.0) };
+        let (gain, pan) = source.effective_gain_pan(audio.listener_telemetry(), world.map_or(Vec3::ZERO, WorldTransform::translation));
         if command.stop { audio.stop_entity_voice(entity); }
         if command.play {
-            if let Err(error) = audio.play_entity_voice(entity, &source, gain * source.volume, pan) { tracing::warn!(?entity, %error, "failed to play AudioSource"); }
+            if let Err(error) = audio.play_entity_voice(entity, &source, gain, pan) { tracing::warn!(?entity, %error, "failed to play AudioSource"); }
         }
         if let Some(id) = audio.entity_voice(entity) {
             if command.pause { audio.pause_voice(id); }
@@ -281,15 +290,21 @@ pub fn sync_audio_sources_system(
             if let Some(frame) = command.seek {
                 if let Err(error) = audio.seek_voice(id, frame) { tracing::warn!(?entity, %error, "failed to seek AudioSource"); }
             }
-            if let Err(error) = audio.update_bound_voice(id, VoiceParams::from_source(&source, gain * source.volume, pan), source.output_group.as_ref()) {
+            if let Err(error) = audio.update_bound_voice(id, VoiceParams::from_source(&source, gain, pan), source.output_group.as_ref()) {
                 tracing::warn!(?entity, %error, "failed to update AudioSource");
             }
+            playing_spatial |= diagnose_fallback && source.spatial && audio.voices.get(&id).is_some_and(|voice| voice.state() == PlaybackState::Playing);
         }
+    }
+    if playing_spatial {
+        audio.warned_no_listener = true;
+        audio.totals.no_active_listener_warnings += 1;
+        tracing::warn!("NoActiveListener");
     }
     audio.mixer.flush();
     if audio.last_app_frame != time.frame_count {
         audio.last_app_frame = time.frame_count;
-        if !audio.session_paused || audio.session_stepping {
+        if !(external_clock.is_some() && audio.is_headless()) && (!audio.session_paused || audio.session_stepping) {
             let dt = if audio.session_stepping || time.delta_seconds == time.fixed_dt { time.fixed_step_seconds() } else { f64::from(time.delta_seconds) };
             audio.advance_audio_tick(dt);
         }

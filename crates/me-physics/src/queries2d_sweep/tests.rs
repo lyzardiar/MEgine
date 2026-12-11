@@ -13,7 +13,7 @@ fn close(actual: f32, expected: f32) {
 
 fn register(physics: &mut PhysicsWorld2D, entity: Entity, slot: ParticleColliderSlot2D, pose: Pose, shape: SharedShape) -> ColliderHandle {
     let handle = physics.collider_set.insert(ColliderBuilder::new(shape).position(pose).build());
-    physics.collider_to_entity.insert(handle, ColliderOwner { entity, group: 1, is_sensor: false, slot, particle_enabled: true });
+    physics.collider_to_entity.insert(handle, ColliderOwner { entity, group: 1, is_sensor: false, slot, particle_enabled: true, sensor_generation: 0 });
     physics.broad_phase.set_aabb(&IntegrationParameters::default(), handle, physics.collider_set[handle].compute_aabb());
     handle
 }

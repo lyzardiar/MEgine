@@ -101,6 +101,7 @@ pub(crate) fn inspect_asset(state: &mut EditorState, path: PathBuf) {
     crate::rule_tile_actions::inspect(state, &path);
     crate::rule_tile_variant::inspect(state, &path);
     crate::sprite_atlas_ui::inspect(state, &path);
+    crate::render_texture_actions::inspect(state, &path);
     crate::sprite_importer::inspect(state, &path);
     crate::inspector_skin2d::inspect(state, &path);
     if state.selected_asset.as_ref() != Some(&path) && crate::inspector_skinned_3d::is_model(&path) { state.insp_scroll = 0.0; }
@@ -110,7 +111,7 @@ pub(crate) fn inspect_asset(state: &mut EditorState, path: PathBuf) {
 }
 
 pub fn apply_slider_value(id: &str, t: f32, state: &mut EditorState, app: &mut App) {
-    if crate::audio_mixer_input::set_fader(id, t, state, app) { return; }
+    if crate::audio_mixer_input::set_slider(id, t, state, app) { return; }
     use crate::sprite_importer::normal_map as normal;
     if crate::sprite_importer::tile_normal::drag(state, id, t) { return; }
     if id == normal::HEIGHT { state.sprite_normal_preview.height = normal::MIN_HEIGHT + t * (normal::MAX_HEIGHT - normal::MIN_HEIGHT); return; }
@@ -131,7 +132,10 @@ pub fn handle_unity_command(
     app: &mut App,
     mut renderer: Option<&mut SceneRenderer>,
 ) -> bool {
-    if crate::inspector_panel::trail::command(name, state, app) || crate::inspector_graphic_effects::command(name, state, app) { return true; }
+    if crate::inspector_image_fill::gradient::command(name, state, app) { return true; }
+    if crate::render_texture_actions::command(name, state, app) { return true; }
+    if crate::nav_actions::command(name, state, app, renderer.as_deref()) { return true; }
+    if crate::inspector_panel::line_renderer_2d::command(name, state, app) || crate::inspector_panel::trail::command(name, state, app) || crate::inspector_graphic_effects::command(name, state, app) { return true; }
     if crate::sprite_draft_leave::command(name, state, app, renderer.as_deref_mut()) || crate::sprite_draft_leave::guard_command(name, state) { return true; }
     if crate::script_debug_ui::command(state, name) || crate::sprite_importer::tile_normal::command(state, name) { return true; }
     if crate::inspector_panel::prefab::prefab_ops::click(name, state, app) { return true; }
@@ -140,13 +144,17 @@ pub fn handle_unity_command(
     if crate::audio_mixer_input::leave_command(name, state, app) { return true; }
     if crate::audio_mixer_input::command(name, state, app) { return true; }
     if audio::importer::command(name, state, app, renderer.as_deref_mut()) || audio::actions::command(name, state, app) { return true; }
+    if crate::state::input_actions_editor::command(name, state, app) { return true; }
     if name == "ProfMod_Audio" { state.audio.profiler_open = !state.audio.profiler_open; return true; }
     if crate::font_settings_ui::command(name, state, app) || crate::font_importer::command(name, state, app, renderer.as_deref_mut()) || crate::inspector_font_ui::command(name, state, app) { return true; }
+    if crate::localization_table_ui::leave_command(name, state, app, renderer.as_deref_mut()) || crate::localization_actions::command(name, state, app) { return true; }
     if crate::inspector_particle_3d::handle(name, state, app) { return true; }
     if crate::inspector_particle_2d::handle(name, state, app) || crate::tile_palette::command(name, state, app)
         || crate::inspector_tilemap::command(name, state, app)
         || crate::inspector_components::physics_3d::command(name, state, app)
         || crate::physics_2d::handle_command(name, state, app)
+        || crate::animator_sub_state_machine::input(name, state, app)
+        || crate::animator_sub_state_machine::command(name, state, app)
         || crate::inspector_anim2d::blend::command(name, state, app)
         || crate::inspector_anim2d::events::command(name, state, app)
         || crate::timeline_2d_actions::command(name, state, app)
@@ -155,6 +163,7 @@ pub fn handle_unity_command(
         || crate::sprite_importer::handle_command(name, state, app)
         || crate::sprite_atlas_ui::handle_command(name, state)
         || crate::inspector_skin2d::command(name, state, app)
+        || crate::inspector_ik2d::command(name, state, app)
         || state.canvas_control_menu(app, name) || crate::inspector_2d_actions::handle_command(name, state, app)
         || handle_tool_command(name, state, app)
     {
@@ -253,6 +262,7 @@ pub fn handle_unity_command(
         }
         "SceneNavFlowBtn" => { state.canvas_nav.visualize = !state.canvas_nav.visualize; }
         "Scene2DBtn" => {
+            crate::inspector_ik2d::cancel(state, app); crate::scene_ik2d_overlay::finish(state, app, false);
             state.canvas_nav.pick = None;
             state.skin2d.brush.exit();
             state.scene_is_2d = !state.scene_is_2d;
@@ -262,6 +272,7 @@ pub fn handle_unity_command(
         "ToggleGizmosBtn" => state.show_gizmos = !state.show_gizmos,
         "CamPreset_Iso" => {
             if state.scene_is_2d {
+                crate::inspector_ik2d::cancel(state, app); crate::scene_ik2d_overlay::finish(state, app, false);
                 state.skin2d.brush.exit();
                 state.tile_brush.deactivate("Scene 2D closed");
                 crate::polygon_vertices::close(state);
@@ -302,7 +313,7 @@ pub fn handle_unity_command(
         "AssetPlaceSpriteBtn" => {
             if let Some(path) = state.selected_asset.clone() { state.place_sprite(app, &path, None, None); }
         }
-        "CreateSpriteBtn" | "CreateCamera2DBtn" | "CreateUiCanvasBtn" | "CreateUiPanelBtn" | "CreateUiImageBtn" | "CreateUiTextBtn" | "CreateUiButtonBtn"
+        "CreateSpriteBtn" | "CreateCamera2DBtn" | "CreateUiCanvasBtn" | "CreateUiPanelBtn" | "CreateUiImageBtn" | "CreateUiRawImageBtn" | "CreateUiTextBtn" | "CreateUiButtonBtn"
         | "CreateUiHBoxBtn" | "CreateUiVBoxBtn" | "CreateUiGridBtn" => {
             let kind = name.trim_start_matches("Create").trim_start_matches("Ui").trim_end_matches("Btn");
             let position = state.scene_ctx_point_2d.take();
@@ -363,6 +374,7 @@ pub fn handle_unity_command(
         "ProjType_Materials" => state.project_type_filter = AssetTypeFilter::Materials,
         "ProjType_Scripts" => state.project_type_filter = AssetTypeFilter::Scripts,
         "ProjType_Fonts" => state.project_type_filter = AssetTypeFilter::Fonts,
+        "ProjType_Localization" => state.project_type_filter = AssetTypeFilter::Localization,
         "ProjType_Audio" => {
             audio::input::index_project(state, app);
             state.project_type_filter = AssetTypeFilter::Audio;
@@ -407,7 +419,7 @@ pub fn handle_unity_command(
         "CreateLightBtn" => state.spawn_gameobject("point_light", None, app),
         "CreateSpotLightBtn" => state.spawn_gameobject("spot_light", None, app),
         "CreateCameraBtn" => state.spawn_gameobject("camera", None, app),
-        "CreateAudioBtn" => state.spawn_gameobject("audio_source", None, app),
+        "CreateAudioBtn" => audio::actions::create_source_from_menu(state, app),
         "CreateAudioListenerBtn" => state.spawn_gameobject("audio_listener", None, app),
         "CreateTimelineDirectorBtn" => state.spawn_gameobject("timeline_director", None, app),
         "AlignWithViewBtn" => state.align_selected_with_view(app),
@@ -514,7 +526,9 @@ fn route_dock_widget_command(name: &str, state: &mut EditorState) -> bool {
             "project" => "Project",
             "console" => "Console",
             "inspector" => "Inspector",
+            crate::state::input_actions_editor::ID => crate::state::input_actions_editor::TITLE,
             "lighting" => "Lighting",
+            "ai_navigation" => "Navigation",
             "profiler" => "Profiler",
             "audio_mixer" => "Audio Mixer",
             "timeline" => "Timeline",
@@ -560,7 +574,7 @@ pub fn route_dynamic_click(
     app: &mut App,
     renderer: Option<&mut SceneRenderer>,
 ) {
-    if crate::font_importer::guard_dynamic(other, dbl, state) || crate::sprite_draft_leave::guard_dynamic(other, dbl, state) { return; }
+    if crate::font_importer::guard_dynamic(other, dbl, state) || crate::sprite_draft_leave::guard_dynamic(other, dbl, state) || crate::localization_table_ui::guard_dynamic(other, dbl, state) { return; }
     if (other.starts_with("Fav_") || other.starts_with("Crumb_") || matches!(other, "AssetDir_Root" | "ProjDir_Root")) && state.selected_asset.is_some() {
         if audio::importer::guard(state, audio::importer::Deferred::Command(other.into())) { return; }
         audio::importer::invalidate_preview(state, app);

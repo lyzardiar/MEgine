@@ -244,11 +244,8 @@ pub(super) fn resolve_channel(world: &World, target: Option<Entity>, target_id: 
     if property == SpriteFrame && shared_member { return Err(SharedSpriteTrackIgnored); }
     if let BonePose2D(joint_id) = property {
         if world.get::<me_render::sprite_skin::SharedSpriteSkeleton2D>(target).is_some() {
-            return match SpritePartRuntime2D::group_has_joint(world, target, joint_id) {
-                Some(true) => Ok(Some(channel)),
-                Some(false) => Err(UnknownJointTrack),
-                None => Ok(None),
-            };
+            let Some(bind_poses) = SpritePartRuntime2D::group_bind_poses(world, target) else { return Ok(None) };
+            return if bind_poses.contains_key(&joint_id) { Ok(Some(channel)) } else { Err(UnknownJointTrack) };
         }
         if shared_member { return Err(SharedSpriteTrackIgnored); }
         let skin = world.get::<SpriteSkin2D>(target).ok_or(ComponentMissing)?;
@@ -259,7 +256,7 @@ pub(super) fn resolve_channel(world: &World, target: Option<Entity>, target_id: 
         return Ok(Some(channel));
     }
     if channel.read(world).is_none() { return Err(ComponentMissing); }
-    let is_canvas_property = !matches!(property, SpriteFrame | SpriteRgb | SpriteOpacity);
+    let is_canvas_property = !matches!(property, SpriteFrame | SpriteRgb | SpriteOpacity | LocalTranslation);
     if is_canvas_property && (canvas.is_none() || (property == AnchoredPosition && canvas == Some(target))) {
         return Err(UnsupportedTargetProperty);
     }

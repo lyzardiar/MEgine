@@ -1,0 +1,226 @@
+//! Transient Canvas drag rendering. Preview graphics are never inserted into the World.
+
+use std::collections::HashMap;
+use me_base::{Mat3, Vec2};
+use me_ecs::{ParentEntity, SceneActive, SiblingIndex, SiblingOrdinal, sibling_sort_key};
+use me_scene::{RectTransform, UiDragSource, UiDropZone};
+use me_ui::drag_drop::{DragPreviewMode, MAX_DRAG_PREVIEW_GRAPHICS, normalize_preview_alpha, normalize_preview_offset};
+use me_ui::rect_layout::CanvasRect;
+
+use super::*;
+use crate::canvas_drag_drop::{DropZoneVisualOverride, bindings::graphic_target};
+use crate::{CanvasReceiver, rect_spec};
+
+struct Graphic {
+    entity: Entity,
+    rect: CanvasRect,
+    plane: Mat3,
+    image: Option<UiImage>,
+    text: Option<UiText>,
+    group_alpha: f32,
+}
+
+pub(crate) struct ActiveDragPreview {
+    canvas: Entity,
+    press_plane: Vec2,
+    grab_offset: Vec2,
+    template_delta: Vec2,
+    alpha: f32,
+    offset: Vec2,
+    graphics: Vec<Graphic>,
+}
+
+impl std::fmt::Debug for ActiveDragPreview {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ActiveDragPreview").field("canvas", &self.canvas).field("graphics", &self.graphics.len()).finish()
+    }
+}
+
+impl ActiveDragPreview {
+    pub fn new(frame: &CanvasFrame, world: &World, source: CanvasReceiver, data: &UiDragSource, origin: [f32; 2]) -> Option<Self> {
+        if data.preview_mode == DragPreviewMode::None || normalize_preview_alpha(data.preview_alpha) == 0.0 { return None; }
+        let source_node = frame.node(source.entity)?;
+        let root = frame.root(source.canvas)?;
+        let press_plane = Vec2::from_array(frame.window_to_local(source.entity, origin)?.plane);
+        let source_center = center(source_node.local_rect, source_node.plane_from_local);
+        let mut graphics = Vec::new();
+        let mut template_delta = Vec2::ZERO;
+        if data.preview_mode == DragPreviewMode::CustomEntity && let Some(template) = data.preview_entity.resolve(world)
+            && canvas_of(world, template) == Some(source.canvas)
+        {
+            if let Some(node) = frame.node(template) {
+                template_delta = source_center - center(node.local_rect, node.plane_from_local);
+                collect_frame(frame, world, template, &mut graphics);
+            } else if let Some(transform) = world.get::<RectTransform>(template) {
+                let parent = world.get::<ParentEntity>(template).and_then(|parent| frame.node(parent.0));
+                let parent_rect = parent.map_or(root.local_rect, |node| node.local_rect);
+                let parent_plane = parent.map_or(Mat3::IDENTITY, |node| node.plane_from_local);
+                let (rect, plane) = place_template(transform, parent_rect, parent_plane);
+                template_delta = source_center - center(rect, plane);
+                let mut query = world.try_query::<(Entity, &ParentEntity, Option<&SiblingIndex>, Option<&SiblingOrdinal>)>();
+                let mut children: HashMap<Entity, Vec<_>> = HashMap::new();
+                if let Some(query) = query.as_mut() {
+                    for (entity, parent, index, ordinal) in query.iter(world) { children.entry(parent.0).or_default().push((sibling_sort_key(entity, index, ordinal), entity)); }
+                }
+                children.values_mut().for_each(|entries| entries.sort_unstable());
+                collect_template(world, &children, template, rect, plane, frame.effective_group(source.entity).effective_alpha, &mut graphics);
+            }
+        }
+        if graphics.is_empty() {
+            template_delta = Vec2::ZERO;
+            collect_frame(frame, world, source.entity, &mut graphics);
+        }
+        (!graphics.is_empty()).then_some(Self { canvas: source.canvas, press_plane, grab_offset: source_center - press_plane,
+            template_delta, alpha: normalize_preview_alpha(data.preview_alpha),
+            offset: normalize_preview_offset(data.preview_offset).into(), graphics })
+    }
+
+    pub fn keep_grab_offset(&mut self, previous: &Self) {
+        self.template_delta += previous.grab_offset - self.grab_offset;
+        self.grab_offset = previous.grab_offset;
+    }
+}
+
+fn place_template(transform: &RectTransform, parent: CanvasRect, parent_plane: Mat3) -> (CanvasRect, Mat3) {
+    let placed = rect_spec(transform).solve(parent);
+    let size = placed.size();
+    let pivot = Vec2::from_array(transform.pivot) * size;
+    let origin = Vec2::from_array(placed.min) + pivot;
+    let plane = parent_plane * Mat3::from_scale_angle_translation(Vec2::ONE, transform.rotation_degrees.to_radians(), origin);
+    (CanvasRect { min: (-pivot).to_array(), max: (size - pivot).to_array() }, plane)
+}
+
+fn center(rect: CanvasRect, plane: Mat3) -> Vec2 { plane.transform_point2(Vec2::from_array(rect.min) + rect.size() * 0.5) }
+
+fn canvas_of(world: &World, mut entity: Entity) -> Option<Entity> {
+    for _ in 0..=world.entities().len() {
+        if world.get::<me_scene::UiCanvas>(entity).is_some() { return Some(entity); }
+        entity = world.get::<ParentEntity>(entity)?.0;
+    }
+    None
+}
+
+fn collect_frame(frame: &CanvasFrame, world: &World, template: Entity, out: &mut Vec<Graphic>) {
+    let canvas = frame.node(template).map(|node| node.canvas);
+    for node in frame.nodes.iter().filter(|node| Some(node.canvas) == canvas) {
+        let mut cursor = node.entity;
+        for _ in 0..=world.entities().len() {
+            if cursor == template {
+                if !node.clipped_out { collect_graphic(world, node.entity, node.local_rect, node.plane_from_local, node.effective_group.effective_alpha, out); }
+                break;
+            }
+            let Some(parent) = world.get::<ParentEntity>(cursor) else { break; };
+            cursor = parent.0;
+        }
+        if out.len() >= MAX_DRAG_PREVIEW_GRAPHICS { break; }
+    }
+}
+
+type TemplateChildren = HashMap<Entity, Vec<((u32, usize, u32), Entity)>>;
+
+fn collect_template(world: &World, children: &TemplateChildren, entity: Entity, rect: CanvasRect, plane: Mat3, inherited_alpha: f32, out: &mut Vec<Graphic>) {
+    let alpha = world.get::<me_scene::CanvasGroup>(entity).map_or(inherited_alpha, |group| {
+        me_ui::normalize_group_alpha(group.alpha) * if group.ignore_parent_groups { 1.0 } else { inherited_alpha }
+    });
+    collect_graphic(world, entity, rect, plane, alpha, out);
+    for &(_, child) in children.get(&entity).into_iter().flatten() {
+        if out.len() >= MAX_DRAG_PREVIEW_GRAPHICS { break; }
+        if world.get::<SceneActive>(child).is_some_and(|active| !active.0) || world.get::<me_scene::UiCanvas>(child).is_some() { continue; }
+        let Some(transform) = world.get::<RectTransform>(child) else { continue; };
+        let (child_rect, child_plane) = place_template(transform, rect, plane);
+        collect_template(world, children, child, child_rect, child_plane, alpha, out);
+    }
+}
+
+fn collect_graphic(world: &World, entity: Entity, rect: CanvasRect, plane: Mat3, group_alpha: f32, out: &mut Vec<Graphic>) {
+    if group_alpha <= 0.0 { return; }
+    let image = world.get::<UiImage>(entity).filter(|image| image.color[3] > 0.0).cloned();
+    let text = world.get::<UiText>(entity).filter(|text| text.color[3] > 0.0 && !text.text.is_empty()).cloned();
+    if let Some(image) = image && out.len() < MAX_DRAG_PREVIEW_GRAPHICS { out.push(Graphic { entity, rect, plane, image: Some(image), text: None, group_alpha }); }
+    if let Some(text) = text && out.len() < MAX_DRAG_PREVIEW_GRAPHICS { out.push(Graphic { entity, rect, plane, image: None, text: Some(text), group_alpha }); }
+}
+
+impl CanvasRuntime {
+    pub fn canvas_drop_zone_visual(&self, world: &World, entity: Entity) -> Option<DropZoneVisualOverride> {
+        let zone = world.get::<UiDropZone>(entity).filter(|zone| zone.enabled)?;
+        Some(self.drag_drop.visual(self.frame(), entity, zone))
+    }
+
+    pub(super) fn canvas_drop_tints(&self, world: &World) -> HashMap<Entity, [f32; 4]> {
+        if !self.standard.playing { return HashMap::new(); }
+        // When several zones bind to one graphic, the last painted zone supplies its tint.
+        self.frame().nodes.iter().filter_map(|node| {
+            let zone = world.get::<UiDropZone>(node.entity).filter(|zone| zone.enabled)?;
+            let target = graphic_target(world, node.entity, zone)?;
+            let (color, fallback) = match self.drag_drop.visual(self.frame(), node.entity, zone) {
+                DropZoneVisualOverride::Normal => (zone.normal_color, me_ui::drag_drop::DROP_NORMAL_COLOR),
+                DropZoneVisualOverride::Accepted => (zone.hover_accept_color, me_ui::drag_drop::DROP_ACCEPT_COLOR),
+                DropZoneVisualOverride::Rejected => (zone.hover_reject_color, me_ui::drag_drop::DROP_REJECT_COLOR),
+                DropZoneVisualOverride::Disabled => (zone.disabled_color, me_ui::drag_drop::DROP_DISABLED_COLOR),
+            };
+            Some((target, me_scene::normalize_state_color(color, fallback)))
+        }).collect()
+    }
+
+    pub(super) fn append_drag_previews(&self, world: &World, gpu: &GpuDevice, atlas: &mut GlyphAtlas, engine: &mut TextEngine,
+        resolve_sprite: &mut impl FnMut(Option<AssetGuid>, &str, u32) -> Option<CanvasSprite>, out: &mut Vec<OrderedPrimitive>,
+    ) {
+        let frame = self.frame();
+        let Some(view) = frame.view() else { return; };
+        let mut glyphs = Vec::new();
+        frame.fonts.with_draw_text(engine, |engine| {
+            for (preview, window) in self.drag_drop.previews() {
+                let Some(root) = frame.root(preview.canvas) else { continue; };
+                let Some(target) = view.viewport.window_to_target_unbounded(window) else { continue; };
+                let Some((point, _)) = root.projection.unproject(target.into()) else { continue; };
+                let translation = Mat3::from_translation(point - preview.press_plane + preview.template_delta + preview.offset);
+                let clip = root.projection.visible;
+                let root_clip = crate::canvas_dropdown::popup_root_clip(root);
+                for graphic in &preview.graphics {
+                    let Some(command) = graphic.command(preview.alpha, resolve_sprite) else { continue; };
+                    let transform = mat4_from_2d(translation * graphic.plane * Mat3::from_scale(Vec2::new(1.0, -1.0)));
+                    self.emit_quads(world, [command], gpu, atlas, engine, &mut glyphs, |command, quad| {
+                        command.project_quad(quad, transform, root.projection.plane_to_clip, &[root_clip], Some([clip.x, clip.y, clip.width, clip.height]),
+                            |quad| out.push(OrderedPrimitive::Projected(quad)));
+                    });
+                }
+            }
+        });
+    }
+}
+
+impl Graphic {
+    fn command(&self, alpha: f32, resolve_sprite: &mut impl FnMut(Option<AssetGuid>, &str, u32) -> Option<CanvasSprite>) -> Option<CanvasDrawCommand<'_>> {
+        let rect = self.rect.top_down();
+        let mut command = CanvasDrawCommand { entity: self.entity, rect, clip: rect, color: [1.0; 4], projected: true, sectors: None,
+            primitive: CanvasPrimitive::Solid { corner_radius: 0.0 }, text_source: None, authored_font_size: None, sprite_guid: None, sprite_slice_id: 0,
+            mask_source: false, image_source: false, gradient: None };
+        if let Some(image) = &self.image {
+            let has_reference = image.sprite_guid.is_some() || !image.sprite_path.is_empty() || image.sprite_slice_id != 0;
+            let sprite = has_reference.then(|| resolve_sprite(image.sprite_guid, &image.sprite_path, image.sprite_slice_id)).flatten();
+            command.color = image.color;
+            command.image_source = true;
+            command.gradient = ImageGradient::from_image(image, rect);
+            command.sprite_guid = image.sprite_guid;
+            command.sprite_slice_id = image.sprite_slice_id;
+            command.primitive = if image.draw_mode == SpriteDrawMode::Filled {
+                let fill = filled_image(image, sprite, has_reference, rect, rect, false)?;
+                command.rect = fill.rect;
+                command.sectors = fill.sectors;
+                fill.primitive
+            } else if let Some(sprite) = sprite {
+                if image.preserve_aspect { command.rect = contain_aspect(rect, sprite.size()); }
+                CanvasPrimitive::Sprite(sprite)
+            } else if has_reference { CanvasPrimitive::MissingSprite }
+            else { CanvasPrimitive::Solid { corner_radius: image.corner_radius } };
+        } else if let Some(text) = &self.text {
+            command.color = text.color;
+            command.text_source = Some(self.entity);
+            command.authored_font_size = Some(text.font_size);
+            command.primitive = CanvasPrimitive::Text { text: &text.text, font_size: text.font_size, horizontal: crate::canvas_text_links::text_align(text.h_align),
+                layout: crate::canvas_content_fit::canvas_text_layout(text, false), rich: None };
+        }
+        command.color[3] = (command.color[3] * self.group_alpha * alpha).clamp(0.0, 1.0);
+        Some(command)
+    }
+}

@@ -125,6 +125,38 @@ mod v52;
 pub(super) use v52::decode_bin_v52;
 mod v53;
 pub(super) use v53::decode_bin_v53;
+mod ui_image_before_rt;
+use ui_image_before_rt::UiImageBeforeRenderTexture;
+mod v56;
+pub(super) use v56::decode_bin_v56;
+mod v57;
+pub(super) use v57::{decode_bin_v57, decode_bin_v58, decode_bin_v59};
+mod v58;
+mod v60;
+pub(super) use v60::decode_bin_v60;
+mod v61;
+pub(super) use v61::decode_bin_v61;
+mod v62;
+pub(super) use v62::decode_bin_v62;
+mod v63;
+pub(super) use v63::decode_bin_v63;
+mod ui_image_before_gradient;
+use ui_image_before_gradient::UiImageBeforeGradient;
+mod v64;
+pub(super) use v64::decode_bin_v64;
+mod v65;
+pub(super) use v65::{decode_bin_v65, decode_bin_v66};
+mod particle_v69;
+mod particle_v71;
+mod v68;
+pub(super) use v68::decode_bin_v68;
+mod v69;
+pub(crate) use v69::encode_ppw_v70;
+pub(super) use v69::{decode_bin_v69, decode_bin_v70, decode_bin_v71};
+mod v67;
+pub(super) use v67::decode_bin_v67;
+mod dropdown;
+use dropdown::DropdownBeforeLocalization;
 mod v54;
 pub(super) use v54::decode_bin_v54;
 mod v55;
@@ -187,7 +219,7 @@ pub(super) fn decode_bin_v2(bytes: &[u8]) -> Result<SceneAsset, SceneFormatError
         name: scene.name,
         physics_2d: Default::default(),
         physics_3d: Default::default(), audio_startup_snapshot: None,
-        entities: scene.entities.into_iter().map(|entity| EntityRecord { trail_renderer_2d: None, particle_system_3d: None, sorting_group: None, shared_sprite_skeleton_2d: None, virtual_camera_2d: None, virtual_camera_rig_2d: None, area_directional_force_2d: None,
+        entities: scene.entities.into_iter().map(|entity| EntityRecord { line_renderer_2d: None, trail_renderer_2d: None, particle_system_3d: None, sorting_group: None, shared_sprite_skeleton_2d: None, virtual_camera_2d: None, virtual_camera_rig_2d: None, area_directional_force_2d: None,
             stable_id: entity.stable_id,
             name: entity.name,
             tag: entity.tag,
@@ -235,7 +267,9 @@ pub(super) fn decode_bin_v2(bytes: &[u8]) -> Result<SceneAsset, SceneFormatError
             ui_outline: None,
             ui_mask: None,
             sprite_mask_2d: None,
-            ui_text_links: None,
+            ui_text_links: None, localized_text: None, camera_target_texture: None,
+            ui_drag_source: None, ui_drop_zone: None, ui_virtual_list: None,
+            sprite_ik_2d: None, navmesh_surface_3d: None, nav_agent_3d: None, ui_event_trigger: None, surface_effector_2d: None, ui_raw_image: None, constant_force_2d: None, relative_joint_2d: None,
             camera_stack_2d: None,
             fixed_joint_2d: None,
             hinge_joint_2d: None,

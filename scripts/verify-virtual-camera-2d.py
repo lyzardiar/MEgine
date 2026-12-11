@@ -205,7 +205,8 @@ def scene_text(name):
     overlays = f'[(camera: Entity({OA}), layer_mask: 2), (camera: Entity({OB}), layer_mask: 4)]' if overlay else "[]"
     config += f' camera_stack_2d: Some((base_layer_mask: 1, overlays: {overlays})),'
     if name != "control":
-        config += f' virtual_camera_rig_2d: Some((enabled: true, cameras: (Entity({slots[0]}), Entity({slots[1]})), blend_ticks: {duration})),'
+        bindings = "Unassigned, Unassigned" if name == "inspector" else f"Entity({slots[0]}), Entity({slots[1]})"
+        config += f' virtual_camera_rig_2d: Some((enabled: true, cameras: ({bindings}), blend_ticks: {duration})),'
     entity(BASE, "Base", (0, 0) if name == "control" else BACK[:2], 10, config)
     if name != "control":
         for id in slots:
@@ -232,6 +233,9 @@ def scene_text(name):
             button(109, A, 64.0, "(1.0,0.0,1.0,1.0)")
     if name == "projection":
         sprite(205, 0, "(1.0,0.0,1.0,1.0)", (0.3, 0.3), (8, 3))
+    if name in ("inspector", "inspector-baseline"):
+        for index, (x, y, _) in enumerate((START_A, MID, START_B)):
+            sprite(205 + index, 0, "(1.0,0.0,1.0,1.0)", (0.3, 0.3), (x, y))
     if name == "world":
         button(111, BASE, 0.5, "(1.0,1.0,1.0,1.0)", "WorldSpace", (8, 3))
     if name == "owners":
@@ -564,6 +568,234 @@ def preflight(root, cases):
             exact(len(AUTHOR), len(scenario["frames"]), "Inspector checkpoint count")
 
 
+def inspector_replay(editor, root, report):
+    from PIL import Image
+
+    name = "VC-05-inspector"
+    scenario = {"case_id": name, "scene": "inspector.mscene.ron", "extent": SMALL, "frames": []}
+    checks = []
+
+    def add(operation, *, steps=0, events=(), **expected):
+        scenario["frames"].append(frame(*events, action("inspector", operation=operation), steps=steps))
+        checks.append(expected)
+
+    def focused(control):
+        return f"Virtual2D_{control}"
+
+    fallback = "Base fallback · No eligible virtual camera"
+    add("select_base", slots=[None, None], undo=0, status=fallback, fallback_layout=(1, "Unassigned", "Unassigned"))
+    add("click:Fold", focus=focused("Fold"))
+    add("key:enter", focus=focused("Fold"))
+    add("key:tab", focus=focused("RigEnabled"))
+    add("key:tab", focus=focused("Slot0"))
+    add("key:tab", focus=focused("Slot1"))  # Empty Clear is skipped.
+    add("key:backtab", focus=focused("Slot0"))
+    add("key:enter", focus=focused("Search"))
+    add("text:#10", focus=focused("Search"), search_result="Pick10")
+    add("key:tab", focus=focused("Pick10"))
+    add("key:enter", focus=focused("Slot0"), slots=[A, None], undo=1)
+    add("click:Slot1", focus=focused("Search"))
+    add("text:Virtual10", search_result="Pick10")
+    add("click:Pick10", focus=focused("Slot1"), slots=[A, A], undo=2, issue="Duplicate · Counted once")
+    add("click:Clear0", focus=focused("Slot0"), slots=[None, A], undo=3)
+    add("click:Clear1", focus=focused("Slot1"), slots=[None, None], undo=4)
+    add("click:Slot0", focus=focused("Search"))
+    add("text:#20", search_result="Pick20")
+    add("key:esc", focus=focused("Slot0"), slots=[None, None], undo=4, same_scene=True)
+    for slot, stable_id in enumerate((A, B)):
+        add(f"click:Slot{slot}", focus=focused("Search"))
+        add(f"text:#{stable_id}", search_result=f"Pick{stable_id}")
+        add(f"click:Pick{stable_id}", focus=focused(f"Slot{slot}"), undo=5 + slot)
+    preview_entry = len(checks) - 1
+    add("click:Preview", focus=focused("From"), preview=START_A, preview_step=0, full=True, same_scene=True)
+    add("key:tab", focus=focused("To"))
+    add("key:tab", focus=focused("Tick"))  # Step zero skips Previous.
+    add("key:right", focus=focused("Tick"), preview_step=1)
+    add("key:right", focus=focused("Tick"), preview=MID, preview_step=2, full=True)
+    add("key:end", focus=focused("Tick"), preview=START_B, preview_step=4, full=True)
+    add("key:home", focus=focused("Tick"), preview=START_A, preview_step=0, full=True)
+    add("key:esc", focus=focused("Preview"), preview_closed=True, same_scene=True)
+    preview_exit = len(checks) - 1
+    add("select_b")
+    add("click:Fold", focus=focused("Fold"))
+    add("key:enter", focus=focused("Fold"))
+    add("key:tab", focus=focused("CameraEnabled"))
+    add("key:tab", focus=focused("Priority"))
+    add("key:tab", focus=focused("Size"))
+    add("key:backtab", focus=focused("Priority"))
+    add("key:enter", focus=focused("Priority"))
+    add("text:11", same_scene=True)
+    add("key:enter", priorities=[10, 11], undo=7)
+    add("select_rig", status="Edit destination · Virtual20 (#20)")
+    add("click:Preview", focus=focused("From"), full=True)
+    add("click:Tick", focus=focused("Tick"))
+    add("key:right", preview_step=1)
+    add("key:right", preview=MID, preview_step=2)
+    add("undo", priorities=[10, 0], undo=6, redo=1, preview=MID, preview_step=2, status="Edit destination · Virtual10 (#10)")
+    add("redo", priorities=[10, 11], undo=7, redo=0, preview=MID, preview_step=2, status="Edit destination · Virtual20 (#20)")
+    add("drag_duration_8", focus=focused("Duration"), blend_ticks=8, undo=8, preview=(3, 1.5, 5), preview_step=2)
+    add("undo", blend_ticks=4, undo=7, redo=1, preview=MID, preview_step=2)
+    add("redo", blend_ticks=8, undo=8, redo=0, preview=(3, 1.5, 5), preview_step=2)
+    add("undo", blend_ticks=4, undo=7, redo=1, preview=MID, preview_step=2)
+    add("drag_duration_cancel", focus=focused("Duration"), blend_ticks=4, undo=7, redo=1, preview=MID, preview_step=2, same_scene=True)
+    add("click:Tick", focus=focused("Tick"))
+    add("delete_reference", focus=focused("To"), preview=None, preview_step=2, issue="Missing reference", undo=8)
+    add("undo", focus=focused("To"), slots=[A, B], preview=MID, preview_step=2, undo=7)
+    add("redo", preview=None, issue="Missing reference", undo=8)
+    add("undo", preview=MID, preview_step=2, undo=7)
+    add("click:Duration")
+    add("text:100", focus=focused("Duration"), duration_label="Blend Ticks  100", same_scene=True)
+    entry = len(checks) - 1
+    add("play", steps=1, focus=focused("Fold"), readonly="Read only · Play", playing=True, paused=False, blend_ticks=4, undo=7, runtime_undo=0, preview_closed=True)
+    add("observe", steps=1, events=(action("priority", id=A, value=12),), readonly="Read only · Play", status="Virtual10 (#10) · 0/4 ticks")
+    add("disabled:Clear0", readonly="Read only · Play", slots=[A, B], undo=7, runtime_undo=0, same_scene=True)
+    add("pause", readonly="Read only · Paused", paused=True, status="Virtual10 (#10) · 0/4 ticks")
+    add("disabled:Duration", readonly="Read only · Paused", blend_ticks=4, undo=7, runtime_undo=0, same_scene=True)
+    add("step", steps=1, readonly="Read only · Paused", paused=True, status="Virtual10 (#10) · 1/4 ticks")
+    add("stop", playing=False, paused=False, preview_closed=True, restored=entry)
+    add("narrow", narrow=True)
+    add("click:Preview", focus=focused("From"), preview=START_A, preview_step=0, full=True, narrow=True)
+    add("click:Duration")
+    add("text:0")
+    add("key:enter", blend_ticks=0, preview=START_B, preview_step=0, hard_cut=True)
+    add("click:To")
+    add("click:Endpoint10", focus=focused("To"), preview=BACK, preview_step=0, hard_cut=True)
+    add("delete_reference", slots=[A, B], issue="Missing reference")
+    add("spawn_same_name", slots=[A, B], replacement_id=220, issue="Missing reference")
+    add("observe", events=(action("active", id=A, value=False),), slots=[A, B], status=fallback, preview=None,
+        fallback_layout=(2, "Candidate or ancestor inactive", "Missing reference"))
+    add("click:Clear0", focus=focused("Slot0"), slots=[None, B])
+    add("click:Clear1", focus=focused("Slot1"), slots=[None, None], status=fallback,
+        fallback_layout=(2, "Unassigned", "Unassigned"))
+
+    stimulus = root / f"{name}.json"
+    write(stimulus, scenario)
+    fixture = root / scenario["scene"]
+    fixture.write_bytes(scene_text("inspector").encode())
+    output = root / "editor"
+    editor = editor.resolve(strict=True)
+    report.update(editor_sha256=digest(editor), scenario_sha256=digest(stimulus), fixture_sha256=digest(fixture))
+    completed = subprocess.run([str(editor), "--nographics", "--verify-virtual-camera-2d", str(stimulus), str(output)],
+                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    (root / "editor.log").write_bytes(completed.stdout)
+    report["host_exit_code"] = completed.returncode
+    exact(completed.returncode, 0, "VC-05 Inspector host exit")
+    receipt = output / "frames.json"
+    data = json.loads(receipt.read_bytes())
+    exact(data["scenario_sha256"], report["scenario_sha256"], "Inspector scenario identity")
+    exact(data["scene_sha256"], report["fixture_sha256"], "Inspector fixture identity")
+    samples = data["frames"]
+    report.update(frames=len(samples), frames_sha256=digest(receipt))
+    exact(len(samples), len(checks), "Inspector checkpoint count")
+    photos = {}
+
+    def visible(inner, outer):
+        x, y, w, h = inner
+        bx, by, bw, bh = outer
+        return bx - 0.01 <= x and by - 0.01 <= y and x + w <= bx + bw + 0.01 and y + h <= by + bh + 0.01
+
+    def status_lines(controls):
+        continuation = sorted((n for n in controls if n.startswith("Status::line_")), key=lambda n: int(n.rsplit("_", 1)[1]))
+        return [controls[n] for n in ("Status", *continuation)]
+
+    for i, (sample, expected) in enumerate(zip(samples, checks)):
+        author = sample["author"]
+        ui, op = author["ui"], author["operation"]
+        controls = ui["controls"]
+        here = f"F{i:02d} {op}"
+        exact(op, scenario["frames"][i]["actions"][-1]["operation"], here)
+        exact(sample["fixed_steps"], scenario["frames"][i]["fixed_steps"], f"{here} fixed steps")
+        exact(sample["input_events"], [], f"{here} Game input events")
+        if preview_entry < i <= preview_exit:
+            before = samples[preview_entry]["author"]
+            for field in ("author_scene_sha256", "undo", "redo", "dirty"):
+                exact(author[field], before[field], f"{here} preview preserves {field}")
+            exact(ui["game_input"], before["ui"]["game_input"], f"{here} preview preserves Game input state")
+        for key, value in expected.items():
+            if key == "preview" and value is not None:
+                vector(author[key], value, 0.0001, f"{here} preview")
+            elif key == "status":
+                lines = status_lines(controls)
+                exact(" ".join(line["text"] for line in lines), value, f"{here} status")
+                if "readonly" in expected:
+                    need(all(visible(line["rect"], ui["body"]) for line in lines), f"{here} clipped status")
+            elif key == "fallback_layout":
+                count, *issues = value
+                lines = status_lines(controls)
+                exact(len(lines), count, f"{here} fallback line count")
+                x, y, width, height = ui["body"]
+                if count > 1:
+                    exact(width, 200.0, f"{here} Inspector width")
+                else:
+                    need(width > 200, f"{here} expected a wide Inspector")
+                content = [x + 8, y, width - 16, height]
+                bottom = y
+                for line in lines:
+                    rect = line["rect"]
+                    need(visible(rect, content) and rect[1] >= bottom, f"{here} clipped or overlapping status line {line}")
+                    need(line["text_width"] <= rect[2], f"{here} truncated status line {line}")
+                    bottom = rect[1] + rect[3]
+                for slot, issue in enumerate(issues):
+                    control = controls[f"Issue{slot}"]
+                    exact(control["text"], issue, f"{here} Slot {slot + 1} diagnosis")
+                    need(visible(control["rect"], content), f"{here} clipped Slot {slot + 1} diagnosis")
+            elif key in ("readonly", "issue", "duration_label"):
+                control = controls[{"readonly": "ReadOnly", "issue": "Issue1", "duration_label": "Duration"}[key]]
+                exact(control["text"], value, f"{here} {key}")
+                if key == "readonly" or "readonly" in expected:
+                    need(visible(control["rect"], ui["body"]), f"{here} clipped {key}")
+            elif key == "focus":
+                exact(ui["focus"], value, f"{here} focus")
+                need(visible(controls[value.removeprefix("Virtual2D_")]["rect"], ui["body"]), f"{here} clipped focus")
+            elif key == "search_result":
+                exact(sorted(n for n in controls if re.fullmatch(r"Pick\d+", n)), [value], f"{here} search results")
+            elif key in ("same_scene", "restored"):
+                before = samples[i - 1 if key == "same_scene" else value]["author"]
+                for field in ("author_scene_sha256", "undo", "redo", "dirty"):
+                    exact(author[field], before[field], f"{here} {field}")
+                exact(ui["game_input"], before["ui"]["game_input"], f"{here} Game input state")
+            elif key == "narrow":
+                need(abs(ui["body"][2] - 200) <= 1, f"{here} narrow Inspector width {ui['body'][2]}")
+                for slot, stable_id in enumerate((A, B)):
+                    exact(controls[f"StableId{slot}"]["text"], f"#{stable_id}", f"{here} narrow ID")
+                    for control in (f"Slot{slot}", f"Clear{slot}"):
+                        need(min(controls[control]["rect"][2:]) >= 24, f"{here} narrow action size {control}")
+            elif key == "hard_cut":
+                exact(controls["Tick"]["text"], "0/0 · Hard cut", f"{here} hard cut label")
+                need(not any(controls[n]["enabled"] for n in ("Tick", "Previous", "Next")), f"{here} hard cut controls")
+            elif key == "full":
+                viewport = controls["PreviewView"]["rect"]
+                readout = ("Readout", "ReadoutY", "ReadoutHalf") if expected.get("narrow") else ("Readout",)
+                for control in ("From", *readout, "PreviewView"):
+                    need(visible(controls[control]["rect"], ui["body"]), f"{here} clipped {control}")
+                px, py, half = author["preview"]
+                labels = (f"World X {px:.4f}", f"World Y {py:.4f}", f"Half Height {half:.4f}")
+                expected_labels = list(labels) if len(readout) == 3 else [" / ".join(labels)]
+                exact([controls[n]["text"] for n in readout], expected_labels, f"{here} readout")
+                exact(ui["painted_preview"], viewport, f"{here} painted viewport")
+                exact(ui["preview_clip"], None, f"{here} viewport clip")
+                x, y, width, height = viewport
+                need(abs(height - width * 9 / 16) <= 1, f"{here} viewport aspect")
+                tick = author["preview_step"]
+                exact(controls["Previous"]["enabled"], tick > 0, f"{here} Previous")
+                exact(controls["Next"]["enabled"], tick < author["blend_ticks"], f"{here} Next")
+                with Image.open(output / author["inspector_capture"]) as png:
+                    if author["preview"] in (list(START_A), list(MID), list(START_B)):
+                        cx, cy = round(x + width / 2), round(y + height / 2)
+                        need(any(png.getpixel((px, py)) == MAGENTA for px in range(cx - 2, cx + 3) for py in range(cy - 2, cy + 3)),
+                             f"{here} missing projected center marker")
+            else:
+                exact(author[key], value, f"{here} {key}")
+        if "readonly" in expected:
+            need(not any(controls[n]["enabled"] for n in ("RigEnabled", "Slot0", "Slot1", "Clear0", "Clear1", "Duration")), f"{here} author controls enabled")
+            need("Preview" not in controls, f"{here} Preview visible during Play")
+        if op.startswith("disabled:"):
+            exact(author["attempted_hit"], focused(op.split(":", 1)[1]), f"{here} attempted click target")
+        photos[author["inspector_capture"]] = digest(output / author["inspector_capture"])
+    exact(digest(editor), report["editor_sha256"], "Inspector binary identity after replay")
+    report["captures"] = photos
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--editor", type=Path)
@@ -575,11 +807,12 @@ def main():
     modes.add_argument("--preflight", action="store_true", help="stage and validate fixtures without launching either host")
     modes.add_argument("--check-receipt", nargs=3, metavar=("HOST", "SCENARIO", "DIRECTORY"), help="check one recorded scenario offline")
     modes.add_argument("--local-replay", action="store_true", help="run local hosts and record hashes without frozen Release provenance")
+    modes.add_argument("--inspector-only", action="store_true", help="run the VC-05 Inspector input and capture checkpoints with one Editor")
     args = parser.parse_args()
     if args.local_replay and args.candidate:
         parser.error("--local-replay cannot be combined with --candidate")
-    if args.case and (args.preflight or args.check_receipt):
-        parser.error("--case applies to host replay")
+    if args.case and (args.preflight or args.check_receipt or args.inspector_only):
+        parser.error("--case applies to the Editor/Player matrix")
     if args.case and "VC-05-player" in args.case and "VC-05-editor" not in args.case:
         args.case.append("VC-05-editor")  # Player consumes the snapshot produced by Editor in this run.
     if args.check_receipt:
@@ -596,20 +829,25 @@ def main():
             return 1
         print(f"Offline receipt passed  {directory}")
         return 0
-    if not args.preflight and not (args.editor and args.player):
+    if args.inspector_only and (not args.editor or args.candidate or args.player):
+        parser.error("--inspector-only requires only --editor")
+    if not args.preflight and not args.inspector_only and not (args.editor and args.player):
         parser.error("provide both --editor and --player or use --preflight")
     root = args.output.resolve() / f"run-{uuid4().hex[:12]}"
     root.mkdir(parents=True)
-    mode = "preflight" if args.preflight else "local-replay" if args.local_replay else "candidate"
+    mode = "inspector" if args.inspector_only else "preflight" if args.preflight else "local-replay" if args.local_replay else "candidate"
     report = {"mode": mode, "driver_sha256": digest(Path(__file__)), "cases": {}, "failures": []}
     try:
-        cases = stage(root / "fixtures")
-        report["fixtures"] = fixture_digests(root / "fixtures")
-        if args.preflight:
-            preflight(root, cases)
-            report.update(case_count=len(cases), frame_count=sum(len(case[0]["frames"]) for case in cases.values()))
+        if args.inspector_only:
+            inspector_replay(args.editor, root, report)
         else:
-            run_replay(args, root, cases, report)
+            cases = stage(root / "fixtures")
+            report["fixtures"] = fixture_digests(root / "fixtures")
+            if args.preflight:
+                preflight(root, cases)
+                report.update(case_count=len(cases), frame_count=sum(len(case[0]["frames"]) for case in cases.values()))
+            else:
+                run_replay(args, root, cases, report)
     except (OSError, ValueError, TypeError, KeyError, IndexError, subprocess.SubprocessError) as error:
         report["failures"].append(str(error))
     report["exit_code"] = int(bool(report["failures"]))

@@ -8,7 +8,7 @@ use std::collections::{HashMap, HashSet};
 
 /// A missing reference stays missing even when the same number exists in the remap.
 pub(crate) fn map_references(record: &mut EntityRecord, mut map: impl FnMut(&str, u64, bool) -> Option<(u64, bool)>) {
-    let mut canvas = |key, binding: &mut CanvasEntityBinding| {
+    let mut canvas = |key: &str, binding: &mut CanvasEntityBinding| {
         let (id, missing) = match *binding {
             CanvasEntityBinding::Entity(id) => (id, false),
             CanvasEntityBinding::Missing(id) => (id, true),
@@ -34,6 +34,10 @@ pub(crate) fn map_references(record: &mut EntityRecord, mut map: impl FnMut(&str
         canvas("ui_scroll_rect.viewport", &mut value.viewport);
         canvas("ui_scroll_rect.content", &mut value.content);
     }
+    if let Some(value) = &mut record.ui_virtual_list {
+        canvas("ui_virtual_list.scroll_rect", &mut value.scroll_rect);
+        canvas("ui_virtual_list.row_template", &mut value.row_template);
+    }
     if let Some(value) = &mut record.ui_scrollbar {
         canvas("ui_scrollbar.handle_rect", &mut value.handle_rect);
         canvas("ui_scrollbar.scroll_rect", &mut value.scroll_rect);
@@ -57,6 +61,21 @@ pub(crate) fn map_references(record: &mut EntityRecord, mut map: impl FnMut(&str
         canvas("ui_dropdown.caption_image", &mut value.caption_image);
         canvas("ui_dropdown.target_graphic", &mut value.target_graphic);
     }
+    if let Some(source) = &mut record.ui_drag_source {
+        canvas("ui_drag_source.preview_entity", &mut source.preview_entity);
+        if let Some(target) = source.on_drag_event.target_mut() { canvas("ui_drag_source.on_drag_event", target); }
+    }
+    if let Some(zone) = &mut record.ui_drop_zone {
+        canvas("ui_drop_zone.target_graphic", &mut zone.target_graphic);
+        if let Some(target) = zone.on_drop_event.target_mut() { canvas("ui_drop_zone.on_drop_event", target); }
+    }
+    if let Some(trigger) = &mut record.ui_event_trigger {
+        for (kind, field) in crate::CanvasTriggerKind::ALL.into_iter().zip(["pointer_enter", "pointer_exit", "pointer_click", "focus_gained", "focus_lost"]) {
+            for (index, row) in trigger.bindings_mut(kind).iter_mut().enumerate() {
+                canvas(&format!("ui_event_trigger.{field}.{index}.target"), &mut row.target);
+            }
+        }
+    }
     if let Some(follow) = &mut record.camera_follow_2d {
         let target = match follow.target {
             SceneEntityBinding::Entity(id) => Some((id, false)),
@@ -68,6 +87,21 @@ pub(crate) fn map_references(record: &mut EntityRecord, mut map: impl FnMut(&str
                 Some((id, false)) => SceneEntityBinding::Entity(id),
                 Some((id, true)) => SceneEntityBinding::Missing(id),
                 None => SceneEntityBinding::Unassigned,
+            };
+        }
+    }
+    if let Some(ik) = &mut record.sprite_ik_2d {
+        use me_render::SerializedIkTargetBinding::*;
+        for chain in &mut ik.solvers {
+            let (id, missing) = match chain.target {
+                Entity(id) => (id, false),
+                Missing(id) => (id, true),
+                Unassigned => continue,
+            };
+            chain.target = match map("sprite_ik_2d.solvers", id, missing) {
+                Some((id, false)) => Entity(id),
+                Some((id, true)) => Missing(id),
+                None => Missing(id),
             };
         }
     }
@@ -152,6 +186,19 @@ pub(crate) fn map_references(record: &mut EntityRecord, mut map: impl FnMut(&str
     };
     if let Some(value) = &mut record.fixed_joint_2d { body("fixed_joint_2d.connected_body", &mut value.connected_body); }
     if let Some(value) = &mut record.hinge_joint_2d { body("hinge_joint_2d.connected_body", &mut value.connected_body); }
+    if let Some(value) = &mut record.relative_joint_2d {
+        use crate::format::SerializedRelativeBodyBinding2D::*;
+        let (id, missing) = match value.connected_body {
+            Entity(id) => (id, false),
+            Missing(id) => (id, true),
+            World => return,
+        };
+        value.connected_body = match map(crate::format::relative_joint_2d::BINDING_FIELD, id, missing) {
+            Some((id, false)) => Entity(id),
+            Some((id, true)) => Missing(id),
+            None => Missing(id),
+        };
+    }
 }
 
 pub(crate) fn reserve_missing_record_ids(records: Vec<EntityRecord>, occupied: &mut HashSet<u64>) {

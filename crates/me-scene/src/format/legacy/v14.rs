@@ -122,6 +122,7 @@ impl From<ParticleV14> for ParticleSystem2D {
             ParticleBlendModeV14::Additive => ParticleBlendMode::Additive,
         };
         Self {
+            prewarm: false,
             enabled: old.enabled, play_on_awake: old.play_on_awake, duration: old.duration, looping: old.looping, rate_per_second: old.rate_per_second,
             bursts: old.bursts.into_iter().map(|burst| ParticleBurst { time_seconds: burst.time_seconds, count: burst.count }).collect(),
             max_particles: old.max_particles, shape, direction_degrees: old.direction_degrees, start_speed: old.start_speed,
@@ -131,7 +132,7 @@ impl From<ParticleV14> for ParticleSystem2D {
             seed, simulation_space, sprite_guid: old.sprite_guid, sprite_path: old.sprite_path, sprite_slice_id: old.sprite_slice_id,
             sorting_layer: old.sorting_layer, order_in_layer: old.order_in_layer, sort_mode, blend_mode, light_mode: ParticleLightMode2D::Unlit,
             flipbook: Default::default(), collision: Default::default(),
-            trigger_only: false, sub_emitters: Default::default(), noise: Default::default(),
+            trigger_only: false, sub_emitters: Default::default(), noise: Default::default(), ring_buffer: Default::default(),
         }
     }
 }
@@ -182,7 +183,7 @@ struct EntityV14 {
 impl From<EntityV14> for EntityRecord {
     fn from(entity: EntityV14) -> Self {
         Self {
-            trail_renderer_2d: None, particle_system_3d: None,
+            line_renderer_2d: None, trail_renderer_2d: None, particle_system_3d: None,
             sorting_group: None, shared_sprite_skeleton_2d: None, virtual_camera_2d: None, virtual_camera_rig_2d: None, area_directional_force_2d: None,
             stable_id: entity.stable_id, name: entity.name, tag: entity.tag, active: entity.active, layer: entity.layer,
             is_static: entity.is_static, parent_id: entity.parent_id, sibling_index: entity.sibling_index, translation: entity.translation,
@@ -204,7 +205,8 @@ impl From<EntityV14> for EntityRecord {
             ui_outline: None,
             ui_mask: None,
             sprite_mask_2d: None,
-            ui_text_links: None,
+            ui_text_links: None, localized_text: None, camera_target_texture: None, ui_drag_source: None, ui_drop_zone: None, ui_virtual_list: None,
+            sprite_ik_2d: None, navmesh_surface_3d: None, nav_agent_3d: None, ui_event_trigger: None, surface_effector_2d: None, ui_raw_image: None, constant_force_2d: None, relative_joint_2d: None,
             camera_stack_2d: None,
             fixed_joint_2d: None,
             hinge_joint_2d: None,

@@ -6,7 +6,8 @@ mod tests;
 use crate::state::EditorState;
 use me_app::App;
 use me_asset::{AssetMeta, ImporterKind};
-use me_scene::{PrefabSourceRegistry, SceneAsset, TransactionLog, capture_scene_document, load_scene_bin, load_scene_ron};
+use me_scene::{PrefabSourceRegistry, SceneAsset, TransactionLog, capture_scene_document};
+use me_scene::format::{load_scene_bin_with_diagnostics, load_scene_ron_with_diagnostics};
 use me_scene::prefab_diff::reconcile_scene_prefabs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -25,8 +26,10 @@ fn is_binary_scene(path: &Path) -> bool {
 impl EditorState {
     pub fn select_entity(&mut self, entity: Option<me_ecs::Entity>, app: &App) {
         self.prefab_asset_focus = false;
+        if !self.inspector_locked && matches!(self.focus_panel, crate::state::FocusPanel::Scene | crate::state::FocusPanel::Hierarchy) { self.render_texture.draft = None; }
         if matches!(self.focus_panel, crate::state::FocusPanel::Scene | crate::state::FocusPanel::Hierarchy) { self.rule_tile.show_inspector = false; self.skin2d.inspect_asset = false; crate::inspector_panel::tile_inspector_actions::input::leave_inspector(self); }
         if self.selected != entity {
+            crate::inspector_panel::line_renderer_2d::reset(self);
             self.particle_preview.reset_3d_context(app, self.selected);
             self.particle_preview.reset_3d_context(app, entity);
             self.skin2d.brush.cancel();
@@ -36,6 +39,7 @@ impl EditorState {
             crate::inspector_camera_stack_2d::cancel(self);
             crate::inspector_virtual_camera_2d::reset(self);
             crate::polygon_vertices::close(self);
+            crate::inspector_image_fill::gradient::cancel(self);
             crate::inspector_graphic_effects::cancel(self);
             crate::inspector_particle_2d::on_selection(self);
             crate::inspector_particle_3d::discard(self);
@@ -44,7 +48,7 @@ impl EditorState {
         }
         if self.selected != entity && !self.inspector_locked {
             if self.open_menu == crate::state::OpenMenu::CanvasPicker
-                && self.canvas_picker.as_deref().is_some_and(crate::inspector_canvas_sprite_swap::tab_control) { self.close_menus(); }
+                && self.canvas_picker.as_deref().is_some_and(|id| crate::inspector_canvas_sprite_swap::tab_control(id) || crate::canvas_binding_ui::owns_picker(id)) { self.close_menus(); }
             self.canvas_swap.inspect(entity);
             crate::inspector_skin2d::swap::leave_binding(self);
             crate::canvas_layout_actions::aspect::cancel_ratio(self);
@@ -56,7 +60,7 @@ impl EditorState {
             if self.open_menu == crate::state::OpenMenu::CanvasPicker
                 && self.canvas_picker.as_deref().is_some_and(crate::inspector_standard_control_actions::is_scrollbar_picker) { self.close_menus(); }
             crate::inspector_panel::prefab::prefab_ops::on_selection(self, app);
-            if matches!(self.open_menu, crate::state::OpenMenu::PhysicsBodies | crate::state::OpenMenu::Physics3dLayers | crate::state::OpenMenu::Composite2DPicker | crate::state::OpenMenu::Skin3dPicker) || crate::inspector_camera_follow_2d::picker::is_open(self) || crate::inspector_font_ui::picker::active(self) { self.close_menus(); }
+            if matches!(self.open_menu, crate::state::OpenMenu::PhysicsBodies | crate::state::OpenMenu::Physics3dLayers | crate::state::OpenMenu::Composite2DPicker | crate::state::OpenMenu::Skin3dPicker) || crate::render_texture_actions::is_open(self) || crate::inspector_camera_follow_2d::picker::is_open(self) || crate::inspector_font_ui::picker::active(self) { self.close_menus(); }
             self.insp_scroll = 0.0;
             self.canvas_controls.focus = None;
             self.script_ui.reveal.set(None);
@@ -113,8 +117,8 @@ impl EditorState {
     pub(crate) fn open_scene_document(&mut self, path: &Path, app: &mut App) -> Result<(), String> {
         if crate::state::audio::importer::guard(self, crate::state::audio::importer::Deferred::Scene(path.to_owned())) { return Ok(()); }
         let path = self.absolute_scene_path(path);
-        let load = if is_binary_scene(&path) { load_scene_bin } else { load_scene_ron };
-        let mut scene = load(&path).map_err(|err| format!("Open {} failed: {err}", path.display()))?;
+        let load = if is_binary_scene(&path) { load_scene_bin_with_diagnostics } else { load_scene_ron_with_diagnostics };
+        let (mut scene, diagnostics) = load(&path).map_err(|err| format!("Open {} failed: {err}", path.display()))?;
         if self.is_playing {
             self.exit_play_mode(app);
         }
@@ -140,6 +144,7 @@ impl EditorState {
             return Err(format!("Open {} failed: {error}", path.display()));
         }
         self.reset_scene_editor_state(app);
+        self.physics_ui.archive_diagnostics = diagnostics;
         for warning in warnings { self.log("WARN", warning); }
         if let Some(report) = reconciliation.filter(|report| report.has_effective_change) {
             self.scene_dirty = true;
@@ -191,7 +196,11 @@ impl EditorState {
     }
 
     pub(crate) fn reset_scene_editor_state(&mut self, app: &mut App) {
+        crate::inspector_ik2d::reset_console(&mut app.world);
+        crate::inspector_panel::line_renderer_2d::reset(self);
         self.skin2d.brush.exit();
+        crate::nav_actions::finish_field(self, app, false);
+        self.nav.reset_document();
         self.lod_views = Default::default();
         crate::inspector_sprite_mask::cancel_authoring(self);
         crate::inspector_camera_stack_2d::cancel(self);
@@ -290,6 +299,7 @@ impl EditorState {
     }
 
     pub fn save_current_scene(&mut self, app: &mut App) {
+        if crate::inspector_ik2d::cancel(self, app) | crate::scene_ik2d_overlay::finish(self, app, false) { return; }
         if self.is_playing {
             self.log("WARN", "Cannot save scene during Play Mode; exit Play Mode first");
             return;

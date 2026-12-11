@@ -103,6 +103,7 @@ pub(crate) struct State {
     pub textures: std::cell::RefCell<TextureCache>,
     tab_fields: std::cell::RefCell<Vec<(String, UiRect)>>,
     tab_body: std::cell::Cell<Option<UiRect>>,
+    pub(crate) stop_focus_first: bool,
     reveal: Option<String>,
     rig_stamp: Option<(u64, Vec<BindingStamp>)>,
     disk_stamp: Vec<DiskStamp>,
@@ -114,7 +115,7 @@ pub(crate) struct State {
 impl Default for State {
     fn default() -> Self {
         Self { swap: Default::default(), drafts: HashMap::new(), brush: Default::default(), inspect_asset: false, show_bones: true, show_wire: false, expanded: HashSet::new(), bone: None,
-            textures: Default::default(), tab_fields: Default::default(), tab_body: Default::default(), reveal: None,
+            textures: Default::default(), tab_fields: Default::default(), tab_body: Default::default(), stop_focus_first: false, reveal: None,
             rig_stamp: None, disk_stamp: Vec::new(), checked: None, faults: HashSet::new(), revision: 0 }
     }
 }
@@ -393,6 +394,7 @@ pub(crate) fn component(tree: &mut UiTree, app: &App, state: &EditorState, paren
             wrapped(tree, frame, "Skin2d::sorting", &format!("Inherits SpriteRenderer ({}, Order {})", sprite.sorting_layer, sprite.order_in_layer), pk::MUTED, width);
         }
     } else { independent(tree, state, app, frame, entity, skin, width, w < 240.0); }
+    crate::inspector_ik2d::skin_shortcut(tree, app, state, frame, entity, width);
     let views = if w < 240.0 { frame } else { row(tree, frame, "Skin2d::views", width) };
     let view_width = if views == frame { width } else { (width - 4.0) / 2.0 };
     action(tree, state, views, "Chk_Skin2dShowBones", if state.skin2d.show_bones { "✓ Show Bones" } else { "□ Show Bones" }, pk::TEXT, view_width);

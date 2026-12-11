@@ -123,12 +123,16 @@ const CORE: &[Component] = &[
         field!(sprite_mask_2d, "sprite_mask_2d.upper.sorting_layer" => upper.sorting_layer), field!(sprite_mask_2d, "sprite_mask_2d.upper.order_in_layer" => upper.order_in_layer)),
     component!(rigid_body_2d: enabled, kind, gravity_scale, linear_damping, angular_damping, linear_velocity, angular_velocity, lock_rotation, ccd_enabled, can_sleep;),
     component!(collider_2d: enabled, shape, offset, friction, restitution, density, is_sensor, collision_mask;),
+    component!(surface_effector_2d: enabled, speed, affect_layers;),
+    component!(constant_force_2d: enabled, world_force, local_force, torque;),
+    component!(relative_joint_2d: enabled, connected_body, auto_configure_offset, linear_offset, angular_offset_deg,
+        max_force, max_torque, correction_factor, collide_connected;),
     component!(area_directional_force_2d: enabled, direction_degrees, force_newtons, affected_layers;),
     component!(composite_collider_2d: enabled, friction, restitution, collision_mask;),
     component!(composite_member_2d: group;),
     component!(light_2d: enabled, kind, color, intensity, target_sorting_layers, inner_radius, outer_radius, falloff_exponent, shadows_enabled, shadow_strength;),
     component!(shadow_caster_2d: enabled, shape, self_shadows, target_sorting_layers;),
-    component!(particle_system_2d: enabled, play_on_awake, duration, looping, rate_per_second, bursts, max_particles, shape, direction_degrees,
+    component!(particle_system_2d: enabled, play_on_awake, duration, looping, prewarm, rate_per_second, bursts, max_particles, ring_buffer, shape, direction_degrees,
         start_speed, lifetime, acceleration, start_size, size_curve, start_color, color_gradient, seed, simulation_space, sorting_layer,
         order_in_layer, sort_mode, blend_mode, light_mode, trigger_only; sprite!(particle_system_2d),
         field!(particle_system_2d, crate::particle_references::COLLISION => sub_emitters.on_collision),
@@ -148,11 +152,30 @@ const CANVAS: &[Component] = &[
     component!(ui_canvas: render_mode, sorting_order, pixel_perfect, scale_mode, reference_resolution, match_width_or_height, scale_factor,
         camera_binding, plane_distance, world_pixels_per_unit, first_selected, send_navigation_events;),
     component!(canvas_scaler: scale_mode, reference_resolution, match_width_or_height, scale_factor;),
+    component!(camera_target_texture: ;
+        Field {
+            key: "camera_target_texture.target",
+            read: |record| record.camera_target_texture.as_ref().map(|camera| render_texture_value(&camera.target())).transpose(),
+            write: |record, value| {
+                record.camera_target_texture.as_mut().ok_or(Error::ComponentMissing)?.set_target(required(value)?.decode()?);
+                Ok(())
+            },
+        }),
     Component { whole: super::image_alpha::IMAGE, ..component!(ui_image: draw_mode, color, preserve_aspect, corner_radius, clip_children, raycast_target;
-        sprite!(ui_image), super::image_alpha::THRESHOLD,
+        sprite!(ui_image), super::image_alpha::THRESHOLD, super::image_alpha::GRADIENT,
+        Field {
+            key: "ui_image.render_texture",
+            read: |record| record.ui_image.as_ref().map(|image| render_texture_value(&image.render_texture())).transpose(),
+            write: |record, value| {
+                record.ui_image.as_mut().ok_or(Error::ComponentMissing)?.set_render_texture(required(value)?.decode()?);
+                Ok(())
+            },
+        },
         field!(ui_image, PrefabImageFillField::Method.key() => fill.method), field!(ui_image, PrefabImageFillField::Origin.key() => fill.origin),
         field!(ui_image, PrefabImageFillField::Amount.key() => fill.amount), field!(ui_image, PrefabImageFillField::Clockwise.key() => fill.clockwise)) },
+    component!(ui_raw_image: texture, uv_rect, tint, raycast_target;),
     component!(ui_text: text, font_size, line_height_scale, color, h_align, v_align, wrap, raycast_target, rich_text, inline_sprites_enabled, inline_sprite_bindings;),
+    component!(localized_text: enabled, table, entry_id, key, params;),
     component!(ui_text_links: interactable, underline, underline_thickness, normal_color, hovered_color, pressed_color, disabled_color, on_link_click;),
     super::graphic_effects::SHADOW,
     super::graphic_effects::OUTLINE,
@@ -160,10 +183,14 @@ const CANVAS: &[Component] = &[
     component!(ui_rect_mask_2d: enabled, padding, softness;),
     component!(ui_mask: enabled, show_mask_graphic, alpha_cutoff;),
     component!(ui_scroll_rect: enabled, viewport, content, horizontal, vertical, movement_type, scroll_sensitivity, drag_threshold_px, normalized_position;),
+    component!(navmesh_surface_3d: enabled, settings, asset_guid, asset_path;),
+    component!(nav_agent_3d: enabled, speed, acceleration, angular_speed_deg, stopping_distance, auto_braking, base_offset;),
+    component!(ui_virtual_list: enabled, scroll_rect, row_template, item_count, row_height, row_spacing, padding, overscan_rows, max_pool_extra, on_bind_row;),
     component!(ui_scrollbar: interactable, axis, handle_rect, scroll_rect, value, size;),
     component!(ui_input_field: interactable, text, character_limit, line_type, content_type, read_only, text_entity, placeholder_entity,
         normal_color, focused_color, disabled_color, on_value_changed, on_submit;),
     component!(ui_navigation: mode, select_on_up, select_on_down, select_on_left, select_on_right, wrap_around;),
+    component!(ui_event_trigger: click_to_focus, pointer_enter, pointer_exit, pointer_click, focus_gained, focus_lost;),
     component!(layout_group: enabled, padding, child_alignment, kind;),
     component!(layout_element: ignore_layout, min_width, min_height, preferred_width, preferred_height, flexible_width, flexible_height;),
     component!(content_size_fitter: enabled, horizontal_fit, vertical_fit;),
@@ -173,6 +200,10 @@ const CANVAS: &[Component] = &[
     component!(ui_toggle: interactable, is_on, group, graphic, target_graphic, normal_color, hovered_color, pressed_color, focused_color,
         disabled_color, on_value_changed;),
     component!(ui_toggle_group: enabled, allow_switch_off;),
+    component!(ui_drag_source: enabled, interactable, channel, payload_tag, payload_quantity, drag_threshold_px, scroll_conflict_policy,
+        preview_mode, preview_entity, preview_alpha, preview_offset, on_drag_event;),
+    component!(ui_drop_zone: enabled, interactable, accepted_channels, allow_self_drop, target_graphic, normal_color,
+        hover_accept_color, hover_reject_color, disabled_color, on_drop_event;),
     component!(ui_dropdown: interactable, value, placeholder_text, max_visible_items, item_height, caption_text, caption_image, target_graphic,
         normal_color, hovered_color, pressed_color, focused_color, disabled_color, on_value_changed; DROPDOWN_OPTIONS),
 ];
@@ -181,6 +212,10 @@ pub(super) fn components() -> impl Iterator<Item = &'static Component> { CORE.it
 
 pub(super) fn field(key: &str) -> Option<&'static Field> {
     HEADER.iter().chain(components().flat_map(|component| std::iter::once(&component.whole).chain(component.fields))).find(|field| field.key == key)
+}
+
+fn render_texture_value(reference: &me_asset::RenderTextureRef) -> Result<Value, Error> {
+    Value::project(reference, &asset_identity((reference.guid, reference.path.as_str(), 0)))
 }
 
 pub(super) fn asset_identity((guid, path, slice): (Option<AssetGuid>, &str, u32)) -> (Option<AssetGuid>, &str, u32) {

@@ -35,6 +35,7 @@ struct BootOptions {
     session_id: Option<String>,
     no_gpu_timestamps: bool,
     strict_gpu: bool,
+    physics_read_replay: bool,
 }
 
 impl BootOptions {
@@ -100,11 +101,18 @@ struct Runner {
     stopped: bool,
 }
 
+fn script_viewport_size(canvas: &HtmlCanvasElement, browser: &BrowserSurface, options: &BootOptions) -> [u32; 2] {
+    let rect = canvas.get_bounding_client_rect();
+    if options.size().is_some() || (rect.width() > 0.0 && rect.height() > 0.0) { browser.size } else { [0; 2] }
+}
+
 impl Runner {
     fn tick(&mut self, mode: Tick) -> Result<(), BootFailure> {
         self.check_device()?;
         self.browser.configure(&self.window, &self.canvas, &self.options);
-        self.input.drain_into(&mut self.frame.app.world, self.browser.size, self.browser.css);
+        let script_size = script_viewport_size(&self.canvas, &self.browser, &self.options);
+        self.frame.prepare_canvas_viewport(script_size, self.browser.dpr as f32);
+        self.input.drain_into(&mut self.frame.app.world, self.browser.size);
         let [width, height] = self.browser.size;
         match mode {
             Tick::Fixed(steps) => {
@@ -200,8 +208,13 @@ async fn boot(bundle: WebBundle, scripts: JsValue, canvas: HtmlCanvasElement, op
     let memory_scope = gpu.device.push_error_scope(me_gpu::wgpu::ErrorFilter::OutOfMemory);
     let validation_scope = gpu.device.push_error_scope(me_gpu::wgpu::ErrorFilter::Validation);
     browser.configure(&window, &canvas, &options);
+    let [width, height] = script_viewport_size(&canvas, &browser, &options);
+    let viewport = me_ui_bridge::CanvasViewport::from_target(width, height, browser.dpr as f32);
+    if options.physics_read_replay && (options.frames != Some(0) || startup != me_scene::physics_read_2d_replay::COOKED_SCENE) {
+        return Err(BootFailure::new("InvalidReplayFixture", "scene_restore", "Physics read replay requires the cooked replay scene and frames=0"));
+    }
     let frame = GameFrame::load(Arc::clone(&gpu), browser.render_format, Arc::new(vfs), &mounted_paths, startup,
-        manifest.script_entry.clone(), scripts)?;
+        manifest.script_entry.clone(), scripts, viewport, options.physics_read_replay)?;
     sequence += 1;
     let snapshot_seq = sequence;
     let report = json!({

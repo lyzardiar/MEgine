@@ -76,6 +76,11 @@ impl CanvasRuntime {
     pub fn input_state(&self, world: &World, owner: Entity) -> Option<CanvasInputState> {
         self.inputs.state(self.frame(), world, owner)
     }
+
+    /// Returns the focused field's editing caret even when it has no text geometry.
+    pub fn input_caret_index(&self, owner: Entity) -> Option<usize> {
+        self.inputs.focus.as_ref().filter(|focus| focus.receiver.entity == owner).map(|focus| focus.edit.caret())
+    }
 }
 
 struct FocusedInput {
@@ -152,6 +157,8 @@ pub(crate) struct CanvasInputFields {
 }
 
 impl CanvasInputFields {
+    pub(crate) fn forget_virtual_control(&mut self, entity: Entity) { self.history.remove(&entity); }
+
     pub fn focused(&self) -> Option<Entity> { self.focus.as_ref().map(|state| state.receiver.entity) }
 
     pub(crate) fn replay_edit_state(&self, entity: Entity, text: &str) -> (Option<usize>, String) {
@@ -164,6 +171,10 @@ impl CanvasInputFields {
     pub(crate) fn layout_display(&self, owner: Entity, field: &UiInputField, engine: &mut TextEngine, query: CanvasFontQuery<'_>) -> String {
         let edit = self.focus.as_ref().filter(|focus| focus.receiver.entity == owner && field.interactable && !field.read_only).map(|focus| &focus.edit);
         input_display(field, edit, engine, query).0.text
+    }
+
+    pub(crate) fn layout_edit(&self) -> Option<(Entity, TextEdit)> {
+        self.focus.as_ref().map(|focus| (focus.receiver.entity, focus.edit.clone()))
     }
 
     fn state(&self, frame: &CanvasFrame, world: &World, owner: Entity) -> Option<CanvasInputState> {
@@ -538,8 +549,8 @@ fn dispatch(world: &mut World, owner: Entity, binding: InputTextBinding, text: &
     match binding {
         InputTextBinding::None => {}
         InputTextBinding::SyncText { target_name, prefix } => {
-            if let Some(target) = named_target::<UiText>(world, &target_name) && let Some(mut target) = world.get_mut::<UiText>(target) {
-                target.text = prefix + text;
+            if let Some(target) = named_target::<UiText>(world, &target_name) {
+                me_scene::localization::set_literal_text(world, target, prefix + text);
             }
         }
         InputTextBinding::ScriptCallback { fn_name } => {

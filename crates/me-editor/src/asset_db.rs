@@ -166,13 +166,14 @@ impl EditorState {
         }
     }
 
-    fn read_dir_entries(dir: &Path) -> Vec<DiskAssetEntry> {
+    fn read_dir_entries(&self, dir: &Path) -> Vec<DiskAssetEntry> {
+        let config = self.project_root.join(me_platform::action_model::INPUT_ACTIONS_PATH);
         let mut out = Vec::new();
         let Ok(rd) = std::fs::read_dir(dir) else { return out };
         for entry in rd.flatten() {
             let p = entry.path();
             let name = entry.file_name().to_string_lossy().to_string();
-            if !me_project::asset_entry_visible(&entry) || name.ends_with(".meta") {
+            if p == config || !me_project::asset_entry_visible(&entry) || name.ends_with(".meta") {
                 continue;
             }
             let is_dir = p.is_dir();
@@ -187,12 +188,13 @@ impl EditorState {
         if let Some(v) = self.dir_cache.get(dir) {
             return v.clone();
         }
-        let v = Self::read_dir_entries(dir);
+        let v = self.read_dir_entries(dir);
         self.dir_cache.insert(dir.to_path_buf(), v.clone());
         v
     }
 
     pub fn refresh_assets(&mut self) {
+        crate::render_texture_actions::refresh(self);
         self.script_ui.invalidate_assets();
         self.sprite_normal_runtime.clear();
         self.asset_index_revision = self.asset_index_revision.wrapping_add(1);
@@ -202,7 +204,7 @@ impl EditorState {
         let mut stack = vec![self.assets_root.clone()];
         while let Some(d) = stack.pop() {
             let mut kids = Vec::new();
-            for e in Self::read_dir_entries(&d) {
+            for e in self.read_dir_entries(&d) {
                 if e.is_dir {
                     stack.push(e.path.clone());
                 }
@@ -294,6 +296,7 @@ impl EditorState {
             AssetTypeFilter::Materials => !e.is_dir && (e.name.ends_with(".mat.ron") || matches!(e.ext.as_str(), "mat" | "mmat")),
             AssetTypeFilter::Scripts => !e.is_dir && script(e),
             AssetTypeFilter::Fonts => !e.is_dir && crate::font_importer::supported(&e.ext),
+            AssetTypeFilter::Localization => !e.is_dir && crate::localization_actions::is_table(&e.path),
             AssetTypeFilter::Audio => !e.is_dir && audio(e),
         };
         if self.project_favorite.is_some() || !q.is_empty() || self.project_type_filter != AssetTypeFilter::All {
@@ -319,20 +322,21 @@ impl EditorState {
         }
         let name = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
         self.rename_asset_path = Some(p.clone());
-        self.asset_rename_draft = if me_asset::SpriteRig2DAsset::is_asset_path(p) { name.trim_end_matches(".spriterig.ron").to_owned() } else { name };
+        self.asset_rename_draft = if crate::localization_actions::is_table(p) { crate::localization_actions::table_stem(&name).to_owned() } else if me_asset::SpriteRig2DAsset::is_asset_path(p) { name.trim_end_matches(".spriterig.ron").to_owned() } else { name };
         self.focused_input = FocusedInput::ProjectRename;
     }
 
     /// Commit inline `F2` asset rename, moving any paired `.meta` sidecar to preserve GUID integrity.
-    pub fn commit_asset_rename(&mut self) {
+    pub fn commit_asset_rename(&mut self) -> bool {
         self.focused_input = FocusedInput::None;
-        let Some(old_path) = self.rename_asset_path.take() else { return };
+        let Some(old_path) = self.rename_asset_path.take() else { return false };
         let mut new_name = self.asset_rename_draft.trim().replace(['/', '\\', ':', '*', '?', '"', '<', '>', '|'], "_");
         if let Some(ext) = old_path.extension().and_then(|ext| ext.to_str()).filter(|ext| crate::font_importer::supported(ext))
             && !new_name.is_empty() && Path::new(&new_name).extension().is_none() { new_name.push('.'); new_name.push_str(ext); }
         if new_name.is_empty() {
-            return;
+            return false;
         }
+        if crate::localization_actions::is_table(&old_path) { new_name = format!("{}{}", crate::localization_actions::table_stem(&new_name), me_asset::string_table::STRING_TABLE_SUFFIX); }
         if me_asset::SpriteRig2DAsset::is_asset_path(&old_path) && !new_name.ends_with(".spriterig.ron") { new_name.push_str(".spriterig.ron"); }
         if crate::timeline_2d_actions::is_clip(&old_path) && !new_name.ends_with(".anim2d.ron") {
             new_name.push_str(".anim2d.ron");
@@ -341,15 +345,15 @@ impl EditorState {
             new_name.push('.');
             new_name.push_str(old_path.extension().and_then(|ext| ext.to_str()).unwrap_or("js"));
         }
-        let Some(parent) = old_path.parent() else { return };
+        let Some(parent) = old_path.parent() else { return false };
         let new_path = parent.join(&new_name);
         if new_path == old_path {
             if crate::inspector_panel::script_assets::is_script(&old_path) { let _ = self.script_ui.schema(&self.project_root, None, &self.rel_path(&old_path), None); }
-            return;
+            return false;
         }
         if new_path.exists() || me_asset::AssetMeta::sidecar_path(&new_path).exists() {
             self.log("WARN", format!("Rename skipped: '{new_name}' already exists"));
-            return;
+            return false;
         }
         match std::fs::rename(&old_path, &new_path) {
             Ok(()) => {
@@ -359,7 +363,7 @@ impl EditorState {
                     if let Err(err) = std::fs::rename(&old_meta, &new_meta) {
                         let rollback = std::fs::rename(&new_path, &old_path);
                         self.log("ERR", format!("Asset sidecar rename failed: {err}. Asset rollback: {rollback:?}"));
-                        return;
+                        return false;
                     }
                 }
                 if let Some(path) = &self.active_scene_path && let Ok(suffix) = path.strip_prefix(&old_path) {
@@ -372,8 +376,12 @@ impl EditorState {
                 self.refresh_assets();
                 if crate::inspector_panel::script_assets::is_script(&new_path) { let _ = self.script_ui.schema(&self.project_root, None, &self.rel_path(&new_path), None); }
                 self.log("INFO", format!("Renamed asset -> '{}'", self.asset_rel(&new_path)));
+                true
             }
-            Err(e) => self.log("ERR", format!("Rename failed: {e}")),
+            Err(e) => {
+                self.log("ERR", format!("Rename failed: {e}"));
+                false
+            }
         }
     }
 
@@ -768,6 +776,19 @@ impl EditorState {
     }
 
     pub(crate) fn open_prefab_asset(&mut self, path: &Path, app: &mut App, root_offset: Vec3) -> Result<(), String> {
+        let (prefab, reference, source_path) = self.prepare_prefab_instance(path, app)?;
+        let batch = me_scene::TransactionBatch { label: "Instantiate Prefab".into(), ops: vec![me_scene::SceneOp::InstantiatePrefab {
+            prefab: Box::new(prefab.clone()), source: reference, root_offset: root_offset.to_array(), canvas_parent: None,
+        }] };
+        let spawned = self.commit_tx(app, batch).ok_or("Prefab instance transaction failed")?;
+        let by_source = spawned.iter().map(|&entity| (app.world.get::<PrefabInstanceNode>(entity).unwrap().source_entity_id, entity)).collect();
+        self.particle_inspector.prefab.register(&source_path, &prefab, &by_source);
+        self.select_entity(spawned.first().copied(), app);
+        self.log("INFO", format!("Instantiated Prefab '{}' ({} entities)", prefab.name, spawned.len()));
+        Ok(())
+    }
+
+    pub(crate) fn prepare_prefab_instance(&self, path: &Path, app: &mut App) -> Result<(me_scene::PrefabAsset, PrefabSourceRef, std::path::PathBuf), String> {
         let index = PrefabAssetIndex::scan(&self.project_root).map_err(|error| error.to_string())?;
         let source = index.resolve(None, &self.rel_path(path)).map_err(|error| error.to_string())?.source;
         let reference = PrefabSourceRef::from(source);
@@ -779,15 +800,6 @@ impl EditorState {
             else { entry.variant_issue.as_ref().map_or_else(|| format!("{} · {:?}", reference.path, entry.state), ToString::to_string) }
         })?;
         app.world.insert_resource(registry);
-        let source_path = source.path.clone();
-        let batch = me_scene::TransactionBatch { label: "Instantiate Prefab".into(), ops: vec![me_scene::SceneOp::InstantiatePrefab {
-            prefab: Box::new(prefab.clone()), source: reference, root_offset: root_offset.to_array(),
-        }] };
-        let spawned = self.commit_tx(app, batch).ok_or("Prefab instance transaction failed")?;
-        let by_source = spawned.iter().map(|&entity| (app.world.get::<PrefabInstanceNode>(entity).unwrap().source_entity_id, entity)).collect();
-        self.particle_inspector.prefab.register(&source_path, &prefab, &by_source);
-        self.select_entity(spawned.first().copied(), app);
-        self.log("INFO", format!("Instantiated Prefab '{}' ({} entities)", prefab.name, spawned.len()));
-        Ok(())
+        Ok((prefab, reference, source.path.clone()))
     }
 }

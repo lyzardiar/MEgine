@@ -8,10 +8,11 @@ mod preview;
 mod save_clip_tests;
 
 pub(crate) use author::{author_value, component, display, auto_record, record_color, driven, recorded_color, key_color, set_key_color, begin_color_drag, finish_color_drag};
+pub(crate) use author::linear;
 use author::add_missing_component;
 pub(crate) use commands::{command, key, commit_field, drop_entity, drop_motion, pick_entries, begin_pointer, move_pointer, finish_pointer, PointerDrag, source_path};
 pub(crate) use commands::{open_picker, focus_field, paginate_by};
-pub(crate) use preview::{pose, advance, begin_play, end_play, refresh_diagnostics, refresh_shared_parts, render_app, image_fill_amount};
+pub(crate) use preview::{pose, advance, begin_fixed_runtime, begin_play, end_play, refresh_diagnostics, refresh_shared_parts, render_app, image_fill_amount};
 
 use crate::state::{EditorState, FocusPanel};
 use me_anim::anim2d::{AnimationClip2D, ClipRef, TrackProperty2D, TrackValue2D};
@@ -378,9 +379,9 @@ pub(crate) fn slot_target(world: &World, owner: Entity, slot: u32) -> Option<Ent
     else { world.get::<AnimationPlayer2D>(owner)?.bindings().get(&slot)?.target(world) }
 }
 
-pub(crate) fn duplicate_animated(state: &mut EditorState, app: &mut App, root: Entity) -> bool {
+pub(crate) fn duplicate_animated_subtree(state: &mut EditorState, app: &mut App, root: Entity) -> bool {
     let world = &mut app.world;
-    let animated = world.query_filtered::<Entity, me_ecs::With<AnimationPlayer2D>>().iter(world).any(|owner| {
+    let animated = world.query_filtered::<Entity, me_ecs::Or<(me_ecs::With<AnimationPlayer2D>, me_ecs::With<me_render::SpriteIk2D>)>>().iter(world).any(|owner| {
         let mut current = owner;
         for _ in 0..world.entities().len() {
             if current == root { return true; }

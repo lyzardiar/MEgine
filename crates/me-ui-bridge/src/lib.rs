@@ -39,11 +39,16 @@ pub use canvas_dropdown::OpenDropdownState;
 mod canvas_focus;
 mod canvas_group;
 mod canvas_fit_scroll;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod scene_sprite_warmup;
 pub mod canvas_replay;
+pub mod canvas_event_trigger_replay;
+pub mod canvas_virtual_list_replay;
 pub mod input_actions;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod canvas_alpha_hit_replay;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod canvas_pixel_snap_replay;
 pub mod canvas_replay_trace;
 mod canvas_focus_geometry;
 mod canvas_input;
@@ -51,11 +56,19 @@ mod canvas_scrollbar_input;
 mod canvas_mask;
 mod canvas_input_field;
 mod canvas_layout;
+#[cfg(feature = "canvas-layout-replay")]
+extern crate self as me_ui_bridge;
+#[cfg(feature = "canvas-layout-replay")]
+pub mod canvas_layout_flush_replay;
+pub mod canvas_localization;
 mod canvas_nav_input;
 mod canvas_projection;
 mod canvas_screen;
 mod canvas_scroll;
+mod canvas_script_scroll;
 mod canvas_scrollbar;
+mod canvas_script_layout;
+pub use canvas_script_layout::CanvasLayoutMeasure;
 #[cfg(test)]
 mod canvas_controls_tests;
 #[cfg(test)]
@@ -75,7 +88,12 @@ mod canvas_tests;
 
 pub use canvas::{CanvasDiagnostic, CanvasFrame, CanvasHit, CanvasHitDetail, CanvasIssue, CanvasLocalPoint, CanvasNode, CanvasOwner, CanvasRoot, CanvasView, canvas_layout, first_active_overlay, layout_frame, layout_frame_with_text, rect_spec};
 pub use canvas_screen::{CanvasScreenCamera, CanvasScreenPlan, CanvasScreenPresentation, CanvasScreenSpan, ScreenCameraTargets2D};
+mod canvas_drag_drop;
+pub use canvas_drag_drop::{CanvasDragCancel, CanvasDragCapture, CanvasDragCounters, CanvasDragDispatch, CanvasDragEvent, CanvasDragPhase, CanvasDragStatus, CanvasDropOutcome, DropZoneVisualOverride};
+pub use canvas_input::{CanvasEventTriggerDiagnostic, CanvasEventTriggerRoute, CanvasEventTriggerTraceRow, TooltipInputBoundary};
 pub mod canvas_stack_probe;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod line_renderer_2d_evidence;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod virtual_camera_2d_replay;
 pub mod canvas_aspect_ratio_probe;
@@ -87,13 +105,21 @@ pub mod canvas_text_overflow_report;
 mod canvas_screen_tests;
 pub use canvas_projection::overlay_plane;
 pub use canvas_a11y::{CanvasA11y, CanvasA11yDispatch, CanvasA11yGate, CanvasA11yHostState, CanvasA11yPrepareError, CanvasA11yRequest, CanvasA11ySnapshot};
+mod canvas_virtual_list;
+mod canvas_virtual_list_script;
+pub use canvas_virtual_list::{CanvasVirtualListAlign, CanvasVirtualListEvent, CanvasVirtualListScroll, CanvasVirtualListState, CanvasVirtualRowControlValue, CanvasVirtualRowIdentity};
+pub use canvas_input::PressedRowIdentity;
 pub use canvas_actions::CanvasClick;
 pub use canvas_text_links::{CanvasLinkCancel, CanvasLinkCancelReason, CanvasLinkClick, CanvasRichTextPaint};
+mod canvas_raycast_replay;
+pub use canvas_raycast_replay::verify_canvas_raycast_all;
 pub use canvas_text_links_verify::verify_canvas_text_links;
 pub use canvas_content_fit::{CanvasAspectFitIssue, CanvasAspectFitStatus, CanvasLayoutAxis, CanvasLayoutAxisSource, CanvasTextIntrinsic, ContentFitIssue, ContentFitIssueKind};
 pub use canvas_controls::{CanvasControlDiagnostic, CanvasControlIssue};
 pub use canvas_image_alpha_hit::{CanvasImageAlphaHitFailure, CanvasImageAlphaHitProbe, CanvasImageAlphaSourceIssue};
-pub use canvas_draw::{CanvasDrawCommand, CanvasPrimitive, CanvasSprite};
+mod canvas_raw_image;
+pub use canvas_raw_image::CanvasRawImageAssets;
+pub use canvas_draw::{CanvasDrawCommand, CanvasPrimitive, CanvasSprite, evaluate_image_gradient};
 pub use canvas_mask::{CanvasImageAlphaSnapshot, CanvasImageAlphaUnavailable, CanvasMaskAssets, CanvasMaskObservation, CanvasMaskSampler};
 pub use canvas_inline_sprites::{CanvasInlineSpriteAssets, CanvasInlineSpriteBox, CanvasInlineSpriteProbe};
 pub use canvas_font_vfs::{CanvasFontVfsError, CanvasTextFrameMetrics, CanvasTextLineMetrics};
@@ -301,3 +327,4 @@ mod tests {
         assert_eq!(hit["hit"]["name"], json!("PlayButton"));
     }
 }
+pub mod render_texture;

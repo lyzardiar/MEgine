@@ -129,6 +129,7 @@ impl SceneRenderer {
                 sorting_groups_2d: scene.sorting_groups_2d.clone(),
                 sprite_shapes_2d: scene.sprite_shapes_2d.iter().filter(|shape| include(shape.entity())).cloned().collect(),
                 trails_2d: scene.trails_2d.iter().filter(|trail| include(trail.entity())).cloned().collect(),
+                lines_2d: scene.lines_2d.iter().filter(|line| include(line.entity())).cloned().collect(),
                 lighting_2d: scene.lighting_2d.clone(), ..Default::default() };
             filtered.tilemaps.layers.retain(|layer| include(layer.entity));
             filtered.lighting_2d.lights.retain(|light| include(light.entity));
@@ -162,7 +163,7 @@ impl SceneRenderer {
                 self.frame_2d.world_masks.present(gpu, &mut encoder, &color, target.color, &mut debug);
             }
             if let Some(trace) = &mut debug { trace.end_submit(&mut encoder); }
-            gpu.queue.submit(Some(encoder.finish()));
+            me_gpu::submit_render_commands(&gpu.queue, Some(encoder.finish()));
         }
         Ok(stats)
     }
@@ -178,7 +179,7 @@ impl SceneRenderer {
         if let Some(trace) = debug { trace.begin_submit(label); }
         let (draws, effects) = self.frame_2d.paint_canvas(gpu, &mut encoder, target, CanvasPaint::Ordered(canvas), debug);
         if let Some(trace) = debug { trace.end_submit(&mut encoder); }
-        gpu.queue.submit(Some(encoder.finish()));
+        me_gpu::submit_render_commands(&gpu.queue, Some(encoder.finish()));
         CameraStackCanvasStats2D { draws, effects }
     }
 }

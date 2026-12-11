@@ -8,7 +8,16 @@ pub use action_input::ScriptActionState;
 mod anim_events;
 pub use anim_events::*;
 mod canvas_controls;
+mod canvas_coordinates;
+pub use canvas_coordinates::{CanvasLayoutRects, CanvasRaycastHit, ScriptCanvasCoordinates, ScriptCanvasLayoutSource, ScriptScrollRectBinding};
+#[cfg(feature = "canvas-layout-replay")]
+#[doc(hidden)]
+pub mod canvas_layout_replay;
+mod canvas_trigger;
+pub use canvas_trigger::*;
+pub mod virtual_list_api;
 mod canvas_group;
+pub mod localization_api;
 pub mod codegen;
 #[cfg(not(target_arch = "wasm32"))]
 mod debug_control;
@@ -70,6 +79,8 @@ pub mod watcher;
 
 pub use canvas_controls::{CanvasControlCommand, CanvasControlValue, CanvasValueChange, CanvasValueEvent, MAX_SCRIPT_DROPDOWN_OPTIONS, MAX_UI_CALLBACK_DEPTH, ScriptDropdownOption};
 pub use canvas_group::{CanvasGroupState, CanvasGroupWrite, take_canvas_group_layout_changed};
+mod canvas_sibling_order;
+pub use canvas_sibling_order::canvas_sibling_order_revision;
 pub use codegen::generate_sdk_dts;
 #[cfg(not(target_arch = "wasm32"))]
 pub use debug_protocol::*;
@@ -81,7 +92,9 @@ pub use diagnostics::{DebugResumeAction, JsStackInspector, ScriptDebugHook};
 pub use host_api::{NoScriptHostAdapter, ScriptHostAdapter};
 pub use camera_follow::ScriptCameraFollowCommand;
 pub use image_fill::{ScriptImageFillPatch, ScriptImageFillState};
-pub use physics_2d::{ScriptBoxCastHit2D, ScriptBoxCastQuery2D};
+pub use physics_2d::{ScriptBoxCastHit2D, ScriptBoxCastQuery2D, ScriptCapsuleAxis2D, ScriptCapsuleCastHit2D, ScriptCapsuleCastQuery2D, ScriptColliderDistance2D, ScriptColliderDistanceRef2D, ScriptCapsuleOverlapHit2D, ScriptCapsuleOverlapQuery2D, ScriptColliderSlot2D, ScriptOverlapPointQuery2D};
+mod contacts_2d;
+pub use contacts_2d::{ScriptContactPoint2D, ScriptContactQuery2D};
 pub use physics_3d::{ScriptPhysicsEvent3D, ScriptPhysicsEventCursor3D, ScriptPhysicsEventKind3D, ScriptRayHit3D, ScriptRayQuery3D};
 pub use lifecycle::ScriptSlotStatus;
 pub use loader::{LoadedScriptModule, ScriptSourceLoader};
@@ -90,7 +103,9 @@ pub use loader::{CachedTsTranspileLoader, RawJsSourceLoader};
 #[cfg(not(target_arch = "wasm32"))]
 pub use loader::revision as source_revision;
 pub use model::{ScriptComponents, ScriptEntityRef, ScriptFieldEntry, ScriptFieldValue, ScriptSlot};
-pub use runtime_api::{ScriptBodyMotion2D, ScriptCanvasState, ScriptFixedJoint2D, ScriptGameInput, ScriptHingeJoint2D, ScriptInputSample, ScriptRuntimeCommand};
+mod navigation_api;
+pub use navigation_api::ScriptAgentStatus3D;
+pub use runtime_api::{ScriptBodyMassProperties2D, ScriptBodyMotion2D, ScriptCanvasState, ScriptFixedJoint2D, ScriptGameInput, ScriptHingeJoint2D, ScriptInputSample, ScriptRuntimeCommand};
 #[cfg(not(target_arch = "wasm32"))]
 pub use runtime_api::{ScriptAudioCommand, ScriptAudioCurve, ScriptAudioGroup};
 mod joints_3d_host;
@@ -98,9 +113,12 @@ pub use joints_3d_host::{ScriptFixedJoint3D, ScriptHingeJoint3D, ScriptJoint3DCo
 pub use schema::{ScriptFieldSchema, ScriptFieldStatus, ScriptFieldType, ScriptSchema, is_valid_script_field_name};
 #[cfg(not(target_arch = "wasm32"))]
 pub use schema::{ScriptSchemaCache, query_script_schema};
+mod drag_drop;
+pub use drag_drop::*;
 pub use session::{ScriptPreflightError, ScriptSessionMode, ScriptSessionOptions, ScriptSessionStartError, begin_play_session, call_canvas_action, call_canvas_input, call_canvas_entity_click, call_canvas_entity_value, call_canvas_global_callback, call_canvas_global_input, call_canvas_global_value, dispatch_canvas_click, drain_canvas_value_events, end_play_session, preflight, sync_canvas_value_session, sync_play_session};
 pub use session::dispatch_canvas_link_click;
 pub use session::{PreparedPlaySession, prepare_play_session};
+pub use session::{activate_scene_entities, destroy_scene_entities};
 pub use sourcemap::{SourceMapError, SourceMapV3};
 #[cfg(not(target_arch = "wasm32"))]
 pub use vm::QuickJsVm;
@@ -194,6 +212,7 @@ pub struct ScriptPhysicsEvents;
 pub struct ScriptTeardownTrace;
 
 pub fn script_fixed_update_system(world: &mut World) {
+    if let Some(mut input) = world.get_resource_mut::<ScriptGameInput>() { input.begin_fixed_update(); }
     with_host(world, |host, world| {
         if let Some(session) = &mut host.session {
             #[cfg(not(target_arch = "wasm32"))]
@@ -201,7 +220,7 @@ pub fn script_fixed_update_system(world: &mut World) {
             session.fixed_update(world, &mut host.vm, &mut host.diagnostics);
         }
     });
-    if let Some(mut input) = world.get_resource_mut::<ScriptGameInput>() { input.consume_edges(); }
+    if let Some(mut input) = world.get_resource_mut::<ScriptGameInput>() { input.end_fixed_update(); }
 }
 
 fn script_physics_events_system(world: &mut World) {
@@ -212,6 +231,7 @@ fn script_physics_events_system(world: &mut World) {
 
 /// Exclusive ECS system executing slot updates, then the optional legacy POD batch.
 pub fn script_update_system(world: &mut World) {
+    if let Some(mut input) = world.get_resource_mut::<ScriptGameInput>() { input.begin_frame_update(); }
     with_host(world, |host, world| {
         if let Some(session) = &mut host.session {
             host.last_metrics = session.update(world, &mut host.vm, &mut host.diagnostics);
@@ -223,6 +243,7 @@ pub fn script_update_system(world: &mut World) {
             }
         }
     });
+    if let Some(mut input) = world.get_resource_mut::<ScriptGameInput>() { input.end_frame_update(); }
 }
 
 pub struct ScriptPlugin;
@@ -368,3 +389,5 @@ mod tests {
 }
 mod scene_switch;
 pub use scene_switch::{ActiveRuntimeScene, SceneSwitchQueue, SceneSwitchTarget};
+mod render_texture;
+pub use render_texture::{RenderTextureIdentifier, RenderTextureResizes, RenderTextureSizes};

@@ -3,11 +3,16 @@
 
 mod agent_panel;
 mod animator_panel;
+mod animator_sub_state_machine;
 mod audio_mixer_actions;
 mod audio_mixer_input;
+mod audio_mixer_low_pass;
+mod audio_mixer_number;
 mod audio_mixer_panel;
+mod audio_mixer_reverb;
 mod inspector_audio_routing;
 mod headless_audio_mixer;
+mod headless_spatial_audio;
 mod animator_skin3d_ext;
 mod asset_cache;
 mod asset_db;
@@ -26,6 +31,7 @@ mod canvas_nav_ui;
 mod canvas_ops;
 mod canvas_preview;
 mod canvas_scene_camera;
+mod canvas_virtual_list_gizmos;
 mod color_picker;
 mod compositor;
 mod console_panel;
@@ -36,35 +42,54 @@ mod controls_ctx;
 mod dock_host;
 mod font_importer;
 mod font_settings_ui;
+mod localization_actions;
+mod localization_settings_ui;
+mod localization_table_ui;
+mod localization_ui;
 mod font_watcher;
 mod headless_font_assets;
+mod headless_localization;
+mod localization_preview;
 mod inspector_font_ui;
 mod game_actions;
 mod game_input;
+pub mod input_actions_ops;
 mod game_nav_bridge;
 mod screen_reader;
 mod headless_screen_reader;
 mod gizmo_drag;
 mod headless;
 mod headless_canvas;
+mod headless_canvas_event_trigger_authoring;
 mod headless_anim2d_events;
 mod headless_input_actions;
+mod headless_virtual_list;
 mod headless_animator_blend_tree_1d;
 mod headless_canvas_graphic_effects;
 mod headless_canvas_alpha_hit;
 mod headless_frame_debugger;
+mod headless_render_texture;
+mod render_texture_actions;
+mod render_texture_ui;
 mod headless_project_save;
 mod headless_lighting_2d;
 mod headless_sprite_normal_2d;
 mod headless_physics_3d;
 mod headless_polygon_collider_2d;
+mod edge_collider_2d_verification_args;
+mod headless_edge_collider_2d;
 mod headless_composite_collider_2d;
 mod headless_area_force_2d;
+mod headless_constant_force_2d;
+mod headless_relative_joint_2d;
 mod headless_box_cast_2d;
+mod headless_physics_queries_2d;
 mod headless_joints_3d;
 mod headless_prefab_overrides;
 mod headless_particles_2d;
 mod headless_particles_2d_flipbook;
+mod headless_particles_2d_script_emit;
+mod headless_physics_read_2d;
 mod headless_particles_3d;
 mod particle_prefab;
 mod headless_platformer_sample;
@@ -79,6 +104,7 @@ mod insp_widgets;
 mod inspector_actions;
 mod prefab_input;
 mod inspector_2d;
+mod inspector_raw_image;
 mod inspector_inline_sprite_assets;
 mod inspector_particle_2d;
 mod inspector_particle_3d;
@@ -88,6 +114,8 @@ mod inspector_anim2d;
 mod inspector_2d_actions;
 mod inspector_sprite_mask;
 mod inspector_canvas_controls;
+mod inspector_virtual_list;
+mod inspector_virtual_list_actions;
 mod inspector_canvas_sprite_swap;
 mod inspector_canvas_control_actions;
 mod inspector_canvas_group;
@@ -96,9 +124,13 @@ mod inspector_graphic_effects;
 mod inspector_image_fill;
 mod inspector_image_fill_actions;
 mod inspector_standard_controls;
+mod inspector_drag_drop;
+mod inspector_event_trigger;
+mod inspector_drag_drop_actions;
 mod inspector_standard_control_actions;
 mod inspector_components;
 mod inspector_panel;
+mod input_actions_panel;
 mod inspector_skinned_3d;
 use inspector_panel::script_ui;
 mod inspector_tilemap;
@@ -111,6 +143,7 @@ mod lighting_2d_gizmos;
 mod camera_follow_gizmos;
 mod headless_camera_follow_2d;
 mod headless_rigidbody_2d_interpolation;
+mod headless_line_renderer_2d;
 mod headless_trail_renderer_2d;
 #[cfg(test)]
 mod camera_follow_editor_tests;
@@ -132,6 +165,7 @@ mod physics_2d;
 mod composite_scene;
 mod polygon_vertices;
 mod profiler_panel;
+mod slow_frame;
 mod project_panel;
 mod rect_tool;
 mod rect_tool_layout;
@@ -149,8 +183,10 @@ mod sprite_normal_tests;
 mod sprite_atlas_ui;
 mod sprite_authoring_ui;
 mod inspector_skin2d;
+mod inspector_ik2d;
 #[cfg(test)]
 mod skin2d_editor_tests;
+mod scene_ik2d_overlay;
 mod scene_skin2d_overlay;
 mod scene_sprite_mask_overlay;
 mod timeline_2d_bones;
@@ -174,6 +210,10 @@ mod tool_actions;
 mod tool_state;
 mod urp_settings;
 mod viewport_scene;
+mod nav_actions;
+mod nav_panel;
+mod inspector_nav;
+mod headless_nav3d;
 mod lod_viewport;
 mod viewport_tabs;
 mod workspace;
@@ -229,9 +269,7 @@ fn build_editor_shell_app(headless_audio: bool) -> App {
         .insert_resource(game_input::GameInputState::default());
     tile_anim_scene_preview::register_runtime(&mut app);
     app.add_systems(me_app::Stage::First, play_scene_switch::frame_boundary);
-    use me_ecs::IntoScheduleConfigs;
     state::audio::production::install(&mut app, headless_audio);
-    app.add_systems(me_app::Stage::PostUpdate, state::audio::production::sync_listeners.before(me_audio::sync_audio_sources_system));
     app
 }
 
@@ -260,6 +298,7 @@ struct NativeEditorRunner {
     gamepads: me_platform::NativeGamepads,
     last_tree: Option<UiTree>,
     last_frame_instant: Instant,
+    last_traced_redraw_end: Option<Instant>,
     cursor_phys: (f64, f64),
     window: Option<Arc<Window>>,
     gpu: Option<Arc<GpuDevice>>,
@@ -419,6 +458,7 @@ impl NativeEditorRunner {
     }
 
     fn handle_window_event(&mut self, event_loop: &ActiveEventLoop, event: WindowEvent) {
+        let mut frame_timing = None;
         match event {
             WindowEvent::CloseRequested => self.request_close(event_loop),
             WindowEvent::Focused(true) => {
@@ -534,6 +574,7 @@ impl NativeEditorRunner {
                 self.apply_window_action(event_loop);
             }
             WindowEvent::RedrawRequested => {
+                frame_timing = slow_frame::Timing::start(self.last_traced_redraw_end.take());
                 let gamepads = self.gamepads.poll();
                 if self.window.as_ref().is_some_and(|window| {
                     let size = window.inner_size();
@@ -599,11 +640,14 @@ impl NativeEditorRunner {
                     timeline_2d_actions::refresh_diagnostics(&mut self.editor_state, &mut self.app);
                     tile_anim_scene_preview::advance(&mut self.editor_state, &self.app, Instant::now());
                     comp.canvas.sync_swap_inspector(&mut self.app, &mut self.editor_state, &mut comp.scene_renderer);
+                    if let Some(timing) = &mut frame_timing { timing.ui_started = Some(Instant::now()); }
                     let (mut tree, mut paint) = self.editor_state.build_live_viewport_tree(&mut self.app, [cfg.width, cfg.height], |tree| comp.collect_ui_paint(tree));
-                    if self.controls.refresh_rect_drag(&self.editor_state, &mut self.app, &tree) {
+                    let ik_cancelled = scene_ik2d_overlay::cancel_if_hidden(&mut self.editor_state, &mut self.app, &tree);
+                    if self.controls.refresh_rect_drag(&self.editor_state, &mut self.app, &tree) || ik_cancelled {
                         (tree, paint) = self.editor_state.build_live_viewport_tree(&mut self.app, [cfg.width, cfg.height], |tree| comp.collect_ui_paint(tree));
                     }
                     self.controls.sync_tile_brush_hover(&tree, &mut self.editor_state, &self.app);
+                    if let Some(timing) = &mut frame_timing { timing.views_started = Some(Instant::now()); }
                     let (s0, s1, s2) = comp.prepare_views(&mut self.app, &mut self.editor_state, &paint);
                     let views: Vec<_> = [s0.as_ref(), s1.as_ref(), s2.as_ref()].into_iter().enumerate()
                         .filter_map(|(id, slot)| slot.map(|(scene, w, h)| (id as u32, scene, *w, *h))).collect();
@@ -619,12 +663,20 @@ impl NativeEditorRunner {
                     }
                     let ov = overlay_cfg(&self.app, &self.editor_state);
 
-                    if let wgpu::CurrentSurfaceTexture::Success(frame) | wgpu::CurrentSurfaceTexture::Suboptimal(frame) = surface.get_current_texture() {
+                    if let Some(timing) = &mut frame_timing {
+                        timing.view_sizes = [s0.as_ref(), s1.as_ref(), s2.as_ref()].map(|slot| slot.map(|(_, w, h)| [*w, *h]));
+                        timing.acquire_started = Some(Instant::now());
+                    }
+                    let surface_frame = surface.get_current_texture();
+                    if let Some(timing) = &mut frame_timing { timing.acquire_finished = Some(Instant::now()); }
+                    if let wgpu::CurrentSurfaceTexture::Success(frame) | wgpu::CurrentSurfaceTexture::Suboptimal(frame) = surface_frame {
                         let view = frame.texture.create_view(&Default::default());
                         let stats = comp.render_frame_with_view_plans(&views, ov, &mut self.editor_state, &paint, &view, [cfg.width, cfg.height], &lod);
                         self.app.world.insert_resource(compositor::GameFrameStats(stats));
                         let cpu_ms = cpu_t0.elapsed().as_secs_f32() * 1000.0;
+                        if let Some(timing) = &mut frame_timing { timing.present_started = Some(Instant::now()); }
                         gpu.queue.present(frame);
+                        if let Some(timing) = &mut frame_timing { timing.present_finished = Some(Instant::now()); }
                         if let Err(err) = self.startup_reporter.ready() {
                             return self.fail_startup(event_loop, err);
                         }
@@ -664,28 +716,40 @@ impl NativeEditorRunner {
             _ => {}
         }
         self.sync_game_text_window();
+        if let Some(timing) = frame_timing {
+            timing.report(Instant::now(), &self.editor_state, self.config.as_ref().map(|cfg| [cfg.width, cfg.height]));
+            self.last_traced_redraw_end = Some(Instant::now());
+        }
     }
 }
 
 fn main() {
     let args_os: Vec<_> = std::env::args_os().skip(1).collect();
-    if let Some(result) = play_scene_switch::run_if_requested(&args_os) {
-        if let Err(error) = result { eprintln!("ProjectSceneListVerificationFailed: {error}"); std::process::exit(1); }
-        return;
-    }
+    if headless::run_early_verifier(&args_os) { return; }
     if args_os.len() == 1 && args_os[0] == "--engine-info" {
         me_project::print_engine_info(me_project::Role::Editor);
         return;
     }
-    if let Some(result) = headless_area_force_2d::run_if_requested(&args_os) {
-        if let Err(error) = result { eprintln!("Area Directional Force 2D verification failed: {error}"); std::process::exit(1); }
+    if let Some(result) = headless_area_force_2d::run_if_requested(&args_os).map(|result| result.map_err(|error| format!("Area Directional Force 2D verification failed: {error}")))
+        .or_else(|| headless_relative_joint_2d::run_if_requested(&args_os).map(|result| result.map_err(|error| format!("Relative Joint 2D verification failed: {error}"))))
+        .or_else(|| headless_constant_force_2d::run_effectors_if_requested(&args_os)) {
+        if let Err(error) = result { eprintln!("{error}"); std::process::exit(1); }
         return;
     }
     if let Some(result) = me_scene::box_cast_2d_probe::run_if_requested(&args_os, headless_box_cast_2d::run) {
         if let Err(error) = result { eprintln!("Box Cast 2D verification failed: {error}"); std::process::exit(1); }
         return;
     }
+    if let Some(result) = headless_physics_queries_2d::run_if_requested(&args_os) {
+        if let Err(error) = result { eprintln!("{error}"); std::process::exit(1); }
+        return;
+    }
+    if let Some(result) = headless_physics_read_2d::run_if_requested(&args_os) {
+        if let Err(error) = result { eprintln!("{error}"); std::process::exit(1); }
+        return;
+    }
     let args: Vec<_> = args_os.iter().map(|arg| arg.to_string_lossy().into_owned()).collect();
+    if headless_canvas::pixel_snap::run_if_requested(&args_os) { return; }
     if let Some(result) = headless_canvas_alpha_hit::run_if_requested(&args_os) {
         if let Err(error) = result { eprintln!("Canvas Image Alpha verification failed: {error}"); std::process::exit(1); }
         return;
@@ -696,8 +760,16 @@ fn main() {
         if let Err(error) = result { eprintln!("Canvas graphic effects capture failed: {error}"); std::process::exit(1); }
         return;
     }
+    if let Some(result) = headless_localization::run_if_requested(&args) {
+        if let Err(error) = result { eprintln!("Localization verification: {error}"); std::process::exit(1); }
+        return;
+    }
     if let Some(result) = headless_font_assets::run_if_requested(&args) {
         if let Err(error) = result { eprintln!("Canvas font verification failed: {error}"); std::process::exit(1); }
+        return;
+    }
+    if let Some(result) = headless_render_texture::run_if_requested(&args) {
+        if let Err(error) = result { eprintln!("Render Texture verification failed: {error}"); std::process::exit(1); }
         return;
     }
     if let Some(result) = headless_frame_debugger::run_if_requested(&args) {
@@ -708,6 +780,10 @@ fn main() {
         return;
     }
     me_base::init_telemetry(true);
+    if let Some(result) = headless_line_renderer_2d::run_if_requested(&args_os) {
+        if let Err(error) = result { eprintln!("Line Renderer 2D verification failed: {error}"); std::process::exit(1); }
+        return;
+    }
     if let Some(result) = headless_trail_renderer_2d::run_if_requested(&args_os) {
         if let Err(error) = result { eprintln!("Trail Renderer 2D verification failed: {error}"); std::process::exit(1); }
         return;
@@ -722,6 +798,10 @@ fn main() {
     }
     if let Some(result) = headless_polygon_collider_2d::run_if_requested(&args) {
         if let Err(error) = result { eprintln!("Polygon Scene verification failed: {error}"); std::process::exit(1); }
+        return;
+    }
+    if let Some(result) = headless_edge_collider_2d::run_if_requested(&args_os) {
+        if let Err(error) = result { eprintln!("Edge Collider 2D verification failed: {error}"); std::process::exit(1); }
         return;
     }
     if let Some(result) = headless_joints_3d::run_if_requested(&args).or_else(|| headless_physics_3d::run_if_requested(&args)) {
@@ -752,13 +832,7 @@ fn main() {
         }
         return;
     }
-    if let Some(result) = headless_particles_2d::run_if_requested(&args).or_else(|| headless_particles_2d_flipbook::run_if_requested(&args)) {
-        if let Err(error) = result {
-            eprintln!("2D particle verification failed: {error}");
-            std::process::exit(1);
-        }
-        return;
-    }
+    if headless_particles_2d::run_cli(&args) { return; }
     if let Some(result) = headless_particles_3d::run_if_requested(&args) {
         if let Err(error) = result {
             eprintln!("3D particle verification failed: {error}");
@@ -783,6 +857,10 @@ fn main() {
         }
         return;
     }
+    if let Some(result) = headless_spatial_audio::run_if_requested(&args) {
+        if let Err(error) = result { eprintln!("{error}"); std::process::exit(1); }
+        return;
+    }
     if let Some(result) = headless_audio_mixer::run_if_requested(&args) {
         if let Err(error) = result { eprintln!("{error}"); std::process::exit(1); }
         return;
@@ -801,6 +879,29 @@ fn main() {
         }
         return;
     }
+    if let Some(result) = headless_virtual_list::run_if_requested(&args) {
+        if let Err(error) = result {
+            eprintln!("Canvas Virtual List Editor: {error}");
+            std::process::exit(1);
+        }
+        return;
+    }
+    if args.iter().any(|arg| matches!(arg.as_str(), "--verify-static-navmesh-3d" | "--bake-static-navmesh-3d-fixture" | "--compare-static-navmesh-3d")) {
+        let result = std::thread::Builder::new().name("static-navmesh-3d".into()).stack_size(16 * 1024 * 1024)
+            .spawn(move || headless_nav3d::run(&args).map_err(|error| error.to_string()))
+            .map_err(|error| error.to_string())
+            .and_then(|worker| worker.join().map_err(|_| String::from("navigation worker panicked")))
+            .and_then(|result| result);
+        if let Err(error) = result { eprintln!("Static 3D navigation: {error}"); std::process::exit(1); }
+        return;
+    }
+    if args.iter().any(|arg| arg == "--verify-reverse-tab-fixed-step") {
+        if !args.iter().any(|arg| arg == "--nographics") { eprintln!("--verify-reverse-tab-fixed-step requires --nographics"); std::process::exit(1); }
+        let result = std::thread::Builder::new().name("reverse-tab-replay".into()).stack_size(16 * 1024 * 1024).spawn(game_input::reverse_tab_fixed_steps_and_lifecycle_replay).expect("spawn reverse-tab replay").join();
+        if result.is_err() { eprintln!("reverse-tab fixed-step lifecycle replay FAILED"); std::process::exit(1); }
+        println!("reverse-tab fixed-step lifecycle replay PASS: reverse, fixed steps, freeze, focus loss, rebind and cancel");
+        return;
+    }
     if let Some(result) = headless_input_actions::run_if_requested(&args) {
         if let Err(error) = result {
             eprintln!("Editor input actions verification failed: {error}");
@@ -815,7 +916,7 @@ fn main() {
         }
         return;
     }
-    if headless_canvas::anim2d::run_if_requested(&args) || headless_canvas::run_if_requested(&args) { return; }
+    if headless_canvas::anim2d::run_if_requested(&args) || headless_canvas::anim2d_blend::run_if_requested(&args) || headless_canvas::run_if_requested(&args) { return; }
     if args.iter().any(|a| a == "--verify-urp-materials") {
         if let Err(error) = headless_urp::verify(&args) {
             eprintln!("{error}");
@@ -880,6 +981,7 @@ fn run_editor(args: &[std::ffi::OsString]) -> me_project::Result<()> {
         gamepads: me_platform::NativeGamepads::new(),
         last_tree: None,
         last_frame_instant: Instant::now(),
+        last_traced_redraw_end: None,
         cursor_phys: (0.0, 0.0),
         window: None,
         gpu: None,

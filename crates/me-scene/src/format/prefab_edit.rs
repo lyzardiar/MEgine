@@ -51,6 +51,7 @@ pub(crate) fn apply_record_patch(
     let resolve = |id| ids.get(&id).copied();
     let stable = |id| resolve(id).map(|entity| (entity, id));
     let canvas = canvas_bindings::resolve(after, stable, |id| id);
+    let drag_drop = super::drag_drop::resolve(after, stable, |id| id);
     let player = after.animation_player_2d.as_ref().filter(|_| before.animation_player_2d != after.animation_player_2d).map(|animation| {
         let mut player = animation.resolve(resolve);
         for binding in &animation.bindings {
@@ -94,6 +95,9 @@ pub(crate) fn apply_record_patch(
         put(&mut owner, mesh);
     }
     component!(camera);
+    component!(navmesh_surface_3d);
+    component!(nav_agent_3d);
+    if before.nav_agent_3d.is_some() && after.nav_agent_3d.is_none() { owner.remove::<crate::NavAgentRuntime3D>(); }
     if before.camera_follow_2d != after.camera_follow_2d {
         put(&mut owner, after.camera_follow_2d.map(|follow| camera_follow::resolve(follow, stable, |id| id)));
     }
@@ -103,6 +107,9 @@ pub(crate) fn apply_record_patch(
     }
     if before.camera_stack_2d != after.camera_stack_2d {
         put(&mut owner, after.camera_stack_2d.as_ref().map(|stack| camera_stack::resolve(stack, stable, |id| id)));
+    }
+    if before.sprite_ik_2d != after.sprite_ik_2d {
+        put(&mut owner, after.sprite_ik_2d.as_ref().map(|ik| ik.resolve(stable, |id| id)));
     }
     component!(composite_collider_2d);
     if before.composite_member_2d != after.composite_member_2d {
@@ -132,14 +139,29 @@ pub(crate) fn apply_record_patch(
         put::<CanvasScaler>(&mut owner, after.canvas_scaler);
     }
     component!(ui_image);
+    component!(ui_raw_image);
+    component!(camera_target_texture);
     component!(ui_text);
     component!(ui_text_overflow);
     component!(ui_text_links);
+    component!(localized_text);
     component!(ui_shadow);
     component!(ui_outline);
     component!(ui_button);
     component!(rigid_body_2d);
+    if before.relative_joint_2d != after.relative_joint_2d {
+        put(&mut owner, after.relative_joint_2d.map(|joint| joint.resolve(|id| {
+            stable(id).map_or(me_physics::RelativeBodyBinding2D::Missing(id),
+                |(entity, stable_id)| me_physics::RelativeBodyBinding2D::Entity { entity, stable_id })
+        })));
+    }
     component!(collider_2d);
+    if before.constant_force_2d != after.constant_force_2d {
+        put(&mut owner, after.constant_force_2d.map(me_physics::ConstantForce2D::normalized));
+    }
+    if before.surface_effector_2d != after.surface_effector_2d {
+        put(&mut owner, after.surface_effector_2d.map(me_physics::SurfaceEffector2D::normalized));
+    }
     if before.area_directional_force_2d != after.area_directional_force_2d {
         put(&mut owner, after.area_directional_force_2d.map(me_physics::AreaDirectionalForce2D::normalized));
     }
@@ -163,6 +185,7 @@ pub(crate) fn apply_record_patch(
     component!(particle_system_2d);
     component!(particle_system_3d);
     canvas.apply_changes(&mut owner, before, after);
+    drag_drop.apply_changes(&mut owner, before, after);
     if before.animation_player_2d != after.animation_player_2d { put(&mut owner, player); }
     if scripts_changed { put::<ScriptComponents>(&mut owner, scripts); }
     if link_changed { put(&mut owner, link); }

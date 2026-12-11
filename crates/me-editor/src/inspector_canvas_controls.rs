@@ -19,7 +19,7 @@ pub(crate) const AMBER: [f32; 4] = [210.0 / 255.0, 153.0 / 255.0, 34.0 / 255.0, 
 pub(crate) struct Form<'a> { pub tree: &'a mut UiTree, pub app: &'a App, pub state: &'a EditorState, pub e: Entity, pub body: UiNodeId, pub width: f32 }
 
 mod appearance;
-pub(crate) use appearance::{ControlUi, attach_tooltip, badge, badges, highlight_check, wrap_caption};
+pub(crate) use appearance::{ControlUi, attach_tooltip, badge, badge_width, badges, highlight_check, wrap_caption};
 
 pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNodeId, e: Entity) {
     for kind in state.canvas_controls.order(e) {
@@ -35,7 +35,10 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
         let title = if kind == Control::Input && app.world.get::<UiInputField>(e).is_some_and(|input| input.read_only) { "Input Field · RO" } else { kind.title() };
         component_header_checkable(tree, state, parent, fold, check, enabled, Some((kind.icon(), pk::IC_CANVAS)), title, open, &menu);
         appearance::highlight_check(tree, state, check);
-        if !open { continue; }
+        if !open {
+            if kind == Control::Scroll { crate::inspector_virtual_list::build(tree, app, state, parent, e); }
+            continue;
+        }
         let body = section_body(tree, &format!("{fold}Body"));
         tree.add_child(parent, body);
         let width = inspector_available_width(tree, parent);
@@ -49,6 +52,7 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
                 crate::canvas_nav_ui::implicit(tree, state, body, &app.world, e);
             }
         }
+        if kind == Control::Scroll { crate::inspector_virtual_list::build(tree, app, state, parent, e); }
     }
 }
 
@@ -188,11 +192,13 @@ impl Form<'_> {
         self.tree.add_child(field, value);
         self.tree.add_child(row, field);
         for (key, icon) in [(pick, ic::LOCATE_FIXED), (clear, ic::X)] {
-            let button = kit::icon_btn(self.tree, self.state, key, icon, 20.0, 12.0, false, pk::TEXT);
-            self.tree.set_style(button, UiStyle { height: Some(if locate { 22.0 } else { 24.0 }), ..self.tree.get(button).unwrap().style });
-            if locate && ((key == pick && target.is_none()) || (key == clear && binding == me_scene::RuntimeCanvasEntityBinding::Unassigned)) {
-                self.tree.get_mut(button).unwrap().kind = WidgetKind::Panel;
-            }
+            let disabled = locate && ((key == pick && target.is_none()) || (key == clear && binding == me_scene::RuntimeCanvasEntityBinding::Unassigned));
+            let disabled_name;
+            let name = if disabled { disabled_name = format!("{key}::Disabled"); &disabled_name } else { key };
+            let button = kit::icon_btn(self.tree, self.state, name, icon, 20.0, 12.0, false, pk::TEXT);
+            let node = self.tree.get_mut(button).unwrap();
+            node.style.height = Some(if locate { 22.0 } else { 24.0 });
+            if disabled { node.kind = WidgetKind::Panel; node.style.hit_test_transparent = true; }
             self.tree.add_child(row, button);
         }
         result
@@ -354,6 +360,7 @@ impl Form<'_> {
         self.picker(row, "Drop_FieldContentType", input.content_type as usize);
         let text = self.slot(SLOTS[2], "Text Component", false, false);
         let placeholder = self.slot(SLOTS[3], "Placeholder", true, false);
+        crate::localization_ui::placeholder(self.tree, self.app, self.state, self.body, self.e);
         if let Err(error) = text {
             self.caption("Lbl_InputTextMissing", "Text target is missing; input text cannot be displayed.", if matches!(error, Error::Unassigned) { AMBER } else { RED });
             if actions::candidates(&self.app.world, self.e, Slot::InputText).is_empty() {

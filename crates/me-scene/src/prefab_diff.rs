@@ -195,6 +195,7 @@ fn write_field(record: &mut EntityRecord, key: &PrefabFieldId, value: Option<&Pr
             return Err(PrefabDiffError::InvalidValue(key.as_str().into()));
         }
         validate_authored_field(&mut edited, key)?;
+        image_alpha::validate_edit(&mut edited, key.as_str())?;
     }
     normalize_component(&mut edited, key.component_key());
     if key.component_key() == Some("tilemap") && let Some(tilemap) = &edited.tilemap {
@@ -224,19 +225,24 @@ fn normalize_component(record: &mut EntityRecord, component: Option<&str>) {
         Some("ui_image") => record.ui_image = record.ui_image.take().map(crate::UiImage::normalized),
         Some("ui_shadow") => record.ui_shadow = record.ui_shadow.map(crate::UiShadow::normalized),
         Some("ui_outline") => record.ui_outline = record.ui_outline.map(crate::UiOutline::normalized),
+        Some("ui_virtual_list") => { if let Some(list) = &mut record.ui_virtual_list { list.normalize_values(); } }
         Some("ui_scrollbar") => { if let Some(bar) = &mut record.ui_scrollbar { bar.normalize_values(); } }
         Some("ui_slider") => { if let Some(slider) = &mut record.ui_slider { slider.normalize_values(); } }
+        Some("ui_drag_source") => { if let Some(source) = &mut record.ui_drag_source { source.normalize_values(); } }
+        Some("ui_drop_zone") => { if let Some(zone) = &mut record.ui_drop_zone { zone.normalize_values(); } }
         Some("ui_dropdown") => { if let Some(dropdown) = &mut record.ui_dropdown { dropdown.normalize_values(); } }
         Some("light_2d") => { if let Some(light) = &mut record.light_2d { light.target_sorting_layers = light.target_sorting_layers.canonicalized(); } }
         Some("shadow_caster_2d") => { if let Some(caster) = &mut record.shadow_caster_2d { caster.target_sorting_layers = caster.target_sorting_layers.canonicalized(); } }
         Some("animation_player_2d") => { if let Some(player) = &mut record.animation_player_2d { player.speed = crate::animation_2d::valid_speed(player.speed); } }
+        Some("constant_force_2d") => record.constant_force_2d = record.constant_force_2d.map(me_physics::ConstantForce2D::normalized),
         Some("area_directional_force_2d") => record.area_directional_force_2d = record.area_directional_force_2d.map(me_physics::AreaDirectionalForce2D::normalized),
+        Some("relative_joint_2d") => record.relative_joint_2d = record.relative_joint_2d.map(crate::SerializedRelativeJoint2D::normalized),
         _ => {}
     }
 }
 
 pub(crate) fn normalize(record: &mut EntityRecord) {
-    for component in ["rect_transform", "ui_image", "ui_shadow", "ui_outline", "ui_scrollbar", "ui_slider", "ui_dropdown", "light_2d", "shadow_caster_2d", "animation_player_2d", "area_directional_force_2d"] {
+    for component in ["rect_transform", "ui_image", "ui_shadow", "ui_outline", "ui_virtual_list", "ui_scrollbar", "ui_slider", "ui_dropdown", "ui_drag_source", "ui_drop_zone", "light_2d", "shadow_caster_2d", "animation_player_2d", "area_directional_force_2d", "constant_force_2d", "relative_joint_2d"] {
         normalize_component(record, Some(component));
     }
 }
@@ -244,6 +250,14 @@ pub(crate) fn normalize(record: &mut EntityRecord) {
 pub(crate) fn validate_authored_field(record: &mut EntityRecord, key: &PrefabFieldId) -> Result<(), PrefabDiffError> {
     if matches!(key.as_str(), "ui_text" | "ui_text.inline_sprite_bindings") && let Some(text) = &record.ui_text {
         text.validate_inline_sprite_bindings().map_err(|error| PrefabDiffError::InvalidValue(error.to_string()))?;
+    }
+    if let Some(raw) = &record.ui_raw_image {
+        let field = key.as_str();
+        let whole = field == "ui_raw_image";
+        if whole && record.ui_image.is_some() || (whole || field == "ui_raw_image.uv_rect") && !crate::UiRawImage::valid_uv(raw.uv_rect)
+            || (whole || field == "ui_raw_image.tint") && !crate::UiRawImage::valid_tint(raw.tint) {
+            return Err(PrefabDiffError::InvalidValue(field.into()));
+        }
     }
     graphic_effects::validate_edit(record, key.as_str())
 }

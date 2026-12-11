@@ -177,7 +177,7 @@ pub fn run_benchmark(scene_dir: Option<&Path>, out_path: &Path) -> Result<BenchR
             },
             ..Default::default()
         },
-        AudioListener,
+        AudioListener::default(),
     ));
 
     for i in 0..1_000 {

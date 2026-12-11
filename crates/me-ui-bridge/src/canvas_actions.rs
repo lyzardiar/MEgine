@@ -45,22 +45,19 @@ impl ButtonHistory {
         match &binding {
             ButtonClickBinding::None => {}
             ButtonClickBinding::SetText { target_name, template } => {
-                if let Some(target) = named_target::<UiText>(world, target_name) && let Some(mut text) = world.get_mut::<UiText>(target) {
+                if let Some(target) = button_target::<UiText>(world, button, target_name) {
                     let value = template.replace("{clickCount}", &click.count.to_string());
-                    if text.text != value {
-                        text.text = value;
-                        layout_changed = true;
-                    }
+                    layout_changed = me_scene::localization::set_literal_text(world, target, value);
                 }
             }
             ButtonClickBinding::SetButtonInteractable { target_name, interactable } => {
-                if let Some(target) = named_target::<UiButton>(world, target_name) && let Some(mut target) = world.get_mut::<UiButton>(target) {
+                if let Some(target) = button_target::<UiButton>(world, button, target_name) && let Some(mut target) = world.get_mut::<UiButton>(target) {
                     layout_changed = target.interactable != *interactable;
                     target.interactable = *interactable;
                 }
             }
             ButtonClickBinding::ToggleEntityActive { target_name } => {
-                if let Some(target) = named_target::<SceneName>(world, target_name) {
+                if let Some(target) = button_target::<SceneName>(world, button, target_name) {
                     let active = world.get::<SceneActive>(target).is_none_or(|active| active.0);
                     world.entity_mut(target).insert(SceneActive(!active));
                     me_script::sync_play_session(world);
@@ -109,13 +106,21 @@ fn demo_targets(world: &mut World, counter_name: &str, sprite_name: &str) -> Opt
 
 fn set_demo_counter(world: &mut World, counter: Entity, count: u32, order: i32, front: bool) {
     let side = if front { "Front" } else { "Behind" };
-    world.get_mut::<UiText>(counter).expect("target query requires UiText").text = format!("Clicks: {count} | Crate Order: {order} ({side})");
+    me_scene::localization::set_literal_text(world, counter, format!("Clicks: {count} | Crate Order: {order} ({side})"));
+}
+
+fn button_target<C: Component>(world: &mut World, button: Entity, name: &str) -> Option<Entity> {
+    if crate::canvas_virtual_list::is_virtual_row_control(world, button) {
+        return crate::canvas_virtual_list::find_row_target::<C>(world, button, name)
+            .or_else(|| crate::canvas_virtual_list::find_external_row_target::<C>(world, name));
+    }
+    named_target::<C>(world, name)
 }
 
 pub(crate) fn named_target<C: Component>(world: &mut World, name: &str) -> Option<Entity> {
     world.query_filtered::<(Entity, &SceneName, Option<&SiblingIndex>, Option<&SiblingOrdinal>), With<C>>()
         .iter(world)
-        .filter(|(_, scene_name, ..)| scene_name.0 == name)
+        .filter(|(entity, scene_name, ..)| scene_name.0 == name && world.get::<me_scene::TransientSceneEntity>(*entity).is_none())
         .min_by_key(|&(entity, _, sibling, ordinal)| sibling_sort_key(entity, sibling, ordinal))
         .map(|(entity, ..)| entity)
 }

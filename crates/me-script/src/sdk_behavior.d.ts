@@ -4,6 +4,28 @@ export type ScriptCameraFollowBounds =
 
 export type ScriptVec2 = [number, number];
 export type ScriptVec3 = [number, number, number];
+export type ScriptNavPathStatus3D = "Complete" | "Partial" | "Unreachable" | "InvalidStart" | "InvalidTarget" | "NavMeshUnavailable";
+export type ScriptAgentState3D = "Stopped" | "Moving" | "Arrived";
+export interface ScriptNavQueryOptions3D {
+  queryExtents?: ScriptVec3;
+  allowPartial?: boolean;
+}
+export interface ScriptNavPathResult3D {
+  readonly status: ScriptNavPathStatus3D;
+  readonly waypoints: readonly Readonly<ScriptVec3>[];
+}
+export interface ScriptAgentStatus3D {
+  readonly enabled: boolean;
+  readonly state: ScriptAgentState3D;
+  readonly pathStatus: ScriptNavPathStatus3D | null;
+  readonly hasPath: boolean;
+  readonly velocity: Readonly<ScriptVec3>;
+  readonly speed: number;
+  readonly remainingDistance: number;
+  readonly destination: Readonly<ScriptVec3> | null;
+  readonly waypointCount: number;
+  readonly currentWaypointIndex: number;
+}
 export type ScriptRgba = [number, number, number, number];
 export interface ScriptTransform {
   position: ScriptVec3;
@@ -106,6 +128,8 @@ export interface ScriptHingeJoint3D extends ScriptJoint3DState {
 }
 export type ScriptHingeJointLimits3D = ScriptHingeJointLimits2D;
 export type ScriptHingeJointMotor3D = ScriptHingeJointMotor2D;
+export type CapsuleAxis2D = "horizontal" | "vertical";
+
 export interface ScriptBoxCastOptions2D {
   layerMask?: number;
   includeSensors?: boolean;
@@ -119,6 +143,38 @@ export type ScriptBoxCastHit2D = Readonly<{
   distance: number;
   center: Readonly<ScriptVec2>;
   normal: Readonly<ScriptVec2>;
+  isSensor: boolean;
+}>;
+
+declare const colliderDistanceRef2DBrand: unique symbol;
+export type ScriptColliderDistanceRef2D = Readonly<{ [colliderDistanceRef2DBrand]: true }>;
+
+export type ScriptColliderDistance2D = Readonly<{
+  isValid: boolean;
+  isOverlapped: boolean;
+  pointA: Readonly<ScriptVec2>;
+  pointB: Readonly<ScriptVec2>;
+  normal: Readonly<ScriptVec2>;
+  distance: number;
+}>;
+
+export type ScriptCapsuleOverlapOptions2D = ScriptBoxCastOptions2D;
+
+export type ScriptColliderSlot2D = Readonly<{ kind: "single" } | { kind: "chunk"; x: number; y: number }>;
+export type ScriptContactQuery2D = Readonly<{ selfSlot?: ScriptColliderSlot2D; otherEntity?: EntityId; layerMask?: number }>;
+export type ScriptContactPoint2D = Readonly<{
+  selfEntity: Readonly<EntityId>;
+  selfSlot: ScriptColliderSlot2D;
+  otherEntity: Readonly<EntityId>;
+  otherSlot: ScriptColliderSlot2D;
+  point: Readonly<ScriptVec2>;
+  normal: Readonly<ScriptVec2>;
+  separation: number;
+}>;
+
+export type ScriptCapsuleOverlapHit2D = Readonly<{
+  entity: Readonly<EntityId>;
+  slot: ScriptColliderSlot2D;
   isSensor: boolean;
 }>;
 
@@ -185,6 +241,19 @@ export interface ActiveRuntimeScene {
   readonly buildIndex: number | null;
   readonly enabledCount: number;
 }
+export interface ScriptLocalization {
+  getLocale(): string;
+  getSupportedLocales(): readonly string[];
+  setLocale(tag: string): boolean;
+  resolve(key: string, params?: Readonly<Record<string, string | number>>): string;
+}
+export interface ScriptUiTextLocalization {
+  setLocalizationKey(target: EntityId | null, key: string): void;
+  setLocalizationKey(key: string): void;
+  setLocalizationParam(target: EntityId | null, name: string, value: string | number): void;
+  setLocalizationParam(name: string, value: string | number): void;
+  clearLocalizationParams(target?: EntityId | null): void;
+}
 export type ScriptActionSlot = 0 | 1;
 export type ScriptRebindPolicy = "Reject" | "Swap" | "UnbindExisting";
 export interface ScriptRebindState {
@@ -193,6 +262,10 @@ export interface ScriptRebindState {
   readonly slot?: ScriptActionSlot;
   readonly candidateLabel?: string;
   readonly conflictingAction?: string;
+  readonly conflictingSlot?: ScriptActionSlot;
+  readonly remainingFraction?: number;
+  readonly modifierLabel?: string;
+  readonly unsupportedPhysicalKey?: boolean;
   readonly reason?: string;
 }
 export interface ScriptActionInput {
@@ -202,32 +275,113 @@ export interface ScriptActionInput {
   wasActionJustCanceled(actionId: string): boolean;
   isActionMapEnabled(mapName: string): boolean;
   getActionBindingLabel(actionId: string, slot: ScriptActionSlot): string | null;
+  getActionBindingState(actionId: string, slot: ScriptActionSlot): Readonly<{ label: string; defaultLabel: string; custom: boolean; sharedWith?: string }> | null;
   getRebindState(): ScriptRebindState;
+  hasCorruptInputOverrides(): boolean;
   setActionMapEnabled(mapName: string, enabled: boolean): void;
   startInteractiveRebind(actionId: string, slot: ScriptActionSlot, policy?: ScriptRebindPolicy): void;
   cancelInteractiveRebind(): void;
+  resolveRebindConflict(policy: "Swap" | "UnbindExisting"): boolean;
   bindAction(actionId: string, slot: ScriptActionSlot, spec: string, policy?: ScriptRebindPolicy): boolean;
   resetActionBindings(actionId?: string, slot?: ScriptActionSlot): void;
+  resetActionMapBindings(mapName: string): void;
   saveInputOverrides(): void;
 }
+export type VirtualListScrollAlign = "nearest" | "start" | "center" | "end";
+export type VirtualRowValue = boolean | number | string | readonly [number, number, number, number]
+  | Readonly<{ guid?: string | null; path: string; sliceId: number }>;
+export type VirtualRowItem = string | Readonly<{ key: string; interactable?: boolean; fields?: Readonly<Record<string, VirtualRowValue>> }>;
+export type CanvasScrollPosition = readonly [x: number, y: number];
+export type VirtualRowSnapshot = Readonly<{ rowEntity: EntityId; key: string; index: number; generation: number }>;
+export type VirtualRowIdentity = VirtualRowSnapshot & Readonly<{ listEntity: EntityId }>;
+export type VirtualRowBind = VirtualRowSnapshot & Readonly<{ interactable: boolean; fields: Readonly<Record<string, VirtualRowValue>> }>;
+export type VirtualRowControl = VirtualRowSnapshot & Readonly<{ controlEntity: EntityId; controlName: string }>;
+export type VirtualRowClick = VirtualRowControl & Readonly<{ clickCount: number }>;
+export type VirtualRowValueChanged = VirtualRowControl & Readonly<{ value: boolean | number | string; optionText?: string }>;
+
+export type CanvasRaycastHit = Readonly<{ entity: EntityId; canvas: EntityId; interactable: boolean }>;
+export type CanvasLayoutRect = readonly [minX: number, minY: number, width: number, height: number];
+export type CanvasLayoutRects = Readonly<{ local: CanvasLayoutRect; parent: CanvasLayoutRect }>;
+export type CanvasLayoutFlushResult = "fresh" | "unchanged" | "unavailable" | "reentrant" | "failed";
+export type ParticleEmitResult2D = "NoOp" | "Unavailable" | "TargetMissing" | "UnsupportedBackend" | "Inactive" | "QueueFull" | "Queued";
+
+export interface ParticleState2D {
+  particleCount: number;
+  isPlaying: boolean;
+  isPaused: boolean;
+}
+
+declare const scriptColliderRef2DBrand: unique symbol;
+export type ScriptColliderRef2D = { readonly [scriptColliderRef2DBrand]: true };
+
+export interface ScriptBodyMassProperties2D {
+  mass: number;
+  localCenterOfMass: ScriptVec2;
+  worldCenterOfMass: ScriptVec2;
+  inertia: number;
+}
+
 export interface ScriptHostApi {
+  resizeRenderTexture(rt: string | ScriptAssetRef | EntityId, width: number, height: number): void;
+  getRenderTextureSize(rt?: string | ScriptAssetRef | EntityId): readonly [number, number] | null;
+  readonly localization: ScriptLocalization;
+  readonly uiText: ScriptUiTextLocalization;
   /** Action mapping for the QuickJS runtime. */
   readonly input: ScriptActionInput;
   readonly audio: ScriptAudioApi;
   readonly scene: {
     load(pathOrUniqueName: string): boolean;
     loadByIndex(buildIndex: number): boolean;
+    loadAdditive(pathOrUniqueName: string): boolean;
+    loadAdditiveByIndex(buildIndex: number): boolean;
+    unloadAdditive(): boolean;
     current(): ActiveRuntimeScene | null;
+    additive(): ActiveRuntimeScene | null;
     lastError(): { readonly code: string; readonly message: string } | null;
   };
   /** Query during a callback. Direction is normalized and toi is measured in world units. By default only solid targets are included. */
   raycast3D(origin: Readonly<ScriptVec3>, direction: Readonly<ScriptVec3>, maxDistance: number, options?: ScriptRayOptions3D): ScriptRayHit3D | null;
+  /** Refresh the main Game view's Canvas geometry for this callback, including staged setText writes. */
+  forceUpdateCanvases(): CanvasLayoutFlushResult;
+  /** Return the last published Game Canvas hits, front to back, at a physical window pixel. */
+  raycastCanvasAll(screenPoint: readonly [number, number]): readonly CanvasRaycastHit[];
+  getScrollRectNormalizedPosition(target: EntityId): CanvasScrollPosition | null;
+  setScrollRectNormalizedPosition(target: EntityId, x: number, y: number): boolean;
+  /** Read the target's pivot-local and parent-local layout rectangles in Y-up Canvas units. */
+  getCanvasLayoutRect(target: EntityId): CanvasLayoutRects | null;
+  /** Convert a physical Game-view point to the target pivot's Y-up layout coordinates. */
+  screenPointToLocalPointInRectangle(target: EntityId, screenPoint: readonly [number, number]): readonly [number, number] | null;
+  /** Test the target's layout rectangle at a physical Game-view point. */
+  rectangleContainsScreenPoint(target: EntityId, screenPoint: readonly [number, number]): boolean;
   boxCast2D(origin: Readonly<ScriptVec2>, size: Readonly<ScriptVec2>, angleDegrees: number, direction: Readonly<ScriptVec2>, maxDistance: number, options?: ScriptBoxCastOptions2D): ScriptBoxCastHit2D | null;
+  /** Full width and height, counterclockwise degrees. Returns ordered hits from the current physics snapshot. */
+  overlapCapsule2D(center: Readonly<ScriptVec2>, size: Readonly<ScriptVec2>, axis: CapsuleAxis2D, angleDegrees: number, options?: ScriptCapsuleOverlapOptions2D): readonly ScriptCapsuleOverlapHit2D[];
+  /** Read solid contact points from the latest completed fixed step. */
+  getContacts2D(entity: EntityId, options?: ScriptContactQuery2D): readonly ScriptContactPoint2D[];
+  capsuleCast2D(origin: Readonly<ScriptVec2>, size: Readonly<ScriptVec2>, axis: CapsuleAxis2D, angleDegrees: number, direction: Readonly<ScriptVec2>, maxDistance: number, options?: ScriptBoxCastOptions2D): ScriptBoxCastHit2D | null;
+  /** Native host. Returns a reference to the entity's published Single collider. */
+  colliderDistanceRef2D(entity: EntityId): ScriptColliderDistanceRef2D | null;
+  /** Native host. A positive distance is separation and a negative distance is penetration. */
+  colliderDistance2D(a: ScriptColliderDistanceRef2D | null, b: ScriptColliderDistanceRef2D | null): ScriptColliderDistance2D;
+  /** Native runtime. Returns entities in published physics hierarchy order. */
+  overlapPoint2D(point: Readonly<ScriptVec2>, options?: ScriptBoxCastOptions2D): ReadonlyArray<Readonly<EntityId>>;
+  getColliderRef2D(entity: Readonly<EntityId>): ScriptColliderRef2D | null;
+  ignoreCollision2D(a: ScriptColliderRef2D, b: ScriptColliderRef2D, ignore?: boolean): boolean;
+  findPath3D(start: ScriptVec3, goal: ScriptVec3, options?: ScriptNavQueryOptions3D): ScriptNavPathResult3D;
+  getAgentStatus(target?: EntityId | null): ScriptAgentStatus3D | null;
+  setDestination(target: EntityId | null, goal: ScriptVec3, options?: ScriptNavQueryOptions3D): void;
+  stopAgent(target?: EntityId | null): void;
   getCollisionMask3D(target?: EntityId | null): number | null;
   /** Stage an unsigned integer 0..0xffffffff. Published on callback success, and used by physics at the next sync. */
   setCollisionMask3D(target: EntityId | null, mask: number): void;
   getInput(): ScriptInputSample;
   getBodyVelocity2D(target?: EntityId | null): ScriptVec2 | null;
+  /** Read the last published solver mass, centers of mass and inertia about the center of mass. */
+  getBodyMassProperties2D(target?: EntityId | null): ScriptBodyMassProperties2D | null;
+  getBodyPointVelocity2D(worldPoint: readonly [number, number]): ScriptVec2 | null;
+  getBodyPointVelocity2D(target: EntityId | null, worldPoint: readonly [number, number]): ScriptVec2 | null;
+  getBodyRelativePointVelocity2D(localPoint: readonly [number, number]): ScriptVec2 | null;
+  getBodyRelativePointVelocity2D(target: EntityId | null, localPoint: readonly [number, number]): ScriptVec2 | null;
   getFixedJoint2D(target?: EntityId | null): ScriptFixedJoint2D | null;
   getHingeJoint2D(target?: EntityId | null): ScriptHingeJoint2D | null;
   getFixedJoint3D(target?: EntityId | null): ScriptFixedJoint3D | null;
@@ -274,6 +428,7 @@ export interface ScriptHostApi {
   setLightShadows2D(target: EntityId | null, enabled: boolean): void;
   setButtonInteractable(target: EntityId | null, interactable: boolean): void;
   setTextColor(target: EntityId | null, color: ScriptRgba): void;
+  setImageColor(target: EntityId | null, color: ScriptRgba): void;
   /** Set fixed grid columns. Use 0 to restore flexible layout. */
   setGridColumns(target: EntityId | null, columns: number): void;
   setGridSpacing(target: EntityId | null, spacing: ScriptVec2): void;
@@ -297,6 +452,13 @@ export interface ScriptHostApi {
   getImageFillAmount(target: EntityId | null): number | null;
   setImageFill(target: EntityId | null, patch: ScriptImageFillPatch): void;
   setImageFillAmount(target: EntityId | null, amount: number): void;
+  getDragSource(target: EntityId | null): DragSourceState | null;
+  setDragSourceInteractable(target: EntityId | null, value: boolean): void;
+  setDragChannel(target: EntityId | null, channel: string): void;
+  setDragPayload(target: EntityId | null, tag: string, quantity: number): void;
+  getDropZone(target: EntityId | null): DropZoneState | null;
+  setDropZoneInteractable(target: EntityId | null, value: boolean): void;
+  setDropZoneChannels(target: EntityId | null, channels: readonly string[]): void;
   getCanvasGroupAlpha(target: EntityId | null): number | null;
   setCanvasGroupAlpha(target: EntityId | null, value: number): void;
   getCanvasGroupInteractable(target: EntityId | null): boolean | null;
@@ -322,6 +484,18 @@ export interface ScriptHostApi {
   setToggleOn(target: EntityId | null, isOn: boolean, notify?: boolean): void;
   setDropdownValue(target: EntityId | null, index: number, notify?: boolean): void;
   setDropdownOptions(target: EntityId | null, options: readonly ScriptDropdownOption[]): void;
+  setVirtualListItems(list: EntityId, items: readonly VirtualRowItem[]): void;
+  insertVirtualListItem(list: EntityId, index: number, item: VirtualRowItem): void;
+  updateVirtualListItem(list: EntityId, item: VirtualRowItem): void;
+  removeVirtualListItem(list: EntityId, key: string): void;
+  moveVirtualListItem(list: EntityId, key: string, toIndex: number): void;
+  clearVirtualListItems(list: EntityId): void;
+  scrollVirtualListToOffset(list: EntityId, offsetY: number): void;
+  scrollVirtualListToIndex(list: EntityId, index: number, align?: VirtualListScrollAlign): void;
+  scrollVirtualListToKey(list: EntityId, key: string, align?: VirtualListScrollAlign): void;
+  getVirtualListCount(list?: EntityId | null): number | null;
+  getVirtualRowIdentity(target?: EntityId | null): VirtualRowIdentity | null;
+  findRowChild(rowEntity: EntityId, childName: string): EntityId | null;
   readonly log: Readonly<{
     info(message: string): void;
     warn(message: string): void;
@@ -337,7 +511,20 @@ export interface AnimationEventContext {
   readonly playerEntityId: EntityId;
 }
 export type AnimationEventHandler = (param: AnimationEventParam, eventCtx: AnimationEventContext, ctx: ScriptContext) => void;
+export interface ScriptGlobalHostApi extends ScriptHostApi {
+  /** Queue a count on an explicit target for the next eligible fixed step. */
+  emitParticles2D(target: EntityId, count: number): ParticleEmitResult2D;
+  /** Read a copy of the latest CPU particle state in the current Play session. */
+  getParticleState2D(target: EntityId): ParticleState2D | null;
+}
+
 export interface ScriptContext extends ScriptHostApi {
+  /** Read the committed zero-based position in the Canvas target's direct sibling group. */
+  getSiblingIndex(target: EntityId | null): number | null;
+  /** Queue a move for a Canvas descendant. The index must be a safe integer and is clamped on commit. */
+  setSiblingIndex(target: EntityId | null, index: number): boolean;
+  setDestination(goal: ScriptVec3, options?: ScriptNavQueryOptions3D): void;
+  setDestination(target: EntityId | null, goal: ScriptVec3, options?: ScriptNavQueryOptions3D): void;
   getImageFill(target?: EntityId | null): ScriptImageFill | null;
   getImageFillAmount(target?: EntityId | null): number | null;
   setCameraFollowTarget(target: EntityId | null, mode?: "smooth" | "snap"): void;
@@ -353,6 +540,18 @@ export interface ScriptContext extends ScriptHostApi {
   setImageFillAmount(target: EntityId | null, amount: number): void;
   setCollisionMask3D(mask: number): void;
   setCollisionMask3D(target: EntityId | null, mask: number): void;
+  getDragSource(target?: EntityId | null): DragSourceState | null;
+  setDragSourceInteractable(value: boolean): void;
+  setDragSourceInteractable(target: EntityId | null, value: boolean): void;
+  setDragChannel(channel: string): void;
+  setDragChannel(target: EntityId | null, channel: string): void;
+  setDragPayload(tag: string, quantity: number): void;
+  setDragPayload(target: EntityId | null, tag: string, quantity: number): void;
+  getDropZone(target?: EntityId | null): DropZoneState | null;
+  setDropZoneInteractable(value: boolean): void;
+  setDropZoneInteractable(target: EntityId | null, value: boolean): void;
+  setDropZoneChannels(channels: readonly string[]): void;
+  setDropZoneChannels(target: EntityId | null, channels: readonly string[]): void;
   getCanvasGroupAlpha(target?: EntityId | null): number | null;
   setCanvasGroupAlpha(value: number): void;
   setCanvasGroupAlpha(target: EntityId | null, value: number): void;
@@ -404,15 +603,65 @@ export type BehaviourModule<F extends Record<string, ScriptFieldSchema> = Record
   onCollisionExit3D?(ctx: ScriptContext, event: ScriptCollisionEvent3D): void;
   onTriggerEnter3D?(ctx: ScriptContext, event: ScriptTriggerEvent3D): void;
   onTriggerExit3D?(ctx: ScriptContext, event: ScriptTriggerEvent3D): void;
+  onBeginDrag?(ctx: ScriptContext, ev: CanvasDragEvent): void;
+  onDrag?(ctx: ScriptContext, ev: CanvasDragEvent): void;
+  onEndDrag?(ctx: ScriptContext, ev: CanvasDragEvent): void;
+  onDragCancel?(ctx: ScriptContext, ev: CanvasDragEvent): void;
+  onDropEnter?(ctx: ScriptContext, ev: CanvasDragEvent): void;
+  onDropOver?(ctx: ScriptContext, ev: CanvasDragEvent): void;
+  onDropExit?(ctx: ScriptContext, ev: CanvasDragEvent): void;
+  onDrop?(ctx: ScriptContext, ev: CanvasDragEvent): boolean | void;
+  onCanvasDragAction?(ctx: ScriptContext, fnName: string, ev: CanvasDragEvent): boolean | void;
   onCanvasAction?(ctx: ScriptContext, action: string, source: EntityId, count: number): void;
   onCanvasInput?(ctx: ScriptContext, input: ScriptInputSample, mode: "editor" | "player", focused: EntityId | null): void;
   onSliderChanged?(ctx: ScriptContext, value: number): void;
   onToggleChanged?(ctx: ScriptContext, isOn: boolean): void;
   onDropdownChanged?(ctx: ScriptContext, index: number, optionText: string): void;
+  onVirtualListRowBind?(ctx: ScriptContext, row: VirtualRowBind): void;
+  onVirtualListRowRecycle?(ctx: ScriptContext, rowEntity: EntityId, lastKey: string, generation: number): void;
+  onVirtualListRowClick?(ctx: ScriptContext, event: VirtualRowClick): void;
+  onVirtualListRowValueChanged?(ctx: ScriptContext, event: VirtualRowValueChanged): void;
   onDisable?(ctx: ScriptContext): void;
   onDestroy?(ctx: ScriptContext): void;
 } & ThisType<{[K in keyof F]: ScriptFieldTypes[F[K]["type"]]} & Record<string, unknown>>;
 declare global {
-  const ME: ScriptHostApi;
-  const me: ScriptHostApi;
+  const ME: ScriptGlobalHostApi;
+  const Localization: ScriptLocalization;
+  const me: ScriptGlobalHostApi;
+}
+
+export type CanvasDragPhase = "BeginDrag" | "Drag" | "EndDrag" | "DragCancel" | "DropEnter" | "DropOver" | "DropExit" | "Drop";
+export type CanvasDragOutcome = "Pending" | "Committed" | "RejectedNoTarget" | "RejectedDisabledTarget" | "RejectedChannelMismatch" | "RejectedSelfDrop" | "RejectedByScript" | "Cancelled";
+export type CanvasDragCancelReason = "ReceiverInvalid" | "CanvasInvalid" | "Escape" | "RightClick" | "FocusLost" | "Host" | "ViewChanged" | "ViewUnavailable";
+
+export interface CanvasDragEvent {
+  readonly pointerId: number;
+  readonly phase: CanvasDragPhase;
+  readonly sourceEntity: EntityId;
+  readonly dropZoneEntity: EntityId | null;
+  readonly channel: string;
+  readonly payloadTag: string;
+  readonly payloadQuantity: number;
+  readonly windowPos: readonly [number, number];
+  readonly sourceLocalPos: readonly [number, number];
+  readonly dropLocalPos: readonly [number, number] | null;
+  readonly dropCount: number;
+  readonly outcome: CanvasDragOutcome;
+  readonly cancelReason: CanvasDragCancelReason | null;
+}
+
+export interface DragSourceState {
+  readonly enabled: boolean;
+  readonly interactable: boolean;
+  readonly channel: string;
+  readonly payloadTag: string;
+  readonly payloadQuantity: number;
+}
+
+export interface DropZoneState {
+  readonly enabled: boolean;
+  readonly interactable: boolean;
+  readonly acceptedChannels: readonly string[];
+  readonly allowSelfDrop: boolean;
+  readonly dropCount: number;
 }

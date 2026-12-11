@@ -26,6 +26,7 @@ pub enum CompositeIssue2D {
     Sensor,
     MovingBody,
     InvalidCollider,
+    OpenEdgeSource,
     BuildFailed(crate::CompositeBuildError2D),
 }
 
@@ -107,6 +108,7 @@ impl PhysicsWorld2D {
         let shape = match &binding.spec.geometry {
             Geometry::Single(shape) => shape.clone(),
             Geometry::Polygon(polygon) => ColliderShape2D::Polygon { vertices: polygon.outline_vertices().collect() },
+            Geometry::Edge(edge) => ColliderShape2D::Edge { vertices: edge.outline_vertices().collect() },
             Geometry::Chunk { .. } => return None,
         };
         Some(EffectiveCollider2D { shape, center: pose.translation, angle: pose.rotation.angle() })
@@ -188,6 +190,7 @@ impl PhysicsWorld2D {
         if !node.active { return Err(InactiveMember); }
         let collider = world.get::<Collider2D>(member).ok_or(if world.get::<TilemapCollider2D>(member).is_some() { TilemapOnly } else { MissingCollider })?;
         if !collider.enabled { return Err(DisabledCollider); }
+        if matches!(collider.shape, ColliderShape2D::Edge { .. }) { return Err(OpenEdgeSource); }
         if collider.is_sensor { return Err(Sensor); }
         if world.get::<RigidBody2D>(member).is_some_and(|body| body.enabled && body.kind != BodyKind::Fixed) { return Err(MovingBody); }
         let frame = TransformFrame::new(node.matrix, world.get::<LocalTransform>(member).ok_or(InvalidCollider)?);
@@ -224,7 +227,7 @@ impl PhysicsWorld2D {
                     let mut collider = surface.build(geometry.shape().clone(), Pose::IDENTITY);
                     if geometry.needs_contact_filter() { collider.set_active_hooks(ActiveHooks::MODIFY_SOLVER_CONTACTS); }
                     let handle = self.collider_set.insert(collider);
-                    self.collider_to_entity.insert(handle, ColliderOwner { entity: group, group: layer, is_sensor: false, slot: ColliderSlot::Single, particle_enabled: true });
+                    self.collider_to_entity.insert(handle, ColliderOwner { entity: group, group: layer, is_sensor: false, slot: ColliderSlot::Single, particle_enabled: true, sensor_generation: 0 });
                     self.composites.next_generation += 1;
                     entry.snapshot = Some(CompositeSnapshot2D { generation: self.composites.next_generation, rings: geometry.rings().to_vec(), area: geometry.area(), handles: vec![handle] });
                     self.composite_colliders.insert(handle, geometry);

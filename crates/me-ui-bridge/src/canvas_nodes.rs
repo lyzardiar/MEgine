@@ -4,7 +4,7 @@ use super::{CanvasFrame, CanvasHierarchy, CanvasIssue, CanvasNode, CanvasView, r
 use crate::canvas_content_fit::CanvasLayoutAxisSource;
 use crate::canvas_fit_scroll::ScrollBindings;
 use crate::canvas_layout::authored_preferred_size;
-use crate::canvas_projection::{CanvasProjection, bounds, paint_geometry};
+use crate::canvas_projection::{CanvasProjection, ScreenMap, axis_aligned, bounds, paint_geometry, snap_overlay_geometry};
 use crate::canvas_scrollbar::ScrollbarBindings;
 use crate::{CanvasControlDiagnostic, CanvasControlIssue};
 use bevy_ecs::prelude::*;
@@ -16,10 +16,11 @@ use me_ui::rect_layout::{CanvasRect, intersect_rect};
 use me_ui::scroll_math::padded_mask_rect;
 
 impl CanvasFrame {
-    pub(super) fn append_root(&mut self, world: &World, hierarchy: &CanvasHierarchy, view: CanvasView, root_index: usize, scrolls: &ScrollBindings, scrollbars: &ScrollbarBindings, slider_rects: &std::collections::HashMap<Entity, RectTransform>) {
+    pub(super) fn append_root(&mut self, world: &World, hierarchy: &CanvasHierarchy, view: CanvasView, root_index: usize, scrolls: &ScrollBindings, scrollbars: &ScrollbarBindings, slider_rects: &std::collections::HashMap<Entity, RectTransform>, preview: bool) {
         let root = self.roots[root_index];
         let authored = *world.get::<UiCanvas>(root.entity).unwrap();
         let overlay = root.mode == CanvasRenderMode::ScreenSpaceOverlay;
+        let target_overlay = overlay && !root.is_projected_overlay();
         let mut stack = vec![Branch {
             entity: root.entity, parent_local: root.local_rect, parent_logical: root.local_rect, plane_from_parent: Mat3::IDENTITY,
             clip: Some(root.projection.visible), chain: None, hit_mask: None, depth: 0, button: None, input: None, receiver: None, scrollbar: None,
@@ -34,7 +35,7 @@ impl CanvasFrame {
                 else if world.get::<UiButton>(entity).is_some() { (Some(entity), None) }
                 else { (branch.button, branch.input) };
             let authored_rect = world.get::<RectTransform>(entity).filter(|_| !is_root);
-            let rect_spec = |rect| rect_spec(slider_rects.get(&entity).unwrap_or(rect));
+            let rect_spec = |rect: &RectTransform| rect_spec(slider_rects.get(&entity).unwrap_or(rect));
             let receiver = crate::canvas_group::own_interactable(world, entity).map(|_| entity).or(branch.receiver);
             let effective_group = self.group_states.get(&entity).copied().unwrap_or_default();
             let scrollbar = scrollbars.is_receiver(entity).then_some(entity).or(branch.scrollbar);
@@ -46,11 +47,12 @@ impl CanvasFrame {
                     self.report(world, view.id, root.entity, entity, authored, reason);
                     continue;
                 }
-                let axis_aligned = branch.legacy && angle == 0.0;
-                let legacy = axis_aligned && !root.is_projected_overlay();
+                let unrotated = branch.legacy && angle == 0.0;
+                let legacy = unrotated && !root.is_projected_overlay();
                 let mut placement = self.auto_layout.placements.get(&entity).copied();
+                let virtual_height = self.virtual_contents.get(&entity).map(|&(_, height)| height);
                 let grouped = self.auto_layout.slots.contains_key(&entity);
-                let driven = grouped || (0..2).any(|axis| {
+                let driven = virtual_height.is_some() || grouped || (0..2).any(|axis| {
                     self.layout_axis(entity, axis).is_some_and(|info| matches!(info.source, CanvasLayoutAxisSource::SelfFitter | CanvasLayoutAxisSource::AspectRatioFitter))
                 }) || self.auto_layout.cycle_fallbacks.contains(&entity);
                 if grouped && let Some(rect) = authored_rect.filter(|_| scrolls.legacy_contents.contains(&entity)) {
@@ -59,7 +61,18 @@ impl CanvasFrame {
                 }
                 let (local_rect, mut placed, mut plane_from_local) = authored_rect.map_or(
                     (root.local_rect, root.local_rect, Mat3::IDENTITY),
-                    |rect| place_node(branch, rect, angle, placement.unwrap_or_else(|| rect_spec(rect).solve(branch.parent_local))),
+                    |rect| {
+                        let mut rect = *rect;
+                        if let Some(height) = virtual_height {
+                            rect.anchor_min[1] = 1.0;
+                            rect.anchor_max[1] = 1.0;
+                            rect.pivot[1] = 1.0;
+                            rect.anchored_position[1] = 0.0;
+                            rect.size_delta[1] = height;
+                            placement = None;
+                        }
+                        place_node(branch, &rect, angle, placement.unwrap_or_else(|| rect_spec(&rect).solve(branch.parent_local)), target_overlay)
+                    },
                 );
                 let fit = scrolls.fitted.get(&entity).and_then(|fit| Some((*fit, self.node(fit.viewport).copied()?)));
                 if let Some((binding, viewport)) = fit {
@@ -68,7 +81,7 @@ impl CanvasFrame {
                     let plane_delta = branch.plane_from_parent.transform_vector2(delta);
                     plane_from_local = Mat3::from_translation(plane_delta) * plane_from_local;
                 }
-                let logical_rect = if !axis_aligned {
+                let logical_rect = if !unrotated {
                     placed
                 } else if driven || fit.is_some() {
                     // Axis-aligned overlays consume root coordinates, including the final layout and scroll displacement.
@@ -81,14 +94,17 @@ impl CanvasFrame {
                     self.report(world, view.id, root.entity, entity, authored, CanvasIssue::InvalidCanvasTransform);
                     continue;
                 }
-                let (paint_to_plane, target_rect) = paint_geometry(root, authored, local_rect, logical_rect, plane_from_local, legacy);
+                let snap_screen = root.projection.screen.filter(|_| target_overlay && authored.pixel_perfect && axis_aligned(plane_from_local));
+                let (paint_to_plane, target_rect) = if let Some(screen) = snap_screen {
+                    snap_overlay_geometry(screen, local_rect, logical_rect, plane_from_local, legacy)
+                } else { paint_geometry(root, authored, local_rect, logical_rect, plane_from_local, legacy) };
                 let local_from_plane = paint_to_plane.try_inverse().filter(Mat3::is_finite);
                 let clip = if branch.clipped_out { None } else if legacy { branch.clip } else { Some(root.projection.visible) };
                 let image = world.get::<UiImage>(entity);
                 let is_handle = scrollbars.handles.contains_key(&entity);
                 let independent_raycast_target = !is_handle && (is_input || crate::canvas_standard_controls::interactable(world, entity).is_some()
                     || world.get::<UiText>(entity).is_some_and(|text| text.raycast_target));
-                let image_raycast_target = !is_handle && image.is_some_and(|image| image.raycast_target);
+                let image_raycast_target = !is_handle && image.map_or_else(|| world.get::<me_scene::UiRawImage>(entity).is_some_and(|raw| raw.raycast_target), |image| image.raycast_target);
                 let receiver_group = receiver.and_then(|entity| self.group_states.get(&entity)).copied().unwrap_or_default();
                 let receiver_interactable = receiver.and_then(|entity| crate::canvas_group::own_interactable(world, entity))
                     .map(|enabled| enabled && receiver_group.effective_interactable);
@@ -108,21 +124,21 @@ impl CanvasFrame {
                 } else { image_clip.then_some(Some(local_rect)) };
                 if let Some(padded) = local_clip {
                     let exact_target = (padded == Some(local_rect)).then_some(target_rect);
-                    child.push_clip(&mut self.clips, root.projection, padded, paint_to_plane, exact_target, mask);
+                    child.push_clip(&mut self.clips, root.projection, padded, paint_to_plane, exact_target, snap_screen, mask);
                 }
-                child.legacy = axis_aligned;
+                child.legacy = unrotated;
                 let mut node = CanvasNode {
                     entity, canvas: root.entity, logical_rect, effective_parent_rect: placed,
-                    parent_rect: if axis_aligned { branch.parent_logical } else { branch.parent_local }, parent_local_rect: branch.parent_local,
+                    parent_rect: if unrotated { branch.parent_logical } else { branch.parent_local }, parent_local_rect: branch.parent_local,
                     target_rect, clip, clip_chain: branch.chain, children_clip_chain: child.chain, children_clipped_out: child.clipped_out,
                     clipped_out: branch.clipped_out, hit_mask: branch.hit_mask, stencil_depth: branch.depth,
                     local_rect, plane_from_parent: branch.plane_from_parent, plane_from_local,
-                    local_from_plane, paint_to_plane, root_index, legacy, pixel_perfect: legacy && authored.pixel_perfect,
+                    local_from_plane, paint_to_plane, root_index, legacy, target_aligned: snap_screen.is_some(), pixel_perfect: legacy && authored.pixel_perfect,
                     target_scale_y: if legacy { root.layout.target_scale()[1] } else { 1.0 }, independent_raycast_target, image_raycast_target, scrollbar_ancestor: branch.scrollbar,
                     effective_group, button, receiver_interactable, receiver_accepts_pointer, input,
                     authored_preferred: authored_rect.map_or([0.0; 2], authored_preferred_size),
                 };
-                if !self.scene_ghost_layout && !node.clipped_out && let Some(mask) = world.get::<UiMask>(entity).filter(|mask| mask.enabled) {
+                if !preview && !self.scene_ghost_layout && !node.clipped_out && let Some(mask) = world.get::<UiMask>(entity).filter(|mask| mask.enabled) {
                     if !mask.alpha_cutoff.is_finite() {
                         self.report(world, view.id, root.entity, entity, authored, CanvasIssue::InvalidMaskCutoff);
                     }
@@ -141,7 +157,7 @@ impl CanvasFrame {
                         }
                     }
                 }
-                if !self.scene_ghost_layout && let Some(image) = image {
+                if !preview && !self.scene_ghost_layout && let Some(image) = image {
                     self.build_image_alpha_hit(world, view.id, &node, image);
                 }
                 self.node_indices.insert(entity, self.nodes.len());
@@ -178,14 +194,19 @@ struct Branch {
 }
 
 impl Branch {
-    fn push_clip(&mut self, clips: &mut CanvasClip, projection: CanvasProjection, local: Option<CanvasRect>, paint_to_plane: Mat3, exact_target: Option<UiRect>, mask: Option<&RectMask2D>) {
+    fn push_clip(&mut self, clips: &mut CanvasClip, projection: CanvasProjection, local: Option<CanvasRect>, paint_to_plane: Mat3, exact_target: Option<UiRect>, snap_screen: Option<ScreenMap>, mask: Option<&RectMask2D>) {
         let plane = local.filter(|rect| rect.size().cmpgt(Vec2::ZERO).all())
             .and_then(|rect| bounds(rect, |point| Some(paint_to_plane.transform_point2(point)).filter(|point| point.is_finite())))
             .filter(|rect| rect.width.is_finite() && rect.height.is_finite() && rect.width > 0.0 && rect.height > 0.0);
         let as_canvas_rect = |rect: UiRect| CanvasRect { min: [rect.x, rect.y], max: [rect.x + rect.width, rect.y + rect.height] };
         let rect = plane.map(as_canvas_rect).unwrap_or(CanvasRect { min: [0.0; 2], max: [0.0; 2] });
+        let target = snap_screen.and_then(|screen| {
+            exact_target.or_else(|| bounds(local?, |point| Some(screen.overlay_target(paint_to_plane.transform_point2(point), false))))
+        });
         // Preserve the oriented clip of existing UiImages. RectMask2D uses a plane AABB.
-        self.chain = Some(if let Some(mask) = mask {
+        self.chain = Some(if let Some(target) = target.filter(|_| plane.is_some()) {
+            clips.push_target_rect(self.chain, rect, target, mask.map_or([0; 2], |mask| mask.softness))
+        } else if let Some(mask) = mask {
             if plane.is_some() { clips.push_plane_rect(self.chain, rect, mask.softness) } else { clips.push_rect(self.chain, rect, None) }
         } else {
             clips.push_rect(self.chain, local.unwrap_or(rect), paint_to_plane.try_inverse())
@@ -193,17 +214,22 @@ impl Branch {
         self.plane_clip = plane.and_then(|rect| self.plane_clip.map_or(Some(rect), |parent| intersect_rect(rect, parent)));
         self.clipped_out |= self.plane_clip.is_none();
         if self.legacy {
-            let target = exact_target.or_else(|| bounds(local?, |point| projection.project(paint_to_plane.transform_point2(point))));
+            let target = target.or(exact_target).or_else(|| bounds(local?, |point| projection.project(paint_to_plane.transform_point2(point))));
             self.clip = self.clip.and_then(|visible| intersect_rect(visible, target?));
             self.clipped_out |= self.clip.is_none();
         }
     }
 }
 
-fn place_node(branch: Branch, rect: &RectTransform, angle: f32, placed: CanvasRect) -> (CanvasRect, CanvasRect, Mat3) {
+fn place_node(branch: Branch, rect: &RectTransform, angle: f32, placed: CanvasRect, target_overlay: bool) -> (CanvasRect, CanvasRect, Mat3) {
     let size = placed.size();
     let pivot = Vec2::from_array(rect.pivot) * size;
     let origin = Vec2::from_array(placed.min) + pivot;
     let local_rect = CanvasRect { min: (-pivot).to_array(), max: (size - pivot).to_array() };
-    (local_rect, placed, branch.plane_from_parent * Mat3::from_scale_angle_translation(Vec2::ONE, angle.to_radians(), origin))
+    // Exact quarter turns keep descendant translations free of trigonometric residuals.
+    let transform = if target_overlay && angle != 0.0 && angle % 90.0 == 0.0 {
+        let x = match angle.rem_euclid(360.0) as u32 { 90 => Vec2::Y, 180 => Vec2::NEG_X, _ => Vec2::NEG_Y };
+        Mat3::from_cols(x.extend(0.0), x.perp().extend(0.0), origin.extend(1.0))
+    } else { Mat3::from_scale_angle_translation(Vec2::ONE, angle.to_radians(), origin) };
+    (local_rect, placed, branch.plane_from_parent * transform)
 }

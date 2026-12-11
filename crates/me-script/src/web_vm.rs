@@ -6,10 +6,14 @@ use crate::lifecycle::world_slots;
 use crate::session::is_unassigned;
 use crate::vm_runtime::fault;
 use crate::web_value::*;
-use js_sys::{Array, Function, Uint8Array};
+use js_sys::{Array, Function, Uint8Array, WeakMap};
 use me_ecs::{PackedEntityTransform, World, pack_pod_transforms};
 use std::collections::HashMap;
 use wasm_bindgen::{JsCast, JsValue, closure::Closure};
+
+thread_local! {
+    static COLLIDER_REFS: WeakMap = WeakMap::new();
+}
 
 #[derive(Clone, Default)]
 pub struct WebJsModules {
@@ -73,7 +77,9 @@ impl WebJsVm {
         let host_call = web_dispatch::bridge(&script.host);
         // Evaluate the same engine-owned bridge sources as the native VM.
         let factory = js_sys::eval(include_str!("host_api.js"))?.dyn_into::<Function>()?;
-        let bridge = factory.call1(&JsValue::UNDEFINED, host_call.as_ref())?;
+        let bridge = COLLIDER_REFS.with(|refs| {
+            factory.call4(&JsValue::UNDEFINED, host_call.as_ref(), &JsValue::UNDEFINED, &JsValue::FALSE, refs.as_ref())
+        })?;
         let context = get(&bridge, "context")?.dyn_into()?;
         let global_api = get(&bridge, "global")?;
         let ignore_promise = get(&bridge, "ignorePromise")?.dyn_into()?;
@@ -122,7 +128,7 @@ impl WebJsVm {
         let args = Array::of4(&dt.into(), &(count as u32).into(), &input.buffer(), &output.buffer());
 
         self.script.host.begin(world, adapter, None);
-        let result = self.call(&callback, &global, &args);
+        let result = self.script.host.with_raycast(world, adapter, || self.call(&callback, &global, &args));
         let mut invocation = self.script.host.finish();
         collect_logs(&mut invocation);
         let value = result.map_err(to_fault)?;

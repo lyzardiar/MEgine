@@ -41,8 +41,10 @@ impl ScrollBindings {
             let aspect_active = frame.aspect_fit_active(viewport) || frame.aspect_fit_active(content);
             // After Aspect releases the size, keep the session offset separate from the authored position.
             let aspect_session = aspect_active || frame.fitted_scrolls.get(owner, viewport, content).is_some_and(|entry| entry.aspect_session);
-            if aspect_session || is_fitted_content(world, content) {
-                let preserve_progress = scrollbar_axes.get(&owner).copied().unwrap_or_default().map(|mirrored| mirrored && !aspect_active);
+            let virtual_list = frame.virtual_contents.get(&content).is_some_and(|&(scroll, _)| scroll == owner);
+            if frame.virtual_contents.contains_key(&content) && !virtual_list { continue; }
+            if virtual_list || aspect_session || is_fitted_content(world, content) {
+                let preserve_progress = scrollbar_axes.get(&owner).copied().unwrap_or_default().map(|mirrored| mirrored && !aspect_active && !virtual_list);
                 let binding = FittedBinding { owner, viewport, content, scroll, preserve_progress, aspect_session };
                 let entry = bindings.fitted.entry(content).or_insert(binding);
                 if owner < entry.owner { *entry = binding; }
@@ -61,7 +63,7 @@ fn is_fitted_content(world: &World, content: Entity) -> bool {
         || world.get::<UiLayoutGroup>(content).is_some_and(|group| group.enabled)
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct FittedScroll {
     viewport: Entity,
     content: Entity,
@@ -84,7 +86,7 @@ pub(crate) struct FittedScrolls {
     seen: HashSet<Entity>,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub(crate) struct LegacyScroll {
     pub viewport: Entity,
     pub content: Entity,
@@ -100,6 +102,10 @@ pub(crate) fn authored_position(scroll: ScrollRect) -> [f32; 2] {
 }
 
 impl FittedScrolls {
+    pub(crate) fn same_layout_input(&self, other: &Self) -> bool {
+        self.entries == other.entries && self.legacy == other.legacy
+    }
+
     pub fn clear(&mut self) { self.entries.clear(); self.legacy.clear(); self.managed_contents.clear(); self.seen.clear(); }
     pub fn begin_frame(&mut self, contents: impl Iterator<Item = Entity>) {
         self.seen.clear();
@@ -171,6 +177,8 @@ impl FittedScrolls {
         state.offset[axis] = offset;
         true
     }
+
+    pub fn remove_fitted(&mut self, owner: Entity) { self.entries.remove(&owner); }
 }
 
 pub(crate) fn transformed_rect(rect: CanvasRect, transform: Mat3) -> Option<CanvasRect> {
@@ -189,5 +197,6 @@ impl CanvasRuntime {
         self.visual_subpass = true;
         self.frame.scrollbar_visual_subpass = true;
         self.frame.fitted_scrolls.clone_from(&primary.fitted_scrolls);
+        self.frame.virtual_contents.clone_from(&primary.virtual_contents);
     }
 }

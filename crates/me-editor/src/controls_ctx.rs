@@ -22,6 +22,7 @@ pub(crate) fn pointer_hit(tree: &UiTree, [x, y]: [f32; 2], button: MouseButton, 
         state.close_menus();
         return None;
     }
+    if (button != MouseButton::Left || region_at(tree, x, y, &["ConnectedBodyPopup"]).is_none()) && crate::physics_2d::dismiss_relative(state) { return None; }
     let hit = tree.hit_test(x, y).and_then(|id| resolve_hit(tree, id));
     if hit.is_none() {
         if crate::physics_2d::area_draft_active(state) { crate::keyboard::finish_text_focus(state, app); }
@@ -34,7 +35,7 @@ pub(crate) fn pointer_hit(tree: &UiTree, [x, y]: [f32; 2], button: MouseButton, 
 pub fn resolve_hit(tree: &UiTree, mut id: UiNodeId) -> Option<(String, UiRect)> {
     loop {
         let n = tree.get(id)?;
-        if !n.name.contains("::") || crate::scene_skin2d_overlay::handle_id(&n.name).is_some() {
+        if !n.name.contains("::") || crate::scene_skin2d_overlay::handle_id(&n.name).is_some() || crate::scene_ik2d_overlay::is_handle(&n.name) {
             return Some((n.name.clone(), n.computed_rect));
         }
         id = n.parent?;
@@ -266,6 +267,7 @@ pub(crate) fn commit_inspector_transform_drag(state: &mut EditorState, app: &mut
 }
 
 pub(crate) fn sync_focus_panel_from_tab(state: &mut EditorState, tab_id: &str) {
+    if tab_id != "scene_view" { crate::inspector_panel::line_renderer_2d::scene::blur(state); }
     state.focus_panel = match tab_id {
         "scene_view" => FocusPanel::Scene,
         "game_view" => FocusPanel::Game,
@@ -280,6 +282,7 @@ pub(crate) fn sync_focus_panel_from_tab(state: &mut EditorState, tab_id: &str) {
         "audio_mixer" => FocusPanel::AudioMixer,
         "frame_debugger" => FocusPanel::FrameDebugger,
         crate::tile_palette::ID => FocusPanel::TilePalette,
+        crate::state::input_actions_editor::ID => FocusPanel::InputActions,
         _ => state.focus_panel,
     };
 }
@@ -408,9 +411,11 @@ pub(crate) fn route_wheel_scroll(cursor_px: [f32; 2], delta: MouseScrollDelta, t
         MouseScrollDelta::LineDelta(_, y) => y,
         MouseScrollDelta::PixelDelta(p) => (p.y as f32) / 40.0,
     };
+    if tree.is_some_and(|tree| crate::state::input_actions_editor::wheel(tree, state, app, cursor_px, lines)) { return; }
     if tree.is_some_and(|tree| crate::inspector_anim2d::blend::picker_wheel(tree, state, app, cursor_px, lines)) { return; }
     if tree.is_some_and(|tree| crate::inspector_camera_stack_2d::wheel(tree, state, app, cursor_px, lines)) { return; }
     if tree.is_some_and(|tree| crate::inspector_font_ui::wheel(tree, state, app, cursor_px, lines)) { return; }
+    if tree.is_some_and(|tree| crate::render_texture_actions::scroll(tree, state, cursor_px, lines) || crate::render_texture_ui::preview_wheel(tree, state, cursor_px, lines)) { return; }
     if tree.is_some_and(|tree| crate::rule_tile_variant::wheel(tree, state, cursor_px, lines)) { return; }
     if tree.is_some_and(|tree| crate::inspector_camera_follow_2d::picker::wheel(tree, state, app, cursor_px, lines)) { return; }
     if tree.is_some_and(|tree| crate::inspector_panel::prefab::prefab_ops::wheel(tree, state, cursor_px, lines)) { return; }
@@ -420,12 +425,13 @@ pub(crate) fn route_wheel_scroll(cursor_px: [f32; 2], delta: MouseScrollDelta, t
             t,
             cursor_px[0],
             cursor_px[1],
-            &["MaterialPreviewViewport", "scene_view", "scene_view::weight_brush_details", "HierarchySection", "AssetsSection", "ProjectFolders", "ProjectMain", "ConsoleBody", "List_Shadow2dPolyVerts", "InspectorBody", "LightingScroll", "AnimatorSidebar", "Tl2dTracks", "FdTreeScroll", "FdStateScroll"],
+            &["MaterialPreviewViewport", "scene_view", "scene_view::weight_brush_details", "HierarchySection", "AssetsSection", "ProjectFolders", "ProjectMain", "ConsoleBody", "List_Shadow2dPolyVerts", "InspectorBody", "LightingScroll", "NavPanelScroll", "AnimatorSidebar", "Tl2dTracks", "FdTreeScroll", "FdStateScroll"],
         )
     });
     let max = state.scroll_max.get();
     let step = lines * 3.0 * 22.0;
     match region.as_deref() {
+        Some("NavPanelScroll") => state.nav.scroll = (state.nav.scroll - step).clamp(0.0, state.nav.scroll_max.get()),
         Some("MaterialPreviewViewport") => state.preview_zoom = (state.preview_zoom * (1.0 - lines * 0.10)).clamp(0.45, 3.0),
         Some("HierarchySection") => state.hier_scroll = (state.hier_scroll - step).clamp(0.0, max[0]),
         Some("AssetsSection" | "ProjectFolders") => state.assets_scroll = (state.assets_scroll - step).clamp(0.0, max[1]),

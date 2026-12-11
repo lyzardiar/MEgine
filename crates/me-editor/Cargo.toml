@@ -6,10 +6,14 @@ license.workspace = true
 authors.workspace = true
 description = "MEngine v2 Layer-5 pure-Rust native editor built 100% on dogfooded me-ui, zero-copy multi-viewport me-gpu, unified TransactionLog, and built-in me-agent Copilot"
 
+[features]
+canvas-layout-replay = ["me-ui-bridge/canvas-layout-replay"]
+
 [dependencies]
 accesskit = { workspace = true, features = ["serde"] }
 me-project.workspace = true
 me-base.workspace = true
+me-nav.workspace = true
 me-vfx.workspace = true
 me-ecs.workspace = true
 me-app.workspace = true

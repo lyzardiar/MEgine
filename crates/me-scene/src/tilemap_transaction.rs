@@ -9,6 +9,16 @@ use me_ecs::tilemap::{Grid2D, GridGeometry2D, GridLayout2D, TileCellEdit, Tilema
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
+pub(super) fn get_grid(world: &World, entity: Entity) -> Result<Grid2D, TxError> {
+    let live = world.get_entity(entity).map_err(|_| TxError::UnknownEntity(entity.to_bits()))?;
+    live.get::<Grid2D>().copied().ok_or_else(|| invalid(entity, "missing Grid2D"))
+}
+
+pub(super) fn get_tilemap(world: &World, entity: Entity) -> Result<&Tilemap, TxError> {
+    let live = world.get_entity(entity).map_err(|_| TxError::UnknownEntity(entity.to_bits()))?;
+    world.get::<Tilemap>(live.id()).ok_or_else(|| invalid(entity, "missing Tilemap"))
+}
+
 /// Emitted once per changed layer after a successful commit, undo, or redo.
 #[derive(Event, Clone, Debug)]
 pub struct TileCellsChanged {
@@ -320,9 +330,38 @@ pub(super) struct PatchEffects {
     replay: bool,
     original: HashMap<Entity, Tilemap>,
     changes: HashMap<Entity, TilemapChanges>,
+    particle_invalidations: HashSet<Entity>,
+    particle_detachments: HashSet<Entity>,
 }
 
 impl PatchEffects {
+    pub(super) fn track_prefab_particle_changes(&mut self, world: &mut World, (entity, particle, hierarchy): (Entity, bool, bool)) {
+        if particle { self.track_particle_edit(world, entity); }
+        if hierarchy { self.track_particle_hierarchy(world, entity); }
+    }
+
+    pub(super) fn track_particle_edit(&mut self, world: &World, entity: Entity) {
+        use me_vfx::{ParticleRuntime2D, ParticleSystem2D};
+        let Some(settings) = world.get::<ParticleSystem2D>(entity) else {
+            self.particle_detachments.insert(entity);
+            return;
+        };
+        if !settings.enabled || settings.trigger_only
+            || world.get_resource::<ParticleRuntime2D>().is_some_and(|runtime| runtime.simulation().actual_seed(entity.to_bits()).is_some()) {
+            self.particle_invalidations.insert(entity);
+        }
+    }
+
+    pub(super) fn track_particle_hierarchy(&mut self, world: &mut World, root: Entity) {
+        if !crate::camera_follow_2d::hierarchy_active(world, root) {
+            self.particle_invalidations.extend(super::particle_2d_transaction::emitters_under(world, root));
+        }
+    }
+
+    pub(super) fn removed_particle_emitters(&mut self, world: &World, emitters: Vec<Entity>) {
+        self.particle_detachments.extend(emitters.into_iter().filter(|&entity| world.get::<me_vfx::ParticleSystem2D>(entity).is_none()));
+    }
+
     pub(super) fn new(ops: usize, replay: bool) -> Self {
         Self { preserve_rollback: ops > 1, replay, ..Default::default() }
     }
@@ -370,6 +409,8 @@ impl PatchEffects {
     }
 
     pub(super) fn publish(self, world: &mut World) {
+        for &entity in self.particle_invalidations.difference(&self.particle_detachments) { me_vfx::invalidate_particle_script_emit_target_2d(world, entity); }
+        for entity in self.particle_detachments { me_vfx::detach_particle_runtime_target_2d(world, entity); }
         let mut changes: Vec<_> = self.changes.into_iter().collect();
         changes.sort_unstable_by_key(|(entity, _)| entity.to_bits());
         for (entity, changes) in changes {

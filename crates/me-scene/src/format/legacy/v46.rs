@@ -58,7 +58,7 @@ struct EntityV46<Image> {
     ui_outline: Option<UiOutline>,
     ui_button: Option<super::canvas_sprite_swap::ButtonV52>,
     rigid_body_2d: Option<RigidBody2D>,
-    collider_2d: Option<Collider2D>,
+    collider_2d: Option<super::v33::ColliderV35>,
     tilemap_collider_2d: Option<SerializedTilemapCollider2D>,
     animation_player_2d: Option<SerializedAnimationPlayer2D>,
     layout_group: Option<UiLayoutGroup>,
@@ -79,7 +79,7 @@ struct EntityV46<Image> {
     ui_slider: Option<SerializedUiSlider>,
     ui_toggle: Option<super::canvas_sprite_swap::ToggleV52>,
     ui_toggle_group: Option<UiToggleGroup>,
-    ui_dropdown: Option<SerializedUiDropdown>,
+    ui_dropdown: Option<super::DropdownBeforeLocalization>,
     ui_canvas_group: Option<SerializedCanvasGroup>,
     fixed_joint_2d: Option<SerializedFixedJoint2D>,
     hinge_joint_2d: Option<SerializedHingeJoint2D>,
@@ -91,7 +91,7 @@ struct EntityV46<Image> {
     fixed_joint_3d: Option<SerializedFixedJoint3D>,
     hinge_joint_3d: Option<SerializedHingeJoint3D>,
     audio_source: Option<AudioSourceV51>,
-    audio_listener: Option<SerializedAudioListener>,
+    audio_listener: Option<super::common::AudioListenerUnit>,
     #[rkyv(with = rkyv::with::Skip)]
     snapshot_record_id: Option<u64>,
     prefab_link: Option<PrefabLinkV46>,
@@ -122,7 +122,7 @@ pub(in crate::format) fn decode_bin_v46(payload: &[u8]) -> Result<SceneAsset, Sc
 }
 
 pub(in crate::format) fn decode_bin_v47(payload: &[u8]) -> Result<SceneAsset, SceneFormatError> {
-    let old = rkyv::from_bytes::<SceneV46<Option<SerializedUiImage>>, Error>(payload).map_err(|error| SceneFormatError::Binary(error.to_string()))?;
+    let old = rkyv::from_bytes::<SceneV46<Option<super::UiImageBeforeRenderTexture>>, Error>(payload).map_err(|error| SceneFormatError::Binary(error.to_string()))?;
     into_current(old, 47)
 }
 
@@ -133,7 +133,7 @@ fn into_current(old: SceneV46<Option<impl Into<SerializedUiImage>>>, version: u3
         name: old.name,
         physics_2d: old.physics_2d,
         physics_3d: old.physics_3d, audio_startup_snapshot: None,
-        entities: old.entities.into_iter().map(|row| EntityRecord { trail_renderer_2d: None, particle_system_3d: None, sorting_group: None, shared_sprite_skeleton_2d: None, virtual_camera_2d: None, virtual_camera_rig_2d: None, area_directional_force_2d: None,
+        entities: old.entities.into_iter().map(|row| EntityRecord { line_renderer_2d: None, trail_renderer_2d: None, particle_system_3d: None, sorting_group: None, shared_sprite_skeleton_2d: None, virtual_camera_2d: None, virtual_camera_rig_2d: None, area_directional_force_2d: None,
                 stable_id: row.stable_id, name: row.name, tag: row.tag,
                 active: row.active, layer: row.layer, is_static: row.is_static,
                 parent_id: row.parent_id, sibling_index: row.sibling_index, translation: row.translation,
@@ -142,19 +142,20 @@ fn into_current(old: SceneV46<Option<impl Into<SerializedUiImage>>>, version: u3
                 sprite: row.sprite, rect_transform: row.rect_transform, ui_canvas: row.ui_canvas,
                 canvas_scaler: row.canvas_scaler, ui_image: row.ui_image.map(Into::into), ui_text: row.ui_text,
                 ui_shadow: row.ui_shadow, ui_outline: row.ui_outline, ui_button: row.ui_button.map(Into::into),
-                rigid_body_2d: row.rigid_body_2d, collider_2d: row.collider_2d, tilemap_collider_2d: row.tilemap_collider_2d,
+                rigid_body_2d: row.rigid_body_2d, collider_2d: row.collider_2d.map(Into::into), tilemap_collider_2d: row.tilemap_collider_2d,
                 animation_player_2d: row.animation_player_2d, layout_group: row.layout_group, layout_element: row.layout_element,
                 grid_2d: row.grid_2d.map(Into::into), tilemap: row.tilemap, ui_rect_mask_2d: row.ui_rect_mask_2d,
                 ui_scroll_rect: row.ui_scroll_rect, ui_input_field: row.ui_input_field, ui_navigation: row.ui_navigation,
                 scripts: row.scripts, scripts_next_slot_id: row.scripts_next_slot_id, light_2d: row.light_2d,
                 shadow_caster_2d: row.shadow_caster_2d, particle_system_2d: row.particle_system_2d.map(Into::into), content_size_fitter: row.content_size_fitter,
                 ui_slider: row.ui_slider, ui_toggle: row.ui_toggle.map(Into::into), ui_toggle_group: row.ui_toggle_group,
-                ui_dropdown: row.ui_dropdown, ui_canvas_group: row.ui_canvas_group, fixed_joint_2d: row.fixed_joint_2d,
+                ui_dropdown: row.ui_dropdown.map(Into::into), ui_canvas_group: row.ui_canvas_group, fixed_joint_2d: row.fixed_joint_2d,
                 hinge_joint_2d: row.hinge_joint_2d, skinned_mesh_3d: row.skinned_mesh_3d, sprite_skin_2d: row.sprite_skin_2d.map(Into::into),
                 camera_follow_2d: row.camera_follow_2d, rigid_body_3d: row.rigid_body_3d, collider_3d: row.collider_3d,
                 fixed_joint_3d: row.fixed_joint_3d, hinge_joint_3d: row.hinge_joint_3d, audio_source: row.audio_source.map(Into::into),
-                audio_listener: row.audio_listener, snapshot_record_id: row.snapshot_record_id, prefab_link: row.prefab_link.map(Into::into),
-                ui_mask: row.ui_mask, sprite_mask_2d: row.sprite_mask_2d, ui_text_links: row.ui_text_links,
+                audio_listener: row.audio_listener.map(Into::into), snapshot_record_id: row.snapshot_record_id, prefab_link: row.prefab_link.map(Into::into),
+                ui_mask: row.ui_mask, sprite_mask_2d: row.sprite_mask_2d, ui_text_links: row.ui_text_links, localized_text: None, camera_target_texture: None, ui_drag_source: None, ui_drop_zone: None, ui_virtual_list: None,
+                sprite_ik_2d: None, navmesh_surface_3d: None, nav_agent_3d: None, ui_event_trigger: None, surface_effector_2d: None, ui_raw_image: None, constant_force_2d: None, relative_joint_2d: None,
                 camera_stack_2d: row.camera_stack_2d,
                 ui_scrollbar: row.ui_scrollbar,
                 aspect_ratio_fitter: row.aspect_ratio_fitter,
@@ -201,7 +202,7 @@ fn image_alpha_migrates_v46_linked_image_without_losing_priority_interpolation_o
 fn particle_noise_migrates_v47_without_losing_image_alpha() {
     use me_vfx::ParticleNoise2D;
 
-    let image = SerializedUiImage { alpha_hit_threshold: Some(0.5), ..Default::default() };
+    let image = super::UiImageBeforeRenderTexture { alpha_hit_threshold: Some(0.5), ..Default::default() };
     let particle = ParticleV44 { start_speed: [2.0, 3.0], ..Default::default() };
     let row = EntityV46 { stable_id: 1, name: "Alpha and particles".into(), active: true, rotation: [0.0, 0.0, 0.0, 1.0], scale: [1.0; 3],
         ui_image: Some(image.clone()), particle_system_2d: Some(particle.clone()), ..Default::default() };
@@ -211,7 +212,7 @@ fn particle_noise_migrates_v47_without_losing_image_alpha() {
 
     let mut current = decode_scene_bin(&bytes).unwrap();
     let row = &mut current.entities[0];
-    assert_eq!(row.ui_image, Some(image));
+    assert_eq!(row.ui_image, Some(image.into()));
     assert_eq!(row.particle_system_2d, Some(particle.into()));
     let noise = &mut row.particle_system_2d.as_mut().unwrap().noise;
     assert_eq!(*noise, ParticleNoise2D::default());

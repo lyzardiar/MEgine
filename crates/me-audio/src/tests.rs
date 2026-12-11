@@ -60,6 +60,18 @@ fn add(engine: &mut AudioEngine, header: AudioClipHeader, file: &FileFixture, of
 
 fn looping(bus: AudioBus) -> VoiceParams { VoiceParams { bus, looping: true, ..Default::default() } }
 
+fn play(engine: &mut AudioEngine, bus: AudioBus, group: Option<MixerGroupId>, frames: Vec<Frame>) -> VoiceId {
+    let mut world = me_ecs::World::new();
+    play_on(engine, world.spawn_empty().id(), bus, group, frames)
+}
+
+fn play_on(engine: &mut AudioEngine, entity: me_ecs::Entity, bus: AudioBus, group: Option<MixerGroupId>, frames: Vec<Frame>) -> VoiceId {
+    let clip_id = format!("fixture-{entity:?}");
+    engine.register_clip(&clip_id, StaticSoundData { sample_rate: MOCK_SAMPLE_RATE, frames: frames.into(), settings: Default::default(), slice: None });
+    let output_group = group.map(|id| MixerGroupRef { id, name_hint: "fixture".into() });
+    engine.play_entity_voice(entity, &AudioSource { clip_id, bus, output_group, ..Default::default() }, 1.0, 0.0).unwrap()
+}
+
 fn render(engine: &mut AudioEngine, frames: usize) -> Vec<f32> {
     let mut output = vec![f32::NAN; frames * 2];
     assert_eq!(engine.render_mock_into(&mut output), frames);
@@ -246,8 +258,8 @@ fn limits_clock_and_device_fallback_preserve_active_transport() {
 fn scene_awake_legacy_listener_arbitration_and_session_step() {
     let mut app = App::new();
     app.add_plugin(AudioPlugin { headless: true });
-    let a = app.world.spawn((AudioListener, WorldTransform::IDENTITY, HierarchyOrder(7))).id();
-    let b = app.world.spawn((AudioListener, WorldTransform::IDENTITY, HierarchyOrder(7))).id();
+    let a = app.world.spawn((AudioListener::default(), WorldTransform::IDENTITY, HierarchyOrder(7))).id();
+    let b = app.world.spawn((AudioListener::default(), WorldTransform::IDENTITY, HierarchyOrder(7))).id();
     let legacy = app.world.spawn(AudioSource { clip_id: "beep".into(), play_requested: true, ..Default::default() }).id();
     let authored = app.world.spawn(AudioSource { clip: AudioClipRef::BuiltIn("chime".into()), play_on_awake: true, looping: true, ..Default::default() }).id();
     {
@@ -284,6 +296,77 @@ fn scene_awake_legacy_listener_arbitration_and_session_step() {
     end_play_session(&mut app.world);
     let gain = compute_spatial_gain_pan(Vec3::ZERO, Vec3::X, Vec3::new(10.0, 0.0, 0.0), 1.0, 21.0);
     assert_eq!(gain, (0.55, 1.0));
+}
+
+#[test]
+fn spatial_sync_keeps_voice_through_deadzone_ramp_silence_and_recovery() {
+    use me_ecs::{Entity, LocalTransform};
+
+    fn tick_pcm(app: &mut App, entity: Entity, expected: Option<VoiceId>, cursor: u64) -> (VoiceId, [f32; 1600]) {
+        app.tick(1.0 / 60.0);
+        let mut audio = app.world.non_send_mut::<AudioEngine>();
+        let id = audio.entity_voice(entity).unwrap();
+        if let Some(expected) = expected { assert_eq!(id, expected); }
+        assert_eq!((voice(&audio, id).state, voice(&audio, id).cursor, voice(&audio, id).bus), (PlaybackState::Playing, cursor, AudioBus::Music));
+        let mut pcm = [0.0; 1600];
+        assert_eq!(audio.drain_mock_capture(&mut pcm), 800);
+        (id, pcm)
+    }
+
+    fn sample(pcm: &[f32], frame: usize, expected: [f32; 2]) {
+        for (actual, expected) in pcm[frame * 2..frame * 2 + 2].iter().zip(expected) {
+            assert!((actual - expected).abs() <= 2e-6, "frame {frame}: {actual} != {expected}");
+        }
+    }
+
+    let mut app = App::new();
+    app.add_plugin(AudioPlugin { headless: true });
+    app.world.spawn((AudioListener::default(), LocalTransform::IDENTITY, WorldTransform::IDENTITY));
+    let entity = app.world.spawn((LocalTransform::from_translation(Vec3::X), WorldTransform::IDENTITY, AudioSource {
+        clip_id: "spatial-sync".into(), play_on_awake: true, looping: true, bus: AudioBus::Music,
+        min_distance: 2.0, max_distance: 10.0, volume: 0.5, ..Default::default()
+    })).id();
+    begin_play_session(&mut app.world);
+    {
+        let mut audio = app.world.non_send_mut::<AudioEngine>();
+        audio.register_clip("spatial-sync", StaticSoundData {
+            sample_rate: MOCK_SAMPLE_RATE, frames: vec![kira::Frame::from_mono(0.5); 8_000].into(), settings: Default::default(), slice: None,
+        });
+        audio.set_mock_capture_capacity(800);
+        audio.set_bus_state(AudioBus::Music, BusState { volume: 0.5, muted: false });
+    }
+    let hard = 0.25 * std::f32::consts::SQRT_2;
+    let (id, first) = tick_pcm(&mut app, entity, None, 800);
+    sample(&first, 512, [0.0, 0.5 * hard]);
+
+    app.world.get_mut::<AudioSource>(entity).unwrap().volume = 0.6;
+    app.world.entity_mut(entity).insert(LocalTransform::from_translation(Vec3::new(1.0, 0.01, 0.0)));
+    let (_, pan_deadzone) = tick_pcm(&mut app, entity, Some(id), 1600);
+    sample(&pan_deadzone, 512, [0.0, 0.6 * hard]);
+
+    app.world.get_mut::<AudioSource>(entity).unwrap().volume = 0.60005;
+    app.world.entity_mut(entity).insert(LocalTransform::from_translation(-Vec3::X));
+    let (_, gain_deadzone) = tick_pcm(&mut app, entity, Some(id), 2400);
+    sample(&gain_deadzone, 512, [0.6 * hard, 0.0]);
+
+    app.world.entity_mut(entity).insert(LocalTransform::from_translation(-Vec3::X * 10.0));
+    let (_, far) = tick_pcm(&mut app, entity, Some(id), 3200);
+    sample(&far, 0, [0.6 * hard * 479.0 / 480.0, 0.0]);
+    sample(&far, 239, [0.3 * hard, 0.0]);
+    assert_eq!(peak(&far[479 * 2..]), 0.0);
+    let (_, still_far) = tick_pcm(&mut app, entity, Some(id), 4000);
+    assert_eq!(peak(&still_far), 0.0);
+
+    app.world.entity_mut(entity).insert(LocalTransform::from_translation(-Vec3::X));
+    let (_, recovered) = tick_pcm(&mut app, entity, Some(id), 4800);
+    sample(&recovered, 479, [0.60005 * hard, 0.0]);
+    app.world.get_mut::<AudioSource>(entity).unwrap().spatial = false;
+    app.world.entity_mut(entity).insert(LocalTransform::from_translation(Vec3::X * 50.0));
+    let (_, centered) = tick_pcm(&mut app, entity, Some(id), 5600);
+    sample(&centered, 512, [0.60005 * 0.25; 2]);
+    assert_eq!(app.world.non_send::<AudioEngine>().stats().played_count, 1);
+    assert_eq!(evaluate_source_spatial(Vec3::ZERO, Vec3::X, Vec3::new(f32::NAN, 0.0, 0.0), f32::INFINITY, f32::NAN), (1.0, 0.0));
+    assert_eq!(evaluate_source_spatial(Vec3::ZERO, Vec3::X, Vec3::X * 1e-4, 1.0, 40.0), (1.0, 0.0));
 }
 
 #[test]
@@ -452,3 +535,5 @@ fn vorbis_crc_damage_releases_and_fades_without_using_a_cursor_as_output() {
 }
 
 #[path = "mixer_tests.rs"] mod mixer_runtime;
+#[path = "mixer_low_pass_tests.rs"] mod mixer_low_pass;
+#[path = "mixer_reverb_tests.rs"] mod mixer_reverb;

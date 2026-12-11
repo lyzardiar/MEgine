@@ -8,6 +8,8 @@
 
 #[path = "inspector_trail_2d.rs"]
 pub(crate) mod trail;
+#[path = "inspector_line_renderer_2d.rs"]
+pub(crate) mod line_renderer_2d;
 #[path = "tile_inspector_actions.rs"]
 pub(crate) mod tile_inspector_actions;
 #[path = "tile_inspector_ui.rs"]
@@ -62,6 +64,10 @@ pub fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState, w: f32
     if state.audio.deferred.is_some() && let Some(draft) = &state.audio.draft {
         return crate::state::audio::importer_ui::build(tree, app, state, &draft.path, w, h);
     }
+    if crate::state::input_actions_editor::inspector_selected(state) {
+        use crate::state::input_actions_editor::{Surface, build};
+        return build(tree, app, state, Surface::Inspector, w, h);
+    }
     if state.script_debug.paused.is_none() && crate::inspector_skin2d::swap::asset_selected(state) && let Some(path) = &state.selected_asset
         && let Some(body) = crate::inspector_skin2d::swap::asset(tree, state, path, w, h) { return body; }
     if state.script_debug.paused.is_none() && crate::inspector_skin2d::selected(state) && let Some(path) = &state.selected_asset {
@@ -95,6 +101,7 @@ pub fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState, w: f32
         if crate::canvas_ops::image_asset(asset_path) {
             return crate::sprite_importer::build(tree, state, asset_path, w, h);
         }
+        if crate::render_texture_actions::is_asset(asset_path) { return crate::render_texture_ui::build_asset(tree, app, state, asset_path, w, h); }
         if crate::sprite_atlas_ui::is_atlas(asset_path) {
             return crate::sprite_atlas_ui::build(tree, state, asset_path, w, h);
         }
@@ -102,6 +109,7 @@ pub fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState, w: f32
             return crate::sprite_importer::tile_normal::build(tree, state, asset_path, w, h);
         }
         if crate::font_importer::recognizes(asset_path) { return crate::font_importer::build(tree, app, state, asset_path, w, h); }
+        if crate::localization_actions::is_table(asset_path) { return crate::localization_table_ui::build(tree, app, state, asset_path, w, h); }
         return build_asset_inspector(tree, state, asset_path, w, h);
     }
 
@@ -158,6 +166,7 @@ pub fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState, w: f32
     }
 
     prefab::build_banner(tree, app, state, content, e, w);
+    crate::inspector_virtual_list::banner(tree, app, state, content, e, w);
     let linked_prefab = app.world.get::<me_scene::PrefabInstanceNode>(e).is_some();
     let narrow_prefab = w < 230.0 && linked_prefab;
 
@@ -302,7 +311,9 @@ pub fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState, w: f32
         if open {
             let sec = section_body(tree, "InspCamBody");
             tree.add_child(content, sec);
-            checkbox_row(tree, sec, "CamActiveToggle", "Main Active", cam.active);
+            let active_label = if app.world.get::<me_scene::CameraTargetTexture>(e).is_some() { "Offscreen Active" } else { "Main Active" };
+            checkbox_row(tree, sec, "CamActiveToggle", active_label, cam.active);
+            crate::render_texture_ui::camera(tree, app, state, sec, e);
             let r = prop_row(tree, sec, "CamClearRow", "Background");
             let sw = color_swatch_btn(tree, state, "OpenColor_Camera", cam.clear_color);
             tree.add_child(r, sw);
@@ -322,13 +333,16 @@ pub fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState, w: f32
     crate::inspector_anim2d::build(tree, app, state, content, e, w);
     crate::inspector_2d::build(tree, app, state, content, e);
     crate::inspector_lighting_2d::build(tree, app, state, content, e);
+    crate::inspector_nav::build(tree, app, state, content, e);
     crate::inspector_particle_2d::build(tree, app, state, content, e, w);
     crate::inspector_particle_3d::build(tree, app, state, content, e, w);
     trail::build(tree, app, state, content, e, w);
+    line_renderer_2d::build(tree, app, state, content, e, w);
     crate::inspector_tilemap::build(tree, app, state, content, e, w);
     crate::physics_2d::build_inspector(tree, app, state, content, e, w);
     crate::inspector_skin2d::swap::root(tree, state, app, content, e, w);
     crate::inspector_skin2d::component(tree, app, state, content, e, w);
+    crate::inspector_ik2d::component(tree, app, state, content, e, w);
     build_extended_components(tree, app, state, content, e);
     crate::state::audio::ui::build(tree, app, state, content, e, w);
     script::build(tree, app, state, content, e, w);

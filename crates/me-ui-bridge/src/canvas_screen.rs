@@ -40,7 +40,7 @@ pub struct CanvasScreenPlan {
 }
 
 impl CanvasScreenPlan {
-    fn new(target_size: [u32; 2], stacked: bool, uses_runtime_display: bool, cameras: impl IntoIterator<Item = CanvasScreenCamera>, presented_auxiliary: impl IntoIterator<Item = Entity>) -> Self {
+    pub(crate) fn new(target_size: [u32; 2], stacked: bool, uses_runtime_display: bool, cameras: impl IntoIterator<Item = CanvasScreenCamera>, presented_auxiliary: impl IntoIterator<Item = Entity>) -> Self {
         Self { target_size, stacked, uses_runtime_display, cameras: cameras.into_iter().collect(), presented_auxiliary: presented_auxiliary.into_iter().collect() }
     }
 
@@ -76,6 +76,7 @@ struct ScreenDiagnostics(CameraStackDiagnostics2D);
 impl CanvasScreenPresentation {
     pub fn is_configured(world: &mut World) -> bool {
         world.query::<&CameraStack2D>().iter(world).next().is_some()
+            || world.query::<&me_render::CameraTargetTexture>().iter(world).next().is_some()
             || world.get_resource::<ScreenCameraTargets2D>().is_some_and(|targets| targets.entities().any(|entity| world.get::<Camera3D>(entity).is_some()))
     }
 
@@ -97,7 +98,10 @@ impl CanvasScreenPresentation {
         let candidate = |entity| ScreenCameraCandidate2D {
             entity, stable_id: me_scene::scene_record_id(world, entity),
             hierarchy_order: world.get::<HierarchyOrder>(entity).map_or(u32::MAX, |order| order.0), hierarchy_active: hierarchy.is_active(entity),
-            target: targets.map_or(ScreenCameraTarget2D::Screen, |targets| targets.target(entity)), camera: world.get::<Camera3D>(entity),
+            target: if world.get::<me_render::CameraTargetTexture>(entity).is_some() {
+                if crate::render_texture::auxiliary_presented(world, entity) { ScreenCameraTarget2D::AuxiliaryPresented }
+                else { ScreenCameraTarget2D::AuxiliaryUnavailable }
+            } else { targets.map_or(ScreenCameraTarget2D::Screen, |targets| targets.target(entity)) }, camera: world.get::<Camera3D>(entity),
             transform: world.get::<WorldTransform>(entity).map(|authority| me_render::display_transform(display, entity, authority)),
             follow: world.get::<CameraFollow2D>(entity), stack: world.get::<CameraStack2D>(entity),
         };

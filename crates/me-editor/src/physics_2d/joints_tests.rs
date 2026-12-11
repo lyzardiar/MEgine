@@ -12,7 +12,7 @@ use me_ecs::{Entity, LocalTransform, ParentEntity};
 use me_physics::{BodyKind, FixedJoint2D, HingeJoint2D, JointKind2D, PhysicsWorld2D, RigidBody2D, RuntimeBodyBinding, effective_joint_gizmo_2d};
 use me_scene::{SceneName, TransactionLog};
 use me_ui::{UiRect, UiStyle, UiTree, WidgetKind};
-use winit::event::{ElementState, MouseButton};
+use winit::event::{ElementState, MouseButton, MouseScrollDelta};
 use winit::keyboard::{KeyCode, ModifiersState};
 
 const SIZE: [f32; 2] = [800.0, 480.0];
@@ -116,6 +116,105 @@ fn center(r: UiRect) -> [f32; 2] { [r.x + r.width / 2.0, r.y + r.height / 2.0] }
 fn node(tree: &UiTree, name: &str) -> [f32; 4] { tree.iter().find(|(_, n)| n.name == name).unwrap().1.style.border_color }
 
 #[test]
+fn relative_joint_captures_parent_motion_and_reconnects_by_document_id() {
+    use me_ecs::WorldTransform;
+    use me_physics::{RelativeBodyBinding2D, RelativeJoint2D};
+    let mut ed = Editor::new();
+    let owner = ed.spawn("Relative host", 1.0);
+    let parent = ed.spawn("Parent", 3.0);
+    let target = ed.body("Relative target", 0.0);
+    let set_pose = |world: &mut me_ecs::World, e: Entity, x, y, angle: f32| {
+        world.entity_mut(e).insert((LocalTransform { translation: [x, y, 0.0],
+            rotation: me_base::Quat::from_rotation_z(angle.to_radians()).to_array(), ..Default::default() }, WorldTransform::IDENTITY));
+    };
+    set_pose(&mut ed.app.world, owner, 1.0, 2.0, -170.0);
+    set_pose(&mut ed.app.world, parent, 3.0, 1.0, 0.0);
+    set_pose(&mut ed.app.world, target, 0.0, 0.0, 90.0);
+    ed.app.world.entity_mut(target).insert(ParentEntity(parent));
+    ed.select(owner);
+    ed.state.open_menu = OpenMenu::Component;
+    ed.command(super::relative::ADD);
+    let joint = |ed: &Editor| *ed.app.world.get::<RelativeJoint2D>(owner).unwrap();
+    assert_eq!(joint(&ed).linear_offset, [1.0, 2.0]);
+    assert_eq!(ed.count(), 1);
+    ed.command(super::relative::ADD);
+    assert_eq!(ed.count(), 1);
+    ed.state.undo(&mut ed.app).unwrap();
+    assert!(ed.app.world.get::<RigidBody2D>(owner).is_none());
+    ed.state.redo(&mut ed.app).unwrap();
+    let target_id = super::relative::stable_id(&ed.app.world, target);
+    assert!(super::drop_joint_body(&mut ed.state, &mut ed.app, super::relative::PICK, target, target_id));
+    let original = joint(&ed);
+    assert!(Vec2::from_array(original.linear_offset).distance(Vec2::new(1.0, 2.0)) < 0.001);
+    assert!((original.angular_offset_deg - 100.0).abs() < 0.001);
+    let count = ed.count();
+    assert!(super::drop_joint_body(&mut ed.state, &mut ed.app, super::relative::PICK, owner, owner.to_bits()));
+    assert!(super::drop_joint_body(&mut ed.state, &mut ed.app, super::relative::PICK, target, target_id.wrapping_add(1)));
+    assert_eq!(joint(&ed), original);
+    assert_eq!(ed.count(), count);
+    ed.select(parent);
+    ed.state.edit_selected_transform(&mut ed.app, |local| local.translation[0] = 4.0, "Move parent");
+    let moved = joint(&ed);
+    assert!(Vec2::from_array(moved.linear_offset).distance(Vec2::new(1.0, 3.0)) < 0.001);
+    assert_eq!(ed.count(), count + 1);
+    ed.state.undo(&mut ed.app).unwrap();
+    assert_eq!(joint(&ed), original);
+    ed.state.redo(&mut ed.app).unwrap();
+    assert_eq!(joint(&ed), moved);
+    ed.select(target);
+    ed.state.edit_selected_transform(&mut ed.app, |local| local.scale[0] = -2.0, "Mirror target");
+    assert_eq!(joint(&ed), moved);
+    let RelativeBodyBinding2D::Entity { stable_id, .. } = moved.connected_body else { panic!("entity binding"); };
+    ed.select(target);
+    ed.state.delete_selected(&mut ed.app);
+    ed.app.world.spawn(LocalTransform::default());
+    assert_eq!(super::relative::resolve(&ed.app.world, joint(&ed).connected_body), Err(stable_id));
+    assert_eq!(joint(&ed).linear_offset, moved.linear_offset);
+    ed.state.undo(&mut ed.app).unwrap();
+    let restored = super::relative::resolve(&ed.app.world, joint(&ed).connected_body).unwrap().unwrap();
+    assert_eq!(me_scene::scene_record_id(&ed.app.world, restored), Some(stable_id));
+    assert_eq!(joint(&ed).linear_offset, moved.linear_offset);
+}
+
+#[test]
+fn relative_joint_rejects_a_group_and_lays_out_both_widths() {
+    let mut ed = Editor::new();
+    let owner = ed.spawn("Relative host", 1.0);
+    ed.select(owner);
+    ed.state.open_menu = OpenMenu::AddComponent;
+    ed.command(super::relative::ADD);
+    ed.command(super::relative::AUTO);
+    let count = ed.count();
+    let read = |ed: &Editor| *ed.app.world.get::<me_physics::RelativeJoint2D>(owner).unwrap();
+    let before = read(&ed);
+    let x_id = "CanvasEdit_P2_RelativeLinearOffset_0";
+    let y_id = "CanvasEdit_P2_RelativeLinearOffset_1";
+    for width in [200.0, 360.0] {
+        let tree = ed.inspector(width, None);
+        let (x, y) = (rect(&tree, x_id), rect(&tree, y_id));
+        assert!(x.width >= 20.0 && y.width >= 20.0 && x.x + x.width <= width && y.x + y.width <= width, "{width}: {x:?} {y:?}");
+        if width == 200.0 { assert!(x.y < y.y); } else { assert_eq!(x.y, y.y); assert!((x.width - y.width).abs() < 0.01); }
+    }
+    assert!(super::begin_field(x_id, &mut ed.state, &ed.app));
+    ed.state.numeric_draft = "12".into();
+    assert!(super::begin_field(y_id, &mut ed.state, &ed.app));
+    ed.state.numeric_draft = "NaN".into();
+    ed.key(KeyCode::Enter, ModifiersState::empty());
+    assert_eq!(ed.state.numeric_draft, "NaN");
+    assert_eq!(read(&ed), before);
+    assert_eq!(ed.count(), count);
+    ed.key(KeyCode::Escape, ModifiersState::empty());
+    assert_eq!(read(&ed), before);
+    assert!(super::begin_field("CanvasEdit_P2_RelativeAngularOffset_0", &mut ed.state, &ed.app));
+    ed.state.numeric_draft = "450".into();
+    ed.key(KeyCode::Enter, ModifiersState::empty());
+    assert_eq!(read(&ed).angular_offset_deg, 90.0);
+    assert_eq!(ed.count(), count + 1);
+    ed.state.undo(&mut ed.app).unwrap();
+    assert_eq!(read(&ed), before);
+}
+
+#[test]
 fn joint_creation_and_hierarchy_drop_use_one_transaction() {
     let mut ed = Editor::new();
     let owner = ed.spawn("Owner", 0.0);
@@ -175,9 +274,25 @@ fn joint_picker_search_narrow_layout_and_keyboard_focus() {
     assert!(find_rect(&narrowed, &format!("P2ConnectedBody_{}", target.to_bits())).is_some());
     ed.key(KeyCode::Enter, ModifiersState::empty());
     assert!(matches!(ed.hinge(owner).connected_body, RuntimeBodyBinding::Entity { entity, .. } if entity == target));
-    let tree = ed.inspector(200.0, None);
-    ed.click(&tree, "CanvasEdit_P2_HingeAnchorA_0");
+    let anchor = "CanvasEdit_P2_HingeAnchorA_0";
+    let mut tree = ed.inspector(200.0, None);
+    let body = rect(&tree, "InspectorBody");
+    let bounds = rect(&tree, anchor);
+    let [x, y] = center(bounds);
+    let hit = crate::controls_ctx::hover_name(&tree, x, y);
+    eprintln!("After binding: Anchor X center ({x}, {y}), Inspector {body:?}, hit {hit:?}");
+    let overflow = bounds.y + bounds.height - body.y - body.height;
+    if overflow > 0.0 {
+        crate::panels::set_scroll_max(&ed.state, 3, rect(&tree, "InspectorContent").height - body.height + 16.0);
+        ed.cursor(&tree, center(body));
+        ed.input.handle_wheel(MouseScrollDelta::LineDelta(0.0, -(overflow + 12.0) / 66.0), Some(&tree), &mut ed.state, &mut ed.app);
+        tree = ed.inspector(200.0, None);
+    }
+    let [x, y] = center(rect(&tree, anchor));
+    assert_eq!(crate::controls_ctx::hover_name(&tree, x, y), anchor);
+    ed.click(&tree, anchor);
     assert_eq!(ed.state.focused_input, FocusedInput::InspectorCanvas);
+    assert_eq!(ed.state.numeric_field.as_deref(), Some("P2_HingeAnchorA_0"));
     ed.key(KeyCode::Tab, ModifiersState::empty());
     assert_eq!(ed.state.numeric_field.as_deref(), Some("P2_HingeAnchorA_1"));
     ed.key(KeyCode::Delete, ModifiersState::empty());
@@ -198,7 +313,7 @@ fn joint_anchor_drag_preserves_mirrored_coordinates_and_cancels_atomically() {
     let target = ed.body("Pivot", 3.0);
     ed.select(owner);
     ed.command("P2Add_FixedJoint2D");
-    assert!(super::drop_joint_body(&mut ed.state, &mut ed.app, "P2FixedBodyPick", target));
+    assert!(super::drop_joint_body(&mut ed.state, &mut ed.app, "P2FixedBodyPick", target, target.to_bits()));
     let count = ed.count();
     let initial = ed.fixed(owner);
     ed.state.scene_dirty = false;
@@ -261,7 +376,7 @@ fn joint_hinge_sector_and_shift_drag_are_scene_2d_only() {
     let target = ed.body("Pivot", 2.0);
     ed.select(owner);
     ed.command("P2Add_HingeJoint2D");
-    super::drop_joint_body(&mut ed.state, &mut ed.app, "P2HingeBodyPick", target);
+    super::drop_joint_body(&mut ed.state, &mut ed.app, "P2HingeBodyPick", target, target.to_bits());
     ed.command("P2HingeUseLimits");
     let mut hinge = ed.app.world.get_mut::<HingeJoint2D>(owner).unwrap();
     hinge.limits.min_angle_deg = -60.0;
@@ -299,7 +414,7 @@ fn joint_missing_rebind_and_play_stop_restore_history() {
     let target = ed.body("Pivot", 2.0);
     ed.select(owner);
     ed.command("P2Add_HingeJoint2D");
-    super::drop_joint_body(&mut ed.state, &mut ed.app, "P2HingeBodyPick", target);
+    super::drop_joint_body(&mut ed.state, &mut ed.app, "P2HingeBodyPick", target, target.to_bits());
     let RuntimeBodyBinding::Entity { stable_id, .. } = ed.hinge(owner).connected_body else { panic!("missing binding"); };
     ed.select(target);
     ed.state.delete_selected(&mut ed.app);

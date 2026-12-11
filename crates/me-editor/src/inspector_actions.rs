@@ -35,6 +35,7 @@ pub fn comp_from_trigger(name: &str) -> Option<CompKind> {
         "CompMenu_AudioLst" | "Fold_AudioLst" => Some(CompKind::AudioListener),
         "CompMenu_Timeline" | "Fold_Timeline" => Some(CompKind::Timeline),
         "CompMenu_Animator" | "Fold_Animator" => Some(CompKind::Animator),
+        "CompMenu_NavAgent3D" | "Fold_NavAgent3D" => Some(CompKind::NavAgent3D),
         _ => None,
     }
 }
@@ -127,6 +128,7 @@ pub fn handle_inspector_command(
     renderer: Option<&mut SceneRenderer>,
 ) -> bool {
     let mut renderer = renderer;
+    if crate::inspector_raw_image::tint_command(name, state, app) { return true; }
     if crate::skinning_3d::command(name, state, app, renderer.as_deref_mut()) { return true; }
     if name.starts_with("CompMenu_")
         && let Some(kind) = comp_from_trigger(name)
@@ -144,6 +146,8 @@ pub fn handle_inspector_command(
         "OpenColor_Camera" => Some(ColorTarget::CameraClear),
         id => crate::canvas_color::CanvasColor::from_trigger(id).map(ColorTarget::Canvas),
     } {
+        if matches!(target, ColorTarget::Canvas(crate::canvas_color::CanvasColor::DropZone(_)))
+            && state.inspected_entity().is_none_or(|e| !crate::inspector_drag_drop_actions::editable(state, e) || app.world.get::<me_scene::UiDropZone>(e).is_none()) { return true; }
         if state.open_menu == OpenMenu::ColorPicker && state.color_target.as_ref() == Some(&target) {
             state.open_menu = OpenMenu::None;
         } else {
@@ -241,6 +245,7 @@ pub fn handle_inspector_command(
         "InspActiveToggle" => {
             let next = !app.world.get::<SceneActive>(e).map(|a| a.0).unwrap_or(true);
             app.world.entity_mut(e).insert(SceneActive(next));
+            if !next && state.is_playing { me_scene::SceneScriptHost::invalidate_deactivated_particle_targets(&mut app.world, e); }
         }
         "InspStaticToggle" => {
             let next = !app.world.get::<SceneStatic>(e).map(|s| s.0).unwrap_or(false);
@@ -367,6 +372,7 @@ fn reset_component(state: &mut EditorState, app: &mut App, e: me_ecs::Entity) {
         CompKind::AudioSource | CompKind::AudioListener => return,
         CompKind::Timeline => { app.world.entity_mut(e).insert(TimelinePlayer { duration: 4.0, looping: true, ..Default::default() }); }
         CompKind::Animator => { app.world.entity_mut(e).insert(AnimatorController::default_locomotion()); }
+        CompKind::NavAgent3D => { crate::inspector_nav::edit_agent(state, app, e, Some(Default::default()), "Reset NavMesh Agent 3D"); return; }
     }
     state.log("INFO", format!("Reset {}", kind.label()));
 }
@@ -417,6 +423,7 @@ fn remove_component(state: &mut EditorState, app: &mut App, e: me_ecs::Entity) {
         CompKind::AudioSource | CompKind::AudioListener => return,
         CompKind::Timeline => { app.world.entity_mut(e).remove::<TimelinePlayer>(); }
         CompKind::Animator => { app.world.entity_mut(e).remove::<AnimatorController>(); }
+        CompKind::NavAgent3D => { crate::inspector_nav::edit_agent(state, app, e, None, "Remove NavMesh Agent 3D"); return; }
         CompKind::Transform | CompKind::Material | CompKind::Light2D | CompKind::ShadowCaster2D | CompKind::GraphicEffect(_) => return,
     }
     state.log("INFO", format!("Removed {}", kind.label()));

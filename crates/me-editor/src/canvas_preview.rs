@@ -26,6 +26,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
 mod geometry;
+mod render_texture;
 pub(crate) use geometry::{PreviewCamera, PreviewTransform};
 
 #[derive(Default)]
@@ -53,6 +54,11 @@ pub(crate) struct CanvasPreview {
     normal_preview: ImporterNormalPreview,
     project_root: PathBuf,
     play_scene_revision: Option<u64>,
+    play_scene_changed: bool,
+    render_textures: me_ui_bridge::render_texture::RenderTextureFrame,
+    render_texture_edit_frame: u64,
+    render_texture_logged: Option<(Option<u64>, bool)>,
+    pub(crate) render_texture_preview: Option<AssetGuid>,
 }
 
 mod normal_orbit;
@@ -123,6 +129,8 @@ impl CanvasPreview {
 
     pub(crate) fn importer_lit_scene(&self) -> Option<&me_render::ExtractedScene> { self.normal_preview.scene() }
 
+    pub(crate) fn scene_canvas_runtime(&self) -> &CanvasRuntime { &self.scene_runtime }
+
     pub(crate) fn resolved_sprite(&self, reference: &SpriteReference) -> Option<LoadedSprite> {
         self.textures.get(&(reference.guid, reference.slice_id))?.get(&reference.path)?.sprite
     }
@@ -140,6 +148,8 @@ impl CanvasPreview {
         self.sync_sprite(state, renderer, reference.clone(), false);
         self.resolved_sprite(reference).map(|sprite| sprite.texture.filter).ok_or("Editor Canvas draw binding is unavailable".into())
     }
+
+    pub(crate) fn scene_frame(&self) -> &me_ui_bridge::CanvasFrame { self.scene_runtime.frame() }
 
     pub(crate) fn primitives(&self, view_id: u32) -> &[OrderedPrimitive] {
         self.canvas_primitives.get(&view_id).map_or(&[], Vec::as_slice)
@@ -176,25 +186,37 @@ impl CanvasPreview {
     }
 
     pub(crate) fn advance_scene(&mut self, app: &mut App, state: &mut EditorState, renderer: &mut SceneRenderer) -> bool {
+        self.advance_scene_with(app, state, renderer, || Ok(()))
+    }
+
+    pub(crate) fn advance_scene_with(&mut self, app: &mut App, state: &mut EditorState, renderer: &mut SceneRenderer, check_staged: impl FnOnce() -> Result<(), String>) -> bool {
         app.world.insert_resource(me_scene::scene_switch::RenderDrivenSceneSwitch);
+        if self.project_root != state.project_root { self.refresh_assets_if_changed(state, renderer); }
         let mut prepared = None;
-        let switched = crate::play_scene_switch::advance_with(&mut app.world, |scratch, project| {
+        let changed = crate::play_scene_switch::advance_with(&mut app.world, |scratch, project| {
+            // The scratch world contains every scene that will remain resident after commit.
             prepared = Some(renderer.stage_sprite_scene(project, self.assets.as_ref().and_then(|assets| assets.as_ref().ok()), |renderer, assets| {
-                me_ui_bridge::scene_sprite_warmup::prepare(scratch, project, renderer, assets)
+                me_ui_bridge::scene_sprite_warmup::prepare(scratch, project, renderer, assets)?;
+                check_staged()
             })?);
             Ok(())
         });
-        if switched {
+        if let Some(kind) = changed {
             self.assets = renderer.commit_sprite_scene(prepared.expect("scene resources prepared before commit"));
-            self.reset_scene_bindings(app, state);
+            self.reset_scene_bindings(app, state, kind == me_scene::scene_switch::SceneChangeKind::Single);
             self.play_scene_revision = app.world.get_resource::<me_script::SceneSwitchQueue>().map(|queue| queue.revision);
+            self.play_scene_changed = true;
             self.sync_mask_assets(app, state, renderer);
         }
-        switched
+        changed.is_some()
     }
 
-    fn reset_scene_bindings(&mut self, app: &mut App, state: &mut EditorState) {
+    fn reset_scene_bindings(&mut self, app: &mut App, state: &mut EditorState, reset_canvas: bool) {
         state.close_frame_debugger(Some("Runtime scene changed"));
+        self.views.clear();
+        self.canvas_primitives.clear();
+        self.game_screen = None;
+        self.game_spans.clear();
         self.sprite_assets_epoch += 1;
         self.textures.clear();
         self.source_previews.clear();
@@ -203,27 +225,32 @@ impl CanvasPreview {
         self.sprite_masks = SpriteMaskAssets::default();
         state.sprite_normal_runtime.clear();
         state.particle_inspector.frame_assets.clear();
-        app.world.remove_resource::<CanvasInlineSpriteAssets>();
-        app.world.remove_resource::<CanvasMaskAssets>();
-        app.world.remove_resource::<me_ui_bridge::canvas_sprite_swap::CanvasSpriteSwapAssets>();
+        if reset_canvas {
+            app.world.remove_resource::<CanvasInlineSpriteAssets>();
+            app.world.remove_resource::<CanvasMaskAssets>();
+            app.world.remove_resource::<me_ui_bridge::canvas_sprite_swap::CanvasSpriteSwapAssets>();
+        }
     }
 
     pub(crate) fn sync_mask_assets(&mut self, app: &mut App, state: &mut EditorState, renderer: &mut SceneRenderer) {
         let revision = app.world.get_resource::<me_script::SceneSwitchQueue>().map(|queue| queue.revision);
-        if self.play_scene_revision != revision && (self.play_scene_revision.is_some_and(|old| old > 1) || revision.is_some_and(|new| new > 1)) {
+        let stopped_after_change = !state.is_playing && std::mem::take(&mut self.play_scene_changed);
+        if stopped_after_change || self.play_scene_revision != revision && (self.play_scene_revision.is_some_and(|old| old > 1) || revision.is_some_and(|new| new > 1)) {
             renderer.reset_sprite_assets();
             self.assets = None;
-            self.reset_scene_bindings(app, state);
+            self.reset_scene_bindings(app, state, true);
         }
         self.play_scene_revision = revision;
         self.refresh_assets_if_changed(state, renderer);
         renderer.sync_sprite_shape_assets(&mut app.world, &mut self.assets, &state.project_root);
         CanvasInlineSpriteAssets::sync(&mut app.world, renderer, &mut self.assets, &state.project_root, Some(self.sprite_assets_epoch));
+        me_ui_bridge::CanvasRawImageAssets::sync(&mut app.world, renderer, &state.project_root);
         CanvasMaskAssets::sync(&mut app.world, renderer, &mut self.assets, &state.project_root);
         me_ui_bridge::canvas_sprite_swap::CanvasSpriteSwapAssets::sync(&mut app.world, renderer, &mut self.assets, &state.project_root, Some(self.sprite_assets_epoch));
     }
 
     pub(crate) fn prepare(&mut self, app: &mut App, state: &mut EditorState, paint: &PaintOutput, scenes: [Option<&mut crate::ViewportSceneSlot>; 2], mut resources: CanvasResources<'_>, authoring_masks: Vec<SpriteReference>, playing_particles_3d: ParticleDrawFrame3D) {
+        crate::localization_preview::sync(state, &mut app.world);
         crate::sprite_atlas_ui::poll_pack(state);
         self.sync_mask_assets(app, state, resources.renderer);
         for quads in self.views.values_mut() { quads.clear(); }
@@ -323,8 +350,10 @@ impl CanvasPreview {
         {
             state.remember_game_view(game_view(&app.world, view.rect, [*width, *height], scene).viewport);
         }
+        self.prepare_render_textures(app, state, paint, &mut resources, &playing_particles, &scene_particles_3d);
         let restore_effect = crate::inspector_graphic_effects::apply_preview(state, &mut app.world);
-        for (index, slot) in scenes.into_iter().enumerate() {
+        let scene_only = scenes[1].as_ref().is_none_or(|slot| slot.is_none()) || !paint.viewports.iter().any(|slot| slot.view_id == 2);
+        for (index, slot) in scenes.into_iter().enumerate().rev() {
             let Some((scene, width, height)) = slot.and_then(Option::as_mut) else { continue };
             let tab = if index == 0 { ViewportTab::Scene } else { ViewportTab::Game };
             scene.tilemaps.set_animation_clock(crate::tile_anim_scene_preview::view_clock(state, app, tab));
@@ -357,37 +386,43 @@ impl CanvasPreview {
                 let authoring = crate::rect_tool_projection::scene_view(&mut app.world, state, local, target, scene);
                 let show_camera_planes = !state.scene_is_2d && authoring.camera.is_some()
                     && app.world.query::<&me_scene::UiCanvas>().iter(&app.world).any(|canvas| canvas.render_mode == me_scene::CanvasRenderMode::ScreenSpaceCamera);
+                if scene_only && (app.world.query::<&me_scene::UiVirtualList>().iter(&app.world).next().is_some()
+                    || app.world.query::<&me_scene::TransientSceneEntity>().iter(&app.world).next().is_some()) {
+                    app.world.resource_scope(|world, mut runtime: me_ecs::Mut<CanvasRuntime>| { runtime.layout_frame(world, authoring); });
+                }
                 self.scene_runtime.layout_frame_with_text(&mut app.world, authoring, &mut *resources.text);
                 for issue in self.scene_runtime.take_diagnostics().into_iter().filter(|issue| issue.reason.is_image_mask()) {
                     state.log_canvas_diagnostic(issue);
                 }
                 state.log_content_fit_diagnostics(self.scene_runtime.take_content_fit_diagnostics());
-                if !show_camera_planes {
-                    let mut image_ghosts = Vec::new();
-                    if state.scene_is_2d && !state.scene_mask_clip {
-                        self.ghost_scene_runtime.prepare_visual_subpass(self.scene_runtime.frame());
-                        crate::canvas_clip_ghost::append(self.scene_runtime.frame(), &mut self.ghost_scene_runtime, &mut app.world, &mut resources, resolve, primitives, &mut image_ghosts);
+                crate::inspector_image_fill::gradient::with_scene_preview(state, &mut app.world, |world| {
+                    if !show_camera_planes {
+                        let mut image_ghosts = Vec::new();
+                        if state.scene_is_2d && !state.scene_mask_clip {
+                            self.ghost_scene_runtime.prepare_visual_subpass(self.scene_runtime.frame());
+                            crate::canvas_clip_ghost::append(self.scene_runtime.frame(), &mut self.ghost_scene_runtime, world, &mut resources, resolve, primitives, &mut image_ghosts);
+                        }
+                        self.scene_runtime.append_primitives(world, resources.gpu, resources.atlas, resources.text, resolve, primitives);
+                        primitives.extend(image_ghosts);
+                    } else {
+                        // Build the World/Overlay stream separately so Camera falls between both bands.
+                        let mut without_camera_planes = authoring;
+                        if let Some(camera) = &mut without_camera_planes.camera { camera.visible_rect = [0; 4]; }
+                        self.scene_without_camera_runtime.prepare_visual_subpass(self.scene_runtime.frame());
+                        self.scene_without_camera_runtime.layout_frame_with_text(world, without_camera_planes, &mut *resources.text);
+                        self.scene_without_camera_runtime.append_primitives(world, resources.gpu, resources.atlas, resources.text, resolve, primitives);
+                        // A zero-visible camera and disabled World preview leave the Overlay suffix.
+                        let mut overlay_only = without_camera_planes;
+                        overlay_only.world_preview = None;
+                        self.overlay_scene_runtime.prepare_visual_subpass(self.scene_runtime.frame());
+                        self.overlay_scene_runtime.layout_frame_with_text(world, overlay_only, &mut *resources.text);
+                        let mut suffix = Vec::new();
+                        self.overlay_scene_runtime.append_primitives(world, resources.gpu, resources.atlas, resources.text, resolve, &mut suffix);
+                        primitives.truncate(primitives.len().saturating_sub(suffix.len()));
+                        crate::canvas_scene_camera::append(&self.scene_runtime, world, &mut resources, resolve, primitives);
+                        primitives.extend(suffix);
                     }
-                    self.scene_runtime.append_primitives(&app.world, resources.gpu, resources.atlas, resources.text, resolve, primitives);
-                    primitives.extend(image_ghosts);
-                } else {
-                    // Build the World/Overlay stream separately so Camera falls between both bands.
-                    let mut without_camera_planes = authoring;
-                    if let Some(camera) = &mut without_camera_planes.camera { camera.visible_rect = [0; 4]; }
-                    self.scene_without_camera_runtime.prepare_visual_subpass(self.scene_runtime.frame());
-                    self.scene_without_camera_runtime.layout_frame_with_text(&mut app.world, without_camera_planes, &mut *resources.text);
-                    self.scene_without_camera_runtime.append_primitives(&app.world, resources.gpu, resources.atlas, resources.text, resolve, primitives);
-                    // A zero-visible camera and disabled World preview leave the Overlay suffix.
-                    let mut overlay_only = without_camera_planes;
-                    overlay_only.world_preview = None;
-                    self.overlay_scene_runtime.prepare_visual_subpass(self.scene_runtime.frame());
-                    self.overlay_scene_runtime.layout_frame_with_text(&mut app.world, overlay_only, &mut *resources.text);
-                    let mut suffix = Vec::new();
-                    self.overlay_scene_runtime.append_primitives(&app.world, resources.gpu, resources.atlas, resources.text, resolve, &mut suffix);
-                    primitives.truncate(primitives.len().saturating_sub(suffix.len()));
-                    crate::canvas_scene_camera::append(&self.scene_runtime, &app.world, &mut resources, resolve, primitives);
-                    primitives.extend(suffix);
-                }
+                });
                 let brush_texture = |cell| {
                     let frame = brush_animation.as_ref()?.frame(cell)?;
                     resolve(frame.guid, &frame.path, frame.slice_id)

@@ -9,6 +9,9 @@ description = "MEngine WebGPU Player entry point"
 [lib]
 crate-type = ["cdylib", "rlib"]
 
+[features]
+canvas-layout-replay = ["me-ui-bridge/canvas-layout-replay"]
+
 [dependencies]
 me-base.workspace = true
 me-platform.workspace = true
@@ -37,4 +40,4 @@ js-sys = "=0.3.107"
 ron.workspace = true
 wasm-bindgen = "=0.2.130"
 wasm-bindgen-futures = "=0.4.80"
-web-sys = { version = "=0.3.107", features = ["CssStyleDeclaration", "CustomEvent", "CustomEventInit", "Document", "Element", "Event", "EventTarget", "HtmlCanvasElement", "HtmlElement", "MouseEvent", "Performance", "PointerEvent", "Window", "console"] }
+web-sys = { version = "=0.3.107", features = ["CssStyleDeclaration", "CustomEvent", "CustomEventInit", "Document", "DomRect", "Element", "Event", "EventTarget", "HtmlCanvasElement", "HtmlElement", "MouseEvent", "Performance", "PointerEvent", "Window", "console"] }

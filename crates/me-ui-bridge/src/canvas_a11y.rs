@@ -287,7 +287,11 @@ impl CanvasA11y {
         if matches!(current.control, Control::Scrollbar { .. }) && actionable_status(runtime.frame(), world, current.receiver.entity).is_none() {
             return Blocked;
         }
-        dispatch_action(runtime, world, current, action)
+        let boundary = runtime.begin_trigger_input();
+        me_base::canvas_layout_probe::input_dispatch();
+        let result = dispatch_action(runtime, world, current, action);
+        runtime.finish_trigger_boundary(world, boundary);
+        result
     }
 }
 

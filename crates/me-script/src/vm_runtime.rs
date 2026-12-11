@@ -176,6 +176,7 @@ impl QuickJsVm {
                     if !has_own.call::<_, bool>((instance.clone(), function))? { return Ok(false); }
                     let handler: Value = instance.get(function)?;
                     if handler.is_undefined() || handler.is_null() { return Ok(false); }
+                    if matches!(callback.args, SlotArgs::CanvasTrigger { .. }) && !handler.is_function() { return Ok(false); }
                     handler.into_function().ok_or_else(|| exception(&ctx, &format!("script event handler {function} must be a function")))?
                 } else {
                     let hook = callback.args.hook().unwrap();
@@ -183,6 +184,7 @@ impl QuickJsVm {
                     handler.clone().restore(&ctx)?
                 };
                 let arg = context_object(&ctx, bridge.clone(), callback.token, callback.entity, callback.slot_id, callback.time)?;
+                me_base::canvas_layout_probe::script_callback();
                 let value: Value = match callback.args {
                     SlotArgs::Lifecycle(Hook::Update) => function.call((This(instance), arg, callback.time.dt))?,
                     SlotArgs::Lifecycle(Hook::FixedUpdate) => function.call((This(instance), arg, callback.time.fixed_dt))?,
@@ -190,12 +192,27 @@ impl QuickJsVm {
                     SlotArgs::Click(count) => function.call((This(instance), arg, f64::from(count)))?,
                     SlotArgs::LinkClick { link_id, span_index, count, .. } => function.call((This(instance), arg, link_id, f64::from(span_index), f64::from(count)))?,
                     SlotArgs::Canvas(value) => call_canvas_value(&function, instance, arg, value)?,
+                    SlotArgs::VirtualRow(identity, event) => crate::virtual_list_api::quickjs::call(&ctx, &bridge, &function, instance, arg, identity, event)?,
                     SlotArgs::TriggerEnter2D(sensor, other) => function.call((This(instance), arg, entity_object(&ctx, sensor)?, entity_object(&ctx, other)?))?,
                     SlotArgs::Physics3D(event, sequence) => {
                         let freeze = bridge.get::<_, Function>("freeze")?;
                         function.call((This(instance), arg, event.to_js(&ctx, &freeze, sequence)?))?
                     }
                     SlotArgs::CanvasAction(action, source, count) => function.call((This(instance), arg, action, entity_object(&ctx, source)?, f64::from(count)))?,
+                    SlotArgs::CanvasTrigger { event, entered, .. } => {
+                        let freeze: Function = bridge.get("freeze")?;
+                        let event = event.to_js(&ctx, &freeze)?;
+                        entered.set(true);
+                        function.call((This(instance), arg, event))?
+                    }
+                    SlotArgs::DragDrop(event, route) => {
+                        let freeze = bridge.get::<_, Function>("freeze")?;
+                        let event = crate::drag_drop::js::event(&ctx, &freeze, event)?;
+                        match route {
+                            Some(name) => function.call((This(instance), arg, name, event))?,
+                            None => function.call((This(instance), arg, event))?,
+                        }
+                    }
                     SlotArgs::CanvasInput(input, mode, focused) => {
                         let mode = match mode { ScriptSessionMode::Editor => "editor", ScriptSessionMode::Player => "player" };
                         function.call((This(instance), arg, input.to_js(&ctx)?, mode, optional_entity(&ctx, focused)?))?
@@ -205,6 +222,9 @@ impl QuickJsVm {
                         function.call((This(instance), param.to_js(&ctx)?, context.to_js(&ctx, &freeze)?, arg))?
                     }
                 };
+                if callback.args.is_drop() && value.as_bool() == Some(false) {
+                    return Err(exception(&ctx, "Canvas drop rejected by script"));
+                }
                 ensure_synchronous(&ctx, value)?;
                 Ok(true)
             };
@@ -222,6 +242,7 @@ impl QuickJsVm {
                 let bridge = self.script.bridge.as_ref().unwrap().clone().restore(&ctx)?;
                 let freeze: Function = bridge.get("freeze")?;
                 let entity = freeze.call((entity_object(&ctx, entity)?,))?;
+                me_base::canvas_layout_probe::script_callback();
                 ensure_synchronous(&ctx, call_canvas_value(&function, globals, entity, value)?)
             };
             result().map_err(|error| js_fault(&ctx, error, path, ScriptFaultKind::RuntimeException))

@@ -58,7 +58,7 @@ struct EntityAudioV25 {
     ui_slider: Option<SerializedUiSlider>,
     ui_toggle: Option<super::canvas_sprite_swap::ToggleV52>,
     ui_toggle_group: Option<UiToggleGroup>,
-    ui_dropdown: Option<SerializedUiDropdown>,
+    ui_dropdown: Option<super::DropdownBeforeLocalization>,
     ui_canvas_group: Option<SerializedCanvasGroup>,
     fixed_joint_2d: Option<SerializedFixedJoint2D>,
     hinge_joint_2d: Option<SerializedHingeJoint2D>,
@@ -66,7 +66,7 @@ struct EntityAudioV25 {
     sprite_skin_2d: Option<super::SpriteSkinV49>,
     camera_follow_2d: Option<SerializedCameraFollow2D>,
     audio_source: Option<AudioSourceV51>,
-    audio_listener: Option<SerializedAudioListener>,
+    audio_listener: Option<super::common::AudioListenerUnit>,
     /// Authored ID for an in-memory snapshot keyed by ECS handles.
     #[doc(hidden)]
     #[rkyv(with = rkyv::with::Skip)]
@@ -88,7 +88,7 @@ pub(in crate::format) fn decode_bin_v25_audio(payload: &[u8]) -> Result<SceneAss
     if encoded.as_slice() != payload { return Err(SceneFormatError::Binary("invalid MSCENE25 audio layout".into())); }
     Ok(SceneAsset {
         schema_version: scene.schema_version, name: scene.name, physics_2d: scene.physics_2d, physics_3d: Default::default(), audio_startup_snapshot: None,
-        entities: scene.entities.into_iter().map(|row| EntityRecord { trail_renderer_2d: None, particle_system_3d: None, sorting_group: None, shared_sprite_skeleton_2d: None, virtual_camera_2d: None, virtual_camera_rig_2d: None, area_directional_force_2d: None,
+        entities: scene.entities.into_iter().map(|row| EntityRecord { line_renderer_2d: None, trail_renderer_2d: None, particle_system_3d: None, sorting_group: None, shared_sprite_skeleton_2d: None, virtual_camera_2d: None, virtual_camera_rig_2d: None, area_directional_force_2d: None,
             stable_id: row.stable_id,
             name: row.name,
             tag: row.tag,
@@ -133,13 +133,14 @@ pub(in crate::format) fn decode_bin_v25_audio(payload: &[u8]) -> Result<SceneAss
             ui_slider: row.ui_slider,
             ui_toggle: row.ui_toggle.map(Into::into),
             ui_toggle_group: row.ui_toggle_group,
-            ui_dropdown: row.ui_dropdown,
+            ui_dropdown: row.ui_dropdown.map(Into::into),
             ui_canvas_group: row.ui_canvas_group,
             ui_shadow: None,
             ui_outline: None,
             ui_mask: None,
             sprite_mask_2d: None,
-            ui_text_links: None,
+            ui_text_links: None, localized_text: None, camera_target_texture: None, ui_drag_source: None, ui_drop_zone: None, ui_virtual_list: None,
+            sprite_ik_2d: None, navmesh_surface_3d: None, nav_agent_3d: None, ui_event_trigger: None, surface_effector_2d: None, ui_raw_image: None, constant_force_2d: None, relative_joint_2d: None,
             camera_stack_2d: None,
             fixed_joint_2d: row.fixed_joint_2d,
             hinge_joint_2d: row.hinge_joint_2d,
@@ -151,7 +152,7 @@ pub(in crate::format) fn decode_bin_v25_audio(payload: &[u8]) -> Result<SceneAss
             fixed_joint_3d: None,
             hinge_joint_3d: None,
             audio_source: row.audio_source.map(Into::into),
-            audio_listener: row.audio_listener,
+            audio_listener: row.audio_listener.map(Into::into),
             snapshot_record_id: row.snapshot_record_id,
             prefab_link: None,
         }).collect(),

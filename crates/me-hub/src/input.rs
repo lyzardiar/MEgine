@@ -1,7 +1,68 @@
-use crate::{new_project_modal::detected_root, projects_view, shell::Layout, state::{Effect, Modal, Page, Prompt, State}, templates::CARDS};
+use crate::{new_project_modal::detected_root, projects_view, shell::{Layout, ProjectBinding}, state::{Effect, Modal, Page, Prompt, State}, templates::CARDS};
 use me_project::{Role, same_directory};
 use std::path::PathBuf;
 use winit::keyboard::{Key, ModifiersState, NamedKey};
+
+pub fn activate_in_layout(state: &mut State, layout: &Layout, id: &str) -> Option<Effect> {
+    activate_bound(state, layout, id, None)
+}
+
+fn activate_bound(state: &mut State, layout: &Layout, id: &str, row_primary: Option<bool>) -> Option<Effect> {
+    if !layout.actionable(id) { return None; }
+    let binding = layout.project_binding(id);
+    if binding.is_some() && (state.page != Page::Projects || state.modal.is_some()) { return None; }
+    if id.starts_with("Proj") && binding.is_none() { return None; }
+    match binding {
+        Some(ProjectBinding::Pin(root, pinned)) => {
+            if state.row_menu.as_ref() != Some(&root) { return None; }
+            let index = state.visible_rows().position(|(_, row)| row.entry.root == root);
+            if let Some(index) = index {
+                state.set_focus(&format!("ProjMenuPin_{index}"));
+            }
+            if state.set_project_pinned(&root, pinned).is_ok() {
+                let index = state.visible_rows().position(|(_, row)| row.entry.root == root);
+                if let Some(index) = index {
+                    state.offset = index;
+                    state.set_focus(&format!("ProjMenu_{index}"));
+                } else {
+                    state.offset = 0;
+                    state.set_focus("HubPinnedOnly");
+                }
+            }
+            None
+        }
+        Some(ProjectBinding::Filter(pinned_only)) => {
+            state.row_menu = None;
+            state.set_focus("HubPinnedOnly");
+            let _ = state.set_pinned_only(pinned_only);
+            None
+        }
+        Some(ProjectBinding::Row(root)) => {
+            let (action, _) = indexed_id(id)?;
+            let index = state.visible_rows().position(|(_, row)| row.entry.root == root)?;
+            let id = format!("{action}_{index}");
+            if action == "ProjRow" && let Some(prefer_player) = row_primary {
+                state.row_menu = None;
+                state.set_focus(&id);
+                trigger_project_primary(state, index, prefer_player);
+                return None;
+            }
+            activate(state, &id)
+        }
+        Some(ProjectBinding::Details(root)) if state.selected_row().map(|row| &row.entry.root) != root.as_ref() => None,
+        _ => activate(state, id),
+    }
+}
+
+fn activate_focus(state: &mut State, layout: &Layout, row_primary: Option<bool>) -> Option<Effect> {
+    let focus = state.focus.clone();
+    // A refresh can remap focus before the layout containing the new index is drawn.
+    if let Some((action, index)) = indexed_id(&focus) && action.starts_with("Proj")
+        && layout.project_root(index) != state.visible_rows().nth(index).map(|(_, row)| &row.entry.root) {
+        return None;
+    }
+    activate_bound(state, layout, &focus, row_primary)
+}
 
 pub fn activate(state: &mut State, id: &str) -> Option<Effect> {
     if let Some(Modal::New(draft)) = &state.modal {
@@ -43,7 +104,7 @@ pub fn activate(state: &mut State, id: &str) -> Option<Effect> {
         "HubCancelLaunch" => state.cancel(),
         "HubDetailsToggle" => state.detail = !state.detail,
         "HubProjEnginePickBtn" => state.engine_menu = !state.engine_menu,
-        "HubClearSearch" => { state.query.clear(); state.offset = 0; }
+        "HubClearSearch" => state.set_query(String::new()),
         "HubModalCancel" => {
             if matches!(&state.modal, Some(Modal::New(_))) { state.set_focus("HubNewProjectBtn"); }
             if matches!(&state.modal, Some(Modal::Path { kind: Prompt::OfflinePackage, .. })) { state.set_focus("HubImportOfflinePackage"); }
@@ -129,6 +190,7 @@ fn indexed_action(state: &mut State, id: &str, row_menu: Option<PathBuf>) -> Opt
     let manageable = row.project.is_ok() && !maintenance;
     let playable = manageable && !state.active.contains(&path);
     if matches!(name, "ProjMenuPlayer" | "ProjMenuCache" | "ProjMenuReveal" | "ProjMenuRemove") && row_menu.as_ref() != Some(&path) { return None; }
+    let detail = state.detail;
     state.select(path.clone());
     match name {
         "ProjImport" => {
@@ -136,6 +198,7 @@ fn indexed_action(state: &mut State, id: &str, row_menu: Option<PathBuf>) -> Opt
             state.refresh();
         }
         "ProjMenu" => {
+            state.detail = detail;
             state.add_menu = false;
             if row_menu.as_ref() != Some(&path) { state.row_menu = Some(path); }
         }
@@ -184,6 +247,21 @@ fn page(state: &mut State, page: Page) {
     state.page = page;
 }
 
+fn dismiss_menu(state: &mut State) -> bool {
+    if state.focus == "HubSearchInput" { return false; }
+    if let Some(root) = state.row_menu.take() {
+        let index = state.visible_rows().position(|(_, row)| row.entry.root == root);
+        if let Some(index) = index {
+            state.offset = index;
+            state.set_focus(&format!("ProjMenu_{index}"));
+        } else { state.set_focus("HubPinnedOnly"); }
+    } else if state.offline_escape() || state.cache_escape() {}
+    else if state.add_menu { state.add_menu = false; state.set_focus("HubAddBtn"); }
+    else if state.engine_menu { state.engine_menu = false; state.set_focus("HubProjEnginePickBtn"); }
+    else { return false; }
+    true
+}
+
 pub fn key(state: &mut State, layout: &Layout, key: &Key, mods: ModifiersState, text: Option<&str>) -> Option<Effect> {
     let allowed = |id: &str| layout.actionable(id);
     if state.ime.composing || matches!(&state.modal, Some(Modal::New(draft)) if draft.busy) { return None; }
@@ -214,19 +292,11 @@ pub fn key(state: &mut State, layout: &Layout, key: &Key, mods: ModifiersState, 
                 } else {
                     return activate(state, "HubModalCancel");
                 }
-            } else if let Some(root) = state.row_menu.take() {
-                let index = state.visible_rows().position(|(_, row)| row.entry.root == root);
-                if let Some(index) = index { state.set_focus(&format!("ProjMenu_{index}")); }
-            } else if state.offline_escape() || state.cache_escape() {}
-            else if state.add_menu { state.add_menu = false; state.set_focus("HubAddBtn"); }
-            else if state.engine_menu {
-                state.engine_menu = false;
-                state.set_focus("HubProjEnginePickBtn");
-            }
-            else if state.focus == "HubSearchInput" { state.query.clear(); state.offset = 0; }
+            } else if dismiss_menu(state) {}
+            else if state.focus == "HubSearchInput" { state.set_query(String::new()); }
         }
         Key::Named(NamedKey::F5) if state.modal.is_none() => { state.row_menu = None; state.refresh(); }
-        Key::Named(NamedKey::Delete) if state.modal.is_none() && state.focus != "HubSearchInput" && allowed("HubRemoveRecordBtn") => { state.row_menu = None; state.open_prompt(Prompt::Remove); }
+        Key::Named(NamedKey::Delete) if state.modal.is_none() && state.focus != "HubSearchInput" => return activate_in_layout(state, layout, "HubRemoveRecordBtn"),
         Key::Named(NamedKey::Backspace) => state.edit_text(None),
         Key::Named(arrow @ (NamedKey::ArrowLeft | NamedKey::ArrowRight | NamedKey::ArrowUp | NamedKey::ArrowDown))
             if matches!(&state.modal, Some(Modal::New(_))) => {
@@ -260,14 +330,10 @@ pub fn key(state: &mut State, layout: &Layout, key: &Key, mods: ModifiersState, 
             }
         }
         Key::Named(NamedKey::Enter) => {
-            let focus = state.focus.clone();
-            if state.modal.is_none() && allowed(&focus) && let Some(("ProjRow", index)) = indexed_id(&focus) {
-                state.row_menu = None;
-                trigger_project_primary(state, index, mods.shift_key());
-            } else if state.modal.is_some() && focus == "HubPathInput" && allowed("ConfirmPath") {
+            if state.modal.is_some() && state.focus == "HubPathInput" && allowed("ConfirmPath") {
                 state.submit_prompt(false);
-            } else if allowed(&focus) {
-                return activate(state, &focus);
+            } else {
+                return activate_focus(state, layout, Some(mods.shift_key()));
             }
         }
         Key::Named(NamedKey::Space) => return space(state, layout),
@@ -280,10 +346,7 @@ pub fn key(state: &mut State, layout: &Layout, key: &Key, mods: ModifiersState, 
 
 fn space(state: &mut State, layout: &Layout) -> Option<Effect> {
     if state.accepts_text() { state.edit_text(Some(" ")); }
-    else if layout.actionable(&state.focus) {
-        let focus = state.focus.clone();
-        return activate(state, &focus);
-    }
+    else { return activate_focus(state, layout, None); }
     None
 }
 

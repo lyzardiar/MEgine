@@ -97,39 +97,52 @@ pub fn attach_active_modal(
     tree.add_child(root, backdrop);
 }
 
+pub(crate) const SETTINGS_NAV: [(&str, char, &str, SettingsCategory); 9] = [
+    ("SettingsCat_Quality", ic::SPARKLES, "Quality (URP)", SettingsCategory::QualityUrp),
+    ("SettingsCat_Physics", ic::PACKAGE, "Physics", SettingsCategory::Physics),
+    ("SettingsCat_TextFonts", '\u{e197}', "Text & Fonts", SettingsCategory::TextFonts),
+    ("SettingsCat_Localization", ic::GLOBE, "Localization", SettingsCategory::Localization),
+    ("SettingsCat_Input", ic::GAMEPAD_2, "Input Actions", SettingsCategory::InputActions),
+    ("SettingsCat_AudioMixer", ic::MUSIC, "Audio Mixer", SettingsCategory::AudioMixer),
+    ("SettingsCat_Time", ic::HISTORY, "Time", SettingsCategory::Time),
+    ("SettingsCat_Editor", ic::GRID_3X3, "Editor & Grid", SettingsCategory::Editor),
+    ("SettingsCat_Tags", ic::TAG, "Tags & Layers", SettingsCategory::TagsLayers),
+];
+
 fn build_project_settings(tree: &mut UiTree, dlg: UiNodeId, app: &App, state: &EditorState, mw: f32, h: f32) {
+    let input_wide = state.settings_category == SettingsCategory::InputActions && mw >= 560.0;
+    let nav_h = if input_wide { 66.0 } else { h };
     let split = tree.spawn(
         "SettingsSplit",
         WidgetKind::Panel,
-        UiStyle { direction: FlexDir::Row, width: Some(mw), height: Some(h), gap: 0.0, flex_shrink: 0.0, ..Default::default() },
+        UiStyle { direction: if input_wide { FlexDir::Column } else { FlexDir::Row }, width: Some(mw), height: Some(h), gap: 0.0, flex_shrink: 0.0, ..Default::default() },
     );
     let nav_w = 166.0f32;
     let nav = tree.spawn(
         "SettingsNav",
         WidgetKind::Panel,
-        UiStyle { direction: FlexDir::Column, width: Some(nav_w), height: Some(h), gap: 3.0, pad: Some([8.0, 10.0, 8.0, 10.0]), fill_color: pk::TITLE, flex_shrink: 0.0, ..Default::default() },
+        UiStyle { direction: FlexDir::Column, width: Some(if input_wide { mw } else { nav_w }), height: Some(nav_h), gap: 3.0, pad: Some(if input_wide { [8.0, 4.0, 8.0, 3.0] } else { [8.0, 10.0, 8.0, 10.0] }), fill_color: pk::TITLE, flex_shrink: 0.0, ..Default::default() },
     );
-    for (id, glyph, lbl, cat) in [
-        ("SettingsCat_Quality", ic::SPARKLES, "Quality (URP)", SettingsCategory::QualityUrp),
-        ("SettingsCat_Physics", ic::PACKAGE, "Physics", SettingsCategory::Physics),
-        ("SettingsCat_TextFonts", '\u{e197}', "Text & Fonts", SettingsCategory::TextFonts),
-        ("SettingsCat_AudioMixer", ic::MUSIC, "Audio Mixer", SettingsCategory::AudioMixer),
-        ("SettingsCat_Time", ic::HISTORY, "Time", SettingsCategory::Time),
-        ("SettingsCat_Editor", ic::GRID_3X3, "Editor & Grid", SettingsCategory::Editor),
-        ("SettingsCat_Tags", ic::TAG, "Tags & Layers", SettingsCategory::TagsLayers),
-    ] {
+    let mut nav_row = nav;
+    for (index, (id, glyph, lbl, cat)) in SETTINGS_NAV.into_iter().enumerate() {
+        if input_wide && index % 5 == 0 {
+            nav_row = kit::row(tree, format!("SettingsNav::row_{}", index / 5), 28.0, 3.0, [0.0, 0.0]);
+            tree.add_child(nav, nav_row);
+        }
         let active = state.settings_category == cat;
+        let focused = state.settings_category == SettingsCategory::InputActions && state.input_actions.settings_nav == Some(index);
         let b = tree.spawn(
             id,
             WidgetKind::Button { label: String::new(), hovered: false, pressed: false },
             UiStyle {
                 direction: FlexDir::Row,
+                width: input_wide.then_some((mw - 28.0) / 5.0),
                 height: Some(28.0),
                 gap: 8.0,
                 pad: Some([10.0, 0.0, 8.0, 0.0]),
                 corner_radius: 5.0,
-                border_width: if active { 1.0 } else { 0.0 },
-                border_color: pk::SEL_BORDER,
+                border_width: if active || focused { 1.0 } else { 0.0 },
+                border_color: if focused { pk::PINK } else { pk::SEL_BORDER },
                 fill_color: if active { pk::SEL } else if state.hovered == id { pk::HOVER } else { pk::CLEAR },
                 align_items: Some(Align::Center),
                 flex_shrink: 0.0,
@@ -140,11 +153,11 @@ fn build_project_settings(tree: &mut UiTree, dlg: UiNodeId, app: &App, state: &E
         let t = kit::text_grow(tree, format!("{id}::lbl"), lbl, 12.0, if active { pk::WHITE } else { pk::TEXT }, FontKind::Sans);
         tree.add_child(b, i);
         tree.add_child(b, t);
-        tree.add_child(nav, b);
+        tree.add_child(nav_row, b);
     }
     tree.add_child(split, nav);
 
-    let sep = tree.spawn("SettingsSplit::line", WidgetKind::Panel, UiStyle { width: Some(1.0), height: Some(h), fill_color: pk::LINE, flex_shrink: 0.0, corner_radius: 0.0, ..Default::default() });
+    let sep = tree.spawn("SettingsSplit::line", WidgetKind::Panel, UiStyle { width: Some(if input_wide { mw } else { 1.0 }), height: Some(if input_wide { 1.0 } else { h }), fill_color: pk::LINE, flex_shrink: 0.0, corner_radius: 0.0, ..Default::default() });
     tree.add_child(split, sep);
 
     let pane = tree.spawn(
@@ -152,10 +165,10 @@ fn build_project_settings(tree: &mut UiTree, dlg: UiNodeId, app: &App, state: &E
         WidgetKind::Panel,
         UiStyle {
             direction: FlexDir::Column,
-            width: Some((mw - nav_w - 1.0).max(180.0)),
-            height: Some(h),
+            width: Some(if input_wide { mw } else { (mw - nav_w - 1.0).max(180.0) }),
+            height: Some(if input_wide { h - nav_h - 1.0 } else { h }),
             gap: 10.0,
-            pad: Some([18.0, 14.0, 18.0, 14.0]),
+            pad: Some(if input_wide { [0.0, 0.0, 0.0, 0.0] } else { [18.0, 14.0, 18.0, 14.0] }),
             clip_children: true,
             flex_shrink: 0.0,
             ..Default::default()
@@ -163,11 +176,19 @@ fn build_project_settings(tree: &mut UiTree, dlg: UiNodeId, app: &App, state: &E
     );
 
     match state.settings_category {
+        SettingsCategory::InputActions => {
+            use crate::state::input_actions_editor::{Surface, build};
+            let (width, height) = if input_wide { (mw, h - nav_h - 1.0) } else { ((mw - nav_w - 37.0).max(144.0), h - 28.0) };
+            let body = build(tree, app, state, Surface::Settings, width, height.max(0.0));
+            tree.add_child(pane, body);
+        }
         SettingsCategory::AudioMixer => {
+            state.mixer.focus_order.borrow_mut().clear();
             let mixer = crate::audio_mixer_panel::build(tree, app, state, (mw - nav_w - 37.0).max(200.0), (h - 100.0).max(120.0));
             tree.add_child(pane, mixer);
         }
         SettingsCategory::TextFonts => crate::font_settings_ui::build(tree, pane, app, state, (mw - nav_w - 37.0).max(144.0)),
+        SettingsCategory::Localization => crate::localization_settings_ui::build(tree, pane, app, state),
         SettingsCategory::QualityUrp => {
             crate::urp_settings::build_urp_project_settings(tree, pane, app, state);
         }

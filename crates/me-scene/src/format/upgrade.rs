@@ -8,6 +8,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 const TEXT_LINKS_SCHEMA_VERSION: u32 = 34;
+const CONSTANT_FORCE_SCHEMA_VERSION: u32 = 70;
 
 /// Preserve the exact bytes of an unchanged legacy document when saving back to it.
 pub(super) fn matches_existing_scene_ron(path: &Path, canonical: &str) -> bool {
@@ -37,10 +38,11 @@ pub(super) fn next_legacy_index(siblings: &mut HashMap<Option<u64>, u32>, parent
     index
 }
 
-pub(super) fn upgrade_scene(mut scene: SceneAsset) -> Result<SceneAsset, SceneFormatError> {
+pub(super) fn upgrade_scene_with_diagnostics(mut scene: SceneAsset, diagnostics: &mut super::SceneLoadDiagnostics) -> Result<SceneAsset, SceneFormatError> {
     let legacy_text = scene.schema_version < TEXT_LINKS_SCHEMA_VERSION;
     let shared_inline_fixture_version = scene.schema_version == TEXT_LINKS_SCHEMA_VERSION - 1;
     let legacy_focus = scene.schema_version < 13;
+    let legacy_constant_force = scene.schema_version < CONSTANT_FORCE_SCHEMA_VERSION;
     match scene.schema_version {
         SCENE_SCHEMA_VERSION => {}
         3..SCENE_SCHEMA_VERSION => scene.schema_version = SCENE_SCHEMA_VERSION,
@@ -73,8 +75,10 @@ pub(super) fn upgrade_scene(mut scene: SceneAsset) -> Result<SceneAsset, SceneFo
             }
         }
     }
+    super::validate_line_renderers(&scene.entities)?;
     for record in &mut scene.entities {
         record.ui_image = record.ui_image.take().map(UiImage::normalized);
+        if let Some(camera) = &mut record.camera_target_texture { camera.set_target(camera.target()); }
         // Transitional inline sprite RON used v33 with explicit rich-text and link fields.
         let transitional_inline_text = shared_inline_fixture_version && record.ui_text.as_ref().is_some_and(crate::UiText::has_inline_sprite_data);
         if legacy_text && !transitional_inline_text {
@@ -85,31 +89,44 @@ pub(super) fn upgrade_scene(mut scene: SceneAsset) -> Result<SceneAsset, SceneFo
         record.ui_text_overflow = UiTextOverflow::canonical(record.ui_text_overflow);
         record.ui_shadow = record.ui_shadow.map(crate::UiShadow::normalized);
         record.ui_outline = record.ui_outline.map(crate::UiOutline::normalized);
+        super::drag_drop::normalize(record);
         record.area_directional_force_2d = record.area_directional_force_2d.map(me_physics::AreaDirectionalForce2D::normalized);
+        record.surface_effector_2d = record.surface_effector_2d.map(me_physics::SurfaceEffector2D::normalized);
+        record.constant_force_2d = if legacy_constant_force { None } else { record.constant_force_2d.map(me_physics::ConstantForce2D::normalized) };
     }
     tilemap::validate_records(&scene.entities)?;
     canvas_group::normalize_records(&mut scene.entities);
     scene.normalize_script_records();
     canvas_bindings::normalize_standard_controls(&mut scene.entities);
+    super::virtual_list::normalize_records(&mut scene.entities);
     joints_3d::normalize_bindings(&mut scene.entities);
+    diagnostics.relative_joint_normalization = super::relative_joint_2d::normalize_records(&mut scene.entities);
     scene.entities.iter_mut().for_each(lighting_2d::normalize_layer_masks);
     Ok(scene)
 }
 
 pub(crate) fn scene_for_save(scene: &SceneAsset) -> Result<Cow<'_, SceneAsset>, SceneFormatError> {
     if let Some(err) = scene.entities.iter().flat_map(particle_record_errors).next() { return Err(err); }
+    super::validate_line_renderers(&scene.entities)?;
     tilemap::validate_grid_sizes_for_save(&scene.entities)?;
     let normalize = scene.entities.iter().any(|record| record.rect_transform.is_some_and(RectTransform::rotation_needs_normalization)
         || record.area_directional_force_2d.is_some_and(|value| !value.is_normalized())
+        || record.surface_effector_2d.is_some_and(|value| value != value.normalized())
+        || record.constant_force_2d.is_some_and(|value| !value.is_normalized())
         || record.ui_shadow.is_some_and(|value| value != value.normalized())
         || record.ui_outline.is_some_and(|value| value != value.normalized())
         || record.ui_text.as_ref().is_some_and(font::needs_normalization)
+        || super::drag_drop::has_components(record)
         || record.ui_text_overflow == Some(UiTextOverflow::Legacy)
+        || record.camera_target_texture.as_ref().is_some_and(|camera| {
+            camera.target_guid.is_some_and(|guid| guid.is_zero()) || camera.target_path != camera.target_path.trim()
+        })
         || record.ui_image.as_ref().is_some_and(|image| {
             let fill = image.fill.normalized();
             fill.origin != image.fill.origin || fill.amount.to_bits() != image.fill.amount.to_bits()
-        }));
-    if scene.schema_version == SCENE_SCHEMA_VERSION && !normalize
+                || image.render_texture_guid.is_some_and(|guid| guid.is_zero()) || image.render_texture_path != image.render_texture_path.trim()
+        })) || super::virtual_list::needs_normalization(&scene.entities);
+    if scene.schema_version == SCENE_SCHEMA_VERSION && !normalize && !super::relative_joint_2d::needs_record_normalization(&scene.entities)
         && scene.entities.iter().all(|record| record.animation_player_2d.is_none() && !record.has_scripts() && !lighting_2d::needs_mask_normalization(record)
             && !canvas_bindings::has_standard_control_bindings(record) && !canvas_group::needs_normalization(record) && !joints_3d::has_joint(record))
     {
@@ -118,7 +135,7 @@ pub(crate) fn scene_for_save(scene: &SceneAsset) -> Result<Cow<'_, SceneAsset>, 
             return Ok(Cow::Borrowed(scene));
         }
     }
-    let mut scene = upgrade_scene(scene.clone())?;
+    let mut scene = upgrade_scene_with_diagnostics(scene.clone(), &mut super::SceneLoadDiagnostics::default())?;
     for record in &mut scene.entities {
         record.rect_transform = record.rect_transform.map(RectTransform::normalized);
         if let Some(tilemap) = &mut record.tilemap { tilemap.canonicalize(); }

@@ -196,7 +196,9 @@ fn apply_field(record: &mut EntityRecord, key: &PrefabFieldId, value: Option<&Pr
         let mut outside = None;
         map_references(record, |reference, id, missing| {
             let selected = reference == key.as_str() || key.is_variant_presence() && reference.strip_prefix(key.as_str()).is_some_and(|suffix| suffix.starts_with('.'));
-            let allowed = if missing { matches!(reference, crate::format::lod_group::LEVELS | crate::format::composite_2d::GROUP_FIELD) } else { ids.contains(&id) };
+            let allowed = if missing {
+                matches!(reference, crate::format::lod_group::LEVELS | crate::format::composite_2d::GROUP_FIELD | crate::format::relative_joint_2d::BINDING_FIELD)
+            } else { ids.contains(&id) };
             if selected && !allowed { outside = Some(id); }
             Some((id, missing))
         });
@@ -214,10 +216,18 @@ fn validate_dormant_reference(key: &PrefabFieldId, value: &PrefabFieldValue, ids
     use crate::{AnimationTarget2D, CanvasEntityBinding};
     use me_render::SceneEntityBinding;
     use me_script::model::{ScriptEntityRef, ScriptFieldValue};
+    let drag_target = |binding| match binding {
+        CanvasEntityBinding::Entity(id) => Some((id, false)),
+        CanvasEntityBinding::Missing(id) => Some((id, true)),
+        CanvasEntityBinding::Unassigned => None,
+    };
     let target = match key.as_str() {
+        "ui_drag_source.on_drag_event" => value.decode::<crate::SerializedDragSourceBinding>()?.target().copied().and_then(drag_target),
+        "ui_drop_zone.on_drop_event" => value.decode::<crate::SerializedDropZoneBinding>()?.target().copied().and_then(drag_target),
+        "ui_drag_source.preview_entity" | "ui_drop_zone.target_graphic" => drag_target(value.decode()?),
         "ui_canvas.camera_binding" | "ui_canvas.first_selected" | "ui_navigation.select_on_up" | "ui_navigation.select_on_down"
         | "ui_navigation.select_on_left" | "ui_navigation.select_on_right" | "ui_scroll_rect.viewport" | "ui_scroll_rect.content"
-        | "ui_scrollbar.handle_rect" | "ui_scrollbar.scroll_rect"
+        | "ui_scrollbar.handle_rect" | "ui_scrollbar.scroll_rect" | "ui_virtual_list.scroll_rect" | "ui_virtual_list.row_template"
         | "ui_input_field.text_entity" | "ui_input_field.placeholder_entity" | "ui_slider.fill_rect" | "ui_slider.handle_rect"
         | "ui_slider.target_graphic" | "ui_toggle.group" | "ui_toggle.graphic" | "ui_toggle.target_graphic"
         | "ui_dropdown.caption_text" | "ui_dropdown.caption_image" | "ui_dropdown.target_graphic" => match value.decode()? {
@@ -225,6 +235,9 @@ fn validate_dormant_reference(key: &PrefabFieldId, value: &PrefabFieldValue, ids
         },
         "camera_follow_2d.target" => match value.decode()? {
             SceneEntityBinding::Entity(id) => Some((id, false)), SceneEntityBinding::Missing(id) => Some((id, true)), _ => None,
+        },
+        crate::format::relative_joint_2d::BINDING_FIELD => match value.decode()? {
+            crate::SerializedRelativeBodyBinding2D::Entity(id) => Some((id, false)), _ => None,
         },
         key if crate::particle_references::is_slot(key) => value.decode::<Option<me_vfx::ParticleSubEmitterSlot2D>>()?.map(|slot| {
             (slot.target.record_id(), matches!(slot.target, me_vfx::ParticleSubEmitterTarget2D::Missing(_)))

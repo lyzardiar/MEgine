@@ -44,12 +44,12 @@ impl PrefabReplay {
 }
 
 pub(super) fn live_ids(world: &mut World) -> HashMap<u64, Entity> {
-    let mut entities = world.query_filtered::<Entity, With<LocalTransform>>();
+    let mut entities = world.query_filtered::<Entity, (With<LocalTransform>, Without<crate::TransientSceneEntity>)>();
     entities.iter(world).map(|entity| (record_id(world, entity), entity)).collect()
 }
 
 fn members(world: &World, root: Entity) -> Vec<(Entity, &PrefabInstanceNode)> {
-    let Some(mut query) = world.try_query::<(Entity, &PrefabInstanceNode)>() else { return Vec::new(); };
+    let Some(mut query) = world.try_query_filtered::<(Entity, &PrefabInstanceNode), Without<crate::TransientSceneEntity>>() else { return Vec::new(); };
     query.iter(world).filter(|(_, node)| node.instance_root == root).collect()
 }
 
@@ -271,6 +271,12 @@ fn validate_after(world: &World, entity: Entity, before: &EntityRecord, after: &
 }
 
 impl PrefabNodeSnapshot {
+    pub(super) fn particle_changes(&self, undo: bool) -> (Entity, bool, bool) {
+        let (before, after) = if undo { (&self.after, &self.before) } else { (&self.before, &self.after) };
+        (self.entity, before.particle_system_2d.is_some() && before.particle_system_2d != after.particle_system_2d,
+            before.active != after.active || before.parent_id != after.parent_id)
+    }
+
     pub(super) fn restore(self, world: &mut World) {
         let ids = live_ids(world);
         let Some(entity) = ids.get(&self.before.stable_id).copied() else {
@@ -390,7 +396,7 @@ fn reconcile_live_prefabs_with(world: &mut World, prepare: impl FnOnce(&mut Scen
     world.resource_scope(|world, mut registry: Mut<PrefabSourceRegistry>| {
         if pending.is_empty() { registry.refresh_live_nodes(world); }
         else {
-            for mut node in world.query::<&mut PrefabInstanceNode>().iter_mut(world) {
+            for mut node in world.query_filtered::<&mut PrefabInstanceNode, Without<crate::TransientSceneEntity>>().iter_mut(world) {
                 if pending.contains(&node.source) { continue; }
                 let state = &registry.register(&node.source).state;
                 if node.source_state != *state { node.source_state.clone_from(state); }
@@ -466,7 +472,7 @@ pub(super) fn capture_edit(world: &mut World, op: &SceneOp, spawned: &[Entity]) 
         | SceneOp::RemoveShadowCaster2D { entity_bits, .. } | SceneOp::SetSpriteLightMode { entity_bits, .. }
         | SceneOp::AddCameraFollow2D { entity_bits, .. } | SceneOp::UpdateCameraFollow2D { entity_bits, .. }
         | SceneOp::RemoveCameraFollow2D { entity_bits, .. } | SceneOp::SwitchCameraFollow2DToOrthographic { entity_bits, .. }
-        | SceneOp::SetVirtualCamera2D { entity_bits, .. } | SceneOp::RemoveCamera3D { entity_bits, .. } | SceneOp::SetCameraStack2D { entity_bits, .. }
+        | SceneOp::SetVirtualCamera2D { entity_bits, .. } | SceneOp::RemoveCamera3D { entity_bits, .. } | SceneOp::SetCameraStack2D { entity_bits, .. } | SceneOp::SetCameraActive { entity_bits, .. }
         | SceneOp::SetLodGroup { entity_bits, .. } | SceneOp::SetCompositeCollider2D { entity_bits, .. } => *entity_bits,
         SceneOp::SetCanvasComponent { entity_bits, component } => {
             if matches!(component.as_ref(), CanvasComponentEdit::FixedJoint2D(_) | CanvasComponentEdit::HingeJoint2D(_) | CanvasComponentEdit::CanvasGroup(_)) { return Ok(None); }
@@ -584,6 +590,7 @@ pub(super) fn apply_tracked(
     }
     let edit = capture_edit(world, op, spawned)?;
     let mut applied = apply_native(world, op, spawned, effects)?;
+    track_particle_changes(world, effects, &applied);
     let replay = match &mut applied {
         InverseOp::RestorePrefabNode(node) if edit.is_none() => Some(PrefabReplay::Node(node.clone())),
         InverseOp::RestorePrefabInstance(instance) => instance.replay.take().map(PrefabReplay::Instance),
@@ -603,9 +610,17 @@ pub(super) fn apply_tracked(
     Ok(replay)
 }
 
+fn track_particle_changes(world: &mut World, effects: &mut super::PatchEffects, applied: &InverseOp) {
+    match applied {
+        InverseOp::RestorePrefabNode(node) => effects.track_prefab_particle_changes(world, node.particle_changes(false)),
+        InverseOp::RestorePrefabInstance(instance) => for op in &instance.operations { track_particle_changes(world, effects, op); },
+        _ => {}
+    }
+}
+
 pub(super) fn replay(
     world: &mut World, op: &SceneOp, replay: Option<&PrefabReplay>, spawned: &mut Vec<Entity>,
-    effects: &mut super::PatchEffects, inverse: &mut Vec<InverseOp>,
+    effects: &mut super::PatchEffects, inverse: &mut Vec<InverseOp>, spawned_record_ids: &[Option<me_ecs::SceneRecordId>],
 ) -> Result<(), TxError> {
     match replay {
         Some(PrefabReplay::Skip) => {}
@@ -614,9 +629,14 @@ pub(super) fn replay(
             if ids.get(&node.before.stable_id) != Some(&node.entity) { return Err(TxError::UnknownEntity(node.entity.to_bits())); }
             let tilemap = prepare_map_patch(world, node.entity, &node.before, &node.after)?;
             apply_record_patch(world, node.entity, &node.before, &node.after, &ids, tilemap);
+            effects.track_prefab_particle_changes(world, node.particle_changes(false));
             inverse.push(InverseOp::RestorePrefabNode(node.clone()));
         }
-        Some(PrefabReplay::Instance(plan)) => inverse.push(InverseOp::RestorePrefabInstance(Box::new(apply_instance(world, plan, spawned)?))),
+        Some(PrefabReplay::Instance(plan)) => {
+            let applied = InverseOp::RestorePrefabInstance(Box::new(apply_instance(world, plan, spawned)?));
+            track_particle_changes(world, effects, &applied);
+            inverse.push(applied);
+        }
         Some(PrefabReplay::Overrides(updates)) => {
             if let Some((entity, _)) = updates.iter().find(|(entity, _)| world.get::<PrefabInstanceNode>(*entity).is_none()) {
                 return Err(TxError::InvalidPrefabRoot(entity.to_bits()));
@@ -624,7 +644,10 @@ pub(super) fn replay(
             inverse.push(apply_native(world, op, spawned, effects)?);
             for (entity, fields) in updates { inverse.push(set_overrides(world, *entity, fields.clone())?); }
         }
-        None => inverse.push(apply_native(world, op, spawned, effects)?),
+        None => inverse.push(match op {
+            SceneOp::CreateSpriteIkTarget2D { host_bits, solver_id, name, local } => super::sprite_ik_transaction::create_target(world, *host_bits, *solver_id, name, *local, spawned_record_ids.get(spawned.len()).copied().flatten(), spawned)?,
+            _ => apply_native(world, op, spawned, effects)?,
+        }),
     }
     Ok(())
 }

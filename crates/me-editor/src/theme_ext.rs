@@ -140,6 +140,7 @@ pub enum CompKind {
     AudioListener,
     Timeline,
     Animator,
+    NavAgent3D,
 }
 
 impl CompKind {
@@ -162,6 +163,7 @@ impl CompKind {
             Self::AudioListener => "Audio Listener",
             Self::Timeline => "Timeline Player",
             Self::Animator => "Animator Controller",
+            Self::NavAgent3D => "NavMesh Agent 3D",
         }
     }
 }
@@ -258,6 +260,7 @@ pub enum OpenMenu {
     ProjectTypeFilter,
     Shading,
     GameAspect,
+    LocalePreview,
     CanvasPicker,
     Skin3dPicker,
     AnchorPreset,
@@ -282,9 +285,11 @@ pub enum ColorTarget {
     FogColor,
     Canvas(crate::canvas_color::CanvasColor),
     GraphicEffect(crate::inspector_graphic_effects::Kind),
+    ImageGradient(crate::inspector_image_fill::gradient::Endpoint),
     Timeline2dRgb,
     ScriptField { slot_id: u32, field_name: String },
     Trail(crate::inspector_panel::trail::Field),
+    LineRenderer2D,
     ParticleStart,
     ParticleGradient,
     RuleTileTint,
@@ -304,8 +309,10 @@ pub enum ActiveModal {
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum SettingsCategory {
+    InputActions,
     AudioMixer,
     TextFonts,
+    Localization,
     #[default]
     QualityUrp,
     Physics,
@@ -392,6 +399,7 @@ pub enum AssetFavorite {
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum AssetTypeFilter {
     Fonts,
+    Localization,
     #[default]
     All,
     Models,
@@ -415,6 +423,7 @@ impl AssetTypeFilter {
             Self::Scripts => "Scripts",
             Self::Audio => "Audio",
             Self::Fonts => "Fonts",
+            Self::Localization => "Localization",
         }
     }
 }

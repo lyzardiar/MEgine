@@ -38,6 +38,22 @@ pub(super) fn install(player: &Rc<RefCell<Runner>>) -> Result<(), JsValue> {
     define(window.as_ref(), CAPTURE_PNG, &png.into_js_value())?;
     define(window.as_ref(), ADVANCE, &advance.into_js_value())?;
     define(window.as_ref(), FIRST_FRAME, &freeze(&js(&player.borrow().report["canvas_font_first_frame"])))?;
+    if player.borrow().options.physics_read_replay {
+        let weak = Rc::downgrade(player);
+        let mut ran = false;
+        let replay = Closure::<dyn FnMut() -> Result<JsValue, JsValue>>::new(move || {
+            let player = weak.upgrade().ok_or_else(not_running)?;
+            let mut player = player.try_borrow_mut().map_err(|_| JsValue::from_str("Player is rendering"))?;
+            if player.stopped || player.busy || std::mem::replace(&mut ran, true) {
+                return Err(JsValue::from_str("Physics read replay requires an idle, fresh player"));
+            }
+            let report = me_scene::physics_read_2d_replay::run(&mut player.frame.app, "browser-web-player", |app, fixed| {
+                if fixed { app.tick_fixed_once(); } else { app.tick(0.0); }
+            });
+            Ok(freeze(&js(&report)))
+        });
+        define(window.as_ref(), "__MENGINE_PHYSICS_READ_2D_REPLAY__", &replay.into_js_value())?;
+    }
     if player.borrow().options.frames.is_none() { schedule(player)?; }
     Ok(())
 }
@@ -121,6 +137,7 @@ pub(super) fn on_gpu_event(issues: &Arc<Mutex<gpu::DeviceIssues>>) {
 
 fn fail(player: &mut Runner, problem: BootFailure) -> JsValue {
     player.stopped = true;
+    player.frame.stop();
     player.sync_report();
     player.report["status"] = json!("Failed");
     player.report["boot_stage"] = json!("running");
@@ -151,11 +168,10 @@ pub(super) struct PointerQueue {
 }
 
 impl PointerQueue {
-    pub fn drain_into(&mut self, world: &mut me_ecs::World, size: [u32; 2], css: [u32; 2]) {
-        let scale = [size[0] as f32 / css[0] as f32, size[1] as f32 / css[1] as f32];
+    pub fn drain_into(&mut self, world: &mut me_ecs::World, size: [u32; 2]) {
         world.resource_scope(|world, mut canvas: me_ecs::Mut<CanvasRuntime>| {
             for mut sample in self.samples.drain(..) {
-                sample.position = sample.position.map(|point| [point[0] * scale[0], point[1] * scale[1]]);
+                sample.position = sample.position.map(|point| [point[0] * size[0] as f32, point[1] * size[1] as f32]);
                 canvas.route_pointer(world, sample);
             }
         });
@@ -172,7 +188,13 @@ fn install_pointer_queue(player: &Rc<RefCell<Runner>>, canvas: &HtmlCanvasElemen
             let Some(player) = player.upgrade() else { return; };
             let Ok(mut player) = player.try_borrow_mut() else { return; };
             if matches!(action, PointerAction::Press(_)) { let _ = receiver.set_pointer_capture(event.pointer_id()); }
-            let position = Some([event.offset_x() as f32, event.offset_y() as f32]);
+            let rect = receiver.get_bounding_client_rect();
+            let position = (|| {
+                if rect.width() <= 0.0 || rect.height() <= 0.0 { return None; }
+                let client = |key: &str| Reflect::get(event.as_ref(), &key.into()).ok()?.as_f64();
+                let point = [(client("clientX")? - rect.x()) / rect.width(), (client("clientY")? - rect.y()) / rect.height()].map(|axis| axis as f32);
+                point.into_iter().all(f32::is_finite).then_some(point)
+            })();
             let pointer_id = if event.pointer_type() == "mouse" { MOUSE_POINTER_ID } else { event.pointer_id().unsigned_abs() as u64 + 1 };
             let time = player.input.next;
             player.input.next = time.wrapping_add(1);

@@ -27,7 +27,11 @@ struct ArtifactDir(PathBuf);
 
 impl ArtifactDir {
     fn new(case: &str) -> Self {
-        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tmp/docs-artifacts/subtask-a8117f50")
+        Self::for_task("subtask-a8117f50", case)
+    }
+
+    fn for_task(task: &str, case: &str) -> Self {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tmp/docs-artifacts").join(task)
             .join(format!("{case}-{}", std::process::id()));
         std::fs::create_dir_all(&path).unwrap();
         Self(path)
@@ -140,6 +144,7 @@ fn particle_frozen_v17_and_v18_keep_their_original_layouts() {
         assert_eq!(particle.duration, 1.25);
         assert_eq!(particle.light_mode, ParticleLightMode2D::Lit);
         assert_eq!((&*particle.sprite_path, particle.sprite_slice_id), ("assets/Frame.png", 5));
+        assert_eq!(particle.ring_buffer, me_vfx::ParticleRingBuffer2D::Disabled);
         assert!(particle.flipbook.is_default());
     }
 }
@@ -479,4 +484,138 @@ fn particle_collision_frozen_mscene30_keeps_legacy_defaults_and_geometry() {
     let reencoded = super::binary::encode_scene_bin(&scene).unwrap();
     assert!(reencoded.starts_with(super::binary::SCENE_BIN_MAGIC));
     assert_eq!(super::binary::decode_scene_bin(&reencoded).unwrap(), scene);
+}
+#[test]
+fn prb_09_older_archives_and_missing_ron_replay_disabled() {
+    use me_base::Mat4;
+    use me_vfx::{EmitterInput2D, ParticleEmitResult2D, ParticleRingBuffer2D, ParticleSimulation2D};
+
+    let old_ron = decode_scene_ron(PARTICLE_RON).unwrap();
+    let old_prefab: PrefabAsset = ron::from_str(PARTICLE_RON).unwrap();
+    let particle = |scene: SceneAsset| scene.entities.into_iter().find_map(|row| row.particle_system_2d).unwrap();
+    let legacy = particle(old_ron);
+    let old_latest = include_bytes!("../../tests/fixtures/particle-ring-buffer-v69.bin");
+    assert!(old_latest.starts_with(b"MSCENE69"));
+    let old_latest = decode_scene_bin(old_latest).unwrap();
+    let noise_ron = include_str!("../../../../assets/particles-2d-noise/assets/scenes/Noise.mscene.ron");
+    assert_eq!(old_latest, decode_scene_ron(noise_ron).unwrap());
+    let v69 = particle(old_latest);
+    let v17 = particle(decode_scene_bin(include_bytes!("../../tests/fixtures/particle-v17.bin")).unwrap());
+    let prefab = old_prefab.entities.into_iter().find_map(|row| row.particle_system_2d).unwrap();
+    let explicit = particle(decode_scene_ron(&PARTICLE_RON.replace("max_particles: 3,", "max_particles: 3, ring_buffer: Disabled,")).unwrap());
+    let expected: [&[(u64, u64)]; 8] = [&[], &[(0, 0)], &[(0, 1), (1, 0)], &[(0, 2), (1, 1)],
+        &[(0, 3), (1, 2)], &[(1, 3)], &[(3, 0)], &[(3, 1), (4, 0)]];
+    for mut config in [legacy, prefab, v69, v17, explicit] {
+        assert_eq!(config.ring_buffer, ParticleRingBuffer2D::Disabled);
+        // Keep the archived mode and provide identical PRB author inputs to every source.
+        config = SerializedParticleSystem2D {
+            ring_buffer: config.ring_buffer, seed: ParticleSeed::Fixed(7), max_particles: 2,
+            rate_per_second: 0.0, lifetime: [0.5; 2], start_speed: [0.0; 2], ..Default::default()
+        };
+        let mut simulation = ParticleSimulation2D::new(0.125).unwrap();
+        simulation.sync_inputs([EmitterInput2D { key: 19, hierarchy_order: 0, hierarchy_active: true,
+            config: &config, world_transform: Mat4::IDENTITY }]);
+        simulation.capture_ring_buffer_trace(true);
+        for (frame, count) in [0, 1, 1, 1, 0, 0, 1, 3].into_iter().enumerate() {
+            if count != 0 { assert_eq!(simulation.queue_emit(19, count), ParticleEmitResult2D::Queued); }
+            if frame != 0 { simulation.step(); }
+            let trace = simulation.ring_buffer_trace(19).unwrap();
+            let state: Vec<_> = trace.particles.iter().map(|sample| {
+                assert!(sample.visible && !sample.frozen);
+                (sample.ordinal, sample.age)
+            }).collect();
+            assert_eq!(state, expected[frame], "F{frame}");
+        }
+        let stats = simulation.stats(19).unwrap();
+        assert_eq!((stats.requested, stats.spawned, stats.dropped_capacity, stats.expired, stats.replaced, stats.evicted_resize, stats.alive),
+            (7, 4, 3, 2, 0, 0, 2));
+    }
+}
+
+#[test]
+fn prb_09_ring_modes_roundtrip_and_materialize_prefab_for_cook() {
+    use crate::{PrefabSourceRef, PrefabSourceRegistry, instantiate_linked_prefab, materialize_scene_prefabs};
+    use crate::prefab_diff::PrefabFieldValue;
+    use crate::prefab_variant::{PrefabVariantDocument, PrefabVariantField, PrefabVariantOp, PrefabVariantPatch};
+    use me_base::Mat4;
+    use me_vfx::{EmitterInput2D, ParticleEmitResult2D, ParticleRingBuffer2D::*, ParticleSimulation2D};
+
+    let dir = ArtifactDir::for_task("task_4d014f2d", "prb-09-cook");
+    let mut scene = decode_scene_ron(PARTICLE_RON).unwrap();
+    let ring_mode = |scene: &SceneAsset| scene.entities[0].particle_system_2d.as_ref().unwrap().ring_buffer;
+    for mode in [Disabled, PauseUntilReplaced, LoopUntilReplaced { start: 0.25, end: 0.75 }] {
+        scene.entities[0].particle_system_2d.as_mut().unwrap().ring_buffer = mode;
+        let ron = ron::to_string(&scene).unwrap();
+        assert_eq!(ron.contains("ring_buffer"), !mode.is_disabled());
+        assert_eq!(ring_mode(&decode_scene_ron(&ron).unwrap()), mode);
+        let archive = encode_scene_bin(&scene).unwrap();
+        assert_eq!(&archive[..8], SCENE_BIN_MAGIC);
+        let reloaded = decode_scene_bin(&archive).unwrap();
+        assert_eq!(ring_mode(&reloaded), mode);
+        let config = reloaded.entities[0].particle_system_2d.as_ref().unwrap();
+        let mut simulation = ParticleSimulation2D::new(0.125).unwrap();
+        simulation.sync_inputs([EmitterInput2D { key: 19, hierarchy_order: 0, hierarchy_active: true,
+            config, world_transform: Mat4::IDENTITY }]);
+        assert_eq!(simulation.stats(19).unwrap().alive, 0);
+        assert_eq!(simulation.queue_emit(19, 1), ParticleEmitResult2D::Queued);
+        simulation.step();
+        assert_eq!(simulation.alive_ordinals(19).unwrap()[0], 0);
+    }
+
+    let base = PrefabAsset { schema_version: SCENE_SCHEMA_VERSION, name: "Emitter".into(), entities: scene.entities.clone() };
+    let base_asset = me_asset::create_prefab_asset(&dir.0, "assets/Emitter.prefab.ron", ron::to_string(&base).unwrap().as_bytes()).unwrap();
+    let override_mode = LoopUntilReplaced { start: 0.125, end: 0.875 };
+    let document = PrefabVariantDocument { schema_version: SCENE_SCHEMA_VERSION, name: "Derived".into(), base: PrefabSourceRef::from(&base_asset),
+        patches: vec![PrefabVariantPatch { source_entity_id: 19, fields: vec![PrefabVariantField {
+            key: "particle_system_2d.ring_buffer".into(), op: PrefabVariantOp::set(&PrefabFieldValue::new(&override_mode).unwrap()).unwrap(),
+        }] }] };
+    let variant = me_asset::create_prefab_asset(&dir.0, "assets/Derived.prefab.ron", document.to_ron().unwrap().as_bytes()).unwrap();
+    let effective = document.materialize(&base).unwrap();
+    let mut world = World::new();
+    instantiate_linked_prefab(&mut world, &effective.template, PrefabSourceRef::from(&variant), Vec3::ZERO).unwrap();
+    let mut scene = capture_scene_document(&mut world, "PRB Prefab Cook");
+    scene.entities[0].particle_system_2d.as_mut().unwrap().ring_buffer = Disabled;
+    let mut registry = PrefabSourceRegistry::scan(&dir.0).unwrap();
+    assert_eq!(materialize_scene_prefabs(&mut scene, &mut registry).unwrap().resolved_instances, 1);
+    let scene = decode_scene_bin(&encode_scene_bin(&scene).unwrap()).unwrap();
+    assert_eq!(ring_mode(&scene), override_mode);
+}
+
+#[test]
+fn prb_ue_09_invalid_ring_range_is_repairable_and_cook_rejects_it() {
+    let invalid = PARTICLE_RON.replace("max_particles: 3,", "max_particles: 3, ring_buffer: LoopUntilReplaced(start: 0.75, end: 0.25),");
+    let mut scene = decode_scene_ron(&invalid).unwrap();
+    assert!(matches!(encode_scene_bin(&scene), Err(SceneFormatError::InvalidParticleSettings { source, .. }) if source.field == "ring_buffer"));
+    scene.entities[0].particle_system_2d.as_mut().unwrap().ring_buffer = me_vfx::ParticleRingBuffer2D::LoopUntilReplaced { start: 0.0, end: 1.0 };
+    let archive = encode_scene_bin(&scene).unwrap();
+    assert_eq!(decode_scene_bin(&archive).unwrap(), scene);
+}
+
+#[test]
+fn prewarm_old_scene_and_prefab_defaults_and_new_roundtrip() {
+    let mut scene = decode_scene_ron(PARTICLE_RON).unwrap();
+    assert!(!scene.entities[0].particle_system_2d.as_ref().unwrap().prewarm);
+    let old = decode_scene_bin(include_bytes!("../../tests/fixtures/particle-ring-buffer-v69.bin")).unwrap();
+    assert!(old.entities.iter().any(|row| row.particle_system_2d.is_some()));
+    assert!(old.entities.iter().filter_map(|row| row.particle_system_2d.as_ref()).all(|value| !value.prewarm));
+    scene.entities[0].particle_system_2d = Some(SerializedParticleSystem2D { prewarm: true, looping: false, ..Default::default() });
+    let bin = encode_scene_bin(&scene).unwrap();
+    assert!(bin.starts_with(b"MSCENE72"));
+    assert_eq!(decode_scene_bin(&bin).unwrap(), scene);
+    assert_eq!(decode_scene_ron(&ron::to_string(&scene).unwrap()).unwrap(), scene);
+
+    let old_prefab = PARTICLE_RON.replace("schema_version: 14", "schema_version: 1");
+    let mut prefab: PrefabAsset = ron::from_str(&old_prefab).unwrap();
+    let source = prefab.entities[0].stable_id;
+    let cfg = scene.entities[0].particle_system_2d.as_ref().unwrap();
+    assert!(!prefab.entities[0].particle_system_2d.as_ref().unwrap().prewarm);
+    assert!(prefab.particle_overrides(source, cfg).unwrap().contains(&crate::PrefabParticleField::Prewarm));
+    let mut world = me_ecs::World::new();
+    let entity = world.spawn(cfg.clone()).id();
+    let mut log = crate::TransactionLog::default();
+    prefab.revert_particle_override(source, crate::PrefabParticleField::Prewarm, &mut world, entity, &mut log).unwrap();
+    assert!(!world.get::<SerializedParticleSystem2D>(entity).unwrap().prewarm);
+    assert!(prefab.apply_particle_override(source, crate::PrefabParticleField::Prewarm, cfg).unwrap());
+    let reopened: PrefabAsset = ron::from_str(&ron::to_string(&prefab).unwrap()).unwrap();
+    assert!(reopened.entities[0].particle_system_2d.as_ref().unwrap().prewarm);
 }

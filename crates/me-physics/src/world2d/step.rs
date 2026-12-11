@@ -1,10 +1,10 @@
 use super::{PhysicsStepEvents2D, PhysicsWorld2D, polygon::{PolygonGeometry, filter_boundary_contacts}};
-use crate::{Collider2D, PhysicsEvents2D, PhysicsSettings2D, RigidBody2D, TileColliderProvider2D, TilemapCollider2D,
-    composite2d_geometry::CompositeGeometry2D, events2d::EventCollector, one_way2d::OneWayHooks, transforms2d::{TransformFrame, hierarchy_transform}};
+use crate::{BodyKind, Collider2D, PhysicsEvents2D, PhysicsSettings2D, RigidBody2D, TileColliderProvider2D, TilemapCollider2D,
+    composite2d_geometry::CompositeGeometry2D, events2d::{ColliderPair, EventCollector, SolidEntityPair, pair_key, solid_entity_pair}, one_way2d::OneWayHooks, transforms2d::{TransformFrame, hierarchy_transform}};
 use me_app::Time;
 use me_ecs::{Entity, HierarchyOrder, LocalTransform, Or, With, World};
 use rapier2d::prelude::{ColliderHandle, ContactModificationContext, PairFilterContext, PhysicsHooks, SolverFlags};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 pub(super) fn particle_body_enabled(world: &World, entity: Entity) -> bool {
@@ -18,6 +18,7 @@ struct SnapshotSource {
     matrix: [u32; 16],
     local_scale: [u32; 3],
     collider: Option<Collider2D>,
+    dynamic_edge: bool,
     tilemap: Option<TilemapCollider2D>,
     chunks: Vec<([i32; 2], u64)>,
     layer: u8,
@@ -68,8 +69,10 @@ impl ParticleQuerySnapshot2D {
             let chunks = row.get::<crate::ComputedTileColliderChunks2D>().map_or_else(Vec::new, |geometry|
                 geometry.chunks.iter().map(|(key, chunk)| (*key, chunk.revision)).collect());
             let layer = row.get::<crate::SceneLayer>().map_or(0, |layer| layer.0);
+            let dynamic_edge = collider.is_some_and(|collider| matches!(collider.shape, super::ColliderShape2D::Edge { .. }))
+                && row.get::<RigidBody2D>().is_some_and(|body| body.kind == BodyKind::Dynamic);
             sources.push(SnapshotSource { entity, order, matrix: node.matrix.to_cols_array().map(f32::to_bits),
-                local_scale: local.scale.map(f32::to_bits), collider: collider.cloned(), tilemap, chunks, layer });
+                local_scale: local.scale.map(f32::to_bits), collider: collider.cloned(), dynamic_edge, tilemap, chunks, layer });
         }
         sources.sort_unstable_by_key(|source| (source.order, source.entity.to_bits()));
         (sources, disabled)
@@ -82,8 +85,10 @@ impl ParticleQuerySnapshot2D {
             let matrix = me_base::Mat4::from_cols_array(&source.matrix.map(f32::from_bits));
             let frame = TransformFrame::new(matrix, world.get::<LocalTransform>(source.entity).expect("captured collider transform"));
             physics.orders.insert(source.entity, source.order);
-            let polygon = physics.sync_polygon(source.entity, matrix, source.collider.as_ref(), false);
-            physics.sync_colliders(world, source.entity, frame, matrix, None, polygon, &mut events);
+            let polygon = physics.sync_polygon(source.entity, matrix, source.collider.as_ref(), false)
+                .map(|(polygon, offset)| (crate::colliders2d::Geometry::Polygon(polygon), offset));
+            let edge = physics.sync_edge(source.entity, matrix, source.collider.as_ref(), source.dynamic_edge, false);
+            physics.sync_colliders(world, source.entity, frame, matrix, None, polygon.or(edge), &mut events);
         }
         physics.refresh_queries();
         Self { physics, sources, disabled }
@@ -112,7 +117,7 @@ pub fn reset_physics_2d(world: &mut World, settings: PhysicsSettings2D) {
 }
 
 /// Register or refresh live bodies, collider bounds, and joints without advancing time or the solver.
-/// Call after startup scripts to seed the initial display poses. Runtime zero-step frames read
+/// Call before startup scripts to publish initial mass properties and after startup writes to seed display poses. Runtime zero-step frames read
 /// those committed poses without this synchronization. Explicit pose resets wait for a fixed step.
 pub fn sync_bodies_and_colliders_2d(world: &mut World) {
     synchronize_physics(world, None);
@@ -133,12 +138,23 @@ fn synchronize_physics(world: &mut World, dt: Option<f32>) {
         physics.push_transforms(frames, dt);
         if let Some(dt) = dt {
             physics.apply_area_forces(world, dt);
+            physics.apply_constant_forces(world, dt);
+            let saved_iterations = physics.sync_relative_joints(world, Some(dt));
+            physics.publish_joint_contacts(&mut events);
             physics.run_simulation(world, dt, &mut events);
+            for (handle, iterations) in saved_iterations {
+                physics.rigid_body_set[handle].set_additional_solver_iterations(iterations);
+            }
             physics.writeback(world);
             physics.fixed_steps += 1;
+            physics.publish_contacts(world);
         } else {
             physics.refresh_queries();
+            physics.sync_relative_joints(world, None);
+            physics.publish_joint_contacts(&mut events);
         }
+        physics.publish_point_velocities();
+        if dt.is_some() || physics.fixed_steps == 0 { physics.finish_relative_joint_reports(); }
         physics.record_display_samples(world, dt.is_some());
         events.sort(&physics.orders);
         if dt.is_some() {
@@ -149,6 +165,8 @@ fn synchronize_physics(world: &mut World, dt: Option<f32>) {
         }
         world.resource_mut::<PhysicsEvents2D>().append(events);
         physics.orders.retain(|entity, _| world.get_entity(*entity).is_ok());
+        physics.publish_collider_distances();
+        physics.publish_body_mass_properties();
     });
 }
 
@@ -163,14 +181,18 @@ impl PhysicsWorld2D {
     }
 
     fn run_simulation(&mut self, world: &World, dt: f32, events: &mut PhysicsEvents2D) {
+        self.commit_ignored_collisions(events);
         self.wake_one_way_pairs();
+        self.wake_surface_effector_pairs();
         if !self.rigid_body_set.is_empty() || !self.collider_set.is_empty() {
             self.integration_parameters.dt = dt;
             let intersections = self.overlaps.reclassify_sensors(&self.changed_sensors, &self.collider_to_entity, &self.orders, events);
             self.changed_sensors.clear();
             let collector = EventCollector::default();
             let hooks = SolverHooks { one_way: OneWayHooks { state: &self.one_way, owners: &self.collider_to_entity, dt },
-                polygons: &self.polygon_colliders, composites: &self.composite_colliders };
+                polygons: &self.polygon_colliders, composites: &self.composite_colliders, edges: &self.edge_colliders,
+                surface_effectors: &self.surface_effectors, relative_blocked: &self.relative_joints.blocked_contacts,
+                ignored: &self.ignored_collisions.handles };
             self.physics_pipeline.step(self.gravity, &self.integration_parameters, &mut self.island_manager, &mut self.broad_phase,
                 &mut self.narrow_phase, &mut self.rigid_body_set, &mut self.collider_set, &mut self.impulse_joint_set,
                 &mut self.multibody_joint_set, &mut self.soft_body_set, &mut self.ccd_solver, &hooks, &collector);
@@ -179,14 +201,18 @@ impl PhysicsWorld2D {
             if !self.joints.suppressed_overlaps.is_empty() {
                 collector.restore_contacts(&self.narrow_phase, &self.rigid_body_set, self.joints.suppressed_overlaps.drain(..));
             }
-            collector.reconcile_composite_contacts(&self.narrow_phase, &self.rigid_body_set, &self.composite_colliders, &self.overlaps);
+            collector.reconcile_boundary_contacts(&self.narrow_phase, &self.rigid_body_set,
+                self.composite_colliders.keys().chain(self.edge_colliders.keys()).copied(),
+                |handle| self.composite_colliders.contains_key(&handle) || self.edge_colliders.contains_key(&handle), &self.overlaps);
             let tilemap_handles = self.composite_member_tilemap_handles();
             let triggers = self.final_pose_trigger_pairs();
-            let final_state = |handle, sensor| self.polygon_colliders.contains_key(&handle) || self.composite_colliders.contains_key(&handle)
+            collector.discard_pairs(&self.ignored_collisions.handles);
+            let final_state = |handle, sensor| self.polygon_colliders.contains_key(&handle) || self.composite_colliders.contains_key(&handle) || self.edge_colliders.contains_key(&handle)
                 || (sensor && tilemap_handles.contains(&handle));
             self.overlaps.collect(collector, &self.collider_to_entity, final_state, triggers, &self.orders, events);
         }
         self.one_way.dirty_colliders.clear();
+        self.finish_surface_effector_step();
         for replacement in self.replaced_colliders.drain(..) {
             self.overlaps.remove_collider(replacement.handle, world, &self.orders, events);
         }
@@ -200,13 +226,33 @@ struct SolverHooks<'a> {
     one_way: OneWayHooks<'a>,
     polygons: &'a HashMap<ColliderHandle, Arc<PolygonGeometry>>,
     composites: &'a HashMap<ColliderHandle, CompositeGeometry2D>,
+    edges: &'a HashMap<ColliderHandle, Arc<super::edge::EdgeGeometry>>,
+    surface_effectors: &'a super::surface_effector::SurfaceEffectors,
+    relative_blocked: &'a HashSet<SolidEntityPair>,
+    ignored: &'a HashSet<ColliderPair>,
 }
 
 impl PhysicsHooks for SolverHooks<'_> {
-    fn filter_contact_pair(&self, context: &PairFilterContext) -> Option<SolverFlags> { self.one_way.filter_contact_pair(context) }
+    fn filter_contact_pair(&self, context: &PairFilterContext) -> Option<SolverFlags> {
+        // CCD also calls this hook for sensor sweeps.
+        if !self.filter_intersection_pair(context) { return None; }
+        let [a, b] = [context.collider1, context.collider2].map(|handle| self.one_way.owners.get(&handle));
+        if let (Some(a), Some(b)) = (a, b)
+            && !a.is_sensor && !b.is_sensor && self.relative_blocked.contains(&solid_entity_pair(a.entity, b.entity))
+        {
+            return None;
+        }
+        self.one_way.filter_contact_pair(context)
+    }
+
+    fn filter_intersection_pair(&self, context: &PairFilterContext) -> bool {
+        self.ignored.is_empty() || !self.ignored.contains(&pair_key(context.collider1, context.collider2))
+    }
 
     fn modify_solver_contacts(&self, context: &mut ContactModificationContext) {
         filter_boundary_contacts(self.polygons, self.composites, context);
+        super::edge::filter_edge_contacts(self.edges, context);
         self.one_way.modify_solver_contacts(context);
+        self.surface_effectors.modify_solver_contacts(self.one_way.owners, context);
     }
 }

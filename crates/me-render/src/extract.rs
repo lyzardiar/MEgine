@@ -381,6 +381,9 @@ pub struct ExtractedScene {
     pub sprite_mask_receivers: std::collections::HashMap<Entity, crate::SpriteMaskInteraction>,
     pub sprite_shapes_2d: Vec<crate::ExtractedSpriteShape2D>,
     pub trails_2d: Vec<crate::trail_2d::ExtractedTrail2D>,
+    pub lines_2d: Vec<crate::ExtractedLineRenderer2D>,
+    /// Bounded validation messages from the latest extraction.
+    pub line_diagnostics_2d: Vec<crate::LineRenderer2DDiagnostic>,
     pub sorting_groups_2d: crate::SortingGroups2D,
     pub particle_draws_2d: crate::particle_2d_frame::ParticleDrawFrame2D,
     pub particle_draws_3d: crate::particle_3d_frame::ParticleDrawFrame3D,
@@ -396,7 +399,7 @@ impl Default for ExtractedScene {
             camera: ExtractedCamera::default(), active_camera: None, uses_runtime_display: false, aspect: 0.0,
             debug_mode: DebugViewMode::default(), env: SceneEnvironment::default(), pipeline: RenderPipelineAsset::default(),
             dir_light: None, point_lights: Vec::new(), draws: Vec::new(), lod_groups: Default::default(), sprites: Vec::new(), sprite_masks: Vec::new(), sprite_mask_receivers: Default::default(),
-            sprite_shapes_2d: Vec::new(), trails_2d: Vec::new(), sorting_groups_2d: Default::default(),
+            sprite_shapes_2d: Vec::new(), trails_2d: Vec::new(), lines_2d: Vec::new(), line_diagnostics_2d: Vec::new(), sorting_groups_2d: Default::default(),
             particle_draws_2d: Default::default(), tilemaps: ExtractedTilemaps::default(), lighting_2d: ExtractedLighting2D::default(),
             particle_draws_3d: Default::default(),
             skin_matrices: vec![SkinMatrixGpu::IDENTITY],
@@ -435,9 +438,10 @@ pub struct SceneQueries<'w, 's> {
     hierarchy: SceneHierarchy<'w, 's>,
     shapes: crate::sprite_shape_pass::ShapeQuery<'w, 's>,
     trails: crate::trail_2d::TrailQuery<'w, 's>,
+    lines: crate::line_renderer_2d::LineQuery<'w, 's>,
     trail_runtime: Option<Res<'w, crate::TrailRuntime2D>>,
     sorting_groups: crate::sorting_group::SortingGroupQueries<'w, 's>,
-    cameras: Query<'w, 's, (Entity, &'static Camera3D, &'static WorldTransform, Option<&'static crate::CameraFollow2D>), Without<crate::VirtualCamera2D>>,
+    cameras: Query<'w, 's, (Entity, &'static Camera3D, &'static WorldTransform, Option<&'static crate::CameraFollow2D>), (Without<crate::VirtualCamera2D>, Without<crate::render_texture::CameraTargetTexture>)>,
     dir_lights: Query<'w, 's, (Entity, &'static DirectionalLight, &'static WorldTransform)>,
     point_lights: Query<'w, 's, (Entity, &'static PointLight, &'static WorldTransform)>,
     meshes: MeshQueries<'w, 's>,
@@ -474,7 +478,7 @@ pub fn extract_scene_system(mut out: ResMut<ExtractedScene>, pipe: Option<Res<Re
 }
 
 fn extract_scene(out: &mut ExtractedScene, queries: &mut SceneQueries, display: Option<&RuntimeDisplayTransforms>, rigs: Option<&SpriteRigAssets2D>) {
-    let SceneQueries { hierarchy, cameras, dir_lights, point_lights, meshes, sprites, masks, visuals, lighting, shapes, trails, trail_runtime, sorting_groups, .. } = queries;
+    let SceneQueries { hierarchy, cameras, dir_lights, point_lights, meshes, sprites, masks, visuals, lighting, shapes, trails, lines, trail_runtime, sorting_groups, .. } = queries;
     out.uses_runtime_display = display.is_some();
     let aspect = if out.aspect > 0.0 { out.aspect.max(0.05) } else { 16.0 / 9.0 };
     let active_camera = cameras.iter().find(|(entity, cam, ..)| cam.active && hierarchy.is_active(*entity));
@@ -556,6 +560,7 @@ fn extract_scene(out: &mut ExtractedScene, queries: &mut SceneQueries, display: 
     crate::sprite_mask::extract_masks(&mut out.sprite_masks, masks, hierarchy, display);
     crate::sprite_shape_pass::extract_shapes(&mut out.sprite_shapes_2d, shapes, hierarchy, display);
     crate::trail_2d::extract_trails(&mut out.trails_2d, trails, trail_runtime.as_deref(), hierarchy);
+    crate::line_renderer_2d::extract_lines(&mut out.lines_2d, &mut out.line_diagnostics_2d, lines, hierarchy, display);
     sorting_groups.extract(&mut out.sorting_groups_2d, hierarchy);
     let groups = &out.sorting_groups_2d;
     if !groups.is_empty() {

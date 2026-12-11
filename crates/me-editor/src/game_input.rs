@@ -1,6 +1,7 @@
 //! Game View pointer, wheel, keyboard and text input.
 
 mod text;
+pub(crate) use text::reverse_tab_fixed_steps_and_lifecycle_replay;
 
 use crate::controls_ctx::{find_named_rect, hover_name};
 use crate::state::{EditorState, FocusPanel};
@@ -131,6 +132,8 @@ pub(crate) struct GameInput {
     pub(crate) typed_samples: Vec<(Option<KeyCode>, std::ops::Range<usize>)>,
     pub(crate) held_keys: std::collections::HashSet<winit::keyboard::KeyCode>,
     pub(crate) frozen: bool,
+    // Shift state for a physically held Tab already admitted by Canvas navigation.
+    pub(crate) canvas_tab_shift: Option<bool>,
     pub(crate) hidden_mouse_releases: std::collections::HashSet<MouseButton>,
     sequence: u64,
     text: text::GameTextInput,
@@ -153,12 +156,25 @@ impl EditorState {
         self.sync_game_lifecycle(app);
         for (action, position, slot) in std::mem::take(&mut self.game_input.pointer) {
             if action == PointerAction::Cancel {
-                app.world.resource_scope(|world, mut canvas: me_ecs::Mut<CanvasRuntime>| canvas.focus_lost(world));
+                let window_lost = !self.game_input.window_accepts_input();
+                app.world.resource_scope(|world, mut canvas: me_ecs::Mut<CanvasRuntime>| {
+                    // Window focus loss owns the reason; other capture releases are host cancels.
+                    if window_lost { canvas.set_canvas_event_trigger_input_active(world, false); }
+                    let _ = canvas.handle_pointer(world, None, action);
+                    if !window_lost { canvas.set_canvas_event_trigger_input_active(world, false); }
+                });
                 *app.world.resource_mut::<GameInputState>() = GameInputState::default();
                 self.game_input.last_hit = None;
             } else if self.game_live() {
-                if matches!(action, PointerAction::Press(_) | PointerAction::Release(_)) && !self.game_input.actions.pending_keys.is_empty() {
+                let escape_pending = self.game_input.key_presses.contains(&KeyCode::Escape);
+                if escape_pending || matches!(action, PointerAction::Press(_) | PointerAction::Release(_)) && !self.game_input.actions.pending_keys.is_empty() {
                     self.publish_game_input(app, 0.0, self.game_captured(), None, |_, _, _, _| {});
+                }
+                if !self.game_captured() && let PointerAction::Press(button) | PointerAction::Release(button) = action {
+                    // A queued edge can outlive capture when the preceding Escape exits Game.
+                    let event = me_ui_bridge::canvas_replay::CanvasEvent::MouseButton(button, matches!(action, PointerAction::Press(_)));
+                    self.game_input.actions.event(&mut app.world, event, true, |_, _| Default::default());
+                    continue;
                 }
                 let Some(event) = self.route_game_action_pointer(app, slot, position, action) else { continue };
                 observe(&app.world, &event);
@@ -220,6 +236,7 @@ impl EditorState {
         crate::physics_2d::report_diagnostics(self, app);
         crate::inspector_components::physics_3d::report_diagnostics(self, app);
         crate::polygon_vertices::reconcile(self, app);
+        crate::inspector_panel::line_renderer_2d::scene::reconcile(self, app);
     }
 
     pub(crate) fn remember_game_view(&mut self, viewport: CanvasViewport) -> bool {
@@ -237,7 +254,11 @@ impl EditorState {
                 self.release_game_input();
                 self.flush_game_pointer(app);
             } else {
-                app.world.resource_scope(|world, mut canvas: me_ecs::Mut<CanvasRuntime>| canvas.focus_lost(world));
+                // The invalid layout already clears live focus and cancels its view. Preserve Play's
+                // pending default focus when no valid Game frame has committed yet.
+                if !self.is_playing {
+                    app.world.resource_scope(|world, mut canvas: me_ecs::Mut<CanvasRuntime>| canvas.focus_lost(world));
+                }
                 self.game_input.last_hit = None;
             }
             self.refresh_canvas_reference(app);
@@ -245,15 +266,20 @@ impl EditorState {
         self.log_canvas_diagnostics(app);
     }
 
+    pub(crate) fn prepare_startup_game_layout(&self, app: &mut App) {
+        if let Some(slot) = app.world.get_resource::<GameContentSlot>().and_then(|slot| slot.0) {
+            sync_game_view(app, self, slot);
+        } else {
+            me_script::ScriptCanvasLayoutSource::invalidate(&mut app.world);
+        }
+    }
+
     pub(crate) fn build_live_viewport_tree(&mut self, app: &mut App, size: [u32; 2], mut collect: impl FnMut(&UiTree) -> PaintOutput) -> (UiTree, PaintOutput) {
         let [width, height] = size.map(|axis| axis as f32);
+        crate::localization_preview::sync(self, &mut app.world);
         self.refresh_canvas_reference(app);
         self.log_canvas_diagnostics(app);
-        crate::inspector_virtual_camera_2d::sync_preview_focus(app, self);
-        let mut tree = crate::workspace::build_live_editor_ui_tree(app, self, width, height);
-        if crate::inspector_skin2d::scroll_to_issue(&tree, self) || crate::inspector_virtual_camera_2d::reveal_focus(&tree, self) {
-            tree = crate::workspace::build_live_editor_ui_tree(app, self, width, height);
-        }
+        let mut tree = crate::workspace::layout_inspector_focus(app, self, |app, state| crate::workspace::build_live_editor_ui_tree(app, state, width, height));
         let mut paint = collect(&tree);
         let slot = paint.viewports.iter().find(|slot| slot.view_id == 2).map(|slot| slot.rect);
         let prior = app.world.resource::<CanvasRuntime>().frame().view().map(|view| view.viewport);
@@ -301,6 +327,7 @@ impl EditorState {
     }
 
     fn observe_game_pointer(&mut self, app: &mut App, slot: UiRect, event: &CanvasPointerEvent) {
+        me_ui_bridge::canvas_virtual_list_replay::record_cancel(&mut app.world, event);
         me_ui_bridge::canvas_text_overflow_report::TextOverflowEventTrace::record(&mut app.world, &event, false);
         me_ui_bridge::canvas_a11y::replay::scrollbar::ScrollbarReplayTrace::record(&mut app.world, &event, false);
         self.game_input.last_hit = event.hit.map(|hit| hit.entity);
@@ -326,6 +353,7 @@ impl EditorState {
         }
         self.log_content_fit_diagnostics(content_fit);
         for event in cancels {
+            me_ui_bridge::canvas_virtual_list_replay::record_cancel(&mut app.world, &event);
             me_ui_bridge::canvas_text_overflow_report::TextOverflowEventTrace::record(&mut app.world, &event, true);
             me_ui_bridge::canvas_a11y::replay::scrollbar::ScrollbarReplayTrace::record(&mut app.world, &event, true);
             if let Some(cancel) = &event.link_cancel { self.log("INFO", me_ui_bridge::canvas_replay_trace::CanvasTrace::link_cancel_line(&app.world, cancel)); }
@@ -351,6 +379,7 @@ impl EditorState {
 
     pub(crate) fn release_game_input(&mut self) {
         self.game_input.captured = false;
+        self.game_input.canvas_tab_shift = None;
         self.game_input.platform = InputState::default();
         self.game_input.clear_pending_text();
         self.game_input.key_presses.clear();
@@ -362,8 +391,30 @@ impl EditorState {
         self.game_input.pointer.push((PointerAction::Cancel, None, UiRect::default()));
     }
 
+    pub(crate) fn game_stop_press(&self, tree: &UiTree, cursor: [f32; 2], button: winit::event::MouseButton, edge: winit::event::ElementState) -> bool {
+        // Let the toolbar stop Play before the host dispatches capture cancellation.
+        self.is_playing && edge.is_pressed() && button == winit::event::MouseButton::Left
+            && matches!(hover_name(tree, cursor[0], cursor[1]).as_str(), "PlayButton" | "StopButton")
+    }
+
+    pub(crate) fn stop_game_input(&mut self, app: &mut App) {
+        self.release_game_input();
+        self.game_input.pointer.clear();
+        self.game_input.last_hit = None;
+        *app.world.resource_mut::<GameInputState>() = GameInputState::default();
+        // Discard the Play interaction state and queued cancels before snapshot restore.
+        let mut canvas = app.world.resource_mut::<CanvasRuntime>();
+        canvas.reset_interaction();
+        canvas.take_pointer_cancels();
+    }
+
     pub(crate) fn game_pointer(&mut self, tree: &UiTree, cursor: [f32; 2], action: PointerAction) -> bool {
         let inside = game_view_hit(tree, cursor);
+        let slot = find_named_rect(tree, "game_view").and_then(physical_game_slot);
+        self.queue_game_pointer(slot, inside, cursor, action)
+    }
+
+    pub(crate) fn queue_game_pointer(&mut self, slot: Option<UiRect>, inside: bool, cursor: [f32; 2], action: PointerAction) -> bool {
         if !self.game_live() || !self.game_input.window_accepts_input() { return false; }
         if inside && action == PointerAction::Press(MouseButton::Left) {
             self.game_input.captured = true;
@@ -371,7 +422,7 @@ impl EditorState {
         }
         let captured = self.game_captured();
         if !captured && (action != PointerAction::Move || !inside && self.game_input.last_hit.is_none()) { return false; }
-        let Some(slot) = find_named_rect(tree, "game_view").and_then(physical_game_slot) else {
+        let Some(slot) = slot else {
             self.release_game_input();
             return false;
         };
@@ -451,6 +502,9 @@ impl crate::NativeEditorRunner {
                 if self.editor_state.focused_input == crate::state::FocusedInput::CameraStackSearch {
                     return crate::workspace::find_rect(tree, crate::inspector_camera_stack_2d::SEARCH).map(|r| [r.x, r.y, r.width, r.height]);
                 }
+                if crate::render_texture_actions::is_open(&self.editor_state) {
+                    return crate::workspace::find_rect(tree, crate::render_texture_actions::SEARCH).map(|r| [r.x, r.y, r.width, r.height]);
+                }
                 if crate::inspector_camera_follow_2d::picker::is_open(&self.editor_state) {
                     return crate::workspace::find_rect(tree, crate::inspector_camera_follow_2d::picker::SEARCH).map(|r| [r.x, r.y, r.width, r.height]);
                 }
@@ -507,7 +561,11 @@ pub(crate) fn sync_game_view(app: &mut App, state: &EditorState, slot: UiRect) -
         let target_size = if metrics.dpi_scale.is_finite() && metrics.dpi_scale > 0.0 {
             [slot.width, slot.height].map(|axis| if axis.is_finite() && axis >= 1.0 { axis.round() as u32 } else { 0 })
         } else { [0; 2] };
-        return (None, CanvasView::new(2, CanvasViewport { window_slot: slot, target_size, dpi_scale: metrics.dpi_scale }, None));
+        let view = CanvasView::new(2, CanvasViewport { window_slot: slot, target_size, dpi_scale: metrics.dpi_scale }, None);
+        if state.is_playing {
+            app.world.resource_scope(|world, mut canvas: me_ecs::Mut<CanvasRuntime>| canvas.prepare_script_view(world, view, None));
+        }
+        return (None, view);
     };
     let aspect = physical.width / physical.height;
     if let Some(mut viewport) = app.world.get_resource_mut::<me_render::CameraFollowViewport2D>() {
@@ -550,13 +608,20 @@ pub(crate) fn sync_game_view(app: &mut App, state: &EditorState, slot: UiRect) -
     }
     let [w, h] = viewport.target_size;
     CanvasScreenPresentation::report_diagnostics(&mut app.world, plan.as_deref());
-    app.world.insert_resource(GameScreenPlan(plan));
     let view = CanvasView::from_extracted(2, viewport, &scene, metrics.texture_limit);
+    if state.is_playing {
+        let script_plan = plan.as_ref().map(|screen| screen.canvas_plan());
+        app.world.resource_scope(|world, mut canvas: me_ecs::Mut<CanvasRuntime>| canvas.prepare_script_view(world, view, script_plan));
+    }
+    app.world.insert_resource(GameScreenPlan(plan));
     (valid_game_slot(viewport).map(|_| (scene, w, h)), view)
 }
 
 fn route_pointer_sample(world: &mut me_ecs::World, view: CanvasView, sample: CanvasPointerSample) -> CanvasPointerEvent {
     world.resource_scope(|world, mut canvas: me_ecs::Mut<CanvasRuntime>| {
+        if view.viewport.is_valid() && sample.position.is_some() && matches!(sample.action, PointerAction::Move | PointerAction::Press(MouseButton::Left)) {
+            canvas.set_canvas_event_trigger_input_active(world, true);
+        }
         layout_game_canvas(world, &mut canvas, view);
         canvas.route_pointer(world, sample)
     })

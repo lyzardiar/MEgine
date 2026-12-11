@@ -1990,6 +1990,7 @@ dependencies = [
  "intel_tex_2",
  "me-base",
  "me-jobs",
+ "me-nav",
  "me-platform",
  "me-project",
  "memmap2",
@@ -2066,6 +2067,7 @@ dependencies = [
  "ron",
  "serde",
  "serde_json",
+ "sha2",
  "tiny_http",
  "tracing",
  "tracing-subscriber",
@@ -2103,6 +2105,7 @@ dependencies = [
  "me-base",
  "me-ecs",
  "me-gpu",
+ "me-nav",
  "me-physics",
  "me-platform",
  "me-project",
@@ -2165,6 +2168,18 @@ version = "2.0.0-alpha.0"
 dependencies = [
  "bevy_tasks",
  "bumpalo",
+]
+
+[[package]]
+name = "me-nav"
+version = "2.0.0-alpha.0"
+dependencies = [
+ "blake3",
+ "me-base",
+ "rkyv",
+ "serde",
+ "thiserror 2.0.21",
+ "tracing",
 ]
 
 [[package]]
@@ -2286,6 +2301,7 @@ dependencies = [
  "me-base",
  "me-ecs",
  "me-gpu",
+ "me-nav",
  "me-platform",
  "me-vfx",
  "rkyv",
@@ -2308,6 +2324,7 @@ dependencies = [
  "me-audio",
  "me-base",
  "me-ecs",
+ "me-nav",
  "me-physics",
  "me-platform",
  "me-project",
@@ -2337,12 +2354,15 @@ dependencies = [
  "me-asset",
  "me-base",
  "me-ecs",
+ "me-nav",
  "me-platform",
  "me-project",
+ "me-vfx",
  "rkyv",
  "ron",
  "rquickjs",
  "rquickjs-sys",
+ "scoped-tls-hkt",
  "serde",
  "thiserror 2.0.21",
  "tracing",
@@ -2386,6 +2406,8 @@ dependencies = [
  "accesskit",
  "bevy_ecs",
  "blake3",
+ "image",
+ "js-sys",
  "me-agent",
  "me-app",
  "me-asset",
@@ -2404,6 +2426,7 @@ dependencies = [
  "serde_json",
  "thiserror 2.0.21",
  "tracing",
+ "wasm-bindgen",
  "web-time",
 ]
 
@@ -3828,6 +3851,12 @@ name = "scoped-tls"
 version = "1.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e1cf6437eb19a8f4a6cc0f7dca544973b0b78843adbfeb3683d1a94a0024a294"
+
+[[package]]
+name = "scoped-tls-hkt"
+version = "0.1.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e9603871ffe5df3ac39cb624790c296dbd47a400d202f56bf3e414045099524d"
 
 [[package]]
 name = "scopeguard"

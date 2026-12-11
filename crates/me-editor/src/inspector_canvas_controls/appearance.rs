@@ -15,10 +15,17 @@ pub(crate) fn badges(world: &World, e: Entity) -> Vec<(&'static str, [u32; 3])> 
     out
 }
 
+const BADGE_FONT_SIZE: f32 = 10.0;
+
+pub(crate) fn badge_width(text: &str) -> f32 {
+    kit::measure(text, BADGE_FONT_SIZE, FontKind::Mono) + 8.0
+}
+
 pub(crate) fn badge(tree: &mut UiTree, row: UiNodeId, id: &str, text: &str, colors: [u32; 3]) {
     let [fill_color, border_color, text_color] = colors.map(rgba);
-    let node = kit::text(tree, format!("{id}::Badge::{text}"), text, 10.0, text_color, FontKind::Mono, Some(kit::measure(text, 10.0, FontKind::Mono) + 8.0));
+    let node = kit::text(tree, format!("{id}::Badge::{text}"), text, BADGE_FONT_SIZE, text_color, FontKind::Mono, Some(badge_width(text)));
     tree.set_style(node, UiStyle { height: Some(15.0), fill_color, border_color, border_width: 1.0, corner_radius: 5.0,
+        flex_shrink: if matches!(text, "DRAG" | "DROP") { 0.0 } else { 1.0 },
         text_align: me_ui::TextAlign::Center, ..tree.get(node).unwrap().style });
     tree.add_child(row, node);
 }
@@ -28,6 +35,7 @@ pub(crate) struct ControlUi {
     pub(crate) sprite_mask: crate::inspector_sprite_mask::EditorUi,
     pub mask_drag_side: Option<usize>,
     pub(crate) mask_drag: std::cell::Cell<Option<crate::inspector_2d::inspector_ui_mask_actions::UiMaskCutoffDragSession>>,
+    pub(crate) drag_drop_alpha: std::cell::Cell<Option<crate::inspector_drag_drop_actions::AlphaDrag>>,
     pub(crate) mask_number_owner: std::cell::Cell<Option<Entity>>,
     pub(crate) mask_softness_drag: std::cell::RefCell<Option<actions::ScalarDrag>>,
     pub(crate) mask_flash: Option<(Entity, std::time::Instant)>,
@@ -93,12 +101,23 @@ pub(super) fn constraint_column(tree: &mut UiTree, row: UiNodeId, label: &str, w
 pub(crate) fn attach_tooltip(tree: &mut UiTree, root: UiNodeId, app: &App, state: &EditorState, [w, h]: [f32; 2]) -> bool {
     if state.open_menu != OpenMenu::None { return false; }
     let id = state.hovered.as_str();
-    let tip = if id == "Btn_SceneToggleMaskClip" {
+    let control_tip = |id| crate::inspector_raw_image::texture_tip(app, state, id)
+        .or_else(|| crate::inspector_event_trigger::hover_tip(&app.world, state, id).map(|tip| (id, tip)));
+    let focus_tip = control_tip(id).or_else(|| {
+        let focus = state.canvas_controls.focus.as_deref().filter(|_| state.focus_panel == crate::state::FocusPanel::Inspector)?;
+        control_tip(focus)
+    });
+    let (id, focus_tip) = focus_tip.map_or((id, None), |(id, tip)| (id, Some(tip)));
+    let tip = if let Some(tip) = focus_tip {
+        tip
+    } else if id == "Btn_SceneToggleMaskClip" {
         "Mask Clip · Toggle 25% overflow preview".into()
     } else if id == crate::viewport_tabs::canvas_image_mask_gizmos::TOGGLE {
         "Mask Aperture · Show pass-through and the Scene ray probe (Alt+M)".into()
     } else if id == crate::canvas_nav_actions::FLOW {
         "Nav Flow · Show Canvas navigation in Scene 2D".into()
+    } else if let Some(tip) = crate::inspector_virtual_list::hover_tip(&app.world, state, id) {
+        tip
     } else if let Some((bits, _)) = id.strip_prefix("EntityRow_").map(|row| row.split_once("::").unwrap_or((row, "")))
         && let Some(entity) = bits.parse::<u64>().ok().and_then(Entity::try_from_bits)
         && let Some(&mask) = app.world.get::<me_scene::UiMask>(entity)
@@ -126,14 +145,35 @@ pub(crate) fn attach_tooltip(tree: &mut UiTree, root: UiNodeId, app: &App, state
     let trigger = state.canvas_nav.drop_slot.filter(|_| state.hier_drag_entity.is_some()).unwrap_or(id);
     let anchor = trigger.starts_with("EntityRow_").then(|| crate::workspace::find_rect(tree, &format!("{trigger}::UiMaskBadge"))).flatten();
     let Some(anchor) = anchor.or_else(|| crate::workspace::find_rect(tree, trigger)) else { return false; };
-    let width = (kit::measure(&tip, 11.0, FontKind::Sans) + 14.0).clamp(20.0, (w - 8.0).max(20.0));
-    let scrollbar = trigger.starts_with("Slot_Scrollbar") || crate::inspector_canvas_sprite_swap::tab_control(trigger);
-    let tip = if scrollbar { crate::inspector_standard_controls::scrollbar::wrap(&tip, width - 14.0) } else { tip };
-    let height = if scrollbar { (tip.lines().count() as f32 * 16.0 + 6.0).max(22.0) } else { 22.0 };
+    let raw_image_tip = crate::inspector_raw_image::tab_control(trigger);
+    let inspector_tip = crate::inspector_event_trigger::is_control(trigger) || raw_image_tip;
+    let inspector = inspector_tip.then(|| crate::workspace::find_rect(tree, "InspectorBody")).flatten();
+    if inspector.is_some_and(|body| anchor.y + anchor.height <= body.y || anchor.y >= body.y + body.height) { return false; }
+    let sidebar = inspector.and_then(|body| {
+        let left = body.x - 8.0;
+        let right = w - body.x - body.width - 8.0;
+        let (width, on_left) = if left >= right { (left, true) } else { (right, false) };
+        (width >= 120.0).then_some((width, on_left, body))
+    });
+    let max_width = sidebar.map_or(w - 8.0, |(width, _, _)| width);
+    let width = (kit::measure(&tip, 11.0, FontKind::Sans) + if inspector_tip { 17.0 } else { 14.0 }).clamp(20.0, max_width.max(20.0));
+    let wrap = trigger.starts_with("Slot_Scrollbar") || crate::inspector_canvas_sprite_swap::tab_control(trigger) || inspector_tip;
+    let tip = if wrap && !raw_image_tip { crate::inspector_standard_controls::scrollbar::wrap(&tip, width - 14.0) } else { tip };
+    let height = if raw_image_tip { (kit::wrapped_text_height(&tip, 11.0, FontKind::Sans, width - 10.0).ceil() + 6.0).max(22.0) }
+        else if wrap { (tip.lines().count() as f32 * 16.0 + 6.0).max(22.0) } else { 22.0 };
     let x = anchor.x.clamp(4.0, (w - width - 4.0).max(4.0));
-    let y = if anchor.y + anchor.height + height + 4.0 < h { anchor.y + anchor.height + 3.0 } else { (anchor.y - height - 3.0).max(0.0) };
+    let (x, y) = if let Some((_, on_left, body)) = sidebar {
+        let x = if on_left { body.x - width - 4.0 } else { body.x + body.width + 4.0 };
+        (x, (anchor.y + (anchor.height - height) * 0.5).clamp(4.0, (h - height - 4.0).max(4.0)))
+    } else if let Some(body) = inspector {
+        let y = body.y - height - 4.0;
+        if y < 0.0 { return false; }
+        (x, y)
+    } else {
+        (x, if anchor.y + anchor.height + height + 4.0 < h { anchor.y + anchor.height + 3.0 } else { (anchor.y - height - 3.0).max(0.0) })
+    };
     let node = kit::text(tree, "CanvasControls::Tooltip", &tip, 11.0, pk::HI, FontKind::Sans, Some(width));
-    tree.set_style(node, UiStyle { absolute_pos: Some([x, y]), popup: true, height: Some(height), ellipsis: !scrollbar, padding: 5.0, fill_color: pk::INPUT,
+    tree.set_style(node, UiStyle { absolute_pos: Some([x, y]), popup: true, hit_test_transparent: inspector_tip, height: Some(height), ellipsis: !wrap, padding: 5.0, fill_color: pk::INPUT,
         border_color: pk::INPUT_BORDER, border_width: 1.0, corner_radius: 4.0, ..tree.get(node).unwrap().style });
     tree.add_child(root, node);
     true

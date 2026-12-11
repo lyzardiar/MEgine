@@ -222,6 +222,7 @@ pub struct PickMeshData {
     pub indices: Vec<u32>,
     pub bounds_min: Vec3,
     pub bounds_max: Vec3,
+    pub geometry_blake3: [u8; 32],
 }
 
 impl PickMeshData {
@@ -239,7 +240,8 @@ impl PickMeshData {
             mn = Vec3::splat(-0.5);
             mx = Vec3::splat(0.5);
         }
-        Self { positions, indices: mesh.indices.clone(), bounds_min: mn, bounds_max: mx }
+        let geometry_blake3 = me_asset::navmesh::mesh_geometry_blake3(&positions, &mesh.indices);
+        Self { positions, indices: mesh.indices.clone(), bounds_min: mn, bounds_max: mx, geometry_blake3 }
     }
 }
 
@@ -287,7 +289,7 @@ fn ray_aabb_t(ray: Ray3, mn: Vec3, mx: Vec3, max_t: f32) -> Option<f32> {
     Some(tmin)
 }
 
-fn ray_triangle_t(origin: Vec3, dir: Vec3, v0: Vec3, v1: Vec3, v2: Vec3, max_t: f32) -> Option<f32> {
+pub fn ray_triangle_t(origin: Vec3, dir: Vec3, v0: Vec3, v1: Vec3, v2: Vec3, max_t: f32) -> Option<f32> {
     let e1 = v1 - v0;
     let e2 = v2 - v0;
     let p = dir.cross(e2);
@@ -466,6 +468,7 @@ mod tests {
             .id();
         // Mesh vertices baked far from origin (-16, 0.5, 11) like ORCA Bistro Vespa
         let pm = PickMeshData {
+            geometry_blake3: [0; 32],
             positions: vec![
                 [-16.5, 0.0, 11.0],
                 [-15.5, 0.0, 11.0],

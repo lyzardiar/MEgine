@@ -25,18 +25,21 @@ CRATES_DIR = ROOT / "crates"
 
 SOFT_LINE_LIMIT = 600
 HARD_LINE_LIMIT = 1000
-FLIPBOOK_LINE_LIMITS = {
+FILE_LINE_LIMITS = {
+    "crates/me-editor/src/controls.rs": 999,
     "crates/me-editor/src/inspector_particle_2d_flipbook.rs": 380,
     "crates/me-editor/src/inspector_particle_2d_flipbook_actions.rs": 320,
     "crates/me-editor/src/particle_preview_ui.rs": 268,
     "crates/me-editor/src/headless_particles_2d_flipbook.rs": 450,
 }
 
-ECS_FORBIDDEN_CRATES = {"me-base", "me-jobs", "me-platform", "me-asset", "me-gpu", "me-ui", "me-project", "me-hub"}
+ECS_FORBIDDEN_CRATES = {"me-base", "me-nav", "me-jobs", "me-platform", "me-asset", "me-gpu", "me-ui", "me-project", "me-hub"}
 ECS_CRATES = {"me-ecs", "me-app"}
+NAV_ALLOWED_DEPS = {"me-base", "serde", "rkyv", "blake3", "thiserror", "tracing"}
 
 NO_SERDE_JSON_CRATES = {
     "me-base",
+    "me-nav",
     "me-jobs",
     "me-ecs",
     "me-app",
@@ -72,13 +75,14 @@ def discover_crates() -> dict[str, pathlib.Path]:
     return crates
 
 
-def parse_crate_deps(crate_dir: pathlib.Path) -> set[str]:
+def parse_crate_deps(crate_dir: pathlib.Path, include_dev: bool = False) -> set[str]:
     data = tomllib.loads((crate_dir / "Cargo.toml").read_text(encoding="utf-8"))
     deps: set[str] = set()
-    for section in ("dependencies", "build-dependencies"):
-        table = data.get(section, {})
-        if isinstance(table, dict):
-            deps.update(table.keys())
+    sections = ("dependencies", "build-dependencies", "dev-dependencies") if include_dev else ("dependencies", "build-dependencies")
+    for source in (data, *data.get("target", {}).values()):
+        for section in sections:
+            for alias, dep in source.get(section, {}).items():
+                deps.add(dep.get("package", alias) if isinstance(dep, dict) else alias)
     return deps
 
 
@@ -128,8 +132,10 @@ def main() -> int:
 
     dep_graph: dict[str, set[str]] = {}
     for name, path in crates.items():
-        deps = parse_crate_deps(path)
+        deps = parse_crate_deps(path, include_dev=name == "me-nav")
         dep_graph[name] = deps
+        if name == "me-nav" and (extra := deps - NAV_ALLOWED_DEPS):
+            errors.append(f"[nav-purity] `{name}` has dependencies outside the pure algorithm layer: {', '.join(sorted(extra))}")
         if name in NO_SERDE_JSON_CRATES and "serde_json" in deps:
             errors.append(f"[no-serde-json] `{name}` must not depend on `serde_json`")
 
@@ -149,11 +155,14 @@ def main() -> int:
         src_dir = path / "src"
         if not src_dir.exists():
             continue
-        for rs_file in sorted(src_dir.rglob("*.rs")):
+        rust_files = list(src_dir.rglob("*.rs"))
+        if name == "me-nav":
+            rust_files.extend((path / "tests").rglob("*.rs"))
+        for rs_file in sorted(rust_files):
             rel = rs_file.relative_to(ROOT).as_posix()
             text = rs_file.read_text(encoding="utf-8", errors="replace")
             line_count = text.count("\n") + (1 if text and not text.endswith("\n") else 0)
-            hard_limit = FLIPBOOK_LINE_LIMITS.get(rel, HARD_LINE_LIMIT)
+            hard_limit = 280 if name == "me-nav" else FILE_LINE_LIMITS.get(rel, HARD_LINE_LIMIT)
             if line_count > hard_limit:
                 errors.append(f"[file-size] `{rel}` has {line_count} lines (hard limit {hard_limit})")
             elif line_count > SOFT_LINE_LIMIT:

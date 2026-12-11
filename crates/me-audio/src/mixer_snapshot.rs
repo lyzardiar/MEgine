@@ -1,4 +1,4 @@
-use crate::{AudioEngine, AudioError, BusState, MixerGroupId, MixerSnapshotId, MOCK_SAMPLE_RATE, sanitize_gain};
+use crate::{AudioEngine, AudioError, BusState, MixerGroupId, MixerLowPassDef, MixerReverbDef, MixerSnapshotId, MOCK_SAMPLE_RATE, mixer_insert::InsertBoundary, mixer_low_pass::GroupLowPass, mixer_reverb::GroupReverb, sanitize_gain};
 use kira::{Frame, command::CommandReader, effect::{Effect, EffectBuilder}, info::Info};
 use me_project::audio_mixer::{AudioMixerAsset, MAX_MIXER_GROUPS};
 use std::sync::{Arc, Mutex, atomic::{AtomicBool, AtomicU64, Ordering::{Acquire, Relaxed, Release}}};
@@ -34,6 +34,8 @@ pub(crate) struct GroupCommand {
     pub snapshot_frames: u64,
     pub curve: MixerCurve,
     pub snapshot: bool,
+    pub low_pass: Option<(u64, MixerLowPassDef)>,
+    pub reverb: Option<(u64, MixerReverbDef)>,
 }
 
 pub(crate) type MixBatch = [GroupCommand; MAX_MIXER_GROUPS];
@@ -65,6 +67,8 @@ struct Fader {
     serial: u64,
     snapshot: bool,
     snapshot_time: Ramp,
+    low_pass: Option<(u64, MixerLowPassDef)>,
+    reverb: Option<(u64, MixerReverbDef)>,
 }
 
 impl Fader {
@@ -73,13 +77,15 @@ impl Fader {
             volume: Ramp::new(state.volume, state.volume, 0, MixerCurve::default()),
             gain: Ramp::new(state.effective_gain(), state.effective_gain(), 0, MixerCurve::default()),
             target_muted: state.muted, keep_gate_closed: state.muted, serial: 0, snapshot: false,
-            snapshot_time: Ramp::new(0.0, 0.0, 0, MixerCurve::default()),
+            snapshot_time: Ramp::new(0.0, 0.0, 0, MixerCurve::default()), low_pass: None, reverb: None,
         }
     }
 
     fn muted(self) -> bool { self.target_muted && (self.keep_gate_closed || self.gain.done()) }
 
     fn apply(&mut self, cmd: GroupCommand) {
+        self.low_pass = cmd.low_pass;
+        self.reverb = cmd.reverb;
         if cmd.serial == self.serial || cmd.serial == 0 { return; }
         self.serial = cmd.serial;
         let volume = cmd.volume.unwrap_or_else(|| self.volume.value());
@@ -100,6 +106,7 @@ pub(crate) struct RenderControl {
     pub clock: AtomicU64,
     meters: [AtomicU64; MAX_MIXER_GROUPS],
     applied: [AtomicU64; MAX_MIXER_GROUPS],
+    snapshot_progress: [AtomicU64; MAX_MIXER_GROUPS],
     snapshot_mask: AtomicU64,
     step_samples: AtomicU64,
     pause_epoch: AtomicU64,
@@ -109,6 +116,10 @@ pub(crate) struct RenderControl {
     latched_editor_mute: AtomicBool,
     pub solo_mask: AtomicU64,
     pub latched_solo: AtomicU64,
+    insert_scene: AtomicU64,
+    latched_insert_scene: AtomicU64,
+    insert_session: AtomicU64,
+    latched_insert_session: AtomicU64,
 }
 
 #[derive(Default)]
@@ -122,20 +133,31 @@ struct StepChunk {
 impl RenderControl {
     pub fn new(states: &[BusState; MAX_MIXER_GROUPS], editor_mute: bool) -> Arc<Self> {
         Arc::new(Self {
-            clock: AtomicU64::new(0), meters: states.map(|state| AtomicU64::new(Self::pack(state))),
+            clock: AtomicU64::new(0), meters: states.map(|state| AtomicU64::new(Self::pack(state, if state.muted { 0.0 } else { state.volume }))),
             applied: std::array::from_fn(|_| AtomicU64::new(0)),
+            snapshot_progress: std::array::from_fn(|_| AtomicU64::new(0)),
             snapshot_mask: AtomicU64::new(0), paused: AtomicBool::new(false),
             step_samples: AtomicU64::new(0), pause_epoch: AtomicU64::new(0), chunk: Default::default(),
             editor_mute: AtomicBool::new(editor_mute), latched_editor_mute: AtomicBool::new(editor_mute), solo_mask: AtomicU64::new(u64::MAX),
             latched_solo: AtomicU64::new(u64::MAX),
+            insert_scene: AtomicU64::new(0), latched_insert_scene: AtomicU64::new(0),
+            insert_session: AtomicU64::new(0), latched_insert_session: AtomicU64::new(0),
         })
     }
 
-    fn pack(state: BusState) -> u64 { u64::from(state.volume.to_bits()) | (u64::from(state.muted) << 32) }
+    fn pack(state: BusState, gain: f32) -> u64 {
+        // Gains are nonnegative, so the upper 31 bits carry the gain without its sign bit.
+        u64::from(state.volume.to_bits()) | (u64::from(state.muted) << 32) | (u64::from(gain.to_bits()) << 33)
+    }
 
     pub fn meter(&self, index: usize) -> BusState {
         let bits = self.meters[index].load(Acquire);
-        BusState { volume: f32::from_bits(bits as u32), muted: bits >> 32 != 0 }
+        BusState { volume: f32::from_bits(bits as u32), muted: bits & (1 << 32) != 0 }
+    }
+
+    pub fn gain(&self, index: usize) -> f32 { f32::from_bits((self.meters[index].load(Acquire) >> 33) as u32) }
+    pub fn snapshot_progress(&self, index: usize) -> f32 {
+        f32::from_bits(self.snapshot_progress[index].load(Acquire) as u32)
     }
 
     pub fn applied(&self, index: usize) -> u64 { self.applied[index].load(Acquire) }
@@ -152,6 +174,9 @@ impl RenderControl {
     }
 
     pub fn request_step(&self, samples: u64) { self.step_samples.fetch_add(samples, Release); }
+
+    pub fn clear_insert_history(&self) { self.insert_scene.fetch_add(1, Release); }
+    pub fn end_insert_session(&self) { self.insert_session.fetch_add(1, Release); }
 
     pub fn active_frames(&self, frames: usize, dt: f64) -> usize {
         let clock = self.clock.load(Relaxed);
@@ -174,7 +199,10 @@ impl RenderControl {
 
     fn publish(&self, index: usize, fader: Fader) {
         let state = BusState { volume: fader.volume.value(), muted: fader.muted() };
-        self.meters[index].store(Self::pack(state), Release);
+        self.meters[index].store(Self::pack(state, fader.gain.value()), Release);
+        let ramp = fader.snapshot_time;
+        let progress = if ramp.total == 0 { 1.0_f32 } else { (ramp.elapsed / ramp.total as f64) as f32 };
+        self.snapshot_progress[index].store(u64::from(progress.to_bits()), Release);
         self.applied[index].store(fader.serial, Release);
     }
 }
@@ -197,36 +225,64 @@ pub(crate) struct LinearGainEffect {
     pub index: Option<usize>,
     pub scene_gate: bool,
     pub reader: Option<CommandReader<MixBatch>>,
+    pub low_pass: Option<(MixerLowPassDef, u64)>,
+    pub reverb: Option<(MixerReverbDef, u64)>,
 }
 
 impl EffectBuilder for LinearGainEffect {
     type Handle = ();
-    fn build(self) -> (Box<dyn Effect>, ()) { (Box::new(self), ()) }
+    fn build(self) -> (Box<dyn Effect>, ()) { (Box::new(TrackEffect { gain: self, low_pass: None, reverb: None }), ()) }
 }
 
-impl Effect for LinearGainEffect {
+struct TrackEffect {
+    gain: LinearGainEffect,
+    low_pass: Option<GroupLowPass>,
+    reverb: Option<GroupReverb>,
+}
+
+impl Effect for TrackEffect {
+    fn init(&mut self, sample_rate: u32, _: usize) {
+        self.low_pass = self.gain.low_pass.map(|(target, serial)| GroupLowPass::new(target, serial, sample_rate));
+        self.reverb = self.gain.reverb.map(|(target, serial)| GroupReverb::new(target, serial, sample_rate));
+    }
+
+    fn on_change_sample_rate(&mut self, sample_rate: u32) {
+        if let Some(low_pass) = &mut self.low_pass { low_pass.change_sample_rate(sample_rate); }
+        if let Some(reverb) = &mut self.reverb { reverb.change_sample_rate(sample_rate); }
+    }
+
     fn on_start_processing(&mut self) {
-        let Some(reader) = &mut self.reader else { return; };
-        self.control.latched_editor_mute.store(self.control.editor_mute.load(Relaxed), Relaxed);
-        self.control.latched_solo.store(self.control.solo_mask.load(Relaxed), Relaxed);
+        let Self { gain, .. } = self;
+        let Some(reader) = &mut gain.reader else { return; };
+        let LinearGainEffect { control, render, .. } = gain;
+        control.latched_editor_mute.store(control.editor_mute.load(Relaxed), Relaxed);
+        control.latched_solo.store(control.solo_mask.load(Relaxed), Relaxed);
+        control.latched_insert_scene.store(control.insert_scene.load(Acquire), Relaxed);
+        control.latched_insert_session.store(control.insert_session.load(Acquire), Relaxed);
         if let Some(batch) = reader.read() {
             // Kira runs every effect serially on the owning renderer. Device
             // handoff retires the old renderer before the replacement advances.
-            let mut render = self.render.try_lock().expect("single audio renderer");
+            let mut render = render.try_lock().expect("single audio renderer");
             for (index, (fader, command)) in render.0.iter_mut().zip(batch).enumerate() {
                 fader.apply(command);
-                self.control.publish(index, *fader);
+                control.publish(index, *fader);
             }
-            self.control.snapshot_mask.store(render.transitioning(), Release);
+            control.snapshot_mask.store(render.transitioning(), Release);
         }
     }
 
     fn process(&mut self, frames: &mut [Frame], dt: f64, _: &Info) {
-        if let Some(index) = self.index {
-            let mut render = self.render.try_lock().expect("single audio renderer");
-            let advancing = self.control.active_frames(frames.len(), dt);
+        let LinearGainEffect { render, control, index, scene_gate, reader, .. } = &self.gain;
+        if let Some(index) = *index {
+            let mut render = render.try_lock().expect("single audio renderer");
+            let advancing = control.active_frames(frames.len(), dt);
             let step = dt * f64::from(MOCK_SAMPLE_RATE);
             let fader = &mut render.0[index];
+            if self.low_pass.is_some() || self.reverb.is_some() {
+                let boundary = InsertBoundary { scene: control.latched_insert_scene.load(Relaxed), solo: control.latched_solo.load(Relaxed), session: control.latched_insert_session.load(Relaxed) };
+                if let Some(low_pass) = &mut self.low_pass { low_pass.process(frames, advancing, boundary, fader.low_pass); }
+                if let Some(reverb) = &mut self.reverb { reverb.process(frames, advancing, boundary, fader.reverb); }
+            }
             for (offset, frame) in frames.iter_mut().enumerate() {
                 let gain = fader.gain.value();
                 if gain == 0.0 { *frame = Frame::ZERO; }
@@ -237,13 +293,13 @@ impl Effect for LinearGainEffect {
                 }
             }
             fader.snapshot_time.advance(step * advancing as f64);
-            self.control.publish(index, *fader);
-            if self.reader.is_some() {
-                self.control.clock.fetch_add(frames.len() as u64, Relaxed);
-                self.control.snapshot_mask.store(render.transitioning(), Release);
+            control.publish(index, *fader);
+            if reader.is_some() {
+                control.clock.fetch_add(frames.len() as u64, Relaxed);
+                control.snapshot_mask.store(render.transitioning(), Release);
             }
         }
-        if self.scene_gate && self.control.latched_editor_mute.load(Relaxed) { frames.fill(Frame::ZERO); }
+        if *scene_gate && control.latched_editor_mute.load(Relaxed) { frames.fill(Frame::ZERO); }
     }
 }
 
@@ -266,6 +322,16 @@ impl AudioEngine {
 
     pub fn is_snapshot_transitioning(&self) -> bool { self.mixer.transitioning() }
 
+    pub fn mixer_snapshot_transition(&self) -> Option<(&str, &str, f32, MixerCurve)> {
+        let from = self.mixer.snapshot_from.as_deref()?;
+        let (progress, curve) = self.mixer.snapshot_progress()?;
+        Some((from, self.active_mixer_snapshot().1, progress, curve))
+    }
+
+    pub fn mixer_group_target_volume(&self, id: MixerGroupId) -> Option<f32> { self.mixer.group_target(id).map(|state| state.volume) }
+
+    pub fn mixer_group_live_gain(&self, id: MixerGroupId) -> Option<f32> { self.mixer.group_live_gain(id) }
+
     fn snapshot_index(&self, key: &str) -> Option<usize> {
         let snapshots = &self.mixer.asset.snapshots;
         if matches!(key.len(), 32 | 36) && let Ok(guid) = key.parse::<me_base::AssetGuid>()
@@ -286,8 +352,10 @@ impl AudioEngine {
             if self.mixer_diagnostics.snapshots.insert(key.to_ascii_lowercase()) { tracing::warn!(snapshot = key, "unknown audio mixer snapshot"); }
             return Err(AudioError::SnapshotNotFound(key.into()));
         };
+        let frames = duration_frames(duration_seconds);
+        self.mixer.snapshot_from = (frames != 0).then(|| self.active_mixer_snapshot().1.to_owned());
         self.mixer.snapshot = index;
-        self.mixer.queue_snapshot(duration_frames(duration_seconds), curve);
+        self.mixer.queue_snapshot(frames, curve);
         Ok(())
     }
 }

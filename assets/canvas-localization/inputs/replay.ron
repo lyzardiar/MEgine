@@ -1,0 +1,52 @@
+(
+    steps: [
+        (
+            id: "LC-01", locales: [], expected_locale: "en-US", scroll_to_end: true, capture: Some("en-US"),
+            button_width: Some(149.0), quest_height: Some(150.0), scroll: Some((75.0, 75.0, 0.0)),
+            texts: {
+                "ConfirmLabel": "CONFIRM ORDER",
+                "Content": "Quest Hero: collect 120 gold coins from dark ruins and return to base camp before dawn.",
+                "BonusLabel": "Bonus: {bonus} GP", "MissingKeyLabel": "[!hud.missing_key]",
+                "ServerFallbackLabel": "SERVER ONLINE", "LiteralVersionLabel": "v2.0 LITERAL",
+            },
+        ),
+        (
+            id: "LC-02", locales: ["fr-FR"], expected_locale: "fr-FR",
+            button_width: Some(114.0), quest_height: Some(100.0), scroll: Some((25.0, 25.0, 0.0)),
+            texts: {
+                "ConfirmLabel": "CONFIRMER", "Content": "Quete Hero: ramassez 120 pieces et rentrez vite au camp.",
+                "BonusLabel": "Prime: {bonus} GP", "MissingKeyLabel": "[!hud.missing_key]",
+                "ServerFallbackLabel": "SERVER ONLINE", "LiteralVersionLabel": "v2.0 LITERAL",
+            },
+        ),
+        (
+            id: "LC-03", locales: ["zh-CN"], expected_locale: "zh-CN", capture: Some("zh-CN"),
+            button_width: Some(64.0), quest_height: Some(50.0), scroll: Some((0.0, 0.0, 1.0)),
+            texts: {
+                "ConfirmLabel": "确认", "Content": "任务 Hero 收集 120 金币", "BonusLabel": "奖励 {bonus} GP",
+                "MissingKeyLabel": "[!hud.missing_key]", "ServerFallbackLabel": "SERVER ONLINE", "LiteralVersionLabel": "v2.0 LITERAL",
+            },
+        ),
+        (
+            id: "LC-04", locales: [], expected_locale: "zh-CN",
+            params: [(entity: "BonusLabel", name: "bonus", value: Int(250)), (entity: "Content", name: "player", value: Text("A{gold}"))],
+            button_width: Some(64.0), quest_height: Some(50.0), scroll: Some((0.0, 0.0, 1.0)),
+            texts: {"BonusLabel": "奖励 250 GP", "Content": "任务 A{gold} 收集 120 金币", "LiteralVersionLabel": "v2.0 LITERAL"},
+        ),
+        (
+            id: "LC-05-chain", locales: ["zh-TW"], expected_locale: "zh-TW",
+            button_width: Some(64.0), quest_height: Some(50.0), scroll: Some((0.0, 0.0, 1.0)),
+            texts: {"ConfirmLabel": "确认", "BonusLabel": "奖励 250 GP", "ServerFallbackLabel": "SERVER ONLINE"},
+        ),
+        (
+            id: "LC-05-coalesce", locales: ["en-US", "fr-FR", "zh-CN", "en-US"], expected_locale: "en-US",
+            params: [(entity: "Content", name: "player", value: Text("Hero"))],
+            button_width: Some(149.0), quest_height: Some(150.0), scroll: Some((75.0, 0.0, 1.0)),
+            texts: {"ConfirmLabel": "CONFIRM ORDER", "BonusLabel": "Bonus: 250 GP", "LiteralVersionLabel": "v2.0 LITERAL"},
+        ),
+        (
+            id: "LC-06", locales: ["zh-CN"], expected_locale: "zh-CN", preserve_controls: true,
+            texts: {"EmptyInputPlaceholder": "请输入昵称", "DropdownValueEcho": ""},
+        ),
+    ],
+)

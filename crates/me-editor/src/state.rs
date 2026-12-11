@@ -63,7 +63,11 @@ pub struct DockDragPreview {
 #[path = "editor_audio.rs"]
 pub(crate) mod audio;
 
+#[path = "input_actions_editor.rs"]
+pub(crate) mod input_actions_editor;
+
 pub struct EditorState {
+    pub(crate) input_actions: input_actions_editor::EditorInputActions,
     pub(crate) audio: audio::input::AudioEditorState,
     pub(crate) mixer: crate::audio_mixer_actions::MixerEditor,
     pub(crate) mixer_scroll: f32,
@@ -74,6 +78,7 @@ pub struct EditorState {
     pub(crate) font_settings: crate::font_settings_ui::Settings,
     pub(crate) font_watcher: crate::font_watcher::Watcher,
     pub(crate) font_ui: crate::inspector_font_ui::FontUi,
+    pub(crate) localization_authoring: crate::localization_actions::Authoring,
     pub(crate) script_debug: crate::script_debug_ui::ScriptDebugUiState,
     pub(crate) script_reload: crate::script_hot_reload::ScriptReloadEditorState,
     pub(crate) script_ui: crate::inspector_panel::script_ui::ScriptUiState,
@@ -91,13 +96,17 @@ pub struct EditorState {
     pub(crate) scene_mask_clip: bool,
     pub(crate) particle_preview: crate::particle_preview::ParticlePreview,
     pub(crate) trail_inspector: crate::inspector_panel::trail::Inspector,
+    pub(crate) line_renderer_2d: crate::inspector_panel::line_renderer_2d::Inspector,
     pub(crate) particle_inspector: crate::inspector_particle_2d::Inspector,
     pub(crate) particle_3d_inspector: crate::inspector_particle_3d::Inspector,
     pub(crate) graphic_effects: crate::inspector_graphic_effects::Editor,
+    pub(crate) image_gradient_draft: Option<crate::inspector_image_fill::gradient::Draft>,
     pub(crate) canvas_controls: crate::inspector_canvas_controls::ControlUi,
     pub(crate) prefab_ui: crate::inspector_panel::prefab::PrefabUi,
     pub(crate) nested_prefab_asset: crate::inspector_panel::nested_asset::AssetWorkspace,
     pub(crate) prefab_drag: Option<crate::prefab_input::PrefabDrag>,
+    pub(crate) raw_image_draft: Option<crate::inspector_raw_image::Draft>,
+    pub(crate) raw_image_tint_draft: Option<(me_ecs::Entity, [f32; 4])>,
     pub(crate) canvas_tab_order: RefCell<(UiRect, Vec<(String, UiRect)>)>,
     pub context_dock_target: Option<(String, usize)>,
 
@@ -110,12 +119,18 @@ pub struct EditorState {
     pub snap_increment: f32,
     pub show_grid: bool,
     pub show_gizmos: bool,
+    pub ik2d_show_gizmos: bool,
+    pub(crate) ik2d_drag: Option<crate::scene_ik2d_overlay::IkSceneDragSession>,
+    pub(crate) ik2d_hover: Option<String>,
+    pub(crate) ik2d_expanded_chain: Option<(Entity, u32)>,
     pub scene_is_2d: bool,
+    pub(crate) nav: crate::nav_actions::State,
     pub scene_is_iso: bool,
     pub scene_cam_fov: f32,
     pub hovered_gizmo_axis: Option<GizmoAxis>,
     pub is_playing: bool,
     pub is_paused: bool,
+    pub(crate) particle_pause_2d: me_vfx::ParticlePause2D,
     pub play_step_count: u64,
     pub(crate) play_clock: Option<std::time::Instant>,
     pub time_scale: f32,
@@ -148,6 +163,7 @@ pub struct EditorState {
     pub(crate) canvas_nav: crate::canvas_nav_actions::CanvasNavView,
     pub(crate) canvas_pick_modifiers: [bool; 2],
     pub(crate) canvas_replace_draft: bool,
+    pub(crate) virtual_list_template_caret: usize,
     pub(crate) sprite_ui: crate::sprite_authoring_ui::State,
     pub(crate) sprite_import: Option<crate::sprite_importer::SpriteImportDraft>,
     pub(crate) skin2d: crate::inspector_skin2d::State,
@@ -156,6 +172,7 @@ pub struct EditorState {
     pub(crate) tile_normal_draft: Option<crate::sprite_importer::tile_normal::Draft>,
     pub(crate) sprite_normal_runtime: std::collections::HashMap<me_asset::SpriteKey, me_render::sprite_normal_assets::SpriteNormalStatus>,
     pub(crate) sprite_normal_status: std::cell::RefCell<crate::sprite_importer::normal_map::Catalog>,
+    pub(crate) render_texture: crate::render_texture_actions::Authoring,
     pub(crate) sprite_atlas: Option<crate::sprite_atlas_ui::AtlasDraft>,
     pub(crate) pending_sprite_leave: Option<crate::sprite_draft_leave::PendingLeave>,
     pub(crate) project_sprite_slice: u32,
@@ -326,6 +343,11 @@ impl Default for EditorState {
 }
 
 impl EditorState {
+    pub(crate) fn set_play_paused(&mut self, paused: bool) {
+        self.is_paused = paused;
+        self.particle_pause_2d.set(paused);
+    }
+
     pub(crate) fn for_project(root: PathBuf, assets_root: PathBuf) -> Self {
         let saved_dock = std::fs::read_to_string(root.join("Library/EditorLayouts/custom.ron"))
             .ok()
@@ -336,7 +358,7 @@ impl EditorState {
         };
         let mut s = Self {
             font_import: Default::default(), font_settings: Default::default(),
-            font_watcher: Default::default(), font_ui: Default::default(),
+            font_watcher: Default::default(), font_ui: Default::default(), localization_authoring: Default::default(),
             dock,
             show_activity_bar: false,
             dock_drag: None,
@@ -353,11 +375,15 @@ impl EditorState {
             particle_inspector: Default::default(),
             particle_3d_inspector: Default::default(),
             trail_inspector: Default::default(),
+            line_renderer_2d: Default::default(),
             graphic_effects: Default::default(),
+            image_gradient_draft: None,
             canvas_controls: Default::default(),
             prefab_ui: Default::default(),
             nested_prefab_asset: Default::default(),
             prefab_drag: None,
+            raw_image_draft: None,
+            raw_image_tint_draft: None,
             canvas_tab_order: RefCell::default(),
             context_dock_target: None,
             selected: None,
@@ -369,12 +395,18 @@ impl EditorState {
             snap_increment: 0.5,
             show_grid: true,
             show_gizmos: true,
+            ik2d_show_gizmos: true,
+            ik2d_drag: None,
+            ik2d_hover: None,
+            ik2d_expanded_chain: None,
             scene_is_2d: false,
+            nav: Default::default(),
             scene_is_iso: false,
             scene_cam_fov: 55.0,
             hovered_gizmo_axis: None,
             is_playing: false,
             is_paused: false,
+            particle_pause_2d: Default::default(),
             play_step_count: 0,
             play_clock: None,
             time_scale: 1.0,
@@ -406,6 +438,7 @@ impl EditorState {
             canvas_nav: Default::default(),
             canvas_pick_modifiers: [false; 2],
             canvas_replace_draft: false,
+            virtual_list_template_caret: 0,
             sprite_ui: Default::default(),
             sprite_import: None,
             skin2d: Default::default(),
@@ -420,6 +453,7 @@ impl EditorState {
             mixer_group_picker: None,
             mixer_group_search: String::new(),
             mixer_group_search_focus: false,
+            render_texture: Default::default(),
             sprite_atlas: None,
             pending_sprite_leave: None,
             project_sprite_slice: 0,
@@ -527,6 +561,7 @@ impl EditorState {
             hier_drag_entity: None,
             hier_drop_target: None,
             visible_hier_order: RefCell::new(Vec::new()),
+            input_actions: input_actions_editor::EditorInputActions::new(&root),
             project_root: root,
             current_dir: assets_root.clone(),
             assets_root,
@@ -642,6 +677,7 @@ impl EditorState {
             FocusPanel::Animator => ("animator", "Animator"),
             FocusPanel::AudioMixer => ("audio_mixer", "Audio Mixer"),
             FocusPanel::FrameDebugger => ("frame_debugger", "Frame Debugger"),
+            FocusPanel::InputActions => (input_actions_editor::ID, input_actions_editor::TITLE),
             FocusPanel::TilePalette => (crate::tile_palette::ID, crate::tile_palette::TITLE),
         };
         self.dock.toggle_maximize(DockTab::new(id, title, id != "scene_view"));
@@ -657,12 +693,14 @@ impl EditorState {
 
     pub fn close_menus(&mut self) {
         if crate::inspector_panel::prefab::apply::writing(self) { return; }
+        if self.raw_image_tint_draft.take().is_some() { self.color_target = None; }
         crate::inspector_standard_control_actions::close_scrollbar_picker(self);
         crate::canvas_layout_actions::aspect::close_picker(self);
         crate::inspector_2d::text_overflow::close_picker(self);
         crate::inspector_canvas_sprite_swap::close_picker(self);
         crate::physics_2d::interpolation::close_picker(self);
         crate::inspector_panel::trail::close_popup(self);
+        crate::inspector_image_fill::gradient::cancel(self);
         if matches!(self.color_target, Some(ColorTarget::GraphicEffect(_))) { crate::inspector_graphic_effects::cancel(self); }
         self.prefab_ui.apply.close();
         crate::inspector_panel::tile_inspector_actions::input::finish_tint(self);
@@ -679,8 +717,10 @@ impl EditorState {
         self.rule_tile.picker_anchor = None;
         self.script_ui.popup = None;
         self.camera_follow.picker = None;
+        crate::render_texture_actions::dismiss(self);
         crate::inspector_camera_stack_2d::dismiss_popup(self);
         if self.font_ui.picker.take().is_some() { self.ime_preedit.clear(); }
+        self.localization_authoring.picker = None;
         if self.focused_input == FocusedInput::CameraFollowTargetSearch { self.focused_input = FocusedInput::None; self.ime_preedit.clear(); }
         if self.focused_input == FocusedInput::ScriptMenuSearch { self.focused_input = FocusedInput::None; }
         if self.focused_input == FocusedInput::PhysicsBodySearch {
@@ -706,7 +746,7 @@ impl EditorState {
         let time = format!("{:02}:{:02}:{:02}.{:03}", secs / 3600, (secs / 60) % 60, secs % 60, t.subsec_millis());
         self.console_logs.push_back(ConsoleEntry { time, level, message, origin });
         if auto_pause && level == "ERR" && self.is_playing && self.console_error_pause {
-            self.is_paused = true;
+            self.set_play_paused(true);
         }
     }
 

@@ -2,6 +2,8 @@
 
 mod collision;
 mod scene;
+mod prewarm;
+pub(super) mod ring_buffer;
 
 use super::{Contract, Editor, OffscreenCaptureTarget, Result, evidence_dir, inspector_capture::{bounds, node, visible}, require};
 use crate::{controls::EditorInputController, controls_ctx::hover_name, keyboard::EditorKeyInput, state::{EditorLayout, FocusPanel}, theme_ext::pk};
@@ -36,6 +38,7 @@ pub(super) fn run(output: &Path) -> Result {
             probe.record("inspector-error-and-fields", |p| p.error(preset));
             probe.record("curve-keyboard-and-camera-stack-priority", |p| p.curve(preset));
             if preset.is_none() {
+                probe.record("PPW-UE-01..04 prewarm layout, keyboard and history", Probe::prewarm);
                 probe.record("collision-rows-and-layer-popup", Probe::layers);
                 probe.record("t5-warning-and-recovery", Probe::warning);
                 probe.record("scene-transport-input-isolation", Probe::isolation);
@@ -87,18 +90,21 @@ impl Probe {
         editor.state.scene_is_2d = true;
         editor.state.apply_layout(preset.unwrap_or(EditorLayout::Default));
         editor.state.show_activity_bar = preset.is_some();
-        if preset.is_none() {
-            let pane = |id, name| Box::new(DockNode::Tabs { tabs: vec![DockTab::new(id, name, true)], active: 0 });
-            // Split exactly at integer pixels in the production dock host. Scene and Game share a column.
-            let split = |axis, ratio, first, second| DockNode::Split { axis, ratio, first, second };
-            let span = self.size[0] as f32 - crate::dock_host::DOCK_SPLIT_PX;
-            let viewports = split(SplitAxis::Vertical, 0.72, pane("scene_view", "Scene"), pane("game_view", "Game"));
-            let remaining = span - WIDTH - crate::dock_host::DOCK_SPLIT_PX;
-            let left = split(SplitAxis::Horizontal, (WIDTH + 0.25) / remaining, Box::new(viewports), pane("hierarchy", "Hierarchy"));
-            editor.state.dock.main = split(SplitAxis::Horizontal, (span - WIDTH + 0.25) / span, Box::new(left), pane("inspector", "Inspector"));
-        }
+        if preset.is_none() { self.set_inspector_width(WIDTH); }
         self.input = EditorInputController::default();
         Ok(entity)
+    }
+
+    fn set_inspector_width(&mut self, width: f32) {
+        let editor = &mut self.editor;
+        let pane = |id, name| Box::new(DockNode::Tabs { tabs: vec![DockTab::new(id, name, true)], active: 0 });
+        // Split exactly at integer pixels in the production dock host. Scene and Game share a column.
+        let split = |axis, ratio, first, second| DockNode::Split { axis, ratio, first, second };
+        let span = self.size[0] as f32 - crate::dock_host::DOCK_SPLIT_PX;
+        let viewports = split(SplitAxis::Vertical, 0.72, pane("scene_view", "Scene"), pane("game_view", "Game"));
+        let remaining = span - width - crate::dock_host::DOCK_SPLIT_PX;
+        let left = split(SplitAxis::Horizontal, (WIDTH + 0.25) / remaining, Box::new(viewports), pane("hierarchy", "Hierarchy"));
+        editor.state.dock.main = split(SplitAxis::Horizontal, (span - width + 0.25) / span, Box::new(left), pane("inspector", "Inspector"));
     }
 
     fn tree(&mut self) -> UiTree {
@@ -146,7 +152,11 @@ impl Probe {
     }
 
     fn key(&mut self, code: KeyCode, shift: bool, text: Option<&str>) {
-        self.input.modifiers = if shift { ModifiersState::SHIFT } else { ModifiersState::empty() };
+        self.key_with_modifiers(code, if shift { ModifiersState::SHIFT } else { ModifiersState::empty() }, text);
+    }
+
+    fn key_with_modifiers(&mut self, code: KeyCode, modifiers: ModifiersState, text: Option<&str>) {
+        self.input.modifiers = modifiers;
         for pressed in [true, false] {
             self.input.route_key(EditorKeyInput { code: Some(code), pressed, repeat: false, text: text.filter(|_| pressed) },
                 &mut self.editor.state, &mut self.editor.app, None);

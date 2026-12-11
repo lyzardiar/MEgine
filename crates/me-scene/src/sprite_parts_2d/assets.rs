@@ -23,7 +23,7 @@ fn load_catalog(index: &SpritePartsAssetIndex, sprites: Result<&SpriteAssetIndex
     let parts = library.categories.iter().map(|category| {
         (category.id, category.parts.iter().map(|part| (part.id, load_part(part, library.skeleton_guid, &skeleton.skeleton, sprites))).collect())
     }).collect();
-    Ok(Catalog { joints: skeleton.skeleton.joints.iter().map(|joint| joint.id).collect(), parts })
+    Ok(Catalog { bind_poses: skeleton.skeleton.joints.iter().map(|joint| (joint.id, joint.bind_pose)).collect(), parts })
 }
 
 fn load_part(part: &SpritePart2D, skeleton_guid: AssetGuid, skeleton: &Skeleton2DAsset, sprites: Result<&SpriteAssetIndex, &SpritePartFault2D>) -> Result<Part, SpritePartFault2D> {

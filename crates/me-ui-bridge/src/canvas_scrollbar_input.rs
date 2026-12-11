@@ -21,6 +21,7 @@ pub enum CanvasScrollbarChangeSource {
     Keyboard,
     Gamepad,
     Accessibility,
+    Script,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -35,14 +36,14 @@ pub struct CanvasScrollbarChange {
 
 pub(crate) fn axis_index(axis: ScrollbarAxis) -> usize { usize::from(axis == ScrollbarAxis::Vertical) }
 
-fn target_progress(status: CanvasScrollStatus, axis: ScrollbarAxis) -> f32 {
+pub(crate) fn target_progress(status: CanvasScrollStatus, axis: ScrollbarAxis) -> f32 {
     match axis {
         ScrollbarAxis::Horizontal => status.normalized_position[0],
         ScrollbarAxis::Vertical => 1.0 - status.normalized_position[1],
     }
 }
 
-fn changed_progress(before: f32, after: f32) -> bool {
+pub(crate) fn changed_progress(before: f32, after: f32) -> bool {
     before != after && (after == 0.0 || after == 1.0 || (after - before).abs() > 1e-6)
 }
 

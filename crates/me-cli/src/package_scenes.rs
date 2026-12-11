@@ -2,6 +2,7 @@
 
 use crate::font_pack::{is_loose_font, reparse};
 use crate::build_cmd::BuildError;
+use crate::navmesh_pack::{NavMeshPack, is_navmesh_payload};
 use me_project::{PROJECT_FILE, Project, ProjectError, Role, asset_entry_visible, asset_mount, contained_file, relative_path};
 use me_scene::{PrefabSourceRegistry, SceneAsset, load_scene_bin, load_scene_ron, materialize_scene_prefabs, save_scene_bin};
 use std::{collections::{BTreeMap, BTreeSet}, fs, path::{Path, PathBuf}};
@@ -10,6 +11,8 @@ pub(crate) struct PackageScenes {
     scene_dir: PathBuf,
     pub(crate) startup: PathBuf,
     records: BTreeMap<PathBuf, SceneAsset>,
+    rewritten: BTreeSet<PathBuf>,
+    pub(crate) navigation: NavMeshPack,
     pub(crate) catalog: Option<me_project::RuntimeSceneCatalog>,
 }
 
@@ -73,17 +76,21 @@ impl PackageScenes {
 
         let mut registry = None;
         let mut records = BTreeMap::new();
+        let mut rewritten = BTreeSet::new();
+        let mut navigation = NavMeshPack::default();
+        let mut nav_index = None;
         for path in paths {
             if is_scene(&path, ".mscene.ron") && records.contains_key(&path.with_extension("bin")) {
                 return Err(corrupt(&path, "enabled scenes share the same binary archive path".into()));
             }
-            let scene = read_scene(project, &path, &project.join(&path), &mut registry)
+            let mut scene = read_scene(project, &path, &project.join(&path), &mut registry)
                 .map_err(|error| corrupt(&path, error))?;
             me_scene::format::validate_scene_for_restore(&scene)
                 .map_err(|error| corrupt(&path, error.to_string()))?;
+            if require_startup && navigation.bind_scene(project, &path, &mut scene, &mut nav_index).map_err(settings_error)? { rewritten.insert(path.clone()); }
             records.insert(path, scene);
         }
-        Ok(Self { scene_dir, startup, records, catalog })
+        Ok(Self { scene_dir, startup, records, rewritten, navigation, catalog })
     }
 
     pub(crate) fn iter(&self) -> impl Iterator<Item = (&Path, &SceneAsset)> {
@@ -95,12 +102,12 @@ impl PackageScenes {
         if source.is_dir() { copy_scene_extras(&source, &output.join(&self.scene_dir))?; }
         for (path, scene) in self.iter() {
             crate::build_cmd::copy_asset_with_meta(&project.join(path), &output.join(path))?;
-            if is_scene(path, ".mscene.ron") {
+            if is_scene(path, ".mscene.ron") || self.rewritten.contains(path) {
                 save_scene_bin(&output.join(path).with_extension("bin"), scene)
                     .map_err(|error| format!("{}: {error}", path.display()))?;
             }
         }
-        Ok(())
+        self.navigation.stage(output)
     }
 }
 
@@ -114,7 +121,7 @@ fn copy_scene_extras(source: &Path, output: &Path) -> Result<(), String> {
         let kind = entry.file_type().map_err(|error| format!("{}: {error}", path.display()))?;
         if kind.is_dir() {
             copy_scene_extras(&path, &target)?;
-        } else if kind.is_file() && !is_loose_font(&path) && ![".mscene", ".mscene.meta", ".mscene.ron", ".mscene.ron.meta", ".mscene.bin", ".mscene.bin.meta", ".prefab.ron", ".prefab.ron.meta",
+        } else if kind.is_file() && !is_loose_font(&path) && !is_navmesh_payload(&path) && !crate::render_texture_pkg::loose_render_texture(&path) && ![".mscene", ".mscene.meta", ".mscene.ron", ".mscene.ron.meta", ".mscene.bin", ".mscene.bin.meta", ".prefab.ron", ".prefab.ron.meta",
             ".ruletile.ron", ".ruletile.ron.meta", ".ruletilevariant.ron", ".ruletilevariant.ron.meta",
             ".spriteskeleton.ron", ".spriteskeleton.ron.meta", ".spriteparts.ron", ".spriteparts.ron.meta"]
             .iter().any(|suffix| is_scene(&path, suffix))

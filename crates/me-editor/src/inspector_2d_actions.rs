@@ -41,6 +41,9 @@ pub(crate) fn binding_name(binding: &Binding) -> &'static str {
 
 pub(crate) fn picker_entries(state: &EditorState, app: &App) -> Vec<MenuEntry> {
     let Some(picker) = state.canvas_picker.as_deref() else { return Vec::new() };
+    if let Some(entries) = crate::inspector_raw_image::picker(state, picker) { return entries; }
+    if let Some(entries) = crate::inspector_event_trigger::picker_entries(state, app, picker) { return entries; }
+    if let Some(entries) = crate::inspector_ik2d::picker_entries(state, app, picker) { return entries; }
     if let Some(entries) = crate::inspector_canvas_sprite_swap::picker_entries(state, app, picker) { return entries; }
     if picker == aspect::PICK { return aspect::picker_entries(state, app); }
     if picker == text_overflow::PICK { return text_overflow::entries(state, &app.world); }
@@ -65,8 +68,10 @@ pub(crate) fn picker_entries(state: &EditorState, app: &App) -> Vec<MenuEntry> {
     if let Some(entries) = crate::sprite_importer::picker_entries(picker) { return entries; }
     if let Some(entries) = crate::sprite_slice_editor::picker_entries(state, picker) { return entries; }
     if let Some(entries) = crate::sprite_atlas_ui::picker_entries(state, picker) { return entries; }
+    if let Some(entries) = crate::inspector_drag_drop_actions::picker_entries(state, app, picker) { return entries; }
     if let Some(entries) = crate::inspector_standard_control_actions::picker_entries(state, app, picker) { return entries; }
     if let Some(entries) = crate::inspector_canvas_control_actions::picker_entries(state, app, picker) { return entries; }
+    if let Some(entries) = crate::inspector_virtual_list_actions::picker_entries(state, app, picker) { return entries; }
     if matches!(picker, "SortingLayerPickBtn" | "TilemapSortingLayerPickBtn") {
         return world_sorting_layer_entries(&format!("CanvasPick_{picker}_"), None);
     }
@@ -124,6 +129,7 @@ pub(crate) fn sprite_choices(state: &EditorState) -> Vec<(usize, u32, String)> {
 }
 
 pub(crate) fn handle_command(name: &str, state: &mut EditorState, app: &mut App) -> bool {
+    if crate::inspector_drag_drop_actions::entry_command(name, state, app) { return true; }
     if crate::inspector_sprite_mask::command(name, state, app) { return true; }
     if inline_sprites::command(name, state, app) { return true; }
     if crate::inspector_camera_follow_2d::actions::command(name, state, app) || crate::inspector_2d::inspector_ui_mask_actions::command(name, state, app) { return true; }
@@ -141,11 +147,14 @@ pub(crate) fn handle_command(name: &str, state: &mut EditorState, app: &mut App)
         return state.selected.is_some_and(|entity| if name == aspect::ADD { aspect::handle(name, state, app, entity) } else { groups::handle(name, state, app, entity) });
     }
     let Some(entity) = state.inspected_entity() else { return false };
+    if crate::canvas_binding_ui::command(name, state, app.world.get::<UiCanvas>(entity)) { return true; }
+    if crate::inspector_raw_image::command(name, state, app, entity) { return true; }
     if crate::inspector_canvas_sprite_swap::command(name, state, app, entity) { return true; }
     if text_overflow::command(name, state, app, entity) { return true; }
     if groups::handle(name, state, app, entity) || fills::handle(name, state, app, entity) { return true; }
     if crate::canvas_nav_actions::handle(name, state, app, entity) { return true; }
     if crate::inspector_canvas_control_actions::handle(name, state, app, entity) { return true; }
+    if crate::inspector_virtual_list_actions::handle(name, state, app, entity) { return true; }
     if crate::canvas_layout_actions::handle_command(name, state, app, entity) || crate::canvas_binding_ui::handle_command(name, state, app, entity) { return true; }
     if let Some(kind) = name.strip_prefix("Add2D_") {
         add_component(state, app, entity, kind);
@@ -166,7 +175,7 @@ pub(crate) fn handle_command(name: &str, state: &mut EditorState, app: &mut App)
         }
         return true;
     }
-    if matches!(name, "CanvasRenderModePickBtn" | "CanvasCameraPickBtn" | "SortingLayerPickBtn" | "CamProjPickBtn" | "CamClearFlagsPickBtn" | "CanvasScaleModePickBtn"
+    if matches!(name, "CanvasCameraPickBtn" | "SortingLayerPickBtn" | "CamProjPickBtn" | "CamClearFlagsPickBtn" | "CanvasScaleModePickBtn"
         | "UiAlignHPickBtn" | "UiAlignVPickBtn" | "UiBtnActionPickBtn" | "SpriteAssetPickBtn" | "UiImgSpritePickBtn" | "SpriteDrawModePickBtn") {
         state.canvas_picker = Some(name.into());
         state.canvas_picker_page = 0;
@@ -215,7 +224,8 @@ pub(crate) fn add_component(state: &mut EditorState, app: &mut App, entity: Enti
             if world.get::<CanvasScaler>(entity).is_none() { edits.push(Edit::Scaler(Some(CanvasScaler::default()))); }
             edits.push(Edit::Canvas(Some(UiCanvas::default())));
         }
-        "Image" if world.get::<UiImage>(entity).is_none() => edits.push(Edit::Image(Some(UiImage::default()))),
+        "RawImage" if !state.is_playing && world.get::<UiImage>(entity).is_none() && world.get::<me_scene::UiRawImage>(entity).is_none() => edits.push(Edit::RawImage(Some(me_scene::UiRawImage::default()))),
+        "Image" if world.get::<me_scene::UiRawImage>(entity).is_none() && world.get::<UiImage>(entity).is_none() => edits.push(Edit::Image(Some(UiImage::default()))),
         "Text" if world.get::<UiText>(entity).is_none() => edits.push(Edit::Text(Some(UiText::default()))),
         "Button" if world.get::<UiButton>(entity).is_none() => {
             if world.get::<UiImage>(entity).is_none() { edits.push(Edit::Image(Some(UiImage::default()))); }
@@ -252,6 +262,7 @@ fn toggle(world: &World, entity: Entity, name: &str) -> Option<Edit> {
         }
         "CanvasPixelPerfectToggle" => {
             let mut v = *world.get::<UiCanvas>(entity)?;
+            if v.render_mode == me_scene::CanvasRenderMode::WorldSpace { return None; }
             v.pixel_perfect = !v.pixel_perfect;
             Edit::Canvas(Some(v))
         }
@@ -430,16 +441,20 @@ pub(crate) fn tab_field(state: &mut EditorState, app: &mut App, reverse: bool) -
     let grid_control = crate::inspector_tilemap::tab_control(&field);
     let swap_control = crate::inspector_skin2d::swap::tab_control(&field);
     let sprite_swap = crate::inspector_canvas_sprite_swap::tab_control(&field);
-    let direct = sprite_swap || grid_control || swap_control || field == aspect::PICK || text_control || graphic_effect || trail_control || scrollbar_control || controls::is_field(&field) || controls::is_check(&field) || fills::is_control(&field);
+    let gradient_control = crate::inspector_image_fill::gradient::tab_control(&field);
+    let event_trigger = crate::inspector_event_trigger::tab_control(&field);
+    let raw_control = crate::inspector_raw_image::tab_control(&field);
+    let canvas_control = crate::canvas_binding_ui::tab_control(&field);
+    let direct = canvas_control || raw_control || event_trigger || gradient_control || sprite_swap || grid_control || swap_control || field == aspect::PICK || text_control || graphic_effect || trail_control || scrollbar_control || controls::is_field(&field) || controls::is_check(&field) || fills::is_control(&field) || crate::inspector_virtual_list::input::is_field(&field);
     let command = if direct { field.clone() } else { format!("CanvasEdit_{field}") };
-    if state.focused_input == FocusedInput::InspectorCanvas && !crate::physics_2d::same_draft_group(state, &command) {
+    if state.focused_input == FocusedInput::InspectorCanvas && !crate::physics_2d::same_draft_group(state, &command) && !crate::inspector_raw_image::same_group(state, &command) {
         if !aspect::cancel_ratio(state) && !controls::cancel_softness_draft(state) && !fills::finish_draft(state, app, false) { commit_field(state, app); }
         if state.focused_input == FocusedInput::InspectorCanvas { return true; }
     }
     let offset = if rect.y < body.y { rect.y - body.y } else { (rect.y + rect.height - body.y - body.height).max(0.0) };
     if field.starts_with("P2_Gravity_") { state.physics_ui.settings_scroll = (state.physics_ui.settings_scroll + offset).max(0.0); }
     else { state.insp_scroll = (state.insp_scroll + offset).max(0.0); }
-    state.canvas_controls.focus = (sprite_swap || grid_control || swap_control || command == aspect::PICK || text_control || graphic_effect || trail_control || scrollbar_control || controls::is_check(&command) || fills::is_control(&command)).then_some(command.clone());
+    state.canvas_controls.focus = (canvas_control || raw_control || event_trigger || gradient_control || sprite_swap || grid_control || swap_control || command == aspect::PICK || text_control || graphic_effect || trail_control || scrollbar_control || controls::is_check(&command) || fills::is_control(&command)).then_some(command.clone());
     if state.canvas_controls.focus.is_none() && !crate::inspector_tilemap::command(&command, state, app) && !crate::physics_2d::begin_field(&command, state, app) { handle_command(&command, state, app); }
     true
 }
@@ -452,6 +467,7 @@ pub(crate) fn pixel_camera_value(input: &str) -> Option<u32> {
 }
 
 pub(crate) fn commit_field(state: &mut EditorState, app: &mut App) {
+    if crate::inspector_raw_image::finish(state, app) { return; }
     use crate::inspector_canvas_control_actions as controls;
     if aspect::finish_ratio(state, app) { return; }
     if crate::inspector_camera_follow_2d::actions::finish_field(state, app).is_some() { return; }
@@ -461,20 +477,23 @@ pub(crate) fn commit_field(state: &mut EditorState, app: &mut App) {
     if crate::physics_2d::commit_field(state, app, true) { return; }
     state.focused_input = FocusedInput::None;
     let Some(field) = state.numeric_field.take() else { return };
+    if crate::inspector_ik2d::input::commit_field(state, app, &field) { return; }
     let replace = std::mem::take(&mut state.canvas_replace_draft);
     if controls::SOFTNESS.contains(&field.as_str()) {
         state.ime_preedit.clear();
         if replace && let Some(owner) = state.inspected_entity()
             && controls::value(&app.world, owner, &field).as_deref() == Some(state.numeric_draft.as_str()) { return; }
     }
+    if crate::render_texture_actions::commit_field(state, &field) { return; }
     if crate::inspector_sprite_mask::commit_field(state, app, &field) { return; }
     if inline_sprites::commit_field(state, app, &field) { return; }
     if crate::sprite_authoring_ui::unchanged_input(state, &field) { return; }
     if crate::inspector_skin2d::commit_field(state, &field) { return; }
     if crate::sprite_importer::tile_normal::commit(state, &field) || crate::lighting_2d_actions::commit_field(state, app, &field) { return; }
-    if crate::inspector_anim2d::blend::commit_field(state, app, &field) { return; }
+    if crate::animator_sub_state_machine::commit_field(state, app, &field) || crate::inspector_anim2d::blend::commit_field(state, app, &field) { return; }
     if crate::timeline_2d_actions::commit_field(state, app, &field) || crate::sprite_importer::commit_field(state, &field) || crate::sprite_atlas_ui::commit_field(state, &field) { return; }
     let Some(entity) = state.inspected_entity() else { return };
+    if crate::inspector_virtual_list::input::commit_field(state, app, entity, &field) { return; }
     if field == "UiText" && app.world.get::<UiText>(entity).is_some_and(|text| inline_sprites::source_read_only(state, text)) { return; }
     if crate::inspector_2d::inspector_ui_mask_actions::commit_field(state, app, entity, &field) { return; }
     if PIXEL_CAMERA_FIELDS.contains(&field.as_str()) {

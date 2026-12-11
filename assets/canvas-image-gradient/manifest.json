@@ -1,0 +1,1428 @@
+{
+  "schema_version": 1,
+  "coordinate_space": "target-pixels-top-left",
+  "roi_encoding": "x,y,width,height",
+  "render_routes": [
+    "editor-game",
+    "player-source",
+    "player-cook"
+  ],
+  "scene_route": {
+    "case": "opaque",
+    "scene": "assets/scenes/opaque-scene-preview.mscene.ron",
+    "frame": 0,
+    "game_camera_half_height": 0.48,
+    "canvas_top_left_world": [
+      -1,
+      0.5
+    ],
+    "canvas_pixels_per_world_unit": 96
+  },
+  "inspector": {
+    "ids": [
+      "CIG-UE-01",
+      "CIG-UE-02"
+    ],
+    "window": [
+      880,
+      640
+    ],
+    "widths": [
+      320,
+      200
+    ],
+    "case": "prefab"
+  },
+  "cases": {
+    "opaque": {
+      "id": "CIG-01",
+      "scene": "assets/scenes/opaque.mscene.ron",
+      "size": [
+        192,
+        96
+      ],
+      "replay": "replays/idle.ron",
+      "frame": 1,
+      "clear_rgba8": [
+        0,
+        0,
+        0,
+        255
+      ],
+      "rois": {
+        "solid-horizontal-forward": [
+          8,
+          8,
+          4,
+          4
+        ],
+        "solid-horizontal-reverse": [
+          20,
+          8,
+          4,
+          4
+        ],
+        "solid-vertical-forward": [
+          32,
+          8,
+          4,
+          4
+        ],
+        "solid-vertical-reverse": [
+          44,
+          8,
+          4,
+          4
+        ],
+        "white-horizontal-forward": [
+          56,
+          8,
+          4,
+          4
+        ],
+        "white-horizontal-reverse": [
+          68,
+          8,
+          4,
+          4
+        ],
+        "white-vertical-forward": [
+          80,
+          8,
+          4,
+          4
+        ],
+        "white-vertical-reverse": [
+          92,
+          8,
+          4,
+          4
+        ]
+      }
+    },
+    "alpha": {
+      "id": "CIG-01",
+      "scene": "assets/scenes/alpha.mscene.ron",
+      "size": [
+        192,
+        96
+      ],
+      "replay": "replays/idle.ron",
+      "frame": 1,
+      "clear_rgba8": [
+        0,
+        0,
+        0,
+        255
+      ],
+      "rois": {
+        "solid-horizontal-forward": [
+          8,
+          8,
+          4,
+          4
+        ],
+        "solid-horizontal-reverse": [
+          20,
+          8,
+          4,
+          4
+        ],
+        "solid-vertical-forward": [
+          32,
+          8,
+          4,
+          4
+        ],
+        "solid-vertical-reverse": [
+          44,
+          8,
+          4,
+          4
+        ],
+        "white-horizontal-forward": [
+          56,
+          8,
+          4,
+          4
+        ],
+        "white-horizontal-reverse": [
+          68,
+          8,
+          4,
+          4
+        ],
+        "white-vertical-forward": [
+          80,
+          8,
+          4,
+          4
+        ],
+        "white-vertical-reverse": [
+          92,
+          8,
+          4,
+          4
+        ]
+      }
+    },
+    "alpha-transparent": {
+      "id": "CIG-01",
+      "scene": "assets/scenes/alpha-transparent.mscene.ron",
+      "size": [
+        192,
+        96
+      ],
+      "replay": "replays/idle.ron",
+      "frame": 1,
+      "clear_rgba8": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "rois": {
+        "alpha": [
+          8,
+          8,
+          4,
+          4
+        ]
+      }
+    },
+    "multiply": {
+      "id": "CIG-01",
+      "scene": "assets/scenes/multiply.mscene.ron",
+      "size": [
+        192,
+        96
+      ],
+      "replay": "replays/idle.ron",
+      "frame": 1,
+      "clear_rgba8": [
+        0,
+        0,
+        0,
+        255
+      ],
+      "rois": {
+        "multiply": [
+          8,
+          8,
+          4,
+          4
+        ],
+        "white-gradient": [
+          24,
+          8,
+          4,
+          4
+        ],
+        "white-disabled": [
+          36,
+          8,
+          4,
+          4
+        ]
+      }
+    },
+    "coordinates": {
+      "id": "CIG-02",
+      "scene": "assets/scenes/coordinates.mscene.ron",
+      "size": [
+        192,
+        96
+      ],
+      "replay": "replays/idle.ron",
+      "frame": 1,
+      "clear_rgba8": [
+        0,
+        0,
+        0,
+        255
+      ],
+      "rois": {
+        "aspect": [
+          8,
+          8,
+          8,
+          4
+        ],
+        "fill-half": [
+          30,
+          8,
+          4,
+          4
+        ],
+        "fill-empty": [
+          52,
+          8,
+          4,
+          4
+        ],
+        "sliced": [
+          74,
+          8,
+          9,
+          7
+        ],
+        "tiled": [
+          96,
+          8,
+          9,
+          7
+        ],
+        "broken": [
+          118,
+          8,
+          9,
+          7
+        ],
+        "rounded": [
+          140,
+          8,
+          8,
+          8
+        ]
+      }
+    },
+    "coordinates-control": {
+      "id": "CIG-02",
+      "scene": "assets/scenes/coordinates-control.mscene.ron",
+      "size": [
+        192,
+        96
+      ],
+      "replay": "replays/idle.ron",
+      "frame": 1,
+      "clear_rgba8": [
+        0,
+        0,
+        0,
+        255
+      ],
+      "rois": {
+        "aspect": [
+          8,
+          8,
+          8,
+          4
+        ],
+        "fill-half": [
+          30,
+          8,
+          4,
+          4
+        ],
+        "fill-empty": [
+          52,
+          8,
+          4,
+          4
+        ],
+        "sliced": [
+          74,
+          8,
+          9,
+          7
+        ],
+        "tiled": [
+          96,
+          8,
+          9,
+          7
+        ],
+        "broken": [
+          118,
+          8,
+          9,
+          7
+        ],
+        "rounded": [
+          140,
+          8,
+          8,
+          8
+        ]
+      }
+    },
+    "scaler-half": {
+      "id": "CIG-02",
+      "scene": "assets/scenes/scaler-half.mscene.ron",
+      "size": [
+        192,
+        96
+      ],
+      "replay": "replays/idle.ron",
+      "frame": 1,
+      "clear_rgba8": [
+        0,
+        0,
+        0,
+        255
+      ],
+      "rois": {
+        "viewport": [
+          0,
+          0,
+          192,
+          96
+        ]
+      }
+    },
+    "scaler-double": {
+      "id": "CIG-02",
+      "scene": "assets/scenes/scaler-double.mscene.ron",
+      "size": [
+        192,
+        96
+      ],
+      "replay": "replays/idle.ron",
+      "frame": 1,
+      "clear_rgba8": [
+        0,
+        0,
+        0,
+        255
+      ],
+      "rois": {
+        "viewport": [
+          0,
+          0,
+          192,
+          96
+        ]
+      }
+    },
+    "rotation-mirror": {
+      "id": "CIG-02",
+      "scene": "assets/scenes/rotation-mirror.mscene.ron",
+      "size": [
+        192,
+        96
+      ],
+      "replay": "replays/idle.ron",
+      "frame": 1,
+      "clear_rgba8": [
+        0,
+        0,
+        0,
+        255
+      ],
+      "rois": {
+        "viewport": [
+          0,
+          0,
+          192,
+          96
+        ]
+      }
+    },
+    "project-camera": {
+      "id": "CIG-02",
+      "scene": "assets/scenes/project-camera.mscene.ron",
+      "size": [
+        192,
+        96
+      ],
+      "replay": "replays/idle.ron",
+      "frame": 1,
+      "clear_rgba8": [
+        0,
+        0,
+        0,
+        255
+      ],
+      "rois": {
+        "viewport": [
+          0,
+          0,
+          192,
+          96
+        ]
+      }
+    },
+    "project-world": {
+      "id": "CIG-02",
+      "scene": "assets/scenes/project-world.mscene.ron",
+      "size": [
+        192,
+        96
+      ],
+      "replay": "replays/idle.ron",
+      "frame": 1,
+      "clear_rgba8": [
+        0,
+        0,
+        0,
+        255
+      ],
+      "rois": {
+        "viewport": [
+          0,
+          0,
+          192,
+          96
+        ]
+      }
+    },
+    "project-perspective": {
+      "id": "CIG-02",
+      "scene": "assets/scenes/project-perspective.mscene.ron",
+      "size": [
+        192,
+        96
+      ],
+      "replay": "replays/idle.ron",
+      "frame": 1,
+      "clear_rgba8": [
+        0,
+        0,
+        0,
+        255
+      ],
+      "rois": {
+        "viewport": [
+          0,
+          0,
+          192,
+          96
+        ]
+      }
+    },
+    "render-texture": {
+      "id": "CIG-02",
+      "scene": "assets/scenes/render-texture.mscene.ron",
+      "size": [
+        192,
+        96
+      ],
+      "replay": "replays/idle.ron",
+      "frame": 1,
+      "clear_rgba8": [
+        0,
+        0,
+        0,
+        255
+      ],
+      "rois": {
+        "consumer": [
+          8,
+          8,
+          4,
+          4
+        ]
+      }
+    },
+    "hard-clip": {
+      "id": "CIG-03",
+      "scene": "assets/scenes/hard-clip.mscene.ron",
+      "size": [
+        192,
+        96
+      ],
+      "replay": "replays/idle.ron",
+      "frame": 1,
+      "clear_rgba8": [
+        0,
+        0,
+        0,
+        255
+      ],
+      "rois": {
+        "target": [
+          8,
+          8,
+          4,
+          4
+        ]
+      }
+    },
+    "soft-clip": {
+      "id": "CIG-03",
+      "scene": "assets/scenes/soft-clip.mscene.ron",
+      "size": [
+        192,
+        96
+      ],
+      "replay": "replays/idle.ron",
+      "frame": 1,
+      "clear_rgba8": [
+        0,
+        0,
+        0,
+        255
+      ],
+      "rois": {
+        "target": [
+          8,
+          8,
+          4,
+          4
+        ]
+      }
+    },
+    "soft-coverage-alpha": {
+      "id": "CIG-03",
+      "scene": "assets/scenes/soft-coverage-alpha.mscene.ron",
+      "size": [
+        192,
+        96
+      ],
+      "replay": "replays/idle.ron",
+      "frame": 1,
+      "clear_rgba8": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "rois": {
+        "target": [
+          8,
+          8,
+          4,
+          4
+        ]
+      }
+    },
+    "unmasked-control": {
+      "id": "CIG-03",
+      "scene": "assets/scenes/unmasked-control.mscene.ron",
+      "size": [
+        192,
+        96
+      ],
+      "replay": "replays/idle.ron",
+      "frame": 1,
+      "clear_rgba8": [
+        0,
+        0,
+        0,
+        255
+      ],
+      "rois": {
+        "target": [
+          8,
+          8,
+          4,
+          4
+        ]
+      }
+    },
+    "mask-hidden": {
+      "id": "CIG-03",
+      "scene": "assets/scenes/mask-hidden.mscene.ron",
+      "size": [
+        192,
+        96
+      ],
+      "replay": "replays/idle.ron",
+      "frame": 1,
+      "clear_rgba8": [
+        0,
+        0,
+        0,
+        255
+      ],
+      "rois": {
+        "masked": [
+          8,
+          8,
+          4,
+          4
+        ]
+      }
+    },
+    "mask-hidden-control": {
+      "id": "CIG-03",
+      "scene": "assets/scenes/mask-hidden-control.mscene.ron",
+      "size": [
+        192,
+        96
+      ],
+      "replay": "replays/idle.ron",
+      "frame": 1,
+      "clear_rgba8": [
+        0,
+        0,
+        0,
+        255
+      ],
+      "rois": {
+        "masked": [
+          8,
+          8,
+          4,
+          4
+        ]
+      }
+    },
+    "mask-shown": {
+      "id": "CIG-03",
+      "scene": "assets/scenes/mask-shown.mscene.ron",
+      "size": [
+        192,
+        96
+      ],
+      "replay": "replays/idle.ron",
+      "frame": 1,
+      "clear_rgba8": [
+        0,
+        0,
+        0,
+        255
+      ],
+      "rois": {
+        "masked": [
+          8,
+          8,
+          4,
+          4
+        ]
+      }
+    },
+    "mask-shown-control": {
+      "id": "CIG-03",
+      "scene": "assets/scenes/mask-shown-control.mscene.ron",
+      "size": [
+        192,
+        96
+      ],
+      "replay": "replays/idle.ron",
+      "frame": 1,
+      "clear_rgba8": [
+        0,
+        0,
+        0,
+        255
+      ],
+      "rois": {
+        "masked": [
+          8,
+          8,
+          4,
+          4
+        ]
+      }
+    },
+    "mask-invalid": {
+      "id": "CIG-03",
+      "scene": "assets/scenes/mask-invalid.mscene.ron",
+      "size": [
+        192,
+        96
+      ],
+      "replay": "replays/idle.ron",
+      "frame": 1,
+      "clear_rgba8": [
+        0,
+        0,
+        0,
+        255
+      ],
+      "rois": {
+        "masked": [
+          8,
+          8,
+          4,
+          4
+        ]
+      }
+    },
+    "shadow": {
+      "id": "CIG-03",
+      "scene": "assets/scenes/shadow.mscene.ron",
+      "size": [
+        192,
+        96
+      ],
+      "replay": "replays/idle.ron",
+      "frame": 1,
+      "clear_rgba8": [
+        0,
+        0,
+        0,
+        255
+      ],
+      "rois": {
+        "effects": [
+          7,
+          7,
+          10,
+          6
+        ],
+        "shadow": [
+          12,
+          9,
+          4,
+          1
+        ],
+        "outline": [
+          12,
+          9,
+          1,
+          1
+        ]
+      }
+    },
+    "shadow-transparent": {
+      "id": "CIG-03",
+      "scene": "assets/scenes/shadow-transparent.mscene.ron",
+      "size": [
+        192,
+        96
+      ],
+      "replay": "replays/idle.ron",
+      "frame": 1,
+      "clear_rgba8": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "rois": {
+        "effects": [
+          7,
+          7,
+          10,
+          6
+        ],
+        "shadow": [
+          12,
+          9,
+          4,
+          1
+        ],
+        "outline": [
+          12,
+          9,
+          1,
+          1
+        ]
+      }
+    },
+    "outline": {
+      "id": "CIG-03",
+      "scene": "assets/scenes/outline.mscene.ron",
+      "size": [
+        192,
+        96
+      ],
+      "replay": "replays/idle.ron",
+      "frame": 1,
+      "clear_rgba8": [
+        0,
+        0,
+        0,
+        255
+      ],
+      "rois": {
+        "effects": [
+          7,
+          7,
+          10,
+          6
+        ],
+        "shadow": [
+          12,
+          9,
+          4,
+          1
+        ],
+        "outline": [
+          12,
+          9,
+          1,
+          1
+        ]
+      }
+    },
+    "effects": {
+      "id": "CIG-03",
+      "scene": "assets/scenes/effects.mscene.ron",
+      "size": [
+        192,
+        96
+      ],
+      "replay": "replays/idle.ron",
+      "frame": 1,
+      "clear_rgba8": [
+        0,
+        0,
+        0,
+        255
+      ],
+      "rois": {
+        "effects": [
+          7,
+          7,
+          10,
+          6
+        ],
+        "shadow": [
+          12,
+          9,
+          4,
+          1
+        ],
+        "outline": [
+          12,
+          9,
+          1,
+          1
+        ]
+      }
+    },
+    "effects-clipped": {
+      "id": "CIG-03",
+      "scene": "assets/scenes/effects-clipped.mscene.ron",
+      "size": [
+        192,
+        96
+      ],
+      "replay": "replays/idle.ron",
+      "frame": 1,
+      "clear_rgba8": [
+        0,
+        0,
+        0,
+        255
+      ],
+      "rois": {
+        "effects": [
+          7,
+          7,
+          10,
+          6
+        ],
+        "shadow": [
+          12,
+          9,
+          4,
+          1
+        ],
+        "outline": [
+          12,
+          9,
+          1,
+          1
+        ]
+      }
+    },
+    "hit-disabled": {
+      "id": "CIG-04",
+      "scene": "assets/scenes/hit-disabled.mscene.ron",
+      "size": [
+        192,
+        96
+      ],
+      "replay": "replays/pointer.ron",
+      "frame": 1,
+      "clear_rgba8": [
+        0,
+        0,
+        0,
+        255
+      ],
+      "rois": {
+        "hit": [
+          8,
+          8,
+          8,
+          4
+        ]
+      },
+      "pointer_points": [
+        [
+          8.5,
+          9.5
+        ],
+        [
+          9.5,
+          9.5
+        ],
+        [
+          10.5,
+          9.5
+        ],
+        [
+          11.5,
+          9.5
+        ],
+        [
+          12.5,
+          9.5
+        ]
+      ],
+      "click_receivers": [
+        "Top",
+        "Under",
+        "Top",
+        "Top",
+        "Under"
+      ]
+    },
+    "hit-zero": {
+      "id": "CIG-04",
+      "scene": "assets/scenes/hit-zero.mscene.ron",
+      "size": [
+        192,
+        96
+      ],
+      "replay": "replays/pointer.ron",
+      "frame": 1,
+      "clear_rgba8": [
+        0,
+        0,
+        0,
+        255
+      ],
+      "rois": {
+        "hit": [
+          8,
+          8,
+          8,
+          4
+        ]
+      },
+      "pointer_points": [
+        [
+          8.5,
+          9.5
+        ],
+        [
+          9.5,
+          9.5
+        ],
+        [
+          10.5,
+          9.5
+        ],
+        [
+          11.5,
+          9.5
+        ],
+        [
+          12.5,
+          9.5
+        ]
+      ],
+      "click_receivers": [
+        "Top",
+        "Under",
+        "Top",
+        "Top",
+        "Under"
+      ]
+    },
+    "hit-reverse": {
+      "id": "CIG-04",
+      "scene": "assets/scenes/hit-reverse.mscene.ron",
+      "size": [
+        192,
+        96
+      ],
+      "replay": "replays/pointer.ron",
+      "frame": 1,
+      "clear_rgba8": [
+        0,
+        0,
+        0,
+        255
+      ],
+      "rois": {
+        "hit": [
+          8,
+          8,
+          8,
+          4
+        ]
+      },
+      "pointer_points": [
+        [
+          8.5,
+          9.5
+        ],
+        [
+          9.5,
+          9.5
+        ],
+        [
+          10.5,
+          9.5
+        ],
+        [
+          11.5,
+          9.5
+        ],
+        [
+          12.5,
+          9.5
+        ]
+      ],
+      "click_receivers": [
+        "Top",
+        "Under",
+        "Top",
+        "Top",
+        "Under"
+      ]
+    },
+    "hit-tint-effects": {
+      "id": "CIG-04",
+      "scene": "assets/scenes/hit-tint-effects.mscene.ron",
+      "size": [
+        192,
+        96
+      ],
+      "replay": "replays/pointer.ron",
+      "frame": 1,
+      "clear_rgba8": [
+        0,
+        0,
+        0,
+        255
+      ],
+      "rois": {
+        "hit": [
+          8,
+          8,
+          8,
+          4
+        ]
+      },
+      "pointer_points": [
+        [
+          8.5,
+          9.5
+        ],
+        [
+          9.5,
+          9.5
+        ],
+        [
+          10.5,
+          9.5
+        ],
+        [
+          11.5,
+          9.5
+        ],
+        [
+          12.5,
+          9.5
+        ]
+      ],
+      "click_receivers": [
+        "Top",
+        "Under",
+        "Top",
+        "Top",
+        "Under"
+      ]
+    },
+    "hit-rectangle": {
+      "id": "CIG-04",
+      "scene": "assets/scenes/hit-rectangle.mscene.ron",
+      "size": [
+        192,
+        96
+      ],
+      "replay": "replays/pointer.ron",
+      "frame": 1,
+      "clear_rgba8": [
+        0,
+        0,
+        0,
+        255
+      ],
+      "rois": {
+        "hit": [
+          8,
+          8,
+          8,
+          4
+        ]
+      },
+      "pointer_points": [
+        [
+          8.5,
+          9.5
+        ],
+        [
+          9.5,
+          9.5
+        ],
+        [
+          10.5,
+          9.5
+        ],
+        [
+          11.5,
+          9.5
+        ],
+        [
+          12.5,
+          9.5
+        ]
+      ],
+      "click_receivers": [
+        "Top",
+        "Top",
+        "Top",
+        "Top",
+        "Under"
+      ]
+    },
+    "hit-mask": {
+      "id": "CIG-04",
+      "scene": "assets/scenes/hit-mask.mscene.ron",
+      "size": [
+        192,
+        96
+      ],
+      "replay": "replays/pointer.ron",
+      "frame": 1,
+      "clear_rgba8": [
+        0,
+        0,
+        0,
+        255
+      ],
+      "rois": {
+        "hit": [
+          8,
+          8,
+          8,
+          4
+        ]
+      },
+      "pointer_points": [
+        [
+          8.5,
+          9.5
+        ],
+        [
+          9.5,
+          9.5
+        ],
+        [
+          10.5,
+          9.5
+        ],
+        [
+          11.5,
+          9.5
+        ],
+        [
+          12.5,
+          9.5
+        ]
+      ],
+      "click_receivers": [
+        "Top",
+        "Under",
+        "Top",
+        "Top",
+        "Under"
+      ]
+    },
+    "hit-clip": {
+      "id": "CIG-04",
+      "scene": "assets/scenes/hit-clip.mscene.ron",
+      "size": [
+        192,
+        96
+      ],
+      "replay": "replays/pointer.ron",
+      "frame": 1,
+      "clear_rgba8": [
+        0,
+        0,
+        0,
+        255
+      ],
+      "rois": {
+        "hit": [
+          8,
+          8,
+          8,
+          4
+        ]
+      },
+      "pointer_points": [
+        [
+          8.5,
+          9.5
+        ],
+        [
+          9.5,
+          9.5
+        ],
+        [
+          10.5,
+          9.5
+        ],
+        [
+          11.5,
+          9.5
+        ],
+        [
+          12.5,
+          9.5
+        ]
+      ],
+      "click_receivers": [
+        "Top",
+        "Under",
+        "Under",
+        "Under",
+        "Under"
+      ]
+    },
+    "hit-capture-edit": {
+      "id": "CIG-04",
+      "scene": "assets/scenes/hit-capture-edit.mscene.ron",
+      "size": [
+        192,
+        96
+      ],
+      "replay": "replays/capture-edit.ron",
+      "frame": 2,
+      "clear_rgba8": [
+        0,
+        0,
+        0,
+        255
+      ],
+      "rois": {
+        "hit": [
+          8,
+          8,
+          8,
+          4
+        ]
+      },
+      "pointer_points": [
+        [
+          8.5,
+          9.5
+        ]
+      ],
+      "click_receivers": [
+        "Top"
+      ]
+    },
+    "prefab": {
+      "id": "CIG-05",
+      "scene": "assets/scenes/prefab.mscene.ron",
+      "size": [
+        192,
+        96
+      ],
+      "replay": "replays/idle.ron",
+      "frame": 1,
+      "clear_rgba8": [
+        0,
+        0,
+        0,
+        255
+      ],
+      "rois": {
+        "covered": [
+          8,
+          8,
+          24,
+          24
+        ],
+        "inherited": [
+          44,
+          8,
+          24,
+          24
+        ]
+      }
+    },
+    "prefab-variant": {
+      "id": "CIG-05",
+      "scene": "assets/scenes/prefab-variant.mscene.ron",
+      "size": [
+        192,
+        96
+      ],
+      "replay": "replays/idle.ron",
+      "frame": 1,
+      "clear_rgba8": [
+        0,
+        0,
+        0,
+        255
+      ],
+      "rois": {
+        "variant": [
+          8,
+          8,
+          24,
+          24
+        ],
+        "missing-source": [
+          44,
+          8,
+          24,
+          24
+        ]
+      }
+    },
+    "legacy-ron": {
+      "id": "CIG-05",
+      "scene": "assets/scenes/legacy-ron.mscene.ron",
+      "size": [
+        192,
+        96
+      ],
+      "replay": "replays/idle.ron",
+      "frame": 1,
+      "clear_rgba8": [
+        0,
+        0,
+        0,
+        255
+      ],
+      "rois": {
+        "legacy": [
+          8,
+          8,
+          4,
+          4
+        ]
+      }
+    },
+    "legacy-bin": {
+      "id": "CIG-05",
+      "scene": "assets/Legacy65.mscene.bin",
+      "size": [
+        192,
+        96
+      ],
+      "replay": "replays/idle.ron",
+      "frame": 1,
+      "clear_rgba8": [
+        0,
+        0,
+        0,
+        255
+      ],
+      "rois": {
+        "legacy": [
+          8,
+          8,
+          4,
+          4
+        ]
+      },
+      "archive_magic": "MSCENE65",
+      "cook_scene": "assets/scenes/legacy-ron.mscene.bin"
+    }
+  }
+}

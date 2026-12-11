@@ -15,8 +15,32 @@ pub const SCENES: &[&str] = &[
     "assets/sprite-canvas-animation/scenes/Animator.mscene.ron",
 ];
 
+pub const DIRECTIONAL_SCENES: &[&str] = &[
+    "assets/animator-blend-tree-2d-directional/scenes/BlendTree.mscene.ron",
+    "assets/animator-blend-tree-2d-directional/scenes/NoCenter.mscene.ron",
+    "assets/animator-blend-tree-2d-directional/scenes/TwoDirections.mscene.ron",
+    "assets/animator-blend-tree-2d-directional/scenes/MissingTracks.mscene.ron",
+    "assets/animator-blend-tree-2d-directional/scenes/Transition.mscene.ron",
+    "assets/animator-blend-tree-2d-directional/scenes/ExitCutoff.mscene.ron",
+    "assets/animator-blend-tree-2d-directional/scenes/Interrupt.mscene.ron",
+    "assets/animator-blend-tree-2d-directional/scenes/Cook.mscene.ron",
+];
+
+pub const SUB_STATE_MACHINE_SCENES: &[&str] = &[
+    "assets/animator-sub-state-machine-2d/scenes/SubStateMachine.mscene.ron",
+    "assets/animator-sub-state-machine-2d/scenes/Locked.mscene.ron",
+    "assets/animator-sub-state-machine-2d/scenes/HardCut.mscene.ron",
+    "assets/animator-sub-state-machine-2d/scenes/InvalidLinks.mscene.ron",
+    "assets/animator-sub-state-machine-2d/scenes/InvalidEntry.mscene.ron",
+];
+
+const SSM_CASES: &[&str] = &["sub-state-machine", "locked", "hard-cut", "invalid-links", "invalid-entry"];
+
 #[derive(Clone, Copy)]
-pub enum Replay { Weights, Fractional, Exit, MissingTracks, Interrupt, InvalidTree, Legacy }
+pub enum Replay { Weights, Fractional, Exit, MissingTracks, Interrupt, InvalidTree, Legacy, Directional(DirectionalReplay), SubStateMachine(usize) }
+
+#[derive(Clone, Copy)]
+pub enum DirectionalReplay { Weights, PartialRadius, Fractional, NearBoundary, InvalidAxes, NoCenter, TwoDirections, MissingTracks, Transition, ExitCutoff, Interrupt, Cook }
 
 pub struct InitialFrame {
     owner: Entity,
@@ -25,6 +49,25 @@ pub struct InitialFrame {
 
 impl Replay {
     pub fn for_scene(scene: &Path) -> Result<&'static [Self], String> {
+        use DirectionalReplay as D;
+        if let Some(index) = SUB_STATE_MACHINE_SCENES.iter().position(|path| scene.ends_with(Path::new(path))) {
+            return Ok(match index {
+                0 => &[Self::SubStateMachine(0)], 1 => &[Self::SubStateMachine(1)], 2 => &[Self::SubStateMachine(2)],
+                3 => &[Self::SubStateMachine(3)], _ => &[Self::SubStateMachine(4)],
+            });
+        }
+        if let Some(index) = DIRECTIONAL_SCENES.iter().position(|path| scene.ends_with(Path::new(path))) {
+            return Ok(match index {
+                0 => &[Self::Directional(D::Weights), Self::Directional(D::PartialRadius), Self::Directional(D::Fractional), Self::Directional(D::NearBoundary), Self::Directional(D::InvalidAxes)],
+                1 => &[Self::Directional(D::NoCenter)],
+                2 => &[Self::Directional(D::TwoDirections)],
+                3 => &[Self::Directional(D::MissingTracks)],
+                4 => &[Self::Directional(D::Transition)],
+                5 => &[Self::Directional(D::ExitCutoff)],
+                6 => &[Self::Directional(D::Interrupt)],
+                _ => &[Self::Directional(D::Cook)],
+            });
+        }
         match SCENES.iter().position(|path| scene.ends_with(Path::new(path))) {
             Some(0) => Ok(&[Self::Weights, Self::Fractional, Self::Exit]),
             Some(1) => Ok(&[Self::MissingTracks]),
@@ -44,6 +87,21 @@ impl Replay {
             Self::Interrupt => "interrupt",
             Self::InvalidTree => "invalid-tree",
             Self::Legacy => "legacy",
+            Self::SubStateMachine(index) => SSM_CASES[index],
+            Self::Directional(case) => match case {
+                DirectionalReplay::Weights => "weights",
+                DirectionalReplay::PartialRadius => "partial-radius",
+                DirectionalReplay::Fractional => "fractional",
+                DirectionalReplay::NearBoundary => "near-boundary",
+                DirectionalReplay::InvalidAxes => "invalid-axes",
+                DirectionalReplay::NoCenter => "no-center",
+                DirectionalReplay::TwoDirections => "two-directions",
+                DirectionalReplay::MissingTracks => "missing-tracks",
+                DirectionalReplay::Transition => "transition",
+                DirectionalReplay::ExitCutoff => "exit-cutoff",
+                DirectionalReplay::Interrupt => "interrupt",
+                DirectionalReplay::Cook => "cook",
+            },
         }
     }
 
@@ -56,6 +114,16 @@ impl Replay {
             Self::Interrupt => 10,
             Self::InvalidTree => 2,
             Self::Legacy => 30,
+            Self::SubStateMachine(_) => 9,
+            Self::Directional(case) => match case {
+                DirectionalReplay::Weights => 9,
+                DirectionalReplay::NearBoundary | DirectionalReplay::InvalidAxes => 3,
+                DirectionalReplay::MissingTracks => 4,
+                DirectionalReplay::Transition => 12,
+                DirectionalReplay::ExitCutoff => 6,
+                DirectionalReplay::Interrupt => 10,
+                _ => 0,
+            },
         }
     }
 
@@ -69,7 +137,7 @@ impl Replay {
                 10 => Some(-2.0),
                 _ => None,
             },
-            Self::InvalidTree | Self::Legacy => None,
+            Self::InvalidTree | Self::Legacy | Self::Directional(_) | Self::SubStateMachine(_) => None,
         }
     }
 
@@ -88,6 +156,12 @@ impl Replay {
     fn apply_input(self, app: &mut App, owner: Entity, step: u64) -> Result<Value, String> {
         let mut runtime = app.world.get_resource_mut::<AnimationRuntime2D>().ok_or("Animator runtime did not start")?;
         let controller = runtime.animator_mut(owner).ok_or("Animator controller is unavailable")?;
+        if let Self::Directional(case) = self { return case.apply(controller, step); }
+        if matches!(self, Self::SubStateMachine(_)) {
+            let trigger = match step { 1 => Some("EnterA"), 2 => Some("NextA"), 3 => Some("EnterB"), 4 => Some("Finish"), 8 => Some("ReturnB"), 9 => Some("Reset"), _ => None };
+            if let Some(trigger) = trigger { controller.fire_trigger(trigger); }
+            return Ok(triggers(controller));
+        }
         if let Some(value) = self.move_x(step) {
             if !controller.parameters.iter().any(|param| param.name == "MoveX" && matches!(param.value, AnimatorParamValue::Float(_))) {
                 return Err("fixture is missing Float MoveX".into());
@@ -131,10 +205,50 @@ impl Replay {
         std::fs::create_dir_all(output).map_err(|error| format!("create {}: {error}", output.display()))?;
         let bytes = serde_json::to_vec_pretty(&report).map_err(|error| error.to_string())?;
         std::fs::write(&path, bytes).map_err(|error| format!("write {}: {error}", path.display()))?;
-        println!("Animator 1D {} F0–F{}: {}", self.name(), self.last_step(), path.display());
+        println!("Animator blend tree {} F0–F{}: {}", self.name(), self.last_step(), path.display());
         if summary.slot_rollbacks != 0 { return Err(format!("{} had {} script slot rollbacks", self.name(), summary.slot_rollbacks)); }
         Ok(())
     }
+}
+
+impl DirectionalReplay {
+    fn apply(self, controller: &mut me_anim::AnimatorController, step: u64) -> Result<Value, String> {
+        use AnimatorParamValue::{Bool, Float};
+        let base = [[0.0, 0.0], [0.5, 0.0], [1.0, 1.0], [0.0, 1.0], [-1.0, 1.0],
+            [0.0, -1.0], [1.0, -1.0], [1.0, 0.0], [f32::NAN, 0.0], [f32::INFINITY, 1.0]];
+        let xy = match self {
+            Self::Weights | Self::MissingTracks => base[step as usize],
+            Self::PartialRadius => [0.3, 0.4],
+            Self::Fractional => [1.0, (std::f32::consts::PI / 8.0).tan()],
+            Self::NearBoundary => [[1.0, 1e-6], [1.0, -1e-6], [1.0, 1.0 - 1e-6], [1.0, 1.0 + 1e-6]][step as usize],
+            Self::InvalidAxes => [0.5, 1.0],
+            Self::NoCenter => [0.0, -0.0],
+            Self::TwoDirections => [-1.0, -1.0],
+            Self::Transition | Self::Interrupt if step >= 9 => [1.0, 0.0],
+            _ => [0.0; 2],
+        };
+        let values = match (self, step) {
+            (Self::InvalidAxes, 1) => [None, Some(Float(xy[1]))],
+            (Self::InvalidAxes, 2) => [Some(Float(xy[0])), Some(Bool(true))],
+            (Self::InvalidAxes, 3) => [Some(Float(xy[0])), Some(Float(f32::NEG_INFINITY))],
+            _ => xy.map(|value| Some(Float(value))),
+        };
+        for (name, value) in ["MoveX", "MoveY"].into_iter().zip(values.iter()) {
+            controller.parameters.retain(|param| param.name != name);
+            if let Some(value) = value { controller.parameters.push(me_anim::AnimatorParam { name: name.into(), value: value.clone() }); }
+        }
+        if matches!(self, Self::Transition | Self::ExitCutoff | Self::Interrupt) && step == 1 { controller.set_bool("Go", true); }
+        if matches!((self, step), (Self::Transition, 12) | (Self::Interrupt, 9)) { controller.fire_trigger("Return"); }
+        Ok(json!(values.each_ref().map(|value| parameter(value.as_ref()))))
+    }
+}
+
+fn tree_input(tree: &super::BlendTreeFrame2D) -> Value {
+    tree.directional.as_ref().map_or_else(|| parameter(tree.parameter_input.as_ref()), |xy| json!(xy.input.each_ref().map(|value| parameter(value.as_ref()))))
+}
+
+fn tree_effective(tree: &super::BlendTreeFrame2D) -> Value {
+    tree.directional.as_ref().map_or_else(|| json!(tree.parameter_effective), |xy| json!(xy.effective))
 }
 
 fn parameter(input: Option<&AnimatorParamValue>) -> Value {
@@ -156,6 +270,13 @@ fn blend(frame: AnimatorBlendFrame2D) -> Value {
         "source_is_frozen": frame.source_is_frozen})
 }
 
+fn triggers(controller: &me_anim::AnimatorController) -> Value {
+    Value::Object(controller.parameters.iter().filter_map(|param| match param.value {
+        AnimatorParamValue::Trigger(value) => Some((param.name.clone(), json!(value))),
+        _ => None,
+    }).collect())
+}
+
 fn read_step(world: &World, owner: Entity, step: u64, input: Value) -> Result<Value, String> {
     let runtime = world.get_resource::<AnimationRuntime2D>().ok_or("Animator runtime did not start")?;
     if runtime.steps() != step { return Err(format!("expected fixed step {step}, got {}", runtime.steps())); }
@@ -166,6 +287,17 @@ fn read_step(world: &World, owner: Entity, step: u64, input: Value) -> Result<Va
     let mut trees = Vec::new();
     for tree in &frame.trees {
         let role = match tree.role { BlendTreeRole2D::Source => "source", BlendTreeRole2D::Target => "target" };
+        if let Some(xy) = &tree.directional {
+            trees.push(json!({"role": role, "state": tree.state, "state_time": tree.state_time, "parameters": xy.names,
+                "parameter_input": tree_input(tree), "parameter_effective": xy.effective, "parameter_fallback": xy.fallback}));
+            let offset = usize::from(tree.children.first().is_some_and(|child| child.direction.is_none()));
+            children.extend(tree.children.iter().map(|child| json!({
+                "role": role, "state": tree.state, "center": child.direction.is_none(), "direction_index": child.index.checked_sub(offset),
+                "coordinates": child.direction, "clip_guid": child.clip.to_string(), "raw_tick": child.raw_tick, "local_tick": child.local_tick,
+                "weight": child.weight, "dominant": child.dominant,
+            })));
+            continue;
+        }
         trees.push(json!({"role": role, "state": tree.state, "state_time": tree.state_time, "parameter": tree.parameter,
             "parameter_input": parameter(tree.parameter_input.as_ref()), "parameter_effective": tree.parameter_effective}));
         children.extend(tree.children.iter().map(|child| json!({
@@ -186,21 +318,42 @@ fn read_step(world: &World, owner: Entity, step: u64, input: Value) -> Result<Va
     let events = events.iter().map(|event| json!({
         "sequence": event.sequence, "state": event.state, "clip_guid": event.clip.to_string(), "tick": event.marker.tick,
         "marker_index": event.marker_index, "function": event.marker.function, "slot": event.marker.slot,
+        "script_slots": event.committed_script_slots,
         "parameter": match &event.marker.param { AnimationEventParam2D::None => None, param => Some(param) },
     })).collect::<Vec<_>>();
     let diagnostics = runtime.blend_tree_diagnostics().iter().filter(|entry| entry.player == owner).map(|entry| json!({
         "controller_guid": entry.controller.to_string(), "state": entry.state, "kind": format!("{:?}", entry.kind), "detail": entry.detail,
     })).collect::<Vec<_>>();
-    Ok(json!({
+    let mut report = json!({
         "step": step, "state": frame.state, "state_time": frame.state_time, "normalized_time": frame.normalized_time,
         "clip_guid": motion.clip.map(|clip| clip.to_string()), "local_tick": motion.tick,
-        "parameter_input": primary.map_or(input, |tree| parameter(tree.parameter_input.as_ref())),
-        "parameter_effective": primary.map(|tree| tree.parameter_effective), "trees": trees, "children": children,
+        "parameter_input": primary.map_or_else(|| input.clone(), tree_input),
+        "parameter_effective": primary.map(tree_effective), "trees": trees, "children": children,
         "transition": {"started": transition.started, "completed": transition.completed, "weight": transition.weight(),
             "edge": edge.map(|edge| format!("{}->{}", edge.from_state, edge.to_state)),
             "active": transition.active.map(blend), "interrupted": transition.interrupted.map(blend), "frozen_channels": frozen_channels},
         "channels": channels(world, owner)?, "events": events, "diagnostics": diagnostics,
-    }))
+    });
+    if let Some(graph) = &controller.sub_state_machine_2d {
+        let player = world.get::<AnimationPlayer2D>(owner).ok_or("missing Animator player")?;
+        let AnimationDriver2D::Animator(reference) = &player.driver else { return Err("missing Controller reference".into()) };
+        let edge_id = |index: usize| graph.edges.get(index).map(|edge| edge.id);
+        let group = frame.group_id.and_then(|id| graph.groups.iter().find(|group| group.id == id));
+        report["controller_guid"] = json!(reference.guid.to_string());
+        report["path"] = if frame.state.is_empty() { Value::Null } else if let Some(group) = group {
+            json!(format!("Root/{}/{}", group.name, frame.state))
+        } else { json!(format!("Root/{}", frame.state)) };
+        report["leaf_id"] = json!(frame.leaf_id);
+        report["group_id"] = json!(frame.group_id);
+        report["raw_tick"] = json!(frame.raw_tick);
+        report["triggers_before"] = input;
+        report["triggers_after"] = triggers(controller);
+        report["transition"]["edge_id"] = json!(edge_index.and_then(edge_id));
+        report["transition"]["started_id"] = json!(transition.started.and_then(edge_id));
+        report["transition"]["completed_id"] = json!(transition.completed.and_then(edge_id));
+        report["transition"]["interrupted_id"] = json!(transition.interrupted.and_then(|blend| edge_id(blend.transition_index)));
+    }
+    Ok(report)
 }
 
 fn channels(world: &World, owner: Entity) -> Result<Vec<Value>, String> {
@@ -224,6 +377,7 @@ fn channel(slot: u32, property: TrackProperty2D, value: &AnimationValue2D) -> Va
         AnimationValue2D::Sprite(frame) => json!({"guid": frame.guid.map(|guid| guid.to_string()), "slice": frame.slice_id}),
         AnimationValue2D::Rgb(value) => json!(value),
         AnimationValue2D::Position(value) => json!(value),
+        AnimationValue2D::Translation(value) => json!(value),
         AnimationValue2D::Opacity(value) | AnimationValue2D::FillAmount(value) => json!(value),
         AnimationValue2D::BonePose2D(value) => json!(value),
     };

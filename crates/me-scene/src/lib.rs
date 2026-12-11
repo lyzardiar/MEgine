@@ -5,14 +5,29 @@
 //! the engine's single `TransactionLog` shared by `me-agent` and `me-editor` (`Ctrl+Z`).
 
 pub mod animation_2d;
+pub mod spatial_audio_replay;
+pub mod navigation;
+pub use navigation::*;
 pub mod sprite_parts_2d;
 mod audio;
 pub use audio::{SceneStartupSnapshot, SerializedAudioListener, SerializedAudioSource};
 mod canvas;
+mod canvas_image_gradient;
 mod canvas_group;
+mod canvas_event_trigger;
+pub use canvas_event_trigger::{CanvasTriggerKind, SerializedUiEventTrigger, SerializedUiEventTriggerBinding, UiEventTrigger, UiEventTriggerBinding, UiEventTriggerBindingData, UiEventTriggerData};
+pub mod canvas_virtual_list;
+mod virtual_list_topology;
+mod virtual_list_template;
+pub use canvas_virtual_list::{SerializedUiVirtualList, TransientSceneEntity, UiVirtualList, UiVirtualListData, VirtualListRowBinding, VirtualListRowInstance, VirtualListRuntimeData, VirtualRowKey, VirtualRowRecord, VirtualRowValue};
+pub use virtual_list_topology::{VirtualListDiagnostics, VirtualListTopology, resolve_virtual_list};
+pub use virtual_list_template::VirtualListTemplateSnapshot;
 pub use animation_2d::{AnimationDriver2D, AnimationPlayer2D, AnimationTarget2D, RuntimeAnimationTarget2D, SerializedAnimationBinding2D, SerializedAnimationPlayer2D};
 mod canvas_layout;
 mod canvas_controls;
+mod canvas_drag_drop;
+pub use canvas_drag_drop::{DragPreviewMode, DragScrollConflictPolicy, DragSourceBinding, DragSourceBindingData, DropZoneBinding, DropZoneBindingData,
+    SerializedDragSourceBinding, SerializedDropZoneBinding, SerializedUiDragSource, SerializedUiDropZone, UiDragSource, UiDragSourceData, UiDropZone, UiDropZoneData};
 mod canvas_sprite_swap;
 pub use canvas_sprite_swap::{CanvasSpriteRef, CanvasSpriteSlots, SelectableTransition};
 mod canvas_navigation;
@@ -23,6 +38,8 @@ pub mod format;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod scene_switch;
 pub mod vfs_io;
+mod render_texture_binding;
+pub use me_render::{CameraTargetTexture, RenderTextureFrameState, RenderTextureState, RenderTextureStatus};
 pub use vfs_io::{SceneVfsError, load_scene_from_vfs, restore_scene_from_vfs};
 pub mod prefab_image_fill;
 pub mod prefab_diff;
@@ -45,17 +62,34 @@ pub mod camera_follow_2d;
 pub mod virtual_camera_2d;
 mod script_host;
 pub use script_host::SceneScriptHost;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod body_mass_properties_2d_tests;
 pub mod transaction;
 pub mod tilemap_physics;
 pub mod rigidbody_2d_interpolation_probe;
 pub mod area_force_2d_probe;
+pub mod relative_joint_2d_probe;
+pub mod surface_effector_2d_probe;
+pub mod constant_force_2d_probe;
 pub mod sprite_swap_replay;
 pub mod box_cast_2d_probe;
+pub mod capsule_cast_2d_probe;
+pub mod capsule_overlap_2d_probe;
+pub mod collider_distance_2d_probe;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod overlap_point_2d_probe;
+pub mod physics_read_2d_replay;
+pub mod edge_collider_2d_probe;
 
+mod raw_image;
+pub use raw_image::{RawImageTexture, UiRawImage};
 pub use canvas::{ButtonClickBinding, CanvasCameraBinding, CanvasRenderMode, CanvasScaleMode, CanvasScaler, RectTransform, RuntimeCanvasCameraBinding, UiButton, UiCanvas, UiImage, UiText, UiTextAlignH, UiTextAlignV, UiTextOverflow};
+pub use canvas_image_gradient::{UI_IMAGE_LINEAR_GRADIENT_KEY, UiImageGradientDirection, UiImageLinearGradient};
 mod canvas_effects;
 pub use canvas_effects::{UiOutline, UiShadow};
 mod canvas_text_links;
+pub mod localization;
+pub use localization::{LocalizedParamValue, LocalizedTextBinding, StringTableRef};
 pub use canvas_text_links::{TextLinkClickBinding, UiTextLinks};
 mod canvas_inline_sprites;
 pub use canvas_inline_sprites::{InlineSpriteBinding, InlineSpriteBindingError, InlineSpriteRef, MAX_INLINE_SPRITE_ALT_BYTES, MAX_INLINE_SPRITE_BINDINGS, MAX_INLINE_SPRITE_KEY_BYTES, is_valid_inline_sprite_key};
@@ -69,6 +103,8 @@ pub use canvas_controls::{BoolValueBinding, DROPDOWN_MAX_OPTIONS, DropdownOption
 pub use me_ui::slider_math::{SliderDirection, SliderValues, normalize_slider};
 pub use canvas_navigation::{CanvasEntityBinding, NavigationMode, RuntimeCanvasEntityBinding, SerializedUiNavigation, UiNavigation};
 pub use control_bindings::{CanvasBindingError, CanvasBindingSlot, ScrollbarScrollTarget, apply_canvas_group_overrides, resolve_canvas_group_target, resolve_scrollbar_scroll_rect};
+pub use format::{SerializedRelativeBodyBinding2D, SerializedRelativeJoint2D, SerializedSpriteIk2D, SerializedTwoBoneIkChain2D};
+pub use transaction::bind_sprite_ik_target;
 pub use format::{
     capture_scene_document, capture_scene_snapshot, instantiate_prefab, load_scene_bin, load_scene_ron,
     restore_scene_snapshot, save_scene_bin, save_scene_ron, EntityRecord, PrefabAsset,
@@ -80,7 +116,9 @@ pub use format::{
     SerializedRectMask2D, SerializedUiCanvas, SerializedUiImage, SerializedUiMask, SerializedUiText,
 };
 pub use me_ecs::{HierarchyOrder, SiblingIndex, SiblingOrdinal, sibling_sort_key};
-pub use record_keys::scene_record_id;
+pub use record_keys::{ensure_relative_joint_target_id, scene_record_id};
+mod audio_listener;
+pub use audio_listener::resolve_scene_audio_listener;
 pub use transaction::CanvasComponentEdit;
 pub use transaction::Joint3DEdit;
 pub use transaction::{lod_member_binding, lod_member_issue, recalculate_lod_bounds, valid_lod_thresholds};
@@ -101,15 +139,23 @@ impl Plugin for ScenePlugin {
     }
 
     fn build(&self, app: &mut App) {
+        app.add_plugin(NavigationPlugin3D);
+        app.world.register_component::<UiDragSource>();
+        app.world.register_component::<UiDropZone>();
         app.world.register_component::<me_render::CameraFollow2D>();
         app.world.register_component::<me_render::TrailRenderer2D>();
+        app.world.register_component::<me_render::LineRenderer2D>();
         app.world.register_component::<me_render::SortingGroup>();
         use me_render::trail_2d::{TrailRenderer2D, TrailRuntime2D, prune_trail_history, sample_trails_fixed};
         app.add_systems(Stage::FixedUpdate, (me_ecs::propagate_transforms_system.run_if(any_with_component::<TrailRenderer2D>), sample_trails_fixed)
             .chain().after(PhysicsFixedUpdate).after(me_app::ParticleFixedUpdate2D).after(me_script::ScriptPhysicsEvents)
             .run_if(resource_exists::<TrailRuntime2D>));
         app.add_systems(Stage::PostUpdate, prune_trail_history.after(me_ecs::propagate_transforms_system).run_if(resource_exists::<TrailRuntime2D>));
-        app.insert_resource(TransactionLog::default()).add_systems(Stage::PostUpdate, hierarchy::sync_hierarchy_order.before(me_audio::sync_audio_sources_system));
+        app.insert_resource(TransactionLog::default()).insert_resource(me_audio::ListenerFrame::default());
+        app.add_systems(Stage::PostUpdate, (
+            hierarchy::sync_hierarchy_order,
+            audio_listener::collect_audio_listener_frame_system.after(me_ecs::propagate_transforms_system),
+        ).chain().before(me_audio::sync_audio_sources_system));
     }
 }
 
@@ -144,5 +190,6 @@ impl Plugin for SceneParticlePlugin3D {
 pub mod trail_evidence;
 pub mod trail_legacy_evidence;
 pub mod particle_collision_evidence;
+pub mod particle_prewarm_evidence;
 pub mod particle_subemitter_evidence;
 pub mod toggle_group;

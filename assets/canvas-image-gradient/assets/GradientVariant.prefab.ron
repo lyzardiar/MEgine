@@ -1,0 +1,1 @@
+(schema_version:66,name:"Gradient Variant",base:(guid:Some(((49,141,200,66,156,53,85,233,166,60,246,110,151,248,93,54))),path:"assets/Gradient.prefab.ron"),patches:[(source_entity_id:10,fields:[(key:"ui_image.color",op:Set((1,1,1,0.75))),(key:"ui_image.linear_gradient",op:Set(Some((direction:Vertical,reverse:false,start_color:(1,0,0,0),end_color:(0,0,1,1)))))])])

@@ -172,17 +172,37 @@ pub struct UiImage {
     pub fill: me_base::ImageFillConfig,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub alpha_hit_threshold: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub render_texture_guid: Option<AssetGuid>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub render_texture_path: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub linear_gradient: Option<crate::UiImageLinearGradient>,
 }
 
 impl Default for UiImage {
     fn default() -> Self {
-        Self { sprite_guid: None, sprite_path: String::new(), sprite_slice_id: 0, draw_mode: me_base::SpriteDrawMode::Simple, color: [1.0; 4], preserve_aspect: false, corner_radius: 0.0, clip_children: false, raycast_target: true, fill: me_base::ImageFillConfig::DEFAULT, alpha_hit_threshold: None }
+        Self { sprite_guid: None, sprite_path: String::new(), sprite_slice_id: 0, draw_mode: me_base::SpriteDrawMode::Simple, color: [1.0; 4], preserve_aspect: false, corner_radius: 0.0, clip_children: false, raycast_target: true, fill: me_base::ImageFillConfig::DEFAULT, alpha_hit_threshold: None, render_texture_guid: None, render_texture_path: String::new(), linear_gradient: None }
     }
 }
 
 impl UiImage {
+    pub fn render_texture(&self) -> me_asset::RenderTextureRef {
+        me_asset::RenderTextureRef { guid: self.render_texture_guid, path: self.render_texture_path.clone() }
+    }
+
+    pub fn has_render_texture(&self) -> bool {
+        self.render_texture_guid.is_some_and(|guid| !guid.is_zero()) || !self.render_texture_path.trim().is_empty()
+    }
+
+    pub fn set_render_texture(&mut self, reference: me_asset::RenderTextureRef) {
+        self.render_texture_guid = reference.guid.filter(|guid| !guid.is_zero());
+        self.render_texture_path = reference.path.trim().into();
+    }
+
     pub fn normalized(mut self) -> Self {
         self.fill = self.fill.normalized();
+        self.set_render_texture(self.render_texture());
         self
     }
 }

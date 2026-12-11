@@ -34,11 +34,14 @@ fn template() -> PrefabAsset {
         ui_canvas: Some((camera_binding: Entity(200), first_selected: Entity(200))),
         ui_navigation: Some((select_on_up: Entity(200), select_on_down: Entity(200), select_on_left: Entity(200), select_on_right: Entity(200))),
         ui_scroll_rect: Some((viewport: Entity(200), content: Entity(200))),
+        ui_virtual_list: Some((scroll_rect: Entity(300), row_template: Entity(200))),
         ui_input_field: Some((text_entity: Entity(200), placeholder_entity: Entity(200))),
         ui_slider: Some((fill_rect: Entity(200), handle_rect: Entity(200), target_graphic: Entity(200))),
         ui_scrollbar: Some((handle_rect: Entity(200), scroll_rect: Entity(300))),
         ui_toggle: Some((group: Entity(200), graphic: Entity(200), target_graphic: Entity(200))),
         ui_dropdown: Some((caption_text: Entity(200), caption_image: Entity(200), target_graphic: Entity(200))),
+        ui_drag_source: Some((preview_entity: Entity(200), on_drag_event: SetText(target: Entity(200)))),
+        ui_drop_zone: Some((target_graphic: Entity(200), on_drop_event: ReparentSourceToZone(target_parent: Entity(200)))),
         animation_player_2d: Some((bindings: [(slot: 3, target: Entity(200)), (slot: 5, target: Missing(1))])),
         scripts: [(slot_id: 3, script_path: "assets/test.js", fields: [(name: "target", value: EntityRef(Entity(200)))])],
     "#);
@@ -56,7 +59,10 @@ fn assert_bindings(world: &World, entities: &[Entity]) {
     assert_eq!(world.get::<me_ecs::ParentEntity>(child).unwrap().0, root);
     assert_eq!(world.get::<crate::UiCanvas>(root).unwrap().camera_binding.target(), Some(child));
     for slot in CanvasBindingSlot::ALL {
-        let target = if slot == CanvasBindingSlot::ScrollbarScrollRect { scroll } else { child };
+        let target = match slot {
+            CanvasBindingSlot::ScrollbarScrollRect | CanvasBindingSlot::VirtualListScrollRect => scroll,
+            _ => child,
+        };
         let stable_id = scene_record_id(world, target).unwrap();
         let binding = slot.binding(world, root).unwrap();
         assert_eq!(binding, RuntimeCanvasEntityBinding::Entity { entity: target, stable_id }, "{slot:?}");

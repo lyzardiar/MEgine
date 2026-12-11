@@ -90,7 +90,7 @@ impl ExtractedScene {
             sprites: Vec::new(),
             sprite_masks: Vec::new(),
             sprite_mask_receivers: Default::default(),
-            sprite_shapes_2d: Vec::new(), trails_2d: Vec::new(), sorting_groups_2d: Default::default(),
+            sprite_shapes_2d: Vec::new(), trails_2d: Vec::new(), lines_2d: Vec::new(), line_diagnostics_2d: Vec::new(), sorting_groups_2d: Default::default(),
             particle_draws_2d: Default::default(),
             particle_draws_3d: Default::default(),
             tilemaps: ExtractedTilemaps::default(),

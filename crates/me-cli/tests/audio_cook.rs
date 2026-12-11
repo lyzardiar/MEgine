@@ -1,6 +1,7 @@
 use me_asset::{AssetMeta, ImporterKind};
-use me_project::audio_mixer::{AudioMixerAsset, read_mixer_ron};
-use std::{fs, path::{Path, PathBuf}, process::{Command, Output}};
+use me_project::audio_mixer::{AudioMixerAsset, MixerLowPassDef, MixerReverbDef, PROJECT_AUDIO_MIXER_REL_PATH as MIXER_PATH, read_mixer_ron};
+use sha2::{Digest, Sha256};
+use std::{collections::BTreeMap, fs, io, path::{Path, PathBuf}, process::{Command, Output}};
 
 fn cli(command: &str, project: &Path, trailing: &[&str], output: Option<&Path>) -> Output {
     let mut process = Command::new(env!("CARGO_BIN_EXE_me-cli"));
@@ -35,7 +36,19 @@ fn cache_files(cache: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
-const MIXER_PATH: &str = "ProjectSettings/AudioMixer.ron";
+fn package_fingerprints(root: &Path, dir: &Path, files: &mut BTreeMap<PathBuf, [u8; 32]>) {
+    for entry in fs::read_dir(dir).unwrap() {
+        let entry = entry.unwrap();
+        let path = entry.path();
+        if entry.file_type().unwrap().is_dir() {
+            package_fingerprints(root, &path, files);
+        } else {
+            let mut digest = Sha256::new();
+            io::copy(&mut fs::File::open(&path).unwrap(), &mut digest).unwrap();
+            files.insert(path.strip_prefix(root).unwrap().to_owned(), digest.finalize().into());
+        }
+    }
+}
 
 #[test]
 fn audio_mixer_invalid_config_exits_three_before_cook_or_publish() {
@@ -44,6 +57,15 @@ fn audio_mixer_invalid_config_exits_three_before_cook_or_publish() {
     group.output = Some(group.id);
     let mut future = AudioMixerAsset::builtin_default();
     future.schema_version += 1;
+    let mut wet = AudioMixerAsset::builtin_default();
+    wet.groups[1].reverb = Some(MixerReverbDef { wet: f32::NAN, ..MixerReverbDef::default() });
+    let mut decay = AudioMixerAsset::builtin_default();
+    decay.groups[1].reverb = Some(MixerReverbDef { decay_seconds: 5.1, ..MixerReverbDef::default() });
+    let mut master = AudioMixerAsset::builtin_default();
+    master.groups[0].reverb = Some(MixerReverbDef::default());
+    let legacy_insert = ron::to_string(&decay).unwrap().replace("schema_version:3,", "schema_version:1,");
+    let mut master_low_pass = AudioMixerAsset::builtin_default();
+    master_low_pass.groups[0].low_pass = Some(MixerLowPassDef::default());
     let stage = me_project::StagingDir::new(&std::env::temp_dir()).unwrap();
     let project = stage.path().join("project");
     let mixer = project.join(MIXER_PATH);
@@ -51,24 +73,59 @@ fn audio_mixer_invalid_config_exits_three_before_cook_or_publish() {
     fs::create_dir_all(mixer.parent().unwrap()).unwrap();
     fs::create_dir_all(source.parent().unwrap()).unwrap();
     fs::write(&source, wav()).unwrap();
-    for (kind, text) in [("syntax", "(".into()), ("route", ron::to_string(&cycle).unwrap()), ("schema", ron::to_string(&future).unwrap())] {
+
+    let valid_project = stage.path().join("valid-project");
+    fs::create_dir_all(valid_project.join("assets")).unwrap();
+    fs::copy(&source, valid_project.join("assets/Clip.wav")).unwrap();
+    let mut valid = AudioMixerAsset::builtin_default();
+    valid.groups[1].low_pass = Some(MixerLowPassDef::default());
+    valid.save(&valid_project).unwrap();
+    let published = stage.path().join("published");
+    let result = cli("build", &valid_project, &["--target", "windows"], Some(&published));
+    assert_eq!(result.status.code(), Some(0), "{}", String::from_utf8_lossy(&result.stderr));
+    let mut before = BTreeMap::new();
+    package_fingerprints(&published, &published, &mut before);
+    assert!(before.contains_key(Path::new(MIXER_PATH)));
+
+    let mut cases = vec![
+        ("syntax", "(".into(), "InvalidAudioMixerRon"),
+        ("route", ron::to_string(&cycle).unwrap(), "MixerSelfLoop"),
+        ("schema", ron::to_string(&future).unwrap(), "UnsupportedAudioMixerSchema"),
+        ("wet", ron::to_string(&wet).unwrap(), "InvalidMixerReverbWet"),
+        ("decay", ron::to_string(&decay).unwrap(), "InvalidMixerReverbDecay"),
+        ("master", ron::to_string(&master).unwrap(), "InvalidMixerMasterReverb"),
+        ("legacy-insert", legacy_insert, "reverb requires audio mixer schema version 2"),
+        ("master-low-pass", ron::to_string(&master_low_pass).unwrap(), "InvalidMixerMasterLowPass"),
+    ];
+    for (kind, cutoff_hz) in [("too-low", 19.9), ("too-high", 20_000.1), ("nan", f32::NAN), ("positive-infinity", f32::INFINITY), ("negative-infinity", f32::NEG_INFINITY)] {
+        let mut invalid = valid.clone();
+        invalid.groups[1].low_pass = Some(MixerLowPassDef { cutoff_hz, bypass: true });
+        cases.push((kind, ron::to_string(&invalid).unwrap(), "InvalidMixerLowPassCutoff"));
+    }
+    let with_low_pass = ron::to_string(&valid).unwrap();
+    let with_none = ron::to_string(&AudioMixerAsset::builtin_default()).unwrap().replacen("name:\"Music\",", "name:\"Music\",low_pass:None,", 1);
+    for (kind, fields, version) in [
+        ("implicit-v1-low-pass", &with_low_pass, ""), ("implicit-v1-none", &with_none, ""),
+        ("v1-low-pass", &with_low_pass, "schema_version:1,"), ("v1-none", &with_none, "schema_version:1,"),
+        ("v2-low-pass", &with_low_pass, "schema_version:2,"), ("v2-none", &with_none, "schema_version:2,"),
+    ] {
+        cases.push((kind, fields.replacen("schema_version:3,", version, 1), "low_pass requires audio mixer schema version 3"));
+    }
+    for (kind, text, diagnostic) in cases {
         fs::write(&mixer, &text).unwrap();
-        for target in ["windows", "web-wasm", "android-apk"] {
-            let output = stage.path().join(format!("{kind}-{target}"));
-            if kind == "syntax" {
-                fs::create_dir(&output).unwrap();
-                fs::write(output.join("previous-package.txt"), "keep me").unwrap();
-            }
+        for (target, existing) in [("windows", true), ("windows", false), ("web-wasm", false), ("android-apk", false)] {
+            let output = if existing { published.clone() } else { stage.path().join(format!("{kind}-{target}")) };
             let result = cli("build", &project, &["--target", target], Some(&output));
             let stderr = String::from_utf8_lossy(&result.stderr);
             assert_eq!(result.status.code(), Some(3), "{kind}/{target}: {stderr}");
-            assert!(stderr.contains("AudioMixerPreflightFailed") && stderr.contains(MIXER_PATH), "{stderr}");
+            assert!(stderr.contains("AudioMixerPreflightFailed") && stderr.contains(MIXER_PATH) && stderr.contains(diagnostic), "{stderr}");
             assert!(!project.join("Library").exists());
             assert!(!AssetMeta::sidecar_path(&source).exists());
             assert_eq!(fs::read_to_string(&mixer).unwrap(), text);
-            if kind == "syntax" {
-                assert_eq!(fs::read_to_string(output.join("previous-package.txt")).unwrap(), "keep me");
-                assert_eq!(fs::read_dir(&output).unwrap().count(), 1);
+            if existing {
+                let mut after = BTreeMap::new();
+                package_fingerprints(&published, &published, &mut after);
+                assert_eq!(after, before, "{kind} changed the published package");
             } else {
                 assert!(!output.exists());
             }
@@ -87,16 +144,34 @@ fn audio_mixer_windows_packages_original_text_and_rebuilds_without_it() {
     let output = stage.path().join("package");
     let mixer = project.join(MIXER_PATH);
     let packaged = output.join(MIXER_PATH);
-    let text = format!("// retain author formatting\r\n{}\r\n", ron::to_string(&AudioMixerAsset::builtin_default()).unwrap());
+    let mut asset = AudioMixerAsset::builtin_default();
+    let no_insert = ron::to_string(&asset).unwrap();
+    asset.groups[1].reverb = Some(MixerReverbDef { bypass: true, wet: 0.75, decay_seconds: 2.5 });
+    let v2 = ron::to_string(&asset).unwrap().replace("schema_version:3,", "schema_version:2,");
     fs::create_dir_all(mixer.parent().unwrap()).unwrap();
     fs::create_dir_all(project.join("assets")).unwrap();
     fs::write(project.join("assets/Clip.wav"), wav()).unwrap();
-    fs::write(&mixer, &text).unwrap();
-    let result = cli("build", &project, &["--target", "windows"], Some(&output));
-    assert_eq!(result.status.code(), Some(0), "{}", String::from_utf8_lossy(&result.stderr));
-    assert_eq!(fs::read(&packaged).unwrap(), text.as_bytes());
-    assert_eq!(read_mixer_ron(&output).unwrap().as_deref(), Some(text.as_str()));
-    assert!(!AssetMeta::sidecar_path(&packaged).exists());
+    for text in [no_insert.replace("schema_version:3,", "schema_version:1,"), no_insert.replace("schema_version:3,", ""), v2, no_insert] {
+        let exact = format!("\u{feff}// retain author formatting\r\n{text}\r\n");
+        fs::write(&mixer, exact).unwrap();
+        assert_windows_mixer_package(&project, &output, &mixer, &packaged);
+    }
+    asset.groups[1].low_pass = Some(MixerLowPassDef { cutoff_hz: 1234.5, bypass: true });
+    asset.save(&project).unwrap();
+    assert_windows_mixer_package(&project, &output, &mixer, &packaged);
+
+    fn assert_windows_mixer_package(project: &Path, output: &Path, mixer: &Path, packaged: &Path) {
+        let exact = fs::read(mixer).unwrap();
+        let result = cli("build", project, &["--target", "windows"], Some(output));
+        assert_eq!(result.status.code(), Some(0), "{}", String::from_utf8_lossy(&result.stderr));
+        let source = fs::read(mixer).unwrap();
+        let copied = fs::read(packaged).unwrap();
+        assert_eq!(source, exact);
+        assert_eq!(copied, source);
+        assert_eq!(Sha256::digest(&copied), Sha256::digest(&source));
+        assert_eq!(read_mixer_ron(output).unwrap().as_deref(), Some(std::str::from_utf8(&exact).unwrap()));
+        assert!(!AssetMeta::sidecar_path(packaged).exists());
+    }
 
     fs::remove_file(&mixer).unwrap();
     let cook = cli("cook", &project, &["--clean"], None);

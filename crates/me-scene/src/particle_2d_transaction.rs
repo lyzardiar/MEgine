@@ -2,8 +2,20 @@
 
 use super::{CanvasSpawn, InverseOp, TxError, entity_from_bits};
 use bevy_ecs::prelude::*;
-use me_ecs::LocalTransform;
+use me_ecs::{LocalTransform, ParentEntity};
 use me_vfx::ParticleSystem2D;
+
+pub(crate) fn emitters_under(world: &mut World, root: Entity) -> Vec<Entity> {
+    world.query_filtered::<Entity, With<ParticleSystem2D>>().iter(world).filter(|&emitter| {
+        let mut cursor = emitter;
+        for _ in 0..world.entities().len() {
+            if cursor == root { return true; }
+            let Some(parent) = world.get::<ParentEntity>(cursor) else { break; };
+            cursor = parent.0;
+        }
+        false
+    }).collect()
+}
 
 #[derive(Clone, Debug)]
 pub enum ParticleEdit {
@@ -72,6 +84,115 @@ mod tests {
 
     fn replace(entity: Entity, settings: ParticleSystem2D) -> SceneOp {
         edit(entity, ParticleEdit::Replace(Box::new(settings)))
+    }
+
+    #[test]
+    fn pst_06_and_07_component_identity_and_qualification() {
+        use crate::transaction::CanvasComponentEdit;
+        use me_app::{App, Time};
+        use me_ecs::{SceneActive, WorldTransform};
+        use me_vfx::{ParticlePlugin2D, ParticleState2D, get_particle_state_2d, initialize_particle_simulation_2d};
+
+        let mut app = App::new();
+        app.add_plugin(ParticlePlugin2D);
+        app.world.resource_mut::<Time>().fixed_dt = 0.125;
+        let settings = ParticleSystem2D { rate_per_second: 0.0, duration: 0.5, lifetime: [0.25; 2],
+            bursts: vec![ParticleBurst { time_seconds: 0.0, count: 2 }], ..Default::default() };
+        let parent = app.world.spawn((LocalTransform::IDENTITY, WorldTransform::IDENTITY, SceneActive(true))).id();
+        let emitter = |world: &mut World| world.spawn((LocalTransform::IDENTITY, WorldTransform::IDENTITY, ParentEntity(parent), settings.clone())).id();
+        let first = emitter(&mut app.world);
+        let state = |count, playing| Some(ParticleState2D { particle_count: count, is_playing: playing, is_paused: false });
+        let mut log = TransactionLog::default();
+        initialize_particle_simulation_2d(&mut app.world).unwrap();
+        app.tick_fixed_once();
+        assert_eq!(get_particle_state_2d(&app.world, first), state(2, true));
+        assert_eq!(get_particle_state_2d(&app.world, parent), None);
+
+        let remove = || edit(first, ParticleEdit::Remove);
+        let attach = || edit(first, ParticleEdit::Attach);
+        let restore = || replace(first, settings.clone());
+        assert!(log.apply(&mut app.world, batch(vec![remove(), remove()])).is_err());
+        assert_eq!(get_particle_state_2d(&app.world, first), state(2, true));
+        log.apply(&mut app.world, batch(vec![remove()])).unwrap();
+        assert_eq!(get_particle_state_2d(&app.world, first), None);
+        log.apply(&mut app.world, batch(vec![attach(), restore()])).unwrap();
+        assert_eq!(get_particle_state_2d(&app.world, first), None);
+        app.tick_fixed_once();
+        assert_eq!(get_particle_state_2d(&app.world, first), state(2, true));
+        log.apply(&mut app.world, batch(vec![remove(), attach(), restore()])).unwrap();
+        assert_eq!(get_particle_state_2d(&app.world, first), None);
+        app.tick_fixed_once();
+        assert_eq!(get_particle_state_2d(&app.world, first), state(2, true));
+
+        let active = |enabled| SceneOp::SetCanvasComponent { entity_bits: parent.to_bits(), component: Box::new(CanvasComponentEdit::Active(Some(SceneActive(enabled)))) };
+        for (disable, enable) in [(replace(first, ParticleSystem2D { enabled: false, ..settings.clone() }), restore()), (active(false), active(true))] {
+            log.apply(&mut app.world, batch(vec![disable])).unwrap();
+            assert_eq!(get_particle_state_2d(&app.world, first), state(0, false));
+            log.apply(&mut app.world, batch(vec![enable])).unwrap();
+            assert_eq!(get_particle_state_2d(&app.world, first), state(0, false));
+            app.tick_fixed_once();
+            assert_eq!(get_particle_state_2d(&app.world, first), state(2, true));
+        }
+
+        log.apply(&mut app.world, batch(vec![SceneOp::Despawn { entity_bits: first.to_bits() }])).unwrap();
+        assert_eq!(get_particle_state_2d(&app.world, first), None);
+        // Bevy returns freed IDs to the allocator in batches.
+        let placeholders: Vec<_> = (0..256).map(|_| app.world.spawn_empty().id()).collect();
+        for placeholder in placeholders { app.world.despawn(placeholder); }
+        let replacement = (0..256).map(|_| app.world.spawn_empty().id()).find(|entity| entity.index() == first.index())
+            .expect("allocator reused the deleted emitter index");
+        app.world.entity_mut(replacement).insert((LocalTransform::IDENTITY, WorldTransform::IDENTITY, ParentEntity(parent), settings));
+        assert_eq!(first.index(), replacement.index());
+        assert_ne!(first, replacement);
+        assert_eq!(get_particle_state_2d(&app.world, first), None);
+        assert_eq!(get_particle_state_2d(&app.world, replacement), None);
+        app.tick_fixed_once();
+        assert_eq!(get_particle_state_2d(&app.world, first), None);
+        assert_eq!(get_particle_state_2d(&app.world, replacement), state(2, true));
+    }
+
+    #[test]
+    fn particle_emit_lifecycle_invalidates_committed_zero_step_changes_pse06() {
+        use crate::{SceneActive, SceneScriptHost, transaction::CanvasComponentEdit};
+        use me_script::ScriptHostAdapter;
+        use me_vfx::{MAX_PARTICLE_SCRIPT_EMIT_REQUESTS_2D, ParticleScriptEmitResult2D, begin_particle_script_emit_session_2d};
+
+        let mut world = World::new();
+        let parent = world.spawn(SceneActive(true)).id();
+        let settings = ParticleSystem2D::default();
+        let target = world.spawn((LocalTransform::IDENTITY, ParentEntity(parent), settings.clone())).id();
+        let mut log = TransactionLog::default();
+        let near_capacity = MAX_PARTICLE_SCRIPT_EMIT_REQUESTS_2D - 1;
+        let host = SceneScriptHost;
+        begin_particle_script_emit_session_2d(&mut world);
+        let set_parent_active = |active| SceneOp::SetCanvasComponent {
+            entity_bits: parent.to_bits(), component: Box::new(CanvasComponentEdit::Active(Some(SceneActive(active)))),
+        };
+        for changes in [
+            vec![replace(target, ParticleSystem2D { enabled: false, ..settings.clone() }), replace(target, settings.clone())],
+            vec![set_parent_active(false), set_parent_active(true)],
+            vec![edit(target, ParticleEdit::Remove), edit(target, ParticleEdit::Attach)],
+        ] {
+            let stale = host.check_particle_emit_2d(&world, target, 0).unwrap();
+            host.commit_particle_emit_2d(&mut world, target, stale, 2);
+            assert_eq!(host.check_particle_emit_2d(&world, target, near_capacity), Err(ParticleScriptEmitResult2D::QueueFull));
+            log.apply(&mut world, batch(changes)).unwrap();
+            let current = host.check_particle_emit_2d(&world, target, near_capacity).unwrap();
+            assert_ne!(current, stale);
+            host.commit_particle_emit_2d(&mut world, target, stale, 2);
+            assert_eq!(host.check_particle_emit_2d(&world, target, near_capacity), Ok(current));
+        }
+        let before_rollback = host.check_particle_emit_2d(&world, target, 0).unwrap();
+        host.commit_particle_emit_2d(&mut world, target, before_rollback, 2);
+        assert!(log.apply(&mut world, batch(vec![set_parent_active(false), edit(parent, ParticleEdit::Remove)])).is_err());
+        assert_eq!(host.check_particle_emit_2d(&world, target, 0), Ok(before_rollback));
+        assert_eq!(host.check_particle_emit_2d(&world, target, near_capacity), Err(ParticleScriptEmitResult2D::QueueFull));
+        log.apply(&mut world, batch(vec![set_parent_active(false)])).unwrap();
+        assert_eq!(host.check_particle_emit_2d(&world, target, 0), Err(ParticleScriptEmitResult2D::Inactive));
+        log.apply(&mut world, batch(vec![SceneOp::Despawn { entity_bits: target.to_bits() }])).unwrap();
+        let replacement = world.spawn(settings).id();
+        assert_eq!(host.check_particle_emit_2d(&world, target, 0), Err(ParticleScriptEmitResult2D::TargetMissing));
+        assert!(host.check_particle_emit_2d(&world, replacement, near_capacity).is_ok());
     }
 
     #[test]

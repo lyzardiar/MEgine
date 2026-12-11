@@ -1,11 +1,9 @@
 #[cfg(not(target_arch = "wasm32"))]
-use crate::{ScriptHostAdapter, host_api::{array, entity_object, finite_vector, parse_target}};
-use me_ecs::Entity;
-#[cfg(not(target_arch = "wasm32"))]
-use me_ecs::World;
+use crate::host_api::{array, entity_object, finite_vector, parse_target};
+use crate::ScriptHostAdapter;
+use me_ecs::{Entity, World};
 #[cfg(not(target_arch = "wasm32"))]
 use rquickjs::{Ctx, Exception, FromJs, Function, Object, Value};
-#[cfg(not(target_arch = "wasm32"))]
 use std::{cell::Cell, ptr::NonNull};
 
 /// Distances are world units along the normalized direction.
@@ -78,24 +76,29 @@ pub struct ScriptPhysicsEventCursor3D {
     pub ordered: usize,
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 struct RaycastView<'a> { world: &'a World, adapter: &'a dyn ScriptHostAdapter }
 
-/// Scoped, read-only access for the synchronous native function held by QuickJS.
-#[cfg(not(target_arch = "wasm32"))]
+/// Scoped, read-only world access for synchronous script host functions.
 #[derive(Default)]
 pub(crate) struct RaycastScope(Cell<Option<NonNull<()>>>);
 
-#[cfg(not(target_arch = "wasm32"))]
+thread_local! {
+    pub(crate) static SCRIPT_ENTITY_WORLD: Cell<Option<usize>> = const { Cell::new(None) };
+}
+
 impl RaycastScope {
     pub(crate) fn run<R>(&self, world: &World, adapter: &dyn ScriptHostAdapter, run: impl FnOnce() -> R) -> R {
-        struct Restore<'a>(&'a Cell<Option<NonNull<()>>>, Option<NonNull<()>>);
+        use me_ecs::bevy_ecs::storage::SparseSetIndex;
+        struct Restore<'a>(&'a Cell<Option<NonNull<()>>>, Option<NonNull<()>>, Option<usize>);
         impl Drop for Restore<'_> {
-            fn drop(&mut self) { self.0.set(self.1); }
+            fn drop(&mut self) {
+                self.0.set(self.1);
+                SCRIPT_ENTITY_WORLD.set(self.2);
+            }
         }
         let view = RaycastView { world, adapter };
         let previous = self.0.replace(Some(NonNull::from(&view).cast()));
-        let _restore = Restore(&self.0, previous);
+        let _restore = Restore(&self.0, previous, SCRIPT_ENTITY_WORLD.replace(Some(world.id().sparse_set_index())));
         run()
     }
 
@@ -107,6 +110,7 @@ impl RaycastScope {
         Some(read(view.world, view.adapter))
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn query<T>(&self, read: impl FnOnce(&World, &dyn ScriptHostAdapter) -> Option<(Entity, T)>) -> Option<T> {
         self.read(|world, adapter| {
             let (entity, hit) = read(world, adapter)?;
@@ -114,6 +118,7 @@ impl RaycastScope {
         }).flatten()
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn dispatch<'js>(&self, ctx: &Ctx<'js>, value: Value<'js>, owner: Option<Entity>) -> rquickjs::Result<Value<'js>> {
         let query = parse_ray(ctx, value, owner)?;
         let Some(hit) = self.query(|world, adapter| adapter.raycast_3d(world, query).map(|hit| (hit.entity, hit)))
@@ -159,12 +164,12 @@ fn parse_ray<'js>(ctx: &Ctx<'js>, value: Value<'js>, owner: Option<Entity>) -> r
         if value.is_undefined() { Ok(default) } else { bool::from_js(ctx, value) }
     };
     query.solid = get_bool("solid", true)?;
-    (query.include_sensors, query.include_solids, query.layer_mask, query.exclude_entity) = parse_query_filter(ctx, &options, owner)?;
+    (query.include_sensors, query.include_solids, query.layer_mask, query.exclude_entity) = parse_query_filter(ctx, &options, owner, false)?;
     Ok(query)
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn parse_query_filter<'js>(ctx: &Ctx<'js>, options: &Object<'js>, owner: Option<Entity>) -> rquickjs::Result<(bool, bool, u32, Option<Entity>)> {
+pub(crate) fn parse_query_filter<'js>(ctx: &Ctx<'js>, options: &Object<'js>, owner: Option<Entity>, strict_entity: bool) -> rquickjs::Result<(bool, bool, u32, Option<Entity>)> {
     let get_bool = |key, default| -> rquickjs::Result<bool> {
         let value: Value = options.get(key)?;
         if value.is_undefined() { Ok(default) } else { bool::from_js(ctx, value) }
@@ -173,7 +178,10 @@ pub(crate) fn parse_query_filter<'js>(ctx: &Ctx<'js>, options: &Object<'js>, own
     let include_solids = get_bool("includeSolids", true)?;
     let mask: Value = options.get("layerMask")?;
     let layer_mask = if mask.is_undefined() { u32::MAX } else { unsigned_mask(ctx, mask)? };
-    let requested = parse_target(ctx, options.get("excludeEntity")?, None)?;
+    let exclude_entity: Value = options.get("excludeEntity")?;
+    let has_entity = !exclude_entity.is_undefined() && !exclude_entity.is_null();
+    let requested = parse_target(ctx, exclude_entity, None)?;
+    if strict_entity && has_entity && requested.is_none() { return Err(Exception::throw_type(ctx, "invalid entity reference")); }
     let exclude_self = if get_bool("excludeSelf", false)? { owner } else { None };
     if requested.zip(exclude_self).is_some_and(|(a, b)| a != b) {
         return Err(Exception::throw_type(ctx, "excludeSelf and excludeEntity must reference the same entity"));

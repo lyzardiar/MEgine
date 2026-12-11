@@ -1,5 +1,5 @@
 use super::*;
-use crate::transaction::{NOOP_TRANSACTION_ID, SceneOp, TransactionBatch, TransactionLog};
+use crate::transaction::{NOOP_TRANSACTION_ID, SceneOp, TransactionBatch, TransactionLog, TxError};
 use me_asset::{AssetMeta, AudioAssetIndex, AudioClipHeader, AudioLoadType, AudioPayloadCompression, AudioPayloadEncoding, AudioSourceFormat, ImporterKind};
 use me_audio::{AudioBus, AudioClipRef, AudioEngine, AudioFileClip, AudioListener, AudioSource, MixerGroupRef, VoiceParams};
 use me_base::AssetGuid;
@@ -47,11 +47,11 @@ fn audio_scene_authoring_and_restore_contract() {
     let mut live = AudioSource::from(&original);
     live.clip_id = "compatibility-key".into();
     live.play_requested = true;
-    let entity = world.spawn((LocalTransform::IDENTITY, AudioListener, live)).id();
+    let entity = world.spawn((LocalTransform::IDENTITY, AudioListener { enabled: false }, live)).id();
     let mut document = capture_scene_document(&mut world, "Audio");
     let stable_id = document.entities[0].stable_id;
     assert_eq!(document.entities[0].audio_source.as_ref(), Some(&original));
-    assert_eq!(document.entities[0].audio_listener, Some(SerializedAudioListener));
+    assert_eq!(document.entities[0].audio_listener, Some(SerializedAudioListener { enabled: false }));
 
     let files = AudioArtifacts::new();
     files.add_audio_asset("missing.ogg", AssetGuid::from_hash(b"unrelated"));
@@ -71,7 +71,7 @@ fn audio_scene_authoring_and_restore_contract() {
     let mut reopened_world = World::new();
     let reopened_entity = try_restore_scene_snapshot(&mut reopened_world, &reopened).unwrap()[&stable_id];
     assert_eq!(reopened_world.get::<AudioSource>(reopened_entity), Some(&AudioSource::from(&original)));
-    assert!(reopened_world.get::<AudioListener>(reopened_entity).is_some());
+    assert_eq!(reopened_world.get::<AudioListener>(reopened_entity).map(|listener| listener.enabled), Some(false));
 
     files.add_audio_asset("renamed.wav", guid);
     let assets = AudioAssetIndex::scan(&files.0).unwrap();
@@ -124,7 +124,7 @@ fn audio_scene_reads_original_mscene53_writer_archive() {
     assert_eq!(scene.schema_version, SCENE_SCHEMA_VERSION);
     assert!(scene.audio_startup_snapshot.is_none());
     let [row] = scene.entities.as_slice() else { panic!("expected the historical audio scene record"); };
-    assert_eq!(row.audio_listener, Some(SerializedAudioListener));
+    assert_eq!(row.audio_listener, Some(SerializedAudioListener::default()));
     let source = row.audio_source.as_ref().unwrap();
     assert_eq!((source.bus, source.volume, source.pitch, source.loop_region), (AudioBus::Music, 0.375, 1.25, Some([600, 1_200])));
     assert!(source.output_group.is_none());
@@ -150,7 +150,7 @@ fn audio_scene_mixer_archive_migrates_legacy_and_preserves_authored_routing() {
     assert_eq!(scene.schema_version, SCENE_SCHEMA_VERSION);
     assert!(scene.audio_startup_snapshot.is_none());
     assert_eq!(scene.entities[0].audio_source.as_ref(), Some(&older));
-    assert_eq!(scene.entities[0].audio_listener, Some(SerializedAudioListener));
+    assert_eq!(scene.entities[0].audio_listener, Some(SerializedAudioListener::default()));
     assert!(scene.entities[0].sorting_group.is_some());
     assert!(scene.entities[1].audio_source.is_none());
     let v50 = binary::decode_scene_bin(&legacy::encode_v50_for_test(scene.clone())).unwrap();
@@ -180,7 +180,7 @@ fn audio_scene_mixer_archive_migrates_legacy_and_preserves_authored_routing() {
     save_scene_ron(&ron_path, &scene).unwrap();
     let bin = fs::read(&bin_path).unwrap();
     let ron = fs::read(&ron_path).unwrap();
-    assert!(bin.starts_with(b"MSCENE56"));
+    assert!(bin.starts_with(super::binary::SCENE_BIN_MAGIC));
     assert_eq!(load_scene_bin(&bin_path).unwrap(), scene);
     let reopened = load_scene_ron(&ron_path).unwrap();
     assert_eq!(reopened, scene);
@@ -251,7 +251,7 @@ fn exercise_history(world: &mut World, entity: Entity, original: &SerializedAudi
     assert_ne!(restored, entity);
     log.undo(world).unwrap();
     assert_eq!(world.get::<AudioSource>(restored), Some(&AudioSource::from(original)));
-    assert!(world.get::<AudioListener>(restored).is_some());
+    assert_eq!(world.get::<AudioListener>(restored).map(|listener| listener.enabled), Some(false));
     log.redo(world).unwrap();
     assert_eq!(world.get::<AudioSource>(restored), Some(&AudioSource::from(&changed)));
     assert!(world.get::<AudioListener>(restored).is_none());
@@ -298,7 +298,7 @@ fn exercise_switch(world: &mut World, stable_id: u64, original: &SerializedAudio
 
     let restored = try_restore_scene_snapshot(world, &backup).unwrap()[&entity.to_bits()];
     assert_eq!(world.get::<AudioSource>(restored), Some(&AudioSource::from(original)));
-    assert!(world.get::<AudioListener>(restored).is_some());
+    assert_eq!(world.get::<AudioListener>(restored).map(|listener| listener.enabled), Some(false));
     assert_eq!(crate::scene_record_id(world, restored), Some(stable_id));
 }
 
@@ -342,7 +342,7 @@ impl Drop for AudioArtifacts {
 }
 
 #[test]
-fn audio_scene_reads_original_mscene54_and_mscene55_and_rewrites_mscene56() {
+fn audio_scene_reads_original_mscene54_and_mscene55_and_rewrites_current() {
     use crate::SelectableTransition;
     use me_render::{SceneEntityBinding, VirtualCamera2D};
 
@@ -379,11 +379,133 @@ fn audio_scene_reads_original_mscene54_and_mscene55_and_rewrites_mscene56() {
         source.output_group = Some(orphan.clone());
         scene.audio_startup_snapshot = Some(MixerSnapshotId(AssetGuid::from_hash(b"archive-startup")));
         let cooked = binary::encode_scene_bin(&scene).unwrap();
-        assert!(cooked.starts_with(b"MSCENE56"));
+        assert!(cooked.starts_with(super::binary::SCENE_BIN_MAGIC));
         let reopened = binary::decode_scene_bin(&cooked).unwrap();
         assert_eq!(reopened, scene);
         let route = reopened.entities[0].audio_source.as_ref().unwrap().output_group.as_ref().unwrap();
         assert_eq!(route, &orphan);
         assert_eq!(AudioMixerAsset::builtin_default().resolve_group(route), MixerGroupId::MASTER);
     }
+}
+
+#[test]
+fn audio_scene_migrates_frozen_archives_and_round_trips_listener_state() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let released = root.join("../../assets/audio-mixer-snapshots/scenes/MixerVerify.mscene.ron");
+    let fixtures = root.join("src/format/fixtures");
+    let mut scene = load_scene_ron(&released).unwrap();
+    assert_eq!(scene.schema_version, SCENE_SCHEMA_VERSION);
+    assert_eq!(scene.entities[0].audio_listener, Some(SerializedAudioListener::default()));
+    assert!(scene.entities[1..].iter().all(|row| row.audio_listener.is_none()));
+    scene.audio_startup_snapshot = Some(MixerSnapshotId(AssetGuid::from_hash(b"audio-listener-v57")));
+    let frozen = fixtures.join("audio_listener_v57.bin");
+    assert!(fs::read(&frozen).unwrap().starts_with(b"MSCENE57"));
+    assert_eq!(load_scene_bin(&frozen).unwrap(), scene);
+    assert_eq!(scene.entities[1].audio_source.as_ref().unwrap().output_group.as_ref().unwrap().name_hint, "Weapons");
+    assert!(scene.entities[4].audio_source.as_ref().unwrap().output_group.is_none());
+    let orphan = scene.entities[5].audio_source.as_ref().unwrap().output_group.as_ref().unwrap();
+    assert_eq!(orphan.id, MixerGroupId(AssetGuid::from_bytes([140, 35, 84, 11, 191, 40, 90, 137, 153, 79, 200, 63, 88, 71, 94, 60])));
+
+    let guid = AssetGuid::from_hash(b"legacy-rt-and-mixer");
+    let target = me_asset::RenderTextureRef { guid: Some(guid), path: "assets/View.rendertexture.ron".into() };
+    let snapshot = MixerSnapshotId(guid);
+    scene.audio_startup_snapshot = Some(snapshot);
+    let mut image = load_scene_ron(&fixtures.join("render_texture_v57.ron")).unwrap().entities.remove(0).ui_image.unwrap();
+    image.set_render_texture(target.clone());
+    scene.entities[0].ui_image = Some(image);
+    scene.entities[0].camera_target_texture = Some(crate::CameraTargetTexture { target_guid: target.guid, target_path: target.path.clone() });
+    let frozen = fixtures.join("audio_render_texture_v58.bin");
+    assert!(fs::read(&frozen).unwrap().starts_with(b"MSCENE58"));
+    assert_eq!(load_scene_bin(&frozen).unwrap(), scene);
+
+    let disabled = SerializedAudioListener { enabled: false };
+    scene.entities[0].audio_listener = Some(disabled);
+    scene.entities[1].audio_listener = Some(SerializedAudioListener::default());
+    let spatial = scene.entities[1].audio_source.as_mut().unwrap();
+    (spatial.spatial, spatial.min_distance, spatial.max_distance) = (true, 2.0, 22.0);
+    let artifacts = root.join("../../tmp/docs-artifacts/spatial-audio/task_e407d15c");
+    fs::create_dir_all(&artifacts).unwrap();
+    let stage = me_project::StagingDir::new(&artifacts).unwrap();
+    let ron_path = stage.path().join("Current.mscene.ron");
+    let bin_path = stage.path().join("Current.mscene.bin");
+    save_scene_ron(&ron_path, &scene).unwrap();
+    let ron = fs::read_to_string(&ron_path).unwrap();
+    assert_eq!(ron.matches("audio_listener:").count(), 2);
+    assert!(ron.contains("enabled: false"));
+    assert!(ron.contains("enabled: true"));
+    assert_eq!(load_scene_ron(&ron_path).unwrap(), scene);
+    save_scene_bin(&bin_path, &scene).unwrap();
+    assert!(fs::read(&bin_path).unwrap().starts_with(binary::SCENE_BIN_MAGIC));
+    assert_eq!(load_scene_bin(&bin_path).unwrap(), scene);
+
+    let mut legacy_prefab: PrefabAsset = ron::from_str(&fs::read_to_string(released).unwrap()).unwrap();
+    for row in &mut legacy_prefab.entities[1..] { row.parent_id = Some(1); }
+    let legacy_prefab = crate::prefab_instance::upgrade_prefab(legacy_prefab).unwrap();
+    assert_eq!(legacy_prefab.entities[0].audio_listener, Some(SerializedAudioListener::default()));
+    assert!(legacy_prefab.entities[1].audio_listener.is_none());
+
+    let mut prefab = PrefabAsset { schema_version: SCENE_SCHEMA_VERSION, name: "Mixer".into(), entities: scene.entities.clone() };
+    for row in &mut prefab.entities[1..] { row.parent_id = Some(1); }
+    let authored = prefab.clone();
+    let prefab: PrefabAsset = ron::from_str(&ron::to_string(&prefab).unwrap()).unwrap();
+    let prefab = crate::prefab_instance::upgrade_prefab(prefab).unwrap();
+    assert_eq!(prefab, authored);
+    let mut world = World::new();
+    let ids = instantiate_prefab_with_map(&mut world, &prefab, Vec3::ZERO, &[]);
+    assert_eq!(world.get::<AudioListener>(ids[&1]).map(|listener| listener.enabled), Some(false));
+    assert_eq!(world.get::<AudioListener>(ids[&2]).map(|listener| listener.enabled), Some(true));
+    assert!(world.get::<AudioListener>(ids[&3]).is_none());
+    assert_eq!(world.get::<crate::CameraTargetTexture>(ids[&1]).unwrap().target(), target);
+    assert_eq!(world.get::<UiImage>(ids[&1]).unwrap().render_texture(), target);
+
+    let mut world = World::new();
+    let ids = try_restore_scene_snapshot(&mut world, &scene).unwrap();
+    let backup = capture_scene_snapshot(&mut world, &scene.name);
+    world.entity_mut(ids[&1]).insert(AudioListener::default());
+    world.entity_mut(ids[&2]).remove::<AudioListener>().remove::<AudioSource>();
+    world.remove_resource::<crate::SceneStartupSnapshot>();
+    let restored = try_restore_scene_snapshot(&mut world, &backup).unwrap();
+    let recaptured = capture_scene_document(&mut world, &scene.name);
+    assert_eq!(recaptured.audio_startup_snapshot, Some(snapshot));
+    for (actual, original) in recaptured.entities.iter().zip(&scene.entities) {
+        assert_eq!((actual.stable_id, actual.parent_id, actual.sibling_index), (original.stable_id, original.parent_id, original.sibling_index));
+        assert_eq!(actual.audio_listener, original.audio_listener);
+        assert_eq!(actual.audio_source, original.audio_source);
+        assert_eq!(actual.camera_target_texture, original.camera_target_texture);
+        assert_eq!(actual.ui_image, original.ui_image);
+    }
+    assert_eq!(recaptured.entities.len(), scene.entities.len());
+    assert_eq!(world.get::<AudioListener>(restored[&ids[&1].to_bits()]).map(|listener| listener.enabled), Some(false));
+}
+
+#[test]
+fn audio_scene_listener_state_transaction_undo_and_redo() {
+    let mut world = World::new();
+    let entity = world.spawn(LocalTransform::IDENTITY).id();
+    let mut log = TransactionLog::default();
+    let apply = |log: &mut TransactionLog, world: &mut World, value| {
+        let batch = TransactionBatch { label: "Listener state".into(), ops: vec![SceneOp::SetAudioListenerState { entity_bits: entity.to_bits(), value }] };
+        assert!(log.dry_run(world, &batch).valid);
+        log.apply(world, batch).unwrap().0
+    };
+    let disabled = SerializedAudioListener { enabled: false };
+    let enabled = SerializedAudioListener::default();
+    assert_ne!(apply(&mut log, &mut world, Some(disabled)), NOOP_TRANSACTION_ID);
+    assert_ne!(apply(&mut log, &mut world, Some(enabled)), NOOP_TRANSACTION_ID);
+    assert_eq!(apply(&mut log, &mut world, Some(enabled)), NOOP_TRANSACTION_ID);
+    log.undo(&mut world).unwrap();
+    assert_eq!(world.get::<AudioListener>(entity).map(|listener| listener.enabled), Some(false));
+    log.undo(&mut world).unwrap();
+    assert!(world.get::<AudioListener>(entity).is_none());
+    log.redo(&mut world).unwrap();
+    assert_eq!(world.get::<AudioListener>(entity).map(|listener| listener.enabled), Some(false));
+    log.redo(&mut world).unwrap();
+    assert_eq!(world.get::<AudioListener>(entity).map(|listener| listener.enabled), Some(true));
+
+    world.entity_mut(entity).insert(crate::TransientSceneEntity);
+    let entity_bits = entity.to_bits();
+    let batch = TransactionBatch { label: "Transient listener state".into(), ops: vec![SceneOp::SetAudioListenerState { entity_bits, value: Some(disabled) }] };
+    assert!(!log.dry_run(&world, &batch).valid);
+    assert!(matches!(log.apply(&mut world, batch), Err(TxError::TransientEntityUnsupported(bits)) if bits == entity_bits));
+    assert_eq!(world.get::<AudioListener>(entity).map(|listener| listener.enabled), Some(true));
 }

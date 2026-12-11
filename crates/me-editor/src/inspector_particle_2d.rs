@@ -27,7 +27,7 @@ use me_ecs::Entity;
 use me_render::sprite_assets::SpriteReference;
 use me_scene::transaction::ParticleEdit;
 use me_ui::{UiNodeId, UiRect, UiStyle, UiTree, WidgetKind};
-use me_vfx::{ParticleBlendMode, ParticleBurst, ParticleLightMode2D, ParticleSeed, ParticleShape, ParticleSimulationSpace, ParticleSortMode, ParticleSystem2D, ParticleValidationError};
+use me_vfx::{ParticleBlendMode, ParticleBurst, ParticleLightMode2D, ParticleRingBuffer2D, ParticleSeed, ParticleShape, ParticleSimulationSpace, ParticleSortMode, ParticleSystem2D, ParticleValidationError};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use ui::{button, field_group, note};
@@ -40,6 +40,8 @@ const COLOR: &str = "Particle2DStartColor";
 const GRADIENT: &str = "Particle2DGradientColor";
 const LIGHT_MODE_LIT: &str = "Particle2DLightMode_Lit";
 const LIGHT_MODE_UNLIT: &str = "Particle2DLightMode_Unlit";
+pub(crate) const RING_MODE: &str = "Particle2DRingBufferMode";
+const RING_CHOICES: &[&str] = &["Disabled", "Pause Until Replaced", "Loop Until Replaced"];
 const FOLDS: [&str; 10] = ["Component", "Main", "Emission", "Shape", "Appearance", "Flipbook", "Collision", "Rendering", "SubEmitters", "Noise"];
 
 pub(crate) use ui::build;
@@ -52,6 +54,10 @@ pub(crate) struct Inspector {
     pub(crate) prefab: crate::particle_prefab::State,
     repair: Option<ParticleSystem2D>,
     text: fields::Draft,
+    loop_draft: fields::LoopDraft,
+    ring_menu_index: usize,
+    pub(crate) ring_menu_scroll: f32,
+    pub(crate) ring_menu_scroll_max: Cell<f32>,
     curve: Option<Curve>,
     color: Option<[f32; 4]>,
     issue: Option<Issue>,
@@ -69,6 +75,7 @@ impl Default for Inspector {
         Self {
             folds: [true, true, true, false, false, false, false, false, false, false], collision: Default::default(), flipbook: Default::default(), frame_assets: Default::default(), prefab: Default::default(), repair: None, text: Default::default(), curve: None, color: None,
             issue: None, focus: None, order: Default::default(), inspector_bounds: Default::default(), curve_bounds: Default::default(),
+            loop_draft: Default::default(), ring_menu_index: 0, ring_menu_scroll: 0.0, ring_menu_scroll_max: Cell::new(0.0),
             scroll_max: Cell::new(0.0), reported: HashMap::new(), sprite_diagnostic: None,
         }
     }
@@ -140,6 +147,7 @@ fn change(state: &mut EditorState, app: &mut App, label: &str, edit: impl FnOnce
 }
 
 pub(crate) fn discard(state: &mut EditorState) {
+    cancel_ring_input(state);
     collision::discard(state);
     sub_emitters::dismiss_picker(state);
     fields::cancel(state);
@@ -154,6 +162,43 @@ pub(crate) fn discard(state: &mut EditorState) {
 pub(crate) fn on_selection(state: &mut EditorState) {
     discard(state);
     state.particle_inspector.expand();
+}
+
+pub(crate) fn ring_menu_open(state: &EditorState) -> bool {
+    state.open_menu == OpenMenu::CanvasPicker && state.canvas_picker.as_deref() == Some(RING_MODE)
+}
+
+fn ring_index(mode: ParticleRingBuffer2D) -> usize {
+    match mode { ParticleRingBuffer2D::Disabled => 0, ParticleRingBuffer2D::PauseUntilReplaced => 1, ParticleRingBuffer2D::LoopUntilReplaced { .. } => 2 }
+}
+
+pub(crate) fn ring_menu_focused(state: &EditorState, id: &str) -> bool {
+    ring_menu_open(state) && id == format!("CanvasPick_{RING_MODE}_{}", state.particle_inspector.ring_menu_index)
+}
+
+pub(crate) fn cancel_ring_input(state: &mut EditorState) {
+    if ring_menu_open(state) { state.close_menus(); }
+    fields::cancel_loop(state);
+}
+
+pub(crate) fn loop_range_editing(state: &EditorState) -> bool { fields::current(state).and_then(fields::loop_field).is_some() }
+
+pub(crate) fn loop_range_can_cancel(state: &EditorState) -> bool {
+    state.active_modal == ActiveModal::None && state.focus_panel == FocusPanel::Inspector
+        && (loop_range_editing(state) || state.focused_input == FocusedInput::None && state.particle_inspector.loop_draft.invalid.contains(&true))
+}
+
+pub(crate) fn focused_control(state: &EditorState) -> Option<&str> { state.particle_inspector.focus.as_deref() }
+
+pub(crate) fn discard_for_history(state: &mut EditorState, app: &App) {
+    let ring_focus = state.particle_inspector.focus.as_deref().is_some_and(|id| id == RING_MODE
+        || id.strip_prefix(fields::PREFIX).and_then(fields::loop_field).is_some());
+    let prewarm_focus = state.particle_inspector.focus.as_deref() == Some("Particle2DPrewarm");
+    discard(state);
+    if prewarm_focus && let Some(value) = authored(state, app) {
+        state.particle_inspector.focus = Some(if value.looping && !value.trigger_only { "Particle2DPrewarm" } else { "Particle2DLoop" }.into());
+    }
+    if ring_focus && authored(state, app).is_some() { state.particle_inspector.focus = Some(RING_MODE.into()); }
 }
 
 pub(crate) fn report_invalid(state: &mut EditorState, app: &App) {
@@ -176,6 +221,7 @@ pub(crate) fn inspected_sprite(state: &EditorState, app: &App) -> Option<SpriteR
 
 fn choices(id: &str) -> Option<&'static [&'static str]> {
     Some(match id {
+        RING_MODE => RING_CHOICES,
         "Particle2DSpace" => &["Local", "World"],
         "Particle2DSeedMode" => &["Fixed", "Random On Play"],
         "Particle2DShape" => &["Point", "Box", "Disk"],
@@ -195,6 +241,10 @@ pub(crate) fn picker_entries(state: &EditorState, app: &App, id: &str) -> Option
     if id == SPRITE { return Some(crate::inspector_2d_actions::sprite_picker_entries(state, SPRITE)); }
     if id.starts_with(flipbook_actions::PREFIX) { return flipbook_actions::picker_entries(state, id); }
     if id == crate::particle_prefab::PICKER { return Some(state.particle_inspector.prefab.entries()); }
+    if id == RING_MODE {
+        let current = settings(state, app).map_or(0, |value| ring_index(value.ring_buffer));
+        return Some(RING_CHOICES.iter().enumerate().map(|(index, value)| item_ex(format!("CanvasPick_{id}_{index}"), None, *value, "", true, index == current)).collect());
+    }
     Some(choices(id)?.iter().enumerate().map(|(index, value)| item(format!("CanvasPick_{id}_{index}"), None, *value, "")).collect())
 }
 
@@ -219,6 +269,15 @@ fn select_option(state: &mut EditorState, app: &mut App, field: &str, value: &st
         return;
     }
     let Some(index) = value.parse::<usize>().ok().filter(|&i| choices(field).is_some_and(|choices| i < choices.len())) else { return; };
+    if field == RING_MODE {
+        cancel_ring_input(state);
+        state.particle_inspector.focus = Some(RING_MODE.into());
+        change(state, app, "Change Particle Ring Buffer Mode", |settings| {
+            if index == ring_index(settings.ring_buffer) { return; }
+            settings.ring_buffer = [ParticleRingBuffer2D::Disabled, ParticleRingBuffer2D::PauseUntilReplaced, ParticleRingBuffer2D::LoopUntilReplaced { start: 0.0, end: 1.0 }][index];
+        });
+        return;
+    }
     let label = choices(field).unwrap()[index];
     change(state, app, "Edit Particle Settings", |settings| match field {
         "Particle2DSpace" => settings.simulation_space = [ParticleSimulationSpace::Local, ParticleSimulationSpace::World][index],
@@ -247,9 +306,11 @@ pub(crate) fn handle(name: &str, state: &mut EditorState, app: &mut App) -> bool
     let Some(command) = name.strip_prefix("Particle2D") else { return false; };
     let Some(entity) = state.inspected_entity() else { return true; };
     if authored(state, app).is_none() { return true; }
+    if command == "Prewarm" && !settings(state, app).is_some_and(|value| value.looping && !value.trigger_only) { return true; }
     state.focus_panel = FocusPanel::Inspector;
     state.particle_inspector.focus = Some(name.into());
     if let Some(fold) = command.strip_prefix("Fold").and_then(|fold| FOLDS.iter().position(|&group| group == fold)) {
+        if fold <= 1 { cancel_ring_input(state); }
         state.particle_inspector.folds[fold] ^= true;
         return true;
     }
@@ -303,6 +364,12 @@ fn author_command(name: &str, command: &str, state: &mut EditorState, app: &mut 
     if collision::command(name, state, app) || sub_emitters::command(name, state, app) { return; }
     if let Some(field) = name.strip_prefix(fields::PREFIX) {
         fields::begin(field, state, app);
+    } else if name == RING_MODE {
+        cancel_ring_input(state);
+        let index = settings(state, app).map_or(0, |value| ring_index(value.ring_buffer));
+        state.particle_inspector.ring_menu_index = index;
+        state.particle_inspector.ring_menu_scroll = index as f32 * 25.0;
+        open_picker(state, name);
     } else if choices(name).is_some() || name == SPRITE {
         open_picker(state, name);
     } else if matches!(name, LIGHT_MODE_LIT | LIGHT_MODE_UNLIT) {
@@ -316,6 +383,7 @@ fn author_command(name: &str, command: &str, state: &mut EditorState, app: &mut 
             "Enabled" => change(state, app, "Toggle Particle System 2D", |value| value.enabled ^= true),
             "NoiseEnabled" => change(state, app, "Toggle Particle Noise", |value| value.noise.enabled ^= true),
             "Awake" => change(state, app, "Toggle Play On Awake", |value| value.play_on_awake ^= true),
+            "Prewarm" => change(state, app, "Toggle Particle Prewarm", |value| value.prewarm ^= true),
             "Loop" => change(state, app, "Toggle Loop", |value| value.looping ^= true),
             "AddBurst" => change(state, app, "Add Particle Burst", |value| { if value.bursts.len() < 64 { value.bursts.push(ParticleBurst::default()); } }),
             "SizeCurve" | "ColorCurve" => {
@@ -376,7 +444,8 @@ fn close_curve(state: &mut EditorState) {
 }
 
 pub(crate) fn keep_text_focus(state: &EditorState, name: &str) -> bool {
-    fields::same_group(state, name) || fields::current(state).is_some() && matches!(name,
+    fields::same_group(state, name) || name == "Menu_Edit" && fields::current(state).and_then(fields::loop_field).is_some()
+        || fields::current(state).is_some() && matches!(name,
         "Particle2DCurveApply" | "Particle2DCurveCancel" | "Particle2DCurveClose" | "Particle2DRepairApply" | "Particle2DRepairCancel")
 }
 
@@ -456,7 +525,8 @@ pub(crate) fn register_focus(tree: &mut UiTree, state: &EditorState) {
     if let Some((id, style)) = highlight {
         let flipbook = inspector.focus.as_deref().is_some_and(|name| name.starts_with(flipbook_actions::PREFIX) || name.starts_with("Particle2DField_flipbook.") || name == "Particle2DFoldFlipbook");
         let border_color = if style.border_color == pk::ERR && !flipbook { pk::ERR } else { pk::PINK };
-        tree.set_style(id, UiStyle { border_width: 1.0, border_color, ..style });
+        let border_width = if matches!(inspector.focus.as_deref(), Some("Particle2DPrewarm" | "Particle2DLoop" | "Particle2DAwake")) { 2.0 } else { 1.0 };
+        tree.set_style(id, UiStyle { border_width, border_color, ..style });
     }
 }
 
@@ -473,6 +543,14 @@ pub(crate) fn pointer_button(button: MouseButton, event: ElementState, tree: &Ui
         clear_color(state);
     }
     let name = crate::controls_ctx::hover_name(tree, cursor[0], cursor[1]);
+    if name == RING_MODE && ring_menu_open(state) { state.close_menus(); return true; }
+    let selects_other = name.strip_prefix("EntityRow_").and_then(|bits| bits.parse::<u64>().ok())
+        .is_some_and(|bits| state.inspected_entity().is_none_or(|entity| entity.to_bits() != bits));
+    if selects_other || matches!(name.as_str(), RING_MODE | "PlayButton" | "UndoButton" | "RedoButton" | "Particle2DFoldMain" | "Particle2DFoldComponent") {
+        cancel_ring_input(state);
+    } else if name.is_empty() && fields::current(state).and_then(fields::loop_field).is_some() {
+        fields::finish(state, app, false);
+    }
     if !name.starts_with("Particle2D") && state.particle_inspector.curve.is_none() && !color_target(state) {
         state.particle_inspector.focus = None;
     }
@@ -511,6 +589,12 @@ pub(crate) fn window_unfocus(state: &mut EditorState, app: &mut App) {
 }
 
 pub(crate) fn scroll(state: &mut EditorState, tree: &UiTree, cursor: [f32; 2], delta: f32) -> bool {
+    if ring_menu_open(state) && crate::controls_ctx::region_at(tree, cursor[0], cursor[1], &["ActivePopoverMenu"]).is_some() {
+        let inspector = &mut state.particle_inspector;
+        let max = inspector.ring_menu_scroll_max.get();
+        inspector.ring_menu_scroll = (inspector.ring_menu_scroll.min(max) - delta * 25.0).clamp(0.0, max);
+        return true;
+    }
     if collision::popup::scroll(state, tree, cursor, delta) { return true; }
     if crate::controls_ctx::region_at(tree, cursor[0], cursor[1], &[curve::POPUP]).is_none() { return false; }
     let max = state.particle_inspector.scroll_max.get();
@@ -519,10 +603,24 @@ pub(crate) fn scroll(state: &mut EditorState, tree: &UiTree, cursor: [f32; 2], d
 }
 
 pub(crate) fn key(key: KeyCode, ctrl: bool, shift: bool, alt: bool, state: &mut EditorState, app: &mut App) -> bool {
+    if ring_menu_open(state) && !ctrl && !alt && state.active_modal == ActiveModal::None {
+        let index = state.particle_inspector.ring_menu_index;
+        let next = match key {
+            KeyCode::ArrowDown => (index + 1) % RING_CHOICES.len(),
+            KeyCode::ArrowUp => (index + RING_CHOICES.len() - 1) % RING_CHOICES.len(),
+            KeyCode::Escape => { state.close_menus(); return true; }
+            KeyCode::Enter | KeyCode::NumpadEnter => { select_option(state, app, RING_MODE, &index.to_string()); return true; }
+            _ => return false,
+        };
+        state.particle_inspector.ring_menu_index = next;
+        state.particle_inspector.ring_menu_scroll = next as f32 * 25.0;
+        return true;
+    }
     if key == KeyCode::Escape {
         if collision::end_drag(state, app, true) { return true; }
         if color_target(state) && state.open_menu == OpenMenu::ColorPicker { clear_color(state); return true; }
         if state.open_menu != OpenMenu::None { return false; }
+        if loop_range_can_cancel(state) { fields::cancel_loop(state); return true; }
         if fields::end_scrub(state, app, true) || fields::current(state).is_some() {
             fields::cancel(state);
             state.particle_inspector.issue = None;
@@ -532,10 +630,14 @@ pub(crate) fn key(key: KeyCode, ctrl: bool, shift: bool, alt: bool, state: &mut 
         if state.particle_inspector.curve.is_some() { close_curve(state); return true; }
         if state.particle_inspector.repair.is_some() { discard(state); return true; }
     }
-    if key == KeyCode::Enter && fields::finish(state, app, true) { return true; }
+    if matches!(key, KeyCode::Enter | KeyCode::NumpadEnter) && fields::finish(state, app, true) { return true; }
     if ctrl || alt || state.active_modal != ActiveModal::None || state.focus_panel != FocusPanel::Inspector
         || !matches!(state.focused_input, FocusedInput::None | FocusedInput::InspectorCanvas)
         || state.open_menu != OpenMenu::None && !color_target(state) { return false; }
+    if !state.is_playing && state.particle_inspector.focus.as_deref() == Some("Particle2DPrewarm")
+        && settings(state, app).is_some_and(|value| !value.looping || value.trigger_only) {
+        state.particle_inspector.focus = Some("Particle2DLoop".into());
+    }
     if key == KeyCode::Tab && (state.particle_inspector.focus.is_some() || state.particle_inspector.curve.is_some()) {
         return tab(state, app, shift);
     }

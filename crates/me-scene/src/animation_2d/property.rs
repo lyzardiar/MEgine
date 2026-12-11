@@ -4,6 +4,7 @@ use crate::{EntityRecord, RectTransform, UiImage, UiText};
 use bevy_ecs::prelude::*;
 use me_anim::anim2d::{TrackProperty2D, TrackValue2D};
 use me_base::JointPose2D;
+use me_ecs::LocalTransform;
 use me_render::{SpriteRenderer, sprite_assets::SpriteReference};
 use super::sprite_reference_2d;
 
@@ -13,6 +14,7 @@ pub enum AnimationValue2D {
     Rgb([f32; 3]),
     Opacity(f32),
     Position([f32; 2]),
+    Translation([f32; 3]),
     BonePose2D(JointPose2D),
     FillAmount(f32),
 }
@@ -25,6 +27,7 @@ impl From<TrackValue2D> for AnimationValue2D {
             TrackValue2D::Opacity(alpha) => Self::Opacity(alpha),
             TrackValue2D::ImageFillAmount(amount) => Self::FillAmount(amount),
             TrackValue2D::AnchoredPosition(position) => Self::Position(position),
+            TrackValue2D::LocalTranslation(translation) => Self::Translation(translation),
             TrackValue2D::BonePose2D(pose) => Self::BonePose2D(pose),
         }
     }
@@ -58,6 +61,7 @@ impl AnimationChannel2D {
             ImageOpacity => AnimationValue2D::Opacity(world.get::<UiImage>(self.target)?.color[3]),
             TextOpacity => AnimationValue2D::Opacity(world.get::<UiText>(self.target)?.color[3]),
             AnchoredPosition => AnimationValue2D::Position(world.get::<RectTransform>(self.target)?.anchored_position),
+            LocalTranslation => AnimationValue2D::Translation(world.get::<LocalTransform>(self.target)?.translation),
             BonePose2D(_) => return None,
         })
     }
@@ -86,6 +90,7 @@ impl AnimationChannel2D {
             (AnchoredPosition, Position(position)) => {
                 if let Some(rect) = &mut record.rect_transform { rect.anchored_position = *position; }
             }
+            (LocalTranslation, Translation(translation)) => record.translation = *translation,
             (property, value) => {
                 let color = match property {
                     SpriteRgb | SpriteOpacity => record.sprite.as_mut().map(|sprite| &mut sprite.color),
@@ -135,6 +140,7 @@ impl AnimationChannel2D {
             (ImageOpacity, Opacity(alpha)) => world.get_mut::<UiImage>(e).unwrap().color[3] = *alpha,
             (TextOpacity, Opacity(alpha)) => world.get_mut::<UiText>(e).unwrap().color[3] = *alpha,
             (AnchoredPosition, Position(position)) => world.get_mut::<RectTransform>(e).unwrap().anchored_position = *position,
+            (LocalTranslation, Translation(translation)) => world.get_mut::<LocalTransform>(e).unwrap().translation = *translation,
             _ => {}
         }
     }

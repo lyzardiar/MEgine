@@ -5,6 +5,8 @@
 //! and unified `tracing` + `puffin` telemetry.
 
 pub mod camera_follow_2d;
+#[doc(hidden)]
+pub mod canvas_layout_probe;
 mod follow_transition;
 pub mod font_ref;
 pub mod id;

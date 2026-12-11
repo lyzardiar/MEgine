@@ -67,29 +67,72 @@ pub(crate) fn notice(tree: &mut UiTree, parent: UiNodeId, id: &str, value: &str,
     }
     let glyph = kit::icon(tree, format!("{id}::ic"), icon, 13.0, color);
     tree.add_child(card, glyph);
+    thin(tree, card, format!("{id}::Accent"), 0.0, 0.0, 2.0, 24.0, color);
+    wrapped_text(tree, card, &format!("{id}::Message"), value, w - 14.0, color);
+    tree.add_child(parent, card);
+}
+
+pub(crate) fn wrapped_text(tree: &mut UiTree, parent: UiNodeId, id: &str, value: &str, width: f32, color: [f32; 4]) {
+    wrapped_text_with_font(tree, parent, id, value, width, color, FontKind::Sans);
+}
+
+pub(crate) fn wrapped_text_with_font(tree: &mut UiTree, parent: UiNodeId, id: &str, value: &str, width: f32, color: [f32; 4], font: FontKind) {
+    let column = tree.spawn(id, WidgetKind::Panel, UiStyle {
+        direction: FlexDir::Column, width: Some(width), flex_shrink: 0.0, ..Default::default()
+    });
+    for (index, line) in wrap_lines(value, width - 2.0, font).into_iter().enumerate() {
+        let node = kit::text(tree, format!("{id}::line{index}"), &line, 11.0, color, font, Some(width));
+        tree.get_mut(node).unwrap().style.ellipsis = false;
+        tree.add_child(column, node);
+    }
+    tree.add_child(parent, column);
+}
+
+// The text-only kit button already owns its first label. Keep all extra lines
+// under the same hit target and tab stop.
+pub(crate) fn wrap_button_label(tree: &mut UiTree, node: UiNodeId, value: &str, width: f32, color: [f32; 4]) {
+    let lines = wrap_lines(value, width - 17.0, FontKind::Sans);
+    let button = tree.get(node).unwrap();
+    let label = button.children[0];
+    let id = button.name.clone();
+    let height = Some((17.0 * lines.len() as f32 + 6.0).max(24.0));
+    tree.set_style(node, UiStyle { direction: FlexDir::Column, align_items: None, gap: 0.0, height, ..button.style });
+    if let Some(first) = lines.first() {
+        tree.get_mut(label).unwrap().kind = WidgetKind::Label { text: first.clone(), font_size: 11.0 };
+        tree.set_style(label, UiStyle { width: None, height: Some(17.0), flex_grow: 0.0, ellipsis: false, ..tree.get(label).unwrap().style });
+    }
+    for (index, line) in lines.into_iter().enumerate().skip(1) {
+        text(tree, node, &format!("{id}::line{index}"), &line, color, false);
+    }
+}
+
+fn wrap_lines(value: &str, width: f32, font: FontKind) -> Vec<String> {
+    let mut lines = Vec::new();
     let mut line = String::new();
-    let mut index = 0;
-    let usable = (w - 14.0).max(24.0);
     for word in value.split_whitespace() {
-        if !line.is_empty() && kit::measure(&format!("{line} {word}"), 11.0, FontKind::Sans) > usable {
-            text(tree, card, &format!("{id}::line{index}"), &line, color, false);
-            line.clear();
-            index += 1;
+        if !line.is_empty() {
+            let joined = format!("{line} {word}");
+            if kit::measure(&joined, 11.0, font) <= width {
+                line = joined;
+                continue;
+            }
+            lines.push(std::mem::take(&mut line));
         }
-        if !line.is_empty() { line.push(' '); }
+        if kit::measure(word, 11.0, font) <= width {
+            line.push_str(word);
+            continue;
+        }
         for character in word.chars() {
             line.push(character);
-            if kit::measure(&line, 11.0, FontKind::Sans) > usable {
+            if line.len() > character.len_utf8() && kit::measure(&line, 11.0, font) > width {
                 line.pop();
-                text(tree, card, &format!("{id}::line{index}"), &line, color, false);
-                line.clear();
+                lines.push(std::mem::take(&mut line));
                 line.push(character);
-                index += 1;
             }
         }
     }
-    if !line.is_empty() { text(tree, card, &format!("{id}::line{index}"), &line, color, false); }
-    tree.add_child(parent, card);
+    if !line.is_empty() { lines.push(line); }
+    lines
 }
 
 pub(crate) fn title(tree: &mut UiTree, parent: UiNodeId, id: &str, label: &str) {
@@ -263,7 +306,9 @@ pub(crate) fn diagnostic(tree: &mut UiTree, state: &EditorState, parent: UiNodeI
 }
 
 pub(crate) fn tooltip(tree: &mut UiTree, root: UiNodeId, app: &App, state: &EditorState, [w, h]: [f32; 2]) -> bool {
-    let id = state.hovered.as_str();
+    let id = if state.mixer.focus.as_deref() == Some("Btn_SaveAudioMixer") && state.focus_panel == crate::state::FocusPanel::AudioMixer {
+        "Btn_SaveAudioMixer"
+    } else { state.hovered.as_str() };
     let content = match id {
         "AudioAssetHdr" => {
             let Some(path) = state.selected_asset.as_deref() else { return false };
@@ -282,6 +327,11 @@ pub(crate) fn tooltip(tree: &mut UiTree, root: UiNodeId, app: &App, state: &Edit
             format!("Frame {} · Loop #{}", voice.frame, voice.loops)
         }
         "GameMuteBtn" => if state.game_mute_audio { "Unmute Game Audio".into() } else { "Mute Game Audio".into() },
+        "Btn_SaveAudioMixer" => {
+            let Some(rect) = crate::controls_ctx::find_named_rect(tree, id) else { return false; };
+            if rect.width > 28.0 { return false; }
+            "Save Mixer".into()
+        }
         _ => return false,
     };
     let Some(anchor) = crate::controls_ctx::find_named_rect(tree, id) else { return false };

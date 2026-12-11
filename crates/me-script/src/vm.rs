@@ -69,6 +69,7 @@ impl QuickJsVm {
             let result = || {
                 let globals = ctx.globals();
                 let callback: Function = globals.get(fn_name)?;
+                me_base::canvas_layout_probe::script_callback();
                 let value: Value = callback.call((This(globals), f64::from(bits as u32), f64::from((bits >> 32) as u32), f64::from(click_count)))?;
                 ensure_synchronous(&ctx, value)
             };
@@ -103,6 +104,7 @@ impl QuickJsVm {
             let result = || {
                 let globals = ctx.globals();
                 let callback: Function = globals.get(fn_name)?;
+                me_base::canvas_layout_probe::script_callback();
                 let value: Value = callback.call((This(globals), f64::from(bits as u32), f64::from((bits >> 32) as u32), text, f64::from(count)))?;
                 ensure_synchronous(&ctx, value)
             };

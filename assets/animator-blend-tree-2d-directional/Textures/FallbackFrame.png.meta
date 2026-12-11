@@ -1,0 +1,11 @@
+(
+    schema_version: 2,
+    guid: ((136, 220, 181, 83, 101, 251, 94, 62, 178, 224, 87, 171, 174, 96, 161, 174)),
+    importer: Sprite,
+    sprite: (
+        pixels_per_unit: 8.0, pivot: (0.5, 0.5), border: (0.0, 0.0, 0.0, 0.0), filter_mode: Nearest, srgb: true,
+        mode: Multiple, next_slice_id: 8, slices: [
+            (id: 7, name: "Fallback", rect_px: (0, 0, 16, 16)),
+        ],
+    ),
+)

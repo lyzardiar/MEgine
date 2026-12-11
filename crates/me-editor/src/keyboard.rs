@@ -22,15 +22,21 @@ pub(crate) struct EditorKeyInput<'a> {
 }
 
 pub fn push_text(state: &mut EditorState, s: &str) {
+    if crate::inspector_virtual_list::input::insert_template_text(state, s) { return; }
+    if crate::localization_actions::insert_text(state, s) { return; }
+    if crate::state::input_actions_editor::text(state, s) { return; }
     if crate::inspector_panel::nested_asset::insert_text(state, s) { return; }
     if crate::inspector_panel::trail::insert_text(state, s) { return; }
+    if crate::inspector_panel::line_renderer_2d::insert_text(state, s) { return; }
     if crate::inspector_lod_group::text(state, s) { return; }
+    if crate::inspector_image_fill::gradient::insert_text(state, s) { return; }
     if crate::inspector_graphic_effects::insert_text(state, s) { return; }
     if crate::inspector_font_ui::text(state, s) { return; }
     if crate::state::audio::input::text_input(state, s) || crate::sprite_importer::normal_map::picker_text(state, s) || crate::rule_tile_actions::text(state, s) || crate::tile_palette::text(state, s) || crate::inspector_image_fill_actions::insert_text(state, s) { return; }
     match state.focused_input {
         FocusedInput::InspectorScript => crate::inspector_panel::script_actions::input_text(state, s),
         FocusedInput::CameraStackSearch => { crate::inspector_camera_stack_2d::text(state, s); }
+        FocusedInput::RenderTextureSearch => { crate::render_texture_actions::text(state, s); }
         FocusedInput::CameraFollowTargetSearch => { crate::inspector_camera_follow_2d::picker::text(state, s); }
         FocusedInput::ScriptMenuSearch => crate::inspector_panel::script_input::update_search(state, s),
         FocusedInput::PhysicsBodySearch => crate::physics_2d::connected_search_text(state, s),
@@ -79,9 +85,25 @@ impl EditorInputController {
         let ctrl = self.modifiers.control_key();
         let shift = self.modifiers.shift_key();
         let alt = self.modifiers.alt_key();
+        if pressed && let Some(key) = code && (key == KeyCode::Escape || ctrl && matches!(key, KeyCode::KeyS | KeyCode::KeyZ | KeyCode::KeyY))
+            && (self.cancel_ik_inspector(state, app) | crate::scene_ik2d_overlay::finish(state, app, false)) { self.editor_shortcut_keys.insert(key); return; }
+        if matches!(code, Some(KeyCode::ShiftLeft | KeyCode::ShiftRight)) {
+            crate::inspector_panel::line_renderer_2d::scene::shift(state, pressed);
+        }
+        if pressed && (code == Some(KeyCode::Escape) || ctrl && matches!(code, Some(KeyCode::KeyS | KeyCode::KeyZ | KeyCode::KeyY)))
+            && crate::state::audio::overlay::gizmos::finish(state, app, false) && code == Some(KeyCode::Escape) {
+            self.editor_shortcut_keys.insert(KeyCode::Escape); return;
+        }
         if crate::script_debug_ui::guard_key(state, &input, self.modifiers) { return; }
         if crate::inspector_panel::prefab::apply::key(code, pressed, repeat, [ctrl || self.modifiers.super_key(), shift, alt], state, app) { return; }
         if crate::inspector_panel::nested_asset::key(&input, [ctrl || self.modifiers.super_key(), shift, alt], state, app) { return; }
+        if pressed && (code == Some(KeyCode::Escape) || ctrl && matches!(code, Some(KeyCode::KeyS | KeyCode::KeyZ | KeyCode::KeyY)))
+            && matches!(self.active_drag, Some(crate::controls::ActiveDrag::LocalizationParam(_)))
+            && let Some(crate::controls::ActiveDrag::LocalizationParam(drag)) = self.active_drag.take()
+        {
+            drag.finish(state, app, None);
+            if code == Some(KeyCode::Escape) { self.editor_shortcut_keys.insert(KeyCode::Escape); return; }
+        }
         if matches!(code, Some(KeyCode::AltLeft | KeyCode::AltRight)) { state.canvas_nav.alt = pressed && !state.game_capture_owned(); }
         let modifiers = me_platform::Modifiers { ctrl, shift, alt, super_key: self.modifiers.super_key() };
         if let Some(code) = code {
@@ -97,14 +119,17 @@ impl EditorInputController {
                 }
             }
         }
-        if pressed && code == Some(KeyCode::Escape) && matches!(self.active_drag, Some(crate::controls::ActiveDrag::Slider { ref id, .. }) if id.starts_with("MixerFader_")) {
+        if pressed && code == Some(KeyCode::Escape) && matches!(self.active_drag, Some(crate::controls::ActiveDrag::Slider { ref id, .. }) if crate::audio_mixer_input::is_mixer_slider(id)) {
             state.mixer.finish_drag(true, app, state.is_playing);
             self.active_drag = None;
             return;
         }
         if !alt && !state.game_capture_owned() && crate::audio_mixer_input::key(input, ctrl, shift, state, app) { return; }
         if crate::state::audio::input::key(state, app, EditorKeyInput { code, pressed, repeat, text }, [ctrl, shift, alt]) { return; }
-        if self.route_captured_game_key(input, modifiers, state, app) { return; }
+        if pressed && state.active_modal == ActiveModal::None && crate::inspector_ik2d::picker_key(state, app, code, text, ctrl, alt) { return; }
+        if state.game_capture_owned() && state.input_actions.consume_owned_key(&input) { return; }
+        if self.route_captured_game_key(EditorKeyInput { code, pressed, repeat, text }, modifiers, state, app) { return; }
+        if crate::state::input_actions_editor::key(&input, modifiers, state, app) { return; }
         if crate::physics_2d::popup::area_popup_panel(state).is_some() {
             if pressed && let Some(code) = code {
                 if !ctrl && !alt && !modifiers.super_key { crate::physics_2d::popup_key(code, shift, state, app); }
@@ -112,6 +137,8 @@ impl EditorInputController {
             }
             return;
         }
+        if repeat && code == Some(KeyCode::Space) && state.focus_panel == FocusPanel::Inspector
+            && state.physics_ui.keyboard_target.as_deref() == Some(crate::physics_2d::constant_force::ENABLE) { return; }
         if crate::physics_2d::area_draft_active(state) {
             if !pressed { return; }
             match code {
@@ -139,6 +166,21 @@ impl EditorInputController {
             return;
         }
         if pressed && state.active_modal == ActiveModal::None {
+            if !repeat && let Some(code @ (KeyCode::Escape | KeyCode::Enter)) = code
+                && crate::inspector_raw_image::finish_tint(state, app, code == KeyCode::Enter) {
+                if matches!(self.active_drag, Some(crate::controls::ActiveDrag::Slider { ref id, .. }) if id.starts_with("Slider_Color")) { self.active_drag = None; }
+                self.editor_shortcut_keys.insert(code);
+                return;
+            }
+            use crate::inspector_panel::line_renderer_2d as line;
+            if let Some(code) = code && line::key(state, app, code, ctrl || modifiers.super_key, shift, alt, repeat) {
+                self.editor_shortcut_keys.insert(code);
+                return;
+            }
+            if !ctrl && !alt && !modifiers.super_key && let Some(text) = text {
+                let clean: String = text.chars().filter(|ch| !ch.is_control()).collect();
+                if !clean.is_empty() && line::insert_text(state, &clean) { return; }
+            }
             use crate::inspector_panel::trail;
             if let Some(code) = code && trail::key(code, ctrl || modifiers.super_key, shift, alt, state, app) {
                 if code == KeyCode::Escape && matches!(self.active_drag, Some(crate::controls::ActiveDrag::Slider { ref id, .. }) if id.starts_with("Slider_Color")) { self.active_drag = None; }
@@ -150,9 +192,12 @@ impl EditorInputController {
             }
         }
         if pressed && let Some(code) = code && crate::inspector_particle_3d::key(code, ctrl, shift, alt, state, app) { return; }
+        if pressed && let Some(code) = code && (crate::inspector_particle_2d::ring_menu_open(state)
+            || code == KeyCode::Escape && crate::inspector_particle_2d::loop_range_can_cancel(state))
+            && crate::inspector_particle_2d::key(code, ctrl, shift, alt, state, app) { return; }
         if pressed && let Some(code) = code && crate::inspector_particle_2d::curve_open(state)
             && crate::inspector_particle_2d::key(code, ctrl, shift, alt, state, app) { return; }
-        if pressed && !ctrl && !alt && !modifiers.super_key && let Some(code) = code && (crate::inspector_2d::text_overflow::key(code, shift, state, app) || crate::inspector_tilemap::key(code, shift, state, app)) {
+        if pressed && !ctrl && !alt && !modifiers.super_key && let Some(code) = code && (crate::canvas_binding_ui::key(code, repeat, state, app) || crate::inspector_2d::text_overflow::key(code, shift, state, app) || crate::inspector_tilemap::key(code, shift, state, app)) {
             self.editor_shortcut_keys.insert(code);
             return;
         }
@@ -172,12 +217,14 @@ impl EditorInputController {
         if pressed && !ctrl && !alt && !modifiers.super_key && state.active_modal == ActiveModal::None && let Some(code) = code
             && crate::inspector_skin2d::swap::key(code, shift, state, app) { return; }
         if pressed && crate::inspector_font_ui::key(state, app, code, text, ctrl, shift, alt) { return; }
+        if pressed && crate::localization_actions::key(state, app, code, text, ctrl, shift, alt) { return; }
         // A focused particle control owns navigation before other Inspector sections offer their Tab stops.
-        let particle_focus_key = code.filter(|code| matches!(code, KeyCode::Tab | KeyCode::Enter | KeyCode::Space));
+        let particle_focus_key = code.filter(|code| matches!(code, KeyCode::Tab | KeyCode::Enter | KeyCode::NumpadEnter | KeyCode::Space));
         if pressed && let Some(code) = particle_focus_key && crate::inspector_particle_2d::key(code, ctrl, shift, alt, state, app) { return; }
         if pressed && !ctrl && !alt && let Some(code) = particle_focus_key && crate::inspector_skin2d::brush::inspector_key(code, shift, state, app) { return; }
         if pressed && state.lod_inspector.has_focus() && crate::inspector_lod_group::key(state, app, code, text, ctrl || modifiers.super_key, shift, alt) { return; }
         if pressed && crate::inspector_virtual_camera_2d::key(state, app, code, text, ctrl || modifiers.super_key, shift, alt) { return; }
+        if pressed && crate::render_texture_actions::key(state, code, ctrl || modifiers.super_key) { return; }
         if pressed && crate::inspector_camera_stack_2d::key(state, app, code, text, ctrl || modifiers.super_key, shift, alt, repeat) { return; }
         if pressed && !state.lod_inspector.has_focus() && crate::inspector_lod_group::key(state, app, code, text, ctrl || modifiers.super_key, shift, alt) { return; }
         if pressed && crate::inspector_camera_follow_2d::input::key(state, app, code, text, ctrl, shift, alt) { return; }
@@ -193,6 +240,7 @@ impl EditorInputController {
         if pressed && !ctrl && !alt && (state.open_menu == OpenMenu::Composite2DPicker || crate::physics_2d::interpolation::is_open(state)) && let Some(code) = code
             && crate::physics_2d::popup_key(code, shift, state, app) { return; }
         if pressed && let Some(code) = code && crate::inspector_panel::tile_inspector_actions::input::key(code, ctrl, shift, state, app) { return; }
+        if pressed && !ctrl && !alt && code.is_some_and(|code| crate::nav_actions::key(state, app, code, shift)) { return; }
         if code == Some(KeyCode::Escape) && pressed && !repeat
             && (crate::inspector_sprite_mask::cancel_number(state) || crate::sprite_authoring_ui::escape(self, state) || self.dismiss_canvas_authoring_escape(state, app)) {
             self.editor_shortcut_keys.insert(KeyCode::Escape);
@@ -210,12 +258,17 @@ impl EditorInputController {
             self.editor_shortcut_keys.insert(KeyCode::KeyZ);
             return;
         }
+        if pressed && (code.is_some_and(|code| crate::inspector_image_fill::gradient::key(code, ctrl, shift, alt, state, app))
+            || !ctrl && !alt && text.filter(|text| !text.chars().any(char::is_control)).is_some_and(|text| crate::inspector_image_fill::gradient::insert_text(state, text))) { return; }
         if pressed && let Some(code) = code && crate::inspector_graphic_effects::key(code, ctrl, shift, alt, state, app) {
             if code == KeyCode::Escape && matches!(self.active_drag, Some(crate::controls::ActiveDrag::Slider { ref id, .. }) if id.starts_with("Slider_Color")) { self.active_drag = None; }
             return;
         }
         if pressed && let Some(code) = code && crate::inspector_image_fill_actions::key(code, ctrl, shift, alt, state, app) { return; }
         if pressed && ctrl && matches!(code, Some(KeyCode::KeyS | KeyCode::KeyZ | KeyCode::KeyY | KeyCode::KeyP)) {
+            if matches!(code, Some(KeyCode::KeyZ | KeyCode::KeyY)) && crate::inspector_particle_2d::loop_range_editing(state) {
+                crate::inspector_particle_2d::cancel_ring_input(state);
+            }
             self.cancel_bone_drag(state);
             if self.cancel_joint_drag_for_history(code.unwrap(), state, app) { return; }
             if crate::skinning_3d::finish_slider(state, app, None, false) { self.active_drag = None; }
@@ -224,6 +277,12 @@ impl EditorInputController {
         }
         if pressed && !ctrl && !alt && !self.modifiers.super_key() && let Some(code) = code
             && crate::inspector_standard_control_actions::scrollbar_picker_key(code, state, app) { return; }
+        if pressed && !repeat && !ctrl && !alt && !shift && !self.modifiers.super_key() && matches!(code, Some(KeyCode::Enter | KeyCode::NumpadEnter | KeyCode::Space))
+            && state.focus_panel == FocusPanel::Inspector && state.focused_input == FocusedInput::None && state.open_menu == OpenMenu::None
+            && let Some(id) = state.canvas_controls.focus.clone().filter(|id| crate::inspector_event_trigger::tab_control(id) || crate::inspector_raw_image::tab_control(id))
+            && (crate::inspector_event_trigger::command(&id, state, app)
+                || crate::inspector_raw_image::tab_control(&id) && (crate::inspector_2d_actions::handle_command(&id, state, app)
+                    || crate::inspector_actions::handle_inspector_command(&id, state, app, None))) { return; }
         if pressed && !ctrl && !alt && !self.modifiers.super_key() && !(shift && code == Some(KeyCode::Space))
             && state.active_modal == ActiveModal::None && let Some(code) = code
             && (crate::inspector_panel::prefab::variant_asset::key(code, shift, repeat, state, app)
@@ -255,6 +314,7 @@ impl EditorInputController {
             if !pressed {
                 return;
             }
+            if !ctrl && !alt && !modifiers.super_key && code.is_some_and(|code| crate::inspector_virtual_list::input::template_key(state, code)) { return; }
             if state.focused_input == FocusedInput::FrameDebugGraphSearch && frame_debugger_graph::search_key(code, state) { return; }
             if state.focused_input == FocusedInput::FrameDebugSearch && frame_debugger::search_key(code, state) { return; }
             if ctrl && code == Some(KeyCode::KeyS) && crate::timeline_2d_actions::events::has_field_focus(state) {
@@ -279,8 +339,9 @@ impl EditorInputController {
                         FocusedInput::AssetSearch => { state.asset_search.pop(); state.assets_scroll = 0.0; }
                         FocusedInput::ProjectSearch => { state.project_search.pop(); state.project_scroll = 0.0; }
                         FocusedInput::ConsoleSearch => { state.console_search.pop(); }
-                        FocusedInput::None | FocusedInput::FrameDebugSearch | FocusedInput::FrameDebugGraphSearch | FocusedInput::TilePaletteSearch | FocusedInput::TileCreateName | FocusedInput::RuleTileCreateName | FocusedInput::RuleTileMatchGroup | FocusedInput::RuleTileConditionGroup | FocusedInput::InspectorScript | FocusedInput::ScriptMenuSearch | FocusedInput::CameraFollowTargetSearch | FocusedInput::CameraStackSearch | FocusedInput::PhysicsBodySearch => {}
+                        FocusedInput::None | FocusedInput::FrameDebugSearch | FocusedInput::FrameDebugGraphSearch | FocusedInput::TilePaletteSearch | FocusedInput::TileCreateName | FocusedInput::RuleTileCreateName | FocusedInput::RuleTileMatchGroup | FocusedInput::RuleTileConditionGroup | FocusedInput::InspectorScript | FocusedInput::ScriptMenuSearch | FocusedInput::CameraFollowTargetSearch | FocusedInput::CameraStackSearch | FocusedInput::PhysicsBodySearch | FocusedInput::RenderTextureSearch => {}
                     }
+                    crate::inspector_ik2d::preview_field(state, app);
                     return;
                 }
                 Some(KeyCode::Enter | KeyCode::NumpadEnter) => {
@@ -290,10 +351,10 @@ impl EditorInputController {
                             state.submit_agent_prompt(prompt, app, renderer);
                         }
                         FocusedInput::HierarchyRename => state.commit_rename(app),
-                        FocusedInput::ProjectRename => state.commit_asset_rename(),
+                        FocusedInput::ProjectRename => commit_project_rename(state, app),
                         FocusedInput::InspectorName => commit_inspector_name(state, app),
                         FocusedInput::InspectorNumber => commit_inspector_number(state, app),
-                        FocusedInput::InspectorCanvas => crate::inspector_2d_actions::commit_field(state, app),
+                        FocusedInput::InspectorCanvas => { if !crate::nav_actions::finish_field(state, app, true) { crate::inspector_2d_actions::commit_field(state, app); } }
                         _ => state.focused_input = FocusedInput::None,
                     }
                     return;
@@ -306,6 +367,7 @@ impl EditorInputController {
                 let clean: String = text.chars().filter(|c| !c.is_control()).collect();
                 if !clean.is_empty() {
                     push_text(state, &clean);
+                    crate::inspector_ik2d::preview_field(state, app);
                     state.hier_scroll = 0.0;
                     state.assets_scroll = 0.0;
                     state.project_scroll = 0.0;
@@ -328,6 +390,7 @@ impl EditorInputController {
             self.space_held = false;
             return;
         }
+        if pressed && crate::animator_sub_state_machine::key(code, ctrl, alt, state, app) { return; }
         if pressed && !alt && (crate::timeline_2d_actions::key(code, ctrl, state, app) || crate::inspector_anim2d::key(code, ctrl, state, app)) { return; }
         if pressed && ctrl && matches!(code, KeyCode::KeyZ | KeyCode::KeyY) {
             let redo = code == KeyCode::KeyY;
@@ -470,6 +533,12 @@ impl EditorInputController {
     pub(crate) fn handle_global_shortcut(&mut self, code: KeyCode, state: &mut EditorState, app: &mut App) -> bool {
         let ctrl = self.modifiers.control_key();
         let shift = self.modifiers.shift_key();
+        if matches!(code, KeyCode::Enter | KeyCode::Space) && self.modifiers.is_empty()
+            && state.active_modal == ActiveModal::None && state.open_menu == OpenMenu::None
+            && state.focused_input == FocusedInput::None && state.canvas_controls.focus.as_deref() == Some("PlayButton")
+        {
+            return crate::control_actions::handle_unity_command("PlayButton", state, app, None);
+        }
         if ctrl && state.focus_panel == FocusPanel::Inspector && crate::inspector_skin2d::selected(state) && matches!(code, KeyCode::KeyS | KeyCode::KeyZ | KeyCode::KeyY) {
             if code == KeyCode::KeyS { finish_text_focus(state, app); }
             else if state.focused_input != FocusedInput::None { return false; }
@@ -480,7 +549,7 @@ impl EditorInputController {
                 crate::inspector_panel::script_actions::prepare_play(state, app);
                 if self.modifiers.alt_key() { state.step_play_frame(app); }
                 else if shift { state.toggle_audio_pause(app); }
-                else { finish_text_focus(state, app); toggle_play(state, app); }
+                else { self.cancel_ik_inspector(state, app); crate::inspector_particle_2d::cancel_ring_input(state); finish_text_focus(state, app); toggle_play(state, app); }
             }
             KeyCode::KeyS if ctrl => {
                 crate::inspector_panel::script_actions::prepare_play(state, app);
@@ -532,6 +601,8 @@ impl EditorInputController {
     pub(crate) fn dismiss_editor_escape(&mut self, state: &mut EditorState, app: &mut App) -> bool {
         if crate::skinning_3d::finish_slider(state, app, None, false) { self.active_drag = None; return true; }
         if crate::inspector_anim2d::blend::escape(state) { return true; }
+        if state.open_menu == OpenMenu::None
+            && crate::animator_sub_state_machine::key(KeyCode::Escape, self.modifiers.control_key(), self.modifiers.alt_key(), state, app) { return true; }
         if state.open_menu == OpenMenu::None && crate::timeline_2d_actions::events::escape(state) { return true; }
         if self.dismiss_canvas_authoring_escape(state, app) { return true; }
         if state.sprite_normal_preview.drag.take().is_some() { return true; }
@@ -541,6 +612,7 @@ impl EditorInputController {
         if state.focused_input == FocusedInput::FrameDebugGraphSearch { return frame_debugger_graph::search_key(Some(KeyCode::Escape), state); }
         if state.focused_input == FocusedInput::FrameDebugSearch { return frame_debugger::search_key(Some(KeyCode::Escape), state); }
         if state.focus_panel == FocusPanel::FrameDebugger && frame_debugger::key(KeyCode::Escape, state, self.modifiers.control_key(), self.modifiers.shift_key(), self.modifiers.alt_key()) { return true; }
+        if crate::inspector_raw_image::cancel(state) { return true; }
         if self.cancel_sprite_asset_drag(state) { return true; }
         if state.focused_input != FocusedInput::None {
             crate::inspector_components::physics_3d::cancel_field(state);
@@ -585,11 +657,20 @@ pub(crate) fn handle_ime_commit(state: &mut EditorState, text: &str) {
     }
 }
 
+fn commit_project_rename(state: &mut EditorState, app: &mut App) {
+    if state.commit_asset_rename() && state.selected_asset.as_deref().is_some_and(crate::localization_actions::is_table) {
+        crate::localization_actions::reload_authored_catalog(app);
+    }
+}
+
 pub(crate) fn finish_text_focus(state: &mut EditorState, app: &mut App) {
+    if crate::nav_actions::finish_field(state, app, true) { return; }
+    if crate::localization_actions::finish_field(state, app) { return; }
     if crate::canvas_layout_actions::aspect::cancel_ratio(state) { return; }
     if crate::inspector_canvas_control_actions::cancel_softness_draft(state) { return; }
     if crate::inspector_sprite_mask::cancel_number(state) { return; }
     if crate::inspector_panel::trail::finish_text(state, app) { return; }
+    if crate::inspector_panel::line_renderer_2d::finish_text(state, app) { return; }
     if crate::inspector_graphic_effects::finish_text(state, app) { return; }
     if crate::inspector_image_fill_actions::finish_draft(state, app, false) { return; }
     crate::state::audio::input::finish_number(state, app, false);
@@ -600,7 +681,7 @@ pub(crate) fn finish_text_focus(state: &mut EditorState, app: &mut App) {
     if crate::physics_2d::commit_field(state, app, false) { return; }
     match state.focused_input {
         FocusedInput::HierarchyRename => state.commit_rename(app),
-        FocusedInput::ProjectRename => state.commit_asset_rename(),
+        FocusedInput::ProjectRename => commit_project_rename(state, app),
         FocusedInput::InspectorName => commit_inspector_name(state, app),
         FocusedInput::InspectorNumber => commit_inspector_number(state, app),
         FocusedInput::InspectorCanvas => crate::inspector_2d_actions::commit_field(state, app),
@@ -619,6 +700,7 @@ fn focus_panel(state: &mut EditorState, app: &mut App, panel: FocusPanel, id: &s
         _ => {}
     }
     if panel != FocusPanel::Game && state.game_input.captured { state.release_game_input(); }
+    if panel != FocusPanel::Scene { crate::inspector_panel::line_renderer_2d::scene::blur(state); }
     state.focus_panel = panel;
     state.open_dock_panel(id, title, siblings);
 }

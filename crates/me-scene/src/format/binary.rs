@@ -1,9 +1,25 @@
 //! Versioned binary scene reader and writer.
 
-use super::{ArchivedSceneAsset, SCENE_SCHEMA_VERSION, SceneAsset, SceneFormatError, legacy, scene_for_save, upgrade_scene};
+use super::{ArchivedSceneAsset, SCENE_SCHEMA_VERSION, SceneAsset, SceneFormatError, SceneLoadDiagnostics, legacy, scene_for_save, upgrade_scene_with_diagnostics};
 use std::path::Path;
 
-pub(super) const SCENE_BIN_MAGIC: &[u8; 8] = b"MSCENE56";
+pub(crate) const SCENE_BIN_MAGIC: &[u8; 8] = b"MSCENE72";
+const SCENE_BIN_MAGIC_V71: &[u8; 8] = b"MSCENE71";
+const SCENE_BIN_MAGIC_V70: &[u8; 8] = b"MSCENE70";
+const SCENE_BIN_MAGIC_V69: &[u8; 8] = b"MSCENE69";
+const SCENE_BIN_MAGIC_V68: &[u8; 8] = b"MSCENE68";
+const SCENE_BIN_MAGIC_V67: &[u8; 8] = b"MSCENE67";
+const SCENE_BIN_MAGIC_V66: &[u8; 8] = b"MSCENE66";
+const SCENE_BIN_MAGIC_V65: &[u8; 8] = b"MSCENE65";
+const SCENE_BIN_MAGIC_V64: &[u8; 8] = b"MSCENE64";
+const SCENE_BIN_MAGIC_V63: &[u8; 8] = b"MSCENE63";
+const SCENE_BIN_MAGIC_V62: &[u8; 8] = b"MSCENE62";
+const SCENE_BIN_MAGIC_V61: &[u8; 8] = b"MSCENE61";
+const SCENE_BIN_MAGIC_V60: &[u8; 8] = b"MSCENE60";
+const SCENE_BIN_MAGIC_V59: &[u8; 8] = b"MSCENE59";
+const SCENE_BIN_MAGIC_V58: &[u8; 8] = b"MSCENE58";
+const SCENE_BIN_MAGIC_V57: &[u8; 8] = b"MSCENE57";
+const SCENE_BIN_MAGIC_V56: &[u8; 8] = b"MSCENE56";
 const SCENE_BIN_MAGIC_V55: &[u8; 8] = b"MSCENE55";
 const SCENE_BIN_MAGIC_V54: &[u8; 8] = b"MSCENE54";
 const SCENE_BIN_MAGIC_V53: &[u8; 8] = b"MSCENE53";
@@ -75,10 +91,21 @@ pub fn encode_scene_bin(scene: &SceneAsset) -> Result<Vec<u8>, SceneFormatError>
 }
 
 pub fn load_scene_bin(path: &Path) -> Result<SceneAsset, SceneFormatError> {
-    decode_scene_bin(&std::fs::read(path)?)
+    load_scene_bin_with_diagnostics(path).map(|(scene, _)| scene)
+}
+
+pub fn load_scene_bin_with_diagnostics(path: &Path) -> Result<(SceneAsset, SceneLoadDiagnostics), SceneFormatError> {
+    let mut diagnostics = SceneLoadDiagnostics::default();
+    let scene = decode_scene_bin_with_diagnostics(&std::fs::read(path)?, &mut diagnostics)?;
+    Ok((crate::render_texture_binding::backfill_for_load(path, scene), diagnostics))
 }
 
 pub(crate) fn decode_scene_bin(bytes: &[u8]) -> Result<SceneAsset, SceneFormatError> {
+    decode_scene_bin_with_diagnostics(bytes, &mut SceneLoadDiagnostics::default())
+}
+
+fn decode_scene_bin_with_diagnostics(bytes: &[u8], diagnostics: &mut SceneLoadDiagnostics) -> Result<SceneAsset, SceneFormatError> {
+    let mut upgrade_scene = |scene| upgrade_scene_with_diagnostics(scene, diagnostics);
     // VFS callers can provide a slice with arbitrary alignment.
     let mut aligned = rkyv::util::AlignedVec::<16>::new();
     let bytes = if bytes.as_ptr().align_offset(16) == 0 { bytes } else {
@@ -86,6 +113,22 @@ pub(crate) fn decode_scene_bin(bytes: &[u8]) -> Result<SceneAsset, SceneFormatEr
         aligned.as_slice()
     };
 
+    if let Some(payload) = bytes.strip_prefix(SCENE_BIN_MAGIC_V71) { return upgrade_scene(legacy::decode_bin_v71(payload)?); }
+    if let Some(payload) = bytes.strip_prefix(SCENE_BIN_MAGIC_V70) { return upgrade_scene(legacy::decode_bin_v70(payload)?); }
+    if let Some(payload) = bytes.strip_prefix(SCENE_BIN_MAGIC_V69) { return upgrade_scene(legacy::decode_bin_v69(payload)?); }
+    if let Some(payload) = bytes.strip_prefix(SCENE_BIN_MAGIC_V68) { return upgrade_scene(legacy::decode_bin_v68(payload)?); }
+    if let Some(payload) = bytes.strip_prefix(SCENE_BIN_MAGIC_V67) { return upgrade_scene(legacy::decode_bin_v67(payload)?); }
+    if let Some(payload) = bytes.strip_prefix(SCENE_BIN_MAGIC_V66) { return upgrade_scene(legacy::decode_bin_v66(payload)?); }
+    if let Some(payload) = bytes.strip_prefix(SCENE_BIN_MAGIC_V65) { return upgrade_scene(legacy::decode_bin_v65(payload)?); }
+    if let Some(payload) = bytes.strip_prefix(SCENE_BIN_MAGIC_V64) { return upgrade_scene(legacy::decode_bin_v64(payload)?); }
+    if let Some(payload) = bytes.strip_prefix(SCENE_BIN_MAGIC_V63) { return upgrade_scene(legacy::decode_bin_v63(payload)?); }
+    if let Some(payload) = bytes.strip_prefix(SCENE_BIN_MAGIC_V62) { return upgrade_scene(legacy::decode_bin_v62(payload)?); }
+    if let Some(payload) = bytes.strip_prefix(SCENE_BIN_MAGIC_V61) { return upgrade_scene(legacy::decode_bin_v61(payload)?); }
+    if let Some(payload) = bytes.strip_prefix(SCENE_BIN_MAGIC_V60) { return upgrade_scene(legacy::decode_bin_v60(payload)?); }
+    if let Some(payload) = bytes.strip_prefix(SCENE_BIN_MAGIC_V59) { return upgrade_scene(legacy::decode_bin_v59(payload)?); }
+    if let Some(payload) = bytes.strip_prefix(SCENE_BIN_MAGIC_V58) { return upgrade_scene(legacy::decode_bin_v58(payload)?); }
+    if let Some(payload) = bytes.strip_prefix(SCENE_BIN_MAGIC_V57) { return upgrade_scene(legacy::decode_bin_v57(payload)?); }
+    if let Some(payload) = bytes.strip_prefix(SCENE_BIN_MAGIC_V56) { return upgrade_scene(legacy::decode_bin_v56(payload)?); }
     if let Some(payload) = bytes.strip_prefix(SCENE_BIN_MAGIC_V55) { return upgrade_scene(legacy::decode_bin_v55(payload)?); }
     if let Some(payload) = bytes.strip_prefix(SCENE_BIN_MAGIC_V54) { return upgrade_scene(legacy::decode_bin_v54(payload)?); }
     if let Some(payload) = bytes.strip_prefix(SCENE_BIN_MAGIC_V53) { return upgrade_scene(legacy::decode_bin_v53(payload)?); }

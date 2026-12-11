@@ -1,0 +1,97 @@
+//! Read-only project identity and the lossless base-level color texture payload.
+use crate::{AssetMeta, CookCache, CookKey, CookedTexture, ImporterKind, cook_texture_rgba8};
+use crate::sprite_index::{normalize_asset_path, project_asset_files, regular_file};
+use me_base::AssetGuid;
+use serde::{Deserialize, Serialize};
+use std::{collections::BTreeMap, path::{Path, PathBuf}};
+
+pub const PACKAGED_DIRECTORY: &str = "Library/RawImage";
+pub const PACKAGE_INDEX: &str = "Library/RawImage/index.ron";
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct PackagedColorTexture {
+    pub guid: AssetGuid,
+    pub relative: String,
+    pub payload: String,
+}
+
+pub struct ColorTextureSource {
+    pub path: PathBuf,
+    pub relative: String,
+    pub meta: AssetMeta,
+    pub is_image: bool,
+}
+
+pub struct ColorTextureIndex {
+    flat: bool,
+    by_path: BTreeMap<String, Result<ColorTextureSource, String>>,
+}
+
+impl ColorTextureIndex {
+    pub fn scan(project: &Path) -> Result<Self, String> {
+        let (flat, files) = project_asset_files(project).map_err(|e| e.to_string())?;
+        let mut by_path = BTreeMap::new();
+        for (relative, path) in files {
+            let sidecar = AssetMeta::sidecar_path(&path);
+            if !regular_file(&sidecar) { continue; }
+            let is_image = path.extension().and_then(|ext| ext.to_str()).is_some_and(|ext| matches!(ext.to_ascii_lowercase().as_str(), "png" | "jpg" | "jpeg" | "webp" | "tga" | "bmp"));
+            let source = std::fs::read_to_string(sidecar).map_err(|e| e.to_string())
+                .and_then(|text| ron::from_str::<AssetMeta>(text.trim_start_matches('\u{feff}')).map_err(|e| e.to_string()))
+                .map(|meta| ColorTextureSource { path, relative: relative.clone(), meta, is_image });
+            by_path.insert(relative, source);
+        }
+        Ok(Self { flat, by_path })
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = &ColorTextureSource> {
+        self.by_path.values().filter_map(|source| source.as_ref().ok()).filter(|source| source.is_supported())
+    }
+
+    pub fn resolve(&self, guid: Option<AssetGuid>, path: &str) -> Result<&ColorTextureSource, String> {
+        let relative = (!path.is_empty()).then(|| normalized_reference(self.flat, path)).transpose()?;
+        let source = if let Some(guid) = guid {
+            if guid.is_zero() { return Err("Missing Texture: zero GUID".into()); }
+            let mut matches = self.by_path.values().filter_map(|row| row.as_ref().ok()).filter(|source| source.meta.guid == guid);
+            let source = matches.next().ok_or_else(|| format!("Missing Texture: GUID {guid} ({path})"))?;
+            if matches.next().is_some() { return Err(format!("Unsupported Texture: duplicate GUID {guid}")); }
+            source
+        } else {
+            let source = self.by_path.get(relative.as_deref().unwrap_or_default()).ok_or_else(|| format!("Missing Texture or sidecar: {path}"))?;
+            source.as_ref().map_err(|error| format!("Unsupported Texture: {path} sidecar: {error}"))?
+        };
+        if !source.is_supported() { return Err(format!("Unsupported Texture: {} requires a TextureColor 2D image", source.relative)); }
+        if self.by_path.values().filter_map(|row| row.as_ref().ok()).filter(|row| row.meta.guid == source.meta.guid).nth(1).is_some() {
+            return Err(format!("Unsupported Texture: duplicate GUID {}", source.meta.guid));
+        }
+        Ok(source)
+    }
+}
+
+pub fn normalized_reference(flat: bool, path: &str) -> Result<String, String> {
+    if !flat { return normalize_asset_path(path).map_err(|e| e.to_string()); }
+    let path = path.replace('\\', "/");
+    me_project::relative_path(Path::new(&path)).map(|path| path.to_string_lossy().replace('\\', "/")).map_err(|e| e.to_string())
+}
+
+impl ColorTextureSource {
+    fn is_supported(&self) -> bool {
+        self.is_image && !self.meta.guid.is_zero() && self.meta.importer == ImporterKind::TextureColor && !self.meta.texture.normal_map
+    }
+
+    pub fn cook(&self, cache: &CookCache) -> Result<(PathBuf, CookedTexture), String> {
+        let bytes = std::fs::read(&self.path).map_err(|e| e.to_string())?;
+        let key = CookKey::compute(&bytes, &[], b"rgba8-srgb-base-level-v1");
+        let payload = cache.path_for(key);
+        let cooked = if payload.is_file() {
+            crate::load_cooked_texture(&payload)
+        } else {
+            let pixels = image::load_from_memory(&bytes).map_err(|e| format!("Unsupported Texture: {}: {e}", self.relative))?.into_rgba8();
+            cook_texture_rgba8(cache, key, pixels.width(), pixels.height(), pixels.as_raw(), true, false)
+        }.map_err(|e| e.to_string())?;
+        Ok((payload, cooked))
+    }
+
+    pub fn validate_decode(&self) -> Result<(), String> {
+        image::open(&self.path).map(|_| ()).map_err(|e| format!("Unsupported Texture: {}: {e}", self.relative))
+    }
+}

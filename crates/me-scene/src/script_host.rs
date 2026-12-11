@@ -9,16 +9,36 @@ use me_base::AssetGuid;
 use me_ecs::{Entity, ParentEntity, World};
 use me_physics::{FixedJoint2D, HingeJoint2D, JointKind2D, PhysicsEventKind, PhysicsEvents2D, PhysicsWorld2D, RigidBody2D, RuntimeBodyBinding, effective_joint_gizmo_2d};
 use me_render::{Light2D, Light2DKind, SpriteRenderer};
+use me_script::localization_api::{BindingWrite, Param};
 use me_script::{CanvasControlCommand, CanvasControlValue, CanvasValueChange, ScriptBodyMotion2D, ScriptCanvasState, ScriptFixedJoint2D, ScriptGameInput, ScriptHingeJoint2D, ScriptHostAdapter, ScriptImageFillPatch, ScriptImageFillState, ScriptRuntimeCommand};
 #[cfg(not(target_arch = "wasm32"))]
 use me_script::{ScriptAudioCommand, ScriptAudioCurve, ScriptAudioGroup};
 
+mod drag_drop;
 mod physics_3d;
 mod joints_3d;
+mod virtual_list;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod audio_tests;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod ignore_collision_tests;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod point_velocity_tests;
 
 pub struct SceneScriptHost;
+
+impl SceneScriptHost {
+    pub fn invalidate_deactivated_particle_targets(world: &mut World, entity: Entity) {
+        for emitter in crate::transaction::particle_2d_transaction::emitters_under(world, entity) {
+            me_vfx::invalidate_particle_script_emit_target_2d(world, emitter);
+        }
+    }
+    pub fn reset_canvas_drop_counts(world: &mut World) { world.remove_resource::<drag_drop::CanvasDropRuntimeCounts>(); }
+
+    pub fn publish_canvas_drop_count(world: &mut World, zone: Entity, count: u32) {
+        world.get_resource_or_insert_with(drag_drop::CanvasDropRuntimeCounts::default).0.insert(zone, count);
+    }
+}
 
 #[cfg(test)]
 mod tests {
@@ -102,6 +122,67 @@ mod tests {
 }
 
 impl ScriptHostAdapter for SceneScriptHost {
+    fn get_collider_ref_2d(&self, world: &World, entity: Entity) -> Option<String> {
+        Some(world.get_resource::<PhysicsWorld2D>()?.get_collider_ref_2d(world, entity)?.to_token())
+    }
+
+    fn ignore_collision_2d(&self, world: &World, a: &str, b: &str, ignore: bool) -> bool {
+        let (Some(a), Some(b)) = (me_physics::ColliderRef2D::from_token(a), me_physics::ColliderRef2D::from_token(b)) else { return false; };
+        world.get_resource::<PhysicsWorld2D>().is_some_and(|physics| physics.ignore_collision_2d(world, a, b, ignore))
+    }
+
+    fn check_particle_emit_2d(&self, world: &World, target: Entity, staged: usize) -> Result<me_vfx::ParticleScriptEmitTarget2D, me_vfx::ParticleScriptEmitResult2D> {
+        me_vfx::check_particle_script_emit_2d(world, target, staged)
+    }
+
+    fn commit_particle_emit_2d(&self, world: &mut World, entity: Entity, target: me_vfx::ParticleScriptEmitTarget2D, count: u32) {
+        me_vfx::commit_particle_script_emit_2d(world, entity, target, count);
+    }
+
+    fn entity_deactivated(&self, world: &mut World, entity: Entity) {
+        Self::invalidate_deactivated_particle_targets(world, entity);
+    }
+    fn is_canvas(&self, world: &World, entity: Entity) -> bool { world.get::<UiCanvas>(entity).is_some() }
+
+    fn navigation_mesh(&self, world: &World) -> Option<std::sync::Arc<me_nav::NavMesh3D>> {
+        world.get_resource::<crate::NavMeshRegistry3D>()?.loaded_mesh.clone()
+    }
+
+    fn navigation_agent(&self, world: &World, entity: Entity) -> Option<me_script::ScriptAgentStatus3D> {
+        let agent = world.get::<crate::NavAgent3D>(entity)?;
+        let runtime = world.get::<crate::NavAgentRuntime3D>(entity);
+        let mut status = me_script::ScriptAgentStatus3D { enabled: agent.enabled, state: crate::AgentState::Stopped, path_status: None,
+            has_path: false, velocity: [0.0; 3], speed: 0.0, remaining_distance: 0.0, destination: None, waypoint_count: 0, current_waypoint_index: 0 };
+        if let Some(runtime) = runtime {
+            status.state = runtime.state;
+            status.path_status = runtime.last_path_status;
+            status.has_path = !runtime.waypoints.is_empty();
+            status.velocity = runtime.velocity.to_array();
+            status.speed = runtime.current_speed;
+            status.remaining_distance = runtime.remaining_distance;
+            status.destination = runtime.destination.map(|goal| goal.to_array());
+            status.waypoint_count = runtime.waypoints.len() as u32;
+            status.current_waypoint_index = if status.has_path { (runtime.current_segment + 1).min(runtime.waypoints.len() - 1) as u32 } else { 0 };
+        }
+        Some(status)
+    }
+
+    fn prepare_navigation_3d(&self, world: &mut World, project: &std::path::Path, editor: bool) {
+        crate::navigation::begin_navigation_play(world, project, editor);
+    }
+
+    fn teardown_navigation_3d(&self, world: &mut World) { crate::navigation::end_navigation_play(world); }
+
+    fn virtual_list_count(&self, world: &World, list: Entity) -> Option<usize> { virtual_list::count(world, list) }
+    fn virtual_list_keys(&self, world: &World, list: Entity) -> Option<std::collections::HashSet<String>> { virtual_list::keys(world, list) }
+    fn virtual_row_identity(&self, world: &World, target: Entity) -> Option<me_script::virtual_list_api::ScriptVirtualRowIdentity> { virtual_list::identity(world, target) }
+    fn find_virtual_row_child(&self, world: &World, row: Entity, name: &str) -> Option<Entity> { virtual_list::find_child(world, row, name) }
+    fn apply_virtual_list(&self, world: &mut World, list: Entity, command: me_script::virtual_list_api::VirtualListCommand) -> bool { virtual_list::apply(world, list, command) }
+    fn virtual_row_password_mask(&self, world: &World, control: Entity, text: &str) -> Option<String> { virtual_list::password_mask(world, control, text) }
+    fn get_drag_source(&self, world: &World, entity: Entity) -> Option<me_script::ScriptDragSourceState> { drag_drop::source(world, entity) }
+    fn get_drop_zone(&self, world: &World, entity: Entity) -> Option<me_script::ScriptDropZoneState> { drag_drop::zone(world, entity) }
+    fn apply_canvas_drag(&self, world: &mut World, entity: Entity, write: me_script::ScriptCanvasDragWrite) -> bool { drag_drop::write(world, entity, write) }
+
     #[cfg(not(target_arch = "wasm32"))]
     fn resolve_audio_group(&self, world: &World, key: &str) -> Option<ScriptAudioGroup> {
         let group = world.get_non_send::<AudioEngine>()?.mixer_group(key)?;
@@ -173,9 +254,42 @@ impl ScriptHostAdapter for SceneScriptHost {
         world.get::<SpriteRenderer>(entity).map(|sprite| sprite.color)
     }
 
-    fn set_text(&self, world: &mut World, entity: Entity, value: String) {
-        if let Some(mut text) = world.get_mut::<UiText>(entity) { text.text = value; }
+    fn supports_localization(&self, world: &World, entity: Entity) -> bool { world.get::<UiText>(entity).is_some() }
+
+    fn localization_enabled(&self, world: &World, entity: Entity) -> bool {
+        world.get::<crate::LocalizedTextBinding>(entity).is_some_and(|binding| binding.enabled)
     }
+
+    fn apply_localized_text(&self, world: &mut World, entity: Entity, write: BindingWrite) -> bool {
+        use crate::{LocalizedParamValue, LocalizedTextBinding};
+        if !self.supports_localization(world, entity) { return false; }
+        let old = world.get::<LocalizedTextBinding>(entity);
+        let mut binding = old.cloned().unwrap_or_default();
+        match write {
+            BindingWrite::Key(key) => {
+                if binding.key != key || key.is_empty() { binding.entry_id = None; }
+                binding.key = key;
+                binding.enabled = true;
+            }
+            BindingWrite::Param(name, param) => {
+                let value = match param {
+                    Param::Text(text) => LocalizedParamValue::Text(text),
+                    Param::Int(value) => LocalizedParamValue::Int(value),
+                    Param::Float { value, precision } => LocalizedParamValue::Float { value, precision },
+                };
+                binding.params.insert(name, value);
+            }
+            BindingWrite::ClearParams => {
+                if binding.params.is_empty() { return false; }
+                binding.params.clear();
+            }
+        }
+        if old == Some(&binding) { return false; }
+        world.entity_mut(entity).insert(binding);
+        true
+    }
+
+    fn set_text(&self, world: &mut World, entity: Entity, value: String) { crate::localization::set_literal_text(world, entity, value); }
 
     fn set_sprite_order(&self, world: &mut World, entity: Entity, order: i32) {
         if let Some(mut sprite) = world.get_mut::<SpriteRenderer>(entity) { sprite.order_in_layer = order; }
@@ -236,6 +350,19 @@ impl ScriptHostAdapter for SceneScriptHost {
         Some(ScriptBodyMotion2D { velocity, grounded: physics.body_grounded(entity) })
     }
 
+    fn get_body_mass_properties_2d(&self, world: &World, entity: Entity) -> Option<me_script::ScriptBodyMassProperties2D> {
+        world.get_entity(entity).ok()?;
+        let properties = world.get_resource::<PhysicsWorld2D>()?.body_mass_properties(entity)?;
+        Some(me_script::ScriptBodyMassProperties2D { mass: properties.mass, local_center_of_mass: properties.local_center_of_mass.to_array(),
+            world_center_of_mass: properties.world_center_of_mass.to_array(), inertia: properties.inertia })
+    }
+
+    fn get_body_point_velocity_2d(&self, world: &World, entity: Entity, point: [f32; 2], local: bool) -> Option<[f32; 2]> {
+        world.get_entity(entity).ok()?;
+        let physics = world.get_resource::<PhysicsWorld2D>()?;
+        Some(physics.body_point_velocity(entity, Vec2::from_array(point), local)?.to_array())
+    }
+
     fn get_fixed_joint_2d(&self, world: &World, entity: Entity) -> Option<ScriptFixedJoint2D> {
         let joint = world.get::<FixedJoint2D>(entity)?;
         Some(ScriptFixedJoint2D {
@@ -289,6 +416,66 @@ impl ScriptHostAdapter for SceneScriptHost {
         Some(me_script::ScriptBoxCastHit2D { entity: hit.entity, distance: hit.distance, center: hit.center.to_array(), normal: hit.normal.to_array(), is_sensor: hit.is_sensor })
     }
 
+    fn get_contacts_2d(&self, world: &World, entity: Entity, query: me_script::ScriptContactQuery2D) -> Vec<me_script::ScriptContactPoint2D> {
+        use me_physics::{ColliderSlot, ContactQuery2D, PhysicsWorld2D};
+        use me_script::{ScriptColliderSlot2D, ScriptContactPoint2D};
+        let Some(physics) = world.get_resource::<PhysicsWorld2D>() else { return Vec::new(); };
+        let self_slot = query.self_slot.map(|slot| match slot {
+            ScriptColliderSlot2D::Single => ColliderSlot::Single,
+            ScriptColliderSlot2D::Chunk(chunk) => ColliderSlot::Chunk(chunk),
+        });
+        let script_slot = |slot| match slot {
+            ColliderSlot::Single => ScriptColliderSlot2D::Single,
+            ColliderSlot::Chunk(chunk) => ScriptColliderSlot2D::Chunk(chunk),
+        };
+        physics.get_contacts(world, entity, ContactQuery2D { self_slot, other_entity: query.other_entity, layer_mask: query.layer_mask })
+            .into_iter().map(|hit| ScriptContactPoint2D { self_entity: hit.self_entity, self_slot: script_slot(hit.self_slot),
+                other_entity: hit.other_entity, other_slot: script_slot(hit.other_slot), point: hit.point.to_array(),
+                normal: hit.normal.to_array(), separation: hit.separation }).collect()
+    }
+
+    fn overlap_capsule_2d(&self, world: &World, query: me_script::ScriptCapsuleOverlapQuery2D) -> Vec<me_script::ScriptCapsuleOverlapHit2D> {
+        let Some(physics) = world.get_resource::<me_physics::PhysicsWorld2D>() else { return Vec::new(); };
+        let axis = capsule_axis(query.axis);
+        let filter = me_physics::QueryFilter2D { layer_mask: query.layer_mask, include_sensors: query.include_sensors,
+            include_solids: query.include_solids, exclude_entity: query.exclude_entity };
+        physics.overlap_capsule(query.center.into(), query.size.into(), axis, query.angle_degrees, filter).into_iter().map(|hit| {
+            let slot = match hit.slot {
+                me_physics::ColliderSlot::Single => me_script::ScriptColliderSlot2D::Single,
+                me_physics::ColliderSlot::Chunk(chunk) => me_script::ScriptColliderSlot2D::Chunk(chunk),
+            };
+            me_script::ScriptCapsuleOverlapHit2D { entity: hit.entity, slot, is_sensor: hit.is_sensor }
+        }).collect()
+    }
+
+    fn capsule_cast_2d(&self, world: &World, query: me_script::ScriptCapsuleCastQuery2D) -> Option<me_script::ScriptCapsuleCastHit2D> {
+        let axis = capsule_axis(query.axis);
+        let query = query.sweep;
+        let filter = me_physics::QueryFilter2D { layer_mask: query.layer_mask, include_sensors: query.include_sensors,
+            include_solids: query.include_solids, exclude_entity: query.exclude_entity };
+        let hit: me_physics::PhysicsCapsuleCastHit2D = world.get_resource::<me_physics::PhysicsWorld2D>()?.capsule_cast(query.origin.into(), query.size.into(), axis, query.angle_degrees,
+            query.direction.into(), query.max_distance, filter)?;
+        Some(me_script::ScriptCapsuleCastHit2D { entity: hit.entity, distance: hit.distance, center: hit.center.to_array(), normal: hit.normal.to_array(), is_sensor: hit.is_sensor })
+    }
+
+    fn collider_distance_ref_2d(&self, world: &World, entity: Entity) -> Option<me_script::ScriptColliderDistanceRef2D> {
+        let reference = world.get_resource::<me_physics::PhysicsWorld2D>()?.collider_distance_ref(entity)?;
+        Some(me_script::ScriptColliderDistanceRef2D::new(reference))
+    }
+
+    fn collider_distance_2d(&self, world: &World, a: &me_script::ScriptColliderDistanceRef2D, b: &me_script::ScriptColliderDistanceRef2D) -> me_script::ScriptColliderDistance2D {
+        let (Some(physics), Some(&a), Some(&b)) = (world.get_resource::<me_physics::PhysicsWorld2D>(), a.downcast_ref(), b.downcast_ref()) else { return Default::default(); };
+        let result = physics.collider_distance(a, b);
+        me_script::ScriptColliderDistance2D { is_valid: result.is_valid, is_overlapped: result.is_overlapped, point_a: result.point_a.to_array(),
+            point_b: result.point_b.to_array(), normal: result.normal.to_array(), distance: result.distance }
+    }
+
+    fn overlap_point_2d(&self, world: &World, query: me_script::ScriptOverlapPointQuery2D) -> Vec<Entity> {
+        let filter = me_physics::QueryFilter2D { layer_mask: query.layer_mask, include_sensors: query.include_sensors,
+            include_solids: query.include_solids, exclude_entity: query.exclude_entity };
+        world.get_resource::<me_physics::PhysicsWorld2D>().map(|physics| physics.intersect_point(query.point.into(), filter)).unwrap_or_default()
+    }
+
     fn raycast_3d(&self, world: &World, query: me_script::ScriptRayQuery3D) -> Option<me_script::ScriptRayHit3D> { physics_3d::raycast(world, query) }
 
     fn get_collision_mask_3d(&self, world: &World, entity: Entity) -> Option<u32> { physics_3d::mask(world, entity) }
@@ -307,6 +494,8 @@ impl ScriptHostAdapter for SceneScriptHost {
     fn apply_runtime_command(&self, world: &mut World, entity: Entity, command: ScriptRuntimeCommand) {
         use ScriptRuntimeCommand::*;
         match command {
+            SetAgentDestination3D { goal, options } => crate::set_agent_destination_3d(world, entity, me_base::Vec3::from_array(goal), options),
+            StopAgent3D => crate::stop_nav_agent_3d(world, entity),
             CameraFollow(command) => crate::camera_follow_2d::apply_script_command(world, entity, command),
             CollisionMask3D(mask) => physics_3d::set_mask(world, entity, mask),
             Joint3D(command) => joints_3d::apply(world, entity, command),
@@ -391,6 +580,9 @@ impl ScriptHostAdapter for SceneScriptHost {
             TextColor(color) => {
                 if let Some(mut text) = world.get_mut::<UiText>(entity) { text.color = color; }
             }
+            ImageColor(color) => {
+                if let Some(mut image) = world.get_mut::<UiImage>(entity) { image.color = color; }
+            }
             GridColumns(columns) => {
                 if let Some(mut layout) = world.get_mut::<crate::UiLayoutGroup>(entity) && let crate::LayoutGroupKind::Grid(grid) = &mut layout.kind {
                     grid.constraint = if columns == 0 { crate::GridConstraint::Flexible } else { crate::GridConstraint::FixedColumnCount(columns) };
@@ -439,7 +631,7 @@ impl ScriptHostAdapter for SceneScriptHost {
                 if let Some(mut dropdown) = world.get_mut::<UiDropdown>(entity) {
                     dropdown.options = options.into_iter().map(|option| DropdownOption {
                         text: option.text, interactable: option.interactable, sprite_guid: option.sprite_guid,
-                        sprite_path: option.sprite_path, sprite_slice_id: option.sprite_slice_id,
+                        sprite_path: option.sprite_path, sprite_slice_id: option.sprite_slice_id, localization_key: String::new(),
                     }).collect();
                     dropdown.value = dropdown.effective_value();
                 }
@@ -463,4 +655,11 @@ fn is_canvas_descendant(world: &World, mut entity: Entity, canvas: Entity) -> bo
         entity = parent.0;
     }
     false
+}
+
+fn capsule_axis(axis: me_script::ScriptCapsuleAxis2D) -> me_physics::CapsuleAxis2D {
+    match axis {
+        me_script::ScriptCapsuleAxis2D::Horizontal => me_physics::CapsuleAxis2D::Horizontal,
+        me_script::ScriptCapsuleAxis2D::Vertical => me_physics::CapsuleAxis2D::Vertical,
+    }
 }

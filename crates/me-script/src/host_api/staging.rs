@@ -2,9 +2,8 @@
 use super::{CanvasControlCommand, CanvasGroupState, CanvasGroupWrite, Entity, ScriptBodyMotion2D, ScriptFixedJoint2D, ScriptHingeJoint2D, ScriptImageFillPatch, ScriptImageFillState, ScriptRuntimeCommand, ScriptHostAdapter, World};
 use crate::{CanvasValueEvent, MAX_UI_CALLBACK_DEPTH, ScriptLogLevel, canvas_controls::CanvasDispatch, canvas_group::CanvasGroupLayoutChanged};
 use crate::runtime_api::{CanvasLinkLayoutChanged, ScriptCanvasInputClaim, ScriptGameInput, ScriptInputSample};
-use crate::{ScriptFixedJoint3D, ScriptHingeJoint3D};
-#[cfg(not(target_arch = "wasm32"))]
-use crate::physics_3d::RaycastScope;
+use crate::{ScriptCanvasCoordinates, ScriptCanvasLayoutSource, ScriptFixedJoint3D, ScriptHingeJoint3D, physics_3d::RaycastScope};
+use crate::canvas_sibling_order::{MoveSibling, SiblingPosition, canvas_sibling_order_revision, snapshot_positions};
 use me_app::Time;
 use me_ecs::{HierarchyOrder, LocalTransform, SceneActive, SceneHierarchy, bevy_ecs::system::SystemState};
 #[cfg(not(target_arch = "wasm32"))]
@@ -28,28 +27,42 @@ impl ScriptTime {
 
 #[derive(Default)]
 #[cfg_attr(not(target_arch = "wasm32"), derive(PartialEq))]
-pub(super) struct Snapshot {
+pub(crate) struct Snapshot {
+    canvas_coordinates: Option<crate::ScriptCanvasCoordinates>,
+    pub(crate) nav_mesh: crate::navigation_api::NavMeshSnapshot,
+    pub(super) render_texture_sizes: crate::RenderTextureSizes,
+    pub(super) language: crate::localization_api::LanguageSnapshot,
+    pub(super) localization_available: bool,
     pub(super) names: HashMap<String, Entity>,
     pub(super) input: ScriptInputSample,
-    pub(super) entities: HashMap<Entity, EntitySnapshot>,
+    pub(crate) entities: HashMap<Entity, EntitySnapshot>,
+    pub(super) siblings: HashMap<Entity, SiblingPosition>,
+    sibling_revision: u64,
     pub(super) scene: Option<crate::ActiveRuntimeScene>,
+    pub(super) additive_scene: Option<crate::ActiveRuntimeScene>,
+    scene_tearing_down: bool,
     pub(super) scene_error: Option<(String, String)>,
 }
 
 #[cfg_attr(not(target_arch = "wasm32"), derive(PartialEq))]
-pub(super) struct EntitySnapshot {
+pub(crate) struct EntitySnapshot {
+    pub(crate) nav_agent: Option<crate::ScriptAgentStatus3D>,
     pub(super) stable_id: Option<u64>,
+    pub(super) drag_source: Option<crate::ScriptDragSourceState>,
+    pub(super) drop_zone: Option<crate::ScriptDropZoneState>,
     pub(super) canvas_group: Option<CanvasGroupState>,
     pub(super) image_fill: Option<ScriptImageFillState>,
     pub(super) active: bool,
     pub(super) transform: Option<LocalTransform>,
     pub(super) text: Option<String>,
+    pub(super) localizable: bool,
     pub(super) sprite_order: Option<i32>,
     pub(super) sprite_color: Option<[f32; 4]>,
     pub(super) slider_value: Option<f32>,
     pub(super) toggle_on: Option<bool>,
     pub(super) dropdown_value: Option<i32>,
     pub(super) body_motion: Option<ScriptBodyMotion2D>,
+    pub(super) body_mass_properties: Option<crate::ScriptBodyMassProperties2D>,
     pub(super) collision_mask_3d: Option<u32>,
     pub(super) fixed_joint: Option<Box<ScriptFixedJoint2D>>,
     pub(super) hinge_joint: Option<Box<ScriptHingeJoint2D>>,
@@ -63,8 +76,17 @@ impl Snapshot {
         let mut state: SystemState<(me_ecs::Query<(Entity, Option<&HierarchyOrder>)>, SceneHierarchy)> = SystemState::new(world);
         let (query, hierarchy) = state.get(world).expect("optional scene queries are available");
         let mut snapshot = Self { input: world.get_resource::<ScriptGameInput>().map_or_else(ScriptInputSample::default, |input| input.sample().clone()), ..Self::default() };
+        snapshot.canvas_coordinates = world.get_resource::<crate::ScriptCanvasCoordinates>().cloned();
+        snapshot.nav_mesh.0 = adapter.navigation_mesh(world);
+        snapshot.render_texture_sizes = world.get_resource::<crate::RenderTextureSizes>().cloned().unwrap_or_default();
+        if let Some(runtime) = world.get_resource::<crate::localization_api::LocalizationRuntime>() {
+            snapshot.language = runtime.snapshot();
+            snapshot.localization_available = true;
+        }
         if let Some(queue) = world.get_resource::<crate::SceneSwitchQueue>() {
             snapshot.scene = Some(queue.current.clone());
+            snapshot.additive_scene = queue.additive.clone();
+            snapshot.scene_tearing_down = queue.is_tearing_down();
             snapshot.scene_error = queue.last_error.as_ref().map(|error| (error.code.clone(), error.message.clone()));
         }
         let mut ordered_names = HashMap::new();
@@ -75,18 +97,23 @@ impl Snapshot {
                 if key < first.0 { *first = (key, entity); }
             }
             snapshot.entities.insert(entity, EntitySnapshot {
+                nav_agent: adapter.navigation_agent(world, entity),
                 stable_id: adapter.entity_stable_id(world, entity),
+                drag_source: adapter.get_drag_source(world, entity),
+                drop_zone: adapter.get_drop_zone(world, entity),
                 canvas_group: adapter.get_canvas_group(world, entity),
                 image_fill: adapter.get_image_fill(world, entity),
                 active: hierarchy.is_active(entity),
                 transform: world.get::<LocalTransform>(entity).copied(),
                 text: adapter.get_text(world, entity).map(str::to_owned),
+                localizable: adapter.supports_localization(world, entity),
                 sprite_order: adapter.get_sprite_order(world, entity),
                 sprite_color: adapter.get_sprite_color(world, entity),
                 slider_value: adapter.get_slider_value(world, entity),
                 toggle_on: adapter.get_toggle_on(world, entity),
                 dropdown_value: adapter.get_dropdown_value(world, entity),
                 body_motion: adapter.get_body_motion_2d(world, entity),
+                body_mass_properties: adapter.get_body_mass_properties_2d(world, entity),
                 collision_mask_3d: adapter.get_collision_mask_3d(world, entity),
                 fixed_joint: adapter.get_fixed_joint_2d(world, entity).map(Box::new),
                 hinge_joint: adapter.get_hinge_joint_2d(world, entity).map(Box::new),
@@ -96,12 +123,21 @@ impl Snapshot {
             });
         }
         snapshot.names = ordered_names.into_iter().map(|(name, (_, entity))| (name.into(), entity)).collect();
+        snapshot.siblings = snapshot_positions(world, adapter, snapshot.entities.iter().filter_map(|(&entity, state)| state.transform.is_some().then_some(entity)));
+        snapshot.sibling_revision = canvas_sibling_order_revision(world);
         snapshot
     }
 }
 
-pub(super) enum StagedOp {
+pub(crate) enum StagedOp {
+    EmitParticles2D(Entity, me_vfx::ParticleScriptEmitTarget2D, u32),
+    ResizeRenderTexture(crate::RenderTextureIdentifier, [u32; 2]),
+    Locale(String),
+    LocalizationDiagnostic(Box<crate::localization_api::Resolution>),
+    LocalizedText(Entity, crate::localization_api::BindingWrite),
     CanvasGroup(Entity, CanvasGroupWrite),
+    MoveSibling(MoveSibling),
+    CanvasDrag(Entity, crate::ScriptCanvasDragWrite),
     ImageFill(Entity, ScriptImageFillPatch),
     Position(Entity, [f32; 3]),
     Transform(Entity, LocalTransform),
@@ -110,6 +146,9 @@ pub(super) enum StagedOp {
     SpriteColor(Entity, [f32; 4]),
     Active(Entity, bool),
     Canvas(Entity, CanvasControlCommand, bool),
+    #[cfg(not(target_arch = "wasm32"))]
+    VirtualList(Entity, crate::virtual_list_api::VirtualListCommand),
+    ScrollRect(crate::ScriptScrollRectBinding, [f64; 2]),
     Runtime(Entity, ScriptRuntimeCommand),
     #[cfg(not(target_arch = "wasm32"))]
     Audio(crate::ScriptAudioCommand),
@@ -119,22 +158,45 @@ pub(super) enum StagedOp {
 impl StagedOp {
     pub(super) fn target(&self) -> Option<Entity> {
         match self {
-            Self::CanvasGroup(entity, _) | Self::ImageFill(entity, _) | Self::Position(entity, _) | Self::Transform(entity, _) | Self::Text(entity, _)
-            | Self::SpriteOrder(entity, _) | Self::SpriteColor(entity, _) | Self::Active(entity, _) | Self::Canvas(entity, _, _) | Self::Runtime(entity, _) => Some(*entity),
+            Self::MoveSibling(command) => Some(command.target),
+            #[cfg(not(target_arch = "wasm32"))]
+            Self::VirtualList(entity, _) => Some(*entity),
+            Self::ScrollRect(binding, _) => Some(binding.owner),
+            Self::LocalizedText(entity, _) | Self::CanvasGroup(entity, _) | Self::CanvasDrag(entity, _) | Self::ImageFill(entity, _) | Self::Position(entity, _) | Self::Transform(entity, _) | Self::Text(entity, _)
+            | Self::SpriteOrder(entity, _) | Self::SpriteColor(entity, _) | Self::Active(entity, _) | Self::Canvas(entity, _, _) | Self::Runtime(entity, _)
+            | Self::EmitParticles2D(entity, ..) => Some(*entity),
             #[cfg(not(target_arch = "wasm32"))]
             Self::Audio(_) => None,
-            Self::RequestSceneSwitch(_) => None,
+            Self::RequestSceneSwitch(_) | Self::Locale(_) | Self::LocalizationDiagnostic(_) | Self::ResizeRenderTexture(..) => None,
         }
     }
 
     pub(super) fn commit(self, world: &mut World, adapter: &dyn ScriptHostAdapter, snapshot: Option<&mut EntitySnapshot>, layout_changed: Option<&mut bool>) -> bool {
         match self {
+            Self::EmitParticles2D(entity, target, count) => adapter.commit_particle_emit_2d(world, entity, target, count),
+            Self::MoveSibling(_) => unreachable!("sibling moves update the host snapshot and Canvas layout together"),
+            Self::LocalizationDiagnostic(result) => {
+                if let Some(mut runtime) = world.get_resource_mut::<crate::localization_api::LocalizationRuntime>() { runtime.warn(&result); }
+            }
+            Self::Locale(_) => unreachable!("locale writes update the callback snapshot"),
+            Self::LocalizedText(entity, write) => {
+                if adapter.apply_localized_text(world, entity, write) && let Some(changed) = layout_changed { *changed = true; }
+            }
             #[cfg(not(target_arch = "wasm32"))]
             Self::Audio(command) => adapter.apply_audio_command(world, command),
             Self::RequestSceneSwitch(address) => {
                 if let Some(mut queue) = world.get_resource_mut::<crate::SceneSwitchQueue>() { queue.request(address); }
             }
             Self::CanvasGroup(..) => unreachable!("CanvasGroup writes need the full commit outcome"),
+            Self::CanvasDrag(entity, write) => {
+                if adapter.apply_canvas_drag(world, entity, write) {
+                    if let Some(changed) = layout_changed { *changed = true; }
+                    if let Some(snapshot) = snapshot {
+                        snapshot.drag_source = adapter.get_drag_source(world, entity);
+                        snapshot.drop_zone = adapter.get_drop_zone(world, entity);
+                    }
+                }
+            }
             Self::ImageFill(entity, patch) => {
                 if adapter.apply_image_fill(world, entity, patch) == Some(true) {
                     if let Some(changed) = layout_changed { *changed = true; }
@@ -157,10 +219,11 @@ impl StagedOp {
             }
             Self::Text(entity, value) => {
                 let before = layout_changed.as_ref().and_then(|_| adapter.get_text(world, entity)).map(str::to_owned);
+                let was_localized = layout_changed.is_some() && adapter.localization_enabled(world, entity);
                 adapter.set_text(world, entity, value);
                 if snapshot.is_some() || layout_changed.is_some() {
                     let text = adapter.get_text(world, entity);
-                    if let Some(changed) = layout_changed { *changed |= before.as_deref() != text; }
+                    if let Some(changed) = layout_changed { *changed |= was_localized || before.as_deref() != text; }
                     if let Some(snapshot) = snapshot { snapshot.text = text.map(str::to_owned); }
                 }
             }
@@ -183,6 +246,10 @@ impl StagedOp {
                         else { snapshot.hinge_joint_3d = adapter.get_hinge_joint_3d(world, entity).map(Box::new); }
                     }
                 }
+                command @ (ScriptRuntimeCommand::SetAgentDestination3D { .. } | ScriptRuntimeCommand::StopAgent3D) => {
+                    adapter.apply_runtime_command(world, entity, command);
+                    if let Some(snapshot) = snapshot { snapshot.nav_agent = adapter.navigation_agent(world, entity); }
+                }
                 command => {
                     use ScriptRuntimeCommand::*;
                     let refresh_motion = matches!(command, BodyVelocity2D(_) | BodyFrozen2D(_));
@@ -191,7 +258,7 @@ impl StagedOp {
                     let refresh_hinge = matches!(command, HingeJointEnabled(_) | HingeJointLimits { .. } | HingeJointMotor { .. });
                     // The adapter has no change query for these commands. Refresh conservatively.
                     if let Some(changed) = layout_changed {
-                        *changed |= matches!(command, ButtonInteractable(_) | TextColor(_) | GridColumns(_) | GridSpacing(_) | CanvasInputEnabled(_) | CanvasModal(_) | CanvasFocus(_));
+                        *changed |= matches!(command, ButtonInteractable(_) | TextColor(_) | ImageColor(_) | GridColumns(_) | GridSpacing(_) | CanvasInputEnabled(_) | CanvasModal(_) | CanvasFocus(_));
                     }
                     adapter.apply_runtime_command(world, entity, command);
                     if let Some(snapshot) = snapshot {
@@ -202,17 +269,26 @@ impl StagedOp {
                     }
                 }
             },
+            Self::ScrollRect(binding, value) => {
+                let changed = world.get_resource::<ScriptCanvasLayoutSource>().cloned()
+                    .is_some_and(|source| source.commit_scroll(world, binding, value));
+                if let Some(layout_changed) = layout_changed { *layout_changed |= changed; }
+            }
             Self::Canvas(..) => unreachable!("canvas writes need the full snapshot and event queue"),
+            #[cfg(not(target_arch = "wasm32"))]
+            Self::VirtualList(..) => unreachable!("virtual list writes need the Canvas callback cause"),
+            Self::ResizeRenderTexture(target, size) => world.get_resource_or_init::<crate::RenderTextureResizes>().0.push((target, size)),
             Self::Active(entity, value) => {
-                if let Ok(mut entity) = world.get_entity_mut(entity) {
-                    if let Some(mut active) = entity.get_mut::<SceneActive>() {
+                if let Ok(mut target) = world.get_entity_mut(entity) {
+                    if let Some(mut active) = target.get_mut::<SceneActive>() {
                         if active.0 == value { return false; }
                         active.0 = value;
                     } else if value {
                         return false;
                     } else {
-                        entity.insert(SceneActive(value));
+                        target.insert(SceneActive(value));
                     }
+                    if !value { adapter.entity_deactivated(world, entity); }
                     return true;
                 }
             }
@@ -221,12 +297,19 @@ impl StagedOp {
     }
 }
 
+#[cfg(test)]
+mod sibling_order_tests;
+
 pub(crate) struct Invocation {
-    pub(super) token: u32,
-    pub(super) entity: Option<Entity>,
-    pub(super) snapshot: Rc<Snapshot>,
-    pub(super) ops: Vec<StagedOp>,
-    pub(super) invalid: Option<String>,
+    pub(super) staged_particle_emits: usize,
+    pub(crate) token: u32,
+    pub(crate) entity: Option<Entity>,
+    pub(crate) snapshot: Rc<Snapshot>,
+    canvas_coordinates: Option<ScriptCanvasCoordinates>,
+    pub(crate) ops: Vec<StagedOp>,
+    pub(crate) invalid: Option<String>,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) virtual_list_keys: HashMap<Entity, HashSet<String>>,
     #[cfg(not(target_arch = "wasm32"))]
     pub(super) actions: super::actions::ActionTransaction,
     #[cfg(not(target_arch = "wasm32"))]
@@ -237,6 +320,39 @@ pub(crate) struct Invocation {
 impl Invocation {
     pub fn invalid(&self) -> Option<&str> { self.invalid.as_deref() }
     pub fn operation_count(&self) -> usize { self.ops.len() }
+
+    pub(super) fn canvas_geometry(&self, target: Option<Entity>) -> Option<(Entity, ScriptCanvasCoordinates)> {
+        let entity = target.filter(|entity| self.snapshot.entities.contains_key(entity))?;
+        Some((entity, self.canvas_coordinates.clone()?))
+    }
+
+    pub(super) fn scroll_rect(&self, scope: &RaycastScope, target: Option<Entity>) -> Option<(crate::ScriptScrollRectBinding, [f64; 2])> {
+        let (entity, geometry) = self.canvas_geometry(target)?;
+        let (binding, value) = geometry.scroll(entity)?;
+        scope.read(|world, _| world.get_resource::<ScriptCanvasLayoutSource>()
+            .is_some_and(|source| source.validate_scroll(world, binding))).filter(|valid| *valid)?;
+        Some((binding, value))
+    }
+
+    pub(super) fn stage_scroll_rect(&mut self, scope: &RaycastScope, target: Option<Entity>, value: Option<[f64; 2]>) -> bool {
+        let Some(value) = value.filter(|value| value.iter().all(|axis| axis.is_finite())) else { return false; };
+        let Some((binding, _)) = self.scroll_rect(scope, target) else { return false; };
+        self.ops.push(StagedOp::ScrollRect(binding, value));
+        true
+    }
+
+    pub(super) fn request_scene_switch(&mut self, target: impl FnOnce() -> Option<crate::SceneSwitchTarget>) -> bool {
+        if self.snapshot.scene_tearing_down {
+            tracing::warn!("SceneSwitchIgnoredDuringTeardown");
+            return false;
+        }
+        if self.snapshot.scene.is_none() { return false; }
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.reload.is_some() { return false; }
+        let Some(target) = target() else { return false; };
+        self.ops.push(StagedOp::RequestSceneSwitch(target));
+        true
+    }
 
     pub fn stage_pod(&mut self, bytes: &[u8]) -> Result<usize, crate::ScriptError> {
         use me_ecs::{OP_SET_LOCAL_POSITION, OP_SET_LOCAL_TRANSFORM, SetPositionCommand, SetTransformCommand};
@@ -270,6 +386,73 @@ impl Invocation {
 
 }
 
+impl Snapshot {
+    pub(super) fn canvas_raycast_all(&self, point: Option<[f64; 2]>) -> Vec<crate::CanvasRaycastHit> {
+        // Invocation.canvas_coordinates may have been replaced by a temporary layout flush.
+        self.canvas_coordinates.as_ref().zip(finite_canvas_point(point))
+            .map_or_else(Vec::new, |(geometry, point)| geometry.raycast_all(point))
+    }
+}
+
+fn finite_canvas_point(point: Option<[f64; 2]>) -> Option<[f32; 2]> {
+    let point = point?.map(|value| value as f32);
+    point.into_iter().all(f32::is_finite).then_some(point)
+}
+
+pub(super) fn canvas_point(geometry: Option<(Entity, ScriptCanvasCoordinates)>, point: Option<[f64; 2]>) -> Option<([f32; 2], bool)> {
+    let (entity, geometry) = geometry?;
+    geometry.query(entity, finite_canvas_point(point)?)
+}
+
+pub(super) fn flush_canvas_layout(current: &RefCell<Option<Invocation>>, token: u32, scope: &RaycastScope, allow: bool) -> Option<&'static str> {
+    let flush = || solve_canvas_layout(current, token, scope, allow);
+    #[cfg(feature = "canvas-layout-replay")]
+    return crate::canvas_layout_replay::record_flush(flush, |target| {
+        let active = current.borrow();
+        let (entity, geometry) = active.as_ref().filter(|invocation| token == 0 || invocation.token == token)?.canvas_geometry(Some(target))?;
+        geometry.rect(entity)
+    });
+    #[cfg(not(feature = "canvas-layout-replay"))]
+    flush()
+}
+
+fn solve_canvas_layout(current: &RefCell<Option<Invocation>>, token: u32, scope: &RaycastScope, allow: bool) -> Option<&'static str> {
+    let token = {
+        let active = current.borrow();
+        let invocation = active.as_ref().filter(|invocation| token == 0 || invocation.token == token)?;
+        #[cfg(not(target_arch = "wasm32"))]
+        if invocation.reload.is_some() { return Some("unavailable"); }
+        invocation.token
+    };
+    if !allow { return Some("unavailable"); }
+    Some(scope.read(|world, _| {
+        if world.get_resource::<crate::SceneSwitchQueue>().is_some_and(|queue| queue.is_tearing_down()) { return "unavailable"; }
+        let Some(source) = world.get_resource::<ScriptCanvasLayoutSource>() else { return "unavailable"; };
+        let Some(_guard) = source.try_enter() else { return "reentrant"; };
+        let (text, previous) = {
+            let active = current.borrow();
+            let invocation = active.as_ref().expect("the synchronous callback is active");
+            let text = invocation.ops.iter().filter_map(|op| match op {
+                StagedOp::Text(entity, text) => Some((*entity, text.clone())),
+                _ => None,
+            }).collect::<Vec<_>>();
+            (text, invocation.canvas_coordinates.clone())
+        };
+        // A nested query observes the completed version while the candidate is being solved.
+        match source.solve(world, &text, previous.as_ref()) {
+            Ok(Some(candidate)) => {
+                let mut active = current.borrow_mut();
+                let invocation = active.as_mut().filter(|invocation| invocation.token == token)
+                    .expect("the synchronous callback is active");
+                invocation.canvas_coordinates = Some(candidate);
+                "fresh"
+            }
+            Ok(None) => "unchanged",
+            Err(()) => "failed",
+        }
+    }).unwrap_or("unavailable"))
+}
+
 fn validate_transform(values: impl IntoIterator<Item = f32>) -> Result<(), crate::ScriptError> {
     if values.into_iter().all(f32::is_finite) { return Ok(()); }
     Err(crate::ScriptError::Js("non-finite transform".into()))
@@ -280,7 +463,6 @@ pub(crate) struct HostBridge {
     pub(super) current: Rc<RefCell<Option<Invocation>>>,
     #[cfg(not(target_arch = "wasm32"))]
     pub(super) read_only: Rc<Cell<bool>>,
-    #[cfg(not(target_arch = "wasm32"))]
     pub(super) raycast_scope: Rc<RaycastScope>,
     pub(super) snapshot: Option<Rc<Snapshot>>,
     next_token: u32,
@@ -296,9 +478,10 @@ pub(crate) struct CommitOutcome {
     pub missing_canvas_groups: Vec<Entity>,
 }
 
-#[cfg(target_arch = "wasm32")]
 impl HostBridge {
-    pub(crate) fn with_raycast<R>(&self, _world: &World, _adapter: &dyn ScriptHostAdapter, run: impl FnOnce() -> R) -> R { run() }
+    pub(crate) fn with_raycast<R>(&self, world: &World, adapter: &dyn ScriptHostAdapter, run: impl FnOnce() -> R) -> R {
+        self.raycast_scope.run(world, adapter, run)
+    }
 }
 
 impl HostBridge {
@@ -311,6 +494,10 @@ impl HostBridge {
     pub fn drain_canvas_events(&mut self) -> Vec<CanvasValueEvent> { std::mem::take(&mut self.canvas_events) }
 
     pub fn begin(&mut self, world: &mut World, adapter: &dyn ScriptHostAdapter, entity: Option<Entity>) -> u32 {
+        let canvas = world.get_resource::<crate::ScriptCanvasCoordinates>();
+        if self.snapshot.as_ref().is_some_and(|snapshot| snapshot.canvas_coordinates.as_ref() != canvas || snapshot.sibling_revision != canvas_sibling_order_revision(world)) {
+            self.invalidate_snapshot();
+        }
         let snapshot = self.snapshot.get_or_insert_with(|| Rc::new(Snapshot::capture(world, adapter))).clone();
         let token = self.begin_snapshot(snapshot, entity);
         #[cfg(not(target_arch = "wasm32"))]
@@ -322,7 +509,9 @@ impl HostBridge {
         let token = self.next_token.checked_add(1).expect("script bridge token exhausted");
         self.next_token = token;
         let invocation = Invocation {
-            token, entity, snapshot, ops: Vec::new(), invalid: None, logs: Vec::new(),
+            token, entity, canvas_coordinates: snapshot.canvas_coordinates.clone(), snapshot, ops: Vec::new(), invalid: None, logs: Vec::new(), staged_particle_emits: 0,
+            #[cfg(not(target_arch = "wasm32"))]
+            virtual_list_keys: HashMap::new(),
             #[cfg(not(target_arch = "wasm32"))]
             actions: super::actions::ActionTransaction::default(),
             #[cfg(not(target_arch = "wasm32"))]
@@ -346,7 +535,29 @@ impl HostBridge {
         let mut canvas_group_changed = false;
         let mut layout_changed = world.get_resource::<CanvasLinkLayoutChanged>().map(|changed| changed.0);
         for op in ops {
-            if let StagedOp::Canvas(entity, command, notify) = op {
+            #[cfg(not(target_arch = "wasm32"))]
+            if let StagedOp::VirtualList(list, command) = op {
+                use crate::virtual_list_api::{VirtualListCallbackCause, VirtualListCommand, VirtualListScriptQueue, VirtualListScrollRequest};
+                let cause = VirtualListCallbackCause(dispatch.clone().unwrap_or_default());
+                if let VirtualListCommand::Scroll(target) = command {
+                    world.get_resource_or_init::<VirtualListScriptQueue>().record_scroll(VirtualListScrollRequest { list, target, cause });
+                } else if adapter.apply_virtual_list(world, list, command) {
+                    world.get_resource_or_init::<VirtualListScriptQueue>().record_data_change(list, cause);
+                }
+                continue;
+            }
+            if let StagedOp::Locale(tag) = op {
+                if let Some(mut runtime) = world.get_resource_mut::<crate::localization_api::LocalizationRuntime>() {
+                    runtime.set_locale(&tag);
+                    if let Some(snapshot) = cached.as_deref_mut() { snapshot.language = runtime.snapshot(); }
+                }
+            } else if let StagedOp::MoveSibling(command) = op {
+                if command.commit(world, adapter) {
+                    cached = None;
+                    invalidate_snapshot = true;
+                    if let Some(changed) = &mut layout_changed { *changed = true; }
+                }
+            } else if let StagedOp::Canvas(entity, command, notify) = op {
                 let replaces_options = matches!(command, CanvasControlCommand::SetDropdownOptions(_));
                 let changes = adapter.apply_canvas_control(world, entity, command);
                 if let Some(changed) = &mut layout_changed { *changed |= replaces_options || !changes.is_empty(); }

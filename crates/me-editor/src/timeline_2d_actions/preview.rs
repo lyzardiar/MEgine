@@ -43,6 +43,10 @@ pub(crate) fn begin_play(state: &mut EditorState, app: &mut App) {
     state.anim2d.finish_key_edit_drag(true);
     super::events::cancel_drag(state);
     state.anim2d.suspended = state.anim2d.preview.take();
+    begin_fixed_runtime(state, app);
+}
+
+pub(crate) fn begin_fixed_runtime(state: &mut EditorState, app: &mut App) {
     crate::inspector_skin2d::refresh_rigs(state, app);
     shared_parts::refresh(state, app, true);
     if app.world.query::<&AnimationPlayer2D>().iter(&app.world).next().is_none()
@@ -100,6 +104,7 @@ pub(crate) fn image_fill_amount(state: &EditorState, app: &App, entity: Entity) 
 pub(crate) fn refresh_diagnostics(state: &mut EditorState, app: &mut App) {
     crate::inspector_skin2d::refresh_rigs(state, app);
     if !state.is_playing && refresh_shared_parts(state, app) { app.tick_edit_only(); }
+    crate::inspector_ik2d::refresh_console(state, &mut app.world);
     if state.is_playing {
         if let Some(runtime) = app.world.get_resource::<AnimationRuntime2D>() {
             let references = runtime.assets().sprite_references().iter().cloned().collect::<Vec<_>>();
@@ -181,7 +186,8 @@ pub(crate) fn render_app(state: &EditorState, author: &mut App, preview: &mut Op
     let preview = preview.get_or_insert_with(|| {
         let mut app = App::new();
         app.add_plugin(me_app::CorePlugin).add_plugin(me_render::RenderPlugin)
-            .add_plugin(me_scene::ScenePlugin).add_plugin(me_ui_bridge::GameUiBridgePlugin);
+            .add_plugin(me_scene::ScenePlugin).add_plugin(me_ui_bridge::GameUiBridgePlugin)
+            .add_plugin(me_scene::animation_2d::AnimationPlugin2D);
         app
     });
     let ids = me_scene::restore_scene_snapshot(&mut preview.world, &snapshot);
@@ -191,6 +197,8 @@ pub(crate) fn render_app(state: &EditorState, author: &mut App, preview: &mut Op
     }
     me_scene::sprite_parts_2d::SpritePartRuntime2D::load_preview(&mut preview.world, &author.world);
     pose.apply_to_preview(&mut preview.world, &ids);
+    if let Some((entity, translation)) = crate::scene_ik2d_overlay::preview_translation(state)
+        && let Some(target) = ids.get(&entity.to_bits()) && let Some(mut transform) = preview.world.get_mut::<me_ecs::LocalTransform>(*target) { transform.translation = translation; }
     me_scene::sprite_parts_2d::SpritePartRuntime2D::refresh_pose(&mut preview.world);
     if let Some(pipeline) = author.world.get_resource::<me_render::RenderPipelineAsset>() {
         preview.world.insert_resource(pipeline.clone());

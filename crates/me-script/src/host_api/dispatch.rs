@@ -4,19 +4,124 @@ use super::{Invocation, LOGS_PER_FRAME, MAX_TEXT_BYTES, Snapshot, StagedOp, arra
 use crate::{ScriptLogLevel, camera_follow::CameraFollowApi, canvas_controls::parse_canvas_write, canvas_group::GroupField, image_fill::ImageFillApi, physics_3d::unsigned_mask};
 use crate::runtime_api::{ScriptRuntimeCommand, parse_runtime_write};
 use crate::joints_3d_host;
+use crate::canvas_coordinates::{CONTAINS_POINT, LAYOUT_RECT, LOCAL_POINT, RAYCAST_ALL};
 use me_ecs::{Entity, LocalTransform};
 use rquickjs::{Array, Ctx, Exception, FromJs, IntoJs, Object, Value};
 use std::cell::RefCell;
 
-pub(super) fn dispatch<'js>(ctx: &Ctx<'js>, current: &RefCell<Option<Invocation>>, token: u32, op: &str, a: Option<Value<'js>>, b: Option<Value<'js>>, notify: Option<Value<'js>>) -> rquickjs::Result<Value<'js>> {
+mod localization;
+mod drag_drop;
+
+pub(super) fn dispatch<'js>(ctx: &Ctx<'js>, current: &RefCell<Option<Invocation>>, scope: &crate::physics_3d::RaycastScope, token: u32, op: &str, [a, b, notify]: [Option<Value<'js>>; 3]) -> rquickjs::Result<Value<'js>> {
+    if let Some(local) = super::point_velocity_space(op) {
+        let active = valid_invocation(current.borrow().as_ref(), token).map(|invocation| invocation.entity);
+        let result = (|| {
+            let target = parse_target(ctx, a.unwrap_or_else(|| Value::new_undefined(ctx.clone())), active?).inspect_err(|_| { ctx.catch(); }).ok()??;
+            let point = finite_vector(ctx, b?, "point must be finite").inspect_err(|_| { ctx.catch(); }).ok()?;
+            super::point_velocity(scope, target, point, local)
+        })();
+        return Ok(match result { Some(velocity) => array(ctx, velocity)?.into_value(), None => Value::new_null(ctx.clone()) });
+    }
     let (entity, snapshot, reload) = {
         let active = current.borrow();
-        let invocation = valid_invocation(active.as_ref(), token)
-            .ok_or_else(|| Exception::throw_type(ctx, "script host API requires an active callback"))?;
+        let Some(invocation) = valid_invocation(active.as_ref(), token) else {
+            if op == "getBodyMassProperties2D" { return Ok(Value::new_null(ctx.clone())); }
+            return Err(Exception::throw_type(ctx, "script host API requires an active callback"));
+        };
         (invocation.entity, invocation.snapshot.clone(), invocation.reload.clone())
     };
     let overlay = reload.as_ref().and_then(super::reload::ReloadAccess::overlay);
     let a = a.unwrap_or_else(|| Value::new_undefined(ctx.clone()));
+    if op == "getBodyMassProperties2D" {
+        let target = match parse_target(ctx, a, entity) {
+            Ok(target) => target,
+            Err(error) => {
+                if error.is_exception() { ctx.catch(); }
+                None
+            }
+        };
+        let Some(properties) = target.and_then(|entity| snapshot.entities.get(&entity)?.body_mass_properties) else {
+            return Ok(Value::new_null(ctx.clone()));
+        };
+        let result = Object::new(ctx.clone())?;
+        result.set("mass", properties.mass)?;
+        result.set("localCenterOfMass", array(ctx, properties.local_center_of_mass)?)?;
+        result.set("worldCenterOfMass", array(ctx, properties.world_center_of_mass)?)?;
+        result.set("inertia", properties.inertia)?;
+        return Ok(result.into_value());
+    }
+    if op == RAYCAST_ALL {
+        let hits = Array::new(ctx.clone())?;
+        for (index, hit) in snapshot.canvas_raycast_all(coordinate_pair(ctx, a)).into_iter().enumerate() {
+            let value = Object::new(ctx.clone())?;
+            value.set("entity", entity_object(ctx, hit.entity)?)?;
+            value.set("canvas", entity_object(ctx, hit.canvas)?)?;
+            value.set("interactable", hit.interactable)?;
+            hits.set(index, value)?;
+        }
+        return Ok(hits.into_value());
+    }
+    if matches!(op, "getSiblingIndex" | "setSiblingIndex") {
+        let target = match canvas_target(ctx, a, None, false, false, "Canvas sibling order") {
+            Ok(target) => target,
+            Err(error) => {
+                if error.is_exception() { ctx.catch(); }
+                None
+            }
+        };
+        let position = target.and_then(|target| snapshot.siblings.get(&target).copied());
+        if op == "getSiblingIndex" {
+            return position.map_or_else(|| Ok(Value::new_null(ctx.clone())), |position| position.index.into_js(ctx));
+        }
+        let write = target.zip(position).zip(b.as_ref().and_then(Value::as_number))
+            .and_then(|((target, position), index)| crate::canvas_sibling_order::MoveSibling::new(target, position, index));
+        let Some(write) = write else { return false.into_js(ctx); };
+        let staged = StagedOp::MoveSibling(write);
+        let mut active = current.borrow_mut();
+        let invocation = active.as_mut().unwrap();
+        invocation.stage_reload_write(Some(&staged)).map_err(|reason| reject(ctx, invocation, op, reason))?;
+        invocation.ops.push(staged);
+        return true.into_js(ctx);
+    }
+    if matches!(op, LOCAL_POINT | CONTAINS_POINT | LAYOUT_RECT) {
+        let target = canvas_target(ctx, a, None, false, false, "Canvas").unwrap_or_else(|_| { ctx.catch(); None });
+        if op == LAYOUT_RECT {
+            let geometry = current.borrow().as_ref().and_then(|invocation| invocation.canvas_geometry(target));
+            let Some(rect) = geometry.and_then(|(entity, geometry)| geometry.rect(entity)) else { return Ok(Value::new_null(ctx.clone())); };
+            let value = Object::new(ctx.clone())?;
+            value.set("local", array(ctx, rect.local)?)?;
+            value.set("parent", array(ctx, rect.parent)?)?;
+            return Ok(value.into_value());
+        }
+        let point = b.and_then(|value| coordinate_pair(ctx, value));
+        let geometry = current.borrow().as_ref().and_then(|invocation| invocation.canvas_geometry(target));
+        let result = super::staging::canvas_point(geometry, point);
+        return if op == CONTAINS_POINT { result.is_some_and(|(_, contains)| contains).into_js(ctx) }
+            else { result.map_or_else(|| Ok(Value::new_null(ctx.clone())), |(point, _)| array(ctx, point).map(Array::into_value)) };
+    }
+    if op == "getRenderTextureSize" {
+        let sizes = &snapshot.render_texture_sizes;
+        let size = if a.is_undefined() { entity.and_then(|entity| sizes.entities.get(&entity).copied()) }
+            else { sizes.get(&crate::render_texture::native_identifier(ctx, a)?) };
+        return match size { Some(size) => array(ctx, size.map(|side| side as f32)).map(Array::into_value), None => Ok(Value::new_null(ctx.clone())) };
+    }
+    if op == "resizeRenderTexture" {
+        let mut active = current.borrow_mut();
+        let invocation = active.as_mut().unwrap();
+        let parsed = (|| {
+            let invalid_size = || Exception::throw_range(ctx, "InvalidRenderTextureSize");
+            let width = crate::render_texture::dimension(b.as_ref().and_then(Value::as_number)).ok_or_else(invalid_size)?;
+            let height = crate::render_texture::dimension(notify.as_ref().and_then(Value::as_number)).ok_or_else(invalid_size)?;
+            Ok::<_, rquickjs::Error>(StagedOp::ResizeRenderTexture(crate::render_texture::native_identifier(ctx, a)?, [width, height]))
+        })();
+        let staged = parsed.inspect_err(|_| { invocation.invalid.get_or_insert_with(|| "invalid host write in resizeRenderTexture".into()); })?;
+        invocation.stage_reload_write(Some(&staged)).map_err(|reason| reject(ctx, invocation, op, reason))?;
+        invocation.ops.push(staged);
+        return Ok(Value::new_undefined(ctx.clone()));
+    }
+    if op.starts_with("localization.") || op.starts_with("uiText.") {
+        return localization::dispatch(ctx, current, op, a, b, notify, entity, &snapshot);
+    }
     if op.starts_with("scene.") {
         return scene_api(ctx, current, op, a, &snapshot);
     }
@@ -45,6 +150,10 @@ pub(super) fn dispatch<'js>(ctx: &Ctx<'js>, current: &RefCell<Option<Invocation>
         if invocation.logs.len() <= LOGS_PER_FRAME { invocation.logs.push((level, truncate_utf8(message, MAX_TEXT_BYTES))); }
         return Ok(Value::new_undefined(ctx.clone()));
     }
+    if matches!(op, "getDragSource" | "getDropZone") {
+        let target = canvas_target(ctx, a, entity, token == 0, false, "Canvas drag and drop")?;
+        return drag_drop::read(ctx, op, target.and_then(|entity| snapshot.entities.get(&entity)));
+    }
     if let Some(field) = GroupField::getter(op) {
         let target = canvas_target(ctx, a, entity, token == 0, false, "CanvasGroup")?;
         return field.read(ctx, target.and_then(|entity| snapshot.entities.get(&entity)?.canvas_group));
@@ -58,7 +167,10 @@ pub(super) fn dispatch<'js>(ctx: &Ctx<'js>, current: &RefCell<Option<Invocation>
     let camera_field = CameraFollowApi::setter(op);
     if is_write(op, b.is_some()) {
         let value = b.unwrap_or_else(|| Value::new_undefined(ctx.clone()));
-        let parsed = if let Some(field) = group_field {
+        let parsed = if crate::drag_drop::is_write(op) {
+            canvas_target(ctx, a, entity, token == 0, true, "Canvas drag and drop")
+                .and_then(|target| drag_drop::write(ctx, op, target, value, notify, &snapshot))
+        } else if let Some(field) = group_field {
             canvas_target(ctx, a, entity, token == 0, true, "CanvasGroup").and_then(|target| {
                 let write = field.write(ctx, value)?;
                 Ok(target.filter(|entity| snapshot.entities.contains_key(entity)).map(|entity| StagedOp::CanvasGroup(entity, write)))
@@ -139,14 +251,16 @@ pub(super) fn dispatch<'js>(ctx: &Ctx<'js>, current: &RefCell<Option<Invocation>
 
 pub(super) fn is_write(op: &str, value_supplied: bool) -> bool {
     if let Some(op) = op.strip_prefix("audio.") { return op.starts_with("set") || op == "transitionToSnapshot"; }
-    value_supplied || op.starts_with("set") || matches!(op, "snapCameraFollow" | "replayAnimation" | "consumeCanvasInput" | "scene.load" | "scene.loadByIndex")
+    if op.starts_with("localization.") { return op == "localization.setLocale"; }
+    value_supplied || op.starts_with("uiText.") || op.starts_with("set") || matches!(op, "emitParticles2D" | "snapCameraFollow" | "replayAnimation" | "consumeCanvasInput" | "scene.load" | "scene.loadByIndex")
 }
 
 fn scene_api<'js>(ctx: &Ctx<'js>, current: &RefCell<Option<Invocation>>, op: &str, value: Value<'js>, snapshot: &Snapshot) -> rquickjs::Result<Value<'js>> {
     use crate::SceneSwitchTarget;
     match op {
-        "scene.current" => {
-            let Some(scene) = &snapshot.scene else { return Ok(Value::new_null(ctx.clone())); };
+        "scene.current" | "scene.additive" => {
+            let scene = if op == "scene.current" { &snapshot.scene } else { &snapshot.additive_scene };
+            let Some(scene) = scene else { return Ok(Value::new_null(ctx.clone())); };
             let object = Object::new(ctx.clone())?;
             object.set("name", scene.name.as_str())?;
             object.set("path", scene.path.as_str())?;
@@ -161,20 +275,14 @@ fn scene_api<'js>(ctx: &Ctx<'js>, current: &RefCell<Option<Invocation>>, op: &st
             object.set("message", message.as_str())?;
             Ok(object.into_value())
         }
-        "scene.load" | "scene.loadByIndex" => {
+        "scene.load" | "scene.loadByIndex" | "scene.loadAdditive" | "scene.loadAdditiveByIndex" | "scene.unloadAdditive" => {
             let mut active = current.borrow_mut();
             let invocation = active.as_mut().unwrap();
-            if snapshot.scene.is_none() || invocation.reload.is_some() { return false.into_js(ctx); }
-            let address = if op == "scene.load" {
-                let Ok(path) = String::from_js(ctx, value) else { return false.into_js(ctx); };
-                if path.len() > MAX_TEXT_BYTES || me_project::relative_path(std::path::Path::new(&path)).is_err() { return false.into_js(ctx); }
-                SceneSwitchTarget::PathOrName(path)
-            } else {
-                let Some(index) = value.as_number().filter(|index| *index >= 0.0 && *index <= f64::from(u32::MAX) && index.fract() == 0.0) else { return false.into_js(ctx); };
-                SceneSwitchTarget::Index(index as u32)
-            };
-            invocation.ops.push(StagedOp::RequestSceneSwitch(address));
-            true.into_js(ctx)
+            invocation.request_scene_switch(|| match op {
+                "scene.load" | "scene.loadAdditive" => SceneSwitchTarget::script_path(String::from_js(ctx, value).ok()?, op == "scene.loadAdditive"),
+                "scene.loadByIndex" | "scene.loadAdditiveByIndex" => SceneSwitchTarget::script_index(value.as_number()?, op == "scene.loadAdditiveByIndex"),
+                _ => Some(SceneSwitchTarget::UnloadAdditive),
+            }).into_js(ctx)
         }
         _ => Err(Exception::throw_type(ctx, "unknown scene operation")),
     }
@@ -187,6 +295,16 @@ fn reject(ctx: &Ctx<'_>, invocation: &mut Invocation, op: &str, reason: &str) ->
 
 fn or_null<'js>(ctx: &Ctx<'js>, value: Option<impl IntoJs<'js>>) -> rquickjs::Result<Value<'js>> {
     value.map_or_else(|| Ok(Value::new_null(ctx.clone())), |value| value.into_js(ctx))
+}
+
+fn coordinate_pair<'js>(ctx: &Ctx<'js>, value: Value<'js>) -> Option<[f64; 2]> {
+    let pair = value.as_array()?;
+    if pair.len() != 2 { return None; }
+    let get = |i| match pair.get::<Value>(i) {
+        Ok(value) => value.as_number(),
+        Err(_) => { ctx.catch(); None }
+    };
+    Some([get(0)?, get(1)?])
 }
 
 pub(super) fn valid_invocation(invocation: Option<&Invocation>, token: u32) -> Option<&Invocation> {
@@ -303,4 +421,39 @@ fn transform_object<'js>(ctx: &Ctx<'js>, transform: LocalTransform) -> rquickjs:
     object.set("rotation", array(ctx, transform.rotation)?)?;
     object.set("scale", array(ctx, transform.scale)?)?;
     Ok(object)
+}
+
+#[cfg(test)]
+#[test]
+fn canvas_raycast_dispatch_is_read_only() {
+    use crate::{CanvasRaycastHit, ScriptCanvasCoordinates};
+    use super::{HostBridge, NoScriptHostAdapter};
+
+    let mut world = me_ecs::World::new();
+    let runner = world.spawn(LocalTransform::default()).id();
+    world.insert_resource(ScriptCanvasCoordinates::new(|_, _| None).with_raycast(move |point| {
+        assert_eq!(point, [84.5, 90.25]);
+        vec![CanvasRaycastHit { entity: runner, canvas: runner, interactable: true }]
+    }));
+    let adapter = NoScriptHostAdapter;
+    let mut host = HostBridge::default();
+    host.begin(&mut world, &adapter, Some(runner));
+    let runtime = rquickjs::Runtime::new().unwrap();
+    let context = rquickjs::Context::full(&runtime).unwrap();
+    context.with(|ctx| {
+        let _bridge = host.install(&ctx).unwrap();
+        ctx.globals().set("runner", entity_object(&ctx, runner).unwrap()).unwrap();
+        assert!(ctx.eval::<bool, _>(r#"
+            ME.setPosition(runner, [1, 2, 3]);
+            const [hit] = ME.raycastCanvasAll([84.5, 90.25]);
+            hit.entity.lo === runner.lo && hit.entity.hi === runner.hi &&
+                hit.canvas.lo === runner.lo && hit.canvas.hi === runner.hi && hit.interactable &&
+                [undefined, ["84", 90], [1e100, 90], [84], [84, 90, 0]]
+                    .every(point => ME.raycastCanvasAll(point).length === 0)
+        "#).unwrap());
+    });
+    let invocation = host.finish();
+    assert_eq!(invocation.operation_count(), 1);
+    assert!(invocation.invalid().is_none());
+    assert!(invocation.logs.is_empty());
 }

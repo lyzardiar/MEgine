@@ -43,6 +43,10 @@ pub fn measure(text: &str, size: f32, font: FontKind) -> f32 {
     })
 }
 
+pub(crate) fn wrapped_text_height(text: &str, size: f32, font: FontKind, width: f32) -> f32 {
+    MEASURE.with(|m| m.borrow_mut().0.get_or_insert_with(TextEngine::new).measure_with(text, size, font, width).height)
+}
+
 /// Horizontal row: fixed height, children vertically centered, fills parent width.
 pub fn row(tree: &mut UiTree, name: impl Into<String>, h: f32, gap: f32, pad_lr: [f32; 2]) -> UiNodeId {
     tree.spawn(
@@ -183,6 +187,10 @@ pub fn icon_btn(tree: &mut UiTree, state: &EditorState, id: &str, glyph: char, b
 }
 
 /// Text button (optional leading icon / trailing chevron), sized to content.
+pub fn text_btn_width(label: &str, lead: bool, chevron: bool) -> f32 {
+    18.0 + measure(label, 12.0, FontKind::Sans) + if lead { 21.0 } else { 0.0 } + if chevron { 20.0 } else { 0.0 }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn text_btn(
     tree: &mut UiTree,
@@ -196,7 +204,7 @@ pub fn text_btn(
     active: bool,
     color: [f32; 4],
 ) -> UiNodeId {
-    let w = 18.0 + measure(label, 12.0, FontKind::Sans) + if lead.is_some() { 21.0 } else { 0.0 } + if chevron { 20.0 } else { 0.0 };
+    let w = text_btn_width(label, lead.is_some(), chevron);
     let b = tree.spawn(
         id,
         WidgetKind::Button { label: String::new(), hovered: false, pressed: false },

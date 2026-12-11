@@ -1,0 +1,21 @@
+(
+    schema_version: 1,
+    name: "Canvas EventTrigger",
+    engine_version: "2.0.0-alpha.0",
+    template: Some(Canvas2D),
+    startup_scene: "assets/scenes/Main.mscene.ron",
+    scenes: Some([
+        (guid: ((4, 192, 116, 154, 59, 18, 83, 210, 142, 53, 68, 166, 240, 64, 1, 33)), path: "assets/scenes/Main.mscene.ron", enabled: true),
+        (guid: ((44, 76, 185, 51, 106, 26, 90, 98, 163, 170, 184, 235, 205, 222, 26, 206)), path: "assets/scenes/ET-01-blocked.mscene.ron", enabled: true),
+        (guid: ((14, 13, 252, 207, 1, 156, 95, 246, 164, 254, 111, 226, 172, 234, 118, 151)), path: "assets/scenes/ET-01-unblocked.mscene.ron", enabled: true),
+        (guid: ((239, 225, 192, 77, 212, 215, 92, 186, 187, 123, 124, 184, 183, 101, 227, 30)), path: "assets/scenes/ET-05-slot-deleted.mscene.ron", enabled: true),
+        (guid: ((184, 57, 48, 182, 78, 194, 93, 120, 151, 82, 190, 171, 157, 20, 105, 35)), path: "assets/scenes/ET-05-slot-disabled.mscene.ron", enabled: true),
+        (guid: ((25, 99, 56, 247, 104, 232, 92, 137, 153, 86, 68, 8, 84, 56, 36, 99)), path: "assets/scenes/ET-05-method-missing.mscene.ron", enabled: true),
+        (guid: ((195, 233, 222, 223, 38, 133, 91, 8, 169, 181, 86, 89, 214, 187, 156, 194)), path: "assets/scenes/ET-05-slot-faulted.mscene.ron", enabled: true),
+        (guid: ((184, 91, 148, 41, 35, 191, 84, 215, 152, 113, 130, 25, 35, 56, 113, 65)), path: "assets/scenes/ET-05-target-deleted.mscene.ron", enabled: true),
+        (guid: ((173, 55, 74, 157, 17, 248, 88, 66, 150, 186, 80, 64, 13, 33, 142, 227)), path: "assets/scenes/ET-05-valid.mscene.ron", enabled: true),
+        (guid: ((19, 230, 99, 133, 165, 157, 92, 186, 142, 239, 45, 72, 193, 214, 125, 27)), path: "assets/scenes/ET-05-throw.mscene.ron", enabled: true),
+        (guid: ((69, 42, 66, 22, 89, 231, 83, 33, 150, 230, 195, 194, 83, 177, 148, 146)), path: "assets/scenes/ET-06-authoring.mscene.ron", enabled: true),
+        (guid: ((192, 166, 152, 251, 231, 0, 84, 101, 159, 24, 141, 184, 88, 82, 96, 216)), path: "assets/scenes/ET-07-first-selected.mscene.ron", enabled: true),
+    ]),
+)

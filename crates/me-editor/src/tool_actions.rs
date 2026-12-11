@@ -188,7 +188,9 @@ pub fn handle_tool_command(name: &str, state: &mut EditorState, app: &mut App) -
         "OpenProjectSettingsBtn" => state.active_modal = ActiveModal::ProjectSettings,
         "OpenBuildSettingsBtn" => state.active_modal = ActiveModal::BuildSettings,
         "OpenUndoHistoryBtn" => state.active_modal = ActiveModal::UndoHistory,
-        "CloseModalBtn" | "ModalBackdrop" => state.active_modal = ActiveModal::None,
+        "CloseModalBtn" | "ModalBackdrop" => {
+            if !crate::state::input_actions_editor::close_settings(state, app) { state.active_modal = ActiveModal::None; }
+        }
         "ModalDialog" => {}
 
         // Profiler Window
@@ -373,8 +375,10 @@ pub fn handle_tool_command(name: &str, state: &mut EditorState, app: &mut App) -
 }
 
 fn handle_animator_dynamic_command(name: &str, state: &mut EditorState, app: &mut App) -> bool {
+    if crate::animator_sub_state_machine::command(name, state, app) { return true; }
     if let Some(si) = name.strip_prefix("AnimState_").and_then(|s| s.parse::<usize>().ok()) {
         state.focus_panel = FocusPanel::Animator;
+        if crate::animator_sub_state_machine::select_leaf(state, app, si) { return true; }
         if let Some(src) = state.tools.anim_pending_src.take() {
             crate::inspector_anim2d::blend::reset(state);
             let transition = crate::inspector_anim2d::edit_controller(state, app, |_, ctrl| {
@@ -435,7 +439,7 @@ fn handle_animator_dynamic_command(name: &str, state: &mut EditorState, app: &mu
                 match name {
                     "AnimAddStateBtn" => {
                         let idx = ctrl.states.len() + 1;
-                        ctrl.states.push(AnimatorStateNode { name: format!("State_{idx}"), motion: format!("Clips/Motion_{idx}.anim"), motion_2d: None, blend_tree_1d: None,
+                        ctrl.states.push(AnimatorStateNode { name: format!("State_{idx}"), motion: format!("Clips/Motion_{idx}.anim"), motion_2d: None, blend_tree_1d: None, blend_tree_2d_directional: None,
                             speed: 1.0, duration: 1.0, looping: true, position: [260.0 + (idx as f32 * 28.0) % 240.0, 220.0], bob_amp: 0.08, spin_deg: 20.0 });
                         state.tools.anim_selected = AnimatorSelection::State(ctrl.states.len() - 1);
                     }

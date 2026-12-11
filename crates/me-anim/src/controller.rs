@@ -9,6 +9,10 @@ use me_ecs::{bevy_ecs, Component, LocalTransform};
 use serde::{Deserialize, Serialize};
 
 mod blend_tree_1d;
+mod sub_state_machine_2d;
+pub use sub_state_machine_2d::*;
+mod blend_tree_2d_directional;
+pub use blend_tree_2d_directional::{BlendTree2DDirectional, BlendTreeDirection2D};
 pub use blend_tree_1d::{BlendTree1D, BlendTreeChild1D, BlendTreeError1D, BlendTreeWeights1D};
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -82,6 +86,8 @@ pub struct AnimatorStateNode {
     pub motion_2d: Option<ClipRef>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub blend_tree_1d: Option<BlendTree1D>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blend_tree_2d_directional: Option<BlendTree2DDirectional>,
     pub speed: f32,
     pub duration: f32,
     pub looping: bool,
@@ -113,6 +119,8 @@ pub struct AnimatorController {
     pub states: Vec<AnimatorStateNode>,
     pub transitions: Vec<AnimatorTransition>,
     pub parameters: Vec<AnimatorParam>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sub_state_machine_2d: Option<SubStateMachine2D>,
     pub current_state: String,
     pub state_time: f32,
     pub normalized_time: f32,
@@ -143,6 +151,7 @@ impl AnimatorController {
                     motion: "Clips/Idle_Breathe.anim".into(),
                     motion_2d: None,
                     blend_tree_1d: None,
+                    blend_tree_2d_directional: None,
                     speed: 1.0,
                     duration: 2.0,
                     looping: true,
@@ -155,6 +164,7 @@ impl AnimatorController {
                     motion: "Clips/Walk_Forward.anim".into(),
                     motion_2d: None,
                     blend_tree_1d: None,
+                    blend_tree_2d_directional: None,
                     speed: 1.15,
                     duration: 1.2,
                     looping: true,
@@ -167,6 +177,7 @@ impl AnimatorController {
                     motion: "Clips/Run_Sprint.anim".into(),
                     motion_2d: None,
                     blend_tree_1d: None,
+                    blend_tree_2d_directional: None,
                     speed: 1.5,
                     duration: 0.75,
                     looping: true,
@@ -179,6 +190,7 @@ impl AnimatorController {
                     motion: "Clips/Jump_Arc.anim".into(),
                     motion_2d: None,
                     blend_tree_1d: None,
+                    blend_tree_2d_directional: None,
                     speed: 1.0,
                     duration: 0.90,
                     looping: false,
@@ -249,6 +261,7 @@ impl AnimatorController {
                 AnimatorParam { name: "Jump".into(), value: AnimatorParamValue::Trigger(false) },
                 AnimatorParam { name: "ComboStep".into(), value: AnimatorParamValue::Int(0) },
             ],
+            sub_state_machine_2d: None,
             current_state: "Idle".into(),
             state_time: 0.0,
             normalized_time: 0.0,
@@ -276,6 +289,7 @@ impl AnimatorController {
     }
 
     pub fn evaluate_transitions(&mut self) -> Option<(String, f32)> {
+        if self.sub_state_machine_2d.is_some() { return None; }
         let idx = self.take_matching_transition(f64::from(self.normalized_time))?;
         let next = self.transitions[idx].to_state.clone();
         let dur = self.transitions[idx].duration;
@@ -291,13 +305,16 @@ impl AnimatorController {
     }
 
     pub(crate) fn take_matching_transition_with(&mut self, exit_pending: impl Fn(f32) -> bool) -> Option<usize> {
+        self.take_matching_transition_where(exit_pending, |_, tr, cur| tr.from_state == cur || (tr.from_state == "Any State" && tr.to_state != cur))
+    }
+
+    pub(crate) fn take_matching_transition_where(&mut self, exit_pending: impl Fn(f32) -> bool, source_matches: impl Fn(usize, &AnimatorTransition, &str) -> bool) -> Option<usize> {
         let cur = &self.current_state;
         let mut fired_idx: Option<usize> = None;
         let mut consume_trigger: Option<String> = None;
 
         for (i, tr) in self.transitions.iter().enumerate() {
-            let matches_src = tr.from_state == *cur || (tr.from_state == "Any State" && tr.to_state != *cur);
-            if !matches_src {
+            if !source_matches(i, tr, cur) {
                 continue;
             }
             if tr.has_exit_time && exit_pending(tr.exit_time) {
@@ -328,6 +345,7 @@ impl AnimatorController {
     }
 
     pub fn advance(&mut self, dt: f32, tr: Option<&mut LocalTransform>) -> Option<(String, f32)> {
+        if self.sub_state_machine_2d.is_some() { return None; }
         if self.current_state.is_empty() {
             self.current_state = self.default_state.clone();
         }

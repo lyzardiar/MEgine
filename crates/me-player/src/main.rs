@@ -2,6 +2,7 @@
 //! Runs a scene in a native window or captures it to PNG in a background process.
 
 mod animation_capture;
+mod animator_step_events;
 mod animated_tiles_report;
 mod args;
 mod audio_capture;
@@ -11,10 +12,15 @@ mod canvas;
 mod camera_follow_report;
 mod frame_debug_capture;
 mod headless_capture;
+mod nav_state_report;
 mod virtual_camera_2d_replay;
 mod headless_canvas_alpha_hit;
+#[cfg(feature = "canvas-layout-replay")]
+mod headless_canvas_layout_flush;
+mod headless_canvas_pixel_snap;
 mod headless_inline_sprites;
 mod headless_screen_reader;
+mod localization_replay;
 mod legacy_scene;
 mod canvas_events;
 mod action_input;
@@ -28,17 +34,29 @@ mod platformer_benchmark;
 mod platformer_capture;
 mod physics_joints_capture;
 mod area_force_2d_replay;
+mod relative_joint_2d_replay;
+mod surface_effector_2d_replay;
+mod constant_force_2d_replay;
 mod box_cast_2d_replay;
+mod capsule_cast_2d_replay;
+mod overlap_point_2d_replay;
+mod collider_distance_2d_replay;
 mod physics_3d_capture;
 mod physics_3d_joints_replay;
 mod physics_2d_mvp_report;
 mod rigidbody_2d_interpolation_report;
 mod composite_collider_replay;
 mod particle_noise_replay;
+mod particle_script_emit_replay;
+mod physics_read_2d_replay;
 mod particles_3d_report;
 mod polygon_collider_replay;
+#[path = "../../me-editor/src/edge_collider_2d_verification_args.rs"]
+mod edge_collider_2d_verification_args;
+mod edge_collider_replay;
 mod sprite_mask_evidence;
 mod sprite_swap_replay;
+mod line_renderer_2d_evidence;
 mod trail_evidence;
 mod script_execution_priority;
 mod scene_switch;
@@ -77,8 +95,12 @@ use winit::event_loop::EventLoopProxy;
 use winit::window::{Window, WindowId};
 
 fn new_player_app(headless: bool) -> App {
+    new_player_app_with_audio(me_audio::AudioPlugin { headless })
+}
+
+fn new_player_app_with_audio(audio: impl me_app::Plugin) -> App {
     let mut app = App::new();
-    app.add_plugin(CorePlugin).add_plugin(RenderPlugin).add_plugin(PhysicsPlugin).add_plugin(me_scene::tilemap_physics::TilemapPhysicsPlugin).add_plugin(ScriptPlugin).add_plugin(CameraFollow2DPlugin).add_plugin(GameUiBridgePlugin).add_plugin(me_scene::ScenePlugin).add_plugin(AnimationPlugin2D).add_plugin(me_scene::SceneParticlePlugin2D).add_plugin(me_anim::AnimPlugin).add_plugin(me_audio::AudioPlugin { headless });
+    app.add_plugin(CorePlugin).add_plugin(RenderPlugin).add_plugin(PhysicsPlugin).add_plugin(me_scene::tilemap_physics::TilemapPhysicsPlugin).add_plugin(ScriptPlugin).add_plugin(CameraFollow2DPlugin).add_plugin(GameUiBridgePlugin).add_plugin(me_scene::ScenePlugin).add_plugin(AnimationPlugin2D).add_plugin(me_scene::SceneParticlePlugin2D).add_plugin(me_anim::AnimPlugin).add_plugin(audio);
     app.add_plugin(me_scene::SceneParticlePlugin3D);
     app.add_systems(me_app::Stage::First, scene_switch::frame_boundary);
     me_render::tilemap::register_tile_animation_clock(&mut app);
@@ -86,7 +108,10 @@ fn new_player_app(headless: bool) -> App {
 }
 
 fn load_app(project: &Path, scene_path: Option<&Path>, headless: bool) -> Result<App, String> {
-    let mut app = new_player_app(headless);
+    load_app_scene(new_player_app(headless), project, scene_path)
+}
+
+fn load_app_scene(mut app: App, project: &Path, scene_path: Option<&Path>) -> Result<App, String> {
     if let Some(path) = scene_path.filter(|path| !legacy_scene::is_legacy(path)) {
         let path = project.join(path);
         let scene = read_player_scene(&path)?;
@@ -122,6 +147,11 @@ fn begin_player_session(app: &mut App, project: &Path, script_entry: Option<Stri
 }
 
 fn begin_player_session_with_audio(app: &mut App, project: &Path, script_entry: Option<String>, audio_copy: Option<&Path>) -> Result<(), String> {
+    begin_player_session_with_roots(app, project, script_entry, audio_copy, project)
+}
+
+fn begin_player_session_with_roots(app: &mut App, project: &Path, script_entry: Option<String>, audio_copy: Option<&Path>, writable: &Path) -> Result<(), String> {
+    me_ui_bridge::canvas_localization::install(&mut app.world, project, Some(writable), false);
     action_input::begin(&mut app.world, project)?;
     me_render::TrailRuntime2D::begin_session(&mut app.world);
     me_render::tilemap::reset_tile_animation_clock(&mut app.world);
@@ -129,7 +159,17 @@ fn begin_player_session_with_audio(app: &mut App, project: &Path, script_entry: 
     sync_bodies_and_colliders_2d(&mut app.world);
     audio_session::begin(app, project, audio_copy)?;
     let scripts = me_script::ScriptSessionOptions::player(project, script_entry).with_adapter(me_scene::SceneScriptHost);
+    me_vfx::begin_particle_script_emit_session_2d(&mut app.world);
+    let result = initialize_player_session(app, scripts);
+    if result.is_err() { me_vfx::reset_particle_simulation_2d(&mut app.world); }
+    result
+}
+
+fn initialize_player_session(app: &mut App, scripts: me_script::ScriptSessionOptions) -> Result<(), String> {
     me_script::begin_play_session(&mut app.world, scripts).map_err(|error| error.to_string())?;
+    if app.world.remove_resource::<physics_read_2d_replay::StartupProbe>().is_some() {
+        me_scene::physics_read_2d_replay::apply_awake_request(app);
+    }
     app.world.resource_scope(|world, mut canvas: me_ecs::Mut<CanvasRuntime>| canvas.begin_play(world));
     // Commit startup script and Canvas writes to the initial physics poses.
     sync_bodies_and_colliders_2d(&mut app.world);
@@ -164,6 +204,7 @@ fn spawn_demo(app: &mut App) {
     let rot = Quat::from_rotation_y(0.55) * Quat::from_rotation_x(-0.35);
     app.world.spawn((
         Camera3D::default(),
+        me_audio::AudioListener::default(),
         LocalTransform::from_trs(eye, rot, Vec3::ONE),
         WorldTransform::IDENTITY,
     ));
@@ -286,6 +327,7 @@ impl ApplicationHandler<PlayerUserEvent> for PlayerWindowApp {
                 return;
             }
         };
+        let text = Presentation::prepare_canvas_fonts(&mut self.app, &gpu, &self.project);
         if let Err(err) = begin_player_session(&mut self.app, &self.project, self.script_entry.take()) {
             self.error = Some(err);
             event_loop.exit();
@@ -304,7 +346,7 @@ impl ApplicationHandler<PlayerUserEvent> for PlayerWindowApp {
         config.format = format;
         config.present_mode = wgpu::PresentMode::AutoVsync;
         surface.configure(&gpu.device, &config);
-        let presentation = match Presentation::new(&mut self.app, Arc::clone(&gpu), format, &self.project, self.legacy_scene.as_deref()) {
+        let presentation = match Presentation::with_canvas_fonts(&mut self.app, Arc::clone(&gpu), format, &self.project, self.legacy_scene.as_deref(), Some(text)) {
             Ok(presentation) => presentation,
             Err(err) => {
                 self.error = Some(err);
@@ -468,6 +510,24 @@ fn write_png(path: &Path, rgba: &[u8], width: u32, height: u32) -> Result<(), St
 
 fn run() -> me_project::Result<()> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
+    if let Some(result) = physics_read_2d_replay::run_if_requested(&args) {
+        return result.map_err(|error| ProjectError::new("PhysicsReadReplayFailed", error));
+    }
+    #[cfg(not(feature = "canvas-layout-replay"))]
+    if args.iter().any(|arg| arg == "--verify-canvas-layout-flush") {
+        return Err(ProjectError::new("InvalidArgument", "--verify-canvas-layout-flush requires the canvas-layout-replay feature"));
+    }
+    #[cfg(feature = "canvas-layout-replay")]
+    if let Some(path) = me_ui_bridge::canvas_layout_flush_replay::output_arg(&args) {
+        return path.map_err(str::to_owned).and_then(headless_canvas_layout_flush::run)
+            .map_err(|error| ProjectError::new("CanvasLayoutFlushVerificationFailed", error));
+    }
+    if let Some(result) = particle_script_emit_replay::run_if_requested(&args) {
+        return result.map_err(|error| ProjectError::new("ParticleScriptEmit2DVerificationFailed", error));
+    }
+    if let Some(result) = scene_switch::additive_verification::run_if_requested(&args) {
+        return result.map_err(|error| ProjectError::new("AdditiveSceneVerificationFailed", error.to_string()));
+    }
     if let Some(result) = scene_switch::run_if_requested(&args) {
         return result.map_err(|error| ProjectError::new("ProjectSceneListVerificationFailed", error.to_string()));
     }
@@ -477,8 +537,19 @@ fn run() -> me_project::Result<()> {
     if let Some(result) = sprite_swap_replay::run_if_requested(&args) {
         return result.map_err(|error| ProjectError::new("SpritePartReplayFailed", error));
     }
+    if let Some(result) = line_renderer_2d_evidence::run_if_requested(&args) {
+        return result.map_err(|error| ProjectError::new("LineRenderer2DVerificationFailed", error));
+    }
     if let Some(result) = trail_evidence::run_if_requested(&args) {
         return result.map_err(|error| ProjectError::new("TrailRenderer2DVerificationFailed", error));
+    }
+    if args.iter().any(|arg| arg == "--verify-canvas-raycast-all") {
+        me_ui_bridge::verify_canvas_raycast_all(1, canvas::layout_canvas, |_, _, _, _| {});
+        println!("Native Player CRA-01..10 passed");
+        return Ok(());
+    }
+    if let Some(result) = headless_canvas_pixel_snap::run_if_requested(&args) {
+        return result.map_err(|error| ProjectError::new("CanvasPixelSnapVerificationFailed", error));
     }
     if let Some(result) = headless_canvas_alpha_hit::run_if_requested(&args) {
         return result.map_err(|error| ProjectError::new("CanvasImageAlphaVerificationFailed", error));
@@ -509,14 +580,39 @@ fn run() -> me_project::Result<()> {
     if let Some(result) = area_force_2d_replay::run_if_requested(&args) {
         return result.map_err(|error| ProjectError::new("AreaForce2DVerificationFailed", error));
     }
+    if let Some(result) = relative_joint_2d_replay::run_if_requested(&args) {
+        return result.map_err(|error| ProjectError::new("RelativeJoint2DVerificationFailed", error));
+    }
+    if let Some(result) = surface_effector_2d_replay::run_if_requested(&args) {
+        return result.map_err(|error| ProjectError::new("SurfaceEffector2DVerificationFailed", error));
+    }
+    if let Some(result) = constant_force_2d_replay::run_if_requested(&args) {
+        return result.map_err(|error| ProjectError::new("ConstantForce2DVerificationFailed", error));
+    }
     if let Some(result) = me_scene::box_cast_2d_probe::run_if_requested(&args, box_cast_2d_replay::run) {
         return result.map_err(|error| ProjectError::new("BoxCast2DVerificationFailed", error));
+    }
+    use me_scene::capsule_overlap_2d_probe as overlap;
+    if let Some(result) = overlap::run_if_requested(&args, |project, output| capsule_cast_2d_replay::run_fixture(project, output, overlap::SCENE, overlap::LAST_STEP, overlap::Report::collect)) {
+        return result.map_err(|error| ProjectError::new("CapsuleOverlap2DVerificationFailed", error));
+    }
+    if let Some(result) = me_scene::capsule_cast_2d_probe::run_if_requested(&args, capsule_cast_2d_replay::run) {
+        return result.map_err(|error| ProjectError::new("CapsuleCast2DVerificationFailed", error));
+    }
+    if let Some(result) = me_scene::overlap_point_2d_probe::run_if_requested(&args, "cooked-player", overlap_point_2d_replay::run) {
+        return result.map_err(|error| ProjectError::new("OverlapPoint2DVerificationFailed", error));
+    }
+    if let Some(result) = me_scene::collider_distance_2d_probe::run_if_requested(&args, "cooked-player", collider_distance_2d_replay::run) {
+        return result.map_err(|error| ProjectError::new("ColliderDistance2DVerificationFailed", error));
     }
     if let Some(result) = particle_noise_replay::run_if_requested(&args) {
         return result.map_err(|error| ProjectError::new("ParticleNoiseVerificationFailed", error));
     }
     if let Some(result) = polygon_collider_replay::run_if_requested(&args) {
         return result.map_err(|error| ProjectError::new("PolygonColliderVerificationFailed", error));
+    }
+    if let Some(result) = edge_collider_replay::run_if_requested(&args) {
+        return result.map_err(|error| ProjectError::new("EdgeColliderVerificationFailed", error));
     }
     if let Some(result) = sprite_mask_evidence::run_if_requested(&args) {
         return result.map_err(|error| ProjectError::new("SpriteMaskEvidenceFailed", error));
@@ -533,61 +629,14 @@ fn run() -> me_project::Result<()> {
     }
     me_base::init_telemetry(false);
     let mut reporter = StartupReporter::new(options.hub_result.clone(), Role::Player, &options.project, options.scene.as_deref())?;
-    let prepared = (|| {
-        let project = options.project.canonicalize().map_err(|err| ProjectError::at("ProjectMissing", &options.project, err))?;
-        if !project.is_dir() {
-            return Err(ProjectError::at("ProjectUnreadable", &project, "expected a directory"));
-        }
-        let manifest = std::fs::symlink_metadata(project.join(me_project::PROJECT_FILE));
-        let cooked_physics_report = options.cooked_physics_report_flag();
-        let (scene, script_entry, runtime) = if cooked_physics_report.is_some() || reporter.requested() || !matches!(manifest, Err(err) if err.kind() == std::io::ErrorKind::NotFound) {
-            let project = Project::open(&project)?;
-            let built = me_project::RuntimeSceneCatalog::from_build(&project)?;
-            let bundled = if options.scene.is_none() { built.as_ref().map(|catalog| catalog.startup().map(|entry| Path::new(entry.load_path()))).transpose()? } else { None };
-            let selected = options.scene.as_deref().or(bundled);
-            // Project::scene validates path containment for both scene formats. Its legacy format is currently marked Editor-only.
-            let legacy_start = selected.is_none() && project.manifest.scenes.is_none() && legacy_scene::is_legacy(Path::new(&project.manifest.startup_scene));
-            let role = if legacy_start || selected.is_some_and(legacy_scene::is_legacy) { Role::Editor } else { Role::Player };
-            let scene = if options.audio_capture.is_some() { audio_capture::resolve_scene(&project, selected)? }
-                else { project.scene(selected, role, false)? };
-            if let Some(flag) = cooked_physics_report && !scene.relative.file_name().is_some_and(|name| name.to_string_lossy().ends_with(".mscene.bin")) {
-                return Err(ProjectError::at("CookedSceneRequired", &scene.absolute, format!("{flag} uses a cooked .mscene.bin startup scene")));
-            }
-            reporter.resolved(&project, &scene)?;
-            let catalog = match built { Some(catalog) => catalog, None => project.scene_list()?.catalog };
-            let relative = scene.relative.to_string_lossy().replace('\\', "/");
-            let active = catalog.active_entry(&relative).map_or_else(|| relative.clone(), |entry| entry.path.clone());
-            (Some(scene.absolute), Some(project.manifest.script_entry), Some((catalog, active)))
-        } else {
-            let scene = options.scene.clone().or_else(|| {
-                let default = PathBuf::from("scenes/Main.mscene.ron");
-                ((options.nographics || options.audio_report.is_some() || options.audio_capture.is_some()) && project.join(&default).is_file()).then_some(default)
-            });
-            (scene, me_project::conventional_script_entry(&project), None)
-        };
-        if options.audio_capture.is_some() && scene.as_deref().is_none_or(legacy_scene::is_legacy) {
-            return Err(ProjectError::new("AudioCaptureSceneRequired", "audio capture requires a startup .mscene.ron or .mscene.bin scene"));
-        }
-        reporter.acquire_project_activity(&project)?;
-        let mut app = load_app(&project, scene.as_deref(), options.is_headless()).map_err(|err| ProjectError::new("SceneCorruptOrUnsupported", err))?;
-        let overrides = options.input_overrides.clone().unwrap_or_else(|| {
-            let directory = if local_project { &project } else { executable_dir.as_ref().unwrap_or(&project) };
-            directory.join(me_platform::action_model::INPUT_OVERRIDES_PATH)
-        });
-        app.world.insert_resource(action_input::OverridePath(overrides));
-        if let Some((catalog, path)) = runtime {
-            let scripts = me_script::ScriptSessionOptions::player(&project, script_entry.clone()).with_adapter(me_scene::SceneScriptHost);
-            me_scene::scene_switch::begin(&mut app.world, catalog, &path, scripts, 0);
-        }
-        let legacy = scene.as_deref().filter(|path| legacy_scene::is_legacy(path)).map(|path| project.join(path));
-        Ok((app, project, scene, legacy, script_entry))
-    })();
-    let (mut app, project, scene, legacy, script_entry) = match prepared {
+    let overrides_dir = executable_dir.as_deref().filter(|_| !local_project);
+    let PlayerStartup { mut app, project, scene, legacy, script_entry } = match prepare_player_startup(&options, &mut reporter, overrides_dir, options.is_headless()) {
         Ok(prepared) => prepared,
         Err(err) => return publish_failure(&mut reporter, err),
     };
     if let Some(output) = &options.audio_capture {
-        let result = audio_capture::run(&mut app, &project, script_entry, output, options.frames);
+        let trace = options.audio_capture_actions.as_deref().zip(options.audio_capture_report.as_deref());
+        let result = audio_capture::run(&mut app, &project, script_entry, output, options.frames, trace);
         end_player_session(&mut app);
         return match result {
             Ok(()) => reporter.ready(),
@@ -642,8 +691,66 @@ fn run() -> me_project::Result<()> {
     }
 }
 
+struct PlayerStartup {
+    app: App,
+    project: PathBuf,
+    scene: Option<PathBuf>,
+    legacy: Option<PathBuf>,
+    script_entry: Option<String>,
+}
+
+fn prepare_player_startup(options: &Options, reporter: &mut StartupReporter, overrides_dir: Option<&Path>, headless: bool) -> me_project::Result<PlayerStartup> {
+    let project = options.project.canonicalize().map_err(|err| ProjectError::at("ProjectMissing", &options.project, err))?;
+    if !project.is_dir() {
+        return Err(ProjectError::at("ProjectUnreadable", &project, "expected a directory"));
+    }
+    let manifest = std::fs::symlink_metadata(project.join(me_project::PROJECT_FILE));
+    let cooked_physics_report = options.cooked_physics_report_flag();
+    let (scene, script_entry, runtime) = if cooked_physics_report.is_some() || reporter.requested() || !matches!(manifest, Err(err) if err.kind() == std::io::ErrorKind::NotFound) {
+        let project = Project::open(&project)?;
+        let built = me_project::RuntimeSceneCatalog::from_build(&project)?;
+        let bundled = if options.scene.is_none() { built.as_ref().map(|catalog| catalog.startup().map(|entry| Path::new(entry.load_path()))).transpose()? } else { None };
+        let selected = options.scene.as_deref().or(bundled);
+        // Project::scene validates path containment for both scene formats. Its legacy format is currently marked Editor-only.
+        let legacy_start = selected.is_none() && project.manifest.scenes.is_none() && legacy_scene::is_legacy(Path::new(&project.manifest.startup_scene));
+        let role = if legacy_start || selected.is_some_and(legacy_scene::is_legacy) { Role::Editor } else { Role::Player };
+        let scene = if options.audio_capture.is_some() { audio_capture::resolve_scene(&project, selected)? }
+            else { project.scene(selected, role, false)? };
+        if let Some(flag) = cooked_physics_report && !scene.relative.file_name().is_some_and(|name| name.to_string_lossy().ends_with(".mscene.bin")) {
+            return Err(ProjectError::at("CookedSceneRequired", &scene.absolute, format!("{flag} uses a cooked .mscene.bin startup scene")));
+        }
+        reporter.resolved(&project, &scene)?;
+        let catalog = match built { Some(catalog) => catalog, None => project.scene_list()?.catalog };
+        let relative = scene.relative.to_string_lossy().replace('\\', "/");
+        let active = catalog.active_entry(&relative).map_or_else(|| relative.clone(), |entry| entry.path.clone());
+        (Some(scene.absolute), Some(project.manifest.script_entry), Some((catalog, active)))
+    } else {
+        let scene = options.scene.clone().or_else(|| {
+            let default = PathBuf::from("scenes/Main.mscene.ron");
+            ((options.nographics || options.audio_report.is_some() || options.audio_capture.is_some()) && project.join(&default).is_file()).then_some(default)
+        });
+        (scene, me_project::conventional_script_entry(&project), None)
+    };
+    if options.audio_capture.is_some() && scene.as_deref().is_none_or(legacy_scene::is_legacy) {
+        return Err(ProjectError::new("AudioCaptureSceneRequired", "audio capture requires a startup .mscene.ron or .mscene.bin scene"));
+    }
+    reporter.acquire_project_activity(&project)?;
+    let app = if options.audio_capture.is_some() { load_app_scene(new_player_app_with_audio(audio_capture::CaptureAudioPlugin), &project, scene.as_deref()) }
+        else { load_app(&project, scene.as_deref(), headless) };
+    let mut app = app.map_err(|err| ProjectError::new("SceneCorruptOrUnsupported", err))?;
+    let overrides = options.input_overrides.clone().unwrap_or_else(|| overrides_dir.unwrap_or(&project).join(me_platform::action_model::INPUT_OVERRIDES_PATH));
+    app.world.insert_resource(action_input::OverridePath(overrides));
+    if let Some((catalog, path)) = runtime {
+        let scripts = me_script::ScriptSessionOptions::player(&project, script_entry.clone()).with_adapter(me_scene::SceneScriptHost);
+        me_scene::scene_switch::begin(&mut app.world, catalog, &path, scripts, 0);
+    }
+    let legacy = scene.as_deref().filter(|path| legacy_scene::is_legacy(path)).map(|path| project.join(path));
+    Ok(PlayerStartup { app, project, scene, legacy, script_entry })
+}
+
 fn end_player_session(app: &mut App) {
-    me_scene::scene_switch::stop_requests(&mut app.world);
+    me_vfx::reset_particle_simulation_2d(&mut app.world);
+    me_scene::scene_switch::unload_additive_for_stop(&mut app.world);
     me_render::TrailRuntime2D::end_session(&mut app.world);
     me_vfx::reset_particle_simulation_3d(&mut app.world);
     me_scene::animation_2d::AnimationRuntime2D::report_event_summary(&app.world);

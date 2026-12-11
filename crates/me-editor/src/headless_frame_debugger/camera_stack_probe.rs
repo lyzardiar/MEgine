@@ -6,6 +6,7 @@ mod frame_events;
 mod rect_mask_softness;
 mod text_links;
 mod text_overflow;
+mod image_gradient;
 
 use super::{Editor, Result, require, write_ron};
 use crate::{game_input::{GameViewportMetrics, GameWheelTrace, game_viewport_metrics}, keyboard::EditorKeyInput};
@@ -19,6 +20,7 @@ use std::{fs, path::Path};
 use winit::{dpi::PhysicalPosition, event::MouseScrollDelta, keyboard::KeyCode as NativeKey};
 
 pub(super) fn run_if_requested(args: &[String]) -> Option<Result> {
+    if let Some(result) = image_gradient::run_if_requested(args) { return Some(result); }
     if let Some(result) = frame_events::run_if_requested(args) { return Some(result); }
     if let Some(result) = rect_mask_softness::run_if_requested(args) { return Some(result); }
     if let Some(result) = aspect_ratio::run_if_requested(args) { return Some(result); }
@@ -181,7 +183,7 @@ fn replay_inputs(editor: &mut Editor, slot: &mut UiRect, tree: &mut UiTree, even
     Ok(GameInputReport { wheels, pointers, clicks })
 }
 
-fn game_slot(editor: &mut Editor, [width, height]: [u32; 2]) -> (UiRect, UiTree) {
+pub(super) fn game_slot(editor: &mut Editor, [width, height]: [u32; 2]) -> (UiRect, UiTree) {
     let slot = UiRect { x: 0.0, y: 0.0, width: width as f32, height: height as f32 };
     let mut tree = UiTree::new();
     let root = tree.spawn("game_view", WidgetKind::ViewportSlot { view_id: 2, title: "Game".into() },

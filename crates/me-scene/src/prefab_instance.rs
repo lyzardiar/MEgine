@@ -97,6 +97,7 @@ pub fn capture_nested_prefab_subtree(world: &mut World, root: Entity) -> Result<
 }
 
 fn capture_subtree(world: &mut World, root: Entity, preserve_links: bool) -> Result<PrefabSubtree, SceneFormatError> {
+    if world.get::<crate::TransientSceneEntity>(root).is_some() { return Err(invalid("transient subtree root")); }
     let subtree = capture_scene_subtree(world, root).ok_or_else(|| invalid("missing subtree root"))?;
     let owners: Vec<_> = subtree.source_entities().collect();
     let ids: HashSet<_> = owners.iter().filter_map(|&entity| scene_record_id(world, entity)).collect();
@@ -120,7 +121,7 @@ fn capture_subtree(world: &mut World, root: Entity, preserve_links: bool) -> Res
                 return Some((id, missing));
             }
             if !missing && ids.contains(&id) { return Some((id, false)); }
-            if matches!(key, "ui_scrollbar.handle_rect" | "ui_scrollbar.scroll_rect" | crate::format::lod_group::LEVELS | crate::format::composite_2d::GROUP_FIELD) {
+            if matches!(key, "ui_scrollbar.handle_rect" | "ui_scrollbar.scroll_rect" | "ui_virtual_list.scroll_rect" | "ui_virtual_list.row_template" | "sprite_ik_2d.solvers" | crate::format::lod_group::LEVELS | crate::format::composite_2d::GROUP_FIELD) {
                 if !missing { overrides.insert(key.to_owned()); }
                 return Some((id, true));
             }

@@ -17,6 +17,9 @@ EVENTS = {
     18: [('Jump', 'Started'), ('Jump', 'Released')],
 }
 HELD = {1: 'Jump', 2: 'Jump', 4: 'SpecialInteract', 5: 'SpecialInteract', 9: 'MoveRight', 12: 'Jump'}
+FAILURE = re.compile(r'\b(?:FAIL|FAILED|ERROR)\b', re.IGNORECASE)
+FONT_WARNING = re.compile(r"\S+\s+WARN fontdb: Failed to load a font face \d+ from '.+' cause malformed font\.")
+LOADER_WARNING = 'windows_read_data_files_in_registry: Registry lookup failed to get layer manifest files.'
 
 def verify_truth(path):
     source = path.read_text(encoding='utf-8')
@@ -33,11 +36,15 @@ def verify_truth(path):
         if 'input: "[' not in line:
             raise ValueError(f'F{index:02}: missing input')
 
+def receipt_failed(lines):
+    return any(FAILURE.search(line) and not FONT_WARNING.fullmatch(line) and line.strip() != LOADER_WARNING for line in lines)
+
+
 def verify_receipt(path):
     source = path.read_text(encoding='utf-8')
     ids = re.findall(r'^Canvas checkpoint (F\d\d) PASS\s*$', source, re.MULTILINE)
     expected = [f'F{i:02}' for i in range(1, 19)]
-    if ids != expected or re.search(r'\b(?:FAIL|FAILED|ERROR)\b', source, re.IGNORECASE):
+    if ids != expected or receipt_failed(source.splitlines()):
         raise ValueError(f'{path}: missing, out-of-order, duplicate or failed checkpoint receipt')
 
 def main():

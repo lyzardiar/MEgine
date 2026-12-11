@@ -60,7 +60,7 @@ pub enum TextAlignV {
     Bottom,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CanvasTextLayout {
     pub line_height_scale: f32,
     pub vertical: TextAlignV,
@@ -141,6 +141,8 @@ pub struct TextEngine {
     legacy_canvas_raster: RasterCache,
     canvas_raster: RasterCache,
     layout_cache: HashMap<LayoutKey, Arc<CachedLayout>>,
+    canvas_cache_hits: u64,
+    canvas_shapes: u64,
     visible_canvas_cache: overflow::VisibleCanvasCache,
 }
 
@@ -193,6 +195,8 @@ impl TextEngine {
             legacy_canvas_raster: RasterCache::new(),
             canvas_raster: RasterCache::new(),
             layout_cache: HashMap::new(),
+            canvas_cache_hits: 0,
+            canvas_shapes: 0,
             visible_canvas_cache: Default::default(),
         }
     }
@@ -342,10 +346,12 @@ impl TextEngine {
             inline: Vec::new(),
         };
         if let Some(hit) = self.layout_cache.get(&key) {
+            self.canvas_cache_hits += u64::from(canvas);
             return hit.clone();
         }
         self.make_layout_cache_room(canvas);
 
+        self.canvas_shapes += u64::from(canvas);
         let mut layout = self.shape_raw(text, font_size, font, max_w, max_h, mode);
         if mode == LayoutMode::Ellipsis && layout.runs.first().is_some_and(|r| r.line_w > max_w) {
             // Binary-search the longest prefix that fits together with a trailing ellipsis.

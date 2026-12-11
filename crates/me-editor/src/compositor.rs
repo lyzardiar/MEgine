@@ -20,7 +20,8 @@ mod frame_debugger_view;
 mod frame_debugger_capture;
 #[cfg(test)]
 mod particles_3d_tests;
-use frame_debugger_view::{DebugBlit, DebugBlitters, viewport_overlay};
+use frame_debugger_view::{DebugBlit, DebugBlitters};
+pub(crate) use frame_debugger_view::viewport_overlay;
 
 pub struct ViewportRenderTarget {
     pub view_id: u32,
@@ -164,6 +165,8 @@ impl EditorCompositor {
         self.prepare_virtual_camera_preview(app, state, paint);
         state.sync_lod_scene_preview(app);
         if state.sync_skinning_3d(app, Some(&mut self.scene_renderer)) { app.tick_edit_only(); }
+        if !state.is_playing { me_scene::refresh_navmesh_editor_3d(&mut app.world, &state.project_root, |id| self.scene_renderer.cpu_mesh(id)); }
+        crate::nav_actions::refresh_estimates(app, state, &self.scene_renderer);
         if paint.viewports.iter().any(|slot| slot.view_id == 1) { crate::mesh_inspector::sync_selected_glb_preview(state, &mut self.scene_renderer); }
         self.scene_lighting_preview = crate::lighting_2d_panel::preview(state);
         let masks = crate::canvas_preview::SpriteMaskAuthoringSamples::references(app, state);
@@ -483,6 +486,16 @@ impl EditorCompositor {
         let mut drawn_thumbnails = std::collections::HashSet::new();
         let mut repeats = 0;
         for slot in paint.viewports.iter().filter(|slot| slot.view_id < crate::timeline_2d_panel::PICKER_THUMBNAIL) {
+            if slot.view_id == me_ui_bridge::render_texture::RT_PREVIEW_VIEW_ID {
+                if let Some(view) = self.canvas.render_texture_preview.and_then(|guid| self.scene_renderer.render_texture_view(guid))
+                    && let Some((_, blitter)) = self.blitters.iter().find(|(id, _)| *id == slot.view_id) {
+                    let dst = slot.rect;
+                    blitter.blit(&self.gpu, &mut enc, &view, swapchain_view, BlitParams {
+                        dst_size: swapchain_size, rect_px: [dst.x, dst.y, dst.width, dst.height], corner_radius: 0.0,
+                    });
+                }
+                continue;
+            }
             if let Some(debug) = &debug && (slot.view_id == PREVIEW_VIEW_ID || debug.target == slot.view_id)
                 && let Some(blitters) = &self.frame_debug_blitters {
                 if !paint.floating_viewports.contains(&slot.view_id) { debug.blit(blitters, &self.gpu, &mut enc, slot, swapchain_view, swapchain_size); }
@@ -582,7 +595,7 @@ impl EditorCompositor {
         if !paint.popup_text_quads.is_empty() {
             self.popup_text_renderer.render(&self.gpu, &mut enc, swapchain_view, swapchain_size, &self.glyph_atlas, &paint.popup_text_quads);
         }
-        self.gpu.queue.submit(Some(enc.finish()));
+        me_gpu::submit_render_commands(&self.gpu.queue, Some(enc.finish()));
         game_stats
     }
 }
