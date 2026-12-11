@@ -339,7 +339,6 @@ impl NativeEditorRunner {
             _ => return None,
         })
     }
-
     fn apply_window_action(&mut self, event_loop: &ActiveEventLoop) {
         let Some(action) = self.editor_state.window_action.take() else { return };
         let Some(w) = &self.window else { return };
@@ -416,13 +415,10 @@ impl ApplicationHandler<EditorUserEvent> for NativeEditorRunner {
         self.config = Some(config);
         self.compositor = Some(compositor);
     }
-
     fn suspended(&mut self, event_loop: &ActiveEventLoop) {
         self.handle_window_event(event_loop, WindowEvent::Focused(false));
     }
-
     fn exiting(&mut self, _: &ActiveEventLoop) { if self.editor_state.game_input.captured { self.editor_state.game_window_focus(&mut self.app, false); } }
-
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
         #[cfg(windows)]
         if let (Some(reader), Some(window)) = (&mut self.screen_reader, &self.window) { reader.process_event(window, &event); }
@@ -432,7 +428,6 @@ impl ApplicationHandler<EditorUserEvent> for NativeEditorRunner {
             reader.refresh_gate(window, &self.editor_state, &self.app, self.last_tree.as_ref());
         }
     }
-
     #[cfg(windows)]
     fn user_event(&mut self, _: &ActiveEventLoop, event: EditorUserEvent) {
         use screen_reader::windows::Event;
