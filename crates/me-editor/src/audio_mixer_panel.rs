@@ -30,6 +30,15 @@ pub(super) fn row(tree: &mut UiTree, parent: UiNodeId, id: &str, gap: f32) -> Ui
     node
 }
 
+pub(super) fn parameter_slider(tree: &mut UiTree, parent: UiNodeId, id: &str, width: f32, height: f32, fraction: f32, enabled: bool) {
+    let bar = tree.spawn(id, if enabled { WidgetKind::Button { label: String::new(), hovered: false, pressed: false } } else { WidgetKind::Panel }, UiStyle {
+        width: Some(width), height: Some(height), flex_shrink: 0.0, fill_color: pk::ZEBRA, ..Default::default()
+    });
+    ui::thin(tree, bar, format!("{id}::Track"), 0.0, (height - 4.0) * 0.5, width, 4.0, pk::INPUT_BORDER);
+    ui::thin(tree, bar, format!("{id}::Thumb"), fraction.clamp(0.0, 1.0) * (width - 4.0).max(0.0), (height - 12.0) * 0.5, 4.0, 12.0, if enabled { pk::PINK } else { pk::DIM });
+    tree.add_child(parent, bar);
+}
+
 pub(crate) fn leave_dialog(tree: &mut UiTree, parent: UiNodeId, state: &EditorState, width: f32) {
     let body = ui::column(tree, "MixerLeaveBody", width, 16.0);
     tree.add_child(parent, body);
@@ -119,6 +128,7 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, width: f3
     if let Some(group) = mix.group(mix.group) {
         let (readout, muted) = crate::inspector_audio_routing::path_readout(mix, app, group.id, state.is_playing);
         ui::wrapped_text(tree, path_parent, "MixerPathPreview", &readout, path_width, if muted { pk::WARN } else { pk::INFO });
+        crate::audio_mixer_low_pass::build(tree, app, state, path_parent, path_width, width < 284.0, group);
         crate::audio_mixer_reverb::build(tree, app, state, path_parent, path_width, width < 284.0, group);
     }
     let bottom = row(tree, body, "MixerBottom", 8.0);

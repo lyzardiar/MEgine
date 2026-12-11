@@ -5,6 +5,7 @@ use me_app::App;
 use me_audio::{AudioClipRef, AudioEngine, MixerCurve, MixerGroupRef, VoiceParams};
 use me_project::audio_mixer::{MixerGroupId, SceneLoadMixerPolicy};
 use winit::keyboard::KeyCode;
+use crate::{audio_mixer_low_pass as low_pass, audio_mixer_reverb as reverb};
 
 pub(crate) fn leave_command(name: &str, state: &mut EditorState, app: &mut App) -> bool {
     if state.active_modal != ActiveModal::AudioMixerLeave { return false; }
@@ -54,18 +55,36 @@ pub(crate) fn reveal_focus(tree: &me_ui::UiTree, state: &mut EditorState) -> boo
     true
 }
 
+pub(super) fn pointer_target(tree: &me_ui::UiTree, state: &mut EditorState, [x, y]: [f32; 2]) -> String {
+    let target = crate::controls_ctx::hover_name(tree, x, y);
+    if state.mixer.focus.as_deref() != Some(target.as_str()) { state.mixer.clear_insert_drafts(); }
+    target
+}
+
+pub(super) fn mode_changed(state: &mut EditorState, playing: bool) {
+    let mix = &mut state.mixer;
+    mix.clear_insert_drafts();
+    if mix.focus.as_deref().is_some_and(|id| id.starts_with("MixerReverb")
+        || id.starts_with("MixerLowPass") && (!mix.writable() || playing && matches!(id, low_pass::ADD | low_pass::REMOVE))) {
+        mix.focus_group();
+    }
+}
+
 pub(crate) fn command(name: &str, state: &mut EditorState, app: &mut App) -> bool {
     if crate::inspector_audio_routing::command(name, state, app) { return true; }
     match name {
-        "Win_AudioMixer" | "OpenMixerPanelBtn" => { actions::open(state); return true; }
-        "SettingsCat_AudioMixer" => { state.settings_category = SettingsCategory::AudioMixer; state.focus_panel = FocusPanel::AudioMixer; return true; }
+        "Win_AudioMixer" | "OpenMixerPanelBtn" => { state.mixer.clear_insert_drafts(); actions::open(state); return true; }
+        "SettingsCat_AudioMixer" => { state.mixer.clear_insert_drafts(); state.settings_category = SettingsCategory::AudioMixer; state.focus_panel = FocusPanel::AudioMixer; return true; }
         _ => {}
     }
     if !is_control(name) { return false; }
     state.focus_panel = FocusPanel::AudioMixer;
-    if crate::audio_mixer_reverb::command(name, state, app) { return true; }
-    state.mixer.reverb_input.clear_draft();
-    state.mixer.focus = Some(name.into());
+    let author_action = matches!(name, "MixerUndo" | "MixerRedo" | "Btn_SaveAudioMixer" | "Btn_CreateAudioMixer");
+    if state.is_playing && author_action { return true; }
+    state.mixer.clear_insert_drafts();
+    if low_pass::command(name, state, app) || reverb::command(name, state, app) { return true; }
+    low_pass::finish_drag(&mut state.mixer, app, false);
+    if state.mixer.writable() || !author_action { state.mixer.focus = Some(name.into()); }
     let result = apply(name, state, app);
     state.mixer.notice = result.err();
     true
@@ -180,8 +199,16 @@ fn apply(name: &str, state: &mut EditorState, app: &mut App) -> Result<(), Strin
     }
     if playing { return Ok(()); }
     match name {
-        "MixerReload" => { *mix = actions::MixerEditor::load(&state.project_root); return mix.sync(app); }
-        "MixerRecover" => { mix.recover(&state.project_root)?; return mix.sync(app); }
+        "MixerReload" | "MixerRecover" => {
+            let group = mix.group;
+            let layout = mix.focus_order.borrow().clone();
+            if name == "MixerReload" { *mix = actions::MixerEditor::load(&state.project_root); }
+            else { mix.recover(&state.project_root)?; }
+            if mix.group(group).is_some() { mix.group = group; }
+            mix.focus_order.replace(layout);
+            mix.focus_group();
+            return mix.sync(app);
+        }
         "Btn_CreateAudioMixer" | "Btn_SaveAudioMixer" => { return mix.save(&state.project_root); }
         _ => {}
     }
@@ -228,7 +255,7 @@ fn apply(name: &str, state: &mut EditorState, app: &mut App) -> Result<(), Strin
         }
     };
     if changed { mix.sync(app)?; }
-    if matches!(name, "MixerUndo" | "MixerRedo") { crate::audio_mixer_reverb::focus_group(state); }
+    if matches!(name, "MixerUndo" | "MixerRedo") { mix.focus_group(); }
     Ok(())
 }
 
@@ -239,7 +266,7 @@ fn toggle_menu(menu: &mut Option<String>, value: &str) {
 pub(crate) fn start_fader(name: &str, state: &mut EditorState, app: &App) -> bool {
     let Some(id) = name.strip_prefix("MixerFader_").and_then(group_id) else { return false; };
     state.focus_panel = FocusPanel::AudioMixer;
-    state.mixer.reverb_input.clear_draft();
+    state.mixer.clear_insert_drafts();
     state.mixer.focus = Some(name.into());
     state.mixer.begin_drag(id, app, state.is_playing);
     true
@@ -256,11 +283,17 @@ pub(crate) fn slider_fraction(name: &str, rect: me_ui::UiRect, [x, y]: [f32; 2])
     else { ((x - rect.x) / rect.width.max(1.0)).clamp(0.0, 1.0) }
 }
 
+pub(super) fn is_mixer_slider(name: &str) -> bool { name == low_pass::SLIDER || reverb::is_slider(name) || name.starts_with("MixerFader_") }
+
+pub(super) fn set_slider(name: &str, fraction: f32, state: &mut EditorState, app: &mut App) -> bool {
+    low_pass::set_slider(name, fraction, state, app) || reverb::set_slider(name, fraction, state, app) || set_fader(name, fraction, state, app)
+}
+
 impl crate::controls::EditorInputController {
     pub(crate) fn begin_mixer_fader(&mut self, name: &str, rect: me_ui::UiRect, state: &mut EditorState, app: &mut App) -> bool {
-        if !crate::audio_mixer_reverb::start_drag(name, state, app) && !start_fader(name, state, app) { return false; }
+        if !low_pass::start_drag(name, state, app) && !reverb::start_drag(name, state, app) && !start_fader(name, state, app) { return false; }
         let fraction = slider_fraction(name, rect, self.cursor_px);
-        if !crate::audio_mixer_reverb::set_slider(name, fraction, state, app) { set_fader(name, fraction, state, app); }
+        set_slider(name, fraction, state, app);
         self.active_drag = Some(crate::controls::ActiveDrag::Slider { id: name.into(), rect });
         true
     }
@@ -282,7 +315,7 @@ pub(crate) fn key(input: EditorKeyInput<'_>, ctrl: bool, shift: bool, state: &mu
         if !input.repeat { command(name, state, app); }
         return true;
     }
-    if crate::audio_mixer_reverb::key(&input, state, app) { return true; }
+    if low_pass::key(&input, state, app) || reverb::key(&input, state, app) { return true; }
     if let Some((_, draft)) = &mut state.mixer.draft {
         match input.code {
             Some(KeyCode::Escape) => state.mixer.draft = None,
@@ -325,7 +358,7 @@ pub(crate) fn key(input: EditorKeyInput<'_>, ctrl: bool, shift: bool, state: &mu
             state.mixer.set_value(id, Some((volume + delta).clamp(0.0, 2.0)), None, app, state.is_playing);
             true
         }
-        Some(KeyCode::Space | KeyCode::Enter) if !shift => {
+        Some(KeyCode::Space | KeyCode::Enter | KeyCode::NumpadEnter) if !shift => {
             if let Some(name) = state.mixer.focus.clone() { command(&name, state, app); }
             true
         }

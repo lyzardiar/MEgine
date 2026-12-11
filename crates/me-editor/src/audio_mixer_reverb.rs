@@ -1,10 +1,11 @@
 //! Mixer reverb controls and their authoring gestures.
 
 use crate::{audio_mixer_actions::MixerEditor, audio_mixer_panel::{button, row}, keyboard::EditorKeyInput, state::{EditorState, FocusPanel, audio::importer_ui as ui}, theme_ext::pk};
+use crate::audio_mixer_number::Draft;
 use me_app::App;
 use me_audio::AudioEngine;
 use me_project::audio_mixer::{AudioMixerAsset, MixerGroupDef, MixerGroupId, MixerReverbDef};
-use me_ui::{UiNodeId, UiStyle, UiTree, WidgetKind};
+use me_ui::{UiNodeId, UiTree};
 use winit::keyboard::KeyCode;
 
 const ADD: &str = "MixerReverbAdd";
@@ -33,20 +34,13 @@ impl Field {
     }
 }
 
-struct Draft { field: Field, text: String, cursor: usize, select_all: bool, invalid: bool }
 struct Drag { group: MixerGroupId, field: Field, value: MixerReverbDef, asset: Option<AudioMixerAsset> }
 
 #[derive(Default)]
-pub(crate) struct Input { draft: Option<Draft>, drag: Option<Drag> }
+pub(crate) struct Input { draft: Option<(Field, Draft)>, drag: Option<Drag> }
 
 impl Input {
     pub fn clear_draft(&mut self) { self.draft = None; }
-}
-
-pub(super) fn pointer_target(tree: &UiTree, state: &mut EditorState, [x, y]: [f32; 2]) -> String {
-    let target = crate::controls_ctx::hover_name(tree, x, y);
-    if state.mixer.focus.as_deref() != Some(target.as_str()) { state.mixer.reverb_input.clear_draft(); }
-    target
 }
 
 fn current(mix: &MixerEditor, app: &App, playing: bool, group: MixerGroupId) -> Option<MixerReverbDef> {
@@ -72,22 +66,6 @@ fn set(mix: &mut MixerEditor, app: &mut App, playing: bool, group: MixerGroupId,
     Ok(())
 }
 
-fn focus(mix: &mut MixerEditor, id: &str) {
-    mix.focus = Some(id.into());
-    mix.reveal_focus = true;
-}
-
-pub(super) fn focus_group(state: &mut EditorState) {
-    let selection = if state.mixer.focus_order.borrow().iter().any(|id| id.starts_with("MixerSelectGroup_")) { "MixerSelectGroup_" } else { "MixerStripSelect_" };
-    let id = format!("{selection}{}", state.mixer.group.0);
-    focus(&mut state.mixer, &id);
-}
-
-pub(super) fn mode_changed(state: &mut EditorState) {
-    state.mixer.reverb_input.clear_draft();
-    if state.mixer.focus.as_deref().is_some_and(|id| id.starts_with("MixerReverb")) { focus_group(state); }
-}
-
 pub(super) fn command(name: &str, state: &mut EditorState, app: &mut App) -> bool {
     if !name.starts_with("MixerReverb") { return false; }
     let mix = &mut state.mixer;
@@ -99,8 +77,8 @@ pub(super) fn command(name: &str, state: &mut EditorState, app: &mut App) -> boo
     if let Some(field) = Field::ALL.into_iter().find(|field| field.id() == name) {
         if let Some(value) = value {
             let text = field.display(value);
-            mix.reverb_input.draft = Some(Draft { field, cursor: text.len(), text, select_all: true, invalid: false });
-            focus(mix, name);
+            mix.reverb_input.draft = Some((field, Draft::new(text, true)));
+            mix.focus_control(name);
         }
         return true;
     }
@@ -109,11 +87,11 @@ pub(super) fn command(name: &str, state: &mut EditorState, app: &mut App) -> boo
         (ADD, None) | (REMOVE, Some(_)) if !playing => mix.edit(|asset| {
             if let Some(item) = asset.groups.iter_mut().find(|item| item.id == group) { item.reverb = (name == ADD).then(MixerReverbDef::default); }
         }).and_then(|changed| {
-            if changed { mix.sync(app)?; focus(mix, if name == ADD { BYPASS } else { ADD }); }
+            if changed { mix.sync(app)?; mix.focus_control(if name == ADD { BYPASS } else { ADD }); }
             Ok(())
         }),
         (BYPASS, Some(mut value)) => {
-            focus(mix, BYPASS);
+            mix.focus_control(BYPASS);
             value.bypass = !value.bypass;
             set(mix, app, playing, group, value)
         }
@@ -123,7 +101,7 @@ pub(super) fn command(name: &str, state: &mut EditorState, app: &mut App) -> boo
     true
 }
 
-pub(super) fn mixer_slider(name: &str) -> bool { name.starts_with("MixerFader_") || Field::ALL.into_iter().any(|field| field.slider() == name) }
+pub(super) fn is_slider(name: &str) -> bool { Field::ALL.into_iter().any(|field| field.slider() == name) }
 
 pub(super) fn start_drag(name: &str, state: &mut EditorState, app: &App) -> bool {
     let Some(field) = Field::ALL.into_iter().find(|field| field.slider() == name) else { return false; };
@@ -132,8 +110,8 @@ pub(super) fn start_drag(name: &str, state: &mut EditorState, app: &App) -> bool
     let Some(value) = current(mix, app, state.is_playing, mix.group) else { return false; };
     state.focus_panel = FocusPanel::AudioMixer;
     mix.draft = None;
-    mix.reverb_input.clear_draft();
-    focus(mix, field.id());
+    mix.clear_insert_drafts();
+    mix.focus_control(field.id());
     mix.reverb_input.drag = Some(Drag { group: mix.group, field, value, asset: (!state.is_playing).then(|| mix.asset.clone()) });
     true
 }
@@ -170,11 +148,11 @@ pub(super) fn key(input: &EditorKeyInput<'_>, state: &mut EditorState, app: &mut
     let Some(mut value) = current(mix, app, playing, group).filter(|_| mix.writable()) else { return false; };
     if input.code == Some(KeyCode::Tab) { mix.reverb_input.clear_draft(); return false; }
     if input.code == Some(KeyCode::Escape) && mix.reverb_input.draft.is_some() { mix.reverb_input.clear_draft(); return true; }
-    if let Some(draft) = &mut mix.reverb_input.draft {
+    if let Some((_, draft)) = &mut mix.reverb_input.draft {
         let (min, max) = field.range();
         match input.code {
             Some(KeyCode::Enter) => {
-                let Some(number) = draft.text.parse::<f32>().ok().filter(|number| (min..=max).contains(number)) else {
+                let Some(number) = draft.text().parse::<f32>().ok().filter(|number| (min..=max).contains(number)) else {
                     draft.invalid = true;
                     return true;
                 };
@@ -182,26 +160,7 @@ pub(super) fn key(input: &EditorKeyInput<'_>, state: &mut EditorState, app: &mut
                 mix.reverb_input.clear_draft();
                 mix.notice = set(mix, app, playing, group, value).err();
             }
-            Some(KeyCode::ArrowLeft | KeyCode::ArrowRight | KeyCode::Home | KeyCode::End) => {
-                draft.cursor = match input.code {
-                    Some(KeyCode::Home) => 0,
-                    Some(KeyCode::End) => draft.text.len(),
-                    Some(KeyCode::ArrowLeft) => if draft.select_all { 0 } else { draft.cursor.saturating_sub(1) },
-                    _ => if draft.select_all { draft.text.len() } else { (draft.cursor + 1).min(draft.text.len()) },
-                };
-                draft.select_all = false;
-            }
-            Some(KeyCode::Backspace | KeyCode::Delete) => {
-                if draft.select_all { draft.text.clear(); draft.cursor = 0; draft.select_all = false; }
-                else if input.code == Some(KeyCode::Backspace) && draft.cursor > 0 { draft.cursor -= 1; draft.text.remove(draft.cursor); }
-                else if input.code == Some(KeyCode::Delete) && draft.cursor < draft.text.len() { draft.text.remove(draft.cursor); }
-            }
-            _ => if let Some(text) = input.text {
-                if draft.select_all { draft.text.clear(); draft.cursor = 0; draft.select_all = false; }
-                for ch in text.chars().filter(|ch| ch.is_ascii() && !ch.is_ascii_control()).take(32usize.saturating_sub(draft.text.len())) {
-                    draft.text.insert(draft.cursor, ch); draft.cursor += 1;
-                }
-            },
+            _ => draft.edit(input),
         }
         return true;
     }
@@ -216,7 +175,7 @@ pub(super) fn key(input: &EditorKeyInput<'_>, state: &mut EditorState, app: &mut
     }
     if let Some(text) = input.text.filter(|text| !text.is_empty() && text.bytes().all(|ch| ch.is_ascii_digit() || ch == b'.')) {
         let text: String = text.chars().take(32).collect();
-        mix.reverb_input.draft = Some(Draft { field, cursor: text.len(), text, select_all: false, invalid: false });
+        mix.reverb_input.draft = Some((field, Draft::new(text, false)));
         return true;
     }
     false
@@ -254,29 +213,17 @@ fn parameter(tree: &mut UiTree, state: &EditorState, body: UiNodeId, width: f32,
     let heading = ui::column(tree, &format!("{}LabelBox", field.id()), width.min(76.0), 0.0);
     tree.add_child(line, heading);
     ui::text(tree, heading, &format!("{}Label", field.id()), field.label(), pk::TEXT, false);
-    let draft = state.mixer.reverb_input.draft.as_ref().filter(|draft| draft.field == field && enabled);
-    let number = if let Some(draft) = draft {
-        if draft.select_all { draft.text.clone() } else { format!("{}▏{}", &draft.text[..draft.cursor], &draft.text[draft.cursor..]) }
-    } else { field.display(value) };
+    let draft = state.mixer.reverb_input.draft.as_ref().filter(|(active, _)| *active == field && enabled).map(|(_, draft)| draft);
+    let number = draft.map_or_else(|| field.display(value), Draft::display);
     let (min, max) = field.range();
     let slider_width = if narrow { width } else { (width - 192.0).max(1.0) };
-    if !narrow { slider(tree, line, field, slider_width, (field.value(value) - min) / (max - min), enabled); }
+    if !narrow { super::audio_mixer_panel::parameter_slider(tree, line, field.slider(), slider_width, 20.0, (field.value(value) - min) / (max - min), enabled); }
     button(tree, state, line, field.id(), &number, if narrow { (width - 108.0).max(1.0) } else { 80.0 }, pk::TEXT, enabled);
     let unit = ui::column(tree, &format!("{}UnitBox", field.id()), 24.0, 0.0);
     tree.add_child(line, unit);
     ui::text(tree, unit, &format!("{}Unit", field.id()), field.unit(), pk::TEXT, false);
-    if narrow { slider(tree, body, field, slider_width, (field.value(value) - min) / (max - min), enabled); }
+    if narrow { super::audio_mixer_panel::parameter_slider(tree, body, field.slider(), slider_width, 20.0, (field.value(value) - min) / (max - min), enabled); }
     if draft.is_some_and(|draft| draft.invalid) {
         ui::wrapped_text(tree, body, &format!("{}Error", field.id()), field.error(), width, pk::ERR);
     }
-}
-
-fn slider(tree: &mut UiTree, parent: UiNodeId, field: Field, width: f32, fraction: f32, enabled: bool) {
-    let id = field.slider();
-    let bar = tree.spawn(id, if enabled { WidgetKind::Button { label: String::new(), hovered: false, pressed: false } } else { WidgetKind::Panel }, UiStyle {
-        width: Some(width), height: Some(20.0), flex_shrink: 0.0, fill_color: pk::ZEBRA, ..Default::default()
-    });
-    ui::thin(tree, bar, format!("{id}::Track"), 0.0, 8.0, width, 4.0, pk::INPUT_BORDER);
-    ui::thin(tree, bar, format!("{id}::Thumb"), fraction.clamp(0.0, 1.0) * (width - 4.0).max(0.0), 4.0, 4.0, 12.0, if enabled { pk::PINK } else { pk::DIM });
-    tree.add_child(parent, bar);
 }

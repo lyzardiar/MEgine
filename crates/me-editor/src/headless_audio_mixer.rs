@@ -27,6 +27,8 @@ mod ui;
 mod window_frames;
 #[path = "headless_audio_mixer_reverb.rs"]
 mod reverb;
+#[path = "headless_audio_mixer_low_pass.rs"]
+mod low_pass;
 #[path = "headless_audio_mixer_sample.rs"]
 mod sample;
 
@@ -73,12 +75,13 @@ fn evidence_output(output: &Path) -> Result<PathBuf> {
 fn verify(project: &Path, output: &Path, capture_frames: bool) -> Result {
     let source = me_project::Project::open(project).map_err(err)?;
     let stage = me_project::StagingDir::new(&output).map_err(err)?;
-    let cases: [(&str, fn(&mut Editor) -> Result<Value>); 12] = [
+    let cases: [(&str, fn(&mut Editor) -> Result<Value>); 13] = [
         ("AMX-04", Editor::orphan), ("AMX-05", Editor::transport), ("AMX-08", Editor::stream),
         ("AMX-01", Editor::graph), ("AMX-02", Editor::faders), ("AMX-03", Editor::gates),
         ("AMX-06", Editor::snapshots), ("AMX-07", Editor::interrupt), ("AMX-09", Editor::restore),
         ("AMX-10", Editor::blocked), ("AMX-11", if capture_frames { Editor::layout_with_frames } else { Editor::layout }),
         ("RV-07", if capture_frames { Editor::reverb_with_frames } else { Editor::reverb_authoring }),
+        ("LP-07", if capture_frames { Editor::low_pass_with_frames } else { Editor::low_pass_authoring }),
     ];
     let mut checks = serde_json::Map::new();
     let mut failures = 0;

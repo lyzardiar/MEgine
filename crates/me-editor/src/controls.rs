@@ -299,7 +299,7 @@ impl EditorInputController {
         use crate::inspector_panel::line_renderer_2d::scene as line;
         if button == MouseButton::Left && btn_state.is_pressed() { line::begin_pointer_press(state); }
         if button == MouseButton::Left && btn_state == ElementState::Released && (crate::nav_actions::finish_scrub(state, app, self.cursor_px[0], self.modifiers.shift_key()) || line::release(state, app, self.cursor_px)) { return; }
-        if btn_state.is_pressed() && (crate::audio_mixer_reverb::pointer_target(tree, state, self.cursor_px) != "scene_view" || button != MouseButton::Left) { line::blur(state); }
+        if btn_state.is_pressed() && (crate::audio_mixer_input::pointer_target(tree, state, self.cursor_px) != "scene_view" || button != MouseButton::Left) { line::blur(state); }
         if crate::state::audio::overlay::gizmos::pointer(state, app, tree, self.cursor_px, button, btn_state,
             self.active_drag.is_none() && !self.space_held && !self.modifiers.alt_key() && state.tile_brush.mode().is_none() && state.script_debug.paused.is_none(), self.modifiers.shift_key()) { return; }
         if self.particle_capture_button(button, btn_state, tree, state, app) { return; }
@@ -366,7 +366,7 @@ impl EditorInputController {
         }
         if btn_state == ElementState::Released {
             let released = self.active_drag.take();
-            if button == MouseButton::Left && matches!(&released, Some(ActiveDrag::Slider { id, .. }) if crate::audio_mixer_reverb::mixer_slider(id)) { state.mixer.finish_drag(false, app, state.is_playing); }
+            if button == MouseButton::Left && matches!(&released, Some(ActiveDrag::Slider { id, .. }) if crate::audio_mixer_input::is_mixer_slider(id)) { state.mixer.finish_drag(false, app, state.is_playing); }
             if button == MouseButton::Left { crate::skinning_3d::finish_slider(state, app, renderer.as_deref_mut(), true); }
             crate::inspector_anim2d::finish_controller_drag(state);
             crate::timeline_2d_actions::finish_color_drag(state);
