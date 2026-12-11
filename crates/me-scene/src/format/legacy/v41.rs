@@ -117,7 +117,7 @@ pub(in crate::format) fn decode_bin_v41(payload: &[u8]) -> Result<SceneAsset, Sc
                 fixed_joint_3d: row.fixed_joint_3d, hinge_joint_3d: row.hinge_joint_3d, audio_source: row.audio_source.map(Into::into),
                 audio_listener: row.audio_listener.map(Into::into), snapshot_record_id: row.snapshot_record_id, prefab_link: row.prefab_link,
                 ui_mask: row.ui_mask, sprite_mask_2d: row.sprite_mask_2d, ui_text_links: row.ui_text_links, localized_text: None, camera_target_texture: None, ui_drag_source: None, ui_drop_zone: None, ui_virtual_list: None,
-                sprite_ik_2d: None, navmesh_surface_3d: None, nav_agent_3d: None, ui_event_trigger: None, surface_effector_2d: None, ui_raw_image: None, constant_force_2d: None, relative_joint_2d: None,
+                sprite_ik_2d: None, navmesh_surface_3d: None, nav_agent_3d: None, ui_event_trigger: None, surface_effector_2d: None, ui_raw_image: None, constant_force_2d: None, relative_joint_2d: None, navmesh_link_3d: None,
                 camera_stack_2d: row.camera_stack_2d,
                 ui_scrollbar: row.ui_scrollbar,
                 aspect_ratio_fitter: row.aspect_ratio_fitter,
