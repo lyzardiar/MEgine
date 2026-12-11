@@ -83,7 +83,7 @@ impl EditorState {
         crate::inspector_graphic_effects::cancel(self);
         crate::inspector_panel::tile_inspector_actions::input::suspend(self);
         crate::prefab_input::finish(app, self, false);
-        crate::color_picker::cancel_linked_color_drag(app, self);
+        crate::color_picker::cancel_linked_color_drag(app, self); crate::controls::scene_2d_gizmo_input::cancel_sprite_shape(self, app);
         if self.is_playing || crate::inspector_panel::prefab::apply::writing(self) { return 0.0; }
         crate::inspector_panel::prefab::apply::blur(self);
         crate::inspector_components::physics_3d::joint_tool::cancel(self, app);
@@ -100,7 +100,7 @@ impl EditorState {
         audio::input::cancel_drag(self, app);
         audio::input::finish_number(self, app, false);
         audio::importer::invalidate_preview(self, app);
-        crate::controls::scene_2d_gizmo_input::cancel_camera(self, app);
+        crate::controls::scene_2d_gizmo_input::cancel_authoring(self, app);
         crate::physics_2d::joints_gizmo::finish(self, app, false);
         crate::inspector_canvas_control_actions::cancel_range_previews(self, app);
         crate::lighting_2d_input::finish(self, app, false);
@@ -354,7 +354,7 @@ impl EditorState {
     pub fn commit_tx(&mut self, app: &mut App, batch: TransactionBatch) -> Option<Vec<Entity>> {
         if self.is_playing && batch.ops.iter().any(|op| matches!(op, SceneOp::RevertPrefabField { .. } | SceneOp::RevertPrefabComponent { .. }
             | SceneOp::RevertPrefabInstance { .. } | SceneOp::RevertPrefabInstanceWithOrigin { .. } | SceneOp::UnpackPrefabInstance { .. })) { return None; }
-        crate::physics_2d::joints_gizmo::finish(self, app, false);
+        crate::controls::scene_2d_gizmo_input::cancel_transaction_previews(self, app);
         let label = batch.label.clone();
         let mut log = app.world.remove_resource::<TransactionLog>()?;
         let res = crate::physics_2d::relative::apply(&mut log, &mut app.world, batch, self.is_playing);

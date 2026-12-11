@@ -32,6 +32,7 @@ impl EditorInputController {
         crate::nav_actions::link::input::motion(state, app, self.cursor_px, self.modifiers.control_key())
             || crate::inspector_2d::adaptive::motion(state, app, x)
             || crate::physics_2d::area_force::move_number_drag(state, x)
+            || self.motion_sprite_shape(state, app)
             || self.ik_inspector_motion(app)
             || self.ik2d_motion(tree, state, app)
     }
@@ -43,7 +44,7 @@ impl EditorInputController {
         if crate::nav_actions::link::input::pointer(state, app, tree, self.cursor_px, button, btn_state,
             self.active_drag.is_none() && !self.space_held && !self.modifiers.alt_key() && state.tile_brush.mode().is_none() && state.script_debug.paused.is_none(),
             renderer) { return true; }
-        self.ik_inspector_pointer(button, btn_state, tree, state, app) || self.ik2d_pointer(button, btn_state, tree, state, app)
+        self.button_sprite_shape(tree, state, app, button, btn_state) || self.ik_inspector_pointer(button, btn_state, tree, state, app) || self.ik2d_pointer(button, btn_state, tree, state, app)
     }
 
     pub(super) fn move_rect_drag(&mut self, mut drag: crate::rect_tool::RectDrag, cursor: [f32; 2], tree: Option<&me_ui::UiTree>, state: &EditorState, app: &mut App) {
