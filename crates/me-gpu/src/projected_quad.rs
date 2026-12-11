@@ -167,7 +167,7 @@ pub struct ProjectedTriangle {
 impl ProjectedTriangle {
     /// A straight-alpha linear-color triangle. The first UV coordinate selects the endpoint tint.
     pub fn world_trail(clip: [Vec4; 3], [start, end]: [[f32; 4]; 2], u: [f32; 3], source: OrderedQuadSource) -> Option<Self> {
-        let quad = OrderedQuad::world_trail_material(start, end).with_debug_source(source);
+        let quad = OrderedQuad::world_trail_material(start, end, false).with_debug_source(source);
         Self::new(quad, clip, u.map(|u| [u, 0.0]))
     }
 
@@ -188,12 +188,16 @@ impl ProjectedTriangle {
         {
             return None;
         }
-        Some(Self { instance: ProjectedTriangleInstance { position_0: a.to_array(), position_1: b.to_array(), position_2: c.to_array(),
-            corner_0: uv_a, corner_1: uv_b, corner_2: uv_c, material: quad.instance.material }, source: quad.source })
+        Some(Self::from_positions(quad, [a, b, c], [uv_a, uv_b, uv_c]))
+    }
+
+    fn from_positions(quad: OrderedQuad, [a, b, c]: [Vec4; 3], [uv_a, uv_b, uv_c]: [[f32; 2]; 3]) -> Self {
+        Self { instance: ProjectedTriangleInstance { position_0: a.to_array(), position_1: b.to_array(), position_2: c.to_array(),
+            corner_0: uv_a, corner_1: uv_b, corner_2: uv_c, material: quad.instance.material }, source: quad.source }
     }
 }
 
-/// A world triangle with preprojected clip coordinates and an ordered quad material.
+/// A triangle in the ordered world stream with an ordered quad material.
 #[derive(Clone, Copy, Debug)]
 pub struct WorldProjectedTriangle(pub(super) ProjectedTriangle);
 
@@ -202,6 +206,12 @@ impl WorldProjectedTriangle {
     pub fn new(quad: OrderedQuad, clip: [Vec4; 3], corners: [[f32; 2]; 3]) -> Option<Self> {
         if clip.iter().any(|p| p.w <= 0.0) { return None; }
         ProjectedTriangle::new(quad, clip, corners).map(Self)
+    }
+
+    /// Unlit, linear RGBA with endpoints selected by `u`. The world pass projects and clips the vertices.
+    pub fn particle_ribbon(world: [Vec3; 3], [start, end]: [[f32; 4]; 2], u: [f32; 3], source: OrderedQuadSource, ordinal: u64) -> Self {
+        let quad = OrderedQuad::world_trail_material(start, end, true).with_particle_2d_debug_source(source, ordinal, None);
+        Self(ProjectedTriangle::from_positions(quad, world.map(|point| point.extend(1.0)), u.map(|u| [u, 0.0])))
     }
 }
 
