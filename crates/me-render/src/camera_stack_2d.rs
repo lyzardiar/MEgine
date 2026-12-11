@@ -321,8 +321,8 @@ impl ScreenCameraCandidate2D<'_> {
         let [x, y] = crate::camera_follow::polygon_projection(camera, target.size, stacked);
         output.proj.x_axis.x = x;
         output.proj.y_axis.y = y;
-        let suspended = output.pixel_perfect_2d.take().is_some();
-        (Some(status), suspended)
+        output.pixel_perfect_2d = None;
+        (Some(status), camera.pixel_perfect_2d.is_some())
     }
 
     fn orthographic_member(&self, target: CameraStackTarget2D, role: CameraStackRole2D, layer_mask: u32) -> Result<CameraStackMember2D, CameraStackIssue2D> {

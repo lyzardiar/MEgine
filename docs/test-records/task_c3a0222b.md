@@ -23,6 +23,7 @@
 
 ## 待批次验证
 
+- 用 `cargo test -p me-render -q polygon_reports_pixel_grid_suspension_after_screen_plan_rebuild` 验证 Game 改变出图尺寸并重建计划后保留像素网格暂停状态。
 - 用 `cargo test -p me-scene -q camera_follow` 覆盖无效轮廓挂起、零尺寸 Snap、旧脚本矩形切换、新旧 RON／BIN、事务回放。用 `cargo test -p me-cli -q camera_follow_polygon_cook_keeps_author_order_and_dormant_rectangle` 验证 Cook。
 - 用当前候选二进制运行 `crew-build -- python scripts/verify-camera-polygon-2d.py --editor <editor.exe> --player <player.exe> --run-id candidate`。复验 CPC-01～09、CPC-U01～08。包括 200、260、300 px 布局，视口宽高比变化、插值、栈接管后恢复、轮廓过大和离屏画面对账。结果写入 `tmp/docs-artifacts/task_c3a0222b/candidate/`。
 - 复跑历史 CF-02／05 的冻结矩形档、参考网格和像素对照。主要风险为冻结归档兼容、非整数实际目标尺寸的投影一致性，以及鼠标失焦后草稿捕获释放。

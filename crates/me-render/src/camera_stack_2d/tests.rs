@@ -102,6 +102,26 @@ fn camera_stack_selection_checks_competition_continuous_faults_and_fallback() {
 }
 
 #[test]
+fn polygon_reports_pixel_grid_suspension_after_screen_plan_rebuild() {
+    let mut world = me_ecs::World::new();
+    let mut camera = Candidate::new(&mut world, 1);
+    camera.camera.as_mut().unwrap().pixel_perfect_2d = Some(PixelPerfectCamera2D { reference_resolution: [100, 50], assets_pixels_per_unit: 16 });
+    let follow = CameraFollow2D { bounds_enabled: true, bounds_shape: crate::CameraFollowBoundsShape::ConvexPolygon,
+        bounds_vertices: vec![[-40.0, -40.0], [40.0, -40.0], [40.0, 40.0], [-40.0, 40.0]], ..Default::default() };
+    let mut candidate = camera.input();
+    candidate.follow = Some(&follow);
+    let mut scene = ExtractedScene { active_camera: Some(camera.entity), camera: candidate.extract(16.0 / 9.0), ..Default::default() };
+    for size in [SIZE, [400, 300]] {
+        let plan = CameraStackPlan2D::build(&scene, std::slice::from_ref(&candidate), CameraStackTarget2D { size, max_texture_side: 4096, has_depth: true });
+        let member = &plan.members()[0];
+        assert!(member.pixel_perfect_suspended_by_polygon);
+        assert_eq!(member.polygon_status, Some(CameraPolygonStatus2D::Resolved));
+        scene.camera = member.extracted_camera();
+        assert!(scene.camera.pixel_perfect_2d.is_none());
+    }
+}
+
+#[test]
 fn camera_stack_pixel_perfect_and_resize_use_actual_member_projection() {
     let mut world = me_ecs::World::new();
     let [mut base, mut a] = [10, 30].map(|id| Candidate::new(&mut world, id));
