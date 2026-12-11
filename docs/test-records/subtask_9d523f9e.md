@@ -13,12 +13,14 @@
 | `me-editor.exe --nographics --verify-particles-2d-prewarm tmp/docs-artifacts/subtask_9d523f9e/v72-writer/replay` | 0 | 使用旧候选 `d71eb17`。5 条预热回放完成，旧 writer 生成 v72 粒子夹具。该候选的粒子配置和场景格式源码与任务基线一致。 |
 | 对照基线和冻结结构字段顺序 | 0 | 粒子 33 个字段和实体 91 个字段顺序一致。 |
 | `cargo test --locked -q -p me-scene --lib particle_2d_tests` | 101 | 首轮编译引用的共享 `me-vfx` 产物缺少 `ParticleTrails2D`。实际源码与上游提交的 blob 一致。 |
-| `cargo test --locked -q --config 'profile.dev.package.me-vfx.codegen-units=127' -p me-scene --lib particle_2d_tests` | 待执行 | 使用独立的 `me-vfx` 构建指纹，复用共享 `target/`。 |
+| `cargo test --locked -q --config 'profile.dev.package.me-vfx.codegen-units=127' -p me-scene --lib particle_2d_tests` | 0 | 20 项通过，0 项失败，441 项按过滤条件未运行。4 项新增拖尾用例全部通过。使用不同的 `me-vfx` 构建指纹并复用共享 `target/`。 |
 | `npm run check:asset-meta` 与 `git diff --cached --check` | 0 | 暂存资产配对与差异格式检查通过。 |
+| `git merge-tree --write-tree 765e776 7c5a4f9` | 0 | 拖尾父分支合流无冲突。合流树同时包含 `MSCENE73` 和共享 `trails` 字段。 |
 
 - `particle-trails-v72.bin` 来源为旧候选生成的 `ParticlePrewarmV69Control.mscene.bin`，SHA-256 `caebea35a4c824bacf9a90d050ca878c39d4a980fc37cf78e4244f4ff6e6bcd6`。
 - `relative-joint-no-particles-v72.bin` 来源为 `task_cb831a8c` 的 `d71eb17/rj/cooked/assets/scenes/RJ-06-disabled.mscene.bin`，SHA-256 `3a15840600d9abf86409941a6f800eea647852c0d9622717910217b563d8f777`。
 - 本地产物位于主工作区的 `tmp/docs-artifacts/subtask_9d523f9e/`，含旧 writer 日志和单包测试回执。
+- `me-scene-particle-2d-retry.log` SHA-256 `3ab9b7e81d95bc2d1557aa8b771731f82b0d8379de6cc34b4bca8dcc11c8864b`。
 - 定向测试使用 `pt2-sim` 提交 `8cc4004` 的共享实现。测试工作树中的 6 个依赖文件已逐个核对 Git blob 指纹。
 
 ## 待批次验证
