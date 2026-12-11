@@ -74,6 +74,7 @@ mod render_texture_ui;
 mod headless_project_save;
 mod headless_lighting_2d;
 mod headless_sprite_normal_2d;
+mod headless_sprite_shape_2d;
 mod headless_physics_3d;
 mod headless_polygon_collider_2d;
 mod edge_collider_2d_verification_args;
@@ -825,9 +826,11 @@ fn main() {
         }
         return;
     }
-    if let Some(result) = headless_lighting_2d::run_if_requested(&args).or_else(|| headless_sprite_normal_2d::run_if_requested(&args)) {
+    if let Some(result) = headless_lighting_2d::run_if_requested(&args)
+        .or_else(|| headless_sprite_normal_2d::run_if_requested(&args))
+        .or_else(|| headless_sprite_shape_2d::run_if_requested(&args)) {
         if let Err(error) = result {
-            eprintln!("2D lighting verification failed: {error}");
+            eprintln!("2D Editor verification failed: {error}");
             std::process::exit(1);
         }
         return;
