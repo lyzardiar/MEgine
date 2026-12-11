@@ -2,7 +2,7 @@ use crate::tool_state::frame_debugger_actions::{Attachment, AttachmentInfo, Chan
 use me_ecs::Entity;
 use me_gpu::{GpuDevice, wgpu};
 use me_render::frame_debugger::{self as shared, AttachmentLoad, AttachmentMeta, DepthMapping, EventSourceSummary, FrameCaptureInput,
-    FrameCaptureReport, FrameDebugChannel, FrameDebugEvent, FrozenFrameSession, GpuTimingMode, InspectAttachmentKind, TimestampUnavailable};
+    FrameCaptureReport, FrameDebugChannel, FrameDebugEvent, FrozenFrameSession, GpuTimingMode, InspectAttachmentKind, PixelHistoryQuery, PixelHistoryReadback, PixelHistoryTarget, TimestampUnavailable};
 use me_render::{EditorOverlayRenderer, LodViewPlan, SceneRenderer};
 use crate::lod_viewport::LodHudContext;
 
@@ -35,6 +35,11 @@ impl FrozenCapture for EditorCapture {
     fn lod_hud(&self) -> Option<LodHudContext> { self.lod_hud }
     fn retains_sprite_bindings(&self) -> bool { self.session.retains_sprite_bindings() }
     fn resources_valid(&self, renderer: &SceneRenderer) -> bool { self.session.resources_valid(renderer) }
+    fn capture_id(&self) -> Option<u64> { Some(self.session.capture_id()) }
+    fn pixel_history_target(&self, step: usize) -> Option<PixelHistoryTarget> { self.session.pixel_history_target(step) }
+    fn read_pixel_history(&self, gpu: &GpuDevice, renderer: &mut SceneRenderer, overlay: &EditorOverlayRenderer, query: PixelHistoryQuery) -> Result<PixelHistoryReadback, String> {
+        self.session.read_pixel_history(gpu, renderer, Some(overlay), query)
+    }
 
     fn replay(&mut self, gpu: &GpuDevice, renderer: &mut SceneRenderer, overlay: &mut EditorOverlayRenderer,
         step: usize, options: PreviewOptions) -> Result<wgpu::TextureView, String> {

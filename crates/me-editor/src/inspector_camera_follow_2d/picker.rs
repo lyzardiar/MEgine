@@ -54,7 +54,7 @@ fn candidates(app: &mut App, picker: &Picker) -> Vec<Row> {
 
 pub(crate) fn menu_entries(state: &EditorState, app: &App) -> Vec<MenuEntry> {
     let camera = state.inspected_entity();
-    let follow = camera.and_then(|camera| app.world.get::<CameraFollow2D>(camera).copied());
+    let follow = camera.and_then(|camera| app.world.get::<CameraFollow2D>(camera));
     let editable = camera.is_some_and(|camera| !state.locked_entities.contains(&camera.to_bits())) && !state.is_playing;
     let align = camera.zip(follow).is_some_and(|(camera, follow)| geometry::align(app, camera, follow).is_some());
     let pin = camera.is_some() && camera == state.camera_follow.pinned;
@@ -133,8 +133,8 @@ fn choose(state: &mut EditorState, app: &mut App, target: Option<Entity>) {
     let Some(picker) = state.camera_follow.picker.take() else { return; };
     if state.inspected_entity() == Some(picker.camera) { actions::bind(state, app, picker.camera, target); }
     state.close_menus();
-    state.camera_follow.focus = Some(PICK);
-    state.camera_follow.reveal.set(Some(PICK));
+    state.camera_follow.focus = Some(PICK.into());
+    state.camera_follow.reveal.set(Some(PICK.into()));
 }
 
 pub(crate) fn text(state: &mut EditorState, input: &str) -> bool {

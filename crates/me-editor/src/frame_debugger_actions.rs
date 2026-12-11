@@ -1,9 +1,10 @@
 use super::frame_debugger_graph_actions::{RgFocus, RgView};
+use super::frame_debugger_pixel_history::PixelFocus;
 use crate::state::{EditorState, FocusPanel, FocusedInput};
 use me_app::App;
 use me_ecs::Entity;
 use me_gpu::{wgpu, GpuDevice};
-use me_render::{EditorOverlayRenderer, SceneRenderer, frame_debugger::{FrameCaptureInput, FrameCaptureReport}};
+use me_render::{EditorOverlayRenderer, SceneRenderer, frame_debugger::{FrameCaptureInput, FrameCaptureReport, PixelHistoryQuery, PixelHistoryReadback, PixelHistoryTarget}};
 use std::collections::HashSet;
 pub(crate) use super::frame_debugger_panel::FrameDebuggerUiState;
 use winit::keyboard::KeyCode;
@@ -76,6 +77,11 @@ pub(crate) trait FrozenCapture {
     fn retains_sprite_bindings(&self) -> bool { false }
     fn resources_valid(&self, renderer: &SceneRenderer) -> bool;
     fn replay(&mut self, gpu: &GpuDevice, renderer: &mut SceneRenderer, overlay: &mut EditorOverlayRenderer, step: usize, options: PreviewOptions) -> Result<wgpu::TextureView, String>;
+    fn capture_id(&self) -> Option<u64> { None }
+    fn pixel_history_target(&self, _step: usize) -> Option<PixelHistoryTarget> { None }
+    fn read_pixel_history(&self, _gpu: &GpuDevice, _renderer: &mut SceneRenderer, _overlay: &EditorOverlayRenderer, _query: PixelHistoryQuery) -> Result<PixelHistoryReadback, String> {
+        Err("Pixel history unavailable".into())
+    }
 }
 
 pub(crate) type Capture = for<'a> fn(FrameCaptureInput<'a>) -> Result<Box<dyn FrozenCapture>, String>;
@@ -113,6 +119,8 @@ impl FrameDebuggerUiState {
     pub(crate) fn set_step(&mut self, step: usize) {
         let changed = self.selected != step.min(self.last());
         self.selected = step.min(self.last());
+        self.pixel_history.clear_reveal();
+        if changed { self.pixel_history.cancel_pick(); self.pixel_history.presented = None; }
         super::frame_debugger_graph_actions::sync_frame_step(self);
         if let Some((pass, submit)) = self.current().map(|(e, p)| (e.pass, p.submit)) {
             self.collapsed.remove(&pass);
@@ -132,6 +140,8 @@ impl FrameDebuggerUiState {
     }
     fn prefer(&mut self, attachment: Attachment) {
         if self.attachment(attachment).is_some() && self.preferred != attachment {
+            self.pixel_history.cancel_pick();
+            self.pixel_history.presented = None;
             self.preferred = attachment;
             self.menu = None;
             self.pan = [0.0; 2];
@@ -147,6 +157,7 @@ impl FrameDebuggerUiState {
         }
         let step = self.recapture.take().and_then(|bookmark| bookmark.resolve(report)).unwrap_or(last);
         self.graph.reset_capture();
+        self.pixel_history.reset_capture();
         self.collapsed.clear();
         self.collapsed_submits.clear();
         self.session = Some(session);
@@ -154,7 +165,7 @@ impl FrameDebuggerUiState {
         self.set_step(step);
         Ok(())
     }
-    fn search_changed(&mut self) { self.tree_scroll.set(0.0); self.reveal.set(false); self.graph.jumped_event = None; }
+    fn search_changed(&mut self) { self.tree_scroll.set(0.0); self.reveal.set(false); self.graph.jumped_event = None; self.pixel_history.clear_reveal(); }
     pub(crate) fn insert_search(&mut self, text: &str) {
         let text: String = text.chars().filter(|c| !c.is_control()).collect();
         self.search.insert_str(self.search_cursor, &text);
@@ -189,6 +200,7 @@ impl EditorState {
         let fd = &mut self.tools.frame_dbg;
         fd.recapture = RecaptureStep::from_frame(fd);
         fd.graph.reset_capture();
+        fd.pixel_history.reset_capture();
         fd.session = None;
         fd.preview = None;
         fd.error = None;
@@ -218,6 +230,7 @@ impl EditorState {
         let fd = &mut self.tools.frame_dbg;
         fd.status = Status::Disabled;
         fd.graph.reset_capture();
+        fd.pixel_history.reset_capture();
         fd.session = None;
         fd.preview = None;
         fd.preview_dirty = false;
@@ -234,6 +247,7 @@ impl EditorState {
         let fd = &mut self.tools.frame_dbg;
         fd.status = Status::Unavailable;
         fd.graph.reset_capture();
+        fd.pixel_history.reset_capture();
         fd.session = None;
         fd.preview = None;
         fd.preview_dirty = false;
@@ -265,7 +279,14 @@ impl EditorState {
 }
 
 pub(crate) fn command(name: &str, state: &mut EditorState, app: &mut App, double: bool) -> bool {
-    if super::frame_debugger_graph_actions::command(name, state, double) { return true; }
+    if super::frame_debugger_graph_actions::command(name, state, double) {
+        if matches!(name, "Tab_FdGraph" | "Tab_FdViewGraph" | "Tab_FdViewSplit" | "Btn_FdOpenInGraph") {
+            let history = &mut state.tools.frame_dbg.pixel_history;
+            history.cancel_pick();
+            history.focus = PixelFocus::None;
+        }
+        return true;
+    }
     let fd = &mut state.tools.frame_dbg;
     match name {
         "Win_FrameDebugger" => state.open_frame_debugger(),
@@ -314,10 +335,17 @@ pub(crate) fn command(name: &str, state: &mut EditorState, app: &mut App, double
             }
         }
         "Btn_FdZoomFit" | "Btn_FdZoom1To1" => { fd.zoom_pixel = name.ends_with("1To1"); fd.pan = [0.0; 2]; }
+        "Btn_FdPickPixel" => { fd.begin_pixel_pick(); }
+        "Tab_FdImage" | "Tab_FdPixelHistory" => {
+            fd.pixel_history.cancel_pick();
+            fd.pixel_history.page = name == "Tab_FdPixelHistory";
+            fd.pixel_history.focus = PixelFocus::None;
+        }
         "Tab_FdPreview" | "Tab_FdState" => {
             fd.details = name == "Tab_FdState";
             fd.graph.focus = if fd.details { RgFocus::State } else { RgFocus::Tree };
             if !fd.details { fd.graph.view = RgView::Preview; }
+            else { fd.pixel_history.cancel_pick(); fd.pixel_history.focus = PixelFocus::None; }
         }
         "Btn_FdPingEntity" => {
             if let Some(entity) = fd.current().and_then(|(e, _)| e.entity).filter(|&e| app.world.get_entity(e).is_ok()) { state.select_entity(Some(entity), app); }
@@ -325,16 +353,18 @@ pub(crate) fn command(name: &str, state: &mut EditorState, app: &mut App, double
         _ => {
             if let Some(channel) = name.strip_prefix("Btn_FdChan").and_then(|name| Channel::ALL.iter().find(|(_, label)| *label == name)) {
                 fd.options.channel = channel.0; fd.preview_dirty = true; fd.menu = None;
-            } else if let Some(id) = index(name, "FdEventRow_") { fd.set_step(id); }
+            } else if let Some(id) = index(name, "FdPixelHistoryRow_") { fd.jump_pixel_history(id); }
+            else if let Some(id) = index(name, "FdEventRow_") { fd.set_step(id); }
             else if let Some(id) = index(name, "FdPassRow_") {
+                fd.pixel_history.clear_reveal();
                 if double { toggle(&mut fd.collapsed, id); fd.reveal.set(false); }
                 else if let Some(step) = fd.report().and_then(|r| r.passes.get(id)).filter(|p| !p.range.is_empty()).map(|p| p.range.end - 1) {
                     let collapsed = fd.collapsed.contains(&id);
                     fd.set_step(step);
                     if collapsed { fd.collapsed.insert(id); fd.reveal.set(false); }
                 }
-            } else if let Some(id) = index(name, "FdFoldPass_") { toggle(&mut fd.collapsed, id); }
-            else if let Some(id) = index(name, "FdSubmitRow_") { toggle(&mut fd.collapsed_submits, id); }
+            } else if let Some(id) = index(name, "FdFoldPass_") { fd.pixel_history.clear_reveal(); toggle(&mut fd.collapsed, id); }
+            else if let Some(id) = index(name, "FdSubmitRow_") { fd.pixel_history.clear_reveal(); toggle(&mut fd.collapsed_submits, id); }
             else { return false; }
         }
     }
@@ -377,11 +407,13 @@ pub(crate) fn search_key(code: Option<KeyCode>, state: &mut EditorState) -> bool
 }
 
 pub(crate) fn key(code: KeyCode, state: &mut EditorState, ctrl: bool, shift: bool, alt: bool) -> bool {
+    if state.focused_input == FocusedInput::None && state.tools.frame_dbg.pixel_key(code, ctrl, shift, alt) { return true; }
     if super::frame_debugger_graph_actions::key(code, state, ctrl, shift, alt) { return true; }
     let fd = &mut state.tools.frame_dbg;
     match code {
         KeyCode::F5 => state.arm_frame_debugger(),
         KeyCode::ArrowLeft | KeyCode::ArrowRight if alt => {
+            fd.pixel_history.clear_reveal();
             if let Some(id) = fd.current().map(|(e, _)| e.pass) {
                 if code == KeyCode::ArrowLeft { fd.collapsed.insert(id); } else { fd.collapsed.remove(&id); fd.reveal.set(true); }
             }

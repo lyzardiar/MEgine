@@ -29,6 +29,8 @@ mod window_frames;
 mod reverb;
 #[path = "headless_audio_mixer_low_pass.rs"]
 mod low_pass;
+#[path = "headless_audio_mixer_compressor.rs"]
+mod compressor;
 #[path = "headless_audio_mixer_echo.rs"]
 mod echo;
 #[path = "headless_audio_mixer_sample.rs"]
@@ -36,6 +38,7 @@ mod sample;
 
 pub(crate) fn run_if_requested(args: &[String]) -> Option<Result> {
     let capture_frames = args.iter().any(|arg| arg == "--capture-audio-mixer-frames");
+    let compressor_only = args.iter().any(|arg| arg == "--audio-mixer-compressor-only");
     if capture_frames && !args.iter().any(|arg| arg == "--verify-audio-mixer") {
         return Some(Err("--capture-audio-mixer-frames requires --nographics --verify-audio-mixer <dir>".into()));
     }
@@ -50,10 +53,25 @@ pub(crate) fn run_if_requested(args: &[String]) -> Option<Result> {
         std::thread::Builder::new().name("audio-mixer-verification".into()).stack_size(8 * 1024 * 1024)
             .spawn(move || {
                 let output = evidence_output(&output)?;
-                if let Some(samples) = samples { sample::capture(&project, &output, samples) }
+                if compressor_only { verify_compressor(&project, &output, capture_frames) }
+                else if let Some(samples) = samples { sample::capture(&project, &output, samples) }
                 else { verify(&project, &output, capture_frames) }
             }).map_err(err)?.join().map_err(|_| "mixer probe panicked")?
     })())
+}
+
+fn verify_compressor(project: &Path, output: &Path, capture_frames: bool) -> Result {
+    let source = me_project::Project::open(project).map_err(err)?;
+    let stage = me_project::StagingDir::new(output).map_err(err)?;
+    let result = Editor::new(&source.root, &stage.path().join("CMP-U"), output).and_then(|mut editor| {
+        if capture_frames { editor.compressor_with_frames() } else { editor.compressor_authoring() }
+    });
+    let report = match &result {
+        Ok(evidence) => json!({"passed": true, "evidence": evidence}),
+        Err(error) => json!({"passed": false, "error": error}),
+    };
+    fs::write(output.join("audio-mixer-compressor-editor.json"), serde_json::to_vec_pretty(&report).map_err(err)?).map_err(err)?;
+    result.map(|_| ())
 }
 
 fn evidence_output(output: &Path) -> Result<PathBuf> {
@@ -77,7 +95,7 @@ fn evidence_output(output: &Path) -> Result<PathBuf> {
 fn verify(project: &Path, output: &Path, capture_frames: bool) -> Result {
     let source = me_project::Project::open(project).map_err(err)?;
     let stage = me_project::StagingDir::new(&output).map_err(err)?;
-    let cases: [(&str, fn(&mut Editor) -> Result<Value>); 19] = [
+    let cases: [(&str, fn(&mut Editor) -> Result<Value>); 20] = [
         ("AMX-04", Editor::orphan), ("AMX-05", Editor::transport), ("AMX-08", Editor::stream),
         ("AMX-01", Editor::graph), ("AMX-02", Editor::faders), ("AMX-03", Editor::gates),
         ("AMX-06", Editor::snapshots), ("AMX-07", Editor::interrupt), ("AMX-09", Editor::restore),
@@ -87,6 +105,7 @@ fn verify(project: &Path, output: &Path, capture_frames: bool) -> Result {
         ("ECHO-U01", Editor::echo_insertion), ("ECHO-U02", Editor::echo_validation), ("ECHO-U03", Editor::echo_history),
         ("ECHO-U04", Editor::echo_persistence), ("ECHO-U05", Editor::echo_play),
         ("ECHO-U06", if capture_frames { Editor::echo_with_frames } else { Editor::echo_layout }),
+        ("CMP-U", if capture_frames { Editor::compressor_with_frames } else { Editor::compressor_authoring }),
     ];
     let mut checks = serde_json::Map::new();
     let mut failures = 0;

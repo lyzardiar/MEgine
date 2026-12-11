@@ -33,7 +33,7 @@ pub fn push_text(state: &mut EditorState, s: &str) {
     if crate::inspector_image_fill::gradient::insert_text(state, s) { return; }
     if crate::inspector_graphic_effects::insert_text(state, s) { return; }
     if crate::inspector_font_ui::text(state, s) { return; }
-    if crate::state::audio::input::text_input(state, s) || crate::sprite_importer::normal_map::picker_text(state, s) || crate::rule_tile_actions::text(state, s) || crate::tile_palette::text(state, s) || crate::inspector_image_fill_actions::insert_text(state, s) { return; }
+    if crate::state::audio::input::text_input(state, s) || crate::inspector_2d::inspector_sprite_shape_2d::sprites::picker_text(state, s) || crate::sprite_importer::normal_map::picker_text(state, s) || crate::rule_tile_actions::text(state, s) || crate::tile_palette::text(state, s) || crate::inspector_image_fill_actions::insert_text(state, s) { return; }
     match state.focused_input {
         FocusedInput::InspectorScript => crate::inspector_panel::script_actions::input_text(state, s),
         FocusedInput::CameraStackSearch => { crate::inspector_camera_stack_2d::text(state, s); }
@@ -51,6 +51,7 @@ pub fn push_text(state: &mut EditorState, s: &str) {
             state.numeric_draft.push_str(s);
         }
         FocusedInput::InspectorNumber => {
+            if std::mem::take(&mut state.canvas_replace_draft) { state.numeric_draft.clear(); }
             for ch in s.chars() {
                 if ch.is_ascii_digit() || matches!(ch, '.' | '-' | '+') {
                     state.numeric_draft.push(ch);
@@ -86,6 +87,7 @@ impl EditorInputController {
         let ctrl = self.modifiers.control_key();
         let shift = self.modifiers.shift_key();
         let alt = self.modifiers.alt_key();
+        if pressed && !repeat && let Some(key) = code && self.cancel_sprite_shape_key(state, app, key, ctrl) { return; }
         if pressed && crate::nav_actions::link::input::key(state, app, code, text, ctrl || self.modifiers.super_key(), shift, alt) {
             if let Some(key) = code { self.editor_shortcut_keys.insert(key); }
             return;
@@ -238,7 +240,7 @@ impl EditorInputController {
         if pressed && crate::inspector_camera_stack_2d::key(state, app, code, text, ctrl || modifiers.super_key, shift, alt, repeat) { return; }
         if pressed && !state.lod_inspector.has_focus() && crate::inspector_lod_group::key(state, app, code, text, ctrl || modifiers.super_key, shift, alt) { return; }
         if pressed && crate::inspector_camera_follow_2d::input::key(state, app, code, text, ctrl, shift, alt) { return; }
-        if pressed && crate::sprite_importer::normal_map::picker_key(state, code, text, ctrl, alt) { return; }
+        if pressed && (crate::inspector_2d::inspector_sprite_shape_2d::sprites::picker_key(state, code, text, ctrl, alt) || crate::sprite_importer::normal_map::picker_key(state, code, text, ctrl, alt)) { return; }
         if pressed && let Some(code) = code && crate::rule_tile_variant::picker_key(code, state, app) { return; }
         if pressed && state.rule_tile.create.is_some() && let Some(code) = code {
             if !crate::rule_tile_actions::key(code, ctrl, state, app) && !ctrl && !alt && let Some(text) = text { push_text(state, text); }
@@ -279,6 +281,9 @@ impl EditorInputController {
             if matches!(code, Some(KeyCode::KeyZ | KeyCode::KeyY)) && crate::inspector_particle_2d::loop_range_editing(state) {
                 crate::inspector_particle_2d::cancel_ring_input(state);
             }
+            if matches!(code, Some(KeyCode::KeyZ | KeyCode::KeyY)) && crate::inspector_particle_2d::limit_draft_active(state) {
+                crate::inspector_particle_2d::cancel_limit_input(state);
+            }
             self.cancel_bone_drag(state);
             if self.cancel_joint_drag_for_history(code.unwrap(), state, app) { return; }
             if crate::skinning_3d::finish_slider(state, app, None, false) { self.active_drag = None; }
@@ -297,6 +302,16 @@ impl EditorInputController {
             && state.active_modal == ActiveModal::None && let Some(code) = code
             && (crate::inspector_panel::prefab::variant_asset::key(code, shift, repeat, state, app)
                 || crate::inspector_panel::prefab::prefab_ops::key(code, shift, state, app)) { return; }
+        if pressed && !repeat && !ctrl && !alt && !shift && !self.modifiers.super_key() && matches!(code, Some(KeyCode::Enter | KeyCode::NumpadEnter | KeyCode::Space))
+            && state.focus_panel == FocusPanel::Inspector && state.focused_input == FocusedInput::None && state.open_menu == OpenMenu::None
+            && let Some(id) = state.canvas_controls.focus.clone().filter(|id| crate::insp_widgets::shared_tab_control(id))
+        {
+            if let Some(axis) = id.strip_prefix("Scrub_") {
+                crate::inspector_actions::begin_transform_edit(state, app, axis);
+                return;
+            }
+            if crate::inspector_2d_actions::handle_command(&id, state, app) || crate::inspector_actions::handle_inspector_command(&id, state, app, None) { return; }
+        }
         if pressed && !repeat && let Some(code) = code && self.handle_global_shortcut(code, state, app) {
             self.editor_shortcut_keys.insert(code);
             return;
@@ -316,7 +331,8 @@ impl EditorInputController {
         if code == Some(KeyCode::Tab) && pressed && !ctrl && !alt && crate::inspector_skin2d::tab(state, app, shift) { return; }
         if code == Some(KeyCode::Tab) && pressed && !ctrl && !alt && state.open_menu == OpenMenu::None
             && (state.focus_panel == FocusPanel::Inspector || state.active_modal == ActiveModal::ProjectSettings)
-            && matches!(state.focused_input, FocusedInput::None | FocusedInput::InspectorCanvas)
+            && (matches!(state.focused_input, FocusedInput::None | FocusedInput::InspectorCanvas)
+                || state.focused_input == FocusedInput::InspectorNumber && state.numeric_field.as_deref().is_some_and(crate::insp_widgets::is_transform_axis))
             && crate::inspector_2d_actions::tab_field(state, app, shift)
         { return; }
 
@@ -333,7 +349,11 @@ impl EditorInputController {
                 return;
             }
             match code {
-                Some(KeyCode::KeyA) if ctrl && state.focused_input == FocusedInput::InspectorCanvas => {
+                Some(KeyCode::Escape) if state.numeric_field.as_deref().is_some_and(|field| crate::insp_widgets::is_transform_axis(field) || field == "OrderInLayer") => {
+                    self.dismiss_editor_escape(state, app);
+                    return;
+                }
+                Some(KeyCode::KeyA) if ctrl && matches!(state.focused_input, FocusedInput::InspectorCanvas | FocusedInput::InspectorNumber) => {
                     state.canvas_replace_draft = true;
                     return;
                 }
@@ -344,7 +364,7 @@ impl EditorInputController {
                         FocusedInput::HierarchyRename => { state.rename_draft.pop(); }
                         FocusedInput::ProjectRename => { state.asset_rename_draft.pop(); }
                         FocusedInput::InspectorName => { state.insp_name_draft.pop(); }
-                        FocusedInput::InspectorCanvas if std::mem::take(&mut state.canvas_replace_draft) => state.numeric_draft.clear(),
+                        FocusedInput::InspectorNumber | FocusedInput::InspectorCanvas if std::mem::take(&mut state.canvas_replace_draft) => state.numeric_draft.clear(),
                         FocusedInput::InspectorNumber | FocusedInput::InspectorCanvas => { state.numeric_draft.pop(); }
                         FocusedInput::AssetSearch => { state.asset_search.pop(); state.assets_scroll = 0.0; }
                         FocusedInput::ProjectSearch => { state.project_search.pop(); state.project_scroll = 0.0; }
@@ -364,7 +384,7 @@ impl EditorInputController {
                         FocusedInput::ProjectRename => commit_project_rename(state, app),
                         FocusedInput::InspectorName => commit_inspector_name(state, app),
                         FocusedInput::InspectorNumber => commit_inspector_number(state, app),
-                        FocusedInput::InspectorCanvas => { if !crate::nav_actions::finish_field(state, app, true) { crate::inspector_2d_actions::commit_field(state, app); } }
+                        FocusedInput::InspectorCanvas => { if !crate::inspector_2d::inspector_sprite_shape_2d::fields::blocks_submit(state) && !crate::nav_actions::finish_field(state, app, true) { crate::inspector_2d_actions::commit_field(state, app); } }
                         _ => state.focused_input = FocusedInput::None,
                     }
                     return;
@@ -461,6 +481,7 @@ impl EditorInputController {
                     state.collapsed_nodes.remove(&e.to_bits());
                 }
             }
+            KeyCode::Delete | KeyCode::Backspace if pressed && self.delete_sprite_shape_point(state, app) => {}
             KeyCode::Delete | KeyCode::Backspace if pressed && (code == KeyCode::Delete || state.focus_panel == FocusPanel::Timeline) => {
                 if code == KeyCode::Delete && crate::lighting_2d_gizmos::delete_vertex(state, app) { return; }
                 if state.focus_panel == FocusPanel::Timeline {
@@ -559,7 +580,7 @@ impl EditorInputController {
                 crate::inspector_panel::script_actions::prepare_play(state, app);
                 if self.modifiers.alt_key() { state.step_play_frame(app); }
                 else if shift { state.toggle_audio_pause(app); }
-                else { self.cancel_ik_inspector(state, app); crate::inspector_particle_2d::cancel_ring_input(state); finish_text_focus(state, app); toggle_play(state, app); }
+                else { self.cancel_ik_inspector(state, app); crate::inspector_particle_2d::prepare_for_play(state); finish_text_focus(state, app); toggle_play(state, app); }
             }
             KeyCode::KeyS if ctrl => {
                 crate::inspector_panel::script_actions::prepare_play(state, app);
@@ -632,6 +653,8 @@ impl EditorInputController {
             state.rename_entity = None;
             state.rename_asset_path = None;
             state.numeric_field = None;
+            state.numeric_draft.clear();
+            state.canvas_replace_draft = false;
             state.ime_preedit.clear();
         } else if state.open_menu != OpenMenu::None || state.tile_brush.menu_open {
             state.close_menus();
@@ -701,6 +724,14 @@ pub(crate) fn finish_text_focus(state: &mut EditorState, app: &mut App) {
         FocusedInput::InspectorCanvas => crate::inspector_2d_actions::commit_field(state, app),
         FocusedInput::InspectorScript => crate::inspector_panel::script_actions::commit_draft(state, app),
         _ => {}
+    }
+    if matches!(state.focused_input, FocusedInput::InspectorNumber | FocusedInput::InspectorCanvas)
+        && (state.numeric_field.as_deref().is_some_and(crate::insp_widgets::is_transform_axis) || crate::inspector_2d::shared_order_invalid(state))
+    {
+        state.numeric_field = None;
+        state.numeric_draft.clear();
+        state.canvas_replace_draft = false;
+        state.ime_preedit.clear();
     }
     state.focused_input = FocusedInput::None;
 }

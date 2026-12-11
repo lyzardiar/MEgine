@@ -8,6 +8,7 @@ mod camera_stack_inspector;
 mod graph_checks;
 #[path = "headless_canvas_image_mask.rs"]
 mod image_mask;
+mod pixel_history;
 mod stencil_checks;
 mod sprite_mask_authoring;
 mod sprite_mask_evidence;
@@ -42,33 +43,27 @@ pub(crate) fn run_if_requested(args: &[String]) -> Option<Result> {
     if let Some(result) = image_mask::run_if_requested(args) { return Some(result); }
     if let Some(result) = sprite_mask_authoring::run_if_requested(args) { return Some(result); }
     if let Some(result) = sprite_mask_evidence::run_if_requested(args) { return Some(result); }
-    let index = args.iter().position(|arg| matches!(arg.as_str(), "--verify-frame-debugger" | "--verify-frame-debugger-stencil"))?;
+    let index = args.iter().position(|arg| matches!(arg.as_str(), "--verify-frame-debugger" | "--verify-frame-debugger-stencil" | "--verify-frame-debugger-pixel-history"))?;
     Some((|| {
         let flag = &args[index];
         require(args.iter().any(|arg| arg == "--nographics"), format!("{flag} requires --nographics"))?;
         let dir = args.get(index + 1).filter(|arg| !arg.starts_with("--")).ok_or_else(|| format!("expected {flag} <output directory>"))?;
         let no_timestamps = args.iter().any(|arg| arg == "--no-gpu-timestamps");
-        if flag == "--verify-frame-debugger-stencil" { stencil_checks::run(Path::new(dir), no_timestamps) }
-        else { verify(Path::new(dir), no_timestamps) }
+        if flag == "--verify-frame-debugger-stencil" { return stencil_checks::run(Path::new(dir), no_timestamps); }
+        let pixel_only = flag == "--verify-frame-debugger-pixel-history";
+        let output = PathBuf::from(dir);
+        std::thread::Builder::new().name("frame-debugger-verification".into()).stack_size(8 * 1024 * 1024)
+            .spawn(move || {
+                let result = if pixel_only { pixel_history::verify_only(&output, no_timestamps) } else { verify(&output, no_timestamps) };
+                result.map_err(|error| error.to_string())
+            })?.join().map_err(|_| "Frame Debugger verification thread panicked")??;
+        Ok(())
     })())
 }
 
 fn verify(output: &Path, no_timestamps: bool) -> Result {
-    let root = std::env::current_dir()?;
-    for fixture in [CANVAS, PBR] {
-        require(root.join(fixture).is_file(), format!("fixture missing: {fixture}; run from the repository root"))?;
-    }
     let output = std::path::absolute(output)?;
-    let project = output.join("project");
-    for pack in ["assets/canvas-2d-mvp", "assets/pbr-showcase"] {
-        crate::headless_canvas::copy_fixture(&root.join(pack), &project.join(pack))?;
-    }
-    let gpu = GpuDevice::new_headless(GpuDeviceConfig {
-        disable_timestamp_query: no_timestamps,
-        enable_validation: true,
-        ..Default::default()
-    })?;
-    let mut editor = Editor::new(gpu, project);
+    let mut editor = fixture_editor(&output, no_timestamps, &[CANVAS, PBR])?;
     println!("adapter={} backend={:?} timestamps={}", editor.gpu.caps.adapter_name,
         editor.gpu.caps.backend, editor.gpu.caps.supports_timestamp_query);
     let canvas_order = fixtures::canvas(&mut editor, &output)?;
@@ -77,8 +72,21 @@ fn verify(output: &Path, no_timestamps: bool) -> Result {
     write_ron(&output.join("event_order.ron"), &(canvas_order, pbr_order))?;
     workspace_checks::verify(&mut editor, &output.join("ui"))?;
     graph_checks::verify(&mut editor, &output)?;
+    pixel_history::verify(&mut editor, &output.join("pixel-history"))?;
     println!("Frame Debugger offscreen verification passed");
     Ok(())
+}
+
+fn fixture_editor(output: &Path, no_timestamps: bool, fixtures: &[&str]) -> Result<Editor> {
+    let root = std::env::current_dir()?;
+    let project = output.join("project");
+    for fixture in fixtures {
+        require(root.join(fixture).is_file(), format!("fixture missing: {fixture}; run from the repository root"))?;
+        let pack = Path::new(fixture).parent().and_then(Path::parent).ok_or("invalid fixture pack path")?;
+        crate::headless_canvas::copy_fixture(&root.join(pack), &project.join(pack))?;
+    }
+    let gpu = GpuDevice::new_headless(GpuDeviceConfig { disable_timestamp_query: no_timestamps, enable_validation: true, ..Default::default() })?;
+    Ok(Editor::new(gpu, project))
 }
 
 fn require(ok: bool, detail: impl Into<String>) -> Result {

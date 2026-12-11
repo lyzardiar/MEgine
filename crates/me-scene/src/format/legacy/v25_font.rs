@@ -63,7 +63,7 @@ struct EntityFontV25 {
     hinge_joint_2d: Option<SerializedHingeJoint2D>,
     skinned_mesh_3d: Option<SerializedSkinnedMesh3D>,
     sprite_skin_2d: Option<super::SpriteSkinV49>,
-    camera_follow_2d: Option<SerializedCameraFollow2D>,
+    camera_follow_2d: Option<crate::format::legacy::CameraFollowV72>,
     /// Authored ID for an in-memory snapshot keyed by ECS handles.
     #[doc(hidden)]
     #[rkyv(with = rkyv::with::Skip)]
@@ -143,7 +143,7 @@ pub(in crate::format) fn decode_bin_v25_font(payload: &[u8]) -> Result<SceneAsse
             hinge_joint_2d: row.hinge_joint_2d,
             skinned_mesh_3d: row.skinned_mesh_3d,
             sprite_skin_2d: row.sprite_skin_2d.map(Into::into),
-            camera_follow_2d: row.camera_follow_2d,
+            camera_follow_2d: row.camera_follow_2d.map(Into::into),
             rigid_body_3d: None,
             collider_3d: None,
             fixed_joint_3d: None,

@@ -41,7 +41,7 @@ pub mod sprite_shape_2d;
 mod sprite_shape_mesh;
 mod sprite_shape_pass;
 pub use sprite_shape_2d::{EdgeUvMode, SpriteShape2D};
-pub use sprite_shape_pass::ExtractedSpriteShape2D;
+pub use sprite_shape_pass::{ExtractedSpriteShape2D, validate_sprite_shape_transform};
 pub use sprite_assets::sprite_normal_assets;
 pub mod tilemap;
 pub mod tile_assets;
@@ -52,8 +52,8 @@ pub mod sprite_skin;
 pub mod sprite_ik;
 pub mod textures;
 
-pub use camera_follow::{CameraFollowRuntimeState2D, CameraFollowViewport2D};
-pub use camera_follow_data::{CameraFollow2D, CameraFollow2DData, RuntimeEntityBinding, SceneEntityBinding, SerializedCameraFollow2D};
+pub use camera_follow::{CameraFollowRuntimeState2D, CameraFollowViewport2D, CameraPolygonStatus2D, supports_polygon_view};
+pub use camera_follow_data::{CameraFollow2D, CameraFollow2DData, CameraFollowBoundsShape, RuntimeEntityBinding, SceneEntityBinding, SerializedCameraFollow2D};
 pub use camera_stack_2d::*;
 pub use extract::{
     display_transform, extract_scene_system, AuthoritativeScene, Camera3D, CameraClearFlags, CameraProjection, DebugViewMode, DirectionalLight, ExtractedCamera,

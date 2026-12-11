@@ -21,12 +21,15 @@ pub(in super::super) fn verify(editor: &mut Editor, stage: &Path, mut capture: O
     let report = stage.join("nav-link-3d-authoring.txt");
     let mut results = String::new();
     let mut failures = 0;
-    let cases: [fn(&mut Replay<'_>) -> Result; 7] = [layout_and_focus, transform_drag, cancel_drag, directions, faults, history, round_trip];
+    let cases: [fn(&mut Replay<'_>, Option<&mut WindowCapture<'_>>) -> Result; 7] = [
+        |r, _| layout_and_focus(r), |r, _| transform_drag(r), |r, _| cancel_drag(r), directions, faults,
+        |r, _| history(r), |r, _| round_trip(r),
+    ];
     for (i, case) in cases.into_iter().enumerate() {
         let id = format!("NL3-U{:02}", i + 1);
         let result: Result = (|| {
             let mut replay = Replay::new(editor, &fixture)?;
-            case(&mut replay)?;
+            case(&mut replay, capture.as_mut())?;
             if let Some(capture) = &mut capture {
                 let tree = layout(replay.editor);
                 capture.save(replay.editor, &tree, scene_rect(&tree)?, &format!("{}.png", id.to_lowercase()))?;
@@ -125,6 +128,10 @@ impl<'a> Replay<'a> {
     fn text(&mut self, value: &str) { self.key(None, Some(value), ModifiersState::empty()); }
     fn press(&mut self, code: KeyCode) { self.key(Some(code), None, ModifiersState::empty()); }
     fn tree(&mut self) -> UiTree { layout(self.editor) }
+    fn capture(&mut self, capture: Option<&mut WindowCapture<'_>>, tree: &UiTree, file: &str) -> Result {
+        if let Some(capture) = capture { capture.save(self.editor, tree, scene_rect(tree)?, file)?; }
+        Ok(())
+    }
     fn diag(&mut self) -> overlay::Diagnosis {
         self.editor.state.nav.link.diagnosis.borrow_mut().take();
         overlay::diagnosis(&self.editor.app, &self.editor.state, self.owner).unwrap()
@@ -262,10 +269,15 @@ fn cancel_drag(r: &mut Replay<'_>) -> Result {
     require(count(&tree, "NavLinkEndpointLetter") == 0 && count(&tree, "NavLinkHandle") == 0, "old selection still owns Scene markers")
 }
 
-fn directions(r: &mut Replay<'_>) -> Result {
-    require(count(&r.tree(), "NavLinkAuthorStartToEnd") == 1 && count(&r.tree(), "NavLinkAuthorEndToStart") == 1, "double direction arrows missing")?;
+fn directions(r: &mut Replay<'_>, mut capture: Option<&mut WindowCapture<'_>>) -> Result {
+    let tree = r.tree();
+    require(count(&tree, "NavLinkAuthorStartToEnd") == 1 && count(&tree, "NavLinkAuthorEndToStart") == 1, "double direction arrows missing")?;
+    r.capture(capture.as_deref_mut(), &tree, "nl3-u04-both-ways.png")?;
     r.command("NavLinkOneWay")?;
-    require(count(&r.tree(), "NavLinkAuthorEndToStart") == 0 && r.editor.query(T, S, Default::default()).status == PathStatus::Unreachable, "one-way reverse traversal remained")?;
+    let tree = r.tree();
+    require(count(&tree, "NavLinkAuthorStartToEnd") == 1 && count(&tree, "NavLinkAuthorEndToStart") == 0
+        && r.editor.query(T, S, Default::default()).status == PathStatus::Unreachable, "one-way arrows or reverse traversal were incorrect")?;
+    r.capture(capture.as_deref_mut(), &tree, "nl3-u04-one-way.png")?;
     require(r.editor.query(S, T, Default::default()).link_spans.first().is_some_and(|span| span.link_id == 30 && span.direction == Direction::StartToEnd), "forward span was not L30")?;
     r.command("NavLinkBothWays")?;
     dock(r.editor, false);
@@ -282,6 +294,7 @@ fn directions(r: &mut Replay<'_>) -> Result {
         require(count(&tree, id) == 1, format!("expected one {id}"))?;
     }
     require(count(&tree, "NavLinkAuthorStartToEnd") == 0, "author arrow obscured the overlapping query")?;
+    r.capture(capture.as_deref_mut(), &tree, "nl3-u04-reverse-query.png")?;
     r.editor.state.scene_is_2d = true;
     let tree = r.tree();
     require(count(&tree, "NavLinkSceneStatus") == 0 && count(&tree, "NavLinkQuerySpan") == 0, "Scene 2D leaked navigation link geometry")?;
@@ -294,7 +307,9 @@ fn directions(r: &mut Replay<'_>) -> Result {
     dock(r.editor, true);
     r.editor.state.nav.path = false;
     frame_station(r.editor, [6.0, 0.0, 0.0], 160.0);
-    require(count(&r.tree(), "NavLinkDirectionLabel") == 1, "short projected span did not retain direction text")?;
+    let tree = r.tree();
+    require(count(&tree, "NavLinkDirectionLabel") == 1 && contains(&tree, "S ↔ E"), "short projected span did not retain direction text")?;
+    r.capture(capture, &tree, "nl3-u04-short-span.png")?;
     frame_station(r.editor, [6.0, 0.0, 0.0], 13.0);
     r.command("NavLinkEditStart")?;
     r.editor.app.world.entity_mut(r.owner).insert(me_render::MeshRenderer::default());
@@ -310,7 +325,7 @@ fn directions(r: &mut Replay<'_>) -> Result {
     Ok(())
 }
 
-fn faults(r: &mut Replay<'_>) -> Result {
+fn faults(r: &mut Replay<'_>, capture: Option<&mut WindowCapture<'_>>) -> Result {
     let mesh = r.editor.registry().loaded_mesh.clone().ok_or("mesh unavailable")?;
     let parent = r.editor.entity(20)?;
     r.editor.app.world.entity_mut(parent).insert(SceneActive(false));
@@ -333,6 +348,9 @@ fn faults(r: &mut Replay<'_>) -> Result {
     let diag = r.diag();
     require(diag.result.status == Status::InvalidEndEndpoint && diag.projection(End::Start).is_some_and(|p| p.poly_id == 0)
         && diag.projection(End::End).is_none(), "invalid End cleared the good Start or left an old End")?;
+    let tree = r.tree();
+    require(contains(&tree, "End cannot project") && count(&tree, "NavLinkArrowWing") == 0, "invalid End lost its status or retained arrow wings")?;
+    r.capture(capture, &tree, "nl3-u05-invalid-end.png")?;
     r.editor.app.world.get_mut::<NavMeshLink3D>(r.owner).unwrap().end = [3.0, 0.0, 0.0];
     require(r.diag().result.status == Status::SameIsland && count(&r.tree(), "NavLinkSameIsland") > 0, "same-island warning is missing")?;
     r.editor.app.world.resource_mut::<NavMeshRegistry3D>().loaded_mesh = Some(Arc::new(NavMesh3D::from_baked(mesh_data([[0.0, 4.0, 0.0], [0.0, 4.0, 0.000005], ISLANDS[2]]))));

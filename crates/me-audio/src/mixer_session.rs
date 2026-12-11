@@ -1,4 +1,4 @@
-use crate::{AudioBus, AudioDeviceStatus, AudioEngine, AudioError, BusState, MixerCurve, MixerEchoDef, MixerGroupId, MixerGroupRef, MixerLowPassDef, MixerReverbDef, MixerSnapshotId, mixer_graph::Mixer};
+use crate::{AudioBus, AudioDeviceStatus, AudioEngine, AudioError, BusState, MixerCurve, MixerCompressorDef, MixerEchoDef, MixerGroupId, MixerGroupRef, MixerLowPassDef, MixerReverbDef, MixerSnapshotId, mixer_graph::Mixer};
 use me_project::audio_mixer::{AudioMixerAsset, AudioMixerLoadState, MAX_MIXER_GROUPS, SceneLoadMixerPolicy, validate_mixer_graph};
 use std::{collections::BTreeSet, path::{Path, PathBuf}};
 
@@ -132,6 +132,22 @@ impl AudioEngine {
             return Err(AudioError::InvalidMixer("reverb wet must be in 0..=1 and decay_seconds in 0.2..=5".into()));
         }
         if current != reverb { self.mixer.queue_reverb(slot, reverb); }
+        Ok(())
+    }
+
+    /// Returns the last accepted parameters, including a pending render command.
+    pub fn mixer_group_compressor(&self, id: MixerGroupId) -> Option<MixerCompressorDef> {
+        self.mixer.asset.groups[self.mixer.slot(id)?].compressor
+    }
+
+    /// Updates an existing compressor. Inserting or removing one requires applying a mixer asset.
+    pub fn set_mixer_group_compressor(&mut self, id: MixerGroupId, compressor: MixerCompressorDef) -> Result<(), AudioError> {
+        let slot = self.mixer.slot(id).ok_or(AudioError::MixerGroupNotFound(id))?;
+        let Some(current) = self.mixer.asset.groups[slot].compressor else {
+            return Err(AudioError::InvalidMixer("mixer group has no compressor insert".into()));
+        };
+        if !compressor.is_valid() { return Err(AudioError::InvalidMixer("compressor parameter outside its valid range".into())); }
+        if current != compressor { self.mixer.queue_compressor(slot, compressor); }
         Ok(())
     }
 

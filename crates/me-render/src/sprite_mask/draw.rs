@@ -139,7 +139,8 @@ impl WorldMaskRenderer {
                     wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(view) },
                     wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::Sampler(&pipeline.linear) }] }));
         }
-        let info = color_pass("world_sprite_mask_establish", COVERAGE, &targets.coverage, wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT));
+        let mut info = color_pass("world_sprite_mask_establish", COVERAGE, &targets.coverage, wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT));
+        info.color_camera_local = true;
         let mut pass = begin_pass(encoder, debug, pass_desc(&info, &[color_attachment(&info)]), Some(&info));
         pass.set_pipeline(&pipeline.raw);
         for binding in &bindings { pass.set_bind_group(0, binding, &[]); pass.draw(0..4, 0..1); }
@@ -193,7 +194,8 @@ impl WorldMaskRenderer {
         let entries = [sample(0, source), sample(1, coverage)];
         let entries = &entries[..if mode == Resolve::Copy { 1 } else { 2 }];
         let group = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("world Sprite Mask resolve"), layout: &layout, entries });
-        let info = color_pass("world_sprite_mask_resolve", "target_color", target, wgpu::LoadOp::Load);
+        let mut info = color_pass("world_sprite_mask_resolve", "target_color", target, wgpu::LoadOp::Load);
+        info.color_full_write = mode == Resolve::Copy && source.texture().size() == target.texture().size();
         let mut pass = begin_pass(encoder, debug, pass_desc(&info, &[color_attachment(&info)]), Some(&info));
         pass.set_pipeline(&pipeline.raw);
         pass.set_bind_group(0, &group, &[]);

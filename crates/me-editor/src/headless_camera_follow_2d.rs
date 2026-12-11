@@ -38,15 +38,49 @@ const SCENES: &[(&str, u32, &[u32])] = &[
 ];
 
 pub(crate) fn run_if_requested(args: &[String]) -> Option<Result> {
-    let index = args.iter().position(|arg| arg == "--verify-camera-follow-2d")?;
+    let index = args.iter().position(|arg| matches!(arg.as_str(), "--verify-camera-follow-2d" | "--verify-camera-polygon-2d"))?;
+    let polygon = args[index] == "--verify-camera-polygon-2d";
     Some((|| {
         require(args.iter().any(|arg| arg == "--nographics"), "requires --nographics")?;
-        let output = args.get(index + 1).filter(|arg| !arg.is_empty() && !arg.starts_with("--")).ok_or("expected --verify-camera-follow-2d <output directory>")?.clone();
+        let output = args.get(index + 1).filter(|arg| !arg.is_empty() && !arg.starts_with("--"))
+            .ok_or_else(|| format!("expected {} <output directory>", args[index]))?.clone();
         std::thread::Builder::new().name("camera-follow-verification".into()).stack_size(8 * 1024 * 1024)
-            .spawn(move || verify(Path::new(&output)).map_err(|error| error.to_string()))?
+            .spawn(move || {
+                let verify = if polygon { verify_polygon } else { verify };
+                verify(Path::new(&output)).map_err(|error| error.to_string())
+            })?
             .join().map_err(|_| "Camera Follow 2D verification thread panicked")??;
         Ok(())
     })())
+}
+
+fn verify_polygon(output: &Path) -> Result {
+    let project = output.join("project");
+    let scenarios = output.join("scenarios");
+    let mut inputs = fs::read_dir(scenarios)?.collect::<std::io::Result<Vec<_>>>()?;
+    inputs.retain(|entry| entry.path().extension().is_some_and(|extension| extension == "ron"));
+    inputs.sort_by_key(|entry| entry.file_name());
+    require(!inputs.is_empty(), "missing polygon replay scenarios")?;
+    let gpu = GpuDevice::new_headless(GpuDeviceConfig { enable_validation: true, ..Default::default() })?;
+    let mut editor = Editor::new(&project, gpu);
+    let mut runs = Vec::new();
+    for input in inputs {
+        let path = input.path();
+        let name = path.file_stem().and_then(|stem| stem.to_str()).ok_or("invalid polygon replay filename")?;
+        let plan = me_scene::camera_polygon_replay::Plan::load(&path)?;
+        let size = plan.initial_size;
+        let scene = editor.path(name);
+        println!("Camera Polygon Editor begin {name}");
+        record_run(&mut runs, name, size, editor.trace_polygon(name, &scene, plan, output));
+        println!("Camera Polygon Editor end {name}");
+    }
+    let name = "CPC-U01/U02/U05/U06/U07/U08";
+    let error = editor.polygon_authoring(output).err().map(|error| error.to_string());
+    println!("Camera Polygon Editor {name}: {}", error.as_deref().unwrap_or("passed"));
+    let checks = [json!({"name": name, "passed": error.is_none(), "error": error})];
+    let failed = runs.iter().chain(&checks).filter(|entry| entry["passed"] != true).count();
+    fs::write(output.join("summary.json"), serde_json::to_vec_pretty(&json!({"runs": runs, "checks": checks, "failed": failed}))?)?;
+    require(failed == 0, format!("{failed} Editor polygon replays failed. See summary.json"))
 }
 
 fn verify(output: &Path) -> Result {
@@ -182,7 +216,7 @@ impl Editor {
     }
 
     fn follow(&self, entity: Entity) -> Result<CameraFollow2D> {
-        self.app.world.get::<CameraFollow2D>(entity).copied().ok_or_else(|| "missing CameraFollow2D".into())
+        self.app.world.get::<CameraFollow2D>(entity).cloned().ok_or_else(|| "missing CameraFollow2D".into())
     }
 
     fn tree(&mut self) -> UiTree {
@@ -285,6 +319,48 @@ impl Editor {
     fn start(&mut self, [width, height]: [u32; 2]) {
         crate::game_input::sync_game_view(&mut self.app, &self.state, UiRect { x: 0.0, y: 0.0, width: width as f32, height: height as f32 });
         self.state.enter_play_mode(&mut self.app);
+    }
+
+    fn trace_polygon(&mut self, name: &str, path: &Path, plan: me_scene::camera_polygon_replay::Plan, output: &Path) -> Result<Vec<Value>> {
+        use me_scene::camera_polygon_replay::{Tick, sample};
+        self.open_path(path)?;
+        self.state.clear_console();
+        self.start(plan.initial_size);
+        let camera = self.active()?;
+        let sync = |editor: &mut Editor, [width, height]: [u32; 2]| {
+            crate::game_input::sync_game_view(&mut editor.app, &editor.state, UiRect { x: 0.0, y: 0.0, width: width as f32, height: height as f32 }).1
+        };
+        let record = |editor: &Editor, view: me_ui_bridge::CanvasView| {
+            let member = editor.app.world.get_resource::<crate::game_input::GameScreenPlan>().and_then(|plan| plan.0.as_ref())
+                .and_then(|screen| screen.plan.members().first());
+            sample(&editor.app.world, camera, view.viewport.target_size, member, view.camera)
+        };
+        let view = sync(self, plan.initial_size);
+        let mut samples = vec![record(self, view)?];
+        samples[0]["stage"] = json!("initial");
+        for (index, stage) in plan.stages.into_iter().enumerate() {
+            stage.apply(&mut self.app.world, camera)?;
+            self.state.set_play_paused(matches!(stage.tick, Tick::Paused));
+            let mut view = sync(self, stage.size);
+            match stage.tick {
+                Tick::Fixed => { self.state.step_play_frame(&mut self.app); view = sync(self, stage.size); }
+                Tick::Update => { self.app.tick(0.0); view = sync(self, stage.size); }
+                Tick::Paused | Tick::DisplayOnly => {}
+            }
+            let mut current = record(self, view)?;
+            current["stage"] = json!(stage.label);
+            if stage.capture {
+                let file = format!("{name}.{}.png", index + 1);
+                self.game(stage.size)?.save(output.join(&file))?;
+                current["capture"] = json!(file);
+            }
+            samples.push(current);
+        }
+        self.state.exit_play_mode(&mut self.app);
+        if let Some(error) = self.state.console_logs.iter().find(|entry| entry.level == "ERR") {
+            return Err(format!("Editor console: {}", error.message).into());
+        }
+        Ok(samples)
     }
 
     fn trace(&mut self, name: &str, path: &Path, size: [u32; 2], end: u32, captures: &[u32], output: &Path, despawn: bool) -> Result<Vec<Value>> {

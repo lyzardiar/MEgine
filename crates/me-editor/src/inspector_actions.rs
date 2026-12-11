@@ -447,13 +447,40 @@ pub fn commit_inspector_name(state: &mut EditorState, app: &mut App) {
     let _ = state.commit_tx(app, batch);
 }
 
-pub fn commit_inspector_number(state: &mut EditorState, app: &mut App) {
-    state.focused_input = FocusedInput::None;
-    let Some(field) = state.numeric_field.take() else { return };
-    let Ok(val) = state.numeric_draft.trim().parse::<f32>() else { return };
-    if !val.is_finite() {
+fn transform_number(state: &EditorState, app: &App, field: &str) -> Option<f32> {
+    let transform = app.world.get::<LocalTransform>(state.inspected_entity()?)?;
+    let (kind, axis) = field.split_once('_')?;
+    let axis = match axis { "X" => 0, "Y" => 1, "Z" => 2, _ => return None };
+    match kind {
+        "Pos" => Some(transform.translation[axis]),
+        "Rot" => Some(quat_to_euler_deg(transform.rotation)[axis]),
+        "Scale" => Some(transform.scale[axis]),
+        _ => None,
+    }
+}
+
+pub(crate) fn begin_transform_edit(state: &mut EditorState, app: &App, field: &str) {
+    if field.starts_with("Pos_") && state.inspected_entity().is_some_and(|entity| crate::inspector_panel::prefab::prefab_ops::nested_placement_locked(app, entity, "transform.translation")) {
+        state.status_message = "Nested placement is locked in the scene".into();
         return;
     }
+    let Some(value) = transform_number(state, app, field) else { return; };
+    state.numeric_field = Some(field.into());
+    state.numeric_draft = crate::insp_widgets::fmt_num(value);
+    state.canvas_replace_draft = false;
+    state.focused_input = FocusedInput::InspectorNumber;
+}
+
+pub(crate) fn finite_number(input: &str) -> Option<f32> {
+    input.trim().parse::<f32>().ok().filter(|value| value.is_finite())
+}
+
+pub fn commit_inspector_number(state: &mut EditorState, app: &mut App) {
+    let value = finite_number(&state.numeric_draft);
+    if value.is_none() && state.numeric_field.as_deref().is_some_and(crate::insp_widgets::is_transform_axis) { return; }
+    state.focused_input = FocusedInput::None;
+    let Some(field) = state.numeric_field.take() else { return };
+    let Some(val) = value else { return };
     if matches!(field.as_str(), "UvTile_X" | "UvTile_Y" | "UvOff_X" | "UvOff_Y") {
         if let Some(e) = state.inspected_entity() && let Some(mesh) = app.world.get::<MeshRenderer>(e) {
             let initial = [mesh.uv_tiling[0], mesh.uv_tiling[1], mesh.uv_offset[0], mesh.uv_offset[1]];
@@ -475,6 +502,7 @@ pub fn commit_inspector_number(state: &mut EditorState, app: &mut App) {
         }
         return;
     }
+    if transform_number(state, app, &field).is_some_and(|old| old == val || crate::insp_widgets::fmt_num(old) == state.numeric_draft.trim()) { return; }
     let uniform = state.uniform_scale_lock;
     let update = |tr: &mut LocalTransform| match field.as_str() {
             "Pos_X" => tr.translation[0] = val,

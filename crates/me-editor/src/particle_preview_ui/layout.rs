@@ -114,6 +114,15 @@ impl Layout {
         if preview.input.details_open && let Some(steps) = preview.prewarm_steps() {
             details.extend(wrap(&format!("Prewarm steps: {steps}"), inner));
         }
+        if preview.input.details_open && let Some(config) = preview.completed_config_2d() {
+            let limit = config.limit_velocity;
+            let summary = if !limit.enabled { "Off".into() } else if limit.dampen == 0.0 { "No damping".into() }
+                else {
+                    let space = match config.simulation_space { me_vfx::ParticleSimulationSpace::Local => "local", me_vfx::ParticleSimulationSpace::World => "world" };
+                    format!("{} {space} units/s · Dampen {}", limit.speed_limit, limit.dampen)
+                };
+            details.extend(wrap(&format!("Limit Velocity: {summary}"), inner));
+        }
         if let Some(config) = target.config.two_d().filter(|config| config.collision.enabled) && (density != Density::Docked || preview.input.details_open) {
             let c = stats.collision;
             details.extend(wrap(&format!("Queries {}/{} · Hits {}/{} · Killed {}/{} · Skipped {}/{} · Clamped {}/{}",

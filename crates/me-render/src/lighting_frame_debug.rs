@@ -12,10 +12,11 @@ fn pass_info<'a>(info: &LightMap2DPassInfo<'a>) -> DebugPass<'a> {
         wgpu::LoadOp::Clear(_) => wgpu::LoadOp::Clear(wgpu::Color::BLACK),
         load => load,
     };
-    let target = |name, view, layer, load| DebugAttachment { name, view, array_layer: Some(layer),
+    let target = |name, view, layer, load| DebugAttachment { name, view, mip_level: None, array_layer: Some(layer),
         ops: wgpu::Operations { load, store: wgpu::StoreOp::Store } };
     DebugPass {
-        label: LIGHTMAP_2D_PASS, graph: None,
+        label: LIGHTMAP_2D_PASS, graph: None, color_graph_id: None, color_link_external: false, color_logical_id: None, color_camera_local: true,
+        color_resolve_source: None, color_full_write: false,
         color: Some(target("lightmap_2d", info.color, base, info.color_load)),
         directional_colors: info.directional_colors.map(|views| std::array::from_fn(|i| {
             target(["E_B0", "E_B1", "E_B2"][i], views[i], base + i as u32 + 1, directional_load)

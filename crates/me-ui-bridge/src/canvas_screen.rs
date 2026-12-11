@@ -73,9 +73,13 @@ pub struct CanvasScreenPresentation {
 #[derive(Resource, Default)]
 struct ScreenDiagnostics(CameraStackDiagnostics2D);
 
+#[derive(Resource, Default)]
+struct PolygonScreenDiagnostics(Option<(Entity, &'static str, bool)>);
+
 impl CanvasScreenPresentation {
     pub fn is_configured(world: &mut World) -> bool {
         world.query::<&CameraStack2D>().iter(world).next().is_some()
+            || world.query::<(&Camera3D, &CameraFollow2D)>().iter(world).any(|(camera, follow)| camera.active && follow.uses_polygon())
             || world.query::<&me_render::CameraTargetTexture>().iter(world).next().is_some()
             || world.get_resource::<ScreenCameraTargets2D>().is_some_and(|targets| targets.entities().any(|entity| world.get::<Camera3D>(entity).is_some()))
     }
@@ -104,13 +108,14 @@ impl CanvasScreenPresentation {
             } else { targets.map_or(ScreenCameraTarget2D::Screen, |targets| targets.target(entity)) }, camera: world.get::<Camera3D>(entity),
             transform: world.get::<WorldTransform>(entity).map(|authority| me_render::display_transform(display, entity, authority)),
             follow: world.get::<CameraFollow2D>(entity), stack: world.get::<CameraStack2D>(entity),
+            held_polygon_center: display.and_then(|_| world.get::<me_render::CameraFollowRuntimeState2D>(entity)).and_then(|state| state.last_written_center_xy),
         };
         let mut seen = HashSet::new();
         let candidates: Vec<_> = cameras.iter(world).map(|(entity, ..)| entity).chain(extra.iter(world)).chain(references)
             .filter(|&entity| world.get_entity(entity).is_ok() && world.get::<me_render::VirtualCamera2D>(entity).is_none() && seen.insert(entity)).map(candidate).collect();
         let presented_auxiliary = candidates.iter().filter(|candidate| candidate.target == ScreenCameraTarget2D::AuxiliaryPresented).map(|candidate| candidate.entity);
-        let mut plan = CameraStackPlan2D::build(scene, &candidates, target);
-        if let Some(output) = display.and_then(|_| world.get_resource::<me_render::VirtualCameraOutput2D>()) { plan.apply_virtual_camera(*output, scene); }
+        let virtual_output = display.and_then(|_| world.get_resource::<me_render::VirtualCameraOutput2D>()).copied();
+        let plan = CameraStackPlan2D::build_with_virtual(scene, &candidates, target, virtual_output);
         let cameras = plan.members().iter().map(|member| CanvasScreenCamera { entity: member.entity(), frame: member.frame, layer_mask: member.layer_mask });
         let canvas = Arc::new(CanvasScreenPlan::new(plan.target().size, plan.mode() == CameraStackMode2D::Stacked, scene.uses_runtime_display, cameras, presented_auxiliary));
         let layers = layer_query.iter(world).filter(|(_, layer)| layer.0 != 0).map(|(entity, layer)| (entity, layer.0)).collect();
@@ -120,6 +125,22 @@ impl CanvasScreenPresentation {
     pub fn canvas_plan(&self) -> Arc<CanvasScreenPlan> { Arc::clone(&self.canvas) }
 
     pub fn report_diagnostics(world: &mut World, presentation: Option<&Self>) {
+        if let Some(presentation) = presentation.filter(|frame| frame.plan.mode() != CameraStackMode2D::Suspended) {
+            let main = presentation.plan.members().first();
+            let current = main.and_then(|member| member.entity().map(|entity| (entity,
+                member.polygon_status.map_or("", me_render::CameraPolygonStatus2D::code), member.pixel_perfect_suspended_by_polygon)));
+            let mut diagnostics = world.get_resource_or_insert_with(PolygonScreenDiagnostics::default);
+            if let Some((entity, code, suspended)) = current {
+                let previous = diagnostics.0.filter(|(camera, _, _)| *camera == entity);
+                if code != "" && code != "Resolved" && previous.is_none_or(|(_, old, _)| old != code) {
+                    tracing::warn!(?entity, code, status = ?main.and_then(|member| member.polygon_status), "Camera Follow 2D");
+                }
+                if suspended && !previous.is_some_and(|(_, _, active)| active) {
+                    tracing::warn!(?entity, code = "PixelPerfectSuspendedByPolygon", "Camera Follow 2D");
+                }
+            }
+            diagnostics.0 = current;
+        } else if presentation.is_none() { world.remove_resource::<PolygonScreenDiagnostics>(); }
         if let Some(presentation) = presentation {
             let mut diagnostics = world.get_resource_or_insert_with(ScreenDiagnostics::default);
             for issue in diagnostics.0.update(&presentation.plan) {
