@@ -42,6 +42,10 @@ mod canvas_fit_scroll;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod scene_sprite_warmup;
 pub mod canvas_replay;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod canvas_multi_touch_replay;
+mod canvas_touch_input;
+pub use canvas_touch_input::{CanvasGameTouches, CanvasTouchEvent, CanvasTouchInput, CanvasTouchKey, CanvasTouchPhase, begin_game_touches, cancel_game_touches, publish_game_touch};
 pub mod canvas_event_trigger_replay;
 pub mod canvas_virtual_list_replay;
 pub mod input_actions;

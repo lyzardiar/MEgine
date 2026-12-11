@@ -36,6 +36,16 @@ pub fn safe_area(app: &AndroidApp) -> Option<[f32; 4]> {
     }).ok()
 }
 
+pub fn legacy_primary_touch(app: &AndroidApp) -> bool {
+    with_activity(app, |env, activity| {
+        let intent = env.call_method(activity, jni::jni_str!("getIntent"), jni::jni_sig!("()Landroid/content/Intent;"), &[])?.l()?;
+        if intent.is_null() { return Ok(false); }
+        let key = env.new_string("mengine_legacy_primary_touch")?;
+        env.call_method(&intent, jni::jni_str!("getBooleanExtra"), jni::jni_sig!("(Ljava/lang/String;Z)Z"),
+            &[JValue::Object(key.as_ref()), JValue::Bool(jni::sys::JNI_FALSE)])?.z()
+    }).unwrap_or(false)
+}
+
 pub fn fatal_dialog(app: &AndroidApp, error: &crate::BootError) -> bool {
     with_activity(app, |env, activity| {
         let code = env.new_string(format!("{:?}", error.code))?;

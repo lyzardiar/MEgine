@@ -76,6 +76,13 @@ pub struct CanvasDropdown {
 impl CanvasDropdown {
     pub fn opened(&self) -> Option<&OpenDropdownState> { self.open_dropdown.as_ref() }
 
+    pub(crate) fn capture_press(&self, id: u64) -> Option<CanvasReceiver> {
+        let state = self.open_dropdown?;
+        self.presses.contains_key(&(id, MouseButton::Left)).then_some(state.host)
+    }
+
+    pub(crate) fn cancel_pointer(&mut self, id: u64) { self.presses.retain(|&(pointer, _), _| pointer != id); }
+
     /// Called for the focused control's Confirm edge or a completed host click after normal hit routing.
     pub fn open(&mut self, frame: &CanvasFrame, world: &World, entity: Entity) -> DropdownResult {
         let Some(control) = world.get::<UiDropdown>(entity).filter(|control| control.interactable) else { return DropdownResult::default(); };
@@ -167,6 +174,7 @@ impl CanvasDropdown {
                 result.consumed = true;
             }
             PointerAction::Press(button) if state.is_some() => {
+                if button == MouseButton::Left && self.presses.keys().any(|&(_, held)| held == MouseButton::Left) { return result; }
                 let choice = (!self.paused && button == MouseButton::Left).then_some(hit).flatten();
                 self.presses.insert((id, button), choice);
                 if !self.paused && button == MouseButton::Left && point.is_none() { return self.close(true, result); }
@@ -186,13 +194,16 @@ impl CanvasDropdown {
                         if *choice != hit { *choice = None; }
                     }
                 }
-                if !self.paused && let Some(state) = self.open_dropdown.as_mut() && hit.is_some() {
+                if !self.paused && let Some(state) = self.open_dropdown.as_mut() && hit.is_some()
+                    && (self.presses.contains_key(&(id, MouseButton::Left))
+                        || id == crate::MOUSE_POINTER_ID && !self.presses.keys().any(|&(_, held)| held == MouseButton::Left))
+                {
                     state.highlighted_index = hit;
                 }
             }
             PointerAction::Cancel => {
                 let count = self.presses.len();
-                self.presses.retain(|&(pointer, _), _| pointer != id);
+                self.cancel_pointer(id);
                 result.consumed |= count != self.presses.len();
             }
             _ => {}

@@ -89,7 +89,7 @@ use std::sync::Arc;
 use std::time::Instant;
 use winit::application::ApplicationHandler;
 use winit::event::WindowEvent;
-use winit::event_loop::{ActiveEventLoop, EventLoop};
+use winit::event_loop::ActiveEventLoop;
 #[cfg(windows)]
 use winit::event_loop::EventLoopProxy;
 use winit::window::{Window, WindowId};
@@ -303,7 +303,11 @@ enum PlayerUserEvent {
 
 impl ApplicationHandler<PlayerUserEvent> for PlayerWindowApp {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
-        if self.window.is_some() {
+        if let (Some(window), Some(canvas)) = (&self.window, &mut self.canvas) {
+            if let Err(error) = self.canvas_input.handle(window, canvas, &mut self.app, WindowEvent::Focused(window.has_focus())) {
+                self.error = Some(error);
+                event_loop.exit();
+            }
             return;
         }
         let attrs = Window::default_attributes()
@@ -374,6 +378,15 @@ impl ApplicationHandler<PlayerUserEvent> for PlayerWindowApp {
         self.presentation = Some(presentation);
     }
 
+    fn suspended(&mut self, event_loop: &ActiveEventLoop) {
+        if let (Some(window), Some(canvas)) = (&self.window, &mut self.canvas) {
+            if let Err(error) = self.canvas_input.handle(window, canvas, &mut self.app, WindowEvent::Focused(false)) {
+                self.error = Some(error);
+                event_loop.exit();
+            }
+        }
+    }
+
     fn user_event(&mut self, _event_loop: &ActiveEventLoop, event: PlayerUserEvent) {
         match event {
             #[cfg(windows)]
@@ -386,7 +399,8 @@ impl ApplicationHandler<PlayerUserEvent> for PlayerWindowApp {
         }
     }
 
-    fn exiting(&mut self, _event_loop: &ActiveEventLoop) {
+    fn exiting(&mut self, event_loop: &ActiveEventLoop) {
+        self.suspended(event_loop);
         #[cfg(windows)]
         if let Some(mut reader) = self.screen_reader.take() { reader.withdraw(); }
     }
@@ -510,6 +524,13 @@ fn write_png(path: &Path, rgba: &[u8], width: u32, height: u32) -> Result<(), St
 
 fn run() -> me_project::Result<()> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
+    if let Some(index) = args.iter().position(|arg| arg == "--verify-canvas-multi-touch") {
+        let Some([fixture, report]) = args.get(index + 1..index + 3).filter(|args| !args.iter().any(|arg| arg.to_string_lossy().starts_with("--"))) else {
+            return Err(ProjectError::new("InvalidArgument", "expected --verify-canvas-multi-touch <fixture.json> <report-dir>"));
+        };
+        return me_ui_bridge::canvas_multi_touch_replay::write_canvas_multi_touch_report(Path::new(fixture), Path::new(report))
+            .map_err(|error| ProjectError::new("CanvasMultiTouchVerificationFailed", error));
+    }
     if let Some(result) = physics_read_2d_replay::run_if_requested(&args) {
         return result.map_err(|error| ProjectError::new("PhysicsReadReplayFailed", error));
     }
@@ -670,7 +691,7 @@ fn run() -> me_project::Result<()> {
         }
         return reporter.ready();
     }
-    let event_loop = match EventLoop::<PlayerUserEvent>::with_user_event().build() {
+    let event_loop = match me_platform::input::build_touch_event_loop::<PlayerUserEvent>() {
         Ok(loop_) => loop_,
         Err(err) => return publish_failure(&mut reporter, ProjectError::new("GraphicsInitFailed", err.to_string())),
     };
