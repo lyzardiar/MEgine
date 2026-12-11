@@ -62,13 +62,6 @@ pub(crate) fn draw_scene_drop_hint(tree: &mut UiTree, vp: UiNodeId, state: &Edit
 }
 
 impl EditorInputController {
-    pub(super) fn motion_2d_authoring(&mut self, tree: Option<&UiTree>, state: &mut EditorState, app: &mut App) -> bool {
-        if crate::nav_actions::link::input::motion(state, app, self.cursor_px, self.modifiers.control_key()) { return true; }
-        if crate::inspector_2d::adaptive::motion(state, app, self.cursor_px[0]) { return true; }
-        if crate::physics_2d::area_force::move_number_drag(state, self.cursor_px[0]) { return true; }
-        self.motion_sprite_shape(state, app) || self.ik_inspector_motion(app) || self.ik2d_motion(tree, state, app)
-    }
-
     pub(super) fn motion_sprite_shape(&self, state: &mut EditorState, app: &mut App) -> bool {
         state.tools.sprite_shape.cursor.set(self.cursor_px);
         shape::motion(state, app, self.cursor_px, self.modifiers.shift_key(), self.modifiers.control_key(), self.modifiers.alt_key())

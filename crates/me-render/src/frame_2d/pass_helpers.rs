@@ -8,7 +8,7 @@ pub(super) fn stack_camera_start(gpu: &GpuDevice, encoder: &mut wgpu::CommandEnc
     let label = "camera_stack_target_2d";
     let mut info = color_pass(label, "target_color", target.color, load);
     let depth_ops = wgpu::Operations { load: wgpu::LoadOp::Clear(1.0), store: wgpu::StoreOp::Store };
-    info.depth = target.depth.map(|view| DebugAttachment { name: "target_depth", view, array_layer: None, ops: depth_ops });
+    info.depth = target.depth.map(|view| DebugAttachment { name: "target_depth", view, mip_level: None, array_layer: None, ops: depth_ops });
     let start = me_gpu::time::Instant::now();
     let debug_info = debug.is_some().then_some(&info);
     let pass = crate::pbr_pipeline::frame_debug_3d::begin_pass(encoder, debug, wgpu::RenderPassDescriptor {
@@ -34,7 +34,9 @@ pub(crate) fn bypasses_3d_graph(scene: &ExtractedScene) -> bool {
 pub(crate) fn stopped(debug: &Option<&mut dyn FrameDebug3d>) -> bool { debug.as_ref().is_some_and(|debug| debug.stopped()) }
 
 pub(crate) fn color_pass<'a>(label: &'static str, name: &'static str, view: &'a wgpu::TextureView, load: wgpu::LoadOp<wgpu::Color>) -> DebugPass<'a> {
-    DebugPass { label, graph: None, depth: None, stencil: None, sampled_lightmap: false, directional_colors: None, color: Some(DebugAttachment { name, view, array_layer: None,
+    DebugPass { label, graph: None, depth: None, stencil: None, sampled_lightmap: false, directional_colors: None,
+        color_graph_id: None, color_link_external: false, color_logical_id: None, color_resolve_source: None, color_camera_local: false, color_full_write: false,
+        color: Some(DebugAttachment { name, view, mip_level: None, array_layer: None,
         ops: wgpu::Operations { load, store: wgpu::StoreOp::Store } }) }
 }
 
@@ -47,7 +49,8 @@ pub(super) fn clear_target(gpu: &GpuDevice, encoder: &mut wgpu::CommandEncoder, 
     }
     let name = if label == "clear_pixel_perfect_ref" { "pixel-perfect reference color" } else { "target_color" };
     let mut info = color_pass(label, name, view, wgpu::LoadOp::Clear(color));
-    info.depth = depth.map(|view| DebugAttachment { name: "target_depth", view, array_layer: None,
+    info.color_camera_local = label == "clear_pixel_perfect_ref";
+    info.depth = depth.map(|view| DebugAttachment { name: "target_depth", view, mip_level: None, array_layer: None,
         ops: wgpu::Operations { load: wgpu::LoadOp::Clear(1.0), store: wgpu::StoreOp::Store } });
     let writes = debug.as_deref_mut().and_then(|debug| debug.begin_pass(&info));
     let started = me_gpu::time::Instant::now();

@@ -81,7 +81,7 @@ impl EditorInputController {
     pub fn handle_cursor_moved(&mut self, x: f32, y: f32, tree: Option<&UiTree>, state: &mut EditorState, app: &mut App) {
         let [dx, dy] = [x - self.cursor_px[0], y - self.cursor_px[1]];
         self.cursor_px = [x, y];
-        if self.motion_2d_authoring(tree, state, app) { return; }
+        if self.authoring_motion(tree, state, app) { return; }
         if crate::state::audio::overlay::gizmos::motion(state, app, tree, self.cursor_px, self.modifiers.shift_key()) { return; }
         if self.move_particle_input(tree, state) { return; }
         if self.move_weight_brush(tree, state, app) { return; }
@@ -254,12 +254,15 @@ impl EditorInputController {
             ActiveDrag::ScrubUv { kind, start_x, initial } => apply_scrub_uv(&kind, x, start_x, initial, state, app),
             ActiveDrag::LocalizationParam(drag) => drag.update(app, x),
             ActiveDrag::Slider { id, rect } => apply_slider_value(&id, crate::audio_mixer_input::slider_fraction(&id, rect, [x, y]), state, app),
-            ActiveDrag::FrameDebugPan { rect } => {
-                let fd = &mut state.tools.frame_dbg;
-                if let Some(size) = fd.attachment(fd.options.attachment).map(|a| a.size) {
-                    let max = [((size[0] as f32 - rect.width) * 0.5).max(0.0), ((size[1] as f32 - rect.height) * 0.5).max(0.0)];
-                    fd.pan = [(fd.pan[0] + dx).clamp(-max[0], max[0]), (fd.pan[1] + dy).clamp(-max[1], max[1])];
+            ActiveDrag::FrameDebugPan { rect } => Self::pan_frame_debugger(rect, [dx, dy], state),
+            ActiveDrag::FrameDebugPick { rect, start, dragged, can_confirm } => {
+                let distance = (x - start[0]).hypot(y - start[1]);
+                let now_dragged = dragged || distance >= crate::tool_state::frame_debugger_pixel_history::PICK_DRAG_DISTANCE;
+                if now_dragged && state.tools.frame_dbg.zoom_pixel && state.tools.frame_dbg.pixel_history.picking {
+                    let delta = if dragged { [dx, dy] } else { [x - start[0], y - start[1]] };
+                    Self::pan_frame_debugger(rect, delta, state);
                 }
+                self.active_drag = Some(ActiveDrag::FrameDebugPick { rect, start, dragged: now_dragged, can_confirm });
             }
             ActiveDrag::FrameDebugSplit { left, start_x, start_width } => {
                 let fd = &mut state.tools.frame_dbg;
@@ -654,7 +657,9 @@ impl EditorInputController {
             if !crate::timeline_2d_actions::events::right_click(&name, state) { dispatch_right_click(self.cursor_px, &name, tree, state, app); }
             return;
         }
-        if button != MouseButton::Left { return; }
+        if button != MouseButton::Left {
+            return;
+        }
 
         if crate::inspector_camera_follow_2d::picker::click(&name, state, app) || crate::render_texture_actions::click(&name, state, app) { return; }
         if name == "PlayButton" || name == "InspLockBtn" || !state.inspector_locked && (name == "HierSceneRoot" || name.starts_with("Hier_")) { crate::physics_2d::cancel_relative_draft(state); }
