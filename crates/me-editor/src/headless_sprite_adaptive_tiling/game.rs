@@ -65,6 +65,8 @@ pub(super) fn thresholds_and_atlas(editor: &mut Editor, output: &Path) -> Result
     let panel = reset(editor)?;
     let previous = f32::from_bits(21.0_f32.to_bits() - 1);
     let next = f32::from_bits(21.0_f32.to_bits() + 1);
+    let previous_y = f32::from_bits(16.0_f32.to_bits() - 1);
+    let next_y = f32::from_bits(16.0_f32.to_bits() + 1);
     let cases = [
         ([20.5, 14.0], 9, ["X: Stretch", "Y: Stretch"]),
         ([previous, 14.0], 9, ["X: Stretch", "Y: Stretch"]),
@@ -72,7 +74,9 @@ pub(super) fn thresholds_and_atlas(editor: &mut Editor, output: &Path) -> Result
         ([next, 14.0], 12, ["X: Tile", "Y: Stretch"]),
         ([21.5, 14.0], 12, ["X: Tile", "Y: Stretch"]),
         ([17.0, 15.5], 9, ["X: Stretch", "Y: Stretch"]),
+        ([17.0, previous_y], 9, ["X: Stretch", "Y: Stretch"]),
         ([17.0, 16.0], 12, ["X: Stretch", "Y: Tile"]),
+        ([17.0, next_y], 12, ["X: Stretch", "Y: Tile"]),
         ([17.0, 16.5], 12, ["X: Stretch", "Y: Tile"]),
     ];
     for (size, count, axes) in cases {

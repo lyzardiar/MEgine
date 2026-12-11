@@ -1,6 +1,8 @@
 use super::{Editor, Entity, NARROW, Path, Result, Value, WIDE, control, game, json, open, rect, rect_values, require, reset, sprite, text};
 use crate::keyboard::EditorKeyInput;
 use me_base::{SpriteDrawMode, sprite_geometry::SpriteTileMode};
+use me_render::sprite_assets::SpriteReference;
+use std::sync::Arc;
 use winit::{event::{ElementState, MouseButton}, keyboard::{KeyCode, ModifiersState}};
 
 const DRAW: &str = "SpriteDrawModePickBtn";
@@ -350,14 +352,104 @@ pub(super) fn archives(editor: &mut Editor) -> Result<Value> {
     }
 
     let frozen = "FrozenSpriteV72.mscene.bin";
+    let replay = frozen_bin(&project, editor, frozen)?;
+    Ok(json!({"archives": paths, "threshold": 0.75, "size": SIZE, "legacy_ron_quads": 25, "partial_ron_quads": [16, 12], "legacy_bin": frozen, "legacy_bin_replay": replay, "legacy_defaults": ["Continuous", "0.5"]}))
+}
+
+fn frozen_bin(project: &Path, editor: &Editor, frozen: &str) -> Result<Value> {
+    const GEM: &str = "assets/sprite-normal-lighting-2d/Textures/BevelGem.png";
+    const ENTITY: &str = "GemWest_FlipX";
+    let textures = project.join("assets/sprite-normal-lighting-2d/Textures");
+    std::fs::create_dir_all(&textures)?;
+    for (file, bytes) in [
+        ("BevelGem.png", include_bytes!("../../../../assets/sprite-normal-lighting-2d/Textures/BevelGem.png").as_slice()),
+        ("BevelGem.png.meta", include_bytes!("../../../../assets/sprite-normal-lighting-2d/Textures/BevelGem.png.meta").as_slice()),
+        ("BevelGem_n.png", include_bytes!("../../../../assets/sprite-normal-lighting-2d/Textures/BevelGem_n.png").as_slice()),
+        ("BevelGem_n.png.meta", include_bytes!("../../../../assets/sprite-normal-lighting-2d/Textures/BevelGem_n.png.meta").as_slice()),
+    ] {
+        std::fs::write(textures.join(file), bytes)?;
+    }
     let frozen_path = project.join("assets").join(frozen);
     std::fs::write(&frozen_path, include_bytes!("../../../me-scene/tests/fixtures/sprite-adaptive-v72.bin"))?;
-    let mut reopened = Editor::new(&project, editor.gpu.clone());
+    let mut reopened = Editor::new(project, editor.gpu.clone());
     reopened.state.open_scene_document(&frozen_path, &mut reopened.app)?;
-    let panel = reopened.select("GemWest_FlipX")?;
-    let loaded = sprite(&reopened, panel)?;
+    let entity = reopened.select(ENTITY)?;
+    let loaded = reopened.app.world.get::<me_render::SpriteRenderer>(entity).ok_or("frozen GemWest_FlipX is missing SpriteRenderer")?;
     require(loaded.draw_mode == SpriteDrawMode::Tiled && loaded.tile_mode == SpriteTileMode::Continuous && loaded.adaptive_threshold == 0.5 && loaded.flip_x && loaded.size == Some([31.0, 21.0]),
         "frozen MSCENE72 lost Tiled mode, flip, dimensions, or legacy tiling defaults")?;
+    require(!loaded.flip_y && loaded.sprite_path == GEM && loaded.sprite_slice_id == 0, "frozen GemWest_FlipX changed its Sprite reference or Y flip")?;
+    let reference = SpriteReference { guid: loaded.sprite_guid, path: loaded.sprite_path.clone(), slice_id: loaded.sprite_slice_id };
     fields(&mut reopened, true, false, true)?;
-    Ok(json!({"archives": paths, "threshold": 0.75, "size": SIZE, "legacy_ron_quads": 25, "partial_ron_quads": [16, 12], "legacy_bin": frozen, "legacy_defaults": ["Continuous", "0.5"]}))
+    let regions = Arc::new(parking_lot::Mutex::new(Vec::new()));
+    let trace = FrozenSpriteTrace { entity: format!("{entity:?}"), regions: regions.clone() };
+    let report = tracing::subscriber::with_default(trace, || reopened.game_draw_report([320, 180]))
+        .map_err(|error| format!("frozen {ENTITY} Game draw trace failed: {error}"))?;
+    let binding = reopened.compositor.resolved_sprite(&reference)
+        .ok_or_else(|| format!("frozen {ENTITY} failed to resolve {GEM} (slice {})", reference.slice_id))?;
+    let texture = binding.texture;
+    require(texture.rect_px == [0, 0, 64, 64] && texture.texture_size == [64; 2] && texture.pixels_per_unit == 32.0 && texture.border == [0.0; 4] && texture.filter == me_gpu::QuadFilter::Nearest,
+        format!("frozen {ENTITY} resolved an unexpected Sprite slice: {texture:?}"))?;
+    let submitted: u32 = report.events.iter().flat_map(|event| &event.quad_sources).filter(|span| span.entity_bits == entity.to_bits())
+        .map(|span| span.instances.1 - span.instances.0).sum();
+    require(submitted == 176, format!("frozen {ENTITY} submitted {submitted} quads, expected 176"))?;
+
+    // The frozen slice has a 2×2 tile period and no borders. Mirroring moves the 1-unit X tail to the left.
+    let x = [0.0, 1.0, 3.0, 5.0, 7.0, 9.0, 11.0, 13.0, 15.0, 17.0, 19.0, 21.0, 23.0, 25.0, 27.0, 29.0, 31.0];
+    let y = [0.0, 2.0, 4.0, 6.0, 8.0, 10.0, 12.0, 14.0, 16.0, 18.0, 20.0, 21.0];
+    let mut regions = regions.lock();
+    require(regions.len() == 176, format!("frozen {ENTITY} traced {} quads, expected 176", regions.len()))?;
+    regions.sort_by(|a, b| a[0][1].total_cmp(&b[0][1]).then_with(|| a[0][0].total_cmp(&b[0][0])));
+    for (row, ys) in y.windows(2).enumerate() {
+        for (col, xs) in x.windows(2).enumerate() {
+            let right_edge = if col == 0 { 32.0 } else { 64.0 };
+            let bottom_edge = if row == 10 { 32.0 } else { 64.0 };
+            let expected = [[xs[0], ys[0], xs[1], ys[1]], [right_edge, 0.0, 0.0, bottom_edge],
+                [right_edge / 64.0, 0.0, 0.0, bottom_edge / 64.0], [0.5 / 64.0, 0.5 / 64.0, 63.5 / 64.0, 63.5 / 64.0]];
+            let actual = &regions[row * 16 + col];
+            require(*actual == expected, format!("frozen {ENTITY} quad ({col}, {row}) target/source/UV/clamp: {actual:?}, expected {expected:?}"))?;
+        }
+    }
+    let [target, source, uv, clamp] = regions[160];
+    let x_cuts: Vec<_> = std::iter::once(regions[0][0][0]).chain(regions[..16].iter().map(|quad| quad[0][2])).collect();
+    let y_cuts: Vec<_> = std::iter::once(regions[0][0][1]).chain(regions.iter().step_by(16).map(|quad| quad[0][3])).collect();
+    Ok(json!({"entity": ENTITY, "sprite_path": reference.path, "slice_id": reference.slice_id, "texture_px": texture.texture_size,
+        "slice_px": texture.rect_px, "border_px": texture.border, "pixels_per_unit": texture.pixels_per_unit, "filter": "Nearest",
+        "size": [31.0, 21.0], "flip": [true, false], "x_cuts": x_cuts, "y_cuts": y_cuts, "submitted_quads": submitted, "traced_quads": regions.len(),
+        "mirrored_tail": {"target": target, "source_px": source, "uv": uv, "uv_clamp": clamp}}))
+}
+
+struct FrozenSpriteTrace {
+    entity: String,
+    regions: Arc<parking_lot::Mutex<Vec<[[f32; 4]; 4]>>>,
+}
+
+impl tracing::Subscriber for FrozenSpriteTrace {
+    fn enabled(&self, meta: &tracing::Metadata<'_>) -> bool { meta.target() == "me_render::sprite_geometry" && *meta.level() == tracing::Level::TRACE }
+    fn new_span(&self, _: &tracing::span::Attributes<'_>) -> tracing::span::Id { tracing::span::Id::from_u64(1) }
+    fn record(&self, _: &tracing::span::Id, _: &tracing::span::Record<'_>) {}
+    fn record_follows_from(&self, _: &tracing::span::Id, _: &tracing::span::Id) {}
+    fn enter(&self, _: &tracing::span::Id) {}
+    fn exit(&self, _: &tracing::span::Id) {}
+
+    fn event(&self, event: &tracing::Event<'_>) {
+        struct Region<'a> { entity: &'a str, matches: bool, rects: [Option<[f32; 4]>; 4] }
+        impl tracing::field::Visit for Region<'_> {
+            fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
+                let index = match field.name() {
+                    "entity" => { self.matches = format!("{value:?}") == self.entity; return; }
+                    "target_rect" => 0,
+                    "source_rect" => 1,
+                    "uv" => 2,
+                    "uv_clamp" => 3,
+                    _ => return,
+                };
+                self.rects[index] = serde_json::from_str(&format!("{value:?}")).ok();
+            }
+        }
+        let mut region = Region { entity: &self.entity, matches: false, rects: [None; 4] };
+        event.record(&mut region);
+        if region.matches && let [Some(target), Some(source), Some(uv), Some(clamp)] = region.rects {
+            self.regions.lock().push([target, source, uv, clamp]);
+        }
+    }
 }
