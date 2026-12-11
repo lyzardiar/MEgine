@@ -1,11 +1,11 @@
-//! Frozen layouts for MSCENE69, both MSCENE70 writers, MSCENE71 and both MSCENE73 writers.
+//! Frozen layouts for MSCENE69, both MSCENE70 writers, and MSCENE71.
 use super::v57::{archived_scene, entity_array_reaches_root};
 use super::v62::decode_scene_layout;
 use crate::format::*;
 
 macro_rules! raw_image_scene {
-    ($particle:ty, $(#[$entity_attr:meta])* $entity:ident, $(#[$scene_attr:meta])* $scene:ident $(; $shape:ty)? $(, $extra:ident: $ty:ty)*) => {
-        archived_scene!(@particle [Collider2D] [$particle] $(#[$entity_attr])* $entity, $(#[$scene_attr])* $scene, SerializedUiImage, SerializedAudioListener $(; $shape)?, row, row.camera_target_texture, row.ui_virtual_list, row.ui_drag_source, row.ui_drop_zone, row.line_renderer_2d, row.sprite_ik_2d,
+    ($particle:ty, $(#[$entity_attr:meta])* $entity:ident, $(#[$scene_attr:meta])* $scene:ident $(, $extra:ident: $ty:ty)*) => {
+        archived_scene!(@particle [Collider2D] [$particle] $(#[$entity_attr])* $entity, $(#[$scene_attr])* $scene, SerializedUiImage, SerializedAudioListener, row, row.camera_target_texture, row.ui_virtual_list, row.ui_drag_source, row.ui_drop_zone, row.line_renderer_2d, row.sprite_ik_2d,
             camera_target_texture: Option<crate::CameraTargetTexture>,
             ui_drag_source: Option<crate::SerializedUiDragSource>,
             ui_drop_zone: Option<crate::SerializedUiDropZone>,
@@ -40,20 +40,6 @@ pub(crate) fn encode_ppw_v70(scene: SceneAsset) -> Result<Vec<u8>, SceneFormatEr
     Ok(bytes)
 }
 
-// The two MSCENE73 writers used different entity layouts.
-raw_image_scene!(SerializedParticleSystem2D, ShapeEntityV73, ShapeSceneV73; SerializedSpriteShape2D,
-    constant_force_2d: Option<ConstantForce2D>, relative_joint_2d: Option<SerializedRelativeJoint2D>);
-raw_image_scene!(SerializedParticleSystem2D, BuoyancyEntityV73, BuoyancySceneV73,
-    constant_force_2d: Option<ConstantForce2D>, relative_joint_2d: Option<SerializedRelativeJoint2D>, buoyancy_effector_2d: Option<BuoyancyEffector2D>);
-
-pub(in crate::format) fn decode_bin_v73(payload: &[u8]) -> Result<SceneAsset, SceneFormatError> {
-    decode_scene_layout!(payload, 73, ArchivedShapeSceneV73, ShapeSceneV73, navmesh_surface_3d, nav_agent_3d, ui_event_trigger,
-        surface_effector_2d, ui_raw_image, constant_force_2d, relative_joint_2d, sprite_shape_2d);
-    decode_scene_layout!(payload, 73, ArchivedBuoyancySceneV73, BuoyancySceneV73, navmesh_surface_3d, nav_agent_3d, ui_event_trigger,
-        surface_effector_2d, ui_raw_image, constant_force_2d, relative_joint_2d, buoyancy_effector_2d);
-    Err(SceneFormatError::Binary("unrecognized MSCENE73 entity layout".into()))
-}
-
 pub(in crate::format) fn decode_bin_v71(payload: &[u8]) -> Result<SceneAsset, SceneFormatError> {
     decode_scene_layout!(payload, 71, ArchivedSceneV71, SceneV71, navmesh_surface_3d, nav_agent_3d, ui_event_trigger, surface_effector_2d, ui_raw_image, constant_force_2d);
     Err(SceneFormatError::Binary("unrecognized MSCENE71 entity layout".into()))
@@ -75,12 +61,16 @@ fn relative_joint_migrates_mscene71_with_ring_and_force() {
     let force = ConstantForce2D { world_force: [2.0, -3.0], ..Default::default() };
     let ring_buffer = me_vfx::ParticleRingBuffer2D::PauseUntilReplaced;
     let particle = SerializedParticleSystem2D { ring_buffer, ..Default::default() };
-    let entity = EntityV71 { stable_id: 1, constant_force_2d: Some(force), particle_system_2d: Some(particle.into()), ..Default::default() };
+    let sprite = SerializedSpriteRenderer { sprite_path: "Sprites/Panel.png".into(), sprite_slice_id: 9, draw_mode: me_base::SpriteDrawMode::Tiled,
+        size: Some([31.0, 21.0]), flip_x: true, normal_scale: 1.25, ..Default::default() };
+    let entity = EntityV71 { stable_id: 1, constant_force_2d: Some(force), particle_system_2d: Some(particle.into()),
+        sprite: Some(sprite.clone().into()), ..Default::default() };
     let scene = SceneV71 { schema_version: 71, name: String::new(), physics_2d: Default::default(), physics_3d: Default::default(), audio_startup_snapshot: None, entities: vec![entity] };
     let mut bytes = b"MSCENE71".to_vec();
     bytes.extend_from_slice(&rkyv::to_bytes::<rkyv::rancor::Error>(&scene).unwrap());
     let upgraded = decode_scene_bin(&bytes).unwrap();
     assert_eq!(upgraded.schema_version, SCENE_SCHEMA_VERSION);
+    assert_eq!(upgraded.entities[0].sprite.as_ref(), Some(&sprite));
     assert_eq!(upgraded.entities[0].constant_force_2d, Some(force));
     assert_eq!(upgraded.entities[0].particle_system_2d.as_ref().unwrap().ring_buffer, ring_buffer);
     assert!(upgraded.entities[0].relative_joint_2d.is_none());
@@ -128,32 +118,4 @@ fn prewarm_mscene71_migrates_particle_and_constant_force() {
     assert_eq!(scene.schema_version, SCENE_SCHEMA_VERSION);
     assert_eq!(scene.entities[0].particle_system_2d, Some(particle));
     assert_eq!(scene.entities[0].constant_force_2d, Some(force));
-}
-
-#[test]
-fn buoyancy_effector_archive_tests_preserve_both_mscene73_layouts() {
-    let decode = |payload: &[u8]| {
-        let mut bytes = b"MSCENE73".to_vec();
-        bytes.extend_from_slice(payload);
-        let scene = decode_scene_bin(&bytes).unwrap();
-        assert_eq!(scene.schema_version, SCENE_SCHEMA_VERSION);
-        assert_eq!(scene.entities[0].stable_id, 1);
-        scene.entities.into_iter().next().unwrap()
-    };
-
-    let shape = SerializedSpriteShape2D::default();
-    let scene = ShapeSceneV73 { schema_version: 73, entities: vec![
-        ShapeEntityV73 { stable_id: 1, sprite_shape_2d: Some(shape.clone()), ..Default::default() },
-    ], ..Default::default() };
-    let row = decode(&rkyv::to_bytes::<rkyv::rancor::Error>(&scene).unwrap());
-    assert_eq!(row.sprite_shape_2d, Some(shape));
-    assert!(row.buoyancy_effector_2d.is_none());
-
-    let buoyancy = BuoyancyEffector2D::default();
-    let scene = BuoyancySceneV73 { schema_version: 73, entities: vec![
-        BuoyancyEntityV73 { stable_id: 1, buoyancy_effector_2d: Some(buoyancy), ..Default::default() },
-    ], ..Default::default() };
-    let row = decode(&rkyv::to_bytes::<rkyv::rancor::Error>(&scene).unwrap());
-    assert_eq!(row.buoyancy_effector_2d, Some(buoyancy));
-    assert!(row.sprite_shape_2d.is_none());
 }

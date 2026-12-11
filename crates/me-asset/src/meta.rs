@@ -210,12 +210,20 @@ impl SpriteImportSettings {
             let slice = self.slices.iter().find(|slice| slice.id == slice_id).ok_or_else(|| AssetError::InvalidSprite(format!("missing slice ID {slice_id}")))?;
             return self.slice_region(slice, size);
         }
-        let [w, h] = size;
         let border = if valid_border(self.border, size) { self.border } else {
             tracing::warn!(?size, border = ?self.border, "using zero Border for legacy Sprite");
             [0.0; 4]
         };
-        Ok(SpriteRegion { rect_px: [0, 0, w, h], pixels_per_unit: self.pixels_per_unit.max(1.0), pivot: self.pivot.map(|p| p.clamp(0.0, 1.0)), border, filter_mode: self.filter_mode })
+        Ok(self.whole_region(size, border))
+    }
+
+    /// Retain a legacy whole Sprite's Border until shared geometry can report its fallback.
+    pub fn region_for_geometry(&self, size: [u32; 2], slice_id: u32) -> Result<SpriteRegion, AssetError> {
+        if slice_id == 0 { Ok(self.whole_region(size, self.border)) } else { self.region(size, slice_id) }
+    }
+
+    fn whole_region(&self, [w, h]: [u32; 2], border: [f32; 4]) -> SpriteRegion {
+        SpriteRegion { rect_px: [0, 0, w, h], pixels_per_unit: self.pixels_per_unit.max(1.0), pivot: self.pivot.map(|p| p.clamp(0.0, 1.0)), border, filter_mode: self.filter_mode }
     }
 
     fn slice_region(&self, slice: &SpriteSlice, size: [u32; 2]) -> Result<SpriteRegion, AssetError> {

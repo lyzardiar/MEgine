@@ -164,6 +164,8 @@ mod constant_force_archive_tests;
 #[cfg(test)]
 mod sprite_shape_2d_tests;
 #[cfg(test)]
+mod sprite_adaptive_archive_tests;
+#[cfg(test)]
 mod polygon_collider_tests;
 #[cfg(test)]
 mod physics_3d_tests;
@@ -186,7 +188,7 @@ pub type SerializedUiButton = UiButton;
 pub type SerializedRectMask2D = RectMask2D;
 pub type SerializedUiMask = UiMask;
 
-pub const SCENE_SCHEMA_VERSION: u32 = 74;
+pub const SCENE_SCHEMA_VERSION: u32 = 75;
 
 #[derive(Component, Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct SceneName(pub String);

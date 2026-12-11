@@ -305,7 +305,8 @@ impl SpriteAssets {
             self.resident.source_sizes.insert(key.guid, (stamp, size));
             size
         };
-        let region = source.meta.sprite.region(size, key.slice_id).map_err(|err| SpriteSourceAlphaError::InvalidSlice(format!("Sprite {}: {err}", source.relative)))?;
+        let region = if usage == SamplingUse::Scene { source.meta.sprite.region_for_geometry(size, key.slice_id) }
+            else { source.meta.sprite.region(size, key.slice_id) }.map_err(|err| SpriteSourceAlphaError::InvalidSlice(format!("Sprite {}: {err}", source.relative)))?;
         Ok((key, region, source))
     }
 

@@ -1,13 +1,13 @@
 # task_30de43f9 2D 浮力效应器
 
-规格基线 `4ba8857`。实现依据 [固定步、归档与 Cook](../designs/buoyancy-effector-2d.md) 和 [Inspector 与液面辅助线](../designs/buoyancy-effector-2d-ue.md)。`85ec074` 解决 54 个合入预检冲突，`0b7ae64` 将 `rewrite/v2` 更新至 `84ec4b3`。
+规格基线 `4ba8857`。实现依据 [固定步、归档与 Cook](../designs/buoyancy-effector-2d.md) 和 [Inspector 与液面辅助线](../designs/buoyancy-effector-2d-ue.md)。`85ec074` 解决 54 个合入预检冲突，`0b7ae64` 将 `rewrite/v2` 更新至 `84ec4b3`。随后合入 `6d5ad33`，解决自适应平铺引入的三处冲突。
 
 ## 变更范围
 
 | 范围 | 路径与行为 |
 | --- | --- |
 | 共享固定步 | `crates/me-physics/src/buoyancy_effector2d.rs`、`world2d/buoyancy_effector*`、`world2d/step.rs`。按液体半平面求圆和旋转盒的浸没面积与形心，按刚体聚合浮力、力矩与阻尼。诊断按固定步采样。 |
-| 归档与 Cook | `crates/me-scene/src/format*`、`canvas_transaction.rs`、`prefab_diff*`。保存 schema 74／`MSCENE74`，允许同实体保存 Sprite Shape 与浮力组件。`legacy/v69.rs` 读取 Sprite Shape 与 Buoyancy 两种历史 `MSCENE73` 实体布局，`legacy/v72.rs` 保留 `MSCENE72` 读入。归档保留组件存在性、作者字段和 Prefab 覆盖。`crates/me-cli/tests/buoyancy_effector_cook.rs` 走生产 Cook。 |
+| 归档与 Cook | `crates/me-scene/src/format*`、`canvas_transaction.rs`、`prefab_diff*`。`d4bf6bb` 的写入格式为 schema 74／`MSCENE74`。自适应平铺合入后写入 schema 75／`MSCENE75`，同实体可保存自适应 Sprite Renderer、Sprite Shape 和浮力。`legacy/v73.rs` 读取两种 `MSCENE73` 和两种 `MSCENE74`，`legacy/v72.rs` 保留 `MSCENE72` 读入。归档保留组件存在性、作者字段和 Prefab 覆盖。`crates/me-cli/tests/buoyancy_effector_cook.rs` 走生产 Cook。 |
 | Inspector 与 Scene | `crates/me-editor/src/physics_2d*`、`controls.rs`、`keyboard.rs`、`scene_document.rs`、`scene_ops.rs`、`scene_2d_gizmo_input.rs`、`inspector_prefab_fields.rs`、`viewport_tabs.rs`。支持添加、键盘、诊断、撤销重做。Scene 单独绘制水平液面与液体侧刻线。 |
 | 双端验证入口 | `crates/me-editor/src/headless_buoyancy_effector_2d.rs`、`crates/me-player/src/buoyancy_effector_2d_replay.rs`、`crates/me-scene/src/buoyancy_effector_2d_probe.rs` 和 `assets/physics-2d-buoyancy/`。按稳定 ID 查找夹具并报告首步与作者行为。 |
 
@@ -23,6 +23,7 @@
 | `cargo check --locked -p me-editor --message-format=short` | 首轮 Editor 与共享归档类型检查 | 外层命令退出 `1`，队列记录 Cargo 退出 `101`。复用的 `me-physics` 元数据缺少浮力接口（`E0432`、`E0433`、`E0599`）。 |
 | `cargo check -p me-editor --message-format=short` | `85ec074` 合入轮原排队会话 `93302` | 仅追回排队输出。原进程已退出，队列 `91928-57461-6c17244b-7504-4c6e-a2bb-2974d7c18093` 仍为 `queued`，无退出码。证据见 `tmp/docs-artifacts/task_30de43f9/editor-85ec074-queue.log`。 |
 | `cargo check --locked -p me-editor --message-format=short --config profile.dev.package.me-physics.debug=1` | 在共享 `target/` 重建 `me-physics` 检查元数据后复查 Editor | Cargo 退出 `101`，已编过 `me-physics` 和 `me-scene`。`physics_2d/buoyancy_effector/verification.rs:241` 误用 `BodyKind::Kinematic`，触发 `E0599`。已改用 `BodyKind::KinematicPosition`。失败日志为 `tmp/docs-artifacts/task_30de43f9/editor-check.log`。 |
+| `cargo check --locked -p me-editor --message-format=short --config profile.dev.package.me-physics.debug=1` | 修正枚举后并入自适应平铺 | Cargo 退出 `101`。`scene_sprite_adaptive.rs:10` 的 `Resource` 派生缺少 `bevy_ecs` 导入，`headless_sprite_normal_2d/capture.rs:132` 调用了不存在的 `trace`。合入修复补导入并调用同文件已用的 `game_draw_report`。失败日志为 `tmp/docs-artifacts/task_30de43f9/editor-check-fixed.log`。 |
 | `cargo check --locked -p me-player --message-format=short` | Player 与共享归档类型检查 | 候选 `5566cc3` 退出 `0` |
 | `cargo test --locked -q -p me-physics --lib buoyancy_effector` | `BE2-01`～`BE2-06` 定向用例 | 候选 `5566cc3` 退出 `0`，6 项通过、0 项失败、190 项过滤 |
 | `cargo test --locked -q -p me-scene --lib buoyancy_effector_archive_tests` | 首轮 `BE2-07` 归档与 Prefab | 外层命令退出 `1`，队列记录 Cargo 退出 `101`。共享 `target/debug/build` 中依赖输出路径缺失（Windows `os error 3`），用例未启动。前次重试的队列进程已退出，未留下测试结果。 |

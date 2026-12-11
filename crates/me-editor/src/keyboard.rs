@@ -22,6 +22,7 @@ pub(crate) struct EditorKeyInput<'a> {
 }
 
 pub fn push_text(state: &mut EditorState, s: &str) {
+    if crate::inspector_2d::adaptive::text(state, s) { return; }
     if crate::inspector_virtual_list::input::insert_template_text(state, s) { return; }
     if crate::localization_actions::insert_text(state, s) { return; }
     if crate::state::input_actions_editor::text(state, s) { return; }
@@ -225,6 +226,7 @@ impl EditorInputController {
         }
         if pressed && !ctrl && !alt && !modifiers.super_key && state.active_modal == ActiveModal::None && let Some(code) = code
             && crate::inspector_skin2d::swap::key(code, shift, state, app) { return; }
+        if pressed && let Some(code) = code && crate::inspector_2d::adaptive::key(code, repeat, ctrl || modifiers.super_key, shift, alt, state, app) { return; }
         if pressed && crate::inspector_font_ui::key(state, app, code, text, ctrl, shift, alt) { return; }
         if pressed && crate::localization_actions::key(state, app, code, text, ctrl, shift, alt) { return; }
         // A focused particle control owns navigation before other Inspector sections offer their Tab stops.
@@ -673,6 +675,7 @@ fn commit_project_rename(state: &mut EditorState, app: &mut App) {
 }
 
 pub(crate) fn finish_text_focus(state: &mut EditorState, app: &mut App) {
+    if crate::inspector_2d::adaptive::finish_text(state, app, false) { return; }
     if crate::nav_actions::finish_field(state, app, true) { return; }
     if crate::localization_actions::finish_field(state, app) { return; }
     if crate::canvas_layout_actions::aspect::cancel_ratio(state) { return; }

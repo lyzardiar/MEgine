@@ -1,5 +1,6 @@
 //! The baseline mixer and task-local localization builds both wrote MSCENE56.
 
+use super::sprite_renderer::LegacySpriteRenderer;
 use super::{Archive, Deserialize};
 use crate::format::*;
 
@@ -24,7 +25,7 @@ macro_rules! archived_scene_with_unit_listener {
             camera: Option<SerializedCamera3D>,
             dir_light: Option<SerializedDirLight>,
             point_light: Option<SerializedPointLight>,
-            sprite: Option<SerializedSpriteRenderer>,
+            sprite: Option<LegacySpriteRenderer>,
             rect_transform: Option<SerializedRectTransform>,
             ui_canvas: Option<SerializedUiCanvas>,
             canvas_scaler: Option<CanvasScaler>,
@@ -120,7 +121,7 @@ macro_rules! archived_scene_with_unit_listener {
                     camera: row.camera,
                     dir_light: row.dir_light,
                     point_light: row.point_light,
-                    sprite: row.sprite,
+                    sprite: row.sprite.map(Into::into),
                     rect_transform: row.rect_transform,
                     ui_canvas: row.ui_canvas,
                     canvas_scaler: row.canvas_scaler,

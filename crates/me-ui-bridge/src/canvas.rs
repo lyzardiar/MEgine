@@ -241,7 +241,7 @@ impl CanvasFrame {
         let picking = self.picking_snapshot();
         let key = self.script_geometry_key.clone().map(|key| key.with_scrolls(&self.fitted_scrolls));
         let coordinates = self.script_coordinates(world, viewport, key).with_raycast(move |point| {
-            picking.hits_filtered(point, |_| true).into_iter().flatten().map(|hit| me_script::CanvasRaycastHit {
+            picking.hits_filtered(point, |_| true, false).into_iter().flatten().map(|hit| me_script::CanvasRaycastHit {
                 entity: hit.entity, canvas: hit.canvas, interactable: hit.interactable,
             }).collect()
         });
@@ -352,10 +352,18 @@ impl CanvasFrame {
 
     /// Return the plane intersection even outside the rect, Clip chain, viewport or clip depth.
     pub fn window_to_local(&self, entity: Entity, window: [f32; 2]) -> Option<CanvasLocalPoint> {
+        self.pointer_to_local(entity, window, false)
+    }
+
+    pub(crate) fn window_to_touch_local(&self, entity: Entity, window: [f32; 2]) -> Option<CanvasLocalPoint> {
+        self.pointer_to_local(entity, window, true)
+    }
+
+    fn pointer_to_local(&self, entity: Entity, window: [f32; 2], touch: bool) -> Option<CanvasLocalPoint> {
         let node = self.node(entity)?;
         let viewport = self.view?.viewport;
-        let old_target = viewport.window_to_target(window);
         let mut target = viewport.window_to_target_unbounded(window)?;
+        let old_target = if touch { contains_pixel(viewport.target_rect(), target).then_some(target) } else { viewport.window_to_target(window) };
         if node.legacy && !node.target_aligned { target = old_target.unwrap_or(target); }
         let sample = self.roots[node.root_index].projection.unproject(target.into())?;
         self.local_at(node, target, old_target, sample)
@@ -392,13 +400,21 @@ impl CanvasFrame {
     }
 
     pub(crate) fn hit_test_detail_filtered(&self, window: [f32; 2], include: impl Fn(Entity) -> bool) -> Option<CanvasHitDetail> {
-        self.hits_filtered(window, include)?.next()
+        self.hits_filtered(window, include, false)?.next()
     }
 
-    fn hits_filtered(&self, window: [f32; 2], include: impl Fn(Entity) -> bool) -> Option<impl Iterator<Item = CanvasHitDetail>> {
+    pub(crate) fn hit_test_detail_touch(&self, world: &World, window: [f32; 2]) -> Option<CanvasHitDetail> {
+        let modal = crate::canvas_focus::modal_panel(self, world);
+        self.hits_filtered(window, |entity| modal.is_none_or(|panel| crate::canvas_focus::within_panel(world, entity, panel)), true)?.next()
+    }
+
+    fn hits_filtered(&self, window: [f32; 2], include: impl Fn(Entity) -> bool, touch: bool) -> Option<impl Iterator<Item = CanvasHitDetail>> {
         let viewport = self.view?.viewport;
         let target = viewport.window_to_target_unbounded(window)?;
-        let old_target = viewport.window_to_target(window);
+        let old_target = if touch {
+            if !contains_pixel(viewport.target_rect(), target) { return None; }
+            Some(target)
+        } else { viewport.window_to_target(window) };
         let mut current_root = None;
         let mut sample = None;
         Some(self.nodes.iter().rev().filter(move |node| (node.raycast_candidate() || node.effective_group.effective_blocks_raycasts

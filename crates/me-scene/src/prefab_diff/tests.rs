@@ -84,6 +84,23 @@ fn prefab_diff_asset_hints_and_sparse_tile_contents() {
 
 struct TestDir(PathBuf);
 
+#[test]
+fn sprite_adaptive_archive_prefab_keeps_hidden_fields_as_overrides() {
+    let source = record(1, "Sprite", "sprite: Some((draw_mode: Sliced))");
+    let mut instance = source.clone();
+    let sprite = instance.sprite.as_mut().unwrap();
+    sprite.tile_mode = me_base::SpriteTileMode::Adaptive;
+    sprite.adaptive_threshold = 0.75;
+    let diff = diff_prefab_instance(&instance, Some(&source), &HashMap::new()).unwrap();
+    assert_eq!(diff.iter().map(|item| item.field.as_str()).collect::<Vec<_>>(), ["sprite.adaptive_threshold", "sprite.tile_mode"]);
+
+    let mut saved = source.clone();
+    for field in ["sprite.tile_mode", "sprite.adaptive_threshold"] {
+        copy_prefab_field(&mut saved, &instance, &HashMap::new(), &key(field)).unwrap();
+    }
+    assert_eq!(saved, instance);
+}
+
 impl TestDir {
     fn new() -> Self {
         let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tmp/docs-artifacts/subtask-2cf75ca5")

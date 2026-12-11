@@ -16,6 +16,7 @@ pub(super) fn matches_existing_scene_ron(path: &Path, canonical: &str, without_s
     struct Header { schema_version: u32 }
     let Ok(existing) = std::fs::read_to_string(path) else { return false };
     if existing == canonical { return true; }
+    if existing.contains("adaptive_threshold") && has_noncanonical_sprite_threshold(&existing) { return false; }
     let Ok(header) = ron::from_str::<Header>(&existing) else { return false };
     if header.schema_version == 72 && without_sprite_shape {
         let Ok(scene) = super::decode_scene_ron(&existing) else { return false; };
@@ -35,6 +36,31 @@ pub(super) fn matches_existing_scene_ron(path: &Path, canonical: &str, without_s
     { return false; }
     let Ok(scene) = scene_for_save(&scene) else { return false };
     ron::ser::to_string_pretty(scene.as_ref(), ron::ser::PrettyConfig::default()).is_ok_and(|text| text == canonical)
+}
+
+fn has_noncanonical_sprite_threshold(text: &str) -> bool {
+    #[derive(serde::Deserialize)]
+    struct SceneThresholds { entities: Vec<EntityThreshold> }
+    #[derive(serde::Deserialize)]
+    struct EntityThreshold { sprite: Option<SpriteThreshold> }
+    #[derive(serde::Deserialize)]
+    struct SpriteThreshold {
+        #[serde(default)]
+        adaptive_threshold: f32,
+    }
+    // Inspect raw values before SpriteRenderer normalizes them during deserialization.
+    ron::from_str::<SceneThresholds>(text).is_ok_and(|scene| scene.entities.into_iter().filter_map(|row| row.sprite)
+        .any(|sprite| sprite.adaptive_threshold.to_bits() != me_base::sprite_geometry::effective_adaptive_threshold(sprite.adaptive_threshold).to_bits()))
+}
+
+#[test]
+fn sprite_adaptive_archive_checks_raw_threshold_before_preserving_legacy_text() {
+    let legacy_scene = |sprite: &str| format!(r#"(schema_version: 72, entities: [(name: "adaptive_threshold"), {sprite}])"#);
+    assert!(!has_noncanonical_sprite_threshold(&legacy_scene("(sprite: Some((draw_mode: Tiled)))")));
+    assert!(!has_noncanonical_sprite_threshold(&legacy_scene("(sprite: Some((adaptive_threshold: 0.75)))")));
+    assert!(has_noncanonical_sprite_threshold(&legacy_scene("(sprite: Some((adaptive_threshold: -1.0)))")));
+    assert!(has_noncanonical_sprite_threshold(&legacy_scene("(sprite: Some((adaptive_threshold: -0.0)))")));
+    assert!(has_noncanonical_sprite_threshold(&legacy_scene("(sprite: Some((adaptive_threshold: NaN)))")));
 }
 
 pub(super) fn next_legacy_index(siblings: &mut HashMap<Option<u64>, u32>, parent_id: Option<u64>) -> u32 {
@@ -117,6 +143,7 @@ pub(crate) fn scene_for_save(scene: &SceneAsset) -> Result<Cow<'_, SceneAsset>, 
     super::validate_line_renderers(&scene.entities)?;
     tilemap::validate_grid_sizes_for_save(&scene.entities)?;
     let normalize = scene.entities.iter().any(|record| record.rect_transform.is_some_and(RectTransform::rotation_needs_normalization)
+        || record.sprite.as_ref().is_some_and(|sprite| sprite.adaptive_threshold.to_bits() != sprite.effective_adaptive_threshold().to_bits())
         || record.area_directional_force_2d.is_some_and(|value| !value.is_normalized())
         || record.surface_effector_2d.is_some_and(|value| value != value.normalized())
         || record.constant_force_2d.is_some_and(|value| !value.is_normalized())
@@ -146,6 +173,7 @@ pub(crate) fn scene_for_save(scene: &SceneAsset) -> Result<Cow<'_, SceneAsset>, 
     let mut scene = upgrade_scene_with_diagnostics(scene.clone(), &mut super::SceneLoadDiagnostics::default())?;
     for record in &mut scene.entities {
         record.rect_transform = record.rect_transform.map(RectTransform::normalized);
+        if let Some(sprite) = &mut record.sprite { sprite.adaptive_threshold = sprite.effective_adaptive_threshold(); }
         if let Some(tilemap) = &mut record.tilemap { tilemap.canonicalize(); }
     }
     Ok(Cow::Owned(scene))

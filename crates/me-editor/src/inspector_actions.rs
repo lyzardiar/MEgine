@@ -167,6 +167,7 @@ pub fn handle_inspector_command(
 
     match name {
         "InspLockBtn" => {
+            crate::inspector_2d::adaptive::cancel(state);
             state.inspector_locked = !state.inspector_locked;
             state.locked_entity = if state.inspector_locked { state.selected } else { None };
             return true;

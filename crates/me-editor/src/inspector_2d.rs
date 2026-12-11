@@ -18,6 +18,7 @@ use me_ui::{Align, FlexDir, FontKind, TextAlign, UiNodeId, UiRect, UiStyle, UiTr
 
 pub(crate) mod inline_sprites;
 pub(crate) mod text_overflow;
+pub(crate) mod adaptive;
 
 #[path = "inspector_ui_mask.rs"]
 pub(crate) mod inspector_ui_mask;
@@ -87,13 +88,7 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
             let wrap = (crate::insp_widgets::inspector_available_width(tree, body) - 16.0).max(100.0);
             crate::canvas_binding_ui::wrapped_label(tree, body, "SpritePixelGridStatus", reason, pk::WARN, wrap);
         }
-        picker(tree, state, body, "SpriteDrawModePickBtn", "Draw Mode", &format!("{:?}", sprite.draw_mode));
-        if sprite.draw_mode != SpriteDrawMode::Simple {
-            let [x, y] = sprite.size.map_or([String::new(), String::new()], |size| size.map(fmt_num));
-            field(tree, state, body, "SpriteSizeX", "Size X (u)", &x, 24.0);
-            field(tree, state, body, "SpriteSizeY", "Size Y (u)", &y, 24.0);
-            action(tree, state, body, "SpriteSizeNaturalBtn", "Use Natural Size");
-        }
+        adaptive::build(tree, app, state, body, entity, sprite);
     }
     crate::inspector_sprite_mask::build(tree, app, state, parent, entity);
     if let Some(canvas) = world.get::<UiCanvas>(entity)

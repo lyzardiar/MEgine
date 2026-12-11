@@ -1,9 +1,9 @@
 use me_app::{App, CorePlugin};
 use me_asset::{CookedTexture, CookedTextureFormat, SpriteFilterMode, SpriteImportSettings, SpriteKey, cooker::MipSlice};
-use me_base::{AssetGuid, SpriteDrawMode, Vec3};
+use me_base::{AssetGuid, SpriteDrawMode, SpriteTileMode, Vec3};
 use me_ecs::{Entity, HierarchyOrder, LocalTransform, ParentEntity, SceneActive};
 use me_gpu::{wgpu, GpuDevice, GpuDeviceConfig, OrderedQuad, QuadFilter};
-use me_render::{Camera3D, CameraClearFlags, CameraProjection, CanvasOverlay, ExtractedScene, MeshRenderer, RenderPlugin, SceneRenderer, SpriteRenderer, SpriteTexture};
+use me_render::{Camera3D, CameraClearFlags, CameraProjection, CanvasOverlay, ExtractedScene, MeshRenderer, RenderPlugin, SceneRenderer, SpriteAdaptivePreview, SpriteRenderer, SpriteTexture};
 use me_render::sprite_assets::LoadedSprite;
 
 fn app() -> App {
@@ -51,6 +51,57 @@ fn extracts_stable_sort_keys_and_hierarchy_activity() {
     app.world.get_mut::<Camera3D>(camera).unwrap().active = false;
     app.tick(0.0);
     assert_eq!(app.world.resource::<ExtractedScene>().camera.projection, CameraProjection::Perspective);
+}
+
+#[test]
+fn adaptive_preview_extraction_is_entity_scoped_and_preserves_sort_order() {
+    let mut app = app();
+    let front = spawn_sprite(&mut app, "Foreground", -10, -4.0, 1);
+    let back = spawn_sprite(&mut app, "Gameplay", 10, 0.0, 2);
+    let sprite = SpriteRenderer { draw_mode: SpriteDrawMode::Tiled, tile_mode: SpriteTileMode::Adaptive,
+        size: Some([21.5, 14.0]), ..app.world.get::<SpriteRenderer>(front).unwrap().clone() };
+    app.world.entity_mut(front).insert(sprite.clone());
+    let lease = std::sync::Arc::new(());
+    app.world.insert_resource(SpriteAdaptivePreview(front, 0.75, std::sync::Arc::downgrade(&lease)));
+    app.tick(0.0);
+    let frame = app.world.resource::<ExtractedScene>();
+    assert_eq!(frame.sprites.iter().map(|sprite| sprite.entity).collect::<Vec<_>>(), [back, front]);
+    assert_eq!(frame.sprites[0].adaptive_threshold, 0.5);
+    assert_eq!(frame.sprites[1].adaptive_threshold, 0.75);
+    assert_eq!(frame.sprites[1].tile_mode, SpriteTileMode::Adaptive);
+    assert_eq!(app.world.get::<SpriteRenderer>(front), Some(&sprite));
+
+    drop(lease);
+    app.tick(0.0);
+    assert_eq!(app.world.resource::<ExtractedScene>().sprites[1].adaptive_threshold, 0.5);
+}
+
+#[test]
+fn adaptive_atlas_and_source_uv_use_directed_tail_and_full_center_clamp() {
+    use me_base::sprite_geometry::{SpriteCenterMode, SpriteGeometry};
+    let page = SpriteTexture { rect_px: [32, 16, 16, 12], texture_size: [128, 64], pixels_per_unit: 1.0,
+        pivot: [0.25, 0.75], border: [2., 3., 4., 1.], ..Default::default() };
+    let source = SpriteTexture { rect_px: [8, 4, 16, 12], texture_size: [32, 24], ..page };
+    let geometry = SpriteGeometry::build_adaptive([21.5, 14.], page.size(), page.border, page.pixels_per_unit, [false; 2], 0.5);
+    let tail = geometry.quads.iter().find(|quad| quad.target == [12., 1., 17.5, 11.]).unwrap();
+    assert_eq!(page.uv_for_source(tail.source), [34. / 128., 17. / 64., 39.5 / 128., 25. / 64.]);
+    assert_eq!(page.uv_clamp(tail.sample), [34.5 / 128., 17.5 / 64., 43.5 / 128., 24.5 / 64.]);
+    assert_eq!(source.uv_for_source(tail.source), [10. / 32., 5. / 24., 15.5 / 32., 13. / 24.]);
+    assert_eq!(source.uv_clamp(tail.sample), [10.5 / 32., 5.5 / 24., 19.5 / 32., 12.5 / 24.]);
+
+    let sprite = SpriteRenderer { draw_mode: SpriteDrawMode::Tiled, tile_mode: SpriteTileMode::Adaptive, size: Some([21.5, 14.]), ..Default::default() };
+    assert_eq!(page.local_bounds(sprite.draw_mode, sprite.size).map(|point| point.to_array()), [[-5.375, -10.5], [16.125, 3.5]]);
+    for mode in [SpriteDrawMode::Simple, SpriteDrawMode::Filled] {
+        assert_eq!(page.local_bounds(mode, Some([31., 21.])).map(|point| point.to_array()), [[-4., -9.], [12., 3.]]);
+    }
+    assert_eq!(page.geometry_readout(&sprite, None).center_modes, [SpriteCenterMode::Tile, SpriteCenterMode::Stretch]);
+    assert_eq!(page.geometry_readout(&sprite, Some(0.75)).center_modes, [SpriteCenterMode::Stretch; 2]);
+    for invalid in [[-1., 14.], [f32::NAN, 14.]] {
+        let readout = page.geometry_readout(&SpriteRenderer { size: Some(invalid), ..sprite.clone() }, None);
+        assert!(readout.invalid_size);
+        assert_eq!(readout.size, [16., 12.]);
+        assert_eq!(readout.center_modes, [SpriteCenterMode::Stretch; 2]);
+    }
 }
 
 fn pixel(rgba: &[u8], x: usize, y: usize) -> [u8; 4] {

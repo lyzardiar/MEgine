@@ -4,6 +4,7 @@ use super::{EntityRecord, SceneAsset, SceneFormatError, SerializedCamera3D};
 use rkyv::{Archive, Deserialize, Serialize};
 
 mod common;
+mod sprite_renderer;
 mod v3;
 mod v4;
 mod v5;
@@ -150,13 +151,15 @@ mod particle_v69;
 mod particle_v71;
 mod v72;
 pub(super) use v72::decode_bin_v72;
+mod v73;
+pub(super) use v73::{decode_bin_v73, decode_bin_v74};
 #[cfg(test)]
 pub(super) use v72::encode_sprite_shape_legacy_fixture;
 mod v68;
 pub(super) use v68::decode_bin_v68;
 mod v69;
 pub(crate) use v69::encode_ppw_v70;
-pub(super) use v69::{decode_bin_v69, decode_bin_v70, decode_bin_v71, decode_bin_v73};
+pub(super) use v69::{decode_bin_v69, decode_bin_v70, decode_bin_v71};
 mod v67;
 pub(super) use v67::decode_bin_v67;
 mod dropdown;
