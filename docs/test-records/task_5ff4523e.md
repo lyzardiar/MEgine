@@ -13,11 +13,13 @@
 | 架构门禁 | `python scripts/check-arch.py` | 退出码 0。检查 26 个包，报告 56 条软限制警告。 |
 | Rust 语法 | 对本单变更的 Rust 文件执行 `rustfmt --edition 2024 --config skip_children=true --emit stdout` | 退出码 0。 |
 | 差异空白 | `git diff --check` | 退出码 0。 |
+| 资产提交门禁 | `npm run check:asset-meta`（提交钩子执行同一脚本） | 退出码 0。检查 156 项资产，缺失及错误均为 0。 |
 | 获批夹具 | 按路由规格 §5.2 提取 JSON，解析并检查 CMT-01～10 的编号 | 退出码 0。SHA-256 `9bfc9b725ea180a7566d18442c533a81865181d512f3f0a03d61cc5b3358872c`。 |
 | 共享回放首次编译 | `cargo test -q -p me-ui-bridge --test canvas_multi_touch_replay` | 退出码 101。共享库通过编译，回放夹具的坐标闭包报 E0282。已补 `f32` 标注。 |
 | 共享回放首次执行 | `cargo test -q -p me-ui-bridge --test canvas_multi_touch_replay -- --nocapture` | 退出码 101。6 个 UE 补充测试通过。基础夹具 8 项通过、2 项失败。CMT-03 和 CMT-10 的诊断命中被误记为 Move／Up 派发。 |
+| 共享回放复测 | `cargo test -q -p me-ui-bridge --test canvas_multi_touch_replay -- --nocapture` | 退出码 0。7 个测试全部通过，含 CMT-01～10（10 项通过，0 项失败）和 6 个 UE 补充测试。 |
 
-回放现在按实际接收者记录 Move／Up，逐步诊断仍记录即时命中。获批夹具的 BLAKE3 为 `6b90b415a7dd336e4489042b00bf9f85c9fe21557b895b5746fa14a4249615cf`。首次编译与首次执行的日志分别为 `tmp/docs-artifacts/task_5ff4523e/shared-replay.log` 和 `tmp/docs-artifacts/task_5ff4523e/shared-replay-retry.log`。修正后的回放已进入受管队列，日志为 `tmp/docs-artifacts/task_5ff4523e/shared-replay-verified.log`。
+回放按实际接收者记录 Move／Up，逐步诊断仍记录即时命中。获批夹具的 BLAKE3 为 `6b90b415a7dd336e4489042b00bf9f85c9fe21557b895b5746fa14a4249615cf`。首次编译、首次执行和复测日志均位于 `tmp/docs-artifacts/task_5ff4523e/`，文件分别为 `shared-replay.log`、`shared-replay-retry.log` 和 `shared-replay-verified.log`。复测日志 SHA-256 为 `967ed31c50437498051a12b96df921df7e32a46d17a5454cccb16064d6155bdd`。
 
 ## 待批次验证
 
