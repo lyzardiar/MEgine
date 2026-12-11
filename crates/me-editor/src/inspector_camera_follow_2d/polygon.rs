@@ -223,7 +223,7 @@ pub(crate) fn preview(draft: &Draft, state: &EditorState, present: Presentation)
         let offset = point - origin;
         [(result.center[0] + offset.x) as f32, (result.center[1] + offset.y) as f32]
     });
-    Some((centers, result.max_overflow))
+    Some((centers, if result.too_large { result.max_overflow } else { 0.0 }))
 }
 
 pub(crate) fn status_text(present: Presentation) -> Option<(String, [f32; 4])> {

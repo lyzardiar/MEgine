@@ -471,7 +471,10 @@ impl Editor {
             "Entering Play retained a draft or applied it to Game")?;
         self.click("PlayButton")?;
         let camera = self.camera()?;
-        require(self.follow(camera)? == before && self.history().0.is_empty() && !self.state.scene_dirty, "Play/Stop changed the authored polygon")?;
+        let RuntimeEntityBinding::Entity { stable_id, .. } = before.target else { return Err("missing authored follow target".into()); };
+        let mut before = before;
+        before.target = RuntimeEntityBinding::Entity { entity: self.entity("Target_A")?, stable_id };
+        require(!self.state.is_playing && self.follow(camera)? == before && self.history().0.is_empty() && !self.state.scene_dirty, "Play/Stop changed the authored polygon")?;
         self.scene_2d(20.0);
         self.fold("Fold_CamFollow2DBounds", EDIT_SCENE)?;
         self.click(EDIT_SCENE)?;
@@ -503,6 +506,7 @@ impl Editor {
             "Saving an active draft discarded its session or omitted feedback")?;
         self.open_path(&ron)?;
         let camera = self.camera()?;
+        applied.target = RuntimeEntityBinding::Entity { entity: self.entity("Target_A")?, stable_id };
         require(self.follow(camera)? == applied && self.state.camera_follow.polygon.is_none(), "Saved RON contains draft data or reordered vertices")?;
         let binary = output.join("authoring.mscene.bin");
         me_scene::save_scene_bin(&binary, &scene)?;

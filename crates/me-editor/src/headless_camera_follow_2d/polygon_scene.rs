@@ -96,7 +96,7 @@ impl Editor {
         let candidate = self.app.world.resource::<crate::game_input::GameCameraFrame>().candidate_center;
         require(candidate == Some([8.0, 0.0]), format!("Expected a pre-constraint center of (8, 0), got {candidate:?}"))?;
         let draft = self.state.camera_follow.polygon.as_ref().ok_or("missing expanded polygon draft")?;
-        let (preview, _) = polygon::preview(draft, &self.state, present).ok_or("missing draft preview")?;
+        let (preview, overflow) = polygon::preview(draft, &self.state, present).ok_or("missing draft preview")?;
         let game = present.frame.ok_or("missing committed Game frame")?.position.truncate();
         let preview_center = preview.iter().map(|point| Vec2::from_array(*point)).sum::<Vec2>() / 4.0;
         require(game.distance(Vec2::new(5.0, 0.0)) <= 1e-5 && preview_center.distance(Vec2::new(7.0, 0.0)) <= 1e-5,
@@ -104,7 +104,8 @@ impl Editor {
         require(self.follow(camera)?.bounds_vertices == bounds && self.app.world.resource::<TransactionLog>().undo_labels() == history
             && !self.state.scene_dirty, "Draft changed the committed bounds, history or dirty state")?;
         let tree = self.tree();
-        require(labels(&tree).contains(&"Preview"), "Scene Preview label missing")?;
+        let text = labels(&tree);
+        require(text.contains(&"Preview"), format!("Scene Preview label missing, overflow {overflow}, labels {text:?}"))?;
         let draft = ring(&tree, &self.state, POLYGON_DRAFT_STROKE, &draft_bounds, true)?;
         let guides = ring(&tree, &self.state, POLYGON_PREVIEW_STROKE, &[[6.0, -1.0], [8.0, -1.0], [8.0, 1.0], [6.0, 1.0]], true)?;
         let resolved = ring(&tree, &self.state, POLYGON_VIEW_STROKE, &[[4.0, -1.0], [6.0, -1.0], [6.0, 1.0], [4.0, 1.0]], false)?;

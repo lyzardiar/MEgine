@@ -44,11 +44,12 @@ pub(crate) fn run_if_requested(args: &[String]) -> Option<Result> {
     Some((|| {
         require(args.iter().any(|arg| arg == "--nographics"), "requires --nographics")?;
         let output = args.get(index + 1).filter(|arg| !arg.is_empty() && !arg.starts_with("--"))
-            .ok_or_else(|| format!("expected {} <output directory>", args[index]))?.clone();
+            .ok_or_else(|| format!("expected {} <output directory>", args[index]))?;
+        let output = std::path::absolute(output)?;
         std::thread::Builder::new().name("camera-follow-verification".into()).stack_size(8 * 1024 * 1024)
             .spawn(move || {
                 let verify = if polygon { verify_polygon } else { verify };
-                verify(Path::new(&output)).map_err(|error| error.to_string())
+                verify(&output).map_err(|error| error.to_string())
             })?
             .join().map_err(|_| "Camera Follow 2D verification thread panicked")??;
         Ok(())
@@ -343,10 +344,10 @@ impl Editor {
     fn trace_polygon(&mut self, name: &str, path: &Path, plan: me_scene::camera_polygon_replay::Plan, output: &Path) -> Result<Vec<Value>> {
         use me_scene::camera_polygon_replay::{Tick, sample};
         self.open_path(path)?;
-        self.layout([1600, 900], 360.0);
         self.scene_2d(30.0);
         self.state.clear_console();
         self.start(plan.initial_size);
+        self.layout([1600, 900], 360.0);
         let camera = self.active()?;
         self.state.select_entity(Some(camera), &self.app);
         let verify_guides = !matches!(name, "CPC05-illegal" | "CPC06-rectangle");
