@@ -62,6 +62,18 @@ fn sprite_shape_explicit_save_preserves_unresolved_slots_and_extracts_disabled_s
     assert_eq!(edges[0].stable_id, record.stable_id);
     assert_eq!((edges[0].authored_guid, edges[0].authored_path, edges[0].authored_slice_id), (Some(meta.guid), "assets/previous.png", 7));
     assert_eq!(edges[1].authored_guid, None);
+
+    let mut prefab_shape = record.sprite_shape_2d.clone().unwrap();
+    prefab_shape.edge_sprite_slice_id = 99;
+    let mut world = World::new();
+    let root = world.spawn(prefab_shape).id();
+    let prefab_path = "assets/reference-shape.prefab.ron";
+    me_scene::save_prefab_subtree(&mut world, root, &project.0, prefab_path).unwrap();
+    let prefab: me_scene::PrefabAsset = ron::from_str(&fs::read_to_string(project.0.join(prefab_path)).unwrap()).unwrap();
+    let saved = prefab.entities[0].sprite_shape_2d.as_ref().unwrap();
+    assert_eq!((saved.fill_sprite_guid, saved.fill_sprite_path.as_str(), saved.fill_sprite_slice_id), (Some(meta.guid), moved, 0));
+    assert_eq!((saved.edge_sprite_guid, saved.edge_sprite_path.as_str(), saved.edge_sprite_slice_id), (Some(meta.guid), "assets/previous.png", 99));
+
     assert_eq!(normalize_sprite_shape_references_for_save(&project.0, std::slice::from_mut(&mut record)).unwrap(), 2);
     let shape = record.sprite_shape_2d.as_mut().unwrap();
     assert_eq!((&*shape.fill_sprite_path, shape.fill_sprite_guid, shape.fill_sprite_slice_id), (moved, Some(meta.guid), 0));
