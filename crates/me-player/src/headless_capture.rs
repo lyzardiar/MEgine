@@ -4,6 +4,7 @@ mod text_overflow;
 mod rect_mask_softness;
 mod static_mesh_lod;
 mod animator_blend_tree_1d;
+pub(crate) use animator_blend_tree_1d::load_cooked_animator_scene;
 mod event_trigger;
 
 use crate::{animated_tiles_report, animation_capture, begin_player_session, camera_follow_report, load_app, particles_3d_report, physics_joints_capture,
@@ -78,6 +79,9 @@ pub(crate) fn capture(app: &mut App, project: &Path, scene: Option<&Path>, legac
     }
     if let Some(output) = &options.animator_blend_tree_1d_trace {
         let scene = scene.ok_or("Animator blend tree trace requires a fixture scene")?;
+        if options.cooked_animator_override_layer {
+            return animator_blend_tree_1d::run_cooked(app, project, scene, script_entry, options, output);
+        }
         return animator_blend_tree_1d::run(app, project, scene, script_entry, options, output);
     }
     if let Some(plan) = &options.static_mesh_lod_plan { return static_mesh_lod::run(project, plan, options); }

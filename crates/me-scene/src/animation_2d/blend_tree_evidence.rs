@@ -44,10 +44,13 @@ pub const OVERRIDE_LAYER_SCENES: &[&str] = &[
     "assets/animator-override-layer/scenes/Transition.mscene.ron",
     "assets/animator-override-layer/scenes/MissingTracks.mscene.ron",
     "assets/animator-override-layer/scenes/LegacyWithOverride.mscene.ron",
+    "assets/animator-override-layer/scenes/Interrupt.mscene.ron",
+    "assets/animator-override-layer/scenes/Locked.mscene.ron",
+    "assets/animator-override-layer/scenes/Budget.mscene.ron",
     "assets/sprite-canvas-animation/scenes/Animator.mscene.ron",
 ];
 
-const OVERRIDE_LAYER_CASES: &[&str] = &["weight-0", "weight-25", "weight-50", "weight-100", "override-transition", "override-missing-tracks", "legacy-with-override"];
+const OVERRIDE_LAYER_CASES: &[&str] = &["weight-0", "weight-25", "weight-50", "weight-100", "override-transition", "override-missing-tracks", "legacy-with-override", "override-interrupt", "override-locked", "override-budget"];
 
 #[derive(Clone, Copy)]
 pub enum Replay { Weights, Fractional, Exit, MissingTracks, Interrupt, InvalidTree, Legacy, Directional(DirectionalReplay), SubStateMachine(usize), OverrideLayer(usize) }
@@ -65,7 +68,8 @@ impl Replay {
         use DirectionalReplay as D;
         if let Some(index) = OVERRIDE_LAYER_SCENES[..OVERRIDE_LAYER_CASES.len()].iter().position(|path| scene.ends_with(Path::new(path))) {
             const REPLAYS: &[Replay] = &[Replay::OverrideLayer(0), Replay::OverrideLayer(1), Replay::OverrideLayer(2),
-                Replay::OverrideLayer(3), Replay::OverrideLayer(4), Replay::OverrideLayer(5), Replay::OverrideLayer(6)];
+                Replay::OverrideLayer(3), Replay::OverrideLayer(4), Replay::OverrideLayer(5), Replay::OverrideLayer(6),
+                Replay::OverrideLayer(7), Replay::OverrideLayer(8), Replay::OverrideLayer(9)];
             return Ok(&REPLAYS[index..=index]);
         }
         if let Some(index) = SUB_STATE_MACHINE_SCENES.iter().position(|path| scene.ends_with(Path::new(path))) {
@@ -137,6 +141,8 @@ impl Replay {
             Self::OverrideLayer(4) => 6,
             Self::OverrideLayer(5) => 4,
             Self::OverrideLayer(6) => 30,
+            Self::OverrideLayer(7 | 8) => 5,
+            Self::OverrideLayer(9) => 1,
             Self::OverrideLayer(_) => 0,
             Self::Directional(case) => match case {
                 DirectionalReplay::Weights => 9,
@@ -180,8 +186,13 @@ impl Replay {
         let mut runtime = app.world.get_resource_mut::<AnimationRuntime2D>().ok_or("Animator runtime did not start")?;
         let controller = runtime.animator_mut(owner).ok_or("Animator controller is unavailable")?;
         if let Self::Directional(case) = self { return case.apply(controller, step); }
-        if matches!(self, Self::OverrideLayer(4 | 5)) {
+        if matches!(self, Self::OverrideLayer(4 | 5 | 7 | 8)) {
             if step == 1 { controller.fire_trigger("Go"); }
+            if step == 2 && matches!(self, Self::OverrideLayer(7 | 8)) {
+                controller.fire_trigger("Cut");
+                if !runtime.set_override_weight(owner, 0.5) { return Err("could not apply override weight at F2".into()); }
+                return Ok(triggers(runtime.animator_mut(owner).ok_or("Animator controller is unavailable")?));
+            }
             return Ok(triggers(controller));
         }
         if matches!(self, Self::SubStateMachine(_)) {
@@ -336,7 +347,8 @@ fn read_step(world: &World, owner: Entity, step: u64, input: Value) -> Result<Va
     let transition = &frame.transition;
     let (controller, frozen) = runtime.animator_evidence(owner).ok_or("missing Animator evidence source")?;
     let edge_index = transition.active.map(|blend| blend.transition_index).or(transition.completed).or(transition.started);
-    let edge = edge_index.map(|index| controller.transitions.get(index).ok_or("missing transition edge")).transpose()?;
+    let edge = if controller.sub_state_machine_2d.is_some() { None }
+        else { edge_index.map(|index| controller.transitions.get(index).ok_or("missing transition edge")).transpose()? };
     let frozen_channels = transition.active.filter(|blend| blend.source_is_frozen).map(|_| {
         frozen.iter().map(|write| channel(write.slot, write.channel.property, &write.value)).collect::<Vec<_>>()
     });
@@ -368,6 +380,10 @@ fn read_step(world: &World, owner: Entity, step: u64, input: Value) -> Result<Va
             .map(|clip| clip.timing().playback_tick(layer.frame.state_time));
         report["override"] = json!({"step": layer.step, "weight": layer.weight, "state": layer.frame.state,
             "raw_tick": layer.frame.raw_tick, "local_tick": local_tick, "transition_weight": layer.frame.transition.weight()});
+        if controller.parameters.iter().any(|parameter| parameter.name == "Cut") {
+            report["override"]["transition"] = json!({"active": layer.frame.transition.active.map(blend), "started": layer.frame.transition.started,
+                "completed": layer.frame.transition.completed, "interrupted": layer.frame.transition.interrupted.map(blend)});
+        }
         report["triggers_after"] = triggers(controller);
         for (trace, event) in report["events"].as_array_mut().into_iter().flatten().zip(runtime.delivered_events()) {
             trace["layer"] = json!(format!("{:?}", event.layer));
