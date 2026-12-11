@@ -43,7 +43,7 @@ fn frozen_v72_and_legacy_ron_keep_component_absent() {
     let text = prepare_scene_ron_save(Path::new("Upgraded.mscene.ron"), &decoded).unwrap().unwrap();
     assert!(!text.contains("buoyancy_effector_2d"));
     let bin = encode_scene_bin(&decoded).unwrap();
-    assert!(bin.starts_with(b"MSCENE73"));
+    assert!(bin.starts_with(b"MSCENE74"));
     assert_eq!(decode_scene_bin(&bin).unwrap(), decode_scene_ron(&text).unwrap());
 }
 

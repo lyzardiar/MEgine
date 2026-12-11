@@ -1,4 +1,4 @@
-//! Windowless AF-04 checks on laid-out Scene and Game overlays.
+//! Windowless AE2 checks on laid-out Scene and Game overlays.
 
 use super::*;
 use crate::theme_ext::pk;
@@ -59,7 +59,7 @@ fn verify_arrow(tree: &UiTree, zoom: f32, center: Vec2, degrees: f32, ready: boo
         let actual_tip = centers().max_by(order).unwrap();
         assert!(actual_origin.distance(origin) < 0.01 && actual_tip.distance(tip) < 0.01, "expected {origin:?} → {tip:?}, got {actual_origin:?} → {actual_tip:?}");
         assert!((actual_origin.distance(actual_tip) - 36.0).abs() < 0.01);
-        println!("AF-04 world ({:.3}, {:.3})/{degrees:.0}°, zoom {zoom:.0}: ({:.3}, {:.3}) → ({:.3}, {:.3}) logical px", center.x, center.y, actual_origin.x, actual_origin.y, actual_tip.x, actual_tip.y);
+        println!("AE2 world ({:.3}, {:.3})/{degrees:.0}°, zoom {zoom:.0}: ({:.3}, {:.3}) → ({:.3}, {:.3}) logical px", center.x, center.y, actual_origin.x, actual_origin.y, actual_tip.x, actual_tip.y);
     }
     assert!(contains(origin + direction * 2.5));
     assert_eq!(contains(origin + direction * 7.0), ready);
@@ -88,6 +88,58 @@ fn clips_the_arrow_with_its_anchor_outside_the_viewport() {
     let parts: Vec<_> = strokes(&tree).map(|n| n.computed_rect).collect();
     assert!(parts.iter().any(|rect| (rect.x - vp.x).abs() < 0.01));
     assert!(parts.iter().all(|rect| rect.x >= vp.x && rect.y >= vp.y && rect.x + rect.width <= vp.x + vp.width && rect.y + rect.height <= vp.y + vp.height));
+}
+
+#[test]
+fn concave_sensor_keeps_its_notch_and_one_arrow() {
+    let (mut app, mut state, entity, _) = fixture(false);
+    *app.world.get_mut::<LocalTransform>(entity).unwrap() = LocalTransform::IDENTITY;
+    app.world.get_mut::<Collider2D>(entity).unwrap().offset = [0.0; 2];
+    let arrow = |tree: &UiTree| strokes(tree).map(|n| n.computed_rect).collect::<Vec<_>>();
+    let box_arrow = arrow(&scene(&mut app, &state));
+    assert!(!box_arrow.is_empty());
+    app.world.get_mut::<Collider2D>(entity).unwrap().shape = ColliderShape2D::Polygon { vertices: vec![
+        [-3.0, -3.0], [3.0, -3.0], [3.0, 3.0], [1.0, 3.0], [1.0, -1.0], [-1.0, -1.0], [-1.0, 3.0], [-3.0, 3.0],
+    ] };
+    let outline = |tree: &UiTree| {
+        assert!(!tree.iter().any(|(_, n)| n.name == "scene_view::polygon_outline"));
+        tree.iter().filter(|(_, n)| n.name == "scene_view::physics_outline").map(|(_, n)| {
+            assert_eq!(n.style.fill_color, SENSOR);
+            n.computed_rect
+        }).collect::<Vec<_>>()
+    };
+    let tree = scene(&mut app, &state);
+    assert_eq!(arrow(&tree), box_arrow);
+    let region = outline(&tree);
+    let viewport = tree.iter().find(|(_, n)| matches!(n.kind, WidgetKind::ViewportSlot { view_id: 0, .. })).unwrap().1.computed_rect;
+    let pixel = |x: f32, y: f32| Vec2::new(viewport.x + viewport.width * 0.5, viewport.y + viewport.height * 0.5) + Vec2::new(x, -y) * (viewport.height / 18.0);
+    let on_outline = |point: Vec2| region.iter().any(|r| r.contains(point.x, point.y));
+    assert!((-5..=5).any(|i| on_outline(pixel(0.0, -1.0) + Vec2::new(i as f32, 0.0))));
+    assert!((-5..=5).any(|i| on_outline(pixel(1.0, 1.0) + Vec2::new(0.0, i as f32))));
+    assert!(!region.iter().any(|r| r.x < pixel(0.25, 0.0).x && r.x + r.width > pixel(-0.25, 0.0).x && r.y < pixel(0.0, 3.0).y + 3.0));
+    app.world.entity_mut(entity).remove::<AreaDirectionalForce2D>();
+    let tree = scene(&mut app, &state);
+    assert!(arrow(&tree).is_empty());
+    assert_eq!(outline(&tree), region);
+    state.show_gizmos = false;
+    assert_eq!(outline(&scene(&mut app, &state)), region);
+}
+
+#[test]
+fn selected_composite_fallback_sensor_keeps_its_outline_and_arrow() {
+    let (mut app, state, entity, _) = fixture(false);
+    let group = app.world.spawn((LocalTransform::IDENTITY, me_ecs::SceneRecordId(100), me_physics::CompositeCollider2D::default())).id();
+    app.world.entity_mut(entity).insert(me_physics::CompositeMember2D {
+        group: me_physics::RuntimeBodyBinding::Entity { entity: group, stable_id: 100 },
+    });
+    crate::composite_scene::refresh_edit_snapshot(&mut app, &state);
+    assert_eq!(crate::composite_scene::frame(&app, &state).unwrap().composite_member_status(entity), Some(me_physics::CompositeMemberStatus2D::Fallback {
+        group: Some(group), issue: me_physics::CompositeIssue2D::Sensor,
+    }));
+    let tree = scene(&mut app, &state);
+    verify_arrow(&tree, 20.0, Vec2::new(3.5, 5.0), 120.0, true);
+    assert!(tree.iter().any(|(_, n)| n.name == "scene_view::physics_outline" && n.style.fill_color == SENSOR));
+    assert!(!tree.iter().any(|(_, n)| n.name.ends_with("::Fallback")));
 }
 
 #[test]
@@ -131,17 +183,27 @@ fn refreshes_force_and_sensor_state_with_history() {
 #[test]
 fn play_uses_published_pose_and_game_never_builds_the_arrow() {
     let (mut app, mut state, entity, _) = fixture(false);
+    let has_outline = |tree: &UiTree| tree.iter().any(|(_, n)| n.name == "scene_view::physics_outline");
+    assert!(strokes(&scene(&mut app, &state)).next().is_some());
+    state.canvas_fields_folded.insert("P2FoldAreaForce");
     assert!(strokes(&scene(&mut app, &state)).next().is_some());
     state.select_entity(None, &app);
     assert_eq!(strokes(&scene(&mut app, &state)).count(), 0);
     state.select_entity(Some(entity), &app);
+    state.hidden_entities.insert(entity.to_bits());
+    let hidden = scene(&mut app, &state);
+    assert_eq!(strokes(&hidden).count(), 0);
+    assert!(!has_outline(&hidden));
+    state.hidden_entities.remove(&entity.to_bits());
     state.show_gizmos = false;
     let without_gizmos = scene(&mut app, &state);
     assert_eq!(strokes(&without_gizmos).count(), 0);
-    assert!(without_gizmos.iter().any(|(_, n)| n.name == "scene_view::physics_outline"));
+    assert!(has_outline(&without_gizmos));
     state.show_gizmos = true;
     state.scene_is_2d = false;
-    assert_eq!(strokes(&scene(&mut app, &state)).count(), 0);
+    let scene_3d = scene(&mut app, &state);
+    assert_eq!(strokes(&scene_3d).count(), 0);
+    assert!(!has_outline(&scene_3d));
     state.scene_is_2d = true;
 
     me_physics::sync_bodies_and_colliders_2d(&mut app.world);
@@ -151,11 +213,16 @@ fn play_uses_published_pose_and_game_never_builds_the_arrow() {
         state.is_paused = paused;
         verify_arrow(&scene(&mut app, &state), 20.0, Vec2::new(3.5, 5.0), 120.0, true);
     }
+    *app.world.get_mut::<LocalTransform>(entity).unwrap() = LocalTransform { translation: [-2.0, 0.0, 0.0], ..Default::default() };
+    state.step_play_frame(&mut app);
+    assert_eq!(state.play_step_count, 1);
+    verify_arrow(&scene(&mut app, &state), 20.0, Vec2::new(-1.0, -0.5), 30.0, true);
     state.open_dock_panel("game_view", "Game", &["scene_view"]);
     for maximized in [false, true] {
         state.dock.maximized = maximized.then(|| DockTab::new("game_view", "Game", true));
         let tree = crate::workspace::layout_published_workspace(&mut app, &state, 1280.0, 800.0);
         assert!(tree.iter().any(|(_, n)| matches!(n.kind, WidgetKind::ViewportSlot { view_id: 2, .. })));
         assert_eq!(strokes(&tree).count(), 0);
+        assert!(!has_outline(&tree));
     }
 }

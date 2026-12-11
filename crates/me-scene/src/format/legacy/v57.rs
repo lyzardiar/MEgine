@@ -10,7 +10,7 @@ macro_rules! archived_scene {
     (@collider [$collider:ty] $($layout:tt)*) => {
         archived_scene!(@particle [$collider] [$crate::format::legacy::particle_v69::ParticleV69] $($layout)*);
     };
-    (@particle [$collider:ty] [$particle:ty] $(#[$entity_attr:meta])* $entity:ident, $(#[$scene_attr:meta])* $scene:ident, $image:ty, $listener:ty, $row:ident, $target:expr, $list:expr, $source:expr, $zone:expr, $line:expr, $ik:expr $(, $extra:ident: $ty:ty)*) => {
+    (@particle [$collider:ty] [$particle:ty] $(#[$entity_attr:meta])* $entity:ident, $(#[$scene_attr:meta])* $scene:ident, $image:ty, $listener:ty $(; $shape:ty)?, $row:ident, $target:expr, $list:expr, $source:expr, $zone:expr, $line:expr, $ik:expr $(, $extra:ident: $ty:ty)*) => {
         #[derive(Archive, RkyvDeserialize)]
         #[cfg_attr(test, derive(Default, rkyv::Serialize))]
         $(#[$entity_attr])*
@@ -75,6 +75,7 @@ macro_rules! archived_scene {
             hinge_joint_3d: Option<SerializedHingeJoint3D>,
             audio_source: Option<SerializedAudioSource>,
             audio_listener: Option<$listener>,
+            $(sprite_shape_2d: Option<$shape>,)?
             #[rkyv(with = rkyv::with::Skip)]
             snapshot_record_id: Option<u64>,
             prefab_link: Option<crate::SerializedPrefabLink>,
@@ -196,7 +197,7 @@ macro_rules! archived_scene {
                     ui_drag_source: $source,
                     ui_drop_zone: $zone,
                     navmesh_surface_3d: None,
-                    nav_agent_3d: None, ui_event_trigger: None, surface_effector_2d: None, ui_raw_image: None, constant_force_2d: None, relative_joint_2d: None, buoyancy_effector_2d: None,
+                    nav_agent_3d: None, ui_event_trigger: None, surface_effector_2d: None, ui_raw_image: None, constant_force_2d: None, relative_joint_2d: None, buoyancy_effector_2d: None, sprite_shape_2d: None,
                 }
             }
         }

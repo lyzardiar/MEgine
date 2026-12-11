@@ -509,7 +509,7 @@ impl CommittedTransaction {
         for op in &mut self.forward_ops {
             match op {
                 SceneOp::CreateSpriteIkTarget2D { host_bits, .. } => rebind_bits(host_bits),
-                SceneOp::Spawn { .. } | SceneOp::SpawnParticle2D { .. } | SceneOp::SpawnPhysics3D { .. }
+                SceneOp::Spawn { .. } | SceneOp::SpawnParticle2D { .. } | SceneOp::SpawnPhysics3D { .. } | SceneOp::SpawnSpriteShape2D { .. }
                 | SceneOp::SetPhysicsSettings2D(_) | SceneOp::SetPhysicsSettings3D(_) => {}
                 SceneOp::SpawnGltfModel { parent, .. } | SceneOp::SpawnCameraFollow2D { parent, .. } => {
                     if let Some(parent) = parent { rebind_entity(entities, parent); }
@@ -565,6 +565,7 @@ impl CommittedTransaction {
                 | SceneOp::EditParticle2D { entity_bits, .. } | SceneOp::SetParticle3D { entity_bits, .. } | SceneOp::EditTrail2D { entity_bits, .. } | SceneOp::SetGridLayout { entity_bits, .. } | SceneOp::SetGridCellSize { entity_bits, .. } | SceneOp::SetTilemapStyle { entity_bits, .. }
                 | SceneOp::SetNavMeshSurface3D { entity_bits, .. } | SceneOp::SetNavAgent3D { entity_bits, .. }
                 | SceneOp::SetLineRenderer2D { entity_bits, .. }
+                | SceneOp::AddSpriteShape2D { entity_bits } | SceneOp::UpdateSpriteShape2D { entity_bits, .. } | SceneOp::RemoveSpriteShape2D { entity_bits }
                 | SceneOp::RemoveCameraFollow2D { entity_bits } | SceneOp::SwitchCameraFollow2DToOrthographic { entity_bits } | SceneOp::RemoveCamera3D { entity_bits } | SceneOp::SetCameraActive { entity_bits, .. }
                 | SceneOp::AddLight2D { entity_bits, .. } | SceneOp::UpdateLight2D { entity_bits, .. }
                 | SceneOp::RemoveLight2D { entity_bits } | SceneOp::AddShadowCaster2D { entity_bits, .. } | SceneOp::UpdateShadowCaster2D { entity_bits, .. }
@@ -616,6 +617,7 @@ impl InverseOp {
             | Self::PatchTileCells(entity, _) | Self::RestoreParticle(entity, _) | Self::RestoreParticle3D(entity, _) | Self::RestoreTrail(entity, _)
             | Self::RestoreNavMeshSurface3D(entity, _) | Self::RestoreNavAgent3D(entity, _)
             | Self::RestoreLineRenderer2D(entity, _)
+            | Self::RestoreSpriteShape2D(entity, _)
             | Self::RestoreLightingComponent(entity, _) | Self::RestoreSpriteLightMode(entity, _)
             | Self::RestoreAudioSource(entity, _) | Self::RestoreAudioListener(entity, _)
             | Self::RestoreSharedSpriteSkeleton2D(entity, _)
