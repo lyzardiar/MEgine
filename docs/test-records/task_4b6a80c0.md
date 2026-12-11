@@ -1,7 +1,45 @@
 # task_4b6a80c0｜Cocos Creator 3.8.5 真实工程验收
 
-首期验收未全通过。真实工程识别、只读回放、预览像素、版本阻断和原生启动实测通过。发现一处原生目录选择器提示错误，部分 UI 子项缺少运行证据。验收依据为 [首期规格 §5](../designs/external-project-adapters.md#5-真实工程基准与验收) 和 [UE §6](../designs/external-project-adapters-ue.md#6-验收用例)。
+**EXT-U12 的 P2 提示缺陷关闭。** 修复候选 `2c8ab23` 离屏实显 `Select the folder that contains meproject.ron.`。带有效清单的原生工程可打开，错误目录被拒绝。真实 Cocos 工程、只读、像素和版本回放通过。EXT-U01～U13 的覆盖及缺口见下表。
 
+验收依据为 [首期规格 §5](../designs/external-project-adapters.md#5-真实工程基准与验收) 和 [UE §6](../designs/external-project-adapters-ue.md#6-验收用例)。产物相对路径以 `G:/work/github/MEgine` 为根。
+
+## 修复后共享候选与交接
+
+| 项目 | 实际值 |
+| --- | --- |
+| 主干、修复和源码树 | `2c8ab23f6dd9ed0f4518edd4562c1b987aae4130`，包含 `c5610a9aaf947b27437dd2f5cee07bd67474f44e` 和 CC-I。源码树 `2337503d176d84afcf488a2bbb32b9d20694b8c0`。构建检出与主干仅差本验收分片 |
+| 构建 | Release，Windows `x86_64-pc-windows-msvc`，默认特性，`Cargo.lock` SHA-256 `99377ccc077b0836254c04f5b22a7d02ba42d7a3974284d2d022f40fc7a33cc3`。无匹配冻结产物，复用共享 `target/` 增量构建一次，退出 `0`，Cargo 计时 10 分 52 秒 |
+| 冻结清单 | `tmp/shared-release-candidates/2c8ab23/candidate.json`，SHA-256 `cc6c39ec1afafd4237721204325d69ff905fd8ffcc571ae75754ea647aa06549` |
+| Editor | `tmp/shared-release-candidates/2c8ab23/me-editor.exe`，SHA-256 `dd505448fd45ed26db873883158d41e5b547038391e5999916b1db10e012deae` |
+| task_65598fe3 证据入口 | `tmp/docs-artifacts/task_4b6a80c0/ext-u12-2c8ab23/`。与上行清单及 Editor 配套。先查 `dialog/prompt-comparison.png` 和 `release-replay/evidence-index.json`，再按所需用例取单项报告 |
+| 证据指纹 | `dialog/prompt-comparison.png` SHA-256 `67cb0da1e53fda259f842c1dbc3ae7754a560b214bc94ae1f307f8b251626dd4`。`release-replay/evidence-index.json` SHA-256 `d709c0a54b27824a0f0befab1a186712c8abea2c9b684e50f306df74c87e1cbe` |
+
+### EXT-U12 定向复验
+
+| 检查 | 实测结果 |
+| --- | --- |
+| 对话框实显 | 从 `File → Open Project… → Open MEgine Project…` 打开目录框。新候选显示 `Select the folder that contains meproject.ron.`。对照图上方为 `7561a23`，下方为 `2c8ab23`。原始裁切为 `dialog/layout-2.jpg`。抓帧在非活动独立桌面完成，命令只向该 Editor 窗口发送消息。抓帧退出 `0`。本机中文 OCR 将文件名误读为 `meprgect.ron`，精确文字以裁切图目视核对为准 |
+| 有效目录 | 活动 Cocos 会话中回放提交原原生目录，外部会话和帧清空，原生草稿及选中项恢复。独立启动 `assets/canvas-image-alpha-hit` 的回放副本时退出 `0`，回执 `native-ready.ron` 为 `Ready`，解析到 `assets/scenes/Overlay.mscene.ron` |
+| Cocos 目录 | 原生预检拒绝，UI 保留活动外部会话并显示错误，可取消目录框。独立启动退出 `1`，`native-reject-creator.ron` 为 `ManifestMissing` |
+| 旧清单名目录 | 仅含 `megine.project.json` 的目录退出 `1`，`native-wrong-manifest-name.ron` 为 `ManifestMissing` |
+
+候选对真实夹具重跑工程树、场景层级、PNG 子资产与脚本引用、预览、刷新、导出和关闭。基准与缺失变体三点最大通道差均为 `0 LSB`，可对照精灵边界差为 `0 px`。版本未知 4 项、版本不支持 3 项，发布会话为零。脚本与组件诊断各一条，脚本标记不存在。源清单 13 文件，SHA-256 仍为 `3f915f3f0aab907aecf0fa1eb8d2ccbfaf1433aca8cbdd232f85142ae9bfc78d`，新增、删除、内容变化各为零。`source-delta.json` 记录 Creator 保存原件与本轮实际工程根。上一轮报告中的 EXT-09 单测及超限静态证据沿用原记录。
+
+### 本轮复现命令
+
+从候选源码一致的检出根执行。下表中的脚本在本轮证据目录，回放输出需使用新目录。脚本检查二进制、锁文件及目标配置文件指纹。
+
+| 命令 | 结果 |
+| --- | --- |
+| `cargo build --locked --release -p me-editor --bin me-editor --message-format=short` | `0`，`build-release.log` |
+| `python -B scripts/verify-cocos385-fixture.py` | `0`，12 个规格源文件匹配 |
+| `python -B <证据目录>/verify-release.py --candidate <绝对候选清单> --creator-evidence G:/work/github/MEgine/tmp/docs-artifacts/task_3873fb60 --out <新目录>` | `0`，`verify-release.log`。脚本调用 `me-editor.exe --verify-external-project-adapters <新目录> --nographics`，并分别以 `--project <目录> --hub-result <绝对回执> --nographics` 验证正确目录和两类错误目录 |
+| `python -B <证据目录>/capture-private-dialog.py <冻结Editor> assets/canvas-image-alpha-hit <新目录>` | `0`，`dialog-capture.log`、`dialog/capture.json`，保留菜单、子菜单和对话框三帧 |
+
+## 7561a23 原始验收记录
+
+以下保留修复前真实工程、源文件、像素和诊断证据。历史 P2 由本页修复后复验关闭。
 ## 候选和源工程
 
 | 项目 | 实际值 |
@@ -49,10 +87,10 @@ Creator 对照来自 Edge Headless `158.0.4370.61`、WebGL/ANGLE Vulkan SwiftSha
 | EXT-U09 | `DemoMarker` 的 `Locate`、原始类型与目标引用通过，统计去重及标记文件检查通过。未单独回放 `cc.BlockInputEvents` 的 `Locate`。 |
 | EXT-U10 | 失败刷新保留旧代、稳定 ID 和删除场景通过。界面过期标记、重试、整组切换、清除选择与帧未完整回放。 |
 | EXT-U11 | 完整导出、拒绝源内目标、报告相对路径和源零变化通过。未遍历 UI 筛选及取消导出。 |
-| EXT-U12 | **提示错误。** 通过回放验证拒绝错误目录及恢复当前原生草稿，冻结 Editor 原生启动收到 `Ready`。跨原生工程未保存确认、各外部状态切换及 Hub 实际派生进程未执行。 |
+| EXT-U12 | `7561a23` 曾显示错误提示，`2c8ab23` 复验已关闭。两候选均验证拒绝 Cocos 目录、恢复原生草稿及原生启动 `Ready`。跨原生工程未保存确认、各外部状态切换和 Hub 实际派生进程未执行。 |
 | EXT-U13 | 三档窗口的主要控件边界、200 px 侧栏的诊断定位及 880 px File 菜单离屏检查通过。完整键盘焦点序列、复制和全部控件裁切未执行。 |
 
-### P2｜EXT-U12 原生工程清单提示错误
+### 历史 P2｜EXT-U12 原生工程清单提示错误
 
 复现路径为 `File → Open Project… → Open MEgine Project…`。原生路径框提示用户找 `megine.project.json`。规格和实际预检要求根目录含 `meproject.ron`。将 `assets/canvas-image-alpha-hit/meproject.ron` 以提示中的文件名复制到独立目录 `release-replay/native-wrong-manifest-name/`，使用冻结 Editor 的 `--project <该目录> --hub-result <绝对回执路径> --nographics` 启动，实测退出 `1`，`native-wrong-manifest-name.ron` 返回 `ManifestMissing`。代码核对命令为 `rg -n 'megine\.project\.json|meproject\.ron' crates/me-editor/src/external_project_ui/view/dialogs.rs crates/me-project/src/paths.rs docs/designs/native-hub-project-launch.md`。提示定义在 `crates/me-editor/src/external_project_ui/view/dialogs.rs:104`。同一候选实际加载正确原生工程的 `assets/scenes/Overlay.mscene.ron` 成功。
 
