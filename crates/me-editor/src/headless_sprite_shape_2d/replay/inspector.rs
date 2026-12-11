@@ -122,6 +122,7 @@ pub(super) fn crossing(editor: &mut Editor, output: &Path) -> Result<Value> {
         format!("wrong self-intersection diagnostic or Game masking: {diagnostic:?}"))?;
     require(capture::game(editor)? == bad && editor.compositor.scene_renderer.sprite_shape_geometry_warning_count() == warning_start + 1,
         "unchanged crossing emitted more than one geometry warning")?;
+    let inspector_before = contour_labels(editor, true)?;
     let tree = editor.tree();
     let frame = editor.render(&tree, [1600, 900])?;
     frame.save(output.join("scene_conflict.png"))?;
@@ -142,9 +143,50 @@ pub(super) fn crossing(editor: &mut Editor, output: &Path) -> Result<Value> {
     let tree = editor.tree();
     require(find_named_rect(&tree, "scene_view::sprite_shape_crossing").is_none()
         && !tree.iter().any(|(_, node)| node.name.starts_with("scene_view::sprite_shape_stroke::crossing")), "Scene conflict marker survived Untangle")?;
+    let inspector_untangled = contour_labels(editor, false)?;
     shortcut(editor, KeyCode::KeyZ);
     require(shape(editor, CROSSING)? == before && capture::game(editor)? == bad, "Undo Untangle failed to restore the crossing state")?;
-    Ok(json!({"first_segment": 0, "second_segment": 2, "new_warnings": 1, "scene_marker_pixels": red_before, "scene_dash_nodes": dashes, "untangle_transactions": 1}))
+    let inspector_undo = contour_labels(editor, true)?;
+    Ok(json!({"first_segment": 0, "second_segment": 2, "new_warnings": 1, "scene_marker_pixels": red_before, "scene_dash_nodes": dashes, "untangle_transactions": 1,
+        "inspector": {"before": inspector_before, "untangled": inspector_untangled, "undo": inspector_undo}}))
+}
+
+fn contour_labels(editor: &mut Editor, crossing: bool) -> Result<Value> {
+    let evidence = (|| {
+        let mut evidence = Vec::new();
+        for (size, width) in [([1600, 900], 360.0), ([880, 640], 200.0)] {
+            editor.layout(size, width);
+            editor.state.insp_scroll = 0.0;
+            let tree = editor.tree();
+            let body = rect(&tree, "InspectorBody")?;
+            require((body.width - width).abs() < 1.1, format!("Inspector width {} differs from {width}", body.width))?;
+            let mut labels = Vec::new();
+            let expected = if crossing {
+                &[
+                    ("ShapeContour", "4/64 pts · Self-Intersecting"),
+                    ("ShapeContourDiagnostics::title", "Self-Intersecting Spline Contour"),
+                    ("ShapeContourDiagnostics::segment::0", "Segment #0 (#0→#1)"),
+                    ("ShapeContourDiagnostics::segment::1", "Segment #2 (#2→#3)"),
+                ][..]
+            } else {
+                require(find_named_rect(&tree, "ShapeContourDiagnostics").is_none(), format!("conflict card remained at {width} px"))?;
+                &[("ShapeContour", "4/64 pts · CCW · 4/512 verts")][..]
+            };
+            for &(id, expected_text) in expected {
+                let (_, node) = tree.iter().find(|(_, node)| node.name == id).ok_or_else(|| format!("missing {id} at {width} px"))?;
+                let me_ui::WidgetKind::Label { text, font_size } = &node.kind else { return Err(format!("{id} is not a label").into()); };
+                let bounds = node.computed_rect;
+                require(text == expected_text, format!("{id} at {width} px: expected {expected_text}, got {text}"))?;
+                require(bounds.x >= body.x && bounds.x + bounds.width <= body.x + body.width + 0.1
+                    && crate::kit::measure(text, *font_size, node.style.font) <= bounds.width + 0.1, format!("{id} is clipped at {width} px"))?;
+                labels.push(text.clone());
+            }
+            evidence.push(json!({"inspector_width": body.width, "labels": labels, "overflow_x": 0}));
+        }
+        Ok(json!(evidence))
+    })();
+    editor.layout([1600, 900], 360.0);
+    evidence
 }
 
 pub(super) fn has_label(tree: &UiTree, fragment: &str) -> bool {
