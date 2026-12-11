@@ -16,8 +16,12 @@
 | `python scripts/check-arch.py` | 26 个 crate，56 项告警，SpriteShape2D 新文件无软上限告警 | `0` |
 | `git diff --check` | 无空白错误 | `0` |
 | `rustfmt --edition 2024 --config skip_children=true --emit stdout <本任务 Rust 文件>` | Rust 语法检查完成 | `0` |
+| `git merge-tree --write-tree --name-only agentcrew/task_9b4d45a0 HEAD` | 与 SpriteShape2D 集成分支 `494fb03` 合并预检通过 | `0` |
+| `git merge-tree --write-tree --name-only rewrite/v2 HEAD` | 对主线 `6d5ad33` 预检报告 `controls.rs`、`inspector_2d.rs`、`scene_ops.rs`、`viewport_tabs.rs` 冲突。主线整合处理这些文件 | `1` |
 | `cargo check -p me-editor --message-format=short` | 首次检查在共享 `target/` 遇到 OS 错误 3。重试通过 `me-render`，在 `me-editor` 报 `E0432` 和 `E0433`。共享缓存未反映 `me-base` 当前源码中的 `Mat2` 和 `spline_crossing_point_2d`，已修复 `Resource` 派生宏所需的导入 | `1`（两次） |
-| `cargo test -q -p me-editor --bin me-editor sprite_shape_inspector` | 首次编译在 `me-render` 报 `E0425` 和 `E0507`。当前源码已有被报告缺失的 `validate_spline_shape_params_2d`，已刷新该源码时间戳供共享缓存重新判定。已修正图集采样键的借用，并安排重试 | `1` |
+| `cargo check -p me-editor --message-format=short --config profile.dev.package.me-base.debug=1` | 复用共享 `target/`，重编当前 `me-base` 并通过 `me-editor` 类型检查。Cargo 报告用时 1 分 36 秒 | `0` |
+| `cargo test -q -p me-editor --bin me-editor sprite_shape_inspector` | 首次编译在 `me-render` 报 `E0425` 和 `E0507`。修正图集采样键借用并刷新依赖源码时间戳后，重试仍报 `E0425`。当前源码已定义 `validate_spline_shape_params_2d`。两次均未执行测试用例 | `1`（两次） |
+| `cargo test -q --config profile.test.package.me-base.debug=1 -p me-editor --bin me-editor sprite_shape_inspector` | 使用同一共享缓存重新编译依赖的定向测试已提交受管队列。待收集四个用例的退出回执 | 待回执 |
 
 ## 待批次验证与风险
 
