@@ -81,6 +81,7 @@ impl EditorInputController {
     pub fn handle_cursor_moved(&mut self, x: f32, y: f32, tree: Option<&UiTree>, state: &mut EditorState, app: &mut App) {
         let [dx, dy] = [x - self.cursor_px[0], y - self.cursor_px[1]];
         self.cursor_px = [x, y];
+        if crate::external_project_ui::motion(tree, self.cursor_px, state) { return; }
         if self.authoring_motion(tree, state, app) { return; }
         if crate::state::audio::overlay::gizmos::motion(state, app, tree, self.cursor_px, self.modifiers.shift_key()) { return; }
         if self.move_particle_input(tree, state) { return; }
@@ -299,6 +300,7 @@ impl EditorInputController {
         app: &mut App,
         mut renderer: Option<&mut SceneRenderer>,
     ) {
+        if crate::external_project_ui::pointer(tree, self.cursor_px, button, btn_state, state, app) { return; }
         if self.authoring_pointer(button, btn_state, tree, state, app, renderer.as_deref()) { return; }
         let preview_3d = state.particle_preview.is_3d();
         use crate::inspector_panel::line_renderer_2d::scene as line;
@@ -694,19 +696,7 @@ impl EditorInputController {
         if crate::physics_2d::is_joint_control(&name) || state.canvas_controls.focus.is_some() { state.focus_panel = FocusPanel::Inspector; }
         if name == "PlayButton" && state.is_playing { state.canvas_controls.focus = Some(name.clone()); }
 
-        // Clicking a cascading Submenu header toggles/opens its flyout without closing the root menu!
-        if let Some(sub) = name.strip_prefix("MenuSub_") {
-            state.nested_submenu_id = None;
-            state.submenu_id = Some(sub.to_owned());
-            return;
-        }
-        if let Some(sub) = name.strip_prefix("MenuNestedSub_") {
-            state.nested_submenu_id = Some(sub.to_owned());
-            return;
-        }
-        if matches!(name.as_str(), "ActivePopoverMenu" | "Popover_Tl2dEventMethodPicker" | "Popover_Tl2dSameTickList" | "ActiveSubPopoverMenu" | "ActiveNestedPopoverMenu" | "ColorPickerPopover" | "RectAnchorPresetPopover") {
-            return;
-        }
+        if crate::controls_ctx::press_submenu(&name, state) { return; }
         if crate::inspector_event_trigger::command(&name, state, app) { return; }
         if (crate::inspector_anim2d::blend::picker_open(state) || crate::inspector_canvas_sprite_swap::keep_picker(state, &name) || crate::inspector_drag_drop_actions::picker_open(state)) && matches!(name.as_str(), "CanvasPickerNext" | "CanvasPickerPrevious") {
             crate::inspector_2d_actions::handle_command(&name, state, app);

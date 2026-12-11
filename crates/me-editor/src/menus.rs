@@ -26,6 +26,17 @@ use me_ui::{UiNodeId, UiRect, UiTree};
 const TAG_IDS: &[&str] = &["SetTag_0", "SetTag_1", "SetTag_2", "SetTag_3", "SetTag_4", "SetTag_5", "SetTag_6"];
 const LAYER_IDS: &[&str] = &["SetLayer_0", "SetLayer_1", "SetLayer_2", "SetLayer_3", "SetLayer_4", "SetLayer_5", "SetLayer_6", "SetLayer_7"];
 
+fn open_project(state: &EditorState) -> MenuEntry {
+    use crate::external_project_ui::{OPEN_EXTERNAL, OPEN_NATIVE};
+    let title = if state.external_projects.enabled() { "Open External Project…" } else { "Enable External Project Adapters…" };
+    submenu("file-open-project", Some(ic::FOLDER_OPEN), "Open Project…", vec![
+        item(OPEN_NATIVE, Some(ic::FOLDER_OPEN), "Open MEgine Project…", ""),
+        item(OPEN_EXTERNAL, Some(ic::PACKAGE), title, ""),
+    ])
+}
+
+fn preferences() -> MenuEntry { item(crate::external_project_ui::PREFERENCES, Some(ic::SETTINGS), "Preferences…", "") }
+
 pub fn attach_active_popover(
     tree: &mut UiTree,
     root: UiNodeId,
@@ -108,12 +119,15 @@ pub fn attach_active_popover(
             let Some((anchor, entries)) = crate::skinning_3d::picker_entries(state, app, win_h) else { return };
             (anchor, entries)
         }
+        OpenMenu::File if state.external_projects.active() => ("Menu_File", vec![open_project(state)]),
+        OpenMenu::Edit if state.external_projects.active() => ("Menu_Edit", vec![preferences()]),
         OpenMenu::File => (
             "Menu_File",
             vec![
                 item("ResetDefaultSceneBtn", Some(ic::FILE), "New Scene", "Ctrl+N"),
                 item("New2DSceneBtn", Some(ic::FILE), "New 2D Scene", "Ctrl+Alt+N"),
                 item("SaveSceneBtn", Some(ic::SAVE), "Save Scene", "Ctrl+S"),
+                open_project(state),
                 submenu(
                     "file-samples",
                     Some(ic::SPARKLES),
@@ -164,6 +178,7 @@ pub fn attach_active_popover(
                     item("DbgWriteLaunchJsonBtn", Some(ic::FILE_CODE_2), "Generate / Update launch.json", ""),
                 ]),
                 item("OpenProjectSettingsBtn", Some(ic::SETTINGS), "Project Settings...", ""),
+                preferences(),
             ],
         ),
         OpenMenu::Assets => (

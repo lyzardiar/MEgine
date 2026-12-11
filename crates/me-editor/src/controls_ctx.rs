@@ -89,6 +89,19 @@ pub(crate) fn compute_dock_drop(
     (None, true)
 }
 
+pub(crate) fn press_submenu(name: &str, state: &mut EditorState) -> bool {
+    if let Some(submenu) = name.strip_prefix("MenuSub_") {
+        state.nested_submenu_id = None;
+        state.submenu_id = Some(submenu.to_owned());
+        return true;
+    }
+    if let Some(submenu) = name.strip_prefix("MenuNestedSub_") {
+        state.nested_submenu_id = Some(submenu.to_owned());
+        return true;
+    }
+    matches!(name, "ActivePopoverMenu" | "Popover_Tl2dEventMethodPicker" | "Popover_Tl2dSameTickList" | "ActiveSubPopoverMenu" | "ActiveNestedPopoverMenu" | "ColorPickerPopover" | "RectAnchorPresetPopover")
+}
+
 pub(crate) fn update_menu_hover(tree: &UiTree, x: f32, y: f32, state: &mut EditorState) {
     let over = hover_name(tree, x, y);
     if matches!(
