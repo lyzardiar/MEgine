@@ -10,7 +10,7 @@ const BYPASS: MixerLowPassDef = MixerLowPassDef { bypass: true, ..ACTIVE };
 fn graph(insert: MixerGroupId, low_pass: Option<MixerLowPassDef>) -> AudioMixerAsset {
     let mut asset = AudioMixerAsset::builtin_default();
     for (id, name) in [(A, "A"), (B, "B")] {
-        asset.groups.push(MixerGroupDef { id, name: name.into(), output: Some(MixerGroupId::SFX), volume: 1.0, muted: false, reverb: None, low_pass: None });
+        asset.groups.push(MixerGroupDef { id, name: name.into(), output: Some(MixerGroupId::SFX), volume: 1.0, muted: false, reverb: None, low_pass: None, compressor: None });
     }
     asset.groups.iter_mut().find(|g| g.id == insert).unwrap().low_pass = low_pass;
     asset.snapshots.push(MixerSnapshotDef { id: QUIET, name: "Quiet".into(), overrides: [(A, MixerGroupOverride { volume: 0.25, muted: None })].into() });

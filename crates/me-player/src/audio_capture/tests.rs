@@ -257,6 +257,60 @@ fn sample_audio_capture_renders_at_absolute_frames_and_reports_calibration() {
 }
 
 #[test]
+fn cmp05_player_reads_v5_and_sample_addresses_compressor_bypass() {
+    use me_audio::{AudioBus, AudioSource, Frame};
+    use me_ecs::{LocalTransform, SceneRecordId, WorldTransform};
+    use me_project::audio_mixer::{AudioMixerAsset, MixerCompressorDef, MixerGroupId, PROJECT_AUDIO_MIXER_REL_PATH};
+    use serde_json::{Value, json};
+
+    let artifacts = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tmp/docs-artifacts");
+    fs::create_dir_all(&artifacts).unwrap();
+    let stage = StagingDir::new(&artifacts).unwrap();
+    let root = stage.path();
+    let mut mixer = AudioMixerAsset::builtin_default();
+    let def = MixerCompressorDef { threshold_db: -12.0412, ratio: 2.0, attack_ms: 10.0, release_ms: 50.0, bypass: false };
+    mixer.groups.iter_mut().find(|group| group.id == MixerGroupId::SFX).unwrap().compressor = Some(def);
+    mixer.save(root).unwrap();
+    let archive = root.join(PROJECT_AUDIO_MIXER_REL_PATH);
+    let original = fs::read(&archive).unwrap();
+
+    let mut app = crate::new_player_app_with_audio(CaptureAudioPlugin);
+    app.world.spawn((SceneRecordId(100), LocalTransform::IDENTITY, WorldTransform::IDENTITY, AudioSource {
+        clip_id: "compressor-fixture".into(), bus: AudioBus::Sfx, play_on_awake: true, spatial: false, looping: true, ..AudioSource::default()
+    }));
+    let mut clip = me_audio::generate_sine_clip(0.0, 1.0, MOCK_SAMPLE_RATE);
+    std::sync::Arc::get_mut(&mut clip.frames).unwrap().fill(Frame::new(0.5, -0.125));
+    engine_mut(&mut app.world).register_clip("compressor-fixture", clip);
+    let actions = root.join("actions.json");
+    let report = root.join("report.json");
+    let wav = root.join("capture.wav");
+    let operation = |frame, bypass| json!({"frame": frame, "action": {"op": "set_compressor", "group_id": MixerGroupId::SFX.0.to_string(),
+        "threshold_db": def.threshold_db, "ratio": def.ratio, "attack_ms": def.attack_ms, "release_ms": def.release_ms, "bypass": bypass}});
+    fs::write(&actions, json!({"version": 2, "calibration_origin_frame": 0, "actions": [operation(48001, true), operation(48481, false)]}).to_string()).unwrap();
+    run(&mut app, root, None, &wav, 61, Some((&actions, &report))).unwrap();
+    let bytes = fs::read(wav).unwrap();
+    let q = 10.0 * 2.0_f64.log10();
+    for (n, frame) in bytes[44..].chunks_exact(FRAME_BYTES).enumerate() {
+        let (steps, enabled) = if n < 48001 { (n + 1, 1.0) }
+            else if n < 48481 { (n + 1, 1.0 - ((n - 48001).min(240) as f64 / 240.0)) }
+            else { (n - 48481, (n - 48481).min(240) as f64 / 240.0) };
+        let db = q * (1.0 - (-(steps as f64) / 480.0).exp());
+        let gain = 1.0 + enabled * (10.0_f64.powf(-db / 20.0) - 1.0);
+        for (channel, input) in frame.chunks_exact(4).zip([0.5_f32, -0.125]) {
+            let actual = f32::from_le_bytes(channel.try_into().unwrap());
+            assert!((f64::from(actual) - f64::from(input) * gain).abs() <= 2e-5, "frame {n}: {actual}");
+            if enabled == 0.0 { assert_eq!(actual.to_bits(), input.to_bits(), "frame {n}"); }
+        }
+    }
+    let report: Value = serde_json::from_slice(&fs::read(report).unwrap()).unwrap();
+    assert_eq!(report["actions"][0]["actual_frame"], 48001);
+    assert_eq!(report["actions"][1]["actual_frame"], 48481);
+    assert_eq!(report["mixer_file_unchanged"], true);
+    assert_eq!(fs::read(archive).unwrap(), original);
+    crate::end_player_session(&mut app);
+}
+
+#[test]
 fn sample_audio_capture_switches_cooked_scene_at_the_boundary() {
     use me_audio::{AudioBus, AudioSource, Frame};
     use me_ecs::{LocalTransform, SceneRecordId, WorldTransform};

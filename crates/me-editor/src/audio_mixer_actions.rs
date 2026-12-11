@@ -31,6 +31,7 @@ pub(crate) struct MixerEditor {
     lock: Option<WriteLock>,
     history: MixerAssetHistory,
     drag: Option<MixerFaderDragSession>,
+    pub compressor_input: crate::audio_mixer_compressor::Input,
     pub reverb_input: crate::audio_mixer_reverb::Input,
     pub low_pass_input: crate::audio_mixer_low_pass::Input,
     pub selected: MixerSnapshotId,
@@ -62,7 +63,7 @@ impl MixerEditor {
             saved: asset.clone(), selected: asset.default_snapshot, asset, legacy, lock, history: Default::default(), drag: None,
             group: MixerGroupId::MASTER, solo: Default::default(), duration: 2, curve: 0, audition: 0, menu: None,
             draft: None, notice: None, leave: None, focus: None, reveal_focus: false, focus_order: Default::default(), reverb_input: Default::default(),
-            low_pass_input: Default::default(),
+            low_pass_input: Default::default(), compressor_input: Default::default(),
         }
     }
 
@@ -78,6 +79,7 @@ impl MixerEditor {
     pub(crate) fn history_depths(&self) -> [usize; 2] { [self.history.undo.len(), self.history.redo.len()] }
 
     pub(super) fn clear_insert_drafts(&mut self) {
+        self.compressor_input.clear_draft();
         self.reverb_input.clear_draft();
         self.low_pass_input.clear_draft();
     }
@@ -189,7 +191,7 @@ impl MixerEditor {
         if let Some(reason) = self.add_reason(parent) { return Err(reason.into()); }
         let id = MixerGroupId::new_v4().map_err(|error| error.to_string())?;
         let name = unique_name("New Group", |name| self.asset.groups.iter().any(|group| group.output == Some(parent) && group.name.eq_ignore_ascii_case(name)));
-        let changed = self.edit(|asset| asset.groups.push(MixerGroupDef { id, name, output: Some(parent), volume: 1.0, muted: false, low_pass: None, reverb: None }))?;
+        let changed = self.edit(|asset| asset.groups.push(MixerGroupDef { id, name, output: Some(parent), volume: 1.0, muted: false, low_pass: None, reverb: None, compressor: None }))?;
         if changed { self.group = id; }
         Ok(changed)
     }
@@ -291,6 +293,7 @@ impl MixerEditor {
     }
 
     pub fn finish_drag(&mut self, cancel: bool, app: &mut App, playing: bool) -> bool {
+        if crate::audio_mixer_compressor::finish_drag(self, app, playing, cancel) { return true; }
         if crate::audio_mixer_low_pass::finish_drag(self, app, cancel) { return true; }
         if crate::audio_mixer_reverb::finish_drag(self, app, playing, cancel) { return true; }
         let Some(drag) = self.drag.take() else { return false; };

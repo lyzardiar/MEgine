@@ -4,7 +4,7 @@ use super::{CHANNELS, MOCK_SAMPLE_RATE, STEP_FRAMES, trace::StagedReport};
 use crate::audio_session::{engine, engine_mut};
 use me_audio::{AudioSessionMode, AudioSource, MixerCurve};
 use me_ecs::{Entity, SceneRecordId, World};
-use me_project::audio_mixer::{MixerGroupId, MixerLowPassDef, MixerReverbDef, PROJECT_AUDIO_MIXER_REL_PATH};
+use me_project::audio_mixer::{MixerCompressorDef, MixerGroupId, MixerLowPassDef, MixerReverbDef, PROJECT_AUDIO_MIXER_REL_PATH};
 use me_script::{SceneSwitchQueue, SceneSwitchTarget};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -36,6 +36,7 @@ enum Operation {
     Snapshot { key: String, #[serde(default)] duration_frames: u32 },
     SetReverb { group_id: String, bypass: bool, wet: f32, decay_seconds: f32 },
     SetLowPass { group_id: String, cutoff_hz: f32, bypass: bool },
+    SetCompressor { group_id: String, threshold_db: f32, ratio: f32, attack_ms: f32, release_ms: f32, bypass: bool },
     SwitchScene { path: String },
 }
 
@@ -59,6 +60,10 @@ impl Operation {
             Self::SetSolo { group_id, solo } => engine_mut(world).set_mixer_group_solo(parse_group(group_id)?, *solo),
             Self::SetReverb { group_id, bypass, wet, decay_seconds } => engine_mut(world).set_mixer_group_reverb(parse_group(group_id)?, MixerReverbDef { bypass: *bypass, wet: *wet, decay_seconds: *decay_seconds }),
             Self::SetLowPass { group_id, cutoff_hz, bypass } => engine_mut(world).set_mixer_group_low_pass(parse_group(group_id)?, MixerLowPassDef { cutoff_hz: *cutoff_hz, bypass: *bypass }),
+            Self::SetCompressor { group_id, threshold_db, ratio, attack_ms, release_ms, bypass } => {
+                let compressor = MixerCompressorDef { threshold_db: *threshold_db, ratio: *ratio, attack_ms: *attack_ms, release_ms: *release_ms, bypass: *bypass };
+                engine_mut(world).set_mixer_group_compressor(parse_group(group_id)?, compressor)
+            }
             Self::SwitchScene { path } => {
                 let mut queue = world.get_resource_mut::<SceneSwitchQueue>().ok_or("missing runtime scene catalog")?;
                 if !queue.request(SceneSwitchTarget::PathOrName(path.clone())) { return Err("scene switch rejected".into()); }
