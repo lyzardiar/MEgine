@@ -7,21 +7,24 @@ use me_render::SpriteRenderer;
 use me_scene::{UiButton, UiImage, UiText};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum CanvasColor { Light2D, Sprite, Image, RawImage, Text, Normal, Hover, Focus, Press, Disabled, Tilemap, InputNormal, InputFocused, InputDisabled, Standard(StandardColor), DropZone(ZoneColor) }
+pub(crate) enum CanvasColor { Light2D, Sprite, Image, RawImage, Text, Normal, Hover, Focus, Press, Disabled, Tilemap, InputNormal, InputFocused, InputDisabled, Standard(StandardColor), DropZone(ZoneColor), ShapeFill, ShapeEdge }
 
 impl CanvasColor {
     pub(crate) fn from_trigger(id: &str) -> Option<Self> {
-        [Self::Light2D, Self::Sprite, Self::Image, Self::RawImage, Self::Text, Self::Normal, Self::Hover, Self::Focus, Self::Press, Self::Disabled, Self::Tilemap, Self::InputNormal, Self::InputFocused, Self::InputDisabled].into_iter().find(|target| target.trigger() == id)
+        [Self::Light2D, Self::Sprite, Self::Image, Self::RawImage, Self::Text, Self::Normal, Self::Hover, Self::Focus, Self::Press, Self::Disabled, Self::Tilemap, Self::InputNormal, Self::InputFocused, Self::InputDisabled, Self::ShapeFill, Self::ShapeEdge].into_iter().find(|target| target.trigger() == id)
             .or_else(|| StandardColor::from_trigger(id).map(Self::Standard))
             .or_else(|| ZoneColor::ALL.into_iter().find(|color| color.trigger() == id).map(Self::DropZone))
     }
 
     pub(crate) fn is_input(self) -> bool { matches!(self, Self::InputNormal | Self::InputFocused | Self::InputDisabled) }
 
-    pub(crate) fn transactional(self) -> bool { self.is_input() || matches!(self, Self::Standard(_) | Self::DropZone(_) | Self::RawImage) }
+    pub(crate) fn is_shape(self) -> bool { matches!(self, Self::ShapeFill | Self::ShapeEdge) }
+
+    pub(crate) fn transactional(self) -> bool { self.is_input() || self.is_shape() || matches!(self, Self::Standard(_) | Self::DropZone(_) | Self::RawImage) }
 
     pub(crate) fn trigger(self) -> &'static str {
         match self {
+            Self::ShapeFill => "OpenColor_ShapeFill", Self::ShapeEdge => "OpenColor_ShapeEdge",
             Self::Standard(color) => color.trigger(),
             Self::DropZone(color) => color.trigger(),
             Self::Light2D => "Btn_Light2dColorSwatch",
@@ -36,6 +39,7 @@ impl CanvasColor {
 
     pub(crate) fn get(self, world: &World, entity: Entity) -> [f32; 4] {
         match self {
+            Self::ShapeFill | Self::ShapeEdge => world.get::<me_render::SpriteShape2D>(entity).map(|v| if self == Self::ShapeFill { v.fill_color } else { v.edge_color }),
             Self::Standard(color) => return color.get(world, entity),
             Self::DropZone(color) => world.get::<me_scene::UiDropZone>(entity).map(|zone| color.get(zone)),
             Self::Light2D => world.get::<me_render::Light2D>(entity).map(|v| [v.color[0], v.color[1], v.color[2], 1.0]),
@@ -53,8 +57,13 @@ impl CanvasColor {
         }.unwrap_or([1.0; 4])
     }
 
+    pub(crate) fn write_shape(self, shape: &mut me_render::SpriteShape2D, color: [f32; 4]) {
+        if self == Self::ShapeFill { shape.fill_color = color; } else { shape.edge_color = color; }
+    }
+
     pub(crate) fn set(self, world: &mut World, entity: Entity, color: [f32; 4]) {
         match self {
+            Self::ShapeFill | Self::ShapeEdge => { if let Some(mut shape) = world.get_mut::<me_render::SpriteShape2D>(entity) { self.write_shape(&mut shape, color); } }
             Self::Standard(target) => target.set(world, entity, color),
             Self::DropZone(target) => { if let Some(mut zone) = world.get_mut::<me_scene::UiDropZone>(entity) { target.set(&mut zone, color); } }
             Self::Light2D => { if let Some(mut v) = world.get_mut::<me_render::Light2D>(entity) { v.color = [color[0], color[1], color[2]]; } }

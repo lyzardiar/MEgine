@@ -79,6 +79,7 @@ mod headless_project_save;
 mod headless_lighting_2d;
 mod headless_sprite_normal_2d;
 mod headless_sprite_adaptive_tiling;
+mod headless_sprite_shape_2d;
 mod headless_physics_3d;
 mod headless_polygon_collider_2d;
 mod edge_collider_2d_verification_args;
@@ -146,6 +147,7 @@ mod inspector_lighting_2d;
 mod lighting_2d_actions;
 mod lighting_2d_gizmos;
 mod camera_follow_gizmos;
+pub(crate) use controls::scene_2d_gizmo_input::sprite_shape_gizmo;
 mod headless_camera_follow_2d;
 mod headless_rigidbody_2d_interpolation;
 mod headless_line_renderer_2d;
@@ -728,24 +730,7 @@ fn main() {
         me_project::print_engine_info(me_project::Role::Editor);
         return;
     }
-    if let Some(result) = headless_area_force_2d::run_if_requested(&args_os).map(|result| result.map_err(|error| format!("Area Directional Force 2D verification failed: {error}")))
-        .or_else(|| headless_relative_joint_2d::run_if_requested(&args_os).map(|result| result.map_err(|error| format!("Relative Joint 2D verification failed: {error}"))))
-        .or_else(|| headless_constant_force_2d::run_effectors_if_requested(&args_os)) {
-        if let Err(error) = result { eprintln!("{error}"); std::process::exit(1); }
-        return;
-    }
-    if let Some(result) = me_scene::box_cast_2d_probe::run_if_requested(&args_os, headless_box_cast_2d::run) {
-        if let Err(error) = result { eprintln!("Box Cast 2D verification failed: {error}"); std::process::exit(1); }
-        return;
-    }
-    if let Some(result) = headless_physics_queries_2d::run_if_requested(&args_os) {
-        if let Err(error) = result { eprintln!("{error}"); std::process::exit(1); }
-        return;
-    }
-    if let Some(result) = headless_physics_read_2d::run_if_requested(&args_os) {
-        if let Err(error) = result { eprintln!("{error}"); std::process::exit(1); }
-        return;
-    }
+    if headless::run_physics_verifier(&args_os) { return; }
     let args: Vec<_> = args_os.iter().map(|arg| arg.to_string_lossy().into_owned()).collect();
     if headless_canvas::pixel_snap::run_if_requested(&args_os) { return; }
     if let Some(result) = headless_canvas_alpha_hit::run_if_requested(&args_os) {
@@ -824,9 +809,11 @@ fn main() {
         }
         return;
     }
-    if let Some(result) = headless_lighting_2d::run_if_requested(&args).or_else(|| headless_sprite_normal_2d::run_if_requested(&args)) {
+    if let Some(result) = headless_lighting_2d::run_if_requested(&args)
+        .or_else(|| headless_sprite_normal_2d::run_if_requested(&args))
+        .or_else(|| headless_sprite_shape_2d::run_if_requested(&args)) {
         if let Err(error) = result {
-            eprintln!("2D lighting verification failed: {error}");
+            eprintln!("2D Editor verification failed: {error}");
             std::process::exit(1);
         }
         return;
