@@ -8,7 +8,7 @@ use me_gpu::{OrderedPrimitive, OrderedQuad, OrderedQuadDraw, OrderedQuadSource};
 
 use crate::extract::display_transform;
 use me_ecs::transform::RuntimeDisplayTransforms;
-use crate::sprite_assets::{LoadedSprite, SpriteAssets, SpriteAtlasBinding, SpriteReference};
+use crate::sprite_assets::{LoadedSprite, SpriteAssets, SpriteAtlasBinding, SpriteReference, SpriteSampling};
 use crate::sprite_shape_2d::{EdgeUvMode, SpriteShape2D};
 use crate::sprite_shape_mesh::{Triangle, edge_mesh, fill_mesh};
 use crate::{LightMode2D, SceneRenderer, SpriteTexture, World2dDraw, World2dDrawKind, World2dOrder, world_sort_key};
@@ -200,7 +200,7 @@ impl ShapeEntry {
 #[derive(Default)]
 pub(crate) struct ShapeCache {
     entries: HashMap<Entity, ShapeEntry>,
-    resolutions: HashMap<SpriteReference, Result<(LoadedSprite, Option<SpriteAtlasBinding>), String>>,
+    resolutions: HashMap<SpriteReference, Result<(LoadedSprite, Option<SpriteAtlasBinding>, SpriteSampling), String>>,
     rebuilds: u64,
     geometry_warnings: u64,
 }
@@ -229,7 +229,7 @@ impl ShapeCache {
                 let index = usize::from(channel == "edge");
                 if [shape.fill_color[3], shape.edge_color[3]][index] <= 0.0 { continue; }
                 bindings[index] = match self.resolutions.get(&reference) {
-                    Some(Ok((sprite, _))) => Binding::Sprite(*sprite),
+                    Some(Ok((sprite, _, _))) => Binding::Sprite(*sprite),
                     result => {
                         let reason = result.and_then(|result| result.as_ref().err()).cloned().unwrap_or_else(|| "sprite assets have not been synchronized".into());
                         notices.insert(Notice::Missing(channel, reference, reason));
@@ -287,7 +287,10 @@ impl SceneRenderer {
         if references.is_empty() { return; }
         let assets = assets.get_or_insert_with(|| SpriteAssets::open(project));
         for reference in references {
-            let result = assets.as_mut().map_err(|error| error.clone()).and_then(|assets| assets.resolve_with_binding(self, &reference));
+            let result = assets.as_mut().map_err(|error| error.clone()).and_then(|assets| assets.resolve_with_sampling(self, &reference)).map(|(sprite, sampling)| {
+                let binding = if let SpriteSampling::Atlas(atlas) = &sampling { Some(SpriteAtlasBinding { guid: atlas.guid, generation: atlas.content_key.clone(), page: atlas.page }) } else { None };
+                (sprite, binding, sampling)
+            });
             self.frame_2d.sprite_shapes.resolutions.insert(reference, result);
         }
     }
@@ -299,8 +302,13 @@ impl SceneRenderer {
 
     /// Resolved SpriteShape sample and its atlas binding, when the page is resident.
     pub fn sprite_shape_asset_binding(&self, reference: &SpriteReference) -> Option<(LoadedSprite, Option<&SpriteAtlasBinding>)> {
-        let (sprite, atlas) = self.frame_2d.sprite_shapes.resolutions.get(reference)?.as_ref().ok()?;
+        let (sprite, atlas, _) = self.frame_2d.sprite_shapes.resolutions.get(reference)?.as_ref().ok()?;
         Some((*sprite, atlas.as_ref()))
+    }
+
+    /// Sampling mode from the last asset sync, including source fallback for an unavailable atlas page.
+    pub fn sprite_shape_asset_sampling(&self, reference: &SpriteReference) -> Option<&SpriteSampling> {
+        self.frame_2d.sprite_shapes.resolutions.get(reference)?.as_ref().ok().map(|(_, _, sampling)| sampling)
     }
 
     /// Geometry error from the last world pass. A valid edit clears it in that pass.

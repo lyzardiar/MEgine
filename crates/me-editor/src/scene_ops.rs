@@ -82,7 +82,7 @@ impl EditorState {
         crate::inspector_graphic_effects::cancel(self);
         crate::inspector_panel::tile_inspector_actions::input::suspend(self);
         crate::prefab_input::finish(app, self, false);
-        crate::color_picker::cancel_linked_color_drag(app, self);
+        crate::color_picker::cancel_linked_color_drag(app, self); crate::controls::scene_2d_gizmo_input::cancel_sprite_shape(self, app);
         if self.is_playing || crate::inspector_panel::prefab::apply::writing(self) { return 0.0; }
         crate::inspector_panel::prefab::apply::blur(self);
         crate::inspector_components::physics_3d::joint_tool::cancel(self, app);

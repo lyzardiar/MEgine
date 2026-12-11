@@ -12,14 +12,18 @@ use winit::keyboard::KeyCode;
 pub(crate) mod sprite_shape_gizmo;
 use sprite_shape_gizmo as shape;
 
+pub(crate) fn cancel_sprite_shape(state: &mut EditorState, app: &mut App) -> bool {
+    crate::inspector_2d::inspector_sprite_shape_2d::actions::cancel_preview(state, app) || shape::finish(state, app, false)
+}
+
 pub(crate) fn cancel_authoring(state: &mut EditorState, app: &mut App) -> bool {
     state.camera_follow.drop_hover = false;
     let scene = camera::finish(state, app, false);
-    fields::finish_number(state, app, false) | shape::finish(state, app, false) | scene
+    fields::finish_number(state, app, false) | cancel_sprite_shape(state, app) | scene
 }
 
 pub(crate) fn cancel_transaction_previews(state: &mut EditorState, app: &mut App) -> bool {
-    crate::physics_2d::joints_gizmo::finish(state, app, false) | shape::finish(state, app, false)
+    crate::physics_2d::joints_gizmo::finish(state, app, false) | cancel_sprite_shape(state, app)
 }
 
 pub(crate) fn draw_scene_guides(tree: &mut UiTree, vp: UiNodeId, app: &mut App, state: &EditorState, size: [f32; 2], floating_tools: bool) {
@@ -61,7 +65,7 @@ impl EditorInputController {
     }
 
     pub(super) fn button_sprite_shape(&mut self, tree: &UiTree, state: &mut EditorState, app: &mut App, button: MouseButton, event: ElementState) -> bool {
-        if shape::dragging(state) {
+        if shape::pointer_dragging(state) {
             if button == MouseButton::Right && event.is_pressed() {
                 self.active_drag = None;
                 return shape::finish(state, app, false);
@@ -82,8 +86,9 @@ impl EditorInputController {
 
     pub(crate) fn cancel_sprite_shape_key(&mut self, state: &mut EditorState, app: &mut App, key: KeyCode, ctrl: bool) -> bool {
         if !(key == KeyCode::Escape || ctrl && matches!(key, KeyCode::KeyZ | KeyCode::KeyY)) { return false; }
-        if !shape::finish(state, app, false) && !(key == KeyCode::Escape
+        if !cancel_sprite_shape(state, app) && !(key == KeyCode::Escape
             && matches!(state.focus_panel, FocusPanel::Scene | FocusPanel::Inspector)
+            && state.open_menu == crate::state::OpenMenu::None
             && state.focused_input == crate::state::FocusedInput::None && shape::leave_editing(state)) { return false; }
         self.active_drag = None;
         self.editor_shortcut_keys.insert(key);

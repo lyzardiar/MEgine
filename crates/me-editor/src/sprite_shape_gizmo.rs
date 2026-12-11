@@ -74,6 +74,10 @@ pub(crate) fn set_editing(state: &mut EditorState, app: &App, entity: Entity, ac
     true
 }
 
+pub(crate) fn is_editing(state: &EditorState, entity: Entity) -> bool { state.tools.sprite_shape.edit_owner == Some(entity) }
+
+pub(crate) fn can_revert(state: &EditorState, entity: Entity) -> bool { state.tools.sprite_shape.last_valid_points.borrow().contains_key(&entity) }
+
 pub(super) fn leave_editing(state: &mut EditorState) -> bool {
     let owner = state.tools.sprite_shape.edit_owner;
     if state.is_playing || owner.is_none() || (owner != state.selected && owner != state.inspected_entity()) { return false; }
@@ -109,6 +113,12 @@ pub(crate) fn commit(state: &mut EditorState, app: &mut App, entity: Entity, sha
 }
 
 pub(crate) fn dragging(state: &EditorState) -> bool { state.tools.sprite_shape.edit.is_some() }
+
+pub(super) fn pointer_dragging(state: &EditorState) -> bool { state.tools.sprite_shape.edit.as_ref().is_some_and(|edit| edit.drag.is_some()) }
+
+pub(crate) fn inspector_preview_owner(state: &EditorState) -> Option<Entity> {
+    state.tools.sprite_shape.edit.as_ref().filter(|edit| edit.drag.is_none()).map(|edit| edit.entity)
+}
 
 pub(crate) fn begin(state: &mut EditorState, app: &App, entity: Entity) -> bool {
     if !owned(state, entity) || dragging(state) { return false; }

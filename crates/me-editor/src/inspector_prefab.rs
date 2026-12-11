@@ -138,11 +138,12 @@ fn label(tree: &mut UiTree, parent: UiNodeId, id: &str, text: &str, color: [f32;
     tree.add_child(parent, child);
 }
 
-fn strip(tree: &mut UiTree, parent: UiNodeId, id: &str, x: f32, height: f32) {
+fn strip(tree: &mut UiTree, parent: UiNodeId, id: &str, x: f32, height: f32) -> UiNodeId {
     let child = tree.spawn(format!("{id}::ovr_bar"), WidgetKind::Panel, UiStyle {
         width: Some(3.0), height: Some(height), absolute_pos: Some([x, 0.0]), corner_radius: 0.0, fill_color: pk::PREFAB_BLUE, hit_test_transparent: true, ..Default::default()
     });
     tree.add_child(parent, child);
+    child
 }
 
 fn button(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, id: &str, text: &str, icon: Option<char>, size: [f32; 2], enabled: bool, active: bool) -> UiNodeId {
@@ -421,6 +422,7 @@ pub(crate) fn component_context_key(state: &EditorState) -> Option<String> {
     if state.open_menu == OpenMenu::CanvasPicker { return Some(match state.canvas_picker.as_deref()? {
         "P2BodyMenu" => "rigid_body_2d", "P2ColliderMenu" => "collider_2d",
         crate::inspector_image_fill::gradient::MENU => "ui_image",
+        crate::inspector_2d::inspector_sprite_shape_2d::MENU => "sprite_shape_2d",
         "CompMenu_LayoutGroup" => "layout_group", "CompMenu_LayoutElement" => "layout_element",
         _ => return None,
     }.into()); }
