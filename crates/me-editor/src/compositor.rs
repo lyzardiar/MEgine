@@ -187,6 +187,7 @@ impl EditorCompositor {
     }
 
     pub(crate) fn prepare_viewports(&mut self, app: &mut me_app::App, state: &mut crate::state::EditorState, paint: &PaintOutput) -> (crate::ViewportSceneSlot, crate::ViewportSceneSlot, crate::ViewportSceneSlot) {
+        self.canvas.sync_adaptive_inspector(app, state, &mut self.scene_renderer);
         self.prepare_virtual_camera_preview(app, state, paint);
         state.sync_lod_scene_preview(app);
         self.scene_lighting_preview = crate::lighting_2d_panel::preview(state);

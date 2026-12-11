@@ -135,6 +135,14 @@ impl CanvasPreview {
         self.textures.get(&(reference.guid, reference.slice_id))?.get(&reference.path)?.sprite
     }
 
+    pub(crate) fn sync_adaptive_inspector(&mut self, app: &mut App, state: &mut EditorState, renderer: &mut SceneRenderer) {
+        crate::scene_sprite_adaptive::sync_textures(state, app, |state, reference| {
+            self.refresh_assets_if_changed(state, renderer);
+            self.sync_sprite(state, renderer, reference.clone(), true);
+            self.resolved_sprite(&reference).map(|sprite| sprite.texture)
+        });
+    }
+
     pub(crate) fn sprite_atlas_binding(&self, reference: &SpriteReference) -> Option<&me_render::sprite_assets::SpriteAtlasBinding> {
         self.textures.get(&(reference.guid, reference.slice_id))?.get(&reference.path)?.atlas.as_ref()
     }

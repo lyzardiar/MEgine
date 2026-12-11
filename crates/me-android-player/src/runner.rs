@@ -86,7 +86,7 @@ impl Runner<'_> {
         if !boot.build_id.is_empty() { self.report.build_id.clone_from(&boot.build_id); }
         self.report.stage = BootStage::SceneRestore;
         tracing::info!(stage = "scene_restore", backend = %self.report.graphics_backend, "Android startup progress");
-        let mut player = Presentation::new(Arc::clone(&gpu), surface.render_format, boot, &apk)?;
+        let mut player = Presentation::new(Arc::clone(&gpu), surface.render_format, boot, &apk, jni_bridge::legacy_primary_touch(&self.app))?;
         self.report.audio_backend = if player.audio().is_headless() { "Mock" } else { "AAudio" };
         self.player = Some(player);
         self.gpu = Some(gpu);
@@ -125,6 +125,7 @@ impl Runner<'_> {
         self.report.window_origin = origin;
         self.report.scale_factor = scale;
         self.report.safe_area_px = jni_bridge::safe_area(&self.app).unwrap_or_default();
+        if let Some(player) = &mut self.player { player.resize_input(self.report.target_size, scale as f32); }
     }
 
     fn drop_surface(&mut self) {
@@ -239,7 +240,12 @@ impl ApplicationHandler for Runner<'_> {
         let result = match event {
             WindowEvent::CloseRequested => { events.exit(); Ok(()) }
             WindowEvent::Resized(size) if self.active && self.window.is_some() && self.app.native_window().is_some() => {
-                if size.width == 0 || size.height == 0 { self.surface = None; self.last_frame = None; return; }
+                if size.width == 0 || size.height == 0 {
+                    self.surface = None;
+                    self.last_frame = None;
+                    if let Some(player) = &mut self.player { player.resize_input([size.width, size.height], self.report.scale_factor as f32); }
+                    return;
+                }
                 if self.gpu.is_none() { self.start(events) } else {
                     self.resized = true;
                     let raw = self.surface.take().map(|surface| surface.raw);
@@ -251,10 +257,12 @@ impl ApplicationHandler for Runner<'_> {
             }
             WindowEvent::Focused(false) => {
                 if let Some(player) = &mut self.player { player.cancel_input(); }
+                self.app.hide_soft_input(false);
                 Ok(())
             }
-            WindowEvent::Touch(touch) if self.surface.is_some() => {
-                if let Some(player) = &mut self.player { player.touch(touch, self.report.rendered_frames); }
+            WindowEvent::Touch(touch) if self.active && self.window.as_ref().is_some_and(|window| window.has_focus()) => {
+                let size = self.surface.as_ref().map_or([0; 2], |surface| [surface.config.width, surface.config.height]);
+                if let Some(player) = &mut self.player { player.touch(touch, size, self.report.scale_factor as f32); }
                 Ok(())
             }
             WindowEvent::RedrawRequested if self.surface.is_some() => {

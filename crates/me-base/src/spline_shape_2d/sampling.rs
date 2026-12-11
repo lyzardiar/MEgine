@@ -106,11 +106,12 @@ pub struct SampledSplineSpan2D {
 /// Samples the entire closed spline in authoring order, before deduplication and validation of the contour.
 /// The output stays available for invalid contours so the editor can highlight offending segments.
 pub fn sample_spline_segments_2d(points: &[SplineControlPoint2D], spline_detail_tolerance: f32) -> Result<Vec<SampledSplineSpan2D>, SplineShapeError> {
-    let tangents = validate_sampling_inputs(points, spline_detail_tolerance)?;
+    validate_sampling_inputs(points, spline_detail_tolerance)?;
+    let tangents: Vec<_> = points.iter().map(effective_tangents_2d).collect();
     Ok(sample_segments(points, &tangents, f64::from(spline_detail_tolerance)))
 }
 
-pub(super) fn validate_sampling_inputs(points: &[SplineControlPoint2D], tolerance: f32) -> Result<Vec<(DVec2, DVec2)>, SplineShapeError> {
+pub(super) fn validate_sampling_inputs(points: &[SplineControlPoint2D], tolerance: f32) -> Result<(), SplineShapeError> {
     if !(MIN_SPLINE_CONTROL_POINTS..=MAX_SPLINE_CONTROL_POINTS).contains(&points.len()) {
         return Err(SplineShapeError::ControlPointCount(points.len()));
     }
@@ -126,8 +127,7 @@ pub(super) fn validate_sampling_inputs(points: &[SplineControlPoint2D], toleranc
         }
         validate_range(point.edge_scale, (0.1..=8.0).contains(&point.edge_scale), SplineParamField::EdgeScale(i))?;
     }
-    validate_range(tolerance, (0.001..=0.5).contains(&tolerance), SplineParamField::SplineDetailTolerance)?;
-    Ok(points.iter().map(effective_tangents_2d).collect())
+    validate_range(tolerance, (0.001..=0.5).contains(&tolerance), SplineParamField::SplineDetailTolerance)
 }
 
 #[derive(Clone, Copy)]

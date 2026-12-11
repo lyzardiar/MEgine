@@ -73,6 +73,7 @@ impl RemovedEntity {
         let joints_3d = JointComponents3D::capture(world, entity);
         let tilemap = world.entity_mut(entity).take::<Tilemap>();
         let light_mode = world.get::<me_render::LightMode2D>(entity).copied();
+        // SpriteShape2D is stored in the record and restored by spawn_record.
         let record = capture_entity_record(world, entity).expect("entity with LocalTransform");
         let prefab = world.get::<crate::PrefabInstanceNode>(entity).cloned();
         let ordinal = world.get::<SiblingOrdinal>(entity).map(|order| order.0);

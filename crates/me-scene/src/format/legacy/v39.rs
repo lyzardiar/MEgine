@@ -1,5 +1,6 @@
 //! Exact MSCENE39 writer layout from 8bd5bfa.
 
+use super::sprite_renderer::LegacySpriteRenderer;
 use super::common::AudioSourceV51;
 use super::v9::GridV9;
 use super::{super::*, particle_v44::ParticleV44, v6::RigidBodyV6};
@@ -24,7 +25,7 @@ struct EntityV39 {
     camera: Option<SerializedCamera3D>,
     dir_light: Option<SerializedDirLight>,
     point_light: Option<SerializedPointLight>,
-    sprite: Option<SerializedSpriteRenderer>,
+    sprite: Option<LegacySpriteRenderer>,
     rect_transform: Option<SerializedRectTransform>,
     ui_canvas: Option<SerializedUiCanvas>,
     canvas_scaler: Option<CanvasScaler>,
@@ -99,7 +100,7 @@ pub(in crate::format) fn decode_bin_v39(payload: &[u8]) -> Result<SceneAsset, Sc
                 parent_id: row.parent_id, sibling_index: row.sibling_index, translation: row.translation,
                 rotation: row.rotation, scale: row.scale, mesh: row.mesh,
                 camera: row.camera, dir_light: row.dir_light, point_light: row.point_light,
-                sprite: row.sprite, rect_transform: row.rect_transform, ui_canvas: row.ui_canvas,
+                sprite: row.sprite.map(Into::into), rect_transform: row.rect_transform, ui_canvas: row.ui_canvas,
                 canvas_scaler: row.canvas_scaler, ui_image: row.ui_image.map(Into::into), ui_text: row.ui_text,
                 ui_shadow: row.ui_shadow, ui_outline: row.ui_outline, ui_button: row.ui_button.map(Into::into),
                 rigid_body_2d: row.rigid_body_2d.map(Into::into), collider_2d: row.collider_2d.map(Into::into), tilemap_collider_2d: row.tilemap_collider_2d,
@@ -115,7 +116,7 @@ pub(in crate::format) fn decode_bin_v39(payload: &[u8]) -> Result<SceneAsset, Sc
                 fixed_joint_3d: row.fixed_joint_3d, hinge_joint_3d: row.hinge_joint_3d, audio_source: row.audio_source.map(Into::into),
                 audio_listener: row.audio_listener.map(Into::into), snapshot_record_id: row.snapshot_record_id, prefab_link: row.prefab_link,
                 ui_mask: row.ui_mask, sprite_mask_2d: row.sprite_mask_2d, ui_text_links: row.ui_text_links, localized_text: None, camera_target_texture: None, ui_drag_source: None, ui_drop_zone: None, ui_virtual_list: None,
-                sprite_ik_2d: None, navmesh_surface_3d: None, nav_agent_3d: None, ui_event_trigger: None, surface_effector_2d: None, ui_raw_image: None, constant_force_2d: None, relative_joint_2d: None,
+                sprite_ik_2d: None, navmesh_surface_3d: None, nav_agent_3d: None, ui_event_trigger: None, surface_effector_2d: None, ui_raw_image: None, constant_force_2d: None, relative_joint_2d: None, sprite_shape_2d: None,
                 camera_stack_2d: row.camera_stack_2d,
                 ui_scrollbar: None, aspect_ratio_fitter: None, lod_group: None, ui_text_overflow: None, composite_collider_2d: None, composite_member_2d: None,
         }).collect(),

@@ -82,3 +82,44 @@ impl From<ParticleV72> for SerializedParticleSystem2D {
         }
     }
 }
+
+#[cfg(test)]
+impl From<SerializedParticleSystem2D> for ParticleV72 {
+    fn from(particle: SerializedParticleSystem2D) -> Self {
+        Self {
+            enabled: particle.enabled,
+            play_on_awake: particle.play_on_awake,
+            duration: particle.duration,
+            looping: particle.looping,
+            prewarm: particle.prewarm,
+            rate_per_second: particle.rate_per_second,
+            bursts: particle.bursts,
+            max_particles: particle.max_particles,
+            ring_buffer: particle.ring_buffer,
+            shape: particle.shape,
+            direction_degrees: particle.direction_degrees,
+            start_speed: particle.start_speed,
+            lifetime: particle.lifetime,
+            acceleration: particle.acceleration,
+            start_size: particle.start_size,
+            size_curve: particle.size_curve,
+            start_color: particle.start_color,
+            color_gradient: particle.color_gradient,
+            seed: particle.seed,
+            simulation_space: particle.simulation_space,
+            sprite_guid: particle.sprite_guid,
+            sprite_path: particle.sprite_path,
+            sprite_slice_id: particle.sprite_slice_id,
+            sorting_layer: particle.sorting_layer,
+            order_in_layer: particle.order_in_layer,
+            sort_mode: particle.sort_mode,
+            blend_mode: particle.blend_mode,
+            light_mode: particle.light_mode,
+            flipbook: particle.flipbook,
+            collision: particle.collision,
+            trigger_only: particle.trigger_only,
+            sub_emitters: particle.sub_emitters,
+            noise: particle.noise,
+        }
+    }
+}

@@ -113,12 +113,17 @@ pub struct PreparedSplineShape2D {
     pub stroke_edges: Vec<StrokeEdge2D>,
 }
 
-pub fn prepare_spline_shape_2d(points: &[SplineControlPoint2D], params: SplineShapeParams2D) -> Result<PreparedSplineShape2D, SplineShapeError> {
-    let tangents = sampling::validate_sampling_inputs(points, params.spline_detail_tolerance)?;
+/// Checks authored numeric parameters before sampling the closed contour.
+pub fn validate_spline_shape_params_2d(points: &[SplineControlPoint2D], params: SplineShapeParams2D) -> Result<(), SplineShapeError> {
+    sampling::validate_sampling_inputs(points, params.spline_detail_tolerance)?;
     validate_range(params.edge_width, params.edge_width > 0.0 && params.edge_width <= 64.0, SplineParamField::EdgeWidth)?;
     validate_range(params.edge_offset, (-1.0..=1.0).contains(&params.edge_offset), SplineParamField::EdgeOffset)?;
-    validate_range(params.miter_limit, (1.0..=8.0).contains(&params.miter_limit), SplineParamField::MiterLimit)?;
+    validate_range(params.miter_limit, (1.0..=8.0).contains(&params.miter_limit), SplineParamField::MiterLimit)
+}
 
+pub fn prepare_spline_shape_2d(points: &[SplineControlPoint2D], params: SplineShapeParams2D) -> Result<PreparedSplineShape2D, SplineShapeError> {
+    validate_spline_shape_params_2d(points, params)?;
+    let tangents: Vec<_> = points.iter().map(effective_tangents_2d).collect();
     let samples = sampling::sample_segments(points, &tangents, f64::from(params.spline_detail_tolerance));
     let mut ring = dedup_ring(&samples);
     if ring.len() < 3 {

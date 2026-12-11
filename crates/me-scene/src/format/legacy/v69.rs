@@ -70,12 +70,16 @@ fn relative_joint_migrates_mscene71_with_ring_and_force() {
     let force = ConstantForce2D { world_force: [2.0, -3.0], ..Default::default() };
     let ring_buffer = me_vfx::ParticleRingBuffer2D::PauseUntilReplaced;
     let particle = SerializedParticleSystem2D { ring_buffer, ..Default::default() };
-    let entity = EntityV71 { stable_id: 1, constant_force_2d: Some(force), particle_system_2d: Some(particle.into()), ..Default::default() };
+    let sprite = SerializedSpriteRenderer { sprite_path: "Sprites/Panel.png".into(), sprite_slice_id: 9, draw_mode: me_base::SpriteDrawMode::Tiled,
+        size: Some([31.0, 21.0]), flip_x: true, normal_scale: 1.25, ..Default::default() };
+    let entity = EntityV71 { stable_id: 1, constant_force_2d: Some(force), particle_system_2d: Some(particle.into()),
+        sprite: Some(sprite.clone().into()), ..Default::default() };
     let scene = SceneV71 { schema_version: 71, name: String::new(), physics_2d: Default::default(), physics_3d: Default::default(), audio_startup_snapshot: None, entities: vec![entity] };
     let mut bytes = b"MSCENE71".to_vec();
     bytes.extend_from_slice(&rkyv::to_bytes::<rkyv::rancor::Error>(&scene).unwrap());
     let upgraded = decode_scene_bin(&bytes).unwrap();
     assert_eq!(upgraded.schema_version, SCENE_SCHEMA_VERSION);
+    assert_eq!(upgraded.entities[0].sprite.as_ref(), Some(&sprite));
     assert_eq!(upgraded.entities[0].constant_force_2d, Some(force));
     assert_eq!(upgraded.entities[0].particle_system_2d.as_ref().unwrap().ring_buffer, ring_buffer);
     assert!(upgraded.entities[0].relative_joint_2d.is_none());

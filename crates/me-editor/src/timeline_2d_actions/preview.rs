@@ -191,6 +191,11 @@ pub(crate) fn render_app(state: &EditorState, author: &mut App, preview: &mut Op
         app
     });
     let ids = me_scene::restore_scene_snapshot(&mut preview.world, &snapshot);
+    if let Some(draft) = author.world.get_resource::<me_render::SpriteAdaptivePreview>()
+        && let Some(&target) = ids.get(&draft.0.to_bits()) && draft.for_entity(draft.0).is_some()
+    {
+        preview.world.insert_resource(me_render::SpriteAdaptivePreview(target, draft.1, draft.2.clone()));
+    } else { preview.world.remove_resource::<me_render::SpriteAdaptivePreview>(); }
     if preview.world.get_resource::<PreviewRigs>().is_none_or(|revision| revision.0 != state.skin2d.revision) {
         me_render::SpriteRigAssets2D::sync(&mut preview.world, &state.project_root);
         preview.world.insert_resource(PreviewRigs(state.skin2d.revision));

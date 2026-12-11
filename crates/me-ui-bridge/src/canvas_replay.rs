@@ -23,6 +23,7 @@ pub enum CanvasEvent {
     Resize(u32, u32),
     Dpi(f32),
     Pointer(PointerAction, Option<[f32; 2]>),
+    Touch(crate::CanvasTouchEvent),
     MouseButton(MouseButton, bool),
     Wheel { position: [f32; 2], delta: CanvasWheelDelta, shift: bool },
     Key { key: KeyCode, phase: KeyPhase, modifiers: Modifiers },

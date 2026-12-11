@@ -4,6 +4,7 @@ use super::{EntityRecord, SceneAsset, SceneFormatError, SerializedCamera3D};
 use rkyv::{Archive, Deserialize, Serialize};
 
 mod common;
+mod sprite_renderer;
 mod v3;
 mod v4;
 mod v5;
@@ -149,6 +150,12 @@ pub(super) use v65::{decode_bin_v65, decode_bin_v66};
 mod particle_v69;
 mod particle_v71;
 mod particle_v72;
+#[cfg(test)]
+mod v72;
+mod v73;
+pub(super) use v73::{decode_bin_v73, decode_bin_v74};
+#[cfg(test)]
+pub(super) use v72::encode_sprite_shape_legacy_fixture;
 mod v68;
 pub(super) use v68::decode_bin_v68;
 mod v69;
@@ -270,7 +277,7 @@ pub(super) fn decode_bin_v2(bytes: &[u8]) -> Result<SceneAsset, SceneFormatError
             sprite_mask_2d: None,
             ui_text_links: None, localized_text: None, camera_target_texture: None,
             ui_drag_source: None, ui_drop_zone: None, ui_virtual_list: None,
-            sprite_ik_2d: None, navmesh_surface_3d: None, nav_agent_3d: None, ui_event_trigger: None, surface_effector_2d: None, ui_raw_image: None, constant_force_2d: None, relative_joint_2d: None,
+            sprite_ik_2d: None, navmesh_surface_3d: None, nav_agent_3d: None, ui_event_trigger: None, surface_effector_2d: None, ui_raw_image: None, constant_force_2d: None, relative_joint_2d: None, sprite_shape_2d: None,
             camera_stack_2d: None,
             fixed_joint_2d: None,
             hinge_joint_2d: None,
