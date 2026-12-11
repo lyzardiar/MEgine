@@ -148,8 +148,11 @@ mod v65;
 pub(super) use v65::{decode_bin_v65, decode_bin_v66};
 mod particle_v69;
 mod particle_v71;
+mod particle_v72;
 mod v72;
-pub(super) use v72::decode_bin_v72;
+pub(super) use v72::{decode_bin_v72, decode_bin_v73};
+#[cfg(test)]
+pub(super) use v72::encode_particle_limit_legacy_fixture;
 #[cfg(test)]
 pub(super) use v72::encode_sprite_shape_legacy_fixture;
 mod v68;

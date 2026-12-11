@@ -987,6 +987,7 @@ impl EditorInputController {
                 {
                     crate::inspector_panel::line_renderer_2d::scene::reveal_selection(state, tree);
                 } else { self.press_scene_view(state, app, rect, joint_handle.as_deref(), renderer.as_deref()); }
+                crate::inspector_particle_2d::finish_limit_focus(state, app);
             }
 
             other => route_dynamic_click(other, dbl, state, app, renderer),
