@@ -62,3 +62,10 @@ Get-FileHash $manifest.artifacts.'me-editor'.path -Algorithm SHA256
 ```
 
 共享验证单需交付包含 `bd28d47` 的 Windows x86_64 MSVC Release 默认特性冻结 Editor，附源码提交、Cargo.lock 和二进制 SHA-256。若同时验收双端运动，再配对同提交的 Native Player。
+
+## task_f08146db 交付核对 · 2026-12-12 01:11 CST
+
+- `git ls-remote --heads origin agentcrew/task_f08146db` 退出 0，无分支输出。未发现该任务的测试记录或共享产物目录。最新冻结 Release 仍为前述 `4dbf631`。
+- 未收到 `task_f08146db` 的构建提交、冻结 Editor 或 SHA-256。PLV-U01～08 沿用上表未执行状态。本轮未产生 Editor 回放退出码。
+- 原始查询 `tmp/docs-artifacts/task_5a3946cc/task_f08146db-intake.json`，SHA-256 `6127bc2f40d73291ff67259653b11086b96c9764bc3cb768dcf7ef81ef3ba1cc`。
+- 候选到件时运行 `git merge-base --is-ancestor bd28d47 $BuildCommit`，并用 `Get-FileHash $Editor -Algorithm SHA256` 对照清单。两项通过后，对同一 Editor 运行上面的窄栏和限速回放命令，逐项保存结果。
