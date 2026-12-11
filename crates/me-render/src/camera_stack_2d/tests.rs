@@ -26,7 +26,7 @@ impl Candidate {
 
     fn input(&self) -> ScreenCameraCandidate2D<'_> {
         ScreenCameraCandidate2D { entity: self.entity, stable_id: Some(self.id), hierarchy_order: self.order,
-            hierarchy_active: self.active, target: self.target, camera: self.camera.as_ref(), transform: Some(&self.pose), follow: None, stack: self.stack.as_ref() }
+            hierarchy_active: self.active, target: self.target, camera: self.camera.as_ref(), transform: Some(&self.pose), follow: None, held_polygon_center: None, stack: self.stack.as_ref() }
     }
 
     fn overlay(&self, layer: u8) -> CameraStackOverlay2D {

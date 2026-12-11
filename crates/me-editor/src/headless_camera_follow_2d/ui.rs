@@ -283,14 +283,14 @@ impl Editor {
         self.scene_2d(10.0);
         let cam = self.camera()?;
         let mut follow = self.follow(cam)?;
-        let original = follow;
+        let original = follow.clone();
         follow.damping = [0.10, 0.10];
         let before_pose = self.transform_bits(cam)?;
         self.state.commit_tx(&mut self.app, TransactionBatch {
-            label: "Set both damping axes".into(), ops: vec![SceneOp::UpdateCameraFollow2D { entity_bits: cam.to_bits(), follow }],
+            label: "Set both damping axes".into(), ops: vec![SceneOp::UpdateCameraFollow2D { entity_bits: cam.to_bits(), follow: follow.clone() }],
         }).ok_or("could not prepare authored damping transaction")?;
         let before = self.snapshot();
-        let authored_words = settings_bits(follow);
+        let authored_words = settings_bits(follow.clone());
         let history = self.history();
         let dirty = self.state.scene_dirty;
         require(history.0.len() == 1 && history.1.is_empty() && self.transform_bits(cam)? == before_pose, "edit fixture did not start with one authoring transaction")?;
@@ -333,6 +333,207 @@ impl Editor {
         require(self.follow(restored)?.damping.map(f32::to_bits) == original.damping.map(f32::to_bits), "post-Stop Undo failed to rebind camera")?;
         self.redo();
         require(self.follow(restored)?.damping.map(f32::to_bits) == follow.damping.map(f32::to_bits), "post-Stop Redo changed damping bits")
+    }
+
+    pub(super) fn polygon_authoring(&mut self, output: &Path) -> Result {
+        use crate::inspector_camera_follow_2d::{actions, polygon};
+        use me_render::CameraFollowBoundsShape::{ConvexPolygon, Rectangle};
+        const SHAPE: &str = "CamFollow2DPolygonShape";
+        const POLYGON: &str = "CamFollow2DPolygonShapeConvex";
+        const RECTANGLE: &str = "CamFollow2DPolygonShapeRectangle";
+        const APPLY: &str = "CamFollow2DPolygonApply";
+        const CANCEL: &str = "CamFollow2DPolygonCancel";
+        const ENABLED: &str = "CamFollow2DBoundsEnabled";
+        const FROM_VIEW: &str = "CamFollow2DPolygonSetView";
+        const EDIT_SCENE: &str = "CamFollow2DPolygonEditScene";
+        const LOCATE: &str = "CamFollow2DPolygonLocate";
+        const X: &str = "CamFollow2DPolygonVertex:0:X";
+        const Y: &str = "CamFollow2DPolygonVertex:0:Y";
+        let disabled = |tree: &UiTree, id: &str| tree.iter().any(|(_, node)| node.name == id && matches!(node.kind, WidgetKind::Panel));
+        let focused = |editor: &Editor, id: &str| editor.state.focused_input == crate::state::FocusedInput::InspectorCanvas
+            && editor.state.numeric_field.as_deref() == Some(id);
+
+        self.open("CPC06-rectangle")?;
+        let camera = self.camera()?;
+        self.app.world.get_mut::<CameraFollow2D>(camera).unwrap().bounds_enabled = false;
+        let initial = self.follow(camera)?;
+        self.app.world.get_mut::<LocalTransform>(camera).unwrap().rotation = me_base::Quat::from_rotation_z(std::f32::consts::FRAC_PI_4).to_array();
+        self.fold("Fold_CamFollow2DBounds", SHAPE)?;
+        let game = self.render_game_slot([320, 160])?;
+        let frame = polygon::presentation(&self.app, camera).frame.ok_or("rotated Game frame missing")?;
+        let expected = polygon::corners(frame).ok_or("rotated Game corners missing")?;
+        require(expected.iter().zip([[-1.0, -1.0], [1.0, -1.0], [1.0, 1.0], [-1.0, 1.0]]).all(|(point, [x, y])| {
+            let actual = frame.position + frame.right * (6.0 * x) + frame.up * (3.0 * y);
+            me_base::Vec2::from_array(*point).distance(actual.truncate()) <= 1e-5
+        }), "Rotated Game viewport corners differ from the output basis")?;
+        let before = self.history();
+        self.click(SHAPE)?;
+        self.click(POLYGON)?;
+        self.click(FROM_VIEW)?;
+        require(self.follow(camera)? == initial && self.history() == before && self.render_game_slot([320, 160])? == game,
+            "Set From Current View modified committed Game playback")?;
+        self.click(CANCEL)?;
+        require(self.follow(camera)? == initial && self.history() == before && !self.state.scene_dirty, "Cancel changed authored state")?;
+        self.click(SHAPE)?;
+        self.click(POLYGON)?;
+        crate::game_input::sync_game_view(&mut self.app, &self.state, UiRect::default());
+        require(disabled(&self.tree(), FROM_VIEW), "Zero-size Game target allowed Set From Current View")?;
+        self.render_game_slot([320, 160])?;
+        self.click(FROM_VIEW)?;
+        self.click(APPLY)?;
+        let applied = self.follow(camera)?;
+        require(applied.bounds_shape == ConvexPolygon && applied.bounds_enabled && applied.bounds_vertices == expected
+            && applied.bounds_min == initial.bounds_min && applied.bounds_max == initial.bounds_max && self.history().0.len() == before.0.len() + 1,
+            "Apply did not commit the rotated Game corners and preserve the Rectangle")?;
+        self.undo();
+        require(self.follow(camera)? == initial, "Undo did not restore the complete bounds configuration")?;
+        self.redo();
+        require(self.follow(camera)? == applied, "Redo did not restore the complete polygon configuration")?;
+        self.click(ENABLED)?;
+        require(!self.follow(camera)?.bounds_enabled && self.follow(camera)?.bounds_vertices == expected, "Disable did not preserve the polygon")?;
+        self.click(ENABLED)?;
+        require(self.follow(camera)? == applied, "Re-enable did not reuse the stored polygon")?;
+        self.click(SHAPE)?;
+        self.click(RECTANGLE)?;
+        self.click(APPLY)?;
+        let rectangle = self.follow(camera)?;
+        require(rectangle.bounds_shape == Rectangle && rectangle.bounds_vertices == expected
+            && rectangle.bounds_min == initial.bounds_min && rectangle.bounds_max == initial.bounds_max, "Rectangle switch overwrote dormant fields")?;
+
+        self.open("CPC05-illegal")?;
+        let camera = self.camera()?;
+        let before = self.follow(camera)?;
+        self.fold("Fold_CamFollow2DBounds", LOCATE)?;
+        self.click(LOCATE)?;
+        require(focused(self, X) && disabled(&self.tree(), APPLY), "Locate missed the first intersecting edge or invalid draft could Apply")?;
+        self.number(X, "-")?;
+        require(disabled(&self.tree(), APPLY) && self.has_text("needs a finite"), "Incomplete vertex did not preserve an actionable diagnostic")?;
+        self.click(CANCEL)?;
+        require(self.follow(camera)? == before && self.history().0.is_empty() && !self.state.scene_dirty, "Invalid polygon edit changed the opened archive")?;
+        self.click(LOCATE)?;
+        self.click(ENABLED)?;
+        self.click(APPLY)?;
+        require(!self.follow(camera)?.bounds_enabled && self.follow(camera)?.bounds_vertices == before.bounds_vertices, "Cannot disable an existing invalid polygon")?;
+        self.click(ENABLED)?;
+        require(!self.follow(camera)?.bounds_enabled && self.state.camera_follow.polygon.is_some(), "Invalid polygon was re-enabled without repair")?;
+
+        let ron = self.path("CPC-authoring");
+        fs::copy(self.path("CPC01-oblique"), &ron)?;
+        self.open("CPC-authoring")?;
+        let camera = self.camera()?;
+        let before = self.follow(camera)?;
+        let diamond = [[-6.0, 0.0], [0.0, -6.0], [6.0, 0.0], [0.0, 6.0]];
+        require(before.bounds_vertices == diamond, "Unexpected oblique fixture author order")?;
+        self.scene_2d(20.0);
+        self.fold("Fold_CamFollow2DBounds", EDIT_SCENE)?;
+        self.click(EDIT_SCENE)?;
+        let game = self.render_game_slot([320, 160])?;
+        require(self.has_text("Resolved View") && self.has_text("Draft"), "Scene did not distinguish committed and draft guides")?;
+        let midpoint = self.scene_screen([-3.0, 3.0])?;
+        let outside = self.scene_screen([-3.5, 3.5])?;
+        require(disabled(&self.tree(), APPLY), "An unchanged Scene draft can Apply")?;
+        self.press_at(midpoint, ModifiersState::empty());
+        self.release_drag();
+        require(disabled(&self.tree(), APPLY) && self.history().0.is_empty(), "A collinear insertion could Apply")?;
+        self.click(CANCEL)?;
+        self.click(EDIT_SCENE)?;
+        for blur in [false, true] {
+            self.press_at(midpoint, ModifiersState::empty());
+            self.move_cursor(outside);
+            require(polygon::dragging(&self.state), "Closing-edge grip did not start a Scene drag")?;
+            if blur { self.controls.handle_window_focus_lost(&mut self.state, &mut self.app); }
+            else { self.key(KeyCode::Escape, ModifiersState::empty()); }
+            let draft = self.state.camera_follow.polygon.as_ref().ok_or("Drag interruption lost the draft")?;
+            require(!polygon::dragging(&self.state) && draft.points(&self.state) == diamond, "Interrupted drag failed to restore original order and coordinates")?;
+            self.release_drag();
+        }
+        self.press_at(midpoint, ModifiersState::empty());
+        self.move_cursor(outside);
+        self.release_drag();
+        let draft = self.state.camera_follow.polygon.as_ref().ok_or("Release lost the draft")?;
+        require(draft.points(&self.state).len() == 5 && draft.points(&self.state)[..4] == diamond && self.follow(camera)? == before
+            && self.history().0.is_empty() && !self.state.scene_dirty && self.render_game_slot([320, 160])? == game,
+            "Closing-edge insertion changed committed state or inserted at the wrong index")?;
+        self.click("Fold_CamFollow2DBounds")?;
+        require(self.state.camera_follow.polygon.as_ref().is_some_and(|draft| draft.points(&self.state).len() == 5), "Folding World Bounds discarded the draft")?;
+        self.click("Fold_CamFollow2DBounds")?;
+        self.click(CANCEL)?;
+        require(self.follow(camera)? == before && self.history().0.is_empty() && !self.state.scene_dirty, "Cancel published a Scene insertion")?;
+        self.number(X, "-7")?;
+        self.select("Target_A")?;
+        require(self.state.camera_follow.polygon.is_none() && self.state.status_message == "Unapplied bounds changes discarded",
+            "Selecting another entity did not discard the pending polygon")?;
+        self.camera()?;
+        self.fold("Fold_CamFollow2DBounds", X)?;
+        self.number(X, "-7")?;
+        self.click("PlayButton")?;
+        require(self.state.is_playing && self.state.camera_follow.polygon.is_none() && self.follow(camera)? == before,
+            "Entering Play retained a draft or applied it to Game")?;
+        self.click("PlayButton")?;
+        let camera = self.camera()?;
+        require(self.follow(camera)? == before && self.history().0.is_empty() && !self.state.scene_dirty, "Play/Stop changed the authored polygon")?;
+        self.scene_2d(20.0);
+        self.fold("Fold_CamFollow2DBounds", EDIT_SCENE)?;
+        self.click(EDIT_SCENE)?;
+        let midpoint = self.scene_screen([-3.0, 3.0])?;
+        let outside = self.scene_screen([-3.5, 3.5])?;
+        self.press_at(midpoint, ModifiersState::empty());
+        self.move_cursor(outside);
+        self.release_drag();
+        self.click(APPLY)?;
+        let applied = self.follow(camera)?;
+        self.undo();
+        require(self.follow(camera)? == before, "One Undo did not restore polygon vertices")?;
+        self.redo();
+        require(self.follow(camera)? == applied && self.history().0.len() == 1, "One Redo did not restore polygon vertices")?;
+        self.number(X, "-7")?;
+        self.app.world.get_mut::<CameraFollow2D>(camera).unwrap().bounds_max = [11.0, 9.0];
+        require(disabled(&self.tree(), APPLY), "A stale draft remained applicable")?;
+        actions::command(APPLY, &mut self.state, &mut self.app);
+        require(self.follow(camera)?.bounds_vertices == applied.bounds_vertices && self.history().0.len() == 1, "Stale Apply changed bounds or added history")?;
+        self.click(CANCEL)?;
+        let mut applied = self.follow(camera)?;
+        applied.bounds_vertices.rotate_left(2);
+        applied.bounds_vertices.reverse();
+        require(actions::write(&mut self.state, &mut self.app, camera, applied.clone(), "Verify Polygon Archive Order"), "Could not prepare reverse-wound polygon")?;
+        self.number(X, "-7")?;
+        let scene = self.snapshot();
+        self.key(KeyCode::KeyS, ModifiersState::CONTROL);
+        require(self.state.camera_follow.polygon.is_some() && self.state.status_message == "Saved applied bounds only",
+            "Saving an active draft discarded its session or omitted feedback")?;
+        self.open_path(&ron)?;
+        let camera = self.camera()?;
+        require(self.follow(camera)? == applied && self.state.camera_follow.polygon.is_none(), "Saved RON contains draft data or reordered vertices")?;
+        let binary = output.join("authoring.mscene.bin");
+        me_scene::save_scene_bin(&binary, &scene)?;
+        require(me_scene::load_scene_bin(&binary)? == scene, "Saved BIN changed author vertex order or Rectangle data")?;
+
+        let mut many = applied;
+        many.bounds_vertices = (0..64).map(|i| {
+            let a = i as f32 * std::f32::consts::TAU / 64.0;
+            [a.cos() * 6.0, a.sin() * 6.0]
+        }).collect();
+        require(actions::write(&mut self.state, &mut self.app, camera, many, "Verify 64 Vertices"), "Could not prepare 64 vertices")?;
+        self.fold("Fold_CamFollow2DBounds", X)?;
+        let remove = "CamFollow2DPolygonVertex:63:Remove";
+        for width in [200.0, 260.0, 300.0] {
+            self.layout([1200, 760], width);
+            let tree = self.reveal(remove)?;
+            let body = rect(&tree, "InspectorBody")?;
+            let item = rect(&tree, remove)?;
+            require(item.x >= body.x && item.x + item.width <= body.x + body.width + 0.25
+                && hover_name(&tree, center(item)[0], center(item)[1]) == remove, format!("Tail row unavailable at {width}px"))?;
+            require(disabled(&tree, "CamFollow2DPolygonAdd"), "The 65th vertex is enabled")?;
+        }
+        self.click(X)?;
+        self.key(KeyCode::Tab, ModifiersState::empty());
+        require(focused(self, Y), "Tab did not reach Y")?;
+        self.key(KeyCode::Tab, ModifiersState::SHIFT);
+        require(focused(self, X), "Shift+Tab did not return to X")?;
+        self.click(remove)?;
+        require(focused(self, "CamFollow2DPolygonVertex:62:X"), "Tail removal did not focus its predecessor")?;
+        self.click(CANCEL)?;
+        require(self.follow(camera)?.bounds_vertices.len() == 64, "Cancel published a narrow-list removal")
     }
 
     pub(super) fn narrow_archive(&mut self, root: &Path, output: &Path) -> Result {

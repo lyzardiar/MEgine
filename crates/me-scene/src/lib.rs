@@ -59,6 +59,8 @@ mod particle_references;
 pub use prefab_particle_fields::{PrefabParticleField, PrefabParticleOverrideError};
 mod record_keys;
 pub mod camera_follow_2d;
+pub use camera_follow_2d::camera_follow_polygon_screen_role;
+pub mod camera_polygon_replay;
 pub mod virtual_camera_2d;
 mod script_host;
 pub use script_host::SceneScriptHost;

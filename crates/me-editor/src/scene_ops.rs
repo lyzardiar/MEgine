@@ -93,6 +93,7 @@ impl EditorState {
         crate::inspector_camera_stack_2d::cancel(self);
         crate::inspector_virtual_camera_2d::enter_play(self);
         crate::polygon_vertices::close(self);
+        crate::inspector_camera_follow_2d::polygon::discard(self, true);
         crate::inspector_panel::line_renderer_2d::reset(self);
         audio::overlay::gizmos::finish(self, app, false);
         audio::input::cancel_drag(self, app);
@@ -375,17 +376,22 @@ impl EditorState {
             }
         }
     }
-    pub fn undo(&mut self, app: &mut App) -> Option<String> {
+    fn prepare_scene_history(&mut self, app: &mut App) -> Option<()> {
         crate::inspector_particle_2d::cancel_ring_input(self);
         if crate::inspector_ik2d::cancel(self, app) | crate::scene_ik2d_overlay::finish(self, app, false) { return None; }
         crate::inspector_panel::line_renderer_2d::scene::cancel(self);
         crate::inspector_particle_3d::discard(self);
         crate::polygon_vertices::before_history(self);
+        crate::inspector_camera_follow_2d::polygon::discard(self, false);
         if crate::prefab_input::finish(app, self, false) { return None; }
         if crate::physics_2d::joints_gizmo::finish(self, app, false) { return None; }
         if crate::inspector_canvas_control_actions::cancel_range_previews(self, app) { return None; }
         audio::input::cancel_drag(self, app);
         audio::importer::invalidate_preview(self, app);
+        Some(())
+    }
+    pub fn undo(&mut self, app: &mut App) -> Option<String> {
+        self.prepare_scene_history(app)?;
         if self.tile_brush.cancel("Undo") { return None; }
         self.tile_brush.clear_feedback();
         let constant_force = self.inspected_entity().is_some_and(|entity| crate::physics_2d::constant_force::get(&app.world, entity).is_some());
@@ -411,16 +417,7 @@ impl EditorState {
         res
     }
     pub fn redo(&mut self, app: &mut App) -> Option<String> {
-        crate::inspector_particle_2d::cancel_ring_input(self);
-        if crate::inspector_ik2d::cancel(self, app) | crate::scene_ik2d_overlay::finish(self, app, false) { return None; }
-        crate::inspector_panel::line_renderer_2d::scene::cancel(self);
-        crate::inspector_particle_3d::discard(self);
-        crate::polygon_vertices::before_history(self);
-        if crate::prefab_input::finish(app, self, false) { return None; }
-        if crate::physics_2d::joints_gizmo::finish(self, app, false) { return None; }
-        if crate::inspector_canvas_control_actions::cancel_range_previews(self, app) { return None; }
-        audio::input::cancel_drag(self, app);
-        audio::importer::invalidate_preview(self, app);
+        self.prepare_scene_history(app)?;
         self.tile_brush.clear_feedback();
         let constant_force = self.inspected_entity().is_some_and(|entity| crate::physics_2d::constant_force::get(&app.world, entity).is_some());
         let mut log = app.world.remove_resource::<TransactionLog>()?;

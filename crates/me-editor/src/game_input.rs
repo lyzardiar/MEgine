@@ -43,6 +43,9 @@ pub(crate) struct GameWheelTrace(pub Vec<serde_json::Value>);
 #[derive(me_ecs::Resource, Default)]
 pub(crate) struct GameScreenPlan(pub Option<Arc<CanvasScreenPresentation>>);
 
+#[derive(me_ecs::Resource, Default)]
+pub(crate) struct GameCameraFrame(pub Option<me_render::FrameCamera>);
+
 /// The last prepared Play frame also informs Game Canvas input between viewport renders.
 #[derive(me_ecs::Resource)]
 pub(crate) struct GameParticleDrawFrame3D(pub ParticleDrawFrame3D);
@@ -558,6 +561,11 @@ pub(crate) fn sync_game_view(app: &mut App, state: &EditorState, slot: UiRect) -
     let metrics = game_viewport_metrics(&app.world);
     let Some(physical) = physical_game_slot(slot).filter(|_| metrics.dpi_scale.is_finite() && metrics.dpi_scale > 0.0) else {
         app.world.insert_resource(GameScreenPlan::default());
+        if let Some(mut viewport) = app.world.get_resource_mut::<me_render::CameraFollowViewport2D>() {
+            viewport.target_size = [0; 2];
+            viewport.polygon_target_size = Some([0; 2]);
+        }
+        app.world.insert_resource(GameCameraFrame::default());
         let target_size = if metrics.dpi_scale.is_finite() && metrics.dpi_scale > 0.0 {
             [slot.width, slot.height].map(|axis| if axis.is_finite() && axis >= 1.0 { axis.round() as u32 } else { 0 })
         } else { [0; 2] };
@@ -568,8 +576,10 @@ pub(crate) fn sync_game_view(app: &mut App, state: &EditorState, slot: UiRect) -
         return (None, view);
     };
     let aspect = physical.width / physical.height;
+    let continuous = viewport_for_game_slot(&app.world, physical, GamePixelStatus::Disabled).target_size;
     if let Some(mut viewport) = app.world.get_resource_mut::<me_render::CameraFollowViewport2D>() {
         viewport.target_size = [physical.width as u32, physical.height as u32];
+        viewport.polygon_target_size = Some(continuous);
         viewport.max_texture_side = metrics.texture_limit;
     }
     app.world.resource_mut::<ExtractedScene>().aspect = aspect;
@@ -607,12 +617,20 @@ pub(crate) fn sync_game_view(app: &mut App, state: &EditorState, slot: UiRect) -
         }
     }
     let [w, h] = viewport.target_size;
+    if let Some(mut follow) = app.world.get_resource_mut::<me_render::CameraFollowViewport2D>() {
+        follow.polygon_target_size = Some([w, h]);
+    }
     CanvasScreenPresentation::report_diagnostics(&mut app.world, plan.as_deref());
     let view = CanvasView::from_extracted(2, viewport, &scene, metrics.texture_limit);
     if state.is_playing {
         let script_plan = plan.as_ref().map(|screen| screen.canvas_plan());
         app.world.resource_scope(|world, mut canvas: me_ecs::Mut<CanvasRuntime>| canvas.prepare_script_view(world, view, script_plan));
     }
+    let frame = match &plan {
+        Some(screen) => screen.plan.members().first().and_then(|member| member.frame),
+        None => scene.frame_camera(viewport.target_size, metrics.texture_limit),
+    };
+    app.world.insert_resource(GameCameraFrame(frame));
     app.world.insert_resource(GameScreenPlan(plan));
     (valid_game_slot(viewport).map(|_| (scene, w, h)), view)
 }

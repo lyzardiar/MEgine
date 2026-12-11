@@ -48,19 +48,19 @@ pub(crate) fn sync_document_ids(world: &mut World) {
 }
 
 pub(crate) fn rebind(follow: &mut CameraFollow2D, entities: &HashMap<u64, Entity>) {
-    if let RuntimeEntityBinding::Entity { entity, .. } = &mut follow.target
-        && let Some(&restored) = entities.get(&entity.to_bits())
-    {
-        *entity = restored;
-    }
+    if let Some(target) = rebound_target(follow.target, entities) { follow.target = target; }
+}
+
+fn rebound_target(target: RuntimeEntityBinding, entities: &HashMap<u64, Entity>) -> Option<RuntimeEntityBinding> {
+    let RuntimeEntityBinding::Entity { entity, stable_id } = target else { return None; };
+    let &restored = entities.get(&entity.to_bits())?;
+    (restored != entity).then_some(RuntimeEntityBinding::Entity { entity: restored, stable_id })
 }
 
 pub(crate) fn rebind_world(world: &mut World, entities: &HashMap<u64, Entity>) {
     if entities.is_empty() { return; }
     for mut follow in world.query::<&mut CameraFollow2D>().iter_mut(world) {
-        let mut rebound = *follow;
-        rebind(&mut rebound, entities);
-        if rebound.target != follow.target { follow.target = rebound.target; }
+        if let Some(target) = rebound_target(follow.target, entities) { follow.target = target; }
     }
     sync_document_ids(world);
 }
@@ -73,7 +73,7 @@ pub(crate) struct RemovedCameraFollows {
 
 impl RemovedCameraFollows {
     pub(crate) fn detach(world: &mut World, entity: Entity) -> Self {
-        let own = world.get::<CameraFollow2D>(entity).copied();
+        let own = world.get::<CameraFollow2D>(entity).cloned();
         let references: Vec<_> = world.query_filtered::<(Entity, &CameraFollow2D), Without<crate::TransientSceneEntity>>().iter(world).filter_map(|(owner, follow)| {
             (owner != entity && matches!(follow.target, RuntimeEntityBinding::Entity { entity: target, .. } if target == entity)).then_some(owner)
         }).collect();

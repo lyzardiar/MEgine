@@ -1,6 +1,7 @@
 //! Main-screen camera selection and immutable presentation data shared with Canvas.
 
-use crate::{Camera3D, CameraFollow2D, CameraProjection, ExtractedCamera, ExtractedScene, FrameCamera, RuntimeEntityBinding};
+use crate::{Camera3D, CameraFollow2D, CameraFollowViewport2D, CameraPolygonStatus2D, CameraProjection, ExtractedCamera, ExtractedScene, FrameCamera, RuntimeEntityBinding, VirtualCameraOutput2D};
+use me_base::{Affine3A, camera_polygon_2d::ConvexPolygon2D};
 use me_ecs::{Component, Entity, WorldTransform};
 use std::collections::{HashMap, HashSet};
 
@@ -45,6 +46,7 @@ pub struct ScreenCameraCandidate2D<'a> {
     pub camera: Option<&'a Camera3D>,
     pub transform: Option<&'a WorldTransform>,
     pub follow: Option<&'a CameraFollow2D>,
+    pub held_polygon_center: Option<[f64; 2]>,
     pub stack: Option<&'a CameraStack2D>,
 }
 
@@ -71,6 +73,9 @@ pub struct CameraStackMember2D {
     pub frame: Option<FrameCamera>,
     pub color: CameraStackColor2D,
     pub depth: CameraStackDepth2D,
+    pub polygon_status: Option<CameraPolygonStatus2D>,
+    pub pixel_perfect_suspended_by_polygon: bool,
+    pub virtual_view_active: bool,
     pub(crate) camera: ExtractedCamera,
 }
 
@@ -133,6 +138,10 @@ impl CameraStackPlan2D {
     /// Supply candidates in legacy camera extraction order. Include live records referenced by
     /// a stack even when they have no camera, so the plan can distinguish a stale binding.
     pub fn build(scene: &ExtractedScene, candidates: &[ScreenCameraCandidate2D<'_>], target: CameraStackTarget2D) -> Self {
+        Self::build_with_virtual(scene, candidates, target, None)
+    }
+
+    pub fn build_with_virtual(scene: &ExtractedScene, candidates: &[ScreenCameraCandidate2D<'_>], target: CameraStackTarget2D, virtual_output: Option<VirtualCameraOutput2D>) -> Self {
         let mut plan = Self { target, mode: CameraStackMode2D::Suspended, members: Vec::new(), diagnostics: Vec::new() };
         if target.size.contains(&0) || target.size.iter().any(|&n| n > target.max_texture_side) { return plan; }
 
@@ -164,22 +173,33 @@ impl CameraStackPlan2D {
                 && (bases.is_empty() || FrameCamera::from_extracted(candidate.extract(scene.aspect), Some(candidate.entity), target.size,
                     target.max_texture_side, scene.has_3d_draws()).is_some()));
             let chosen = scene.active_camera.and_then(|entity| legacy.clone().find(|candidate| candidate.entity == entity)).or_else(|| legacy.next());
-            let (camera, identity) = if let Some(candidate) = chosen {
+            let (mut camera, identity) = if let Some(candidate) = chosen {
                 let camera = if scene.active_camera == Some(candidate.entity) { scene.camera } else { candidate.extract(scene.aspect) };
                 (camera, Some(candidate.identity()))
             } else if bases.is_empty() && scene.active_camera.is_none() {
                 (scene.camera, None)
             } else { (ExtractedCamera::default(), None) };
+            let result = chosen.map(|candidate| candidate.confine_polygon(&mut camera, target, false)).unwrap_or_default();
             plan.single(scene, camera, identity);
+            plan.members[0].set_polygon(result);
             return plan;
         };
 
         let base = by_entity[&winner.entity];
+        let mut member = member;
+        let virtual_view = virtual_output.filter(|output| output.overrides_base && output.base == winner.entity);
+        if virtual_view.is_none() {
+            let result = base.confine_polygon(&mut member.camera, target, !scene.has_3d_draws());
+            member.set_polygon(result);
+            member.frame = FrameCamera::from_stack_camera(&member.camera, winner.entity, target.size);
+        }
         let pause = if member.camera.pixel_perfect_2d.is_some() { Some(CameraStackIssue2D::PixelPerfect) }
             else if scene.has_3d_draws() { Some(CameraStackIssue2D::ThreeDimensionalContent) } else { None };
         if let Some(issue) = pause {
             plan.issue(base, None, RuntimeEntityBinding::Unassigned, issue);
             plan.single(scene, member.camera, Some(winner));
+            plan.members[0].set_polygon((member.polygon_status, member.pixel_perfect_suspended_by_polygon));
+            if let Some(output) = virtual_view { plan.apply_virtual_camera(output, scene); }
             return plan;
         }
 
@@ -191,8 +211,11 @@ impl CameraStackPlan2D {
                 else { resolve(entry.camera).ok_or(CameraStackIssue2D::MissingReference).and_then(|candidate| {
                     if candidate.entity == base.entity { return Err(CameraStackIssue2D::SelfReference); }
                     if candidate.stack.is_some() { return Err(CameraStackIssue2D::DeclaresBase); }
-                    let member = candidate.orthographic_member(target, CameraStackRole2D::Overlay, entry.layer_mask)?;
+                    let mut member = candidate.orthographic_member(target, CameraStackRole2D::Overlay, entry.layer_mask)?;
                     if member.camera.pixel_perfect_2d.is_some() { return Err(CameraStackIssue2D::PixelPerfect); }
+                    if candidate.follow.is_some_and(CameraFollow2D::uses_polygon) {
+                        member.polygon_status = Some(CameraPolygonStatus2D::UnsupportedPolygonView);
+                    }
                     Ok(member)
                 }) };
             match outcome {
@@ -200,12 +223,16 @@ impl CameraStackPlan2D {
                 Err(issue) => plan.issue(base, Some(slot), entry.camera, issue),
             }
         }
+        if let Some(output) = virtual_view { plan.apply_virtual_camera(output, scene); }
         plan
     }
 
     pub fn apply_virtual_camera(&mut self, output: crate::VirtualCameraOutput2D, scene: &ExtractedScene) {
         if !output.overrides_base { return; }
         let Some(base) = self.members.first_mut().filter(|base| base.entity() == Some(output.base)) else { return; };
+        base.virtual_view_active = true;
+        base.polygon_status = None;
+        base.pixel_perfect_suspended_by_polygon = false;
         let [x, y, half] = output.view.map(|value| value as f32);
         let mut world = base.camera.view.inverse();
         world.w_axis.x = x;
@@ -228,12 +255,20 @@ impl CameraStackPlan2D {
             && camera.pixel_perfect_2d.is_none() && !scene.has_3d_draws();
         self.mode = CameraStackMode2D::Single;
         self.members.push(CameraStackMember2D { identity, role: CameraStackRole2D::Single, layer_mask: u32::MAX, frame, camera,
+            polygon_status: None, pixel_perfect_suspended_by_polygon: false, virtual_view_active: false,
             color: if pure_2d { CameraStackColor2D::Clear(camera.clear_color) } else { CameraStackColor2D::Legacy },
             depth: match (self.target.has_depth, pure_2d) { (false, _) => CameraStackDepth2D::Absent, (true, true) => CameraStackDepth2D::Clear(1.0), (true, false) => CameraStackDepth2D::Legacy } });
     }
 
     fn issue(&mut self, base: &ScreenCameraCandidate2D<'_>, slot: Option<usize>, reference: RuntimeEntityBinding, issue: CameraStackIssue2D) {
         self.diagnostics.push(CameraStackDiagnostic2D { base: base.identity(), slot, reference, issue });
+    }
+}
+
+impl CameraStackMember2D {
+    fn set_polygon(&mut self, (status, suspended): (Option<CameraPolygonStatus2D>, bool)) {
+        self.polygon_status = status;
+        self.pixel_perfect_suspended_by_polygon = suspended;
     }
 }
 
@@ -255,6 +290,41 @@ impl ScreenCameraCandidate2D<'_> {
         ExtractedCamera::from_component(camera, self.transform.unwrap(), aspect, self.follow.and_then(|follow| follow.active_bounds(camera)))
     }
 
+    fn confine_polygon(&self, output: &mut ExtractedCamera, target: CameraStackTarget2D, stacked: bool) -> (Option<CameraPolygonStatus2D>, bool) {
+        let Some(follow) = self.follow.filter(|follow| follow.uses_polygon()) else { return (None, false); };
+        let camera = self.camera.unwrap();
+        let mut pose = Affine3A::from_mat4(self.transform.unwrap().to_mat4());
+        let viewport = CameraFollowViewport2D { target_size: target.size, ..Default::default() };
+        let Some(view) = viewport.polygon_view(camera, pose, stacked) else { return (Some(CameraPolygonStatus2D::UnsupportedPolygonView), false); };
+        let candidate = pose.translation;
+        let mut center = [f64::from(candidate.x), f64::from(candidate.y)];
+        let status = match ConvexPolygon2D::new(&follow.bounds_vertices) {
+            Ok(polygon) => {
+                let solved = polygon.solve(view, center);
+                center = solved.center;
+                if solved.too_large { CameraPolygonStatus2D::ViewportTooLarge { max_overflow: solved.max_overflow } }
+                else { CameraPolygonStatus2D::Resolved }
+            }
+            Err(error) => {
+                if let Some(held) = self.held_polygon_center { center = held; }
+                CameraPolygonStatus2D::InvalidPolygon(error)
+            }
+        };
+        // Build the basis near the origin, where adding the forward vector retains its precision.
+        pose.translation = Default::default();
+        let mut world = ExtractedCamera::from_component(camera, &WorldTransform::from_affine(pose), 1.0, None).view.inverse();
+        world.w_axis.x = center[0] as f32;
+        world.w_axis.y = center[1] as f32;
+        world.w_axis.z = candidate.z;
+        output.view = world.inverse();
+        output.position = world.w_axis.truncate();
+        let [x, y] = crate::camera_follow::polygon_projection(camera, target.size, stacked);
+        output.proj.x_axis.x = x;
+        output.proj.y_axis.y = y;
+        let suspended = output.pixel_perfect_2d.take().is_some();
+        (Some(status), suspended)
+    }
+
     fn orthographic_member(&self, target: CameraStackTarget2D, role: CameraStackRole2D, layer_mask: u32) -> Result<CameraStackMember2D, CameraStackIssue2D> {
         use CameraStackIssue2D::*;
         if self.target != ScreenCameraTarget2D::Screen { return Err(AuxiliaryTarget); }
@@ -270,6 +340,7 @@ impl ScreenCameraCandidate2D<'_> {
         camera.proj.x_axis.x = camera.proj.y_axis.y / aspect;
         let frame = FrameCamera::from_stack_camera(&camera, self.entity, target.size).ok_or(InvalidProjection)?;
         Ok(CameraStackMember2D { identity: Some(self.identity()), role, layer_mask, frame: Some(frame), camera,
+            polygon_status: None, pixel_perfect_suspended_by_polygon: false, virtual_view_active: false,
             color: if role == CameraStackRole2D::Base { CameraStackColor2D::Clear(camera.clear_color) } else { CameraStackColor2D::Load },
             depth: if target.has_depth { CameraStackDepth2D::Clear(1.0) } else { CameraStackDepth2D::Absent } })
     }

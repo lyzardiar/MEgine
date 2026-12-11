@@ -190,6 +190,8 @@ pub enum TxError {
     InvalidCameraFollowTarget(u64),
     #[error("Camera Follow 2D requires finite values and nonnegative dead zone, damping and teleport distance")]
     InvalidCameraFollowValues,
+    #[error("Invalid camera follow polygon: {0}")]
+    InvalidCameraFollowPolygon(me_base::camera_polygon_2d::PolygonError),
     #[error("Follow Camera 2D requires a finite spawn position")]
     InvalidCameraFollowPosition,
     #[error("Cannot remove Camera while Camera Follow 2D depends on it")]

@@ -108,7 +108,7 @@ const CORE: &[Component] = &[
         emissive_tex, alpha_cutoff, double_sided, transparent, cast_shadows, receive_shadows, dynamic_occlusion, normal_scale, uv_tiling, uv_offset;),
     component!(camera: projection, orthographic_size, clear_flags, pixel_perfect_2d, fov_y_degrees, near, far, clear_color, active;),
     component!(camera_follow_2d: enabled, target, offset, dead_zone, damping, snap_on_start, on_target_changed,
-        teleport_distance, bounds_enabled, bounds_min, bounds_max;),
+        teleport_distance, bounds_enabled, bounds_min, bounds_max, bounds_shape, bounds_vertices;),
     component!(virtual_camera_2d: enabled, priority, orthographic_size;),
     component!(virtual_camera_rig_2d: enabled, cameras, blend_ticks;),
     component!(camera_stack_2d: enabled, base_layer_mask, overlays;),

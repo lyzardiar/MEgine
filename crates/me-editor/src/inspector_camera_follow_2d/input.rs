@@ -1,6 +1,6 @@
 //! Inspector keyboard and pointer ownership for camera follow authoring.
 
-use super::{actions, picker, PICK};
+use super::{actions, picker, polygon, PICK};
 use crate::{state::{EditorState, FocusPanel, FocusedInput, OpenMenu}, workspace::find_rect};
 use me_app::App;
 use me_ecs::Entity;
@@ -18,7 +18,7 @@ pub(super) struct NumberDrag {
 }
 
 pub(crate) fn same_field(state: &EditorState, name: &str) -> bool {
-    actions::FIELDS.contains(&name) && state.numeric_field.as_deref() == Some(name)
+    (actions::FIELDS.contains(&name) || polygon::field(name).is_some()) && state.numeric_field.as_deref() == Some(name)
 }
 
 pub(crate) fn press(state: &mut EditorState, app: &mut App, tree: &UiTree, id: &str, cursor: [f32; 2]) -> bool {
@@ -27,16 +27,16 @@ pub(crate) fn press(state: &mut EditorState, app: &mut App, tree: &UiTree, id: &
         && let Some(axis) = find_rect(tree, &format!("{field}::axis"))
         && me_ui::rect_layout::contains_pixel(axis, cursor)
         && let Some(entity) = state.inspected_entity().filter(|e| !state.locked_entities.contains(&e.to_bits()))
-        && let Some(before) = app.world.get::<CameraFollow2D>(entity).copied()
+        && let Some(before) = app.world.get::<CameraFollow2D>(entity).cloned()
     {
-        state.camera_follow.focus = Some(field);
+        state.camera_follow.focus = Some(field.into());
         state.focus_panel = FocusPanel::Inspector;
-        state.camera_follow.number_drag = Some(NumberDrag { entity, id: field, before, after: before, start: cursor[0], moved: false });
+        state.camera_follow.number_drag = Some(NumberDrag { entity, id: field, after: before.clone(), before, start: cursor[0], moved: false });
         return true;
     }
-    let focus = state.camera_follow.order.borrow().iter().copied().find(|&entry| entry == id);
-    state.camera_follow.focus = focus;
+    let focus = state.camera_follow.order.borrow().iter().find(|entry| entry.as_str() == id).cloned();
     if focus.is_some() { state.focus_panel = FocusPanel::Inspector; }
+    state.camera_follow.focus = focus;
     if id.starts_with("CamFollow") || id.starts_with("Fold_CamFollow") || id == super::FOLD {
         if !matches!(id, PICK | "CamFollow2DRebindBtn") && picker::is_open(state) { state.close_menus(); }
         actions::command(id, state, app);
@@ -51,8 +51,8 @@ pub(crate) fn move_number(state: &mut EditorState, x: f32, shift: bool) -> bool 
     drag.moved |= delta.abs() >= 3.0;
     if drag.moved {
         let scale = if shift { 0.1 } else { 0.01 };
-        let initial = actions::number(drag.before, drag.id).filter(|v| v.is_finite()).unwrap_or(0.0);
-        if let Some(next) = actions::edit_number(drag.before, drag.id, initial + delta * scale) { drag.after = next; }
+        let initial = actions::number(&drag.before, drag.id).filter(|v| v.is_finite()).unwrap_or(0.0);
+        if let Some(next) = actions::edit_number(drag.before.clone(), drag.id, initial + delta * scale) { drag.after = next; }
     }
     true
 }
@@ -69,12 +69,13 @@ pub(crate) fn finish_number(state: &mut EditorState, app: &mut App, commit: bool
 }
 
 pub(crate) fn preview(state: &EditorState, camera: Entity) -> Option<CameraFollow2D> {
-    state.camera_follow.number_drag.as_ref().filter(|drag| drag.entity == camera).map(|drag| drag.after)
+    state.camera_follow.number_drag.as_ref().filter(|drag| drag.entity == camera).map(|drag| drag.after.clone())
 }
 
 pub(crate) fn key(state: &mut EditorState, app: &mut App, code: Option<KeyCode>, text: Option<&str>, ctrl: bool, shift: bool, alt: bool) -> bool {
     if picker::key(state, app, code, text, ctrl, alt) { return true; }
-    let editing = state.focused_input == FocusedInput::InspectorCanvas && state.numeric_field.as_deref().is_some_and(|id| actions::FIELDS.contains(&id));
+    if polygon::key(state, app, code, ctrl) { return true; }
+    let editing = state.focused_input == FocusedInput::InspectorCanvas && state.numeric_field.as_deref().is_some_and(|id| actions::FIELDS.contains(&id) || polygon::field(id).is_some());
     if editing && code == Some(KeyCode::Escape) {
         state.focused_input = FocusedInput::None;
         state.numeric_field = None;
@@ -87,27 +88,27 @@ pub(crate) fn key(state: &mut EditorState, app: &mut App, code: Option<KeyCode>,
         state.camera_follow.invalid_draft = false;
     }
     if state.open_menu != OpenMenu::None || state.focus_panel != FocusPanel::Inspector || ctrl || alt { return false; }
-    if code == Some(KeyCode::Enter) && !editing && let Some(id) = state.camera_follow.focus { return actions::command(id, state, app); }
+    if code == Some(KeyCode::Enter) && !editing && let Some(id) = state.camera_follow.focus.clone() { return actions::command(&id, state, app); }
     if code != Some(KeyCode::Tab) || !editing && state.focused_input != FocusedInput::None { return false; }
     let order = state.camera_follow.order.borrow().clone();
     if order.is_empty() { return false; }
     if editing && actions::finish_field(state, app) == Some(false) { return true; }
-    let next = match state.camera_follow.focus.and_then(|current| order.iter().position(|&id| id == current)) {
+    let next = match state.camera_follow.focus.as_ref().and_then(|current| order.iter().position(|id| id == current)) {
         Some(index) if shift => (index + order.len() - 1) % order.len(),
         Some(index) => (index + 1) % order.len(),
         None if shift => order.len() - 1,
         None => 0,
     };
-    let field = order[next];
-    state.camera_follow.focus = Some(field);
-    state.camera_follow.reveal.set(Some(field));
-    if actions::FIELDS.contains(&field) { actions::command(field, state, app); }
+    let field = &order[next];
+    state.camera_follow.focus = Some(field.clone());
+    state.camera_follow.reveal.set(Some(field.clone()));
+    if actions::FIELDS.contains(&field.as_str()) || polygon::field(field).is_some() { actions::command(field, state, app); }
     true
 }
 
 pub(crate) fn reveal(tree: &mut UiTree, state: &EditorState) -> bool {
     let Some(id) = state.camera_follow.reveal.take() else { return false; };
-    let Some((field, body)) = find_rect(tree, id).zip(find_rect(tree, "InspectorBody")) else { return false; };
+    let Some((field, body)) = find_rect(tree, &id).zip(find_rect(tree, "InspectorBody")) else { return false; };
     let delta = if field.y < body.y { field.y - body.y } else if field.y + field.height > body.y + body.height { field.y + field.height - body.y - body.height } else { return false; };
     let Some((content, node)) = tree.iter().find(|(_, node)| node.name == "InspectorContent") else { return false; };
     let style = node.style;

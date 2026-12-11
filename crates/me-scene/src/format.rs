@@ -181,7 +181,7 @@ pub type SerializedUiButton = UiButton;
 pub type SerializedRectMask2D = RectMask2D;
 pub type SerializedUiMask = UiMask;
 
-pub const SCENE_SCHEMA_VERSION: u32 = 72;
+pub const SCENE_SCHEMA_VERSION: u32 = 73;
 
 #[derive(Component, Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct SceneName(pub String);
@@ -647,7 +647,7 @@ fn snapshot_record(world: &World, row: <SceneRecordData as QueryData>::Item<'_, 
             record
         }),
         camera: cam.copied(),
-        camera_follow_2d: world.get::<me_render::CameraFollow2D>(e).map(|follow| camera_follow::capture(*follow, target_id)),
+        camera_follow_2d: world.get::<me_render::CameraFollow2D>(e).cloned().map(|follow| camera_follow::capture(follow, target_id)),
         audio_source: world.get::<me_audio::AudioSource>(e).map(Into::into),
         audio_listener: world.get::<me_audio::AudioListener>(e).copied().map(Into::into),
         dir_light: dlight.map(|l| SerializedDirLight {

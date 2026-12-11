@@ -147,9 +147,9 @@ fn actual_v24_normal_witness_keeps_orthographic_camera_and_follow_bindings() {
     let follow = SerializedCameraFollow2D {
         enabled: true, target: SceneEntityBinding::Entity(23), offset: [1.25, -2.5], dead_zone: [3.0, 4.0],
         damping: [0.25, 0.5], snap_on_start: false, on_target_changed: FollowTransitionMode::Snap, teleport_distance: 8.0,
-        bounds_enabled: true, bounds_min: [-10.0, -6.0], bounds_max: [20.0, 12.0],
+        bounds_enabled: true, bounds_min: [-10.0, -6.0], bounds_max: [20.0, 12.0], ..Default::default()
     };
-    assert_eq!(record(10).camera_follow_2d, Some(follow));
+    assert_eq!(record(10).camera_follow_2d.as_ref(), Some(&follow));
     let sprite = record(23).sprite.as_ref().unwrap();
     assert_eq!((sprite.light_mode, sprite.normal_scale, sprite.order_in_layer), (LightMode2D::Unlit, 1.0, -7));
     let light = record(23).light_2d.as_ref().unwrap();

@@ -93,7 +93,7 @@ pub fn capture_scene_subtree(world: &mut World, root: Entity) -> Option<SceneSub
                 external_binding_ids.insert(id, record_id(world, target));
             }
         }
-        if let Some(follow) = record.camera_follow_2d
+        if let Some(follow) = &record.camera_follow_2d
             && let SceneEntityBinding::Entity(id) = follow.target && !ids.contains(&id)
         {
             let target = Entity::from_bits(id);

@@ -255,9 +255,9 @@ fn prefab_reads_frozen_v24_camera_and_particles_and_resaves() {
     assert_eq!(scene, load_scene_ron(&fixture.with_extension("ron")).unwrap());
     assert!(scene.entities.iter().all(|record| record.prefab_link.is_none()));
     assert_eq!(scene.entities[0].camera.unwrap().projection, CameraProjection::Orthographic);
-    let follow = scene.entities[0].camera_follow_2d.unwrap();
+    let follow = scene.entities[0].camera_follow_2d.as_ref().unwrap();
     assert_eq!((follow.target, follow.offset), (SceneEntityBinding::Entity(50), [2.5, -1.25]));
-    assert_eq!(scene.entities[1].camera_follow_2d.unwrap().target, SceneEntityBinding::Missing(50));
+    assert_eq!(scene.entities[1].camera_follow_2d.as_ref().unwrap().target, SceneEntityBinding::Missing(50));
     let particles = scene.entities[4].particle_system_2d.as_ref().unwrap();
     assert_eq!(particles.flipbook.mode, me_vfx::ParticleFlipbookMode2D::FixedFps { fps: 24.0 });
     assert_eq!(particles.flipbook.frames.len(), 2);
