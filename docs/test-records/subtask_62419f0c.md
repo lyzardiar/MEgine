@@ -15,11 +15,13 @@
 | `git diff --check` | 退出 0。 |
 | `rustfmt --edition 2024 --config skip_children=true --emit stdout <任务内 Rust 文件>` | 退出 0。20 个文件通过语法解析，源文件未重排。 |
 | `git diff --numstat -- crates/me-editor/src/controls.rs crates/me-editor/src/scene_ops.rs` | 两个文件均净增 0 行。 `state.rs` 无修改。 `sprite_shape_gizmo.rs` 343 行。 `viewport_tabs.rs` 575 行。 |
-| `cargo check -p me-editor --message-format=short` | 首轮退出 1。`me-editor` 的 `glam` 导入触发 E0432。改用 `me-base` 数学类型，复查已进入共享构建队列。 |
-| `cargo test --locked -q -p me-editor --bin me-editor sprite_shape_gizmo::tests` | 已进入共享构建队列。 |
+| `cargo check -p me-editor --message-format=short` | 首轮退出 1。`me-editor` 的 `glam` 导入触发 E0432，已改用 `me-base` 数学类型。使用修复后的定向测试完成单包编译验证，取消排队中的重复快检。 |
+| `cargo test --locked -q -p me-editor --bin me-editor sprite_shape_gizmo::tests` | 退出 0。7 通过，0 失败，402 个无关用例已过滤。用例耗时 0.15 秒。 |
+
+7 个用例覆盖 P1/P2/P3 命中、接缝双环、切线耦合和模式切换、等形插点、点数守卫、取消与单笔提交、跨删撤销重绑、冲突定位与恢复、事务实体归属和 Play/Stop。Game 视口与 Play 期间的 Scene 叠层检查均通过。
 
 ## 待批次验证
 
 - QA 在集成候选执行 `me-editor --nographics --verify-sprite-shape-2d <sandbox_dir>` 和双端离屏对拍，检查 SS2U-04～07、SS2U-12 的整链路与视觉结果。Inspector 控件接线通过独立子单集成。
 - 集成验证重点为 Inspector 连续预览与 Scene 捕获交接、自交段离屏表现及 Game 与 Player 画面隔离。
-- 无头用例使用 `tmp/docs-artifacts/sprite-shape-gizmo-<pid>-<index>/` 隔离工程并在退出时清理。此次静态检查无临时产物。
+- 无头用例使用 `tmp/docs-artifacts/sprite-shape-gizmo-<pid>-<index>/` 隔离工程。完成后检查残留工程数为 0，静态检查未生成临时产物。
