@@ -31,4 +31,6 @@ $p.ExitCode
 
 构建日志、退出码和基线回放保存在 `G:/work/github/MEgine/tmp/docs-artifacts/task_eaf4a4c9/`。`build.log` 的 SHA-256 为 `cbfe5125489f94b314f6d0c524870e1c1769b7f65137975205e6022d56ac1668`。
 
-重试仍在受管构建队列中。修复版的 SAT-U03 关键帧和 SAT-U07 逐 Quad 判定需在构建完成后补录。
+重试退出 `101`，复现同一组 5 个 `me-audio` 错误。重试日志未显示 `me-project` 重新编译。基线 `4dbf631` 同时包含 `me-audio` 的引用和 `me-project` 的定义。`retry-build.log` 的 SHA-256 为 `7e75f5ec854585cf983206981615658e769315445a1372edd88d6fb256abb434`，退出码保存在 `retry-build-exit.txt`。
+
+提交差异检查和提交钩子通过。修复版离屏回放未执行，200 px 关键帧和 176 个 Quad 的逐项证据均未生成。修复编译问题后，按上述命令运行，检查 `replay-01/summary.json` 中 SAT-U03、SAT-U07 的状态，以及 `replay-01/inspector-narrow-tile-focus.png`、`replay-01/inspector-narrow-invalid.png` 和 `replay-01/frozen-bin-regions.json`。
