@@ -34,6 +34,9 @@ cargo run --locked -q -p me-editor -- --nographics --verify-sprite-shape-2d $san
 | `python scripts/test-verify-sprite-shape-2d.py` | 0 | 比较器自测通过。 |
 | `git diff --check` | 0 | 工作树差异空白检查通过。 |
 | `cargo check --locked -p me-editor --message-format=short` | 0 | 单包类型检查通过。日志 `tmp/docs-artifacts/subtask_a912b5f8/check.log`，SHA-256 `4285a7f63c74d201e8ef8b5a473156411d7c5d8d4d95cfe7540d6a19f1d28812`。 |
+| `cargo run --locked -q -p me-editor -- --nographics --verify-sprite-shape-2d tmp/docs-artifacts/subtask_a912b5f8/editor` | 1，排队请求终止 | 当前分支仍缺 Scene 手柄和 Inspector 接线。共享构建队列中止时 Editor 尚未启动。日志 `tmp/docs-artifacts/subtask_a912b5f8/run.log`。 |
+
+`SS3-01`～`SS3-10`、`SS2U-02`～`SS2U-09` 和 `SS2U-12` 均未执行。当前沙箱尚未生成 PNG 或 JSON 证据。
 
 ## 待批次验证
 
