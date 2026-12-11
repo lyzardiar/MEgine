@@ -58,6 +58,7 @@ pub struct EditorCompositor {
     pub popup_text_renderer: UiTextRenderer,
     blitters: Vec<(u32, ViewportBlitRenderer)>,
     repeated_thumbnail_blitters: Vec<ViewportBlitRenderer>,
+    external_frame: Option<(Arc<image::RgbaImage>, wgpu::TextureView)>,
     pixel_game_blitter: Option<ViewportBlitRenderer>,
     pub glyph_atlas: GlyphAtlas,
     pub(crate) canvas_atlas: GlyphAtlas,
@@ -107,6 +108,7 @@ impl EditorCompositor {
             popup_text_renderer,
             blitters,
             repeated_thumbnail_blitters: Vec::new(),
+            external_frame: None,
             pixel_game_blitter: None,
             glyph_atlas, canvas_atlas, font_specimen: None,
             text_engine,
@@ -370,6 +372,21 @@ impl EditorCompositor {
         self.render_composite(scenes, overlay, game_gizmos, paint, swapchain_view, swapchain_size, None, &[None, None], None)
     }
 
+    pub(crate) fn set_external_frame(&mut self, pixels: Option<&Arc<image::RgbaImage>>) {
+        let Some(pixels) = pixels else { self.external_frame = None; return; };
+        if self.external_frame.as_ref().is_some_and(|(previous, _)| Arc::ptr_eq(previous, pixels)) { return; }
+        let size = wgpu::Extent3d { width: pixels.width(), height: pixels.height(), depth_or_array_layers: 1 };
+        let texture = self.gpu.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("external-project-preview"), size, mip_level_count: 1, sample_count: 1,
+            dimension: wgpu::TextureDimension::D2, format: wgpu::TextureFormat::Rgba8UnormSrgb,
+            usage: wgpu::TextureUsages::COPY_DST | wgpu::TextureUsages::TEXTURE_BINDING, view_formats: &[],
+        });
+        self.gpu.queue.write_texture(texture.as_image_copy(), pixels.as_raw(),
+            wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(4 * size.width), rows_per_image: Some(size.height) }, size);
+        self.external_frame = Some((Arc::clone(pixels), texture.create_view(&Default::default())));
+        self.ensure_blitter(crate::external_project_ui::VIEW_ID);
+    }
+
     fn render_composite(
         &mut self, scenes: &[(u32, &ExtractedScene, u32, u32)], overlay: ViewportOverlayConfig,
         game_gizmos: bool, paint: &PaintOutput, swapchain_view: &wgpu::TextureView, swapchain_size: [u32; 2],
@@ -487,6 +504,17 @@ impl EditorCompositor {
         let mut drawn_thumbnails = std::collections::HashSet::new();
         let mut repeats = 0;
         for slot in paint.viewports.iter().filter(|slot| slot.view_id < crate::timeline_2d_panel::PICKER_THUMBNAIL) {
+            if slot.view_id == crate::external_project_ui::VIEW_ID {
+                if let Some((_, view)) = &self.external_frame
+                    && let Some((_, blitter)) = self.blitters.iter().find(|(id, _)| *id == slot.view_id)
+                    && let Some(scissor) = frame_debugger_view::scissor(paint.viewport_clips.iter().find(|(id, _)| *id == slot.view_id).map_or(slot.rect, |(_, clip)| *clip), swapchain_size)
+                {
+                    let dst = slot.rect;
+                    let params = BlitParams { dst_size: swapchain_size, rect_px: [dst.x, dst.y, dst.width, dst.height], corner_radius: 0.0 };
+                    blitter.blit_preview(&self.gpu, &mut enc, view, swapchain_view, params, me_gpu::viewport_blit::BlitPreviewOptions { scissor, checker: None });
+                }
+                continue;
+            }
             if slot.view_id == me_ui_bridge::render_texture::RT_PREVIEW_VIEW_ID {
                 if let Some(view) = self.canvas.render_texture_preview.and_then(|guid| self.scene_renderer.render_texture_view(guid))
                     && let Some((_, blitter)) = self.blitters.iter().find(|(id, _)| *id == slot.view_id) {
