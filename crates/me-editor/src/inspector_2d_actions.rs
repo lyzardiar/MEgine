@@ -46,6 +46,7 @@ pub(crate) fn picker_entries(state: &EditorState, app: &App) -> Vec<MenuEntry> {
     if let Some(entries) = crate::inspector_canvas_sprite_swap::picker_entries(state, app, picker) { return entries; }
     if picker == aspect::PICK { return aspect::picker_entries(state, app); }
     if picker == text_overflow::PICK { return text_overflow::entries(state, &app.world); }
+    if let Some(entries) = crate::inspector_2d::inspector_sprite_shape_2d::actions::picker_entries(state, app, picker) { return entries; }
     if let Some(entries) = crate::inspector_sprite_mask::picker_entries(state, picker) { return entries; }
     if let Some(entries) = inline_sprites::picker_entries(state, app, picker) { return entries; }
     if let Some(entries) = crate::sprite_importer::normal_map::picker_entries(state) { return entries; }
@@ -131,7 +132,7 @@ pub(crate) fn sprite_choices(state: &EditorState) -> Vec<(usize, u32, String)> {
 pub(crate) fn handle_command(name: &str, state: &mut EditorState, app: &mut App) -> bool {
     if adaptive::command(name, state, app) { return true; }
     if crate::inspector_drag_drop_actions::entry_command(name, state, app) { return true; }
-    if crate::inspector_sprite_mask::command(name, state, app) { return true; }
+    if crate::inspector_2d::inspector_sprite_shape_2d::actions::command(name, state, app) || crate::inspector_sprite_mask::command(name, state, app) { return true; }
     if inline_sprites::command(name, state, app) { return true; }
     if crate::inspector_camera_follow_2d::actions::command(name, state, app) || crate::inspector_2d::inspector_ui_mask_actions::command(name, state, app) { return true; }
     if let Some(&id) = crate::inspector_2d::FOLDS.iter().find(|&&id| id == name) {
@@ -505,7 +506,7 @@ pub(crate) fn commit_field(state: &mut EditorState, app: &mut App) {
             && controls::value(&app.world, owner, &field).as_deref() == Some(state.numeric_draft.as_str()) { return; }
     }
     if crate::render_texture_actions::commit_field(state, &field) { return; }
-    if crate::inspector_sprite_mask::commit_field(state, app, &field) { return; }
+    if crate::inspector_2d::inspector_sprite_shape_2d::fields::commit(state, app, &field) || crate::inspector_sprite_mask::commit_field(state, app, &field) { return; }
     if inline_sprites::commit_field(state, app, &field) { return; }
     if crate::sprite_authoring_ui::unchanged_input(state, &field) { return; }
     if crate::inspector_skin2d::commit_field(state, &field) { return; }

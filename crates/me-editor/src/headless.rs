@@ -24,6 +24,29 @@ use std::time::Instant;
 #[path = "headless_canvas_layout_flush.rs"]
 mod headless_canvas_layout_flush;
 
+pub(crate) fn run_physics_verifier(args: &[std::ffi::OsString]) -> bool {
+    if let Some(result) = crate::headless_area_force_2d::run_if_requested(args).map(|result| result.map_err(|error| format!("Area Directional Force 2D verification failed: {error}")))
+        .or_else(|| crate::headless_buoyancy_effector_2d::run_if_requested(args).map(|result| result.map_err(|error| format!("Buoyancy Effector 2D verification failed: {error}"))))
+        .or_else(|| crate::headless_relative_joint_2d::run_if_requested(args).map(|result| result.map_err(|error| format!("Relative Joint 2D verification failed: {error}"))))
+        .or_else(|| crate::headless_constant_force_2d::run_effectors_if_requested(args)) {
+        if let Err(error) = result { eprintln!("{error}"); std::process::exit(1); }
+        return true;
+    }
+    if let Some(result) = me_scene::box_cast_2d_probe::run_if_requested(args, crate::headless_box_cast_2d::run) {
+        if let Err(error) = result { eprintln!("Box Cast 2D verification failed: {error}"); std::process::exit(1); }
+        return true;
+    }
+    if let Some(result) = crate::headless_physics_queries_2d::run_if_requested(args) {
+        if let Err(error) = result { eprintln!("{error}"); std::process::exit(1); }
+        return true;
+    }
+    if let Some(result) = crate::headless_physics_read_2d::run_if_requested(args) {
+        if let Err(error) = result { eprintln!("{error}"); std::process::exit(1); }
+        return true;
+    }
+    false
+}
+
 pub(crate) fn run_early_verifier(args: &[std::ffi::OsString]) -> bool {
     #[cfg(not(feature = "canvas-layout-replay"))]
     if args.iter().any(|arg| arg == "--verify-canvas-layout-flush") {

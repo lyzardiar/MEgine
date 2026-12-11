@@ -15,6 +15,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
 mod area_force;
+mod buoyancy_effector;
 mod collider_distance2d;
 mod constant_force;
 mod composite;
@@ -36,6 +37,7 @@ mod surface_effector;
 use joints::JointState;
 use composite::CompositeState;
 pub use composite::{CompositeIssue2D, CompositeMemberStatus2D, CompositeSnapshot2D};
+pub use buoyancy_effector::{BuoyancyBodySample2D, BuoyancyImmersionSample2D, BuoyancyStepReport2D};
 pub use collider_distance2d::{ColliderDistance2D, ColliderDistanceRef2D};
 #[doc(hidden)]
 pub use collider_distance2d::replay as collider_distance_replay;
@@ -143,6 +145,8 @@ pub struct PhysicsWorld2D {
     display_revision: u64,
     step_event_capture: Option<Vec<PhysicsStepEvents2D>>,
     area_force_contributions: HashMap<Entity, u32>,
+    buoyancy_capture_enabled: bool,
+    buoyancy_reports: Vec<BuoyancyStepReport2D>,
     replaced_colliders: Vec<ColliderReplacement>,
     changed_sensors: HashSet<ColliderHandle>,
     one_way: OneWayState,
@@ -190,6 +194,8 @@ impl Default for PhysicsWorld2D {
             display_revision: 0,
             step_event_capture: None,
             area_force_contributions: HashMap::new(),
+            buoyancy_capture_enabled: false,
+            buoyancy_reports: Vec::new(),
             replaced_colliders: Vec::new(),
             changed_sensors: HashSet::new(),
             one_way: OneWayState::default(),
