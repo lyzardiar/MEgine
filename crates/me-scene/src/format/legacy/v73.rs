@@ -1,12 +1,13 @@
-//! Frozen MSCENE73 and MSCENE74 layouts from the parallel Sprite Renderer and buoyancy writers.
-use super::sprite_renderer::{AdaptiveSpriteRendererV74, LegacySpriteRenderer};
+//! Frozen MSCENE73 through MSCENE75 layouts from parallel scene writers.
+use super::particle_v72::ParticleV72;
+use super::sprite_renderer::{LegacySpriteRenderer, SpriteRendererV74};
 use super::v57::{archived_scene, entity_array_reaches_root};
 use super::v62::decode_scene_layout;
 use crate::format::*;
 
 macro_rules! sprite_scene {
     ($sprite:ty, [$($shape:tt)*], $entity:ident, $scene:ident $(, $extra:ident: $ty:ty)*) => {
-        archived_scene!(@layout [Collider2D] [SerializedParticleSystem2D] [$sprite] [$($shape)*] $entity, $scene, SerializedUiImage, SerializedAudioListener,
+        archived_scene!(@with_sprite [$sprite] [Collider2D] [ParticleV72] [$($shape)*] $entity, $scene, SerializedUiImage, SerializedAudioListener,
     row, row.camera_target_texture, row.ui_virtual_list, row.ui_drag_source, row.ui_drop_zone, row.line_renderer_2d, row.sprite_ik_2d,
     camera_target_texture: Option<crate::CameraTargetTexture>,
     ui_drag_source: Option<crate::SerializedUiDragSource>,
@@ -27,7 +28,9 @@ macro_rules! sprite_scene {
 sprite_scene!(LegacySpriteRenderer, [sprite_shape_2d: Option<SerializedSpriteShape2D>,], EntityV73, SceneV73);
 sprite_scene!(LegacySpriteRenderer, [], BuoyancyEntityV73, BuoyancySceneV73, buoyancy_effector_2d: Option<BuoyancyEffector2D>);
 sprite_scene!(LegacySpriteRenderer, [sprite_shape_2d: Option<SerializedSpriteShape2D>,], BuoyancyEntityV74, BuoyancySceneV74, buoyancy_effector_2d: Option<BuoyancyEffector2D>);
-sprite_scene!(AdaptiveSpriteRendererV74, [sprite_shape_2d: Option<SerializedSpriteShape2D>,], AdaptiveEntityV74, AdaptiveSceneV74);
+sprite_scene!(SpriteRendererV74, [sprite_shape_2d: Option<SerializedSpriteShape2D>,], AdaptiveEntityV74, AdaptiveSceneV74);
+sprite_scene!(SpriteRendererV74, [sprite_shape_2d: Option<SerializedSpriteShape2D>,], BuoyancyEntityV75, BuoyancySceneV75, buoyancy_effector_2d: Option<BuoyancyEffector2D>);
+sprite_scene!(SpriteRendererV74, [sprite_shape_2d: Option<SerializedSpriteShape2D>,], NavLinkEntityV75, NavLinkSceneV75, navmesh_link_3d: Option<crate::NavMeshLink3D>);
 
 pub(in crate::format) fn decode_bin_v73(payload: &[u8]) -> Result<SceneAsset, SceneFormatError> {
     decode_scene_layout!(payload, 73, ArchivedSceneV73, SceneV73, navmesh_surface_3d, nav_agent_3d, ui_event_trigger,
@@ -45,20 +48,32 @@ pub(in crate::format) fn decode_bin_v74(payload: &[u8]) -> Result<SceneAsset, Sc
     Err(SceneFormatError::Binary("unrecognized MSCENE74 entity layout".into()))
 }
 
+pub(in crate::format) fn decode_bin_v75(payload: &[u8]) -> Result<SceneAsset, SceneFormatError> {
+    decode_scene_layout!(payload, 75, ArchivedBuoyancySceneV75, BuoyancySceneV75, navmesh_surface_3d, nav_agent_3d, ui_event_trigger,
+        surface_effector_2d, ui_raw_image, constant_force_2d, relative_joint_2d, sprite_shape_2d, buoyancy_effector_2d);
+    decode_scene_layout!(payload, 75, ArchivedNavLinkSceneV75, NavLinkSceneV75, navmesh_surface_3d, nav_agent_3d, ui_event_trigger,
+        surface_effector_2d, ui_raw_image, constant_force_2d, relative_joint_2d, sprite_shape_2d, navmesh_link_3d);
+    Err(SceneFormatError::Binary("unrecognized MSCENE75 entity layout".into()))
+}
+
 #[test]
 fn buoyancy_effector_archive_tests_sprite_adaptive_archive_migrates_v73_with_sprite_shape() {
     let sprite = SpriteRenderer { sprite_path: "Sprites/Panel.png".into(), sprite_slice_id: 9,
         draw_mode: me_base::SpriteDrawMode::Tiled, size: Some([31.0, 21.0]), flip_y: true, normal_scale: 1.25, ..Default::default() };
     let shape = SerializedSpriteShape2D { edge_sprite_path: "Sprites/Edge.png".into(), edge_sprite_slice_id: 15, ..Default::default() };
+    let particle = SerializedParticleSystem2D { prewarm: true, ..Default::default() };
     let old = SceneV73 { schema_version: 73, name: "Tiling".into(), physics_2d: Default::default(), physics_3d: Default::default(),
         audio_startup_snapshot: None, entities: vec![EntityV73 { stable_id: 1, name: "Sprite".into(), active: true,
-            sprite: Some(sprite.clone().into()), sprite_shape_2d: Some(shape.clone()), ..Default::default() }] };
+            sprite: Some(sprite.clone().into()), sprite_shape_2d: Some(shape.clone()), particle_system_2d: Some(particle.clone().into()), ..Default::default() },
+            EntityV73 { stable_id: 2, parent_id: Some(1), ..Default::default() }] };
     let mut archive = b"MSCENE73".to_vec();
     archive.extend_from_slice(&rkyv::to_bytes::<rkyv::rancor::Error>(&old).unwrap());
     let scene = decode_scene_bin(&archive).unwrap();
     assert_eq!(scene.schema_version, SCENE_SCHEMA_VERSION);
     assert_eq!(scene.entities[0].sprite.as_ref(), Some(&sprite));
     assert_eq!(scene.entities[0].sprite_shape_2d.as_ref(), Some(&shape));
+    assert_eq!(scene.entities[0].particle_system_2d.as_ref(), Some(&particle));
+    assert_eq!(scene.entities[1].parent_id, Some(1));
     assert!(scene.entities[0].buoyancy_effector_2d.is_none());
 }
 
@@ -83,11 +98,12 @@ fn buoyancy_effector_archive_tests_migrate_both_v74_layouts() {
     let buoyancy = BuoyancyEffector2D { density: 2.0, ..Default::default() };
     let sprite = SpriteRenderer { sprite_path: "Sprites/Panel.png".into(), draw_mode: me_base::SpriteDrawMode::Tiled,
         tile_mode: me_base::SpriteTileMode::Adaptive, adaptive_threshold: 0.25, ..Default::default() };
+    let particle = SerializedParticleSystem2D { prewarm: true, ..Default::default() };
     let old = BuoyancySceneV74 { schema_version: 74, entities: vec![BuoyancyEntityV74 {
         stable_id: 1, sprite_shape_2d: Some(shape.clone()), buoyancy_effector_2d: Some(buoyancy), ..Default::default()
     }], ..Default::default() };
     let adaptive = AdaptiveSceneV74 { schema_version: 74, entities: vec![AdaptiveEntityV74 {
-        stable_id: 2, sprite_shape_2d: Some(shape.clone()), sprite: Some(sprite.clone().into()), ..Default::default()
+        stable_id: 2, sprite_shape_2d: Some(shape.clone()), sprite: Some(sprite.clone().into()), particle_system_2d: Some(particle.clone().into()), ..Default::default()
     }], ..Default::default() };
     let decode = |payload: &[u8]| {
         let mut bytes = b"MSCENE74".to_vec();
@@ -105,4 +121,29 @@ fn buoyancy_effector_archive_tests_migrate_both_v74_layouts() {
     assert_eq!(row.sprite_shape_2d, Some(shape));
     assert_eq!(row.sprite, Some(sprite));
     assert!(row.buoyancy_effector_2d.is_none());
+    assert_eq!(row.particle_system_2d, Some(particle));
+}
+
+#[test]
+fn buoyancy_effector_archive_tests_migrate_both_v75_layouts() {
+    let buoyancy = BuoyancyEffector2D { density: 2.0, ..Default::default() };
+    let link = crate::NavMeshLink3D { cost_multiplier: 2.0, ..Default::default() };
+    let float = BuoyancySceneV75 { schema_version: 75, entities: vec![BuoyancyEntityV75 {
+        stable_id: 1, buoyancy_effector_2d: Some(buoyancy), ..Default::default()
+    }], ..Default::default() };
+    let navigation = NavLinkSceneV75 { schema_version: 75, entities: vec![NavLinkEntityV75 {
+        stable_id: 2, navmesh_link_3d: Some(link), ..Default::default()
+    }], ..Default::default() };
+    for (payload, stable_id, buoyancy, link) in [
+        (rkyv::to_bytes::<rkyv::rancor::Error>(&float).unwrap(), 1, Some(buoyancy), None),
+        (rkyv::to_bytes::<rkyv::rancor::Error>(&navigation).unwrap(), 2, None, Some(link)),
+    ] {
+        let mut bytes = b"MSCENE75".to_vec();
+        bytes.extend_from_slice(&payload);
+        let scene = decode_scene_bin(&bytes).unwrap();
+        assert_eq!(scene.schema_version, SCENE_SCHEMA_VERSION);
+        assert_eq!(scene.entities[0].stable_id, stable_id);
+        assert_eq!(scene.entities[0].buoyancy_effector_2d, buoyancy);
+        assert_eq!(scene.entities[0].navmesh_link_3d, link);
+    }
 }

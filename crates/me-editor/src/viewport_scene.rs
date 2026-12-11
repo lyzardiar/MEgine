@@ -54,7 +54,8 @@ pub(crate) fn overlay_cfg(app: &App, state: &EditorState) -> ViewportOverlayConf
     let gizmo_scale = gizmo_origin
         .map(|o| gizmo_drag::gizmo_scale_at(state, o))
         .unwrap_or_else(|| gizmo_drag::gizmo_scale(state));
-    let (navmesh_gizmo, nav_agent_gizmo) = crate::nav_actions::overlays(app, state);
+    let (navmesh_gizmo, mut nav_agent_gizmo) = crate::nav_actions::overlays(app, state);
+    if let Some(gizmo) = nav_agent_gizmo.as_mut() && gizmo.path.as_ref().is_some_and(|path| !path.result.link_spans.is_empty()) { gizmo.path = None; }
     ViewportOverlayConfig {
         navmesh_gizmo,
         nav_agent_gizmo,

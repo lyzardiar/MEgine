@@ -1,4 +1,4 @@
-//! Frozen Sprite Renderer layouts through MSCENE74.
+//! Frozen Sprite Renderer archives for scenes before navigation links.
 
 use crate::format::SerializedSpriteRenderer;
 use me_base::{AssetGuid, SpriteDrawMode, SpriteTileMode};
@@ -6,6 +6,7 @@ use me_render::{LightMode2D, SpriteMaskInteraction};
 use rkyv::{Archive, Deserialize, Serialize};
 
 #[derive(Archive, Deserialize, Serialize)]
+#[cfg_attr(test, derive(serde::Deserialize), serde(from = "SerializedSpriteRenderer"))]
 pub(super) struct LegacySpriteRenderer {
     enabled: bool,
     sprite_guid: Option<AssetGuid>,
@@ -46,16 +47,8 @@ impl From<SerializedSpriteRenderer> for LegacySpriteRenderer {
     }
 }
 
-#[cfg(test)]
-impl<'de> serde::Deserialize<'de> for LegacySpriteRenderer {
-    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        <SerializedSpriteRenderer as serde::Deserialize>::deserialize(deserializer).map(Into::into)
-    }
-}
-
-#[derive(Archive, Deserialize)]
-#[cfg_attr(test, derive(Serialize))]
-pub(super) struct AdaptiveSpriteRendererV74 {
+#[derive(Archive, Deserialize, Serialize)]
+pub(super) struct SpriteRendererV74 {
     enabled: bool,
     sprite_guid: Option<AssetGuid>,
     sprite_path: String,
@@ -74,8 +67,8 @@ pub(super) struct AdaptiveSpriteRendererV74 {
     adaptive_threshold: f32,
 }
 
-impl From<AdaptiveSpriteRendererV74> for SerializedSpriteRenderer {
-    fn from(sprite: AdaptiveSpriteRendererV74) -> Self {
+impl From<SpriteRendererV74> for SerializedSpriteRenderer {
+    fn from(sprite: SpriteRendererV74) -> Self {
         Self {
             enabled: sprite.enabled, sprite_guid: sprite.sprite_guid, sprite_path: sprite.sprite_path, sprite_slice_id: sprite.sprite_slice_id,
             draw_mode: sprite.draw_mode, size: sprite.size, color: sprite.color, flip_x: sprite.flip_x, flip_y: sprite.flip_y,
@@ -86,7 +79,7 @@ impl From<AdaptiveSpriteRendererV74> for SerializedSpriteRenderer {
 }
 
 #[cfg(test)]
-impl From<SerializedSpriteRenderer> for AdaptiveSpriteRendererV74 {
+impl From<SerializedSpriteRenderer> for SpriteRendererV74 {
     fn from(sprite: SerializedSpriteRenderer) -> Self {
         Self {
             enabled: sprite.enabled, sprite_guid: sprite.sprite_guid, sprite_path: sprite.sprite_path, sprite_slice_id: sprite.sprite_slice_id,

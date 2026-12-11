@@ -8,6 +8,8 @@ mod canonical;
 mod fields;
 mod aspect_ratio;
 mod graphic_effects;
+mod nav_link;
+pub(crate) use nav_link::bits as nav_link_bits;
 mod image_alpha;
 pub(crate) mod merge;
 mod placement;

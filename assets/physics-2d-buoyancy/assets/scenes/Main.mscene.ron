@@ -1,5 +1,5 @@
 (
-    schema_version: 75,
+    schema_version: 76,
     name: "Buoyancy First Step",
     physics_2d: (gravity: (0.0, -10.0)),
     entities: [

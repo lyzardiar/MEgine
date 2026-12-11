@@ -3,6 +3,7 @@ use me_app::App;
 use me_ecs::Entity;
 use me_scene::{NavAgent3D, NavAgentRuntime3D, NavMeshSurface3D};
 use me_ui::{UiNodeId, UiTree, icons::lucide as ic};
+mod link;
 
 pub(crate) fn edit_agent(state: &mut EditorState, app: &mut App, owner: Entity, agent: Option<NavAgent3D>, label: &str) {
     if state.is_playing || app.world.get::<NavAgent3D>(owner).copied() == agent { return; }
@@ -11,6 +12,7 @@ pub(crate) fn edit_agent(state: &mut EditorState, app: &mut App, owner: Entity, 
 }
 
 pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNodeId, owner: Entity) {
+    link::build(tree, app, state, parent, owner);
     let editable = !state.is_playing;
     let id = |base: &str| format!("{base}@{}", owner.to_bits());
     if let Some(surface) = app.world.get::<NavMeshSurface3D>(owner) {

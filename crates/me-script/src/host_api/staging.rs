@@ -78,6 +78,7 @@ impl Snapshot {
         let mut snapshot = Self { input: world.get_resource::<ScriptGameInput>().map_or_else(ScriptInputSample::default, |input| input.sample().clone()), ..Self::default() };
         snapshot.canvas_coordinates = world.get_resource::<crate::ScriptCanvasCoordinates>().cloned();
         snapshot.nav_mesh.0 = adapter.navigation_mesh(world);
+        snapshot.nav_mesh.1 = adapter.navigation_links(world);
         snapshot.render_texture_sizes = world.get_resource::<crate::RenderTextureSizes>().cloned().unwrap_or_default();
         if let Some(runtime) = world.get_resource::<crate::localization_api::LocalizationRuntime>() {
             snapshot.language = runtime.snapshot();
