@@ -86,6 +86,7 @@ pub fn build_scene_pane(
     crate::polygon_vertices::draw(tree, vp, app, state, [w, vp_h], sensor_outline || state.selected.is_some_and(|entity| composite.suppressed.contains(&entity)));
     crate::inspector_panel::line_renderer_2d::scene::draw(tree, vp, app, state, [w, vp_h]);
     crate::scene_ik2d_overlay::draw(tree, vp, app, state, [w, vp_h]);
+    crate::scene_sprite_adaptive::draw(tree, vp, app, state, [w, vp_h]);
     if tools_h == 0.0 { build_scene_tools(tree, vp, app.world.resource::<ExtractedScene>(), state, w, runtime); }
     if !state.scene_is_2d { build_orientation_gizmo(tree, vp, state, w, if tools_h > 0.0 { 10.0 } else { 50.0 }); }
     if state.sprite_drop_hint {

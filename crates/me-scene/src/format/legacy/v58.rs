@@ -1,4 +1,5 @@
 //! Frozen MSCENE58 layout, including the render-texture bindings.
+use super::sprite_renderer::LegacySpriteRenderer;
 use crate::format::*;
 use super::UiImageBeforeGradient;
 
@@ -20,7 +21,7 @@ struct EntityV58 {
     camera: Option<SerializedCamera3D>,
     dir_light: Option<SerializedDirLight>,
     point_light: Option<SerializedPointLight>,
-    sprite: Option<SerializedSpriteRenderer>,
+    sprite: Option<LegacySpriteRenderer>,
     rect_transform: Option<SerializedRectTransform>,
     ui_canvas: Option<SerializedUiCanvas>,
     canvas_scaler: Option<CanvasScaler>,
@@ -116,7 +117,7 @@ impl From<EntityV58> for EntityRecord {
             camera: row.camera,
             dir_light: row.dir_light,
             point_light: row.point_light,
-            sprite: row.sprite,
+            sprite: row.sprite.map(Into::into),
             rect_transform: row.rect_transform,
             ui_canvas: row.ui_canvas,
             canvas_scaler: row.canvas_scaler,
