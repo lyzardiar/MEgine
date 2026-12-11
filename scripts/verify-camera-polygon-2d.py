@@ -245,6 +245,9 @@ def verify(args, output, report):
                 context = f"{name}/{params['label']}"
                 same(editor["stage"], params["label"], context)
                 same(player["stage"], params["label"], context)
+                if name not in ("CPC05-illegal", "CPC06-rectangle"):
+                    guides = editor["scene_guides"]
+                    require(guides["passed"], f"{context}/Scene: {guides.get('error')}")
                 for field, value in truth.items():
                     same(editor[field], value, f"{context}/Editor/{field}")
                     same(player[field], value, f"{context}/Player/{field}")

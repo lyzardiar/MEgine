@@ -9,7 +9,11 @@ use me_render::{CameraFollow2D, CameraFollowBoundsShape};
 use me_ui::{Align, FontKind, UiNodeId, UiRect, UiStyle, UiTree, WidgetKind};
 use std::{cell::RefCell, collections::VecDeque};
 
-const STROKE: &str = "scene_view::cam_follow_stroke";
+pub(crate) const STROKE: &str = "scene_view::cam_follow_stroke";
+pub(crate) const POLYGON_BOUNDS_STROKE: &str = "scene_view::cam_follow_stroke::polygon_bounds";
+pub(crate) const POLYGON_VIEW_STROKE: &str = "scene_view::cam_follow_stroke::polygon_view";
+pub(crate) const POLYGON_DRAFT_STROKE: &str = "scene_view::cam_follow_stroke::polygon_draft";
+pub(crate) const POLYGON_PREVIEW_STROKE: &str = "scene_view::cam_follow_stroke::polygon_preview";
 const CORNERS: [[i8; 2]; 4] = [[-1, -1], [1, -1], [1, 1], [-1, 1]];
 const EDGES: [[i8; 2]; 4] = [[-1, 0], [1, 0], [0, -1], [0, 1]];
 
@@ -264,9 +268,9 @@ impl Guide<'_> {
             let error = ConvexPolygon2D::new(&follow.bounds_vertices).err();
             let mut color = pk::WARN;
             if draft.is_some() { color[3] *= 0.45; }
-            self.contour(&follow.bounds_vertices, color, 2.0, false, error);
+            self.contour(POLYGON_BOUNDS_STROKE, &follow.bounds_vertices, color, 2.0, false, error);
             if let Some(corners) = view {
-                self.contour(&corners, pk::HI, 1.0, false, None);
+                self.contour(POLYGON_VIEW_STROKE, &corners, pk::HI, 1.0, false, None);
                 let kind = if error.is_some() { "Held View" } else { "Resolved View" };
                 self.polygon_tag(Vec2::from_array(corners[3]), 0.0, kind, pk::HI);
             }
@@ -280,14 +284,14 @@ impl Guide<'_> {
         let points = draft.points(self.state);
         let err = ConvexPolygon2D::new(&points).err();
         let rows = err.map_or_else(Vec::new, |error| error.vertices(points.len()));
-        self.contour(&points, pk::WARN, 2.0, true, err);
+        self.contour(POLYGON_DRAFT_STROKE, &points, pk::WARN, 2.0, true, err);
         let origin = points.iter().copied().map(Vec2::from_array).find(|point| point.is_finite());
         if let Some(origin) = origin {
             let text = err.map_or_else(|| "Draft".into(), |err| format!("Draft · {err}"));
             self.polygon_tag(origin, -20.0, &text, if err.is_some() { pk::ERR } else { pk::WARN });
         }
-        if err.is_none() && let Some((corners, overflow)) = present.frame.and_then(|frame| polygon::preview(draft, self.state, frame)) {
-            self.contour(&corners, pk::HI, 1.0, true, None);
+        if err.is_none() && let Some((corners, overflow)) = polygon::preview(draft, self.state, present) {
+            self.contour(POLYGON_PREVIEW_STROKE, &corners, pk::HI, 1.0, true, None);
             let label = if overflow > 0.0 { format!("Preview · Max overflow {overflow:.6} u") } else { "Preview".into() };
             self.polygon_tag(Vec2::from_array(corners[3]), 38.0, &label, if overflow > 0.0 { pk::WARN } else { pk::HI });
         }
@@ -318,7 +322,7 @@ impl Guide<'_> {
         if p.is_finite() { tag(self.tree, self.parent, self.viewport, p, text, color); }
     }
 
-    fn contour(&mut self, points: &[[f32; 2]], color: [f32; 4], width: f32, dashed: bool, error: Option<PolygonError>) {
+    fn contour(&mut self, name: &str, points: &[[f32; 2]], color: [f32; 4], width: f32, dashed: bool, error: Option<PolygonError>) {
         let rows = error.map_or_else(Vec::new, |error| error.vertices(points.len()));
         for (i, &point) in points.iter().enumerate() {
             let next = (i + 1) % points.len();
@@ -329,7 +333,9 @@ impl Guide<'_> {
                 Some(PolygonError::Collinear(vertex) | PolygonError::Backtracking(vertex) | PolygonError::Concave(vertex)) => i == vertex || next == vertex,
                 _ => false,
             };
-            if edge.iter().all(|p| p.is_finite()) { self.world_line(edge, if error_edge { pk::ERR } else { color }, width, dashed); }
+            if edge.iter().all(|p| p.is_finite()) {
+                self.named_line(name, edge.map(|point| self.project(point)), if error_edge { pk::ERR } else { color }, width, dashed);
+            }
             if !dashed && rows.contains(&i) && edge[0].is_finite() {
                 self.square(self.project(edge[0]), 8.0, pk::ERR, "scene_view::cam_follow_polygon_error_vertex");
             }
@@ -338,9 +344,13 @@ impl Guide<'_> {
 
     fn project(&self, point: Vec2) -> Vec2 { project(self.state, self.viewport, point) }
 
-    fn line(&mut self, points: [Vec2; 2], mut color: [f32; 4], thickness: f32, dashed: bool) {
+    fn line(&mut self, points: [Vec2; 2], color: [f32; 4], thickness: f32, dashed: bool) {
+        self.named_line(STROKE, points, color, thickness, dashed);
+    }
+
+    fn named_line(&mut self, name: &str, points: [Vec2; 2], mut color: [f32; 4], thickness: f32, dashed: bool) {
         if self.faded { color[3] *= 0.40; }
-        named_stroke_segment(self.tree, self.parent, self.viewport, points, color, thickness, dashed || self.faded, STROKE);
+        named_stroke_segment(self.tree, self.parent, self.viewport, points, color, thickness, dashed || self.faded, name);
     }
 
     fn world_line(&mut self, points: [Vec2; 2], color: [f32; 4], thickness: f32, dashed: bool) {
