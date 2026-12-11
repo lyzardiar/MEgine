@@ -1,5 +1,6 @@
 //! Deterministic Editor Game captures and authoring controls for Camera Follow 2D.
 
+mod polygon_scene;
 mod ui;
 
 use crate::compositor::EditorCompositor;
@@ -74,13 +75,30 @@ fn verify_polygon(output: &Path) -> Result {
         record_run(&mut runs, name, size, editor.trace_polygon(name, &scene, plan, output));
         println!("Camera Polygon Editor end {name}");
     }
-    let name = "CPC-U01/U02/U05/U06/U07/U08";
-    let error = editor.polygon_authoring(output).err().map(|error| error.to_string());
-    println!("Camera Polygon Editor {name}: {}", error.as_deref().unwrap_or("passed"));
-    let checks = [json!({"name": name, "passed": error.is_none(), "error": error})];
-    let failed = runs.iter().chain(&checks).filter(|entry| entry["passed"] != true).count();
+    let mut checks = Vec::new();
+    record_polygon_check(&mut checks, "CPC-U03 draft preview", editor.polygon_draft_preview());
+    for width in [200, 260, 300] {
+        record_polygon_check(&mut checks, &format!("CPC-U08 {width}px"), editor.polygon_narrow(width));
+    }
+    record_polygon_check(&mut checks, "CPC-U01/U02/U05/U06/U07", editor.polygon_authoring(output).map(|_| Value::Null));
+    let scene_failures = runs.iter().filter_map(|run| run["samples"].as_array()).flatten()
+        .filter(|sample| sample["scene_guides"]["passed"] == false).count();
+    let failed = scene_failures + runs.iter().chain(&checks).filter(|entry| entry["passed"] != true).count();
     fs::write(output.join("summary.json"), serde_json::to_vec_pretty(&json!({"runs": runs, "checks": checks, "failed": failed}))?)?;
     require(failed == 0, format!("{failed} Editor polygon replays failed. See summary.json"))
+}
+
+fn record_polygon_check(checks: &mut Vec<Value>, name: &str, result: Result<Value>) {
+    match result {
+        Ok(evidence) => {
+            println!("Camera Polygon Editor {name}: passed");
+            checks.push(json!({"name": name, "passed": true, "evidence": evidence}));
+        }
+        Err(error) => {
+            println!("Camera Polygon Editor {name}: {error}");
+            checks.push(json!({"name": name, "passed": false, "error": error.to_string()}));
+        }
+    }
 }
 
 fn verify(output: &Path) -> Result {
@@ -233,7 +251,8 @@ impl Editor {
                 let down = target.y + target.height + 2.0 - body.y - body.height;
                 let up = target.y - body.y - 2.0;
                 if down > 0.0 || up < 0.0 {
-                    self.state.insp_scroll = (self.state.insp_scroll + down.max(0.0) + up.min(0.0)).max(0.0);
+                    let scroll = self.state.script_ui.reveal_scroll.take().unwrap_or(self.state.insp_scroll);
+                    self.state.insp_scroll = (scroll + down.max(0.0) + up.min(0.0)).max(0.0);
                     return Ok(self.tree());
                 }
                 break;
@@ -324,9 +343,13 @@ impl Editor {
     fn trace_polygon(&mut self, name: &str, path: &Path, plan: me_scene::camera_polygon_replay::Plan, output: &Path) -> Result<Vec<Value>> {
         use me_scene::camera_polygon_replay::{Tick, sample};
         self.open_path(path)?;
+        self.layout([1600, 900], 360.0);
+        self.scene_2d(30.0);
         self.state.clear_console();
         self.start(plan.initial_size);
         let camera = self.active()?;
+        self.state.select_entity(Some(camera), &self.app);
+        let verify_guides = !matches!(name, "CPC05-illegal" | "CPC06-rectangle");
         let sync = |editor: &mut Editor, [width, height]: [u32; 2]| {
             crate::game_input::sync_game_view(&mut editor.app, &editor.state, UiRect { x: 0.0, y: 0.0, width: width as f32, height: height as f32 }).1
         };
@@ -338,6 +361,7 @@ impl Editor {
         let view = sync(self, plan.initial_size);
         let mut samples = vec![record(self, view)?];
         samples[0]["stage"] = json!("initial");
+        if verify_guides { samples[0]["scene_guides"] = self.polygon_scene_evidence(&samples[0]); }
         for (index, stage) in plan.stages.into_iter().enumerate() {
             stage.apply(&mut self.app.world, camera)?;
             self.state.set_play_paused(matches!(stage.tick, Tick::Paused));
@@ -349,6 +373,7 @@ impl Editor {
             }
             let mut current = record(self, view)?;
             current["stage"] = json!(stage.label);
+            if verify_guides { current["scene_guides"] = self.polygon_scene_evidence(&current); }
             if stage.capture {
                 let file = format!("{name}.{}.png", index + 1);
                 self.game(stage.size)?.save(output.join(&file))?;

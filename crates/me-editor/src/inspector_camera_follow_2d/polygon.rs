@@ -174,6 +174,7 @@ fn allow_shape(app: &App, camera: Entity) -> bool {
 #[derive(Clone, Copy)]
 pub(crate) struct Presentation {
     pub(crate) frame: Option<FrameCamera>,
+    candidate_center: Option<[f64; 2]>,
     pub(crate) status: Option<CameraPolygonStatus2D>,
     pub(crate) virtual_active: bool,
     pub(crate) pixel_suspended: bool,
@@ -183,10 +184,13 @@ pub(crate) fn presentation(app: &App, camera: Entity) -> Presentation {
     let member = app.world.get_resource::<GameScreenPlan>().and_then(|plan| plan.0.as_ref()).and_then(|plan| plan.plan.members().first())
         .filter(|member| member.entity() == Some(camera));
     let virtual_active = member.is_some_and(|member| member.virtual_view_active);
-    let frame = (!virtual_active).then(|| app.world.get_resource::<GameCameraFrame>()?.0.filter(|frame| frame.entity == Some(camera))).flatten()
+    let snapshot = app.world.get_resource::<GameCameraFrame>();
+    let frame = snapshot.filter(|_| !virtual_active).and_then(|snapshot| snapshot.frame)
+        .filter(|frame| frame.entity == Some(camera))
         .filter(|frame| frame.projection == CameraProjection::Orthographic && frame.forward.truncate().length() <= 1e-5);
+    let candidate_center = frame.and_then(|_| snapshot?.candidate_center);
     let status = member.and_then(|member| member.polygon_status).or_else(|| (!allow_shape(app, camera)).then_some(CameraPolygonStatus2D::UnsupportedPolygonView));
-    Presentation { frame, status, virtual_active, pixel_suspended: member.is_some_and(|member| member.pixel_perfect_suspended_by_polygon) }
+    Presentation { frame, candidate_center, status, virtual_active, pixel_suspended: member.is_some_and(|member| member.pixel_perfect_suspended_by_polygon) }
 }
 
 pub(crate) fn corners(frame: FrameCamera) -> Option<[[f32; 2]; 4]> {
@@ -207,14 +211,14 @@ pub(crate) fn corners(frame: FrameCamera) -> Option<[[f32; 2]; 4]> {
     Some(corners)
 }
 
-pub(crate) fn preview(draft: &Draft, state: &EditorState, frame: FrameCamera) -> Option<([[f32; 2]; 4], f64)> {
+pub(crate) fn preview(draft: &Draft, state: &EditorState, present: Presentation) -> Option<([[f32; 2]; 4], f64)> {
     if !draft.enabled { return None; }
-    let points = corners(frame)?.map(|point| Vec2::from_array(point).as_dvec2());
+    let points = corners(present.frame?)?.map(|point| Vec2::from_array(point).as_dvec2());
     let origin = (points[0] + points[1] + points[2] + points[3]) * 0.25;
     let right = (points[1] - points[0]) * 0.5;
     let up = (points[3] - points[0]) * 0.5;
     let view = PolygonViewport2D { half: [right.length(), up.length()], right: right.try_normalize()?.to_array(), up: up.try_normalize()?.to_array() };
-    let result = ConvexPolygon2D::new(&draft.points(state)).ok()?.solve(view, origin.to_array());
+    let result = ConvexPolygon2D::new(&draft.points(state)).ok()?.solve(view, present.candidate_center?);
     let centers = points.map(|point| {
         let offset = point - origin;
         [(result.center[0] + offset.x) as f32, (result.center[1] + offset.y) as f32]

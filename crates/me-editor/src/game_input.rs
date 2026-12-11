@@ -45,7 +45,10 @@ pub(crate) struct GameWheelTrace(pub Vec<serde_json::Value>);
 pub(crate) struct GameScreenPlan(pub Option<Arc<CanvasScreenPresentation>>);
 
 #[derive(me_ecs::Resource, Default)]
-pub(crate) struct GameCameraFrame(pub Option<me_render::FrameCamera>);
+pub(crate) struct GameCameraFrame {
+    pub frame: Option<me_render::FrameCamera>,
+    pub candidate_center: Option<[f64; 2]>,
+}
 
 /// The last prepared Play frame also informs Game Canvas input between viewport renders.
 #[derive(me_ecs::Resource)]
@@ -693,7 +696,13 @@ pub(crate) fn sync_game_view(app: &mut App, state: &EditorState, slot: UiRect) -
         Some(screen) => screen.plan.members().first().and_then(|member| member.frame),
         None => scene.frame_camera(viewport.target_size, metrics.texture_limit),
     };
-    app.world.insert_resource(GameCameraFrame(frame));
+    let display = scene.uses_runtime_display.then(|| app.world.get_resource::<me_ecs::transform::RuntimeDisplayTransforms>()).flatten();
+    let candidate_center = frame.and_then(|frame| frame.entity).and_then(|entity| {
+        let authority = app.world.get::<me_ecs::WorldTransform>(entity)?;
+        let center = me_render::display_transform(display, entity, authority).translation().truncate();
+        center.is_finite().then(|| center.to_array().map(f64::from))
+    });
+    app.world.insert_resource(GameCameraFrame { frame, candidate_center });
     app.world.insert_resource(GameScreenPlan(plan));
     (valid_game_slot(viewport).map(|_| (scene, w, h)), view)
 }

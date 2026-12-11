@@ -41,7 +41,7 @@ impl Editor {
         Ok([view.x + view.width * (0.5 + 0.5 * ndc.x / ndc.w), view.y + view.height * (0.5 - 0.5 * ndc.y / ndc.w)])
     }
 
-    fn scene_2d(&mut self, distance: f32) {
+    pub(super) fn scene_2d(&mut self, distance: f32) {
         self.state.scene_is_2d = true;
         self.state.scene_is_iso = false;
         self.state.show_gizmos = true;
@@ -264,7 +264,7 @@ impl Editor {
         require(before == self.render_game_slot([320, 180])?, "author guide edit leaked into the Game viewport with Gizmos enabled")
     }
 
-    fn render_game_slot(&mut self, size: [u32; 2]) -> Result<Vec<u8>> {
+    pub(super) fn render_game_slot(&mut self, size: [u32; 2]) -> Result<Vec<u8>> {
         let mut tree = UiTree::new();
         let view = tree.spawn("game_view", WidgetKind::ViewportSlot { view_id: 2, title: String::new() },
             UiStyle { width: Some(size[0] as f32), height: Some(size[1] as f32), ..Default::default() });
@@ -508,32 +508,89 @@ impl Editor {
         me_scene::save_scene_bin(&binary, &scene)?;
         require(me_scene::load_scene_bin(&binary)? == scene, "Saved BIN changed author vertex order or Rectangle data")?;
 
-        let mut many = applied;
+        Ok(())
+    }
+
+    pub(super) fn polygon_narrow(&mut self, width: u32) -> Result<Value> {
+        use crate::inspector_camera_follow_2d::actions;
+        const X: &str = "CamFollow2DPolygonVertex:63:X";
+        const Y: &str = "CamFollow2DPolygonVertex:63:Y";
+        const REMOVE: &str = "CamFollow2DPolygonVertex:63:Remove";
+        const PREVIOUS: &str = "CamFollow2DPolygonVertex:62:X";
+        const CANCEL: &str = "CamFollow2DPolygonCancel";
+        const LOCATE: &str = "CamFollow2DPolygonLocate";
+        const ERROR: &str = "CamFollow2DPolygonError";
+        self.open("CPC01-oblique")?;
+        self.layout([1200, 760], width as f32);
+        let camera = self.camera()?;
+        let mut many = self.follow(camera)?;
         many.bounds_vertices = (0..64).map(|i| {
             let a = i as f32 * std::f32::consts::TAU / 64.0;
             [a.cos() * 6.0, a.sin() * 6.0]
         }).collect();
-        require(actions::write(&mut self.state, &mut self.app, camera, many, "Verify 64 Vertices"), "Could not prepare 64 vertices")?;
+        require(actions::write(&mut self.state, &mut self.app, camera, many.clone(), "Verify 64 Vertices"), "Could not prepare 64 vertices")?;
+        self.state.scene_dirty = false;
+        let history = self.history();
         self.fold("Fold_CamFollow2DBounds", X)?;
-        let remove = "CamFollow2DPolygonVertex:63:Remove";
-        for width in [200.0, 260.0, 300.0] {
-            self.layout([1200, 760], width);
-            let tree = self.reveal(remove)?;
-            let body = rect(&tree, "InspectorBody")?;
-            let item = rect(&tree, remove)?;
-            require(item.x >= body.x && item.x + item.width <= body.x + body.width + 0.25
-                && hover_name(&tree, center(item)[0], center(item)[1]) == remove, format!("Tail row unavailable at {width}px"))?;
-            require(disabled(&tree, "CamFollow2DPolygonAdd"), "The 65th vertex is enabled")?;
-        }
+        let visible = |tree: &UiTree, id: &str| -> Result<Value> {
+            let body = rect(tree, "InspectorBody")?;
+            let item = rect(tree, id)?;
+            require(item.x >= body.x - 0.25 && item.x + item.width <= body.x + body.width + 0.25 && item.width > 0.0
+                && item.y >= body.y - 0.25 && item.y + item.height <= body.y + body.height + 0.25, format!("{id} overflows at {width}px"))?;
+            Ok(json!([item.x - body.x, item.y - body.y, item.width, item.height]))
+        };
+        let focused = |editor: &Editor, id: &str| editor.state.focus_panel == FocusPanel::Inspector
+            && editor.state.camera_follow.focus.as_deref() == Some(id);
+        let tree = self.reveal(REMOVE)?;
+        let remove_rect = visible(&tree, REMOVE)?;
+        require(tree.iter().any(|(_, node)| node.name == "CamFollow2DPolygonAdd" && matches!(node.kind, WidgetKind::Panel)), "The 65th vertex is enabled")?;
         self.click(X)?;
         self.key(KeyCode::Tab, ModifiersState::empty());
         require(focused(self, Y), "Tab did not reach Y")?;
+        let y_rect = visible(&self.tree(), Y)?;
         self.key(KeyCode::Tab, ModifiersState::SHIFT);
         require(focused(self, X), "Shift+Tab did not return to X")?;
-        self.click(remove)?;
-        require(focused(self, "CamFollow2DPolygonVertex:62:X"), "Tail removal did not focus its predecessor")?;
+        let x_rect = visible(&self.tree(), X)?;
+        self.key(KeyCode::Tab, ModifiersState::empty());
+        self.key(KeyCode::Tab, ModifiersState::empty());
+        require(focused(self, REMOVE), "Tab did not reach tail Remove")?;
+        visible(&self.tree(), REMOVE)?;
+        self.key(KeyCode::Enter, ModifiersState::empty());
+        require(focused(self, PREVIOUS) && self.state.camera_follow.polygon.as_ref().is_some_and(|draft| draft.points(&self.state).len() == 63),
+            "Keyboard removal did not remove the tail and focus its predecessor")?;
+        let previous_rect = visible(&self.tree(), PREVIOUS)?;
+        let cancel_rect = visible(&self.reveal(CANCEL)?, CANCEL)?;
         self.click(CANCEL)?;
-        require(self.follow(camera)?.bounds_vertices.len() == 64, "Cancel published a narrow-list removal")
+        require(self.state.camera_follow.polygon.is_none() && self.follow(camera)? == many, "Cancel published a narrow-list removal")?;
+
+        self.number(X, "-")?;
+        let tree = self.reveal(ERROR)?;
+        let error_rect = visible(&tree, ERROR)?;
+        let body = rect(&tree, "InspectorBody")?;
+        require((body.width - width as f32).abs() <= 2.0, format!("Expected a {width}px Inspector, got {}px", body.width))?;
+        require(tree.iter().any(|(_, node)| node.name == "CamFollow2DPolygonApply" && matches!(node.kind, WidgetKind::Panel)), "Invalid draft can Apply")?;
+        let overflow = tree.iter().filter(|(_, node)| node.name.starts_with("CamFollow2DPolygon")).map(|(_, node)| {
+            let item = node.computed_rect;
+            (body.x - item.x).max(item.x + item.width - body.x - body.width)
+        }).fold(0.0_f32, f32::max);
+        require(overflow <= 0.25, format!("Polygon controls overflow by {overflow:.2}px"))?;
+        let lines: Vec<_> = tree.iter().filter_map(|(_, node)| match &node.kind {
+            WidgetKind::Label { text, .. } if node.name.starts_with("CamFollow2DPolygonError::line") => Some((node.name.as_str(), text.as_str())),
+            _ => None,
+        }).collect();
+        require(lines.iter().map(|(_, text)| *text).collect::<Vec<_>>().join(" ").contains("Vertex #64 X needs a finite coordinate"), "Missing long error")?;
+        for (id, _) in &lines { visible(&tree, id)?; }
+        self.click(LOCATE)?;
+        require(focused(self, X) && self.state.numeric_field.as_deref() == Some(X), "Locate did not reach the invalid coordinate")?;
+        let locate_rect = visible(&self.tree(), X)?;
+        self.key(KeyCode::Escape, ModifiersState::empty());
+        self.key(KeyCode::Escape, ModifiersState::empty());
+        require(self.state.camera_follow.polygon.is_none() && self.follow(camera)? == many && self.history() == history && !self.state.scene_dirty,
+            "Cancelling changed committed bounds, history or dirty state")?;
+        Ok(json!({"width_px": width, "inspector_width_px": body.width, "horizontal_overflow_px": overflow,
+            "tab_sequence": [X, Y, X, Y, REMOVE, PREVIOUS], "remaining_after_remove": 63,
+            "committed_after_cancel": 64, "locate_focus": X, "layout": {"tail_x": x_rect, "tail_y": y_rect, "remove": remove_rect,
+                "previous_x": previous_rect, "cancel": cancel_rect, "error": error_rect, "error_lines": lines.len(), "located_x": locate_rect}}))
     }
 
     pub(super) fn narrow_archive(&mut self, root: &Path, output: &Path) -> Result {
