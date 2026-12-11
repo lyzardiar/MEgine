@@ -3,7 +3,7 @@
 use super::{Editor, MASTER, MUSIC, Result, SFX, err, require, ui::{find, is_button, labels, rect}, window_frames::WindowFrames};
 use crate::{audio_mixer_low_pass::{ADD, BYPASS, CUTOFF, ERROR, REMOVE, SLIDER}, controls::EditorInputController, keyboard::EditorKeyInput, state::{ActiveModal, FocusPanel}};
 use me_audio::AudioEngine;
-use me_project::audio_mixer::{MixerGroupId, MixerLowPassDef, MixerReverbDef, PROJECT_AUDIO_MIXER_REL_PATH};
+use me_project::audio_mixer::{AUDIO_MIXER_SCHEMA_VERSION, MixerGroupId, MixerLowPassDef, MixerReverbDef, PROJECT_AUDIO_MIXER_REL_PATH};
 use me_ui::{UiRect, UiTree, WidgetKind};
 use serde_json::{Value, json};
 use std::fs;
@@ -119,7 +119,7 @@ impl Editor {
         self.command(SAVE)?;
         let saved = fs::read(&path).map_err(err)?;
         let text = std::str::from_utf8(&saved).map_err(err)?;
-        require(text.contains("schema_version: 3") && text.contains("low_pass:"), "explicit save did not write v3 Low Pass fields")?;
+        require(text.contains(&format!("schema_version: {AUDIO_MIXER_SCHEMA_VERSION}")) && text.contains("low_pass:"), "explicit save did not write current Low Pass fields")?;
         fs::write(self.output.join("lp-07.saved.AudioMixer.ron"), &saved).map_err(err)?;
         self.command("MixerReload")?;
         require(self.authored_low_pass(group) == Some(SAVED) && self.authored_low_pass(SFX) == Some(DEFAULT)
@@ -247,7 +247,7 @@ impl Editor {
     }
 
     fn check_low_pass_locked(&mut self, path: &std::path::Path, saved: &[u8], frames: &mut Option<&mut WindowFrames>, states: &mut Vec<Value>) -> Result {
-        let newer = std::str::from_utf8(saved).map_err(err)?.replacen("schema_version: 3", "schema_version: 999", 1);
+        let newer = std::str::from_utf8(saved).map_err(err)?.replacen(&format!("schema_version: {AUDIO_MIXER_SCHEMA_VERSION}"), "schema_version: 999", 1);
         fs::write(path, &newer).map_err(err)?;
         self.command("MixerReload")?;
         self.select_low_pass_group(SFX)?;
@@ -295,6 +295,7 @@ impl Editor {
 
     fn low_pass_tab_scroll(&mut self, frames: &mut Option<&mut WindowFrames>) -> Result<Value> {
         let mut order = insert_stops(&self.state);
+        order.push(crate::audio_mixer_echo::ADD.into());
         order.extend(["Btn_MixerAddGroup".into(), "Btn_MixerClearAllSolo".into()]);
         let all = self.state.mixer.focus_order.borrow();
         let start = all.iter().position(|id| id == BYPASS).and_then(|index| index.checked_sub(1)).map(|index| all[index].clone()).ok_or("missing focus stop before Low Pass")?;
