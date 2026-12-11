@@ -99,9 +99,13 @@ fn settings(ui: &mut Ui<'_>, panel: UiNodeId, width: f32, height: f32) {
 }
 
 fn folder(ui: &mut Ui<'_>, panel: UiNodeId, width: f32, height: f32, kind: Folder) {
+    let native_prompt;
     let (title, prompt, action) = match kind {
         Folder::External => ("Select External Project Folder", "Select the folder that contains package.json and assets/.", "Select Folder"),
-        Folder::Native => ("Select MEgine Project Folder", "Select the folder that contains megine.project.json.", "Open Project"),
+        Folder::Native => {
+            native_prompt = format!("Select the folder that contains {}.", me_project::PROJECT_FILE);
+            ("Select MEgine Project Folder", native_prompt.as_str(), "Open Project")
+        }
         Folder::Export => ("Export Compatibility Report", "Enter an absolute JSON path outside the external project.", "Export JSON"),
     };
     heading(ui, panel, width, title);
