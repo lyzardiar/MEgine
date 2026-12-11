@@ -83,6 +83,8 @@ impl EditorInputController {
     }
 
     pub(crate) fn handle_window_focus_lost(&mut self, state: &mut EditorState, app: &mut App) {
+        state.tools.frame_dbg.pixel_history.cancel_pick();
+        if matches!(self.active_drag, Some(super::ActiveDrag::FrameDebugPick { .. } | super::ActiveDrag::FrameDebugPan { .. })) { self.active_drag = None; }
         crate::scene_ik2d_overlay::finish(state, app, false);
         state.ik2d_hover = None;
         self.cancel_ik_inspector(state, app);
@@ -137,6 +139,7 @@ impl EditorInputController {
     }
 
     pub(crate) fn handle_window_cursor_left(&mut self, state: &mut EditorState, app: &mut App) {
+        state.tools.frame_dbg.pixel_history.hovered = None;
         state.ik2d_hover = None;
         crate::state::audio::overlay::gizmos::pointer_left(state);
         crate::polygon_vertices::blur(state);

@@ -521,6 +521,8 @@ impl NativeEditorRunner {
                             CursorIcon::RowResize
                         } else if over.starts_with("FloatResize_") {
                             CursorIcon::NwseResize
+                        } else if over == "FdAttachmentViewport" && self.editor_state.tools.frame_dbg.pixel_history.picking {
+                            CursorIcon::Crosshair
                         } else {
                             CursorIcon::Default
                         }
