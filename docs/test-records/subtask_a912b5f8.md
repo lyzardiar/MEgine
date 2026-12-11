@@ -33,7 +33,7 @@ cargo run --locked -q -p me-editor -- --nographics --verify-sprite-shape-2d $san
 | `python scripts/verify-sprite-shape-2d.py --static` | 0 | 5 个资产、5 个 sidecar、26 个探针。 |
 | `python scripts/test-verify-sprite-shape-2d.py` | 0 | 比较器自测通过。 |
 | `git diff --check` | 0 | 工作树差异空白检查通过。 |
-| `cargo check --locked -p me-editor --message-format=short` | 未完成 | 共享构建队列尚未执行本单检查。日志 `tmp/docs-artifacts/subtask_a912b5f8/check.log`。 |
+| `cargo check --locked -p me-editor --message-format=short` | 0 | 单包类型检查通过。日志 `tmp/docs-artifacts/subtask_a912b5f8/check.log`，SHA-256 `4285a7f63c74d201e8ef8b5a473156411d7c5d8d4d95cfe7540d6a19f1d28812`。 |
 
 ## 待批次验证
 
