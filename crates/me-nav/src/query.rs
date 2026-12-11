@@ -11,9 +11,12 @@ mod funnel;
 mod geometry;
 #[path = "route.rs"]
 mod route;
+#[path = "link_route.rs"]
+mod link_route;
 
 use bvh::{Bounds, Bvh};
 use geometry::{closest_on_triangle, distance_squared, triangle_height};
+pub use link_route::{NavLinkDirection3D, NavLinkEdge3D, NavLinkSpan3D, NavProjection3D};
 
 pub const MAX_PATH_WAYPOINTS: usize = 256;
 pub const DEFAULT_NAV_QUERY_EXTENTS: [f32; 3] = [2.0, 4.0, 2.0];
@@ -47,11 +50,12 @@ pub struct NavPathResult3D {
     pub waypoints: Vec<Vec3>,
     pub start_poly: Option<u32>,
     pub end_poly: Option<u32>,
+    pub link_spans: Vec<NavLinkSpan3D>,
 }
 
 impl NavPathResult3D {
     fn failure(status: NavPathStatus3D, start_poly: Option<u32>) -> Self {
-        Self { status, waypoints: Vec::new(), start_poly, end_poly: None }
+        Self { status, waypoints: Vec::new(), start_poly, end_poly: None, link_spans: Vec::new() }
     }
 }
 
@@ -100,36 +104,52 @@ impl NavMesh3D {
 
     /// Returns the island of the point's projection under the same rules as a path query.
     pub fn project_island(&self, point: Vec3, extents: [f32; 3]) -> Option<u32> {
-        self.project(point, Self::query_extent(extents)).map(|hit| self.polygons()[hit.poly as usize].island_id)
+        self.project_point(point, extents).map(|hit| hit.island_id)
     }
 
     pub fn find_path(&self, start: Vec3, goal: Vec3, options: NavQueryOptions3D) -> NavPathResult3D {
+        self.find_path_with_links(start, goal, options, &[])
+    }
+
+    pub fn find_path_with_links(&self, start: Vec3, goal: Vec3, options: NavQueryOptions3D, links: &[NavLinkEdge3D]) -> NavPathResult3D {
         use NavPathStatus3D::*;
         if self.is_empty() {
             return NavPathResult3D::failure(NavMeshUnavailable, None);
         }
         let extent = Self::query_extent(options.query_extents);
         let Some(start) = self.project(start, extent) else { return NavPathResult3D::failure(InvalidStart, None) };
+        self.find_projected_path(start, goal, options, links)
+    }
+
+    /// Queries from a known surface position, such as a link landing in this mesh.
+    pub fn find_path_from_projection(&self, start: NavProjection3D, goal: Vec3, options: NavQueryOptions3D, links: &[NavLinkEdge3D]) -> NavPathResult3D {
+        if self.is_empty() { return NavPathResult3D::failure(NavPathStatus3D::NavMeshUnavailable, None); }
+        if self.polygons().get(start.poly_id as usize).is_none_or(|poly| poly.island_id != start.island_id) || !start.position.is_finite() {
+            return NavPathResult3D::failure(NavPathStatus3D::InvalidStart, None);
+        }
+        self.find_projected_path(start.into(), goal, options, links)
+    }
+
+    fn find_projected_path(&self, start: SurfacePoint, goal: Vec3, options: NavQueryOptions3D, links: &[NavLinkEdge3D]) -> NavPathResult3D {
+        use NavPathStatus3D::*;
         let start_poly = Some(start.poly);
-        let Some(mut end) = self.project(goal, extent) else { return NavPathResult3D::failure(InvalidTarget, start_poly) };
+        let Some(mut end) = self.project(goal, Self::query_extent(options.query_extents)) else { return NavPathResult3D::failure(InvalidTarget, start_poly) };
         let projected_goal = end.position;
         let island = self.polygons()[start.poly as usize].island_id;
+        if links.iter().any(|edge| edge.entry.island_id == island) {
+            return link_route::find(self, start, end, options.allow_partial, links);
+        }
         let mut status = Complete;
         if self.polygons()[end.poly as usize].island_id != island {
             if !options.allow_partial {
                 return NavPathResult3D::failure(Unreachable, start_poly);
             }
-            let Some(best) = self.nearest_on_island(end.position, island) else { return NavPathResult3D::failure(Unreachable, start_poly) };
+            let Some(best) = self.nearest_on_islands(end.position, |id| id == island) else { return NavPathResult3D::failure(Unreachable, start_poly) };
             end = best;
             status = Partial;
         }
-        if start.poly == end.poly {
-            return NavPathResult3D { status, waypoints: vec![start.position, end.position], start_poly, end_poly: Some(end.poly) };
-        }
-        let Some(portals) = route::search(self, start, end) else { return NavPathResult3D::failure(Unreachable, start_poly) };
-        let mut points = funnel::pull(&portals, start, end);
-        flat_path::straighten(self, &mut points);
-        if status == Partial && points.len() < MAX_PATH_WAYPOINTS {
+        let Some(mut points) = self.ground_path(start, end) else { return NavPathResult3D::failure(Unreachable, start_poly) };
+        if start.poly != end.poly && status == Partial && points.len() < MAX_PATH_WAYPOINTS {
             flat_path::align_boundary_approach(self, &mut points, projected_goal);
         }
         if points.len() > MAX_PATH_WAYPOINTS {
@@ -138,8 +158,16 @@ impl NavMesh3D {
         }
         NavPathResult3D {
             status, start_poly, end_poly: points.last().map(|p| p.poly),
-            waypoints: points.into_iter().map(|p| p.position).collect(),
+            waypoints: points.into_iter().map(|p| p.position).collect(), link_spans: Vec::new(),
         }
+    }
+
+    fn ground_path(&self, start: SurfacePoint, end: SurfacePoint) -> Option<Vec<SurfacePoint>> {
+        if start.poly == end.poly { return Some(vec![start, end]); }
+        let portals = route::search(self, start, end)?;
+        let mut points = funnel::pull(&portals, start, end);
+        flat_path::straighten(self, &mut points);
+        Some(points)
     }
 
     /// Returns (polygon ID, height) without moving the sample horizontally.
@@ -202,9 +230,9 @@ impl NavMesh3D {
         winner
     }
 
-    fn nearest_on_island(&self, point: Vec3, island: u32) -> Option<SurfacePoint> {
+    fn nearest_on_islands(&self, point: Vec3, includes: impl Fn(u32) -> bool) -> Option<SurfacePoint> {
         let candidate = |poly| {
-            (self.polygons()[poly as usize].island_id == island).then(|| self.closest(point, poly)).flatten()
+            includes(self.polygons()[poly as usize].island_id).then(|| self.closest(point, poly)).flatten()
         };
         let best = self.bvh.visit_nearest(point, f64::INFINITY, |poly, limit| {
             if let Some((distance, _)) = candidate(poly) {

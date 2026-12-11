@@ -1,19 +1,21 @@
 //! Runtime tracking shared with scene simulation and renderer viewport admission.
 
-use crate::{Camera3D, ExtractedCamera};
-use me_base::{Affine3A, FollowTransitionMode, camera_follow_2d::FollowBounds2D};
+use crate::{Camera3D, CameraFollowBoundsShape, CameraProjection, ExtractedCamera};
+use me_base::{Affine3A, FollowTransitionMode, Vec3, camera_follow_2d::FollowBounds2D, camera_polygon_2d::{PolygonError, PolygonViewport2D}};
 use me_ecs::{Component, LocalTransform, Resource, WorldTransform};
 
 #[derive(Resource, Clone, Copy, Debug)]
 pub struct CameraFollowViewport2D {
     pub target_size: [u32; 2],
+    /// The actual continuous Game render extent when the host separates it from the physical slot.
+    pub polygon_target_size: Option<[u32; 2]>,
     pub max_texture_side: u32,
     /// Additional 3D draws supplied by the host outside scene mesh extraction.
     pub has_3d_draws: bool,
 }
 
 impl Default for CameraFollowViewport2D {
-    fn default() -> Self { Self { target_size: [1280, 720], max_texture_side: 4096, has_3d_draws: false } }
+    fn default() -> Self { Self { target_size: [1280, 720], polygon_target_size: None, max_texture_side: 4096, has_3d_draws: false } }
 }
 
 impl CameraFollowViewport2D {
@@ -29,6 +31,60 @@ impl CameraFollowViewport2D {
         }
         let half_height = f64::from(orthographic_half_height(camera));
         Some([half_height * aspect, half_height])
+    }
+
+    pub fn polygon_view(self, camera: &Camera3D, pose: Affine3A, stacked: bool) -> Option<PolygonViewport2D> {
+        let size = self.polygon_target_size.unwrap_or(self.target_size);
+        if size.contains(&0) || !supports_polygon_view(camera, pose) { return None; }
+        let mut pose = pose;
+        pose.translation = Default::default();
+        let view = ExtractedCamera::from_component(camera, &WorldTransform::from_affine(pose), 1.0, None).view;
+        Some(polygon_viewport(camera, size, stacked, view))
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum CameraPolygonStatus2D {
+    Resolved,
+    ViewportTooLarge { max_overflow: f64 },
+    InvalidPolygon(PolygonError),
+    UnsupportedPolygonView,
+}
+
+impl CameraPolygonStatus2D {
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::Resolved => "Resolved",
+            Self::ViewportTooLarge { .. } => "ViewportTooLarge",
+            Self::InvalidPolygon(_) => "InvalidPolygon",
+            Self::UnsupportedPolygonView => "UnsupportedPolygonView",
+        }
+    }
+}
+
+pub fn supports_polygon_view(camera: &Camera3D, pose: Affine3A) -> bool {
+    if camera.projection != CameraProjection::Orthographic || !pose.is_finite() { return false; }
+    let forward: Vec3 = pose.matrix3.z_axis.into();
+    let up: Vec3 = pose.matrix3.y_axis.into();
+    let forward = forward.normalize_or_zero();
+    forward.z.abs() > 0.0 && forward.truncate().length_squared() <= 1e-12
+        && forward.cross(up.normalize_or_zero()).length_squared() > 1e-8
+}
+
+pub(crate) fn polygon_projection(camera: &Camera3D, size: [u32; 2], stacked: bool) -> [f32; 2] {
+    let aspect = size[0] as f32 / size[1] as f32;
+    let aspect = if stacked { aspect } else { aspect.max(0.05) };
+    let y = 1.0 / orthographic_half_height(camera).clamp(0.01, 10000.0);
+    [y / aspect, y]
+}
+
+fn polygon_viewport(camera: &Camera3D, size: [u32; 2], stacked: bool, view: me_base::Mat4) -> PolygonViewport2D {
+    let projection = polygon_projection(camera, size, stacked);
+    let world = view.inverse();
+    PolygonViewport2D {
+        half: projection.map(|axis| 1.0 / f64::from(axis)),
+        right: world.x_axis.truncate().truncate().as_dvec2().to_array(),
+        up: world.y_axis.truncate().truncate().as_dvec2().to_array(),
     }
 }
 
@@ -53,11 +109,18 @@ pub struct CameraFollowRuntimeState2D {
     pub warned_bounds: bool,
     pub warned_parent: bool,
     pub warned_target_hierarchy: bool,
+    /// Last center written by this follow session, used to hold invalid polygons.
+    pub last_written_center_xy: Option<[f64; 2]>,
+    pub unsupported_polygon_view: bool,
 }
 
 impl crate::CameraFollow2D {
-    pub fn active_bounds(self, camera: &Camera3D) -> Option<FollowBounds2D> {
-        (self.enabled && self.bounds_enabled && camera.projection == crate::CameraProjection::Orthographic)
+    pub fn uses_polygon(&self) -> bool {
+        self.enabled && self.bounds_enabled && self.bounds_shape == CameraFollowBoundsShape::ConvexPolygon
+    }
+
+    pub fn active_bounds(&self, camera: &Camera3D) -> Option<FollowBounds2D> {
+        (self.enabled && self.bounds_enabled && !self.uses_polygon() && camera.projection == CameraProjection::Orthographic)
             .then(|| FollowBounds2D::from_authored(self.bounds_min, self.bounds_max).0)
     }
 }

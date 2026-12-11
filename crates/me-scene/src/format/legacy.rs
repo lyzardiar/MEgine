@@ -149,10 +149,13 @@ mod v65;
 pub(super) use v65::{decode_bin_v65, decode_bin_v66};
 mod particle_v69;
 mod particle_v71;
+mod particle_v72;
 mod v72;
 pub(super) use v72::decode_bin_v72;
 mod v73;
-pub(super) use v73::decode_bin_v73;
+pub(super) use v73::{decode_bin_v73, decode_bin_v74, decode_bin_v75, decode_bin_v76, decode_bin_v77, decode_bin_v78};
+#[cfg(test)]
+pub(super) use v73::encode_particle_limit_legacy_fixture;
 #[cfg(test)]
 pub(super) use v72::encode_sprite_shape_legacy_fixture;
 mod v68;
@@ -169,6 +172,46 @@ pub(super) use v54::decode_bin_v54;
 mod v55;
 pub(super) use v55::decode_bin_v55;
 pub(super) use v46::{decode_bin_v46, decode_bin_v47};
+
+/// Follow component embedded in the rectangle-only scene archives through v75.
+#[derive(Archive, Deserialize, rkyv::Serialize)]
+#[cfg_attr(test, derive(Default, serde::Deserialize), serde(from = "me_render::SerializedCameraFollow2D"))]
+struct CameraFollowV72 {
+    enabled: bool,
+    target: me_render::SceneEntityBinding,
+    offset: [f32; 2],
+    dead_zone: [f32; 2],
+    damping: [f32; 2],
+    snap_on_start: bool,
+    on_target_changed: me_base::FollowTransitionMode,
+    teleport_distance: f32,
+    bounds_enabled: bool,
+    bounds_min: [f32; 2],
+    bounds_max: [f32; 2],
+}
+
+impl From<CameraFollowV72> for me_render::SerializedCameraFollow2D {
+    fn from(follow: CameraFollowV72) -> Self {
+        Self {
+            enabled: follow.enabled, target: follow.target, offset: follow.offset, dead_zone: follow.dead_zone,
+            damping: follow.damping, snap_on_start: follow.snap_on_start, on_target_changed: follow.on_target_changed,
+            teleport_distance: follow.teleport_distance, bounds_enabled: follow.bounds_enabled,
+            bounds_min: follow.bounds_min, bounds_max: follow.bounds_max, ..Default::default()
+        }
+    }
+}
+
+#[cfg(test)]
+impl From<me_render::SerializedCameraFollow2D> for CameraFollowV72 {
+    fn from(follow: me_render::SerializedCameraFollow2D) -> Self {
+        Self {
+            enabled: follow.enabled, target: follow.target, offset: follow.offset, dead_zone: follow.dead_zone,
+            damping: follow.damping, snap_on_start: follow.snap_on_start, on_target_changed: follow.on_target_changed,
+            teleport_distance: follow.teleport_distance, bounds_enabled: follow.bounds_enabled,
+            bounds_min: follow.bounds_min, bounds_max: follow.bounds_max,
+        }
+    }
+}
 
 #[cfg(test)]
 fn assert_priority_migration(bytes: &[u8]) -> SceneAsset {
@@ -276,7 +319,7 @@ pub(super) fn decode_bin_v2(bytes: &[u8]) -> Result<SceneAsset, SceneFormatError
             sprite_mask_2d: None,
             ui_text_links: None, localized_text: None, camera_target_texture: None,
             ui_drag_source: None, ui_drop_zone: None, ui_virtual_list: None,
-            sprite_ik_2d: None, navmesh_surface_3d: None, nav_agent_3d: None, ui_event_trigger: None, surface_effector_2d: None, ui_raw_image: None, constant_force_2d: None, relative_joint_2d: None, sprite_shape_2d: None,
+            sprite_ik_2d: None, navmesh_surface_3d: None, nav_agent_3d: None, ui_event_trigger: None, surface_effector_2d: None, ui_raw_image: None, constant_force_2d: None, relative_joint_2d: None, buoyancy_effector_2d: None, sprite_shape_2d: None, navmesh_link_3d: None,
             camera_stack_2d: None,
             fixed_joint_2d: None,
             hinge_joint_2d: None,

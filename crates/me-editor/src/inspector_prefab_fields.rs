@@ -14,11 +14,12 @@ const COMPONENTS: &[(&str, &str)] = &[
     ("canvas_scaler", "CanvasScaler"), ("ui_image", "UiImage"), ("ui_text", "UiText"), ("ui_button", "UiButton"),
     ("mesh", "Mesh"), ("dir_light", "DirLight"), ("point_light", "PointLight"), ("camera", "Camera"),
     ("light_2d", "Light2D"), ("shadow_caster_2d", "ShadowCaster2D"), ("tilemap", "Tilemap"),
-    ("grid_2d", "Grid2D"),
+    ("grid_2d", "Grid2D"), ("sprite_shape_2d", "SpriteShape2D"),
     ("tilemap_collider_2d", "TilemapCollider2D"), ("layout_group", "LayoutGroup"), ("layout_element", "LayoutElement"),
     ("content_size_fitter", "ContentSizeFitter"), ("ui_toggle_group", "UiToggleGroup"), ("animation_player_2d", "Animation2D"), ("particle_system_2d", "Particle2D"),
     ("ui_navigation", "UiNavigation"), ("canvas_group", "CanvasGroup"), ("ui_slider", "UiSlider"),
     ("ui_toggle", "UiToggle"), ("ui_dropdown", "UiDropdown"), ("ui_input_field", "UiInputField"), ("ui_scroll_rect", "ScrollRect"), ("ui_rect_mask_2d", "RectMask2D"),
+    ("navmesh_link_3d", "NavLink3D"),
 ];
 
 // The first control in each binding is the keyboard focus destination.
@@ -67,12 +68,37 @@ const FIELDS: &[(&str, &[&str])] = &[
     ("ui_navigation.select_on_left", &["UiNavLeftPickBtn", "UiNavSelectLeftBtn"]), ("ui_navigation.select_on_right", &["UiNavRightPickBtn", "UiNavSelectRightBtn"]),
     ("ui_slider.target_graphic", &["Slot_SliderTargetGraphic"]),
     ("rigid_body_2d.enabled", &["P2BodyEnabled"]), ("collider_2d.enabled", &["P2ColliderEnabled"]),
+    ("buoyancy_effector_2d.enabled", &[crate::physics_2d::buoyancy_effector::ENABLE]),
+    ("buoyancy_effector_2d.surface_offset", &["CanvasEdit_P2_BuoyancyOffset_0"]),
+    ("buoyancy_effector_2d.density", &["CanvasEdit_P2_BuoyancyDensity_0"]),
+    ("buoyancy_effector_2d.linear_drag", &["CanvasEdit_P2_BuoyancyLinearDrag_0"]),
+    ("buoyancy_effector_2d.angular_drag", &["CanvasEdit_P2_BuoyancyAngularDrag_0"]),
+    ("buoyancy_effector_2d.affected_layers", &[crate::physics_2d::buoyancy_effector::MASK]),
+    ("sprite_shape_2d.enabled", &["Chk_SpriteShapeEnabled"]),
+    ("sprite_shape_2d.control_points", &["Btn_SpriteShapeEditSpline"]),
+    ("sprite_shape_2d.spline_detail_tolerance", &["Input_ShapeDetailTol"]),
+    ("sprite_shape_2d.fill_enabled", &["Chk_ShapeFillEnabled"]),
+    ("sprite_shape_2d.fill_sprite", &["ShapeFillSpritePickBtn"]),
+    ("sprite_shape_2d.fill_color", &["OpenColor_ShapeFill"]),
+    ("sprite_shape_2d.fill_pixels_per_unit_scale", &["Input_ShapeFillPpuScale"]),
+    ("sprite_shape_2d.fill_uv_offset", &["Input_ShapeFillUvOffX", "Input_ShapeFillUvOffY"]),
+    ("sprite_shape_2d.edge_enabled", &["Chk_ShapeEdgeEnabled"]),
+    ("sprite_shape_2d.edge_sprite", &["ShapeEdgeSpritePickBtn"]),
+    ("sprite_shape_2d.edge_color", &["OpenColor_ShapeEdge"]),
+    ("sprite_shape_2d.edge_width", &["Input_ShapeEdgeWidth"]),
+    ("sprite_shape_2d.edge_offset", &["Input_ShapeEdgeOffset"]),
+    ("sprite_shape_2d.edge_uv_mode", &["Pick_ShapeEdgeUvMode"]),
+    ("sprite_shape_2d.miter_limit", &["Input_ShapeMiterLimit"]),
+    ("sprite_shape_2d.sorting_layer", &["ShapeSortingLayerPickBtn"]),
+    ("sprite_shape_2d.order_in_layer", &["Input_ShapeOrderInLayer"]),
+    ("sprite_shape_2d.light_mode", &["Pick_ShapeLightMode"]),
     ("tilemap.enabled", &["TilemapEnabledToggle"]), ("tilemap.cells", &["TilemapCellsOverrideRow"]),
 ];
 
 pub(super) fn component_fold(key: &str) -> Option<String> {
     if key == "rigid_body_2d" { return Some("P2FoldBody".into()); }
     if key == "collider_2d" { return Some("P2FoldCollider".into()); }
+    if key == "buoyancy_effector_2d" { return Some(crate::physics_2d::buoyancy_effector::FOLD.into()); }
     if let Some(slot) = key.strip_prefix("scripts.") { return Some(format!("Fold_Script_{slot}")); }
     COMPONENTS.iter().find(|(component, _)| *component == key).map(|(_, fold)| format!("Fold_{fold}"))
 }
@@ -113,7 +139,7 @@ pub(super) fn is_whole(key: &str) -> bool {
 }
 
 fn row_toggle(key: &str) -> bool {
-    key.ends_with(".@enabled") || matches!(key, "rigid_body_2d.enabled" | "collider_2d.enabled")
+    key.ends_with(".@enabled") || matches!(key, "rigid_body_2d.enabled" | "collider_2d.enabled" | "buoyancy_effector_2d.enabled" | "sprite_shape_2d.enabled")
 }
 
 fn mark_label(tree: &mut UiTree, row: UiNodeId, narrow: bool) {
@@ -130,7 +156,9 @@ fn mark_label(tree: &mut UiTree, row: UiNodeId, narrow: bool) {
 fn field_row(tree: &UiTree, control: UiNodeId, key: &str, header: bool) -> UiNodeId {
     let mut row = tree.get(control).unwrap().parent.unwrap_or(control);
     if key == "tilemap.cells" { row = control; }
-    if !header && tree.get(row).is_some_and(|row| row.name.ends_with("::axes")) {
+    let transform_axes = matches!(key, "transform.translation" | "transform.rotation" | "transform.scale")
+        && tree.get(row).is_some_and(|row| row.name.ends_with("::controls"));
+    if !header && (transform_axes || tree.get(row).is_some_and(|row| row.name.ends_with("::axes"))) {
         row = tree.get(row).unwrap().parent.unwrap_or(row);
     } else if !header && tree.get(row).and_then(|row| row.parent).is_some_and(|parent| tree.get(parent).unwrap().name.ends_with("RowGroup")) {
         row = tree.get(row).unwrap().parent.unwrap();
@@ -160,14 +188,14 @@ pub(super) fn decorate_field(tree: &mut UiTree, state: &EditorState, node: &Pref
         }
     }
     let control_name = tree.get(control).unwrap().name.clone();
-    hits.extend(controls.into_iter().map(|id| (id, key.into())));
+    hits.extend(controls.iter().cloned().map(|id| (id, key.into())));
     let mut children = vec![row];
     while let Some(id) = children.pop() {
         let node = tree.get(id).unwrap();
         if id == row || !header && node.name.contains("::") {
             children.extend(node.children.iter().copied());
         }
-        if !header && !node.name.contains("::") && id != row { hits.push((node.name.clone(), key.into())); }
+        if !header && !node.name.contains("::") && id != row && !controls.contains(&node.name) && !matches!(node.name.as_str(), "ShapeFillLocateBtn" | "ShapeFillClearBtn" | "ShapeEdgeLocateBtn" | "ShapeEdgeClearBtn") { hits.push((node.name.clone(), key.into())); }
     }
     drop(hits);
     if placement {
@@ -182,7 +210,8 @@ pub(super) fn decorate_field(tree: &mut UiTree, state: &EditorState, node: &Pref
     let anchor = if header { control } else { title.unwrap_or(row) };
     let strip_id = if header { &control_name } else { &name };
     let height = tree.get(anchor).unwrap().style.height.unwrap_or(24.0);
-    strip(tree, anchor, strip_id, if header { -3.0 } else { -6.0 }, height);
+    let bar = strip(tree, anchor, strip_id, if header { -3.0 } else { -6.0 }, height);
+    if key.starts_with("sprite_shape_2d.") { tree.set_style(bar, UiStyle { width: Some(2.0), fill_color: pk::IC_CANVAS, ..tree.get(bar).unwrap().style }); }
     if header {
         mark_label(tree, control, false);
         let label_id = match key { "is_static" => "InspStaticToggle::lbl", "tag" => "InspTag::l", "layer" => "InspLayer::l", _ => "" };
@@ -196,7 +225,7 @@ pub(super) fn decorate_field(tree: &mut UiTree, state: &EditorState, node: &Pref
     }
     if matches!(key, "is_static" | "tag" | "layer" | crate::inspector_image_fill::gradient::KEY) || row_toggle(key) || key == "name" && state.focused_input == FocusedInput::InspectorName { return; }
     let revert = format!("RevertField_{key}");
-    let (text, icon, button_width) = if key == "tilemap.cells" { ("Revert Cells", None, 82.0) } else { ("", Some(ic::ROTATE_CCW), 18.0) };
+    let (text, icon, button_width) = if key == "tilemap.cells" { ("Revert Cells", None, 82.0) } else { ("", Some(ic::ROTATE_CCW), if key.starts_with("sprite_shape_2d.") { 20.0 } else { 18.0 }) };
     let target = title.unwrap_or(row);
     let target_style = tree.get(target).unwrap().style;
     if width < 230.0 && target_style.direction == FlexDir::Row && !header {

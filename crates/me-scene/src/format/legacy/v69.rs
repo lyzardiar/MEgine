@@ -1,4 +1,4 @@
-//! Frozen layouts for MSCENE69, both MSCENE70 writers, and MSCENE71.
+//! Frozen layouts for MSCENE69 through MSCENE72.
 use super::v57::{archived_scene, entity_array_reaches_root};
 use super::v62::decode_scene_layout;
 use crate::format::*;
@@ -26,7 +26,6 @@ raw_image_scene!(super::particle_v71::ParticleV71, #[cfg_attr(not(test), derive(
 raw_image_scene!(super::particle_v69::ParticleV69, ForceEntityV70, ForceSceneV70, constant_force_2d: Option<ConstantForce2D>);
 
 raw_image_scene!(super::particle_v71::ParticleV71, EntityV71, SceneV71, constant_force_2d: Option<ConstantForce2D>);
-
 /// Write the pre-Prewarm ring-buffer layout for the shared replay only.
 pub(crate) fn encode_ppw_v70(scene: SceneAsset) -> Result<Vec<u8>, SceneFormatError> {
     let entities = scene.entities.into_iter().map(|row| RingEntityV70 {

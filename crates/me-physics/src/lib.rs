@@ -40,6 +40,9 @@ mod physics_3d_tests;
 
 mod area_force2d;
 pub use area_force2d::AreaDirectionalForce2D;
+mod buoyancy_effector2d;
+pub use buoyancy_effector2d::{BuoyancyEffector2D, BuoyancyStatus2D, BuoyancySurface2D, buoyancy_surface_2d};
+pub use world2d::{BuoyancyBodySample2D, BuoyancyImmersionSample2D, BuoyancyStepReport2D};
 mod constant_force2d;
 pub use constant_force2d::ConstantForce2D;
 pub use components2d::{Collider2D, ColliderShape2D, MIN_COLLIDER_SIZE_2D, PhysicsSettings2D, RigidBody2D, RigidBodyInterpolation2D, SceneLayer};

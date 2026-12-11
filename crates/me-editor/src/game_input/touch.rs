@@ -31,6 +31,7 @@ impl NativeEditorRunner {
         // Editor widgets keep their single contact interaction, separate from the Game mouse.
         if phase == CanvasTouchPhase::Cancel {
             self.editor_touch = None;
+            crate::nav_actions::link::input::finish_drag(&mut self.editor_state, &mut self.app, false);
             self.controls.cancel_canvas_drag(&mut self.editor_state, &mut self.app);
             self.controls.active_drag = None;
             return;

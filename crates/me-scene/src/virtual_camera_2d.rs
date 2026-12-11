@@ -2,7 +2,7 @@
 
 use crate::{camera_follow_2d::{display::committed_pose, hierarchy_active, live_pose}, record_keys::scene_record_id};
 use bevy_ecs::prelude::*;
-use me_base::{Affine3A, camera_follow_2d::{FollowBounds2D, SanitizedFollowParams2D}};
+use me_base::{Affine3A, camera_follow_2d::SanitizedFollowParams2D};
 use me_ecs::{HierarchyOrder, LocalTransform, ParentEntity, WorldTransform, transform::RuntimeDisplayTransforms};
 use me_render::{Camera3D, CameraFollow2D, CameraFollowRuntimeState2D, CameraFollowViewport2D, CameraStack2D, RuntimeEntityBinding,
     ScreenCameraCandidate2D, ScreenCameraTargets2D, VirtualCamera2D, VirtualCameraOutput2D, VirtualCameraRig2D, VirtualCameraView2D, interpolate_virtual_camera_2d};
@@ -97,8 +97,11 @@ pub fn sample_candidate(world: &World, base: Entity, rig: &VirtualCameraRig2D, s
         let params = SanitizedFollowParams2D::new(follow.offset, follow.dead_zone, follow.damping, follow.teleport_distance);
         params.anchor([f64::from(target_pose.affine.translation.x), f64::from(target_pose.affine.translation.y)])
     };
-    if follow.bounds_enabled && let Some(half) = (CameraFollowViewport2D { target_size: extent, ..Default::default() }).half_extents(&camera.follow_camera(), pose, false) {
-        center = FollowBounds2D::from_authored(follow.bounds_min, follow.bounds_max).0.clamp_center(center, half);
+    let authored_camera = camera.follow_camera();
+    if let Some(bounds) = follow.active_bounds(&authored_camera)
+        && let Some(half) = (CameraFollowViewport2D { target_size: extent, ..Default::default() }).half_extents(&authored_camera, pose, false)
+    {
+        center = bounds.clamp_center(center, half);
     }
     Ok(VirtualCameraSample2D { identity: (entity, id), priority: camera.priority, view: [center[0], center[1], f64::from(camera.orthographic_size)] })
 }
@@ -123,12 +126,12 @@ pub fn main_base(world: &World) -> Option<Entity> {
     let mut query = world.try_query::<(Entity, &Camera3D, &CameraStack2D)>()?;
     let targets = world.get_resource::<ScreenCameraTargets2D>();
     query.iter(world).filter_map(|(entity, camera, stack)| {
-        if world.get::<VirtualCamera2D>(entity).is_some() { return None; }
+        if world.get::<VirtualCamera2D>(entity).is_some() || world.get::<me_render::CameraTargetTexture>(entity).is_some() { return None; }
         let candidate = ScreenCameraCandidate2D {
             entity, camera: Some(camera), stack: Some(stack), stable_id: scene_record_id(world, entity),
             hierarchy_order: world.get::<HierarchyOrder>(entity).map_or(u32::MAX, |order| order.0),
             hierarchy_active: hierarchy_active(world, entity), transform: display_transform(world, entity),
-            target: targets.map_or(Default::default(), |targets| targets.target(entity)), follow: world.get::<CameraFollow2D>(entity),
+            target: targets.map_or(Default::default(), |targets| targets.target(entity)), follow: world.get::<CameraFollow2D>(entity), held_polygon_center: None,
         };
         candidate.admits_base().then_some((candidate.hierarchy_order, entity.to_bits(), entity))
     }).min().map(|(_, _, entity)| entity)

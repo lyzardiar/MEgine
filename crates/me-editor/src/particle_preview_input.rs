@@ -203,7 +203,7 @@ pub(crate) fn blocks_wheel(preview: &ParticlePreview, tree: Option<&UiTree>, [x,
 
 pub(crate) fn scroll(preview: &mut ParticlePreview, tree: Option<&UiTree>, point: [f32; 2], lines: f32) -> bool {
     if !blocks_wheel(preview, tree, point) { return false; }
-    if preview.is_3d() && preview.input.drag.is_none() && let Some(tree) = tree
+    if preview.input.drag.is_none() && let Some(tree) = tree
         && let Some(root) = crate::controls_ctx::find_named_rect(tree, ROOT)
         && let Some(content) = crate::controls_ctx::find_named_rect(tree, "ParticlePreview::Content")
     {

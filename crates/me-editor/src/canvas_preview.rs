@@ -164,8 +164,8 @@ impl CanvasPreview {
     }
 
     fn prepare_preview_particles(&mut self, app: &App, state: &EditorState, renderer: &mut SceneRenderer) -> ParticleDrawFrame2D {
-        let batches = crate::particle_preview::scene_batches(state, app, 0).map(|batch| (batch.order, batch.config, batch.quads));
-        ParticleDrawFrame2D::prepare_preview_emitters(batches, renderer, &mut self.assets, &state.project_root)
+        let batches = crate::particle_preview::scene_batches(state, app, 0).map(|batch| (batch.order, batch.config, batch.quads, batch.trails));
+        ParticleDrawFrame2D::prepare_preview_emitters_with_trails(batches, renderer, &mut self.assets, &state.project_root)
             .expect("Editor particle assets use the missing Sprite fallback")
     }
 
@@ -251,6 +251,7 @@ impl CanvasPreview {
         self.play_scene_revision = revision;
         self.refresh_assets_if_changed(state, renderer);
         renderer.sync_sprite_shape_assets(&mut app.world, &mut self.assets, &state.project_root);
+        crate::inspector_2d::inspector_sprite_shape_2d::sprites::sync(&mut app.world, renderer);
         CanvasInlineSpriteAssets::sync(&mut app.world, renderer, &mut self.assets, &state.project_root, Some(self.sprite_assets_epoch));
         me_ui_bridge::CanvasRawImageAssets::sync(&mut app.world, renderer, &state.project_root);
         CanvasMaskAssets::sync(&mut app.world, renderer, &mut self.assets, &state.project_root);

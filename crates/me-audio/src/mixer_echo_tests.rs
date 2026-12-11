@@ -15,7 +15,7 @@ fn group(asset: &mut AudioMixerAsset, id: MixerGroupId) -> &mut MixerGroupDef {
 fn graph(id: MixerGroupId, echo: Option<MixerEchoDef>) -> AudioMixerAsset {
     let mut asset = AudioMixerAsset::builtin_default();
     for (id, name) in [(A, "A"), (B, "B")] {
-        asset.groups.push(MixerGroupDef { id, name: name.into(), output: Some(MixerGroupId::SFX), volume: 1.0, muted: false, reverb: None, low_pass: None, echo: None });
+        asset.groups.push(MixerGroupDef { id, name: name.into(), output: Some(MixerGroupId::SFX), volume: 1.0, muted: false, reverb: None, low_pass: None, echo: None, compressor: None });
     }
     group(&mut asset, id).echo = echo;
     asset.snapshots.push(MixerSnapshotDef { id: ALT, name: "Alt".into(), overrides: Default::default() });

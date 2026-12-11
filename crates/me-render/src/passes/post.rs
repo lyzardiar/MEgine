@@ -2,9 +2,10 @@ use super::*;
 
 fn fullscreen(
     ctx: &mut PassContext<'_, '_>, label: &'static str, target_name: &'static str,
-    view: &wgpu::TextureView, pipeline: &DebugPipeline, bind_group: &wgpu::BindGroup,
+    target_id: GraphResourceId, link_external: bool, pipeline: &DebugPipeline, bind_group: &wgpu::BindGroup,
     load: wgpu::LoadOp<wgpu::Color>, bindings: &'static [&'static str],
 ) {
+    let view = ctx.view(target_id).expect("fullscreen output view");
     let desc = wgpu::RenderPassDescriptor {
         label: Some(label),
         color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -13,7 +14,12 @@ fn fullscreen(
         })],
         ..Default::default()
     };
-    let info = ctx.data.is_some().then(|| DebugPass::from_descriptor(&desc, Some(ctx.node), target_name, "", None));
+    let info = ctx.data.is_some().then(|| {
+        let mut info = DebugPass::from_descriptor(&desc, Some(ctx.node), target_name, "", None);
+        info.color_graph_id = Some(target_id);
+        info.color_link_external = link_external;
+        info
+    });
     let mut pass = begin_pass(ctx.encoder, ctx.data, desc, info.as_ref());
     pass.set_pipeline(&pipeline.raw);
     pass.set_bind_group(0, bind_group, &[]);
@@ -35,7 +41,6 @@ impl RenderNode<Option<&mut dyn FrameDebug3d>> for SsaoPassNode {
 
     fn execute(&self, ctx: &mut PassContext<'_, '_>) {
         let depth_view = ctx.view(self.depth_id).expect("depth view");
-        let out_view = ctx.view(self.ssao_raw_id).expect("ssao raw view");
         let bg = ctx.gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("me-render-ssao-bg"),
             layout: &self.pipelines.ssao_bgl,
@@ -45,7 +50,7 @@ impl RenderNode<Option<&mut dyn FrameDebug3d>> for SsaoPassNode {
                 wgpu::BindGroupEntry { binding: 2, resource: self.pipelines.globals_buf.as_entire_binding() },
             ],
         });
-        fullscreen(ctx, "ssao_half_pass", "ssao_raw", out_view, &self.pipelines.ssao_pipeline, &bg, wgpu::LoadOp::Clear(wgpu::Color::WHITE), &["main_depth", "point sampler", "frame globals"]);
+        fullscreen(ctx, "ssao_half_pass", "ssao_raw", self.ssao_raw_id, false, &self.pipelines.ssao_pipeline, &bg, wgpu::LoadOp::Clear(wgpu::Color::WHITE), &["main_depth", "point sampler", "frame globals"]);
     }
 }
 
@@ -62,7 +67,6 @@ impl RenderNode<Option<&mut dyn FrameDebug3d>> for SsaoBlurPassNode {
 
     fn execute(&self, ctx: &mut PassContext<'_, '_>) {
         let src_view = ctx.view(self.ssao_raw_id).expect("ssao raw view");
-        let out_view = ctx.view(self.ssao_id).expect("ssao blur view");
         let bg = ctx.gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("me-render-ssao-blur-bg"),
             layout: &self.pipelines.post_tex_bgl,
@@ -72,7 +76,7 @@ impl RenderNode<Option<&mut dyn FrameDebug3d>> for SsaoBlurPassNode {
                 wgpu::BindGroupEntry { binding: 2, resource: self.pipelines.globals_buf.as_entire_binding() },
             ],
         });
-        fullscreen(ctx, "ssao_blur_pass", "ssao_blurred", out_view, &self.pipelines.ssao_blur_pipeline, &bg, wgpu::LoadOp::Clear(wgpu::Color::WHITE), &["ssao_raw", "linear sampler", "frame globals"]);
+        fullscreen(ctx, "ssao_blur_pass", "ssao_blurred", self.ssao_id, false, &self.pipelines.ssao_blur_pipeline, &bg, wgpu::LoadOp::Clear(wgpu::Color::WHITE), &["ssao_raw", "linear sampler", "frame globals"]);
     }
 }
 
@@ -93,7 +97,7 @@ impl RenderNode<Option<&mut dyn FrameDebug3d>> for BloomPyramidPassNode {
         let hdr_view = ctx.view(self.hdr_id).expect("hdr view");
         let mip0_view = ctx.view(self.bloom_out_id).expect("bloom out view");
 
-        let run_step = |ctx: &mut PassContext<'_, '_>, pipeline, src, dst, load, label, target_name, bindings| {
+        let run_step = |ctx: &mut PassContext<'_, '_>, pipeline, src, dst_id, load, label, target_name, bindings| {
             let bg = ctx.gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some(label),
                 layout: &self.pipelines.post_tex_bgl,
@@ -103,17 +107,18 @@ impl RenderNode<Option<&mut dyn FrameDebug3d>> for BloomPyramidPassNode {
                     wgpu::BindGroupEntry { binding: 2, resource: self.pipelines.globals_buf.as_entire_binding() },
                 ],
             });
-            fullscreen(ctx, label, target_name, dst, pipeline, &bg, load, bindings);
+            fullscreen(ctx, label, target_name, dst_id, false, pipeline, &bg, load, bindings);
         };
 
         let clear = wgpu::LoadOp::Clear(wgpu::Color::BLACK);
-        run_step(ctx, &self.pipelines.bloom_prefilter_pipeline, hdr_view, mip0_view, clear, "bloom_prefilter", "bloom_mip0",
+        run_step(ctx, &self.pipelines.bloom_prefilter_pipeline, hdr_view, self.bloom_out_id, clear, "bloom_prefilter", "bloom_mip0",
             &["hdr_color", "linear sampler", "frame globals"]);
         if ctx.is_stopped() {
             return;
         }
         let [mip1, mip2, mip3, mip4] = self.mip_ids.map(|id| ctx.view(id).expect("bloom mip view"));
         let mips = [mip0_view, mip1, mip2, mip3, mip4];
+        let mip_ids = [self.bloom_out_id, self.mip_ids[0], self.mip_ids[1], self.mip_ids[2], self.mip_ids[3]];
         let steps = [
             (0, 1, "bloom_down1", false),
             (1, 2, "bloom_down2", false),
@@ -135,7 +140,7 @@ impl RenderNode<Option<&mut dyn FrameDebug3d>> for BloomPyramidPassNode {
         for (src, dst, label, upsample) in steps {
             let (pipeline, load) = if upsample { (&self.pipelines.bloom_up_pipeline, wgpu::LoadOp::Load) }
                 else { (&self.pipelines.bloom_down_pipeline, clear) };
-            run_step(ctx, pipeline, mips[src], mips[dst], load, label, MIP_NAMES[dst], MIP_BINDINGS[src]);
+            run_step(ctx, pipeline, mips[src], mip_ids[dst], load, label, MIP_NAMES[dst], MIP_BINDINGS[src]);
             if ctx.is_stopped() {
                 break;
             }
@@ -161,7 +166,6 @@ impl RenderNode<Option<&mut dyn FrameDebug3d>> for ToneMapPassNode {
         let hdr_view = ctx.view(self.hdr_id).expect("hdr view");
         let bloom_view = ctx.view(self.bloom_id).expect("bloom view");
         let ssao_view = ctx.view(self.ssao_id).expect("ssao view");
-        let out_view = ctx.view(self.out_id).expect("out view");
         let bg = ctx.gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("me-render-tm-bg"),
             layout: &self.pipelines.tonemap_bgl,
@@ -175,7 +179,7 @@ impl RenderNode<Option<&mut dyn FrameDebug3d>> for ToneMapPassNode {
                 wgpu::BindGroupEntry { binding: 6, resource: wgpu::BindingResource::TextureView(ssao_view) },
             ],
         });
-        fullscreen(ctx, "tonemap_agx_pass", "tonemapped_color", out_view, &self.pipelines.tonemap_pipeline, &bg, wgpu::LoadOp::Clear(wgpu::Color::BLACK), &["hdr_color", "linear sampler", "frame globals", "environment HDR", "environment sampler", "bloom_mip0", "ssao_blurred"]);
+        fullscreen(ctx, "tonemap_agx_pass", "tonemapped_color", self.out_id, false, &self.pipelines.tonemap_pipeline, &bg, wgpu::LoadOp::Clear(wgpu::Color::BLACK), &["hdr_color", "linear sampler", "frame globals", "environment HDR", "environment sampler", "bloom_mip0", "ssao_blurred"]);
     }
 }
 
@@ -193,7 +197,6 @@ impl RenderNode<Option<&mut dyn FrameDebug3d>> for PostResolvePassNode {
 
     fn execute(&self, ctx: &mut PassContext<'_, '_>) {
         let ldr_view = ctx.view(self.ldr_id).expect("ldr view");
-        let out_view = ctx.view(self.out_id).expect("out view");
         let bg = ctx.gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("me-render-resolve-bg"),
             layout: &self.pipelines.post_tex_bgl,
@@ -206,6 +209,6 @@ impl RenderNode<Option<&mut dyn FrameDebug3d>> for PostResolvePassNode {
         let pipeline = if self.output_format == wgpu::TextureFormat::Rgba8UnormSrgb {
             self.pipelines.resolve_capture_pipeline.as_ref().unwrap_or(&self.pipelines.resolve_pipeline)
         } else { &self.pipelines.resolve_pipeline };
-        fullscreen(ctx, "resolve_cas_fxaa_pass", "viewport_color", out_view, pipeline, &bg, wgpu::LoadOp::Clear(wgpu::Color::BLACK), &["tonemapped_color", "linear sampler", "frame globals"]);
+        fullscreen(ctx, "resolve_cas_fxaa_pass", "viewport_color", self.out_id, true, pipeline, &bg, wgpu::LoadOp::Clear(wgpu::Color::BLACK), &["tonemapped_color", "linear sampler", "frame globals"]);
     }
 }

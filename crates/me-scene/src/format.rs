@@ -21,7 +21,7 @@ use me_base::Vec3;
 use me_ecs::{LocalTransform, ParentEntity, SiblingIndex, SiblingOrdinal, sibling_sort_key};
 pub use me_ecs::SceneActive;
 pub use me_physics::SceneLayer;
-use me_physics::{AreaDirectionalForce2D, Collider2D, Collider3D, CompositeCollider2D, CompositeMember2D, ConstantForce2D, PhysicsSettings2D, PhysicsSettings3D, PhysicsWorld2D, PhysicsWorld3D, RigidBody2D, RigidBody3D, SerializedTilemapCollider2D, SurfaceEffector2D, reset_physics_2d, reset_physics_3d, set_physics_settings_2d, set_physics_settings_3d};
+use me_physics::{AreaDirectionalForce2D, BuoyancyEffector2D, Collider2D, Collider3D, CompositeCollider2D, CompositeMember2D, ConstantForce2D, PhysicsSettings2D, PhysicsSettings3D, PhysicsWorld2D, PhysicsWorld3D, RigidBody2D, RigidBody3D, SerializedTilemapCollider2D, SurfaceEffector2D, reset_physics_2d, reset_physics_3d, set_physics_settings_2d, set_physics_settings_3d};
 use me_render::{Camera3D, DirectionalLight, LineRenderer2D, MeshRenderer, PointLight, SpriteRenderer};
 use me_render::sprite_skin::{SharedSpriteSkeleton2D, SpriteSkin2D};
 use me_script::model::{ScriptComponents, ScriptSlot};
@@ -33,6 +33,8 @@ use std::collections::HashMap;
 use std::path::Path;
 
 mod binary;
+#[cfg(test)]
+mod buoyancy_effector_archive_tests;
 pub use crate::audio::{SerializedAudioListener, SerializedAudioSource};
 #[cfg(test)]
 mod audio_tests;
@@ -186,7 +188,7 @@ pub type SerializedUiButton = UiButton;
 pub type SerializedRectMask2D = RectMask2D;
 pub type SerializedUiMask = UiMask;
 
-pub const SCENE_SCHEMA_VERSION: u32 = 74;
+pub const SCENE_SCHEMA_VERSION: u32 = 79;
 
 #[derive(Component, Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct SceneName(pub String);
@@ -485,6 +487,10 @@ pub struct EntityRecord {
     pub constant_force_2d: Option<ConstantForce2D>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub relative_joint_2d: Option<SerializedRelativeJoint2D>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub buoyancy_effector_2d: Option<BuoyancyEffector2D>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub navmesh_link_3d: Option<crate::NavMeshLink3D>,
 }
 
 #[derive(
@@ -575,9 +581,10 @@ pub fn capture_scene_snapshot(world: &mut World, name: impl Into<String>) -> Sce
     let mut snapshot = capture_scene(world, name.into(), |_, entity| entity.to_bits());
     let has_id_bindings = snapshot.entities.iter().any(|record| record.prefab_link.is_some() || record.audio_source.is_some() || record.audio_listener.is_some() || joints_3d::has_joint(record) || record.fixed_joint_2d.is_some() || record.hinge_joint_2d.is_some() || record.relative_joint_2d.is_some() || record.sprite_skin_2d.is_some() || record.sprite_ik_2d.is_some() || record.camera_follow_2d.is_some() || record.camera_stack_2d.is_some() || record.virtual_camera_rig_2d.is_some()
         || record.particle_system_2d.as_ref().is_some_and(|particle| particle.trigger_only || !particle.sub_emitters.is_empty()));
-    let has_id_bindings = has_id_bindings || snapshot.entities.iter().any(|record| record.ui_event_trigger.is_some() || record.ui_virtual_list.is_some() || record.ui_scrollbar.is_some() || drag_drop::has_components(record) || record.lod_group.is_some() || record.composite_collider_2d.is_some() || record.composite_member_2d.is_some());
-    if has_id_bindings { assign_document_ids(world); }
-    if has_id_bindings || snapshot.physics_3d != PhysicsSettings3D::default()
+    let has_id_bindings = has_id_bindings || snapshot.entities.iter().any(|record| record.ui_event_trigger.is_some() || record.ui_virtual_list.is_some() || record.ui_scrollbar.is_some() || drag_drop::has_components(record) || record.lod_group.is_some() || record.composite_collider_2d.is_some() || record.composite_member_2d.is_some() || record.navmesh_link_3d.is_some());
+    let preserve_document_ids = has_id_bindings || snapshot.entities.iter().any(|record| record.buoyancy_effector_2d.is_some());
+    if preserve_document_ids { assign_document_ids(world); }
+    if preserve_document_ids || snapshot.physics_3d != PhysicsSettings3D::default()
         || snapshot.entities.iter().any(|record| record.rigid_body_3d.is_some() || record.collider_3d.is_some() || record.ui_mask.is_some()
             || record.sprite_mask_2d.is_some() || record.sprite.as_ref().is_some_and(|sprite| sprite.mask_interaction != me_render::SpriteMaskInteraction::None))
     {
@@ -654,7 +661,7 @@ fn snapshot_record(world: &World, row: <SceneRecordData as QueryData>::Item<'_, 
             record
         }),
         camera: cam.copied(),
-        camera_follow_2d: world.get::<me_render::CameraFollow2D>(e).map(|follow| camera_follow::capture(*follow, target_id)),
+        camera_follow_2d: world.get::<me_render::CameraFollow2D>(e).cloned().map(|follow| camera_follow::capture(follow, target_id)),
         audio_source: world.get::<me_audio::AudioSource>(e).map(Into::into),
         audio_listener: world.get::<me_audio::AudioListener>(e).copied().map(Into::into),
         dir_light: dlight.map(|l| SerializedDirLight {
@@ -696,9 +703,11 @@ fn snapshot_record(world: &World, row: <SceneRecordData as QueryData>::Item<'_, 
         ui_virtual_list: virtual_list::capture(world, e, control_binding),
         ui_event_trigger: world.get::<crate::UiEventTrigger>(e).cloned().map(|trigger| trigger.map_targets(control_binding)),
         navmesh_surface_3d: world.get::<crate::NavMeshSurface3D>(e).cloned(),
+        navmesh_link_3d: world.get::<crate::NavMeshLink3D>(e).copied(),
         nav_agent_3d: world.get::<crate::NavAgent3D>(e).copied(),
         surface_effector_2d: world.get::<SurfaceEffector2D>(e).map(|value| value.normalized()),
         constant_force_2d: world.get::<ConstantForce2D>(e).map(|value| value.normalized()),
+        buoyancy_effector_2d: world.get::<BuoyancyEffector2D>(e).map(|value| value.normalized()),
         ui_scroll_rect: scroll.copied().map(|scroll| scroll.map_bindings(control_binding)),
         ui_scrollbar: world.get::<crate::UiScrollbar>(e).copied().map(|bar| bar.map_bindings(control_binding)),
         ui_input_field: input.cloned().map(|input| input.map_bindings(control_binding)),
@@ -853,7 +862,7 @@ pub fn instantiate_prefab_with_map(world: &mut World, prefab: &PrefabAsset, root
         }
     };
     let particle_bindings = prefab.entities.iter().any(crate::particle_references::has_slots);
-    if particle_bindings || prefab.entities.iter().any(|record| record.camera_follow_2d.is_some() || record.camera_stack_2d.is_some() || record.virtual_camera_rig_2d.is_some() || record.ui_scrollbar.is_some() || drag_drop::has_components(record) || record.lod_group.is_some() || record.composite_member_2d.is_some()) { assign_document_ids(world); }
+    if particle_bindings || prefab.entities.iter().any(|record| record.camera_follow_2d.is_some() || record.camera_stack_2d.is_some() || record.virtual_camera_rig_2d.is_some() || record.ui_scrollbar.is_some() || drag_drop::has_components(record) || record.lod_group.is_some() || record.composite_member_2d.is_some() || record.navmesh_link_3d.is_some()) { assign_document_ids(world); }
     if particle_bindings {
         let ids = map.iter().map(|(&source, &entity)| (source, record_id(world, entity))).collect();
         crate::particle_references::remap_live(world, map.values().copied(), &ids);

@@ -25,7 +25,7 @@ Usage: me-player [--project DIR] [--scene PATH] [--width PIXELS] [--height PIXEL
                  [--canvas-event-trigger-report JSONL]
                  [--physics-2d-joints-state JSON]
                  [--sprite-skin-report JSON]
-                 [--platformer-state-report JSON] [--camera-follow-report JSON [--camera-follow-lifecycle-check]]
+                 [--platformer-state-report JSON] [--camera-follow-report JSON [--camera-follow-lifecycle-check | --camera-polygon-replay RON]]
                  [--audio-report JSON]
                  [--warmup-frames N --bench-frames N]
        me-player --project DIR [--scene PATH] --headless-audio-capture WAV [--frames N]
@@ -42,6 +42,7 @@ Usage: me-player [--project DIR] [--scene PATH] [--width PIXELS] [--height PIXEL
        me-player --nographics --verify-edge-collider-2d DIR [--edge-collider-case EC-01] [--edge-collider-fixtures DIR] [--edge-collider-authored-scene SAVED.mscene.ron]
        me-player --nographics --verify-physics-2d-area-force DIR [--area-force-project DIR]
        me-player --nographics --verify-surface-effector-2d JSON --surface-effector-project COOKED_DIR
+       me-player --nographics --verify-buoyancy-effector-2d JSON --buoyancy-effector-project COOKED_DIR
        me-player --nographics --verify-physics-2d-box-cast DIR [--box-cast-project DIR]
        me-player --nographics --verify-physics-2d-capsule-overlap DIR --capsule-overlap-project COOKED_DIR
        me-player --nographics --verify-physics-2d-capsule-cast DIR --capsule-cast-project COOKED_DIR
@@ -106,6 +107,7 @@ pub struct Options {
     pub nav_state_report: Option<PathBuf>,
     pub nav_query_plan: Option<PathBuf>,
     pub camera_follow_report: Option<PathBuf>,
+    pub camera_polygon_replay: Option<PathBuf>,
     pub particle_2d_collision_report: Option<PathBuf>,
     pub particle_2d_prewarm_report: Option<PathBuf>,
     pub particles_3d_report: Option<PathBuf>,
@@ -174,6 +176,7 @@ impl Options {
             nav_state_report: None,
             nav_query_plan: None,
             camera_follow_report: None,
+            camera_polygon_replay: None,
             particle_2d_collision_report: None,
             particle_2d_prewarm_report: None,
             particles_3d_report: None,
@@ -274,6 +277,7 @@ impl Options {
                 }
                 STEP_BUDGET | SESSION_CAPACITY | COLLISION_QUERY_BUDGET => options.particle_2d_budgets.set(flag, unsigned_integer(value()?, flag)?)?,
                 "--camera-follow-report" => options.camera_follow_report = Some(value()?.into()),
+                "--camera-polygon-replay" => options.camera_polygon_replay = Some(value()?.into()),
                 "--rigidbody-2d-interpolation-report" => {
                     let dir = value()?;
                     if dir.is_empty() { return Err(format!("{flag} requires an output directory")); }
@@ -560,6 +564,10 @@ impl Options {
         }
         if options.camera_follow_lifecycle_check && (options.camera_follow_report.is_none() || options.event_script.is_some() || !options.clicks.is_empty()) {
             return Err("--camera-follow-lifecycle-check requires --camera-follow-report with fixed steps and no input replay".into());
+        }
+        if let Some(plan) = &options.camera_polygon_replay {
+            crate::camera_follow_report::validate_polygon_replay(&options, plan, frames)?;
+            frames = Some(0);
         }
         if let Some((case, report)) = &options.physics_3d_joints_replay {
             if options.scene.is_none() { return Err("--physics-3d-joints-replay requires an explicit --scene".into()); }

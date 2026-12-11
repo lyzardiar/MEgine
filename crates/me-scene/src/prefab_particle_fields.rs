@@ -17,10 +17,14 @@ pub enum PrefabParticleField {
     Noise,
     #[serde(rename = "particle_system_2d.prewarm")]
     Prewarm,
+    #[serde(rename = "particle_system_2d.trails")]
+    Trails,
+    #[serde(rename = "particle_system_2d.limit_velocity")]
+    LimitVelocity,
 }
 
 impl PrefabParticleField {
-    pub const ALL: [Self; 4] = [Self::Sprite, Self::Flipbook, Self::Noise, Self::Prewarm];
+    pub const ALL: [Self; 6] = [Self::Sprite, Self::Flipbook, Self::Noise, Self::Prewarm, Self::Trails, Self::LimitVelocity];
 
     pub const fn key(self) -> &'static str {
         match self {
@@ -28,6 +32,8 @@ impl PrefabParticleField {
             Self::Flipbook => "particle_system_2d.flipbook",
             Self::Noise => "particle_system_2d.noise",
             Self::Prewarm => "particle_system_2d.prewarm",
+            Self::Trails => "particle_system_2d.trails",
+            Self::LimitVelocity => "particle_system_2d.limit_velocity",
         }
     }
 
@@ -36,6 +42,8 @@ impl PrefabParticleField {
             Self::Sprite => sprite_eq((a.sprite_guid, &a.sprite_path, a.sprite_slice_id), (b.sprite_guid, &b.sprite_path, b.sprite_slice_id)),
             Self::Noise => a.noise == b.noise,
             Self::Prewarm => a.prewarm == b.prewarm,
+            Self::Trails => a.trails == b.trails,
+            Self::LimitVelocity => a.limit_velocity == b.limit_velocity,
             Self::Flipbook => {
                 let (a, b) = (&a.flipbook, &b.flipbook);
                 a.enabled == b.enabled && a.mode == b.mode && a.start_phase == b.start_phase && a.wrap == b.wrap
@@ -56,6 +64,8 @@ impl PrefabParticleField {
             Self::Flipbook => to.flipbook.clone_from(&from.flipbook),
             Self::Noise => to.noise = from.noise,
             Self::Prewarm => to.prewarm = from.prewarm,
+            Self::Trails => to.trails.clone_from(&from.trails),
+            Self::LimitVelocity => to.limit_velocity = from.limit_velocity,
         }
     }
 }

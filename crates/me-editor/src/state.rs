@@ -67,6 +67,7 @@ pub(crate) mod audio;
 pub(crate) mod input_actions_editor;
 
 pub struct EditorState {
+    pub(crate) external_projects: crate::external_project_ui::State,
     pub(crate) input_actions: input_actions_editor::EditorInputActions,
     pub(crate) audio: audio::input::AudioEditorState,
     pub(crate) mixer: crate::audio_mixer_actions::MixerEditor,
@@ -358,6 +359,7 @@ impl EditorState {
             None => (DockWorkspace::default_editor_layout(), EditorLayout::Default),
         };
         let mut s = Self {
+            external_projects: Default::default(),
             font_import: Default::default(), font_settings: Default::default(),
             font_watcher: Default::default(), font_ui: Default::default(), localization_authoring: Default::default(),
             dock,

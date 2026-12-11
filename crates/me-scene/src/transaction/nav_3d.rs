@@ -1,5 +1,5 @@
 use super::{InverseOp, TxError, entity_from_bits};
-use crate::{NavAgent3D, NavAgentRuntime3D, NavMeshSurface3D};
+use crate::{NavAgent3D, NavAgentRuntime3D, NavMeshLink3D, NavMeshSurface3D, record_keys::{assign_document_ids, scene_record_id}};
 use me_ecs::{Entity, World};
 
 pub(super) fn apply_surface(world: &mut World, bits: u64, surface: &Option<NavMeshSurface3D>) -> Result<InverseOp, TxError> {
@@ -10,6 +10,32 @@ pub(super) fn apply_surface(world: &mut World, bits: u64, surface: &Option<NavMe
     let previous = previous.cloned();
     restore_surface(world, entity, surface.clone());
     Ok(InverseOp::RestoreNavMeshSurface3D(entity, previous))
+}
+
+pub(super) fn apply_link(world: &mut World, bits: u64, link: Option<NavMeshLink3D>) -> Result<InverseOp, TxError> {
+    let entity = entity_from_bits(bits)?;
+    if !crate::format::authored_scene_entity(world, entity) { return Err(TxError::UnknownEntity(bits)); }
+    let previous = world.get::<NavMeshLink3D>(entity).copied();
+    if previous == link || previous.map(crate::prefab_diff::nav_link_bits) == link.map(crate::prefab_diff::nav_link_bits) {
+        return Ok(InverseOp::Noop);
+    }
+    restore_link(world, entity, link);
+    Ok(InverseOp::RestoreNavMeshLink3D(entity, previous))
+}
+
+pub(super) fn assign_link_ids(world: &mut World, inverse_ops: &[InverseOp]) {
+    // A failed batch must roll back before the document allocator changes IDs.
+    if inverse_ops.iter().any(|op| matches!(op, InverseOp::RestoreNavMeshLink3D(entity, _)
+        if world.get::<NavMeshLink3D>(*entity).is_some() && scene_record_id(world, *entity).is_none()))
+    {
+        assign_document_ids(world);
+    }
+}
+
+pub(super) fn restore_link(world: &mut World, entity: Entity, link: Option<NavMeshLink3D>) {
+    if let Ok(mut owner) = world.get_entity_mut(entity) {
+        if let Some(link) = link { owner.insert(link); } else { owner.remove::<NavMeshLink3D>(); }
+    }
 }
 
 pub(super) fn apply_agent(world: &mut World, bits: u64, agent: Option<NavAgent3D>) -> Result<InverseOp, TxError> {

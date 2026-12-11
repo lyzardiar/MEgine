@@ -1,15 +1,19 @@
 //! Scene-only camera follow guides and one-transaction handle previews.
 
-use crate::{inspector_camera_follow_2d::{CENTER_LOCK, DEAD, actions, geometry::{self, Target, View}, input}, kit,
+use crate::{inspector_camera_follow_2d::{CENTER_LOCK, DEAD, actions, geometry::{self, Target, View}, input, polygon}, kit,
     rect_tool::{screen_at, world_at}, rect_tool_layout::named_stroke_segment, state::EditorState, theme_ext::pk};
 use me_app::{App, Time};
-use me_base::Vec2;
+use me_base::{Vec2, camera_polygon_2d::{ConvexPolygon2D, PolygonError}};
 use me_ecs::Entity;
-use me_render::CameraFollow2D;
+use me_render::{CameraFollow2D, CameraFollowBoundsShape};
 use me_ui::{Align, FontKind, UiNodeId, UiRect, UiStyle, UiTree, WidgetKind};
 use std::{cell::RefCell, collections::VecDeque};
 
-const STROKE: &str = "scene_view::cam_follow_stroke";
+pub(crate) const STROKE: &str = "scene_view::cam_follow_stroke";
+pub(crate) const POLYGON_BOUNDS_STROKE: &str = "scene_view::cam_follow_stroke::polygon_bounds";
+pub(crate) const POLYGON_VIEW_STROKE: &str = "scene_view::cam_follow_stroke::polygon_view";
+pub(crate) const POLYGON_DRAFT_STROKE: &str = "scene_view::cam_follow_stroke::polygon_draft";
+pub(crate) const POLYGON_PREVIEW_STROKE: &str = "scene_view::cam_follow_stroke::polygon_preview";
 const CORNERS: [[i8; 2]; 4] = [[-1, -1], [1, -1], [1, 1], [-1, 1]];
 const EDGES: [[i8; 2]; 4] = [[-1, 0], [1, 0], [0, -1], [0, 1]];
 
@@ -40,7 +44,7 @@ struct Drag {
 }
 
 pub(crate) fn preview(state: &EditorState, camera: Entity) -> Option<CameraFollow2D> {
-    state.camera_follow_gizmo.drag.as_ref().filter(|drag| drag.camera == camera).map(|drag| drag.after)
+    state.camera_follow_gizmo.drag.as_ref().filter(|drag| drag.camera == camera).map(|drag| drag.after.clone())
         .or_else(|| input::preview(state, camera))
 }
 
@@ -48,7 +52,7 @@ fn chosen(state: &EditorState, app: &App) -> Option<(Entity, CameraFollow2D)> {
     if !state.scene_is_2d || !state.show_gizmos || state.tile_brush.mode().is_some() || state.tools.frame_dbg.frozen(0) { return None; }
     for camera in [state.selected, state.camera_follow.pinned].into_iter().flatten() {
         if state.hidden_entities.contains(&camera.to_bits()) { continue; }
-        if let Some(value) = preview(state, camera).or_else(|| app.world.get::<CameraFollow2D>(camera).copied()) {
+        if let Some(value) = preview(state, camera).or_else(|| app.world.get::<CameraFollow2D>(camera).cloned()) {
             return Some((camera, value));
         }
     }
@@ -65,7 +69,7 @@ fn corner(lo: Vec2, hi: Vec2, axes: [i8; 2]) -> Vec2 {
     Vec2::from_array([0, 1].map(|i| match axes[i] { -1 => lo[i], 1 => hi[i], _ => (lo[i] + hi[i]) * 0.5 }))
 }
 
-fn handles(state: &EditorState, viewport: UiRect, view: View, follow: CameraFollow2D, target: Target) -> Vec<Point> {
+fn handles(state: &EditorState, viewport: UiRect, view: View, follow: &CameraFollow2D, target: Target) -> Vec<Point> {
     let mut handles = Vec::with_capacity(17);
     if let Target::Live(_, _, point, _) = target {
         handles.push(Point { handle: Handle::Offset, screen: project(state, viewport, point + geometry::finite(follow.offset, 0.0)), size: 10.0 });
@@ -83,7 +87,7 @@ fn handles(state: &EditorState, viewport: UiRect, view: View, follow: CameraFoll
         if dimensions[i] < 8.0 { screen[i] = center[i] + if i == 0 { 12.0 } else { -12.0 } * f32::from(axes[i]); }
         Point { handle: Handle::DeadZone(axes), screen, size: 7.0 }
     }));
-    if follow.bounds_enabled {
+    if follow.bounds_enabled && follow.bounds_shape == me_render::CameraFollowBoundsShape::Rectangle {
         let [min, max] = geometry::bounds(follow);
         handles.extend(CORNERS.map(|axes| Point { handle: Handle::Bounds(axes), screen: project(state, viewport, corner(min, max, axes)), size: 8.0 }));
         handles.extend(EDGES.map(|axes| Point { handle: Handle::Bounds(axes), screen: project(state, viewport, corner(min, max, axes)), size: 7.0 }));
@@ -105,9 +109,9 @@ pub(crate) fn press(state: &mut EditorState, app: &App, cursor: [f32; 2], viewpo
     if !editable(state, camera, active) { return false; }
     let Some(view) = geometry::framing(app, camera) else { return false; };
     let target = geometry::target(app, camera, before.target);
-    let Some(handle) = hit(&handles(state, viewport, view, before, target), Vec2::from_array(cursor)) else { return false; };
+    let Some(handle) = hit(&handles(state, viewport, view, &before, target), Vec2::from_array(cursor)) else { return false; };
     let start = world_at(state, cursor, viewport).truncate();
-    state.camera_follow_gizmo.drag = Some(Drag { camera, handle, before, after: before, viewport, start, axis_lock: None });
+    state.camera_follow_gizmo.drag = Some(Drag { camera, handle, after: before.clone(), before, viewport, start, axis_lock: None });
     true
 }
 
@@ -120,14 +124,14 @@ pub(crate) fn motion(state: &mut EditorState, cursor: [f32; 2], shift: bool, alt
     if delta.is_finite() {
         let diagonal = match drag.handle { Handle::Offset => true, Handle::DeadZone([x, y]) | Handle::Bounds([x, y]) => x != 0 && y != 0 };
         drag.axis_lock = (shift && diagonal).then_some(usize::from(delta.y.abs() > delta.x.abs()));
-        drag.after = adjust(drag.before, drag.handle, delta, drag.axis_lock, alt);
+        drag.after = adjust(&drag.before, drag.handle, delta, drag.axis_lock, alt);
     }
     state.camera_follow_gizmo.drag = Some(drag);
     true
 }
 
-fn adjust(before: CameraFollow2D, handle: Handle, delta: Vec2, axis_lock: Option<usize>, alt: bool) -> CameraFollow2D {
-    let mut next = before;
+fn adjust(before: &CameraFollow2D, handle: Handle, delta: Vec2, axis_lock: Option<usize>, alt: bool) -> CameraFollow2D {
+    let mut next = before.clone();
     for axis in 0..2 {
         if axis_lock.is_some_and(|locked| locked != axis) || delta[axis] == 0.0 { continue; }
         match handle {
@@ -171,6 +175,11 @@ pub(crate) fn draw(tree: &mut UiTree, parent: UiNodeId, app: &App, state: &Edito
     let viewport = UiRect { x: 0.0, y: 0.0, width, height };
     let active = follow.enabled && host.active && EditorState::is_entity_active(app, entity);
     if !active && state.selected != Some(entity) { return; }
+    let draft = state.camera_follow.polygon.as_ref().filter(|draft| draft.camera == entity);
+    let mut guide = Guide { tree, parent, viewport, state, faded: !active };
+    if follow.bounds_shape == CameraFollowBoundsShape::ConvexPolygon || draft.is_some_and(|draft| draft.shape == CameraFollowBoundsShape::ConvexPolygon) {
+        guide.polygon(app, entity, &follow, draft);
+    }
     let Some(view) = geometry::framing(app, entity) else {
         if let Some(pose) = geometry::pose(&app.world, entity, 128) {
             let pixel = project(state, viewport, me_base::Vec3::from(pose.translation).truncate());
@@ -178,15 +187,16 @@ pub(crate) fn draw(tree: &mut UiTree, parent: UiNodeId, app: &App, state: &Edito
         }
         return;
     };
-    let mut guide = Guide { tree, parent, viewport, state, faded: !active };
     let center = guide.project(view.center);
-    if follow.bounds_enabled { guide.bounds(follow, view); }
+    if follow.bounds_enabled && follow.bounds_shape == me_render::CameraFollowBoundsShape::Rectangle { guide.bounds(&follow, view); }
     let continuous = [view.center - view.half, view.center + view.half];
     let mut view_color = pk::HI; view_color[3] = 0.92;
-    if let Some(frame) = geometry::pixel_frame(view, follow) {
-        guide.rect(continuous, [view_color[0], view_color[1], view_color[2], 0.45], 1.0, true);
-        guide.rect(frame, view_color, 1.5, false);
-    } else { guide.rect(continuous, view_color, 1.5, false); }
+    if !follow.bounds_enabled || follow.bounds_shape == CameraFollowBoundsShape::Rectangle {
+        if let Some(frame) = geometry::pixel_frame(view, &follow) {
+            guide.rect(continuous, [view_color[0], view_color[1], view_color[2], 0.45], 1.0, true);
+            guide.rect(frame, view_color, 1.5, false);
+        } else { guide.rect(continuous, view_color, 1.5, false); }
+    }
     let half = geometry::finite(follow.dead_zone, 0.0).max(Vec2::ZERO) * 0.5;
     guide.dead_zone(view.center, half);
     let target = geometry::target(app, entity, follow.target);
@@ -211,7 +221,7 @@ pub(crate) fn draw(tree: &mut UiTree, parent: UiNodeId, app: &App, state: &Edito
     }
     if state.is_playing { guide.trace(app, entity, view.center); }
     if editable(state, entity, active) {
-        let points = handles(state, viewport, view, follow, target);
+        let points = handles(state, viewport, view, &follow, target);
         let cursor = Vec2::from_array(state.camera_follow_gizmo.cursor) - Vec2::from_array(state.lighting_view_origin.get());
         let hovered = hit(&points, cursor);
         for point in points {
@@ -236,7 +246,7 @@ pub(crate) fn draw(tree: &mut UiTree, parent: UiNodeId, app: &App, state: &Edito
                 Handle::Offset => format!("Offset: ({:+.2}, {:+.2})", follow.offset[0], follow.offset[1]),
                 Handle::DeadZone(_) => format!("Dead Zone: {:.2} × {:.2}", follow.dead_zone[0], follow.dead_zone[1]),
                 Handle::Bounds(_) => {
-                    let [min, max] = geometry::bounds(follow);
+                    let [min, max] = geometry::bounds(&follow);
                     let lock = if (max - min).cmplt(view.half * 2.0).any() { " [Center Locked]" } else { "" };
                     format!("Bounds: [{:.2}, {:.2}]..[{:.2}, {:.2}]{lock}", min.x, min.y, max.x, max.y)
                 }
@@ -249,11 +259,98 @@ pub(crate) fn draw(tree: &mut UiTree, parent: UiNodeId, app: &App, state: &Edito
 struct Guide<'a> { tree: &'a mut UiTree, parent: UiNodeId, viewport: UiRect, state: &'a EditorState, faded: bool }
 
 impl Guide<'_> {
+    fn polygon(&mut self, app: &App, entity: Entity, follow: &CameraFollow2D, draft: Option<&polygon::Draft>) {
+        let present = polygon::presentation(app, entity);
+        let draft = draft.filter(|draft| draft.shape == CameraFollowBoundsShape::ConvexPolygon);
+        let committed = follow.bounds_enabled && follow.bounds_shape == CameraFollowBoundsShape::ConvexPolygon;
+        let view = committed.then(|| present.frame.and_then(polygon::corners)).flatten();
+        if committed {
+            let error = ConvexPolygon2D::new(&follow.bounds_vertices).err();
+            let mut color = pk::WARN;
+            if draft.is_some() { color[3] *= 0.45; }
+            self.contour(POLYGON_BOUNDS_STROKE, &follow.bounds_vertices, color, 2.0, false, error);
+            if let Some(corners) = view {
+                self.contour(POLYGON_VIEW_STROKE, &corners, pk::HI, 1.0, false, None);
+                let kind = if error.is_some() { "Held View" } else { "Resolved View" };
+                self.polygon_tag(Vec2::from_array(corners[3]), 0.0, kind, pk::HI);
+            }
+            let status = polygon::status_text(present).or_else(|| error.map(|error| (format!("InvalidPolygon · {error}"), pk::ERR)));
+            if let Some((text, color)) = status {
+                let origin = view.map(|points| points[3]).or_else(|| follow.bounds_vertices.iter().copied().find(|v| v.iter().all(|v| v.is_finite())));
+                if let Some(origin) = origin { self.polygon_tag(Vec2::from_array(origin), 20.0, &text, color); }
+            }
+        }
+        let Some(draft) = draft else { return; };
+        let points = draft.points(self.state);
+        let err = ConvexPolygon2D::new(&points).err();
+        let rows = err.map_or_else(Vec::new, |error| error.vertices(points.len()));
+        self.contour(POLYGON_DRAFT_STROKE, &points, pk::WARN, 2.0, true, err);
+        let origin = points.iter().copied().map(Vec2::from_array).find(|point| point.is_finite());
+        if let Some(origin) = origin {
+            let text = err.map_or_else(|| "Draft".into(), |err| format!("Draft · {err}"));
+            self.polygon_tag(origin, -20.0, &text, if err.is_some() { pk::ERR } else { pk::WARN });
+        }
+        if err.is_none() && let Some((corners, overflow)) = polygon::preview(draft, self.state, present) {
+            self.contour(POLYGON_PREVIEW_STROKE, &corners, pk::HI, 1.0, true, None);
+            let label = if overflow > 0.0 { format!("Preview · Max overflow {overflow:.6} u") } else { "Preview".into() };
+            self.polygon_tag(Vec2::from_array(corners[3]), 38.0, &label, if overflow > 0.0 { pk::WARN } else { pk::HI });
+        }
+        let handles = draft.scene && polygon::can_edit_scene(self.state, app, entity);
+        let mut labels = Vec::new();
+        for (i, edge, point) in polygon::handle_points(&points, handles) {
+            let screen = self.project(point);
+            let color = if !edge && rows.contains(&i) { pk::ERR } else if !edge && draft.selected == Some(i) { pk::PINK } else { pk::WARN };
+            if edge {
+                for axis in [Vec2::X, Vec2::Y] { self.line([screen - axis * 3.5, screen + axis * 3.5], color, 1.0, false); }
+            } else if handles || rows.contains(&i) {
+                self.square(screen, 8.0, color, "scene_view::cam_follow_polygon_vertex");
+                let priority = if draft.selected == Some(i) { 0 } else if rows.contains(&i) { 1 } else if i == 0 { 2 } else { 3 };
+                labels.push((priority, i, screen, color));
+            }
+        }
+        labels.sort_by_key(|(priority, i, ..)| (*priority, *i));
+        let mut placed = Vec::<Vec2>::new();
+        for (_, i, screen, color) in labels {
+            if placed.iter().any(|p| (screen.x - p.x).abs() < 33.0 && (screen.y - p.y).abs() < 18.0) { continue; }
+            placed.push(screen);
+            tag(self.tree, self.parent, self.viewport, screen + Vec2::new(7.0, -9.0), &format!("#{}", i + 1), color);
+        }
+    }
+
+    fn polygon_tag(&mut self, point: Vec2, offset: f32, text: &str, color: [f32; 4]) {
+        let p = self.project(point) + Vec2::new(8.0, offset);
+        if p.is_finite() { tag(self.tree, self.parent, self.viewport, p, text, color); }
+    }
+
+    fn contour(&mut self, name: &str, points: &[[f32; 2]], color: [f32; 4], width: f32, dashed: bool, error: Option<PolygonError>) {
+        let rows = error.map_or_else(Vec::new, |error| error.vertices(points.len()));
+        for (i, &point) in points.iter().enumerate() {
+            let next = (i + 1) % points.len();
+            let edge = [Vec2::from_array(point), Vec2::from_array(points[next])];
+            let error_edge = match error {
+                Some(PolygonError::ShortEdge(edge)) => i == edge,
+                Some(PolygonError::IntersectingEdges { first, second, .. }) => i == first || i == second,
+                Some(PolygonError::Collinear(vertex) | PolygonError::Backtracking(vertex) | PolygonError::Concave(vertex)) => i == vertex || next == vertex,
+                _ => false,
+            };
+            if edge.iter().all(|p| p.is_finite()) {
+                self.named_line(name, edge.map(|point| self.project(point)), if error_edge { pk::ERR } else { color }, width, dashed);
+            }
+            if !dashed && rows.contains(&i) && edge[0].is_finite() {
+                self.square(self.project(edge[0]), 8.0, pk::ERR, "scene_view::cam_follow_polygon_error_vertex");
+            }
+        }
+    }
+
     fn project(&self, point: Vec2) -> Vec2 { project(self.state, self.viewport, point) }
 
-    fn line(&mut self, points: [Vec2; 2], mut color: [f32; 4], thickness: f32, dashed: bool) {
+    fn line(&mut self, points: [Vec2; 2], color: [f32; 4], thickness: f32, dashed: bool) {
+        self.named_line(STROKE, points, color, thickness, dashed);
+    }
+
+    fn named_line(&mut self, name: &str, points: [Vec2; 2], mut color: [f32; 4], thickness: f32, dashed: bool) {
         if self.faded { color[3] *= 0.40; }
-        named_stroke_segment(self.tree, self.parent, self.viewport, points, color, thickness, dashed || self.faded, STROKE);
+        named_stroke_segment(self.tree, self.parent, self.viewport, points, color, thickness, dashed || self.faded, name);
     }
 
     fn world_line(&mut self, points: [Vec2; 2], color: [f32; 4], thickness: f32, dashed: bool) {
@@ -280,7 +377,7 @@ impl Guide<'_> {
         self.tree.add_child(self.parent, id);
     }
 
-    fn bounds(&mut self, follow: CameraFollow2D, view: View) {
+    fn bounds(&mut self, follow: &CameraFollow2D, view: View) {
         let [lo, hi] = geometry::bounds(follow);
         let [xmin, ymin] = (lo + view.half).into();
         let [xmax, ymax] = (hi - view.half).into();

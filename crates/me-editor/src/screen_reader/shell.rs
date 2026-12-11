@@ -2,6 +2,7 @@
 
 use accesskit::TreeUpdate;
 use me_ui::{UiNodeId, UiPainter, UiTree, WidgetKind};
+use crate::inspector_particle_2d::{focused_control, trails};
 use crate::state::{EditorState, FocusPanel};
 
 pub(crate) fn game_node(tree: &UiTree) -> Option<UiNodeId> {
@@ -13,6 +14,11 @@ pub(crate) fn game_node(tree: &UiTree) -> Option<UiNodeId> {
 
 pub(super) fn shell_update(tree: &UiTree, state: &EditorState) -> TreeUpdate {
     let focus = tree.iter().find_map(|(id, node)| matches!(node.kind, WidgetKind::TextInput { focused: true, .. }).then_some(id))
+        .or_else(|| {
+            let name = focused_control(state).filter(|name| state.focus_panel == FocusPanel::Inspector
+                && (matches!(*name, trails::FOLD | trails::ENABLED | trails::EDIT_GRADIENT) || name.starts_with("Particle2DField_trails.")))?;
+            tree.iter().find_map(|(id, node)| (node.name == name && matches!(node.kind, WidgetKind::Button { .. })).then_some(id))
+        })
         .or_else(|| panel_focus(tree, state.focus_panel));
     let mut update = UiPainter::build_accesskit_update(tree, focus);
     let scrollbar_check = tree.iter().find(|(_, node)| node.name == crate::inspector_standard_controls::scrollbar::CHECK);
@@ -21,6 +27,16 @@ pub(super) fn shell_update(tree: &UiTree, state: &EditorState) -> TreeUpdate {
         node.set_label("Interactable");
         node.set_toggled(if checkbox.children.is_empty() { accesskit::Toggled::False } else { accesskit::Toggled::True });
         if checkbox.style.hit_test_transparent { node.set_disabled(); }
+    }
+    for (id, control) in tree.iter().filter(|(_, node)| matches!(node.name.as_str(), trails::FOLD | trails::ENABLED)) {
+        let Some((_, node)) = update.nodes.iter_mut().find(|(node_id, _)| node_id.0 == id.to_raw_u64()) else { continue; };
+        if control.name == trails::FOLD {
+            node.set_expanded(trails::expanded(state));
+        } else {
+            node.set_role(accesskit::Role::CheckBox);
+            node.set_toggled(if control.children.is_empty() { accesskit::Toggled::False } else { accesskit::Toggled::True });
+            if !matches!(control.kind, WidgetKind::Button { .. }) { node.set_disabled(); }
+        }
     }
     update
 }

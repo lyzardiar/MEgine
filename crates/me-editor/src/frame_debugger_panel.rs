@@ -1,5 +1,6 @@
 use super::frame_debugger_graph_actions::{self as graph_actions, FrameDebuggerGraphUiState, RgFocus, RgView};
 use super::frame_debugger_actions::{Attachment, Channel, FrozenCapture, Menu, PREVIEW_VIEW_ID, Pass, PreviewOptions, RecaptureStep, Report, Stage, Status, Target, Timing};
+use super::frame_debugger_pixel_history::PixelHistoryUi;
 use crate::{kit, state::{EditorState, FocusedInput}, theme_ext::{hex, pk, with_alpha}};
 use me_app::App;
 use me_gpu::wgpu;
@@ -17,6 +18,8 @@ use event_list::{event_tree, pass_label};
 mod graph_panel;
 #[path = "frame_debugger_stencil.rs"]
 mod stencil;
+#[path = "frame_debugger_pixel_panel.rs"]
+mod pixel_panel;
 
 pub(crate) struct FrameDebuggerUiState {
     pub(crate) target: Target, pub(crate) status: Status, pub(crate) session: Option<Box<dyn FrozenCapture>>,
@@ -24,6 +27,7 @@ pub(crate) struct FrameDebuggerUiState {
     pub(crate) zoom_pixel: bool, pub(crate) pan: [f32; 2], pub(crate) stage: Stage, pub(crate) search: String,
     pub(crate) search_cursor: usize, pub(crate) collapsed: HashSet<usize>, pub(crate) collapsed_submits: HashSet<usize>,
     pub(crate) graph: FrameDebuggerGraphUiState,
+    pub(crate) pixel_history: PixelHistoryUi,
     pub(crate) details: bool, pub(crate) menu: Option<Menu>, pub(crate) target_size: [[u32; 2]; 2],
     pub(crate) left_width: Option<f32>, pub(crate) right_width: Option<f32>,
     pub(crate) tree_scroll: Cell<f32>, pub(crate) tree_max: Cell<f32>, pub(crate) reveal: Cell<bool>,
@@ -40,6 +44,7 @@ impl Default for FrameDebuggerUiState {
             options: PreviewOptions { depth_range: [0.0, 1.0], ..Default::default() },
             zoom_pixel: false, pan: [0.0; 2], stage: Stage::All, search: String::new(), search_cursor: 0,
             graph: FrameDebuggerGraphUiState::default(),
+            pixel_history: PixelHistoryUi::default(),
             collapsed: HashSet::new(), collapsed_submits: HashSet::new(), details: false, menu: None, target_size: [[0; 2]; 2],
             left_width: None, right_width: None, tree_scroll: Cell::new(0.0), tree_max: Cell::new(0.0), reveal: Cell::new(false),
             details_scroll: Cell::new(0.0), details_max: Cell::new(0.0), notice: None, error: None, auto_paused: false,
@@ -217,7 +222,11 @@ fn preview(tree: &mut UiTree, parent: UiNodeId, state: &EditorState, report: &Re
     let fd = &state.tools.frame_dbg;
     let pane = node(tree, parent, "FdPreviewPane", UiStyle { width: Some(w), height: Some(h), clip_children: true, gap: 0.0, ..Default::default() });
     if let Some(split) = mode { graph_panel::center_bar(tree, pane, state, w, split); }
-    let h = (h - if mode.is_some() { 26.0 } else { 0.0 }).max(0.0);
+    let tabs = bar(tree, pane, "FdPreviewPane::PixelTabs", 25.0, pk::TITLE_BOX);
+    button(tree, tabs, "Tab_FdImage", "Image", 58.0, active(!fd.pixel_history.page), state);
+    button(tree, tabs, "Tab_FdPixelHistory", "Pixel History", 94.0, active(fd.pixel_history.page), state);
+    let h = (h - 25.0 - if mode.is_some() { 26.0 } else { 0.0 }).max(0.0);
+    if fd.pixel_history.page { pixel_panel::build(tree, pane, state, w, h); return; }
     let directional = fd.attachment(Attachment::Basis0).is_some();
     if directional {
         let attachments = bar(tree, pane, "FdPreviewPane::LightmapAttachments", 28.0, pk::ZEBRA);
@@ -236,9 +245,9 @@ fn preview(tree: &mut UiTree, parent: UiNodeId, state: &EditorState, report: &Re
     }
     let depth = fd.options.attachment == Attachment::Depth;
     let stencil = fd.options.attachment == Attachment::Stencil;
-    let split_zoom = !directional && w < if stencil { 232.0 } else { 272.0 };
+    let split_zoom = !directional && w < if stencil { 312.0 } else { 352.0 };
     let zoom = if split_zoom { bar(tree, pane, "FdPreviewPane::Zoom", 28.0, pk::ZEBRA) } else { row };
-    let split_width = if depth { 602.0 } else { 556.0 };
+    let split_width = if depth { 682.0 } else { 636.0 };
     let split = stencil || w < split_width - if directional { 159.0 } else { 0.0 };
     let params = if split { bar(tree, pane, "FdPreviewPane::Parameters", 28.0, pk::ZEBRA) } else { row };
     if stencil { stencil::legend(tree, params); }
@@ -270,8 +279,19 @@ fn preview(tree: &mut UiTree, parent: UiNodeId, state: &EditorState, report: &Re
     }
     button(tree, zoom, "Btn_FdZoomFit", "Fit", 29.0, active(!fd.zoom_pixel), state);
     button(tree, zoom, "Btn_FdZoom1To1", "1:1", 29.0, active(fd.zoom_pixel), state);
+    pixel_panel::pick_button(tree, zoom, state);
     if !stencil { button(tree, zoom, "Btn_FdToggleCheckerBg", "Bg ▦", 36.0,
         if depth || fd.options.channel != Channel::Rgba { Button::Disabled } else { active(fd.options.checker) }, state); }
+    let feedback = if fd.pixel_history.picking {
+        Some(fd.pixel_geometry().map_or_else(|| "Updating preview…".into(), |geometry| {
+            fd.picked_preview_pixel(geometry).map_or_else(|| "Outside image".into(), |[x, y]| format!("Pixel ({x}, {y})"))
+        }))
+    } else { fd.pixel_readiness().err().map(str::to_owned) };
+    let has_readiness = !fd.pixel_history.picking && feedback.is_some();
+    if has_readiness && let Some(feedback) = &feedback {
+        let row = bar(tree, pane, "FdPreviewPane::PixelFeedback", 20.0, pk::ZEBRA);
+        caption(tree, row, "FdPixelReadiness", feedback, pk::WARN, None, FontKind::Sans);
+    }
     let [fw, fh] = report.target_size;
     let [lw, lh] = fd.live_size();
     let resized = lw > 0 && lh > 0 && [lw, lh] != [fw, fh] && (fd.graph.view != RgView::Split || mode.is_some());
@@ -281,11 +301,13 @@ fn preview(tree: &mut UiTree, parent: UiNodeId, state: &EditorState, report: &Re
         button(tree, resize, "Btn_FdResizeCapture", &format!("↻ Recapture {lw}×{lh}"), 145.0, Button::Normal, state);
     }
     let viewport = tree.spawn("FdAttachmentViewport", WidgetKind::ViewportSlot { view_id: PREVIEW_VIEW_ID, title: "Attachment Preview".into() },
-        UiStyle { width: Some(w), height: Some((h - 52.0 - 28.0 * [directional, split, split_zoom].into_iter().filter(|row| *row).count() as f32 - if resized { 24.0 } else { 0.0 }).max(0.0)),
+        UiStyle { width: Some(w), height: Some((h - 52.0 - 28.0 * [directional, split, split_zoom].into_iter().filter(|row| *row).count() as f32 - if resized { 24.0 } else { 0.0 } - if has_readiness { 20.0 } else { 0.0 }).max(0.0)),
             corner_radius: 0.0, fill_color: hex(0x0D1015), ..Default::default() });
     tree.add_child(pane, viewport);
     let footer = bar(tree, pane, "FdPreviewPane::Meta", 24.0, pk::ZEBRA);
-    if let Some(a) = fd.attachment(fd.options.attachment) {
+    if fd.pixel_history.picking && let Some(feedback) = &feedback {
+        caption(tree, footer, "FdPixelFeedback", feedback, pk::INFO, None, FontKind::Sans);
+    } else if let Some(a) = fd.attachment(fd.options.attachment) {
         caption(tree, footer, "FdPreviewPane::Meta::Label", &format!("Target: {} · {}×{} · {} · {}", a.name, a.size[0], a.size[1], a.format, a.color_note), pk::MUTED, None, FontKind::Sans);
     }
 }
@@ -295,6 +317,12 @@ fn details(tree: &mut UiTree, parent: UiNodeId, state: &EditorState, app: &App, 
     let Some((event, pass)) = fd.current() else { return };
     let pane = node(tree, parent, "FdStatePane", UiStyle { width: Some(w), height: Some(h), gap: 0.0, clip_children: true, ..Default::default() });
     let header = bar(tree, pane, "FdStatePane::Header", 28.0, pk::ZEBRA);
+    if let Some(no_event) = fd.pixel_history.reveal_pass.filter(|_| fd.pixel_history.reveal_event.is_none()).and_then(|index| fd.report()?.passes.get(index)) {
+        caption(tree, header, "FdStatePane::NoEvent", "No captured event", pk::INFO, None, FontKind::SansSemibold);
+        let row = bar(tree, pane, "FdStatePane::LocatedPass", 28.0, CARD);
+        caption(tree, row, "FdStatePane::LocatedPass::Name", &no_event.label, pk::TEXT, None, FontKind::Sans);
+        return;
+    }
     if fd.graph.focus == RgFocus::State { graph_panel::line(tree, header, "FdStatePane::Focus", [0.0, 0.0], [w, 1.0], pk::PINK); }
     caption(tree, header, "FdStatePane::Header::Label", &format!("Draw Call & Pipeline State (#{})", fd.selected), pk::HI, None, FontKind::SansSemibold);
     let view = node(tree, pane, "FdStateScroll", UiStyle { height: Some((h - 28.0).max(0.0)), clip_children: true, gap: 0.0, ..Default::default() });
@@ -453,12 +481,14 @@ pub(crate) fn attach_tooltip(tree: &mut UiTree, root: UiNodeId, state: &EditorSt
         "Tab_FdAttachColor0" if fd.attachment(Attachment::Color).is_none() => "Current pass writes Depth only".into(),
         "Tab_FdAttachDepth" if fd.attachment(Attachment::Depth).is_none() => "Current pass has no Depth attachment".into(),
         "Tab_FdAttachStencil" => if fd.attachment(Attachment::Stencil).is_some() { "Canvas mask depth (S)" } else { "Captured frame has no Canvas mask stencil" }.into(),
+        "Btn_FdPickPixel" if fd.pixel_readiness().err() == Some("Cannot identify the Color0 target") => "TargetIdentityUnavailable".into(),
         "Chip_FdStage3D" => "Shadow + PBR".into(),
         "Chip_FdStagePost" => "SSAO / Bloom / Tonemap / Resolve".into(),
         "Chip_FdStage2D" => "Sprite / PixelPerfect / Canvas".into(),
         _ => {
-            if !id.starts_with("FdPassRow_") && !id.starts_with("FdEventRow_") && !id.starts_with("FdSubmitRow_") { return false; }
-            let name = format!("{id}::Label");
+            let name = if id.starts_with("FdPixelHistoryRow_") { format!("{id}::Pass") }
+                else if id.starts_with("FdPassRow_") || id.starts_with("FdEventRow_") || id.starts_with("FdSubmitRow_") { format!("{id}::Label") }
+                else { return false; };
             let Some((text, rect)) = tree.iter().find_map(|(_, n)| {
                 if n.name != name { return None; }
                 match &n.kind { WidgetKind::Label { text, .. } => Some((text, n.computed_rect)), _ => None }
@@ -469,6 +499,16 @@ pub(crate) fn attach_tooltip(tree: &mut UiTree, root: UiNodeId, state: &EditorSt
     }};
     let Some(anchor) = crate::workspace::find_rect(tree, id) else { return false };
     let width = (kit::measure(&tip, 11.0, FontKind::Sans) + 22.0).min(w - 8.0).max(20.0);
+    if id.starts_with("FdPixelHistoryRow_") {
+        let lines: Vec<_> = pixel_panel::wrap(&tip, (width - 10.0).max(1.0)).collect();
+        let height = lines.len() as f32 * 18.0 + 8.0;
+        let x = anchor.x.clamp(4.0, (w - width - 4.0).max(4.0));
+        let y = if anchor.y + anchor.height + height + 3.0 < h { anchor.y + anchor.height + 3.0 } else { (anchor.y - height - 3.0).max(0.0) };
+        let tooltip = node(tree, root, "FdTooltip", UiStyle { absolute_pos: Some([x, y]), popup: true, hit_test_transparent: true, width: Some(width),
+            height: Some(height), padding: 4.0, gap: 0.0, corner_radius: 4.0, border_width: 1.0, border_color: pk::INPUT_BORDER, fill_color: CARD, ..Default::default() });
+        for (index, line) in lines.iter().enumerate() { caption(tree, tooltip, format!("FdTooltip::Line_{index}"), line, pk::HI, Some(width - 10.0), FontKind::Sans); }
+        return true;
+    }
     let x = anchor.x.clamp(4.0, (w - width - 4.0).max(4.0));
     let y = if anchor.y + anchor.height + 26.0 < h { anchor.y + anchor.height + 3.0 } else { (anchor.y - 25.0).max(0.0) };
     let tooltip = node(tree, root, "FdTooltip", UiStyle { absolute_pos: Some([x, y]), popup: true, width: Some(width), height: Some(22.0),

@@ -34,6 +34,7 @@ mod platformer_benchmark;
 mod platformer_capture;
 mod physics_joints_capture;
 mod area_force_2d_replay;
+mod buoyancy_effector_2d_replay;
 mod relative_joint_2d_replay;
 mod surface_effector_2d_replay;
 mod constant_force_2d_replay;
@@ -47,6 +48,7 @@ mod physics_2d_mvp_report;
 mod rigidbody_2d_interpolation_report;
 mod composite_collider_replay;
 mod particle_noise_replay;
+mod particle_limit_velocity_replay;
 mod particle_script_emit_replay;
 mod physics_read_2d_replay;
 mod particles_3d_report;
@@ -601,6 +603,9 @@ fn run() -> me_project::Result<()> {
     if let Some(result) = area_force_2d_replay::run_if_requested(&args) {
         return result.map_err(|error| ProjectError::new("AreaForce2DVerificationFailed", error));
     }
+    if let Some(result) = buoyancy_effector_2d_replay::run_if_requested(&args) {
+        return result.map_err(|error| ProjectError::new("BuoyancyEffector2DVerificationFailed", error));
+    }
     if let Some(result) = relative_joint_2d_replay::run_if_requested(&args) {
         return result.map_err(|error| ProjectError::new("RelativeJoint2DVerificationFailed", error));
     }
@@ -628,6 +633,9 @@ fn run() -> me_project::Result<()> {
     }
     if let Some(result) = particle_noise_replay::run_if_requested(&args) {
         return result.map_err(|error| ProjectError::new("ParticleNoiseVerificationFailed", error));
+    }
+    if let Some(result) = particle_limit_velocity_replay::run_if_requested(&args) {
+        return result.map_err(|error| ProjectError::new("ParticleLimitVelocityVerificationFailed", error));
     }
     if let Some(result) = polygon_collider_replay::run_if_requested(&args) {
         return result.map_err(|error| ProjectError::new("PolygonColliderVerificationFailed", error));
