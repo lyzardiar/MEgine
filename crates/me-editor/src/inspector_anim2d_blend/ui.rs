@@ -276,14 +276,19 @@ fn readout(tree: &mut UiTree, state: &EditorState, app: &App, parent: UiNodeId, 
 
 pub(crate) fn tooltip(tree: &mut UiTree, root: UiNodeId, state: &EditorState, [width, height]: [f32; 2]) -> bool {
     if state.open_menu != OpenMenu::None { return false; }
-    let Some(view) = crate::workspace::find_rect(tree, "AnimatorSidebar") else { return false };
+    let sidebar = crate::workspace::find_rect(tree, "AnimatorSidebar");
     let focus = state.animator2d.blend.focus.as_deref().filter(|_| state.focus_panel == FocusPanel::Animator);
     let candidate = [Some(state.hovered.as_str()), focus].into_iter().flatten().find_map(|id| {
+        let graph_label = id == "AnimatorGraphTitle" || id.starts_with("AnimState_");
+        let full_layer_label = graph_label || matches!(id, "AnimSelectedStateName" | "AnimSelectedTransitionName" | "Field_AnimLayerStateName" | "AnimLayerConditionParam");
         let directional = id == "AnimBtDirCenter" || id.starts_with("AnimBtDirClip_") || id.starts_with("AnimBtDirAxis_");
-        if !directional && id != "AnimBtParam" && !id.starts_with("AnimBtClip_") && !id.starts_with("AnimBtRemove_") && !id.starts_with("AnimBtSample_") { return None; }
+        if !full_layer_label && !directional && id != "AnimBtParam" && !id.starts_with("AnimBtClip_") && !id.starts_with("AnimBtRemove_") && !id.starts_with("AnimBtSample_") { return None; }
         let (_, node) = tree.iter().find(|(_, node)| node.name == id)?;
         let rect = node.computed_rect;
-        if rect.y < view.y || rect.y + rect.height > view.y + view.height { return None; }
+        if !graph_label {
+            let view = sidebar?;
+            if rect.y < view.y || rect.y + rect.height > view.y + view.height { return None; }
+        }
         if directional {
             let caption = node.children.iter().filter_map(|&child| tree.get(child)).find(|child| child.name.ends_with("::lbl"))?;
             let WidgetKind::Label { text, font_size } = &caption.kind else { return None };
@@ -292,7 +297,7 @@ pub(crate) fn tooltip(tree: &mut UiTree, root: UiNodeId, state: &EditorState, [w
         }
         let text = node.accessible_label.as_ref()?;
         let needed = kit::measure(text, 12.0, FontKind::Sans) + 32.0;
-        (needed > rect.width).then_some((text.clone(), rect, needed, false))
+        (needed > rect.width).then_some((text.clone(), rect, needed, full_layer_label))
     });
     let Some((text, rect, needed, directional)) = candidate else { return false };
     let w = needed.min(width);
@@ -315,6 +320,20 @@ pub(crate) fn layout(tree: &mut UiTree, state: &EditorState) -> bool {
     let sidebar = &state.animator2d.blend;
     let mut controls = sidebar.controls.borrow_mut();
     controls.clear();
+    let layer_tab_stops = state.animator2d.active.is_some() && (state.tools.anim_sidebar == crate::tool_state::AnimatorSidebarTab::Layers || state.animator2d.layer.compact_sidebar || tree.iter().any(|(_, node)| node.name == "AnimatorCompactBar"));
+    let bar = tree.iter().find_map(|(_, node)| (node.name == "AnimatorBar").then_some(node));
+    let tabs: Vec<_> = bar.filter(|_| layer_tab_stops).into_iter().flat_map(|bar| &bar.children).filter_map(|id| {
+        let node = tree.get(*id)?;
+        matches!(node.name.as_str(), "AnimTab_Params" | "AnimTab_Layers").then_some((*id, node.name.clone()))
+    }).collect();
+    for (id, name) in tabs {
+        if state.focus_panel == FocusPanel::Animator && sidebar.focus.as_deref() == Some(&name) {
+            let style = &mut tree.get_mut(id).unwrap().style;
+            style.border_width = 1.0;
+            style.border_color = CYAN;
+        }
+        controls.push(name);
+    }
     let Some(view) = crate::workspace::find_rect(tree, "AnimatorSidebar") else { return false };
     let Some((content_id, content)) = tree.iter().find(|(_, node)| node.name == "Animator2dSidebarContent") else { return false };
     let max = (content.computed_rect.height - view.height).max(0.0);
@@ -324,7 +343,7 @@ pub(crate) fn layout(tree: &mut UiTree, state: &EditorState) -> bool {
     let mut buttons = Vec::new();
     sidebar_buttons(tree, content_id, &mut buttons);
     if state.is_playing {
-        buttons.retain(|(_, name, _)| matches!(name.as_str(), "AnimSSMSource" | "AnimSSMTarget") || name.starts_with("AnimSSMOpen_"));
+        buttons.retain(|(_, name, _)| matches!(name.as_str(), "AnimLayerBase" | "AnimLayerOverride" | "AnimLayerGraph" | "AnimSSMSource" | "AnimSSMTarget") || name.starts_with("AnimSSMOpen_"));
     } else if state.animator2d.graph.has_preview() {
         buttons.retain(|(_, name, _)| matches!(name.as_str(), "AnimSSMConfirm" | "AnimSSMCancel"));
     }
@@ -334,7 +353,7 @@ pub(crate) fn layout(tree: &mut UiTree, state: &EditorState) -> bool {
                 && buttons[idx - 1].1.strip_prefix(remove) == Some(row) { buttons.swap(idx - 1, idx); }
         }
     }
-    let error_end = tree.iter().filter(|(_, node)| node.name.starts_with("AnimBt::error"))
+    let error_end = tree.iter().filter(|(_, node)| node.name.starts_with("AnimBt::error") || crate::animator_override_layers::tab_stop(&node.name) && node.name.ends_with("::error"))
         .map(|(_, node)| node.computed_rect.y + node.computed_rect.height).reduce(f32::max);
     for (id, name, rect) in buttons {
         let issue = sidebar.error.as_ref().filter(|(field, _)| field == &name);
@@ -369,7 +388,8 @@ pub(crate) fn layout(tree: &mut UiTree, state: &EditorState) -> bool {
 
 fn sidebar_buttons(tree: &UiTree, id: UiNodeId, buttons: &mut Vec<(UiNodeId, String, me_ui::UiRect)>) {
     let Some(node) = tree.get(id) else { return };
-    if matches!(node.kind, WidgetKind::Button { .. }) && (node.name.starts_with("AnimBt") || node.name.starts_with("Input_AnimBt")
+    if matches!(node.kind, WidgetKind::Button { .. } | WidgetKind::Slider { .. }) && (crate::animator_override_layers::tab_stop(&node.name)
+        || node.name.starts_with("AnimBt") || node.name.starts_with("Input_AnimBt")
         || node.name.starts_with("AnimSSM") || node.name.starts_with("Input_AnimSSM")
         || matches!(node.name.as_str(), "Slot_AnimStateMotion2D" | "AnimStateLoopToggle" | "AnimBeginTransBtn" | "AnimSetDefaultBtn" | "AnimDelStateBtn")) {
         buttons.push((id, node.name.clone(), node.computed_rect));

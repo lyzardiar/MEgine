@@ -420,6 +420,8 @@ export interface ScriptHostApi {
   setBodyFrozen2D(frozen: boolean): void;
   setAnimatorFloat(target: EntityId | null, name: string, value: number): void;
   setAnimatorBool(target: EntityId | null, name: string, value: boolean): void;
+  /** Set the 2D Animator override weight for the next animation step. Finite values are clamped to [0, 1]. */
+  setAnimatorOverrideWeight(target: EntityId | null, weight: number): void;
   setAnimationPaused(target: EntityId | null, paused: boolean): void;
   /** Restart the target's current animation driver when this callback commits. */
   replayAnimation(target?: EntityId | null): void;

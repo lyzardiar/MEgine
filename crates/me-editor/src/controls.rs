@@ -375,6 +375,9 @@ impl EditorInputController {
             if button == MouseButton::Left && matches!(&released, Some(ActiveDrag::Slider { id, .. }) if crate::audio_mixer_input::is_mixer_slider(id)) { state.mixer.finish_drag(false, app, state.is_playing); }
             if button == MouseButton::Left { crate::skinning_3d::finish_slider(state, app, renderer.as_deref_mut(), true); }
             crate::inspector_anim2d::finish_controller_drag(state);
+            if button == MouseButton::Left && matches!(&released, Some(ActiveDrag::Slider { id, .. }) if id == crate::animator_override_layers::SLIDER) {
+                crate::animator_override_layers::finish_drag(state, app);
+            }
             crate::timeline_2d_actions::finish_color_drag(state);
             crate::color_picker::finish_input_color_drag(app, state, true);
             crate::rule_tile_actions::finish_tint(state);
@@ -841,7 +844,7 @@ impl EditorInputController {
         if name.starts_with("Slider_") && name != "Slider_SliderValue" {
             crate::prefab_input::begin(state, app);
             let t = ((self.cursor_px[0] - rect.x) / rect.width.max(1.0)).clamp(0.0, 1.0);
-            if name.starts_with("Slider_Anim") { crate::inspector_anim2d::begin_controller_drag(state); }
+            if name.starts_with("Slider_Anim") && name != crate::animator_override_layers::SLIDER { crate::inspector_anim2d::begin_controller_drag(state); }
             if name.starts_with("Slider_Color") {
                 crate::timeline_2d_actions::begin_color_drag(state);
                 crate::color_picker::begin_input_color_drag(app, state);

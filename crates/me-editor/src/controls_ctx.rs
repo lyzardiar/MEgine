@@ -325,7 +325,7 @@ pub(crate) fn apply_anim_node_drag(
     state: &mut EditorState,
     app: &mut App,
 ) {
-    crate::inspector_anim2d::edit_controller(state, app, |_, ctrl| if let Some(st) = ctrl.states.get_mut(state_idx) {
+    crate::inspector_anim2d::edit_graph(state, app, |_, ctrl| if let Some(st) = ctrl.states.get_mut(state_idx) {
         st.position = [
             (start_pos[0] + cursor_px[0] - start_cursor[0]).clamp(-200.0, 1800.0),
             (start_pos[1] + cursor_px[1] - start_cursor[1]).clamp(-200.0, 1200.0),
@@ -687,6 +687,7 @@ pub(crate) fn finish_text_focus_on_press(name: &str, state: &mut EditorState, ap
         && !crate::inspector_2d::adaptive::same_field(state, name) && !crate::inspector_camera_follow_2d::input::same_field(state, name) && !crate::inspector_sprite_mask::keep_number_focus(state, name)
         && !((crate::inspector_canvas_control_actions::is_field(name) || crate::inspector_virtual_list::input::is_field(name)) && state.numeric_field.as_deref() == Some(name)) && !crate::inspector_virtual_list::input::keeps_draft(state, name)
         && !(name.strip_prefix("CanvasEdit_").or_else(|| crate::lighting_2d_actions::input_id(name)).is_some_and(|field| state.numeric_field.as_deref() == Some(field)))
+        && !crate::animator_override_layers::keep_draft_on_click(state, name)
     {
         crate::keyboard::finish_text_focus(state, app);
     }

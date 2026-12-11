@@ -1,6 +1,6 @@
 # task_30de43f9 2D 浮力效应器
 
-规格基线 `4ba8857`。实现依据 [固定步、归档与 Cook](../designs/buoyancy-effector-2d.md) 和 [Inspector 与液面辅助线](../designs/buoyancy-effector-2d-ue.md)。`85ec074` 解决 54 个合入预检冲突，`0b7ae64` 将 `rewrite/v2` 更新至 `84ec4b3`。随后合入 `6d5ad33`，解决自适应平铺引入的三处冲突。
+规格基线 `4ba8857`。实现依据 [固定步、归档与 Cook](../designs/buoyancy-effector-2d.md) 和 [Inspector 与液面辅助线](../designs/buoyancy-effector-2d-ue.md)。`85ec074` 解决 54 个合入预检冲突，`0b7ae64` 将 `rewrite/v2` 更新至 `84ec4b3`。随后合入 `6d5ad33` 和 `5a6fba1`，解决自适应平铺的三处冲突和 Animator 点击草稿的一处冲突。
 
 ## 变更范围
 
@@ -20,6 +20,7 @@
 | `git diff --cached --check` | 提交差异的空白错误 | 退出 `0` |
 | `git diff --cached --name-status -- docs` | 文档暂存范围 | 退出 `0`，仅新增本记录 |
 | `git commit` 的架构与资产门禁 | 提交候选 `5566cc3` | 退出 `0`，架构检查覆盖 26 个包，有 56 项软门槛提示 |
+| `git commit` 的架构与资产门禁 | 更新基线后的 `5f6ca0d` | 首次退出 `1`，`main.rs` 和 `controls.rs` 超行数硬门槛。将早期物理验证分派移入 `headless.rs`，将点击焦点处理移入 `controls_ctx.rs`。复跑退出 `0`，架构检查覆盖 26 个包，资产错误 `0`。日志为 `tmp/docs-artifacts/task_30de43f9/merge-commit.log`。 |
 | `cargo check --locked -p me-editor --message-format=short` | 首轮 Editor 与共享归档类型检查 | 外层命令退出 `1`，队列记录 Cargo 退出 `101`。复用的 `me-physics` 元数据缺少浮力接口（`E0432`、`E0433`、`E0599`）。 |
 | `cargo check -p me-editor --message-format=short` | `85ec074` 合入轮原排队会话 `93302` | 仅追回排队输出。原进程已退出，队列 `91928-57461-6c17244b-7504-4c6e-a2bb-2974d7c18093` 仍为 `queued`，无退出码。证据见 `tmp/docs-artifacts/task_30de43f9/editor-85ec074-queue.log`。 |
 | `cargo check --locked -p me-editor --message-format=short --config profile.dev.package.me-physics.debug=1` | 在共享 `target/` 重建 `me-physics` 检查元数据后复查 Editor | Cargo 退出 `101`，已编过 `me-physics` 和 `me-scene`。`physics_2d/buoyancy_effector/verification.rs:241` 误用 `BodyKind::Kinematic`，触发 `E0599`。已改用 `BodyKind::KinematicPosition`。失败日志为 `tmp/docs-artifacts/task_30de43f9/editor-check.log`。 |

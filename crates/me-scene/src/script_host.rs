@@ -556,6 +556,11 @@ impl ScriptHostAdapter for SceneScriptHost {
                     animator.set_bool(&name, value);
                 }
             }
+            AnimatorOverrideWeight(weight) => {
+                if weight.is_finite() && let Some(mut runtime) = world.get_resource_mut::<AnimationRuntime2D>() {
+                    runtime.set_override_weight(entity, weight.clamp(0.0, 1.0) as f32);
+                }
+            }
             AnimationPaused(true) => {
                 if let Some(mut runtime) = world.get_resource_mut::<AnimationRuntime2D>() { runtime.pause_player(entity); }
             }

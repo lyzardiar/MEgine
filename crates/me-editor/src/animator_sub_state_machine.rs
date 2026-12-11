@@ -126,6 +126,7 @@ pub(crate) fn restore_controller_view(state: &mut EditorState) {
 }
 
 pub(crate) fn sync_selection(state: &mut EditorState, app: &App) {
+    if state.animator2d.layer.override_selected { return; }
     let Some(ctrl) = doc::controller(state, app) else { return };
     let Some(graph) = &ctrl.sub_state_machine_2d else { return };
     if state.animator2d.graph.group.is_some_and(|id| !graph.groups.iter().any(|group| group.id == id)) {
@@ -161,6 +162,7 @@ fn focus_leaf(state: &mut EditorState, app: &App, id: GraphId2D) {
 }
 
 pub(crate) fn select_leaf(state: &mut EditorState, app: &App, index: usize) -> bool {
+    if state.animator2d.layer.override_selected { return false; }
     let Some((ctrl, graph)) = doc::controller(state, app).and_then(|ctrl| Some((ctrl, ctrl.sub_state_machine_2d.as_ref()?))) else { return false };
     let Some(leaf) = ctrl.states.get(index).and_then(|node| graph.leaves.iter().find(|leaf| leaf.state == node.name)) else { return true };
     let id = leaf.id;
@@ -283,6 +285,7 @@ fn preview(state: &mut EditorState, before: &SubStateMachine2D, candidate: Anima
 }
 
 pub(crate) fn command(name: &str, state: &mut EditorState, app: &mut App) -> bool {
+    if state.animator2d.layer.override_selected { return false; }
     let legacy = matches!(name, "AnimAddStateBtn" | "AnimDelStateBtn" | "AnimSetDefaultBtn" | "AnimBeginTransBtn");
     if !name.starts_with("AnimSSM") && !legacy { return false; }
     let Some(guid) = state.animator2d.active.as_ref().map(|reference| reference.guid) else { return false };
