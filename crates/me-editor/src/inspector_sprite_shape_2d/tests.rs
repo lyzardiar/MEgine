@@ -1,5 +1,6 @@
 use super::{actions, sprites};
 use crate::{control_actions::handle_unity_command, state::{EditorState, OpenMenu}, workspace::find_rect};
+use crate::controls::scene_2d_gizmo_input::sprite_shape_gizmo as gizmo;
 use me_app::App;
 use me_base::Vec3;
 use me_ecs::{Entity, LocalTransform};
@@ -43,7 +44,7 @@ fn sprite_shape_inspector_create_and_attachment_guards() {
     assert_eq!(history(&app), initial + 1);
     assert_eq!(app.world.get::<LocalTransform>(shape).unwrap().translation, [5.0, -7.0, 0.0]);
     assert_eq!(app.world.get::<SpriteShape2D>(shape), Some(&SpriteShape2D::default()));
-    assert_eq!(actions::selected_point(&state, shape), Some(0));
+    assert_eq!(actions::selected_point(&state, &app, shape), Some(0));
     command(&mut state, &mut app, actions::ADD);
     assert_eq!(history(&app), initial + 1);
 
@@ -69,6 +70,9 @@ fn sprite_shape_inspector_create_and_attachment_guards() {
 fn sprite_shape_inspector_narrow_layout_and_preview_history() {
     let (mut app, mut state) = setup();
     let owner = create(&mut state, &mut app);
+    assert!(gizmo::select(&mut state, &app, owner, Some(2)));
+    command(&mut state, &mut app, "Btn_ShapeNextPoint");
+    assert_eq!(gizmo::selected_point(&state, &app, owner), Some(3));
     command(&mut state, &mut app, "Seg_ShapeMode_Broken");
     let tree = ui(&state, &app);
     let rect = |id| find_rect(&tree, id).unwrap_or_else(|| panic!("Missing {id}"));
@@ -94,9 +98,10 @@ fn sprite_shape_inspector_narrow_layout_and_preview_history() {
     let initial = history(&app);
     let old = app.world.get::<SpriteShape2D>(owner).unwrap().edge_width;
     assert!(super::fields::Slider::press(&mut state, &mut app, &tree, "Slider_ShapeEdgeWidth", field.x + field.width * 0.5));
+    assert!(!gizmo::begin(&mut state, &app, owner));
     assert_ne!(app.world.get::<SpriteShape2D>(owner).unwrap().edge_width, old);
     assert_eq!(history(&app), initial);
-    assert!(actions::cancel_preview(&mut state, &mut app));
+    assert!(crate::controls::scene_2d_gizmo_input::cancel_sprite_shape(&mut state, &mut app));
     assert_eq!(app.world.get::<SpriteShape2D>(owner).unwrap().edge_width, old);
     assert!(super::fields::Slider::press(&mut state, &mut app, &tree, "Slider_ShapeEdgeWidth", field.x + field.width));
     assert!(super::fields::Slider::finish(&mut state, &mut app, true));
@@ -109,7 +114,7 @@ fn sprite_shape_inspector_narrow_layout_and_preview_history() {
 fn sprite_shape_inspector_missing_fill_does_not_change_edge() {
     let (mut app, mut state) = setup();
     let owner = create(&mut state, &mut app);
-    actions::edit(&mut state, &mut app, owner, "Add stale Fill link", |shape| {
+    actions::edit(&mut state, &mut app, owner, |shape| {
         shape.fill_sprite_path = "assets/missing-shape-fill.png".into();
         shape.fill_sprite_slice_id = 53;
     });
@@ -137,7 +142,7 @@ fn sprite_shape_inspector_prefab_fields_have_independent_hits() {
     let source_ref = me_scene::PrefabSourceRef { guid: None, path: "assets/Shape.prefab.ron".into() };
     let owner = me_scene::instantiate_linked_prefab(&mut app.world, &prefab, source_ref, Vec3::ZERO).unwrap()[0];
     state.select_entity(Some(owner), &app);
-    actions::edit(&mut state, &mut app, owner, "Change Fill and Edge", |shape| { shape.fill_enabled = false; shape.edge_width = 0.5; });
+    actions::edit(&mut state, &mut app, owner, |shape| { shape.fill_enabled = false; shape.edge_width = 0.5; });
     command(&mut state, &mut app, "RevertField_sprite_shape_2d.edge_width");
     let shape = app.world.get::<SpriteShape2D>(owner).unwrap();
     assert!(!shape.fill_enabled);

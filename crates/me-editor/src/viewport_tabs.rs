@@ -72,32 +72,10 @@ pub fn build_scene_pane(
         tree.add_child(wrap, vp);
         return wrap;
     }
-    let composite = crate::composite_scene::SceneOutline::collect(app, state);
-    crate::physics_2d::draw(tree, vp, app, state, [w, vp_h], &composite.suppressed);
-    composite.draw(tree, vp, app, state, [w, vp_h]);
-    crate::state::audio::overlay::draw(tree, vp, app, state, [w, vp_h]);
-    crate::rect_tool::draw(tree, vp, app, state, [w, vp_h]);
-    crate::physics_2d::joints_gizmo::draw(tree, vp, app, state, [w, vp_h]);
-    crate::camera_follow_gizmos::draw(tree, vp, app, state, [w, vp_h]);
-    crate::nav_panel::overlay(tree, app, state, vp, w, vp_h);
-    if !state.is_playing && state.tile_brush.mode().is_none() { crate::lighting_2d_gizmos::draw(tree, vp, app, state, [w, vp_h]); }
-    crate::scene_skin2d_overlay::draw(tree, vp, app, state, [w, vp_h]);
-    crate::canvas_nav_gizmos::draw(tree, vp, app, state, me_ui::UiRect { x: 0.0, y: 0.0, width: w, height: vp_h }, tools_h == 0.0);
-    crate::polygon_vertices::draw(tree, vp, app, state, [w, vp_h], state.selected.is_some_and(|entity| composite.suppressed.contains(&entity)));
-    crate::inspector_panel::line_renderer_2d::scene::draw(tree, vp, app, state, [w, vp_h]);
-    crate::scene_ik2d_overlay::draw(tree, vp, app, state, [w, vp_h]);
+    crate::controls::scene_2d_gizmo_input::draw_scene_guides(tree, vp, app, state, [w, vp_h], tools_h == 0.0);
     if tools_h == 0.0 { build_scene_tools(tree, vp, app.world.resource::<ExtractedScene>(), state, w, runtime); }
     if !state.scene_is_2d { build_orientation_gizmo(tree, vp, state, w, if tools_h > 0.0 { 10.0 } else { 50.0 }); }
-    if state.sprite_drop_hint {
-        let outline = tree.spawn("scene_view::sprite_drop", WidgetKind::Panel, UiStyle {
-            absolute_pos: Some([0.0, 0.0]), width: Some(w), height: Some(vp_h), overlay: true,
-            border_width: 2.0, border_color: pk::PINK, ..Default::default()
-        });
-        let message = kit::text(tree, "scene_view::sprite_message", "Drop to spawn Sprite", 12.0, pk::PINK, FontKind::SansSemibold, None);
-        tree.set_style(message, UiStyle { absolute_pos: Some([12.0, vp_h - 26.0]), overlay: true, ..tree.get(message).unwrap().style });
-        tree.add_child(outline, message);
-        tree.add_child(vp, outline);
-    }
+    crate::controls::scene_2d_gizmo_input::draw_scene_drop_hint(tree, vp, state, [w, vp_h]);
     tree.add_child(wrap, vp);
     crate::particle_preview::collision_overlay::draw(tree, vp, state, [w, vp_h]);
     crate::particle_preview::ui::build(tree, state, wrap, vp, w, vp_h, preview_h);

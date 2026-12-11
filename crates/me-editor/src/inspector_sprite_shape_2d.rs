@@ -1,6 +1,6 @@
 use crate::{insp_widgets as widgets, kit, state::{EditorState, FocusedInput, OpenMenu}, theme_ext::pk};
 use me_app::App;
-use me_base::spline_shape_2d::{SplineShapeError, SplineTangentMode};
+use me_base::spline_shape_2d::{SplineShapeError, SplineTangentMode, prepare_spline_shape_2d};
 use me_ecs::Entity;
 use me_render::{EdgeUvMode, SpriteShape2D};
 use me_ui::{Align, FlexDir, FontKind, UiNodeId, UiStyle, UiTree, WidgetKind, icons::lucide as ic};
@@ -45,11 +45,12 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
         direction: FlexDir::Column, gap: 4.0, pad: Some([2.0, 3.0, 2.0, 8.0]), flex_shrink: 0.0, ..Default::default()
     });
     tree.add_child(parent, body);
-    let geometry = actions::diagnose(app, owner, shape);
-    let mut form = Form { tree, state, body, narrow, editable: actions::editable(state, owner), error: geometry.as_ref().err().copied() };
-    if let Err(error) = geometry { form.diagnostic(app, error, shape.control_points.len()); }
+    let error = actions::diagnose(state, app, owner);
+    let vertices = error.is_none().then(|| prepare_spline_shape_2d(&shape.control_points, shape.spline_params()).ok().map(|mesh| mesh.ring.len())).flatten();
+    let mut form = Form { tree, state, body, narrow, editable: actions::editable(state, owner), error };
+    if let Some(error) = error { form.diagnostic(app, owner, error, shape.control_points.len()); }
     form.heading("ShapeSplineSection", "Spline & Control Point");
-    form.spline(owner, shape, geometry.ok());
+    form.spline(app, owner, shape, vertices);
     form.channel(state, app, shape, sprites::Slot::Fill);
     form.channel(state, app, shape, sprites::Slot::Edge);
     form.heading("ShapeSortingSection", "Sorting & Lighting");
@@ -62,7 +63,7 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
 }
 
 impl Form<'_> {
-    fn spline(&mut self, owner: Entity, shape: &SpriteShape2D, vertices: Option<usize>) {
+    fn spline(&mut self, app: &App, owner: Entity, shape: &SpriteShape2D, vertices: Option<usize>) {
         let editing = actions::is_editing(self.state, owner);
         let caption = match (editing, self.narrow) {
             (true, true) => "Edit Spline (Esc)", (true, false) => "Editing Spline in Scene 2D (Esc to exit)",
@@ -75,7 +76,7 @@ impl Form<'_> {
         self.slider("Input_ShapeDetailTol", "Detail Tol", shape.spline_detail_tolerance);
         let n = shape.control_points.len();
         let row = self.row(self.body, "ShapePointActions");
-        let selection = actions::selected_point(self.state, owner).filter(|&index| index < n);
+        let selection = actions::selected_point(self.state, app, owner);
         self.button(row, "Btn_ShapePrevPoint", "‹", Some(20.0), n > 0, false);
         self.button(row, POINT, &selection.map_or("Point ▾".into(), |i| format!("Pt #{i}/{n} ▾")), None, n > 0, false);
         self.button(row, "Btn_ShapeNextPoint", "›", Some(20.0), n > 0, false);
@@ -148,7 +149,7 @@ impl Form<'_> {
         }
     }
 
-    fn diagnostic(&mut self, app: &App, error: SplineShapeError, count: usize) {
+    fn diagnostic(&mut self, app: &App, owner: Entity, error: SplineShapeError, count: usize) {
         let card = self.tree.spawn("ShapeContourDiagnostics", WidgetKind::Panel, UiStyle { gap: 3.0, border_color: pk::ERR, border_width: 1.0, pad: Some([4.0; 4]), ..Default::default() });
         self.tree.add_child(self.body, card);
         let title = match error {
@@ -162,7 +163,7 @@ impl Form<'_> {
         self.card_label(card, "ShapeContourDiagnostics::detail", &error.to_string(), 10.0, pk::TEXT, FontKind::Sans);
         if let SplineShapeError::SelfIntersecting { first_segment, .. } = error {
             self.button(card, "Btn_ShapeSelectSegment", &format!("Select Seg #{first_segment}"), None, true, false);
-            self.button(card, "Btn_ShapeUntangle", "Untangle Crossing", None, actions::can_untangle(app, self.state), false);
+            self.button(card, "Btn_ShapeUntangle", "Untangle Crossing", None, actions::can_untangle(self.state, app, owner), false);
         }
         if error == SplineShapeError::InvalidTransform {
             self.button(card, "Btn_ShapeFlatten", "Flatten to 2D XY", None, true, false);
@@ -173,7 +174,7 @@ impl Form<'_> {
         if matches!(error, SplineShapeError::NonFiniteValue(_) | SplineShapeError::OutOfRangeParameter(_)) {
             self.button(card, "Btn_ShapeSanitizeParams", "Sanitize Parameters", None, true, false);
         }
-        self.button(card, "Btn_ShapeRevertValid", "Revert Last Valid", None, actions::can_revert(self.state), false);
+        self.button(card, "Btn_ShapeRevertValid", "Revert Last Valid", None, actions::can_revert(self.state, owner), false);
         self.button(card, "Btn_ShapeResetSquare", "Reset 2×2 Square", None, true, false);
     }
 

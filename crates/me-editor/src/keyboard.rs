@@ -85,6 +85,7 @@ impl EditorInputController {
         let ctrl = self.modifiers.control_key();
         let shift = self.modifiers.shift_key();
         let alt = self.modifiers.alt_key();
+        if pressed && !repeat && let Some(key) = code && self.cancel_sprite_shape_key(state, app, key, ctrl) { return; }
         if pressed && let Some(key) = code && (key == KeyCode::Escape || ctrl && matches!(key, KeyCode::KeyS | KeyCode::KeyZ | KeyCode::KeyY))
             && (self.cancel_ik_inspector(state, app) | crate::scene_ik2d_overlay::finish(state, app, false)) { self.editor_shortcut_keys.insert(key); return; }
         if matches!(code, Some(KeyCode::ShiftLeft | KeyCode::ShiftRight)) {
@@ -451,6 +452,7 @@ impl EditorInputController {
                     state.collapsed_nodes.remove(&e.to_bits());
                 }
             }
+            KeyCode::Delete | KeyCode::Backspace if pressed && self.delete_sprite_shape_point(state, app) => {}
             KeyCode::Delete | KeyCode::Backspace if pressed && (code == KeyCode::Delete || state.focus_panel == FocusPanel::Timeline) => {
                 if code == KeyCode::Delete && crate::lighting_2d_gizmos::delete_vertex(state, app) { return; }
                 if state.focus_panel == FocusPanel::Timeline {
@@ -606,7 +608,7 @@ impl EditorInputController {
         if state.open_menu == OpenMenu::None && crate::timeline_2d_actions::events::escape(state) { return true; }
         if self.dismiss_canvas_authoring_escape(state, app) { return true; }
         if state.sprite_normal_preview.drag.take().is_some() { return true; }
-        if self.cancel_scene_handles(state, app) || crate::inspector_2d::inspector_sprite_shape_2d::actions::escape(state, app) { return true; }
+        if self.cancel_scene_handles(state, app) { return true; }
         if crate::tile_palette::escape(state) { return true; }
         if crate::inspector_panel::script_input::cancel(state, app) { return true; }
         if state.focused_input == FocusedInput::FrameDebugGraphSearch { return frame_debugger_graph::search_key(Some(KeyCode::Escape), state); }

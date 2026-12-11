@@ -105,7 +105,7 @@ pub(super) fn feedback(app: &App, state: &EditorState, slot: Slot, reference: &I
 
 pub(crate) fn badge(app: &App, state: &EditorState, owner: Entity) -> Option<(&'static str, [u32; 3])> {
     let shape = app.world.get::<SpriteShape2D>(owner)?;
-    let invalid = actions::diagnose(app, owner, shape).is_err() || Slot::ALL.into_iter().any(|slot| feedback(app, state, slot, &slot.get(shape)).error.is_some());
+    let invalid = actions::diagnose(state, app, owner).is_some() || Slot::ALL.into_iter().any(|slot| feedback(app, state, slot, &slot.get(shape)).error.is_some());
     Some(if invalid { ("!Shape", [0x3E1B20FF, 0xF04D58FF, 0xF04D58FF]) } else { ("Shape", [0x19332FFF, 0x4FC1A6FF, 0x4FC1A6FF]) })
 }
 
@@ -154,11 +154,7 @@ pub(crate) fn picker_key(state: &mut EditorState, code: Option<KeyCode>, input: 
 }
 
 fn bind(state: &mut EditorState, app: &mut App, owner: Entity, slot: Slot, reference: InlineSpriteRef) {
-    let label = match (slot, reference == InlineSpriteRef::default()) {
-        (Slot::Fill, true) => "Clear Sprite Shape Fill", (Slot::Edge, true) => "Clear Sprite Shape Edge",
-        (Slot::Fill, false) => "Bind Sprite Shape Fill", (Slot::Edge, false) => "Bind Sprite Shape Edge",
-    };
-    actions::edit(state, app, owner, label, |shape| slot.set(shape, reference));
+    actions::edit(state, app, owner, |shape| slot.set(shape, reference));
 }
 
 pub(super) fn pick(state: &mut EditorState, app: &mut App, owner: Entity, slot: Slot, key: &str) {

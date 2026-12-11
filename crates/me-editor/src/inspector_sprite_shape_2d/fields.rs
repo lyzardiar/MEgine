@@ -98,9 +98,9 @@ pub(crate) fn blocks_submit(state: &EditorState) -> bool {
     state.numeric_field.as_deref().is_some_and(|id| keep_focus(state, id) && !valid(id, &state.numeric_draft))
 }
 
-pub(super) fn focus(state: &mut EditorState, owner: Entity, shape: &SpriteShape2D, id: &str) -> bool {
+pub(super) fn focus(state: &mut EditorState, app: &App, owner: Entity, shape: &SpriteShape2D, id: &str) -> bool {
     let Some(field) = Field::named(id) else { return false };
-    let point = actions::selected_point(state, owner);
+    let point = actions::selected_point(state, app, owner);
     if !keep_focus(state, id) && let Some(value) = field.read(shape, point) {
         state.canvas_controls.sprite_shape.draft = Some((owner, point));
         state.numeric_draft = value;
@@ -117,7 +117,7 @@ pub(crate) fn commit(state: &mut EditorState, app: &mut App, id: &str) -> bool {
     if let Some((owner, point)) = state.canvas_controls.sprite_shape.draft.take()
         && state.inspected_entity() == Some(owner) && valid(id, &state.numeric_draft) {
         let draft = state.numeric_draft.clone();
-        actions::edit(state, app, owner, "Edit Sprite Shape", |shape| field.write(shape, point, &draft));
+        actions::edit(state, app, owner, |shape| field.write(shape, point, &draft));
     }
     true
 }
@@ -134,7 +134,7 @@ impl Slider {
         let Some(&(_, field, min, max)) = SLIDERS.iter().find(|(slider, _, _, _)| *slider == id) else { return false };
         if let Some(owner) = state.inspected_entity() && let Some(bounds) = crate::workspace::find_rect(tree, id)
             && actions::begin(state, app, owner) {
-            state.canvas_controls.sprite_shape.slider = Some(Self { owner, point: actions::selected_point(state, owner), field: Field::named(field).unwrap(), bounds, min, max });
+            state.canvas_controls.sprite_shape.slider = Some(Self { owner, point: actions::selected_point(state, app, owner), field: Field::named(field).unwrap(), bounds, min, max });
             Self::motion(state, app, x);
         }
         true
@@ -149,7 +149,7 @@ impl Slider {
 
     pub(crate) fn finish(state: &mut EditorState, app: &mut App, save: bool) -> bool {
         if state.canvas_controls.sprite_shape.slider.take().is_none() { return false; }
-        actions::finish(state, app, "Edit Sprite Shape Slider", save);
+        actions::finish(state, app, save);
         true
     }
 }

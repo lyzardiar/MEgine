@@ -16,11 +16,11 @@
 | `python scripts/check-arch.py` | 26 个 crate，56 项告警，SpriteShape2D 新文件无软上限告警 | `0` |
 | `git diff --check` | 无空白错误 | `0` |
 | `rustfmt --edition 2024 --config skip_children=true --emit stdout <本任务 Rust 文件>` | Rust 语法检查完成 | `0` |
-| `cargo check -p me-editor --message-format=short` | 受管队列等待回执 | 暂无 |
+| `cargo check -p me-editor --message-format=short` | 首次检查在 `cfg-if`、`log` 写入共享 `target/` 的 `.d` 文件时遇到路径缺失（OS 错误 3）。受管队列已安排重试 | `1` |
 | `cargo test -q -p me-editor --bin me-editor sprite_shape_inspector` | 受管队列等待回执 | 暂无 |
 
 ## 待批次验证与风险
 
-- 当前基线还未包含 `task_9b4d45a0` 的 `crate::controls::scene_2d_gizmo_input::sprite_shape_gizmo`。Inspector 通过本地作者事务完成点编辑和预览。合并 Scene 控点输入后需接入同一选择状态、诊断和预览事务，再复测 Scene 与 Inspector 的联动。
+- 接入 Scene 控点子单 `subtask_62419f0c` 的候选 `fa7d524`。Inspector 与 Scene 使用 `crate::controls::scene_2d_gizmo_input::sprite_shape_gizmo` 中的选择、诊断、恢复和预览事务。定向测试包含双向点选择及预览互斥断言。
 - 复测 200 px 四分区、菜单创建位置及挂载守卫、两槽拖放与重绑、Prefab 独立还原及撤销。整合验证需覆盖断链保存三元组、Atlas 回退、Play/Stop 快照与 Editor/Player 对拍。
 - 此轮为无头静态与事务验证。原始日志留在命令会话，无本地抓帧或导出包。

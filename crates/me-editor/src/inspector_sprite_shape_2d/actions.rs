@@ -1,16 +1,14 @@
 use super::{EDIT, FOLD, LAYER, LIGHT, MENU, POINT, UV_MODE, fields, sprites};
-use crate::{menu_engine::{MenuEntry, item, item_ex}, state::{EditorState, FocusPanel, OpenMenu}};
+use crate::{controls::scene_2d_gizmo_input::sprite_shape_gizmo as gizmo, menu_engine::{MenuEntry, item, item_ex}, state::{EditorState, FocusPanel, OpenMenu}};
 use me_app::App;
-use me_base::{Vec2, Vec3, spline_shape_2d::{SplineControlPoint2D, SplineShapeError, SplineTangentMode, prepare_spline_shape_2d}};
+use me_base::{Vec2, Vec3, spline_shape_2d::{SplineControlPoint2D, SplineShapeError, SplineTangentMode}};
 use me_ecs::{Entity, LocalTransform};
 use me_render::{EdgeUvMode, LightMode2D, SpriteShape2D};
 use me_scene::transaction::{SceneOp, TransactionBatch};
 use me_ui::icons::lucide as ic;
-use std::{cell::{Cell, RefCell}, collections::HashMap};
+use std::cell::Cell;
 
-#[path = "authoring.rs"]
-mod authoring;
-pub(crate) use authoring::{begin, diagnose, edit, finish, preview};
+pub(crate) use gizmo::{diagnose, selected_point};
 
 pub(crate) const CREATE: &str = "CreateSpriteShapeBtn";
 pub(super) const ADD: &str = "Add2D_SpriteShape2D";
@@ -28,11 +26,7 @@ pub(crate) struct UiState {
     pub(super) picker: Option<Entity>,
     pub(super) query: String,
     pub(super) choices: Vec<crate::inspector_inline_sprite_assets::SpriteChoice>,
-    selection: Option<(Entity, usize)>,
-    editing: Option<Entity>,
     clipboard: Option<SpriteShape2D>,
-    last_valid: RefCell<HashMap<Entity, Vec<SplineControlPoint2D>>>,
-    preview: Option<authoring::Preview>,
 }
 
 pub(crate) fn editable(state: &EditorState, owner: Entity) -> bool {
@@ -57,21 +51,17 @@ pub(crate) fn create_entry(playing: bool) -> MenuEntry {
     item_ex(CREATE, Some(ic::SHAPES), "Sprite Shape", if playing { "Read-only while playing" } else { "" }, !playing, false)
 }
 
-pub(super) fn selected_point(state: &EditorState, owner: Entity) -> Option<usize> {
-    Some(state.canvas_controls.sprite_shape.selection.filter(|(e, _)| *e == owner).map_or(0, |(_, index)| index))
-}
-
 pub(super) fn is_editing(state: &EditorState, owner: Entity) -> bool {
-    editable(state, owner) && state.canvas_controls.sprite_shape.editing == Some(owner) && state.scene_is_2d && state.show_gizmos
+    editable(state, owner) && gizmo::is_editing(state, owner) && state.scene_is_2d && state.show_gizmos
 }
 
-fn select(state: &mut EditorState, owner: Entity, index: usize) {
-    state.canvas_controls.sprite_shape.selection = Some((owner, index));
+fn select(state: &mut EditorState, app: &App, owner: Entity, index: usize) {
+    gizmo::select(state, app, owner, Some(index));
 }
 
-fn open(state: &mut EditorState, owner: Entity) {
+fn open(state: &mut EditorState, app: &App, owner: Entity) {
     state.canvas_fields_folded.remove(FOLD);
-    select(state, owner, 0);
+    select(state, app, owner, 0);
 }
 
 fn transact(state: &mut EditorState, app: &mut App, label: &str, op: SceneOp) -> Option<Vec<Entity>> {
@@ -87,17 +77,11 @@ fn create(state: &mut EditorState, app: &mut App) {
         state.select_entity(Some(owner), app);
         state.scene_is_2d = true;
         state.show_gizmos = true;
-        open(state, owner);
+        open(state, app, owner);
     }
 }
 
-pub(super) fn can_revert(state: &EditorState) -> bool {
-    state.inspected_entity().is_some_and(|owner| state.canvas_controls.sprite_shape.last_valid.borrow().contains_key(&owner))
-}
-
-pub(super) fn can_untangle(app: &App, state: &EditorState) -> bool {
-    state.inspected_entity().and_then(|owner| app.world.get::<SpriteShape2D>(owner)).is_some_and(|shape| authoring::untangled(shape).is_some())
-}
+pub(super) use gizmo::{can_revert, can_untangle};
 
 pub(super) fn open_picker(state: &mut EditorState, owner: Entity, id: &str) {
     let choices = if sprites::Slot::for_picker(id).is_some() { crate::inspector_inline_sprite_assets::entries(state) } else { Vec::new() };
@@ -138,14 +122,14 @@ pub(crate) fn picker_entries(state: &EditorState, app: &App, id: &str) -> Option
 fn apply_pick(state: &mut EditorState, app: &mut App, owner: Entity, id: &str, value: &str, shape: SpriteShape2D) {
     let index = value.parse::<usize>().ok();
     match id {
-        POINT => { if let Some(index) = index.filter(|&i| i < shape.control_points.len().min(64)) { select(state, owner, index); } }
+        POINT => { if let Some(index) = index { select(state, app, owner, index); } }
         MENU => match value {
             "copy" => state.canvas_controls.sprite_shape.clipboard = Some(shape),
-            "reset" => { edit(state, app, owner, "Reset Sprite Shape", |shape| *shape = SpriteShape2D::default()); select(state, owner, 0); }
+            "reset" => { edit(state, app, owner, |shape| *shape = SpriteShape2D::default()); select(state, app, owner, 0); }
             "paste" => {
                 if let Some(copy) = state.canvas_controls.sprite_shape.clipboard.clone() {
-                    edit(state, app, owner, "Paste Sprite Shape", |shape| *shape = copy);
-                    select(state, owner, 0);
+                    edit(state, app, owner, |shape| *shape = copy);
+                    select(state, app, owner, 0);
                 }
             }
             "remove" => { transact(state, app, "Remove Sprite Shape", SceneOp::RemoveSpriteShape2D { entity_bits: owner.to_bits() }); }
@@ -153,11 +137,11 @@ fn apply_pick(state: &mut EditorState, app: &mut App, owner: Entity, id: &str, v
         },
         LAYER => {
             if let Some((layer, _)) = index.and_then(|i| me_render::SORTING_LAYERS_2D.get(i)) {
-                edit(state, app, owner, "Set Sprite Shape Sorting Layer", |shape| shape.sorting_layer = (*layer).into());
+                edit(state, app, owner, |shape| shape.sorting_layer = (*layer).into());
             }
         }
-        LIGHT if index.is_some_and(|i| i < 2) => edit(state, app, owner, "Set Sprite Shape Lighting", |shape| shape.light_mode = if index == Some(0) { LightMode2D::Lit } else { LightMode2D::Unlit }),
-        UV_MODE if index.is_some_and(|i| i < 2) => edit(state, app, owner, "Set Sprite Shape Edge UV Mode", |shape| shape.edge_uv_mode = if index == Some(0) { EdgeUvMode::SeamlessStretch } else { EdgeUvMode::ContinuousArcLength }),
+        LIGHT if index.is_some_and(|i| i < 2) => edit(state, app, owner, |shape| shape.light_mode = if index == Some(0) { LightMode2D::Lit } else { LightMode2D::Unlit }),
+        UV_MODE if index.is_some_and(|i| i < 2) => edit(state, app, owner, |shape| shape.edge_uv_mode = if index == Some(0) { EdgeUvMode::SeamlessStretch } else { EdgeUvMode::ContinuousArcLength }),
         _ => { if let Some(slot) = sprites::Slot::for_picker(id) { sprites::pick(state, app, owner, slot, value); } }
     }
 }
@@ -167,7 +151,7 @@ pub(crate) fn command(id: &str, state: &mut EditorState, app: &mut App) -> bool 
     if id == ADD {
         let target = if state.open_menu == OpenMenu::Component { state.selected } else { state.inspected_entity() };
         if let Some(owner) = target.filter(|_| add_reason(state, app, target).is_none())
-            && transact(state, app, "Add Sprite Shape 2D", SceneOp::AddSpriteShape2D { entity_bits: owner.to_bits() }).is_some() { open(state, owner); }
+            && transact(state, app, "Add Sprite Shape 2D", SceneOp::AddSpriteShape2D { entity_bits: owner.to_bits() }).is_some() { open(state, app, owner); }
         state.close_menus();
         return true;
     }
@@ -176,7 +160,7 @@ pub(crate) fn command(id: &str, state: &mut EditorState, app: &mut App) -> bool 
     if !control { return false; }
     let Some(owner) = state.inspected_entity().filter(|&owner| editable(state, owner)) else { return true; };
     let Some(shape) = app.world.get::<SpriteShape2D>(owner).cloned() else { return true; };
-    if fields::focus(state, owner, &shape, id) { return true; }
+    if fields::focus(state, app, owner, &shape, id) { return true; }
     if picker(id) { open_picker(state, owner, id); return true; }
     if let Some(value) = id.strip_prefix("ShapePick_") {
         if state.canvas_controls.sprite_shape.picker == Some(owner) && let Some(picker) = state.canvas_picker.clone().filter(|id| self::picker(id)) {
@@ -186,60 +170,97 @@ pub(crate) fn command(id: &str, state: &mut EditorState, app: &mut App) -> bool 
         return true;
     }
     if sprites::command(id, state, app, owner, &shape) { return true; }
-    let index = selected_point(state, owner).unwrap_or(0);
-    let count = shape.control_points.len();
+    let point = selected_point(state, app, owner);
+    let index = point.unwrap_or(0);
+    let count = shape.control_points.len().min(64);
     if let Some((_, mode, _)) = MODES.iter().find(|(name, _, _)| id == *name) {
-        authoring::set_mode(state, app, owner, index, *mode);
+        if let Some(point) = point { gizmo::set_mode(state, app, owner, point, *mode); }
         return true;
     }
     match id {
         EDIT => {
-            state.canvas_controls.sprite_shape.editing = (!is_editing(state, owner)).then_some(owner);
+            let active = !is_editing(state, owner);
+            gizmo::set_editing(state, app, owner, active);
             state.scene_is_2d = true;
             state.show_gizmos = true;
-            select(state, owner, index.min(count.saturating_sub(1)));
+            select(state, app, owner, index.min(count.saturating_sub(1)));
         }
-        "Btn_ShapePrevPoint" if count > 0 => select(state, owner, (index.min(count - 1) + count - 1) % count),
-        "Btn_ShapeNextPoint" if count > 0 => select(state, owner, (index.min(count - 1) + 1) % count),
-        "Btn_ShapeInsertMidpoint" => { if authoring::insert_midpoint(state, app, owner, index) { select(state, owner, index + 1); } }
-        "Btn_ShapeDeletePoint" => { if authoring::delete_point(state, app, owner, index) { select(state, owner, index.min(count.saturating_sub(2))); } }
+        "Btn_ShapePrevPoint" if count > 0 => select(state, app, owner, (index + count - 1) % count),
+        "Btn_ShapeNextPoint" if count > 0 => select(state, app, owner, (index + 1) % count),
+        "Btn_ShapeInsertMidpoint" => { if let Some(point) = point { gizmo::insert_midpoint(state, app, owner, point); } }
+        "Btn_ShapeDeletePoint" => { if let Some(point) = point { gizmo::delete_point(state, app, owner, point); } }
         "Btn_ShapeSelectSegment" => {
-            if let Err(SplineShapeError::SelfIntersecting { first_segment, .. }) = prepare_spline_shape_2d(&shape.control_points, shape.spline_params()) {
+            if let Some(SplineShapeError::SelfIntersecting { first_segment, .. }) = diagnose(state, app, owner) {
                 state.scene_is_2d = true;
                 state.show_gizmos = true;
-                state.canvas_controls.sprite_shape.editing = Some(owner);
-                select(state, owner, first_segment);
+                gizmo::set_editing(state, app, owner, true);
+                select(state, app, owner, first_segment);
             }
         }
-        super::ENABLE => edit(state, app, owner, "Toggle Sprite Shape", |shape| shape.enabled = !shape.enabled),
-        "Chk_ShapeFillEnabled" => edit(state, app, owner, "Toggle Sprite Shape Fill", |shape| shape.fill_enabled = !shape.fill_enabled),
-        "Chk_ShapeEdgeEnabled" => edit(state, app, owner, "Toggle Sprite Shape Edge", |shape| shape.edge_enabled = !shape.edge_enabled),
-        "Btn_ShapeOrderDown" => edit(state, app, owner, "Set Sprite Shape Order", |shape| shape.order_in_layer = shape.order_in_layer.saturating_sub(1)),
-        "Btn_ShapeOrderUp" => edit(state, app, owner, "Set Sprite Shape Order", |shape| shape.order_in_layer = shape.order_in_layer.saturating_add(1)),
-        "Btn_ShapeEdgeIn" | "Btn_ShapeEdgeMid" | "Btn_ShapeEdgeOut" => edit(state, app, owner, "Set Sprite Shape Edge Offset", |shape| shape.edge_offset = match id { "Btn_ShapeEdgeIn" => -1.0, "Btn_ShapeEdgeOut" => 1.0, _ => 0.0 }),
+        super::ENABLE => edit(state, app, owner, |shape| shape.enabled = !shape.enabled),
+        "Chk_ShapeFillEnabled" => edit(state, app, owner, |shape| shape.fill_enabled = !shape.fill_enabled),
+        "Chk_ShapeEdgeEnabled" => edit(state, app, owner, |shape| shape.edge_enabled = !shape.edge_enabled),
+        "Btn_ShapeOrderDown" => edit(state, app, owner, |shape| shape.order_in_layer = shape.order_in_layer.saturating_sub(1)),
+        "Btn_ShapeOrderUp" => edit(state, app, owner, |shape| shape.order_in_layer = shape.order_in_layer.saturating_add(1)),
+        "Btn_ShapeEdgeIn" | "Btn_ShapeEdgeMid" | "Btn_ShapeEdgeOut" => edit(state, app, owner, |shape| shape.edge_offset = match id { "Btn_ShapeEdgeIn" => -1.0, "Btn_ShapeEdgeOut" => 1.0, _ => 0.0 }),
         "Btn_ShapePresetSquare" | "Btn_ShapePresetOctagon" | "Btn_ShapePresetArch" => {
             let points = match id {
                 "Btn_ShapePresetOctagon" => (0..8).map(|i| Vec2::from_angle(i as f32 * std::f32::consts::FRAC_PI_4).to_array()).collect(),
                 "Btn_ShapePresetArch" => vec![[-1.0, -1.0], [1.0, -1.0], [1.0, 0.0], [0.7, 0.7], [0.0, 1.0], [-0.7, 0.7], [-1.0, 0.0]],
                 _ => SpriteShape2D::default().control_points.iter().map(|point| point.position).collect(),
             };
-            edit(state, app, owner, "Set Sprite Shape Preset", |shape| shape.control_points = points.into_iter().map(|position| SplineControlPoint2D { position, ..Default::default() }).collect());
-            select(state, owner, 0);
+            edit(state, app, owner, |shape| shape.control_points = points.into_iter().map(|position| SplineControlPoint2D { position, ..Default::default() }).collect());
+            select(state, app, owner, 0);
         }
-        _ => authoring::recover(id, state, app, owner),
+        _ => recover(id, state, app, owner),
     }
     true
 }
 
-pub(crate) fn escape(state: &mut EditorState, app: &mut App) -> bool {
-    if cancel_preview(state, app) { return true; }
-    state.canvas_controls.sprite_shape.editing.take().is_some()
+fn recover(id: &str, state: &mut EditorState, app: &mut App, owner: Entity) {
+    use gizmo::Recovery;
+    let action = match id {
+        "Btn_ShapeRevertValid" => Recovery::RevertLastValid,
+        "Btn_ShapeUntangle" => Recovery::UntangleCrossing,
+        "Btn_ShapeResetSquare" => Recovery::ResetSquare,
+        "Btn_ShapeTrimPoints" => Recovery::TrimTo64,
+        "Btn_ShapeSanitizeParams" => Recovery::SanitizeParameters,
+        "Btn_ShapeFlatten" => Recovery::FlattenToXy,
+        "Btn_ShapeFixZeroScale" => Recovery::FixZeroScale,
+        _ => return,
+    };
+    gizmo::recover(state, app, owner, action);
+}
+
+pub(crate) fn edit(state: &mut EditorState, app: &mut App, owner: Entity, change: impl FnOnce(&mut SpriteShape2D)) {
+    if !editable(state, owner) { return; }
+    let Some(mut shape) = app.world.get::<SpriteShape2D>(owner).cloned() else { return; };
+    change(&mut shape);
+    gizmo::commit(state, app, owner, shape);
+}
+
+pub(crate) fn begin(state: &mut EditorState, app: &App, owner: Entity) -> bool {
+    editable(state, owner) && gizmo::begin(state, app, owner)
+}
+
+pub(crate) fn preview(state: &mut EditorState, app: &mut App, owner: Entity, change: impl FnOnce(&mut SpriteShape2D)) -> bool {
+    if !editable(state, owner) || gizmo::inspector_preview_owner(state) != Some(owner) { return false; }
+    let Some(mut shape) = app.world.get::<SpriteShape2D>(owner).cloned() else { return false; };
+    change(&mut shape);
+    gizmo::preview(state, app, owner, shape)
+}
+
+pub(crate) fn finish(state: &mut EditorState, app: &mut App, save: bool) -> bool {
+    let Some(owner) = gizmo::inspector_preview_owner(state) else { return false; };
+    let publish = save && state.inspected_entity() == Some(owner) && editable(state, owner);
+    gizmo::finish(state, app, publish)
 }
 
 pub(crate) fn cancel_preview(state: &mut EditorState, app: &mut App) -> bool {
-    fields::Slider::finish(state, app, false) || finish(state, app, "Edit Sprite Shape", false)
+    fields::Slider::finish(state, app, false) || finish(state, app, false)
 }
 
 pub(crate) fn cancel_if_stale(state: &mut EditorState, app: &mut App) {
-    if authoring::preview_is_stale(state, app) { cancel_preview(state, app); }
+    if gizmo::inspector_preview_owner(state).is_some_and(|owner| state.inspected_entity() != Some(owner)
+        || !editable(state, owner) || app.world.get::<SpriteShape2D>(owner).is_none()) { cancel_preview(state, app); }
 }
