@@ -75,7 +75,7 @@ impl Form<'_> {
         let count = shape.control_points.len();
         let (summary, color) = match (self.error, vertices) {
             (Some(SplineShapeError::SelfIntersecting { .. }), _) => (format!("{count}/64 pts · Self-Intersecting"), pk::ERR),
-            (_, Some(vertices)) => (format!("{count}/64 pts · CCW · {vertices}/512 verts"), pk::MUTED),
+            (None, Some(vertices)) => (format!("{count}/64 pts · CCW · {vertices}/512 verts"), pk::MUTED),
             _ => (format!("{count}/64 pts · Invalid Contour"), pk::ERR),
         };
         self.caption("ShapeContour", &summary, color);
