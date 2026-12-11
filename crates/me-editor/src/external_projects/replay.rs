@@ -35,6 +35,14 @@ pub(super) fn wait(registry: &mut Registry) -> Result<JobResult, String> {
 }
 
 fn run(fixture: &Path, native: &Path, out: &Path) -> Result<PathBuf, String> {
+    std::thread::scope(|scope| {
+        std::thread::Builder::new().name("external-adapter-replay".into()).stack_size(16 * 1024 * 1024)
+            .spawn_scoped(scope, || verify(fixture, native, out)).map_err(err)?
+            .join().map_err(|_| "external adapter replay thread panicked".to_owned())?
+    })
+}
+
+fn verify(fixture: &Path, native: &Path, out: &Path) -> Result<PathBuf, String> {
     let fixture = fs::canonicalize(fixture).map_err(err)?;
     let absolute = std::path::absolute(out).map_err(err)?;
     require(!absolute.components().any(|part| part == std::path::Component::ParentDir), "choose a canonical replay output path")?;

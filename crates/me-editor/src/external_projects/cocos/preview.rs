@@ -73,7 +73,6 @@ pub(crate) struct Prepared {
 }
 
 impl Prepared {
-    pub(crate) fn camera(&self) -> Option<&PreviewCamera> { self.camera.as_ref() }
 
     pub(crate) fn render(&self, width: u32, height: u32, dpr: f32) -> Result<Preview, PreviewSizeError> {
         let [width, height] = frame_size(width, height, dpr)?;
