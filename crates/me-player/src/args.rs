@@ -4,11 +4,14 @@ use me_scene::particle_subemitter_evidence::{ACTIONS, Budgets, COLLISION_QUERY_B
 use std::ffi::OsString;
 use std::path::PathBuf;
 
+mod animator_trace;
+
 pub const USAGE: &str = "\
 Usage: me-player [--project DIR] [--scene PATH] [--width PIXELS] [--height PIXELS]
                  [--headless-capture [PNG]] [--frame-debug-capture DIR [--replay-step N] [--no-gpu-timestamps]]
                  [--animator-step-events JSON]
                  [--nographics --scene FIXTURE --animator-blend-tree-1d-trace DIR]
+                 [--nographics --animator-override-layer-trace DIR (cooked startup)]
                  [--nographics --scene FIXTURE --animator-blend-tree-2d-directional-trace DIR]
                  [--nographics --scene FIXTURE --animator-override-layer-trace DIR]
                  [--static-mesh-lod-plan JSON]
@@ -87,6 +90,7 @@ pub struct Options {
     pub height: u32,
     pub capture: Option<PathBuf>,
     pub animator_blend_tree_1d_trace: Option<PathBuf>,
+    pub cooked_animator_override_layer: bool,
     pub animator_step_events: Option<PathBuf>,
     pub sprite_skin_report: Option<PathBuf>,
     pub canvas_sprite_swap_report: Option<PathBuf>,
@@ -156,6 +160,7 @@ impl Options {
             height: 720,
             capture: None,
             animator_blend_tree_1d_trace: None,
+            cooked_animator_override_layer: false,
             animator_step_events: None,
             sprite_skin_report: None,
             canvas_sprite_swap_report: None,
@@ -251,6 +256,7 @@ impl Options {
                     let dir = value()?;
                     if dir.is_empty() || options.animator_blend_tree_1d_trace.is_some() { return Err(format!("{flag} requires one output directory")); }
                     options.animator_blend_tree_1d_trace = Some(dir.into());
+                    options.cooked_animator_override_layer = flag == "--animator-override-layer-trace";
                 }
                 "--audio-report" => options.audio_report = Some(value()?.into()),
                 "--audio-capture-actions" | "--audio-capture-report" => {
@@ -635,18 +641,7 @@ impl Options {
                 return Err("--static-mesh-lod-plan owns the frame schedule and requires its own capture outputs".into());
             }
         }
-        if options.animator_blend_tree_1d_trace.is_some() {
-            let scene = options.scene.as_deref().ok_or("--animator-blend-tree-1d-trace requires --scene FIXTURE")?;
-            me_scene::animation_2d::blend_tree_evidence::Replay::for_scene(scene)?;
-            if options.capture.is_some() || options.frame_debug_capture.is_some() || options.static_mesh_lod_plan.is_some()
-                || options.audio_report.is_some() || options.cooked_physics_report_flag().is_some() || options.physics_3d_joints_replay.is_some()
-                || options.animated_tiles_report.is_some() || options.screen_reader_replay.is_some() || options.camera_follow_report.is_some()
-                || options.platformer_state_report.is_some() || options.particle_2d_collision_report.is_some() || options.particle_2d_subemitters_report.is_some()
-                || frames.is_some() || options.event_script.is_some() || !options.clicks.is_empty()
-            {
-                return Err("--animator-blend-tree-1d-trace requires its own fixed-step schedule and output directory".into());
-            }
-        }
+        animator_trace::validate(&mut options, frames.is_some())?;
         if let Some(frames) = frames { options.frames = frames; }
         if let Some(report) = &options.nav_state_report {
             if options.capture.is_none() || options.width == 0 || options.height == 0 || !report.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("ron")) {
