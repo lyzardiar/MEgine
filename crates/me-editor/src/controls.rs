@@ -375,9 +375,7 @@ impl EditorInputController {
             if button == MouseButton::Left && matches!(&released, Some(ActiveDrag::Slider { id, .. }) if crate::audio_mixer_input::is_mixer_slider(id)) { state.mixer.finish_drag(false, app, state.is_playing); }
             if button == MouseButton::Left { crate::skinning_3d::finish_slider(state, app, renderer.as_deref_mut(), true); }
             crate::inspector_anim2d::finish_controller_drag(state);
-            if button == MouseButton::Left && matches!(&released, Some(ActiveDrag::Slider { id, .. }) if id == crate::animator_override_layers::SLIDER) {
-                crate::animator_override_layers::finish_drag(state, app);
-            }
+            if button == MouseButton::Left && matches!(&released, Some(ActiveDrag::Slider { id, .. }) if id == crate::animator_override_layers::SLIDER) { crate::animator_override_layers::finish_drag(state, app); }
             crate::timeline_2d_actions::finish_color_drag(state);
             crate::color_picker::finish_input_color_drag(app, state, true);
             crate::rule_tile_actions::finish_tint(state);
@@ -735,8 +733,6 @@ impl EditorInputController {
             state.focus_panel = FocusPanel::Timeline;
         } else if name == "Slot_AnimStateMotion2D" { state.focus_panel = FocusPanel::Animator; }
         else if name.starts_with("Slot_Anim2d") || name.starts_with("Btn_Anim2d") || name.starts_with("Chk_Anim2d") || name.starts_with("Input_Anim2d") || name == "Seg_Anim2dDriver" { state.focus_panel = FocusPanel::Inspector; }
-
-
         // Dock Tab click / double-click Maximize / drag start
         if let Some((path, idx)) = parse_dock_tab_id(&name, "DockTab_") {
             state.close_menus();

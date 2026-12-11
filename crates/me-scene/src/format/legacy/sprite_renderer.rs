@@ -46,6 +46,13 @@ impl From<SerializedSpriteRenderer> for LegacySpriteRenderer {
     }
 }
 
+#[cfg(test)]
+impl<'de> serde::Deserialize<'de> for LegacySpriteRenderer {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        <SerializedSpriteRenderer as serde::Deserialize>::deserialize(deserializer).map(Into::into)
+    }
+}
+
 #[derive(Archive, Deserialize)]
 #[cfg_attr(test, derive(Serialize))]
 pub(super) struct AdaptiveSpriteRendererV74 {

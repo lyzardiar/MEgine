@@ -1,6 +1,6 @@
 # task_30de43f9 2D 浮力效应器
 
-规格基线 `4ba8857`。实现依据 [固定步、归档与 Cook](../designs/buoyancy-effector-2d.md) 和 [Inspector 与液面辅助线](../designs/buoyancy-effector-2d-ue.md)。`85ec074` 解决 54 个合入预检冲突，`0b7ae64` 将 `rewrite/v2` 更新至 `84ec4b3`。随后合入 `6d5ad33` 和 `5a6fba1`，解决自适应平铺的三处冲突和 Animator 点击草稿的一处冲突。
+规格基线 `4ba8857`。实现依据 [固定步、归档与 Cook](../designs/buoyancy-effector-2d.md) 和 [Inspector 与液面辅助线](../designs/buoyancy-effector-2d-ue.md)。`85ec074` 解决 54 个合入预检冲突，`0b7ae64` 将 `rewrite/v2` 更新至 `84ec4b3`。随后合入 `6d5ad33`、`5a6fba1` 和 `00df1a5`。最后一次合入保留自适应平铺的新增回放断言，并由 `controls_ctx::finish_text_focus_on_press` 处理自适应平铺、浮力和 Animator 的点击焦点。
 
 ## 变更范围
 
@@ -28,7 +28,9 @@
 | `cargo check --locked -p me-player --message-format=short` | Player 与共享归档类型检查 | 候选 `5566cc3` 退出 `0` |
 | `cargo test --locked -q -p me-physics --lib buoyancy_effector` | `BE2-01`～`BE2-06` 定向用例 | 候选 `5566cc3` 退出 `0`，6 项通过、0 项失败、190 项过滤 |
 | `cargo test --locked -q -p me-scene --lib buoyancy_effector_archive_tests` | 首轮 `BE2-07` 归档与 Prefab | 外层命令退出 `1`，队列记录 Cargo 退出 `101`。共享 `target/debug/build` 中依赖输出路径缺失（Windows `os error 3`），用例未启动。前次重试的队列进程已退出，未留下测试结果。 |
-| `cargo test --locked -q -p me-scene --lib buoyancy_effector_archive_tests` | 合入 `84ec4b3` 后复验 `BE2-07`、`MSCENE74` 写入和两种 `MSCENE73` 读入 | 退出 `0`，6 项通过、0 项失败、469 项过滤。验证同一实体同时保存 Sprite Shape 和浮力，分别读入两种历史布局，并覆盖 `MSCENE72`、RON、字段规范化、事务和 Prefab。日志为 `tmp/docs-artifacts/task_30de43f9/scene-archive.log`。 |
+| `cargo test --locked -q -p me-scene --lib buoyancy_effector_archive_tests` | 候选 `d4bf6bb` 复验 `BE2-07`、`MSCENE74` 写入和两种 `MSCENE73` 读入 | 退出 `0`，6 项通过、0 项失败、469 项过滤。验证同一实体同时保存 Sprite Shape 和浮力，分别读入两种历史布局，并覆盖 `MSCENE72`、RON、字段规范化、事务和 Prefab。日志为 `tmp/docs-artifacts/task_30de43f9/scene-archive.log`。 |
+| `cargo test --locked -q -p me-scene --lib buoyancy_effector_archive_tests` | 自适应平铺合入后首次归档复验 | 退出 `101`。旧 `v42` RON 测试夹具缺少 `LegacySpriteRenderer` 的 Serde 读入实现（`E0277`）。补充测试专用实现，复用当前 Sprite Renderer RON 字段默认值并转换到旧结构。失败日志为 `tmp/docs-artifacts/task_30de43f9/scene-archive-merged.log`。 |
+| `git merge-tree --write-tree -Xignore-cr-at-eol HEAD rewrite/v2` | 提交 `5563464` 与基线 `8527968` 的合入预检 | 退出 `0`，冲突 0。新基线只增加通用 Inspector 规格及其验证记录。 |
 
 真实 `MSCENE72` 夹具由 `d71eb17` 的生产 Cook 生成。`crates/me-scene/src/format/fixtures/buoyancy_effector_v72.mscene.bin` 的 SHA-256 为 `78192C532B875CF2158AE413C81B73940D7E88448CEAB5AE3720B0BAE709B0E5`。
 
