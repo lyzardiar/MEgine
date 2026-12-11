@@ -1,7 +1,7 @@
-use crate::{AssetError, AssetMeta, ImporterKind};
+use crate::{AssetError, AssetMeta, ImporterKind, SpriteMode};
 use me_base::AssetGuid;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path, PathBuf};
 
 #[path = "sprite_normal.rs"]
@@ -36,15 +36,46 @@ pub struct SpriteAssetIndex {
     invalid_sidecars: BTreeMap<String, String>,
     other_importers: BTreeMap<String, (AssetGuid, ImporterKind)>,
     other_by_guid: BTreeMap<AssetGuid, Vec<String>>,
+    authoring: Option<AuthoringSpriteChecks>,
+}
+
+struct AuthoringSpriteChecks {
+    project: PathBuf,
+    duplicate_guids: BTreeSet<AssetGuid>,
 }
 
 impl SpriteAssetIndex {
     pub fn scan(project: &Path) -> Result<Self, AssetError> {
+        Self::scan_with_authoring_checks(project, false)
+    }
+
+    /// Read-only scan for explicit saves. Includes cross-importer and orphan sidecar identities.
+    pub fn scan_for_authoring(project: &Path) -> Result<Self, AssetError> {
+        Self::scan_with_authoring_checks(project, true)
+    }
+
+    fn scan_with_authoring_checks(project: &Path, authoring: bool) -> Result<Self, AssetError> {
         let (flat, files) = project_asset_files(project)?;
         let mut index = Self { flat, ..Self::default() };
+        if authoring {
+            let mut seen = BTreeSet::new();
+            let mut duplicate_guids = BTreeSet::new();
+            for (relative, path) in &files {
+                let Some(source_relative) = relative.strip_suffix(".meta") else { continue };
+                let bytes = std::fs::read(path)?;
+                if let Ok(text) = std::str::from_utf8(&bytes)
+                    && let Ok(meta) = AssetMeta::parse(text, source_relative, ImporterKind::Sprite)
+                    && !meta.guid.is_zero() && !seen.insert(meta.guid)
+                {
+                    duplicate_guids.insert(meta.guid);
+                }
+            }
+            index.authoring = Some(AuthoringSpriteChecks { project: project.canonicalize()?, duplicate_guids });
+        }
         for (relative, path) in files {
             if !is_image(&path) || !regular_file(&AssetMeta::sidecar_path(&path)) { continue; }
-            match AssetMeta::read(&path, &relative, ImporterKind::Sprite) {
+            let meta = if authoring { read_authoring_sprite_meta(&path, &relative) } else { AssetMeta::read(&path, &relative, ImporterKind::Sprite) };
+            match meta {
                 Ok(meta) if meta.importer == ImporterKind::Sprite => {
                     index.by_guid.entry(meta.guid).or_default().push(relative.clone());
                     index.sources.insert(relative.clone(), SpriteAssetSource { path, relative, meta });
@@ -57,6 +88,52 @@ impl SpriteAssetIndex {
             }
         }
         Ok(index)
+    }
+
+    /// Resolve a saved Sprite identity, including its authored slice, without repairing broken links.
+    pub fn resolve_for_authoring(&self, guid: Option<AssetGuid>, path: &str, slice_id: u32) -> Result<&SpriteAssetSource, AssetError> {
+        let checks = self.authoring.as_ref().ok_or_else(|| AssetError::InvalidSprite("authoring requires scan_for_authoring".into()))?;
+        let guid = guid.filter(|guid| !guid.is_zero());
+        let mut hint = None;
+        if !path.is_empty() {
+            let relative = me_project::relative_path(Path::new(path)).map_err(|error| AssetError::InvalidSprite(error.to_string()))?;
+            hint = self.path_hint(&relative.to_string_lossy())?;
+            let mut candidate = checks.project.clone();
+            let mut hint_exists = true;
+            for part in relative.components() {
+                candidate.push(part);
+                match std::fs::symlink_metadata(&candidate) {
+                    Ok(metadata) if crate::file::is_link(&metadata) => return Err(AssetError::InvalidSprite(format!("linked Sprite path hint: {path:?}"))),
+                    Ok(_) => {}
+                    Err(error) if matches!(error.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory) => {
+                        hint_exists = false;
+                        break;
+                    }
+                    Err(error) => return Err(error.into()),
+                }
+            }
+            let sidecar = AssetMeta::sidecar_path(&candidate);
+            if hint_exists && let Some(expected) = guid
+                && regular_file(&sidecar)
+                && let Ok(meta) = AssetMeta::read(&candidate, path, ImporterKind::Sprite)
+                && meta.guid != expected
+            {
+                return Err(AssetError::InvalidSprite(format!("identity conflict: {path} has GUID {}, reference requires {expected}", meta.guid)));
+            }
+        }
+        let source = self.resolve_unambiguous(guid, hint.as_deref().unwrap_or_default())?;
+        if source.meta.guid.is_zero() || checks.duplicate_guids.contains(&source.meta.guid) {
+            return Err(AssetError::InvalidSprite(format!("zero or duplicate Sprite GUID {}", source.meta.guid)));
+        }
+        if slice_id != 0 && (source.meta.sprite.mode != SpriteMode::Multiple
+            || source.meta.sprite.slices.iter().filter(|slice| slice.id == slice_id).take(2).count() != 1)
+        {
+            return Err(AssetError::InvalidSprite(format!("Sprite {} has no unique slice ID {slice_id} in Multiple mode", source.relative)));
+        }
+        me_project::contained_file(&checks.project, Path::new(&source.relative), "MissingSpriteSource")
+            .map_err(|error| AssetError::InvalidSprite(error.to_string()))?;
+        source.meta.sprite.region(source.dimensions()?, slice_id)?;
+        Ok(source)
     }
 
     pub fn resolve(&self, guid: Option<AssetGuid>, path: &str) -> Result<&SpriteAssetSource, AssetError> {
@@ -120,6 +197,39 @@ impl SpriteAssetIndex {
     pub fn iter(&self) -> impl Iterator<Item = &SpriteAssetSource> {
         self.sources.values()
     }
+}
+
+fn read_authoring_sprite_meta(path: &Path, relative: &str) -> Result<AssetMeta, AssetError> {
+    let text = std::fs::read_to_string(AssetMeta::sidecar_path(path))?;
+    let text = text.trim_start_matches('\u{feff}').trim();
+    if let Ok(meta) = ron::from_str::<AssetMeta>(text) { return Ok(meta); }
+
+    // The runtime's legacy reader can recover a GUID from a malformed document.
+    // Explicit saves require a complete legacy document and a compatible importer.
+    #[derive(Deserialize)]
+    struct LegacySpriteMeta<'a> {
+        guid: &'a str,
+        importer: Option<&'a str>,
+    }
+    let invalid = || AssetError::InvalidSprite(format!("invalid Sprite sidecar: {relative}"));
+    let legacy = if let Ok(legacy) = serde_json::from_str::<LegacySpriteMeta<'_>>(text) {
+        legacy
+    } else {
+        let mut fields = BTreeMap::new();
+        for line in text.lines().map(str::trim).filter(|line| !line.is_empty() && !line.starts_with('#')) {
+            let (key, value) = line.split_once(':').ok_or_else(invalid)?;
+            let (key, value) = (key.trim(), value.trim().trim_matches('"'));
+            if !matches!(key, "schema" | "fileFormatVersion" | "guid" | "importer") || value.is_empty() || fields.insert(key, value).is_some() {
+                return Err(invalid());
+            }
+        }
+        LegacySpriteMeta { guid: fields.get("guid").copied().ok_or_else(invalid)?, importer: fields.get("importer").copied() }
+    };
+    let guid = legacy.guid.parse().map_err(|_| invalid())?;
+    if legacy.importer.is_some_and(|name| !name.eq_ignore_ascii_case("sprite")) {
+        return Err(AssetError::InvalidSprite(format!("{relative}: legacy sidecar importer is not Sprite")));
+    }
+    Ok(AssetMeta { guid, ..AssetMeta::for_path(relative, ImporterKind::Sprite) })
 }
 
 pub(crate) fn normalize_asset_path(path: &str) -> Result<String, AssetError> {
