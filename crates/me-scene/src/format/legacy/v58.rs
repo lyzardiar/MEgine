@@ -59,7 +59,7 @@ struct EntityV58 {
     hinge_joint_2d: Option<SerializedHingeJoint2D>,
     skinned_mesh_3d: Option<SerializedSkinnedMesh3D>,
     sprite_skin_2d: Option<SerializedSpriteSkin2D>,
-    camera_follow_2d: Option<SerializedCameraFollow2D>,
+    camera_follow_2d: Option<crate::format::legacy::CameraFollowV72>,
     rigid_body_3d: Option<RigidBody3D>,
     collider_3d: Option<Collider3D>,
     fixed_joint_3d: Option<SerializedFixedJoint3D>,
@@ -155,7 +155,7 @@ impl From<EntityV58> for EntityRecord {
             hinge_joint_2d: row.hinge_joint_2d,
             skinned_mesh_3d: row.skinned_mesh_3d,
             sprite_skin_2d: row.sprite_skin_2d,
-            camera_follow_2d: row.camera_follow_2d,
+            camera_follow_2d: row.camera_follow_2d.map(Into::into),
             rigid_body_3d: row.rigid_body_3d,
             collider_3d: row.collider_3d,
             fixed_joint_3d: row.fixed_joint_3d,
@@ -182,7 +182,7 @@ impl From<EntityV58> for EntityRecord {
             localized_text: row.localized_text,
             camera_target_texture: row.camera_target_texture,
             ui_drag_source: None, ui_drop_zone: None, ui_virtual_list: None,
-            sprite_ik_2d: None, navmesh_surface_3d: None, nav_agent_3d: None, ui_event_trigger: None, surface_effector_2d: None, ui_raw_image: None, constant_force_2d: None, relative_joint_2d: None, sprite_shape_2d: None,
+            sprite_ik_2d: None, navmesh_surface_3d: None, nav_agent_3d: None, ui_event_trigger: None, surface_effector_2d: None, ui_raw_image: None, constant_force_2d: None, relative_joint_2d: None, sprite_shape_2d: None, navmesh_link_3d: None,
         }
     }
 }

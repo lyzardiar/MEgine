@@ -1,4 +1,4 @@
-use me_nav::{AgentState, NavMesh3D, NavPathStatus3D, NavQueryOptions3D};
+use me_nav::{AgentState, NavLinkDirection3D, NavLinkEdge3D, NavMesh3D, NavPathResult3D, NavPathStatus3D, NavQueryOptions3D};
 use std::sync::Arc;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -16,26 +16,29 @@ pub struct ScriptAgentStatus3D {
 }
 
 #[derive(Default)]
-pub(crate) struct NavMeshSnapshot(pub Option<Arc<NavMesh3D>>);
+pub(crate) struct NavMeshSnapshot(pub Option<Arc<NavMesh3D>>, pub Arc<[NavLinkEdge3D]>);
 
 #[cfg(not(target_arch = "wasm32"))]
 impl PartialEq for NavMeshSnapshot {
     fn eq(&self, other: &Self) -> bool {
-        match (self.0.as_ref(), other.0.as_ref()) {
+        let same_mesh = match (self.0.as_ref(), other.0.as_ref()) {
             (None, None) => true,
             (Some(a), Some(b)) => Arc::ptr_eq(a, b),
             _ => false,
-        }
+        };
+        same_mesh && (Arc::ptr_eq(&self.1, &other.1) || self.1 == other.1)
     }
 }
 
 impl NavMeshSnapshot {
-    fn find(&self, start: [f32; 3], goal: [f32; 3], options: NavQueryOptions3D) -> (NavPathStatus3D, Vec<me_base::Vec3>) {
-        self.0.as_ref().map_or_else(|| (NavPathStatus3D::NavMeshUnavailable, Vec::new()), |mesh| {
-            let path = mesh.find_path(start.into(), goal.into(), options);
-            (path.status, path.waypoints)
-        })
+    fn find(&self, start: [f32; 3], goal: [f32; 3], options: NavQueryOptions3D) -> NavPathResult3D {
+        self.0.as_ref().map_or_else(|| NavPathResult3D { status: NavPathStatus3D::NavMeshUnavailable, waypoints: Vec::new(),
+            start_poly: None, end_poly: None, link_spans: Vec::new() }, |mesh| mesh.find_path_with_links(start.into(), goal.into(), options, &self.1))
     }
+}
+
+fn direction_name(direction: NavLinkDirection3D) -> &'static str {
+    match direction { NavLinkDirection3D::StartToEnd => "StartToEnd", NavLinkDirection3D::EndToStart => "EndToStart" }
 }
 
 fn status_name(status: NavPathStatus3D) -> &'static str {
@@ -109,12 +112,24 @@ pub(super) mod native {
         if op == "findPath3D" {
             let start = finite_vector(ctx, a, "expected a finite start vector")?;
             let goal = finite_vector(ctx, b, "expected a finite goal vector")?;
-            let (status, waypoints) = snapshot.nav_mesh.find(start, goal, options(ctx, extra)?);
+            let result = snapshot.nav_mesh.find(start, goal, options(ctx, extra)?);
             let points = Array::new(ctx.clone())?;
-            for (index, point) in waypoints.into_iter().enumerate() { points.set(index, array(ctx, point.to_array())?)?; }
+            for (index, point) in result.waypoints.into_iter().enumerate() { points.set(index, array(ctx, point.to_array())?)?; }
             let object = Object::new(ctx.clone())?;
-            object.set("status", status_name(status))?;
+            object.set("status", status_name(result.status))?;
             object.set("waypoints", points)?;
+            if !result.link_spans.is_empty() {
+                let spans = Array::new(ctx.clone())?;
+                for (index, span) in result.link_spans.into_iter().enumerate() {
+                    let item = Object::new(ctx.clone())?;
+                    item.set("linkId", span.link_id.to_string())?;
+                    item.set("direction", direction_name(span.direction))?;
+                    item.set("entryIndex", span.entry_index as u32)?;
+                    item.set("exitIndex", span.exit_index as u32)?;
+                    spans.set(index, item)?;
+                }
+                object.set("linkSpans", spans)?;
+            }
             return Ok(object.into_value());
         }
         let target = parse_target(ctx, a, default);
@@ -162,9 +177,18 @@ pub(crate) mod web {
     pub(crate) fn dispatch(current: &std::cell::RefCell<Option<Invocation>>, snapshot: &NavigationSnapshot, default: Option<Entity>,
         op: &str, [a, b, extra]: [&JsValue; 3]) -> JsResult<JsValue> {
         if op == "findPath3D" {
-            let (status, waypoints) = snapshot.nav_mesh.find(vector(a)?, vector(b)?, options(extra)?);
-            let points = waypoints.into_iter().map(|point| array(point.to_array())).collect::<Array>();
-            return object([("status", status_name(status).into()), ("waypoints", points.into())]);
+            let result = snapshot.nav_mesh.find(vector(a)?, vector(b)?, options(extra)?);
+            let points = result.waypoints.into_iter().map(|point| array(point.to_array())).collect::<Array>();
+            let path = object([("status", status_name(result.status).into()), ("waypoints", points.into())])?;
+            if !result.link_spans.is_empty() {
+                let spans = Array::new();
+                for span in result.link_spans {
+                    spans.push(&object([("linkId", span.link_id.to_string().into()), ("direction", direction_name(span.direction).into()),
+                        ("entryIndex", (span.entry_index as u32).into()), ("exitIndex", (span.exit_index as u32).into())])?);
+                }
+                set(&path, "linkSpans", spans)?;
+            }
+            return Ok(path);
         }
         let target = parse_entity(a, default);
         if op == "getAgentStatus" {

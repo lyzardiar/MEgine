@@ -85,7 +85,7 @@ pub(crate) fn spawn_prepared_records(
         let stable_target = |id| resolve_target(id).map(|target| (target, record_id(world, target)));
         let missing_id = |id| external_binding_ids.and_then(|ids| ids.get(&id)).copied().unwrap_or(id);
         let canvas = canvas_bindings::resolve(rec, stable_target, missing_id);
-        let follow = rec.camera_follow_2d.map(|follow| camera_follow::resolve(follow, stable_target, missing_id));
+        let follow = rec.camera_follow_2d.clone().map(|follow| camera_follow::resolve(follow, stable_target, missing_id));
         let stable_copy_target = |id| stable_target(id).filter(|&(_, stable_id)| id_map.contains_key(&id) || stable_id == missing_id(id));
         let sprite_ik = rec.sprite_ik_2d.as_ref().map(|ik| ik.resolve(|id| stable_copy_target(id).or_else(|| {
             let original = external_targets?.get(&id)?;
@@ -213,6 +213,7 @@ pub(crate) fn spawn_record(world: &mut World, rec: &EntityRecord, sibling_index:
     if let Some(force) = rec.constant_force_2d { cmd.insert(force.normalized()); }
     if let Some(group) = rec.composite_collider_2d { cmd.insert(group); }
     if let Some(surface) = &rec.navmesh_surface_3d { cmd.insert(surface.clone()); }
+    if let Some(link) = rec.navmesh_link_3d { cmd.insert(link); }
     if let Some(agent) = rec.nav_agent_3d { cmd.insert(agent); }
     if let Some(body) = rec.rigid_body_3d { cmd.insert(body); }
     if let Some(collider) = rec.collider_3d { cmd.insert(collider); }

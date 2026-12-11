@@ -310,6 +310,7 @@ impl SceneRenderer {
                 let space = OrderedQuadSpace::World(view_proj);
                 let attachment = if reference.is_some() { "pixel-perfect reference color" } else { "target_color" };
                 let mut info = color_pass("world_sprites_2d", attachment, view, wgpu::LoadOp::Load);
+                info.color_camera_local = reference.is_some();
                 if has_world_stream {
                     state.tilemaps.set_mask_receivers(&scene.sprite_mask_receivers);
                     stats.tilemap = state.tilemaps.prepare(WorldStream { gpu, textures, layers: &scene.tilemaps, sprites: &scene.sprites,

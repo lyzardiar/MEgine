@@ -14,12 +14,13 @@ macro_rules! archived_scene {
         archived_scene!(@layout [$collider] [$particle] [] $(#[$entity_attr])* $entity, $(#[$scene_attr])* $scene, $image, $listener,
             $row, $target, $list, $source, $zone, $line, $ik $(, $extra: $ty)*);
     };
-    (@layout [$collider:ty] [$particle:ty] [$($before_snapshot:tt)*] $(#[$entity_attr:meta])* $entity:ident, $(#[$scene_attr:meta])* $scene:ident, $image:ty, $listener:ty, $row:ident, $target:expr, $list:expr, $source:expr, $zone:expr, $line:expr, $ik:expr $(, $extra:ident: $ty:ty)*) => {
-        archived_scene!(@sprite_layout [$collider] [$particle] [$crate::format::legacy::sprite_renderer::LegacySpriteRenderer]
-            [$($before_snapshot)*] $(#[$entity_attr])* $entity, $(#[$scene_attr])* $scene, $image, $listener,
-            $row, $target, $list, $source, $zone, $line, $ik $(, $extra: $ty)*);
+    (@layout [$collider:ty] [$particle:ty] $($layout:tt)*) => {
+        archived_scene!(@with_sprite [$crate::format::legacy::sprite_renderer::LegacySpriteRenderer] [$collider] [$particle] $($layout)*);
     };
-    (@sprite_layout [$collider:ty] [$particle:ty] [$sprite:ty] [$($before_snapshot:tt)*] $(#[$entity_attr:meta])* $entity:ident, $(#[$scene_attr:meta])* $scene:ident, $image:ty, $listener:ty, $row:ident, $target:expr, $list:expr, $source:expr, $zone:expr, $line:expr, $ik:expr $(, $extra:ident: $ty:ty)*) => {
+    (@with_sprite [$sprite:ty] [$collider:ty] [$particle:ty] $($layout:tt)*) => {
+        archived_scene!(@with_camera [$crate::format::legacy::CameraFollowV72] [$sprite] [$collider] [$particle] $($layout)*);
+    };
+    (@with_camera [$follow:ty] [$sprite:ty] [$collider:ty] [$particle:ty] [$($before_snapshot:tt)*] $(#[$entity_attr:meta])* $entity:ident, $(#[$scene_attr:meta])* $scene:ident, $image:ty, $listener:ty, $row:ident, $target:expr, $list:expr, $source:expr, $zone:expr, $line:expr, $ik:expr $(, $extra:ident: $ty:ty)*) => {
         #[derive(Archive, RkyvDeserialize)]
         #[cfg_attr(test, derive(Default, rkyv::Serialize))]
         $(#[$entity_attr])*
@@ -77,7 +78,7 @@ macro_rules! archived_scene {
             hinge_joint_2d: Option<SerializedHingeJoint2D>,
             skinned_mesh_3d: Option<SerializedSkinnedMesh3D>,
             sprite_skin_2d: Option<SerializedSpriteSkin2D>,
-            camera_follow_2d: Option<SerializedCameraFollow2D>,
+            camera_follow_2d: Option<$follow>,
             rigid_body_3d: Option<RigidBody3D>,
             collider_3d: Option<Collider3D>,
             fixed_joint_3d: Option<SerializedFixedJoint3D>,
@@ -175,7 +176,7 @@ macro_rules! archived_scene {
                     hinge_joint_2d: $row.hinge_joint_2d,
                     skinned_mesh_3d: $row.skinned_mesh_3d,
                     sprite_skin_2d: $row.sprite_skin_2d,
-                    camera_follow_2d: $row.camera_follow_2d,
+                    camera_follow_2d: $row.camera_follow_2d.map(Into::into),
                     rigid_body_3d: $row.rigid_body_3d,
                     collider_3d: $row.collider_3d,
                     fixed_joint_3d: $row.fixed_joint_3d,
@@ -206,7 +207,7 @@ macro_rules! archived_scene {
                     ui_drag_source: $source,
                     ui_drop_zone: $zone,
                     navmesh_surface_3d: None,
-                    nav_agent_3d: None, ui_event_trigger: None, surface_effector_2d: None, ui_raw_image: None, constant_force_2d: None, relative_joint_2d: None, sprite_shape_2d: None,
+                    nav_agent_3d: None, ui_event_trigger: None, surface_effector_2d: None, ui_raw_image: None, constant_force_2d: None, relative_joint_2d: None, sprite_shape_2d: None, navmesh_link_3d: None,
                 }
             }
         }

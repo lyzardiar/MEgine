@@ -417,8 +417,14 @@ pub(crate) fn tab_field(state: &mut EditorState, app: &mut App, reverse: bool) -
         let (body, fields) = &*order;
         let count = fields.len();
         if count == 0 { return false; }
-        let focus = state.numeric_field.as_deref().or(state.canvas_controls.focus.as_deref().map(|field| if field == aspect::FIELD { aspect::RATIO } else { field }));
-        let current = focus.and_then(|field| fields.iter().position(|(name, _)| name == field));
+        let current = fields.iter().position(|(name, _)| {
+            if state.focused_input == FocusedInput::InspectorNumber {
+                return name.strip_prefix("Scrub_").is_some_and(|axis| state.numeric_field.as_deref() == Some(axis));
+            }
+            let focus = if state.focused_input == FocusedInput::InspectorCanvas { state.numeric_field.as_deref() } else { state.canvas_controls.focus.as_deref() };
+            focus == Some(name.as_str()) || focus == Some(aspect::FIELD) && name == aspect::RATIO
+                || focus == Some("CanvasEdit_OrderInLayer") && name == "OrderInLayer"
+        });
         let index = match current {
             Some(i) if reverse => (i + count - 1) % count,
             Some(i) => (i + 1) % count,
@@ -428,6 +434,10 @@ pub(crate) fn tab_field(state: &mut EditorState, app: &mut App, reverse: bool) -
         (*body, fields[index].clone())
     };
     let (field, rect) = next;
+    if state.focused_input == FocusedInput::InspectorNumber {
+        crate::inspector_actions::commit_inspector_number(state, app);
+        if state.focused_input == FocusedInput::InspectorNumber { return true; }
+    }
     use crate::inspector_canvas_control_actions as controls;
     let graphic_effect = crate::inspector_graphic_effects::tab_control(state, &field);
     let scrollbar_control = crate::inspector_standard_control_actions::is_scrollbar_control(&field);
@@ -451,9 +461,19 @@ pub(crate) fn tab_field(state: &mut EditorState, app: &mut App, reverse: bool) -
     let offset = if rect.y < body.y { rect.y - body.y } else { (rect.y + rect.height - body.y - body.height).max(0.0) };
     if field.starts_with("P2_Gravity_") { state.physics_ui.settings_scroll = (state.physics_ui.settings_scroll + offset).max(0.0); }
     else { state.insp_scroll = (state.insp_scroll + offset).max(0.0); }
+    if crate::insp_widgets::shared_tab_control(&field) {
+        state.canvas_controls.focus = Some(field.clone());
+        if let Some(axis) = field.strip_prefix("Scrub_") {
+            crate::inspector_actions::begin_transform_edit(state, app, axis);
+        } else if field == "Particle2DFoldComponent" {
+            crate::inspector_particle_2d::focus_component(state);
+        }
+        return true;
+    }
     if sprite_control { adaptive::set_tab(state, app, &field); return true; }
     state.canvas_controls.focus = (canvas_control || raw_control || event_trigger || gradient_control || sprite_swap || grid_control || swap_control || command == aspect::PICK || text_control || graphic_effect || trail_control || scrollbar_control || controls::is_check(&command) || fills::is_control(&command)).then_some(command.clone());
     if state.canvas_controls.focus.is_none() && !crate::inspector_tilemap::command(&command, state, app) && !crate::physics_2d::begin_field(&command, state, app) { handle_command(&command, state, app); }
+    if field == "OrderInLayer" { state.canvas_controls.focus = Some(command); }
     true
 }
 
@@ -465,6 +485,7 @@ pub(crate) fn pixel_camera_value(input: &str) -> Option<u32> {
 }
 
 pub(crate) fn commit_field(state: &mut EditorState, app: &mut App) {
+    if crate::inspector_2d::shared_order_invalid(state) { return; }
     if adaptive::finish_text(state, app, true) { return; }
     if crate::inspector_raw_image::finish(state, app) { return; }
     use crate::inspector_canvas_control_actions as controls;
