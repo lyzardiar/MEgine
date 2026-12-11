@@ -323,6 +323,7 @@ impl TilemapCache {
         let layers = stream.layers.layers.iter().filter(|layer| stream.layers.is_drawable(layer) && stream.sorting_groups.includes(layer.entity));
         let mut items: Vec<_> = layers.map(|layer| (World2dOrder::new(layer.sort_key, layer.entity, World2dDrawKind::Tilemap), WorldItem::Tilemap(layer)))
             .chain(stream.external.iter().enumerate().filter(|(_, draw)| !draw.draw.is_empty() && stream.sorting_groups.includes(Entity::from_bits(draw.order.entity_bits()))).map(|(index, draw)| (draw.order, WorldItem::External(index)))).collect();
+        // Stable ties preserve the internal ribbon/quad sequence of a particle emitter.
         if !stream.external.is_empty() || !stream.sorting_groups.is_empty() { items.sort_by(|(a, _), (b, _)| stream.sorting_groups.compare(*a, *b)); }
         for (order, item) in items {
             let split = sprites.partition_point(|sprite| stream.sorting_groups.compare(sprite_order(sprite), order).is_lt());
@@ -335,7 +336,7 @@ impl TilemapCache {
                     let source = match external.draw {
                         OrderedQuadDraw::Stream(quads) => Some((quads, QuadBlend::Alpha)),
                         OrderedQuadDraw::Additive(quads) => Some((quads, QuadBlend::Additive)),
-                        OrderedQuadDraw::Projected(_) | OrderedQuadDraw::Cached(_) | OrderedQuadDraw::Primitives { .. } => None,
+                        _ => None,
                     };
                     if let Some(ranges) = lighting.as_deref_mut() && let Some((source, blend)) = source
                         && external.light_mode.map_or_else(|| stream.lit_external.contains(&order.entity_bits()), |mode| mode.is_lit())

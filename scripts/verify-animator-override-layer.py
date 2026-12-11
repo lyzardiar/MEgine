@@ -59,7 +59,8 @@ def clip(project, name, tracks, event_ticks=(), wrap="Loop"):
 
 def state(name):
     motion = "" if name == "Empty" else f"motion_2d: Some({asset_ref(clip_path(name))}),"
-    return (f'(name: "{name}", motion: "", {motion} speed: 1.0, duration: 0.06666667, looping: true, '
+    looping = "false" if name == "Rising" else "true"
+    return (f'(name: "{name}", motion: "", {motion} speed: 1.0, duration: 0.06666667, looping: {looping}, '
             f'position: ({158.0 if name in ("A", "U", "Rising", "BasePose", "OverridePose", "Out") else 364.0}, 92.0), bob_amp: 0.0, spin_deg: 0.0)')
 
 

@@ -10,6 +10,8 @@ pub(crate) mod fields;
 #[path = "inspector_particle_2d_flipbook_actions.rs"] pub(crate) mod flipbook_actions;
 #[path = "inspector_particle_2d_sub_emitters.rs"]
 mod sub_emitters;
+#[path = "inspector_particle_2d_trails.rs"]
+pub(crate) mod trails;
 #[path = "inspector_particle_2d_ui.rs"]
 pub(crate) mod ui;
 #[cfg(test)]
@@ -44,6 +46,8 @@ pub(crate) const RING_MODE: &str = "Particle2DRingBufferMode";
 const RING_CHOICES: &[&str] = &["Disabled", "Pause Until Replaced", "Loop Until Replaced"];
 const FOLDS: [&str; 11] = ["Component", "Main", "Emission", "Shape", "LimitVelocity", "Appearance", "Flipbook", "Collision", "Rendering", "SubEmitters", "Noise"];
 const LIMIT_TOGGLE: &str = "Toggle Particle Limit Velocity";
+const LIMIT_FOLD: &str = "Particle2DFoldLimitVelocity";
+const LIMIT_ENABLED: &str = "Particle2DLimitVelocityEnabled";
 const LIMIT_EDIT: &str = "Edit Particle Limit Velocity";
 
 pub(crate) use ui::build;
@@ -52,6 +56,7 @@ pub(crate) struct Inspector {
     folds: [bool; FOLDS.len()],
     collision: collision::State,
     flipbook: flipbook_actions::State,
+    trails_open: bool,
     pub(crate) frame_assets: flipbook_actions::FrameAssets,
     pub(crate) prefab: crate::particle_prefab::State,
     repair: Option<ParticleSystem2D>,
@@ -68,6 +73,8 @@ pub(crate) struct Inspector {
     issue: Option<Issue>,
     focus: Option<String>,
     order: RefCell<Vec<(String, UiRect)>>,
+    focus_layout_dirty: Cell<bool>,
+    focus_layout_size: Cell<Option<[f32; 2]>>,
     inspector_bounds: Cell<UiRect>,
     curve_bounds: Cell<UiRect>,
     scroll_max: Cell<f32>,
@@ -79,8 +86,9 @@ impl Default for Inspector {
     fn default() -> Self {
         Self {
             folds: [true, true, true, false, false, false, false, false, false, false, false], collision: Default::default(), flipbook: Default::default(), frame_assets: Default::default(), prefab: Default::default(), repair: None, text: Default::default(), curve: None, color: None,
-            issue: None, limit_errors: Default::default(), limit_history_used: false, limit_saved_scene: None, focus: None,
+            trails_open: false, issue: None, limit_errors: Default::default(), limit_history_used: false, limit_saved_scene: None, focus: None,
             order: Default::default(), inspector_bounds: Default::default(), curve_bounds: Default::default(),
+            focus_layout_dirty: Cell::new(false), focus_layout_size: Cell::new(None),
             loop_draft: Default::default(), ring_menu_index: 0, ring_menu_scroll: 0.0, ring_menu_scroll_max: Cell::new(0.0),
             scroll_max: Cell::new(0.0), reported: HashMap::new(), sprite_diagnostic: None,
         }
@@ -89,6 +97,13 @@ impl Default for Inspector {
 
 impl Inspector {
     pub(crate) fn expand(&mut self) { self.folds[0] = true; }
+
+    fn set_limit_error(&mut self, index: usize, error: Option<String>) {
+        if self.limit_errors[index] != error {
+            self.limit_errors[index] = error;
+            self.focus_layout_dirty.set(true);
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -100,7 +115,7 @@ pub(crate) struct Issue {
 impl Issue {
     pub(crate) fn new(field: impl Into<String>, reason: impl Into<String>) -> Self { Self { field: field.into(), reason: reason.into() } }
     pub(crate) fn description(&self) -> String { format!("{} · {}", self.field, self.reason) }
-    fn curve(&self) -> bool { self.field.starts_with("key.") || self.field.starts_with("size_curve") || self.field.starts_with("color_gradient") }
+    fn curve(&self) -> bool { self.field.starts_with("key.") || self.field.starts_with("size_curve") || self.field.starts_with("color_gradient") || self.field.starts_with(trails::GRADIENT) }
 }
 
 impl From<ParticleValidationError> for Issue {
@@ -167,7 +182,10 @@ fn change(state: &mut EditorState, app: &mut App, label: &str, edit: impl FnOnce
 
 pub(crate) fn cancel_limit_input(state: &mut EditorState) {
     if fields::current(state).and_then(fields::limit_field).is_some() { fields::cancel(state); }
-    state.particle_inspector.limit_errors = Default::default();
+    if state.particle_inspector.limit_errors.iter().any(Option::is_some) {
+        state.particle_inspector.limit_errors = Default::default();
+        state.particle_inspector.focus_layout_dirty.set(true);
+    }
 }
 
 pub(crate) fn finish_limit_focus(state: &mut EditorState, app: &mut App) {
@@ -179,8 +197,8 @@ pub(crate) fn limit_draft_active(state: &EditorState) -> bool { fields::current(
 pub(crate) fn prepare_for_play(state: &mut EditorState) {
     cancel_ring_input(state);
     let focus = state.particle_inspector.focus.as_deref();
-    if focus == Some("Particle2DLimitVelocityEnabled") || focus.and_then(|id| id.strip_prefix(fields::PREFIX)).and_then(fields::limit_field).is_some() {
-        state.particle_inspector.focus = Some("Particle2DFoldLimitVelocity".into());
+    if focus == Some(LIMIT_ENABLED) || focus.and_then(|id| id.strip_prefix(fields::PREFIX)).and_then(fields::limit_field).is_some() {
+        state.particle_inspector.focus = Some(LIMIT_FOLD.into());
     }
     cancel_limit_input(state);
 }
@@ -204,9 +222,12 @@ pub(crate) fn on_selection(state: &mut EditorState) {
 }
 
 pub(crate) fn discard_for_play(state: &mut EditorState) {
-    let limit_focus = state.particle_inspector.focus.as_deref() == Some("Particle2DFoldLimitVelocity");
+    let limit_focus = state.particle_inspector.focus.as_deref() == Some(LIMIT_FOLD);
     discard(state);
-    if limit_focus { state.particle_inspector.focus = Some("Particle2DFoldLimitVelocity".into()); }
+    if limit_focus {
+        state.particle_inspector.focus = Some(LIMIT_FOLD.into());
+        state.particle_inspector.focus_layout_dirty.set(true);
+    }
 }
 
 pub(crate) fn ring_menu_open(state: &EditorState) -> bool {
@@ -243,20 +264,32 @@ pub(crate) fn focused_control(state: &EditorState) -> Option<&str> { state.parti
 pub(crate) fn focus_component(state: &mut EditorState) { state.particle_inspector.focus = Some("Particle2DFoldComponent".into()); }
 
 pub(crate) fn discard_for_history(state: &mut EditorState, app: &mut App, label: &str) {
-    if matches!(label, LIMIT_TOGGLE | LIMIT_EDIT) && let Some(saved) = &state.particle_inspector.limit_saved_scene {
-        state.scene_dirty = me_scene::capture_scene_document(&mut app.world, "") != *saved;
+    if matches!(label, LIMIT_TOGGLE | LIMIT_EDIT) {
+        state.particle_inspector.focus_layout_dirty.set(true);
+        if let Some(saved) = &state.particle_inspector.limit_saved_scene {
+            state.scene_dirty = me_scene::capture_scene_document(&mut app.world, "") != *saved;
+        }
     }
     let ring_focus = state.particle_inspector.focus.as_deref().is_some_and(|id| id == RING_MODE
         || id.strip_prefix(fields::PREFIX).and_then(fields::loop_field).is_some());
     let limit_focus = state.particle_inspector.focus.as_deref().is_some_and(|id| id == "Particle2DLimitVelocityEnabled"
         || id.strip_prefix(fields::PREFIX).and_then(fields::limit_field).is_some());
     let prewarm_focus = state.particle_inspector.focus.as_deref() == Some("Particle2DPrewarm");
+    let trail_focus = state.particle_inspector.focus.as_deref().filter(|id| {
+        matches!(*id, trails::FOLD | trails::ENABLED | trails::EDIT_GRADIENT)
+            || id.strip_prefix(fields::PREFIX).is_some_and(trails::numeric)
+    }).map(str::to_owned);
     discard(state);
     if prewarm_focus && let Some(value) = authored(state, app) {
         state.particle_inspector.focus = Some(if value.looping && !value.trigger_only { "Particle2DPrewarm" } else { "Particle2DLoop" }.into());
     }
     if limit_focus && authored(state, app).is_some() { state.particle_inspector.focus = Some("Particle2DLimitVelocityEnabled".into()); }
     if ring_focus && authored(state, app).is_some() { state.particle_inspector.focus = Some(RING_MODE.into()); }
+    if let Some(focus) = trail_focus && let Some(value) = authored(state, app) {
+        let target = if focus == trails::FOLD || value.validate().is_err() { trails::FOLD }
+            else if value.trails.is_none() || !trails::expanded(state) { trails::ENABLED } else { &focus };
+        state.particle_inspector.focus = Some(target.into());
+    }
 }
 
 pub(crate) fn report_invalid(state: &mut EditorState, app: &App) {
@@ -367,11 +400,17 @@ pub(crate) fn handle(name: &str, state: &mut EditorState, app: &mut App) -> bool
     if command == "Prewarm" && !settings(state, app).is_some_and(|value| value.looping && !value.trigger_only) { return true; }
     state.focus_panel = FocusPanel::Inspector;
     state.particle_inspector.focus = Some(name.into());
+    if name == trails::FOLD { trails::toggle_fold(state); return true; }
     if let Some(fold) = command.strip_prefix("Fold").and_then(|fold| FOLDS.iter().position(|&group| group == fold)) {
+        if fold == 0 && state.particle_inspector.folds[0] {
+            trails::cancel_hidden(state);
+            state.particle_inspector.focus = Some(name.into());
+        }
         if fold <= 1 { cancel_ring_input(state); }
         if matches!(FOLDS[fold], "Component" | "LimitVelocity") { cancel_limit_input(state); }
+        if matches!(FOLDS[fold], "Component" | "LimitVelocity") { state.particle_inspector.focus_layout_dirty.set(true); }
         if state.particle_inspector.folds[fold] && let Some(field) = fields::current(state)
-            && (fold == 0 || ui::group_of(field) + 1 == fold)
+            && (fold == 0 || ui::group_of(field) == fold - 1)
         {
             fields::cancel(state);
             state.particle_inspector.issue = None;
@@ -426,9 +465,14 @@ fn open_picker(state: &mut EditorState, name: &str) {
 }
 
 fn author_command(name: &str, command: &str, state: &mut EditorState, app: &mut App) {
-    if collision::command(name, state, app) || sub_emitters::command(name, state, app) { return; }
+    if trails::command(name, state, app) || collision::command(name, state, app) || sub_emitters::command(name, state, app) { return; }
     if let Some(field) = name.strip_prefix(fields::PREFIX) {
         fields::begin(field, state, app);
+    } else if let Some(index) = command.strip_prefix("CurveKey_").and_then(|index| index.parse::<usize>().ok()) {
+        if let Some(curve) = &mut state.particle_inspector.curve && curve.trails() && index < curve.len() {
+            curve.selected = Some(index);
+            state.particle_inspector.issue = None;
+        }
     } else if name == RING_MODE {
         cancel_ring_input(state);
         let index = settings(state, app).map_or(0, |value| ring_index(value.ring_buffer));
@@ -449,6 +493,7 @@ fn author_command(name: &str, command: &str, state: &mut EditorState, app: &mut 
             "LimitVelocityEnabled" => {
                 cancel_limit_input(state);
                 change(state, app, LIMIT_TOGGLE, |value| value.limit_velocity.enabled ^= true);
+                state.particle_inspector.focus_layout_dirty.set(true);
             }
             "NoiseEnabled" => change(state, app, "Toggle Particle Noise", |value| value.noise.enabled ^= true),
             "Awake" => change(state, app, "Toggle Play On Awake", |value| value.play_on_awake ^= true),
@@ -464,6 +509,12 @@ fn author_command(name: &str, command: &str, state: &mut EditorState, app: &mut 
             "CurveCancel" | "CurveClose" => close_curve(state),
             "CurveInsert" | "CurveDelete" | "CurvePrevious" | "CurveNext" => {
                 if let Some(curve) = &mut state.particle_inspector.curve {
+                    if curve.trails() && command == "CurveInsert" {
+                        let result = curve.insert_trail_key();
+                        state.particle_inspector.issue = None;
+                        show_result(state, result);
+                        return;
+                    }
                     match command {
                         "CurveInsert" if curve.len() < 32 => curve.insert ^= true,
                         "CurveDelete" => curve.delete_key(),
@@ -491,12 +542,24 @@ fn author_command(name: &str, command: &str, state: &mut EditorState, app: &mut 
 }
 
 fn apply_curve(state: &mut EditorState, app: &mut App) {
-    if fields::finish(state, app, true) && fields::current(state).is_some() { return; }
+    if fields::finish(state, app, true) && fields::current(state).is_some() {
+        if state.particle_inspector.curve.as_ref().is_some_and(Curve::trails) {
+            state.particle_inspector.focus.clone_from(&state.numeric_field);
+        }
+        return;
+    }
     let Some(curve) = state.particle_inspector.curve.clone() else { return; };
     let result = curve.validate().and_then(|()| {
         let Some(mut value) = settings(state, app).cloned() else { return Ok(()); };
-        curve.write_to(&mut value);
-        apply_fields(state, app, value, if curve.color() { "Edit Particle Color Gradient" } else { "Edit Particle Size Curve" })
+        let label = if curve.trails() {
+            let Some(trails) = value.trails.as_mut() else { return Ok(()); };
+            curve.write_to_trails(trails);
+            "Edit Particle Trail Gradient"
+        } else {
+            curve.write_to(&mut value);
+            if curve.color() { "Edit Particle Color Gradient" } else { "Edit Particle Size Curve" }
+        };
+        apply_fields(state, app, value, label)
     });
     match result {
         Ok(()) => close_curve(state),
@@ -508,7 +571,9 @@ fn close_curve(state: &mut EditorState) {
     fields::cancel(state);
     clear_color(state);
     let inspector = &mut state.particle_inspector;
-    if let Some(curve) = inspector.curve.take() { inspector.focus = Some(if curve.color() { "Particle2DColorCurve" } else { "Particle2DSizeCurve" }.into()); }
+    if let Some(curve) = inspector.curve.take() {
+        inspector.focus = Some(if curve.trails() { trails::EDIT_GRADIENT } else if curve.color() { "Particle2DColorCurve" } else { "Particle2DSizeCurve" }.into());
+    }
     if inspector.issue.as_ref().is_some_and(Issue::curve) { inspector.issue = None; }
 }
 
@@ -517,6 +582,7 @@ pub(crate) fn keep_text_focus(state: &EditorState, name: &str) -> bool {
         || limit_draft_active(state) && (matches!(name, "Menu_Edit" | "Menu_File" | "SaveSceneBtn" | "UndoButton" | "RedoButton"
             | "ResetDefaultSceneBtn" | "New2DSceneBtn" | "scene_view") || name.starts_with("Load") && state.open_menu == OpenMenu::File)
         || name == "Menu_Edit" && fields::current(state).and_then(fields::loop_field).is_some()
+        || fields::current(state).is_some_and(trails::numeric) && matches!(name, trails::FOLD | trails::ENABLED | "Particle2DFoldComponent")
         || fields::current(state).is_some() && matches!(name,
         "Particle2DCurveApply" | "Particle2DCurveCancel" | "Particle2DCurveClose" | "Particle2DRepairApply" | "Particle2DRepairCancel")
 }
@@ -568,6 +634,8 @@ fn curve_focus_section(name: &str) -> u8 {
 
 pub(crate) fn register_focus(tree: &mut UiTree, state: &EditorState) {
     let inspector = &state.particle_inspector;
+    inspector.focus_layout_dirty.set(false);
+    inspector.focus_layout_size.set(find_rect(tree, "EditorRoot").map(|root| [root.width, root.height]));
     let mut order = inspector.order.borrow_mut();
     order.clear();
     inspector.inspector_bounds.set(find_rect(tree, "InspectorBody").unwrap_or_default());
@@ -628,7 +696,7 @@ pub(crate) fn pointer_button(button: MouseButton, event: ElementState, tree: &Ui
     }
     if selects_other || matches!(name.as_str(), RING_MODE | "PlayButton" | "UndoButton" | "RedoButton" | "Particle2DFoldMain" | "Particle2DFoldComponent") {
         cancel_ring_input(state);
-    } else if name.is_empty() && fields::current(state).and_then(fields::loop_field).is_some() {
+    } else if name.is_empty() && fields::current(state).is_some_and(|field| fields::loop_field(field).is_some() || trails::numeric(field)) {
         fields::finish(state, app, false);
     }
     let restore_fold_for_play = name == "PlayButton" && focused_control(state) == Some("Particle2DFoldLimitVelocity");
@@ -704,7 +772,7 @@ pub(crate) fn key(key: KeyCode, ctrl: bool, shift: bool, alt: bool, state: &mut 
         if loop_range_can_cancel(state) { fields::cancel_loop(state); return true; }
         if let Some(index) = fields::current(state).and_then(fields::limit_field) {
             fields::cancel(state);
-            state.particle_inspector.limit_errors[index] = None;
+            state.particle_inspector.set_limit_error(index, None);
             return true;
         }
         if fields::end_scrub(state, app, true) || fields::current(state).is_some() {
@@ -738,15 +806,27 @@ pub(crate) fn key(key: KeyCode, ctrl: bool, shift: bool, alt: bool, state: &mut 
             return true;
         }
     }
-    if matches!(key, KeyCode::Enter | KeyCode::Space) && state.focused_input == FocusedInput::None
+    if matches!(key, KeyCode::Enter | KeyCode::NumpadEnter | KeyCode::Space) && state.focused_input == FocusedInput::None
         && let Some(target) = state.particle_inspector.focus.clone()
         && state.particle_inspector.order.borrow().iter().any(|(name, _)| *name == target) {
+        if matches!((target.as_str(), key), (trails::FOLD, KeyCode::Space) | (trails::ENABLED, KeyCode::Enter | KeyCode::NumpadEnter)) { return true; }
+        if key == KeyCode::NumpadEnter && !matches!(target.as_str(), trails::FOLD | trails::EDIT_GRADIENT) && !curve_open(state) { return false; }
         return handle(&target, state, app);
     }
     false
 }
 
+fn refresh_focus_layout(state: &EditorState, app: &mut App) -> bool {
+    // Input can arrive before the redraw that publishes updated fields and validation notes.
+    if state.particle_inspector.focus_layout_dirty.get() && let Some([width, height]) = state.particle_inspector.focus_layout_size.get() {
+        crate::workspace::layout_published_workspace(app, state, width, height);
+        return true;
+    }
+    false
+}
+
 fn tab(state: &mut EditorState, app: &mut App, reverse: bool) -> bool {
+    refresh_focus_layout(state, app);
     let inspector = &state.particle_inspector;
     let at_edge = if reverse { inspector.order.borrow().first().cloned() } else { inspector.order.borrow().last().cloned() };
     if inspector.curve.is_none() && !color_target(state) && at_edge.as_ref().is_some_and(|(id, _)| inspector.focus.as_ref() == Some(id))
@@ -757,7 +837,7 @@ fn tab(state: &mut EditorState, app: &mut App, reverse: bool) -> bool {
         state.canvas_controls.focus = Some("Particle2DFoldComponent".into());
         return crate::inspector_2d_actions::tab_field(state, app, reverse);
     }
-    let (target, rect) = {
+    let (target, mut rect) = {
         let order = inspector.order.borrow();
         let count = order.len();
         if count == 0 { return false; }
@@ -772,7 +852,11 @@ fn tab(state: &mut EditorState, app: &mut App, reverse: bool) -> bool {
     };
     if state.focused_input == FocusedInput::InspectorCanvas && fields::current(state).is_none() { return false; }
     if !fields::same_group(state, &target) { fields::finish(state, app, false); }
-    let color_open = color_target(state) && state.open_menu == OpenMenu::ColorPicker;
+    if refresh_focus_layout(state, app) && let Some((_, updated)) = state.particle_inspector.order.borrow().iter().find(|(id, _)| *id == target) {
+        rect = *updated;
+    }
+    let color_target = color_target(state);
+    let color_open = color_target && state.open_menu == OpenMenu::ColorPicker;
     let inspector = &mut state.particle_inspector;
     let reveal = |rect: UiRect, bounds: UiRect| if rect.y < bounds.y { rect.y - bounds.y } else { (rect.y + rect.height - bounds.y - bounds.height).max(0.0) };
     if let Some(curve) = &mut inspector.curve {
@@ -782,8 +866,10 @@ fn tab(state: &mut EditorState, app: &mut App, reverse: bool) -> bool {
             let delta = if rect.height > bounds.height { rect.y - bounds.y } else { reveal(rect, bounds) };
             curve.scroll = (curve.scroll + delta).clamp(0.0, inspector.scroll_max.get());
         }
-    } else if !color_target(state) {
-        state.insp_scroll = (state.insp_scroll + reveal(rect, state.particle_inspector.inspector_bounds.get())).max(0.0);
+    } else if !color_target {
+        let scroll = (state.insp_scroll + reveal(rect, inspector.inspector_bounds.get())).max(0.0);
+        if state.insp_scroll != scroll { inspector.focus_layout_dirty.set(true); }
+        state.insp_scroll = scroll;
     }
     state.particle_inspector.focus = Some(target.clone());
     if let Some(field) = target.strip_prefix(fields::PREFIX) { fields::begin(field, state, app); }

@@ -260,6 +260,8 @@ impl ParticlePreview {
 
     pub(crate) fn frame(&self) -> u64 { self.completed.as_ref().map_or(0, |frame| frame.frame) }
 
+    pub(crate) fn generation(&self) -> u64 { self.generation }
+
     fn enabled(&self) -> bool { !self.suspended && self.target.as_ref().is_some_and(|target| target.error.is_none()) }
 
     fn axis_frame(&self) -> u32 { self.frame().min(u64::from(self.axis_end)) as u32 }
@@ -351,6 +353,12 @@ impl ParticlePreview {
     pub(crate) fn collision_budget(&self) -> Option<(me_vfx::ParticleCollisionStats2D, u32, u32)> {
         let sim = self.completed.as_ref()?.simulation.two_d()?;
         Some((sim.stats(scene::EMITTER)?.collision, sim.step_collision_queries_used(), sim.max_collision_queries_per_step()))
+    }
+
+    pub(crate) fn trail_stats(&self) -> Option<me_vfx::ParticleTrailStats2D> {
+        if self.suspended { return None; }
+        let stats = self.completed.as_ref()?.simulation.two_d()?.trail_stats();
+        stats.has_enabled_emitters.then_some(stats)
     }
 
     fn stop_clock(&mut self) {

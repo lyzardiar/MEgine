@@ -13,6 +13,8 @@ use me_vfx::{ParticleBurst, ParticleLightMode2D, ParticleShape};
 use winit::event::{ElementState, MouseButton, MouseScrollDelta};
 use winit::keyboard::KeyCode;
 
+#[path = "particle_preview_trails_tests.rs"]
+mod trails;
 #[path = "particle_preview_subemitter_tests.rs"]
 mod subemitters;
 #[path = "particle_preview_3d_tests.rs"]

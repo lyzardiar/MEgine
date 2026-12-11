@@ -5,6 +5,8 @@ use me_render::{LightMode2D, ShadowShape2D};
 use me_vfx::{ParticleBurst, ParticleLightMode2D, ParticleRuntime2D, ParticleSeed, ParticleShape, initialize_particle_simulation_2d};
 use std::path::PathBuf;
 
+mod trails;
+
 const PARTICLE_RON: &str = r#"(
     schema_version: 14, name: "Particles",
     entities: [(

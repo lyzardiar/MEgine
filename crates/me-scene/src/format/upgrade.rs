@@ -20,6 +20,7 @@ pub(super) fn matches_existing_scene_ron(path: &Path, canonical: &str, without_s
     let Ok(header) = ron::from_str::<Header>(&existing) else { return false };
     if header.schema_version == 72 && without_sprite_shape {
         let Ok(scene) = super::decode_scene_ron(&existing) else { return false; };
+        if scene.entities.iter().any(|record| record.particle_system_2d.is_some()) { return false; }
         let Ok(scene) = scene_for_save(&scene) else { return false; };
         return ron::ser::to_string_pretty(scene.as_ref(), ron::ser::PrettyConfig::default()).is_ok_and(|text| text == canonical);
     }

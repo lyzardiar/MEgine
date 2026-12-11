@@ -4,7 +4,9 @@ mod collision;
 mod limit_velocity;
 mod scene;
 mod prewarm;
+mod pt2;
 pub(super) mod ring_buffer;
+pub(super) use pt2::run as run_pt2;
 
 use super::{Contract, Editor, OffscreenCaptureTarget, Result, evidence_dir, inspector_capture::{bounds, node, visible}, require};
 use crate::{controls::EditorInputController, controls_ctx::hover_name, keyboard::EditorKeyInput, state::{EditorLayout, FocusPanel}, theme_ext::pk};
@@ -22,6 +24,16 @@ const EPS: f32 = 0.05;
 pub(super) fn run(output: &Path) -> Result {
     let root = std::env::current_dir()?;
     let output = evidence_dir(output)?;
+    run_cases(&root, &output, false)
+}
+
+pub(super) fn run_limit_velocity(output: &Path) -> Result {
+    let root = std::env::current_dir()?;
+    let output = evidence_dir(output)?;
+    run_cases(&root, &output, true)
+}
+
+fn run_cases(root: &Path, output: &Path, limit_only: bool) -> Result {
     let project = output.join("project");
     fs::create_dir(&project)?;
     for pack in [super::PACK, COLLISION] {
@@ -30,20 +42,28 @@ pub(super) fn run(output: &Path) -> Result {
     let contract: Contract = serde_json::from_slice(&fs::read(root.join(super::PACK).join("contract.json"))?)?;
     let gpu = GpuDevice::new_headless(GpuDeviceConfig::default())?;
     let adapter = gpu.adapter.get_info();
-    let mut probe = Probe { editor: Editor::new(project, output.clone(), contract, gpu)?, input: EditorInputController::default(),
+    let mut probe = Probe { editor: Editor::new(project, output.to_owned(), contract, gpu)?, input: EditorInputController::default(),
         size: [0, 0], prefix: String::new(), frames: Vec::new(), checks: Vec::new() };
     for size in SIZES {
         probe.size = size;
+        if limit_only {
+            probe.prefix = format!("{}x{}", size[0], size[1]);
+            limit_velocity::record(&mut probe);
+            probe.record("t5-warning-and-recovery / 200 px", Probe::warning);
+            continue;
+        }
         for (preset, name) in [(Some(EditorLayout::Default), "default"), (Some(EditorLayout::TwoByThree), "2-by-3"), (None, "200px")] {
             probe.prefix = format!("{name}-{}x{}", size[0], size[1]);
             probe.record("inspector-error-and-fields", |p| p.error(preset));
             probe.record("curve-keyboard-and-camera-stack-priority", |p| p.curve(preset));
             if preset.is_none() {
                 probe.record("PPW-UE-01..04 prewarm layout, keyboard and history", Probe::prewarm);
-                probe.record("PLV-U01..06 Limit Velocity layout and author transactions", Probe::limit_velocity);
+                limit_velocity::record(&mut probe);
                 probe.record("collision-rows-and-layer-popup", Probe::layers);
                 probe.record("t5-warning-and-recovery", Probe::warning);
                 probe.record("scene-transport-input-isolation", Probe::isolation);
+                probe.record("PT2-U01/U04 Scene transport", Probe::pt2_transport);
+                probe.record("PT2-U01/U02/U03/U05 Inspector route and archive", |p| p.pt2_author(WIDTH));
             }
         }
     }
@@ -56,6 +76,18 @@ pub(super) fn run(output: &Path) -> Result {
     }))?)?;
     println!("Particle 2D narrow: {passed} passed, {failed} failed, {} original frames", probe.frames.len());
     require(failed == 0, format!("see {}", output.join("summary.json").display()))
+}
+
+#[test]
+fn limit_velocity_author_replay() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(2).unwrap();
+    let run = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis();
+    let output = root.join(format!("tmp/docs-artifacts/task_a4e4f0ac/limit-velocity-{run}"));
+    fs::create_dir_all(&output).unwrap();
+    let worker_output = output.clone();
+    std::thread::Builder::new().name("limit-velocity-author-replay".into()).stack_size(8 * 1024 * 1024)
+        .spawn(move || run_cases(root, &worker_output, true).map_err(|error| error.to_string())).unwrap().join().unwrap().unwrap();
+    println!("Evidence: {}", output.display());
 }
 
 struct Probe {

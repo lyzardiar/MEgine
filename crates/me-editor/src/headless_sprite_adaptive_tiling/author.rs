@@ -133,14 +133,21 @@ pub(super) fn keyboard(editor: &mut Editor, output: &Path) -> Result<Value> {
     editor.layout(NARROW, 200.0);
     editor.click(DRAW)?;
     editor.key(KeyCode::Escape, NONE);
-    focused(editor, DRAW, DRAW)?;
+    focused(editor, DRAW, DRAW, "Draw Mode Esc")?;
     editor.key(KeyCode::Enter, NONE);
     editor.key(KeyCode::ArrowDown, NONE);
     editor.key(KeyCode::ArrowDown, NONE);
     editor.key(KeyCode::Enter, NONE);
     require(sprite(editor, panel)?.draw_mode == SpriteDrawMode::Tiled, "keyboard Draw Mode picker failed to select Tiled")?;
     editor.key(KeyCode::Tab, NONE);
-    focused(editor, TILE, TILE)?;
+    let tile = focused(editor, TILE, TILE, "Tab after choosing Tiled")?;
+    let tree = editor.tree();
+    let hit = crate::controls_ctx::hover_name(&tree, tile.x + tile.width / 2.0, tile.y + tile.height / 2.0);
+    require(hit == TILE && control(&tree, TILE).is_some_and(|node| node.style.border_width == 2.0), format!("Tile Mode center hit {hit:?} or lacked a focus border"))?;
+    editor.render(&tree, NARROW)?.save(output.join("inspector-narrow-tile-focus.png"))?;
+    editor.key(KeyCode::Space, NONE);
+    editor.key(KeyCode::Escape, NONE);
+    focused(editor, TILE, TILE, "Tile Mode Esc")?;
     editor.key(KeyCode::Space, NONE);
     editor.key(KeyCode::ArrowDown, NONE);
     editor.key(KeyCode::Enter, NONE);
@@ -149,21 +156,24 @@ pub(super) fn keyboard(editor: &mut Editor, output: &Path) -> Result<Value> {
     let mut forward = Vec::new();
     for (focus, id) in stops {
         editor.key(KeyCode::Tab, NONE);
-        forward.push((focus, rect_values(focused(editor, focus, id)?)));
+        forward.push((focus, rect_values(focused(editor, focus, id, "forward Tab")?)));
     }
+    let mut reverse = Vec::new();
     for (focus, id) in stops[..4].iter().rev().copied().chain([(TILE, TILE), (DRAW, DRAW)]) {
         editor.key(KeyCode::Tab, ModifiersState::SHIFT);
-        focused(editor, focus, id)?;
+        reverse.push((focus, rect_values(focused(editor, focus, id, "reverse Tab")?)));
     }
     editor.key(KeyCode::Tab, NONE);
     editor.key(KeyCode::Tab, NONE);
-    focused(editor, TRACK, TRACK)?;
+    let hidden_track = focused(editor, TRACK, TRACK, "Tab before Undo")?;
     editor.key(KeyCode::KeyZ, CONTROL);
-    focused(editor, TILE, TILE)?;
+    let undo_focus = focused(editor, TILE, TILE, "Undo hides focused track")?;
     fields(editor, true, false, true)?;
+    let hit = crate::controls_ctx::hover_name(&editor.tree(), hidden_track.x + hidden_track.width / 2.0, hidden_track.y + hidden_track.height / 2.0);
+    require(hit != TRACK && hit != VALUE, format!("Undo left a hidden threshold hit target: {hit}"))?;
     editor.key(KeyCode::KeyY, CONTROL);
     editor.key(KeyCode::Tab, NONE);
-    focused(editor, TRACK, TRACK)?;
+    focused(editor, TRACK, TRACK, "Tab after Redo")?;
     let before = editor.history().0;
     for (key, value) in [(KeyCode::Home, 0.0_f32), (KeyCode::ArrowRight, 0.01), (KeyCode::ArrowDown, 0.0), (KeyCode::End, 1.0)] {
         editor.key(key, NONE);
@@ -178,20 +188,26 @@ pub(super) fn keyboard(editor: &mut Editor, output: &Path) -> Result<Value> {
     let [track, number, error] = [rect(&tree, TRACK)?, rect(&tree, VALUE)?, rect(&tree, ERROR)?];
     require((body.width - 200.0).abs() <= 1.0 && track.y < number.y && number.y < error.y && track.height >= 24.0 && number.height >= 24.0 && error.x >= body.x && error.x + error.width <= body.x + body.width + 1.0,
         format!("200 px narrow layout failed: body={body:?} track={track:?} number={number:?} error={error:?}"))?;
+    let error_lines = tree.iter().filter(|(_, node)| node.name == ERROR || node.name.starts_with("SpriteStretchValueError::line_"))
+        .map(|(_, node)| Ok((text(&tree, &node.name)?, node.computed_rect))).collect::<Result<Vec<_>>>()?;
+    let message = error_lines.iter().map(|(line, _)| line.as_str()).collect::<Vec<_>>().join(" ");
+    require(message == "Enter a finite value from 0 to 1." && error_lines.iter().all(|(_, r)| r.x >= body.x && r.x + r.width <= body.x + body.width + 1.0),
+        format!("narrow error is incomplete or overflows: {error_lines:?}"))?;
     editor.render(&tree, NARROW)?.save(output.join("inspector-narrow-invalid.png"))?;
     edit(editor, VALUE, "0.25")?;
     editor.key(KeyCode::Escape, NONE);
     require(sprite(editor, panel)?.adaptive_threshold == 1.0 && editor.history().0 == before + 4, "Esc committed a numeric draft")?;
-    Ok(json!({"inspector_px": body.width, "forward_focus": forward, "error": rect_values(error)}))
+    Ok(json!({"inspector_px": body.width, "tile_hit": TILE, "tile_focus": rect_values(tile), "undo_focus": rect_values(undo_focus),
+        "forward_focus": forward, "reverse_focus": reverse, "error": rect_values(error), "error_lines": error_lines.len()}))
 }
 
-fn focused(editor: &mut Editor, focus: &str, id: &str) -> Result<me_ui::UiRect> {
+fn focused(editor: &mut Editor, focus: &str, id: &str, step: &str) -> Result<me_ui::UiRect> {
     let tree = editor.tree();
     let actual = editor.state.numeric_field.as_deref().or(editor.state.canvas_controls.focus.as_deref());
-    require(actual == Some(focus), format!("expected focus {focus}, found {actual:?}"))?;
+    require(actual == Some(focus), format!("{step}: expected focus {focus}, found {actual:?}"))?;
     let view = rect(&tree, "InspectorBody")?;
     let r = rect(&tree, id)?;
-    require(r.height >= 24.0 && r.y >= view.y - 1.0 && r.y + r.height <= view.y + view.height + 1.0, format!("focused {id} is clipped: control={r:?}, inspector={view:?}"))?;
+    require(r.height >= 24.0 && r.y >= view.y - 1.0 && r.y + r.height <= view.y + view.height + 1.0, format!("{step}: focused {id} is clipped: control={r:?}, inspector={view:?}"))?;
     Ok(r)
 }
 
@@ -296,7 +312,7 @@ fn pointer(editor: &mut Editor, [x, y]: [f32; 2], edge: Option<ElementState>) {
     editor.app.tick_edit_only();
 }
 
-pub(super) fn archives(editor: &mut Editor) -> Result<Value> {
+pub(super) fn archives(editor: &mut Editor, output: &Path) -> Result<Value> {
     let panel = setup(editor)?;
     enter(editor, VALUE, "0.75")?;
     pick(editor, DRAW, 1)?;
@@ -352,11 +368,11 @@ pub(super) fn archives(editor: &mut Editor) -> Result<Value> {
     }
 
     let frozen = "FrozenSpriteV72.mscene.bin";
-    let replay = frozen_bin(&project, editor, frozen)?;
+    let replay = frozen_bin(&project, editor, frozen, output)?;
     Ok(json!({"archives": paths, "threshold": 0.75, "size": SIZE, "legacy_ron_quads": 25, "partial_ron_quads": [16, 12], "legacy_bin": frozen, "legacy_bin_replay": replay, "legacy_defaults": ["Continuous", "0.5"]}))
 }
 
-fn frozen_bin(project: &Path, editor: &Editor, frozen: &str) -> Result<Value> {
+fn frozen_bin(project: &Path, editor: &Editor, frozen: &str, output: &Path) -> Result<Value> {
     const GEM: &str = "assets/sprite-normal-lighting-2d/Textures/BevelGem.png";
     const ENTITY: &str = "GemWest_FlipX";
     let textures = project.join("assets/sprite-normal-lighting-2d/Textures");
@@ -412,9 +428,12 @@ fn frozen_bin(project: &Path, editor: &Editor, frozen: &str) -> Result<Value> {
     let [target, source, uv, clamp] = regions[160];
     let x_cuts: Vec<_> = std::iter::once(regions[0][0][0]).chain(regions[..16].iter().map(|quad| quad[0][2])).collect();
     let y_cuts: Vec<_> = std::iter::once(regions[0][0][1]).chain(regions.iter().step_by(16).map(|quad| quad[0][3])).collect();
+    let evidence_file = "frozen-bin-regions.json";
+    let evidence: Vec<_> = regions.iter().map(|[target, source, uv, clamp]| json!({"target": target, "source_px": source, "uv": uv, "uv_clamp": clamp})).collect();
+    std::fs::write(output.join(evidence_file), serde_json::to_vec_pretty(&evidence)?)?;
     Ok(json!({"entity": ENTITY, "sprite_path": reference.path, "slice_id": reference.slice_id, "texture_px": texture.texture_size,
         "slice_px": texture.rect_px, "border_px": texture.border, "pixels_per_unit": texture.pixels_per_unit, "filter": "Nearest",
-        "size": [31.0, 21.0], "flip": [true, false], "x_cuts": x_cuts, "y_cuts": y_cuts, "submitted_quads": submitted, "traced_quads": regions.len(),
+        "size": [31.0, 21.0], "flip": [true, false], "x_cuts": x_cuts, "y_cuts": y_cuts, "submitted_quads": submitted, "traced_quads": regions.len(), "verified_regions": evidence_file,
         "mirrored_tail": {"target": target, "source_px": source, "uv": uv, "uv_clamp": clamp}}))
 }
 

@@ -19,6 +19,7 @@ pub(crate) const NATURAL: &str = "SpriteSizeNaturalBtn";
 const FOLD: &str = "Fold_Sprite";
 const X: &str = "SpriteSizeX";
 const Y: &str = "SpriteSizeY";
+const TAB_FIELDS: [&str; 7] = [DRAW, TILE, TRACK, VALUE, X, Y, NATURAL];
 const HELP: &str = "Each axis starts tiling when its center reaches the source center size × (1 + Stretch Value).";
 
 #[derive(Default)]
@@ -336,6 +337,24 @@ pub(crate) fn set_tab(state: &mut EditorState, app: &App, id: &str) {
     if id == VALUE { begin_text(state, app); }
 }
 
+pub(crate) fn tab_neighbor(state: &EditorState, app: &App, reverse: bool) -> Option<&'static str> {
+    if state.focus_panel != FocusPanel::Inspector || state.active_modal != crate::state::ActiveModal::None { return None; }
+    let focus = match state.focused_input {
+        FocusedInput::InspectorCanvas => state.numeric_field.as_deref(),
+        FocusedInput::None => state.canvas_controls.focus.as_deref(),
+        _ => None,
+    }?;
+    let index = TAB_FIELDS.iter().position(|&id| id == focus)?;
+    // A picker or history step can change the fields before the next layout pass.
+    if !visible(state, app, focus) { return None; }
+    if reverse { TAB_FIELDS[..index].iter().rev().copied().find(|id| visible(state, app, id)) }
+    else { TAB_FIELDS[index + 1..].iter().copied().find(|id| visible(state, app, id)) }
+}
+
+pub(crate) fn reveal_tab(state: &EditorState, id: &'static str) {
+    state.sprite_adaptive.reveal.set(Some(id));
+}
+
 pub(crate) fn command(name: &str, state: &mut EditorState, app: &mut App) -> bool {
     if name == FOLD {
         if state.canvas_controls.focus.as_deref().is_some_and(control) || state.numeric_field.as_deref().is_some_and(|id| matches!(id, X | Y)) {
@@ -472,12 +491,14 @@ mod tests {
 
 pub(crate) fn reveal(tree: &mut UiTree, state: &EditorState) -> bool {
     let Some(id) = state.sprite_adaptive.reveal.take() else { return false; };
+    let id = match id { X => "CanvasEdit_SpriteSizeX", Y => "CanvasEdit_SpriteSizeY", _ => id };
     let Some((field, body)) = find_rect(tree, id).zip(find_rect(tree, "InspectorBody")) else { return false; };
     let delta = if field.y < body.y { field.y - body.y } else { (field.y + field.height - body.y - body.height).max(0.0) };
     if delta == 0.0 { return false; }
     let Some((content, node)) = tree.iter().find(|(_, node)| node.name == "InspectorContent") else { return false; };
     let style = node.style;
-    let offset = (state.script_ui.reveal_scroll.get().unwrap_or(state.insp_scroll) + delta).max(0.0);
+    let offset = (-style.absolute_pos.unwrap_or_default()[1] + delta).max(0.0);
+    state.prefab_ui.reveal_scroll.set(None);
     state.script_ui.reveal_scroll.set(Some(offset));
     tree.set_style(content, UiStyle { absolute_pos: Some([0.0, -offset]), ..style });
     true

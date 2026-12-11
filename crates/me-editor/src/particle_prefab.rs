@@ -46,7 +46,7 @@ impl State {
         let mut entries = Vec::new();
         if let Some((_, fields)) = &self.menu {
             for &field in fields {
-                let suffix = match field { Field::Sprite => "Sprite", Field::Flipbook => "Flipbook", Field::Noise => "Noise", Field::Prewarm => "Prewarm", Field::LimitVelocity => "LimitVelocity" };
+                let suffix = match field { Field::Sprite => "Sprite", Field::Flipbook => "Flipbook", Field::Noise => "Noise", Field::Prewarm => "Prewarm", Field::Trails => "Trails", Field::LimitVelocity => "LimitVelocity" };
                 entries.push(item_ex(format!("{PICKER}::key-{suffix}"), None, field.key(), "", false, false));
                 let title = if field == Field::LimitVelocity { "Limit Velocity" } else { suffix };
                 for action in ["Revert", "Apply"] {
@@ -96,6 +96,7 @@ pub(crate) fn select(state: &mut EditorState, app: &mut App, action: &str) {
         "RevertPrewarm" => (Field::Prewarm, false), "ApplyPrewarm" => (Field::Prewarm, true),
         "RevertLimitVelocity" => (Field::LimitVelocity, false), "ApplyLimitVelocity" => (Field::LimitVelocity, true),
         "RevertNoise" => (Field::Noise, false), "ApplyNoise" => (Field::Noise, true),
+        "RevertTrails" => (Field::Trails, false), "ApplyTrails" => (Field::Trails, true),
         _ => return,
     };
     crate::inspector_particle_2d::cancel_limit_input(state);
