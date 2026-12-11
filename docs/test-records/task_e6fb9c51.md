@@ -54,3 +54,7 @@
 复现入口：区域窄栏 `cargo test -q --locked -p me-editor --bin me-editor --message-format=short -- physics_2d::area_force::tests physics_2d::wireframe::area_tests composite_scene::tests --show-output`；浮力 Prefab Cook `cargo test --locked -q -p me-cli --test buoyancy_effector_cook`；Layer 31 与 Player 参数冲突的具体命令和退出码见本节上一部分及 `G:/work/github/MEgine/tmp/docs-artifacts/task_e6fb9c51/rework/replays.ps1`、`buoyancy-player-direct*.log`。修复合入后须统一冻结含修复的 Editor、Player、CLI，定向补验四项及完整视觉矩阵。
 
 三个走查入口：区域 `G:/work/github/MEgine/tmp/docs-artifacts/task_e6fb9c51/rework/area-montage.jpg`；浮力 `G:/work/github/MEgine/tmp/docs-artifacts/task_e6fb9c51/rework/buoyancy-montage.jpg`；触控 `G:/work/github/MEgine/tmp/docs-artifacts/task_e6fb9c51/rework/cmt-editor/` 与 `cmt-player/` 为双端回放报告，尚无完整触控视觉矩阵。上述区域和浮力拼图只是已有采样，不能视为完整视觉验收。
+
+## 再次核对主干（2026-12-12）
+
+再次执行 `git fetch origin rewrite/v2`，退出 0，`FETCH_HEAD` 仍为 `f8804b75430efe8c97ebdcf951a02432df107694`。与 `18fe4b2` 比较 Cargo 配置、锁文件、crates 和 assets，仅外部工程目录提示文件变化；上述四项失败相关文件没有变化。没有含修复的同提交三程序候选，本次未重复运行无变化的失败用例，未构建或声称完成修复后复验。区域及浮力拼图文件存在；触控目录含 `canvas-multi-touch.json`，属于回放证据，不能作为触控视觉矩阵通过证据。

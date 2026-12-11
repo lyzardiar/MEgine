@@ -7414,3 +7414,9 @@ HI-03／04 执行 `crew-build -- python -B tmp/docs-artifacts/hub-release-retest
 - 区域双端 30 条轨迹、159 步一致；生产 Cook 定向回归 1 通过，九个生产 BIN 启动与 Ready 路径通过，包内 Player 指纹匹配。Editor 定向回归 12 通过、1 失败：窄栏标题查找在 `crates/me-editor/src/physics_2d/area_force.rs:152` 触发 unwrap。九张区域／浮力离屏采样完成，完整视觉矩阵未签收。
 - 多点触控 CMT-01～10 双端各 10/10 且报告一致，定向单测 7 通过。浮力 Editor 6/7，BE2-U01 Layer 31 Apply 失败；浮力生产 Cook 和 Player 离屏启动成功，Player 专用回放因 `--out` 参数冲突失败，双端逐步对账未完成。待程序修复后重测失败项。
 - 浮力 Prefab Cook 在本候选定向重跑 0 通过、1 失败：Inherited 读回 None，预期浮力组件，断言 `crates/me-cli/tests/buoyancy_effector_cook.rs:96`。首次运行因共享缓存目录缺失未进用例，补建该目录后复现，详见任务分片及 `buoyancy-cook-retry.log`。
+
+### `task_e6fb9c51` 再次核对主干
+
+- 2026-12-12 获取的 `origin/rewrite/v2` 为 `f8804b75430efe8c97ebdcf951a02432df107694`；相对已验 `18fe4b2`，Cargo 配置、锁文件、crates 和 assets 仅外部工程目录提示文件变化。区域窄栏、浮力 Layer 31、Player 参数冲突和 Prefab Cook 失败项尚无修复后复验，不能签收。复现命令和原始退出码见 [任务记录](test-records/task_e6fb9c51.md)。
+- 保留 `18fe4b2` 的区域 30 条双端轨迹与 9 个生产 BIN 启动、触控 CMT-01～10 双端回放以及浮力生产包启动证据；这些结果仍归属原候选。三程序清单 `G:/work/github/MEgine/tmp/shared-release-candidates/18fe4b2/candidate.json`。`2c8ab23` 清单仅有 Editor，不是同提交三程序候选。本次未重新编译或重复测试。
+- 既有采样入口：区域 `G:/work/github/MEgine/tmp/docs-artifacts/task_e6fb9c51/rework/area-montage.jpg`；浮力 `G:/work/github/MEgine/tmp/docs-artifacts/task_e6fb9c51/rework/buoyancy-montage.jpg`；触控双端报告 `G:/work/github/MEgine/tmp/docs-artifacts/task_e6fb9c51/rework/cmt-editor/` 和 `cmt-player/`。这些不是修复后同候选完整视觉矩阵；触控当前入口为回放报告而非视觉帧。
