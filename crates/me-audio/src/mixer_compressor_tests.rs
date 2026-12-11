@@ -120,7 +120,7 @@ fn cmp05_legacy_archives_keep_their_pcm_through_v5_save() {
     assert!(matches!(AudioMixerAsset::load_state(root), AudioMixerLoadState::Legacy));
     assert_eq!(pcm(AudioMixerAsset::builtin_default(), 800), dry_frames);
     assert!(!path.exists());
-    for version in ["", "schema_version: 1,", "schema_version: 2,", "schema_version: 3,", "schema_version: 5,"] {
+    for version in ["", "schema_version: 1,", "schema_version: 2,", "schema_version: 3,", "schema_version: 4,", "schema_version: 5,"] {
         let text = LEGACY.replacen("schema_version: 1,", version, 1);
         fs::write(&path, &text).unwrap();
         let AudioMixerLoadState::Ready(asset) = AudioMixerAsset::load_state(root) else { panic!("failed to read {version}"); };
@@ -130,6 +130,7 @@ fn cmp05_legacy_archives_keep_their_pcm_through_v5_save() {
     for (version, fields) in [
         (2, "reverb: Some((wet: 0.4, decay_seconds: 0.6, bypass: false)),"),
         (3, "reverb: Some((wet: 0.4, decay_seconds: 0.6, bypass: false)), low_pass: Some((cutoff_hz: 500.0, bypass: false)),"),
+        (4, "reverb: Some((wet: 0.4, decay_seconds: 0.6, bypass: false)), low_pass: Some((cutoff_hz: 500.0, bypass: false)), echo: Some((delay_ms: 20.0, feedback: 0.5, wet: 0.25, bypass: false)),"),
     ] {
         let text = LEGACY.replacen("schema_version: 1,", &format!("schema_version: {version},"), 1)
             .replacen("name: \"Sfx\",", &format!("name: \"Sfx\", {fields}"), 1);
@@ -141,6 +142,26 @@ fn cmp05_legacy_archives_keep_their_pcm_through_v5_save() {
         let AudioMixerLoadState::Ready(reopened) = AudioMixerAsset::load_state(root) else { panic!("failed to reopen v5"); };
         assert_eq!(reopened, asset);
         assert_eq!(pcm(reopened, 4800), before);
+    }
+}
+
+#[test]
+fn cmp06_echo_splits_the_impulse_before_compression() {
+    let mut asset = AudioMixerAsset::builtin_default();
+    let sfx = asset.groups.iter_mut().find(|group| group.id == MixerGroupId::SFX).unwrap();
+    sfx.echo = Some(MixerEchoDef { delay_ms: 1.0, feedback: 0.0, wet: 0.5, bypass: false });
+    sfx.compressor = Some(SETUP);
+    let mut audio = AudioEngine::new_headless();
+    audio.apply_mixer_asset(asset).unwrap();
+    let mut world = me_ecs::World::new();
+    let mut input = vec![Frame::ZERO; 128];
+    input[0] = Frame::new(0.4, 0.0);
+    play_on(&mut audio, world.spawn_empty().id(), AudioBus::Sfx, Some(MixerGroupId::SFX), input);
+    let pcm = render(&mut audio, 64);
+    // Echo produces two 0.2 peaks below the compressor's 0.25 threshold.
+    for (n, frame) in pcm.chunks_exact(2).enumerate() {
+        close(frame[0], if n == 0 || n == 48 { 0.2 } else { 0.0 }, n);
+        assert_eq!(frame[1].to_bits(), 0.0_f32.to_bits(), "frame {n}");
     }
 }
 

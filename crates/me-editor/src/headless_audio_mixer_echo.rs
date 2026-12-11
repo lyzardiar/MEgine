@@ -339,7 +339,7 @@ impl Editor {
         self.state.mixer.focus = Some("MixerReverbRemove".into());
         self.state.mixer.reveal_focus = false;
         self.docked("audio_mixer", 200.0, 260.0);
-        let order = [BYPASS, DELAY, FEEDBACK, WET, REMOVE, "Btn_MixerAddGroup", "Btn_MixerClearAllSolo"];
+        let order = [BYPASS, DELAY, FEEDBACK, WET, REMOVE, crate::audio_mixer_compressor::ADD, "Btn_MixerAddGroup", "Btn_MixerClearAllSolo"];
         let mut scroll_actions = Vec::new();
         for (reverse, stops) in [(false, order.to_vec()), (true, order.into_iter().rev().skip(1).chain(["MixerReverbRemove"]).collect())] {
             let start = self.state.mixer_scroll;

@@ -296,8 +296,8 @@ impl Effect for TrackEffect {
                 let boundary = InsertBoundary { scene: control.latched_insert_scene.load(Relaxed), solo: control.latched_solo.load(Relaxed), session: control.latched_insert_session.load(Relaxed) };
                 if let Some(low_pass) = &mut self.low_pass { low_pass.process(frames, advancing, boundary, fader.low_pass); }
                 if let Some(reverb) = &mut self.reverb { reverb.process(frames, advancing, boundary, fader.reverb); }
-                if let Some(compressor) = &mut self.compressor { compressor.process(frames, advancing, boundary, fader.compressor); }
                 if let Some(echo) = &mut self.echo { echo.process(frames, advancing, boundary, fader.echo); }
+                if let Some(compressor) = &mut self.compressor { compressor.process(frames, advancing, boundary, fader.compressor); }
             }
             for (offset, frame) in frames.iter_mut().enumerate() {
                 let gain = fader.gain.value();

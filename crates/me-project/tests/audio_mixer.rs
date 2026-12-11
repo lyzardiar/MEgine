@@ -104,8 +104,10 @@ fn mixer_legacy_read_is_lossless_until_explicit_current_save() {
     let mut authored = AudioMixerAsset::builtin_default();
     assert_eq!(authored.schema_version, 5);
     authored.groups[1].volume = 0.5;
-    let v3 = ron::to_string(&authored).unwrap();
-    for legacy in [v3.replace("schema_version:5,", "schema_version:1,"), v3.replace("schema_version:5,", "")] {
+    let current = ron::to_string(&authored).unwrap();
+    let v1 = current.replacen("schema_version:5,", "schema_version:1,", 1);
+    let implicit_v1 = current.replacen("schema_version:5,", "", 1);
+    for legacy in [&v1, &implicit_v1] {
         let exact = format!("\u{feff}// Keep legacy text\r\n{legacy}\r\n");
         fs::write(&path, &exact).unwrap();
         let AudioMixerLoadState::Ready(loaded) = AudioMixerAsset::load_state(project) else { panic!("legacy mixer did not load"); };
@@ -143,7 +145,7 @@ fn mixer_legacy_read_is_lossless_until_explicit_current_save() {
     assert!(!saved.contains("low_pass:"));
     assert_eq!(AudioMixerAsset::from_ron(&saved).unwrap(), authored);
 
-    for legacy in [v3.replace("schema_version:5,", ""), v3.replace("schema_version:5,", "schema_version:1,"), v2] {
+    for legacy in [&implicit_v1, &v1, &v2] {
         for insert in ["None", "Some((cutoff_hz:5000.0,bypass:false))"] {
             let forbidden = legacy.replacen("name:\"Music\",", &format!("name:\"Music\",low_pass:{insert},"), 1);
             fs::write(&path, &forbidden).unwrap();
@@ -271,12 +273,19 @@ fn cmp05_compressor_archive_versions_and_validation() {
     let AudioMixerLoadState::Ready(legacy) = AudioMixerAsset::load_state(root) else { panic!("failed to load v3"); };
     assert_eq!(legacy, asset);
     assert_eq!(fs::read_to_string(&path).unwrap(), v3);
+    asset.groups[1].echo = Some(MixerEchoDef { delay_ms: 123.5, feedback: 0.625, wet: 0.375, bypass: true });
+    let v4 = ron::to_string(&asset).unwrap().replacen("schema_version:5,", "schema_version:4,", 1);
+    fs::write(&path, &v4).unwrap();
+    let AudioMixerLoadState::Ready(legacy) = AudioMixerAsset::load_state(root) else { panic!("failed to load v4"); };
+    assert_eq!(legacy, asset);
+    assert_eq!(fs::read_to_string(&path).unwrap(), v4);
     asset.groups[1].compressor = Some(parameters);
     asset.save(root).unwrap();
     let AudioMixerLoadState::Ready(reopened) = AudioMixerAsset::load_state(root) else { panic!("failed to reopen v5"); };
     assert_eq!(reopened, asset);
     let good = fs::read_to_string(&path).unwrap();
     assert!(good.contains("schema_version: 5"));
+    assert_eq!(good.matches("echo:").count(), 1);
     assert_eq!(good.matches("compressor:").count(), 1);
 
     let value = ron::to_string(&Some(parameters)).unwrap();

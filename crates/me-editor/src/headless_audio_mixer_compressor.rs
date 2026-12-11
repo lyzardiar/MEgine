@@ -3,7 +3,7 @@
 use super::{Editor, MASTER, MUSIC, Result, SFX, err, input, require, ui::{find, is_button, labels, rect}, window_frames::WindowFrames};
 use crate::{audio_mixer_compressor as compressor, keyboard::EditorKeyInput, state::ActiveModal};
 use me_audio::AudioEngine;
-use me_project::audio_mixer::{MixerCompressorDef, MixerGroupId, MixerLowPassDef, MixerReverbDef, PROJECT_AUDIO_MIXER_REL_PATH};
+use me_project::audio_mixer::{MixerCompressorDef, MixerEchoDef, MixerGroupId, MixerLowPassDef, MixerReverbDef, PROJECT_AUDIO_MIXER_REL_PATH};
 use me_ui::UiTree;
 use serde_json::{Value, json};
 use std::{fs, path::Path};
@@ -17,6 +17,7 @@ const SLIDERS: [&str; 4] = ["MixerCompressorSliderThreshold", "MixerCompressorSl
 const SAVE: &str = "Btn_SaveAudioMixer";
 const LONG_NAME: &str = "Weapons and environmental effects with a long name";
 const AUTHORED: MixerCompressorDef = MixerCompressorDef { threshold_db: -18.25, ratio: 2.75, attack_ms: 10.25, release_ms: 123.5, bypass: true };
+const LEGACY_ECHO: MixerEchoDef = MixerEchoDef { delay_ms: 123.5, feedback: 0.625, wet: 0.375, bypass: true };
 
 impl Editor {
     pub(super) fn compressor_authoring(&mut self) -> Result<Value> { self.check_compressor(None) }
@@ -44,11 +45,17 @@ impl Editor {
         let row = fixture.groups.iter_mut().find(|row| row.id == group).ok_or("missing Weapons fixture group")?;
         row.low_pass = Some(MixerLowPassDef::default());
         row.reverb = Some(MixerReverbDef::default());
-        let legacy = ron::to_string(&fixture).map_err(err)?.replacen("schema_version:5,", "schema_version:3,", 1);
-        fs::write(&path, &legacy).map_err(err)?;
+        let v3 = ron::to_string(&fixture).map_err(err)?.replacen("schema_version:5,", "schema_version:3,", 1);
+        fs::write(&path, &v3).map_err(err)?;
         self.command("MixerReload")?;
         self.select_compressor_group(group)?;
-        self.check_compressor_read_only_activity(&path, Some(legacy.as_bytes()))?;
+        self.check_compressor_read_only_activity(&path, Some(v3.as_bytes()))?;
+        fixture.groups.iter_mut().find(|row| row.id == group).ok_or("missing Weapons fixture group")?.echo = Some(LEGACY_ECHO);
+        let v4 = ron::to_string(&fixture).map_err(err)?.replacen("schema_version:5,", "schema_version:4,", 1);
+        fs::write(&path, &v4).map_err(err)?;
+        self.command("MixerReload")?;
+        self.select_compressor_group(group)?;
+        self.check_compressor_read_only_activity(&path, Some(v4.as_bytes()))?;
         self.select_compressor_group(group)?;
         let empty = self.docked("audio_mixer", 560.0, 1600.0);
         expect(&empty, "MixerCompressorState", "No Compressor")?;
@@ -102,7 +109,7 @@ impl Editor {
         self.command("MixerReload")?;
         self.select_compressor_group(group)?;
         let reopened = self.state.mixer.group(group).ok_or("missing reopened group")?;
-        require(reopened.compressor == Some(AUTHORED) && reopened.low_pass.is_some() && reopened.reverb.is_some() && !self.state.mixer.dirty(), "reopen lost insert fields or saved baseline")?;
+        require(reopened.compressor == Some(AUTHORED) && reopened.echo == Some(LEGACY_ECHO) && reopened.low_pass.is_some() && reopened.reverb.is_some() && !self.state.mixer.dirty(), "reopen lost insert fields or saved baseline")?;
 
         self.type_compressor(FIELDS[0], "-25")?;
         self.type_compressor(FIELDS[1], "8")?;
@@ -150,7 +157,8 @@ impl Editor {
         require(self.runtime_compressor(SFX).is_none() && fs::read(&path).map_err(err)? == future.as_bytes(), "write lock allowed a Play edit")?;
         self.state.exit_play_mode(&mut self.app);
         Ok(json!({"cases": ["CMP-U01", "CMP-U02", "CMP-U03", "CMP-U04", "CMP-U05", "CMP-U06"],
-            "saved_compressor": AUTHORED, "play_restored_history": history, "layouts": layouts}))
+            "legacy_versions_preserved": [3, 4], "saved_schema_version": 5, "saved_echo": LEGACY_ECHO, "saved_compressor": AUTHORED,
+            "play_restored_history": history, "layouts": layouts}))
     }
 
     fn check_compressor_read_only_activity(&mut self, path: &Path, source: Option<&[u8]>) -> Result {
@@ -241,7 +249,8 @@ impl Editor {
                 let pane = rect(&tree, "AudioMixerPane")?;
                 let section = rect(&tree, "MixerCompressorSection")?;
                 require(pane.width == width && section.width == if width >= 560.0 { 326.0 } else { width - 16.0 }, "unexpected compressor clipping width")?;
-                require(section.y >= rect(&tree, "MixerReverbSection")?.y + rect(&tree, "MixerReverbSection")?.height - 0.01, "compressor is outside insert ordering")?;
+                let echo = rect(&tree, "MixerEchoSection")?;
+                require(section.y >= echo.y + echo.height - 0.01, "compressor precedes the end of the echo section")?;
                 for ((field, slider), unit) in FIELDS.into_iter().zip(SLIDERS).zip(["dBFS", ":1", "ms", "ms"]) {
                     let unit_id = format!("{field}Unit");
                     expect(&tree, &unit_id, unit)?;
@@ -254,13 +263,13 @@ impl Editor {
                 }
                 let stops = self.state.mixer.focus_order.borrow();
                 let pos = stops.iter().position(|id| id == BYPASS).ok_or("no compressor tab entry")?;
-                require(pos > 0 && stops[pos - 1] == "MixerReverbRemove" && stops.get(pos..pos + order.len()).is_some_and(|stops| stops == order), "compressor tab order differs")?;
+                require(pos > 0 && stops[pos - 1] == "MixerEchoRemove" && stops.get(pos..pos + order.len()).is_some_and(|stops| stops == order), "compressor tab order differs")?;
                 let prior = stops[pos - 1].clone();
                 drop(stops);
                 let entry = if settings { "settings" } else { "mixer" };
                 if width == 200.0 {
                     self.state.mixer.focus_control(&prior);
-                    for (shift, targets) in [(false, order.to_vec()), (true, order.iter().rev().skip(1).copied().collect())] {
+                    for (shift, targets) in [(false, order.to_vec()), (true, order.iter().rev().skip(1).copied().chain([prior.as_str()]).collect())] {
                         for target in targets {
                             self.key(KeyCode::Tab, shift, None)?;
                             let clipped = self.compressor_view(settings, width);
@@ -297,7 +306,7 @@ impl Editor {
                 self.state.mixer.focus_control(BYPASS);
                 let focused = self.compressor_view(settings, width);
                 save_frame(self, frames, &focused, &format!("compressor-{entry}-{width:.0}.png"))?;
-                layouts.push(json!({"entry": entry, "width": pane.width, "content_width": section.width, "tab_order": order}));
+                layouts.push(json!({"entry": entry, "width": pane.width, "content_width": section.width, "previous_tab_stop": prior, "tab_order": order}));
             }
         }
         self.state.active_modal = ActiveModal::None;
