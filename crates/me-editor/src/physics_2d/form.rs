@@ -47,7 +47,7 @@ impl Form<'_> {
 
     pub(super) fn row(&self, tree: &mut UiTree, parent: UiNodeId, id: &str, title: &str) -> UiNodeId {
         let caption_width = if self.width < 300.0 { 100.0 } else { 126.0 };
-        let narrow = self.width < 260.0 || self.width < 300.0 && matches!(id, "P2AreaForceMaskRow" | "P2SurfaceEffectorMaskRow")
+        let narrow = self.width < 260.0 || self.width < 300.0 && matches!(id, "P2AreaForceMaskRow" | "P2SurfaceEffectorMaskRow" | "P2BuoyancyMaskRow")
             || (self.width < 300.0 || title.ends_with("(Auto-derived)")) && kit::measure(title, 11.5, FontKind::Sans) > caption_width;
         if narrow {
             let title_id = format!("{id}::title");
@@ -83,7 +83,9 @@ impl Form<'_> {
             self.entity.and_then(|entity| number.read(&self.app.world, entity, kind, true))
         } else { field.read(&self.app.world, self.entity) };
         let Some((values, allowed)) = data else { return };
-        let editable = allowed && (!self.state.is_playing || field == Field::SurfaceSpeed);
+        let buoyancy = matches!(field, Field::Buoyancy(_));
+        let editable = allowed && if buoyancy { self.entity.is_some_and(|entity| super::buoyancy_effector::editable(self.state, entity)) }
+            else { !self.state.is_playing || field == Field::SurfaceSpeed };
         let group = if matches!(field, Field::Joint(..)) { format!("{}::row", field.key(0)) } else { format!("P2{}Row", field.name()) };
         let relative = matches!(field, Field::Relative(_));
         let constant_force = field.is_constant_force();
@@ -110,7 +112,7 @@ impl Form<'_> {
             let key = field.key(axis);
             let id = if editable { format!("CanvasEdit_{key}") } else { format!("P2Readonly::{key}") };
             let button = field_box(tree, &id, editable && self.state.hovered == id);
-            if constant_force {
+            if constant_force || buoyancy {
                 let accessible = if field.count() == 2 { format!("{title} {}", ["X", "Y"][axis]) } else { title.into() };
                 tree.get_mut(button).unwrap().accessible_label = Some(accessible);
             }
@@ -119,9 +121,9 @@ impl Form<'_> {
                 || (matches!(field, Field::Extents | Field::Radius | Field::HalfLength | Field::Joint(..)) && field.validate(&value.to_string()).is_err());
             let style = tree.get(button).unwrap().style;
             let composite = matches!(field, Field::CompositeFriction | Field::CompositeRestitution);
-            let read_only = !editable && (relative || constant_force || composite || matches!(field, Field::AreaDirection | Field::AreaForce));
-            if focused || invalid || read_only || relative || constant_force {
-                tree.set_style(button, UiStyle { border_color: if invalid { pk::ERR } else if focused { pk::PINK } else { style.border_color }, hit_test_transparent: read_only, clip_children: relative || constant_force || style.clip_children, ..style });
+            let read_only = !editable && (relative || constant_force || buoyancy || composite || matches!(field, Field::AreaDirection | Field::AreaForce));
+            if focused || invalid || read_only || relative || constant_force || buoyancy {
+                tree.set_style(button, UiStyle { border_color: if invalid { pk::ERR } else if focused { pk::PINK } else { style.border_color }, hit_test_transparent: read_only, clip_children: relative || constant_force || buoyancy || style.clip_children, ..style });
             }
             if constant_force && field.count() == 2 {
                 let axis = kit::text(tree, format!("{group}::axis{axis}"), ["X", "Y"][axis], 11.0, pk::MUTED, FontKind::Sans, Some(10.0));
@@ -132,12 +134,15 @@ impl Form<'_> {
                 let shown = if constant_force {
                     let available = if field.count() == 2 { (input_width - 8.0) * 0.5 - 30.0 } else { input_width - 14.0 };
                     visible_numeric_suffix(numeric, available - kit::measure(&self.state.ime_preedit, 12.0, FontKind::Sans))
+                } else if buoyancy {
+                    let available = self.width - if self.width >= 300.0 { 177.0 } else if self.width >= 260.0 { 139.0 } else { 30.0 };
+                    visible_numeric_suffix(numeric, available - kit::measure(&self.state.ime_preedit, 12.0, FontKind::Sans))
                 } else { numeric };
                 tree.spawn(format!("{id}::draft"), WidgetKind::TextInput {
                     value: shown.into(), placeholder: String::new(), focused: true, ime_preedit: self.state.ime_preedit.clone(),
-                }, UiStyle { width: constant_force.then_some(0.0), flex_grow: 1.0, height: Some(24.0), text_color: pk::HI, font_size: 12.0, ..Default::default() })
+                }, UiStyle { width: (constant_force || buoyancy).then_some(0.0), flex_grow: 1.0, height: Some(24.0), text_color: pk::HI, font_size: 12.0, ..Default::default() })
             } else {
-                let text = draft.map_or_else(|| value.to_string(), |d| d.text[axis].clone());
+                let text = draft.map_or_else(|| if buoyancy { super::buoyancy_effector::number_text(value) } else { value.to_string() }, |d| d.text[axis].clone());
                 kit::text_grow(tree, format!("{id}::value"), &text, 12.0, if editable { pk::HI } else { pk::MUTED }, FontKind::Sans)
             };
             tree.add_child(button, value);
@@ -149,6 +154,9 @@ impl Form<'_> {
         } else if let Field::Relative(number) = field
             && let Some((_, _, text, invalid)) = self.state.physics_ui.relative_number_feedback.as_ref().filter(|(entity, n, _, _)| Some(*entity) == self.entity && *n == number) {
             self.message(tree, parent, &format!("{group}Feedback"), text, if *invalid { pk::ERR } else { pk::MUTED });
+        } else if let Field::Buoyancy(number) = field
+            && let Some((_, _, text, invalid)) = self.state.physics_ui.buoyancy_number_feedback.filter(|(entity, n, _, _)| Some(*entity) == self.entity && *n == number) {
+            self.message(tree, parent, &format!("{group}Feedback"), text, if invalid { pk::ERR } else { pk::MUTED });
         } else if let Some(effective) = fallback(field, values) {
             self.message(tree, parent, &format!("{group}Fallback"), &format!("Runtime uses {effective} · enter a valid value to repair"), pk::MUTED);
         }
@@ -242,6 +250,7 @@ pub(crate) fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState,
     super::relative_form::build(tree, &form, parent, entity);
     super::area_force::build(tree, &form, parent, entity);
     super::surface_effector::build(tree, &form, parent, entity);
+    super::buoyancy_effector::build(tree, &form, parent, entity);
 }
 
 fn build_body(tree: &mut UiTree, form: &Form<'_>, parent: UiNodeId, rb: &RigidBody2D) {
