@@ -669,8 +669,8 @@ fn commit_project_rename(state: &mut EditorState, app: &mut App) {
 }
 
 pub(crate) fn finish_text_focus(state: &mut EditorState, app: &mut App) {
-    if crate::animator_override_layers::cancel_draft(state) || crate::animator_override_preview::cancel_draft(state) { return; }
     if crate::nav_actions::finish_field(state, app, true) { return; }
+    if crate::animator_override_layers::cancel_draft(state) || crate::animator_override_preview::cancel_draft(state) { return; }
     if crate::localization_actions::finish_field(state, app) { return; }
     if crate::canvas_layout_actions::aspect::cancel_ratio(state) { return; }
     if crate::inspector_canvas_control_actions::cancel_softness_draft(state) { return; }
