@@ -80,6 +80,7 @@ impl EditorInputController {
         let [dx, dy] = [x - self.cursor_px[0], y - self.cursor_px[1]];
         self.cursor_px = [x, y];
         if crate::nav_actions::link::input::motion(state, app, self.cursor_px, self.modifiers.control_key()) { return; }
+        if crate::physics_2d::area_force::move_number_drag(state, x) { return; }
         if self.ik_inspector_motion(app) || self.ik2d_motion(tree, state, app) { return; }
         if crate::state::audio::overlay::gizmos::motion(state, app, tree, self.cursor_px, self.modifiers.shift_key()) { return; }
         if self.move_particle_input(tree, state) { return; }
@@ -295,6 +296,7 @@ impl EditorInputController {
         app: &mut App,
         mut renderer: Option<&mut SceneRenderer>,
     ) {
+        if button == MouseButton::Left && !btn_state.is_pressed() && crate::physics_2d::area_force::finish_number_drag(state, app, self.cursor_px[0]) { return; }
         if crate::nav_actions::link::input::pointer(state, app, tree, self.cursor_px, button, btn_state,
             self.active_drag.is_none() && !self.space_held && !self.modifiers.alt_key() && state.tile_brush.mode().is_none() && state.script_debug.paused.is_none(),
             renderer.as_deref()) { return; }
@@ -917,6 +919,7 @@ impl EditorInputController {
         let keep_canvas_mode = name == crate::canvas_binding_ui::MODE_PICKER && state.open_menu == OpenMenu::CanvasPicker && state.canvas_picker.as_deref() == Some(name.as_str());
         if !keep_group_menu && !keep_physics_menu && !keep_audio_menu && !keep_canvas_mode && !crate::inspector_tilemap::keep_picker(state, &name) && !crate::inspector_skin2d::swap::keep_picker(state, &name) && !crate::inspector_2d::text_overflow::keep_picker(state, &name) && !crate::inspector_canvas_sprite_swap::keep_picker(state, &name) && !crate::canvas_layout_actions::aspect::keep_menu(state, &name) && !crate::script_debug_ui::keep_menu(state, &name) && !crate::lighting_2d_input::keep_menu(state, &name) && !crate::sprite_importer::normal_map::keep_menu(state, &name) && !crate::inspector_sprite_mask::keep_menu(state, &name) && !crate::inspector_2d::inline_sprites::keep_picker(state, &name) && !crate::inspector_standard_control_actions::keep_scrollbar_picker(state, &name) { state.close_menus(); }
         if handle_unity_command(&name, state, app, renderer.as_deref_mut()) {
+            crate::physics_2d::area_force::begin_number_drag(state, &name, self.cursor_px[0]);
             crate::sprite_authoring_ui::capture_input(state, &name);
             crate::lighting_2d_input::after_command(state, app, &name, self.cursor_px[0]);
             if name == "RectEditPrefSizeBtn" { crate::canvas_layout_ui::reveal_preferred(state, app, tree); }

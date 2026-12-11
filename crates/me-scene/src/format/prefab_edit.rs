@@ -152,6 +152,7 @@ pub(crate) fn apply_record_patch(
     component!(ui_outline);
     component!(ui_button);
     component!(rigid_body_2d);
+    component!(sprite_shape_2d);
     if before.relative_joint_2d != after.relative_joint_2d {
         put(&mut owner, after.relative_joint_2d.map(|joint| joint.resolve(|id| {
             stable(id).map_or(me_physics::RelativeBodyBinding2D::Missing(id),

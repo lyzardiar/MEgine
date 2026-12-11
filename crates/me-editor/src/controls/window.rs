@@ -86,6 +86,7 @@ impl EditorInputController {
         crate::nav_actions::link::input::finish_drag(state, app, false);
         crate::nav_actions::link::input::finish_draft(state, app, false, false);
         state.nav.link.direction = None;
+        crate::physics_2d::area_force::cancel_number_drag(state);
         crate::scene_ik2d_overlay::finish(state, app, false);
         state.ik2d_hover = None;
         self.cancel_ik_inspector(state, app);

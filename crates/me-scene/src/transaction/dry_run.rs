@@ -5,6 +5,17 @@ use super::camera_follow_transaction::CameraFollowDryRun;
 use super::canvas_transaction::validate_physics_settings_2d;
 use super::lighting_transaction::LightingDryRun;
 use super::physics_3d_transaction::Physics3DDryRun;
+use super::sprite_shape_transaction::{Edit as SpriteShapeEdit, Preview as SpriteShapePreview};
+
+fn is_tile_patch(op: &SceneOp) -> bool { matches!(op, SceneOp::PatchTileCells { .. }) }
+
+pub(super) fn preflight_mixed_patches(world: &World, ops: &[SceneOp], replay: bool) -> Result<(), TxError> {
+    if ops.len() > 1 && ops.iter().any(is_tile_patch) {
+        let mut preview = PatchPreview::forward(world, ops, replay);
+        for op in ops { preview.step(op)?; }
+    }
+    Ok(())
+}
 
 impl TransactionLog {
     pub fn dry_run(&self, world: &World, batch: &TransactionBatch) -> DryRunReport {
@@ -13,6 +24,7 @@ impl TransactionLog {
         let mut mutations = 0;
         let mut despawns = 0;
         let mut staged_trails = HashMap::<Entity, Option<me_render::TrailRenderer2D>>::new();
+        let mut staged_shapes = SpriteShapePreview::default();
         let mut staged_lines = HashMap::<Entity, Option<&me_render::LineRenderer2D>>::new();
         let mut staged_particles_3d = HashMap::<Entity, Option<&me_vfx::ParticleSystem3D>>::new();
         let mut staged_particles = HashMap::<Entity, Option<me_vfx::ParticleSystem2D>>::new();
@@ -100,7 +112,8 @@ impl TransactionLog {
                     if let Err(err) = edit.validate(world, Entity::from_bits(*entity_bits)) { errors.push(err.to_string()); }
                 }
                 SceneOp::SpawnPhysics3D { preset: super::Physics3DPreset::HingePendulum, .. } => spawns += 2,
-                SceneOp::Spawn { .. } | SceneOp::SpawnParticle2D { .. } | SceneOp::SpawnCameraFollow2D { .. } | SceneOp::SpawnPhysics3D { .. } => spawns += 1,
+                SceneOp::Spawn { .. } | SceneOp::SpawnParticle2D { .. } | SceneOp::SpawnCameraFollow2D { .. } | SceneOp::SpawnPhysics3D { .. }
+                | SceneOp::SpawnSpriteShape2D { .. } => spawns += 1,
                 SceneOp::CreateSpriteIkTarget2D { host_bits, solver_id, local, .. } => match sprite_ik_transaction::preview_target(world, &batch.ops[..index], &despawned, *host_bits, *solver_id, *local) {
                     Ok(()) => { spawns += 1; mutations += 1; }
                     Err(err) => errors.push(err.to_string()),
@@ -140,6 +153,17 @@ impl TransactionLog {
                         Ok(())
                     });
                     if let Err(error) = result { errors.push(error.to_string()); }
+                }
+                SceneOp::AddSpriteShape2D { entity_bits } | SceneOp::UpdateSpriteShape2D { entity_bits, .. } | SceneOp::RemoveSpriteShape2D { entity_bits } => {
+                    let edit = match op {
+                        SceneOp::AddSpriteShape2D { .. } => SpriteShapeEdit::Add,
+                        SceneOp::UpdateSpriteShape2D { shape, .. } => SpriteShapeEdit::Update(shape),
+                        _ => SpriteShapeEdit::Remove,
+                    };
+                    match staged_shapes.edit(world, &despawned, *entity_bits, edit) {
+                        Ok(changed) => mutations += usize::from(changed),
+                        Err(error) => errors.push(error.to_string()),
+                    }
                 }
                 SceneOp::SetLineRenderer2D { entity_bits, value } => {
                     let result = validate_line_renderer_2d(world, *entity_bits, value.as_deref()).and_then(|entity| {
@@ -251,6 +275,7 @@ impl TransactionLog {
                 }
                 SceneOp::SetCanvasComponent { entity_bits, component } => {
                     mutations += 1;
+                    if let CanvasComponentEdit::Rect(value) = component.as_ref() { staged_shapes.set_rect(*entity_bits, value.is_some()); }
                     let entity = Entity::from_bits(*entity_bits);
                     if world.get_entity(entity).is_err() { errors.push(format!("unknown entity {entity_bits}")); }
                     if let CanvasComponentEdit::Text(Some(text)) = component.as_ref() && let Err(err) = text.validate_inline_sprite_bindings() {

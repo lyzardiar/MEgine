@@ -89,8 +89,7 @@ struct Replay<'a> { editor: &'a mut Editor, fixture: &'a Fixture, controls: Edit
 
 impl<'a> Replay<'a> {
     fn new(editor: &'a mut Editor, fixture: &'a Fixture) -> Result<Self> {
-        editor.state.open_scene_document(&fixture.scene, &mut editor.app)?;
-        editor.refresh();
+        *editor = Editor::open_scene(&editor.state.project_root, &fixture.scene)?;
         let owner = editor.entity(30)?;
         editor.state.select_entity(Some(owner), &editor.app);
         editor.state.focus_panel = FocusPanel::Inspector;
@@ -347,6 +346,7 @@ fn faults(r: &mut Replay<'_>) -> Result {
 }
 
 fn history(r: &mut Replay<'_>) -> Result {
+    r.tree();
     r.command("NavLinkStart_X")?;
     r.text("3.9");
     r.press(KeyCode::Tab);

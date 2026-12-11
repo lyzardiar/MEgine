@@ -108,7 +108,7 @@ fn navmesh_link_cook_round_trip() {
         assert!(fs::read_to_string(manifest).unwrap().contains("navmesh_payload"));
         f.assert_payload(&output);
         assert!(fs::read(output.join(MOVED)).unwrap().starts_with(b"MENAVM01"));
-        assert!(fs::read(output.join(SCENE)).unwrap().starts_with(b"MSCENE73"));
+        assert!(fs::read(output.join(SCENE)).unwrap().starts_with(b"MSCENE74"));
         let scene = load_scene_bin(&output.join(SCENE)).unwrap();
         let record = scene.entities.iter().find(|row| row.stable_id == 20).unwrap();
         assert_eq!(record.navmesh_link_3d, Some(link));

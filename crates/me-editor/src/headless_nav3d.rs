@@ -67,10 +67,14 @@ struct Editor { app: App, state: EditorState }
 
 impl Editor {
     fn open(project: &Path) -> Result<Self> {
+        Self::open_scene(project, Path::new(SCENE))
+    }
+
+    fn open_scene(project: &Path, scene: &Path) -> Result<Self> {
         let project = project.canonicalize()?;
         let mut app = crate::build_editor_app(true);
         let mut state = EditorState::for_project(project.clone(), me_project::asset_mount(&project));
-        state.open_scene_document(&project.join(SCENE), &mut app)?;
+        state.open_scene_document(&project.join(scene), &mut app)?;
         let mut editor = Self { app, state };
         editor.refresh();
         Ok(editor)

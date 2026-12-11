@@ -1,11 +1,11 @@
 //! Scene-only collision outlines based on the effective Rapier geometry.
 
-use super::{SENSOR, SOLID, surface_effector};
+use super::{SENSOR, SOLID, area_force, surface_effector};
 use crate::state::EditorState;
 use me_app::App;
 use me_base::{Mat4, Vec2, Vec3};
 use me_ecs::{Entity, LocalTransform, WorldTransform, bevy_ecs};
-use me_physics::{AreaDirectionalForce2D, Collider2D, ColliderShape2D, OneWayPlatform2D, PhysicsWorld2D, effective_collider_2d, effective_one_way_normal_2d};
+use me_physics::{AreaDirectionalForce2D, Collider2D, ColliderShape2D, OneWayPlatform2D, PhysicsWorld2D, effective_collider_2d, effective_one_way_normal_2d, live_physics_transform_2d};
 use me_ui::{FontKind, UiNodeId, UiStyle, UiTree, WidgetKind};
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
@@ -27,53 +27,55 @@ mod area_tests;
 #[path = "surface_effector_tests.rs"]
 mod surface_tests;
 
-pub(crate) fn draw(tree: &mut UiTree, parent: UiNodeId, app: &mut App, state: &EditorState, [w, h]: [f32; 2], suppressed: &std::collections::HashSet<Entity>) {
-    if !state.scene_is_2d || w <= 0.0 || h <= 0.0 { return; }
+/// Returns whether the selected Sensor's physical outline replaces the saved author outline.
+pub(crate) fn draw(tree: &mut UiTree, parent: UiNodeId, app: &mut App, state: &EditorState, [w, h]: [f32; 2], suppressed: &std::collections::HashSet<Entity>) -> bool {
+    if !state.scene_is_2d || w <= 0.0 || h <= 0.0 { return false; }
     let viewport = Vec2::new(w, h);
     let [rw, rh] = crate::viewport_dimensions(&app.world, [w, h]);
-    if rw == 0 || rh == 0 { return; }
+    if rw == 0 || rh == 0 { return false; }
     let camera = state.build_scene_camera(rw as f32 / rh as f32);
     let matrix = camera.proj * camera.view;
     let mut query = app.world.query::<(Entity, &Collider2D, &LocalTransform, &WorldTransform)>();
     let mut outlines = Vec::new();
+    let mut replaces_author_outline = false;
     let mut arrow = None;
     let mut one_way = None;
     for (entity, collider, local, world) in query.iter(&app.world) {
         if suppressed.contains(&entity) { continue; }
         let selected = state.selected == Some(entity);
-        if !collider.enabled || (!selected && !state.show_gizmos) || state.hidden_entities.contains(&entity.to_bits())
-            || !EditorState::is_entity_active(app, entity) { continue; }
+        if !collider.enabled || (!selected && !state.show_gizmos) || state.hidden_entities.contains(&entity.to_bits()) { continue; }
+        let live_sensor = (selected && collider.is_sensor && !state.is_playing).then(|| live_physics_transform_2d(&app.world, entity));
+        if !live_sensor.map_or_else(|| EditorState::is_entity_active(app, entity), |(_, active)| active) { continue; }
         let force = if selected && state.show_gizmos && collider.is_sensor { app.world.get::<AreaDirectionalForce2D>(entity) } else { None };
         let open = matches!(collider.shape, ColliderShape2D::Edge { .. });
         let author_outline = (open || matches!(collider.shape, ColliderShape2D::Polygon { .. })) && crate::polygon_vertices::shows_author_outline(state, entity, open);
-        if author_outline && force.is_none() { continue; }
+        if author_outline && !collider.is_sensor { continue; }
         // In Play, frame scripts can edit the ECS transform before the next physics commit.
         let effective = if state.is_playing {
             app.world.get_resource::<PhysicsWorld2D>().and_then(|physics| physics.independent_collider_2d(entity))
+        } else if let Some((matrix, _)) = live_sensor {
+            effective_collider_2d(collider, local, &WorldTransform { matrix: matrix.to_cols_array() })
         } else { effective_collider_2d(collider, local, world) };
         let Some(effective) = effective else { continue; };
-        let z = world.to_mat4().w_axis.z;
+        let z = live_sensor.map_or_else(|| world.to_mat4().w_axis.z, |(matrix, _)| matrix.w_axis.z);
         if let Some(force) = force {
             let direction = force.world_direction(effective.angle);
-            let force = force.normalized();
-            let ready = force.enabled && force.force_newtons > 0.0 && force.affected_layers != 0;
-            if let Some(origin) = project(matrix, viewport, effective.center, z)
-                && let Some(ahead) = project(matrix, viewport, effective.center + direction, z)
-                && let Some(unit) = (ahead - origin).try_normalize() {
-                arrow = Some((origin, unit, ready));
-            }
+            arrow = projected_direction(matrix, viewport, effective.center, z, direction).map(|(origin, unit)| (origin, unit, area_force::stopped_reason(*force).is_none()));
         }
         if selected && state.show_gizmos && !collider.is_sensor
             && let Some(platform) = app.world.get::<OneWayPlatform2D>(entity) {
             let direction = effective_one_way_normal_2d(platform, local, world);
             one_way = projected_direction(matrix, viewport, effective.center, z, direction).map(|(origin, unit)| (origin, unit, platform.sanitized()));
         }
-        if author_outline { continue; }
+        let open = matches!(effective.shape, ColliderShape2D::Edge { .. });
         let points = boundary(effective.shape).into_iter().map(|point| {
             let position = effective.center + Vec2::from_angle(effective.angle).rotate(point);
             project(matrix, viewport, position, z)
         }).collect::<Option<Vec<_>>>();
-        if let Some(points) = points { outlines.push((selected, entity, collider.is_sensor, open, points)); }
+        if let Some(points) = points {
+            replaces_author_outline |= author_outline;
+            outlines.push((selected, entity, collider.is_sensor, open, points));
+        }
     }
     outlines.sort_unstable_by_key(|(selected, entity, ..)| (*selected, entity.to_bits()));
     for (selected, _, sensor, open, points) in outlines {
@@ -119,9 +121,10 @@ pub(crate) fn draw(tree: &mut UiTree, parent: UiNodeId, app: &mut App, state: &E
             line.draw(tree, origin - Vec2::X * 6.0, origin + Vec2::X * 6.0, 0.0);
         } else if let Some((_, unit)) = projected_direction(matrix, viewport, mount.center, mount.z, mount.direction * speed.signum()) {
             draw_arrow(tree, &line, origin, unit, 36.0);
-        } else { return; }
+        } else { return replaces_author_outline; }
         preview_label(tree, &line, SURFACE_LABEL, &format!("{} units/s", speed.abs()), origin, -32.0);
     }
+    replaces_author_outline
 }
 
 fn draw_arrow(tree: &mut UiTree, line: &Outline, origin: Vec2, unit: Vec2, length: f32) {

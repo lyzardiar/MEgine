@@ -31,6 +31,7 @@ pub(super) fn validate(world: &World, op: &SceneOp) -> Result<(), TxError> {
         SceneOp::EditParticle2D { entity_bits, .. } | SceneOp::SetParticle3D { entity_bits, .. }
         | SceneOp::SetNavMeshSurface3D { entity_bits, .. } | SceneOp::SetNavMeshLink3D { entity_bits, .. } | SceneOp::SetNavAgent3D { entity_bits, .. }
         | SceneOp::EditTrail2D { entity_bits, .. } | SceneOp::SetLineRenderer2D { entity_bits, .. } | SceneOp::SetScripts { entity_bits, .. }
+        | SceneOp::AddSpriteShape2D { entity_bits } | SceneOp::UpdateSpriteShape2D { entity_bits, .. } | SceneOp::RemoveSpriteShape2D { entity_bits }
         | SceneOp::SetPrefabField { entity_bits, .. } | SceneOp::RevertPrefabField { entity_bits, .. }
         | SceneOp::RevertPrefabComponent { entity_bits, .. } | SceneOp::SetSkinnedMesh3D { entity_bits, .. }
         | SceneOp::SetAnimatorMotion3D { entity_bits, .. } | SceneOp::Despawn { entity_bits, .. }
@@ -70,7 +71,7 @@ pub(super) fn validate(world: &World, op: &SceneOp) -> Result<(), TxError> {
             members.iter().try_for_each(|&member| bits(member))
         }
         SceneOp::SetCollisionMasks3D { updates } => updates.iter().try_for_each(|&(entity, _)| bits(entity)),
-        SceneOp::Spawn { .. } | SceneOp::SpawnParticle2D { .. } | SceneOp::SpawnPhysics3D { .. }
+        SceneOp::Spawn { .. } | SceneOp::SpawnParticle2D { .. } | SceneOp::SpawnPhysics3D { .. } | SceneOp::SpawnSpriteShape2D { .. }
         | SceneOp::InstantiatePrefab { .. } | SceneOp::SetPhysicsSettings2D(_) | SceneOp::SetPhysicsSettings3D(_) => Ok(()),
     }
 }
