@@ -9,9 +9,9 @@ use serde_json::Value;
 
 use super::{Adapter, Dataset, Declaration, Issue, Probe, Source};
 pub(crate) use assets::{Asset, AssetIndex};
-pub(crate) use preview::{Preview, PreviewSizeError, PreviewStatus};
+pub(crate) use preview::Preview;
 pub(crate) use references::Reference;
-pub(crate) use scene::{Component, Node, Scene};
+pub(crate) use scene::{Node, Scene};
 
 const VERSION: &str = "3.8.5";
 const MANIFEST: &str = "package.json";
