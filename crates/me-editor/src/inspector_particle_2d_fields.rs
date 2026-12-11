@@ -161,14 +161,14 @@ pub(crate) fn finish(state: &mut EditorState, app: &mut App, enter: bool) -> boo
                 super::show_result(state, result);
             }
             cancel(state);
-            state.particle_inspector.limit_errors[index] = None;
+            state.particle_inspector.set_limit_error(index, None);
         } else {
             let mut message = ["Enter a finite speed from 0 to 1000.", "Enter a finite value from 0 to 1."][index].to_owned();
             if !enter {
                 cancel(state);
                 message.push_str(" Restored committed value.");
             }
-            state.particle_inspector.limit_errors[index] = Some(message);
+            state.particle_inspector.set_limit_error(index, Some(message));
         }
         return true;
     }

@@ -121,8 +121,11 @@ fn run_if_requested(args: &[String]) -> Option<Result> {
         let output = args.get(index + 1).filter(|arg| !arg.is_empty() && !arg.starts_with("--")).ok_or_else(|| format!("expected {flag} <output directory>"))?.clone();
         let pt2_only = args.iter().any(|arg| arg == "--pt2");
         if pt2_only { require(matches!(flag.as_str(), "--verify-particles-2d" | "--verify-particles-2d-narrow"), "--pt2 requires a particle 2D or narrow verification entry")?; }
+        let limit_only = args.iter().any(|arg| arg == "--plv");
+        if limit_only { require(flag == "--verify-particles-2d-narrow" && !pt2_only, "--plv selects the Limit Velocity narrow verification")?; }
         let verify = match flag.as_str() {
             _ if pt2_only => narrow::run_pt2,
+            _ if limit_only => narrow::run_limit_velocity,
             "--verify-particle-lighting-2d" => lighting_matrix::run,
             "--verify-particles-2d-collision" => collision::run,
             "--verify-particles-2d-noise" => noise::run,

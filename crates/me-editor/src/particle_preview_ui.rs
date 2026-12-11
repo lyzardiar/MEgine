@@ -110,10 +110,12 @@ pub(crate) fn build(tree: &mut UiTree, state: &EditorState, pane: UiNodeId, view
     tree.set_style(frame, style);
     tree.add_child(frame_row, frame);
 
+    let warning_first = !three_d && layout.content_height > layout.height;
+    if warning_first { lines(tree, root, "Diagnostic", &layout.diagnostics, pk::WARN, line); }
     lines(tree, root, "Counts", &layout.counts, pk::TEXT, line);
     lines(tree, root, "Details", &layout.details, pk::TEXT, line);
     lines(tree, root, "Frames", &layout.frames, layout.frame_color, line);
-    lines(tree, root, "Diagnostic", &layout.diagnostics, pk::WARN, line);
+    if !warning_first { lines(tree, root, "Diagnostic", &layout.diagnostics, pk::WARN, line); }
     for &locator in &layout.locators {
         let row = row(tree, root, locator.id());
         let button = button(tree, state, locator, None);
