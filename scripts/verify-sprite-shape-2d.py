@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """SpriteShape2D fixture and frozen-candidate headless verification."""
-import argparse, hashlib, pathlib, shutil, subprocess, sys
+import argparse, hashlib, pathlib, re, shutil, subprocess, sys
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 FIX = ROOT / "assets/sprite-shape-2d"
 FILES = {
@@ -126,10 +126,68 @@ def compare(sb):
 
 def run(exe, args, cwd, log):
     command = [str(exe), *map(str, args)]
-    result = subprocess.run(command, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace", timeout=300)
-    log.write_text("command: " + repr(command) + "\n" + result.stdout, encoding="utf-8")
+    with log.open("wb") as stream:
+        stream.write(("command: " + repr(command) + "\n").encode("utf-8"))
+        stream.flush()
+        result = subprocess.run(command, cwd=cwd, stdout=stream, stderr=subprocess.STDOUT, timeout=300)
     if result.returncode: raise RuntimeError(f"{exe.name} exited {result.returncode}; see {log}")
-    return result.stdout
+
+
+def filesystem_path(path):
+    if sys.platform != "win32":
+        return path
+    name = str(path)
+    if name.startswith("\\\\?\\"):
+        return path
+    if name.startswith("\\\\"):
+        return pathlib.Path("\\\\?\\UNC\\" + name[2:])
+    return pathlib.Path("\\\\?\\" + name)
+
+
+def require_fallback(log):
+    output = log.read_text(encoding="utf-8", errors="replace")
+    # tracing may color the level and target in candidate output.
+    output = re.sub(r"\x1b\[[0-9;]*m", "", output)
+    warning = r"me_render::sprite_assets: Sprite atlas \S+ generation \S+ page (\d+): invalid Sprite Atlas: page \1 missing: .+\. Using source Sprite\s*$"
+    if not re.search(warning, output, re.MULTILINE):
+        raise RuntimeError(f"missing atlas page source Sprite fallback was not reported; see {log}")
+
+
+def capture_player(player, project, scene, out, log, frame):
+    out.mkdir()
+    try:
+        run(player, ["--project", project, "--scene", scene, "--width", "640", "--height", "360", "--frames", "0", "--nographics", "--out", out], ROOT, log)
+    finally:
+        source = out / "player.png"
+        if source.is_file():
+            shutil.copyfile(source, frame)
+
+
+def verify_matrix(sb, evidence, editor, player):
+    try:
+        run(editor, ["--nographics", "--verify-sprite-shape-2d", sb], ROOT, evidence / "editor.log")
+    finally:
+        for name in ("editor_verify_report.json", "E_s1_pad2.png", "E_s2_pad2.png", "E_s1_pad8.png", "E_s2_pad8.png",
+                     "E_s1_fallback.png", "inspector_normal.png", "inspector_200px.png", "scene_conflict.png"):
+            source = sb / name
+            if source.is_file():
+                shutil.copyfile(source, evidence / name)
+
+    scenes = ["assets/sprite-shape-2d/scenes/ConcaveCurveAndSeam.mscene.ron", "assets/sprite-shape-2d/scenes/TransformMirrorAndSelfIntersect.mscene.ron"]
+    for tag in ("pad2", "pad8"):
+        for index, scene in enumerate(scenes, 1):
+            capture_player(player, sb / f"proj_{tag}", scene, sb / f"player_{tag}_s{index}",
+                           evidence / f"player_{tag}_s{index}.log", evidence / f"P_s{index}_{tag}.png")
+
+    fallback = sb / "proj_fallback"
+    shutil.copytree(sb / "proj_pad8", fallback)
+    pages = list((fallback / "Library/Cache/sprite-atlas").rglob("*.mcook"))
+    if not pages: raise RuntimeError("no atlas page found for fallback test")
+    for page in pages: page.unlink()
+    log = evidence / "player_fallback_s1.log"
+    capture_player(player, fallback, scenes[0], sb / "player_fallback_s1", log, evidence / "P_s1_fallback.png")
+    require_fallback(log)
+    compare(evidence)
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
@@ -139,29 +197,20 @@ def main():
     args = ap.parse_args(); static_check()
     if args.static: return
     if not args.bin_dir or not args.evidence_dir: ap.error("--bin-dir and --evidence-dir are required")
-    sb = args.evidence_dir.resolve(); artifacts = (ROOT / "tmp/docs-artifacts").resolve()
-    if sb == artifacts or not sb.is_relative_to(artifacts): raise ValueError("evidence directory must be below tmp/docs-artifacts")
-    sb.mkdir(parents=True, exist_ok=False)
+    evidence = args.evidence_dir.resolve(); artifacts = (ROOT / "tmp/docs-artifacts").resolve()
+    if evidence == artifacts or not evidence.is_relative_to(artifacts): raise ValueError("evidence directory must be below tmp/docs-artifacts")
+    evidence = filesystem_path(evidence)
+    evidence.mkdir(parents=True, exist_ok=False)
     bindir = args.bin_dir.resolve(); suffix = ".exe" if sys.platform == "win32" else ""
     editor, player = (bindir / (name + suffix) for name in ("me-editor", "me-player"))
     for binary in (editor, player):
         print(f"candidate {binary}: sha256={hashlib.sha256(binary.read_bytes()).hexdigest()}")
-    run(editor, ["--nographics", "--verify-sprite-shape-2d", sb], ROOT, sb / "editor.log")
-    scenes = ["assets/sprite-shape-2d/scenes/ConcaveCurveAndSeam.mscene.ron", "assets/sprite-shape-2d/scenes/TransformMirrorAndSelfIntersect.mscene.ron"]
-    for tag in ("pad2", "pad8"):
-        for index, scene in enumerate(scenes, 1):
-            out = sb / f"player_{tag}_s{index}"; out.mkdir()
-            run(player, ["--project", sb / f"proj_{tag}", "--scene", scene, "--width", "640", "--height", "360", "--frames", "0", "--nographics", "--out", out], ROOT, sb / f"player_{tag}_s{index}.log")
-            shutil.copyfile(out / "player.png", sb / f"P_s{index}_{tag}.png")
-    fallback = sb / "proj_fallback"; shutil.copytree(sb / "proj_pad8", fallback)
-    pages = list((fallback / "Library/Cache/sprite-atlas").rglob("*.mcook"))
-    if not pages: raise RuntimeError("no atlas page found for fallback test")
-    for page in pages: page.unlink()
-    out = sb / "player_fallback_s1"; out.mkdir()
-    output = run(player, ["--project", fallback, "--scene", scenes[0], "--width", "640", "--height", "360", "--frames", "0", "--nographics", "--out", out], ROOT, sb / "player_fallback_s1.log")
-    if "SourceFallback" not in output: raise RuntimeError("fallback sampling was not reported")
-    shutil.copyfile(out / "player.png", sb / "P_s1_fallback.png")
-    compare(sb)
+    sb = evidence / "sandbox"
+    sb.mkdir()
+    try:
+        verify_matrix(sb, evidence, editor, player)
+    finally:
+        shutil.rmtree(sb)
 
 if __name__ == "__main__":
     try: main()
