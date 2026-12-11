@@ -1,5 +1,6 @@
 //! MSCENE45 layout with rigid body interpolation, before script priority and particle noise.
 
+use super::sprite_renderer::LegacySpriteRenderer;
 use super::common::AudioSourceV51;
 use super::v9::GridV9;
 use super::v22::ImageV22;
@@ -25,7 +26,7 @@ struct EntityV45 {
     camera: Option<SerializedCamera3D>,
     dir_light: Option<SerializedDirLight>,
     point_light: Option<SerializedPointLight>,
-    sprite: Option<SerializedSpriteRenderer>,
+    sprite: Option<LegacySpriteRenderer>,
     rect_transform: Option<SerializedRectTransform>,
     ui_canvas: Option<SerializedUiCanvas>,
     canvas_scaler: Option<CanvasScaler>,
@@ -107,7 +108,7 @@ pub(in crate::format) fn decode_bin_v45(payload: &[u8]) -> Result<SceneAsset, Sc
                 parent_id: row.parent_id, sibling_index: row.sibling_index, translation: row.translation,
                 rotation: row.rotation, scale: row.scale, mesh: row.mesh,
                 camera: row.camera, dir_light: row.dir_light, point_light: row.point_light,
-                sprite: row.sprite, rect_transform: row.rect_transform, ui_canvas: row.ui_canvas,
+                sprite: row.sprite.map(Into::into), rect_transform: row.rect_transform, ui_canvas: row.ui_canvas,
                 canvas_scaler: row.canvas_scaler, ui_image: row.ui_image.map(Into::into), ui_text: row.ui_text,
                 ui_shadow: row.ui_shadow, ui_outline: row.ui_outline, ui_button: row.ui_button.map(Into::into),
                 rigid_body_2d: row.rigid_body_2d, collider_2d: row.collider_2d.map(Into::into), tilemap_collider_2d: row.tilemap_collider_2d,

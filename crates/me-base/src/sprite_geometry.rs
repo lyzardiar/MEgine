@@ -4,6 +4,9 @@ use crate::AssetGuid;
 use std::collections::HashSet;
 use std::sync::{Mutex, OnceLock};
 
+#[cfg(test)]
+mod adaptive_tests;
+
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, serde::Serialize, serde::Deserialize, rkyv::Archive, rkyv::Serialize, rkyv::Deserialize)]
 pub enum SpriteDrawMode {
     #[default]
@@ -11,6 +14,37 @@ pub enum SpriteDrawMode {
     Sliced,
     Tiled,
     Filled,
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, serde::Serialize, serde::Deserialize, rkyv::Archive, rkyv::Serialize, rkyv::Deserialize)]
+pub enum SpriteTileMode {
+    #[default]
+    Continuous,
+    Adaptive,
+}
+
+pub const DEFAULT_ADAPTIVE_THRESHOLD: f32 = 0.5;
+
+pub fn effective_adaptive_threshold(value: f32) -> f32 {
+    if !value.is_finite() { DEFAULT_ADAPTIVE_THRESHOLD } else if value <= 0.0 { 0.0 } else { value.min(1.0) }
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum SpriteCenterMode {
+    #[default]
+    NoCenter,
+    Stretch,
+    Tile,
+}
+
+impl SpriteCenterMode {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::NoCenter => "No center",
+            Self::Stretch => "Stretch",
+            Self::Tile => "Tile",
+        }
+    }
 }
 
 const MAX_QUADS: usize = 4096;
@@ -30,13 +64,31 @@ pub struct SpriteGeometry {
     pub quads: Vec<SpriteQuadRegion>,
     pub invalid_border: bool,
     pub tile_limit: bool,
+    pub center_modes: [SpriteCenterMode; 2],
 }
 
 impl SpriteGeometry {
     /// `target_units_per_pixel` converts each source pixel into target units.
     /// The input is the complete sprite, before target clipping and pixel snapping.
     pub fn build(mode: SpriteDrawMode, target: [f32; 2], source: [u32; 2], border: [f32; 4], target_units_per_pixel: [f32; 2], flip: [bool; 2]) -> Self {
-        if source.contains(&0) || target.into_iter().chain(target_units_per_pixel).any(|v| !v.is_finite() || v <= 0.0) {
+        Self::build_regions(mode, target, source, border, target_units_per_pixel.map(f64::from), flip, None, true)
+    }
+
+    pub fn build_adaptive(target: [f32; 2], source: [u32; 2], border: [f32; 4], pixels_per_unit: f32, flip: [bool; 2], threshold: f32) -> Self {
+        let scale = 1.0 / f64::from(pixels_per_unit.max(1.0));
+        Self::build_regions(SpriteDrawMode::Tiled, target, source, border, [scale; 2], flip, Some(f64::from(effective_adaptive_threshold(threshold))), true)
+    }
+
+    /// Inspect the same world partitions and tile cap without allocating quads.
+    pub fn inspect_world(mode: SpriteDrawMode, target: [f32; 2], source: [u32; 2], border: [f32; 4], pixels_per_unit: f32, adaptive_threshold: Option<f32>) -> Self {
+        let threshold = adaptive_threshold.filter(|_| mode == SpriteDrawMode::Tiled).map(|value| f64::from(effective_adaptive_threshold(value)));
+        let pixels_per_unit = pixels_per_unit.max(1.0);
+        let scale = if threshold.is_some() { 1.0 / f64::from(pixels_per_unit) } else { f64::from(1.0 / pixels_per_unit) };
+        Self::build_regions(mode, target, source, border, [scale; 2], [false; 2], threshold, false)
+    }
+
+    fn build_regions(mode: SpriteDrawMode, target: [f32; 2], source: [u32; 2], border: [f32; 4], scale: [f64; 2], flip: [bool; 2], threshold: Option<f64>, emit_quads: bool) -> Self {
+        if source.contains(&0) || target.into_iter().any(|v| !v.is_finite() || v <= 0.0) || scale.into_iter().any(|v| !v.is_finite() || v <= 0.0) {
             return Self::default();
         }
         let [width, height] = source.map(f64::from);
@@ -45,15 +97,30 @@ impl SpriteGeometry {
             || left + right > width || top + bottom > height;
         let [left, bottom, right, top] = if invalid_border { [0.0; 4] } else { [left, bottom, right, top] };
         let [w, h] = target.map(f64::from);
-        let [sx, sy] = target_units_per_pixel.map(f64::from);
+        let [sx, sy] = scale;
         let horizontal = Axis::new(width, w, [left, right], sx);
         let vertical = Axis::new(height, h, [top, bottom], sy);
         let tiled = mode == SpriteDrawMode::Tiled;
-        let tile_limit = tiled && horizontal.segment_count().zip(vertical.segment_count())
+        let tile_x = tiled && horizontal.should_tile(threshold);
+        let tile_y = tiled && vertical.should_tile(threshold);
+        let cols = horizontal.segment_count(tile_x);
+        let rows = vertical.segment_count(tile_y);
+        let center_modes = [horizontal.center_mode(tile_x), vertical.center_mode(tile_y)];
+        if threshold.is_some() && (cols == Some(0) || rows == Some(0)) {
+            return Self { invalid_border, center_modes, ..Self::default() };
+        }
+        let tile_limit = tiled && cols.zip(rows)
             .and_then(|(cols, rows)| cols.checked_mul(rows)).is_none_or(|count| count > MAX_QUADS);
-        let tiled = tiled && !tile_limit;
-        let cols = horizontal.segments(tiled, flip[0]);
-        let rows = vertical.segments(tiled, flip[1]);
+        if tile_limit && threshold.is_some() {
+            let mut sliced = Self::build_regions(SpriteDrawMode::Sliced, target, source, border, scale.map(|s| f64::from(s as f32)), flip, None, emit_quads);
+            sliced.tile_limit = true;
+            return sliced;
+        }
+        let center_modes = if tile_limit { [horizontal.center_mode(false), vertical.center_mode(false)] } else { center_modes };
+        if !emit_quads { return Self { invalid_border, tile_limit, center_modes, ..Self::default() }; }
+        let isolate = tiled && !tile_limit;
+        let cols = horizontal.segments(tile_x && !tile_limit, flip[0], threshold.is_some() && !tile_limit);
+        let rows = vertical.segments(tile_y && !tile_limit, flip[1], threshold.is_some() && !tile_limit);
         let whole = [0.0, 0.0, width as f32, height as f32];
         let mut quads = Vec::with_capacity(cols.len() * rows.len());
         for row in rows {
@@ -63,11 +130,11 @@ impl SpriteGeometry {
                 quads.push(SpriteQuadRegion {
                     target,
                     source: [col.source[0], row.source[0], col.source[1], row.source[1]],
-                    sample: if tiled { [col.sample[0], row.sample[0], col.sample[1], row.sample[1]] } else { whole },
+                    sample: if isolate { [col.sample[0], row.sample[0], col.sample[1], row.sample[1]] } else { whole },
                 });
             }
         }
-        Self { quads, invalid_border, tile_limit }
+        Self { quads, invalid_border, tile_limit, center_modes }
     }
 }
 
@@ -109,12 +176,29 @@ impl Axis {
         (count <= MAX_QUADS as f64).then_some(count as usize)
     }
 
-    fn segment_count(&self) -> Option<usize> {
-        Some(usize::from(self.has_area(0)) + self.center_tiles()? + usize::from(self.has_area(2)))
+    fn should_tile(&self, threshold: Option<f64>) -> bool {
+        threshold.is_none_or(|threshold| {
+            let center = self.target[3] - self.source[1] * self.scale - (self.source[3] - self.source[2]) * self.scale;
+            let period = (self.source[2] - self.source[1]) * self.scale;
+            self.has_area(1) && center >= period * (1.0 + threshold)
+        })
     }
 
-    fn segments(&self, tiled: bool, flip: bool) -> Vec<Segment> {
+    fn center_mode(&self, tiled: bool) -> SpriteCenterMode {
+        if !self.has_area(1) { SpriteCenterMode::NoCenter } else if tiled { SpriteCenterMode::Tile } else { SpriteCenterMode::Stretch }
+    }
+
+    fn segment_count(&self, tiled: bool) -> Option<usize> {
+        let center = if tiled { self.center_tiles()? } else { usize::from(self.has_area(1)) };
+        Some(usize::from(self.has_area(0)) + center + usize::from(self.has_area(2)))
+    }
+
+    fn segments(&self, tiled: bool, flip: bool, precise: bool) -> Vec<Segment> {
         let mut segments = Vec::new();
+        let target_edges = |target: [f64; 2]| {
+            if flip && precise { [(self.target[3] - target[1]) as f32, (self.target[3] - target[0]) as f32] }
+            else { target.map(|v| v as f32) }
+        };
         for zone in 0..3 {
             if !self.has_area(zone) { continue; }
             let source = [self.source[zone], self.source[zone + 1]];
@@ -126,18 +210,18 @@ impl Axis {
                     let start = target[0] + period * i as f64;
                     let end = if i + 1 == count { target[1] } else { target[0] + period * (i + 1) as f64 };
                     let end_source = (source[0] + (end - start) / self.scale).min(source[1]);
-                    segments.push(Segment { target: [start as f32, end as f32], source: [source[0] as f32, end_source as f32], sample: source.map(|v| v as f32) });
+                    segments.push(Segment { target: target_edges([start, end]), source: [source[0] as f32, end_source as f32], sample: source.map(|v| v as f32) });
                 }
             } else {
                 let source = source.map(|v| v as f32);
-                segments.push(Segment { target: target.map(|v| v as f32), source, sample: source });
+                segments.push(Segment { target: target_edges(target), source, sample: source });
             }
         }
         if flip {
             segments.reverse();
             let end = self.target[3] as f32;
             for segment in &mut segments {
-                segment.target = [end - segment.target[1], end - segment.target[0]];
+                if !precise { segment.target = [end - segment.target[1], end - segment.target[0]]; }
                 segment.source.reverse();
             }
         }

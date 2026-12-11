@@ -75,6 +75,7 @@ mod render_texture_ui;
 mod headless_project_save;
 mod headless_lighting_2d;
 mod headless_sprite_normal_2d;
+mod headless_sprite_adaptive_tiling;
 mod headless_physics_3d;
 mod headless_polygon_collider_2d;
 mod edge_collider_2d_verification_args;
@@ -189,6 +190,7 @@ mod inspector_ik2d;
 mod skin2d_editor_tests;
 mod scene_ik2d_overlay;
 mod scene_skin2d_overlay;
+mod scene_sprite_adaptive;
 mod scene_sprite_mask_overlay;
 mod timeline_2d_bones;
 mod sprite_slice_editor;
@@ -642,6 +644,7 @@ impl NativeEditorRunner {
                     timeline_2d_actions::refresh_diagnostics(&mut self.editor_state, &mut self.app);
                     tile_anim_scene_preview::advance(&mut self.editor_state, &self.app, Instant::now());
                     comp.canvas.sync_swap_inspector(&mut self.app, &mut self.editor_state, &mut comp.scene_renderer);
+                    comp.canvas.sync_adaptive_inspector(&mut self.app, &mut self.editor_state, &mut comp.scene_renderer);
                     if let Some(timing) = &mut frame_timing { timing.ui_started = Some(Instant::now()); }
                     let (mut tree, mut paint) = self.editor_state.build_live_viewport_tree(&mut self.app, [cfg.width, cfg.height], |tree| comp.collect_ui_paint(tree));
                     let ik_cancelled = scene_ik2d_overlay::cancel_if_hidden(&mut self.editor_state, &mut self.app, &tree);
@@ -786,6 +789,7 @@ fn main() {
         return;
     }
     me_base::init_telemetry(true);
+    if headless_sprite_adaptive_tiling::run_if_requested(&args) { return; }
     if let Some(result) = headless_line_renderer_2d::run_if_requested(&args_os) {
         if let Err(error) = result { eprintln!("Line Renderer 2D verification failed: {error}"); std::process::exit(1); }
         return;

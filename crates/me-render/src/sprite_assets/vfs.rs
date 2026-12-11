@@ -84,11 +84,11 @@ impl VfsSpriteAssets {
         let key = SpriteKey { guid: source.meta.guid, slice_id: reference.slice_id };
         let cooked_path = source.cooked_path.clone();
         if let Some(&page) = self.pages.get(&cooked_path) {
-            let region = settings.region(page.size, key.slice_id).map_err(|error| format!("Sprite {path}: {error}"))?;
+            let region = settings.region_for_geometry(page.size, key.slice_id).map_err(|error| format!("Sprite {path}: {error}"))?;
             return Ok(LoadedSprite { key, texture: describe(page, region, region.rect_px) });
         }
         let cooked = self.read_texture(&cooked_path)?;
-        let region = settings.region([cooked.width, cooked.height], key.slice_id).map_err(|error| format!("Sprite {path}: {error}"))?;
+        let region = settings.region_for_geometry([cooked.width, cooked.height], key.slice_id).map_err(|error| format!("Sprite {path}: {error}"))?;
         let page = renderer.upload_sprite_page(None, &cooked)?;
         self.pages.insert(cooked_path, page);
         Ok(LoadedSprite { key, texture: describe(page, region, region.rect_px) })
