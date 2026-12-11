@@ -6,7 +6,7 @@ use crate::{inspector_panel::prefab::prefab_ops, state::EditorState};
 use me_app::App;
 use me_base::{Mat4, Vec3};
 use me_ecs::{Entity, LocalTransform, ParentEntity, WorldTransform};
-use me_scene::{NavMeshLink3D, transaction::{SceneOp, TransactionBatch}};
+use me_scene::{NavMeshLink3D, transaction::SceneOp};
 use me_ui::UiRect;
 use std::cell::{Cell, RefCell};
 

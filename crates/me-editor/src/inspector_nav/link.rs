@@ -3,7 +3,7 @@ use crate::{insp_widgets as widgets, kit, nav_actions::link::{self, End, FOLD, M
 use me_app::App;
 use me_ecs::Entity;
 use me_scene::{NavMeshLink3D, NavMeshLinkStatus3D};
-use me_ui::{Align, FlexDir, FontKind, UiNodeId, UiStyle, UiTree, icons::lucide as ic};
+use me_ui::{Align, FlexDir, FontKind, UiNodeId, UiStyle, UiTree};
 
 pub(super) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNodeId, owner: Entity) {
     let Some(committed) = app.world.get::<NavMeshLink3D>(owner) else { return; };

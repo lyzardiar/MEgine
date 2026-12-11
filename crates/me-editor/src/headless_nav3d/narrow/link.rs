@@ -1,7 +1,7 @@
 //! NL3 authoring replay through the window layout and editor input controller.
-use super::{Editor, EditorInputController, EditorKeyInput, KeyCode, Result, Status as PathStatus, Tab, UiRect, UiTree,
+use super::{Editor, EditorInputController, EditorKeyInput, KeyCode, Result, Status as PathStatus, Tab, UiTree,
     WindowCapture, bottom, center, dock, frame_station, layout, rect, require, right, scene_rect};
-use crate::{nav_actions::link::{self, End, FOLD, MENU, overlay}, state::{EditorState, FocusPanel}};
+use crate::{nav_actions::link::{self, End, FOLD, MENU, overlay}, state::FocusPanel};
 use me_asset::{AssetMeta, ImporterKind};
 use me_base::{Quat, Vec3};
 use me_ecs::{Entity, LocalTransform, ParentEntity, SceneActive, SceneRecordId};
