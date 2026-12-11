@@ -164,7 +164,8 @@ fn frame_debugger_pixel_history_narrow_rows_scroll_and_expose_all_statuses() {
 
 fn build(state: &EditorState, width: f32) -> UiTree {
     let mut tree = UiTree::new();
-    frame_debugger_panel::build(&mut tree, &App::new(), state, width, 560.0);
+    let root = frame_debugger_panel::build(&mut tree, &App::new(), state, width, 560.0);
+    tree.set_root(root);
     tree.compute_layout(width, 560.0);
     tree
 }
