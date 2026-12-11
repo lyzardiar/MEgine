@@ -16,7 +16,7 @@
 | `python scripts/check-arch.py` | 26 个 crate，56 项告警，SpriteShape2D 新文件无软上限告警 | `0` |
 | `git diff --check` | 无空白错误 | `0` |
 | `rustfmt --edition 2024 --config skip_children=true --emit stdout <本任务 Rust 文件>` | Rust 语法检查完成 | `0` |
-| `cargo check -p me-editor --message-format=short` | 首次检查在 `cfg-if`、`log` 写入共享 `target/` 的 `.d` 文件时遇到路径缺失（OS 错误 3）。受管队列已安排重试 | `1` |
+| `cargo check -p me-editor --message-format=short` | 首次检查在共享 `target/` 遇到 OS 错误 3。重试通过 `me-render`，在 `me-editor` 报 `E0432` 和 `E0433`。共享缓存未反映 `me-base` 当前源码中的 `Mat2` 和 `spline_crossing_point_2d`，已修复 `Resource` 派生宏所需的导入 | `1`（两次） |
 | `cargo test -q -p me-editor --bin me-editor sprite_shape_inspector` | 首次编译在 `me-render` 报 `E0425` 和 `E0507`。当前源码已有被报告缺失的 `validate_spline_shape_params_2d`，已刷新该源码时间戳供共享缓存重新判定。已修正图集采样键的借用，并安排重试 | `1` |
 
 ## 待批次验证与风险

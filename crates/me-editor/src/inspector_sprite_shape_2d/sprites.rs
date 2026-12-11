@@ -2,7 +2,7 @@ use super::actions;
 use crate::{inspector_inline_sprite_assets as assets, menu_engine::{MenuEntry, item}, state::{EditorState, OpenMenu}};
 use me_app::App;
 use me_asset::{ImporterKind, SpriteImportSettings, SpriteKey, SpriteMode};
-use me_ecs::{Entity, Resource, World};
+use me_ecs::{Entity, Resource, World, bevy_ecs};
 use me_render::{SceneRenderer, SpriteShape2D, sprite_assets::{SpriteReference, SpriteSampling}};
 use me_scene::InlineSpriteRef;
 use std::{collections::HashMap, path::Path};
