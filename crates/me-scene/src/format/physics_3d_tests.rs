@@ -310,7 +310,7 @@ fn physics_3d_frozen_v24_keeps_camera_and_stable_follow_binding() {
     let scene = load_scene_bin(&archive).unwrap();
     assert_eq!(scene, load_scene_ron(&witness.with_extension("ron")).unwrap());
     let authored = scene.entities.iter().find(|record| record.stable_id == 1).unwrap();
-    assert_eq!(authored.camera_follow_2d.unwrap().target, SceneEntityBinding::Entity(2));
+    assert_eq!(authored.camera_follow_2d.as_ref().unwrap().target, SceneEntityBinding::Entity(2));
     let work = Scratch::new("v24");
     let upgraded = work.0.join("Migrated.mscene.bin");
     save_scene_bin(&upgraded, &scene).unwrap();

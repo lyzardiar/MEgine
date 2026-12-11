@@ -9,7 +9,7 @@ fn batch(ops: Vec<SceneOp>) -> TransactionBatch {
 fn bind(entity: Entity, stable_id: u64) -> Binding { Binding::Entity { entity, stable_id } }
 
 fn follow(world: &World, camera: Entity) -> CameraFollow2D {
-    *world.get::<CameraFollow2D>(camera).unwrap()
+    world.get::<CameraFollow2D>(camera).unwrap().clone()
 }
 
 fn update(camera: Entity, target: Binding) -> SceneOp {

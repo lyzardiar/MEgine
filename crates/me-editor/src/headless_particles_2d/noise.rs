@@ -86,7 +86,7 @@ fn draft(state: &mut EditorState, app: &mut App, name: &str, value: &str) -> Res
     Ok(())
 }
 
-fn control(state: &mut EditorState, app: &mut App, id: &str) -> Result {
+pub(super) fn control(state: &mut EditorState, app: &mut App, id: &str) -> Result {
     let tree = crate::workspace::build_editor_ui_tree(&crate::theme_ext::build_ide_theme(), app, state, 880.0, 640.0);
     let rect = crate::controls_ctx::find_named_rect(&tree, id).ok_or_else(|| format!("missing {id}"))?;
     let point = [rect.x + rect.width / 2.0, rect.y + rect.height / 2.0];
@@ -96,13 +96,18 @@ fn control(state: &mut EditorState, app: &mut App, id: &str) -> Result {
     Ok(())
 }
 
-fn scrub(state: &mut EditorState, app: &mut App, now: Instant, frame: u64) -> Result {
+pub(super) fn seek(state: &mut EditorState, app: &mut App, frame: u64) -> Result {
     control(state, app, "ParticlePreviewFrame")?;
     let value = frame.to_string();
     for (code, text) in [(KeyCode::Digit1,Some(value.as_str())),(KeyCode::Enter,None)] {
         require(particle_preview::input::key(state, EditorKeyInput { code:Some(code), pressed:true, repeat:false, text }, [false;3]),
             format!("preview scrub did not consume {code:?}"))?;
     }
+    Ok(())
+}
+
+pub(super) fn scrub(state: &mut EditorState, app: &mut App, now: Instant, frame: u64) -> Result {
+    seek(state, app, frame)?;
     for _ in 0..8 {
         particle_preview::sync(state, app, now);
         if state.particle_preview.playback() == Playback::Paused && state.particle_preview.frame() == frame { return Ok(()); }

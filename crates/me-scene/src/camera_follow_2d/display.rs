@@ -2,7 +2,7 @@
 
 use super::{CameraFollowViewport2D, CameraProjection, live_pose, scene_has_3d_draws};
 use bevy_ecs::prelude::*;
-use me_base::{Affine3A, Mat4, Vec2, camera_follow_2d::FollowBounds2D};
+use me_base::{Affine3A, Mat4, Vec2};
 use me_ecs::{LocalTransform, ParentEntity, WorldTransform, transform::{RuntimeDisplayBody2D, RuntimeDisplayTransforms}};
 use me_physics::{BodyDisplaySample2D, BodyKind, PhysicsWorld2D, RigidBody2D, RigidBodyInterpolation2D};
 use me_render::{Camera3D, CameraFollow2D, RuntimeEntityBinding};
@@ -98,11 +98,13 @@ pub(super) fn publish_display(world: &mut World, alpha: f32, latest: bool) {
         let camera = &camera;
         if !camera.active || !follow.enabled || camera.projection != CameraProjection::Orthographic { return None; }
         let mut center = history.center(&tree, latest, follow.target);
-        if follow.bounds_enabled {
+        // Polygon confinement is the last screen-plan operation, after selecting the
+        // real camera, final target and optional virtual override.
+        if let Some(bounds) = follow.active_bounds(camera) {
             let pose = Affine3A::from_mat4(tree.get(entity)?.to_mat4());
             let viewport = if virtual_camera.is_some() { virtual_viewport } else { viewport };
             let half = viewport.half_extents(camera, pose, has_draws)?;
-            center = FollowBounds2D::from_authored(follow.bounds_min, follow.bounds_max).0.clamp_center(center, half);
+            center = bounds.clamp_center(center, half);
         }
         let center = Vec2::new(center[0] as f32, center[1] as f32);
         (center != tree.get(entity)?.translation().truncate()).then_some((entity, center))

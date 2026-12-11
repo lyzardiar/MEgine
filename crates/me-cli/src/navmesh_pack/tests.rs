@@ -4,7 +4,8 @@ use me_asset::{AssetMeta, ImporterKind};
 use me_base::AssetGuid;
 use me_ecs::SceneRecordId;
 use me_project::StagingDir;
-use me_scene::{NavMeshSurface3D, SceneStatic, bake_scene_navmesh_3d, load_scene_bin, save_scene_bin};
+use me_scene::{NavMeshLink3D, NavMeshSurface3D, PrefabAsset, PrefabSourceRef, SCENE_SCHEMA_VERSION, SceneAsset, SceneStatic, SerializedPrefabLink,
+    bake_scene_navmesh_3d, load_scene_bin, save_scene_bin, save_scene_ron};
 use std::{fs, path::{Path, PathBuf}};
 
 const SCENE: &str = "assets/scenes/Main.mscene.bin";
@@ -15,8 +16,10 @@ const ORPHAN: &str = "assets/scenes/Orphan.navmesh.bin";
 struct Fixture { stage: StagingDir, project: PathBuf, guid: AssetGuid }
 
 impl Fixture {
-    fn new() -> Self {
-        let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tmp/docs-artifacts/task_1f4d3923");
+    fn new() -> Self { Self::with_scene("task_1f4d3923", SCENE, |_, _| {}) }
+
+    fn with_scene(task: &str, input: &str, edit: impl FnOnce(&Path, &mut SceneAsset)) -> Self {
+        let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tmp/docs-artifacts").join(task);
         fs::create_dir_all(&base).unwrap();
         let stage = StagingDir::new(&base).unwrap();
         let project = stage.path().join("project");
@@ -39,9 +42,11 @@ impl Fixture {
         parent.active = false;
         parent.navmesh_surface_3d = None;
         scene.entities.extend([inactive, parent]);
-        save_scene_bin(&project.join(SCENE), &scene).unwrap();
-        let scene_meta = AssetMeta::for_path(SCENE, ImporterKind::Scene);
-        scene_meta.write(&project.join(SCENE)).unwrap();
+        edit(&project, &mut scene);
+        if input.ends_with(".ron") { save_scene_ron(&project.join(input), &scene).unwrap(); }
+        else { save_scene_bin(&project.join(input), &scene).unwrap(); }
+        let scene_meta = AssetMeta::for_path(input, ImporterKind::Scene);
+        scene_meta.write(&project.join(input)).unwrap();
         let mut disabled = scene.clone();
         let surface = disabled.entities.iter_mut().find(|row| row.stable_id == 3).unwrap().navmesh_surface_3d.as_mut().unwrap();
         surface.asset_guid = None;
@@ -50,8 +55,8 @@ impl Fixture {
         let disabled_meta = AssetMeta::for_path(DISABLED, ImporterKind::Scene);
         disabled_meta.write(&project.join(DISABLED)).unwrap();
         let manifest = me_project::ProjectManifest { schema_version: me_project::SCHEMA_VERSION, name: "Navigation package".into(),
-            engine_version: me_project::ENGINE_VERSION.into(), engine_build: None, template: None, startup_scene: SCENE.into(), script_entry: String::new(),
-            scenes: Some(vec![me_project::ProjectSceneEntry { guid: scene_meta.guid, path: SCENE.into(), enabled: true },
+            engine_version: me_project::ENGINE_VERSION.into(), engine_build: None, template: None, startup_scene: input.into(), script_entry: String::new(),
+            scenes: Some(vec![me_project::ProjectSceneEntry { guid: scene_meta.guid, path: input.into(), enabled: true },
                 me_project::ProjectSceneEntry { guid: disabled_meta.guid, path: DISABLED.into(), enabled: false }]) };
         me_project::atomic_ron(&project.join(me_project::PROJECT_FILE), &manifest, false).unwrap();
         fs::rename(project.join(&original), project.join(MOVED)).unwrap();
@@ -72,6 +77,43 @@ impl Fixture {
         let surface = cooked.entities.iter().find(|row| row.stable_id == 3).unwrap().navmesh_surface_3d.as_ref().unwrap();
         assert_eq!(surface.asset_guid, Some(self.guid));
         assert_eq!(surface.asset_path, MOVED);
+    }
+}
+
+#[test]
+fn navmesh_link_cook_round_trip() {
+    const PREFAB: &str = "assets/Link.prefab.ron";
+    let link = NavMeshLink3D { enabled: true, start: [4.0, 0.25, 1.0], end: [8.0, 0.0, 1.0], bidirectional: false, cost_multiplier: 0.5 };
+    let keys = ["navmesh_link_3d.start", "navmesh_link_3d.bidirectional", "navmesh_link_3d.cost_multiplier"];
+    for input in ["assets/scenes/Main.mscene.ron", SCENE] {
+        let f = Fixture::with_scene("subtask_6841b376", input, |project, scene| {
+            let mut record = scene.entities.iter().find(|row| row.stable_id == 4).unwrap().clone();
+            record.mesh = None;
+            record.is_static = false;
+            record.stable_id = 1;
+            record.name = "Link".into();
+            record.navmesh_link_3d = Some(NavMeshLink3D { start: [4.0, 0.0, 1.0], bidirectional: true, cost_multiplier: 1.0, ..link });
+            let prefab = PrefabAsset { schema_version: scene.schema_version, name: "Navigation link".into(), entities: vec![record.clone()] };
+            let meta = AssetMeta::for_path(PREFAB, ImporterKind::Prefab);
+            fs::write(project.join(PREFAB), ron::to_string(&prefab).unwrap()).unwrap();
+            meta.write(&project.join(PREFAB)).unwrap();
+            record.stable_id = 20;
+            record.navmesh_link_3d = Some(link);
+            record.prefab_link = Some(SerializedPrefabLink { source: PrefabSourceRef { guid: Some(meta.guid), path: PREFAB.into() },
+                instance_root_id: 20, source_entity_id: 1, overridden_fields: keys.map(str::to_string).into() });
+            scene.entities.push(record);
+        });
+        let output = f.stage.path().join("cooked");
+        let (_, manifest) = build_project(&f.project, &output, AudioMixerPack::preflight(&f.project).unwrap()).unwrap();
+        assert!(fs::read_to_string(manifest).unwrap().contains("navmesh_payload"));
+        f.assert_payload(&output);
+        assert!(fs::read(output.join(MOVED)).unwrap().starts_with(b"MENAVM01"));
+        assert!(fs::read(output.join(SCENE)).unwrap().starts_with(format!("MSCENE{SCENE_SCHEMA_VERSION:02}").as_bytes()));
+        let scene = load_scene_bin(&output.join(SCENE)).unwrap();
+        let record = scene.entities.iter().find(|row| row.stable_id == 20).unwrap();
+        assert_eq!(record.navmesh_link_3d, Some(link));
+        assert_eq!(record.prefab_link.as_ref().unwrap().instance_root_id, 20);
+        assert_eq!(record.prefab_link.as_ref().unwrap().overridden_fields, keys.map(str::to_string).into());
     }
 }
 

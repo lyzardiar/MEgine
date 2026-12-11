@@ -75,7 +75,7 @@ impl From<ParticleV71> for SerializedParticleSystem2D {
             trigger_only: old.trigger_only,
             sub_emitters: old.sub_emitters,
             noise: old.noise,
-            prewarm: false,
+            prewarm: false, limit_velocity: Default::default(),
         }
     }
 }

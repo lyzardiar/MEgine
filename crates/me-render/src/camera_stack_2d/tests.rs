@@ -26,7 +26,7 @@ impl Candidate {
 
     fn input(&self) -> ScreenCameraCandidate2D<'_> {
         ScreenCameraCandidate2D { entity: self.entity, stable_id: Some(self.id), hierarchy_order: self.order,
-            hierarchy_active: self.active, target: self.target, camera: self.camera.as_ref(), transform: Some(&self.pose), follow: None, stack: self.stack.as_ref() }
+            hierarchy_active: self.active, target: self.target, camera: self.camera.as_ref(), transform: Some(&self.pose), follow: None, held_polygon_center: None, stack: self.stack.as_ref() }
     }
 
     fn overlay(&self, layer: u8) -> CameraStackOverlay2D {
@@ -99,6 +99,26 @@ fn camera_stack_selection_checks_competition_continuous_faults_and_fallback() {
     assert_eq!(ids(&invalid), [10]);
     assert!(invalid.diagnostics().iter().any(|row| row.issue == NonOrthographic));
     assert!(invalid.diagnostics().iter().any(|row| row.issue == InvalidProjection));
+}
+
+#[test]
+fn polygon_reports_pixel_grid_suspension_after_screen_plan_rebuild() {
+    let mut world = me_ecs::World::new();
+    let mut camera = Candidate::new(&mut world, 1);
+    camera.camera.as_mut().unwrap().pixel_perfect_2d = Some(PixelPerfectCamera2D { reference_resolution: [100, 50], assets_pixels_per_unit: 16 });
+    let follow = CameraFollow2D { bounds_enabled: true, bounds_shape: crate::CameraFollowBoundsShape::ConvexPolygon,
+        bounds_vertices: vec![[-40.0, -40.0], [40.0, -40.0], [40.0, 40.0], [-40.0, 40.0]], ..Default::default() };
+    let mut candidate = camera.input();
+    candidate.follow = Some(&follow);
+    let mut scene = ExtractedScene { active_camera: Some(camera.entity), camera: candidate.extract(16.0 / 9.0), ..Default::default() };
+    for size in [SIZE, [400, 300]] {
+        let plan = CameraStackPlan2D::build(&scene, std::slice::from_ref(&candidate), CameraStackTarget2D { size, max_texture_side: 4096, has_depth: true });
+        let member = &plan.members()[0];
+        assert!(member.pixel_perfect_suspended_by_polygon);
+        assert_eq!(member.polygon_status, Some(CameraPolygonStatus2D::Resolved));
+        scene.camera = member.extracted_camera();
+        assert!(scene.camera.pixel_perfect_2d.is_none());
+    }
 }
 
 #[test]

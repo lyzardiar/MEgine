@@ -19,6 +19,7 @@ use me_ui::{Align, FlexDir, FontKind, TextAlign, UiNodeId, UiRect, UiStyle, UiTr
 pub(crate) mod inline_sprites;
 pub(crate) mod text_overflow;
 pub(crate) mod adaptive;
+#[path = "inspector_sprite_shape_2d.rs"] pub(crate) mod inspector_sprite_shape_2d;
 
 #[path = "inspector_ui_mask.rs"]
 pub(crate) mod inspector_ui_mask;
@@ -27,7 +28,7 @@ pub(crate) mod inspector_ui_mask_actions;
 #[path = "inspector_ui_mask_diag.rs"]
 pub(crate) mod inspector_ui_mask_diag;
 
-pub(crate) const FOLDS: [&str; 13] = ["Fold_Rect", "Fold_Sprite", "Fold_Canvas", "Fold_CanvasScaler", "Fold_UiImage", "Fold_UiText", "Fold_UiButton", "Fold_PixelPerfect2D", crate::canvas_nav_actions::FOLD, crate::inspector_canvas_group_actions::FOLD, inspector_ui_mask_actions::FOLD, crate::inspector_sprite_mask::FOLD, crate::inspector_raw_image::FOLD];
+pub(crate) const FOLDS: [&str; 14] = ["Fold_Rect", "Fold_Sprite", "Fold_Canvas", "Fold_CanvasScaler", "Fold_UiImage", "Fold_UiText", "Fold_UiButton", "Fold_PixelPerfect2D", crate::canvas_nav_actions::FOLD, crate::inspector_canvas_group_actions::FOLD, inspector_ui_mask_actions::FOLD, crate::inspector_sprite_mask::FOLD, crate::inspector_raw_image::FOLD, inspector_sprite_shape_2d::FOLD];
 
 pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNodeId, entity: Entity) {
     let world = &app.world;
@@ -72,9 +73,14 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
         checkbox_row(tree, body, "SpriteFlipXToggle", "Flip X", sprite.flip_x);
         checkbox_row(tree, body, "SpriteFlipYToggle", "Flip Y", sprite.flip_y);
         picker(tree, state, body, "SortingLayerPickBtn", "Sorting Layer", &sprite.sorting_layer);
-        let row = field(tree, state, body, "OrderInLayer", "Order in Layer", &sprite.order_in_layer.to_string(), 24.0);
+        let order_controls = 64.0 + kit::text_btn_width("−", false, false).max(20.0) + kit::text_btn_width("+", false, false).max(20.0) + 16.0;
+        let (_, row) = crate::insp_widgets::property_rows(tree, body, "OrderInLayerRow", "Order in Layer", order_controls, 5.0);
+        field_in_row(tree, state, row, "OrderInLayer", &sprite.order_in_layer.to_string(), 24.0);
         action(tree, state, row, "OrderDecBtn", "−");
         action(tree, state, row, "OrderIncBtn", "+");
+        if shared_order_invalid(state) {
+            crate::insp_widgets::property_message(tree, body, "OrderInLayerError", "Order in Layer: enter an integer from -2147483648 to 2147483647.", pk::ERR);
+        }
         crate::inspector_sprite_mask::interaction(tree, state, body, entity, sprite.mask_interaction);
         crate::inspector_lighting_2d::renderer_mode(tree, app, state, body, sprite);
         if let GamePixelStatus::Active(_) = live_game_pixel_status(world)
@@ -91,6 +97,7 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
         adaptive::build(tree, app, state, body, entity, sprite);
     }
     crate::inspector_sprite_mask::build(tree, app, state, parent, entity);
+    inspector_sprite_shape_2d::build(tree, app, state, parent, entity);
     if let Some(canvas) = world.get::<UiCanvas>(entity)
         && let Some(body) = section(tree, state, parent, FOLDS[2], "Canvas", ic::LAYOUT_GRID, pk::IC_CANVAS)
     {
@@ -442,6 +449,10 @@ pub(crate) fn label(tree: &mut UiTree, parent: UiNodeId, id: &str, value: &str, 
 
 pub(crate) fn action(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, id: &str, value: &str) {
     let field = kit::text_btn(tree, state, id, None, value, false, 24.0, false, false, pk::TEXT);
+    if matches!(id, "OrderIncBtn" | "OrderDecBtn" | "SpritePingAssetBtn") {
+        let style = tree.get(field).unwrap().style;
+        tree.set_style(field, UiStyle { width: style.width.map(|width| width.max(20.0)), ..style });
+    }
     tree.add_child(parent, field);
 }
 
@@ -456,6 +467,9 @@ pub(crate) fn picker(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, i
         crate::canvas_binding_ui::property_row(tree, parent, &format!("{id}Row"), title)
     } else if id.starts_with("SpriteAtlas") || id.starts_with("SpriteSlice") || matches!(id, "SpriteTexTypePickBtn" | "SpriteModePickBtn" | "SpriteFilterPickBtn" | "SpritePivotPickBtn" | "CamProjPickBtn" | "CamClearFlagsPickBtn") {
         crate::sprite_authoring_ui::property_row(tree, parent, &format!("{id}Row"), title)
+    } else if id == "SortingLayerPickBtn" {
+        let min = kit::measure(value, 12.0, FontKind::Sans) + 34.0;
+        crate::insp_widgets::property_rows(tree, parent, &format!("{id}Row"), title, min, 5.0).1
     } else { prop_row(tree, parent, &format!("{id}Row"), title) };
     let field = picker_field(tree, state, id, None, value, state.open_menu == OpenMenu::CanvasPicker && state.canvas_picker.as_deref() == Some(id));
     if tree.get(row).unwrap().style.direction == FlexDir::Column {
@@ -529,11 +543,12 @@ pub(crate) fn field_in_row_with_prefix(tree: &mut UiTree, state: &EditorState, r
     tree.set_style(button, style);
     let node = if state.focused_input == FocusedInput::InspectorCanvas && state.numeric_field.as_deref() == Some(field) {
         let invalid = (field == "RectRotZ" || field.starts_with("Layout")) && !crate::canvas_layout_actions::valid_number(field, &state.numeric_draft)
-            || PIXEL_CAMERA_FIELDS.contains(&field) && pixel_camera_value(&state.numeric_draft).is_none();
+            || PIXEL_CAMERA_FIELDS.contains(&field) && pixel_camera_value(&state.numeric_draft).is_none()
+            || field == "OrderInLayer" && shared_order_invalid(state);
         tree.set_style(button, UiStyle { border_color: if invalid { pk::ERR } else { pk::PINK }, ..style });
         tree.spawn(format!("{id}::draft"), WidgetKind::TextInput {
             value: state.numeric_draft.clone(), placeholder: String::new(), focused: true, ime_preedit: state.ime_preedit.clone(),
-        }, UiStyle { flex_grow: 1.0, height: Some(height), text_color: pk::HI, font_size: 12.0, ..Default::default() })
+        }, UiStyle { flex_grow: 1.0, width: Some(0.0), height: Some(height), text_color: pk::HI, text_align: TextAlign::Left, font_size: 12.0, ..Default::default() })
     } else {
         kit::text_grow(tree, format!("{id}::value"), value, 12.0, pk::HI, FontKind::Sans)
     };
@@ -541,23 +556,48 @@ pub(crate) fn field_in_row_with_prefix(tree: &mut UiTree, state: &EditorState, r
     tree.add_child(row, button);
 }
 
+pub(crate) fn shared_order_invalid(state: &EditorState) -> bool {
+    state.focused_input == FocusedInput::InspectorCanvas && state.numeric_field.as_deref() == Some("OrderInLayer")
+        && state.numeric_draft.trim().parse::<i32>().is_err()
+}
+
 fn sprite_picker(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, id: &str, title: &str, (guid, path, slice_id): (Option<me_base::AssetGuid>, &str, u32)) -> UiNodeId {
-    if guid.is_none() && path.is_empty() { return picker(tree, state, parent, id, title, "None (Solid Quad)"); }
-    if let Some(source) = crate::canvas_preview::sprite_preview_source_slice(state, guid, path, slice_id) {
-        let name = source.file_name().unwrap_or_default().to_string_lossy();
-        if slice_id == 0 { return picker(tree, state, parent, id, title, &name); }
-        if let Some(slice) = crate::canvas_preview::asset_meta(&source).and_then(|meta| meta.sprite.slices.into_iter().find(|slice| slice.id == slice_id)) {
-            return picker(tree, state, parent, id, title, &format!("{name} / {} #{}", slice.name, slice.id));
-        }
-    }
-    let row = prop_row(tree, parent, &format!("{id}Row"), title);
-    let reference = crate::canvas_preview::sprite_reference_label(guid, path);
-    let name = std::path::Path::new(&reference).file_name().unwrap_or_default().to_string_lossy();
+    let (value, problem) = sprite_picker_value(state, guid, path, slice_id);
+    let min = 70.0 + kit::text_btn_width("Locate", false, false) + 8.0;
+    let row = if id == "SpriteAssetPickBtn" { crate::insp_widgets::property_rows(tree, parent, &format!("{id}Row"), title, min, 5.0).1 }
+        else { prop_row(tree, parent, &format!("{id}Row"), title) };
     let open = state.open_menu == OpenMenu::CanvasPicker && state.canvas_picker.as_deref() == Some(id);
-    let error = if slice_id == 0 { format!("Missing ({name})") } else { format!("Missing Slice #{slice_id} ({name})") };
-    let field = picker_field(tree, state, id, Some((ic::CIRCLE_X, pk::ERR)), &error, open);
-    let style = tree.get(field).unwrap().style;
-    tree.set_style(field, UiStyle { border_color: pk::ERR, ..style });
+    let field = picker_field(tree, state, id, problem.map(|_| (ic::CIRCLE_X, pk::ERR)), &value, open);
+    if let Some(problem) = problem {
+        let style = tree.get(field).unwrap().style;
+        tree.set_style(field, UiStyle { border_color: pk::ERR, ..style });
+        if id == "SpriteAssetPickBtn" { crate::insp_widgets::property_message(tree, parent, "SpriteAssetError", problem, pk::ERR); }
+    }
     tree.add_child(row, field);
     row
+}
+
+fn sprite_picker_value(state: &EditorState, guid: Option<me_base::AssetGuid>, path: &str, slice_id: u32) -> (String, Option<&'static str>) {
+    if guid.is_none() && path.is_empty() { return ("None (Solid Quad)".into(), None); }
+    if let Some(source) = crate::canvas_preview::sprite_preview_source_slice(state, guid, path, slice_id) {
+        let name = source.file_name().unwrap_or_default().to_string_lossy();
+        if slice_id == 0 { return (name.into_owned(), None); }
+        if let Some(slice) = crate::canvas_preview::asset_meta(&source).and_then(|meta| meta.sprite.slices.into_iter().find(|slice| slice.id == slice_id)) {
+            return (format!("{name} / {} #{}", slice.name, slice.id), None);
+        }
+    }
+    let reference = crate::canvas_preview::sprite_reference_label(guid, path);
+    let name = std::path::Path::new(&reference).file_name().unwrap_or_default().to_string_lossy();
+    if slice_id != 0 && crate::canvas_preview::sprite_preview_source_slice(state, guid, path, 0).is_some() {
+        (format!("Missing Slice #{slice_id} ({name})"), Some("Sprite slice missing. Choose another slice or clear Sprite."))
+    } else {
+        let value = if slice_id == 0 { format!("Missing ({name})") } else { format!("Missing Slice #{slice_id} ({name})") };
+        (value, Some("Sprite source or metadata missing. Choose another Sprite or clear it."))
+    }
+}
+
+pub(crate) fn sprite_reference_tip(app: &App, state: &EditorState, id: &str) -> Option<String> {
+    if id != "SpriteAssetPickBtn" { return None; }
+    let sprite = app.world.get::<SpriteRenderer>(state.inspected_entity()?)?;
+    Some(sprite_picker_value(state, sprite.sprite_guid, &sprite.sprite_path, sprite.sprite_slice_id).0)
 }

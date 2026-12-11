@@ -13,6 +13,13 @@ export interface ScriptNavQueryOptions3D {
 export interface ScriptNavPathResult3D {
   readonly status: ScriptNavPathStatus3D;
   readonly waypoints: readonly Readonly<ScriptVec3>[];
+  readonly linkSpans?: readonly ScriptNavLinkSpan3D[];
+}
+export interface ScriptNavLinkSpan3D {
+  readonly linkId: string;
+  readonly direction: "StartToEnd" | "EndToStart";
+  readonly entryIndex: number;
+  readonly exitIndex: number;
 }
 export interface ScriptAgentStatus3D {
   readonly enabled: boolean;

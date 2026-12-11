@@ -3,8 +3,9 @@
 use super::{CanvasSpawn, CanvasSpawnParent, InverseOp, SceneOp, TransactionBatch, TxError, tilemap_transaction::entity_from_bits};
 use crate::record_keys::record_id;
 use bevy_ecs::prelude::*;
+use me_base::camera_polygon_2d::ConvexPolygon2D;
 use me_ecs::{LocalTransform, ParentEntity, WorldTransform};
-use me_render::{Camera3D, CameraClearFlags, CameraFollow2D, CameraProjection, RuntimeEntityBinding};
+use me_render::{Camera3D, CameraClearFlags, CameraFollow2D, CameraFollowBoundsShape, CameraProjection, RuntimeEntityBinding};
 use std::collections::{HashMap, HashSet};
 
 impl TransactionBatch {
@@ -88,7 +89,9 @@ impl CameraFollowDryRun {
             SceneOp::UpdateCameraFollow2D { .. } | SceneOp::RemoveCameraFollow2D { .. }
             | SceneOp::SwitchCameraFollow2DToOrthographic { .. } if !has_follow => Err(TxError::MissingCameraFollow(bits)),
             SceneOp::AddCameraFollow2D { follow, .. } | SceneOp::UpdateCameraFollow2D { follow, .. } => {
-                validate_values(follow)?;
+                let before = world.get::<CameraFollow2D>(entity);
+                validate_values(follow, before)?;
+                validate_polygon(follow, before)?;
                 if let RuntimeEntityBinding::Entity { entity: target, .. } = follow.target {
                     self.live_target(world, target)?;
                     if !valid_target_chain(entity, target, |child| {
@@ -129,12 +132,30 @@ impl CameraFollowDryRun {
     }
 }
 
-fn validate_values(follow: &CameraFollow2D) -> Result<(), TxError> {
+fn validate_values(follow: &CameraFollow2D, before: Option<&CameraFollow2D>) -> Result<(), TxError> {
     let nonnegative = follow.dead_zone.into_iter().chain(follow.damping).chain([follow.teleport_distance]);
     if !nonnegative.into_iter().all(|value| value.is_finite() && value >= 0.0)
-        || !follow.offset.into_iter().chain(follow.bounds_min).chain(follow.bounds_max).all(f32::is_finite)
+        || !follow.offset.into_iter().all(f32::is_finite)
+        || [follow.bounds_min, follow.bounds_max].into_iter().enumerate().any(|(i, endpoint)| {
+            let old = before.map(|before| [before.bounds_min, before.bounds_max][i].map(f32::to_bits));
+            !endpoint.into_iter().all(f32::is_finite) && old != Some(endpoint.map(f32::to_bits))
+        })
     {
         return Err(TxError::InvalidCameraFollowValues);
+    }
+    Ok(())
+}
+
+fn validate_polygon(follow: &CameraFollow2D, before: Option<&CameraFollow2D>) -> Result<(), TxError> {
+    let vertices = &follow.bounds_vertices;
+    let vertices_changed = before.map_or(!vertices.is_empty(), |old| {
+        old.bounds_vertices.len() != vertices.len() || old.bounds_vertices.iter().zip(vertices)
+            .any(|(a, b)| a.map(f32::to_bits) != b.map(f32::to_bits))
+    });
+    let selecting_polygon = follow.bounds_shape == CameraFollowBoundsShape::ConvexPolygon
+        && before.is_none_or(|old| old.bounds_shape != follow.bounds_shape || follow.bounds_enabled && !old.bounds_enabled);
+    if vertices_changed && (!vertices.is_empty() || follow.bounds_shape == CameraFollowBoundsShape::ConvexPolygon) || selecting_polygon {
+        ConvexPolygon2D::new(vertices).map_err(TxError::InvalidCameraFollowPolygon)?;
     }
     Ok(())
 }
@@ -158,12 +179,12 @@ pub(super) fn apply(world: &mut World, op: &SceneOp, spawned: &mut Vec<Entity>) 
         }
         SceneOp::AddCameraFollow2D { entity_bits, follow } | SceneOp::UpdateCameraFollow2D { entity_bits, follow } => {
             let entity = entity_from_bits(*entity_bits)?;
-            let follow = follow.map_target(|target| match target {
+            let follow = follow.clone().map_target(|target| match target {
                 RuntimeEntityBinding::Entity { entity, .. } => RuntimeEntityBinding::Entity { entity, stable_id: record_id(world, entity) },
                 other => other,
             });
             let mut owner = world.entity_mut(entity);
-            let before = CameraFollowBefore { follow: owner.get::<CameraFollow2D>().copied(), remove_local: !owner.contains::<LocalTransform>(), remove_world: !owner.contains::<WorldTransform>() };
+            let before = CameraFollowBefore { follow: owner.get::<CameraFollow2D>().cloned(), remove_local: !owner.contains::<LocalTransform>(), remove_world: !owner.contains::<WorldTransform>() };
             owner.insert(follow);
             Ok(InverseOp::RestoreCameraFollow(entity, before))
         }

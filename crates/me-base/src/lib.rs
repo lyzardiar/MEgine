@@ -5,6 +5,7 @@
 //! and unified `tracing` + `puffin` telemetry.
 
 pub mod camera_follow_2d;
+pub mod camera_polygon_2d;
 #[doc(hidden)]
 pub mod canvas_layout_probe;
 mod follow_transition;
@@ -24,7 +25,7 @@ pub mod time;
 pub use follow_transition::FollowTransitionMode;
 pub use font_ref::{FontAssetRef, FontFaceKey, MAX_FALLBACK_FONTS};
 pub use glam::{
-    Affine3A, EulerRot, IVec2, IVec3, Mat3, Mat4, Quat, UVec2, UVec3, Vec2, Vec3, Vec3A, Vec4,
+    Affine3A, EulerRot, IVec2, IVec3, Mat2, Mat3, Mat4, Quat, UVec2, UVec3, Vec2, Vec3, Vec3A, Vec4,
 };
 pub use id::{AssetGuid, FlatSlotPool, Handle, TypeUuid};
 pub use image_fill::{ImageFillConfig, ImageFillGeometry, ImageFillMethod, UnitPolygon, UnitPolygonList, normalize_fill_amount};

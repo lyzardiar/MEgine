@@ -225,7 +225,11 @@ impl RenderNode<Option<&mut dyn FrameDebug3d>> for ForwardPbrPassNode {
             occlusion_query_set: None,
             multiview_mask: None,
         };
-        let info = ctx.data.is_some().then(|| DebugPass::from_descriptor(&desc, Some(ctx.node), "hdr_color", "main_depth", None));
+        let info = ctx.data.is_some().then(|| {
+            let mut info = DebugPass::from_descriptor(&desc, Some(ctx.node), "hdr_color", "main_depth", None);
+            info.color_graph_id = Some(self.hdr_id);
+            info
+        });
         let clear_started = info.as_ref().map(|_| me_gpu::time::Instant::now());
         let mut pass = begin_pass(ctx.encoder, ctx.data, desc, info.as_ref());
         let clear_encode_us = elapsed_us(clear_started);

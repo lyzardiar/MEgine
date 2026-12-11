@@ -64,7 +64,7 @@ struct EntityV42 {
     hinge_joint_2d: Option<SerializedHingeJoint2D>,
     skinned_mesh_3d: Option<SerializedSkinnedMesh3D>,
     sprite_skin_2d: Option<super::SpriteSkinV49>,
-    camera_follow_2d: Option<SerializedCameraFollow2D>,
+    camera_follow_2d: Option<crate::format::legacy::CameraFollowV72>,
     rigid_body_3d: Option<RigidBody3D>,
     collider_3d: Option<Collider3D>,
     fixed_joint_3d: Option<SerializedFixedJoint3D>,
@@ -118,11 +118,11 @@ pub(in crate::format) fn decode_bin_v42(payload: &[u8]) -> Result<SceneAsset, Sc
                 ui_slider: row.ui_slider, ui_toggle: row.ui_toggle.map(Into::into), ui_toggle_group: row.ui_toggle_group,
                 ui_dropdown: row.ui_dropdown.map(Into::into), ui_canvas_group: row.ui_canvas_group, fixed_joint_2d: row.fixed_joint_2d,
                 hinge_joint_2d: row.hinge_joint_2d, skinned_mesh_3d: row.skinned_mesh_3d, sprite_skin_2d: row.sprite_skin_2d.map(Into::into),
-                camera_follow_2d: row.camera_follow_2d, rigid_body_3d: row.rigid_body_3d, collider_3d: row.collider_3d,
+                camera_follow_2d: row.camera_follow_2d.map(Into::into), rigid_body_3d: row.rigid_body_3d, collider_3d: row.collider_3d,
                 fixed_joint_3d: row.fixed_joint_3d, hinge_joint_3d: row.hinge_joint_3d, audio_source: row.audio_source.map(Into::into),
                 audio_listener: row.audio_listener.map(Into::into), snapshot_record_id: row.snapshot_record_id, prefab_link: row.prefab_link,
                 ui_mask: row.ui_mask, sprite_mask_2d: row.sprite_mask_2d, ui_text_links: row.ui_text_links, localized_text: None, camera_target_texture: None, ui_drag_source: None, ui_drop_zone: None, ui_virtual_list: None,
-                sprite_ik_2d: None, navmesh_surface_3d: None, nav_agent_3d: None, ui_event_trigger: None, surface_effector_2d: None, ui_raw_image: None, constant_force_2d: None, relative_joint_2d: None, sprite_shape_2d: None,
+                sprite_ik_2d: None, navmesh_surface_3d: None, nav_agent_3d: None, ui_event_trigger: None, surface_effector_2d: None, ui_raw_image: None, constant_force_2d: None, relative_joint_2d: None, sprite_shape_2d: None, navmesh_link_3d: None,
                 camera_stack_2d: row.camera_stack_2d,
                 ui_scrollbar: row.ui_scrollbar,
                 aspect_ratio_fitter: row.aspect_ratio_fitter,
@@ -164,6 +164,10 @@ fn composite_archive_reads_the_frozen_v42_writer_with_lod_and_independent_collid
         SerializedLodLevel { min_screen_height: 0.5, members: vec![SerializedLodMemberRef::Missing(200)] },
     ] });
     expected.entities[0].collider_2d = Some(Collider2D { shape: ColliderShape2D::Ball { radius: 0.5 }, ..Default::default() });
+    expected.entities[0].sprite = Some(SpriteRenderer { sprite_path: "Sprites/Panel.png".into(), sprite_slice_id: 9, ..Default::default() });
+    expected.entities[0].camera_follow_2d = Some(SerializedCameraFollow2D {
+        bounds_enabled: true, bounds_min: [-8.0, -1.0], bounds_max: [12.0, 3.0], ..Default::default()
+    });
     let mut disk = expected.clone();
     disk.schema_version = 42;
     let frozen: SceneV42 = ron::from_str(&ron::to_string(&disk).unwrap()).unwrap();

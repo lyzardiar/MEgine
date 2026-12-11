@@ -7,6 +7,16 @@ use super::lighting_transaction::LightingDryRun;
 use super::physics_3d_transaction::Physics3DDryRun;
 use super::sprite_shape_transaction::{Edit as SpriteShapeEdit, Preview as SpriteShapePreview};
 
+fn is_tile_patch(op: &SceneOp) -> bool { matches!(op, SceneOp::PatchTileCells { .. }) }
+
+pub(super) fn preflight_mixed_patches(world: &World, ops: &[SceneOp], replay: bool) -> Result<(), TxError> {
+    if ops.len() > 1 && ops.iter().any(is_tile_patch) {
+        let mut preview = PatchPreview::forward(world, ops, replay);
+        for op in ops { preview.step(op)?; }
+    }
+    Ok(())
+}
+
 impl TransactionLog {
     pub fn dry_run(&self, world: &World, batch: &TransactionBatch) -> DryRunReport {
         let mut errors = Vec::new();
@@ -175,7 +185,7 @@ impl TransactionLog {
                     });
                     if let Err(error) = result { errors.push(error.to_string()); }
                 }
-                SceneOp::SetNavMeshSurface3D { entity_bits, .. } | SceneOp::SetNavAgent3D { entity_bits, .. } => {
+                SceneOp::SetNavMeshSurface3D { entity_bits, .. } | SceneOp::SetNavMeshLink3D { entity_bits, .. } | SceneOp::SetNavAgent3D { entity_bits, .. } => {
                     if Entity::try_from_bits(*entity_bits).is_some_and(|entity| !despawned.contains(&entity) && world.get_entity(entity).is_ok()) {
                         mutations += 1;
                     } else { errors.push(TxError::UnknownEntity(*entity_bits).to_string()); }

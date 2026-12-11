@@ -1,9 +1,10 @@
-//! Frozen MSCENE72 layout with particle Prewarm and Relative Joint 2D.
+//! Frozen MSCENE72 layout before SpriteShape 2D.
+use super::particle_v72::ParticleV72;
 use super::v57::{archived_scene, entity_array_reaches_root};
 use super::v62::decode_scene_layout;
 use crate::format::*;
 
-archived_scene!(@particle [Collider2D] [SerializedParticleSystem2D] EntityV72, SceneV72, SerializedUiImage, SerializedAudioListener,
+archived_scene!(@particle [Collider2D] [ParticleV72] EntityV72, SceneV72, SerializedUiImage, SerializedAudioListener,
     row, row.camera_target_texture, row.ui_virtual_list, row.ui_drag_source, row.ui_drop_zone, row.line_renderer_2d, row.sprite_ik_2d,
     camera_target_texture: Option<crate::CameraTargetTexture>,
     ui_drag_source: Option<crate::SerializedUiDragSource>,
@@ -25,11 +26,35 @@ pub(in crate::format) fn decode_bin_v72(payload: &[u8]) -> Result<SceneAsset, Sc
     Err(SceneFormatError::Binary("unrecognized MSCENE72 entity layout".into()))
 }
 
+#[test]
+fn camera_follow_v72_frozen_rectangle() {
+    use me_render::{CameraFollowBoundsShape, SceneEntityBinding};
+
+    let old = SceneV72 {
+        schema_version: 72, name: "Rectangle bounds".into(),
+        entities: vec![EntityV72 { stable_id: 1, camera_follow_2d: Some(super::CameraFollowV72 {
+            enabled: true, target: SceneEntityBinding::Missing(5), bounds_enabled: true,
+            bounds_min: [-8.0, -1.0], bounds_max: [12.0, 3.0], ..Default::default()
+        }), ..Default::default() }], ..Default::default()
+    };
+    let mut bytes = b"MSCENE72".to_vec();
+    bytes.extend_from_slice(&rkyv::to_bytes::<rkyv::rancor::Error>(&old).unwrap());
+    let decoded = decode_scene_bin(&bytes).unwrap();
+    let follow = decoded.entities[0].camera_follow_2d.as_ref().unwrap();
+    assert_eq!(decoded.schema_version, SCENE_SCHEMA_VERSION);
+    assert!(follow.bounds_enabled && follow.bounds_vertices.is_empty());
+    assert_eq!(follow.target, SceneEntityBinding::Missing(5));
+    assert_eq!(follow.bounds_shape, CameraFollowBoundsShape::Rectangle);
+    assert_eq!((follow.bounds_min, follow.bounds_max), ([-8.0, -1.0], [12.0, 3.0]));
+    let resaved = encode_scene_bin(&decoded).unwrap();
+    assert_eq!(decode_scene_bin(&resaved).unwrap(), decoded);
+}
+
 #[cfg(test)]
 pub(in crate::format) fn encode_sprite_shape_legacy_fixture(scene: SceneAsset) -> Vec<u8> {
     let entities = scene.entities.into_iter().map(|row| EntityV72 {
         stable_id: row.stable_id, name: row.name, tag: row.tag, active: row.active, parent_id: row.parent_id, sibling_index: row.sibling_index,
-        translation: row.translation, rotation: row.rotation, scale: row.scale, particle_system_2d: row.particle_system_2d,
+        translation: row.translation, rotation: row.rotation, scale: row.scale, particle_system_2d: row.particle_system_2d.map(Into::into),
         sprite: row.sprite.map(Into::into),
         relative_joint_2d: row.relative_joint_2d, constant_force_2d: row.constant_force_2d, ..Default::default()
     }).collect();
