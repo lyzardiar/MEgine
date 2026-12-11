@@ -451,7 +451,7 @@ pub(crate) fn key(code: KeyCode, shift: bool, state: &mut EditorState, app: &mut
             _ => None,
         } { state.open_menu = menu; return true; }
         if let Some(field) = id.strip_prefix("Scrub_") {
-            begin_transform_edit(state, app, field);
+            crate::inspector_actions::begin_transform_edit(state, app, field);
             return true;
         }
         if crate::inspector_panel::script_input::press(state, app, &id, [0.0; 2], true) { return true; }
@@ -473,25 +473,6 @@ pub(crate) fn key(code: KeyCode, shift: bool, state: &mut EditorState, app: &mut
         focus(state, next); return true;
     }
     false
-}
-
-fn begin_transform_edit(state: &mut EditorState, app: &App, field: &str) {
-    if field.starts_with("Pos_") && state.inspected_entity().is_some_and(|entity| nested_placement_locked(app, entity, "transform.translation")) {
-        state.status_message = "Nested placement is locked in the scene".into();
-        return;
-    }
-    let Some(transform) = state.inspected_entity().and_then(|entity| app.world.get::<me_ecs::LocalTransform>(entity)) else { return; };
-    let Some((kind, axis)) = field.split_once('_') else { return; };
-    let axis = match axis { "X" => 0, "Y" => 1, "Z" => 2, _ => return };
-    let value = match kind {
-        "Pos" => transform.translation[axis],
-        "Rot" => crate::theme_ext::quat_to_euler_deg(transform.rotation)[axis],
-        "Scale" => transform.scale[axis],
-        _ => return,
-    };
-    state.numeric_field = Some(field.into());
-    state.numeric_draft = crate::insp_widgets::fmt_num(value);
-    state.focused_input = FocusedInput::InspectorNumber;
 }
 
 pub(super) fn focus_target<'a>(state: &'a EditorState, order: &[String]) -> Option<&'a String> {

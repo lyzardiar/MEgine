@@ -31,7 +31,7 @@ use crate::gizmo_drag::{apply_gizmo_drag, scene_ray, update_gizmo_hover};
 use crate::insp_widgets::fmt_num;
 use crate::panels::SCENE_ROOT_KEY;
 use crate::state::{
-    quat_to_euler_deg, DockDragPreview, EditorState, FocusPanel, FocusedInput, OpenMenu,
+    DockDragPreview, EditorState, FocusPanel, FocusedInput, OpenMenu,
 };
 use me_app::App;
 use me_base::{Quat, Vec3};
@@ -81,10 +81,7 @@ impl EditorInputController {
     pub fn handle_cursor_moved(&mut self, x: f32, y: f32, tree: Option<&UiTree>, state: &mut EditorState, app: &mut App) {
         let [dx, dy] = [x - self.cursor_px[0], y - self.cursor_px[1]];
         self.cursor_px = [x, y];
-        self.move_frame_debugger_picker(tree, state);
-        if crate::inspector_2d::adaptive::motion(state, app, x) { return; }
-        if crate::physics_2d::area_force::move_number_drag(state, x) { return; }
-        if self.ik_inspector_motion(app) || self.ik2d_motion(tree, state, app) { return; }
+        if self.authoring_motion(tree, state, app) { return; }
         if crate::state::audio::overlay::gizmos::motion(state, app, tree, self.cursor_px, self.modifiers.shift_key()) { return; }
         if self.move_particle_input(tree, state) { return; }
         if self.move_weight_brush(tree, state, app) { return; }
@@ -302,10 +299,7 @@ impl EditorInputController {
         app: &mut App,
         mut renderer: Option<&mut SceneRenderer>,
     ) {
-        if btn_state == ElementState::Released && self.release_frame_debugger(button, tree, state) { return; }
-        if button == MouseButton::Left && !btn_state.is_pressed() && crate::inspector_2d::adaptive::release(state, app, self.cursor_px[0]) { return; }
-        if button == MouseButton::Left && !btn_state.is_pressed() && crate::physics_2d::area_force::finish_number_drag(state, app, self.cursor_px[0]) { return; }
-        if self.ik_inspector_pointer(button, btn_state, tree, state, app) || self.ik2d_pointer(button, btn_state, tree, state, app) { return; }
+        if self.authoring_pointer(button, btn_state, tree, state, app, renderer.as_deref()) { return; }
         let preview_3d = state.particle_preview.is_3d();
         use crate::inspector_panel::line_renderer_2d::scene as line;
         if button == MouseButton::Left && btn_state.is_pressed() { line::begin_pointer_press(state); }
@@ -490,27 +484,14 @@ impl EditorInputController {
                         };
                         state.numeric_field = Some(kind);
                         state.numeric_draft = fmt_num(cur_val);
+                        state.canvas_replace_draft = false;
                         state.focused_input = FocusedInput::InspectorNumber;
                     }
                     return;
                 }
                 Some(ActiveDrag::ScrubTransform { kind, start_x, initial }) => {
                     if (self.cursor_px[0] - start_x).abs() < 3.0 {
-                        let cur_val = match kind.as_str() {
-                            "Pos_X" => initial.translation[0],
-                            "Pos_Y" => initial.translation[1],
-                            "Pos_Z" => initial.translation[2],
-                            "Rot_X" => quat_to_euler_deg(initial.rotation)[0],
-                            "Rot_Y" => quat_to_euler_deg(initial.rotation)[1],
-                            "Rot_Z" => quat_to_euler_deg(initial.rotation)[2],
-                            "Scale_X" => initial.scale[0],
-                            "Scale_Y" => initial.scale[1],
-                            "Scale_Z" => initial.scale[2],
-                            _ => 0.0,
-                        };
-                        state.numeric_field = Some(kind);
-                        state.numeric_draft = fmt_num(cur_val);
-                        state.focused_input = FocusedInput::InspectorNumber;
+                        crate::inspector_actions::begin_transform_edit(state, app, &kind);
                         return;
                     }
                     crate::controls_ctx::commit_inspector_transform_drag(state, app, initial);
@@ -703,7 +684,7 @@ impl EditorInputController {
         }
         state.canvas_pick_modifiers = [self.modifiers.shift_key(), self.modifiers.alt_key()];
         if crate::inspector_2d::adaptive::begin_track(&name, rect, self.cursor_px[0], state, app) || crate::inspector_camera_follow_2d::input::press(state, app, tree, &name, self.cursor_px) { return; }
-        state.canvas_controls.focus = (crate::inspector_2d::adaptive::control(&name) || crate::canvas_binding_ui::tab_control(&name) || crate::inspector_raw_image::tab_control(&name) || crate::inspector_event_trigger::tab_control(&name) || crate::inspector_tilemap::tab_control(&name) || crate::inspector_2d::text_overflow::tab_control(&name) || crate::inspector_standard_control_actions::is_scrollbar_control(&name) || crate::inspector_image_fill_actions::is_control(&name) || crate::inspector_graphic_effects::tab_control(state, &name) || crate::inspector_panel::trail::tab_control(state, &name)).then(|| name.clone());
+        state.canvas_controls.focus = (crate::insp_widgets::shared_tab_control(&name) || crate::inspector_2d::adaptive::control(&name) || crate::canvas_binding_ui::tab_control(&name) || crate::inspector_raw_image::tab_control(&name) || crate::inspector_event_trigger::tab_control(&name) || crate::inspector_tilemap::tab_control(&name) || crate::inspector_2d::text_overflow::tab_control(&name) || crate::inspector_standard_control_actions::is_scrollbar_control(&name) || crate::inspector_image_fill_actions::is_control(&name) || crate::inspector_graphic_effects::tab_control(state, &name) || crate::inspector_panel::trail::tab_control(state, &name)).then(|| name.clone());
         crate::physics_2d::pointer_focus(&name, state);
         if state.open_menu != OpenMenu::Physics3dLayers { state.physics_3d_ui.keyboard_target = None; }
         if crate::inspector_components::physics_3d::popup_press(&name, state, app) { return; }
@@ -818,6 +799,10 @@ impl EditorInputController {
             if preserve_inspector { return; }
         }
         if let Some(kind) = name.strip_prefix("Scrub_") && let Some(e) = state.inspected_entity() {
+            if crate::insp_widgets::is_transform_axis(kind) {
+                if state.focused_input == FocusedInput::InspectorNumber && state.numeric_field.as_deref() == Some(kind) { return; }
+                crate::keyboard::finish_text_focus(state, app);
+            }
             state.close_menus();
             state.focus_panel = FocusPanel::Inspector;
             if kind.starts_with("Pos_") && crate::inspector_panel::prefab::prefab_ops::nested_placement_locked(app, e, "transform.translation") {
@@ -917,7 +902,7 @@ impl EditorInputController {
             handle_unity_command(&name, state, app, renderer.as_deref_mut());
             return;
         }
-        if crate::nav_actions::begin_scrub(state, app, &name, self.cursor_px[0]) || matches!(name.as_str(), "NavAddSurfaceBtn" | "NavAddAgentBtn") && crate::nav_actions::command(&name, state, app, renderer.as_deref()) { return; } else if crate::inspector_components::physics_3d::is_attachment(&name) && crate::inspector_components::physics_3d::command(&name, state, app) { state.close_menus(); return; }
+        if crate::nav_actions::begin_scrub(state, app, &name, self.cursor_px[0]) || matches!(name.as_str(), "NavAddSurfaceBtn" | "NavAddAgentBtn" | "NavAddLinkBtn") && crate::nav_actions::command(&name, state, app, renderer.as_deref()) { return; } else if crate::inspector_components::physics_3d::is_attachment(&name) && crate::inspector_components::physics_3d::command(&name, state, app) { state.close_menus(); return; }
         let keep_group_menu = state.open_menu == OpenMenu::Component && matches!(name.as_str(), crate::inspector_canvas_group_actions::ADD | "Add2D_Shadow" | "Add2D_Outline" | "Add2D_DragSource" | "Add2D_DropZone");
         let keep_audio_menu = crate::state::audio::input::is_popup(state.open_menu) && name.starts_with("Audio") || matches!(name.as_str(), "AddComp_AudioSrc" | "AddComp_AudioLst");
         let keep_physics_menu = state.open_menu == OpenMenu::Component && matches!(name.as_str(), "P2Add_FixedJoint2D" | "P2Add_HingeJoint2D" | "P2AddPolygon" | crate::physics_2d::composite::ADD | crate::physics_2d::area_force::ADD | crate::physics_2d::surface_effector::ADD | crate::physics_2d::constant_force::ADD | crate::physics_2d::relative::ADD);

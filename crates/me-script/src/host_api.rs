@@ -123,6 +123,7 @@ pub trait ScriptHostAdapter {
     fn get_fixed_joint_3d(&self, _world: &World, _entity: Entity) -> Option<ScriptFixedJoint3D> { None }
     fn get_hinge_joint_3d(&self, _world: &World, _entity: Entity) -> Option<ScriptHingeJoint3D> { None }
     fn navigation_mesh(&self, _world: &World) -> Option<std::sync::Arc<me_nav::NavMesh3D>> { None }
+    fn navigation_links(&self, _world: &World) -> std::sync::Arc<[me_nav::NavLinkEdge3D]> { Default::default() }
     fn navigation_agent(&self, _world: &World, _entity: Entity) -> Option<crate::ScriptAgentStatus3D> { None }
     fn prepare_navigation_3d(&self, _world: &mut World, _project: &std::path::Path, _editor: bool) {}
     fn teardown_navigation_3d(&self, _world: &mut World) {}
