@@ -375,9 +375,7 @@ impl EditorInputController {
             if button == MouseButton::Left && matches!(&released, Some(ActiveDrag::Slider { id, .. }) if crate::audio_mixer_input::is_mixer_slider(id)) { state.mixer.finish_drag(false, app, state.is_playing); }
             if button == MouseButton::Left { crate::skinning_3d::finish_slider(state, app, renderer.as_deref_mut(), true); }
             crate::inspector_anim2d::finish_controller_drag(state);
-            if button == MouseButton::Left && matches!(&released, Some(ActiveDrag::Slider { id, .. }) if id == crate::animator_override_layers::SLIDER) {
-                crate::animator_override_layers::finish_drag(state, app);
-            }
+            if button == MouseButton::Left && matches!(&released, Some(ActiveDrag::Slider { id, .. }) if id == crate::animator_override_layers::SLIDER) { crate::animator_override_layers::finish_drag(state, app); }
             crate::timeline_2d_actions::finish_color_drag(state);
             crate::color_picker::finish_input_color_drag(app, state, true);
             crate::rule_tile_actions::finish_tint(state);
@@ -687,8 +685,7 @@ impl EditorInputController {
             && !crate::inspector_2d::adaptive::same_field(state, &name) && !crate::inspector_camera_follow_2d::input::same_field(state, &name) && !crate::inspector_sprite_mask::keep_number_focus(state, &name)
             && !((crate::inspector_canvas_control_actions::is_field(&name) || crate::inspector_virtual_list::input::is_field(&name)) && state.numeric_field.as_deref() == Some(&name)) && !crate::inspector_virtual_list::input::keeps_draft(state, &name)
             && !(name.strip_prefix("CanvasEdit_").or_else(|| crate::lighting_2d_actions::input_id(&name)).is_some_and(|field| state.numeric_field.as_deref() == Some(field)))
-            && !crate::animator_override_layers::keep_draft_on_click(state, &name)
-        {
+            && !crate::animator_override_layers::keep_draft_on_click(state, &name) {
             crate::keyboard::finish_text_focus(state, app);
         }
         if let Some(drag) = crate::localization_actions::ParamDrag::begin(state, app, &name, self.cursor_px[0]) {
@@ -747,8 +744,6 @@ impl EditorInputController {
             state.focus_panel = FocusPanel::Timeline;
         } else if name == "Slot_AnimStateMotion2D" { state.focus_panel = FocusPanel::Animator; }
         else if name.starts_with("Slot_Anim2d") || name.starts_with("Btn_Anim2d") || name.starts_with("Chk_Anim2d") || name.starts_with("Input_Anim2d") || name == "Seg_Anim2dDriver" { state.focus_panel = FocusPanel::Inspector; }
-
-
         // Dock Tab click / double-click Maximize / drag start
         if let Some((path, idx)) = parse_dock_tab_id(&name, "DockTab_") {
             state.close_menus();

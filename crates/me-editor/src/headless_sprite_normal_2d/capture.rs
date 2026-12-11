@@ -129,7 +129,7 @@ pub(super) fn scene(editor: &mut Editor, name: &str, phase: &str, output: &Path)
     if name == "AtlasFallbackCompat" { light_mode(editor, "4×MRT Directional")?; }
     if phase == "missing-normal" { light_mode(editor, "1×Flat")?; }
     if name == "ScaleAndShadow" {
-        let report = trace(editor, SIZE)?;
+        let report = editor.game_draw_report(SIZE)?;
         let shadow_draws = report.events.iter().filter(|event| event.pipeline_label == "light_2d_shadow_stencil").count();
         require(shadow_draws > 0, "hard-shadow stencil was absent from submitted events")?;
         return Ok(json!({"shadow_draws": shadow_draws}));
