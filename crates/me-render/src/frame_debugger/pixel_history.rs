@@ -271,13 +271,13 @@ impl PixelBatch {
     fn finish(mut self, mapped: bool) -> PixelHistoryResult {
         if mapped {
             let buffer = self.buffer.as_ref().expect("mapping has a buffer");
-            let data = buffer.slice(..).get_mapped_range();
-            for (slot, copy) in self.plans.iter().enumerate().filter(|(_, copy)| copy.written) {
-                let start = slot * SLOT_BYTES as usize;
-                let value = decode(copy.color.1, &data[start..start + 8]);
-                self.result.rows[copy.row].status = PixelHistoryStatus::Value(value);
+            if let Ok(data) = buffer.slice(..).get_mapped_range() {
+                for (slot, copy) in self.plans.iter().enumerate().filter(|(_, copy)| copy.written) {
+                    let start = slot * SLOT_BYTES as usize;
+                    let value = decode(copy.color.1, &data[start..start + 8]);
+                    self.result.rows[copy.row].status = PixelHistoryStatus::Value(value);
+                }
             }
-            drop(data);
             buffer.unmap();
         }
         self.result

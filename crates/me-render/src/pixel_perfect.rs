@@ -226,7 +226,7 @@ impl PixelPerfectRenderer {
         });
         let info = debug.is_some().then(|| {
             let mut info = crate::frame_2d::color_pass(label, "target_color", target, load);
-            info.color_full_write = uniform.offset == [0, 0] && uniform.scale == 1 && inter.texture().size() == target.texture().size();
+            info.color_full_write = uniforms.offset == [0, 0] && uniforms.scale == 1 && inter.texture().size() == target.texture().size();
             info
         });
         let mut pass = begin_pass(encoder, debug, wgpu::RenderPassDescriptor {
