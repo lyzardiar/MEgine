@@ -276,6 +276,8 @@ impl SceneRenderer {
             if stopped(&debug) || (scene.sprites.is_empty() && !has_world_stream && canvas.is_empty()) { return stats; }
         }
         if geometry_only { debug = None; }
+        // Frozen preview replays use the draw cursor without contributing evidence to the capture.
+        let capture_sources = debug.as_ref().is_some_and(|trace| trace.wants_geometry_evidence());
 
         let state = &mut self.frame_2d;
         let world_triangles: Vec<_> = scene.trails_2d.iter().map(|trail| (trail.order, trail.project(view_proj)))
@@ -292,7 +294,7 @@ impl SceneRenderer {
         state.lit_ranges.clear();
         if !pure_ortho && !has_world_stream {
             state.world_quads.clear();
-            append_extracted_sprites(&scene.sprites, &state.sprites, &mut state.world_quads, frame.grid, debug.is_some(),
+            append_extracted_sprites(&scene.sprites, &state.sprites, &mut state.world_quads, frame.grid, capture_sources,
                 lighting_enabled.then_some(SpriteQuadLighting { view_proj, sorting_groups: None, ranges: &mut state.lit_ranges, normals: &state.sprite_normals }));
             if state.world_quads.is_empty() && canvas.is_empty() { return stats; }
         }
@@ -314,11 +316,11 @@ impl SceneRenderer {
                     state.tilemaps.set_mask_receivers(&scene.sprite_mask_receivers);
                     stats.tilemap = state.tilemaps.prepare(WorldStream { gpu, textures, layers: &scene.tilemaps, sprites: &scene.sprites,
                         sorting_groups: &scene.sorting_groups_2d, sprite_textures: &state.sprites, sprite_normals: &state.sprite_normals, projection: &frame, external,
-                        capture_sources: debug.is_some(), lit_external: &scene.lighting_2d.lit_external }, &mut state.world_quads,
+                        capture_sources, lit_external: &scene.lighting_2d.lit_external }, &mut state.world_quads,
                         lighting_enabled.then_some(&mut state.lit_ranges));
                 } else if pure_ortho {
                     state.world_quads.clear();
-                    append_extracted_sprites(&scene.sprites, &state.sprites, &mut state.world_quads, frame.grid, debug.is_some(),
+                    append_extracted_sprites(&scene.sprites, &state.sprites, &mut state.world_quads, frame.grid, capture_sources,
                         lighting_enabled.then_some(SpriteQuadLighting { view_proj, sorting_groups: None, ranges: &mut state.lit_ranges, normals: &state.sprite_normals }));
                 }
                 let visible = state.lit_ranges.iter().fold(0, |bits, range| bits | rank_bit(range.rank))
