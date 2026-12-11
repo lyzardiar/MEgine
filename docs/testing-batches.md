@@ -7402,3 +7402,4 @@ HI-03／04 执行 `crew-build -- python -B tmp/docs-artifacts/hub-release-retest
 ## 共享 Release｜Mixer 与 Animator 覆盖层
 
 - `task_f1ad6e6e`：基线 `4dbf631` 已含三项前置；隔离 Animator 夹具生成通过。受管 Release 构建排队期间中止，候选未冻结；ECHO、CMP、AOL、双端 PCM、Cook、发布和离屏均未执行，无功能通过或失败结论。命令与后续入口见 `docs/test-records/task_f1ad6e6e.md`。
+- `task_f1ad6e6e` 返工冻结 `dfa4efd`：构建退出 0；6 案双端 PCM、隔离包、动态定向与压缩器释放通过，双端最大差 0；Web 发布通过。Mixer `AMX-11` 按钮越界失败，Animator 原始缺轨 F4 真值失败（循环夹具诊断见分片记录），Layers 作者离屏及其他列明项未执行。Android 补齐 NDK、Gradle 与 libclang 后双 ABI 编译完成，签名报 Bad pathname、退出 5，未生成 APK。候选哈希、命令和回执见 `docs/test-records/task_f1ad6e6e.md`。
