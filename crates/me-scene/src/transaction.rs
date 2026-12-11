@@ -222,6 +222,7 @@ pub enum SceneOp {
     EditParticle2D { entity_bits: u64, edit: ParticleEdit },
     SetParticle3D { entity_bits: u64, settings: Option<Box<me_vfx::ParticleSystem3D>> },
     SetNavMeshSurface3D { entity_bits: u64, surface: Option<crate::NavMeshSurface3D> },
+    SetNavMeshLink3D { entity_bits: u64, link: Option<crate::NavMeshLink3D> },
     SetNavAgent3D { entity_bits: u64, agent: Option<crate::NavAgent3D> },
     #[serde(skip)]
     EditTrail2D { entity_bits: u64, edit: TrailEdit },
@@ -379,6 +380,7 @@ enum InverseOp {
     RestoreParticle(Entity, Option<Box<me_vfx::ParticleSystem2D>>),
     RestoreParticle3D(Entity, Option<Box<me_vfx::ParticleSystem3D>>),
     RestoreNavMeshSurface3D(Entity, Option<crate::NavMeshSurface3D>),
+    RestoreNavMeshLink3D(Entity, Option<crate::NavMeshLink3D>),
     RestoreNavAgent3D(Entity, Option<crate::NavAgent3D>),
     RestoreTrail(Entity, Option<Box<me_render::TrailRenderer2D>>),
     RestoreLineRenderer2D(Entity, Option<Box<me_render::LineRenderer2D>>),
@@ -525,6 +527,7 @@ impl TransactionLog {
         joint_3d_transaction::assign_target_ids(world, &batch.ops);
         composite_2d_transaction::prepare_ids(world, &mut inverse_ops);
         joint_bindings::assign_joint_target_ids(world, &spawned_entities);
+        nav_3d::assign_link_ids(world, &inverse_ops);
         let (forward_ops, prefab_replay) = batch.ops.into_iter().zip(prefab_replay).filter(|(op, replay)| {
             !matches!(replay, Some(prefab_transaction::PrefabReplay::Skip)) && !matches!(op, SceneOp::PatchTileCells { edits, .. } if edits.is_empty())
         }).unzip();
@@ -656,6 +659,7 @@ impl TransactionLog {
         if camera_follow_transaction::needs_document_ids(&batch.ops, world, &spawned) { crate::record_keys::assign_document_ids(world); }
         joint_3d_transaction::assign_target_ids(world, &batch.ops);
         composite_2d_transaction::prepare_ids(world, &mut inverse_ops);
+        nav_3d::assign_link_ids(world, &inverse_ops);
         self.undo_stack.push(CommittedTransaction {
             id: tx.id,
             label: batch.label,
@@ -759,6 +763,7 @@ fn apply_single_op(
         }
         SceneOp::SetParticle3D { entity_bits, settings } => particle_3d::apply(world, *entity_bits, settings.as_deref()),
         SceneOp::SetNavMeshSurface3D { entity_bits, surface } => nav_3d::apply_surface(world, *entity_bits, surface),
+        SceneOp::SetNavMeshLink3D { entity_bits, link } => nav_3d::apply_link(world, *entity_bits, *link),
         SceneOp::SetNavAgent3D { entity_bits, agent } => nav_3d::apply_agent(world, *entity_bits, *agent),
         SceneOp::EditTrail2D { entity_bits, edit } => trail_2d_transaction::apply(world, *entity_bits, edit),
         SceneOp::SetLineRenderer2D { entity_bits, value } => {
