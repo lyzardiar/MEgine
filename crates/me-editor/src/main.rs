@@ -236,7 +236,6 @@ use me_scene::ScenePlugin;
 use me_script::ScriptPlugin;
 use me_ui::{SplitAxis, UiTree};
 use state::{EditorState, WindowAction};
-use std::path::Path;
 use std::sync::Arc;
 use std::time::Instant;
 use winit::application::ApplicationHandler;
@@ -936,15 +935,7 @@ fn main() {
         }
         return;
     }
-    if args.iter().any(|a| a == "--verify-m3") {
-        headless::run_m3_verification();
-        return;
-    }
-    if let Some(i) = args.iter().position(|a| a == "--capture-editor") {
-        let out = args.get(i + 1).map(|s| s.as_str()).unwrap_or("tmp/docs-artifacts/unity-realign/editor.png");
-        headless::run_capture_editor(Path::new(out), &args);
-        return;
-    }
+    if headless::run_capture_or_verify_m3(&args) { return; }
     if let Err(err) = run_editor(&args_os) {
         eprintln!("me-editor: {err}");
         std::process::exit(if err.is_activity_conflict() { 5 } else if err.code == "NoEnabledStartupScene" { 3 } else { 1 });

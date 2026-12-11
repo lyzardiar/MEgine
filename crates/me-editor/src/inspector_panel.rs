@@ -20,6 +20,9 @@ pub(crate) mod script;
 #[cfg(test)]
 #[path = "inspector_script_checks.rs"]
 mod script_checks;
+#[cfg(test)]
+#[path = "inspector_shared_controls_tests.rs"]
+mod inspector_shared_controls_tests;
 #[path = "inspector_script_input.rs"]
 pub(crate) mod script_input;
 #[path = "inspector_script_console.rs"]
@@ -167,8 +170,6 @@ pub fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState, w: f32
 
     prefab::build_banner(tree, app, state, content, e, w);
     crate::inspector_virtual_list::banner(tree, app, state, content, e, w);
-    let linked_prefab = app.world.get::<me_scene::PrefabInstanceNode>(e).is_some();
-    let narrow_prefab = w < 230.0 && linked_prefab;
 
     // Unity Header Row 1: [x] Active | Icon | Editable Name | [ ] Static
     let name = app.world.get::<SceneName>(e).map(|n| n.0.clone()).unwrap_or_else(|| format!("Entity#{}", e.index()));
@@ -262,11 +263,10 @@ pub fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState, w: f32
         );
         if open {
             let sec = section_body(tree, "InspTransformBody");
-            if linked_prefab { tree.add_child(content, sec); }
-            vec3_row(tree, state, sec, "Pos", "Position", tr.translation, false, narrow_prefab);
-            vec3_row(tree, state, sec, "Rot", "Rotation", quat_to_euler_deg(tr.rotation), false, narrow_prefab);
-            vec3_row(tree, state, sec, "Scale", "Scale", tr.scale, true, narrow_prefab);
-            if !linked_prefab { tree.add_child(content, sec); }
+            tree.add_child(content, sec);
+            vec3_row(tree, state, sec, "Pos", "Position", tr.translation, false);
+            vec3_row(tree, state, sec, "Rot", "Rotation", quat_to_euler_deg(tr.rotation), false);
+            vec3_row(tree, state, sec, "Scale", "Scale", tr.scale, true);
         }
     }
 
@@ -411,27 +411,15 @@ fn node_icon(app: &App, e: me_ecs::Entity) -> (char, [f32; 4]) {
     }
 }
 
-fn vec3_row(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, prefix: &str, label: &str, v: [f32; 3], scale_lock: bool, narrow: bool) {
-    let (row, axes) = if narrow {
-        let id = format!("{prefix}_Row");
-        let group = tree.spawn(&id, WidgetKind::Panel, UiStyle { height: Some(44.0), gap: 0.0, flex_shrink: 0.0, corner_radius: 0.0, ..Default::default() });
-        tree.add_child(parent, group);
-        let heading = kit::row(tree, format!("{id}::title"), 20.0, 4.0, [0.0; 2]);
-        let text = kit::text_grow(tree, format!("{id}::lbl"), label, 12.0, pk::TEXT, FontKind::Sans);
-        tree.add_child(heading, text);
-        tree.add_child(group, heading);
-        let axes = kit::row(tree, format!("{id}::axes"), FIELD_H, 4.0, [0.0; 2]);
-        tree.add_child(group, axes);
-        crate::insp_widgets::compact_inspector_section(tree, parent, 200.0);
-        (heading, axes)
-    } else {
-        let row = prop_row(tree, parent, &format!("{prefix}_Row"), label);
-        (row, row)
-    };
+fn vec3_row(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, prefix: &str, label: &str, v: [f32; 3], scale_lock: bool) {
+    let (row, axes) = crate::insp_widgets::property_rows(tree, parent, &format!("{prefix}_Row"), label, 3.0 * 54.0 + 3.0 * 8.0 + 20.0, 4.0);
+    let mut error_axis = None;
     for (ax, color, val) in [("X", pk::AXIS_X, v[0]), ("Y", pk::AXIS_Y, v[1]), ("Z", pk::AXIS_Z, v[2])] {
         let field_key = format!("{prefix}_{ax}");
         let id = format!("Scrub_{field_key}");
         let editing = state.focused_input == FocusedInput::InspectorNumber && state.numeric_field.as_deref() == Some(field_key.as_str());
+        let invalid = editing && crate::inspector_actions::finite_number(&state.numeric_draft).is_none();
+        if invalid { error_axis = Some(ax); }
         let f = tree.spawn(
             id.clone(),
             WidgetKind::Button { label: String::new(), hovered: false, pressed: false },
@@ -441,10 +429,10 @@ fn vec3_row(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, prefix: &s
                 width: Some(0.0),
                 height: Some(FIELD_H),
                 gap: 4.0,
-                pad: Some([5.0, 0.0, 4.0, 0.0]),
+                pad: Some([4.0, 0.0, 3.0, 0.0]),
                 corner_radius: 4.0,
                 border_width: 1.0,
-                border_color: if editing { pk::PINK } else { pk::INPUT_BORDER },
+                border_color: if invalid { pk::ERR } else if editing { pk::PINK } else { pk::INPUT_BORDER },
                 fill_color: pk::INPUT,
                 align_items: Some(Align::Center),
                 ..Default::default()
@@ -477,5 +465,11 @@ fn vec3_row(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, prefix: &s
             if state.uniform_scale_lock { pk::PINK } else { pk::MUTED },
         );
         tree.add_child(row, lb);
+    } else if row == axes {
+        let slot = tree.spawn(format!("{prefix}_Row::lock-slot"), WidgetKind::Panel, UiStyle { width: Some(20.0), flex_shrink: 0.0, hit_test_transparent: true, ..Default::default() });
+        tree.add_child(row, slot);
+    }
+    if let Some(axis) = error_axis {
+        crate::insp_widgets::property_message(tree, parent, &format!("{prefix}_Error"), &format!("{label} {axis}: enter a finite number."), pk::ERR);
     }
 }
