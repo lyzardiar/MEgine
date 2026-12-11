@@ -7398,3 +7398,8 @@ HI-03／04 执行 `crew-build -- python -B tmp/docs-artifacts/hub-release-retest
 - `task_eaa3d0d8` 的实现 `d191334` 经 `739c342` 合入。初验 `task_483c35d1` 的回执 `f4c9258` 经 `c2d6a7e` 合入。冻结 Windows x64 Release `8cd6831` 的 SSM-05～07 双端真值、Cook 与包内 Player、旧 Controller、双状态混合、1D／2D 混合树及片段事件通过。2D 严格校验器因通道数变化退出 1，独立复核新增通道后兼容校验退出 0。命令与退出码见 `git show f4c9258:docs/test-records/task_483c35d1.md`。[初验候选](../tmp/shared-release-candidates/8cd6831/candidate.json)
 - `task_3ecf3703` 的修复 `4a3d91c` 经 `a9f81ac` 合入。`task_4c16b140` 回执 `eb2a497` 经 `12ddaed` 合入。冻结 Windows x64 Release Editor `40578c2` 的构建、回放及独立校验均退出 0。SSM-08A～C 共 3 项通过、0 项失败。200 px 侧栏键盘定位与确认可达，删除预览七行完整，确认一笔事务，取消与非法拖线零事务。F4 双徽标净距 8 px，门槛 3 px。SSM-05～07 未受影响项复用初验；SSM-06 删除界面的事务已复测。本轮未重跑 Player 和 Cook。命令见 `git show eb2a497:docs/test-records/task_4c16b140.md`。[冻结清单](../tmp/shared-release-candidates/40578c2/candidate.json) · [QA 交接](../tmp/docs-artifacts/task_4c16b140/task_29c20e09-handoff.json)
 - `task_29c20e09` 回执 `df0c078` 经 `4200b51` 合入。复用同一 Editor 离屏复审，SSM-08A～C 共 3 项通过、0 项失败。回放、校验和指纹比对均退出 0，16 张 PNG 和 17 份 JSON 与 QA 原件逐字节一致。子图导航、撤销重做和重开后的稳定 ID 与端点通过。命令见 `git show df0c078:docs/test-records/task_29c20e09.md`。[视觉复审回执](../tmp/docs-artifacts/task_29c20e09/40578c2/graph/ssm-08.json)
+
+## 共享 Release｜2D 区域、浮力与 Canvas 多点触控
+
+- `task_e6fb9c51` 冻结基线 `16a675a5605fc88c515db2a3d609269a23afcd6f`，包含区域 `91ddfda`、浮力 `b441c22`、触控 `5a0ced4`。三程序构建退出 0。[候选清单](../tmp/shared-release-candidates/16a675a/candidate.json) · [验收分片](test-records/task_e6fb9c51.md)
+- 区域双端版本 2 的 30 条轨迹、159 步一致；触控 CMT-01～10 双端各 10/10，报告一致。浮力 Editor 6/7：BE2-U01 的 Layer 31 Apply 断言失败，U02～U06 和 BE2-07 通过。区域和浮力 Editor 已有基础离屏帧。生产 Cook、BIN 启动、浮力 Player 与完整视觉矩阵尚待本批回填。[证据](../tmp/docs-artifacts/task_e6fb9c51/)
