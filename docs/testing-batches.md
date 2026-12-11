@@ -7398,3 +7398,7 @@ HI-03／04 执行 `crew-build -- python -B tmp/docs-artifacts/hub-release-retest
 - `task_eaa3d0d8` 的实现 `d191334` 经 `739c342` 合入。初验 `task_483c35d1` 的回执 `f4c9258` 经 `c2d6a7e` 合入。冻结 Windows x64 Release `8cd6831` 的 SSM-05～07 双端真值、Cook 与包内 Player、旧 Controller、双状态混合、1D／2D 混合树及片段事件通过。2D 严格校验器因通道数变化退出 1，独立复核新增通道后兼容校验退出 0。命令与退出码见 `git show f4c9258:docs/test-records/task_483c35d1.md`。[初验候选](../tmp/shared-release-candidates/8cd6831/candidate.json)
 - `task_3ecf3703` 的修复 `4a3d91c` 经 `a9f81ac` 合入。`task_4c16b140` 回执 `eb2a497` 经 `12ddaed` 合入。冻结 Windows x64 Release Editor `40578c2` 的构建、回放及独立校验均退出 0。SSM-08A～C 共 3 项通过、0 项失败。200 px 侧栏键盘定位与确认可达，删除预览七行完整，确认一笔事务，取消与非法拖线零事务。F4 双徽标净距 8 px，门槛 3 px。SSM-05～07 未受影响项复用初验；SSM-06 删除界面的事务已复测。本轮未重跑 Player 和 Cook。命令见 `git show eb2a497:docs/test-records/task_4c16b140.md`。[冻结清单](../tmp/shared-release-candidates/40578c2/candidate.json) · [QA 交接](../tmp/docs-artifacts/task_4c16b140/task_29c20e09-handoff.json)
 - `task_29c20e09` 回执 `df0c078` 经 `4200b51` 合入。复用同一 Editor 离屏复审，SSM-08A～C 共 3 项通过、0 项失败。回放、校验和指纹比对均退出 0，16 张 PNG 和 17 份 JSON 与 QA 原件逐字节一致。子图导航、撤销重做和重开后的稳定 ID 与端点通过。命令见 `git show df0c078:docs/test-records/task_29c20e09.md`。[视觉复审回执](../tmp/docs-artifacts/task_29c20e09/40578c2/graph/ssm-08.json)
+
+## 共享 Release｜Mixer 与 Animator 覆盖层
+
+- `task_f1ad6e6e`：基线 `4dbf631` 已含三项前置；隔离 Animator 夹具生成通过。受管 Release 构建排队期间中止，候选未冻结；ECHO、CMP、AOL、双端 PCM、Cook、发布和离屏均未执行，无功能通过或失败结论。命令与后续入口见 `docs/test-records/task_f1ad6e6e.md`。
