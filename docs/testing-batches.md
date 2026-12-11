@@ -7403,3 +7403,6 @@ HI-03／04 执行 `crew-build -- python -B tmp/docs-artifacts/hub-release-retest
 
 - `task_f1ad6e6e`：基线 `4dbf631` 已含三项前置；隔离 Animator 夹具生成通过。受管 Release 构建排队期间中止，候选未冻结；ECHO、CMP、AOL、双端 PCM、Cook、发布和离屏均未执行，无功能通过或失败结论。命令与后续入口见 `docs/test-records/task_f1ad6e6e.md`。
 - `task_f1ad6e6e` 返工冻结 `dfa4efd`：构建退出 0；6 案双端 PCM、隔离包、动态定向与压缩器释放通过，双端最大差 0；Web 发布通过。Mixer `AMX-11` 按钮越界失败，Animator 原始缺轨 F4 真值失败（循环夹具诊断见分片记录），Layers 作者离屏及其他列明项未执行。Android 补齐 NDK、Gradle 与 libclang 后双 ABI 编译完成，签名报 Bad pathname、退出 5，未生成 APK。候选哈希、命令和回执见 `docs/test-records/task_f1ad6e6e.md`。
+
+- `task_f1ad6e6e` 整合候选 `a224d65`（含修复 `da5a4be`、`fac65e6`、`52b8436`）：Windows x64 Release 构建退出 0，三端指纹和清单位于 `G:/work/github/MEgine/tmp/shared-release-candidates/a224d65/candidate.json`。Mixer 作者回放 20/20 通过，AMX-11、ECHO、CMP、低通与混响均通过；回声和压缩器走查帧位于 `tmp/docs-artifacts/task_f1ad6e6e/a224d65/mixer/`。新 Cook 六案 Editor／隔离 Player PCM 最大差 0，动态四案双端差 0。Animator AOL-05～07 的 8 场景两端一致、缺轨 F4 和旧档通过。沿用 `dfa4efd` Web 发布通过证据。Animator Layers 作者离屏入口及 Cooked Player VFS 回放未执行，需补自动化入口；骨骼、打断锁定、事件预算及混合树／子状态机专项未执行。候选、命令、指纹和历史失败见 [分片记录](test-records/task_f1ad6e6e.md)。
+- `task_f1ad6e6e` Android 整合候选 `a224d65`：受管 Release 双 ABI 构建、v1/v2 验签、16 KiB 对齐和 Mixer 包内字节对账均退出 0。APK SHA-256 `b3e2dcec0ab453f8da593eaa234b554aae149c778b3f709ef54a339a79763aa8`，使用调试密钥，正式商店签名与设备运行未验证；详见任务分片。
