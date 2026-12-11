@@ -317,7 +317,7 @@ mod tests {
         });
         let view = src.create_view(&Default::default());
         let rect = UiRect { x: 0.0, y: 0.0, width: 160.0, height: 120.0 };
-        let debug = DebugBlit { target: 2, view: &view, size: [128, 64], native_pixels: false, pan: [0.0; 2], checker: Some(true), lod_plan: None, lod_hud: None };
+        let debug = DebugBlit { target: 2, view: &view, size: [128, 64], native_pixels: false, pan: [0.0; 2], checker: Some(true), lod_plan: None, lod_hud: None, marker: None, panel_clip: None };
         let blitters = DebugBlitters::new(&gpu, output.format);
         let mut enc = gpu.device.create_command_encoder(&Default::default());
         let clear = |enc: &mut wgpu::CommandEncoder, view: &wgpu::TextureView, color: wgpu::Color| {

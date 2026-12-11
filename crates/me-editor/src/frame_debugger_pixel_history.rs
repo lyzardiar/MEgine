@@ -59,7 +59,7 @@ impl PixelPickGeometry {
 pub(crate) struct PresentedPixelPreview {
     pub(crate) capture_id: u64,
     pub(crate) step: usize,
-    pub(crate) target_id: u64,
+    pub(crate) target_id: u32,
     pub(crate) geometry: PixelPickGeometry,
 }
 
