@@ -96,6 +96,9 @@ pub(crate) fn apply_record_patch(
     }
     component!(camera);
     component!(navmesh_surface_3d);
+    if before.navmesh_link_3d.map(crate::prefab_diff::nav_link_bits) != after.navmesh_link_3d.map(crate::prefab_diff::nav_link_bits) {
+        put(&mut owner, after.navmesh_link_3d);
+    }
     component!(nav_agent_3d);
     if before.nav_agent_3d.is_some() && after.nav_agent_3d.is_none() { owner.remove::<crate::NavAgentRuntime3D>(); }
     if before.camera_follow_2d != after.camera_follow_2d {

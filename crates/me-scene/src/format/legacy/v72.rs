@@ -1,9 +1,10 @@
-//! Frozen MSCENE72 layout with particle Prewarm and Relative Joint 2D.
+//! Frozen MSCENE72 layout before SpriteShape 2D.
+use super::particle_v72::ParticleV72;
 use super::v57::{archived_scene, entity_array_reaches_root};
 use super::v62::decode_scene_layout;
 use crate::format::*;
 
-archived_scene!(@particle [Collider2D] [SerializedParticleSystem2D] EntityV72, SceneV72, SerializedUiImage, SerializedAudioListener,
+archived_scene!(@particle [Collider2D] [ParticleV72] EntityV72, SceneV72, SerializedUiImage, SerializedAudioListener,
     row, row.camera_target_texture, row.ui_virtual_list, row.ui_drag_source, row.ui_drop_zone, row.line_renderer_2d, row.sprite_ik_2d,
     camera_target_texture: Option<crate::CameraTargetTexture>,
     ui_drag_source: Option<crate::SerializedUiDragSource>,
@@ -29,7 +30,7 @@ pub(in crate::format) fn decode_bin_v72(payload: &[u8]) -> Result<SceneAsset, Sc
 pub(in crate::format) fn encode_sprite_shape_legacy_fixture(scene: SceneAsset) -> Vec<u8> {
     let entities = scene.entities.into_iter().map(|row| EntityV72 {
         stable_id: row.stable_id, name: row.name, tag: row.tag, active: row.active, parent_id: row.parent_id, sibling_index: row.sibling_index,
-        translation: row.translation, rotation: row.rotation, scale: row.scale, particle_system_2d: row.particle_system_2d,
+        translation: row.translation, rotation: row.rotation, scale: row.scale, particle_system_2d: row.particle_system_2d.map(Into::into),
         sprite: row.sprite.map(Into::into),
         relative_joint_2d: row.relative_joint_2d, constant_force_2d: row.constant_force_2d, ..Default::default()
     }).collect();

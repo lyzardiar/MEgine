@@ -250,6 +250,10 @@ impl EditorState {
     pub(crate) fn sync_after_scene_edit(&mut self, app: &mut App) {
         self.sync_skinning_3d(app, None);
         app.tick_edit_only();
+        if !self.is_playing && app.world.get_resource::<me_scene::NavMeshRegistry3D>().is_some_and(|registry| registry.loaded_mesh.is_some()) {
+            me_scene::rebind_navmesh_editor_surface_3d(&mut app.world);
+        }
+        crate::nav_actions::link::reconcile(self, app);
         if !self.is_playing { crate::physics_2d::refresh_auto_anchors(&mut app.world); }
         self.refresh_canvas_reference(app);
         self.log_canvas_diagnostics(app);

@@ -3,7 +3,7 @@ use image::{Rgba, RgbaImage};
 use me_asset::{AssetMeta, ImporterKind, SpriteAssetIndex, SpriteAtlas, SpriteAtlasCatalog, bake_sprite_atlases};
 use me_base::spline_shape_2d::SplineShapeError;
 use me_gpu::GpuDevice;
-use me_render::sprite_assets::SpriteReference;
+use me_render::sprite_assets::{SpriteReference, SpriteSampling};
 use me_ui::UiRect;
 use serde_json::json;
 use std::{fs, path::Path, sync::Arc};
@@ -158,10 +158,14 @@ fn bindings(editor: &Editor, refs: &[SpriteReference; 2]) -> Result<Vec<(String,
         let atlas = atlas.ok_or("SpriteShape2D sampled source instead of atlas")?;
         let (manifest, region) = catalog.lookup(sprite.key).ok_or("SpriteShape2D slice missing from current atlas catalog")?;
         let page = &manifest.pages[region.page_index as usize];
-        require(atlas.page == region.page_index && catalog.generation(atlas.guid) == Some(atlas.generation.as_str())
+        let Some(SpriteSampling::Atlas(sampling)) = renderer.sprite_shape_asset_sampling(reference) else {
+            return Err("SpriteShape2D atlas sample missing from renderer".into());
+        };
+        require(atlas.guid == manifest.atlas_guid && atlas.page == region.page_index
+            && atlas.generation == manifest.content_key && catalog.generation(atlas.guid) == Some(sampling.generation.as_str())
             && sprite.texture.rect_px == region.content_rect_px && sprite.texture.texture_size == [page.width, page.height],
             "SpriteShape2D renderer binding does not match atlas page and region")?;
-        Ok((atlas.generation.clone(), sprite.texture.rect_px))
+        Ok((sampling.generation.clone(), sprite.texture.rect_px))
     }).collect()
 }
 

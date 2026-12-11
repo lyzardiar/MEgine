@@ -91,9 +91,9 @@ fn layout_boxes(tree: &UiTree, width: f32) -> Result<Value> {
     let mode_width = boxes.last().unwrap().1.x + boxes.last().unwrap().1.width - boxes[6].1.x;
     require(width >= 230.0 || (mode_width - 174.0).abs() < 1.0, format!("narrow mode group width was {mode_width}, expected 174 px"))?;
     for (_, node) in tree.iter().filter(|(_, node)| {
-        !node.name.contains("::") && (node.name.starts_with("Input_Shape") || node.name.starts_with("Slider_Shape")
-            || node.name.starts_with("Btn_Shape") || node.name.starts_with("Pick_Shape")
-            || (node.name.starts_with("Shape") && matches!(node.kind, me_ui::WidgetKind::Button { .. })))
+        matches!(node.kind, me_ui::WidgetKind::Button { .. }) && !node.name.contains("::")
+            && ["Input_Shape", "Slider_Shape", "Btn_Shape", "Pick_Shape", "Shape", "OpenColor_Shape", "Chk_Shape"]
+                .iter().any(|prefix| node.name.starts_with(prefix))
     }) {
         if !boxes.iter().any(|(name, _)| *name == node.name) && node.computed_rect.width > 0.0 { boxes.push((&node.name, node.computed_rect)); }
     }

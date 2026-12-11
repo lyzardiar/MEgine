@@ -79,6 +79,19 @@ fn arg_value<'a>(args: &'a [String], flag: &str) -> Option<&'a str> {
     args.iter().position(|a| a == flag).and_then(|i| args.get(i + 1)).map(|s| s.as_str())
 }
 
+pub(crate) fn run_capture_or_verify_m3(args: &[String]) -> bool {
+    if args.iter().any(|a| a == "--verify-m3") {
+        run_m3_verification();
+        return true;
+    }
+    if let Some(i) = args.iter().position(|a| a == "--capture-editor") {
+        let out = args.get(i + 1).map(|s| s.as_str()).unwrap_or("tmp/docs-artifacts/unity-realign/editor.png");
+        run_capture_editor(Path::new(out), args);
+        return true;
+    }
+    false
+}
+
 pub fn run_capture_editor(out_path: &Path, args: &[String]) {
     let gpu = GpuDevice::new_headless(GpuDeviceConfig::default()).expect("gpu");
     let mut app = build_editor_app(true);

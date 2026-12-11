@@ -109,7 +109,7 @@ fn sprite_shape_ron_rkyv_and_entity_lifecycle_roundtrip() {
     let ron = ron::ser::to_string_pretty(&scene, ron::ser::PrettyConfig::default()).unwrap();
     assert_eq!(decode_scene_ron(&ron).unwrap(), scene);
     let bin = encode_scene_bin(&scene).unwrap();
-    assert!(bin.starts_with(super::binary::SCENE_BIN_MAGIC));
+    assert!(bin.starts_with(SCENE_BIN_MAGIC));
     assert_eq!(decode_scene_bin(&bin).unwrap(), scene);
 
     let mut world = World::new();

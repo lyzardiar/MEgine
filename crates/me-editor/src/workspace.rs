@@ -53,6 +53,7 @@ pub(crate) fn layout_published_workspace(app: &mut App, state: &EditorState, wid
 }
 
 fn build_workspace(app: &mut App, state: &EditorState, width: f32, height: f32, live: bool, publish_composite: bool) -> UiTree {
+    state.nav.link.diagnosis.borrow_mut().take();
     state.mixer.focus_order.borrow_mut().clear();
     crate::inspector_canvas_group_actions::AlphaDragSession::cancel_if_stale(state, app);
     crate::inspector_image_fill_actions::cancel_if_stale(state, app);
@@ -164,6 +165,9 @@ fn build_workspace(app: &mut App, state: &EditorState, width: f32, height: f32, 
         *viewport = body;
         fields.extend(tree.iter().filter_map(|(_, node)| {
             use crate::inspector_canvas_control_actions as canvas;
+            if !settings && !node.style.hit_test_transparent && matches!(node.kind, WidgetKind::Button { .. }) && node.name != "CanvasEdit_OrderInLayer" && crate::insp_widgets::shared_tab_control(&node.name) {
+                return Some((node.name.clone(), node.computed_rect));
+            }
             if !settings && !state.is_playing && !node.style.hit_test_transparent && crate::inspector_raw_image::tab_control(&node.name) { return Some((node.name.clone(), node.computed_rect)); }
             if !settings && !state.is_playing && !node.style.hit_test_transparent && crate::inspector_image_fill::gradient::tab_control(&node.name) { return Some((node.name.clone(), node.computed_rect)); }
             if !settings && matches!(node.kind, WidgetKind::Button { .. }) && crate::inspector_event_trigger::tab_control(&node.name) { return Some((node.name.clone(), node.computed_rect)); }
@@ -184,7 +188,7 @@ fn build_workspace(app: &mut App, state: &EditorState, width: f32, height: f32, 
             if settings != field.starts_with("P2_Gravity_") { return None; }
             Some((field.to_owned(), node.computed_rect))
         }));
-        fields.sort_by(|a, b| a.1.y.total_cmp(&b.1.y).then(a.1.x.total_cmp(&b.1.x)));
+        crate::insp_widgets::sort_tab_rows(fields);
         crate::inspector_standard_control_actions::order_scrollbar_header(fields, |(id, _)| id);
         use crate::inspector_image_fill_actions::{AMOUNT, SLIDER};
         if let (Some(amount), Some(slider)) = (fields.iter().position(|(id, _)| id == AMOUNT), fields.iter().position(|(id, _)| id == SLIDER))
@@ -195,7 +199,7 @@ fn build_workspace(app: &mut App, state: &EditorState, width: f32, height: f32, 
     drop(tab_order);
     if state.focus_panel == crate::state::FocusPanel::Inspector
         && let Some(id) = state.canvas_controls.focus.as_deref()
-        && (crate::inspector_2d::adaptive::control(id) || crate::canvas_binding_ui::tab_control(id) || matches!(id, "Fold_UiScrollbar" | "Menu_UiScrollbar") || crate::inspector_2d::text_overflow::tab_control(id) || crate::inspector_event_trigger::tab_control(id) || crate::inspector_raw_image::tab_control(id)) {
+        && (crate::insp_widgets::shared_tab_control(id) || crate::inspector_2d::adaptive::control(id) || crate::canvas_binding_ui::tab_control(id) || matches!(id, "Fold_UiScrollbar" | "Menu_UiScrollbar") || crate::inspector_2d::text_overflow::tab_control(id) || crate::inspector_event_trigger::tab_control(id) || crate::inspector_raw_image::tab_control(id)) {
         crate::inspector_canvas_controls::highlight_check(&mut tree, state, id);
     }
     if let (Some(c), Some(b)) = (find_rect(&tree, "InspectorContent"), find_rect(&tree, "InspectorBody")) {
@@ -233,6 +237,7 @@ fn build_workspace(app: &mut App, state: &EditorState, width: f32, height: f32, 
     crate::inspector_particle_2d::register_focus(&mut tree, state);
     crate::inspector_particle_3d::register_focus(&mut tree, state);
     crate::nav_panel::register_focus(&tree, state);
+    crate::nav_actions::link::input::register_focus(&tree, state);
     crate::sprite_authoring_ui::register(&mut tree, state);
     if crate::sprite_authoring_ui::attach_hint(&mut tree, root, state, [width, height]) { tree.compute_layout(width, height); }
     tree

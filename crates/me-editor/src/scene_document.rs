@@ -29,6 +29,12 @@ impl EditorState {
         if !self.inspector_locked && matches!(self.focus_panel, crate::state::FocusPanel::Scene | crate::state::FocusPanel::Hierarchy) { self.render_texture.draft = None; }
         if matches!(self.focus_panel, crate::state::FocusPanel::Scene | crate::state::FocusPanel::Hierarchy) { self.rule_tile.show_inspector = false; self.skin2d.inspect_asset = false; crate::inspector_panel::tile_inspector_actions::input::leave_inspector(self); }
         if self.selected != entity {
+            self.nav.link.mode = None;
+            self.nav.link.drag = None;
+            self.nav.link.draft = None;
+            self.nav.link.focus = None;
+            self.nav.link.direction = None;
+            self.nav.link.error = None;
             crate::inspector_panel::line_renderer_2d::reset(self);
             self.particle_preview.reset_3d_context(app, self.selected);
             self.particle_preview.reset_3d_context(app, entity);

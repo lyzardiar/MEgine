@@ -1,4 +1,4 @@
-//! Frozen layouts for MSCENE69, both MSCENE70 writers, and MSCENE71.
+//! Frozen layouts for MSCENE69 through MSCENE72.
 use super::v57::{archived_scene, entity_array_reaches_root};
 use super::v62::decode_scene_layout;
 use crate::format::*;

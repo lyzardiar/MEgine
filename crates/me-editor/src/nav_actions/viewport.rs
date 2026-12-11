@@ -32,18 +32,22 @@ pub(crate) fn overlays(app: &App, state: &EditorState) -> (Option<NavMeshGizmo>,
             if !waypoints.is_empty() { waypoints.insert(0, start); }
             let status = runtime.last_path_status?;
             Some(NavPathGizmo { start, goal, extents: runtime.last_query_options.query_extents.into(),
-                result: NavPathResult3D { status, waypoints, start_poly: runtime.current_poly, end_poly: None } })
+                result: NavPathResult3D { status, waypoints, start_poly: runtime.current_poly, end_poly: None, link_spans: Vec::new() } })
         })
-    } else if state.nav.tab == Tab::PathPreview && state.nav.enabled {
-        let (start, goal, options) = (state.nav.start, state.nav.goal, state.nav.options);
-        let result = registry.map(|r| r.find_path(start, goal, options)).unwrap_or_else(me_scene::unavailable_path);
-        (result.status != NavPathStatus3D::NavMeshUnavailable).then(|| NavPathGizmo { start, goal, extents: options.query_extents.into(), result })
-    } else { None };
+    } else { preview_path(app, state) };
     (mesh, (body.is_some() || path.is_some()).then_some(NavAgentGizmo { body, path }))
 }
 
+pub(super) fn preview_path(app: &App, state: &EditorState) -> Option<NavPathGizmo> {
+    if state.is_playing || !super::link::scene3d(state) || !visible(app, state) || !state.nav.path
+        || state.nav.tab != Tab::PathPreview || !state.nav.enabled { return None; }
+    let (start, goal, options) = (state.nav.start, state.nav.goal, state.nav.options);
+    let result = app.world.get_resource::<NavMeshRegistry3D>().map_or_else(me_scene::unavailable_path, |registry| registry.find_path(start, goal, options));
+    (result.status != NavPathStatus3D::NavMeshUnavailable).then(|| NavPathGizmo { start, goal, extents: options.query_extents.into(), result })
+}
+
 pub(crate) fn pick(state: &mut EditorState, app: &mut App, cursor: [f32; 2], rect: me_ui::UiRect, shift: bool, ctrl: bool, renderer: Option<&SceneRenderer>) -> bool {
-    if shift == ctrl || state.is_playing || !visible(app, state) || !state.dock.is_tab_active("ai_navigation") || state.nav.tab != Tab::PathPreview || !state.nav.enabled { return false; }
+    if shift == ctrl || state.is_playing || !super::link::scene3d(state) || !visible(app, state) || !state.dock.is_tab_active("ai_navigation") || state.nav.tab != Tab::PathPreview || !state.nav.enabled { return false; }
     let settings = super::surface(app, state).and_then(|e| app.world.get::<NavMeshSurface3D>(e)).map(|surface| surface.settings).unwrap_or_default();
     let source = me_scene::collect_visible_nav_geometry_3d(&mut app.world, settings, |id| renderer.and_then(|r| r.cpu_mesh(id)),
         |entity| !state.hidden_entities.contains(&entity.to_bits()));

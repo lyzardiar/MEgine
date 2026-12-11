@@ -430,6 +430,7 @@ pub(crate) fn component_context_key(state: &EditorState) -> Option<String> {
         CompKind::Transform => "transform", CompKind::MeshFilter | CompKind::MeshRenderer | CompKind::Material => "mesh",
         CompKind::DirectionalLight => "dir_light", CompKind::PointLight => "point_light", CompKind::Camera => "camera",
         CompKind::Light2D => "light_2d", CompKind::ShadowCaster2D => "shadow_caster_2d",
+        CompKind::NavLink3D => "navmesh_link_3d",
         CompKind::ScriptSlot(slot) => return Some(format!("scripts.{slot}")),
         CompKind::GraphicEffect(kind) => kind.component(),
         _ => return None,

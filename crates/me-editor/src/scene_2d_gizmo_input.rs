@@ -37,6 +37,7 @@ pub(crate) fn draw_scene_guides(tree: &mut UiTree, vp: UiNodeId, app: &mut App, 
     camera::draw(tree, vp, app, state, size);
     shape::draw(tree, vp, app, state, size);
     crate::nav_panel::overlay(tree, app, state, vp, w, h);
+    crate::nav_actions::link::overlay::draw(tree, vp, app, state, size);
     if !state.is_playing && state.tile_brush.mode().is_none() { crate::lighting_2d_gizmos::draw(tree, vp, app, state, size); }
     crate::scene_skin2d_overlay::draw(tree, vp, app, state, size);
     crate::canvas_nav_gizmos::draw(tree, vp, app, state, UiRect { x: 0.0, y: 0.0, width: w, height: h }, floating_tools);
@@ -61,15 +62,10 @@ pub(crate) fn draw_scene_drop_hint(tree: &mut UiTree, vp: UiNodeId, state: &Edit
 
 impl EditorInputController {
     pub(super) fn motion_2d_authoring(&mut self, tree: Option<&UiTree>, state: &mut EditorState, app: &mut App) -> bool {
+        if crate::nav_actions::link::input::motion(state, app, self.cursor_px, self.modifiers.control_key()) { return true; }
         if crate::inspector_2d::adaptive::motion(state, app, self.cursor_px[0]) { return true; }
         if crate::physics_2d::area_force::move_number_drag(state, self.cursor_px[0]) { return true; }
         self.motion_sprite_shape(state, app) || self.ik_inspector_motion(app) || self.ik2d_motion(tree, state, app)
-    }
-
-    pub(super) fn button_2d_authoring(&mut self, tree: &UiTree, state: &mut EditorState, app: &mut App, button: MouseButton, btn_state: ElementState) -> bool {
-        if button == MouseButton::Left && !btn_state.is_pressed() && crate::inspector_2d::adaptive::release(state, app, self.cursor_px[0]) { return true; }
-        if button == MouseButton::Left && !btn_state.is_pressed() && crate::physics_2d::area_force::finish_number_drag(state, app, self.cursor_px[0]) { return true; }
-        self.button_sprite_shape(tree, state, app, button, btn_state) || self.ik_inspector_pointer(button, btn_state, tree, state, app) || self.ik2d_pointer(button, btn_state, tree, state, app)
     }
 
     pub(super) fn motion_sprite_shape(&self, state: &mut EditorState, app: &mut App) -> bool {

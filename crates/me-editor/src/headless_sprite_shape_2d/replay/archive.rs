@@ -111,8 +111,8 @@ pub(super) fn prefab(editor: &mut Editor) -> Result<Value> {
 pub(super) fn legacy(editor: &mut Editor) -> Result<Value> {
     let legacy = Path::new("crates/me-scene/src/format/fixtures");
     let path = editor.state.project_root.join(PACK).join("scenes/LegacyShapeFree.mscene.ron");
-    let original = fs::read(legacy.join("sprite_shape_legacy_v72_source.mscene.ron"))?;
-    fs::write(&path, &original)?;
+    let original = b"(schema_version: 72, name: \"Legacy\", entities: [(stable_id: 1, name: \"Root\", tag: \"Untagged\", parent_id: None, translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0))])\n";
+    fs::write(&path, original)?;
     editor.state.open_scene_document(&path, &mut editor.app)?;
     shortcut(editor, KeyCode::KeyS);
     require(fs::read(&path)? == original && !editor.state.scene_dirty, "opening and saving legacy RON changed bytes")?;
@@ -121,9 +121,11 @@ pub(super) fn legacy(editor: &mut Editor) -> Result<Value> {
     let migrated = load_scene_bin(&old_bin)?;
     let version = editor.state.project_root.join(PACK).join("scenes/LegacyMigrated.mscene.bin");
     save_scene_bin(&version, &migrated)?;
-    require(migrated.schema_version == 73 && migrated.entities.iter().all(|record| record.sprite_shape_2d.is_none())
-        && fs::read(&version)?.starts_with(b"MSCENE73") && load_scene_bin(&version)? == migrated, "MSCENE72 migration did not round-trip through MSCENE73")?;
-    Ok(json!({"legacy_ron_diff_bytes": 0, "binary_from": 72, "binary_to": 73}))
+    let current = me_scene::SCENE_SCHEMA_VERSION;
+    let magic = format!("MSCENE{current}");
+    require(migrated.schema_version == current && migrated.entities.iter().all(|record| record.sprite_shape_2d.is_none())
+        && fs::read(&version)?.starts_with(magic.as_bytes()) && load_scene_bin(&version)? == migrated, format!("MSCENE72 migration did not round-trip through {magic}"))?;
+    Ok(json!({"legacy_ron_diff_bytes": 0, "binary_from": 72, "binary_to": current}))
 }
 
 pub(super) fn play_stop(editor: &mut Editor) -> Result<Value> {

@@ -47,7 +47,7 @@ fn sprite_adaptive_archive_preserves_hidden_fields_and_normalizes_saved_values()
         let text = ron::to_string(saved.as_ref()).unwrap();
         assert_eq!(decode_scene_ron(&text).unwrap(), expected_scene);
         let bin = encode_scene_bin(&scene).unwrap();
-        assert!(bin.starts_with(b"MSCENE74"));
+        assert!(bin.starts_with(b"MSCENE75"));
         assert_eq!(decode_scene_bin(&bin).unwrap(), expected_scene);
     }
 }
