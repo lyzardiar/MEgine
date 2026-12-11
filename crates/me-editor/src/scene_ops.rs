@@ -98,7 +98,7 @@ impl EditorState {
         audio::input::cancel_drag(self, app);
         audio::input::finish_number(self, app, false);
         audio::importer::invalidate_preview(self, app);
-        crate::controls::scene_2d_gizmo_input::cancel_camera(self, app);
+        crate::controls::scene_2d_gizmo_input::cancel_authoring(self, app);
         crate::physics_2d::joints_gizmo::finish(self, app, false);
         crate::inspector_canvas_control_actions::cancel_range_previews(self, app);
         crate::lighting_2d_input::finish(self, app, false);
@@ -351,7 +351,7 @@ impl EditorState {
     pub fn commit_tx(&mut self, app: &mut App, batch: TransactionBatch) -> Option<Vec<Entity>> {
         if self.is_playing && batch.ops.iter().any(|op| matches!(op, SceneOp::RevertPrefabField { .. } | SceneOp::RevertPrefabComponent { .. }
             | SceneOp::RevertPrefabInstance { .. } | SceneOp::RevertPrefabInstanceWithOrigin { .. } | SceneOp::UnpackPrefabInstance { .. })) { return None; }
-        crate::physics_2d::joints_gizmo::finish(self, app, false);
+        crate::controls::scene_2d_gizmo_input::cancel_transaction_previews(self, app);
         let label = batch.label.clone();
         let mut log = app.world.remove_resource::<TransactionLog>()?;
         let res = crate::physics_2d::relative::apply(&mut log, &mut app.world, batch, self.is_playing);
@@ -382,7 +382,7 @@ impl EditorState {
         crate::inspector_particle_3d::discard(self);
         crate::polygon_vertices::before_history(self);
         if crate::prefab_input::finish(app, self, false) { return None; }
-        if crate::physics_2d::joints_gizmo::finish(self, app, false) { return None; }
+        if crate::controls::scene_2d_gizmo_input::cancel_transaction_previews(self, app) { return None; }
         if crate::inspector_canvas_control_actions::cancel_range_previews(self, app) { return None; }
         audio::input::cancel_drag(self, app);
         audio::importer::invalidate_preview(self, app);
@@ -417,7 +417,7 @@ impl EditorState {
         crate::inspector_particle_3d::discard(self);
         crate::polygon_vertices::before_history(self);
         if crate::prefab_input::finish(app, self, false) { return None; }
-        if crate::physics_2d::joints_gizmo::finish(self, app, false) { return None; }
+        if crate::controls::scene_2d_gizmo_input::cancel_transaction_previews(self, app) { return None; }
         if crate::inspector_canvas_control_actions::cancel_range_previews(self, app) { return None; }
         audio::input::cancel_drag(self, app);
         audio::importer::invalidate_preview(self, app);

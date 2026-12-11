@@ -15,6 +15,7 @@ use crate::{LightMode2D, SceneRenderer, SpriteTexture, World2dDraw, World2dDrawK
 
 #[path = "sprite_shape_pass/projection.rs"]
 mod projection;
+pub use projection::validate_sprite_shape_transform;
 #[cfg(test)]
 #[path = "sprite_shape_pass/tests.rs"]
 mod tests;
@@ -188,7 +189,7 @@ impl ShapeEntry {
         }
         let mesh = self.mesh.as_mut().expect("shape mesh initialized");
         let geometry = mesh.geometry.as_ref().map_err(|error| *error)?;
-        projection::validate_model(model, geometry.area)?;
+        validate_sprite_shape_transform(model, Some(geometry.area))?;
         let fill = FillUv::new(bindings[0], shape);
         let edge = bindings[1].texture().map(|texture| EdgeUv { width: texture.rect_px[2], ppu: texture.pixels_per_unit.max(1.0), mode: shape.edge_uv_mode });
         *rebuilds += u64::from(mesh.update_uv(LocalShapeUvKey2D { fill, edge }));

@@ -374,6 +374,7 @@ pub struct ToolWindowState {
     pub(crate) localization: crate::localization_preview::LocalePreview,
     pub(crate) frame_dbg: frame_debugger_actions::FrameDebuggerUiState,
     pub(crate) scene_mask_aperture_preview: bool,
+    pub(crate) sprite_shape: crate::sprite_shape_gizmo::State,
     // Profiler
     pub prof_frame_counter: u64,
     pub prof_frames: VecDeque<ProfilerFrameSample>,
@@ -427,6 +428,7 @@ impl Default for ToolWindowState {
             frame_dbg: Default::default(),
             localization: Default::default(),
             scene_mask_aperture_preview: false,
+            sprite_shape: Default::default(),
             prof_frame_counter: 1,
             prof_frames: VecDeque::with_capacity(MAX_PROFILER_FRAMES),
             prof_selected_frame: None,
