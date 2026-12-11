@@ -2,8 +2,8 @@
 
 use std::{cell::{Cell, RefCell}, collections::HashMap};
 
-use glam::{Mat2, Mat4, Vec2};
 use me_app::App;
+use me_base::{Mat2, Mat4, Vec2};
 use me_base::spline_shape_2d::{MAX_SPLINE_CONTROL_POINTS as MAX_POINTS, SplineControlPoint2D, SplineShapeError, SplineTangentMode,
     TANGENT_LINEAR_EPSILON, effective_tangents_2d, prepare_spline_shape_2d, spline_segment_2d};
 use me_ecs::{Entity, WorldTransform};

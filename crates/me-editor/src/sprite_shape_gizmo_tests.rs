@@ -1,6 +1,6 @@
 use super::*;
 use crate::{controls::EditorInputController, keyboard::EditorKeyInput};
-use glam::{DVec2, Vec3};
+use me_base::Vec3;
 use me_base::spline_shape_2d::{sample_spline_segments_2d, spline_crossing_point_2d};
 use me_scene::TransactionLog;
 use me_ui::{UiStyle, UiTree, WidgetKind};
@@ -253,7 +253,7 @@ fn precise_crossing_and_undoable_recovery() {
     assert!(commit(&mut ed.state, &mut ed.app, ed.entity, crossing.clone()));
     assert_eq!(diagnose(&ed.state, &ed.app, ed.entity), Some(SplineShapeError::SelfIntersecting { first_segment: 0, second_segment: 2 }));
     let samples = sample_spline_segments_2d(&crossing.control_points, crossing.spline_detail_tolerance).unwrap();
-    assert_eq!(spline_crossing_point_2d(&samples), Some(DVec2::ZERO));
+    assert_eq!(spline_crossing_point_2d(&samples), Some(Vec2::ZERO.as_dvec2()));
     let tree = ed.view(0);
     assert!(tree.iter().any(|(_, node)| node.name == "scene_view::sprite_shape_stroke::crossing" && node.style.fill_color == crate::theme_ext::pk::ERR));
     assert!(tree.iter().any(|(_, node)| node.name == "scene_view::sprite_shape_stroke::dim"));
@@ -275,7 +275,7 @@ fn localizes_foldback_and_single_segment_loop() {
     let mut fold = SpriteShape2D::default();
     fold.control_points = [[0.0, 0.0], [2.0, 0.0], [1.0, 0.0], [1.0, 2.0], [0.0, 2.0]].map(linear).to_vec();
     let samples = sample_spline_segments_2d(&fold.control_points, fold.spline_detail_tolerance).unwrap();
-    assert_eq!(spline_crossing_point_2d(&samples), Some(DVec2::new(2.0, 0.0)));
+    assert_eq!(spline_crossing_point_2d(&samples), Some(Vec2::new(2.0, 0.0).as_dvec2()));
     let mut looped = SpriteShape2D::default();
     looped.control_points = [[0.0, 0.0], [4.0, 0.0], [4.0, -2.0], [0.0, -2.0]].map(linear).to_vec();
     looped.control_points[0].mode = SplineTangentMode::Broken;
@@ -286,7 +286,7 @@ fn localizes_foldback_and_single_segment_loop() {
     assert_eq!(diagnose(&ed.state, &ed.app, ed.entity), Some(SplineShapeError::SelfIntersecting { first_segment: 0, second_segment: 0 }));
     let samples = sample_spline_segments_2d(&looped.control_points, looped.spline_detail_tolerance).unwrap();
     let point = spline_crossing_point_2d(&samples).unwrap();
-    assert!(point.distance(DVec2::new(2.0, 2.4)) < 0.05);
+    assert!(point.distance(Vec2::new(2.0, 2.4).as_dvec2()) < 0.05);
     assert!(recover(&mut ed.state, &mut ed.app, ed.entity, Recovery::UntangleCrossing));
     assert_eq!(diagnose(&ed.state, &ed.app, ed.entity), None);
     assert_eq!(ed.history(), (1, 0, true));

@@ -1,6 +1,6 @@
 //! Diagnosis and explicit authoring repairs. Invalid contours remain editable.
 
-use glam::{EulerRot, Quat, Vec2};
+use me_base::{EulerRot, Quat};
 use me_ecs::{LocalTransform, ParentEntity};
 use me_render::sprite_shape_2d::default_square_control_points;
 

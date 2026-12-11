@@ -13,9 +13,9 @@
 | --- | --- |
 | `python scripts/check-arch.py` | 退出 0。26 个 crate，56 项基线软告警。 |
 | `git diff --check` | 退出 0。 |
-| `rustfmt --edition 2024 --config skip_children=true --emit stdout <任务内 Rust 文件>` | 退出 0。19 个文件通过语法解析，源文件未重排。 |
+| `rustfmt --edition 2024 --config skip_children=true --emit stdout <任务内 Rust 文件>` | 退出 0。20 个文件通过语法解析，源文件未重排。 |
 | `git diff --numstat -- crates/me-editor/src/controls.rs crates/me-editor/src/scene_ops.rs` | 两个文件均净增 0 行。 `state.rs` 无修改。 `sprite_shape_gizmo.rs` 343 行。 `viewport_tabs.rs` 575 行。 |
-| `cargo check -p me-editor --message-format=short` | 已进入共享构建队列。 |
+| `cargo check -p me-editor --message-format=short` | 首轮退出 1。`me-editor` 的 `glam` 导入触发 E0432。改用 `me-base` 数学类型，复查已进入共享构建队列。 |
 | `cargo test --locked -q -p me-editor --bin me-editor sprite_shape_gizmo::tests` | 已进入共享构建队列。 |
 
 ## 待批次验证
