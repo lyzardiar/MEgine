@@ -88,6 +88,7 @@ impl EditorInputController {
         if !(key == KeyCode::Escape || ctrl && matches!(key, KeyCode::KeyZ | KeyCode::KeyY)) { return false; }
         if !cancel_sprite_shape(state, app) && !(key == KeyCode::Escape
             && matches!(state.focus_panel, FocusPanel::Scene | FocusPanel::Inspector)
+            && state.open_menu == crate::state::OpenMenu::None
             && state.focused_input == crate::state::FocusedInput::None && shape::leave_editing(state)) { return false; }
         self.active_drag = None;
         self.editor_shortcut_keys.insert(key);
