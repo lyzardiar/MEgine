@@ -72,7 +72,12 @@ impl Form<'_> {
         let edit_row = self.row(self.body, "ShapeEditSplineRow");
         self.button(edit_row, EDIT, caption, None, true, editing);
         self.buttons("ShapePresets", &[("Btn_ShapePresetSquare", "Square"), ("Btn_ShapePresetOctagon", "Octagon"), ("Btn_ShapePresetArch", "Arch")]);
-        self.caption("ShapeContour", &format!("{}/64 pts · CCW · {}/512 verts", shape.control_points.len(), vertices.map_or("–".into(), |v| v.to_string())), pk::MUTED);
+        let (contour, color) = match (self.error, vertices) {
+            (None, Some(vertices)) => (format!("CCW · {vertices}/512 verts"), pk::MUTED),
+            (Some(SplineShapeError::SelfIntersecting { .. }), _) => ("Self-Intersecting".into(), pk::ERR),
+            _ => ("Invalid Contour".into(), pk::ERR),
+        };
+        self.caption("ShapeContour", &format!("{}/64 pts · {contour}", shape.control_points.len()), color);
         self.slider("Input_ShapeDetailTol", "Detail Tol", shape.spline_detail_tolerance);
         let n = shape.control_points.len();
         let row = self.row(self.body, "ShapePointActions");
@@ -160,10 +165,16 @@ impl Form<'_> {
             _ => "Invalid Spline Parameter",
         };
         self.card_label(card, "ShapeContourDiagnostics::title", title, 11.0, pk::ERR, FontKind::SansSemibold);
-        self.card_label(card, "ShapeContourDiagnostics::detail", &error.to_string(), 10.0, pk::TEXT, FontKind::Sans);
-        if let SplineShapeError::SelfIntersecting { first_segment, .. } = error {
+        if let SplineShapeError::SelfIntersecting { first_segment, second_segment } = error {
+            for (row, segment) in [first_segment, second_segment].into_iter().enumerate() {
+                if row == 1 && first_segment == second_segment { break; }
+                let next = (segment + 1) % count;
+                self.card_label(card, &format!("ShapeContourDiagnostics::segment::{row}"), &format!("Segment #{segment} (#{segment}→#{next})"), 10.0, pk::TEXT, FontKind::Sans);
+            }
             self.button(card, "Btn_ShapeSelectSegment", &format!("Select Seg #{first_segment}"), None, true, false);
             self.button(card, "Btn_ShapeUntangle", "Untangle Crossing", None, actions::can_untangle(self.state, app, owner), false);
+        } else {
+            self.card_label(card, "ShapeContourDiagnostics::detail", &error.to_string(), 10.0, pk::TEXT, FontKind::Sans);
         }
         if error == SplineShapeError::InvalidTransform {
             self.button(card, "Btn_ShapeFlatten", "Flatten to 2D XY", None, true, false);
