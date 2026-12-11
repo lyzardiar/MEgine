@@ -9,6 +9,7 @@ pub mod spatial_audio_replay;
 pub mod navigation;
 pub use navigation::*;
 pub mod sprite_parts_2d;
+pub mod sprite_shape_references;
 mod audio;
 pub use audio::{SceneStartupSnapshot, SerializedAudioListener, SerializedAudioSource};
 mod canvas;
