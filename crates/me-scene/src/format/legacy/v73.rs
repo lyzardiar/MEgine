@@ -1,13 +1,46 @@
-//! Frozen MSCENE73 through MSCENE75 layouts from parallel scene writers.
+//! Frozen MSCENE73 through MSCENE76 layouts from parallel scene writers.
 use super::particle_v72::ParticleV72;
 use super::sprite_renderer::{LegacySpriteRenderer, SpriteRendererV74};
 use super::v57::{archived_scene, entity_array_reaches_root};
 use super::v62::decode_scene_layout;
 use crate::format::*;
+use me_render::{CameraFollowBoundsShape, SceneEntityBinding};
+
+#[derive(Archive, RkyvDeserialize)]
+#[cfg_attr(test, derive(Default, rkyv::Serialize))]
+struct CameraFollowV76 {
+    enabled: bool,
+    target: SceneEntityBinding,
+    offset: [f32; 2],
+    dead_zone: [f32; 2],
+    damping: [f32; 2],
+    snap_on_start: bool,
+    on_target_changed: me_base::FollowTransitionMode,
+    teleport_distance: f32,
+    bounds_enabled: bool,
+    bounds_min: [f32; 2],
+    bounds_max: [f32; 2],
+    bounds_shape: CameraFollowBoundsShape,
+    bounds_vertices: Vec<[f32; 2]>,
+}
+
+impl From<CameraFollowV76> for SerializedCameraFollow2D {
+    fn from(follow: CameraFollowV76) -> Self {
+        Self {
+            enabled: follow.enabled, target: follow.target, offset: follow.offset, dead_zone: follow.dead_zone,
+            damping: follow.damping, snap_on_start: follow.snap_on_start, on_target_changed: follow.on_target_changed,
+            teleport_distance: follow.teleport_distance, bounds_enabled: follow.bounds_enabled, bounds_min: follow.bounds_min,
+            bounds_max: follow.bounds_max, bounds_shape: follow.bounds_shape, bounds_vertices: follow.bounds_vertices,
+        }
+    }
+}
 
 macro_rules! sprite_scene {
     ($sprite:ty, [$($shape:tt)*], $entity:ident, $scene:ident $(, $extra:ident: $ty:ty)*) => {
-        archived_scene!(@with_sprite [$sprite] [Collider2D] [ParticleV72] [$($shape)*] $entity, $scene, SerializedUiImage, SerializedAudioListener,
+        sprite_scene!(@camera super::CameraFollowV72, $sprite, [$($shape)*], $entity, $scene $(, $extra: $ty)*);
+    };
+    (@camera $camera_follow:ty, $sprite:ty, [$($shape:tt)*], $entity:ident, $scene:ident $(, $extra:ident: $ty:ty)*) => {
+        archived_scene!(@with_camera [$camera_follow] [$sprite] [Collider2D] [ParticleV72] [$($shape)*] $entity, $scene, SerializedUiImage, SerializedAudioListener,
     row, row.camera_target_texture, row.ui_virtual_list, row.ui_drag_source, row.ui_drop_zone, row.line_renderer_2d, row.sprite_ik_2d,
     camera_target_texture: Option<crate::CameraTargetTexture>,
     ui_drag_source: Option<crate::SerializedUiDragSource>,
@@ -31,6 +64,10 @@ sprite_scene!(LegacySpriteRenderer, [sprite_shape_2d: Option<SerializedSpriteSha
 sprite_scene!(SpriteRendererV74, [sprite_shape_2d: Option<SerializedSpriteShape2D>,], AdaptiveEntityV74, AdaptiveSceneV74);
 sprite_scene!(SpriteRendererV74, [sprite_shape_2d: Option<SerializedSpriteShape2D>,], BuoyancyEntityV75, BuoyancySceneV75, buoyancy_effector_2d: Option<BuoyancyEffector2D>);
 sprite_scene!(SpriteRendererV74, [sprite_shape_2d: Option<SerializedSpriteShape2D>,], NavLinkEntityV75, NavLinkSceneV75, navmesh_link_3d: Option<crate::NavMeshLink3D>);
+sprite_scene!(SpriteRendererV74, [sprite_shape_2d: Option<SerializedSpriteShape2D>,], BuoyancyEntityV76, BuoyancySceneV76,
+    buoyancy_effector_2d: Option<BuoyancyEffector2D>, navmesh_link_3d: Option<crate::NavMeshLink3D>);
+sprite_scene!(@camera CameraFollowV76, SpriteRendererV74, [sprite_shape_2d: Option<SerializedSpriteShape2D>,], CameraEntityV76, CameraSceneV76,
+    navmesh_link_3d: Option<crate::NavMeshLink3D>);
 
 pub(in crate::format) fn decode_bin_v73(payload: &[u8]) -> Result<SceneAsset, SceneFormatError> {
     decode_scene_layout!(payload, 73, ArchivedSceneV73, SceneV73, navmesh_surface_3d, nav_agent_3d, ui_event_trigger,
@@ -54,6 +91,14 @@ pub(in crate::format) fn decode_bin_v75(payload: &[u8]) -> Result<SceneAsset, Sc
     decode_scene_layout!(payload, 75, ArchivedNavLinkSceneV75, NavLinkSceneV75, navmesh_surface_3d, nav_agent_3d, ui_event_trigger,
         surface_effector_2d, ui_raw_image, constant_force_2d, relative_joint_2d, sprite_shape_2d, navmesh_link_3d);
     Err(SceneFormatError::Binary("unrecognized MSCENE75 entity layout".into()))
+}
+
+pub(in crate::format) fn decode_bin_v76(payload: &[u8]) -> Result<SceneAsset, SceneFormatError> {
+    decode_scene_layout!(payload, 76, ArchivedBuoyancySceneV76, BuoyancySceneV76, navmesh_surface_3d, nav_agent_3d, ui_event_trigger,
+        surface_effector_2d, ui_raw_image, constant_force_2d, relative_joint_2d, sprite_shape_2d, buoyancy_effector_2d, navmesh_link_3d);
+    decode_scene_layout!(payload, 76, ArchivedCameraSceneV76, CameraSceneV76, navmesh_surface_3d, nav_agent_3d, ui_event_trigger,
+        surface_effector_2d, ui_raw_image, constant_force_2d, relative_joint_2d, sprite_shape_2d, navmesh_link_3d);
+    Err(SceneFormatError::Binary("unrecognized MSCENE76 entity layout".into()))
 }
 
 #[test]
@@ -145,5 +190,64 @@ fn buoyancy_effector_archive_tests_migrate_both_v75_layouts() {
         assert_eq!(scene.entities[0].stable_id, stable_id);
         assert_eq!(scene.entities[0].buoyancy_effector_2d, buoyancy);
         assert_eq!(scene.entities[0].navmesh_link_3d, link);
+    }
+}
+
+#[test]
+fn camera_follow_v75_preserves_rectangle_and_navigation_link() {
+    let sprite = SpriteRenderer { sprite_path: "Sprites/Panel.png".into(), sprite_slice_id: 9,
+        draw_mode: me_base::SpriteDrawMode::Tiled, tile_mode: me_base::SpriteTileMode::Adaptive, adaptive_threshold: 0.75, ..Default::default() };
+    let link = crate::NavMeshLink3D { cost_multiplier: 2.0, ..Default::default() };
+    let old = NavLinkSceneV75 { schema_version: 75, entities: vec![NavLinkEntityV75 {
+        stable_id: 1, sprite: Some(sprite.clone().into()), navmesh_link_3d: Some(link), camera_follow_2d: Some(super::CameraFollowV72 {
+            enabled: true, bounds_enabled: true, bounds_min: [-8.0, -1.0], bounds_max: [12.0, 3.0], ..Default::default()
+        }), ..Default::default()
+    }], ..Default::default() };
+    let mut bytes = b"MSCENE75".to_vec();
+    bytes.extend_from_slice(&rkyv::to_bytes::<rkyv::rancor::Error>(&old).unwrap());
+    let scene = decode_scene_bin(&bytes).unwrap();
+    let row = &scene.entities[0];
+    assert_eq!(row.sprite.as_ref(), Some(&sprite));
+    assert_eq!(row.navmesh_link_3d, Some(link));
+    let follow = row.camera_follow_2d.as_ref().unwrap();
+    assert!(follow.bounds_enabled && follow.bounds_vertices.is_empty());
+    assert_eq!(follow.bounds_shape, CameraFollowBoundsShape::Rectangle);
+    assert_eq!((follow.bounds_min, follow.bounds_max), ([-8.0, -1.0], [12.0, 3.0]));
+    let resaved = encode_scene_bin(&scene).unwrap();
+    assert!(resaved.starts_with(super::super::binary::SCENE_BIN_MAGIC));
+    assert_eq!(decode_scene_bin(&resaved).unwrap(), scene);
+}
+
+#[test]
+fn buoyancy_effector_archive_tests_migrate_both_v76_layouts() {
+    let buoyancy = BuoyancyEffector2D { density: 2.0, ..Default::default() };
+    let link = crate::NavMeshLink3D { cost_multiplier: 2.0, ..Default::default() };
+    let vertices = vec![[0.0, 0.0], [0.0, 4.0], [4.0, 0.0]];
+    let old = BuoyancySceneV76 { schema_version: 76, entities: vec![BuoyancyEntityV76 {
+        stable_id: 1, buoyancy_effector_2d: Some(buoyancy), navmesh_link_3d: Some(link),
+        camera_follow_2d: Some(super::CameraFollowV72 { bounds_enabled: true, bounds_min: [-8.0, -1.0], bounds_max: [12.0, 3.0], ..Default::default() }),
+        ..Default::default()
+    }], ..Default::default() };
+    let camera = CameraSceneV76 { schema_version: 76, entities: vec![CameraEntityV76 {
+        stable_id: 2, navmesh_link_3d: Some(link), camera_follow_2d: Some(CameraFollowV76 { bounds_enabled: true,
+            bounds_shape: CameraFollowBoundsShape::ConvexPolygon, bounds_vertices: vertices.clone(), ..Default::default() }),
+        ..Default::default()
+    }], ..Default::default() };
+    for (payload, stable_id, buoyancy, shape, vertices) in [
+        (rkyv::to_bytes::<rkyv::rancor::Error>(&old).unwrap(), 1, Some(buoyancy), CameraFollowBoundsShape::Rectangle, Vec::new()),
+        (rkyv::to_bytes::<rkyv::rancor::Error>(&camera).unwrap(), 2, None, CameraFollowBoundsShape::ConvexPolygon, vertices),
+    ] {
+        let mut bytes = b"MSCENE76".to_vec();
+        bytes.extend_from_slice(&payload);
+        let scene = decode_scene_bin(&bytes).unwrap();
+        let row = &scene.entities[0];
+        assert_eq!(scene.schema_version, SCENE_SCHEMA_VERSION);
+        assert_eq!(row.stable_id, stable_id);
+        assert_eq!(row.buoyancy_effector_2d, buoyancy);
+        assert_eq!(row.navmesh_link_3d, Some(link));
+        let follow = row.camera_follow_2d.as_ref().unwrap();
+        assert!(follow.bounds_enabled);
+        assert_eq!(follow.bounds_shape, shape);
+        assert_eq!(follow.bounds_vertices, vertices);
     }
 }

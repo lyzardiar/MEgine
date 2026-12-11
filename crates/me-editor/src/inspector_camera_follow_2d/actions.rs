@@ -40,7 +40,7 @@ fn mount(state: &mut EditorState, app: &mut App) {
     let entity = entity.unwrap();
     if commit(state, app, "Add Camera Follow 2D", SceneOp::AddCameraFollow2D { entity_bits: entity.to_bits(), follow: CameraFollow2D::default() }) {
         state.camera_follow.folded.remove(FOLD);
-        state.camera_follow.reveal.set(Some(FOLD));
+        state.camera_follow.reveal.set(Some(FOLD.into()));
     }
 }
 
@@ -81,7 +81,7 @@ pub(crate) fn write(state: &mut EditorState, app: &mut App, entity: Entity, valu
 }
 
 pub(crate) fn bind(state: &mut EditorState, app: &mut App, camera: Entity, target: Option<Entity>) -> bool {
-    let Some(mut value) = app.world.get::<CameraFollow2D>(camera).copied() else { return false; };
+    let Some(mut value) = app.world.get::<CameraFollow2D>(camera).cloned() else { return false; };
     value.target = match target {
         Some(entity) if me_scene::is_camera_follow_target_allowed(&app.world, camera, entity) =>
             RuntimeEntityBinding::Entity { entity, stable_id: me_scene::scene_record_id(&app.world, entity).unwrap_or(entity.to_bits()) },
@@ -111,9 +111,13 @@ pub(crate) fn command(id: &str, state: &mut EditorState, app: &mut App) -> bool 
     if id == CREATE { create(state, app); state.close_menus(); return true; }
     if id == ADD { mount(state, app); state.close_menus(); return true; }
     let Some(camera) = state.inspected_entity() else { return false; };
-    let Some(mut value) = app.world.get::<CameraFollow2D>(camera).copied() else { return false; };
+    let Some(mut value) = app.world.get::<CameraFollow2D>(camera).cloned() else { return false; };
     if let Some(fold) = [FOLD, BOUNDS, TRANSITIONS].into_iter().find(|&fold| fold == id) {
-        if !state.camera_follow.folded.remove(fold) { state.camera_follow.folded.insert(fold); }
+        if !state.camera_follow.folded.remove(fold) {
+            super::polygon::finish_field(state);
+            state.camera_follow.folded.insert(fold);
+            state.camera_follow.polygon_shape_menu = false;
+        }
         return true;
     }
     if matches!(id, "CamFollow2DPinGizmoBtn" | "CamFollow2DCtx_Pin") {
@@ -130,12 +134,13 @@ pub(crate) fn command(id: &str, state: &mut EditorState, app: &mut App) -> bool 
         if let Target::Live(target, _, _, _) = geometry::target(app, camera, value.target) { locate(state, app, target); }
         return true;
     }
+    if super::polygon::command(id, state, app, camera, &value) { return true; }
     let bits = camera.to_bits();
     if state.locked_entities.contains(&bits) { return id.starts_with("CamFollow"); }
     if let Some(field) = FIELDS.into_iter().find(|&field| field == id) {
         if state.numeric_field.as_deref() != Some(field) || state.focused_input != FocusedInput::InspectorCanvas {
             state.numeric_field = Some(field.into());
-            state.numeric_draft = number(value, field).unwrap().to_string();
+            state.numeric_draft = number(&value, field).unwrap().to_string();
             state.focused_input = FocusedInput::InspectorCanvas;
             state.camera_follow.invalid_draft = false;
             state.canvas_replace_draft = true;
@@ -151,13 +156,13 @@ pub(crate) fn command(id: &str, state: &mut EditorState, app: &mut App) -> bool 
         }
         "CamFollow2DAlignNowBtn" | "CamFollow2DCtx_AlignNow" => {
             state.close_menus();
-            if !state.is_playing && let Some(local) = geometry::align(app, camera, value) {
+            if !state.is_playing && let Some(local) = geometry::align(app, camera, &value) {
                 commit(state, app, "Align Camera to Target", SceneOp::SetTransform { entity_bits: bits, translation: local.translation, rotation: local.rotation, scale: local.scale });
             }
         }
         "CamFollow2DCtx_Remove" => {
             state.close_menus();
-            if !state.is_playing { commit(state, app, "Remove Camera Follow 2D", SceneOp::RemoveCameraFollow2D { entity_bits: bits }); }
+            if !state.is_playing && commit(state, app, "Remove Camera Follow 2D", SceneOp::RemoveCameraFollow2D { entity_bits: bits }) { super::polygon::discard(state, true); }
         }
         _ => {
             let label = match id {
@@ -166,8 +171,8 @@ pub(crate) fn command(id: &str, state: &mut EditorState, app: &mut App) -> bool 
                 "CamFollow2DModeSmooth" => { value.on_target_changed = FollowTransitionMode::Smooth; "Edit Camera Follow 2D" }
                 "CamFollow2DModeSnap" => { value.on_target_changed = FollowTransitionMode::Snap; "Edit Camera Follow 2D" }
                 "CamFollow2DBoundsEnabled" => { value.bounds_enabled = !value.bounds_enabled; "Edit Camera Follow 2D" }
-                "CamFollow2DCtx_Reset" if !state.is_playing => { state.close_menus(); value = CameraFollow2D::default(); "Reset Camera Follow 2D" }
-                "CamFollow2DNormalizeBoundsBtn" => { [value.bounds_min, value.bounds_max] = geometry::bounds(value).map(|v| v.to_array()); "Normalize Camera Follow 2D Bounds" }
+                "CamFollow2DCtx_Reset" if !state.is_playing => { state.close_menus(); super::polygon::discard(state, true); value = CameraFollow2D::default(); "Reset Camera Follow 2D" }
+                "CamFollow2DNormalizeBoundsBtn" => { [value.bounds_min, value.bounds_max] = geometry::bounds(&value).map(|v| v.to_array()); "Normalize Camera Follow 2D Bounds" }
                 "CamFollow2DSetViewBoundsBtn" => {
                     let Some(view) = geometry::framing(app, camera) else { return true; };
                     value.bounds_min = (view.center - view.half).to_array();
@@ -183,28 +188,37 @@ pub(crate) fn command(id: &str, state: &mut EditorState, app: &mut App) -> bool 
     true
 }
 
-fn number_slot<'a>(value: &'a mut CameraFollow2D, id: &str) -> Option<&'a mut f32> {
-    let index = FIELDS.iter().position(|&field| field == id)?;
-    Some(match index {
+fn number_index(id: &str) -> Option<usize> {
+    FIELDS.iter().position(|&field| field == id)
+}
+
+fn number_slot(value: &mut CameraFollow2D, index: usize) -> &mut f32 {
+    match index {
         0..=1 => &mut value.offset[index], 2..=3 => &mut value.dead_zone[index - 2], 4..=5 => &mut value.damping[index - 4],
         6 => &mut value.teleport_distance, 7..=8 => &mut value.bounds_min[index - 7], _ => &mut value.bounds_max[index - 9],
+    }
+}
+
+pub(super) fn number(value: &CameraFollow2D, id: &str) -> Option<f32> {
+    Some(match number_index(id)? {
+        i @ 0..=1 => value.offset[i], i @ 2..=3 => value.dead_zone[i - 2], i @ 4..=5 => value.damping[i - 4],
+        6 => value.teleport_distance, i @ 7..=8 => value.bounds_min[i - 7], i => value.bounds_max[i - 9],
     })
 }
 
-pub(super) fn number(mut value: CameraFollow2D, id: &str) -> Option<f32> { number_slot(&mut value, id).map(|v| *v) }
-
 pub(super) fn edit_number(mut value: CameraFollow2D, id: &str, input: f32) -> Option<CameraFollow2D> {
     if !input.is_finite() { return None; }
-    *number_slot(&mut value, id)? = if nonnegative(id) { input.max(0.0) } else { input };
+    *number_slot(&mut value, number_index(id)?) = if nonnegative(id) { input.max(0.0) } else { input };
     Some(value)
 }
 
 fn nonnegative(id: &str) -> bool { FIELDS[2..=6].contains(&id) }
 
 pub(crate) fn finish_field(state: &mut EditorState, app: &mut App) -> Option<bool> {
+    if super::polygon::finish_field(state) { return Some(true); }
     let id = state.numeric_field.clone().filter(|id| FIELDS.contains(&id.as_str()))?;
     let Some(camera) = state.inspected_entity() else { state.focused_input = FocusedInput::None; state.numeric_field = None; return Some(true); };
-    let Some(value) = app.world.get::<CameraFollow2D>(camera).copied() else { state.focused_input = FocusedInput::None; state.numeric_field = None; return Some(true); };
+    let Some(value) = app.world.get::<CameraFollow2D>(camera).cloned() else { state.focused_input = FocusedInput::None; state.numeric_field = None; return Some(true); };
     let input = match state.numeric_draft.trim().parse::<f32>() {
         Ok(input) if input.is_finite() => input,
         _ => { state.camera_follow.invalid_draft = true; return Some(false); }

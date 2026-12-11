@@ -4,7 +4,7 @@ use me_asset::{AssetMeta, ImporterKind};
 use me_base::AssetGuid;
 use me_ecs::SceneRecordId;
 use me_project::StagingDir;
-use me_scene::{NavMeshLink3D, NavMeshSurface3D, PrefabAsset, PrefabSourceRef, SceneAsset, SceneStatic, SerializedPrefabLink,
+use me_scene::{NavMeshLink3D, NavMeshSurface3D, PrefabAsset, PrefabSourceRef, SCENE_SCHEMA_VERSION, SceneAsset, SceneStatic, SerializedPrefabLink,
     bake_scene_navmesh_3d, load_scene_bin, save_scene_bin, save_scene_ron};
 use std::{fs, path::{Path, PathBuf}};
 
@@ -108,7 +108,7 @@ fn navmesh_link_cook_round_trip() {
         assert!(fs::read_to_string(manifest).unwrap().contains("navmesh_payload"));
         f.assert_payload(&output);
         assert!(fs::read(output.join(MOVED)).unwrap().starts_with(b"MENAVM01"));
-        assert!(fs::read(output.join(SCENE)).unwrap().starts_with(b"MSCENE76"));
+        assert!(fs::read(output.join(SCENE)).unwrap().starts_with(format!("MSCENE{SCENE_SCHEMA_VERSION:02}").as_bytes()));
         let scene = load_scene_bin(&output.join(SCENE)).unwrap();
         let record = scene.entities.iter().find(|row| row.stable_id == 20).unwrap();
         assert_eq!(record.navmesh_link_3d, Some(link));

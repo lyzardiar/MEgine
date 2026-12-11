@@ -60,7 +60,7 @@ impl From<FollowV24> for SerializedCameraFollow2D {
             enabled: follow.enabled, target, offset: follow.offset, dead_zone: follow.dead_zone,
             damping: follow.damping, snap_on_start: follow.snap_on_start, on_target_changed,
             teleport_distance: follow.teleport_distance, bounds_enabled: follow.bounds_enabled,
-            bounds_min: follow.bounds_min, bounds_max: follow.bounds_max,
+            bounds_min: follow.bounds_min, bounds_max: follow.bounds_max, ..Default::default()
         }
     }
 }

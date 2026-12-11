@@ -10,7 +10,7 @@ impl AudioMixerPack {
     pub(crate) fn preflight(project: &Path) -> Result<Self, WebBuildError> {
         read_mixer_ron(project).map(Self).map_err(|error| WebBuildError::new(
             3, "AudioMixerPreflightFailed", format!("{PROJECT_AUDIO_MIXER_REL_PATH}: {error}"),
-            "Check the project mixer RON, routing graph, low-pass, reverb and echo settings, and schema version.",
+            "Check the project mixer RON, routing graph, low-pass, reverb, echo settings, compressor settings, and schema version.",
         ))
     }
 

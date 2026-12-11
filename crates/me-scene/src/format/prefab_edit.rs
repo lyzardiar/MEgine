@@ -102,7 +102,7 @@ pub(crate) fn apply_record_patch(
     component!(nav_agent_3d);
     if before.nav_agent_3d.is_some() && after.nav_agent_3d.is_none() { owner.remove::<crate::NavAgentRuntime3D>(); }
     if before.camera_follow_2d != after.camera_follow_2d {
-        put(&mut owner, after.camera_follow_2d.map(|follow| camera_follow::resolve(follow, stable, |id| id)));
+        put(&mut owner, after.camera_follow_2d.clone().map(|follow| camera_follow::resolve(follow, stable, |id| id)));
     }
     if before.virtual_camera_2d != after.virtual_camera_2d { put(&mut owner, after.virtual_camera_2d); }
     if before.virtual_camera_rig_2d != after.virtual_camera_rig_2d {

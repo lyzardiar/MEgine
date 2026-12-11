@@ -135,6 +135,9 @@ pub(crate) fn capture(app: &mut App, project: &Path, scene: Option<&Path>, legac
         Some(scene)
     } else { None };
     let (mut canvas, mut presentation) = setup(app, script_entry.clone())?;
+    if let (Some(plan), Some(report)) = (&options.camera_polygon_replay, &options.camera_follow_report) {
+        return camera_follow_report::replay_polygon(app, &mut canvas, &mut presentation, &gpu, plan, report);
+    }
     if let Some((probe, script)) = softness_probe {
         let scene = scene.ok_or("RectMaskSoftnessProbe requires a scene")?;
         return rect_mask_softness::replay(app, &mut canvas, &mut presentation, &gpu, probe, script, scene, options);

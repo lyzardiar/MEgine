@@ -151,7 +151,7 @@ fn frame_debug_lod_ld01_same_frame_target_isolation() {
     let screen_camera = Camera3D { projection: CameraProjection::Orthographic, orthographic_size: 2.0, ..Default::default() };
     let screen_pose = WorldTransform { matrix: Mat4::from_translation(Vec3::Z * 3.0).to_cols_array() };
     let candidate = crate::ScreenCameraCandidate2D { entity: screen_entity, stable_id: Some(2001), hierarchy_order: 0, hierarchy_active: true,
-        target: crate::ScreenCameraTarget2D::Screen, camera: Some(&screen_camera), transform: Some(&screen_pose), follow: None, stack: None };
+        target: crate::ScreenCameraTarget2D::Screen, camera: Some(&screen_camera), transform: Some(&screen_pose), follow: None, held_polygon_center: None, stack: None };
     let plan = f.renderer.plan_camera_stack_2d(&game, &[candidate], SIZE, false);
     assert_eq!(plan.mode(), CameraStackMode2D::Single);
     let input = CameraStackDrawInput2D { scene: &game, plan: &plan, entity_layers: &HashMap::new(), canvas: CameraStackCanvas2D::default() };

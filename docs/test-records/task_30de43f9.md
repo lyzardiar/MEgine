@@ -1,13 +1,13 @@
 # task_30de43f9 2D 浮力效应器
 
-规格基线 `4ba8857`。实现依据 [固定步、归档与 Cook](../designs/buoyancy-effector-2d.md) 和 [Inspector 与液面辅助线](../designs/buoyancy-effector-2d-ue.md)。`85ec074` 解决 54 个合入预检冲突，`0b7ae64` 将 `rewrite/v2` 更新至 `84ec4b3`。随后合入 `6d5ad33`、`5a6fba1`、`00df1a5` 和 `201f62f`。合入保留自适应平铺的新增回放断言，由 `controls_ctx::finish_text_focus_on_press` 处理自适应平铺、浮力和 Animator 的点击焦点。3D 导航链接已接入同一场景归档。
+规格基线 `4ba8857`。实现依据 [固定步、归档与 Cook](../designs/buoyancy-effector-2d.md) 和 [Inspector 与液面辅助线](../designs/buoyancy-effector-2d-ue.md)。`85ec074` 解决 54 个合入预检冲突，`0b7ae64` 将 `rewrite/v2` 更新至 `84ec4b3`。随后合入 `6d5ad33`、`5a6fba1`、`00df1a5`、`201f62f` 和 `4dbf631`。合入保留自适应平铺的新增回放断言，由 `controls_ctx::finish_text_focus_on_press` 处理自适应平铺、浮力和 Animator 的点击焦点。3D 导航链接及相机多边形约束已接入同一场景归档。
 
 ## 变更范围
 
 | 范围 | 路径与行为 |
 | --- | --- |
 | 共享固定步 | `crates/me-physics/src/buoyancy_effector2d.rs`、`world2d/buoyancy_effector*`、`world2d/step.rs`。按液体半平面求圆和旋转盒的浸没面积与形心，按刚体聚合浮力、力矩与阻尼。诊断按固定步采样。 |
-| 归档与 Cook | `crates/me-scene/src/format*`、`canvas_transaction.rs`、`prefab_diff*`。`d4bf6bb` 写入 schema 74／`MSCENE74`。自适应平铺合入后写入 schema 75／`MSCENE75`。3D 导航链接分支独立使用了 schema 75，合入后写入 schema 76／`MSCENE76`，同实体可保存自适应 Sprite Renderer、Sprite Shape、浮力和导航链接。`legacy/v73.rs` 分别读取 `MSCENE73`、`MSCENE74`、`MSCENE75` 的两种历史布局，`legacy/v72.rs` 保留 `MSCENE72` 读入。归档保留组件存在性、作者字段和 Prefab 覆盖。`crates/me-cli/tests/buoyancy_effector_cook.rs` 走生产 Cook。 |
+| 归档与 Cook | `crates/me-scene/src/format*`、`canvas_transaction.rs`、`prefab_diff*`。`d4bf6bb` 写入 `MSCENE74`。自适应平铺合入后写入 `MSCENE75`，3D 导航链接合入后写入 `MSCENE76`。相机多边形约束分支也使用 `MSCENE76`，所以集成版写入 schema 77／`MSCENE77`，同实体可保存自适应 Sprite Renderer、Sprite Shape、浮力、导航链接和相机约束。`legacy/v73.rs` 读取 `MSCENE73` 至 `MSCENE76` 各两种布局，`legacy/v72.rs` 保留 `MSCENE72` 读入。归档保留组件存在性、作者字段和 Prefab 覆盖。`crates/me-cli/tests/buoyancy_effector_cook.rs` 走生产 Cook。 |
 | Inspector 与 Scene | `crates/me-editor/src/physics_2d*`、`controls.rs`、`keyboard.rs`、`scene_document.rs`、`scene_ops.rs`、`scene_2d_gizmo_input.rs`、`inspector_prefab_fields.rs`、`viewport_tabs.rs`。支持添加、键盘、诊断、撤销重做。Scene 单独绘制水平液面与液体侧刻线。 |
 | 双端验证入口 | `crates/me-editor/src/headless_buoyancy_effector_2d.rs`、`crates/me-player/src/buoyancy_effector_2d_replay.rs`、`crates/me-scene/src/buoyancy_effector_2d_probe.rs` 和 `assets/physics-2d-buoyancy/`。按稳定 ID 查找夹具并报告首步与作者行为。 |
 
@@ -32,8 +32,12 @@
 | `cargo test --locked -q -p me-scene --lib buoyancy_effector_archive_tests` | 候选 `d4bf6bb` 复验 `BE2-07`、`MSCENE74` 写入和两种 `MSCENE73` 读入 | 退出 `0`，6 项通过、0 项失败、469 项过滤。验证同一实体同时保存 Sprite Shape 和浮力，分别读入两种历史布局，并覆盖 `MSCENE72`、RON、字段规范化、事务和 Prefab。日志为 `tmp/docs-artifacts/task_30de43f9/scene-archive.log`。 |
 | `cargo test --locked -q -p me-scene --lib buoyancy_effector_archive_tests` | 自适应平铺合入后首次归档复验 | 退出 `101`。旧 `v42` RON 测试夹具缺少 `LegacySpriteRenderer` 的 Serde 读入实现（`E0277`）。补充测试专用实现，复用当前 Sprite Renderer RON 字段默认值并转换到旧结构。失败日志为 `tmp/docs-artifacts/task_30de43f9/scene-archive-merged.log`。 |
 | `cargo test --locked -q -p me-scene --lib buoyancy_effector_archive_tests` | 候选 `30b11e0` 的默认测试配置 | 退出 `101`，用例未启动。共享缓存使用的 `me-physics`、`me-anim` 和 `me-script` 依赖产物缺少源码中已有的浮力、覆盖层及脚本命令接口。失败日志为 `tmp/docs-artifacts/task_30de43f9/scene-archive-final.log`。 |
+| `cargo test --locked -q -p me-scene --lib --message-format=short --config profile.test.package.me-physics.debug=1 --config profile.test.package.me-anim.debug=1 --config profile.test.package.me-script.debug=1 buoyancy_effector_archive_tests` | 候选 `8a57f29` 在共享缓存局部重编译后复验 | 退出 `0`，9 项通过、0 项失败、495 项过滤。覆盖 `MSCENE76` 同实体往返，`MSCENE73` 至 `MSCENE75` 各两种布局，以及旧档、RON、事务和 Prefab。日志为 `tmp/docs-artifacts/task_30de43f9/scene-archive-rechecked.log`，SHA-256 为 `766578A15C3CFD27FC164E92F4502B61A408A7F657A96EF07EE3842396A4DC3A`。 |
 | `git merge -X ignore-cr-at-eol rewrite/v2` 和提交门禁 | 合入基线 `00df1a5`，生成 `30b11e0` | 合入命令退出 `1`，定位到 `controls.rs` 的点击焦点冲突。解决后提交退出 `0`，架构检查覆盖 26 个包，资产错误 0。日志为 `tmp/docs-artifacts/task_30de43f9/merge-adaptive-verifiers-commit.log`。 |
 | `git merge-tree --write-tree -Xignore-cr-at-eol HEAD rewrite/v2` | 候选 `30b11e0` 与基线 `00df1a5` 的合入预检 | 退出 `0`，冲突 0。 |
+| `git merge -X ignore-cr-at-eol rewrite/v2` 和提交门禁 | 合入 3D 导航链接基线 `201f62f`，生成 `8a57f29` | 合入命令退出 `1`，解决 56 处场景格式冲突后提交退出 `0`。架构检查覆盖 26 个包，资产错误 0。日志为 `tmp/docs-artifacts/task_30de43f9/merge-navigation-commit.log`。 |
+| `git show <提交>:crates/me-scene/src/format.rs` 与冻结布局字段顺序核对 | 两种 `MSCENE73`、两种 `MSCENE74`、两种 `MSCENE75` | 退出 `0`。6 种布局的实体字段顺序与写入源一致，分别为 92、92、93、92、93、93 项。6 个场景字段及 33 个粒子字段顺序均一致。日志为 `tmp/docs-artifacts/task_30de43f9/archive-layout-field-order.log`。 |
+| `git merge-tree --write-tree --name-only -Xignore-cr-at-eol HEAD rewrite/v2` | 候选 `8a57f29` 与基线 `91a47d2` 的合入预检 | 退出 `0`，冲突 0。 |
 
 真实 `MSCENE72` 夹具由 `d71eb17` 的生产 Cook 生成。`crates/me-scene/src/format/fixtures/buoyancy_effector_v72.mscene.bin` 的 SHA-256 为 `78192C532B875CF2158AE413C81B73940D7E88448CEAB5AE3720B0BAE709B0E5`。
 

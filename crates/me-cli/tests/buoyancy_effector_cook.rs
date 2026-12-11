@@ -90,7 +90,7 @@ fn production_cook_preserves_buoyancy_presence_and_prefab_overrides() {
     assert_eq!(fs::read(project.join("assets/scenes/Legacy.mscene.ron")).unwrap(), original_legacy);
     for (name, _, _, canonical, expected_velocity) in cases {
         let archive = package.join(format!("assets/scenes/{name}.mscene.bin"));
-        assert!(fs::read(&archive).unwrap().starts_with(b"MSCENE76"));
+        assert!(fs::read(&archive).unwrap().starts_with(format!("MSCENE{SCENE_SCHEMA_VERSION:02}").as_bytes()));
         let cooked = load_scene_bin(&archive).unwrap();
         let liquid = cooked.entities.iter().find(|row| row.stable_id == LIQUID_ID).unwrap();
         assert_eq!(liquid.buoyancy_effector_2d, canonical, "{name}");
