@@ -39,6 +39,7 @@ impl Replay {
         let guid = crate::canvas_preview::asset_meta(&graph).unwrap().guid;
         let mut app = App::new();
         app.world.init_resource::<TransactionLog>();
+        app.world.init_resource::<me_ui_bridge::CanvasRuntime>();
         let sprite = app.world.spawn(SceneName("Sprite target".into())).id();
         let canvas = app.world.spawn(SceneName("Canvas target".into())).id();
         let mut player = AnimationPlayer2D::default();
