@@ -1,4 +1,4 @@
-//! Frozen MSCENE72 layout for the rectangle-only camera follow component.
+//! Frozen MSCENE72 layout with rectangle-only camera follow, particle Prewarm, and Relative Joint 2D.
 
 use super::v57::{archived_scene, entity_array_reaches_root};
 use super::v62::decode_scene_layout;
@@ -48,4 +48,18 @@ fn camera_follow_v72_frozen_rectangle() {
     assert_eq!((follow.bounds_min, follow.bounds_max), ([-8.0, -1.0], [12.0, 3.0]));
     let resaved = encode_scene_bin(&decoded).unwrap();
     assert_eq!(decode_scene_bin(&resaved).unwrap(), decoded);
+}
+
+#[cfg(test)]
+pub(in crate::format) fn encode_sprite_shape_legacy_fixture(scene: SceneAsset) -> Vec<u8> {
+    let entities = scene.entities.into_iter().map(|row| EntityV72 {
+        stable_id: row.stable_id, name: row.name, tag: row.tag, active: row.active, parent_id: row.parent_id, sibling_index: row.sibling_index,
+        translation: row.translation, rotation: row.rotation, scale: row.scale, particle_system_2d: row.particle_system_2d,
+        relative_joint_2d: row.relative_joint_2d, constant_force_2d: row.constant_force_2d, ..Default::default()
+    }).collect();
+    let old = SceneV72 { schema_version: 72, name: scene.name, physics_2d: scene.physics_2d, physics_3d: scene.physics_3d,
+        audio_startup_snapshot: scene.audio_startup_snapshot, entities };
+    let mut bytes = b"MSCENE72".to_vec();
+    bytes.extend_from_slice(&rkyv::to_bytes::<rkyv::rancor::Error>(&old).unwrap());
+    bytes
 }

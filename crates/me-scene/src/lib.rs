@@ -9,6 +9,7 @@ pub mod spatial_audio_replay;
 pub mod navigation;
 pub use navigation::*;
 pub mod sprite_parts_2d;
+pub mod sprite_shape_references;
 mod audio;
 pub use audio::{SceneStartupSnapshot, SerializedAudioListener, SerializedAudioSource};
 mod canvas;
@@ -147,6 +148,7 @@ impl Plugin for ScenePlugin {
         app.world.register_component::<me_render::CameraFollow2D>();
         app.world.register_component::<me_render::TrailRenderer2D>();
         app.world.register_component::<me_render::LineRenderer2D>();
+        app.world.register_component::<me_render::SpriteShape2D>();
         app.world.register_component::<me_render::SortingGroup>();
         use me_render::trail_2d::{TrailRenderer2D, TrailRuntime2D, prune_trail_history, sample_trails_fixed};
         app.add_systems(Stage::FixedUpdate, (me_ecs::propagate_transforms_system.run_if(any_with_component::<TrailRenderer2D>), sample_trails_fixed)

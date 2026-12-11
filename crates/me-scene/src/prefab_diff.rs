@@ -456,3 +456,5 @@ pub fn copy_prefab_field(instance: &mut EntityRecord, source: &EntityRecord, sou
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod sprite_shape_tests;

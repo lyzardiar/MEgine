@@ -133,7 +133,9 @@ impl SceneOutline {
             *names.entry(entity_name(world, member)).or_insert(0) += 1;
         }
         for (member, status) in members {
-            if let CompositeMemberStatus2D::Fallback { .. } = status { model.suppressed.insert(member); }
+            // A selected Sensor keeps its normal Scene outline and directional gizmo.
+            let selected_sensor = member == selected && world.get::<Collider2D>(member).is_some_and(|collider| collider.is_sensor);
+            if !selected_sensor && matches!(status, CompositeMemberStatus2D::Fallback { .. }) { model.suppressed.insert(member); }
             if hidden(state, member) { continue; }
             let label = || display_name(world, member, names[entity_name(world, member)] > 1);
             match status {
@@ -141,7 +143,7 @@ impl SceneOutline {
                     if let Some(collider) = frame.independent_collider_2d(member) {
                         let note = issue_text(issue);
                         if !model.notes.contains(&note) { model.notes.push(note); }
-                        model.add_source(Kind::Fallback, collider, label());
+                        if !selected_sensor { model.add_source(Kind::Fallback, collider, label()); }
                     } else {
                         model.notes.push(format!("{} · {}", label(), issue_text(issue)));
                     }

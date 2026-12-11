@@ -83,6 +83,7 @@ impl EditorInputController {
     }
 
     pub(crate) fn handle_window_focus_lost(&mut self, state: &mut EditorState, app: &mut App) {
+        crate::physics_2d::area_force::cancel_number_drag(state);
         crate::scene_ik2d_overlay::finish(state, app, false);
         state.ik2d_hover = None;
         self.cancel_ik_inspector(state, app);

@@ -18,6 +18,8 @@ mod particle_3d;
 mod nav_3d;
 #[path = "trail_2d_transaction.rs"]
 mod trail_2d_transaction;
+#[path = "sprite_shape_transaction.rs"]
+mod sprite_shape_transaction;
 pub use trail_2d_transaction::TrailEdit;
 #[path = "physics_3d_transaction.rs"]
 mod physics_3d_transaction;
@@ -96,6 +98,14 @@ use std::collections::HashMap;
 
 #[derive(Debug, thiserror::Error)]
 pub enum TxError {
+    #[error("invalid Sprite Shape 2D: {0}")]
+    InvalidSpriteShape2D(#[source] me_base::spline_shape_2d::SplineShapeError),
+    #[error("entity {0} already has a Sprite Shape 2D")]
+    SpriteShapeAlreadyAttached(u64),
+    #[error("entity {0} has no Sprite Shape 2D")]
+    MissingSpriteShape2D(u64),
+    #[error("entity {0} has a UI RectTransform and uses Canvas")]
+    SpriteShapeOnRectTransform(u64),
     #[error("Invalid Raw Image: {0}")]
     InvalidRawImage(&'static str),
     #[error("entity {0} does not exist or was despawned")]
@@ -227,6 +237,11 @@ pub enum SceneOp {
     SetNavAgent3D { entity_bits: u64, agent: Option<crate::NavAgent3D> },
     #[serde(skip)]
     EditTrail2D { entity_bits: u64, edit: TrailEdit },
+    #[serde(skip)]
+    SpawnSpriteShape2D { local: LocalTransform, sibling_index: u32 },
+    AddSpriteShape2D { entity_bits: u64 },
+    UpdateSpriteShape2D { entity_bits: u64, shape: Box<me_render::SpriteShape2D> },
+    RemoveSpriteShape2D { entity_bits: u64 },
     #[serde(skip)]
     SetLineRenderer2D { entity_bits: u64, value: Option<Box<me_render::LineRenderer2D>> },
     #[serde(skip)]
@@ -383,6 +398,7 @@ enum InverseOp {
     RestoreNavMeshSurface3D(Entity, Option<crate::NavMeshSurface3D>),
     RestoreNavAgent3D(Entity, Option<crate::NavAgent3D>),
     RestoreTrail(Entity, Option<Box<me_render::TrailRenderer2D>>),
+    RestoreSpriteShape2D(Entity, Option<Box<me_render::SpriteShape2D>>),
     RestoreLineRenderer2D(Entity, Option<Box<me_render::LineRenderer2D>>),
     RestoreCanvasComponent(Entity, Box<CanvasComponentEdit>, canvas_transaction::AddedDependency),
     RestoreControlBinding(Entity, CanvasBindingSlot, RuntimeCanvasEntityBinding),
@@ -468,22 +484,14 @@ impl TransactionLog {
     }
 
     /// Atomically apply `batch` onto `world`. Rolls back all prior ops in the batch on any error.
-    pub fn apply(
-        &mut self,
-        world: &mut World,
-        batch: TransactionBatch,
-    ) -> Result<(u64, Vec<Entity>), TxError> {
+    pub fn apply(&mut self, world: &mut World, batch: TransactionBatch) -> Result<(u64, Vec<Entity>), TxError> {
         self.apply_with_follow_up(world, batch, |_| Vec::new())
     }
 
     /// Include edits derived from the applied world in the same history entry.
     /// The callback returns operations and may refresh derived transforms.
-    pub fn apply_with_follow_up(
-        &mut self,
-        world: &mut World,
-        mut batch: TransactionBatch,
-        follow_up: impl FnOnce(&mut World) -> Vec<SceneOp>,
-    ) -> Result<(u64, Vec<Entity>), TxError> {
+    pub fn apply_with_follow_up(&mut self, world: &mut World, mut batch: TransactionBatch, follow_up: impl FnOnce(&mut World) -> Vec<SceneOp>) -> Result<(u64, Vec<Entity>), TxError> {
+        sprite_shape_transaction::preflight(&batch.ops)?;
         for op in &batch.ops { transient::validate(world, op)?; }
         prefab_transaction::preflight_topology(world, &batch.ops)?;
         preflight_mixed_patches(world, &batch.ops, false)?;
@@ -498,6 +506,7 @@ impl TransactionLog {
                 prefab_replay.push(prefab_transaction::apply_tracked(world, op, &mut spawned_entities, &mut effects, &mut inverse_ops)?);
             }
             let derived = follow_up(world);
+            sprite_shape_transaction::preflight(&derived)?;
             for op in &derived { transient::validate(world, op)?; }
             prefab_transaction::preflight_topology(world, &derived)?;
             preflight_mixed_patches(world, &derived, false)?;
@@ -614,6 +623,7 @@ impl TransactionLog {
             self.undo_stack.push(self.redo_stack.pop().expect("checked transaction"));
             return Ok(label);
         }
+        sprite_shape_transaction::preflight(&tx.forward_ops)?;
         for op in &tx.forward_ops { transient::validate(world, op)?; }
         prefab_transaction::preflight_topology(world, &tx.forward_ops)?;
         preflight_mixed_patches(world, &tx.forward_ops, true)?;
@@ -763,6 +773,10 @@ fn apply_single_op(
         SceneOp::SetNavMeshSurface3D { entity_bits, surface } => nav_3d::apply_surface(world, *entity_bits, surface),
         SceneOp::SetNavAgent3D { entity_bits, agent } => nav_3d::apply_agent(world, *entity_bits, *agent),
         SceneOp::EditTrail2D { entity_bits, edit } => trail_2d_transaction::apply(world, *entity_bits, edit),
+        SceneOp::SpawnSpriteShape2D { local, sibling_index } => Ok(sprite_shape_transaction::spawn(world, *local, *sibling_index, spawned)),
+        SceneOp::AddSpriteShape2D { entity_bits } => sprite_shape_transaction::Edit::Add.apply(world, *entity_bits),
+        SceneOp::UpdateSpriteShape2D { entity_bits, shape } => sprite_shape_transaction::Edit::Update(shape).apply(world, *entity_bits),
+        SceneOp::RemoveSpriteShape2D { entity_bits } => sprite_shape_transaction::Edit::Remove.apply(world, *entity_bits),
         SceneOp::SetLineRenderer2D { entity_bits, value } => {
             let entity = validate_line_renderer_2d(world, *entity_bits, value.as_deref())?;
             let previous = world.get::<me_render::LineRenderer2D>(entity);

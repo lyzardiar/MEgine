@@ -106,6 +106,7 @@ mod sprite_mask_tests;
 mod sprite_skin_2d_tests;
 mod upgrade;
 pub use sprite_skin_2d::SerializedSpriteSkin2D;
+pub use me_render::SpriteShape2D as SerializedSpriteShape2D;
 pub(crate) use spawn::spawn_prepared_records;
 pub(crate) use spawn::{spawn_record, spawn_records};
 pub(crate) use upgrade::scene_for_save;
@@ -158,6 +159,8 @@ mod area_force_archive_tests;
 mod surface_effector_archive_tests;
 #[cfg(test)]
 mod constant_force_archive_tests;
+#[cfg(test)]
+mod sprite_shape_2d_tests;
 #[cfg(test)]
 mod polygon_collider_tests;
 #[cfg(test)]
@@ -413,6 +416,8 @@ pub struct EntityRecord {
     pub audio_source: Option<SerializedAudioSource>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub audio_listener: Option<SerializedAudioListener>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sprite_shape_2d: Option<SerializedSpriteShape2D>,
     /// Authored ID for an in-memory snapshot keyed by ECS handles.
     #[doc(hidden)]
     #[serde(skip)]
@@ -718,6 +723,7 @@ fn snapshot_record(world: &World, row: <SceneRecordData as QueryData>::Item<'_, 
         collider_3d: world.get::<Collider3D>(e).copied(),
         fixed_joint_3d: joints_3d.fixed.map(|joint| joints_3d::capture_fixed(joint, target_id)),
         hinge_joint_3d: joints_3d.hinge.map(|joint| joints_3d::capture_hinge(joint, target_id)),
+        sprite_shape_2d: world.get::<SerializedSpriteShape2D>(e).cloned(),
         snapshot_record_id: None,
         prefab_link: world.get::<crate::PrefabInstanceNode>(e).map(crate::PrefabInstanceNode::serialized_link),
         ui_mask: world.get::<UiMask>(e).copied(),
@@ -878,7 +884,9 @@ pub fn prepare_scene_ron_save(path: &Path, scene: &SceneAsset) -> Result<Option<
     crate::render_texture_binding::refresh_for_save(path, &mut scene);
     crate::navigation::registry::refresh_scene_navmesh_for_save(path, &mut scene);
     let text = ron::ser::to_string_pretty(scene.as_ref(), ron::ser::PrettyConfig::default())?;
-    let preserve_bytes = scene.entities.iter().any(|record| record.ui_text.is_some()) && upgrade::matches_existing_scene_ron(path, &text);
+    let preserve_bytes = upgrade::matches_existing_scene_ron(path, &text,
+        scene.entities.iter().all(|record| record.sprite_shape_2d.is_none()),
+        scene.entities.iter().any(|record| record.ui_text.is_some()));
     Ok((!preserve_bytes).then_some(text))
 }
 

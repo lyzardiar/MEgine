@@ -148,6 +148,12 @@ impl SpriteShape2D {
         }
     }
 
+    /// Checks the numeric values stored in the component. Geometry preparation diagnoses the contour.
+    pub fn validate_params(&self) -> Result<(), me_base::spline_shape_2d::SplineShapeError> {
+        self.validate_uv_inputs()?;
+        me_base::spline_shape_2d::validate_spline_shape_params_2d(&self.control_points, self.spline_params())
+    }
+
     pub(crate) fn validate_uv_inputs(&self) -> Result<(), me_base::spline_shape_2d::SplineShapeError> {
         use me_base::spline_shape_2d::{SplineParamField as Field, SplineShapeError as Error};
         for (field, values) in [
