@@ -1,7 +1,7 @@
 //! Encoding hooks for the shared frame capture and replay session.
 
 use me_ecs::Entity;
-use me_gpu::{CompiledGraph, GpuDevice, GraphInspection, RenderGraph, graph::GraphNodeInfo, wgpu};
+use me_gpu::{CompiledGraph, GpuDevice, GraphInspection, GraphResourceId, RenderGraph, graph::GraphNodeInfo, wgpu};
 use me_gpu::time::Instant;
 
 #[cfg(test)]
@@ -45,6 +45,8 @@ impl DebugPipeline {
 pub struct DebugAttachment<'a, T> {
     pub name: &'static str,
     pub view: &'a wgpu::TextureView,
+    /// The selected texture mip when the backing texture has multiple mips.
+    pub mip_level: Option<u32>,
     /// A physical array layer for depth views; bloom levels use separate one-mip textures.
     pub array_layer: Option<u32>,
     pub ops: wgpu::Operations<T>,
@@ -52,8 +54,10 @@ pub struct DebugAttachment<'a, T> {
 
 impl<T> DebugAttachment<'_, T> {
     pub fn size(&self) -> [u32; 2] {
-        let size = self.view.texture().size();
-        [size.width, size.height]
+        let texture = self.view.texture();
+        let mip = self.mip_level.unwrap_or(0);
+        if mip >= texture.mip_level_count() { return [0, 0]; }
+        [(texture.width() >> mip).max(1), (texture.height() >> mip).max(1)]
     }
 
     pub fn format(&self) -> wgpu::TextureFormat {
@@ -84,6 +88,15 @@ pub struct DebugPass<'a> {
     pub label: &'a str,
     pub graph: Option<GraphNodeInfo<'a>>,
     pub color: Option<DebugAttachment<'a, wgpu::Color>>,
+    pub color_graph_id: Option<GraphResourceId>,
+    /// The graph writes the same imported color resource used by later renderer submits.
+    pub color_link_external: bool,
+    /// Stable renderer identity for a color target explicitly carried across allocations.
+    pub color_logical_id: Option<u32>,
+    /// A scratch resource that has independent contents in each camera scope.
+    pub color_camera_local: bool,
+    pub color_resolve_source: Option<DebugAttachment<'a, wgpu::Color>>,
+    pub color_full_write: bool,
     pub directional_colors: Option<[DebugAttachment<'a, wgpu::Color>; 3]>,
     pub depth: Option<DebugAttachment<'a, f32>>,
     pub stencil: Option<DebugStencilAttachment<'a>>,
@@ -98,13 +111,17 @@ impl<'a> DebugPass<'a> {
         depth_name: &'static str,
         depth_layer: Option<u32>,
     ) -> Self {
+        let color = desc.color_attachments.first().and_then(Option::as_ref);
         Self {
             label: desc.label.unwrap_or_default(), graph, stencil: None, sampled_lightmap: false, directional_colors: None,
-            color: desc.color_attachments.first().and_then(|color| color.as_ref()).map(|color| DebugAttachment {
-                name: color_name, view: color.resolve_target.unwrap_or(color.view), array_layer: None, ops: color.ops,
-            }),
+            color_graph_id: None, color_link_external: false, color_logical_id: None, color_camera_local: false, color_full_write: false,
+            color: color.map(|color| DebugAttachment { name: color_name, view: color.resolve_target.unwrap_or(color.view), mip_level: None, array_layer: None,
+                ops: wgpu::Operations { store: if color.resolve_target.is_some() { wgpu::StoreOp::Store } else { color.ops.store }, load: color.ops.load } }),
+            color_resolve_source: color.and_then(|color| color.resolve_target.map(|_| DebugAttachment {
+                name: color_name, view: color.view, mip_level: None, array_layer: None, ops: color.ops,
+            })),
             depth: desc.depth_stencil_attachment.as_ref().and_then(|depth| Some(DebugAttachment {
-                name: depth_name, view: depth.view, array_layer: depth_layer, ops: depth.depth_ops?,
+                name: depth_name, view: depth.view, mip_level: None, array_layer: depth_layer, ops: depth.depth_ops?,
             })),
         }
     }
