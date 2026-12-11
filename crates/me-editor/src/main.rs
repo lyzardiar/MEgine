@@ -417,9 +417,7 @@ impl ApplicationHandler<EditorUserEvent> for NativeEditorRunner {
         self.config = Some(config);
         self.compositor = Some(compositor);
     }
-    fn suspended(&mut self, event_loop: &ActiveEventLoop) {
-        self.handle_window_event(event_loop, WindowEvent::Focused(false));
-    }
+    fn suspended(&mut self, event_loop: &ActiveEventLoop) { self.handle_window_event(event_loop, WindowEvent::Focused(false)); }
     fn exiting(&mut self, _: &ActiveEventLoop) { if self.editor_state.game_input.captured { self.editor_state.game_window_focus(&mut self.app, false); } }
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
         #[cfg(windows)]
