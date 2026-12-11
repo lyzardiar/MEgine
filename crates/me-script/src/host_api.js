@@ -315,6 +315,10 @@
                 const result = call(token, "findPath3D", start, goal, options);
                 for (const point of result.waypoints) freeze(point);
                 freeze(result.waypoints);
+                if (result.linkSpans !== undefined) {
+                    for (const span of result.linkSpans) freeze(span);
+                    freeze(result.linkSpans);
+                }
                 return freeze(result);
             },
             getAgentStatus(target = entity) {
