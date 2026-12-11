@@ -165,7 +165,7 @@ impl PixelPerfectRenderer {
                 label: Some("pixel-perfect reference color"),
                 size: wgpu::Extent3d { width: size[0], height: size[1], depth_or_array_layers: 1 },
                 mip_level_count: 1, sample_count: 1, dimension: wgpu::TextureDimension::D2, format,
-                usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_SRC,
                 view_formats: &[],
             });
             let view = texture.create_view(&Default::default());
@@ -224,7 +224,11 @@ impl PixelPerfectRenderer {
                 wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(inter) },
             ],
         });
-        let info = debug.is_some().then(|| crate::frame_2d::color_pass(label, "target_color", target, load));
+        let info = debug.is_some().then(|| {
+            let mut info = crate::frame_2d::color_pass(label, "target_color", target, load);
+            info.color_full_write = uniforms.offset == [0, 0] && uniforms.scale == 1 && inter.texture().size() == target.texture().size();
+            info
+        });
         let mut pass = begin_pass(encoder, debug, wgpu::RenderPassDescriptor {
             label: Some(label),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {

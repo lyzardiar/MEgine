@@ -12,6 +12,7 @@ fn tree_rows(fd: &FrameDebuggerUiState, report: &Report) -> Vec<TreeRow> {
         let insert_at = out.len();
         let mut count = 0;
         for (pi, pass) in report.passes.iter().enumerate().filter(|(_, p)| p.submit == submit) {
+            let pixel_reveal = fd.pixel_history.reveal_pass == Some(pi);
             let pass_match = pass.label.to_lowercase().contains(&search) || pass.graph.as_ref().is_some_and(|g| g.to_lowercase().contains(&search));
             let events: Vec<_> = pass.range.clone().filter(|&id| report.events.get(id).is_some_and(|event| {
                 let stage = event.stage.as_str();
@@ -21,9 +22,10 @@ fn tree_rows(fd: &FrameDebuggerUiState, report: &Report) -> Vec<TreeRow> {
                     Stage::Post => stage == "post_fullscreen",
                     Stage::TwoD => matches!(stage, "world_sprite_batch" | "pixel_perfect_blit" | "canvas_quad_batch") || pass.label.starts_with("clear_2d") || pass.label.starts_with("clear_pixel") || pass.label.starts_with("canvas_"),
                 };
-                fd.graph.jumped_event == Some(id) || matches_stage && (pass_match || [&event.pipeline, &event.stage, &event.source_name, &event.short_name].iter().any(|s| s.to_lowercase().contains(&search)))
+                fd.graph.jumped_event == Some(id) || fd.pixel_history.reveal_event == Some(id)
+                    || matches_stage && (pass_match || [&event.pipeline, &event.stage, &event.source_name, &event.short_name].iter().any(|s| s.to_lowercase().contains(&search)))
             })).collect();
-            if events.is_empty() { continue; }
+            if events.is_empty() && !pixel_reveal { continue; }
             count += events.len();
             if !search.is_empty() || !fd.collapsed_submits.contains(&submit) {
                 out.push(TreeRow::Pass(pi));
@@ -35,7 +37,7 @@ fn tree_rows(fd: &FrameDebuggerUiState, report: &Report) -> Vec<TreeRow> {
                 }
             }
         }
-        if count > 0 { out.insert(insert_at, TreeRow::Submit(submit, count)); }
+        if count > 0 || out.len() > insert_at { out.insert(insert_at, TreeRow::Submit(submit, count)); }
     }
     out
 }
@@ -69,8 +71,12 @@ pub(super) fn event_tree(tree: &mut UiTree, parent: UiNodeId, state: &EditorStat
     if fd.reveal.replace(false) {
         let mut y = 0.0;
         for row in &rows {
-            if matches!(row, TreeRow::Event(id) if *id == fd.selected) {
-                scroll = if y < scroll { y } else if y + ROW + CUT > scroll + view_h { y + ROW + CUT - view_h } else { scroll };
+            let selected = matches!(row, TreeRow::Event(id) if *id == fd.selected)
+                && (fd.pixel_history.reveal_pass.is_none() || fd.pixel_history.reveal_event.is_some());
+            let no_event = matches!(row, TreeRow::Pass(id) if fd.pixel_history.reveal_pass == Some(*id) && fd.pixel_history.reveal_event.is_none());
+            if selected || no_event {
+                let end = y + ROW + if selected { CUT } else { 0.0 };
+                scroll = if y < scroll { y } else if end > scroll + view_h { end - view_h } else { scroll };
                 break;
             }
             y += height(row);
@@ -100,7 +106,9 @@ fn draw_row(tree: &mut UiTree, parent: UiNodeId, state: &EditorState, report: &R
             let skipped = report.passes.iter().find(|pass| pass.submit == i).is_some_and(|pass| pass.range.start > fd.selected);
             (format!("FdSubmitRow_{i}"), 7.0, if skipped { pk::DIM } else { pk::HI }, CARD)
         }
-        TreeRow::Pass(i) => (format!("FdPassRow_{i}"), 12.0, if report.passes[i].range.start > fd.selected { pk::DIM } else { pk::TEXT }, pk::ZEBRA),
+        TreeRow::Pass(i) => (format!("FdPassRow_{i}"), 12.0, if fd.pixel_history.reveal_pass == Some(i) { pk::INFO }
+            else if report.passes[i].range.start > fd.selected { pk::DIM } else { pk::TEXT },
+            if fd.pixel_history.reveal_pass == Some(i) { BLUE } else { pk::ZEBRA }),
         TreeRow::Event(i) => (format!("FdEventRow_{i}"), 27.0, if i > fd.selected { pk::DIM } else { pk::TEXT }, if i == fd.selected { pk::SEL } else { pk::EDITOR }),
         TreeRow::Cut => ("FdTruncateCursor".into(), 27.0, pk::PINK, pk::EDITOR),
     };
@@ -116,7 +124,9 @@ fn draw_row(tree: &mut UiTree, parent: UiNodeId, state: &EditorState, report: &R
             let p = &report.passes[i];
             let arrow = if fd.collapsed.contains(&i) && fd.search.is_empty() { "▶" } else { "▼" };
             button(tree, r, &format!("FdFoldPass_{i}"), arrow, 17.0, Button::Normal, state);
-            caption(tree, r, format!("{id}::Label"), &pass_label(p, i), fg, None, FontKind::SansSemibold);
+            let label = pass_label(p, i);
+            let label = if fd.pixel_history.reveal_pass == Some(i) { format!("↳ {label}") } else { label };
+            caption(tree, r, format!("{id}::Label"), &label, fg, None, FontKind::SansSemibold);
             if let Some(shared) = graph_actions::shared(fd).filter(|r| r.schema_version >= 2) && let Some(pass) = shared.passes.get(i) {
                 let (tag, color) = pass.graph_exec_step.map_or_else(|| ("[Direct]".into(), pk::DIM), |s| (format!("[S{s}]"), pk::IC_CANVAS));
                 caption(tree, r, format!("{id}::GraphStep"), &tag, color, Some(if pass.graph_exec_step.is_some() { 35.0 } else { 55.0 }), FontKind::Mono);
