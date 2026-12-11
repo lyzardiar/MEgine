@@ -36,8 +36,21 @@ pub const SUB_STATE_MACHINE_SCENES: &[&str] = &[
 
 const SSM_CASES: &[&str] = &["sub-state-machine", "locked", "hard-cut", "invalid-links", "invalid-entry"];
 
+pub const OVERRIDE_LAYER_SCENES: &[&str] = &[
+    "assets/animator-override-layer/scenes/Weight0.mscene.ron",
+    "assets/animator-override-layer/scenes/Weight25.mscene.ron",
+    "assets/animator-override-layer/scenes/Weight50.mscene.ron",
+    "assets/animator-override-layer/scenes/Weight100.mscene.ron",
+    "assets/animator-override-layer/scenes/Transition.mscene.ron",
+    "assets/animator-override-layer/scenes/MissingTracks.mscene.ron",
+    "assets/animator-override-layer/scenes/LegacyWithOverride.mscene.ron",
+    "assets/sprite-canvas-animation/scenes/Animator.mscene.ron",
+];
+
+const OVERRIDE_LAYER_CASES: &[&str] = &["weight-0", "weight-25", "weight-50", "weight-100", "override-transition", "override-missing-tracks", "legacy-with-override"];
+
 #[derive(Clone, Copy)]
-pub enum Replay { Weights, Fractional, Exit, MissingTracks, Interrupt, InvalidTree, Legacy, Directional(DirectionalReplay), SubStateMachine(usize) }
+pub enum Replay { Weights, Fractional, Exit, MissingTracks, Interrupt, InvalidTree, Legacy, Directional(DirectionalReplay), SubStateMachine(usize), OverrideLayer(usize) }
 
 #[derive(Clone, Copy)]
 pub enum DirectionalReplay { Weights, PartialRadius, Fractional, NearBoundary, InvalidAxes, NoCenter, TwoDirections, MissingTracks, Transition, ExitCutoff, Interrupt, Cook }
@@ -50,6 +63,11 @@ pub struct InitialFrame {
 impl Replay {
     pub fn for_scene(scene: &Path) -> Result<&'static [Self], String> {
         use DirectionalReplay as D;
+        if let Some(index) = OVERRIDE_LAYER_SCENES[..OVERRIDE_LAYER_CASES.len()].iter().position(|path| scene.ends_with(Path::new(path))) {
+            const REPLAYS: &[Replay] = &[Replay::OverrideLayer(0), Replay::OverrideLayer(1), Replay::OverrideLayer(2),
+                Replay::OverrideLayer(3), Replay::OverrideLayer(4), Replay::OverrideLayer(5), Replay::OverrideLayer(6)];
+            return Ok(&REPLAYS[index..=index]);
+        }
         if let Some(index) = SUB_STATE_MACHINE_SCENES.iter().position(|path| scene.ends_with(Path::new(path))) {
             return Ok(match index {
                 0 => &[Self::SubStateMachine(0)], 1 => &[Self::SubStateMachine(1)], 2 => &[Self::SubStateMachine(2)],
@@ -88,6 +106,7 @@ impl Replay {
             Self::InvalidTree => "invalid-tree",
             Self::Legacy => "legacy",
             Self::SubStateMachine(index) => SSM_CASES[index],
+            Self::OverrideLayer(index) => OVERRIDE_LAYER_CASES[index],
             Self::Directional(case) => match case {
                 DirectionalReplay::Weights => "weights",
                 DirectionalReplay::PartialRadius => "partial-radius",
@@ -115,6 +134,10 @@ impl Replay {
             Self::InvalidTree => 2,
             Self::Legacy => 30,
             Self::SubStateMachine(_) => 9,
+            Self::OverrideLayer(4) => 6,
+            Self::OverrideLayer(5) => 4,
+            Self::OverrideLayer(6) => 30,
+            Self::OverrideLayer(_) => 0,
             Self::Directional(case) => match case {
                 DirectionalReplay::Weights => 9,
                 DirectionalReplay::NearBoundary | DirectionalReplay::InvalidAxes => 3,
@@ -137,7 +160,7 @@ impl Replay {
                 10 => Some(-2.0),
                 _ => None,
             },
-            Self::InvalidTree | Self::Legacy | Self::Directional(_) | Self::SubStateMachine(_) => None,
+            Self::InvalidTree | Self::Legacy | Self::Directional(_) | Self::SubStateMachine(_) | Self::OverrideLayer(_) => None,
         }
     }
 
@@ -157,6 +180,10 @@ impl Replay {
         let mut runtime = app.world.get_resource_mut::<AnimationRuntime2D>().ok_or("Animator runtime did not start")?;
         let controller = runtime.animator_mut(owner).ok_or("Animator controller is unavailable")?;
         if let Self::Directional(case) = self { return case.apply(controller, step); }
+        if matches!(self, Self::OverrideLayer(4 | 5)) {
+            if step == 1 { controller.fire_trigger("Go"); }
+            return Ok(triggers(controller));
+        }
         if matches!(self, Self::SubStateMachine(_)) {
             let trigger = match step { 1 => Some("EnterA"), 2 => Some("NextA"), 3 => Some("EnterB"), 4 => Some("Finish"), 8 => Some("ReturnB"), 9 => Some("Reset"), _ => None };
             if let Some(trigger) = trigger { controller.fire_trigger(trigger); }
@@ -334,6 +361,18 @@ fn read_step(world: &World, owner: Entity, step: u64, input: Value) -> Result<Va
             "active": transition.active.map(blend), "interrupted": transition.interrupted.map(blend), "frozen_channels": frozen_channels},
         "channels": channels(world, owner)?, "events": events, "diagnostics": diagnostics,
     });
+    if let Some(layer) = runtime.override_fixed_frame(owner) {
+        report["raw_tick"] = json!(frame.raw_tick);
+        let local_tick = controller.override_layer_2d.as_ref().and_then(|graph| graph.states.iter().find(|state| state.name == layer.frame.state))
+            .and_then(|state| state.motion_2d.as_ref()).and_then(|clip| runtime.assets().clip(clip).ok())
+            .map(|clip| clip.timing().playback_tick(layer.frame.state_time));
+        report["override"] = json!({"step": layer.step, "weight": layer.weight, "state": layer.frame.state,
+            "raw_tick": layer.frame.raw_tick, "local_tick": local_tick, "transition_weight": layer.frame.transition.weight()});
+        report["triggers_after"] = triggers(controller);
+        for (trace, event) in report["events"].as_array_mut().into_iter().flatten().zip(runtime.delivered_events()) {
+            trace["layer"] = json!(format!("{:?}", event.layer));
+        }
+    }
     if let Some(graph) = &controller.sub_state_machine_2d {
         let player = world.get::<AnimationPlayer2D>(owner).ok_or("missing Animator player")?;
         let AnimationDriver2D::Animator(reference) = &player.driver else { return Err("missing Controller reference".into()) };

@@ -325,7 +325,7 @@ pub(crate) fn apply_anim_node_drag(
     state: &mut EditorState,
     app: &mut App,
 ) {
-    crate::inspector_anim2d::edit_controller(state, app, |_, ctrl| if let Some(st) = ctrl.states.get_mut(state_idx) {
+    crate::inspector_anim2d::edit_graph(state, app, |_, ctrl| if let Some(st) = ctrl.states.get_mut(state_idx) {
         st.position = [
             (start_pos[0] + cursor_px[0] - start_cursor[0]).clamp(-200.0, 1800.0),
             (start_pos[1] + cursor_px[1] - start_cursor[1]).clamp(-200.0, 1200.0),

@@ -157,6 +157,7 @@ pub(super) fn runtime(op: &str, value: &JsValue) -> JsResult<ScriptRuntimeComman
             let field = get(value, "value")?;
             if op == "setAnimatorFloat" { AnimatorFloat(name, scalar(&field)?) } else { AnimatorBool(name, boolean(&field)?) }
         }
+        "setAnimatorOverrideWeight" => AnimatorOverrideWeight(value.as_f64().ok_or_else(|| type_error("expected a number"))?),
         "setAnimationPaused" => AnimationPaused(boolean(value)?),
         "replayAnimation" => ReplayAnimation,
         "setLightIntensity2D" => LightIntensity2D(interval(0.0, 64.0)?),

@@ -172,6 +172,22 @@ impl AnimationPose2D {
         for fault in pose.diagnostics() { self.record_fault(fault.clone()); }
     }
 
+    pub(super) fn blend_layer_faults(&mut self, pose: &Self, controller: AssetGuid, show_missing_frames: bool) {
+        for fault in pose.diagnostics() {
+            let mut fault = fault.clone();
+            if !show_missing_frames { fault.sprite = None; }
+            fault.detail = format!("Animator {controller} override_layer_2d: {}", fault.detail);
+            self.record_fault(fault);
+        }
+    }
+
+    pub(super) fn missing_layer_baseline(&mut self, player: Entity, slot: u32, channel: AnimationChannel2D, asset: AssetGuid, target_id: u64) {
+        self.record_fault(AnimationDiagnostic2D {
+            key: AnimationFaultKey2D { player, asset, slot: Some(slot), target_id: Some(target_id), property: Some(channel.property), kind: AnimationFaultKind2D::ComponentMissing },
+            target: Some(channel.target), winner: None, sprite: None, detail: "author baseline is unavailable".into(),
+        });
+    }
+
     pub(super) fn publish_write(&mut self, write: AnimationWrite2D, asset: AssetGuid, target_id: Option<u64>) {
         match self.winners.entry(write.channel) {
             Entry::Vacant(winner) => { winner.insert(write.player); self.writes.push(write); }

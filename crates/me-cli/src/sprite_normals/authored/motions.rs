@@ -32,6 +32,7 @@ impl AuthoredSprites {
                     if !controllers.insert(relative(reference.guid, &reference.path, ImporterKind::AnimatorController)?) { continue; }
 
                     assets.validate_controller_blend_trees(reference.guid, controller)?;
+                    assets.validate_override_layer(reference.guid, controller)?;
                     for clip in reachable_clips(controller) { include_clip(&clip)?; }
                 }
             }
