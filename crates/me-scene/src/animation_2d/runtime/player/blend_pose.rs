@@ -18,6 +18,12 @@ impl BlendPose {
 
     pub fn publish(&mut self, pose: &mut AnimationPose2D, world: &World, owner: Entity, player: &AnimationPlayer2D,
         sample: Sample<'_>, assets: &AnimationAssets2D, baselines: &HashMap<AnimationChannel2D, AnimationValue2D>) {
+        self.publish_with_lower(pose, world, owner, player, sample, assets, baselines, None);
+    }
+
+    pub fn publish_with_lower(&mut self, pose: &mut AnimationPose2D, world: &World, owner: Entity, player: &AnimationPlayer2D,
+        sample: Sample<'_>, assets: &AnimationAssets2D, baselines: &HashMap<AnimationChannel2D, AnimationValue2D>,
+        lower: Option<(AssetGuid, &HashMap<AnimationChannel2D, &AnimationValue2D>)>) {
         let sample_motion = |pose: &mut AnimationPose2D, motion: &StateMotion<'_>| {
             let sample_clip = |pose: &mut AnimationPose2D, (clip, guid, tick): Motion<'_>, include_frames| {
                 let samples = clip.sample_at_tick(tick).filter(|sample|
@@ -72,7 +78,11 @@ impl BlendPose {
             pose.blend_faults(&to);
             let from = if blend.frozen { frozen } else { from.writes() };
             let weight = f64::from(blend.weight);
-            blend_writes(world, owner, from, to.writes(), baselines, std::iter::empty(), [1.0 - weight, weight], blend.weight >= blend.threshold)
+            let right_dominant = blend.weight >= blend.threshold;
+            if let Some((controller, lower)) = lower {
+                blend_override_writes(pose, world, owner, from, to.writes(), baselines, lower, controller, blend.weight, blend.threshold)
+            }
+            else { blend_writes(world, owner, from, to.writes(), baselines, std::iter::empty(), [1.0 - weight, weight], right_dominant) }
         };
         if let Some(interrupted) = sample.interrupted {
             self.frozen = compose(pose, &interrupted, &self.frozen);
@@ -83,6 +93,49 @@ impl BlendPose {
             pose.publish_write(write, asset, Some(target_id));
         }
     }
+}
+
+fn blend_override_writes(pose: &mut AnimationPose2D, world: &World, player: Entity, from: &[AnimationWrite2D], to: &[AnimationWrite2D],
+    baselines: &HashMap<AnimationChannel2D, AnimationValue2D>, lower: &HashMap<AnimationChannel2D, &AnimationValue2D>,
+    controller: AssetGuid, weight: f32, threshold: f32) -> Vec<AnimationWrite2D> {
+    let from_by_channel: HashMap<_, _> = from.iter().map(|write| (write.channel, &write.value)).collect();
+    let to_by_channel: HashMap<_, _> = to.iter().map(|write| (write.channel, &write.value)).collect();
+    let mut seen = HashSet::new();
+    to.iter().chain(from).map(|write| (write.channel, write.slot)).filter(|(channel, _)| seen.insert(*channel)).filter_map(|(channel, slot)| {
+        let left = from_by_channel.get(&channel).copied();
+        let right = to_by_channel.get(&channel).copied();
+        let value = if is_discrete(channel) {
+            (if weight >= threshold { right } else { left })?.clone()
+        } else {
+            let needs_left = weight != 1.0;
+            let needs_right = weight != 0.0;
+            let authored = if (needs_left && left.is_none() || needs_right && right.is_none()) && !lower.contains_key(&channel) {
+                baseline_value(world, baselines, channel)
+            } else { None };
+            let fallback = lower.get(&channel).copied().or(authored.as_ref());
+            match (left.or(fallback), right.or(fallback)) {
+                (Some(left), _) if !needs_right => left.clone(),
+                (_, Some(right)) if !needs_left => right.clone(),
+                (Some(left), Some(right)) => blend_value(channel, left, right, weight, threshold),
+                _ => {
+                    pose.missing_layer_baseline(player, slot, channel, controller, crate::record_keys::record_id(world, channel.target));
+                    return None;
+                }
+            }
+        };
+        Some(AnimationWrite2D { channel, player, slot, value })
+    }).collect()
+}
+
+pub(super) fn is_discrete(channel: AnimationChannel2D) -> bool {
+    matches!(channel.property, TrackProperty2D::SpriteFrame | TrackProperty2D::ImageFrame)
+}
+
+pub(super) fn blend_value(channel: AnimationChannel2D, left: &AnimationValue2D, right: &AnimationValue2D, weight: f32, threshold: f32) -> AnimationValue2D {
+    if is_discrete(channel) { return (if weight >= threshold { right } else { left }).clone(); }
+    if weight == 0.0 { return left.clone(); }
+    if weight == 1.0 { return right.clone(); }
+    interpolate(left, right, [1.0 - f64::from(weight), f64::from(weight)], weight >= threshold)
 }
 
 fn blend_writes(world: &World, player: Entity, from: &[AnimationWrite2D], to: &[AnimationWrite2D],
@@ -120,7 +173,7 @@ fn interpolate(a: &AnimationValue2D, b: &AnimationValue2D, weights: [f64; 2], ri
 }
 
 
-fn baseline_value(world: &World, baselines: &HashMap<AnimationChannel2D, AnimationValue2D>, channel: AnimationChannel2D) -> Option<AnimationValue2D> {
+pub(super) fn baseline_value(world: &World, baselines: &HashMap<AnimationChannel2D, AnimationValue2D>, channel: AnimationChannel2D) -> Option<AnimationValue2D> {
     if let TrackProperty2D::BonePose2D(joint_id) = channel.property {
         // Bone overrides hold the previous animation output; the resolved skeleton holds the author pose.
         let pose = if world.get::<SharedSpriteSkeleton2D>(channel.target).is_some() {
@@ -173,5 +226,16 @@ fn directional_value(values: &[(&AnimationValue2D, f64)], dominant: usize) -> An
             })
         }
         discrete => discrete.clone(),
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn override_layer_rotation_takes_short_path_and_preserves_endpoints() {
+    let channel = AnimationChannel2D { target: Entity::PLACEHOLDER, property: TrackProperty2D::BonePose2D(7) };
+    let left = AnimationValue2D::BonePose2D(JointPose2D { rotation_deg: 170.0, ..Default::default() });
+    let right = AnimationValue2D::BonePose2D(JointPose2D { rotation_deg: -170.0, ..Default::default() });
+    for (weight, rotation_deg) in [(0.0, 170.0), (0.25, 175.0), (0.5, 180.0), (1.0, -170.0)] {
+        assert_eq!(blend_value(channel, &left, &right, weight, 0.5), AnimationValue2D::BonePose2D(JointPose2D { rotation_deg, ..Default::default() }));
     }
 }

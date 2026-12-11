@@ -175,6 +175,7 @@ impl AuthoredSprites {
                     include(controller.guid, &controller.path, ImporterKind::AnimatorController);
                     if let Ok(graph) = animations.controller(controller) {
                         animations.validate_controller_blend_trees(controller.guid, graph)?;
+                        animations.validate_override_layer(controller.guid, graph)?;
                         for clip in reachable_clips(graph).into_iter().filter(|clip| animations.clip(clip).is_ok()) {
                             include(clip.guid, &clip.path, ImporterKind::Animation2DClip);
                         }

@@ -363,6 +363,7 @@
             setBodyFrozen2D: write("setBodyFrozen2D"),
             setAnimatorFloat: (target, name, value) => call(token, "setAnimatorFloat", target, { name, value }),
             setAnimatorBool: (target, name, value) => call(token, "setAnimatorBool", target, { name, value }),
+            setAnimatorOverrideWeight: write("setAnimatorOverrideWeight"),
             setAnimationPaused: write("setAnimationPaused"),
             replayAnimation: (target = entity) => call(token, "replayAnimation", target, true),
             setLightIntensity2D: write("setLightIntensity2D"),

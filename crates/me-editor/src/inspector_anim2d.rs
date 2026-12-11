@@ -7,7 +7,8 @@ use me_base::AssetGuid;
 use me_ecs::Entity;
 use me_scene::animation_2d::{AnimationDriver2D, AnimationPlayer2D};
 use me_ui::{FontKind, UiNodeId, UiStyle, UiTree, WidgetKind, icons::lucide as ic};
-use std::{collections::HashMap, path::Path};
+use std::{borrow::Cow, collections::HashMap, path::Path};
+use crate::animator_override_layers as layers;
 
 #[path = "inspector_anim2d_events.rs"]
 pub(crate) mod events;
@@ -22,6 +23,8 @@ pub(crate) struct ControllerDocuments {
     pub active: Option<ControllerRef>,
     pub blend: blend::Sidebar,
     pub graph: crate::animator_sub_state_machine::Session,
+    pub layer: layers::Session,
+    pub preview: crate::animator_override_preview::Session,
     docs: HashMap<AssetGuid, tl::History<AnimatorController>>,
     pub drag_before: Option<AnimatorController>,
     asset_revision: Option<u64>,
@@ -33,12 +36,22 @@ fn serialize(ctrl: &AnimatorController) -> Result<String, String> {
     ron::ser::to_string_pretty(ctrl, ron::ser::PrettyConfig::default()).map_err(|e| e.to_string())
 }
 
+pub(crate) fn begin_play(state: &mut EditorState, app: &App) {
+    crate::animator_sub_state_machine::begin_play(state, app);
+    crate::animator_override_preview::suspend(state);
+}
+
+pub(crate) fn end_play(state: &mut EditorState, app: &App, ids: &HashMap<u64, Entity>) {
+    crate::animator_override_preview::resume(state, app, ids);
+    crate::animator_sub_state_machine::end_play(state, app);
+}
+
 pub(crate) fn sync_controller(state: &mut EditorState, app: &App) {
     let reference = state.inspected_entity().and_then(|e| app.world.get::<AnimationPlayer2D>(e))
         .and_then(|player| match &player.driver { AnimationDriver2D::Animator(reference) => Some(reference.clone()), _ => None });
     let switched = state.animator2d.active != reference;
     if !switched && state.animator2d.asset_revision == Some(state.asset_index_revision) { return; }
-    if switched { crate::animator_sub_state_machine::save_view(state); }
+    if switched { layers::close_document(state, true); }
     state.animator2d.active = reference;
     state.animator2d.asset_revision = Some(state.asset_index_revision);
     state.animator2d.missing = false;
@@ -61,7 +74,7 @@ pub(crate) fn sync_controller(state: &mut EditorState, app: &App) {
             if state.animator2d.docs.get(&reference.guid).is_none_or(|prior| prior.saved != doc.saved
                 && serialize(&prior.value).is_ok_and(|current| current == prior.saved))
             {
-                if state.animator2d.docs.contains_key(&reference.guid) { blend::reset(state); }
+                if state.animator2d.docs.contains_key(&reference.guid) { layers::close_document(state, false); blend::reset(state); }
                 if let Some(graph) = &doc.value.sub_state_machine_2d {
                     let mark = state.animator2d.graph.watermark.entry(reference.guid).or_insert(graph.next_id);
                     *mark = (*mark).max(graph.next_id);
@@ -71,6 +84,7 @@ pub(crate) fn sync_controller(state: &mut EditorState, app: &App) {
         }
         Err(error) => { state.animator2d.missing = true; state.log("WARN", format!("Animation 2D: {error}")); }
     }
+    if switched { layers::restore_layer_view(state, app); }
     crate::animator_sub_state_machine::sync_selection(state, app);
 }
 
@@ -80,12 +94,26 @@ pub(crate) fn controller<'a>(state: &'a EditorState, app: &'a App) -> Option<&'a
     app.world.get::<AnimatorController>(state.inspected_entity()?)
 }
 
+pub(crate) fn graph<'a>(state: &'a EditorState, app: &'a App) -> Option<Cow<'a, AnimatorController>> {
+    let controller = controller(state, app)?;
+    if state.animator2d.layer.override_selected && let Some(layer) = &controller.override_layer_2d { return Some(Cow::Owned(layer.as_controller(controller))); }
+    Some(Cow::Borrowed(controller))
+}
+
+pub(crate) fn play_override_documents(state: &EditorState) -> Vec<(AssetGuid, &AnimatorController)> {
+    state.animator2d.docs.iter().filter_map(|(&guid, doc)| {
+        let layered = doc.value.override_layer_2d.is_some() || ron::from_str::<AnimatorController>(&doc.saved).is_ok_and(|saved| saved.override_layer_2d.is_some());
+        (layered && serialize(&doc.value).is_ok_and(|current| current != doc.saved)).then_some((guid, &doc.value))
+    }).collect()
+}
+
 pub(crate) fn live_controller(state: &EditorState, app: &App, authored: &AnimatorController) -> Option<AnimatorController> {
     let runtime = app.world.get_resource::<me_scene::animation_2d::AnimationRuntime2D>()?;
     let entity = state.inspected_entity()?;
     let fixed = runtime.animator_fixed_frame(entity);
     let mut live = authored.clone();
-    if live.sub_state_machine_2d.is_some() {
+    if state.animator2d.layer.override_selected || live.sub_state_machine_2d.is_some() {
+        let fixed = if state.animator2d.layer.override_selected { runtime.override_fixed_frame(entity).map(|layer| &layer.frame) } else { fixed };
         let fixed = fixed?;
         live.current_state.clone_from(&fixed.state);
         live.active_transition = fixed.transition.active.map(|blend| (blend.transition_index, blend.weight as f32));
@@ -130,12 +158,29 @@ pub(crate) fn edit_controller<R>(state: &mut EditorState, app: &mut App, edit: i
         {
             blend::parameter_error(state, &node.name);
             doc.value = before;
-        } else if state.animator2d.drag_before.is_none() && serialize(&before).ok() != serialize(&doc.value).ok() { doc.checkpoint(before); }
+        } else if serialize(&before).ok() != serialize(&doc.value).ok() {
+            crate::animator_override_preview::invalidate(state);
+            if state.animator2d.drag_before.is_none() { doc.checkpoint(before); }
+        }
         state.animator2d.docs.insert(guid, doc);
         return Some(out);
     }
     let mut ctrl = app.world.get_mut::<AnimatorController>(state.inspected_entity()?)?;
     Some(edit(state, &mut ctrl))
+}
+
+pub(crate) fn edit_graph<R>(state: &mut EditorState, app: &mut App, edit: impl FnOnce(&mut EditorState, &mut AnimatorController) -> R) -> Option<R> {
+    if !state.animator2d.layer.override_selected { return edit_controller(state, app, edit); }
+    edit_controller(state, app, |state, base| {
+        let mut graph = base.override_layer_2d.as_ref()?.as_controller(base);
+        let out = edit(state, &mut graph);
+        let layer = base.override_layer_2d.as_mut()?;
+        layer.default_state = graph.default_state;
+        layer.states = graph.states;
+        layer.transitions = graph.transitions;
+        base.parameters = graph.parameters;
+        Some(out)
+    }).flatten()
 }
 
 pub(crate) fn begin_controller_drag(state: &mut EditorState) {
@@ -153,9 +198,11 @@ pub(crate) fn set_motion(state: &mut EditorState, value: Option<ClipRef>) {
     let AnimatorSelection::State(index) = state.tools.anim_selected else { return };
     let Some(doc) = state.animator2d.active.as_ref().and_then(|r| state.animator2d.docs.get_mut(&r.guid)) else { return };
     let before = doc.value.clone();
-    if let Some(node) = doc.value.states.get_mut(index) && node.blend_tree_1d.is_none() && node.blend_tree_2d_directional.is_none() && state.animator2d.blend.draft.is_none() && node.motion_2d != value {
+    let states = if state.animator2d.layer.override_selected { &mut doc.value.override_layer_2d.as_mut().expect("selected layer").states } else { &mut doc.value.states };
+    if let Some(node) = states.get_mut(index) && node.blend_tree_1d.is_none() && node.blend_tree_2d_directional.is_none() && state.animator2d.blend.draft.is_none() && node.motion_2d != value {
         node.motion_2d = value;
         doc.checkpoint(before);
+        crate::animator_override_preview::invalidate(state);
     }
 }
 
@@ -171,18 +218,20 @@ pub(crate) fn controller_history_lengths(state: &EditorState) -> Option<(usize, 
 pub(crate) fn save_controller(state: &mut EditorState) -> bool {
     let Some(reference) = state.animator2d.active.clone() else { return false };
     if state.is_playing { return true; }
+    if layers::block_save_for_draft(state) { return true; }
     let mut save = || -> Result<(), String> {
         let path = tl::motion_path(state, reference.guid, &reference.path, ImporterKind::AnimatorController)?;
         let doc = state.animator2d.docs.get_mut(&reference.guid).ok_or("Missing Animator Controller")?;
         let disk: AnimatorController = ron::from_str(&std::fs::read_to_string(&path).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
         if serialize(&disk)? != doc.saved { return Err("Animator Controller changed on disk while open".into()); }
         let text = serialize(&doc.value)?;
+        me_scene::animation_2d::AnimationAssets2D::validate_authored_override_layer(&state.project_root, reference.guid, &doc.value)?;
         if text == doc.saved { return Ok(()); }
         crate::scene_document::atomic_write(&path, text.as_bytes()).map_err(|e| e.to_string())?;
         doc.saved = text;
         Ok(())
     };
-    if let Err(error) = (save)() { state.log("ERR", error); }
+    if let Err(error) = (save)() { layers::save_error(state, &error); state.log("ERR", error); }
     true
 }
 
@@ -191,20 +240,34 @@ pub(crate) fn key(code: winit::keyboard::KeyCode, ctrl: bool, state: &mut Editor
     if state.focus_panel != FocusPanel::Animator || state.animator2d.active.is_none() { return false; }
     match (code, ctrl) {
         (KeyZ | KeyY, true) => if !state.is_playing {
+            let weight_focus = layers::weight_focus(state);
+            let scroll = state.animator2d.blend.scroll.get();
+            layers::cancel_draft(state);
             blend::reset(state);
+            state.animator2d.blend.scroll.set(scroll);
+            let mut layer_change = None;
+            let mut weight_changed = false;
             if let Some(doc) = state.animator2d.active.as_ref().and_then(|r| state.animator2d.docs.get_mut(&r.guid)) {
+                let had_layer = doc.value.override_layer_2d.is_some();
+                let weight_before = doc.value.override_layer_2d.as_ref().map(|layer| layer.weight);
                 let selected = match state.tools.anim_selected {
-                    AnimatorSelection::State(index) => doc.value.states.get(index).map(|node| node.name.clone()),
+                    AnimatorSelection::State(index) => layers::states(state.animator2d.layer.override_selected, &doc.value).get(index).map(|node| node.name.clone()),
                     _ => None,
                 };
                 doc.step(code == KeyY);
+                let has_layer = doc.value.override_layer_2d.is_some();
+                weight_changed = weight_before != doc.value.override_layer_2d.as_ref().map(|layer| layer.weight);
+                if has_layer != had_layer { layer_change = Some(has_layer); }
                 if let Some(graph) = &mut doc.value.sub_state_machine_2d && let Some(mark) = state.animator2d.active.as_ref().and_then(|reference| state.animator2d.graph.watermark.get(&reference.guid)) {
                     graph.next_id = graph.next_id.max(*mark);
                 }
-                state.tools.anim_selected = selected.as_ref().and_then(|name| doc.value.states.iter().position(|node| &node.name == name))
+                state.tools.anim_selected = selected.as_ref().and_then(|name| layers::states(state.animator2d.layer.override_selected, &doc.value).iter().position(|node| &node.name == name))
                     .map_or(AnimatorSelection::None, AnimatorSelection::State);
             }
-            crate::animator_sub_state_machine::after_history(state, app, code == KeyY);
+            crate::animator_override_preview::invalidate(state);
+            if let Some(has_layer) = layer_change { layers::switch(state, app, has_layer); }
+            if !state.animator2d.layer.override_selected { crate::animator_sub_state_machine::after_history(state, app, code == KeyY); }
+            if layer_change.is_none() { layers::focus_after_history(state, weight_focus.filter(|_| weight_changed)); }
         },
         (KeyS, true) => { save_controller(state); }
         (Delete | Backspace, _) => { crate::tool_actions::handle_tool_command("AnimDelStateBtn", state, app); }
@@ -222,11 +285,12 @@ pub(crate) fn button(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, i
 pub(crate) fn field(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, id: &str, width: f32, value: &str) {
     let focused = state.numeric_field.as_deref() == Some(id) && state.focused_input == crate::state::FocusedInput::InspectorCanvas;
     let node = tree.spawn(id, WidgetKind::Button { label: String::new(), hovered: state.hovered == id, pressed: false },
-        UiStyle { width: Some(width), height: Some(20.0), fill_color: pk::INPUT, border_width: 1.0, border_color: if focused { CYAN } else { pk::INPUT_BORDER }, corner_radius: 2.0, pad: Some([4.0, 1.0, 3.0, 1.0]), ..Default::default() });
+        UiStyle { width: Some(width), height: Some(20.0), fill_color: pk::INPUT, border_width: 1.0, border_color: if focused { CYAN } else { pk::INPUT_BORDER }, corner_radius: 2.0, pad: Some([4.0, 1.0, 3.0, 1.0]), clip_children: true, ..Default::default() });
+    tree.get_mut(node).unwrap().accessible_label = Some(value.to_owned());
     let text = if focused {
         tree.spawn(format!("{id}::draft"), WidgetKind::TextInput { value: state.numeric_draft.clone(), placeholder: value.into(), focused: true, ime_preedit: state.ime_preedit.clone() },
             UiStyle { text_color: pk::HI, font_size: 11.0, flex_grow: 1.0, ..Default::default() })
-    } else { kit::text(tree, format!("{id}::value"), value, 11.0, pk::HI, FontKind::Mono, None) };
+    } else { kit::text(tree, format!("{id}::value"), value, 11.0, pk::HI, FontKind::Mono, Some((width - 7.0).max(0.0))) };
     tree.add_child(node, text);
     tree.add_child(parent, node);
 }
