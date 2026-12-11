@@ -1,7 +1,7 @@
 use crate::{canvas_binding_ui::wrapped_label_size, kit, state::EditorState, theme_ext::pk};
 use me_app::App;
 use me_base::{SpriteDrawMode, SpriteTileMode};
-use me_ecs::{Entity, Resource};
+use me_ecs::{Entity, Resource, bevy_ecs};
 use me_render::{SpriteAdaptivePreview, SpriteGeometryReadout, SpriteRenderer, SpriteTexture, sprite_assets::SpriteReference};
 use me_ui::{FlexDir, FontKind, UiNodeId, UiStyle, UiTree, WidgetKind};
 

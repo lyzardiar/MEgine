@@ -6,6 +6,7 @@ use me_render::{LightMode2D, SpriteMaskInteraction};
 use rkyv::{Archive, Deserialize, Serialize};
 
 #[derive(Archive, Deserialize, Serialize)]
+#[cfg_attr(test, derive(serde::Deserialize))]
 pub(super) struct LegacySpriteRenderer {
     enabled: bool,
     sprite_guid: Option<AssetGuid>,
