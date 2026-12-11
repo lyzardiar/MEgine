@@ -7405,3 +7405,4 @@ HI-03／04 执行 `crew-build -- python -B tmp/docs-artifacts/hub-release-retest
 - 区域双端版本 2 的 30 条轨迹、159 步一致；触控 CMT-01～10 双端各 10/10，报告一致。浮力 Editor 6/7：BE2-U01 的 Layer 31 Apply 断言失败，U02～U06 和 BE2-07 通过。区域和浮力 Editor 已有基础离屏帧。生产 Cook、BIN 启动、浮力 Player 与完整视觉矩阵尚待本批回填。[证据](../tmp/docs-artifacts/task_e6fb9c51/)
 - 浮力生产 Cook 退出 0，包内 Player 指纹与候选一致，离屏启动退出 0。Player 专用回放失败：内部参数缺少 `--out`，外部补该参数又被拒绝。具体位置、复现和日志见分片；双端逐步对账未完成。
 - 浮力生产 Cook 定向测试退出 101：`Inherited` 场景读回浮力组件为 `None`，预期为有效组件（`crates/me-cli/tests/buoyancy_effector_cook.rs:96`）。区域 Cook 首轮遇跨盘移动错误，已改用同盘目录排队复跑。
+- 为及时交付失败项，区域 Cook 同盘重试和触控共享单测在队列等待期间撤回，均无退出码。区域生产 BIN 和完整视觉矩阵仍未执行；浮力 Player 回放待修复后重测。
