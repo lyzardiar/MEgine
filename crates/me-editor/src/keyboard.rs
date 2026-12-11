@@ -85,6 +85,10 @@ impl EditorInputController {
         let ctrl = self.modifiers.control_key();
         let shift = self.modifiers.shift_key();
         let alt = self.modifiers.alt_key();
+        if pressed && crate::nav_actions::link::input::key(state, app, code, text, ctrl || self.modifiers.super_key(), shift, alt) {
+            if let Some(key) = code { self.editor_shortcut_keys.insert(key); }
+            return;
+        }
         if pressed && let Some(key) = code && (key == KeyCode::Escape || ctrl && matches!(key, KeyCode::KeyS | KeyCode::KeyZ | KeyCode::KeyY))
             && (self.cancel_ik_inspector(state, app) | crate::scene_ik2d_overlay::finish(state, app, false)) { self.editor_shortcut_keys.insert(key); return; }
         if matches!(code, Some(KeyCode::ShiftLeft | KeyCode::ShiftRight)) {
@@ -664,6 +668,7 @@ fn commit_project_rename(state: &mut EditorState, app: &mut App) {
 }
 
 pub(crate) fn finish_text_focus(state: &mut EditorState, app: &mut App) {
+    crate::nav_actions::link::input::finish_draft(state, app, false, false);
     if crate::nav_actions::finish_field(state, app, true) { return; }
     if crate::localization_actions::finish_field(state, app) { return; }
     if crate::canvas_layout_actions::aspect::cancel_ratio(state) { return; }

@@ -141,6 +141,7 @@ pub enum CompKind {
     Timeline,
     Animator,
     NavAgent3D,
+    NavLink3D,
 }
 
 impl CompKind {
@@ -164,6 +165,7 @@ impl CompKind {
             Self::Timeline => "Timeline Player",
             Self::Animator => "Animator Controller",
             Self::NavAgent3D => "NavMesh Agent 3D",
+            Self::NavLink3D => "NavMesh Link 3D",
         }
     }
 }

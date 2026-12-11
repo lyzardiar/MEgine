@@ -50,6 +50,10 @@ pub(crate) fn run(args: &[String]) -> Result {
     fs::write(project.join(me_project::PROJECT_FILE), format!("(name: \"Static Navigation 3D\", engine_version: {:?}, startup_scene: {:?})", me_project::ENGINE_VERSION, SCENE))?;
     me_project::Project::open(&project)?;
     let mut editor = Editor::open(&project)?;
+    if args.iter().any(|arg| arg == "--nav-link-ui") {
+        let capture = args.iter().any(|arg| arg == "--nav-ui-frames").then(|| views::WindowCapture::new(path)).transpose()?;
+        return narrow::verify_links(&mut editor, path, capture);
+    }
     if args.iter().any(|arg| arg == "--nav-ui-only") {
         let capture = args.iter().any(|arg| arg == "--nav-ui-frames").then(|| views::WindowCapture::new(path)).transpose()?;
         return narrow::verify(&mut editor, capture);

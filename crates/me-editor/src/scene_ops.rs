@@ -173,7 +173,7 @@ impl EditorState {
         }
         self.lod_views = Default::default();
         self.skin2d.brush.cancel();
-        self.is_playing = true;
+        self.is_playing = true; self.nav.link = Default::default();
         crate::localization_preview::install(self, &mut app.world);
         self.set_play_paused(false);
         app.world.insert_resource(self.particle_pause_2d.clone());
