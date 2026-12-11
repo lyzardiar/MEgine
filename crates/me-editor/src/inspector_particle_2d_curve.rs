@@ -3,7 +3,7 @@
 use super::{Issue, button, field_group, note};
 use crate::{kit, state::EditorState, theme_ext::pk};
 use me_ui::{FontKind, UiNodeId, UiRect, UiStyle, UiTree, WidgetKind};
-use me_vfx::{ParticleColorKey, ParticleSizeKey, ParticleSystem2D, ParticleSystem3D, sample_color_gradient, sample_size_curve};
+use me_vfx::{ParticleColorKey, ParticleSizeKey, ParticleSystem2D, ParticleSystem3D, ParticleTrails2D, sample_color_gradient, sample_size_curve};
 
 pub(super) const PLOT: &str = "Particle2DPlot";
 pub(super) const SCROLL: &str = "Particle2DCurveScroll";
@@ -25,6 +25,7 @@ pub(crate) struct Curve {
     pub(super) drag: Option<(UiRect, Keys)>,
     pub scroll: f32,
     fixed_endpoints: bool,
+    trails: bool,
 }
 
 impl Curve {
@@ -38,14 +39,21 @@ impl Curve {
         Self::from_keys(keys, true)
     }
 
+    pub(super) fn new_trails(value: &ParticleTrails2D) -> Self {
+        let mut curve = Self::from_keys(Keys::Color(value.color_gradient.clone()), false);
+        curve.trails = true;
+        curve
+    }
+
     fn from_keys(keys: Keys, fixed_endpoints: bool) -> Self {
-        let mut result = Self { keys, selected: None, insert: false, drag: None, scroll: 0.0, fixed_endpoints };
+        let mut result = Self { keys, selected: None, insert: false, drag: None, scroll: 0.0, fixed_endpoints, trails: false };
         if result.len() != 0 { result.selected = Some(0); }
         result
     }
 
     pub fn len(&self) -> usize { match &self.keys { Keys::Size(keys) => keys.len(), Keys::Color(keys) => keys.len() } }
     pub fn color(&self) -> bool { matches!(self.keys, Keys::Color(_)) }
+    pub(super) fn trails(&self) -> bool { self.trails }
     pub fn size_limit(&self) -> f32 { if self.fixed_endpoints { 4.0 } else { 16.0 } }
     pub fn key_limit(&self) -> usize { if self.fixed_endpoints { 16 } else { 32 } }
     pub fn can_move_key(&self, index: usize) -> bool { !self.fixed_endpoints || (index > 0 && index + 1 < self.len()) }
@@ -97,7 +105,16 @@ impl Curve {
         match &self.keys { Keys::Size(keys) => value.size_curve.clone_from(keys), Keys::Color(keys) => value.color_gradient.clone_from(keys) }
     }
 
+    pub(super) fn write_to_trails(&self, value: &mut ParticleTrails2D) {
+        if let Keys::Color(keys) = &self.keys { value.color_gradient.clone_from(keys); }
+    }
+
     pub fn validate(&self) -> Result<(), Issue> {
+        if self.trails {
+            let mut trails = ParticleTrails2D::default();
+            self.write_to_trails(&mut trails);
+            return trails.validate().map_err(Issue::from);
+        }
         let mut settings = ParticleSystem2D::default();
         self.write_to(&mut settings);
         settings.validate().map_err(Issue::from)
@@ -136,7 +153,7 @@ impl Curve {
     pub fn insert_key(&mut self, t: f32) -> Result<(), Issue> {
         if self.len() >= self.key_limit() { return Err(Issue::new("key.t", format!("at most {} keys", self.key_limit()))); }
         if !self.ordered() || !(0.0..=1.0).contains(&t) || self.times().any(|old| old == t) {
-            return Err(Issue::new("key.t", "choose an unused age between 0 and 1"));
+            return Err(Issue::new("key.t", if self.trails { "choose an unused position between 0 and 1" } else { "choose an unused age between 0 and 1" }));
         }
         let index = self.times().take_while(|old| *old < t).count();
         match &mut self.keys {
@@ -152,6 +169,16 @@ impl Curve {
         self.insert = false;
         self.selected = Some(index);
         Ok(())
+    }
+
+    pub(super) fn insert_trail_key(&mut self) -> Result<(), Issue> {
+        let mut previous = 0.0;
+        let (_, t) = self.times().chain([1.0]).map(|next| {
+            let gap = (next - previous, previous.midpoint(next));
+            previous = next;
+            gap
+        }).max_by(|a, b| a.0.total_cmp(&b.0)).unwrap();
+        self.insert_key(t)
     }
 
     pub fn delete_key(&mut self) {
@@ -217,6 +244,33 @@ fn block(tree: &mut UiTree, parent: UiNodeId, name: String, [x, y, w, h]: [f32; 
     tree.add_child(parent, node);
 }
 
+pub(super) fn trail_swatch(tree: &mut UiTree, parent: UiNodeId, keys: &[ParticleColorKey], width: f32) {
+    let name = "Particle2DTrails::swatch";
+    let swatch = tree.spawn(name, WidgetKind::Panel, UiStyle {
+        width: Some(width), height: Some(24.0), flex_shrink: 0.0, clip_children: true,
+        fill_color: pk::INPUT, border_color: pk::INPUT_BORDER, border_width: 1.0, ..Default::default()
+    });
+    tree.add_child(parent, swatch);
+    let valid_times = keys.iter().all(|key| (0.0..=1.0).contains(&key.t)) && keys.windows(2).all(|pair| pair[0].t < pair[1].t);
+    let columns = ((width - 2.0) / 3.0).ceil().max(1.0) as usize;
+    let step = (width - 2.0) / columns as f32;
+    for column in 0..columns {
+        let t = (column as f32 + 0.5) / columns as f32;
+        let rgba = if valid_times && !keys.is_empty() { sample_color_gradient(keys, t) } else { [0.0; 4] };
+        for row in 0..2 {
+            let color = checker_color(rgba, column / 3 + row);
+            block(tree, swatch, format!("{name}::color{column}-{row}"), [1.0 + column as f32 * step, 1.0 + row as f32 * 11.0, step + 0.4, 11.0], color, pk::CLEAR);
+        }
+    }
+}
+
+fn checker_color(rgba: [f32; 4], cell: usize) -> [f32; 4] {
+    let rgba = rgba.map(|v| if v.is_finite() { v.clamp(0.0, 1.0) } else { 0.0 });
+    let background = if cell % 2 == 0 { pk::INPUT_BORDER } else { pk::MUTED };
+    let mix = |channel: usize| rgba[channel] * rgba[3] + background[channel] * (1.0 - rgba[3]);
+    [mix(0), mix(1), mix(2), 1.0]
+}
+
 pub(super) fn graph(tree: &mut UiTree, parent: UiNodeId, curve: &Curve, width: f32) {
     graph_named(tree, parent, curve, PLOT, [width, PLOT_H], true);
 }
@@ -241,11 +295,10 @@ pub(crate) fn graph_named(tree: &mut UiTree, parent: UiNodeId, curve: &Curve, na
                     block(tree, plot, format!("{name}::line{index}"), [x, y.min(next), step + 0.4, (next - y).abs() + 1.0], pk::IC_CANVAS, pk::CLEAR);
                 }
                 Keys::Color(keys) => {
-                    let rgba = sample_color_gradient(keys, t + 0.5 / columns as f32).map(|v| if v.is_finite() { v.clamp(0.0, 1.0) } else { 0.0 });
+                    let rgba = sample_color_gradient(keys, t + 0.5 / columns as f32);
                     for row in 0..((height - 2.0 * PADDING) / 12.0).floor() as usize {
-                        let background = if (index / 4 + row) % 2 == 0 { pk::INPUT_BORDER } else { pk::MUTED };
-                        let mix = |channel: usize| rgba[channel] * rgba[3] + background[channel] * (1.0 - rgba[3]);
-                        block(tree, plot, format!("{name}::color{index}-{row}"), [x, PADDING + row as f32 * 12.0, step + 0.4, 12.0], [mix(0), mix(1), mix(2), 1.0], pk::CLEAR);
+                        let color = checker_color(rgba, index / 4 + row);
+                        block(tree, plot, format!("{name}::color{index}-{row}"), [x, PADDING + row as f32 * 12.0, step + 0.4, 12.0], color, pk::CLEAR);
                     }
                 }
             }
@@ -268,15 +321,15 @@ pub(crate) fn graph_named(tree: &mut UiTree, parent: UiNodeId, curve: &Curve, na
 pub(super) fn attach(tree: &mut UiTree, root: UiNodeId, state: &EditorState, [win_w, win_h]: [f32; 2]) -> bool {
     let Some(curve) = state.particle_inspector.curve.as_ref() else { return false; };
     if state.is_playing { return false; }
-    let width = (win_w - 16.0).clamp(180.0, 430.0);
-    let height = (win_h - 82.0).clamp(118.0, if curve.color() { 428.0 } else { 368.0 });
+    let width = (win_w - 16.0).clamp(if curve.trails { 1.0 } else { 180.0 }, 430.0);
+    let height = if curve.trails { (win_h - 16.0).clamp(1.0, 428.0) } else { (win_h - 82.0).clamp(118.0, if curve.color() { 428.0 } else { 368.0 }) };
     let pop = tree.spawn(POPUP, WidgetKind::Panel, UiStyle {
         width: Some(width), height: Some(height), absolute_pos: Some([(win_w - width) * 0.5, (win_h - height) * 0.5]),
         popup: true, clip_children: true, fill_color: pk::POPOVER, border_color: pk::INPUT_BORDER, border_width: 1.0,
         pad: Some([10.0, 8.0, 10.0, 8.0]), gap: 4.0, ..Default::default()
     });
     tree.add_child(root, pop);
-    let title = kit::text_grow(tree, "Particle2DCurvePopup::title", if curve.color() { "Color over Lifetime" } else { "Size over Lifetime" }, 13.0, pk::HI, FontKind::SansSemibold);
+    let title = kit::text_grow(tree, "Particle2DCurvePopup::title", if curve.trails { "Trail Gradient" } else if curve.color() { "Color over Lifetime" } else { "Size over Lifetime" }, 13.0, pk::HI, FontKind::SansSemibold);
     let heading = kit::row(tree, "Particle2DCurvePopup::heading", 24.0, 4.0, [0.0, 0.0]);
     tree.add_child(heading, title);
     button(tree, state, heading, "Particle2DCurveClose", "×", true);
@@ -292,7 +345,7 @@ pub(super) fn attach(tree: &mut UiTree, root: UiNodeId, state: &EditorState, [wi
 
     if !curve.color() { note(tree, content, "Particle2DCurveContent::yaxis", "Multiplier   0–16", width, pk::MUTED, false); }
     graph(tree, content, curve, width);
-    note(tree, content, "Particle2DCurveContent::xaxis", "Normalized Age   0–1", width, pk::MUTED, false);
+    note(tree, content, "Particle2DCurveContent::xaxis", if curve.trails { "Tail 0  →  Head 1" } else { "Normalized Age   0–1" }, width, pk::MUTED, false);
     let toolbar = kit::row(tree, "Particle2DCurveContent::keys", 24.0, 4.0, [0.0, 0.0]);
     button(tree, state, toolbar, "Particle2DCurvePrevious", "←", curve.selected.is_some_and(|i| i > 0));
     button(tree, state, toolbar, "Particle2DCurveNext", "→", curve.selected.is_some_and(|i| i + 1 < curve.len()));
@@ -310,7 +363,7 @@ pub(super) fn attach(tree: &mut UiTree, root: UiNodeId, state: &EditorState, [wi
     note(tree, content, "Particle2DCurveContent::selection", &status, width, pk::TEXT, false);
 
     if let Some(t) = curve.read("key.t") {
-        field_group(tree, state, content, width, "Age", &[("key.t", "t", t)], true);
+        field_group(tree, state, content, width, if curve.trails { "Position" } else { "Age" }, &[("key.t", "t", t)], true);
         if let Some(value) = curve.read("key.multiplier") {
             field_group(tree, state, content, width, "Multiplier", &[("key.multiplier", "Value", value)], true);
         } else if let Some(rgba) = curve.rgba() {
@@ -320,6 +373,15 @@ pub(super) fn attach(tree: &mut UiTree, root: UiNodeId, state: &EditorState, [wi
     }
     if let Some(issue) = state.particle_inspector.issue.as_ref().filter(|error| error.curve()) {
         note(tree, content, "Particle2DCurveContent::issue", &issue.description(), width, pk::ERR, true);
+    }
+    if curve.trails {
+        for (index, t) in curve.times().enumerate() {
+            let id = format!("Particle2DCurveKey_{index}");
+            let label = format!("Key {} · {t:.4}", index + 1);
+            let key = kit::text_btn(tree, state, &id, None, &label, false, 24.0, false, curve.selected == Some(index), pk::TEXT);
+            tree.get_mut(key).unwrap().accessible_label = Some(label);
+            tree.add_child(content, key);
+        }
     }
     let footer = kit::row(tree, "Particle2DCurvePopup::footer", 24.0, 6.0, [0.0, 0.0]);
     button(tree, state, footer, "Particle2DCurveCancel", "Cancel", true);

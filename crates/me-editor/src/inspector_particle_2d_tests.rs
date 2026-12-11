@@ -6,6 +6,9 @@ use crate::workspace::{build_editor_ui_tree, find_rect};
 use me_scene::TransactionLog;
 use winit::event::{ElementState, MouseButton};
 
+#[path = "inspector_particle_2d_trails_tests.rs"]
+mod trail_tests;
+
 struct Editor {
     app: App,
     state: EditorState,
