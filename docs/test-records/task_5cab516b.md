@@ -1,5 +1,17 @@
 # task_5cab516b · SpriteShape2D Release 验收
 
+## 返工复验（28f62dc）
+
+原失败记录保留于下方。修复驱动后，使用原候选 `ed9c23a` 的 Editor 和 Player 重新执行标准矩阵，像素及沙箱清理门禁通过。当前工作树 `a88137fee9aed313582dc1b40c5dccaa73a4d196` 含修复提交，`origin/rewrite/v2` 为 `139b5047edf56cbd0b5157016b85227b72572402`；自候选后其他模块源码有变化，本次不将原候选称作新主干构建。Cargo.lock SHA-256 未变，三个二进制 SHA-256 与候选清单一致。
+
+- `python scripts/verify-sprite-shape-2d.py --bin-dir G:/work/github/MEgine/tmp/shared-release-candidates/ed9c23a --evidence-dir tmp/docs-artifacts/task_5cab516b/matrix-driver-rerun`：退出 0，输出 `SPRITE_SHAPE_2D_ALL_7_DIMENSIONS_VERIFIED_OK`。标准比较器检查双端各 26 探针、四对双端全帧、四对重烘帧与 Player 缺页回退零差；复用原候选无需重建。
+- `Test-Path tmp/docs-artifacts/task_5cab516b/matrix-driver-rerun/sandbox`：`False`。证据目录保留 13 PNG、6 日志和 1 Editor JSON。Player 日志记录页缺失及 `Using source Sprite`。
+- `python scripts/test-verify-sprite-shape-2d.py` 退出 0；`python scripts/test-verify-sprite-shape-2d.py --fallback-alpha-delta 1` 退出 1（预期失败，MAE 0、MaxDiff 1）。
+- `python scripts/check-arch.py` 与 `python scripts/check-frost-asset-meta.py` 均退出 0；前者 60 软告警。`git diff --numstat dfa4efd 02c3db4 -- crates/me-editor/src/controls.rs` 为 9 增、9 删，满足该功能提交净增 0。
+- 补漏单测（当前工作树，使用共享 Cargo 缓存）：`cargo test --locked -q -p me-base --lib spline_shape_2d` 退出 0、4 通过；`cargo test --locked -q -p me-gpu --lib world_projected_triangles_interleave_and_split_across_bindless_pages` 退出 0、1 通过；`cargo test --locked -q -p me-render --lib fill_clipping_and_edge_seamless_stretch_preserve_first_level_cache_on_rebake` 退出 0、1 通过。原候选的 28 项 `sprite_shape` 过滤回归覆盖场景 `format::sprite_shape_2d_tests` 与 Player `player_preflight_blocks_broken_sprite_and_skips_self_intersecting_shape`，以及 Editor SpriteShape 用例；这两组重复任务因队列等待主动中止，不作为新结果。规格中场景和 Editor 的示例测试函数名与当前实现不同，分别由场景测试模块与 Editor 回放/过滤测试覆盖。
+- 逐项：SS3-01～10 的新 Editor 报告均 `passed`，退出 0；SS2U-01 两项检查与功能提交净增检查通过；SS2U-09 重建 0、重烘及回退比较通过；SS2U-10、11 两场景的探针及双端全帧通过；SS2U-12 Editor 报告通过，原候选 Player 断链预检退出 1（符合预期），本次沙箱不存在。自交去重告警 1，Game 手柄 0。
+- 复验帧、报告和日志：`tmp/docs-artifacts/task_5cab516b/matrix-driver-rerun/`；先前断链证据保留于 `tmp/docs-artifacts/task_5cab516b/matrix/player_broken.log`。
+
 结论：不通过。候选源码 `ed9c23ab19cc506155060c8e98ebda17fe933636`，包含 `02c3db4`、`d250b40`；主干 `origin/rewrite/v2` 同 SHA。Windows x64、默认特性。`cargo build --locked --release -p me-cli -p me-editor -p me-player --bins --message-format=short` 退出 0。候选 `G:/work/github/MEgine/tmp/shared-release-candidates/ed9c23a/candidate.json`，SHA-256 `a9f08fc7ed8fe9250a01970a5137965461dc027ef7ee2f9acf180b1a0546057c`；Cargo.lock SHA-256 `99377ccc077b0836254c04f5b22a7d02ba42d7a3974284d2d022f40fc7a33cc3`。
 
 - Editor SHA-256 `87e75ce67d4128cf457fe20df8db4912645e4ec3c12b94e269e2d30cd68c2825`
