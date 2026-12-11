@@ -227,7 +227,7 @@ def check(directory):
     print(f"AOL-05–07 passed for {directory}")
 
 
-def check_special(directory):
+def check_special(directory, case=None):
     def load(case):
         report = json.loads((directory / f"override-{case}.json").read_text(encoding="utf-8"))
         assert report["event_summary"]["slot_rollbacks"] == 0, case
@@ -236,22 +236,24 @@ def check_special(directory):
     def events(step):
         return [(item["layer"], item["function"], item["script_slots"]) for item in step["events"]]
 
-    interrupted = load("interrupt")
-    frame = interrupted[2]
-    x = next(channel["value"][0] for channel in frame["channels"] if channel["slot"] == 2 and channel["property"] == "AnchoredPosition")
-    sprite = next(channel["value"]["slice"] for channel in frame["channels"] if channel["slot"] == 1 and channel["property"] == "SpriteFrame")
-    assert isclose(x, 2302 / 45, abs_tol=1e-5) and sprite == 4, (x, sprite)
-    assert frame["override"]["state"] == "W" and frame["override"]["transition"]["active"]["source_is_frozen"]
-    assert frame["triggers_after"]["Cut"] is False and events(frame) == [("Base", "B1", [1]), ("Override", "W0", [1])]
-    locked = load("locked")
-    assert all(frame["override"]["state"] == "V" and frame["triggers_after"]["Cut"] is True for frame in locked[2:5])
-    assert locked[4]["override"]["transition"]["completed"] == 0
-    assert locked[5]["override"]["state"] == "W" and locked[5]["triggers_after"]["Cut"] is False
-    assert [name for _, name, _ in events(locked[1])] == ["A1", "B0"]
-    initial, following = load("budget")
-    assert events(initial) == [("Base", f"Head{index:02}", [1]) for index in range(63)] + [("Override", "Upper0", [1])]
-    assert events(following) == [("Base", "BaseBudget1", [1]), ("Override", "UpperBudget1", [1])]
-    print(f"AOL interruption, lock and event budget passed for {directory}")
+    if case in (None, "interrupt"):
+        frame = load("interrupt")[2]
+        x = next(channel["value"][0] for channel in frame["channels"] if channel["slot"] == 2 and channel["property"] == "AnchoredPosition")
+        sprite = next(channel["value"]["slice"] for channel in frame["channels"] if channel["slot"] == 1 and channel["property"] == "SpriteFrame")
+        assert isclose(x, 2302 / 45, abs_tol=1e-5) and sprite == 4, (x, sprite)
+        assert frame["override"]["state"] == "W" and frame["override"]["transition"]["active"]["source_is_frozen"]
+        assert frame["triggers_after"]["Cut"] is False and events(frame) == [("Base", "B1", [1]), ("Override", "W0", [1])]
+    if case in (None, "locked"):
+        locked = load("locked")
+        assert all(frame["override"]["state"] == "V" and frame["triggers_after"]["Cut"] is True for frame in locked[2:5])
+        assert locked[4]["override"]["transition"]["completed"] == 0
+        assert locked[5]["override"]["state"] == "W" and locked[5]["triggers_after"]["Cut"] is False
+        assert [name for _, name, _ in events(locked[1])] == ["A1", "B0"]
+    if case in (None, "budget"):
+        initial, following = load("budget")
+        assert events(initial) == [("Base", f"Head{index:02}", [1]) for index in range(63)] + [("Override", "Upper0", [1])]
+        assert events(following) == [("Base", "BaseBudget1", [1]), ("Override", "UpperBudget1", [1])]
+    print(f"AOL {case or 'interruption, lock and event budget'} passed for {directory}")
 
 
 def invoke(command, cwd, log, expected=0):
@@ -262,11 +264,12 @@ def invoke(command, cwd, log, expected=0):
     return result.returncode
 
 
-def compatibility(editor, output):
+def compatibility(editor, output, selected_kind=None):
     results = {}
-    for kind, (pack, name, cases) in COMPATIBILITY.items():
+    for kind in COMPATIBILITY if selected_kind is None else (selected_kind,):
+        pack, name, cases = COMPATIBILITY[kind]
         directory = output / kind
-        directory.mkdir(parents=True)
+        directory.mkdir(parents=True, exist_ok=True)
         pack = Path("assets") / pack
         scene_path = pack / f"scenes/{name}.mscene.ron"
         variants = (("base", None), ("muted", 0.0), ("weighted", 0.5))
@@ -303,7 +306,8 @@ def compatibility(editor, output):
                         else:
                             assert lower == mixed, context
         results[kind] = {"cases": list(cases), "weights": [0.0, 0.5], "result": "passed"}
-    (output / "compatibility.json").write_text(json.dumps(results, indent=2), encoding="utf-8")
+    receipt = f"compatibility-{selected_kind}.json" if selected_kind else "compatibility.json"
+    (output / receipt).write_text(json.dumps(results, indent=2), encoding="utf-8")
 
 
 def cooked(cli, project, output, compare):
@@ -353,15 +357,21 @@ if __name__ == "__main__":
     actions.add_argument("--check-special", type=Path, help="Check interruption, locking and event-budget traces")
     actions.add_argument("--compatibility", type=Path, nargs=2, metavar=("EDITOR", "OUT"), help="Compare base motion fixtures at override weights 0 and 0.5")
     actions.add_argument("--cooked", type=Path, nargs=4, metavar=("CLI", "PROJECT", "OUT", "EDITOR_TRACES"), help="Cook and compare isolated Windows Player traces")
+    parser.add_argument("--case", choices=("interrupt", "locked", "budget"), help="Check a single --check-special trace")
+    parser.add_argument("--kind", choices=tuple(COMPATIBILITY), help="Replay a single --compatibility graph kind")
     args = parser.parse_args()
+    if args.case and not args.check_special:
+        parser.error("--case requires --check-special")
+    if args.kind and not args.compatibility:
+        parser.error("--kind requires --compatibility")
     if args.prepare:
         prepare(args.prepare)
     elif args.check:
         for directory in args.check:
             check(directory)
     elif args.check_special:
-        check_special(args.check_special)
+        check_special(args.check_special, args.case)
     elif args.compatibility:
-        compatibility(*(path.resolve() for path in args.compatibility))
+        compatibility(*(path.resolve() for path in args.compatibility), selected_kind=args.kind)
     else:
         cooked(*(path.resolve() for path in args.cooked))
