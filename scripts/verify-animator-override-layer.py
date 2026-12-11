@@ -1,6 +1,7 @@
 """Prepare the AOL replay project and check Editor Game / Player JSON traces."""
 
 import argparse
+from hashlib import file_digest
 import json
 from math import isclose
 from pathlib import Path
@@ -19,6 +20,8 @@ UPPER_TEXTURE = FIXTURE / "Textures/UpperFrames.png"
 RECEIVER = FIXTURE / "Scripts/Events.js"
 PASSIVE_RECEIVER = FIXTURE / "Scripts/PassiveEvents.js"
 WEIGHTS = (0.0, 0.25, 0.5, 1.0)
+BONE_FIXTURE = Path("assets/sprite-skinning-2d")
+BONE_CASES = tuple(zip((0, 25, 50, 100), WEIGHTS, (170, 175, 180, -170), strict=True))
 COMPATIBILITY = {
     "1d": ("animator-blend-tree-1d", "BlendTree", ("weights", "fractional", "exit")),
     "2d": ("animator-blend-tree-2d-directional", "BlendTree", ("weights", "partial-radius", "fractional", "near-boundary", "invalid-axes")),
@@ -86,9 +89,8 @@ def graph(states, transitions=None):
     return f'default_state: "{states[0]}", states: [{", ".join(map(state, states))}], transitions: [{", ".join(transitions)}]'
 
 
-def scene(project, template, name, base, upper, weight, upper_edges=None):
+def write_controller(project, name, base, upper, weight, upper_edges=None):
     controller = FIXTURE / f"Animations/{name}.controller.ron"
-    path = FIXTURE / f"scenes/{name}.mscene.ron"
     special = ', (name: "Cut", value: Trigger(false))' if upper_edges else ""
     write(project, controller, f'''(
     controller_name: "{name}", entry_pos: (12.0, 96.0), any_state_pos: (12.0, 224.0), exit_pos: (568.0, 224.0),
@@ -96,6 +98,12 @@ def scene(project, template, name, base, upper, weight, upper_edges=None):
     override_layer_2d: Some((weight: {weight}, {graph(upper, upper_edges)})),
     current_state: "{base[0]}", state_time: 0.0, normalized_time: 0.0, active_transition: None,
 )\n''', "AnimatorController")
+    return controller
+
+
+def scene(project, template, name, base, upper, weight, upper_edges=None):
+    controller = write_controller(project, name, base, upper, weight, upper_edges)
+    path = FIXTURE / f"scenes/{name}.mscene.ron"
     source = re.sub(r'driver: Animator\(.*\),', f'driver: Animator({asset_ref(controller)}),', template)
     source = source.replace('name: "ExitCutoff"', f'name: "{name}"')
     source = source.replace('(slot: 2, target: Entity(520))', '(slot: 2, target: Entity(520)), (slot: 3, target: Entity(520))')
@@ -157,6 +165,32 @@ def prepare(project):
     write(project, FIXTURE / "scenes/LegacyWithOverride.mscene.ron",
           re.sub(r'driver: Animator\(.*\),', f'driver: Animator({asset_ref(controller)}),', source), "Scene")
     print(f"AOL replay project prepared at {project}")
+
+
+def bone_track(joint, translation, rotation, scale):
+    return (f"(slot: 1, kind: BonePose2D(joint_id: {joint}, interpolation: Linear, keys: ["
+            f"(tick: 0, translation: {translation}, rotation_deg: {rotation}, scale: {scale})]))")
+
+
+def prepare_bone(project):
+    for relative in ("Rigs/TwoJointArm.spriterig.ron", "Sprites/TwoJointArm.png"):
+        path = project / BONE_FIXTURE / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        for suffix in ("", ".meta"):
+            copyfile(ROOT / BONE_FIXTURE / (relative + suffix), path.with_name(path.name + suffix))
+    clip(project, "BaseBone", [bone_track(1, (3.0, -2.0), 170.0, (1.2, 0.8)), bone_track(2, (3.0, -2.0), 0.0, (1.2, 0.8))])
+    clip(project, "OverrideBone", [bone_track(1, (3.0, -2.0), -170.0, (1.2, 0.8)), bone_track(2, (-1.0, 6.0), 0.0, (0.8, 1.6))])
+    template = (ROOT / BONE_FIXTURE / "scenes/Bend.mscene.ron").read_text(encoding="utf-8")
+    template, marker, _ = template.partition('        (\n            stable_id: 4, name: "Blue Front"')
+    assert marker, "Bend template is missing the first reference sprite"
+    template += "    ],\n)\n"
+    for percent, weight, _ in BONE_CASES:
+        name = f"BoneWeight{percent}"
+        controller = write_controller(project, name, ("BaseBone",), ("OverrideBone",), weight)
+        source, count = re.subn(r'driver: Timeline\(.*\),', f'driver: Animator({asset_ref(controller)}),', template)
+        assert count == 1, "Bend template must contain exactly one Timeline player"
+        write(project, FIXTURE / f"scenes/{name}.mscene.ron", source.replace('name: "Bend"', f'name: "{name}"', 1), "Scene")
+    print(f"AOL bone replay project prepared at {project}")
 
 
 def check(directory):
@@ -260,8 +294,102 @@ def invoke(command, cwd, log, expected=0):
     with log.open("wb") as output:
         result = subprocess.run([str(arg) for arg in command], cwd=cwd, stdout=output, stderr=subprocess.STDOUT, check=False)
     print(f"{log.name}: exit {result.returncode}")
-    assert result.returncode == expected, f"expected exit {expected}, got {result.returncode}: {log}"
+    if expected is not None:
+        assert result.returncode == expected, f"expected exit {expected}, got {result.returncode}: {log}"
     return result.returncode
+
+
+def check_bone_pose(actual, expected):
+    angle_error = (actual["rotation_deg"] - expected["rotation_deg"] + 180) % 360 - 180
+    assert isclose(angle_error, 0.0, rel_tol=0.0, abs_tol=1e-5), (actual, expected)
+    for field in ("translation", "scale"):
+        assert all(isclose(a, b, rel_tol=0.0, abs_tol=1e-5) for a, b in zip(actual[field], expected[field], strict=True)), (actual, expected)
+
+
+def read_bone_trace(path, case, weight, angle):
+    report = json.loads(path.read_text(encoding="utf-8"))
+    assert (report["schema_version"], report["case"]) == (1, case)
+    assert report["event_summary"] == dict(dispatched=0, slot_commits=0, slot_rollbacks=0, skipped=0, warnings=0), report["event_summary"]
+    first, = report["steps"]
+    layer = first["override"]
+    assert (first["step"], first["state"], first["raw_tick"], first["local_tick"]) == (0, "BaseBone", 0, 0)
+    assert (layer["step"], layer["state"], layer["raw_tick"], layer["local_tick"], layer["weight"]) == (0, "OverrideBone", 0, 0, weight)
+    assert first["events"] == first["diagnostics"] == []
+    assert first["bone_overrides"] == [1, 2], first["bone_overrides"]
+    stopped = report["stop"]
+    assert (stopped["step"], stopped["bone_overrides"], stopped["base_state_present"], stopped["override_state_present"]) == (0, [], False, False), stopped
+    poses = []
+    for frame, expected in (
+        (first, ((angle, [3.0, -2.0], [1.2, 0.8]), (0, [3 - 4 * weight, -2 + 8 * weight], [1.2 - 0.4 * weight, 0.8 + 0.8 * weight]))),
+        (stopped, ((0, [0.0, 0.0], [1.0, 1.0]), (0, [1.0, 0.0], [1.0, 1.0]))),
+    ):
+        bones = [item for item in frame["channels"] if item["property"].startswith("BonePose2D(")]
+        assert [(item["slot"], item["property"]) for item in bones] == [(1, "BonePose2D(1)"), (1, "BonePose2D(2)")], bones
+        for item, (rotation, translation, scale) in zip(bones, expected, strict=True):
+            # Compare the same pose fields with tolerance across the two hosts below.
+            actual = item.pop("value")
+            try:
+                check_bone_pose(actual, dict(rotation_deg=rotation, translation=translation, scale=scale))
+            except AssertionError as error:
+                stage = "F0" if frame is first else "Stop"
+                raise AssertionError(f"{path}: {stage} {item['property']} {error}") from error
+            poses.append(actual)
+    return report, poses
+
+
+def check_bone(output, runs=None, candidates=None):
+    cases = {}
+    for percent, weight, angle in BONE_CASES:
+        case = f"bone-weight-{percent}"
+        paths = {host: output / host / f"{case}.json" for host in ("editor", "player")}
+        verdict = {"weight": weight, "rotation_deg": angle, "traces": {host: path.relative_to(output).as_posix() for host, path in paths.items()}}
+        if runs is not None:
+            verdict["runs"] = runs[case]
+        try:
+            assert runs is None or all(run["exit_code"] == 0 for run in runs[case].values()), "host command failed"
+            editor, editor_poses = read_bone_trace(paths["editor"], case, weight, angle)
+            player, player_poses = read_bone_trace(paths["player"], case, weight, angle)
+            assert editor == player, "Editor and Player trace metadata differ"
+            for left, right in zip(editor_poses, player_poses, strict=True):
+                check_bone_pose(left, right)
+            verdict["result"] = "passed"
+        except (AssertionError, OSError, ValueError, KeyError, TypeError) as error:
+            verdict.update(result="failed", error=str(error) or "trace assertion failed")
+        cases[case] = verdict
+    receipt = output / ("bone-comparison.json" if runs is not None else "bone-recheck.json")
+    receipt.write_text(json.dumps({"candidates": candidates, "cases": cases}, indent=2) + "\n", encoding="utf-8")
+    passed = sum(case["result"] == "passed" for case in cases.values())
+    print(f"AOL bone {passed}/{len(cases)} cases passed: {receipt}")
+    if passed != len(cases):
+        raise SystemExit(1)
+
+
+def verify_bone(editor, player, output):
+    output.mkdir(parents=True, exist_ok=False)
+    project = output / "project"
+    prepare_bone(project)
+    hosts = {"editor": (editor, "--verify-animator-override-layer"), "player": (player, "--animator-override-layer-trace")}
+    candidates = {}
+    for host, (binary, _) in hosts.items():
+        with binary.open("rb") as file:
+            candidates[host] = {"path": str(binary), "sha256": file_digest(file, "sha256").hexdigest()}
+        (output / host).mkdir()
+    runs = {}
+    for percent, _, _ in BONE_CASES:
+        case = f"bone-weight-{percent}"
+        scene_path = FIXTURE / f"scenes/BoneWeight{percent}.mscene.ron"
+        runs[case] = {}
+        for host, (binary, flag) in hosts.items():
+            directory = output / host
+            log = directory / f"{case}.log"
+            command = [binary, "--nographics", flag, directory, "--project", project, "--scene", scene_path]
+            try:
+                exit_code = invoke(command, project, log, expected=None)
+            except OSError as error:
+                exit_code = None
+                log.write_text(f"{error}\n", encoding="utf-8")
+            runs[case][host] = {"log": log.relative_to(output).as_posix(), "exit_code": exit_code}
+    check_bone(output, runs, candidates)
 
 
 def compatibility(editor, output, selected_kind=None):
@@ -353,6 +481,9 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     actions = parser.add_mutually_exclusive_group(required=True)
     actions.add_argument("--prepare", type=Path, help="Generate an isolated replay project under tmp/docs-artifacts")
+    actions.add_argument("--prepare-bone", type=Path, help="Generate just the isolated bone replay project")
+    actions.add_argument("--bone", type=Path, nargs=3, metavar=("EDITOR", "PLAYER", "OUT"), help="Generate and run both headless hosts and compare the bone traces in a new output directory")
+    actions.add_argument("--check-bone", type=Path, help="Compare existing bone traces in OUT/editor and OUT/player")
     actions.add_argument("--check", type=Path, nargs="+", help="Check one or more directories of fixed-step traces")
     actions.add_argument("--check-special", type=Path, help="Check interruption, locking and event-budget traces")
     actions.add_argument("--compatibility", type=Path, nargs=2, metavar=("EDITOR", "OUT"), help="Compare base motion fixtures at override weights 0 and 0.5")
@@ -366,6 +497,12 @@ if __name__ == "__main__":
         parser.error("--kind requires --compatibility")
     if args.prepare:
         prepare(args.prepare)
+    elif args.prepare_bone:
+        prepare_bone(args.prepare_bone)
+    elif args.bone:
+        verify_bone(*(path.resolve() for path in args.bone))
+    elif args.check_bone:
+        check_bone(args.check_bone)
     elif args.check:
         for directory in args.check:
             check(directory)
