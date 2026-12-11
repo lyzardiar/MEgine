@@ -1,4 +1,5 @@
 //! Frozen rkyv layout of the scene archive with directional area forces and rectangular grids.
+use super::sprite_renderer::LegacySpriteRenderer;
 use super::common::AudioSourceV51;
 use super::v9::GridV9;
 use super::{Archive, Deserialize};
@@ -22,7 +23,7 @@ struct EntityV50 {
     camera: Option<SerializedCamera3D>,
     dir_light: Option<SerializedDirLight>,
     point_light: Option<SerializedPointLight>,
-    sprite: Option<SerializedSpriteRenderer>,
+    sprite: Option<LegacySpriteRenderer>,
     rect_transform: Option<SerializedRectTransform>,
     ui_canvas: Option<SerializedUiCanvas>,
     canvas_scaler: Option<CanvasScaler>,
@@ -116,7 +117,7 @@ pub(in crate::format) fn decode_bin_v50(payload: &[u8]) -> Result<SceneAsset, Sc
             camera: row.camera,
             dir_light: row.dir_light,
             point_light: row.point_light,
-            sprite: row.sprite,
+            sprite: row.sprite.map(Into::into),
             rect_transform: row.rect_transform,
             ui_canvas: row.ui_canvas,
             canvas_scaler: row.canvas_scaler,
@@ -166,7 +167,7 @@ pub(in crate::format) fn decode_bin_v50(payload: &[u8]) -> Result<SceneAsset, Sc
             ui_mask: row.ui_mask,
             sprite_mask_2d: row.sprite_mask_2d,
             ui_text_links: row.ui_text_links, localized_text: None, camera_target_texture: None, ui_drag_source: None, ui_drop_zone: None, ui_virtual_list: None,
-            sprite_ik_2d: None, navmesh_surface_3d: None, nav_agent_3d: None, ui_event_trigger: None, surface_effector_2d: None, ui_raw_image: None, constant_force_2d: None, relative_joint_2d: None, sprite_shape_2d: None,
+            sprite_ik_2d: None, navmesh_surface_3d: None, nav_agent_3d: None, ui_event_trigger: None, surface_effector_2d: None, ui_raw_image: None, constant_force_2d: None, relative_joint_2d: None, sprite_shape_2d: None, navmesh_link_3d: None,
             camera_stack_2d: row.camera_stack_2d,
             aspect_ratio_fitter: row.aspect_ratio_fitter,
             lod_group: row.lod_group,
@@ -217,7 +218,7 @@ pub(in crate::format) fn encode_v50_for_test(scene: SceneAsset) -> Vec<u8> {
             stable_id: row.stable_id, name: row.name, tag: row.tag, active: row.active, layer: row.layer,
             is_static: row.is_static, parent_id: row.parent_id, sibling_index: row.sibling_index, translation: row.translation, rotation: row.rotation,
             scale: row.scale, mesh: row.mesh, camera: row.camera, dir_light: row.dir_light, point_light: row.point_light,
-            sprite: row.sprite, rect_transform: row.rect_transform, ui_canvas: row.ui_canvas, canvas_scaler: row.canvas_scaler, ui_image: row.ui_image.map(Into::into),
+            sprite: row.sprite.map(Into::into), rect_transform: row.rect_transform, ui_canvas: row.ui_canvas, canvas_scaler: row.canvas_scaler, ui_image: row.ui_image.map(Into::into),
             ui_text: row.ui_text, ui_shadow: row.ui_shadow, ui_outline: row.ui_outline, ui_button: row.ui_button.map(Into::into), rigid_body_2d: row.rigid_body_2d,
             collider_2d: row.collider_2d.map(Into::into), tilemap_collider_2d: row.tilemap_collider_2d, animation_player_2d: row.animation_player_2d, layout_group: row.layout_group, layout_element: row.layout_element,
             grid_2d: row.grid_2d.map(|grid| GridV9::rectangular(grid.cell_size)), tilemap: row.tilemap, ui_rect_mask_2d: row.ui_rect_mask_2d, ui_scroll_rect: row.ui_scroll_rect, ui_scrollbar: row.ui_scrollbar,

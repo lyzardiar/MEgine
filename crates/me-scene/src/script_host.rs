@@ -145,7 +145,11 @@ impl ScriptHostAdapter for SceneScriptHost {
     fn is_canvas(&self, world: &World, entity: Entity) -> bool { world.get::<UiCanvas>(entity).is_some() }
 
     fn navigation_mesh(&self, world: &World) -> Option<std::sync::Arc<me_nav::NavMesh3D>> {
-        world.get_resource::<crate::NavMeshRegistry3D>()?.loaded_mesh.clone()
+        crate::navigation::registry::published_navigation(world).mesh
+    }
+
+    fn navigation_links(&self, world: &World) -> std::sync::Arc<[me_nav::NavLinkEdge3D]> {
+        crate::navigation::registry::published_navigation(world).edges
     }
 
     fn navigation_agent(&self, world: &World, entity: Entity) -> Option<me_script::ScriptAgentStatus3D> {
@@ -554,6 +558,11 @@ impl ScriptHostAdapter for SceneScriptHost {
             AnimatorBool(name, value) => {
                 if let Some(mut runtime) = world.get_resource_mut::<AnimationRuntime2D>() && let Some(animator) = runtime.animator_mut(entity) {
                     animator.set_bool(&name, value);
+                }
+            }
+            AnimatorOverrideWeight(weight) => {
+                if weight.is_finite() && let Some(mut runtime) = world.get_resource_mut::<AnimationRuntime2D>() {
+                    runtime.set_override_weight(entity, weight.clamp(0.0, 1.0) as f32);
                 }
             }
             AnimationPaused(true) => {

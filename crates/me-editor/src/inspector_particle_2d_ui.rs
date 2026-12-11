@@ -3,7 +3,7 @@
 use super::{COLOR, FOLDS, Issue, LIGHT_MODE_LIT, LIGHT_MODE_UNLIT, MENU, RING_CHOICES, RING_MODE, SPRITE, collision, fields, flipbook, ring_index, settings, sprite_ref, sub_emitters};
 use crate::{
     canvas_preview::SpriteAssetProblem,
-    insp_widgets::{checkbox_box, color_swatch_btn, component_header, component_header_checkable, field_box, picker_field, section_body},
+    insp_widgets::{checkbox_control, color_swatch_btn, component_header, component_header_checkable, field_box, picker_field, section_body},
     kit, lighting_2d_actions, state::{EditorState, OpenMenu}, theme_ext::pk,
 };
 use me_app::App;
@@ -86,7 +86,7 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
     }
 }
 
-fn group_of(field: &str) -> usize {
+pub(super) fn group_of(field: &str) -> usize {
     if field.starts_with("bursts") || field == "rate_per_second" { 1 }
     else if ["shape", "direction_degrees", "start_speed", "acceleration"].iter().any(|prefix| field.starts_with(prefix)) { 2 }
     else if ["lifetime", "start_size", "start_color", "size_curve", "color_gradient", "key."].iter().any(|prefix| field.starts_with(prefix)) { 3 }
@@ -137,13 +137,7 @@ impl Form<'_> {
 
     fn check_enabled(&mut self, id: &str, title: &str, checked: bool, enabled: bool) {
         let row = property(self.tree, self.body, id, title, self.width);
-        let check = checkbox_box(self.tree, id, checked);
-        let node = self.tree.get_mut(check).unwrap();
-        if id == "Particle2DPrewarm" {
-            node.style.width = Some(20.0);
-            node.style.height = Some(20.0);
-        }
-        if !self.editable || !enabled { node.kind = WidgetKind::Panel; }
+        let check = checkbox_control(self.tree, id, checked, self.editable && enabled);
         self.tree.add_child(row, check);
     }
 

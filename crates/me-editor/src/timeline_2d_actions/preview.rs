@@ -5,6 +5,7 @@ use me_anim::anim2d::WrapMode2D;
 use me_scene::animation_2d::{AnimationAssets2D, AnimationRuntime2D, sample_animation_preview_2d, sprite_reference_2d, validate_sprite_references_2d};
 
 pub(crate) fn advance(state: &mut EditorState, dt: f32) {
+    crate::animator_override_preview::advance(state, dt);
     let Some(preview) = state.anim2d.preview else { return };
     if !preview.playing || state.is_playing { return; }
     let Some(clip) = state.anim2d.documents.get(&preview.guid).map(|doc| &doc.value) else { return };
@@ -52,7 +53,8 @@ pub(crate) fn begin_fixed_runtime(state: &mut EditorState, app: &mut App) {
     if app.world.query::<&AnimationPlayer2D>().iter(&app.world).next().is_none()
         && app.world.resource::<me_scene::sprite_parts_2d::SpritePartRuntime2D>().is_empty() { return; }
     app.world.resource_mut::<me_app::Time>().fixed_accumulator = 0.0;
-    let mut assets = match AnimationAssets2D::load(&mut app.world, &state.project_root) {
+    let documents = crate::inspector_anim2d::play_override_documents(state);
+    let mut assets = match AnimationAssets2D::load_with_controller_overrides(&mut app.world, &state.project_root, &documents) {
         Ok(assets) => assets,
         Err(error) => { state.log("WARN", format!("Animation 2D: {error}")); return; }
     };
@@ -179,7 +181,9 @@ fn refresh_sources(state: &mut EditorState, references: Vec<me_render::sprite_as
 struct PreviewRigs(u64);
 
 pub(crate) fn render_app(state: &EditorState, author: &mut App, preview: &mut Option<App>) -> bool {
-    let Some(pose) = pose(state, author) else { return false };
+    let animator = crate::animator_override_preview::pose(state);
+    let timeline = if animator.is_none() { pose(state, author) } else { None };
+    if animator.is_none() && timeline.is_none() { return false; }
     let restore_effect = crate::inspector_graphic_effects::apply_preview(state, &mut author.world);
     let snapshot = me_scene::capture_scene_snapshot(&mut author.world, "Timeline 2D Preview");
     if let Some(restore) = restore_effect { restore.restore(&mut author.world); }
@@ -191,12 +195,20 @@ pub(crate) fn render_app(state: &EditorState, author: &mut App, preview: &mut Op
         app
     });
     let ids = me_scene::restore_scene_snapshot(&mut preview.world, &snapshot);
+    if let Some(draft) = author.world.get_resource::<me_render::SpriteAdaptivePreview>()
+        && let Some(&target) = ids.get(&draft.0.to_bits()) && draft.for_entity(draft.0).is_some()
+    {
+        preview.world.insert_resource(me_render::SpriteAdaptivePreview(target, draft.1, draft.2.clone()));
+    } else { preview.world.remove_resource::<me_render::SpriteAdaptivePreview>(); }
     if preview.world.get_resource::<PreviewRigs>().is_none_or(|revision| revision.0 != state.skin2d.revision) {
         me_render::SpriteRigAssets2D::sync(&mut preview.world, &state.project_root);
         preview.world.insert_resource(PreviewRigs(state.skin2d.revision));
     }
     me_scene::sprite_parts_2d::SpritePartRuntime2D::load_preview(&mut preview.world, &author.world);
-    pose.apply_to_preview(&mut preview.world, &ids);
+    if let Some((pose, sandbox_ids)) = animator {
+        let targets = sandbox_ids.iter().filter_map(|(author, sandbox)| ids.get(author).map(|&target| (sandbox.to_bits(), target))).collect();
+        pose.apply_to_preview(&mut preview.world, &targets);
+    } else if let Some(pose) = timeline { pose.apply_to_preview(&mut preview.world, &ids); }
     if let Some((entity, translation)) = crate::scene_ik2d_overlay::preview_translation(state)
         && let Some(target) = ids.get(&entity.to_bits()) && let Some(mut transform) = preview.world.get_mut::<me_ecs::LocalTransform>(*target) { transform.translation = translation; }
     me_scene::sprite_parts_2d::SpritePartRuntime2D::refresh_pose(&mut preview.world);

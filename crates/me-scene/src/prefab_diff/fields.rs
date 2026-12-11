@@ -118,7 +118,18 @@ const CORE: &[Component] = &[
     component!(lod_group: local_center, local_diameter, levels;),
     component!(dir_light: color, intensity, cast_shadows;),
     component!(point_light: color, intensity, range;),
-    component!(sprite: enabled, draw_mode, size, color, flip_x, flip_y, sorting_layer, order_in_layer, light_mode, mask_interaction; sprite!(sprite)),
+    component!(sprite: enabled, draw_mode, tile_mode, size, color, flip_x, flip_y, sorting_layer, order_in_layer, light_mode, mask_interaction;
+        sprite!(sprite),
+        Field {
+            key: "sprite.adaptive_threshold",
+            read: |record| record.sprite.as_ref().map(|sprite| Value::new(&sprite.effective_adaptive_threshold())).transpose(),
+            write: |record, value| {
+                let value = required(value)?.decode()?;
+                let sprite = record.sprite.as_mut().ok_or(Error::ComponentMissing)?;
+                sprite.adaptive_threshold = me_base::sprite_geometry::effective_adaptive_threshold(value);
+                Ok(())
+            },
+        }),
     component!(sprite_shape_2d: enabled, control_points, spline_detail_tolerance, fill_enabled, fill_color, fill_pixels_per_unit_scale, fill_uv_offset,
         edge_enabled, edge_color, edge_width, edge_offset, edge_uv_mode, miter_limit, sorting_layer, order_in_layer, light_mode;
         sprite!(sprite_shape_2d, "fill_sprite" => fill_sprite_guid, fill_sprite_path, fill_sprite_slice_id),
@@ -191,6 +202,7 @@ const CANVAS: &[Component] = &[
     component!(ui_mask: enabled, show_mask_graphic, alpha_cutoff;),
     component!(ui_scroll_rect: enabled, viewport, content, horizontal, vertical, movement_type, scroll_sensitivity, drag_threshold_px, normalized_position;),
     component!(navmesh_surface_3d: enabled, settings, asset_guid, asset_path;),
+    super::nav_link::COMPONENT,
     component!(nav_agent_3d: enabled, speed, acceleration, angular_speed_deg, stopping_distance, auto_braking, base_offset;),
     component!(ui_virtual_list: enabled, scroll_rect, row_template, item_count, row_height, row_spacing, padding, overscan_rows, max_pool_extra, on_bind_row;),
     component!(ui_scrollbar: interactable, axis, handle_rect, scroll_rect, value, size;),

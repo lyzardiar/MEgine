@@ -1,5 +1,6 @@
 //! Frozen MSCENE53 layout from rewrite/v2 with shared sprite skeletons.
 
+use super::sprite_renderer::LegacySpriteRenderer;
 use super::{Archive, Deserialize, common::AudioSourceV51, canvas_sprite_swap::{ButtonV52, ToggleV52}};
 use crate::format::*;
 
@@ -21,7 +22,7 @@ struct EntityV53 {
     camera: Option<SerializedCamera3D>,
     dir_light: Option<SerializedDirLight>,
     point_light: Option<SerializedPointLight>,
-    sprite: Option<SerializedSpriteRenderer>,
+    sprite: Option<LegacySpriteRenderer>,
     rect_transform: Option<SerializedRectTransform>,
     ui_canvas: Option<SerializedUiCanvas>,
     /// Standalone scaler. Scalers on Canvas roots are stored in `ui_canvas`.
@@ -125,7 +126,7 @@ impl From<EntityV53> for EntityRecord {
             camera: row.camera,
             dir_light: row.dir_light,
             point_light: row.point_light,
-            sprite: row.sprite,
+            sprite: row.sprite.map(Into::into),
             rect_transform: row.rect_transform,
             ui_canvas: row.ui_canvas,
             canvas_scaler: row.canvas_scaler,
@@ -175,7 +176,7 @@ impl From<EntityV53> for EntityRecord {
             ui_mask: row.ui_mask,
             sprite_mask_2d: row.sprite_mask_2d,
             ui_text_links: row.ui_text_links, localized_text: None, camera_target_texture: None, ui_drag_source: None, ui_drop_zone: None, ui_virtual_list: None,
-            sprite_ik_2d: None, navmesh_surface_3d: None, nav_agent_3d: None, ui_event_trigger: None, surface_effector_2d: None, ui_raw_image: None, constant_force_2d: None, relative_joint_2d: None, sprite_shape_2d: None,
+            sprite_ik_2d: None, navmesh_surface_3d: None, nav_agent_3d: None, ui_event_trigger: None, surface_effector_2d: None, ui_raw_image: None, constant_force_2d: None, relative_joint_2d: None, sprite_shape_2d: None, navmesh_link_3d: None,
             camera_stack_2d: row.camera_stack_2d,
             aspect_ratio_fitter: row.aspect_ratio_fitter,
             lod_group: row.lod_group,

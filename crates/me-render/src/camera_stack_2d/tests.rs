@@ -156,7 +156,7 @@ fn camera_stack_pixel_perfect_and_resize_use_actual_member_projection() {
 fn sprite(world: &mut me_ecs::World, at: [f32; 2], size: f32, color: [f32; 4]) -> crate::ExtractedSprite {
     crate::ExtractedSprite { entity: world.spawn_empty().id(), model: Mat4::from_translation(Vec3::new(at[0], at[1], 0.0)), sprite_guid: None, sprite_slice_id: 0,
         sprite_path: String::new(), missing_texture: false, light_mode: LightMode2D::Unlit, normal_scale: 1.0, size: Some([size; 2]), color,
-        flip_x: false, flip_y: false, draw_mode: SpriteDrawMode::Sliced, sort_key: (100, 0, 0, 0), skin: None }
+        flip_x: false, flip_y: false, draw_mode: SpriteDrawMode::Sliced, tile_mode: Default::default(), adaptive_threshold: 0.5, sort_key: (100, 0, 0, 0), skin: None }
 }
 
 fn pixel(bytes: &[u8], size: [u32; 2], [x, y]: [u32; 2]) -> [u8; 4] {

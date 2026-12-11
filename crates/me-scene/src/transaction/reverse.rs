@@ -109,6 +109,7 @@ pub(super) fn apply_inverse_op(world: &mut World, inv: InverseOp, rollback: bool
         InverseOp::RestoreTrail(entity, previous) => trail_2d_transaction::restore(world, entity, previous.map(|value| *value)),
         InverseOp::RestoreSpriteShape2D(entity, previous) => super::sprite_shape_transaction::restore(world, entity, previous.map(|value| *value)),
         InverseOp::RestoreNavMeshSurface3D(entity, previous) => nav_3d::restore_surface(world, entity, previous),
+        InverseOp::RestoreNavMeshLink3D(entity, previous) => nav_3d::restore_link(world, entity, previous),
         InverseOp::RestoreNavAgent3D(entity, previous) => nav_3d::restore_agent(world, entity, previous),
         InverseOp::RestoreLineRenderer2D(entity, previous) => restore_line_renderer_2d(world, entity, previous.map(|value| *value)),
         InverseOp::RestoreCanvasComponent(entity, component, added) => canvas_transaction::restore_canvas_edit(world, entity, &component, added),

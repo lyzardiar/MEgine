@@ -190,6 +190,8 @@ pub(crate) fn loop_range_can_cancel(state: &EditorState) -> bool {
 
 pub(crate) fn focused_control(state: &EditorState) -> Option<&str> { state.particle_inspector.focus.as_deref() }
 
+pub(crate) fn focus_component(state: &mut EditorState) { state.particle_inspector.focus = Some("Particle2DFoldComponent".into()); }
+
 pub(crate) fn discard_for_history(state: &mut EditorState, app: &App) {
     let ring_focus = state.particle_inspector.focus.as_deref().is_some_and(|id| id == RING_MODE
         || id.strip_prefix(fields::PREFIX).and_then(fields::loop_field).is_some());
@@ -311,6 +313,12 @@ pub(crate) fn handle(name: &str, state: &mut EditorState, app: &mut App) -> bool
     state.particle_inspector.focus = Some(name.into());
     if let Some(fold) = command.strip_prefix("Fold").and_then(|fold| FOLDS.iter().position(|&group| group == fold)) {
         if fold <= 1 { cancel_ring_input(state); }
+        if state.particle_inspector.folds[fold] && let Some(field) = fields::current(state)
+            && (fold == 0 || ui::group_of(field) + 1 == fold)
+        {
+            fields::cancel(state);
+            state.particle_inspector.issue = None;
+        }
         state.particle_inspector.folds[fold] ^= true;
         return true;
     }
@@ -518,10 +526,11 @@ pub(crate) fn register_focus(tree: &mut UiTree, state: &EditorState) {
             if inspector.focus.as_deref() == Some(name) { highlight = Some((id, node.style)); }
         }
     }
-    order.sort_by(|a, b| {
-        let section = if curve.is_some() { curve_focus_section(&a.0).cmp(&curve_focus_section(&b.0)) } else { std::cmp::Ordering::Equal };
-        section.then(a.1.y.total_cmp(&b.1.y)).then(a.1.x.total_cmp(&b.1.x))
-    });
+    if curve.is_some() {
+        order.sort_by(|a, b| curve_focus_section(&a.0).cmp(&curve_focus_section(&b.0)).then(a.1.y.total_cmp(&b.1.y)).then(a.1.x.total_cmp(&b.1.x)));
+    } else {
+        crate::insp_widgets::sort_tab_rows(&mut order);
+    }
     if let Some((id, style)) = highlight {
         let flipbook = inspector.focus.as_deref().is_some_and(|name| name.starts_with(flipbook_actions::PREFIX) || name.starts_with("Particle2DField_flipbook.") || name == "Particle2DFoldFlipbook");
         let border_color = if style.border_color == pk::ERR && !flipbook { pk::ERR } else { pk::PINK };
@@ -636,7 +645,8 @@ pub(crate) fn key(key: KeyCode, ctrl: bool, shift: bool, alt: bool, state: &mut 
         || state.open_menu != OpenMenu::None && !color_target(state) { return false; }
     if !state.is_playing && state.particle_inspector.focus.as_deref() == Some("Particle2DPrewarm")
         && settings(state, app).is_some_and(|value| !value.looping || value.trigger_only) {
-        state.particle_inspector.focus = Some("Particle2DLoop".into());
+        state.particle_inspector.focus = Some(if key == KeyCode::Tab && shift { "Particle2DAwake" } else { "Particle2DLoop" }.into());
+        if matches!(key, KeyCode::Enter | KeyCode::NumpadEnter | KeyCode::Space) { return true; }
     }
     if key == KeyCode::Tab && (state.particle_inspector.focus.is_some() || state.particle_inspector.curve.is_some()) {
         return tab(state, app, shift);
@@ -661,6 +671,15 @@ pub(crate) fn key(key: KeyCode, ctrl: bool, shift: bool, alt: bool, state: &mut 
 
 fn tab(state: &mut EditorState, app: &mut App, reverse: bool) -> bool {
     let inspector = &state.particle_inspector;
+    let at_edge = if reverse { inspector.order.borrow().first().cloned() } else { inspector.order.borrow().last().cloned() };
+    if inspector.curve.is_none() && !color_target(state) && at_edge.as_ref().is_some_and(|(id, _)| inspector.focus.as_ref() == Some(id))
+        && state.canvas_tab_order.borrow().1.len() > 1
+    {
+        fields::finish(state, app, false);
+        state.particle_inspector.focus = None;
+        state.canvas_controls.focus = Some("Particle2DFoldComponent".into());
+        return crate::inspector_2d_actions::tab_field(state, app, reverse);
+    }
     let (target, rect) = {
         let order = inspector.order.borrow();
         let count = order.len();

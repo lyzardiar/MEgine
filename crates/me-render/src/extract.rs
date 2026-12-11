@@ -10,7 +10,7 @@ use me_anim::{Skeleton, SkinMatrices, SkinMatrixGpu};
 use crate::pipeline_asset::RenderPipelineAsset;
 use crate::QuadVisualOverrides2D;
 use crate::{SpriteRenderer, SpriteRigAssets2D, SpriteSkin2D};
-use crate::sprite_pass::{extract_sprites, ExtractedSprite, SpriteQuery};
+use crate::sprite_pass::{extract_sprites, ExtractedSprite, SpriteAdaptivePreview, SpriteQuery};
 use crate::extract_lighting_2d::{ExtractedLighting2D, LightingQueries2D};
 use crate::tilemap::{ExtractedTilemaps, TilemapQueries};
 use me_base::{Mat4, Vec3, Vec4};
@@ -449,6 +449,7 @@ pub struct SceneQueries<'w, 's> {
     masks: crate::sprite_mask::SpriteMaskQuery<'w, 's>,
     skins: Query<'w, 's, (Entity, &'static SpriteSkin2D, Option<&'static SpriteRenderer>)>,
     visuals: Option<Res<'w, QuadVisualOverrides2D>>,
+    adaptive_preview: Option<Res<'w, SpriteAdaptivePreview>>,
     tilemaps: TilemapQueries<'w, 's>,
     lighting: LightingQueries2D<'w, 's>,
 }
@@ -478,7 +479,7 @@ pub fn extract_scene_system(mut out: ResMut<ExtractedScene>, pipe: Option<Res<Re
 }
 
 fn extract_scene(out: &mut ExtractedScene, queries: &mut SceneQueries, display: Option<&RuntimeDisplayTransforms>, rigs: Option<&SpriteRigAssets2D>) {
-    let SceneQueries { hierarchy, cameras, dir_lights, point_lights, meshes, sprites, masks, visuals, lighting, shapes, trails, lines, trail_runtime, sorting_groups, .. } = queries;
+    let SceneQueries { hierarchy, cameras, dir_lights, point_lights, meshes, sprites, masks, visuals, adaptive_preview, lighting, shapes, trails, lines, trail_runtime, sorting_groups, .. } = queries;
     out.uses_runtime_display = display.is_some();
     let aspect = if out.aspect > 0.0 { out.aspect.max(0.05) } else { 16.0 / 9.0 };
     let active_camera = cameras.iter().find(|(entity, cam, ..)| cam.active && hierarchy.is_active(*entity));
@@ -556,7 +557,7 @@ fn extract_scene(out: &mut ExtractedScene, queries: &mut SceneQueries, display: 
             ],
         });
     }
-    extract_sprites(&mut out.sprites, &mut out.sprite_mask_receivers, sprites, hierarchy, display, visuals.as_deref(), rigs);
+    extract_sprites(&mut out.sprites, &mut out.sprite_mask_receivers, sprites, hierarchy, display, visuals.as_deref(), rigs, adaptive_preview.as_deref());
     crate::sprite_mask::extract_masks(&mut out.sprite_masks, masks, hierarchy, display);
     crate::sprite_shape_pass::extract_shapes(&mut out.sprite_shapes_2d, shapes, hierarchy, display);
     crate::trail_2d::extract_trails(&mut out.trails_2d, trails, trail_runtime.as_deref(), hierarchy);

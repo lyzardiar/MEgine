@@ -13,6 +13,13 @@ export interface ScriptNavQueryOptions3D {
 export interface ScriptNavPathResult3D {
   readonly status: ScriptNavPathStatus3D;
   readonly waypoints: readonly Readonly<ScriptVec3>[];
+  readonly linkSpans?: readonly ScriptNavLinkSpan3D[];
+}
+export interface ScriptNavLinkSpan3D {
+  readonly linkId: string;
+  readonly direction: "StartToEnd" | "EndToStart";
+  readonly entryIndex: number;
+  readonly exitIndex: number;
 }
 export interface ScriptAgentStatus3D {
   readonly enabled: boolean;
@@ -420,6 +427,8 @@ export interface ScriptHostApi {
   setBodyFrozen2D(frozen: boolean): void;
   setAnimatorFloat(target: EntityId | null, name: string, value: number): void;
   setAnimatorBool(target: EntityId | null, name: string, value: boolean): void;
+  /** Set the 2D Animator override weight for the next animation step. Finite values are clamped to [0, 1]. */
+  setAnimatorOverrideWeight(target: EntityId | null, weight: number): void;
   setAnimationPaused(target: EntityId | null, paused: boolean): void;
   /** Restart the target's current animation driver when this callback commits. */
   replayAnimation(target?: EntityId | null): void;

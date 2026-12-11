@@ -50,6 +50,10 @@ pub(crate) fn run(args: &[String]) -> Result {
     fs::write(project.join(me_project::PROJECT_FILE), format!("(name: \"Static Navigation 3D\", engine_version: {:?}, startup_scene: {:?})", me_project::ENGINE_VERSION, SCENE))?;
     me_project::Project::open(&project)?;
     let mut editor = Editor::open(&project)?;
+    if args.iter().any(|arg| arg == "--nav-link-ui") {
+        let capture = args.iter().any(|arg| arg == "--nav-ui-frames").then(|| views::WindowCapture::new(path)).transpose()?;
+        return narrow::verify_links(&mut editor, path, capture);
+    }
     if args.iter().any(|arg| arg == "--nav-ui-only") {
         let capture = args.iter().any(|arg| arg == "--nav-ui-frames").then(|| views::WindowCapture::new(path)).transpose()?;
         return narrow::verify(&mut editor, capture);
@@ -63,10 +67,14 @@ struct Editor { app: App, state: EditorState }
 
 impl Editor {
     fn open(project: &Path) -> Result<Self> {
+        Self::open_scene(project, Path::new(SCENE))
+    }
+
+    fn open_scene(project: &Path, scene: &Path) -> Result<Self> {
         let project = project.canonicalize()?;
         let mut app = crate::build_editor_app(true);
         let mut state = EditorState::for_project(project.clone(), me_project::asset_mount(&project));
-        state.open_scene_document(&project.join(SCENE), &mut app)?;
+        state.open_scene_document(&project.join(scene), &mut app)?;
         let mut editor = Self { app, state };
         editor.refresh();
         Ok(editor)

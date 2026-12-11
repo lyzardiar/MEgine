@@ -1,4 +1,5 @@
 //! Frozen rkyv layout of the last scene archive before world trails.
+use super::sprite_renderer::LegacySpriteRenderer;
 use super::common::AudioSourceV51;
 use super::v9::GridV9;
 use super::{Archive, Deserialize};
@@ -22,7 +23,7 @@ struct EntityV48 {
     camera: Option<SerializedCamera3D>,
     dir_light: Option<SerializedDirLight>,
     point_light: Option<SerializedPointLight>,
-    sprite: Option<SerializedSpriteRenderer>,
+    sprite: Option<LegacySpriteRenderer>,
     rect_transform: Option<SerializedRectTransform>,
     ui_canvas: Option<SerializedUiCanvas>,
     canvas_scaler: Option<CanvasScaler>,
@@ -113,7 +114,7 @@ pub(in crate::format) fn decode_bin_v48(payload: &[u8]) -> Result<SceneAsset, Sc
             camera: row.camera,
             dir_light: row.dir_light,
             point_light: row.point_light,
-            sprite: row.sprite,
+            sprite: row.sprite.map(Into::into),
             rect_transform: row.rect_transform,
             ui_canvas: row.ui_canvas,
             canvas_scaler: row.canvas_scaler,
@@ -163,7 +164,7 @@ pub(in crate::format) fn decode_bin_v48(payload: &[u8]) -> Result<SceneAsset, Sc
             ui_mask: row.ui_mask,
             sprite_mask_2d: row.sprite_mask_2d,
             ui_text_links: row.ui_text_links, localized_text: None, camera_target_texture: None, ui_drag_source: None, ui_drop_zone: None, ui_virtual_list: None,
-            sprite_ik_2d: None, navmesh_surface_3d: None, nav_agent_3d: None, ui_event_trigger: None, surface_effector_2d: None, ui_raw_image: None, constant_force_2d: None, relative_joint_2d: None, sprite_shape_2d: None,
+            sprite_ik_2d: None, navmesh_surface_3d: None, nav_agent_3d: None, ui_event_trigger: None, surface_effector_2d: None, ui_raw_image: None, constant_force_2d: None, relative_joint_2d: None, sprite_shape_2d: None, navmesh_link_3d: None,
             camera_stack_2d: row.camera_stack_2d,
             aspect_ratio_fitter: row.aspect_ratio_fitter,
             lod_group: row.lod_group,

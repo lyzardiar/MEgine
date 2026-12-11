@@ -31,6 +31,12 @@ impl EditorState {
         let discard_bounds = self.selected != entity && self.camera_follow.polygon.as_ref().is_some_and(|draft| draft.changed(self));
         if self.selected != entity {
             crate::inspector_camera_follow_2d::polygon::discard(self, false);
+            self.nav.link.mode = None;
+            self.nav.link.drag = None;
+            self.nav.link.draft = None;
+            self.nav.link.focus = None;
+            self.nav.link.direction = None;
+            self.nav.link.error = None;
             crate::inspector_panel::line_renderer_2d::reset(self);
             self.particle_preview.reset_3d_context(app, self.selected);
             self.particle_preview.reset_3d_context(app, entity);
@@ -49,6 +55,7 @@ impl EditorState {
             crate::lighting_2d_input::clear_selection(self);
         }
         if self.selected != entity && !self.inspector_locked {
+            crate::inspector_2d::adaptive::cancel(self);
             if self.open_menu == crate::state::OpenMenu::CanvasPicker
                 && self.canvas_picker.as_deref().is_some_and(|id| crate::inspector_canvas_sprite_swap::tab_control(id) || crate::canvas_binding_ui::owns_picker(id)) { self.close_menus(); }
             self.canvas_swap.inspect(entity);

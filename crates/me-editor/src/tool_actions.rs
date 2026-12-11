@@ -22,6 +22,7 @@ use me_ecs::LocalTransform;
 use me_render::DirectionalLight;
 
 pub fn apply_tool_slider(id: &str, t: f32, state: &mut EditorState, app: &mut App) -> bool {
+    if id == crate::animator_override_layers::SLIDER { crate::animator_override_layers::set_drag_weight(state, t); return true; }
     if crate::urp_settings::apply_urp_slider(id, t, app) {
         return true;
     }
@@ -128,7 +129,7 @@ pub fn apply_tool_slider(id: &str, t: f32, state: &mut EditorState, app: &mut Ap
             true
         }
         "Slider_AnimStateSpeed" => {
-            crate::inspector_anim2d::edit_controller(state, app, |state, ctrl| {
+            crate::inspector_anim2d::edit_graph(state, app, |state, ctrl| {
                 if let AnimatorSelection::State(si) = state.tools.anim_selected && let Some(st) = ctrl.states.get_mut(si) { st.speed = 0.1 + t * 2.9; }
             });
             true
@@ -381,9 +382,9 @@ fn handle_animator_dynamic_command(name: &str, state: &mut EditorState, app: &mu
         if crate::animator_sub_state_machine::select_leaf(state, app, si) { return true; }
         if let Some(src) = state.tools.anim_pending_src.take() {
             crate::inspector_anim2d::blend::reset(state);
-            let transition = crate::inspector_anim2d::edit_controller(state, app, |_, ctrl| {
+            let transition = crate::inspector_anim2d::edit_graph(state, app, |state, ctrl| {
                 let dst = ctrl.states.get(si)?.name.clone();
-                if dst == src { return None; }
+                if dst == src && !state.animator2d.layer.override_selected { return None; }
                 let index = ctrl.transitions.len();
                 ctrl.transitions.push(AnimatorTransition { from_state: src.clone(), to_state: dst.clone(), duration: 0.20, blend_2d: Default::default(), has_exit_time: true, exit_time: 0.85, condition: None });
                 Some((index, dst))
@@ -429,18 +430,21 @@ fn handle_animator_dynamic_command(name: &str, state: &mut EditorState, app: &mu
         "AnimSaveAssetBtn" => if !crate::inspector_anim2d::save_controller(state) { save_animator_asset(state, app); },
         "AnimBeginTransBtn" => {
             if let AnimatorSelection::State(si) = state.tools.anim_selected {
-                state.tools.anim_pending_src = crate::inspector_anim2d::controller(state, app).and_then(|ctrl| ctrl.states.get(si)).map(|st| st.name.clone());
+                state.tools.anim_pending_src = crate::inspector_anim2d::graph(state, app).and_then(|ctrl| ctrl.states.get(si).map(|st| st.name.clone()));
             }
         }
         "AnimAddStateBtn" | "AnimAddParam_Float" | "AnimAddParam_Bool" | "AnimAddParam_Trig" |
         "AnimStateLoopToggle" | "AnimTransExitToggle" | "AnimSetDefaultBtn" | "AnimDelStateBtn" => {
             if matches!(name, "AnimAddStateBtn" | "AnimDelStateBtn") { crate::inspector_anim2d::blend::reset(state); }
-            crate::inspector_anim2d::edit_controller(state, app, |state, ctrl| {
+            crate::inspector_anim2d::edit_graph(state, app, |state, ctrl| {
                 match name {
                     "AnimAddStateBtn" => {
-                        let idx = ctrl.states.len() + 1;
-                        ctrl.states.push(AnimatorStateNode { name: format!("State_{idx}"), motion: format!("Clips/Motion_{idx}.anim"), motion_2d: None, blend_tree_1d: None, blend_tree_2d_directional: None,
-                            speed: 1.0, duration: 1.0, looping: true, position: [260.0 + (idx as f32 * 28.0) % 240.0, 220.0], bob_amp: 0.08, spin_deg: 20.0 });
+                        let override_layer = state.animator2d.layer.override_selected;
+                        let idx = (ctrl.states.len() + 1..).find(|idx| !override_layer || ctrl.states.iter().all(|node| node.name != format!("State_{idx}"))).unwrap();
+                        let name = format!("State_{idx}");
+                        if override_layer && ctrl.states.is_empty() { ctrl.default_state.clone_from(&name); }
+                        ctrl.states.push(AnimatorStateNode { name, motion: if override_layer { String::new() } else { format!("Clips/Motion_{idx}.anim") }, motion_2d: None, blend_tree_1d: None, blend_tree_2d_directional: None,
+                            speed: 1.0, duration: 1.0, looping: true, position: [260.0 + (idx as f32 * 28.0) % 240.0, 220.0], bob_amp: if override_layer { 0.0 } else { 0.08 }, spin_deg: if override_layer { 0.0 } else { 20.0 } });
                         state.tools.anim_selected = AnimatorSelection::State(ctrl.states.len() - 1);
                     }
                     "AnimAddParam_Float" | "AnimAddParam_Bool" | "AnimAddParam_Trig" => {
@@ -460,14 +464,14 @@ fn handle_animator_dynamic_command(name: &str, state: &mut EditorState, app: &mu
                                 ctrl.default_state.clone_from(&ctrl.states[si].name);
                                 ctrl.current_state.clone_from(&ctrl.default_state);
                             }
-                            "AnimDelStateBtn" if ctrl.states.len() > 1 => {
+                            "AnimDelStateBtn" if ctrl.states.len() > 1 || state.animator2d.layer.override_selected => {
                                 let removed = ctrl.states.remove(si).name;
                                 ctrl.transitions.retain(|t| t.from_state != removed && t.to_state != removed);
                                 if removed == ctrl.default_state {
-                                    ctrl.default_state.clone_from(&ctrl.states[0].name);
+                                    ctrl.default_state = ctrl.states.first().map_or_else(String::new, |node| node.name.clone());
                                     ctrl.current_state.clone_from(&ctrl.default_state);
                                 }
-                                state.tools.anim_selected = AnimatorSelection::State(0);
+                                state.tools.anim_selected = if ctrl.states.is_empty() { AnimatorSelection::None } else { AnimatorSelection::State(0) };
                             }
                             _ => {}
                         },

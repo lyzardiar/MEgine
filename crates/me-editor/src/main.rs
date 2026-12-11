@@ -3,10 +3,13 @@
 
 mod agent_panel;
 mod animator_panel;
+mod animator_override_layers;
+mod animator_override_preview;
 mod animator_sub_state_machine;
 mod audio_mixer_actions;
 mod audio_mixer_echo;
 mod audio_mixer_input;
+mod audio_mixer_compressor;
 mod audio_mixer_low_pass;
 mod audio_mixer_number;
 mod audio_mixer_panel;
@@ -75,6 +78,7 @@ mod render_texture_ui;
 mod headless_project_save;
 mod headless_lighting_2d;
 mod headless_sprite_normal_2d;
+mod headless_sprite_adaptive_tiling;
 mod headless_physics_3d;
 mod headless_polygon_collider_2d;
 mod edge_collider_2d_verification_args;
@@ -189,6 +193,7 @@ mod inspector_ik2d;
 mod skin2d_editor_tests;
 mod scene_ik2d_overlay;
 mod scene_skin2d_overlay;
+mod scene_sprite_adaptive;
 mod scene_sprite_mask_overlay;
 mod timeline_2d_bones;
 mod sprite_slice_editor;
@@ -232,7 +237,6 @@ use me_scene::ScenePlugin;
 use me_script::ScriptPlugin;
 use me_ui::{SplitAxis, UiTree};
 use state::{EditorState, WindowAction};
-use std::path::Path;
 use std::sync::Arc;
 use std::time::Instant;
 use winit::application::ApplicationHandler;
@@ -337,7 +341,6 @@ impl NativeEditorRunner {
             _ => return None,
         })
     }
-
     fn apply_window_action(&mut self, event_loop: &ActiveEventLoop) {
         let Some(action) = self.editor_state.window_action.take() else { return };
         let Some(w) = &self.window else { return };
@@ -414,13 +417,8 @@ impl ApplicationHandler<EditorUserEvent> for NativeEditorRunner {
         self.config = Some(config);
         self.compositor = Some(compositor);
     }
-
-    fn suspended(&mut self, event_loop: &ActiveEventLoop) {
-        self.handle_window_event(event_loop, WindowEvent::Focused(false));
-    }
-
+    fn suspended(&mut self, event_loop: &ActiveEventLoop) { self.handle_window_event(event_loop, WindowEvent::Focused(false)); }
     fn exiting(&mut self, _: &ActiveEventLoop) { if self.editor_state.game_input.captured { self.editor_state.game_window_focus(&mut self.app, false); } }
-
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
         #[cfg(windows)]
         if let (Some(reader), Some(window)) = (&mut self.screen_reader, &self.window) { reader.process_event(window, &event); }
@@ -430,7 +428,6 @@ impl ApplicationHandler<EditorUserEvent> for NativeEditorRunner {
             reader.refresh_gate(window, &self.editor_state, &self.app, self.last_tree.as_ref());
         }
     }
-
     #[cfg(windows)]
     fn user_event(&mut self, _: &ActiveEventLoop, event: EditorUserEvent) {
         use screen_reader::windows::Event;
@@ -464,16 +461,7 @@ impl NativeEditorRunner {
                 self.editor_state.game_window_focus(&mut self.app, true);
                 self.editor_state.reload_prefab_sources(&mut self.app);
             }
-            WindowEvent::Focused(false) => {
-                script_hot_reload::focus_changed(&mut self.editor_state);
-                self.editor_touch = None;
-                self.controls.cancel_canvas_drag(&mut self.editor_state, &mut self.app);
-                if self.editor_state.numeric_field.as_deref().is_some_and(crate::inspector_canvas_group_actions::is_alpha_field) {
-                    crate::keyboard::finish_text_focus(&mut self.editor_state, &mut self.app);
-                }
-                if crate::color_picker::finish_input_color_drag(&mut self.app, &mut self.editor_state, false) { self.controls.active_drag = None; }
-                self.controls.handle_window_focus_lost(&mut self.editor_state, &mut self.app);
-            }
+            WindowEvent::Focused(false) => self.handle_focus_lost(),
             WindowEvent::Resized(new_size) => {
                 if let (Some(gpu), Some(surface), Some(cfg)) = (&self.gpu, &self.surface, &mut self.config)
                     && new_size.width > 0
@@ -642,6 +630,8 @@ impl NativeEditorRunner {
                     timeline_2d_actions::refresh_diagnostics(&mut self.editor_state, &mut self.app);
                     tile_anim_scene_preview::advance(&mut self.editor_state, &self.app, Instant::now());
                     comp.canvas.sync_swap_inspector(&mut self.app, &mut self.editor_state, &mut comp.scene_renderer);
+                    comp.canvas.sync_adaptive_inspector(&mut self.app, &mut self.editor_state, &mut comp.scene_renderer);
+                    nav_actions::link::reconcile(&mut self.editor_state, &self.app);
                     if let Some(timing) = &mut frame_timing { timing.ui_started = Some(Instant::now()); }
                     let (mut tree, mut paint) = self.editor_state.build_live_viewport_tree(&mut self.app, [cfg.width, cfg.height], |tree| comp.collect_ui_paint(tree));
                     let ik_cancelled = scene_ik2d_overlay::cancel_if_hidden(&mut self.editor_state, &mut self.app, &tree);
@@ -786,6 +776,7 @@ fn main() {
         return;
     }
     me_base::init_telemetry(true);
+    if headless_sprite_adaptive_tiling::run_if_requested(&args) { return; }
     if let Some(result) = headless_line_renderer_2d::run_if_requested(&args_os) {
         if let Err(error) = result { eprintln!("Line Renderer 2D verification failed: {error}"); std::process::exit(1); }
         return;
@@ -930,15 +921,7 @@ fn main() {
         }
         return;
     }
-    if args.iter().any(|a| a == "--verify-m3") {
-        headless::run_m3_verification();
-        return;
-    }
-    if let Some(i) = args.iter().position(|a| a == "--capture-editor") {
-        let out = args.get(i + 1).map(|s| s.as_str()).unwrap_or("tmp/docs-artifacts/unity-realign/editor.png");
-        headless::run_capture_editor(Path::new(out), &args);
-        return;
-    }
+    if headless::run_capture_or_verify_m3(&args) { return; }
     if let Err(err) = run_editor(&args_os) {
         eprintln!("me-editor: {err}");
         std::process::exit(if err.is_activity_conflict() { 5 } else if err.code == "NoEnabledStartupScene" { 3 } else { 1 });

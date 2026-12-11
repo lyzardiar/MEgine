@@ -36,6 +36,7 @@ pub fn comp_from_trigger(name: &str) -> Option<CompKind> {
         "CompMenu_Timeline" | "Fold_Timeline" => Some(CompKind::Timeline),
         "CompMenu_Animator" | "Fold_Animator" => Some(CompKind::Animator),
         "CompMenu_NavAgent3D" | "Fold_NavAgent3D" => Some(CompKind::NavAgent3D),
+        "CompMenu_NavLink3D" | "Fold_NavLink3D" => Some(CompKind::NavLink3D),
         _ => None,
     }
 }
@@ -167,6 +168,7 @@ pub fn handle_inspector_command(
 
     match name {
         "InspLockBtn" => {
+            crate::inspector_2d::adaptive::cancel(state);
             state.inspector_locked = !state.inspector_locked;
             state.locked_entity = if state.inspector_locked { state.selected } else { None };
             return true;
@@ -373,6 +375,7 @@ fn reset_component(state: &mut EditorState, app: &mut App, e: me_ecs::Entity) {
         CompKind::Timeline => { app.world.entity_mut(e).insert(TimelinePlayer { duration: 4.0, looping: true, ..Default::default() }); }
         CompKind::Animator => { app.world.entity_mut(e).insert(AnimatorController::default_locomotion()); }
         CompKind::NavAgent3D => { crate::inspector_nav::edit_agent(state, app, e, Some(Default::default()), "Reset NavMesh Agent 3D"); return; }
+        CompKind::NavLink3D => { crate::nav_actions::link::edit(state, app, e, Some(Default::default()), "Reset NavMesh Link 3D"); return; }
     }
     state.log("INFO", format!("Reset {}", kind.label()));
 }
@@ -424,6 +427,7 @@ fn remove_component(state: &mut EditorState, app: &mut App, e: me_ecs::Entity) {
         CompKind::Timeline => { app.world.entity_mut(e).remove::<TimelinePlayer>(); }
         CompKind::Animator => { app.world.entity_mut(e).remove::<AnimatorController>(); }
         CompKind::NavAgent3D => { crate::inspector_nav::edit_agent(state, app, e, None, "Remove NavMesh Agent 3D"); return; }
+        CompKind::NavLink3D => { crate::nav_actions::link::edit(state, app, e, None, "Remove NavMesh Link 3D"); return; }
         CompKind::Transform | CompKind::Material | CompKind::Light2D | CompKind::ShadowCaster2D | CompKind::GraphicEffect(_) => return,
     }
     state.log("INFO", format!("Removed {}", kind.label()));
@@ -443,13 +447,40 @@ pub fn commit_inspector_name(state: &mut EditorState, app: &mut App) {
     let _ = state.commit_tx(app, batch);
 }
 
-pub fn commit_inspector_number(state: &mut EditorState, app: &mut App) {
-    state.focused_input = FocusedInput::None;
-    let Some(field) = state.numeric_field.take() else { return };
-    let Ok(val) = state.numeric_draft.trim().parse::<f32>() else { return };
-    if !val.is_finite() {
+fn transform_number(state: &EditorState, app: &App, field: &str) -> Option<f32> {
+    let transform = app.world.get::<LocalTransform>(state.inspected_entity()?)?;
+    let (kind, axis) = field.split_once('_')?;
+    let axis = match axis { "X" => 0, "Y" => 1, "Z" => 2, _ => return None };
+    match kind {
+        "Pos" => Some(transform.translation[axis]),
+        "Rot" => Some(quat_to_euler_deg(transform.rotation)[axis]),
+        "Scale" => Some(transform.scale[axis]),
+        _ => None,
+    }
+}
+
+pub(crate) fn begin_transform_edit(state: &mut EditorState, app: &App, field: &str) {
+    if field.starts_with("Pos_") && state.inspected_entity().is_some_and(|entity| crate::inspector_panel::prefab::prefab_ops::nested_placement_locked(app, entity, "transform.translation")) {
+        state.status_message = "Nested placement is locked in the scene".into();
         return;
     }
+    let Some(value) = transform_number(state, app, field) else { return; };
+    state.numeric_field = Some(field.into());
+    state.numeric_draft = crate::insp_widgets::fmt_num(value);
+    state.canvas_replace_draft = false;
+    state.focused_input = FocusedInput::InspectorNumber;
+}
+
+pub(crate) fn finite_number(input: &str) -> Option<f32> {
+    input.trim().parse::<f32>().ok().filter(|value| value.is_finite())
+}
+
+pub fn commit_inspector_number(state: &mut EditorState, app: &mut App) {
+    let value = finite_number(&state.numeric_draft);
+    if value.is_none() && state.numeric_field.as_deref().is_some_and(crate::insp_widgets::is_transform_axis) { return; }
+    state.focused_input = FocusedInput::None;
+    let Some(field) = state.numeric_field.take() else { return };
+    let Some(val) = value else { return };
     if matches!(field.as_str(), "UvTile_X" | "UvTile_Y" | "UvOff_X" | "UvOff_Y") {
         if let Some(e) = state.inspected_entity() && let Some(mesh) = app.world.get::<MeshRenderer>(e) {
             let initial = [mesh.uv_tiling[0], mesh.uv_tiling[1], mesh.uv_offset[0], mesh.uv_offset[1]];
@@ -471,6 +502,7 @@ pub fn commit_inspector_number(state: &mut EditorState, app: &mut App) {
         }
         return;
     }
+    if transform_number(state, app, &field).is_some_and(|old| old == val || crate::insp_widgets::fmt_num(old) == state.numeric_draft.trim()) { return; }
     let uniform = state.uniform_scale_lock;
     let update = |tr: &mut LocalTransform| match field.as_str() {
             "Pos_X" => tr.translation[0] = val,

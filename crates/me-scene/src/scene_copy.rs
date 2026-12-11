@@ -192,7 +192,7 @@ impl SceneSubtree {
         let offset = self.records.first().is_some_and(|root| root.tilemap.is_none()).then(|| Vec3::from_array(root_offset));
         let ids = self.records.iter().any(is_linked_root).then(|| allocate_instance_ids(world, &self.records));
         let entities = spawn_records(world, &self.records, SCENE_SCHEMA_VERSION, offset, external, Some(&self.external_binding_ids), ids.as_ref())?;
-        if particle_bindings || self.records.iter().any(|record| record.lod_group.is_some() || record.composite_member_2d.is_some()) { assign_document_ids(world); }
+        if particle_bindings || self.records.iter().any(|record| record.lod_group.is_some() || record.composite_member_2d.is_some() || record.navmesh_link_3d.is_some()) { assign_document_ids(world); }
         if particle_bindings {
             let ids = self.records.iter().map(|record| (record.snapshot_record_id.unwrap_or(record.stable_id), record_id(world, entities[&record.stable_id]))).collect();
             crate::particle_references::remap_live(world, entities.values().copied(), &ids);

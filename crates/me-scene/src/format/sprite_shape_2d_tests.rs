@@ -47,7 +47,7 @@ fn authored_shape() -> SerializedSpriteShape2D {
 fn legacy_ron_without_sprite_shape_preserves_scene_bytes_and_prefab_fields() {
     let old_text = legacy_scene_ron();
     let scene = decode_scene_ron(&old_text).unwrap();
-    assert_eq!(scene.schema_version, 73);
+    assert_eq!(scene.schema_version, SCENE_SCHEMA_VERSION);
     assert!(scene.entities.iter().all(|row| row.sprite_shape_2d.is_none()));
 
     let path = std::env::temp_dir().join(format!("me-scene-shape-v72-{}.mscene.ron", std::process::id()));
@@ -77,7 +77,7 @@ fn legacy_mscene72_matches_the_previous_production_writer() {
     let archive = include_bytes!("fixtures/sprite_shape_legacy_v72.mscene.bin");
     assert!(archive.starts_with(b"MSCENE72"));
     let upgraded = decode_scene_bin(archive).unwrap();
-    assert_eq!(upgraded.schema_version, 73);
+    assert_eq!(upgraded.schema_version, SCENE_SCHEMA_VERSION);
     assert!(upgraded.entities.iter().all(|row| row.sprite_shape_2d.is_none()));
     assert_eq!(upgraded, expected);
 }
@@ -85,6 +85,8 @@ fn legacy_mscene72_matches_the_previous_production_writer() {
 #[test]
 fn legacy_mscene72_preserves_all_authored_values() {
     let mut scene = decode_scene_ron(&legacy_scene_ron()).unwrap();
+    scene.entities[0].sprite = Some(SpriteRenderer { sprite_path: "Sprites/Panel.png".into(), sprite_slice_id: 9,
+        draw_mode: me_base::SpriteDrawMode::Tiled, size: Some([31.0, 21.0]), flip_y: true, normal_scale: 1.25, ..Default::default() });
     scene.entities[0].particle_system_2d = Some(SerializedParticleSystem2D { prewarm: true, ..Default::default() });
     scene.entities[0].constant_force_2d = Some(ConstantForce2D { world_force: [2.0, -3.0], ..Default::default() });
     scene.entities[1].relative_joint_2d = Some(SerializedRelativeJoint2D { linear_offset: [2.0, 3.0], ..Default::default() });
@@ -94,7 +96,7 @@ fn legacy_mscene72_preserves_all_authored_values() {
     let archive = legacy::encode_sprite_shape_legacy_fixture(scene.clone());
     assert!(archive.starts_with(b"MSCENE72"));
     let upgraded = decode_scene_bin(&archive).unwrap();
-    assert_eq!(upgraded.schema_version, 73);
+    assert_eq!(upgraded.schema_version, SCENE_SCHEMA_VERSION);
     assert!(upgraded.entities.iter().all(|row| row.sprite_shape_2d.is_none()));
     assert_eq!(upgraded, scene);
 }
@@ -107,7 +109,7 @@ fn sprite_shape_ron_rkyv_and_entity_lifecycle_roundtrip() {
     let ron = ron::ser::to_string_pretty(&scene, ron::ser::PrettyConfig::default()).unwrap();
     assert_eq!(decode_scene_ron(&ron).unwrap(), scene);
     let bin = encode_scene_bin(&scene).unwrap();
-    assert!(bin.starts_with(b"MSCENE73"));
+    assert!(bin.starts_with(SCENE_BIN_MAGIC));
     assert_eq!(decode_scene_bin(&bin).unwrap(), scene);
 
     let mut world = World::new();
