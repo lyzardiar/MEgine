@@ -144,7 +144,7 @@ impl ConvexPolygon2D {
         let tolerance = 32.0 * f64::EPSILON * self.scale.max(view.half[0]).max(view.half[1]);
         let overflow = |point: DVec2| self.edges.iter().zip(&insets)
             .map(|(edge, inset)| edge.normal.dot(point) - edge.bound + inset).fold(0.0, f64::max);
-        let solution = |point, too_large| PolygonSolution {
+        let solution = |point: DVec2, too_large| PolygonSolution {
             center: (point + self.origin).to_array(), max_overflow: overflow(point), too_large,
         };
         if overflow(candidate) <= tolerance { return solution(candidate, false); }

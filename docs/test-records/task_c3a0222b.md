@@ -12,11 +12,11 @@
 
 | 检查 | 命令或操作 | 实际结果 |
 | --- | --- | --- |
-| 差异与 Rust 语法 | `git diff --check`。变更 Rust 文件以 `rustfmt --edition 2024 --emit stdout --config skip_children=true` 逐个解析 | 退出码 0。83 个 Rust 文件，0 个语法错误 |
+| 差异与 Rust 语法 | `git diff --check`。变更 Rust 文件以 `rustfmt --edition 2024 --emit stdout --config skip_children=true` 逐个解析 | 退出码 0。84 个 Rust 文件，0 个语法错误 |
 | 架构门禁 | `python scripts/check-arch.py` | 退出码 0。检查 26 个包，57 项软告警 |
 | 历史归档布局 | 将冻结 MSCENE72 实体宏展开字段与基线归档比较 | 91 个字段的类型与顺序一致。含旧版矩形跟随字段 |
 | 无头夹具生成 | `python scripts/verify-camera-polygon-2d.py --fixtures-only --run-id fixture-preflight` | 退出码 0。每端 13 个场景和 48 个采样点 |
-| 共用几何定向单测 | `cargo test -p me-base -q camera_polygon_2d` | 已提交受管队列，当前未生成退出码 |
+| 共用几何定向单测 | `cargo test -p me-base -q camera_polygon_2d` | 首次退出码 1。求解闭包参数触发 E0282，已明确参数类型。复测进入受管队列 |
 | 编辑器类型检查 | `cargo check -p me-editor --message-format=short -q` | 已提交受管队列，当前未生成退出码 |
 
 夹具预检产物位于 `tmp/docs-artifacts/task_c3a0222b/fixture-preflight/summary.json`，SHA-256 为 `408707c7cbb689d30a4fad1d13be638bc961bff22e76e1466adea179aad8defa`。新建同类回执时使用新的 `--run-id`。
