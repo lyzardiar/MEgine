@@ -32,7 +32,7 @@ pub(crate) fn overlays(app: &App, state: &EditorState) -> (Option<NavMeshGizmo>,
             if !waypoints.is_empty() { waypoints.insert(0, start); }
             let status = runtime.last_path_status?;
             Some(NavPathGizmo { start, goal, extents: runtime.last_query_options.query_extents.into(),
-                result: NavPathResult3D { status, waypoints, start_poly: runtime.current_poly, end_poly: None } })
+                result: NavPathResult3D { status, waypoints, start_poly: runtime.current_poly, end_poly: None, link_spans: Vec::new() } })
         })
     } else if state.nav.tab == Tab::PathPreview && state.nav.enabled {
         let (start, goal, options) = (state.nav.start, state.nav.goal, state.nav.options);

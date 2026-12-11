@@ -1,11 +1,11 @@
-use super::{NavMesh3D, NavMeshSurface3D, NavPathResult3D, NavPathStatus3D, NavQueryOptions3D, geometry};
+use super::{NavLinkEdge3D, NavMesh3D, NavMeshLinkDiagnostic3D, NavMeshSurface3D, NavPathResult3D, NavPathStatus3D, NavQueryOptions3D, geometry, links::{LinkRegistry, SurfaceIdentity}};
 use bevy_ecs::{prelude::Resource, system::SystemState};
 use me_asset::navmesh::{NavMeshAssetError, NavMeshAssetIndex};
 use me_base::{AssetGuid, Vec3};
 use me_ecs::{Entity, HierarchyOrder, Query, SceneHierarchy, World};
 use me_platform::Vfs;
 use me_render::gizmo::PickMeshData;
-use std::{collections::HashSet, path::{Path, PathBuf}, sync::Arc};
+use std::{collections::{HashMap, HashSet}, path::{Path, PathBuf}, sync::Arc};
 
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum NavMeshAssetStatus3D {
@@ -48,13 +48,14 @@ pub struct NavMeshRegistry3D {
     live_hash: Option<[u8; 32]>,
     binary: Option<Arc<[u8]>>,
     invalid: Option<NavMeshAssetError>,
+    pub(super) links: LinkRegistry,
 }
 
 pub type NavMeshRuntime3D = NavMeshRegistry3D;
 
 impl NavMeshRegistry3D {
     pub fn find_path(&self, start: Vec3, goal: Vec3, options: NavQueryOptions3D) -> NavPathResult3D {
-        self.loaded_mesh.as_ref().map_or_else(unavailable_path, |mesh| mesh.find_path(start, goal, options))
+        self.loaded_mesh.as_ref().map_or_else(unavailable_path, |mesh| mesh.find_path_with_links(start, goal, options, &self.links.edges))
     }
 
     fn warn_once(&mut self, key: NavMeshWarnKey, message: &str) {
@@ -84,7 +85,28 @@ impl NavMeshRegistry3D {
 }
 
 pub fn unavailable_path() -> NavPathResult3D {
-    NavPathResult3D { status: NavPathStatus3D::NavMeshUnavailable, waypoints: Vec::new(), start_poly: None, end_poly: None }
+    NavPathResult3D { status: NavPathStatus3D::NavMeshUnavailable, waypoints: Vec::new(), start_poly: None, end_poly: None, link_spans: Vec::new() }
+}
+
+#[derive(Clone, Default, Resource)]
+pub(super) struct PublishedNavigation3D {
+    pub mesh: Option<Arc<NavMesh3D>>,
+    pub edges: Arc<[NavLinkEdge3D]>,
+    pub diagnostics: Arc<HashMap<Entity, NavMeshLinkDiagnostic3D>>,
+    pub surface: Option<SurfaceIdentity>,
+    pub revision: u64,
+}
+
+impl From<&NavMeshRegistry3D> for PublishedNavigation3D {
+    fn from(registry: &NavMeshRegistry3D) -> Self {
+        Self { mesh: registry.loaded_mesh.clone(), edges: registry.links.edges.clone(), diagnostics: registry.links.diagnostics.clone(),
+            surface: registry.links.surface, revision: registry.revision }
+    }
+}
+
+pub(super) fn published_navigation(world: &World) -> PublishedNavigation3D {
+    world.get_resource::<PublishedNavigation3D>().cloned()
+        .or_else(|| world.get_resource::<NavMeshRegistry3D>().map(PublishedNavigation3D::from)).unwrap_or_default()
 }
 
 #[derive(Clone, Resource)]
@@ -113,6 +135,7 @@ pub(super) fn active_surface(world: &mut World) -> (Option<(Entity, NavMeshSurfa
 pub(super) fn update_registry(world: &mut World, lookup: Option<&NavMeshLookup3D>, live_hash: Option<[u8; 32]>, force_revision: bool) {
     let (active, multiple) = active_surface(world);
     let mut registry = world.remove_resource::<NavMeshRegistry3D>().unwrap_or_default();
+    let previous_revision = registry.revision;
     registry.live_hash = live_hash;
     registry.active_surface = active.as_ref().map(|(entity, _)| *entity);
     if let Some((entity, binding)) = active.filter(|(_, s)| s.asset_guid.is_some_and(|guid| !guid.is_zero()) || !s.asset_path.is_empty()) {
@@ -193,6 +216,8 @@ pub(super) fn update_registry(world: &mut World, lookup: Option<&NavMeshLookup3D
     } else {
         registry.warned_keys.retain(|key| key.kind != NavMeshWarnKind::MultipleActiveSurfaces);
     }
+    let changed = registry.links.refresh(world, registry.loaded_mesh.as_ref(), registry.active_surface);
+    if changed && registry.revision == previous_revision { registry.bump_revision(); }
     world.insert_resource(registry);
 }
 
@@ -220,14 +245,24 @@ pub(crate) fn refresh_play_navmesh(world: &mut World) {
     if !super::agent::is_navigation_play(world) { return; }
     let lookup = world.get_resource::<NavMeshLookup3D>().cloned();
     let live_hash = world.get_resource::<NavMeshEditBackup>().and_then(|backup| backup.registry.as_ref()?.live_hash);
-    if let Some(lookup) = lookup.as_ref() { update_registry(world, Some(lookup), live_hash, false); }
+    if let Some(lookup) = lookup.as_ref() {
+        update_registry(world, Some(lookup), live_hash, false);
+    } else if let Some(mut registry) = world.remove_resource::<NavMeshRegistry3D>() {
+        if registry.links.refresh(world, registry.loaded_mesh.as_ref(), registry.active_surface) { registry.bump_revision(); }
+        world.insert_resource(registry);
+    }
+    let published = world.get_resource::<NavMeshRegistry3D>().map(PublishedNavigation3D::from).unwrap_or_default();
+    world.insert_resource(published);
 }
 
 /// Repair the cached surface entity handle when the editor restores its authored world.
 pub fn rebind_navmesh_editor_surface_3d(world: &mut World) {
     if !world.contains_resource::<NavMeshRegistry3D>() { return; }
     let active = active_surface(world).0.map(|(entity, _)| entity);
-    world.resource_mut::<NavMeshRegistry3D>().active_surface = active;
+    let mut registry = world.remove_resource::<NavMeshRegistry3D>().expect("navigation registry");
+    registry.active_surface = active;
+    if registry.links.refresh(world, registry.loaded_mesh.as_ref(), registry.active_surface) { registry.bump_revision(); }
+    world.insert_resource(registry);
 }
 
 #[derive(Resource)]
@@ -252,6 +287,7 @@ pub(crate) fn begin_navigation_play(world: &mut World, project: &Path, editor: b
 
 pub(crate) fn end_navigation_play(world: &mut World) {
     super::agent::end_nav_agents(world);
+    world.remove_resource::<PublishedNavigation3D>();
     if let Some(backup) = world.remove_resource::<NavMeshEditBackup>() {
         if let Some(lookup) = backup.lookup { world.insert_resource(lookup); } else { world.remove_resource::<NavMeshLookup3D>(); }
         if let Some(mut backup) = backup.registry {
@@ -261,7 +297,7 @@ pub(crate) fn end_navigation_play(world: &mut World) {
                     (Some(edit), Some(play)) => !Arc::ptr_eq(edit, play),
                     (edit, play) => edit.is_some() != play.is_some(),
                 };
-                if mesh_restored { backup.bump_revision(); }
+                if mesh_restored || backup.links.edges.as_ref() != play.links.edges.as_ref() || backup.links.surface != play.links.surface { backup.bump_revision(); }
             }
             world.insert_resource(backup);
         } else { world.remove_resource::<NavMeshRegistry3D>(); }
