@@ -136,6 +136,9 @@ fn particle_2d_trails_numeric_boundaries_history_and_repair() {
     editor.click("Particle2DCurveCancel");
     editor.input(MAX, "16");
     editor.type_field(MAX, "32");
+    assert!(handle("Particle2DFoldRendering", &mut editor.state, &mut editor.app));
+    assert!(handle("Particle2DFoldRendering", &mut editor.state, &mut editor.app));
+    assert_eq!(fields::current(&editor.state), Some(MAX));
     editor.click(FOLD);
     assert_eq!(focused_control(&editor.state), Some(FOLD));
     assert!(fields::current(&editor.state).is_none());

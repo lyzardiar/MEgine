@@ -203,6 +203,7 @@ const CANVAS: &[Component] = &[
     component!(ui_mask: enabled, show_mask_graphic, alpha_cutoff;),
     component!(ui_scroll_rect: enabled, viewport, content, horizontal, vertical, movement_type, scroll_sensitivity, drag_threshold_px, normalized_position;),
     component!(navmesh_surface_3d: enabled, settings, asset_guid, asset_path;),
+    super::nav_link::COMPONENT,
     component!(nav_agent_3d: enabled, speed, acceleration, angular_speed_deg, stopping_distance, auto_braking, base_offset;),
     component!(ui_virtual_list: enabled, scroll_rect, row_template, item_count, row_height, row_spacing, padding, overscan_rows, max_pool_extra, on_bind_row;),
     component!(ui_scrollbar: interactable, axis, handle_rect, scroll_rect, value, size;),

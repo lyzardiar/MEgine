@@ -14,11 +14,10 @@ macro_rules! archived_scene {
         archived_scene!(@layout [$collider] [$particle] [] $(#[$entity_attr])* $entity, $(#[$scene_attr])* $scene, $image, $listener,
             $row, $target, $list, $source, $zone, $line, $ik $(, $extra: $ty)*);
     };
-    (@layout [$collider:ty] [$particle:ty] [$($before_snapshot:tt)*] $(#[$entity_attr:meta])* $entity:ident, $(#[$scene_attr:meta])* $scene:ident, $image:ty, $listener:ty, $row:ident, $target:expr, $list:expr, $source:expr, $zone:expr, $line:expr, $ik:expr $(, $extra:ident: $ty:ty)*) => {
-        archived_scene!(@sprite [$crate::format::legacy::sprite_renderer::LegacySpriteRenderer] [$collider] [$particle] [$($before_snapshot)*]
-            $(#[$entity_attr])* $entity, $(#[$scene_attr])* $scene, $image, $listener, $row, $target, $list, $source, $zone, $line, $ik $(, $extra: $ty)*);
+    (@layout [$collider:ty] [$particle:ty] $($layout:tt)*) => {
+        archived_scene!(@with_sprite [$crate::format::legacy::sprite_renderer::LegacySpriteRenderer] [$collider] [$particle] $($layout)*);
     };
-    (@sprite [$sprite:ty] [$collider:ty] [$particle:ty] [$($before_snapshot:tt)*] $(#[$entity_attr:meta])* $entity:ident, $(#[$scene_attr:meta])* $scene:ident, $image:ty, $listener:ty, $row:ident, $target:expr, $list:expr, $source:expr, $zone:expr, $line:expr, $ik:expr $(, $extra:ident: $ty:ty)*) => {
+    (@with_sprite [$sprite:ty] [$collider:ty] [$particle:ty] [$($before_snapshot:tt)*] $(#[$entity_attr:meta])* $entity:ident, $(#[$scene_attr:meta])* $scene:ident, $image:ty, $listener:ty, $row:ident, $target:expr, $list:expr, $source:expr, $zone:expr, $line:expr, $ik:expr $(, $extra:ident: $ty:ty)*) => {
         #[derive(Archive, RkyvDeserialize)]
         #[cfg_attr(test, derive(Default, rkyv::Serialize))]
         $(#[$entity_attr])*
@@ -205,7 +204,7 @@ macro_rules! archived_scene {
                     ui_drag_source: $source,
                     ui_drop_zone: $zone,
                     navmesh_surface_3d: None,
-                    nav_agent_3d: None, ui_event_trigger: None, surface_effector_2d: None, ui_raw_image: None, constant_force_2d: None, relative_joint_2d: None, sprite_shape_2d: None,
+                    nav_agent_3d: None, ui_event_trigger: None, surface_effector_2d: None, ui_raw_image: None, constant_force_2d: None, relative_joint_2d: None, sprite_shape_2d: None, navmesh_link_3d: None,
                 }
             }
         }

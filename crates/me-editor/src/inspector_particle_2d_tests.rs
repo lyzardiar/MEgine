@@ -458,7 +458,15 @@ fn particle_2d_inspector_narrow_rows_tab_and_play_lock() {
         tree.set_root(root);
         tree.compute_layout(width, 1400.0);
         let rect = |id| find_rect(&tree, id).unwrap();
-        assert_eq!(rect("Particle2DFoldComponent").height, 28.0);
+        let header = rect("Particle2DFoldComponent");
+        let title = tree.iter().filter_map(|(_, node)| {
+            if !node.name.starts_with("Particle2DFoldComponent::lbl") { return None; }
+            let WidgetKind::Label { text, font_size } = &node.kind else { return None; };
+            assert!(crate::kit::measure(text, *font_size, node.style.font) <= node.computed_rect.width);
+            assert!(node.computed_rect.y + node.computed_rect.height <= header.y + header.height);
+            Some(text.as_str())
+        }).collect::<Vec<_>>().join(" ");
+        assert_eq!(title, "Particle System 2D");
         assert_eq!(rect("Particle2DField_duration").height, 24.0);
         let lit = rect(LIGHT_MODE_LIT);
         let unlit = rect(LIGHT_MODE_UNLIT);

@@ -1,6 +1,7 @@
-//! Frozen MSCENE72 layout with particle Prewarm and Relative Joint 2D.
+//! Frozen MSCENE72 layout before SpriteShape 2D.
 use super::particle_v72::ParticleV72;
-use super::v57::archived_scene;
+use super::v57::{archived_scene, entity_array_reaches_root};
+use super::v62::decode_scene_layout;
 use crate::format::*;
 
 archived_scene!(@particle [Collider2D] [ParticleV72] EntityV72, SceneV72, SerializedUiImage, SerializedAudioListener,
@@ -18,6 +19,12 @@ archived_scene!(@particle [Collider2D] [ParticleV72] EntityV72, SceneV72, Serial
     ui_raw_image: Option<crate::UiRawImage>,
     constant_force_2d: Option<ConstantForce2D>,
     relative_joint_2d: Option<SerializedRelativeJoint2D>);
+
+pub(in crate::format) fn decode_bin_v72(payload: &[u8]) -> Result<SceneAsset, SceneFormatError> {
+    decode_scene_layout!(payload, 72, ArchivedSceneV72, SceneV72, navmesh_surface_3d, nav_agent_3d, ui_event_trigger,
+        surface_effector_2d, ui_raw_image, constant_force_2d, relative_joint_2d);
+    Err(SceneFormatError::Binary("unrecognized MSCENE72 entity layout".into()))
+}
 
 #[cfg(test)]
 pub(in crate::format) fn encode_sprite_shape_legacy_fixture(scene: SceneAsset) -> Vec<u8> {

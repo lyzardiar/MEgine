@@ -75,10 +75,19 @@ impl NavAgentStep3D {
 /// The sampler receives the candidate foot and current polygon, then returns (polygon, height).
 /// The caller clears its path when the resulting state leaves Moving.
 pub fn step_nav_agent_3d(
+    settings: NavAgentMotionSettings3D, step: NavAgentStep3D, waypoints: &[Vec3], fixed_dt: f32,
+    sample_ground: impl FnMut(Vec3, Option<u32>) -> Option<(u32, f32)>,
+) -> NavAgentStep3D {
+    step_nav_ground_3d(settings, step, waypoints, fixed_dt, None, sample_ground)
+}
+
+/// Advances ground movement up to a required link entrance during the current step.
+pub fn step_nav_ground_3d(
     settings: NavAgentMotionSettings3D,
     mut step: NavAgentStep3D,
     waypoints: &[Vec3],
     fixed_dt: f32,
+    entry_index: Option<usize>,
     mut sample_ground: impl FnMut(Vec3, Option<u32>) -> Option<(u32, f32)>,
 ) -> NavAgentStep3D {
     if step.state != AgentState::Moving {
@@ -87,18 +96,21 @@ pub fn step_nav_agent_3d(
     let settings = settings.sanitize();
     let dt = finite_or(fixed_dt, 1e-4).max(1e-4);
     let foot = step.position - Vec3::Y * settings.base_offset;
-    let Some(tail) = waypoints.get(step.current_segment..).filter(|tail| tail.len() >= 2) else {
+    let first_target = step.current_segment.saturating_add(1).min(entry_index.unwrap_or(usize::MAX));
+    let Some(tail) = waypoints.get(first_target..).filter(|tail| !tail.is_empty()) else {
         return step.halt(AgentState::Arrived, None);
     };
-    let distance = foot.distance(tail[1]) + tail[1..].windows(2).map(|pair| pair[0].distance(pair[1])).sum::<f32>();
+    let distance = foot.distance(tail[0]) + tail.windows(2).map(|pair| pair[0].distance(pair[1])).sum::<f32>();
     if !distance.is_finite() {
         return step.halt(AgentState::Stopped, Some(NavPathStatus3D::InvalidStart));
     }
-    if distance <= settings.stopping_distance + ARRIVAL_EPSILON {
+    if entry_index.is_none() && distance <= settings.stopping_distance + ARRIVAL_EPSILON {
         return step.halt(AgentState::Arrived, None);
     }
 
-    let until_stop = (distance - settings.stopping_distance).max(0.0);
+    let targets = entry_index.map_or(tail, |entry| &waypoints[first_target..=entry]);
+    let until_entry = entry_index.map_or(0.0, |_| foot.distance(targets[0]) + targets.windows(2).map(|pair| pair[0].distance(pair[1])).sum::<f32>());
+    let until_stop = (distance - settings.stopping_distance).max(until_entry);
     let desired = if settings.auto_braking {
         settings.speed.min((2.0 * settings.acceleration * until_stop).sqrt())
     } else {
@@ -108,7 +120,8 @@ pub fn step_nav_agent_3d(
     let speed_delta = settings.acceleration * dt;
     let speed = if current_speed < desired { (current_speed + speed_delta).min(desired) } else { (current_speed - speed_delta).max(desired) };
     let budget = (speed * dt).min(until_stop);
-    let (next_foot, segment, unspent, tangent) = advance_along_path(foot, step.current_segment, &tail[1..], budget);
+    let (next_foot, segment, unspent, tangent) = advance_along_path(foot, first_target.saturating_sub(1), targets, budget);
+    let segment = segment.min(entry_index.unwrap_or(usize::MAX));
     let Some((poly, height)) = sample_ground(next_foot, step.current_poly).filter(|(_, height)| height.is_finite()) else {
         return step.halt(AgentState::Stopped, Some(NavPathStatus3D::InvalidStart));
     };
@@ -124,10 +137,14 @@ pub fn step_nav_agent_3d(
     step.current_speed = speed;
     step.remaining_distance = distance - (budget - unspent);
     step.failure = None;
-    if step.remaining_distance <= settings.stopping_distance + ARRIVAL_EPSILON || segment + 1 >= waypoints.len() {
+    if entry_index.is_none() && (step.remaining_distance <= settings.stopping_distance + ARRIVAL_EPSILON || segment + 1 >= waypoints.len()) {
         step = step.halt(AgentState::Arrived, None);
     }
     step
+}
+
+pub fn steer_nav_agent_link_3d(rotation: Quat, tangent: Vec3, angular_speed_deg: f32, dt: f32) -> Quat {
+    steer(rotation, tangent, tangent, angular_speed_deg.to_radians() * dt)
 }
 
 fn advance_along_path(mut foot: Vec3, mut segment: usize, targets: &[Vec3], mut unspent: f32) -> (Vec3, usize, f32, Vec3) {

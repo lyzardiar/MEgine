@@ -134,6 +134,7 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, width: f3
         crate::audio_mixer_low_pass::build(tree, app, state, path_parent, path_width, width < 284.0, group);
         crate::audio_mixer_reverb::build(tree, app, state, path_parent, path_width, width < 284.0, group);
         crate::audio_mixer_echo::build(tree, app, state, path_parent, path_width, width < 284.0, group);
+        crate::audio_mixer_compressor::build(tree, app, state, path_parent, path_width, width < 284.0, group);
     }
     let bottom = row(tree, body, "MixerBottom", 8.0);
     let half = (width - 8.0) * 0.5;

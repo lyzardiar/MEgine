@@ -468,7 +468,7 @@ pub(super) fn capture_edit(world: &mut World, op: &SceneOp, spawned: &[Entity]) 
     let bits = match op {
         SceneOp::SetPrefabField { entity_bits, .. } | SceneOp::SetName { entity_bits, .. } | SceneOp::SetTransform { entity_bits, .. }
         | SceneOp::SetParent { entity_bits, .. } | SceneOp::SetMeshColor { entity_bits, .. } | SceneOp::EditParticle2D { entity_bits, .. }
-        | SceneOp::SetParticle3D { entity_bits, .. }
+        | SceneOp::SetParticle3D { entity_bits, .. } | SceneOp::SetNavMeshLink3D { entity_bits, .. }
         | SceneOp::AddSpriteShape2D { entity_bits } | SceneOp::UpdateSpriteShape2D { entity_bits, .. } | SceneOp::RemoveSpriteShape2D { entity_bits }
         | SceneOp::SetScripts { entity_bits, .. } | SceneOp::SetGridLayout { entity_bits, .. } | SceneOp::SetGridCellSize { entity_bits, .. } | SceneOp::SetTilemapStyle { entity_bits, .. }
         | SceneOp::PatchTileCells { entity_bits, .. } | SceneOp::AddLight2D { entity_bits, .. } | SceneOp::UpdateLight2D { entity_bits, .. }
@@ -489,7 +489,7 @@ pub(super) fn capture_edit(world: &mut World, op: &SceneOp, spawned: &[Entity]) 
     };
     let entity = entity_from_bits(bits)?;
     if world.get::<PrefabInstanceNode>(entity).is_none() { return Ok(None); }
-    if !matches!(op, SceneOp::SetVirtualCamera2D { .. } | SceneOp::SetCameraStack2D { .. } | SceneOp::SetLodGroup { .. } | SceneOp::SetCompositeCollider2D { .. }) { assign_document_ids(world); }
+    if !matches!(op, SceneOp::SetVirtualCamera2D { .. } | SceneOp::SetCameraStack2D { .. } | SceneOp::SetLodGroup { .. } | SceneOp::SetCompositeCollider2D { .. } | SceneOp::SetNavMeshLink3D { .. }) { assign_document_ids(world); }
     validate_edit_input(op)?;
     let mut before = capture_document_record(world, entity).ok_or(TxError::UnknownEntity(bits))?;
     if matches!(op, SceneOp::SetGridCellSize { .. })
