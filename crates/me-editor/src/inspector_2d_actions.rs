@@ -413,7 +413,8 @@ pub(crate) fn edit_asset_reference(state: &mut EditorState, app: &mut App, entit
 }
 
 pub(crate) fn tab_field(state: &mut EditorState, app: &mut App, reverse: bool) -> bool {
-    let (body, next) = {
+    let sprite_neighbor = adaptive::tab_neighbor(state, app, reverse);
+    let (field, layout) = if let Some(field) = sprite_neighbor { (field.to_owned(), None) } else {
         let order = state.canvas_tab_order.borrow();
         let (body, fields) = &*order;
         let count = fields.len();
@@ -432,9 +433,9 @@ pub(crate) fn tab_field(state: &mut EditorState, app: &mut App, reverse: bool) -
             None if reverse => count - 1,
             None => 0,
         };
-        (*body, fields[index].clone())
+        let (field, rect) = &fields[index];
+        (field.clone(), Some((*body, *rect)))
     };
-    let (field, rect) = next;
     if state.focused_input == FocusedInput::InspectorNumber {
         crate::inspector_actions::commit_inspector_number(state, app);
         if state.focused_input == FocusedInput::InspectorNumber { return true; }
@@ -459,9 +460,14 @@ pub(crate) fn tab_field(state: &mut EditorState, app: &mut App, reverse: bool) -
         if !adaptive::finish_text(state, app, false) && !aspect::cancel_ratio(state) && !controls::cancel_softness_draft(state) && !fills::finish_draft(state, app, false) { commit_field(state, app); }
         if state.focused_input == FocusedInput::InspectorCanvas { return true; }
     }
-    let offset = if rect.y < body.y { rect.y - body.y } else { (rect.y + rect.height - body.y - body.height).max(0.0) };
-    if field.starts_with("P2_Gravity_") { state.physics_ui.settings_scroll = (state.physics_ui.settings_scroll + offset).max(0.0); }
-    else { state.insp_scroll = (state.insp_scroll + offset).max(0.0); }
+    if let Some((body, rect)) = layout {
+        let offset = if rect.y < body.y { rect.y - body.y } else { (rect.y + rect.height - body.y - body.height).max(0.0) };
+        if field.starts_with("P2_Gravity_") { state.physics_ui.settings_scroll = (state.physics_ui.settings_scroll + offset).max(0.0); }
+        else {
+            let scroll = state.prefab_ui.reveal_scroll.take().or(state.script_ui.reveal_scroll.take()).unwrap_or(state.insp_scroll);
+            state.insp_scroll = (scroll + offset).max(0.0);
+        }
+    } else if let Some(field) = sprite_neighbor { adaptive::reveal_tab(state, field); }
     if crate::insp_widgets::shared_tab_control(&field) {
         state.canvas_controls.focus = Some(field.clone());
         if let Some(axis) = field.strip_prefix("Scrub_") {
