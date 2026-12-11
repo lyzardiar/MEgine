@@ -157,8 +157,8 @@ fn nl3_04_projection_status_priority_and_draft() {
         if status == InvalidEndEndpoint { assert!(diagnostic.start_projection.is_some() && diagnostic.end_projection.is_none()); }
         assert_path(query(&app, S, T, false), Unreachable, 0, None, &[], &[]);
     }
-    let parent = app.world.spawn((SceneActive(false), LocalTransform { translation: [8.0, 0.0, 0.0], scale: [2.0, 1.0, 1.0],
-        rotation: Quat::from_rotation_y(std::f32::consts::FRAC_PI_2).to_array() })).id();
+    let parent = app.world.spawn((SceneActive(false), LocalTransform::from_trs(point(8.0, 0.0),
+        Quat::from_rotation_y(std::f32::consts::FRAC_PI_2), Vec3::new(2.0, 1.0, 1.0)))).id();
     app.world.entity_mut(e).insert((ParentEntity(parent), NavMeshLink3D { start: [0.0, 0.0, -4.0], end: [0.0; 3], ..original }));
     refresh_play_navmesh(&mut app.world);
     assert_eq!(published_navmesh_link_diagnostic_3d(&app.world, e).unwrap().status, Inactive);

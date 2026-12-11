@@ -24,9 +24,9 @@ me_scene::published_navmesh_link_diagnostic_3d(&World, Entity) -> Option<NavMesh
 | `node --check crates/me-script/src/host_api.js` | 通过。 | `0` |
 | `rustfmt --edition 2024 --emit stdout` 检查本单导航 Rust 文件 | 语法解析通过。 | `0` |
 | `cargo check -p me-scene --message-format=short` | 首次发现脚本宿主无法访问快照读取函数（`E0603`）。已修复可见性，复检待回执。 | 首次 `1` |
-| `cargo test -q -p me-scene --lib --message-format=short navigation::link_tests::nl3_ -- --show-output` | 已进入受管构建队列。 | 待回执 |
+| `cargo test -q -p me-scene --lib --message-format=short navigation::link_tests::nl3_ -- --show-output` | 首次编译读到过期的 `me-nav` 和 `me-script` 产物，并发现夹具缺少变换填充字段。夹具已改用 `LocalTransform::from_trs`，复跑在同一受管构建时段刷新这两个包的源文件时间戳。 | 首次 `101` |
 
-定向范围为 NL3-01 至 NL3-09、NL3-11 的长链点上限，以及脚本 ID、旧载荷和固定步发布一致性。固定步证据写入 `tmp/docs-artifacts/subtask_93c48f8d/nl3-fixed-step.log`，记录步号、位置、速度、多边形、路径状态和导航版本。
+定向范围为 NL3-01 至 NL3-09、NL3-11 的长链点上限，以及脚本 ID、旧载荷和固定步发布一致性。首次测试日志为 `tmp/docs-artifacts/subtask_93c48f8d/nl3-fixed-step.log`，SHA-256 为 `c85c3e81fc932883b55267f2b121fed113cdf4b89a9609d1213cbe212d2085ef`。
 
 ## 批次验证
 
