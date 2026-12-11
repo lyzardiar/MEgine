@@ -245,6 +245,44 @@ fn override_layer_missing_motion_blends_against_current_lower_pose() {
 }
 
 #[test]
+fn override_layer_bone_pose_uses_shortest_arc_and_releases_on_stop() {
+    use me_asset::{JointPose2D, SpriteRig2DAsset};
+    use me_render::sprite_skin::{SpriteRigAssets2D, SpriteSkin2D, SpriteSkinPose2D};
+
+    let project = Project::new();
+    let (mut app, player, image) = setup();
+    let mut rig = SpriteRig2DAsset::default();
+    rig.mesh.source_sprite_guid = atlas(&project);
+    rig.mesh.source_sprite_slice_id = 1;
+    let file = "LayerBone.spriterig.ron";
+    let guid = project.asset(file, &ron::to_string(&rig).unwrap(), ImporterKind::SpriteRig2D);
+    {
+        let mut sprite = app.world.get_mut::<SpriteRenderer>(player).unwrap();
+        sprite.sprite_guid = Some(rig.mesh.source_sprite_guid);
+        sprite.sprite_slice_id = 1;
+    }
+    app.world.entity_mut(player).insert(SpriteSkin2D { rig_guid: Some(guid), rig_path: format!("assets/{file}"), ..Default::default() });
+    SpriteRigAssets2D::sync(&mut app.world, &project.0);
+    let bone = |name: &str, rotation_deg| state(name, Some(project.clip(&format!("{name}.anim2d.ron"), &AnimationClip2D {
+        tracks: vec![track(0, TrackProperty2D::BonePose2D(1), [(0, TrackValue2D::BonePose2D(JointPose2D {
+            translation: [3.0, -2.0], rotation_deg, scale: [1.2, 0.8],
+        }))])], ..Default::default()
+    })));
+    let mut graph = graph(vec![bone("LowerBone", 170.0)], vec![bone("UpperBone", -170.0)], 0.0);
+    for (weight, expected) in [(0.0, 170.0), (0.25, 175.0), (0.5, 180.0), (1.0, -170.0)] {
+        graph.override_layer_2d.as_mut().unwrap().weight = weight;
+        assign(&project, &mut app, player, image, &graph);
+        start(&project, &mut app);
+        let pose = app.world.get::<SpriteSkinPose2D>(player).unwrap().overrides[&1];
+        close(me_anim::anim2d::shortest_angle_delta_deg(pose.rotation_deg, expected), 0.0);
+        assert_eq!(pose.translation, [3.0, -2.0]);
+        assert_eq!(pose.scale, [1.2, 0.8]);
+        AnimationRuntime2D::stop(&mut app.world);
+        assert!(app.world.get::<SpriteSkinPose2D>(player).is_none_or(|pose| pose.overrides.is_empty()));
+    }
+}
+
+#[test]
 fn override_layer_interruption_freezes_only_inner_pose_and_lock_preserves_trigger() {
     let project = Project::new();
     let clip = |name: &str, x| state(name, Some(project.clip(&format!("{name}.anim2d.ron"), &AnimationClip2D {

@@ -12,15 +12,21 @@ const VERIFY: &str = "--verify-animator-blend-tree-1d";
 const DIRECTIONAL: &str = "--verify-animator-blend-tree-2d-directional";
 const DIRECTIONAL_SIDEBAR: &str = "--verify-animator-blend-tree-2d-directional-sidebar";
 const OVERRIDE_LAYER: &str = "--verify-animator-override-layer";
+const OVERRIDE_LAYER_AUTHOR: &str = "--verify-animator-override-layer-authoring";
 const SIDEBAR: &str = "--verify-animator-blend-tree-1d-sidebar";
 
 pub(crate) fn run_if_requested(args: &[String]) -> Option<Result<(), String>> {
-    let index = args.iter().position(|arg| [VERIFY, DIRECTIONAL, SIDEBAR, DIRECTIONAL_SIDEBAR, SUB_STATE_MACHINE, SSM_SIDEBAR, OVERRIDE_LAYER].contains(&arg.as_str()))?;
+    let index = args.iter().position(|arg| [VERIFY, DIRECTIONAL, SIDEBAR, DIRECTIONAL_SIDEBAR, SUB_STATE_MACHINE, SSM_SIDEBAR, OVERRIDE_LAYER, OVERRIDE_LAYER_AUTHOR].contains(&arg.as_str()))?;
     Some((|| {
         if !args.iter().any(|arg| arg == "--nographics") { return Err(format!("{} requires --nographics", args[index])); }
         let output = value(args, index)?;
         let option = |flag| args.iter().position(|arg| arg == flag).map(|index| value(args, index)).transpose();
         let project = Path::new(option("--project")?.unwrap_or(".")).canonicalize().map_err(|error| error.to_string())?;
+        if args[index] == OVERRIDE_LAYER_AUTHOR {
+            return std::thread::scope(|scope| std::thread::Builder::new().name("animator-override-layer-authoring".into()).stack_size(8 * 1024 * 1024)
+                .spawn_scoped(scope, || sidebar::run_override_layer(&project, Path::new(output))).map_err(|error| error.to_string())?
+                .join().map_err(|_| "Animator override layer authoring replay panicked".to_owned())?);
+        }
         if args[index] == SSM_SIDEBAR {
             return std::thread::scope(|scope| std::thread::Builder::new().name("animator-sub-state-machine-graph".into()).stack_size(8 * 1024 * 1024)
                 .spawn_scoped(scope, || sidebar::run_sub_state_machine(&project, Path::new(output))).map_err(|error| error.to_string())?

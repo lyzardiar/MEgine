@@ -123,6 +123,11 @@ pub(crate) fn pose(state: &EditorState) -> Option<(&AnimationPose2D, &HashMap<u6
     Some((runtime.pose(), &preview.author_to_sandbox))
 }
 
+pub(crate) fn dispatched_events(state: &EditorState) -> Option<u64> {
+    let preview = state.animator2d.preview.active.as_ref()?;
+    Some(preview.app.world.get_resource::<AnimationRuntime2D>()?.event_summary().dispatched)
+}
+
 pub(crate) fn command(name: &str, state: &mut EditorState, app: &mut App) -> bool {
     if !matches!(name, START | WEIGHT | TOGGLE | STEP | RESTART | EXIT) { return false; }
     if state.is_playing { return true; }
