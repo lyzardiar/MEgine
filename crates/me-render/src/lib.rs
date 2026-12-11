@@ -90,7 +90,7 @@ pub mod trail_2d;
 mod line_renderer_2d;
 pub use line_renderer_2d::{ExtractedLineRenderer2D, LineBeveledJoin2D, LineGeometry2D, LineRenderer2D, LineRenderer2DDiagnostic};
 pub use trail_2d::{TrailRenderer2D, TrailRuntime2D};
-pub use sprite_pass::{ExtractedSprite, SpriteRenderer, SpriteSortKey, SpriteTexture, World2dDrawKind, World2dOrder, World2dSortKey, world_sort_key};
+pub use sprite_pass::{ExtractedSprite, SpriteAdaptivePreview, SpriteGeometryReadout, SpriteRenderer, SpriteSortKey, SpriteTexture, World2dDrawKind, World2dOrder, World2dSortKey, world_sort_key};
 pub use sprite_mask::{ExtractedSpriteMask2D, SpriteMask2D, SpriteMaskBoundary2D, SpriteMaskDiagnostic, SpriteMaskGeometry, SpriteMaskInteraction, SpriteMaskIssue, SpriteMaskPreviewSample, SpriteMaskRange2D, SpriteMaskSampleInfo, SpriteMaskSortPair};
 pub use primitives::{
     builtin_mesh_aabb, create_capsule_mesh, create_cube_mesh, create_cylinder_mesh,

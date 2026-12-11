@@ -35,5 +35,5 @@ pub use reflect::{
     TypeRegistry,
 };
 pub use script_hooks::{ScriptHook, is_reserved_animation_event_function};
-pub use sprite_geometry::SpriteDrawMode;
+pub use sprite_geometry::{SpriteDrawMode, SpriteTileMode};
 pub use telemetry::{init_telemetry, new_profiler_frame};

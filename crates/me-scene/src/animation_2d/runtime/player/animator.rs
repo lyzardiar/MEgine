@@ -10,7 +10,7 @@ pub(super) struct AnimatorPlayback {
     pub controller: AnimatorController,
     pub fixed_frame: Option<AnimatorFixedFrame2D>,
     pub faults: Vec<BlendTreeDiagnostic2D>,
-    guid: AssetGuid,
+    pub(super) guid: AssetGuid,
     clock: AnimatorClock2D,
     trees: HashMap<String, Result<[f32; 2], String>>,
     parameters: Vec<AnimatorParam>,
@@ -32,7 +32,7 @@ impl AnimatorPlayback {
     pub fn has_trees(&self) -> bool { !self.trees.is_empty() }
 
     pub fn sample<'a>(&mut self, assets: &'a AnimationAssets2D, authored: &AnimatorController, owner: Entity, speed: f32,
-        advance: bool, observe: bool, mut sweep: Option<PlayerSweep<'_>>, cursor: &mut ClipEventCursor2D)
+        advance: bool, observe: bool, mut sweep: Option<&mut PlayerSweep<'_>>, cursor: &mut ClipEventCursor2D)
         -> Result<(Sample<'a>, AnimationFrame2D), (AssetGuid, String)> {
         let controller = &mut self.controller;
         let clock = &mut self.clock;

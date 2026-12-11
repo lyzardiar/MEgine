@@ -190,6 +190,10 @@ impl Editor {
         self.app.tick_edit_only();
     }
 
+    pub(super) fn route_key(&mut self, input: EditorKeyInput<'_>) {
+        self.controls.route_key(input, &mut self.state, &mut self.app, None);
+    }
+
     fn number(&mut self, id: &str, value: &str) -> Result {
         self.click(id)?;
         self.key(KeyCode::KeyA, ModifiersState::CONTROL);
@@ -203,6 +207,25 @@ impl Editor {
     pub(super) fn history(&self) -> (usize, usize) {
         let log = self.app.world.resource::<TransactionLog>();
         (log.undo_len(), log.redo_len())
+    }
+
+    pub(super) fn game_draw_report(&mut self, [w, h]: [u32; 2]) -> Result<me_render::frame_debugger::FrameCaptureReport> {
+        use crate::tool_state::frame_debugger_actions::{Status, Target};
+        use me_ui::paint::{PaintOutput, ViewportSlotRect};
+        let mut paint = PaintOutput::default();
+        paint.viewports.push(ViewportSlotRect { view_id: 2, rect: UiRect { x: 0.0, y: 0.0, width: w as f32, height: h as f32 } });
+        let (_, _, game) = self.compositor.prepare_views(&mut self.app, &mut self.state, &paint);
+        let (game, width, height) = game.ok_or("Game viewport unavailable for draw trace")?;
+        let target = OffscreenCaptureTarget::new(&self.gpu, w, h);
+        self.state.tools.frame_dbg.target = Target::Game;
+        self.state.tools.frame_dbg.status = Status::Armed;
+        let overlay = crate::overlay_cfg(&self.app, &self.state);
+        self.compositor.render_frame_with_debugger(&[(2, &game, width, height)], overlay, &mut self.state, &paint, &target.view, [w, h]);
+        let state = &self.state.tools.frame_dbg;
+        let report = state.session.as_ref().and_then(|session| session.shared_report()).cloned()
+            .ok_or_else(|| state.error.clone().unwrap_or_else(|| "Frame Debugger did not return submitted events".into()));
+        self.state.close_frame_debugger(None);
+        Ok(report?)
     }
 
     fn game(&mut self) -> Result<image::RgbaImage> {

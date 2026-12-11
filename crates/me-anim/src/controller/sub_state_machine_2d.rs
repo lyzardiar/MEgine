@@ -199,7 +199,7 @@ impl SubStateMachine2D {
             if edge.has_exit_time && (!edge.exit_time.is_finite() || edge.exit_time < 0.0) {
                 issue(&mut issues, id, format!("edges[{i}].exit_time"), "invalid Exit Time"); return None;
             }
-            if let Some(condition) = &edge.condition && !valid_condition(controller, condition) {
+            if let Some(condition) = &edge.condition && !valid_condition(&controller.parameters, condition) {
                 issue(&mut issues, id, format!("edges[{i}].condition"), "invalid parameter, operation or threshold"); return None;
             }
             Some(ResolvedGraphEdge2D { source: edge.source, source_state, target_state })
@@ -247,8 +247,8 @@ impl SubStateMachine2D {
     }
 }
 
-fn valid_condition(controller: &AnimatorController, condition: &ParamCondition) -> bool {
-    let mut parameters = controller.parameters.iter().filter(|param| param.name == condition.param);
+pub(super) fn valid_condition(parameters: &[super::AnimatorParam], condition: &ParamCondition) -> bool {
+    let mut parameters = parameters.iter().filter(|param| param.name == condition.param);
     let Some(parameter) = parameters.next() else { return false };
     if parameters.next().is_some() { return false; }
     match parameter.value {

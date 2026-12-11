@@ -128,6 +128,7 @@ impl EditorState {
         }
         if frozen && !self.game_input.frozen {
             self.game_input.clear_frozen_input();
+            me_ui_bridge::cancel_game_touches(&mut app.world, 0);
             *app.world.resource_mut::<GameInputState>() = GameInputState::default();
         }
         if frozen != self.game_input.frozen {
@@ -246,7 +247,7 @@ impl EditorState {
 }
 
 fn set_nav_paused(app: &mut App, paused: bool) {
-    app.world.resource_scope(|world, mut canvas: me_ecs::Mut<CanvasRuntime>| { canvas.set_nav_paused(world, paused); });
+    app.world.resource_scope(|world, mut canvas: me_ecs::Mut<CanvasRuntime>| { canvas.set_nav_paused_with_world(world, paused); });
 }
 
 fn entity_name(app: &App, entity: me_ecs::Entity) -> &str {
@@ -320,6 +321,7 @@ impl GameInput {
 
     fn clear_frozen_input(&mut self) {
         self.platform.clear_all_holds();
+        self.cancel_touch_contacts();
         self.finish_input_frame();
         self.pointer.retain(|(action, _, _)| *action == me_ui::pointer::PointerAction::Cancel);
         self.last_hit = None;

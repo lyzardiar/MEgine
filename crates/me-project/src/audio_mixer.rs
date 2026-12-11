@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use std::{collections::{BTreeMap, BTreeSet}, fs, io::ErrorKind, path::Path};
 
 pub const PROJECT_AUDIO_MIXER_REL_PATH: &str = "ProjectSettings/AudioMixer.ron";
-pub const AUDIO_MIXER_SCHEMA_VERSION: u32 = 3;
+pub const AUDIO_MIXER_SCHEMA_VERSION: u32 = 4;
 pub const MAX_MIXER_DEPTH: usize = 8;
 pub const MAX_MIXER_GROUPS: usize = 64;
 pub const MAX_MIXER_SNAPSHOTS: usize = 64;
@@ -75,6 +75,20 @@ pub struct MixerGroupDef {
     pub reverb: Option<MixerReverbDef>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub low_pass: Option<MixerLowPassDef>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub echo: Option<MixerEchoDef>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct MixerEchoDef {
+    pub delay_ms: f32,
+    pub feedback: f32,
+    pub wet: f32,
+    pub bypass: bool,
+}
+
+impl Default for MixerEchoDef {
+    fn default() -> Self { Self { delay_ms: 250.0, feedback: 0.35, wet: 0.25, bypass: false } }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -154,7 +168,7 @@ impl AudioMixerLoadState {
 impl AudioMixerAsset {
     pub fn builtin_default() -> Self {
         let groups = BUILTIN_GROUPS.into_iter().map(|(id, name)| MixerGroupDef {
-            id, name: name.into(), output: (id != MixerGroupId::MASTER).then_some(MixerGroupId::MASTER), volume: 1.0, muted: false, reverb: None, low_pass: None,
+            id, name: name.into(), output: (id != MixerGroupId::MASTER).then_some(MixerGroupId::MASTER), volume: 1.0, muted: false, reverb: None, low_pass: None, echo: None,
         }).collect();
         let snapshots = vec![MixerSnapshotDef { id: MixerSnapshotId::DEFAULT, name: "Default".into(), overrides: BTreeMap::new() }];
         Self { schema_version: AUDIO_MIXER_SCHEMA_VERSION, default_snapshot: MixerSnapshotId::DEFAULT, scene_load_policy: SceneLoadMixerPolicy::default(), groups, snapshots }
@@ -251,11 +265,11 @@ fn decode(text: &str, path: &Path) -> std::result::Result<AudioMixerAsset, (Opti
     let text = text.trim_start_matches('\u{feff}');
     let invalid = |error| (None, ProjectError::at("InvalidAudioMixerRon", path, error));
     let probe: SchemaProbe = ron::from_str(text).map_err(invalid)?;
-    if !matches!(probe.schema_version, 1 | 2 | AUDIO_MIXER_SCHEMA_VERSION) {
+    if !matches!(probe.schema_version, 1 | 2 | 3 | AUDIO_MIXER_SCHEMA_VERSION) {
         let newer = (probe.schema_version > AUDIO_MIXER_SCHEMA_VERSION).then_some(probe.schema_version);
         return Err((newer, ProjectError::at("UnsupportedAudioMixerSchema", path, probe.schema_version)));
     }
-    if probe.schema_version < 3 {
+    if probe.schema_version < 4 {
         // Legacy groups must omit fields added in later versions, including explicit None.
         #[derive(Deserialize)]
         struct LegacyGroups {
@@ -267,6 +281,8 @@ fn decode(text: &str, path: &Path) -> std::result::Result<AudioMixerAsset, (Opti
             reverb: bool,
             #[serde(default, deserialize_with = "field_present")]
             low_pass: bool,
+            #[serde(default, deserialize_with = "field_present")]
+            echo: bool,
         }
         fn field_present<'de, D: serde::Deserializer<'de>>(value: D) -> std::result::Result<bool, D::Error> {
             serde::de::IgnoredAny::deserialize(value).map(|_| true)
@@ -275,8 +291,11 @@ fn decode(text: &str, path: &Path) -> std::result::Result<AudioMixerAsset, (Opti
         if probe.schema_version == 1 && legacy.groups.iter().any(|group| group.reverb) {
             return Err((None, ProjectError::at("InvalidAudioMixerRon", path, "reverb requires audio mixer schema version 2")));
         }
-        if legacy.groups.iter().any(|group| group.low_pass) {
+        if probe.schema_version < 3 && legacy.groups.iter().any(|group| group.low_pass) {
             return Err((None, ProjectError::at("InvalidAudioMixerRon", path, "low_pass requires audio mixer schema version 3")));
+        }
+        if legacy.groups.iter().any(|group| group.echo) {
+            return Err((None, ProjectError::at("InvalidAudioMixerRon", path, "echo requires audio mixer schema version 4")));
         }
     }
     let mut asset: AudioMixerAsset = ron::from_str(text).map_err(invalid)?;
@@ -316,6 +335,10 @@ fn validate_graph(asset: &AudioMixerAsset) -> Result<BTreeMap<MixerGroupId, usiz
     check_groups(groups, "InvalidMixerReverbDecay", |group| group.reverb.is_some_and(|reverb| !(0.2..=5.0).contains(&reverb.decay_seconds)))?;
     check_groups(groups, "InvalidMixerMasterLowPass", |group| group.id == MixerGroupId::MASTER && group.low_pass.is_some())?;
     check_groups(groups, "InvalidMixerLowPassCutoff", |group| group.low_pass.is_some_and(|low_pass| !(20.0..=20_000.0).contains(&low_pass.cutoff_hz)))?;
+    check_groups(groups, "InvalidMixerMasterEcho", |group| group.id == MixerGroupId::MASTER && group.echo.is_some())?;
+    check_groups(groups, "InvalidMixerEchoDelay", |group| group.echo.is_some_and(|echo| !(1.0..=2000.0).contains(&echo.delay_ms)))?;
+    check_groups(groups, "InvalidMixerEchoFeedback", |group| group.echo.is_some_and(|echo| !(0.0..=0.95).contains(&echo.feedback)))?;
+    check_groups(groups, "InvalidMixerEchoWet", |group| group.echo.is_some_and(|echo| !(0.0..=1.0).contains(&echo.wet)))?;
     check_groups(groups, "MixerSelfLoop", |group| group.output == Some(group.id))?;
     check_groups(groups, "DanglingOutputTarget", |group| group.output.is_some_and(|id| !parents.contains_key(&id)))?;
 

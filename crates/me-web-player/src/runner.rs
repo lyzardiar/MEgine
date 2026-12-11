@@ -95,7 +95,7 @@ struct Runner {
     report: Value,
     rendered: u64,
     steps: u64,
-    input: hooks::PointerQueue,
+    input: Rc<RefCell<crate::pointer_input::PointerQueue>>,
     last_ms: Option<f64>,
     busy: bool,
     stopped: bool,
@@ -111,8 +111,11 @@ impl Runner {
         self.check_device()?;
         self.browser.configure(&self.window, &self.canvas, &self.options);
         let script_size = script_viewport_size(&self.canvas, &self.browser, &self.options);
+        let rect = self.canvas.get_bounding_client_rect();
+        let [input_width, input_height] = if rect.width() > 0.0 && rect.height() > 0.0 { self.browser.size } else { [0; 2] };
+        let viewport = me_ui_bridge::CanvasViewport::from_target(input_width, input_height, self.browser.dpr as f32);
+        hooks::drain_pointer_queue(&self.input, &mut self.frame.app.world, viewport, self.browser.gpu.device.limits().max_texture_dimension_2d);
         self.frame.prepare_canvas_viewport(script_size, self.browser.dpr as f32);
-        self.input.drain_into(&mut self.frame.app.world, self.browser.size);
         let [width, height] = self.browser.size;
         match mode {
             Tick::Fixed(steps) => {
@@ -228,7 +231,7 @@ async fn boot(bundle: WebBundle, scripts: JsValue, canvas: HtmlCanvasElement, op
     });
     let initial_steps = options.frames.unwrap_or(0);
     let mut runner = Runner { browser, frame, bundle, canvas, window, options, report, rendered: 0, steps: 0,
-        input: hooks::PointerQueue::default(), last_ms: None, busy: false, stopped: false };
+        input: Default::default(), last_ms: None, busy: false, stopped: false };
     let first = runner.tick(Tick::Fixed(initial_steps));
     let validation = validation_scope.pop().await;
     let memory = memory_scope.pop().await;

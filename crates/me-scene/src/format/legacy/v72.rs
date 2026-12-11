@@ -30,6 +30,7 @@ pub(in crate::format) fn encode_sprite_shape_legacy_fixture(scene: SceneAsset) -
     let entities = scene.entities.into_iter().map(|row| EntityV72 {
         stable_id: row.stable_id, name: row.name, tag: row.tag, active: row.active, parent_id: row.parent_id, sibling_index: row.sibling_index,
         translation: row.translation, rotation: row.rotation, scale: row.scale, particle_system_2d: row.particle_system_2d,
+        sprite: row.sprite.map(Into::into),
         relative_joint_2d: row.relative_joint_2d, constant_force_2d: row.constant_force_2d, ..Default::default()
     }).collect();
     let old = SceneV72 { schema_version: 72, name: scene.name, physics_2d: scene.physics_2d, physics_3d: scene.physics_3d,

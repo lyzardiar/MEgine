@@ -3,8 +3,11 @@
 
 mod agent_panel;
 mod animator_panel;
+mod animator_override_layers;
+mod animator_override_preview;
 mod animator_sub_state_machine;
 mod audio_mixer_actions;
+mod audio_mixer_echo;
 mod audio_mixer_input;
 mod audio_mixer_low_pass;
 mod audio_mixer_number;
@@ -74,6 +77,7 @@ mod render_texture_ui;
 mod headless_project_save;
 mod headless_lighting_2d;
 mod headless_sprite_normal_2d;
+mod headless_sprite_adaptive_tiling;
 mod headless_sprite_shape_2d;
 mod headless_physics_3d;
 mod headless_polygon_collider_2d;
@@ -190,6 +194,7 @@ mod inspector_ik2d;
 mod skin2d_editor_tests;
 mod scene_ik2d_overlay;
 mod scene_skin2d_overlay;
+mod scene_sprite_adaptive;
 mod scene_sprite_mask_overlay;
 mod timeline_2d_bones;
 mod sprite_slice_editor;
@@ -237,8 +242,8 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Instant;
 use winit::application::ApplicationHandler;
-use winit::event::{ElementState, MouseButton, WindowEvent};
-use winit::event_loop::{ActiveEventLoop, EventLoop};
+use winit::event::{DeviceId, ElementState, MouseButton, WindowEvent};
+use winit::event_loop::ActiveEventLoop;
 use winit::window::{CursorIcon, ResizeDirection, Window, WindowId};
 
 pub(crate) use game_input::viewport_dimensions;
@@ -302,6 +307,7 @@ struct NativeEditorRunner {
     last_frame_instant: Instant,
     last_traced_redraw_end: Option<Instant>,
     cursor_phys: (f64, f64),
+    editor_touch: Option<(me_ui_bridge::CanvasTouchKey<DeviceId>, [f32; 2])>,
     window: Option<Arc<Window>>,
     gpu: Option<Arc<GpuDevice>>,
     surface: Option<wgpu::Surface<'static>>,
@@ -316,17 +322,6 @@ impl NativeEditorRunner {
         self.startup_error = Some(error);
         event_loop.exit();
     }
-    fn sync_game_layout(&mut self, size: [u32; 2]) {
-        use me_ui::UiRect;
-        if size.contains(&0) {
-            self.last_tree = None;
-            self.editor_state.sync_game_slot(&mut self.app, UiRect::default());
-        } else {
-            let (tree, _) = self.editor_state.build_live_viewport_tree(&mut self.app, size, me_ui::UiPainter::collect);
-            self.last_tree = Some(tree);
-        }
-    }
-
     fn resize_direction(&self) -> Option<ResizeDirection> {
         let w = self.window.as_ref()?;
         if w.is_maximized() {
@@ -363,7 +358,8 @@ impl NativeEditorRunner {
 
 impl ApplicationHandler<EditorUserEvent> for NativeEditorRunner {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
-        if self.window.is_some() {
+        if let Some(window) = &self.window {
+            self.editor_state.game_window_focus(&mut self.app, window.has_focus());
             return;
         }
         let attrs = Window::default_attributes()
@@ -425,6 +421,12 @@ impl ApplicationHandler<EditorUserEvent> for NativeEditorRunner {
         self.compositor = Some(compositor);
     }
 
+    fn suspended(&mut self, event_loop: &ActiveEventLoop) {
+        self.handle_window_event(event_loop, WindowEvent::Focused(false));
+    }
+
+    fn exiting(&mut self, _: &ActiveEventLoop) { if self.editor_state.game_input.captured { self.editor_state.game_window_focus(&mut self.app, false); } }
+
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
         #[cfg(windows)]
         if let (Some(reader), Some(window)) = (&mut self.screen_reader, &self.window) { reader.process_event(window, &event); }
@@ -470,6 +472,7 @@ impl NativeEditorRunner {
             }
             WindowEvent::Focused(false) => {
                 script_hot_reload::focus_changed(&mut self.editor_state);
+                self.editor_touch = None;
                 self.controls.cancel_canvas_drag(&mut self.editor_state, &mut self.app);
                 if self.editor_state.numeric_field.as_deref().is_some_and(crate::inspector_canvas_group_actions::is_alpha_field) {
                     crate::keyboard::finish_text_focus(&mut self.editor_state, &mut self.app);
@@ -501,6 +504,7 @@ impl NativeEditorRunner {
                 self.controls.modifiers = mods.state();
                 self.editor_state.game_modifiers(&mut self.app, me_platform::Modifiers::from_winit(mods.state()));
             }
+            WindowEvent::Touch(touch) => self.handle_touch(event_loop, touch),
             WindowEvent::CursorMoved { position, .. } => {
                 self.cursor_phys = (position.x, position.y);
                 let icon = match self.resize_direction() {
@@ -623,10 +627,12 @@ impl NativeEditorRunner {
                     me_scene::tilemap_physics::set_tilemap_physics_project(&mut self.app.world, &self.editor_state.project_root, self.editor_state.asset_index_revision);
                     let mut close = false;
                     let mut native = script_debug_ui::NativePauseFrame { window: self.window.as_deref(), gpu, surface, config: cfg, compositor: comp, close: &mut close };
+                    let input_frame = self.app.world.resource::<me_app::Time>().frame_count;
                     if native.advance(&mut self.editor_state, &mut self.app, now) {
                         self.last_frame_instant = Instant::now();
                         self.controls.active_drag = None;
                     }
+                    if self.app.world.resource::<me_app::Time>().frame_count != input_frame { me_ui_bridge::begin_game_touches(&mut self.app.world); }
                     self.editor_state.flush_game_action_save(&mut self.app);
                     if close { event_loop.exit(); return; }
                     state::audio::production::advance_edit_preview(&mut self.app, f64::from(dt_sec));
@@ -642,6 +648,7 @@ impl NativeEditorRunner {
                     timeline_2d_actions::refresh_diagnostics(&mut self.editor_state, &mut self.app);
                     tile_anim_scene_preview::advance(&mut self.editor_state, &self.app, Instant::now());
                     comp.canvas.sync_swap_inspector(&mut self.app, &mut self.editor_state, &mut comp.scene_renderer);
+                    comp.canvas.sync_adaptive_inspector(&mut self.app, &mut self.editor_state, &mut comp.scene_renderer);
                     if let Some(timing) = &mut frame_timing { timing.ui_started = Some(Instant::now()); }
                     let (mut tree, mut paint) = self.editor_state.build_live_viewport_tree(&mut self.app, [cfg.width, cfg.height], |tree| comp.collect_ui_paint(tree));
                     let ik_cancelled = scene_ik2d_overlay::cancel_if_hidden(&mut self.editor_state, &mut self.app, &tree);
@@ -727,29 +734,16 @@ impl NativeEditorRunner {
 
 fn main() {
     let args_os: Vec<_> = std::env::args_os().skip(1).collect();
+    if let Some(result) = game_input::touch::verify_if_requested(&args_os) {
+        if let Err(error) = result { eprintln!("{error}"); std::process::exit(1); }
+        return;
+    }
     if headless::run_early_verifier(&args_os) { return; }
     if args_os.len() == 1 && args_os[0] == "--engine-info" {
         me_project::print_engine_info(me_project::Role::Editor);
         return;
     }
-    if let Some(result) = headless_area_force_2d::run_if_requested(&args_os).map(|result| result.map_err(|error| format!("Area Directional Force 2D verification failed: {error}")))
-        .or_else(|| headless_relative_joint_2d::run_if_requested(&args_os).map(|result| result.map_err(|error| format!("Relative Joint 2D verification failed: {error}"))))
-        .or_else(|| headless_constant_force_2d::run_effectors_if_requested(&args_os)) {
-        if let Err(error) = result { eprintln!("{error}"); std::process::exit(1); }
-        return;
-    }
-    if let Some(result) = me_scene::box_cast_2d_probe::run_if_requested(&args_os, headless_box_cast_2d::run) {
-        if let Err(error) = result { eprintln!("Box Cast 2D verification failed: {error}"); std::process::exit(1); }
-        return;
-    }
-    if let Some(result) = headless_physics_queries_2d::run_if_requested(&args_os) {
-        if let Err(error) = result { eprintln!("{error}"); std::process::exit(1); }
-        return;
-    }
-    if let Some(result) = headless_physics_read_2d::run_if_requested(&args_os) {
-        if let Err(error) = result { eprintln!("{error}"); std::process::exit(1); }
-        return;
-    }
+    if headless::run_physics_verifier(&args_os) { return; }
     let args: Vec<_> = args_os.iter().map(|arg| arg.to_string_lossy().into_owned()).collect();
     if headless_canvas::pixel_snap::run_if_requested(&args_os) { return; }
     if let Some(result) = headless_canvas_alpha_hit::run_if_requested(&args_os) {
@@ -782,6 +776,7 @@ fn main() {
         return;
     }
     me_base::init_telemetry(true);
+    if headless_sprite_adaptive_tiling::run_if_requested(&args) { return; }
     if let Some(result) = headless_line_renderer_2d::run_if_requested(&args_os) {
         if let Err(error) = result { eprintln!("Line Renderer 2D verification failed: {error}"); std::process::exit(1); }
         return;
@@ -963,7 +958,7 @@ fn run_editor(args: &[std::ffi::OsString]) -> me_project::Result<()> {
         }
         return reporter.ready();
     }
-    let event_loop = EventLoop::<EditorUserEvent>::with_user_event().build().map_err(|err| {
+    let event_loop = me_platform::input::build_touch_event_loop::<EditorUserEvent>().map_err(|err| {
         let err = me_project::ProjectError::new("GraphicsInitFailed", err.to_string());
         if let Err(report_error) = reporter.failed(&err) { eprintln!("{report_error}"); }
         err
@@ -987,6 +982,7 @@ fn run_editor(args: &[std::ffi::OsString]) -> me_project::Result<()> {
         last_frame_instant: Instant::now(),
         last_traced_redraw_end: None,
         cursor_phys: (0.0, 0.0),
+        editor_touch: None,
         window: None,
         gpu: None,
         surface: None,

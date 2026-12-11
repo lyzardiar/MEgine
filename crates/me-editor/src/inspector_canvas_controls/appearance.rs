@@ -103,7 +103,8 @@ pub(crate) fn attach_tooltip(tree: &mut UiTree, root: UiNodeId, app: &App, state
     if state.open_menu != OpenMenu::None { return false; }
     let id = state.hovered.as_str();
     let control_tip = |id| crate::inspector_raw_image::texture_tip(app, state, id)
-        .or_else(|| crate::inspector_event_trigger::hover_tip(&app.world, state, id).map(|tip| (id, tip)));
+        .or_else(|| crate::inspector_event_trigger::hover_tip(&app.world, state, id).map(|tip| (id, tip)))
+        .or_else(|| crate::inspector_2d::adaptive::tooltip(id).map(|tip| (id, tip.into())));
     let focus_tip = control_tip(id).or_else(|| {
         let focus = state.canvas_controls.focus.as_deref().filter(|_| state.focus_panel == crate::state::FocusPanel::Inspector)?;
         control_tip(focus)
@@ -147,7 +148,7 @@ pub(crate) fn attach_tooltip(tree: &mut UiTree, root: UiNodeId, app: &App, state
     let anchor = trigger.starts_with("EntityRow_").then(|| crate::workspace::find_rect(tree, &format!("{trigger}::UiMaskBadge"))).flatten();
     let Some(anchor) = anchor.or_else(|| crate::workspace::find_rect(tree, trigger)) else { return false; };
     let raw_image_tip = crate::inspector_raw_image::tab_control(trigger);
-    let inspector_tip = crate::inspector_event_trigger::is_control(trigger) || raw_image_tip;
+    let inspector_tip = crate::inspector_event_trigger::is_control(trigger) || raw_image_tip || crate::inspector_2d::adaptive::tooltip(trigger).is_some();
     let inspector = inspector_tip.then(|| crate::workspace::find_rect(tree, "InspectorBody")).flatten();
     if inspector.is_some_and(|body| anchor.y + anchor.height <= body.y || anchor.y >= body.y + body.height) { return false; }
     let sidebar = inspector.and_then(|body| {

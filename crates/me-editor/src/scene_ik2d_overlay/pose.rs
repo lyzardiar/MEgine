@@ -121,7 +121,7 @@ pub(super) fn collect<'a>(app: &'a App, state: &EditorState, preview: Option<&An
         let plane = Plane2D::from(model * Mat4::from_scale(Vec3::new(flip(sprite.flip_x), flip(sprite.flip_y), 1.0)));
         plane.inverse_vector(Vec2::X)?;
         let geometry = |pose: &SpriteSkinPose2D| ExtractedSprite { entity, sort_key: Default::default(), sprite_guid: sprite.sprite_guid,
-            sprite_path: String::new(), sprite_slice_id: sprite.sprite_slice_id, draw_mode: sprite.draw_mode, size: sprite.size,
+            sprite_path: String::new(), sprite_slice_id: sprite.sprite_slice_id, draw_mode: sprite.draw_mode, tile_mode: sprite.tile_mode, adaptive_threshold: sprite.adaptive_threshold, size: sprite.size,
             missing_texture: false, light_mode: sprite.light_mode, normal_scale: 0.0, model, color: sprite.color, flip_x: sprite.flip_x, flip_y: sprite.flip_y,
             skin: Some(ExtractedSpriteSkin2D { rig: rig.clone(), pose: pose.clone(), shared: None }) }.evaluate_skin(Default::default());
         let base = geometry(&animated)?;

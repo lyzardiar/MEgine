@@ -55,6 +55,7 @@ impl CanvasRuntime {
             let capture = Some(CanvasReceiver { entity: identity.pressed_entity, canvas: self.frame.owners.get(&identity.pressed_entity).copied().unwrap_or(identity.list_owner) });
             self.cancels.push(pointer.cancel_event(view_id, sample, capture, reason));
             cancelled.push(identity.list_owner);
+            self.slider_rollbacks.extend(pointer.touch_slider_start.take());
             if pointer.left_down { pointer.suppress(); } else { *pointer = RoutedPointer::default(); }
         }
         if self.nav.submit.is_none() { self.virtual_submit = None; }
