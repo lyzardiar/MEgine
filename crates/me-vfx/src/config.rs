@@ -173,6 +173,8 @@ pub struct ParticleSystem2D {
     pub sub_emitters: crate::ParticleSubEmitters2D,
     #[serde(default, skip_serializing_if = "crate::ParticleNoise2D::is_default")]
     pub noise: crate::ParticleNoise2D,
+    #[serde(skip_serializing_if = "crate::ParticleLimitVelocity2D::is_default")]
+    pub limit_velocity: crate::ParticleLimitVelocity2D,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub trails: Option<ParticleTrails2D>,
 }
@@ -219,6 +221,7 @@ impl Default for ParticleSystem2D {
             sub_emitters: crate::ParticleSubEmitters2D::default(),
             noise: crate::ParticleNoise2D::default(),
             trails: None,
+            limit_velocity: crate::ParticleLimitVelocity2D::default(),
         }
     }
 }
@@ -329,6 +332,8 @@ impl ParticleSystem2D {
         self.sub_emitters.validate()?;
         check_number(self.noise.strength, &(0.0..=1000.0), "[0, 1000]", "noise.strength")?;
         check_number(self.noise.frequency, &(0.001..=64.0), "[0.001, 64]", "noise.frequency")?;
+        check_number(self.limit_velocity.speed_limit, &(0.0..=1000.0), "[0, 1000]", "limit_velocity.speed_limit")?;
+        check_number(self.limit_velocity.dampen, &(0.0..=1.0), "[0, 1]", "limit_velocity.dampen")?;
         if let Some(trails) = &self.trails { trails.validate()?; }
         Ok(())
     }

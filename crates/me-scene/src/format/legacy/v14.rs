@@ -123,7 +123,7 @@ impl From<ParticleV14> for ParticleSystem2D {
         };
         Self {
             prewarm: false,
-            trails: None,
+            trails: None, limit_velocity: Default::default(),
             enabled: old.enabled, play_on_awake: old.play_on_awake, duration: old.duration, looping: old.looping, rate_per_second: old.rate_per_second,
             bursts: old.bursts.into_iter().map(|burst| ParticleBurst { time_seconds: burst.time_seconds, count: burst.count }).collect(),
             max_particles: old.max_particles, shape, direction_degrees: old.direction_degrees, start_speed: old.start_speed,

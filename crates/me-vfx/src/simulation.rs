@@ -674,6 +674,7 @@ impl Emitter {
     fn advance_particles_with(&mut self, fixed_dt: f32, mut events: Option<&mut TriggerCapture<'_>>, perturb: impl Fn(&mut Particle)) -> usize {
         let (Some(session), Some(plane)) = (&mut self.session, self.plane) else { return 0 };
         clear_step_collision(session, &mut self.dynamic_diagnostic);
+        let limit_velocity = self.config.limit_velocity;
         session.particles.retain_mut(|particle| {
             match particle.advance_age(self.config.ring_buffer) {
                 AgeProgress::Expired => {
@@ -684,6 +685,7 @@ impl Emitter {
                 AgeProgress::Advance => {
                     particle.velocity += particle.acceleration * fixed_dt;
                     perturb(particle);
+                    limit_velocity.apply(&mut particle.velocity);
                     particle.position += particle.velocity * fixed_dt;
                 }
                 AgeProgress::Frozen => {}
@@ -709,6 +711,7 @@ impl Emitter {
         mut events: Option<&mut TriggerCapture<'_>>, perturb: impl Fn(&mut Particle)) -> usize {
         let (Some(session), Some(plane)) = (&mut self.session, self.plane) else { return 0 };
         clear_step_collision(session, &mut self.dynamic_diagnostic);
+        let limit_velocity = self.config.limit_velocity;
         let mut step = CollisionStep { stats: &mut session.stats.collision, budget, trace: capture.then_some(&mut session.trace) };
         session.particles.retain_mut(|particle| {
             match particle.advance_age(self.config.ring_buffer) {
@@ -727,6 +730,7 @@ impl Emitter {
             }
             particle.velocity += particle.acceleration * dt;
             perturb(particle);
+            limit_velocity.apply(&mut particle.velocity);
             let sample = particle.motion_sample(&self.config, plane);
             let mut motion = Motion { ordinal: particle.ordinal, age: particle.age, life: particle.life, center: sample.center.truncate(),
                 velocity: sample.velocity.truncate(), radius: sample.radius, first_hit: None };

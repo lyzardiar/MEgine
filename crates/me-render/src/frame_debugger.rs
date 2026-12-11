@@ -13,6 +13,9 @@ use std::{collections::HashMap, fmt, sync::Arc, time::Instant};
 mod graph_report;
 pub use graph_report::*;
 mod ordered;
+mod pixel_history;
+pub use pixel_history::*;
+use pixel_history::{OutputTracker, PixelBatch, PixelHistoryCapture};
 mod render_texture;
 mod timing;
 pub use timing::{GpuTimingMode, TimestampUnavailable};
@@ -439,6 +442,8 @@ impl std::error::Error for FrameDebugError {}
 
 pub struct FrozenFrameSession {
     report: FrameCaptureReport,
+    capture_id: u64,
+    pixel_history: PixelHistoryCapture,
     resources: Arc<()>,
     sprite_revision: u64,
     inputs: FrozenFrameInputs,
@@ -536,9 +541,10 @@ impl FrozenFrameSession {
 
 impl FrozenFrameInputs {
     fn encode(&self, renderer: &mut SceneRenderer, overlay_renderer: Option<&EditorOverlayRenderer>, run: CaptureRun<'_, '_>) {
-        let cursor = match &run { CaptureRun::Capture { .. } => DrawTruncateCursor::default(), CaptureRun::Replay { step, .. } => DrawTruncateCursor::through(*step) };
+        let cursor = match &run { CaptureRun::Replay { step, .. } => DrawTruncateCursor::through(*step), _ => DrawTruncateCursor::default() };
         let mut trace = FrameTrace::new(run, cursor, self.lod_plan.as_ref().map_or(self.scene.camera.proj, |plan| plan.camera.proj));
         trace.lod_plan = self.lod_plan.clone();
+        trace.shared_color = Some(self.color.texture());
         let target = FrameTarget { color: &self.color, depth: self.depth.as_ref(), size: self.size, format: self.format };
         let mut sprites = self.sprites.as_ref().map(std::cell::RefCell::borrow_mut);
         if let Some(sprites) = &mut sprites { sprites.swap(&mut renderer.frame_2d); }
@@ -563,7 +569,9 @@ impl FrozenFrameInputs {
             renderer.frame_2d.render_texture_label = None;
             renderer.swap_auxiliary_render_caches();
         }
-        if let (Some(overlay), Some(overlay_renderer)) = (self.overlay.as_ref(), overlay_renderer) && !trace.stopped() {
+        if let (Some(overlay), Some(overlay_renderer)) = (self.overlay.as_ref(), overlay_renderer) && !trace.stopped()
+            && !matches!(&trace.run, CaptureRun::History { .. }) {
+            trace.include_history = false;
             let target = self.target.view_id();
             overlay_renderer.render_desc_with_debug(&renderer.gpu, &self.color, self.depth.as_ref().filter(|_| overlay.depth),
                 overlay.projection, overlay.desc.clone(), target, target, true, &mut trace);
@@ -652,10 +660,10 @@ impl SceneRenderer {
             gpu_timing_mode, total_gpu_time_ms: None, total_cpu_encode_us: 0.0, culled_graph_passes: 0, timestamp_pool_exhausted: false,
             submits: Vec::new(), passes: Vec::new(), events: Vec::new(), lod_view: lod_plan.as_ref().map(|plan| LodViewEvidence::from_plan(plan, &frozen_scene)),
             particle_2d_order: Vec::new(), geometry_camera: None, render_graph: RenderGraphCaptureState::default(), unmapped_pass_indices: Vec::new() };
-        let target_view = |label, format| gpu.device.create_texture(&wgpu::TextureDescriptor {
+        let target_view = |label, format, copy| gpu.device.create_texture(&wgpu::TextureDescriptor {
             label: Some(label), size: wgpu::Extent3d { width: size[0], height: size[1], depth_or_array_layers: 1 },
             mip_level_count: 1, sample_count: 1, dimension: wgpu::TextureDimension::D2, format,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING, view_formats: &[],
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING | copy, view_formats: &[],
         }).create_view(&Default::default());
         let glyphs = canvas.glyph_atlas.filter(|_| canvas.primitives.iter().any(OrderedPrimitive::uses_glyph_atlas)).map(|atlas| atlas.snapshot(&gpu));
         let textures = self.freeze_render_texture_bindings().map(std::cell::RefCell::new);
@@ -664,9 +672,12 @@ impl SceneRenderer {
         let is_auxiliary = offscreen.is_some();
         let inputs = FrozenFrameInputs { target, size, format, scene: frozen_scene, lod_plan: lod_plan.map(Arc::new), lighting_preview, stack,
             primitives: canvas.primitives.to_vec(), glyphs, overlay: frozen_overlay, sprites, textures, auxiliary_label: offscreen.map(|(_, label)| label),
-            color: target_view("Frame Debugger frozen scene color", format), depth: has_depth.then(|| target_view("Frame Debugger frozen scene depth", wgpu::TextureFormat::Depth32Float)) };
+            color: target_view("Frame Debugger frozen scene color", format, wgpu::TextureUsages::COPY_SRC),
+            depth: has_depth.then(|| target_view("Frame Debugger frozen scene depth", wgpu::TextureFormat::Depth32Float, wgpu::TextureUsages::empty())) };
         let mut graphs = Vec::new();
-        inputs.encode(self, overlay, CaptureRun::Capture { report: &mut report, timing: &mut timing, graphs: &mut graphs });
+        let mut pixel_history = PixelHistoryCapture::default();
+        inputs.encode(self, overlay, CaptureRun::Capture { report: &mut report, timing: &mut timing, graphs: &mut graphs, pixel_history: Some(&mut pixel_history) });
+        pixel_history.seal();
         if report.events.is_empty() { return Err(FrameDebugError::EmptyCapture); }
         if !inputs.scene.trails_2d.is_empty() || !inputs.scene.lines_2d.is_empty() || !inputs.scene.sorting_groups_2d.is_empty() || inputs.scene.particle_draws_2d.trail_segments() != 0 {
             use crate::{World2dDrawKind, World2dOrder};
@@ -712,7 +723,8 @@ impl SceneRenderer {
         let pure_2d = is_auxiliary && !has_depth || inputs.stack.as_ref().is_some_and(|stack| stack.plan.mode() == CameraStackMode2D::Stacked) || bypasses_3d_graph(&inputs.scene);
         let no_graph = if pure_2d { NoGraphReason::PureOrtho2DBypass } else { NoGraphReason::NoGraphSubmitted };
         report.finish_graph_capture(graphs, no_graph, gpu_timing_valid);
-        let mut session = FrozenFrameSession { report, resources: Arc::clone(&self.frame_debug_resources), sprite_revision: self.frame_2d.sprite_debug_revision, inputs,
+        let mut session = FrozenFrameSession { report, capture_id: pixel_history::next_capture_id(), pixel_history,
+            resources: Arc::clone(&self.frame_debug_resources), sprite_revision: self.frame_2d.sprite_debug_revision, inputs,
             preview: FrameDebugPreview::new(&gpu, size), last_preview: None, auxiliary: None, preview_is_auxiliary: false };
         if !is_auxiliary && target == FrameDebugTarget::GameView && let Some(aux) = self.render_textures.auxiliary.take() {
             let result = self.capture_frame_debug_inputs(FrameDebugCaptureInput { target, size: aux.size, format: wgpu::TextureFormat::Rgba8UnormSrgb,
@@ -764,18 +776,25 @@ impl SceneRenderer {
 }
 
 enum CaptureRun<'a, 'gpu> {
-    Capture { report: &'a mut FrameCaptureReport, timing: &'a mut PassTiming<'gpu>, graphs: &'a mut Vec<CompiledGraphReport> },
+    Capture { report: &'a mut FrameCaptureReport, timing: &'a mut PassTiming<'gpu>, graphs: &'a mut Vec<CompiledGraphReport>, pixel_history: Option<&'a mut PixelHistoryCapture> },
     Replay { step: u32, options: FrameDebugPreviewOptions, preview: &'a mut FrameDebugPreview },
+    History { batch: &'a mut PixelBatch },
 }
 
 struct FrameTrace<'a, 'gpu> {
     run: CaptureRun<'a, 'gpu>, cursor: DrawTruncateCursor, pass_started: Option<Instant>, projection: Mat4, stack_scope: Option<CameraStackDebugScope2D>,
     lod_plan: Option<Arc<LodViewPlan>>,
+    shared_color: Option<&'a wgpu::Texture>,
+    include_history: bool,
+    history_targets: OutputTracker,
+    history_submit: u32,
+    history_pass: u32,
 }
 
 impl<'a, 'gpu> FrameTrace<'a, 'gpu> {
     fn new(run: CaptureRun<'a, 'gpu>, cursor: DrawTruncateCursor, projection: Mat4) -> Self {
-        Self { run, cursor, pass_started: None, projection, stack_scope: None, lod_plan: None }
+        Self { run, cursor, pass_started: None, projection, stack_scope: None, lod_plan: None,
+            shared_color: None, include_history: true, history_targets: OutputTracker::default(), history_submit: u32::MAX, history_pass: 0 }
     }
 
     fn record(&mut self, kind: FrameEventKind, stage: &str, pipeline_label: &str, source: impl FnOnce() -> EventSourceSummary,
@@ -805,9 +824,11 @@ impl FrameDebug3d for FrameTrace<'_, '_> {
     fn camera_stack_scope(&mut self, scope: CameraStackDebugScope2D, projection: Mat4) {
         self.stack_scope = Some(scope);
         self.projection = projection;
+        self.history_targets.camera_scope = scope.order;
+        if let CaptureRun::Capture { pixel_history: Some(history), .. } = &mut self.run { history.set_camera_scope(scope.order); }
     }
     fn features(&self) -> FrameDebugFeatures {
-        match self.run { CaptureRun::Capture { .. } => FrameDebugFeatures::GRAPH_INSPECTION, CaptureRun::Replay { .. } => FrameDebugFeatures::default() }
+        match self.run { CaptureRun::Capture { .. } => FrameDebugFeatures::GRAPH_INSPECTION, _ => FrameDebugFeatures::default() }
     }
     fn wants_geometry_evidence(&self) -> bool { matches!(self.run, CaptureRun::Capture { .. }) }
     fn geometry_view(&mut self, camera: Option<GeometryCameraEvidence>, _: &ExtractedScene, _: Option<&LodViewPlan>) {
@@ -817,6 +838,7 @@ impl FrameDebug3d for FrameTrace<'_, '_> {
         if let CaptureRun::Capture { report, .. } = &mut self.run { report.culled_graph_passes += culled_passes; }
     }
     fn begin_submit(&mut self, label: &'static str) {
+        self.history_submit = self.history_submit.wrapping_add(1);
         if let CaptureRun::Capture { report, .. } = &mut self.run {
             report.submits.push(self.stack_scope.map_or_else(|| label.into(), |scope| scope.submit_label(label)));
         }
@@ -902,11 +924,20 @@ impl FrameDebug3d for FrameTrace<'_, '_> {
     }
     fn end_pass(&mut self, gpu: &GpuDevice, encoder: &mut wgpu::CommandEncoder, pass: &DebugPass<'_>) {
         match &mut self.run {
-            CaptureRun::Capture { report, .. } => {
-                let pass = report.passes.last_mut().expect("end_pass after begin_pass");
-                pass.event_range.1 = self.cursor.next_event();
-                pass.cpu_encode_us = self.pass_started.take().unwrap().elapsed().as_secs_f64() * 1_000_000.0;
-                report.total_cpu_encode_us += pass.cpu_encode_us;
+            CaptureRun::Capture { report, pixel_history, .. } => {
+                let group = report.passes.last_mut().expect("end_pass after begin_pass");
+                group.event_range.1 = self.cursor.next_event();
+                group.cpu_encode_us = self.pass_started.take().unwrap().elapsed().as_secs_f64() * 1_000_000.0;
+                report.total_cpu_encode_us += group.cpu_encode_us;
+                if let Some(history) = pixel_history {
+                    if self.include_history { history.record(self.history_submit, pass, self.shared_color); }
+                    else { history.record_preview(self.history_submit, pass, self.shared_color); }
+                }
+            }
+            CaptureRun::History { batch } => {
+                let colors = self.history_targets.observe(self.history_submit, pass, self.shared_color);
+                batch.copy(encoder, self.history_pass, &colors);
+                self.history_pass += 1;
             }
             CaptureRun::Replay { options, preview, .. } if self.cursor.stopped() || options.attachment == InspectAttachmentKind::Stencil => {
                 let view = match options.attachment {

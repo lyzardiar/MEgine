@@ -22,6 +22,7 @@ use winit::{event::{ElementState, MouseButton}, keyboard::KeyCode};
 mod inspector_capture;
 mod lighting_matrix;
 mod noise;
+mod limit_velocity;
 mod narrow;
 mod prewarm;
 #[path = "headless_particles_2d_collision.rs"]
@@ -113,7 +114,7 @@ fn run_if_requested(args: &[String]) -> Option<Result> {
     if let Some(index) = args.iter().position(|arg| arg == "--verify-particles-2d-subemitters") {
         return Some(subemitters::run_requested(args, index));
     }
-    let index = args.iter().position(|arg| matches!(arg.as_str(), "--verify-particles-2d" | "--verify-particle-lighting-2d" | "--verify-particles-2d-collision" | "--verify-particles-2d-noise" | "--verify-particles-2d-narrow" | "--verify-particles-2d-prewarm" | "--verify-particles-2d-ring-buffer"))?;
+    let index = args.iter().position(|arg| matches!(arg.as_str(), "--verify-particles-2d" | "--verify-particle-lighting-2d" | "--verify-particles-2d-collision" | "--verify-particles-2d-noise" | "--verify-particles-2d-narrow" | "--verify-particles-2d-prewarm" | "--verify-particles-2d-ring-buffer" | "--verify-particles-2d-limit-velocity"))?;
     let flag = &args[index];
     Some((|| {
         require(args.iter().any(|arg| arg == "--nographics"), format!("{flag} requires --nographics"))?;
@@ -125,6 +126,7 @@ fn run_if_requested(args: &[String]) -> Option<Result> {
             "--verify-particle-lighting-2d" => lighting_matrix::run,
             "--verify-particles-2d-collision" => collision::run,
             "--verify-particles-2d-noise" => noise::run,
+            "--verify-particles-2d-limit-velocity" => limit_velocity::run,
             "--verify-particles-2d-narrow" => narrow::run,
             "--verify-particles-2d-prewarm" => prewarm::run,
             "--verify-particles-2d-ring-buffer" => narrow::ring_buffer::run,

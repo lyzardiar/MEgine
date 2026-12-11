@@ -28,6 +28,7 @@ pub(crate) enum ActiveDrag {
     ScrubUv { kind: String, start_x: f32, initial: [f32; 4] },
     Slider { id: String, rect: UiRect },
     FrameDebugPan { rect: UiRect },
+    FrameDebugPick { rect: UiRect, start: [f32; 2], dragged: bool, can_confirm: bool },
     FrameDebugSplit { left: bool, start_x: f32, start_width: f32 },
     LeftSplitV { start_y: f32, start_val: f32 },
     Timeline2d(crate::timeline_2d_actions::PointerDrag),

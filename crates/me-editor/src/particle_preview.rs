@@ -444,6 +444,10 @@ impl ParticlePreview {
         }
     }
 
+    pub(crate) fn completed_config_2d(&self) -> Option<&ParticleSystem2D> {
+        Some(self.completed.as_ref()?.simulation.two_d()?.emitter(scene::EMITTER)?.config)
+    }
+
     pub(crate) fn prewarm_steps(&self) -> Option<u64> {
         let Simulation::TwoD(simulation) = &self.completed.as_ref()?.simulation else { return None; };
         Some(simulation.emitter(scene::EMITTER)?.prewarm_steps)

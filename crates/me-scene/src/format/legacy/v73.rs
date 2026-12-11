@@ -1,6 +1,6 @@
-//! Frozen MSCENE73 to MSCENE76 layouts from the sprite, particle trail, navigation, and camera branches.
+//! Frozen MSCENE73 to MSCENE77 layouts from the sprite, particle trail, navigation, camera, and velocity limit branches.
 use super::CameraFollowV72;
-use super::particle_v72::ParticleV72;
+use super::particle_v72::{LimitParticle, ParticleV72, TrailParticle};
 use super::sprite_renderer::{LegacySpriteRenderer, SpriteRendererV74};
 use super::v57::{archived_scene, entity_array_reaches_root};
 use super::v62::decode_scene_layout;
@@ -28,14 +28,21 @@ macro_rules! archive_scene {
 }
 
 archive_scene!(LegacySpriteRenderer, ParticleV72, CameraFollowV72, [sprite_shape_2d: Option<SerializedSpriteShape2D>,], EntityV73, SceneV73);
-archive_scene!(LegacySpriteRenderer, SerializedParticleSystem2D, CameraFollowV72, [], TrailEntityV73, TrailSceneV73);
+archive_scene!(LegacySpriteRenderer, TrailParticle, CameraFollowV72, [], TrailEntityV73, TrailSceneV73);
 archive_scene!(SpriteRendererV74, ParticleV72, CameraFollowV72, [sprite_shape_2d: Option<SerializedSpriteShape2D>,], EntityV74, SceneV74);
 archive_scene!(SpriteRendererV74, ParticleV72, CameraFollowV72, [sprite_shape_2d: Option<SerializedSpriteShape2D>,], NavEntityV75, NavSceneV75,
     navmesh_link_3d: Option<crate::NavMeshLink3D>);
-archive_scene!(SpriteRendererV74, SerializedParticleSystem2D, CameraFollowV72, [sprite_shape_2d: Option<SerializedSpriteShape2D>,], TrailEntityV75, TrailSceneV75);
+archive_scene!(SpriteRendererV74, TrailParticle, CameraFollowV72, [sprite_shape_2d: Option<SerializedSpriteShape2D>,], TrailEntityV75, TrailSceneV75);
 archive_scene!(SpriteRendererV74, ParticleV72, SerializedCameraFollow2D, [sprite_shape_2d: Option<SerializedSpriteShape2D>,], CameraEntityV76, CameraSceneV76,
     navmesh_link_3d: Option<crate::NavMeshLink3D>);
-archive_scene!(SpriteRendererV74, SerializedParticleSystem2D, CameraFollowV72, [sprite_shape_2d: Option<SerializedSpriteShape2D>,], TrailEntityV76, TrailSceneV76,
+archive_scene!(SpriteRendererV74, TrailParticle, CameraFollowV72, [sprite_shape_2d: Option<SerializedSpriteShape2D>,], TrailEntityV76, TrailSceneV76,
+    navmesh_link_3d: Option<crate::NavMeshLink3D>);
+
+archive_scene!(LegacySpriteRenderer, LimitParticle, CameraFollowV72, [sprite_shape_2d: Option<SerializedSpriteShape2D>,], LimitEntityV74, LimitSceneV74);
+archive_scene!(SpriteRendererV74, LimitParticle, CameraFollowV72, [sprite_shape_2d: Option<SerializedSpriteShape2D>,], LimitEntityV75, LimitSceneV75);
+archive_scene!(SpriteRendererV74, TrailParticle, SerializedCameraFollow2D, [sprite_shape_2d: Option<SerializedSpriteShape2D>,], TrailEntityV77, TrailSceneV77,
+    navmesh_link_3d: Option<crate::NavMeshLink3D>);
+archive_scene!(SpriteRendererV74, LimitParticle, SerializedCameraFollow2D, [sprite_shape_2d: Option<SerializedSpriteShape2D>,], LimitEntityV77, LimitSceneV77,
     navmesh_link_3d: Option<crate::NavMeshLink3D>);
 
 pub(in crate::format) fn decode_bin_v73(payload: &[u8]) -> Result<SceneAsset, SceneFormatError> {
@@ -49,6 +56,8 @@ pub(in crate::format) fn decode_bin_v73(payload: &[u8]) -> Result<SceneAsset, Sc
 pub(in crate::format) fn decode_bin_v74(payload: &[u8]) -> Result<SceneAsset, SceneFormatError> {
     decode_scene_layout!(payload, 74, ArchivedSceneV74, SceneV74, navmesh_surface_3d, nav_agent_3d, ui_event_trigger,
         surface_effector_2d, ui_raw_image, constant_force_2d, relative_joint_2d, sprite_shape_2d);
+    decode_scene_layout!(payload, 74, ArchivedLimitSceneV74, LimitSceneV74, navmesh_surface_3d, nav_agent_3d, ui_event_trigger,
+        surface_effector_2d, ui_raw_image, constant_force_2d, relative_joint_2d, sprite_shape_2d);
     Err(SceneFormatError::Binary("unrecognized MSCENE74 entity layout".into()))
 }
 
@@ -56,6 +65,8 @@ pub(in crate::format) fn decode_bin_v75(payload: &[u8]) -> Result<SceneAsset, Sc
     decode_scene_layout!(payload, 75, ArchivedNavSceneV75, NavSceneV75, navmesh_surface_3d, nav_agent_3d, ui_event_trigger,
         surface_effector_2d, ui_raw_image, constant_force_2d, relative_joint_2d, sprite_shape_2d, navmesh_link_3d);
     decode_scene_layout!(payload, 75, ArchivedTrailSceneV75, TrailSceneV75, navmesh_surface_3d, nav_agent_3d, ui_event_trigger,
+        surface_effector_2d, ui_raw_image, constant_force_2d, relative_joint_2d, sprite_shape_2d);
+    decode_scene_layout!(payload, 75, ArchivedLimitSceneV75, LimitSceneV75, navmesh_surface_3d, nav_agent_3d, ui_event_trigger,
         surface_effector_2d, ui_raw_image, constant_force_2d, relative_joint_2d, sprite_shape_2d);
     Err(SceneFormatError::Binary("unrecognized MSCENE75 entity layout".into()))
 }
@@ -66,6 +77,28 @@ pub(in crate::format) fn decode_bin_v76(payload: &[u8]) -> Result<SceneAsset, Sc
     decode_scene_layout!(payload, 76, ArchivedTrailSceneV76, TrailSceneV76, navmesh_surface_3d, nav_agent_3d, ui_event_trigger,
         surface_effector_2d, ui_raw_image, constant_force_2d, relative_joint_2d, sprite_shape_2d, navmesh_link_3d);
     Err(SceneFormatError::Binary("unrecognized MSCENE76 entity layout".into()))
+}
+
+pub(in crate::format) fn decode_bin_v77(payload: &[u8]) -> Result<SceneAsset, SceneFormatError> {
+    decode_scene_layout!(payload, 77, ArchivedLimitSceneV77, LimitSceneV77, navmesh_surface_3d, nav_agent_3d, ui_event_trigger,
+        surface_effector_2d, ui_raw_image, constant_force_2d, relative_joint_2d, sprite_shape_2d, navmesh_link_3d);
+    decode_scene_layout!(payload, 77, ArchivedTrailSceneV77, TrailSceneV77, navmesh_surface_3d, nav_agent_3d, ui_event_trigger,
+        surface_effector_2d, ui_raw_image, constant_force_2d, relative_joint_2d, sprite_shape_2d, navmesh_link_3d);
+    Err(SceneFormatError::Binary("unrecognized MSCENE77 entity layout".into()))
+}
+
+#[cfg(test)]
+pub(in crate::format) fn encode_particle_limit_legacy_fixture(scene: SceneAsset) -> Vec<u8> {
+    let entities = scene.entities.into_iter().map(|row| EntityV73 {
+        stable_id: row.stable_id, name: row.name, tag: row.tag, active: row.active, parent_id: row.parent_id, sibling_index: row.sibling_index,
+        translation: row.translation, rotation: row.rotation, scale: row.scale, particle_system_2d: row.particle_system_2d.map(Into::into),
+        sprite_shape_2d: row.sprite_shape_2d, relative_joint_2d: row.relative_joint_2d, constant_force_2d: row.constant_force_2d, ..Default::default()
+    }).collect();
+    let old = SceneV73 { schema_version: 73, name: scene.name, physics_2d: scene.physics_2d, physics_3d: scene.physics_3d,
+        audio_startup_snapshot: scene.audio_startup_snapshot, entities };
+    let mut bytes = b"MSCENE73".to_vec();
+    bytes.extend_from_slice(&rkyv::to_bytes::<rkyv::rancor::Error>(&old).unwrap());
+    bytes
 }
 
 #[test]
@@ -102,11 +135,11 @@ fn merged_archive_migrates_particle_trails_and_navigation_links() {
     let legacy_particle = SerializedParticleSystem2D { trails: None, ..particle.clone() };
     let link = crate::NavMeshLink3D { cost_multiplier: 0.75, ..Default::default() };
     let old_trails = TrailSceneV73 { schema_version: 73, entities: vec![
-        TrailEntityV73 { stable_id: 1, particle_system_2d: Some(particle.clone()), ..Default::default() },
+        TrailEntityV73 { stable_id: 1, particle_system_2d: Some(particle.clone().into()), ..Default::default() },
         TrailEntityV73 { stable_id: 2, parent_id: Some(1), ..Default::default() },
     ], ..Default::default() };
     let trails = TrailSceneV75 { schema_version: 75, entities: vec![
-        TrailEntityV75 { stable_id: 1, particle_system_2d: Some(particle.clone()), ..Default::default() },
+        TrailEntityV75 { stable_id: 1, particle_system_2d: Some(particle.clone().into()), ..Default::default() },
         TrailEntityV75 { stable_id: 2, parent_id: Some(1), ..Default::default() },
     ], ..Default::default() };
     let navigation = NavSceneV75 { schema_version: 75, entities: vec![
@@ -146,7 +179,7 @@ fn merged_archive_migrates_both_v76_layouts_and_saves_combined_data() {
         CameraEntityV76 { stable_id: 2, parent_id: Some(1), navmesh_link_3d: Some(link), ..Default::default() },
     ], ..Default::default() };
     let trail_archive = TrailSceneV76 { schema_version: 76, entities: vec![
-        TrailEntityV76 { stable_id: 1, particle_system_2d: Some(particle.clone()), ..Default::default() },
+        TrailEntityV76 { stable_id: 1, particle_system_2d: Some(particle.clone().into()), ..Default::default() },
         TrailEntityV76 { stable_id: 2, parent_id: Some(1), navmesh_link_3d: Some(link), ..Default::default() },
     ], ..Default::default() };
     for (payload, expected_camera, expected_particle) in [
@@ -198,5 +231,93 @@ fn sprite_adaptive_archive_migrates_v73_and_v74_with_sprite_shape() {
         assert_eq!(scene.entities[0].particle_system_2d.as_ref(), Some(&particle));
         assert_eq!(scene.entities[1].parent_id, Some(1));
         assert!(scene.entities.iter().all(|entity| entity.navmesh_link_3d.is_none()));
+    }
+}
+
+#[test]
+fn scene_v76_preserves_polygon_camera_and_defaults_particle_limit() {
+    let follow = SerializedCameraFollow2D {
+        bounds_enabled: true, bounds_shape: me_render::CameraFollowBoundsShape::ConvexPolygon,
+        bounds_vertices: vec![[-2.0, -2.0], [2.0, -2.0], [0.0, 2.0]], ..Default::default()
+    };
+    let link = crate::NavMeshLink3D { start: [1.0, 2.0, 3.0], end: [4.0, 2.0, 3.0], ..Default::default() };
+    let particle = SerializedParticleSystem2D { prewarm: true, ..Default::default() };
+    let old = CameraSceneV76 { schema_version: 76, entities: vec![CameraEntityV76 {
+        stable_id: 1, active: true, camera_follow_2d: Some(follow.clone()), navmesh_link_3d: Some(link),
+        particle_system_2d: Some(particle.clone().into()), ..Default::default()
+    }], ..Default::default() };
+    let mut bytes = b"MSCENE76".to_vec();
+    bytes.extend_from_slice(&rkyv::to_bytes::<rkyv::rancor::Error>(&old).unwrap());
+    let scene = decode_scene_bin(&bytes).unwrap();
+    let row = &scene.entities[0];
+    assert_eq!(row.camera_follow_2d.as_ref(), Some(&follow));
+    assert_eq!(row.navmesh_link_3d, Some(link));
+    assert_eq!(row.particle_system_2d.as_ref(), Some(&particle));
+}
+
+#[test]
+fn scene_v74_reads_both_parent_layouts() {
+    let sprite = SpriteRenderer { sprite_path: "Sprites/Panel.png".into(), draw_mode: me_base::SpriteDrawMode::Tiled,
+        tile_mode: me_base::SpriteTileMode::Adaptive, adaptive_threshold: 0.75, ..Default::default() };
+    let mut particle = SerializedParticleSystem2D { prewarm: true, ..Default::default() };
+    particle.limit_velocity.enabled = true;
+    particle.limit_velocity.speed_limit = 4.0;
+
+    let v74 = LimitSceneV74 { schema_version: 74, entities: vec![LimitEntityV74 {
+        stable_id: 1, sprite: Some(sprite.clone().into()), particle_system_2d: Some(particle.clone().into()), ..Default::default()
+    }], ..Default::default() };
+    let v75 = LimitSceneV75 { schema_version: 75, entities: vec![LimitEntityV75 {
+        stable_id: 1, sprite: Some(sprite.clone().into()), particle_system_2d: Some(particle.clone().into()), ..Default::default()
+    }], ..Default::default() };
+    for (magic, payload, tile_mode) in [
+        (b"MSCENE74", rkyv::to_bytes::<rkyv::rancor::Error>(&v74).unwrap(), me_base::SpriteTileMode::Continuous),
+        (b"MSCENE75", rkyv::to_bytes::<rkyv::rancor::Error>(&v75).unwrap(), me_base::SpriteTileMode::Adaptive),
+    ] {
+        let mut bytes = magic.to_vec();
+        bytes.extend_from_slice(&payload);
+        let mut scene = decode_scene_bin(&bytes).unwrap();
+        assert_eq!(scene.entities[0].sprite.as_ref().unwrap().tile_mode, tile_mode);
+        assert_eq!(scene.entities[0].particle_system_2d.as_ref(), Some(&particle));
+        scene.entities[0].sprite = Some(sprite.clone());
+        let reopened = decode_scene_bin(&encode_scene_bin(&scene).unwrap()).unwrap();
+        assert_eq!(reopened.entities[0].sprite.as_ref(), Some(&sprite));
+        assert_eq!(reopened.entities[0].particle_system_2d.as_ref(), Some(&particle));
+    }
+}
+
+#[test]
+fn merged_archive_migrates_both_v77_layouts() {
+    let particle = SerializedParticleSystem2D {
+        prewarm: true,
+        trails: Some(me_vfx::ParticleTrails2D::default()),
+        limit_velocity: me_vfx::ParticleLimitVelocity2D { enabled: true, speed_limit: 4.0, dampen: 0.5 },
+        ..Default::default()
+    };
+    let trails = TrailSceneV77 { schema_version: 77, entities: vec![
+        TrailEntityV77 { stable_id: 1, particle_system_2d: Some(particle.clone().into()), ..Default::default() },
+        TrailEntityV77 { stable_id: 2, parent_id: Some(1), ..Default::default() },
+    ], ..Default::default() };
+    let limit = LimitSceneV77 { schema_version: 77, entities: vec![
+        LimitEntityV77 { stable_id: 1, particle_system_2d: Some(particle.clone().into()), ..Default::default() },
+        LimitEntityV77 { stable_id: 2, parent_id: Some(1), ..Default::default() },
+    ], ..Default::default() };
+    for (payload, expected) in [
+        (rkyv::to_bytes::<rkyv::rancor::Error>(&trails).unwrap(), SerializedParticleSystem2D {
+            limit_velocity: Default::default(), ..particle.clone()
+        }),
+        (rkyv::to_bytes::<rkyv::rancor::Error>(&limit).unwrap(), SerializedParticleSystem2D {
+            trails: None, ..particle.clone()
+        }),
+    ] {
+        let mut archive = rkyv::util::AlignedVec::<16>::new();
+        archive.extend_from_slice(b"MSCENE77");
+        archive.extend_from_slice(&payload);
+        let mut scene = decode_scene_bin(&archive).unwrap();
+        assert_eq!(scene.entities[0].particle_system_2d.as_ref(), Some(&expected));
+        assert_eq!(scene.entities[1].parent_id, Some(1));
+        scene.entities[0].particle_system_2d = Some(particle.clone());
+        let saved = encode_scene_bin(&scene).unwrap();
+        assert!(saved.starts_with(binary::SCENE_BIN_MAGIC));
+        assert_eq!(decode_scene_bin(&saved).unwrap(), scene);
     }
 }
