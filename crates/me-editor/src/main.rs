@@ -3,6 +3,8 @@
 
 mod agent_panel;
 mod animator_panel;
+mod animator_override_layers;
+mod animator_override_preview;
 mod animator_sub_state_machine;
 mod audio_mixer_actions;
 mod audio_mixer_input;

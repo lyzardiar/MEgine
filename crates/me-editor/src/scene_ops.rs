@@ -149,7 +149,7 @@ impl EditorState {
         crate::tile_anim_scene_preview::reset_runtime(app);
         me_render::TrailRuntime2D::begin_session(&mut app.world);
         self.tools.play_backup = Some(crate::tool_state::PlayModeRuntimeBackup::capture(app, self.selected));
-        crate::animator_sub_state_machine::begin_play(self, app);
+        crate::inspector_anim2d::begin_play(self, app);
         me_scene::skinning_3d::restart_skinning_3d(&mut app.world, &self.project_root);
         let project = me_project::Project::open(&self.project_root);
         let script_entry = match &project {
@@ -327,7 +327,7 @@ impl EditorState {
         let toolbar_focus = self.canvas_controls.focus.as_deref() == Some("PlayButton");
         self.selected = None;
         self.select_entity(restored_sel, app);
-        crate::animator_sub_state_machine::end_play(self, app);
+        crate::inspector_anim2d::end_play(self, app, &id_map);
         if toolbar_focus { self.canvas_controls.focus = Some("PlayButton".into()); }
         else if self.focus_panel == crate::state::FocusPanel::Inspector {
             if same_selection { self.canvas_controls.focus = part_focus; }

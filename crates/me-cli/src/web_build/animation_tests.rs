@@ -1,6 +1,6 @@
 use super::{WebBuildError, run_with_bindings};
 use crate::toolchain_check::{BINDINGS_JS, BINDINGS_WASM};
-use me_anim::{anim2d::{ClipRef, ControllerRef}, controller::{AnimatorController, AnimatorParam, AnimatorParamValue, AnimatorTransition, BlendTree1D, BlendTreeChild1D}};
+use me_anim::{anim2d::{ClipRef, ControllerRef}, controller::{AnimatorController, AnimatorParam, AnimatorParamValue, AnimatorTransition, BlendTree1D, BlendTreeChild1D, OverrideLayer2D}};
 use me_asset::{AssetMeta, ImporterKind};
 use me_base::AssetGuid;
 use me_platform::{MemoryMount, Vfs};
@@ -216,6 +216,70 @@ fn web_animation_closure_preflight_and_manifest() {
         fs::write(path, original).unwrap();
         println!("{case}: {} before staging", error.exit);
     }
+}
+
+#[test]
+fn web_animation_override_layer_packages_zero_weight_clip_and_sprite() {
+    const CLIP: &str = "assets/motions/Overlay.anim2d.ron";
+    const SPRITE: &str = "assets/frames/Overlay.png";
+    let fixture = Fixture::new();
+    let clip = fixture.clip(CLIP, Some(SPRITE), "");
+    let controller_file = fixture.project.join(CONTROLLER);
+    let mut controller: AnimatorController = ron::from_str(&fs::read_to_string(&controller_file).unwrap()).unwrap();
+    let mut state = controller.states[1].clone();
+    state.motion_2d = Some(clip.clone());
+    controller.override_layer_2d = Some(OverrideLayer2D { default_state: state.name.clone(), states: vec![state], ..Default::default() });
+    let save = |controller: &AnimatorController| fs::write(&controller_file, ron::to_string(controller).unwrap()).unwrap();
+    save(&controller);
+
+    let output = fixture.stage.path().join("cooked-overlay");
+    run_with_bindings(&args(&fixture, &output), |_| Ok(staged_bindings)).unwrap();
+    let indexed: IndexedFiles = serde_json::from_slice(&fs::read(output.join("mengine-web-manifest.json")).unwrap()).unwrap();
+    for path in files([CLIP, SPRITE]) {
+        assert!(indexed.files.iter().any(|file| file.required && file.vfs && file.path == path), "missing packaged {path}");
+    }
+    let paths: Vec<_> = indexed.files.into_iter().filter(|file| file.required && file.vfs).map(|file| file.path).collect();
+    let mount = Arc::new(MemoryMount::new());
+    for path in &paths { mount.insert(path, fs::read(output.join(path)).unwrap()).unwrap(); }
+    let mut vfs = Vfs::new();
+    vfs.mount(0, mount);
+    let mut world = me_ecs::World::new();
+    me_scene::restore_scene_from_vfs(&mut world, &vfs, &indexed.startup_scene).unwrap();
+    let assets = AnimationAssets2D::load_from_vfs(&mut world, &vfs, &paths).unwrap();
+    assets.validate_packaged_motions().unwrap();
+    assert_eq!(assets.clip(&clip).unwrap().sprite_frames().next().unwrap().sprite_path, SPRITE);
+    let cooked = me_asset::decode_cooked_texture_bytes(&vfs.read_bytes(&indexed.sprite_payload[SPRITE]).unwrap()).unwrap();
+    assert_eq!((cooked.width, cooked.height), (4, 4));
+    let incomplete: Vec<_> = paths.into_iter().filter(|path| path != CLIP).collect();
+    let assets = AnimationAssets2D::load_from_vfs(&mut world, &vfs, &incomplete).unwrap();
+    let error = assets.validate_packaged_motions().unwrap_err();
+    assert!(error.contains("override_layer_2d") && error.contains("motion_2d") && error.contains(CLIP), "{error}");
+
+    let rejects = |case: &str, field: &str| {
+        let rejected = fixture.stage.path().join(case);
+        let error = run_with_bindings::<fn(&Path) -> Result<(), WebBuildError>>(&args(&fixture, &rejected), |_| panic!("compiler ran for {case}")).unwrap_err();
+        let detail = error.to_string();
+        assert_eq!(error.exit, 3, "{case}: {detail}");
+        assert!(!rejected.exists() && detail.contains("override_layer_2d") && detail.contains(field), "{case}: {detail}");
+        let legacy = crate::cook::cook_project(&fixture.project, false).unwrap_err();
+        assert!(legacy.contains("override_layer_2d") && legacy.contains(field), "{case}: {legacy}");
+    };
+    controller.override_layer_2d.as_mut().unwrap().weight = 2.0;
+    save(&controller);
+    rejects("invalid-weight", ".weight");
+    controller.override_layer_2d.as_mut().unwrap().weight = 0.0;
+    controller.override_layer_2d.as_mut().unwrap().transitions.push(controller.transitions[1].clone());
+    save(&controller);
+    rejects("invalid-target", "transitions[0].to_state");
+    controller.override_layer_2d.as_mut().unwrap().transitions.clear();
+    let authored = ron::to_string(&controller).unwrap();
+    let malformed = authored.replace("weight:0.0", "weight:false");
+    assert_ne!(authored, malformed);
+    fs::write(&controller_file, malformed).unwrap();
+    rejects("malformed-layer", "Expected float");
+    save(&controller);
+    fs::remove_file(fixture.project.join(SPRITE)).unwrap();
+    rejects("missing-sprite", SPRITE);
 }
 
 #[test]

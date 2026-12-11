@@ -60,7 +60,7 @@ impl EditorInputController {
         if let Some(si) = name.strip_prefix("AnimState_").and_then(|s| s.parse::<usize>().ok()) {
             state.close_menus();
             let _ = handle_unity_command(name, state, app, renderer);
-            if let Some(position) = crate::inspector_anim2d::controller(state, app).and_then(|ctrl| ctrl.states.get(si)).map(|st| st.position) {
+            if let Some(position) = crate::inspector_anim2d::graph(state, app).and_then(|ctrl| ctrl.states.get(si).map(|st| st.position)) {
                 crate::inspector_anim2d::begin_controller_drag(state);
                 self.active_drag = Some(ActiveDrag::AnimNode {
                     state_idx: si,

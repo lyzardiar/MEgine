@@ -83,6 +83,9 @@ impl EditorInputController {
     }
 
     pub(crate) fn handle_window_focus_lost(&mut self, state: &mut EditorState, app: &mut App) {
+        crate::animator_override_layers::cancel_draft(state);
+        crate::animator_override_preview::cancel_draft(state);
+        if crate::animator_override_layers::cancel_drag(state) { self.active_drag = None; }
         crate::scene_ik2d_overlay::finish(state, app, false);
         state.ik2d_hover = None;
         self.cancel_ik_inspector(state, app);

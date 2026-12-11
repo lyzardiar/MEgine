@@ -490,7 +490,14 @@ pub(crate) fn commit_field(state: &mut EditorState, app: &mut App) {
     if crate::sprite_authoring_ui::unchanged_input(state, &field) { return; }
     if crate::inspector_skin2d::commit_field(state, &field) { return; }
     if crate::sprite_importer::tile_normal::commit(state, &field) || crate::lighting_2d_actions::commit_field(state, app, &field) { return; }
-    if crate::animator_sub_state_machine::commit_field(state, app, &field) || crate::inspector_anim2d::blend::commit_field(state, app, &field) { return; }
+    if crate::animator_override_layers::commit_field(state, app, &field)
+        || crate::animator_sub_state_machine::commit_field(state, app, &field)
+        || crate::inspector_anim2d::blend::commit_field(state, app, &field) { return; }
+    if field == crate::animator_override_preview::WEIGHT {
+        let text = state.numeric_draft.clone();
+        crate::animator_override_preview::field(&field, &text, state, app);
+        return;
+    }
     if crate::timeline_2d_actions::commit_field(state, app, &field) || crate::sprite_importer::commit_field(state, &field) || crate::sprite_atlas_ui::commit_field(state, &field) { return; }
     let Some(entity) = state.inspected_entity() else { return };
     if crate::inspector_virtual_list::input::commit_field(state, app, entity, &field) { return; }

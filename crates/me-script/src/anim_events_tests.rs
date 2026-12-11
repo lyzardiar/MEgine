@@ -6,13 +6,20 @@ use ScriptAnimationEventSlotOutcome as SlotOutcome;
 #[derive(Resource, Default)]
 struct Replays(Vec<Entity>);
 
+#[derive(Resource, Default)]
+struct OverrideWrites(Vec<(Entity, f64)>);
+
 struct AnimationAdapter;
 
 impl ScriptHostAdapter for AnimationAdapter {
     fn get_text<'w>(&self, world: &'w World, entity: Entity) -> Option<&'w str> { TestAdapter.get_text(world, entity) }
     fn set_text(&self, world: &mut World, entity: Entity, value: String) { TestAdapter.set_text(world, entity, value); }
     fn apply_runtime_command(&self, world: &mut World, entity: Entity, command: ScriptRuntimeCommand) {
-        if matches!(command, ScriptRuntimeCommand::ReplayAnimation) { world.get_resource_or_init::<Replays>().0.push(entity); }
+        match command {
+            ScriptRuntimeCommand::ReplayAnimation => world.get_resource_or_init::<Replays>().0.push(entity),
+            ScriptRuntimeCommand::AnimatorOverrideWeight(weight) => world.get_resource_or_init::<OverrideWrites>().0.push((entity, weight)),
+            _ => {}
+        }
     }
 }
 
@@ -25,6 +32,34 @@ fn dispatch(world: &mut World, target: Entity, player: Entity, function: &str) -
 fn actor(world: &mut World, slots: Vec<ScriptSlot>) -> Entity {
     let next_slot_id = slots.iter().map(|slot| slot.slot_id).max().unwrap_or(0) + 1;
     world.spawn((TestScene::new("actor", 10), LocalTransform::IDENTITY, ScriptComponents::from_slots(slots, next_slot_id))).id()
+}
+
+#[test]
+fn animator_override_weight_is_staged_with_animation_event_effects() {
+    let project = Project::new();
+    project.write("assets/receiver.js", r#"
+        export default {
+            marker(_, event, ctx) {
+                ctx.setAnimatorOverrideWeight(event.playerEntityId, Number.MAX_VALUE);
+                ctx.setAnimatorOverrideWeight(ctx.entity, NaN);
+            },
+            rollback(_, event, ctx) {
+                ctx.setAnimatorOverrideWeight(event.playerEntityId, 0.5);
+                throw Error("rollback weight");
+            },
+        };
+    "#);
+    let mut app = app();
+    let player = app.world.spawn(LocalTransform::IDENTITY).id();
+    let receiver = actor(&mut app.world, vec![slot(1, "assets/receiver.js")]);
+    begin_play_session(&mut app.world, ScriptSessionOptions::editor(project.root(), None).with_adapter(AnimationAdapter)).unwrap();
+    dispatch(&mut app.world, receiver, player, "marker");
+    dispatch(&mut app.world, receiver, player, "rollback");
+    let writes = &app.world.resource::<OverrideWrites>().0;
+    assert_eq!(writes.len(), 2);
+    assert_eq!(writes[0], (player, f64::MAX));
+    assert_eq!(writes[1].0, receiver);
+    assert!(writes[1].1.is_nan());
 }
 
 #[test]
