@@ -114,6 +114,14 @@ impl Layout {
         if preview.input.details_open && let Some(steps) = preview.prewarm_steps() {
             details.extend(wrap(&format!("Prewarm steps: {steps}"), inner));
         }
+        let trail_stats = preview.input.details_open.then(|| preview.trail_stats()).flatten();
+        if let Some(trails) = trail_stats {
+            details.extend(wrap(&format!("Trail points: {} / 65,536", trails.retained_points), inner));
+            details.extend(wrap(&format!("Trail samples dropped: {}", trails.points_dropped_budget), inner));
+            if trails.retained_points == me_vfx::MAX_PARTICLE_TRAIL_POINTS_PER_SESSION_2D {
+                details.extend(wrap("Trail point budget full", inner));
+            }
+        }
         if let Some(config) = target.config.two_d().filter(|config| config.collision.enabled) && (density != Density::Docked || preview.input.details_open) {
             let c = stats.collision;
             details.extend(wrap(&format!("Queries {}/{} · Hits {}/{} · Killed {}/{} · Skipped {}/{} · Clamped {}/{}",
@@ -134,13 +142,14 @@ impl Layout {
         // The Scene keeps at least one pixel of canvas above its docked preview.
         let spacing = if docked && standard_height + 1.0 > available_height { Spacing::COMPACT } else { Spacing::STANDARD };
         let content_height = spacing.height(rows, lines);
-        let height = if three_d && docked { content_height.min((available_height - 1.0).max(1.0)) } else { content_height };
+        let height = if (three_d || trail_stats.is_some()) && docked { content_height.min((available_height - 1.0).max(1.0)) } else { content_height };
         Some(Self { density, width, height, content_height, docked, spacing, status, diagnostics, counts, details, frames, frame_color, locators })
     }
 
     pub(super) fn scroll_offset(&self, preview: &ParticlePreview) -> f32 {
         let spacing = self.spacing;
-        let narrow = self.density == Density::Docked;
+        let three_d = preview.is_3d();
+        let narrow = three_d && self.density == Density::Docked;
         let row = ROW + spacing.gap;
         let action_top = spacing.pad_y + row + (self.status.len() + usize::from(narrow)) as f32 * (spacing.line + spacing.gap);
         let offset = preview.input.scroll;
@@ -150,7 +159,7 @@ impl Layout {
             Control::Play | Control::Step => action_top,
             Control::Restart | Control::Stop => action_top + if narrow { row } else { 0.0 },
             Control::Timeline => action_top + if narrow { 2.0 * row } else { row },
-            Control::Frame => action_top + if narrow { 3.0 * row } else { 2.0 * row },
+            Control::Frame => action_top + row * if narrow { 3.0 } else if three_d { 2.0 } else { 1.0 },
             Control::LocateIssue | Control::LocateBudget | Control::LocateTexture => {
                 let locator = self.locators.iter().position(|control| *control == focus).unwrap_or_default();
                 let lines = self.counts.len() + self.details.len() + self.diagnostics.len();
