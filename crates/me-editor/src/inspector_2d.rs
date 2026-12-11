@@ -19,6 +19,7 @@ use me_ui::{Align, FlexDir, FontKind, TextAlign, UiNodeId, UiRect, UiStyle, UiTr
 pub(crate) mod inline_sprites;
 pub(crate) mod text_overflow;
 pub(crate) mod adaptive;
+#[path = "inspector_sprite_shape_2d.rs"] pub(crate) mod inspector_sprite_shape_2d;
 
 #[path = "inspector_ui_mask.rs"]
 pub(crate) mod inspector_ui_mask;
@@ -27,7 +28,7 @@ pub(crate) mod inspector_ui_mask_actions;
 #[path = "inspector_ui_mask_diag.rs"]
 pub(crate) mod inspector_ui_mask_diag;
 
-pub(crate) const FOLDS: [&str; 13] = ["Fold_Rect", "Fold_Sprite", "Fold_Canvas", "Fold_CanvasScaler", "Fold_UiImage", "Fold_UiText", "Fold_UiButton", "Fold_PixelPerfect2D", crate::canvas_nav_actions::FOLD, crate::inspector_canvas_group_actions::FOLD, inspector_ui_mask_actions::FOLD, crate::inspector_sprite_mask::FOLD, crate::inspector_raw_image::FOLD];
+pub(crate) const FOLDS: [&str; 14] = ["Fold_Rect", "Fold_Sprite", "Fold_Canvas", "Fold_CanvasScaler", "Fold_UiImage", "Fold_UiText", "Fold_UiButton", "Fold_PixelPerfect2D", crate::canvas_nav_actions::FOLD, crate::inspector_canvas_group_actions::FOLD, inspector_ui_mask_actions::FOLD, crate::inspector_sprite_mask::FOLD, crate::inspector_raw_image::FOLD, inspector_sprite_shape_2d::FOLD];
 
 pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNodeId, entity: Entity) {
     let world = &app.world;
@@ -96,6 +97,7 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
         adaptive::build(tree, app, state, body, entity, sprite);
     }
     crate::inspector_sprite_mask::build(tree, app, state, parent, entity);
+    inspector_sprite_shape_2d::build(tree, app, state, parent, entity);
     if let Some(canvas) = world.get::<UiCanvas>(entity)
         && let Some(body) = section(tree, state, parent, FOLDS[2], "Canvas", ic::LAYOUT_GRID, pk::IC_CANVAS)
     {

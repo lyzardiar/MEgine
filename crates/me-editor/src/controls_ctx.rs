@@ -425,7 +425,7 @@ pub(crate) fn route_wheel_scroll(cursor_px: [f32; 2], delta: MouseScrollDelta, t
             t,
             cursor_px[0],
             cursor_px[1],
-            &["MaterialPreviewViewport", "scene_view", "scene_view::weight_brush_details", "HierarchySection", "AssetsSection", "ProjectFolders", "ProjectMain", "ConsoleBody", "List_Shadow2dPolyVerts", "InspectorBody", "LightingScroll", "NavPanelScroll", "AnimatorSidebar", "Tl2dTracks", "FdTreeScroll", "FdStateScroll"],
+            &["MaterialPreviewViewport", "scene_view", "scene_view::weight_brush_details", "HierarchySection", "AssetsSection", "ProjectFolders", "ProjectMain", "ConsoleBody", "List_Shadow2dPolyVerts", "InspectorBody", "LightingScroll", "NavPanelScroll", "AnimatorSidebar", "Tl2dTracks", "FdTreeScroll", "FdStateScroll", "FdPixelHistoryScroll"],
         )
     });
     let max = state.scroll_max.get();
@@ -452,6 +452,7 @@ pub(crate) fn route_wheel_scroll(cursor_px: [f32; 2], delta: MouseScrollDelta, t
         Some("ConsoleBody") => state.console_scroll = (state.console_scroll + lines * 3.0).clamp(0.0, state.console_logs.len() as f32),
         Some("FdTreeScroll") => { let fd = &state.tools.frame_dbg; fd.tree_scroll.set((fd.tree_scroll.get() - step).clamp(0.0, fd.tree_max.get())); }
         Some("FdStateScroll") => { let fd = &state.tools.frame_dbg; fd.details_scroll.set((fd.details_scroll.get() - step).clamp(0.0, fd.details_max.get())); }
+        Some("FdPixelHistoryScroll") => { let history = &state.tools.frame_dbg.pixel_history; history.scroll.set((history.scroll.get() - step).clamp(0.0, history.scroll_max.get())); }
         Some("scene_view::weight_brush_details") => state.skin2d.brush.scroll_details(lines),
         Some("scene_view") if !state.tools.frame_dbg.frozen(0) => zoom_camera(state, app, lines),
         None if tree.is_none() => zoom_camera(state, app, lines),
@@ -684,7 +685,7 @@ pub(crate) fn finish_text_focus_on_press(name: &str, state: &mut EditorState, ap
         "AgentPromptInput" | "HierarchySearchInput" | "HierRenameInput" | "ProjRenameInput" | "InspEntityName" | "AssetSearchInput" | "ProjectSearchInput" | "ConsoleSearchInput" | "ScriptMenuSearchInput" | "P2ConnectedBodySearch" | "ConnectedBodyPopup" | "P2ConnectedBodyList" | crate::rule_tile_actions::GROUP | crate::rule_tile_actions::COND_GROUP
     ) && !name.starts_with("Scrub_") && !crate::inspector_components::physics_3d::same_group(state, name) && !crate::physics_2d::same_draft_group(state, name) && !crate::inspector_raw_image::same_group(state, name) && !crate::inspector_anim2d::blend::same_direction_group(state, name) && !crate::inspector_particle_2d::keep_text_focus(state, name)
         && !crate::inspector_particle_3d::keep_text_focus(state, name)
-        && !crate::inspector_2d::adaptive::same_field(state, name) && !crate::inspector_camera_follow_2d::input::same_field(state, name) && !crate::inspector_sprite_mask::keep_number_focus(state, name)
+        && !crate::inspector_2d::adaptive::same_field(state, name) && !crate::inspector_camera_follow_2d::input::same_field(state, name) && !crate::inspector_sprite_mask::keep_number_focus(state, name) && !crate::inspector_2d::inspector_sprite_shape_2d::fields::keep_focus(state, name)
         && !((crate::inspector_canvas_control_actions::is_field(name) || crate::inspector_virtual_list::input::is_field(name)) && state.numeric_field.as_deref() == Some(name)) && !crate::inspector_virtual_list::input::keeps_draft(state, name)
         && !(name.strip_prefix("CanvasEdit_").or_else(|| crate::lighting_2d_actions::input_id(name)).is_some_and(|field| state.numeric_field.as_deref() == Some(field)))
         && !crate::animator_override_layers::keep_draft_on_click(state, name)

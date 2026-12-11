@@ -118,6 +118,7 @@ impl EditorState {
         }
         self.locked_entity = self.locked_entity.and_then(|e| ids.get(&e.to_bits()).copied());
         self.particle_inspector.prefab.remap(ids);
+        self.tools.sprite_shape.remap(ids);
         self.camera_follow.pinned = self.camera_follow.pinned.and_then(|e| ids.get(&e.to_bits()).copied());
     }
 
@@ -199,6 +200,7 @@ impl EditorState {
     pub(crate) fn warn_scene_replacement(&mut self, app: &mut App) {
         crate::prefab_input::finish(app, self, false);
         crate::color_picker::cancel_linked_color_drag(app, self);
+        crate::controls::scene_2d_gizmo_input::cancel_sprite_shape(self, app);
         crate::physics_2d::joints_gizmo::finish(self, app, false);
         self.close_frame_debugger(Some("Scene changed"));
         if self.scene_dirty {
@@ -207,9 +209,11 @@ impl EditorState {
     }
 
     pub(crate) fn reset_scene_editor_state(&mut self, app: &mut App) {
+        crate::controls::scene_2d_gizmo_input::cancel_sprite_shape(self, app);
         crate::inspector_camera_follow_2d::polygon::discard(self, true);
         app.world.insert_resource(crate::game_input::GameCameraFrame::default());
         crate::inspector_ik2d::reset_console(&mut app.world);
+        self.canvas_controls.sprite_shape = Default::default();
         crate::inspector_panel::line_renderer_2d::reset(self);
         self.skin2d.brush.exit();
         crate::nav_actions::finish_field(self, app, false);
@@ -246,6 +250,7 @@ impl EditorState {
         crate::lighting_2d_input::reset_document(self);
         self.camera_follow = Default::default();
         self.camera_follow_gizmo = Default::default();
+        self.tools.sprite_shape = Default::default();
         self.scene_is_iso = false;
         self.rect_tool = false;
         self.canvas_controls = Default::default();
@@ -312,6 +317,7 @@ impl EditorState {
     }
 
     pub fn save_current_scene(&mut self, app: &mut App) {
+        crate::controls::scene_2d_gizmo_input::cancel_sprite_shape(self, app);
         if crate::inspector_ik2d::cancel(self, app) | crate::scene_ik2d_overlay::finish(self, app, false) { return; }
         if self.is_playing {
             self.log("WARN", "Cannot save scene during Play Mode; exit Play Mode first");

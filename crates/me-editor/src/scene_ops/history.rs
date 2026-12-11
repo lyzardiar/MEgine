@@ -9,7 +9,7 @@ pub(super) fn cancel_preview(state: &mut EditorState, app: &mut App) -> bool {
     crate::polygon_vertices::before_history(state);
     crate::inspector_camera_follow_2d::polygon::discard(state, false);
     if crate::prefab_input::finish(app, state, false) { return true; }
-    if crate::physics_2d::joints_gizmo::finish(state, app, false) { return true; }
+    if crate::controls::scene_2d_gizmo_input::cancel_transaction_previews(state, app) { return true; }
     if crate::inspector_canvas_control_actions::cancel_range_previews(state, app) { return true; }
     audio::input::cancel_drag(state, app);
     audio::importer::invalidate_preview(state, app);

@@ -79,6 +79,7 @@ mod headless_project_save;
 mod headless_lighting_2d;
 mod headless_sprite_normal_2d;
 mod headless_sprite_adaptive_tiling;
+mod headless_sprite_shape_2d;
 mod headless_physics_3d;
 mod headless_polygon_collider_2d;
 mod edge_collider_2d_verification_args;
@@ -147,6 +148,7 @@ mod inspector_lighting_2d;
 mod lighting_2d_actions;
 mod lighting_2d_gizmos;
 mod camera_follow_gizmos;
+pub(crate) use controls::scene_2d_gizmo_input::sprite_shape_gizmo;
 mod headless_camera_follow_2d;
 mod headless_rigidbody_2d_interpolation;
 mod headless_line_renderer_2d;
@@ -510,6 +512,8 @@ impl NativeEditorRunner {
                             CursorIcon::RowResize
                         } else if over.starts_with("FloatResize_") {
                             CursorIcon::NwseResize
+                        } else if over == "FdAttachmentViewport" && self.editor_state.tools.frame_dbg.pixel_history.picking {
+                            CursorIcon::Crosshair
                         } else {
                             CursorIcon::Default
                         }
@@ -806,9 +810,11 @@ fn main() {
         }
         return;
     }
-    if let Some(result) = headless_lighting_2d::run_if_requested(&args).or_else(|| headless_sprite_normal_2d::run_if_requested(&args)) {
+    if let Some(result) = headless_lighting_2d::run_if_requested(&args)
+        .or_else(|| headless_sprite_normal_2d::run_if_requested(&args))
+        .or_else(|| headless_sprite_shape_2d::run_if_requested(&args)) {
         if let Err(error) = result {
-            eprintln!("2D lighting verification failed: {error}");
+            eprintln!("2D Editor verification failed: {error}");
             std::process::exit(1);
         }
         return;
