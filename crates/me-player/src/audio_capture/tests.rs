@@ -281,6 +281,7 @@ fn sample_audio_capture_switches_cooked_scene_at_the_boundary() {
             short_name: name.into(), bundle_path: path.into(), source_path: format!("{name}.mscene.ron") }).collect();
     fs::write(root.join("build-manifest.ron"), format!("(startup_scene: {source:?}, scenes: {})", ron::to_string(&entries).unwrap())).unwrap();
     let project = Project::open(root).unwrap();
+    let root = project.root.as_path();
     let actions = root.join("switch.json");
     fs::write(&actions, json!({"version": 2, "calibration_origin_frame": 0, "actions": [
         {"frame": 800, "action": {"op": "snapshot", "key": "CombatFocus", "duration_frames": 0}},
