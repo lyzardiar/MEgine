@@ -2,6 +2,9 @@
 
 pub mod bundle;
 
+#[cfg(any(target_arch = "wasm32", test))]
+mod pointer_input;
+
 #[cfg(target_arch = "wasm32")]
 mod runner;
 

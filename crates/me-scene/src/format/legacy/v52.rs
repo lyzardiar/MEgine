@@ -1,4 +1,5 @@
 //! The particle baseline and audio candidate both shipped an MSCENE52 writer.
+use super::sprite_renderer::LegacySpriteRenderer;
 use super::{Archive, Deserialize, common::AudioSourceV51};
 use crate::format::*;
 use me_project::audio_mixer::MixerSnapshotId;
@@ -21,7 +22,7 @@ struct EntityV52<A> {
     camera: Option<SerializedCamera3D>,
     dir_light: Option<SerializedDirLight>,
     point_light: Option<SerializedPointLight>,
-    sprite: Option<SerializedSpriteRenderer>,
+    sprite: Option<LegacySpriteRenderer>,
     rect_transform: Option<SerializedRectTransform>,
     ui_canvas: Option<SerializedUiCanvas>,
     /// Standalone scaler. Scalers on Canvas roots are stored in `ui_canvas`.
@@ -154,7 +155,7 @@ impl<A: Into<SerializedAudioSource>> From<EntityV52<A>> for EntityRecord {
             camera: row.camera,
             dir_light: row.dir_light,
             point_light: row.point_light,
-            sprite: row.sprite,
+            sprite: row.sprite.map(Into::into),
             rect_transform: row.rect_transform,
             ui_canvas: row.ui_canvas,
             canvas_scaler: row.canvas_scaler,

@@ -138,6 +138,7 @@ fn build_workspace(app: &mut App, state: &EditorState, width: f32, height: f32, 
     if crate::inspector_camera_stack_2d::reveal(&mut tree, state) { tree.compute_layout(width, height); }
     if crate::inspector_lod_group::reveal(&mut tree, state) { tree.compute_layout(width, height); }
     if crate::inspector_camera_follow_2d::input::reveal(&mut tree, state) { tree.compute_layout(width, height); }
+    if crate::inspector_2d::adaptive::reveal(&mut tree, state) { tree.compute_layout(width, height); }
     if crate::rule_tile_variant::ui::reveal(&mut tree, state) { tree.compute_layout(width, height); }
     if crate::inspector_2d::inspector_ui_mask::reveal_image(&mut tree, state) { tree.compute_layout(width, height); }
     if crate::particle_preview::reveal_inspector(&mut tree, state) { tree.compute_layout(width, height); }
@@ -168,6 +169,7 @@ fn build_workspace(app: &mut App, state: &EditorState, width: f32, height: f32, 
             if !settings && matches!(node.kind, WidgetKind::Button { .. }) && crate::inspector_event_trigger::tab_control(&node.name) { return Some((node.name.clone(), node.computed_rect)); }
             if !settings && !node.style.hit_test_transparent && crate::inspector_virtual_list::input::is_field(&node.name) { return Some((node.name.clone(), node.computed_rect)); }
             if !settings && (node.name == crate::canvas_layout_actions::aspect::PICK || crate::inspector_tilemap::tab_control(&node.name) && !node.style.hit_test_transparent) && matches!(node.kind, WidgetKind::Button { .. }) { return Some((node.name.clone(), node.computed_rect)); }
+            if !settings && matches!(node.kind, WidgetKind::Button { .. }) && crate::inspector_2d::adaptive::control(&node.name) { return Some((node.name.clone(), node.computed_rect)); }
             if !settings && matches!(node.kind, WidgetKind::Button { .. }) && (crate::canvas_binding_ui::tab_control(&node.name) || canvas::is_field(&node.name) || canvas::is_check(&node.name) || crate::inspector_2d::text_overflow::tab_control(&node.name) || crate::inspector_image_fill_actions::is_control(&node.name) || crate::inspector_graphic_effects::tab_control(state, &node.name) || crate::inspector_panel::trail::tab_control(state, &node.name) || crate::inspector_standard_control_actions::is_scrollbar_control(&node.name) || crate::inspector_canvas_sprite_swap::tab_control(&node.name)) {
                 return Some((node.name.clone(), node.computed_rect));
             }
@@ -193,7 +195,7 @@ fn build_workspace(app: &mut App, state: &EditorState, width: f32, height: f32, 
     drop(tab_order);
     if state.focus_panel == crate::state::FocusPanel::Inspector
         && let Some(id) = state.canvas_controls.focus.as_deref()
-        && (crate::canvas_binding_ui::tab_control(id) || matches!(id, "Fold_UiScrollbar" | "Menu_UiScrollbar") || crate::inspector_2d::text_overflow::tab_control(id) || crate::inspector_event_trigger::tab_control(id) || crate::inspector_raw_image::tab_control(id)) {
+        && (crate::inspector_2d::adaptive::control(id) || crate::canvas_binding_ui::tab_control(id) || matches!(id, "Fold_UiScrollbar" | "Menu_UiScrollbar") || crate::inspector_2d::text_overflow::tab_control(id) || crate::inspector_event_trigger::tab_control(id) || crate::inspector_raw_image::tab_control(id)) {
         crate::inspector_canvas_controls::highlight_check(&mut tree, state, id);
     }
     if let (Some(c), Some(b)) = (find_rect(&tree, "InspectorContent"), find_rect(&tree, "InspectorBody")) {

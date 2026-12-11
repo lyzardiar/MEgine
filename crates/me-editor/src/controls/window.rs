@@ -1,4 +1,4 @@
-use super::{App, EditorInputController, EditorState};
+use super::{App, EditorInputController, EditorState, ElementState, MouseButton, SceneRenderer, UiTree};
 use crate::state::WindowAction;
 
 pub(super) fn title_action(state: &mut EditorState, name: &str, double: bool) -> bool {
@@ -12,7 +12,29 @@ pub(super) fn title_action(state: &mut EditorState, name: &str, double: bool) ->
     true
 }
 
+impl crate::NativeEditorRunner {
+    pub(crate) fn handle_focus_lost(&mut self) {
+        crate::script_hot_reload::focus_changed(&mut self.editor_state);
+        self.editor_touch = None;
+        self.controls.cancel_canvas_drag(&mut self.editor_state, &mut self.app);
+        if self.editor_state.numeric_field.as_deref().is_some_and(crate::inspector_canvas_group_actions::is_alpha_field) {
+            crate::keyboard::finish_text_focus(&mut self.editor_state, &mut self.app);
+        }
+        if crate::color_picker::finish_input_color_drag(&mut self.app, &mut self.editor_state, false) { self.controls.active_drag = None; }
+        self.controls.handle_window_focus_lost(&mut self.editor_state, &mut self.app);
+    }
+}
+
 impl EditorInputController {
+    pub(super) fn authoring_pointer(&mut self, button: MouseButton, btn_state: ElementState, tree: &UiTree, state: &mut EditorState, app: &mut App, renderer: Option<&SceneRenderer>) -> bool {
+        if button == MouseButton::Left && !btn_state.is_pressed() && crate::inspector_2d::adaptive::release(state, app, self.cursor_px[0]) { return true; }
+        if button == MouseButton::Left && !btn_state.is_pressed() && crate::physics_2d::area_force::finish_number_drag(state, app, self.cursor_px[0]) { return true; }
+        if crate::nav_actions::link::input::pointer(state, app, tree, self.cursor_px, button, btn_state,
+            self.active_drag.is_none() && !self.space_held && !self.modifiers.alt_key() && state.tile_brush.mode().is_none() && state.script_debug.paused.is_none(),
+            renderer) { return true; }
+        self.ik_inspector_pointer(button, btn_state, tree, state, app) || self.ik2d_pointer(button, btn_state, tree, state, app)
+    }
+
     pub(super) fn move_rect_drag(&mut self, mut drag: crate::rect_tool::RectDrag, cursor: [f32; 2], tree: Option<&me_ui::UiTree>, state: &EditorState, app: &mut App) {
         let viewport = tree.and_then(|tree| crate::workspace::find_rect(tree, "scene_view"));
         self.active_drag = crate::rect_tool::update(&mut drag, cursor, self.modifiers.shift_key(), self.modifiers.control_key(), state, app, viewport)
@@ -86,6 +108,7 @@ impl EditorInputController {
         crate::nav_actions::link::input::finish_drag(state, app, false);
         crate::nav_actions::link::input::finish_draft(state, app, false, false);
         state.nav.link.direction = None;
+        crate::inspector_2d::adaptive::cancel(state);
         crate::physics_2d::area_force::cancel_number_drag(state);
         crate::scene_ik2d_overlay::finish(state, app, false);
         state.ik2d_hover = None;

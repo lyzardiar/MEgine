@@ -1,6 +1,7 @@
 //! Game View pointer, wheel, keyboard and text input.
 
 mod text;
+pub(crate) mod touch;
 pub(crate) use text::reverse_tab_fixed_steps_and_lifecycle_replay;
 
 use crate::controls_ctx::{find_named_rect, hover_name};
@@ -14,9 +15,9 @@ use me_platform::{GamepadId, GamepadState, InputState, KeyCode, Modifiers, Mouse
 use me_scene::{CanvasScaleMode, CanvasScaler, UiCanvas};
 use me_ui::pointer::PointerAction;
 use me_ui::{PaintOutput, UiRect, UiTree};
-use me_ui_bridge::{CanvasPointerEvent, CanvasPointerSample, CanvasRuntime, CanvasScreenPresentation, CanvasView, CanvasViewport, CanvasWheelDelta, CanvasWheelResult, CanvasWheelSample, MOUSE_POINTER_ID};
+use me_ui_bridge::{CanvasPointerEvent, CanvasPointerSample, CanvasRuntime, CanvasScreenPresentation, CanvasTouchInput, CanvasTouchKey, CanvasTouchPhase, CanvasView, CanvasViewport, CanvasWheelDelta, CanvasWheelResult, CanvasWheelSample, MOUSE_POINTER_ID};
 use std::sync::Arc;
-use winit::event::MouseScrollDelta;
+use winit::event::{DeviceId, MouseScrollDelta};
 
 /// Input exposed to game systems during the simulation tick.
 #[derive(me_ecs::Resource, Default)]
@@ -126,6 +127,8 @@ pub(crate) struct GameInput {
     pub(crate) actions: crate::game_actions::GameActions,
     pub platform: InputState,
     pub pointer: Vec<(PointerAction, Option<[f32; 2]>, UiRect)>,
+    touches: CanvasTouchInput<DeviceId>,
+    touch_window: Option<u64>,
     pub(crate) gamepads: Vec<(GamepadId, GamepadState)>,
     pub(crate) key_presses: Vec<KeyCode>,
     pub(crate) key_modifiers: Option<Modifiers>,
@@ -145,6 +148,22 @@ impl GameInput {
         self.sequence += 1;
         self.sequence
     }
+
+    pub(crate) fn cancel_touch_contacts(&mut self) {
+        if let Some(window) = self.touch_window.take() { self.touches.cancel_window(window, self.sequence); }
+    }
+}
+
+impl crate::NativeEditorRunner {
+    pub(crate) fn sync_game_layout(&mut self, size: [u32; 2]) {
+        if size.contains(&0) {
+            self.last_tree = None;
+            self.editor_state.sync_game_slot(&mut self.app, UiRect::default());
+        } else {
+            let (tree, _) = self.editor_state.build_live_viewport_tree(&mut self.app, size, me_ui::UiPainter::collect);
+            self.last_tree = Some(tree);
+        }
+    }
 }
 
 impl EditorState {
@@ -157,6 +176,7 @@ impl EditorState {
         for (action, position, slot) in std::mem::take(&mut self.game_input.pointer) {
             if action == PointerAction::Cancel {
                 let window_lost = !self.game_input.window_accepts_input();
+                me_ui_bridge::cancel_game_touches(&mut app.world, self.game_input.sequence);
                 app.world.resource_scope(|world, mut canvas: me_ecs::Mut<CanvasRuntime>| {
                     // Window focus loss owns the reason; other capture releases are host cancels.
                     if window_lost { canvas.set_canvas_event_trigger_input_active(world, false); }
@@ -334,7 +354,7 @@ impl EditorState {
         me_ui_bridge::canvas_virtual_list_replay::record_cancel(&mut app.world, event);
         me_ui_bridge::canvas_text_overflow_report::TextOverflowEventTrace::record(&mut app.world, &event, false);
         me_ui_bridge::canvas_a11y::replay::scrollbar::ScrollbarReplayTrace::record(&mut app.world, &event, false);
-        self.game_input.last_hit = event.hit.map(|hit| hit.entity);
+        if event.sample.pointer_id == MOUSE_POINTER_ID { self.game_input.last_hit = event.hit.map(|hit| hit.entity); }
         if let Some(click) = event.click { self.log_canvas_click(app, click); }
         if let Some(cancel) = &event.link_cancel { self.log("INFO", me_ui_bridge::canvas_replay_trace::CanvasTrace::link_cancel_line(&app.world, cancel)); }
         if event.layout_changed { self.sync_game_slot(app, slot); }
@@ -383,6 +403,7 @@ impl EditorState {
 
     pub(crate) fn release_game_input(&mut self) {
         self.game_input.captured = false;
+        self.game_input.cancel_touch_contacts();
         self.game_input.canvas_tab_shift = None;
         self.game_input.platform = InputState::default();
         self.game_input.clear_pending_text();
@@ -406,10 +427,48 @@ impl EditorState {
         self.game_input.pointer.clear();
         self.game_input.last_hit = None;
         *app.world.resource_mut::<GameInputState>() = GameInputState::default();
-        // Discard the Play interaction state and queued cancels before snapshot restore.
-        let mut canvas = app.world.resource_mut::<CanvasRuntime>();
-        canvas.reset_interaction();
-        canvas.take_pointer_cancels();
+        me_ui_bridge::cancel_game_touches(&mut app.world, self.game_input.sequence);
+        app.world.resource_scope(|world, mut canvas: me_ecs::Mut<CanvasRuntime>| {
+            canvas.focus_lost(world);
+            canvas.reset_interaction();
+            canvas.take_pointer_cancels();
+        });
+    }
+
+    pub(crate) fn game_touch(&mut self, app: &mut App, tree: &UiTree, key: CanvasTouchKey<DeviceId>, phase: CanvasTouchPhase, position: [f32; 2]) -> bool {
+        self.flush_game_pointer(app);
+        if !self.game_live() || !self.game_input.window_accepts_input() || !self.dock.is_tab_active("game_view") { return false; }
+        if phase == CanvasTouchPhase::Down && self.game_input.touches.contains(&key) { return true; }
+        let Some(slot) = find_named_rect(tree, "game_view").and_then(physical_game_slot) else {
+            if !self.game_input.touches.contains(&key) { return false; }
+            self.sync_game_slot(app, UiRect::default());
+            return true;
+        };
+        let down_view = (phase == CanvasTouchPhase::Down && game_view_hit(tree, position))
+            .then(|| game_slot_viewport(&app.world, slot)).flatten().map(|_| 2);
+        if phase == CanvasTouchPhase::Down && down_view.is_none() { return false; }
+        if matches!(phase, CanvasTouchPhase::Down | CanvasTouchPhase::Up)
+            && (!self.game_input.key_presses.is_empty() || !self.game_input.actions.pending_keys.is_empty()) {
+            self.publish_game_input(app, 0.0, self.game_captured(), None, |_, _, _, _| {});
+        }
+        let time = self.game_input.next_sequence();
+        let Some(contact) = self.game_input.touches.ingest(key, phase, Some(position), time, down_view) else { return false; };
+        if phase == CanvasTouchPhase::Down {
+            self.game_input.touch_window = Some(key.window);
+            if !self.game_capture_owned() {
+                crate::keyboard::finish_text_focus(self, app);
+                self.ime_preedit.clear();
+                self.close_menus();
+                self.game_input.captured = true;
+                self.focus_panel = FocusPanel::Game;
+                self.sync_game_action_gate(app);
+            }
+        }
+        let view = sync_game_view(app, self, slot).1;
+        let event = route_pointer_sample(&mut app.world, view, contact.sample);
+        me_ui_bridge::publish_game_touch(&mut app.world, contact, event.consumed);
+        self.observe_game_pointer(app, slot, &event);
+        true
     }
 
     pub(crate) fn game_pointer(&mut self, tree: &UiTree, cursor: [f32; 2], action: PointerAction) -> bool {

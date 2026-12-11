@@ -85,6 +85,8 @@ fn legacy_mscene72_matches_the_previous_production_writer() {
 #[test]
 fn legacy_mscene72_preserves_all_authored_values() {
     let mut scene = decode_scene_ron(&legacy_scene_ron()).unwrap();
+    scene.entities[0].sprite = Some(SpriteRenderer { sprite_path: "Sprites/Panel.png".into(), sprite_slice_id: 9,
+        draw_mode: me_base::SpriteDrawMode::Tiled, size: Some([31.0, 21.0]), flip_y: true, normal_scale: 1.25, ..Default::default() });
     scene.entities[0].particle_system_2d = Some(SerializedParticleSystem2D { prewarm: true, ..Default::default() });
     scene.entities[0].constant_force_2d = Some(ConstantForce2D { world_force: [2.0, -3.0], ..Default::default() });
     scene.entities[1].relative_joint_2d = Some(SerializedRelativeJoint2D { linear_offset: [2.0, 3.0], ..Default::default() });
