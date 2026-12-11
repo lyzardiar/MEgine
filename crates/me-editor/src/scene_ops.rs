@@ -88,7 +88,7 @@ impl EditorState {
         crate::inspector_panel::prefab::apply::blur(self);
         crate::inspector_components::physics_3d::joint_tool::cancel(self, app);
         if self.is_playing || audio::importer::guard(self, audio::importer::Deferred::Play) { return 0.0; }
-        crate::inspector_particle_2d::cancel_ring_input(self);
+        crate::inspector_particle_2d::prepare_for_play(self);
         crate::inspector_particle_3d::discard(self);
         self.lod_inspector.cancel();
         crate::inspector_camera_stack_2d::cancel(self);
@@ -121,7 +121,7 @@ impl EditorState {
         crate::tile_palette::cancel_create_for_play(self);
         let t0 = std::time::Instant::now();
         self.close_frame_debugger(Some("Play mode changed"));
-        crate::inspector_particle_2d::discard(self);
+        crate::inspector_particle_2d::discard_for_play(self);
         self.tile_palette.deactivate();
         crate::inspector_tilemap::commit_field(self, app);
         if self.console_clear_on_play { self.clear_console(); }
@@ -379,6 +379,7 @@ impl EditorState {
         }
     }
     pub fn undo(&mut self, app: &mut App) -> Option<String> {
+        crate::inspector_particle_2d::cancel_module_drafts(self);
         if history::cancel_preview(self, app) { return None; }
         if self.tile_brush.cancel("Undo") { return None; }
         self.tile_brush.clear_feedback();
@@ -400,12 +401,13 @@ impl EditorState {
                 self.select_entity(Some(e), app);
             }
             self.log("INFO", format!("Undo `{label}`"));
-            crate::inspector_particle_2d::discard_for_history(self, app);
+            crate::inspector_particle_2d::discard_for_history(self, app, label);
         }
         if let Some(label) = &res { crate::inspector_panel::prefab::apply::history_published(self, label); }
         res
     }
     pub fn redo(&mut self, app: &mut App) -> Option<String> {
+        crate::inspector_particle_2d::cancel_module_drafts(self);
         if history::cancel_preview(self, app) { return None; }
         self.tile_brush.clear_feedback();
         let constant_force = self.inspected_entity().is_some_and(|entity| crate::physics_2d::constant_force::get(&app.world, entity).is_some());
@@ -420,7 +422,7 @@ impl EditorState {
             crate::inspector_2d::adaptive::after_history(self, app);
             crate::physics_2d::constant_force::on_add_history(self, app, constant_force, label, true);
             self.log("INFO", format!("Redo `{label}`"));
-            crate::inspector_particle_2d::discard_for_history(self, app);
+            crate::inspector_particle_2d::discard_for_history(self, app, label);
         }
         if let Some(label) = &res { crate::inspector_panel::prefab::apply::history_published(self, label); }
         res
