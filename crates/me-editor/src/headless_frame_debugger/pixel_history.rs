@@ -115,6 +115,8 @@ fn require_color(status: &PixelHistoryStatus, expected: [u8; 4]) -> Result {
 fn verify_jump_and_reuse(editor: &mut Editor, step: usize, request: u64) -> Result {
     let hidden = "filter-that-hides-every-pass";
     editor.click("Input_FdSearch")?;
+    editor.key(KeyCode::Escape, KEYS);
+    editor.click("Input_FdSearch")?;
     editor.controls.route_key(EditorKeyInput { code: None, pressed: true, repeat: false, text: Some(hidden) },
         &mut editor.state, &mut editor.app, Some(&mut editor.compositor.scene_renderer));
     editor.key(KeyCode::Enter, KEYS);
@@ -122,7 +124,8 @@ fn verify_jump_and_reuse(editor: &mut Editor, step: usize, request: u64) -> Resu
     let fd = &editor.state.tools.frame_dbg;
     require(fd.search == hidden && fd.selected == step && fd.pixel_history.reveal_pass == Some(1)
         && fd.pixel_history.result.as_ref().is_some_and(|result| result.query.request_id == request),
-        "FPH-U04 history jump lost the filter, Pass, step or query")?;
+        format!("FPH-U04 history jump expected filter {hidden:?}, Pass 1, step {step}, request {request}; got {:?}, {:?}, {}, {:?}",
+            fd.search, fd.pixel_history.reveal_pass, fd.selected, fd.pixel_history.result.as_ref().map(|result| result.query.request_id)))?;
     require(crate::workspace::find_rect(&editor.tree(), &format!("FdEventRow_{step}")).is_some(),
         "FPH-U04 history jump did not reveal the filtered last Draw")?;
 

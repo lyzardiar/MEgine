@@ -14,10 +14,11 @@
 | `rustfmt --edition 2024 --config skip_children=true --emit stdout @(git diff --name-only 11f4245 -- '*.rs')` | PowerShell 下检查 32 个 Rust 文件，退出 0。输出只用于解析检查。 |
 | `cargo check -p me-editor --tests --message-format=short` | 候选 `e88cc4d` 退出 1，发现合成参数变量名和 wgpu 映射返回值的类型错误。两处均已修正。 |
 | `cargo test -q -p me-editor frame_debugger_pixel_history` | 候选 `e719267` 编译退出 101，已修正目标 ID 类型和测试构造字段。候选 `d4425f7` 运行 3 项，旧回调丢弃通过，Pass 定位和窄栏断言失败，退出 101。已补上测试树根节点，进入复跑队列。 |
-| `cargo run -q -p me-editor --message-format=short -- --nographics --verify-frame-debugger tmp/docs-artifacts/task_00ffd9f4/regression` | 候选 `d4425f7` 编译到离屏启动阶段，Windows 主线程栈溢出，退出 `-1073741571`（`0xC00000FD`）。验收已迁到 8 MiB 栈的工作线程，并加入复跑队列。 |
+| `cargo run -q -p me-editor --message-format=short -- --nographics --verify-frame-debugger tmp/docs-artifacts/task_00ffd9f4/regression` | `d4425f7` 启动时主线程栈溢出，退出 `-1073741571`。迁到 8 MiB 工作线程后，`bf61ce4` 的既有 Canvas、PBR、RenderGraph 和捕获生命周期断言通过。新增夹具通过 GPU 取样及 Canvas 点选断言，随后因夹具追加旧筛选文本触发 `FPH-U04`，退出 1。已修正夹具的筛选初始化。 |
 | `cargo run -q -p me-editor --message-format=short -- --nographics --verify-frame-debugger-pixel-history tmp/docs-artifacts/task_00ffd9f4/no-timestamps --no-gpu-timestamps` | 候选 `d4425f7` 构建退出 101。共享缓存裁剪后依赖输出目录缺失（系统错误 3）。已加入复跑队列。 |
 
 ## 证据与待批次验证
 
 - 本地产物目录为 `tmp/docs-artifacts/task_00ffd9f4/`，记录捕获与请求 ID、每行状态和原始颜色、布局矩形及实际读回次数。运行报告和离屏快照留在该目录。
+- `regression/pixel-history/gpu_fixtures.ron` 记录 7 组通过的 GPU 夹具。压力用例实测 128 次复制、32768 字节、一次映射。采样报告 SHA-256 为 `4259bf7ab2ed65e8178468c181aefb3c129cf0010ec7138055f557133f812ea9`。
 - 现有相机栈和 RenderTexture 跨包场景随 QA 批次验证。没有请求发布构建。
