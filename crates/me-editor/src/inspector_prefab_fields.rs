@@ -156,7 +156,9 @@ fn mark_label(tree: &mut UiTree, row: UiNodeId, narrow: bool) {
 fn field_row(tree: &UiTree, control: UiNodeId, key: &str, header: bool) -> UiNodeId {
     let mut row = tree.get(control).unwrap().parent.unwrap_or(control);
     if key == "tilemap.cells" { row = control; }
-    if !header && tree.get(row).is_some_and(|row| row.name.ends_with("::axes")) {
+    let transform_axes = matches!(key, "transform.translation" | "transform.rotation" | "transform.scale")
+        && tree.get(row).is_some_and(|row| row.name.ends_with("::controls"));
+    if !header && (transform_axes || tree.get(row).is_some_and(|row| row.name.ends_with("::axes"))) {
         row = tree.get(row).unwrap().parent.unwrap_or(row);
     } else if !header && tree.get(row).and_then(|row| row.parent).is_some_and(|parent| tree.get(parent).unwrap().name.ends_with("RowGroup")) {
         row = tree.get(row).unwrap().parent.unwrap();

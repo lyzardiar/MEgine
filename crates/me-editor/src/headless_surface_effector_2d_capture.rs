@@ -26,6 +26,8 @@ pub(crate) fn capture_if_requested(args: &[OsString]) -> Option<Result<()>> {
     })())
 }
 
+// Keep the capture frame out of the startup argument check in optimized builds.
+#[inline(never)]
 fn run(out: &Path, root: &Path) -> Result<()> {
     me_base::init_telemetry(true);
     let project = Project::open(root)?;
