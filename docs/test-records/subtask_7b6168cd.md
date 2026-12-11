@@ -17,7 +17,7 @@
 | `git diff --check` | 无空白错误 | `0` |
 | `rustfmt --edition 2024 --config skip_children=true --emit stdout <本任务 Rust 文件>` | Rust 语法检查完成 | `0` |
 | `cargo check -p me-editor --message-format=short` | 首次检查在 `cfg-if`、`log` 写入共享 `target/` 的 `.d` 文件时遇到路径缺失（OS 错误 3）。受管队列已安排重试 | `1` |
-| `cargo test -q -p me-editor --bin me-editor sprite_shape_inspector` | 受管队列等待回执 | 暂无 |
+| `cargo test -q -p me-editor --bin me-editor sprite_shape_inspector` | 首次编译在 `me-render` 报 `E0425` 和 `E0507`。当前源码已有被报告缺失的 `validate_spline_shape_params_2d`，已刷新该源码时间戳供共享缓存重新判定。已修正图集采样键的借用，并安排重试 | `1` |
 
 ## 待批次验证与风险
 

@@ -288,7 +288,7 @@ impl SceneRenderer {
         let assets = assets.get_or_insert_with(|| SpriteAssets::open(project));
         for reference in references {
             let result = assets.as_mut().map_err(|error| error.clone()).and_then(|assets| assets.resolve_with_sampling(self, &reference)).map(|(sprite, sampling)| {
-                let binding = if let SpriteSampling::Atlas(atlas) = &sampling { Some(SpriteAtlasBinding { guid: atlas.guid, generation: atlas.content_key, page: atlas.page }) } else { None };
+                let binding = if let SpriteSampling::Atlas(atlas) = &sampling { Some(SpriteAtlasBinding { guid: atlas.guid, generation: atlas.content_key.clone(), page: atlas.page }) } else { None };
                 (sprite, binding, sampling)
             });
             self.frame_2d.sprite_shapes.resolutions.insert(reference, result);
