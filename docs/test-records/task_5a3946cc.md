@@ -37,3 +37,28 @@ cargo test --locked -p me-scene --lib -q plv_
 
 - 候选祖先核对运行 `git merge-base --is-ancestor bd28d47 HEAD`，退出 0。
 - Scene 定向测试运行 `cargo test --locked -p me-scene --lib -q plv_`，交付检查时仍在受管队列，暂无退出码、通过数或失败数。日志位于 `tmp/docs-artifacts/task_5a3946cc/scene-plv.log`。
+
+## 返工复核 · 2026-12-12 01:08 CST
+
+返工时主干为 `8b91ebc87bbe4510fdab173db210ab7f57bee08d`。复查共享 Release、Debug 和 candidate-validation 三处索引，未找到包含签收实现的冻结产物。最近的共享 Release 清单为 `G:/work/github/MEgine/tmp/shared-release-candidates/4dbf631/candidate.json`。其 Editor 实际 SHA-256 为 `ddd72f75960b16ef01be73a3a321a438e87e215dfe4317e4d12a34fa96d9e195`，与清单一致。对清单的实际构建源码 `744faf0b0a1598d2646b2317bc717a4449aa669c` 执行下方祖先检查，退出 1。
+
+| 用例 | 本轮执行结果 | 同一冻结 Editor 复验证据位置 |
+| --- | --- | --- |
+| PLV-U01 | 360 px 未执行。200 px 未执行 | `narrow/summary.json`，分别记录布局矩形、错误换行和正反焦点 |
+| PLV-U02 | 禁用、零阻尼、组件关闭及顶栏锁定未执行 | `narrow/summary.json`，记录作者三值、可编辑性和事务 |
+| PLV-U03 | 双字段输入、失焦、草稿取消未执行 | `narrow/summary.json`，记录焦点、错误、事务、脏标和预览代际 |
+| PLV-U04 | 端点、同值输入和空间切换未执行 | `narrow/summary.json` 与 `replay/editor-limit-velocity.json` |
+| PLV-U05 | 预览重置、定位、固定步和预热未执行 | `narrow/summary.json` 与 `replay/editor-limit-velocity.json` |
+| PLV-U06 | 四次撤销和重做未执行 | `narrow/summary.json`，记录逐笔作者三值和 Ready |
+| PLV-U07 | Scene／Prefab 保存重开、菜单 Apply／Revert 和 Undo Revert 未执行 | 窄栏探针补接后输出 `narrow/summary.json`，附实际场景和 Prefab 文件路径 |
+| PLV-U08 | 全局 Play／Pause／Stop 未执行 | `replay/editor-limit-velocity.json`，记录 F4 恢复、seed 和事务 |
+
+原始候选盘点 `tmp/docs-artifacts/task_5a3946cc/return-candidate-availability.json`，SHA-256 `badb33c7f08708bf00e079ba4f6a23ac4d59170dd2f9fb4c4c073add52e80534`。上表证据位置均相对于同一任务产物目录，是预期写出路径。本轮没有运行冻结 Editor，未产生回放退出码。上轮 Scene 测试日志只有队列提示，无测试结果。
+
+```powershell
+$manifest = Get-Content G:/work/github/MEgine/tmp/shared-release-candidates/4dbf631/candidate.json -Raw | ConvertFrom-Json
+git merge-base --is-ancestor bd28d47 $manifest.binary_source_commit
+Get-FileHash $manifest.artifacts.'me-editor'.path -Algorithm SHA256
+```
+
+共享验证单需交付包含 `bd28d47` 的 Windows x86_64 MSVC Release 默认特性冻结 Editor，附源码提交、Cargo.lock 和二进制 SHA-256。若同时验收双端运动，再配对同提交的 Native Player。
