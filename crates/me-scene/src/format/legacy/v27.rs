@@ -62,7 +62,7 @@ macro_rules! entity_v27 {
             hinge_joint_2d: Option<SerializedHingeJoint2D>,
             skinned_mesh_3d: Option<SerializedSkinnedMesh3D>,
             sprite_skin_2d: Option<super::SpriteSkinV49>,
-            camera_follow_2d: Option<SerializedCameraFollow2D>,
+            camera_follow_2d: Option<crate::format::legacy::CameraFollowV72>,
             rigid_body_3d: Option<RigidBody3D>,
             collider_3d: Option<Collider3D>,
             $($(#[$attr])* $extra: $type,)*
@@ -129,7 +129,7 @@ macro_rules! entity_v27 {
                     hinge_joint_2d: self.hinge_joint_2d,
                     skinned_mesh_3d: self.skinned_mesh_3d,
                     sprite_skin_2d: self.sprite_skin_2d.map(Into::into),
-                    camera_follow_2d: self.camera_follow_2d,
+                    camera_follow_2d: self.camera_follow_2d.map(Into::into),
                     rigid_body_3d: self.rigid_body_3d,
                     collider_3d: self.collider_3d,
                     audio_source: None, audio_listener: None,

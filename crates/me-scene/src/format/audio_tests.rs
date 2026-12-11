@@ -32,7 +32,7 @@ fn audio_scene_authoring_and_restore_contract() {
     let camera = v24.entities.iter().find(|rec| rec.stable_id == 10).unwrap();
     assert_eq!(camera.camera.unwrap().orthographic_size, 7.25);
     assert_eq!(camera.camera.unwrap().pixel_perfect_2d.unwrap().reference_resolution, [320, 180]);
-    assert_eq!(camera.camera_follow_2d.unwrap().target, me_render::SceneEntityBinding::Entity(23));
+    assert_eq!(camera.camera_follow_2d.as_ref().unwrap().target, me_render::SceneEntityBinding::Entity(23));
 
     let guid = AssetGuid::from_hash(b"scene-audio");
     let original = SerializedAudioSource {

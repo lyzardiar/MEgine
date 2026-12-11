@@ -3,6 +3,7 @@ use me_ecs::{Entity, LocalTransform};
 use me_render::{CameraFollow2D, ExtractedScene, RuntimeEntityBinding};
 use me_scene::{SceneOp, TransactionBatch, TransactionLog};
 use serde_json::{Value, json};
+use std::path::Path;
 
 /// Report-only replay of the same delete and undo used by the Editor fixture.
 #[derive(Default)]
@@ -72,4 +73,57 @@ pub fn check_scripts(app: &mut App) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+pub fn validate_polygon_replay(options: &crate::args::Options, plan: &Path, frames: Option<u32>) -> Result<(), String> {
+    let report = options.camera_follow_report.as_ref().ok_or("--camera-polygon-replay requires --camera-follow-report")?;
+    let scene = options.scene.as_ref().ok_or("--camera-polygon-replay requires --scene")?;
+    if [plan, scene.as_path()].into_iter().any(|path| me_project::same_absolute_path(path, report)) {
+        return Err("--camera-polygon-replay needs distinct input and output paths".into());
+    }
+    if frames.is_some_and(|frames| frames != 0) || options.benchmark.is_some() || options.capture.is_some()
+        || options.event_script.is_some() || !options.clicks.is_empty() || options.camera_follow_lifecycle_check
+    {
+        return Err("--camera-polygon-replay supplies its own frame schedule and capture checkpoints".into());
+    }
+    Ok(())
+}
+
+pub fn replay_polygon(app: &mut App, canvas: &mut crate::canvas::PlayerCanvas, presentation: &mut crate::presentation::Presentation,
+    gpu: &me_gpu::GpuDevice, input: &Path, report: &Path) -> Result<(), String> {
+    use me_scene::camera_polygon_replay::{Plan, Tick, sample};
+    let plan = Plan::load(input)?;
+    if plan.initial_size != canvas.target_size() { return Err("polygon replay initial dimensions differ from Player dimensions".into()); }
+    let camera = app.world.resource::<ExtractedScene>().active_camera.ok_or("polygon replay lacks a Player camera")?;
+    let limit = gpu.device.limits().max_texture_dimension_2d;
+    let record = |app: &App, size| {
+        let member = app.world.get_resource::<crate::canvas::PlayerScreenPlan>().and_then(|plan| plan.0.as_ref())
+            .and_then(|screen| screen.plan.members().first());
+        let fallback = app.world.resource::<ExtractedScene>().frame_camera(size, limit);
+        sample(&app.world, camera, size, member, fallback)
+    };
+    let mut samples = vec![record(app, plan.initial_size)?];
+    samples[0]["stage"] = json!("initial");
+    for (index, stage) in plan.stages.into_iter().enumerate() {
+        stage.apply(&mut app.world, camera)?;
+        canvas.set_replay_viewport(app, stage.size, 1.0, [0.0; 2])?;
+        match stage.tick {
+            Tick::Fixed => { canvas.tick_fixed_preparing_canvas(app, |app| { presentation.sync_canvas_mask_assets(app); }); }
+            Tick::Update => { app.tick(0.0); canvas.refresh(app); }
+            Tick::Paused | Tick::DisplayOnly => {}
+        }
+        check_scripts(app)?;
+        let mut current = record(app, stage.size)?;
+        current["stage"] = json!(stage.label);
+        if stage.capture {
+            let [width, height] = stage.size;
+            let path = report.with_extension(format!("{}.png", index + 1));
+            let (rgba, stats) = presentation.capture(app, gpu, width, height)?;
+            crate::write_png(&path, &rgba, width, height)?;
+            current["capture"] = json!(path.file_name().unwrap().to_string_lossy());
+            current["draws"] = json!(stats.draw_count);
+        }
+        samples.push(current);
+    }
+    crate::platformer_capture::write_json(report, &json!({"samples": samples}))
 }

@@ -29,7 +29,7 @@ impl Editor {
 
     fn tree(&mut self) -> UiTree { build_editor_ui_tree(&build_ide_theme(), &mut self.app, &self.state, 1600.0, 1000.0) }
     fn count(&self) -> usize { self.app.world.resource::<TransactionLog>().undo_len() }
-    fn follow(&self, camera: Entity) -> CameraFollow2D { *self.app.world.get::<CameraFollow2D>(camera).unwrap() }
+    fn follow(&self, camera: Entity) -> CameraFollow2D { self.app.world.get::<CameraFollow2D>(camera).unwrap().clone() }
     fn select(&mut self, entity: Option<Entity>) { self.state.select_entity(entity, &self.app); }
 
     fn named(&mut self, name: &str, position: [f32; 3]) -> Entity {

@@ -282,7 +282,7 @@ fn authored(scene: &SceneAsset, base: u64, ids: [u64; 2]) -> Result<Value> {
 }
 
 fn remap(mut scene: SceneAsset, base: u64, ids: [u64; 2]) -> Result<Value> {
-    let targets = ids.map(|id| scene.entities.iter().find(|row| row.stable_id == id).and_then(|row| row.camera_follow_2d)
+    let targets = ids.map(|id| scene.entities.iter().find(|row| row.stable_id == id).and_then(|row| row.camera_follow_2d.as_ref())
         .and_then(|follow| match follow.target { SceneEntityBinding::Entity(id) => Some(id), _ => None }));
     let [Some(ta), Some(tb)] = targets else { return Err("missing fixture follow targets".into()); };
     scene.entities.retain(|row| [base, ids[0], ids[1], ta, tb].contains(&row.stable_id));
