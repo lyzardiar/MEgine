@@ -688,3 +688,21 @@ mod tests {
         assert_eq!(state.insp_scroll, 0.0, "switching selection resets Inspector scroll");
     }
 }
+
+pub(crate) fn finish_text_focus_on_press(name: &str, state: &mut EditorState, app: &mut App) {
+    if matches!(name, "PlayButton" | "InspLockBtn") || !state.inspector_locked && (name == "HierSceneRoot" || name.starts_with("Hier_")) {
+        crate::physics_2d::cancel_joint_and_buoyancy_drafts(state);
+    }
+    if !(name == "scene_view" && (crate::physics_2d::relative_draft_active(state) || crate::physics_2d::buoyancy_draft_active(state))) && !matches!(
+        name,
+        "AgentPromptInput" | "HierarchySearchInput" | "HierRenameInput" | "ProjRenameInput" | "InspEntityName" | "AssetSearchInput" | "ProjectSearchInput" | "ConsoleSearchInput" | "ScriptMenuSearchInput" | "P2ConnectedBodySearch" | "ConnectedBodyPopup" | "P2ConnectedBodyList" | crate::rule_tile_actions::GROUP | crate::rule_tile_actions::COND_GROUP
+    ) && !name.starts_with("Scrub_") && !crate::inspector_components::physics_3d::same_group(state, name) && !crate::physics_2d::same_draft_group(state, name) && !crate::inspector_raw_image::same_group(state, name) && !crate::inspector_anim2d::blend::same_direction_group(state, name) && !crate::inspector_particle_2d::keep_text_focus(state, name)
+        && !crate::inspector_particle_3d::keep_text_focus(state, name)
+        && !crate::inspector_2d::adaptive::same_field(state, name) && !crate::inspector_camera_follow_2d::input::same_field(state, name) && !crate::inspector_sprite_mask::keep_number_focus(state, name) && !crate::inspector_2d::inspector_sprite_shape_2d::fields::keep_focus(state, name)
+        && !((crate::inspector_canvas_control_actions::is_field(name) || crate::inspector_virtual_list::input::is_field(name)) && state.numeric_field.as_deref() == Some(name)) && !crate::inspector_virtual_list::input::keeps_draft(state, name)
+        && !(name.strip_prefix("CanvasEdit_").or_else(|| crate::lighting_2d_actions::input_id(name)).is_some_and(|field| state.numeric_field.as_deref() == Some(field)))
+        && !crate::animator_override_layers::keep_draft_on_click(state, name)
+    {
+        crate::keyboard::finish_text_focus(state, app);
+    }
+}

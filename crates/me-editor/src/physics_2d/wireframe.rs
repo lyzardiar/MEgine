@@ -5,13 +5,16 @@ use crate::state::EditorState;
 use me_app::App;
 use me_base::{Mat4, Vec2, Vec3};
 use me_ecs::{Entity, LocalTransform, WorldTransform, bevy_ecs};
-use me_physics::{AreaDirectionalForce2D, Collider2D, ColliderShape2D, OneWayPlatform2D, PhysicsWorld2D, effective_collider_2d, effective_one_way_normal_2d, live_physics_transform_2d};
+use me_physics::{AreaDirectionalForce2D, BuoyancyEffector2D, BuoyancyStatus2D, Collider2D, ColliderShape2D, OneWayPlatform2D, PhysicsWorld2D, buoyancy_surface_2d, effective_collider_2d, effective_one_way_normal_2d, live_physics_transform_2d};
 use me_ui::{FontKind, UiNodeId, UiStyle, UiTree, WidgetKind};
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
 pub(crate) const SURFACE_ARROW: &str = "scene_view::surface_effector_arrow";
 pub(crate) const SURFACE_LABEL: &str = "scene_view::surface_effector_speed";
 pub(crate) const ONE_WAY_ARROW: &str = "scene_view::one_way_platform_arrow";
+pub(crate) const BUOYANCY_EDGE: &str = "scene_view::buoyancy_surface";
+pub(crate) const BUOYANCY_TICK: &str = "scene_view::buoyancy_liquid_tick";
+const BUOYANCY_CYAN: [f32; 4] = [56.0 / 255.0, 189.0 / 255.0, 248.0 / 255.0, 1.0];
 
 #[derive(me_ecs::Resource)]
 pub(crate) struct SuppressSurfaceEffectorPreview;
@@ -132,6 +135,63 @@ fn draw_arrow(tree: &mut UiTree, line: &Outline, origin: Vec2, unit: Vec2, lengt
     line.draw(tree, origin, tip, 0.0);
     for angle in [-PI / 6.0, PI / 6.0] {
         line.draw(tree, tip, tip - Vec2::from_angle(angle).rotate(unit) * 7.0, 0.0);
+    }
+}
+
+pub(crate) struct BuoyancyGuides {
+    pub edge: [Vec2; 2],
+    pub ticks: Vec<[Vec2; 2]>,
+    pub dashed: bool,
+}
+
+pub(crate) fn buoyancy_guides(app: &App, state: &EditorState, viewport: Vec2) -> Option<BuoyancyGuides> {
+    if !state.scene_is_2d || !state.show_gizmos || !viewport.is_finite() || viewport.min_element() <= 0.0 { return None; }
+    let entity = state.selected.filter(|entity| !state.hidden_entities.contains(&entity.to_bits()))?;
+    let value = *app.world.get::<BuoyancyEffector2D>(entity)?;
+    let surface = buoyancy_surface_2d(&app.world, entity, value);
+    let dashed = match surface.status {
+        BuoyancyStatus2D::Configured => false,
+        BuoyancyStatus2D::Disabled | BuoyancyStatus2D::NoAffectedLayers | BuoyancyStatus2D::NoEffect => true,
+        _ => return None,
+    };
+    let [rw, rh] = crate::viewport_dimensions(&app.world, viewport.to_array());
+    if rw == 0 || rh == 0 { return None; }
+    let camera = state.build_scene_camera(rw as f32 / rh as f32);
+    let matrix = camera.proj * camera.view;
+    // The Scene 2D camera is orthographic and axis-aligned. Evaluate the Y
+    // projection in double precision so panning far from the origin is stable.
+    let height = surface.height? as f64;
+    let scale = matrix.y_axis.y as f64;
+    let ndc_y = height.mul_add(scale, matrix.w_axis.y as f64);
+    let y = ((1.0 - ndc_y) * f64::from(viewport.y) * 0.5) as f32;
+    if !(0.0..=viewport.y).contains(&y) { return None; }
+    let liquid_side = (Vec2::new(-matrix.y_axis.x, matrix.y_axis.y) * viewport).try_normalize()?;
+    let edge = [Vec2::new(0.0, y), Vec2::new(viewport.x, y)];
+    let positions: &[f32] = if viewport.x < 36.0 { &[0.5] } else { &[1.0 / 3.0, 2.0 / 3.0] };
+    let ticks = positions.iter().filter_map(|&fraction| {
+        let start = edge[0].lerp(edge[1], fraction);
+        let delta = liquid_side * 6.0;
+        let [a, b] = clip_segment(start, delta, viewport)?;
+        (b > a).then(|| [start + delta * a, start + delta * b])
+    }).collect();
+    Some(BuoyancyGuides { edge, ticks, dashed })
+}
+
+pub(crate) fn draw_buoyancy(tree: &mut UiTree, parent: UiNodeId, app: &App, state: &EditorState, size: [f32; 2]) {
+    let viewport = Vec2::from_array(size);
+    let Some(guides) = buoyancy_guides(app, state, viewport) else { return; };
+    let color = if guides.dashed { crate::theme_ext::pk::MUTED } else { BUOYANCY_CYAN };
+    let line = Outline { parent, viewport, width: 2.0, color, dashed: false, name: BUOYANCY_EDGE, hit_test_transparent: true };
+    let [start, end] = guides.edge;
+    let origin = start - Vec2::Y;
+    if guides.dashed {
+        for x in (0..end.x.ceil() as u32).step_by(10) {
+            line.rect(tree, origin + Vec2::X * x as f32, Vec2::new(6.0, 2.0));
+        }
+    } else { line.rect(tree, origin, Vec2::new(end.x, 2.0)); }
+    let ticks = Outline { name: BUOYANCY_TICK, ..line };
+    for [start, end] in guides.ticks {
+        ticks.rect(tree, start.min(end) - Vec2::X, Vec2::new(2.0, (end.y - start.y).abs()));
     }
 }
 

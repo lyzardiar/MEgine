@@ -32,6 +32,7 @@ pub(crate) fn draw_scene_guides(tree: &mut UiTree, vp: UiNodeId, app: &mut App, 
     let composite = crate::composite_scene::SceneOutline::collect(app, state);
     let sensor_outline = crate::physics_2d::draw(tree, vp, app, state, size, &composite.suppressed);
     composite.draw(tree, vp, app, state, size);
+    crate::physics_2d::draw_buoyancy(tree, vp, app, state, size);
     crate::state::audio::overlay::draw(tree, vp, app, state, size);
     crate::rect_tool::draw(tree, vp, app, state, size);
     crate::physics_2d::joints_gizmo::draw(tree, vp, app, state, size);
@@ -138,7 +139,7 @@ impl EditorInputController {
 
     pub(super) fn press_scene_view(&mut self, state: &mut EditorState, app: &mut App, rect: UiRect, joint_handle: Option<&str>, renderer: Option<&SceneRenderer>) {
         self.press_scene_view_inner(state, app, rect, joint_handle, renderer);
-        if crate::physics_2d::relative_draft_active(state) { crate::keyboard::finish_text_focus(state, app); }
+        if crate::physics_2d::relative_draft_active(state) || crate::physics_2d::buoyancy_draft_active(state) { crate::keyboard::finish_text_focus(state, app); }
     }
 
     fn press_scene_view_inner(&mut self, state: &mut EditorState, app: &mut App, rect: UiRect, joint_handle: Option<&str>, renderer: Option<&SceneRenderer>) {

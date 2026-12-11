@@ -17,10 +17,10 @@ macro_rules! archived_scene {
     (@layout [$collider:ty] [$particle:ty] $($layout:tt)*) => {
         archived_scene!(@with_sprite [$crate::format::legacy::sprite_renderer::LegacySpriteRenderer] [$collider] [$particle] $($layout)*);
     };
-    (@with_sprite [$sprite:ty] [$collider:ty] [$particle:ty] $($layout:tt)*) => {
-        archived_scene!(@with_camera [$crate::format::legacy::CameraFollowV72] [$sprite] [$collider] [$particle] $($layout)*);
+    (@with_sprite [$sprite:ty] $($layout:tt)*) => {
+        archived_scene!(@with_camera [$crate::format::legacy::CameraFollowV72] [$sprite] $($layout)*);
     };
-    (@with_camera [$follow:ty] [$sprite:ty] [$collider:ty] [$particle:ty] [$($before_snapshot:tt)*] $(#[$entity_attr:meta])* $entity:ident, $(#[$scene_attr:meta])* $scene:ident, $image:ty, $listener:ty, $row:ident, $target:expr, $list:expr, $source:expr, $zone:expr, $line:expr, $ik:expr $(, $extra:ident: $ty:ty)*) => {
+    (@with_camera [$camera_follow:ty] [$sprite:ty] [$collider:ty] [$particle:ty] [$($before_snapshot:tt)*] $(#[$entity_attr:meta])* $entity:ident, $(#[$scene_attr:meta])* $scene:ident, $image:ty, $listener:ty, $row:ident, $target:expr, $list:expr, $source:expr, $zone:expr, $line:expr, $ik:expr $(, $extra:ident: $ty:ty)*) => {
         #[derive(Archive, RkyvDeserialize)]
         #[cfg_attr(test, derive(Default, rkyv::Serialize))]
         $(#[$entity_attr])*
@@ -78,7 +78,7 @@ macro_rules! archived_scene {
             hinge_joint_2d: Option<SerializedHingeJoint2D>,
             skinned_mesh_3d: Option<SerializedSkinnedMesh3D>,
             sprite_skin_2d: Option<SerializedSpriteSkin2D>,
-            camera_follow_2d: Option<$follow>,
+            camera_follow_2d: Option<$camera_follow>,
             rigid_body_3d: Option<RigidBody3D>,
             collider_3d: Option<Collider3D>,
             fixed_joint_3d: Option<SerializedFixedJoint3D>,
@@ -207,7 +207,7 @@ macro_rules! archived_scene {
                     ui_drag_source: $source,
                     ui_drop_zone: $zone,
                     navmesh_surface_3d: None,
-                    nav_agent_3d: None, ui_event_trigger: None, surface_effector_2d: None, ui_raw_image: None, constant_force_2d: None, relative_joint_2d: None, sprite_shape_2d: None, navmesh_link_3d: None,
+                    nav_agent_3d: None, ui_event_trigger: None, surface_effector_2d: None, ui_raw_image: None, constant_force_2d: None, relative_joint_2d: None, sprite_shape_2d: None, buoyancy_effector_2d: None, navmesh_link_3d: None,
                 }
             }
         }

@@ -88,6 +88,7 @@ mod edge_collider_2d_verification_args;
 mod headless_edge_collider_2d;
 mod headless_composite_collider_2d;
 mod headless_area_force_2d;
+mod headless_buoyancy_effector_2d;
 mod headless_constant_force_2d;
 mod headless_relative_joint_2d;
 mod headless_box_cast_2d;
