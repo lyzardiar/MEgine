@@ -2,8 +2,9 @@ use super::{EditorCompositor, ViewportOverlayConfig};
 use crate::lod_viewport::{self, LodHudContext, LodViewportPlans};
 use crate::state::EditorState;
 use crate::tool_state::frame_debugger_actions::{Attachment, Channel, PREVIEW_VIEW_ID, Status, Target};
+use crate::tool_state::frame_debugger_pixel_history::{PixelPickGeometry, PresentedPixelPreview};
 use me_base::Mat4;
-use me_gpu::{BlitParams, GpuDevice, ViewportBlitRenderer, viewport_blit::BlitPreviewOptions, wgpu};
+use me_gpu::{BlitParams, GpuDevice, SdfRectInstance, SdfUiRenderer, ViewportBlitRenderer, viewport_blit::BlitPreviewOptions, wgpu};
 use me_render::{CanvasDraw, ExtractedScene, Frame2dStats, GizmoMode, LodReferenceOverlay, LodViewPlan};
 use me_render::frame_debugger::{FrameCaptureInput, FrameDebugCaptureInput, FrameDebugOverlay, FrameDebugTarget};
 use me_ui::{PaintOutput, UiRect, ViewportSlotRect};
@@ -15,6 +16,8 @@ pub(super) struct DebugBlit<'a> {
     native_pixels: bool,
     pan: [f32; 2],
     checker: Option<bool>,
+    panel_clip: Option<UiRect>,
+    marker: Option<([SdfRectInstance; 2], usize)>,
     pub(super) lod_plan: Option<&'a LodViewPlan>,
     pub(super) lod_hud: Option<LodHudContext>,
 }
@@ -22,11 +25,12 @@ pub(super) struct DebugBlit<'a> {
 pub(super) struct DebugBlitters {
     target: ViewportBlitRenderer,
     panel: ViewportBlitRenderer,
+    marker: SdfUiRenderer,
 }
 
 impl DebugBlitters {
     fn new(gpu: &GpuDevice, format: wgpu::TextureFormat) -> Self {
-        Self { target: ViewportBlitRenderer::new_nearest(gpu, format), panel: ViewportBlitRenderer::new_nearest(gpu, format) }
+        Self { target: ViewportBlitRenderer::new_nearest(gpu, format), panel: ViewportBlitRenderer::new_nearest(gpu, format), marker: SdfUiRenderer::new(gpu, format, 2) }
     }
 }
 
@@ -36,10 +40,12 @@ impl DebugBlit<'_> {
     pub(super) fn blit(&self, blitters: &DebugBlitters, gpu: &GpuDevice, encoder: &mut wgpu::CommandEncoder, slot: &ViewportSlotRect,
         output: &wgpu::TextureView, output_size: [u32; 2]) {
         let panel = slot.view_id == PREVIEW_VIEW_ID;
-        let Some(scissor) = scissor(slot.rect, output_size) else { return };
+        let clip = if panel { self.panel_clip.unwrap_or(slot.rect) } else { slot.rect };
+        let Some(scissor) = scissor(clip, output_size) else { return };
         let rect_px = image_rect(slot.rect, self.size, panel && self.native_pixels, if panel { self.pan } else { [0.0; 2] });
         let blitter = if panel { &blitters.panel } else { &blitters.target };
         blitter.blit_preview(gpu, encoder, self.view, output, BlitParams { dst_size: output_size, rect_px, corner_radius: 0.0 }, BlitPreviewOptions { scissor, checker: self.checker });
+        if panel && let Some((marker, count)) = &self.marker { blitters.marker.render(gpu, encoder, output, output_size, &marker[..*count], None); }
     }
 }
 
@@ -58,6 +64,20 @@ fn image_rect(rect: UiRect, [w, h]: [u32; 2], native: bool, pan: [f32; 2]) -> [f
     let max_pan = [((dims[0] - rect.width) * 0.5).max(0.0), ((dims[1] - rect.height) * 0.5).max(0.0)];
     [(rect.x + (rect.width - dims[0]) * 0.5 + pan[0].clamp(-max_pan[0], max_pan[0])).round(),
      (rect.y + (rect.height - dims[1]) * 0.5 + pan[1].clamp(-max_pan[1], max_pan[1])).round(), dims[0], dims[1]]
+}
+
+fn pixel_marker(geometry: PixelPickGeometry, pixel: [u32; 2], picking: bool) -> ([SdfRectInstance; 2], usize) {
+    let [x, y, w, h] = geometry.texel_rect(pixel);
+    let [ix, iy, iw, ih] = geometry.image;
+    let [cx, cy, cw, ch] = geometry.clip;
+    let [l, t, r, b] = [ix.max(cx), iy.max(cy), (ix + iw).min(cx + cw), (iy + ih).min(cy + ch)];
+    let color = if picking { crate::theme_ext::pk::HI } else { crate::theme_ext::pk::PINK };
+    let outline = SdfRectInstance { bounds: [x, y, w, h], corner_radii: [0.0; 4], fill_color: [0.0; 4],
+        border_color: color, clip_rect: [l, t, r - l, b - t], border_width: 1.0, shadow_blur: 0.0, shadow_offset_x: 0.0, shadow_offset_y: 0.0 };
+    if w >= 5.0 && h >= 5.0 { return ([outline; 2], 1); }
+    let [x, y] = [(x + w * 0.5).floor(), (y + h * 0.5).floor()];
+    let stroke = |bounds| SdfRectInstance { bounds, fill_color: color, border_width: 0.0, ..outline };
+    ([stroke([x - 3.0, y, 7.0, 1.0]), stroke([x, y - 3.0, 1.0, 7.0])], 2)
 }
 
 pub(crate) fn viewport_overlay(id: u32, scene: &ExtractedScene, size: [u32; 2], texture_limit: u32,
@@ -104,13 +124,27 @@ impl EditorCompositor {
         overlay.show_gizmos &= !self.canvas.tile_brush_active;
         self.update_debugger(scenes, overlay.clone(), state, paint, swapchain_size, lod, hud);
         state.publish_lod_views(lod);
-        let fd = &state.tools.frame_dbg;
+        let fd = &mut state.tools.frame_dbg;
+        let panel_clip = paint.viewport_clips.iter().find(|(id, _)| *id == PREVIEW_VIEW_ID).map(|&(_, rect)| rect);
+        let panel_slot = paint.viewports.iter().find(|slot| slot.view_id == PREVIEW_VIEW_ID);
+        if panel_slot.is_none() && fd.pixel_history.presented.is_some() { fd.pixel_history.cancel_pick(); }
+        fd.pixel_history.presented = fd.pixel_readiness().ok().and_then(|(capture_id, target)| {
+            let slot = panel_slot?;
+            let image = image_rect(slot.rect, target.size, fd.zoom_pixel, fd.pan);
+            let clip = scissor(panel_clip.unwrap_or(slot.rect), swapchain_size)?.map(|v| v as f32);
+            let geometry = PixelPickGeometry::new(image, clip, target.size)?;
+            Some(PresentedPixelPreview { capture_id, step: fd.selected, target_id: target.id, geometry })
+        });
+        let marker = fd.pixel_geometry().and_then(|geometry| {
+            Some(pixel_marker(geometry, fd.picked_preview_pixel(geometry)?, fd.pixel_history.picking))
+        });
         let session = fd.session.as_ref();
         let debug = fd.preview.as_ref().map(|view| DebugBlit {
             target: fd.target.id(), view, size: fd.attachment(fd.options.attachment).map_or_else(
                 || [view.texture().width(), view.texture().height()], |a| a.size),
             native_pixels: fd.zoom_pixel, pan: fd.pan,
             checker: (fd.options.attachment == Attachment::Color && fd.options.channel == Channel::Rgba).then_some(fd.options.checker),
+            panel_clip, marker,
             lod_plan: session.and_then(|session| session.lod_plan()),
             lod_hud: session.and_then(|session| session.lod_hud()),
         });
@@ -134,6 +168,7 @@ impl EditorCompositor {
         let game = visible(2);
         let scene = visible(0);
         let fd = &mut state.tools.frame_dbg;
+        fd.update_pixel_history(&self.gpu, &mut self.scene_renderer, &self.overlay_renderer);
         fd.target_size = [game.map_or([0; 2], |(_, size)| size), scene.map_or([0; 2], |(_, size)| size)];
         if fd.status == Status::Armed {
             let target = fd.target;
@@ -282,7 +317,7 @@ mod tests {
         });
         let view = src.create_view(&Default::default());
         let rect = UiRect { x: 0.0, y: 0.0, width: 160.0, height: 120.0 };
-        let debug = DebugBlit { target: 2, view: &view, size: [128, 64], native_pixels: false, pan: [0.0; 2], checker: Some(true), lod_plan: None, lod_hud: None };
+        let debug = DebugBlit { target: 2, view: &view, size: [128, 64], native_pixels: false, pan: [0.0; 2], checker: Some(true), lod_plan: None, lod_hud: None, marker: None, panel_clip: None };
         let blitters = DebugBlitters::new(&gpu, output.format);
         let mut enc = gpu.device.create_command_encoder(&Default::default());
         let clear = |enc: &mut wgpu::CommandEncoder, view: &wgpu::TextureView, color: wgpu::Color| {

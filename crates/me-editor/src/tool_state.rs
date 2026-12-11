@@ -369,6 +369,8 @@ pub(crate) mod frame_debugger_panel;
 pub(crate) mod frame_debugger_graph_actions;
 #[path = "frame_debugger_input.rs"]
 mod frame_debugger_input;
+#[path = "frame_debugger_pixel_history.rs"]
+pub(crate) mod frame_debugger_pixel_history;
 
 pub struct ToolWindowState {
     pub(crate) localization: crate::localization_preview::LocalePreview,
