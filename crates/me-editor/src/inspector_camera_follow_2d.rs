@@ -4,6 +4,7 @@ pub(crate) mod actions;
 pub(crate) mod geometry;
 pub(crate) mod input;
 pub(crate) mod picker;
+pub(crate) mod polygon;
 
 use crate::{kit, state::{EditorState, FocusPanel, FocusedInput}, theme_ext::pk};
 use geometry::Target;
@@ -25,9 +26,11 @@ pub(crate) const DEAD: [f32; 4] = [34.0 / 255.0, 188.0 / 255.0, 232.0 / 255.0, 0
 pub(crate) struct State {
     pub(crate) pinned: Option<Entity>,
     folded: HashSet<&'static str>,
-    pub(crate) focus: Option<&'static str>,
-    order: RefCell<Vec<&'static str>>,
-    reveal: Cell<Option<&'static str>>,
+    pub(crate) focus: Option<String>,
+    order: RefCell<Vec<String>>,
+    reveal: Cell<Option<String>>,
+    pub(crate) polygon: Option<polygon::Draft>,
+    polygon_shape_menu: bool,
     pub(crate) picker: Option<picker::Picker>,
     number_drag: Option<input::NumberDrag>,
     invalid_draft: bool,
@@ -55,7 +58,7 @@ pub(crate) fn badge(tree: &mut UiTree, row: UiNodeId) {
 pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNodeId, camera: Entity, width: f32) {
     let host = app.world.get::<me_render::VirtualCamera2D>(camera).map(|camera| camera.follow_camera()).or_else(|| app.world.get::<Camera3D>(camera).copied());
     let (Some(host), Some(value)) = (host, app.world.get::<CameraFollow2D>(camera)) else { return; };
-    let follow = crate::camera_follow_gizmos::preview(state, camera).unwrap_or(*value);
+    let follow = crate::camera_follow_gizmos::preview(state, camera).unwrap_or_else(|| value.clone());
     let narrow = width < 260.0;
     let inner = (width - if narrow { 16.0 } else if width < 300.0 { 20.0 } else { 30.0 }).max(1.0);
     let view = geometry::framing(app, camera);
@@ -84,8 +87,8 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
         let card = ui.card(body, "CamFollow2DDegenerateParentCard", pk::ERR);
         ui.note(card, "CamFollow2DDegenerateParentCard::note", "DegenerateCameraParentTransform: Parent XY transform is non-invertible. Follow writeback is paused.", inner - 18.0, pk::ERR);
     }
-    ui.target_row(app, body, camera, follow);
-    for (i, title, axes) in [(0, "Offset", ["X", "Y"]), (2, "Dead Zone", ["W", "H"]), (4, "Damping (s)", ["X", "Y"])] { ui.pair(body, follow, i, title, axes); }
+    ui.target_row(app, body, camera, &follow);
+    for (i, title, axes) in [(0, "Offset", ["X", "Y"]), (2, "Dead Zone", ["W", "H"]), (4, "Damping (s)", ["X", "Y"])] { ui.pair(body, &follow, i, title, axes); }
     if follow.offset.into_iter().any(|v| !v.is_finite()) { ui.note(body, "CamFollow2DOffsetNote", "Non-finite Offset: runtime uses 0.0", inner, pk::WARN); }
     if ui.clamp_flash() { ui.note(body, "CamFollow2DDeadZoneClampNote", "Clamped to 0 (Dead Zone W/H must be >= 0)", inner, pk::WARN); }
     let hint = match follow.damping.map(|d| !d.is_finite() || d <= 1e-5) {
@@ -103,23 +106,15 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
         ui.number(row, "CamFollow2DTeleportDist", "", follow.teleport_distance, controls, !follow.teleport_distance.is_finite());
     }
     if ui.fold(body, BOUNDS, "World Bounds") {
-        ui.toggle(body, "CamFollow2DBoundsEnabled", "Bounds Enabled", follow.bounds_enabled);
-        ui.pair(body, follow, 7, "Bounds Min", ["X", "Y"]);
-        ui.pair(body, follow, 9, "Bounds Max", ["X", "Y"]);
-        if (0..2).any(|i| !follow.bounds_min[i].is_finite() || !follow.bounds_max[i].is_finite() || follow.bounds_min[i] > follow.bounds_max[i]) {
-            ui.note(body, "CamFollow2DBoundsInvertedNote", "Bounds contain reversed or non-finite values.", inner, pk::WARN);
-            ui.full(body, "CamFollow2DNormalizeBoundsBtn", "Normalize Bounds", editable);
-        }
-        ui.full(body, "CamFollow2DSetViewBoundsBtn", "Set From Current View", editable && view.is_some());
-        if let Some(view) = view { ui.summaries(body, follow, view); }
+        polygon::build(&mut ui, app, body, camera, &follow, view);
     }
-    ui.full(body, "CamFollow2DAlignNowBtn", "Align Camera to Target Now", editable && !state.is_playing && geometry::align(app, camera, follow).is_some());
+    ui.full(body, "CamFollow2DAlignNowBtn", "Align Camera to Target Now", editable && !state.is_playing && geometry::align(app, camera, &follow).is_some());
 }
 
 struct Panel<'a> { tree: &'a mut UiTree, state: &'a EditorState, inner: f32, width: f32, editable: bool }
 
 impl Panel<'_> {
-    fn target_row(&mut self, app: &App, body: UiNodeId, camera: Entity, follow: CameraFollow2D) {
+    fn target_row(&mut self, app: &App, body: UiNodeId, camera: Entity, follow: &CameraFollow2D) {
         let target = geometry::target(app, camera, follow.target);
         let (row, width) = self.labeled(body, "CamFollow2DTargetRow", "Target", if self.width < 260.0 { 0.0 } else { self.label_width() });
         let slot = width - 48.0;
@@ -142,7 +137,7 @@ impl Panel<'_> {
         let mut style = self.tree.get(field).unwrap().style;
         if color == pk::ERR {
             style.fill_color = [color[0], color[1], color[2], 0.16];
-            if self.state.camera_follow.focus != Some(PICK) { style.border_color = color; }
+            if self.state.camera_follow.focus.as_deref() != Some(PICK) { style.border_color = color; }
         }
         if self.state.camera_follow.drop_hover && let Some(e) = self.state.hier_drag_entity {
             let allowed = self.editable && me_scene::is_camera_follow_target_allowed(&app.world, camera, e);
@@ -167,7 +162,7 @@ impl Panel<'_> {
         }
     }
 
-    fn summaries(&mut self, body: UiNodeId, follow: CameraFollow2D, view: geometry::View) {
+    fn summaries(&mut self, body: UiNodeId, follow: &CameraFollow2D, view: geometry::View) {
         if let Some(pixel) = view.pixel {
             let text = format!("Pixel Perfect Active ({}×{} @ {} PPU) · View {:.3} × {:.3} u · Safe Texel Clamp {}",
                 pixel.reference_resolution[0], pixel.reference_resolution[1], pixel.assets_pixels_per_unit, view.half.x * 2.0, view.half.y * 2.0, if follow.bounds_enabled { "On" } else { "Off" });
@@ -188,7 +183,7 @@ impl Panel<'_> {
     fn label_width(&self) -> f32 { if self.width >= 300.0 { 96.0 } else { 76.0 } }
     fn clamp_flash(&self) -> bool { self.state.camera_follow.clamped.is_some_and(|t| t.elapsed().as_millis() < 200) }
 
-    fn pair(&mut self, body: UiNodeId, follow: CameraFollow2D, start: usize, title: &str, axes: [&str; 2]) {
+    fn pair(&mut self, body: UiNodeId, follow: &CameraFollow2D, start: usize, title: &str, axes: [&str; 2]) {
         let narrow = self.width < 260.0;
         let label = self.label_width();
         let row = (!narrow).then(|| self.labeled(body, &format!("{}Row", actions::FIELDS[start]), title, if self.width < 300.0 && title.len() > 10 { 0.0 } else { label }));
@@ -198,13 +193,13 @@ impl Panel<'_> {
             let value = actions::number(follow, id).unwrap();
             let warn = !value.is_finite() || start == 7 && value > follow.bounds_max[axis] || start == 9 && value < follow.bounds_min[axis] || start == 2 && self.clamp_flash();
             let node = self.number(line, id, marker, value, width, warn);
-            if start >= 7 && !follow.bounds_enabled && !warn && self.state.camera_follow.focus != Some(id) {
+            if start >= 7 && !follow.bounds_enabled && !warn && self.state.camera_follow.focus.as_deref() != Some(id) {
                 if let Some(style) = self.tree.get(node).map(|node| node.style) { self.tree.set_style(node, UiStyle { fill_color: pk::SIDE, ..style }); }
             }
         }
     }
 
-    fn number(&mut self, row: UiNodeId, id: &'static str, axis: &str, value: f32, width: f32, warn: bool) -> UiNodeId {
+    fn number(&mut self, row: UiNodeId, id: &str, axis: &str, value: f32, width: f32, warn: bool) -> UiNodeId {
         let editing = self.state.focused_input == FocusedInput::InspectorCanvas && self.state.numeric_field.as_deref() == Some(id);
         let b = self.button(row, id, "", None, width, 24.0, self.editable, pk::HI, false);
         let style = self.tree.get(b).unwrap().style;
@@ -239,15 +234,15 @@ impl Panel<'_> {
         (row, self.inner - if label > 0.0 { label + 4.0 } else { 0.0 })
     }
 
-    fn full(&mut self, parent: UiNodeId, id: &'static str, label: &str, enabled: bool) {
+    fn full(&mut self, parent: UiNodeId, id: &str, label: &str, enabled: bool) {
         self.button(parent, id, label, None, self.inner, 24.0, enabled, pk::HI, false);
     }
 
-    fn toggle(&mut self, parent: UiNodeId, id: &'static str, label: &str, checked: bool) {
+    fn toggle(&mut self, parent: UiNodeId, id: &str, label: &str, checked: bool) {
         self.button(parent, id, label, Some(if checked { ic::CHECK } else { ic::SQUARE }), self.inner, 24.0, self.editable, pk::TEXT, checked);
     }
 
-    fn fold(&mut self, parent: UiNodeId, id: &'static str, label: &str) -> bool {
+    fn fold(&mut self, parent: UiNodeId, id: &str, label: &str) -> bool {
         let open = !self.state.camera_follow.folded.contains(id);
         self.button(parent, id, label, Some(if open { ic::CHEVRON_DOWN } else { ic::CHEVRON_RIGHT }), self.inner, 24.0, true, pk::HI, false);
         open
@@ -277,9 +272,9 @@ impl Panel<'_> {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn button(&mut self, parent: UiNodeId, id: &'static str, label: &str, glyph: Option<char>, width: f32, height: f32, enabled: bool, color: [f32; 4], active: bool) -> UiNodeId {
-        let focused = enabled && self.state.camera_follow.focus == Some(id) && self.state.focus_panel == FocusPanel::Inspector;
-        if enabled { self.state.camera_follow.order.borrow_mut().push(id); }
+    fn button(&mut self, parent: UiNodeId, id: &str, label: &str, glyph: Option<char>, width: f32, height: f32, enabled: bool, color: [f32; 4], active: bool) -> UiNodeId {
+        let focused = enabled && self.state.camera_follow.focus.as_deref() == Some(id) && self.state.focus_panel == FocusPanel::Inspector;
+        if enabled { self.state.camera_follow.order.borrow_mut().push(id.into()); }
         let kind = if enabled { WidgetKind::Button { label: String::new(), hovered: false, pressed: false } } else { WidgetKind::Panel };
         let color = if enabled { color } else { pk::DIM };
         let icon_only = width > 0.0 && width <= 24.0;

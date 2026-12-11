@@ -187,3 +187,30 @@ fn collect_prefab_files(dir: &Path, out: &mut BTreeSet<PathBuf>) -> Result<(), S
     }
     Ok(())
 }
+
+#[test]
+fn camera_follow_polygon_cook_keeps_author_order_and_dormant_rectangle() {
+    use me_render::CameraFollowBoundsShape;
+
+    let artifacts = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tmp/docs-artifacts/task_c3a0222b");
+    fs::create_dir_all(&artifacts).unwrap();
+    let stage = me_project::StagingDir::new(&artifacts).unwrap();
+    let project = stage.path().join("project");
+    let output = stage.path().join("package");
+    let relative = Path::new("assets/scenes/Main.mscene.ron");
+    fs::create_dir_all(project.join(relative.parent().unwrap())).unwrap();
+    fs::write(project.join(relative), format!(r#"(schema_version:{},name:"Polygon",entities:[(
+        stable_id:1,name:"Camera",tag:"",parent_id:None,translation:(0.,0.,10.),rotation:(0.,0.,0.,1.),scale:(1.,1.,1.),
+        camera:Some((projection:Orthographic,fov_y_degrees:60.,near:0.1,far:100.,clear_color:(0.,0.,0.,1.),active:true)),
+        camera_follow_2d:Some((bounds_enabled:true,bounds_shape:ConvexPolygon,
+        bounds_vertices:[(0.,6.),(6.,0.),(0.,-6.),(-6.,0.)],bounds_min:(-8.,-1.),bounds_max:(12.,3.)))
+    )])"#, me_scene::SCENE_SCHEMA_VERSION)).unwrap();
+
+    PackageScenes::read(&project, false).unwrap().archive(&project, &output).unwrap();
+    let archive = load_scene_bin(&output.join(relative).with_extension("bin")).unwrap();
+    let follow = archive.entities[0].camera_follow_2d.as_ref().unwrap();
+    assert!(follow.bounds_enabled);
+    assert_eq!(follow.bounds_shape, CameraFollowBoundsShape::ConvexPolygon);
+    assert_eq!(follow.bounds_vertices, [[0.0, 6.0], [6.0, 0.0], [0.0, -6.0], [-6.0, 0.0]]);
+    assert_eq!((follow.bounds_min, follow.bounds_max), ([-8.0, -1.0], [12.0, 3.0]));
+}

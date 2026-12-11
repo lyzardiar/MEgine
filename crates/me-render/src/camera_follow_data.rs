@@ -20,7 +20,14 @@ pub enum RuntimeEntityBinding {
     Missing(u64),
 }
 
-#[derive(Component, Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize, rkyv::Archive, rkyv::Serialize, rkyv::Deserialize)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, serde::Serialize, serde::Deserialize, rkyv::Archive, rkyv::Serialize, rkyv::Deserialize)]
+pub enum CameraFollowBoundsShape {
+    #[default]
+    Rectangle,
+    ConvexPolygon,
+}
+
+#[derive(Component, Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize, rkyv::Archive, rkyv::Serialize, rkyv::Deserialize)]
 #[require(LocalTransform, WorldTransform)]
 #[serde(default)]
 pub struct CameraFollow2DData<B: Send + Sync + 'static> {
@@ -35,6 +42,9 @@ pub struct CameraFollow2DData<B: Send + Sync + 'static> {
     pub bounds_enabled: bool,
     pub bounds_min: [f32; 2],
     pub bounds_max: [f32; 2],
+    pub bounds_shape: CameraFollowBoundsShape,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub bounds_vertices: Vec<[f32; 2]>,
 }
 
 impl<B: Default + Send + Sync + 'static> Default for CameraFollow2DData<B> {
@@ -43,6 +53,7 @@ impl<B: Default + Send + Sync + 'static> Default for CameraFollow2DData<B> {
             enabled: true, target: B::default(), offset: [0.0; 2], dead_zone: [0.0; 2],
             damping: [0.15; 2], snap_on_start: true, on_target_changed: FollowTransitionMode::Smooth,
             teleport_distance: 0.0, bounds_enabled: false, bounds_min: [-10.0; 2], bounds_max: [10.0; 2],
+            bounds_shape: CameraFollowBoundsShape::Rectangle, bounds_vertices: Vec::new(),
         }
     }
 }
@@ -53,6 +64,7 @@ impl<B: Send + Sync + 'static> CameraFollow2DData<B> {
             enabled: self.enabled, target: map(self.target), offset: self.offset, dead_zone: self.dead_zone,
             damping: self.damping, snap_on_start: self.snap_on_start, on_target_changed: self.on_target_changed,
             teleport_distance: self.teleport_distance, bounds_enabled: self.bounds_enabled, bounds_min: self.bounds_min, bounds_max: self.bounds_max,
+            bounds_shape: self.bounds_shape, bounds_vertices: self.bounds_vertices,
         }
     }
 }

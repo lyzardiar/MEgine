@@ -38,7 +38,7 @@ fn legacy_ron_and_mscene51_preserve_2d_author_data_references_and_hierarchy() {
     let child_particle = SerializedParticleSystem2D { trigger_only: true, play_on_awake: false, ..Default::default() };
     assert_eq!(emitter.particle_system_2d.as_ref(), Some(&particle));
     assert_eq!(emitter.grid_2d, Some(SerializedGrid2D { layout: SerializedGridLayout2D::Isometric, cell_size: [2.0, 1.0] }));
-    assert_eq!(camera.camera_follow_2d.unwrap().target, SceneEntityBinding::Entity(75));
+    assert_eq!(camera.camera_follow_2d.as_ref().unwrap().target, SceneEntityBinding::Entity(75));
     assert_eq!(child.particle_system_2d.as_ref(), Some(&child_particle));
 
     let mut world = World::new();

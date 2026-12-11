@@ -42,7 +42,7 @@ fn navmesh_link_archive_migrates_frozen_v72_and_round_trips_author_values() {
         scene.entities[1].navmesh_link_3d = link;
         save_scene_bin(&bin, &scene).unwrap();
         save_scene_ron(&ron, &scene).unwrap();
-        assert!(fs::read(&bin).unwrap().starts_with(b"MSCENE75"));
+        assert!(fs::read(&bin).unwrap().starts_with(format!("MSCENE{SCENE_SCHEMA_VERSION:02}").as_bytes()));
         assert_eq!(fs::read_to_string(&ron).unwrap().contains("navmesh_link_3d"), link.is_some());
         for reopened in [load_scene_bin(&bin).unwrap(), load_scene_ron(&ron).unwrap()] {
             assert_eq!(reopened, scene);

@@ -1,4 +1,4 @@
-//! Frozen MSCENE73 and MSCENE74 layouts, before 3D navigation links.
+//! Frozen MSCENE73 through MSCENE75 layouts, before polygon camera bounds.
 use super::particle_v72::ParticleV72;
 use super::sprite_renderer::{LegacySpriteRenderer, SpriteRendererV74};
 use super::v57::{archived_scene, entity_array_reaches_root};
@@ -6,7 +6,7 @@ use super::v62::decode_scene_layout;
 use crate::format::*;
 
 macro_rules! archive_with_sprite_shape {
-    ($sprite:ty, $entity:ident, $scene:ident) => {
+    ($sprite:ty, $entity:ident, $scene:ident $(, $extra:ident: $ty:ty)*) => {
         archived_scene!(@with_sprite [$sprite] [Collider2D] [ParticleV72]
             [sprite_shape_2d: Option<SerializedSpriteShape2D>,] $entity, $scene, SerializedUiImage, SerializedAudioListener,
             row, row.camera_target_texture, row.ui_virtual_list, row.ui_drag_source, row.ui_drop_zone, row.line_renderer_2d, row.sprite_ik_2d,
@@ -22,12 +22,13 @@ macro_rules! archive_with_sprite_shape {
             surface_effector_2d: Option<SurfaceEffector2D>,
             ui_raw_image: Option<crate::UiRawImage>,
             constant_force_2d: Option<ConstantForce2D>,
-            relative_joint_2d: Option<SerializedRelativeJoint2D>);
+            relative_joint_2d: Option<SerializedRelativeJoint2D> $(, $extra: $ty)*);
     };
 }
 
 archive_with_sprite_shape!(LegacySpriteRenderer, EntityV73, SceneV73);
 archive_with_sprite_shape!(SpriteRendererV74, EntityV74, SceneV74);
+archive_with_sprite_shape!(SpriteRendererV74, EntityV75, SceneV75, navmesh_link_3d: Option<crate::NavMeshLink3D>);
 
 pub(in crate::format) fn decode_bin_v73(payload: &[u8]) -> Result<SceneAsset, SceneFormatError> {
     decode_scene_layout!(payload, 73, ArchivedSceneV73, SceneV73, navmesh_surface_3d, nav_agent_3d, ui_event_trigger,
@@ -39,6 +40,40 @@ pub(in crate::format) fn decode_bin_v74(payload: &[u8]) -> Result<SceneAsset, Sc
     decode_scene_layout!(payload, 74, ArchivedSceneV74, SceneV74, navmesh_surface_3d, nav_agent_3d, ui_event_trigger,
         surface_effector_2d, ui_raw_image, constant_force_2d, relative_joint_2d, sprite_shape_2d);
     Err(SceneFormatError::Binary("unrecognized MSCENE74 entity layout".into()))
+}
+
+pub(in crate::format) fn decode_bin_v75(payload: &[u8]) -> Result<SceneAsset, SceneFormatError> {
+    decode_scene_layout!(payload, 75, ArchivedSceneV75, SceneV75, navmesh_surface_3d, nav_agent_3d, ui_event_trigger,
+        surface_effector_2d, ui_raw_image, constant_force_2d, relative_joint_2d, sprite_shape_2d, navmesh_link_3d);
+    Err(SceneFormatError::Binary("unrecognized MSCENE75 entity layout".into()))
+}
+
+#[test]
+fn camera_follow_v75_preserves_rectangle_and_navigation_link() {
+    use me_render::CameraFollowBoundsShape;
+
+    let sprite = SpriteRenderer { sprite_path: "Sprites/Panel.png".into(), sprite_slice_id: 9,
+        draw_mode: me_base::SpriteDrawMode::Tiled, tile_mode: me_base::SpriteTileMode::Adaptive, adaptive_threshold: 0.75, ..Default::default() };
+    let link = crate::NavMeshLink3D { start: [1.0, 2.0, 3.0], end: [4.0, 2.0, 3.0], bidirectional: false, cost_multiplier: 2.0, ..Default::default() };
+    let old = SceneV75 { schema_version: 75, entities: vec![EntityV75 {
+        stable_id: 1, active: true, sprite: Some(sprite.clone().into()), navmesh_link_3d: Some(link),
+        camera_follow_2d: Some(super::CameraFollowV72 {
+            enabled: true, bounds_enabled: true, bounds_min: [-8.0, -1.0], bounds_max: [12.0, 3.0], ..Default::default()
+        }), ..Default::default()
+    }], ..Default::default() };
+    let mut bytes = b"MSCENE75".to_vec();
+    bytes.extend_from_slice(&rkyv::to_bytes::<rkyv::rancor::Error>(&old).unwrap());
+    let scene = decode_scene_bin(&bytes).unwrap();
+    let row = &scene.entities[0];
+    assert_eq!(row.sprite.as_ref(), Some(&sprite));
+    assert_eq!(row.navmesh_link_3d, Some(link));
+    let follow = row.camera_follow_2d.as_ref().unwrap();
+    assert!(follow.bounds_enabled && follow.bounds_vertices.is_empty());
+    assert_eq!(follow.bounds_shape, CameraFollowBoundsShape::Rectangle);
+    assert_eq!((follow.bounds_min, follow.bounds_max), ([-8.0, -1.0], [12.0, 3.0]));
+    let resaved = encode_scene_bin(&scene).unwrap();
+    assert!(resaved.starts_with(b"MSCENE76"));
+    assert_eq!(decode_scene_bin(&resaved).unwrap(), scene);
 }
 
 #[test]

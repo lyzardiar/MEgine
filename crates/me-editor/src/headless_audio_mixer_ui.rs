@@ -155,7 +155,7 @@ impl Editor {
         let mut deep = MixerGroupId::UI;
         for depth in 3..=8 {
             let id = MixerGroupId::new_v4().map_err(super::err)?;
-            self.state.mixer.asset.groups.push(MixerGroupDef { id, name: format!("Depth {depth}"), output: Some(deep), volume: 1.0, muted: false, low_pass: None, reverb: None, echo: None });
+            self.state.mixer.asset.groups.push(MixerGroupDef { id, name: format!("Depth {depth}"), output: Some(deep), volume: 1.0, muted: false, low_pass: None, reverb: None, compressor: None, echo: None });
             deep = id;
         }
         let before = self.state.mixer.asset.clone();

@@ -4,7 +4,7 @@ use super::{Editor, Result, STEP, err, require, wav_header};
 use crate::state::EditorState;
 use me_audio::{AudioDeviceStatus, AudioEngine, AudioSource, ExternalHeadlessAudioClock, MixerCurve, MOCK_SAMPLE_RATE};
 use me_ecs::{Entity, SceneRecordId};
-use me_project::{Project, Role, StagingDir, audio_mixer::{MixerEchoDef, MixerGroupId, MixerLowPassDef, MixerReverbDef, PROJECT_AUDIO_MIXER_REL_PATH}};
+use me_project::{Project, Role, StagingDir, audio_mixer::{MixerCompressorDef, MixerEchoDef, MixerGroupId, MixerLowPassDef, MixerReverbDef, PROJECT_AUDIO_MIXER_REL_PATH}};
 use me_script::{SceneSwitchQueue, SceneSwitchTarget};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -43,6 +43,7 @@ enum Operation {
     Snapshot { key: String, #[serde(default)] duration_frames: u32 },
     SetReverb { group_id: String, bypass: bool, wet: f32, decay_seconds: f32 },
     SetLowPass { group_id: String, cutoff_hz: f32, bypass: bool },
+    SetCompressor { group_id: String, threshold_db: f32, ratio: f32, attack_ms: f32, release_ms: f32, bypass: bool },
     SetEcho { group_id: String, delay_ms: f32, feedback: f32, wet: f32, bypass: bool },
     Pause,
     Resume,
@@ -80,6 +81,10 @@ impl Operation {
             }
             Self::SetLowPass { group_id, cutoff_hz, bypass } => {
                 world.non_send_mut::<AudioEngine>().set_mixer_group_low_pass(parse(group_id)?, MixerLowPassDef { cutoff_hz: *cutoff_hz, bypass: *bypass }).map_err(err)?;
+            }
+            Self::SetCompressor { group_id, threshold_db, ratio, attack_ms, release_ms, bypass } => {
+                let compressor = MixerCompressorDef { threshold_db: *threshold_db, ratio: *ratio, attack_ms: *attack_ms, release_ms: *release_ms, bypass: *bypass };
+                world.non_send_mut::<AudioEngine>().set_mixer_group_compressor(parse(group_id)?, compressor).map_err(err)?;
             }
             Self::SetEcho { group_id, delay_ms, feedback, wet, bypass } => {
                 world.non_send_mut::<AudioEngine>().set_mixer_group_echo(parse(group_id)?, MixerEchoDef { delay_ms: *delay_ms, feedback: *feedback, wet: *wet, bypass: *bypass }).map_err(err)?;
