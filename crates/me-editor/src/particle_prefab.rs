@@ -46,7 +46,7 @@ impl State {
         let mut entries = Vec::new();
         if let Some((_, fields)) = &self.menu {
             for &field in fields {
-                let suffix = match field { Field::Sprite => "Sprite", Field::Flipbook => "Flipbook", Field::Noise => "Noise", Field::Prewarm => "Prewarm" };
+                let suffix = match field { Field::Sprite => "Sprite", Field::Flipbook => "Flipbook", Field::Noise => "Noise", Field::Prewarm => "Prewarm", Field::Trails => "Trails" };
                 entries.push(item_ex(format!("{PICKER}::key-{suffix}"), None, field.key(), "", false, false));
                 for action in ["Revert", "Apply"] {
                     entries.push(item(format!("CanvasPick_{PICKER}_{action}{suffix}"), None, format!("{action} {suffix}"), ""));
@@ -94,6 +94,7 @@ pub(crate) fn select(state: &mut EditorState, app: &mut App, action: &str) {
         "RevertFlipbook" => (Field::Flipbook, false), "ApplyFlipbook" => (Field::Flipbook, true),
         "RevertPrewarm" => (Field::Prewarm, false), "ApplyPrewarm" => (Field::Prewarm, true),
         "RevertNoise" => (Field::Noise, false), "ApplyNoise" => (Field::Noise, true),
+        "RevertTrails" => (Field::Trails, false), "ApplyTrails" => (Field::Trails, true),
         _ => return,
     };
     if let Err(error) = edit(state, app, entity, &link, field, apply) {
