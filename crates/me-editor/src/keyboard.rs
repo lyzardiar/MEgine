@@ -22,6 +22,7 @@ pub(crate) struct EditorKeyInput<'a> {
 }
 
 pub fn push_text(state: &mut EditorState, s: &str) {
+    if crate::external_project_ui::text(state, s) { return; }
     if crate::inspector_2d::adaptive::text(state, s) { return; }
     if crate::inspector_virtual_list::input::insert_template_text(state, s) { return; }
     if crate::localization_actions::insert_text(state, s) { return; }
@@ -33,7 +34,7 @@ pub fn push_text(state: &mut EditorState, s: &str) {
     if crate::inspector_image_fill::gradient::insert_text(state, s) { return; }
     if crate::inspector_graphic_effects::insert_text(state, s) { return; }
     if crate::inspector_font_ui::text(state, s) { return; }
-    if crate::state::audio::input::text_input(state, s) || crate::sprite_importer::normal_map::picker_text(state, s) || crate::rule_tile_actions::text(state, s) || crate::tile_palette::text(state, s) || crate::inspector_image_fill_actions::insert_text(state, s) { return; }
+    if crate::state::audio::input::text_input(state, s) || crate::inspector_2d::inspector_sprite_shape_2d::sprites::picker_text(state, s) || crate::sprite_importer::normal_map::picker_text(state, s) || crate::rule_tile_actions::text(state, s) || crate::tile_palette::text(state, s) || crate::inspector_image_fill_actions::insert_text(state, s) { return; }
     match state.focused_input {
         FocusedInput::InspectorScript => crate::inspector_panel::script_actions::input_text(state, s),
         FocusedInput::CameraStackSearch => { crate::inspector_camera_stack_2d::text(state, s); }
@@ -83,10 +84,12 @@ impl EditorInputController {
     }
 
     pub(crate) fn route_key(&mut self, input: EditorKeyInput<'_>, state: &mut EditorState, app: &mut App, renderer: Option<&mut SceneRenderer>) {
+        if crate::external_project_ui::key(input, self.modifiers, state, app) { return; }
         let EditorKeyInput { code, pressed, repeat, text } = input;
         let ctrl = self.modifiers.control_key();
         let shift = self.modifiers.shift_key();
         let alt = self.modifiers.alt_key();
+        if pressed && !repeat && let Some(key) = code && self.cancel_sprite_shape_key(state, app, key, ctrl) { return; }
         if pressed && crate::nav_actions::link::input::key(state, app, code, text, ctrl || self.modifiers.super_key(), shift, alt) {
             if let Some(key) = code { self.editor_shortcut_keys.insert(key); }
             return;
@@ -140,6 +143,15 @@ impl EditorInputController {
         if state.game_capture_owned() && state.input_actions.consume_owned_key(&input) { return; }
         if self.route_captured_game_key(EditorKeyInput { code, pressed, repeat, text }, modifiers, state, app) { return; }
         if crate::state::input_actions_editor::key(&input, modifiers, state, app) { return; }
+        if pressed && !repeat && ctrl && code == Some(KeyCode::KeyP)
+            && (crate::physics_2d::buoyancy_draft_active(state) || crate::physics_2d::buoyancy_mask_open(state)) {
+            crate::physics_2d::cancel_buoyancy_draft(state);
+            state.close_menus();
+            if self.handle_global_shortcut(KeyCode::KeyP, state, app) {
+                self.editor_shortcut_keys.insert(KeyCode::KeyP);
+                return;
+            }
+        }
         if crate::physics_2d::popup::area_popup_panel(state).is_some() {
             if pressed && let Some(code) = code {
                 if !ctrl && !alt && !modifiers.super_key { crate::physics_2d::popup_key(code, shift, state, app); }
@@ -148,7 +160,7 @@ impl EditorInputController {
             return;
         }
         if repeat && code == Some(KeyCode::Space) && state.focus_panel == FocusPanel::Inspector
-            && state.physics_ui.keyboard_target.as_deref() == Some(crate::physics_2d::constant_force::ENABLE) { return; }
+            && matches!(state.physics_ui.keyboard_target.as_deref(), Some(crate::physics_2d::constant_force::ENABLE | crate::physics_2d::buoyancy_effector::ENABLE)) { return; }
         if crate::physics_2d::area_draft_active(state) {
             if !pressed { return; }
             match code {
@@ -239,7 +251,7 @@ impl EditorInputController {
         if pressed && crate::inspector_camera_stack_2d::key(state, app, code, text, ctrl || modifiers.super_key, shift, alt, repeat) { return; }
         if pressed && !state.lod_inspector.has_focus() && crate::inspector_lod_group::key(state, app, code, text, ctrl || modifiers.super_key, shift, alt) { return; }
         if pressed && crate::inspector_camera_follow_2d::input::key(state, app, code, text, ctrl, shift, alt) { return; }
-        if pressed && crate::sprite_importer::normal_map::picker_key(state, code, text, ctrl, alt) { return; }
+        if pressed && (crate::inspector_2d::inspector_sprite_shape_2d::sprites::picker_key(state, code, text, ctrl, alt) || crate::sprite_importer::normal_map::picker_key(state, code, text, ctrl, alt)) { return; }
         if pressed && let Some(code) = code && crate::rule_tile_variant::picker_key(code, state, app) { return; }
         if pressed && state.rule_tile.create.is_some() && let Some(code) = code {
             if !crate::rule_tile_actions::key(code, ctrl, state, app) && !ctrl && !alt && let Some(text) = text { push_text(state, text); }
@@ -279,6 +291,9 @@ impl EditorInputController {
         if pressed && ctrl && matches!(code, Some(KeyCode::KeyS | KeyCode::KeyZ | KeyCode::KeyY | KeyCode::KeyP)) {
             if matches!(code, Some(KeyCode::KeyZ | KeyCode::KeyY)) && crate::inspector_particle_2d::loop_range_editing(state) {
                 crate::inspector_particle_2d::cancel_ring_input(state);
+            }
+            if matches!(code, Some(KeyCode::KeyZ | KeyCode::KeyY)) && crate::inspector_particle_2d::limit_draft_active(state) {
+                crate::inspector_particle_2d::cancel_limit_input(state);
             }
             self.cancel_bone_drag(state);
             if self.cancel_joint_drag_for_history(code.unwrap(), state, app) { return; }
@@ -380,7 +395,7 @@ impl EditorInputController {
                         FocusedInput::ProjectRename => commit_project_rename(state, app),
                         FocusedInput::InspectorName => commit_inspector_name(state, app),
                         FocusedInput::InspectorNumber => commit_inspector_number(state, app),
-                        FocusedInput::InspectorCanvas => { if !crate::nav_actions::finish_field(state, app, true) { crate::inspector_2d_actions::commit_field(state, app); } }
+                        FocusedInput::InspectorCanvas => { if !crate::inspector_2d::inspector_sprite_shape_2d::fields::blocks_submit(state) && !crate::nav_actions::finish_field(state, app, true) { crate::inspector_2d_actions::commit_field(state, app); } }
                         _ => state.focused_input = FocusedInput::None,
                     }
                     return;
@@ -477,6 +492,7 @@ impl EditorInputController {
                     state.collapsed_nodes.remove(&e.to_bits());
                 }
             }
+            KeyCode::Delete | KeyCode::Backspace if pressed && self.delete_sprite_shape_point(state, app) => {}
             KeyCode::Delete | KeyCode::Backspace if pressed && (code == KeyCode::Delete || state.focus_panel == FocusPanel::Timeline) => {
                 if code == KeyCode::Delete && crate::lighting_2d_gizmos::delete_vertex(state, app) { return; }
                 if state.focus_panel == FocusPanel::Timeline {
@@ -575,7 +591,7 @@ impl EditorInputController {
                 crate::inspector_panel::script_actions::prepare_play(state, app);
                 if self.modifiers.alt_key() { state.step_play_frame(app); }
                 else if shift { state.toggle_audio_pause(app); }
-                else { self.cancel_ik_inspector(state, app); crate::inspector_particle_2d::cancel_ring_input(state); finish_text_focus(state, app); toggle_play(state, app); }
+                else { self.cancel_ik_inspector(state, app); crate::inspector_particle_2d::prepare_for_play(state); finish_text_focus(state, app); toggle_play(state, app); }
             }
             KeyCode::KeyS if ctrl => {
                 crate::inspector_panel::script_actions::prepare_play(state, app);

@@ -79,6 +79,7 @@ impl QuadMaterial {
     const LIGHT_ENABLED: u32 = 1 << 8;
     const CANVAS_COVERAGE: u32 = 1 << 9;
     const CANVAS_GRADIENT: u32 = 1 << 10;
+    const WORLD_TRIANGLE: u32 = 1 << 11;
     const LIGHT_SLICE_SHIFT: u32 = 16;
     pub(super) const UNCLIPPED: [f32; 4] = [f32::MIN, f32::MIN, f32::MAX, f32::MAX];
     const FULL_UV: [f32; 4] = [0.0, 0.0, 1.0, 1.0];
@@ -129,9 +130,10 @@ impl OrderedQuad {
         quad
     }
 
-    pub(crate) fn world_trail_material(start: [f32; 4], end: [f32; 4]) -> Self {
+    pub(crate) fn world_trail_material(start: [f32; 4], end: [f32; 4], world_space: bool) -> Self {
         let mut quad = Self::solid([0.0; 4], start, 0.0, None);
         quad.instance.material.kind_texture_filter[0] = QuadMaterial::WORLD_TRAIL;
+        if world_space { quad.instance.material.kind_texture_filter[2] |= QuadMaterial::WORLD_TRIANGLE; }
         quad.instance.material.normal_uv_rect = end;
         quad
     }
@@ -320,6 +322,7 @@ pub enum OrderedQuadDraw<'a> {
     Stream(&'a [OrderedQuad]),
     Additive(&'a [OrderedQuad]),
     Projected(&'a [WorldProjectedTriangle]),
+    ProjectedAdditive(&'a [WorldProjectedTriangle]),
     Cached(&'a OrderedQuadBuffer),
     Primitives { primitives: &'a [OrderedPrimitive], light_slice: Option<u8> },
 }
@@ -336,14 +339,14 @@ impl<'a> OrderedQuadDraw<'a> {
         match self {
             Self::Stream(quads) => Some((quads, QuadBlend::Alpha)),
             Self::Additive(quads) => Some((quads, QuadBlend::Additive)),
-            Self::Projected(_) | Self::Cached(_) | Self::Primitives { .. } => None,
+            _ => None,
         }
     }
 
     pub fn is_empty(&self) -> bool {
         match self {
             Self::Stream(quads) | Self::Additive(quads) => quads.is_empty(),
-            Self::Projected(triangles) => triangles.is_empty(),
+            Self::Projected(triangles) | Self::ProjectedAdditive(triangles) => triangles.is_empty(),
             Self::Cached(buffer) => buffer.is_empty(),
             Self::Primitives { primitives, .. } => primitives.is_empty(),
         }
@@ -385,6 +388,7 @@ pub struct OrderedQuadRenderer {
     projected_pipeline: wgpu::RenderPipeline,
     soft_projected_pipeline: OnceLock<wgpu::RenderPipeline>,
     additive_pipeline: OnceLock<wgpu::RenderPipeline>,
+    additive_projected_pipeline: OnceLock<wgpu::RenderPipeline>,
     shader: wgpu::ShaderModule,
     layout: wgpu::PipelineLayout,
     soft_layout: wgpu::PipelineLayout,
@@ -465,7 +469,7 @@ impl OrderedQuadRenderer {
         });
         let pipeline = create_ordered_pipeline(gpu, &shader, &layout, format, false, QuadBlend::Alpha);
         let projected_pipeline = create_ordered_pipeline(gpu, &shader, &layout, format, true, QuadBlend::Alpha);
-        Self { pipeline, projected_pipeline, soft_projected_pipeline: OnceLock::new(), additive_pipeline: OnceLock::new(),
+        Self { pipeline, projected_pipeline, soft_projected_pipeline: OnceLock::new(), additive_pipeline: OnceLock::new(), additive_projected_pipeline: OnceLock::new(),
             shader, layout, soft_layout, format, uniform_layout, soft_uniform_layout, glyph_layout,
             white_lightmap: white_lightmap(gpu), flat_normal: flat_normal_group(gpu, textures),
             effect_pipelines: OnceLock::new(), effect_scratch: std::sync::Mutex::new(None), stencil_pipelines: StencilPipelines::default() }

@@ -1,0 +1,472 @@
+//! PinK editor workflow for host-managed external project sessions.
+
+mod native;
+mod input;
+mod view;
+mod replay;
+
+use crate::external_projects::{Declaration, Issue, JobResult, Probe, Registry, Report, Session};
+use crate::state::{EditorState, OpenMenu};
+use me_app::App;
+use std::cell::RefCell;
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, mpsc};
+use winit::window::Window;
+
+pub(crate) use input::{key, motion, pointer, text, wheel};
+pub(crate) use replay::verify;
+pub(crate) use view::{attach, workspace};
+
+pub(crate) const VIEW_ID: u32 = 318;
+pub(crate) const OPEN_NATIVE: &str = "ExternalOpenNative";
+pub(crate) const OPEN_EXTERNAL: &str = "ExternalOpenFolder";
+pub(crate) const PREFERENCES: &str = "ExternalPreferences";
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Folder { External, Native, Export }
+
+enum Dialog {
+    Settings,
+    Disable { id: &'static str },
+    Folder(Folder),
+    Pending,
+    Rejected,
+    Choice { root: PathBuf, matches: Vec<(Declaration, Probe)>, selected: Option<usize> },
+    ProbeReport,
+    NativeConfirm { root: PathBuf },
+}
+
+enum Effect { Browse(Folder), Copy(String), Paste, Native(PathBuf) }
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LeftTab { Project, Hierarchy }
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Content { Preview, Report, Details }
+
+#[derive(PartialEq, Eq)]
+enum Selection { Asset(String), Node(String), Component(String) }
+
+#[derive(Default)]
+struct Pages { assets: usize, nodes: usize, details: usize, report: usize }
+
+#[derive(Default)]
+struct Preview {
+    receiver: Option<mpsc::Receiver<Frame>>,
+    frame: Option<Frame>,
+    serial: u64,
+    zoom: Option<f32>,
+    pan: [f32; 2],
+}
+
+struct Frame { pixels: Option<Arc<image::RgbaImage>>, status: &'static str, camera: String, clear: Option<[f32; 4]>, reason: Option<String> }
+
+impl Frame {
+    fn decoded(frame: crate::external_projects::cocos::Preview) -> Self {
+        Self {
+            pixels: frame.pixels.map(Arc::new), status: frame.status.label(),
+            camera: frame.camera.as_ref().map_or_else(String::new, |camera| format!("Orthographic · {:.0} × {:.0} · RGBA8", camera.design_resolution[0], camera.design_resolution[1])),
+            clear: frame.camera.as_ref().map(|camera| camera.clear.map(|channel| f32::from(channel) / 255.0)),
+            reason: frame.issues.iter().find_map(|issue| issue.message.clone()),
+        }
+    }
+
+    fn unavailable(reason: impl Into<String>) -> Self {
+        Self { pixels: None, status: "UNAVAILABLE", camera: String::new(), clear: None, reason: Some(reason.into()) }
+    }
+}
+
+struct Drag { id: &'static str, from: [f32; 2], start: [f32; 2] }
+
+pub(crate) struct State {
+    registry: Registry,
+    dialog: Option<Dialog>,
+    underlying: Option<Dialog>,
+    path: String,
+    select_path: bool,
+    ime_preedit: String,
+    error: Option<String>,
+    notice: Option<String>,
+    blocked: Option<(PathBuf, Probe)>,
+    pending: Option<PathBuf>,
+    retry_setting: Option<(&'static str, bool)>,
+    effect: Option<Effect>,
+    selected: Option<Selection>,
+    selected_scene: Option<String>,
+    project_open: BTreeSet<String>,
+    hierarchy_closed: BTreeSet<String>,
+    targeted_field: Option<String>,
+    left_tab: LeftTab,
+    content: Content,
+    references: bool,
+    pages: Pages,
+    report_filter: &'static str,
+    report_index: Option<usize>,
+    session_report: Option<Report>,
+    preview: Preview,
+    focus: String,
+    focus_order: RefCell<Vec<String>>,
+    copy_values: RefCell<std::collections::BTreeMap<String, String>>,
+    focused_value: Option<String>,
+    last_asset_click: Option<(usize, std::time::Instant)>,
+    left_width: f32,
+    right_width: f32,
+    top_ratio: f32,
+    drag: Option<Drag>,
+}
+
+impl Default for State {
+    fn default() -> Self { Self::with_registry(Registry::default()) }
+}
+
+impl State {
+    fn with_registry(registry: Registry) -> Self {
+        Self {
+            registry, dialog: None, underlying: None, path: String::new(), select_path: false, ime_preedit: String::new(), error: None,
+            notice: None, blocked: None, pending: None, retry_setting: None, effect: None, selected: None,
+            selected_scene: None, project_open: BTreeSet::from(["assets".into()]), hierarchy_closed: BTreeSet::new(),
+            targeted_field: None, left_tab: LeftTab::Project, content: Content::Preview, references: false, pages: Pages::default(),
+            report_filter: "all", report_index: None, session_report: None, preview: Preview::default(), focus: String::new(),
+            focus_order: RefCell::new(Vec::new()), copy_values: RefCell::new(Default::default()), focused_value: None, last_asset_click: None, left_width: 240.0,
+            right_width: 300.0, top_ratio: 0.5, drag: None,
+        }
+    }
+
+    pub(crate) fn active(&self) -> bool { self.registry.session().is_some() }
+    pub(crate) fn routed(&self) -> bool { self.active() || self.dialog.is_some() }
+    pub(crate) fn enabled(&self) -> bool { self.registry.list().iter().any(|(_, enabled)| *enabled) }
+    pub(crate) fn ime_active(&self) -> bool { matches!(self.dialog, Some(Dialog::Folder(_))) && self.focus == "ExternalPath" }
+    pub(crate) fn set_preedit(&mut self, text: String) { self.ime_preedit = text; }
+    fn session(&self) -> Option<&Session> { self.registry.session() }
+    fn scene(&self) -> Option<&crate::external_projects::cocos::Scene> {
+        let id = self.selected_scene.as_ref()?;
+        self.session()?.data.scenes.iter().find(|scene| &scene.id == id)
+    }
+
+    fn focus(&mut self, id: impl Into<String>) {
+        self.focus = id.into();
+        self.focused_value = None;
+        self.select_path = false;
+        self.ime_preedit.clear();
+    }
+
+    fn show(&mut self, dialog: Dialog, focus: &str) {
+        self.dialog = Some(dialog);
+        self.error = None;
+        self.focus(focus);
+    }
+
+    fn choose_folder(&mut self, kind: Folder) {
+        self.path.clear();
+        self.show(Dialog::Folder(kind), "ExternalPath");
+    }
+
+    fn preferences(&mut self) {
+        self.underlying = self.dialog.take();
+        self.retry_setting = None;
+        self.show(Dialog::Settings, "ExternalAdapter_0");
+    }
+
+    fn apply_enabled(&mut self, id: &'static str, enabled: bool) {
+        let had_session = self.active();
+        if let Err(error) = self.registry.set_enabled(id, enabled) {
+            self.retry_setting = Some((id, enabled));
+            self.show(Dialog::Settings, "ExternalSettingsRetry");
+            self.error = Some(error);
+            return;
+        }
+        self.retry_setting = None;
+        if !enabled {
+            self.pending = None;
+            self.blocked = None;
+            self.underlying = None;
+            if had_session && !self.active() { self.clear_view(); }
+        }
+        self.show(Dialog::Settings, "ExternalAdapter_0");
+    }
+
+    fn start_open(&mut self, root: PathBuf) {
+        self.registry.start_open(root.clone());
+        self.pending = Some(root);
+        self.blocked = None;
+        self.show(Dialog::Pending, "ExternalCancel");
+    }
+
+    fn clear_view(&mut self) {
+        self.selected = None;
+        self.selected_scene = None;
+        self.project_open = BTreeSet::from(["assets".into()]);
+        self.hierarchy_closed.clear();
+        self.targeted_field = None;
+        self.left_tab = LeftTab::Project;
+        self.content = Content::Preview;
+        self.references = false;
+        self.pages = Pages::default();
+        self.report_index = None;
+        self.report_filter = "all";
+        self.session_report = None;
+        self.notice = None;
+        self.preview = Preview::default();
+        self.last_asset_click = None;
+    }
+
+    fn close(&mut self) {
+        self.registry.close();
+        self.pending = None;
+        self.blocked = None;
+        self.dialog = None;
+        self.underlying = None;
+        self.effect = None;
+        self.clear_view();
+        self.focus("Menu_File");
+    }
+
+    fn cancel_dialog(&mut self) {
+        match self.dialog.take() {
+            Some(Dialog::Pending | Dialog::Choice { .. }) => { self.registry.cancel(); self.pending = None; }
+            Some(Dialog::Disable { .. }) => {
+                self.show(Dialog::Settings, "ExternalAdapter_0");
+                return;
+            }
+            Some(Dialog::Settings | Dialog::Folder(Folder::Export)) => {
+                self.dialog = self.underlying.take();
+                self.focus(if self.dialog.is_some() { "ExternalCancel" } else { "Menu_File" });
+                self.error = None;
+                return;
+            }
+            Some(Dialog::ProbeReport) => {
+                self.show(Dialog::Rejected, "ExternalProbeReport");
+                return;
+            }
+            _ => {}
+        }
+        self.error = None;
+        self.focus("Menu_File");
+    }
+
+    fn refresh(&mut self) {
+        if !self.registry.busy() {
+            self.notice = None;
+            self.registry.start_refresh(self.selected_scene.clone());
+        }
+    }
+
+    fn poll(&mut self) {
+        if let Some(result) = self.registry.poll() {
+            let settings = matches!(self.dialog, Some(Dialog::Settings | Dialog::Disable { .. }));
+            match result {
+                JobResult::Opened => {
+                    self.pending = None;
+                    if settings { self.underlying = None; } else { self.dialog = None; }
+                    self.clear_view();
+                    self.session_report = self.session().map(Session::report);
+                    if let Some(scene) = self.session().and_then(|session| (session.data.scenes.len() == 1).then(|| &session.data.scenes[0])) {
+                        self.selected_scene = Some(scene.id.clone());
+                        self.render_preview();
+                    }
+                    if !settings { self.focus(if self.session().is_some_and(|session| session.data.assets.entries().is_empty()) { "ExternalProjectTitle" } else { "ExternalAssetRoot" }); }
+                }
+                JobResult::Refreshed => self.sync_refresh(),
+                JobResult::Rejected(probe) => {
+                    if let Some(root) = self.pending.take() {
+                        self.blocked = Some((root, probe));
+                        if settings { self.underlying = Some(Dialog::Rejected); } else { self.show(Dialog::Rejected, "ExternalChooseAgain"); }
+                    } else {
+                        self.notice = Some(probe.issues.first().map_or_else(|| probe.status.into(), describe_issue));
+                    }
+                }
+                JobResult::Choose { root, matches } => {
+                    let choice = Dialog::Choice { root, matches, selected: None };
+                    if settings { self.underlying = Some(choice); } else { self.show(choice, "ExternalCancel"); }
+                }
+            }
+        }
+        if let Some(receiver) = &self.preview.receiver {
+            match receiver.try_recv() {
+                Ok(frame) => {
+                    self.preview.frame = Some(frame);
+                    self.preview.serial = self.preview.serial.wrapping_add(1);
+                    self.preview.receiver = None;
+                }
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    self.preview.receiver = None;
+                    self.preview.frame = Some(Frame::unavailable("Preview worker stopped."));
+                }
+                Err(mpsc::TryRecvError::Empty) => {}
+            }
+        }
+    }
+
+    fn sync_refresh(&mut self) {
+        if self.scene().is_none() { self.selected_scene = None; }
+        let keep_selection = match &self.selected {
+            None => true,
+            Some(Selection::Asset(id)) => self.session().is_some_and(|session| session.data.assets.entries().iter().any(|asset| &asset.id == id)),
+            Some(Selection::Node(id)) => self.scene().is_some_and(|scene| scene.nodes.iter().any(|node| &node.id == id && node.stable_id)),
+            Some(Selection::Component(id)) => self.scene().is_some_and(|scene| scene.components.iter().any(|component| &component.id == id && component.stable_id)),
+        };
+        if !keep_selection { self.selected = None; self.targeted_field = None; }
+        self.report_index = None;
+        self.session_report = self.session().map(Session::report);
+        self.notice = None;
+        self.render_preview();
+    }
+
+    fn render_preview(&mut self) {
+        self.preview.receiver = None;
+        self.preview.frame = None;
+        if let Some((scene_id, frame)) = self.registry.take_viewport() && self.selected_scene.as_deref() == Some(scene_id.as_str()) {
+            self.preview.frame = Some(Frame::decoded(frame));
+            self.preview.serial = self.preview.serial.wrapping_add(1);
+            return;
+        }
+        let Some(prepared) = self.scene().and_then(|scene| scene.preview.clone()) else { return; };
+        let (send, receive) = mpsc::channel();
+        match std::thread::Builder::new().name("external-preview".into()).spawn(move || {
+            let frame = prepared.render(320, 240, 1.0).map_or_else(|error| Frame::unavailable(error.to_string()), Frame::decoded);
+            let _ = send.send(frame);
+        }) {
+            Ok(_) => self.preview.receiver = Some(receive),
+            Err(error) => self.preview.frame = Some(Frame::unavailable(error.to_string())),
+        }
+    }
+
+    pub(crate) fn frame(&self) -> Option<(u64, &Arc<image::RgbaImage>)> {
+        Some((self.preview.serial, self.preview.frame.as_ref()?.pixels.as_ref()?))
+    }
+
+    fn is_probe_report(&self) -> bool {
+        matches!(self.dialog, Some(Dialog::ProbeReport)) || matches!(self.dialog, Some(Dialog::Folder(Folder::Export))) && matches!(self.underlying, Some(Dialog::ProbeReport))
+    }
+
+    fn report_issues(&self) -> &[Issue] {
+        if self.is_probe_report() { self.blocked.as_ref().map_or(&[], |(_, probe)| &probe.issues) }
+        else { self.session_report.as_ref().map_or(&[], |report| &report.issues) }
+    }
+
+    fn start_export(&mut self) {
+        self.underlying = self.dialog.take();
+        self.choose_folder(Folder::Export);
+        let suffix = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis();
+        self.path = crate::external_projects::default_export_dir().join(format!("compatibility-report-{suffix}.json")).to_string_lossy().into_owned();
+        self.select_path = true;
+    }
+}
+
+fn describe_issue(issue: &Issue) -> String {
+    let token = issue.raw_token.as_ref().map_or_else(String::new, |value| format!(" · {value}"));
+    format!("{} · {}{}{}", issue.code, issue.path, issue.property_path.as_ref().map_or_else(String::new, |field| format!(" · {field}")), token)
+}
+
+fn focus_file(state: &mut EditorState) {
+    state.external_projects.focus("Menu_File");
+    state.hovered = "Menu_File".into();
+}
+
+pub(crate) fn command(name: &str, state: &mut EditorState, app: &mut App) -> bool {
+    let routed = state.external_projects.routed();
+    if !routed && !matches!(name, OPEN_NATIVE | OPEN_EXTERNAL | PREFERENCES) { return false; }
+    if !routed {
+        state.close_menus();
+        state.release_game_input();
+        state.flush_game_pointer(app);
+    }
+    input::command(name, state, app);
+    true
+}
+
+fn poll_effect(state: &mut EditorState, window: Option<&Window>) -> Option<native::Replacement> {
+    state.external_projects.poll();
+    let effect = state.external_projects.effect.take()?;
+    match effect {
+        Effect::Native(root) => return native::prepare(state, &root, window.is_none()),
+        Effect::Browse(kind) => {
+            if let Some(window) = window {
+                match native::browse(window, kind) {
+                    Ok(Some(path)) => { state.external_projects.path = path.to_string_lossy().into_owned(); }
+                    Ok(None) => {}
+                    Err(error) => state.external_projects.error = Some(error),
+                }
+            }
+        }
+        Effect::Copy(value) => {
+            if let Some(window) = window { me_platform::clipboard::write(window, &value); }
+        }
+        Effect::Paste => {
+            if let Some(value) = window.and_then(me_platform::clipboard::read) { text(state, &value); }
+        }
+    }
+    None
+}
+
+pub(crate) fn poll_window(runner: &mut crate::NativeEditorRunner) {
+    let Some(mut next) = poll_effect(&mut runner.editor_state, runner.window.as_deref()) else { return; };
+    next.state.gpu_label = runner.editor_state.gpu_label.clone();
+    if let (Some(gpu), Some(config)) = (&runner.gpu, &runner.config) {
+        let mut compositor = crate::compositor::EditorCompositor::new(Arc::clone(gpu), config.format);
+        if let Some(path) = next.scene && let Err(error) = next.state.try_load_mscene_path_into_viewport(&path, &mut next.app, Some(&mut compositor.scene_renderer)) {
+            native::reject_open(&mut runner.editor_state, &next.state.project_root, error);
+            return;
+        }
+        next.state.apply_camera_to_world(&mut next.app);
+        next.state.mesh_registry_snapshot = compositor.scene_renderer.all_meshes().to_vec();
+        runner.compositor = Some(compositor);
+    }
+    runner.editor_state.external_projects.close();
+    if let (Some(window), Some(gpu)) = (&runner.window, &runner.gpu) {
+        next.app.world.insert_resource(crate::game_input::GameViewportMetrics {
+            texture_limit: gpu.device.limits().max_texture_dimension_2d, dpi_scale: window.scale_factor() as f32,
+        });
+        next.state.game_window_focus(&mut next.app, window.has_focus());
+    }
+    runner.editor_state = next.state;
+    runner.app = next.app;
+    runner.startup_reporter = next.reporter;
+    runner.last_tree = None;
+    runner.controls = crate::controls::EditorInputController::default();
+}
+
+pub(crate) fn render_window(runner: &mut crate::NativeEditorRunner) -> bool {
+    if !runner.editor_state.external_projects.active() {
+        if let Some(compositor) = &mut runner.compositor { compositor.set_external_frame(None); }
+        return false;
+    }
+    if let (Some(window), Some(gpu), Some(surface), Some(config), Some(compositor)) =
+        (&runner.window, &runner.gpu, &runner.surface, &runner.config, &mut runner.compositor)
+    {
+        let size = window.inner_size();
+        if size.width != 0 && size.height != 0 && !window.is_minimized().unwrap_or(false)
+            && let Some(tree) = workspace(&mut runner.app, &runner.editor_state, config.width as f32, config.height as f32)
+        {
+            let paint = compositor.collect_ui_paint(&tree);
+            compositor.set_external_frame(runner.editor_state.external_projects.frame().map(|(_, pixels)| pixels));
+            if let crate::wgpu::CurrentSurfaceTexture::Success(frame) | crate::wgpu::CurrentSurfaceTexture::Suboptimal(frame) = surface.get_current_texture() {
+                let target = frame.texture.create_view(&Default::default());
+                compositor.render_frame(&[], Default::default(), false, &paint, &target, [config.width, config.height]);
+                gpu.queue.present(frame);
+            }
+            runner.last_tree = Some(tree);
+            window.request_redraw();
+        }
+    }
+    runner.last_frame_instant = std::time::Instant::now();
+    runner.sync_game_text_window();
+    true
+}
+
+fn native_preflight(path: &Path, state: &mut EditorState) {
+    let project = me_project::Project::open(path).and_then(|project| {
+        project.scene(None, me_project::Role::Editor, false)?;
+        Ok(project)
+    });
+    match project {
+        Ok(project) if me_project::same_directory(&project.root, &state.project_root) => {
+            state.external_projects.close();
+            focus_file(state);
+        }
+        Ok(project) if state.scene_dirty => state.external_projects.show(Dialog::NativeConfirm { root: project.root }, "ExternalCancel"),
+        Ok(project) => state.external_projects.effect = Some(Effect::Native(project.root)),
+        Err(error) => state.external_projects.error = Some(format!("Could not open MEgine project · {error}. Use Open External Project for a Creator project.")),
+    }
+}

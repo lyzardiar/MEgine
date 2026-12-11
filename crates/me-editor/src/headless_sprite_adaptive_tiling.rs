@@ -58,7 +58,7 @@ fn verify(output: &Path) -> Result {
     check("SAT-U04", author::drag(&mut editor, output));
     check("SAT-U05", game::thresholds_and_atlas(&mut editor, output));
     check("SAT-U06", game::diagnostics(&mut editor, output));
-    check("SAT-U07", author::archives(&mut editor));
+    check("SAT-U07", author::archives(&mut editor, output));
     let failed = checks.iter().filter(|check| check["passed"] == false).count();
     let passed = checks.len() - failed;
     fs::write(output.join("summary.json"), serde_json::to_vec_pretty(&json!({"adapter": adapter, "passed": passed, "failed": failed, "checks": checks}))?)?;

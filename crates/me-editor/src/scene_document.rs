@@ -79,6 +79,7 @@ impl EditorState {
             crate::inspector_components::physics_3d::cancel_field(self);
             self.physics_3d_ui.keyboard_target = None;
             crate::physics_2d::cancel_draft(self);
+            crate::physics_2d::cancel_buoyancy_draft(self);
             self.physics_ui.clear_composite_error();
             self.physics_ui.keyboard_target = None;
             if self.focused_input == crate::state::FocusedInput::InspectorCanvas {
@@ -117,6 +118,7 @@ impl EditorState {
         }
         self.locked_entity = self.locked_entity.and_then(|e| ids.get(&e.to_bits()).copied());
         self.particle_inspector.prefab.remap(ids);
+        self.tools.sprite_shape.remap(ids);
         self.camera_follow.pinned = self.camera_follow.pinned.and_then(|e| ids.get(&e.to_bits()).copied());
     }
 
@@ -198,6 +200,7 @@ impl EditorState {
     pub(crate) fn warn_scene_replacement(&mut self, app: &mut App) {
         crate::prefab_input::finish(app, self, false);
         crate::color_picker::cancel_linked_color_drag(app, self);
+        crate::controls::scene_2d_gizmo_input::cancel_sprite_shape(self, app);
         crate::physics_2d::joints_gizmo::finish(self, app, false);
         self.close_frame_debugger(Some("Scene changed"));
         if self.scene_dirty {
@@ -206,9 +209,11 @@ impl EditorState {
     }
 
     pub(crate) fn reset_scene_editor_state(&mut self, app: &mut App) {
+        crate::controls::scene_2d_gizmo_input::cancel_sprite_shape(self, app);
         crate::inspector_camera_follow_2d::polygon::discard(self, true);
         app.world.insert_resource(crate::game_input::GameCameraFrame::default());
         crate::inspector_ik2d::reset_console(&mut app.world);
+        self.canvas_controls.sprite_shape = Default::default();
         crate::inspector_panel::line_renderer_2d::reset(self);
         self.skin2d.brush.exit();
         crate::nav_actions::finish_field(self, app, false);
@@ -245,6 +250,7 @@ impl EditorState {
         crate::lighting_2d_input::reset_document(self);
         self.camera_follow = Default::default();
         self.camera_follow_gizmo = Default::default();
+        self.tools.sprite_shape = Default::default();
         self.scene_is_iso = false;
         self.rect_tool = false;
         self.canvas_controls = Default::default();
@@ -311,6 +317,7 @@ impl EditorState {
     }
 
     pub fn save_current_scene(&mut self, app: &mut App) {
+        crate::controls::scene_2d_gizmo_input::cancel_sprite_shape(self, app);
         if crate::inspector_ik2d::cancel(self, app) | crate::scene_ik2d_overlay::finish(self, app, false) { return; }
         if self.is_playing {
             self.log("WARN", "Cannot save scene during Play Mode; exit Play Mode first");
@@ -326,6 +333,7 @@ impl EditorState {
             .map_or(stem, |(_, title)| title.as_str());
         crate::physics_2d::refresh_auto_anchors(&mut app.world);
         let mut snapshot = capture_scene_document(&mut app.world, title);
+        let limit_save_point = crate::inspector_particle_2d::limit_save_point(self, &snapshot);
         canonicalize_sprite_references(&self.project_root, &mut snapshot);
         let _ = me_scene::sprite_shape_references::normalize_sprite_shape_references_for_save(&self.project_root, &mut snapshot.entities);
         crate::state::audio::production::canonicalize_paths(app, &self.project_root, &mut snapshot);
@@ -341,6 +349,7 @@ impl EditorState {
                 self.opened_scene_title = (!is_binary_scene(&path)).then(|| (path.clone(), snapshot.name));
                 self.active_scene_path = Some(path);
                 self.scene_dirty = false;
+                crate::inspector_particle_2d::set_limit_save_point(self, limit_save_point);
                 self.refresh_assets();
                 self.log("INFO", format!("Saved scene -> {relative}"));
                 if self.camera_follow.polygon.is_some() { self.log("INFO", "Saved applied bounds only"); }

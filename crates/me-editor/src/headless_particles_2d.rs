@@ -22,11 +22,26 @@ use winit::{event::{ElementState, MouseButton}, keyboard::KeyCode};
 mod inspector_capture;
 mod lighting_matrix;
 mod noise;
+mod limit_velocity;
 mod narrow;
 mod prewarm;
 #[path = "headless_particles_2d_collision.rs"]
 mod collision;
 mod subemitters;
+
+pub(crate) const PT2_DT: f64 = 1.0 / 60.0;
+
+pub(crate) fn pt2_fixture() -> ParticleSystem2D {
+    use me_vfx::{ParticleBurst, ParticleColorKey, ParticleSeed, ParticleTrails2D};
+    ParticleSystem2D {
+        seed: ParticleSeed::Fixed(7), duration: 16.0 * PT2_DT, looping: false, rate_per_second: 0.0,
+        bursts: vec![ParticleBurst { time_seconds: 0.0, count: 1 }], direction_degrees: [0.0; 2],
+        start_speed: [60.0; 2], lifetime: [8.0 * PT2_DT; 2], start_size: [0.25; 2], start_color: [1.0; 4],
+        trails: Some(ParticleTrails2D { max_points_per_particle: 3, min_vertex_distance: 0.0, width: 0.5,
+            color_gradient: vec![ParticleColorKey { t: 0.0, value: [0.0, 0.0, 1.0, 0.0] }, ParticleColorKey { t: 1.0, value: [0.0, 0.0, 1.0, 0.5] }] }),
+        ..Default::default()
+    }
+}
 
 type Result<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
 type Sample = ([u32; 2], [u8; 4]);
@@ -99,15 +114,19 @@ fn run_if_requested(args: &[String]) -> Option<Result> {
     if let Some(index) = args.iter().position(|arg| arg == "--verify-particles-2d-subemitters") {
         return Some(subemitters::run_requested(args, index));
     }
-    let index = args.iter().position(|arg| matches!(arg.as_str(), "--verify-particles-2d" | "--verify-particle-lighting-2d" | "--verify-particles-2d-collision" | "--verify-particles-2d-noise" | "--verify-particles-2d-narrow" | "--verify-particles-2d-prewarm" | "--verify-particles-2d-ring-buffer"))?;
+    let index = args.iter().position(|arg| matches!(arg.as_str(), "--verify-particles-2d" | "--verify-particle-lighting-2d" | "--verify-particles-2d-collision" | "--verify-particles-2d-noise" | "--verify-particles-2d-narrow" | "--verify-particles-2d-prewarm" | "--verify-particles-2d-ring-buffer" | "--verify-particles-2d-limit-velocity"))?;
     let flag = &args[index];
     Some((|| {
         require(args.iter().any(|arg| arg == "--nographics"), format!("{flag} requires --nographics"))?;
         let output = args.get(index + 1).filter(|arg| !arg.is_empty() && !arg.starts_with("--")).ok_or_else(|| format!("expected {flag} <output directory>"))?.clone();
+        let pt2_only = args.iter().any(|arg| arg == "--pt2");
+        if pt2_only { require(matches!(flag.as_str(), "--verify-particles-2d" | "--verify-particles-2d-narrow"), "--pt2 requires a particle 2D or narrow verification entry")?; }
         let verify = match flag.as_str() {
+            _ if pt2_only => narrow::run_pt2,
             "--verify-particle-lighting-2d" => lighting_matrix::run,
             "--verify-particles-2d-collision" => collision::run,
             "--verify-particles-2d-noise" => noise::run,
+            "--verify-particles-2d-limit-velocity" => limit_velocity::run,
             "--verify-particles-2d-narrow" => narrow::run,
             "--verify-particles-2d-prewarm" => prewarm::run,
             "--verify-particles-2d-ring-buffer" => narrow::ring_buffer::run,
@@ -137,6 +156,7 @@ fn evidence_dir(output: &Path) -> Result<PathBuf> {
 
 fn verify(output: &Path) -> Result {
     let root = std::env::current_dir()?;
+    let pt2_output = output.join("pt2");
     let output = evidence_dir(output)?;
     let project = output.join("project");
     fs::create_dir(&project)?;
@@ -154,6 +174,7 @@ fn verify(output: &Path) -> Result {
         println!("Particle 2D Editor {name}: {}", error.as_deref().unwrap_or("passed"));
         cases.push(json!({ "name": name, "passed": error.is_none(), "error": error }));
     };
+    run("PT2 Scene and Inspector replay", narrow::run_pt2(&pt2_output));
     run("Main save/reopen, Scene preview, Game Play/Pause/Step/Stop", editor.main_scene());
     run("Seed8 F1 and F5", editor.variant("Seed8", &[1, 5]));
     run("Blend ordered Alpha/Additive", editor.variant("Blend", &[1]));

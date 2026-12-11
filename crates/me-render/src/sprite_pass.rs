@@ -284,7 +284,7 @@ pub(crate) fn append_extracted_sprites(sprites: &[ExtractedSprite], textures: &H
         let normal = lighting.as_ref().filter(|_| receives_light && sprite.normal_scale > 0.0)
             .and_then(|lighting| sprite.texture(lighting.normals)).filter(|normal| texture.is_some_and(|albedo| albedo.size() == normal.size()));
         let start = quads.len();
-        let bounds = append_sprite_quads(sprite, texture, quads, pixel_grid, normal);
+        let bounds = append_sprite_quads(sprite, texture, quads, pixel_grid, normal, capture_sources);
         if receives_light && quads.len() > start && let Some(lighting) = &mut lighting
             && bounds.is_some_and(|(origin, axes)| quad_visible(lighting.view_proj, origin, axes))
         {
@@ -377,7 +377,7 @@ pub(crate) fn sprite_axes(model: Mat4, mut origin: Vec3, texture: Option<SpriteT
     (origin, x_axis, down_axis)
 }
 
-fn append_sprite_quads(sprite: &ExtractedSprite, texture: Option<SpriteTexture>, quads: &mut Vec<OrderedQuad>, pixel_grid: Option<PixelGrid2D>, normal: Option<SpriteTexture>) -> Option<(Vec3, [Vec3; 2])> {
+fn append_sprite_quads(sprite: &ExtractedSprite, texture: Option<SpriteTexture>, quads: &mut Vec<OrderedQuad>, pixel_grid: Option<PixelGrid2D>, normal: Option<SpriteTexture>, capture_sources: bool) -> Option<(Vec3, [Vec3; 2])> {
     let warn = |issue| warn_sprite_geometry(sprite.sprite_guid, &sprite.sprite_path, sprite.sprite_slice_id, issue);
     let mode = effective_draw_mode(sprite.draw_mode);
     if invalid_sprite_size(mode, sprite.size) {
@@ -420,9 +420,10 @@ fn append_sprite_quads(sprite: &ExtractedSprite, texture: Option<SpriteTexture>,
     for region in geometry.quads {
         let [x0, y0, x1, y1] = region.target;
         let top_left = origin + x_axis * x0 + down_axis * y0;
-        let uv = texture.uv_for_source(region.source);
-        let uv_clamp = texture.uv_clamp(region.sample);
-        tracing::trace!(target: "me_render::sprite_geometry", entity = ?sprite.entity, target_rect = ?region.target, source_rect = ?region.source, ?uv, ?uv_clamp, "Submit world sprite region");
+        if capture_sources {
+            tracing::trace!(target: "me_render::sprite_geometry", entity = ?sprite.entity, target_rect = ?region.target, source_rect = ?region.source,
+                uv = ?texture.uv_for_source(region.source), uv_clamp = ?texture.uv_clamp(region.sample), "Capture world sprite region");
+        }
         quads.push(make_quad(top_left.to_array(), edge_vectors(x1 - x0, y1 - y0), region.source, region.sample));
     }
     bounds

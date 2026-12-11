@@ -353,6 +353,12 @@ impl ParticlePreview {
         Some((sim.stats(scene::EMITTER)?.collision, sim.step_collision_queries_used(), sim.max_collision_queries_per_step()))
     }
 
+    pub(crate) fn trail_stats(&self) -> Option<me_vfx::ParticleTrailStats2D> {
+        if self.suspended { return None; }
+        let stats = self.completed.as_ref()?.simulation.two_d()?.trail_stats();
+        stats.has_enabled_emitters.then_some(stats)
+    }
+
     fn stop_clock(&mut self) {
         self.last_tick = None;
         self.accumulator = 0.0;
@@ -436,6 +442,10 @@ impl ParticlePreview {
             }
             if self.accumulator >= fixed_dt { self.accumulator %= fixed_dt; }
         }
+    }
+
+    pub(crate) fn completed_config_2d(&self) -> Option<&ParticleSystem2D> {
+        Some(self.completed.as_ref()?.simulation.two_d()?.emitter(scene::EMITTER)?.config)
     }
 
     pub(crate) fn prewarm_steps(&self) -> Option<u64> {

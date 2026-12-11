@@ -34,6 +34,7 @@ fn report_line(frame: u64, name: &str, emitter: &ParticleEmitterDrawStats2D, ind
         if remaining != 0 { write!(line, ",+{remaining}").unwrap(); }
         line.push(']');
     }
+    if emitter.trail_segments != 0 { write!(line, " trail_segments={}", emitter.trail_segments).unwrap(); }
     line
 }
 
@@ -54,7 +55,7 @@ mod tests {
     #[test]
     fn particle_flipbook_report_keeps_the_legacy_line_and_caps_the_slot_suffix() {
         let mut emitter = ParticleEmitterDrawStats2D { entity: Entity::PLACEHOLDER, frame: 0, seed: Some(7),
-            stats: Default::default(), alive_ordinals: None, quads: 0 };
+            stats: Default::default(), alive_ordinals: None, quads: 0, trail_segments: 0 };
         let legacy = "Particle2D frame=0 emitter=Test seed=7 requested=0 spawned=0 expired=0 dropped_capacity=0 alive=0 quads=0 first_ordinal=none last_ordinal=none";
         assert_eq!(report_line(0, "Test", &emitter, None), legacy);
         assert_eq!(report_line(0, "Test", &emitter, Some(&[])), format!("{legacy} frame_indices=[]"));
@@ -65,5 +66,7 @@ mod tests {
         assert!(suffix.starts_with("[0,1,2,3,0,1,2,3,"));
         assert!(suffix.ends_with(",+2]"));
         assert_eq!(suffix.matches(',').count(), 64);
+        emitter.trail_segments = 5;
+        assert!(report_line(4, "Test", &emitter, Some(&indices)).ends_with(",+2] trail_segments=5"));
     }
 }

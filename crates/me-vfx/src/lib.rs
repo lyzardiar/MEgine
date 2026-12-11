@@ -7,6 +7,7 @@ pub use collision::{DEFAULT_MAX_COLLISION_QUERIES_PER_STEP_2D, NoopParticleColli
 pub mod flipbook;
 mod sampling;
 mod emission;
+mod limit_velocity;
 mod noise;
 mod simulation;
 mod runtime;
@@ -18,6 +19,7 @@ mod runtime_3d;
 
 pub use simulation::*;
 pub use script_emit::{MAX_PARTICLE_SCRIPT_EMIT_REQUESTS_2D, ParticleBirthSource2D, ParticleScriptEmitResult2D, ParticleScriptEmitTarget2D, ParticleStepBirth2D, ParticleStepEmitter2D, begin_particle_script_emit_session_2d, check_particle_script_emit_2d, commit_particle_script_emit_2d, invalidate_particle_script_emit_target_2d};
+pub use limit_velocity::ParticleLimitVelocity2D;
 pub use noise::ParticleNoise2D;
 pub use sub_emitters::*;
 pub use runtime::{ParticlePause2D, ParticlePlugin2D, ParticleRuntime2D, ParticleState2D, get_particle_state_2d, initialize_particle_simulation_2d, particle_fixed_update_2d, reset_particle_simulation_2d};
@@ -30,7 +32,7 @@ pub use runtime_3d::sync_particle_simulation_3d;
 
 pub use config::{
     ParticleBlendMode, ParticleBurst, ParticleColorKey, ParticleLightMode2D, ParticleRingBuffer2D, ParticleSeed, ParticleShape,
-    ParticleSimulationSpace, ParticleSizeKey, ParticleSortMode, ParticleSystem2D,
+    ParticleSimulationSpace, ParticleSizeKey, ParticleSortMode, ParticleSystem2D, ParticleTrails2D,
     ParticleValidationError, ParticleValidationReason, SerializedParticleSystem2D,
     sample_color_gradient, sample_size_curve,
 };

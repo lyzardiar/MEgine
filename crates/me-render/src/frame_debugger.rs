@@ -679,12 +679,18 @@ impl SceneRenderer {
         inputs.encode(self, overlay, CaptureRun::Capture { report: &mut report, timing: &mut timing, graphs: &mut graphs, pixel_history: Some(&mut pixel_history) });
         pixel_history.seal();
         if report.events.is_empty() { return Err(FrameDebugError::EmptyCapture); }
-        if !inputs.scene.trails_2d.is_empty() || !inputs.scene.lines_2d.is_empty() || !inputs.scene.sorting_groups_2d.is_empty() {
+        if !inputs.scene.trails_2d.is_empty() || !inputs.scene.lines_2d.is_empty() || !inputs.scene.sorting_groups_2d.is_empty() || inputs.scene.particle_draws_2d.trail_segments() != 0 {
             use crate::{World2dDrawKind, World2dOrder};
             let line_ids: std::collections::HashMap<_, _> = inputs.scene.lines_2d.iter().filter_map(|line| Some((line.order.entity_bits(), line.scene_record_id?))).collect();
-            for span in report.events.iter_mut().filter(|event| event.stage_tag == "world_sprite_batch").flat_map(|event| &mut event.quad_sources) {
+            let particles: std::collections::HashSet<_> = report.particle_2d_order.iter().map(|draw| (draw.event_id, draw.instances)).collect();
+            let world_spans = report.events.iter_mut().filter(|event| event.stage_tag == "world_sprite_batch").flat_map(|event| {
+                let id = event.event_id;
+                event.quad_sources.iter_mut().map(move |span| (id, span))
+            });
+            for (event_id, span) in world_spans {
                 if let Some(key) = span.sprite_sort_key {
-                    let kind = if span.kind == "LineRenderer2D" {
+                    let kind = if particles.contains(&(event_id, span.instances)) { World2dDrawKind::Particle }
+                    else if span.kind == "LineRenderer2D" {
                         span.scene_record_id = line_ids.get(&span.entity_bits).copied();
                         World2dDrawKind::LineRenderer2D
                     } else if span.kind == "Trail" { World2dDrawKind::Trail } else {

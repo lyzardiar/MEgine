@@ -62,6 +62,7 @@ struct VsOut {
 };
 
 const CANVAS_GRADIENT: u32 = 0x400u;
+const WORLD_TRIANGLE: u32 = 0x800u;
 
 fn srgb_to_linear(rgb: vec3<f32>) -> vec3<f32> {
     let c = clamp(rgb, vec3<f32>(0.0), vec3<f32>(1.0));
@@ -142,7 +143,11 @@ fn vs_projected_soft(@builtin(vertex_index) vid: u32, geometry: ProjectedGeometr
 fn projected_output(vid: u32, geometry: ProjectedGeometry, quad: QuadMaterial) -> VsOut {
     let positions = array(geometry.position_0, geometry.position_1, geometry.position_2);
     let corners = array(geometry.corner_0, geometry.corner_1, geometry.corner_2);
-    return quad_output(positions[vid], corners[vid], quad, vec4<f32>(1.0, 0.0, 0.0, 1.0));
+    var position = positions[vid];
+    if ((quad.kind_texture_filter.z & WORLD_TRIANGLE) != 0u) {
+        position = u.view_proj * position;
+    }
+    return quad_output(position, corners[vid], quad, vec4<f32>(1.0, 0.0, 0.0, 1.0));
 }
 
 const NORMAL_NEUTRAL_U8: f32 = 128.0 / 255.0;

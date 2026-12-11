@@ -63,6 +63,8 @@ mod screen_reader;
 mod headless_screen_reader;
 mod gizmo_drag;
 mod headless;
+mod external_projects;
+mod external_project_ui;
 mod headless_canvas;
 mod headless_canvas_event_trigger_authoring;
 mod headless_anim2d_events;
@@ -79,12 +81,14 @@ mod headless_project_save;
 mod headless_lighting_2d;
 mod headless_sprite_normal_2d;
 mod headless_sprite_adaptive_tiling;
+mod headless_sprite_shape_2d;
 mod headless_physics_3d;
 mod headless_polygon_collider_2d;
 mod edge_collider_2d_verification_args;
 mod headless_edge_collider_2d;
 mod headless_composite_collider_2d;
 mod headless_area_force_2d;
+mod headless_buoyancy_effector_2d;
 mod headless_constant_force_2d;
 mod headless_relative_joint_2d;
 mod headless_box_cast_2d;
@@ -146,6 +150,7 @@ mod inspector_lighting_2d;
 mod lighting_2d_actions;
 mod lighting_2d_gizmos;
 mod camera_follow_gizmos;
+pub(crate) use controls::scene_2d_gizmo_input::sprite_shape_gizmo;
 mod headless_camera_follow_2d;
 mod headless_rigidbody_2d_interpolation;
 mod headless_line_renderer_2d;
@@ -564,6 +569,8 @@ impl NativeEditorRunner {
                 self.apply_window_action(event_loop);
             }
             WindowEvent::RedrawRequested => {
+                external_project_ui::poll_window(self);
+                if external_project_ui::render_window(self) { return; }
                 frame_timing = slow_frame::Timing::start(self.last_traced_redraw_end.take());
                 let gamepads = self.gamepads.poll();
                 if self.window.as_ref().is_some_and(|window| {
@@ -723,29 +730,12 @@ fn main() {
         if let Err(error) = result { eprintln!("{error}"); std::process::exit(1); }
         return;
     }
-    if headless::run_early_verifier(&args_os) { return; }
+    if headless::run_early_verifier(&args_os) || external_projects::run_if_requested(&args_os) { return; }
     if args_os.len() == 1 && args_os[0] == "--engine-info" {
         me_project::print_engine_info(me_project::Role::Editor);
         return;
     }
-    if let Some(result) = headless_area_force_2d::run_if_requested(&args_os).map(|result| result.map_err(|error| format!("Area Directional Force 2D verification failed: {error}")))
-        .or_else(|| headless_relative_joint_2d::run_if_requested(&args_os).map(|result| result.map_err(|error| format!("Relative Joint 2D verification failed: {error}"))))
-        .or_else(|| headless_constant_force_2d::run_effectors_if_requested(&args_os)) {
-        if let Err(error) = result { eprintln!("{error}"); std::process::exit(1); }
-        return;
-    }
-    if let Some(result) = me_scene::box_cast_2d_probe::run_if_requested(&args_os, headless_box_cast_2d::run) {
-        if let Err(error) = result { eprintln!("Box Cast 2D verification failed: {error}"); std::process::exit(1); }
-        return;
-    }
-    if let Some(result) = headless_physics_queries_2d::run_if_requested(&args_os) {
-        if let Err(error) = result { eprintln!("{error}"); std::process::exit(1); }
-        return;
-    }
-    if let Some(result) = headless_physics_read_2d::run_if_requested(&args_os) {
-        if let Err(error) = result { eprintln!("{error}"); std::process::exit(1); }
-        return;
-    }
+    if headless::run_physics_verifier(&args_os) { return; }
     let args: Vec<_> = args_os.iter().map(|arg| arg.to_string_lossy().into_owned()).collect();
     if headless_canvas::pixel_snap::run_if_requested(&args_os) { return; }
     if let Some(result) = headless_canvas_alpha_hit::run_if_requested(&args_os) {
@@ -824,9 +814,11 @@ fn main() {
         }
         return;
     }
-    if let Some(result) = headless_lighting_2d::run_if_requested(&args).or_else(|| headless_sprite_normal_2d::run_if_requested(&args)) {
+    if let Some(result) = headless_lighting_2d::run_if_requested(&args)
+        .or_else(|| headless_sprite_normal_2d::run_if_requested(&args))
+        .or_else(|| headless_sprite_shape_2d::run_if_requested(&args)) {
         if let Err(error) = result {
-            eprintln!("2D lighting verification failed: {error}");
+            eprintln!("2D Editor verification failed: {error}");
             std::process::exit(1);
         }
         return;
@@ -934,22 +926,7 @@ fn run_editor(args: &[std::ffi::OsString]) -> me_project::Result<()> {
     let project_startup::Startup { project, scene: startup_scene, mut reporter, nographics, dap_port, screen_reader } = project_startup::Startup::parse(args)?;
     let mut state = project.map_or_else(EditorState::default, |project| EditorState::for_project(project.root, project.assets));
     script_debug_ui::open_startup(&mut state, dap_port);
-    if nographics {
-        let mut app = build_editor_app(true);
-        if let Err(error) = state.mixer.sync(&mut app) { state.log("WARN", error); }
-        if let Some(path) = startup_scene && let Err(err) = state.open_scene_document(&path, &mut app) {
-            let err = me_project::ProjectError::at("SceneCorruptOrUnsupported", &path, err);
-            if let Err(report_error) = reporter.failed(&err) { eprintln!("{report_error}"); }
-            return Err(err);
-        }
-        app.tick_edit_only();
-        if let Some(options) = screen_reader && let Err(error) = headless_screen_reader::run(&mut app, &mut state, &options) {
-            let error = me_project::ProjectError::at("CaptureFailed", &options.report, error);
-            if let Err(report_error) = reporter.failed(&error) { eprintln!("{report_error}"); }
-            return Err(error);
-        }
-        return reporter.ready();
-    }
+    if nographics { return project_startup::run_headless(state, startup_scene, reporter, screen_reader); }
     let event_loop = me_platform::input::build_touch_event_loop::<EditorUserEvent>().map_err(|err| {
         let err = me_project::ProjectError::new("GraphicsInitFailed", err.to_string());
         if let Err(report_error) = reporter.failed(&err) { eprintln!("{report_error}"); }
