@@ -10,6 +10,7 @@ pub(super) struct Spacing { pub(super) pad_y: f32, pub(super) gap: f32, pub(supe
 impl Spacing {
     const STANDARD: Self = Self { pad_y: MARGIN, gap: 3.0, line: LINE };
     const COMPACT: Self = Self { pad_y: 4.0, gap: 0.0, line: 15.0 };
+    const COMPACT_2D_WARNING: Self = Self { line: 14.0, ..Self::COMPACT };
 
     fn height(self, rows: usize, lines: usize) -> f32 {
         2.0 * self.pad_y + rows as f32 * ROW + lines as f32 * self.line + (rows + lines - 1) as f32 * self.gap
@@ -149,9 +150,11 @@ impl Layout {
         let standard_height = Spacing::STANDARD.height(rows, lines);
         let docked = density == Density::Docked || standard_height + 2.0 * MARGIN + 64.0 > available_height;
         // The Scene keeps at least one pixel of canvas above its docked preview.
-        let spacing = if docked && standard_height + 1.0 > available_height { Spacing::COMPACT } else { Spacing::STANDARD };
+        let spacing = if !docked || standard_height + 1.0 <= available_height { Spacing::STANDARD }
+            else if !three_d && !diagnostics.is_empty() && Spacing::COMPACT.height(rows, lines) + 1.0 > available_height { Spacing::COMPACT_2D_WARNING }
+            else { Spacing::COMPACT };
         let content_height = spacing.height(rows, lines);
-        let height = if (three_d || trail_stats.is_some()) && docked { content_height.min((available_height - 1.0).max(1.0)) } else { content_height };
+        let height = if docked { content_height.min((available_height - 1.0).max(1.0)) } else { content_height };
         Some(Self { density, width, height, content_height, docked, spacing, status, diagnostics, counts, details, frames, frame_color, locators })
     }
 

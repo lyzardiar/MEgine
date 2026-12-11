@@ -260,6 +260,8 @@ impl ParticlePreview {
 
     pub(crate) fn frame(&self) -> u64 { self.completed.as_ref().map_or(0, |frame| frame.frame) }
 
+    pub(crate) fn generation(&self) -> u64 { self.generation }
+
     fn enabled(&self) -> bool { !self.suspended && self.target.as_ref().is_some_and(|target| target.error.is_none()) }
 
     fn axis_frame(&self) -> u32 { self.frame().min(u64::from(self.axis_end)) as u32 }
