@@ -93,7 +93,7 @@ pub(crate) fn finalize_strokes(tree: &mut UiTree) {
     // Keep projected strokes at subpixel precision after Taffy rounds the dock layout.
     let strokes: Vec<_> = tree.iter().filter_map(|(id, node)| {
         let polygon = node.name.starts_with("scene_view::polygon_") && node.name != "scene_view::polygon_label";
-        if !polygon && !matches!(node.name.as_str(), STROKE | "scene_view::nav_stroke" | "scene_view::cam_follow_stroke" | "scene_view::aspect_parent_stroke" | crate::scene_sprite_mask_overlay::STROKE | crate::scene_ik2d_overlay::STROKE) && !node.name.starts_with("scene_view::skin_") && !node.name.starts_with("scene_view::fill_guide::") && !node.name.starts_with("scene_view::cge::") && !node.name.starts_with("scene_view::im_")
+        if !polygon && !matches!(node.name.as_str(), STROKE | "scene_view::nav_stroke" | "scene_view::aspect_parent_stroke" | crate::scene_sprite_mask_overlay::STROKE | crate::scene_ik2d_overlay::STROKE) && !node.name.starts_with(crate::camera_follow_gizmos::STROKE) && !node.name.starts_with("scene_view::skin_") && !node.name.starts_with("scene_view::fill_guide::") && !node.name.starts_with("scene_view::cge::") && !node.name.starts_with("scene_view::im_")
             && !node.name.starts_with(crate::composite_scene::STROKE_PREFIX) && !node.name.starts_with(crate::canvas_clip_gizmos::STROKE_PREFIX)
             && !node.name.starts_with(crate::sprite_shape_gizmo::STROKE_PREFIX) { return None; }
         let bounds = tree.get(node.parent?)?.computed_rect;
