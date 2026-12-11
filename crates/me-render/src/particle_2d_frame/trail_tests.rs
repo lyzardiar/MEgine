@@ -109,6 +109,7 @@ fn particle_ribbon_pt2_07_offscreen_world_and_preview() {
         let actual = report.particle_2d_order.iter().map(|row| {
             let event = report.events.iter().find(|event| event.event_id == row.event_id).unwrap();
             let source = event.quad_sources.iter().find(|source| source.instances == row.instances).unwrap();
+            assert_eq!(source.world_sort_path.last().unwrap().kind, crate::World2dStepKind::Particle);
             (row.ordinal, source.kind.as_str())
         }).collect::<Vec<_>>();
         let expected_order = std::iter::repeat_n((first_ordinal, "Trail"), first).chain([(first_ordinal, "Solid")])
