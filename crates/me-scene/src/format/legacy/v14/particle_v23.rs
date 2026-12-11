@@ -152,7 +152,7 @@ impl<C> ParticleV23<C> {
                 ParticleLightModeV23::Lit => ParticleLightMode2D::Lit,
             },
             flipbook: old.flipbook.into(), collision: collision(old.collision),
-            prewarm: false, trigger_only: false, sub_emitters: Default::default(), noise: Default::default(), ring_buffer: Default::default(),
+            prewarm: false, limit_velocity: Default::default(), trigger_only: false, sub_emitters: Default::default(), noise: Default::default(), ring_buffer: Default::default(),
         }
     }
 }

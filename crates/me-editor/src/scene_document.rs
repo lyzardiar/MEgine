@@ -333,6 +333,7 @@ impl EditorState {
             .map_or(stem, |(_, title)| title.as_str());
         crate::physics_2d::refresh_auto_anchors(&mut app.world);
         let mut snapshot = capture_scene_document(&mut app.world, title);
+        let limit_save_point = crate::inspector_particle_2d::limit_save_point(self, &snapshot);
         canonicalize_sprite_references(&self.project_root, &mut snapshot);
         let _ = me_scene::sprite_shape_references::normalize_sprite_shape_references_for_save(&self.project_root, &mut snapshot.entities);
         crate::state::audio::production::canonicalize_paths(app, &self.project_root, &mut snapshot);
@@ -348,6 +349,7 @@ impl EditorState {
                 self.opened_scene_title = (!is_binary_scene(&path)).then(|| (path.clone(), snapshot.name));
                 self.active_scene_path = Some(path);
                 self.scene_dirty = false;
+                crate::inspector_particle_2d::set_limit_save_point(self, limit_save_point);
                 self.refresh_assets();
                 self.log("INFO", format!("Saved scene -> {relative}"));
                 if self.camera_follow.polygon.is_some() { self.log("INFO", "Saved applied bounds only"); }

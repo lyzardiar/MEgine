@@ -48,6 +48,7 @@ mod physics_2d_mvp_report;
 mod rigidbody_2d_interpolation_report;
 mod composite_collider_replay;
 mod particle_noise_replay;
+mod particle_limit_velocity_replay;
 mod particle_script_emit_replay;
 mod physics_read_2d_replay;
 mod particles_3d_report;
@@ -632,6 +633,9 @@ fn run() -> me_project::Result<()> {
     }
     if let Some(result) = particle_noise_replay::run_if_requested(&args) {
         return result.map_err(|error| ProjectError::new("ParticleNoiseVerificationFailed", error));
+    }
+    if let Some(result) = particle_limit_velocity_replay::run_if_requested(&args) {
+        return result.map_err(|error| ProjectError::new("ParticleLimitVelocityVerificationFailed", error));
     }
     if let Some(result) = polygon_collider_replay::run_if_requested(&args) {
         return result.map_err(|error| ProjectError::new("PolygonColliderVerificationFailed", error));

@@ -153,7 +153,9 @@ mod particle_v72;
 mod v72;
 pub(super) use v72::decode_bin_v72;
 mod v73;
-pub(super) use v73::{decode_bin_v73, decode_bin_v74, decode_bin_v75, decode_bin_v76};
+pub(super) use v73::{decode_bin_v73, decode_bin_v74, decode_bin_v75, decode_bin_v76, decode_bin_v77};
+#[cfg(test)]
+pub(super) use v73::encode_particle_limit_legacy_fixture;
 #[cfg(test)]
 pub(super) use v72::encode_sprite_shape_legacy_fixture;
 mod v68;

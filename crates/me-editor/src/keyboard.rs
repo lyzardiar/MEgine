@@ -290,6 +290,9 @@ impl EditorInputController {
             if matches!(code, Some(KeyCode::KeyZ | KeyCode::KeyY)) && crate::inspector_particle_2d::loop_range_editing(state) {
                 crate::inspector_particle_2d::cancel_ring_input(state);
             }
+            if matches!(code, Some(KeyCode::KeyZ | KeyCode::KeyY)) && crate::inspector_particle_2d::limit_draft_active(state) {
+                crate::inspector_particle_2d::cancel_limit_input(state);
+            }
             self.cancel_bone_drag(state);
             if self.cancel_joint_drag_for_history(code.unwrap(), state, app) { return; }
             if crate::skinning_3d::finish_slider(state, app, None, false) { self.active_drag = None; }
@@ -586,7 +589,7 @@ impl EditorInputController {
                 crate::inspector_panel::script_actions::prepare_play(state, app);
                 if self.modifiers.alt_key() { state.step_play_frame(app); }
                 else if shift { state.toggle_audio_pause(app); }
-                else { self.cancel_ik_inspector(state, app); crate::inspector_particle_2d::cancel_ring_input(state); finish_text_focus(state, app); toggle_play(state, app); }
+                else { self.cancel_ik_inspector(state, app); crate::inspector_particle_2d::prepare_for_play(state); finish_text_focus(state, app); toggle_play(state, app); }
             }
             KeyCode::KeyS if ctrl => {
                 crate::inspector_panel::script_actions::prepare_play(state, app);

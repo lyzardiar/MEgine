@@ -43,12 +43,12 @@ fn frozen_v72_and_legacy_ron_keep_component_absent() {
     let text = prepare_scene_ron_save(Path::new("Upgraded.mscene.ron"), &decoded).unwrap().unwrap();
     assert!(!text.contains("buoyancy_effector_2d"));
     let bin = encode_scene_bin(&decoded).unwrap();
-    assert!(bin.starts_with(b"MSCENE77"));
+    assert!(bin.starts_with(b"MSCENE78"));
     assert_eq!(decode_scene_bin(&bin).unwrap(), decode_scene_ron(&text).unwrap());
 }
 
 #[test]
-fn mscene77_keeps_buoyancy_navigation_camera_and_sprites_on_the_same_entity() {
+fn mscene78_keeps_buoyancy_navigation_camera_sprites_and_particle_limit_on_the_same_entity() {
     let mut scene = source_scene();
     let shape = SerializedSpriteShape2D::default();
     let link = crate::NavMeshLink3D { cost_multiplier: 2.0, ..Default::default() };
@@ -56,20 +56,25 @@ fn mscene77_keeps_buoyancy_navigation_camera_and_sprites_on_the_same_entity() {
         bounds_vertices: vec![[0.0, 0.0], [0.0, 4.0], [4.0, 0.0]], ..Default::default() };
     let sprite = SpriteRenderer { draw_mode: me_base::SpriteDrawMode::Tiled, tile_mode: me_base::SpriteTileMode::Adaptive,
         adaptive_threshold: 0.25, ..Default::default() };
+    let mut particle = SerializedParticleSystem2D::default();
+    particle.limit_velocity.enabled = true;
+    particle.limit_velocity.speed_limit = 4.0;
     scene.entities[0].sprite = Some(sprite.clone());
     scene.entities[0].sprite_shape_2d = Some(shape.clone());
     scene.entities[0].buoyancy_effector_2d = Some(AUTHORED);
     scene.entities[0].navmesh_link_3d = Some(link);
     scene.entities[0].camera_follow_2d = Some(follow.clone());
+    scene.entities[0].particle_system_2d = Some(particle.clone());
     let bytes = encode_scene_bin(&scene).unwrap();
-    assert!(bytes.starts_with(b"MSCENE77"));
+    assert!(bytes.starts_with(b"MSCENE78"));
     let decoded = decode_scene_bin(&bytes).unwrap();
-    assert_eq!(decoded.schema_version, 77);
+    assert_eq!(decoded.schema_version, 78);
     assert_eq!(decoded.entities[0].sprite, Some(sprite));
     assert_eq!(decoded.entities[0].sprite_shape_2d, Some(shape));
     assert_eq!(decoded.entities[0].buoyancy_effector_2d, Some(AUTHORED));
     assert_eq!(decoded.entities[0].navmesh_link_3d, Some(link));
     assert_eq!(decoded.entities[0].camera_follow_2d, Some(follow));
+    assert_eq!(decoded.entities[0].particle_system_2d, Some(particle));
 }
 
 #[test]
