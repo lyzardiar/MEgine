@@ -53,7 +53,7 @@ fn sprite_shape_edge_uv_seam_bevel_and_mirror() {
 
     for mirror in [Vec3::new(-1.0, 1.0, 1.0), Vec3::new(1.0, -1.0, 1.0)] {
         let model = Mat4::from_scale(mirror);
-        assert_eq!(projection::validate_model(model, geometry.area), Ok(()));
+        assert_eq!(validate_sprite_shape_transform(model, Some(geometry.area)), Ok(()));
         let top = geometry.stroke_edges[2].start;
         let world_y = |point: DVec2| model.transform_point3(point.as_vec2().extend(0.0)).y;
         assert!((world_y(top.outer) - world_y(top.inner)) * mirror.y > 0.0);

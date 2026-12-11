@@ -141,6 +141,7 @@ mod inspector_lighting_2d;
 mod lighting_2d_actions;
 mod lighting_2d_gizmos;
 mod camera_follow_gizmos;
+pub(crate) use controls::scene_2d_gizmo_input::sprite_shape_gizmo;
 mod headless_camera_follow_2d;
 mod headless_rigidbody_2d_interpolation;
 mod headless_line_renderer_2d;
