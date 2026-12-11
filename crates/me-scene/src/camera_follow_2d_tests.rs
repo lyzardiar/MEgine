@@ -26,6 +26,47 @@ fn state(app: &App, entity: Entity) -> CameraFollowRuntimeState2D { *app.world.g
 fn local(app: &App, entity: Entity) -> LocalTransform { *app.world.get::<LocalTransform>(entity).unwrap() }
 
 #[test]
+fn camera_follow_polygon_holds_invalid_and_resumes_snap_after_zero_extent() {
+    let mut app = app();
+    let target = spawn_target(&mut app, 17, 4.0);
+    app.world.get_mut::<LocalTransform>(target).unwrap().translation[1] = 2.0;
+    let camera = spawn_camera(&mut app, CameraFollow2D { target: bind(target, 17), bounds_enabled: true,
+        bounds_shape: CameraFollowBoundsShape::ConvexPolygon, bounds_vertices: vec![[0., 0.], [1., 1.]], ..Default::default() });
+    app.world.get_mut::<Camera3D>(camera).unwrap().orthographic_size = 1.0;
+    app.world.get_mut::<LocalTransform>(camera).unwrap().translation = [1., 1., 10.];
+    app.world.resource_mut::<CameraFollowViewport2D>().target_size = [800, 400];
+    apply_script_command(&mut app.world, camera, me_script::ScriptCameraFollowCommand::Snap);
+    begin_play_camera_follow_2d(&mut app.world);
+    assert_eq!(local(&app, camera).translation, [1., 1., 10.]);
+    assert!(state(&app, camera).snap_requested);
+
+    app.world.get_mut::<CameraFollow2D>(camera).unwrap().bounds_vertices = vec![[-6., 0.], [0., -6.], [6., 0.], [0., 6.]];
+    app.world.resource_mut::<CameraFollowViewport2D>().target_size = [0, 400];
+    app.tick_fixed_once();
+    assert_eq!(local(&app, camera).translation, [1., 1., 10.]);
+    assert!(state(&app, camera).snap_requested);
+
+    app.world.resource_mut::<CameraFollowViewport2D>().target_size = [800, 400];
+    app.tick(0.0);
+    assert_eq!(local(&app, camera).translation, [2.5, 0.5, 10.]);
+    assert!(!state(&app, camera).snap_requested);
+    app.world.resource_mut::<CameraFollowViewport2D>().target_size = [1600, 400];
+    app.tick(0.0);
+    assert_eq!(local(&app, camera).translation, [2.5, 0.5, 10.]);
+    app.tick_fixed_once();
+    let [x, y, z] = local(&app, camera).translation;
+    assert!((x - 1.).abs() < 1e-5 && y.abs() < 1e-5 && z == 10.);
+
+    use me_script::ScriptCameraFollowCommand::Bounds;
+    apply_script_command(&mut app.world, camera, Bounds(Some(([-8., -1.], [12., 3.]))));
+    apply_script_command(&mut app.world, camera, Bounds(None));
+    let follow = app.world.get::<CameraFollow2D>(camera).unwrap();
+    assert_eq!(follow.bounds_shape, CameraFollowBoundsShape::Rectangle);
+    assert_eq!((follow.bounds_min, follow.bounds_max), ([-8., -1.], [12., 3.]));
+    assert!(!follow.bounds_enabled && follow.bounds_vertices.len() == 4);
+}
+
+#[test]
 fn camera_follow_same_frame_fixed_physics_post_switch_and_pause() {
     let mut app = app();
     let left = spawn_target(&mut app, 11, 2.0);
@@ -34,7 +75,7 @@ fn camera_follow_same_frame_fixed_physics_post_switch_and_pause() {
         target: bind(left, 11), dead_zone: [2.0, 1.0], damping: [0.1; 2], teleport_distance: 8.0,
         bounds_enabled: true, bounds_min: [-8.0, -4.0], bounds_max: [12.0, 4.0], ..Default::default()
     };
-    let smooth = spawn_camera(&mut app, follow);
+    let smooth = spawn_camera(&mut app, follow.clone());
     let snap = spawn_camera(&mut app, follow);
     app.add_systems(Stage::FixedUpdate, (move |time: Res<Time>, mut local: Query<&mut LocalTransform>| {
         if time.frame_count == 1 { local.get_mut(left).unwrap().translation[0] = 15.0; }
@@ -285,7 +326,7 @@ fn camera_follow_quickjs_commit_rollback_and_same_frame_requests() {
     assert_eq!(local(&app, camera).translation[0], -4.0);
     assert_eq!(app.world.get::<WorldTransform>(camera).unwrap().translation().x, -4.0);
     app.tick_fixed_once();
-    let before = *app.world.get::<CameraFollow2D>(camera).unwrap();
+    let before = app.world.get::<CameraFollow2D>(camera).unwrap().clone();
     assert_eq!(before.target, RuntimeEntityBinding::Unassigned);
     assert!(!before.bounds_enabled && !state(&app, camera).snap_requested);
     let pose = local(&app, camera);

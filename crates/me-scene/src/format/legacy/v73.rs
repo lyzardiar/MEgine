@@ -1,4 +1,5 @@
-//! Frozen MSCENE73 to MSCENE75 layouts from the navigation and particle trail branches.
+//! Frozen MSCENE73 to MSCENE76 layouts from the sprite, particle trail, navigation, and camera branches.
+use super::CameraFollowV72;
 use super::particle_v72::ParticleV72;
 use super::sprite_renderer::{LegacySpriteRenderer, SpriteRendererV74};
 use super::v57::{archived_scene, entity_array_reaches_root};
@@ -6,8 +7,8 @@ use super::v62::decode_scene_layout;
 use crate::format::*;
 
 macro_rules! archive_scene {
-    ($sprite:ty, $particle:ty, [$($before_snapshot:tt)*], $entity:ident, $scene:ident $(, $extra:ident: $ty:ty)*) => {
-        archived_scene!(@with_sprite [$sprite] [Collider2D] [$particle]
+    ($sprite:ty, $particle:ty, $camera:ty, [$($before_snapshot:tt)*], $entity:ident, $scene:ident $(, $extra:ident: $ty:ty)*) => {
+        archived_scene!(@with_camera [$camera] [$sprite] [Collider2D] [$particle]
             [$($before_snapshot)*] $entity, $scene, SerializedUiImage, SerializedAudioListener,
             row, row.camera_target_texture, row.ui_virtual_list, row.ui_drag_source, row.ui_drop_zone, row.line_renderer_2d, row.sprite_ik_2d,
             camera_target_texture: Option<crate::CameraTargetTexture>,
@@ -26,12 +27,16 @@ macro_rules! archive_scene {
     };
 }
 
-archive_scene!(LegacySpriteRenderer, ParticleV72, [sprite_shape_2d: Option<SerializedSpriteShape2D>,], EntityV73, SceneV73);
-archive_scene!(LegacySpriteRenderer, SerializedParticleSystem2D, [], TrailEntityV73, TrailSceneV73);
-archive_scene!(SpriteRendererV74, ParticleV72, [sprite_shape_2d: Option<SerializedSpriteShape2D>,], EntityV74, SceneV74);
-archive_scene!(SpriteRendererV74, ParticleV72, [sprite_shape_2d: Option<SerializedSpriteShape2D>,], NavEntityV75, NavSceneV75,
+archive_scene!(LegacySpriteRenderer, ParticleV72, CameraFollowV72, [sprite_shape_2d: Option<SerializedSpriteShape2D>,], EntityV73, SceneV73);
+archive_scene!(LegacySpriteRenderer, SerializedParticleSystem2D, CameraFollowV72, [], TrailEntityV73, TrailSceneV73);
+archive_scene!(SpriteRendererV74, ParticleV72, CameraFollowV72, [sprite_shape_2d: Option<SerializedSpriteShape2D>,], EntityV74, SceneV74);
+archive_scene!(SpriteRendererV74, ParticleV72, CameraFollowV72, [sprite_shape_2d: Option<SerializedSpriteShape2D>,], NavEntityV75, NavSceneV75,
     navmesh_link_3d: Option<crate::NavMeshLink3D>);
-archive_scene!(SpriteRendererV74, SerializedParticleSystem2D, [sprite_shape_2d: Option<SerializedSpriteShape2D>,], TrailEntityV75, TrailSceneV75);
+archive_scene!(SpriteRendererV74, SerializedParticleSystem2D, CameraFollowV72, [sprite_shape_2d: Option<SerializedSpriteShape2D>,], TrailEntityV75, TrailSceneV75);
+archive_scene!(SpriteRendererV74, ParticleV72, SerializedCameraFollow2D, [sprite_shape_2d: Option<SerializedSpriteShape2D>,], CameraEntityV76, CameraSceneV76,
+    navmesh_link_3d: Option<crate::NavMeshLink3D>);
+archive_scene!(SpriteRendererV74, SerializedParticleSystem2D, CameraFollowV72, [sprite_shape_2d: Option<SerializedSpriteShape2D>,], TrailEntityV76, TrailSceneV76,
+    navmesh_link_3d: Option<crate::NavMeshLink3D>);
 
 pub(in crate::format) fn decode_bin_v73(payload: &[u8]) -> Result<SceneAsset, SceneFormatError> {
     decode_scene_layout!(payload, 73, ArchivedSceneV73, SceneV73, navmesh_surface_3d, nav_agent_3d, ui_event_trigger,
@@ -53,6 +58,42 @@ pub(in crate::format) fn decode_bin_v75(payload: &[u8]) -> Result<SceneAsset, Sc
     decode_scene_layout!(payload, 75, ArchivedTrailSceneV75, TrailSceneV75, navmesh_surface_3d, nav_agent_3d, ui_event_trigger,
         surface_effector_2d, ui_raw_image, constant_force_2d, relative_joint_2d, sprite_shape_2d);
     Err(SceneFormatError::Binary("unrecognized MSCENE75 entity layout".into()))
+}
+
+pub(in crate::format) fn decode_bin_v76(payload: &[u8]) -> Result<SceneAsset, SceneFormatError> {
+    decode_scene_layout!(payload, 76, ArchivedCameraSceneV76, CameraSceneV76, navmesh_surface_3d, nav_agent_3d, ui_event_trigger,
+        surface_effector_2d, ui_raw_image, constant_force_2d, relative_joint_2d, sprite_shape_2d, navmesh_link_3d);
+    decode_scene_layout!(payload, 76, ArchivedTrailSceneV76, TrailSceneV76, navmesh_surface_3d, nav_agent_3d, ui_event_trigger,
+        surface_effector_2d, ui_raw_image, constant_force_2d, relative_joint_2d, sprite_shape_2d, navmesh_link_3d);
+    Err(SceneFormatError::Binary("unrecognized MSCENE76 entity layout".into()))
+}
+
+#[test]
+fn camera_follow_v75_preserves_rectangle_and_navigation_link() {
+    use me_render::CameraFollowBoundsShape;
+
+    let sprite = SpriteRenderer { sprite_path: "Sprites/Panel.png".into(), sprite_slice_id: 9,
+        draw_mode: me_base::SpriteDrawMode::Tiled, tile_mode: me_base::SpriteTileMode::Adaptive, adaptive_threshold: 0.75, ..Default::default() };
+    let link = crate::NavMeshLink3D { start: [1.0, 2.0, 3.0], end: [4.0, 2.0, 3.0], bidirectional: false, cost_multiplier: 2.0, ..Default::default() };
+    let old = NavSceneV75 { schema_version: 75, entities: vec![NavEntityV75 {
+        stable_id: 1, active: true, sprite: Some(sprite.clone().into()), navmesh_link_3d: Some(link),
+        camera_follow_2d: Some(super::CameraFollowV72 {
+            enabled: true, bounds_enabled: true, bounds_min: [-8.0, -1.0], bounds_max: [12.0, 3.0], ..Default::default()
+        }), ..Default::default()
+    }], ..Default::default() };
+    let mut bytes = b"MSCENE75".to_vec();
+    bytes.extend_from_slice(&rkyv::to_bytes::<rkyv::rancor::Error>(&old).unwrap());
+    let scene = decode_scene_bin(&bytes).unwrap();
+    let row = &scene.entities[0];
+    assert_eq!(row.sprite.as_ref(), Some(&sprite));
+    assert_eq!(row.navmesh_link_3d, Some(link));
+    let follow = row.camera_follow_2d.as_ref().unwrap();
+    assert!(follow.bounds_enabled && follow.bounds_vertices.is_empty());
+    assert_eq!(follow.bounds_shape, CameraFollowBoundsShape::Rectangle);
+    assert_eq!((follow.bounds_min, follow.bounds_max), ([-8.0, -1.0], [12.0, 3.0]));
+    let resaved = encode_scene_bin(&scene).unwrap();
+    assert!(resaved.starts_with(binary::SCENE_BIN_MAGIC));
+    assert_eq!(decode_scene_bin(&resaved).unwrap(), scene);
 }
 
 #[test]
@@ -89,7 +130,41 @@ fn merged_archive_migrates_particle_trails_and_navigation_links() {
         scene.entities[0].particle_system_2d = Some(particle.clone());
         scene.entities[1].navmesh_link_3d = Some(link);
         let saved = encode_scene_bin(&scene).unwrap();
-        assert!(saved.starts_with(b"MSCENE76"));
+        assert!(saved.starts_with(binary::SCENE_BIN_MAGIC));
+        assert_eq!(decode_scene_bin(&saved).unwrap(), scene);
+    }
+}
+
+#[test]
+fn merged_archive_migrates_both_v76_layouts_and_saves_combined_data() {
+    let particle = SerializedParticleSystem2D { trails: Some(me_vfx::ParticleTrails2D::default()), ..Default::default() };
+    let camera = SerializedCameraFollow2D { bounds_enabled: true, bounds_shape: me_render::CameraFollowBoundsShape::ConvexPolygon,
+        bounds_vertices: vec![[0.0, 0.0], [4.0, 0.0], [0.0, 4.0]], ..Default::default() };
+    let link = crate::NavMeshLink3D::default();
+    let camera_archive = CameraSceneV76 { schema_version: 76, entities: vec![
+        CameraEntityV76 { stable_id: 1, camera_follow_2d: Some(camera.clone()), ..Default::default() },
+        CameraEntityV76 { stable_id: 2, parent_id: Some(1), navmesh_link_3d: Some(link), ..Default::default() },
+    ], ..Default::default() };
+    let trail_archive = TrailSceneV76 { schema_version: 76, entities: vec![
+        TrailEntityV76 { stable_id: 1, particle_system_2d: Some(particle.clone()), ..Default::default() },
+        TrailEntityV76 { stable_id: 2, parent_id: Some(1), navmesh_link_3d: Some(link), ..Default::default() },
+    ], ..Default::default() };
+    for (payload, expected_camera, expected_particle) in [
+        (rkyv::to_bytes::<rkyv::rancor::Error>(&camera_archive).unwrap(), Some(&camera), None),
+        (rkyv::to_bytes::<rkyv::rancor::Error>(&trail_archive).unwrap(), None, Some(&particle)),
+    ] {
+        let mut archive = rkyv::util::AlignedVec::<16>::new();
+        archive.extend_from_slice(b"MSCENE76");
+        archive.extend_from_slice(&payload);
+        let mut scene = decode_scene_bin(&archive).unwrap();
+        assert_eq!(scene.entities[0].camera_follow_2d.as_ref(), expected_camera);
+        assert_eq!(scene.entities[0].particle_system_2d.as_ref(), expected_particle);
+        assert_eq!(scene.entities[1].parent_id, Some(1));
+        assert_eq!(scene.entities[1].navmesh_link_3d, Some(link));
+        scene.entities[0].camera_follow_2d = Some(camera.clone());
+        scene.entities[0].particle_system_2d = Some(particle.clone());
+        let saved = encode_scene_bin(&scene).unwrap();
+        assert!(saved.starts_with(binary::SCENE_BIN_MAGIC));
         assert_eq!(decode_scene_bin(&saved).unwrap(), scene);
     }
 }
