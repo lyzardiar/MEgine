@@ -91,6 +91,9 @@ impl EditorInputController {
         crate::state::audio::overlay::gizmos::finish(state, app, false);
         crate::state::audio::overlay::gizmos::pointer_left(state);
         state.input_actions.focus_lost();
+        crate::animator_override_layers::cancel_draft(state);
+        crate::animator_override_preview::cancel_draft(state);
+        if crate::animator_override_layers::cancel_drag(state) { self.active_drag = None; }
         state.mixer.finish_drag(true, app, state.is_playing);
         state.mixer.clear_insert_drafts();
         crate::canvas_layout_actions::aspect::cancel_ratio(state);

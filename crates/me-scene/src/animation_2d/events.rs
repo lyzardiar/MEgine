@@ -23,6 +23,7 @@ struct PendingEvent {
     clip: AssetGuid,
     clip_name: String,
     state: Option<String>,
+    layer: AnimationEventLayer2D,
     idx: usize,
     marker: AnimationEventMarker2D,
 }
@@ -33,7 +34,7 @@ impl PendingAnimationEvents2D {
     pub fn includes(&self, entity: Entity) -> bool { self.scene.as_ref().is_none_or(|scene| scene.contains(&entity)) }
 
     pub fn player<'a>(&'a mut self, player: Entity, world: &'a World) -> PlayerSweep<'a> {
-        PlayerSweep { player, world, remaining: MAX_EVENTS_PER_STEP_PER_PLAYER, queue: self }
+        PlayerSweep { player, world, remaining: MAX_EVENTS_PER_STEP_PER_PLAYER, layer: AnimationEventLayer2D::Base, muted: false, queue: self }
     }
 }
 
@@ -41,20 +42,28 @@ pub(super) struct PlayerSweep<'a> {
     player: Entity,
     world: &'a World,
     remaining: usize,
+    layer: AnimationEventLayer2D,
+    muted: bool,
     queue: &'a mut PendingAnimationEvents2D,
 }
 
 impl PlayerSweep<'_> {
+    pub fn set_layer(&mut self, layer: AnimationEventLayer2D, muted: bool) {
+        self.layer = layer;
+        self.muted = muted;
+    }
+
     pub fn head(&mut self, cursor: &mut ClipEventCursor2D, guid: AssetGuid, clip: &AnimationClip2D, state: Option<&str>) {
-        self.append(guid, clip, state, sweep_initial_head_2d(&clip.events, cursor, self.remaining));
+        self.append(guid, clip, state, sweep_initial_head_2d(&clip.events, cursor, if self.muted { 0 } else { self.remaining }));
     }
 
     pub fn interval(&mut self, cursor: &mut ClipEventCursor2D, guid: AssetGuid, clip: &AnimationClip2D, state: Option<&str>,
         timing: ClipTiming2D, end: f64, reentry: bool) {
-        self.append(guid, clip, state, sweep_interval_2d(&clip.events, timing, cursor, end, reentry, self.remaining));
+        self.append(guid, clip, state, sweep_interval_2d(&clip.events, timing, cursor, end, reentry, if self.muted { 0 } else { self.remaining }));
     }
 
     fn append(&mut self, guid: AssetGuid, clip: &AnimationClip2D, state: Option<&str>, swept: ClipEventSweep2D) {
+        if self.muted { return; }
         self.remaining -= swept.event_indices.len();
         if swept.truncated { self.queue.capped.push((self.player, guid)); }
         if swept.event_indices.is_empty() { return; }
@@ -62,7 +71,7 @@ impl PlayerSweep<'_> {
         let player_name = name(self.world, self.player);
         self.queue.markers.extend(swept.event_indices.into_iter().map(|idx| PendingEvent {
             player: self.player, player_id, player_name: player_name.clone(), clip: guid,
-            clip_name: clip.name.clone(), state: state.map(str::to_owned), idx, marker: clip.events[idx].clone(),
+            clip_name: clip.name.clone(), state: state.map(str::to_owned), layer: self.layer, idx, marker: clip.events[idx].clone(),
         }));
     }
 }
@@ -113,6 +122,9 @@ impl EventTrace {
     }
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum AnimationEventLayer2D { Base, Override, Timeline }
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct AnimationEventDelivery2D {
     pub sequence: u64,
@@ -121,6 +133,7 @@ pub struct AnimationEventDelivery2D {
     pub player_id: u64,
     pub target_id: u64,
     pub state: Option<String>,
+    pub layer: AnimationEventLayer2D,
     pub clip: AssetGuid,
     pub marker_index: usize,
     pub committed_script_slots: Vec<u32>,
@@ -192,7 +205,7 @@ fn dispatch_event(world: &mut World, step: u64, event: PendingEvent) {
     trace.summary.dispatched += 1;
     let seq = trace.summary.dispatched;
     trace.delivered.push(AnimationEventDelivery2D { sequence: seq, step, player: event.player, player_id, target_id,
-        state: event.state.clone(), clip: event.clip, marker_index: event.idx, marker: marker.clone(),
+        state: event.state.clone(), layer: event.layer, clip: event.clip, marker_index: event.idx, marker: marker.clone(),
         committed_script_slots: receipt.slots.iter().filter_map(|slot| matches!(slot.outcome, ScriptAnimationEventSlotOutcome::Committed { .. }).then_some(slot.slot_id)).collect() });
     let mut commits = 0;
     let mut rollbacks = 0;

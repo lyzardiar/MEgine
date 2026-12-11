@@ -1,15 +1,17 @@
 //! One player's clocks, event cursor and pose source for the current fixed step.
 
-use super::{AnimatorFixedFrame2D, BlendTreeDiagnostic2D, AnimationFrame2D, AnimationValue2D, AnimationAssets2D, AnimationChannel2D, AnimationPlayer2D, AnimationPose2D, HashMap};
-use crate::animation_2d::{AnimationDriver2D, AnimationWrite2D, events::PlayerSweep};
+use super::{AnimatorFixedFrame2D, AnimatorOverrideFrame2D, BlendTreeDiagnostic2D, AnimationFrame2D, AnimationValue2D, AnimationAssets2D, AnimationChannel2D, AnimationPlayer2D, AnimationPose2D, HashMap};
+use crate::animation_2d::{AnimationDriver2D, AnimationEventLayer2D, AnimationWrite2D, events::PlayerSweep};
 use bevy_ecs::prelude::*;
 use me_anim::{anim2d::{AnimationClip2D, ClipEventCursor2D, FixedClock2D}, controller::{AnimatorController, BlendTreeWeights1D}};
 use me_base::AssetGuid;
 
 mod animator;
 mod blend_pose;
+mod override_layer;
 use animator::AnimatorPlayback;
 use blend_pose::BlendPose;
+use override_layer::OverridePlayback;
 
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Playback { Playing, Paused, Stopped }
@@ -44,6 +46,13 @@ pub(super) struct Sample<'a> {
     interrupted: Option<BlendSample<'a>>,
 }
 
+#[derive(Default)]
+pub(super) struct PlayerSample<'a> {
+    base: Sample<'a>,
+    overlay: Option<Sample<'a>>,
+    base_fault: Option<(AssetGuid, String)>,
+}
+
 struct BlendSample<'a> {
     source: Option<StateMotion<'a>>,
     target: Option<StateMotion<'a>>,
@@ -60,20 +69,29 @@ pub(super) struct PlayerState {
     cursor: ClipEventCursor2D,
     blend: BlendPose,
     last_pose: AnimationPose2D,
+    overlay: Option<OverridePlayback>,
+    layer_faults: Vec<BlendTreeDiagnostic2D>,
+    step_requested: bool,
 }
 
 impl PlayerState {
-    pub fn new(player: &AnimationPlayer2D, assets: &AnimationAssets2D, fixed_dt: f64) -> Self {
+    pub fn new(player: &AnimationPlayer2D, assets: &AnimationAssets2D, fixed_dt: f64, owner: Entity) -> Self {
+        let mut layer_faults = Vec::new();
+        let mut overlay = None;
         let clock = match &player.driver {
             AnimationDriver2D::Timeline(_) => Clock::Timeline(FixedClock2D::new(fixed_dt)),
             AnimationDriver2D::Animator(reference) => match assets.controller(reference) {
-                Ok(controller) => Clock::Animator(Box::new(AnimatorPlayback::new(controller, reference.guid, assets, fixed_dt))),
+                Ok(controller) => {
+                    overlay = OverridePlayback::load(assets, controller, reference.guid, fixed_dt, owner, &mut layer_faults);
+                    Clock::Animator(Box::new(AnimatorPlayback::new(controller, reference.guid, assets, fixed_dt)))
+                }
                 Err(_) => Clock::Unavailable,
             },
             AnimationDriver2D::Unassigned => Clock::Unavailable,
         };
         let mode = if player.play_on_awake { Playback::Playing } else { Playback::Stopped };
-        Self { driver: player.driver.clone(), clock, mode, frame: None, cursor: ClipEventCursor2D::default(), blend: BlendPose::default(), last_pose: AnimationPose2D::default() }
+        Self { driver: player.driver.clone(), clock, mode, frame: None, cursor: ClipEventCursor2D::default(), blend: BlendPose::default(), last_pose: AnimationPose2D::default(),
+            overlay, layer_faults, step_requested: false }
     }
 
     pub fn animator_mut(&mut self) -> Option<&mut AnimatorController> {
@@ -86,12 +104,10 @@ impl PlayerState {
 
     pub(super) fn frozen_source(&self) -> &[AnimationWrite2D] { self.blend.frozen_source() }
 
-    pub fn sample<'a>(&mut self, assets: &'a AnimationAssets2D, owner: Entity, speed: f32, advance: bool, sweep: Option<PlayerSweep<'_>>)
-        -> Result<Sample<'a>, (AssetGuid, String)> {
-        let playing = self.mode == Playback::Playing;
-        let advance = advance && playing;
+    pub fn sample<'a>(&mut self, assets: &'a AnimationAssets2D, owner: Entity, speed: f32, advance: bool, playing: bool, sweep: Option<PlayerSweep<'_>>)
+        -> Result<PlayerSample<'a>, (AssetGuid, String)> {
         let observe = advance || sweep.is_some() || self.frame.is_none();
-        let sweep = sweep.filter(|_| playing && speed > 0.0);
+        let mut sweep = sweep.filter(|_| playing && speed > 0.0);
         match (&self.driver, &mut self.clock) {
             (AnimationDriver2D::Timeline(reference), Clock::Timeline(clock)) => {
                 let clip = assets.clip(reference).map_err(|error| (reference.guid, error.to_owned()))?;
@@ -99,31 +115,84 @@ impl PlayerState {
                 let timing = clip.timing();
                 let tick = timing.playback_tick(clock.seconds());
                 if let Some(mut sweep) = sweep {
+                    sweep.set_layer(AnimationEventLayer2D::Timeline, false);
                     sweep.head(&mut self.cursor, reference.guid, clip, None);
                     if advance { sweep.interval(&mut self.cursor, reference.guid, clip, None, timing, timing.raw_tick(clock.seconds()), true); }
                 }
                 self.frame = Some(AnimationFrame2D { state: None, clip: Some(reference.guid), tick: Some(tick) });
-                Ok(Sample { target: Some(StateMotion { primary: (clip, reference.guid, tick), tree: None }), ..Default::default() })
+                Ok(PlayerSample { base: Sample { target: Some(StateMotion { primary: (clip, reference.guid, tick), tree: None }), ..Default::default() }, ..Default::default() })
             }
             (AnimationDriver2D::Animator(reference), Clock::Animator(animator)) => {
                 let authored = assets.controller(reference).map_err(|error| (reference.guid, error.to_owned()))?;
-                let (sample, frame) = animator.sample(assets, authored, owner, speed, advance, observe, sweep, &mut self.cursor)?;
-                self.frame = Some(frame);
-                Ok(sample)
+                // Each graph receives the same parameters before either can consume a Trigger.
+                if let Some(overlay) = &mut self.overlay { overlay.latch(animator, advance); }
+                let (base, base_fault) = match animator.sample(assets, authored, owner, speed, advance, observe, sweep.as_mut(), &mut self.cursor) {
+                    Ok((base, frame)) => { self.frame = Some(frame); (base, None) }
+                    Err(error) => {
+                        let Some(layer) = &self.overlay else { return Err(error) };
+                        if advance { layer.restore_latched_parameters(animator); }
+                        animator.fixed_frame = None;
+                        self.frame = Some(AnimationFrame2D { state: None, clip: None, tick: None });
+                        (Sample::default(), Some(error))
+                    }
+                };
+                let overlay = self.overlay.as_mut().map(|layer| layer.sample(assets, animator, owner, speed, advance, observe, sweep.as_mut(), &mut self.layer_faults));
+                Ok(PlayerSample { base, overlay, base_fault })
             }
             (AnimationDriver2D::Animator(reference), _) => Err((reference.guid, assets.controller(reference).err().unwrap_or("missing Controller").to_owned())),
-            _ => Ok(Sample::default()),
+            _ => Ok(PlayerSample::default()),
         }
     }
 
-    pub fn publish_pose(&mut self, pose: &mut AnimationPose2D, world: &World, owner: Entity, player: &AnimationPlayer2D, sample: Sample<'_>,
+    pub fn publish_pose(&mut self, pose: &mut AnimationPose2D, world: &World, owner: Entity, player: &AnimationPlayer2D, sample: PlayerSample<'_>,
         assets: &AnimationAssets2D, baselines: &HashMap<AnimationChannel2D, AnimationValue2D>) {
-        if matches!(&self.clock, Clock::Animator(animator) if animator.has_trees()) {
+        if let (Some(layer), Some(overlay)) = (&mut self.overlay, sample.overlay) {
+            let mut base = AnimationPose2D::default();
+            if let Some((guid, detail)) = sample.base_fault { base.motion_missing(owner, guid, detail); }
+            self.blend.publish(&mut base, world, owner, player, sample.base, assets, baselines);
+            self.last_pose = layer.compose(base, world, owner, player, overlay, assets, baselines);
+            self.publish_frozen(pose, world);
+        } else if matches!(&self.clock, Clock::Animator(animator) if animator.has_trees()) {
             self.last_pose = AnimationPose2D::default();
-            self.blend.publish(&mut self.last_pose, world, owner, player, sample, assets, baselines);
+            self.blend.publish(&mut self.last_pose, world, owner, player, sample.base, assets, baselines);
             self.publish_frozen(pose, world);
         } else {
-            self.blend.publish(pose, world, owner, player, sample, assets, baselines);
+            self.blend.publish(pose, world, owner, player, sample.base, assets, baselines);
+        }
+    }
+
+    pub fn is_layered(&self) -> bool { self.overlay.is_some() }
+
+    pub fn set_override_weight(&mut self, weight: f32) -> bool {
+        self.mode != Playback::Stopped && self.overlay.as_mut().is_some_and(|layer| layer.set_weight(weight))
+    }
+
+    pub fn override_fixed_frame(&self) -> Option<&AnimatorOverrideFrame2D> {
+        self.frame.as_ref()?;
+        self.overlay.as_ref().map(|overlay| &overlay.readout)
+    }
+
+    pub fn set_override_step(&mut self, step: u64) {
+        if let Some(layer) = &mut self.overlay { layer.readout.step = step; }
+    }
+
+    pub fn request_step(&mut self) {
+        if self.mode == Playback::Paused { self.step_requested = true; }
+    }
+
+    pub fn playing_this_step(&mut self, advance: bool) -> bool {
+        let step = advance && std::mem::take(&mut self.step_requested);
+        self.mode == Playback::Playing || (self.mode == Playback::Paused && step)
+    }
+
+    pub fn stop(&mut self) {
+        self.mode = Playback::Stopped;
+        if self.is_layered() {
+            self.overlay = None;
+            self.clock = Clock::Unavailable;
+            self.cursor = ClipEventCursor2D::default();
+            self.blend = BlendPose::default();
+            self.last_pose = AnimationPose2D::default();
         }
     }
 
@@ -154,6 +223,8 @@ impl PlayerState {
     }
 
     pub fn take_tree_faults(&mut self) -> Vec<BlendTreeDiagnostic2D> {
-        if let Clock::Animator(animator) = &mut self.clock { std::mem::take(&mut animator.faults) } else { Vec::new() }
+        let mut faults = std::mem::take(&mut self.layer_faults);
+        if let Clock::Animator(animator) = &mut self.clock { faults.append(&mut animator.faults); }
+        faults
     }
 }

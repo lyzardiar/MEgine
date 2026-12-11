@@ -256,8 +256,8 @@ impl Assets {
         let mut mesh = world.get::<MeshRenderer>(entity).copied().unwrap_or_default();
         mesh.mesh_id = UNRESOLVED_MESH;
         let mut runtime = None;
-        let invalid_controller = world.get::<AnimatorController>(entity).is_some_and(|ctrl| ctrl.sub_state_machine_2d.is_some());
-        if invalid_controller { assembly.issue(stable_id, "InvalidAnimatorController", "sub_state_machine_2d requires a 2D Animator", true); }
+        let invalid_controller = world.get::<AnimatorController>(entity).and_then(AnimatorController::incompatible_3d_extension);
+        if let Some(field) = invalid_controller { assembly.issue(stable_id, "InvalidAnimatorController", format!("{field} requires a 2D Animator"), true); }
         match source {
             Ok(source) => {
                 let key = mesh_key(&source, binding.skin_index);
@@ -276,7 +276,7 @@ impl Assets {
                             assembly.issue(stable_id, format!("{:?}", warning.code), warning.to_string(), false);
                         }
                         match &model.skin {
-                            Some(Ok(_)) if invalid_controller => {}
+                            Some(Ok(_)) if invalid_controller.is_some() => {}
                             Some(Ok(skin)) => {
                                 let mut live = world.get_mut::<AnimatorController>(entity);
                                 let motion = live.as_deref().map_or(binding.clip_name.as_str(), |ctrl| {

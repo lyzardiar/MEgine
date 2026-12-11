@@ -33,6 +33,9 @@ impl Sidebar {
     pub(crate) fn focus(&self) -> Option<&str> { self.focus.as_deref() }
     pub(crate) fn issue(&self) -> Option<&(String, String)> { self.error.as_ref() }
     pub(crate) fn has_tab_stops(&self) -> bool { !self.controls.borrow().is_empty() }
+    pub(crate) fn clear_error(&mut self, target: &str) {
+        if self.error.as_ref().is_some_and(|(field, _)| field == target) { self.error = None; }
+    }
 }
 
 fn selected(state: &EditorState) -> Option<usize> {
@@ -44,7 +47,7 @@ fn tree<'a>(state: &'a EditorState, node: &'a AnimatorStateNode) -> Option<&'a B
     state.animator2d.blend.draft.as_ref().or(node.blend_tree_1d.as_ref())
 }
 
-fn set_focus(state: &mut EditorState, id: &str) {
+pub(crate) fn set_focus(state: &mut EditorState, id: &str) {
     state.focus_panel = FocusPanel::Animator;
     state.animator2d.blend.focus = Some(id.into());
     state.animator2d.blend.reveal.set(true);
@@ -412,8 +415,10 @@ pub(crate) fn size_picker(state: &EditorState, height: f32) {
 }
 
 pub(crate) fn picker_open(state: &EditorState) -> bool {
-    state.open_menu == OpenMenu::CanvasPicker && state.canvas_picker.as_deref().is_some_and(|id| id.starts_with("AnimBt"))
+    state.open_menu == OpenMenu::CanvasPicker && state.canvas_picker.as_deref().is_some_and(animator_picker)
 }
+
+fn animator_picker(id: &str) -> bool { id.starts_with("AnimBt") || crate::animator_override_layers::is_parameter_picker(id) }
 
 pub(crate) fn picker_focused(state: &EditorState, id: &str) -> bool {
     state.open_menu == OpenMenu::CanvasPicker && state.animator2d.blend.picker_focus.as_deref() == Some(id)
@@ -421,7 +426,7 @@ pub(crate) fn picker_focused(state: &EditorState, id: &str) -> bool {
 
 fn picker_key(state: &mut EditorState, app: &mut App, anchor: &str, code: KeyCode, shift: bool) -> bool {
     use crate::menu_engine::MenuEntry;
-    let entries: Vec<_> = picker(state, app, anchor).into_iter().flatten().filter_map(|entry| match entry {
+    let entries: Vec<_> = crate::timeline_2d_actions::pick_entries(state, app, anchor).into_iter().flatten().filter_map(|entry| match entry {
         MenuEntry::Item { id, enabled: true, .. } => Some(id),
         _ => None,
     }).collect();
@@ -442,7 +447,10 @@ fn picker_key(state: &mut EditorState, app: &mut App, anchor: &str, code: KeyCod
                 crate::inspector_2d_actions::handle_command(id, state, app);
             } else {
                 state.close_menus();
-                command(id, state, app);
+                if crate::animator_override_layers::is_parameter_picker(anchor) {
+                    crate::animator_override_layers::command(id, state, app);
+                    set_focus(state, anchor);
+                } else { command(id, state, app); }
                 if state.animator2d.blend.focus.as_deref() == Some(id.as_str()) { set_focus(state, anchor); }
             }
             state.animator2d.blend.picker_focus = None;
@@ -454,10 +462,10 @@ fn picker_key(state: &mut EditorState, app: &mut App, anchor: &str, code: KeyCod
 
 pub(crate) fn picker_wheel(tree: &me_ui::UiTree, state: &mut EditorState, app: &App, point: [f32; 2], lines: f32) -> bool {
     if state.open_menu != OpenMenu::CanvasPicker || lines == 0.0 { return false; }
-    let Some(anchor) = state.canvas_picker.as_deref().filter(|id| id.starts_with("AnimBt")) else { return false };
+    let Some(anchor) = state.canvas_picker.as_deref().filter(|id| animator_picker(id)) else { return false };
     if !crate::workspace::find_rect(tree, "ActivePopoverMenu").is_some_and(|rect| rect.contains(point[0], point[1])) { return false; }
     let direction = if lines < 0.0 { "CanvasPickerNext" } else { "CanvasPickerPrevious" };
-    if picker(state, app, anchor).into_iter().flatten().any(|entry| matches!(entry, crate::menu_engine::MenuEntry::Item { id, .. } if id == direction)) {
+    if crate::timeline_2d_actions::pick_entries(state, app, anchor).into_iter().flatten().any(|entry| matches!(entry, crate::menu_engine::MenuEntry::Item { id, .. } if id == direction)) {
         state.canvas_picker_page = if lines < 0.0 { state.canvas_picker_page + 1 } else { state.canvas_picker_page.saturating_sub(1) };
         state.animator2d.blend.picker_focus = None;
     }
@@ -483,7 +491,7 @@ fn cancel_draft(state: &mut EditorState) -> bool {
 
 pub(crate) fn escape(state: &mut EditorState) -> bool {
     if state.focus_panel != FocusPanel::Animator { return false; }
-    if state.open_menu == OpenMenu::CanvasPicker && let Some(anchor) = state.canvas_picker.clone().filter(|id| id.starts_with("AnimBt")) {
+    if state.open_menu == OpenMenu::CanvasPicker && let Some(anchor) = state.canvas_picker.clone().filter(|id| animator_picker(id)) {
         state.close_menus();
         set_focus(state, &anchor);
         return true;
@@ -515,7 +523,7 @@ pub(crate) fn escape(state: &mut EditorState) -> bool {
 pub(crate) fn navigate(state: &mut EditorState, app: &mut App, code: KeyCode, shift: bool) -> bool {
     if state.focus_panel != FocusPanel::Animator { return false; }
     if state.is_playing && (state.animator2d.active.is_none() || state.focused_input != FocusedInput::None) { return false; }
-    if state.open_menu == OpenMenu::CanvasPicker && let Some(anchor) = state.canvas_picker.clone().filter(|id| id.starts_with("AnimBt")) {
+    if state.open_menu == OpenMenu::CanvasPicker && let Some(anchor) = state.canvas_picker.clone().filter(|id| animator_picker(id)) {
         return picker_key(state, app, &anchor, code, shift);
     }
     if state.open_menu != OpenMenu::None { return false; }

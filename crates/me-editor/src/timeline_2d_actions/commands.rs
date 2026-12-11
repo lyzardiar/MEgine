@@ -59,6 +59,7 @@ pub(super) fn slots(state: &EditorState, world: &World) -> std::collections::BTr
 }
 
 pub(crate) fn pick_entries(state: &EditorState, app: &App, anchor: &str) -> Option<Vec<MenuEntry>> {
+    if let Some(entries) = crate::animator_override_layers::picker(state, app, anchor) { return Some(entries); }
     if let Some(entries) = crate::inspector_anim2d::blend::picker(state, app, anchor) { return Some(entries); }
     if let Some(entries) = bones::rebind_menu(state, app, anchor) { return Some(entries); }
     let entries_for = |slot| {

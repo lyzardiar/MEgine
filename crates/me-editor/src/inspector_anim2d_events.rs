@@ -249,7 +249,7 @@ fn animator_jump(name: &str, state: &mut EditorState, app: &App) -> bool {
         else if let Some(index) = name.strip_prefix("Btn_AnimStateClipEvent_").and_then(|index| index.parse::<usize>().ok()) { index }
         else { return false; };
     let AnimatorSelection::State(selected) = state.tools.anim_selected else { return true; };
-    let reference = super::controller(state, app).and_then(|ctrl| ctrl.states.get(selected)).and_then(|node| node.motion_2d.clone());
+    let reference = super::graph(state, app).and_then(|ctrl| ctrl.states.get(selected)?.motion_2d.clone());
     let Some(reference) = reference else { return true; };
     let Some(tick) = clip(state, &reference).and_then(|clip| clip.events.get(index).map(|event| event.tick)) else { return true; };
     state.anim2d.legacy = false;
