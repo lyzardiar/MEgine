@@ -11,12 +11,18 @@ const TEXT_LINKS_SCHEMA_VERSION: u32 = 34;
 const CONSTANT_FORCE_SCHEMA_VERSION: u32 = 70;
 
 /// Preserve the exact bytes of an unchanged legacy document when saving back to it.
-pub(super) fn matches_existing_scene_ron(path: &Path, canonical: &str) -> bool {
+pub(super) fn matches_existing_scene_ron(path: &Path, canonical: &str, without_sprite_shape: bool, with_ui_text: bool) -> bool {
     #[derive(serde::Deserialize)]
     struct Header { schema_version: u32 }
     let Ok(existing) = std::fs::read_to_string(path) else { return false };
     if existing == canonical { return true; }
     let Ok(header) = ron::from_str::<Header>(&existing) else { return false };
+    if header.schema_version == 72 && without_sprite_shape {
+        let Ok(scene) = super::decode_scene_ron(&existing) else { return false; };
+        let Ok(scene) = scene_for_save(&scene) else { return false; };
+        return ron::ser::to_string_pretty(scene.as_ref(), ron::ser::PrettyConfig::default()).is_ok_and(|text| text == canonical);
+    }
+    if !with_ui_text { return false; }
     if header.schema_version == 48 {
         let Ok(scene) = super::decode_scene_ron(&existing) else { return false; };
         return ron::ser::to_string_pretty(&scene, ron::ser::PrettyConfig::default()).is_ok_and(|text| text == canonical);
