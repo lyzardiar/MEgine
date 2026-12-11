@@ -80,6 +80,7 @@ mod edge_collider_2d_verification_args;
 mod headless_edge_collider_2d;
 mod headless_composite_collider_2d;
 mod headless_area_force_2d;
+mod headless_buoyancy_effector_2d;
 mod headless_constant_force_2d;
 mod headless_relative_joint_2d;
 mod headless_box_cast_2d;
@@ -731,6 +732,7 @@ fn main() {
         return;
     }
     if let Some(result) = headless_area_force_2d::run_if_requested(&args_os).map(|result| result.map_err(|error| format!("Area Directional Force 2D verification failed: {error}")))
+        .or_else(|| headless_buoyancy_effector_2d::run_if_requested(&args_os).map(|result| result.map_err(|error| format!("Buoyancy Effector 2D verification failed: {error}"))))
         .or_else(|| headless_relative_joint_2d::run_if_requested(&args_os).map(|result| result.map_err(|error| format!("Relative Joint 2D verification failed: {error}"))))
         .or_else(|| headless_constant_force_2d::run_effectors_if_requested(&args_os)) {
         if let Err(error) = result { eprintln!("{error}"); std::process::exit(1); }

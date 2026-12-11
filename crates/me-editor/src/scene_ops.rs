@@ -108,7 +108,7 @@ impl EditorState {
         if self.rule_tile.create.is_some() { crate::rule_tile_actions::cancel(self); }
         crate::rule_tile_variant::clear_input(self);
         crate::rule_tile_actions::commit_text(self);
-        crate::physics_2d::cancel_relative_draft(self);
+        crate::physics_2d::cancel_joint_and_buoyancy_drafts(self);
         if self.focused_input == crate::state::FocusedInput::InspectorCanvas {
             crate::keyboard::finish_text_focus(self, app);
         }
@@ -388,7 +388,7 @@ impl EditorState {
         audio::importer::invalidate_preview(self, app);
         if self.tile_brush.cancel("Undo") { return None; }
         self.tile_brush.clear_feedback();
-        let constant_force = self.inspected_entity().is_some_and(|entity| crate::physics_2d::constant_force::get(&app.world, entity).is_some());
+        let effectors = crate::physics_2d::EffectorPresence::capture(self, app);
         let mut log = app.world.remove_resource::<TransactionLog>()?;
         let result = log.undo_with_restored(&mut app.world);
         app.world.insert_resource(log);
@@ -400,7 +400,7 @@ impl EditorState {
             self.scene_dirty = true;
             self.particle_preview.reset_3d_context(app, self.selected);
             self.sync_after_scene_edit(app);
-            crate::physics_2d::constant_force::on_add_history(self, app, constant_force, label, false);
+            effectors.update_focus(self, app, label, false);
             if label == "delete_entity" && let Some(e) = restored.into_iter().find(|&e| app.world.get::<me_render::Light2D>(e).is_some() || app.world.get::<me_render::ShadowCaster2D>(e).is_some()) {
                 self.select_entity(Some(e), app);
             }
@@ -422,7 +422,7 @@ impl EditorState {
         audio::input::cancel_drag(self, app);
         audio::importer::invalidate_preview(self, app);
         self.tile_brush.clear_feedback();
-        let constant_force = self.inspected_entity().is_some_and(|entity| crate::physics_2d::constant_force::get(&app.world, entity).is_some());
+        let effectors = crate::physics_2d::EffectorPresence::capture(self, app);
         let mut log = app.world.remove_resource::<TransactionLog>()?;
         let result = log.redo(&mut app.world);
         app.world.insert_resource(log);
@@ -431,7 +431,7 @@ impl EditorState {
             self.scene_dirty = true;
             self.particle_preview.reset_3d_context(app, self.selected);
             self.sync_after_scene_edit(app);
-            crate::physics_2d::constant_force::on_add_history(self, app, constant_force, label, true);
+            effectors.update_focus(self, app, label, true);
             self.log("INFO", format!("Redo `{label}`"));
             crate::inspector_particle_2d::discard_for_history(self, app);
         }

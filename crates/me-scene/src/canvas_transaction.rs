@@ -9,7 +9,7 @@ use crate::{AnimationPlayer2D, AspectRatioFitter, CanvasBindingError, CanvasBind
     SceneLayer, SceneName, ScrollRect, SiblingIndex, UiButton, UiCanvas, UiDropdown, UiImage, UiInputField, UiLayoutElement, UiLayoutGroup, UiNavigation, UiScrollbar, UiSlider, UiText, UiToggle, UiToggleGroup, UiDragSource, UiDropZone};
 use bevy_ecs::prelude::*;
 use me_ecs::{LocalTransform, ParentEntity, WorldTransform};
-use me_physics::{AreaDirectionalForce2D, Collider2D, ConstantForce2D, FixedJoint2D, HingeJoint2D, PhysicsSettings2D, RigidBody2D, RuntimeBodyBinding, SurfaceEffector2D, TilemapCollider2D, set_physics_settings_2d};
+use me_physics::{AreaDirectionalForce2D, BuoyancyEffector2D, Collider2D, ConstantForce2D, FixedJoint2D, HingeJoint2D, PhysicsSettings2D, RigidBody2D, RuntimeBodyBinding, SurfaceEffector2D, TilemapCollider2D, set_physics_settings_2d};
 use me_render::{Camera3D, Light2D, LightMode2D, ShadowCaster2D, SpriteMask2D, SpriteRenderer};
 
 #[derive(Clone, Debug)]
@@ -49,6 +49,7 @@ pub enum CanvasComponentEdit {
     AreaDirectionalForce2D(Option<AreaDirectionalForce2D>),
     SurfaceEffector2D(Option<SurfaceEffector2D>),
     ConstantForce2D(Option<ConstantForce2D>),
+    BuoyancyEffector2D(Option<BuoyancyEffector2D>),
     TilemapCollider2D(Option<TilemapCollider2D>),
     AnimationPlayer2D(Option<AnimationPlayer2D>),
     LayoutGroup(Option<UiLayoutGroup>),
@@ -91,6 +92,7 @@ impl CanvasComponentEdit {
             Self::Outline(Some(value)) if *value != value.normalized() => Cow::Owned(Self::Outline(Some(value.normalized()))),
             Self::AreaDirectionalForce2D(Some(value)) if !value.is_normalized() => Cow::Owned(Self::AreaDirectionalForce2D(Some(value.normalized()))),
             Self::ConstantForce2D(Some(value)) if !value.is_normalized() => Cow::Owned(Self::ConstantForce2D(Some(value.normalized()))),
+            Self::BuoyancyEffector2D(Some(value)) if !value.is_normalized() => Cow::Owned(Self::BuoyancyEffector2D(Some(value.normalized()))),
             Self::SurfaceEffector2D(Some(value)) if *value != value.normalized() => Cow::Owned(Self::SurfaceEffector2D(Some(value.normalized()))),
             Self::Scrollbar(Some(value)) if (value.value, value.size) != value.effective_values() => {
                 let mut value = *value;
@@ -181,6 +183,7 @@ impl CanvasComponentEdit {
             Self::AreaDirectionalForce2D(value) => Self::AreaDirectionalForce2D(swap(&mut entity, value)),
             Self::SurfaceEffector2D(value) => Self::SurfaceEffector2D(swap(&mut entity, value)),
             Self::ConstantForce2D(value) => Self::ConstantForce2D(swap(&mut entity, value)),
+            Self::BuoyancyEffector2D(value) => Self::BuoyancyEffector2D(swap(&mut entity, value)),
             Self::TilemapCollider2D(value) => Self::TilemapCollider2D(swap(&mut entity, value)),
             Self::AnimationPlayer2D(value) => Self::AnimationPlayer2D(swap(&mut entity, value)),
             Self::LayoutGroup(value) => Self::LayoutGroup(swap(&mut entity, value)),
@@ -329,6 +332,7 @@ pub(super) fn apply_canvas_edit(world: &mut World, entity_bits: u64, component: 
         CanvasComponentEdit::AspectRatioFitter(value) => live.get::<AspectRatioFitter>() == value.as_ref(),
         CanvasComponentEdit::SurfaceEffector2D(value) => live.get::<SurfaceEffector2D>() == value.as_ref(),
         CanvasComponentEdit::ConstantForce2D(value) => live.get::<ConstantForce2D>().is_none_or(|old| old.is_normalized()) && live.get::<ConstantForce2D>() == value.as_ref(),
+        CanvasComponentEdit::BuoyancyEffector2D(value) => live.get::<BuoyancyEffector2D>().is_none_or(|old| old.is_normalized()) && live.get::<BuoyancyEffector2D>() == value.as_ref(),
         CanvasComponentEdit::RelativeJoint2D(value) => live.get::<me_physics::RelativeJoint2D>() == value.as_ref(),
         CanvasComponentEdit::AreaDirectionalForce2D(value) => live.get::<AreaDirectionalForce2D>().is_none_or(|old| old.is_normalized()) && live.get::<AreaDirectionalForce2D>() == value.as_ref(),
         _ => false,

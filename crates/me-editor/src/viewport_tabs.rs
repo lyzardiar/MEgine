@@ -75,6 +75,7 @@ pub fn build_scene_pane(
     let composite = crate::composite_scene::SceneOutline::collect(app, state);
     crate::physics_2d::draw(tree, vp, app, state, [w, vp_h], &composite.suppressed);
     composite.draw(tree, vp, app, state, [w, vp_h]);
+    crate::physics_2d::draw_buoyancy(tree, vp, app, state, [w, vp_h]);
     crate::state::audio::overlay::draw(tree, vp, app, state, [w, vp_h]);
     crate::rect_tool::draw(tree, vp, app, state, [w, vp_h]);
     crate::physics_2d::joints_gizmo::draw(tree, vp, app, state, [w, vp_h]);

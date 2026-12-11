@@ -67,12 +67,19 @@ const FIELDS: &[(&str, &[&str])] = &[
     ("ui_navigation.select_on_left", &["UiNavLeftPickBtn", "UiNavSelectLeftBtn"]), ("ui_navigation.select_on_right", &["UiNavRightPickBtn", "UiNavSelectRightBtn"]),
     ("ui_slider.target_graphic", &["Slot_SliderTargetGraphic"]),
     ("rigid_body_2d.enabled", &["P2BodyEnabled"]), ("collider_2d.enabled", &["P2ColliderEnabled"]),
+    ("buoyancy_effector_2d.enabled", &[crate::physics_2d::buoyancy_effector::ENABLE]),
+    ("buoyancy_effector_2d.surface_offset", &["CanvasEdit_P2_BuoyancyOffset_0"]),
+    ("buoyancy_effector_2d.density", &["CanvasEdit_P2_BuoyancyDensity_0"]),
+    ("buoyancy_effector_2d.linear_drag", &["CanvasEdit_P2_BuoyancyLinearDrag_0"]),
+    ("buoyancy_effector_2d.angular_drag", &["CanvasEdit_P2_BuoyancyAngularDrag_0"]),
+    ("buoyancy_effector_2d.affected_layers", &[crate::physics_2d::buoyancy_effector::MASK]),
     ("tilemap.enabled", &["TilemapEnabledToggle"]), ("tilemap.cells", &["TilemapCellsOverrideRow"]),
 ];
 
 pub(super) fn component_fold(key: &str) -> Option<String> {
     if key == "rigid_body_2d" { return Some("P2FoldBody".into()); }
     if key == "collider_2d" { return Some("P2FoldCollider".into()); }
+    if key == "buoyancy_effector_2d" { return Some(crate::physics_2d::buoyancy_effector::FOLD.into()); }
     if let Some(slot) = key.strip_prefix("scripts.") { return Some(format!("Fold_Script_{slot}")); }
     COMPONENTS.iter().find(|(component, _)| *component == key).map(|(_, fold)| format!("Fold_{fold}"))
 }
@@ -113,7 +120,7 @@ pub(super) fn is_whole(key: &str) -> bool {
 }
 
 fn row_toggle(key: &str) -> bool {
-    key.ends_with(".@enabled") || matches!(key, "rigid_body_2d.enabled" | "collider_2d.enabled")
+    key.ends_with(".@enabled") || matches!(key, "rigid_body_2d.enabled" | "collider_2d.enabled" | "buoyancy_effector_2d.enabled")
 }
 
 fn mark_label(tree: &mut UiTree, row: UiNodeId, narrow: bool) {
