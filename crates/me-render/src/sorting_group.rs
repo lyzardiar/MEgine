@@ -20,7 +20,7 @@ impl Default for SortingGroup {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-pub enum World2dStepKind { Group, Tilemap, Sprite, Particle, Trail, LineRenderer2D }
+pub enum World2dStepKind { Group, Tilemap, Sprite, SpriteShape, Particle, Trail, LineRenderer2D }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct World2dSortStep {
@@ -43,6 +43,7 @@ impl SortingGroups2D {
         let kind = match order.kind() {
             World2dDrawKind::Tilemap => World2dStepKind::Tilemap,
             World2dDrawKind::Sprite => World2dStepKind::Sprite,
+            World2dDrawKind::SpriteShape => World2dStepKind::SpriteShape,
             World2dDrawKind::Particle => World2dStepKind::Particle,
             World2dDrawKind::Trail => World2dStepKind::Trail,
             World2dDrawKind::LineRenderer2D => World2dStepKind::LineRenderer2D,

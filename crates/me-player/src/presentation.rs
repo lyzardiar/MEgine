@@ -7,11 +7,12 @@ use me_render::particle_2d_assets::ParticleSpritePolicy;
 use me_render::particle_2d_frame::{ExtractedParticles2D, ParticleDrawFrame2D};
 use me_render::particle_3d_frame::ParticleDrawFrame3D;
 use me_render::sprite_assets::{LoadedSprite, SpriteAssets, SpriteAtlasBinding, SpriteMaskAssets, SpriteReference};
+use me_render::sprite_shape_2d::SpriteShape2D;
 use me_render::sprite_assets::scene_warmup::StagedSpriteScene;
 use me_render::tile_assets::TileAssets;
 use me_render::tilemap::{TilemapChunkStats, authored_tile_references, tile_animation_clock};
 use me_scene::animation_2d::{AnimationAssets2D, AnimationRuntime2D};
-use me_scene::{UiImage, UiMask, sprite_parts_2d::SpritePartRuntime2D};
+use me_scene::{SceneName, UiImage, UiMask, sprite_parts_2d::SpritePartRuntime2D};
 use me_ui_bridge::{CanvasFontAssets, CanvasInlineSpriteAssets, CanvasMaskAssets, CanvasRuntime, CanvasScreenPresentation, CanvasScreenSpan};
 use crate::canvas::{PlayerScreenPlan, layout_canvas};
 use crate::particles_3d_report::Camera as ParticleReportCamera;
@@ -107,6 +108,7 @@ impl Presentation {
     }
 
     fn load_scene_2d_assets(world: &mut me_ecs::World, renderer: &mut SceneRenderer, assets: &mut Option<Result<SpriteAssets, String>>, project: &Path, headless: bool) -> Result<SceneSprites, String> {
+        Self::preflight_sprite_shapes(world, renderer, assets, project)?;
         if !world.contains_resource::<SpritePartRuntime2D>() { prepare_shared_sprite_parts(world, project)?; }
         let part_runtime = world.resource::<SpritePartRuntime2D>();
         let part_refs = part_runtime.sprite_references();
@@ -176,6 +178,20 @@ impl Presentation {
         if let Some(Ok(assets)) = assets.as_mut() { sprite_normals::preflight(renderer, assets, normal_keys); }
         if !world.contains_resource::<AnimationRuntime2D>() { AnimationRuntime2D::begin(world, animations); }
         Ok(sprites)
+    }
+
+    fn preflight_sprite_shapes(world: &mut me_ecs::World, renderer: &mut SceneRenderer, assets: &mut Option<Result<SpriteAssets, String>>, project: &Path) -> Result<(), String> {
+        for (entity, name, shape) in world.query::<(me_ecs::Entity, Option<&SceneName>, &SpriteShape2D)>().iter(world) {
+            for (channel, reference) in shape.sprite_references() {
+                let (sprite, _) = assets.get_or_insert_with(|| SpriteAssets::open(project)).as_mut().map_err(|error| error.clone())
+                    .and_then(|assets| assets.resolve_with_binding(renderer, &reference)).map_err(|error| {
+                        let name = name.map_or("<unnamed>", |name| name.0.as_str());
+                        format!("SpriteShape2D preflight failed for {name:?} ({entity:?}), channel {channel:?}, GUID {:?}, path {:?}, slice_id {}: {error}", reference.guid, reference.path, reference.slice_id)
+                    })?;
+                renderer.bind_sprite_asset(sprite);
+            }
+        }
+        Ok(())
     }
 
     pub(crate) fn advance_scene(&mut self, app: &mut App) -> Result<bool, String> {
@@ -330,6 +346,7 @@ impl Presentation {
             CanvasScreenPresentation::report_diagnostics(&mut app.world, Some(&screen));
             app.world.insert_resource(PlayerScreenPlan(Some(screen)));
         }
+        self.renderer.sync_sprite_shape_assets(&mut app.world, &mut self.assets, &self.project);
         let masks_changed = self.sync_canvas_mask_assets(app);
         let particles = ParticleDrawFrame2D::prepare(app.world.resource::<ExtractedParticles2D>(), &mut self.renderer, &mut self.assets,
             &self.project, ParticleSpritePolicy::Player, |_| true).map_err(|err| err.to_string())?;

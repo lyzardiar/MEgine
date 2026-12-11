@@ -306,6 +306,93 @@ fn player_particle_flipbook_preflights_unused_slots_at_f0_and_accepts_source_fal
 }
 
 #[test]
+fn player_preflight_blocks_broken_sprite_and_skips_self_intersecting_shape() {
+    use me_ecs::{LocalTransform, WorldTransform};
+    use me_render::{Camera3D, CameraClearFlags, CameraProjection, LightMode2D};
+
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tmp/docs-artifacts/subtask_299ece6b");
+    fs::create_dir_all(&root).unwrap();
+    let project = me_project::StagingDir::new(&root).unwrap();
+    let path = "assets/Terrain.png";
+    let source = project.path().join(path);
+    fs::create_dir_all(source.parent().unwrap()).unwrap();
+    image::RgbaImage::from_pixel(4, 4, image::Rgba([255, 0, 0, 255])).save(&source).unwrap();
+    let mut meta = AssetMeta::for_path(path, ImporterKind::Sprite);
+    meta.sprite.mode = SpriteMode::Multiple;
+    meta.sprite.pixels_per_unit = 4.0;
+    let slice_id = meta.sprite.add_slice("Terrain".into(), [0, 0, 4, 4]).unwrap();
+    meta.write(&source).unwrap();
+
+    let mut app = crate::new_player_app(true);
+    app.world.spawn((Camera3D { projection: CameraProjection::Orthographic, clear_flags: CameraClearFlags::SolidColor, ..Default::default() },
+        LocalTransform::from_translation(me_base::Vec3::new(0.0, 0.0, 10.0)), WorldTransform::default()));
+    let square = SpriteShape2D::default().control_points;
+    let mut bowtie = square.clone();
+    bowtie.swap(1, 2);
+    bowtie[2].position[1] += 0.25;
+    let entity = app.world.spawn((SceneName("Crossed terrain".into()), SpriteShape2D {
+        control_points: bowtie, light_mode: LightMode2D::Unlit, fill_enabled: true, edge_enabled: true, ..Default::default()
+    })).id();
+    let gpu = GpuDevice::new_headless(GpuDeviceConfig::default()).unwrap();
+    let start = |app: &mut App| Presentation::new(app, Arc::clone(&gpu), HEADLESS_FORMAT, project.path(), None);
+    assert!(start(&mut app).is_ok(), "enabled empty references are allowed");
+
+    {
+        let mut shape = app.world.get_mut::<SpriteShape2D>(entity).unwrap();
+        shape.fill_sprite_guid = Some(meta.guid);
+        shape.fill_sprite_path = path.into();
+        shape.fill_sprite_slice_id = 37;
+        shape.edge_sprite_guid = Some(meta.guid);
+        shape.edge_sprite_path = path.into();
+        shape.edge_sprite_slice_id = 38;
+        shape.edge_enabled = false;
+    }
+    let assert_broken = |app: &mut App, channel, slice| {
+        let error = start(app).err().expect("broken reference must block startup before capture");
+        for expected in ["SpriteShape2D", "Crossed terrain", &meta.guid.to_string(), path, &format!("slice_id {slice}")] {
+            assert!(error.contains(expected), "{error}");
+        }
+        assert!(error.to_ascii_lowercase().replace('"', "").contains(&format!("channel {channel},")), "{error}");
+    };
+    assert_broken(&mut app, "fill", 37);
+    {
+        let mut shape = app.world.get_mut::<SpriteShape2D>(entity).unwrap();
+        shape.fill_enabled = false;
+        shape.edge_enabled = true;
+    }
+    assert_broken(&mut app, "edge", 38);
+    {
+        let mut shape = app.world.get_mut::<SpriteShape2D>(entity).unwrap();
+        shape.fill_enabled = true;
+        shape.fill_sprite_slice_id = slice_id;
+        shape.edge_enabled = false;
+    }
+
+    let atlas_path = "assets/Terrain.spriteatlas.ron";
+    let atlas = SpriteAtlas { entries: vec![SpriteAtlasEntry::Sprite { guid: meta.guid, path: path.into(), slice_id }], ..Default::default() };
+    atlas.write(&project.path().join(atlas_path)).unwrap();
+    AssetMeta::for_path(atlas_path, ImporterKind::SpriteAtlas).write(&project.path().join(atlas_path)).unwrap();
+    bake_sprite_atlases(project.path(), false).unwrap();
+    let catalog = SpriteAtlasCatalog::open(project.path(), &SpriteAssetIndex::scan(project.path()).unwrap()).unwrap();
+    let (manifest, entry) = catalog.lookup(SpriteKey { guid: meta.guid, slice_id }).unwrap();
+    fs::remove_file(catalog.page_path(manifest, entry.page_index).unwrap()).unwrap();
+    let mut presentation = start(&mut app).expect("missing atlas page falls back to the source and disabled edge is skipped");
+    let mut capture = |app: &mut App| {
+        app.tick_edit_only();
+        presentation.capture(app, &gpu, 64, 64).unwrap().0
+    };
+    let skipped = capture(&mut app);
+    app.world.get_mut::<SpriteShape2D>(entity).unwrap().enabled = false;
+    assert!(capture(&mut app) == skipped, "self-intersecting shape must submit no visible geometry");
+    {
+        let mut shape = app.world.get_mut::<SpriteShape2D>(entity).unwrap();
+        shape.enabled = true;
+        shape.control_points = square;
+    }
+    assert!(capture(&mut app) != skipped, "correcting the contour must restore drawing");
+}
+
+#[test]
 fn shared_sprite_player_startup_rejects_missing_root_before_presentation() {
     use me_render::{SpriteSkin2D, sprite_skin::SpritePartMember2D};
 

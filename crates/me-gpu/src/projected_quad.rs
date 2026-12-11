@@ -193,6 +193,18 @@ impl ProjectedTriangle {
     }
 }
 
+/// A world triangle with preprojected clip coordinates and an ordered quad material.
+#[derive(Clone, Copy, Debug)]
+pub struct WorldProjectedTriangle(pub(super) ProjectedTriangle);
+
+impl WorldProjectedTriangle {
+    /// Reuse the quad's material and debug source. Clip coordinates must have positive W.
+    pub fn new(quad: OrderedQuad, clip: [Vec4; 3], corners: [[f32; 2]; 3]) -> Option<Self> {
+        if clip.iter().any(|p| p.w <= 0.0) { return None; }
+        ProjectedTriangle::new(quad, clip, corners).map(Self)
+    }
+}
+
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
 pub(super) struct ProjectedTriangleInstance {
@@ -204,6 +216,9 @@ pub(super) struct ProjectedTriangleInstance {
     corner_2: [f32; 2],
     pub(super) material: QuadMaterial,
 }
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod world_tests;
 
 struct ClipPolygon {
     points: Vec<Vec2>,
