@@ -13,6 +13,9 @@ use winit::keyboard::{KeyCode, ModifiersState};
 const FIXTURE: &str = "assets/animator-blend-tree-1d";
 const CONTROLLER: &str = "assets/animator-blend-tree-1d/Animations/BlendTree.controller.ron";
 
+mod override_layer;
+pub(super) use override_layer::run as run_override_layer;
+
 pub(super) fn run(project: &Path, output: &Path) -> Result<(), String> {
     fs::create_dir_all(output).map_err(|e| e.to_string())?;
     let gpu = GpuDevice::new_headless(GpuDeviceConfig::default()).map_err(|e| e.to_string())?;
@@ -402,11 +405,7 @@ impl Capture {
         let tree = self.layout(state, app);
         let sidebar = workspace::find_rect(&tree, "AnimatorSidebar").ok_or("missing Animator sidebar")?;
         if (sidebar.width - self.sidebar_width as f32).abs() > 0.02 { return Err(format!("unexpected sidebar width {}", sidebar.width)); }
-        let paint = self.compositor.collect_ui_paint(&tree);
-        self.compositor.render_frame(&[], crate::overlay_cfg(app, state), false, &paint, &self.target.view, self.size);
-        let pixels = self.target.readback_rgba8(&self.gpu).map_err(|e| e.to_string())?;
-        image::RgbaImage::from_raw(self.size[0], self.size[1], pixels).ok_or("invalid offscreen buffer")?
-            .save(self.output.join(format!("{name}.png"))).map_err(|e| e.to_string())?;
+        self.render_tree(name, state, app, &tree)?;
         let tooltip = tree.iter().find_map(|(_, node)| {
             let WidgetKind::Label { text, .. } = &node.kind else { return None };
             if node.name != "AnimBt::tooltip" { return None; }
@@ -430,6 +429,14 @@ impl Capture {
             "scroll": state.animator2d.blend.scroll.get(), "labels": labels(&tree), "ssm_nodes": ssm_nodes});
         fs::write(self.output.join(format!("{name}.json")), serde_json::to_vec_pretty(&report).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
         Ok(report)
+    }
+
+    fn render_tree(&mut self, name: &str, state: &EditorState, app: &App, tree: &UiTree) -> Result<(), String> {
+        let paint = self.compositor.collect_ui_paint(tree);
+        self.compositor.render_frame(&[], crate::overlay_cfg(app, state), false, &paint, &self.target.view, self.size);
+        let pixels = self.target.readback_rgba8(&self.gpu).map_err(|e| e.to_string())?;
+        image::RgbaImage::from_raw(self.size[0], self.size[1], pixels).ok_or("invalid offscreen buffer")?
+            .save(self.output.join(format!("{name}.png"))).map_err(|e| e.to_string())
     }
 }
 

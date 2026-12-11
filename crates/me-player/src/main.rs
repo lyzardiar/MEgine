@@ -734,8 +734,8 @@ fn prepare_player_startup(options: &Options, reporter: &mut StartupReporter, ove
         return Err(ProjectError::at("ProjectUnreadable", &project, "expected a directory"));
     }
     let manifest = std::fs::symlink_metadata(project.join(me_project::PROJECT_FILE));
-    let cooked_physics_report = options.cooked_physics_report_flag();
-    let (scene, script_entry, runtime) = if cooked_physics_report.is_some() || reporter.requested() || !matches!(manifest, Err(err) if err.kind() == std::io::ErrorKind::NotFound) {
+    let cooked_report = options.cooked_physics_report_flag().or(options.cooked_animator_override_layer.then_some("--animator-override-layer-trace"));
+    let (scene, script_entry, runtime) = if cooked_report.is_some() || reporter.requested() || !matches!(manifest, Err(err) if err.kind() == std::io::ErrorKind::NotFound) {
         let project = Project::open(&project)?;
         let built = me_project::RuntimeSceneCatalog::from_build(&project)?;
         let bundled = if options.scene.is_none() { built.as_ref().map(|catalog| catalog.startup().map(|entry| Path::new(entry.load_path()))).transpose()? } else { None };
@@ -745,7 +745,7 @@ fn prepare_player_startup(options: &Options, reporter: &mut StartupReporter, ove
         let role = if legacy_start || selected.is_some_and(legacy_scene::is_legacy) { Role::Editor } else { Role::Player };
         let scene = if options.audio_capture.is_some() { audio_capture::resolve_scene(&project, selected)? }
             else { project.scene(selected, role, false)? };
-        if let Some(flag) = cooked_physics_report && !scene.relative.file_name().is_some_and(|name| name.to_string_lossy().ends_with(".mscene.bin")) {
+        if let Some(flag) = cooked_report && !scene.relative.file_name().is_some_and(|name| name.to_string_lossy().ends_with(".mscene.bin")) {
             return Err(ProjectError::at("CookedSceneRequired", &scene.absolute, format!("{flag} uses a cooked .mscene.bin startup scene")));
         }
         reporter.resolved(&project, &scene)?;
@@ -765,6 +765,7 @@ fn prepare_player_startup(options: &Options, reporter: &mut StartupReporter, ove
     }
     reporter.acquire_project_activity(&project)?;
     let app = if options.audio_capture.is_some() { load_app_scene(new_player_app_with_audio(audio_capture::CaptureAudioPlugin), &project, scene.as_deref()) }
+        else if options.cooked_animator_override_layer { headless_capture::load_cooked_animator_scene(&project, scene.as_deref()) }
         else { load_app(&project, scene.as_deref(), headless) };
     let mut app = app.map_err(|err| ProjectError::new("SceneCorruptOrUnsupported", err))?;
     let overrides = options.input_overrides.clone().unwrap_or_else(|| overrides_dir.unwrap_or(&project).join(me_platform::action_model::INPUT_OVERRIDES_PATH));
