@@ -64,6 +64,7 @@ pub(crate) const SENSOR: [f32; 4] = [56.0 / 255.0, 189.0 / 255.0, 248.0 / 255.0,
 #[derive(Default)]
 pub(crate) struct PhysicsUi {
     draft: Option<Draft>,
+    area_number_drag: Option<area_force::NumberDrag>,
     pub(crate) settings_scroll: f32,
     pub(crate) keyboard_target: Option<String>,
     keyboard_order: RefCell<focus::TabOrder>,
@@ -352,6 +353,7 @@ pub(crate) fn begin_field(name: &str, state: &mut EditorState, app: &App) -> boo
 }
 
 pub(crate) fn cancel_draft(state: &mut EditorState) {
+    state.physics_ui.area_number_drag = None;
     if state.physics_ui.draft.take().is_some() && state.numeric_field.as_deref().and_then(Field::parse_key).is_some() {
         state.focused_input = FocusedInput::None;
         state.numeric_field = None;
@@ -362,6 +364,7 @@ pub(crate) fn cancel_draft(state: &mut EditorState) {
 
 pub(crate) fn commit_field(state: &mut EditorState, app: &mut App, keep_invalid: bool) -> bool {
     if state.focused_input != FocusedInput::InspectorCanvas || state.physics_ui.draft.is_none() { return false; }
+    state.physics_ui.area_number_drag = None;
     remember_axis(state);
     let mut draft = state.physics_ui.draft.take().unwrap();
     state.focused_input = FocusedInput::None;
