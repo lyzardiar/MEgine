@@ -4,13 +4,13 @@ use super::{Editor, Result, STEP, err, require, wav_header};
 use crate::state::EditorState;
 use me_audio::{AudioDeviceStatus, AudioEngine, AudioSource, ExternalHeadlessAudioClock, MixerCurve, MOCK_SAMPLE_RATE};
 use me_ecs::{Entity, SceneRecordId};
-use me_project::{Project, Role, StagingDir, audio_mixer::{MixerGroupId, MixerReverbDef, PROJECT_AUDIO_MIXER_REL_PATH}};
+use me_project::{Project, Role, StagingDir, audio_mixer::{MixerGroupId, MixerLowPassDef, MixerReverbDef, PROJECT_AUDIO_MIXER_REL_PATH}};
 use me_script::{SceneSwitchQueue, SceneSwitchTarget};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{fs, io::{BufWriter, Write}, path::{Path, PathBuf}};
 
-pub(super) struct Options { steps: usize, actions: PathBuf, scene: Option<PathBuf> }
+pub(super) struct Options { steps: usize, actions: PathBuf, scene: Option<PathBuf>, restart_scene: Option<PathBuf> }
 
 impl Options {
     pub(super) fn parse(args: &[String]) -> Result<Option<Self>> {
@@ -21,7 +21,7 @@ impl Options {
         let Some(actions) = flag("--audio-capture-actions")? else { return Ok(None); };
         let steps = flag("--frames")?.ok_or("--audio-capture-actions requires --frames <fixed steps>")?.parse::<usize>().map_err(err)?;
         require((1..=(u32::MAX as usize - 36) / (STEP * 8)).contains(&steps), "capture frame count exceeds the Float32 WAV range")?;
-        Ok(Some(Self { steps, actions: actions.into(), scene: flag("--scene")?.map(PathBuf::from) }))
+        Ok(Some(Self { steps, actions: actions.into(), scene: flag("--scene")?.map(PathBuf::from), restart_scene: flag("--audio-capture-restart-scene")?.map(PathBuf::from) }))
     }
 }
 
@@ -42,6 +42,7 @@ enum Operation {
     SetSolo { group_id: String, solo: bool },
     Snapshot { key: String, #[serde(default)] duration_frames: u32 },
     SetReverb { group_id: String, bypass: bool, wet: f32, decay_seconds: f32 },
+    SetLowPass { group_id: String, cutoff_hz: f32, bypass: bool },
     Pause,
     Resume,
     Step,
@@ -55,9 +56,8 @@ impl Operation {
         matches!(self, Self::Pause | Self::Resume | Self::Step | Self::Stop | Self::Play | Self::SwitchScene { .. })
     }
 
-    fn apply(&self, editor: &mut Editor) -> Result<Value> {
+    fn apply_mixer(&self, world: &mut me_ecs::World) -> Result {
         let parse = |key: &str| key.parse::<me_base::AssetGuid>().map(MixerGroupId).map_err(err);
-        let world = &mut editor.app.world;
         match self {
             Self::StopSource { record_id } => {
                 let mut query = world.query::<(Entity, &SceneRecordId, &AudioSource)>();
@@ -77,6 +77,17 @@ impl Operation {
             Self::SetReverb { group_id, bypass, wet, decay_seconds } => {
                 world.non_send_mut::<AudioEngine>().set_mixer_group_reverb(parse(group_id)?, MixerReverbDef { bypass: *bypass, wet: *wet, decay_seconds: *decay_seconds }).map_err(err)?;
             }
+            Self::SetLowPass { group_id, cutoff_hz, bypass } => {
+                world.non_send_mut::<AudioEngine>().set_mixer_group_low_pass(parse(group_id)?, MixerLowPassDef { cutoff_hz: *cutoff_hz, bypass: *bypass }).map_err(err)?;
+            }
+            _ => return Err("lifecycle action after mixer rendering began at a fixed step".into()),
+        }
+        Ok(())
+    }
+
+    fn apply_lifecycle(&self, editor: &mut Editor, restart_scene: Option<&Path>) -> Result {
+        let world = &mut editor.app.world;
+        match self {
             Self::Pause | Self::Resume => {
                 let pause = matches!(self, Self::Pause);
                 require(editor.state.is_playing && editor.state.is_paused != pause, "invalid Pause/Resume transition")?;
@@ -93,6 +104,7 @@ impl Operation {
             }
             Self::Play => {
                 require(!editor.state.is_playing, "Play requires a stopped session")?;
+                if let Some(scene) = restart_scene { editor.state.open_scene_document(scene, &mut editor.app)?; }
                 editor.play()?;
             }
             Self::SwitchScene { path } => {
@@ -105,9 +117,9 @@ impl Operation {
                 if let Some(error) = &queue.last_error { return Err(error.to_string()); }
                 require(queue.revision != revision, "scene switch was not applied")?;
             }
-            Self::Step => return Err("Step must render a full fixed block".into()),
+            _ => return Err("expected a boundary lifecycle action".into()),
         }
-        Ok(observe(editor))
+        Ok(())
     }
 }
 
@@ -124,6 +136,7 @@ pub(super) fn capture(project: &Path, output: &Path, options: Options) -> Result
     }
     let project = Project::open(project).map_err(err)?;
     let scene = project.scene(options.scene.as_deref(), Role::Editor, true).map_err(err)?.absolute;
+    let restart_scene = options.restart_scene.as_deref().map(|path| project.scene(Some(path), Role::Editor, true).map(|scene| scene.absolute)).transpose().map_err(err)?;
     let mixer_path = project.root.join(PROJECT_AUDIO_MIXER_REL_PATH);
     let source_mixer = mixer_bytes(&mixer_path)?;
     let mut app = crate::build_editor_app(true);
@@ -142,41 +155,31 @@ pub(super) fn capture(project: &Path, output: &Path, options: Options) -> Result
     let mut pcm = [0.0; STEP * 2];
     let mut bytes = [0; STEP * 8];
     for start in (0..total).step_by(STEP) {
-        let mut frame = start;
-        let mut ticked = false;
-        while frame < start + STEP {
-            if let Some(action) = actions.peek().copied().filter(|action| action.frame == frame) {
-                let before = editor.app.world.non_send::<AudioEngine>().stats().mock_frames;
-                require(before - origin == frame as u64, format!("clock mismatch before action at {frame}"))?;
-                if matches!(action.action, Operation::Step) {
-                    require(frame == start && !ticked && editor.state.is_playing && editor.state.is_paused, "Step requires an unrendered, paused fixed-step boundary")?;
-                    require(!actions.clone().nth(1).is_some_and(|action| action.frame < start + STEP), "Step overlaps another action")?;
-                    let mut result = Err("Editor Step did not tick".into());
-                    editor.state.step_play_frame_with(&mut editor.app, |_, app| {
-                        app.tick_fixed_once();
-                        result = render(app, &mut pcm);
-                    });
-                    result?;
-                    require(editor.app.world.non_send::<AudioEngine>().session_paused(), "Step failed to restore pause")?;
-                    applied.push(json!({"frame": frame, "actual_frame": before - origin, "action": action.action, "state": observe(&editor)}));
-                    actions.next();
-                    break;
-                }
-                if !action.action.lifecycle() && !ticked && editor.state.is_playing && !editor.state.is_paused {
-                    editor.app.tick_fixed_once();
-                    ticked = true;
-                }
-                require(!action.action.lifecycle() || !ticked, "lifecycle actions must precede mixer actions at a fixed-step boundary")?;
-                let state = action.action.apply(&mut editor).map_err(|error| format!("action at frame {frame}: {error}"))?;
-                applied.push(json!({"frame": frame, "actual_frame": before - origin, "action": action.action, "state": state}));
-                actions.next();
-                continue;
+        let mut stepped = false;
+        while let Some(action) = actions.next_if(|action| action.frame == start && (action.action.lifecycle() || !editor.state.is_playing || editor.state.is_paused)) {
+            let actual = clock_at(&editor.app, origin, start)?;
+            if matches!(action.action, Operation::Step) {
+                require(editor.state.is_playing && editor.state.is_paused, "Step requires a paused fixed-step boundary")?;
+                let index = applied.len();
+                let mut result = Err("Editor Step did not tick".into());
+                editor.state.step_play_frame_with(&mut editor.app, |state, app| {
+                    result = render_block(state, app, origin, start, &mut actions, &mut applied, &mut pcm);
+                });
+                result?;
+                clock_at(&editor.app, origin, start + STEP)?;
+                require(editor.app.world.non_send::<AudioEngine>().session_paused(), "Step failed to restore pause")?;
+                applied.insert(index, receipt(action, actual, observe(&editor.state, &editor.app)));
+                stepped = true;
+                break;
             }
-            require(editor.state.is_playing && !editor.state.is_paused, format!("frame {frame}: resume, step or re-enter Play before rendering"))?;
-            if !ticked { editor.app.tick_fixed_once(); ticked = true; }
-            let end = actions.peek().map_or(start + STEP, |action| action.frame.min(start + STEP));
-            render(&mut editor.app, &mut pcm[(frame - start) * 2..(end - start) * 2])?;
-            frame = end;
+            let result = if action.action.lifecycle() { action.action.apply_lifecycle(&mut editor, restart_scene.as_deref()) }
+                else { action.action.apply_mixer(&mut editor.app.world) };
+            result.map_err(|error| format!("action at frame {start}: {error}"))?;
+            applied.push(receipt(action, actual, observe(&editor.state, &editor.app)));
+        }
+        if !stepped {
+            require(editor.state.is_playing && !editor.state.is_paused, format!("frame {start}: resume, step or re-enter Play before rendering"))?;
+            render_block(&editor.state, &mut editor.app, origin, start, &mut actions, &mut applied, &mut pcm)?;
         }
         for (channel, first) in first.iter_mut().enumerate().filter(|(_, first)| first.is_none()) {
             *first = pcm.chunks_exact(2).position(|frame| frame[channel] != 0.0).map(|offset| start + offset);
@@ -185,16 +188,43 @@ pub(super) fn capture(project: &Path, output: &Path, options: Options) -> Result
         writer.write_all(&bytes).map_err(err)?;
     }
     writer.into_inner().map_err(err)?.sync_all().map_err(err)?;
-    require(editor.app.world.non_send::<AudioEngine>().stats().mock_frames - origin == total as u64, "unexpected samples outside capture")?;
+    clock_at(&editor.app, origin, total)?;
+    if editor.state.is_playing { editor.state.exit_play_mode(&mut editor.app); }
+    require(!editor.state.is_playing, "capture failed to stop Editor Play")?;
+    clock_at(&editor.app, origin, total)?;
     require(mixer_bytes(&mixer_path)? == source_mixer, "capture changed the source Mixer file")?;
     let report = json!({"version": 2, "host": "editor", "step_hz": 60, "sample_rate": MOCK_SAMPLE_RATE, "channels": 2,
         "frames_per_step": STEP, "frame_count": total, "sample_count": total * 2, "first_capture_frame": 0,
         "calibration_origin_frame": plan.calibration_origin_frame, "first_nonzero_frame_by_channel": first, "actions": applied,
-        "mixer_file_present": source_mixer.is_some(), "mixer_file_unchanged": true, "scene": editor.scene, "wav": "master.wav"});
+        "mixer_file_present": source_mixer.is_some(), "mixer_file_unchanged": true, "scene": editor.scene, "wav": "master.wav",
+        "end_state": observe(&editor.state, &editor.app)});
     fs::write(stage.path().join("report.json"), serde_json::to_vec_pretty(&report).map_err(err)?).map_err(err)?;
     stage.publish(&output.join("editor-pcm")).map_err(err)?;
     println!("Audio Mixer Editor capture: {total} frames, {} actions", applied.len());
     Ok(())
+}
+
+fn render_block(state: &EditorState, app: &mut me_app::App, origin: u64, start: usize, actions: &mut std::iter::Peekable<std::slice::Iter<'_, Action>>, applied: &mut Vec<Value>, pcm: &mut [f32]) -> Result {
+    app.tick_fixed_once();
+    let mut frame = start;
+    let end = start + STEP;
+    while let Some(action) = actions.next_if(|action| action.frame < end) {
+        render(app, &mut pcm[(frame - start) * 2..(action.frame - start) * 2])?;
+        frame = action.frame;
+        let actual = clock_at(app, origin, frame)?;
+        action.action.apply_mixer(&mut app.world).map_err(|error| format!("action at frame {frame}: {error}"))?;
+        applied.push(receipt(action, actual, observe(state, app)));
+    }
+    render(app, &mut pcm[(frame - start) * 2..])
+}
+
+fn clock_at(app: &me_app::App, origin: u64, frame: usize) -> Result<u64> {
+    let actual = app.world.non_send::<AudioEngine>().stats().mock_frames.checked_sub(origin);
+    actual.filter(|&actual| actual == frame as u64).ok_or_else(|| format!("clock mismatch at frame {frame}: {actual:?}"))
+}
+
+fn receipt(action: &Action, actual: u64, state: Value) -> Value {
+    json!({"frame": action.frame, "actual_frame": actual, "action": action.action, "state": state})
 }
 
 fn mixer_bytes(path: &Path) -> Result<Option<Vec<u8>>> {
@@ -205,17 +235,64 @@ fn mixer_bytes(path: &Path) -> Result<Option<Vec<u8>>> {
     }
 }
 
-fn observe(editor: &Editor) -> Value {
-    let audio = editor.app.world.non_send::<AudioEngine>();
-    let group_volumes: serde_json::Map<String, Value> = editor.state.mixer.asset.groups.iter().filter_map(|group| {
+fn observe(state: &EditorState, app: &me_app::App) -> Value {
+    let audio = app.world.non_send::<AudioEngine>();
+    let group_volumes: serde_json::Map<String, Value> = state.mixer.asset.groups.iter().filter_map(|group| {
         audio.mixer_group_volume(group.id).map(|volume| (group.id.0.to_string(), json!(volume)))
     }).collect();
-    json!({"playing": editor.state.is_playing, "paused": audio.session_paused(), "steps": editor.state.play_step_count,
+    json!({"playing": state.is_playing, "paused": audio.session_paused(), "steps": state.play_step_count,
         "mock_frames": audio.stats().mock_frames, "snapshot": audio.active_mixer_snapshot().1, "group_volumes": group_volumes,
-        "scene": editor.app.world.get_resource::<SceneSwitchQueue>().map(|queue| &queue.current.path)})
+        "scene": app.world.get_resource::<SceneSwitchQueue>().map(|queue| &queue.current.path)})
 }
 
 fn render(app: &mut me_app::App, pcm: &mut [f32]) -> Result {
     let mut audio = app.world.non_send_mut::<AudioEngine>();
     require(audio.device_status() == AudioDeviceStatus::Headless && audio.render_mock_into(pcm) == pcm.len() / 2, "missing production headless PCM frames")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use me_project::audio_mixer::AudioMixerAsset;
+
+    #[test]
+    fn step_replays_mixer_actions_inside_the_paused_block() {
+        std::thread::Builder::new().stack_size(8 * 1024 * 1024).spawn(|| {
+            let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+            let artifacts = repo.join("tmp/docs-artifacts");
+            fs::create_dir_all(&artifacts).unwrap();
+            let stage = StagingDir::new(&artifacts).unwrap();
+            let root = stage.path().join("project");
+            let fixture = Project::open(&repo.join("assets/audio-mixer-snapshots")).unwrap();
+            drop(Editor::new(&fixture.root, &root, stage.path()).unwrap());
+            let (mut mixer, _) = AudioMixerAsset::load_state(&root).for_runtime();
+            mixer.groups.iter_mut().find(|group| group.id == MixerGroupId::SFX).unwrap().low_pass = Some(MixerLowPassDef { cutoff_hz: 1000.0, bypass: false });
+            mixer.save(&root).unwrap();
+            let low_pass = json!({"frame": 921, "action": {"op": "set_low_pass", "group_id": MixerGroupId::SFX.0.to_string(), "cutoff_hz": 2000, "bypass": false}});
+            let snapshot = json!({"frame": 921, "action": {"op": "snapshot", "key": "CombatFocus", "duration_frames": 1600}});
+            let capture_case = |name: &str, actions: Vec<Value>| {
+                let plan = stage.path().join(format!("{name}.json"));
+                let output = stage.path().join(name);
+                fs::create_dir_all(&output).unwrap();
+                fs::write(&plan, serde_json::to_vec(&json!({"version": 2, "calibration_origin_frame": 0, "actions": actions})).unwrap()).unwrap();
+                capture(&root, &output, Options { steps: 3, actions: plan, scene: None, restart_scene: None }).unwrap();
+                output.join("editor-pcm")
+            };
+            let continuous = capture_case("continuous", vec![low_pass.clone(), snapshot.clone()]);
+            let stepped = capture_case("stepped", vec![
+                json!({"frame": 800, "action": {"op": "pause"}}), json!({"frame": 800, "action": {"op": "step"}}),
+                low_pass, snapshot, json!({"frame": 1600, "action": {"op": "resume"}}),
+            ]);
+            let bytes = fs::read(stepped.join("master.wav")).unwrap();
+            assert_eq!(bytes.len(), 44 + 2400 * 8);
+            assert_eq!(bytes, fs::read(continuous.join("master.wav")).unwrap());
+            let report: Value = serde_json::from_slice(&fs::read(stepped.join("report.json")).unwrap()).unwrap();
+            let actions = report["actions"].as_array().unwrap();
+            let frames: Vec<_> = actions.iter().map(|action| action["actual_frame"].as_u64().unwrap()).collect();
+            assert_eq!(frames, [800, 800, 921, 921, 1600]);
+            assert_eq!(actions[1]["state"]["paused"], true);
+            assert_eq!(actions[1]["state"]["mock_frames"].as_u64().unwrap() - actions[0]["state"]["mock_frames"].as_u64().unwrap(), 800);
+            assert_eq!(actions[3]["state"]["snapshot"], "CombatFocus");
+        }).unwrap().join().unwrap();
+    }
 }
