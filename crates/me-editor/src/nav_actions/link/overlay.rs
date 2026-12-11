@@ -257,8 +257,9 @@ fn arrow(tree: &mut UiTree, parent: UiNodeId, view: &View, [a, b]: [Vec2; 2], t:
     let dir = (b - a).normalize_or_zero();
     if dir == Vec2::ZERO { return; }
     let normal = Vec2::new(-dir.y, dir.x);
-    let node = tree.spawn(name, WidgetKind::Panel, UiStyle { absolute_pos: Some([0.0, 0.0]), overlay: true,
-        hit_test_transparent: true, ..Default::default() });
+    // The paint pass culls subtrees by their bounds. Wings use viewport-local coordinates.
+    let node = tree.spawn(name, WidgetKind::Panel, UiStyle { absolute_pos: Some([0.0, 0.0]), width: Some(view.size.x),
+        height: Some(view.size.y), overlay: true, hit_test_transparent: true, ..Default::default() });
     tree.add_child(parent, node);
     for wing in [-1.0, 1.0] {
         named_stroke_segment(tree, node, view.rect(), [tip, tip - dir * 7.0 + normal * wing * 4.0], color, 1.7, false, "NavLinkArrowWing");
