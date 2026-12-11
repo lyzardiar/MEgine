@@ -188,6 +188,7 @@ impl EditorState {
     pub(crate) fn warn_scene_replacement(&mut self, app: &mut App) {
         crate::prefab_input::finish(app, self, false);
         crate::color_picker::cancel_linked_color_drag(app, self);
+        crate::inspector_2d::inspector_sprite_shape_2d::actions::cancel_preview(self, app);
         crate::physics_2d::joints_gizmo::finish(self, app, false);
         self.close_frame_debugger(Some("Scene changed"));
         if self.scene_dirty {
@@ -197,6 +198,7 @@ impl EditorState {
 
     pub(crate) fn reset_scene_editor_state(&mut self, app: &mut App) {
         crate::inspector_ik2d::reset_console(&mut app.world);
+        self.canvas_controls.sprite_shape = Default::default();
         crate::inspector_panel::line_renderer_2d::reset(self);
         self.skin2d.brush.exit();
         crate::nav_actions::finish_field(self, app, false);
@@ -300,6 +302,7 @@ impl EditorState {
 
     pub fn save_current_scene(&mut self, app: &mut App) {
         if crate::inspector_ik2d::cancel(self, app) | crate::scene_ik2d_overlay::finish(self, app, false) { return; }
+        crate::inspector_2d::inspector_sprite_shape_2d::actions::cancel_preview(self, app);
         if self.is_playing {
             self.log("WARN", "Cannot save scene during Play Mode; exit Play Mode first");
             return;

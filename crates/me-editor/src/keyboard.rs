@@ -32,7 +32,7 @@ pub fn push_text(state: &mut EditorState, s: &str) {
     if crate::inspector_image_fill::gradient::insert_text(state, s) { return; }
     if crate::inspector_graphic_effects::insert_text(state, s) { return; }
     if crate::inspector_font_ui::text(state, s) { return; }
-    if crate::state::audio::input::text_input(state, s) || crate::sprite_importer::normal_map::picker_text(state, s) || crate::rule_tile_actions::text(state, s) || crate::tile_palette::text(state, s) || crate::inspector_image_fill_actions::insert_text(state, s) { return; }
+    if crate::state::audio::input::text_input(state, s) || crate::inspector_2d::inspector_sprite_shape_2d::sprites::picker_text(state, s) || crate::sprite_importer::normal_map::picker_text(state, s) || crate::rule_tile_actions::text(state, s) || crate::tile_palette::text(state, s) || crate::inspector_image_fill_actions::insert_text(state, s) { return; }
     match state.focused_input {
         FocusedInput::InspectorScript => crate::inspector_panel::script_actions::input_text(state, s),
         FocusedInput::CameraStackSearch => { crate::inspector_camera_stack_2d::text(state, s); }
@@ -228,7 +228,7 @@ impl EditorInputController {
         if pressed && crate::inspector_camera_stack_2d::key(state, app, code, text, ctrl || modifiers.super_key, shift, alt, repeat) { return; }
         if pressed && !state.lod_inspector.has_focus() && crate::inspector_lod_group::key(state, app, code, text, ctrl || modifiers.super_key, shift, alt) { return; }
         if pressed && crate::inspector_camera_follow_2d::input::key(state, app, code, text, ctrl, shift, alt) { return; }
-        if pressed && crate::sprite_importer::normal_map::picker_key(state, code, text, ctrl, alt) { return; }
+        if pressed && (crate::inspector_2d::inspector_sprite_shape_2d::sprites::picker_key(state, code, text, ctrl, alt) || crate::sprite_importer::normal_map::picker_key(state, code, text, ctrl, alt)) { return; }
         if pressed && let Some(code) = code && crate::rule_tile_variant::picker_key(code, state, app) { return; }
         if pressed && state.rule_tile.create.is_some() && let Some(code) = code {
             if !crate::rule_tile_actions::key(code, ctrl, state, app) && !ctrl && !alt && let Some(text) = text { push_text(state, text); }
@@ -354,7 +354,7 @@ impl EditorInputController {
                         FocusedInput::ProjectRename => commit_project_rename(state, app),
                         FocusedInput::InspectorName => commit_inspector_name(state, app),
                         FocusedInput::InspectorNumber => commit_inspector_number(state, app),
-                        FocusedInput::InspectorCanvas => { if !crate::nav_actions::finish_field(state, app, true) { crate::inspector_2d_actions::commit_field(state, app); } }
+                        FocusedInput::InspectorCanvas => { if !crate::inspector_2d::inspector_sprite_shape_2d::fields::blocks_submit(state) && !crate::nav_actions::finish_field(state, app, true) { crate::inspector_2d_actions::commit_field(state, app); } }
                         _ => state.focused_input = FocusedInput::None,
                     }
                     return;
@@ -606,7 +606,7 @@ impl EditorInputController {
         if state.open_menu == OpenMenu::None && crate::timeline_2d_actions::events::escape(state) { return true; }
         if self.dismiss_canvas_authoring_escape(state, app) { return true; }
         if state.sprite_normal_preview.drag.take().is_some() { return true; }
-        if self.cancel_scene_handles(state, app) { return true; }
+        if self.cancel_scene_handles(state, app) || crate::inspector_2d::inspector_sprite_shape_2d::actions::escape(state, app) { return true; }
         if crate::tile_palette::escape(state) { return true; }
         if crate::inspector_panel::script_input::cancel(state, app) { return true; }
         if state.focused_input == FocusedInput::FrameDebugGraphSearch { return frame_debugger_graph::search_key(Some(KeyCode::Escape), state); }

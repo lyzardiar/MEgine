@@ -1,0 +1,26 @@
+# subtask_7b6168cd · SpriteShape2D 创建入口与 Inspector
+
+基线 `16b2fca`。范围为 `SS2U-02`、`SS2U-03`、`SS2U-08` 和 `SS2U-12` 的编辑器创建、挂载、Inspector、资源槽及 Prefab 字段交互。
+
+## 变更路径
+
+- `crates/me-editor/src/inspector_sprite_shape_2d.rs` 与 `inspector_sprite_shape_2d/` 包含四分区布局、字段命令、独立资源槽、诊断、预览和定向测试。`inspector_2d.rs` 注册组件及折叠标题。
+- `crates/me-editor/src/canvas_menus.rs`、`controls.rs`、`inspector_2d_actions.rs`、`keyboard.rs` 接入菜单、数值、搜索、拖放和取消。
+- `crates/me-editor/src/canvas_color.rs`、`color_picker.rs`、`inspector_canvas_controls/appearance.rs`、`workspace.rs`、`scene_document.rs`、`scene_ops.rs` 接入预览和编辑状态切换。
+- `crates/me-editor/src/panels.rs`、`inspector_prefab.rs`、`inspector_prefab_fields.rs` 接入 Hierarchy 徽章及 18 键覆写。`canvas_preview.rs` 与 `crates/me-render/src/sprite_shape_pass.rs` 发布每槽采样结果。
+
+## 当前检查
+
+| 命令 | 实际结果 | 退出码 |
+| --- | --- | --- |
+| `python scripts/check-arch.py` | 26 个 crate，56 项告警，SpriteShape2D 新文件无软上限告警 | `0` |
+| `git diff --check` | 无空白错误 | `0` |
+| `rustfmt --edition 2024 --config skip_children=true --emit stdout <本任务 Rust 文件>` | Rust 语法检查完成 | `0` |
+| `cargo check -p me-editor --message-format=short` | 受管队列等待回执 | 暂无 |
+| `cargo test -q -p me-editor --bin me-editor sprite_shape_inspector` | 受管队列等待回执 | 暂无 |
+
+## 待批次验证与风险
+
+- 当前基线还未包含 `task_9b4d45a0` 的 `crate::controls::scene_2d_gizmo_input::sprite_shape_gizmo`。Inspector 通过本地作者事务完成点编辑和预览。合并 Scene 控点输入后需接入同一选择状态、诊断和预览事务，再复测 Scene 与 Inspector 的联动。
+- 复测 200 px 四分区、菜单创建位置及挂载守卫、两槽拖放与重绑、Prefab 独立还原及撤销。整合验证需覆盖断链保存三元组、Atlas 回退、Play/Stop 快照与 Editor/Player 对拍。
+- 此轮为无头静态与事务验证。原始日志留在命令会话，无本地抓帧或导出包。

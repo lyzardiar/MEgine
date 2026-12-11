@@ -35,6 +35,7 @@ pub(crate) fn build_live_editor_ui_tree(app: &mut App, state: &EditorState, widt
 }
 
 pub(crate) fn layout_inspector_focus(app: &mut App, state: &mut EditorState, mut build: impl FnMut(&mut App, &EditorState) -> UiTree) -> UiTree {
+    crate::inspector_2d::inspector_sprite_shape_2d::actions::cancel_if_stale(state, app);
     crate::inspector_virtual_camera_2d::sync_preview_focus(app, state);
     let tree = build(app, state);
     let canvas_focus = crate::canvas_binding_ui::reconcile_focus(state);

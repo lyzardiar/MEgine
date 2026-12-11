@@ -243,6 +243,7 @@ impl CanvasPreview {
         self.play_scene_revision = revision;
         self.refresh_assets_if_changed(state, renderer);
         renderer.sync_sprite_shape_assets(&mut app.world, &mut self.assets, &state.project_root);
+        crate::inspector_2d::inspector_sprite_shape_2d::sprites::sync(&mut app.world, renderer);
         CanvasInlineSpriteAssets::sync(&mut app.world, renderer, &mut self.assets, &state.project_root, Some(self.sprite_assets_epoch));
         me_ui_bridge::CanvasRawImageAssets::sync(&mut app.world, renderer, &state.project_root);
         CanvasMaskAssets::sync(&mut app.world, renderer, &mut self.assets, &state.project_root);

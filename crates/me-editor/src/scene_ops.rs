@@ -82,7 +82,7 @@ impl EditorState {
         crate::inspector_graphic_effects::cancel(self);
         crate::inspector_panel::tile_inspector_actions::input::suspend(self);
         crate::prefab_input::finish(app, self, false);
-        crate::color_picker::cancel_linked_color_drag(app, self);
+        crate::color_picker::cancel_linked_color_drag(app, self); crate::inspector_2d::inspector_sprite_shape_2d::actions::cancel_preview(self, app);
         if self.is_playing || crate::inspector_panel::prefab::apply::writing(self) { return 0.0; }
         crate::inspector_panel::prefab::apply::blur(self);
         crate::inspector_components::physics_3d::joint_tool::cancel(self, app);
@@ -383,7 +383,7 @@ impl EditorState {
         crate::polygon_vertices::before_history(self);
         if crate::prefab_input::finish(app, self, false) { return None; }
         if crate::physics_2d::joints_gizmo::finish(self, app, false) { return None; }
-        if crate::inspector_canvas_control_actions::cancel_range_previews(self, app) { return None; }
+        if crate::inspector_canvas_control_actions::cancel_range_previews(self, app) | crate::inspector_2d::inspector_sprite_shape_2d::actions::cancel_preview(self, app) { return None; }
         audio::input::cancel_drag(self, app);
         audio::importer::invalidate_preview(self, app);
         if self.tile_brush.cancel("Undo") { return None; }
@@ -418,7 +418,7 @@ impl EditorState {
         crate::polygon_vertices::before_history(self);
         if crate::prefab_input::finish(app, self, false) { return None; }
         if crate::physics_2d::joints_gizmo::finish(self, app, false) { return None; }
-        if crate::inspector_canvas_control_actions::cancel_range_previews(self, app) { return None; }
+        if crate::inspector_canvas_control_actions::cancel_range_previews(self, app) | crate::inspector_2d::inspector_sprite_shape_2d::actions::cancel_preview(self, app) { return None; }
         audio::input::cancel_drag(self, app);
         audio::importer::invalidate_preview(self, app);
         self.tile_brush.clear_feedback();
