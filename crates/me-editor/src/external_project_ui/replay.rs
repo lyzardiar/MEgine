@@ -1,0 +1,128 @@
+use super::*;
+use crate::controls::EditorInputController;
+use crate::keyboard::EditorKeyInput;
+use me_ui::UiTree;
+use std::time::{Duration, Instant};
+use winit::event::{ElementState, MouseButton};
+use winit::keyboard::{KeyCode, ModifiersState};
+
+pub(crate) fn verify(fixture: &Path, native_root: &Path) -> Result<(), String> {
+    let mut native = EditorState::for_project(native_root.to_path_buf(), native_root.join("assets"));
+    let replacement = native::prepare(&mut native, native_root, true).ok_or("UI replay could not open the MEgine project")?;
+    let app = replacement.app;
+    let mut state = replacement.state;
+    let _reporter = replacement.reporter;
+    state.external_projects = State::with_registry(Registry::memory());
+    state.scene_dirty = true;
+    state.selected = app.world.iter_entities().next().map(|entity| entity.id());
+    let selected = state.selected;
+    let history = app.world.resource::<me_scene::TransactionLog>().undo_len();
+    let mut replay = Replay { app, state, controls: EditorInputController::default(), size: [1600.0, 900.0] };
+    replay.open(OPEN_EXTERNAL)?;
+    require(matches!(replay.ui().dialog, Some(Dialog::Settings)) && !replay.ui().registry.busy(), "disabled menu probed instead of opening settings")?;
+    replay.click("ExternalAdapter_0")?;
+    replay.click("ExternalCancel")?;
+    replay.open(OPEN_EXTERNAL)?;
+    replay.text_path(fixture)?;
+    replay.key(KeyCode::Escape, ModifiersState::empty());
+    require(!replay.ui().routed() && !replay.ui().registry.busy() && replay.ui().focus == "Menu_File", "Escape did not cancel folder selection")?;
+    replay.open(OPEN_EXTERNAL)?;
+    replay.text_path(fixture)?;
+    replay.click("ExternalSubmit")?;
+    replay.click("ExternalCancel")?;
+    let _ = poll_effect(&mut replay.state, None);
+    require(!replay.ui().routed() && !replay.ui().registry.busy(), "cancelled adapter request remained active")?;
+    replay.open(OPEN_EXTERNAL)?;
+    replay.text_path(fixture)?;
+    replay.click("ExternalSubmit")?;
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while replay.ui().frame().is_none() {
+        let _ = poll_effect(&mut replay.state, None);
+        require(Instant::now() < deadline, "UI replay did not receive a preview frame")?;
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    require(replay.ui().frame().is_some_and(|(_, frame)| frame.dimensions() == (320, 240)), "incorrect UI preview size")?;
+    for size in [[1600.0, 900.0], [1024.0, 720.0], [880.0, 640.0]] {
+        replay.size = size;
+        let tree = replay.layout();
+        for name in ["ExternalAssetRoot", "ExternalFrame", "ExternalPreviewViewport", "ExternalReportTab", OPEN_NATIVE] {
+            let rect = crate::workspace::find_rect(&tree, name).ok_or_else(|| format!("{name} missing at {size:?}"))?;
+            require(rect.x >= 0.0 && rect.y >= 0.0 && rect.x + rect.width <= size[0] + 1.0 && rect.y + rect.height <= size[1] + 1.0, "external workspace control exceeded the window")?;
+        }
+    }
+    replay.ui_mut().left_width = 200.0;
+    replay.click("ExternalHierarchyTab")?;
+    replay.click("ExternalReportTab")?;
+    let script = replay.ui().report_issues().iter().position(|issue| issue.code == "SCRIPT_UNSUPPORTED").ok_or("UI report lost the script issue")?;
+    replay.click(&format!("ExternalIssue_{script}"))?;
+    replay.click("ExternalLocate")?;
+    require(matches!(replay.ui().selected, Some(Selection::Component(_))) && replay.ui().content == Content::Details, "Locate did not open the script component")?;
+    let tree = replay.layout();
+    require(crate::workspace::find_rect(&tree, "ExternalField___type__").is_some(), "Locate did not show the source component type")?;
+    replay.click("ExternalReferencesTab")?;
+    let tree = replay.layout();
+    require(tree.iter().any(|(_, node)| node.name.starts_with("ExternalTarget_")), "script target is not navigable")?;
+    for key in [KeyCode::KeyS, KeyCode::KeyZ, KeyCode::KeyY, KeyCode::KeyX, KeyCode::KeyP] { replay.key(key, ModifiersState::CONTROL); }
+    replay.key(KeyCode::Delete, ModifiersState::empty());
+    replay.key(KeyCode::F2, ModifiersState::empty());
+    require(replay.state.scene_dirty && !replay.state.is_playing && replay.state.selected == selected
+        && replay.app.world.resource::<me_scene::TransactionLog>().undo_len() == history, "external shortcuts changed the native draft")?;
+    replay.open(OPEN_NATIVE)?;
+    replay.text_path(fixture)?;
+    replay.click("ExternalSubmit")?;
+    require(replay.ui().active() && replay.ui().error.is_some(), "native preflight accepted a Creator project")?;
+    replay.click("ExternalCancel")?;
+    replay.click(OPEN_NATIVE)?;
+    replay.text_path(native_root)?;
+    replay.click("ExternalSubmit")?;
+    require(!replay.ui().active() && replay.ui().frame().is_none() && replay.state.scene_dirty && replay.state.selected == selected,
+        "opening the suspended MEgine project did not restore its draft")?;
+    Ok(())
+}
+
+fn require(value: bool, failure: &str) -> Result<(), String> {
+    if value { Ok(()) } else { Err(failure.into()) }
+}
+
+struct Replay { app: App, state: EditorState, controls: EditorInputController, size: [f32; 2] }
+
+impl Replay {
+    fn ui(&self) -> &State { &self.state.external_projects }
+    fn ui_mut(&mut self) -> &mut State { &mut self.state.external_projects }
+    fn layout(&mut self) -> UiTree {
+        crate::workspace::build_editor_ui_tree(&crate::theme_ext::build_ide_theme(), &mut self.app, &self.state, self.size[0], self.size[1])
+    }
+
+    fn click(&mut self, name: &str) -> Result<(), String> {
+        let tree = self.layout();
+        let rect = crate::workspace::find_rect(&tree, name).ok_or_else(|| format!("UI replay control {name} missing"))?;
+        let [x, y] = [rect.x + rect.width * 0.5, rect.y + rect.height * 0.5];
+        let hit = crate::controls_ctx::hover_name(&tree, x, y);
+        if hit != name { return Err(format!("UI replay control {name} hit {hit} at {x}, {y}")); }
+        self.controls.handle_cursor_moved(x, y, Some(&tree), &mut self.state, &mut self.app);
+        self.controls.handle_mouse_button(MouseButton::Left, ElementState::Pressed, &tree, &mut self.state, &mut self.app, None);
+        self.controls.handle_mouse_button(MouseButton::Left, ElementState::Released, &tree, &mut self.state, &mut self.app, None);
+        Ok(())
+    }
+
+    fn open(&mut self, option: &str) -> Result<(), String> {
+        self.click("Menu_File")?;
+        self.click("MenuSub_file-open-project")?;
+        self.click(option)
+    }
+
+    fn key(&mut self, code: KeyCode, modifiers: ModifiersState) {
+        self.controls.modifiers = modifiers;
+        for pressed in [true, false] {
+            self.controls.route_key(EditorKeyInput { code: Some(code), pressed, repeat: false, text: None }, &mut self.state, &mut self.app, None);
+        }
+        self.controls.modifiers = ModifiersState::empty();
+    }
+
+    fn text_path(&mut self, path: &Path) -> Result<(), String> {
+        self.click("ExternalPath")?;
+        self.key(KeyCode::KeyA, ModifiersState::CONTROL);
+        crate::keyboard::handle_ime_commit(&mut self.state, path.to_str().ok_or("invalid replay path")?);
+        Ok(())
+    }
+}

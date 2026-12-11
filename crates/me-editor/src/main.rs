@@ -63,6 +63,8 @@ mod screen_reader;
 mod headless_screen_reader;
 mod gizmo_drag;
 mod headless;
+mod external_projects;
+mod external_project_ui;
 mod headless_canvas;
 mod headless_canvas_event_trigger_authoring;
 mod headless_anim2d_events;
@@ -86,6 +88,7 @@ mod edge_collider_2d_verification_args;
 mod headless_edge_collider_2d;
 mod headless_composite_collider_2d;
 mod headless_area_force_2d;
+mod headless_buoyancy_effector_2d;
 mod headless_constant_force_2d;
 mod headless_relative_joint_2d;
 mod headless_box_cast_2d;
@@ -566,6 +569,8 @@ impl NativeEditorRunner {
                 self.apply_window_action(event_loop);
             }
             WindowEvent::RedrawRequested => {
+                external_project_ui::poll_window(self);
+                if external_project_ui::render_window(self) { return; }
                 frame_timing = slow_frame::Timing::start(self.last_traced_redraw_end.take());
                 let gamepads = self.gamepads.poll();
                 if self.window.as_ref().is_some_and(|window| {
@@ -725,7 +730,7 @@ fn main() {
         if let Err(error) = result { eprintln!("{error}"); std::process::exit(1); }
         return;
     }
-    if headless::run_early_verifier(&args_os) { return; }
+    if headless::run_early_verifier(&args_os) || external_projects::run_if_requested(&args_os) { return; }
     if args_os.len() == 1 && args_os[0] == "--engine-info" {
         me_project::print_engine_info(me_project::Role::Editor);
         return;
@@ -921,22 +926,7 @@ fn run_editor(args: &[std::ffi::OsString]) -> me_project::Result<()> {
     let project_startup::Startup { project, scene: startup_scene, mut reporter, nographics, dap_port, screen_reader } = project_startup::Startup::parse(args)?;
     let mut state = project.map_or_else(EditorState::default, |project| EditorState::for_project(project.root, project.assets));
     script_debug_ui::open_startup(&mut state, dap_port);
-    if nographics {
-        let mut app = build_editor_app(true);
-        if let Err(error) = state.mixer.sync(&mut app) { state.log("WARN", error); }
-        if let Some(path) = startup_scene && let Err(err) = state.open_scene_document(&path, &mut app) {
-            let err = me_project::ProjectError::at("SceneCorruptOrUnsupported", &path, err);
-            if let Err(report_error) = reporter.failed(&err) { eprintln!("{report_error}"); }
-            return Err(err);
-        }
-        app.tick_edit_only();
-        if let Some(options) = screen_reader && let Err(error) = headless_screen_reader::run(&mut app, &mut state, &options) {
-            let error = me_project::ProjectError::at("CaptureFailed", &options.report, error);
-            if let Err(report_error) = reporter.failed(&error) { eprintln!("{report_error}"); }
-            return Err(error);
-        }
-        return reporter.ready();
-    }
+    if nographics { return project_startup::run_headless(state, startup_scene, reporter, screen_reader); }
     let event_loop = me_platform::input::build_touch_event_loop::<EditorUserEvent>().map_err(|err| {
         let err = me_project::ProjectError::new("GraphicsInitFailed", err.to_string());
         if let Err(report_error) = reporter.failed(&err) { eprintln!("{report_error}"); }

@@ -22,6 +22,7 @@ pub(crate) struct EditorKeyInput<'a> {
 }
 
 pub fn push_text(state: &mut EditorState, s: &str) {
+    if crate::external_project_ui::text(state, s) { return; }
     if crate::inspector_2d::adaptive::text(state, s) { return; }
     if crate::inspector_virtual_list::input::insert_template_text(state, s) { return; }
     if crate::localization_actions::insert_text(state, s) { return; }
@@ -83,6 +84,7 @@ impl EditorInputController {
     }
 
     pub(crate) fn route_key(&mut self, input: EditorKeyInput<'_>, state: &mut EditorState, app: &mut App, renderer: Option<&mut SceneRenderer>) {
+        if crate::external_project_ui::key(input, self.modifiers, state, app) { return; }
         let EditorKeyInput { code, pressed, repeat, text } = input;
         let ctrl = self.modifiers.control_key();
         let shift = self.modifiers.shift_key();
@@ -141,6 +143,15 @@ impl EditorInputController {
         if state.game_capture_owned() && state.input_actions.consume_owned_key(&input) { return; }
         if self.route_captured_game_key(EditorKeyInput { code, pressed, repeat, text }, modifiers, state, app) { return; }
         if crate::state::input_actions_editor::key(&input, modifiers, state, app) { return; }
+        if pressed && !repeat && ctrl && code == Some(KeyCode::KeyP)
+            && (crate::physics_2d::buoyancy_draft_active(state) || crate::physics_2d::buoyancy_mask_open(state)) {
+            crate::physics_2d::cancel_buoyancy_draft(state);
+            state.close_menus();
+            if self.handle_global_shortcut(KeyCode::KeyP, state, app) {
+                self.editor_shortcut_keys.insert(KeyCode::KeyP);
+                return;
+            }
+        }
         if crate::physics_2d::popup::area_popup_panel(state).is_some() {
             if pressed && let Some(code) = code {
                 if !ctrl && !alt && !modifiers.super_key { crate::physics_2d::popup_key(code, shift, state, app); }
@@ -149,7 +160,7 @@ impl EditorInputController {
             return;
         }
         if repeat && code == Some(KeyCode::Space) && state.focus_panel == FocusPanel::Inspector
-            && state.physics_ui.keyboard_target.as_deref() == Some(crate::physics_2d::constant_force::ENABLE) { return; }
+            && matches!(state.physics_ui.keyboard_target.as_deref(), Some(crate::physics_2d::constant_force::ENABLE | crate::physics_2d::buoyancy_effector::ENABLE)) { return; }
         if crate::physics_2d::area_draft_active(state) {
             if !pressed { return; }
             match code {

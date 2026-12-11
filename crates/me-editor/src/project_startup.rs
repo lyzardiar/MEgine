@@ -63,3 +63,20 @@ impl Startup {
 }
 
 fn project_path(scene: &me_project::SceneLocation) -> PathBuf { scene.absolute.clone() }
+
+pub(crate) fn run_headless(mut state: crate::state::EditorState, scene: Option<PathBuf>, mut reporter: StartupReporter, options: Option<crate::headless_screen_reader::Options>) -> Result<()> {
+    let mut app = crate::build_editor_app(true);
+    if let Err(error) = state.mixer.sync(&mut app) { state.log("WARN", error); }
+    if let Some(path) = scene && let Err(err) = state.open_scene_document(&path, &mut app) {
+        let err = ProjectError::at("SceneCorruptOrUnsupported", &path, err);
+        if let Err(report_error) = reporter.failed(&err) { eprintln!("{report_error}"); }
+        return Err(err);
+    }
+    app.tick_edit_only();
+    if let Some(options) = options && let Err(error) = crate::headless_screen_reader::run(&mut app, &mut state, &options) {
+        let error = ProjectError::at("CaptureFailed", &options.report, error);
+        if let Err(report_error) = reporter.failed(&error) { eprintln!("{report_error}"); }
+        return Err(error);
+    }
+    reporter.ready()
+}

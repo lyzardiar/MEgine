@@ -75,3 +75,4 @@ macro_rules! particle_layout {
 particle_layout!(ParticleV72);
 particle_layout!(TrailParticle, trails: Option<me_vfx::ParticleTrails2D>);
 particle_layout!(LimitParticle, limit_velocity: me_vfx::ParticleLimitVelocity2D);
+particle_layout!(TrailLimitParticle, limit_velocity: me_vfx::ParticleLimitVelocity2D, trails: Option<me_vfx::ParticleTrails2D>);

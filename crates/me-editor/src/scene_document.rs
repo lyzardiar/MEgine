@@ -79,6 +79,7 @@ impl EditorState {
             crate::inspector_components::physics_3d::cancel_field(self);
             self.physics_3d_ui.keyboard_target = None;
             crate::physics_2d::cancel_draft(self);
+            crate::physics_2d::cancel_buoyancy_draft(self);
             self.physics_ui.clear_composite_error();
             self.physics_ui.keyboard_target = None;
             if self.focused_input == crate::state::FocusedInput::InspectorCanvas {
