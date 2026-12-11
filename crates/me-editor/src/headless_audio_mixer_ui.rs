@@ -23,9 +23,17 @@ impl Editor {
     fn check_layout(&mut self, mut frames: Option<&mut WindowFrames>) -> Result<Value> {
         self.state.focus_panel = FocusPanel::AudioMixer;
         let weapons = self.group("Weapons")?;
+        let add_group = "Btn_MixerAddGroup";
         let mut tiers = Vec::new();
         for width in [560.0, 300.0, 200.0] {
-            let tree = self.docked("audio_mixer", width, 1400.0);
+            self.state.mixer_scroll = 0.0;
+            self.state.mixer.reveal_focus = false;
+            let overview = self.docked("audio_mixer", width, 1400.0);
+            let initial_pane = rect(&overview, "AudioMixerPane")?;
+            let body = rect(&overview, "AudioMixerPane::Body")?;
+            let initial_add = rect(&overview, add_group)?;
+            let overview_height = 1400.0 + (body.height - initial_pane.height).max(0.0).ceil();
+            let tree = if overview_height > 1400.0 { self.docked("audio_mixer", width, overview_height) } else { overview };
             let pane = rect(&tree, "AudioMixerPane")?;
             require(pane.width == width, format!("expected Mixer width {width}, got {}", pane.width))?;
             let (buttons, mut decorations) = geometry(&tree, pane, |node| belongs(&tree, node, "AudioMixerPane"))?;
@@ -45,7 +53,7 @@ impl Editor {
                     require(is_button(route) == group.output.is_some(), "Master output or child Out has incorrect interaction")?;
                 }
                 self.click(&tree, &out, "::lbl")?;
-                let menu = self.docked("audio_mixer", width, 1400.0);
+                let menu = self.docked("audio_mixer", width, overview_height);
                 require(labels(&menu, "MixerPathPreview").contains("Weapons (0.50) → Sfx (1.00) → Master (1.00) · Path Gain 0.500 (-6.02 dB)"), "strip path does not show the chained gain")?;
                 verify_text(&menu, "MixerPathPreview")?;
                 decorations += geometry(&menu, pane, |node| node.name.starts_with("MixerParent_"))?.1;
@@ -58,26 +66,46 @@ impl Editor {
                 self.key(KeyCode::Escape, false, None)?;
                 require(self.state.mixer.menu.is_none() && self.focus(false) == Some(out.clone()), "Out Escape did not restore focus")?;
             }
-            decorations += self.snapshot_menu(&tree, width)?;
-            tiers.push(json!({"width": width, "buttons": buttons, "decoration_samples": decorations, "tab_order": stops,
+            decorations += self.snapshot_menu(&tree, width, overview_height)?;
+            tiers.push(json!({"width": width, "initial_viewport_height": initial_pane.height, "content_height": body.height,
+                "initial_add_bottom": initial_add.y + initial_add.height - initial_pane.y,
+                "overview_height": overview_height, "buttons": buttons, "decoration_samples": decorations, "tab_order": stops,
                 "full_glyph_labels": {"M": glyphs[0], "S": glyphs[1], "▶": glyphs[2]}}));
         }
 
+        self.state.mixer_scroll = 0.0;
+        self.state.mixer.reveal_focus = false;
         let clipped = self.docked("audio_mixer", 200.0, 290.0);
-        let add = rect(&clipped, "Btn_MixerAddGroup")?;
-        require(hover_name(&clipped, add.x + 4.0, add.y + 4.0) != "Btn_MixerAddGroup", "clipped Mixer button was hit")?;
+        let add = rect(&clipped, add_group)?;
+        let pane = rect(&clipped, "AudioMixerPane")?;
+        require(add.y >= pane.y + pane.height && hover_name(&clipped, add.x + 4.0, add.y + 4.0) != add_group, "clipped Mixer button was hit")?;
         self.state.mixer.focus = None;
         self.key(KeyCode::Tab, true, None)?;
+        require(self.focus(false).as_deref() == Some(add_group), "reverse Tab did not focus Add Group")?;
         let scrolled = self.docked("audio_mixer", 200.0, 290.0);
-        let focus = self.focus(false).ok_or("missing reverse Tab focus")?;
-        let focused = rect(&scrolled, &focus)?;
-        require(hover_name(&scrolled, focused.x + 4.0, focused.y + 4.0) == focus && self.state.mixer_scroll > 0.0, "Tab did not reveal the clipped Mixer control")?;
+        let pane = rect(&scrolled, "AudioMixerPane")?;
+        let (buttons, _) = geometry(&scrolled, pane, |node| node.name == add_group)?;
+        require(buttons == 1, "Add Group is not interactive")?;
+        verify_text(&scrolled, add_group)?;
+        let scroll = self.state.mixer_scroll;
+        require(scroll > 0.0, "Tab did not scroll Add Group into view")?;
+        if let Some(frames) = frames.as_deref_mut() {
+            frames.save(self, &scrolled, "mixer-200-add-group-focused.png")?;
+        }
+        let original = self.state.mixer.asset.clone();
+        let parent = self.state.mixer.group;
+        self.key(KeyCode::Space, false, None)?;
+        require(self.state.mixer.asset.groups.len() == original.groups.len() + 1
+            && self.state.mixer.group(self.state.mixer.group).is_some_and(|group| group.output == Some(parent)), "Add Group did not create a child")?;
+        self.command("MixerUndo")?;
+        require(self.state.mixer.asset == original && !self.state.mixer.can_undo(), "Add Group was not one undoable edit")?;
         self.state.mixer_scroll = 0.0;
 
         self.route_edit(weapons)?;
         let inspector = self.inspector_picker(weapons, frames.as_deref_mut())?;
         let live = self.runtime_ui(weapons, frames)?;
-        Ok(json!({"tiers": tiers, "inspector": inspector, "runtime": live, "clipped_focus_revealed": true, "route_undo": 1}))
+        Ok(json!({"tiers": tiers, "inspector": inspector, "runtime": live, "clipped_focus_revealed": true, "route_undo": 1,
+            "add_group": {"width": pane.width, "viewport_height": pane.height, "scroll_px": scroll, "keyboard_created_child": true, "undo": 1}}))
     }
 
     pub(super) fn docked(&mut self, panel: &str, width: f32, height: f32) -> UiTree {
@@ -131,9 +159,9 @@ impl Editor {
         self.state.mixer.focus_order.borrow().iter().filter(|id| id.starts_with(prefix)).cloned().collect()
     }
 
-    fn snapshot_menu(&mut self, tree: &UiTree, width: f32) -> Result<usize> {
+    fn snapshot_menu(&mut self, tree: &UiTree, width: f32, height: f32) -> Result<usize> {
         self.click(tree, "MixerSnapshotPick", "::lbl")?;
-        let menu = self.docked("audio_mixer", width, 1400.0);
+        let menu = self.docked("audio_mixer", width, height);
         let options = self.state.mixer.focus_order.borrow().iter()
             .filter(|id| id.starts_with("MixerSelectSnap_") || id.starts_with("Btn_MixerPreviewSnap_")).cloned().collect::<Vec<_>>();
         self.menu_cycle(&options, false)?;
@@ -143,7 +171,7 @@ impl Editor {
         self.key(KeyCode::Escape, false, None)?;
         require(self.state.mixer.menu.is_none() && self.focus(false).as_deref() == Some("MixerSnapshotPick"), "snapshot Escape did not restore focus")?;
         self.key(KeyCode::Space, false, None)?;
-        self.docked("audio_mixer", width, 1400.0);
+        self.docked("audio_mixer", width, height);
         self.key(KeyCode::ArrowDown, false, None)?;
         self.key(KeyCode::Space, false, None)?;
         require(self.state.mixer.menu.is_none() && self.focus(false).as_deref() == Some("MixerSnapshotPick"), "snapshot Go did not restore focus")?;
@@ -354,7 +382,7 @@ fn geometry(tree: &UiTree, pane: UiRect, scope: impl Fn(&UiNode) -> bool) -> Res
     for (index, (_, node)) in buttons.iter().enumerate() {
         let r = node.computed_rect;
         require(r.x >= pane.x - 0.01 && r.x + r.width <= pane.x + pane.width + 0.01
-            && r.y >= pane.y - 0.01 && r.y + r.height <= pane.y + pane.height + 0.01, format!("{} overflows the pane", node.name))?;
+            && r.y >= pane.y - 0.01 && r.y + r.height <= pane.y + pane.height + 0.01, format!("{} {r:?} overflows the pane {pane:?}", node.name))?;
         if let Some((_, other)) = buttons[index + 1..].iter().find(|(_, other)| overlaps(r, other.computed_rect)) {
             return Err(format!("{} {r:?} overlaps {} {:?} in pane {pane:?}", node.name, other.name, other.computed_rect));
         }
