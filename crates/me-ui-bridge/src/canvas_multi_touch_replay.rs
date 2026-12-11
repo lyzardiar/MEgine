@@ -263,10 +263,10 @@ impl Replay {
                 }
                 PointerAction::Press(Left) if receiver.is_none() && hit.is_some() && event.consumed => self.push(step, "deny", pointer, hit, None, Some("Busy")),
                 PointerAction::Press(Left) if receiver.is_some() || hit.is_some() => self.push(step, "down", pointer, hit, receiver, None),
-                PointerAction::Move if (pointer != MOUSE_POINTER_ID || self.mouse_press) && (receiver.is_some() || hit.is_some()) => {
+                PointerAction::Move if event.receiver.is_some() && (pointer != MOUSE_POINTER_ID || self.mouse_press) => {
                     self.push(step, "move", pointer, hit, receiver, None);
                 }
-                PointerAction::Release(Left) if receiver.is_some() || hit.is_some() => self.push(step, "up", pointer, hit, receiver, None),
+                PointerAction::Release(Left) if event.receiver.is_some() => self.push(step, "up", pointer, hit, receiver, None),
                 _ => {}
             }
             if let Some(click) = &event.click { self.push(step, "click", pointer, hit, self.name(click.button), None); }

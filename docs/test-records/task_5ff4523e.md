@@ -15,8 +15,9 @@
 | 差异空白 | `git diff --check` | 退出码 0。 |
 | 获批夹具 | 按路由规格 §5.2 提取 JSON，解析并检查 CMT-01～10 的编号 | 退出码 0。SHA-256 `9bfc9b725ea180a7566d18442c533a81865181d512f3f0a03d61cc5b3358872c`。 |
 | 共享回放首次编译 | `cargo test -q -p me-ui-bridge --test canvas_multi_touch_replay` | 退出码 101。共享库通过编译，回放夹具的坐标闭包报 E0282。已补 `f32` 标注。 |
+| 共享回放首次执行 | `cargo test -q -p me-ui-bridge --test canvas_multi_touch_replay -- --nocapture` | 退出码 101。6 个 UE 补充测试通过。基础夹具 8 项通过、2 项失败。CMT-03 和 CMT-10 的诊断命中被误记为 Move／Up 派发。 |
 
-重新执行 `cargo test -q -p me-ui-bridge --test canvas_multi_touch_replay -- --nocapture`。受管构建现在等待共享锁。首次日志为 `tmp/docs-artifacts/task_5ff4523e/shared-replay.log`，重跑日志为 `tmp/docs-artifacts/task_5ff4523e/shared-replay-retry.log`。
+回放现在按实际接收者记录 Move／Up，逐步诊断仍记录即时命中。获批夹具的 BLAKE3 为 `6b90b415a7dd336e4489042b00bf9f85c9fe21557b895b5746fa14a4249615cf`。首次编译与首次执行的日志分别为 `tmp/docs-artifacts/task_5ff4523e/shared-replay.log` 和 `tmp/docs-artifacts/task_5ff4523e/shared-replay-retry.log`。修正后的回放已进入受管队列，日志为 `tmp/docs-artifacts/task_5ff4523e/shared-replay-verified.log`。
 
 ## 待批次验证
 
