@@ -11,12 +11,14 @@
 | --- | --- | --- |
 | `git diff --check` | 通过 | 0 |
 | `rustfmt --edition 2024 --config skip_children=true --emit stdout <本任务 Rust 文件>` | 11 个文件通过语法解析 | 0 |
+| `git merge-tree --write-tree 1c892b7 8141496` | 与共享渲染提交的合入预检通过 | 0 |
+| `cargo check -p me-editor --tests --message-format=short` | 检查到 `me-editor` 后报 21 个接口错误。隔离候选缺少渲染和 Inspector 提交，编译器使用的 `me-vfx` 接口也缺少本工作树已有的拖尾定义 | 1 |
 
-原始快检记录位于 `tmp/docs-artifacts/subtask_079a4a21/static-check.txt`，SHA-256 为 `73355A49FCE2ACE0109C4E5617D9F0C1F787EB6F9438FCF8CA946547BF959FBF`。
+快检记录位于 `tmp/docs-artifacts/subtask_079a4a21/`。其中 `static-check.txt` 的 SHA-256 为 `73355A49FCE2ACE0109C4E5617D9F0C1F787EB6F9438FCF8CA946547BF959FBF`。同目录有 `render-merge-precheck.txt` 和 `cargo-check-excerpt.txt`。
 
 ## 合入批次
 
-共享渲染与 Inspector 依赖分别由 `subtask_a6a4eb75` 和 `subtask_5656f01d` 交付。同一集成候选执行以下命令。公开运行产物记录实际候选提交和进程退出码。
+共享渲染与 Inspector 依赖分别由 `subtask_a6a4eb75` 和 `subtask_5656f01d` 交付。类型检查、定向测试和离屏复放在同一集成候选执行。运行产物记录实际候选提交和进程退出码。本次定向测试和离屏复放未执行。
 
 ```powershell
 $env:MENGINE_BUILD_ID = git rev-parse HEAD
