@@ -72,12 +72,13 @@ impl Form<'_> {
         let edit_row = self.row(self.body, "ShapeEditSplineRow");
         self.button(edit_row, EDIT, caption, None, true, editing);
         self.buttons("ShapePresets", &[("Btn_ShapePresetSquare", "Square"), ("Btn_ShapePresetOctagon", "Octagon"), ("Btn_ShapePresetArch", "Arch")]);
-        let (contour, color) = match (self.error, vertices) {
-            (None, Some(vertices)) => (format!("CCW · {vertices}/512 verts"), pk::MUTED),
-            (Some(SplineShapeError::SelfIntersecting { .. }), _) => ("Self-Intersecting".into(), pk::ERR),
-            _ => ("Invalid Contour".into(), pk::ERR),
+        let count = shape.control_points.len();
+        let (summary, color) = match (self.error, vertices) {
+            (Some(SplineShapeError::SelfIntersecting { .. }), _) => (format!("{count}/64 pts · Self-Intersecting"), pk::ERR),
+            (None, Some(vertices)) => (format!("{count}/64 pts · CCW · {vertices}/512 verts"), pk::MUTED),
+            _ => (format!("{count}/64 pts · Invalid Contour"), pk::ERR),
         };
-        self.caption("ShapeContour", &format!("{}/64 pts · {contour}", shape.control_points.len()), color);
+        self.caption("ShapeContour", &summary, color);
         self.slider("Input_ShapeDetailTol", "Detail Tol", shape.spline_detail_tolerance);
         let n = shape.control_points.len();
         let row = self.row(self.body, "ShapePointActions");
@@ -166,10 +167,9 @@ impl Form<'_> {
         };
         self.card_label(card, "ShapeContourDiagnostics::title", title, 11.0, pk::ERR, FontKind::SansSemibold);
         if let SplineShapeError::SelfIntersecting { first_segment, second_segment } = error {
-            for (row, segment) in [first_segment, second_segment].into_iter().enumerate() {
-                if row == 1 && first_segment == second_segment { break; }
-                let next = (segment + 1) % count;
-                self.card_label(card, &format!("ShapeContourDiagnostics::segment::{row}"), &format!("Segment #{segment} (#{segment}→#{next})"), 10.0, pk::TEXT, FontKind::Sans);
+            for segment in std::iter::once(first_segment).chain((second_segment != first_segment).then_some(second_segment)) {
+                let end = (segment + 1) % count;
+                self.card_label(card, &format!("ShapeContourDiagnostics::seg_{segment}"), &format!("Seg #{segment} · Points #{segment} → #{end}"), 10.0, pk::TEXT, FontKind::Sans);
             }
             self.button(card, "Btn_ShapeSelectSegment", &format!("Select Seg #{first_segment}"), None, true, false);
             self.button(card, "Btn_ShapeUntangle", "Untangle Crossing", None, actions::can_untangle(self.state, app, owner), false);
