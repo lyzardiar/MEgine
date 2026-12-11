@@ -7403,3 +7403,4 @@ HI-03／04 执行 `crew-build -- python -B tmp/docs-artifacts/hub-release-retest
 
 - `task_e6fb9c51` 冻结基线 `16a675a5605fc88c515db2a3d609269a23afcd6f`，包含区域 `91ddfda`、浮力 `b441c22`、触控 `5a0ced4`。三程序构建退出 0。[候选清单](../tmp/shared-release-candidates/16a675a/candidate.json) · [验收分片](test-records/task_e6fb9c51.md)
 - 区域双端版本 2 的 30 条轨迹、159 步一致；触控 CMT-01～10 双端各 10/10，报告一致。浮力 Editor 6/7：BE2-U01 的 Layer 31 Apply 断言失败，U02～U06 和 BE2-07 通过。区域和浮力 Editor 已有基础离屏帧。生产 Cook、BIN 启动、浮力 Player 与完整视觉矩阵尚待本批回填。[证据](../tmp/docs-artifacts/task_e6fb9c51/)
+- 浮力生产 Cook 退出 0，包内 Player 指纹与候选一致，离屏启动退出 0。Player 专用回放失败：内部参数缺少 `--out`，外部补该参数又被拒绝。具体位置、复现和日志见分片；双端逐步对账未完成。
