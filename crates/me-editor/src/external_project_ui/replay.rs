@@ -9,7 +9,7 @@ use winit::keyboard::{KeyCode, ModifiersState};
 pub(crate) fn verify(fixture: &Path, native_root: &Path) -> Result<(), String> {
     let mut native = EditorState::for_project(native_root.to_path_buf(), native_root.join("assets"));
     let replacement = native::prepare(&mut native, native_root, true).ok_or("UI replay could not open the MEgine project")?;
-    let mut app = replacement.app;
+    let app = replacement.app;
     let mut state = replacement.state;
     let _reporter = replacement.reporter;
     state.external_projects = State::with_registry(Registry::memory());
@@ -89,7 +89,9 @@ struct Replay { app: App, state: EditorState, controls: EditorInputController, s
 impl Replay {
     fn ui(&self) -> &State { &self.state.external_projects }
     fn ui_mut(&mut self) -> &mut State { &mut self.state.external_projects }
-    fn layout(&mut self) -> UiTree { crate::workspace::build_editor_ui_tree(&mut self.app, &self.state, self.size[0], self.size[1]) }
+    fn layout(&mut self) -> UiTree {
+        crate::workspace::build_editor_ui_tree(&crate::theme_ext::build_ide_theme(), &mut self.app, &self.state, self.size[0], self.size[1])
+    }
 
     fn click(&mut self, name: &str) -> Result<(), String> {
         let tree = self.layout();

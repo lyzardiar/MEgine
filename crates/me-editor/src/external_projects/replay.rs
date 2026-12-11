@@ -221,7 +221,7 @@ fn check_pixels(session: &Session, missing: bool) -> Result<String, String> {
     }
     for (color, expected) in [(parent, Some([60, 64, 131, 111])), (child, (!missing).then_some([200, 136, 247, 167]))] {
         let bbox = pixels.enumerate_pixels().filter(|(_, _, pixel)| pixel.0.iter().zip(color).all(|(a, b)| a.abs_diff(b) <= 2))
-            .fold(None, |bounds, (x, y, _)| Some(match bounds {
+            .fold(None::<[u32; 4]>, |bounds, (x, y, _)| Some(match bounds {
                 None => [x, y, x, y],
                 Some([left, top, right, bottom]) => [left.min(x), top.min(y), right.max(x), bottom.max(y)],
             }));
