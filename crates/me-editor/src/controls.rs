@@ -53,6 +53,7 @@ pub struct EditorInputController {
     pub space_held: bool,
     pub(crate) editor_shortcut_keys: HashSet<KeyCode>,
     pub(crate) active_drag: Option<ActiveDrag>,
+    pub(crate) editor_touch: bool,
     tile_brush_left_held: bool,
     weight_brush_left_held: bool,
     tile_brush_has_pointer: bool,
@@ -68,6 +69,7 @@ impl Default for EditorInputController {
             space_held: false,
             editor_shortcut_keys: HashSet::new(),
             active_drag: None,
+            editor_touch: false,
             tile_brush_left_held: false,
             weight_brush_left_held: false,
             tile_brush_has_pointer: false,
@@ -106,7 +108,7 @@ impl EditorInputController {
         }
         if let Some(t) = tree {
             update_menu_hover(t, x, y, state);
-            if !self.canvas_range_drag(state) && state.skin_ui.draft.is_none() && state.game_pointer(t, self.cursor_px, PointerAction::Move) {
+            if !self.editor_touch && !self.canvas_range_drag(state) && state.skin_ui.draft.is_none() && state.game_pointer(t, self.cursor_px, PointerAction::Move) {
                 return;
             }
         }
@@ -347,7 +349,7 @@ impl EditorInputController {
         if sprite_drag && button != MouseButton::Left { return; }
         if !preview_3d && self.active_drag.is_none() && crate::particle_preview::input::pointer(state, app, tree, self.cursor_px, button, btn_state) { return; }
         let editor_release = (sprite_drag || matches!(self.active_drag, Some(ActiveDrag::SpriteSlice(_))) || state.skin_ui.draft.is_some()) && btn_state == ElementState::Released;
-        if !editor_release && !self.canvas_range_drag(state) && !state.game_stop_press(tree, self.cursor_px, button, btn_state) && let Some(button) = crate::game_input::mouse_button(button) {
+        if !self.editor_touch && !editor_release && !self.canvas_range_drag(state) && !state.game_stop_press(tree, self.cursor_px, button, btn_state) && let Some(button) = crate::game_input::mouse_button(button) {
             let pressed = btn_state.is_pressed();
             let action = if pressed { PointerAction::Press(button) } else { PointerAction::Release(button) };
             if state.game_pointer(tree, self.cursor_px, action) {

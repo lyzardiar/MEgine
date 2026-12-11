@@ -174,6 +174,13 @@ impl CanvasRuntime {
         self.nav_ime_request(world)
     }
 
+    pub fn set_nav_paused_with_world(&mut self, world: &mut World, paused: bool) -> CanvasImeRequest {
+        self.set_nav_paused(world, paused);
+        if self.restore_cancelled_sliders(world) && let Some(view) = self.frame.view() { self.relayout(world, view); }
+        self.drag_drop.flush(&self.frame, world);
+        self.nav_ime_request(world)
+    }
+
     /// Also usable after a pointer, wheel, layout or lifecycle event with no navigation frame.
     pub fn nav_ime_request(&self, world: &World) -> CanvasImeRequest {
         let allowed = !self.nav.paused && self.focused_input().is_some_and(|entity| {
@@ -231,7 +238,9 @@ impl CanvasRuntime {
                 filtered = CanvasNavInput { ime_preedit: None, ime_committed: String::new(), ime_disabled: false, ..input.clone() };
                 &filtered
             } else { input };
+            let focus_before = self.focused_entity();
             self.route_nav_frame(world, effective, &pads, pointer_clicked, &mut output);
+            if self.focused_entity() != focus_before { self.commit_pointer_focus(crate::MOUSE_POINTER_ID); }
             self.finish_trigger_boundary(world, trigger_boundary);
             dispatch(self, world, &output);
             let trigger_boundary = self.begin_trigger_input();
@@ -379,7 +388,7 @@ impl CanvasRuntime {
                     .map(|home| (if home { 0.0 } else { 1.0 }, CanvasScrollbarChangeSource::Keyboard)),
             };
             if let Some((progress, source)) = adjustment {
-                output.layout_changed |= self.set_scrollbar_progress(world, entity, progress, source);
+                if !self.scrollbar_busy(world, None, status) { output.layout_changed |= self.set_scrollbar_progress(world, entity, progress, source); }
                 return;
             }
         }
@@ -396,7 +405,7 @@ impl CanvasRuntime {
             if let Some(command) = command && let Some(node) = self.frame().node(entity) {
                 let receiver = crate::CanvasReceiver { entity, canvas: node.canvas };
                 let result = slider_nav(self.frame(), world, receiver, command);
-                if let Some(change) = result.change { self.stage_slider(world, change); }
+                if self.slider_writer(entity).is_none() && let Some(change) = result.change { self.stage_slider(world, change); }
                 if result.consumed { return; }
             }
         }

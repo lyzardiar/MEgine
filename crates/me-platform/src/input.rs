@@ -3,6 +3,36 @@
 use me_base::Vec2;
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
+use winit::{error::EventLoopError, event_loop::EventLoop};
+
+pub fn build_touch_event_loop<T: 'static>() -> Result<EventLoop<T>, EventLoopError> {
+    let mut builder = EventLoop::<T>::with_user_event();
+    #[cfg(windows)]
+    {
+        use std::ffi::c_void;
+        use winit::platform::windows::EventLoopBuilderExtWindows;
+
+        #[repr(C)]
+        struct MessageHeader {
+            hwnd: *mut c_void,
+            message: u32,
+        }
+
+        #[link(name = "user32")]
+        unsafe extern "system" { fn GetMessageExtraInfo() -> isize; }
+
+        builder.with_msg_hook(|message| {
+            // Winit passes a Win32 MSG immediately after dequeuing it.
+            let message = unsafe { (*message.cast::<MessageHeader>()).message };
+            const WM_MOUSEFIRST: u32 = 0x0200;
+            const WM_MOUSELAST: u32 = 0x020e;
+            if !(WM_MOUSEFIRST..=WM_MOUSELAST).contains(&message) { return false; }
+            // Bit 7 distinguishes touch from pen. Ignore the low seven bits.
+            (unsafe { GetMessageExtraInfo() } as u32) & 0xffff_ff80 == 0xff51_5780
+        });
+    }
+    builder.build()
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Deserialize, Serialize)]
 pub enum KeyCode {

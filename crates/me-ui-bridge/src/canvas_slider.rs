@@ -276,7 +276,7 @@ impl SliderPointer {
     }
 
     /// Call before generic pointer routing. A consumed sample stays out of child and game input.
-    pub(crate) fn route(&mut self, frame: &CanvasFrame, world: &World, sample: CanvasPointerSample) -> SliderPointerResult {
+    pub(crate) fn route(&mut self, frame: &CanvasFrame, world: &World, sample: CanvasPointerSample, threshold_scale: f32) -> SliderPointerResult {
         if sample.action.cancels_capture() {
             let cancelled = self.cancel();
             self.gesture = SliderGesture::Idle;
@@ -291,14 +291,16 @@ impl SliderPointer {
             match &mut self.gesture {
                 SliderGesture::Pending { projection, origin, parallel, scroll } => {
                     let delta = Vec2::from_array(position) - Vec2::from_array(*origin);
-                    let crossed = delta.length_squared() >= DRAG_THRESHOLD_PX * DRAG_THRESHOLD_PX;
+                    let orthogonal = scroll_axis(projection.direction);
+                    let scroll = (parallel.perp_dot(delta).abs() > parallel.dot(delta).abs()).then(|| {
+                        scroll.iter().find_map(|&target| canvas_scroll::pointer_geometry(frame, world, target).filter(|geometry| geometry.supports(orthogonal)))
+                    }).flatten();
+                    let threshold = if sample.pointer_id == crate::MOUSE_POINTER_ID { DRAG_THRESHOLD_PX }
+                        else { scroll.map_or(DRAG_THRESHOLD_PX, |geometry| geometry.threshold()) * threshold_scale };
+                    let crossed = delta.length_squared() >= threshold * threshold;
                     if crossed || release {
                         let slider = world.get::<UiSlider>(projection.receiver.entity).expect("validated Slider");
-                        let orthogonal = scroll_axis(projection.direction);
-                        let scroll = (crossed && parallel.perp_dot(delta).abs() > parallel.dot(delta).abs()).then(|| {
-                            scroll.iter().find_map(|&target| canvas_scroll::pointer_geometry(frame, world, target).filter(|geometry| geometry.supports(orthogonal)))
-                        }).flatten();
-                        if let Some(geometry) = scroll {
+                        if crossed && let Some(geometry) = scroll {
                             let gesture = if geometry.can_drag(orthogonal) { ScrollGesture::Drag { target: geometry.target, axis: orthogonal } } else { ScrollGesture::Suppressed };
                             result.handoff = Some(SliderScrollHandoff { gesture, origin: *origin });
                             result.cancelled = Some(projection.receiver);
