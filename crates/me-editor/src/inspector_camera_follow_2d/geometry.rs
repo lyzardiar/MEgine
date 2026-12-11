@@ -48,7 +48,7 @@ pub(crate) fn finite(value: [f32; 2], fallback: f32) -> Vec2 {
     Vec2::from_array(value.map(|v| if v.is_finite() { v } else { fallback }))
 }
 
-pub(crate) fn bounds(follow: CameraFollow2D) -> [Vec2; 2] {
+pub(crate) fn bounds(follow: &CameraFollow2D) -> [Vec2; 2] {
     let a = finite(follow.bounds_min, -10.0);
     let b = finite(follow.bounds_max, 10.0);
     [a.min(b), a.max(b)]
@@ -97,18 +97,29 @@ pub(crate) fn framing(app: &App, entity: Entity) -> Option<View> {
     Some(view)
 }
 
-pub(crate) fn align(app: &App, camera: Entity, follow: CameraFollow2D) -> Option<LocalTransform> {
+pub(crate) fn align(app: &App, camera: Entity, follow: &CameraFollow2D) -> Option<LocalTransform> {
     let Target::Live(_, _, target, _) = target(app, camera, follow.target) else { return None; };
     let View { half, .. } = framing(app, camera)?;
     let parent = parent_pose(&app.world, camera)?;
     let mut local = *app.world.get::<LocalTransform>(camera)?;
     let offset = finite(follow.offset, 0.0);
-    let [min, max] = bounds(follow);
-    let center = [0, 1].map(|i| {
-        let c = f64::from(target[i]) + f64::from(offset[i]);
-        let (a, b, h) = (f64::from(min[i]), f64::from(max[i]), f64::from(half[i]));
-        if !follow.bounds_enabled { c } else if a + h <= b - h { c.clamp(a + h, b - h) } else { (a + b) * 0.5 }
-    });
+    let candidate = [0, 1].map(|i| f64::from(target[i]) + f64::from(offset[i]));
+    let center = match (follow.bounds_enabled, follow.bounds_shape) {
+        (false, _) => candidate,
+        (true, me_render::CameraFollowBoundsShape::Rectangle) => {
+            me_base::camera_follow_2d::FollowBounds2D::from_authored(follow.bounds_min, follow.bounds_max).0.clamp_center(candidate, half.to_array().map(f64::from))
+        }
+        (true, me_render::CameraFollowBoundsShape::ConvexPolygon) => {
+            let present = super::polygon::presentation(app, camera);
+            let host = app.world.get::<Camera3D>(camera)?;
+            let viewport = *app.world.get_resource::<me_render::CameraFollowViewport2D>()?;
+            let stacked = app.world.get_resource::<crate::game_input::GameScreenPlan>().and_then(|plan| plan.0.as_ref())
+                .is_some_and(|screen| screen.plan.mode() == me_render::CameraStackMode2D::Stacked && screen.plan.members().first().and_then(|m| m.entity()) == Some(camera));
+            if present.virtual_active || matches!(present.status, Some(me_render::CameraPolygonStatus2D::UnsupportedPolygonView)) { return None; }
+            let view = viewport.polygon_view(host, pose(&app.world, camera, 128)?, stacked)?;
+            me_base::camera_polygon_2d::ConvexPolygon2D::new(&follow.bounds_vertices).ok()?.solve(view, candidate).center
+        }
+    };
     let (u, v, w, t) = (parent.matrix3.x_axis.as_dvec3(), parent.matrix3.y_axis.as_dvec3(), parent.matrix3.z_axis.as_dvec3(), parent.translation.as_dvec3());
     let z = f64::from(local.translation[2]);
     let [rx, ry] = [center[0] - t.x - z * w.x, center[1] - t.y - z * w.y];
@@ -118,7 +129,7 @@ pub(crate) fn align(app: &App, camera: Entity, follow: CameraFollow2D) -> Option
     local.translation.into_iter().all(f32::is_finite).then_some(local)
 }
 
-pub(crate) fn pixel_frame(view: View, follow: CameraFollow2D) -> Option<[Vec2; 2]> {
+pub(crate) fn pixel_frame(view: View, follow: &CameraFollow2D) -> Option<[Vec2; 2]> {
     let pixel = view.pixel?;
     let ppu = f64::from(pixel.assets_pixels_per_unit);
     let [w, h] = pixel.reference_resolution.map(f64::from);

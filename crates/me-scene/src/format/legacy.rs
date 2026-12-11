@@ -153,7 +153,7 @@ mod particle_v72;
 mod v72;
 pub(super) use v72::decode_bin_v72;
 mod v73;
-pub(super) use v73::{decode_bin_v73, decode_bin_v74};
+pub(super) use v73::{decode_bin_v73, decode_bin_v74, decode_bin_v75};
 #[cfg(test)]
 pub(super) use v72::encode_sprite_shape_legacy_fixture;
 mod v68;
@@ -170,6 +170,46 @@ pub(super) use v54::decode_bin_v54;
 mod v55;
 pub(super) use v55::decode_bin_v55;
 pub(super) use v46::{decode_bin_v46, decode_bin_v47};
+
+/// Follow component embedded in the rectangle-only scene archives through v75.
+#[derive(Archive, Deserialize, rkyv::Serialize)]
+#[cfg_attr(test, derive(Default, serde::Deserialize), serde(from = "me_render::SerializedCameraFollow2D"))]
+struct CameraFollowV72 {
+    enabled: bool,
+    target: me_render::SceneEntityBinding,
+    offset: [f32; 2],
+    dead_zone: [f32; 2],
+    damping: [f32; 2],
+    snap_on_start: bool,
+    on_target_changed: me_base::FollowTransitionMode,
+    teleport_distance: f32,
+    bounds_enabled: bool,
+    bounds_min: [f32; 2],
+    bounds_max: [f32; 2],
+}
+
+impl From<CameraFollowV72> for me_render::SerializedCameraFollow2D {
+    fn from(follow: CameraFollowV72) -> Self {
+        Self {
+            enabled: follow.enabled, target: follow.target, offset: follow.offset, dead_zone: follow.dead_zone,
+            damping: follow.damping, snap_on_start: follow.snap_on_start, on_target_changed: follow.on_target_changed,
+            teleport_distance: follow.teleport_distance, bounds_enabled: follow.bounds_enabled,
+            bounds_min: follow.bounds_min, bounds_max: follow.bounds_max, ..Default::default()
+        }
+    }
+}
+
+#[cfg(test)]
+impl From<me_render::SerializedCameraFollow2D> for CameraFollowV72 {
+    fn from(follow: me_render::SerializedCameraFollow2D) -> Self {
+        Self {
+            enabled: follow.enabled, target: follow.target, offset: follow.offset, dead_zone: follow.dead_zone,
+            damping: follow.damping, snap_on_start: follow.snap_on_start, on_target_changed: follow.on_target_changed,
+            teleport_distance: follow.teleport_distance, bounds_enabled: follow.bounds_enabled,
+            bounds_min: follow.bounds_min, bounds_max: follow.bounds_max,
+        }
+    }
+}
 
 #[cfg(test)]
 fn assert_priority_migration(bytes: &[u8]) -> SceneAsset {

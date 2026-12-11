@@ -36,7 +36,7 @@ fn joints_3d_frozen_v26_preserves_sprite_camera_and_physics() {
     assert!(document.entities.iter().all(|record| !joints_3d::has_joint(record)));
     let camera = document.entities.iter().find(|record| record.stable_id == 10).unwrap();
     assert_eq!(camera.camera.unwrap().orthographic_size, 7.25);
-    assert_eq!(camera.camera_follow_2d.unwrap().target, me_render::SceneEntityBinding::Entity(23));
+    assert_eq!(camera.camera_follow_2d.as_ref().unwrap().target, me_render::SceneEntityBinding::Entity(23));
     let body = document.entities.iter().find(|record| record.stable_id == 23).unwrap();
     assert_eq!((body.layer, body.sprite.as_ref().unwrap().normal_scale, body.light_2d.as_ref().unwrap().height), (31, 1.75, 2.5));
     assert_eq!((body.rigid_body_3d.unwrap().kind, body.rigid_body_3d.unwrap().linear_velocity), (BodyKind::KinematicPosition, [1.5, -2.5, 3.25]));

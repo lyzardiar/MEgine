@@ -1,7 +1,7 @@
 //! Pointer ownership for Scene 2D authoring handles.
 
 use super::{ActiveDrag, App, EditorInputController, EditorState, Entity, FocusPanel, GizmoMode, SceneRenderer, UiRect, scene_ray, tile_brush};
-use crate::{camera_follow_gizmos as camera, inspector_camera_follow_2d::input as fields, lighting_2d_input as lighting};
+use crate::{camera_follow_gizmos as camera, inspector_camera_follow_2d::{input as fields, polygon as bounds}, lighting_2d_input as lighting};
 use crate::gizmo_drag::try_begin_gizmo_drag;
 use me_render::pick_entity_ray_filtered;
 use me_ui::{FontKind, UiNodeId, UiStyle, UiTree, WidgetKind};
@@ -19,7 +19,8 @@ pub(crate) fn cancel_sprite_shape(state: &mut EditorState, app: &mut App) -> boo
 pub(crate) fn cancel_authoring(state: &mut EditorState, app: &mut App) -> bool {
     state.camera_follow.drop_hover = false;
     let scene = camera::finish(state, app, false);
-    fields::finish_number(state, app, false) | cancel_sprite_shape(state, app) | scene
+    let polygon = bounds::finish_drag(state, false);
+    fields::finish_number(state, app, false) | cancel_sprite_shape(state, app) | scene | polygon
 }
 
 pub(crate) fn cancel_transaction_previews(state: &mut EditorState, app: &mut App) -> bool {
@@ -115,14 +116,16 @@ impl EditorInputController {
 
     pub(super) fn motion_scene_handles(&self, state: &mut EditorState, app: &mut App) -> bool {
         state.camera_follow_gizmo.cursor = self.cursor_px;
-        camera::motion(state, self.cursor_px, self.modifiers.shift_key(), self.modifiers.alt_key())
+        bounds::motion(state, self.cursor_px) || camera::motion(state, self.cursor_px, self.modifiers.shift_key(), self.modifiers.alt_key())
             || fields::move_number(state, self.cursor_px[0], self.modifiers.shift_key()) || lighting::motion(state, app, self.cursor_px)
     }
 
     pub(super) fn button_scene_handles(&mut self, state: &mut EditorState, app: &mut App, button: MouseButton, event: ElementState) -> bool {
-        let captured = camera::dragging(state) || fields::dragging_number(state);
+        let captured = camera::dragging(state) || bounds::dragging(state) || fields::dragging_number(state);
         let left_up = button == MouseButton::Left && event == ElementState::Released;
         if captured && left_up {
+            bounds::motion(state, self.cursor_px);
+            bounds::finish_drag(state, true);
             camera::motion(state, self.cursor_px, self.modifiers.shift_key(), self.modifiers.alt_key());
             fields::move_number(state, self.cursor_px[0], self.modifiers.shift_key());
             camera::finish(state, app, true);
@@ -148,6 +151,7 @@ impl EditorInputController {
     fn press_scene_view_inner(&mut self, state: &mut EditorState, app: &mut App, rect: UiRect, joint_handle: Option<&str>, renderer: Option<&SceneRenderer>) {
         state.focus_panel = FocusPanel::Scene;
         let alt = self.modifiers.alt_key();
+        if !self.space_held && !alt && self.active_drag.is_none() && bounds::scene_press(state, app, self.cursor_px, rect) { return; }
         if !self.space_held && !alt && self.active_drag.is_none() && crate::polygon_vertices::press(state, app, self.cursor_px, rect) { return; }
         if !self.space_held && !alt && self.active_drag.is_none() && tile_brush::press(state, app, self.cursor_px, rect) {
             self.tile_brush_left_held = state.tile_brush.captured();

@@ -28,7 +28,9 @@ impl EditorState {
         self.prefab_asset_focus = false;
         if !self.inspector_locked && matches!(self.focus_panel, crate::state::FocusPanel::Scene | crate::state::FocusPanel::Hierarchy) { self.render_texture.draft = None; }
         if matches!(self.focus_panel, crate::state::FocusPanel::Scene | crate::state::FocusPanel::Hierarchy) { self.rule_tile.show_inspector = false; self.skin2d.inspect_asset = false; crate::inspector_panel::tile_inspector_actions::input::leave_inspector(self); }
+        let discard_bounds = self.selected != entity && self.camera_follow.polygon.as_ref().is_some_and(|draft| draft.changed(self));
         if self.selected != entity {
+            crate::inspector_camera_follow_2d::polygon::discard(self, false);
             self.nav.link.mode = None;
             self.nav.link.drag = None;
             self.nav.link.draft = None;
@@ -102,6 +104,7 @@ impl EditorState {
             });
             self.status_message = format!("Selected '{name}'");
         }
+        if discard_bounds { self.log("INFO", "Unapplied bounds changes discarded"); }
         crate::tile_palette::select_from_hierarchy(self, &app.world, entity);
         crate::timeline_2d_actions::sync(self, app);
     }
@@ -206,6 +209,8 @@ impl EditorState {
 
     pub(crate) fn reset_scene_editor_state(&mut self, app: &mut App) {
         crate::controls::scene_2d_gizmo_input::cancel_sprite_shape(self, app);
+        crate::inspector_camera_follow_2d::polygon::discard(self, true);
+        app.world.insert_resource(crate::game_input::GameCameraFrame::default());
         crate::inspector_ik2d::reset_console(&mut app.world);
         self.canvas_controls.sprite_shape = Default::default();
         crate::inspector_panel::line_renderer_2d::reset(self);
@@ -344,6 +349,7 @@ impl EditorState {
                 self.scene_dirty = false;
                 self.refresh_assets();
                 self.log("INFO", format!("Saved scene -> {relative}"));
+                if self.camera_follow.polygon.is_some() { self.log("INFO", "Saved applied bounds only"); }
             }
             Err(err) => self.log("ERR", format!("Save {relative} failed: {err}")),
         }

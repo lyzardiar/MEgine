@@ -9,6 +9,7 @@ mod animator_sub_state_machine;
 mod audio_mixer_actions;
 mod audio_mixer_echo;
 mod audio_mixer_input;
+mod audio_mixer_compressor;
 mod audio_mixer_low_pass;
 mod audio_mixer_number;
 mod audio_mixer_panel;

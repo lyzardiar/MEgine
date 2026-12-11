@@ -94,6 +94,7 @@ impl EditorState {
         crate::inspector_camera_stack_2d::cancel(self);
         crate::inspector_virtual_camera_2d::enter_play(self);
         crate::polygon_vertices::close(self);
+        crate::inspector_camera_follow_2d::polygon::discard(self, true);
         crate::inspector_panel::line_renderer_2d::reset(self);
         audio::overlay::gizmos::finish(self, app, false);
         audio::input::cancel_drag(self, app);

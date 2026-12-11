@@ -12,7 +12,7 @@ const FULL: MixerReverbDef = MixerReverbDef { wet: 1.0, decay_seconds: 0.5, bypa
 fn graph(insert: MixerGroupId, reverb: MixerReverbDef) -> AudioMixerAsset {
     let mut asset = AudioMixerAsset::builtin_default();
     for (id, name) in [(A, "A"), (B, "B")] {
-        asset.groups.push(MixerGroupDef { id, name: name.into(), output: Some(MixerGroupId::SFX), volume: 1.0, muted: false, reverb: None, low_pass: None, echo: None });
+        asset.groups.push(MixerGroupDef { id, name: name.into(), output: Some(MixerGroupId::SFX), volume: 1.0, muted: false, reverb: None, low_pass: None, compressor: None, echo: None });
     }
     asset.groups.iter_mut().find(|g| g.id == insert).unwrap().reverb = Some(reverb);
     for (id, name, volume, muted) in [(LOW, "Low", 0.25, false), (MUTE, "Mute", 1.0, true)] {

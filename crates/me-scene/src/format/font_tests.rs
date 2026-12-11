@@ -85,7 +85,7 @@ fn legacy_canvas_font_archives_keep_witnesses_and_reads_are_clean() {
             24 => {
                 let camera = world.get::<Camera3D>(map[&10]).unwrap();
                 assert_eq!((camera.projection, camera.orthographic_size), (CameraProjection::Orthographic, 7.25));
-                let follow = scene.entities.iter().find(|entity| entity.stable_id == 10).unwrap().camera_follow_2d.unwrap();
+                let follow = scene.entities.iter().find(|entity| entity.stable_id == 10).unwrap().camera_follow_2d.as_ref().unwrap();
                 assert_eq!((follow.target, follow.offset), (SceneEntityBinding::Entity(23), [1.25, -2.5]));
                 let label = world.get::<UiText>(map[&23]).unwrap();
                 assert_eq!((label.text.as_str(), label.font_size, label.line_height_scale), ("Legacy Canvas label", 17.0, 1.25));
