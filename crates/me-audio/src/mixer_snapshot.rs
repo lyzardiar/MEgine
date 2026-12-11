@@ -1,4 +1,4 @@
-use crate::{AudioEngine, AudioError, BusState, MixerGroupId, MixerReverbDef, MixerSnapshotId, MOCK_SAMPLE_RATE, mixer_reverb::GroupReverb, sanitize_gain};
+use crate::{AudioEngine, AudioError, BusState, MixerGroupId, MixerLowPassDef, MixerReverbDef, MixerSnapshotId, MOCK_SAMPLE_RATE, mixer_insert::InsertBoundary, mixer_low_pass::GroupLowPass, mixer_reverb::GroupReverb, sanitize_gain};
 use kira::{Frame, command::CommandReader, effect::{Effect, EffectBuilder}, info::Info};
 use me_project::audio_mixer::{AudioMixerAsset, MAX_MIXER_GROUPS};
 use std::sync::{Arc, Mutex, atomic::{AtomicBool, AtomicU64, Ordering::{Acquire, Relaxed, Release}}};
@@ -34,6 +34,7 @@ pub(crate) struct GroupCommand {
     pub snapshot_frames: u64,
     pub curve: MixerCurve,
     pub snapshot: bool,
+    pub low_pass: Option<(u64, MixerLowPassDef)>,
     pub reverb: Option<(u64, MixerReverbDef)>,
 }
 
@@ -66,6 +67,7 @@ struct Fader {
     serial: u64,
     snapshot: bool,
     snapshot_time: Ramp,
+    low_pass: Option<(u64, MixerLowPassDef)>,
     reverb: Option<(u64, MixerReverbDef)>,
 }
 
@@ -75,13 +77,14 @@ impl Fader {
             volume: Ramp::new(state.volume, state.volume, 0, MixerCurve::default()),
             gain: Ramp::new(state.effective_gain(), state.effective_gain(), 0, MixerCurve::default()),
             target_muted: state.muted, keep_gate_closed: state.muted, serial: 0, snapshot: false,
-            snapshot_time: Ramp::new(0.0, 0.0, 0, MixerCurve::default()), reverb: None,
+            snapshot_time: Ramp::new(0.0, 0.0, 0, MixerCurve::default()), low_pass: None, reverb: None,
         }
     }
 
     fn muted(self) -> bool { self.target_muted && (self.keep_gate_closed || self.gain.done()) }
 
     fn apply(&mut self, cmd: GroupCommand) {
+        self.low_pass = cmd.low_pass;
         self.reverb = cmd.reverb;
         if cmd.serial == self.serial || cmd.serial == 0 { return; }
         self.serial = cmd.serial;
@@ -113,10 +116,10 @@ pub(crate) struct RenderControl {
     latched_editor_mute: AtomicBool,
     pub solo_mask: AtomicU64,
     pub latched_solo: AtomicU64,
-    reverb_epoch: AtomicU64,
-    latched_reverb_epoch: AtomicU64,
-    reverb_session: AtomicU64,
-    latched_reverb_session: AtomicU64,
+    insert_scene: AtomicU64,
+    latched_insert_scene: AtomicU64,
+    insert_session: AtomicU64,
+    latched_insert_session: AtomicU64,
 }
 
 #[derive(Default)]
@@ -137,8 +140,8 @@ impl RenderControl {
             step_samples: AtomicU64::new(0), pause_epoch: AtomicU64::new(0), chunk: Default::default(),
             editor_mute: AtomicBool::new(editor_mute), latched_editor_mute: AtomicBool::new(editor_mute), solo_mask: AtomicU64::new(u64::MAX),
             latched_solo: AtomicU64::new(u64::MAX),
-            reverb_epoch: AtomicU64::new(0), latched_reverb_epoch: AtomicU64::new(0),
-            reverb_session: AtomicU64::new(0), latched_reverb_session: AtomicU64::new(0),
+            insert_scene: AtomicU64::new(0), latched_insert_scene: AtomicU64::new(0),
+            insert_session: AtomicU64::new(0), latched_insert_session: AtomicU64::new(0),
         })
     }
 
@@ -172,8 +175,8 @@ impl RenderControl {
 
     pub fn request_step(&self, samples: u64) { self.step_samples.fetch_add(samples, Release); }
 
-    pub fn clear_reverb(&self) { self.reverb_epoch.fetch_add(1, Release); }
-    pub fn end_reverb_session(&self) { self.reverb_session.fetch_add(1, Release); }
+    pub fn clear_insert_history(&self) { self.insert_scene.fetch_add(1, Release); }
+    pub fn end_insert_session(&self) { self.insert_session.fetch_add(1, Release); }
 
     pub fn active_frames(&self, frames: usize, dt: f64) -> usize {
         let clock = self.clock.load(Relaxed);
@@ -222,25 +225,29 @@ pub(crate) struct LinearGainEffect {
     pub index: Option<usize>,
     pub scene_gate: bool,
     pub reader: Option<CommandReader<MixBatch>>,
+    pub low_pass: Option<(MixerLowPassDef, u64)>,
     pub reverb: Option<(MixerReverbDef, u64)>,
 }
 
 impl EffectBuilder for LinearGainEffect {
     type Handle = ();
-    fn build(self) -> (Box<dyn Effect>, ()) { (Box::new(TrackEffect { gain: self, reverb: None }), ()) }
+    fn build(self) -> (Box<dyn Effect>, ()) { (Box::new(TrackEffect { gain: self, low_pass: None, reverb: None }), ()) }
 }
 
 struct TrackEffect {
     gain: LinearGainEffect,
+    low_pass: Option<GroupLowPass>,
     reverb: Option<GroupReverb>,
 }
 
 impl Effect for TrackEffect {
     fn init(&mut self, sample_rate: u32, _: usize) {
+        self.low_pass = self.gain.low_pass.map(|(target, serial)| GroupLowPass::new(target, serial, sample_rate));
         self.reverb = self.gain.reverb.map(|(target, serial)| GroupReverb::new(target, serial, sample_rate));
     }
 
     fn on_change_sample_rate(&mut self, sample_rate: u32) {
+        if let Some(low_pass) = &mut self.low_pass { low_pass.change_sample_rate(sample_rate); }
         if let Some(reverb) = &mut self.reverb { reverb.change_sample_rate(sample_rate); }
     }
 
@@ -250,8 +257,8 @@ impl Effect for TrackEffect {
         let LinearGainEffect { control, render, .. } = gain;
         control.latched_editor_mute.store(control.editor_mute.load(Relaxed), Relaxed);
         control.latched_solo.store(control.solo_mask.load(Relaxed), Relaxed);
-        control.latched_reverb_epoch.store(control.reverb_epoch.load(Acquire), Relaxed);
-        control.latched_reverb_session.store(control.reverb_session.load(Acquire), Relaxed);
+        control.latched_insert_scene.store(control.insert_scene.load(Acquire), Relaxed);
+        control.latched_insert_session.store(control.insert_session.load(Acquire), Relaxed);
         if let Some(batch) = reader.read() {
             // Kira runs every effect serially on the owning renderer. Device
             // handoff retires the old renderer before the replacement advances.
@@ -271,9 +278,10 @@ impl Effect for TrackEffect {
             let advancing = control.active_frames(frames.len(), dt);
             let step = dt * f64::from(MOCK_SAMPLE_RATE);
             let fader = &mut render.0[index];
-            if let Some(reverb) = &mut self.reverb {
-                let boundary = (control.latched_reverb_epoch.load(Relaxed), control.latched_solo.load(Relaxed), control.latched_reverb_session.load(Relaxed));
-                reverb.process(frames, advancing, boundary, fader.reverb);
+            if self.low_pass.is_some() || self.reverb.is_some() {
+                let boundary = InsertBoundary { scene: control.latched_insert_scene.load(Relaxed), solo: control.latched_solo.load(Relaxed), session: control.latched_insert_session.load(Relaxed) };
+                if let Some(low_pass) = &mut self.low_pass { low_pass.process(frames, advancing, boundary, fader.low_pass); }
+                if let Some(reverb) = &mut self.reverb { reverb.process(frames, advancing, boundary, fader.reverb); }
             }
             for (offset, frame) in frames.iter_mut().enumerate() {
                 let gain = fader.gain.value();
