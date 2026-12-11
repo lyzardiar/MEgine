@@ -75,6 +75,7 @@ impl From<ParticleV17> for ParticleSystem2D {
             },
             flipbook: Default::default(), collision: Default::default(),
             prewarm: false, trigger_only: false, sub_emitters: Default::default(), noise: Default::default(), ring_buffer: Default::default(),
+            trails: None,
         }
     }
 }

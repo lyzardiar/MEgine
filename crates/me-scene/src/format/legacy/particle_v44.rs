@@ -73,6 +73,7 @@ impl From<ParticleV44> for SerializedParticleSystem2D {
             trigger_only: old.trigger_only,
             sub_emitters: old.sub_emitters,
             noise: Default::default(), ring_buffer: Default::default(), prewarm: false,
+            trails: None,
         }
     }
 }

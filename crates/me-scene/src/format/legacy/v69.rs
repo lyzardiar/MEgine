@@ -1,4 +1,4 @@
-//! Frozen layouts for MSCENE69, both MSCENE70 writers, and MSCENE71.
+//! Frozen layouts for MSCENE69 through MSCENE72.
 use super::v57::{archived_scene, entity_array_reaches_root};
 use super::v62::decode_scene_layout;
 use crate::format::*;
@@ -26,6 +26,8 @@ raw_image_scene!(super::particle_v71::ParticleV71, #[cfg_attr(not(test), derive(
 raw_image_scene!(super::particle_v69::ParticleV69, ForceEntityV70, ForceSceneV70, constant_force_2d: Option<ConstantForce2D>);
 
 raw_image_scene!(super::particle_v71::ParticleV71, EntityV71, SceneV71, constant_force_2d: Option<ConstantForce2D>);
+raw_image_scene!(super::particle_v72::ParticleV72, EntityV72, SceneV72,
+    constant_force_2d: Option<ConstantForce2D>, relative_joint_2d: Option<SerializedRelativeJoint2D>);
 
 /// Write the pre-Prewarm ring-buffer layout for the shared replay only.
 pub(crate) fn encode_ppw_v70(scene: SceneAsset) -> Result<Vec<u8>, SceneFormatError> {
@@ -39,6 +41,12 @@ pub(crate) fn encode_ppw_v70(scene: SceneAsset) -> Result<Vec<u8>, SceneFormatEr
     let mut bytes = b"MSCENE70".to_vec();
     bytes.extend_from_slice(&payload);
     Ok(bytes)
+}
+
+pub(in crate::format) fn decode_bin_v72(payload: &[u8]) -> Result<SceneAsset, SceneFormatError> {
+    decode_scene_layout!(payload, 72, ArchivedSceneV72, SceneV72, navmesh_surface_3d, nav_agent_3d, ui_event_trigger, surface_effector_2d,
+        ui_raw_image, constant_force_2d, relative_joint_2d);
+    Err(SceneFormatError::Binary("unrecognized MSCENE72 entity layout".into()))
 }
 
 pub(in crate::format) fn decode_bin_v71(payload: &[u8]) -> Result<SceneAsset, SceneFormatError> {
