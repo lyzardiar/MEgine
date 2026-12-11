@@ -90,6 +90,7 @@ impl EditorInputController {
         crate::state::audio::overlay::gizmos::pointer_left(state);
         state.input_actions.focus_lost();
         state.mixer.finish_drag(true, app, state.is_playing);
+        state.mixer.clear_insert_drafts();
         crate::canvas_layout_actions::aspect::cancel_ratio(state);
         crate::inspector_canvas_control_actions::cancel_softness_draft(state);
         if crate::canvas_layout_actions::aspect::picked(state) { state.close_menus(); }

@@ -1,35 +1,12 @@
-use crate::{Frame, MixerReverbDef};
+use crate::{Frame, MixerReverbDef, mixer_insert::{InsertBoundary, InsertRamp, transition_frames}};
 
 const DELAYS_48K: [u64; 4] = [1423, 1789, 1999, 2221];
-
-#[derive(Clone, Copy)]
-struct Ramp {
-    start: f32,
-    target: f32,
-    remaining: u32,
-}
-
-impl Ramp {
-    fn steady(target: f32) -> Self { Self { start: target, target, remaining: 0 } }
-
-    fn value(self, duration: u32) -> f32 {
-        if self.remaining == 0 { return self.target; }
-        let t = (duration - self.remaining) as f32 / duration as f32;
-        self.start + (self.target - self.start) * t
-    }
-
-    fn retarget(&mut self, target: f32, duration: u32) {
-        if self.target != target { *self = Self { start: self.value(duration), target, remaining: duration }; }
-    }
-
-    fn advance(&mut self) { self.remaining = self.remaining.saturating_sub(1); }
-}
 
 struct DelayLine {
     frames: Box<[Frame]>,
     next: usize,
     filled: usize,
-    feedback: Ramp,
+    feedback: InsertRamp,
 }
 
 impl DelayLine {
@@ -39,7 +16,7 @@ impl DelayLine {
 
     fn new(delay_48k: u64, rate: u32, decay: f32) -> Self {
         let len = ((delay_48k * u64::from(rate) + 24_000) / 48_000).max(1) as usize;
-        Self { frames: vec![Frame::ZERO; len].into_boxed_slice(), next: 0, filled: 0, feedback: Ramp::steady(Self::coefficient(len, rate, decay)) }
+        Self { frames: vec![Frame::ZERO; len].into_boxed_slice(), next: 0, filled: 0, feedback: InsertRamp::steady(Self::coefficient(len, rate, decay)) }
     }
 
     fn process(&mut self, input: Frame, duration: u32) -> Frame {
@@ -57,19 +34,19 @@ impl DelayLine {
 pub(crate) struct GroupReverb {
     target: MixerReverbDef,
     serial: u64,
-    boundary: (u64, u64, u64),
+    boundary: InsertBoundary,
     rate: u32,
     duration: u32,
-    wet: Ramp,
-    enabled: Ramp,
+    wet: InsertRamp,
+    enabled: InsertRamp,
     lines: [DelayLine; 4],
 }
 
 impl GroupReverb {
     pub fn new(target: MixerReverbDef, serial: u64, rate: u32) -> Self {
         Self {
-            target, serial, boundary: (0, u64::MAX, 0), rate, duration: ((u64::from(rate) + 100) / 200).max(1) as u32,
-            wet: Ramp::steady(target.wet), enabled: Ramp::steady(Self::enabled(target)),
+            target, serial, boundary: InsertBoundary::default(), rate, duration: transition_frames(rate),
+            wet: InsertRamp::steady(target.wet), enabled: InsertRamp::steady(Self::enabled(target)),
             lines: DELAYS_48K.map(|delay| DelayLine::new(delay, rate, target.decay_seconds)),
         }
     }
@@ -85,7 +62,7 @@ impl GroupReverb {
         for line in &mut self.lines { line.next = 0; line.filled = 0; }
     }
 
-    pub fn process(&mut self, frames: &mut [Frame], advancing: usize, boundary: (u64, u64, u64), command: Option<(u64, MixerReverbDef)>) {
+    pub fn process(&mut self, frames: &mut [Frame], advancing: usize, boundary: InsertBoundary, command: Option<(u64, MixerReverbDef)>) {
         if let Some((serial, target)) = command && serial > self.serial {
             self.wet.retarget(target.wet, self.duration);
             self.enabled.retarget(Self::enabled(target), self.duration);
@@ -99,10 +76,10 @@ impl GroupReverb {
         }
         if boundary != self.boundary {
             self.clear();
-            if boundary.2 != self.boundary.2 {
-                self.wet = Ramp::steady(self.wet.target);
-                self.enabled = Ramp::steady(self.enabled.target);
-                for line in &mut self.lines { line.feedback = Ramp::steady(line.feedback.target); }
+            if boundary.session != self.boundary.session {
+                self.wet = InsertRamp::steady(self.wet.target);
+                self.enabled = InsertRamp::steady(self.enabled.target);
+                for line in &mut self.lines { line.feedback = InsertRamp::steady(line.feedback.target); }
             }
             self.boundary = boundary;
         }
@@ -120,7 +97,7 @@ impl GroupReverb {
             for line in &mut self.lines { line.feedback.advance(); }
             // Reaching the bypass endpoint invalidates the history before any
             // command at that next sample can start a new fade-in.
-            if self.enabled.remaining == 0 && self.enabled.target == 0.0 && self.lines[0].filled != 0 { self.clear(); }
+            if self.enabled.is_finished() && self.enabled.target == 0.0 && self.lines[0].filled != 0 { self.clear(); }
         }
     }
 }

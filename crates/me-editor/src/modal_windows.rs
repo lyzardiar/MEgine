@@ -183,6 +183,7 @@ fn build_project_settings(tree: &mut UiTree, dlg: UiNodeId, app: &App, state: &E
             tree.add_child(pane, body);
         }
         SettingsCategory::AudioMixer => {
+            state.mixer.focus_order.borrow_mut().clear();
             let mixer = crate::audio_mixer_panel::build(tree, app, state, (mw - nav_w - 37.0).max(200.0), (h - 100.0).max(120.0));
             tree.add_child(pane, mixer);
         }
