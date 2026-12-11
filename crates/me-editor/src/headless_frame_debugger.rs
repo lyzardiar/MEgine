@@ -49,11 +49,15 @@ pub(crate) fn run_if_requested(args: &[String]) -> Option<Result> {
         require(args.iter().any(|arg| arg == "--nographics"), format!("{flag} requires --nographics"))?;
         let dir = args.get(index + 1).filter(|arg| !arg.starts_with("--")).ok_or_else(|| format!("expected {flag} <output directory>"))?;
         let no_timestamps = args.iter().any(|arg| arg == "--no-gpu-timestamps");
-        match flag.as_str() {
-            "--verify-frame-debugger-stencil" => stencil_checks::run(Path::new(dir), no_timestamps),
-            "--verify-frame-debugger-pixel-history" => pixel_history::verify_only(Path::new(dir), no_timestamps),
-            _ => verify(Path::new(dir), no_timestamps),
-        }
+        if flag == "--verify-frame-debugger-stencil" { return stencil_checks::run(Path::new(dir), no_timestamps); }
+        let pixel_only = flag == "--verify-frame-debugger-pixel-history";
+        let output = PathBuf::from(dir);
+        std::thread::Builder::new().name("frame-debugger-verification".into()).stack_size(8 * 1024 * 1024)
+            .spawn(move || {
+                let result = if pixel_only { pixel_history::verify_only(&output, no_timestamps) } else { verify(&output, no_timestamps) };
+                result.map_err(|error| error.to_string())
+            })?.join().map_err(|_| "Frame Debugger verification thread panicked")??;
+        Ok(())
     })())
 }
 

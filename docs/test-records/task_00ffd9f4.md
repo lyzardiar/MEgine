@@ -14,8 +14,8 @@
 | `rustfmt --edition 2024 --config skip_children=true --emit stdout @(git diff --name-only 11f4245 -- '*.rs')` | PowerShell 下检查 32 个 Rust 文件，退出 0。输出只用于解析检查。 |
 | `cargo check -p me-editor --tests --message-format=short` | 候选 `e88cc4d` 退出 1，发现合成参数变量名和 wgpu 映射返回值的类型错误。两处均已修正。 |
 | `cargo test -q -p me-editor frame_debugger_pixel_history` | 候选 `e719267` 编译退出 101，发现预览目标 ID 的类型不一致和旧测试的构造字段缺失。已修正后重新进入受管队列。 |
-| `cargo run -q -p me-editor --message-format=short -- --nographics --verify-frame-debugger tmp/docs-artifacts/task_00ffd9f4/regression` | 已进入受管队列。覆盖现有 Canvas、PBR、RenderGraph 和捕获生命周期回归，接入 FPH 夹具。 |
-| `cargo run -q -p me-editor --message-format=short -- --nographics --verify-frame-debugger-pixel-history tmp/docs-artifacts/task_00ffd9f4/no-timestamps --no-gpu-timestamps` | 已进入受管队列。独立像素历史入口，禁用 GPU 时间戳。 |
+| `cargo run -q -p me-editor --message-format=short -- --nographics --verify-frame-debugger tmp/docs-artifacts/task_00ffd9f4/regression` | 候选 `d4425f7` 编译到离屏启动阶段，Windows 主线程栈溢出，退出 `-1073741571`（`0xC00000FD`）。验收已迁到 8 MiB 栈的工作线程，并加入复跑队列。 |
+| `cargo run -q -p me-editor --message-format=short -- --nographics --verify-frame-debugger-pixel-history tmp/docs-artifacts/task_00ffd9f4/no-timestamps --no-gpu-timestamps` | 候选 `d4425f7` 构建退出 101。共享缓存裁剪后依赖输出目录缺失（系统错误 3）。已加入复跑队列。 |
 
 ## 证据与待批次验证
 
