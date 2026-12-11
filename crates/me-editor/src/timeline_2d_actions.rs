@@ -223,6 +223,7 @@ pub(crate) fn sync(state: &mut EditorState, app: &App) {
     }
     refresh_active_clip(state);
     crate::inspector_anim2d::sync_controller(state, app);
+    crate::animator_override_preview::sync(state, app);
 }
 
 fn refresh_active_clip(state: &mut EditorState) {

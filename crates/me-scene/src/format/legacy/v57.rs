@@ -10,7 +10,16 @@ macro_rules! archived_scene {
     (@collider [$collider:ty] $($layout:tt)*) => {
         archived_scene!(@particle [$collider] [$crate::format::legacy::particle_v69::ParticleV69] $($layout)*);
     };
-    (@particle [$collider:ty] [$particle:ty] $([$insert:ident: $insert_ty:ty])? $(#[$entity_attr:meta])* $entity:ident, $(#[$scene_attr:meta])* $scene:ident, $image:ty, $listener:ty, $row:ident, $target:expr, $list:expr, $source:expr, $zone:expr, $line:expr, $ik:expr $(, $extra:ident: $ty:ty)*) => {
+    (@particle [$collider:ty] [$particle:ty] $(#[$entity_attr:meta])* $entity:ident, $(#[$scene_attr:meta])* $scene:ident, $image:ty, $listener:ty, $row:ident, $target:expr, $list:expr, $source:expr, $zone:expr, $line:expr, $ik:expr $(, $extra:ident: $ty:ty)*) => {
+        archived_scene!(@layout [$collider] [$particle] [] $(#[$entity_attr])* $entity, $(#[$scene_attr])* $scene, $image, $listener,
+            $row, $target, $list, $source, $zone, $line, $ik $(, $extra: $ty)*);
+    };
+    (@layout [$collider:ty] [$particle:ty] [$($before_snapshot:tt)*] $(#[$entity_attr:meta])* $entity:ident, $(#[$scene_attr:meta])* $scene:ident, $image:ty, $listener:ty, $row:ident, $target:expr, $list:expr, $source:expr, $zone:expr, $line:expr, $ik:expr $(, $extra:ident: $ty:ty)*) => {
+        archived_scene!(@sprite_layout [$collider] [$particle] [$crate::format::legacy::sprite_renderer::LegacySpriteRenderer]
+            [$($before_snapshot)*] $(#[$entity_attr])* $entity, $(#[$scene_attr])* $scene, $image, $listener,
+            $row, $target, $list, $source, $zone, $line, $ik $(, $extra: $ty)*);
+    };
+    (@sprite_layout [$collider:ty] [$particle:ty] [$sprite:ty] [$($before_snapshot:tt)*] $(#[$entity_attr:meta])* $entity:ident, $(#[$scene_attr:meta])* $scene:ident, $image:ty, $listener:ty, $row:ident, $target:expr, $list:expr, $source:expr, $zone:expr, $line:expr, $ik:expr $(, $extra:ident: $ty:ty)*) => {
         #[derive(Archive, RkyvDeserialize)]
         #[cfg_attr(test, derive(Default, rkyv::Serialize))]
         $(#[$entity_attr])*
@@ -30,7 +39,7 @@ macro_rules! archived_scene {
             camera: Option<SerializedCamera3D>,
             dir_light: Option<SerializedDirLight>,
             point_light: Option<SerializedPointLight>,
-            sprite: Option<SerializedSpriteRenderer>,
+            sprite: Option<$sprite>,
             rect_transform: Option<SerializedRectTransform>,
             ui_canvas: Option<SerializedUiCanvas>,
             canvas_scaler: Option<CanvasScaler>,
@@ -75,7 +84,7 @@ macro_rules! archived_scene {
             hinge_joint_3d: Option<SerializedHingeJoint3D>,
             audio_source: Option<SerializedAudioSource>,
             audio_listener: Option<$listener>,
-            $($insert: $insert_ty,)?
+            $($before_snapshot)*
             #[rkyv(with = rkyv::with::Skip)]
             snapshot_record_id: Option<u64>,
             prefab_link: Option<crate::SerializedPrefabLink>,
@@ -128,7 +137,7 @@ macro_rules! archived_scene {
                     camera: $row.camera,
                     dir_light: $row.dir_light,
                     point_light: $row.point_light,
-                    sprite: $row.sprite,
+                    sprite: $row.sprite.map(Into::into),
                     rect_transform: $row.rect_transform,
                     ui_canvas: $row.ui_canvas,
                     canvas_scaler: $row.canvas_scaler,

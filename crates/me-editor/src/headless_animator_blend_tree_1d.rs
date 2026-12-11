@@ -1,7 +1,7 @@
 //! Run the blend tree fixtures through the normal Editor Game Play and Step commands.
 
 use crate::{scene_ops::PlayStartup, state::EditorState};
-use me_scene::animation_2d::{AnimationRuntime2D, blend_tree_evidence::{DIRECTIONAL_SCENES, Replay, SCENES, SUB_STATE_MACHINE_SCENES}};
+use me_scene::animation_2d::{AnimationRuntime2D, blend_tree_evidence::{DIRECTIONAL_SCENES, OVERRIDE_LAYER_SCENES, Replay, SCENES, SUB_STATE_MACHINE_SCENES}};
 use std::path::Path;
 
 mod sidebar;
@@ -11,10 +11,11 @@ const SUB_STATE_MACHINE: &str = "--verify-animator-sub-state-machine-2d";
 const VERIFY: &str = "--verify-animator-blend-tree-1d";
 const DIRECTIONAL: &str = "--verify-animator-blend-tree-2d-directional";
 const DIRECTIONAL_SIDEBAR: &str = "--verify-animator-blend-tree-2d-directional-sidebar";
+const OVERRIDE_LAYER: &str = "--verify-animator-override-layer";
 const SIDEBAR: &str = "--verify-animator-blend-tree-1d-sidebar";
 
 pub(crate) fn run_if_requested(args: &[String]) -> Option<Result<(), String>> {
-    let index = args.iter().position(|arg| [VERIFY, DIRECTIONAL, SIDEBAR, DIRECTIONAL_SIDEBAR, SUB_STATE_MACHINE, SSM_SIDEBAR].contains(&arg.as_str()))?;
+    let index = args.iter().position(|arg| [VERIFY, DIRECTIONAL, SIDEBAR, DIRECTIONAL_SIDEBAR, SUB_STATE_MACHINE, SSM_SIDEBAR, OVERRIDE_LAYER].contains(&arg.as_str()))?;
     Some((|| {
         if !args.iter().any(|arg| arg == "--nographics") { return Err(format!("{} requires --nographics", args[index])); }
         let output = value(args, index)?;
@@ -33,7 +34,13 @@ pub(crate) fn run_if_requested(args: &[String]) -> Option<Result<(), String>> {
             });
         }
         let selected = option("--scene")?;
-        for relative in selected.as_ref().map_or(if args[index] == DIRECTIONAL { DIRECTIONAL_SCENES } else if args[index] == SUB_STATE_MACHINE { SUB_STATE_MACHINE_SCENES } else { SCENES }, std::slice::from_ref) {
+        let scenes = match args[index].as_str() {
+            DIRECTIONAL => DIRECTIONAL_SCENES,
+            SUB_STATE_MACHINE => SUB_STATE_MACHINE_SCENES,
+            OVERRIDE_LAYER => OVERRIDE_LAYER_SCENES,
+            _ => SCENES,
+        };
+        for relative in selected.as_ref().map_or(scenes, std::slice::from_ref) {
             let replays = Replay::for_scene(Path::new(relative))?;
             let scene = me_project::contained_file(&project, Path::new(relative), "SceneMissing").map_err(|error| error.to_string())?;
             for &replay in replays { run(replay, &project, &scene, Path::new(output))?; }

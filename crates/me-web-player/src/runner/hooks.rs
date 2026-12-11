@@ -1,13 +1,13 @@
-use std::{cell::RefCell, collections::VecDeque, rc::Rc, sync::{Arc, Mutex}};
+use std::{cell::RefCell, rc::Rc, sync::{Arc, Mutex}};
 
 use js_sys::{Object, Promise, Reflect};
-use me_platform::MouseButton;
-use me_ui_bridge::{CanvasPointerSample, CanvasRuntime, MOUSE_POINTER_ID, PointerAction};
+use me_ui_bridge::{CanvasPointerSample, CanvasRuntime, CanvasTouchPhase, CanvasView, CanvasViewport, begin_game_touches, publish_game_touch};
 use serde_json::json;
 use wasm_bindgen::{JsCast, prelude::*};
 use wasm_bindgen_futures::future_to_promise;
-use web_sys::{CustomEvent, CustomEventInit, HtmlCanvasElement, PointerEvent, Window};
+use web_sys::{CustomEvent, CustomEventInit, Event, HtmlCanvasElement, PointerEvent, Window};
 
+use crate::pointer_input::{DomPointerSample, PointerQueue, QueuedInput, WEB_VIEW, css_pointer_position};
 use super::{BootFailure, Runner, Tick, capture, function, gpu, js};
 
 const CAPTURE_RGBA: &str = "__MENGINE_CAPTURE_RGBA8__";
@@ -18,7 +18,7 @@ const FIRST_FRAME: &str = "__MENGINE_FIRST_FRAME_METRICS__";
 pub(super) fn install(player: &Rc<RefCell<Runner>>) -> Result<(), JsValue> {
     let window = player.borrow().window.clone();
     let canvas = player.borrow().canvas.clone();
-    install_pointer_queue(player, &canvas)?;
+    install_pointer_queue(&player.borrow().input, &window, &canvas)?;
     let weak = Rc::downgrade(player);
     let rgba = Closure::<dyn FnMut() -> Promise>::new(move || {
         let runner = weak.upgrade();
@@ -161,46 +161,98 @@ fn publish_failure(window: &Window, snapshot: &JsValue) {
     }
 }
 
-#[derive(Default)]
-pub(super) struct PointerQueue {
-    samples: VecDeque<CanvasPointerSample>,
-    next: u64,
+pub(super) fn drain_pointer_queue(input: &RefCell<PointerQueue>, world: &mut me_ecs::World, viewport: CanvasViewport, max_texture_side: u32) {
+    let pending = input.borrow_mut().take(viewport);
+    begin_game_touches(world);
+    for entry in pending {
+        match entry {
+            QueuedInput::Mouse(sample, viewport) => { route_sample(world, sample, viewport, max_texture_side); }
+            QueuedInput::Contact(event, viewport) => {
+                let consumed = event.view_id.is_some() && route_sample(world, event.sample, viewport, max_texture_side);
+                publish_game_touch(world, event, consumed);
+            }
+            QueuedInput::FocusLost(cancels) => {
+                world.resource_scope(|world, mut canvas: me_ecs::Mut<CanvasRuntime>| canvas.focus_lost(world));
+                for event in cancels { publish_game_touch(world, event, false); }
+            }
+        }
+    }
+    let view = input_view(world, viewport, max_texture_side);
+    world.resource_scope(|world, mut canvas: me_ecs::Mut<CanvasRuntime>| sync_input_view(world, &mut canvas, view));
 }
 
-impl PointerQueue {
-    pub fn drain_into(&mut self, world: &mut me_ecs::World, size: [u32; 2]) {
-        world.resource_scope(|world, mut canvas: me_ecs::Mut<CanvasRuntime>| {
-            for mut sample in self.samples.drain(..) {
-                sample.position = sample.position.map(|point| [point[0] * size[0] as f32, point[1] * size[1] as f32]);
-                canvas.route_pointer(world, sample);
-            }
-        });
+fn input_view(world: &me_ecs::World, viewport: CanvasViewport, max_texture_side: u32) -> CanvasView {
+    CanvasView::from_extracted(WEB_VIEW, viewport, world.resource::<me_render::ExtractedScene>(), max_texture_side)
+}
+
+fn sync_input_view(world: &mut me_ecs::World, canvas: &mut CanvasRuntime, view: CanvasView) {
+    if canvas.frame().view() == Some(view) { return; }
+    canvas.prepare_script_view(world, view, None);
+    canvas.layout_frame(world, view);
+}
+
+fn route_sample(world: &mut me_ecs::World, sample: CanvasPointerSample, viewport: CanvasViewport, max_texture_side: u32) -> bool {
+    let view = input_view(world, viewport, max_texture_side);
+    world.resource_scope(|world, mut canvas: me_ecs::Mut<CanvasRuntime>| {
+        sync_input_view(world, &mut canvas, view);
+        canvas.route_pointer(world, sample).consumed
+    })
+}
+
+fn pointer_position(canvas: &HtmlCanvasElement, event: &PointerEvent) -> Option<[f32; 2]> {
+    let rect = canvas.get_bounding_client_rect();
+    let client = |key: &str| Reflect::get(event.as_ref(), &key.into()).ok()?.as_f64();
+    css_pointer_position([client("clientX")?, client("clientY")?], [rect.x(), rect.y(), rect.width(), rect.height()], [canvas.width(), canvas.height()])
+}
+
+fn release_captures(canvas: &HtmlCanvasElement, contacts: Vec<i32>) {
+    for raw_id in contacts {
+        if canvas.has_pointer_capture(raw_id) { let _ = canvas.release_pointer_capture(raw_id); }
     }
 }
 
-fn install_pointer_queue(player: &Rc<RefCell<Runner>>, canvas: &HtmlCanvasElement) -> Result<(), JsValue> {
-    for (event, action) in [("pointermove", PointerAction::Move), ("pointerdown", PointerAction::Press(MouseButton::Left)),
-        ("pointerup", PointerAction::Release(MouseButton::Left)), ("pointercancel", PointerAction::Cancel)] {
+fn install_pointer_queue(input: &Rc<RefCell<PointerQueue>>, window: &Window, canvas: &HtmlCanvasElement) -> Result<(), JsValue> {
+    canvas.style().set_property("touch-action", "none")?;
+    for (name, phase) in [("pointermove", CanvasTouchPhase::Move), ("pointerdown", CanvasTouchPhase::Down),
+        ("pointerup", CanvasTouchPhase::Up), ("pointercancel", CanvasTouchPhase::Cancel), ("lostpointercapture", CanvasTouchPhase::Cancel)] {
         let receiver = canvas.clone();
-        let player = Rc::downgrade(player);
+        let input = Rc::downgrade(input);
+        let lost_capture = name == "lostpointercapture";
         let callback = Closure::<dyn FnMut(PointerEvent)>::new(move |event: PointerEvent| {
-            if matches!(action, PointerAction::Press(_) | PointerAction::Release(_)) && event.button() != 0 { return; }
-            let Some(player) = player.upgrade() else { return; };
-            let Ok(mut player) = player.try_borrow_mut() else { return; };
-            if matches!(action, PointerAction::Press(_)) { let _ = receiver.set_pointer_capture(event.pointer_id()); }
-            let rect = receiver.get_bounding_client_rect();
-            let position = (|| {
-                if rect.width() <= 0.0 || rect.height() <= 0.0 { return None; }
-                let client = |key: &str| Reflect::get(event.as_ref(), &key.into()).ok()?.as_f64();
-                let point = [(client("clientX")? - rect.x()) / rect.width(), (client("clientY")? - rect.y()) / rect.height()].map(|axis| axis as f32);
-                point.into_iter().all(f32::is_finite).then_some(point)
-            })();
-            let pointer_id = if event.pointer_type() == "mouse" { MOUSE_POINTER_ID } else { event.pointer_id().unsigned_abs() as u64 + 1 };
-            let time = player.input.next;
-            player.input.next = time.wrapping_add(1);
-            player.input.samples.push_back(CanvasPointerSample { pointer_id, action, position, time });
+            if matches!(phase, CanvasTouchPhase::Down | CanvasTouchPhase::Up) && event.button() != 0 { return; }
+            let Some(input) = input.upgrade() else { return; };
+            let position = if lost_capture { None } else { pointer_position(&receiver, &event) };
+            let raw_id = event.pointer_id();
+            let source = event.pointer_type();
+            let sample = DomPointerSample { source: &source, raw_id, phase, position, time: event.time_stamp() as u64, lost_capture };
+            let capture = input.borrow_mut().push(sample);
+            if capture { let _ = receiver.set_pointer_capture(raw_id); }
         });
-        canvas.add_event_listener_with_callback(event, function(callback.as_ref()))?;
+        canvas.add_event_listener_with_callback(name, function(callback.as_ref()))?;
+        callback.into_js_value();
+    }
+    for (name, focused) in [("blur", false), ("focus", true)] {
+        let input = Rc::downgrade(input);
+        let canvas = canvas.clone();
+        let callback = Closure::<dyn FnMut(Event)>::new(move |event: Event| {
+            let Some(input) = input.upgrade() else { return; };
+            let captures = input.borrow_mut().update_host(Some(focused), None, event.time_stamp() as u64);
+            release_captures(&canvas, captures);
+        });
+        window.add_event_listener_with_callback(name, function(callback.as_ref()))?;
+        callback.into_js_value();
+    }
+    if let Some(document) = window.document() {
+        input.borrow_mut().update_host(None, Some(!document.hidden()), 0);
+        let input = Rc::downgrade(input);
+        let canvas = canvas.clone();
+        let owner = document.clone();
+        let callback = Closure::<dyn FnMut(Event)>::new(move |event: Event| {
+            let Some(input) = input.upgrade() else { return; };
+            let captures = input.borrow_mut().update_host(None, Some(!owner.hidden()), event.time_stamp() as u64);
+            release_captures(&canvas, captures);
+        });
+        document.add_event_listener_with_callback("visibilitychange", function(callback.as_ref()))?;
         callback.into_js_value();
     }
     Ok(())

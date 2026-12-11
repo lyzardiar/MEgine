@@ -1,4 +1,5 @@
 //! Frozen rkyv layout of the last scene archive before world trails.
+use super::sprite_renderer::LegacySpriteRenderer;
 use super::common::AudioSourceV51;
 use super::v9::GridV9;
 use super::{Archive, Deserialize};
@@ -22,7 +23,7 @@ struct EntityV48 {
     camera: Option<SerializedCamera3D>,
     dir_light: Option<SerializedDirLight>,
     point_light: Option<SerializedPointLight>,
-    sprite: Option<SerializedSpriteRenderer>,
+    sprite: Option<LegacySpriteRenderer>,
     rect_transform: Option<SerializedRectTransform>,
     ui_canvas: Option<SerializedUiCanvas>,
     canvas_scaler: Option<CanvasScaler>,
@@ -113,7 +114,7 @@ pub(in crate::format) fn decode_bin_v48(payload: &[u8]) -> Result<SceneAsset, Sc
             camera: row.camera,
             dir_light: row.dir_light,
             point_light: row.point_light,
-            sprite: row.sprite,
+            sprite: row.sprite.map(Into::into),
             rect_transform: row.rect_transform,
             ui_canvas: row.ui_canvas,
             canvas_scaler: row.canvas_scaler,

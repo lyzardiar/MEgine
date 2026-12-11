@@ -144,7 +144,7 @@ impl ScrollbarPointer {
         result
     }
 
-    pub fn route(&mut self, frame: &CanvasFrame, world: &World, sample: CanvasPointerSample) -> ScrollbarPointerResult {
+    pub fn route(&mut self, frame: &CanvasFrame, world: &World, sample: CanvasPointerSample, threshold_scale: f32) -> ScrollbarPointerResult {
         let mut result = ScrollbarPointerResult { consumed: self.projection().is_some(), ..Default::default() };
         let release = sample.action == PointerAction::Release(Left);
         if let Some(position) = sample.position.filter(|point| point.iter().all(|coordinate| coordinate.is_finite())) {
@@ -155,7 +155,7 @@ impl ScrollbarPointer {
                     let axis = orthogonal_axis(projection.axis);
                     let nearest = ancestors.iter().filter_map(|&target| canvas_scroll::pointer_geometry(frame, world, target))
                         .find(|geometry| geometry.supports(axis));
-                    let crossed = distance > 0.0 && distance >= nearest.map_or(6.0, |geometry| geometry.threshold());
+                    let crossed = distance > 0.0 && distance >= nearest.map_or(6.0, |geometry| geometry.threshold()) * threshold_scale;
                     if crossed && parallel.perp_dot(delta).abs() > parallel.dot(delta).abs() && let Some(geometry) = nearest {
                         let gesture = if geometry.can_drag(axis) { ScrollGesture::Drag { target: geometry.target, axis } } else { ScrollGesture::Suppressed };
                         result.handoff = Some((gesture, *origin));

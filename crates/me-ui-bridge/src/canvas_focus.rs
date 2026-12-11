@@ -98,6 +98,7 @@ impl CanvasRuntime {
 
     pub(crate) fn ordinary_pointer_focus(&mut self, world: &World, entity: Entity) {
         let Some(target) = ordinary_candidate(self.frame(), world, entity) else { return; };
+        self.commit_pointer_focus(crate::MOUSE_POINTER_ID);
         self.clear_focus();
         self.focus.snapshot = Some(snapshot(self.frame(), world, target));
         self.focus.ordinary_pointer = true;

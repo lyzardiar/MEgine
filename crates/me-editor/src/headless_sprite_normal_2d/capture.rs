@@ -1,11 +1,9 @@
 //! Readback and submitted-event assertions on the production Editor compositor.
 
 use super::{Editor, GEM, NORMAL, PACK, Result, SIZE, asset, open, open_path, require};
-use crate::tool_state::frame_debugger_actions::{Status, Target};
 use me_asset::{AssetMeta, ImporterKind, SpriteAssetIndex, SpriteAtlasCatalog, SpriteKey, cooker::CookedTextureFormat};
-use me_gpu::OffscreenCaptureTarget;
-use me_render::{frame_debugger::FrameCaptureReport, sprite_assets::SpriteReference};
-use me_ui::{UiRect, UiStyle, UiTree, WidgetKind, paint::{PaintOutput, ViewportSlotRect}};
+use me_render::sprite_assets::SpriteReference;
+use me_ui::{UiRect, UiStyle, UiTree, WidgetKind};
 use serde_json::{Value, json};
 use std::{fs, path::Path};
 
@@ -13,27 +11,10 @@ pub(super) fn game(editor: &mut Editor, [w, h]: [u32; 2]) -> Result<image::RgbaI
     editor.compositor.capture_game(&mut editor.app, &mut editor.state, UiRect { x: 0.0, y: 0.0, width: w as f32, height: h as f32 })
 }
 
-fn trace(editor: &mut Editor, [w, h]: [u32; 2]) -> Result<FrameCaptureReport> {
-    let mut paint = PaintOutput::default();
-    paint.viewports.push(ViewportSlotRect { view_id: 2, rect: UiRect { x: 0.0, y: 0.0, width: w as f32, height: h as f32 } });
-    let (_, _, game) = editor.compositor.prepare_views(&mut editor.app, &mut editor.state, &paint);
-    let (game, width, height) = game.ok_or("Game viewport unavailable for draw trace")?;
-    let target = OffscreenCaptureTarget::new(&editor.gpu, w, h);
-    editor.state.tools.frame_dbg.target = Target::Game;
-    editor.state.tools.frame_dbg.status = Status::Armed;
-    let overlay = crate::overlay_cfg(&editor.app, &editor.state);
-    editor.compositor.render_frame_with_debugger(&[(2, &game, width, height)], overlay, &mut editor.state, &paint, &target.view, [w, h]);
-    let state = &editor.state.tools.frame_dbg;
-    let report = state.session.as_ref().and_then(|session| session.shared_report()).cloned()
-        .ok_or_else(|| state.error.clone().unwrap_or_else(|| "Frame Debugger did not return submitted events".into()));
-    editor.state.close_frame_debugger(None);
-    Ok(report?)
-}
-
 fn order(editor: &mut Editor) -> Result<Value> {
     let expected = ["BottomNormalGem", "MidTranslucentFlat", "TopNormalGem", "TopUnlitBadge", "HudTitleText"];
     let sources = expected.iter().map(|name| editor.entity(name).map(|entity| entity.to_bits())).collect::<Result<Vec<_>>>()?;
-    let report = trace(editor, SIZE)?;
+    let report = editor.game_draw_report(SIZE)?;
     let mut order = Vec::new();
     let mut worlds = Vec::new();
     let mut first_hud = None;
@@ -148,7 +129,7 @@ pub(super) fn scene(editor: &mut Editor, name: &str, phase: &str, output: &Path)
     if name == "AtlasFallbackCompat" { light_mode(editor, "4×MRT Directional")?; }
     if phase == "missing-normal" { light_mode(editor, "1×Flat")?; }
     if name == "ScaleAndShadow" {
-        let report = trace(editor, SIZE)?;
+        let report = editor.game_draw_report(SIZE)?;
         let shadow_draws = report.events.iter().filter(|event| event.pipeline_label == "light_2d_shadow_stencil").count();
         require(shadow_draws > 0, "hard-shadow stencil was absent from submitted events")?;
         return Ok(json!({"shadow_draws": shadow_draws}));

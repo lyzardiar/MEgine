@@ -191,7 +191,7 @@ fn spatial_audio_capture_tracks_switches_fallback_and_uninterrupted_voice() {
 fn sample_audio_capture_renders_at_absolute_frames_and_reports_calibration() {
     use me_audio::{AudioBus, AudioSource, Frame};
     use me_ecs::{LocalTransform, SceneRecordId, WorldTransform};
-    use me_project::audio_mixer::{AudioMixerAsset, MixerGroupId, MixerLowPassDef, MixerReverbDef};
+    use me_project::audio_mixer::{AudioMixerAsset, MixerEchoDef, MixerGroupId, MixerLowPassDef, MixerReverbDef};
     use serde_json::{Value, json};
 
     let artifacts = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tmp/docs-artifacts");
@@ -202,6 +202,7 @@ fn sample_audio_capture_renders_at_absolute_frames_and_reports_calibration() {
     let group = mixer.groups.iter_mut().find(|group| group.id == MixerGroupId::SFX).unwrap();
     group.reverb = Some(MixerReverbDef { bypass: true, wet: 1.0, decay_seconds: 0.5 });
     group.low_pass = Some(MixerLowPassDef { cutoff_hz: 20.0, bypass: true });
+    group.echo = Some(MixerEchoDef { delay_ms: 10.0, feedback: 0.0, wet: 1.0, bypass: true });
     mixer.save(root).unwrap();
 
     let mut app = crate::new_player_app_with_audio(CaptureAudioPlugin);
@@ -221,6 +222,8 @@ fn sample_audio_capture_renders_at_absolute_frames_and_reports_calibration() {
         {"frame": 801, "action": {"op": "snapshot", "key": "Default", "duration_frames": 0}},
         {"frame": 801, "action": {"op": "set_reverb", "group_id": sfx, "bypass": true, "wet": 1.0, "decay_seconds": 0.5}},
         {"frame": 1601, "action": {"op": "set_low_pass", "group_id": sfx, "cutoff_hz": 20.0, "bypass": true}},
+        {"frame": 2001, "action": {"op": "set_echo", "group_id": sfx, "delay_ms": 10.0, "feedback": 0.0, "wet": 1.0, "bypass": false}},
+        {"frame": 2601, "action": {"op": "set_echo", "group_id": sfx, "delay_ms": 10.0, "feedback": 0.0, "wet": 1.0, "bypass": true}},
         {"frame": 3200, "action": {"op": "set_solo", "group_id": sfx, "solo": true}},
         {"frame": 3201, "action": {"op": "set_reverb", "group_id": sfx, "bypass": false, "wet": 1.0, "decay_seconds": 0.5}},
         {"frame": 4800, "action": {"op": "set_mute", "group_id": sfx, "muted": true}},
@@ -236,6 +239,9 @@ fn sample_audio_capture_renders_at_absolute_frames_and_reports_calibration() {
     assert_eq!(sample(801), 0.5);
     assert!(sample(1041) < 0.3);
     assert_eq!(sample(1841), 0.5);
+    assert_eq!(sample(2001), 0.5);
+    assert_eq!(sample(2481).to_bits(), 0);
+    assert_eq!(sample(2482), 0.5);
     assert_eq!(sample(3200), 0.5);
     for offset in 0..=240 {
         assert!((sample(3201 + offset) - 0.5 * (1.0 - offset as f32 / 240.0)).abs() <= 1e-6, "offset {offset}");
@@ -252,7 +258,7 @@ fn sample_audio_capture_renders_at_absolute_frames_and_reports_calibration() {
         assert_eq!(actual["action"], planned["action"]);
     }
     let actual = report["actions"].as_array().unwrap().iter().map(|row| row["actual_frame"].as_u64().unwrap()).collect::<Vec<_>>();
-    assert_eq!(actual, [801, 801, 801, 1601, 3200, 3201, 4800, 4800, 5001]);
+    assert_eq!(actual, [801, 801, 801, 1601, 2001, 2601, 3200, 3201, 4800, 4800, 5001]);
     crate::end_player_session(&mut app);
 }
 

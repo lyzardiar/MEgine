@@ -4,6 +4,7 @@ use super::{EntityRecord, SceneAsset, SceneFormatError, SerializedCamera3D};
 use rkyv::{Archive, Deserialize, Serialize};
 
 mod common;
+mod sprite_renderer;
 mod v3;
 mod v4;
 mod v5;
@@ -150,9 +151,11 @@ mod particle_v69;
 mod particle_v71;
 mod particle_v72;
 mod v72;
-pub(super) use v72::{decode_bin_v72, decode_bin_v73};
+pub(super) use v72::{decode_bin_v72, decode_bin_v74};
+mod v73;
+pub(super) use v73::decode_bin_v73;
 #[cfg(test)]
-pub(super) use v72::encode_particle_limit_legacy_fixture;
+pub(super) use v73::encode_particle_limit_legacy_fixture;
 #[cfg(test)]
 pub(super) use v72::encode_sprite_shape_legacy_fixture;
 mod v68;

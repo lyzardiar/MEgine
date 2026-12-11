@@ -95,6 +95,7 @@ pub enum ScriptRuntimeCommand {
     HingeJointMotor { enabled: bool, speed_deg: f32, max_torque: f32 },
     AnimatorFloat(String, f32),
     AnimatorBool(String, bool),
+    AnimatorOverrideWeight(f64),
     AnimationPaused(bool),
     ReplayAnimation,
     LightIntensity2D(f32),
@@ -259,6 +260,7 @@ pub(crate) fn parse_runtime_write<'js>(ctx: &Ctx<'js>, op: &str, value: Value<'j
             if op == "setAnimatorFloat" { AnimatorFloat(name, number(&value, -f32::MAX, f32::MAX)?) }
             else { AnimatorBool(name, boolean(&value)?) }
         }
+        "setAnimatorOverrideWeight" => AnimatorOverrideWeight(value.as_number().ok_or_else(|| Exception::throw_type(ctx, "expected a number"))?),
         "setAnimationPaused" => AnimationPaused(boolean(&value)?),
         "replayAnimation" => ReplayAnimation,
         "setLightIntensity2D" => LightIntensity2D(number(&value, 0.0, 64.0)?),

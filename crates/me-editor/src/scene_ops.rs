@@ -75,6 +75,7 @@ impl EditorState {
         })
     }
     pub(crate) fn enter_play_mode_dispatching(&mut self, app: &mut App, mut run: impl FnMut(&mut Self, &mut App, PlayStartup) -> Result<(), me_script::ScriptSessionStartError>) -> f64 {
+        crate::inspector_2d::adaptive::cancel(self);
         crate::inspector_ik2d::cancel(self, app); crate::scene_ik2d_overlay::finish(self, app, false);
         crate::canvas_layout_actions::aspect::cancel_ratio(self);
         if crate::canvas_layout_actions::aspect::picked(self) { self.close_menus(); }
@@ -149,7 +150,7 @@ impl EditorState {
         crate::tile_anim_scene_preview::reset_runtime(app);
         me_render::TrailRuntime2D::begin_session(&mut app.world);
         self.tools.play_backup = Some(crate::tool_state::PlayModeRuntimeBackup::capture(app, self.selected));
-        crate::animator_sub_state_machine::begin_play(self, app);
+        crate::inspector_anim2d::begin_play(self, app);
         me_scene::skinning_3d::restart_skinning_3d(&mut app.world, &self.project_root);
         let project = me_project::Project::open(&self.project_root);
         let script_entry = match &project {
@@ -248,6 +249,7 @@ impl EditorState {
         self.log("INFO", format!("Stepped 1 frame ({:.2} ms, step #{})", step_dt * 1000.0, self.play_step_count));
     }
     pub fn exit_play_mode(&mut self, app: &mut App) -> f64 {
+        crate::inspector_2d::adaptive::cancel(self);
         crate::canvas_layout_actions::aspect::cancel_ratio(self);
         if crate::canvas_layout_actions::aspect::picked(self) { self.close_menus(); }
         self.script_reload.stop();
@@ -327,7 +329,7 @@ impl EditorState {
         let toolbar_focus = self.canvas_controls.focus.as_deref() == Some("PlayButton");
         self.selected = None;
         self.select_entity(restored_sel, app);
-        crate::animator_sub_state_machine::end_play(self, app);
+        crate::inspector_anim2d::end_play(self, app, &id_map);
         if toolbar_focus { self.canvas_controls.focus = Some("PlayButton".into()); }
         else if self.focus_panel == crate::state::FocusPanel::Inspector {
             if same_selection { self.canvas_controls.focus = part_focus; }
@@ -377,15 +379,7 @@ impl EditorState {
     }
     pub fn undo(&mut self, app: &mut App) -> Option<String> {
         crate::inspector_particle_2d::cancel_module_drafts(self);
-        if crate::inspector_ik2d::cancel(self, app) | crate::scene_ik2d_overlay::finish(self, app, false) { return None; }
-        crate::inspector_panel::line_renderer_2d::scene::cancel(self);
-        crate::inspector_particle_3d::discard(self);
-        crate::polygon_vertices::before_history(self);
-        if crate::prefab_input::finish(app, self, false) { return None; }
-        if crate::physics_2d::joints_gizmo::finish(self, app, false) { return None; }
-        if crate::inspector_canvas_control_actions::cancel_range_previews(self, app) { return None; }
-        audio::input::cancel_drag(self, app);
-        audio::importer::invalidate_preview(self, app);
+        if history::cancel_preview(self, app) { return None; }
         if self.tile_brush.cancel("Undo") { return None; }
         self.tile_brush.clear_feedback();
         let constant_force = self.inspected_entity().is_some_and(|entity| crate::physics_2d::constant_force::get(&app.world, entity).is_some());
@@ -400,6 +394,7 @@ impl EditorState {
             self.scene_dirty = true;
             self.particle_preview.reset_3d_context(app, self.selected);
             self.sync_after_scene_edit(app);
+            crate::inspector_2d::adaptive::after_history(self, app);
             crate::physics_2d::constant_force::on_add_history(self, app, constant_force, label, false);
             if label == "delete_entity" && let Some(e) = restored.into_iter().find(|&e| app.world.get::<me_render::Light2D>(e).is_some() || app.world.get::<me_render::ShadowCaster2D>(e).is_some()) {
                 self.select_entity(Some(e), app);
@@ -412,15 +407,7 @@ impl EditorState {
     }
     pub fn redo(&mut self, app: &mut App) -> Option<String> {
         crate::inspector_particle_2d::cancel_module_drafts(self);
-        if crate::inspector_ik2d::cancel(self, app) | crate::scene_ik2d_overlay::finish(self, app, false) { return None; }
-        crate::inspector_panel::line_renderer_2d::scene::cancel(self);
-        crate::inspector_particle_3d::discard(self);
-        crate::polygon_vertices::before_history(self);
-        if crate::prefab_input::finish(app, self, false) { return None; }
-        if crate::physics_2d::joints_gizmo::finish(self, app, false) { return None; }
-        if crate::inspector_canvas_control_actions::cancel_range_previews(self, app) { return None; }
-        audio::input::cancel_drag(self, app);
-        audio::importer::invalidate_preview(self, app);
+        if history::cancel_preview(self, app) { return None; }
         self.tile_brush.clear_feedback();
         let constant_force = self.inspected_entity().is_some_and(|entity| crate::physics_2d::constant_force::get(&app.world, entity).is_some());
         let mut log = app.world.remove_resource::<TransactionLog>()?;
@@ -431,6 +418,7 @@ impl EditorState {
             self.scene_dirty = true;
             self.particle_preview.reset_3d_context(app, self.selected);
             self.sync_after_scene_edit(app);
+            crate::inspector_2d::adaptive::after_history(self, app);
             crate::physics_2d::constant_force::on_add_history(self, app, constant_force, label, true);
             self.log("INFO", format!("Redo `{label}`"));
             crate::inspector_particle_2d::discard_for_history(self, app, label);
@@ -993,6 +981,7 @@ impl EditorState {
 mod physics_3d_tests;
 
 mod duplicate;
+mod history;
 
 pub(crate) fn reset_physics_worlds(app: &mut App) {
     reset_physics_3d(&mut app.world, PhysicsSettings3D::default());

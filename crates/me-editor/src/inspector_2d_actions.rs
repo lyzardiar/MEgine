@@ -4,12 +4,11 @@ use crate::canvas_ops::{SORTING_LAYERS, edit_components};
 use crate::canvas_layout_actions::aspect;
 use crate::menu_engine::{MenuEntry, item};
 use crate::inspector_canvas_group_actions as groups;
-use crate::inspector_2d::{inline_sprites, text_overflow};
+use crate::inspector_2d::{adaptive, inline_sprites, text_overflow};
 use crate::inspector_image_fill_actions as fills;
 use crate::state::{EditorState, FocusPanel, FocusedInput, OpenMenu};
 use me_app::App;
 use me_asset::{AssetMeta, ImporterKind};
-use me_base::SpriteDrawMode;
 use me_ecs::{Entity, World};
 use me_render::{Camera3D, CameraClearFlags, CameraProjection, SpriteRenderer};
 use me_scene::transaction::CanvasComponentEdit as Edit;
@@ -79,6 +78,7 @@ pub(crate) fn picker_entries(state: &EditorState, app: &App) -> Vec<MenuEntry> {
         "CamProjPickBtn" => &["Perspective", "Orthographic"],
         "CamClearFlagsPickBtn" => &["Skybox", "Solid Color"],
         "SpriteDrawModePickBtn" => &["Simple", "Sliced", "Tiled"],
+        "SpriteTileModePickBtn" => &["Continuous", "Adaptive"],
         "CanvasScaleModePickBtn" => &["Scale With Screen Size", "Constant Pixel Size"],
         "UiAlignHPickBtn" => &["Left", "Center", "Right"],
         "UiAlignVPickBtn" => &["Top", "Middle", "Bottom"],
@@ -129,6 +129,7 @@ pub(crate) fn sprite_choices(state: &EditorState) -> Vec<(usize, u32, String)> {
 }
 
 pub(crate) fn handle_command(name: &str, state: &mut EditorState, app: &mut App) -> bool {
+    if adaptive::command(name, state, app) { return true; }
     if crate::inspector_drag_drop_actions::entry_command(name, state, app) { return true; }
     if crate::inspector_sprite_mask::command(name, state, app) { return true; }
     if inline_sprites::command(name, state, app) { return true; }
@@ -176,7 +177,7 @@ pub(crate) fn handle_command(name: &str, state: &mut EditorState, app: &mut App)
         return true;
     }
     if matches!(name, "CanvasCameraPickBtn" | "SortingLayerPickBtn" | "CamProjPickBtn" | "CamClearFlagsPickBtn" | "CanvasScaleModePickBtn"
-        | "UiAlignHPickBtn" | "UiAlignVPickBtn" | "UiBtnActionPickBtn" | "SpriteAssetPickBtn" | "UiImgSpritePickBtn" | "SpriteDrawModePickBtn") {
+        | "UiAlignHPickBtn" | "UiAlignVPickBtn" | "UiBtnActionPickBtn" | "SpriteAssetPickBtn" | "UiImgSpritePickBtn") {
         state.canvas_picker = Some(name.into());
         state.canvas_picker_page = 0;
         state.open_menu = OpenMenu::CanvasPicker;
@@ -252,7 +253,7 @@ fn toggle(world: &World, entity: Entity, name: &str) -> Option<Edit> {
         }
         "SpriteSizeNaturalBtn" => {
             let mut sprite = world.get::<SpriteRenderer>(entity)?.clone();
-            sprite.size = None;
+            sprite.size.take()?;
             Edit::Sprite(Some(sprite))
         }
         "CamPixelPerfectToggle" => {
@@ -322,11 +323,6 @@ fn apply_picker(state: &mut EditorState, app: &mut App, entity: Entity, picker: 
                 camera.clear_flags = if index == Some(1) { CameraClearFlags::SolidColor } else { CameraClearFlags::Skybox };
             }
             Edit::Camera(Some(camera))
-        }
-        "SpriteDrawModePickBtn" => {
-            let Some(mut sprite) = world.get::<SpriteRenderer>(entity).cloned() else { return };
-            sprite.draw_mode = [SpriteDrawMode::Simple, SpriteDrawMode::Sliced, SpriteDrawMode::Tiled][index.unwrap_or(0).min(2)];
-            Edit::Sprite(Some(sprite))
         }
         "CanvasScaleModePickBtn" => {
             let Some(mut scaler) = world.get::<CanvasScaler>(entity).copied() else { return };
@@ -445,15 +441,17 @@ pub(crate) fn tab_field(state: &mut EditorState, app: &mut App, reverse: bool) -
     let event_trigger = crate::inspector_event_trigger::tab_control(&field);
     let raw_control = crate::inspector_raw_image::tab_control(&field);
     let canvas_control = crate::canvas_binding_ui::tab_control(&field);
-    let direct = canvas_control || raw_control || event_trigger || gradient_control || sprite_swap || grid_control || swap_control || field == aspect::PICK || text_control || graphic_effect || trail_control || scrollbar_control || controls::is_field(&field) || controls::is_check(&field) || fills::is_control(&field) || crate::inspector_virtual_list::input::is_field(&field);
+    let sprite_control = adaptive::control(&field);
+    let direct = sprite_control || canvas_control || raw_control || event_trigger || gradient_control || sprite_swap || grid_control || swap_control || field == aspect::PICK || text_control || graphic_effect || trail_control || scrollbar_control || controls::is_field(&field) || controls::is_check(&field) || fills::is_control(&field) || crate::inspector_virtual_list::input::is_field(&field);
     let command = if direct { field.clone() } else { format!("CanvasEdit_{field}") };
     if state.focused_input == FocusedInput::InspectorCanvas && !crate::physics_2d::same_draft_group(state, &command) && !crate::inspector_raw_image::same_group(state, &command) {
-        if !aspect::cancel_ratio(state) && !controls::cancel_softness_draft(state) && !fills::finish_draft(state, app, false) { commit_field(state, app); }
+        if !adaptive::finish_text(state, app, false) && !aspect::cancel_ratio(state) && !controls::cancel_softness_draft(state) && !fills::finish_draft(state, app, false) { commit_field(state, app); }
         if state.focused_input == FocusedInput::InspectorCanvas { return true; }
     }
     let offset = if rect.y < body.y { rect.y - body.y } else { (rect.y + rect.height - body.y - body.height).max(0.0) };
     if field.starts_with("P2_Gravity_") { state.physics_ui.settings_scroll = (state.physics_ui.settings_scroll + offset).max(0.0); }
     else { state.insp_scroll = (state.insp_scroll + offset).max(0.0); }
+    if sprite_control { adaptive::set_tab(state, app, &field); return true; }
     state.canvas_controls.focus = (canvas_control || raw_control || event_trigger || gradient_control || sprite_swap || grid_control || swap_control || command == aspect::PICK || text_control || graphic_effect || trail_control || scrollbar_control || controls::is_check(&command) || fills::is_control(&command)).then_some(command.clone());
     if state.canvas_controls.focus.is_none() && !crate::inspector_tilemap::command(&command, state, app) && !crate::physics_2d::begin_field(&command, state, app) { handle_command(&command, state, app); }
     true
@@ -467,6 +465,7 @@ pub(crate) fn pixel_camera_value(input: &str) -> Option<u32> {
 }
 
 pub(crate) fn commit_field(state: &mut EditorState, app: &mut App) {
+    if adaptive::finish_text(state, app, true) { return; }
     if crate::inspector_raw_image::finish(state, app) { return; }
     use crate::inspector_canvas_control_actions as controls;
     if aspect::finish_ratio(state, app) { return; }
@@ -490,7 +489,14 @@ pub(crate) fn commit_field(state: &mut EditorState, app: &mut App) {
     if crate::sprite_authoring_ui::unchanged_input(state, &field) { return; }
     if crate::inspector_skin2d::commit_field(state, &field) { return; }
     if crate::sprite_importer::tile_normal::commit(state, &field) || crate::lighting_2d_actions::commit_field(state, app, &field) { return; }
-    if crate::animator_sub_state_machine::commit_field(state, app, &field) || crate::inspector_anim2d::blend::commit_field(state, app, &field) { return; }
+    if crate::animator_override_layers::commit_field(state, app, &field)
+        || crate::animator_sub_state_machine::commit_field(state, app, &field)
+        || crate::inspector_anim2d::blend::commit_field(state, app, &field) { return; }
+    if field == crate::animator_override_preview::WEIGHT {
+        let text = state.numeric_draft.clone();
+        crate::animator_override_preview::field(&field, &text, state, app);
+        return;
+    }
     if crate::timeline_2d_actions::commit_field(state, app, &field) || crate::sprite_importer::commit_field(state, &field) || crate::sprite_atlas_ui::commit_field(state, &field) { return; }
     let Some(entity) = state.inspected_entity() else { return };
     if crate::inspector_virtual_list::input::commit_field(state, app, entity, &field) { return; }
