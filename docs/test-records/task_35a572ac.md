@@ -1,5 +1,7 @@
 # task_35a572ac 音频混音分组压缩器
 
+候选源码提交 `a33283bd3a9fae25b9f9e073beadab2e59afc813`。
+
 ## 变更与验证范围
 
 - `crates/me-audio/src/mixer_compressor.rs` 和 `mixer_{graph,session,snapshot}.rs` 接入子组汇流后的立体声联动压缩，处理顺序为低通、混响、压缩器、分组推子和门控。回调复用插入命令与会话边界，按实际采样率推进包络和 5 ms 旁路。
@@ -13,12 +15,15 @@
 | --- | --- | --- |
 | `git diff --check` | 工作树差异空白检查 | 退出 `0` |
 | `rustfmt --edition 2024 --config skip_children=true --emit stdout <变更文件>` | 28 个 Rust 文件语法解析 | 退出 `0` |
-| `cargo test -q -p me-audio --lib mixer_compressor` | CMP-01～06 样本公式、逐位直通、127 帧分块、44.1 kHz、5 ms 旁路、反向切换、暂停、旧档 PCM、汇流和组隔离 | 已进入共享构建队列，退出码待回收 |
-| `cargo test -q -p me-project --test audio_mixer` | CMP-05 旧档无写入、v5 往返、非法新字段、重复字段和参数校验 | 已进入共享构建队列，退出码待回收 |
-| `cargo test -q -p me-cli --test audio_cook audio_mixer_` | CMP-05 Cook 原始字节复制、前置退出 `3`、既有发布物保留 | 已进入共享构建队列，退出码待回收 |
-| `cargo test -q -p me-player cmp05_player_reads_v5_and_sample_addresses_compressor_bypass` | CMP-04/05 隔离包根读取、逐帧旁路与档案保留 | 已进入共享构建队列，退出码待回收 |
-| `cargo check -q -p me-editor --message-format=short` | Editor 单包类型检查 | 已进入共享构建队列，退出码待回收 |
-| `cargo run -q -p me-editor -- --nographics --verify-audio-mixer tmp/docs-artifacts/task_35a572ac/editor --audio-mixer-compressor-only --capture-audio-mixer-frames` | CMP-U01～06 生产作者回放、布局检查和离屏抓帧 | 已进入共享构建队列，退出码待回收 |
+| `git diff --cached --name-status -- docs` 和 `git diff --cached --check` | 文档边界和暂存差异 | 退出 `0`。仅新增本记录 |
+| `cargo test -q -p me-audio --lib mixer_compressor` | CMP-01～06 样本公式、逐位直通、127 帧分块、44.1 kHz、5 ms 旁路、反向切换、暂停、旧档 PCM、汇流和组隔离 | 退出 `0`。5 项通过，0 项失败，42 项过滤 |
+| `cargo test -q -p me-project --test audio_mixer` | CMP-05 旧档无写入、v5 往返、非法新字段、重复字段和参数校验 | 退出 `0`。5 项通过，0 项失败 |
+| `cargo test -q -p me-cli --test audio_cook audio_mixer_` | CMP-05 Cook 原始字节复制、前置退出 `3`、既有发布物保留 | 首次退出 `1`。构建读到缺少压缩器的 `me-project` 产物 |
+| `cargo test -q -p me-player cmp05_player_reads_v5_and_sample_addresses_compressor_bypass` | CMP-04/05 隔离包根读取、逐帧旁路与档案保留 | 首次退出 `1`。构建读到缺少压缩器的 `me-project` 产物 |
+| `cargo check -q -p me-editor --message-format=short` | Editor 单包类型检查 | 退出 `0`。编译器警告位于已有物理、UI 和 Editor 文件 |
+| `cargo run -q -p me-editor -- --nographics --verify-audio-mixer tmp/docs-artifacts/task_35a572ac/editor --audio-mixer-compressor-only --capture-audio-mixer-frames` | CMP-U01～06 生产作者回放、布局检查和离屏抓帧 | 首次退出 `1`。构建读到缺少压缩器的 `me-project` 产物 |
+
+三项失败的编译错误为 `E0432` 和 `E0609`，均缺少本分支已提交的 `MixerCompressorDef` 和 `MixerGroupDef.compressor`。本次用相同命令追加 Cargo 参数 `--config profile.dev.package.me-project.debug=1`，在共享 `target/` 中使用单独的 `me-project` Debug 指纹重试。重试已进入队列，首次构建未生成作者回放报告或离屏帧。首次命令日志保存在 `tmp/docs-artifacts/task_35a572ac/commands/`，其中 `audio.log` 的 SHA-256 为 `c5054ab1e6d20985baca321cc5db1d7b297108346e8447def8300e5bc6fa7dc4`。
 
 离屏报告路径为 `tmp/docs-artifacts/task_35a572ac/editor/audio-mixer-compressor-editor.json`，帧输出目录为同目录下的 `cmp-u-frames/`。共享候选可执行 `<候选编辑器> --nographics --verify-audio-mixer tmp/docs-artifacts/task_35a572ac/editor --audio-mixer-compressor-only --capture-audio-mixer-frames`。移除 `--capture-audio-mixer-frames` 可仅执行作者回放和布局断言。共享 Mixer 批次使用相同入口并省略 `--audio-mixer-compressor-only`。
 
