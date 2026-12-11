@@ -51,3 +51,9 @@
 - `python scripts/verify-animator-override-layer.py --compatibility <冻结Editor> <绝对路径>/runtime/compatibility` 退出 0；1D、2D、子状态机的基线、零权重及半权重对照均通过，回执 `runtime/compatibility/compatibility.json` SHA-256 `5ddafda9a306376b3176612ac0b1a9d9dc623ab0dc2d74834851145f9045067c`。骨骼最短弧和 Stop 释放有前置源码单测 1 项通过，候选脚本未提供骨骼夹具，Release 候选骨骼实跑未执行。
 - `crew-build -- python scripts/verify-animator-override-layer.py --cooked G:/work/github/MEgine/tmp/shared-release-candidates/f27f1b6/me-cli.exe tmp/docs-artifacts/task_f1ad6e6e/f27f1b6/cook-probe/project G:/work/github/MEgine/tmp/docs-artifacts/task_f1ad6e6e/f27-cook/out tmp/docs-artifacts/task_f1ad6e6e/f27f1b6/cook-probe/editor` 短路径重试退出 0：weight-0 和 override-transition 的 Cook、隔离包内 Player 均退出 0，包内 VFS 加载 `.mscene.bin`，两条轨迹与候选 Editor 一致。缺专属 Sprite 的负例 Cook 按预期退出 3、Player 按预期退出 1，均含 Override Layer 诊断。回执 `G:/work/github/MEgine/tmp/docs-artifacts/task_f1ad6e6e/f27-cook/out/cooked-comparison.json` SHA-256 `779645268550945afde1a3143a84230312b846a95c3fc2cf7c774510844c3097`。首次隔离目录过深导致 Windows copytree WinError 3、驱动退出 1，CLI 未启动；日志 `f27f1b6/cook-probe/driver.log`。重跑需使用新的空输出目录。
 - 保留 `a224d65` 双端 PCM、Android 验签和 `dfa4efd` Web 通过证据；本次补丁涉及 Animator 探针、Player 验证入口和场景证据，未重跑 Android 与 Web。整单因 Animator 作者回放失败、候选骨骼专项缺夹具而不通过。
+
+## 修复合入检查
+
+- `git fetch origin rewrite/v2` 退出 0；检查时主干为 `2c8ab23f6dd9ed0f4518edd4562c1b987aae4130`，`git merge-base --is-ancestor f27f1b6 origin/rewrite/v2` 退出 0。`git diff --name-only f27f1b6 origin/rewrite/v2 -- Cargo.toml Cargo.lock .cargo crates third_party scripts` 仅列出外部项目对话框和 SpriteShape Inspector 的三个文件；未发现本单作者栏裁切修复或骨骼候选夹具。
+- 已检查共享候选目录及相关提交；未发现包含上述修复的集成候选。`f27f1b6` 仍保留上一节的通过与失败证据，不能作为修复后的验收结果。本次未构建新候选，未重复运行无修复版本。
+- 待程序修复作者工具栏裁切及提供骨骼候选夹具并合入主干后，冻结或复用同一集成 Release，重跑 409／381／200 px 作者回放、骨骼最短弧与 Stop 释放及受影响回归，再更新三项视觉走查入口。当前作者回放失败，后两档与候选骨骼专项未执行；整单未通过。总台账由制作人按本分片汇总。
