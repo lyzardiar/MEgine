@@ -1,0 +1,150 @@
+use super::*;
+
+pub(super) fn attach(ui: &mut Ui<'_>, root: UiNodeId, width: f32, height: f32) {
+    let state = ui.state;
+    let Some(dialog) = state.external_projects.dialog.as_ref() else { return; };
+    let width_modal = if matches!(dialog, Dialog::ProbeReport) { 780.0_f32 } else { 622.0_f32 }.min((width - 32.0).max(0.0));
+    let height_modal = match dialog {
+        Dialog::Settings => 230.0, Dialog::Disable { .. } => 142.0, Dialog::Folder(_) => 184.0, Dialog::Pending => 174.0,
+        Dialog::Rejected => 270.0, Dialog::Choice { matches, .. } => 154.0 + matches.len().min(8) as f32 * ROW,
+        Dialog::ProbeReport => 560.0, Dialog::NativeConfirm { .. } => 173.0,
+    }.min((height - 32.0).max(0.0));
+    let overlay = ui.node(root, "ExternalOverlay", WidgetKind::Panel, [0.0, 0.0, width, height], UiStyle {
+        popup: true, fill_color: [0.12, 0.09, 0.13, 0.42], corner_radius: 0.0, ..Default::default()
+    });
+    let panel = ui.panel(overlay, "ExternalDialog", [(width - width_modal) * 0.5, (height - height_modal) * 0.5, width_modal, height_modal], pk::SIDE, true);
+    let width = width_modal;
+    let h = height_modal;
+    match dialog {
+        Dialog::Settings => settings(ui, panel, width, h),
+        Dialog::Disable { id } => {
+            let title = ui.ui().registry.list().into_iter().find(|(adapter, _)| adapter.id == *id).map_or("adapter", |(adapter, _)| adapter.name);
+            heading(ui, panel, width, "Disable External Project Adapter");
+            ui.label(panel, "ExternalDisablePrompt", format!("Disable {title} and close its previews?"), [13.0, 47.0, width - 26.0, ROW], pk::TEXT, 13.0);
+            footer(ui, panel, width, h, &[("ExternalDisableConfirm", "Disable & Close", 136.0), ("ExternalCancel", "Cancel", 80.0)]);
+        }
+        Dialog::Folder(kind) => folder(ui, panel, width, h, *kind),
+        Dialog::Pending => {
+            heading(ui, panel, width, "Open External Project");
+            let loading = ui.ui().registry.loading().map(|probe| {
+                let version = version_text(probe.version.as_ref());
+                let name = probe.declaration.map_or("External project", |adapter| adapter.name);
+                format!("{} · {name} {version} · Read-only", probe.name)
+            });
+            let path = ui.ui().pending.as_ref().map_or_else(String::new, |path| path.display().to_string());
+            ui.label(panel, "ExternalProgress", if loading.is_some() { "Opening read-only preview…" } else { "Checking project…" }, [13.0, 43.0, width - 26.0, ROW], pk::HI, 13.0);
+            ui.copy(panel, "ExternalPendingPath", "Folder", &path, [6.0, 67.0, width - 12.0, ROW], false);
+            if let Some(loading) = loading { ui.label(panel, "ExternalDetectedProject", loading, [13.0, 94.0, width - 26.0, ROW], pk::INFO, 12.0); }
+            footer(ui, panel, width, h, &[(PREFERENCES, "Preferences…", 112.0), ("ExternalCancel", "Cancel", 80.0)]);
+        }
+        Dialog::Rejected => rejected(ui, panel, width, h),
+        Dialog::Choice { root, matches, selected } => {
+            let root = root.display().to_string();
+            let selected = *selected;
+            let choices: Vec<_> = matches.iter().enumerate().take(8).map(|(i, (adapter, probe))| (i, format!("{} · Detected {}", adapter.name, version_text(probe.version.as_ref())))).collect();
+            heading(ui, panel, width, "Choose an External Project Adapter");
+            ui.copy(panel, "ExternalChoicePath", "Folder", &root, [6.0, 43.0, width - 12.0, ROW], false);
+            for (i, title) in choices { ui.row(panel, &format!("ExternalChoice_{i}"), title, [6.0, 74.0 + i as f32 * ROW, width - 12.0, ROW], selected == Some(i), pk::TEXT); }
+            if selected.is_some() { footer(ui, panel, width, h, &[("ExternalContinue", "Continue", 95.0), ("ExternalCancel", "Cancel", 80.0)]); }
+            else { footer(ui, panel, width, h, &[("ExternalCancel", "Cancel", 80.0)]); }
+        }
+        Dialog::ProbeReport => {
+            heading(ui, panel, width, "Compatibility Report");
+            let path = ui.ui().blocked.as_ref().map_or_else(String::new, |(path, _)| path.display().to_string());
+            ui.copy(panel, "ExternalProbePath", "Folder", &path, [6.0, 38.0, width - 12.0, ROW], false);
+            report(ui, panel, [5.0, 66.0, width - 10.0, h - 111.0], true);
+            footer(ui, panel, width, h, &[("ExternalCancel", "Back", 80.0)]);
+        }
+        Dialog::NativeConfirm { root } => {
+            let root = root.display().to_string();
+            heading(ui, panel, width, "Save Changes Before Opening Project?");
+            ui.label(panel, "ExternalNativeSavePrompt", "The current MEgine scene has unsaved changes.", [13.0, 43.0, width - 26.0, ROW], pk::TEXT, 13.0);
+            ui.copy(panel, "ExternalNativeRoot", "Open", &root, [6.0, 69.0, width - 12.0, ROW], false);
+            error(ui, panel, width, 97.0);
+            footer(ui, panel, width, h, &[("ExternalSaveOpen", "Save & Open", 118.0), ("ExternalDiscardOpen", "Discard & Open", 124.0), ("ExternalCancel", "Cancel", 80.0)]);
+        }
+    }
+}
+
+fn heading(ui: &mut Ui<'_>, panel: UiNodeId, width: f32, title: &str) {
+    ui.panel(panel, "ExternalDialogTitleBar", [0.0, 0.0, width, 34.0], pk::TITLE, false);
+    ui.label(panel, "ExternalDialogTitle", title, [13.0, 6.0, width - 26.0, ROW], pk::HI, 14.0);
+}
+
+fn footer(ui: &mut Ui<'_>, panel: UiNodeId, width: f32, height: f32, buttons: &[(&str, &str, f32)]) {
+    let mut x = width - 12.0 - buttons.iter().map(|button| button.2 + 6.0).sum::<f32>();
+    for &(id, title, w) in buttons {
+        ui.button(panel, id, title, [x + 6.0, height - 40.0, w, 28.0], false);
+        x += w + 6.0;
+    }
+}
+
+fn error(ui: &mut Ui<'_>, panel: UiNodeId, width: f32, y: f32) {
+    if let Some(message) = ui.ui().error.clone() {
+        ui.copy(panel, "ExternalDialogError", "", &message, [6.0, y, width - 12.0, ROW], false);
+    }
+}
+
+fn settings(ui: &mut Ui<'_>, panel: UiNodeId, width: f32, height: f32) {
+    heading(ui, panel, width, "Preferences · External Project Adapters");
+    for (i, (adapter, enabled)) in ui.ui().registry.list().into_iter().enumerate() {
+        let y = 48.0 + i as f32 * 36.0;
+        ui.label(panel, &format!("ExternalAdapterName_{i}"), format!("{}   {}   Read-only preview", adapter.name, adapter.versions.join(", ")),
+            [13.0, y + 2.0, width - 130.0, ROW], pk::TEXT, 13.0);
+        ui.button(panel, &format!("ExternalAdapter_{i}"), if enabled { "On" } else { "Off" }, [width - 101.0, y, 88.0, 28.0], enabled);
+    }
+    error(ui, panel, width, height - 103.0);
+    if ui.ui().retry_setting.is_some() { footer(ui, panel, width, height, &[("ExternalSettingsRetry", "Retry", 80.0), ("ExternalCancel", "Close", 80.0)]); }
+    else { footer(ui, panel, width, height, &[("ExternalCancel", "Close", 80.0)]); }
+}
+
+fn folder(ui: &mut Ui<'_>, panel: UiNodeId, width: f32, height: f32, kind: Folder) {
+    let (title, prompt, action) = match kind {
+        Folder::External => ("Select External Project Folder", "Select the folder that contains package.json and assets/.", "Select Folder"),
+        Folder::Native => ("Select MEgine Project Folder", "Select the folder that contains megine.project.json.", "Open Project"),
+        Folder::Export => ("Export Compatibility Report", "Enter an absolute JSON path outside the external project.", "Export JSON"),
+    };
+    heading(ui, panel, width, title);
+    ui.label(panel, "ExternalFolderPrompt", prompt, [13.0, 43.0, width - 26.0, ROW], pk::TEXT, 13.0);
+    let focused = ui.ui().focus == "ExternalPath";
+    let value = ui.ui().path.clone();
+    let ime_preedit = ui.ui().ime_preedit.clone();
+    ui.ui().focus_order.borrow_mut().push("ExternalPath".into());
+    ui.node(panel, "ExternalPath", WidgetKind::TextInput { value, placeholder: "Absolute path".into(), focused, ime_preedit },
+        [12.0, 76.0, width - 124.0, 30.0], UiStyle { fill_color: pk::INPUT, text_color: pk::TEXT,
+            border_width: 1.0, border_color: if focused { pk::SEL_BORDER } else { pk::LINE }, corner_radius: 3.0, padding: 8.0, ..Default::default() });
+    ui.button(panel, "ExternalBrowse", "Browse…", [width - 102.0, 77.0, 89.0, 28.0], false);
+    error(ui, panel, width, 111.0);
+    footer(ui, panel, width, height, &[("ExternalSubmit", action, 116.0), ("ExternalCancel", "Cancel", 80.0)]);
+}
+
+fn rejected(ui: &mut Ui<'_>, panel: UiNodeId, width: f32, height: f32) {
+    let Some((root, probe)) = ui.ui().blocked.as_ref() else { return; };
+    let path = root.display().to_string();
+    let code = probe.issues.first().map_or(probe.status, |issue| issue.code);
+    let status = match code {
+        "NOT_RECOGNIZED" => "Project format not recognized",
+        "VERSION_UNKNOWN" => "Creator version could not be determined",
+        "VERSION_UNSUPPORTED" => "Creator version is unsupported",
+        "SOURCE_CHANGED" => "Project files changed while opening",
+        _ => "Could not open project",
+    };
+    let version = version_text(probe.version.as_ref());
+    let version_field = "package.json → creator.version";
+    let versions = probe.declaration.map_or_else(String::new, |declaration| declaration.versions.join(", "));
+    let detail = probe.issues.first().map(describe_issue);
+    heading(ui, panel, width, "Open External Project");
+    ui.label(panel, "ExternalRejectedTitle", status, [13.0, 42.0, width - 26.0, ROW], pk::ERR, 14.0);
+    ui.copy(panel, "ExternalRejectedPath", "Folder", &path, [6.0, 68.0, width - 12.0, ROW], false);
+    ui.copy(panel, "ExternalRejectedCode", "Code", code, [6.0, 95.0, width - 12.0, ROW], false);
+    if matches!(code, "VERSION_UNKNOWN" | "VERSION_UNSUPPORTED") {
+        ui.copy(panel, "ExternalRejectedVersion", version_field, &version, [6.0, 122.0, width - 12.0, ROW], false);
+        ui.copy(panel, "ExternalSupportedVersions", "Supported", &versions, [6.0, 149.0, width - 12.0, ROW], false);
+    } else if let Some(detail) = detail {
+        ui.copy(panel, "ExternalRejectedReason", "Reason", &detail, [6.0, 122.0, width - 12.0, ROW], false);
+    }
+    let mut buttons = vec![("ExternalProbeReport", "Report", 80.0)];
+    if matches!(code, "SOURCE_CHANGED" | "IO_ERROR") { buttons.push(("ExternalRetry", "Retry", 80.0)); }
+    buttons.extend([("ExternalChooseAgain", "Choose Folder…", 122.0), ("ExternalCancel", "Close", 80.0)]);
+    footer(ui, panel, width, height, &buttons);
+}
