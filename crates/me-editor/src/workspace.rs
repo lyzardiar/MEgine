@@ -52,6 +52,7 @@ pub(crate) fn layout_published_workspace(app: &mut App, state: &EditorState, wid
 }
 
 fn build_workspace(app: &mut App, state: &EditorState, width: f32, height: f32, live: bool, publish_composite: bool) -> UiTree {
+    state.nav.link.diagnosis.borrow_mut().take();
     state.mixer.focus_order.borrow_mut().clear();
     crate::inspector_canvas_group_actions::AlphaDragSession::cancel_if_stale(state, app);
     crate::inspector_image_fill_actions::cancel_if_stale(state, app);
@@ -230,6 +231,7 @@ fn build_workspace(app: &mut App, state: &EditorState, width: f32, height: f32, 
     crate::inspector_particle_2d::register_focus(&mut tree, state);
     crate::inspector_particle_3d::register_focus(&mut tree, state);
     crate::nav_panel::register_focus(&tree, state);
+    crate::nav_actions::link::input::register_focus(&tree, state);
     crate::sprite_authoring_ui::register(&mut tree, state);
     if crate::sprite_authoring_ui::attach_hint(&mut tree, root, state, [width, height]) { tree.compute_layout(width, height); }
     tree

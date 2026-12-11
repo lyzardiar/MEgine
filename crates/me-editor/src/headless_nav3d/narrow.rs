@@ -1,4 +1,6 @@
 //! Whole-window Navigation and Inspector replay with optional offscreen frames.
+mod link;
+pub(super) use link::verify as verify_links;
 
 use super::{Editor, Result, SCENE, SIDE, feedback, reports, require, views::WindowCapture};
 use crate::{controls::EditorInputController, controls_ctx::hover_name, keyboard::EditorKeyInput, nav_panel::Tab, workspace::find_rect};

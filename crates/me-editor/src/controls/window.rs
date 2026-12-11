@@ -83,6 +83,9 @@ impl EditorInputController {
     }
 
     pub(crate) fn handle_window_focus_lost(&mut self, state: &mut EditorState, app: &mut App) {
+        crate::nav_actions::link::input::finish_drag(state, app, false);
+        crate::nav_actions::link::input::finish_draft(state, app, false, false);
+        state.nav.link.direction = None;
         crate::scene_ik2d_overlay::finish(state, app, false);
         state.ik2d_hover = None;
         self.cancel_ik_inspector(state, app);
@@ -137,6 +140,7 @@ impl EditorInputController {
     }
 
     pub(crate) fn handle_window_cursor_left(&mut self, state: &mut EditorState, app: &mut App) {
+        crate::nav_actions::link::input::finish_drag(state, app, false);
         state.ik2d_hover = None;
         crate::state::audio::overlay::gizmos::pointer_left(state);
         crate::polygon_vertices::blur(state);
