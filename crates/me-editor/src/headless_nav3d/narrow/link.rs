@@ -144,7 +144,10 @@ impl<'a> Replay<'a> {
             [view.x + (p.x + 1.0) * view.width * 0.5, view.y + (1.0 - p.y) * view.height * 0.5]
         };
         let point = origin + Vec3::X * crate::gizmo_drag::gizmo_scale_at(&self.editor.state, origin) * 0.8;
-        self.mouse(&tree, project(point), ElementState::Pressed);
+        let cursor = project(point);
+        let hit = crate::controls_ctx::hover_name(&tree, cursor[0], cursor[1]);
+        require(hit == "scene_view", format!("{} axis click reached {hit:?} instead of Scene", end.name()))?;
+        self.mouse(&tree, cursor, ElementState::Pressed);
         require(self.editor.state.nav.link.drag.is_some(), format!("{} axis missed its editor input hit", end.name()))?;
         let target = project(point + Vec3::X * delta);
         self.controls.handle_cursor_moved(target[0], target[1], Some(&tree), &mut self.editor.state, &mut self.editor.app);

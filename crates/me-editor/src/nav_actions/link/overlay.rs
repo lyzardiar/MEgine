@@ -122,15 +122,21 @@ pub(crate) fn draw(tree: &mut UiTree, parent: UiNodeId, app: &mut App, state: &E
     if !scene3d(state) || !state.show_gizmos || size[0] < 8.0 || size[1] < 8.0 { return; }
     let view = View::new(state, size);
     let path = super::super::viewport::preview_path(app, state).filter(|path| !path.result.link_spans.is_empty());
-    if let Some(owner) = state.selected && let Some(diag) = diagnosis(app, state, owner) {
+    let selected = state.selected.and_then(|owner| diagnosis(app, state, owner).map(|diag| (owner, diag)));
+    if selected.is_none() && path.is_none() { return; }
+    // Keep the guide strokes out of UI picking so Scene can ray-pick the live axes.
+    let overlay = tree.spawn("scene_view::nav_link_overlay", WidgetKind::Panel, UiStyle { absolute_pos: Some([0.0, 0.0]),
+        width: Some(size[0]), height: Some(size[1]), overlay: true, hit_test_transparent: true, ..Default::default() });
+    tree.add_child(parent, overlay);
+    if let Some((owner, diag)) = selected {
         let overlap = path.as_ref().is_some_and(|path| path.result.link_spans.iter().any(|span| Some(span.link_id) == diag.result.link_id
             && diag.projection(End::Start).zip(diag.projection(End::End)).is_some_and(|(start, end)| {
                 let [entry, exit] = if span.direction == NavLinkDirection3D::StartToEnd { [start, end] } else { [end, start] };
                 path.result.waypoints.get(span.entry_index) == Some(&entry.position) && path.result.waypoints.get(span.exit_index) == Some(&exit.position)
             })));
-        author(tree, parent, app, state, &view, owner, diag, overlap);
+        author(tree, overlay, app, state, &view, owner, diag, overlap);
     }
-    if let Some(path) = path { query(tree, parent, &view, &path); }
+    if let Some(path) = path { query(tree, overlay, &view, &path); }
 }
 
 #[allow(clippy::too_many_arguments)]
