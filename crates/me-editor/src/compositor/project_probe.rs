@@ -282,3 +282,86 @@ fn project_full_editor_scroll() {
         complete[p95]
     );
 }
+
+#[test]
+#[ignore = "requires the Sun Temple texture pack and the native GPU thumbnail queue"]
+fn project_sun_temple_cold_and_reopen() {
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let work = repo.join("tmp/docs-artifacts/editor-wave2/full-scroll");
+    fs::create_dir_all(&work).unwrap();
+    let project = me_project::StagingDir::new(&work.canonicalize().unwrap()).unwrap();
+    let root = project.path().join("assets");
+    fs::create_dir(&root).unwrap();
+    let mut files = 0;
+    let mut bytes = 0;
+    let mut pixels = 0u64;
+    for file in fs::read_dir(repo.join("assets/orca-suntemple/Textures")).unwrap() {
+        let path = file.unwrap().path();
+        if !path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("jpg")) { continue; }
+        let (w, h) = image::image_dimensions(&path).unwrap();
+        pixels += u64::from(w) * u64::from(h);
+        files += 1;
+        bytes += fs::copy(&path, root.join(path.file_name().unwrap())).unwrap();
+    }
+    assert!(files >= 100, "requires the real Sun Temple texture pack");
+    let mut first_pixels = None;
+    for stage in ["cold", "reopen"] {
+        let mut run = Probe::new(project.path());
+        assert_eq!(run.state.disk_entries.len(), files);
+        let start = Instant::now();
+        let initial = run.frame(None);
+        assert_eq!(initial.ready, 0, "the UI must not synchronously load cached thumbnails");
+        let mut frame = run.settle();
+        let first = start.elapsed();
+        let visible = frame.visible;
+        let grid = crate::workspace::find_rect(&frame.tree, &crate::project_panel::project_grid_id(&run.state)).unwrap();
+        run.input.cursor_px = [grid.x + grid.width * 0.5, grid.y + grid.height * 0.5];
+        let max = run.state.scroll_max.get()[2];
+        assert!(max > 0.);
+        let mut cpu = Vec::new();
+        let mut wait = Vec::new();
+        let mut ready = 0;
+        let mut total = 0;
+        let mut peak_uploads = frame.uploads;
+        let mut peak_cache = frame.cached;
+        // One line per turn; measure the immediately displayed result separately
+        // from time until all visible images have been displayed at least once.
+        while run.state.project_scroll < max {
+            let old = run.state.project_scroll;
+            let started = Instant::now();
+            frame = run.frame(Some((&frame.tree, -1.)));
+            assert!(run.state.project_scroll > old);
+            cpu.push(frame.submit);
+            ready += frame.ready;
+            total += frame.visible;
+            peak_uploads = peak_uploads.max(frame.uploads);
+            peak_cache = peak_cache.max(frame.cached);
+            while frame.ready != frame.visible {
+                assert!(started.elapsed() < Duration::from_secs(20));
+                frame = run.frame(None);
+                peak_uploads = peak_uploads.max(frame.uploads);
+                peak_cache = peak_cache.max(frame.cached);
+            }
+            wait.push(started.elapsed());
+        }
+        let elapsed = start.elapsed();
+        cpu.sort_unstable();
+        wait.sort_unstable();
+        let n = cpu.len();
+        let p95 = (n * 95).div_ceil(100) - 1;
+        let last = run.target.readback_rgba8(&run.compositor.gpu).unwrap();
+        let x0 = grid.x.ceil() as usize;
+        let x1 = (grid.x + grid.width).floor() as usize;
+        let y0 = grid.y.ceil() as usize;
+        let y1 = (grid.y + grid.height).floor() as usize;
+        let preview: Vec<u8> = last.chunks_exact(SIZE[0] as usize * 4)
+            .take(y1).skip(y0).flat_map(|row| row[x0 * 4..x1 * 4].iter().copied()).collect();
+        assert!(preview.windows(2).any(|pair| pair[0] != pair[1]));
+        if let Some(previous) = first_pixels.as_ref() {
+            assert!(&preview == previous, "same folder on reopen must draw identical final grid pixels");
+        } else { first_pixels = Some(preview); }
+        run.evidence(&format!("sun-temple-{stage}.png"));
+        eprintln!("Sun Temple {stage} adapter={} jpg={files} bytes={bytes} source_pixels={pixels} first_visible={visible} first_ready={first:?} folder_ready={elapsed:?} wheel_steps={n} ready_slots_on_wheel={ready}/{total} cpu_p50={:?} cpu_p95={:?} settle_p95={:?} peak_uploads={peak_uploads} peak_cached_pixels={peak_cache}",
+            run.state.gpu_label, cpu[n/2], cpu[p95], wait[p95]);
+    }
+}
