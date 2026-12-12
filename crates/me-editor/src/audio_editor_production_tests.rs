@@ -495,6 +495,82 @@ fn native_audio_inspection_cold_warm_corrupt_cache_and_same_name_replacement() {
 }
 
 #[test]
+fn step_frame_menu_and_shortcut_preserve_intent_after_audio_import_conflict() {
+    use crate::{
+        controls::EditorInputController,
+        keyboard::EditorKeyInput,
+        state::OpenMenu,
+    };
+    use winit::keyboard::{KeyCode, ModifiersState};
+
+    for keyboard in [false, true] {
+        let (project, mut state, mut app, _) = setup();
+        state.focus_panel = FocusPanel::Project;
+        let clip = project.0.join("assets/step.wav");
+        wav(&clip, 512);
+        click_asset(&mut state, clip.clone(), false, false, &mut app, None);
+        let sidecar = me_asset::AssetMeta::sidecar_path(&clip);
+        let saved = fs::read(&sidecar).unwrap();
+        action("AudioImportForceMonoToggle", &mut state, &mut app);
+        assert!(state.audio.draft.as_ref().unwrap().dirty());
+
+        let mut input = EditorInputController::default();
+        input.modifiers = ModifiersState::CONTROL | ModifiersState::ALT;
+        let mut step = |state: &mut EditorState, app: &mut App| {
+            if keyboard {
+                for pressed in [true, false] {
+                    input.route_key(
+                        EditorKeyInput {
+                            code: Some(KeyCode::KeyP),
+                            pressed,
+                            repeat: false,
+                            text: None,
+                        },
+                        state,
+                        app,
+                        None,
+                    );
+                }
+            } else {
+                action("StepButton", state, app);
+            }
+        };
+
+        if keyboard {
+            state.open_menu = OpenMenu::AddComponent;
+            step(&mut state, &mut app);
+            assert_eq!(state.open_menu, OpenMenu::AddComponent);
+            assert!(!state.is_playing && state.audio.deferred.is_none());
+            state.close_menus();
+        }
+
+        step(&mut state, &mut app);
+        assert!(!state.is_playing && state.audio.deferred.is_some());
+        wav(&clip, 1024);
+        action("AudioImportDirtyApplyBtn", &mut state, &mut app);
+        let draft = state.audio.draft.as_ref().unwrap();
+        assert!(draft.dirty() && draft.error.as_deref().is_some_and(|error| error.contains("changed")));
+        assert!(!state.is_playing && state.audio.deferred.is_some());
+        assert_eq!(fs::read(&sidecar).unwrap(), saved);
+
+        action("AudioImportDirtyStayBtn", &mut state, &mut app);
+        assert!(!state.is_playing && state.audio.deferred.is_none());
+        assert!(state.audio.draft.as_ref().unwrap().dirty());
+        assert_eq!(state.play_step_count, 0);
+        assert_eq!(fs::read(&sidecar).unwrap(), saved);
+
+        step(&mut state, &mut app);
+        assert!(!state.is_playing && state.audio.deferred.is_some());
+        action("AudioImportDirtyDiscardBtn", &mut state, &mut app);
+        assert!(state.audio.deferred.is_none());
+        assert!(!state.audio.draft.as_ref().unwrap().dirty());
+        assert!(state.is_playing && state.is_paused);
+        assert_eq!(state.play_step_count, 1);
+        state.exit_play_mode(&mut app);
+    }
+}
+
+#[test]
 fn native_audio_preview_preserves_dirty_settings_and_rejects_a_broken_replacement() {
     let (project, mut state, mut app, _) = setup();
     production::install(&mut app, false);

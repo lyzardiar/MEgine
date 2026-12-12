@@ -822,10 +822,19 @@ impl EditorInputController {
                 state.focused_input = FocusedInput::HierarchySearch;
             }
             KeyCode::KeyP if playback_shortcut(code, me_platform::Modifiers { ctrl, shift, alt: self.modifiers.alt_key(), super_key: self.modifiers.super_key() }) => {
-                crate::inspector_panel::script_actions::prepare_play(state, app);
-                if self.modifiers.alt_key() { state.step_play_frame(app); }
-                else if shift { state.toggle_audio_pause(app); }
-                else { self.cancel_ik_inspector(state, app); crate::inspector_particle_2d::prepare_for_play(state); finish_text_focus(state, app); toggle_play(state, app); }
+                if self.modifiers.alt_key() {
+                    crate::control_actions::handle_unity_command("StepButton", state, app, None);
+                } else {
+                    crate::inspector_panel::script_actions::prepare_play(state, app);
+                    if shift {
+                        state.toggle_audio_pause(app);
+                    } else {
+                        self.cancel_ik_inspector(state, app);
+                        crate::inspector_particle_2d::prepare_for_play(state);
+                        finish_text_focus(state, app);
+                        toggle_play(state, app);
+                    }
+                }
             }
             KeyCode::KeyS if ctrl => {
                 crate::inspector_panel::script_actions::prepare_play(state, app);
