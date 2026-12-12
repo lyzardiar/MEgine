@@ -163,6 +163,28 @@ fn web_audio_mixer_is_required_vfs_content_from_preflight() {
 }
 
 #[test]
+fn windows_animation_closure_preserves_authored_files_and_manifest() {
+    #[derive(Deserialize)]
+    struct WindowsManifest { animation_assets: Vec<String> }
+
+    let fixture = Fixture::new();
+    let output = fixture.stage.path().join("windows");
+    let motions = files([CONTROLLER, DIRECT, ENTRY, INDIRECT, GLOBAL]);
+    let originals: BTreeMap<_, _> = files(REQUIRED).into_iter().map(|path| (path.clone(), fs::read(fixture.project.join(&path)).unwrap())).collect();
+    let mixer = crate::audio_mixer_pack::AudioMixerPack::preflight(&fixture.project).unwrap();
+    crate::build_cmd::build_project(&fixture.project, &output, mixer).unwrap();
+    let manifest: WindowsManifest = ron::from_str(&fs::read_to_string(output.join("build-manifest.ron")).unwrap()).unwrap();
+    assert_eq!(manifest.animation_assets.into_iter().collect::<BTreeSet<_>>(), motions);
+    for (path, bytes) in originals {
+        assert_eq!(fs::read(output.join(&path)).unwrap(), bytes, "{path}");
+        assert_eq!(fs::read(fixture.project.join(&path)).unwrap(), bytes, "{path}");
+    }
+    for path in files([DORMANT, DORMANT_SPRITE, UNUSED_CONTROLLER, "assets/motions/UnusedMissing.anim2d.ron"]) {
+        assert!(!output.join(&path).exists(), "packaged unreachable {path}");
+    }
+}
+
+#[test]
 fn web_animation_closure_preflight_and_manifest() {
     let fixture = Fixture::new();
     let required = files(REQUIRED);
@@ -199,6 +221,7 @@ fn web_animation_closure_preflight_and_manifest() {
         ("truncated-sprite", INDIRECT_SPRITE, Some(header_only), "2D animation Sprite"),
         ("bad-header", DIRECT, Some(b"(version: 999)".as_slice()), "unsupported 2D clip version"),
         ("bad-clip-ron", INDIRECT, Some(b"(version: 1,".as_slice()), "invalid 2D clip RON"),
+        ("bad-event-type", DIRECT, Some(b"(version:1, events:[(tick:0,function:4)])".as_slice()), "Direct.anim2d.ron"),
         ("bad-controller", CONTROLLER, Some(b"(controller_name: 3".as_slice()), "2D animation controller"),
     ] {
         let path = fixture.project.join(relative);
