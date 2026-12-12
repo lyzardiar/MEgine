@@ -371,6 +371,8 @@ fn project_full_editor_scroll() {
     assert_eq!(back.decoded, last.decoded, "recent page was decoded again");
     eprintln!("Project recent pages (scroll up then down) visible={} moved_uploads={} return_uploads={} ready_on_return={}/{}",
         recent.visible, moved.uploads, returned.uploads, returned.ready, returned.visible);
+    assert_eq!(returned.uploads, 0, "returning to a resident page must not upload its pixels again");
+    assert_eq!(returned.ready, returned.visible, "all recent thumbnails should be ready on the first frame back");
     ui.sort_unstable();
     cpu.sort_unstable();
     complete.sort_unstable();
