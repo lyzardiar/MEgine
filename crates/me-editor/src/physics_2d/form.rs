@@ -92,7 +92,8 @@ impl Form<'_> {
         } else { field.read(&self.app.world, self.entity) };
         let Some((values, allowed)) = data else { return };
         let buoyancy = matches!(field, Field::Buoyancy(_));
-        let editable = allowed && if buoyancy { self.entity.is_some_and(|entity| super::buoyancy_effector::editable(self.state, entity)) }
+        let editable = allowed && if field.is_tile_collider() { self.entity.is_some_and(|entity| super::tile_collider::editable(self.state, entity)) }
+            else if buoyancy { self.entity.is_some_and(|entity| super::buoyancy_effector::editable(self.state, entity)) }
             else { !self.state.is_playing || field == Field::SurfaceSpeed };
         let group = if field == Field::OneWayPenetration { "P2OneWayPenRow".into() } else if matches!(field, Field::Joint(..)) { format!("{}::row", field.key(0)) } else { format!("P2{}Row", field.name()) };
         let relative = matches!(field, Field::Relative(_));
@@ -229,12 +230,13 @@ fn fallback(field: Field, values: [f32; 2]) -> Option<String> {
         }
         Field::GravityScale | Field::Density => "1".into(),
         Field::AngularDamping if !v.is_finite() => "0.05".into(),
-        Field::Friction | Field::CompositeFriction if !v.is_finite() => "0.5".into(),
+        Field::TileFriction | Field::Friction | Field::CompositeFriction if !v.is_finite() => "0.5".into(),
         Field::Restitution | Field::CompositeRestitution if !v.is_finite() => "0.1".into(),
-        Field::Restitution | Field::CompositeRestitution => v.clamp(0.0, 1.0).to_string(),
+        Field::TileRestitution if !v.is_finite() => "0".into(),
+        Field::TileRestitution | Field::Restitution | Field::CompositeRestitution => v.clamp(0.0, 1.0).to_string(),
         Field::Extents | Field::Radius | Field::HalfLength => return None,
         Field::Joint(_, number) => number.fallback(v).to_string(),
-        Field::Velocity | Field::Offset => {
+        Field::Velocity | Field::TileOffset | Field::Offset => {
             let [x, y] = values.map(|v| if v.is_finite() { v } else { 0.0 });
             format!("({x}, {y})")
         }
@@ -258,6 +260,7 @@ pub(crate) fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState,
     if let Some(rb) = body { build_body(tree, &form, parent, rb); }
     super::constant_force::build(tree, &form, parent, entity);
     if let Some(co) = app.world.get::<Collider2D>(entity) { build_collider(tree, &form, parent, entity, co, body); }
+    super::tile_collider::build(tree, &form, parent, entity);
     super::composite_form::build(tree, &form, parent, entity);
     super::joints_form::build(tree, &form, parent, entity);
     super::relative_form::build(tree, &form, parent, entity);

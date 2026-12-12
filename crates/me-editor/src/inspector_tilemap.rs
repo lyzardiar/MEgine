@@ -65,6 +65,11 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
             cells.push_str(&format!(" · Grid: {} ({w} × {h})", layout_name(grid.layout)));
         }
         summary(tree, body, "TilemapCells", &cells, width, pk::MUTED);
+        if world.get::<me_physics::TilemapCollider2D>(entity).is_none() {
+            use crate::physics_2d::tile_collider;
+            grid::button(tree, state, body, tile_collider::ADD, "Add Tilemap Collider 2D",
+                tile_collider::add_hint(state, app, Some(entity)).is_empty(), width < 260.0);
+        }
         if grid.is_some_and(|grid| grid.layout != GridLayout2D::Rectangular)
             && world.get::<me_physics::TilemapCollider2D>(entity).is_some_and(|collider| collider.geometry_mode == me_physics::TileColliderGeometryMode::MergedRects) {
             summary(tree, body, "Lbl_TileColliderPolyAuto", "Non-rectangular grids automatically build closed polygon outlines from solid cells.", width, pk::MUTED);

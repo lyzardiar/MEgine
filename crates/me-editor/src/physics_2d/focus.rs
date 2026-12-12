@@ -29,7 +29,7 @@ pub(crate) fn register(tree: &mut UiTree, app: &App, state: &EditorState) {
             let button = matches!(node.kind, me_ui::WidgetKind::Button { .. });
             if node.style.hit_test_transparent { continue; }
             let read_only = matches!(node.kind, me_ui::WidgetKind::Panel) && (name.starts_with("CanvasEdit_Rect") || name == crate::canvas_layout_actions::aspect::FIELD);
-            name == "InspLayerPick" || area::is_control(name) || surface::is_control(name) || constant::is_control(name) || buoyancy::is_control(name) || name == area::ADD_COMPONENT && area_entry
+            name == "InspLayerPick" || super::tile_collider::is_control(name) || area::is_control(name) || surface::is_control(name) || constant::is_control(name) || buoyancy::is_control(name) || name == area::ADD_COMPONENT && area_entry
                 || name.starts_with("CanvasEdit_") && !read_only || button && (super::composite::is_control(name) || super::relative::is_control(name)) || (button && super::joints::is_joint_control(name) && !name.starts_with("P2Fold") && !name.ends_with("Menu")) || button
                 && (name == crate::canvas_layout_actions::aspect::PICK || crate::inspector_canvas_control_actions::is_field(name) || crate::inspector_canvas_control_actions::is_check(name) || crate::inspector_standard_control_actions::is_scrollbar_control(name) || crate::inspector_canvas_sprite_swap::tab_control(name)) || matches!(name,
                 "P2FoldOneWay" | "P2OneWayEnabled" | "P2OneWayMenu" | "P2OneWayConvertSolidBtn" | "P2OneWayAddBoxColBtn"

@@ -144,6 +144,13 @@ pub(crate) fn popup_press(name: &str, state: &mut EditorState, app: &mut App) ->
                             value.affected_layers = mask;
                             edit_components(state, app, entity, "Edit Buoyancy Affected Layers", [Edit::BuoyancyEffector2D(Some(value))]);
                         }
+                    } else if anchor == super::tile_collider::MASK {
+                        if super::tile_collider::editable(state, entity) && let Some(mask) = mask
+                            && let Some(mut value) = app.world.get::<me_physics::TilemapCollider2D>(entity).copied()
+                            && value.enabled && value.collision_mask != mask {
+                            value.collision_mask = mask;
+                            edit_components(state, app, entity, "Edit Tilemap Collision Mask", [Edit::TilemapCollider2D(Some(value))]);
+                        }
                     } else if anchor == composite::MASK {
                         if let (Some(mask), Some(mut group)) = (mask, app.world.get::<CompositeCollider2D>(entity).copied()) && group.collision_mask != mask {
                             group.collision_mask = mask;
@@ -162,6 +169,7 @@ pub(crate) fn popup_press(name: &str, state: &mut EditorState, app: &mut App) ->
     let anchor = match name {
         "InspLayerPick" => "InspLayerPick",
         "P2Mask" => "P2Mask",
+        super::tile_collider::MASK => super::tile_collider::MASK,
         composite::MASK => composite::MASK,
         area_force::MASK => area_force::MASK,
         surface::MASK => surface::MASK,
@@ -171,6 +179,9 @@ pub(crate) fn popup_press(name: &str, state: &mut EditorState, app: &mut App) ->
     let Some(entity) = state.inspected_entity().filter(|&e| has_physics(&app.world, e)) else { return name != "InspLayerPick"; };
     let mask = if name == "P2Mask" {
         let Some(collider) = app.world.get::<Collider2D>(entity).filter(|c| c.enabled) else { return true; };
+        Some(collider.collision_mask)
+    } else if name == super::tile_collider::MASK {
+        let Some(collider) = app.world.get::<me_physics::TilemapCollider2D>(entity).filter(|c| c.enabled && super::tile_collider::editable(state, entity)) else { return true; };
         Some(collider.collision_mask)
     } else if name == composite::MASK {
         let Some(group) = app.world.get::<CompositeCollider2D>(entity) else { return true; };
