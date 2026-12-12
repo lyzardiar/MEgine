@@ -136,6 +136,36 @@ fn old_project_rows_cannot_select_or_drag_reused_indices() {
 }
 
 #[test]
+fn refresh_does_not_retarget_slice_selection_to_another_sheet_or_parent() {
+    let dir = stage();
+    let root = dir.path().join("assets");
+    let source = root.join("sheet.png");
+    image::RgbaImage::new(32, 32).save(&source).unwrap();
+    let mut meta = AssetMeta::for_path("sheet.png", ImporterKind::Sprite);
+    meta.sprite.mode = SpriteMode::Multiple;
+    let id = meta.sprite.add_slice("Head".into(), [0, 0, 16, 16]).unwrap();
+    meta.write(&source).unwrap();
+    let mut state = EditorState::for_project(dir.path().to_owned(), root);
+    for replaced in [true, false] {
+        crate::sprite_draft_leave::select_slice(&mut state, source.clone(), id);
+        state.refresh_assets();
+        assert_eq!(state.selected_asset.as_ref(), Some(&source));
+        assert_eq!(state.project_sprite_slice, id);
+        if replaced {
+            meta.guid = AssetMeta::for_path("other.png", ImporterKind::Sprite).guid;
+        } else {
+            meta.sprite.mode = SpriteMode::Single;
+        }
+        meta.write(&source).unwrap();
+        state.refresh_assets();
+        assert!(state.selected_asset.is_none());
+        assert_eq!(state.project_sprite_slice, 0);
+        state.delete_selected_asset();
+        assert_eq!(state.active_modal, ActiveModal::None);
+    }
+}
+
+#[test]
 fn slice_context_replays_a_stable_target_after_draft_discard_and_blocks_file_edits() {
     let dir = stage();
     let root = dir.path().join("assets");
@@ -164,6 +194,22 @@ fn slice_context_replays_a_stable_target_after_draft_discard_and_blocks_file_edi
         .settings
         .pixels_per_unit += 1.0;
     assert!(state.sprite_import.as_ref().unwrap().dirty());
+
+    // Left-click also defers selection. Replacing the sheet while that prompt
+    // is open must not discard the draft or inspect the replacement's slice.
+    crate::sprite_draft_leave::select_slice(&mut state, source.clone(), slice);
+    assert_eq!(state.active_modal, ActiveModal::SpriteDraftLeave);
+    let mut other = AssetMeta::for_path("other.png", ImporterKind::Sprite);
+    other.sprite = sheet.sprite.clone();
+    other.write(&source).unwrap();
+    state.refresh_assets();
+    assert!(crate::sprite_draft_leave::command("SpriteDraftDiscard", &mut state, &mut app, None));
+    assert_eq!(state.active_modal, ActiveModal::None);
+    assert_eq!(state.selected_asset.as_ref(), Some(&dirty));
+    assert!(state.sprite_import.as_ref().unwrap().dirty());
+    sheet.write(&source).unwrap();
+    state.refresh_assets();
+    state.expanded_project_sprites.insert(sheet.guid);
 
     let tree = panel(&state);
     let source_index = state

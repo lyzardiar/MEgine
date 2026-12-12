@@ -219,6 +219,21 @@ impl EditorState {
         self.sprite_picker_guid_indices = snapshot.guids;
         self.asset_refresh.row_guids = snapshot.row_guids;
         self.asset_refresh.normals = snapshot.normals;
+        // A slice ID is local to one sheet. Neither a replacement sheet nor
+        // its parent file is a safe fallback target for a pending command.
+        if self.project_sprite_slice != 0 && let Some(path) = &self.selected_asset {
+            let previous = self.project_sprite_sources.get(path);
+            let valid = snapshot.sprites.get(path).is_some_and(|source| {
+                // A native folder move remaps the selected path before this refresh.
+                previous.is_none_or(|old| old.guid == source.guid)
+                    && source.key(self.project_sprite_slice).is_some()
+            });
+            if !valid {
+                self.selected_asset = None;
+                self.project_sprite_slice = 0;
+                self.project_keyboard_cursor = None;
+            }
+        }
         self.project_sprite_sources = snapshot.sprites;
         self.script_ui.invalidate_assets();
         self.sprite_normal_runtime.clear();
@@ -227,11 +242,6 @@ impl EditorState {
         if !self.expanded_project_sprites.is_empty() {
             let guids: std::collections::HashSet<_> = self.project_sprite_sources.values().map(|source| source.guid).collect();
             self.expanded_project_sprites.retain(|guid| guids.contains(guid));
-        }
-        if let Some(path) = &self.selected_asset
-            && !self.project_sprite_sources.get(path).is_some_and(|source| source.slices.iter().any(|slice| slice.id == self.project_sprite_slice))
-        {
-            self.project_sprite_slice = 0;
         }
         self.refresh_disk_entries();
         crate::tile_palette::refresh_selected(self);

@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 pub(crate) enum LeaveAction {
     Dynamic(crate::project_panel::hit::Deferred),
     Command(String),
-    Slice(PathBuf, u32),
+    Slice(PathBuf, Option<me_asset::SpriteKey>),
     Reveal(PathBuf),
     ProjectContext(crate::project_panel::hit::Context),
 }
@@ -77,7 +77,11 @@ pub(crate) fn guard_context(state: &mut EditorState, context: &crate::project_pa
 pub(crate) fn select_slice(state: &mut EditorState, path: PathBuf, id: u32) {
     if atlas_packing(state, Some(&path)) { return; }
     if let Some(kind) = leaving_asset(state, Some(&path)) {
-        request(state, Some(kind), LeaveAction::Slice(path, id));
+        let key = if id == 0 { None } else {
+            let Some(source) = state.project_sprite_sources.get(&path) else { return };
+            Some(me_asset::SpriteKey { guid: source.guid, slice_id: id })
+        };
+        request(state, Some(kind), LeaveAction::Slice(path, key));
     } else {
         state.focus_panel = FocusPanel::Project;
         inspect_asset(state, path);
@@ -135,6 +139,14 @@ pub(crate) fn command(name: &str, state: &mut EditorState, app: &mut App, render
     if state.active_modal != ActiveModal::SpriteDraftLeave { return false; }
     if matches!(name, "SpriteDraftStay" | "CloseModalBtn" | "ModalBackdrop") { stay(state); return true; }
     let Some(pending) = state.pending_sprite_leave.as_ref() else { return false };
+    if matches!(name, "SpriteDraftApply" | "SpriteDraftDiscard")
+        && let LeaveAction::Slice(path, Some(key)) = &pending.action
+        && !state.project_slice_is_current(path, *key)
+    {
+        stay(state);
+        state.status_message = "Sprite slice changed. Draft kept. Refresh Project and select again.".into();
+        return true;
+    }
     match name {
         "SpriteDraftApply" => {
             let applied = match pending.kind {
@@ -160,7 +172,11 @@ pub(crate) fn command(name: &str, state: &mut EditorState, app: &mut App, render
     match action {
         LeaveAction::Dynamic(action) => action.run(state, app, renderer),
         LeaveAction::Command(name) => { handle_unity_command(&name, state, app, renderer); }
-        LeaveAction::Slice(path, id) => select_slice(state, path, id),
+        LeaveAction::Slice(path, key) => {
+            if key.is_none_or(|key| state.project_slice_is_current(&path, key)) {
+                select_slice(state, path, key.map_or(0, |key| key.slice_id));
+            }
+        }
         LeaveAction::Reveal(path) => reveal_asset(state, path),
         LeaveAction::ProjectContext(context) => context.open(state, app),
     }
