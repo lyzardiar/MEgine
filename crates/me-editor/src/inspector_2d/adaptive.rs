@@ -49,7 +49,7 @@ fn adaptive(sprite: &SpriteRenderer) -> bool { sprite.draw_mode == SpriteDrawMod
 fn visible(state: &EditorState, app: &App, id: &str) -> bool {
     let Some(sprite) = state.inspected_entity().and_then(|entity| app.world.get::<SpriteRenderer>(entity)) else { return false; };
     if id == FOLD { return true; }
-    if state.canvas_fields_folded.contains(FOLD) { return false; }
+    if state.canvas_fields_folded.contains(FOLD) || state.inspected_entity().is_none_or(|entity| crate::inspector_2d_actions::object_locked(state, &app.world, entity)) { return false; }
     match id {
         DRAW => true,
         TILE => mode(sprite) == SpriteDrawMode::Tiled,

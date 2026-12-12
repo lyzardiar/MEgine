@@ -36,6 +36,10 @@ pub(crate) const FOLDS: [&str; 15] = ["Fold_Rect", "Fold_Sprite", "Fold_Canvas",
 
 pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNodeId, entity: Entity) {
     let world = &app.world;
+    if (world.get::<RectTransform>(entity).is_some() || world.get::<SpriteRenderer>(entity).is_some())
+        && crate::inspector_2d_actions::object_locked(state, world, entity) {
+        label(tree, parent, "CanvasHierarchyLock", "This object or its parent is locked in the Hierarchy.", pk::MUTED);
+    }
     if crate::timeline_2d_actions::driven(state, world, entity, &crate::timeline_2d_actions::PROPERTIES) {
         label(tree, parent, "Anim2dDrivenPreview", "● Driven by Timeline Preview", crate::inspector_anim2d::CYAN);
     }

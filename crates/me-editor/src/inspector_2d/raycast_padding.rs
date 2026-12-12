@@ -38,8 +38,8 @@ fn identify(field: &str) -> Option<(Graphic, usize)> {
     [IMAGE, TEXT].into_iter().find_map(|g| g.fields.iter().position(|&id| id == field).map(|i| (g, i)))
 }
 
-fn editable(state: &EditorState, entity: Entity) -> bool {
-    !state.is_playing && !state.is_paused && state.script_debug.paused.is_none() && !state.locked_entities.contains(&entity.to_bits())
+fn editable(state: &EditorState, world: &me_ecs::World, entity: Entity) -> bool {
+    !state.is_playing && !state.is_paused && state.script_debug.paused.is_none() && !crate::inspector_2d_actions::object_locked(state, world, entity)
 }
 
 fn parse(draft: &str) -> Option<f32> { draft.trim().parse::<f32>().ok().filter(|value| value.is_finite()) }
@@ -53,7 +53,7 @@ pub(crate) fn command(name: &str, state: &mut EditorState, app: &App) -> bool {
     }
     let Some(field) = name.strip_prefix("CanvasEdit_") else { return false; };
     let Some((g, edge)) = identify(field) else { return false; };
-    let Some(entity) = state.inspected_entity().filter(|&entity| editable(state, entity)) else { return true; };
+    let Some(entity) = state.inspected_entity().filter(|&entity| editable(state, &app.world, entity)) else { return true; };
     if state.focused_input == FocusedInput::InspectorCanvas && state.numeric_field.as_deref() == Some(field)
         && state.raycast_padding_owner.is_some_and(|(owner, _)| owner == entity) { return true; }
     let old = if g.image { app.world.get::<UiImage>(entity).map(|v| v.raycast_padding[edge]) }
@@ -72,7 +72,7 @@ pub(crate) fn command(name: &str, state: &mut EditorState, app: &App) -> bool {
 pub(crate) fn commit(field: &str, state: &mut EditorState, app: &mut App) -> bool {
     let Some((g, edge)) = identify(field) else { return false; };
     let Some((entity, before)) = state.raycast_padding_owner.take() else { return true; };
-    if state.inspected_entity() != Some(entity) || !editable(state, entity) { return true; }
+    if state.inspected_entity() != Some(entity) || !editable(state, &app.world, entity) { return true; }
     let Some(value) = parse(&state.numeric_draft) else {
         state.log("WARN", "Raycast Padding requires a finite number.");
         state.raycast_padding_owner = Some((entity, before));

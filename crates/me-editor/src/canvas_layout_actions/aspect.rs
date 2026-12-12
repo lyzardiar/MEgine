@@ -61,6 +61,7 @@ pub(crate) fn context_entries(state: &EditorState) -> Vec<MenuEntry> {
 }
 
 fn put(state: &mut EditorState, app: &mut App, entity: Entity, label: &str, value: Option<AspectRatioFitter>) {
+    if crate::inspector_2d_actions::object_locked(state, &app.world, entity) { return; }
     edit_components(state, app, entity, label, [Edit::AspectRatioFitter(value)]);
 }
 
@@ -70,6 +71,7 @@ pub(crate) fn handle(name: &str, state: &mut EditorState, app: &mut App, entity:
         return true;
     }
     if name == ADD {
+        if crate::inspector_2d_actions::object_locked(state, &app.world, entity) { return true; }
         if editable(state, entity) && app.world.get::<AspectRatioFitter>(entity).is_none() && app.world.get::<me_ecs::LocalTransform>(entity).is_some() {
             put(state, app, entity, "Add Aspect Ratio Fitter", Some(AspectRatioFitter::default()));
             state.canvas_fields_folded.remove(FOLD);
@@ -77,6 +79,7 @@ pub(crate) fn handle(name: &str, state: &mut EditorState, app: &mut App, entity:
         return true;
     }
     if !matches!(name, PICK | FIELD | MENU | REMOVE) && !name.starts_with(OPTION) { return false; }
+    if crate::inspector_2d_actions::object_locked(state, &app.world, entity) { return true; }
     let Some(fitter) = app.world.get::<AspectRatioFitter>(entity).copied().filter(|_| editable(state, entity)) else { return true; };
     match name {
         MENU => crate::inspector_actions::components::bind_named_menu(state, OpenMenu::CompContext, MENU),
@@ -154,7 +157,7 @@ pub(crate) fn cancel_ratio(state: &mut EditorState) -> bool {
 
 pub(crate) fn finish_ratio(state: &mut EditorState, app: &mut App) -> bool {
     if state.focused_input != FocusedInput::InspectorCanvas || state.numeric_field.as_deref() != Some(RATIO) { return false; }
-    if let Some(entity) = state.inspected_entity().filter(|e| Some(*e) == state.layout_inspector.aspect_ratio_owner && editable(state, *e))
+    if let Some(entity) = state.inspected_entity().filter(|e| Some(*e) == state.layout_inspector.aspect_ratio_owner && !crate::inspector_2d_actions::object_locked(state, &app.world, *e))
         && let Some(fitter) = app.world.get::<AspectRatioFitter>(entity).copied() {
         let Some(aspect_ratio) = valid_ratio(&state.numeric_draft) else { return true; };
         cancel_ratio(state);

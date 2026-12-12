@@ -90,6 +90,11 @@ fn discard_locked_draft(state: &mut EditorState) -> bool {
     false
 }
 
+fn discard_locked_owner(state: &mut EditorState, world: &World) -> bool {
+    if state.image_gradient_draft.as_ref().is_some_and(|draft| crate::inspector_2d_actions::object_locked(state, world, draft.owner)) { return cancel(state); }
+    discard_locked_draft(state)
+}
+
 fn active(state: &EditorState, draft: &Draft) -> bool {
     editable(state, draft.owner) && state.inspected_entity() == Some(draft.owner)
         && state.open_menu == OpenMenu::ColorPicker && state.color_target == Some(ColorTarget::ImageGradient(draft.endpoint))
@@ -104,7 +109,7 @@ pub(crate) fn picker_color(state: &EditorState, endpoint: Endpoint) -> [f32; 4] 
 }
 
 fn commit(state: &mut EditorState, app: &mut App, owner: Entity, value: Option<Gradient>, label: &str) {
-    if !editable(state, owner) { return; }
+    if !editable(state, owner) || crate::inspector_2d_actions::object_locked(state, &app.world, owner) { return; }
     let value = match value {
         Some(value) => {
             let Some(value) = value.normalized_for_authoring() else { return; };
@@ -158,14 +163,14 @@ fn focus_picker(draft: &mut Draft, focus: usize) {
 }
 
 fn can_revert(state: &EditorState, app: &App, owner: Entity) -> bool {
-    editable(state, owner) && app.world.get::<PrefabInstanceNode>(owner).is_some_and(|node| node.overridden_fields.contains(KEY)
+    editable(state, owner) && !crate::inspector_2d_actions::object_locked(state, &app.world, owner) && app.world.get::<PrefabInstanceNode>(owner).is_some_and(|node| node.overridden_fields.contains(KEY)
         && crate::inspector_panel::prefab::prefab_ops::revertible(state, node))
 }
 
 pub(crate) fn picker_entries(state: &EditorState, app: &App, id: &str) -> Option<Vec<MenuEntry>> {
     let owner = state.inspected_entity();
     let value = owner.and_then(|owner| app.world.get::<UiImage>(owner)).and_then(|image| image.linear_gradient.as_ref());
-    let can_edit = owner.is_some_and(|owner| editable(state, owner));
+    let can_edit = owner.is_some_and(|owner| editable(state, owner) && !crate::inspector_2d_actions::object_locked(state, &app.world, owner));
     let enabled = can_edit && value.is_some();
     match id {
         MENU => Some(vec![
@@ -182,7 +187,7 @@ pub(crate) fn picker_entries(state: &EditorState, app: &App, id: &str) -> Option
 
 pub(crate) fn command(id: &str, state: &mut EditorState, app: &mut App) -> bool {
     if !tab_control(id) && !matches!(id, HORIZONTAL | VERTICAL | RESET | REVERT | CONFIRM | CANCEL) { return false; }
-    if discard_locked_draft(state) { return true; }
+    if discard_locked_owner(state, &app.world) { return true; }
     if id == CANCEL { return cancel(state); }
     if id == CONFIRM {
         if let Some(draft) = state.image_gradient_draft.as_ref().filter(|draft| active(state, draft) && !draft.invalid()) {
@@ -195,7 +200,7 @@ pub(crate) fn command(id: &str, state: &mut EditorState, app: &mut App) -> bool 
     let Some(owner) = state.inspected_entity() else { return true; };
     let Some(image) = app.world.get::<UiImage>(owner) else { return true; };
     let mut value = image.linear_gradient.clone();
-    if !editable(state, owner) { return true; }
+    if !editable(state, owner) || crate::inspector_2d_actions::object_locked(state, &app.world, owner) { return true; }
     if tab_control(id) {
         state.focus_panel = FocusPanel::Inspector;
         crate::keyboard::finish_text_focus(state, app);
@@ -251,7 +256,7 @@ pub(crate) fn command(id: &str, state: &mut EditorState, app: &mut App) -> bool 
 }
 
 pub(crate) fn key(code: KeyCode, ctrl: bool, shift: bool, alt: bool, state: &mut EditorState, app: &mut App) -> bool {
-    if discard_locked_draft(state) { return true; }
+    if discard_locked_owner(state, &app.world) { return true; }
     if let Some(draft) = state.image_gradient_draft.as_mut() {
         if let Some(text) = draft.text.get_mut(draft.focus).and_then(Option::as_mut) && text.key(code, ctrl, shift) { update_text(draft); return true; }
         if ctrl || alt { return false; }
@@ -291,7 +296,7 @@ pub(crate) fn key(code: KeyCode, ctrl: bool, shift: bool, alt: bool, state: &mut
 
 pub(crate) fn pointer(tree: &UiTree, point: [f32; 2], button: MouseButton, phase: ElementState, state: &mut EditorState, app: &mut App) -> bool {
     if button != MouseButton::Left { return false; }
-    if discard_locked_draft(state) { return false; }
+    if discard_locked_owner(state, &app.world) { return true; }
     if !phase.is_pressed() {
         return state.image_gradient_draft.as_mut().is_some_and(|draft| draft.drag.take().is_some());
     }
@@ -330,7 +335,7 @@ pub(crate) fn motion(state: &mut EditorState, x: f32) -> bool {
 /// Temporarily supplies only the Scene Canvas draw with the current draft.
 /// Bypassing change detection also keeps authoring dirty/reconciliation systems out of this draw.
 pub(crate) fn with_scene_preview<R>(state: &EditorState, world: &mut World, draw: impl FnOnce(&mut World) -> R) -> R {
-    let restore = state.image_gradient_draft.as_ref().filter(|draft| active(state, draft)).and_then(|draft| {
+    let restore = state.image_gradient_draft.as_ref().filter(|draft| active(state, draft) && !crate::inspector_2d_actions::object_locked(state, world, draft.owner)).and_then(|draft| {
         let mut image = world.get_mut::<UiImage>(draft.owner)?;
         let saved = image.bypass_change_detection().linear_gradient.replace(draft.value.clone());
         Some((draft.owner, saved))

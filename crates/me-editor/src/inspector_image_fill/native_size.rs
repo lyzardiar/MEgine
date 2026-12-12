@@ -102,7 +102,7 @@ fn native_rect(
     image: &UiImage,
     sprite: impl FnOnce() -> Option<SpriteRegion>,
 ) -> Result<RectTransform, &'static str> {
-    if state.is_playing || state.locked_entities.contains(&entity.to_bits()) {
+    if state.is_playing || crate::inspector_2d_actions::object_locked(state, &app.world, entity) {
         return Err("Native size is unavailable while the Image is read-only.");
     }
     let mut rect = *app

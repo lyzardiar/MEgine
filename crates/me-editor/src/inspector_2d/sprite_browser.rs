@@ -139,7 +139,8 @@ fn choose(state: &mut EditorState, app: &mut App, index: usize, renderer: Option
         Some("UiImgSpritePickBtn") => "UiImgSpritePickBtn",
         _ => return,
     };
-    if state.inspected_entity() != Some(owner) || state.project_root != b.project || state.assets_root != b.mount {
+    if state.inspected_entity() != Some(owner) || state.project_root != b.project || state.assets_root != b.mount
+        || actions::object_locked(state, &app.world, owner) {
         state.close_menus();
         return;
     }

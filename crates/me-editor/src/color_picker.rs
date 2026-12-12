@@ -37,6 +37,7 @@ fn canvas_entity(app: &App, state: &EditorState, target: CanvasColor) -> Option<
         return Some(entity);
     }
     (state.open_menu == OpenMenu::ColorPicker && state.canvas_color_owner == Some((target, entity))
+        && !crate::inspector_2d_actions::object_locked(state, &app.world, entity)
         && target.has_inspector_host(&app.world, entity)).then_some(entity)
 }
 
@@ -62,13 +63,17 @@ pub(crate) fn cancel_canvas_picker(app: &mut App, state: &mut EditorState) {
         }
         state.color_wheel.reset_interaction();
     }
+    if target == CanvasColor::Focus && state.canvas_nav.focus_color.is_some_and(|(entity, _)| entity == owner) {
+        state.canvas_nav.focus_color = None;
+    }
     if state.canvas_controls.color_drag.is_some_and(|(entity, field, _)| (entity, field) == (owner, target)) {
         rollback_color_preview(app, state);
     }
 }
 
 pub(crate) fn open_canvas_picker(app: &mut App, state: &mut EditorState, target: CanvasColor) {
-    let owner = state.inspected_entity().filter(|entity| target.has_inspector_host(&app.world, *entity));
+    let owner = state.inspected_entity().filter(|entity| target.has_inspector_host(&app.world, *entity)
+        && !crate::inspector_2d_actions::object_locked(state, &app.world, *entity));
     let toggle_off = owner.is_some_and(|entity| canvas_entity(app, state, target) == Some(entity))
         && state.color_target == Some(ColorTarget::Canvas(target));
     cancel_canvas_picker(app, state);

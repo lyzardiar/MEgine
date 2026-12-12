@@ -86,6 +86,7 @@ pub(crate) fn scroll_uses_layout(world: &World, content: Entity) -> bool {
 
 fn setup(state: &mut EditorState, app: &mut App, owner: Entity) -> Option<()> {
     let entity = setup_target(&app.world, owner)?;
+    if crate::inspector_2d_actions::object_locked(state, &app.world, entity) { return None; }
     let mut rect = *app.world.get::<RectTransform>(entity)?;
     rect.anchor_min = [0.0, 1.0];
     rect.anchor_max = [1.0, 1.0];
@@ -166,6 +167,7 @@ fn diagnostic_action(state: &mut EditorState, app: &mut App, selected: Entity, n
             if state.inspector_locked { state.locked_entity = Some(target); state.insp_scroll = 0.0; }
             state.select_entity(Some(target), app);
         }
+        _ if crate::inspector_2d_actions::object_locked(state, &app.world, entity) => return None,
         "Btn_FitterFixChildAnchor" | "Btn_FitterUseFixedAnchor" => {
             let mut rect = *app.world.get::<RectTransform>(entity)?;
             rect.anchor_min[axis] = 0.5;
@@ -225,7 +227,7 @@ pub(super) fn handle(name: &str, state: &mut EditorState, app: &mut App, entity:
         .and_then(|(key, value)| Some((PICKERS.iter().position(|&id| id == key)?, *VALUES.get(value.parse::<usize>().ok()?)?)));
     if !matches!(name, ADD | MENU | ENABLE | SETUP | TEXT | BAKE | "FitterMenu_Reset" | "FitterMenu_Remove")
         && !name.starts_with("Btn_Fitter") && pick.is_none() && option.is_none() { return false; }
-    if state.is_playing { return true; }
+    if state.is_playing || !name.starts_with("Btn_FitterSelect") && crate::inspector_2d_actions::object_locked(state, &app.world, entity) { return true; }
     match name {
         ADD => add(state, app, entity, [false; 2]),
         TEXT => { if let Some(axes) = text_axes(app, entity) { add(state, app, entity, axes); } }

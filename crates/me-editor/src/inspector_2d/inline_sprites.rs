@@ -139,6 +139,7 @@ fn open_picker(state: &mut EditorState, owner: Entity, name: &str, row: Option<R
 
 fn choose(state: &mut EditorState, app: &mut App, selection: &str) {
     let Some(picker) = active_picker(state) else { return };
+    if crate::inspector_2d_actions::object_locked(state, &app.world, picker.owner) { state.close_menus(); return; }
     let Some((generation, index)) = selection.split_once('_') else { return };
     if generation.parse::<u64>().ok() != Some(state.inline_sprite_inspector.picker_generation) { return; }
     let Some(choice) = index.parse::<usize>().ok().and_then(|index| picker.choices.get(index)) else { return };
@@ -177,7 +178,7 @@ fn notice(state: &mut EditorState, entity: Entity, message: String) {
 }
 
 fn commit(state: &mut EditorState, app: &mut App, entity: Entity, label: &str, next: UiText) {
-    if app.world.get::<UiText>(entity) == Some(&next) { return; }
+    if crate::inspector_2d_actions::object_locked(state, &app.world, entity) || app.world.get::<UiText>(entity) == Some(&next) { return; }
     if let Err(error) = next.validate_inline_sprite_bindings() { notice(state, entity, error.to_string()); return; }
     edit_components(state, app, entity, label, [CanvasComponentEdit::Text(Some(next))]);
 }
@@ -188,6 +189,7 @@ pub(crate) fn command(name: &str, state: &mut EditorState, app: &mut App) -> boo
     let row_action = [LOCATE, REBIND, CLEAR].into_iter().find_map(|action| Some((action, name.strip_prefix(action)?.parse::<usize>().ok()?)));
     if !matches!(name, TOGGLE | INSERT) && field.is_none() && row_action.is_none() { return false; }
     let Some(owner) = state.inspected_entity().filter(|&entity| editable(state, entity)) else { return true };
+    if !row_action.is_some_and(|(action, _)| action == LOCATE) && crate::inspector_2d_actions::object_locked(state, &app.world, owner) { return true; }
     let Some(before) = app.world.get::<UiText>(owner) else { return true };
     state.inline_sprite_inspector.notice = None;
     if let Some((field, index)) = field {
@@ -226,7 +228,7 @@ pub(crate) fn command(name: &str, state: &mut EditorState, app: &mut App) -> boo
 pub(crate) fn commit_field(state: &mut EditorState, app: &mut App, id: &str) -> bool {
     let Some((field, index)) = Field::parse(id) else { return false };
     let Some(draft) = state.inline_sprite_inspector.draft.take().filter(|draft| draft.field == field && draft.row.index == index
-        && state.inspected_entity() == Some(draft.owner) && editable(state, draft.owner)) else { return true };
+        && state.inspected_entity() == Some(draft.owner) && editable(state, draft.owner) && !crate::inspector_2d_actions::object_locked(state, &app.world, draft.owner)) else { return true };
     let Some(before) = app.world.get::<UiText>(draft.owner).filter(|text| draft.row.matches(text)) else { return true };
     match field.edit(before, index, &state.numeric_draft) {
         Ok(next) => commit(state, app, draft.owner, "Edit Inline Sprite Binding", next),

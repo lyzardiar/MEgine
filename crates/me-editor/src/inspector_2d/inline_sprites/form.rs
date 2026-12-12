@@ -17,7 +17,7 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
     let [left, _, right, _] = tree.get(parent).unwrap().style.padding_sides();
     let width = if width.is_finite() { width } else { 200.0 };
     let inner = (width - left - right - 4.0).max(24.0);
-    let authoring = editable(state, owner);
+    let authoring = editable(state, owner) && !crate::inspector_2d_actions::object_locked(state, &app.world, owner);
     let form = tree.spawn("InlineSpriteBindings", WidgetKind::Panel, UiStyle { gap: 4.0, flex_shrink: 0.0, ..Default::default() });
     tree.add_child(parent, form);
 

@@ -277,6 +277,7 @@ pub(crate) fn picker_entries(state: &EditorState, app: &App, picker: &str) -> Op
 }
 
 pub(crate) fn bind_camera(state: &mut EditorState, app: &mut App, canvas: Entity, target: Option<Entity>) {
+    if crate::inspector_2d_actions::object_locked(state, &app.world, canvas) { return; }
     let Some(mut authored) = app.world.get::<UiCanvas>(canvas).copied() else { return };
     let binding = match target {
         Some(entity) if app.world.get::<Camera3D>(entity).is_some() => Binding::Entity { entity, stable_id: camera_id(&app.world, entity) },
@@ -289,6 +290,7 @@ pub(crate) fn bind_camera(state: &mut EditorState, app: &mut App, canvas: Entity
 }
 
 pub(crate) fn handle_command(name: &str, state: &mut EditorState, app: &mut App, entity: Entity) -> bool {
+    if matches!(name, "RectRotResetBtn" | "RectRotStep90Btn") && crate::inspector_2d_actions::object_locked(state, &app.world, entity) { return true; }
     match name {
         "CanvasCreateCam2DBtn" => state.create_canvas_object(app, "MainCamera2D", None, None, None),
         "CanvasClearCameraBtn" => bind_camera(state, app, entity, None),

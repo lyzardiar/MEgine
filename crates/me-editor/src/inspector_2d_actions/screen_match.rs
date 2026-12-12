@@ -50,7 +50,7 @@ fn target(state: &EditorState, app: &App, id: &str) -> Option<Target> {
             .world
             .get::<UiCanvas>(entity)
             .is_some_and(|c| c.render_mode == CanvasRenderMode::WorldSpace)
-        || state.locked_entities.contains(&entity.to_bits())
+        || super::object_locked(state, &app.world, entity)
     {
         return None;
     }

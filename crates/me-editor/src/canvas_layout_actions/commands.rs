@@ -68,7 +68,10 @@ fn bake(state: &mut EditorState, app: &mut App, entity: Entity) -> Option<()> {
         let slot = frame.layout_slot(node.entity)?;
         let baked = rect_for_slot(rect, slot, node.parent_local_rect);
         if !baked.anchored_position.into_iter().chain(baked.size_delta).all(f32::is_finite) { return None; }
-        if baked != rect { ops.push(edit_op(node.entity, Edit::Rect(Some(baked)))); }
+        if baked != rect {
+            if crate::inspector_2d_actions::object_locked(state, &app.world, node.entity) { return None; }
+            ops.push(edit_op(node.entity, Edit::Rect(Some(baked))));
+        }
         baked_count += 1;
     }
     if baked_count != info.participating { return None; }
@@ -92,6 +95,10 @@ fn move_slot(state: &mut EditorState, app: &mut App, entity: Entity, after: bool
 }
 
 pub(crate) fn handle_command(name: &str, state: &mut EditorState, app: &mut App, entity: Entity) -> bool {
+    if (name.starts_with("Layout") || name.starts_with("CanvasEdit_Layout")
+        || name.starts_with("CanvasPick_Layout") || name.starts_with("Add2D_Layout")
+        || matches!(name, "RectEditPrefSizeBtn" | "RectConvertPointAnchorBtn"))
+        && crate::inspector_2d_actions::object_locked(state, &app.world, entity) { return true; }
     if aspect::handle(name, state, app, entity) || content_fit::handle(name, state, app, entity) { return true; }
     match name {
         GROUP_FOLD | ELEMENT_FOLD => {

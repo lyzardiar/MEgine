@@ -96,7 +96,7 @@ pub(crate) fn handle(id: &str, state: &mut EditorState, app: &mut App, entity: E
 }
 
 fn editable<'a>(state: &EditorState, app: &'a App, entity: Entity) -> Option<&'a UiImage> {
-    if state.locked_entities.contains(&entity.to_bits()) { return None; }
+    if crate::inspector_2d_actions::object_locked(state, &app.world, entity) { return None; }
     app.world.get::<UiImage>(entity)
 }
 
@@ -136,9 +136,9 @@ struct FillDrag {
 }
 
 impl FillDrag {
-    fn current(&self, state: &EditorState) -> bool {
+    fn current(&self, state: &EditorState, app: &App) -> bool {
         state.selected == self.selected && state.inspected_entity() == Some(self.entity) && state.is_playing == self.playing
-            && !state.locked_entities.contains(&self.entity.to_bits())
+            && !crate::inspector_2d_actions::object_locked(state, &app.world, self.entity)
     }
 
     fn amount(&self, x: f32, shift: bool) -> f32 {
@@ -172,7 +172,7 @@ pub(crate) fn update_drag(state: &EditorState, app: &mut App, x: f32, shift: boo
 
 pub(crate) fn finish_drag(state: &mut EditorState, app: &mut App, x: f32, shift: bool, commit: bool) {
     let Some(drag) = state.canvas_controls.image_fill.drag.borrow_mut().take() else { return; };
-    if drag.restore(app) && commit && x.is_finite() && drag.current(state) {
+    if drag.restore(app) && commit && x.is_finite() && drag.current(state, app) {
         set_amount(state, app, drag.entity, drag.amount(x, shift));
     }
 }
@@ -182,7 +182,7 @@ pub(crate) fn drag_active(state: &EditorState) -> bool { state.canvas_controls.i
 /// Build and apply the value edit once the shared Prefab layer resolves the source.
 #[allow(dead_code)] // Inspector source discovery is provided by task_d56b1fda.
 pub(crate) fn revert_from_source(state: &mut EditorState, app: &mut App, entity: Entity, source: Option<&UiImage>, revert: me_scene::prefab_image_fill::PrefabImageRevert) -> bool {
-    if state.is_playing || state.locked_entities.contains(&entity.to_bits()) { return false; }
+    if state.is_playing || crate::inspector_2d_actions::object_locked(state, &app.world, entity) { return false; }
     let Some(edit) = me_scene::prefab_image_fill::revert_prefab_image(source, app.world.get::<UiImage>(entity), revert) else { return false; };
     edit_components(state, app, entity, "Revert UI Image to Prefab", [edit]);
     true
@@ -195,7 +195,7 @@ pub(crate) fn cancel_drag(state: &EditorState, app: &mut App) -> bool {
 }
 
 pub(crate) fn cancel_if_stale(state: &EditorState, app: &mut App) {
-    if state.canvas_controls.image_fill.drag.borrow().as_ref().is_some_and(|drag| !drag.current(state) || filled(state, app, drag.entity).is_none()) {
+    if state.canvas_controls.image_fill.drag.borrow().as_ref().is_some_and(|drag| !drag.current(state, app) || filled(state, app, drag.entity).is_none()) {
         cancel_drag(state, app);
     }
 }

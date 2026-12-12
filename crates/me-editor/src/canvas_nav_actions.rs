@@ -191,7 +191,7 @@ pub(crate) fn add(state: &mut EditorState, app: &mut App, owner: Entity) {
 }
 
 fn bind(state: &mut EditorState, app: &mut App, owner: Entity, picker: &str, target: Option<Entity>) {
-    if target.is_some_and(|target| validate(app, owner, picker, target).is_err()) { return; }
+    if crate::inspector_2d_actions::object_locked(state, &app.world, owner) || target.is_some_and(|target| validate(app, owner, picker, target).is_err()) { return; }
     let binding = target.map_or(Binding::Unassigned, |entity| Binding::bind_in_world(&app.world, entity));
     if picker == FIRST {
         if let Some(mut canvas) = app.world.get::<UiCanvas>(owner).copied() && canvas.first_selected != binding {
@@ -281,6 +281,7 @@ pub(crate) fn handle(name: &str, state: &mut EditorState, app: &mut App, owner: 
 
 fn handle_navigation(name: &str, state: &mut EditorState, app: &mut App, owner: Entity) -> bool {
     if name == "UiBtnActionInteractableToggle" {
+        if crate::inspector_2d_actions::object_locked(state, &app.world, owner) { return true; }
         if let Some(mut button) = app.world.get::<UiButton>(owner).cloned()
             && let me_scene::ButtonClickBinding::SetButtonInteractable { interactable, .. } = &mut button.on_click
         {
