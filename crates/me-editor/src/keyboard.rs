@@ -34,7 +34,7 @@ pub fn push_text(state: &mut EditorState, s: &str) {
     if crate::inspector_image_fill::gradient::insert_text(state, s) { return; }
     if crate::inspector_graphic_effects::insert_text(state, s) { return; }
     if crate::inspector_font_ui::text(state, s) { return; }
-    if crate::state::audio::input::text_input(state, s) || crate::inspector_2d::inspector_sprite_shape_2d::sprites::picker_text(state, s) || crate::sprite_importer::normal_map::picker_text(state, s) || crate::rule_tile_actions::text(state, s) || crate::tile_palette::text(state, s) || crate::inspector_image_fill_actions::insert_text(state, s) { return; }
+    if crate::state::audio::input::text_input(state, s) || crate::inspector_2d::inspector_sprite_shape_2d::sprites::picker_text(state, s) || crate::sprite_importer::normal_map::picker_text(state, s) || crate::component_search::text(state, s) || crate::rule_tile_actions::text(state, s) || crate::tile_palette::text(state, s) || crate::inspector_image_fill_actions::insert_text(state, s) { return; }
     match state.focused_input {
         FocusedInput::InspectorScript => crate::inspector_panel::script_actions::input_text(state, s),
         FocusedInput::CameraStackSearch => { crate::inspector_camera_stack_2d::text(state, s); }
@@ -142,6 +142,13 @@ impl EditorInputController {
         if pressed && state.active_modal == ActiveModal::None && crate::inspector_ik2d::picker_key(state, app, code, text, ctrl, alt) { return; }
         if state.game_capture_owned() && state.input_actions.consume_owned_key(&input) { return; }
         if self.route_captured_game_key(EditorKeyInput { code, pressed, repeat, text }, modifiers, state, app) { return; }
+        if pressed && code == Some(KeyCode::Escape) && matches!(self.active_drag, Some(ActiveDrag::HierReparent { .. })) {
+            self.active_drag = None;
+            crate::hierarchy_reparent::clear(state);
+            return;
+        }
+        if pressed && crate::component_search::key(code, text, ctrl, alt, state, app) { return; }
+        if pressed && !ctrl && !alt && let Some(code) = code && crate::inspector_sorting_group::actions::order_key(code, state, app, shift) { return; }
         if crate::state::input_actions_editor::key(&input, modifiers, state, app) { return; }
         if pressed && !repeat && ctrl && code == Some(KeyCode::KeyP)
             && (crate::physics_2d::buoyancy_draft_active(state) || crate::physics_2d::buoyancy_mask_open(state)) {
@@ -486,8 +493,10 @@ impl EditorInputController {
                 }
             }
             KeyCode::KeyA if pressed && alt && shift => state.toggle_active_selected(app),
-            KeyCode::ArrowDown if pressed && alt && state.focus_panel == FocusPanel::Hierarchy => state.move_sibling(app, 1),
-            KeyCode::ArrowUp if pressed && alt && state.focus_panel == FocusPanel::Hierarchy => state.move_sibling(app, -1),
+            KeyCode::ArrowUp if pressed && alt && !shift && ctrl && state.focus_panel == FocusPanel::Hierarchy => crate::hierarchy_reparent::select_group(state, app),
+            KeyCode::ArrowUp if pressed && alt && !ctrl && !shift && state.focus_panel == FocusPanel::Scene => { crate::sorting_group_gizmos::shortcut(state, app, ctrl, shift); }
+            KeyCode::ArrowDown if pressed && alt && !ctrl && !shift && state.focus_panel == FocusPanel::Hierarchy => state.move_sibling(app, 1),
+            KeyCode::ArrowUp if pressed && alt && !ctrl && !shift && state.focus_panel == FocusPanel::Hierarchy => state.move_sibling(app, -1),
             KeyCode::ArrowDown if pressed && state.focus_panel == FocusPanel::Hierarchy => state.step_hierarchy_selection(1, app),
             KeyCode::ArrowUp if pressed && state.focus_panel == FocusPanel::Hierarchy => state.step_hierarchy_selection(-1, app),
             KeyCode::ArrowLeft if pressed && state.focus_panel == FocusPanel::Hierarchy => {

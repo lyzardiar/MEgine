@@ -1,3 +1,5 @@
+use super::sorting_group_transaction::{restore_group, restore_peers, set_parent};
+use me_ecs::{LocalTransform, WorldTransform};
 use super::{InverseOp, PatchEffects, audio_transaction, camera_follow, camera_stack, camera_stack_transaction, canvas_transaction, joint_bindings, lod_group_transaction, nav_3d, particle_2d_transaction, particle_3d, prefab_transaction, record_id, replace_animator_motion, restore_line_renderer_2d, script_transaction, sprite_skin_2d_transaction, trail_2d_transaction};
 use bevy_ecs::prelude::{Entity, World};
 use crate::SceneName;
@@ -33,6 +35,7 @@ pub(super) fn reverse_ops(world: &mut World, inverses: impl IntoIterator<Item = 
             _ => None,
         };
         let particle_hierarchy = match &inverse {
+            InverseOp::RestoreHierarchyPlacement { entity, .. } => Some(*entity),
             InverseOp::RestoreParent(entity, _) => Some(*entity),
             InverseOp::RestoreCanvasComponent(entity, component, _) if matches!(component.as_ref(), canvas_transaction::CanvasComponentEdit::Active(Some(crate::SceneActive(false)))) => Some(*entity),
             _ => None,
@@ -164,6 +167,21 @@ pub(super) fn apply_inverse_op(world: &mut World, inv: InverseOp, rollback: bool
                     em.remove::<ParentEntity>();
                 }
             }
+        }
+        InverseOp::RestoreSortingGroup(entity, previous) => restore_group(world, entity, previous),
+        InverseOp::RemoveSortingGroupWithTransforms(entity, local, world_transform) => {
+            restore_group(world, entity, None);
+            if let Ok(mut entity) = world.get_entity_mut(entity) {
+                if local { entity.remove::<LocalTransform>(); }
+                if let Some(transform) = world_transform { entity.insert(transform); } else { entity.remove::<WorldTransform>(); }
+            }
+        }
+        InverseOp::RestoreHierarchyPlacement { entity, old_parent, old_local, peer_siblings, parent_changed, local_changed } => {
+            if let Ok(mut entity) = world.get_entity_mut(entity) {
+                if parent_changed { set_parent(&mut entity, old_parent); }
+                if local_changed && let Some(local) = old_local { entity.insert(local); }
+            }
+            restore_peers(world, peer_siblings);
         }
         InverseOp::RestoreMesh(e, prev) => {
             if let Ok(mut em) = world.get_entity_mut(e) {

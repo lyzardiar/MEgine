@@ -57,7 +57,7 @@ pub(super) fn preview_target(world: &World, prior: &[SceneOp], despawned: &HashS
     let host = entity_from_bits(host_bits)?;
     if despawned.contains(&host) { return Err(TxError::UnknownEntity(host_bits)); }
     let parent = prior.iter().rev().find_map(|op| match op {
-        SceneOp::SetParent { entity_bits, parent_bits } if *entity_bits == host_bits => Some(*parent_bits),
+        SceneOp::SetParent { entity_bits, parent_bits } | SceneOp::ReparentEntity { entity_bits, new_parent_bits: parent_bits, .. } if *entity_bits == host_bits => Some(*parent_bits),
         _ => None,
     }).unwrap_or_else(|| world.get::<ParentEntity>(host).map(|parent| parent.0.to_bits())).map(entity_from_bits).transpose()?;
     if let Some(parent) = parent && despawned.contains(&parent) { return Err(TxError::UnknownEntity(parent.to_bits())); }

@@ -29,7 +29,6 @@ use crate::controls_ctx::{
 };
 use crate::gizmo_drag::{apply_gizmo_drag, scene_ray, update_gizmo_hover};
 use crate::insp_widgets::fmt_num;
-use crate::panels::SCENE_ROOT_KEY;
 use crate::state::{
     DockDragPreview, EditorState, FocusPanel, FocusedInput, OpenMenu,
 };
@@ -185,7 +184,7 @@ impl EditorInputController {
             }
             ActiveDrag::Timeline2d(drag) => crate::timeline_2d_actions::move_pointer(drag, x, state),
             ActiveDrag::HierReparent { entity, stable_id, start, mut active, camera_canvas, preserve_inspector } => {
-                if !active && (y - start[1]).hypot(x - start[0]) > 5.0 {
+                if !active && (y - start[1]).hypot(x - start[0]) >= 5.0 {
                     active = true;
                     state.hier_drag_entity = Some(entity);
                     self.active_drag = Some(ActiveDrag::HierReparent { entity, stable_id, start, active, camera_canvas, preserve_inspector });
@@ -195,15 +194,7 @@ impl EditorInputController {
                 {
                     let over = hover_name(t, x, y);
                     crate::inspector_ik2d::hover_target(state, app, Some(&over), entity); state.camera_follow.drop_hover = over == crate::inspector_camera_follow_2d::PICK;
-                    state.canvas_nav.drop_slot = crate::canvas_nav_actions::slot_id(&over);
-                    state.hier_drop_target = if over == "HierSceneRoot" {
-                        Some(SCENE_ROOT_KEY)
-                    } else {
-                        over.strip_prefix("EntityRow_").and_then(|s| s.parse::<u64>().ok()).filter(|&b| b != entity.to_bits())
-                    };
-                    state.hier_drop_edge = state.hier_drop_target.filter(|&target| target != SCENE_ROOT_KEY)
-                        .and_then(|target| find_named_rect(t, &format!("EntityRow_{target}")))
-                        .map_or(0, |rect| if y - rect.y < 5.0 { -1 } else if rect.y + rect.height - y < 5.0 { 1 } else { 0 });
+                    crate::hierarchy_reparent::track(t, state, app, entity, [x, y]);
                 }
             }
             ActiveDrag::DockTab { src_path, src_idx, label, start_pos, mut active } => {
@@ -466,19 +457,9 @@ impl EditorInputController {
                     {
                         crate::canvas_binding_ui::bind_camera(state, app, canvas, Some(entity));
                         state.hier_drop_target = None;
-                    } else if let Some(target) = state.hier_drop_target.take() {
-                        if crate::inspector_panel::prefab::prefab_ops::child_locked(app, entity) {
-                            crate::inspector_panel::prefab::prefab_ops::topology_feedback(state, entity);
-                        } else if target != SCENE_ROOT_KEY && state.hier_drop_edge != 0 {
-                            state.drop_sibling(app, entity, Entity::from_bits(target), state.hier_drop_edge > 0);
-                        } else {
-                            let new_parent = (target != SCENE_ROOT_KEY).then(|| Entity::from_bits(target));
-                            state.reparent_entity(entity, new_parent, app);
-                        }
-                    }
-                    state.hier_drag_entity = None;
-                    state.canvas_nav.drop_slot = None;
-                    state.hier_drop_edge = 0; return;
+                    } else { crate::hierarchy_reparent::finish(tree, state, app, entity, self.cursor_px, &hit); }
+                    crate::hierarchy_reparent::clear(state);
+                    return;
                 }
                 Some(ActiveDrag::HierReparent { entity, active: false, preserve_inspector: true, .. }) => {
                     state.focus_panel = FocusPanel::Hierarchy;
@@ -551,9 +532,7 @@ impl EditorInputController {
                 }
                 _ => {}
             }
-            state.hier_drag_entity = None;
-            state.canvas_nav.drop_slot = None;
-            state.hier_drop_target = None;
+            crate::hierarchy_reparent::clear(state);
             return;
         }
         let Some((name, rect)) = crate::controls_ctx::pointer_hit(tree, self.cursor_px, button, state, app) else { return; };

@@ -44,9 +44,9 @@ fn parent_of(world: &World, entity: Entity) -> Option<Entity> {
     world.get::<ParentEntity>(entity).map(|parent| parent.0)
 }
 
-fn siblings(world: &World, parent: Option<Entity>) -> Vec<Entity> {
+pub(crate) fn siblings(world: &World, parent: Option<Entity>) -> Vec<Entity> {
     let mut siblings: Vec<_> = world.archetypes().iter().flat_map(|a| a.entities()).map(|e| e.id())
-        .filter(|&e| world.get::<LocalTransform>(e).is_some() && parent_of(world, e) == parent).collect();
+        .filter(|&e| world.get::<me_scene::TransientSceneEntity>(e).is_none() && (world.get::<LocalTransform>(e).is_some() || world.get::<me_ecs::tilemap::Tilemap>(e).is_some()) && parent_of(world, e) == parent).collect();
     siblings.sort_unstable_by_key(|&e| order_key(world, e));
     siblings
 }
@@ -336,34 +336,17 @@ impl EditorState {
     pub(crate) fn move_sibling(&mut self, app: &mut App, delta: isize) {
         let Some(entity) = self.selected else { return };
         let parent = parent_of(&app.world, entity);
-        let mut siblings = siblings(&app.world, parent);
+        let siblings = siblings(&app.world, parent);
         let Some(index) = siblings.iter().position(|&e| e == entity) else { return };
         let Some(next) = index.checked_add_signed(delta).filter(|&i| i < siblings.len()) else { return };
-        siblings.swap(index, next);
-        self.apply_sibling_order(app, entity, parent, siblings);
+        crate::hierarchy_reparent::place(self, app, entity, parent, next);
     }
 
     pub(crate) fn drop_sibling(&mut self, app: &mut App, entity: Entity, target: Entity, after: bool) {
         let parent = parent_of(&app.world, target);
-        let mut siblings = siblings(&app.world, parent);
-        siblings.retain(|&e| e != entity);
-        let Some(index) = siblings.iter().position(|&e| e == target) else { return };
-        siblings.insert(index + usize::from(after), entity);
-        self.apply_sibling_order(app, entity, parent, siblings);
-    }
-
-    fn apply_sibling_order(&mut self, app: &mut App, entity: Entity, parent: Option<Entity>, order: Vec<Entity>) {
-        let mut ops = Vec::new();
-        if parent_of(&app.world, entity) != parent {
-            ops.push(SceneOp::SetParent { entity_bits: entity.to_bits(), parent_bits: parent.map(Entity::to_bits) });
-        }
-        for (index, e) in order.into_iter().enumerate() {
-            let index = index as u32;
-            if self::order_key(&app.world, e).0 != index || app.world.get::<SiblingIndex>(e).is_none() {
-                ops.push(edit_op(e, Edit::Sibling(Some(index))));
-            }
-        }
-        if !ops.is_empty() { self.commit_tx(app, TransactionBatch { label: "Reorder Siblings".into(), ops }); }
+        let siblings = siblings(&app.world, parent);
+        let Some(index) = siblings.into_iter().filter(|&e| e != entity).position(|e| e == target) else { return };
+        crate::hierarchy_reparent::place(self, app, entity, parent, index + usize::from(after));
     }
 }
 

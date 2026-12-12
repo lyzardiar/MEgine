@@ -1,5 +1,5 @@
 //! Engine-side snapshot and write transaction used by both JavaScript backends.
-use super::{CanvasControlCommand, CanvasGroupState, CanvasGroupWrite, Entity, ScriptBodyMotion2D, ScriptFixedJoint2D, ScriptHingeJoint2D, ScriptImageFillPatch, ScriptImageFillState, ScriptRuntimeCommand, ScriptHostAdapter, World};
+use super::{CanvasControlCommand, CanvasGroupState, CanvasGroupWrite, SortingGroupState, SortingGroupWrite, Entity, ScriptBodyMotion2D, ScriptFixedJoint2D, ScriptHingeJoint2D, ScriptImageFillPatch, ScriptImageFillState, ScriptRuntimeCommand, ScriptHostAdapter, World};
 use crate::{CanvasValueEvent, MAX_UI_CALLBACK_DEPTH, ScriptLogLevel, canvas_controls::CanvasDispatch, canvas_group::CanvasGroupLayoutChanged};
 use crate::runtime_api::{CanvasLinkLayoutChanged, ScriptCanvasInputClaim, ScriptGameInput, ScriptInputSample};
 use crate::{ScriptCanvasCoordinates, ScriptCanvasLayoutSource, ScriptFixedJoint3D, ScriptHingeJoint3D, physics_3d::RaycastScope};
@@ -50,6 +50,7 @@ pub(crate) struct EntitySnapshot {
     pub(super) stable_id: Option<u64>,
     pub(super) drag_source: Option<crate::ScriptDragSourceState>,
     pub(super) drop_zone: Option<crate::ScriptDropZoneState>,
+    pub(super) sorting_group: Option<SortingGroupState>,
     pub(super) canvas_group: Option<CanvasGroupState>,
     pub(super) image_fill: Option<ScriptImageFillState>,
     pub(super) active: bool,
@@ -103,6 +104,7 @@ impl Snapshot {
                 stable_id: adapter.entity_stable_id(world, entity),
                 drag_source: adapter.get_drag_source(world, entity),
                 drop_zone: adapter.get_drop_zone(world, entity),
+                sorting_group: adapter.get_sorting_group(world, entity),
                 canvas_group: adapter.get_canvas_group(world, entity),
                 image_fill: adapter.get_image_fill(world, entity),
                 active: hierarchy.is_active(entity),
@@ -138,6 +140,7 @@ pub(crate) enum StagedOp {
     Locale(String),
     LocalizationDiagnostic(Box<crate::localization_api::Resolution>),
     LocalizedText(Entity, crate::localization_api::BindingWrite),
+    SortingGroup(Entity, SortingGroupWrite),
     CanvasGroup(Entity, CanvasGroupWrite),
     MoveSibling(MoveSibling),
     CanvasDrag(Entity, crate::ScriptCanvasDragWrite),
@@ -165,7 +168,7 @@ impl StagedOp {
             #[cfg(not(target_arch = "wasm32"))]
             Self::VirtualList(entity, _) => Some(*entity),
             Self::ScrollRect(binding, _) => Some(binding.owner),
-            Self::LocalizedText(entity, _) | Self::CanvasGroup(entity, _) | Self::CanvasDrag(entity, _) | Self::ImageFill(entity, _) | Self::Position(entity, _) | Self::Transform(entity, _) | Self::Text(entity, _)
+            Self::LocalizedText(entity, _) | Self::SortingGroup(entity, _) | Self::CanvasGroup(entity, _) | Self::CanvasDrag(entity, _) | Self::ImageFill(entity, _) | Self::Position(entity, _) | Self::Transform(entity, _) | Self::Text(entity, _)
             | Self::SpriteOrder(entity, _) | Self::SpriteColor(entity, _) | Self::Active(entity, _) | Self::Canvas(entity, _, _) | Self::Runtime(entity, _)
             | Self::EmitParticles2D(entity, ..) => Some(*entity),
             #[cfg(not(target_arch = "wasm32"))]
@@ -189,6 +192,11 @@ impl StagedOp {
             Self::Audio(command) => adapter.apply_audio_command(world, command),
             Self::RequestSceneSwitch(address) => {
                 if let Some(mut queue) = world.get_resource_mut::<crate::SceneSwitchQueue>() { queue.request(address); }
+            }
+            Self::SortingGroup(entity, write) => {
+                if adapter.apply_sorting_group(world, entity, write) != Some(false) && let Some(snapshot) = snapshot {
+                    snapshot.sorting_group = adapter.get_sorting_group(world, entity);
+                }
             }
             Self::CanvasGroup(..) => unreachable!("CanvasGroup writes need the full commit outcome"),
             Self::CanvasDrag(entity, write) => {

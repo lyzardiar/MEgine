@@ -78,6 +78,7 @@ impl EditorState {
         })
     }
     pub(crate) fn enter_play_mode_dispatching(&mut self, app: &mut App, mut run: impl FnMut(&mut Self, &mut App, PlayStartup) -> Result<(), me_script::ScriptSessionStartError>) -> f64 {
+        crate::inspector_sorting_group::actions::cancel(self, app);
         crate::inspector_2d::adaptive::cancel(self);
         crate::inspector_ik2d::cancel(self, app); crate::scene_ik2d_overlay::finish(self, app, false);
         crate::canvas_layout_actions::aspect::cancel_ratio(self);
@@ -254,6 +255,7 @@ impl EditorState {
         self.log("INFO", format!("Stepped 1 frame ({:.2} ms, step #{})", step_dt * 1000.0, self.play_step_count));
     }
     pub fn exit_play_mode(&mut self, app: &mut App) -> f64 {
+        crate::inspector_sorting_group::actions::cancel(self, app);
         crate::inspector_2d::adaptive::cancel(self);
         crate::canvas_layout_actions::aspect::cancel_ratio(self);
         if crate::canvas_layout_actions::aspect::picked(self) { self.close_menus(); }
@@ -356,6 +358,7 @@ impl EditorState {
         ms
     }
     pub fn commit_tx(&mut self, app: &mut App, batch: TransactionBatch) -> Option<Vec<Entity>> {
+        crate::inspector_sorting_group::actions::cancel(self, app);
         if self.is_playing && batch.ops.iter().any(|op| matches!(op, SceneOp::RevertPrefabField { .. } | SceneOp::RevertPrefabComponent { .. }
             | SceneOp::RevertPrefabInstance { .. } | SceneOp::RevertPrefabInstanceWithOrigin { .. } | SceneOp::UnpackPrefabInstance { .. })) { return None; }
         crate::controls::scene_2d_gizmo_input::cancel_transaction_previews(self, app);
@@ -656,7 +659,7 @@ impl EditorState {
         if app.world.get::<ParentEntity>(e).is_none() {
             return;
         }
-        self.reparent_entity(e, None, app);
+        crate::hierarchy_reparent::move_into(self, app, e, None);
     }
 
     pub fn reparent_entity(&mut self, child: Entity, new_parent: Option<Entity>, app: &mut App) {
@@ -769,10 +772,9 @@ impl EditorState {
         let Some(e) = self.selected else { return };
         if self.is_playing && crate::physics_2d::has_physics(&app.world, e) { return; }
         let ik_host = crate::scene_ik2d_overlay::host_for_deleted_target(self, app, e);
-        let batch = TransactionBatch {
-            label: "delete_entity".into(),
-            ops: vec![SceneOp::Despawn { entity_bits: e.to_bits() }],
-        };
+        let ops = crate::hierarchy_reparent::delete_tree(&mut app.world, e);
+        if ops.is_empty() || self.is_playing && ops.iter().any(|op| matches!(op, SceneOp::Despawn { entity_bits } if crate::physics_2d::has_physics(&app.world, Entity::from_bits(*entity_bits)))) { return; }
+        let batch = TransactionBatch { label: "delete_entity".into(), ops };
         if self.commit_tx(app, batch).is_some() {
             if let Some(host) = ik_host.filter(|&host| app.world.get_entity(host).is_ok()) { self.select_entity(Some(host), app); } else { self.selected = None; }
         }

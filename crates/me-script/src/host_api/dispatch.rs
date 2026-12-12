@@ -1,7 +1,7 @@
 //! Decode typed host requests and append writes to the active invocation.
 
 use super::{Invocation, LOGS_PER_FRAME, MAX_TEXT_BYTES, Snapshot, StagedOp, array, entity_object, truncate_utf8};
-use crate::{ScriptLogLevel, camera_follow::CameraFollowApi, canvas_controls::parse_canvas_write, canvas_group::GroupField, image_fill::ImageFillApi, physics_3d::unsigned_mask};
+use crate::{ScriptLogLevel, camera_follow::CameraFollowApi, canvas_controls::parse_canvas_write, sorting_group::SortingGroupField, canvas_group::GroupField, image_fill::ImageFillApi, physics_3d::unsigned_mask};
 use crate::runtime_api::{ScriptRuntimeCommand, parse_runtime_write};
 use crate::joints_3d_host;
 use crate::canvas_coordinates::{CONTAINS_POINT, LAYOUT_RECT, LOCAL_POINT, RAYCAST_ALL};
@@ -166,6 +166,19 @@ pub(super) fn dispatch<'js>(ctx: &Ctx<'js>, current: &RefCell<Option<Invocation>
         let target = canvas_target(ctx, a, entity, token == 0, false, "Canvas drag and drop")?;
         return drag_drop::read(ctx, op, target.and_then(|entity| snapshot.entities.get(&entity)));
     }
+    if let Some(field) = SortingGroupField::getter(op) {
+        let target = canvas_target(ctx, a, entity, false, false, "SortingGroup")?;
+        let Some(target) = target else { return Ok(Value::new_null(ctx.clone())); };
+        let Some(state) = snapshot.entities.get(&target).and_then(|entry| entry.sorting_group.as_ref()) else {
+            return Ok(Value::new_null(ctx.clone()));
+        };
+        let active = current.borrow();
+        let pending = active.as_ref().unwrap().ops.iter().rev().find_map(|op| match op {
+            StagedOp::SortingGroup(entity, write) if *entity == target => field.read_pending(ctx, write),
+            _ => None,
+        });
+        return pending.unwrap_or_else(|| field.read(ctx, state));
+    }
     if let Some(field) = GroupField::getter(op) {
         let target = canvas_target(ctx, a, entity, token == 0, false, "CanvasGroup")?;
         return field.read(ctx, target.and_then(|entity| snapshot.entities.get(&entity)?.canvas_group));
@@ -182,6 +195,11 @@ pub(super) fn dispatch<'js>(ctx: &Ctx<'js>, current: &RefCell<Option<Invocation>
         let parsed = if crate::drag_drop::is_write(op) {
             canvas_target(ctx, a, entity, token == 0, true, "Canvas drag and drop")
                 .and_then(|target| drag_drop::write(ctx, op, target, value, notify, &snapshot))
+        } else if let Some(field) = SortingGroupField::setter(op) {
+            canvas_target(ctx, a, entity, token == 0, true, "SortingGroup").and_then(|target| {
+                let write = field.write(ctx, value)?;
+                Ok(target.filter(|entity| snapshot.entities.contains_key(entity)).map(|entity| StagedOp::SortingGroup(entity, write)))
+            })
         } else if let Some(field) = group_field {
             canvas_target(ctx, a, entity, token == 0, true, "CanvasGroup").and_then(|target| {
                 let write = field.write(ctx, value)?;

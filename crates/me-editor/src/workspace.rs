@@ -110,15 +110,16 @@ fn build_workspace(app: &mut App, state: &EditorState, width: f32, height: f32, 
     let work_w = (width - act_offset).max(320.0);
     tree.add_child(root, body);
 
-    let status = build_status_bar(&mut tree, app, state, width);
-    tree.add_child(root, status);
-
+    state.sorting_scene.status.borrow_mut().take();
+    crate::sorting_group_gizmos::clear_view(state);
     state.lighting_game_tooltip.set(None);
     build_dock_area(&mut tree, body, app, state, [act_offset, TITLE_H], work_w, body_h);
 
     if !state.dock.floating.is_empty() {
         attach_floating_windows(&mut tree, root, app, state, width, height);
     }
+    let status = build_status_bar(&mut tree, app, state, width);
+    tree.add_child(root, status);
     if state.dock_drag.is_some() {
         attach_dock_drag_overlay(&mut tree, root, state);
     }
@@ -226,7 +227,9 @@ fn build_workspace(app: &mut App, state: &EditorState, width: f32, height: f32, 
     let canvas_tooltip = crate::inspector_canvas_controls::attach_tooltip(&mut tree, root, app, state, [width, height]);
     let locale_tooltip = crate::localization_preview::tooltip(&mut tree, root, state, [width, height]);
     let camera_stack_feedback = crate::inspector_camera_stack_2d::decorate(&mut tree, root, app, state, [width, height]);
-    if crate::tool_state::frame_debugger_panel::attach_tooltip(&mut tree, root, state, [width, height]) || camera_stack_feedback || palette_tooltip || rule_tooltip || tile_tooltip || atlas_tooltip || canvas_tooltip || lighting_tooltip || audio_tooltip
+    let hierarchy_overlay = crate::hierarchy_reparent::overlay(&mut tree, root, state, app, [width, height]);
+    let hierarchy_tooltip = !hierarchy_overlay && !lighting_tooltip && state.open_menu == OpenMenu::None && crate::hierarchy_reparent::attach_tooltip(&mut tree, root, app, state, [width, height]);
+    if hierarchy_overlay || hierarchy_tooltip || crate::tool_state::frame_debugger_panel::attach_tooltip(&mut tree, root, state, [width, height]) || camera_stack_feedback || palette_tooltip || rule_tooltip || tile_tooltip || atlas_tooltip || canvas_tooltip || lighting_tooltip || audio_tooltip
         || locale_tooltip || animator_tooltip || state.open_menu != OpenMenu::None || state.anim2d.slice_picker_anchor.is_some() || state.anim2d.preview.is_some()
     {
         tree.compute_layout(width, height);
@@ -544,7 +547,7 @@ fn build_status_bar(tree: &mut UiTree, app: &App, state: &EditorState, w: f32) -
     }
     tree.add_child(bar, prob);
 
-    let brush_status = crate::skinning_3d::hover_status(state, app).or_else(|| crate::script_debug_ui::status_hover(state, w)).or_else(|| state.tile_brush.status(app, state));
+    let brush_status = crate::skinning_3d::hover_status(state, app).or_else(|| crate::script_debug_ui::status_hover(state, w)).or_else(|| state.sorting_scene.status.borrow().clone()).or_else(|| state.tile_brush.status(app, state));
     let bone_path = crate::timeline_2d_bones::hover_status(state, &app.world);
     let prefab = crate::inspector_panel::prefab::hover_status(app, state);
     let msg = kit::text_grow(tree, "StatusMsg", brush_status.as_deref().or(bone_path.as_deref()).or(prefab.as_deref()).unwrap_or(&state.status_message), 11.5, if state.status_message == crate::inspector_panel::prefab::TOP_LOCK { pk::WARN } else { pk::TEXT }, FontKind::Sans);

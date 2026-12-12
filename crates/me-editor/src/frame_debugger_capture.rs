@@ -3,13 +3,20 @@ use me_ecs::Entity;
 use me_gpu::{GpuDevice, wgpu};
 use me_render::frame_debugger::{self as shared, AttachmentLoad, AttachmentMeta, DepthMapping, EventSourceSummary, FrameCaptureInput,
     FrameCaptureReport, FrameDebugChannel, FrameDebugEvent, FrozenFrameSession, GpuTimingMode, InspectAttachmentKind, PixelHistoryQuery, PixelHistoryReadback, PixelHistoryTarget, TimestampUnavailable};
-use me_render::{EditorOverlayRenderer, LodViewPlan, SceneRenderer};
+use me_render::{EditorOverlayRenderer, LodViewPlan, SceneRenderer, World2dSortStep, World2dStepKind};
+use std::collections::HashMap;
 use crate::lod_viewport::LodHudContext;
 
 struct EditorCapture {
     session: FrozenFrameSession,
     report: Report,
     lod_hud: Option<LodHudContext>,
+    owning_groups: HashMap<Entity, Entity>,
+}
+
+fn source_owner(path: &[World2dSortStep]) -> Option<(Entity, Entity)> {
+    let owner = path.iter().rev().find(|step| step.kind == World2dStepKind::Group)?;
+    Some((Entity::try_from_bits(path.last()?.entity_bits)?, Entity::try_from_bits(owner.entity_bits)?))
 }
 
 pub(super) fn capture(input: FrameCaptureInput<'_>) -> Result<Box<dyn FrozenCapture>, String> {
@@ -25,10 +32,13 @@ pub(crate) fn from_session(session: FrozenFrameSession, renderer: &SceneRenderer
 pub(super) fn from_view_session(session: FrozenFrameSession, renderer: &SceneRenderer, lod_hud: Option<LodHudContext>) -> Box<dyn FrozenCapture> {
     let report = editor_report(session.report(), renderer);
     let lod_hud = lod_hud.filter(|hud| session.lod_plan().is_some_and(|plan| plan.selection(hud.group).is_some()));
-    Box::new(EditorCapture { session, report, lod_hud })
+    let owning_groups = session.report().events.iter().flat_map(|event| &event.quad_sources)
+        .filter_map(|span| source_owner(&span.world_sort_path)).collect();
+    Box::new(EditorCapture { session, report, lod_hud, owning_groups })
 }
 
 impl FrozenCapture for EditorCapture {
+    fn owning_group(&self, entity: Entity) -> Option<Entity> { self.owning_groups.get(&entity).copied() }
     fn report(&self) -> &Report { &self.report }
     fn shared_report(&self) -> Option<&FrameCaptureReport> { Some(self.session.report()) }
     fn lod_plan(&self) -> Option<&LodViewPlan> { self.session.lod_plan() }
@@ -154,4 +164,19 @@ fn editor_event(event: &FrameDebugEvent, report: &FrameCaptureReport, renderer: 
             format!("Depth compare: {} · Write: {}", state.depth_compare.as_deref().unwrap_or("—"), state.depth_write),
             format!("Cull: {} · Topology: {}", state.cull_mode.as_deref().unwrap_or("None"), state.topology.as_deref().unwrap_or("—"))],
     }
+}
+
+#[test]
+fn sorting_group_capture_keeps_leaf_and_reports_nearest_captured_owner() {
+    let mut world = me_ecs::World::new();
+    let outer = world.spawn_empty().id();
+    let owning = world.spawn_empty().id();
+    let leaf = world.spawn_empty().id();
+    let step = |entity: Entity, kind| World2dSortStep { key: (0, 0, 0, entity.index_u32()), entity_bits: entity.to_bits(), kind };
+    let outer_step = step(outer, World2dStepKind::Group);
+    let owner_step = step(owning, World2dStepKind::Group);
+    let leaf_step = step(leaf, World2dStepKind::Sprite);
+    assert_eq!(source_owner(&[outer_step, owner_step, leaf_step]), Some((leaf, owning)));
+    assert_eq!(source_owner(&[owner_step, step(owning, World2dStepKind::Sprite)]), Some((owning, owning)));
+    assert_eq!(source_owner(&[leaf_step]), None);
 }

@@ -72,6 +72,8 @@ pub fn build_scene_pane(
         tree.add_child(wrap, vp);
         return wrap;
     }
+    crate::sorting_group_gizmos::remember_view(state, [w, vp_h]);
+    crate::sorting_group_gizmos::draw(tree, vp, app, state, [w, vp_h]);
     crate::controls::scene_2d_gizmo_input::draw_scene_guides(tree, vp, app, state, [w, vp_h], tools_h == 0.0);
     if tools_h == 0.0 { build_scene_tools(tree, vp, app.world.resource::<ExtractedScene>(), state, w, runtime); }
     if !state.scene_is_2d { build_orientation_gizmo(tree, vp, state, w, if tools_h > 0.0 { 10.0 } else { 50.0 }); }

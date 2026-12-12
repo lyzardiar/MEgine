@@ -80,7 +80,7 @@ pub(crate) fn attach(tree: &mut UiTree, root: UiNodeId, app: &mut App, state: &E
         }
         _ => return,
     };
-    if !entries.is_empty() { menu_popover(tree, state, root, anchor, win, &entries); }
+    if !entries.is_empty() { menu_popover(tree, state, root, anchor, win, &entries, None); }
 }
 
 struct Difference {

@@ -86,6 +86,8 @@ pub fn shading_mode_entries(debug: DebugViewMode) -> Vec<MenuEntry> {
 pub fn build_hierarchy_context_menu(app: &App, state: &EditorState) -> Vec<MenuEntry> {
     let has_sel = state.selected.is_some();
     let has_clip = state.copied_entity.is_some();
+    let hidden = state.selected.is_some_and(|e| state.hidden_entities.contains(&e.to_bits()));
+    let locked = state.selected.is_some_and(|e| state.locked_entities.contains(&e.to_bits()));
     let has_parent = state.selected.is_some_and(|e| app.world.get::<ParentEntity>(e).is_some());
     let has_child = state.selected.is_some_and(|sel| {
         app.world
@@ -107,6 +109,8 @@ pub fn build_hierarchy_context_menu(app: &App, state: &EditorState) -> Vec<MenuE
         item_ex("HierDupBtn", Some(ic::COPY_PLUS), "Duplicate", "Ctrl+D", has_sel, false),
         item_ex("HierDelBtn", Some(ic::TRASH_2), "Delete", "Del", has_sel && !child_locked, false),
         MenuEntry::Separator,
+        item_ex("HierToggleVisibility", Some(ic::EYE), if hidden { "Show in Scene" } else { "Hide in Scene" }, "", has_sel, false),
+        item_ex("HierTogglePicking", Some(ic::LOCK), if locked { "Unlock Picking" } else { "Lock Picking" }, "", has_sel, false),
         item_ex("ToggleActiveBtn", Some(ic::EYE), "Toggle Active", "Alt+Shift+A", has_sel, false),
         item_ex("InspFocusBtn", Some(ic::CROSSHAIR), "Focus Selected", "F", has_sel, false),
         item_ex("HierCopyPathBtn", Some(ic::LINK), "Copy Hierarchy Path", "", has_sel, false),

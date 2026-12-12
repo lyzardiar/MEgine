@@ -3,6 +3,7 @@
 use super::*;
 use super::camera_follow_transaction::CameraFollowDryRun;
 use super::canvas_transaction::validate_physics_settings_2d;
+use super::sorting_group_transaction::SortingGroupDryRun;
 use super::lighting_transaction::LightingDryRun;
 use super::physics_3d_transaction::Physics3DDryRun;
 use super::sprite_shape_transaction::{Edit as SpriteShapeEdit, Preview as SpriteShapePreview};
@@ -30,6 +31,7 @@ impl TransactionLog {
         let mut staged_particles = HashMap::<Entity, Option<me_vfx::ParticleSystem2D>>::new();
         let mut preview = batch.ops.iter().any(|op| is_tile_patch(op) || matches!(op, SceneOp::SpawnTilemap { .. } | SceneOp::SetGridCellSize { .. } | SceneOp::SetGridLayout { .. }))
             .then(|| PatchPreview::forward(world, &batch.ops, false));
+        let mut sorting = SortingGroupDryRun::default();
         let mut lighting = LightingDryRun::default();
         let mut physics_3d = Physics3DDryRun::default();
         let mut composite_groups = HashMap::new();
@@ -250,6 +252,7 @@ impl TransactionLog {
                 }
                 SceneOp::Despawn { entity_bits } => {
                     despawns += prefab_transaction::despawn_count(world, *entity_bits, &unpacked);
+                    sorting.despawn(Entity::from_bits(*entity_bits));
                     lighting.despawn(Entity::from_bits(*entity_bits));
                     physics_3d.despawn(Entity::from_bits(*entity_bits));
                     if let Some(entity) = Entity::try_from_bits(*entity_bits) { despawned.insert(entity); }
@@ -299,7 +302,9 @@ impl TransactionLog {
                     let validate = entity_from_bits(*entity_bits).and_then(|entity| {
                         world.get_entity(entity).map_err(|_| TxError::UnknownEntity(*entity_bits))?;
                         let local = LocalTransform { translation: *translation, rotation: *rotation, scale: *scale, ..LocalTransform::IDENTITY };
-                        tilemap_transaction::validate_transform_edit(world, entity, local)
+                        tilemap_transaction::validate_transform_edit(world, entity, local)?;
+                        sorting.set_local(*entity_bits, local);
+                        Ok(())
                     });
                     if let Err(err) = validate { errors.push(err.to_string()); }
                 }
@@ -316,21 +321,26 @@ impl TransactionLog {
                     mutations += 1;
                     if let Err(err) = script_transaction::validate(world, *entity_bits, after) { errors.push(err.to_string()); }
                 }
-                SceneOp::SetParent {
-                    entity_bits,
-                    parent_bits,
-                } => {
+                SceneOp::SetParent { entity_bits, parent_bits } => {
                     mutations += 1;
-                    if world.get_entity(Entity::from_bits(*entity_bits)).is_err() {
-                        errors.push(format!("unknown entity {entity_bits}"));
-                    }
-                    if let Some(p) = *parent_bits {
-                        if p == *entity_bits {
-                            errors.push(format!("self-parent on entity {entity_bits}"));
-                        } else if world.get_entity(Entity::from_bits(p)).is_err() {
-                            errors.push(format!("unknown parent entity {p}"));
-                        }
-                    }
+                    if let Err(err) = sorting.parent(world, *entity_bits, *parent_bits, None) { errors.push(err.to_string()); }
+                }
+                SceneOp::ReparentEntity { entity_bits, new_parent_bits, new_local, .. } => {
+                    mutations += 1;
+                    if let Err(err) = sorting.parent(world, *entity_bits, *new_parent_bits, Some(*new_local)) { errors.push(err.to_string()); }
+                }
+                SceneOp::ReorderSibling { entity_bits, .. } => {
+                    mutations += 1;
+                    if let Err(err) = sorting.reorder(world, *entity_bits) { errors.push(err.to_string()); }
+                }
+                SceneOp::AddSortingGroup { entity_bits, group } | SceneOp::UpdateSortingGroup { entity_bits, group } => {
+                    mutations += 1;
+                    let adding = matches!(op, SceneOp::AddSortingGroup { .. });
+                    if let Err(err) = sorting.group(world, *entity_bits, Some(group), adding) { errors.push(err.to_string()); }
+                }
+                SceneOp::RemoveSortingGroup { entity_bits } => {
+                    mutations += 1;
+                    if let Err(err) = sorting.group(world, *entity_bits, None, false) { errors.push(err.to_string()); }
                 }
             }
         }

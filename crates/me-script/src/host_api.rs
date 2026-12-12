@@ -1,4 +1,4 @@
-use crate::{CanvasControlCommand, CanvasGroupState, CanvasGroupWrite, CanvasValueChange, ScriptImageFillPatch, ScriptImageFillState};
+use crate::{CanvasControlCommand, CanvasGroupState, CanvasGroupWrite, SortingGroupState, SortingGroupWrite, CanvasValueChange, ScriptImageFillPatch, ScriptImageFillState};
 use crate::runtime_api::{ScriptBodyMassProperties2D, ScriptBodyMotion2D, ScriptFixedJoint2D, ScriptHingeJoint2D, ScriptRuntimeCommand};
 
 use crate::{ScriptPhysicsEvent3D, ScriptPhysicsEventCursor3D, ScriptRayHit3D, ScriptRayQuery3D, ScriptFixedJoint3D, ScriptHingeJoint3D};
@@ -93,6 +93,11 @@ pub trait ScriptHostAdapter {
     fn get_drop_zone(&self, _world: &World, _entity: Entity) -> Option<crate::ScriptDropZoneState> { None }
     /// Applies a staged write after the event is accepted. Returns whether component state changed.
     fn apply_canvas_drag(&self, _world: &mut World, _entity: Entity, _write: crate::ScriptCanvasDragWrite) -> bool { false }
+    fn get_sorting_group(&self, _world: &World, _entity: Entity) -> Option<SortingGroupState> { None }
+
+    /// Edit an attached group. None means the target has no group at commit time.
+    fn apply_sorting_group(&self, _world: &mut World, _entity: Entity, _write: SortingGroupWrite) -> Option<bool> { None }
+
     fn get_canvas_group(&self, _world: &World, _entity: Entity) -> Option<CanvasGroupState> { None }
     fn get_image_fill(&self, _world: &World, _entity: Entity) -> Option<ScriptImageFillState> { None }
 

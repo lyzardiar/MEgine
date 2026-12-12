@@ -571,6 +571,8 @@ impl CommittedTransaction {
                 | SceneOp::RemoveCameraFollow2D { entity_bits } | SceneOp::SwitchCameraFollow2DToOrthographic { entity_bits } | SceneOp::RemoveCamera3D { entity_bits } | SceneOp::SetSpotLight { entity_bits, .. } | SceneOp::SetCameraActive { entity_bits, .. }
                 | SceneOp::AddLight2D { entity_bits, .. } | SceneOp::UpdateLight2D { entity_bits, .. }
                 | SceneOp::RemoveLight2D { entity_bits } | SceneOp::AddShadowCaster2D { entity_bits, .. } | SceneOp::UpdateShadowCaster2D { entity_bits, .. }
+                | SceneOp::AddSortingGroup { entity_bits, .. } | SceneOp::UpdateSortingGroup { entity_bits, .. }
+                | SceneOp::RemoveSortingGroup { entity_bits } | SceneOp::ReorderSibling { entity_bits, .. }
                 | SceneOp::RemoveShadowCaster2D { entity_bits } | SceneOp::SetSpriteLightMode { entity_bits, .. }
                 | SceneOp::SetAudioSource { entity_bits, .. } | SceneOp::SetAudioListener { entity_bits, .. } | SceneOp::SetAudioListenerState { entity_bits, .. }
                 | SceneOp::SetSharedSpriteSkeleton2D { entity_bits, .. }
@@ -589,7 +591,7 @@ impl CommittedTransaction {
                     super::script_transaction::rebind_scripts(before, entities);
                     super::script_transaction::rebind_scripts(after, entities);
                 }
-                SceneOp::SetParent { entity_bits, parent_bits } => {
+                SceneOp::SetParent { entity_bits, parent_bits } | SceneOp::ReparentEntity { entity_bits, new_parent_bits: parent_bits, .. } => {
                     rebind_bits(entity_bits);
                     if let Some(parent) = parent_bits { rebind_bits(parent); }
                 }
@@ -620,6 +622,7 @@ impl InverseOp {
             | Self::RestoreNavMeshSurface3D(entity, _) | Self::RestoreNavMeshLink3D(entity, _) | Self::RestoreNavAgent3D(entity, _)
             | Self::RestoreLineRenderer2D(entity, _)
             | Self::RestoreSpriteShape2D(entity, _)
+            | Self::RestoreSortingGroup(entity, _) | Self::RemoveSortingGroupWithTransforms(entity, ..)
             | Self::RestoreLightingComponent(entity, _) | Self::RestoreSpriteLightMode(entity, _)
             | Self::RestoreAudioSource(entity, _) | Self::RestoreAudioListener(entity, _)
             | Self::RestoreSharedSpriteSkeleton2D(entity, _)
@@ -653,6 +656,7 @@ impl InverseOp {
                 super::script_transaction::rebind_scripts(scripts, entities);
             }
             Self::DespawnCanvas(entities) => entities.iter_mut().for_each(rebind),
+            Self::RestoreHierarchyPlacement { entity, old_parent, peer_siblings, .. } => super::sorting_group_transaction::rebind_placement(entities, entity, old_parent, peer_siblings),
             Self::RestoreParent(entity, parent) => {
                 rebind(entity);
                 if let Some(parent) = parent { rebind(parent); }

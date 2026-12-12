@@ -50,7 +50,7 @@ impl CameraStackDryRun {
             SceneOp::SwitchCameraFollow2DToOrthographic { entity_bits } => {
                 self.projections.insert(entity_from_bits(*entity_bits)?, Some(CameraProjection::Orthographic));
             }
-            SceneOp::SetParent { entity_bits, parent_bits } => {
+            SceneOp::SetParent { entity_bits, parent_bits } | SceneOp::ReparentEntity { entity_bits, new_parent_bits: parent_bits, .. } => {
                 self.parents.insert(entity_from_bits(*entity_bits)?, parent_bits.map(entity_from_bits).transpose()?);
             }
             SceneOp::SetCameraStack2D { entity_bits, stack } => {

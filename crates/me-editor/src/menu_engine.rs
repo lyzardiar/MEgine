@@ -98,8 +98,11 @@ pub fn menu_popover(
     anchor: [f32; 4],
     win: [f32; 2],
     entries: &[MenuEntry],
+    search_focus: Option<&str>,
 ) {
     let (w, h) = measure_menu_box(entries);
+    let search = state.open_menu == crate::state::OpenMenu::AddComponent;
+    let h = if search { h + crate::component_search::HEIGHT } else { h };
     let ring = crate::inspector_particle_2d::ring_menu_open(state);
     let body = ring.then(|| crate::workspace::find_rect(tree, "InspectorBody")).flatten();
     let w = if state.open_menu == crate::state::OpenMenu::LocalePreview {
@@ -134,7 +137,7 @@ pub fn menu_popover(
             _ => "ActivePopoverMenu",
         }
     } else { "ActivePopoverMenu" };
-    let (menu, active_sub) = spawn_menu_card(tree, state, card, [x, y, w, h], entries, 0);
+    let (menu, active_sub) = spawn_menu_card(tree, state, card, [x, y, w, h], entries, 0, search.then_some(search_focus));
     tree.add_child(root, menu);
 
     if let Some((sub_y, children)) = active_sub {
@@ -146,13 +149,13 @@ pub fn menu_popover(
             (x - sw + 2.0).max(4.0)
         };
         let sy = sub_y.min((win[1] - sh - 6.0).max(4.0)).max(4.0);
-        let (sub_card, active_nested) = spawn_menu_card(tree, state, "ActiveSubPopoverMenu", [sx, sy, sw, sh], children, 1);
+        let (sub_card, active_nested) = spawn_menu_card(tree, state, "ActiveSubPopoverMenu", [sx, sy, sw, sh], children, 1, None);
         tree.add_child(root, sub_card);
         if let Some((nested_y, nested_entries)) = active_nested {
             let (nw, nh) = measure_menu_box(nested_entries);
             let nx = if sx + sw + nw <= win[0] - 4.0 { sx + sw - 2.0 } else { (sx - nw + 2.0).max(4.0) };
             let ny = nested_y.min((win[1] - nh - 6.0).max(4.0)).max(4.0);
-            let (nested_card, _) = spawn_menu_card(tree, state, "ActiveNestedPopoverMenu", [nx, ny, nw, nh], nested_entries, 2);
+            let (nested_card, _) = spawn_menu_card(tree, state, "ActiveNestedPopoverMenu", [nx, ny, nw, nh], nested_entries, 2, None);
             tree.add_child(root, nested_card);
         }
     }
@@ -165,6 +168,7 @@ fn spawn_menu_card<'a>(
     rect: [f32; 4],
     entries: &'a [MenuEntry],
     depth: usize,
+    search: Option<Option<&str>>,
 ) -> (UiNodeId, Option<(f32, &'a [MenuEntry])>) {
     let [x, y, w, h] = rect;
     let ring_scroll = (depth == 0 && crate::inspector_particle_2d::ring_menu_open(state)).then(|| {
@@ -193,6 +197,7 @@ fn spawn_menu_card<'a>(
     );
 
     let mut cur_y = y + 4.0;
+    if search.is_some() { crate::component_search::input(tree, state, menu); cur_y += crate::component_search::HEIGHT; }
     let mut open_sub: Option<(f32, &'a [MenuEntry])> = None;
 
     for (i, e) in entries.iter().enumerate() {
@@ -211,7 +216,7 @@ fn spawn_menu_card<'a>(
             }
             MenuEntry::Item { id, icon: ic_opt, label, shortcut, enabled, checked } => {
                 let hov = *enabled && state.hovered == *id;
-                let key_focus = *enabled && (crate::inspector_2d::adaptive::popup_focused(state, id) || crate::tile_palette::picker_focused(state, id) || crate::inspector_anim2d::blend::picker_focused(state, id) || crate::inspector_panel::trail::popup_focused(state, id) || crate::inspector_image_fill::gradient::popup_focused(state, id) || crate::inspector_particle_2d::ring_menu_focused(state, id));
+                let key_focus = *enabled && (search.flatten() == Some(id.as_str()) || crate::inspector_2d::adaptive::popup_focused(state, id) || crate::tile_palette::picker_focused(state, id) || crate::inspector_anim2d::blend::picker_focused(state, id) || crate::inspector_panel::trail::popup_focused(state, id) || crate::inspector_image_fill::gradient::popup_focused(state, id) || crate::inspector_particle_2d::ring_menu_focused(state, id));
                 let fg = if !enabled { pk::DIM } else if hov { pk::WHITE } else { pk::HI };
                 let node_id = if *enabled || id == "AddComp_SpriteIk2D" { id.clone() } else { format!("{card_id}_Disabled_{i}") };
                 let r = tree.spawn(

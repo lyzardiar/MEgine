@@ -3,10 +3,12 @@
 use crate::{lighting_2d_actions as actions, lighting_2d_gizmos as gizmos};
 use crate::state::{EditorState, FocusPanel, OpenMenu};
 use me_app::App;
+use crate::inspector_sorting_group::actions as sorting_group;
 use winit::event::{ElementState, MouseButton};
 
 pub(crate) fn motion(state: &mut EditorState, app: &mut App, cursor: [f32; 2]) -> bool {
     state.lighting_gizmo_cursor = cursor;
+    if sorting_group::motion(state, app, cursor[0]) { return true; }
     if gizmos::dragging(state) { gizmos::motion(state, app, cursor); return true; }
     if let Some(mut drag) = state.lighting_number.take() {
         drag.motion(state, app, cursor[0]);
@@ -17,16 +19,19 @@ pub(crate) fn motion(state: &mut EditorState, app: &mut App, cursor: [f32; 2]) -
 }
 
 pub(crate) fn finish(state: &mut EditorState, app: &mut App, commit: bool) -> bool {
+    let sorting = sorting_group::finish(state, app, commit);
     let gizmo = gizmos::finish(state, app, commit);
     let slider = actions::finish_slider(state, app, commit);
     let tile = crate::sprite_importer::tile_normal::finish(state, commit);
     let number = state.lighting_number.take().is_some_and(|drag| drag.finish(state, app, commit));
     if gizmo || slider || number { app.tick_edit_only(); }
-    gizmo || slider || number || tile
+    sorting || gizmo || slider || number || tile
 }
 
 pub(crate) fn button(state: &mut EditorState, app: &mut App, button: MouseButton, event: ElementState) -> bool {
-    let dragging = gizmos::dragging(state) || state.lighting_number.is_some() || state.lighting_slider.is_some();
+    if event.is_pressed() && state.hovered == "OpenAddCompBtn" { state.component_search = Default::default(); }
+    if event.is_pressed() && sorting_group::dragging(state) { sorting_group::cancel(state, app); }
+    let dragging = sorting_group::dragging(state) || gizmos::dragging(state) || state.lighting_number.is_some() || state.lighting_slider.is_some();
     if dragging && button == MouseButton::Left && event == ElementState::Released {
         finish(state, app, true);
     }
@@ -41,12 +46,14 @@ pub(crate) fn begin_color(state: &mut EditorState, app: &App) {
 }
 
 pub(crate) fn keep_menu(state: &EditorState, id: &str) -> bool {
-    id == "Create_ShadowCaster2D" && state.open_menu == OpenMenu::HierContext ||
+    (id == crate::component_search::INPUT && state.open_menu == OpenMenu::AddComponent) || sorting_group::keep_menu(state, id) ||
+        id == "Create_ShadowCaster2D" && state.open_menu == OpenMenu::HierContext ||
         state.open_menu == OpenMenu::CanvasPicker && (id.starts_with("Chk_Light2dLayer_") || id.starts_with("Chk_Shadow2dLayer_"))
 }
 
 pub(crate) fn after_command(state: &mut EditorState, app: &App, id: &str, x: f32) {
     if id == "Create_ShadowCaster2D" { state.close_menus(); }
+    if id == "SortingGroupOrderScrub" { sorting_group::start(state, app, x); }
     if let Some(field) = actions::input_id(id) { state.lighting_number = actions::begin_number_drag(state, app, field, x); }
 }
 

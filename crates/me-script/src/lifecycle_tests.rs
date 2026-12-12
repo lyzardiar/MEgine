@@ -24,6 +24,9 @@ mod canvas_control_tests;
 #[path = "typescript_tests.rs"]
 mod typescript_tests;
 
+#[path = "sorting_group_tests.rs"]
+mod sorting_group_tests;
+
 #[path = "canvas_group_tests.rs"]
 mod canvas_group_tests;
 #[path = "drag_drop_tests.rs"]

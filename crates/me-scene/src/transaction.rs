@@ -43,6 +43,11 @@ pub use prefab_transaction::{preview_live_prefab_field, read_live_prefab_field, 
 pub use prefab_transaction::apply::{PrefabApplyCommit, PrefabApplyError, PrefabApplyImpact, PrefabApplyItem, PrefabApplyPreview, PrefabApplyScope, commit_prefab_apply, commit_prefab_apply_with_refresh, preview_prefab_apply, preview_prefab_variant_revert, recover_prefab_source_edit};
 #[path = "removed_entity.rs"]
 mod removed_entity;
+#[path = "sorting_group_transaction.rs"]
+mod sorting_group_transaction;
+#[cfg(test)]
+#[path = "sorting_group_transaction_tests.rs"]
+mod sorting_group_transaction_tests;
 #[path = "scene_copy.rs"]
 mod scene_copy;
 #[path = "tilemap_transaction.rs"]
@@ -73,6 +78,7 @@ mod camera_follow_transaction_tests;
 pub use camera_follow_transaction::is_camera_follow_target_allowed;
 pub use camera_stack_transaction::camera_stack_overlay_binding;
 pub use canvas_transaction::{CanvasComponentEdit, CanvasEntityTarget, CanvasSpawn, CanvasSpawnParent};
+pub use sorting_group_transaction::{reparent_local_preserving_world, validate_reparent};
 pub use scene_copy::{SceneSubtree, capture_scene_subtree};
 pub(crate) use scene_copy::prefab_subtree_order;
 pub use tilemap_transaction::{TileCellsChanged, TilemapStyle, tilemap_target_geometry, validate_tilemap_grid};
@@ -89,10 +95,10 @@ use tilemap_transaction::{PatchEffects, PatchPreview, entity_from_bits, get_grid
 use dry_run::preflight_mixed_patches;
 use bevy_ecs::prelude::*;
 use me_base::{Quat, Vec3};
-use me_ecs::{LocalTransform, ParentEntity, WorldTransform};
+use me_ecs::{LocalTransform, ParentEntity, SiblingIndex, WorldTransform};
 use me_ecs::tilemap::{Grid2D, GridLayout2D, TileCellEdit, Tilemap, TilemapError};
 use me_physics::{Collider3D, CompositeCollider2D, PhysicsSettings2D, PhysicsSettings3D, RigidBody3D};
-use me_render::{Camera3D, CameraFollow2D, CameraStack2D, Light2D, LightMode2D, MeshRenderer, PointLight, ShadowCaster2D};
+use me_render::{Camera3D, CameraFollow2D, CameraStack2D, Light2D, LightMode2D, MeshRenderer, PointLight, ShadowCaster2D, SortingGroup};
 use me_script::model::ScriptComponents;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -191,6 +197,12 @@ pub enum TxError {
     MissingLightingComponent { entity_bits: u64, component: &'static str },
     #[error("entity {entity_bits} already has {component}")]
     DuplicateLightingComponent { entity_bits: u64, component: &'static str },
+    #[error("entity {entity_bits} already has Sorting Group")]
+    DuplicateSortingGroup { entity_bits: u64 },
+    #[error("entity {entity_bits} has no Sorting Group")]
+    MissingSortingGroup { entity_bits: u64 },
+    #[error("entity {entity_bits} Sorting Group layer must have 1 to 64 UTF-8 bytes and contain non-whitespace")]
+    InvalidSortingGroupLayer { entity_bits: u64 },
     #[error("entity {0} requires a Camera component")]
     CameraFollowRequiresCamera(u64),
     #[error("entity {0} already has Camera Follow 2D")]
@@ -328,6 +340,12 @@ pub enum SceneOp {
     UpdateShadowCaster2D { entity_bits: u64, caster: ShadowCaster2D },
     RemoveShadowCaster2D { entity_bits: u64 },
     SetSpriteLightMode { entity_bits: u64, light_mode: LightMode2D },
+    AddSortingGroup { entity_bits: u64, group: SortingGroup },
+    UpdateSortingGroup { entity_bits: u64, group: SortingGroup },
+    RemoveSortingGroup { entity_bits: u64 },
+    #[serde(skip)]
+    ReparentEntity { entity_bits: u64, new_parent_bits: Option<u64>, new_sibling_index: u32, new_local: LocalTransform },
+    ReorderSibling { entity_bits: u64, new_sibling_index: u32 },
     /// Author binding only. Renderer repairs can share the same batch via CanvasComponentEdit::Sprite.
     SetSharedSpriteSkeleton2D { entity_bits: u64, value: Option<me_render::sprite_skin::SharedSpriteSkeleton2D> },
     SetSpriteIk2D { entity_bits: u64, value: Option<crate::SerializedSpriteIk2D> },
@@ -422,6 +440,12 @@ enum InverseOp {
     RestoreName(Entity, String),
     RestoreTransform(Entity, LocalTransform),
     RestoreParent(Entity, Option<Entity>),
+    RestoreSortingGroup(Entity, Option<SortingGroup>),
+    RemoveSortingGroupWithTransforms(Entity, bool, Option<WorldTransform>),
+    RestoreHierarchyPlacement {
+        entity: Entity, old_parent: Option<Entity>, old_local: Option<LocalTransform>, peer_siblings: Vec<(Entity, Option<SiblingIndex>)>,
+        parent_changed: bool, local_changed: bool,
+    },
     RestoreMesh(Entity, Option<MeshRenderer>),
     RestoreSkinBinding(Entity, Box<me_render::SkinnedMesh3D>),
     RestoreAnimatorMotion3D(Entity, String, String),
@@ -504,6 +528,7 @@ impl TransactionLog {
         camera_follow_transaction::preflight(world, &batch.ops)?;
         let mut inverse_ops = Vec::with_capacity(batch.ops.len());
         let mut spawned_entities = Vec::new();
+        let hierarchy_changed = sorting_group_transaction::changes_hierarchy(&batch.ops);
         let mut effects = PatchEffects::new(batch.ops.len(), false);
 
         let mut prefab_replay = Vec::with_capacity(batch.ops.len());
@@ -526,7 +551,7 @@ impl TransactionLog {
         if let Err(err) = result {
             let remapped = reverse_ops(world, inverse_ops, None);
             effects.rollback(world, &remapped);
-            crate::hierarchy::refresh_group_order(world);
+            crate::hierarchy::refresh_group_order(world, hierarchy_changed);
             self.rebind_history(&remapped, &restored_stable_ids(world, &remapped));
             return Err(err);
         }
@@ -557,7 +582,7 @@ impl TransactionLog {
             prefab_source_edit: None,
         });
         effects.publish(world);
-        crate::hierarchy::refresh_group_order(world);
+        crate::hierarchy::refresh_group_order(world, hierarchy_changed);
         Ok((id, spawned_entities))
     }
 
@@ -595,7 +620,7 @@ impl TransactionLog {
         if let Some(edit) = &tx.prefab_source_edit {
             if self.pending_prefab_source_edits.iter().any(|pending| pending.conflicts_with(edit)) { return Err(PrefabApplyError::PendingRefresh.into()); }
             edit.replay(world, false)?;
-            crate::hierarchy::refresh_group_order(world);
+            crate::hierarchy::refresh_group_order(world, false);
             let label = tx.label.clone();
             self.redo_stack.push(self.undo_stack.pop().expect("checked transaction"));
             return Ok((label, Vec::new()));
@@ -612,9 +637,10 @@ impl TransactionLog {
         let stable_ids = restored_stable_ids(world, &remapped);
         self.rebind_history(&remapped, &stable_ids);
         tx.rebind(&remapped, &stable_ids);
+        let hierarchy_changed = sorting_group_transaction::changes_hierarchy(&tx.forward_ops);
         self.redo_stack.push(tx);
         effects.publish(world);
-        crate::hierarchy::refresh_group_order(world);
+        crate::hierarchy::refresh_group_order(world, hierarchy_changed);
         let mut restored: Vec<_> = remapped.into_iter().collect();
         restored.sort_unstable_by_key(|(old, _)| *old);
         Ok((label, restored.into_iter().map(|(_, entity)| entity).collect()))
@@ -625,7 +651,7 @@ impl TransactionLog {
         if let Some(edit) = &tx.prefab_source_edit {
             if self.pending_prefab_source_edits.iter().any(|pending| pending.conflicts_with(edit)) { return Err(PrefabApplyError::PendingRefresh.into()); }
             edit.replay(world, true)?;
-            crate::hierarchy::refresh_group_order(world);
+            crate::hierarchy::refresh_group_order(world, false);
             let label = tx.label.clone();
             self.undo_stack.push(self.redo_stack.pop().expect("checked transaction"));
             return Ok(label);
@@ -643,6 +669,7 @@ impl TransactionLog {
         };
         let mut spawned = Vec::new();
         let mut inverse_ops = Vec::with_capacity(batch.ops.len());
+        let hierarchy_changed = sorting_group_transaction::changes_hierarchy(&batch.ops);
         let mut effects = PatchEffects::new(batch.ops.len(), true);
         for (op, replay) in batch.ops.iter().zip(&tx.prefab_replay) {
             match prefab_transaction::replay(world, op, replay.as_ref(), &mut spawned, &mut effects, &mut inverse_ops, &tx.spawned_record_ids) {
@@ -651,7 +678,7 @@ impl TransactionLog {
                     self.redo_stack.push(CommittedTransaction { label: batch.label, forward_ops: batch.ops, ..tx });
                     let remapped = reverse_ops(world, inverse_ops, None);
                     effects.rollback(world, &remapped);
-                    crate::hierarchy::refresh_group_order(world);
+                    crate::hierarchy::refresh_group_order(world, hierarchy_changed);
                     self.rebind_history(&remapped, &restored_stable_ids(world, &remapped));
                     return Err(err);
                 }
@@ -687,7 +714,7 @@ impl TransactionLog {
             prefab_source_edit: None,
         });
         effects.publish(world);
-        crate::hierarchy::refresh_group_order(world);
+        crate::hierarchy::refresh_group_order(world, hierarchy_changed);
         Ok(label)
     }
 }
@@ -908,42 +935,8 @@ fn apply_single_op(
             em.insert(local);
             Ok(InverseOp::RestoreTransform(e, prev))
         }
-        SceneOp::SetParent {
-            entity_bits,
-            parent_bits,
-        } => {
-            let e = Entity::from_bits(*entity_bits);
-            if world.get_entity(e).is_err() {
-                return Err(TxError::UnknownEntity(*entity_bits));
-            }
-            let new_parent = match *parent_bits {
-                Some(p) if p == *entity_bits => return Err(TxError::InvalidParent(*entity_bits)),
-                Some(p) => {
-                    let pe = Entity::from_bits(p);
-                    if world.get_entity(pe).is_err() {
-                        return Err(TxError::UnknownEntity(p));
-                    }
-                    // Reject ancestor -> descendant parenting cycles
-                    let mut walk = Some(pe);
-                    while let Some(cur) = walk {
-                        if cur == e {
-                            return Err(TxError::InvalidParent(*entity_bits));
-                        }
-                        walk = world.get::<ParentEntity>(cur).map(|par| par.0);
-                    }
-                    Some(pe)
-                }
-                None => None,
-            };
-            let prev = world.get::<ParentEntity>(e).map(|p| p.0);
-            if let Some(pe) = new_parent {
-                world.entity_mut(e).insert(ParentEntity(pe));
-            } else {
-                world.entity_mut(e).remove::<ParentEntity>();
-            }
-            if prev != new_parent { effects.track_particle_hierarchy(world, e); }
-            Ok(InverseOp::RestoreParent(e, prev))
-        }
+        SceneOp::AddSortingGroup { .. } | SceneOp::UpdateSortingGroup { .. } | SceneOp::RemoveSortingGroup { .. }
+        | SceneOp::ReparentEntity { .. } | SceneOp::ReorderSibling { .. } | SceneOp::SetParent { .. } => sorting_group_transaction::apply(world, op, effects),
         SceneOp::SetMeshColor {
             entity_bits,
             base_color,

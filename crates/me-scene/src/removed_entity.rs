@@ -12,7 +12,7 @@ use crate::record_keys::{SceneRecordId, assign_document_ids};
 use bevy_ecs::prelude::*;
 use me_ecs::ParentEntity;
 use me_ecs::tilemap::Tilemap;
-use me_ecs::LocalTransform;
+use me_ecs::{LocalTransform, WorldTransform};
 use me_script::model::ScriptComponents;
 use std::collections::HashMap;
 use crate::{CanvasTriggerKind, UiEventTrigger};
@@ -26,6 +26,8 @@ pub(super) struct RemovedEntity {
     joints: JointComponents,
     joints_3d: JointComponents3D,
     light_mode: Option<me_render::LightMode2D>,
+    local: Option<LocalTransform>,
+    has_world_transform: bool,
     ordinal: Option<usize>,
     canvas: Option<UiCanvas>,
     navigation: Option<UiNavigation>,
@@ -62,7 +64,9 @@ pub(super) struct RemovedEntity {
 impl RemovedEntity {
     pub(super) fn remove(world: &mut World, entity: Entity) -> Result<Self, TxError> {
         super::reject_transient(world, entity)?;
-        if world.get::<LocalTransform>(entity).is_none() { return Err(TxError::UnknownEntity(entity.to_bits())); }
+        let local = world.get::<LocalTransform>(entity).copied();
+        if local.is_none() && world.get::<Tilemap>(entity).is_none() { return Err(TxError::UnknownEntity(entity.to_bits())); }
+        let has_world_transform = world.get::<WorldTransform>(entity).is_some();
         camera_follow::prepare_removal(world, entity);
         sprite_ik_transaction::prepare_removal(world, entity);
         camera_stack::prepare_removal(world, entity);
@@ -74,7 +78,7 @@ impl RemovedEntity {
         let tilemap = world.entity_mut(entity).take::<Tilemap>();
         let light_mode = world.get::<me_render::LightMode2D>(entity).copied();
         // SpriteShape2D is stored in the record and restored by spawn_record.
-        let record = capture_entity_record(world, entity).expect("entity with LocalTransform");
+        let record = capture_entity_record(world, entity).expect("live scene entity");
         let prefab = world.get::<crate::PrefabInstanceNode>(entity).cloned();
         let ordinal = world.get::<SiblingOrdinal>(entity).map(|order| order.0);
         let mut canvases = world.query_filtered::<(Entity, &mut UiCanvas), Without<crate::TransientSceneEntity>>();
@@ -156,14 +160,14 @@ impl RemovedEntity {
         let composite_members = DetachedMembers::detach(world, entity);
         world.despawn(entity);
         if sync { joint_bindings::sync_runtime_3d(world); }
-        Ok(Self { entity, record, prefab, tilemap, joints, joints_3d, light_mode, ordinal, canvas, navigation, referencing_canvases, camera_follows, sprite_ik, ik_target, camera_stacks, virtual_camera_rig, lod_group, composite_member, composite_members, animation, skin_controller, animation_slots, record_id: authored_id, scroll, virtual_list, slider, scrollbar, toggle, drag_source, drop_zone, event_trigger, referencing_triggers, dropdown, input, referencing_controls, scripts, script_references, children })
+        Ok(Self { entity, record, prefab, tilemap, joints, joints_3d, light_mode, ordinal, local, has_world_transform, canvas, navigation, referencing_canvases, camera_follows, sprite_ik, ik_target, camera_stacks, virtual_camera_rig, lod_group, composite_member, composite_members, animation, skin_controller, animation_slots, record_id: authored_id, scroll, virtual_list, slider, scrollbar, toggle, drag_source, drop_zone, event_trigger, referencing_triggers, dropdown, input, referencing_controls, scripts, script_references, children })
     }
 
     pub(super) fn tile_state(&self) -> (Entity, TileNode, Option<&Tilemap>, &[Entity]) {
         let record = &self.record;
         let node = TileNode {
             parent: record.parent_id.and_then(Entity::try_from_bits),
-            local: Some(LocalTransform { translation: record.translation, rotation: record.rotation, scale: record.scale, ..LocalTransform::IDENTITY }),
+            local: self.local,
             active: record.active, grid: record.grid_2d.map(Into::into), enabled: self.tilemap.as_ref().map(|map| map.enabled),
         };
         (self.entity, node, self.tilemap.as_ref(), &self.children)
@@ -171,6 +175,9 @@ impl RemovedEntity {
 
     pub(super) fn restore(mut self, world: &mut World) -> (Entity, Entity) {
         let restored = spawn_record(world, &self.record, self.record.sibling_index, self.ordinal, None, self.tilemap);
+        if let Some(local) = self.local { world.entity_mut(restored).insert(local); }
+        else { world.entity_mut(restored).remove::<LocalTransform>(); }
+        if !self.has_world_transform { world.entity_mut(restored).remove::<WorldTransform>(); }
         if let Some(controller) = self.skin_controller { world.entity_mut(restored).insert(*controller); }
         if let Some(mode) = self.light_mode { world.entity_mut(restored).insert(mode); }
         if let Some(id) = self.record_id { world.entity_mut(restored).insert(id); }

@@ -270,6 +270,8 @@ pub fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState, w: f32
         }
     }
 
+    crate::inspector_sorting_group::build(tree, app, state, content, e, w);
+
     // 3-Part Unity Mesh Filter + Mesh Renderer + Material foldouts
     if let Some(ref mr) = mesh_comp {
         build_unity_mesh_sections(tree, app, state, content, e, mr);

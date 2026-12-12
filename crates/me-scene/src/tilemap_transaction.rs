@@ -130,6 +130,23 @@ pub(super) fn validate_transform_edit(world: &World, entity: Entity, local: Loca
     Ok(())
 }
 
+pub(super) fn validate_placement(entity: Entity, parent: Option<Entity>, local: LocalTransform, lookup: impl Fn(Entity) -> Option<TileNode>) -> Result<(), TxError> {
+    let Some(node) = lookup(entity) else { return Err(TxError::UnknownEntity(entity.to_bits())); };
+    if node.enabled.is_some() {
+        validate_layer_transform(entity, local)?;
+        let parent = parent.ok_or_else(|| invalid(entity, "Tilemap must be a direct child of a Grid2D"))?;
+        validate_grid(parent, false, &lookup)?;
+    }
+    if node.grid.is_some() {
+        validate_grid(entity, false, |id| {
+            let mut node = lookup(id)?;
+            if id == entity { node.local = Some(local); node.parent = parent; }
+            Some(node)
+        })?;
+    }
+    Ok(())
+}
+
 pub(super) fn validate_patch_refs(entity: Entity, edits: &[TileCellEdit]) -> Result<(), TxError> {
     for edit in edits {
         for tile in edit.before.iter().chain(&edit.after) {
@@ -250,6 +267,10 @@ impl<'a> PatchPreview<'a> {
                 InverseOp::RestoreTilemapStyle(entity, style) => preview.edit_node(*entity, |node| node.enabled = Some(style.enabled)),
                 InverseOp::RestoreTransform(entity, local) => preview.edit_node(*entity, |node| node.local = Some(*local)),
                 InverseOp::RestoreParent(entity, parent) => preview.edit_node(*entity, |node| node.parent = *parent),
+                InverseOp::RestoreHierarchyPlacement { entity, old_parent, old_local, parent_changed, local_changed, .. } => preview.edit_node(*entity, |node| {
+                    if *parent_changed { node.parent = *old_parent; }
+                    if *local_changed { node.local = *old_local; }
+                }),
                 InverseOp::RespawnRemoved(removed) => {
                     let (entity, node, map, children) = removed.tile_state();
                     preview.nodes.insert(entity, Some(node));
@@ -276,6 +297,12 @@ impl<'a> PatchPreview<'a> {
             SceneOp::SetTransform { entity_bits, translation, rotation, scale } => {
                 let local = LocalTransform { translation: *translation, rotation: *rotation, scale: *scale, ..LocalTransform::IDENTITY };
                 self.edit_node(entity_from_bits(*entity_bits)?, |node| node.local = Some(local));
+            }
+            SceneOp::ReparentEntity { entity_bits, new_parent_bits, new_local, .. } => {
+                self.edit_node(entity_from_bits(*entity_bits)?, |node| {
+                    node.parent = new_parent_bits.and_then(Entity::try_from_bits);
+                    if node.local.is_some() { node.local = Some(*new_local); }
+                });
             }
             SceneOp::SetParent { entity_bits, parent_bits } => {
                 self.edit_node(entity_from_bits(*entity_bits)?, |node| node.parent = parent_bits.and_then(Entity::try_from_bits));

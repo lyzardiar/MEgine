@@ -28,7 +28,7 @@ pub(crate) mod inspector_ui_mask_actions;
 #[path = "inspector_ui_mask_diag.rs"]
 pub(crate) mod inspector_ui_mask_diag;
 
-pub(crate) const FOLDS: [&str; 14] = ["Fold_Rect", "Fold_Sprite", "Fold_Canvas", "Fold_CanvasScaler", "Fold_UiImage", "Fold_UiText", "Fold_UiButton", "Fold_PixelPerfect2D", crate::canvas_nav_actions::FOLD, crate::inspector_canvas_group_actions::FOLD, inspector_ui_mask_actions::FOLD, crate::inspector_sprite_mask::FOLD, crate::inspector_raw_image::FOLD, inspector_sprite_shape_2d::FOLD];
+pub(crate) const FOLDS: [&str; 15] = ["Fold_Rect", "Fold_Sprite", "Fold_Canvas", "Fold_CanvasScaler", "Fold_UiImage", "Fold_UiText", "Fold_UiButton", "Fold_PixelPerfect2D", crate::canvas_nav_actions::FOLD, crate::inspector_canvas_group_actions::FOLD, inspector_ui_mask_actions::FOLD, crate::inspector_sprite_mask::FOLD, crate::inspector_raw_image::FOLD, inspector_sprite_shape_2d::FOLD, crate::inspector_sorting_group::FOLD];
 
 pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNodeId, entity: Entity) {
     let world = &app.world;
@@ -72,9 +72,11 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
         swatch(tree, state, body, "OpenColor_Sprite", "Color", sprite.color);
         checkbox_row(tree, body, "SpriteFlipXToggle", "Flip X", sprite.flip_x);
         checkbox_row(tree, body, "SpriteFlipYToggle", "Flip Y", sprite.flip_y);
-        picker(tree, state, body, "SortingLayerPickBtn", "Sorting Layer", &sprite.sorting_layer);
+        let width = crate::insp_widgets::inspector_available_width(tree, body);
+        let (layer, order) = crate::inspector_sorting_group::renderer_scope(tree, state, body, world, entity, (&sprite.sorting_layer, sprite.order_in_layer), width);
+        picker(tree, state, body, "SortingLayerPickBtn", layer, &sprite.sorting_layer);
         let order_controls = 64.0 + kit::text_btn_width("−", false, false).max(20.0) + kit::text_btn_width("+", false, false).max(20.0) + 16.0;
-        let (_, row) = crate::insp_widgets::property_rows(tree, body, "OrderInLayerRow", "Order in Layer", order_controls, 5.0);
+        let (_, row) = crate::insp_widgets::property_rows(tree, body, "OrderInLayerRow", order, order_controls, 5.0);
         field_in_row(tree, state, row, "OrderInLayer", &sprite.order_in_layer.to_string(), 24.0);
         action(tree, state, row, "OrderDecBtn", "−");
         action(tree, state, row, "OrderIncBtn", "+");
@@ -82,7 +84,7 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
             crate::insp_widgets::property_message(tree, body, "OrderInLayerError", "Order in Layer: enter an integer from -2147483648 to 2147483647.", pk::ERR);
         }
         crate::inspector_sprite_mask::interaction(tree, state, body, entity, sprite.mask_interaction);
-        crate::inspector_lighting_2d::renderer_mode(tree, app, state, body, sprite);
+        crate::inspector_lighting_2d::renderer_mode(tree, app, state, body, entity, sprite);
         if let GamePixelStatus::Active(_) = live_game_pixel_status(world)
             && let Some(settings) = world.resource::<me_render::ExtractedScene>().camera.pixel_perfect_2d
             && let Some(model) = world.get::<me_ecs::WorldTransform>(entity).map(me_ecs::WorldTransform::to_mat4)

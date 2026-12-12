@@ -1,4 +1,4 @@
-use super::{App, EditorInputController, EditorState, ElementState, MouseButton, SceneRenderer, UiTree};
+use super::{ActiveDrag, App, EditorInputController, EditorState, ElementState, MouseButton, SceneRenderer, UiTree};
 use crate::state::WindowAction;
 
 pub(super) fn title_action(state: &mut EditorState, name: &str, double: bool) -> bool {
@@ -158,6 +158,7 @@ impl EditorInputController {
         crate::physics_2d::joints_gizmo::finish(state, app, false);
         self.cancel_bone_drag(state);
         if crate::timeline_2d_actions::events::cancel_drag(state) { self.active_drag = None; }
+        if state.numeric_field.as_deref() == Some("SortingGroupOrder") { crate::keyboard::finish_text_focus(state, app); }
         self.cancel_canvas_field_drag(state, app);
         self.cancel_ui_rect_drag(app);
         crate::inspector_sprite_mask::cancel_authoring(state);
@@ -176,6 +177,10 @@ impl EditorInputController {
         self.tile_brush_pointer_left(state);
         self.cancel_sprite_asset_drag(state);
         self.cancel_sprite_preview_drag(state);
+        if matches!(self.active_drag, Some(ActiveDrag::HierReparent { .. })) {
+            self.active_drag = None;
+            crate::hierarchy_reparent::clear(state);
+        }
         self.space_held = false;
         state.canvas_nav.pick = None;
         state.canvas_nav.alt = false;
@@ -211,6 +216,8 @@ impl EditorInputController {
         state.hovered.clear();
         state.canvas_nav.cursor = None;
         state.canvas_nav.drop_slot = None;
+        state.hier_drag_cursor = [f32::NEG_INFINITY; 2];
+        state.hier_drop_invalid = false;
         state.hovered_gizmo_axis = None;
         state.game_pointer_left(app);
     }

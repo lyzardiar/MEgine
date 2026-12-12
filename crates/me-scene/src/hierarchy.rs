@@ -21,33 +21,34 @@ pub(crate) fn sync_hierarchy_order(
     mut removed_parents: RemovedComponents<ParentEntity>,
     mut removed_siblings: RemovedComponents<SiblingIndex>,
     mut removed_ordinals: RemovedComponents<SiblingOrdinal>,
+    mut removed_groups: RemovedComponents<SortingGroup>,
+    stale: Query<Entity, (With<HierarchyOrder>, Without<LocalTransform>, Without<Tilemap>)>,
     mut removed_tilemaps: RemovedComponents<Tilemap>,
 ) {
     let removed = removed_transforms.read().count() + removed_parents.read().count()
-        + removed_siblings.read().count() + removed_ordinals.read().count() + removed_tilemaps.read().count();
+        + removed_siblings.read().count() + removed_ordinals.read().count() + removed_tilemaps.read().count() + removed_groups.read().count();
     if removed == 0 && changed.is_empty() { return; }
+    for entity in &stale { commands.entity(entity).remove::<HierarchyOrder>(); }
     for (entity, order) in changed_orders(nodes.iter().map(hierarchy_node)) {
-        commands.entity(entity).insert(order);
+        if let Some(order) = order { commands.entity(entity).insert(order); } else { commands.entity(entity).remove::<HierarchyOrder>(); }
     }
 }
 
-pub(crate) fn refresh_group_order(world: &mut World) {
-    if world.query_filtered::<Entity, With<SortingGroup>>().iter(world).next().is_none() { return; }
+pub(crate) fn refresh_group_order(world: &mut World, force: bool) {
+    if !force && world.query_filtered::<Entity, With<SortingGroup>>().iter(world).next().is_none() { return; }
     update_hierarchy_order(world);
-    if let Some(mut buckets) = world.get_resource_mut::<me_ecs::HierarchyBuckets>() {
-        buckets.mark_topology_dirty();
-        world.run_system_once(me_ecs::propagate_transforms_system).expect("sorting group transaction transform propagation");
-    }
+    world.get_resource_or_init::<me_ecs::HierarchyBuckets>().mark_topology_dirty();
+    world.run_system_once(me_ecs::propagate_transforms_system).expect("sorting group transaction transform propagation");
 }
 
 pub(crate) fn update_hierarchy_order(world: &mut World) {
     let updates = changed_orders(world.query_filtered::<HierarchyNodes, HierarchyFilter>().iter(world).map(hierarchy_node));
     for (entity, order) in updates {
-        world.entity_mut(entity).insert(order);
+        if let Some(order) = order { world.entity_mut(entity).insert(order); } else { world.entity_mut(entity).remove::<HierarchyOrder>(); }
     }
 }
 
-pub(crate) fn scene_preorder(world: &mut World) -> Vec<Entity> {
+pub fn scene_preorder(world: &mut World) -> Vec<Entity> {
     preorder(world.query_filtered::<HierarchyNodes, HierarchyFilter>().iter(world).map(hierarchy_node), false).into_iter().map(|(entity, _, _, _)| entity).collect()
 }
 
@@ -55,15 +56,18 @@ fn hierarchy_node((entity, parent, sibling, ordinal, order, sprite, mask, partic
     (entity, parent, sibling, ordinal, order, sprite || mask || particle || body || collider || collider_2d || tilemap_collider || listener || camera_stack || group || tilemap || trail || particle_3d || line)
 }
 
-fn changed_orders<'a>(nodes: impl Iterator<Item = HierarchyNode<'a>>) -> Vec<(Entity, HierarchyOrder)> {
-    preorder(nodes, true).into_iter().filter_map(|(entity, order, previous, needs_order)| (needs_order && previous != Some(order)).then_some((entity, order))).collect()
+fn changed_orders<'a>(nodes: impl Iterator<Item = HierarchyNode<'a>>) -> Vec<(Entity, Option<HierarchyOrder>)> {
+    preorder(nodes, true).into_iter().filter_map(|(entity, order, previous, needs_order)| {
+        let next = needs_order.then_some(order);
+        (previous != next).then_some((entity, next))
+    }).collect()
 }
 
 fn preorder<'a>(nodes: impl Iterator<Item = HierarchyNode<'a>>, ordered_only: bool) -> Vec<(Entity, HierarchyOrder, Option<HierarchyOrder>, bool)> {
     let mut nodes: Vec<_> = nodes.map(|(entity, parent, sibling, ordinal, order, needs_order)| {
         (sibling_sort_key(entity, sibling, ordinal), entity, parent.map(|p| p.0), order.copied(), needs_order)
     }).collect();
-    if ordered_only && !nodes.iter().any(|node| node.4) { return Vec::new(); }
+    if ordered_only && !nodes.iter().any(|node| node.4 || node.3.is_some()) { return Vec::new(); }
     nodes.sort_unstable_by_key(|node| node.0);
     let existing: HashMap<_, _> = nodes.iter().map(|&(_, entity, _, order, needs_order)| (entity, (order, needs_order))).collect();
     let mut children: HashMap<Entity, Vec<Entity>> = HashMap::new();

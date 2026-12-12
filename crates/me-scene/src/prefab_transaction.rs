@@ -108,6 +108,8 @@ pub(super) fn validate_topology(world: &World, op: &SceneOp, unpacked: &HashSet<
             return if node.instance_root == entity || unpacked.contains(&node.instance_root) { Ok(()) } else { Err(TxError::PrefabTopologyLocked(*entity_bits)) };
         }
         SceneOp::Despawn { entity_bits } => (*entity_bits, true, None, None),
+        SceneOp::ReorderSibling { entity_bits, new_sibling_index } => (*entity_bits, false, Some(Some(*new_sibling_index)), None),
+        SceneOp::ReparentEntity { entity_bits, new_parent_bits, new_sibling_index, .. } => (*entity_bits, false, Some(Some(*new_sibling_index)), Some(*new_parent_bits)),
         SceneOp::SetParent { entity_bits, parent_bits } => (*entity_bits, false, None, Some(*parent_bits)),
         SceneOp::SetCanvasComponent { entity_bits, component } => match component.as_ref() {
             CanvasComponentEdit::Sibling(index) => (*entity_bits, false, Some(*index), None),
@@ -467,7 +469,9 @@ pub(super) fn capture_edit(world: &mut World, op: &SceneOp, spawned: &[Entity]) 
     { return Ok(None); }
     let bits = match op {
         SceneOp::SetPrefabField { entity_bits, .. } | SceneOp::SetName { entity_bits, .. } | SceneOp::SetTransform { entity_bits, .. }
-        | SceneOp::SetParent { entity_bits, .. } | SceneOp::SetMeshColor { entity_bits, .. } | SceneOp::EditParticle2D { entity_bits, .. }
+        | SceneOp::AddSortingGroup { entity_bits, .. } | SceneOp::UpdateSortingGroup { entity_bits, .. }
+        | SceneOp::RemoveSortingGroup { entity_bits } | SceneOp::ReorderSibling { entity_bits, .. }
+        | SceneOp::ReparentEntity { entity_bits, .. } | SceneOp::SetParent { entity_bits, .. } | SceneOp::SetMeshColor { entity_bits, .. } | SceneOp::EditParticle2D { entity_bits, .. }
         | SceneOp::SetParticle3D { entity_bits, .. } | SceneOp::SetNavMeshLink3D { entity_bits, .. }
         | SceneOp::AddSpriteShape2D { entity_bits } | SceneOp::UpdateSpriteShape2D { entity_bits, .. } | SceneOp::RemoveSpriteShape2D { entity_bits }
         | SceneOp::SetScripts { entity_bits, .. } | SceneOp::SetGridLayout { entity_bits, .. } | SceneOp::SetGridCellSize { entity_bits, .. } | SceneOp::SetTilemapStyle { entity_bits, .. }

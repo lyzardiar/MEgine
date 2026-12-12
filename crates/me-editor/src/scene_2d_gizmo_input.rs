@@ -154,6 +154,7 @@ impl EditorInputController {
         if state.tile_brush.mode().is_some() && !self.space_held { return; }
         if !self.space_held && !alt && self.active_drag.is_none()
             && crate::physics_2d::joints_gizmo::press(state, app, self.cursor_px, rect, joint_handle) { return; }
+        if self.active_drag.is_none() && crate::sorting_group_gizmos::pick_before_tools(app, state, self.cursor_px, rect, [self.space_held, alt, self.modifiers.shift_key()]) { return; }
         let pan = self.space_held || (!state.rect_tool && state.gizmo_mode == GizmoMode::View);
         if alt && !state.scene_is_2d {
             self.active_drag = Some(ActiveDrag::SceneAltOrbit);
@@ -173,8 +174,9 @@ impl EditorInputController {
             self.active_drag = Some(ActiveDrag::Gizmo(g));
         } else {
             let mask = crate::scene_sprite_mask_overlay::pick(app, state, self.cursor_px, rect, renderer);
+            if !mask.as_ref().is_some_and(|pick| pick.marker) && state.scene_is_2d && crate::sorting_group_gizmos::pick_click(app, state, self.cursor_px, rect, false) { return; }
             let picked = mask.as_ref().filter(|pick| pick.marker).map(|pick| pick.entity)
-                .or_else(|| crate::rect_tool::pick(app, state, self.cursor_px, rect));
+                .or_else(|| (!state.scene_is_2d).then(|| crate::rect_tool::pick(app, state, self.cursor_px, rect)).flatten());
             if let Some(entity) = picked {
                 crate::state::audio::actions::select(state, app, Some(entity), FocusPanel::Scene);
                 return;

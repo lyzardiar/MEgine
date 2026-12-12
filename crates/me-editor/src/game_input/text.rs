@@ -11,6 +11,7 @@ use winit::window::Window;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum TextOwner {
+    ComponentSearch,
     Editor(FocusedInput),
     FontPanel(&'static str),
     ExternalPath,
@@ -79,6 +80,7 @@ impl EditorState {
         if self.game_captured() {
             return request.allowed.then(|| app.world.resource::<CanvasRuntime>().focused_input()).flatten().map(TextOwner::Game);
         }
+        if self.open_menu == crate::state::OpenMenu::AddComponent { return Some(TextOwner::ComponentSearch); }
         crate::inspector_font_ui::ime_field(self).map(TextOwner::FontPanel)
             .or_else(|| (self.focused_input != FocusedInput::None).then_some(TextOwner::Editor(self.focused_input)))
     }
@@ -125,7 +127,7 @@ impl EditorState {
                     Ime::Enabled => unreachable!(),
                 }
             }
-            Some(TextOwner::Editor(_) | TextOwner::FontPanel(_)) => match event {
+            Some(TextOwner::ComponentSearch | TextOwner::Editor(_) | TextOwner::FontPanel(_)) => match event {
                 Ime::Preedit(text, _) => self.ime_preedit = text,
                 Ime::Commit(text) => { crate::keyboard::handle_ime_commit(self, &text); crate::inspector_ik2d::preview_field(self, app); }
                 Ime::Disabled => self.ime_preedit.clear(),
@@ -169,8 +171,8 @@ impl EditorState {
         }
         let physical = match owner {
             Some(TextOwner::Game(_)) => request.cursor_area_px,
-            Some(TextOwner::Editor(_) | TextOwner::FontPanel(_) | TextOwner::ExternalPath) if editor_anchor.is_some() => editor_anchor,
-            Some(TextOwner::Editor(_) | TextOwner::FontPanel(_) | TextOwner::ExternalPath) if changed => Some([cursor[0], cursor[1], 0.0, 0.0]),
+            Some(TextOwner::ComponentSearch | TextOwner::Editor(_) | TextOwner::FontPanel(_) | TextOwner::ExternalPath) if editor_anchor.is_some() => editor_anchor,
+            Some(TextOwner::ComponentSearch | TextOwner::Editor(_) | TextOwner::FontPanel(_) | TextOwner::ExternalPath) if changed => Some([cursor[0], cursor[1], 0.0, 0.0]),
             _ => return,
         };
         let caret = physical.map(|area| logical_candidate_area(area, window.scale_factor()));

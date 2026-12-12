@@ -87,6 +87,7 @@ impl EditorState {
                 self.numeric_field = None;
             }
         }
+            crate::inspector_sorting_group::actions::selection_changed(self);
         self.selected = entity;
         if let Some(e) = entity {
             if app.world.get::<me_scene::RectTransform>(e).is_some() {

@@ -163,6 +163,11 @@ mod inspector_camera_stack_2d;
 mod inspector_virtual_camera_2d;
 mod inspector_lod_group;
 mod lighting_2d_geometry;
+mod inspector_sorting_group;
+mod component_search;
+mod sorting_group_gizmos;
+mod hierarchy_reparent;
+mod headless_sorting_group;
 mod lighting_2d_input;
 mod lighting_2d_panel;
 #[cfg(test)]
@@ -493,6 +498,7 @@ impl NativeEditorRunner {
                 }
             }
             WindowEvent::ModifiersChanged(mods) => {
+                self.editor_state.sorting_group.modifiers = [mods.state().shift_key(), mods.state().alt_key()];
                 self.controls.modifiers = mods.state();
                 self.editor_state.game_modifiers(&mut self.app, me_platform::Modifiers::from_winit(mods.state()));
             }
@@ -506,7 +512,8 @@ impl NativeEditorRunner {
                     Some(ResizeDirection::NorthEast | ResizeDirection::SouthWest) => CursorIcon::NeswResize,
                     None => {
                         let over = self.last_tree.as_ref().map(|t| hover_name(t, position.x as f32, position.y as f32)).unwrap_or_default();
-                        if let Some(sp) = over.strip_prefix("DockSplit_") {
+                        if over == "SortingGroupOrderScrub" || inspector_sorting_group::actions::dragging(&self.editor_state) { CursorIcon::EwResize }
+                        else if let Some(sp) = over.strip_prefix("DockSplit_") {
                             let is_h = self
                                 .editor_state
                                 .dock_split_rects
@@ -534,7 +541,7 @@ impl NativeEditorRunner {
                     &mut self.app,
                 );
                 self.editor_state.flush_game_pointer(&mut self.app);
-                if let Some(w) = &self.window { w.set_cursor(self.editor_state.game_cursor_icon(&self.app).unwrap_or(icon)); }
+                if let Some(w) = &self.window { w.set_cursor(if self.editor_state.hier_drop_invalid { CursorIcon::NotAllowed } else { self.editor_state.game_cursor_icon(&self.app).unwrap_or(icon) }); }
                 if let Some(tree) = &self.last_tree {
                     self.editor_state.hovered = hover_name(tree, position.x as f32, position.y as f32);
                 }
@@ -550,6 +557,7 @@ impl NativeEditorRunner {
                 let renderer = self.compositor.as_mut().map(|c| &mut c.scene_renderer);
                 if !is_synthetic || !self.editor_state.game_capture_owned() {
                     self.controls.handle_key_event(&event, &mut self.editor_state, &mut self.app, renderer);
+                    inspector_sorting_group::actions::cancel_stale(&mut self.editor_state, &mut self.app);
                 }
                 self.editor_state.flush_game_pointer(&mut self.app);
             }
@@ -761,6 +769,7 @@ fn main() {
         if let Err(error) = result { eprintln!("Canvas Image Alpha verification failed: {error}"); std::process::exit(1); }
         return;
     }
+    if headless_sorting_group::run_if_requested(&args) { return; }
     if headless_script_execution_priority::run_if_requested(&args) { return; }
     if headless_script_hot_reload::run_if_requested(&args) { return; }
     if let Some(result) = headless_canvas_graphic_effects::run_if_requested(&args) {

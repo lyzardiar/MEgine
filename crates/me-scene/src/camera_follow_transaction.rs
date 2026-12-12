@@ -69,7 +69,7 @@ impl CameraFollowDryRun {
                 if let Some(entity) = Entity::try_from_bits(*entity_bits) { self.removed.insert(entity); }
                 return Ok(());
             }
-            SceneOp::SetParent { entity_bits, parent_bits } => {
+            SceneOp::SetParent { entity_bits, parent_bits } | SceneOp::ReparentEntity { entity_bits, new_parent_bits: parent_bits, .. } => {
                 if let Some(entity) = Entity::try_from_bits(*entity_bits) { self.parents.insert(entity, parent_bits.and_then(Entity::try_from_bits)); }
                 return Ok(());
             }

@@ -191,6 +191,9 @@ pub struct EditorState {
     pub(crate) lighting_gizmo: crate::lighting_2d_gizmos::State,
     pub(crate) sprite_mask_samples: crate::canvas_preview::SpriteMaskAuthoringSamples,
     pub(crate) lighting_slider: Option<crate::lighting_2d_actions::SliderBefore2D>,
+    pub(crate) sorting_group: crate::inspector_sorting_group::actions::Authoring,
+    pub(crate) component_search: crate::component_search::Search,
+    pub(crate) sorting_scene: crate::sorting_group_gizmos::SceneSortingUi,
     pub(crate) lighting_number: Option<crate::lighting_2d_actions::NumberDrag>,
     pub(crate) lighting_poly_scroll: f32,
     pub(crate) lighting_gizmo_cursor: [f32; 2],
@@ -199,7 +202,8 @@ pub struct EditorState {
     pub(crate) lighting_sprite_textures: crate::lighting_2d_geometry::SpriteTextures,
     pub(crate) lighting_game_tooltip: std::cell::Cell<Option<[u32; 2]>>,
     pub(crate) sprite_drop_hint: bool,
-    pub(crate) hier_drop_edge: i8,
+    pub(crate) hier_drag_cursor: [f32; 2],
+    pub(crate) hier_drop_invalid: bool,
     pub(crate) scene_ctx_point_2d: Option<me_base::Vec3>,
     pub context_anchor_id: String,
     pub focus_panel: FocusPanel,
@@ -474,6 +478,9 @@ impl EditorState {
             sprite_mask_samples: Default::default(),
             lighting_gizmo: Default::default(),
             lighting_slider: None,
+            sorting_group: Default::default(),
+            component_search: Default::default(),
+            sorting_scene: Default::default(),
             lighting_number: None,
             lighting_poly_scroll: 0.0,
             lighting_gizmo_cursor: [0.0; 2],
@@ -482,7 +489,8 @@ impl EditorState {
             lighting_sprite_textures: Default::default(),
             lighting_game_tooltip: Default::default(),
             sprite_drop_hint: false,
-            hier_drop_edge: 0,
+            hier_drag_cursor: [0.0; 2],
+            hier_drop_invalid: false,
             scene_ctx_point_2d: None,
             context_anchor_id: String::new(),
             focus_panel: FocusPanel::Hierarchy,
@@ -713,6 +721,8 @@ impl EditorState {
         self.audio.search_focused = false;
         crate::rule_tile_actions::finish_tint(self);
         self.tile_brush.menu_open = false;
+        if self.open_menu == OpenMenu::AddComponent { self.ime_preedit.clear(); }
+        self.component_search = Default::default();
         self.open_menu = OpenMenu::None;
         self.inline_sprite_inspector.close_picker();
         crate::inspector_particle_2d::collision::popup::dismiss(self);

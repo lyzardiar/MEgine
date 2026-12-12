@@ -16,6 +16,7 @@ pub mod canvas_layout_replay;
 mod canvas_trigger;
 pub use canvas_trigger::*;
 pub mod virtual_list_api;
+mod sorting_group;
 mod canvas_group;
 pub mod localization_api;
 pub mod codegen;
@@ -78,6 +79,7 @@ mod vm_runtime;
 pub mod watcher;
 
 pub use canvas_controls::{CanvasControlCommand, CanvasControlValue, CanvasValueChange, CanvasValueEvent, MAX_SCRIPT_DROPDOWN_OPTIONS, MAX_UI_CALLBACK_DEPTH, ScriptDropdownOption};
+pub use sorting_group::{SortingGroupState, SortingGroupWrite};
 pub use canvas_group::{CanvasGroupState, CanvasGroupWrite, take_canvas_group_layout_changed};
 mod canvas_sibling_order;
 pub use canvas_sibling_order::canvas_sibling_order_revision;

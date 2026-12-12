@@ -498,7 +498,9 @@ pub fn attach_active_popover(
     } else {
         find_rect(tree, anchor).unwrap_or(UiRect { x: 100.0, y: TITLE_H, width: 0.0, height: 0.0 })
     };
-    menu_popover(tree, state, root, [r.x, r.y, r.width, r.height], [win_w, win_h], &entries);
+    let search_focus = crate::component_search::focused(state, app);
+    let entries = if state.open_menu == OpenMenu::AddComponent { crate::component_search::entries(state, entries) } else { entries };
+    menu_popover(tree, state, root, [r.x, r.y, r.width, r.height], [win_w, win_h], &entries, search_focus.as_deref());
 }
 
 pub(crate) fn add_component_entries(state: &EditorState, app: &App) -> Vec<MenuEntry> {
@@ -512,7 +514,7 @@ pub(crate) fn add_component_entries(state: &EditorState, app: &App) -> Vec<MenuE
     results
 }
 
-fn build_component_menu_tree(state: &EditorState, app: &App, enabled: bool) -> Vec<MenuEntry> {
+pub(crate) fn build_component_menu_tree(state: &EditorState, app: &App, enabled: bool) -> Vec<MenuEntry> {
     let scripts = crate::inspector_panel::script_input::menu_entry(state, app);
     let from_inspector = state.open_menu == OpenMenu::AddComponent;
     let target = if from_inspector { state.inspected_entity() } else { state.selected };
@@ -521,7 +523,7 @@ fn build_component_menu_tree(state: &EditorState, app: &App, enabled: bool) -> V
     let audio = audio_component_menu(app, state, target);
     if !enabled {
         let follow = || crate::inspector_camera_follow_2d::actions::entry(state, app, None);
-        return vec![submenu("comp-render-2d", Some(ic::IMAGE), "Rendering 2D", vec![crate::inspector_ik2d::add_menu_item(app, state, false), follow()]), submenu("comp-render", Some(ic::SUN), "Rendering", vec![follow()]), scripts, crate::nav_actions::component_menu(app, state, target), crate::inspector_components::physics_3d::component_menu(state, app, target), crate::physics_2d::component_menu(state, app), effects, audio, item_ex("AddComp_Mesh", Some(ic::HEXAGON), "Select a GameObject first", "", false, false)];
+        return vec![submenu("comp-render-2d", Some(ic::IMAGE), "Rendering 2D", vec![crate::inspector_sorting_group::actions::add_entry(&app.world, target, state.is_playing, false), crate::inspector_ik2d::add_menu_item(app, state, false), follow()]), submenu("comp-render", Some(ic::SUN), "Rendering", vec![follow()]), scripts, crate::nav_actions::component_menu(app, state, target), crate::inspector_components::physics_3d::component_menu(state, app, target), crate::physics_2d::component_menu(state, app), effects, audio, item_ex("AddComp_Mesh", Some(ic::HEXAGON), "Select a GameObject first", "", false, false)];
     }
     let mut entries = vec![
         scripts,

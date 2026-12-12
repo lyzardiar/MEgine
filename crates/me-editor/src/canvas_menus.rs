@@ -15,6 +15,7 @@ pub(crate) fn sprite_menu(playing: bool) -> MenuEntry {
         item_ex("CreateTilemapBtn", Some(ic::LAYOUT_GRID), "Create Tilemap", "", !playing, false),
         submenu("TilemapLayout", Some(ic::LAYOUT_GRID), "Tilemap", if playing { Vec::new() } else { crate::tile_palette::creation_entries(false) })];
     entries.extend([crate::inspector_2d::inspector_sprite_shape_2d::actions::create_entry(playing), crate::particle_2d_ops::creation_entry(playing)]);
+    entries.push(item_ex(crate::inspector_sorting_group::actions::CREATE, Some(ic::LAYERS), "Sorting Group", if playing { "Read-only while playing" } else { "" }, !playing, false));
     entries.extend(crate::physics_2d::creation_entries(playing));
     entries.push(item("Create_ShadowCaster2D", Some(ic::SQUARE), "Shadow Caster 2D", ""));
     submenu("go-2d", Some(ic::IMAGE), "2D Object", entries)
@@ -83,6 +84,7 @@ pub(crate) fn component_entries(app: &App, entity: Option<Entity>, enabled: bool
     [
         submenu("comp-render-2d", Some(ic::IMAGE), "Rendering 2D", {
             let mut entries = vec![entry("Sprite Renderer", "Add2D_Sprite", ic::IMAGE), crate::inspector_sprite_mask::add_entry(state, app, group_target, enabled), crate::inspector_2d::inspector_sprite_shape_2d::actions::add_entry(state, app, group_target, enabled)];
+            entries.push(crate::inspector_sorting_group::actions::add_entry(&app.world, group_target, state.is_playing, group_editable));
             let has_shared = entity.is_some_and(|e| app.world.get::<me_render::sprite_skin::SharedSpriteSkeleton2D>(e).is_some());
             entries.push(item_ex("AddComp_SharedSpriteSkeleton2D", Some(ic::SHAPES), "Shared Sprite Skeleton", "", enabled && !has_shared && !state.is_playing, false));
             let has_skin = entity.is_some_and(|e| app.world.get::<me_render::SpriteSkin2D>(e).is_some());

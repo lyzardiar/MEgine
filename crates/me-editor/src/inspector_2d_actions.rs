@@ -55,6 +55,7 @@ pub(crate) fn picker_entries(state: &EditorState, app: &App) -> Vec<MenuEntry> {
     if let Some(entries) = crate::lighting_2d_actions::picker_entries(state, app, picker) { return entries; }
     if let Some(entries) = crate::inspector_tilemap::picker_entries(state, app, picker) { return entries; }
     if let Some(entries) = crate::tile_palette::picker_entries(state, app, picker) { return entries; }
+    if let Some(entries) = crate::inspector_sorting_group::actions::picker_entries(state, app, picker) { return entries; }
     if let Some(entries) = crate::inspector_panel::tile_inspector_actions::picker::entries(state, picker) { return entries; }
     if let Some(entries) = crate::rule_tile_actions::picker_entries(state, picker) { return entries; }
     if picker == crate::physics_2d::interpolation::PICK { return crate::physics_2d::interpolation::entries(state, &app.world); }
@@ -504,6 +505,7 @@ pub(crate) fn commit_field(state: &mut EditorState, app: &mut App) {
     if crate::physics_2d::commit_field(state, app, true) { return; }
     state.focused_input = FocusedInput::None;
     let Some(field) = state.numeric_field.take() else { return };
+    if crate::inspector_sorting_group::actions::commit_field(state, app, &field) { return; }
     if crate::inspector_ik2d::input::commit_field(state, app, &field) { return; }
     let replace = std::mem::take(&mut state.canvas_replace_draft);
     if controls::SOFTNESS.contains(&field.as_str()) {

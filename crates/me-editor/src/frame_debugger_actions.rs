@@ -70,6 +70,7 @@ pub(crate) struct Report {
 }
 
 pub(crate) trait FrozenCapture {
+    fn owning_group(&self, _: Entity) -> Option<Entity> { None }
     fn report(&self) -> &Report;
     fn shared_report(&self) -> Option<&FrameCaptureReport> { None }
     fn lod_plan(&self) -> Option<&me_render::LodViewPlan> { None }
@@ -106,6 +107,11 @@ impl FrameDebuggerUiState {
         let report = self.report()?;
         let event = report.events.get(self.selected)?;
         Some((event, report.passes.get(event.pass)?))
+    }
+    pub(crate) fn world_quad_event(&self) -> Option<&me_render::frame_debugger::FrameDebugEvent> {
+        use me_render::frame_debugger::EventSourceSummary;
+        let event = self.session.as_ref()?.shared_report()?.events.get(self.selected)?;
+        matches!(&event.source, EventSourceSummary::QuadBatch { space, .. } if space == "World").then_some(event)
     }
     pub(crate) fn last(&self) -> usize { self.report().map_or(0, |r| r.events.len().saturating_sub(1)) }
     pub(crate) fn live_size(&self) -> [u32; 2] { self.target_size[usize::from(self.target == Target::Scene)] }
@@ -351,7 +357,11 @@ pub(crate) fn command(name: &str, state: &mut EditorState, app: &mut App, double
             if let Some(entity) = fd.current().and_then(|(e, _)| e.entity).filter(|&e| app.world.get_entity(e).is_ok()) { state.select_entity(Some(entity), app); }
         }
         _ => {
-            if let Some(channel) = name.strip_prefix("Btn_FdChan").and_then(|name| Channel::ALL.iter().find(|(_, label)| *label == name)) {
+            if let Some(index) = index(name, "Btn_FdPingQuad_") {
+                let entity = fd.world_quad_event().and_then(|event| event.quad_sources.get(index))
+                    .filter(|span| span.entity_bits != 0).and_then(|span| Entity::try_from_bits(span.entity_bits));
+                if let Some(entity) = entity.filter(|&e| app.world.get_entity(e).is_ok()) { state.select_entity(Some(entity), app); }
+            } else if let Some(channel) = name.strip_prefix("Btn_FdChan").and_then(|name| Channel::ALL.iter().find(|(_, label)| *label == name)) {
                 fd.options.channel = channel.0; fd.preview_dirty = true; fd.menu = None;
             } else if let Some(id) = index(name, "FdPixelHistoryRow_") { fd.jump_pixel_history(id); }
             else if let Some(id) = index(name, "FdEventRow_") { fd.set_step(id); }
