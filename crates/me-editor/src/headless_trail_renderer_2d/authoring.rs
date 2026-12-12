@@ -443,8 +443,7 @@ fn trail_component_reset_native_menu_undo_and_locked_target() {
     std::thread::Builder::new().stack_size(8 * 1024 * 1024).spawn(move || {
         let case = run(&out).unwrap();
         assert_eq!(case.checks.len(), 9);
-        for (name, check) in case.checks {
-            assert_eq!(check["passed"], true, "{name}: {check}");
-        }
+        let failures: Vec<_> = case.checks.into_iter().filter(|(_, value)| value["passed"] != true).collect();
+        assert!(failures.is_empty(), "{failures:?}");
     }).unwrap().join().unwrap();
 }

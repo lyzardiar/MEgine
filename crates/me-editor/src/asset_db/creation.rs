@@ -183,6 +183,13 @@ pub(crate) fn create(state: &EditorState, path: &Path, content: &[u8], kind: Kin
     publish(path, content, Some(&meta))
 }
 
+/// An explicit first export can be outside Assets. Keep the asset and its new
+/// sidecar in the same exclusive publication path as Project creations.
+pub(crate) fn export_new_scene(path: &Path, relative: &str, bytes: &[u8]) -> Result<()> {
+    let meta = encoded(AssetMeta::for_path(relative, Kind::Scene))?;
+    publish(path, bytes, Some(&meta))
+}
+
 /// A named export directory directly below the native or legacy project asset root.
 /// Pin each parent before creating the next directory. Recheck the path on publication.
 pub(crate) fn export_folder(state: &EditorState, name: &str) -> Result<PathBuf> {

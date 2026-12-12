@@ -531,6 +531,42 @@ fn tracked_save_allows_import_settings_changes_when_scene_guid_is_preserved() {
 }
 
 #[test]
+fn explicit_scene_output_publishes_a_pair_then_tracks_the_saved_identity() {
+    for ext in ["ron", "bin"] {
+        let mut editor = Editor::dirty();
+        let path = editor.state.project_root.join(format!("outside/Export.mscene.{ext}"));
+        let sidecar = me_asset::AssetMeta::sidecar_path(&path);
+        editor.state.active_scene_path = Some(path.clone());
+        editor.key(KeyCode::KeyS, ModifiersState::CONTROL);
+        assert!(!editor.state.scene_dirty, "{}", editor.state.status_message);
+        assert!(path.is_file());
+        let original = fs::read(&sidecar).unwrap();
+        let bytes = fs::read(&path).unwrap();
+        editor.state.spawn_gameobject("empty", None, &mut editor.app);
+        editor.key(KeyCode::KeyS, ModifiersState::CONTROL);
+        assert!(!editor.state.scene_dirty, "{}", editor.state.status_message);
+        assert_ne!(fs::read(&path).unwrap(), bytes);
+        assert_eq!(fs::read(&sidecar).unwrap(), original);
+    }
+}
+
+#[test]
+fn explicit_scene_output_rejects_existing_asset_or_orphan_identity() {
+    for orphan in [true, false] {
+        let mut editor = Editor::dirty();
+        let path = editor.state.project_root.join("Collision.mscene.ron");
+        let meta = me_asset::AssetMeta::sidecar_path(&path);
+        let (occupied, absent) = if orphan { (&meta, &path) } else { (&path, &meta) };
+        fs::write(occupied, b"external").unwrap();
+        editor.state.active_scene_path = Some(path.clone());
+        editor.key(KeyCode::KeyS, ModifiersState::CONTROL);
+        assert!(editor.state.scene_dirty && editor.state.scene_save_conflict.is_some());
+        assert_eq!(fs::read(occupied).unwrap(), b"external");
+        assert!(!absent.exists());
+    }
+}
+
+#[test]
 fn tracked_scene_without_sidecar_can_receive_its_first_identity_on_save() {
     let mut editor = Editor::dirty();
     editor.key(KeyCode::KeyS, ModifiersState::CONTROL);

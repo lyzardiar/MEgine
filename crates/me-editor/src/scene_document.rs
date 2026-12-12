@@ -600,6 +600,14 @@ fn write_scene_document(path: &Path, relative: &str, scene: &SceneAsset, target:
     let Some(bytes) = bytes else { return Ok(None); };
     let parent = path.parent().ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "Scene has no parent directory"))?;
     std::fs::create_dir_all(parent)?;
+    if matches!(target, SceneWriteTarget::NewOutput) {
+        crate::asset_db::creation::export_new_scene(path, relative, &bytes).map_err(|error| {
+            if error.kind() == io::ErrorKind::AlreadyExists {
+                io::Error::other(SceneDiskConflict("Scene or sidecar already exists. Use another path or reload the scene."))
+            } else { error }
+        })?;
+        return Ok(Some(blake3::hash(&bytes)));
+    }
     let meta = AssetMeta::sidecar_path(path);
     if !meta.exists() {
         if matches!(target, SceneWriteTarget::Tracked(_, expected) if expected != SceneMetaIdentity::Missing) {
@@ -614,7 +622,7 @@ fn write_scene_document(path: &Path, relative: &str, scene: &SceneAsset, target:
             return Ok(Some(blake3::hash(&bytes)));
         }
     }
-    atomic_write_checked(path, &bytes, !matches!(target, SceneWriteTarget::NewOutput), check)?;
+    atomic_write_checked(path, &bytes, true, check)?;
     Ok(Some(blake3::hash(&bytes)))
 }
 
