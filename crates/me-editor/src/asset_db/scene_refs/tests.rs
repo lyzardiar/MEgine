@@ -45,7 +45,7 @@ fn audio_sprite_and_model_targets_resolve_their_importer_guid_without_name_match
     let (audio, audio_guid) = asset_as(&root, "assets/audio/impact.wav", ImporterKind::Audio);
     let (sprite, sprite_guid) = asset_as(&root, "assets/textures/icon.png", ImporterKind::Sprite);
     let (model, model_guid) = asset_as(&root, "assets/models/hero.glb", ImporterKind::GltfMesh);
-    let mut state = EditorState::for_project(root.clone(), root.join("assets"));
+    let state = EditorState::for_project(root.clone(), root.join("assets"));
     let mut app = crate::build_editor_shell_app(true);
 
     let audio_owner = app.world.spawn((LocalTransform::IDENTITY, me_audio::AudioSource {

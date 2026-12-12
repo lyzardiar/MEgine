@@ -132,7 +132,7 @@ fn project_zoom_anchor_divider_grid_list_and_compact_layout_keep_visible_selecti
     let divider = find_named_rect(&before, split::ID).unwrap();
     let x = divider.x + divider.width * 0.5;
     let mut input = EditorInputController::default();
-    let mut app = me_app::App::new();
+    let mut app = crate::build_editor_app(true);
     input.cursor_px = [x, 180.0];
     input.handle_mouse_button(
         MouseButton::Left,
