@@ -110,6 +110,7 @@ pub struct EditorState {
     pub context_dock_target: Option<(String, usize)>,
 
     pub selected: Option<Entity>,
+    pub(crate) entity_selection: crate::scene_ops::multi_selection::Selection,
     pub(crate) lod_views: crate::lod_viewport::LodViewportState,
     pub gizmo_mode: GizmoMode,
     pub handle_space: HandleSpace,
@@ -465,6 +466,7 @@ impl EditorState {
             sprite_adaptive: Default::default(),
             context_dock_target: None,
             selected: None,
+            entity_selection: Default::default(),
             lod_views: Default::default(),
             gizmo_mode: GizmoMode::Translate,
             handle_space: HandleSpace::Global,
@@ -931,6 +933,7 @@ impl EditorState {
     }
 
     pub fn inspected_entity(&self) -> Option<Entity> {
+        if self.multi_selected() && !self.inspector_locked { return None; }
         if self.inspector_locked {
             if self.locked_asset.is_some() { None } else { self.locked_entity.or(self.selected) }
         } else {

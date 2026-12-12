@@ -192,6 +192,7 @@ impl EditorState {
         }
         self.lod_views = Default::default();
         self.skin2d.brush.cancel();
+        self.entity_selection = Default::default();
         self.is_playing = true; self.nav.link = Default::default();
         crate::localization_preview::install(self, &mut app.world);
         self.set_play_paused(false);
@@ -477,6 +478,7 @@ impl EditorState {
 
     /// Unity-complete GameObject factory: Empty, Child, 6 3D Primitives, Lights, Camera, Audio, Timeline, Physics.
     pub fn spawn_gameobject(&mut self, kind: &str, parent: Option<Entity>, app: &mut App) {
+        if parent.is_some() && self.block_single_entity_action() { return; }
         if kind == "child" && parent.is_none() { return; }
         let count = app.world.entities().len();
         let offset_x = ((count % 5) as f32 - 2.0) * 1.1;
@@ -599,6 +601,7 @@ impl EditorState {
     }
 
     pub fn copy_hierarchy_path(&mut self, app: &App) {
+        if self.block_single_entity_action() { return; }
         let Some(mut cur) = self.selected else { return };
         let mut parts = Vec::new();
         for _ in 0..32 {
@@ -616,6 +619,7 @@ impl EditorState {
     }
 
     pub fn save_selected_as_prefab(&mut self, app: &mut App) {
+        if self.block_single_entity_action() { return; }
         let Some(e) = self.selected else { return };
         if self.is_playing || !app.world.contains_resource::<TransactionLog>() { return; }
         let name = app.world.get::<SceneName>(e).map_or("Entity", |name| name.0.as_str());
@@ -642,6 +646,7 @@ impl EditorState {
     }
 
     pub fn unparent_selected(&mut self, app: &mut App) {
+        if self.block_single_entity_action() { return; }
         let Some(e) = self.selected else { return };
         if app.world.get::<ParentEntity>(e).is_none() {
             return;
@@ -679,6 +684,7 @@ impl EditorState {
     }
 
     pub fn toggle_active_selected(&mut self, app: &mut App) {
+        if self.block_single_entity_action() { return; }
         if self.is_playing { return; }
         let Some(entity) = self.selected else { return };
         self.toggle_entity_active(app, entity);
@@ -703,6 +709,7 @@ impl EditorState {
     }
 
     pub fn begin_rename_selected(&mut self, app: &App) {
+        if self.block_single_entity_action() { return; }
         let Some(e) = self.selected else { return };
         let cur = app.world.get::<SceneName>(e).map(|n| n.0.clone()).unwrap_or_else(|| format!("Entity#{}", e.index()));
         self.rename_entity = Some(e);
@@ -737,6 +744,7 @@ impl EditorState {
     }
 
     pub fn delete_selected(&mut self, app: &mut App) {
+        if self.block_single_entity_action() { return; }
         let Some(e) = self.selected else { return };
         self.delete_entity_tree(e, app);
     }
@@ -753,6 +761,7 @@ impl EditorState {
         true
     }
     pub fn edit_selected_transform(&mut self, app: &mut App, f: impl FnMut(&mut LocalTransform), label: &str) {
+        if self.block_single_entity_action() { return; }
         if let Some(entity) = self.selected {
             self.edit_transform(app, entity, f, label);
         }
@@ -780,6 +789,7 @@ impl EditorState {
     }
 
     pub fn add_component_selected(&mut self, app: &mut App, kind: &str) {
+        if self.block_single_entity_action() { return; }
         let inspector = matches!(kind, "mesh" | "camera" | "dir_light" | "spot_light" | "point_light" | "light" | "timeline" | "animator")
             && self.open_menu != crate::state::OpenMenu::Component;
         let target = if inspector { self.inspected_entity() } else { self.selected };
@@ -981,6 +991,7 @@ impl EditorState {
 mod physics_3d_tests;
 
 mod duplicate;
+pub(crate) mod multi_selection;
 mod history;
 mod parent;
 

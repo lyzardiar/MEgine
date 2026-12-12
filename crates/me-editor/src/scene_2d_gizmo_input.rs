@@ -28,6 +28,11 @@ pub(crate) fn cancel_transaction_previews(state: &mut EditorState, app: &mut App
 
 pub(crate) fn draw_scene_guides(tree: &mut UiTree, vp: UiNodeId, app: &mut App, state: &EditorState, size: [f32; 2], floating_tools: bool) {
     let [w, h] = size;
+    if state.multi_selected() {
+        crate::viewport_scene::gizmo_types::draw(tree, vp, app, state, size);
+        crate::scene_ops::multi_selection::draw_markers(tree, vp, app, state, size);
+        return;
+    }
     let composite = crate::composite_scene::SceneOutline::collect(app, state);
     let sensor_outline = crate::physics_2d::draw(tree, vp, app, state, size, &composite.suppressed);
     composite.draw(tree, vp, app, state, size);
@@ -145,30 +150,36 @@ impl EditorInputController {
     fn press_scene_view_inner(&mut self, state: &mut EditorState, app: &mut App, rect: UiRect, joint_handle: Option<&str>, renderer: Option<&SceneRenderer>) {
         state.focus_panel = FocusPanel::Scene;
         let alt = self.modifiers.alt_key();
-        if !self.space_held && !alt && self.active_drag.is_none() && bounds::scene_press(state, app, self.cursor_px, rect) { return; }
-        if !self.space_held && !alt && self.active_drag.is_none() && crate::polygon_vertices::press(state, app, self.cursor_px, rect) { return; }
-        if !self.space_held && !alt && self.active_drag.is_none() && tile_brush::press(state, app, self.cursor_px, rect) {
-            self.tile_brush_left_held = state.tile_brush.captured();
-            return;
-        }
-        if state.tile_brush.mode().is_some() && !self.space_held { return; }
-        if !self.space_held && !alt && self.active_drag.is_none()
-            && crate::physics_2d::joints_gizmo::press(state, app, self.cursor_px, rect, joint_handle) { return; }
-        if self.active_drag.is_none() && crate::sorting_group_gizmos::pick_before_tools(app, state, self.cursor_px, rect, [self.space_held, alt, self.modifiers.shift_key()]) { return; }
+        let multi = state.multi_selected();
+        let ctrl = self.modifiers.control_key();
+        let shift = self.modifiers.shift_key();
+        let extend = !alt && !self.space_held && (ctrl || shift) && !state.is_playing;
         let pan = self.space_held || (!state.rect_tool && state.gizmo_mode == GizmoMode::View);
+        if !multi {
+            if !self.space_held && !alt && self.active_drag.is_none() && bounds::scene_press(state, app, self.cursor_px, rect) { return; }
+            if !self.space_held && !alt && self.active_drag.is_none() && crate::polygon_vertices::press(state, app, self.cursor_px, rect) { return; }
+            if !self.space_held && !alt && self.active_drag.is_none() && tile_brush::press(state, app, self.cursor_px, rect) {
+                self.tile_brush_left_held = state.tile_brush.captured();
+                return;
+            }
+            if state.tile_brush.mode().is_some() && !self.space_held { return; }
+            if !self.space_held && !alt && self.active_drag.is_none()
+                && crate::physics_2d::joints_gizmo::press(state, app, self.cursor_px, rect, joint_handle) { return; }
+            if !extend && self.active_drag.is_none() && crate::sorting_group_gizmos::pick_before_tools(app, state, self.cursor_px, rect, [self.space_held, alt, self.modifiers.shift_key()]) { return; }
+        }
         if alt && !state.scene_is_2d {
             self.active_drag = Some(ActiveDrag::SceneAltOrbit);
             return;
         }
-        if !self.space_held && !alt && self.active_drag.is_none() && shape::press(state, app, self.cursor_px, rect, false) { return; }
-        if !pan && self.active_drag.is_none() && camera::press(state, app, self.cursor_px, rect) { return; }
-        if !self.space_held && !alt && crate::lighting_2d_gizmos::press(state, app, self.cursor_px, rect, self.modifiers.control_key()) { return; }
+        if !multi && !self.space_held && !alt && self.active_drag.is_none() && shape::press(state, app, self.cursor_px, rect, false) { return; }
+        if !multi && !pan && self.active_drag.is_none() && camera::press(state, app, self.cursor_px, rect) { return; }
+        if !multi && !self.space_held && !alt && crate::lighting_2d_gizmos::press(state, app, self.cursor_px, rect, self.modifiers.control_key()) { return; }
         if pan {
             state.tile_brush.pointer_left();
             self.active_drag = Some(ActiveDrag::Pan { rect });
-        } else if alt && let Some(drag) = crate::canvas_clip_gizmos::begin(app, state, self.cursor_px, rect) {
+        } else if !multi && alt && let Some(drag) = crate::canvas_clip_gizmos::begin(app, state, self.cursor_px, rect) {
             self.active_drag = Some(ActiveDrag::Mask(drag));
-        } else if let Some(drag) = crate::rect_tool::begin(app, state, self.cursor_px, rect) {
+        } else if !multi && !extend && let Some(drag) = crate::rect_tool::begin(app, state, self.cursor_px, rect) {
             self.active_drag = Some(ActiveDrag::Rect(drag));
         } else if !state.rect_tool && let Some(press) = begin_gizmo_press(self.cursor_px, rect, state, app) {
             match press {
@@ -179,21 +190,21 @@ impl EditorInputController {
             if !alt && let Some(entity) = crate::viewport_scene::gizmo_types::pick(app, state, self.cursor_px, rect)
                 .or_else(|| crate::lighting_2d_gizmos::pick_marker(state, app, self.cursor_px, rect))
             {
-                crate::state::audio::actions::select(state, app, Some(entity), FocusPanel::Scene);
+                state.pick_entity(app, Some(entity), FocusPanel::Scene, extend && ctrl, extend && shift);
                 return;
             }
             let mask = crate::scene_sprite_mask_overlay::pick(app, state, self.cursor_px, rect, renderer);
-            if !mask.as_ref().is_some_and(|pick| pick.marker) && state.scene_is_2d && crate::sorting_group_gizmos::pick_click(app, state, self.cursor_px, rect, false) { return; }
+            if !mask.as_ref().is_some_and(|pick| pick.marker) && state.scene_is_2d && !extend && crate::sorting_group_gizmos::pick_click(app, state, self.cursor_px, rect, false) { return; }
             let picked = mask.as_ref().filter(|pick| pick.marker).map(|pick| pick.entity)
-                .or_else(|| (!state.scene_is_2d).then(|| crate::rect_tool::pick(app, state, self.cursor_px, rect)).flatten());
+                .or_else(|| (!state.scene_is_2d || extend).then(|| crate::rect_tool::pick(app, state, self.cursor_px, rect)).flatten());
             if let Some(entity) = picked {
-                crate::state::audio::actions::select(state, app, Some(entity), FocusPanel::Scene);
+                state.pick_entity(app, Some(entity), FocusPanel::Scene, extend && ctrl, extend && shift);
                 return;
             }
             let ray = scene_ray(state, self.cursor_px, rect);
             let picked = crate::scene_camera::pick_scene_mesh(app, state, ray, renderer)
                 .map(|hit| hit.entity).or_else(|| mask.map(|pick| pick.entity));
-            crate::state::audio::actions::select(state, app, picked, FocusPanel::Scene);
+            state.pick_entity(app, picked, FocusPanel::Scene, extend && ctrl, extend && shift);
         }
     }
 }

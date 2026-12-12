@@ -142,6 +142,12 @@ pub fn handle_unity_command(
         crate::modal_windows::confirm_command(name, state, app, renderer);
         return true;
     }
+    if crate::scene_ops::multi_selection::single_target(name) && state.block_single_entity_action() { return true; }
+    if state.multi_selected() && matches!(name, "HierKeepPrimary" | "HierClearSelection") {
+        let next = if name == "HierKeepPrimary" { state.selected } else { None };
+        audio::actions::select(state, app, next, FocusPanel::Hierarchy);
+        return true;
+    }
     if crate::project_panel::selection::is_multi(state) || crate::project_panel::selection::has_foreign_target(state) {
         if matches!(name, "AssetCopyPathBtn" | "ProjCopyPathsBtn") {
             return crate::project_panel::selection::copy_paths(state);
@@ -702,7 +708,10 @@ pub fn route_dynamic_click(
     match other {
         "Fold_Hierarchy" => { state.fold_hierarchy = !state.fold_hierarchy; return; }
         "Fold_SceneRoot" => { toggle_set(&mut state.collapsed_nodes, SCENE_ROOT_KEY); return; }
-        "HierSceneRoot" => { audio::actions::select(state, app, None, FocusPanel::Hierarchy); return; }
+        "HierSceneRoot" | "HierarchyBody" | "HierarchyNoResults" => {
+            audio::actions::select(state, app, None, FocusPanel::Hierarchy);
+            return;
+        }
         "HierCollapseAll" => {
             let all: Vec<u64> = app.world.query_filtered::<Entity, me_ecs::With<me_ecs::ParentEntity>>().iter(&app.world).filter_map(|e| app.world.get::<me_ecs::ParentEntity>(e).map(|p| p.0.to_bits())).collect();
             state.collapsed_nodes.extend(all);

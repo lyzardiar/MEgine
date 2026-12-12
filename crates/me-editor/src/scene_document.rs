@@ -31,6 +31,7 @@ fn is_binary_scene(path: &Path) -> bool {
 
 impl EditorState {
     pub fn select_entity(&mut self, entity: Option<me_ecs::Entity>, app: &App) {
+        self.entity_selection = Default::default();
         self.prefab_asset_focus = false;
         if !self.inspector_locked && matches!(self.focus_panel, crate::state::FocusPanel::Scene | crate::state::FocusPanel::Hierarchy) { self.render_texture.draft = None; }
         if matches!(self.focus_panel, crate::state::FocusPanel::Scene | crate::state::FocusPanel::Hierarchy) { self.rule_tile.show_inspector = false; self.skin2d.inspect_asset = false; crate::inspector_panel::tile_inspector_actions::input::leave_inspector(self); }

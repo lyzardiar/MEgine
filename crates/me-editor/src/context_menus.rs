@@ -84,6 +84,13 @@ pub fn shading_mode_entries(debug: DebugViewMode) -> Vec<MenuEntry> {
 }
 
 pub fn build_hierarchy_context_menu(app: &App, state: &EditorState) -> Vec<MenuEntry> {
+    if state.multi_selected() {
+        return vec![
+            item_ex("HierSelectionCount", None, format!("{} GameObjects selected", state.selected_entities().len()), "", false, false),
+            item("HierKeepPrimary", Some(ic::MOUSE_POINTER_2), "Select Primary Only", ""),
+            item("HierClearSelection", None, "Clear Selection", "Esc"),
+        ];
+    }
     let has_sel = state.selected.is_some();
     let can_copy = has_sel && !state.is_playing;
     let has_clip = state.copied_entity.is_some() && !state.is_playing;

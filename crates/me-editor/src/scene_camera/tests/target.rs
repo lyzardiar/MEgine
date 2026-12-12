@@ -167,3 +167,30 @@ fn scene_target_sprite_commit_remains_one_undo_step() {
     editor.key(KeyCode::KeyZ, ModifiersState::CONTROL);
     assert_eq!(editor.local(owner), initial);
 }
+
+#[test]
+fn multient_scene_modifier_picks_extend_and_toggle_without_entering_single_drag() {
+    for two_d in [false, true] {
+        let (mut editor, first, hit) = pair(two_d);
+        editor.state.gizmo_mode = me_render::GizmoMode::Translate;
+        for mods in [ModifiersState::SHIFT, ModifiersState::CONTROL] {
+            let tree = editor.tree();
+            let at = center(find_rect(&tree, "scene_view").unwrap());
+            editor.input.modifiers = mods;
+            editor.click(&tree, at, MouseButton::Left);
+            assert_eq!(editor.state.selected_entities(), &[first, hit]);
+            assert!(editor.input.active_drag.is_none());
+            let tree = editor.tree();
+            let marker = format!("scene_view::selection_{}", hit.to_bits());
+            assert!(tree.iter().any(|(_, n)| n.name == marker && n.style.hit_test_transparent));
+            editor.input.modifiers = ModifiersState::empty();
+            let menu = context(&mut editor, Some(hit));
+            assert!(find_rect(&menu, "SceneCtx_DeleteHit").is_none());
+            editor.key(KeyCode::Delete, ModifiersState::empty());
+            assert!(editor.app.world.get_entity(hit).is_ok());
+            assert_eq!(editor.depth(), 0);
+            editor.state.close_menus();
+            editor.state.select_entity(Some(first), &editor.app);
+        }
+    }
+}

@@ -15,7 +15,7 @@ impl EditorState {
     }
 
     fn store_subtree(&mut self, app: &mut App, cut: bool) {
-        if self.is_playing { return; }
+        if self.is_playing || self.block_single_entity_action() { return; }
         let Some(root) = self.selected else { return };
         if cut && prefab_ops::child_locked(app, root) {
             prefab_ops::topology_feedback(self, root);
@@ -56,7 +56,7 @@ impl EditorState {
     }
 
     pub fn paste_entity(&mut self, as_child: bool, app: &mut App) {
-        if self.is_playing { return; }
+        if self.is_playing || self.block_single_entity_action() { return; }
         let parent = if as_child {
             let Some(parent) = self.selected else { return };
             Some(parent)
@@ -67,7 +67,7 @@ impl EditorState {
     }
 
     pub fn duplicate_selected(&mut self, app: &mut App) {
-        if self.is_playing { return; }
+        if self.is_playing || self.block_single_entity_action() { return; }
         let Some(root) = self.selected else { return };
         if prefab_ops::child_locked(app, root) {
             prefab_ops::topology_feedback(self, root);

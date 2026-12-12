@@ -22,7 +22,7 @@ impl EditorState {
         } else {
             app.world.get::<me_render::MeshRenderer>(entity).is_some_and(|mesh| mesh.enabled && mesh.mesh_id != u32::MAX)
         };
-        if !rendered || edit && (self.is_playing || self.is_paused || self.script_debug.paused.is_some()
+        if !rendered || edit && (self.multi_selected() || self.is_playing || self.is_paused || self.script_debug.paused.is_some()
             || prefab_ops::child_locked(app, entity)) { return None; }
         Some(entity)
     }

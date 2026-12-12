@@ -267,7 +267,9 @@ fn build_hierarchy_section(tree: &mut UiTree, app: &mut App, state: &EditorState
     let focused_panel = state.focus_panel == FocusPanel::Hierarchy;
     let dirty = if state.scene_dirty { "*" } else { "" };
     let scene_label = format!("{}{dirty}", state.active_scene_name.trim_end_matches(".ron").trim_end_matches(".mscene"));
-    let count_badge = nodes.len().to_string();
+    let count_badge = if state.multi_selected() {
+        format!("{} selected", state.selected_entities().len())
+    } else { nodes.len().to_string() };
 
     for (index, f) in flat.iter().enumerate().skip(start).take(visible) {
         let row = match f.e {
@@ -344,7 +346,7 @@ fn build_entity_row(
     let id = format!("EntityRow_{bits}");
     let hidden = state.hidden_entities.contains(&bits);
     let locked = state.locked_entities.contains(&bits);
-    let selected = state.selected == Some(e);
+    let selected = state.entity_selected(e);
     let renaming = state.focused_input == FocusedInput::HierarchyRename && state.rename_entity == Some(e);
     let hovered_row = state.hovered == id || state.hovered == format!("HierVis_{bits}") || state.hovered == format!("HierLock_{bits}");
     let has_drag_badge = !renaming && n.controls.iter().any(|(name, _)| matches!(*name, "DRAG" | "DROP"));
@@ -354,6 +356,7 @@ fn build_entity_row(
         (pk::SEL, 1.0, color)
     } else {
         if state.script_ui.hierarchy_flash.is_some_and(|(entity, time)| entity == e && time.elapsed().as_secs_f32() < 1.2) { (pk::SEL, 1.5, pk::PINK) }
+        else if state.multi_selected() && state.selected == Some(e) { (pk::SEL, 1.0, pk::PINK) }
         else { kit::row_fill(state, &id, selected, focused_panel) }
     };
     let r = tree.spawn(

@@ -69,6 +69,25 @@ pub fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState, w: f32
     if state.audio.deferred.is_some() && let Some(draft) = &state.audio.draft {
         return crate::state::audio::importer_ui::build(tree, app, state, &draft.path, w, h);
     }
+    if state.multi_selected() && !state.inspector_locked {
+        let body = tree.spawn("InspectorBody", WidgetKind::Panel, UiStyle {
+            width: Some(w), height: Some(h), direction: FlexDir::Column, gap: 8.0,
+            pad: Some([12.0; 4]), fill_color: pk::SIDE, clip_children: true, ..Default::default()
+        });
+        let count = format!("{} GameObjects selected", state.selected_entities().len());
+        let name = state.selected.and_then(|e| app.world.get::<SceneName>(e)).map_or("Unnamed", |name| name.0.as_str());
+        let primary = format!("Primary  {name}");
+        for (id, text, color) in [
+            ("InspSelectionCount", count.as_str(), pk::HI),
+            ("InspSelectionPrimary", primary.as_str(), pk::TEXT),
+            ("InspSelectionHint", "Ctrl-click to toggle selection", pk::MUTED),
+            ("InspSelectionEdit", "Select one object to edit components", pk::MUTED),
+        ] {
+            let row = kit::text(tree, id, text, 12.0, color, FontKind::Sans, Some((w - 24.0).max(1.0)));
+            tree.add_child(body, row);
+        }
+        return body;
+    }
     if state.inspector_locked && let Some(asset) = &state.locked_asset {
         return asset_lock::build(tree, state, asset, w, h);
     }

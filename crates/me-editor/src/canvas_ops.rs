@@ -336,6 +336,7 @@ impl EditorState {
     }
 
     pub(crate) fn move_sibling(&mut self, app: &mut App, delta: isize) {
+        if self.block_single_entity_action() { return; }
         let Some(entity) = self.selected else { return };
         let parent = parent_of(&app.world, entity);
         let siblings = siblings(&app.world, parent);

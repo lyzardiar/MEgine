@@ -260,7 +260,7 @@ impl EditorState {
     }
 
     pub(crate) fn can_move_selected_in_view(&self, app: &App) -> bool {
-        !self.is_playing && self.selected.is_some_and(|entity| {
+        !self.multi_selected() && !self.is_playing && self.selected.is_some_and(|entity| {
             self.scene_pickable(entity) && app.world.get::<LocalTransform>(entity).is_some()
         })
     }

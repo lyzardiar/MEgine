@@ -639,6 +639,16 @@ impl EditorInputController {
         }
         let in_project = matches!(state.focus_panel, FocusPanel::Project | FocusPanel::Assets);
         let scene_shortcuts = !in_project && state.focus_panel != FocusPanel::Game && state.open_menu == OpenMenu::None;
+        if pressed && scene_shortcuts && state.multi_selected()
+            && (matches!(code, KeyCode::Delete | KeyCode::Backspace | KeyCode::F2)
+                || ctrl && (matches!(code, KeyCode::KeyX | KeyCode::KeyD | KeyCode::KeyV)
+                    || code == KeyCode::KeyC && !alt && !shift || code == KeyCode::KeyF && (alt || shift))
+                || alt && (matches!(code, KeyCode::ArrowUp | KeyCode::ArrowDown)
+                    || shift && matches!(code, KeyCode::KeyA | KeyCode::KeyN)))
+        {
+            state.block_single_entity_action();
+            return;
+        }
 
         if pressed && !alt && matches!(state.focus_panel, FocusPanel::Project | FocusPanel::Assets)
             && state.focused_input == FocusedInput::None
@@ -696,6 +706,8 @@ impl EditorInputController {
             KeyCode::ArrowUp if pressed && alt && !ctrl && !shift && state.focus_panel == FocusPanel::Scene => { crate::sorting_group_gizmos::shortcut(state, app, ctrl, shift); }
             KeyCode::ArrowDown if pressed && alt && !ctrl && !shift && state.focus_panel == FocusPanel::Hierarchy => state.move_sibling(app, 1),
             KeyCode::ArrowUp if pressed && alt && !ctrl && !shift && state.focus_panel == FocusPanel::Hierarchy => state.move_sibling(app, -1),
+            KeyCode::ArrowDown | KeyCode::ArrowUp if pressed && shift && !alt && !ctrl && scene_shortcuts
+                && state.focus_panel == FocusPanel::Hierarchy => state.extend_hierarchy_step(code == KeyCode::ArrowDown, app),
             KeyCode::ArrowDown if pressed && state.focus_panel == FocusPanel::Hierarchy => state.step_hierarchy_selection(1, app),
             KeyCode::ArrowUp if pressed && state.focus_panel == FocusPanel::Hierarchy => state.step_hierarchy_selection(-1, app),
             KeyCode::ArrowLeft if pressed && state.focus_panel == FocusPanel::Hierarchy && state.hierarchy_search.trim().is_empty() => {
@@ -908,6 +920,9 @@ impl EditorInputController {
             self.active_drag = None;
         } else if state.anim2d.slice_picker_anchor.is_some() {
             state.anim2d.slice_picker_anchor = None;
+        } else if state.multi_selected() {
+            state.select_entity(None, app);
+            state.status_message = "Selection cleared".into();
         } else {
             return false;
         }

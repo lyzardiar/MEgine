@@ -59,7 +59,7 @@ pub fn attach_active_popover(
     use crate::inspector_panel::prefab;
     if prefab::prefab_ops::is_menu(state.open_menu) { return prefab::inspector_prefab_popup::attach(tree, root, app, state, [win_w, win_h]); }
     if crate::inspector_skin2d::swap::is_open(state) { return crate::inspector_skin2d::swap::attach(tree, root, state, app, [win_w, win_h]); }
-    let has_sel = state.selected.is_some();
+    let has_sel = !state.multi_selected() && state.selected.is_some();
     let child_locked = state.selected.is_some_and(|entity| prefab::prefab_ops::child_locked(app, entity));
     let can_copy = has_sel && !state.is_playing;
     let has_clip = state.copied_entity.is_some() && !state.is_playing;
@@ -72,7 +72,7 @@ pub fn attach_active_popover(
     let can_undo = !state.is_playing && tx_log.is_some_and(|l| l.undo_len() > 0);
     let can_redo = !state.is_playing && tx_log.is_some_and(|l| l.redo_len() > 0);
 
-    let (anchor, entries): (&str, Vec<MenuEntry>) = match state.open_menu {
+    let (anchor, mut entries): (&str, Vec<MenuEntry>) = match state.open_menu {
         OpenMenu::PrefabOverrides | OpenMenu::PrefabRevertAll | OpenMenu::PrefabFieldContext | OpenMenu::PrefabComponentContext => return,
         OpenMenu::None | OpenMenu::ScriptDebugPopover | OpenMenu::ScriptAssetPick | OpenMenu::ScriptEntityPick | OpenMenu::ScriptSlotMenu => return,
         OpenMenu::CameraStack2D => return crate::inspector_camera_stack_2d::attach(tree, root, state, app, [win_w, win_h]),
@@ -502,6 +502,7 @@ pub fn attach_active_popover(
     } else {
         find_rect(tree, anchor).unwrap_or(UiRect { x: 100.0, y: TITLE_H, width: 0.0, height: 0.0 })
     };
+    if state.multi_selected() { crate::scene_ops::multi_selection::disable_single_targets(&mut entries); }
     let (entries, search_focus) = if state.open_menu == OpenMenu::AddComponent {
         let result = crate::component_search::presentation(state, entries, win_h);
         crate::component_search::remember_focus(state, result.1.as_deref());

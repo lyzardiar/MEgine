@@ -435,7 +435,7 @@ impl EditorInputController {
         if button == MouseButton::Left && btn_state.is_pressed() { line::begin_pointer_press(state); }
         if button == MouseButton::Left && btn_state == ElementState::Released && (crate::nav_actions::finish_scrub(state, app, self.cursor_px[0], self.modifiers.shift_key()) || line::release(state, app, self.cursor_px)) { return; }
         if btn_state.is_pressed() && (crate::audio_mixer_input::pointer_target(tree, state, self.cursor_px) != "scene_view" || button != MouseButton::Left) { line::blur(state); }
-        if crate::state::audio::overlay::gizmos::pointer(state, app, tree, self.cursor_px, button, btn_state,
+        if !state.multi_selected() && crate::state::audio::overlay::gizmos::pointer(state, app, tree, self.cursor_px, button, btn_state,
             self.active_drag.is_none() && !self.space_held && !self.modifiers.alt_key() && state.tile_brush.mode().is_none() && state.script_debug.paused.is_none(), self.modifiers.shift_key()) { return; }
         if self.particle_capture_button(button, btn_state, tree, state, app) { return; }
         if self.weight_brush_button(button, btn_state, tree, state, app) { return; }
@@ -445,7 +445,7 @@ impl EditorInputController {
         if crate::inspector_graphic_effects::pointer_button(tree, self.cursor_px, button, btn_state, state, app) { return; }
         if btn_state.is_pressed() && crate::inspector_panel::prefab::apply::pointer(tree, self.cursor_px, button == MouseButton::Left, state, app) { return; }
         if button == MouseButton::Left && btn_state.is_pressed() && crate::inspector_panel::nested_asset::click(&crate::controls_ctx::hover_name(tree, self.cursor_px[0], self.cursor_px[1]), state, app) { return; }
-        if crate::inspector_components::physics_3d::joint_tool::pointer(state, app, tree, self.cursor_px, button, btn_state) { return; }
+        if !state.multi_selected() && crate::inspector_components::physics_3d::joint_tool::pointer(state, app, tree, self.cursor_px, button, btn_state) { return; }
         if crate::physics_2d::joints_gizmo::active(state) {
             if button == MouseButton::Left && !btn_state.is_pressed() { crate::physics_2d::joints_gizmo::finish(state, app, true); }
             return;
@@ -824,7 +824,7 @@ impl EditorInputController {
             crate::inspector_2d_actions::handle_command(&name, state, app);
             return;
         }
-        if let Some((joint, rotate)) = crate::scene_skin2d_overlay::handle_id(&name) && let Some(view) = find_named_rect(tree, "scene_view") {
+        if !state.multi_selected() && let Some((joint, rotate)) = crate::scene_skin2d_overlay::handle_id(&name) && let Some(view) = find_named_rect(tree, "scene_view") {
             state.close_menus();
             self.active_drag = crate::scene_skin2d_overlay::press(state, app, joint, rotate, view, self.cursor_px).map(|drag| ActiveDrag::BoneRotate(Box::new(drag)));
             return;
@@ -908,6 +908,14 @@ impl EditorInputController {
 
         if let Some(bits) = name.strip_prefix("EntityRow_").and_then(|s| s.parse::<u64>().ok()) { if crate::font_importer::guard_dynamic(&name, dbl, state) { return; }
             let entity = Entity::from_bits(bits);
+            if state.multi_selected() || self.modifiers.control_key() || self.modifiers.shift_key() {
+                // A selection gesture must never also begin a single-row reparent.
+                if crate::sprite_draft_leave::guard_dynamic(&name, dbl, state)
+                    || crate::localization_table_ui::guard_dynamic(&name, dbl, state) { return; }
+                state.close_menus();
+                state.pick_entity(app, Some(entity), FocusPanel::Hierarchy, self.modifiers.control_key(), self.modifiers.shift_key());
+                return;
+            }
             let camera_canvas = state.inspected_entity().filter(|&canvas| {
                 app.world.get::<me_render::Camera3D>(entity).is_some() && app.world.get::<me_scene::UiCanvas>(canvas)
                     .is_some_and(|canvas| canvas.render_mode != me_scene::CanvasRenderMode::ScreenSpaceOverlay)
@@ -1138,7 +1146,7 @@ impl EditorInputController {
             "CamPreset_Persp" => state.set_camera_preset(None, app),
             "game_view" => state.focus_panel = FocusPanel::Game,
             "scene_view" => {
-                if !self.space_held && !self.modifiers.alt_key() && crate::nav_actions::pick(state, app, self.cursor_px, rect, self.modifiers.shift_key(), self.modifiers.control_key(), renderer.as_deref()) { return; } else if !self.space_held && !self.modifiers.alt_key() && self.active_drag.is_none() && joint_handle.is_none()
+                if !state.multi_selected() && !self.space_held && !self.modifiers.alt_key() && crate::nav_actions::pick(state, app, self.cursor_px, rect, self.modifiers.shift_key(), self.modifiers.control_key(), renderer.as_deref()) { return; } else if !state.multi_selected() && !self.space_held && !self.modifiers.alt_key() && self.active_drag.is_none() && joint_handle.is_none()
                     && crate::inspector_panel::line_renderer_2d::scene::press(state, app, self.cursor_px, rect, self.modifiers.shift_key())
                 {
                     crate::inspector_panel::line_renderer_2d::scene::reveal_selection(state, tree);
