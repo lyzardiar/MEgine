@@ -2,6 +2,11 @@
 
 优先阅读[引擎交付结果](implemented-capabilities.md)。本页供复核测试范围、候选版本和未通过项使用。
 
+## 2026-12-12　原生编辑器交互审查
+
+- `E01`、`E03`、`E02` 对应 `01d04dc5a9..15af6c5628`（含首尾）。Hierarchy 组件检索、Console 可见记录复制、Project 分栏与异步预览共 36 份 Rust 文件通过 rustfmt 语法解析，`git diff --check` 退出 0。
+- Windows 在已有 Debug 上运行 `start-fast.bat --nographics --capture-editor tmp/docs-artifacts/editor-audit/quick-project.png --width 1440 --height 900 --layout default --project-dir canvas-2d-mvp/Textures --project-zoom 72 --hier-search t:MeshRenderer` 退出 0。旧版可复现四张 PNG 显示同一图标及组件检索漏项。首次构建报顶点缓冲布局类型错误，已修正对应源码。按用户要求中止后续编译，未核验最终二进制。新增用例、原生分栏拖动、剪贴板、GPU 首帧和大目录冷／热滚动性能均待测。证据见本地 `tmp/docs-artifacts/editor-audit/` 下的 `quick-project.png`、`build1.log`、`E01-03-static.log` 与 `drafts/perf/`。
+
 ## 2026-12-12　v2 专项集成
 
 `hub_32826711` 覆盖 `ba8912b..b794e72`，共 19 个源分支。按变更范围复用批内未受影响的结果。
