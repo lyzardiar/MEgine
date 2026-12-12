@@ -183,8 +183,13 @@ impl EditorState {
             crate::play_scene_switch::begin(self, &mut app.world, &project, &scripts);
         }
         self.pre_play_viewport_tab = self.viewport_tab;
-        self.pre_play_maximized = self.game_maximize_on_play.then(|| self.dock.maximized.clone());
+        self.pre_play_game_camera = crate::game_input::camera::selected(&app.world);
+        self.pre_play_maximized = (self.game_maximize_on_play || self.dock.maximized.as_ref().is_some_and(|tab| tab.id != "game_view"))
+            .then(|| self.dock.maximized.clone());
         self.viewport_tab = ViewportTab::Game;
+        if matches!(self.focus_panel, crate::state::FocusPanel::Scene | crate::state::FocusPanel::Game) {
+            self.focus_panel = crate::state::FocusPanel::Game;
+        }
         if self.game_maximize_on_play {
             self.dock.maximized = Some(DockTab::new("game_view", "Game", true));
         } else if !self.dock.is_tab_active("game_view") {
@@ -319,6 +324,8 @@ impl EditorState {
             app.world.insert_resource(transactions);
         }
         if let Some(subtree) = &mut self.copied_entity { subtree.rebind_scene_entities(&id_map); }
+        let restored_camera = self.pre_play_game_camera.take().and_then(|camera| id_map.get(&camera.to_bits()).copied());
+        crate::game_input::camera::set(&mut app.world, restored_camera);
         self.remap_scene_selection(&id_map);
         self.tile_brush.set_target(self.tile_brush.target().and_then(|layer| id_map.get(&layer.to_bits()).copied()));
         crate::inspector_anim2d::blend::reset(self);
@@ -345,8 +352,16 @@ impl EditorState {
         if let Some(previous) = self.pre_play_maximized.take() {
             self.dock.maximized = previous.filter(|tab| self.dock.is_tab_present(&tab.id));
         }
-        if self.dock.maximized.is_none() && self.pre_play_viewport_tab == ViewportTab::Scene && !self.dock.is_tab_active("scene_view") {
-            self.open_dock_panel("scene_view", "Scene", &["game_view"]);
+        let (tab, title, sibling) = match self.viewport_tab {
+            ViewportTab::Scene => ("scene_view", "Scene", "game_view"),
+            ViewportTab::Game => ("game_view", "Game", "scene_view"),
+        };
+        if self.dock.maximized.is_none() && !self.dock.is_tab_active(tab) {
+            self.open_dock_panel(tab, title, &[sibling]);
+        }
+        if matches!(self.focus_panel, crate::state::FocusPanel::Scene | crate::state::FocusPanel::Game) {
+            let maximized = self.dock.maximized.as_ref().map(|tab| tab.id.clone());
+            crate::controls_ctx::sync_focus_panel_from_tab(self, maximized.as_deref().unwrap_or(tab));
         }
         let same_selection = self.selected.and_then(|entity| id_map.get(&entity.to_bits()).copied()) == restored_sel;
         let part_focus = self.canvas_controls.focus.clone().filter(|id| crate::inspector_skin2d::swap::tab_control(id));

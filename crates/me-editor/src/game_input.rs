@@ -1,5 +1,6 @@
 //! Game View pointer, wheel, keyboard and text input.
 
+pub(crate) mod camera;
 pub(crate) mod resolution;
 mod text;
 pub(crate) mod touch;
@@ -111,6 +112,8 @@ pub(crate) fn game_pixel_status_for_slot(world: &me_ecs::World, slot: UiRect) ->
     if resolution::fixed(world).is_some() && physical_game_slot(slot).is_none() { return GamePixelStatus::Paused; }
     let slot = resolution::camera_rect(world, slot);
     if resolution::unsupported(world) { return GamePixelStatus::Unavailable("Fixed resolution exceeds this device's limits"); }
+    // An explicit preview is always a regular perspective screen camera.
+    if camera::selected(world).is_some() { return GamePixelStatus::Disabled; }
     if scene.camera.pixel_perfect_2d.is_some() && let Some(frame) = world.get_resource::<GameParticleDrawFrame3D>() {
         return game_pixel_status(&ExtractedScene { particle_draws_3d: frame.0.clone(), ..scene.clone() }, slot, limit);
     }
@@ -261,7 +264,7 @@ impl EditorState {
             viewport.window_slot = cached.viewport.window_slot;
         }
         let screen_active = app.world.get_resource::<GameScreenPlan>().is_some_and(|plan| plan.0.is_some()) || CanvasScreenPresentation::is_configured(&mut app.world);
-        let view = if screen_active { sync_game_view(app, self, viewport.window_slot).1 } else {
+        let view = if screen_active || camera::selected(&app.world).is_some() { sync_game_view(app, self, viewport.window_slot).1 } else {
             let mut view = game_view(&app.world, viewport.window_slot, viewport.target_size, app.world.resource::<ExtractedScene>());
             view.viewport.dpi_scale = viewport.dpi_scale;
             view
@@ -491,6 +494,7 @@ impl EditorState {
                 self.close_menus();
                 self.game_input.captured = true;
                 self.focus_panel = FocusPanel::Game;
+                self.viewport_tab = crate::state::ViewportTab::Game;
                 self.sync_game_action_gate(app);
             }
         }
@@ -528,6 +532,7 @@ impl EditorState {
         if inside && action == PointerAction::Press(MouseButton::Left) {
             self.game_input.captured = true;
             self.focus_panel = FocusPanel::Game;
+            self.viewport_tab = crate::state::ViewportTab::Game;
         }
         let captured = self.game_captured();
         if !captured && (action != PointerAction::Move || !inside && self.game_input.last_hit.is_none()) { return false; }
@@ -720,6 +725,10 @@ pub(crate) fn sync_game_view(app: &mut App, state: &EditorState, slot: UiRect) -
     app.world.resource_mut::<ExtractedScene>().aspect = aspect;
     app.tick_edit_only();
     let mut scene = crate::build_viewport_scene(app, state, false, aspect);
+    if let Some((entity, camera)) = camera::reconcile(app, aspect) {
+        scene.active_camera = Some(entity);
+        scene.camera = camera;
+    }
     if state.is_playing && scene.active_camera.is_some() && let Some(frame) = app.world.get_resource::<GameParticleDrawFrame3D>() {
         scene.particle_draws_3d = frame.0.clone();
     }

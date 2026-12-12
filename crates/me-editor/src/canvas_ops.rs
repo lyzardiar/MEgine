@@ -228,7 +228,7 @@ impl EditorState {
             let entity = entities[selected_index];
             if let Some(parent) = parent_of(&app.world, entity) { self.collapsed_nodes.remove(&parent.to_bits()); }
             self.select_entity(Some(entity), app);
-            self.set_rect_tool(true);
+            if kind != "MainCamera2D" { self.set_rect_tool(true); }
         }
     }
 

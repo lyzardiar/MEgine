@@ -103,7 +103,8 @@ pub fn build_game_pane(
         WidgetKind::Panel,
         UiStyle { direction: FlexDir::Column, width: Some(w), height: Some(h), gap: 0.0, corner_radius: 0.0, fill_color: pk::EDITOR, clip_children: true, flex_shrink: 0.0, ..Default::default() },
     );
-    let has_camera = app.world.resource::<ExtractedScene>().active_camera.is_some();
+    let preview = crate::game_input::camera::reconcile(app, 1.0);
+    let has_camera = preview.is_some() || app.world.resource::<ExtractedScene>().active_camera.is_some();
     let has_overlay = !has_camera && app.world.query::<(me_ecs::Entity, &UiCanvas)>().iter(&app.world)
         .any(|(entity, canvas)| canvas.render_mode == CanvasRenderMode::ScreenSpaceOverlay && EditorState::is_entity_active(app, entity));
     let content_h = (h - GAME_BAR_H - 1.0 - crate::script_debug_ui::paused_height(state, w)).max(0.0);
@@ -181,6 +182,10 @@ fn game_content_size([width, height]: [f32; 2], aspect: Option<f32>) -> [f32; 2]
 }
 
 fn camera_recovery_button(tree: &mut UiTree, state: &EditorState, label: &str, height: f32, available_w: f32) -> UiNodeId {
+    if state.is_playing {
+        let caption = if available_w < 110.0 { "Stop to add" } else { "Stop Play to add a camera" };
+        return kit::text(tree, "GameCameraStopHint", caption, 11.0, pk::WARN, FontKind::Sans, Some(available_w));
+    }
     let create = kit::text_btn(tree, state, "GameCreateCam2DBtn", None, label, false, height, true, false, pk::WARN);
     let style = tree.get(create).unwrap().style;
     if style.width.is_some_and(|width| width > available_w) {
@@ -330,12 +335,13 @@ pub(crate) fn build_game_toolbar(tree: &mut UiTree, state: &EditorState, pixel: 
     // Display, aspect, locale and spacer add three gaps to the action buttons' count.
     let full_gaps = action_labels.len() + 3 + usize::from(full_diagnostic.is_some());
     let full_width = padding.iter().sum::<f32>() + gap * full_gaps as f32
-        + kit::measure("Display 1", 11.5, FontKind::Sans) + 2.0 + fixed_width(aspect) + fixed_width(locale)
+        + kit::text_btn_width("Camera", false, true) + fixed_width(aspect) + fixed_width(locale)
         + action_labels.iter().map(|label| kit::text_btn_width(label, false, false)).sum::<f32>()
         + full_diagnostic.as_deref().map_or(0.0, |label| kit::text_btn_width(label, false, false));
     let compact = width < if hidden == 0 { 660.0 } else { 720.0 } || width < full_width;
     if !compact {
-        let disp = kit::text(tree, "GameDisplayLbl", "Display 1", 11.5, pk::MUTED, FontKind::Sans, None);
+        let disp = kit::text_btn(tree, state, "GameDisplayLbl", None, "Camera", true, 22.0, true, state.open_menu == OpenMenu::GameCamera, pk::HI);
+        tree.get_mut(disp).unwrap().accessible_label = Some("Game preview camera".into());
         tree.add_child(bar, disp);
     }
     tree.add_child(bar, aspect);

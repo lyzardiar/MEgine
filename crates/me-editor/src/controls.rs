@@ -713,8 +713,8 @@ impl EditorInputController {
             match crate::controls_ctx::region_at(tree, self.cursor_px[0], self.cursor_px[1], &["InspectorBody", "HierarchySection", "GamePane", "ScenePane"]).as_deref() {
                 Some("InspectorBody") => state.focus_panel = FocusPanel::Inspector,
                 Some("HierarchySection") => state.focus_panel = FocusPanel::Hierarchy,
-                Some("GamePane") => state.focus_panel = FocusPanel::Game,
-                Some("ScenePane") => state.focus_panel = FocusPanel::Scene,
+                Some("GamePane") => sync_focus_panel_from_tab(state, "game_view"),
+                Some("ScenePane") => sync_focus_panel_from_tab(state, "scene_view"),
                 _ => {}
             }
         }
@@ -1021,6 +1021,7 @@ impl EditorInputController {
             crate::project_panel::favorites::BUTTON => Some(OpenMenu::ProjectFavorites),
             "ShadingBtn" => Some(OpenMenu::Shading),
             "SceneGizmoTypesBtn" => Some(OpenMenu::SceneGizmoTypes),
+            "GameDisplayLbl" => Some(OpenMenu::GameCamera),
             "GameAspectBtn" => Some(OpenMenu::GameAspect),
             "RectAnchorPresetBtn" if state.inspected_entity().is_some_and(|e| crate::canvas_layout_actions::driven_parent(app, e).is_none()) => Some(OpenMenu::AnchorPreset),
             _ => None,
@@ -1146,7 +1147,7 @@ impl EditorInputController {
             "GizmoScaleBtn" => { state.skin2d.brush.exit(); crate::tile_palette::deactivate_tool(state, "Tool changed"); state.set_rect_tool(false); state.gizmo_mode = GizmoMode::Scale; }
             "ToggleGridBtn" => state.show_grid = !state.show_grid,
             "CamPreset_Persp" => state.set_camera_preset(None, app),
-            "game_view" => state.focus_panel = FocusPanel::Game,
+            "game_view" => sync_focus_panel_from_tab(state, "game_view"),
             "scene_view" => {
                 if !state.multi_selected() && !self.space_held && !self.modifiers.alt_key() && crate::nav_actions::pick(state, app, self.cursor_px, rect, self.modifiers.shift_key(), self.modifiers.control_key(), renderer.as_deref()) { return; } else if !state.multi_selected() && !self.space_held && !self.modifiers.alt_key() && self.active_drag.is_none() && joint_handle.is_none()
                     && crate::inspector_panel::line_renderer_2d::scene::press(state, app, self.cursor_px, rect, self.modifiers.shift_key())

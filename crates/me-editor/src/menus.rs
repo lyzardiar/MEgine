@@ -472,6 +472,7 @@ pub fn attach_active_popover(
         OpenMenu::Shading => ("ShadingBtn", shading_mode_entries(debug)),
         OpenMenu::SceneGizmoTypes => ("SceneGizmoTypesBtn", crate::viewport_scene::gizmo_types::entries(state)),
         OpenMenu::LocalePreview => ("__ANCHOR__", crate::localization_preview::entries(state)),
+        OpenMenu::GameCamera => ("GameDisplayLbl", crate::game_input::camera::entries(app, state)),
         OpenMenu::GameAspect => (
             "GameAspectBtn",
             vec![
@@ -485,6 +486,8 @@ pub fn attach_active_popover(
                 item_ex("GameSize1080p", None, "1920 × 1080", "", true, state.game_aspect == GameAspect::Fixed([1920, 1080])),
                 item_ex("GameSizePortrait", None, "1080 × 1920", "", true, state.game_aspect == GameAspect::Fixed([1080, 1920])),
                 item("GameSizeCustom", None, "Custom resolution…", ""),
+                MenuEntry::Separator,
+                submenu("game-preview-camera", Some(ic::VIDEO), "Camera output", crate::game_input::camera::entries(app, state)),
             ],
         ),
     };

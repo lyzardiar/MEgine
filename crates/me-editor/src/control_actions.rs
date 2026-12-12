@@ -7,7 +7,7 @@ use crate::scene_leave::{self, Action as SceneAction};
 use crate::project_panel::{LIST_MODE_ZOOM, ZOOM_MAX, ZOOM_MIN};
 use crate::state::{
     AssetFavorite, AssetTypeFilter, EditorLayout, EditorState, FocusPanel, FocusedInput, HandlePivot,
-    HandleSpace, OpenMenu, ViewportTab,
+    HandleSpace, OpenMenu,
 };
 use crate::tool_actions::{apply_tool_slider, handle_tool_command};
 use me_agent::ContextAttachment;
@@ -226,11 +226,11 @@ pub fn handle_unity_command(
 
         // Window / Dock Panel focus & open
         "VpTab_Scene" | "Win_Scene" => {
-            state.viewport_tab = ViewportTab::Scene;
+            crate::controls_ctx::sync_focus_panel_from_tab(state, "scene_view");
             state.open_dock_panel("scene_view", "Scene", &["game_view"]);
         }
         "VpTab_Game" | "Win_Game" => {
-            state.viewport_tab = ViewportTab::Game;
+            crate::controls_ctx::sync_focus_panel_from_tab(state, "game_view");
             state.open_dock_panel("game_view", "Game", &["scene_view"]);
         }
         "Win_Hierarchy" | "ToggleSidebarBtn" => state.open_dock_panel("hierarchy", "Hierarchy", &["scene_view"]),
@@ -251,6 +251,7 @@ pub fn handle_unity_command(
         "ToggleSidebarAssetsBtn" => state.show_sidebar_assets = !state.show_sidebar_assets,
 
         // Game Toolbar
+        id if crate::game_input::camera::command(id, state, app) => {}
         id if crate::game_input::resolution::menu_command(id, state, app) => {}
         "GameStatsBtn" => state.game_show_stats = !state.game_show_stats,
         "GameCanvasDiagBtn" => {
@@ -351,7 +352,16 @@ pub fn handle_unity_command(
             }
         }
         "New2DSceneBtn" => scene_leave::request(SceneAction::New2d, state, app, renderer),
-        "GameCreateCam2DBtn" => state.create_canvas_object(app, "MainCamera2D", None, None, None),
+        "GameCreateCam2DBtn" => {
+            if state.is_playing {
+                state.status_message = "Stop Play before adding a camera to the scene.".into();
+            } else if !state.tools.frame_dbg.frozen(2) {
+                app.tick_edit_only();
+                if app.world.resource::<me_render::ExtractedScene>().active_camera.is_none() {
+                    state.create_canvas_object(app, "MainCamera2D", None, None, None);
+                }
+            }
+        }
         "HierEmptyCreateSpriteBtn" => state.create_canvas_object(app, "Sprite", None, None, None),
         "HierEmptyCreateCanvasBtn" => state.create_canvas_object(app, "Canvas", None, None, None),
         "HierMoveUpBtn" => state.move_sibling(app, -1),

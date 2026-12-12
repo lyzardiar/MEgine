@@ -277,8 +277,8 @@ pub(crate) fn commit_transform_drag(
 pub(crate) fn sync_focus_panel_from_tab(state: &mut EditorState, tab_id: &str) {
     if tab_id != "scene_view" { crate::inspector_panel::line_renderer_2d::scene::blur(state); }
     state.focus_panel = match tab_id {
-        "scene_view" => FocusPanel::Scene,
-        "game_view" => FocusPanel::Game,
+        "scene_view" => { state.viewport_tab = crate::state::ViewportTab::Scene; FocusPanel::Scene }
+        "game_view" => { state.viewport_tab = crate::state::ViewportTab::Game; FocusPanel::Game }
         "hierarchy" => FocusPanel::Hierarchy,
         "project" => FocusPanel::Project,
         "console" => FocusPanel::Console,
