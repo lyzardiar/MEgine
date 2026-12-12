@@ -494,3 +494,40 @@ fn image_native_size_uses_bound_render_texture_dimensions() {
         [125.0, 47.0]
     );
 }
+
+#[test]
+fn image_gradient_lock_rejects_open_picker_and_stale_color_confirmation() {
+    use crate::inspector_image_fill::gradient;
+    use crate::menu_engine::MenuEntry;
+    let mut fx = Fixture::new();
+    fx.command(gradient::ENABLE);
+    let original = fx.image().linear_gradient.clone().unwrap();
+    fx.command(gradient::START);
+    gradient::stage(&mut fx.state, [0.1, 0.2, 0.3, 1.0]);
+    assert!(fx.state.image_gradient_draft.is_some());
+    let before = fx.tx();
+    fx.state.locked_entities.insert(fx.owner.to_bits());
+    let owner = fx.owner;
+    gradient::with_scene_preview(&fx.state, &mut fx.app.world, |world| {
+        assert_eq!(world.get::<UiImage>(owner).unwrap().linear_gradient.as_ref(), Some(&original));
+    });
+    fx.command("UiImageGradientConfirm");
+    assert!(fx.state.image_gradient_draft.is_none());
+    for picker in [gradient::DIRECTION, gradient::MENU] {
+        let entries = gradient::picker_entries(&fx.state, &fx.app, picker).unwrap();
+        assert_eq!(entries.len(), 2);
+        assert!(entries.iter().all(|item| matches!(item, MenuEntry::Item { enabled: false, .. })));
+    }
+    for id in [gradient::ENABLE, gradient::END, "UiImageGradientVertical", "UiImageGradientReset", "UiImageGradientRevert"] {
+        fx.command(id);
+    }
+    assert!(fx.state.image_gradient_draft.is_none());
+    assert_eq!(fx.image().linear_gradient.as_ref(), Some(&original));
+    assert_eq!(fx.tx(), before);
+    fx.state.locked_entities.remove(&fx.owner.to_bits());
+    fx.command(gradient::ENABLE);
+    assert!(fx.image().linear_gradient.is_none());
+    assert_eq!(fx.tx(), before + 1);
+    assert!(fx.state.undo(&mut fx.app).is_some());
+    assert_eq!(fx.image().linear_gradient.as_ref(), Some(&original));
+}

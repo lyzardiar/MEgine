@@ -24,7 +24,7 @@ fn field(tree: &mut UiTree, body: UiNodeId, state: &EditorState, id: &str, label
 pub(crate) fn build(tree: &mut UiTree, state: &EditorState, body: UiNodeId, image: &UiImage, tint: [f32; 4]) {
     let Some(owner) = state.inspected_entity() else { return; };
     let width = crate::insp_widgets::inspector_available_width(tree, body);
-    let editable = !state.is_playing;
+    let editable = editable(state, owner);
     let saved = image.linear_gradient.as_ref();
     field(tree, body, state, ENABLE, "Linear Gradient", if saved.is_some() { "On" } else { "Off" }, editable);
     let Some(value) = preview(state, owner).or(saved) else { return; };
@@ -51,7 +51,8 @@ pub(crate) fn build(tree: &mut UiTree, state: &EditorState, body: UiNodeId, imag
         wrapped_label(tree, body, "UiImageGradientError", "Invalid gradient. Reset Linear Gradient in the Image menu.", pk::ERR, width - 36.0);
     }
     if !editable {
-        wrapped_label(tree, body, "UiImageGradientReadOnly", "Read-only in Play", pk::MUTED, width - 36.0);
+        let reason = if state.is_playing { "Read-only in Play" } else { "GameObject is locked" };
+        wrapped_label(tree, body, "UiImageGradientReadOnly", reason, pk::MUTED, width - 36.0);
     }
 }
 
