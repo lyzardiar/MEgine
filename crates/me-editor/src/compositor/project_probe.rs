@@ -284,11 +284,13 @@ fn project_full_editor_scroll() {
     run.evidence("last-page.png");
     let moved = run.frame(Some((&last.tree, 6.0)));
     assert!(run.state.project_scroll < max);
-    run.settle();
-    run.frame(Some((&moved.tree, -6.0)));
+    let recent = run.settle();
+    let returned = run.frame(Some((&recent.tree, -6.0)));
     let back = run.settle();
     assert_eq!(run.state.project_scroll, max);
     assert_eq!(back.decoded, last.decoded, "recent page was decoded again");
+    eprintln!("Project recent pages (scroll up then down) visible={} moved_uploads={} return_uploads={} ready_on_return={}/{}",
+        recent.visible, moved.uploads, returned.uploads, returned.ready, returned.visible);
     ui.sort_unstable();
     cpu.sort_unstable();
     complete.sort_unstable();
