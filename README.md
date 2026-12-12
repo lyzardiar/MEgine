@@ -1,5 +1,7 @@
 # MEngine v2
 
+[引擎交付结果](docs/implemented-capabilities.md) · [批次验证与历史查询](docs/testing-batches.md)
+
 Pure Rust cross-platform game engine, dogfooded native editor (`me-ui`), and headless-first AI-Native control plane (`me-agent`).
 
 - **Legacy v1 archive**: preserved permanently at git tag `v1-archive` and branch `codex/frostbound-realms`.

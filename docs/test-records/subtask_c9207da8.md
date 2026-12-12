@@ -1,9 +1,0 @@
-# subtask_c9207da8 · SFE-10 共享 Release 复验
-
-- 候选 `e33fbfafbae119342aa3eb1f453bc6415e5f55e8`，目标 `x86_64-pc-windows-msvc`，Release 默认特性；清单 `G:/work/github/MEgine/tmp/shared-release-candidates/e33fbfaf/candidate.json` SHA-256 `6ec1f1e7473110dc4aceeba50ececfd7c46c7461728fbb6ae907304174e0fe10`。
-- 实测三端 SHA-256：Editor `70e0911095c7fdb98730aa793a22f5b97af2918f8004518260dc4a0a456c76ed`；CLI `9155a54ec730a99a70513635047675e4a7eab4ec716566eaa558a978f6bfafd3`；Player `bd3c992df4a69114b6e0aa6c508fa653e3244d3bd0c9cfbc56c697d9e590f14d`；均与清单一致，包内 Player 与冻结 Player 一致。
-- 命令：`crew-build -- python -B scripts/verify-surface-effector-2d-overlay.py --editor G:/work/github/MEgine/tmp/shared-release-candidates/e33fbfaf/me-editor.exe --cli G:/work/github/MEgine/tmp/shared-release-candidates/e33fbfaf/me-cli.exe --out G:/work/github/MEgine/tmp/docs-artifacts/task_a7e31425/sfe`。总退出码 1；Cook 0，Editor 1，Player on/off 均 0。
-- Player 两帧：每帧 2 batches、24 quads、2184 非背景像素，RGBA 差异 0 像素、最大通道差 0；每帧新增碰撞及触发事件均为 0。Cook BIN SHA-256 `fea91a10507e91d834b934b186fa5106d799f94a3eafe3265e930c7172991e93`；两帧 PNG SHA-256 均为 `e93e376a54291b4beda3f02df0137860bf7e7707e20828337e4b75f10142f0ff`。
-- 失败首差：Editor 日志 `Surface Effector 2D verification failed: unexpected surface effector argument "--capture-surface-effector-2d"`。`crates/me-editor/src/headless_surface_effector_2d.rs:10` 先调用固定步参数解析，再尝试 capture；`crates/me-scene/src/surface_effector_2d_probe.rs:23` 的解析器对项目参数激活并在第 32 行拒绝 capture 参数。脚本调用位于 `scripts/verify-surface-effector-2d-overlay.py:112`。
-- 未通过／未生成：11 态 Scene 原帧、Scene 辅助线像素变化、Editor Game 绘制和像素指标、Editor 两帧 RGBA 和物理事件指标。须修复参数分发、构建新候选后复验；本次未修改业务源码。
-- 本地产物 `G:/work/github/MEgine/tmp/docs-artifacts/task_a7e31425/sfe/`；`report.json` SHA-256 `b916305dd4b673b1cc9d434e47369bd14fd056edb046362c7a5d82c9160cce12`。原始日志、Player 帧及 Cook 产物保留于该目录。

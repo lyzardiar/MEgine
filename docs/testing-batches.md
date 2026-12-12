@@ -1,5 +1,25 @@
 # 批次测试台账
 
+优先阅读[引擎交付结果](implemented-capabilities.md)。本页供复核测试范围、候选版本和未通过项使用。
+
+## 历史任务查询
+
+2026-12-12 归档基线为 `c5654b2bff3ff432c81c0aeac4f3995df773d748`。该提交的 `docs/test-records/` 是本批台账按任务 ID 索引的明细，共 952 条。主干移除 866 份独立文件，保留 86 份有引用或依赖的记录。每项的提交历史、验证范围、结果、待测项和本地证据路径以对应版本的原文为准。归档只确认记录已合入，缺少回执的项目仍待验收。
+
+在仓库根目录执行以下命令。将示例 ID 替换成需要复核的任务或子任务 ID。
+
+```powershell
+$baseline = 'c5654b2bff3ff432c81c0aeac4f3995df773d748'
+$id = 'task_3031ecea'
+git log --oneline $baseline -- "docs/test-records/$id.md"
+git show "${baseline}:docs/test-records/$id.md"
+git grep -l '粒子拖尾' $baseline -- docs/test-records
+```
+
+交付结果对应的专项为图文混排 `task_57e18577`、音频与动画 `task_3031ecea`、复合碰撞体 `task_18adf617`、区域效应器 `task_bf0f7be8`、拖尾 `task_62eb44d8` 和静态网格 `task_7e3c5f0d`。双端和视觉待验项继续按下方批次跟进。
+
+## 批次记录
+
 Author: MiYu。2026-10-23起执行，规则入口为[AGENTS.md](../AGENTS.md)。
 
 任务完成时提交代码、必要资产和待测记录，默认累计3个功能／修复任务后合并验证。原始日志、截图、性能采样等写入`tmp/docs-artifacts/testing-batches/<批次号>/`；本文件只保留范围、状态和精简结论。

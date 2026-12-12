@@ -1,5 +1,0 @@
-# task_559d82cc · 2D CPU 粒子速度限制 Inspector UE
-
-- 新增 `docs/designs/particles-2d-limit-velocity-ue.md`。以 `f92176e` 获批的 `docs/designs/particles-2d-limit-velocity.md` 为契约，核对 `docs/designs/particles-2d-ue.md`、`crates/me-editor/src/inspector_particle_2d_ui.rs`、`crates/me-editor/src/inspector_particle_2d_fields.rs`、`crates/me-editor/src/particle_preview.rs`、`crates/me-editor/src/particle_prefab.rs` 和 `crates/me-editor/src/headless_particles_2d.rs`。将 `Limit Velocity` 定位在 `Shape & Motion` 之后，复用带复选框的折叠标题和数值输入，定义关闭态、校验、预览、撤销及归档。
-- 文档静态校验执行 `python tmp/docs-artifacts/task_559d82cc/verify.py`，退出码 `0`。已核对获批原文、2 个相对链接、8 条连续 UE 用例、PLV-01～PLV-11 映射、7 组契约值、Inspector 插入位置和现有无头入口。原始日志在 `tmp/docs-artifacts/task_559d82cc/verify.log`，SHA-256 为 `8ab77a66a157b8ae899fbc387aa70df54fd04dba76e4a664548c69e89115ac76`。
-- 运行验收待功能实现后纳入批次。共享验证候选需包含 Editor 的 `--nographics --verify-particles-2d-narrow` 新增 PLV-U01～08 断言，并提供候选提交和 Editor SHA-256。运行 `me-editor --nographics --verify-particles-2d-narrow tmp/docs-artifacts/task_559d82cc/`，按 UE §4 采集证据。优先检查 200 px 焦点、关闭时的指针失焦顺序、旧 Scrub 代际失效、Prefab 模块原子回写。运行验收本轮未执行。
