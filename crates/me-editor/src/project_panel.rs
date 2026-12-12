@@ -439,6 +439,7 @@ fn prefab_ping_border(tree: &mut UiTree, state: &EditorState, id: UiNodeId, path
 fn project_asset_highlight(state: &EditorState, path: &std::path::Path) -> bool {
     state.tile_palette.project_reveal().as_deref() == Some(path)
         || (state.selected_asset.as_deref() == Some(path) && state.project_sprite_slice == 0)
+        || matches!(&state.project_keyboard_cursor, Some(rows::Cursor::Asset(cursor)) if cursor == path)
 }
 
 fn asset_tile(tree: &mut UiTree, state: &EditorState, i: usize, e: &DiskAssetEntry, z: f32, focused_panel: bool) -> UiNodeId {

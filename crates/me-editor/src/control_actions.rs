@@ -61,6 +61,7 @@ pub fn click_asset(
     app: &mut App,
     renderer: Option<&mut SceneRenderer>,
 ) {
+    state.project_keyboard_cursor = None;
     let changed = state.selected_asset.as_ref() != Some(&path) || is_dir;
     let leaving_source = matches!(state.audio.preview_owner, Some(audio::Owner::Source(_)));
     if changed && audio::importer::guard(state, audio::importer::Deferred::Asset { path: path.clone(), directory: is_dir, double: dbl }) { return; }

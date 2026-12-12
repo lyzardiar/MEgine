@@ -31,6 +31,16 @@ struct Layout {
     total_rows: usize,
     sheets: Vec<ExpandedSheet>,
     reveal: Option<(PathBuf, u32, Option<usize>)>,
+    viewport_height: f32,
+    asset_stride: f32,
+    slice_stride: f32,
+    top: f32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Cursor {
+    Asset(PathBuf),
+    Slice { path: PathBuf, key: me_asset::SpriteKey },
 }
 
 impl Layout {
@@ -70,6 +80,10 @@ impl Layout {
             total_rows: asset_rows + slice_rows,
             sheets,
             reveal: None,
+            viewport_height: 0.0,
+            asset_stride: ROW_H,
+            slice_stride: ROW_H,
+            top: 0.0,
         }
     }
 
@@ -216,6 +230,10 @@ pub(super) fn build(
         *cache = Some(Layout::new(state, filtered, columns));
     }
     let layout = cache.as_mut().unwrap();
+    layout.viewport_height = height;
+    layout.asset_stride = asset_stride;
+    layout.slice_stride = slice_stride;
+    layout.top = top;
     let total_height =
         top + layout.row_top(layout.total_rows, asset_stride, slice_stride) - gap + bottom;
     let maximum = (total_height - height).max(0.0);
@@ -318,7 +336,8 @@ pub(super) fn build(
                         suffix: None,
                         badge: Some((&format!("#{}", slice.id), pk::MUTED)),
                         selected: state.selected_asset.as_ref() == Some(&entry.path)
-                            && state.project_sprite_slice == slice.id,
+                            && state.project_sprite_slice == slice.id
+                            || matches!(&state.project_keyboard_cursor, Some(Cursor::Slice { path, key }) if path == &entry.path && key.guid == source.guid && key.slice_id == slice.id),
                         focused_panel,
                     },
                 );
@@ -331,6 +350,93 @@ pub(super) fn build(
         };
         tree.add_child(visible, row);
     }
+}
+
+fn nav_rows(state: &EditorState, layout: &Layout) -> Vec<Vec<Cursor>> {
+    let filtered = state.project_matches();
+    let items = filtered.as_deref().unwrap_or(&state.disk_entries);
+    (0..layout.total_rows).map(|index| match layout.row(index).0 {
+        Row::Assets(first) => {
+            let end = (first + layout.columns).min(items.len());
+            Some(items[first..end].iter().map(|entry| Cursor::Asset(entry.path.clone())).collect())
+        }
+        Row::Slice { item, slice } => {
+            let entry = items.get(item)?;
+            let source = state.project_sprite_sources.get(&entry.path)?;
+            let slice = source.slices.get(slice)?;
+            Some(vec![Cursor::Slice { path: entry.path.clone(), key: me_asset::SpriteKey { guid: source.guid, slice_id: slice.id } }])
+        }
+    }).map(Option::unwrap_or_default).collect()
+}
+
+fn vertical_column(rows: &[Vec<Cursor>], current: &Cursor, target_row: usize, fallback: usize) -> usize {
+    let same_asset = match current {
+        Cursor::Asset(path) | Cursor::Slice { path, .. } => Some(path),
+    };
+    same_asset.and_then(|path| rows[target_row].iter().position(|candidate| match candidate {
+        Cursor::Asset(candidate) => candidate == path,
+        Cursor::Slice { path: candidate, .. } => candidate == path,
+    })).unwrap_or_else(|| fallback.min(rows[target_row].len() - 1))
+}
+
+pub(crate) fn key(state: &mut EditorState, app: &mut me_app::App, code: winit::keyboard::KeyCode, _shift: bool) -> bool {
+    use crate::state::{FocusPanel, OpenMenu};
+    use winit::keyboard::KeyCode as K;
+    if state.focus_panel != FocusPanel::Project || state.focused_input != crate::state::FocusedInput::None
+        || state.open_menu != OpenMenu::None || state.submenu_id.is_some()
+        || state.active_modal != crate::state::ActiveModal::None || state.is_playing || state.script_debug.paused.is_some()
+    { return false; }
+    let mut cache = state.project_rows.0.borrow_mut();
+    let Some(layout) = cache.as_mut() else { return false; };
+    let filtered = state.project_matches();
+    if !layout.matches(state, filtered.as_ref(), layout.columns) { return false; }
+    let rows = nav_rows(state, layout);
+    if rows.is_empty() || rows.iter().any(Vec::is_empty) { return false; }
+    let Some(first) = rows.iter().find_map(|row| row.first()).cloned() else { return false; };
+    let selected = state.project_keyboard_cursor.clone().or_else(|| state.selected_asset.as_ref().map(|path| {
+        if state.project_sprite_slice == 0 { Cursor::Asset(path.clone()) }
+        else { state.project_sprite_sources.get(path).and_then(|source| source.slices.iter().any(|slice| slice.id == state.project_sprite_slice).then_some(me_asset::SpriteKey { guid: source.guid, slice_id: state.project_sprite_slice })).map(|key| Cursor::Slice { path: path.clone(), key }).unwrap_or_else(|| Cursor::Asset(path.clone())) }
+    }));
+    let current = selected.as_ref().and_then(|key| rows.iter().enumerate().find_map(|(r, row)| row.iter().position(|candidate| candidate == key).map(|c| (r, c)))).unwrap_or_else(|| {
+        (0, rows[0].iter().position(|item| item == &first).unwrap_or(0))
+    });
+    let page_rows = ((layout.viewport_height / layout.slice_stride.max(1.0)).floor() as usize).saturating_sub(1).max(1);
+    let next = match code {
+        K::Home => (0, 0),
+        K::End => { let r = rows.len() - 1; (r, rows[r].len() - 1) }
+        K::ArrowLeft if current.1 > 0 => (current.0, current.1 - 1),
+        K::ArrowRight if current.1 + 1 < rows[current.0].len() => (current.0, current.1 + 1),
+        K::ArrowUp | K::PageUp if current.0 > 0 => {
+            let delta = if code == K::PageUp { page_rows } else { 1 };
+            let r = current.0.saturating_sub(delta);
+            (r, vertical_column(&rows, &rows[current.0][current.1], r, current.1))
+        }
+        K::ArrowDown | K::PageDown if current.0 + 1 < rows.len() => {
+            let delta = if code == K::PageDown { page_rows } else { 1 };
+            let r = (current.0 + delta).min(rows.len() - 1);
+            (r, vertical_column(&rows, &rows[current.0][current.1], r, current.1))
+        }
+        K::Enter => {
+            let target = rows[current.0][current.1].clone();
+            let context = match target {
+                Cursor::Asset(path) => crate::project_panel::hit::Context::asset(path.clone(), path.is_dir(), [0.0, 0.0]),
+                Cursor::Slice { path, key } => crate::project_panel::hit::Context::slice(path, key, [0.0, 0.0]),
+            };
+            context.select(state, app);
+            return true;
+        }
+        _ => return false,
+    };
+    let target = rows[next.0][next.1].clone();
+    let row_top = layout.top + layout.row_top(next.0, layout.asset_stride, layout.slice_stride);
+    let row_height = layout.row_top(next.0 + 1, layout.asset_stride, layout.slice_stride) - layout.row_top(next.0, layout.asset_stride, layout.slice_stride);
+    if row_top < state.project_scroll { state.project_scroll = (row_top - layout.top).max(0.0); }
+    else if row_top + row_height > state.project_scroll + layout.viewport_height { state.project_scroll = (row_top + row_height - layout.viewport_height - layout.top).max(0.0); }
+    state.script_ui.project_scroll.set(None);
+    state.project_keyboard_cursor = Some(target);
+    state.focus_panel = FocusPanel::Project;
+    state.open_menu = OpenMenu::None;
+    true
 }
 
 #[cfg(test)]

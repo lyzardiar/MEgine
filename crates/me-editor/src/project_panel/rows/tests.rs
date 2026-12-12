@@ -5,7 +5,7 @@ use crate::{
     workspace::find_rect,
 };
 use me_ui::UiTree;
-use winit::event::MouseScrollDelta;
+use winit::{event::MouseScrollDelta, keyboard::KeyCode};
 
 fn panel(state: &EditorState, width: f32, height: f32) -> UiTree {
     let mut tree = UiTree::new();
@@ -22,6 +22,94 @@ fn asset(path: PathBuf) -> DiskAssetEntry {
         is_dir: false,
         ext: "png".into(),
     }
+}
+
+fn project_key(state: &mut EditorState, app: &mut me_app::App, code: KeyCode) {
+    let mut input = crate::controls::EditorInputController::default();
+    input.route_key(crate::keyboard::EditorKeyInput { code: Some(code), pressed: true, repeat: false, text: None }, state, app, None);
+}
+
+#[test]
+fn project_keyboard_traversal_uses_real_key_routing_and_auto_reveals_cursor() {
+    let dir = crate::project_panel::tests::stage();
+    let root = dir.path().join("assets");
+    let mut state = EditorState::for_project(dir.path().into(), root.clone());
+    state.focus_panel = crate::state::FocusPanel::Project;
+    state.disk_entries = (0..100).map(|i| asset(root.join(format!("asset-{i:03}.png")))).collect();
+    state.asset_index = state.disk_entries.clone();
+    let mut app = crate::build_editor_app(true);
+    std::fs::write(root.join("asset-000.png"), b"placeholder").unwrap();
+    let first = panel(&state, 700.0, 210.0);
+    assert!(find_rect(&first, "ProjItem_0").is_some());
+
+    project_key(&mut state, &mut app, KeyCode::Home);
+    assert_eq!(state.project_keyboard_cursor, Some(Cursor::Asset(root.join("asset-000.png"))));
+    project_key(&mut state, &mut app, KeyCode::ArrowRight);
+    assert_eq!(state.project_keyboard_cursor, Some(Cursor::Asset(root.join("asset-001.png"))));
+    project_key(&mut state, &mut app, KeyCode::ArrowDown);
+    let down = state.project_keyboard_cursor.clone();
+    assert_ne!(down, Some(Cursor::Asset(root.join("asset-001.png"))));
+    project_key(&mut state, &mut app, KeyCode::End);
+    assert_eq!(state.project_keyboard_cursor, Some(Cursor::Asset(root.join("asset-099.png"))));
+    assert!(state.project_scroll > 0.0);
+    let revealed = panel(&state, 700.0, 210.0);
+    let row = find_rect(&revealed, "ProjItem_99").expect("End cursor remains materialized");
+    let grid = find_rect(&revealed, &project_grid_id(&state)).unwrap();
+    assert!(row.y >= grid.y && row.y + row.height <= grid.y + grid.height);
+    project_key(&mut state, &mut app, KeyCode::PageUp);
+    assert_ne!(state.project_keyboard_cursor, Some(Cursor::Asset(root.join("asset-099.png"))));
+    project_key(&mut state, &mut app, KeyCode::PageDown);
+    project_key(&mut state, &mut app, KeyCode::Home);
+    project_key(&mut state, &mut app, KeyCode::Enter);
+    assert_eq!(state.selected_asset, Some(root.join("asset-000.png")));
+    assert_eq!(state.open_menu, crate::state::OpenMenu::None);
+
+    let cursor = state.project_keyboard_cursor.clone();
+    state.focused_input = crate::state::FocusedInput::ProjectSearch;
+    project_key(&mut state, &mut app, KeyCode::Home);
+    assert_eq!(state.project_keyboard_cursor, cursor, "search input keeps arrow keys");
+}
+
+#[test]
+fn project_cursor_distinguishes_sprite_slices_by_guid_and_slice_id() {
+    let dir = crate::project_panel::tests::stage();
+    let root = dir.path().join("assets");
+    let sheet = root.join("sheet.png");
+    std::fs::write(&sheet, b"placeholder").unwrap();
+    let mut state = EditorState::for_project(dir.path().into(), root.clone());
+    state.focus_panel = crate::state::FocusPanel::Project;
+    state.disk_entries = vec![asset(sheet.clone()), asset(root.join("tail.png"))];
+    state.asset_index = state.disk_entries.clone();
+    let guid = me_base::AssetGuid::from_hash(b"keyboard-sheet");
+    state.project_sprite_sources.insert(sheet.clone(), crate::asset_db::ProjectSpriteSource {
+        index: 0, guid,
+        slices: [3, 71].into_iter().map(|id| me_asset::SpriteSlice { id, name: format!("slice-{id}"), rect_px: [0, 0, 8, 8], pivot: None, border: None }).collect(),
+    });
+    state.expanded_project_sprites.insert(guid);
+    let mut app = me_app::App::new();
+    let _ = panel(&state, 760.0, 240.0);
+    project_key(&mut state, &mut app, KeyCode::Home);
+    project_key(&mut state, &mut app, KeyCode::ArrowDown);
+    assert_eq!(state.project_keyboard_cursor, Some(Cursor::Slice { path: sheet, key: me_asset::SpriteKey { guid, slice_id: 3 } }));
+}
+
+#[test]
+fn project_cursor_survives_asset_index_reordering_by_path_identity() {
+    let dir = crate::project_panel::tests::stage();
+    let root = dir.path().join("assets");
+    let mut state = EditorState::for_project(dir.path().into(), root.clone());
+    state.focus_panel = crate::state::FocusPanel::Project;
+    state.disk_entries = (0..3).map(|i| asset(root.join(format!("item-{i}.png")))).collect();
+    state.asset_index = state.disk_entries.clone();
+    let mut app = crate::build_editor_app(true);
+    let _ = panel(&state, 760.0, 240.0);
+    state.project_keyboard_cursor = Some(Cursor::Asset(root.join("item-1.png")));
+    state.disk_entries.reverse();
+    state.asset_index = state.disk_entries.clone();
+    state.asset_index_revision = state.asset_index_revision.wrapping_add(1);
+    let _ = panel(&state, 760.0, 240.0);
+    project_key(&mut state, &mut app, KeyCode::ArrowRight);
+    assert_eq!(state.project_keyboard_cursor, Some(Cursor::Asset(root.join("item-0.png"))));
 }
 
 #[test]

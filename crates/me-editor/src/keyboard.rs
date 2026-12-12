@@ -138,6 +138,12 @@ impl EditorInputController {
                 return;
             }
         }
+        if pressed && let Some(key) = code
+            && self.active_drag.is_none()
+            && !ctrl && !alt && !self.modifiers.super_key()
+            && (!repeat || key != KeyCode::Enter)
+            && crate::project_panel::rows::key(state, app, key, shift)
+        { return; }
         if crate::inspector_2d::sprite_browser::key(state, app, input, ctrl) { return; }
         if crate::color_picker::wheel::key(state, app, input, ctrl) { return; }
         if pressed && let Some(key) = code && crate::build_scenes::key(state, key, ctrl, alt, shift) { return; }

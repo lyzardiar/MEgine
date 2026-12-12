@@ -74,6 +74,7 @@ pub(crate) fn current(tree: &UiTree, [x, y]: [f32; 2], name: &str, state: &Edito
 pub(crate) struct Context {
     target: Target,
     position: [f32; 2],
+    open_context: bool,
 }
 
 #[derive(Clone)]
@@ -88,6 +89,7 @@ impl Context {
         Self {
             target: Target::Asset { path, navigate },
             position,
+            open_context: true,
         }
     }
 
@@ -95,6 +97,7 @@ impl Context {
         Self {
             target: Target::Slice { path, key },
             position,
+            open_context: true,
         }
     }
 
@@ -102,6 +105,7 @@ impl Context {
         Self {
             target: Target::Empty,
             position,
+            open_context: true,
         }
     }
 
@@ -138,8 +142,11 @@ impl Context {
                 audio::importer::inspect(state, app, &path);
                 if navigate && path.is_dir() {
                     state.open_folder(path.clone());
+                    state.selected_asset = None;
+                    state.project_sprite_slice = 0;
+                } else {
+                    inspect_asset(state, path);
                 }
-                inspect_asset(state, path);
             }
             Target::Slice { path, key } => {
                 audio::importer::inspect(state, app, &path);
@@ -154,8 +161,16 @@ impl Context {
             }
         }
         state.focus_panel = FocusPanel::Project;
-        state.context_pos = self.position;
-        state.open_menu = OpenMenu::ProjectContext;
+        if self.open_context {
+            state.project_keyboard_cursor = None;
+            state.context_pos = self.position;
+            state.open_menu = OpenMenu::ProjectContext;
+        }
+    }
+
+    pub(crate) fn select(mut self, state: &mut EditorState, app: &mut App) {
+        self.open_context = false;
+        self.open(state, app);
     }
 }
 
