@@ -45,6 +45,7 @@ pub(crate) struct ImportSettings { pub load_type: LoadType, pub force_to_mono: b
 #[derive(Clone, Debug)]
 pub(crate) struct ClipInfo {
     pub codec: String,
+    pub source_channels: u16,
     pub channels: u16,
     pub sample_rate: u32,
     pub frames: u64,
@@ -52,6 +53,14 @@ pub(crate) struct ClipInfo {
     pub payload_bytes: u64,
     pub peaks: [f32; 64],
     pub waveform_warning: Option<String>,
+}
+
+fn pitch_fraction(pitch: f32) -> f32 {
+    ((me_audio::sanitize_pitch(f64::from(pitch)) - me_audio::MIN_PITCH) / (me_audio::MAX_PITCH - me_audio::MIN_PITCH)) as f32
+}
+
+fn pitch_at_fraction(fraction: f32) -> f32 {
+    (me_audio::MIN_PITCH + f64::from(fraction) * (me_audio::MAX_PITCH - me_audio::MIN_PITCH)) as f32
 }
 
 #[derive(Clone, Debug)]

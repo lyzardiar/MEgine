@@ -292,7 +292,7 @@ pub(crate) fn write_number(state: &mut EditorState, app: &mut App, id: &str, tex
     match id {
         "AudioEdit_Priority" => next.priority = value.clamp(0.0, 255.0) as u8,
         "AudioEdit_Volume" => next.volume = value.clamp(0.0, 2.0) as f32,
-        "AudioEdit_Pitch" => next.pitch = value.clamp(0.05, 4.0) as f32,
+        "AudioEdit_Pitch" => next.pitch = me_audio::sanitize_pitch(value) as f32,
         "AudioEdit_LoopStart" | "AudioEdit_LoopEnd" => {
             if let Some(region) = &mut next.region { region[usize::from(id.ends_with("End"))] = text.trim().parse().unwrap_or_default(); }
         }

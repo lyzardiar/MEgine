@@ -218,12 +218,15 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, path: &Pa
         return root;
     };
     device(tree, app, body, "AudioAssetHdr::device");
-    if state.audio.deferred.is_some() {
+    if let Some(deferred) = &state.audio.deferred {
         let bar = column(tree, "AudioImportDirtyBar", usable, 0.0);
-        notice(tree, bar, "AudioImportDirtyBar::notice", &format!("Unapplied Audio Import settings for '{}'", path.file_name().unwrap_or_default().to_string_lossy()), usable, pk::WARN, ic::TRIANGLE_ALERT);
+        let reimport = matches!(deferred, importer::Deferred::Reimport(_));
+        let message = if reimport { "Reimport with unapplied settings? Apply the draft or discard it and reimport saved settings.".into() }
+            else { format!("Unapplied Audio Import settings for '{}'", path.file_name().unwrap_or_default().to_string_lossy()) };
+        notice(tree, bar, "AudioImportDirtyBar::notice", &message, usable, pk::WARN, ic::TRIANGLE_ALERT);
         let row = kit::row(tree, "AudioImportDirtyBar::actions", 24.0, 4.0, [0.0; 2]);
         for (id, label) in [("Apply", "Apply"), ("Discard", "Discard"), ("Stay", "Stay")] {
-            button(tree, state, row, &format!("AudioImportDirty{id}Btn"), None, label, (usable - 8.0) / 3.0, if id == "Apply" { pk::PINK } else { pk::TEXT }, true, false);
+            button(tree, state, row, &format!("AudioImportDirty{id}Btn"), None, label, (usable - 8.0) / 3.0, if id == "Apply" { pk::PINK } else { pk::TEXT }, !state.is_playing && (!draft.loading || id == "Stay"), false);
         }
         tree.add_child(bar, row);
         tree.add_child(body, bar);
@@ -258,29 +261,41 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, path: &Pa
         tree.add_child(body, row);
         row
     };
-    picker(tree, state, settings_row, "AudioImportLoadTypePickBtn", None, settings.load_type.label(), if narrow { usable } else { (usable * 0.66).max(154.0) }, state.open_menu == crate::state::OpenMenu::AudioLoadTypePick, None);
+    let settings_width = if narrow { usable } else { (usable * 0.66).max(154.0) };
+    if state.is_playing {
+        button(tree, state, settings_row, "AudioImportLoadTypePickBtn", None, settings.load_type.label(), settings_width, pk::TEXT, false, false);
+        text(tree, body, "AudioImportPlayLocked", "Import settings are read-only in Play", pk::MUTED, false);
+    } else {
+        picker(tree, state, settings_row, "AudioImportLoadTypePickBtn", None, settings.load_type.label(), settings_width, state.open_menu == crate::state::OpenMenu::AudioLoadTypePick, None);
+    }
     let streaming = settings.load_type == LoadType::Streaming;
     toggle(tree, state, body, "AudioImportForceMonoToggle", "Force To Mono", usable, settings.force_to_mono, !state.is_playing);
     toggle(tree, state, body, "AudioImportPreloadToggle", if streaming && narrow { "Preload (Header 0 B)" } else { "Preload Audio Data" }, usable, settings.preload, !streaming && !state.is_playing);
     if streaming && !narrow { text(tree, body, "AudioImportPreloadHint", "Header-only (0 B sample RAM)", pk::MUTED, false); }
     let actions = kit::row(tree, "AudioImportButtons", 24.0, 6.0, [0.0; 2]);
     for (id, label, color) in [("AudioImportRevertBtn", "Revert", pk::TEXT), ("AudioImportApplyBtn", "Apply", pk::PINK)] {
-        button(tree, state, actions, id, None, label, if narrow { (usable - 6.0) * 0.5 } else { 68.0 }, color, draft.dirty() && !state.is_playing, false);
+        button(tree, state, actions, id, None, label, if narrow { (usable - 12.0) / 3.0 } else { 68.0 }, color, draft.dirty() && !state.is_playing, false);
     }
+    button(tree, state, actions, "AudioImportReimportBtn", None, "Reimport", if narrow { (usable - 12.0) / 3.0 } else { 78.0 }, pk::TEXT, !state.is_playing, false);
     tree.add_child(body, actions);
     title(tree, body, "AudioClipSummary", if narrow { "Clip Summary" } else { "Imported Clip Summary (MECOOK02 Header)" });
     let clip = &asset.clip;
-    let channels = if settings.force_to_mono && clip.channels > 1 { "Mono (Forced from Stereo)" } else if clip.channels == 1 { "Mono (1 ch)" } else { "Stereo (2 ch)" };
-    text(tree, body, "AudioClipFormat", &format!("{} · {:.0} kHz", clip.codec, clip.sample_rate as f32 / 1000.0), pk::TEXT, false);
-    text(tree, body, "AudioClipChannels", channels, pk::TEXT, false);
+    let channels = |count| if count == 1 { "Mono (1 ch)" } else { "Stereo (2 ch)" };
+    text(tree, body, "AudioClipFormat", &format!("{} · {}", clip.codec, sample_rate_label(clip.sample_rate)), pk::TEXT, false);
+    text(tree, body, "AudioClipSourceChannels", &format!("Source: {}", channels(clip.source_channels)), pk::TEXT, false);
+    text(tree, body, "AudioClipChannels", &format!("Imported: {}", channels(clip.channels)), pk::TEXT, false);
+    let draft_channels = if settings.force_to_mono { 1 } else { clip.source_channels };
+    if draft_channels != clip.channels {
+        text(tree, body, "AudioClipDraftChannels", &format!("After Apply: {}", channels(draft_channels)), pk::WARN, false);
+    }
     text(tree, body, "AudioClipDuration", &format!("{} · {} f", offset_time(clip.frames, clip.sample_rate, false), clip.frames), pk::TEXT, true);
     text(tree, body, "AudioClipPeak", &format!("Peak {:.2} dBFS", clip.peak_dbfs), pk::TEXT, true);
-    let memory = match settings.load_type {
+    let memory = match asset.settings.load_type {
         LoadType::Streaming => "≤ 512 KiB Stream · 0 B Cache".to_owned(),
         LoadType::DecompressOnLoad => format!("{:.1} KiB PCM", clip.frames as f64 * 8.0 / 1024.0),
-        LoadType::CompressedInMemory => format!("{:.1} KiB {}", clip.payload_bytes as f64 / 1024.0, if draft.dirty() { "current cook" } else { "compressed" }),
+        LoadType::CompressedInMemory => format!("{:.1} KiB compressed", clip.payload_bytes as f64 / 1024.0),
     };
-    text(tree, body, "AudioClipBudget", &format!("{memory}{}", if draft.dirty() { " (Draft)" } else { "" }), pk::TEXT, true);
+    text(tree, body, "AudioClipBudget", &memory, pk::TEXT, true);
     title(tree, body, "AudioAssetAudition", if narrow { "Audition (Preview Slot)" } else { "Asset Audition (Exclusive Preview Slot · Non-Dirty)" });
     let owner = Owner::Asset(path.to_owned());
     let voice = importer::voice(state, app, &owner);
@@ -299,6 +314,13 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, path: &Pa
     diagnostic(tree, state, body, &owner, &voice, usable);
     set_scroll_max(state, 3, (480.0 + if state.audio.deferred.is_some() { 100.0 } else { 0.0 } - h).max(0.0));
     root
+}
+
+fn sample_rate_label(rate: u32) -> String {
+    let whole = rate / 1000;
+    let remainder = rate % 1000;
+    if remainder == 0 { format!("{whole} kHz") }
+    else { format!("{whole}.{} kHz", format!("{remainder:03}").trim_end_matches('0')) }
 }
 
 pub(crate) fn play_pause(voice: &Voice) -> (char, &'static str) {

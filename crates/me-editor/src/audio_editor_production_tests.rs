@@ -27,6 +27,10 @@ fn setup() -> (Project, EditorState, App, Entity) {
 }
 
 fn wav(path: &Path, frames: u32) {
+    wav_at_rate(path, frames, 48_000);
+}
+
+fn wav_at_rate(path: &Path, frames: u32, rate: u32) {
     let payload = frames * 4;
     let mut bytes = Vec::with_capacity((payload + 44) as usize);
     bytes.extend(b"RIFF");
@@ -35,8 +39,8 @@ fn wav(path: &Path, frames: u32) {
     bytes.extend(16u32.to_le_bytes());
     bytes.extend(1u16.to_le_bytes());
     bytes.extend(2u16.to_le_bytes());
-    bytes.extend(48_000u32.to_le_bytes());
-    bytes.extend(192_000u32.to_le_bytes());
+    bytes.extend(rate.to_le_bytes());
+    bytes.extend((rate * 4).to_le_bytes());
     bytes.extend(4u16.to_le_bytes());
     bytes.extend(16u16.to_le_bytes());
     bytes.extend(b"data");
@@ -467,11 +471,86 @@ fn native_audio_preview_preserves_dirty_settings_and_rejects_a_broken_replacemen
     let draft = state.audio.draft.as_ref().unwrap();
     assert!(draft.dirty());
     assert!(draft.error.as_deref().unwrap().contains("changed"));
-    assert_eq!(fs::read(sidecar).unwrap(), saved);
+    assert_eq!(fs::read(&sidecar).unwrap(), saved);
+    action("AssetReimportBtn", &mut state, &mut app);
+    assert!(matches!(state.audio.deferred, Some(importer::Deferred::Reimport(_))));
+    action("AudioImportDirtyStayBtn", &mut state, &mut app);
+    assert!(state.audio.deferred.is_none() && state.audio.draft.as_ref().unwrap().dirty());
+    action("AudioImportReimportBtn", &mut state, &mut app);
+    action("AudioImportDirtyDiscardBtn", &mut state, &mut app);
+    assert!(state.audio.draft.as_ref().unwrap().loading);
+    finish_native_inspection(&mut state, &mut app);
+    assert!(state.audio.draft.as_ref().unwrap().dirty(), "failed background reimport lost the draft");
+    assert_eq!(fs::read(&sidecar).unwrap(), saved);
+    assert!(importer::history(&mut state, false));
+    assert!(!state.audio.draft.as_ref().unwrap().dirty(), "failed reimport lost audio undo history");
+    assert!(importer::history(&mut state, true));
+    assert!(state.audio.draft.as_ref().unwrap().dirty());
     action("AudioImportRevertBtn", &mut state, &mut app);
     action("AudioImportReimportBtn", &mut state, &mut app);
     finish_native_inspection(&mut state, &mut app);
     assert!(state.audio.draft.as_ref().unwrap().asset.as_ref().unwrap_err().retained_cook);
     action("AudioAssetPreviewPlayPauseBtn", &mut state, &mut app);
     assert!(audio(&app).preview_slot().is_none());
+}
+
+#[test]
+fn audio_import_summary_distinguishes_44100_hz_source_cook_and_draft_in_play() {
+    use me_ui::{UiTree, WidgetKind};
+    let (project, mut state, mut app, _) = setup();
+    state.focus_panel = FocusPanel::Project;
+    let clip = project.0.join("assets/stereo.wav");
+    wav_at_rate(&clip, 512, 44_100);
+    click_asset(&mut state, clip.clone(), false, false, &mut app, None);
+    action("AudioImportForceMonoToggle", &mut state, &mut app);
+    let view = |state: &EditorState, app: &App| {
+        let mut tree = UiTree::new();
+        let root = importer_ui::build(&mut tree, app, state, &clip, 420.0, 720.0);
+        tree.set_root(root);
+        tree
+    };
+    let labels = |tree: &UiTree, id: &str| tree.iter().find_map(|(_, node)| match &node.kind {
+        WidgetKind::Label { text, .. } if node.name == id => Some(text.clone()),
+        _ => None,
+    }).unwrap_or_default();
+    let tree = view(&state, &app);
+    assert!(labels(&tree, "AudioClipFormat").ends_with("44.1 kHz"));
+    assert_eq!(labels(&tree, "AudioClipChannels"), "Imported: Stereo (2 ch)");
+    assert_eq!(labels(&tree, "AudioClipDraftChannels"), "After Apply: Mono (1 ch)");
+    action("AudioImportApplyBtn", &mut state, &mut app);
+    let tree = view(&state, &app);
+    assert_eq!(labels(&tree, "AudioClipSourceChannels"), "Source: Stereo (2 ch)");
+    assert_eq!(labels(&tree, "AudioClipChannels"), "Imported: Mono (1 ch)");
+    assert!(labels(&tree, "AudioClipDraftChannels").is_empty());
+
+    state.is_playing = true;
+    state.audio.focus_order.borrow_mut().clear();
+    let tree = view(&state, &app);
+    let node = tree.iter().find(|(_, node)| node.name == "AudioImportLoadTypePickBtn").unwrap().1;
+    assert!(matches!(node.kind, WidgetKind::Panel));
+    assert!(!state.audio.focus_order.borrow().iter().any(|id| id == &node.name));
+    let sidecar = me_asset::AssetMeta::sidecar_path(&clip);
+    let saved = fs::read(&sidecar).unwrap();
+    action("AssetReimportBtn", &mut state, &mut app);
+    action("AudioImportType_2", &mut state, &mut app);
+    assert_eq!(fs::read(sidecar).unwrap(), saved);
+    assert!(!state.audio.draft.as_ref().unwrap().dirty());
+}
+
+#[test]
+fn audio_pitch_drag_reaches_numeric_bounds_and_undo_restores_value() {
+    let (_, mut state, mut app, entity) = setup();
+    assert!(actions::write_number(&mut state, &mut app, "AudioEdit_Pitch", "3.5"));
+    let rect = me_ui::UiRect { x: 0.0, y: 0.0, width: 100.0, height: 16.0 };
+    let start = super::pitch_fraction(3.5) * rect.width;
+    assert!(input::begin_drag("Slider_AudioPitch", rect, start, &mut state, &mut app));
+    let pitch = |app: &App| app.world.get::<AudioSource>(entity).unwrap().pitch;
+    assert!((pitch(&app) - 3.5).abs() < 0.001);
+    assert!(input::finish_drag(&mut state, &mut app, rect.width));
+    assert_eq!(pitch(&app), 4.0);
+    state.undo(&mut app).unwrap();
+    assert_eq!(pitch(&app), 3.5);
+    assert!(input::begin_drag("Slider_AudioPitch", rect, 0.0, &mut state, &mut app));
+    assert!(input::finish_drag(&mut state, &mut app, 0.0));
+    assert_eq!(pitch(&app), 0.05);
 }

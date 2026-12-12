@@ -235,8 +235,11 @@ pub fn linear_to_decibels(linear: f32) -> f32 {
     if linear <= 1e-4 { -80.0 } else { 20.0 * linear.log10() }
 }
 
+pub const MIN_PITCH: f64 = 0.05;
+pub const MAX_PITCH: f64 = 4.0;
+
 pub fn sanitize_pitch(pitch: f64) -> f64 {
-    if pitch.is_finite() { pitch.clamp(0.05, 4.0) } else { 1.0 }
+    if pitch.is_finite() { pitch.clamp(MIN_PITCH, MAX_PITCH) } else { 1.0 }
 }
 
 pub(crate) fn sanitize_gain(gain: f32) -> f32 {

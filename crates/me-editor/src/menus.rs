@@ -447,7 +447,7 @@ pub fn attach_active_popover(
         OpenMenu::AudioLoadTypePick => ("AudioImportLoadTypePickBtn", audio::LoadType::ALL.into_iter().enumerate().map(|(i, kind)| {
             let id = format!("AudioImportType_{i}");
             let current = state.audio.draft.as_ref().and_then(|draft| draft.settings).is_some_and(|settings| settings.load_type == kind);
-            item_ex(&id, None, kind.label(), "", true, current)
+            item_ex(&id, None, kind.label(), "", !state.is_playing, current)
         }).collect()),
         OpenMenu::ProjectCreate => ("ProjCreateBtn", create_asset_entries(state.is_playing)),
         OpenMenu::ProjectFavorites => (crate::project_panel::favorites::BUTTON, crate::project_panel::favorites::entries(state)),

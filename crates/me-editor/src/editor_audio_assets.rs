@@ -165,7 +165,7 @@ fn summary(meta: AssetMeta, cook: &CookedAudioClip, peaks: Peaks) -> AssetInfo {
             force_to_mono: meta.audio.force_to_mono, preload: meta.audio.preload_audio_data,
         },
         clip: ClipInfo {
-            codec: codec.into(), channels: header.effective_channels, sample_rate: header.sample_rate_hz,
+            codec: codec.into(), source_channels: header.source_channels, channels: header.effective_channels, sample_rate: header.sample_rate_hz,
             frames: header.total_frames, peak_dbfs: header.peak_dbfs, payload_bytes: header.payload_byte_len,
             waveform_warning: peaks.as_ref().err().cloned(), peaks: peaks.unwrap_or([0.0; 64]),
         },

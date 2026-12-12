@@ -185,6 +185,12 @@ pub(crate) fn remember_geometry(state: &EditorState, tree: &UiTree) {
 }
 
 pub(crate) fn key(state: &mut EditorState, app: &mut App, input: EditorKeyInput<'_>, [ctrl, shift, alt]: [bool; 3]) -> bool {
+    if state.is_playing {
+        if state.open_menu == OpenMenu::AudioLoadTypePick { close_popup(state); }
+        if state.audio.keyboard.as_deref().is_some_and(|id| id.starts_with("AudioImport") || id.starts_with("AudioAssetPreview") || id == "AudioAssetWaveBar") {
+            state.audio.keyboard = None;
+        }
+    }
     let code = input.code;
     if input.pressed && code == Some(KeyCode::Escape) {
         if cancel_drag(state, app) { return true; }
@@ -306,7 +312,7 @@ pub(crate) fn update_drag(state: &mut EditorState, app: &mut App, x: f32) -> boo
                 match id.as_str() {
                     "Slider_AudioPriority" => draft.priority = (t * 255.0).round() as u8,
                     "Slider_AudioVol" => draft.volume = t * 2.0,
-                    _ => draft.pitch = 0.25 + t * 2.75,
+                    _ => draft.pitch = super::pitch_at_fraction(t),
                 }
                 host.live_source(app, *entity, draft);
                 if state.audio.preview_owner == Some(Owner::Source(*entity)) {

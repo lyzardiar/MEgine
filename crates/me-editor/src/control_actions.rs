@@ -392,8 +392,8 @@ pub fn handle_unity_command(
         "AssetAttachToChatBtn" => crate::asset_db::file_actions::attach(state),
         "AssetReimportBtn" if state.project_sprite_slice != 0 => {}
         "AssetReimportBtn" => {
-            if state.selected_asset.as_ref().is_some_and(|p| audio::is_audio(p)) && audio::importer::active(state) {
-                audio::importer::command("AudioImportReimportBtn", state, app, None);
+            if let Some(path) = state.selected_asset.clone().filter(|path| audio::is_audio(path)) {
+                audio::importer::request_reimport(state, app, &path);
             } else {
                 audio::importer::invalidate_preview(state, app);
                 state.reimport_selected_asset();

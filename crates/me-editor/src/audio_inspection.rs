@@ -71,6 +71,7 @@ pub(crate) struct Loader {
     pending: Option<Request>,
     active: Option<Job>,
     published: Option<Revision>,
+    retain_draft: bool,
     next_check: Option<Instant>,
 }
 
@@ -80,6 +81,7 @@ impl Loader {
         self.pending = None;
         self.selected = None;
         self.published = None;
+        self.retain_draft = false;
         self.next_check = None;
     }
 
@@ -135,10 +137,21 @@ fn failed(path: &Path, message: &str) -> Completed {
 }
 
 pub(super) fn request(state: &mut EditorState, app: &App, path: &Path) -> bool {
+    request_reimport(state, app, path, false)
+}
+
+pub(super) fn request_reimport(state: &mut EditorState, app: &App, path: &Path, retain_draft: bool) -> bool {
     let Some(read) = host(app).and_then(|host| host.inspection_worker(app)) else { return false; };
     let selection = Selection { root: state.project_root.clone(), path: path.to_owned(), playing: state.is_playing };
+    let published = state.audio.inspection.published.take();
     state.audio.inspection.schedule(Request { selection, read });
-    state.audio.draft = Some(AudioImportDraft::pending(path));
+    if retain_draft && let Some(draft) = state.audio.draft.as_mut().filter(|draft| draft.path == path) {
+        state.audio.inspection.retain_draft = true;
+        state.audio.inspection.published = published;
+        draft.loading = true;
+    } else {
+        state.audio.draft = Some(AudioImportDraft::pending(path));
+    }
     true
 }
 
@@ -163,8 +176,16 @@ pub(crate) fn poll(state: &mut EditorState, app: &mut App) {
         if selection.root != state.project_root || state.audio.draft.as_ref().is_none_or(|draft| draft.path != path) {
             state.audio.inspection.clear();
         } else if selection.playing != state.is_playing {
-            request(state, app, &path);
-        } else if state.audio.inspection.published.is_some() && state.selected_asset.as_ref() == Some(&path) {
+            if state.audio.draft.as_ref().is_some_and(AudioImportDraft::dirty) {
+                // A Play transition cannot authorize replacement of a dirty Inspector draft.
+                let published = state.audio.inspection.published.take();
+                state.audio.inspection.clear();
+                state.audio.inspection.published = published;
+                if let Some(draft) = &mut state.audio.draft { draft.loading = false; }
+            } else { request(state, app, &path); }
+        } else if state.audio.inspection.published.is_some() && state.selected_asset.as_ref() == Some(&path)
+            && !state.audio.draft.as_ref().is_some_and(|draft| draft.loading)
+        {
             let now = Instant::now();
             if state.audio.inspection.next_check.is_none_or(|time| time <= now) {
                 state.audio.inspection.next_check = Some(now + Duration::from_millis(750));
@@ -174,9 +195,19 @@ pub(crate) fn poll(state: &mut EditorState, app: &mut App) {
     }
     let Some((selection, done)) = state.audio.inspection.advance() else { return; };
     if done.changed || Revision::read(&selection.path) != done.revision {
-        request(state, app, &selection.path);
+        let retain = state.audio.inspection.retain_draft;
+        request_reimport(state, app, &selection.path, retain);
         return;
     }
+    if state.audio.inspection.retain_draft && let Err(error) = &done.result {
+        state.audio.inspection.retain_draft = false;
+        if let Some(draft) = &mut state.audio.draft {
+            draft.loading = false;
+            draft.error = Some(error.message.clone());
+        }
+        return;
+    }
+    state.audio.inspection.retain_draft = false;
     state.audio.inspection.published = Some(done.revision);
     state.audio.inspection.next_check = Some(Instant::now() + Duration::from_millis(750));
     if let Ok(asset) = &done.result && !selection.playing && let Some(host) = host(app) {

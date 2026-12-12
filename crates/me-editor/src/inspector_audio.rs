@@ -81,7 +81,7 @@ fn build_source(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNod
     let gain = if source.volume > 0.0 { format!("{:+.1} dB", 20.0 * source.volume.log10()) } else { "−∞ dB".into() };
     scalar(tree, state, body, ("Slider_AudioPriority", "AudioEdit_Priority"), &format!("Priority · {tier}"), source.priority.to_string(), f32::from(source.priority) / 255.0, w);
     scalar(tree, state, body, ("Slider_AudioVol", "AudioEdit_Volume"), &format!("Volume · {gain}"), format!("{:.2}", source.volume), source.volume * 0.5, w);
-    scalar(tree, state, body, ("Slider_AudioPitch", "AudioEdit_Pitch"), "Pitch", format!("{:.2}", source.pitch), (source.pitch - 0.25) / 2.75, w);
+    scalar(tree, state, body, ("Slider_AudioPitch", "AudioEdit_Pitch"), "Pitch", format!("{:.2}", source.pitch), super::pitch_fraction(source.pitch), w);
     ui::toggle(tree, state, body, "AudioSpatialToggle", "3D Spatial", w, source.spatial, true);
     spatial::build_source(tree, app, state, body, entity, source, w);
     build_transport(tree, app, state, body, entity, &clip, w, narrow);
