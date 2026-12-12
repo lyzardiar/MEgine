@@ -307,6 +307,9 @@ fn project_sun_temple_cold_and_reopen() {
     let mut first_pixels = None;
     for stage in ["cold", "reopen"] {
         let mut run = Probe::new(project.path());
+        // Opt into the native cache in this disposable project. Ordinary headless capture
+        // must not create Library entries or masquerade as a warm native session.
+        run.state.asset_refresh.native = true;
         assert_eq!(run.state.disk_entries.len(), files);
         let start = Instant::now();
         let initial = run.frame(None);
@@ -361,6 +364,13 @@ fn project_sun_temple_cold_and_reopen() {
             assert!(&preview == previous, "same folder on reopen must draw identical final grid pixels");
         } else { first_pixels = Some(preview); }
         run.evidence(&format!("sun-temple-{stage}.png"));
+        let (hits, decodes, writes) = run.compositor.project_thumbnails.probe_disk_counts();
+        eprintln!("Sun Temple {stage} disk_hits={hits} disk_decodes={decodes} disk_writes={writes}");
+        if stage == "cold" {
+            assert!(writes > 0, "requires native thumbnail caching");
+        } else {
+            assert!(hits > 0, "reopen must consume thumbnails from the previous session");
+        }
         eprintln!("Sun Temple {stage} adapter={} jpg={files} bytes={bytes} source_pixels={pixels} first_visible={visible} first_ready={first:?} folder_ready={elapsed:?} wheel_steps={n} ready_slots_on_wheel={ready}/{total} cpu_p50={:?} cpu_p95={:?} settle_p95={:?} peak_uploads={peak_uploads} peak_cached_pixels={peak_cache}",
             run.state.gpu_label, cpu[n/2], cpu[p95], wait[p95]);
     }

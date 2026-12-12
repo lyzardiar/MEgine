@@ -185,6 +185,10 @@ impl Cache {
 
     #[cfg(test)]
     pub(super) fn decoded_versions(&self) -> u64 { self.version }
+    #[cfg(test)]
+    pub(super) fn disk_counts(&self) -> (usize, usize, usize) {
+        (self.stats.disk_hits, self.stats.disk_decodes, self.stats.disk_writes)
+    }
 
     pub(super) fn set_project_root(&mut self, root: &Path) {
         if self.project_root.as_deref().is_some_and(|previous| previous == root) { return; }

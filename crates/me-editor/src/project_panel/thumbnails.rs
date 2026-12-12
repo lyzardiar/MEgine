@@ -105,6 +105,9 @@ pub(crate) struct Renderer {
 
 impl Renderer {
     #[cfg(test)]
+    pub(crate) fn probe_disk_counts(&self) -> (usize, usize, usize) { self.cache.disk_counts() }
+
+    #[cfg(test)]
     pub(crate) fn probe_counters(&self) -> (usize, usize, u64, usize) {
         let atlas = self.atlas.as_ref().expect("Project atlas must be visible");
         (atlas.draw_count(), atlas.last_uploads, self.cache.decoded_versions(), self.cache.pixel_bytes())
