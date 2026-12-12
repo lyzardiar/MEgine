@@ -272,7 +272,9 @@ pub fn build_scene_context_menu(app: &App, state: &EditorState) -> Vec<MenuEntry
 }
 
 pub fn build_dock_tab_context_menu(state: &EditorState) -> Vec<MenuEntry> {
-    let can_close = state.dock.total_main_tabs() > 1 || !state.dock.floating.is_empty();
+    let target = state.context_dock_target.as_ref().filter(|_| state.dock.maximized.is_none());
+    let can_float = target.is_some_and(|(path, index)| state.dock.can_detach_tab(path, *index));
+    let can_close = target.is_some_and(|(path, index)| state.dock.can_close_tab(path, *index));
     let add_tabs = vec![
         item("DockAdd_scene_view", Some(ic::GLOBE), "Scene", ""),
         item("DockAdd_game_view", Some(ic::GAMEPAD_2), "Game", ""),
@@ -289,7 +291,7 @@ pub fn build_dock_tab_context_menu(state: &EditorState) -> Vec<MenuEntry> {
     ];
     vec![
         item_ex("DockCtx_Maximize", Some(ic::MAXIMIZE_2), "Maximize Tab", "Shift+Space", true, state.dock.maximized.is_some()),
-        item_ex("DockCtx_Float", Some(ic::APP_WINDOW), "Float Window", "", can_close, false),
+        item_ex("DockCtx_Float", Some(ic::APP_WINDOW), "Float Window", "", can_float, false),
         item_ex("DockCtx_Close", Some(ic::X), "Close Tab", "Ctrl+W", can_close, false),
         MenuEntry::Separator,
         submenu("add-tab", Some(ic::PLUS), "Add Tab", add_tabs),

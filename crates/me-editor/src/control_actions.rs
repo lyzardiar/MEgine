@@ -159,6 +159,19 @@ pub fn handle_unity_command(
         crate::modal_windows::confirm_command(name, state, app, renderer);
         return true;
     }
+    // Reject stale/disabled actions before a draft guard can offer to discard changes.
+    // The maximized header is a synthetic r/0 and must not address the underlying tabs.
+    if let Some(wid) = name.strip_prefix("FloatClose_").and_then(|value| value.parse::<u64>().ok())
+        && !state.dock.can_close_window(wid) { return true; }
+    if matches!(name, "DockCtx_Close" | "DockCtx_Float") {
+        let Some((path, index)) = &state.context_dock_target else { return true };
+        if state.dock.maximized.is_some() || !state.dock.can_detach_tab(path, *index) { return true; }
+        if name == "DockCtx_Close" {
+            return handle_unity_command(&format!("DockClose_{path}_{index}"), state, app, renderer);
+        }
+    }
+    if let Some((path, index)) = parse_dock_tab_id(name, "DockClose_")
+        && (state.dock.maximized.is_some() || !state.dock.can_close_tab(&path, index)) { return true; }
     if crate::inspector_actions::folds::command(name, state, app)
         || crate::inspector_actions::components::reject_command(name, state, app)
         || crate::inspector_actions::components::order::command(name, state, app) { return true; }
@@ -561,6 +574,7 @@ pub fn handle_unity_command(
 }
 
 pub(crate) fn close_floating(state: &mut EditorState, wid: u64) -> bool {
+    if !state.dock.can_close_window(wid) { return false; }
     let Some(index) = state.dock.floating.iter().position(|window| window.window_id == wid) else {
         return false;
     };
@@ -603,9 +617,8 @@ fn handle_dock_widget_command(name: &str, state: &mut EditorState, app: &mut App
         close_floating(state, wid);
         return true;
     }
-    let closing = name.starts_with("DockClose_") || name == "DockCtx_Close";
-    let target = if name == "DockCtx_Close" { state.context_dock_target.clone() }
-        else { parse_dock_tab_id(name, "DockClose_") };
+    let target = parse_dock_tab_id(name, "DockClose_");
+    let closing = target.is_some();
     if let Some((path, index)) = &target
         && state.dock.get_tab(path, *index).is_some_and(|tab| tab.id == "audio_mixer")
     {
@@ -695,6 +708,7 @@ fn route_dock_widget_command(name: &str, state: &mut EditorState) -> bool {
     }
     match name {
         "DockCtx_Maximize" => {
+            if state.dock.maximized.take().is_some() { return true; }
             if let Some((path, idx)) = state.context_dock_target.clone()
                 && let Some(tab) = state.dock.get_tab(&path, idx)
             {
@@ -707,12 +721,6 @@ fn route_dock_widget_command(name: &str, state: &mut EditorState) -> bool {
         "DockCtx_Float" => {
             if let Some((path, idx)) = state.context_dock_target.clone() {
                 let _ = state.dock.float_existing_tab(&path, idx, [360.0, 140.0], [480.0, 340.0]);
-            }
-            true
-        }
-        "DockCtx_Close" => {
-            if let Some((path, idx)) = state.context_dock_target.clone() {
-                let _ = state.dock.close_tab(&path, idx);
             }
             true
         }

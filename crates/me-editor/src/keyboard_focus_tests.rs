@@ -83,6 +83,38 @@ fn uncaptured_game_and_empty_project_do_not_apply_scene_shortcuts() {
     assert!(editor.app.world.get_entity(owner).is_ok());
 }
 
+#[test]
+fn dock_close_shortcut_uses_context_then_focus_and_respects_mixer_cancel() {
+    use me_ui::{DockNode, DockTab};
+    let mut editor = Editor::edit();
+    editor.state.dock.main = DockNode::Tabs {
+        tabs: vec![
+            DockTab::new("scene_view", "Scene", false),
+            DockTab::new("profiler", "Profiler", true),
+            DockTab::new("project", "Project", true),
+            DockTab::new("audio_mixer", "Audio Mixer", true),
+        ],
+        active: 1,
+    };
+    editor.state.focus_panel = FocusPanel::Profiler;
+    editor.state.context_dock_target = Some(("r".into(), 2));
+    editor.state.open_menu = OpenMenu::DockTabContext;
+    editor.tap(KeyCode::KeyW, ModifiersState::CONTROL);
+    assert!(!editor.state.dock.is_tab_present("project"));
+    assert!(editor.state.dock.is_tab_active("profiler"));
+    editor.tap(KeyCode::KeyW, ModifiersState::CONTROL | ModifiersState::SHIFT);
+    assert!(editor.state.dock.is_tab_active("profiler"));
+    editor.tap(KeyCode::KeyW, ModifiersState::CONTROL);
+    assert!(!editor.state.dock.is_tab_present("profiler"));
+    editor.state.focus_panel = FocusPanel::AudioMixer;
+    editor.state.dock.activate_tab("r", 1);
+    editor.state.mixer.asset.groups[0].name.push_str(" draft");
+    editor.tap(KeyCode::KeyW, ModifiersState::CONTROL);
+    assert!(editor.state.active_modal == ActiveModal::AudioMixerLeave);
+    assert!(crate::control_actions::handle_unity_command("MixerLeaveCancel", &mut editor.state, &mut editor.app, None));
+    assert!(editor.state.mixer.dirty() && editor.state.dock.is_tab_present("audio_mixer"));
+}
+
 fn fly_view() -> UiTree {
     let mut tree = UiTree::new();
     let root = tree.spawn("scene_view", WidgetKind::ViewportSlot { view_id: 0, title: "Scene".into() },

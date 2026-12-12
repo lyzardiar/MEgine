@@ -183,7 +183,7 @@ pub(crate) fn dispatch_right_click(
     if crate::inspector_panel::prefab::prefab_ops::right_click(name, state, app, cursor_px) { return; }
     if crate::rule_tile_actions::right_click(name, state) { return; }
     if let Some((path, idx)) = parse_dock_tab_id(name, "DockTab_") {
-        state.dock.activate_tab(&path, idx);
+        if state.dock.maximized.is_none() { state.dock.activate_tab(&path, idx); }
         state.context_dock_target = Some((path, idx));
         state.context_anchor_id.clear();
         state.open_menu = OpenMenu::DockTabContext;
@@ -290,6 +290,7 @@ pub(crate) fn sync_focus_panel_from_tab(state: &mut EditorState, tab_id: &str) {
         "animator" => FocusPanel::Animator,
         "audio_mixer" => FocusPanel::AudioMixer,
         "frame_debugger" => FocusPanel::FrameDebugger,
+        "profiler" => FocusPanel::Profiler,
         crate::tile_palette::ID => FocusPanel::TilePalette,
         crate::state::input_actions_editor::ID => FocusPanel::InputActions,
         _ => state.focus_panel,

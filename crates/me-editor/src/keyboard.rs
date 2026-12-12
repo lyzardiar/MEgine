@@ -154,6 +154,16 @@ impl EditorInputController {
         if state.open_menu == OpenMenu::AddComponent && !state.ime_preedit.is_empty() { return; }
         if self.modifiers.is_empty() && let Some(code) = input.code
             && crate::menu_engine::navigation::key(state, app, code, input.pressed, input.repeat, renderer.as_deref_mut()) { return; }
+        if state.open_menu == OpenMenu::DockTabContext && input.pressed
+            && input.code == Some(KeyCode::KeyW) && self.modifiers == winit::keyboard::ModifiersState::CONTROL
+        {
+            self.editor_shortcut_keys.insert(KeyCode::KeyW);
+            if !input.repeat && self.active_drag.is_none() && state.active_modal == ActiveModal::None {
+                crate::control_actions::handle_unity_command("DockCtx_Close", state, app, renderer);
+                if state.open_menu == OpenMenu::DockTabContext { state.close_menus(); }
+            }
+            return;
+        }
         if state.open_menu == OpenMenu::SceneContext && input.pressed && let Some(code) = input.code {
             // Keep menu shortcuts scoped to the hit, even if Project had keyboard focus.
             if input.repeat { return; }
@@ -847,9 +857,19 @@ impl EditorInputController {
                     state.save_current_scene(app);
                 }
             }
-            KeyCode::KeyW if ctrl && state.focus_panel == FocusPanel::SpriteEditor => {
-                finish_text_focus(state, app);
-                crate::sprite_authoring_ui::leave::request(state, crate::sprite_authoring_ui::leave::Leave::Close);
+            KeyCode::KeyW if self.modifiers == winit::keyboard::ModifiersState::CONTROL
+                && state.active_modal == ActiveModal::None && state.open_menu == OpenMenu::None
+                && state.dock.maximized.is_none() && self.active_drag.is_none() && !state.game_capture_owned()
+                && (state.focused_input == FocusedInput::None || state.focus_panel == FocusPanel::SpriteEditor) => {
+                if let Some((path, index)) = focused_close_target(state) {
+                    if state.focus_panel == FocusPanel::SpriteEditor {
+                        finish_text_focus(state, app);
+                        crate::sprite_authoring_ui::leave::request(state, crate::sprite_authoring_ui::leave::Leave::Close);
+                    } else {
+                        let command = format!("DockClose_{path}_{index}");
+                        crate::control_actions::handle_unity_command(&command, state, app, None);
+                    }
+                }
             }
             KeyCode::Space if shift && state.focused_input == FocusedInput::None => state.toggle_maximize_focused_panel(),
             KeyCode::Escape => { if !self.dismiss_editor_escape(state, app) && state.game_input.captured { state.release_game_input(); } }
@@ -964,6 +984,22 @@ pub(crate) fn handle_ime_commit(state: &mut EditorState, text: &str) {
         state.ime_preedit.clear();
         push_text(state, text);
     }
+}
+
+fn focused_close_target(state: &EditorState) -> Option<(String, usize)> {
+    fn find(node: &me_ui::DockNode, path: &str, id: &str) -> Option<(String, usize)> {
+        match node {
+            me_ui::DockNode::Tabs { tabs, active } => {
+                (tabs.get(*active)?.id == id).then(|| (path.to_owned(), *active))
+            }
+            me_ui::DockNode::Split { first, second, .. } => find(first, &format!("{path}0"), id)
+                .or_else(|| find(second, &format!("{path}1"), id)),
+        }
+    }
+    let id = state.focused_dock_panel().0;
+    find(&state.dock.main, "r", id).or_else(|| state.dock.floating.iter().find_map(|window|
+        find(&window.root, &format!("f{}_r", window.window_id), id)))
+        .filter(|(path, index)| state.dock.can_close_tab(path, *index))
 }
 
 fn commit_project_rename(state: &mut EditorState, app: &mut App) {

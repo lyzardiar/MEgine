@@ -172,10 +172,28 @@ impl DockWorkspace {
         }
     }
 
-    pub fn close_tab(&mut self, path: &str, idx: usize) -> Option<DockTab> {
-        if !path.starts_with('f') && self.total_main_tabs() <= 1 {
-            return None;
+    pub fn can_detach_tab(&self, path: &str, idx: usize) -> bool {
+        (path.starts_with('f') || self.total_main_tabs() > 1)
+            && matches!(self.node_ref(path), Some(DockNode::Tabs { tabs, .. }) if idx < tabs.len())
+    }
+
+    pub fn can_close_tab(&self, path: &str, idx: usize) -> bool {
+        self.can_detach_tab(path, idx)
+            && matches!(self.node_ref(path), Some(DockNode::Tabs { tabs, .. }) if tabs[idx].closable)
+    }
+
+    pub fn can_close_window(&self, wid: u64) -> bool {
+        fn closable(node: &DockNode) -> bool {
+            match node {
+                DockNode::Tabs { tabs, .. } => tabs.iter().all(|tab| tab.closable),
+                DockNode::Split { first, second, .. } => closable(first) && closable(second),
+            }
         }
+        self.floating.iter().any(|window| window.window_id == wid && closable(&window.root))
+    }
+
+    pub fn close_tab(&mut self, path: &str, idx: usize) -> Option<DockTab> {
+        if !self.can_close_tab(path, idx) { return None; }
         let removed = self.extract_tab(path, idx)?;
         if self.maximized.as_ref().is_some_and(|m| m.id == removed.id) {
             self.maximized = None;
@@ -205,9 +223,7 @@ impl DockWorkspace {
         pos: [f32; 2],
         size: [f32; 2],
     ) -> Option<WindowId> {
-        if !src_path.starts_with('f') && self.total_main_tabs() <= 1 {
-            return None;
-        }
+        if !self.can_detach_tab(src_path, src_idx) { return None; }
         let tab = self.extract_tab(src_path, src_idx)?;
         self.maximized = None;
         self.normalize_all();

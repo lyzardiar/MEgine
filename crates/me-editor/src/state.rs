@@ -823,12 +823,8 @@ impl EditorState {
         self.dock.focus_or_open_tab(DockTab::new(id, title, id != "scene_view"), siblings);
     }
 
-    pub fn toggle_maximize_focused_panel(&mut self) {
-        if self.focus_panel == FocusPanel::Console && !self.dock.is_tab_active("console") {
-            crate::console_panel::reconcile_dock_focus(self);
-            return;
-        }
-        let (id, title) = match self.focus_panel {
+    pub(crate) fn focused_dock_panel(&self) -> (&'static str, &'static str) {
+        match self.focus_panel {
             FocusPanel::Scene => ("scene_view", "Scene"),
             FocusPanel::Game => ("game_view", "Game"),
             FocusPanel::Hierarchy => ("hierarchy", "Hierarchy"),
@@ -843,7 +839,15 @@ impl EditorState {
             FocusPanel::Profiler => ("profiler", "Profiler"),
             FocusPanel::InputActions => (input_actions_editor::ID, input_actions_editor::TITLE),
             FocusPanel::TilePalette => (crate::tile_palette::ID, crate::tile_palette::TITLE),
-        };
+        }
+    }
+
+    pub fn toggle_maximize_focused_panel(&mut self) {
+        if self.focus_panel == FocusPanel::Console && !self.dock.is_tab_active("console") {
+            crate::console_panel::reconcile_dock_focus(self);
+            return;
+        }
+        let (id, title) = self.focused_dock_panel();
         self.dock.toggle_maximize(DockTab::new(id, title, id != "scene_view"));
         self.log(
             "INFO",

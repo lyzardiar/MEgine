@@ -270,7 +270,7 @@ fn build_tabs_group(
     );
 
     let headers: Vec<_> = tabs.iter().enumerate().map(|(i, tab)| {
-        let can_close = tab.closable && !is_maximized;
+        let can_close = !is_maximized && state.dock.can_close_tab(path, i);
         let font = if i == active { FontKind::SansSemibold } else { FontKind::Sans };
         let title = match tab.id.as_str() {
             "timeline" if !state.anim2d.legacy && state.anim2d.active.is_some() => if state.anim2d.dirty() { "Timeline · Clip *" } else { "Timeline · 2D Clip" },
@@ -536,9 +536,12 @@ fn build_one_floating(
     let badge = kit::icon(tree, format!("FloatBar_{wid}::ic"), ic::APP_WINDOW, 12.5, pk::PINK);
     let lbl = kit::text_grow(tree, format!("FloatBar_{wid}::lbl"), &format!("{} (Floating)", fl.title), 11.5, pk::WHITE, FontKind::SansSemibold);
     let redock = kit::text_btn(tree, state, &format!("FloatRedock_{wid}"), None, "Dock", false, 20.0, true, false, pk::HI);
-    let cls = kit::icon_btn(tree, state, &format!("FloatClose_{wid}"), ic::X, 20.0, 12.0, false, pk::TEXT);
-    for ch in [badge, lbl, redock, cls] {
+    for ch in [badge, lbl, redock] {
         tree.add_child(bar, ch);
+    }
+    if state.dock.can_close_window(wid) {
+        let cls = kit::icon_btn(tree, state, &format!("FloatClose_{wid}"), ic::X, 20.0, 12.0, false, pk::TEXT);
+        tree.add_child(bar, cls);
     }
     tree.add_child(card, bar);
 

@@ -2,6 +2,43 @@ use super::*;
 use crate::state::ActiveModal;
 
 #[test]
+fn dock_actions_share_last_main_and_protected_tab_guards() {
+    use crate::menu_engine::MenuEntry;
+    let mut state = EditorState::default();
+    let mut app = crate::build_editor_app(true);
+    let enabled = |state: &EditorState, command: &str| {
+        crate::context_menus::build_dock_tab_context_menu(state).iter()
+            .any(|entry| matches!(entry, MenuEntry::Item {id, enabled: true, ..} if id == command))
+    };
+    state.dock.main = me_ui::DockNode::Tabs {
+        tabs: vec![DockTab::new("scene_view", "Scene", false), DockTab::new("project", "Project", true)],
+        active: 0,
+    };
+    state.context_dock_target = Some(("r".into(), 0));
+    assert!(!enabled(&state, "DockCtx_Close"));
+    assert!(enabled(&state, "DockCtx_Float"));
+    for name in ["DockCtx_Close", "DockClose_r_0"] {
+        assert!(handle_unity_command(name, &mut state, &mut app, None));
+        assert_eq!(state.dock.total_main_tabs(), 2);
+    }
+    assert!(handle_unity_command("DockCtx_Float", &mut state, &mut app, None));
+    let wid = state.dock.floating[0].window_id;
+    assert!(handle_unity_command(&format!("FloatClose_{wid}"), &mut state, &mut app, None));
+    assert!(state.dock.is_tab_present("scene_view"));
+    assert!(!enabled(&state, "DockCtx_Float"));
+    assert!(!enabled(&state, "DockCtx_Close"));
+    assert!(handle_unity_command("DockCtx_Close", &mut state, &mut app, None));
+    assert!(handle_unity_command("DockCtx_Float", &mut state, &mut app, None));
+    assert_eq!(state.dock.total_main_tabs(), 1);
+    assert_eq!(state.dock.floating.len(), 1);
+    assert!(state.dock.redock_window(wid));
+    state.dock.maximized = Some(DockTab::new("scene_view", "Scene", false));
+    assert!(!enabled(&state, "DockCtx_Close"));
+    assert!(handle_unity_command("DockCtx_Maximize", &mut state, &mut app, None));
+    assert!(state.dock.maximized.is_none() && state.dock.is_tab_present("project"));
+}
+
+#[test]
 fn close_floating_window_checks_mixer_in_inactive_tabs_and_nested_groups() {
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tmp/docs-artifacts/editor-wave2/dock");
     std::fs::create_dir_all(&dir).unwrap();
