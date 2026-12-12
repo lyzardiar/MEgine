@@ -7,6 +7,7 @@ use crate::control_actions::{set_view_mode, toggle_play};
 use crate::controls::{ActiveDrag, EditorInputController};
 use crate::inspector_actions::{commit_inspector_name, commit_inspector_number};
 use crate::tool_state::{frame_debugger_actions as frame_debugger, frame_debugger_graph_actions as frame_debugger_graph};
+use crate::panels::hierarchy_search;
 use crate::state::{ActiveModal, EditorState, FocusPanel, FocusedInput, OpenMenu, ViewportTab};
 use me_app::App;
 use me_render::{DebugViewMode, GizmoMode, SceneRenderer};
@@ -44,7 +45,7 @@ pub fn push_text(state: &mut EditorState, s: &str) {
         FocusedInput::ScriptMenuSearch => crate::inspector_panel::script_input::update_search(state, s),
         FocusedInput::PhysicsBodySearch => crate::physics_2d::connected_search_text(state, s),
         FocusedInput::AgentPrompt => state.agent_draft.push_str(s),
-        FocusedInput::HierarchySearch => state.hierarchy_search.push_str(s),
+        FocusedInput::HierarchySearch => { state.hierarchy_search.push_str(s); hierarchy_search::reset_scroll(state); }
         FocusedInput::HierarchyRename => state.rename_draft.push_str(s),
         FocusedInput::ProjectRename => state.asset_rename_draft.push_str(s),
         FocusedInput::InspectorName => state.insp_name_draft.push_str(s),
@@ -373,6 +374,12 @@ impl EditorInputController {
                 return;
             }
             match code {
+                Some(key @ (KeyCode::ArrowUp | KeyCode::ArrowDown | KeyCode::Enter | KeyCode::NumpadEnter))
+                    if state.focused_input == FocusedInput::HierarchySearch && state.active_modal == ActiveModal::None
+                        && state.open_menu == OpenMenu::None && !ctrl && !alt && !modifiers.super_key => {
+                    if state.ime_preedit.is_empty() { hierarchy_search::navigate(state, app, key); }
+                    return;
+                }
                 Some(KeyCode::Escape) if state.numeric_field.as_deref().is_some_and(|field| crate::insp_widgets::is_transform_axis(field) || field == "OrderInLayer") => {
                     self.dismiss_editor_escape(state, app);
                     return;
@@ -384,7 +391,7 @@ impl EditorInputController {
                 Some(KeyCode::Backspace) => {
                     match state.focused_input {
                         FocusedInput::AgentPrompt => { state.agent_draft.pop(); }
-                        FocusedInput::HierarchySearch => { state.hierarchy_search.pop(); state.hier_scroll = 0.0; }
+                        FocusedInput::HierarchySearch => { state.hierarchy_search.pop(); hierarchy_search::reset_scroll(state); }
                         FocusedInput::HierarchyRename => { state.rename_draft.pop(); }
                         FocusedInput::ProjectRename => { state.asset_rename_draft.pop(); }
                         FocusedInput::InspectorName => { state.insp_name_draft.pop(); }
@@ -421,6 +428,7 @@ impl EditorInputController {
                 let clean: String = text.chars().filter(|c| !c.is_control()).collect();
                 if !clean.is_empty() {
                     push_text(state, &clean);
+                    if state.focused_input == FocusedInput::HierarchySearch { return; }
                     crate::inspector_ik2d::preview_field(state, app);
                     state.hier_scroll = 0.0;
                     state.assets_scroll = 0.0;
@@ -503,12 +511,12 @@ impl EditorInputController {
             KeyCode::ArrowUp if pressed && alt && !ctrl && !shift && state.focus_panel == FocusPanel::Hierarchy => state.move_sibling(app, -1),
             KeyCode::ArrowDown if pressed && state.focus_panel == FocusPanel::Hierarchy => state.step_hierarchy_selection(1, app),
             KeyCode::ArrowUp if pressed && state.focus_panel == FocusPanel::Hierarchy => state.step_hierarchy_selection(-1, app),
-            KeyCode::ArrowLeft if pressed && state.focus_panel == FocusPanel::Hierarchy => {
+            KeyCode::ArrowLeft if pressed && state.focus_panel == FocusPanel::Hierarchy && state.hierarchy_search.trim().is_empty() => {
                 if let Some(e) = state.selected {
                     state.collapsed_nodes.insert(e.to_bits());
                 }
             }
-            KeyCode::ArrowRight if pressed && state.focus_panel == FocusPanel::Hierarchy => {
+            KeyCode::ArrowRight if pressed && state.focus_panel == FocusPanel::Hierarchy && state.hierarchy_search.trim().is_empty() => {
                 if let Some(e) = state.selected {
                     state.collapsed_nodes.remove(&e.to_bits());
                 }
@@ -608,6 +616,12 @@ impl EditorInputController {
             return crate::inspector_skin2d::shortcut(code, state);
         }
         match code {
+            KeyCode::KeyF if ctrl && !shift && !self.modifiers.alt_key() && !self.modifiers.super_key()
+                && state.focus_panel == FocusPanel::Hierarchy && state.open_menu == OpenMenu::None
+                && state.active_modal == ActiveModal::None && matches!(state.focused_input, FocusedInput::None | FocusedInput::HierarchySearch) => {
+                state.fold_hierarchy = false;
+                state.focused_input = FocusedInput::HierarchySearch;
+            }
             KeyCode::KeyP if ctrl => {
                 crate::inspector_panel::script_actions::prepare_play(state, app);
                 if self.modifiers.alt_key() { state.step_play_frame(app); }
@@ -678,6 +692,12 @@ impl EditorInputController {
         if state.focus_panel == FocusPanel::FrameDebugger && frame_debugger::key(KeyCode::Escape, state, self.modifiers.control_key(), self.modifiers.shift_key(), self.modifiers.alt_key()) { return true; }
         if crate::inspector_raw_image::cancel(state) { return true; }
         if self.cancel_sprite_asset_drag(state) { return true; }
+        if state.focus_panel == FocusPanel::Hierarchy && state.open_menu == OpenMenu::None
+            && state.active_modal == ActiveModal::None && matches!(state.focused_input, FocusedInput::None | FocusedInput::HierarchySearch)
+            && !state.hierarchy_search.is_empty() {
+            hierarchy_search::clear(state);
+            return true;
+        }
         if state.focused_input != FocusedInput::None {
             crate::inspector_components::physics_3d::cancel_field(state);
             crate::physics_2d::cancel_draft(state);

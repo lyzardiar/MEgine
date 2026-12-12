@@ -405,6 +405,7 @@ pub fn handle_unity_command(
         }
 
         // Hierarchy & GameObject actions (all 6 primitives, lights, audio, timeline, clipboard, prefab)
+        "HierClearSearch" => crate::panels::hierarchy_search::clear(state),
         "HierCutBtn" => state.cut_selected_entity(app),
         "HierCopyBtn" => state.copy_selected_entity(app),
         "HierPasteBtn" => state.paste_entity(false, app),
@@ -593,7 +594,7 @@ pub fn route_dynamic_click(
         "HierCollapseAll" => {
             let all: Vec<u64> = app.world.query_filtered::<Entity, me_ecs::With<me_ecs::ParentEntity>>().iter(&app.world).filter_map(|e| app.world.get::<me_ecs::ParentEntity>(e).map(|p| p.0.to_bits())).collect();
             state.collapsed_nodes.extend(all);
-            state.hier_scroll = 0.0;
+            crate::panels::hierarchy_search::reset_scroll(state);
             return;
         }
         "Fold_Assets" => { state.fold_assets = !state.fold_assets; return; }
