@@ -3,7 +3,7 @@ use super::Source;
 use super::super::document_previews::{self, Dependencies};
 use image::RgbaImage;
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     path::{Path, PathBuf},
     sync::{Arc, Mutex, Weak, mpsc::{self, Receiver, SyncSender}},
     time::{Duration, Instant, SystemTime},
@@ -187,7 +187,9 @@ impl Cache {
     pub fn request_many<'a>(&mut self, sources: impl Iterator<Item = &'a Source>, capture: bool) {
         let mut grouped = HashMap::<&Path, usize>::new();
         let mut jobs: Vec<Job> = Vec::new();
+        let mut seen = HashSet::new();
         for key in sources {
+            if !seen.insert(key) { continue; }
             let previous = self.entries.get_mut(key).map(|entry| {
                 entry.last_seen = self.frame;
                 (entry.stamp, entry.checked, entry.dependencies.clone())

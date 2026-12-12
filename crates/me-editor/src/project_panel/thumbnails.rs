@@ -12,16 +12,31 @@ mod scroll_probe;
 mod cache;
 
 // Below the color picker, Sprite browser and timeline thumbnail ranges.
+pub(crate) const INSPECTOR_PREVIEW: u32 = 0x03ff_ffff;
 const FIRST: u32 = 0x0400_0000;
 const FIRST_SLICE: u32 = 0x0600_0000;
 pub(crate) fn slot(id: u32) -> bool {
-    (FIRST..0x0800_0000).contains(&id)
+    id == INSPECTOR_PREVIEW || (FIRST..0x0800_0000).contains(&id)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 struct Source {
     path: PathBuf,
     crop: Option<[u32; 4]>,
+}
+
+pub(crate) fn supports_inspector(path: &Path) -> bool {
+    super::material_previews::supports(path) || super::document_previews::supports(path)
+}
+
+pub(crate) fn attach_inspector(tree: &mut UiTree, parent: UiNodeId, path: &Path, size: f32) {
+    let Some(title) = path.to_str() else { return };
+    let preview = tree.spawn("AssetInspectorPreview::image",
+        WidgetKind::ViewportSlot { view_id: INSPECTOR_PREVIEW, title: title.to_owned() }, UiStyle {
+            absolute_pos: Some([0.0, 0.0]), width: Some(size), height: Some(size),
+            hit_test_transparent: true, ..Default::default()
+        });
+    tree.add_child(parent, preview);
 }
 
 fn supports_image(path: &Path) -> bool {
@@ -81,7 +96,7 @@ fn spawn(
 pub(crate) struct Renderer {
     pub(crate) revision: u64,
     paths: HashMap<u32, Source>,
-    occluders: Vec<me_ui::UiRect>,
+    occluders: [Vec<me_ui::UiRect>; 2],
     cache: cache::Cache,
     pipeline: Option<wgpu::RenderPipeline>,
     atlas: Option<atlas::Atlas>,
@@ -94,15 +109,18 @@ impl Renderer {
 
     pub(crate) fn collect(&mut self, tree: &UiTree, paint: &PaintOutput) {
         self.paths.clear();
-        self.occluders.clear();
+        for host in &mut self.occluders { host.clear(); }
         if !paint.viewports.iter().any(|v| slot(v.view_id)) { return; }
-        // Project is a single dock tab. All its tiles share the same host.
-        let mut host_preview = paint.floating_viewports.iter().find(|&&id| slot(id)).copied();
+        let mut host_preview = [
+            paint.floating_viewports.iter().find(|&&id| slot(id) && id != INSPECTOR_PREVIEW).copied(),
+            paint.floating_viewports.contains(&INSPECTOR_PREVIEW).then_some(INSPECTOR_PREVIEW),
+        ];
         for (id, node) in tree.iter() {
             if let WidgetKind::ViewportSlot { view_id, title } = &node.kind && slot(*view_id) {
-                if host_preview == Some(*view_id) {
-                    occlusion::windows_above(tree, id, &mut self.occluders);
-                    host_preview = None;
+                let host = usize::from(*view_id == INSPECTOR_PREVIEW);
+                if host_preview[host] == Some(*view_id) {
+                    occlusion::windows_above(tree, id, &mut self.occluders[host]);
+                    host_preview[host] = None;
                 }
                 let crop = if *view_id >= FIRST_SLICE {
                     let Some(rect) = crop_from_name(&node.name) else { continue };
@@ -126,8 +144,9 @@ impl Renderer {
             let clip = clips.get(&v.view_id).copied().unwrap_or(v.rect);
             let Some(scissor) = crate::compositor::scissor(clip, size) else { continue };
             let floating = floating.contains(&v.view_id);
-            if floating && !self.occluders.is_empty() {
-                for &piece in fragments.uncovered(scissor, &self.occluders, size) {
+            let covers = &self.occluders[usize::from(v.view_id == INSPECTOR_PREVIEW)];
+            if floating && !covers.is_empty() {
+                for &piece in fragments.uncovered(scissor, covers, size) {
                     cells.push(atlas::Cell { source, rect: v.rect, scissor: piece, floating });
                 }
             } else {
@@ -147,8 +166,11 @@ impl Renderer {
         let capture = target.texture().usage().contains(wgpu::TextureUsages::COPY_SRC | wgpu::TextureUsages::TEXTURE_BINDING);
         self.cache.begin(self.revision, layout.edge);
         // All visible fragments of one tile share one cache request and one texture slot.
+        // Selected asset requests precede tiles, and a path shared by both consumers is decoded once.
+        let selected = self.paths.get(&INSPECTOR_PREVIEW).filter(|selected|
+            cells.iter().any(|cell| std::ptr::eq(cell.source, *selected)));
         let tiles = cells.chunk_by(|a,b| std::ptr::eq(a.source, b.source));
-        self.cache.request_many(tiles.map(|tile| tile[0].source), capture);
+        self.cache.request_many(selected.into_iter().chain(tiles.map(|tile| tile[0].source)), capture);
         self.cache.trim();
         if self.atlas.as_ref().is_none_or(|atlas| atlas.layout != layout) {
             let pipeline = self.pipeline.get_or_insert_with(|| atlas::pipeline(gpu, format));
@@ -160,4 +182,48 @@ impl Renderer {
     pub(crate) fn draw(&self, encoder: &mut wgpu::CommandEncoder, target: &wgpu::TextureView, floating: bool) {
         if let Some(atlas) = &self.atlas { atlas.draw(encoder, target, floating); }
     }
+}
+
+#[cfg(test)]
+#[test]
+fn inspector_and_project_share_one_visual_cache_entry() {
+    let stage = crate::project_panel::tests::stage();
+    let path = stage.path().join("assets/Paint.mat.ron");
+    std::fs::write(&path, "(base_color:(0.8,0.2,0.1,1.0),metallic:0.0,roughness:0.45,shading_model:0)").unwrap();
+    let inspector = Source { path, crop: None };
+    let tile = inspector.clone();
+    let mut cache = Cache::default();
+    cache.begin(1, 128);
+    cache.request_many([&inspector, &tile].into_iter(), true);
+    assert!(cache.visible(&inspector).unwrap().pixels.is_some());
+    assert_eq!(cache.decoded_versions(), 1);
+}
+
+#[cfg(test)]
+#[test]
+fn inspector_and_project_floating_hosts_clip_independently() {
+    let mut renderer = Renderer::default();
+    let mut tree = UiTree::new();
+    let root = tree.spawn("Root", WidgetKind::Panel, UiStyle::default());
+    let rect = |x| UiStyle {
+        width: Some(70.0), height: Some(64.0), absolute_pos: Some([x, 8.0]), overlay: true, ..Default::default()
+    };
+    let project = tree.spawn("FloatWin_1", WidgetKind::Panel, rect(8.0));
+    let inspector = tree.spawn("FloatWin_2", WidgetKind::Panel, rect(40.0));
+    let tile = tree.spawn("ProjectTile", WidgetKind::ViewportSlot { view_id: FIRST, title: "A.mat.ron".into() }, UiStyle::default());
+    tree.add_child(project, tile);
+    attach_inspector(&mut tree, inspector, Path::new("B.prefab.ron"), 64.0);
+    tree.add_child(root, project);
+    tree.add_child(root, inspector);
+    tree.set_root(root);
+    tree.compute_layout(120.0, 80.0);
+    let mut paint = PaintOutput::default();
+    paint.floating_viewports.extend([FIRST, INSPECTOR_PREVIEW]);
+    for id in [FIRST, INSPECTOR_PREVIEW] {
+        paint.viewports.push(me_ui::paint::ViewportSlotRect { view_id: id, rect: tree.get(tile).unwrap().computed_rect });
+    }
+    renderer.collect(&tree, &paint);
+    assert_eq!(renderer.occluders[0], [tree.get(inspector).unwrap().computed_rect]);
+    assert!(renderer.occluders[1].is_empty());
+    assert_eq!(renderer.paths[&INSPECTOR_PREVIEW].path, Path::new("B.prefab.ron"));
 }
