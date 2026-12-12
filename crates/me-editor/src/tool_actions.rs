@@ -7,7 +7,7 @@
 use crate::lighting_panel::find_sun_entity;
 use crate::legacy_animation as legacy;
 use crate::state::{
-    euler_deg_to_quat, quat_to_euler_deg, ActiveModal, BuildTarget, ColorTarget, EditorState,
+    ActiveModal, BuildTarget, ColorTarget, EditorState,
     FocusPanel, OpenMenu, SettingsCategory,
 };
 use crate::tool_state::{
@@ -20,9 +20,9 @@ use me_anim::{
 };
 use me_app::{App, Time};
 use me_ecs::LocalTransform;
-use me_render::DirectionalLight;
 
 pub fn apply_tool_slider(id: &str, t: f32, state: &mut EditorState, app: &mut App) -> bool {
+    if id.starts_with("Slider_Sun") && crate::inspector_actions::light3d::slider(id, t, state, app) { return true; }
     if id == crate::animator_override_layers::SLIDER { crate::animator_override_layers::set_drag_weight(state, t); return true; }
     if crate::urp_settings::apply_urp_slider(id, t, app) {
         return true;
@@ -42,40 +42,6 @@ pub fn apply_tool_slider(id: &str, t: f32, state: &mut EditorState, app: &mut Ap
     }
 
     match id {
-        "Slider_SunIntensity" => {
-            if let Some(sun) = find_sun_entity(app)
-                && let Some(mut dl) = app.world.get_mut::<DirectionalLight>(sun)
-            {
-                dl.intensity = t * 10.0;
-                state.scene_dirty = true;
-                app.tick_edit_only();
-            }
-            true
-        }
-        "Slider_SunPitch" => {
-            if let Some(sun) = find_sun_entity(app)
-                && let Some(mut tr) = app.world.get_mut::<LocalTransform>(sun)
-            {
-                let mut deg = quat_to_euler_deg(tr.rotation);
-                deg[0] = -85.0 + t * 170.0;
-                tr.rotation = euler_deg_to_quat(deg);
-                state.scene_dirty = true;
-                app.tick_edit_only();
-            }
-            true
-        }
-        "Slider_SunYaw" => {
-            if let Some(sun) = find_sun_entity(app)
-                && let Some(mut tr) = app.world.get_mut::<LocalTransform>(sun)
-            {
-                let mut deg = quat_to_euler_deg(tr.rotation);
-                deg[1] = -180.0 + t * 360.0;
-                tr.rotation = euler_deg_to_quat(deg);
-                state.scene_dirty = true;
-                app.tick_edit_only();
-            }
-            true
-        }
         "Slider_LightAmbient" => {
             state.tools.ambient_intensity = t * 3.0;
             true
@@ -281,12 +247,7 @@ pub fn handle_tool_command(name: &str, state: &mut EditorState, app: &mut App) -
         "OpenColor_Fog" => { state.color_target = Some(ColorTarget::FogColor); state.open_menu = OpenMenu::ColorPicker; }
         "SunShadowsToggle" => {
             if let Some(sun) = find_sun_entity(app) {
-                if crate::prefab_input::command(state, app, sun, "DirLightShadowsToggle") { return true; }
-                if let Some(mut light) = app.world.get_mut::<DirectionalLight>(sun) {
-                    light.cast_shadows = !light.cast_shadows;
-                    state.scene_dirty = true;
-                    app.tick_edit_only();
-                }
+                crate::inspector_actions::light3d::toggle_shadows(state, app, sun);
             }
         }
 

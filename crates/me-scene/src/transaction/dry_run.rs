@@ -62,6 +62,14 @@ impl TransactionLog {
             match op {
                 SceneOp::PatchTileCells { .. } | SceneOp::SetGridCellSize { .. } | SceneOp::SetGridLayout { .. } => {}
                 SceneOp::SetCameraStack2D { .. } => {}
+                SceneOp::SetLight3D { entity_bits, value } => {
+                    let result = entity_from_bits(*entity_bits)
+                        .and_then(|entity| if despawned.contains(&entity) { Err(TxError::UnknownEntity(*entity_bits)) } else { value.validate(world, entity) });
+                    match result {
+                        Ok(before) => mutations += usize::from(before != *value),
+                        Err(error) => errors.push(error.to_string()),
+                    }
+                }
                 SceneOp::SetSpotLight { entity_bits, light } => match Entity::try_from_bits(*entity_bits).filter(|entity| !despawned.contains(entity)).and_then(|entity| world.get::<me_render::SpotLight>(entity)) {
                     Some(current) => mutations += usize::from(*current != light.normalized()),
                     None => errors.push(TxError::MissingLightingComponent { entity_bits: *entity_bits, component: "SpotLight" }.to_string()),

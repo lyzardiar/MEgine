@@ -501,6 +501,7 @@ pub(super) fn capture_edit(world: &mut World, op: &SceneOp, spawned: &[Entity]) 
         | SceneOp::RemoveShadowCaster2D { entity_bits, .. } | SceneOp::SetSpriteLightMode { entity_bits, .. }
         | SceneOp::AddCameraFollow2D { entity_bits, .. } | SceneOp::UpdateCameraFollow2D { entity_bits, .. }
         | SceneOp::RemoveCameraFollow2D { entity_bits, .. } | SceneOp::SwitchCameraFollow2DToOrthographic { entity_bits, .. }
+        | SceneOp::SetLight3D { entity_bits, .. }
         | SceneOp::SetSpotLight { entity_bits, .. } | SceneOp::SetVirtualCamera2D { entity_bits, .. } | SceneOp::RemoveCamera3D { entity_bits, .. } | SceneOp::SetCameraStack2D { entity_bits, .. } | SceneOp::SetCameraActive { entity_bits, .. }
         | SceneOp::SetLodGroup { entity_bits, .. } | SceneOp::SetCompositeCollider2D { entity_bits, .. } => *entity_bits,
         SceneOp::SetCanvasComponent { entity_bits, component } => {

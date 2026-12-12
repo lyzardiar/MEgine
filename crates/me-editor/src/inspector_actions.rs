@@ -11,13 +11,14 @@ use me_anim::AnimatorController;
 use me_app::App;
 use me_ecs::LocalTransform;
 use me_render::{
-    DebugViewMode, DirectionalLight, MeshRenderer, PointLight, SceneRenderer,
+    DebugViewMode, MeshRenderer, SceneRenderer,
     ShadowCastingMode,
 };
 use me_scene::{SceneName, SceneOp, SceneStatic, SceneTag, TransactionBatch, transaction::CanvasComponentEdit};
 
 pub(crate) mod components;
 pub(crate) mod camera;
+pub(crate) mod light3d;
 
 #[cfg(test)]
 mod header_tests;
@@ -61,6 +62,7 @@ pub fn apply_inspector_slider(id: &str, t: f32, state: &mut EditorState, app: &m
         return true;
     }
 
+    if light3d::slider(id, t, state, app) { return true; }
     let Some(e) = state.inspected_entity() else { return false };
     if let Some(field) = id.strip_prefix("Slider_Spot") {
         let Some(mut light) = app.world.get::<me_render::SpotLight>(e).copied() else { return false };
@@ -98,18 +100,6 @@ pub fn apply_inspector_slider(id: &str, t: f32, state: &mut EditorState, app: &m
                 m.normal_scale = t * 2.0;
             }
         }
-        "Slider_LightIntensity" => {
-            if let Some(mut dl) = app.world.get_mut::<DirectionalLight>(e) {
-                dl.intensity = t * 10.0;
-            } else if let Some(mut pl) = app.world.get_mut::<PointLight>(e) {
-                pl.intensity = t * 40.0;
-            }
-        }
-        "Slider_LightRange" => {
-            if let Some(mut pl) = app.world.get_mut::<PointLight>(e) {
-                pl.range = 0.5 + t * 59.5;
-            }
-        }
         _ => return false,
     }
     state.scene_dirty = true;
@@ -140,7 +130,7 @@ pub fn handle_inspector_command(
     if let Some(target) = match name {
         "OpenColor_Base" => Some(ColorTarget::BaseColor),
         "OpenColor_Emissive" => Some(ColorTarget::Emissive),
-        "OpenColor_Light" => Some(ColorTarget::LightColor),
+        "OpenColor_Light" | "OpenColor_DirLight" | "OpenColor_PointLight" => light3d::color_target(name, state, app),
         "OpenColor_Camera" => {
             let Some(e) = state.inspected_entity().filter(|&e| camera::editable(state, app, e)) else { return true; };
             Some(ColorTarget::CameraClear(e))
@@ -214,6 +204,8 @@ pub fn handle_inspector_command(
         "Fold_Mesh" => { state.fold_mesh = !state.fold_mesh; return true; }
         "Fold_Material" => { state.fold_material = !state.fold_material; return true; }
         "Fold_Light" => { state.fold_light = !state.fold_light; return true; }
+        "Fold_DirLight" => { state.fold_directional_light = !state.fold_directional_light; return true; }
+        "Fold_PointLight" => { state.fold_point_light = !state.fold_point_light; return true; }
         "Fold_Camera" => { state.fold_camera = !state.fold_camera; return true; }
         "Fold_Timeline" => { state.fold_timeline = !state.fold_timeline; return true; }
         "Fold_Animator" => { state.fold_animator = !state.fold_animator; return true; }
@@ -319,11 +311,7 @@ pub fn handle_inspector_command(
             state.commit_tx(app, me_scene::TransactionBatch { label: "Edit Spot Light".into(), ops: vec![op] });
             return true;
         }
-        "DirLightShadowsToggle" => {
-            if let Some(mut dl) = app.world.get_mut::<DirectionalLight>(e) {
-                dl.cast_shadows = !dl.cast_shadows;
-            }
-        }
+        "DirLightShadowsToggle" => { light3d::toggle_shadows(state, app, e); return true; }
         "CamActiveToggle" => {
             if let Some(camera) = app.world.get::<me_render::Camera3D>(e) {
                 let op = SceneOp::SetCameraActive { entity_bits: e.to_bits(), active: !camera.active };
@@ -382,6 +370,8 @@ fn set_all_folds(state: &mut EditorState, collapsed: bool) {
     state.fold_mesh = collapsed;
     state.fold_material = collapsed;
     state.fold_light = collapsed;
+    state.fold_directional_light = collapsed;
+    state.fold_point_light = collapsed;
     state.fold_camera = collapsed;
     state.fold_rigidbody = collapsed;
     state.fold_collider = collapsed;

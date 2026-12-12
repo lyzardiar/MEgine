@@ -10,6 +10,8 @@ mod dry_run;
 mod transient;
 pub(crate) use transient::reject_transient;
 mod reverse;
+mod light3d;
+pub use light3d::Light3DEdit;
 use reverse::{apply_inverse_op, rebind_entity, restored_stable_ids, reverse_ops};
 #[path = "audio_transaction.rs"] mod audio_transaction;
 #[path = "particle_2d_transaction.rs"] pub(crate) mod particle_2d_transaction;
@@ -203,6 +205,8 @@ pub enum TxError {
     MissingLightingComponent { entity_bits: u64, component: &'static str },
     #[error("entity {entity_bits} already has {component}")]
     DuplicateLightingComponent { entity_bits: u64, component: &'static str },
+    #[error("invalid directional or point light property")]
+    InvalidLight3DEdit,
     #[error("entity {entity_bits} already has Sorting Group")]
     DuplicateSortingGroup { entity_bits: u64 },
     #[error("entity {entity_bits} has no Sorting Group")]
@@ -253,6 +257,7 @@ pub enum SceneOp {
     SetAnimatorController { entity_bits: u64, controller: Option<Box<crate::format::SerializedAnimatorController>> },
     SpawnSpotLight { name: String, translation: [f32; 3] },
     SetSpotLight { entity_bits: u64, light: me_render::SpotLight },
+    SetLight3D { entity_bits: u64, value: Light3DEdit },
     #[serde(skip)]
     SpawnParticle2D { local: LocalTransform, sibling_index: u32 },
     #[serde(skip)]
@@ -431,6 +436,7 @@ enum InverseOp {
     RestoreCameraStack(Entity, Option<CameraStack2D>),
     RestoreLodGroup(Entity, Option<me_render::LodGroup>),
     RestoreSpotLight(Entity, me_render::SpotLight),
+    RestoreLight3D(Entity, Light3DEdit),
     RestoreCamera3D(Entity, Camera3D),
     RestorePrefabLinks(Vec<(Entity, Option<crate::PrefabInstanceNode>)>),
     RestorePrefabOverrides(Entity, std::collections::BTreeSet<String>),
@@ -834,6 +840,7 @@ fn apply_single_op(
             prefab_transaction::apply_command(world, op, spawned),
         SceneOp::SpawnSpotLight { name, translation } => Ok(spot_light::spawn(world, name, *translation, spawned)),
         SceneOp::SetSpotLight { entity_bits, light } => spot_light::set(world, *entity_bits, *light),
+        SceneOp::SetLight3D { entity_bits, value } => light3d::set(world, *entity_bits, *value),
         SceneOp::SpawnParticle2D { local, sibling_index } => Ok(particle_2d_transaction::spawn(world, *local, *sibling_index, spawned)),
         SceneOp::EditParticle2D { entity_bits, edit } => {
             let inverse = particle_2d_transaction::apply(world, *entity_bits, edit)?;

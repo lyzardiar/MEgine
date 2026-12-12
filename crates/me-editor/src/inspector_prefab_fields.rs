@@ -47,8 +47,9 @@ const FIELDS: &[(&str, &[&str])] = &[
     ("mesh.mesh_id", &["InspMeshField"]), ("mesh.metallic", &["Slider_Metallic"]), ("mesh.roughness", &["Slider_Roughness"]),
     ("mesh.normal_scale", &["Slider_NormalScale"]), ("mesh.albedo_tex", &["AlbedoTexPickBtn"]), ("mesh.normal_tex", &["NormalTexPickBtn"]),
     ("mesh.shading_model", &["CycleShaderBtn"]), ("mesh.cast_shadows", &["ShadowModePickBtn"]),
-    ("dir_light.cast_shadows", &["DirLightShadowsToggle"]), ("dir_light.intensity", &["Slider_LightIntensity"]),
-    ("point_light.intensity", &["Slider_LightIntensity"]), ("point_light.range", &["Slider_LightRange"]),
+    ("dir_light.cast_shadows", &["DirLightShadowsToggle"]), ("dir_light.intensity", &["Slider_DirLightIntensity"]),
+    ("dir_light.color", &["OpenColor_DirLight"]), ("point_light.color", &["OpenColor_PointLight"]),
+    ("point_light.intensity", &["Slider_PointLightIntensity"]), ("point_light.range", &["Slider_LightRange"]),
     ("camera.clear_color", &["OpenColor_Camera"]), ("camera.clear_flags", &["CamClearFlagsPickBtn"]),
     ("camera.projection", &["CamProjPickBtn"]), ("camera.orthographic_size", &["CanvasEdit_CamOrthoSize"]),
     ("camera.pixel_perfect_2d", &["CamPixelPerfectToggle", "CanvasEdit_CamPixelRefX", "CanvasEdit_CamPixelRefY", "CanvasEdit_CamPixelPpu"]),
@@ -334,10 +335,8 @@ fn decorate_origins(tree: &mut UiTree, app: &App, state: &EditorState, entity: E
     }).collect::<Vec<_>>();
     let controls = tree.iter().filter(|(_, node)| !node.name.contains("::")).map(|(id, node)| (node.name.clone(), id)).collect::<std::collections::HashMap<_, _>>();
     let keys = FIELDS.iter().map(|(key, _)| *key).chain(script_keys.iter().map(String::as_str));
-    let directional = app.world.get::<me_render::DirectionalLight>(entity).is_some();
     let mut occupied = std::collections::HashSet::new();
     for key in keys {
-        if key == "dir_light.intensity" && !directional || key == "point_light.intensity" && directional { continue; }
         if entity == node.instance_root && me_scene::prefab_diff::ROOT_PLACEMENT_KEYS.contains(&key) { continue; }
         let Some(control) = field_controls(key).iter().find_map(|name| controls.get(name).copied()) else { continue; };
         if !occupied.insert(control) { continue; }

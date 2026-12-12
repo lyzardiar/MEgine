@@ -616,7 +616,7 @@ impl CommittedTransaction {
                 | SceneOp::SetNavMeshSurface3D { entity_bits, .. } | SceneOp::SetNavMeshLink3D { entity_bits, .. } | SceneOp::SetNavAgent3D { entity_bits, .. }
                 | SceneOp::SetLineRenderer2D { entity_bits, .. }
                 | SceneOp::AddSpriteShape2D { entity_bits } | SceneOp::UpdateSpriteShape2D { entity_bits, .. } | SceneOp::RemoveSpriteShape2D { entity_bits }
-                | SceneOp::RemoveCameraFollow2D { entity_bits } | SceneOp::SwitchCameraFollow2DToOrthographic { entity_bits } | SceneOp::RemoveCamera3D { entity_bits } | SceneOp::SetSpotLight { entity_bits, .. } | SceneOp::SetCameraActive { entity_bits, .. }
+                | SceneOp::RemoveCameraFollow2D { entity_bits } | SceneOp::SwitchCameraFollow2DToOrthographic { entity_bits } | SceneOp::RemoveCamera3D { entity_bits } | SceneOp::SetSpotLight { entity_bits, .. } | SceneOp::SetLight3D { entity_bits, .. } | SceneOp::SetCameraActive { entity_bits, .. }
                 | SceneOp::AddLight2D { entity_bits, .. } | SceneOp::UpdateLight2D { entity_bits, .. }
                 | SceneOp::RemoveLight2D { entity_bits } | SceneOp::AddShadowCaster2D { entity_bits, .. } | SceneOp::UpdateShadowCaster2D { entity_bits, .. }
                 | SceneOp::AddSortingGroup { entity_bits, .. } | SceneOp::UpdateSortingGroup { entity_bits, .. }
@@ -675,7 +675,7 @@ impl InverseOp {
             | Self::RestoreLightingComponent(entity, _) | Self::RestoreSpriteLightMode(entity, _)
             | Self::RestoreAudioSource(entity, _) | Self::RestoreAudioListener(entity, _)
             | Self::RestoreSharedSpriteSkeleton2D(entity, _)
-            | Self::RestoreSpriteIk2D(entity, _) | Self::RestoreSpriteSkin2D(entity, _) | Self::RestoreSpotLight(entity, _) | Self::RestoreCamera3D(entity, _) => rebind(entity),
+            | Self::RestoreSpriteIk2D(entity, _) | Self::RestoreSpriteSkin2D(entity, _) | Self::RestoreSpotLight(entity, _) | Self::RestoreLight3D(entity, _) | Self::RestoreCamera3D(entity, _) => rebind(entity),
             Self::RestoreCameraFollow(entity, before) => {
                 rebind(entity);
                 if let Some(follow) = &mut before.follow { crate::format::camera_follow::rebind(follow, entities); }

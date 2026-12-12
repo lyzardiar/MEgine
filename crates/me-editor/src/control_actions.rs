@@ -668,12 +668,20 @@ pub fn route_dynamic_click(
 ) {
     // Lighting rows are separate controls, but select through the same draft guards and
     // hierarchy reveal as an entity row.
-    let light_bits = other.strip_prefix("LightingSunSelect_")
-        .or_else(|| other.strip_prefix("LightingSelect_")?.split_once('_').map(|(_, bits)| bits))
-        .or_else(|| other.strip_prefix("Btn_Lighting2dSelect@"));
-    let light_selection = if let Some(bits) = light_bits {
+    let light_row = other.strip_prefix("LightingSunSelect_").map(|bits| ("Sun", bits))
+        .or_else(|| other.strip_prefix("LightingSelect_")?.split_once('_'))
+        .or_else(|| other.strip_prefix("Btn_Lighting2dSelect@").map(|bits| ("2D", bits)));
+    let light_selection = if let Some((kind, bits)) = light_row {
         let Some(entity) = bits.parse().ok().and_then(Entity::try_from_bits) else { return };
-        if !app.world.entities().contains(entity) { return; }
+        let valid = match kind {
+            "Sun" => crate::lighting_panel::find_sun_entity(app) == Some(entity),
+            "Directional" => app.world.get::<me_render::DirectionalLight>(entity).is_some(),
+            "Point" => app.world.get::<me_render::PointLight>(entity).is_some(),
+            "Spot" => app.world.get::<me_render::SpotLight>(entity).is_some(),
+            "2D" => app.world.get::<me_render::Light2D>(entity).is_some(),
+            _ => false,
+        };
+        if !valid { return; }
         Some(format!("EntityRow_{bits}"))
     } else {
         None

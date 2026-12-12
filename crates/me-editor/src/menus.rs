@@ -376,7 +376,8 @@ pub fn attach_active_popover(
             let anchor_id = match &state.color_target {
                 Some(ColorTarget::BaseColor) => "OpenColor_Base",
                 Some(ColorTarget::Emissive) => "OpenColor_Emissive",
-                Some(ColorTarget::LightColor) => "OpenColor_Light",
+                Some(ColorTarget::LightColor(_, crate::inspector_actions::light3d::LightKind::Directional)) => "OpenColor_DirLight",
+                Some(ColorTarget::LightColor(_, crate::inspector_actions::light3d::LightKind::Point)) => "OpenColor_PointLight",
                 Some(ColorTarget::CameraClear(_)) => "OpenColor_Camera",
                 Some(ColorTarget::Canvas(target)) => target.trigger(),
                 Some(ColorTarget::GraphicEffect(kind)) => kind.color(),

@@ -288,26 +288,27 @@ pub fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState, w: f32
 
     // DirectionalLight / PointLight components
     if let Some(dl) = app.world.get::<DirectionalLight>(e) {
-        let open = !state.fold_light;
-        component_header(tree, state, content, "Fold_Light", Some((ic::SUN, pk::IC_LIGHT)), "Directional Light", open, Some(("CompMenu_DirLight", ic::MORE_VERTICAL)));
+        let open = !state.fold_directional_light;
+        component_header(tree, state, content, "Fold_DirLight", Some((ic::SUN, pk::IC_LIGHT)), "Directional Light", open, Some(("CompMenu_DirLight", ic::MORE_VERTICAL)));
         if open {
             let sec = section_body(tree, "InspDirLightBody");
-            let r = prop_row(tree, sec, "LightColorRow", "Color");
-            let sw = color_swatch_btn(tree, state, "OpenColor_Light", [dl.color[0], dl.color[1], dl.color[2], 1.0]);
+            let r = prop_row(tree, sec, "DirLightColorRow", "Color");
+            let sw = color_swatch_btn(tree, state, "OpenColor_DirLight", [dl.color[0], dl.color[1], dl.color[2], 1.0]);
             tree.add_child(r, sw);
-            slider_row(tree, sec, "Slider_LightIntensity", "Intensity", dl.intensity, 0.0, 10.0);
+            slider_row(tree, sec, "Slider_DirLightIntensity", "Intensity", dl.intensity, 0.0, 10.0);
             checkbox_row(tree, sec, "DirLightShadowsToggle", "Cast Shadows", dl.cast_shadows);
             tree.add_child(content, sec);
         }
-    } else if let Some(pl) = app.world.get::<PointLight>(e) {
-        let open = !state.fold_light;
-        component_header(tree, state, content, "Fold_Light", Some((ic::LIGHTBULB, pk::IC_LIGHT)), "Point Light", open, Some(("CompMenu_PointLight", ic::MORE_VERTICAL)));
+    }
+    if let Some(pl) = app.world.get::<PointLight>(e) {
+        let open = !state.fold_point_light;
+        component_header(tree, state, content, "Fold_PointLight", Some((ic::LIGHTBULB, pk::IC_LIGHT)), "Point Light", open, Some(("CompMenu_PointLight", ic::MORE_VERTICAL)));
         if open {
             let sec = section_body(tree, "InspPtLightBody");
-            let r = prop_row(tree, sec, "LightColorRow", "Color");
-            let sw = color_swatch_btn(tree, state, "OpenColor_Light", [pl.color[0], pl.color[1], pl.color[2], 1.0]);
+            let r = prop_row(tree, sec, "PointLightColorRow", "Color");
+            let sw = color_swatch_btn(tree, state, "OpenColor_PointLight", [pl.color[0], pl.color[1], pl.color[2], 1.0]);
             tree.add_child(r, sw);
-            slider_row(tree, sec, "Slider_LightIntensity", "Intensity", pl.intensity, 0.0, 40.0);
+            slider_row(tree, sec, "Slider_PointLightIntensity", "Intensity", pl.intensity, 0.0, 40.0);
             slider_row(tree, sec, "Slider_LightRange", "Range", pl.range, 0.5, 60.0);
             tree.add_child(content, sec);
         }

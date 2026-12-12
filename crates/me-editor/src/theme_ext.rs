@@ -283,7 +283,7 @@ pub enum OpenMenu {
 pub enum ColorTarget {
     BaseColor,
     Emissive,
-    LightColor,
+    LightColor(me_ecs::Entity, crate::inspector_actions::light3d::LightKind),
     CameraClear(me_ecs::Entity),
     SunColor(me_ecs::Entity),
     SkyColor(me_ecs::Entity),

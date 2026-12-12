@@ -103,6 +103,9 @@ pub(super) fn apply_inverse_op(world: &mut World, inv: InverseOp, rollback: bool
             if sync { joint_bindings::sync_runtime_3d(world); }
         }
         InverseOp::RestoreCameraFollow(entity, previous) => previous.restore(world, entity),
+        InverseOp::RestoreLight3D(entity, before) => {
+            before.preview(world, entity);
+        }
         InverseOp::RestoreSpotLight(entity, light) => {
             if let Some(mut value) = world.get_mut::<me_render::SpotLight>(entity) { *value = light; }
         }

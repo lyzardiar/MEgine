@@ -3,7 +3,7 @@
 use crate::state::EditorState;
 use me_app::App;
 use me_ecs::Entity;
-use me_render::{Camera3D, DirectionalLight, MeshRenderer};
+use me_render::{Camera3D, MeshRenderer};
 use me_scene::{PrefabInstanceNode, SceneActive, SceneOp, SceneStatic, TransactionBatch};
 use me_scene::prefab_diff::{PrefabFieldId, PrefabFieldValue};
 use me_scene::transaction::{preview_live_prefab_field, read_live_prefab_field};
@@ -16,10 +16,15 @@ mod tests;
 pub(crate) struct PrefabDrag {
     pub(crate) camera: Option<crate::inspector_actions::camera::Drag>,
     field: Option<DragValue>,
+    pub(crate) light: Option<crate::inspector_actions::light3d::Drag>,
 }
 
 impl PrefabDrag {
-    pub(crate) fn has_field(&self) -> bool { self.field.is_some() }
+    pub(crate) fn can_stage_light(&self) -> bool { self.field.is_none() && self.camera.is_none() }
+}
+
+impl PrefabDrag {
+    pub(crate) fn has_field(&self) -> bool { self.field.is_some() || self.light.is_some() }
 }
 
 struct DragValue {
@@ -35,12 +40,16 @@ pub(crate) fn begin(state: &mut EditorState, app: &mut App) {
 }
 
 pub(crate) fn finish(app: &mut App, state: &mut EditorState, commit: bool) -> bool {
-    if let Some(camera) = state.prefab_drag.as_mut().and_then(|drag| drag.camera.take()) {
-        state.prefab_drag = None;
+    let Some(mut session) = state.prefab_drag.take() else { return false };
+    if let Some(camera) = session.camera.take() {
         camera.finish(app, state, commit);
         return true;
     }
-    let Some(DragValue { entity, key, before, value }) = state.prefab_drag.take().and_then(|drag| drag.field) else { return false; };
+    if let Some(light) = session.light.take() {
+        light.finish(state, app, commit);
+        return true;
+    }
+    let Some(DragValue { entity, key, before, value }) = session.field else { return false };
     match preview_live_prefab_field(&mut app.world, entity, &key, before.as_ref()) {
         Ok(()) if commit => commit_field(state, app, entity, key.as_str(), Some(value)),
         Ok(()) => refresh_preview(state, app),
@@ -104,9 +113,6 @@ pub(crate) fn slider(state: &mut EditorState, app: &mut App, entity: Entity, id:
         "Slider_Metallic" => ("mesh.metallic", t),
         "Slider_Roughness" => ("mesh.roughness", 0.04 + t * 0.96),
         "Slider_NormalScale" => ("mesh.normal_scale", t * 2.0),
-        "Slider_LightIntensity" if app.world.get::<DirectionalLight>(entity).is_some() => ("dir_light.intensity", t * 10.0),
-        "Slider_LightIntensity" => ("point_light.intensity", t * 40.0),
-        "Slider_LightRange" => ("point_light.range", 0.5 + t * 59.5),
         _ => return false,
     };
     edit(state, app, entity, key, &value)
@@ -133,7 +139,6 @@ pub(crate) fn command(state: &mut EditorState, app: &mut App, entity: Entity, na
         "InspStaticToggle" => { let next = !app.world.get::<SceneStatic>(entity).is_some_and(|value| value.0); edit(state, app, entity, "is_static", &next) }
         "MrEnabledToggle" => toggle!(MeshRenderer, enabled, "mesh.enabled"),
         "MrRecvShadowsToggle" => toggle!(MeshRenderer, receive_shadows, "mesh.receive_shadows"),
-        "DirLightShadowsToggle" => toggle!(DirectionalLight, cast_shadows, "dir_light.cast_shadows"),
         "CamActiveToggle" => toggle!(Camera3D, active, "camera.active"),
         "PickAlbTex_None" => edit(state, app, entity, "mesh.albedo_tex", &0u32),
         "PickNormTex_None" => edit(state, app, entity, "mesh.normal_tex", &0u32),
