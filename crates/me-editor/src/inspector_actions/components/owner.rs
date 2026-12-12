@@ -196,13 +196,17 @@ fn named_action(id: &str) -> Option<&'static str> {
 }
 
 pub(crate) fn command_is_item(id: &str) -> bool {
-    matches!(id, COPY | PASTE | RESET | REMOVE | REMOVE_CAMERA_TARGET) || named_action(id).is_some()
+    matches!(id, COPY | PASTE | RESET | REMOVE | REMOVE_CAMERA_TARGET)
+        || super::paste_as_new::is_command(id)
+        || named_action(id).is_some()
 }
 
 fn accepts(source: Source, id: &str) -> bool {
     match source {
         Source::Component(kind) if id == REMOVE_CAMERA_TARGET => kind == CompKind::Camera,
-        Source::Component(_) => matches!(id, COPY | PASTE | RESET | REMOVE),
+        Source::Component(_) => {
+            matches!(id, COPY | PASTE | RESET | REMOVE) || super::paste_as_new::is_command(id)
+        }
         Source::Named(_, anchor) if anchor == crate::inspector_sorting_group::MENU => {
             matches!(id, RESET | REMOVE)
         }

@@ -95,6 +95,7 @@ pub fn handle_inspector_command(
     renderer: Option<&mut SceneRenderer>,
 ) -> bool {
     let mut renderer = renderer;
+    if components::paste_as_new::command(name, state, app) { return true; }
     if crate::surface_preview::command(name, state, app) { return true; }
     if crate::asset_db::typed_material::command(name, state, app) { return true; }
     if crate::inspector_raw_image::tint_command(name, state, app) { return true; }
@@ -257,7 +258,11 @@ pub fn handle_inspector_command(
     if crate::prefab_input::command(state, app, e, name) { return true; }
     if let Some(kind @ (CompKind::AudioSource | CompKind::AudioListener)) = state.context_comp
         && let Some(action) = name.strip_prefix("CompCtx_")
-        && crate::state::audio::actions::edit_component(state, app, e, &action.to_ascii_lowercase(), kind == CompKind::AudioListener) { return true; }
+        && crate::state::audio::actions::edit_component(state, app, e, &action.to_ascii_lowercase(), kind == CompKind::AudioListener)
+    {
+        if action == "Copy" { components::paste_as_new::record_copy(state, app, e, kind); }
+        return true;
+    }
     match name {
         "InspActiveToggle" => {
             state.toggle_entity_active(app, e);

@@ -227,6 +227,7 @@ pub fn build_component_context_menu(state: &EditorState, app: &me_app::App) -> V
         MenuEntry::Separator,
         item_ex("CompCtx_Copy", Some(ic::COPY), "Copy Component", "", can_copy, false),
         item_ex("CompCtx_Paste", Some(ic::CLIPBOARD), "Paste Component Values", "", can_paste, false),
+        components::paste_as_new::entry(state, app),
         MenuEntry::Separator,
         item_ex("CompCtx_Remove", Some(ic::TRASH_2), remove_label, reason, can_remove, false),
         MenuEntry::Separator,

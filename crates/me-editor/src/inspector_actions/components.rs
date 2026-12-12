@@ -9,6 +9,8 @@ use me_ecs::{Entity, LocalTransform};
 use me_render::{Camera3D, CameraFollow2D, CameraProjection, CameraStack2D, DirectionalLight, MeshRenderer, PointLight, RuntimeEntityBinding, SpotLight};
 use me_scene::{CameraTargetTexture, CanvasComponentEdit as Edit, SceneOp, TransactionBatch};
 
+pub(crate) mod paste_as_new;
+
 #[cfg(test)]
 mod tests;
 
@@ -156,6 +158,7 @@ fn camera_ops(state: &EditorState, app: &mut App, entity: Entity, action: &str) 
 }
 
 fn copy(state: &mut EditorState, app: &App, entity: Entity, kind: CompKind) {
+    paste_as_new::record_copy(state, app, entity, kind);
     let world = &app.world;
     if kind == CompKind::Material && world.get::<MeshRenderer>(entity).is_some_and(|m| m.albedo_tex == me_render::pbr_pipeline::MODEL_SOURCE_ALBEDO) {
         state.copied_component = None;
