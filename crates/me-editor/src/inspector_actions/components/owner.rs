@@ -50,7 +50,7 @@ impl MenuOwner {
         }
     }
 
-    fn has_component(self, state: &EditorState, app: &App) -> bool {
+    pub(super) fn has_component(self, state: &EditorState, app: &App) -> bool {
         let world = &app.world;
         let entity = self.entity;
         match self.source {
@@ -156,6 +156,7 @@ fn popup_marker(state: &EditorState) -> Option<String> {
         match owner.source {
             Source::Named(OpenMenu::CanvasPicker, anchor) if Control::from_menu(anchor).is_some() =>
                 format!("{marker}::{}", state.canvas_control_menu_revision),
+            Source::Component(_) => format!("{marker}::{}", state.inspector_order.menu_id()),
             _ => marker,
         }
     })
@@ -200,6 +201,7 @@ fn named_action(id: &str) -> Option<&'static str> {
 pub(crate) fn command_is_item(id: &str) -> bool {
     matches!(id, COPY | PASTE | RESET | REMOVE | REMOVE_CAMERA_TARGET)
         || super::paste_as_new::is_command(id)
+        || super::order::is_command(id)
         || named_action(id).is_some()
 }
 
@@ -208,6 +210,7 @@ fn accepts(source: Source, id: &str) -> bool {
         Source::Component(kind) if id == REMOVE_CAMERA_TARGET => kind == CompKind::Camera,
         Source::Component(_) => {
             matches!(id, COPY | PASTE | RESET | REMOVE) || super::paste_as_new::is_command(id)
+                || super::order::is_command(id)
         }
         Source::Named(_, anchor) if anchor == crate::inspector_sorting_group::MENU => {
             matches!(id, RESET | REMOVE)

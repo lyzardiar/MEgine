@@ -114,6 +114,14 @@ pub(crate) fn key(state: &mut EditorState, app: &mut App, code: KeyCode, pressed
     drop(snapshot);
     let focus = state.menu_navigation.focus.as_deref();
     let current = rows.iter().position(|(name, _)| Some(name.as_str()) == focus);
+    // Losing a neighbor can disable the focused move command between frames.
+    // Never fall through to the first enabled row (usually Reset Component).
+    if current.is_none() && matches!(code, Enter | NumpadEnter)
+        && focus.is_some_and(crate::inspector_actions::components::order::is_command)
+    {
+        state.close_menus();
+        return true;
+    }
     match code {
         ArrowLeft | Escape => {
             if let Some(parent) = depth.checked_sub(1) {

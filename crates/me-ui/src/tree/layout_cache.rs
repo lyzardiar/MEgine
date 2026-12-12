@@ -29,6 +29,23 @@ impl Inputs {
         self.edges.push((parent, child));
     }
 
+    // The caller provides a permutation of existing children. Replace only those
+    // slots so intervening edges for other parents keep their original positions.
+    pub(super) fn reorder_children(
+        &mut self,
+        parent: usize,
+        children: impl ExactSizeIterator<Item = usize>,
+    ) -> bool {
+        if self.edges.iter().filter(|edge| edge.0 == parent).count() != children.len() {
+            return false;
+        }
+        let edges = self.edges.iter_mut().filter(|edge| edge.0 == parent);
+        for (edge, child) in edges.zip(children) {
+            edge.1 = child;
+        }
+        true
+    }
+
     pub(super) fn set_style(&mut self, slot: usize, style: LayoutStyle) {
         self.styles[slot] = style;
     }

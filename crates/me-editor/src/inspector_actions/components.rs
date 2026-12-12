@@ -9,6 +9,7 @@ use me_ecs::{Entity, LocalTransform};
 use me_render::{Camera3D, CameraFollow2D, CameraProjection, CameraStack2D, DirectionalLight, MeshRenderer, PointLight, RuntimeEntityBinding, SpotLight};
 use me_scene::{CameraTargetTexture, CanvasComponentEdit as Edit, SceneOp, TransactionBatch};
 
+pub(crate) mod order;
 pub(crate) mod paste_as_new;
 
 #[cfg(test)]
@@ -37,6 +38,7 @@ pub(crate) fn set_context(state: &mut EditorState, kind: CompKind) {
     state.submenu_id = None;
     state.menu_navigation.reset();
     super::folds::begin_menu(state);
+    state.inspector_order.begin_menu();
     state.component_menu_owner = state.inspected_entity().map(|entity| MenuOwner::component(entity, kind));
 }
 

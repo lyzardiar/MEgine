@@ -238,6 +238,52 @@ impl UiTree {
         })
     }
 
+    /// Permute a complete sibling list at construction time, without detaching nodes.
+    /// Both the widget traversal and the solver must see the same children.
+    pub fn reorder_children(&mut self, parent: UiNodeId, order: &[UiNodeId]) -> bool {
+        let Some(node) = self.nodes.get(parent) else { return false };
+        if node.children.as_slice() == order {
+            return true;
+        }
+        if node.children.len() != order.len() {
+            return false;
+        }
+        let mut remaining: std::collections::HashSet<_> = node.children.iter().copied().collect();
+        if !order.iter().all(|&id| {
+            remaining.remove(&id) && self.nodes.get(id).is_some_and(|n| n.parent == Some(parent))
+        }) {
+            return false;
+        }
+        match (&mut self.layout, node.solver) {
+            (LayoutEngine::Immediate(taffy), SolverNode::Immediate(id)) => {
+                let children: Vec<_> = order.iter().map(|&child| {
+                    let SolverNode::Immediate(slot) = self.nodes.get(child).unwrap().solver else {
+                        unreachable!("a UI tree owns one layout engine")
+                    };
+                    slot
+                }).collect();
+                if taffy.set_children(id, &children).is_err() {
+                    return false;
+                }
+            }
+            (LayoutEngine::Recorded(inputs), SolverNode::Recorded(id)) => {
+                if !inputs.reorder_children(id, order.iter().map(|&child| {
+                    let SolverNode::Recorded(slot) = self.nodes.get(child).unwrap().solver else {
+                        unreachable!("a UI tree owns one layout engine")
+                    };
+                    slot
+                })) {
+                    return false;
+                }
+            }
+            _ => unreachable!("a UI tree owns one layout engine"),
+        }
+        let node = self.nodes.get_mut(parent).unwrap();
+        node.children.copy_from_slice(order);
+        node.layout_dirty = true;
+        true
+    }
+
     pub fn add_child(&mut self, parent: UiNodeId, child: UiNodeId) {
         let Some(p_taffy) = self.nodes.get(parent).map(|n| n.solver) else {
             return;
@@ -533,6 +579,42 @@ impl LayoutStyle {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reorder_children_validates_permutation_and_updates_both_layout_engines() {
+        for mut tree in [
+            UiTree::new(),
+            UiTree::with_engine(LayoutEngine::Recorded(layout_cache::Inputs::default())),
+        ] {
+            let style = UiStyle {
+                direction: FlexDir::Column,
+                width: Some(120.0),
+                height: Some(30.0),
+                ..Default::default()
+            };
+            let root = tree.spawn("root", WidgetKind::Panel, UiStyle { height: Some(120.0), ..style });
+            tree.set_root(root);
+            let a = tree.spawn("a", WidgetKind::Panel, style);
+            let b = tree.spawn("b", WidgetKind::Panel, style);
+            let nested = tree.spawn("nested", WidgetKind::Panel, style);
+            tree.add_child(root, a);
+            tree.add_child(a, nested);
+            tree.add_child(root, b);
+            tree.compute_layout(120.0, 120.0);
+            assert!(!tree.reorder_children(root, &[b, b]));
+            assert!(!tree.reorder_children(root, &[b, nested]));
+            assert!(!tree.reorder_children(root, &[b]));
+            assert_eq!(tree.get(root).unwrap().children, [a, b]);
+            for [first, second] in [[b, a], [a, b]] {
+                assert!(tree.reorder_children(root, &[first, second]));
+                tree.compute_layout(120.0, 120.0);
+                let top = |id| tree.get(id).unwrap().computed_rect.y;
+                assert!(top(first) < top(second));
+                assert_eq!(top(nested), top(a));
+                assert_eq!(tree.get(nested).unwrap().parent, Some(a));
+            }
+        }
+    }
 
     #[test]
     fn taffy_layout_computes_nested_flex_and_hit_tests() {
