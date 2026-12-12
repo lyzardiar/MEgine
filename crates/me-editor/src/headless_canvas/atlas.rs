@@ -346,7 +346,11 @@ fn verify_pixel_game(editor: &mut Verification, project: &Path, output: &Path) -
     for text in ["240×135 px · Free", "Active · Cropped", "320×180 px · 1×", "(-40,-23,320,180)", "40/40/23/22 px"] {
         let node = tree.iter().map(|(_, node)| node).find(|node| matches!(&node.kind, WidgetKind::Label { text: value, .. } if value == text))
             .unwrap_or_else(|| panic!("missing narrow Game Stats value {text}"));
-        assert!(node.computed_rect.y + node.computed_rect.height <= slot.y + slot.height, "{text} must be visible in the narrow Game slot");
+        let bounds = node.computed_rect;
+        assert!(bounds.y >= slot.y && bounds.y + bounds.height <= slot.y + slot.height, "{text} must be visible vertically in the narrow Game slot");
+        assert!(bounds.x >= slot.x && bounds.x + bounds.width <= slot.x + slot.width, "{text} must be visible horizontally in the narrow Game slot");
+        let WidgetKind::Label { font_size, .. } = &node.kind else { unreachable!() };
+        assert!(crate::kit::measure(text, *font_size, node.style.font) <= bounds.width + 0.5, "{text} must not be ellipsized");
     }
     let toolbar_stats = find_named_rect(&tree, "GameStatsBtn").unwrap();
     assert!(toolbar_stats.x + toolbar_stats.width <= 240.0);

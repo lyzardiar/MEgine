@@ -19,7 +19,7 @@ pub(super) fn build(
 ) {
     let stage_h = tree.get(stage).and_then(|node| node.style.height).unwrap_or(f32::INFINITY);
     let compact = stage_h < 270.0;
-    let row_h = if compact { 14.0 } else { 16.0 };
+    let row_h = if compact { 12.0 } else { 16.0 };
     let box_w = (stage_w - 16.0).clamp(80.0, 302.0);
     let panel = tree.spawn(
         "GameStatsOverlay",
@@ -92,12 +92,12 @@ pub(super) fn build(
         let hit = state.game_input.last_hit.and_then(|entity| app.world.get::<me_scene::SceneName>(entity)).map_or("—", |name| name.0.as_str());
         rows.push(("hit", "Last hit", hit.into()));
     }
-    if compact { rows.truncate(((stage_h - 56.0) / (row_h + 2.0)).max(0.0) as usize); }
-    let narrow = box_w < 218.0;
+    if compact { compact_rows(&mut rows, stage_h, row_h); }
+    let narrow = box_w < 260.0;
     for (id, key, value) in rows {
         let r = kit::row(tree, format!("GameStats::{id}"), row_h, 4.0, [0.0, 0.0]);
-        let kl = kit::text(tree, format!("GameStats::{id}::name"), key, 10.5, pk::MUTED, FontKind::Sans, Some(if narrow { 75.0 } else { 94.0 }));
-        let vl = kit::text_grow(tree, format!("GameStats::{id}::value"), &value, if narrow { 10.0 } else { 11.0 }, pk::HI, FontKind::Mono);
+        let kl = kit::text(tree, format!("GameStats::{id}::name"), key, if compact { 9.0 } else { 10.5 }, pk::MUTED, FontKind::Sans, Some(if narrow { 75.0 } else { 94.0 }));
+        let vl = kit::text_grow(tree, format!("GameStats::{id}::value"), &value, if compact { 9.0 } else if narrow { 10.0 } else { 11.0 }, pk::HI, FontKind::Mono);
         tree.set_style(vl, UiStyle { ellipsis: true, ..tree.get(vl).unwrap().style });
         tree.add_child(r, kl);
         tree.add_child(r, vl);
@@ -109,6 +109,20 @@ pub(super) fn build(
     let focus = kit::text(tree, "GameStats::focus", &crate::game_nav_bridge::game_focus_label(app), 11.0, pk::HI, FontKind::Mono, Some(box_w - 20.0));
     tree.add_child(panel, focus);
     tree.add_child(stage, panel);
+}
+
+// Keep the active camera status and its diagnostic values discoverable in a short Game view.
+// Preserve the normal ordering among all other rows; enlarging the view restores them.
+fn compact_rows(rows: &mut Vec<(&'static str, &'static str, String)>, stage_h: f32, row_h: f32) {
+    rows.sort_by_key(|(id, _, _)| match *id {
+        "slot" => 0,
+        "pixel" | "camera" => 1,
+        "reference" => 2,
+        "worldRect" => 3,
+        "crop" => 4,
+        _ => 5,
+    });
+    rows.truncate(((stage_h - 56.0) / (row_h + 2.0)).max(0.0) as usize);
 }
 
 fn render_rows(stats: Option<Frame2dStats>) -> [(&'static str, &'static str, String); 5] {
@@ -158,6 +172,17 @@ mod tests {
     use crate::gpu_profiler_ui::Ready;
     use me_gpu::OrderedQuadStats;
     use me_render::{GeometryFrameStats, Lighting2DStats};
+
+    #[test]
+    fn compact_stats_prioritize_pixel_status_and_crop_within_short_view() {
+        let mut rows = ["slot", "mesh", "audio", "pixel", "reference", "worldRect", "crop", "hit"]
+            .into_iter().map(|id| (id, id, String::new())).collect::<Vec<_>>();
+        compact_rows(&mut rows, 135.0, 12.0);
+        assert_eq!(rows.iter().map(|(id, _, _)| *id).collect::<Vec<_>>(), ["slot", "pixel", "reference", "worldRect", "crop"]);
+        let mut shorter = ["slot", "mesh", "pixel", "crop"].into_iter().map(|id| (id, id, String::new())).collect::<Vec<_>>();
+        compact_rows(&mut shorter, 84.0, 12.0);
+        assert_eq!(shorter.iter().map(|(id, _, _)| *id).collect::<Vec<_>>(), ["slot", "pixel"]);
+    }
 
     #[test]
     fn game_stats_report_3d_and_2d_in_the_same_frame() {
