@@ -7447,3 +7447,8 @@ HI-03／04 执行 `crew-build -- python -B tmp/docs-artifacts/hub-release-retest
 
 - 本地跟踪主干 `f24768fc8eaec8c7795f2d241e1a3c6a5a11c1c2` 已包含 `91f48d5`。未找到输入一致的三程序候选。Release 构建在受管队列等待锁期间撤回，未开始编译，未冻结新候选；日志及复现命令见 [任务记录](test-records/task_e6fb9c51.md)。
 - 新候选双宿主触控画面、报告比对及三个同候选走查入口均未执行。此前 `18fe4b2`、`92eb1e2`、`d7b2d47` 证据保留原版本归属。
+
+### `task_e6fb9c51` 触控绘制入口候选 `f24768f`
+
+- Windows x64 Release Editor／Player／CLI 构建退出 0；清单 `G:/work/github/MEgine/tmp/shared-release-candidates/f24768f/candidate.json`，SHA-256 `aa66f585be3dfa224744e3df9df31623fbf43857d5f7d4b2c9e9a68ae8d33c32`。程序指纹和命令见 [任务记录](test-records/task_e6fb9c51.md)。
+- 新触控视觉夹具双端各 15/15，原 CMT-01～10 各 10/10，均退出 0；新夹具报告与 72 对 PNG 双端一致。区域、浮力抓帧均退出 0；三个同候选走查命令、帧索引及证据根 `G:/work/github/MEgine/tmp/docs-artifacts/task_e6fb9c51/f24768f/` 见任务记录。完整视觉矩阵由既有走查单执行。此前浮力与 Prefab 等结果保留原候选版本归属。

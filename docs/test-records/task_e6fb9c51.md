@@ -102,3 +102,23 @@
 设置 `CARGO_TARGET_DIR=G:/work/github/MEgine/target` 后执行 `cargo build --locked --release -p me-cli -p me-editor -p me-player --bins --message-format=short`。受管队列持续等待前置编译释放锁，本次撤回排队，未进入编译，无构建退出码。日志 `G:/work/github/MEgine/tmp/docs-artifacts/task_e6fb9c51/build-f24768f.log`，SHA-256 `35a92dadf51ac4dc2e0d3fe0a82d894f037dfe52a90ebb306660f1c5b4a8292d`。未冻结新候选，未执行新候选的 Editor／Player 触控画面与宿主比对，也未生成三个同候选走查入口。继续复验需重跑上述构建或复用输入一致的三程序候选，再按 `docs/test-records/task_b2837718.md` 的夹具命令运行双宿主并核验报告和 PNG。区域、浮力走查命令见本记录上一节。完整视觉矩阵仍由对应走查单执行。
 
 `18fe4b2`、`92eb1e2`、`d7b2d47` 的已通过及失败项仍归属各自候选；不得转记为 `f24768f` 结果。
+
+## 触控绘制入口共享候选 `f24768f`
+
+主干 `f24768fc8eaec8c7795f2d241e1a3c6a5a11c1c2` 含 `91f48d5`；构建工作树 `1983f9c511d476c737cb3362906ed60a6c19dfd6` 与主干的 Cargo 配置、锁文件、crates 和 assets 仅差 QA 测试 `crates/me-cli/tests/qa_buoyancy_prefab_cook.rs`。未发现输入匹配的三程序候选。受管队列先后运行 Editor 构建和检查后，本单命令 `cargo build --locked --release -p me-cli -p me-editor -p me-player --bins --message-format=short` 退出 0；设置 `CARGO_TARGET_DIR=G:/work/github/MEgine/target`。日志 `G:/work/github/MEgine/tmp/docs-artifacts/task_e6fb9c51/build-f24768f-retry.log`。Windows x86_64 MSVC、Release、默认 features；候选清单 `G:/work/github/MEgine/tmp/shared-release-candidates/f24768f/candidate.json`，SHA-256 `aa66f585be3dfa224744e3df9df31623fbf43857d5f7d4b2c9e9a68ae8d33c32`，Cargo.lock SHA-256 `99377ccc077b0836254c04f5b22a7d02ba42d7a3974284d2d022f40fc7a33cc3`。
+
+| 程序 | SHA-256 |
+| --- | --- |
+| me-editor.exe | `e5c671e83967d66a7af52d48b32f62ae08932c9278811a3239a2d4b040f34913` |
+| me-player.exe | `b8bf0e72128d35e5fb72b4be6301776272004f61801a1a2014c2115efe6bb76c` |
+| me-cli.exe | `2610ff62cb5e8adfb2bb9f0a9b747ac08bae5f86d74e46b797b972bc3d8d710f` |
+
+证据根 `G:/work/github/MEgine/tmp/docs-artifacts/task_e6fb9c51/f24768f/`，候选目录下称 `$c`，证据根下称 `$o`。双宿主使用 `crates/me-ui-bridge/tests/fixtures/canvas-multi-touch-ue.json`：`$c/me-editor.exe --nographics --verify-canvas-multi-touch <夹具> $o/touch-editor`、`$c/me-player.exe --verify-canvas-multi-touch <夹具> $o/touch-player` 均退出 0，各 15 通过、0 失败；状态报告完全一致，SHA-256 均为 `6c4719faf5cbef0e5ff9bb13acbe43f50cc966386400c3d60f6893db81103cdb`。两端各 72 张 PNG，按相对路径逐张 SHA-256 比较全部一致。原 CMT-01～10 夹具 `G:/work/github/MEgine/tmp/docs-artifacts/task_e6fb9c51/cmt-fixture.json` 使用相同宿主命令分别写入 `$o/base-editor`、`$o/base-player`，均退出 0，各 10 通过、0 失败，报告 SHA-256 均为 `054bbb10070ed7aadb523a9b11fdb57419c57c843aeb343e5716d4a42be68140`。
+
+三个同候选走查入口（均已执行且退出 0；命令及输出见 `$o/run.ps1`、`$o/results.txt`）：
+
+- 区域：`$c/me-editor.exe --capture-editor $o/area.png --mscene assets/physics-2d-area-force/assets/scenes/Main.mscene.ron --select 'Directional Sensor' --width 1600 --height 900 --dpi-scale 1`。
+- 浮力：`$c/me-editor.exe --capture-editor $o/buoyancy.png --mscene assets/physics-2d-buoyancy/assets/scenes/Main.mscene.ron --select Liquid --width 1600 --height 900 --dpi-scale 1.5`。
+- 触控：上述 UE 夹具双宿主命令生成 `$o/touch-editor/frames/` 和 `$o/touch-player/frames/`；`case-CMT-U01-U02` 帧 002–005、008 为并发按压与取消／释放，`case-CMT-U11` 帧 004–007 为双 Slider 拖拽与取消，`case-CMT-U04` 帧 002、005–006、012 为失焦。完整帧索引见 `docs/test-records/task_b2837718.md`，报告 `cases[].boundaries[].capture.path` 给出对应文件。
+
+此次仅复验触控入口影响范围。`18fe4b2` 的区域 30 轨迹和九个 BIN、`92eb1e2` 的修复后窄栏与 Layer 31、`d7b2d47` 的八步浮力对账与 Prefab Cook 结果保留各自版本归属。完整视觉矩阵由三个既有走查单执行，上述入口与双端帧一致性不替代视觉验收结论。
