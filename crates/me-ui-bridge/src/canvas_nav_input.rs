@@ -204,7 +204,9 @@ impl CanvasRuntime {
         dispatch: impl FnOnce(&mut Self, &mut World, &CanvasNavOutput),
     ) -> CanvasNavOutput {
         self.begin_nav_frame();
-        self.route_nav_samples(world, input, dispatch)
+        let output = self.route_nav_samples(world, input, dispatch);
+        self.end_nav_frame();
+        output
     }
 
     /// Start a frame for hosts that route ordered edges before the final input sample.
@@ -212,7 +214,13 @@ impl CanvasRuntime {
         self.nav.toggle_confirmed = None;
     }
 
-    /// Route samples within the current frame, retaining its Toggle confirmation for rendering.
+    /// Release confirmation history after the last physical and semantic samples in the frame.
+    pub fn end_nav_frame(&mut self) {
+        self.confirmed_this_tick.clear();
+        self.semantic_confirmed_this_tick.clear();
+    }
+
+    /// Route samples within the current frame, retaining confirmations across its samples.
     pub fn route_nav_samples(&mut self, world: &mut World, input: &CanvasNavInput,
         dispatch: impl FnOnce(&mut Self, &mut World, &CanvasNavOutput),
     ) -> CanvasNavOutput {
@@ -281,8 +289,6 @@ impl CanvasRuntime {
         output.focus_state = self.focus_state();
         output.ime_request = self.nav_ime_request(world);
         output.diagnostics = self.take_focus_diagnostics();
-        self.confirmed_this_tick.clear();
-        self.semantic_confirmed_this_tick.clear();
         output
     }
 

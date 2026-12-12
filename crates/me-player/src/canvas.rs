@@ -187,6 +187,11 @@ impl PlayerCanvas {
         }
         if !self.focused || !self.actions.is_active() {
             if refresh { self.refresh(app); }
+            // The host must still reject semantic requests without routing physical input.
+            app.world.resource_scope(|world, mut canvas: Mut<CanvasRuntime>| {
+                dispatch(&mut canvas, world);
+                canvas.end_nav_frame();
+            });
             return Ok(None);
         }
         let input = self.input.nav_input(dt, pads, clipboard);
@@ -196,6 +201,7 @@ impl PlayerCanvas {
             nav.keys_just_pressed.retain(|key| !routed_keys.contains(key));
             nav.keys_just_released.retain(|key| !routed_keys.contains(key));
             let output = canvas.route_nav_samples(world, &nav, |runtime, world, _| dispatch(runtime, world));
+            canvas.end_nav_frame();
             let feedback = CanvasActionFeedback::from_canvas(&canvas, false, output.consumption.clone());
             (output, previous, feedback)
         });
@@ -604,6 +610,108 @@ mod tests {
 
         replay(&mut canvas, &mut app, r#"[Frame([FocusGained, Release(30,20), Press(30,20), Release(30,20)])]"#);
         assert_eq!(app.world.resource::<CanvasRuntime>().focused_input(), Some(field));
+    }
+
+    struct ScreenReaderProbe {
+        app: App,
+        canvas: PlayerCanvas,
+        reader: me_ui_bridge::CanvasA11y,
+        replay: me_ui_bridge::canvas_replay::CanvasA11yReplay,
+    }
+
+    impl ScreenReaderProbe {
+        fn new() -> Self {
+            use me_platform::action_eval::ActionEvaluator;
+            use me_platform::action_model::{ActionBindings, InputActionAsset};
+            use me_ui_bridge::canvas_a11y::replay::CanvasA11yCallbackTrace;
+
+            let mut app = crate::build_app(Path::new("."), None, None).unwrap();
+            let root = app.world.spawn(UiCanvas::default()).id();
+            app.world.spawn((ParentEntity(root), top_left([100.0, 40.0], [0.0; 2]), UiImage::default(), UiButton::default()));
+            let evaluator = ActionEvaluator::new(ActionBindings::new(InputActionAsset::builtin_default()).unwrap());
+            app.world.insert_resource(me_script::ScriptActionState::new(evaluator, None));
+            app.world.init_resource::<CanvasA11yCallbackTrace>();
+            app.world.resource_scope(|world, mut runtime: Mut<CanvasRuntime>| runtime.begin_play(world));
+            let mut canvas = PlayerCanvas::new(&mut app, 300, 180, 1.0, 4096).unwrap();
+            canvas.refresh(&mut app);
+            Self { app, canvas, reader: Default::default(), replay: Default::default() }
+        }
+
+        fn frame(&mut self, script: &str, open: bool) -> me_ui_bridge::canvas_a11y::replay::CanvasA11yReplayReport {
+            use me_ui_bridge::canvas_replay::{CanvasA11yReplayFrame, parse_a11y_event_script};
+            let mut frames = parse_a11y_event_script(script, Path::new("screen-reader.ron")).unwrap();
+            assert_eq!(frames.len(), 1);
+            let CanvasA11yReplayFrame { input, accessibility } = frames.pop().unwrap();
+            let focused = self.canvas.focused;
+            let (reader, replay) = (&mut self.reader, &mut self.replay);
+            self.canvas.apply_frame_with_a11y(&mut self.app, input, 0.0, &[], None, |runtime, world| {
+                let state = screen_reader_state(runtime, open, focused);
+                replay.apply(reader, runtime, world, state, accessibility);
+            }).unwrap();
+            let runtime = self.app.world.resource::<CanvasRuntime>();
+            let snapshot = reader.sync(runtime, &self.app.world, screen_reader_state(runtime, open, focused));
+            replay.finish_frame(snapshot, runtime)
+        }
+
+        fn click_callbacks(&mut self) -> serde_json::Value {
+            use me_ui_bridge::canvas_a11y::replay::CanvasA11yCallbackTrace;
+            serde_json::to_value(self.app.world.resource_mut::<CanvasA11yCallbackTrace>().take()).unwrap()
+        }
+    }
+
+    #[test]
+    fn screen_reader_click_defers_to_ordered_keyboard_confirmation_in_the_same_frame() {
+        use me_ui_bridge::canvas_a11y::CanvasA11yDispatch::{Applied, NoChange};
+        use me_ui_bridge::canvas_a11y::replay::CanvasA11yReplayOutcome::Dispatched;
+
+        let mut probe = ScreenReaderProbe::new();
+        let first = probe.frame("[Frame([A11y(Queue(1, Index(0), Click)), A11y(Dispatch)])]", true);
+        assert_eq!((first.events.clicks, first.receipts[1].outcome), (1, Dispatched(Applied)));
+        assert_eq!(probe.click_callbacks().as_array().unwrap().len(), 1);
+
+        let same_frame = probe.frame("[Frame([A11y(Queue(2, Index(0), Click)), Key(Enter), A11y(Dispatch)])]", true);
+        assert_eq!((same_frame.events.clicks, same_frame.receipts[1].outcome), (2, Dispatched(NoChange)));
+        let callbacks = probe.click_callbacks();
+        assert_eq!(callbacks.as_array().unwrap().len(), 1);
+        assert_eq!(callbacks[0]["kind"], "click");
+        assert_eq!(callbacks[0]["count"], 2);
+
+        let next = probe.frame("[Frame([A11y(Queue(3, Index(0), Click)), A11y(Dispatch)])]", true);
+        assert_eq!((next.events.clicks, next.receipts[1].outcome), (3, Dispatched(Applied)));
+    }
+
+    #[test]
+    fn screen_reader_rejects_requests_when_player_input_is_inactive() {
+        use me_ui_bridge::canvas_a11y::{CanvasA11yDispatch, CanvasA11yPrepareError};
+        use me_ui_bridge::canvas_a11y::replay::{CanvasA11yReplayOutcome::*, CanvasA11yReplayReceipt};
+
+        let mut probe = ScreenReaderProbe::new();
+        let queued = probe.frame("[A11y(Queue(2, Index(0), Click))]", true);
+        assert_eq!(queued.receipts[0].outcome, Queued);
+        probe.canvas.focus_lost(&mut probe.app);
+        let unfocused = probe.frame("[A11y(Queue(7, Index(0), Click))]", true);
+        assert_eq!(unfocused.receipts, [CanvasA11yReplayReceipt {
+            request_id: 7, outcome: Rejected(CanvasA11yPrepareError::Blocked),
+        }]);
+        assert!(unfocused.focus.is_none() && !unfocused.nodes.is_empty());
+        assert!(unfocused.nodes.iter().all(|node| node.actions.is_empty()));
+        assert_eq!(unfocused.events.clicks, 0);
+
+        probe.canvas.focus_gained(&mut probe.app);
+        let recovered = probe.frame("[A11y(Dispatch)]", true);
+        assert_eq!(recovered.receipts[0].outcome, Dispatched(CanvasA11yDispatch::Stale));
+        let queued = probe.frame("[A11y(Queue(8, Index(0), Click))]", true);
+        assert_eq!(queued.receipts[0].outcome, Queued);
+        probe.canvas.focus_lost(&mut probe.app);
+        probe.canvas.invalidate_view(&mut probe.app.world);
+        probe.canvas.refresh(&mut probe.app);
+        let destroyed = probe.frame("[A11y(Dispatch)]", false);
+        assert_eq!(destroyed.receipts, [CanvasA11yReplayReceipt {
+            request_id: 8, outcome: Dispatched(CanvasA11yDispatch::Blocked),
+        }]);
+        assert!(destroyed.nodes.is_empty());
+        assert_eq!(destroyed.events.clicks, 0);
+        assert_eq!(probe.click_callbacks().as_array().unwrap().len(), 0);
     }
 
     #[test]
