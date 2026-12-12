@@ -4,6 +4,8 @@
 
 ## 2026-12-13　原生编辑器交互审查
 
+- `E213`、`E214`、`E215` 对应 `a281ebed73..a4ef00911d`（含首尾）。Windows Debug 编辑器 20、场景 8、UI 桥接 6 项通过，合计 34 项，退出 0。实机多窗口操作待测。证据在本地 `tmp/docs-artifacts/editor-wave2/batch67-*`。
+
 - `E210`、`E211`、`E212` 对应 `c157cb0680..743552c99e`（含首尾）。Windows Debug 编辑器 9、场景 10 项通过。另用离屏 GPU 运行默认跳过的 Event Trigger Inspector，作者场景与长名称均通过，合计 20 项，退出 0。触控硬件待测。截图保存在本地 `tmp/docs-artifacts/task_04451284/`。证据在本地 `tmp/docs-artifacts/editor-wave2/batch66-*`。
 
 - `E207`、`E208`、`E209` 对应 `acd07c0579..ab61e609a1`（含首尾）。Windows Debug 20 项通过，退出 0。保留已占用资产对，检查导入设置撤销和单步播放。网络盘待测。证据在本地 `tmp/docs-artifacts/editor-wave2/batch65-*`。
