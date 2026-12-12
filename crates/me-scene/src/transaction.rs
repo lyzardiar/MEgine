@@ -367,6 +367,8 @@ pub enum SceneOp {
     SetRigidBody3D { entity_bits: u64, body: Option<RigidBody3D> },
     /// Replace or remove the entity's authored 3D collider.
     SetCollider3D { entity_bits: u64, collider: Option<Collider3D> },
+    /// Keep resolved values in transaction payloads for deterministic replay without file I/O.
+    SetColliderMaterial3D { entity_bits: u64, material: Option<(String, me_physics::PhysicsMaterial3D)> },
     SetSceneLayer { entity_bits: u64, layer: u8 },
     /// Set complete masks on distinct colliders as a single atomic edit.
     SetCollisionMasks3D { updates: Vec<(u64, u32)> },
@@ -845,7 +847,7 @@ fn apply_single_op(
         SceneOp::EditJoint3D { entity_bits, edit } => joint_3d_transaction::apply(world, Entity::from_bits(*entity_bits), *edit),
         SceneOp::SetCompositeCollider2D { entity_bits, value } => composite_2d_transaction::set_group(world, *entity_bits, *value),
         SceneOp::SetCompositeMembers2D { group_bits, members } => composite_2d_transaction::set_members(world, *group_bits, members),
-        SceneOp::SetPhysicsSettings3D(_) | SceneOp::SetRigidBody3D { .. } | SceneOp::SetCollider3D { .. }
+        SceneOp::SetPhysicsSettings3D(_) | SceneOp::SetRigidBody3D { .. } | SceneOp::SetCollider3D { .. } | SceneOp::SetColliderMaterial3D { .. }
         | SceneOp::SetSceneLayer { .. } | SceneOp::SetCollisionMasks3D { .. } => physics_3d_transaction::apply(world, op),
         SceneOp::SetScripts { entity_bits, before, after } => script_transaction::apply(world, *entity_bits, before, after),
         SceneOp::SpawnGltfModel { name, mesh, skin, parent, triangle_count } => {

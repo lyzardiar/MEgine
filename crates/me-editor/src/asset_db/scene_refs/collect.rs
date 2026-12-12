@@ -87,6 +87,9 @@ pub(super) fn visit(state: &EditorState, app: &App, entity: Entity, mut emit: im
     if let Some(camera) = world.get::<me_scene::CameraTargetTexture>(entity) {
         emit("Camera target", camera.target_guid, &camera.target_path, 0);
     }
+    if let Some(material) = world.get::<me_physics::ColliderMaterial3D>(entity) {
+        emit("Collider 3D material", None, &material.path, 0);
+    }
     if let Some(surface) = world.get::<me_scene::NavMeshSurface3D>(entity) {
         emit("NavMesh", surface.asset_guid, &surface.asset_path, 0);
     }

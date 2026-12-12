@@ -136,6 +136,9 @@ impl EditorState {
         crate::inspector_components::physics_3d::commit_field(self, app, false);
         crate::physics_2d::commit_field(self, app, false);
         crate::inspector_panel::script_actions::prepare_play(self, app);
+        for warning in me_scene::physics_material_3d::refresh_world(&mut app.world, &self.project_root) {
+            self.log("WARN", warning);
+        }
         let snapshot = capture_scene_document(&mut app.world, "EditWorldBackup");
         let authored_ids = app.world.query_filtered::<Entity, me_ecs::With<LocalTransform>>().iter(&app.world)
             .filter_map(|entity| scene_record_id(&app.world, entity).map(|id| (entity.to_bits(), id))).collect();

@@ -46,6 +46,22 @@ pub(super) fn entity_command(name: &str, state: &mut EditorState, app: &mut App)
     let Some(entity) = entity else { return true; };
     let body = app.world.get::<RigidBody3D>(entity).copied();
     let collider = app.world.get::<Collider3D>(entity).copied();
+    if name.starts_with("Btn_Col3dMaterial") {
+        if collider.is_some() { super::material::command(name, state, app, entity); }
+        return true;
+    }
+    if name == "CompCtx_Reset" && context == Some(CompKind::Collider)
+        && collider.is_some() && app.world.get::<me_physics::ColliderMaterial3D>(entity).is_some()
+    {
+        state.commit_tx(app, me_scene::TransactionBatch {
+            label: "Reset Collider 3D".into(),
+            ops: vec![
+                SceneOp::SetColliderMaterial3D { entity_bits: entity.to_bits(), material: None },
+                SceneOp::SetCollider3D { entity_bits: entity.to_bits(), collider: Some(Collider3D::default()) },
+            ],
+        });
+        return true;
+    }
     let menu = match name {
         "RbKindPickBtn" if body.is_some_and(|rb| rb.enabled) => Some(OpenMenu::BodyKindPick),
         "ColShapePickBtn" if collider.is_some_and(|col| col.enabled) => Some(OpenMenu::ColliderShapePick),

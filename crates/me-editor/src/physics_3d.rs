@@ -13,6 +13,8 @@ use crate::workspace::find_rect;
 
 #[path = "physics_3d/actions.rs"]
 mod actions;
+#[path = "physics_3d/material.rs"]
+pub(crate) mod material;
 #[path = "physics_3d/inspector.rs"]
 mod inspector;
 #[path = "physics_3d/mask_popover.rs"]
@@ -43,6 +45,7 @@ pub(crate) const SENSOR: [f32; 4] = [56.0 / 255.0, 189.0 / 255.0, 248.0 / 255.0,
 #[derive(Default)]
 pub(crate) struct Physics3dUi {
     draft: Option<actions::Draft>,
+    material_page: Option<(Entity, usize)>,
     popup: Option<mask_popover::Popup>,
     pub(crate) keyboard_target: Option<String>,
     tab_order: RefCell<(UiRect, Vec<(String, UiRect)>)>,

@@ -196,7 +196,11 @@ impl PhysicsWorld3D {
                 continue;
             }
             let collider = collider.and_then(|collider| {
-                let collider = collider.sanitized();
+                let mut collider = collider.sanitized();
+                if let Some(surface) = world.get::<crate::ColliderMaterial3D>(entity).and_then(|binding| binding.effective()) {
+                    collider.friction = surface.dynamic_friction;
+                    collider.restitution = surface.bounciness;
+                }
                 let Some((shape, offset)) = frame.geometry(collider) else {
                     self.warn_once(entity, Diagnostic::Shape, "InvalidColliderShape3D");
                     return None;

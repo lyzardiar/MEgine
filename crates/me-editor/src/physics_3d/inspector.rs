@@ -251,6 +251,7 @@ fn build_collider(tree: &mut UiTree, form: &Form<'_>, parent: UiNodeId, entity: 
     let button = kit::text_btn(tree, form.state, "Fold_Phys3dSurface", Some(if surface { ic::CHEVRON_DOWN } else { ic::CHEVRON_RIGHT }), "Surface", false, 24.0, false, false, pk::TEXT);
     tree.add_child(panel, button);
     if surface {
+        super::material::build(tree, form, panel, entity, col);
         if col.is_sensor { form.message(tree, panel, "Lbl_Col3dSurfaceLock", "Surface contact response disabled on Sensor", pk::MUTED); }
         for (field, title) in [(Field::Friction, "Friction"), (Field::Bounce, "Bounciness"), (Field::Density, "Density")] { form.number(tree, panel, field, title); }
     }

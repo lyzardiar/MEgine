@@ -308,7 +308,7 @@ impl TransactionLog {
                     });
                     if let Err(err) = validate { errors.push(err.to_string()); }
                 }
-                SceneOp::SetPhysicsSettings3D(_) | SceneOp::SetRigidBody3D { .. } | SceneOp::SetCollider3D { .. }
+                SceneOp::SetPhysicsSettings3D(_) | SceneOp::SetRigidBody3D { .. } | SceneOp::SetCollider3D { .. } | SceneOp::SetColliderMaterial3D { .. }
                 | SceneOp::SetSceneLayer { .. } | SceneOp::SetCollisionMasks3D { .. } => {
                     mutations += 1;
                     if let Err(err) = physics_3d.check(world, op) { errors.push(err.to_string()); }

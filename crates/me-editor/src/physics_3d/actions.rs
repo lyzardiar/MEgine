@@ -95,15 +95,16 @@ impl Field {
             }
         }
         let col = world.get::<Collider3D>(entity)?;
-        let contact = col.enabled && !col.is_sensor;
+        let surface = world.get::<me_physics::ColliderMaterial3D>(entity).and_then(|binding| binding.effective());
+        let contact = col.enabled && !col.is_sensor && surface.is_none();
         match (self, col.shape) {
             (Self::Half, ColliderShape3D::Cuboid { half_extents }) => Some((half_extents.to_array(), [col.enabled; 3])),
             (Self::Radius, ColliderShape3D::Ball { radius }) => scalar(radius, col.enabled),
             (Self::Radius, shape) => scalar(capsule(shape)?.2, col.enabled),
             (Self::HalfHeight, shape) => scalar(capsule(shape)?.1, col.enabled),
             (Self::Offset, _) => Some((col.offset, [col.enabled; 3])),
-            (Self::Friction, _) => scalar(col.friction, contact),
-            (Self::Bounce, _) => scalar(col.restitution, contact),
+            (Self::Friction, _) => scalar(surface.map_or(col.friction, |v| v.dynamic_friction), contact),
+            (Self::Bounce, _) => scalar(surface.map_or(col.restitution, |v| v.bounciness), contact),
             (Self::Density, _) => scalar(col.density, col.enabled && body.is_some_and(|rb| rb.enabled && rb.kind == BodyKind::Dynamic)),
             _ => None,
         }

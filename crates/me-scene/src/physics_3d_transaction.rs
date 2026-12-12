@@ -4,7 +4,7 @@ use super::{CanvasSpawn, InverseOp, SceneOp, TxError, entity_from_bits, rebind_e
 use bevy_ecs::prelude::*;
 use me_base::Vec3;
 use me_ecs::LocalTransform;
-use me_physics::{BodyKind, Collider3D, ColliderShape3D, PhysicsSettings3D, RigidBody3D, SceneLayer, set_physics_settings_3d};
+use me_physics::{BodyKind, Collider3D, ColliderMaterial3D, ColliderShape3D, PhysicsSettings3D, RigidBody3D, SceneLayer, set_physics_settings_3d};
 use me_render::MeshRenderer;
 use std::collections::{HashMap, HashSet};
 
@@ -84,7 +84,8 @@ fn spawn_hinge_pendulum(world: &mut World, local: LocalTransform, sibling_index:
 #[derive(Clone, Debug)]
 pub(super) enum Physics3DBefore {
     Body(Entity, Option<RigidBody3D>),
-    Collider(Entity, Option<Collider3D>),
+    Collider(Entity, Option<Collider3D>, Option<ColliderMaterial3D>),
+    Material(Entity, Option<ColliderMaterial3D>),
     Layer(Entity, Option<SceneLayer>),
     Masks(Vec<(Entity, u32)>),
     Settings(Option<PhysicsSettings3D>),
@@ -94,7 +95,11 @@ impl Physics3DBefore {
     pub(super) fn restore(self, world: &mut World) {
         match self {
             Self::Body(entity, before) => { exchange(world, entity, before); }
-            Self::Collider(entity, before) => { exchange(world, entity, before); }
+            Self::Collider(entity, before, material) => {
+                exchange(world, entity, before);
+                if material.is_some() || before.is_none() { exchange(world, entity, material); }
+            }
+            Self::Material(entity, before) => { exchange(world, entity, before); }
             Self::Layer(entity, before) => { exchange(world, entity, before); }
             Self::Masks(before) => {
                 for (entity, mask) in before {
@@ -110,7 +115,7 @@ impl Physics3DBefore {
 
     pub(super) fn rebind(&mut self, entities: &HashMap<u64, Entity>) {
         match self {
-            Self::Body(entity, _) | Self::Collider(entity, _) | Self::Layer(entity, _) => rebind_entity(entities, entity),
+            Self::Body(entity, _) | Self::Collider(entity, ..) | Self::Material(entity, _) | Self::Layer(entity, _) => rebind_entity(entities, entity),
             Self::Masks(before) => before.iter_mut().for_each(|(entity, _)| rebind_entity(entities, entity)),
             Self::Settings(_) => {}
         }
@@ -131,7 +136,19 @@ pub(super) fn apply(world: &mut World, op: &SceneOp) -> Result<InverseOp, TxErro
             let previous = world.get::<Collider3D>(entity).copied();
             validate_collider(*collider, previous)?;
             if !exchange(world, entity, *collider) { return Ok(InverseOp::Noop); }
-            Physics3DBefore::Collider(entity, previous)
+            let material = if collider.is_none() {
+                world.entity_mut(entity).take::<ColliderMaterial3D>()
+            } else { None };
+            Physics3DBefore::Collider(entity, previous, material)
+        }
+        SceneOp::SetColliderMaterial3D { entity_bits, material } => {
+            let entity = scene_entity(world, *entity_bits)?;
+            collider_at(world, entity)?;
+            validate_material(material.as_ref())?;
+            let previous = world.get::<ColliderMaterial3D>(entity).cloned();
+            let next = material.as_ref().map(|(path, value)| ColliderMaterial3D { path: path.clone(), resolved: Some(*value) });
+            if !exchange(world, entity, next) { return Ok(InverseOp::Noop); }
+            Physics3DBefore::Material(entity, previous)
         }
         SceneOp::SetSceneLayer { entity_bits, layer } => {
             validate_layer(*layer)?;
@@ -211,6 +228,12 @@ impl Physics3DDryRun {
                 validate_collider(*collider, previous)?;
                 self.colliders.insert(entity, *collider);
             }
+            SceneOp::SetColliderMaterial3D { entity_bits, material } => {
+                let entity = self.entity(world, *entity_bits)?;
+                let present = self.colliders.get(&entity).copied().unwrap_or_else(|| world.get::<Collider3D>(entity).copied());
+                present.ok_or(TxError::MissingCollider3D(*entity_bits))?;
+                validate_material(material.as_ref())?;
+            }
             SceneOp::SetSceneLayer { entity_bits, layer } => {
                 self.entity(world, *entity_bits)?;
                 validate_layer(*layer)?;
@@ -227,6 +250,13 @@ impl Physics3DDryRun {
         }
         Ok(())
     }
+}
+
+fn validate_material(material: Option<&(String, me_physics::PhysicsMaterial3D)>) -> Result<(), TxError> {
+    if material.is_some_and(|(path, value)| !crate::physics_material_3d::is_material_path(path) || !value.is_valid()) {
+        return Err(TxError::InvalidPhysics3DField("material"));
+    }
+    Ok(())
 }
 
 fn validate_layer(layer: u8) -> Result<(), TxError> {
