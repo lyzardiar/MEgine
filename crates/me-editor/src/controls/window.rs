@@ -164,7 +164,7 @@ impl EditorInputController {
         crate::inspector_particle_3d::window_unfocus(state);
         crate::particle_preview::input::window_blur(&mut state.particle_preview);
         state.tile_brush.cancel("Window lost focus");
-        self.cancel_scene_handles(state, app);
+        self.cancel_scene_handles(state, app, false);
         if crate::render_texture_actions::is_open(state) || crate::inspector_camera_follow_2d::picker::is_open(state) || crate::sprite_importer::normal_map::picker_open(state) { state.close_menus(); }
         self.tile_brush_pointer_left(state);
         self.cancel_sprite_asset_drag(state);

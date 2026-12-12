@@ -7432,3 +7432,13 @@ HI-03／04 执行 `crew-build -- python -B tmp/docs-artifacts/hub-release-retest
 - Release Editor／Player／CLI 构建退出 0，包含 `aa490ec`；清单 `G:/work/github/MEgine/tmp/shared-release-candidates/d7b2d47/candidate.json`，指纹、命令及此前 `18fe4b2`／`92eb1e2` 版本归属见 [任务记录](test-records/task_e6fb9c51.md)。
 - 浮力 Editor 7/7，生产 Cook 与包内 Player 退出 0，BE2-07 八步逐字段一致；普通、变体、嵌套 Prefab 浮力生产 Cook 和 BIN 读回专项最终 2/2。区域双端 30 轨迹一致，触控双端 CMT-01～10 各 10/10。Player 附加 `--out` 的参数检查退出 1，报告 `unexpected buoyancy option "--out"`；正式专项以报告路径输出。
 - 区域和浮力同候选离屏走查命令与采样位于 `G:/work/github/MEgine/tmp/docs-artifacts/task_e6fb9c51/d7b2d47/`。触控同候选回放只提供状态报告，没有可观察并发触控的画面入口，仍需补充离屏绘制驱动；完整视觉矩阵由走查单负责。
+
+## 共享 Release｜Mixer 与 Animator 覆盖层
+
+- `task_f1ad6e6e`：基线 `4dbf631` 已含三项前置；隔离 Animator 夹具生成通过。受管 Release 构建排队期间中止，候选未冻结；ECHO、CMP、AOL、双端 PCM、Cook、发布和离屏均未执行，无功能通过或失败结论。命令与后续入口见 `docs/test-records/task_f1ad6e6e.md`。
+- `task_f1ad6e6e` 返工冻结 `dfa4efd`：构建退出 0；6 案双端 PCM、隔离包、动态定向与压缩器释放通过，双端最大差 0；Web 发布通过。Mixer `AMX-11` 按钮越界失败，Animator 原始缺轨 F4 真值失败（循环夹具诊断见分片记录），Layers 作者离屏及其他列明项未执行。Android 补齐 NDK、Gradle 与 libclang 后双 ABI 编译完成，签名报 Bad pathname、退出 5，未生成 APK。候选哈希、命令和回执见 `docs/test-records/task_f1ad6e6e.md`。
+
+- `task_f1ad6e6e` 整合候选 `a224d65`（含修复 `da5a4be`、`fac65e6`、`52b8436`）：Windows x64 Release 构建退出 0，三端指纹和清单位于 `G:/work/github/MEgine/tmp/shared-release-candidates/a224d65/candidate.json`。Mixer 作者回放 20/20 通过，AMX-11、ECHO、CMP、低通与混响均通过；回声和压缩器走查帧位于 `tmp/docs-artifacts/task_f1ad6e6e/a224d65/mixer/`。新 Cook 六案 Editor／隔离 Player PCM 最大差 0，动态四案双端差 0。Animator AOL-05～07 的 8 场景两端一致、缺轨 F4 和旧档通过。沿用 `dfa4efd` Web 发布通过证据。Animator Layers 作者离屏入口及 Cooked Player VFS 回放未执行，需补自动化入口；骨骼、打断锁定、事件预算及混合树／子状态机专项未执行。候选、命令、指纹和历史失败见 [分片记录](test-records/task_f1ad6e6e.md)。
+- `task_f1ad6e6e` Android 整合候选 `a224d65`：受管 Release 双 ABI 构建、v1/v2 验签、16 KiB 对齐和 Mixer 包内字节对账均退出 0。APK SHA-256 `b3e2dcec0ab453f8da593eaa234b554aae149c778b3f709ef54a339a79763aa8`，使用调试密钥，正式商店签名与设备运行未验证；详见任务分片。
+
+- `task_f1ad6e6e` 最终复验通过。主干 `d7b2d4758fc3a67354c20ec9c2b52da3983cac39` 已含三项前置、`task_f019984e` 和 `task_2cd7cb97`。复用 Windows x64 Release 候选，清单 SHA-256 `c067bde3297822d26e6ca2f32818cd34e53ad074b441e7741547e74fb4c77ddf`。Mixer 20/20，Animator 三档作者回放 106 帧、骨骼四案、11 对双端轨迹、1D／2D／子状态机对照和隔离 VFS 两案均通过。缺 Sprite 负例退出码符合预期，无复验失败。沿用 `dfa4efd` 的 Web／PCM、`a224d65` 的 PCM／Android 验签、`f27f1b6` 的功能回执和 `289084e` 的源码测试。正式商店签名、浏览器实机及 Android 设备运行未执行。命令、退出码、二进制指纹和回声／压缩器／Animator 三项离屏入口见 [分片记录](test-records/task_f1ad6e6e.md)。

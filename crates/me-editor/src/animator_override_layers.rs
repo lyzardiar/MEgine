@@ -10,8 +10,8 @@ use winit::keyboard::KeyCode;
 mod transition;
 pub(crate) use transition::{is_parameter_picker, picker, state_name_field, transition_controls};
 
-const BASE: &str = "AnimLayerBase";
-const OVERRIDE: &str = "AnimLayerOverride";
+pub(crate) const BASE: &str = "AnimLayerBase";
+pub(crate) const OVERRIDE: &str = "AnimLayerOverride";
 const WEIGHT: &str = "Field_AnimLayerWeight";
 pub(crate) const SLIDER: &str = "Slider_AnimLayerWeight";
 const REMOVE: &str = "AnimLayerRemove";
@@ -280,12 +280,16 @@ pub(super) fn message(tree: &mut UiTree, parent: UiNodeId, id: &str, text: &str,
 fn layer_row(tree: &mut UiTree, parent: UiNodeId, state: &EditorState, id: &str, text: &str, weight: &str, selected: bool, width: f32) {
     let row = kit::text_btn(tree, state, id, (id == BASE).then_some(ic::LOCK), text, false, 24.0, true, selected, if selected { pk::HI } else { pk::TEXT });
     let node = tree.get_mut(row).unwrap();
-    node.style.width = Some(width);
-    if selected { node.style.border_color = pk::PINK; }
+    let mut style = node.style.clone();
+    style.width = Some(width);
+    if selected { style.border_color = pk::PINK; }
     let lock = if id == BASE { ", locked" } else { "" };
     let selection = if selected { ", selected" } else { "" };
     node.accessible_label = Some(format!("{text}, {weight}{lock}{selection}"));
-    let label = kit::text(tree, format!("{id}::weight"), weight, 10.0, pk::MUTED, FontKind::Mono, None);
+    tree.set_style(row, style);
+    let available = (width - kit::text_btn_width("", id == BASE, false)).max(0.0);
+    let weight_width = (kit::measure(weight, 10.0, FontKind::Mono) + 2.0).min(available);
+    let label = kit::text(tree, format!("{id}::weight"), weight, 10.0, pk::MUTED, FontKind::Mono, Some(weight_width));
     tree.add_child(row, label);
     tree.add_child(parent, row);
 }
@@ -314,15 +318,22 @@ pub(crate) fn sidebar(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, 
         tree.add_child(parent, confirm);
         return;
     }
-    if layer.states.is_empty() { message(tree, parent, "AnimLayerEmpty", "Empty layer\nNo default state", pk::MUTED, width); }
-    if weight == 0.0 { message(tree, parent, "AnimLayerZero", "Weight 0 · Base pose", pk::MUTED, width); }
+    let status = |tree: &mut UiTree| {
+        if layer.states.is_empty() { message(tree, parent, "AnimLayerEmpty", "Empty layer\nNo default state", pk::MUTED, width); }
+        if weight == 0.0 { message(tree, parent, "AnimLayerZero", "Weight 0 · Base pose", pk::MUTED, width); }
+    };
+    let weight_error = state.animator2d.blend.issue().filter(|(field, _)| field == WEIGHT);
+    if weight_error.is_none() || state.is_playing { status(tree); }
     if state.is_playing { return; }
     let row = kit::row(tree, "AnimLayerWeightRow", 22.0, 4.0, [0.0, 0.0]);
     let label = kit::text_grow(tree, "AnimLayerWeightLabel", "Weight", 11.0, pk::TEXT, FontKind::Sans);
     tree.add_child(row, label);
     doc::field(tree, state, row, WEIGHT, (width - 62.0).max(48.0), &display);
     tree.add_child(parent, row);
-    if let Some((_, error)) = state.animator2d.blend.issue().filter(|(field, _)| field == WEIGHT) { message(tree, parent, "AnimLayerWeight::error", error, pk::ERR, width); }
+    if let Some((_, error)) = weight_error {
+        message(tree, parent, "AnimLayerWeight::error", error, pk::ERR, width);
+        status(tree);
+    }
     let slider = tree.spawn(SLIDER, WidgetKind::Slider { label: String::new(), value: weight, min: 0.0, max: 1.0 }, UiStyle { width: Some(width), height: Some(20.0), corner_radius: 3.0, fill_color: pk::INPUT, ..Default::default() });
     tree.get_mut(slider).unwrap().accessible_label = Some(format!("Weight slider, {display}"));
     tree.add_child(parent, slider);
