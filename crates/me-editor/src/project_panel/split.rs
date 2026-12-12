@@ -43,9 +43,13 @@ pub(crate) fn zoom_wheel(tree: &UiTree, state: &mut EditorState, [x, y]: [f32; 2
         || crate::controls_ctx::find_named_rect(tree, "Slider_ProjZoom").is_none() { return false; }
     let old = state.project_zoom;
     let next = old + scroll.signum() * (scroll.abs() * 8.0).clamp(1.0, 40.0);
-    state.project_zoom = if old < LIST_MODE_ZOOM && scroll > 0.0 { next.max(LIST_MODE_ZOOM) }
+    let next = if old < LIST_MODE_ZOOM && scroll > 0.0 { next.max(LIST_MODE_ZOOM) }
         else if next < LIST_MODE_ZOOM { ZOOM_MIN } else { next.round().min(ZOOM_MAX) };
-    state.project_split.wheel_changed |= state.project_zoom != old;
+    if next != old {
+        rows::anchor_wheel(tree, state, [x, y]);
+        state.project_zoom = next;
+        state.project_split.wheel_changed = true;
+    }
     true
 }
 

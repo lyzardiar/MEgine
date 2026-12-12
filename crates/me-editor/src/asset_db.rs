@@ -193,8 +193,7 @@ impl EditorState {
     }
 
     pub(crate) fn enter_project_folder(&mut self, dir: PathBuf) {
-        self.tile_palette.take_project_reveal_offset();
-        self.script_ui.project_scroll.set(None);
+        self.reset_project_scroll();
         let mut p = dir.as_path();
         while p.starts_with(&self.assets_root) {
             self.expanded_dirs.insert(p.to_path_buf());
@@ -205,7 +204,6 @@ impl EditorState {
         }
         self.current_dir = dir;
         self.project_favorite = None;
-        self.project_scroll = 0.0;
         self.refresh_disk_entries();
     }
 
@@ -220,6 +218,7 @@ impl EditorState {
     }
 
     pub(crate) fn reset_project_scroll(&mut self) {
+        crate::project_panel::rows::reset(self);
         self.tile_palette.take_project_reveal_offset();
         self.script_ui.project_scroll.set(None);
         self.script_ui.project_reveal.set(false);

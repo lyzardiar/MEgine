@@ -427,9 +427,7 @@ pub(crate) fn route_wheel_scroll(cursor_px: [f32; 2], delta: MouseScrollDelta, t
             folders.scroll.set((folders.scroll.get() - step).clamp(0.0, folders.scroll_max.get()));
         }
         Some("AssetsSection") => state.assets_scroll = (state.assets_scroll - step).clamp(0.0, max[1]),
-        Some("ProjectMain") => {
-            state.project_scroll = (state.tile_palette.take_project_reveal_offset().unwrap_or(state.project_scroll) - step).clamp(0.0, max[2]);
-        }
+        Some("ProjectMain") => crate::project_panel::rows::scroll(state, step),
         Some("InspectorBody") => {
             let scroll = state.rule_tile.variant.reveal_scroll.take().or(state.prefab_ui.reveal_scroll.take()).or(state.script_ui.reveal_scroll.take()).unwrap_or(state.insp_scroll);
             state.insp_scroll = (scroll - step).clamp(0.0, max[3]);

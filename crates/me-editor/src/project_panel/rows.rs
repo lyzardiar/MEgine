@@ -8,6 +8,9 @@ use std::{
     rc::Rc,
 };
 
+mod anchor;
+pub(crate) use anchor::wheel as anchor_wheel;
+
 #[derive(Default)]
 pub(crate) struct Cache(RefCell<Option<Layout>>);
 
@@ -73,6 +76,7 @@ struct Layout {
     past_visible: usize,
     previous_scroll: f32,
     backward: bool,
+    reflow: anchor::Reflow,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -131,6 +135,7 @@ impl Layout {
             past_visible: 0,
             previous_scroll: 0.0,
             backward: false,
+            reflow: Default::default(),
         }
     }
 
@@ -140,9 +145,12 @@ impl Layout {
         filtered: Option<&Rc<[usize]>>,
         columns: usize,
     ) -> bool {
+        self.columns == columns && self.same_view(state, filtered)
+    }
+
+    fn same_view(&self, state: &EditorState, filtered: Option<&Rc<[usize]>>) -> bool {
         self.revision == state.asset_index_revision
             && self.folder == state.current_dir
-            && self.columns == columns
             && self.expansion_revision == state.expanded_project_sprites.revision
             && match (self.filtered.as_ref(), filtered) {
                 (Some(before), Some(after)) => Rc::ptr_eq(before, after),
@@ -175,6 +183,23 @@ impl Layout {
             Row::Assets(asset_rows_before * self.columns),
             asset_rows_before,
         )
+    }
+
+    fn row_for_item(&self, item: usize, slice: Option<usize>) -> usize {
+        if let Some(slice) = slice
+            && let Ok(at) = self.sheets.binary_search_by_key(&item, |sheet| sheet.item)
+        {
+            let sheet = &self.sheets[at];
+            if slice < sheet.end_row - sheet.first_row { return sheet.first_row + slice; }
+        }
+        let group = item / self.columns;
+        let before = self.sheets.partition_point(|sheet| sheet.asset_rows_before <= group);
+        self.sheets[..before].last()
+            .map_or(group, |sheet| group + sheet.end_row - sheet.asset_rows_before)
+    }
+
+    fn pixel_top(&self, row: usize) -> f32 {
+        self.top + self.row_top(row, self.asset_stride, self.slice_stride)
     }
 
     fn row_top(&self, index: usize, asset_stride: f32, slice_stride: f32) -> f32 {
@@ -216,20 +241,10 @@ impl Layout {
             .iter()
             .position(|entry| entry.path == path)
             .map(|item| {
-                if slice_id != 0
-                    && let Ok(index) = self.sheets.binary_search_by_key(&item, |sheet| sheet.item)
-                    && let Some(source) = state.project_sprite_sources.get(path)
-                    && let Some(slice) = source.slices.iter().position(|slice| slice.id == slice_id)
-                {
-                    return self.sheets[index].first_row + slice;
-                }
-                let group = item / self.columns;
-                let before = self
-                    .sheets
-                    .partition_point(|sheet| sheet.asset_rows_before <= group);
-                self.sheets[..before].last().map_or(group, |sheet| {
-                    group + sheet.end_row - sheet.asset_rows_before
-                })
+                let slice = (slice_id != 0 && self.sheets.binary_search_by_key(&item, |sheet| sheet.item).is_ok()).then(|| {
+                    state.project_sprite_sources.get(path)?.slices.iter().position(|slice| slice.id == slice_id)
+                }).flatten();
+                self.row_for_item(item, slice)
             });
         self.reveal = Some((path.to_owned(), slice_id, row));
         row
@@ -269,11 +284,25 @@ pub(super) fn build(
     let asset_stride = if list { ROW_H } else { tile_height + gap };
     let slice_stride = ROW_H + gap;
 
+    let reveal_path = state.tile_palette.project_reveal();
+    let script_reveal = state.script_ui.project_reveal.replace(false);
+    let requested = if script_reveal { state.selected_asset.as_deref() } else { reveal_path.as_deref() };
+    let input = state.script_ui.project_scroll.get().unwrap_or(state.project_scroll);
+
     let mut cache = state.project_rows.0.borrow_mut();
-    if cache
-        .as_ref()
-        .is_none_or(|layout| !layout.matches(state, filtered, columns))
-    {
+    let previous = cache.as_ref().filter(|layout| {
+        layout.same_view(state, filtered) && layout.reflow.input == input && requested.is_none()
+    });
+    let mut reflow = previous.map_or_else(anchor::Reflow::default, |layout| layout.reflow);
+    reflow.input = input;
+    let geometry_changed = previous.is_some_and(|layout| {
+        layout.columns != columns || layout.top != top || layout.viewport_height != height
+            || layout.asset_stride != asset_stride || layout.slice_stride != slice_stride
+    });
+    if geometry_changed && let Some(previous) = previous {
+        reflow.capture(previous, state, items);
+    }
+    if cache.as_ref().is_none_or(|layout| !layout.matches(state, filtered, columns)) {
         *cache = Some(Layout::new(state, filtered, columns));
     }
     let layout = cache.as_mut().unwrap();
@@ -281,24 +310,12 @@ pub(super) fn build(
     layout.asset_stride = asset_stride;
     layout.slice_stride = slice_stride;
     layout.top = top;
-    let total_height =
-        top + layout.row_top(layout.total_rows, asset_stride, slice_stride) - gap + bottom;
+    let total_height = layout.pixel_top(layout.total_rows) - gap + bottom;
     let maximum = (total_height - height).max(0.0);
     set_scroll_max(state, 2, maximum);
-
-    let reveal_path = state.tile_palette.project_reveal();
-    let script_reveal = state.script_ui.project_reveal.replace(false);
-    let requested = if script_reveal {
-        state.selected_asset.as_deref()
-    } else {
-        reveal_path.as_deref()
-    };
-    let mut scroll = state
-        .script_ui
-        .project_scroll
-        .get()
-        .unwrap_or(state.project_scroll)
-        .clamp(0.0, maximum);
+    if geometry_changed { reflow.position(layout, maximum); }
+    layout.reflow = reflow;
+    let mut scroll = reflow.effective(input).clamp(0.0, maximum);
     if let Some(path) = requested
         && let Some(row) = layout.reveal(state, items, path, state.project_sprite_slice)
     {
@@ -404,6 +421,27 @@ pub(super) fn build(
         tree.add_child(visible, row);
         layout.past_visible = row_index + 1;
     }
+}
+
+pub(crate) fn reset(state: &EditorState) {
+    state.project_rows.0.borrow_mut().take();
+}
+
+pub(crate) fn scroll(state: &mut EditorState, step: f32) {
+    let tile_reveal = state.tile_palette.take_project_reveal_offset();
+    let reveal = tile_reveal.or(state.script_ui.project_scroll.take());
+    state.script_ui.project_reveal.set(false);
+    let input = reveal.unwrap_or(state.project_scroll);
+    let results = state.project_matches();
+    let mut cache = state.project_rows.0.borrow_mut();
+    let offset = if let Some(layout) = cache.as_mut().filter(|layout| layout.same_view(state, results.as_ref())) {
+        let offset = reveal.unwrap_or_else(|| layout.reflow.effective(input));
+        layout.reflow = Default::default();
+        offset
+    } else {
+        input
+    };
+    state.project_scroll = (offset - step).clamp(0.0, state.scroll_max.get()[2]);
 }
 
 /// Only look one grid row ahead, or four small list rows. Never expand a sheet here.
@@ -580,7 +618,9 @@ pub(crate) fn key(state: &mut EditorState, app: &mut me_app::App, code: winit::k
     layout.keyboard_position = Some(next);
     let top = layout.row_top(next.0, layout.asset_stride, layout.slice_stride);
     let bottom = layout.top + layout.row_top(next.0 + 1, layout.asset_stride, layout.slice_stride);
-    let scroll = state.script_ui.project_scroll.get().unwrap_or(state.project_scroll);
+    let input = state.script_ui.project_scroll.get().unwrap_or(state.project_scroll);
+    let scroll = layout.reflow.effective(input);
+    layout.reflow = Default::default();
     let next_scroll = if top < scroll { top } else { scroll.max(bottom - layout.viewport_height).min(top) };
     drop(cache);
     state.project_scroll = next_scroll.clamp(0.0, state.scroll_max.get()[2].max(0.0));

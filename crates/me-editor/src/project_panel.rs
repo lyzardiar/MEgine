@@ -365,6 +365,7 @@ fn build_project_main(tree: &mut UiTree, state: &EditorState, w: f32, h: f32) ->
             kit::text(tree, "ProjectGrid::create_help", "Use + to create an asset", 11.0, pk::MUTED, FontKind::Sans, Some((w - 24.0).max(1.0)))
         };
         tree.add_child(grid, recover);
+        rows::reset(state);
         set_scroll_max(state, 2, 0.0);
     } else {
         rows::build(tree, state, grid, results.as_ref(), w, grid_h, !grid_mode(state, w));
