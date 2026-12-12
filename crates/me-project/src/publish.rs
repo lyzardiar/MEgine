@@ -61,7 +61,8 @@ pub fn atomic_ron_in(path: &Path, scratch: &Path, value: &impl Serialize, replac
     atomic_ron_checked(path, scratch, value, replace, || Ok(())).map(|_| ())
 }
 
-pub(crate) fn atomic_ron_checked(path: &Path, scratch: &Path, value: &impl Serialize, replace: bool, check: impl FnMut() -> Result<()>) -> Result<Vec<u8>> {
+/// Atomically publish a RON file after rechecking caller-owned revisions immediately before replacement.
+pub fn atomic_ron_checked(path: &Path, scratch: &Path, value: &impl Serialize, replace: bool, check: impl FnMut() -> Result<()>) -> Result<Vec<u8>> {
     let encode = ron::ser::to_string_pretty(value, ron::ser::PrettyConfig::default())
         .map_err(|err| ProjectError::at("WriteFailed", path, err))?;
     atomic_bytes_checked(path, scratch, encode.as_bytes(), replace, check)?;

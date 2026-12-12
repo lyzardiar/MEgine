@@ -12,7 +12,7 @@
 mod animation_index;
 mod audio_index;
 pub use animation_index::AnimationAssetIndex;
-pub use audio_index::{AudioAssetIndex, AudioAssetSource, audio_stream_path, resolve_audio_backing};
+pub use audio_index::{AudioAssetIndex, AudioAssetSource, audio_stream_path, invalidate_audio_backing, resolve_audio_backing};
 
 pub mod cooker;
 mod file;

@@ -3,7 +3,7 @@ use super::{host, importer::{self, AudioImportDraft}, AssetInfo, ImportError, Ow
 use crate::state::EditorState;
 use me_app::App;
 use std::{
-    fs, path::{Path, PathBuf},
+    fs, io::Read, path::{Path, PathBuf},
     sync::{Arc, atomic::{AtomicBool, Ordering}},
     thread::{self, JoinHandle},
     time::{Duration, Instant, SystemTime},
@@ -18,6 +18,13 @@ struct Stamp {
     modified: SystemTime,
     created: Option<SystemTime>,
     identity: Option<(u64, [u8; 16])>,
+}
+
+#[derive(PartialEq, Eq, Debug)]
+enum SidecarStamp {
+    Missing,
+    Present { file: Stamp, content: blake3::Hash },
+    Invalid,
 }
 
 #[cfg(windows)]
@@ -44,17 +51,44 @@ fn stamp(path: &Path) -> Option<Stamp> {
     Some(Stamp { bytes: metadata.len(), modified: metadata.modified().ok()?, created: metadata.created().ok(), identity: identity(&file) })
 }
 
+fn sidecar_stamp(path: &Path) -> SidecarStamp {
+    let metadata = match fs::symlink_metadata(path) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return SidecarStamp::Missing,
+        Ok(metadata) if metadata.is_file() && !me_project::cache_paths::is_reparse_or_symlink(&metadata) => metadata,
+        _ => return SidecarStamp::Invalid,
+    };
+    if metadata.len() > 1 << 20 { return SidecarStamp::Invalid; }
+    let mut file = match me_project::open_plain_file(path, false, false) {
+        Ok(file) => file,
+        Err(_) => return SidecarStamp::Invalid,
+    };
+    let Some(opened) = file.metadata().ok().filter(|m| m.len() == metadata.len()) else { return SidecarStamp::Invalid; };
+    let Ok(modified) = opened.modified() else { return SidecarStamp::Invalid; };
+    let mut bytes = Vec::with_capacity(opened.len() as usize);
+    if file.by_ref().take((1 << 20) + 1).read_to_end(&mut bytes).is_err() || bytes.len() as u64 != opened.len() {
+        return SidecarStamp::Invalid;
+    }
+    SidecarStamp::Present {
+        file: Stamp { bytes: opened.len(), modified, created: opened.created().ok(), identity: identity(&file) },
+        content: blake3::hash(&bytes),
+    }
+}
+
 #[derive(PartialEq, Eq, Debug)]
-pub(super) struct Revision { source: Option<Stamp>, sidecar: Option<Stamp> }
+pub(super) struct Revision { source: Option<Stamp>, sidecar: SidecarStamp }
 
 impl Revision {
     pub(super) fn read(path: &Path) -> Self {
-        Self { source: stamp(path), sidecar: stamp(&me_asset::AssetMeta::sidecar_path(path)) }
+        Self { source: stamp(path), sidecar: sidecar_stamp(&me_asset::AssetMeta::sidecar_path(path)) }
     }
 
     // A successful first import may have created the missing sidecar itself.
     pub(super) fn compatible_import(&self, after: &Self) -> bool {
-        self.source == after.source && (self.sidecar.is_none() || self.sidecar == after.sidecar)
+        self.source == after.source && (self.sidecar == SidecarStamp::Missing || self.sidecar == after.sidecar)
+    }
+
+    pub(super) fn has_regular_sidecar(&self) -> bool {
+        matches!(&self.sidecar, SidecarStamp::Present { .. })
     }
 }
 
@@ -253,5 +287,28 @@ mod tests {
         assert_eq!(completed.result.unwrap_err().message, "request 1");
         assert_eq!(CALLS.load(Ordering::SeqCst), 2);
         assert!(loader.active.is_none() && loader.pending.is_none());
+    }
+
+    #[test]
+    fn inspector_revision_hash_detects_sidecar_rewrite_and_allows_first_creation() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("clip.wav");
+        fs::write(&path, b"audio source").unwrap();
+        let missing = Revision::read(&path);
+        let relative = "clip.wav";
+        let meta = me_asset::AssetMeta::for_path(relative, me_asset::ImporterKind::Audio);
+        meta.write(&path).unwrap();
+        let imported = Revision::read(&path);
+        assert!(missing.compatible_import(&imported));
+        assert!(!missing.has_regular_sidecar());
+        assert!(imported.has_regular_sidecar());
+
+        let sidecar = me_asset::AssetMeta::sidecar_path(&path);
+        let before = Revision::read(&path);
+        let mut bytes = fs::read(&sidecar).unwrap();
+        let index = bytes.iter().position(|byte| byte.is_ascii_hexdigit()).unwrap();
+        bytes[index] = if bytes[index] == b'0' { b'1' } else { b'0' };
+        fs::write(&sidecar, bytes).unwrap();
+        assert_ne!(before, Revision::read(&path));
     }
 }

@@ -106,6 +106,31 @@ fn audio_editor_production_import_reject_apply_and_exclusive_preview() {
 }
 
 #[test]
+fn audio_import_apply_keeps_draft_and_external_sidecar_after_inspector_conflict() {
+    let (project, mut state, mut app, _) = setup();
+    state.focus_panel = FocusPanel::Project;
+    let clip = project.0.join("assets/conflict.wav");
+    wav(&clip, 24_000);
+    click_asset(&mut state, clip.clone(), false, false, &mut app, None);
+    finish_native_inspection(&mut state, &mut app);
+    action("AudioImportForceMonoToggle", &mut state, &mut app);
+    let sidecar = me_asset::AssetMeta::sidecar_path(&clip);
+    let mut external = me_asset::AssetMeta::read(&clip, "assets/conflict.wav", me_asset::ImporterKind::Audio).unwrap();
+    external.guid = me_base::AssetGuid::from_hash(b"external audio GUID");
+    external.audio.load_type = me_asset::AudioLoadType::Streaming;
+    external.write(&clip).unwrap();
+    let external_bytes = fs::read(&sidecar).unwrap();
+
+    action("AudioImportApplyBtn", &mut state, &mut app);
+
+    let draft = state.audio.draft.as_ref().unwrap();
+    assert!(draft.dirty(), "conflict discarded the user's settings draft");
+    assert!(draft.error.as_deref().is_some_and(|message| message.contains("changed")));
+    assert_eq!(fs::read(&sidecar).unwrap(), external_bytes);
+    assert_eq!(me_asset::AssetMeta::read(&clip, "assets/conflict.wav", me_asset::ImporterKind::Audio).unwrap().guid, external.guid);
+}
+
+#[test]
 fn audio_editor_production_play_pause_step_stop_restores_archive_and_history() {
     let (project, mut state, mut app, entity) = setup();
     let local = LocalTransform::from_translation(me_base::Vec3::new(-6.0, 0.0, 0.0));

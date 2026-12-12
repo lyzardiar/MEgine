@@ -433,3 +433,23 @@ fn changed_source_at_publication_does_not_create_a_sidecar_or_locator() {
     assert!(!AssetMeta::sidecar_path(&path).exists());
     assert!(!fixture.cache.root().join("audio-index").exists());
 }
+
+#[test]
+fn concurrent_first_sidecar_creation_is_loaded_instead_of_replaced() {
+    let fixture = Fixture::new();
+    let path = fixture.source("first.wav", &wave(1, 16, 1, 48_000, &[0; 8], &[]));
+    let mut external = AssetMeta::for_path("assets/first.wav", ImporterKind::Audio);
+    external.guid = me_base::AssetGuid::from_hash(b"external first audio");
+    external.audio.force_to_mono = true;
+    let expected = external.clone();
+    let (saved, cook) = import_audio_cancellable(&fixture.cache, &path, "assets/first.wav", &AtomicBool::new(false), || {
+        expected.write(&path).map_err(io::Error::other)
+    }).unwrap();
+    assert_eq!(saved.guid, external.guid);
+    assert_eq!(saved.audio, external.audio);
+    assert_eq!(cook.header.guid, external.guid);
+    let disk_meta = AssetMeta::read(&path, "assets/first.wav", ImporterKind::Audio).unwrap();
+    assert_eq!(disk_meta.guid, external.guid);
+    assert_eq!(disk_meta.audio, external.audio);
+    assert!(resolve_audio_backing(&fixture.root, external.guid).is_ok());
+}

@@ -136,3 +136,28 @@ pub(crate) fn is_audio(path: &Path) -> bool {
 }
 
 fn corrupt(message: impl Into<String>) -> AssetError { AssetError::CorruptCooked(message.into()) }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn invalidating_audio_backing_removes_only_the_locator() {
+        let project = tempfile::tempdir().unwrap();
+        let cache = project.path().join(CACHE_DIR);
+        fs::create_dir_all(&cache).unwrap();
+        let guid = AssetGuid::from_hash(b"audio cache identity");
+        let key = CookKey([7; 32]);
+        publish_locator(&cache, guid, key).unwrap();
+        let hex = key.hex();
+        let payload = cache.join(&hex[..2]).join(format!("{hex}.mcook"));
+        fs::create_dir_all(payload.parent().unwrap()).unwrap();
+        fs::write(&payload, b"immutable cooked payload").unwrap();
+        let locator = cache.join(locator_path(guid));
+
+        invalidate_audio_backing(project.path(), guid).unwrap();
+
+        assert!(!locator.exists());
+        assert_eq!(fs::read(payload).unwrap(), b"immutable cooked payload");
+    }
+}

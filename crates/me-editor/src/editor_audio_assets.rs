@@ -96,6 +96,37 @@ fn sidecar(root: &Path, path: &Path) -> Result<AssetMeta, String> {
     Ok(meta)
 }
 
+fn publish_audio_settings(path: &Path, meta: &AssetMeta, expected: &Revision) -> Result<(), std::io::Error> {
+    let sidecar = AssetMeta::sidecar_path(path);
+    let parent = sidecar.parent().ok_or_else(|| std::io::Error::other("Missing audio sidecar directory"))?;
+    me_project::atomic_ron_checked(&sidecar, parent, meta, true, || {
+        let current = Revision::read(path);
+        if expected.has_regular_sidecar() && current.has_regular_sidecar() && current == *expected { Ok(()) }
+        else { Err(me_project::ProjectError::at("RevisionConflict", &sidecar, "Audio source or sidecar changed during import")) }
+    }).map(|_| ()).map_err(std::io::Error::other)
+}
+
+fn restore_audio_backing(app: &mut App, root: &Path, path: &Path, relative: &str, previous_guid: AssetGuid) -> bool {
+    if me_asset::invalidate_audio_backing(root, previous_guid).is_err() {
+        forget(app, previous_guid);
+        refresh(app, root);
+        return false;
+    }
+    let restored = if sidecar(root, path).is_ok() {
+        let expected = Revision::read(path);
+        match CookCache::new(root.join("Library/Cache"), 2 << 30) {
+            Ok(cache) => me_asset::cooker::audio::import_audio_cancellable(&cache, path, relative, &AtomicBool::new(false), || {
+                if Revision::read(path) == expected { Ok(()) }
+                else { Err(std::io::Error::other("Audio source or sidecar changed during cache recovery")) }
+            }).is_ok(),
+            Err(_) => false,
+        }
+    } else { false };
+    forget(app, previous_guid);
+    refresh(app, root);
+    restored
+}
+
 fn settings(value: ImportSettings) -> AudioImportSettings {
     AudioImportSettings {
         load_type: match value.load_type {
@@ -271,21 +302,30 @@ pub(super) fn import(app: &mut App, root: &Path, path: &Path, value: Option<Impo
     let relative = relative(root, path).map_err(|message| error(message, false))?;
     let canonical_root = root.canonicalize().map_err(|message| error(message, false))?;
     let path = me_project::contained_file(&canonical_root, Path::new(&relative), "AudioSourceMissing").map_err(|message| error(message, false))?;
-    let existing = sidecar(&canonical_root, &path).ok();
+    let before_meta_read = Revision::read(&path);
+    if value.is_some() && !before_meta_read.has_regular_sidecar() {
+        return Err(error("Audio sidecar is missing, invalid, or not a regular file. Keep this draft and repair the sidecar before applying.", false));
+    }
+    let existing = match sidecar(&canonical_root, &path) {
+        Ok(meta) => Some(meta),
+        Err(_) if value.is_none() => None,
+        Err(message) => return Err(error(format!("Audio sidecar is unavailable or invalid: {message}"), false)),
+    };
     let previous = existing.as_ref().and_then(|meta| me_asset::resolve_audio_backing(root, meta.guid).ok());
     let cache = CookCache::new(root.join("Library/Cache"), 2 << 30).map_err(|message| error(message, previous.is_some()))?;
     let (meta, cook) = if let Some(value) = value {
         let original = existing.ok_or_else(|| error("Audio sidecar is missing", previous.is_some()))?;
+        if Revision::read(&path) != before_meta_read {
+            return Err(error("Audio source or sidecar changed before Apply. Keep this draft and reload the current file.", previous.is_some()));
+        }
         let mut meta = original.clone();
         meta.audio = settings(value);
         let cook = me_asset::cook_audio(&cache, &path, &meta).map_err(|message| error(message, previous.is_some()))?;
-        if let Err(write_error) = me_project::atomic_ron(&AssetMeta::sidecar_path(&path), &meta, true) {
-            let restored = me_asset::cook_audio(&cache, &path, &original);
-            let message = match &restored {
-                Ok(_) => write_error.to_string(),
-                Err(restore_error) => format!("{write_error}. Restoring the previous Cook failed: {restore_error}"),
-            };
-            return Err(error(message, restored.is_ok()));
+        if let Err(write_error) = publish_audio_settings(&path, &meta, &before_meta_read) {
+            let restored = restore_audio_backing(app, root, &path, &relative, meta.guid);
+            let message = if restored { write_error.to_string() }
+                else { format!("{write_error}. The current audio backing could not be restored; reimport the clip before playback.") };
+            return Err(error(message, restored));
         }
         (meta, cook)
     } else {
@@ -354,4 +394,68 @@ fn register_cook(app: &mut App, cook: CookedAudioClip) -> Result<(), String> {
         .register_file_clip(AudioFileClip::new(cook.header, cook.path, cook.payload_offset)).map_err(|error| error.to_string())?;
     app.world.get_non_send_mut::<Runtime>().unwrap().assets.registered.insert(guid, stamp);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    fn fixture() -> (tempfile::TempDir, PathBuf, AssetMeta) {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("assets/clip.wav");
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, b"source").unwrap();
+        let meta = AssetMeta::for_path("assets/clip.wav", ImporterKind::Audio);
+        meta.write(&path).unwrap();
+        (temp, path, meta)
+    }
+
+    #[test]
+    fn audio_settings_publish_preserves_external_guid_and_sidecar_edits() {
+        let (_temp, path, original) = fixture();
+        let expected = Revision::read(&path);
+        let mut external = original.clone();
+        external.guid = AssetGuid::from_hash(b"external audio identity");
+        external.audio.force_to_mono = true;
+        external.write(&path).unwrap();
+        let external_bytes = fs::read(AssetMeta::sidecar_path(&path)).unwrap();
+
+        let mut draft = original;
+        draft.audio.load_type = AudioLoadType::Streaming;
+        let error = publish_audio_settings(&path, &draft, &expected).unwrap_err();
+        assert!(error.to_string().contains("RevisionConflict"));
+        assert_eq!(fs::read(AssetMeta::sidecar_path(&path)).unwrap(), external_bytes);
+        assert_eq!(AssetMeta::read(&path, "assets/clip.wav", ImporterKind::Audio).unwrap().guid, external.guid);
+    }
+
+    #[test]
+    fn audio_settings_publish_rejects_deleted_and_malformed_sidecars_without_recreating_them() {
+        let (_temp, path, original) = fixture();
+        let deleted_revision = Revision::read(&path);
+        fs::remove_file(AssetMeta::sidecar_path(&path)).unwrap();
+        let mut draft = original.clone();
+        draft.audio.force_to_mono = true;
+        assert!(publish_audio_settings(&path, &draft, &deleted_revision).is_err());
+        assert!(!AssetMeta::sidecar_path(&path).exists());
+
+        original.write(&path).unwrap();
+        let malformed_revision = Revision::read(&path);
+        fs::write(AssetMeta::sidecar_path(&path), b"not a valid sidecar").unwrap();
+        let malformed = fs::read(AssetMeta::sidecar_path(&path)).unwrap();
+        assert!(publish_audio_settings(&path, &draft, &malformed_revision).is_err());
+        assert_eq!(fs::read(AssetMeta::sidecar_path(&path)).unwrap(), malformed);
+    }
+
+    #[test]
+    fn audio_settings_publish_accepts_unchanged_sidecar_and_keeps_guid() {
+        let (_temp, path, original) = fixture();
+        let expected = Revision::read(&path);
+        let mut draft = original.clone();
+        draft.audio.load_type = AudioLoadType::Streaming;
+        publish_audio_settings(&path, &draft, &expected).unwrap();
+        let saved = AssetMeta::read(&path, "assets/clip.wav", ImporterKind::Audio).unwrap();
+        assert_eq!(saved.guid, original.guid);
+        assert_eq!(saved.audio, draft.audio);
+    }
 }
