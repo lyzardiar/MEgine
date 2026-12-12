@@ -146,6 +146,7 @@ pub struct UiNode {
     pub children: Vec<UiNodeId>,
     pub computed_rect: UiRect,
     solver: SolverNode,
+    pending_style_check: bool,
     pub layout_dirty: bool,
 }
 
@@ -164,6 +165,9 @@ pub struct UiTree {
     nodes: FlatSlotPool<UiNode>,
     layout: LayoutEngine,
     sync_stack: Vec<(UiNodeId, f32, f32)>,
+    pending_style_checks: Vec<(UiNodeId, LayoutStyle)>,
+    #[cfg(test)]
+    solver_style_updates: usize,
     root: Option<UiNodeId>,
     pub scale_factor: f32,
 }
@@ -198,6 +202,9 @@ impl UiTree {
             nodes: FlatSlotPool::new(),
             layout,
             sync_stack: Vec::new(),
+            pending_style_checks: Vec::new(),
+            #[cfg(test)]
+            solver_style_updates: 0,
             root: None,
             scale_factor: 1.0,
         }
@@ -234,6 +241,7 @@ impl UiTree {
             children: Vec::new(),
             computed_rect: UiRect::default(),
             solver,
+            pending_style_check: false,
             layout_dirty: true,
         })
     }
@@ -321,24 +329,43 @@ impl UiTree {
         self.nodes.get(id)
     }
 
+    /// Mutable access may change layout fields. Queue each borrowed node only once;
+    /// paint-only changes are discarded by the exact layout comparison before solving.
     pub fn get_mut(&mut self, id: UiNodeId) -> Option<&mut UiNode> {
-        self.nodes.get_mut(id)
+        let node = self.nodes.get_mut(id)?;
+        if !node.pending_style_check {
+            node.pending_style_check = true;
+            self.pending_style_checks.push((id, LayoutStyle::from(&node.style)));
+        }
+        Some(node)
     }
 
     pub fn set_style(&mut self, id: UiNodeId, style: UiStyle) {
         if let Some(node) = self.nodes.get_mut(id) {
-            let layout_style = LayoutStyle::from(&style);
+            let before = LayoutStyle::from(&node.style);
+            let after = LayoutStyle::from(&style);
             node.style = style;
             node.layout_dirty = true;
-            match (&mut self.layout, node.solver) {
-                (LayoutEngine::Immediate(taffy), SolverNode::Immediate(id)) => {
-                    let _ = taffy.set_style(id, layout_style.taffy());
-                }
-                (LayoutEngine::Recorded(inputs), SolverNode::Recorded(id)) => {
-                    inputs.set_style(id, layout_style)
-                }
-                _ => unreachable!("a UI tree owns one layout engine"),
+            // A pending borrow already captured the solver's input. Defer to the
+            // same comparison so interleaved setter/borrow calls coalesce.
+            if !node.pending_style_check && before != after {
+                update_solver_style(&mut self.layout, node.solver, after);
+                #[cfg(test)]
+                { self.solver_style_updates += 1; }
             }
+        }
+    }
+
+    fn sync_pending_styles(&mut self) {
+        while let Some((id, before)) = self.pending_style_checks.pop() {
+            let Some(node) = self.nodes.get_mut(id) else { continue };
+            node.pending_style_check = false;
+            let after = LayoutStyle::from(&node.style);
+            if before == after { continue; }
+            update_solver_style(&mut self.layout, node.solver, after);
+            node.layout_dirty = true;
+            #[cfg(test)]
+            { self.solver_style_updates += 1; }
         }
     }
 
@@ -360,6 +387,7 @@ impl UiTree {
         let Some(root_id) = self.root else {
             return;
         };
+        self.sync_pending_styles();
         let viewport = [viewport_w.max(1.0), viewport_h.max(1.0)];
         match &mut self.layout {
             LayoutEngine::Immediate(taffy) => {
@@ -436,6 +464,16 @@ impl UiTree {
         } else {
             None
         }
+    }
+}
+
+fn update_solver_style(layout: &mut LayoutEngine, node: SolverNode, style: LayoutStyle) {
+    match (layout, node) {
+        (LayoutEngine::Immediate(taffy), SolverNode::Immediate(id)) => {
+            let _ = taffy.set_style(id, style.taffy());
+        }
+        (LayoutEngine::Recorded(inputs), SolverNode::Recorded(id)) => inputs.set_style(id, style),
+        _ => unreachable!("a UI tree owns one layout engine"),
     }
 }
 

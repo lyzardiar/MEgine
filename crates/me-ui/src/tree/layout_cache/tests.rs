@@ -251,3 +251,100 @@ fn retained_layout_preserves_frame_rects_and_relayouts_after_ui_mutation() {
     }
     assert_equal(&reference, &retained);
 }
+
+#[test]
+fn mutable_node_layout_styles_sync_once_on_both_engines() {
+    for recorded in [false, true] {
+        let mut tree = new(recorded);
+        let root = panel(&mut tree, "root", UiStyle { direction: FlexDir::Row, width: Some(200.0), height: Some(120.0), gap: 0.0, ..Default::default() });
+        let a = panel(&mut tree, "a", UiStyle { width: Some(40.0), height: Some(20.0), flex_shrink: 0.0, ..Default::default() });
+        let b = panel(&mut tree, "b", UiStyle { width: Some(40.0), height: Some(20.0), flex_shrink: 0.0, ..Default::default() });
+        tree.set_root(root);
+        tree.add_child(root, a);
+        tree.add_child(root, b);
+        // Multiple borrows and multiple field edits before the first layout coalesce.
+        tree.get_mut(a).unwrap().style.width = Some(60.0);
+        tree.get_mut(a).unwrap().style.height = Some(30.0);
+        tree.get_mut(a).unwrap().style.absolute_pos = Some([10.0, 12.0]);
+        {
+            let style = &mut tree.get_mut(b).unwrap().style;
+            style.width = Some(20.0);
+            style.flex_grow = 1.0;
+        }
+        assert_eq!(tree.pending_style_checks.len(), 2);
+        tree.compute_layout(200.0, 120.0);
+        assert_eq!(tree.solver_style_updates, 2);
+        assert_eq!(tree.get(a).unwrap().computed_rect, UiRect { x: 10.0, y: 12.0, width: 60.0, height: 30.0 });
+        assert_eq!(tree.get(b).unwrap().computed_rect.width, 200.0);
+        assert!(tree.pending_style_checks.is_empty());
+
+        // Interleave the explicit setter with an already queued borrow, then borrow again.
+        tree.get_mut(a).unwrap().style.width = Some(99.0);
+        let style = UiStyle { width: Some(80.0), absolute_pos: None, ..tree.get(a).unwrap().style };
+        tree.set_style(a, style);
+        tree.get_mut(a).unwrap().style.width = Some(70.0);
+        tree.get_mut(a).unwrap().style.height = Some(40.0);
+        {
+            let style = &mut tree.get_mut(b).unwrap().style;
+            style.width = Some(30.0);
+            style.flex_grow = 0.0;
+            style.flex_shrink = 2.0;
+        }
+        tree.compute_layout(200.0, 120.0);
+        assert_eq!(tree.get(a).unwrap().computed_rect, UiRect { x: 0.0, y: 0.0, width: 70.0, height: 40.0 });
+        assert_eq!(tree.get(b).unwrap().computed_rect, UiRect { x: 70.0, y: 0.0, width: 30.0, height: 20.0 });
+        assert_eq!(tree.solver_style_updates, 4);
+
+        // A constrained row exercises actual flex shrink, not only stored style.
+        tree.get_mut(root).unwrap().style.width = Some(80.0);
+        tree.compute_layout(200.0, 120.0);
+        assert_eq!(tree.get(a).unwrap().computed_rect.width, 70.0);
+        assert_eq!(tree.get(b).unwrap().computed_rect.width, 10.0);
+
+        let previous = tree.solver_style_updates;
+        let resized = UiStyle { width: Some(200.0), ..tree.get(root).unwrap().style };
+        tree.set_style(root, resized);
+        assert_eq!(tree.solver_style_updates, previous + 1, "unborrowed set_style updates immediately");
+        tree.compute_layout(200.0, 120.0);
+        assert_eq!(tree.get(b).unwrap().computed_rect.width, 30.0);
+        tree.get_mut(a).unwrap().style.width = Some(100.0);
+        tree.get_mut(a).unwrap().style.width = Some(70.0);
+        tree.compute_layout(200.0, 120.0);
+        assert_eq!(tree.solver_style_updates, previous + 1, "reverted changes do not invalidate the solver");
+
+        let writes = tree.solver_style_updates;
+        {
+            let node = tree.get_mut(a).unwrap();
+            node.style.fill_color = [0.5; 4];
+            node.accessible_label = Some("changed".into());
+            node.kind = WidgetKind::Label { text: "changed".into(), font_size: 10.0 };
+            node.computed_rect.x = 999.0;
+        }
+        let paint_only = UiStyle { border_color: [1.0; 4], ..tree.get(a).unwrap().style };
+        tree.set_style(a, paint_only);
+        tree.compute_layout(200.0, 120.0);
+        assert_eq!(tree.solver_style_updates, writes, "paint and text must not update Taffy");
+        assert_eq!(tree.get(a).unwrap().computed_rect.x, 0.0);
+    }
+}
+
+#[test]
+fn recorded_borrows_preserve_cache_reuse_for_unchanged_layout() {
+    SOLVERS.with_borrow_mut(|solvers| *solvers = Solvers::default());
+    let mut tree = workspace(true, 4, 19.25, 165.125, false);
+    let root = tree.root().unwrap();
+    tree.compute_layout(800.0, 440.0);
+    SOLVERS.with_borrow(|s| assert_eq!((s.reused, s.solved), (0, 1)));
+    for _ in 0..3 { tree.get_mut(root).unwrap().accessible_label = Some("label".into()); }
+    tree.get_mut(root).unwrap().style.fill_color = [0.7; 4];
+    assert_eq!(tree.pending_style_checks.len(), 1);
+    tree.compute_layout(800.0, 440.0);
+    SOLVERS.with_borrow(|s| assert_eq!((s.reused, s.solved), (1, 1)));
+    assert_eq!(tree.solver_style_updates, 0);
+    let mut same = workspace(true, 4, 19.25, 165.125, true);
+    let same_root = same.root().unwrap();
+    same.get_mut(same_root).unwrap().style.text_color = [0.2; 4];
+    same.compute_layout(800.0, 440.0);
+    SOLVERS.with_borrow(|s| assert_eq!((s.reused, s.solved), (2, 1)));
+    assert_equal(&tree, &same);
+}
