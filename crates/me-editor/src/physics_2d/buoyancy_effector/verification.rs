@@ -138,7 +138,8 @@ fn text(tree: &UiTree, prefix: &str) -> String {
 
 fn layout_and_keyboard() -> Result<Value, String> {
     let mut editor = Editor::new();
-    editor.seed(BuoyancyEffector2D { enabled: false, ..Default::default() });
+    let initial = BuoyancyEffector2D { enabled: false, ..Default::default() };
+    editor.seed(initial);
     let mut layouts = Vec::new();
     for (width, dpi_scale) in [(300.0, 1.0), (280.0, 1.0), (200.0, 1.0), (200.0, 1.5)] {
         editor.app.world.insert_resource(crate::game_input::GameViewportMetrics { texture_limit: 4096, dpi_scale });
@@ -184,15 +185,20 @@ fn layout_and_keyboard() -> Result<Value, String> {
     editor.tap(KeyCode::Tab);
     editor.tap(KeyCode::Enter);
     editor.focused(MASK)?;
-    ensure(editor.history() == 0 && editor.value().is_some_and(|value| value.affected_layers == u32::MAX), "Cancel committed layer changes")?;
+    ensure(editor.history() == 0 && editor.value() == Some(initial), "Cancel committed layer changes")?;
     editor.tap(KeyCode::Enter);
     editor.select_layer_31();
     editor.tap(KeyCode::Tab);
     editor.tap(KeyCode::Tab);
     editor.tap(KeyCode::Enter);
     editor.focused(MASK)?;
-    ensure(editor.history() == 1 && text(&editor.tree(), MASK) == "Layer 31", "Apply did not commit exactly Layer 31")?;
-    Ok(json!({"layouts": layouts, "focus_order": focus_order, "popup": bounds(popup), "layer_31": bounds(layer), "transactions": editor.history()}))
+    let applied = editor.value().ok_or("Apply removed the buoyancy component")?;
+    ensure(editor.history() == 1 && applied == (BuoyancyEffector2D { affected_layers: 1 << 31, ..initial }),
+        format!("Apply committed mask {:#010x} in {} transactions or changed another field", applied.affected_layers, editor.history()))?;
+    let label = text(&editor.tree(), &format!("{MASK}::lbl"));
+    ensure(label == "Layer 31", format!("expected Layer 31 in the mask picker, found {label:?}"))?;
+    Ok(json!({"layouts": layouts, "focus_order": focus_order, "popup": bounds(popup), "layer_31": bounds(layer),
+        "transactions": editor.history(), "affected_layers": applied.affected_layers, "mask_label": label}))
 }
 
 fn add_and_feedback() -> Result<Value, String> {
