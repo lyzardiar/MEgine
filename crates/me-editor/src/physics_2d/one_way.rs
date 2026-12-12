@@ -2,7 +2,7 @@
 
 use super::{Field, SOLID};
 use crate::canvas_ops::{edit_components, next_sibling};
-use crate::menu_engine::{MenuEntry, item, item_ex};
+use crate::menu_engine::{MenuEntry, item_ex};
 use crate::state::{EditorState, FocusPanel, OpenMenu, ViewportTab};
 use me_app::App;
 use me_ecs::{Entity, LocalTransform, World};
@@ -112,11 +112,6 @@ fn add_reason(state: &EditorState, app: &App) -> &'static str {
     if present(&app.world, entity) { "Already added" } else { "" }
 }
 
-pub(super) fn picker_entries() -> Vec<MenuEntry> {
-    [("P2OneWayReset", "Reset"), ("P2OneWayFlip", "Flip Local Up (180°)"), ("P2RemoveOneWay", "Remove Component")]
-        .into_iter().map(|(id, label)| item(id, None, label, "")).collect()
-}
-
 fn create(state: &mut EditorState, app: &mut App) {
     let point = state.scene_ctx_point_2d.take().unwrap_or(state.cam_target);
     let local = LocalTransform {
@@ -167,7 +162,7 @@ pub(super) fn command(name: &str, state: &mut EditorState, app: &mut App) -> boo
     let Some(before) = app.world.get::<OneWayPlatform2D>(entity).copied() else { return true; };
     let mut after = before;
     match name {
-        "P2OneWayMenu" => { state.open_menu = OpenMenu::CanvasPicker; state.canvas_picker = Some(name.into()); }
+        "P2OneWayMenu" => super::component_picker::open(state, name),
         "P2OneWayEnabled" => after.enabled ^= true,
         "P2OneWayReset" => after = OneWayPlatform2D::default(),
         "P2OneWayFlip" => after.local_up = before.sanitized().local_up.map(|v| -v),

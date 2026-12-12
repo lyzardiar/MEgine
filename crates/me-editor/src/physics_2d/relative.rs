@@ -61,7 +61,7 @@ pub(super) fn handle(name: &str, state: &mut EditorState, app: &mut App) -> bool
     match name {
         PICK => super::joints_picker::open_relative(state, owner),
         WORLD => bind(state, app, owner, None),
-        MENU => { state.open_menu = OpenMenu::CanvasPicker; state.canvas_picker = Some(MENU.into()); }
+        MENU => super::component_picker::open(state, MENU),
         REMOVE => edit_components(state, app, owner, "Remove Relative Joint 2D", [Edit::RelativeJoint2D(None)]),
         _ => {
             match name {

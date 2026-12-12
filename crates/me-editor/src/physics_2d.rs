@@ -5,11 +5,20 @@ mod one_way_form;
 mod one_way_gizmo;
 #[cfg(test)]
 mod one_way_tests;
+#[cfg(test)]
+#[path = "physics_2d/command_menu_tests.rs"]
+mod command_menu_tests;
 pub(crate) use one_way::{adjust_slider as adjust_one_way_slider, sync_after_edit as sync_one_way_after_edit};
 pub(crate) use one_way::{begin_drag as begin_one_way_drag, finish_drag as finish_one_way_drag, cancel_for_play as cancel_one_way_for_play, OneWayDrag};
 pub(crate) use one_way_gizmo::one_way_segments;
 pub(crate) mod area_force;
 pub(crate) mod composite;
+pub(crate) mod component_picker;
+#[cfg(test)]
+use component_picker::picker_entries;
+#[cfg(test)]
+#[path = "physics_2d/component_picker_tests.rs"]
+mod component_picker_tests;
 mod composite_form;
 pub(crate) mod composite_picker;
 pub(crate) mod constant_force;
@@ -47,7 +56,7 @@ pub(crate) use wireframe::{ONE_WAY_ARROW, SURFACE_ARROW, SURFACE_LABEL, Suppress
 pub(crate) use wireframe::{boundary as collider_boundary, clip_segment as clip_outline_segment};
 
 use crate::canvas_ops::{edit_components, next_sibling};
-use crate::menu_engine::{MenuEntry, item, item_ex, submenu};
+use crate::menu_engine::{MenuEntry, item_ex, submenu};
 use crate::state::{EditorState, FocusPanel, FocusedInput, OpenMenu};
 use me_app::App;
 use me_ecs::{Entity, LocalTransform, World, WorldTransform};
@@ -596,27 +605,6 @@ pub(crate) fn component_menu(state: &EditorState, app: &App) -> MenuEntry {
     submenu("comp-physics-2d", Some(ic::PACKAGE), "Physics 2D", entries)
 }
 
-pub(crate) fn picker_entries(picker: &str) -> Option<Vec<MenuEntry>> {
-    if picker == "P2OneWayMenu" { return Some(one_way::picker_entries()); }
-    if picker == relative::MENU { return Some(vec![item(relative::REMOVE, None, "Remove Component", "")]); }
-    if let Some(entries) = joints::picker_entries(picker) { return Some(entries); }
-    let options: &[(&str, &str)] = match picker {
-        "P2BodyKind" => &[("P2KindFixed", "Fixed"), ("P2KindDynamic", "Dynamic"), ("P2KindKinematic", "Kinematic")],
-        "P2Shape" => &[("P2ShapeBox", "Box"), ("P2ShapeCircle", "Circle"), ("P2ShapeCapsule", "Capsule"), ("P2ShapePolygon", "Polygon"), ("P2ShapeEdge", "Edge")],
-        "P2Direction" => &[("P2DirectionX", "X"), ("P2DirectionY", "Y")],
-        "P2BodyMenu" => &[("P2RemoveBody", "Remove Component")],
-        "P2ColliderMenu" => &[("P2RemoveCollider", "Remove Component")],
-        composite::MENU => &[(composite::REMOVE, "Remove Component")],
-        _ => return None,
-    };
-    Some(options.iter().map(|(id, label)| {
-        let hint = match *id {
-            "P2KindFixed" => "Static geometry", "P2KindDynamic" => "Responds to forces", "P2KindKinematic" => "Follows target pose", _ => "",
-        };
-        item(*id, None, *label, hint)
-    }).collect())
-}
-
 fn spawn_preset(state: &mut EditorState, app: &mut App, title: &str, kind: Option<BodyKind>, color: [f32; 4]) {
     let point = state.scene_ctx_point_2d.take().unwrap_or(state.cam_target);
     let local = LocalTransform {
@@ -752,8 +740,7 @@ pub(crate) fn handle_command(name: &str, state: &mut EditorState, app: &mut App)
         _ => false,
     };
     if pickable {
-        state.open_menu = OpenMenu::CanvasPicker;
-        state.canvas_picker = Some(name.into());
+        component_picker::open(state, name);
         return true;
     }
     if let Some(edit) = body_edit(name, body).or_else(|| collider_edit(name, collider)) {

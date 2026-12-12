@@ -268,7 +268,9 @@ fn layout(editor: &mut Editor) -> Result<Value> {
         require(rect.y >= pane.y - 0.1 && rect.y + rect.height <= pane.y + pane.height + 0.1, "Tab did not scroll the focused field into view")?;
     }
     editor.key(KeyCode::Escape);
+    editor.command("P2BodyMenu")?;
     editor.command("P2RemoveBody")?;
+    editor.state.close_menus();
     let tree = editor.tree(1400.0);
     let header = find_rect(&tree, force::FOLD).ok_or("Missing component header")?;
     let label = find_rect(&tree, "P2ConstantWorldRow::title").ok_or("Missing world force label")?;
@@ -385,8 +387,8 @@ fn reopen(editor: &mut Editor) -> Result<Value> {
         editor.seed(seeded);
         editor.command("P2BodyMenu")?;
         require(editor.state.open_menu == OpenMenu::CanvasPicker, "Rigidbody component menu did not open")?;
-        editor.state.close_menus();
         editor.command("P2RemoveBody")?;
+        editor.state.close_menus();
         require(editor.body().is_none() && editor.value() == Some(seeded) && force::host_issue(&editor.app, &editor.state, editor.entity) == Err(force::MISSING_BODY), "Removing the body did not retain the force")?;
         require(editor.state.undo(&mut editor.app).is_some() && editor.body().is_some() && editor.value() == Some(seeded), "Undo body removal did not restore body")?;
         require(editor.state.redo(&mut editor.app).is_some() && editor.body().is_none() && editor.value() == Some(seeded), "Redo body removal did not restore orphan")?;

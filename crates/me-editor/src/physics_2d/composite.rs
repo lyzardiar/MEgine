@@ -227,7 +227,7 @@ pub(super) fn command(name: &str, state: &mut EditorState, app: &mut App) -> boo
             let label = if name == REMOVE { "Remove Composite Collider 2D" } else { "Edit Composite Collider 2D" };
             set_group(state, app, entity, (name != REMOVE).then_some(config), label);
         },
-        MENU => { state.open_menu = OpenMenu::CanvasPicker; state.canvas_picker = Some(MENU.into()); }
+        MENU => super::component_picker::open(state, MENU),
         CHANGE | MEMBERS => super::composite_picker::open(state, app, entity, name == MEMBERS),
         CLEAR => apply_membership(state, app, entity, None, [(entity, false)], "Clear Composite Group"),
         AUTHOR_OUTLINE => {

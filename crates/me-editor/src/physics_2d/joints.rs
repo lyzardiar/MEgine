@@ -2,7 +2,7 @@
 
 use super::{EditorState, Edit, Field, edit_components};
 use crate::kit;
-use crate::menu_engine::{MenuEntry, item, item_ex};
+use crate::menu_engine::{MenuEntry, item_ex};
 use crate::state::OpenMenu;
 use me_app::App;
 use me_base::Vec2;
@@ -249,12 +249,6 @@ pub(super) fn menu_entries(state: &EditorState, app: &App, owner: Option<Entity>
     })
 }
 
-pub(super) fn picker_entries(picker: &str) -> Option<Vec<MenuEntry>> {
-    let kind = KINDS.into_iter().find(|&k| control(k, "Menu") == picker)?;
-    Some([("Reset", "Reset"), ("SnapMenu", "Snap Connected Anchor Now"), ("Remove", "Remove Component")]
-        .map(|(suffix, label)| item(control(kind, suffix), None, label, "")).into())
-}
-
 pub(super) fn fold_id(kind: JointKind2D) -> &'static str {
     match kind { JointKind2D::Fixed => "P2FoldFixedJoint", JointKind2D::Hinge => "P2FoldHingeJoint" }
 }
@@ -289,7 +283,7 @@ pub(super) fn handle(name: &str, state: &mut EditorState, app: &mut App) -> bool
     let Some(mut joint) = Joint::read(&app.world, owner, kind) else { return true; };
     let before = joint;
     match action {
-        "Menu" => { state.open_menu = OpenMenu::CanvasPicker; state.canvas_picker = Some(name.into()); return true; }
+        "Menu" => { super::component_picker::open(state, name); return true; }
         "Enabled" => joint.common.enabled = !joint.common.enabled,
         "Reset" => { joint.common = FixedJoint2D::default(); joint.hinge = joint.hinge.map(|_| HingeJoint2D::default()); }
         "Remove" => {

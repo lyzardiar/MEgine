@@ -111,19 +111,16 @@ pub(crate) fn surface(app: &App, state: &EditorState) -> Option<Entity> {
 pub(crate) fn component_menu(app: &App, state: &EditorState, target: Option<Entity>) -> crate::menu_engine::MenuEntry {
     use crate::menu_engine::{item_ex, submenu};
     let entry = |id, label, exists| {
-        let reason = if state.is_playing { "Read-only while playing" } else if target.is_none() { "Select an object" } else if exists { "Already added" } else { "" };
+        let reason = match target {
+            None => "Select an object",
+            Some(_) if exists => "Already added",
+            Some(owner) => surface_remove_reason(state, app, owner),
+        };
         item_ex(id, None, label, reason, reason.is_empty(), false)
     };
     let link_reason = link::add_reason(state, app, target);
     submenu("comp-ai", None, "AI", vec![
-        {
-            let reason = match target {
-                Some(owner) if app.world.get::<NavMeshSurface3D>(owner).is_some() => "Already added",
-                Some(owner) => surface_remove_reason(state, app, owner),
-                None => "Select an object",
-            };
-            item_ex("NavAddSurfaceBtn", None, "NavMesh Surface 3D", reason, reason.is_empty(), false)
-        },
+        entry("NavAddSurfaceBtn", "NavMesh Surface 3D", target.is_some_and(|e| app.world.get::<NavMeshSurface3D>(e).is_some())),
         entry("NavAddAgentBtn", "NavMesh Agent 3D", target.is_some_and(|e| app.world.get::<NavAgent3D>(e).is_some())),
         item_ex("NavAddLinkBtn", None, "NavMesh Link 3D", link_reason, link_reason.is_empty(), false),
     ])
@@ -282,7 +279,7 @@ fn edit_command(name: &str, owner: Option<Entity>, state: &mut EditorState, app:
             if let Some(e) = owner.filter(|&e| app.world.get_entity(e).is_ok()) {
                 let current = app.world.get::<NavAgent3D>(e).copied();
                 let next = match (name, current) {
-                    ("NavAddAgentBtn", None) => Some(NavAgent3D::default()),
+                    ("NavAddAgentBtn", None) if surface_remove_reason(state, app, e).is_empty() => Some(NavAgent3D::default()),
                     ("NavAgentEnabledToggle", Some(mut agent)) => { agent.enabled = !agent.enabled; Some(agent) }
                     ("NavAgentAutoBrakingToggle", Some(mut agent)) => { agent.auto_braking = !agent.auto_braking; Some(agent) }
                     _ => None,

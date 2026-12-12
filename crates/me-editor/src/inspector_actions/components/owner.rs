@@ -100,7 +100,8 @@ impl MenuOwner {
                 crate::inspector_sorting_group::MENU => {
                     world.get::<me_render::SortingGroup>(entity).is_some()
                 }
-                _ => Control::from_menu(anchor).is_some_and(|kind| kind.present(world, entity)),
+                _ => Control::from_menu(anchor).is_some_and(|kind| kind.present(world, entity))
+                    || crate::physics_2d::component_picker::present(anchor, world, entity),
             },
         }
     }
@@ -194,7 +195,8 @@ fn named_action(id: &str) -> Option<&'static str> {
             Some(layout::content_fit::MENU)
         }
         "AspectFitterMenu_Remove" => Some(layout::aspect::MENU),
-        _ => canvas_control_menu::anchor_for_action(id),
+        _ => canvas_control_menu::anchor_for_action(id)
+            .or_else(|| crate::physics_2d::component_picker::anchor_for_action(id)),
     }
 }
 
