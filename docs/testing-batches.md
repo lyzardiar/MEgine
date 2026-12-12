@@ -4,6 +4,8 @@
 
 ## 2026-12-13　原生编辑器交互审查
 
+- `E141`、`E142`、`E143` 对应 `b768979f6f..7131d07ee3`（含首尾）。Windows Debug 首次 10/11，缺少 CanvasRuntime 的空 App 在释放鼠标时退出 101。按完整编辑器初始化后，分栏、缩放和引用复测 9/9，退出 0。首次整窗探针独立通过，1,200 张 PNG、1600×900、221 帧，216 帧可见项全部就绪。CPU P95 34.01 ms，UI P95 21.97 ms。初次布局、收尾、绘制收集 P95 各 7.21、3.30、7.31 ms。回滚无新增解码与上传。实机高 DPI 拖放待测。证据在本地 `tmp/docs-artifacts/editor-wave2/batch43-*`。
+
 - `E139`、`E140`、`E144` 对应 `ed66820a1b..32bbf61d70`（含首尾）。Windows Debug 旧 Job 测试遗漏新增字段导致编译退出 101，补齐后 Editor 13、Scene 2、UI Bridge 4，合计 19/19，退出 0。含 Game 输出截图、IME 与 Tab、MSCENE86 兼容、构建重复启动保护。系统输入法实机交互和多屏待测。证据在本地 `tmp/docs-artifacts/editor-wave2/batch42-*`。
 
 - `E135`、`E137`、`E138` 对应 `abdf3ed119..7292a9a866`（含首尾）。Windows Debug 首次音频模块路径与测试类型编译失败，修正后 17/18，均退出 101。修复已禁用网格的残留手柄后，拾取、拖动与撤销复测 22/22，退出 0。局部透明穿透与外部音频设备待测。证据在本地 `tmp/docs-artifacts/editor-wave2/batch41-*`。
