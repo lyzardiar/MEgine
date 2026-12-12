@@ -156,8 +156,9 @@ pub(crate) fn seek(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, id:
     let h = if peaks.is_some() { 48.0 } else { 20.0 };
     let fraction = fraction.clamp(0.0, 1.0);
     let focus = state.audio.keyboard.as_deref() == Some(id);
+    let scalar = matches!(id, "Slider_AudioPriority" | "Slider_AudioVol" | "Slider_AudioPitch");
     let bar = tree.spawn(id, WidgetKind::Button { label: String::new(), hovered: false, pressed: false }, UiStyle {
-        width: Some(w), height: Some(h), flex_shrink: 0.0, fill_color: pk::ZEBRA, border_width: if focus { 1.0 } else { 0.0 }, border_color: pk::PINK, corner_radius: 0.0, ..Default::default()
+        width: Some(w), height: Some(h), flex_shrink: 0.0, fill_color: if scalar { pk::CLEAR } else { pk::ZEBRA }, border_width: if focus { 1.0 } else { 0.0 }, border_color: pk::PINK, corner_radius: 0.0, ..Default::default()
     });
     if let Some(peaks) = peaks {
         let step = w / 64.0;
@@ -167,12 +168,15 @@ pub(crate) fn seek(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, id:
             let x = (i as f32 + 0.5) * step;
             thin(tree, bar, format!("{id}::peak{i}"), x - width * 0.5, (h - height) * 0.5, width, height, if x <= fraction * w { pk::IC_AUDIO } else { pk::DIM });
         }
+    } else if scalar {
+        thin(tree, bar, format!("{id}::track"), 0.0, 9.0, w, 3.0, crate::inspector_style::EDGE);
+        crate::insp_widgets::slider_marks(tree, bar, w, h, fraction);
     } else {
         thin(tree, bar, format!("{id}::track"), 0.0, 9.0, w, 3.0, pk::INPUT_BORDER);
         if fraction > 0.0 { thin(tree, bar, format!("{id}::fill"), 0.0, 9.0, w * fraction, 3.0, pk::IC_AUDIO); }
     }
     let head_id = if id == "AudioRuntimeSeekSlider" { "AudioRuntimeSeek" } else { id };
-    thin(tree, bar, format!("{head_id}::head"), (fraction * w - 1.0).clamp(0.0, (w - 2.0).max(0.0)), 0.0, 2.0, h, pk::PINK);
+    if !scalar { thin(tree, bar, format!("{head_id}::head"), (fraction * w - 1.0).clamp(0.0, (w - 2.0).max(0.0)), 0.0, 2.0, h, pk::PINK); }
     if enabled { state.audio.focus_order.borrow_mut().push(id.into()); }
     else { tree.get_mut(bar).unwrap().kind = WidgetKind::Panel; }
     tree.add_child(parent, bar);

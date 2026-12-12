@@ -68,11 +68,11 @@ fn build_slot(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNodeI
         else if runtime.is_some_and(|runtime| runtime.currently_enabled) { pk::OK }
         else { pk::MUTED };
     let header_id = format!("Fold_Script_{id}");
-    let header = kit::row(tree, &header_id, 28.0, if compact { 2.0 } else { 3.0 }, [if compact { 7.0 } else { ROW_PAD }; 2]);
+    let header = kit::row(tree, &header_id, 24.0, if compact { 2.0 } else { 3.0 }, [if compact { 7.0 } else { ROW_PAD }; 2]);
     let header_style = tree.get(header).unwrap().style;
     let error = fault.is_some() || compile.is_some();
     tree.set_style(header, UiStyle {
-        fill_color: if error { FAULT } else if state.hovered == header_id { pk::HOVER } else { hex(0x202020) },
+        fill_color: if error { FAULT } else if state.hovered == header_id { pk::HOVER } else { crate::inspector_style::HEADER },
         border_color: if state.script_ui.flashing(&header_id) { pk::ERR } else if state.script_ui.keyboard.as_deref() == Some(&header_id) { pk::PINK } else { hex(0x2B2B2B) },
         border_width: 1.0, ..header_style
     });
@@ -99,7 +99,7 @@ fn build_slot(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNodeI
     tree.add_child(parent, header);
     if !open { return; }
 
-    let body = column(tree, &format!("ScriptSlot_{id}::body"), 4.0, ROW_PAD);
+    let body = column(tree, &format!("ScriptSlot_{id}::body"), 2.0, ROW_PAD);
     tree.add_child(parent, body);
     if let Some(receipt) = reload { reload_card(tree, app, state, body, width, id, receipt); }
     let narrow = width < 260.0;
@@ -108,8 +108,8 @@ fn build_slot(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNodeI
     let hint = if assigned { file } else { "None (Script Asset) · Pick or drop .js" };
     picker(tree, state, row, &asset_id, hint, missing, !state.is_playing, Some(ic::FILE_CODE_2));
     let has_file = assigned && !missing && assets::safe_asset(state, resolved).is_some();
-    button(tree, state, row, &format!("ScriptLocate_{id}"), if narrow { "" } else { "Locate" }, Some(ic::SEARCH), narrow.then_some(22.0), has_file);
-    button(tree, state, row, &format!("ScriptOpen_{id}"), if narrow { "" } else if file.to_ascii_lowercase().ends_with(".ts") { "VS Code" } else { "Open" }, Some(ic::LINK), narrow.then_some(22.0), has_file);
+    button(tree, state, row, &format!("ScriptLocate_{id}"), if width < 400.0 { "" } else { "Locate" }, Some(ic::SEARCH), (width < 400.0).then_some(22.0), has_file);
+    button(tree, state, row, &format!("ScriptOpen_{id}"), if width < 400.0 { "" } else if file.to_ascii_lowercase().ends_with(".ts") { "VS Code" } else { "Open" }, Some(ic::LINK), (width < 400.0).then_some(22.0), has_file);
     let priority = DraftTarget::ExecutionPriority(entity, id);
     let row = property(tree, body, &format!("ScriptPriority_{id}"), "Execution Priority", "i32", narrow, false, 24.0);
     input_box(tree, state, row, priority, &slot.execution_priority.to_string(), None, false, !state.is_playing);

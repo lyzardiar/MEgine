@@ -175,7 +175,7 @@ impl Form<'_> {
         if !enabled { self.disable(rail); }
         let track = kit::row(self.tree, format!("{id}::Track"), 4.0, 0.0, [0.0; 2]);
         let style = self.tree.get(track).unwrap().style;
-        self.tree.set_style(track, UiStyle { fill_color: crate::theme_ext::hex(0x1C1C1C), corner_radius: 2.0, ..style });
+        self.tree.set_style(track, UiStyle { fill_color: crate::theme_ext::hex(0x1C1C1C), corner_radius: 0.0, ..style });
         let fill = self.tree.spawn(format!("{id}::Fill"), WidgetKind::Panel, UiStyle { width: Some(0.0), height: Some(4.0),
             flex_grow: normalized, corner_radius: 0.0, ..Default::default() });
         let empty = self.tree.spawn(format!("{id}::Unfilled"), WidgetKind::Panel, UiStyle { width: Some(0.0), height: Some(4.0),

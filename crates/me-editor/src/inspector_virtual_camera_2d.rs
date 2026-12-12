@@ -195,26 +195,57 @@ impl Panel<'_> {
     }
 }
 
+pub(crate) const ADD: &str = "AddComp_VirtualCamera2D";
+
+fn add_rig(world: &World, entity: Entity) -> bool {
+    world.get::<CameraStack2D>(entity).is_some() && world.get::<Camera3D>(entity).is_some_and(|camera| camera.projection == CameraProjection::Orthographic)
+}
+
+fn can_add(state: &EditorState, world: &World, entity: Entity) -> bool {
+    can_edit(state, entity) && world.get::<LocalTransform>(entity).is_some() && world.get::<me_scene::RectTransform>(entity).is_none()
+        && world.get::<VirtualCamera2D>(entity).is_none() && world.get::<VirtualCameraRig2D>(entity).is_none()
+}
+
+pub(crate) fn entry(state: &EditorState, app: &App, target: Option<Entity>) -> crate::menu_engine::MenuEntry {
+    let label = if target.is_some_and(|e| add_rig(&app.world, e)) { "Virtual Camera Rig 2D" } else { "Virtual Camera 2D" };
+    crate::menu_engine::item_ex(ADD, Some(me_ui::icons::lucide::VIDEO), label, "", target.is_some_and(|e| can_add(state, &app.world, e)), false)
+}
+
+pub(crate) fn add(state: &mut EditorState, app: &mut App) {
+    let target = if state.open_menu == crate::state::OpenMenu::Component { state.selected } else { state.inspected_entity() };
+    state.close_menus();
+    let Some(owner) = target.filter(|&e| can_add(state, &app.world, e)) else { return; };
+    let rig = add_rig(&app.world, owner);
+    state.commit_tx(app, TransactionBatch::set_virtual_camera_2d(owner, (!rig).then(VirtualCamera2D::default), rig.then(VirtualCameraRig2D::default)));
+    if state.inspected_entity() == Some(owner) {
+        state.focus_panel = FocusPanel::Inspector;
+        state.virtual_camera = State { owner: Some(owner), focus: Some(format!("{PREFIX}Fold")), reveal: true, ..Default::default() };
+    }
+}
+
 pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNodeId, entity: Entity, outer: f32) {
     state.virtual_camera.order.borrow_mut().clear();
     let world = &app.world;
     let camera = world.get::<VirtualCamera2D>(entity);
     let rig = world.get::<VirtualCameraRig2D>(entity);
-    if camera.is_none() && rig.is_none() && world.get::<me_scene::RectTransform>(entity).is_some() { return; }
+    if camera.is_none() && rig.is_none() { return; }
     let editable = can_edit(state, entity);
     let focused = state.virtual_camera.owner == Some(entity) && state.focus_panel == FocusPanel::Inspector;
-    let root = tree.spawn("VirtualCamera2D_Section", WidgetKind::Panel, UiStyle { direction: FlexDir::Column, width: Some(outer), padding: 8.0, gap: 4.0, fill_color: pk::SIDE, ..Default::default() });
+    let open = state.virtual_camera.owner != Some(entity) || !state.virtual_camera.folded;
+    let title = if rig.is_some() { "Virtual Camera Rig 2D" } else { "Virtual Camera 2D" };
+    let fold = "Virtual2D_Fold";
+    crate::insp_widgets::component_header(tree, state, parent, fold, Some((me_ui::icons::lucide::VIDEO, pk::IC_CAMERA)), title, open, None);
+    state.virtual_camera.order.borrow_mut().push(fold.into());
+    if focused && state.virtual_camera.focus.as_deref() == Some(fold) {
+        let header = *tree.get(parent).unwrap().children.last().unwrap();
+        let style = &mut tree.get_mut(header).unwrap().style;
+        style.border_color = pk::PINK;
+        style.border_width = 1.0;
+    }
+    if !open { return; }
+    let root = tree.spawn("VirtualCamera2D_Section", WidgetKind::Panel, UiStyle { direction: FlexDir::Column, width: Some(outer), padding: 8.0, gap: 4.0, flex_shrink: 0.0, ..Default::default() });
     tree.add_child(parent, root);
     let mut panel = Panel { tree, root, state, focused, width: (outer - 16.0).max(24.0) };
-    if camera.is_none() && rig.is_none() {
-        if !editable || world.get::<LocalTransform>(entity).is_none() { return; }
-        if world.get::<CameraStack2D>(entity).is_some() && world.get::<Camera3D>(entity).is_some_and(|camera| camera.projection == CameraProjection::Orthographic) {
-            panel.button("AddRig", "Add Virtual Camera Rig 2D", true);
-        } else { panel.button("AddCamera", "Add Virtual Camera 2D", true); }
-        return;
-    }
-    panel.button("Fold", if rig.is_some() { "Virtual Camera Rig 2D" } else { "Virtual Camera 2D" }, true);
-    if state.virtual_camera.owner == Some(entity) && state.virtual_camera.folded { return; }
     if state.is_playing { panel.label("ReadOnly", if state.is_paused { "Read only · Paused" } else { "Read only · Play" }); }
     if let Some(camera) = camera {
         panel.button("CameraEnabled", if camera.enabled { "Enabled  ✓" } else { "Enabled  □" }, editable);
@@ -361,8 +392,6 @@ fn activate(state: &mut EditorState, app: &mut App, owner: Entity, field: &str, 
     ui.reveal = true;
     match field {
         "Fold" => { ui.folded = !ui.folded; return; }
-        "AddCamera" => virtual_camera = Some(VirtualCamera2D::default()),
-        "AddRig" => rig = Some(VirtualCameraRig2D::default()),
         "CameraEnabled" => { if let Some(camera) = &mut virtual_camera { camera.enabled = !camera.enabled; } }
         "RigEnabled" => { if let Some(rig) = &mut rig { rig.enabled = !rig.enabled; } }
         "Priority" | "Size" | "Duration" => {

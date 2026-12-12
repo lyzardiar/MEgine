@@ -128,8 +128,7 @@ fn skin3d_ui_entity_scrub_enable_clip_and_animator_motion_are_undoable() {
     state.select_entity(Some(entity), &app);
     state.sync_after_scene_edit(&mut app);
     let mut input = EditorInputController::default();
-    let make_tree = |app: &App, state: &EditorState| inspector(app, state, 200.0, 780.0);
-    let tree = make_tree(&app, &state);
+    let tree = reveal(&mut app, &mut state, "Chk_Skin3dEnabled", 200.0, 780.0);
     assert!({ let label = rect(&tree, "Skin3dModel::label"); label.y + label.height <= rect(&tree, "Slot_Skin3dModel").y });
     click(&tree, &mut input, &mut state, &mut app, "Chk_Skin3dEnabled", 0.5);
     assert!(!app.world.get::<SkinnedMesh3D>(entity).unwrap().enabled);

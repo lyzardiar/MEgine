@@ -91,6 +91,7 @@ pub(crate) fn component_entries(app: &App, entity: Option<Entity>, enabled: bool
             entries.push(item_ex("AddComp_SpriteSkin2D", Some(ic::SHAPES), "Sprite Skin 2D", if has_skin { "Already added" } else { "" }, enabled && !has_skin && !state.is_playing, false));
             entries.push(crate::inspector_ik2d::add_menu_item(app, state, enabled));
             entries.push(crate::inspector_camera_follow_2d::actions::entry(state, app, group_target));
+            entries.push(crate::inspector_virtual_camera_2d::entry(state, app, group_target));
             entries.extend(crate::lighting_2d_actions::component_entries(&app.world, entity));
             entries
         }),

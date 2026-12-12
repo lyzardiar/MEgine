@@ -140,7 +140,7 @@ fn sorting_group_unknown_layer_narrow_geometry_and_numeric_input() {
     for (width, layer_min, order_min) in [(320.0, 168.0, 130.0), (260.0, 157.0, 104.0), (220.0, 146.0, 90.0), (200.0, 120.0, 90.0)] {
         let tree = ed.inspector(width);
         let rect = |id| find_rect(&tree, id).unwrap();
-        assert_eq!(rect(FOLD).height, 28.0);
+        assert_eq!(rect(FOLD).height, 23.0);
         assert_eq!(rect("SortingGroupEffectiveSep").height, 1.0);
         assert!(rect(LAYER).width >= layer_min);
         assert!(rect(ui::ORDER_INPUT).width >= order_min);

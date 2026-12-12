@@ -755,7 +755,7 @@ fn flipbook_static_geometry_hits_and_rebind_preserves_a_missing_reference() {
     value.flipbook.frames[2] = ParticleFlipbookFrame2D::default();
     value.flipbook.start_phase = FixedFrame(0);
     let entity = editor.attach_fixture(value.clone());
-    editor.state.particle_inspector.folds[5] = true;
+    editor.state.particle_inspector.folds[FOLDS.iter().position(|&name| name == "Flipbook").unwrap()] = true;
     let mut captured = me_scene::capture_scene_snapshot(&mut editor.app.world, "Prefab fixture");
     let source_record = captured.entities.iter_mut().find(|record| record.particle_system_2d.is_some()).unwrap();
     source_record.particle_system_2d.as_mut().unwrap().flipbook = Default::default();
@@ -834,7 +834,12 @@ fn prewarm_inspector_undo_preserves_disabled_value_and_ignores_input() {
     assert_eq!(editor.history(), (1, 0));
     editor.click("Particle2DLoop");
     assert!(editor.settings().prewarm && !editor.settings().looping);
-    editor.click("Particle2DPrewarm");
+    let tree = editor.tree();
+    let prewarm = find_rect(&tree, "Particle2DPrewarm").unwrap();
+    let point = [prewarm.x + prewarm.width * 0.5, prewarm.y + prewarm.height * 0.5];
+    assert_ne!(hover_name(&tree, point[0], point[1]), "Particle2DPrewarm");
+    editor.pointer(&tree, point, ElementState::Pressed);
+    editor.pointer(&tree, point, ElementState::Released);
     assert_eq!(editor.history(), (2, 0));
     for (label, expected) in [("Toggle Loop", true), ("Toggle Particle Prewarm", false)] {
         assert_eq!(editor.state.undo(&mut editor.app).as_deref(), Some(label));

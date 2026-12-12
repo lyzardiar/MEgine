@@ -87,6 +87,7 @@ pub fn build_unity_mesh_sections(
     );
     if open_mf {
         let sec = section_body(tree, "InspMeshFilterBody");
+        tree.add_child(content, sec);
         let r = prop_row(tree, sec, "MeshRow", "Mesh");
         let f = picker_field(
             tree,
@@ -98,9 +99,7 @@ pub fn build_unity_mesh_sections(
         );
         tree.add_child(r, f);
 
-        let card = build_mesh_telemetry_card(tree, "MeshFilterCard", &meta);
-        tree.add_child(sec, card);
-        tree.add_child(content, sec);
+        mesh_statistics(tree, sec, &meta);
     }
 
     // 2. MESH RENDERER COMPONENT
@@ -119,11 +118,12 @@ pub fn build_unity_mesh_sections(
     );
     if open_mr {
         let sec = section_body(tree, "InspMeshRendererBody");
+        tree.add_child(content, sec);
 
         let mat_hdr = kit::text(tree, "MrMatHdr", "Materials", 11.0, pk::MUTED, FontKind::SansSemibold, None);
         tree.add_child(sec, mat_hdr);
         let ent_name = app.world.get::<SceneName>(e).map(|n| n.0.as_str()).unwrap_or("Default");
-        let mr_row = prop_row(tree, sec, "MrMatElem0", "Element 0");
+        let mr_row = crate::insp_widgets::property_rows(tree, sec, "MrMatElem0", "Element 0", 180.0, 4.0).1;
         let mf = kit::text_grow(tree, "MrMatElem0::v", &format!("{ent_name}Mat (Instance)"), 11.5, pk::HI, FontKind::Sans);
         let save_btn = kit::text_btn(tree, state, "SaveMatAssetBtn", Some(ic::SAVE), "Save .mat", false, 22.0, true, false, pk::PINK);
         tree.add_child(mr_row, mf);
@@ -131,7 +131,7 @@ pub fn build_unity_mesh_sections(
 
         let lt_hdr = kit::text(tree, "MrLightHdr", "Lighting & Shadows", 11.0, pk::MUTED, FontKind::SansSemibold, None);
         tree.add_child(sec, lt_hdr);
-        let cs_row = prop_row(tree, sec, "CastShadowsRow", "Cast Shadows");
+        let cs_row = crate::insp_widgets::property_rows(tree, sec, "CastShadowsRow", "Cast Shadows", 88.0, 4.0).1;
         let cs_pick = picker_field(
             tree,
             state,
@@ -150,10 +150,8 @@ pub fn build_unity_mesh_sections(
                 "World AABB: C({:.2},{:.2},{:.2}) Sz({:.2},{:.2},{:.2})",
                 wc.x, wc.y, wc.z, ws.x, ws.y, ws.z
             );
-            let wb = kit::text(tree, "MrWorldBounds", &wb_txt, 10.0, pk::MUTED, FontKind::Mono, None);
-            tree.add_child(sec, wb);
+            crate::insp_widgets::property_message(tree, sec, "MrWorldBounds", &wb_txt, pk::MUTED);
         }
-        tree.add_child(content, sec);
     }
 
     let width = crate::insp_widgets::inspector_available_width(tree, content);
@@ -178,6 +176,7 @@ pub fn build_unity_mesh_sections(
     );
     if open_mat {
         let sec = section_body(tree, "InspMaterialBody");
+        tree.add_child(content, sec);
         let sr = prop_row(tree, sec, "ShaderRow", "Shader");
         let sf = picker_field(tree, state, "CycleShaderBtn", None, shader_lbl, state.open_menu == OpenMenu::ShaderPick);
         tree.add_child(sr, sf);
@@ -222,62 +221,21 @@ pub fn build_unity_mesh_sections(
 
         uv_pair_row(tree, state, sec, "UvTile", "UV Tiling", mr.uv_tiling);
         uv_pair_row(tree, state, sec, "UvOff", "UV Offset", mr.uv_offset);
-        tree.add_child(content, sec);
     }
 }
 
-pub fn build_mesh_telemetry_card(tree: &mut UiTree, id: &str, meta: &MeshMetadata) -> UiNodeId {
-    let card = tree.spawn(
-        id,
-        WidgetKind::Panel,
-        UiStyle {
-            direction: FlexDir::Column,
-            gap: 3.0,
-            pad: Some([10.0, 7.0, 10.0, 7.0]),
-            corner_radius: 5.0,
-            border_width: 1.0,
-            border_color: pk::LINE,
-            fill_color: pk::TITLE,
-            flex_shrink: 0.0,
-            ..Default::default()
-        },
-    );
+fn mesh_statistics(tree: &mut UiTree, parent: UiNodeId, meta: &MeshMetadata) {
     let c = meta.local_center();
     let s = meta.local_size();
-    let kb = meta.vram_bytes as f32 / 1024.0;
-    let lines = [
-        (
-            format!(
-                "Verts: {}  ·  Tris: {}  ·  Submeshes: {}",
-                meta.vertex_count, meta.triangle_count, meta.submesh_count
-            ),
-            pk::INFO,
-        ),
-        (
-            format!("Streams: Pos · Norm · UV0 · Tan ({} B/vtx)", meta.vertex_stride),
-            pk::TEXT,
-        ),
-        (
-            format!(
-                "Local AABB: C({:.2},{:.2},{:.2}) Sz({:.2},{:.2},{:.2})",
-                c[0], c[1], c[2], s[0], s[1], s[2]
-            ),
-            pk::TEXT,
-        ),
-        (
-            format!("VRAM: {kb:.1} KB  ·  Slot #{}  ·  R/W: Enabled", meta.mesh_id),
-            pk::OK,
-        ),
+    let stats = [
+        format!("{} vertices, {} triangles, {} submeshes", meta.vertex_count, meta.triangle_count, meta.submesh_count),
+        format!("Pos · Norm · UV0 · Tan ({} B/vtx)", meta.vertex_stride),
+        format!("Center ({:.2}, {:.2}, {:.2})   Size ({:.2}, {:.2}, {:.2})", c[0], c[1], c[2], s[0], s[1], s[2]),
+        format!("VRAM {:.1} KB · Slot #{} · R/W enabled", meta.vram_bytes as f32 / 1024.0, meta.mesh_id),
     ];
-    for (idx, (txt, col)) in lines.iter().enumerate() {
-        let l = tree.spawn(
-            format!("{id}::l{idx}"),
-            WidgetKind::Label { text: txt.clone(), font_size: 10.0 },
-            UiStyle { height: Some(15.0), text_color: *col, font: FontKind::Mono, text_align: TextAlign::Left, ellipsis: true, flex_shrink: 0.0, ..Default::default() },
-        );
-        tree.add_child(card, l);
+    for (index, line) in stats.iter().enumerate() {
+        crate::insp_widgets::property_message(tree, parent, &format!("MeshFilterCard::l{index}"), line, if index == 0 { pk::TEXT } else { pk::MUTED });
     }
-    card
 }
 
 /// Interactive Dual-Mode 3D `PREVIEW` drawer (`Mesh | Material`) at the bottom of the Inspector.
@@ -446,7 +404,7 @@ fn texture_layer_label(state: &EditorState, layer: u32, is_normal: bool) -> Stri
 }
 
 fn uv_pair_row(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, prefix: &str, label: &str, v: [f32; 2]) {
-    let r = prop_row(tree, parent, &format!("{prefix}_Row"), label);
+    let r = crate::insp_widgets::property_rows(tree, parent, &format!("{prefix}_Row"), label, 114.0, 4.0).1;
     for (ax, color, val) in [("X", pk::AXIS_X, v[0]), ("Y", pk::AXIS_Y, v[1])] {
         let field_key = format!("{prefix}_{ax}");
         let id = format!("Scrub_{field_key}");

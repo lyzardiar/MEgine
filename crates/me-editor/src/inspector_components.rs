@@ -35,11 +35,12 @@ pub fn build_extended_components(tree: &mut UiTree, app: &App, state: &EditorSta
         );
         if open {
             let sec = section_body(tree, "InspTlBody");
+            tree.add_child(content, sec);
             slider_row(tree, sec, "Slider_TlTime", "Playhead (s)", tl.time, 0.0, tl.duration.max(0.5));
             slider_row(tree, sec, "Slider_TlDur", "Duration (s)", tl.duration, 0.5, 30.0);
             checkbox_row(tree, sec, "TlPlayToggle", "Playing", tl.playing);
             checkbox_row(tree, sec, "TlLoopToggle", "Looping", tl.looping);
-            let kr = prop_row(tree, sec, "TlKeysRow", "Keyframes");
+            let kr = crate::insp_widgets::property_rows(tree, sec, "TlKeysRow", "Keyframes", 140.0, 4.0).1;
             let kl = kit::text_grow(
                 tree,
                 "TlKeys::lbl",
@@ -51,7 +52,6 @@ pub fn build_extended_components(tree: &mut UiTree, app: &App, state: &EditorSta
             let open_tl = kit::text_btn(tree, state, "Win_Timeline", None, "Open", false, 22.0, true, false, pk::PINK);
             tree.add_child(kr, kl);
             tree.add_child(kr, open_tl);
-            tree.add_child(content, sec);
         }
     }
 
@@ -69,7 +69,8 @@ pub fn build_extended_components(tree: &mut UiTree, app: &App, state: &EditorSta
         );
         if open {
             let sec = section_body(tree, "InspAnimBody");
-            let cr = prop_row(tree, sec, "AnimCtrlRow", "Controller");
+            tree.add_child(content, sec);
+            let cr = crate::insp_widgets::property_rows(tree, sec, "AnimCtrlRow", "Controller", 180.0, 4.0).1;
             let cl = kit::text_grow(tree, "AnimCtrlRow::v", &format!("{}.controller", ctrl.controller_name), 11.5, pk::HI, FontKind::Sans);
             let open_an = kit::text_btn(tree, state, "Win_Animator", None, "Open Graph", false, 22.0, true, false, pk::PINK);
             tree.add_child(cr, cl);
@@ -84,7 +85,6 @@ pub fn build_extended_components(tree: &mut UiTree, app: &App, state: &EditorSta
                 FontKind::Mono,
             );
             tree.add_child(sr, sl);
-            tree.add_child(content, sec);
         }
     }
 }

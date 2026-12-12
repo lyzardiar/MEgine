@@ -196,7 +196,7 @@ pub(crate) fn key(state: &mut EditorState, app: &mut App, input: EditorKeyInput<
         }
     }
     if input.pressed && code == Some(KeyCode::Tab) && !ctrl && !alt && state.focused_input == FocusedInput::None
-        && (importer::active(state) || matches!(state.focus_panel, FocusPanel::Inspector))
+        && (importer::active(state) || state.focus_panel == FocusPanel::Inspector && (state.audio.keyboard.is_some() || state.audio.number.is_some() || is_popup(state.open_menu)))
     {
         let order = state.audio.focus_order.borrow();
         if !order.is_empty() {
@@ -372,7 +372,7 @@ pub(crate) fn mouse_press(tree: &UiTree, point: [f32; 2], state: &mut EditorStat
     if is_popup(state.open_menu) && !id.starts_with("Audio") && !id.starts_with("Slider_Audio") { close_popup(state); }
     if id.starts_with("AudioEdit_") { return focus_number(&id, state, app); }
     if begin_drag(&id, rect, point[0], state, app) { return true; }
-    if !id.starts_with("Audio") && !id.starts_with("Fold_Audio") { state.audio.keyboard = None; }
+    state.audio.keyboard = state.audio.focus_order.borrow().iter().find(|stop| stop.as_str() == id).cloned();
     false
 }
 

@@ -441,6 +441,7 @@ pub fn handle_unity_command(
             let fold = crate::inspector_lod_group::HEADER;
             if !state.canvas_fields_folded.remove(fold) { state.canvas_fields_folded.insert(fold); }
         }
+        crate::inspector_virtual_camera_2d::ADD => crate::inspector_virtual_camera_2d::add(state, app),
         "AddComp_Camera" => state.add_component_selected(app, "camera"),
         "AddComp_DirLight" => state.add_component_selected(app, "dir_light"),
         "AddComp_Light" => state.add_component_selected(app, "point_light"),

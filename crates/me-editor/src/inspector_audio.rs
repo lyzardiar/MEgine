@@ -44,9 +44,10 @@ fn build_source(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNod
     let has_clip = source.clip != Clip::None;
     let clip_row = kit::row(tree, "AudioClipRow", 24.0, 4.0, [0.0; 2]);
     if narrow { ui::text(tree, clip_row, "AudioClipLabel", "Audio Clip", pk::TEXT, false); }
-    let picker_width = if narrow { w } else { w - 112.0 };
+    let caption_width = crate::inspector_style::label_width(width) + 10.0;
+    let picker_width = if narrow { w } else { w - caption_width - 60.0 };
     if !narrow {
-        let label = kit::text(tree, "AudioClipLabel", "Audio Clip", 11.0, pk::TEXT, FontKind::Sans, Some(52.0));
+        let label = kit::text(tree, "AudioClipLabel", "Audio Clip", 11.0, pk::TEXT, FontKind::Sans, Some(caption_width));
         tree.add_child(clip_row, label);
         clip_picker(tree, state, clip_row, &clip, picker_width);
     }
@@ -60,18 +61,9 @@ fn build_source(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNod
     }
 
     crate::inspector_audio_routing::build(tree, app, state, body, entity, w);
-    ui::toggle(tree, state, body, "AudioPlayOnAwakeToggle", "Play On Awake", w, source.awake, true);
-    let loop_row = if narrow { body } else {
-        let row = kit::row(tree, "AudioLoopRow", 24.0, 4.0, [0.0; 2]);
-        tree.add_child(body, row);
-        row
-    };
-    let loop_width = if narrow { w } else { kit::text_btn_width("Loop", true, false) };
-    ui::toggle(tree, state, loop_row, "AudioLoopToggle", "Loop", loop_width, source.looping, true);
-    if source.looping {
-        let region_width = if narrow { w } else { (w - loop_width - 4.0).min(158.0) };
-        ui::toggle(tree, state, loop_row, "AudioLoopRegionCustomToggle", "Custom Loop Region", region_width, source.region.is_some(), true);
-    }
+    toggle(tree, state, body, "AudioPlayOnAwakeToggle", "Play On Awake", source.awake);
+    toggle(tree, state, body, "AudioLoopToggle", "Loop", source.looping);
+    if source.looping { toggle(tree, state, body, "AudioLoopRegionCustomToggle", "Custom Loop Region", source.region.is_some()); }
     if let (true, Some([start, end])) = (source.looping, source.region) {
         let invalid = start >= end || clip.frames > 0 && start >= end.min(clip.frames);
         number_pair(tree, state, body, [("AudioEdit_LoopStart", "Loop Start (f)", start.to_string()), ("AudioEdit_LoopEnd", "Loop End (f)", end.to_string())], w, invalid);
@@ -82,9 +74,26 @@ fn build_source(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNod
     scalar(tree, state, body, ("Slider_AudioPriority", "AudioEdit_Priority"), &format!("Priority · {tier}"), source.priority.to_string(), f32::from(source.priority) / 255.0, w);
     scalar(tree, state, body, ("Slider_AudioVol", "AudioEdit_Volume"), &format!("Volume · {gain}"), format!("{:.2}", source.volume), source.volume * 0.5, w);
     scalar(tree, state, body, ("Slider_AudioPitch", "AudioEdit_Pitch"), "Pitch", format!("{:.2}", source.pitch), (source.pitch - 0.25) / 2.75, w);
-    ui::toggle(tree, state, body, "AudioSpatialToggle", "3D Spatial", w, source.spatial, true);
+    toggle(tree, state, body, "AudioSpatialToggle", "3D Spatial", source.spatial);
     spatial::build_source(tree, app, state, body, entity, source, w);
     build_transport(tree, app, state, body, entity, &clip, w, narrow);
+}
+
+fn toggle(tree: &mut UiTree, state: &EditorState, body: UiNodeId, id: &str, label: &str, checked: bool) {
+    let row = kit::row(tree, format!("{id}Row"), 24.0, 4.0, [0.0; 2]);
+    let w = crate::insp_widgets::inspector_available_width(tree, body);
+    let width = (crate::inspector_style::label_width(w) + 10.0).max(kit::measure(label, 11.0, FontKind::Sans) + 2.0);
+    let caption = kit::text(tree, format!("{id}::label"), label, 11.0, pk::TEXT, FontKind::Sans, Some(width));
+    let check = crate::insp_widgets::checkbox_box(tree, id, checked);
+    if state.audio.keyboard.as_deref() == Some(id) {
+        let style = &mut tree.get_mut(check).unwrap().style;
+        style.border_width = 1.0;
+        style.border_color = pk::PINK;
+    }
+    state.audio.focus_order.borrow_mut().push(id.into());
+    tree.add_child(row, caption);
+    tree.add_child(row, check);
+    tree.add_child(body, row);
 }
 
 fn clip_picker(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, clip: &actions::ClipView, w: f32) {
@@ -183,10 +192,10 @@ fn number_pair(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, fields:
 fn scalar(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, (slider, edit): (&str, &str), label: &str, value: String, fraction: f32, w: f32) {
     let row = kit::row(tree, format!("{slider}Row"), 24.0, 6.0, [0.0; 2]);
     ui::text(tree, row, &format!("{slider}Label"), label, pk::TEXT, false);
-    if w >= 360.0 { ui::seek(tree, state, row, slider, w * 0.48, fraction, None, true); }
+    if w >= 270.0 { ui::seek(tree, state, row, slider, w - crate::inspector_style::label_width(w + 16.0) - 88.0, fraction, None, true); }
     numeric(tree, state, row, edit, &value, false);
     tree.add_child(parent, row);
-    if w < 360.0 { ui::seek(tree, state, parent, slider, w, fraction, None, true); }
+    if w < 270.0 { ui::seek(tree, state, parent, slider, w, fraction, None, true); }
 }
 
 fn numeric(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, id: &str, value: &str, warning: bool) {

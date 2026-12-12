@@ -19,7 +19,6 @@ use me_ui::{Align, FlexDir, FontKind, TextAlign, UiNodeId, UiRect, UiStyle, UiTr
 pub(crate) mod inline_sprites;
 pub(crate) mod text_overflow;
 pub(crate) mod adaptive;
-pub(crate) mod canvas_style;
 #[path = "inspector_sprite_shape_2d.rs"] pub(crate) mod inspector_sprite_shape_2d;
 
 #[path = "inspector_ui_mask.rs"]
@@ -33,7 +32,6 @@ pub(crate) const FOLDS: [&str; 16] = ["Fold_Rect", "Fold_Sprite", "Fold_Canvas",
 
 pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNodeId, entity: Entity) {
     let world = &app.world;
-    let start = tree.get(parent).unwrap().children.len();
     if crate::timeline_2d_actions::driven(state, world, entity, &crate::timeline_2d_actions::PROPERTIES) {
         label(tree, parent, "Anim2dDrivenPreview", "● Driven by Timeline Preview", crate::inspector_anim2d::CYAN);
     }
@@ -177,7 +175,7 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
         }
         let name = crate::inspector_2d_actions::binding_name(&button.on_click);
         if world.get::<me_scene::UiInputField>(entity).is_none() { crate::canvas_nav_ui::implicit(tree, state, body, world, entity); }
-        let body = canvas_style::event(tree, body, "UiBtnActionPickBtn", "On Click ()");
+        let body = crate::inspector_style::event(tree, body, "UiBtnActionPickBtn", "On Click ()");
         let event = picker_field(tree, state, "UiBtnActionPickBtn", None, name, state.open_menu == OpenMenu::CanvasPicker && state.canvas_picker.as_deref() == Some("UiBtnActionPickBtn"));
         let mut style = tree.get(event).unwrap().style;
         style.width = None;
@@ -206,9 +204,6 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
     }
     crate::inspector_font_ui::build_sources(tree, app, state, parent, entity);
     crate::canvas_nav_ui::navigation(tree, state, app, parent, entity);
-    if world.get::<RectTransform>(entity).is_some() || canvas_ancestor(world, entity).is_some() {
-        canvas_style::sections(tree, parent, start);
-    }
 }
 
 fn build_authored_rect(tree: &mut UiTree, state: &EditorState, body: UiNodeId, rect: &RectTransform) {

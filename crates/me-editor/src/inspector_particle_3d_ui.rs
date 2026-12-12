@@ -97,8 +97,10 @@ struct Form<'a> {
 }
 
 impl Form<'_> {
+    fn label_width(&self) -> f32 { if self.panel_width >= 300.0 { crate::inspector_style::label_width(self.panel_width) } else { 80.0 } }
+
     fn row(&mut self, id: &str, label: &str, force_stack: bool) -> UiNodeId {
-        let label_width = if self.panel_width >= 300.0 { 86.0 } else { 80.0 };
+        let label_width = self.label_width();
         let stacked = force_stack || kit::measure(label, 12.0, FontKind::Sans) + 2.0 > label_width;
         let row = kit::row(self.tree, format!("{id}::row"), 24.0, 4.0, [0.0; 2]);
         if !label.is_empty() {
@@ -149,7 +151,7 @@ impl Form<'_> {
     }
 
     fn vector<T: ToString, const N: usize>(&mut self, field: &str, label: &str, markers: [&str; N], values: [T; N], unit: &str) {
-        let split = self.panel_width < 260.0 || 86.0 + N as f32 * 56.0 > self.width;
+        let split = self.panel_width < 260.0 || self.label_width() + N as f32 * 54.0 > self.width;
         let shared = (!split).then(|| self.row(field, label, false));
         for (axis, (value, marker)) in values.into_iter().zip(markers).enumerate() {
             let field = format!("{field}[{axis}]");
@@ -158,25 +160,17 @@ impl Form<'_> {
         }
     }
 
-    fn toggle(&mut self, row: UiNodeId, id: &str, label: &str, checked: bool) {
-        let toggle = kit::text_btn(self.tree, self.state, id, Some(if checked { ic::CHECK } else { ic::SQUARE }),
-            label, false, 24.0, false, false, if self.editable { pk::HI } else { pk::MUTED });
-        if !self.editable { self.tree.get_mut(toggle).unwrap().kind = WidgetKind::Panel; }
-        self.tree.add_child(row, toggle);
-    }
-
     fn main(&mut self, value: &ParticleSystem3D) {
-        let enabled = self.row("Particle3DMainEnabled", "", false);
-        self.toggle(enabled, "Particle3DEnabled", "Enabled", value.enabled);
-        let awake = if self.panel_width >= 300.0 { enabled } else { self.row("Particle3DMainAwake", "", false) };
-        self.toggle(awake, "Particle3DAwake", "Play on Awake", value.play_on_awake);
-        let looping = self.row("Particle3DMainLoop", "", false);
-        self.toggle(looping, "Particle3DLoop", "Loop", value.looping);
-        if self.panel_width >= 300.0 {
-            let label = kit::text(self.tree, "Particle3DDuration::label", "Duration", 12.0, pk::TEXT, FontKind::Sans, None);
-            self.tree.add_child(looping, label);
-            self.input(looping, "duration", "", &value.duration.to_string(), " s", self.editable);
-        } else { self.number("duration", "Duration", value.duration, " s"); }
+        for (row_id, id, title, checked) in [
+            ("Particle3DMainEnabled", "Particle3DEnabled", "Enabled", value.enabled),
+            ("Particle3DMainAwake", "Particle3DAwake", "Play on Awake", value.play_on_awake),
+            ("Particle3DMainLoop", "Particle3DLoop", "Loop", value.looping),
+        ] {
+            let row = self.row(row_id, title, false);
+            let toggle = crate::insp_widgets::checkbox_control(self.tree, id, checked, self.editable);
+            self.tree.add_child(row, toggle);
+        }
+        self.number("duration", "Duration", value.duration, " s");
         self.number("seed", "Seed", value.seed, "");
         self.vector("direction", "Direction", ["X", "Y", "Z"], value.direction, "");
         self.vector("start_speed", "Speed", ["Min", "Max"], value.start_speed, " u/s");

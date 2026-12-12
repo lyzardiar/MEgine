@@ -101,7 +101,7 @@ fn label_fits(tree: &UiTree, id: &str) {
 
 #[test]
 fn inspector_shared_controls_transform() {
-    for width in [368.0, 200.0] {
+    for width in [440.0, 368.0, 320.0, 200.0] {
         let mut p = Probe::new(width, "HeroSphere", None);
         let tree = p.tree();
         let body = rect(&tree, "InspectorBody");
@@ -127,7 +127,7 @@ fn inspector_shared_controls_transform() {
         }
         for pair in rows.windows(2) {
             for axis in 0..3 { near(pair[0][axis].x, pair[1][axis].x); }
-            near(pair[1][0].y - bottom(pair[0][0]), if width == 200.0 { 25.0 } else { 5.0 });
+            near(pair[1][0].y - bottom(pair[0][0]), if width == 200.0 { 22.0 } else { 2.0 });
         }
         let before = *p.app.world.get::<LocalTransform>(p.entity).unwrap();
         let history = p.history();
@@ -192,7 +192,7 @@ fn inspector_shared_controls_sprite() {
         if width == 368.0 {
             near(sprite.x, rect(&tree, "OpenColor_Sprite").x);
             near(order.x, rect(&tree, "SortingLayerPickBtn").x);
-            near(order.y - rect(&tree, "SortingLayerPickBtn").y, 29.0);
+            near(order.y - rect(&tree, "SortingLayerPickBtn").y, 26.0);
         } else {
             assert!(order.y >= bottom(rect(&tree, "OrderInLayerRow::lbl")));
         }
@@ -305,7 +305,7 @@ fn inspector_shared_controls_particles() {
         let tree = p.tree();
         let time = rect(&tree, TIME);
         let count = rect(&tree, COUNT);
-        if width == 200.0 { near(count.y - bottom(time), 5.0); near(count.x, time.x); }
+        if width == 200.0 { near(count.y - bottom(time), 2.0); near(count.x, time.x); }
         else { near(count.y, time.y); }
         label_fits(&tree, "Particle2D::note-bursts[0].time_seconds-issue::text-0");
         p.tap(KeyCode::Escape);
@@ -326,4 +326,19 @@ fn inspector_shared_controls_particles() {
         p.tap(KeyCode::Space);
         assert!(crate::workspace::find_rect(&p.tree(), TIME).is_some());
     }
+}
+
+#[test]
+fn inspector_virtual_camera_add_search_and_undo() {
+    let mut p = Probe::new(320.0, "HeroSphere", None);
+    assert!(crate::workspace::find_rect(&p.tree(), "VirtualCamera2D_Section").is_none());
+    p.click("OpenAddCompBtn");
+    assert!(crate::component_search::text(&mut p.state, "virtual camera"));
+    assert_eq!(crate::component_search::focused(&p.state, &p.app).as_deref(), Some(crate::inspector_virtual_camera_2d::ADD));
+    p.tap(KeyCode::Enter);
+    assert!(p.app.world.get::<me_render::VirtualCamera2D>(p.entity).is_some());
+    p.click("Virtual2D_Fold");
+    assert!(crate::workspace::find_rect(&p.tree(), "VirtualCamera2D_Section").is_none());
+    p.state.undo(&mut p.app).unwrap();
+    assert!(p.app.world.get::<me_render::VirtualCamera2D>(p.entity).is_none());
 }

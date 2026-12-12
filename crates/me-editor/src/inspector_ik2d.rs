@@ -175,6 +175,7 @@ pub(crate) fn component(tree: &mut UiTree, app: &App, state: &EditorState, paren
     let body = ui.column(parent, "SpriteIk2D", UiStyle { width: Some(outer), pad: Some([8.0, 0.0, 8.0, 0.0]), ..Default::default() });
     let edit = !state.is_playing;
     let header = ui.row(body, "SpriteIk2D::header", width);
+    ui.tree.get_mut(header).unwrap().style.fill_color = crate::inspector_style::HEADER;
     let folded = state.canvas_fields_folded.contains("Fold_SpriteIk2D");
     let title = match (folded, ik.enabled) {
         (false, true) => "▾ Sprite IK 2D", (true, true) => "▸ Sprite IK 2D",

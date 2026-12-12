@@ -66,12 +66,12 @@ impl Form<'_> {
 
     pub(crate) fn event_form(&mut self, id: &str, title: &str) -> Form<'_> {
         let width = self.inner_width();
-        let body = crate::inspector_2d::canvas_style::event(self.tree, self.body, id, title);
+        let body = crate::inspector_style::event(self.tree, self.body, id, title);
         Form { tree: self.tree, app: self.app, state: self.state, e: self.e, body, width }
     }
 
     pub(crate) fn row(&mut self, id: &str, title: &str, height: f32, stacked: bool) -> UiNodeId {
-        let label_width = crate::inspector_2d::canvas_style::label_width(self.width);
+        let label_width = crate::inspector_style::label_width(self.width);
         let simple = id.starts_with("Chk_") || id.starts_with("OpenColor_") || id.starts_with("Input_") && !id.starts_with("Input_DropdownOpt");
         let fits = title.is_empty() || kit::measure(title, 11.0, FontKind::Sans) + 2.0 <= label_width;
         let stacked = !fits || stacked && (!simple || self.inner_width() - label_width < 78.0);

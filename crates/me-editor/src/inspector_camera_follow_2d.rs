@@ -67,6 +67,7 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
     let top = ui.tree.spawn("Fold_CameraFollow2D::top", WidgetKind::Panel, UiStyle { height: Some(1.0), corner_radius: 0.0, flex_shrink: 0.0, fill_color: pk::INPUT_BORDER, ..Default::default() });
     ui.tree.add_child(parent, top);
     let header = ui.row(parent, "CameraFollowHeader", 28.0, [8.0; 2]);
+    ui.tree.get_mut(header).unwrap().style.fill_color = crate::inspector_style::HEADER;
     let open = !state.camera_follow.folded.contains(FOLD);
     let fold = ui.button(header, FOLD, "Camera Follow 2D", Some(if open { ic::CHEVRON_DOWN } else { ic::CHEVRON_RIGHT }), 0.0, 28.0, true, pk::HI, false);
     let header_style = ui.tree.get(fold).unwrap().style;

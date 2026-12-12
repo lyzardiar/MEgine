@@ -16,6 +16,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use winit::event::{ElementState, MouseButton};
 
+#[cfg(test)]
+mod component_inspectors;
 mod animated_tiles;
 mod physics_one_way;
 mod atlas;

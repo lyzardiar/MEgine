@@ -36,7 +36,7 @@ pub(crate) fn renderer_mode(tree: &mut UiTree, app: &App, state: &EditorState, b
     if !sprite.light_mode.is_lit() { return; }
     let (scale, issue) = sprite.effective_normal_scale();
     let row = property(tree, body, "SpriteNormalScale", "Normal Scale");
-    slider(tree, row, "Slider_SpriteNormalScale", scale / 2.0, pk::IC_CANVAS, true);
+    slider(tree, row, "Slider_SpriteNormalScale", scale / 2.0, crate::theme_ext::hex(0x828282), true);
     fixed_input(tree, state, row, "SpriteNormalScale", sprite.normal_scale);
     if let Some(issue) = issue {
         note(tree, body, "SpriteNormalScaleHint", &format!("{issue}. Effective scale: {scale:.2}. Enter 0.00 to 2.00 to repair."), pk::WARN);
@@ -78,7 +78,7 @@ fn build_light(tree: &mut UiTree, app: &App, state: &EditorState, body: UiNodeId
     tree.add_child(row, swatch);
     input(tree, state, row, "Light2dColorHex", &actions::hex(light.color));
     let row = property(tree, body, "Light2dIntensity", "Intensity");
-    slider(tree, row, "Slider_Light2dIntensity", light.intensity / 8.0, pk::IC_LIGHT, true);
+    slider(tree, row, "Slider_Light2dIntensity", light.intensity / 8.0, crate::theme_ext::hex(0x828282), true);
     input(tree, state, row, "Light2dIntensity", &fmt_num(light.intensity));
     if light.intensity == 0.0 && actions::active(app, entity, light) {
         let card = card(tree, body, "Light2dBlackBase", pk::IC_CANVAS);
@@ -95,7 +95,7 @@ fn build_light(tree: &mut UiTree, app: &App, state: &EditorState, body: UiNodeId
             }
         }
         let row = property(tree, body, "Light2dHeight", "Height (Z)");
-        slider(tree, row, "Slider_Light2dHeight", (light.height - 0.05) / 9.95, pk::IC_LIGHT, true);
+        slider(tree, row, "Slider_Light2dHeight", (light.height - 0.05) / 9.95, crate::theme_ext::hex(0x828282), true);
         fixed_input(tree, state, row, "Light2dHeight", light.height);
         note(tree, body, "Light2dHeightHint", "Height sets the incidence angle. Radial falloff uses XY distance.", pk::MUTED);
         if let Some(scale) = actions::transform(&app.world, entity).map(actions::xy_scale) {
@@ -105,13 +105,13 @@ fn build_light(tree: &mut UiTree, app: &App, state: &EditorState, body: UiNodeId
             }
         }
         let row = property(tree, body, "Light2dFalloff", "Falloff Exponent");
-        slider(tree, row, "Slider_Light2dFalloff", (light.falloff_exponent - 0.1) / 15.9, pk::IC_CANVAS, true);
+        slider(tree, row, "Slider_Light2dFalloff", (light.falloff_exponent - 0.1) / 15.9, crate::theme_ext::hex(0x828282), true);
         input(tree, state, row, "Light2dFalloff", &fmt_num(light.falloff_exponent));
         curve(tree, body, light);
         note(tree, body, "Light2dHardShadows", "2D Hard Shadows", pk::IC_CANVAS);
         checkbox_row(tree, body, "Chk_Light2dShadowsEnabled", "Cast Shadows", light.shadows_enabled);
         let row = property(tree, body, "Light2dShadowStrength", "Shadow Strength");
-        slider(tree, row, "Slider_Light2dShadowStrength", light.shadow_strength, pk::PINK, light.shadows_enabled);
+        slider(tree, row, "Slider_Light2dShadowStrength", light.shadow_strength, crate::theme_ext::hex(0x828282), light.shadows_enabled);
         if light.shadows_enabled { input(tree, state, row, "Light2dShadowStrength", &fmt_num(light.shadow_strength)); }
         else { note(tree, row, "Light2dShadowStrengthLocked", &fmt_num(light.shadow_strength), pk::DIM); }
     }
@@ -302,13 +302,16 @@ fn dropdown(tree: &mut UiTree, state: &EditorState, row: UiNodeId, id: &str, val
 
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn button(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, id: &str, label: &str, active: bool, color: [f32; 4], enabled: bool) {
+    let segment = id.starts_with("Seg_");
+    let color = if segment { pk::TEXT } else { color };
     let button = kit::text_btn(tree, state, id, None, label, false, FIELD_H, false, active, if enabled { color } else { pk::DIM });
     let style = tree.get(button).unwrap().style;
     let column = tree.get(parent).is_some_and(|node| node.style.direction == me_ui::FlexDir::Column);
     let highlight = if color == pk::IC_LIGHT { [0.231, 0.188, 0.086, 1.0] } else if color == pk::IC_CANVAS { [0.110, 0.192, 0.290, 1.0] } else { [0.290, 0.110, 0.169, 1.0] };
     tree.set_style(button, UiStyle { width: if column { None } else { style.width }, flex_grow: if column { 0.0 } else { 1.0 }, flex_shrink: 1.0,
-        fill_color: if active { highlight } else { style.fill_color }, border_color: if active { color } else { style.border_color },
-        border_width: if active { 1.0 } else { style.border_width }, ..style });
+        fill_color: if segment { crate::theme_ext::hex(if active { 0x535353 } else { 0x303030 }) } else if active { highlight } else { style.fill_color },
+        border_color: if segment { crate::inspector_style::EDGE } else if active { color } else { style.border_color },
+        border_width: if segment || active { 1.0 } else { style.border_width }, corner_radius: 2.0, ..style });
     if column && inspector_available_width(tree, parent) < 230.0 && label.len() > 21 {
         let child = tree.get(button).unwrap().children[0];
         if let Some(node) = tree.get_mut(child) && let WidgetKind::Label { font_size, .. } = &mut node.kind { *font_size = 10.5; }
@@ -367,9 +370,9 @@ pub(crate) fn card(tree: &mut UiTree, parent: UiNodeId, id: &str, color: [f32; 4
 pub(crate) fn slider(tree: &mut UiTree, row: UiNodeId, id: &str, fraction: f32, color: [f32; 4], enabled: bool) {
     let hit = tree.spawn(id, WidgetKind::Panel, UiStyle { flex_grow: 2.0, width: Some(0.0), height: Some(FIELD_H), justify: Some(Align::Center), corner_radius: 0.0, ..Default::default() });
     let t = if fraction.is_finite() { fraction.clamp(0.0, 1.0) } else { 0.0 };
-    let track = tree.spawn(format!("{id}::track"), WidgetKind::Panel, UiStyle { direction: me_ui::FlexDir::Row, height: Some(4.0), align_items: Some(Align::Center), corner_radius: 0.0, fill_color: pk::INPUT, ..Default::default() });
-    let fill = tree.spawn(format!("{id}::fill"), WidgetKind::Panel, UiStyle { width: Some(0.0), flex_grow: t, height: Some(4.0), corner_radius: 0.0, fill_color: if enabled { color } else { pk::DIM }, ..Default::default() });
-    let thumb = tree.spawn(format!("{id}::thumb"), WidgetKind::Panel, UiStyle { width: Some(6.0), height: Some(6.0), corner_radius: 0.0, flex_shrink: 0.0, fill_color: if enabled { pk::HI } else { pk::DIM }, ..Default::default() });
+    let track = tree.spawn(format!("{id}::track"), WidgetKind::Panel, UiStyle { direction: me_ui::FlexDir::Row, height: Some(3.0), align_items: Some(Align::Center), corner_radius: 0.0, fill_color: pk::INPUT, ..Default::default() });
+    let fill = tree.spawn(format!("{id}::fill"), WidgetKind::Panel, UiStyle { width: Some(0.0), flex_grow: t, height: Some(3.0), corner_radius: 0.0, fill_color: if enabled { color } else { pk::DIM }, ..Default::default() });
+    let thumb = tree.spawn(format!("{id}::thumb"), WidgetKind::Panel, UiStyle { width: Some(12.0), height: Some(12.0), corner_radius: 6.0, hit_test_transparent: true, flex_shrink: 0.0, fill_color: if enabled { pk::HI } else { pk::DIM }, ..Default::default() });
     let space = kit::spacer(tree, format!("{id}::space"));
     tree.set_style(space, UiStyle { width: Some(0.0), flex_grow: 1.0 - t, ..tree.get(space).unwrap().style });
     tree.add_child(track, fill);

@@ -103,6 +103,16 @@ fn build_inspector(app: &App, state: &EditorState, height: f32) -> UiTree {
     tree
 }
 
+fn mixer_tree(app: &App, state: &EditorState) -> UiTree {
+    let mut tree = UiTree::new();
+    let root = tree.spawn("Mixer", me_ui::WidgetKind::Panel, me_ui::UiStyle { width: Some(200.0), ..Default::default() });
+    ui::build_mixer(&mut tree, app, state, root, 200.0);
+    tree.set_root(root);
+    tree.compute_layout(200.0, 660.0);
+    input::remember_geometry(state, &tree);
+    tree
+}
+
 fn apply(id: &str, state: &mut EditorState, app: &mut App) { assert!(handle_unity_command(id, state, app, None), "{id}"); }
 
 fn center(tree: &UiTree, id: &str) -> [f32; 2] {
@@ -126,16 +136,21 @@ fn audio_editor_200px_uistree_and_narrow_game_toolbar() {
     let (mut state, mut app, _) = setup();
     state.audio.mixer_open = true;
     let tree = build_inspector(&app, &state, 1800.0);
-    for id in ["AudioEdit_Priority", "AudioEdit_Volume", "AudioEdit_Pitch", "AudioEdit_MinDist", "AudioEdit_MaxDist", "AudioEdit_BusGain_Master", "AudioEdit_BusGain_Music", "AudioEdit_BusGain_Sfx", "AudioEdit_BusGain_Ui"] {
+    for id in ["AudioEdit_Priority", "AudioEdit_Volume", "AudioEdit_Pitch", "AudioEdit_MinDist", "AudioEdit_MaxDist"] {
         assert_geometry(&tree, id, 64.0, 200.0);
     }
-    for id in ["Slider_AudioPriority", "Slider_AudioVol", "Slider_AudioPitch", "AudioSrcPreviewScrub", "Slider_AudioBus_Master", "Slider_AudioBus_Music", "Slider_AudioBus_Sfx", "Slider_AudioBus_Ui"] {
+    for id in ["Slider_AudioPriority", "Slider_AudioVol", "Slider_AudioPitch", "AudioSrcPreviewScrub"] {
         assert_geometry(&tree, id, 172.0, 200.0);
     }
-    for id in ["Fold_Audio", "Fold_AudioLst", "Fold_AudioMixer", "AudioClipPickBtn", "AudioBusPickBtn"] {
+    for id in ["Fold_Audio", "Fold_AudioLst", "Fold_AudioMixer", "AudioClipPickBtn", "AudioOutputGroupPickBtn", "OpenMixerPanelBtn"] {
         assert_geometry(&tree, id, 1.0, 200.0);
     }
     assert!(find_named_rect(&tree, "AudioEdit_Volume").unwrap().y + 24.0 <= find_named_rect(&tree, "Slider_AudioVol").unwrap().y);
+    let mixer = mixer_tree(&app, &state);
+    for bus in ["Master", "Music", "Sfx", "Ui"] {
+        assert_geometry(&mixer, &format!("AudioEdit_BusGain_{bus}"), 64.0, 200.0);
+        assert_geometry(&mixer, &format!("Slider_AudioBus_{bus}"), 172.0, 200.0);
+    }
     state.focus_panel = FocusPanel::Project;
     let clip = state.project_root.join("assets/stream.ogg");
     click_asset(&mut state, clip, false, false, &mut app, None);
@@ -199,10 +214,25 @@ fn audio_editor_import_draft_preview_and_lifecycle_actions() {
 }
 
 #[test]
+fn audio_editor_tab_respects_inspector_focus() {
+    let (mut state, mut app, _) = setup();
+    state.focus_panel = FocusPanel::Inspector;
+    let _ = build_inspector(&app, &state, 660.0);
+    let tab = EditorKeyInput { code: Some(KeyCode::Tab), pressed: true, repeat: false, text: None };
+    assert!(!input::key(&mut state, &mut app, tab, [false; 3]));
+    state.audio.keyboard = Some("Slider_AudioVol".into());
+    assert!(input::key(&mut state, &mut app, tab, [false; 3]));
+    assert_ne!(state.audio.keyboard.as_deref(), Some("Slider_AudioVol"));
+}
+
+#[test]
 fn audio_editor_slider_is_one_undo_and_escape_reverts() {
     let (mut state, mut app, entity) = setup();
-    let tree = build_inspector(&app, &state, 1500.0);
+    let tree = build_inspector(&app, &state, 660.0);
+    state.insp_scroll = (find_named_rect(&tree, "Slider_AudioVol").unwrap().y - 150.0).max(0.0);
+    let tree = build_inspector(&app, &state, 660.0);
     let rect = find_named_rect(&tree, "Slider_AudioVol").unwrap();
+    assert_eq!(crate::controls::hover_name(&tree, rect.x + 3.0, rect.y + 4.0), "Slider_AudioVol");
     let mut controls = EditorInputController::default();
     pointer(&mut controls, &tree, &mut state, &mut app, ElementState::Pressed, [rect.x + 3.0, rect.y + 4.0]);
     for i in 1..=10 {
@@ -249,8 +279,7 @@ fn audio_editor_number_focus_and_non_destructive_mixer() {
     key(&mut controls, &mut state, &mut app, KeyCode::Escape, None);
     state.scene_dirty = false;
     apply("AudioBusMute_Sfx", &mut state, &mut app);
-    state.insp_scroll = (find_named_rect(&tree, "Slider_AudioBus_Music").unwrap().y - 150.0).max(0.0);
-    let tree = build_inspector(&app, &state, 660.0);
+    let tree = mixer_tree(&app, &state);
     let rect = find_named_rect(&tree, "Slider_AudioBus_Music").unwrap();
     let x = rect.x + rect.width / 4.0;
     assert_eq!(crate::controls::hover_name(&tree, x, rect.y + 4.0), "Slider_AudioBus_Music");

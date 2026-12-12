@@ -50,9 +50,9 @@ impl Form<'_> {
     }
 
     pub(super) fn row_tinted(&self, tree: &mut UiTree, parent: UiNodeId, id: &str, title: &str, color: [f32; 4]) -> UiNodeId {
-        let caption_width = if self.width < 300.0 { 100.0 } else { 126.0 };
+        let caption_width = if self.width < 300.0 { 100.0 } else { crate::inspector_style::label_width(self.width).min(126.0) };
         let narrow = self.width < 260.0 || self.width < 300.0 && matches!(id, "P2AreaForceMaskRow" | "P2SurfaceEffectorMaskRow" | "P2BuoyancyMaskRow")
-            || (self.width < 300.0 || title.ends_with("(Auto-derived)")) && kit::measure(title, 11.5, FontKind::Sans) > caption_width;
+            || kit::measure(title, 11.5, FontKind::Sans) + 1.0 > caption_width;
         if narrow {
             let title_id = format!("{id}::title");
             if title.ends_with("(Auto-derived)") { self.message(tree, parent, &title_id, title, color); }
@@ -160,7 +160,8 @@ impl Form<'_> {
             tree.add_child(row, button);
         }
         if let Some((axis, error)) = draft.and_then(|d| d.error) {
-            let error = if (relative || constant_force) && field.count() == 2 { format!("{} · {error}", ["X", "Y"][axis]) } else { error.into() };
+            let error = if constant_force && field.count() == 2 { format!("{}: {error}", ["X", "Y"][axis]) }
+                else if relative && field.count() == 2 { format!("{} · {error}", ["X", "Y"][axis]) } else { error.into() };
             self.message(tree, parent, &format!("{group}Error"), &error, pk::ERR);
         } else if let Field::Relative(number) = field
             && let Some((_, _, text, invalid)) = self.state.physics_ui.relative_number_feedback.as_ref().filter(|(entity, n, _, _)| Some(*entity) == self.entity && *n == number) {
@@ -202,9 +203,10 @@ impl Form<'_> {
         if joint && !enabled {
             tree.set_style(check, UiStyle { border_color: pk::INPUT_BORDER, fill_color: if value { pk::MUTED } else { pk::INPUT }, ..tree.get(check).unwrap().style });
         }
-        let label = kit::text(tree, format!("{id}::label"), title, 11.5, if enabled { pk::TEXT } else { pk::MUTED }, FontKind::Sans, None);
-        tree.add_child(row, check);
-        tree.add_child(row, label);
+        let width = crate::inspector_style::label_width(self.width).min(126.0);
+        let aligned = self.width >= 300.0 && kit::measure(title, 11.5, FontKind::Sans) + 1.0 <= width;
+        let label = kit::text(tree, format!("{id}::label"), title, 11.5, if enabled { pk::TEXT } else { pk::MUTED }, FontKind::Sans, aligned.then_some(width));
+        for child in if aligned { [label, check] } else { [check, label] } { tree.add_child(row, child); }
         tree.add_child(parent, row);
     }
 }

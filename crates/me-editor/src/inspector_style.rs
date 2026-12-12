@@ -1,12 +1,12 @@
-//! Canvas Inspector metrics and neutral dark controls. Applied before layout so paint,
+//! Entity Inspector metrics and neutral dark controls. Applied before layout so paint,
 //! scrolling, keyboard focus and pointer routing all use the same geometry.
 use crate::theme_ext::{hex, pk};
 use me_ui::{FlexDir, FontKind, UiNodeId, UiTree, WidgetKind};
 
 pub(crate) const SURFACE: [f32; 4] = hex(0x383838);
-const HEADER: [f32; 4] = hex(0x414141);
+pub(crate) const HEADER: [f32; 4] = hex(0x414141);
 const INPUT: [f32; 4] = hex(0x242424);
-const EDGE: [f32; 4] = hex(0x202020);
+pub(crate) const EDGE: [f32; 4] = hex(0x202020);
 const CAPTION: [f32; 4] = hex(0xC9C9C9);
 
 pub(crate) fn label_width(width: f32) -> f32 {
@@ -19,27 +19,20 @@ pub(crate) fn sections(tree: &mut UiTree, parent: UiNodeId, start: usize) {
     for i in start..end {
         let id = tree.get(parent).unwrap().children[i];
         let node = tree.get(id).unwrap();
-        let header = node.children.first().and_then(|child| tree.get(*child)).is_some_and(|child| child.name.ends_with("::chev"));
-        if header {
+        if node.style.direction == FlexDir::Column {
             let mut style = node.style;
-            style.fill_color = if style.fill_color == pk::CLEAR { HEADER } else { hex(0x505050) };
-            if style.height == Some(28.0) { style.height = Some(23.0); }
-            style.gap = 4.0;
-            style.pad = Some([3.0, 0.0, 4.0, 0.0]);
-            tree.set_style(id, style);
-        } else if node.name.ends_with("::top") {
-            tree.get_mut(id).unwrap().style.fill_color = EDGE;
-        } else if node.style.direction == FlexDir::Column && node.style.gap == 5.0 {
-            let mut style = node.style;
-            style.gap = 2.0;
-            if let Some([left, _, right, _]) = style.pad { style.pad = Some([left, 4.0, right, 6.0]); }
-            tree.set_style(id, style);
+            if style.fill_color == pk::SIDE { style.fill_color = SURFACE; }
+            if style.gap == 5.0 {
+                style.gap = 2.0;
+                if let Some([left, _, right, _]) = style.pad { style.pad = Some([left, 4.0, right, 6.0]); }
+                tree.set_style(id, style);
+            } else { tree.get_mut(id).unwrap().style.fill_color = style.fill_color; }
         }
         control(tree, id, width);
     }
 }
 
-pub(crate) fn control(tree: &mut UiTree, id: UiNodeId, width: f32) {
+fn control(tree: &mut UiTree, id: UiNodeId, width: f32) {
     let node = tree.get(id).unwrap();
     let count = node.children.len();
     let row = node.style.direction == FlexDir::Row;
@@ -51,11 +44,23 @@ pub(crate) fn control(tree: &mut UiTree, id: UiNodeId, width: f32) {
     });
     let mut style = node.style;
     let mut layout_changed = false;
+    let header = row && node.children.first().and_then(|child| tree.get(*child)).is_some_and(|child| child.name.ends_with("::chev"));
+    if header {
+        style.fill_color = if style.fill_color == pk::CLEAR { HEADER } else if style.fill_color == pk::HOVER { hex(0x505050) } else { style.fill_color };
+        if style.height == Some(28.0) { style.height = Some(23.0); }
+        style.gap = 4.0;
+        style.pad = Some([3.0, 0.0, 4.0, 0.0]);
+        layout_changed = true;
+    } else if style.height == Some(1.0) && node.name.ends_with("::top") {
+        style.fill_color = EDGE;
+    }
     // Do not recolor user data such as a color field's fill, sprite preview or gradient.
     let mark = node.name.ends_with("::mark");
-    if (matches!(node.kind, WidgetKind::Button { .. } | WidgetKind::TextInput { .. }) || mark) && style.border_width == 1.0 {
+    let input = matches!(node.kind, WidgetKind::Button { .. } | WidgetKind::TextInput { .. } | WidgetKind::Slider { .. })
+        || matches!(node.kind, WidgetKind::Label { .. }) && node.name.ends_with("_Val");
+    if (input || mark) && style.border_width == 1.0 {
         if style.fill_color == pk::INPUT || mark && style.fill_color == pk::PINK {
-            style.fill_color = if picker { hex(0x505050) } else { INPUT };
+            style.fill_color = if mark && style.border_color == pk::DIM { hex(0x353535) } else if picker { hex(0x505050) } else { INPUT };
             style.corner_radius = 2.0;
             if row && !mark {
                 style.pad = Some([4.0, 0.0, 4.0, 0.0]);
