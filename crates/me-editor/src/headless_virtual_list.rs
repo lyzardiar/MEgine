@@ -213,12 +213,31 @@ fn stop(editor: &mut Replay, baseline: &SceneAsset) -> Result {
     require((restored.undo_len(), restored.redo_len()) == depth, "Stop changed the Editor transaction history")
 }
 
+const SWEEP_BOTTOM: usize = 599_690;
+const SWEEP_STEP: usize = 7;
+
+fn sweep_offsets() -> impl Iterator<Item = usize> {
+    (0..SWEEP_BOTTOM).step_by(SWEEP_STEP).chain(std::iter::once(SWEEP_BOTTOM))
+}
+
+#[cfg(test)]
+#[test]
+fn virtual_list_sweep_visits_every_offset_and_includes_bottom_once() {
+    let mut offsets = sweep_offsets();
+    for step in 0..85_671 { assert_eq!(offsets.next(), Some(step * 7)); }
+    assert_eq!(offsets.next(), None);
+}
+
 fn sweep(editor: &mut Replay) -> Result {
     let owner = replay::named(&mut editor.app.world, "Scroll_Root")?;
     let view = editor.app.world.resource::<CanvasRuntime>().frame().view().ok_or("missing sweep Game view")?;
-    let bottom = 599690;
+    let bottom = SWEEP_BOTTOM;
+    let steps = bottom.div_ceil(SWEEP_STEP) + 1;
     let mut peak = (0, 0);
-    for target in (0..bottom).step_by(7).chain(std::iter::once(bottom)) {
+    let start = std::time::Instant::now();
+    let mut report = start;
+    println!("VL-04 starting {steps} Game layouts, step={SWEEP_STEP}, bottom={bottom}");
+    for (index, target) in sweep_offsets().enumerate() {
         editor.app.world.resource_scope(|world, mut runtime: me_ecs::Mut<CanvasRuntime>| {
             runtime.request_virtual_list_scroll(owner, CanvasVirtualListScroll::Offset(target as f32));
             crate::game_input::layout_game_canvas(world, &mut runtime, view);
@@ -226,9 +245,16 @@ fn sweep(editor: &mut Replay) -> Result {
         let runtime = editor.app.world.resource::<CanvasRuntime>();
         let status = runtime.virtual_list_state(owner).ok_or("missing sweep virtual-list runtime state")?;
         let (active, total) = (status.active_count, status.total_row_instances);
-        require(status.scroll_offset_y == target as f32 && active <= 8 && total <= 12 && status.pooled_inactive_count <= 4,
-            format!("sweep {target}: offset={}, active={active}, total={total}", status.scroll_offset_y))?;
+        let free = status.pooled_inactive_count;
+        if status.scroll_offset_y != target as f32 || active > 8 || total > 12 || free > 4 {
+            return Err(format!("sweep {target}: offset={}, active={active}, free={free}, total={total}", status.scroll_offset_y).into());
+        }
         peak = (peak.0.max(active), peak.1.max(total));
+        if report.elapsed().as_secs() >= 5 || index + 1 == steps {
+            report = std::time::Instant::now();
+            println!("VL-04 progress {}/{steps}, offset={target}, elapsed={:.2}s, peak_active={}, peak_total={}",
+                index + 1, start.elapsed().as_secs_f64(), peak.0, peak.1);
+        }
     }
     require(peak.0 == 8, format!("sweep missed 8 active instances: {peak:?}"))?;
     println!("VL-04 sweep: offset={bottom}, peak_active={}, peak_total={}", peak.0, peak.1);
