@@ -283,9 +283,13 @@ fn rule_tilemap_preserves_rectangular_quad_sampling_and_isolates_missing_rule() 
     assert_eq!(stats.frame_2d.tilemap.sampling.source_fallback, 4);
     assert_pixels(&fallback, &from_source, "rotated RuleTile missing atlas page");
 
+    let gold_ref = (gold.meta.guid, "assets/Gold.tile.ron".to_owned());
+    let gold_binding = |assets: &TileAssets| assets.state(&gold_ref).unwrap().sample().unwrap().gpu;
+    let before = gold_binding(&assets);
     meta.sprite.slices.retain(|slice| slice.id != edge);
     meta.write(&source).unwrap();
     refresh(&mut assets, &mut renderer, &mut sprites);
+    assert_eq!(gold_binding(&assets), before, "unmodified source bytes and format retain the GPU residency");
     let (damaged, stats) = capture(&mut renderer);
     assert_eq!(stats.frame_2d.tilemap.sampling.missing, 2);
     assert_eq!(stats.frame_2d.tilemap.uploaded_chunks, 2, "the unrelated static block keeps its GPU buffer");
@@ -298,4 +302,9 @@ fn rule_tilemap_preserves_rectangular_quad_sampling_and_isolates_missing_rule() 
     assert!(assets.preflight(&used).is_err());
     assert_eq!(capture(&mut renderer).1.frame_2d.tilemap.uploaded_chunks, 0);
     assert!(renderer.take_tilemap_warnings().is_empty());
+
+    meta.sprite.srgb = false;
+    meta.write(&source).unwrap();
+    refresh(&mut assets, &mut renderer, &mut sprites);
+    assert_ne!(gold_binding(&assets).generation, before.generation, "a new texture format must replace the slot contents");
 }

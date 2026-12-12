@@ -27,6 +27,25 @@ fn pixel(rgba: &[u8], width: usize, x: usize, y: usize) -> [u8; 4] {
     rgba[(y * width + x) * 4..][..4].try_into().unwrap()
 }
 
+// A half-alpha blend on an 8-bit attachment can use 127/255 or 128/255.
+// The corresponding half-linear RGB encodes to 187 or 188 on an sRGB target.
+// Accept only those adjacent codes at half intensity; keep every other channel exact.
+#[track_caller]
+fn assert_half_blend_pixels(actual: &[[u8; 4]], expected: &[[u8; 4]]) {
+    assert_eq!(actual.len(), expected.len());
+    for (sample, (actual, expected)) in actual.iter().zip(expected).enumerate() {
+        for channel in 0..4 {
+            let low = match (channel, expected[channel]) {
+                (0..=2, 188) => 187,
+                (3, 128) => 127,
+                (_, exact) => exact,
+            };
+            assert!((low..=expected[channel]).contains(&actual[channel]),
+                "sample {sample}, channel {channel}: {actual:?}, expected {expected:?} ({low}..={})", expected[channel]);
+        }
+    }
+}
+
 #[test]
 fn particle_lighting_keeps_tilemap_modes_blends_and_debug_sources_independent() {
     use crate::{CanvasDraw, FrameDebugCaptureInput, FrameDebugTarget, FrameTarget, Light2D, Light2DKind, LightMode2D, Lighting2DPreview, SortingLayerMask2D};
@@ -84,10 +103,13 @@ fn particle_lighting_keeps_tilemap_modes_blends_and_debug_sources_independent() 
         let alpha = blend == ParticleBlendMode::Alpha;
         let lit = [[if alpha { 188 } else { 255 }, 99, 0, 255], RED, [0, 0, 0, if alpha { 128 } else { 0 }],
             [if alpha { 99 } else { 137 }, 188, 0, 255], [137, 0, 0, 255]];
+        let mut editor_pixels = None;
         for policy in [ParticleSpritePolicy::Editor, ParticleSpritePolicy::Player] {
             scene.particle_draws_2d = ParticleDrawFrame2D::prepare(extracted, &mut renderer, &mut None, Path::new("."), policy, |_| true).unwrap();
             let (pixels, stats) = render(&mut renderer, &scene, Lighting2DPreview::Enabled);
-            assert_eq!(pixels, lit, "{blend:?} {policy:?}");
+            assert_half_blend_pixels(&pixels, &lit);
+            if let Some(editor) = editor_pixels { assert_eq!(pixels, editor, "{blend:?} {policy:?}"); }
+            editor_pixels = Some(pixels);
             assert_eq!((stats.world.quads, stats.tilemap.quads, stats.lighting.lightmap_slices), (5, 2, 2));
         }
         let input = FrameDebugCaptureInput { target: FrameDebugTarget::GameView, size: [64; 2], format: target.format, scene: &scene, canvas: CanvasDraw::default(), overlay: None };
@@ -104,7 +126,8 @@ fn particle_lighting_keeps_tilemap_modes_blends_and_debug_sources_independent() 
         let passthrough = [[if alpha { 188 } else { 255 }, 188, 0, 255], RED, [0, 188, 0, if alpha { 128 } else { 0 }],
             [if alpha { 188 } else { 255 }, 188, 0, 255], RED];
         let (pixels, stats) = render(&mut renderer, &scene, Lighting2DPreview::Scene { enabled: false });
-        assert_eq!(pixels, passthrough);
+        assert_half_blend_pixels(&pixels, &passthrough);
+        let disabled_preview = pixels;
         assert_eq!(stats.lighting.lightmap_slices, 0);
 
         let emitter = extracted.emitters().iter().find(|emitter| emitter.stats.entity == pairs[0]).unwrap();
@@ -114,14 +137,14 @@ fn particle_lighting_keeps_tilemap_modes_blends_and_debug_sources_independent() 
         let mut preview_scene = scene.clone();
         preview_scene.particle_draws_2d = preview;
         let (pixels, stats) = render(&mut renderer, &preview_scene, Lighting2DPreview::Scene { enabled: true });
-        assert_eq!(pixels[..2], lit[..2]);
+        assert_eq!(pixels[..2], editor_pixels.unwrap()[..2], "preview and scene sample the same blend");
         assert_eq!((stats.world.quads, stats.lighting.lightmap_slices), (3, 1));
 
         app.world.get_mut::<Light2D>(light).unwrap().enabled = false;
         app.tick_edit_only();
         scene.lighting_2d = app.world.resource::<ExtractedScene>().lighting_2d.clone();
         let (pixels, stats) = render(&mut renderer, &scene, Lighting2DPreview::Enabled);
-        assert_eq!(pixels, passthrough);
+        assert_eq!(pixels, disabled_preview, "the zero-light path matches disabled Scene lighting");
         assert!(stats.lighting.zero_light_passthrough());
         assert_eq!(stats.lighting.lightmap_slices, 0);
     }
@@ -347,7 +370,7 @@ fn tile_world_stream_keeps_three_binding_runs_and_exposes_surfaces() {
         CanvasDraw::default(), &items);
     assert_eq!(stats, me_gpu::OrderedQuadStats { quads: 5, batches: 5 });
     let rgba = target.readback_rgba8(&gpu).unwrap();
-    assert_eq!(pixel(&rgba, 320, 164, 86), [255, 188, 0, 255]);
+    assert_half_blend_pixels(&[pixel(&rgba, 320, 164, 86)], &[[255, 188, 0, 255]]);
 
     let mut moved_view = scene.clone();
     moved_view.camera.view = Mat4::from_translation(Vec3::new(-1.0, 0.0, -10.0));

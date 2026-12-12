@@ -4,16 +4,21 @@ use std::path::Path;
 
 /// Decode a Sprite source and cache one original-size, lossless RGBA8 mip.
 pub fn cook_sprite(cache: &CookCache, source: &[u8], settings: &SpriteImportSettings) -> Result<CookedTexture, AssetError> {
+    cook_sprite_with_key(cache, source, settings).map(|(_, cooked)| cooked)
+}
+
+/// Return the same identity used by the disk cache so residency can compare uploads.
+pub fn cook_sprite_with_key(cache: &CookCache, source: &[u8], settings: &SpriteImportSettings) -> Result<(CookKey, CookedTexture), AssetError> {
     let tag: &[u8] = if settings.srgb { b"sprite_rgba8_srgb" } else { b"sprite_rgba8_unorm" };
     let key = CookKey::compute(source, &[], tag);
     if cache.contains(key) {
-        return load_cooked_texture(&cache.path_for(key));
+        return Ok((key, load_cooked_texture(&cache.path_for(key))?));
     }
     let cooked = decode_sprite_texture(source, settings.srgb)?;
     let header = CookedTextureHeader { width: cooked.width, height: cooked.height, format: cooked.format, mips: cooked.mips.clone() };
     let bytes = rkyv::to_bytes::<rkyv::rancor::Error>(&header).map_err(|e| AssetError::CorruptCooked(e.to_string()))?;
     cache.write_mcook(key, &bytes, &cooked.data)?;
-    Ok(cooked)
+    Ok((key, cooked))
 }
 
 /// Original-size, lossless GPU upload without creating a disk cache entry.

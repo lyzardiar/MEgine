@@ -16,7 +16,7 @@ use crate::SceneRenderer;
 use sprite_normal_assets::NormalCache;
 use crate::sprite_pass::SpriteTexture;
 pub use crate::sprite_pass::sprite_filter;
-use me_asset::{CookCache, CookedTexture, CookedTextureFormat, SpriteAssetIndex, SpriteAssetSource, SpriteAtlasCatalog, SpriteAtlasManifest, SpriteImportSettings, SpriteKey, SpriteRegion, cook_sprite};
+use me_asset::{CookCache, CookedTexture, CookedTextureFormat, SpriteAssetIndex, SpriteAssetSource, SpriteAtlasCatalog, SpriteAtlasManifest, SpriteImportSettings, SpriteKey, SpriteRegion, CookKey};
 use me_base::AssetGuid;
 use me_gpu::BindlessTextureTable;
 use std::collections::{HashMap, HashSet};
@@ -116,6 +116,7 @@ struct ResidentTextures {
 #[derive(Clone)]
 struct ResidentSource {
     path: PathBuf,
+    key: CookKey,
     stamp: (Option<FileStamp>, Option<FileStamp>),
     srgb: bool,
     image: ResidentImage,
@@ -492,16 +493,25 @@ impl ResidentTextures {
             renderer.mark_scene_sprite_used(resident.image.gpu.texture);
             return Ok(resident.image.gpu);
         }
-        let cooked = cook_source(project, cache, &source.path, &source.meta.sprite)?;
+        let (key, cooked) = cook_source_with_key(project, cache, &source.path, &source.meta.sprite)?;
         if let Some(size) = linear_size
             && (cooked.format != CookedTextureFormat::Rgba8Unorm || [cooked.width, cooked.height] != size)
         {
             return Err(format!("Sprite {} changed format or dimensions while loading the normal map", source.relative));
         }
+        // Region edits invalidate the sidecar stamp, but the cooked pixels can
+        // still be identical. The current Sprite region is resolved per sample.
+        if let Some(resident) = self.sources.get_mut(&guid)
+            && resident.path == source.path && resident.key == key
+        {
+            resident.stamp = stamp;
+            renderer.mark_scene_sprite_used(resident.image.gpu.texture);
+            return Ok(resident.image.gpu);
+        }
         let image = ResidentImage::upload(renderer, self.source_slots.get(&guid).copied(), &cooked)?;
         let gpu = image.gpu;
         self.source_slots.insert(guid, gpu.texture);
-        self.sources.insert(guid, ResidentSource { path: source.path.clone(), stamp, srgb, image });
+        self.sources.insert(guid, ResidentSource { path: source.path.clone(), key, stamp, srgb, image });
         Ok(gpu)
     }
 }
@@ -552,11 +562,15 @@ fn describe(image: AtlasPageTexture, region: SpriteRegion, rect_px: [u32; 4]) ->
 }
 
 pub fn cook_source(project: &Path, cache: &mut Option<CookCache>, path: &Path, settings: &SpriteImportSettings) -> Result<CookedTexture, String> {
+    cook_source_with_key(project, cache, path, settings).map(|(_, cooked)| cooked)
+}
+
+fn cook_source_with_key(project: &Path, cache: &mut Option<CookCache>, path: &Path, settings: &SpriteImportSettings) -> Result<(CookKey, CookedTexture), String> {
     if cache.is_none() {
         *cache = Some(CookCache::new(project.join("Library/Cache/sprites"), 1 << 30).map_err(|err| format!("open Sprite cache: {err}"))?);
     }
     let bytes = std::fs::read(path).map_err(|err| format!("read Sprite {}: {err}", path.display()))?;
-    cook_sprite(cache.as_ref().expect("Sprite cache initialized"), &bytes, settings).map_err(|err| format!("import Sprite {}: {err}", path.display()))
+    me_asset::cooker::cook_sprite_with_key(cache.as_ref().expect("Sprite cache initialized"), &bytes, settings).map_err(|err| format!("import Sprite {}: {err}", path.display()))
 }
 
 impl SceneRenderer {
