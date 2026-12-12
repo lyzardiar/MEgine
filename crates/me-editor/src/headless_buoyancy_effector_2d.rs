@@ -29,9 +29,9 @@ fn run(output: &Path, root: &Path) -> Result<(), String> {
     let mut editor = Editor::new(&project.root, &project.assets);
     editor.open(&scene)?;
     let mut cases = Vec::new();
-    let first_step = editor.play().and_then(|()| probe::first_step(&mut editor.app, &scene));
+    let replay = editor.play().and_then(|()| probe::replay(&mut editor.app, &scene));
     editor.stop();
-    cases.push(first_step.unwrap_or_else(|error| failed("BE2-07", error)));
+    cases.push(replay.unwrap_or_else(|error| failed("BE2-07", error)));
     cases.extend(buoyancy_effector::verify_authoring());
     cases.push(case("BE2-U03", editor.open(&scene).and_then(|_| projection(&mut editor))));
     cases.push(case("BE2-U05", editor.open(&scene).and_then(|_| visibility(&mut editor))));

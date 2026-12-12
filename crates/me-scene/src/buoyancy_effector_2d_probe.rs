@@ -12,6 +12,7 @@ const PROJECT: &str = "--buoyancy-effector-project";
 pub const LIQUID_ID: u64 = 41;
 pub const TARGET_ID: u64 = 42;
 const DT: f32 = 0.1;
+const FIXED_STEPS: u64 = 8;
 const EXPECTED_AUTHOR: BuoyancyEffector2D = BuoyancyEffector2D { enabled: true, surface_offset: -0.25, density: 2.0, linear_drag: 4.0, angular_drag: 8.0, affected_layers: 4 };
 
 pub fn arguments(args: &[OsString]) -> Option<Result<(PathBuf, PathBuf), String>> {
@@ -42,7 +43,7 @@ pub fn find_entity(world: &mut World, stable_id: u64) -> Result<Entity, String> 
     Ok(entity)
 }
 
-pub fn first_step(app: &mut App, scene: &Path) -> Result<Value, String> {
+pub fn replay(app: &mut App, scene: &Path) -> Result<Value, String> {
     let liquid = find_entity(&mut app.world, LIQUID_ID)?;
     let target = find_entity(&mut app.world, TARGET_ID)?;
     let value = app.world.get::<BuoyancyEffector2D>(liquid).copied();
@@ -72,7 +73,7 @@ pub fn first_step(app: &mut App, scene: &Path) -> Result<Value, String> {
     physics.set_buoyancy_step_capture(false);
     let capture = capture.ok_or("missing buoyancy step capture")?;
     let after_body = after.bodies[0].ok_or("target has no body after the first step")?;
-    let step = json!({
+    let mut evidence = json!({
         "scene_loaded": scene, "fixed_dt": DT, "liquid_id": LIQUID_ID, "body_id": TARGET_ID,
         "author": value, "surface_y": surface.as_ref().and_then(|surface| surface.height),
         "before": { "linear": before_body.linear_velocity.to_array(), "angular": before_body.angular_velocity },
@@ -80,8 +81,20 @@ pub fn first_step(app: &mut App, scene: &Path) -> Result<Value, String> {
         "contacts": after.events.collisions.len(), "triggers": after.events.triggers.len(), "buoyancy": capture,
     });
     let active_height = surface.filter(|surface| surface.status == BuoyancyStatus2D::Configured).and_then(|surface| surface.height);
-    let error = validate_first_step(value, active_height, &step).err();
-    Ok(json!({ "case": "BE2-07", "passed": error.is_none(), "error": error, "evidence": step }))
+    let error = validate_first_step(value, active_height, &evidence).err();
+    let mut steps = vec![evidence["after"].clone()];
+    for expected in 2..=FIXED_STEPS {
+        app.tick_fixed_once();
+        let sample = sample_physics_2d(&app.world, &[], &[], &[target]);
+        if sample.fixed_step != expected { return Err(format!("expected physics step {expected}, received {}", sample.fixed_step)); }
+        let body = sample.bodies[0].ok_or_else(|| format!("target has no body after physics step {expected}"))?;
+        if !body.linear_velocity.is_finite() || !body.angular_velocity.is_finite() {
+            return Err(format!("target velocity is not finite after physics step {expected}"));
+        }
+        steps.push(json!({ "fixed_step": sample.fixed_step, "linear": body.linear_velocity.to_array(), "angular": body.angular_velocity }));
+    }
+    evidence["steps"] = json!(steps);
+    Ok(json!({ "case": "BE2-07", "passed": error.is_none(), "error": error, "evidence": evidence }))
 }
 
 fn validate_first_step(value: Option<BuoyancyEffector2D>, height: Option<f32>, step: &Value) -> Result<(), String> {
