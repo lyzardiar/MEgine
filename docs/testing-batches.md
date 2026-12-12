@@ -20,6 +20,12 @@ git grep -l '粒子拖尾' $baseline -- docs/test-records
 
 ## 批次记录
 
+### 2026-12-12 · v2 历史任务整合 `hub_32826711`
+
+`d1b9349..d2146d3` 合入实时 GPU 计时，修复 Windows 打包带入未引用动画资源的问题，并补充粒子预览和打包测试。最终定向测试 102 项通过，0 项失败。CLI 27、Editor 36、Player 23、渲染 10、GPU 时间戳 3，另单独执行 Editor 离屏与 GPU 读回硬件测试 3 项。首帧可能返回全零计数，稳定态测试先预热一帧。未执行整库回归、Release 性能基准和原生窗口走查。
+
+本地证据位于 `tmp/docs-artifacts/v2-integrate-1212/`，包括 `repeat-cli`、`final-editor`、`test-player`、`test-render`、`test-timestamp`、`smoke-editor`、`gpu-heap`、`gpu-gp07`。
+
 Author: MiYu。2026-10-23起执行，规则入口为[AGENTS.md](../AGENTS.md)。
 
 任务完成时提交代码、必要资产和待测记录，默认累计3个功能／修复任务后合并验证。原始日志、截图、性能采样等写入`tmp/docs-artifacts/testing-batches/<批次号>/`；本文件只保留范围、状态和精简结论。
