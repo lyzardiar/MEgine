@@ -168,6 +168,7 @@ pub(crate) fn handle_command(name: &str, state: &mut EditorState, app: &mut App)
     if crate::inspector_2d::raycast_padding::command(name, state, app) { return true; }
     if adaptive::command(name, state, app) { return true; }
     if crate::inspector_drag_drop_actions::entry_command(name, state, app) { return true; }
+    if crate::inspector_event_trigger::command(name, state, app) { return true; }
     if crate::inspector_2d::inspector_sprite_shape_2d::actions::command(name, state, app) || crate::inspector_sprite_mask::command(name, state, app) { return true; }
     if inline_sprites::command(name, state, app) || crate::inspector_2d::text_style::command(name, state, app) { return true; }
     if crate::inspector_camera_follow_2d::actions::command(name, state, app) || crate::inspector_2d::inspector_ui_mask_actions::command(name, state, app) { return true; }

@@ -938,6 +938,23 @@ fn canvas_text_auto_size_toggle_bounds_and_undo_use_the_real_inspector() {
 }
 
 #[test]
+fn event_trigger_component_search_click_and_enter_each_add_one_undoable_component() {
+    let mut p = Probe::new(200.0, "Header_TitleText", Some(CANVAS));
+    for keyboard in [true, false] {
+        assert!(p.app.world.get::<me_scene::UiEventTrigger>(p.entity).is_none());
+        let before = p.history().0;
+        p.click("OpenAddCompBtn");
+        p.key(KeyCode::KeyE, ModifiersState::empty(), Some("EventTrigger"));
+        assert_eq!(crate::component_search::focused(&p.state, &p.app).as_deref(), Some("Add2D_EventTrigger"));
+        if keyboard { p.tap(KeyCode::Enter); } else { p.click("Add2D_EventTrigger"); }
+        assert_eq!(p.state.open_menu, crate::state::OpenMenu::None);
+        assert!(p.app.world.get::<me_scene::UiEventTrigger>(p.entity).is_some());
+        assert_eq!(p.history().0, before + 1);
+        assert_eq!(p.state.undo(&mut p.app).as_deref(), Some("Add EventTrigger"));
+    }
+}
+
+#[test]
 fn add_component_native_search_ime_keyboard_and_mouse_share_results() {
     use winit::event::Ime;
     let mut p = Probe::new(200.0, "Header_TitleText", Some(CANVAS));
