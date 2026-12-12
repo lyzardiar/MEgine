@@ -507,6 +507,17 @@ fn ssm_tab(input: &mut EditorInputController, cap: &Capture, state: &mut EditorS
     Ok(())
 }
 
+fn ssm_tab_to_edge_source(input: &mut EditorInputController, cap: &Capture, state: &mut EditorState, app: &mut App) -> Result<(), String> {
+    // Each Trigger parameter exposes Name, Type and Delete ahead of the selected edge.
+    let count = doc::controller(state, app).ok_or("missing SSM fixture controller")?.parameters.len();
+    for index in 0..count {
+        for prefix in ["Input_AnimBtName", "AnimBtType", "AnimBtDelete"] {
+            ssm_tab(input, cap, state, app, false, &format!("{prefix}_{index}"))?;
+        }
+    }
+    ssm_tab(input, cap, state, app, false, "AnimSSMSource")
+}
+
 pub(super) fn run_sub_state_machine(project: &Path, output: &Path) -> Result<(), String> {
     use crate::animator_sub_state_machine::Selection;
     use me_anim::controller::GraphEntry2D;
@@ -557,7 +568,7 @@ pub(super) fn run_sub_state_machine(project: &Path, output: &Path) -> Result<(),
     command("AnimSSMOpen_6", &mut state, &mut app)?;
     command("AnimSSMEdge_10", &mut state, &mut app)?;
     capture.layout(&state, &mut app);
-    ssm_tab(&mut input, &capture, &mut state, &mut app, false, "AnimSSMSource")?;
+    ssm_tab_to_edge_source(&mut input, &capture, &mut state, &mut app)?;
     ssm_tab(&mut input, &capture, &mut state, &mut app, false, "AnimSSMTarget")?;
     ssm_tab(&mut input, &capture, &mut state, &mut app, true, "AnimSSMSource")?;
     capture.frame("ssm-08a-focus-source", &state, &mut app)?;
@@ -567,7 +578,7 @@ pub(super) fn run_sub_state_machine(project: &Path, output: &Path) -> Result<(),
     }
     command("AnimSSMEdge_10", &mut state, &mut app)?;
     capture.layout(&state, &mut app);
-    ssm_tab(&mut input, &capture, &mut state, &mut app, false, "AnimSSMSource")?;
+    ssm_tab_to_edge_source(&mut input, &capture, &mut state, &mut app)?;
     ssm_tab(&mut input, &capture, &mut state, &mut app, false, "AnimSSMTarget")?;
     capture.frame("ssm-08a-focus-target", &state, &mut app)?;
     key(&mut input, KeyCode::Enter, &mut state, &mut app);
