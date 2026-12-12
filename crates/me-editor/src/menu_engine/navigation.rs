@@ -23,7 +23,7 @@ impl Navigation {
     pub(super) fn publish(&self, menu: OpenMenu, entries: Vec<MenuEntry>) {
         // Flat component menus have no separate keyboard handler. Use the same
         // snapshot as cascades without taking keys from independent text pickers.
-        let navigable = entries.iter().any(|entry| match entry {
+        let navigable = menu == OpenMenu::GameCanvasWarnings || entries.iter().any(|entry| match entry {
             MenuEntry::Submenu { .. } => true,
             MenuEntry::Item { id, .. } => crate::inspector_actions::folds::is_command(id),
             _ => false,
@@ -143,7 +143,9 @@ pub(crate) fn key(state: &mut EditorState, app: &mut App, code: KeyCode, pressed
                 }
                 if menu == OpenMenu::SceneContext { state.focus_panel = FocusPanel::Scene; }
                 crate::control_actions::handle_unity_command(name, state, app, renderer);
-                if state.open_menu == menu { state.close_menus(); }
+                if state.open_menu == menu
+                    && !(menu == OpenMenu::GameCanvasWarnings && crate::viewport_tabs::canvas_warnings::page_command(name))
+                { state.close_menus(); }
                 else if menu == OpenMenu::SceneContext { state.clear_scene_context(); }
             }
         }

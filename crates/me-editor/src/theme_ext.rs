@@ -275,6 +275,7 @@ pub enum OpenMenu {
     SceneGizmoTypes,
     GameAspect,
     GameCamera,
+    GameCanvasWarnings,
     LocalePreview,
     CanvasPicker,
     Skin3dPicker,

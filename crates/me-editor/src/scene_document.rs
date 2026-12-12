@@ -291,6 +291,7 @@ impl EditorState {
         app.world.insert_resource(TransactionLog::default());
         self.release_game_input();
         app.world.insert_resource(me_ui_bridge::CanvasRuntime::default());
+        self.game_canvas_warnings = Default::default();
         self.scene_dirty = false;
         self.scene_is_2d = false;
         crate::lighting_2d_input::reset_document(self);

@@ -109,6 +109,8 @@ pub fn menu_popover(
     let body = ring.then(|| crate::workspace::find_rect(tree, "InspectorBody")).flatten();
     let w = if state.open_menu == crate::state::OpenMenu::LocalePreview {
         (w - 14.0).max(228.0).min((win[0] - 12.0).max(1.0))
+    } else if state.open_menu == crate::state::OpenMenu::GameCanvasWarnings {
+        w.min((win[0] - 12.0).max(1.0))
     } else if search {
         let available = crate::workspace::find_rect(tree, "InspectorBody").map_or(win[0], |r| r.width.min(win[0]));
         w.min((available - 8.0).max(1.0))
@@ -270,7 +272,7 @@ fn spawn_menu_card<'a>(
                     title = path;
                 }
                 let t = text_grow(tree, format!("{card_id}_{i}::lbl"), title, 12.0, fg, FontKind::Sans);
-                if state.open_menu == crate::state::OpenMenu::AddComponent {
+                if matches!(state.open_menu, crate::state::OpenMenu::AddComponent | crate::state::OpenMenu::GameCanvasWarnings) {
                     tree.get_mut(t).unwrap().style.ellipsis = true;
                     tree.get_mut(r).unwrap().accessible_label = Some(if shortcut.is_empty() { label.clone() } else { format!("{label} ({shortcut})") });
                 }

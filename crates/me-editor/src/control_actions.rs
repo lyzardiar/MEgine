@@ -265,16 +265,7 @@ pub fn handle_unity_command(
         id if crate::game_input::camera::command(id, state, app) => {}
         id if crate::game_input::resolution::menu_command(id, state, app) => {}
         "GameStatsBtn" => state.game_show_stats = !state.game_show_stats,
-        "GameCanvasDiagBtn" => {
-            if let Some(canvas) = app.world.resource::<me_ui_bridge::CanvasRuntime>().frame().diagnostics().iter()
-                .find(|d| d.entity == d.canvas).map(|d| d.canvas)
-            {
-                state.open_dock_panel("inspector", "Inspector", &["lighting", "copilot"]);
-                state.open_dock_panel("hierarchy", "Hierarchy", &["scene_view"]);
-                state.canvas_fields_folded.remove("Fold_Canvas");
-                crate::canvas_binding_ui::select_in_hierarchy(state, app, canvas);
-            }
-        }
+        id if crate::viewport_tabs::canvas_warnings::command(id, state, app) => {}
         "GameMaxOnPlayBtn" => state.game_maximize_on_play = !state.game_maximize_on_play,
         "GameMuteBtn" => {
             state.game_mute_audio = !state.game_mute_audio;

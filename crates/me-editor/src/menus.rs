@@ -478,6 +478,11 @@ pub fn attach_active_popover(
         OpenMenu::SceneGizmoTypes => ("SceneGizmoTypesBtn", crate::viewport_scene::gizmo_types::entries(state)),
         OpenMenu::LocalePreview => ("__ANCHOR__", crate::localization_preview::entries(state)),
         OpenMenu::GameCamera => ("GameDisplayLbl", crate::game_input::camera::entries(app, state)),
+        OpenMenu::GameCanvasWarnings => {
+            let button = crate::viewport_tabs::canvas_warnings::BADGE;
+            if find_rect(tree, button).is_none() { return; }
+            (button, crate::viewport_tabs::canvas_warnings::entries(app, state, win_h))
+        }
         OpenMenu::GameAspect => (
             "GameAspectBtn",
             vec![

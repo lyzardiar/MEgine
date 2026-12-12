@@ -5,6 +5,7 @@
 //!   Display 1, Aspect Ratio letterbox framing, Maximize on Play, Mute Audio, Stats HUD, Gizmos toggle.
 
 mod game_stats;
+pub(crate) mod canvas_warnings;
 pub(crate) mod scene_path;
 mod overdraw_legend;
 
@@ -139,7 +140,7 @@ pub fn build_game_pane(
     let slot = me_ui::UiRect { width: gw, height: gh, ..Default::default() };
     let display = crate::game_input::physical_game_slot(slot).map_or([0; 2], |slot| [slot.width as u32, slot.height as u32]);
     let pixel = game_pixel_status_for_slot(&app.world, slot);
-    let hidden = app.world.resource::<me_ui_bridge::CanvasRuntime>().frame().diagnostics().iter().filter(|d| d.canvas == d.entity).count();
+    let hidden = canvas_warnings::present_badge(app, state);
     let lit = app.world.resource::<ExtractedScene>().lighting_2d.active_lights() > 0;
     let bar = build_game_toolbar(tree, state, pixel, w, hidden, lit);
     tree.add_child(wrap, bar);
@@ -342,8 +343,12 @@ pub(crate) fn build_game_toolbar(tree: &mut UiTree, state: &EditorState, pixel: 
     tree.add_child(bar, locale);
     if let Some(full) = full_diagnostic {
         let caption = if width < 440.0 { format!("⚠ {hidden}") } else if compact { format!("⚠ {hidden} Hidden") } else { full };
-        let badge = kit::text_btn(tree, state, "GameCanvasDiagBtn", None, &caption, false, 22.0, true, false, pk::WARN);
-        if narrow { tree.get_mut(badge).unwrap().style.flex_shrink = 1.0; }
+        let badge = kit::text_btn(tree, state, canvas_warnings::BADGE, None, &caption, false, 22.0, true,
+            state.open_menu == OpenMenu::GameCanvasWarnings, pk::WARN);
+        let node = tree.get_mut(badge).unwrap();
+        node.accessible_label = Some(if hidden == 1 { "Locate hidden Canvas".into() }
+            else { format!("Choose among {hidden} hidden Canvases") });
+        if narrow { node.style.flex_shrink = 1.0; }
         tree.add_child(bar, badge);
     }
     let actions = [

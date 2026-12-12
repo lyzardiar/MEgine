@@ -85,7 +85,7 @@ pub(super) fn build(
     }
     if !frame.roots.is_empty() || !frame.diagnostics().is_empty() {
         let count = |mode| frame.roots.iter().filter(|root| root.mode == mode).count();
-        let hidden = frame.diagnostics().iter().filter(|d| d.canvas == d.entity).map(|d| d.canvas).collect::<std::collections::HashSet<_>>().len();
+        let hidden = super::canvas_warnings::count(app);
         rows.push(("roots", "Canvas roots", format!("O{} / C{} / W{} · {hidden} hidden", count(CanvasRenderMode::ScreenSpaceOverlay), count(CanvasRenderMode::ScreenSpaceCamera), count(CanvasRenderMode::WorldSpace))));
     }
     if state.is_playing {
