@@ -4,6 +4,8 @@ use image::{Rgba, RgbaImage};
 use me_gpu::{GpuDevice, GpuDeviceConfig, OffscreenCaptureTarget};
 use std::{fs, path::Path, time::Instant};
 
+mod scene_path;
+
 pub(super) fn stage() -> me_project::StagingDir {
     let artifacts = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tmp/docs-artifacts/editor-audit");
     fs::create_dir_all(&artifacts).unwrap();

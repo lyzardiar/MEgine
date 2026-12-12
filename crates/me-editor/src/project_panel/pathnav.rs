@@ -136,7 +136,7 @@ fn ancestor(state: &EditorState, action: Action) -> Option<PathBuf> {
     catalog_contains(state, &wanted).then_some(wanted)
 }
 
-fn identity(state: &EditorState, dir: &Path) -> Option<me_project::DirectoryFileId> {
+pub(super) fn identity(state: &EditorState, dir: &Path) -> Option<me_project::DirectoryFileId> {
     let remaining = dir.strip_prefix(&state.assets_root).ok()?;
     let mut path = state.assets_root.clone();
     let mut pins = vec![me_project::pin_plain_directory(&path).ok()?];

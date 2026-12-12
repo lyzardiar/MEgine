@@ -5,6 +5,7 @@
 //!   Display 1, Aspect Ratio letterbox framing, Maximize on Play, Mute Audio, Stats HUD, Gizmos toggle.
 
 mod game_stats;
+pub(crate) mod scene_path;
 mod overdraw_legend;
 
 use crate::controls::tile_brush::toolbar as tile_brush;
@@ -275,25 +276,12 @@ pub(crate) fn build_vp_breadcrumb(tree: &mut UiTree, state: &EditorState, width:
         tree.add_child(crumb, aperture);
         path
     } else { crumb };
-    let segs: Vec<String> = match &state.active_scene_path {
-        Some(path) => state.rel_path(path).split('/').map(str::to_owned).collect(),
-        None => vec!["assets".into(), "scenes".into(), state.active_scene_name.clone()],
+    let space = if state.scene_is_2d {
+        tree.get(path).unwrap().style.width.unwrap_or_default()
+    } else {
+        (width - 22.0).max(0.0)
     };
-    for (i, s) in segs.iter().enumerate() {
-        let last = i + 1 == segs.len();
-        if i > 0 {
-            let c = kit::icon(tree, format!("SceneBreadcrumb::sep{i}"), ic::CHEVRON_RIGHT, 12.0, pk::MUTED);
-            tree.add_child(path, c);
-        }
-        if last {
-            let fi = kit::icon(tree, "SceneBreadcrumb::ic", ic::FLAME, 12.0, pk::PINK);
-            tree.add_child(path, fi);
-        }
-        let dirty = if last && state.scene_dirty { "*" } else { "" };
-        let label = if last { format!("{}{dirty}", s.trim_end_matches(".ron")) } else { s.clone() };
-        let t = kit::text(tree, format!("SceneBreadcrumb::s{i}"), &label, 12.0, pk::TEXT, FontKind::Sans, None);
-        tree.add_child(path, t);
-    }
+    scene_path::build(tree, state, path, space);
     crumb
 }
 

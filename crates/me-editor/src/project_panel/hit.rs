@@ -80,10 +80,75 @@ pub(crate) struct Context {
 
 #[derive(Clone)]
 enum Target {
+    Scene(SceneLocation),
     Folder(super::pathnav::Request),
     Asset { path: PathBuf, navigate: bool },
     Slice { path: PathBuf, key: SpriteKey },
     Empty,
+}
+
+// A draft confirmation can outlive the originating Scene pane. Keep paths
+// rather than indices, then recheck the live scene, folder and index on resume.
+#[derive(Clone)]
+struct SceneLocation {
+    scene: PathBuf,
+    folder: PathBuf,
+    identity: me_project::DirectoryFileId,
+    file: bool,
+}
+
+impl SceneLocation {
+    fn available(&self, state: &EditorState) -> bool {
+        state.active_scene_path.as_deref().is_some_and(|p| state.absolute_scene_path(p) == self.scene)
+            && (self.folder == state.assets_root || state.asset_children.contains_key(&self.folder))
+            && super::pathnav::identity(state, &self.folder) == Some(self.identity)
+            && (!self.file || state.asset_children.get(&self.folder).is_some_and(|children| {
+                children.iter().any(|&index| state.asset_index.get(index)
+                    .is_some_and(|entry| !entry.is_dir && entry.path == self.scene))
+            }) && self.scene.symlink_metadata().is_ok_and(|meta| {
+                meta.is_file() && !me_project::cache_paths::is_reparse_or_symlink(&meta)
+            }))
+    }
+
+    fn enter(self, state: &mut EditorState, app: &mut App) {
+        state.open_dock_panel("project", "Project", &["tile_palette", "console"]);
+        state.open_folder(self.folder);
+        state.project_search.clear();
+        state.project_type_filter = crate::state::AssetTypeFilter::All;
+        super::reveal_current_folder(state);
+        if self.file {
+            audio::importer::inspect(state, app, &self.scene);
+            state.insp_scroll = 0.0;
+            inspect_asset(state, self.scene.clone());
+            let cursor = super::rows::Cursor::Asset(self.scene);
+            super::selection::single(state, cursor.clone());
+            state.project_keyboard_cursor = Some(cursor);
+            // A one-shot reveal follows the new item even if Project was hidden.
+            // Keyboard movement and wheel scrolling consume its effective offset.
+            state.script_ui.project_reveal.set(true);
+        } else {
+            audio::importer::invalidate_preview(state, app);
+            state.audio.draft = None;
+            state.selected_asset = None;
+            state.project_sprite_slice = 0;
+            state.project_keyboard_cursor = None;
+        }
+    }
+}
+
+pub(crate) fn locate_scene(state: &mut EditorState, app: &mut App, scene: PathBuf, target: &Path) {
+    let file = target == scene.as_path();
+    let Some(folder) = (if file { target.parent() } else { Some(target) }) else { return };
+    let Some(identity) = super::pathnav::identity(state, folder) else {
+        state.status_message = "Scene folder unavailable in Project".into();
+        return;
+    };
+    if !scene.starts_with(folder) { return; }
+    Context {
+        target: Target::Scene(SceneLocation { scene, folder: folder.to_owned(), identity, file }),
+        position: [0.0; 2],
+        open_context: false,
+    }.open(state, app);
 }
 
 impl Context {
@@ -117,6 +182,7 @@ impl Context {
 
     pub(crate) fn path(&self) -> Option<&Path> {
         match &self.target {
+            Target::Scene(location) => location.file.then_some(location.scene.as_path()),
             Target::Asset { path, .. } | Target::Slice { path, .. } => Some(path),
             Target::Empty | Target::Folder(_) => None,
         }
@@ -124,11 +190,15 @@ impl Context {
 
     pub(crate) fn open(self, state: &mut EditorState, app: &mut App) {
         if match &self.target {
+            Target::Scene(location) => !location.available(state),
             Target::Asset { path, .. } => !path.exists(),
             Target::Slice { path, key } => !state.project_slice_is_current(path, *key),
             Target::Folder(request) => !request.available(state),
             Target::Empty => false,
         } {
+            if matches!(&self.target, Target::Scene(_)) {
+                state.status_message = "Scene path unavailable or changed. Refresh Project and retry.".into();
+            }
             return;
         }
 
@@ -138,7 +208,7 @@ impl Context {
             let member = match &self.target {
                 Target::Asset { path, .. } => super::selection::highlighted(state, &super::rows::Cursor::Asset(path.clone())),
                 Target::Slice { path, key } => super::selection::highlighted(state, &super::rows::Cursor::Slice { path: path.clone(), key: *key }),
-                Target::Empty | Target::Folder(_) => false,
+                Target::Empty | Target::Folder(_) | Target::Scene(_) => false,
             };
             if member {
                 state.focus_panel = FocusPanel::Project;
@@ -161,6 +231,7 @@ impl Context {
 
         super::selection::clear(state);
         match self.target {
+            Target::Scene(location) => location.enter(state, app),
             Target::Asset { path, navigate } => {
                 audio::importer::inspect(state, app, &path);
                 if navigate && path.is_dir() {

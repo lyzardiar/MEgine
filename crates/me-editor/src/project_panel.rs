@@ -70,6 +70,30 @@ pub fn build_project_body(tree: &mut UiTree, state: &EditorState, w: f32, h: f32
     body
 }
 
+const FOLDER_FAVORITES: [(&str, &str, AssetFavorite); 7] = [
+    ("Fav_Models", "All Models", AssetFavorite::AllModels),
+    ("Fav_Textures", "All Textures", AssetFavorite::AllTextures),
+    ("Fav_Scenes", "All Scenes", AssetFavorite::AllScenes),
+    ("Fav_Materials", "All Materials", AssetFavorite::AllMaterials),
+    ("Fav_Fonts", "All Fonts", AssetFavorite::AllFonts),
+    ("Fav_Scripts", "All Scripts", AssetFavorite::AllScripts),
+    ("Fav_Audio", "All Audio", AssetFavorite::AllAudio),
+];
+
+// Called on explicit navigation, once, after open_folder expanded the ancestors.
+// Layout clamps to the available rows, even if the Project dock was closed.
+fn reveal_current_folder(state: &EditorState) {
+    if !state.project_two_column { return; }
+    let rows = state.project_folders.rows(state);
+    if let Some(index) = rows.iter().position(|&(i, _)| match i {
+        None => state.assets_root == state.current_dir,
+        Some(i) => state.asset_index[i].path == state.current_dir,
+    }) {
+        let header = 1 + FOLDER_FAVORITES.len() + state.project_bookmarks.entries.len();
+        state.project_folders.scroll.set((header + index) as f32 * ROW_H);
+    }
+}
+
 fn build_folder_pane(tree: &mut UiTree, state: &EditorState, width: f32, h: f32) -> UiNodeId {
     let pane = tree.spawn(
         "ProjectFolders",
@@ -77,15 +101,7 @@ fn build_folder_pane(tree: &mut UiTree, state: &EditorState, width: f32, h: f32)
         UiStyle { direction: FlexDir::Column, width: Some(width), height: Some(h), gap: 0.0, pad: Some([0.0, 2.0, 0.0, 0.0]), corner_radius: 0.0, clip_children: true, flex_shrink: 0.0, ..Default::default() },
     );
     let focused_panel = state.focus_panel == FocusPanel::Project;
-    let favorites = [
-        ("Fav_Models", "All Models", AssetFavorite::AllModels),
-        ("Fav_Textures", "All Textures", AssetFavorite::AllTextures),
-        ("Fav_Scenes", "All Scenes", AssetFavorite::AllScenes),
-        ("Fav_Materials", "All Materials", AssetFavorite::AllMaterials),
-        ("Fav_Fonts", "All Fonts", AssetFavorite::AllFonts),
-        ("Fav_Scripts", "All Scripts", AssetFavorite::AllScripts),
-        ("Fav_Audio", "All Audio", AssetFavorite::AllAudio),
-    ];
+    let favorites = FOLDER_FAVORITES;
     let flat = state.project_folders.rows(state);
     // Scroll the whole column. Pinning favorites hid the directory tree in short docks.
     let fixed_rows = favorites.len() + 1;
