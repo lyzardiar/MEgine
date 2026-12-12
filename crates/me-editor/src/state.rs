@@ -16,7 +16,7 @@ use me_agent::{
 };
 use me_base::{AssetGuid, Vec3};
 use me_ecs::{Entity, LocalTransform};
-use me_render::{DebugViewMode, GizmoAxis, GizmoMode, MeshMetadata, MeshRenderer};
+use me_render::{DebugViewMode, GizmoAxis, GizmoMode, MeshMetadata};
 use me_scene::{SceneAsset, SceneSubtree};
 use me_ui::{DockDropZone, DockTab, DockWorkspace, SplitAxis, UiRect};
 use std::cell::{Cell, RefCell};
@@ -251,7 +251,7 @@ pub struct EditorState {
     pub context_comp: Option<CompKind>,
     pub copied_entity: Option<SceneSubtree>,
     pub copied_transform: Option<LocalTransform>,
-    pub copied_mesh_renderer: Option<MeshRenderer>,
+    pub(crate) copied_component: Option<crate::inspector_actions::components::Clipboard>,
     pub clipboard_text: String,
     pub scene_ctx_hit: Option<(Entity, Vec3)>,
     pub(crate) scene_ctx_ground: Option<Vec3>,
@@ -556,7 +556,7 @@ impl EditorState {
             context_comp: None,
             copied_entity: None,
             copied_transform: None,
-            copied_mesh_renderer: None,
+            copied_component: None,
             clipboard_text: String::new(),
             scene_ctx_hit: None,
             scene_ctx_ground: None,

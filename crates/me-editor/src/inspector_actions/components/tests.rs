@@ -1,0 +1,174 @@
+use super::*;
+use crate::{control_actions::handle_unity_command, state::OpenMenu};
+use me_ecs::SceneRecordId;
+use me_render::CameraStackOverlay2D;
+use me_scene::TransactionLog;
+
+fn press(state: &mut EditorState, app: &mut App, id: &str) {
+    assert!(handle_unity_command(id, state, app, None), "{id}");
+}
+
+fn command(state: &mut EditorState, app: &mut App, kind: CompKind, id: &str) {
+    state.context_comp = Some(kind);
+    press(state, app, id);
+}
+
+fn history(app: &App) -> usize { app.world.resource::<TransactionLog>().undo_len() }
+
+#[test]
+fn camera_remove_clears_only_bound_rows_and_roundtrips_in_one_step() {
+    let mut app = crate::build_editor_app(true);
+    let mut state = EditorState::default();
+    let camera = Camera3D { projection: CameraProjection::Orthographic, far: 345.0, ..Default::default() };
+    let target = CameraTargetTexture { target_path: "assets/Test.rendertexture.ron".into(), ..Default::default() };
+    let overlay = app.world.spawn((LocalTransform::IDENTITY, SceneRecordId(14100), camera)).id();
+    let row = CameraStackOverlay2D { camera: RuntimeEntityBinding::Entity { entity: overlay, stable_id: 14100 }, layer_mask: 17 };
+    let extra = CameraStackOverlay2D { camera: RuntimeEntityBinding::Missing(999), layer_mask: 12 };
+    let stack = CameraStack2D { overlays: vec![extra, row], ..Default::default() };
+    let base = app.world.spawn((LocalTransform::IDENTITY, SceneRecordId(14101), camera, stack.clone())).id();
+    state.select_entity(Some(overlay), &app);
+    state.locked_entities.insert(base.to_bits());
+    let before = history(&app);
+    state.scene_dirty = false;
+    command(&mut state, &mut app, CompKind::Camera, "CompCtx_Remove");
+    assert_eq!(history(&app), before);
+    assert!(!state.scene_dirty && app.world.get::<Camera3D>(overlay).is_some());
+    state.locked_entities.remove(&base.to_bits());
+    command(&mut state, &mut app, CompKind::Camera, "CompCtx_Remove");
+    assert_eq!(history(&app), before + 1);
+    assert!(app.world.get::<Camera3D>(overlay).is_none());
+    assert_eq!(app.world.get::<CameraStack2D>(base).unwrap().overlays, [extra]);
+    state.undo(&mut app).unwrap();
+    assert_eq!(app.world.get::<Camera3D>(overlay), Some(&camera));
+    assert_eq!(app.world.get::<CameraStack2D>(base), Some(&stack));
+    state.redo(&mut app).unwrap();
+    assert!(app.world.get::<Camera3D>(overlay).is_none());
+    state.undo(&mut app).unwrap();
+
+    state.select_entity(Some(base), &app);
+    app.world.entity_mut(base).insert(target.clone());
+    command(&mut state, &mut app, CompKind::Camera, "CompCtx_Remove");
+    assert!(app.world.get::<CameraTargetTexture>(base).is_none());
+    assert!(app.world.get::<CameraStack2D>(base).is_none());
+    let document = me_scene::capture_scene_document(&mut app.world, "Removed");
+    let record = document.entities.iter().find(|r| r.stable_id == 14101).unwrap();
+    assert!(record.camera.is_none() && record.camera_stack_2d.is_none() && record.camera_target_texture.is_none());
+    state.undo(&mut app).unwrap();
+    assert_eq!(app.world.get::<Camera3D>(base), Some(&camera));
+    assert_eq!(app.world.get::<CameraTargetTexture>(base), Some(&target));
+    assert_eq!(app.world.get::<CameraStack2D>(base), Some(&stack));
+}
+
+#[test]
+fn add_respects_inspector_owner_existing_components_and_follow_dependency() {
+    let mut app = crate::build_editor_app(true);
+    let mut state = EditorState::default();
+    let a = app.world.spawn(LocalTransform::IDENTITY).id();
+    let b = app.world.spawn(LocalTransform::IDENTITY).id();
+    state.select_entity(Some(b), &app);
+    state.inspector_locked = true;
+    state.locked_entity = Some(a);
+    state.open_menu = OpenMenu::AddComponent;
+    press(&mut state, &mut app, "AddComp_Camera");
+    assert!(app.world.get::<Camera3D>(b).is_none());
+    assert!(!app.world.get::<Camera3D>(a).unwrap().active);
+    state.undo(&mut app).unwrap();
+    assert!(app.world.get::<Camera3D>(a).is_none());
+    state.redo(&mut app).unwrap();
+    let original = Camera3D { projection: CameraProjection::Orthographic, orthographic_size: 4.125, ..Default::default() };
+    app.world.entity_mut(a).insert((original, CameraFollow2D::default()));
+    state.scene_dirty = false;
+    let count = history(&app);
+    state.open_menu = OpenMenu::AddComponent;
+    press(&mut state, &mut app, "AddComp_Camera");
+    command(&mut state, &mut app, CompKind::Camera, "CompCtx_Remove");
+    assert_eq!(history(&app), count);
+    assert!(!state.scene_dirty);
+    assert_eq!(app.world.get::<Camera3D>(a), Some(&original));
+    command(&mut state, &mut app, CompKind::Camera, "CompCtx_Reset");
+    let reset = app.world.get::<Camera3D>(a).unwrap();
+    assert_eq!(reset.projection, CameraProjection::Orthographic);
+    assert_eq!(reset.orthographic_size, Camera3D::default().orthographic_size);
+    state.undo(&mut app).unwrap();
+    assert_eq!(app.world.get::<Camera3D>(a), Some(&original));
+    state.open_menu = OpenMenu::Component;
+    press(&mut state, &mut app, "AddComp_Camera");
+    assert!(app.world.get::<Camera3D>(b).is_some());
+    state.open_menu = OpenMenu::AddComponent;
+    press(&mut state, &mut app, "AddComp_Light");
+    assert!(app.world.get::<PointLight>(a).is_some());
+    let count = history(&app);
+    press(&mut state, &mut app, "AddComp_DirLight");
+    assert_eq!(history(&app), count);
+    assert!(app.world.get::<DirectionalLight>(a).is_none());
+    command(&mut state, &mut app, CompKind::PointLight, "CompCtx_Remove");
+    assert!(app.world.get::<PointLight>(a).is_none());
+    state.undo(&mut app).unwrap();
+    assert!(app.world.get::<PointLight>(a).is_some());
+}
+
+#[test]
+fn material_and_renderer_use_separate_fields_and_copy_is_read_only() {
+    let mut app = crate::build_editor_app(true);
+    let mut state = EditorState::default();
+    let from = MeshRenderer { mesh_id: 2, metallic: 0.72, normal_tex: 4, ..Default::default() };
+    let to = MeshRenderer { mesh_id: 3, enabled: false, receive_shadows: false, dynamic_occlusion: false,
+        metallic: 0.25, normal_tex: 7, ..Default::default() };
+    let source = app.world.spawn((LocalTransform::IDENTITY, from)).id();
+    let target = app.world.spawn((LocalTransform::IDENTITY, to)).id();
+    state.select_entity(Some(source), &app);
+    let count = history(&app);
+    state.scene_dirty = false;
+    command(&mut state, &mut app, CompKind::Material, "CompCtx_Copy");
+    assert_eq!(history(&app), count);
+    assert!(!state.scene_dirty);
+    state.inspector_locked = true;
+    state.locked_entity = Some(target);
+    state.open_menu = OpenMenu::AddComponent;
+    press(&mut state, &mut app, "AddComp_Mesh");
+    assert_eq!(history(&app), count);
+    command(&mut state, &mut app, CompKind::MeshFilter, "CompCtx_Remove");
+    assert_eq!(app.world.get::<MeshRenderer>(target), Some(&to));
+    command(&mut state, &mut app, CompKind::Material, "CompCtx_Paste");
+    assert_eq!(app.world.get::<MeshRenderer>(target), Some(&MeshRenderer { metallic: from.metallic, normal_tex: from.normal_tex, ..to }));
+    assert_eq!(app.world.get::<MeshRenderer>(source), Some(&from));
+    state.undo(&mut app).unwrap();
+    assert_eq!(app.world.get::<MeshRenderer>(target), Some(&to));
+    command(&mut state, &mut app, CompKind::MeshRenderer, "CompCtx_Reset");
+    assert_eq!(app.world.get::<MeshRenderer>(target), Some(&MeshRenderer { enabled: true, receive_shadows: true, dynamic_occlusion: true, ..to }));
+    state.undo(&mut app).unwrap();
+    command(&mut state, &mut app, CompKind::MeshRenderer, "CompCtx_Remove");
+    assert!(app.world.get::<MeshRenderer>(target).is_none());
+    state.undo(&mut app).unwrap();
+    assert_eq!(app.world.get::<MeshRenderer>(target), Some(&to));
+}
+
+#[test]
+fn adding_a_camera_to_a_linked_instance_only_changes_the_instance() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tmp/docs-artifacts/E44")
+        .join(me_project::unique_id().unwrap());
+    std::fs::create_dir_all(root.join("assets")).unwrap();
+    let root = root.canonicalize().unwrap();
+    let data = r#"(
+        schema_version: 25, name: "Component", entities: [(
+            stable_id: 10, name: "Component", tag: "", translation: (0.0, 0.0, 0.0),
+            rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+        )],
+    )"#;
+    let source = me_asset::create_prefab_asset(&root, "assets/Component.prefab.ron", data.as_bytes()).unwrap();
+    let mut state = EditorState::for_project(root.clone(), root.join("assets"));
+    let mut app = crate::build_editor_app(true);
+    state.new_2d_scene(&mut app);
+    state.open_asset(&source.path, &mut app, None);
+    let entity = state.selected.unwrap();
+    let overrides = |app: &App| app.world.get::<me_scene::PrefabInstanceNode>(entity).unwrap().overridden_fields.clone();
+    let before = overrides(&app);
+    state.open_menu = OpenMenu::AddComponent;
+    press(&mut state, &mut app, "AddComp_Camera");
+    assert!(app.world.get::<Camera3D>(entity).is_some());
+    assert_ne!(overrides(&app), before);
+    state.undo(&mut app).unwrap();
+    assert_eq!(overrides(&app), before);
+    assert!(app.world.get::<Camera3D>(entity).is_none());
+    assert_eq!(std::fs::read_to_string(source.path).unwrap(), data);
+}

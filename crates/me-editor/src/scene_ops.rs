@@ -12,7 +12,7 @@ use crate::state::audio::{self, Lifecycle};
 use me_base::Vec3;
 use me_ecs::{Entity, LocalTransform, ParentEntity};
 use me_physics::{BodyKind, Collider3D, ColliderShape3D, PhysicsSettings2D, PhysicsSettings3D, RigidBody3D, reset_physics_2d, reset_physics_3d, sync_bodies_and_colliders_2d, sync_bodies_and_colliders_3d};
-use me_render::{Camera3D, DirectionalLight, MeshRenderer, PointLight, SceneRenderer};
+use me_render::{Camera3D, DirectionalLight, SceneRenderer};
 use me_scene::{
     capture_scene_document, restore_scene_snapshot, save_prefab_subtree, scene_record_id, SceneActive, SceneName, SceneOp, TransactionBatch, TransactionLog,
 };
@@ -746,10 +746,14 @@ impl EditorState {
     }
 
     pub fn add_component_selected(&mut self, app: &mut App, kind: &str) {
-        let Some(e) = self.selected else {
+        let inspector = matches!(kind, "mesh" | "camera" | "dir_light" | "point_light" | "light" | "timeline" | "animator")
+            && self.open_menu != crate::state::OpenMenu::Component;
+        let target = if inspector { self.inspected_entity() } else { self.selected };
+        let Some(e) = target else {
             self.log("WARN", "Select a GameObject first before adding a Component");
             return;
         };
+        if crate::inspector_actions::components::add(self, app, e, kind) { return; }
         if matches!(kind, "audio_source" | "audio_listener") && audio::host(app).is_some() {
             audio::actions::add(self, app, e, kind == "audio_listener");
             return;
@@ -773,10 +777,6 @@ impl EditorState {
         }
         let mut em = app.world.entity_mut(e);
         let label = match kind {
-            "mesh" => { em.insert(MeshRenderer::default()); "MeshFilter + MeshRenderer" }
-            "camera" => { em.insert(Camera3D { active: false, ..Default::default() }); "Camera" }
-            "dir_light" => { em.insert(DirectionalLight::default()); "DirectionalLight" }
-            "light" | "point_light" => { em.insert(PointLight::default()); "PointLight" }
             "rigidbody" => { em.insert(RigidBody3D::default()); "RigidBody3D" }
             "rigidbody_static" => { em.insert(RigidBody3D { kind: BodyKind::Fixed, ..Default::default() }); "RigidBody3D (Static)" }
             "collider_box" => { em.insert(Collider3D::default()); "BoxCollider3D" }

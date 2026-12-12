@@ -1,11 +1,10 @@
 //! Route existing Inspector controls through the Prefab authoring transaction.
 
-use crate::state::{CompKind, EditorState};
+use crate::state::EditorState;
 use me_app::App;
 use me_ecs::Entity;
-use me_render::{Camera3D, DirectionalLight, MeshRenderer, PointLight};
+use me_render::{Camera3D, DirectionalLight, MeshRenderer};
 use me_scene::{PrefabInstanceNode, SceneActive, SceneOp, SceneStatic, TransactionBatch};
-use me_scene::format::{SerializedDirLight, SerializedMeshRenderer, SerializedPointLight};
 use me_scene::prefab_diff::{PrefabFieldId, PrefabFieldValue};
 use me_scene::transaction::{preview_live_prefab_field, read_live_prefab_field};
 use serde::Serialize;
@@ -131,7 +130,6 @@ pub(crate) fn command(state: &mut EditorState, app: &mut App, entity: Entity, na
         "CamActiveToggle" => toggle!(Camera3D, active, "camera.active"),
         "PickAlbTex_None" => edit(state, app, entity, "mesh.albedo_tex", &0u32),
         "PickNormTex_None" => edit(state, app, entity, "mesh.normal_tex", &0u32),
-        "CompCtx_Reset" | "CompCtx_Remove" | "CompCtx_Paste" => component(state, app, entity, name),
         _ => {
             if let Some(id) = name.strip_prefix("Shader_").and_then(|text| text.parse::<u32>().ok()).filter(|id| *id <= 2) {
                 edit(state, app, entity, "mesh.shading_model", &id)
@@ -145,43 +143,5 @@ pub(crate) fn command(state: &mut EditorState, app: &mut App, entity: Entity, na
                 edit(state, app, entity, "layer", layer)
             } else { false }
         }
-    }
-}
-
-fn component(state: &mut EditorState, app: &mut App, entity: Entity, action: &str) -> bool {
-    let Some(kind) = state.context_comp else { return false; };
-    let key = match kind {
-        CompKind::MeshFilter | CompKind::MeshRenderer | CompKind::Material => "mesh",
-        CompKind::DirectionalLight => "dir_light",
-        CompKind::PointLight => "point_light",
-        CompKind::Camera => "camera",
-        _ => return false,
-    };
-    if action == "CompCtx_Remove" && kind != CompKind::Material {
-        commit_field(state, app, entity, key, None);
-        return true;
-    }
-    if action == "CompCtx_Paste" {
-        if key != "mesh" || kind == CompKind::MeshFilter { return false; }
-        let Some((copy, live)) = state.copied_mesh_renderer.zip(app.world.get::<MeshRenderer>(entity)) else { return true; };
-        return edit(state, app, entity, key, &SerializedMeshRenderer::from(&MeshRenderer { mesh_id: live.mesh_id, ..copy }));
-    }
-    if action != "CompCtx_Reset" { return false; }
-    match kind {
-        CompKind::MeshFilter => edit(state, app, entity, "mesh.mesh_id", &0u32),
-        CompKind::MeshRenderer | CompKind::Material => {
-            let Some(mesh) = app.world.get::<MeshRenderer>(entity) else { return true; };
-            edit(state, app, entity, key, &SerializedMeshRenderer::from(&MeshRenderer { mesh_id: mesh.mesh_id, ..Default::default() }))
-        }
-        CompKind::DirectionalLight => {
-            let light = DirectionalLight::default();
-            edit(state, app, entity, key, &SerializedDirLight { color: light.color, intensity: light.intensity, cast_shadows: light.cast_shadows })
-        }
-        CompKind::PointLight => {
-            let light = PointLight::default();
-            edit(state, app, entity, key, &SerializedPointLight { color: light.color, intensity: light.intensity, range: light.range })
-        }
-        CompKind::Camera => edit(state, app, entity, key, &Camera3D::default()),
-        _ => false,
     }
 }

@@ -16,6 +16,8 @@ use me_render::{
 };
 use me_scene::{SceneActive, SceneLayer, SceneName, SceneOp, SceneStatic, SceneTag, TransactionBatch};
 
+pub(crate) mod components;
+
 pub fn comp_from_trigger(name: &str) -> Option<CompKind> {
     match name {
         "CompMenu_Transform" | "Fold_Transform" => Some(CompKind::Transform),
@@ -262,6 +264,7 @@ pub fn handle_inspector_command(
         }
         return true;
     }
+    if components::context(state, app, e, name) { return true; }
     if crate::prefab_input::command(state, app, e, name) { return true; }
     if let Some(kind @ (CompKind::AudioSource | CompKind::AudioListener)) = state.context_comp
         && let Some(action) = name.strip_prefix("CompCtx_")
@@ -342,8 +345,7 @@ pub fn handle_inspector_command(
         "CompCtx_Reset" | "CompCtx_Remove" if crate::inspector_graphic_effects::context(name, state, app, e) => return true,
         "CompCtx_Reset" | "CompCtx_Remove" if crate::lighting_2d_actions::component_context(name, state, app, e) => return true,
         "CompCtx_Reset" => reset_component(state, app, e),
-        "CompCtx_Copy" => copy_component(state, app, e),
-        "CompCtx_Paste" => paste_component(state, app, e),
+        "CompCtx_Copy" | "CompCtx_Paste" => return true,
         "CompCtx_Remove" => remove_component(state, app, e),
         other => {
             if let Some(mid) = other.strip_prefix("MatMesh_").and_then(|s| s.parse::<u32>().ok()) {
@@ -391,23 +393,12 @@ fn set_all_folds(state: &mut EditorState, collapsed: bool) {
 
 fn reset_component(state: &mut EditorState, app: &mut App, e: me_ecs::Entity) {
     let Some(kind) = state.context_comp else { return };
-    let reason = crate::inspector_camera_follow_2d::actions::camera_remove_reason(state, app, kind);
-    if !reason.is_empty() { state.log("WARN", reason); return; }
     match kind {
         CompKind::RigidBody | CompKind::Collider => { crate::inspector_components::physics_3d::command("CompCtx_Reset", state, app); return; }
         CompKind::ScriptSlot(id) => { crate::inspector_panel::script_actions::slot_action(state, app, e, id, "Reset"); return; }
         CompKind::Light2D | CompKind::ShadowCaster2D | CompKind::GraphicEffect(_) => return,
-        CompKind::Transform => state.edit_transform(app, e, |t| *t = LocalTransform::IDENTITY, "reset_transform"),
-        CompKind::MeshFilter => { if let Some(mut m) = app.world.get_mut::<MeshRenderer>(e) { m.mesh_id = 0; } }
-        CompKind::MeshRenderer | CompKind::Material => {
-            if let Some(mut m) = app.world.get_mut::<MeshRenderer>(e) {
-                let keep_id = m.mesh_id;
-                *m = MeshRenderer { mesh_id: keep_id, ..Default::default() };
-            }
-        }
-        CompKind::DirectionalLight => { app.world.entity_mut(e).insert(DirectionalLight::default()); }
-        CompKind::PointLight => { app.world.entity_mut(e).insert(PointLight::default()); }
-        CompKind::Camera => { app.world.entity_mut(e).insert(Camera3D::default()); }
+        CompKind::Transform | CompKind::MeshFilter | CompKind::MeshRenderer | CompKind::Material
+        | CompKind::DirectionalLight | CompKind::PointLight | CompKind::Camera => return,
         CompKind::AudioSource | CompKind::AudioListener => return,
         CompKind::Timeline => {
             let value = crate::legacy_animation::default_timeline();
@@ -422,41 +413,6 @@ fn reset_component(state: &mut EditorState, app: &mut App, e: me_ecs::Entity) {
         CompKind::NavLink3D => { crate::nav_actions::link::edit(state, app, e, Some(Default::default()), "Reset NavMesh Link 3D"); return; }
         CompKind::NavSurface3D => return,
     }
-    state.log("INFO", format!("Reset {}", kind.label()));
-}
-
-fn copy_component(state: &mut EditorState, app: &App, e: me_ecs::Entity) {
-    match state.context_comp {
-        Some(CompKind::Transform) => {
-            state.copied_transform = app.world.get::<LocalTransform>(e).copied();
-            state.log("INFO", "Copied Transform values");
-        }
-        Some(CompKind::MeshRenderer | CompKind::Material) => {
-            state.copied_mesh_renderer = app.world.get::<MeshRenderer>(e).copied();
-            state.log("INFO", "Copied MeshRenderer / Material values");
-        }
-        _ => {}
-    }
-}
-
-fn paste_component(state: &mut EditorState, app: &mut App, e: me_ecs::Entity) {
-    match state.context_comp {
-        Some(CompKind::Transform) => {
-            if let Some(cp) = state.copied_transform {
-                state.edit_transform(app, e, |t| *t = cp, "paste_transform");
-            }
-        }
-        Some(CompKind::MeshRenderer | CompKind::Material) => {
-            if let Some(cp) = state.copied_mesh_renderer
-                && let Some(mut mr) = app.world.get_mut::<MeshRenderer>(e)
-            {
-                let keep_mesh = mr.mesh_id;
-                *mr = MeshRenderer { mesh_id: keep_mesh, ..cp };
-                state.log("INFO", "Pasted Material / MeshRenderer values");
-            }
-        }
-        _ => {}
-    }
 }
 
 fn remove_component(state: &mut EditorState, app: &mut App, e: me_ecs::Entity) {
@@ -464,10 +420,7 @@ fn remove_component(state: &mut EditorState, app: &mut App, e: me_ecs::Entity) {
     match kind {
         CompKind::RigidBody | CompKind::Collider => { crate::inspector_components::physics_3d::command("CompCtx_Remove", state, app); return; }
         CompKind::ScriptSlot(id) => { crate::inspector_panel::script_actions::slot_action(state, app, e, id, "Remove"); return; }
-        CompKind::MeshFilter | CompKind::MeshRenderer => { app.world.entity_mut(e).remove::<MeshRenderer>(); }
-        CompKind::DirectionalLight => { app.world.entity_mut(e).remove::<DirectionalLight>(); }
-        CompKind::PointLight => { app.world.entity_mut(e).remove::<PointLight>(); }
-        CompKind::Camera => { app.world.entity_mut(e).remove::<Camera3D>(); }
+        CompKind::MeshFilter | CompKind::MeshRenderer | CompKind::DirectionalLight | CompKind::PointLight | CompKind::Camera => return,
         CompKind::AudioSource | CompKind::AudioListener => return,
         CompKind::Timeline => {
             crate::legacy_animation::set_timeline(state, app, e, None, "Remove Timeline Player");
@@ -482,7 +435,6 @@ fn remove_component(state: &mut EditorState, app: &mut App, e: me_ecs::Entity) {
         CompKind::NavSurface3D => return,
         CompKind::Transform | CompKind::Material | CompKind::Light2D | CompKind::ShadowCaster2D | CompKind::GraphicEffect(_) => return,
     }
-    state.log("INFO", format!("Removed {}", kind.label()));
 }
 
 pub fn commit_inspector_name(state: &mut EditorState, app: &mut App) {

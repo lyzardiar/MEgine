@@ -960,6 +960,14 @@ impl EditorInputController {
             state.focus_panel = FocusPanel::Scene;
             return;
         }
+        // Preserve the top menu's Hierarchy target until the component command has run.
+        if state.open_menu == OpenMenu::Component && matches!(name.as_str(),
+            "AddComp_Mesh" | "AddComp_Camera" | "AddComp_DirLight" | "AddComp_Light" | "AddComp_Timeline" | "AddComp_Animator")
+        {
+            handle_unity_command(&name, state, app, renderer.as_deref_mut());
+            state.close_menus();
+            return;
+        }
         if crate::inspector_ik2d::keep_picker_open(state, &name) || crate::inspector_panel::line_renderer_2d::keep_color_menu(state, &name) || crate::inspector_raw_image::keep_menu(state, &name) || crate::inspector_2d::inspector_sprite_shape_2d::actions::keep_menu(state, &name) {
             handle_unity_command(&name, state, app, renderer.as_deref_mut());
             return;

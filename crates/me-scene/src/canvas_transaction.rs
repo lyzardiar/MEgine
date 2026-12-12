@@ -16,6 +16,9 @@ use me_render::{Camera3D, Light2D, LightMode2D, ShadowCaster2D, SpriteMask2D, Sp
 pub enum CanvasComponentEdit {
     Sibling(Option<u32>),
     Camera(Option<Camera3D>),
+    MeshRenderer(Option<me_render::MeshRenderer>),
+    DirectionalLight(Option<me_render::DirectionalLight>),
+    PointLight(Option<me_render::PointLight>),
     CameraTargetTexture(Option<crate::CameraTargetTexture>),
     ImageRenderTexture(me_asset::RenderTextureRef),
     /// Set or remove the entire renderer. For skinning repair, submit a default renderer
@@ -147,6 +150,9 @@ impl CanvasComponentEdit {
         match self {
             Self::Sibling(index) => Self::Sibling(swap(&mut entity, &index.map(SiblingIndex)).map(|i| i.0)),
             Self::Camera(value) => Self::Camera(swap(&mut entity, value)),
+            Self::MeshRenderer(value) => Self::MeshRenderer(swap(&mut entity, value)),
+            Self::DirectionalLight(value) => Self::DirectionalLight(swap(&mut entity, value)),
+            Self::PointLight(value) => Self::PointLight(swap(&mut entity, value)),
             Self::CameraTargetTexture(value) => Self::CameraTargetTexture(swap(&mut entity, value)),
             Self::ImageRenderTexture(value) => {
                 let Some(mut image) = entity.get_mut::<UiImage>() else { return self.clone(); };
@@ -312,6 +318,16 @@ pub(super) fn apply_canvas_edit(world: &mut World, entity_bits: u64, component: 
     }
     let component = component.canonical_author_value();
     let unchanged = match component.as_ref() {
+        CanvasComponentEdit::Camera(value) => live.get::<Camera3D>() == value.as_ref(),
+        CanvasComponentEdit::MeshRenderer(value) => live.get::<me_render::MeshRenderer>() == value.as_ref(),
+        CanvasComponentEdit::DirectionalLight(value) => {
+            let fields = |light: &me_render::DirectionalLight| (light.color, light.intensity, light.cast_shadows);
+            live.get::<me_render::DirectionalLight>().map(fields) == value.as_ref().map(fields)
+        }
+        CanvasComponentEdit::PointLight(value) => {
+            let fields = |light: &me_render::PointLight| (light.color, light.intensity, light.range);
+            live.get::<me_render::PointLight>().map(fields) == value.as_ref().map(fields)
+        }
         CanvasComponentEdit::CameraTargetTexture(value) => live.get::<crate::CameraTargetTexture>() == value.as_ref(),
         CanvasComponentEdit::ImageRenderTexture(value) => live.get::<UiImage>().ok_or(TxError::MissingRenderTextureImage(entity_bits))?.render_texture() == *value,
         CanvasComponentEdit::RawImage(value) => match (live.get::<crate::UiRawImage>(), value) {

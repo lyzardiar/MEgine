@@ -1,0 +1,221 @@
+//! Native Inspector component commands. The same transactions track live Prefab overrides.
+use crate::{
+    canvas_ops::edit_op,
+    menu_engine::{MenuEntry, item_ex},
+    state::{CompKind, EditorState},
+};
+use me_app::App;
+use me_ecs::{Entity, LocalTransform};
+use me_render::{Camera3D, CameraFollow2D, CameraProjection, CameraStack2D, DirectionalLight, MeshRenderer, PointLight, RuntimeEntityBinding};
+use me_scene::{CameraTargetTexture, CanvasComponentEdit as Edit, SceneOp, TransactionBatch};
+
+#[cfg(test)]
+mod tests;
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Clipboard {
+    Camera(Camera3D),
+    Mesh(CompKind, MeshRenderer),
+    Directional(DirectionalLight),
+    Point(PointLight),
+}
+
+pub(crate) fn handles(kind: CompKind) -> bool {
+    matches!(kind, CompKind::Transform | CompKind::Camera | CompKind::MeshFilter | CompKind::MeshRenderer
+        | CompKind::Material | CompKind::DirectionalLight | CompKind::PointLight)
+}
+
+pub(crate) fn can_paste(state: &EditorState, kind: CompKind) -> bool {
+    match (kind, state.copied_component) {
+        (CompKind::Transform, _) => state.copied_transform.is_some(),
+        (CompKind::Camera, Some(Clipboard::Camera(_)))
+        | (CompKind::DirectionalLight, Some(Clipboard::Directional(_)))
+        | (CompKind::PointLight, Some(Clipboard::Point(_))) => true,
+        (target, Some(Clipboard::Mesh(source, _))) => source == target,
+        _ => false,
+    }
+}
+
+pub(crate) fn blocked(state: &EditorState, app: &App, entity: Entity) -> &'static str {
+    if state.is_playing || state.is_paused || state.script_debug.paused.is_some() { "Read-only while playing" }
+    else if state.locked_entities.contains(&entity.to_bits()) { "GameObject is locked" }
+    else if app.world.get::<LocalTransform>(entity).is_none() { "Select a GameObject" }
+    else { "" }
+}
+
+fn add_reason(state: &EditorState, app: &App, entity: Entity, kind: &str) -> &'static str {
+    let reason = blocked(state, app, entity);
+    if !reason.is_empty() { return reason; }
+    match kind {
+        "mesh" if app.world.get::<MeshRenderer>(entity).is_some() => "Already added",
+        "camera" if app.world.get::<Camera3D>(entity).is_some() => "Already added",
+        "dir_light" if app.world.get::<DirectionalLight>(entity).is_some() => "Already added",
+        "point_light" | "light" if app.world.get::<PointLight>(entity).is_some() => "Already added",
+        "point_light" | "light" | "dir_light" if app.world.get::<DirectionalLight>(entity).is_some()
+            || app.world.get::<PointLight>(entity).is_some() || app.world.get::<me_render::SpotLight>(entity).is_some() => "Already has a light",
+        _ => "",
+    }
+}
+
+pub(crate) fn entry(state: &EditorState, app: &App, target: Option<Entity>, kind: &str, id: &str, icon: char, title: &str) -> MenuEntry {
+    let reason = target.map_or("Select a GameObject", |entity| add_reason(state, app, entity, kind));
+    item_ex(id, Some(icon), title, reason, reason.is_empty(), false)
+}
+
+pub(crate) fn add(state: &mut EditorState, app: &mut App, entity: Entity, kind: &str) -> bool {
+    let (edit, label) = match kind {
+        "mesh" => (Edit::MeshRenderer(Some(Default::default())), "Add Mesh Filter + Mesh Renderer"),
+        "camera" => (Edit::Camera(Some(Camera3D { active: false, ..Default::default() })), "Add Camera"),
+        "dir_light" => (Edit::DirectionalLight(Some(Default::default())), "Add Directional Light"),
+        "point_light" | "light" => (Edit::PointLight(Some(Default::default())), "Add Point Light"),
+        _ => return false,
+    };
+    let reason = add_reason(state, app, entity, kind);
+    if !reason.is_empty() { state.log("WARN", reason); return true; }
+    crate::canvas_ops::edit_components(state, app, entity, label, [edit]);
+    true
+}
+
+pub(crate) fn remove_reason(state: &EditorState, app: &App, entity: Entity, kind: CompKind) -> &'static str {
+    match kind {
+        CompKind::MeshFilter => "Use Remove Mesh Filter + Mesh Renderer on the renderer",
+        CompKind::MeshRenderer if app.world.get::<me_render::SkinnedMesh3D>(entity).is_some() => "Skinned Mesh requires a renderer",
+        CompKind::Camera => crate::inspector_camera_follow_2d::actions::camera_remove_reason(state, app, kind),
+        _ => "",
+    }
+}
+
+fn stack_links(app: &mut App, camera: Entity) -> Vec<(Entity, CameraStack2D)> {
+    let id = me_scene::scene_record_id(&app.world, camera).unwrap_or_else(|| camera.to_bits());
+    let mut edits: Vec<_> = app.world.query::<(Entity, &CameraStack2D)>().iter(&app.world).filter_map(|(base, stack)| {
+        if base == camera { return None; }
+        let matches = |row: &me_render::CameraStackOverlay2D| matches!(row.camera,
+            RuntimeEntityBinding::Entity { entity, stable_id } if entity == camera && stable_id == id);
+        if !stack.overlays.iter().any(matches) { return None; }
+        let mut next = stack.clone();
+        next.overlays.retain(|row| !matches(row));
+        Some((base, next))
+    }).collect();
+    edits.sort_by_key(|(base, _)| base.to_bits());
+    edits
+}
+
+fn camera_ops(state: &EditorState, app: &mut App, entity: Entity, action: &str) -> Result<Vec<SceneOp>, &'static str> {
+    let current = *app.world.get::<Camera3D>(entity).ok_or("Missing Camera")?;
+    let entity_bits = entity.to_bits();
+    let base = app.world.get::<CameraStack2D>(entity).is_some();
+    let links = stack_links(app, entity);
+    if action == "CompCtx_Remove" {
+        let mut ops = Vec::new();
+        for (owner, stack) in links {
+            if !blocked(state, app, owner).is_empty() {
+                return Err("A camera stack using this camera is locked. Unlock it first.");
+            }
+            ops.push(SceneOp::SetCameraStack2D { entity_bits: owner.to_bits(), stack: Some(stack) });
+        }
+        if base { ops.push(SceneOp::SetCameraStack2D { entity_bits, stack: None }); }
+        if app.world.get::<CameraTargetTexture>(entity).is_some() {
+            ops.push(edit_op(entity, Edit::CameraTargetTexture(None)));
+        }
+        ops.push(SceneOp::RemoveCamera3D { entity_bits });
+        return Ok(ops);
+    }
+    // Keep the routing components on the destination. A settings paste cannot detach a stack.
+    let constrained = base || !links.is_empty() || app.world.get::<CameraFollow2D>(entity).is_some();
+    let next = if action == "CompCtx_Paste" {
+        let Some(Clipboard::Camera(camera)) = state.copied_component else { return Err("Copy a Camera first"); };
+        if constrained && camera.projection != CameraProjection::Orthographic
+            || !links.is_empty() && (!camera.active || camera.pixel_perfect_2d.is_some()) {
+            return Err("Copied settings conflict with this camera stack or Camera Follow 2D");
+        }
+        camera
+    } else {
+        let mut camera = Camera3D { active: current.active, ..Default::default() };
+        if constrained { camera.projection = CameraProjection::Orthographic; }
+        camera
+    };
+    Ok(vec![edit_op(entity, Edit::Camera(Some(next)))])
+}
+
+fn copy(state: &mut EditorState, app: &App, entity: Entity, kind: CompKind) {
+    let world = &app.world;
+    if kind == CompKind::Transform {
+        state.copied_transform = world.get::<LocalTransform>(entity).copied();
+    } else {
+        state.copied_component = match kind {
+            CompKind::Camera => world.get::<Camera3D>(entity).copied().map(Clipboard::Camera),
+            CompKind::DirectionalLight => world.get::<DirectionalLight>(entity).copied().map(Clipboard::Directional),
+            CompKind::PointLight => world.get::<PointLight>(entity).copied().map(Clipboard::Point),
+            _ => world.get::<MeshRenderer>(entity).copied().map(|mesh| Clipboard::Mesh(kind, mesh)),
+        };
+    }
+    if can_paste(state, kind) { state.log("INFO", format!("Copied {} values", kind.label())); }
+}
+
+fn edits(state: &EditorState, app: &mut App, entity: Entity, kind: CompKind, action: &str) -> Result<Vec<SceneOp>, &'static str> {
+    let remove = action == "CompCtx_Remove";
+    let paste = action == "CompCtx_Paste";
+    if remove {
+        let reason = remove_reason(state, app, entity, kind);
+        if !reason.is_empty() { return Err(reason); }
+    }
+    let copied = state.copied_component.filter(|_| paste);
+    let edit = match kind {
+        CompKind::Camera => return camera_ops(state, app, entity, action),
+        CompKind::DirectionalLight => {
+            app.world.get::<DirectionalLight>(entity).ok_or("Missing Directional Light")?;
+            let value = if let Some(Clipboard::Directional(light)) = copied { light } else { Default::default() };
+            Edit::DirectionalLight((!remove).then_some(value))
+        }
+        CompKind::PointLight => {
+            app.world.get::<PointLight>(entity).ok_or("Missing Point Light")?;
+            let value = if let Some(Clipboard::Point(light)) = copied { light } else { Default::default() };
+            Edit::PointLight((!remove).then_some(value))
+        }
+        CompKind::MeshFilter | CompKind::MeshRenderer | CompKind::Material => {
+            let mut live = *app.world.get::<MeshRenderer>(entity).ok_or("Missing Mesh Renderer")?;
+            let source = if let Some(Clipboard::Mesh(_, mesh)) = copied { mesh } else { Default::default() };
+            if kind == CompKind::Material {
+                if remove { return Err("Material is part of Mesh Renderer"); }
+                return Ok(vec![SceneOp::SetMeshMaterial { entity_bits: entity.to_bits(), material: Box::new(source) }]);
+            }
+            if kind == CompKind::MeshFilter {
+                if app.world.get::<me_render::SkinnedMesh3D>(entity).is_some() { return Err("Change the skinned mesh source instead"); }
+                live.mesh_id = source.mesh_id;
+            } else {
+                live.enabled = source.enabled;
+                live.cast_shadows = source.cast_shadows;
+                live.receive_shadows = source.receive_shadows;
+                live.dynamic_occlusion = source.dynamic_occlusion;
+            }
+            Edit::MeshRenderer((!remove).then_some(live))
+        }
+        _ => return Err("Unsupported component"),
+    };
+    Ok(vec![edit_op(entity, edit)])
+}
+
+pub(super) fn context(state: &mut EditorState, app: &mut App, entity: Entity, action: &str) -> bool {
+    if !matches!(action, "CompCtx_Reset" | "CompCtx_Remove" | "CompCtx_Copy" | "CompCtx_Paste") { return false; }
+    let Some(kind) = state.context_comp.filter(|kind| handles(*kind)) else { return false; };
+    if action == "CompCtx_Copy" { copy(state, app, entity, kind); return true; }
+    let reason = blocked(state, app, entity);
+    if !reason.is_empty() { state.log("WARN", reason); return true; }
+    if action == "CompCtx_Paste" && !can_paste(state, kind) { return true; }
+    if kind == CompKind::Transform {
+        if action == "CompCtx_Reset" { state.edit_transform(app, entity, |t| *t = LocalTransform::IDENTITY, "reset_transform"); }
+        if action == "CompCtx_Paste" && let Some(value) = state.copied_transform {
+            state.edit_transform(app, entity, |t| *t = value, "paste_transform");
+        }
+        return true;
+    }
+    match edits(state, app, entity, kind, action) {
+        Ok(ops) => {
+            let verb = match action { "CompCtx_Reset" => "Reset", "CompCtx_Paste" => "Paste", _ => "Remove" };
+            let label = format!("{verb} {}", kind.label());
+            state.commit_tx(app, TransactionBatch { label, ops });
+        }
+        Err(reason) => state.log("WARN", reason),
+    }
+    true
+}
