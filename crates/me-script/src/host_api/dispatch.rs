@@ -262,17 +262,17 @@ fn scene_api<'js>(ctx: &Ctx<'js>, current: &RefCell<Option<Invocation>>, op: &st
             let scene = if op == "scene.current" { &snapshot.scene } else { &snapshot.additive_scene };
             let Some(scene) = scene else { return Ok(Value::new_null(ctx.clone())); };
             let object = Object::new(ctx.clone())?;
-            object.set("name", scene.name.as_str())?;
-            object.set("path", scene.path.as_str())?;
-            object.set("buildIndex", scene.build_index.map_or_else(|| Ok(Value::new_null(ctx.clone())), |index| index.into_js(ctx))?)?;
-            object.set("enabledCount", scene.enabled_count)?;
+            object.prop("name", rquickjs::object::Property::from(scene.name.as_str()).enumerable())?;
+            object.prop("path", rquickjs::object::Property::from(scene.path.as_str()).enumerable())?;
+            object.prop("buildIndex", rquickjs::object::Property::from(scene.build_index.map_or_else(|| Ok(Value::new_null(ctx.clone())), |index| index.into_js(ctx))?).enumerable())?;
+            object.prop("enabledCount", rquickjs::object::Property::from(scene.enabled_count).enumerable())?;
             Ok(object.into_value())
         }
         "scene.lastError" => {
             let Some((code, message)) = &snapshot.scene_error else { return Ok(Value::new_null(ctx.clone())); };
             let object = Object::new(ctx.clone())?;
-            object.set("code", code.as_str())?;
-            object.set("message", message.as_str())?;
+            object.prop("code", rquickjs::object::Property::from(code.as_str()).enumerable())?;
+            object.prop("message", rquickjs::object::Property::from(message.as_str()).enumerable())?;
             Ok(object.into_value())
         }
         "scene.load" | "scene.loadByIndex" | "scene.loadAdditive" | "scene.loadAdditiveByIndex" | "scene.unloadAdditive" => {

@@ -223,6 +223,7 @@ pub fn end_play_session(world: &mut World) {
 }
 
 fn shutdown(world: &mut World, host: &mut ScriptHost) {
+    if let Some(mut queue) = world.get_resource_mut::<crate::SceneSwitchQueue>() { queue.take_request(); }
     #[cfg(not(target_arch = "wasm32"))]
     drop(host.hot_reload.take());
     host.vm.script.host.invalidate_snapshot();

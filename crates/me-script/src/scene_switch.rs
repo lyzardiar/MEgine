@@ -14,7 +14,8 @@ pub enum SceneSwitchTarget {
 
 impl SceneSwitchTarget {
     pub(crate) fn script_path(path: String, additive: bool) -> Option<Self> {
-        if path.len() > crate::host_api::MAX_TEXT_BYTES || me_project::relative_path(std::path::Path::new(&path)).is_err() { return None; }
+        if path.trim().is_empty() || path.len() > crate::host_api::MAX_TEXT_BYTES || me_project::relative_path(std::path::Path::new(&path)).is_err() { return None; }
+        let path = crate::loader::validate_project_path(&path).ok()?;
         Some(if additive { Self::AdditivePathOrName(path) } else { Self::PathOrName(path) })
     }
 
@@ -38,6 +39,7 @@ pub struct SceneSwitchQueue {
     pub additive: Option<ActiveRuntimeScene>,
     pub last_error: Option<ProjectError>,
     pending: Option<SceneSwitchTarget>,
+    superseded: bool,
     tearing_down: bool,
     /// Single replacement revision, consumed by presentation reset paths.
     pub revision: u64,
@@ -45,7 +47,7 @@ pub struct SceneSwitchQueue {
 
 impl SceneSwitchQueue {
     pub fn new(current: ActiveRuntimeScene) -> Self {
-        Self { current, additive: None, last_error: None, pending: None, tearing_down: false, revision: 1 }
+        Self { current, additive: None, last_error: None, pending: None, superseded: false, tearing_down: false, revision: 1 }
     }
 
     pub fn request(&mut self, address: SceneSwitchTarget) -> bool {
@@ -53,13 +55,21 @@ impl SceneSwitchQueue {
             tracing::warn!("SceneSwitchIgnoredDuringTeardown");
             return false;
         }
-        if self.pending.replace(address).is_some() { tracing::debug!("SceneSwitchSuperseded"); }
+        if self.pending.replace(address).is_some() && !self.superseded {
+            self.superseded = true;
+            tracing::debug!(code = "SceneSwitchSuperseded", "SceneSwitchSuperseded");
+        }
         true
     }
 
     pub fn load_by_guid(&mut self, guid: AssetGuid) -> bool { self.request(SceneSwitchTarget::Guid(guid)) }
 
-    pub fn take_request(&mut self) -> Option<SceneSwitchTarget> { self.pending.take() }
+    pub fn pending(&self) -> Option<&SceneSwitchTarget> { self.pending.as_ref() }
+
+    pub fn take_request(&mut self) -> Option<SceneSwitchTarget> {
+        self.superseded = false;
+        self.pending.take()
+    }
 
     pub fn set_tearing_down(&mut self, active: bool) { self.tearing_down = active; }
 
