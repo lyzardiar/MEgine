@@ -7,37 +7,45 @@ use crate::lighting_2d_actions as actions;
 use crate::state::EditorState;
 use crate::theme_ext::pk;
 use me_app::App;
-use me_render::{Light2DKind, SORTING_LAYERS_2D};
+use me_render::{Light2DKind, Lighting2DPreview, Lighting2DStats, SORTING_LAYERS_2D};
 use me_scene::SceneName;
 use me_ui::icons::lucide as ic;
 use me_ui::{FontKind, UiNodeId, UiStyle, UiTree, WidgetKind};
 
 pub(crate) fn build(tree: &mut UiTree, parent: UiNodeId, app: &App, state: &EditorState) {
     let open = !state.canvas_fields_folded.contains("LightSec_2D");
-    component_header(tree, state, parent, "LightSec_2D", Some((ic::LIGHTBULB, pk::IC_LIGHT)), "2D Lights & Shadow Summary", open, None);
+    component_header(tree, state, parent, "LightSec_2D", Some((ic::LIGHTBULB, pk::IC_LIGHT)), "2D Lighting", open, None);
     if !open { return; }
     let body = section_body(tree, "Light2dMixer");
     tree.add_child(parent, body);
     let mut lights: Vec<_> = actions::lights(&app.world).collect();
     lights.sort_by_key(|(e, _)| crate::canvas_ops::order_key(&app.world, *e));
     let active = lights.iter().filter(|(e, light)| actions::active(app, *e, light)).count();
-    let summary = match state.lighting_stats {
-        Some(stats) => {
-            let mode = if stats.lightmap_stride == 4 { "4×MRT Directional" } else { "1×Flat" };
-            let slices = stats.lightmap_slices * stats.lightmap_stride as usize;
-            let suffix = if stats.zero_light_passthrough() { " · Passthrough" } else { "" };
-            format!("Active 2D Lights: {} · LightMap: {mode} ({slices} slices){suffix}", stats.active_lights)
-        }
-        None => format!("Active 2D Lights: {active} · LightMap: —"),
+    let width = crate::insp_widgets::inspector_available_width(tree, body);
+    crate::insp_widgets::compact_inspector_section(tree, body, width);
+    let scene_preview = preview(state);
+    let scene_stats = state.lighting_stats.scene.filter(|stats| stats.preview == scene_preview);
+    let scene_summary = if scene_preview.enabled() {
+        preview_summary("Scene", scene_stats, false)
+    } else {
+        "Scene · 2D light preview off".into()
     };
-    note(tree, body, "Light2dMixerStats", &summary, pk::IC_CANVAS);
+    note(tree, body, "Light2dMixerStatsScene", &scene_summary, pk::IC_CANVAS);
+    let game_summary = preview_summary("Game", state.lighting_stats.game, state.lighting_stats.multi_camera_game);
+    note(tree, body, "Light2dMixerStatsGame", &game_summary, pk::IC_CANVAS);
+    if state.scene_is_2d {
+        let label = if scene_preview.enabled() { "Disable Scene 2D Lights" } else { "Enable Scene 2D Lights" };
+        button(tree, state, body, "Btn_LightingScenePreview", label, scene_preview.enabled(), pk::IC_CANVAS, true);
+    }
     let casters = app.world.archetypes().iter().flat_map(|a| a.entities()).filter(|e| app.world.get::<me_render::ShadowCaster2D>(e.id())
         .is_some_and(|caster| caster.enabled && EditorState::is_entity_active(app, e.id()) && crate::lighting_2d_geometry::caster_issue(state, &app.world, e.id(), caster).is_none())).count();
-    note(tree, body, "Light2dMixerCasterCount", &format!("Active Shadow Casters: {casters}"), pk::MUTED);
+    note(tree, body, "Light2dMixerCasterCount",
+        &format!("Scene components · Active lights: {active} / {} · Shadow casters: {casters}", lights.len()), pk::MUTED);
     for (entity, light) in lights {
         let bits = entity.to_bits();
         let row = kit::row(tree, format!("Light2dMixerRow_{bits}"), 24.0, 4.0, [4.0; 2]);
-        tree.set_style(row, UiStyle { fill_color: pk::ZEBRA, ..tree.get(row).unwrap().style });
+        let selected = state.selected == Some(entity);
+        tree.set_style(row, UiStyle { fill_color: if selected { pk::SEL } else { pk::ZEBRA }, ..tree.get(row).unwrap().style });
         let checkbox = checkbox_box(tree, &format!("Chk_Lighting2dEnabled@{bits}"), light.enabled);
         tree.add_child(row, checkbox);
         let (glyph, color) = actions::light_icon(light.kind);
@@ -46,9 +54,11 @@ pub(crate) fn build(tree: &mut UiTree, parent: UiNodeId, app: &App, state: &Edit
         let caption = app.world.get::<SceneName>(entity).map(|n| n.0.as_str()).unwrap_or("Light 2D");
         let name = kit::text_grow(tree, format!("Light2dMixerRow_{bits}::name"), caption, 11.0, pk::TEXT, FontKind::Sans);
         tree.add_child(row, name);
-        let [r, g, b] = light.color.map(|c| if c.is_finite() { c.clamp(0.0, 1.0) } else { 0.0 });
-        let swatch = tree.spawn(format!("Light2dMixerRow_{bits}::color"), WidgetKind::Panel, UiStyle { width: Some(14.0), height: Some(12.0), fill_color: [r, g, b, 1.0], corner_radius: 2.0, flex_shrink: 0.0, ..Default::default() });
-        tree.add_child(row, swatch);
+        if width >= 220.0 {
+            let [r, g, b] = light.color.map(|c| if c.is_finite() { c.clamp(0.0, 1.0) } else { 0.0 });
+            let swatch = tree.spawn(format!("Light2dMixerRow_{bits}::color"), WidgetKind::Panel, UiStyle { width: Some(14.0), height: Some(12.0), fill_color: [r, g, b, 1.0], corner_radius: 2.0, flex_shrink: 0.0, ..Default::default() });
+            tree.add_child(row, swatch);
+        }
         let value = kit::fixed(tree, format!("Light2dMixerValue_{bits}"), 46.0, 24.0);
         tree.set_style(value, UiStyle { direction: me_ui::FlexDir::Row, ..tree.get(value).unwrap().style });
         tree.add_child(row, value);
@@ -62,8 +72,11 @@ pub(crate) fn build(tree: &mut UiTree, parent: UiNodeId, app: &App, state: &Edit
             31 => "All".into(),
             _ => SORTING_LAYERS_2D.iter().enumerate().filter_map(|(i, (name, _))| (mask & (1 << i) != 0).then_some(*name)).collect::<Vec<_>>().join(", "),
         };
-        let detail = if light.kind == Light2DKind::Point { format!("Point · R {:.2}–{:.2} · H {:.2} · Layers: {layers}", light.inner_radius, light.outer_radius, light.height) }
+        let mut detail = if light.kind == Light2DKind::Point { format!("Point · R {:.2}–{:.2} · H {:.2} · Layers: {layers}", light.inner_radius, light.outer_radius, light.height) }
             else { format!("Global · Layers: {layers}") };
+        if !light.enabled { detail.push_str(" · Component disabled"); }
+        else if !EditorState::is_entity_active(app, entity) { detail.push_str(" · Inactive in hierarchy"); }
+        else if light.validate().is_err() { detail.push_str(" · Invalid settings"); }
         note(tree, body, &format!("Light2dMixerLayers_{bits}"), &detail, pk::MUTED);
     }
     button(tree, state, body, "Create_GlobalLight2D", "+ Global Light 2D", false, pk::IC_CANVAS, true);
@@ -102,7 +115,10 @@ pub(crate) fn draw_hierarchy_badges(tree: &mut UiTree, parent: UiNodeId, id: &st
 
 pub(crate) fn attach_tooltip(tree: &mut UiTree, root: UiNodeId, app: &App, state: &EditorState, width: f32, height: f32) -> bool {
     let text = match state.hovered.as_str() {
-        "Btn_SceneToggle2dLighting" => format!("2D Light: {} · Scene preview", if state.scene_lighting_2d { "ON" } else { "OFF" }),
+        "Btn_SceneToggle2dLighting" | "Btn_LightingScenePreview" => {
+            format!("Scene 2D lights {} · Game is independent", if preview(state).enabled() { "on" } else { "off" })
+        }
+        row if row.starts_with("Chk_Lighting2dEnabled@") => "Enable light component in Scene and Game".into(),
         "GamePixelPerfectStatus" => {
             let Some([w, h]) = state.lighting_game_tooltip.get() else { return false };
             format!("LightMap2D locked to {w}×{h} reference grid")
@@ -127,10 +143,42 @@ pub(crate) fn attach_tooltip(tree: &mut UiTree, root: UiNodeId, app: &App, state
     true
 }
 
-pub(crate) fn preview(state: &EditorState) -> me_render::Lighting2DPreview {
-    me_render::Lighting2DPreview::Scene { enabled: !state.scene_is_2d || state.scene_lighting_2d }
+pub(crate) fn preview(state: &EditorState) -> Lighting2DPreview {
+    Lighting2DPreview::Scene { enabled: !state.scene_is_2d || state.scene_lighting_2d }
 }
 
-pub(crate) fn report_stats(out: &mut Option<me_render::Lighting2DStats>, view: u32, scene: &me_render::ExtractedScene, stats: me_render::Lighting2DStats) {
-    if view == 2 && scene.active_camera.is_some() || view == 0 && out.is_none() { *out = Some(stats); }
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct PreviewStats {
+    pub(crate) scene: Option<Lighting2DStats>,
+    pub(crate) game: Option<Lighting2DStats>,
+    pub(crate) multi_camera_game: bool,
+}
+
+impl PreviewStats {
+    pub(crate) fn record(&mut self, view: u32, has_game_camera: bool, stats: Lighting2DStats) {
+        match view {
+            0 => self.scene = Some(stats),
+            2 if has_game_camera => self.game = Some(stats),
+            _ => {}
+        }
+    }
+}
+
+pub(crate) fn preview_summary(view: &str, stats: Option<Lighting2DStats>, multi_camera: bool) -> String {
+    let Some(stats) = stats else { return format!("{view} · Preview stats unavailable") };
+    let lights = stats.active_lights;
+    if stats.zero_light_passthrough() {
+        return format!("{view} · Zero-light passthrough");
+    }
+    let slices = stats.lightmap_slices;
+    if multi_camera {
+        // A light may be counted once per camera. The aggregate stride is the maximum, so it
+        // cannot recover the actual allocation when members use different map formats.
+        return format!("{view} · Camera totals · Active lights: {lights} · LightMap classes: {slices}");
+    }
+    match stats.lightmap_stride {
+        1 => format!("{view} · Active lights: {lights} · 1×Flat · {slices} layer(s)"),
+        4 => format!("{view} · Active lights: {lights} · 4×MRT Directional · {} layer(s)", slices * 4),
+        _ => format!("{view} · Active lights: {lights} · No light map"),
+    }
 }

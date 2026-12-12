@@ -387,3 +387,140 @@ fn lighting_2d_zero_light_and_black_base_have_separate_status() {
     app.world.get_mut::<Light2D>(light).unwrap().enabled = false;
     assert!(status(&app, &state).contains("Zero-Light Passthrough"));
 }
+
+#[test]
+fn realtime_light_inventory_scrolls_to_every_kind_and_keeps_row_identity() {
+    use crate::tool_state::LightingTab;
+    use me_render::{DirectionalLight, PointLight, SpotLight};
+    use me_scene::SceneName;
+    use winit::event::MouseScrollDelta;
+
+    let (mut app, mut state) = setup();
+    state.scene_is_2d = false;
+    state.tools.light_tab = LightingTab::RealtimeLights;
+    state.tools.light_folded.insert("LightSec_Sun".into());
+    let parent = app.world.spawn_empty().id();
+    let sun_a = app.world.spawn((SceneName("Twin Sun".into()), DirectionalLight::default())).id();
+    let sun_b = app.world.spawn((SceneName("Twin Sun".into()), DirectionalLight::default(), me_ecs::ParentEntity(parent))).id();
+    let points: Vec<_> = (0..12).map(|i| {
+        app.world.spawn((SceneName(format!("Point {i:02}")), PointLight::default())).id()
+    }).collect();
+    let spot = app.world.spawn((SceneName("Spot".into()), SpotLight::default())).id();
+    state.collapsed_nodes.insert(parent.to_bits());
+
+    let panel = |app: &App, state: &EditorState| {
+        let mut tree = UiTree::new();
+        let root = crate::lighting_panel::build_lighting_panel(&mut tree, app, state, 200.0, 240.0);
+        tree.set_root(root);
+        tree.compute_layout(200.0, 240.0);
+        if crate::lighting_panel::clamp_scroll(&mut tree, state) {
+            tree.compute_layout(200.0, 240.0);
+        }
+        tree
+    };
+    let mut tree = panel(&app, &state);
+    for id in ["LightTab_Env", "LightTab_Real", "LightTab_Post"] {
+        let rect = find_rect(&tree, id).unwrap();
+        assert!(rect.width > 20.0 && rect.x + rect.width <= 200.0);
+    }
+    for sun in [sun_a, sun_b] {
+        assert!(find_rect(&tree, &format!("LightingSelect_Directional_{}", sun.to_bits())).is_some());
+    }
+    for point in &points {
+        assert!(find_rect(&tree, &format!("LightingSelect_Point_{}", point.to_bits())).is_some());
+    }
+    let mut control = EditorInputController::default();
+    for (kind, entity) in [("Directional", sun_b), ("Point", points[11]), ("Spot", spot)] {
+        let id = format!("LightingSelect_{kind}_{}", entity.to_bits());
+        let view = find_rect(&tree, "LightingScroll").unwrap();
+        let row = find_rect(&tree, &id).unwrap();
+        if row.y + row.height > view.y + view.height {
+            control.handle_cursor_moved(view.x + 12.0, view.y + 12.0, Some(&tree), &mut state, &mut app);
+            let dy = (row.y - view.y - 30.0) / 66.0;
+            control.handle_wheel(MouseScrollDelta::LineDelta(0.0, -dy), Some(&tree), &mut state, &mut app);
+            tree = panel(&app, &state);
+        }
+        let row = find_rect(&tree, &id).unwrap();
+        let position = [row.x + row.width * 0.5, row.y + row.height * 0.5];
+        assert_eq!(hover_name(&tree, position[0], position[1]), id);
+        click(&mut control, &tree, &mut app, &mut state, position, MouseButton::Left);
+        assert_eq!(state.selected, Some(entity));
+        assert_eq!(state.script_ui.reveal_hierarchy.get(), Some(entity));
+    }
+    assert!(!state.collapsed_nodes.contains(&parent.to_bits()));
+
+    let previous_max = state.tools.light_scroll_max.get();
+    state.tools.light_scroll.set(previous_max);
+    command(&mut app, &mut state, "LightSec_Points");
+    let tree = panel(&app, &state);
+    assert!(state.tools.light_scroll_max.get() < previous_max);
+    assert_eq!(state.tools.light_scroll.get(), state.tools.light_scroll_max.get());
+    assert!(find_rect(&tree, &format!("LightingSelect_Spot_{}", spot.to_bits())).is_some());
+}
+
+#[test]
+fn lighting_mixer_reports_scene_and_game_frames_independently() {
+    use crate::lighting_2d_panel::{self as mixer, PreviewStats};
+    use me_render::{Lighting2DPreview, Lighting2DStats};
+    use me_ui::{UiStyle, WidgetKind};
+
+    let (mut app, mut state) = setup();
+    let scene = Lighting2DStats {
+        active_lights: 5,
+        preview: Lighting2DPreview::Scene { enabled: true },
+        ..Default::default()
+    };
+    let game = Lighting2DStats { active_lights: 7, lightmap_stride: 4, lightmap_slices: 2, ..Default::default() };
+    let mut recorded = PreviewStats::default();
+    recorded.record(2, false, game);
+    recorded.record(1, true, game);
+    assert!(recorded.game.is_none() && recorded.scene.is_none());
+    recorded.record(2, true, game);
+    recorded.record(0, false, scene);
+    assert_eq!(recorded.scene, Some(scene));
+    assert_eq!(recorded.game, Some(game));
+    state.lighting_stats = recorded;
+
+    let labels = |app: &App, state: &EditorState, prefix: &str| {
+        let mut tree = UiTree::new();
+        let root = tree.spawn("Lighting", WidgetKind::Panel, UiStyle { width: Some(200.0), ..Default::default() });
+        tree.set_root(root);
+        mixer::build(&mut tree, root, app, state);
+        tree.iter().filter_map(|(_, node)| match &node.kind {
+            WidgetKind::Label { text, .. } if node.name.starts_with(prefix) => Some(text.as_str()),
+            _ => None,
+        }).collect::<Vec<_>>().join(" ")
+    };
+    let scene_label = "Light2dMixerStatsScene";
+    let game_label = "Light2dMixerStatsGame";
+    assert_eq!(labels(&app, &state, scene_label), "Scene · Active lights: 5 · No light map");
+    assert!(labels(&app, &state, game_label).contains("4×MRT Directional · 8 layer(s)"));
+    command(&mut app, &mut state, "Btn_LightingScenePreview");
+    assert_eq!(labels(&app, &state, scene_label), "Scene · 2D light preview off");
+    assert!(labels(&app, &state, game_label).contains("Active lights: 7"));
+    command(&mut app, &mut state, "Btn_LightingScenePreview");
+    assert_eq!(labels(&app, &state, scene_label), "Scene · Preview stats unavailable");
+    assert!(!state.scene_dirty);
+    assert_eq!(mixer::preview_summary("Game", Some(game), true),
+        "Game · Camera totals · Active lights: 7 · LightMap classes: 2");
+    assert_eq!(mixer::preview_summary("Game", Some(Lighting2DStats::default()), false),
+        "Game · Zero-light passthrough");
+}
+
+#[test]
+fn high_2d_light_intensity_survives_slider_edits_and_undo() {
+    let (mut app, mut state) = setup();
+    command(&mut app, &mut state, "Create_GlobalLight2D");
+    let entity = state.selected.unwrap();
+    edit_field(&mut app, &mut state, "Input_Light2dIntensity", "32");
+    let intensity = |app: &App| app.world.get::<Light2D>(entity).unwrap().intensity;
+    assert!(actions::slider("Slider_Light2dIntensity", 0.515625, &mut state, &mut app));
+    assert_eq!(intensity(&app), 33.0);
+    assert!(actions::finish_slider(&mut state, &mut app, true));
+    state.undo(&mut app);
+    assert_eq!(intensity(&app), 32.0);
+    assert!(actions::slider("Slider_Light2dIntensity", 1.0, &mut state, &mut app));
+    assert_eq!(intensity(&app), 64.0);
+    assert!(actions::finish_slider(&mut state, &mut app, false));
+    assert_eq!(intensity(&app), 32.0);
+}

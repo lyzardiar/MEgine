@@ -94,7 +94,7 @@ pub(crate) fn commit_field(state: &mut EditorState, app: &mut App, field: &str) 
                 "Light2dHeight" => light.height = value.clamp(0.05, 256.0),
                 "Light2dFalloff" => light.falloff_exponent = value.clamp(0.1, 16.0),
                 "Light2dShadowStrength" => light.shadow_strength = value.clamp(0.0, 1.0),
-                _ => light.intensity = value.clamp(0.0, 64.0),
+                _ => light.intensity = value.clamp(0.0, MAX_LIGHT_INTENSITY),
             });
         }
     }
@@ -183,7 +183,7 @@ pub(crate) fn slider(id: &str, t: f32, state: &mut EditorState, app: &mut App) -
         if id == "Slider_Light2dHeight" && light.kind != Light2DKind::Point { return true; }
         state.lighting_slider.get_or_insert_with(|| SliderBefore2D::Light(e, light.clone()));
         match id {
-            "Slider_Light2dIntensity" => light.intensity = t * 8.0,
+            "Slider_Light2dIntensity" => light.intensity = t * MAX_LIGHT_INTENSITY,
             "Slider_Light2dFalloff" => light.falloff_exponent = 0.1 + t * 15.9,
             "Slider_Light2dHeight" => light.height = 0.05 + t * 9.95,
             _ => light.shadow_strength = t,

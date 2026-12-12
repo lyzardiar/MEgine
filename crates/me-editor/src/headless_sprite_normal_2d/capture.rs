@@ -96,10 +96,10 @@ fn light_mode(editor: &mut Editor, expected: &str) -> Result {
     let root = panel.spawn("Lighting2dVerification", WidgetKind::Panel, UiStyle::default());
     panel.set_root(root);
     crate::lighting_2d_panel::build(&mut panel, root, &editor.app, &editor.state);
-    let text = panel.iter().find_map(|(_, node)| match &node.kind {
-        WidgetKind::Label { text, .. } if node.name.starts_with("Light2dMixerStats") => Some(text.as_str()),
+    let text = panel.iter().filter_map(|(_, node)| match &node.kind {
+        WidgetKind::Label { text, .. } if node.name.starts_with("Light2dMixerStatsGame::") => Some(text.as_str()),
         _ => None,
-    }).ok_or("missing Light2dMixerStats label")?;
+    }).collect::<Vec<_>>().join(" ");
     require(text.contains(expected), format!("Lighting panel reported {text:?}, expected {expected}"))
 }
 

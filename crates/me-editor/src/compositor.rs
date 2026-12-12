@@ -75,7 +75,7 @@ pub struct EditorCompositor {
     pub(crate) lod_hud_paint: Option<Vec<LodHudPaint>>,
     pub(crate) canvas: CanvasPreview,
     scene_lighting_preview: me_render::Lighting2DPreview,
-    pub(crate) lighting_stats: Option<me_render::Lighting2DStats>,
+    pub(crate) lighting_stats: crate::lighting_2d_panel::PreviewStats,
     pub(crate) skin_telemetry: std::collections::HashMap<me_ecs::Entity, me_render::SkinInstanceTelemetry>,
     frame_debug_capture: Capture,
     frame_debug_blitters: Option<DebugBlitters>,
@@ -127,7 +127,7 @@ impl EditorCompositor {
             lod_hud_paint: None,
             canvas: CanvasPreview::default(),
             scene_lighting_preview: Default::default(),
-            lighting_stats: None,
+            lighting_stats: Default::default(),
             skin_telemetry: Default::default(),
             frame_debug_capture: frame_debugger_capture::capture,
             frame_debug_blitters: None,
@@ -422,7 +422,7 @@ impl EditorCompositor {
         let texture_limit = self.gpu.device.limits().max_texture_dimension_2d;
         let mut pixel_game = false;
         let mut game_stats = None;
-        self.lighting_stats = None;
+        self.lighting_stats = Default::default();
         self.skin_telemetry.clear();
         for &(view_id, scene, w, h) in scenes {
             if w == 0 || h == 0 || debug.as_ref().is_some_and(|debug| debug.target == view_id) { continue; }
@@ -452,7 +452,10 @@ impl EditorCompositor {
                         else if let Some(plan) = lod { self.scene_renderer.render_camera_stack_2d_with_lod_plan(input, target, plan) }
                         else { self.scene_renderer.render_camera_stack_2d(input, target) }
                     }) {
-                        Ok(stats) => stats.frame_2d(),
+                        Ok(stats) => {
+                            self.lighting_stats.multi_camera_game = stats.members.len() > 1;
+                            stats.frame_2d()
+                        }
                         Err(error) => { tracing::error!(%error, "Game camera stack presentation failed"); continue; }
                     }
                 } else if trace {
@@ -472,7 +475,7 @@ impl EditorCompositor {
                         }
                     }
                 }
-                crate::lighting_2d_panel::report_stats(&mut self.lighting_stats, view_id, scene, stats.lighting);
+                self.lighting_stats.record(view_id, scene.active_camera.is_some(), stats.lighting);
                 if view_id == 2 { game_stats = Some(stats); }
                 if let Some((overlay, projection, depth)) = viewport_overlay(view_id, scene, [width, height], texture_limit, overlay.clone(), game_gizmos, lod, lod_hud) {
                     let depth = depth.then_some(&rt.depth_view);

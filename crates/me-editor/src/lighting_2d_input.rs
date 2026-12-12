@@ -74,6 +74,6 @@ pub(crate) fn reset_document(state: &mut EditorState) {
     state.lighting_poly_scroll = 0.0;
     state.lighting_number = None;
     state.lighting_slider = None;
-    state.lighting_stats = None;
+    state.lighting_stats = Default::default();
     state.lighting_sprite_textures.clear();
 }

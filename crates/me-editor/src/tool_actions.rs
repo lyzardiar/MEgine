@@ -237,14 +237,14 @@ pub fn handle_tool_command(name: &str, state: &mut EditorState, app: &mut App) -
         }
 
         // Lighting 3-Tab Window
-        "LightSec_Env" | "LightSec_Fog" | "LightSec_Sun" | "LightSec_Points" | "PostSec_Ibl" | "PostSec_Bloom" | "PostSec_Ssao" => {
+        "LightSec_Env" | "LightSec_Fog" | "LightSec_Sun" | "LightSec_Directional" | "LightSec_Points" | "LightSec_Spots" | "PostSec_Ibl" | "PostSec_Bloom" | "PostSec_Ssao" => {
             if !state.tools.light_folded.remove(name) {
                 state.tools.light_folded.insert(name.to_owned());
             }
         }
-        "LightTab_Env" => { state.tools.light_tab = LightingTab::Environment; state.tools.light_scroll = 0.0; }
-        "LightTab_Real" => { state.tools.light_tab = LightingTab::RealtimeLights; state.tools.light_scroll = 0.0; }
-        "LightTab_Post" => { state.tools.light_tab = LightingTab::PostProcessing; state.tools.light_scroll = 0.0; }
+        "LightTab_Env" => { state.tools.light_tab = LightingTab::Environment; state.tools.light_scroll.set(0.0); }
+        "LightTab_Real" => { state.tools.light_tab = LightingTab::RealtimeLights; state.tools.light_scroll.set(0.0); }
+        "LightTab_Post" => { state.tools.light_tab = LightingTab::PostProcessing; state.tools.light_scroll.set(0.0); }
         "LightFogToggle" => state.tools.fog_enabled = !state.tools.fog_enabled,
         "LightBloomToggle" => state.tools.bloom_enabled = !state.tools.bloom_enabled,
         "LightSsaoToggle" => state.tools.ssao_enabled = !state.tools.ssao_enabled,

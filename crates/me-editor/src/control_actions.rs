@@ -591,6 +591,19 @@ pub fn route_dynamic_click(
     app: &mut App,
     renderer: Option<&mut SceneRenderer>,
 ) {
+    // Lighting rows are separate controls, but select through the same draft guards and
+    // hierarchy reveal as an entity row.
+    let light_bits = other.strip_prefix("LightingSunSelect_")
+        .or_else(|| other.strip_prefix("LightingSelect_")?.split_once('_').map(|(_, bits)| bits))
+        .or_else(|| other.strip_prefix("Btn_Lighting2dSelect@"));
+    let light_selection = if let Some(bits) = light_bits {
+        let Some(entity) = bits.parse().ok().and_then(Entity::try_from_bits) else { return };
+        if !app.world.entities().contains(entity) { return; }
+        Some(format!("EntityRow_{bits}"))
+    } else {
+        None
+    };
+    let other = light_selection.as_deref().unwrap_or(other);
     if crate::font_importer::guard_dynamic(other, dbl, state) || crate::sprite_draft_leave::guard_dynamic(other, dbl, state) || crate::localization_table_ui::guard_dynamic(other, dbl, state) { return; }
     if (other.starts_with("Fav_") || other.starts_with("Crumb_") || matches!(other, "AssetDir_Root" | "ProjDir_Root")) && state.selected_asset.is_some() {
         if audio::importer::guard(state, audio::importer::Deferred::Command(other.into())) { return; }

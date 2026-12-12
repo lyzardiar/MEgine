@@ -425,7 +425,7 @@ pub(crate) fn route_wheel_scroll(cursor_px: [f32; 2], delta: MouseScrollDelta, t
         }
         Some("Tl2dTracks") => state.anim2d.scroll = state.anim2d.scroll.min(crate::timeline_2d_actions::clip(state).map_or(0, |clip| clip.tracks.len() * 2)).saturating_add_signed((-lines).signum() as isize),
         Some("List_Shadow2dPolyVerts") => crate::lighting_2d_actions::scroll_vertices(state, app, step),
-        Some("LightingScroll") => state.tools.light_scroll = (state.tools.light_scroll - step).clamp(0.0, state.tools.light_scroll_max.get()),
+        Some("LightingScroll") => state.tools.light_scroll.set((state.tools.light_scroll.get() - step).clamp(0.0, state.tools.light_scroll_max.get())),
         Some("ConsoleBody") => crate::console_panel::scroll_list(state, lines),
         Some("FdTreeScroll") => { let fd = &state.tools.frame_dbg; fd.tree_scroll.set((fd.tree_scroll.get() - step).clamp(0.0, fd.tree_max.get())); }
         Some("FdStateScroll") => { let fd = &state.tools.frame_dbg; fd.details_scroll.set((fd.details_scroll.get() - step).clamp(0.0, fd.details_max.get())); }

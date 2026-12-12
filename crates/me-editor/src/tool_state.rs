@@ -282,7 +282,7 @@ pub struct ToolWindowState {
 
     // Lighting Environment & PostFX
     pub light_tab: LightingTab,
-    pub light_scroll: f32,
+    pub light_scroll: Cell<f32>,
     pub light_scroll_max: Cell<f32>,
     pub light_folded: HashSet<String>,
     pub ambient_intensity: f32,
@@ -338,7 +338,7 @@ impl Default for ToolWindowState {
             anim_live_link: true,
             anim_pending_src: None,
             light_tab: LightingTab::Environment,
-            light_scroll: 0.0,
+            light_scroll: Cell::new(0.0),
             light_scroll_max: Cell::new(0.0),
             light_folded: HashSet::new(),
             ambient_intensity: env.ambient_intensity,

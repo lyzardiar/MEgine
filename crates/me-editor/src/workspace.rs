@@ -139,6 +139,7 @@ fn build_workspace(app: &mut App, state: &EditorState, width: f32, height: f32, 
     crate::inspector_panel::script_input::register_tab_order(&mut tree, state);
     if crate::inspector_panel::script_console::place_inspector_reveal(&mut tree, state) { tree.compute_layout(width, height); }
     if crate::sprite_authoring_ui::clamp_scroll(&mut tree, state) { tree.compute_layout(width, height); }
+    if crate::lighting_panel::clamp_scroll(&mut tree, state) { tree.compute_layout(width, height); }
     if crate::inspector_camera_stack_2d::reveal(&mut tree, state) { tree.compute_layout(width, height); }
     if crate::inspector_lod_group::reveal(&mut tree, state) { tree.compute_layout(width, height); }
     if crate::inspector_camera_follow_2d::input::reveal(&mut tree, state) { tree.compute_layout(width, height); }
@@ -207,9 +208,6 @@ fn build_workspace(app: &mut App, state: &EditorState, width: f32, height: f32, 
     }
     if let (Some(c), Some(b)) = (find_rect(&tree, "InspectorContent"), find_rect(&tree, "InspectorBody")) {
         crate::panels::set_scroll_max(state, 3, c.height - b.height + 16.0);
-    }
-    if let (Some(c), Some(b)) = (find_rect(&tree, "LightingContent"), find_rect(&tree, "LightingScroll")) {
-        state.tools.light_scroll_max.set((c.height - b.height + 14.0).max(0.0));
     }
     crate::timeline_2d_panel::attach_banner(&mut tree, root, state);
     crate::timeline_2d_panel::attach_picker(&mut tree, root, state, width, height);

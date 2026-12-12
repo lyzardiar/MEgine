@@ -1,6 +1,6 @@
 //! Unity-aligned 3-Tab Lighting Window (`Environment | Realtime Lights | Post-Processing`):
 //! - `Environment`: Sky/Clear Color, Ambient Multiplier, Exponential Fog (Toggle + Color + Density), & Scene Shading Grid
-//! - `Realtime Lights`: Sun Source (`DirectionalLight` Color, Intensity, Shadows, Elevation/Azimuth) + PointLights list
+//! - `Realtime Lights`: Sun Source (`DirectionalLight` Color, Intensity, Shadows, Elevation/Azimuth) + directional, point, and spot light lists
 //! - `Post-Processing`: Sky IBL Reflections, Dual-Kawase HDR Bloom, Screen-Space Ambient Occlusion (SSAO), & AgX Exposure EV.
 
 use crate::insp_widgets::{checkbox_row, color_swatch_btn, component_header, prop_row, section_body, slider_row};
@@ -10,7 +10,7 @@ use crate::theme_ext::pk;
 use crate::tool_state::LightingTab;
 use me_app::App;
 use me_ecs::{Entity, LocalTransform};
-use me_render::{Camera3D, DebugViewMode, DirectionalLight, ExtractedScene, PointLight};
+use me_render::{Camera3D, DebugViewMode, DirectionalLight, ExtractedScene, PointLight, SpotLight};
 use me_scene::SceneName;
 use me_ui::icons::lucide as ic;
 use me_ui::{Align, FlexDir, FontKind, UiNodeId, UiStyle, UiTree, WidgetKind};
@@ -63,20 +63,24 @@ pub fn build_lighting_panel(tree: &mut UiTree, app: &App, state: &EditorState, w
     // Unity 3-Tab Header (`Environment | Realtime Lights | Post-FX`)
     let tabs = kit::row(tree, "LightingSubTabs", 30.0, 4.0, [8.0, 8.0]);
     tree.set_style(tabs, UiStyle { fill_color: pk::TITLE, ..tree.get(tabs).unwrap().style });
-    for (id, lbl, lt) in [
-        ("LightTab_Env", "Environment", LightingTab::Environment),
-        ("LightTab_Real", "Realtime Lights", LightingTab::RealtimeLights),
-        ("LightTab_Post", "Post-Processing", LightingTab::PostProcessing),
+    let compact = w < 330.0;
+    for (id, full, short, lt) in [
+        ("LightTab_Env", "Environment", "Env", LightingTab::Environment),
+        ("LightTab_Real", "Realtime Lights", "Lights", LightingTab::RealtimeLights),
+        ("LightTab_Post", "Post-Processing", "Post FX", LightingTab::PostProcessing),
     ] {
+        let lbl = if compact { short } else { full };
         let act = state.tools.light_tab == lt;
         let b = kit::text_btn(tree, state, id, None, lbl, false, 22.0, true, act, if act { pk::PINK } else { pk::MUTED });
+        let style = tree.get(b).unwrap().style;
+        tree.set_style(b, UiStyle { width: Some(0.0), flex_grow: 1.0, ..style });
         tree.add_child(tabs, b);
     }
     tree.add_child(body, tabs);
     let tl = kit::hline(tree, "LightingSubTabs::l");
     tree.add_child(body, tl);
 
-    let scroll_h = (h - 31.0).max(60.0);
+    let scroll_h = (h - 31.0).max(0.0);
     let scroll_box = tree.spawn(
         "LightingScroll",
         WidgetKind::Panel,
@@ -99,18 +103,32 @@ pub fn build_lighting_panel(tree: &mut UiTree, app: &App, state: &EditorState, w
             width: Some(w),
             gap: 0.0,
             corner_radius: 0.0,
-            absolute_pos: Some([0.0, -state.tools.light_scroll.max(0.0)]),
+            absolute_pos: Some([0.0, -state.tools.light_scroll.get()]),
             ..Default::default()
         },
     );
+    tree.add_child(scroll_box, content);
     match state.tools.light_tab {
         LightingTab::Environment => build_env_tab(tree, content, app, state),
         LightingTab::RealtimeLights => build_realtime_lights_tab(tree, content, app, state),
         LightingTab::PostProcessing => crate::urp_settings::build_urp_lighting_postfx_sections(tree, content, app, state),
     }
-    tree.add_child(scroll_box, content);
     tree.add_child(body, scroll_box);
     body
+}
+
+pub(crate) fn clamp_scroll(tree: &mut UiTree, state: &EditorState) -> bool {
+    let Some(view) = crate::workspace::find_rect(tree, "LightingScroll") else { return false };
+    let Some((id, height, style)) = tree.iter().find(|(_, node)| node.name == "LightingContent")
+        .map(|(id, node)| (id, node.computed_rect.height, node.style)) else { return false };
+    let max = (height - view.height).max(0.0);
+    state.tools.light_scroll_max.set(max);
+    let previous = state.tools.light_scroll.get();
+    let scroll = previous.clamp(0.0, max);
+    if scroll == previous { return false; }
+    state.tools.light_scroll.set(scroll);
+    tree.set_style(id, UiStyle { absolute_pos: Some([0.0, -scroll]), ..style });
+    true
 }
 
 fn build_env_tab(tree: &mut UiTree, body: UiNodeId, app: &App, state: &EditorState) {
@@ -185,8 +203,11 @@ fn build_env_tab(tree: &mut UiTree, body: UiNodeId, app: &App, state: &EditorSta
 }
 
 fn build_realtime_lights_tab(tree: &mut UiTree, body: UiNodeId, app: &App, state: &EditorState) {
+    if state.scene_is_2d {
+        crate::lighting_2d_panel::build(tree, body, app, state);
+    }
     let open_sun = !state.tools.light_folded.contains("LightSec_Sun");
-    component_header(tree, state, body, "LightSec_Sun", Some((ic::SUN, pk::IC_LIGHT)), "Sun Source (Directional)", open_sun, None);
+    component_header(tree, state, body, "LightSec_Sun", Some((ic::SUN, pk::IC_LIGHT)), "Sun Controls", open_sun, None);
     if open_sun {
     let sun_sec = section_body(tree, "LightSunBody");
     if let Some(sun_e) = find_sun_entity(app)
@@ -194,7 +215,9 @@ fn build_realtime_lights_tab(tree: &mut UiTree, body: UiNodeId, app: &App, state
     {
         let sun_name = app.world.get::<SceneName>(sun_e).map(|n| n.0.clone()).unwrap_or_else(|| "SunLight".into());
         let sr = prop_row(tree, sun_sec, "SunEntityRow", "Sun Object");
-        let sel_btn = kit::text_btn(tree, state, &format!("EntityRow_{}", sun_e.to_bits()), Some(ic::SUN), &sun_name, false, 22.0, true, state.selected == Some(sun_e), pk::IC_LIGHT);
+        let sel_btn = kit::text_btn(tree, state, &format!("LightingSunSelect_{}", sun_e.to_bits()), Some(ic::SUN), &sun_name, false, 22.0, true, state.selected == Some(sun_e), pk::IC_LIGHT);
+        let style = tree.get(sel_btn).unwrap().style;
+        tree.set_style(sel_btn, UiStyle { width: Some(0.0), flex_grow: 1.0, ..style });
         tree.add_child(sr, sel_btn);
 
         let cr = prop_row(tree, sun_sec, "SunColorRow", "Color");
@@ -210,63 +233,107 @@ fn build_realtime_lights_tab(tree: &mut UiTree, body: UiNodeId, app: &App, state
             slider_row(tree, sun_sec, "Slider_SunYaw", "Azimuth", deg[1].clamp(-180.0, 180.0), -180.0, 180.0);
         }
     } else {
-        let add = kit::text_btn(tree, state, "CreateDirLightBtn", Some(ic::PLUS), "Create Sun (DirectionalLight)", false, 26.0, true, false, pk::IC_LIGHT);
-        tree.add_child(sun_sec, add);
+        let empty = kit::text_grow(tree, "LightSun::empty", "No directional light", 11.5, pk::MUTED, FontKind::Sans);
+        tree.add_child(sun_sec, empty);
     }
     tree.add_child(body, sun_sec);
     }
 
-    let mut pts: Vec<(Entity, String, PointLight)> = Vec::new();
-    for arch in app.world.archetypes().iter() {
-        for ent in arch.entities() {
-            let e = ent.id();
-            if let Some(pl) = app.world.get::<PointLight>(e).copied() {
-                let n = app.world.get::<SceneName>(e).map(|s| s.0.clone()).unwrap_or_else(|| format!("PointLight#{}", e.index()));
-                pts.push((e, n, pl));
-            }
+    let mut directional = Vec::new();
+    let mut points = Vec::new();
+    let mut spots = Vec::new();
+    for entity in app.world.archetypes().iter().flat_map(|arch| arch.entities()).map(|entity| entity.id()) {
+        let name = app.world.get::<SceneName>(entity).map(|name| name.0.as_str()).filter(|name| !name.is_empty());
+        if let Some(light) = app.world.get::<DirectionalLight>(entity) {
+            directional.push(LightRow { entity, name: light_name(name, "Directional Light", entity),
+                color: light.color, intensity: light.intensity, range: None, enabled: true });
+        }
+        if let Some(light) = app.world.get::<PointLight>(entity) {
+            points.push(LightRow { entity, name: light_name(name, "Point Light", entity),
+                color: light.color, intensity: light.intensity, range: Some(light.range), enabled: true });
+        }
+        if let Some(light) = app.world.get::<SpotLight>(entity) {
+            spots.push(LightRow { entity, name: light_name(name, "Spot Light", entity),
+                color: light.color, intensity: light.intensity, range: Some(light.range), enabled: light.enabled });
         }
     }
-    pts.sort_by(|a, b| a.1.cmp(&b.1));
+    for (fold, kind, icon, create, lights) in [
+        ("LightSec_Directional", "Directional", ic::SUN, "CreateDirLightBtn", directional),
+        ("LightSec_Points", "Point", ic::LIGHTBULB, "CreateLightBtn", points),
+        ("LightSec_Spots", "Spot", ic::SPARKLES, "CreateSpotLightBtn", spots),
+    ] {
+        light_list(tree, body, app, state, (fold, kind, icon, create), lights);
+    }
+    if !state.scene_is_2d {
+        crate::lighting_2d_panel::build(tree, body, app, state);
+    }
+}
 
-    let hdr_lbl = format!("Realtime Point Lights ({})", pts.len());
-    let open_pts = !state.tools.light_folded.contains("LightSec_Points");
-    component_header(tree, state, body, "LightSec_Points", Some((ic::LIGHTBULB, pk::IC_LIGHT)), &hdr_lbl, open_pts, Some(("CreateLightBtn", ic::PLUS)));
-    if open_pts {
-    let psec = section_body(tree, "LightPointsBody");
-    if pts.is_empty() {
-        let emp = kit::text(tree, "LightPoints::empty", "No PointLights in scene", 11.5, pk::MUTED, FontKind::Sans, None);
-        tree.add_child(psec, emp);
-    } else {
-        for (e, name, pl) in pts.iter().take(8) {
-            let id = format!("EntityRow_{}", e.to_bits());
-            let selected = state.selected == Some(*e);
-            let row = tree.spawn(
-                id.clone(),
-                WidgetKind::Button { label: String::new(), hovered: false, pressed: false },
-                UiStyle {
-                    direction: FlexDir::Row,
-                    height: Some(24.0),
-                    gap: 6.0,
-                    pad: Some([8.0, 0.0, 8.0, 0.0]),
-                    corner_radius: 4.0,
-                    border_width: if selected { 1.0 } else { 0.0 },
-                    border_color: pk::SEL_BORDER,
-                    fill_color: if selected { pk::SEL } else if state.hovered == id { pk::HOVER } else { pk::ZEBRA },
-                    align_items: Some(Align::Center),
-                    flex_shrink: 0.0,
-                    ..Default::default()
-                },
-            );
-            let dot = tree.spawn(format!("{id}::dot"), WidgetKind::Panel, UiStyle { width: Some(10.0), height: Some(10.0), corner_radius: 5.0, fill_color: [pl.color[0], pl.color[1], pl.color[2], 1.0], flex_shrink: 0.0, ..Default::default() });
-            let nm = kit::text_grow(tree, format!("{id}::n"), name, 12.0, pk::HI, FontKind::Sans);
-            let info = kit::text(tree, format!("{id}::v"), &format!("I:{:.1} R:{:.0}", pl.intensity, pl.range), 10.5, pk::MUTED, FontKind::Mono, None);
-            tree.add_child(row, dot);
-            tree.add_child(row, nm);
+struct LightRow {
+    entity: Entity,
+    name: String,
+    color: [f32; 3],
+    intensity: f32,
+    range: Option<f32>,
+    enabled: bool,
+}
+
+fn light_name(name: Option<&str>, kind: &str, entity: Entity) -> String {
+    name.map(str::to_owned).unwrap_or_else(|| format!("{kind} #{}", entity.index()))
+}
+
+fn light_list(tree: &mut UiTree, parent: UiNodeId, app: &App, state: &EditorState,
+    (fold, kind, icon, create): (&str, &str, char, &str), mut lights: Vec<LightRow>)
+{
+    let open = !state.tools.light_folded.contains(fold);
+    let label = format!("{kind} Lights ({})", lights.len());
+    component_header(tree, state, parent, fold, Some((icon, pk::IC_LIGHT)), &label, open, Some((create, ic::PLUS)));
+    if !open || lights.is_empty() { return; }
+    let list = section_body(tree, &format!("{fold}::body"));
+    tree.add_child(parent, list);
+    let width = crate::insp_widgets::inspector_available_width(tree, list);
+    crate::insp_widgets::compact_inspector_section(tree, list, width);
+    lights.sort_by(|a, b| a.name.cmp(&b.name).then_with(|| a.entity.to_bits().cmp(&b.entity.to_bits())));
+
+    for light in lights {
+        // Include type so a multi-light entity has one hit target per component.
+        let id = format!("LightingSelect_{kind}_{}", light.entity.to_bits());
+        let selected = state.selected == Some(light.entity);
+        let active = light.enabled && EditorState::is_entity_active(app, light.entity);
+        let row = tree.spawn(
+            id.clone(),
+            WidgetKind::Button { label: String::new(), hovered: false, pressed: false },
+            UiStyle {
+                direction: FlexDir::Row,
+                height: Some(24.0),
+                gap: 6.0,
+                pad: Some([8.0, 0.0, 8.0, 0.0]),
+                corner_radius: 4.0,
+                border_width: if selected { 1.0 } else { 0.0 },
+                border_color: pk::SEL_BORDER,
+                fill_color: if selected { pk::SEL } else if state.hovered == id { pk::HOVER } else { pk::ZEBRA },
+                align_items: Some(Align::Center),
+                flex_shrink: 0.0,
+                ..Default::default()
+            },
+        );
+        let [r, g, b] = light.color.map(|value| if value.is_finite() { value.clamp(0.0, 1.0) } else { 0.0 });
+        let dot = tree.spawn(format!("{id}::dot"), WidgetKind::Panel, UiStyle {
+            width: Some(10.0), height: Some(10.0), corner_radius: 5.0,
+            fill_color: [r, g, b, if active { 1.0 } else { 0.45 }], flex_shrink: 0.0, ..Default::default()
+        });
+        tree.add_child(row, dot);
+        let name = kit::text_grow(tree, format!("{id}::name"), &light.name, 12.0, if active { pk::HI } else { pk::MUTED }, FontKind::Sans);
+        tree.add_child(row, name);
+        if width >= 245.0 {
+            let detail = match (active, light.range) {
+                (false, _) => "Disabled".to_owned(),
+                (true, Some(range)) => format!("I:{:.1} R:{range:.0}", light.intensity),
+                (true, None) => format!("I:{:.1}", light.intensity),
+            };
+            let info = kit::text(tree, format!("{id}::info"), &detail, 10.5, pk::MUTED, FontKind::Mono, Some(100.0));
             tree.add_child(row, info);
-            tree.add_child(psec, row);
         }
+        tree.add_child(list, row);
     }
-    tree.add_child(body, psec);
-    }
-    crate::lighting_2d_panel::build(tree, body, app, state);
 }

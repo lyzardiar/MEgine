@@ -78,7 +78,7 @@ fn build_light(tree: &mut UiTree, app: &App, state: &EditorState, body: UiNodeId
     tree.add_child(row, swatch);
     input(tree, state, row, "Light2dColorHex", &actions::hex(light.color));
     let row = property(tree, body, "Light2dIntensity", "Intensity");
-    slider(tree, row, "Slider_Light2dIntensity", light.intensity / 8.0, pk::IC_LIGHT, true);
+    slider(tree, row, "Slider_Light2dIntensity", light.intensity / actions::MAX_LIGHT_INTENSITY, pk::IC_LIGHT, true);
     input(tree, state, row, "Light2dIntensity", &fmt_num(light.intensity));
     if light.intensity == 0.0 && actions::active(app, entity, light) {
         let card = card(tree, body, "Light2dBlackBase", pk::IC_CANVAS);

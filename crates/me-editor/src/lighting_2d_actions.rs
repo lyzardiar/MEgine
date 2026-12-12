@@ -25,6 +25,8 @@ pub(crate) fn component_entries(world: &World, entity: Option<Entity>) -> [MenuE
     ]
 }
 
+pub(crate) const MAX_LIGHT_INTENSITY: f32 = 64.0;
+
 pub(crate) fn lights(world: &World) -> impl Iterator<Item = (Entity, &Light2D)> {
     world.archetypes().iter().flat_map(|arch| arch.entities()).filter_map(|e| Some((e.id(), world.get::<Light2D>(e.id())?)))
 }
@@ -144,7 +146,13 @@ pub(crate) fn command(name: &str, state: &mut EditorState, app: &mut App) -> boo
             { crate::sprite_draft_leave::reveal_asset(state, path); }
             return true;
         }
-        "Btn_SceneToggle2dLighting" => { state.scene_lighting_2d = !state.scene_lighting_2d; return true; }
+        "Btn_SceneToggle2dLighting" | "Btn_LightingScenePreview" => {
+            if state.scene_is_2d {
+                state.scene_lighting_2d = !state.scene_lighting_2d;
+                state.lighting_stats.scene = None;
+            }
+            return true;
+        }
         "Fold_Light2D" | "Fold_ShadowCaster2D" | "LightSec_2D" => {
             let id = ["Fold_Light2D", "Fold_ShadowCaster2D", "LightSec_2D"].into_iter().find(|id| *id == name).unwrap();
             if !state.canvas_fields_folded.remove(id) { state.canvas_fields_folded.insert(id); }
@@ -166,7 +174,6 @@ pub(crate) fn command(name: &str, state: &mut EditorState, app: &mut App) -> boo
     if let Some((prefix, entity)) = name.split_once('@').and_then(|(prefix, bits)| Some((prefix, Entity::try_from_bits(bits.parse().ok()?)?))) {
         match prefix {
             "Chk_Lighting2dEnabled" => { edit_light(state, app, entity, |light| light.enabled = !light.enabled); return true; }
-            "Btn_Lighting2dSelect" => { crate::canvas_binding_ui::select_in_hierarchy(state, app, entity); return true; }
             _ => {}
         }
     }
