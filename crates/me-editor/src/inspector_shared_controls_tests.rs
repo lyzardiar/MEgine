@@ -740,6 +740,39 @@ fn ui_text_whole_style_routes_source_draft_keyboard_spacing_and_undo() {
 }
 
 #[test]
+fn text_lines_inspector_toggles_are_independent_without_rewriting_source() {
+    use me_scene::UiText;
+    for width in [200.0, 368.0] {
+        let mut p = Probe::new(width, "Header_TitleText", Some(CANVAS));
+        let underline = format!("UiWholeTextUnderline_{}", p.entity.to_bits());
+        let strike = format!("UiWholeTextStrikethrough_{}", p.entity.to_bits());
+        let value = if width == 200.0 { "" } else { "plain <b> & <link=go>text</link>" };
+        let original = UiText { text: value.into(), ..Default::default() };
+        p.app.world.entity_mut(p.entity).insert(original.clone());
+        let before = p.history().0;
+        p.click(&underline);
+        p.click(&strike);
+        let both = UiText { underline: true, strikethrough: true, ..original.clone() };
+        assert_eq!(p.app.world.get::<UiText>(p.entity), Some(&both));
+        assert!(p.state.scene_dirty);
+        assert_eq!(p.history().0, before + 2);
+        p.state.undo(&mut p.app).unwrap();
+        assert_eq!(p.app.world.get::<UiText>(p.entity), Some(&UiText { underline: true, ..original.clone() }));
+        p.state.undo(&mut p.app).unwrap();
+        assert_eq!(p.app.world.get::<UiText>(p.entity), Some(&original));
+        p.state.redo(&mut p.app).unwrap();
+        p.state.redo(&mut p.app).unwrap();
+        p.state.locked_entities.insert(p.entity.to_bits());
+        assert!(crate::inspector_2d_actions::handle_command(&underline, &mut p.state, &mut p.app));
+        let other = p.app.world.spawn(UiText::default()).id();
+        p.state.select_entity(Some(other), &p.app);
+        assert!(crate::inspector_2d_actions::handle_command(&strike, &mut p.state, &mut p.app));
+        assert_eq!(p.app.world.get::<UiText>(other), Some(&UiText::default()));
+        assert_eq!(p.app.world.get::<UiText>(p.entity), Some(&both));
+    }
+}
+
+#[test]
 fn ui_text_styles_refuse_driven_locked_or_retargeted_sources() {
     use me_scene::{ButtonClickBinding, LocalizedTextBinding, UiButton, UiInputField, UiText};
     let mut p = Probe::new(368.0, "Header_TitleText", Some(CANVAS));

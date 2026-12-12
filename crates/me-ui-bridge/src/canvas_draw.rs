@@ -26,6 +26,7 @@ pub use gradient::evaluate_image_gradient;
 use gradient::ImageGradient;
 mod scrollbar;
 mod stream;
+mod text_lines;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod softness_tests;
 use effects::{EffectHost, PaintProjection};
@@ -422,7 +423,8 @@ impl CanvasRuntime {
                     .with_opacity(self.frame().effective_group(command.entity).effective_alpha),
                 CanvasPrimitive::Text { rich, .. } => {
                     self.frame().emit_text_quads(world, gpu, atlas, text_engine, &command, glyphs, |quad| emit(command, quad));
-                    if let Some(rich) = rich.filter(|rich| rich.underline()) {
+                    if let Some(rich) = rich.filter(|rich| rich.underline())
+                        && !command.font_entity().and_then(|owner| world.get::<UiText>(owner)).is_some_and(|text| text.underline) {
                         for segment in &rich.layout.segments {
                             let bounds = [segment.rect.x, segment.underline_y, segment.rect.width, rich.layout.thickness];
                             let color = rich.underline_color(segment.span_index, command.color[3]);
@@ -500,6 +502,9 @@ impl CanvasFrame {
                 emit(OrderedQuad::glyph(glyph.bounds, glyph.uv_rect, glyph.color, clip).with_debug_source(source));
             }
         }
+        self.emit_text_lines(world, engine, command, |rect, color| {
+            emit(OrderedQuad::solid(xywh(rect), color, 0.0, clip).with_debug_source(source));
+        });
     }
 
     fn emit_command_text_with_engine(&self, gpu: &GpuDevice, atlas: &mut GlyphAtlas, engine: &mut TextEngine, command: &CanvasDrawCommand<'_>, glyphs: &mut Vec<TextQuadInstance>) {

@@ -309,6 +309,20 @@ fn static_mesh_source_and_primitive_are_one_reversible_prefab_field() {
 }
 
 #[test]
+fn text_lines_prefab_properties_are_independent_of_text_and_each_other() {
+    let mut source = record(1, "Label", "");
+    source.ui_text = Some(crate::UiText::default());
+    let mut before = source.clone();
+    linked(&mut before, &PrefabSourceRef::default(), 1, 1);
+    for property in ["ui_text.underline", "ui_text.strikethrough"] {
+        let mut after = before.clone();
+        write_prefab_field(&mut after, &key(property), Some(&PrefabFieldValue::new(&true).unwrap())).unwrap();
+        let edit = track_prefab_edits(&before, &after, Some(&source), &HashMap::new()).unwrap();
+        assert_eq!(edit.overridden_fields, BTreeSet::from([property.into()]));
+    }
+}
+
+#[test]
 fn ui_text_auto_size_is_one_independent_prefab_override() {
     let mut source = record(1, "Label", "");
     source.ui_text = Some(crate::UiText::default());

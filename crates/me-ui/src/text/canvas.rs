@@ -30,6 +30,22 @@ impl CachedLayout {
         self.runs.iter().map(|line| (line.source_bytes.clone(), line.line_w, line.line_y))
     }
 
+    /// Visit nonempty visual lines with the same alignment and baselines as glyph emission.
+    /// Rich scalar advances are local to the left edge of each returned line. Plain text
+    /// can use the line width directly without allocating editable geometry.
+    pub fn visit_canvas_lines(&self, run: TextRun<'_>, canvas: CanvasTextLayout,
+        mut visit: impl FnMut(usize, crate::UiRect, f32, &[crate::CharSpan])) {
+        let y = block_y(run, self, Some(canvas));
+        for (i, line) in self.runs.iter().enumerate() {
+            if line.line_w <= 0.0 || line.glyphs.is_empty() && line.inline.is_empty() { continue; }
+            let edit = line.edit_line.as_ref();
+            let height = edit.map_or(self.metrics.line_height, |line| line.height);
+            let top = edit.map_or(i as f32 * height, |line| line.top);
+            let rect = crate::UiRect { x: line_x(run, line.line_w, true), y: y + top, width: line.line_w, height };
+            visit(i, rect, y + line.line_y, edit.map_or(&[][..], |line| line.spans.as_slice()));
+        }
+    }
+
     /// Scalar geometry in the same aligned coordinate space as the Canvas draw.
     /// Available on rich and editable layouts.
     pub fn canvas_geometry(&self, run: TextRun<'_>, canvas: CanvasTextLayout) -> TextEditLayout {

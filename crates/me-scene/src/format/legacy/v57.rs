@@ -23,7 +23,10 @@ macro_rules! archived_scene {
     (@with_camera $($layout:tt)*) => {
         archived_scene!(@with_text [$crate::format::legacy::v33::InlineTextV37] $($layout)*);
     };
-    (@with_text [$text:ty] [$camera:ty] [$sprite:ty] [$collider:ty] [$particle:ty] [$($before_snapshot:tt)*] $([$($after_point:tt)*])? $(#[$entity_attr:meta])* $entity:ident, $(#[$scene_attr:meta])* $scene:ident, $image:ty, $listener:ty, $row:ident, $target:expr, $list:expr, $source:expr, $zone:expr, $line:expr, $ik:expr $(, $extra:ident: $ty:ty)*) => {
+    (@with_text $($layout:tt)*) => {
+        archived_scene!(@with_input [$crate::format::legacy::input_field_v84::InputFieldV84] $($layout)*);
+    };
+    (@with_input [$input:ty] [$text:ty] [$camera:ty] [$sprite:ty] [$collider:ty] [$particle:ty] [$($before_snapshot:tt)*] $([$($after_point:tt)*])? $(#[$entity_attr:meta])* $entity:ident, $(#[$scene_attr:meta])* $scene:ident, $image:ty, $listener:ty, $row:ident, $target:expr, $list:expr, $source:expr, $zone:expr, $line:expr, $ik:expr $(, $extra:ident: $ty:ty)*) => {
         #[derive(Archive, RkyvDeserialize)]
         #[cfg_attr(test, derive(Default, rkyv::Serialize))]
         $(#[$entity_attr])*
@@ -64,7 +67,7 @@ macro_rules! archived_scene {
             ui_rect_mask_2d: Option<SerializedRectMask2D>,
             ui_scroll_rect: Option<SerializedScrollRect>,
             ui_scrollbar: Option<crate::SerializedUiScrollbar>,
-            ui_input_field: Option<crate::format::legacy::input_field_v84::InputFieldV84>,
+            ui_input_field: Option<$input>,
             ui_navigation: Option<SerializedUiNavigation>,
             scripts: Vec<ScriptSlot>,
             scripts_next_slot_id: Option<u32>,

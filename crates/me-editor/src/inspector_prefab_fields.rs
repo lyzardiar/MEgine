@@ -193,6 +193,14 @@ fn header_field(key: &str) -> bool {
 }
 
 pub(super) fn decorate_field(tree: &mut UiTree, state: &EditorState, node: &PrefabInstanceNode, entity: Entity, width: f32, key: &str) {
+    // Siblings on the shared B/I/U/S row must not inherit each other's override or context menu.
+    if let Some(id) = crate::inspector_2d::text_style::line_control(key, entity) {
+        if node.overridden_fields.contains(key) && let Some(button) = locate(tree, &id) {
+            strip(tree, button, &id, -2.0, 22.0);
+            state.prefab_ui.field_hits.borrow_mut().push((id, key.into()));
+        }
+        return;
+    }
     let controls = field_controls(key);
     let Some(control) = controls.iter().find_map(|name| locate(tree, name)) else { return; };
     let placement = entity == node.instance_root && me_scene::prefab_diff::ROOT_PLACEMENT_KEYS.contains(&key);

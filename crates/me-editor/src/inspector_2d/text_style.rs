@@ -1,4 +1,4 @@
-//! Whole-text Inspector styles use the same markup as Canvas layout and authoring.
+//! Whole-text typography. Decorations are authored independently of markup and captions.
 use super::*;
 use crate::canvas_ops::edit_components;
 use crate::tool_state::FocusPanel;
@@ -10,13 +10,29 @@ use markup::Style;
 const BOLD: &str = "UiWholeTextBold_";
 const ITALIC: &str = "UiWholeTextItalic_";
 const SPACING: &str = "UiCharSpacing_";
+const UNDERLINE: &str = "UiWholeTextUnderline_";
+const STRIKE: &str = "UiWholeTextStrikethrough_";
+
+pub(crate) fn line_control(key: &str, entity: Entity) -> Option<String> {
+    let prefix = match key { "ui_text.underline" => UNDERLINE, "ui_text.strikethrough" => STRIKE, _ => return None };
+    Some(format!("{prefix}{}", entity.to_bits()))
+}
+
+fn line_owner(id: &str) -> Option<u64> {
+    owner_id(id, UNDERLINE).or_else(|| owner_id(id, STRIKE))
+}
+
+fn can_decorate(state: &EditorState, world: &World, entity: Entity) -> bool {
+    !state.is_playing && !state.is_paused && state.script_debug.paused.is_none()
+        && !state.locked_entities.contains(&entity.to_bits()) && world.get::<me_scene::TransientSceneEntity>(entity).is_none()
+}
 
 fn owner_id(id: &str, prefix: &str) -> Option<u64> { id.strip_prefix(prefix)?.parse().ok() }
 
 pub(crate) fn spacing_field(field: &str) -> bool { owner_id(field, SPACING).is_some() }
 
 pub(crate) fn control(id: &str) -> bool {
-    owner_id(id, BOLD).is_some() || owner_id(id, ITALIC).is_some() || id.strip_prefix("CanvasEdit_").is_some_and(spacing_field)
+    line_owner(id).is_some() || owner_id(id, BOLD).is_some() || owner_id(id, ITALIC).is_some() || id.strip_prefix("CanvasEdit_").is_some_and(spacing_field)
 }
 
 pub(crate) fn spacing(draft: &str) -> Option<f32> {
@@ -60,8 +76,25 @@ fn driven(world: &World, entity: Entity) -> bool {
     }))
 }
 
+fn line_buttons(tree: &mut UiTree, state: &EditorState, entity: Entity, text: &UiText, row: UiNodeId) {
+    for (prefix, label, name, active, top) in [
+        (UNDERLINE, "U", "Underline", text.underline, 17.0),
+        (STRIKE, "S", "Strikethrough", text.strikethrough, 11.0),
+    ] {
+        let id = format!("{prefix}{}", entity.to_bits());
+        let button = kit::text_btn(tree, state, &id, None, label, false, 22.0, true, active, pk::TEXT);
+        tree.get_mut(button).unwrap().accessible_label = Some(format!("Whole text {name}: {}", if active { "on" } else { "off" }));
+        let rule = tree.spawn(format!("{id}::rule"), WidgetKind::Panel, UiStyle {
+            absolute_pos: Some([7.0, top]), width: Some(10.0), height: Some(1.0), fill_color: pk::TEXT,
+            hit_test_transparent: true, ..Default::default()
+        });
+        tree.add_child(button, rule);
+        tree.add_child(row, button);
+    }
+}
+
 fn unavailable(state: &EditorState, world: &World, entity: Entity) -> Option<&'static str> {
-    if state.is_playing || state.is_paused || state.locked_entities.contains(&entity.to_bits()) {
+    if !can_decorate(state, world, entity) {
         Some("Whole-text style is read-only.")
     } else if world.get::<me_scene::LocalizedTextBinding>(entity).is_some_and(|binding| binding.enabled) {
         Some("Style the localized text in its translation.")
@@ -74,12 +107,16 @@ fn unavailable(state: &EditorState, world: &World, entity: Entity) -> Option<&'s
 
 pub(super) fn build(tree: &mut UiTree, state: &EditorState, world: &World, body: UiNodeId, entity: Entity, text: &UiText) {
     if let Some(message) = unavailable(state, world, entity) {
+        if can_decorate(state, world, entity) {
+            let row = crate::insp_widgets::property_rows(tree, body, "UiWholeStyleRow", "Font Style", 70.0, 3.0).1;
+            line_buttons(tree, state, entity, text, row);
+        }
         let width = crate::sprite_authoring_ui::inner_width(tree, body);
         crate::canvas_binding_ui::wrapped_label(tree, body, "UiWholeStyleSource", message, pk::MUTED, width);
         return;
     }
     let layers = markup::layers(text);
-    let row = crate::insp_widgets::property_rows(tree, body, "UiWholeStyleRow", "Font Style", 58.0, 3.0).1;
+    let row = crate::insp_widgets::property_rows(tree, body, "UiWholeStyleRow", "Font Style", 136.0, 3.0).1;
     for (prefix, label, name, style) in [(BOLD, "B", "Bold", Style::Bold), (ITALIC, "I", "Italic", Style::Italic)] {
         let id = format!("{prefix}{}", entity.to_bits());
         let active = markup::enabled(&layers, style);
@@ -90,6 +127,7 @@ pub(super) fn build(tree: &mut UiTree, state: &EditorState, world: &World, body:
         tree.get_mut(button).unwrap().accessible_label = Some(format!("Whole text {name}: {}", if active { "on" } else { "off" }));
         tree.add_child(row, button);
     }
+    line_buttons(tree, state, entity, text, row);
     let field = format!("{SPACING}{}", entity.to_bits());
     let row = crate::insp_widgets::property_rows(tree, body, "UiWholeSpacingRow", "Character Spacing (px)", 66.0, 4.0).1;
     super::field_in_row(tree, state, row, &field, &markup::current_spacing(&layers).to_string(), 24.0);
@@ -107,6 +145,19 @@ fn apply(state: &mut EditorState, app: &mut App, entity: Entity, style: Style) {
 pub(crate) fn command(id: &str, state: &mut EditorState, app: &mut App) -> bool {
     if !control(id) { return false; }
     let Some(entity) = state.inspected_entity() else { return true; };
+    if let Some(owner) = line_owner(id) {
+        if owner != entity.to_bits() || !can_decorate(state, &app.world, entity) { return true; }
+        let Some(mut text) = app.world.get::<UiText>(entity).cloned() else { return true };
+        let label = if id.starts_with(UNDERLINE) {
+            text.underline = !text.underline;
+            "Toggle Text Underline"
+        } else {
+            text.strikethrough = !text.strikethrough;
+            "Toggle Text Strikethrough"
+        };
+        edit_components(state, app, entity, label, [CanvasComponentEdit::Text(Some(text))]);
+        return true;
+    }
     let field = id.strip_prefix("CanvasEdit_").unwrap_or(id);
     let bits = owner_id(field, SPACING).or_else(|| owner_id(field, BOLD)).or_else(|| owner_id(field, ITALIC));
     if bits != Some(entity.to_bits()) || unavailable(state, &app.world, entity).is_some() { return true; }
