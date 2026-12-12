@@ -16,10 +16,25 @@ use crate::{BootAssets, BootError, BootStage, ErrorCode, session};
 const ANDROID_WINDOW: u64 = 1;
 const ANDROID_VIEW: u64 = 1;
 
+struct MeshTextures {
+    index: crate::boot::MeshTextureIndex,
+    bindings: me_scene::mesh_textures::runtime::Bindings,
+}
+
+impl MeshTextures {
+    fn sync(&mut self, world: &mut World, renderer: &mut SceneRenderer) -> Result<(), String> {
+        let Some(index) = self.index.for_world(world)? else { return Ok(()) };
+        self.bindings.sync_index(world, renderer, index)?;
+        me_scene::mesh_textures::runtime::refresh_extracted_mesh_textures(world);
+        Ok(())
+    }
+}
+
 pub(crate) struct Presentation {
     pub app: App,
     gpu: Arc<GpuDevice>,
     renderer: SceneRenderer,
+    mesh_textures: MeshTextures,
     atlas: GlyphAtlas,
     sprites: BTreeMap<SpriteReference, me_render::SpriteTexture>,
     primitives: Vec<OrderedPrimitive>,
@@ -62,13 +77,17 @@ impl Presentation {
         tracing::info!(stage = "renderer_init", "Android startup progress");
         let mut renderer = SceneRenderer::new(Arc::clone(&gpu), format);
         tracing::info!(stage = "sprite_upload", "Android startup progress");
-        let sprites = load_sprites(&mut app.world, &mut renderer, vfs, &paths, boot.texture_payload).map_err(scene_error)?;
-        Ok(Self { app, gpu, renderer, atlas, sprites, primitives: Vec::new(), contacts: CanvasTouchInput::default(), input_started: Instant::now(),
+        let sprites = load_sprites(&mut app.world, &mut renderer, Arc::clone(&vfs), &paths, boot.texture_payload).map_err(scene_error)?;
+        let mut mesh_textures = MeshTextures {
+            index: crate::boot::MeshTextureIndex::Pending(vfs, paths),
+            bindings: Default::default(),
+        };
+        mesh_textures.sync(&mut app.world, &mut renderer).map_err(scene_error)?;
+        Ok(Self { app, gpu, renderer, mesh_textures, atlas, sprites, primitives: Vec::new(), contacts: CanvasTouchInput::default(), input_started: Instant::now(),
             legacy_primary_touch, audio_retry_attempted: false, format, render_textures: Default::default(), render_texture_index })
     }
 
-    pub fn draw(&mut self, target: FrameTarget<'_>, dpr: f32, dt: Option<f32>) {
-        let size = target.size;
+    pub fn prepare_frame(&mut self, size: [u32; 2], dt: Option<f32>) -> Result<(), String> {
         let limit = self.gpu.device.limits().max_texture_dimension_2d;
         if let Some(mut viewport) = self.app.world.get_resource_mut::<me_render::CameraFollowViewport2D>() {
             viewport.target_size = size;
@@ -79,6 +98,14 @@ impl Presentation {
             self.app.tick(dt);
             begin_game_touches(&mut self.app.world);
         } else { self.app.tick_edit_only(); }
+        // A tick may replace the scene or spawn Prefabs after startup. Publish both
+        // channels to the extracted draws before any offscreen or surface pass.
+        self.mesh_textures.sync(&mut self.app.world, &mut self.renderer)
+    }
+
+    pub fn draw(&mut self, target: FrameTarget<'_>, dpr: f32) {
+        let size = target.size;
+        let limit = self.gpu.device.limits().max_texture_dimension_2d;
         match self.audio().device_status() {
             AudioDeviceStatus::Hardware => self.audio_retry_attempted = false,
             AudioDeviceStatus::DeviceLost if !self.audio_retry_attempted => {

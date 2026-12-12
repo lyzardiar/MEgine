@@ -165,9 +165,10 @@ impl Runner<'_> {
         let now = Instant::now();
         let dt = self.last_frame.map(|last| (now - last).as_secs_f32().min(0.1));
         let size = self.report.target_size;
+        player.prepare_frame(size, dt).map_err(|error| BootError::new(stage, ErrorCode::SceneLoadFailed, error))?;
         if first_frame { tracing::info!(stage = "frame_submit", "Android startup progress"); }
         surface.draw(gpu, &frame, |color| player.draw(FrameTarget { color, depth: None, size, format: surface.render_format },
-            self.report.scale_factor as f32, dt));
+            self.report.scale_factor as f32));
         if let Some(error) = gpu_issue(&self.issue) { return Err(error); }
         if first_frame { tracing::info!(stage = "frame_present", "Android startup progress"); }
         self.window.as_ref().expect("foreground window").pre_present_notify();

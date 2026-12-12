@@ -87,3 +87,74 @@ fn rejects_size_hash_and_cook_magic_tampering() {
     publish(&mount, &index);
     assert!(failure(mount, ErrorCode::AssetIntegrityMismatch, COOKED).message.contains("MECOOK2R"));
 }
+
+fn texture_catalog(duplicate: bool) -> (MeshTextureIndex, AssetGuid) {
+    let (mount, mut index) = fixture();
+    let path = "assets/moved.png";
+    let meta = me_asset::AssetMeta::for_path(path, me_asset::ImporterKind::TextureColor);
+    let bytes = ron::to_string(&meta).unwrap();
+    let mut add = |name: &str, data: &[u8]| {
+        mount.insert(name, data.to_vec()).unwrap();
+        index.files.push(AndroidAssetEntry {
+            vfs_path: name.into(), bytes: data.len() as u64, blake3: blake3::hash(data).to_hex().to_string(),
+        });
+    };
+    add(path, b"packaged image");
+    add("assets/moved.png.meta", bytes.as_bytes());
+    if duplicate { add("assets/conflict.png.meta", bytes.as_bytes()); }
+    mount.insert("assets/unlisted.png", b"unlisted".to_vec()).unwrap();
+    publish(&mount, &index);
+    let boot = BootAssets::load(mount).unwrap();
+    let paths = boot.index.files.into_iter().map(|file| file.vfs_path).collect();
+    (MeshTextureIndex::Pending(Arc::new(boot.vfs), paths), meta.guid)
+}
+
+fn add_textured_renderer(world: &mut me_ecs::World, guid: AssetGuid) -> me_ecs::Entity {
+    use me_scene::{CanvasComponentEdit, MeshTextureRef, MeshTextureRefs, SceneOp, TransactionBatch, TransactionLog};
+    let entity = world.spawn(me_ecs::LocalTransform::IDENTITY).id();
+    let refs = MeshTextureRefs {
+        base: Some(MeshTextureRef { guid: Some(guid), path: "assets/old.png".into() }),
+        normal: Some(MeshTextureRef { guid: None, path: "assets/moved.png".into() }),
+    };
+    let edit = CanvasComponentEdit::MeshRenderer(Some(Default::default()), None, Some(refs));
+    TransactionLog::new(16).apply(world, TransactionBatch {
+        label: "Spawn textured mesh".into(),
+        ops: vec![SceneOp::SetCanvasComponent { entity_bits: entity.to_bits(), component: Box::new(edit) }],
+    }).unwrap();
+    entity
+}
+
+#[test]
+fn apk_mesh_textures_are_lazy_and_support_late_renderers_and_scene_replacement() {
+    let (mut catalog, guid) = texture_catalog(false);
+    let mut world = me_ecs::World::new();
+    assert!(catalog.for_world(&world).unwrap().is_none());
+    assert!(matches!(&catalog, MeshTextureIndex::Pending(..)));
+    let entity = add_textured_renderer(&mut world, guid);
+    let index = catalog.for_world(&world).unwrap().unwrap();
+    let refs = world.get::<me_scene::MeshTextureRefs>(entity).unwrap();
+    for normal in [false, true] {
+        let reference = refs.get(normal).unwrap();
+        let source = index.resolve(reference.guid, &reference.path).unwrap();
+        assert_eq!(source.path, "assets/moved.png");
+        assert_eq!(source.bytes, b"packaged image");
+    }
+    assert!(index.resolve(None, "assets/unlisted.png").is_err());
+    let missing = AssetGuid::from_hash(b"missing");
+    assert!(index.resolve(Some(missing), "assets/moved.png").unwrap_err().contains("Missing mesh texture GUID"));
+    let mut replacement = me_ecs::World::new();
+    assert!(catalog.for_world(&replacement).unwrap().is_none());
+    add_textured_renderer(&mut replacement, guid);
+    assert!(catalog.for_world(&replacement).unwrap().is_some());
+}
+
+#[test]
+fn apk_mesh_textures_reject_ambiguous_guid_even_for_exact_path() {
+    let (mut catalog, guid) = texture_catalog(true);
+    let mut world = me_ecs::World::new();
+    add_textured_renderer(&mut world, guid);
+    let index = catalog.for_world(&world).unwrap().unwrap();
+    for id in [Some(guid), None] {
+        assert!(index.resolve(id, "assets/moved.png").unwrap_err().contains("Duplicate mesh texture GUID"));
+    }
+}

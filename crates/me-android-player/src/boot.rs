@@ -61,6 +61,28 @@ pub struct BootAssets {
     pub vfs: Vfs,
 }
 
+/// Keep only the verified APK catalog as the source of project textures. A
+/// scene without maps can still spawn a textured Prefab later in the session.
+#[cfg(any(target_os = "android", test))]
+pub(crate) enum MeshTextureIndex {
+    Pending(Arc<Vfs>, Vec<String>),
+    Ready(me_asset::mesh_texture::Index),
+}
+
+#[cfg(any(target_os = "android", test))]
+impl MeshTextureIndex {
+    pub(crate) fn for_world(&mut self, world: &me_ecs::World) -> Result<Option<&me_asset::mesh_texture::Index>, String> {
+        let mut needed = false;
+        me_scene::mesh_textures::runtime::visit(world, |_, refs, _| needed |= !refs.is_empty());
+        if !needed { return Ok(None); }
+        if let Self::Pending(vfs, paths) = self {
+            *self = Self::Ready(me_asset::mesh_texture::Index::from_vfs(vfs, paths.iter())?);
+        }
+        let Self::Ready(index) = self else { unreachable!() };
+        Ok(Some(index))
+    }
+}
+
 impl BootAssets {
     /// Verify the packaged payload before exposing it to the scene and script loaders.
     pub fn load(apk: Arc<dyn VfsMount>) -> Result<Self, BootError> {
