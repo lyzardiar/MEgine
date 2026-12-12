@@ -455,6 +455,7 @@ impl Options {
             }
         }
         match (options.nographics, output_dir) {
+            (true, Some(_)) if options.capture.is_none() && options.camera_polygon_replay.is_some() => {}
             (true, Some(dir)) if options.capture.is_none() => options.capture = Some(dir.join("player.png")),
             (true, Some(_)) => return Err("--nographics --out conflicts with --headless-capture".into()),
             (true, None) if options.audio_report.is_none() && options.animated_tiles_report.is_none() && options.physics_3d_joints_replay.is_none()
