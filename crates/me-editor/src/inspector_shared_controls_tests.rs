@@ -847,6 +847,13 @@ fn text_lines_inspector_toggles_are_independent_without_rewriting_source() {
         let value = if width == 200.0 { "" } else { "plain <b> & <link=go>text</link>" };
         let original = UiText { text: value.into(), ..Default::default() };
         p.app.world.entity_mut(p.entity).insert(original.clone());
+        let tree = p.tree();
+        for id in [&underline, &strike] {
+            let rule = node(&tree, &format!("{id}::rule"));
+            assert_eq!(rule.computed_rect.height, 1.0);
+            assert_eq!(rule.style.corner_radius, 0.0);
+            assert!(rule.style.hit_test_transparent);
+        }
         let before = p.history().0;
         p.click(&underline);
         p.click(&strike);

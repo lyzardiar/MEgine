@@ -86,7 +86,7 @@ fn line_buttons(tree: &mut UiTree, state: &EditorState, entity: Entity, text: &U
         tree.get_mut(button).unwrap().accessible_label = Some(format!("Whole text {name}: {}", if active { "on" } else { "off" }));
         let rule = tree.spawn(format!("{id}::rule"), WidgetKind::Panel, UiStyle {
             absolute_pos: Some([7.0, top]), width: Some(10.0), height: Some(1.0), fill_color: pk::TEXT,
-            hit_test_transparent: true, ..Default::default()
+            corner_radius: 0.0, hit_test_transparent: true, ..Default::default()
         });
         tree.add_child(button, rule);
         tree.add_child(row, button);
