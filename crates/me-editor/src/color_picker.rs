@@ -3,11 +3,13 @@
 //! - Draggable R / G / B / A sliders updating the 3D scene & Material Preview sphere in real time
 //! - 12 curated studio quick-pick swatches.
 
+use crate::canvas_color::CanvasColor;
 use crate::kit;
 use crate::lighting_panel::{find_main_camera, find_sun_entity};
-use crate::state::{ColorTarget, EditorState};
+use crate::state::{ColorTarget, EditorState, OpenMenu};
 use crate::theme_ext::pk;
 use me_app::App;
+use me_ecs::Entity;
 use me_render::{Camera3D, DirectionalLight, MeshRenderer};
 use me_ui::{Align, FlexDir, FontKind, TextAlign, UiNodeId, UiRect, UiStyle, UiTree, WidgetKind};
 
@@ -28,6 +30,56 @@ pub const SWATCHES: [[f32; 4]; 12] = [
     [0.86, 0.40, 0.78, 1.0],
     [0.82, 0.68, 0.46, 1.0],
 ];
+
+fn canvas_entity(app: &App, state: &EditorState, target: CanvasColor) -> Option<Entity> {
+    let entity = state.inspected_entity()?;
+    if !target.inspector_owned() {
+        return Some(entity);
+    }
+    (state.open_menu == OpenMenu::ColorPicker && state.canvas_color_owner == Some((target, entity))
+        && target.has_inspector_host(&app.world, entity)).then_some(entity)
+}
+
+pub(crate) fn cancel_stale_canvas_picker(app: &mut App, state: &mut EditorState) -> bool {
+    if let Some((target, entity)) = state.canvas_color_owner
+        && (state.color_target != Some(ColorTarget::Canvas(target))
+            || canvas_entity(app, state, target) != Some(entity))
+    {
+        cancel_canvas_picker(app, state);
+        return true;
+    }
+    false
+}
+
+pub(crate) fn cancel_canvas_picker(app: &mut App, state: &mut EditorState) {
+    let Some((target, owner)) = state.canvas_color_owner.take() else { return; };
+    if state.color_target == Some(ColorTarget::Canvas(target)) {
+        state.anim2d.finish_key_edit_drag(false);
+        crate::prefab_input::finish(app, state, false);
+        state.color_target = None;
+        if state.open_menu == OpenMenu::ColorPicker {
+            state.open_menu = OpenMenu::None;
+        }
+        state.color_wheel.reset_interaction();
+    }
+    if state.canvas_controls.color_drag.is_some_and(|(entity, field, _)| (entity, field) == (owner, target)) {
+        rollback_color_preview(app, state);
+    }
+}
+
+pub(crate) fn open_canvas_picker(app: &mut App, state: &mut EditorState, target: CanvasColor) {
+    let owner = state.inspected_entity().filter(|entity| target.has_inspector_host(&app.world, *entity));
+    let toggle_off = owner.is_some_and(|entity| canvas_entity(app, state, target) == Some(entity))
+        && state.color_target == Some(ColorTarget::Canvas(target));
+    cancel_canvas_picker(app, state);
+    if let Some(owner) = owner && !toggle_off {
+        state.close_menus();
+        state.color_wheel.generation = state.color_wheel.generation.wrapping_add(1);
+        state.canvas_color_owner = Some((target, owner));
+        state.color_target = Some(ColorTarget::Canvas(target));
+        state.open_menu = OpenMenu::ColorPicker;
+    }
+}
 
 pub fn current_color(app: &App, state: &EditorState) -> [f32; 4] {
     if let Some((_, color)) = state.canvas_nav.focus_color { return color; }
@@ -62,7 +114,9 @@ pub fn current_color(app: &App, state: &EditorState) -> [f32; 4] {
                     .map(|m| [m.emissive[0], m.emissive[1], m.emissive[2], 1.0])
                     .unwrap_or([0.0, 0.0, 0.0, 1.0]),
                 Some(ColorTarget::CameraClear(owner)) => app.world.get::<Camera3D>(*owner).map(|c| c.clear_color).unwrap_or([0.06, 0.08, 0.12, 1.0]),
-                Some(ColorTarget::Canvas(target)) => crate::timeline_2d_actions::recorded_color(state, &app.world, e, *target),
+                Some(ColorTarget::Canvas(target)) => canvas_entity(app, state, *target).map_or([1.0; 4], |owner| {
+                    crate::timeline_2d_actions::recorded_color(state, &app.world, owner, *target)
+                }),
                 _ => [1.0; 4],
             }
         }
@@ -70,6 +124,7 @@ pub fn current_color(app: &App, state: &EditorState) -> [f32; 4] {
 }
 
 pub fn apply_color(app: &mut App, state: &mut EditorState, rgba: [f32; 4]) {
+    if cancel_stale_canvas_picker(app, state) { return; }
     if let Some((_, tint)) = &mut state.raw_image_tint_draft {
         if me_scene::UiRawImage::valid_tint(rgba) { *tint = rgba; }
         return;
@@ -122,6 +177,7 @@ pub fn apply_color(app: &mut App, state: &mut EditorState, rgba: [f32; 4]) {
                     return;
                 }
                 Some(ColorTarget::Canvas(target)) => {
+                    let Some(e) = canvas_entity(app, state, target) else { return; };
                     if target == crate::canvas_color::CanvasColor::Focus {
                         if let Some((_, draft)) = &mut state.canvas_nav.focus_color { *draft = rgba; }
                         else { set_button_focus_color(app, state, e, rgba); }
@@ -162,7 +218,7 @@ pub(crate) fn begin_input_color_drag(app: &App, state: &mut EditorState) {
         crate::preview_lighting::begin(state, app, crate::preview_lighting::Gesture::FogColor);
         return;
     }
-    if let Some(ColorTarget::Canvas(target)) = state.color_target && let Some(e) = state.inspected_entity() {
+    if let Some(ColorTarget::Canvas(target)) = state.color_target && let Some(e) = canvas_entity(app, state, target) {
         if target.is_shape() { crate::inspector_2d::inspector_sprite_shape_2d::actions::begin(state, app, e); }
         else if target == crate::canvas_color::CanvasColor::Focus { state.canvas_nav.focus_color = Some((e, target.get(&app.world, e))); }
         else if target != crate::canvas_color::CanvasColor::RawImage && (target.transactional() || wheel::active(state) && !state.is_playing) && color_editable(state, target, e) {
@@ -183,6 +239,7 @@ pub(crate) fn cancel_linked_color_drag(app: &mut App, state: &mut EditorState) -
 }
 
 pub(crate) fn finish_input_color_drag(app: &mut App, state: &mut EditorState, commit: bool) -> bool {
+    if cancel_stale_canvas_picker(app, state) { return true; }
     if crate::preview_lighting::finish(state, app, crate::preview_lighting::Gesture::FogColor, commit) {
         crate::prefab_input::finish(app, state, false);
         return true;
@@ -202,6 +259,14 @@ pub(crate) fn finish_input_color_drag(app: &mut App, state: &mut EditorState, co
         else { commit_graphic(app, state, e, target, color); }
     }
     true
+}
+
+fn rollback_color_preview(app: &mut App, state: &mut EditorState) {
+    let Some((owner, target, before)) = state.canvas_controls.color_drag.take() else { return; };
+    if target.has_inspector_host(&app.world, owner) && target.get(&app.world, owner) != before {
+        target.set(&mut app.world, owner, before);
+        app.tick_edit_only();
+    }
 }
 
 fn commit_graphic(app: &mut App, state: &mut EditorState, e: me_ecs::Entity, target: crate::canvas_color::CanvasColor, color: [f32; 4]) {

@@ -27,6 +27,7 @@ pub(crate) fn select(state: &mut EditorState, app: &mut App, entity: Option<Enti
     if switching { importer::invalidate_preview(state, app); }
     state.focus_panel = panel;
     state.select_entity(entity, app);
+    crate::color_picker::cancel_stale_canvas_picker(app, state);
     if panel == FocusPanel::Hierarchy {
         state.script_ui.reveal_hierarchy.set(entity);
         if let Some(entity) = entity {

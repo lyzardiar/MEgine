@@ -85,9 +85,18 @@ fn scene_rmb_dragged(start: [f32; 2], at: [f32; 2]) -> bool {
 }
 
 impl EditorInputController {
+    pub(crate) fn cancel_stale_canvas_picker(&mut self, state: &mut EditorState, app: &mut App) -> bool {
+        let cancelled = crate::color_picker::cancel_stale_canvas_picker(app, state);
+        if cancelled && matches!(&self.active_drag, Some(ActiveDrag::Slider { id, .. }) if id.starts_with("Slider_Color")) {
+            self.active_drag = None;
+        }
+        cancelled
+    }
+
     pub fn handle_cursor_moved(&mut self, x: f32, y: f32, tree: Option<&UiTree>, state: &mut EditorState, app: &mut App) {
         let [dx, dy] = [x - self.cursor_px[0], y - self.cursor_px[1]];
         self.cursor_px = [x, y];
+        self.cancel_stale_canvas_picker(state, app);
         if crate::modal_windows::blocks_workspace(state) {
             state.asset_preview.release();
             crate::project_panel::marquee::cancel(state);
@@ -328,6 +337,11 @@ impl EditorInputController {
         app: &mut App,
         mut renderer: Option<&mut SceneRenderer>,
     ) {
+        if self.cancel_stale_canvas_picker(state, app)
+            && find_named_rect(tree, "ColorPickerPopover").is_some_and(|rect| rect.contains(self.cursor_px[0], self.cursor_px[1]))
+        {
+            return;
+        }
         if btn_state.is_pressed() && state.snap_draft.is_some() {
             let hit = crate::controls_ctx::hover_name(tree, self.cursor_px[0], self.cursor_px[1]);
             if crate::state::snap_step::press(state, &hit, button == MouseButton::Left) { return; }

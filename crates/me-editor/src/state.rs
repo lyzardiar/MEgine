@@ -270,6 +270,7 @@ pub struct EditorState {
     pub custom_textures: Vec<(String, u32, bool)>,
 
     pub color_target: Option<ColorTarget>,
+    pub(crate) canvas_color_owner: Option<(crate::canvas_color::CanvasColor, Entity)>,
     pub(crate) color_wheel: crate::color_picker::wheel::Wheel,
     pub context_comp: Option<CompKind>,
     pub(crate) component_menu_owner: Option<crate::inspector_actions::components::MenuOwner>,
@@ -638,6 +639,7 @@ impl EditorState {
             surface_preview: Default::default(),
             custom_textures: Vec::new(),
             color_target: None,
+            canvas_color_owner: None,
             color_wheel: Default::default(),
             context_comp: None,
             component_menu_owner: None,

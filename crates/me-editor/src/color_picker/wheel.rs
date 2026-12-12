@@ -12,6 +12,7 @@ mod palette;
 use numeric::{Draft, Mode, rgb};
 use palette::{PAGE_SIZE, Palette};
 
+const OWNED_HEADER: &str = "ColorPicker::owned_header:";
 const TRACKS: [&str; 4] = ["Slider_ColorR", "Slider_ColorG", "Slider_ColorB", "Slider_ColorA"];
 const FIELDS: [&str; 5] = ["ColorValueR", "ColorValueG", "ColorValueB", "ColorValueA", "ColorHex"];
 
@@ -25,6 +26,7 @@ pub(crate) struct Wheel {
     mode: Mode,
     palette: Palette,
     notice: Option<&'static str>,
+    pub(super) generation: u64,
 }
 
 #[derive(Clone, Copy)]
@@ -33,7 +35,7 @@ enum Drag { Hue, Square, Channel(usize) }
 pub(crate) fn active(state: &EditorState) -> bool {
     use CanvasColor::*;
     state.open_menu == OpenMenu::ColorPicker && matches!(state.color_target,
-        Some(ColorTarget::Canvas(Image | Text | Sprite | Normal | Hover | Press | Disabled | Focus | InputNormal | InputFocused | InputDisabled | Standard(_))))
+        Some(ColorTarget::Canvas(Image | Text | Sprite | Normal | Hover | Press | Disabled | Focus | InputNormal | InputFocused | InputDisabled | InputCaret | InputSelection | Standard(_))))
 }
 
 impl Wheel {
@@ -85,6 +87,7 @@ fn commit(state: &mut EditorState, app: &mut App) -> bool {
 }
 
 pub(crate) fn motion(state: &mut EditorState, app: &mut App, [x,y]: [f32; 2]) -> bool {
+    if cancel_stale_canvas_picker(app, state) { return true; }
     let Some((drag, rect)) = state.color_wheel.drag else { return false };
     let mut color = current_color(app, state);
     let u = (x - rect.x) / rect.width.max(1.0);
@@ -191,6 +194,14 @@ fn sample() -> Option<[f32; 3]> {
 }
 
 pub(crate) fn pointer(tree: &UiTree, point: [f32; 2], button: MouseButton, event: ElementState, ctrl: bool, state: &mut EditorState, app: &mut App) -> bool {
+    if tree.iter().any(|(_, node)| {
+        node.name.strip_prefix(OWNED_HEADER).is_some_and(|generation| {
+            state.canvas_color_owner.is_none() || state.open_menu != OpenMenu::ColorPicker
+                || generation.parse::<u64>().ok() != Some(state.color_wheel.generation)
+        })
+    }) && find_named_rect(tree, "ColorPickerPopover").is_some_and(|rect| rect.contains(point[0], point[1])) {
+        return true;
+    }
     if !active(state) { return false; }
     if !event.is_pressed() {
         if button == MouseButton::Left { finish(state, app, true); }
@@ -292,7 +303,12 @@ pub(crate) fn attach(tree: &mut UiTree, root: UiNodeId, app: &App, state: &Edito
         popup: true, padding: 8.0, gap, fill_color: pk::POPOVER, border_color: pk::INPUT_BORDER,
         border_width: 1.0, corner_radius: 4.0, shadow_blur: 16.0, ..Default::default() });
     tree.add_child(root, pop);
-    let header = kit::row(tree, "ColorPicker::header", 22.0, 5.0, [0.0; 2]);
+    let header_id = if state.canvas_color_owner.is_some() {
+        format!("{OWNED_HEADER}{}", state.color_wheel.generation)
+    } else {
+        "ColorPicker::header".to_owned()
+    };
+    let header = kit::row(tree, &header_id, 22.0, 5.0, [0.0; 2]);
     let label = kit::text_grow(tree, "ColorPicker::title", "Color", 12.5, pk::HI, FontKind::SansSemibold);
     tree.add_child(header, label);
     #[cfg(windows)] {

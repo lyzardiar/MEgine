@@ -80,6 +80,7 @@ impl EditorState {
         })
     }
     pub(crate) fn enter_play_mode_dispatching(&mut self, app: &mut App, mut run: impl FnMut(&mut Self, &mut App, PlayStartup) -> Result<(), me_script::ScriptSessionStartError>) -> f64 {
+        crate::color_picker::cancel_canvas_picker(app, self);
         crate::inspector_sorting_group::actions::cancel(self, app);
         crate::inspector_2d::adaptive::cancel(self);
         crate::inspector_ik2d::cancel(self, app); crate::scene_ik2d_overlay::finish(self, app, false);
@@ -287,6 +288,7 @@ impl EditorState {
         if !self.is_playing {
             return 0.0;
         }
+        crate::color_picker::cancel_canvas_picker(app, self);
         let t0 = std::time::Instant::now();
         self.stop_game_input(app);
         self.frame_debug_pause_override();
@@ -420,6 +422,11 @@ impl EditorState {
         }
     }
     pub fn undo(&mut self, app: &mut App) -> Option<String> {
+        crate::color_picker::cancel_stale_canvas_picker(app, self);
+        if self.canvas_color_owner.is_some() && self.canvas_controls.color_drag.is_some() {
+            crate::color_picker::cancel_canvas_picker(app, self);
+            return None;
+        }
         let motion = history::SkinSelection::capture(self, app);
         crate::inspector_particle_2d::cancel_module_drafts(self);
         if history::cancel_preview(self, app) { return None; }
@@ -454,6 +461,11 @@ impl EditorState {
         res
     }
     pub fn redo(&mut self, app: &mut App) -> Option<String> {
+        crate::color_picker::cancel_stale_canvas_picker(app, self);
+        if self.canvas_color_owner.is_some() && self.canvas_controls.color_drag.is_some() {
+            crate::color_picker::cancel_canvas_picker(app, self);
+            return None;
+        }
         let motion = history::SkinSelection::capture(self, app);
         crate::inspector_particle_2d::cancel_module_drafts(self);
         if history::cancel_preview(self, app) { return None; }
@@ -767,6 +779,7 @@ impl EditorState {
     fn delete_entity_tree(&mut self, e: Entity, app: &mut App) -> bool {
         audio::importer::invalidate_preview(self, app);
         if self.is_playing && crate::physics_2d::has_physics(&app.world, e) { return false; }
+        crate::color_picker::cancel_canvas_picker(app, self);
         let ik_host = crate::scene_ik2d_overlay::host_for_deleted_target(self, app, e);
         let ops = crate::hierarchy_reparent::delete_tree(&mut app.world, e);
         if ops.is_empty() || self.is_playing && ops.iter().any(|op| matches!(op, SceneOp::Despawn { entity_bits } if crate::physics_2d::has_physics(&app.world, Entity::from_bits(*entity_bits)))) { return false; }

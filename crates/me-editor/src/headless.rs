@@ -438,8 +438,7 @@ pub fn run_capture_editor(out_path: &Path, args: &[String]) {
                 crate::inspector_2d_actions::handle_command(id, &mut editor_state, &mut app);
             }
             "color" => {
-                editor_state.color_target = Some(state::ColorTarget::Canvas(crate::canvas_color::CanvasColor::Image));
-                editor_state.open_menu = state::OpenMenu::ColorPicker;
+                crate::color_picker::open_canvas_picker(&mut app, &mut editor_state, crate::canvas_color::CanvasColor::Image);
             }
             _ => panic!("Expected sprite, image or color"),
         }

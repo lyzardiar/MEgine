@@ -109,6 +109,10 @@ pub fn handle_inspector_command(
         return true;
     }
 
+    if let Some(target) = crate::canvas_color::CanvasColor::from_trigger(name).filter(|target| target.inspector_owned()) {
+        crate::color_picker::open_canvas_picker(app, state, target);
+        return true;
+    }
     if let Some(target) = match name {
         "OpenColor_Base" => Some(ColorTarget::BaseColor),
         "OpenColor_Emissive" => Some(ColorTarget::Emissive),
@@ -119,6 +123,7 @@ pub fn handle_inspector_command(
         }
         id => crate::canvas_color::CanvasColor::from_trigger(id).map(ColorTarget::Canvas),
     } {
+        crate::color_picker::cancel_canvas_picker(app, state);
         if matches!(target, ColorTarget::BaseColor | ColorTarget::Emissive) {
             let Some(owner) = state.inspected_entity().filter(|&e| material::editable(state, app, e)) else { return true };
             state.skin_ui.mesh_menu_owner = Some((OpenMenu::ColorPicker, owner));
@@ -137,8 +142,10 @@ pub fn handle_inspector_command(
     if let Some(idx) = name.strip_prefix("ColorSwatch_").and_then(|s| s.parse::<usize>().ok())
         && let Some(&sw) = SWATCHES.get(idx)
     {
-        apply_color(app, state, sw);
-        state.open_menu = OpenMenu::ColorPicker;
+        if !crate::color_picker::cancel_stale_canvas_picker(app, state) && state.color_target.is_some() {
+            apply_color(app, state, sw);
+            state.open_menu = OpenMenu::ColorPicker;
+        }
         return true;
     }
 
@@ -158,6 +165,7 @@ pub fn handle_inspector_command(
                 state.particle_preview.reset_3d_context(app, state.inspected_entity());
                 state.particle_preview.reset_3d_context(app, state.selected);
             }
+            crate::color_picker::cancel_canvas_picker(app, state);
             state.inspector_locked = !state.inspector_locked;
             state.locked_entity = if state.inspector_locked && asset.is_none() { state.selected } else { None };
             state.locked_asset = asset;

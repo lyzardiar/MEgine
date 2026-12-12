@@ -94,6 +94,7 @@ impl EditorInputController {
     }
 
     pub(crate) fn route_key(&mut self, input: EditorKeyInput<'_>, state: &mut EditorState, app: &mut App, mut renderer: Option<&mut SceneRenderer>) {
+        self.cancel_stale_canvas_picker(state, app);
         if let Some(code) = input.code {
             if !input.pressed {
                 self.fly_keys.remove(&code);

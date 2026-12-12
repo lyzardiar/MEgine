@@ -18,6 +18,19 @@ impl CanvasColor {
 
     pub(crate) fn is_input(self) -> bool { matches!(self, Self::InputNormal | Self::InputFocused | Self::InputDisabled | Self::InputCaret | Self::InputSelection) }
 
+    pub(crate) fn inspector_owned(self) -> bool {
+        matches!(self, Self::Image | Self::Text) || self.is_input()
+    }
+
+    pub(crate) fn has_inspector_host(self, world: &World, entity: Entity) -> bool {
+        match self {
+            Self::Image => world.get::<UiImage>(entity).is_some(),
+            Self::Text => world.get::<UiText>(entity).is_some(),
+            target if target.is_input() => world.get::<me_scene::UiInputField>(entity).is_some(),
+            _ => false,
+        }
+    }
+
     pub(crate) fn is_shape(self) -> bool { matches!(self, Self::ShapeFill | Self::ShapeEdge) }
 
     pub(crate) fn transactional(self) -> bool { self.is_input() || self.is_shape() || matches!(self, Self::Standard(_) | Self::DropZone(_) | Self::RawImage) }

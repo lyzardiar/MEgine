@@ -106,6 +106,11 @@ impl EditorState {
         }
             crate::inspector_sorting_group::actions::selection_changed(self);
         self.selected = entity;
+        if self.canvas_color_owner.is_some_and(|(target, owner)| {
+            self.color_target == Some(crate::state::ColorTarget::Canvas(target)) && self.inspected_entity() != Some(owner)
+        }) {
+            self.close_menus();
+        }
         crate::inspector_actions::components::selection_changed(self);
         if self.inspector_folds.menu_owner.is_some() && self.inspector_folds.menu_owner != self.inspected_entity() {
             self.inspector_folds.menu_owner = None;
@@ -234,6 +239,7 @@ impl EditorState {
     }
 
     pub(crate) fn warn_scene_replacement(&mut self, app: &mut App) {
+        crate::color_picker::cancel_canvas_picker(app, self);
         crate::prefab_input::finish(app, self, false);
         crate::color_picker::cancel_linked_color_drag(app, self);
         crate::controls::scene_2d_gizmo_input::cancel_sprite_shape(self, app);
@@ -413,6 +419,7 @@ impl EditorState {
                 return false;
             }
         }
+        crate::color_picker::cancel_canvas_picker(app, self);
         crate::controls::scene_2d_gizmo_input::cancel_sprite_shape(self, app);
         if crate::inspector_ik2d::cancel(self, app) | crate::scene_ik2d_overlay::finish(self, app, false) { return false; }
         if self.is_playing {

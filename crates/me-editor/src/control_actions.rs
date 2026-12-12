@@ -146,6 +146,7 @@ pub fn handle_unity_command(
     app: &mut App,
     mut renderer: Option<&mut SceneRenderer>,
 ) -> bool {
+    if crate::color_picker::cancel_stale_canvas_picker(app, state) && name.starts_with("ColorSwatch_") { return true; }
     if crate::modal_windows::blocks_workspace(state) {
         crate::modal_windows::confirm_command(name, state, app, renderer);
         return true;

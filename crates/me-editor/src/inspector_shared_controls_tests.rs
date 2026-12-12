@@ -964,3 +964,105 @@ fn add_component_native_search_stale_highlight_does_not_choose_another_renderer(
     assert!(p.app.world.get::<me_render::LineRenderer2D>(p.entity).is_none());
     assert!(crate::workspace::find_rect(&p.tree(), line::ADD).is_some());
 }
+
+#[test]
+fn canvas_color_owner_rejects_old_image_drag_and_tree_after_selection() {
+    let mut p = Probe::new(368.0, "TopRight_BadgeIcon", Some(CANVAS));
+    let a = p.entity;
+    let image = p.app.world.get::<me_scene::UiImage>(a).unwrap().clone();
+    let b = p.app.world.spawn((me_scene::SceneName("Other Image".into()), LocalTransform::default(), image.clone())).id();
+    let color = |p: &Probe, entity| p.app.world.get::<me_scene::UiImage>(entity).unwrap().color;
+    let history = p.history();
+
+    p.click("OpenColor_UiImage");
+    let stale = p.tree();
+    let [x, y] = center(rect(&stale, "Slider_ColorA"));
+    p.input.cursor_px = [x, y];
+    p.input.handle_mouse_button(MouseButton::Left, ElementState::Pressed, &stale, &mut p.state, &mut p.app, None);
+    p.input.handle_cursor_moved(x + 11.0, y, Some(&stale), &mut p.state, &mut p.app);
+    assert_ne!(color(&p, a), image.color);
+
+    p.state.select_entity(Some(b), &p.app);
+    p.input.handle_cursor_moved(x + 20.0, y, Some(&stale), &mut p.state, &mut p.app);
+    p.input.handle_mouse_button(MouseButton::Left, ElementState::Released, &stale, &mut p.state, &mut p.app, None);
+    assert_eq!(color(&p, a), image.color);
+    assert_eq!(color(&p, b), image.color);
+    assert_eq!(p.history(), history);
+    assert!(!p.state.scene_dirty);
+
+    assert!(crate::inspector_actions::handle_inspector_command("OpenColor_UiImage", &mut p.state, &mut p.app, None));
+    p.click_point(&stale, center(rect(&stale, "ColorSwatch_3")), "ColorSwatch_3");
+    assert_eq!(color(&p, b), image.color);
+    assert_eq!(p.history(), history);
+
+    let fresh = p.tree();
+    p.click_point(&fresh, center(rect(&fresh, "ColorSwatch_3")), "ColorSwatch_3");
+    assert_eq!(color(&p, a), image.color);
+    assert_eq!(color(&p, b), crate::color_picker::SWATCHES[3]);
+    assert_eq!(p.history().0, history.0 + 1);
+    p.state.undo(&mut p.app).unwrap();
+    assert_eq!(color(&p, b), image.color);
+}
+
+#[test]
+fn canvas_color_owner_pins_input_to_locked_inspector_and_rolls_back_on_unlock() {
+    use crate::canvas_color::CanvasColor::InputCaret;
+    use crate::inspector_actions::handle_inspector_command;
+    let mut p = Probe::new(368.0, "TopRight_BadgeIcon", Some(CANVAS));
+    let a = p.entity;
+    p.app.world.entity_mut(a).insert(me_scene::UiInputField::default());
+    let b = p.app.world.spawn((LocalTransform::default(), me_scene::UiInputField::default())).id();
+    let before = InputCaret.get(&p.app.world, a);
+    let applied = [0.44, 0.25, 0.65, 1.0];
+    let history = p.history();
+
+    assert!(handle_inspector_command("InspLockBtn", &mut p.state, &mut p.app, None));
+    assert!(handle_inspector_command(InputCaret.trigger(), &mut p.state, &mut p.app, None));
+    p.state.select_entity(Some(b), &p.app);
+    crate::color_picker::apply_color(&mut p.app, &mut p.state, applied);
+    assert_eq!(InputCaret.get(&p.app.world, a), applied);
+    assert_eq!(InputCaret.get(&p.app.world, b), before);
+    assert_eq!(p.history().0, history.0 + 1);
+
+    crate::color_picker::begin_input_color_drag(&p.app, &mut p.state);
+    crate::color_picker::apply_color(&mut p.app, &mut p.state, [0.2, 0.3, 0.4, 1.0]);
+    assert!(handle_inspector_command("InspLockBtn", &mut p.state, &mut p.app, None));
+    assert!(handle_inspector_command("ColorSwatch_0", &mut p.state, &mut p.app, None));
+    assert_eq!(InputCaret.get(&p.app.world, a), applied);
+    assert_eq!(InputCaret.get(&p.app.world, b), before);
+    assert_eq!(p.history().0, history.0 + 1);
+    p.state.undo(&mut p.app).unwrap();
+    assert_eq!(InputCaret.get(&p.app.world, a), before);
+    assert_eq!(p.app.world.get::<me_scene::UiInputField>(a).unwrap().edit_style, None);
+}
+
+#[test]
+fn canvas_color_owner_does_not_write_through_deleted_or_replaced_text_host() {
+    use crate::canvas_color::CanvasColor::Text;
+    use crate::inspector_actions::handle_inspector_command;
+    let mut p = Probe::new(368.0, "TopRight_BadgeIcon", Some(CANVAS));
+    let a = p.entity;
+    p.app.world.entity_mut(a).insert(me_scene::UiText::default());
+    let b = p.app.world.spawn((LocalTransform::default(), me_scene::UiText::default())).id();
+    let before = Text.get(&p.app.world, b);
+    assert!(handle_inspector_command(Text.trigger(), &mut p.state, &mut p.app, None));
+    crate::color_picker::begin_input_color_drag(&p.app, &mut p.state);
+    crate::color_picker::apply_color(&mut p.app, &mut p.state, [0.2, 0.3, 0.4, 1.0]);
+    assert_ne!(Text.get(&p.app.world, a), before);
+    assert!(p.app.world.despawn(a));
+    p.state.selected = Some(b);
+    assert!(crate::color_picker::finish_input_color_drag(&mut p.app, &mut p.state, true));
+    assert_eq!(Text.get(&p.app.world, b), before);
+    assert_eq!(p.history(), (0, 0));
+
+    assert!(handle_inspector_command(Text.trigger(), &mut p.state, &mut p.app, None));
+    crate::color_picker::begin_input_color_drag(&p.app, &mut p.state);
+    crate::color_picker::apply_color(&mut p.app, &mut p.state, [0.3, 0.4, 0.5, 1.0]);
+    let scene = p.state.project_root.join(CANVAS);
+    p.state.open_scene_document(&scene, &mut p.app).unwrap();
+    p.state.select_by_name(&mut p.app, "TopRight_BadgeIcon");
+    assert!(handle_inspector_command("ColorSwatch_4", &mut p.state, &mut p.app, None));
+    assert!(p.state.canvas_color_owner.is_none());
+    assert_eq!(p.history(), (0, 0));
+    assert!(!p.state.scene_dirty);
+}diff --git a/crates/me-editor/src/keyboard.rs b/crates/me-editor/src/keyboard.rs
