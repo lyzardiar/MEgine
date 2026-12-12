@@ -2,8 +2,9 @@
 use crate::{CanvasEntityBinding, InputContentType, InputLineType, InputTextBinding, SerializedUiInputField};
 use rkyv::{Archive, Deserialize};
 
-#[derive(Archive, Deserialize)]
-#[cfg_attr(test, derive(Default, rkyv::Serialize, serde::Deserialize), serde(default))]
+// Legacy readers disambiguate older Prefab layouts by round-tripping the payload.
+#[derive(Archive, Deserialize, rkyv::Serialize)]
+#[cfg_attr(test, derive(Default, serde::Deserialize), serde(default))]
 pub(super) struct InputFieldV84 {
     pub interactable: bool,
     pub text: String,
