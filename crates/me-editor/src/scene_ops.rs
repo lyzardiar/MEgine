@@ -27,6 +27,8 @@ pub(crate) enum PlayStartup {
 mod clipboard_tests;
 #[cfg(test)]
 mod one_way_tests;
+#[cfg(test)]
+mod spawn_history_tests;
 
 impl EditorState {
     pub fn select_by_name(&mut self, app: &mut App, target: &str) {
@@ -578,6 +580,34 @@ impl EditorState {
             self.create_empty_child(app, parent, name, translation, kind);
             return;
         }
+        if matches!(kind, "dir_light" | "camera" | "audio_source" | "audio_listener" | "physics_box") {
+            if self.is_playing || parent.is_some_and(|p| !self.can_add_under(app, p)) { return; }
+            let local = LocalTransform { translation, ..LocalTransform::IDENTITY };
+            let index = crate::canvas_ops::next_sibling(&app.world, parent);
+            let op = parent::authored_node(name, "EditorCreated", local, parent, index, |world, root| {
+                let mut entity = world.entity_mut(root);
+                match kind {
+                    "dir_light" => { entity.insert(DirectionalLight::default()); }
+                    "camera" => { entity.insert(Camera3D { active: false, ..Default::default() }); }
+                    "audio_source" => { entity.insert(AudioSource { clip_id: "chime".into(), ..Default::default() }); }
+                    "audio_listener" => { entity.insert(AudioListener::default()); }
+                    "physics_box" => {
+                        let (mesh_id, base_color, metallic, roughness, shading_model) = mesh.expect("physics box mesh");
+                        let renderer = me_render::MeshRenderer { mesh_id, base_color, metallic, roughness, shading_model,
+                            emissive: [0.0; 3], ..Default::default() };
+                        entity.insert((renderer, RigidBody3D::default(), Collider3D::default()));
+                    }
+                    _ => unreachable!(),
+                }
+            });
+            if let Some(root) = self.commit_tx(app, TransactionBatch { label: format!("create_{kind}"), ops: vec![op] })
+                .and_then(|entities| entities.first().copied())
+            {
+                app.tick_edit_only();
+                self.select_entity(Some(root), app);
+            }
+            return;
+        }
         let batch = TransactionBatch {
             label: format!("create_{kind}"),
             ops: vec![if kind == "spot_light" { SceneOp::SpawnSpotLight { name, translation } } else { SceneOp::Spawn {
@@ -599,14 +629,6 @@ impl EditorState {
                     ops: vec![SceneOp::SetParent { entity_bits: e.to_bits(), parent_bits: Some(p.to_bits()) }],
                 };
                 let _ = self.commit_tx(app, reparent);
-            }
-            match kind {
-                "dir_light" => { app.world.entity_mut(e).insert(DirectionalLight::default()); }
-                "camera" => { app.world.entity_mut(e).insert(Camera3D { active: false, ..Default::default() }); }
-                "audio_source" => { app.world.entity_mut(e).insert(AudioSource { clip_id: "chime".into(), ..Default::default() }); }
-                "audio_listener" => { app.world.entity_mut(e).insert(AudioListener::default()); }
-                "physics_box" => { app.world.entity_mut(e).insert((RigidBody3D::default(), Collider3D::default())); }
-                _ => {}
             }
             app.tick_edit_only();
             self.select_entity(Some(e), app);

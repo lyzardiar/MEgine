@@ -9,15 +9,25 @@ use me_scene::{RectTransform, SceneTag};
 mod tests;
 
 fn empty_node(name: String, tag: &str, local: LocalTransform, parent: Option<Entity>, index: u32, stretch: bool) -> SceneOp {
+    authored_node(name, tag, local, parent, index, |seed, root| {
+        if stretch { seed.entity_mut(root).insert(canvas_ops::stretch_rect()); }
+    })
+}
+
+/// Capture components before recording the creation so redo can rebuild the whole object.
+pub(super) fn authored_node(
+    name: String, tag: &str, local: LocalTransform, parent: Option<Entity>, index: u32,
+    setup: impl FnOnce(&mut World, Entity),
+) -> SceneOp {
     let mut seed = World::new();
     let root = seed.spawn((SceneName(name), SceneTag(tag.into()), local, SiblingIndex(index))).id();
-    if stretch { seed.entity_mut(root).insert(canvas_ops::stretch_rect()); }
-    let subtree = me_scene::capture_scene_subtree(&mut seed, root).expect("authored empty node");
+    setup(&mut seed, root);
+    let subtree = me_scene::capture_scene_subtree(&mut seed, root).expect("authored scene node");
     SceneOp::PasteSubtree { subtree: Box::new(subtree), parent, root_offset: [0.0; 3] }
 }
 
 impl EditorState {
-    fn can_add_under(&mut self, app: &App, entity: Entity) -> bool {
+    pub(super) fn can_add_under(&mut self, app: &App, entity: Entity) -> bool {
         if prefab_ops::child_locked(app, entity) {
             prefab_ops::topology_feedback(self, entity);
             return false;
