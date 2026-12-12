@@ -451,13 +451,15 @@ pub fn handle_unity_command(
         }
 
         // Console actions
-        "ConsoleClearBtn" | "ConsoleClearOnPlayBtn" | "ConsoleErrorPauseBtn" => {
+        "ConsoleClearBtn" | "ConsoleErrorPauseBtn"
+        | crate::console_panel::auto_clear::PLAY | crate::console_panel::auto_clear::BUILD
+        | crate::console_panel::auto_clear::RELOAD => {
             if state.script_debug.paused.is_some() { return true; }
             state.focus_panel = FocusPanel::Console;
             match name {
                 "ConsoleClearBtn" => state.clear_console(),
-                "ConsoleClearOnPlayBtn" => state.console_clear_on_play = !state.console_clear_on_play,
-                _ => state.console_error_pause = !state.console_error_pause,
+                "ConsoleErrorPauseBtn" => state.console_error_pause = !state.console_error_pause,
+                _ => crate::console_panel::auto_clear::toggle(state, name),
             }
         }
         id if id.starts_with("Console") && crate::console_panel::view_command(state, id) => {}

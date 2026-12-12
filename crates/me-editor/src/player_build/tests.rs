@@ -345,3 +345,33 @@ fn snapshots_reject_added_removed_and_same_length_asset_script_or_prefab_edits()
     fs::write(&prefab_meta, b"prefab meta A").unwrap();
     snapshot.verify(&root).unwrap();
 }
+
+#[test]
+fn console_auto_clear_build_requires_cli_start_and_preserves_new_diagnostics() {
+    let project = staging();
+    let root = project.path().to_owned();
+    for (enabled, launched) in [(true, false), (false, true), (true, true)] {
+        let mut state = EditorState::for_project(root.clone(), root.join("assets"));
+        state.console_clear_on_build = enabled;
+        state.log("INFO", "before request");
+        let checkpoint = state.console_clear_on_build.then(|| state.console_checkpoint());
+        let (send, started) = mpsc::channel();
+        let worker = thread::spawn(move || {
+            if launched { send.send(PathBuf::from("build.log")).unwrap(); }
+            Err("build diagnostic".into())
+        });
+        state.player_build.job = Some(Job { worker, started, clear_before: checkpoint });
+        state.log("WARN", "during preparation");
+        while state.player_build.running() {
+            finish(&mut state);
+            thread::yield_now();
+        }
+        let saw = |message: &str| state.console_logs.iter().any(|log| log.message.contains(message));
+        assert_eq!(saw("before request"), !(enabled && launched));
+        assert_eq!(saw("Player build log:"), launched);
+        assert!(saw("during preparation"));
+        assert!(saw("Player build failed: build diagnostic"));
+        finish(&mut state);
+        assert!(state.console_logs.back().unwrap().message.contains("build diagnostic"));
+    }
+}

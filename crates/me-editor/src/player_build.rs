@@ -17,6 +17,7 @@ use winit::window::Window;
 struct Job {
     worker: JoinHandle<Result<PathBuf, String>>,
     started: mpsc::Receiver<PathBuf>,
+    clear_before: Option<u64>,
 }
 
 #[derive(Default)]
@@ -100,10 +101,17 @@ pub(crate) fn poll(state: &mut EditorState, window: Option<&Window>) {
 }
 
 fn finish(state: &mut EditorState) {
-    if let Some(path) = state.player_build.job.as_ref().and_then(|job| job.started.try_recv().ok()) {
+    let Some(job) = state.player_build.job.as_mut() else { return; };
+    // Check the worker first so a fast failure after spawn cannot race past the start message.
+    let finished = job.worker.is_finished();
+    if let Ok(path) = job.started.try_recv() {
+        if let Some(checkpoint) = job.clear_before.take() {
+            state.clear_console_before(checkpoint);
+        }
+        state.player_build.status = "Building Player…".into();
         state.log("INFO", format!("Player build log: {}", to_display_path(&path).display()));
     }
-    if !state.player_build.job.as_ref().is_some_and(|job| job.worker.is_finished()) { return; }
+    if !finished { return; }
     let job = state.player_build.job.take().expect("finished Player build");
     match job.worker.join() {
         Ok(Ok(path)) => report(state, "INFO", format!("Built Player: {}", to_display_path(&path).display())),
@@ -127,10 +135,11 @@ pub(crate) fn start(state: &mut EditorState) {
     let request = Request { project: state.project_root.clone(), parent, manifest, scenes,
         target: state.build_target, development: state.build_dev };
     let (sender, started) = mpsc::channel();
-    let label = format!("Building {} from the saved scenes…", request.target.cli_name());
+    let clear_before = state.console_clear_on_build.then(|| state.console_checkpoint());
+    let label = format!("Preparing {} build from the saved scenes…", request.target.cli_name());
     match thread::Builder::new().name("player-build".into()).spawn(move || request.run(sender)) {
         Ok(worker) => {
-            state.player_build.job = Some(Job { worker, started });
+            state.player_build.job = Some(Job { worker, started, clear_before });
             report(state, "INFO", label);
         }
         Err(error) => report(state, "ERROR", format!("Could not start Player build: {error}")),
@@ -167,7 +176,6 @@ impl Request {
         let output = directory.join("Player");
         let log = File::create_new(&log_path).map_err(|e| format!("{}: {e}", log_path.display()))?;
         let stderr = log.try_clone().map_err(|e| e.to_string())?;
-        let _ = started.send(log_path.clone());
         let inputs = inputs::Snapshot::capture(&root, &directory, &self.manifest, &self.scenes)?;
         let pending = me_project::StagingDir::new(&directory).map_err(|e| e.to_string())?;
         let staged = pending.path().join("Player");
@@ -178,7 +186,9 @@ impl Request {
             use std::os::windows::process::CommandExt;
             command.creation_flags(0x08000000); // CREATE_NO_WINDOW
         }
-        let status = command.status().map_err(|e| format!("Could not launch {}: {e}", cli.display()))?;
+        let mut child = command.spawn().map_err(|e| format!("Could not launch {}: {e}", cli.display()))?;
+        let _ = started.send(log_path.clone());
+        let status = child.wait().map_err(|e| format!("Could not wait for {}: {e}", cli.display()))?;
         if !status.success() {
             return Err(format!("{status}: {} (log: {})", diagnostic_tail(&log_path), to_display_path(&log_path).display()));
         }

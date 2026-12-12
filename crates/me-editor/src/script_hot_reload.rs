@@ -3,7 +3,7 @@
 use crate::{script_debug_ui::DebugAction, state::EditorState};
 use me_app::App;
 use me_script::{ScriptReloadGate, ScriptReloadPendingReason, ScriptReloadSessionId, ScriptReloadState, ScriptReloadWatch,
-    poll_script_reload, script_reload_status, script_reload_watch, watcher::ScriptRevisionWatcher};
+    poll_script_reload, script_reload_completion, script_reload_status, script_reload_watch, watcher::ScriptRevisionWatcher};
 use parking_lot::{Condvar, Mutex};
 use std::{sync::Arc, thread, time::Duration};
 
@@ -17,6 +17,8 @@ pub(crate) struct ScriptReloadEditorState {
     worker: Option<Worker>,
     stale: bool,
     failed_worker: Option<ScriptReloadSessionId>,
+    console_completion: Option<(ScriptReloadSessionId, u64)>,
+    console_checkpoint: Option<u64>,
 }
 
 impl ScriptReloadEditorState {
@@ -171,6 +173,10 @@ fn poll_with_gate(state: &mut EditorState, app: &mut App, gate: ScriptReloadGate
         return;
     };
     watch.set_gate(gate);
+    // Keep the checkpoint for an outcome which has not reached the Console yet.
+    if script_reload_completion(&app.world) == state.script_reload.console_completion {
+        state.script_reload.console_checkpoint = Some(state.console_checkpoint());
+    }
     if let Err(error) = state.script_reload.sync(watch) {
         state.log("ERR", format!("Cannot start script reload observer: {error}"));
     }
@@ -179,6 +185,14 @@ fn poll_with_gate(state: &mut EditorState, app: &mut App, gate: ScriptReloadGate
         matches!(receipt.state, ScriptReloadState::Pending(ScriptReloadPendingReason::SourceChanged | ScriptReloadPendingReason::SlotsChanged)));
     if stale && !state.script_reload.stale && let Some(worker) = &state.script_reload.worker { worker.request(Request::Reconcile); }
     state.script_reload.stale = stale;
+}
+
+pub(crate) fn before_console_diagnostics(state: &mut EditorState, app: &App) {
+    let Some(completion) = script_reload_completion(&app.world) else { return; };
+    if state.script_reload.console_completion.replace(completion) == Some(completion) { return; }
+    if state.console_clear_on_reload && let Some(checkpoint) = state.script_reload.console_checkpoint {
+        state.clear_console_before(checkpoint);
+    }
 }
 
 pub(crate) fn focus_changed(state: &mut EditorState) {

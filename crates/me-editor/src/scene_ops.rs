@@ -95,6 +95,7 @@ impl EditorState {
         crate::inspector_panel::prefab::apply::blur(self);
         crate::inspector_components::physics_3d::joint_tool::cancel(self, app);
         if self.is_playing || audio::importer::guard(self, audio::importer::Deferred::Play) { return 0.0; }
+        if self.console_clear_on_play { self.clear_console(); }
         self.cancel_agent("Stopped before entering Play. Scene edits need approval in Edit mode.");
         crate::legacy_animation::cancel_drag(self);
         crate::legacy_animation::clear_preview(self);
@@ -137,7 +138,6 @@ impl EditorState {
         crate::inspector_particle_2d::discard_for_play(self);
         self.tile_palette.deactivate();
         crate::inspector_tilemap::commit_field(self, app);
-        if self.console_clear_on_play { self.clear_console(); }
         crate::nav_actions::finish_field(self, app, true);
         crate::inspector_components::physics_3d::commit_field(self, app, false);
         crate::physics_2d::commit_field(self, app, false);

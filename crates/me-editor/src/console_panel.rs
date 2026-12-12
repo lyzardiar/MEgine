@@ -1,5 +1,5 @@
 //! Unity-aligned CONSOLE tab:
-//! - Toolbar: `Clear`, `Collapse`, `Clear on Play`, `Error Pause`, Search filter, and independent
+//! - Toolbar: clear actions, Collapse, Error Pause, Search filter, and independent
 //!   Info / Warn / Error toggles with live counts
 //! - Selectable zebra-striped rows with collapse repeat badges (`xN`)
 //! - Bottom detail pane displaying full timestamp, level, and message for the selected log entry.
@@ -12,6 +12,7 @@ use me_script::{ScriptReloadStage, ScriptReloadState};
 use me_ui::icons::lucide as ic;
 use me_ui::{Align, FlexDir, FontKind, TextAlign, UiNodeId, UiStyle, UiTree, WidgetKind};
 
+pub(crate) mod auto_clear;
 mod input;
 pub(crate) use input::{context_menu, focused, key, reset_scroll, scroll_list, select_row, view_command};
 #[cfg(test)]
@@ -225,7 +226,9 @@ pub fn build_console_body(tree: &mut UiTree, app: &App, state: &EditorState, w: 
     let actions = [
         ("ConsoleClearBtn", "Clear", ic::TRASH_2, false),
         ("ConsoleCollapseBtn", "Collapse", ic::COPY_MINUS, state.console_collapse),
-        ("ConsoleClearOnPlayBtn", "Clear on Play", ic::PLAY, state.console_clear_on_play),
+        (auto_clear::PLAY, "Clear on Play", ic::PLAY, state.console_clear_on_play),
+        (auto_clear::BUILD, "Clear on Build", ic::PACKAGE, state.console_clear_on_build),
+        (auto_clear::RELOAD, auto_clear::RELOAD_LABEL, ic::REFRESH_CW, state.console_clear_on_reload),
         ("ConsoleErrorPauseBtn", "Error Pause", ic::PAUSE, state.console_error_pause),
     ];
     let filters = [
@@ -235,12 +238,15 @@ pub fn build_console_body(tree: &mut UiTree, app: &App, state: &EditorState, w: 
     ];
     let filter_width = |label: &str| (if compact { 27.0 } else { 35.0 }) + kit::measure(label, 12.0, FontKind::Sans);
     let actions_w: f32 = actions.iter().map(|(_, label, _, _)| kit::text_btn_width(label, false, false)).sum();
-    let icon_actions = actions_w + 3.0 * gap + 2.0 * pad > w;
+    let action_gaps = (actions.len() - 1) as f32;
+    let icon_actions = actions_w + action_gaps * gap + 2.0 * pad > w;
+    let action_icon_w = ((w - action_gaps * gap - 2.0 * pad) / actions.len() as f32).clamp(16.0, 24.0);
+    let actions_w = if icon_actions { actions.len() as f32 * action_icon_w } else { actions_w };
     let filters_w: f32 = filters.iter().map(|(_, _, _, count, _)| filter_width(&count.to_string())).sum();
     let icon_filters = filters_w + 72.0 + 4.0 * gap + 2.0 * pad > w;
     let filters_w = if icon_filters { 3.0 * 22.0 } else { filters_w };
     let search_w = if compact { 100.0 } else { (w * 0.22).clamp(100.0, 260.0) };
-    let stacked = actions_w + search_w + filters_w + 8.0 * gap + 2.0 * pad > w;
+    let stacked = icon_actions || actions_w + search_w + filters_w + (action_gaps + 5.0) * gap + 2.0 * pad > w;
     let bar_h = if stacked { 2.0 * BAR_H } else { BAR_H };
     let toolbar = tree.spawn("ConsoleToolbar", WidgetKind::Panel, UiStyle { direction: FlexDir::Column,
         height: Some(bar_h), flex_shrink: 0.0, ..Default::default() });
@@ -249,9 +255,11 @@ pub fn build_console_body(tree: &mut UiTree, app: &App, state: &EditorState, w: 
     for (id, label, icon, active) in actions {
         let locked = state.script_debug.paused.is_some() && id != "ConsoleCollapseBtn";
         let color = if locked { pk::DIM } else if active { pk::PINK } else { pk::TEXT };
-        let button = if icon_actions { kit::icon_btn(tree, state, id, icon, 24.0, 14.0, active, color) }
+        let button = if icon_actions { kit::icon_btn(tree, state, id, icon, action_icon_w, 14.0, active, color) }
             else { kit::text_btn(tree, state, id, None, label, false, 22.0, true, active, color) };
-        tree.get_mut(button).unwrap().accessible_label = Some(label.into());
+        tree.get_mut(button).unwrap().accessible_label = Some(if id == auto_clear::RELOAD {
+            format!("{label} ({})", auto_clear::RELOAD_SCOPE)
+        } else { label.into() });
         tree.add_child(actions_row, button);
     }
 

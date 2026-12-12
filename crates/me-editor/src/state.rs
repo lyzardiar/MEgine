@@ -357,6 +357,9 @@ pub struct EditorState {
     pub(crate) console_page_rows: Cell<usize>,
     pub console_collapse: bool,
     pub console_clear_on_play: bool,
+    pub(crate) console_clear_on_build: bool,
+    pub(crate) console_clear_on_reload: bool,
+    console_log_count: u64,
     pub console_error_pause: bool,
     // log() has no App. Complete world-side cancellation at the diagnostics boundary.
     pub(crate) console_pause_pending: bool,
@@ -424,6 +427,7 @@ impl EditorState {
     }
 
     pub(crate) fn for_project(root: PathBuf, assets_root: PathBuf) -> Self {
+        let console_clears = crate::console_panel::auto_clear::Preferences::load(&root);
         let project_bookmarks = crate::project_panel::favorites::Bookmarks::load(&root);
         let (project_two_column, project_zoom) = crate::project_panel::split::load_view(&root);
         let saved_dock = layout_file::read(&root, "Library/EditorLayouts/custom.ron", 1024 * 1024)
@@ -712,7 +716,10 @@ impl EditorState {
             console_show_timestamp: true,
             console_page_rows: Cell::new(1),
             console_collapse: false,
-            console_clear_on_play: false,
+            console_clear_on_play: console_clears.play,
+            console_clear_on_build: console_clears.build,
+            console_clear_on_reload: console_clears.reload,
+            console_log_count: 0,
             console_error_pause: false,
             console_pause_pending: false,
             console_lookup: None,
@@ -902,6 +909,7 @@ impl EditorState {
         let secs = t.as_secs();
         let time = format!("{:02}:{:02}:{:02}.{:03}", secs / 3600, (secs / 60) % 60, secs % 60, t.subsec_millis());
         self.console_logs.push_back(ConsoleEntry { time, level, message, origin });
+        self.console_log_count += 1;
         if auto_pause && level == "ERR" { self.pause_for_console_error(); }
     }
 
@@ -910,6 +918,27 @@ impl EditorState {
         let dbl = matches!(&self.last_click, Some((prev, t)) if prev == id && now.duration_since(*t).as_millis() < 400);
         self.last_click = if dbl { None } else { Some((id.to_owned(), now)) };
         dbl
+    }
+
+    pub(crate) fn console_checkpoint(&self) -> u64 {
+        self.console_log_count
+    }
+
+    /// Discard old history after an asynchronous start while retaining any newer messages.
+    pub(crate) fn clear_console_before(&mut self, checkpoint: u64) {
+        let retain = self.console_log_count.saturating_sub(checkpoint);
+        let old = self.console_logs.len().saturating_sub(usize::try_from(retain).unwrap_or(usize::MAX));
+        if old == 0 { return; }
+        drop(self.console_logs.drain(..old));
+        if self.console_logs.is_empty() {
+            crate::console_panel::reset_scroll(self);
+        } else if let Some(lookup) = &mut self.console_lookup {
+            for _ in 0..old { lookup.evict_first(); }
+        }
+        if let Some(index) = self.console_selected {
+            self.console_selected = index.checked_sub(old);
+            if self.console_selected.is_none() { self.script_ui.console_detail_scroll = 0; }
+        }
     }
 
     pub fn clear_console(&mut self) {

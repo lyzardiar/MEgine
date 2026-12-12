@@ -209,7 +209,9 @@ fn toolbar_copy_and_timestamp_are_reachable_at_narrow_widths() {
         for id in [
             "ConsoleClearBtn",
             "ConsoleCollapseBtn",
-            "ConsoleClearOnPlayBtn",
+            auto_clear::PLAY,
+            auto_clear::BUILD,
+            auto_clear::RELOAD,
             "ConsoleErrorPauseBtn",
             "ConsoleSearchInput",
             "ConsoleClearSearchBtn",
@@ -248,11 +250,13 @@ fn paused_console_context_search_and_copy_respect_debug_lock() {
     script_debug_ui::paused_click(&mut state, "ConsoleTimestampBtn", false);
     assert!(!state.console_show_timestamp);
     assert_eq!(state.open_menu, OpenMenu::None);
-    for id in ["ConsoleClearBtn", "ConsoleErrorPauseBtn", "ConsoleClearOnPlayBtn"] {
+    for id in ["ConsoleClearBtn", "ConsoleErrorPauseBtn", auto_clear::PLAY, auto_clear::BUILD, auto_clear::RELOAD] {
+        if id != "ConsoleErrorPauseBtn" { assert!(!enabled(&state, id)); }
         script_debug_ui::paused_click(&mut state, id, false);
     }
     assert_eq!(state.console_logs.len(), 2);
     assert!(!state.console_error_pause && !state.console_clear_on_play);
+    assert!(!state.console_clear_on_build && !state.console_clear_on_reload);
     script_debug_ui::paused_key(&mut state, Some(KeyCode::KeyF), None, true, false, false, false);
     assert_eq!(state.focused_input, FocusedInput::ConsoleSearch);
     script_debug_ui::paused_key(&mut state, None, Some("无结果"), false, false, false, false);
@@ -414,4 +418,93 @@ fn console_jump_double_click_reveals_live_slot_or_remaining_script() {
     paused(&mut state);
     assert!(script_console::command(&mut state, &mut app, "ConsoleLocateScriptBtn", false));
     assert!(state.selected_asset.is_none());
+}
+
+fn auto_clear_project() -> me_project::StagingDir {
+    let artifacts = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tmp/docs-artifacts");
+    std::fs::create_dir_all(&artifacts).unwrap();
+    let project = me_project::StagingDir::new(&artifacts.canonicalize().unwrap()).unwrap();
+    std::fs::create_dir(project.path().join("assets")).unwrap();
+    project
+}
+
+#[test]
+fn console_auto_clear_preferences_round_trip_independently_from_narrow_toolbar() {
+    let project = auto_clear_project();
+    let root = project.path();
+    let mut state = EditorState::for_project(root.into(), root.join("assets"));
+    state.open_dock_panel("console", "Console", &["project"]);
+    assert!(!state.console_clear_on_play && !state.console_clear_on_build && !state.console_clear_on_reload);
+    let mut app = crate::build_editor_app(true);
+    let mut input = EditorInputController::default();
+    let mut click = |state: &mut EditorState, id| {
+        let tree = tree(state, 180.0);
+        let r = find_rect(&tree, id).unwrap();
+        let (x, y) = (r.x + r.width / 2.0, r.y + r.height / 2.0);
+        assert_eq!(hover_name(&tree, x, y), id);
+        input.handle_cursor_moved(x, y, Some(&tree), state, &mut app);
+        for edge in [ElementState::Pressed, ElementState::Released] {
+            input.handle_mouse_button(MouseButton::Left, edge, &tree, state, &mut app, None);
+        }
+    };
+    click(&mut state, auto_clear::PLAY);
+    click(&mut state, auto_clear::BUILD);
+    click(&mut state, auto_clear::RELOAD);
+    click(&mut state, auto_clear::BUILD);
+    let mut reopened = EditorState::for_project(root.into(), root.join("assets"));
+    assert!(reopened.console_clear_on_play && reopened.console_clear_on_reload);
+    assert!(!reopened.console_clear_on_build && !reopened.console_error_pause);
+    let entries = build_console_context_menu(&reopened);
+    for (name, on) in [(auto_clear::PLAY, true), (auto_clear::BUILD, false), (auto_clear::RELOAD, true)] {
+        assert!(entries.iter().any(|item| matches!(item, MenuEntry::Item { id, enabled: true, checked, .. } if id == name && *checked == on)));
+    }
+    let other = auto_clear_project();
+    reopened = EditorState::for_project(other.path().into(), other.path().join("assets"));
+    assert!(!reopened.console_clear_on_play && !reopened.console_clear_on_build && !reopened.console_clear_on_reload);
+    std::fs::write(root.join("Library/EditorLayouts/console.ron"), vec![b' '; 257]).unwrap();
+    reopened = EditorState::for_project(root.into(), root.join("assets"));
+    assert!(!reopened.console_clear_on_play && !reopened.console_clear_on_build && !reopened.console_clear_on_reload);
+}
+
+#[test]
+fn console_auto_clear_keeps_newer_selected_stack_and_folded_count() {
+    let mut state = console();
+    state.console_collapse = true;
+    state.console_show_info = false;
+    state.console_search = "diagnostic".into();
+    let origin = ScriptLogOrigin { script_path: "assets/Example.js".into(), stack_trace: "test stack".into(), ..Default::default() };
+    state.push_console("ERR", "diagnostic".into(), Some(origin.clone()), false);
+    let checkpoint = state.console_checkpoint();
+    state.log("INFO", "while waiting");
+    for _ in 0..2 {
+        state.push_console("ERR", "diagnostic".into(), Some(origin.clone()), false);
+    }
+    assert!(select_row(&mut state, 0));
+    assert_eq!(display_rows(&state)[0].count, 3);
+    state.clear_console_before(checkpoint);
+    assert_eq!(state.console_logs.len(), 3);
+    assert_eq!(display_rows(&state)[0].count, 2);
+    assert_eq!(state.console_selected, Some(2));
+    assert_eq!(detail_entry(&state).unwrap().origin.as_ref().unwrap().stack_trace, "test stack");
+    assert!(!state.console_show_info && state.console_search == "diagnostic");
+    for _ in 0..256 { state.log("INFO", "after checkpoint"); }
+    state.clear_console_before(checkpoint);
+    assert_eq!(state.console_logs.len(), 256);
+}
+
+#[test]
+fn console_auto_clear_play_only_clears_accepted_entry_before_startup_errors() {
+    let project = auto_clear_project();
+    let root = project.path();
+    let mut state = EditorState::for_project(root.into(), root.join("assets"));
+    state.console_clear_on_play = true;
+    state.log("INFO", "from Edit");
+    let mut app = crate::build_editor_app(true);
+    state.enter_play_mode_with(&mut app, |_, _, _| Err(me_script::ScriptError::Js("Play startup diagnostic".into()).into()));
+    assert!(state.is_playing);
+    assert!(!state.console_logs.iter().any(|row| row.message == "from Edit"));
+    assert!(state.console_logs.iter().any(|row| row.level == "ERR" && row.message.contains("Play startup diagnostic")));
+    state.enter_play_mode_with(&mut app, |_, _, _| panic!("already in Play"));
+    assert!(state.console_logs.iter().any(|row| row.level == "ERR" && row.message.contains("Play startup diagnostic")));
+    state.exit_play_mode(&mut app);
 }

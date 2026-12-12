@@ -253,6 +253,9 @@ pub(crate) fn consume_diagnostics(state: &mut EditorState, app: &mut App) {
 
 fn drain_diagnostics(state: &mut EditorState, app: &mut App, allow_pause: bool) {
     if app.world.contains_resource::<AdditiveProbeReadsScriptLogs>() { return; }
+    if state.is_playing && allow_pause {
+        crate::script_hot_reload::before_console_diagnostics(state, app);
+    }
     state.script_ui.reload = if state.is_playing { me_script::script_reload_status(&app.world) } else { Vec::new() };
     let pending = std::mem::take(&mut state.script_ui.schema.get_mut().pending);
     for mut log in pending {

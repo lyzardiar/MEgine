@@ -170,3 +170,35 @@ fn editor_script_reload_observes_delete_create_and_retry_and_discards_old_sessio
     assert_eq!((replay.generation(), replay.x()), (0, 30.0));
     replay.state.exit_play_mode(&mut replay.app);
 }
+
+#[test]
+fn console_auto_clear_reload_ignores_pending_and_preserves_rejection_diagnostics() {
+    let mut replay = Replay::new();
+    replay.state.console_clear_on_reload = true;
+    replay.state.console_error_pause = true;
+    replay.state.log("INFO", "before recompile");
+    fs::remove_file(replay.project.path().join(SCRIPT)).unwrap();
+    replay.wait_pending(ScriptReloadPendingReason::FixedStep);
+    crate::script_ui::consume_diagnostics(&mut replay.state, &mut replay.app);
+    assert!(replay.state.console_logs.iter().any(|log| log.message == "before recompile"));
+
+    replay.state.log("WARN", "after poll checkpoint");
+    replay.app.tick_fixed_once();
+    crate::script_ui::consume_diagnostics(&mut replay.state, &mut replay.app);
+    assert!(!replay.state.console_logs.iter().any(|log| log.message == "before recompile"));
+    assert!(replay.state.console_logs.iter().any(|log| log.message == "after poll checkpoint"));
+    assert!(replay.state.console_logs.iter().any(|log| log.origin.as_ref().is_some_and(|origin| origin.hook.starts_with("hotReload/"))));
+    assert!(replay.state.game_live());
+
+    replay.state.log("INFO", "after rejection");
+    replay.poll();
+    crate::script_ui::consume_diagnostics(&mut replay.state, &mut replay.app);
+    assert!(replay.state.console_logs.iter().any(|log| log.message == "after rejection"));
+
+    replay.write(4);
+    replay.wait_pending(ScriptReloadPendingReason::FixedStep);
+    replay.app.tick_fixed_once();
+    crate::script_ui::consume_diagnostics(&mut replay.state, &mut replay.app);
+    assert_eq!(replay.generation(), 1);
+    assert!(!replay.state.console_logs.iter().any(|log| log.message == "after rejection"));
+}

@@ -169,6 +169,13 @@ pub fn script_reload_status(world: &World) -> Vec<ScriptReloadReceipt> {
         .map_or_else(Vec::new, |reload| reload.status.clone())
 }
 
+/// Session-local count of reloads that published or failed with a fresh diagnostic after attempting a swap.
+pub fn script_reload_completion(world: &World) -> Option<(ScriptReloadSessionId, u64)> {
+    let host = world.get_non_send::<ScriptHost>()?;
+    let reload = host.hot_reload.as_ref()?;
+    (reload.completions > 0).then_some((reload.id, reload.completions))
+}
+
 pub fn drain_script_reload_receipts(world: &mut World) -> Vec<ScriptReloadReceipt> {
     world.get_non_send_mut::<ScriptHost>().and_then(|mut host| Some(host.hot_reload.as_mut()?.receipts.drain(..).collect())).unwrap_or_default()
 }
@@ -206,6 +213,7 @@ pub(crate) struct PlayHotReload {
     fixed_step: u64,
     generation: u64,
     last_commit_frame: Option<u64>,
+    completions: u64,
 }
 
 impl Drop for PlayHotReload {
@@ -233,7 +241,7 @@ impl PlayHotReload {
         Self { id: ScriptReloadSessionId(NEXT_SESSION.fetch_add(1, Ordering::Relaxed)), project_root, global_entry,
             inbox: Arc::new(Mutex::new(inbox)), author, initial, active: BTreeMap::new(), pending: None,
             reported: HashSet::new(), rejected_entries: BTreeMap::new(), status: Vec::new(), receipts: VecDeque::new(),
-            fixed_step: 0, generation: 0, last_commit_frame: None }
+            fixed_step: 0, generation: 0, last_commit_frame: None, completions: 0 }
     }
 
     fn affected(&self, revision: &ScriptSourceSnapshot, entries: &[ScriptReloadEntry]) -> Vec<ScriptReloadGroup> {
@@ -380,6 +388,7 @@ impl PlayHotReload {
                         self.rejected_entries.remove(entry);
                     }
                     self.generation = generation;
+                    self.completions += 1;
                     self.last_commit_frame = Some(frame);
                     ScriptReloadState::Applied { generation, recovered, retirement_faults }
                 }
@@ -390,7 +399,12 @@ impl PlayHotReload {
                         continue;
                     }
                     self.rejected_entries.extend(group.entries.iter().cloned().map(|entry| (entry, fingerprint)));
-                    if self.reported.insert(fingerprint) || pending.retry { report_failure(world, session, diagnostics, &failure); }
+                    if self.reported.insert(fingerprint) || pending.retry {
+                        if failure.stage != ScriptReloadStage::SharedGlobal {
+                            self.completions += 1;
+                        }
+                        report_failure(world, session, diagnostics, &failure);
+                    }
                     ScriptReloadState::Rejected(failure)
                 }
                 SwapResult::Pending(reason) => {
