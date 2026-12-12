@@ -8,7 +8,7 @@ fn game_toolbar_controls_fit_and_hit_across_compact_breakpoints() {
     for aspect in [crate::state::GameAspect::Free, crate::state::GameAspect::Fixed([1920, 1080])] {
         state.game_aspect = aspect;
         for pixel in [GamePixelStatus::Disabled, GamePixelStatus::NoCamera, GamePixelStatus::Unavailable("test")] {
-            for hidden in [0, 1] {
+            for hidden in [0, 1, 100] {
                 for width in [200.0, 220.0, 239.0, 240.0, 249.0, 250.0, 359.0, 360.0, 379.0, 380.0,
                     439.0, 440.0, 442.0, 479.0, 480.0, 559.0, 560.0, 639.0, 640.0, 659.0, 660.0, 719.0, 720.0, 800.0, 900.0, 1000.0] {
                     let mut tree = UiTree::new();
@@ -29,6 +29,7 @@ fn game_toolbar_controls_fit_and_hit_across_compact_breakpoints() {
                         assert!(r.x + 0.01 >= previous && r.x + r.width <= width + 0.01, "{width}px {pixel:?} hidden={hidden} {} {r:?}", node.name);
                         previous = r.x + r.width;
                     }
+                    assert!(width - previous >= 5.99, "{width}px {pixel:?} hidden={hidden} edge={previous}");
                     for id in ["GameAspectBtn", "GameLocalePreviewBtn", "GameMaxOnPlayBtn", "GameMuteBtn", "GameStatsBtn", "GameGizmosBtn"]
                         .into_iter().chain((hidden > 0).then_some("GameCanvasDiagBtn"))
                         .chain((width >= 560.0).then_some(["GameLocalePrevBtn", "GameLocaleNextBtn"]).into_iter().flatten()) {

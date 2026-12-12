@@ -309,18 +309,14 @@ pub(crate) fn build_game_toolbar(tree: &mut UiTree, state: &EditorState, pixel: 
         crate::state::GameAspect::Free if narrow => "Free",
         other => other.label(),
     };
-    let aspect = kit::text_btn(
-        tree,
-        state,
-        "GameAspectBtn",
-        None,
-        label,
-        !dense_diagnostics,
-        22.0,
-        true,
-        state.open_menu == OpenMenu::GameAspect,
-        pk::HI,
-    );
+    let aspect_open = state.open_menu == OpenMenu::GameAspect;
+    let aspect = if dense_diagnostics && hidden > 0 {
+        let button = kit::icon_btn(tree, state, "GameAspectBtn", ic::SQUARE_DASHED, 22.0, 13.0, aspect_open, pk::HI);
+        tree.get_mut(button).unwrap().accessible_label = Some(format!("Game aspect: {label}"));
+        button
+    } else {
+        kit::text_btn(tree, state, "GameAspectBtn", None, label, !dense_diagnostics, 22.0, true, aspect_open, pk::HI)
+    };
     if let crate::state::GameAspect::Fixed([w, h]) = state.game_aspect {
         tree.get_mut(aspect).unwrap().accessible_label = Some(format!("Game resolution {w} × {h} pixels"));
     }
@@ -345,12 +341,16 @@ pub(crate) fn build_game_toolbar(tree: &mut UiTree, state: &EditorState, pixel: 
     tree.add_child(bar, locale);
     if let Some(full) = full_diagnostic {
         let caption = if width < 440.0 { format!("⚠ {hidden}") } else if compact { format!("⚠ {hidden} Hidden") } else { full };
-        let badge = kit::text_btn(tree, state, canvas_warnings::BADGE, None, &caption, false, 22.0, true,
-            state.open_menu == OpenMenu::GameCanvasWarnings, pk::WARN);
+        let showing = state.open_menu == OpenMenu::GameCanvasWarnings;
+        let badge = if dense_diagnostics {
+            kit::icon_btn(tree, state, canvas_warnings::BADGE, ic::TRIANGLE_ALERT, 22.0, 13.0, showing, pk::WARN)
+        } else {
+            kit::text_btn(tree, state, canvas_warnings::BADGE, None, &caption, false, 22.0, true, showing, pk::WARN)
+        };
         let node = tree.get_mut(badge).unwrap();
         node.accessible_label = Some(if hidden == 1 { "Locate hidden Canvas".into() }
             else { format!("Choose among {hidden} hidden Canvases") });
-        if narrow {
+        if narrow && !dense_diagnostics {
             let mut style = node.style.clone();
             style.flex_shrink = 2.0;
             tree.set_style(badge, style);
