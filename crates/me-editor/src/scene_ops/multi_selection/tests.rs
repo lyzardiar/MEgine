@@ -144,47 +144,92 @@ fn multient_filtered_anchor_and_scene_replacement_do_not_reuse_hidden_rows() {
     assert!(!editor.state.entity_selected(b) && !editor.state.entity_selected(c));
 }
 
-#[test]
-fn hierarchy_stale_menu_cannot_delete_a_new_selection_after_keyboard_or_reopen() {
+fn render_menu(editor: &mut Editor, hierarchy_target: Option<Entity>) -> UiTree {
     use crate::state::OpenMenu;
-    fn menu(editor: &mut Editor, entity: Entity) -> UiTree {
-        let mut tree = UiTree::new();
-        let root = crate::panels::build_hierarchy_pane(&mut tree, &mut editor.app, &editor.state, 520.0, 960.0);
-        tree.set_root(root);
-        tree.compute_layout(520.0, 960.0);
+    let mut tree = UiTree::new();
+    let root = crate::panels::build_hierarchy_pane(&mut tree, &mut editor.app, &editor.state, 520.0, 960.0);
+    tree.set_root(root);
+    tree.compute_layout(520.0, 960.0);
+    if let Some(entity) = hierarchy_target {
         let id = format!("EntityRow_{}", entity.to_bits());
         let rect = crate::controls_ctx::find_named_rect(&tree, &id).unwrap();
         crate::controls_ctx::dispatch_right_click([rect.x + 60.0, rect.y + 8.0], &id, &tree, &mut editor.state, &mut editor.app);
         assert_eq!(editor.state.open_menu, OpenMenu::HierContext);
-        crate::menus::attach_active_popover(&mut tree, root, &mut editor.app, &editor.state, 520.0, 960.0);
-        tree.compute_layout(520.0, 960.0);
-        tree
     }
-    fn delete(editor: &mut Editor, tree: &UiTree) {
-        let rect = crate::controls_ctx::find_named_rect(tree, "HierDelBtn").unwrap();
-        let (x, y) = (rect.x + rect.width / 2.0, rect.y + rect.height / 2.0);
-        assert_eq!(crate::controls_ctx::hover_name(tree, x, y), "HierDelBtn");
-        editor.input.cursor_px = [x, y];
-        editor.input.modifiers = Mods::empty();
-        for phase in [ElementState::Pressed, ElementState::Released] {
-            editor.input.handle_mouse_button(MouseButton::Left, phase, tree, &mut editor.state, &mut editor.app, None);
-        }
+    crate::menus::attach_active_popover(&mut tree, root, &mut editor.app, &editor.state, 520.0, 960.0);
+    tree.compute_layout(520.0, 960.0);
+    tree
+}
+
+fn click_menu_item(editor: &mut Editor, tree: &UiTree, id: &str) {
+    let rect = crate::controls_ctx::find_named_rect(tree, id).unwrap();
+    let (x, y) = (rect.x + rect.width / 2.0, rect.y + rect.height / 2.0);
+    assert_eq!(crate::controls_ctx::hover_name(tree, x, y), id);
+    editor.input.cursor_px = [x, y];
+    editor.input.modifiers = Mods::empty();
+    for phase in [ElementState::Pressed, ElementState::Released] {
+        editor.input.handle_mouse_button(MouseButton::Left, phase, tree, &mut editor.state, &mut editor.app, None);
     }
+}
+
+#[test]
+fn hierarchy_stale_menu_cannot_delete_a_new_selection_after_keyboard_or_reopen() {
+    use crate::state::OpenMenu;
     let mut editor = Editor::new();
     let a = editor.node("A", 0);
     let b = editor.node("B", 1);
-    let old = menu(&mut editor, a);
+    let old = render_menu(&mut editor, Some(a));
     editor.key(KeyCode::ArrowDown, Mods::CONTROL);
     assert_eq!(editor.state.selected, Some(b));
     assert_eq!(editor.state.open_menu, OpenMenu::None);
-    delete(&mut editor, &old);
+    click_menu_item(&mut editor, &old, "HierDelBtn");
     assert!(editor.app.world.get_entity(b).is_ok());
-    let current = menu(&mut editor, b);
-    delete(&mut editor, &old);
+    let current = render_menu(&mut editor, Some(b));
+    click_menu_item(&mut editor, &old, "HierDelBtn");
     assert_eq!(editor.state.open_menu, OpenMenu::HierContext);
     assert_eq!(editor.app.world.resource::<TransactionLog>().undo_len(), 0);
-    delete(&mut editor, &current);
+    click_menu_item(&mut editor, &current, "HierDelBtn");
     assert!(editor.app.world.get_entity(a).is_ok());
     assert!(editor.app.world.get_entity(b).is_err());
     assert_eq!(editor.app.world.resource::<TransactionLog>().undo_len(), 1);
+}
+
+#[test]
+fn hierarchy_stale_unparent_preserves_selection_and_allows_live_shared_commands() {
+    use crate::state::OpenMenu;
+    let mut editor = Editor::new();
+    let parent = editor.node("Parent", 0);
+    let a = editor.node("A", 0);
+    let b = editor.node("B", 1);
+    for child in [a, b] {
+        editor.app.world.entity_mut(child).insert(ParentEntity(parent));
+    }
+
+    let old = render_menu(&mut editor, Some(a));
+    editor.key(KeyCode::ArrowDown, Mods::CONTROL);
+    assert_eq!(editor.state.selected, Some(b));
+    assert_eq!(editor.state.open_menu, OpenMenu::None);
+    click_menu_item(&mut editor, &old, "UnparentBtn");
+    assert_eq!(editor.app.world.get::<ParentEntity>(b).map(|value| value.0), Some(parent));
+    let current = render_menu(&mut editor, Some(b));
+    click_menu_item(&mut editor, &old, "UnparentBtn");
+    assert_eq!(editor.state.open_menu, OpenMenu::HierContext);
+    assert_eq!(editor.app.world.get::<ParentEntity>(b).map(|value| value.0), Some(parent));
+    assert_eq!(editor.app.world.resource::<TransactionLog>().undo_len(), 0);
+
+    click_menu_item(&mut editor, &current, "UnparentBtn");
+    assert!(editor.app.world.get::<ParentEntity>(b).is_none());
+    assert_eq!(editor.app.world.get::<ParentEntity>(a).map(|value| value.0), Some(parent));
+    assert_eq!(editor.app.world.resource::<TransactionLog>().undo_len(), 1);
+
+    editor.state.select_entity(Some(a), &editor.app);
+    editor.state.open_menu = OpenMenu::GameObject;
+    let game_object_menu = render_menu(&mut editor, None);
+    click_menu_item(&mut editor, &game_object_menu, "UnparentBtn");
+    assert!(editor.app.world.get::<ParentEntity>(a).is_none());
+    assert_eq!(editor.app.world.resource::<TransactionLog>().undo_len(), 2);
+
+    editor.key(KeyCode::KeyA, Mods::ALT | Mods::SHIFT);
+    assert!(!EditorState::is_entity_active(&editor.app, a));
+    assert_eq!(editor.app.world.resource::<TransactionLog>().undo_len(), 3);
 }

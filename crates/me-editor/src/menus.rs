@@ -541,9 +541,19 @@ fn hierarchy_marker(state: &EditorState) -> Option<String> {
         .then(|| format!("HierarchyTarget::{:?}::{:?}", state.open_menu, state.selected.map(|e| e.to_bits())))
 }
 
-pub(crate) fn hierarchy_item_current(tree: &UiTree, state: &EditorState, name: &str) -> bool {
-    if !name.starts_with("Hier") || !crate::scene_ops::multi_selection::single_target(name) { return true; }
-    hierarchy_marker(state).is_some_and(|marker| tree.iter().any(|(_, node)| node.name == marker))
+pub(crate) fn hierarchy_item_current(tree: &UiTree, point: [f32; 2], state: &EditorState, name: &str) -> bool {
+    if !crate::scene_ops::multi_selection::single_target(name) { return true; }
+    let rendered = tree.iter().find_map(|(_, node)| {
+        node.name.starts_with("HierarchyTarget::").then_some(node.name.as_str())
+    });
+    let Some(rendered) = rendered else { return !name.starts_with("Hier"); };
+    // Commands such as Unparent are shared with GameObject. Check the popup
+    // that supplied the hit even when another menu is already live.
+    if !name.starts_with("Hier") && crate::controls_ctx::region_at(tree, point[0], point[1],
+        &["ActivePopoverMenu", "ActiveSubPopoverMenu", "ActiveNestedPopoverMenu"]).is_none() {
+        return true;
+    }
+    !state.multi_selected() && hierarchy_marker(state).as_deref() == Some(rendered)
 }
 
 pub(crate) fn add_component_entries(state: &EditorState, app: &App) -> Vec<MenuEntry> {
