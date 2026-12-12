@@ -11,6 +11,7 @@ canvas-layout-replay = ["me-ui-bridge/canvas-layout-replay"]
 
 [dependencies]
 glam.workspace = true
+gltf.workspace = true
 semver = "1"
 sha2 = "0.10"
 accesskit = { workspace = true, features = ["serde"] }

@@ -1,0 +1,104 @@
+//! Project's inner divider uses a preferred pixel width, independent of the surrounding dock tree.
+use super::*;
+use me_ui::UiRect;
+use std::{fs, path::Path};
+
+pub(crate) const ID: &str = "ProjectColumnDivider";
+pub(super) const GRIP: f32 = 7.0;
+pub(super) const MIN_ASSETS: f32 = 212.0;
+const MIN_TREE: f32 = 124.0;
+pub(super) const MIN_WIDTH: f32 = MIN_TREE + MIN_ASSETS + GRIP;
+const DEFAULT_WIDTH: f32 = 196.0;
+const PREF: &str = "Library/EditorLayouts/project-tree-width";
+
+pub(crate) struct ColumnSplit {
+    preferred: f32,
+    drag: Option<Resize>,
+}
+
+struct Resize {
+    start: f32,
+    width_at_press: f32,
+    panel_width: f32,
+    before: f32,
+    reset_on_click: bool,
+    moved: bool,
+}
+
+fn bounded(width: f32, panel: f32) -> f32 {
+    width.round().clamp(MIN_TREE, (panel - MIN_ASSETS - GRIP).max(MIN_TREE))
+}
+
+impl ColumnSplit {
+    pub(crate) fn load(root: &Path) -> Self {
+        let preferred = fs::read_to_string(root.join(PREF)).ok()
+            .and_then(|v| v.trim().parse::<u16>().ok())
+            .map(f32::from).filter(|w| *w >= MIN_TREE).unwrap_or(DEFAULT_WIDTH);
+        Self { preferred, drag: None }
+    }
+
+    pub(super) fn width(&self, panel: f32) -> f32 {
+        bounded(self.preferred, panel)
+    }
+
+    pub(crate) fn dragging(&self) -> bool { self.drag.is_some() }
+
+    pub(crate) fn begin(&mut self, x: f32, panel: UiRect, double: bool) {
+        self.drag = Some(Resize {
+            start: x, width_at_press: self.width(panel.width), panel_width: panel.width,
+            before: self.preferred, reset_on_click: double, moved: false,
+        });
+    }
+
+    pub(crate) fn motion(&mut self, x: f32) -> bool {
+        let Some(drag) = &mut self.drag else { return false };
+        let delta = x - drag.start;
+        drag.moved |= delta.abs() >= 2.0;
+        if drag.moved {
+            self.preferred = bounded(drag.width_at_press + delta, drag.panel_width);
+        }
+        true
+    }
+
+    pub(crate) fn cancel(&mut self) {
+        if let Some(drag) = self.drag.take() { self.preferred = drag.before; }
+    }
+}
+
+pub(crate) fn finish(state: &mut EditorState, x: f32) {
+    let split = &mut state.project_split;
+    split.motion(x);
+    let Some(drag) = split.drag.take() else { return };
+    if drag.moved { state.last_click = None; }
+    else if drag.reset_on_click { split.preferred = DEFAULT_WIDTH; }
+    if split.preferred == drag.before { return; }
+    // Persist on mouse-up only. A temporarily narrow dock must never overwrite the preference.
+    let path = state.project_root.join(PREF);
+    let width = split.preferred as u16;
+    if let Err(error) = fs::create_dir_all(path.parent().unwrap()).and_then(|()| fs::write(&path, width.to_string())) {
+        state.log("WARN", format!("Could not remember the Project column width: {error}"));
+    }
+}
+
+pub(super) fn divider(tree: &mut UiTree, state: &EditorState, height: f32) -> UiNodeId {
+    let hot = state.hovered == ID || state.project_split.dragging();
+    let grip = tree.spawn(ID, WidgetKind::Panel, UiStyle {
+        width: Some(GRIP), height: Some(height), flex_shrink: 0.0, align_items: Some(Align::Center),
+        justify: Some(Align::Center), fill_color: if hot { pk::PRESSED } else { pk::SIDE }, ..Default::default()
+    });
+    tree.get_mut(grip).unwrap().accessible_label = Some("Resize Project folders. Double-click to reset.".into());
+    let rule = tree.spawn("ProjectColumnDivider::line", WidgetKind::Panel, UiStyle {
+        absolute_pos: Some([3.0, 0.0]), width: Some(1.0), height: Some(height),
+        fill_color: if hot { pk::IC_CANVAS } else { pk::LINE }, hit_test_transparent: true, ..Default::default()
+    });
+    let handle = tree.spawn("ProjectColumnDivider::grip", WidgetKind::Panel, UiStyle {
+        width: Some(3.0), height: Some(28.0_f32.min(height)), corner_radius: 1.5,
+        fill_color: if hot { pk::IC_CANVAS } else { pk::INPUT_BORDER }, hit_test_transparent: true, ..Default::default()
+    });
+    tree.add_child(grip, rule);
+    tree.add_child(grip, handle);
+    grip
+}
+
+#[cfg(test)]
+mod tests;

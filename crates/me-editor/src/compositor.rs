@@ -14,6 +14,7 @@ use std::sync::{Arc, atomic::{AtomicU64, Ordering}};
 use me_render::gpu_profiler::LiveGpuTimingSink;
 pub(crate) use frame_debugger_view::scissor;
 use crate::canvas_preview::{CanvasPreview, CanvasResources};
+use crate::project_panel::thumbnails;
 use crate::lod_viewport::{self, LOD_VIEW_IDS, LodHudContext, LodHudPaint, LodViewportPlans};
 use crate::tool_state::frame_debugger_actions::{Capture, PREVIEW_VIEW_ID};
 #[path = "frame_debugger_view.rs"]
@@ -61,6 +62,7 @@ pub struct EditorCompositor {
     pub popup_text_renderer: UiTextRenderer,
     blitters: Vec<(u32, ViewportBlitRenderer)>,
     repeated_thumbnail_blitters: Vec<ViewportBlitRenderer>,
+    project_thumbnails: thumbnails::Renderer,
     external_frame: Option<(Arc<image::RgbaImage>, wgpu::TextureView)>,
     color_wheel: Option<crate::color_picker::gpu::Painter>,
     pixel_game_blitter: Option<ViewportBlitRenderer>,
@@ -114,6 +116,7 @@ impl EditorCompositor {
             popup_text_renderer,
             blitters,
             repeated_thumbnail_blitters: Vec::new(),
+            project_thumbnails: Default::default(),
             external_frame: None,
             color_wheel: None,
             pixel_game_blitter: None,
@@ -152,7 +155,9 @@ impl EditorCompositor {
     }
 
     pub fn collect_ui_paint(&mut self, tree: &UiTree) -> PaintOutput {
-        UiPainter::collect_with_text(tree, &self.gpu, &mut self.glyph_atlas, &mut self.text_engine)
+        let paint = UiPainter::collect_with_text(tree, &self.gpu, &mut self.glyph_atlas, &mut self.text_engine);
+        self.project_thumbnails.collect(tree, &paint);
+        paint
     }
 
     fn prepare_virtual_camera_preview(&mut self, app: &me_app::App, state: &crate::state::EditorState, paint: &PaintOutput) {
@@ -179,6 +184,7 @@ impl EditorCompositor {
     }
 
     pub(crate) fn prepare_views(&mut self, app: &mut me_app::App, state: &mut crate::state::EditorState, paint: &PaintOutput) -> (crate::ViewportSceneSlot, crate::ViewportSceneSlot, crate::ViewportSceneSlot) {
+        self.project_thumbnails.revision = state.asset_index_revision;
         self.prepare_color_wheel(app, state, paint);
         self.prepare_virtual_camera_preview(app, state, paint);
         state.sync_lod_scene_preview(app);
@@ -205,6 +211,7 @@ impl EditorCompositor {
     }
 
     pub(crate) fn prepare_viewports(&mut self, app: &mut me_app::App, state: &mut crate::state::EditorState, paint: &PaintOutput) -> (crate::ViewportSceneSlot, crate::ViewportSceneSlot, crate::ViewportSceneSlot) {
+        self.project_thumbnails.revision = state.asset_index_revision;
         self.prepare_color_wheel(app, state, paint);
         self.canvas.sync_adaptive_inspector(app, state, &mut self.scene_renderer);
         self.prepare_virtual_camera_preview(app, state, paint);
@@ -507,8 +514,10 @@ impl EditorCompositor {
             }
         }
         for slot in &paint.viewports {
+            if thumbnails::slot(slot.view_id) { continue; }
             if slot.view_id != PREVIEW_VIEW_ID && !crate::color_picker::gpu::slot(slot.view_id) && debug.as_ref().is_none_or(|debug| debug.target != slot.view_id) { self.ensure_blitter(slot.view_id); }
         }
+        self.project_thumbnails.prepare(&self.gpu, self.output_format, paint, swapchain_view, swapchain_size);
 
         let mut enc = self.gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("me-editor-ui-composite"),
@@ -532,6 +541,7 @@ impl EditorCompositor {
         let mut drawn_thumbnails = std::collections::HashSet::new();
         let mut repeats = 0;
         for slot in paint.viewports.iter().filter(|slot| slot.view_id < crate::timeline_2d_panel::PICKER_THUMBNAIL) {
+            if thumbnails::slot(slot.view_id) { continue; }
             if slot.view_id == crate::external_project_ui::VIEW_ID {
                 if let Some((_, view)) = &self.external_frame
                     && let Some((_, blitter)) = self.blitters.iter().find(|(id, _)| *id == slot.view_id)
@@ -600,6 +610,7 @@ impl EditorCompositor {
                 }
             }
         }
+        self.project_thumbnails.draw(&mut enc, swapchain_view, false);
         let mut lod_paint = None;
         for slot in &paint.viewports {
             let Some(index) = lod_viewport::view_index(slot.view_id) else { continue; };
@@ -633,6 +644,7 @@ impl EditorCompositor {
             |(rects, text)| (rects.as_slice(), text.as_slice()));
         if !rects.is_empty() { self.overlay_ui_renderer.render(&self.gpu, &mut enc, swapchain_view, swapchain_size, rects, None); }
         if !text.is_empty() { self.overlay_text_renderer.render(&self.gpu, &mut enc, swapchain_view, swapchain_size, &self.glyph_atlas, text); }
+        self.project_thumbnails.draw(&mut enc, swapchain_view, true);
         if let Some(debug) = &debug && let Some(blitters) = &self.frame_debug_blitters {
             for slot in paint.viewports.iter().filter(|slot| (slot.view_id == PREVIEW_VIEW_ID || slot.view_id == debug.target && debug.lod_hud.is_none())
                 && paint.floating_viewports.contains(&slot.view_id)) {

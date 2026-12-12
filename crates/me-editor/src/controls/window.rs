@@ -122,6 +122,7 @@ impl EditorInputController {
     }
 
     pub(crate) fn handle_window_focus_lost(&mut self, state: &mut EditorState, app: &mut App) {
+        state.project_split.cancel();
         crate::color_picker::wheel::blur(state, app);
         self.cancel_one_way_drag(state, app);
         if crate::physics_2d::has_one_way_draft(state) { crate::keyboard::finish_text_focus(state, app); }

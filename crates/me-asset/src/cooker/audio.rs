@@ -125,6 +125,10 @@ struct Source { file: File, metadata: fs::Metadata, format: Format }
 
 impl Source {
     fn open(path: &Path) -> Result<Self, AssetError> {
+        Self::open_bounded(path, u64::MAX)
+    }
+
+    fn open_bounded(path: &Path, max_bytes: u64) -> Result<Self, AssetError> {
         let ext = path.extension().and_then(|ext| ext.to_str()).unwrap_or_default().to_ascii_lowercase();
         if !matches!(ext.as_str(), "wav" | "ogg") { return Err(AudioImportError::UnsupportedExtension { ext }.into()); }
         let metadata = fs::symlink_metadata(path)?;
@@ -141,6 +145,7 @@ impl Source {
         }
         let mut file = options.open(path)?;
         let metadata = file.metadata()?;
+        if metadata.len() > max_bytes { return Err(decode_error("audio exceeds the source byte budget")); }
         let mut prefix = [0; 12];
         let prefix_len = usize::try_from(metadata.len().min(prefix.len() as u64)).unwrap();
         bytes(&mut file, &mut prefix[..prefix_len], "audio container magic")?;
@@ -193,6 +198,28 @@ impl Source {
         }
         Ok(())
     }
+}
+
+/// Visit validated, interleaved source samples without cooking or publishing any files.
+/// The callback receives channel count, total sample frames and the next complete frames.
+/// Discard partial results on error. The byte limit applies before container parsing.
+pub fn visit_audio_samples(
+    path: &Path, max_bytes: u64, max_frames: u64, mut visit: impl FnMut(u16, u64, &[f32]),
+) -> Result<(), AssetError> {
+    let mut source = Source::open_bounded(path, max_bytes)?;
+    let layout = source.layout();
+    if layout.frames > max_frames { return Err(decode_error("audio exceeds the decoded frame budget")); }
+    let mut remaining = layout.frames;
+    source.decode(|samples| {
+        let channels = usize::from(layout.channels);
+        if samples.len() % channels != 0 { return Err(corrupt("incomplete decoded sample frame")); }
+        let frames = samples.len() / channels;
+        remaining = remaining.checked_sub(frames as u64).ok_or_else(|| corrupt("decoded past the declared frame count"))?;
+        visit(layout.channels, layout.frames, samples);
+        Ok(())
+    })?;
+    if remaining != 0 { return Err(truncated("incomplete decoded audio")); }
+    source.check_unchanged()
 }
 
 pub fn probe_audio_file(path: &Path) -> Result<AudioProbe, AssetError> {

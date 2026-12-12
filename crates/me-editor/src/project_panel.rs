@@ -13,7 +13,15 @@ use crate::theme_ext::pk;
 use me_ui::icons::lucide as ic;
 use me_ui::{Align, FlexDir, FontKind, TextAlign, UiNodeId, UiStyle, UiTree, WidgetKind};
 
-const FOLDER_PANE_W: f32 = 196.0;
+mod asset_previews;
+mod audio_previews;
+mod material_previews;
+mod model_previews;
+pub(crate) mod split;
+pub(crate) mod thumbnails;
+#[cfg(test)]
+mod tests;
+
 const BAR_H: f32 = 32.0;
 const FOOT_H: f32 = 26.0;
 pub const ZOOM_MIN: f32 = 32.0;
@@ -31,16 +39,13 @@ pub fn build_project_body(tree: &mut UiTree, state: &EditorState, w: f32, h: f32
         WidgetKind::Panel,
         UiStyle { direction: FlexDir::Row, width: Some(w), height: Some(h), gap: 0.0, corner_radius: 0.0, fill_color: pk::EDITOR, clip_children: true, flex_shrink: 0.0, ..Default::default() },
     );
-    if state.project_two_column && w >= 420.0 {
-        let pane = build_folder_pane(tree, state, h);
+    if state.project_two_column && w >= split::MIN_WIDTH {
+        let width = state.project_split.width(w);
+        let pane = build_folder_pane(tree, state, width, h);
         tree.add_child(body, pane);
-        let line = tree.spawn(
-            "ProjectBody::split",
-            WidgetKind::Panel,
-            UiStyle { width: Some(1.0), height: Some(h), fill_color: pk::LINE, corner_radius: 0.0, flex_shrink: 0.0, ..Default::default() },
-        );
+        let line = split::divider(tree, state, h);
         tree.add_child(body, line);
-        let main_w = (w - FOLDER_PANE_W - 1.0).max(160.0);
+        let main_w = w - width - split::GRIP;
         let main = build_project_main(tree, state, main_w, h);
         tree.add_child(body, main);
     } else {
@@ -50,20 +55,14 @@ pub fn build_project_body(tree: &mut UiTree, state: &EditorState, w: f32, h: f32
     body
 }
 
-fn build_folder_pane(tree: &mut UiTree, state: &EditorState, h: f32) -> UiNodeId {
+fn build_folder_pane(tree: &mut UiTree, state: &EditorState, width: f32, h: f32) -> UiNodeId {
     let pane = tree.spawn(
         "ProjectFolders",
         WidgetKind::Panel,
-        UiStyle { direction: FlexDir::Column, width: Some(FOLDER_PANE_W), height: Some(h), gap: 0.0, pad: Some([0.0, 2.0, 0.0, 0.0]), corner_radius: 0.0, clip_children: true, flex_shrink: 0.0, ..Default::default() },
+        UiStyle { direction: FlexDir::Column, width: Some(width), height: Some(h), gap: 0.0, pad: Some([0.0, 2.0, 0.0, 0.0]), corner_radius: 0.0, clip_children: true, flex_shrink: 0.0, ..Default::default() },
     );
     let focused_panel = state.focus_panel == FocusPanel::Project;
-    let fav_hdr = kit::row(tree, "ProjFavHeader", ROW_H, 4.0, [8.0, 6.0]);
-    let i = kit::icon(tree, "ProjFavHeader::ic", ic::STAR, 12.5, pk::IC_DB);
-    tree.add_child(fav_hdr, i);
-    let t = kit::text_grow(tree, "ProjFavHeader::lbl", "Favorites", 12.0, pk::HI, FontKind::SansSemibold);
-    tree.add_child(fav_hdr, t);
-    tree.add_child(pane, fav_hdr);
-    for (id, label, fav) in [
+    let favorites = [
         ("Fav_Models", "All Models", AssetFavorite::AllModels),
         ("Fav_Textures", "All Textures", AssetFavorite::AllTextures),
         ("Fav_Scenes", "All Scenes", AssetFavorite::AllScenes),
@@ -71,7 +70,28 @@ fn build_folder_pane(tree: &mut UiTree, state: &EditorState, h: f32) -> UiNodeId
         ("Fav_Fonts", "All Fonts", AssetFavorite::AllFonts),
         ("Fav_Scripts", "All Scripts", AssetFavorite::AllScripts),
         ("Fav_Audio", "All Audio", AssetFavorite::AllAudio),
-    ] {
+    ];
+    let mut flat: Vec<(Option<usize>, usize)> = vec![(None, 0)];
+    if state.expanded_dirs.contains(&state.assets_root) {
+        push_dir(state, &state.assets_root, 1, &mut flat, false);
+    }
+    // Scroll the whole column. Pinning favorites hid the directory tree in short docks.
+    let header_rows = favorites.len() + 1;
+    let height = (h - 2.0).max(ROW_H);
+    let whole_rows = (height / ROW_H).floor() as usize;
+    let max_start = (flat.len() + header_rows).saturating_sub(whole_rows);
+    set_scroll_max(state, 1, max_start as f32 * ROW_H);
+    let start = ((state.assets_scroll / ROW_H).floor() as usize).min(max_start);
+    let end = start + (height / ROW_H).ceil() as usize;
+    if start == 0 {
+        let fav_hdr = kit::row(tree, "ProjFavHeader", ROW_H, 4.0, [8.0, 6.0]);
+        let i = kit::icon(tree, "ProjFavHeader::ic", ic::STAR, 12.5, pk::IC_DB);
+        tree.add_child(fav_hdr, i);
+        let t = kit::text_grow(tree, "ProjFavHeader::lbl", "Favorites", 12.0, pk::HI, FontKind::SansSemibold);
+        tree.add_child(fav_hdr, t);
+        tree.add_child(pane, fav_hdr);
+    }
+    for (id, label, fav) in favorites.into_iter().take(end - 1).skip(start.saturating_sub(1)) {
         let r = kit::tree_row(
             tree,
             state,
@@ -92,26 +112,13 @@ fn build_folder_pane(tree: &mut UiTree, state: &EditorState, h: f32) -> UiNodeId
         );
         tree.add_child(pane, r);
     }
-    let gap = kit::fixed(tree, "ProjectFolders::gap", 1.0, 4.0);
-    tree.add_child(pane, gap);
-
-    let mut flat: Vec<(Option<usize>, usize)> = vec![(None, 0)];
-    if state.expanded_dirs.contains(&state.assets_root) {
-        // Show both subfolders and subfiles in the left Project tree (folders sorted before files)
-        push_dir(state, &state.assets_root, 1, &mut flat, false);
-    }
-    let fav_block_h = ROW_H * 6.0 + 6.0;
-    let tree_h = (h - fav_block_h).max(ROW_H);
-    let visible = (tree_h / ROW_H).ceil() as usize + 1;
-    set_scroll_max(state, 1, (flat.len() as f32 * ROW_H - tree_h + 8.0).max(0.0));
-    let start = ((state.assets_scroll / ROW_H) as usize).min(flat.len().saturating_sub(1));
     let root_label = state
         .assets_root
         .file_name()
         .map(|n| n.to_string_lossy().to_string())
         .unwrap_or_else(|| "assets".into());
 
-    for (idx, depth) in flat.into_iter().skip(start).take(visible) {
+    for (idx, depth) in flat.into_iter().take(end.saturating_sub(header_rows)).skip(start.saturating_sub(header_rows)) {
         let row = match idx {
             None => kit::tree_row(
                 tree,
@@ -283,7 +290,10 @@ fn build_project_main(tree: &mut UiTree, state: &EditorState, w: f32, h: f32) ->
     let l = kit::hline(tree, "ProjectBar::line");
     tree.add_child(main, l);
 
-    let items = state.project_items();
+    // Unfiltered browsing can borrow the directory directly, even for very large folders.
+    let filtered = !state.project_search.trim().is_empty() || filt_active;
+    let results = (filtered || state.project_favorite.is_some()).then(|| state.project_items());
+    let items = results.as_deref().unwrap_or(&state.disk_entries);
     let toolbar_h = if compact { 2.0 * BAR_H } else { BAR_H };
     let config_h = crate::state::input_actions_editor::project_row(tree, main, state, w);
     let grid_h = (h - toolbar_h - 1.0 - FOOT_H - 1.0 - config_h).max(20.0);
@@ -293,7 +303,6 @@ fn build_project_main(tree: &mut UiTree, state: &EditorState, w: f32, h: f32) ->
         UiStyle { direction: FlexDir::Column, height: Some(grid_h), gap: 6.0, pad: Some([12.0, 10.0, 12.0, 0.0]), corner_radius: 0.0, clip_children: true, flex_shrink: 0.0, ..Default::default() },
     );
     if items.is_empty() {
-        let filtered = !state.project_search.trim().is_empty() || filt_active;
         let t = kit::text(
             tree,
             "ProjectGrid::empty",
@@ -312,8 +321,8 @@ fn build_project_main(tree: &mut UiTree, state: &EditorState, w: f32, h: f32) ->
         tree.add_child(grid, recover);
         set_scroll_max(state, 2, 0.0);
     } else {
-        let list = compact || state.project_zoom < LIST_MODE_ZOOM || !state.project_two_column;
-        build_project_rows(tree, state, grid, &items, w, grid_h, list);
+        let list = w < split::MIN_ASSETS || state.project_zoom < LIST_MODE_ZOOM || !state.project_two_column;
+        build_project_rows(tree, state, grid, items, w, grid_h, list);
     }
     tree.add_child(main, grid);
 
@@ -331,7 +340,7 @@ fn build_project_main(tree: &mut UiTree, state: &EditorState, w: f32, h: f32) ->
         let t = kit::text_grow(tree, "ProjectFoot::path", &format!("{} items", items.len()), 12.0, pk::MUTED, FontKind::Sans);
         tree.add_child(foot, t);
     }
-    if !compact {
+    if w >= split::MIN_ASSETS && state.project_two_column {
         build_zoom_controls(tree, state, foot);
     }
     tree.add_child(main, foot);
@@ -388,9 +397,46 @@ fn build_project_rows(tree: &mut UiTree, state: &EditorState, grid: UiNodeId, it
     let tile_h = z + 28.0;
     let cols = if list { 1 } else { (((w - 24.0) + 6.0) / (z + 22.0)).floor().max(1.0) as usize };
     let gap = if list { 0.0 } else { 6.0 };
+    if list {
+        tree.set_style(grid, UiStyle { gap, pad: Some([4.0, 4.0, 4.0, 0.0]), ..tree.get(grid).unwrap().style });
+    }
+    let focused_panel = state.focus_panel == FocusPanel::Project;
+    let draw_assets = |tree: &mut UiTree, r: usize, i: usize, entries: &[DiskAssetEntry]| {
+        let row = if list {
+            asset_list_row(tree, state, i, &entries[0], focused_panel)
+        } else {
+            let row = kit::row(tree, format!("ProjectGrid::row_{r}"), tile_h, gap, [0.0; 2]);
+            for (i, entry) in (i..).zip(entries) {
+                let tile = asset_tile(tree, state, i, entry, z, focused_panel);
+                tree.add_child(row, tile);
+            }
+            row
+        };
+        tree.add_child(grid, row);
+    };
+    let requested = state.tile_palette.project_reveal();
+    let script_reveal = state.script_ui.project_reveal.replace(false);
+    let padding = if list { 8.0 } else { 10.0 };
+    if state.expanded_project_sprites.is_empty() && requested.is_none() && !script_reveal {
+        // Uniform rows are directly addressable. Only materialize the visible range.
+        let count = items.len().div_ceil(cols);
+        let stride = if list { ROW_H } else { tile_h + gap };
+        let max = (count as f32 * stride - h + padding).max(0.0);
+        set_scroll_max(state, 2, max);
+        let scroll = state.script_ui.project_scroll.get().unwrap_or(state.project_scroll).clamp(0.0, max);
+        let first = if scroll >= max { (scroll / stride).ceil() } else { (scroll / stride).floor() };
+        let start = (first as usize).min(count.saturating_sub(1));
+        let end = (start + (h / stride).ceil() as usize).min(count);
+        for r in start..end {
+            let i = r * cols;
+            draw_assets(tree, r, i, &items[i..(i + cols).min(items.len())]);
+        }
+        return;
+    }
     let mut rows = Vec::new();
     for (r, entries) in items.chunks(cols).enumerate() {
         rows.push(ProjectRow::Assets(r * cols, entries));
+        if state.expanded_project_sprites.is_empty() { continue; }
         for entry in entries {
             if let Some(source) = state.project_sprite_sources.get(&entry.path)
                 && state.expanded_project_sprites.contains(&source.guid)
@@ -400,13 +446,8 @@ fn build_project_rows(tree: &mut UiTree, state: &EditorState, grid: UiNodeId, it
         }
     }
     let stride = |row: &ProjectRow<'_>| gap + match row { ProjectRow::Assets(..) if !list => tile_h, _ => ROW_H };
-    let scroll_max = (rows.iter().map(stride).sum::<f32>() - h + if list { 8.0 } else { 10.0 }).max(0.0);
+    let scroll_max = (rows.iter().map(stride).sum::<f32>() - h + padding).max(0.0);
     set_scroll_max(state, 2, scroll_max);
-    if list {
-        tree.set_style(grid, UiStyle { gap, pad: Some([4.0, 4.0, 4.0, 0.0]), ..tree.get(grid).unwrap().style });
-    }
-    let requested = state.tile_palette.project_reveal();
-    let script_reveal = state.script_ui.project_reveal.replace(false);
     let requested = if script_reveal { state.selected_asset.as_ref() } else { requested.as_ref() };
     let prefab_ping = requested.is_some_and(|path| state.prefab_ui.ping.as_ref().is_some_and(|(asset, time)| asset == path && time.elapsed().as_millis() < 600));
     let mut offset = 0.0;
@@ -426,7 +467,6 @@ fn build_project_rows(tree: &mut UiTree, state: &EditorState, grid: UiNodeId, it
     } else { state.script_ui.project_scroll.get().unwrap_or(state.project_scroll) };
     let mut scroll = initial_scroll.clamp(0.0, scroll_max);
     let mut visible = h;
-    let focused_panel = state.focus_panel == FocusPanel::Project;
     let row_count = rows.len();
     for (r, row) in rows.into_iter().enumerate() {
         let height = stride(&row);
@@ -437,19 +477,7 @@ fn build_project_rows(tree: &mut UiTree, state: &EditorState, grid: UiNodeId, it
         if visible <= 0.0 { break; }
         visible -= height;
         match row {
-            ProjectRow::Assets(i, entries) if list => {
-                let row = asset_list_row(tree, state, i, &entries[0], focused_panel);
-                tree.add_child(grid, row);
-            }
-            ProjectRow::Assets(i, entries) => {
-                // Decorative rows let empty space bubble to the Project grid.
-                let row = kit::row(tree, format!("ProjectGrid::row_{r}"), tile_h, gap, [0.0; 2]);
-                for (i, entry) in (i..).zip(entries) {
-                    let tile = asset_tile(tree, state, i, entry, z, focused_panel);
-                    tree.add_child(row, tile);
-                }
-                tree.add_child(grid, row);
-            }
+            ProjectRow::Assets(i, entries) => draw_assets(tree, r, i, entries),
             ProjectRow::Slice(entry, index, slice) => {
                 let (icon, icon_color) = asset_icon(entry, false);
                 let label = format!("{} / {}", entry.name, slice.name);
@@ -479,6 +507,7 @@ fn asset_list_row(tree: &mut UiTree, state: &EditorState, i: usize, entry: &Disk
     if state.focused_input == FocusedInput::ProjectRename && state.rename_asset_path.as_ref() == Some(&entry.path) {
         let row = kit::row(tree, &id, ROW_H, 6.0, [24.0, 10.0]);
         let icon = kit::icon(tree, format!("{id}::ic"), glyph, 14.0, color);
+        let _ = thumbnails::attach(tree, icon, i, entry, 18.0, 0.0);
         let input = spawn_asset_rename_input(tree, state, None);
         tree.add_child(row, icon);
         tree.add_child(row, input);
@@ -500,6 +529,11 @@ fn asset_list_row(tree: &mut UiTree, state: &EditorState, i: usize, entry: &Disk
         selected: project_asset_highlight(state, &entry.path),
         focused_panel,
     });
+    if let Some(icon) = tree.get(row).unwrap().children.iter().copied()
+        .find(|id| tree.get(*id).is_some_and(|node| matches!(node.kind, WidgetKind::Icon { .. })))
+    {
+        let _ = thumbnails::attach(tree, icon, i, entry, 18.0, 0.0);
+    }
     prefab_ping_border(tree, state, row, &entry.path);
     row
 }
@@ -552,10 +586,13 @@ fn asset_tile(tree: &mut UiTree, state: &EditorState, i: usize, e: &DiskAssetEnt
         UiStyle { width: Some(z), height: Some(z), corner_radius: 4.0, align_items: Some(Align::Center), justify: Some(Align::Center), flex_shrink: 0.0, ..Default::default() },
     );
     let (glyph, color) = asset_icon(e, false);
+    let inset = if state.project_sprite_sources.contains_key(&e.path) { 20.0 } else { 0.0 };
+    let preview = thumbnails::attach(tree, thumb, i, e, z, inset);
     let scale = if e.is_dir { 0.74 } else { 0.58 };
-    let ic_node = kit::icon(tree, format!("{id}::ic"), glyph, (z * scale).round(), color);
-    tree.add_child(thumb, ic_node);
-    if !e.is_dir && !e.ext.is_empty() && z >= 56.0 {
+    // The preview is opaque, so this placeholder only shows while loading or on failure.
+    let ic_node = kit::icon(tree, format!("{id}::ic"), glyph, ((z - inset) * scale).round(), color);
+    tree.add_child(preview.unwrap_or(thumb), ic_node);
+    if preview.is_none() && !e.is_dir && !e.ext.is_empty() && z >= 56.0 {
         let tag = if crate::localization_actions::is_table(&e.path) { "LOC".into() } else { e.ext.to_ascii_uppercase() };
         let tw = kit::measure(&tag, 9.0, FontKind::SansSemibold) + 8.0;
         let badge = tree.spawn(

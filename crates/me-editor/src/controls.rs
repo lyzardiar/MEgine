@@ -80,6 +80,7 @@ impl EditorInputController {
     pub fn handle_cursor_moved(&mut self, x: f32, y: f32, tree: Option<&UiTree>, state: &mut EditorState, app: &mut App) {
         let [dx, dy] = [x - self.cursor_px[0], y - self.cursor_px[1]];
         self.cursor_px = [x, y];
+        if state.project_split.motion(x) { return; }
         if crate::color_picker::wheel::motion(state, app, self.cursor_px) { return; }
         if crate::external_project_ui::motion(tree, self.cursor_px, state) { return; }
         if self.authoring_motion(tree, state, app) { return; }
@@ -293,6 +294,14 @@ impl EditorInputController {
         app: &mut App,
         mut renderer: Option<&mut SceneRenderer>,
     ) {
+        if state.project_split.dragging() {
+            if button == MouseButton::Left && btn_state == ElementState::Released {
+                crate::project_panel::split::finish(state, self.cursor_px[0]);
+            } else if button == MouseButton::Right && btn_state.is_pressed() {
+                state.project_split.cancel();
+            }
+            return;
+        }
         if let Some(ActiveDrag::OneWay(drag)) = self.active_drag {
             if button == MouseButton::Left && btn_state == ElementState::Released {
                 drag.update(self.cursor_px[0], state, app);
@@ -693,6 +702,14 @@ impl EditorInputController {
             return;
         }
         let dbl = state.register_click(&name);
+        if name == crate::project_panel::split::ID {
+            state.close_menus();
+            state.focus_panel = FocusPanel::Project;
+            if let Some(body) = find_named_rect(tree, "ProjectBody") {
+                state.project_split.begin(self.cursor_px[0], body, dbl);
+            }
+            return;
+        }
         if self.press_graph(&name, button, dbl, state, app) { return; }
         if crate::script_debug_ui::jump_command(state, &name, dbl && self.modifiers.alt_key()) || crate::inspector_panel::script_input::press(state, app, &name, self.cursor_px, dbl) { return; }
         if matches!(name.as_str(), "Timeline2dRuler" | "Tl2dEventLane") || ["Tl2dEventMarker_", "Tl2dStepKey_", "Tl2dDiamond_", "Tl2dBoneKey_", "Tl2dLane_"].iter().any(|p| name.starts_with(p)) {

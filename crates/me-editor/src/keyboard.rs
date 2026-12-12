@@ -91,6 +91,10 @@ impl EditorInputController {
     pub(crate) fn route_key(&mut self, input: EditorKeyInput<'_>, state: &mut EditorState, app: &mut App, renderer: Option<&mut SceneRenderer>) {
         if crate::external_project_ui::key(input, self.modifiers, state, app) { return; }
         let EditorKeyInput { code, pressed, repeat, text } = input;
+        if pressed && state.project_split.dragging() {
+            if code == Some(KeyCode::Escape) { state.project_split.cancel(); }
+            return;
+        }
         let ctrl = self.modifiers.control_key();
         let shift = self.modifiers.shift_key();
         let alt = self.modifiers.alt_key();

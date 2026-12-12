@@ -309,6 +309,7 @@ pub struct EditorState {
     pub project_favorite: Option<AssetFavorite>,
     pub project_type_filter: AssetTypeFilter,
     pub project_two_column: bool,
+    pub(crate) project_split: crate::project_panel::split::ColumnSplit,
     pub selected_asset: Option<PathBuf>,
     pub project_zoom: f32,
 
@@ -581,6 +582,7 @@ impl EditorState {
             hier_drop_target: None,
             visible_hier_order: RefCell::new(Vec::new()),
             input_actions: input_actions_editor::EditorInputActions::new(&root),
+            project_split: crate::project_panel::split::ColumnSplit::load(&root),
             project_root: root,
             current_dir: assets_root.clone(),
             assets_root,

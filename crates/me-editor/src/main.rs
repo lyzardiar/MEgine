@@ -513,7 +513,8 @@ impl NativeEditorRunner {
                     Some(ResizeDirection::NorthEast | ResizeDirection::SouthWest) => CursorIcon::NeswResize,
                     None => {
                         let over = self.last_tree.as_ref().map(|t| hover_name(t, position.x as f32, position.y as f32)).unwrap_or_default();
-                        if over == "SortingGroupOrderScrub" || inspector_sorting_group::actions::dragging(&self.editor_state) { CursorIcon::EwResize }
+                        if over == project_panel::split::ID || self.editor_state.project_split.dragging() { CursorIcon::ColResize }
+                        else if over == "SortingGroupOrderScrub" || inspector_sorting_group::actions::dragging(&self.editor_state) { CursorIcon::EwResize }
                         else if let Some(sp) = over.strip_prefix("DockSplit_") {
                             let is_h = self
                                 .editor_state
