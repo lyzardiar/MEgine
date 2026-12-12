@@ -4,6 +4,8 @@
 
 ## 2026-12-13　原生编辑器交互审查
 
+- `E191`、`E192`、`E193` 对应 `04fbdcd2aa..7a4584867b`（含首尾）。Windows Debug 的 `batch59-integrated` 通过 40 项，跳过 2 项独立吞吐探针。`stable-scroll` 另过 2 项，均退出 0。RTX 3050 Vulkan 1600×900，1,200 张 PNG 滚动 216/221 帧可见项全就绪，首屏 428 ms，CPU 至提交 P95 18.53 ms。Sun Temple 144 张 JPEG 首轮全目录 1.40 s，回访 676 ms，144 命中、无重解码。证据在本地 `tmp/docs-artifacts/editor-wave2/` 同名日志及 `stable-scroll-shots/`。这是单机测量，非帧率保证。
+
 - `E188`、`E189`、`E190` 对应 `a58d714d55..fba8e07580`（含首尾）。Windows Debug 31 项通过（0），含原联合回归的资产、场景、渲染共 5 项失败。图集测试改读 catalog.ron，v11 二进制和旧 RON 对照恢复一致。RuleTile 保留精确的两块重建断言，GPU 半强度通道限定 sRGB 187 或 188、Alpha 127 或 128，Editor 和 Player 同设备逐字节一致。证据在本地 `tmp/docs-artifacts/editor-wave2/batch58-integrated.log` 及 `export/suite-retests.tsv`。余下 20 项编辑器失败继续跟进。
 
 - `E185`、`E186`、`E187` 对应 `ff68c06a7b..001e7f173b`（含首尾）。Windows Debug 首编遇到测试文件末尾多余文本（101），修正后 21 项通过（0）。覆盖切场景的草稿保留、Prefabs 动画重新添加与源端移除、剪贴板外部引用回绑。证据在本地 `tmp/docs-artifacts/editor-wave2/batch57-*.{log,txt}`。
