@@ -70,6 +70,7 @@ pub struct CanvasInputState {
     pub selection_rects: Vec<UiRect>,
     pub preedit_underlines: Vec<UiRect>,
     pub scroll_x: f32,
+    pub scroll_y: f32,
 }
 
 impl CanvasRuntime {
@@ -87,7 +88,7 @@ struct FocusedInput {
     receiver: CanvasReceiver,
     snapshot: String,
     edit: TextEdit,
-    scroll_x: f32,
+    scroll: [f32; 2],
     blink_start: Instant,
     read_only_flash: Option<Instant>,
     ime_guard_time: Option<u64>,
@@ -99,7 +100,7 @@ pub(crate) struct InputVisual {
     mask: Option<char>,
     pub text: String,
     pub layout: CanvasTextLayout,
-    pub scroll_x: f32,
+    pub scroll: [f32; 2],
     geometry: Option<TextEditLayout>,
     text_space: CanvasTextGeometry,
     rect: UiRect,
@@ -116,18 +117,28 @@ impl InputVisual {
         let password = field.content_type == InputContentType::Password;
         let query = frame.font_query(Some(node.entity));
         let (display, mask) = input_display(field, focus.as_ref().map(|focus| &focus.edit), engine, query);
-        let mut visual = Self { owner, password, mask, text: display.text, layout, scroll_x: 0.0, geometry: None, text_space, rect, caret: None, selections: Vec::new(), underlines: Vec::new() };
+        let mut visual = Self { owner, password, mask, text: display.text, layout, scroll: [0.0; 2], geometry: None, text_space, rect, caret: None, selections: Vec::new(), underlines: Vec::new() };
         if let Some(focus) = focus {
             let font_size = if text_space.logical { text.font_size } else { text.font_size * node.target_scale_y };
             let shape = text_space.shape;
             let run = TextRun { text: &visual.text, font_size, font: FontKind::Sans, color: text.color, rect: shape, clip: clip_bounds(shape), align: TextAlign::Left, ellipsis: false };
             let geometry = engine.layout_canvas_edit_text_with_fonts(run, CanvasTextStyle { layout, fonts: query });
-            let scale_x = text_space.scale[0];
-            focus.scroll_x = if !layout.wrap { geometry.horizontal_scroll(display.caret, focus.scroll_x / scale_x, shape) * scale_x } else { 0.0 };
-            visual.scroll_x = focus.scroll_x;
+            let [scale_x, scale_y] = text_space.scale;
+            focus.scroll = if layout.wrap {
+                let viewport = if node.legacy {
+                    node.clip.and_then(|clip| intersect_rect(rect, clip)).unwrap_or(rect)
+                } else { rect };
+                let [x, y] = text_space.to_shape([viewport.x, viewport.y]);
+                let viewport = UiRect { x, y, width: viewport.width / scale_x, height: viewport.height / scale_y };
+                [0.0, geometry.vertical_scroll(display.caret, focus.scroll[1] / scale_y, viewport) * scale_y]
+            } else {
+                [geometry.horizontal_scroll(display.caret, focus.scroll[0] / scale_x, shape) * scale_x, 0.0]
+            };
+            visual.scroll = focus.scroll;
             let shift = |decoration| {
                 let mut rect = text_space.to_paint(decoration);
-                rect.x -= focus.scroll_x;
+                rect.x -= focus.scroll[0];
+                rect.y -= focus.scroll[1];
                 rect
             };
             visual.caret = geometry.caret_rect(display.caret).map(|mut caret| {
@@ -190,7 +201,8 @@ impl CanvasInputFields {
             committed_text: (!(visual.password || field.content_type == InputContentType::Password)).then(|| field.text.clone()),
             caret_index: focus.map(|focus| focus.edit.caret()), selection: focus.map(|focus| focus.edit.selection()),
             caret: visual.caret.and_then(project), selection_rects: visual.selections.iter().copied().filter_map(project).collect(),
-            preedit_underlines: visual.underlines.iter().copied().filter_map(project).collect(), scroll_x: visual.scroll_x,
+            preedit_underlines: visual.underlines.iter().copied().filter_map(project).collect(),
+            scroll_x: visual.scroll[0], scroll_y: visual.scroll[1],
         })
     }
 
@@ -284,7 +296,7 @@ impl CanvasInputFields {
             let field = world.get::<UiInputField>(receiver.entity).unwrap();
             self.focus = Some(FocusedInput {
                 receiver, snapshot: field.text.clone(), edit: TextEdit::new(field.text.chars().count()),
-                scroll_x: 0.0, blink_start: Instant::now(), read_only_flash: None, ime_guard_time: None,
+                scroll: [0.0; 2], blink_start: Instant::now(), read_only_flash: None, ime_guard_time: None,
             });
         }
         true
@@ -293,7 +305,7 @@ impl CanvasInputFields {
     pub fn focus_at(&mut self, frame: &CanvasFrame, world: &World, receiver: CanvasReceiver, position: [f32; 2]) {
         if !self.focus(frame, world, receiver) { return; }
         self.cancel_preedit();
-        let prior_scroll = self.focus.as_ref().map_or(0.0, |focus| focus.scroll_x);
+        let prior_scroll = self.focus.as_ref().map_or([0.0; 2], |focus| focus.scroll);
         self.refresh(frame, world);
         self.move_caret_at(frame, world, receiver, position, prior_scroll, false);
     }
@@ -304,21 +316,21 @@ impl CanvasInputFields {
     }
 
     pub fn extend_selection_at(&mut self, frame: &CanvasFrame, world: &World, receiver: CanvasReceiver, position: [f32; 2]) {
-        let scroll = self.focus.as_ref().map_or(0.0, |focus| focus.scroll_x);
+        let scroll = self.focus.as_ref().map_or([0.0; 2], |focus| focus.scroll);
         self.move_caret_at(frame, world, receiver, position, scroll, true);
     }
 
-    fn move_caret_at(&mut self, frame: &CanvasFrame, world: &World, receiver: CanvasReceiver, position: [f32; 2], scroll: f32, extend: bool) {
+    fn move_caret_at(&mut self, frame: &CanvasFrame, world: &World, receiver: CanvasReceiver, position: [f32; 2], scroll: [f32; 2], extend: bool) {
         let next_caret = (|| {
             let text_entity = CanvasBindingSlot::InputText.resolve(world, receiver.entity).ok()?;
             let visual = self.visuals.get(&text_entity)?;
             let node = frame.node(text_entity)?;
             let point = frame.window_to_local(text_entity, position)?;
             let [x, y] = if node.legacy { point.target } else { [point.local[0], -point.local[1]] };
-            visual.geometry.as_ref()?.hit_test(visual.text_space.to_shape([x + scroll, y]))
+            visual.geometry.as_ref()?.hit_test(visual.text_space.to_shape([x + scroll[0], y + scroll[1]]))
         })();
         if let Some(focus) = self.focus.as_mut().filter(|focus| focus.receiver == receiver) {
-            focus.scroll_x = scroll;
+            focus.scroll = scroll;
             focus.blink_start = Instant::now();
             if let Some(caret) = next_caret && let Some(field) = world.get::<UiInputField>(receiver.entity) {
                 focus.edit.move_to(&field.text, caret, extend);

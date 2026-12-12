@@ -360,7 +360,7 @@ impl CanvasRuntime {
                     }
                     if !visual.text.is_empty() {
                         let primitive = input_text_primitive(visual, text.font_size * node.target_scale_y);
-                        let rect = UiRect { x: rect.x - visual.scroll_x, ..rect };
+                        let rect = UiRect { x: rect.x - visual.scroll[0], y: rect.y - visual.scroll[1], ..rect };
                         let mut color = text_color;
                         color[3] *= input_text_opacity(field, field.interactable && self.frame().group_interactable(owner));
                         let color = with_alpha(color, alpha);

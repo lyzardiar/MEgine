@@ -296,6 +296,24 @@ impl TextEditLayout {
         follow_horizontal_scroll(current, caret, end, viewport)
     }
 
+    /// Keep the caret inside a multiline viewport, including centered or bottom-aligned text.
+    pub fn vertical_scroll(&self, caret: usize, current: f32, viewport: UiRect) -> f32 {
+        let Some(caret) = self.caret_rect(caret) else { return 0.0; };
+        let Some((first, last)) = self.lines.first().zip(self.lines.last()) else { return 0.0; };
+        if viewport.height <= 0.0
+            || ![caret.y, caret.height, first.top, last.top, last.height, viewport.y, viewport.height].into_iter().all(f32::is_finite)
+        {
+            return 0.0;
+        }
+        let bottom = viewport.y + viewport.height;
+        let start = caret.y - viewport.y;
+        let end = (caret.y + caret.height - bottom).min(start);
+        let min_scroll = (first.top - viewport.y).min(0.0);
+        let max_scroll = (last.top + last.height - bottom).max(0.0);
+        let current = if current.is_finite() { current } else { 0.0 };
+        current.clamp(end, start).clamp(min_scroll, max_scroll)
+    }
+
     fn range_rects(&self, range: Range<usize>, underline: bool) -> Vec<UiRect> {
         let mut rects = Vec::new();
         for line in &self.lines {
@@ -484,4 +502,19 @@ mod tests {
             assert!(wrapped.caret_rect(i).is_some(), "missing char boundary {i}");
         }
     }
+}
+
+#[cfg(test)]
+#[test]
+fn multiline_input_scroll_respects_negative_offsets_and_oversized_caret() {
+    let line = |index, top, height| TextEditLine {
+        x: 0.0, top, height, baseline: top + height, start: index, end: index, spans: Vec::new(),
+    };
+    let layout = TextEditLayout { lines: vec![line(0, 76.0, 12.0), line(1, 100.0, 12.0), line(2, 124.0, 12.0)] };
+    let viewport = UiRect { x: 0.0, y: 100.0, width: 80.0, height: 24.0 };
+    assert_eq!(layout.vertical_scroll(0, 0.0, viewport), -24.0);
+    assert_eq!(layout.vertical_scroll(1, 0.0, viewport), 0.0);
+    assert_eq!(layout.vertical_scroll(2, 0.0, viewport), 12.0);
+    let oversized = TextEditLayout { lines: vec![line(0, 110.0, 40.0)] };
+    assert_eq!(oversized.vertical_scroll(0, 25.0, viewport), 10.0);
 }

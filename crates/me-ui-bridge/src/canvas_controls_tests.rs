@@ -641,3 +641,89 @@ fn canvas_controls_nav_text_has_three_substates_ime_consumption_and_three_escape
     assert!(runtime.nav_ime_request(&world).allowed);
     assert_eq!(pulse(&mut runtime, &mut world, KeyCode::Escape).focus_state, CanvasFocusState::None);
 }
+
+#[test]
+fn multiline_input_scroll_follows_caret_and_preserves_masked_hit_geometry() {
+    let mut world = World::new();
+    let TextFixture { field, text, confirm, .. } = text_fixture(&mut world);
+    {
+        let mut input = world.get_mut::<UiInputField>(field).unwrap();
+        input.character_limit = 0;
+        input.line_type = InputLineType::MultiLineNewline;
+    }
+    let mut runtime = CanvasRuntime::default();
+    runtime.begin_play(&mut world);
+    runtime.layout_frame(&mut world, CanvasViewport {
+        window_slot: me_ui::UiRect { x: 60.0, y: 90.0, width: 420.0, height: 360.0 },
+        target_size: [525, 450],
+        dpi_scale: 1.5,
+    });
+    let point = local(&runtime, text, [0.0; 2]);
+    click(&mut runtime, &mut world, point);
+    let committed = "line one\n第二行\nthird line\n最后一行";
+    assert!(runtime.route_text(&mut world, committed, 2).value_changed);
+    let last = runtime.input_state(&world, field).unwrap();
+    assert!(last.scroll_y > 0.0 && last.scroll_x == 0.0);
+    let caret = last.caret.expect("last line caret is visible");
+    assert_eq!(runtime.ime_cursor_area(&world), Some(caret));
+    assert!(runtime.nav_ime_request(&world).cursor_area_px.is_some());
+
+    let before_click = last.caret_index;
+    click(&mut runtime, &mut world, [caret.x + 0.01, caret.y + caret.height * 0.5]);
+    assert_eq!(runtime.input_caret_index(field), before_click, "click hits the scrolled last line");
+
+    assert!(runtime.route_key(&mut world, CanvasKeySample {
+        key: KeyCode::ArrowUp, time: 3, modifiers: Modifiers { shift: true, ..Default::default() },
+    }, None).consumed);
+    let selected = runtime.input_state(&world, field).unwrap();
+    assert!(selected.selection.is_some_and(|range| !range.is_empty()));
+    assert!(!selected.selection_rects.is_empty());
+    let node = runtime.frame().node(text).unwrap();
+    let rect = if node.legacy { node.target_rect } else { node.local_rect.top_down() };
+    let commands = runtime.draw_commands(&world, |_, _, _| None);
+    let glyphs = commands.iter().find(|draw| draw.entity == text && matches!(draw.primitive, CanvasPrimitive::Text { .. })).unwrap();
+    assert!((glyphs.rect.y - (rect.y - selected.scroll_y)).abs() < 0.001);
+    assert!(glyphs.clip.y >= rect.y && glyphs.clip.y + glyphs.clip.height <= rect.y + rect.height + 0.001);
+
+    for time in 4..8 { assert!(key(&mut runtime, &mut world, KeyCode::ArrowUp, time).consumed); }
+    let first = runtime.input_state(&world, field).unwrap();
+    assert!(first.scroll_y < last.scroll_y);
+    assert!(first.caret.is_some());
+
+    let point = local(&runtime, confirm, [0.0; 2]);
+    click(&mut runtime, &mut world, point);
+    assert!(runtime.ime_cursor_area(&world).is_none());
+    assert_eq!(runtime.input_state(&world, field).unwrap().scroll_y, 0.0);
+    assert_eq!(world.get::<UiInputField>(field).unwrap().text, committed);
+}
+
+#[test]
+fn multiline_input_scroll_tracks_utf8_ime_preedit_until_commit() {
+    let mut world = World::new();
+    let TextFixture { field, text, placeholder, .. } = text_fixture(&mut world);
+    {
+        let mut input = world.get_mut::<UiInputField>(field).unwrap();
+        input.character_limit = 0;
+        input.line_type = InputLineType::MultiLineNewline;
+    }
+    let mut runtime = CanvasRuntime::default();
+    runtime.begin_play(&mut world);
+    runtime.layout_frame(&mut world, CanvasViewport::from_target(420, 360, 1.0));
+    let point = local(&runtime, text, [0.0; 2]);
+    click(&mut runtime, &mut world, point);
+    let preedit = "正在重新编辑当前字段".repeat(8);
+    assert!(runtime.route_ime(&mut world, CanvasImeEvent::Preedit(&preedit, Some((preedit.len(), preedit.len()))), 2).consumed);
+    let state = runtime.input_state(&world, field).unwrap();
+    assert!(state.scroll_y > 0.0 && state.composing && !state.preedit_underlines.is_empty());
+    assert_eq!(runtime.ime_cursor_area(&world), state.caret);
+    assert!(state.caret.is_some());
+    assert!(world.get::<UiInputField>(field).unwrap().text.is_empty());
+    assert!(!runtime.draw_commands(&world, |_, _, _| None).iter().any(|draw| draw.entity == placeholder));
+    assert!(runtime.route_ime(&mut world, CanvasImeEvent::Commit("你好"), 3).value_changed);
+    let state = runtime.input_state(&world, field).unwrap();
+    assert!(!state.composing && state.caret.is_some());
+    assert!(state.preedit_underlines.is_empty());
+    assert_eq!(state.committed_text.as_deref(), Some("你好"));
+    assert_eq!(state.caret_index, Some(2));
+    assert!(state.scroll_y.abs() < 0.01);
+}
