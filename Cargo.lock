@@ -2282,6 +2282,8 @@ name = "me-project"
 version = "2.0.0-alpha.0"
 dependencies = [
  "blake3",
+ "crc32fast",
+ "flate2",
  "getrandom",
  "libc",
  "me-base",

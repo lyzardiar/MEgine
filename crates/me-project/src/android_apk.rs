@@ -38,8 +38,9 @@ fn audit(file: &mut (impl Read + Seek), libraries: &[AndroidNativeLibInfo], asse
     let mut required = NEEDED_FILES.to_vec();
     required.extend(["META-INF/MANIFEST.MF", "META-INF/CERT.SF"]);
     let mut certificate = false;
+    let mut expected = vec![None; usize::from(count)];
     file.seek(SeekFrom::Start(start))?;
-    for _ in 0..count {
+    for index in 0..count {
         let mut header = [0; 46];
         file.read_exact(&mut header)?;
         if &header[..4] != b"PK\x01\x02" { return Err(invalid("invalid ZIP directory record")); }
@@ -87,14 +88,8 @@ fn audit(file: &mut (impl Read + Seek), libraries: &[AndroidNativeLibInfo], asse
         }
         if let Some(digest) = digest {
             if is_native && data % PAGE_SIZE != 0 { return Err(invalid(format!("{name} ZIP data offset {data:#x} is not 16 KB aligned"))); }
-            if method == 0 {
-                file.seek(SeekFrom::Start(data))?;
-                let mut hash = blake3::Hasher::new();
-                hash.update_reader((&mut *file).take(packed))?;
-                if packed != bytes || hash.finalize().to_hex().as_str() != digest {
-                    return Err(invalid(format!("{name} differs from the verified staged file")));
-                }
-            }
+            if !matches!(method, 0 | 8) { return Err(invalid(format!("unsupported compression method {method} for {name}"))); }
+            expected[usize::from(index)] = Some((bytes, digest.to_owned()));
         }
         file.seek(SeekFrom::Start(next))?;
     }
@@ -102,6 +97,34 @@ fn audit(file: &mut (impl Read + Seek), libraries: &[AndroidNativeLibInfo], asse
     if !certificate { return Err(invalid("missing v1 signing certificate")); }
     if let Some(missing) = required.first().copied().or_else(|| native.keys().next().copied()).or_else(|| payload.keys().next().copied()) {
         return Err(invalid(format!("missing APK entry {missing}")));
+    }
+    verify_payloads(file, expected)
+}
+
+// The ZIP reader streams output, validates each entry's CRC, and supports STORED
+// and DEFLATE. `take(expected + 1)` bounds work on a forged size field or ZIP bomb.
+fn verify_payloads(file: &mut (impl Read + Seek), expected: Vec<Option<(u64, String)>>) -> io::Result<()> {
+    let mut archive = zip::ZipArchive::new(&mut *file).map_err(|error| invalid(format!("invalid APK ZIP: {error}")))?;
+    if archive.len() != expected.len() { return Err(invalid("ZIP entry count changed during content verification")); }
+    for (index, expected) in expected.into_iter().enumerate() {
+        let Some((expected_bytes, expected_hash)) = expected else { continue; };
+        let mut entry = archive.by_index(index).map_err(|error| invalid(format!("invalid APK entry {index}: {error}")))?;
+        if entry.size() != expected_bytes { return Err(invalid(format!("payload size mismatch for {}", entry.name()))); }
+        let name = entry.name().to_owned();
+        let mut hash = blake3::Hasher::new();
+        let mut bytes = 0u64;
+        let mut limited = (&mut entry).take(expected_bytes.saturating_add(1));
+        let mut buffer = [0; 64 * 1024];
+        loop {
+            let count = limited.read(&mut buffer)?;
+            if count == 0 { break; }
+            bytes += count as u64;
+            if bytes > expected_bytes { return Err(invalid(format!("decompressed payload exceeds inventory size for {name}"))); }
+            hash.update(&buffer[..count]);
+        }
+        if bytes != expected_bytes || hash.finalize().to_hex().as_str() != expected_hash {
+            return Err(invalid(format!("{name} differs from the verified staged file")));
+        }
     }
     Ok(())
 }
@@ -211,7 +234,48 @@ fn invalid(message: impl Into<String>) -> io::Error { io::Error::new(io::ErrorKi
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::Cursor;
+    use std::io::{Cursor, Write};
+
+    #[test]
+    fn compressed_payload_is_streamed_and_checked_against_hash_and_crc() {
+        let mut entries = ["AndroidManifest.xml", "classes.dex", "resources.arsc", "META-INF/CERT.SF", "META-INF/CERT.RSA", "META-INF/MANIFEST.MF"]
+            .map(|name| (name, 0, 0, b"x".as_slice())).to_vec();
+        let expected = b"staged json bytes";
+        let path = "assets/mengine/ProjectSettings/config.json";
+        let start = entries.len();
+        entries.push((path, 8, 0, expected));
+        let assets = [AndroidAssetEntry {
+            vfs_path: "ProjectSettings/config.json".into(),
+            bytes: expected.len() as u64,
+            blake3: blake3::hash(expected).to_hex().to_string(),
+        }];
+        let good = archive(&entries);
+        audit_signed(&mut Cursor::new(good.clone()), &[], &assets).unwrap();
+
+        let mut changed = entries.clone();
+        changed[start] = (path, 8, 0, b"staged json byteX");
+        assert_eq!(changed[start].3.len(), expected.len());
+        assert!(audit_signed(&mut Cursor::new(archive(&changed)), &[], &assets).unwrap_err().to_string().contains("differs from the verified staged file"));
+
+        let marker = b"assets/mengine/ProjectSettings/config.json";
+        let mut bad_crc = good.clone();
+        let central = bad_crc.windows(marker.len()).rposition(|window| window == marker).unwrap() - 46;
+        bad_crc[central + 16] ^= 0x80;
+        assert!(audit_signed(&mut Cursor::new(bad_crc), &[], &assets).is_err());
+
+        // A forged central-directory size must not permit decoding beyond the
+        // staged size even when the compressed stream expands further.
+        let oversized = b"staged json bytes plus excess";
+        let mut bomb_entries = entries.clone();
+        bomb_entries[start] = (path, 8, 0, oversized);
+        let mut bomb = archive(&bomb_entries);
+        let bomb_local = bomb.windows(marker.len()).position(|window| window == marker).unwrap() - 30;
+        let bomb_central = bomb.windows(marker.len()).rposition(|window| window == marker).unwrap() - 46;
+        let claimed = (expected.len() as u32).to_le_bytes();
+        bomb[bomb_local + 22..bomb_local + 26].copy_from_slice(&claimed);
+        bomb[bomb_central + 24..bomb_central + 28].copy_from_slice(&claimed);
+        assert!(audit_signed(&mut Cursor::new(bomb), &[], &assets).is_err());
+    }
 
     #[test]
     fn apk_audit_rejects_compression_missing_files_native_misalignment_and_changed_bytes() {
@@ -258,13 +322,22 @@ mod tests {
         let mut archive = Vec::new();
         let mut directory = Vec::new();
         for &(name, method, extra, data) in entries {
-            let length = (data.len() as u32).to_le_bytes();
+            let packed = if method == 8 {
+                use flate2::write::DeflateEncoder;
+                let mut encoder = DeflateEncoder::new(Vec::new(), flate2::Compression::default());
+                encoder.write_all(data).unwrap();
+                encoder.finish().unwrap()
+            } else { data.to_vec() };
+            let packed_len = (packed.len() as u32).to_le_bytes();
+            let plain_len = (data.len() as u32).to_le_bytes();
+            let crc = crc32fast::hash(data).to_le_bytes();
             let name_len = (name.len() as u16).to_le_bytes();
             let mut record = [0; 46];
             record[..4].copy_from_slice(b"PK\x01\x02");
+            record[16..20].copy_from_slice(&crc);
             record[10..12].copy_from_slice(&method.to_le_bytes());
-            record[20..24].copy_from_slice(&length);
-            record[24..28].copy_from_slice(&length);
+            record[20..24].copy_from_slice(&packed_len);
+            record[24..28].copy_from_slice(&plain_len);
             record[28..30].copy_from_slice(&name_len);
             record[42..46].copy_from_slice(&(archive.len() as u32).to_le_bytes());
             directory.extend(record);
@@ -272,14 +345,15 @@ mod tests {
             let mut header = [0; 30];
             header[..4].copy_from_slice(b"PK\x03\x04");
             header[8..10].copy_from_slice(&method.to_le_bytes());
-            header[18..22].copy_from_slice(&length);
-            header[22..26].copy_from_slice(&length);
+            header[14..18].copy_from_slice(&crc);
+            header[18..22].copy_from_slice(&packed_len);
+            header[22..26].copy_from_slice(&plain_len);
             header[26..28].copy_from_slice(&name_len);
             header[28..30].copy_from_slice(&extra.to_le_bytes());
             archive.extend(header);
             archive.extend(name.as_bytes());
             archive.resize(archive.len() + usize::from(extra), 0);
-            archive.extend(data);
+            archive.extend(packed);
         }
         let mut end = [0; 22];
         end[..4].copy_from_slice(b"PK\x05\x06");
