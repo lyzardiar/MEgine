@@ -257,7 +257,7 @@ pub(super) fn attach_buttons(tree: &mut UiTree, state: &EditorState, bar: UiNode
     for (action, glyph, label) in [
         (Action::Back, ic::ARROW_LEFT, "Back (Alt+Left)"),
         (Action::Forward, ic::ARROW_RIGHT, "Forward (Alt+Right)"),
-        (Action::Up, ic::ARROW_UP, "Parent folder (Alt+Up)"),
+        (Action::Up, ic::CHEVRON_UP, "Parent folder (Alt+Up)"),
     ] {
         let enabled = match action {
             Action::Back | Action::Forward => stack(state, action)
