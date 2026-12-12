@@ -336,29 +336,22 @@ fn handle_undo_history_command(name: &str, state: &mut EditorState, app: &mut Ap
     match direction {
         "undo" if undo.iter().any(|(id, _)| *id == target) => {
             while undo.last().is_some_and(|(id, _)| *id != target) {
-                if state.is_playing || state.script_debug.paused.is_some() || history_rows(app).is_none_or(|(u, r)| u != undo || r != redo) { return true; }
-                let Some((moved, _)) = undo.pop() else { return true; };
+                if state.is_playing || state.script_debug.paused.is_some() { return true; }
+                let Some(moved) = undo.pop() else { return true; };
                 if state.undo(app).is_none() { return true; }
-                let Some((next_undo, next_redo)) = history_rows(app) else { return true; };
-                let mut expected_redo = redo.clone();
-                expected_redo.push((moved.0, moved.1.clone()));
-                if next_undo != undo || next_redo != expected_redo { return true; }
-                undo = next_undo;
-                redo = next_redo;
+                redo.push(moved);
+                if history_rows(app).is_none_or(|(u, r)| u != undo || r != redo) { return true; }
             }
         }
         "redo" if redo.iter().any(|(id, _)| *id == target) => {
             while !redo.is_empty() {
-                if state.is_playing || state.script_debug.paused.is_some() || history_rows(app).is_none_or(|(u, r)| u != undo || r != redo) { return true; }
-                let Some((moved, _)) = redo.pop() else { return true; };
+                if state.is_playing || state.script_debug.paused.is_some() { return true; }
+                let Some(moved) = redo.pop() else { return true; };
                 if state.redo(app).is_none() { return true; }
-                let Some((next_undo, next_redo)) = history_rows(app) else { return true; };
-                let mut expected_undo = undo.clone();
-                expected_undo.push((moved.0, moved.1.clone()));
-                if next_undo != expected_undo || next_redo != redo { return true; }
-                undo = next_undo;
-                redo = next_redo;
-                if moved.0 == target { break; }
+                let reached = moved.0 == target;
+                undo.push(moved);
+                if history_rows(app).is_none_or(|(u, r)| u != undo || r != redo) { return true; }
+                if reached { break; }
             }
         }
         _ => return true,
