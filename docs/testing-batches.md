@@ -4,6 +4,8 @@
 
 ## 2026-12-12　原生编辑器交互审查
 
+- `E46`、`E47`、`E48` 对应 `d7b4fb0e1e..5572309f2c`（含首尾）。Windows Debug 先因滑块旧测试少传缩放值退出 101。修正后编辑器 30/30、UI 桥接 15/15。检查截图发现网格盖住文字，调整后再测编辑器 25/25，构建及前后像素核对退出 0。证据在本地 `tmp/docs-artifacts/editor-wave2/batch11-*`、`input-final.png` 和各 Inspector 截图。桌面级跨窗口取色未实现。
+
 - `E43`、`E44`、`E45` 对应 `001d8f92ed..78103b34a6`（含首尾）。Windows Debug 编辑器 30/31、渲染 8/8、场景 10/10，退出 101，离屏链接用例缺少独立字体工程。使用固定中英文字体工程复测 1/1，两个分辨率共 20 个检查点及缺字库反例通过，退出 0。证据见本地 `tmp/docs-artifacts/editor-wave2/batch10-{integrated,lk}.log`。其他后端待测。
 
 - `E40`、`E41`、`E42` 对应 `671c14b431..91f37a849f`（含首尾）。Windows Debug 首轮编辑器通过 47/50、场景通过 3/3，退出 101。修正工程挂载夹具、曲线焦点和蒙皮按钮顺序后复测 15/15，退出 0。证据在本地 `tmp/docs-artifacts/editor-wave2/batch9-{integrated,focus}.log`。多进程同时写入和非标准渲染器待测。
