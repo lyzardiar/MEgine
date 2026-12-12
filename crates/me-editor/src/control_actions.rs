@@ -193,7 +193,13 @@ pub fn handle_unity_command(
     if crate::script_debug_ui::command(state, name) { return true; }
     if crate::inspector_panel::prefab::prefab_ops::click(name, state, app) { return true; }
     if crate::inspector_panel::tile_inspector_actions::command(name, state, app) || crate::rule_tile_actions::command(name, state, app) || crate::lighting_2d_actions::command(name, state, app) { return true; }
-    if !state.is_playing && name.starts_with("Load") && audio::importer::guard(state, audio::importer::Deferred::Command(name.into())) { return true; }
+    // The File sample commands own both drafts through scene_leave. A
+    // layout restore keeps its independent importer prompt.
+    if !state.is_playing && name == "LoadCustomLayoutBtn"
+        && audio::importer::guard(state, audio::importer::Deferred::Command(name.into()))
+    {
+        return true;
+    }
     if crate::audio_mixer_input::leave_command(name, state, app) { return true; }
     if crate::audio_mixer_input::command(name, state, app) { return true; }
     if audio::importer::command(name, state, app, renderer.as_deref_mut()) || audio::actions::command(name, state, app) { return true; }

@@ -460,8 +460,27 @@ fn scene_leave_keeps_audio_draft_on_cancel_save_failure_and_bad_target() {
     state.audio.draft = Some(draft);
     state.selected_asset = Some(audio.clone());
 
-    for choice in ["SceneLeaveCancel", "SceneLeaveSave", "SceneLeaveDiscard"] {
-        click_asset(&mut state, broken.clone(), false, true, &mut app, None);
+    apply("LoadCustomLayoutBtn", &mut state, &mut app);
+    assert!(matches!(&state.audio.deferred,
+        Some(importer::Deferred::Command(id)) if id == "LoadCustomLayoutBtn"));
+    assert_eq!(state.active_modal, ActiveModal::None);
+    apply("AudioImportDirtyStayBtn", &mut state, &mut app);
+    assert!(state.audio.deferred.is_none());
+
+    for (sample, choice) in [
+        (None, "SceneLeaveCancel"),
+        (None, "SceneLeaveSave"),
+        (None, "SceneLeaveDiscard"),
+        (Some("LoadCanvas2DMvpBtn"), "SceneLeaveCancel"),
+        (Some("LoadPhysics2DMvpBtn"), "SceneLeaveDiscard"),
+    ] {
+        if let Some(command) = sample {
+            apply(command, &mut state, &mut app);
+        } else {
+            click_asset(&mut state, broken.clone(), false, true, &mut app, None);
+        }
+        assert_eq!(state.active_modal, ActiveModal::SceneLeave);
+        assert!(state.audio.deferred.is_none());
         assert_eq!(crate::scene_leave::title(&state), "Unsaved Audio Import Settings");
         apply("SceneLeaveDiscard", &mut state, &mut app);
         assert_eq!(crate::scene_leave::title(&state), "Unsaved Scene Changes");
