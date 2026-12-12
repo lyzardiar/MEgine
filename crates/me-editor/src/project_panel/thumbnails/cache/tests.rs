@@ -190,3 +190,43 @@ fn sample_source_before_scaling_tiny_adjacent_sprites() {
     assert_eq!(versions, keys.each_ref().map(|key| cache.visible(key).unwrap().version));
     assert_eq!(cache.entries.len(), keys.len());
 }
+
+
+#[test]
+fn document_cache_rechecks_missing_and_replaced_dependencies_without_scene_changes() {
+    let dir = stage();
+    let scene = dir.path().join("assets/Mounted.prefab.ron");
+    let source = dir.path().join("assets/Sprite.png");
+    fs::write(&scene, r#"
+        (schema_version:42,name:"Mounted",entities:[(
+            stable_id:1,parent_id:None,translation:(0.0,0.0,0.0),
+            rotation:(0.0,0.0,0.0,1.0),scale:(1.0,1.0,1.0),
+            sprite:Some((sprite_path:"assets/Sprite.png",)),
+        )])
+    "#).unwrap();
+
+    let mut cache = Cache::default();
+    cache.set_project_root(dir.path());
+    let key = image_key(&scene);
+    cache.begin(1, 64);
+    cache.request_many(std::iter::once(&key), true);
+    let old = cache.visible(&key).unwrap().version;
+    assert!(cache.visible(&key).unwrap().pixels.is_none());
+
+    let check_again = |cache: &mut Cache| {
+        cache.entries.get_mut(&key).unwrap().checked -= RECHECK;
+        cache.begin(1, 64);
+        cache.request_many(std::iter::once(&key), true);
+        cache.visible(&key).unwrap().version
+    };
+    let color = Rgba([4, 187, 51, 255]);
+    RgbaImage::from_pixel(10, 20, color).save(&source).unwrap();
+    let present = check_again(&mut cache);
+    assert!(present > old);
+    assert!(cache.visible(&key).unwrap().pixels.as_ref().unwrap().pixels().any(|pixel| *pixel == color));
+    assert_eq!(check_again(&mut cache), present, "unchanged dependencies do not redraw");
+
+    fs::remove_file(source).unwrap();
+    assert!(check_again(&mut cache) > present);
+    assert!(cache.visible(&key).unwrap().pixels.is_none());
+}

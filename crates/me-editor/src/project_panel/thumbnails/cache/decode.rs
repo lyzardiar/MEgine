@@ -2,7 +2,7 @@
 //! The main thumbnail cache only contains downscaled pixels, never the source image.
 use super::{Job, Stamp};
 use image::{DynamicImage, GenericImageView, RgbaImage};
-use std::{path::{Path, PathBuf}, time::{Duration, Instant}};
+use std::{path::{Path, PathBuf}, sync::Arc, time::{Duration, Instant}};
 
 const MAX_SHEET_BYTES: usize = 32 * 1024 * 1024;
 pub(super) const IDLE: Duration = Duration::from_secs(2);
@@ -51,6 +51,12 @@ fn thumbnail(image: &DynamicImage, crop: Option<[u32; 4]>, edge: u32) -> Option<
 
 pub(super) fn fill(job: &mut Job, stamp: Stamp, recent: &mut Option<Sheet>) {
     if stamp.is_none() || job.parts.iter().all(|p| p.previous == Some(stamp)) { return; }
+    if let Some(root) = job.project_root.as_ref() {
+        let (pixels, deps) = super::super::super::document_previews::decode(root, &job.path, job.edge, || job.ticket.strong_count() == 0);
+        job.dependencies = Some(Arc::new(deps));
+        if let Some(part) = job.parts.iter_mut().find(|part| part.crop.is_none()) { part.pixels = pixels; }
+        return;
+    }
     if !super::super::supports_image(&job.path) {
         if let Some(item) = job.parts.iter_mut().find(|part| part.crop.is_none()) {
             item.pixels = super::super::super::asset_previews::decode(&job.path, job.edge);

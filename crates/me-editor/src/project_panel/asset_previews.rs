@@ -14,7 +14,7 @@ const TYPES: &[Preview] = &[
 ];
 
 pub(super) fn supports(path: &Path) -> bool {
-    TYPES.iter().any(|kind| (kind.supports)(path))
+    super::document_previews::supports(path) || TYPES.iter().any(|kind| (kind.supports)(path))
 }
 
 pub(super) fn decode(path: &Path, max_edge: u32) -> Option<image::RgbaImage> {

@@ -1,5 +1,6 @@
 //! Decode one visible batch per source file. Failed decodes are cached until the file changes.
 use super::Source;
+use super::super::document_previews::{self, Dependencies};
 use image::RgbaImage;
 use std::{
     collections::HashMap,
@@ -28,6 +29,8 @@ struct Job {
     parts: Vec<Part>,
     edge: u32,
     revision: u64,
+    project_root: Option<Arc<PathBuf>>,
+    dependencies: Option<Arc<Dependencies>>,
     // Scrolling or refreshing cancels queued work, including jobs for a reused path.
     ticket: Weak<()>,
 }
@@ -42,6 +45,9 @@ impl Job {
         let stamp = std::fs::metadata(&self.path).ok()
             .filter(|meta| meta.is_file())
             .map(|meta| (meta.len(), meta.modified().unwrap_or(SystemTime::UNIX_EPOCH)));
+        if let Some(root) = &self.project_root && let Some(deps) = &self.dependencies && deps.changed(root) {
+            for part in &mut self.parts { part.previous = None; }
+        }
         let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| decode::fill(&mut self, stamp, recent)));
         Reply { job: self, stamp }
     }
@@ -108,17 +114,19 @@ pub(super) struct Entry {
     last_seen: u64,
     checked: Instant,
     stamp: Stamp,
+    dependencies: Option<Arc<Dependencies>>,
 }
 
 impl Entry {
     fn bytes(&self) -> usize {
-        self.pixels.as_ref().map_or(0, |p| p.as_raw().capacity())
+        self.pixels.as_ref().map_or(0, |p| p.as_raw().capacity()) + self.dependencies.as_ref().map_or(0, |deps| deps.bytes())
     }
 }
 
 #[derive(Default)]
 pub(super) struct Cache {
     entries: HashMap<Source, Entry>,
+    project_root: Option<Arc<PathBuf>>,
     worker: Option<Worker>,
     pending: HashMap<PathBuf, (u64, Arc<()>)>,
     revision: u64,
@@ -145,12 +153,22 @@ impl Cache {
     #[cfg(test)]
     pub(super) fn decoded_versions(&self) -> u64 { self.version }
 
+    pub(super) fn set_project_root(&mut self, root: &Path) {
+        if self.project_root.as_deref().is_some_and(|previous| previous == root) { return; }
+        self.project_root = Some(Arc::new(root.to_owned()));
+        self.clear();
+    }
+
+    fn clear(&mut self) {
+        self.entries.clear();
+        self.pending.clear();
+        self.bytes = 0;
+    }
+
     pub fn begin(&mut self, revision: u64, edge: u32) {
         self.frame += 1;
         if self.revision != revision || self.edge != edge {
-            self.entries.clear();
-            self.pending.clear();
-            self.bytes = 0;
+            self.clear();
             self.revision = revision;
             self.edge = edge;
         }
@@ -172,9 +190,9 @@ impl Cache {
         for key in sources {
             let previous = self.entries.get_mut(key).map(|entry| {
                 entry.last_seen = self.frame;
-                (entry.stamp, entry.checked)
+                (entry.stamp, entry.checked, entry.dependencies.clone())
             });
-            if previous.is_some_and(|(_, checked)| checked.elapsed() < RECHECK) {
+            if previous.as_ref().is_some_and(|(_, checked, _)| checked.elapsed() < RECHECK) {
                 #[cfg(test)]
                 { self.stats.hits += 1; }
                 continue;
@@ -190,11 +208,14 @@ impl Cache {
                 if !capture && self.pending.len() + jobs.len() >= IN_FLIGHT { continue; }
                 let idx = jobs.len();
                 grouped.insert(path, idx);
+                let document = document_previews::supports(path);
                 jobs.push(Job { path: key.path.clone(), parts: Vec::new(), edge: self.edge,
-                    revision: self.revision, ticket: Weak::new() });
+                    revision: self.revision, ticket: Weak::new(),
+                    project_root: self.project_root.clone().filter(|_| document),
+                    dependencies: previous.as_ref().and_then(|(_, _, deps)| deps.clone()) });
                 idx
             };
-            jobs[idx].parts.push(Part { crop: key.crop, previous: previous.map(|(stamp, _)| stamp), pixels: None });
+            jobs[idx].parts.push(Part { crop: key.crop, previous: previous.map(|(stamp, _, _)| stamp), pixels: None });
         }
         for mut job in jobs {
             let ticket = Arc::new(());
@@ -227,7 +248,8 @@ impl Cache {
             }
             self.version += 1;
             let pixels = part.pixels.filter(|p| p.width().min(p.height()) > 0 && p.width().max(p.height()) <= self.edge);
-            let entry = Entry { pixels, stamp, checked: Instant::now(), version: self.version, last_seen: if capture { self.frame } else { 0 } };
+            let entry = Entry { pixels, stamp, checked: Instant::now(), version: self.version,
+                last_seen: if capture { self.frame } else { 0 }, dependencies: job.dependencies.clone() };
             self.bytes += entry.bytes();
             if let Some(old) = self.entries.insert(key, entry) { self.bytes -= old.bytes(); }
         }

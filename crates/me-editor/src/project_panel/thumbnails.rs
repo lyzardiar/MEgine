@@ -88,6 +88,10 @@ pub(crate) struct Renderer {
 }
 
 impl Renderer {
+    pub(crate) fn set_project_root(&mut self, root: &Path) {
+        self.cache.set_project_root(root);
+    }
+
     pub(crate) fn collect(&mut self, tree: &UiTree, paint: &PaintOutput) {
         self.paths.clear();
         self.occluders.clear();

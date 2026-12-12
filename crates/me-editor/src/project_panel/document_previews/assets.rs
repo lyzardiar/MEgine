@@ -1,0 +1,142 @@
+use image::{ImageFormat, ImageReader, RgbaImage};
+use me_asset::{AssetMeta, SpriteImportSettings, SpriteRegion};
+use me_base::AssetGuid;
+use std::{collections::HashMap, fs, io::{Cursor, Read}, path::{Path, PathBuf}, rc::Rc, time::SystemTime};
+
+const MAX_IMAGE_BYTES: u64 = 4 * 1024 * 1024;
+const MAX_META_BYTES: u64 = 96 * 1024;
+const MAX_PIXELS: usize = 6 * 1024 * 1024;
+const MAX_IMAGES: usize = 24;
+
+#[derive(Default)]
+pub(in crate::project_panel) struct Dependencies {
+    files: Vec<(PathBuf, Option<FileState>)>,
+}
+
+#[derive(PartialEq, Eq)]
+struct FileState {
+    actual: PathBuf,
+    size: u64,
+    modified: SystemTime,
+}
+
+impl Dependencies {
+    pub(in crate::project_panel) fn bytes(&self) -> usize {
+        self.files.capacity() * std::mem::size_of::<(PathBuf, Option<FileState>)>()
+            + self.files.iter().map(|(path, state)| path.capacity() + state.as_ref().map_or(0, |state| state.actual.capacity())).sum::<usize>()
+    }
+
+    pub(in crate::project_panel) fn changed(&self, project: &Path) -> bool {
+        let Ok(root) = project.canonicalize() else { return true };
+        let mount = me_project::asset_mount(&root);
+        self.files.iter().any(|(relative, previous)| observe(&root, &mount, relative).as_ref() != previous.as_ref())
+    }
+
+    fn watch(&mut self, root: &Path, mount: &Path, relative: PathBuf) -> Option<PathBuf> {
+        let state = observe(root, mount, &relative);
+        let path = state.as_ref().map(|state| state.actual.clone());
+        self.files.push((relative, state));
+        path
+    }
+}
+
+fn observe(root: &Path, mount: &Path, relative: &Path) -> Option<FileState> {
+    let actual = me_project::contained_file(root, relative, "Preview source missing").ok()?;
+    if !actual.starts_with(mount) { return None; }
+    let meta = fs::metadata(&actual).ok()?;
+    Some(FileState { actual, size: meta.len(), modified: meta.modified().ok()? })
+}
+
+pub(super) fn read_file(path: &Path, limit: u64) -> Option<Vec<u8>> {
+    if !fs::symlink_metadata(path).ok()?.is_file() { return None; }
+    let mut file = fs::File::open(path).ok()?;
+    let meta = file.metadata().ok()?;
+    if !meta.is_file() || meta.len() > limit { return None; }
+    let mut contents = Vec::with_capacity(meta.len() as usize);
+    (&mut file).take(limit + 1).read_to_end(&mut contents).ok()?;
+    (contents.len() as u64 <= limit).then_some(contents)
+}
+
+pub(super) struct Texture {
+    pub pixels: Rc<RgbaImage>,
+    pub region: SpriteRegion,
+}
+
+struct ImageSource {
+    guid: Option<AssetGuid>,
+    settings: SpriteImportSettings,
+    pixels: Rc<RgbaImage>,
+}
+
+pub(super) struct Assets<'a> {
+    project: PathBuf,
+    mount: PathBuf,
+    deps: &'a mut Dependencies,
+    images: HashMap<PathBuf, ImageSource>,
+    pixels_left: usize,
+}
+
+impl<'a> Assets<'a> {
+    pub(super) fn new(project: &Path, deps: &'a mut Dependencies) -> Option<Self> {
+        let project = project.canonicalize().ok()?;
+        let mount = me_project::asset_mount(&project);
+        if !mount.is_dir() { return None; }
+        Some(Self { project, mount, deps, images: HashMap::new(), pixels_left: MAX_PIXELS })
+    }
+
+    pub(super) fn document(&mut self, path: &Path) -> Option<PathBuf> {
+        let actual = path.canonicalize().ok()?;
+        let relative = actual.strip_prefix(&self.project).ok()?.to_owned();
+        self.deps.watch(&self.project, &self.mount, relative)
+    }
+
+    pub(super) fn texture(&mut self, path: &str, guid: Option<AssetGuid>, slice: u32) -> Option<Option<Texture>> {
+        let guid = guid.filter(|guid| !guid.is_zero());
+        if path.is_empty() { return (guid.is_none() && slice == 0).then_some(None); }
+        if path.len() > 1024 { return None; }
+        let relative = me_project::relative_path(Path::new(path)).ok()?;
+        if !self.images.contains_key(&relative) {
+            if self.images.len() == MAX_IMAGES { return None; }
+            let child = self.load(relative.clone())?;
+            self.images.insert(relative.clone(), child);
+        }
+        let entry = self.images.get(&relative)?;
+        if guid.is_some() && guid != entry.guid { return None; }
+        if slice != 0 && (entry.settings.mode != me_asset::SpriteMode::Multiple
+            || entry.settings.slices.iter().filter(|item| item.id == slice).take(2).count() != 1)
+        { return None; }
+        let region = entry.settings.region([entry.pixels.width(), entry.pixels.height()], slice).ok()?;
+        Some(Some(Texture { pixels: Rc::clone(&entry.pixels), region }))
+    }
+
+    fn load(&mut self, relative: PathBuf) -> Option<ImageSource> {
+        let format = ImageFormat::from_path(&relative).ok()?;
+        if !matches!(format, ImageFormat::Png | ImageFormat::Jpeg | ImageFormat::WebP | ImageFormat::Tga | ImageFormat::Bmp) { return None; }
+        let sidecar = AssetMeta::sidecar_path(&relative);
+        let source = self.deps.watch(&self.project, &self.mount, relative)?;
+        // Watch missing sidecars too. A newly imported slice must invalidate a cached failure.
+        let meta = self.deps.watch(&self.project, &self.mount, sidecar);
+        let (guid, settings) = if let Some(path) = meta {
+            let bytes = read_file(&path, MAX_META_BYTES)?;
+            let text = std::str::from_utf8(&bytes).ok()?.trim_start_matches('\u{feff}');
+            let meta: AssetMeta = ron::Options::default().with_recursion_limit(16).from_str(text).ok()?;
+            let settings = meta.sprite_settings().unwrap_or_default();
+            (Some(meta.guid), settings)
+        } else {
+            (None, SpriteImportSettings::default())
+        };
+        let bytes = read_file(&source, MAX_IMAGE_BYTES)?;
+        let reader = || ImageReader::with_format(Cursor::new(bytes.as_slice()), format);
+        let (w, h) = reader().into_dimensions().ok()?;
+        if w == 0 || h == 0 || w.max(h) > 2048 { return None; }
+        self.pixels_left = self.pixels_left.checked_sub((w * h) as usize)?;
+        let mut reader = reader();
+        let mut caps = image::Limits::default();
+        caps.max_image_width = Some(2048);
+        caps.max_image_height = Some(2048);
+        caps.max_alloc = Some(32 * 1024 * 1024);
+        reader.limits(caps);
+        let pixels = Rc::new(reader.decode().ok()?.into_rgba8());
+        Some(ImageSource { guid, settings, pixels })
+    }
+}

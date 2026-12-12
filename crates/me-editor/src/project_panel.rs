@@ -14,6 +14,7 @@ use me_ui::icons::lucide as ic;
 use me_ui::{Align, FlexDir, FontKind, TextAlign, UiNodeId, UiStyle, UiTree, WidgetKind};
 
 mod asset_previews;
+mod document_previews;
 mod audio_previews;
 pub(crate) mod favorites;
 pub(crate) mod folders;

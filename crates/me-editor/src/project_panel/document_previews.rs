@@ -1,0 +1,305 @@
+//! Static authoring thumbnails. Read a bounded subset of Scene and Prefab RON;
+//! construct no ECS world and run no project code.
+mod assets;
+mod render;
+#[cfg(test)]
+mod tests;
+
+pub(in crate::project_panel) use assets::Dependencies;
+use assets::Assets;
+use glam::{Mat4, Quat, Vec2, Vec3};
+use me_base::SpriteDrawMode;
+use me_render::{Camera3D, CameraProjection, SpriteRenderer};
+use me_scene::{CanvasRenderMode, CanvasScaleMode, RectTransform, SerializedUiCanvas, UiImage};
+use me_ui::rect_layout::{CanvasRect, CanvasScaleSpec, CanvasViewport};
+use render::{Draw, Picture};
+use serde::{Deserialize, de::IgnoredAny};
+use std::{collections::HashMap, path::Path};
+
+const MAX_DOCUMENT_BYTES: u64 = 512 * 1024;
+const MAX_NODES: usize = 384;
+const MAX_DEPTH: usize = 24;
+const MAX_EDGE: u32 = 192;
+
+pub(super) fn supports(path: &Path) -> bool {
+    path.file_name().and_then(|name| name.to_str()).is_some_and(|name| {
+        let name = name.to_ascii_lowercase();
+        name.ends_with(".mscene.ron") || name.ends_with(".prefab.ron")
+    })
+}
+
+pub(super) fn decode(project: &Path, path: &Path, edge: u32, cancelled: impl Fn() -> bool) -> (Option<image::RgbaImage>, Dependencies) {
+    let mut deps = Dependencies::default();
+    let result = (|| {
+        if edge == 0 || !supports(path) || cancelled() { return None; }
+        let prefab = Path::new(path.file_stem()?).extension()?.eq_ignore_ascii_case("prefab");
+        let mut assets = Assets::new(project, &mut deps)?;
+        let file = assets.document(path)?;
+        let text = assets::read_file(&file, MAX_DOCUMENT_BYTES)?;
+        let text = std::str::from_utf8(&text).ok()?.trim_start_matches('\u{feff}');
+        let source: Document = ron::Options::default().with_recursion_limit(24).from_str(text).ok()?;
+        let picture = source.picture(prefab, &mut assets, &cancelled)?;
+        render::rasterize(picture, edge.min(MAX_EDGE), &cancelled)
+    })();
+    (result, deps)
+}
+
+#[derive(Deserialize)]
+struct Document {
+    schema_version: u32,
+    entities: Vec<Node>,
+}
+
+#[derive(Deserialize)]
+struct Node {
+    stable_id: u64,
+    #[serde(default = "active")]
+    active: bool,
+    #[serde(default)]
+    parent_id: Option<u64>,
+    #[serde(default)]
+    sibling_index: u32,
+    translation: [f32; 3],
+    rotation: [f32; 4],
+    scale: [f32; 3],
+    #[serde(default)]
+    sprite: Option<SpriteRenderer>,
+    #[serde(default)]
+    camera: Option<Camera3D>,
+    #[serde(default)]
+    camera_target_texture: Option<IgnoredAny>,
+    #[serde(default)]
+    camera_stack_2d: Option<IgnoredAny>,
+    #[serde(default)]
+    virtual_camera_rig_2d: Option<IgnoredAny>,
+    #[serde(default)]
+    rect_transform: Option<RectTransform>,
+    #[serde(default)]
+    ui_canvas: Option<SerializedUiCanvas>,
+    #[serde(default)]
+    ui_image: Option<UiImage>,
+    #[serde(default)]
+    mesh: Option<me_scene::format::SerializedMeshRenderer>,
+    #[serde(default)]
+    ui_raw_image: Option<IgnoredAny>,
+    #[serde(default)]
+    ui_text: Option<IgnoredAny>,
+    #[serde(default)]
+    ui_mask: Option<IgnoredAny>,
+    #[serde(default)]
+    ui_rect_mask_2d: Option<IgnoredAny>,
+    #[serde(default)]
+    ui_scroll_rect: Option<IgnoredAny>,
+    #[serde(default)]
+    layout_group: Option<IgnoredAny>,
+    #[serde(default)]
+    content_size_fitter: Option<IgnoredAny>,
+    #[serde(default)]
+    aspect_ratio_fitter: Option<IgnoredAny>,
+    #[serde(default)]
+    ui_canvas_group: Option<IgnoredAny>,
+    #[serde(default)]
+    sprite_skin_2d: Option<IgnoredAny>,
+    #[serde(default)]
+    sprite_mask_2d: Option<IgnoredAny>,
+    #[serde(default)]
+    sorting_group: Option<IgnoredAny>,
+    #[serde(default)]
+    tilemap: Option<IgnoredAny>,
+    #[serde(default)]
+    sprite_shape_2d: Option<IgnoredAny>,
+    #[serde(default)]
+    prefab_link: Option<IgnoredAny>,
+}
+
+fn active() -> bool { true }
+
+#[derive(Clone, Copy)]
+struct Placement {
+    parent: Option<usize>,
+    world_from_local: Mat4,
+    active: bool,
+}
+
+#[derive(Clone, Copy)]
+struct Canvas {
+    rect: CanvasRect,
+    from_local: Mat4,
+    order: i32,
+    screen: bool,
+    loose: bool,
+}
+
+impl Node {
+    fn unsupported(&self) -> bool {
+        self.mesh.as_ref().is_some_and(|mesh| mesh.enabled)
+            || self.sprite_skin_2d.is_some() || self.sprite_mask_2d.is_some() || self.sorting_group.is_some()
+            || self.tilemap.is_some() || self.sprite_shape_2d.is_some() || self.prefab_link.is_some()
+            || self.camera_stack_2d.is_some() || self.virtual_camera_rig_2d.is_some()
+            || self.ui_raw_image.is_some() || self.ui_text.is_some() || self.ui_mask.is_some()
+            || self.ui_rect_mask_2d.is_some() || self.ui_scroll_rect.is_some()
+            || self.layout_group.is_some() || self.content_size_fitter.is_some()
+            || self.aspect_ratio_fitter.is_some() || self.ui_canvas_group.is_some()
+    }
+
+    fn transform(&self) -> Option<Mat4> {
+        let scale = Vec3::from_array(self.scale);
+        let position = Vec3::from_array(self.translation);
+        let rotation = Quat::from_array(self.rotation);
+        if !position.is_finite() || !scale.is_finite() || !rotation.is_finite() || rotation.length_squared() < 1e-8 { return None; }
+        Some(Mat4::from_scale_rotation_translation(scale, rotation.normalize(), position))
+    }
+}
+
+impl Document {
+    fn placements(&self) -> Option<(Vec<Placement>, Vec<usize>)> {
+        let count = self.entities.len();
+        if !(1..=me_scene::SCENE_SCHEMA_VERSION).contains(&self.schema_version) || count == 0 || count > MAX_NODES { return None; }
+        let ids: HashMap<_, _> = self.entities.iter().enumerate().map(|(index, node)| (node.stable_id, index)).collect();
+        if ids.len() != count { return None; }
+        let mut children = vec![Vec::new(); count + 1];
+        for (index, node) in self.entities.iter().enumerate() {
+            let parent = node.parent_id.map_or(Some(count), |id| ids.get(&id).copied())?;
+            children[parent].push(index);
+        }
+        for entries in &mut children { entries.sort_unstable_by_key(|&i| (self.entities[i].sibling_index, i)); }
+        let mut stack: Vec<_> = children[count].iter().rev().map(|&index| (index, None, 0usize)).collect();
+        let mut order = Vec::with_capacity(count);
+        let mut placed = vec![Placement { parent: None, world_from_local: Mat4::IDENTITY, active: false }; count];
+        while let Some((index, parent, depth)) = stack.pop() {
+            if depth > MAX_DEPTH { return None; }
+            let node = &self.entities[index];
+            let (matrix, enabled) = parent.map_or((Mat4::IDENTITY, true), |i: usize| (placed[i].world_from_local, placed[i].active));
+            let matrix = matrix * node.transform()?;
+            if !matrix.is_finite() { return None; }
+            placed[index] = Placement { parent, world_from_local: matrix, active: enabled && node.active };
+            order.push(index);
+            stack.extend(children[index].iter().rev().map(|&i| (i, Some(index), depth + 1)));
+        }
+        (order.len() == count).then_some((placed, order))
+    }
+
+    fn picture(&self, prefab: bool, assets: &mut Assets<'_>, cancelled: &impl Fn() -> bool) -> Option<Picture> {
+        let (placed, order) = self.placements()?;
+        let viewport = order.iter().filter(|&&i| placed[i].active).find_map(|&i| {
+            let canvas = self.entities[i].ui_canvas?;
+            (canvas.render_mode == CanvasRenderMode::ScreenSpaceOverlay).then_some(canvas.reference_resolution)
+        }).unwrap_or([1280.0, 720.0]);
+        if viewport.into_iter().any(|side| !side.is_finite() || !(16.0..=8192.0).contains(&side)) { return None; }
+        let viewport = viewport.map(|side| side.round() as u32);
+        let camera = if prefab { None } else {
+            order.iter().filter(|&&i| placed[i].active && self.entities[i].camera_target_texture.is_none()).find_map(|&i| {
+                self.entities[i].camera.filter(|camera| camera.active).map(|camera| (camera, placed[i].world_from_local))
+            })
+        };
+        let mut result = Picture::new(viewport, camera)?;
+        let mut canvases: Vec<Option<Canvas>> = vec![None; self.entities.len()];
+        let mut bare_image = false;
+        let mut regular_sprite = false;
+        for (order, index) in order.into_iter().enumerate() {
+            if !placed[index].active { continue; }
+            if cancelled() { return None; }
+            let node = &self.entities[index];
+            let pose = placed[index].world_from_local;
+            if node.unsupported() { return None; }
+            if let Some(sprite) = node.sprite.as_ref().filter(|sprite| sprite.enabled && sprite.color[3] > 0.0) {
+                let draw = sprite_draw(assets, sprite, pose, order)?;
+                result.draws.push(draw);
+                regular_sprite = true;
+            }
+            let incoming = placed[index].parent.and_then(|parent| canvases[parent]);
+            let (canvas, allow_image) = if let Some(canvas) = node.ui_canvas {
+                (Some(Canvas::root(canvas, node.rect_transform, pose, viewport)?), true)
+            } else if let Some(canvas) = incoming {
+                let rect = node.rect_transform.or_else(|| node.ui_image.as_ref().map(|_| RectTransform::default()));
+                (Some(if let Some(rect) = rect { canvas.child(rect)? } else { canvas }), rect.is_some())
+            } else if prefab && let Some(rect) = node.rect_transform {
+                // A loose UI Prefab has no screen owner until instantiation. Fit its own root.
+                let local = CanvasRect { min: [0.0; 2], max: rect.size_delta };
+                (Some(Canvas { rect: local, from_local: pose, order: 0, screen: false, loose: true }), true)
+            } else {
+                (None, false)
+            };
+            if let Some(image) = node.ui_image.as_ref().filter(|image| image.color[3] > 0.0) {
+                if !allow_image { return None; }
+                let canvas = canvas?;
+                bare_image |= canvas.loose;
+                result.draws.push(image_draw(assets, image, canvas, order)?);
+            }
+            canvases[index] = canvas;
+        }
+        if bare_image && regular_sprite { return None; }
+        Some(result)
+    }
+}
+
+impl Canvas {
+    fn root(canvas: SerializedUiCanvas, rect: Option<RectTransform>, pose: Mat4, viewport: [u32; 2]) -> Option<Self> {
+        let [width, height] = viewport;
+        let screen = canvas.render_mode == CanvasRenderMode::ScreenSpaceOverlay;
+        let (rect, from_local) = match canvas.render_mode {
+            CanvasRenderMode::ScreenSpaceOverlay => {
+                let spec = match canvas.scale_mode {
+                    CanvasScaleMode::ConstantPixelSize => CanvasScaleSpec::ConstantPixelSize { scale_factor: canvas.scale_factor },
+                    CanvasScaleMode::ScaleWithScreenSize => CanvasScaleSpec::ScaleWithScreenSize {
+                        reference_resolution: canvas.reference_resolution, match_width_or_height: canvas.match_width_or_height
+                    },
+                };
+                let layout = spec.solve(CanvasViewport::from_target(width, height, 1.0));
+                let [sx, sy] = layout.target_scale();
+                (layout.root(), Mat4::from_scale(Vec3::new(sx, sy, 1.0)))
+            }
+            CanvasRenderMode::WorldSpace => {
+                let rect = rect.unwrap_or_default();
+                let min = -Vec2::from_array(rect.pivot) * Vec2::from_array(rect.size_delta);
+                let max = min + Vec2::from_array(rect.size_delta);
+                let unit = canvas.world_pixels_per_unit.recip();
+                if !unit.is_finite() || unit <= 0.0 { return None; }
+                (CanvasRect { min: min.to_array(), max: max.to_array() }, pose * Mat4::from_scale(Vec3::new(unit, unit, 1.0)))
+            }
+            CanvasRenderMode::ScreenSpaceCamera => return None,
+        };
+        if !from_local.is_finite() || !rect.size().is_finite() || rect.size().min_element() <= 0.0 { return None; }
+        Some(Canvas { rect, from_local, order: canvas.sorting_order, screen, loose: false })
+    }
+
+    fn child(self, rect: RectTransform) -> Option<Self> {
+        let placed = me_ui_bridge::rect_spec(&rect).solve(self.rect);
+        let size = placed.size();
+        let pivot = Vec2::from_array(rect.pivot) * size;
+        let origin = Vec2::from_array(placed.min) + pivot;
+        let from_local = self.from_local * Mat4::from_translation(origin.extend(0.0)) * Mat4::from_rotation_z(rect.rotation_degrees.to_radians());
+        if !size.is_finite() || !from_local.is_finite() { return None; }
+        Some(Canvas { rect: CanvasRect { min: (-pivot).to_array(), max: (size - pivot).to_array() }, from_local, ..self })
+    }
+}
+
+fn sprite_draw(assets: &mut Assets<'_>, sprite: &SpriteRenderer, pose: Mat4, order: usize) -> Option<Draw> {
+    if sprite.draw_mode != SpriteDrawMode::Simple || sprite.mask_interaction != me_render::SpriteMaskInteraction::None { return None; }
+    let texture = assets.texture(&sprite.sprite_path, sprite.sprite_guid, sprite.sprite_slice_id)?;
+    let (size, pivot) = texture.as_ref().map_or((Vec2::ONE, Vec2::splat(0.5)), |texture| {
+        let [_, _, w, h] = texture.region.rect_px;
+        (Vec2::new(w as f32, h as f32) / texture.region.pixels_per_unit, Vec2::from_array(texture.region.pivot))
+    });
+    let min = -size * pivot;
+    let rect = CanvasRect { min: min.to_array(), max: (min + size).to_array() };
+    let depth = (pose.w_axis.z * 10_000.0).round() as i32;
+    Draw::new(rect, pose, texture, sprite.color, [sprite.flip_x, sprite.flip_y],
+        (0, me_render::sorting_layer_rank(&sprite.sorting_layer), sprite.order_in_layer, depth, order))
+}
+
+fn image_draw(assets: &mut Assets<'_>, image: &UiImage, canvas: Canvas, order: usize) -> Option<Draw> {
+    if image.draw_mode != SpriteDrawMode::Simple || image.corner_radius > 0.0 || image.clip_children
+        || image.linear_gradient.is_some() || image.has_render_texture() { return None; }
+    let texture = assets.texture(&image.sprite_path, image.sprite_guid, image.sprite_slice_id)?;
+    let mut rect = canvas.rect;
+    if image.preserve_aspect && let Some(texture) = &texture {
+        let [_, _, w, h] = texture.region.rect_px;
+        let natural = Vec2::new(w as f32, h as f32);
+        let half_margin = (rect.size() - natural * (rect.size() / natural).min_element()) * 0.5;
+        rect.min = (Vec2::from_array(rect.min) + half_margin).to_array();
+        rect.max = (Vec2::from_array(rect.max) - half_margin).to_array();
+    }
+    let band = if canvas.screen { 2 } else { 1 };
+    Draw::new(rect, canvas.from_local, texture, image.color, [false; 2], (band, canvas.order, 0, 0, order))
+}
