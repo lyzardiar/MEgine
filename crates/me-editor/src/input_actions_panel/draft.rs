@@ -1,11 +1,12 @@
 use std::path::{Path, PathBuf};
-use me_platform::action_model::{ActionBindings, BindingError, ConflictPolicy, INPUT_ACTIONS_PATH, InputActionAsset, InputBinding};
+use me_platform::action_model::{ActionBindings, ActionStorageError, BindingError, ConflictPolicy, INPUT_ACTIONS_PATH, InputActionAsset, InputBinding};
 use super::{Control, Slot};
 
 pub(super) struct Draft {
     pub(super) asset: InputActionAsset,
     saved: InputActionAsset,
     path: Option<PathBuf>,
+    revision: Option<Vec<u8>>,
     undo: Vec<InputActionAsset>,
     redo: Vec<InputActionAsset>,
     pub(super) legacy: bool,
@@ -16,28 +17,33 @@ pub(super) struct Draft {
 impl Default for Draft {
     fn default() -> Self {
         let asset = InputActionAsset::builtin_default();
-        Self { saved: asset.clone(), asset, path: None, undo: Vec::new(), redo: Vec::new(), legacy: true, load_error: None, name_error: None }
+        Self { saved: asset.clone(), asset, path: None, revision: None, undo: Vec::new(), redo: Vec::new(), legacy: true, load_error: None, name_error: None }
     }
 }
 
 impl Draft {
     pub(super) fn open(root: &Path) -> Self {
-        let mut draft = Self::default();
         let path = root.join(INPUT_ACTIONS_PATH);
-        match path.try_exists().map_err(|err| err.to_string()) {
-            Ok(true) => match InputActionAsset::load(&path) {
-                Ok(asset) => {
-                    draft.saved = asset.clone();
-                    draft.asset = asset;
-                    draft.legacy = false;
-                }
-                Err(err) => draft.load_error = Some(err.to_string()),
-            },
-            Ok(false) => {}
-            Err(err) => draft.load_error = Some(err),
+        match Self::load(path.clone()) {
+            Ok(draft) => draft,
+            Err(error) => Self { path: Some(path), load_error: Some(error.to_string()), ..Self::default() },
         }
-        draft.path = Some(path);
-        draft
+    }
+
+    fn load(path: PathBuf) -> Result<Self, ActionStorageError> {
+        let (asset, revision) = InputActionAsset::load_with_revision(&path)?;
+        Ok(Self {
+            saved: asset.clone(), asset, legacy: revision.is_none(), path: Some(path), revision,
+            undo: Vec::new(), redo: Vec::new(), load_error: None, name_error: None,
+        })
+    }
+
+    pub(super) fn has_project(&self) -> bool { self.path.is_some() }
+
+    pub(super) fn reload(&mut self) -> Result<(), String> {
+        let path = self.path.clone().ok_or("No project selected")?;
+        *self = Self::load(path).map_err(|err| err.to_string())?;
+        Ok(())
     }
 
     pub(super) fn editable(&self) -> bool { !self.legacy && self.load_error.is_none() }
@@ -49,8 +55,11 @@ impl Draft {
         if let Some(error) = &self.name_error { return Err(error.clone()); }
         if let Some(error) = &self.load_error { return Err(error.clone()); }
         let path = self.path.as_ref().ok_or("No project selected")?;
-        if self.legacy && path.try_exists().map_err(|err| err.to_string())? { return Err("InputActions.ron already exists. Reopen the project asset.".into()); }
-        self.asset.save(path).map_err(|err| err.to_string())?;
+        let revision = self.asset.save_if_revision(path, self.revision.as_deref()).map_err(|error| match error {
+            ActionStorageError::AssetChanged { .. } => "InputActions.ron changed on disk. Save blocked. Use Reload from Disk.".into(),
+            error => format!("Cannot save InputActions.ron. {error}"),
+        })?;
+        self.revision = Some(revision);
         self.legacy = false;
         self.saved = self.asset.clone();
         Ok(())

@@ -210,7 +210,9 @@ impl View<'_> {
         } else if self.state.runtime.is_some() && self.state.corrupt_overrides {
             Some(("InputOverridesWarning", "⚠ Ignored unreadable local keybinds — Using project defaults".into(), pk::WARN))
         } else if self.state.runtime.is_none() {
-            if let Some(err) = &self.state.draft.load_error { Some(("InputActionsAssetError", err.clone(), pk::ERR)) }
+            if let Some(err) = self.state.disk_error.as_ref().or(self.state.draft.load_error.as_ref()) {
+                Some(("InputActionsAssetError", err.clone(), pk::ERR))
+            }
             else if self.state.draft.legacy {
                 Some(("InputLegacyBanner", "Using Built-in Default Actions (Read-Only in Memory · 0 Disk Files)\n12 built-in actions (Gameplay & UI) are active automatically. Create an asset to customize project bindings.".into(), pk::WARN))
             } else { None }
@@ -223,10 +225,14 @@ impl View<'_> {
             self.message(id, &message, Box2::new(0.0, 0.0, content.w, height), color, lines);
             self.parent = self.root;
             y += height + GAP;
-            if id == "InputLegacyBanner" {
+        }
+        if self.state.runtime.is_none() && !self.state.sandbox && self.state.draft.has_project() {
+            if self.state.draft.legacy && self.state.draft.load_error.is_none() {
                 self.button("Btn_CreateInputActions", "+ Create InputActions.ron", content.row(y), Some(Control::Create), pk::PINK);
                 y += ROW + GAP;
             }
+            self.button("Btn_InputReload", "Reload from Disk", content.row(y).inset(0.0, content.w.min(120.0)), Some(Control::Reload), pk::TEXT);
+            y += ROW + GAP;
         }
         y
     }

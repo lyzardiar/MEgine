@@ -384,4 +384,92 @@ mod tests {
 
     #[test]
     fn iab_12_keyboard_activation_edges() { run("iab_12", |path| iab_12(path, false)); }
+
+    #[test]
+    fn input_actions_external_changes_require_explicit_reload() {
+        run("input_actions_external_changes", |project| {
+            let mut editor = Editor::new(project)?;
+            let mut external = InputActionAsset::builtin_default();
+            external.save(&editor.path).map_err(|err| err.to_string())?;
+            let read = |path: &Path| fs::read(path).map_err(|err| err.to_string());
+            let original = read(&editor.path)?;
+            editor.command("OpenProjectSettingsBtn")?;
+            editor.command("SettingsCat_Input")?;
+            let tree = editor.tree();
+            editor.click(&tree, "Btn_CreateInputActions")?;
+            let tree = editor.tree();
+            require(find_rect(&tree, "InputActionsAssetError").is_some() && read(&editor.path)? == original,
+                "Create must preserve a file that appeared after the preview opened")?;
+            editor.click(&tree, "Btn_InputReload")?;
+
+            let tree = editor.tree();
+            editor.click(&tree, "Btn_InputAddAction_0")?;
+            external.maps[0].name = "External".into();
+            external.save(&editor.path).map_err(|err| err.to_string())?;
+            let external_bytes = read(&editor.path)?;
+            editor.key(KeyCode::KeyS, ModifiersState::CONTROL);
+            let tree = editor.tree();
+            require(find_rect(&tree, "InputActionsAssetError").is_some(), "Save conflict message missing")?;
+            require(editor.state.input_actions.panel.borrow().is_dirty() && read(&editor.path)? == external_bytes,
+                "Ctrl+S overwrote the external asset or lost the local draft")?;
+
+            editor.command("CloseModalBtn")?;
+            let tree = editor.tree();
+            host(&tree, Surface::Settings)?;
+            editor.click(&tree, "Btn_CloseSave")?;
+            let tree = editor.tree();
+            require(find_rect(&tree, "InputDraftCloseConfirm").is_some() && read(&editor.path)? == external_bytes,
+                "Save & Close must leave the conflict and draft open")?;
+            editor.click(&tree, "Btn_CloseCancel")?;
+            let tree = editor.tree();
+            editor.click(&tree, "Btn_InputReload")?;
+            let tree = editor.tree();
+            editor.click(&tree, "Btn_CancelInputReload")?;
+            let tree = editor.tree();
+            require(field(&tree, "Inp_MapName_0")?.0 == "Gameplay" && editor.state.input_actions.panel.borrow().is_dirty(),
+                "Cancel Reload did not preserve the dirty draft")?;
+            editor.click(&tree, "Btn_InputReload")?;
+            let tree = editor.tree();
+            editor.click(&tree, "Btn_ConfirmInputReload")?;
+            let tree = editor.tree();
+            require(field(&tree, "Inp_MapName_0")?.0 == "External" && !editor.state.input_actions.panel.borrow().is_dirty(),
+                "Confirmed Reload did not adopt the external revision")?;
+
+            editor.command("CloseModalBtn")?;
+            editor.command("Win_InputActions")?;
+            let tree = editor.tree();
+            host(&tree, Surface::Dock)?;
+            require(field(&tree, "Inp_MapName_0")?.0 == "External", "Dock did not inherit the reloaded revision")?;
+            editor.click(&tree, "Btn_InputAddAction_0")?;
+            let corrupt = b"invalid RON";
+            fs::write(&editor.path, corrupt).map_err(|err| err.to_string())?;
+            let tree = editor.tree();
+            editor.click(&tree, "Btn_InputSave")?;
+            let tree = editor.tree();
+            editor.click(&tree, "Btn_InputReload")?;
+            let tree = editor.tree();
+            editor.click(&tree, "Btn_ConfirmInputReload")?;
+            let tree = editor.tree();
+            require(find_rect(&tree, "InputActionsAssetError").is_some() && read(&editor.path)? == corrupt
+                && editor.state.input_actions.panel.borrow().is_dirty(), "Corrupt file or dirty draft was lost")?;
+
+            fs::remove_file(&editor.path).map_err(|err| err.to_string())?;
+            editor.click(&tree, "Btn_InputSave")?;
+            require(!editor.path.exists() && editor.state.input_actions.panel.borrow().is_dirty(), "Save recreated a deleted asset")?;
+            let tree = editor.tree();
+            editor.click(&tree, "Btn_InputReload")?;
+            let tree = editor.tree();
+            editor.click(&tree, "Btn_ConfirmInputReload")?;
+            let tree = editor.tree();
+            require(find_rect(&tree, "InputLegacyBanner").is_some() && !editor.path.exists(), "Reload of deletion must open the default preview")?;
+            editor.click(&tree, "Btn_CreateInputActions")?;
+            let tree = editor.tree();
+            editor.click(&tree, "Btn_InputAddAction_0")?;
+            let tree = editor.tree();
+            editor.click(&tree, "Btn_InputSave")?;
+            require(editor.asset()?.maps[0].actions.len() == 11 && !editor.state.input_actions.panel.borrow().is_dirty(),
+                "Explicit creation after reload did not establish a baseline for saving")?;
+            Ok("Input Actions external-change protection PASS".into())
+        });
+    }
 }

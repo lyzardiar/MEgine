@@ -31,7 +31,7 @@ enum Control {
     MapMenu, Map(usize), AddMap, DeleteMap(usize), MapName(usize), ToggleMap(usize),
     AddAction(usize), DeleteAction(usize, usize), ActionName(usize, usize), Copy(usize, usize),
     Bind(Slot), Picker(Slot), Pick(InputTrigger), Modifier(usize), Search, CancelListen,
-    Conflict(Option<ConflictPolicy>), Create, Undo, Redo, Save, Revert,
+    Conflict(Option<ConflictPolicy>), Create, Undo, Redo, Save, Revert, Reload, ConfirmReload, CancelReload,
     ResetSlot(Slot), ResetAction(usize, usize), ResetMap(usize), ResetAll, ConfirmReset, CancelReset,
     CloseSave, CloseDiscard, CloseCancel,
 }
@@ -101,6 +101,7 @@ pub(crate) struct InputActionsPanelState {
     conflict: Option<Conflict>,
     close_confirm: bool,
     close_return_focus: Option<String>,
+    reload_confirm: bool,
     reset_confirm: bool,
     edit_text: Option<(String, String)>,
     select_text: bool,
@@ -108,6 +109,7 @@ pub(crate) struct InputActionsPanelState {
     activation: Option<InputTrigger>,
     swallowed: HashSet<InputTrigger>,
     feedback: Option<Feedback>,
+    disk_error: Option<String>,
     now: f64,
     commands: Vec<PanelCommand>,
 }
@@ -117,8 +119,8 @@ impl Default for InputActionsPanelState {
         Self {
             draft: draft::Draft::default(), runtime: None, phases: HashMap::new(), sandbox: false, corrupt_overrides: false,
             map: 0, map_menu: false, list_scroll: 0, reveal_row: None, focus: None, controls: Vec::new(), row_controls: None,
-            picker: None, listen: None, conflict: None, close_confirm: false, close_return_focus: None, reset_confirm: false, edit_text: None, select_text: false,
-            held: HashSet::new(), activation: None, swallowed: HashSet::new(), feedback: None, now: 0.0, commands: Vec::new(),
+            picker: None, listen: None, conflict: None, close_confirm: false, close_return_focus: None, reload_confirm: false, reset_confirm: false, edit_text: None, select_text: false,
+            held: HashSet::new(), activation: None, swallowed: HashSet::new(), feedback: None, disk_error: None, now: 0.0, commands: Vec::new(),
         }
     }
 }
@@ -136,6 +138,7 @@ impl InputActionsPanelState {
             self.map_menu = false;
             self.close_confirm = false;
             self.close_return_focus = None;
+            self.reload_confirm = false;
             self.reset_confirm = false;
             self.set_focus(None);
             self.feedback = None;
@@ -165,7 +168,7 @@ impl InputActionsPanelState {
         if self.listen.is_some() { Layer::Listening }
         else if self.conflict.is_some() { Layer::Conflict }
         else if self.picker.is_some() { Layer::Picker }
-        else if self.close_confirm || self.reset_confirm { Layer::Confirm }
+        else if self.close_confirm || self.reload_confirm || self.reset_confirm { Layer::Confirm }
         else if self.map_menu { Layer::Maps }
         else { Layer::Main }
     }

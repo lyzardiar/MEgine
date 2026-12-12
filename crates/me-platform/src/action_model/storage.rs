@@ -16,6 +16,8 @@ pub enum ActionStorageError {
     Io { path: PathBuf, source: io::Error },
     #[error("{path}: {message}")]
     InvalidAsset { path: PathBuf, message: String },
+    #[error("{path}: asset changed on disk")]
+    AssetChanged { path: PathBuf },
     #[error("could not encode RON: {0}")]
     Encode(#[from] ron::Error),
 }
@@ -23,20 +25,47 @@ pub enum ActionStorageError {
 impl InputActionAsset {
     /// Read an asset path. A missing file uses in-memory defaults without creating a directory.
     pub fn load(path: &Path) -> Result<Self, ActionStorageError> {
-        let Some(bytes) = read_optional(path)? else { return Ok(Self::builtin_default()); };
+        Self::load_with_revision(path).map(|(asset, _)| asset)
+    }
+
+    /// Read the model and its exact disk baseline from the same snapshot.
+    pub fn load_with_revision(path: &Path) -> Result<(Self, Option<Vec<u8>>), ActionStorageError> {
+        let Some(bytes) = read_optional(path).map_err(|source| io_error(path, source))? else {
+            return Ok((Self::builtin_default(), None));
+        };
         let invalid = |message| ActionStorageError::InvalidAsset { path: path.into(), message };
         let mut asset: Self = decode_ron(&bytes).map_err(invalid)?;
         if asset.validate().map_err(|err| invalid(err.to_string()))? { warn_once(path, "DuplicateActionBinding"); }
-        Ok(asset)
+        Ok((asset, Some(bytes)))
     }
 
     /// Authoring-only save. Runtime callers save an `ActionBindings` override file instead.
     pub fn save(&self, path: &Path) -> Result<(), ActionStorageError> {
+        self.write(path, || Ok(true)).map(|_| ())
+    }
+
+    /// Replace a project asset only if its bytes match the loaded baseline.
+    /// A missing baseline is valid for creation. Return the bytes written as the new baseline.
+    pub fn save_if_revision(&self, path: &Path, revision: Option<&[u8]>) -> Result<Vec<u8>, ActionStorageError> {
+        self.write(path, || Ok(read_optional(path)?.as_deref() == revision))
+    }
+
+    fn write(&self, path: &Path, unchanged: impl Fn() -> io::Result<bool>) -> Result<Vec<u8>, ActionStorageError> {
+        // Serialize the revision checks and replacement across authoring drafts in this process.
+        static PROJECT_ACTIONS_IO: Mutex<()> = Mutex::new(());
+        let _guard = PROJECT_ACTIONS_IO.lock();
+        let changed = || ActionStorageError::AssetChanged { path: path.into() };
+        if !unchanged().map_err(|source| io_error(path, source))? { return Err(changed()); }
         let mut asset = self.clone();
         if asset.validate().map_err(|err| ActionStorageError::InvalidAsset { path: path.into(), message: err.to_string() })? {
             warn_once(path, "DuplicateActionBinding");
         }
-        write_ron(path, &asset)
+        let encoded = encode_ron(&asset)?;
+        // Recheck after staging the bytes to narrow the window for competing external writes.
+        if !write_atomic(path, &encoded, unchanged).map_err(|source| io_error(path, source))? {
+            return Err(changed());
+        }
+        Ok(encoded)
     }
 }
 
@@ -50,7 +79,7 @@ impl ActionBindings {
 
     /// Replace the user layer. Missing or corrupt files fall back to the project baseline.
     pub fn load_overrides(&mut self, path: &Path) -> Result<(), ActionStorageError> {
-        let bytes = read_optional(path)?;
+        let bytes = read_optional(path).map_err(|source| io_error(path, source))?;
         self.explicit.clear();
         self.corrupt_overrides = false;
         if let Some(bytes) = bytes {
@@ -107,11 +136,15 @@ fn warn_once(path: &Path, code: &'static str) {
     }
 }
 
-fn read_optional(path: &Path) -> Result<Option<Vec<u8>>, ActionStorageError> {
+fn io_error(path: &Path, source: io::Error) -> ActionStorageError {
+    ActionStorageError::Io { path: path.into(), source }
+}
+
+fn read_optional(path: &Path) -> io::Result<Option<Vec<u8>>> {
     match fs::read(path) {
         Ok(bytes) => Ok(Some(bytes)),
         Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(None),
-        Err(source) => Err(ActionStorageError::Io { path: path.into(), source }),
+        Err(source) => Err(source),
     }
 }
 
@@ -121,18 +154,27 @@ fn decode_ron<T: serde::de::DeserializeOwned>(bytes: &[u8]) -> Result<T, String>
 }
 
 fn write_ron(path: &Path, value: &impl Serialize) -> Result<(), ActionStorageError> {
-    let encoded = ron::ser::to_string_pretty(value, ron::ser::PrettyConfig::default())?;
-    write_atomic(path, encoded.as_bytes()).map_err(|source| ActionStorageError::Io { path: path.into(), source })
+    let encoded = encode_ron(value)?;
+    write_atomic(path, &encoded, || Ok(true)).map_err(|source| io_error(path, source))?;
+    Ok(())
 }
 
-fn write_atomic(path: &Path, contents: &[u8]) -> io::Result<()> {
+fn encode_ron(value: &impl Serialize) -> Result<Vec<u8>, ron::Error> {
+    ron::ser::to_string_pretty(value, ron::ser::PrettyConfig::default()).map(String::into_bytes)
+}
+
+fn write_atomic(path: &Path, contents: &[u8], can_replace: impl FnOnce() -> io::Result<bool>) -> io::Result<bool> {
     let parent = path.parent().filter(|parent| !parent.as_os_str().is_empty()).unwrap_or(Path::new("."));
     fs::create_dir_all(parent)?;
     let (temporary, mut file) = open_temporary(parent, path)?;
     let written = file.write_all(contents).and_then(|()| file.sync_all());
     drop(file);
-    let result = written.and_then(|()| fs::rename(&temporary, path));
-    if result.is_err() { let _ = fs::remove_file(temporary); }
+    let result = written.and_then(|()| {
+        if !can_replace()? { return Ok(false); }
+        fs::rename(&temporary, path)?;
+        Ok(true)
+    });
+    if !matches!(result, Ok(true)) { let _ = fs::remove_file(temporary); }
     result
 }
 

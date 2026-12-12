@@ -20,6 +20,7 @@ impl InputActionsPanelState {
 
     pub(crate) fn request_close(&mut self) {
         if self.close_confirm { return; }
+        if self.reload_confirm { self.cancel_reload(); }
         self.cancel_listen(false);
         self.conflict = None;
         self.picker = None;
@@ -79,6 +80,7 @@ impl InputActionsPanelState {
         if let Some(conflict) = self.conflict.take() { self.restore_slot(conflict.slot); return; }
         if let Some(picker) = self.picker.take() { self.restore_slot(picker.slot); return; }
         if self.reset_confirm { self.activate(Control::CancelReset, None); return; }
+        if self.reload_confirm { self.cancel_reload(); return; }
         if self.close_confirm { self.activate(Control::CloseCancel, None); return; }
         if self.map_menu { self.map_menu = false; self.focus = Some("Btn_InputMapDropdown".into()); return; }
         self.request_close();
@@ -205,6 +207,16 @@ impl InputActionsPanelState {
             }
             Control::Save if self.runtime.is_some() => self.runtime_command(RuntimeCommand::Save),
             Control::Create if self.runtime.is_none() && !self.sandbox && self.draft.legacy => self.save(false),
+            Control::Reload if self.runtime.is_none() && !self.sandbox => {
+                if self.draft.dirty() {
+                    self.reload_confirm = true;
+                    self.set_focus(Some("Btn_CancelInputReload".into()));
+                } else {
+                    self.reload();
+                }
+            }
+            Control::ConfirmReload if self.reload_confirm => self.reload(),
+            Control::CancelReload => self.cancel_reload(),
             control if self.authoring() => self.author_control(control),
             _ => {}
         }
@@ -264,11 +276,45 @@ impl InputActionsPanelState {
     fn save(&mut self, close: bool) {
         match self.draft.save() {
             Ok(()) if close => {
+                self.disk_error = None;
                 self.close_confirm = false;
                 self.commands.push(PanelCommand::Close);
             }
-            Ok(()) => self.notify("Saved InputActions.ron", pk::OK, 2.5, None),
-            Err(error) => self.notify(error, pk::ERR, 2.5, None),
+            Ok(()) => {
+                self.disk_error = None;
+                self.notify("Saved InputActions.ron", pk::OK, 2.5, None);
+            }
+            Err(error) if self.draft.name_error.is_some() => self.notify(error, pk::ERR, 2.5, None),
+            Err(error) => {
+                self.feedback = None;
+                self.disk_error = Some(error);
+            }
+        }
+    }
+
+    fn cancel_reload(&mut self) {
+        self.reload_confirm = false;
+        self.set_focus(Some("Btn_InputReload".into()));
+    }
+
+    fn reload(&mut self) {
+        self.cancel_reload();
+        match self.draft.reload() {
+            Ok(()) => {
+                self.disk_error = None;
+                self.edit_text = None;
+                self.list_scroll = 0;
+                self.reveal_row = None;
+                self.clamp_map();
+                self.controls.clear();
+                let message = if self.draft.legacy { "InputActions.ron is missing. Showing built-in defaults." }
+                    else { "Reloaded InputActions.ron" };
+                self.notify(message, pk::OK, 2.5, None);
+            }
+            Err(error) => {
+                self.feedback = None;
+                self.disk_error = Some(format!("Reload failed. {error}"));
+            }
         }
     }
 

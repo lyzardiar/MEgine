@@ -2,8 +2,6 @@
 
 use me_platform::action_model::{ActionDef, ActionMapDef, ActionStorageError, INPUT_ACTIONS_PATH, InputActionAsset, SLOTS_PER_ACTION};
 use std::collections::BTreeMap;
-use std::fs;
-use std::io;
 use std::path::{Path, PathBuf};
 
 mod bindings;
@@ -11,9 +9,6 @@ pub use bindings::*;
 
 #[cfg(test)]
 mod tests;
-
-// Serialize file checks and writes from drafts in this editor process.
-static PROJECT_ACTIONS_IO: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum DraftAccess {
@@ -110,15 +105,10 @@ pub struct InputActionsDraft {
 
 impl InputActionsDraft {
     pub fn open(project_root: &Path) -> Self {
-        let _guard = PROJECT_ACTIONS_IO.lock();
         let project_file = project_root.join(INPUT_ACTIONS_PATH);
-        let loaded = read_project_file(&project_file).and_then(|revision| {
-            let model = if revision.is_some() { InputActionAsset::load(&project_file)? } else { InputActionAsset::builtin_default() };
-            Ok((revision, model))
-        });
-        let (access, load_error, revision, saved) = match loaded {
-            Ok((None, model)) => (DraftAccess::Preview, None, None, model),
-            Ok((revision, model)) => (DraftAccess::Editable, None, revision, model),
+        let (access, load_error, revision, saved) = match InputActionAsset::load_with_revision(&project_file) {
+            Ok((model, None)) => (DraftAccess::Preview, None, None, model),
+            Ok((model, revision)) => (DraftAccess::Editable, None, revision, model),
             Err(error) => (DraftAccess::Unreadable, Some(error), None, InputActionAsset::builtin_default()),
         };
         let current = DraftState { model: saved.clone(), names: BTreeMap::new() };
@@ -149,12 +139,12 @@ impl InputActionsDraft {
     }
 
     fn write(&mut self) -> Result<(), DraftError> {
-        let _guard = PROJECT_ACTIONS_IO.lock();
-        if read_project_file(&self.project_file).map_err(DraftError::Storage)? != self.revision {
-            return Err(DraftError::ProjectFileChanged);
-        }
-        self.current.model.save(&self.project_file).map_err(DraftError::Storage)?;
-        self.revision = read_project_file(&self.project_file).map_err(DraftError::Storage)?;
+        let revision = self.current.model.save_if_revision(&self.project_file, self.revision.as_deref())
+            .map_err(|error| match error {
+                ActionStorageError::AssetChanged { .. } => DraftError::ProjectFileChanged,
+                error => DraftError::Storage(error),
+            })?;
+        self.revision = Some(revision);
         self.saved.clone_from(&self.current.model);
         Ok(())
     }
@@ -189,14 +179,6 @@ impl InputActionsDraft {
         self.current.model.clone_from(&self.saved);
         self.current.names.clear();
         self.history = InputActionsHistory::default();
-    }
-}
-
-fn read_project_file(path: &Path) -> Result<Option<Vec<u8>>, ActionStorageError> {
-    match fs::read(path) {
-        Ok(bytes) => Ok(Some(bytes)),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
-        Err(source) => Err(ActionStorageError::Io { path: path.into(), source }),
     }
 }
 

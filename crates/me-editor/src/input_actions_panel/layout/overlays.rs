@@ -126,13 +126,18 @@ impl View<'_> {
     }
 
     fn confirmation(&mut self, area: Box2, h: f32) {
-        let close = self.state.close_confirm;
-        let (id, title) = if close { ("InputDraftCloseConfirm", "Save changes to InputActions.ron?") }
-            else { ("InputRestoreDefaultsConfirm", "Restore all controls to project defaults?") };
-        let options = if close {
-            vec![("Btn_CloseSave", "Save & Close", self.state.draft.name_error.is_none().then_some(Control::CloseSave), pk::PINK),
-                ("Btn_CloseDiscard", "Discard", Some(Control::CloseDiscard), pk::WARN), ("Btn_CloseCancel", "Cancel", Some(Control::CloseCancel), pk::TEXT)]
-        } else { vec![("Btn_ConfirmReset", "Confirm Reset", Some(Control::ConfirmReset), pk::PINK), ("Btn_CancelReset", "Cancel", Some(Control::CancelReset), pk::TEXT)] };
+        let (id, title, options) = if self.state.close_confirm {
+            ("InputDraftCloseConfirm", "Save changes to InputActions.ron?",
+                vec![("Btn_CloseSave", "Save & Close", self.state.draft.name_error.is_none().then_some(Control::CloseSave), pk::PINK),
+                    ("Btn_CloseDiscard", "Discard", Some(Control::CloseDiscard), pk::WARN), ("Btn_CloseCancel", "Cancel", Some(Control::CloseCancel), pk::TEXT)])
+        } else if self.state.reload_confirm {
+            ("InputDraftReloadConfirm", "Reload from disk and discard unsaved edits?",
+                vec![("Btn_ConfirmInputReload", "Reload & Discard", Some(Control::ConfirmReload), pk::WARN),
+                    ("Btn_CancelInputReload", "Cancel", Some(Control::CancelReload), pk::TEXT)])
+        } else {
+            ("InputRestoreDefaultsConfirm", "Restore all controls to project defaults?",
+                vec![("Btn_ConfirmReset", "Confirm Reset", Some(Control::ConfirmReset), pk::PINK), ("Btn_CancelReset", "Cancel", Some(Control::CancelReset), pk::TEXT)])
+        };
         let stacked = self.size == Size::Narrow;
         let width = area.w.min(400.0);
         let title_h = 6.0 + wrap(title, width - 12.0, 3).len() as f32 * 14.0;
