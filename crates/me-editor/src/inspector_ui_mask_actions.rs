@@ -23,8 +23,15 @@ const RELINK: &str = "Btn_UiMaskRelinkSlice";
 pub(crate) fn editable(state: &EditorState, entity: Entity) -> bool { !state.is_playing && !state.locked_entities.contains(&entity.to_bits()) }
 
 pub(crate) fn add_entry(world: &World, owner: Option<Entity>, enabled: bool) -> MenuEntry {
-    let added = owner.is_some_and(|entity| world.get::<UiMask>(entity).is_some());
-    item_ex(ADD, Some(SCAN), "Mask", if added { "Already added" } else { "" }, enabled && !added, false)
+    let reason = add_reason(world, owner);
+    item_ex(ADD, Some(SCAN), "Mask", reason, enabled && reason.is_empty(), false)
+}
+
+fn add_reason(world: &World, owner: Option<Entity>) -> &'static str {
+    let Some(entity) = owner else { return "Select a GameObject"; };
+    if world.get::<UiMask>(entity).is_some() { return "Already added"; }
+    if world.get::<me_scene::UiRawImage>(entity).is_some() { return "Mask requires Image and conflicts with Raw Image"; }
+    ""
 }
 
 fn same(a: UiMask, b: UiMask) -> bool {
@@ -254,7 +261,7 @@ pub(crate) fn command(name: &str, state: &mut EditorState, app: &mut App) -> boo
     let owner = if name == ADD && state.open_menu == OpenMenu::Component { state.selected } else { state.inspected_entity() };
     let Some(entity) = owner else { return true };
     if name == ADD {
-        if app.world.get::<UiMask>(entity).is_none() { commit(state, app, entity, Some(UiMask::default()), "Add Mask"); }
+        if add_reason(&app.world, Some(entity)).is_empty() { commit(state, app, entity, Some(UiMask::default()), "Add Mask"); }
         return true;
     }
     let Some(mut mask) = app.world.get::<UiMask>(entity).copied() else { return true };
@@ -319,6 +326,7 @@ pub(crate) fn command(name: &str, state: &mut EditorState, app: &mut App) -> boo
         "Chk_UiMaskShowGraphic" => { mask.show_mask_graphic = !mask.show_mask_graphic; commit(state, app, entity, Some(mask), "Show Mask Graphic"); }
         "Btn_UiMaskNormalizeCutoff" => { mask.alpha_cutoff = UiMask::default().alpha_cutoff; commit(state, app, entity, Some(mask), "Normalize Mask Cutoff"); }
         "Btn_UiMaskAddUiImage" | "Btn_UiMaskAddAndPickSprite" => {
+            if image.is_none() && app.world.get::<me_scene::UiRawImage>(entity).is_some() { return true; }
             if image.is_none() { edit_components(state, app, entity, "Add UI Image", [Edit::Image(Some(UiImage::default()))]); }
             if name == "Btn_UiMaskAddAndPickSprite" && app.world.get::<UiImage>(entity).is_some() { open(state, PICK, "Btn_UiMaskPickSprite", entity); }
         }

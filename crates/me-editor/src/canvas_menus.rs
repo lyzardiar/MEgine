@@ -97,7 +97,10 @@ pub(crate) fn component_entries(app: &App, entity: Option<Entity>, enabled: bool
         }),
         submenu("comp-ui", Some(ic::LAYOUT_GRID), "UI", {
             let mut entries = vec![
-                entry("Canvas", "Add2D_Canvas", ic::LAYOUT_GRID), graphic("Add2D_Image", "Image"), graphic("Add2D_RawImage", "Raw Image"),
+                entry("Canvas", "Add2D_Canvas", ic::LAYOUT_GRID), graphic("Add2D_Image", "Image"), {
+                    let reason = crate::inspector_raw_image::add_reason(state, app, entity);
+                    item_ex("Add2D_RawImage", Some(ic::IMAGE), "Raw Image", reason, enabled && reason.is_empty(), false)
+                },
                 crate::inspector_2d::inspector_ui_mask_actions::add_entry(&app.world, group_target, group_editable),
                 entry("Text", "Add2D_Text", ic::FILE_TEXT), item_ex("Add2D_Button", Some(ic::MOUSE_POINTER_2), "Button", button_reason, enabled && button_reason.is_empty(), false),
                 crate::inspector_canvas_group_actions::add_entry(&app.world, group_target, group_editable),

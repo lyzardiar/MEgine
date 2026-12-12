@@ -9,6 +9,9 @@ impl Form<'_> {
         if let Some(gate) = status.gate {
             use diag::Gate::*;
             let (id, title, message, buttons): (_, _, _, &[(&str, &str)]) = match gate {
+                MissingImage if app.world.get::<me_scene::UiRawImage>(entity).is_some() => (
+                    "UiMaskMissingImageCard", "Mask requires UI Image", "Remove Raw Image to add an Image, or convert this mask to RectMask2D.",
+                    &[("Btn_UiMaskConvertToRectMask", "Convert to RectMask2D")]),
                 MissingImage => ("UiMaskMissingImageCard", "Missing UI Image", "Fail-Closed · 0 draw and 0 hit. Add an Image to this entity.",
                     &[("Btn_UiMaskAddUiImage", "+ Add UI Image"), ("Btn_UiMaskAddAndPickSprite", "+ Add & Pick Sprite…")]),
                 Unbound => ("UiMaskUnboundSpriteCard", "No Sprite assigned", "Fail-Closed · An empty source never becomes a solid white mask.",

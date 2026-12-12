@@ -245,6 +245,9 @@ pub(crate) fn handle(name: &str, state: &mut EditorState, app: &mut App, e: Enti
                         if let Some(mut image) = app.world.get::<UiImage>(target).cloned() {
                             image.raycast_target = true;
                             edit_components(state, app, target, "Enable Raycast Target", [Edit::Image(Some(image))]);
+                        } else if let Some(mut raw) = app.world.get::<me_scene::UiRawImage>(target).cloned() {
+                            raw.raycast_target = true;
+                            edit_components(state, app, target, "Enable Raycast Target", [Edit::RawImage(Some(raw))]);
                         } else if let Some(mut text) = app.world.get::<UiText>(target).cloned() {
                             text.raycast_target = true;
                             edit_components(state, app, target, "Enable Raycast Target", [Edit::Text(Some(text))]);
@@ -274,7 +277,9 @@ pub(crate) fn blocked_group(world: &World, e: Entity) -> Option<Entity> {
 pub(crate) fn raycast(world: &World, owner: Entity) -> (bool, Option<Entity>) {
     let mut graphic = None;
     for entity in std::iter::once(owner).chain(world.archetypes().iter().flat_map(|a| a.entities()).map(|e| e.id()).filter(|&e| e != owner)) {
-        if let Some(raycast) = world.get::<UiImage>(entity).map(|v| v.raycast_target).into_iter().chain(world.get::<UiText>(entity).map(|v| v.raycast_target)).reduce(|a, b| a || b)
+        let image_raycast = world.get::<UiImage>(entity).map(|image| image.raycast_target)
+            .or_else(|| world.get::<me_scene::UiRawImage>(entity).map(|raw| raw.raycast_target));
+        if let Some(raycast) = image_raycast.into_iter().chain(world.get::<UiText>(entity).map(|text| text.raycast_target)).reduce(|a, b| a || b)
             && ancestors(world, entity).any(|e| e == owner)
             && ancestors(world, entity).all(|e| world.get::<me_scene::SceneActive>(e).is_none_or(|active| active.0)) {
             if raycast { return (true, Some(entity)); }

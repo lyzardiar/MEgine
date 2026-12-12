@@ -94,6 +94,72 @@ fn standard_control_creation_game_object_slider_roundtrip() {
 }
 
 #[test]
+fn raw_image_conflicts_protect_mask_repair_and_reverse_mounts() {
+    use crate::inspector_2d::inspector_ui_mask_actions as mask;
+    use me_scene::{UiButton, UiMask, UiRawImage};
+
+    let mut editor = Editor::new();
+    editor.command("CreateUiRawImageBtn");
+    let owner = editor.selected();
+    let raw = editor.app.world.get::<UiRawImage>(owner).unwrap().clone();
+    let tx = editor.undo_len();
+    assert!(matches!(mask::add_entry(&editor.app.world, Some(owner), true), MenuEntry::Item { enabled: false, shortcut, .. } if shortcut.contains("Raw Image")));
+    editor.command(mask::ADD);
+    assert!(editor.app.world.get::<UiMask>(owner).is_none());
+    editor.app.world.entity_mut(owner).insert(UiMask::default());
+    for id in ["Btn_UiMaskAddUiImage", "Btn_UiMaskAddAndPickSprite"] { editor.command(id); }
+    assert!(editor.app.world.get::<UiImage>(owner).is_none());
+    assert_eq!(editor.app.world.get::<UiRawImage>(owner), Some(&raw));
+    assert_eq!(editor.undo_len(), tx);
+    editor.command("Btn_UiMaskConvertToRectMask");
+    assert!(editor.app.world.get::<me_scene::RectMask2D>(owner).is_some());
+    assert!(editor.state.undo(&mut editor.app).is_some());
+    assert!(editor.app.world.get::<UiMask>(owner).is_some());
+    assert_eq!(editor.app.world.get::<UiRawImage>(owner), Some(&raw));
+
+    for button in [true, false] {
+        editor.state.spawn_gameobject("Image owner", None, &mut editor.app);
+        let owner = editor.selected();
+        if button { editor.app.world.entity_mut(owner).insert(UiButton::default()); }
+        else { editor.app.world.entity_mut(owner).insert(UiMask::default()); }
+        let reason = crate::inspector_raw_image::add_reason(&editor.state, &editor.app, Some(owner));
+        assert_eq!(reason, if button { "Button requires Image" } else { "Mask requires Image" });
+        let tx = editor.undo_len();
+        editor.command("Add2D_RawImage");
+        assert!(editor.app.world.get::<UiRawImage>(owner).is_none());
+        assert_eq!(editor.undo_len(), tx);
+        editor.command("Add2D_Image");
+        assert!(editor.app.world.get::<UiImage>(owner).is_some());
+        assert_eq!(editor.undo_len(), tx + 1);
+    }
+}
+
+#[test]
+fn drag_drop_diagnostic_repairs_raw_image_raycast_in_one_undo() {
+    use crate::inspector_drag_drop_actions as drag;
+    use me_scene::UiRawImage;
+
+    let mut editor = Editor::new();
+    editor.command("CreateUiRawImageBtn");
+    let owner = editor.selected();
+    editor.command("Add2D_DragSource");
+    let raw = UiRawImage { raycast_target: false, tint: [0.5; 4], ..Default::default() };
+    editor.app.world.entity_mut(owner).insert(raw.clone());
+    let tx = editor.undo_len();
+    assert_eq!(drag::raycast(&editor.app.world, owner), (false, Some(owner)));
+    editor.command(drag::FIX);
+    assert_eq!(drag::raycast(&editor.app.world, owner), (true, Some(owner)));
+    assert_eq!(editor.undo_len(), tx + 1);
+    assert!(editor.app.world.get::<UiImage>(owner).is_none());
+    let repaired = UiRawImage { raycast_target: true, ..raw.clone() };
+    assert_eq!(editor.app.world.get::<UiRawImage>(owner), Some(&repaired));
+    editor.command(drag::FIX);
+    assert_eq!(editor.undo_len(), tx + 1);
+    assert!(editor.state.undo(&mut editor.app).is_some());
+    assert_eq!(editor.app.world.get::<UiRawImage>(owner), Some(&raw));
+}
+
+#[test]
 fn standard_control_creation_hierarchy_toggle_and_dropdown_roundtrip() {
     let mut editor = Editor::new();
     editor.command("CreateUiCanvasBtn");

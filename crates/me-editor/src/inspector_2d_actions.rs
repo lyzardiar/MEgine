@@ -310,7 +310,7 @@ pub(crate) fn add_component(state: &mut EditorState, app: &mut App, entity: Enti
             if world.get::<CanvasScaler>(entity).is_none() { edits.push(Edit::Scaler(Some(CanvasScaler::default()))); }
             edits.push(Edit::Canvas(Some(UiCanvas::default())));
         }
-        "RawImage" if !state.is_playing && world.get::<UiImage>(entity).is_none() && world.get::<me_scene::UiRawImage>(entity).is_none() => edits.push(Edit::RawImage(Some(me_scene::UiRawImage::default()))),
+        "RawImage" if crate::inspector_raw_image::add_reason(state, app, Some(entity)).is_empty() => edits.push(Edit::RawImage(Some(me_scene::UiRawImage::default()))),
         "Image" if world.get::<me_scene::UiRawImage>(entity).is_none() && world.get::<UiImage>(entity).is_none() => edits.push(Edit::Image(Some(UiImage::default()))),
         "Text" if world.get::<UiText>(entity).is_none() => edits.push(Edit::Text(Some(UiText::default()))),
         "Button" if button_add_reason(state, app, Some(entity)).is_empty() => {

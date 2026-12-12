@@ -18,6 +18,17 @@ const APPLY_TINT: &str = "RawImageApplyTint";
 const CANCEL_TINT: &str = "RawImageCancelTint";
 const UV: [&str; 4] = ["RawUvX", "RawUvY", "RawUvW", "RawUvH"];
 
+pub(crate) fn add_reason(state: &EditorState, app: &App, entity: Option<Entity>) -> &'static str {
+    let Some(entity) = entity else { return "Select a GameObject"; };
+    let reason = crate::inspector_actions::components::blocked(state, app, entity);
+    if !reason.is_empty() { return reason; }
+    let world = &app.world;
+    if world.get::<UiRawImage>(entity).is_some() || world.get::<me_scene::UiImage>(entity).is_some() { return "A graphic component already exists"; }
+    if world.get::<me_scene::UiButton>(entity).is_some() { return "Button requires Image"; }
+    if world.get::<me_scene::UiMask>(entity).is_some() { return "Mask requires Image"; }
+    ""
+}
+
 pub(crate) struct Draft {
     entity: Entity,
     values: [String; 4],
