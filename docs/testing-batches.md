@@ -7,6 +7,8 @@
 - `E01`、`E03`、`E02` 对应 `01d04dc5a9..15af6c5628`（含首尾）。Hierarchy 组件检索、Console 可见记录复制、Project 分栏与异步预览共 36 份 Rust 文件通过 rustfmt 语法解析，`git diff --check` 退出 0。
 - Windows 在已有 Debug 上运行 `start-fast.bat --nographics --capture-editor tmp/docs-artifacts/editor-audit/quick-project.png --width 1440 --height 900 --layout default --project-dir canvas-2d-mvp/Textures --project-zoom 72 --hier-search t:MeshRenderer` 退出 0。旧版可复现四张 PNG 显示同一图标及组件检索漏项。首次构建报顶点缓冲布局类型错误，已修正对应源码。按用户要求中止后续编译，未核验最终二进制。新增用例、原生分栏拖动、剪贴板、GPU 首帧和大目录冷／热滚动性能均待测。证据见本地 `tmp/docs-artifacts/editor-audit/` 下的 `quick-project.png`、`build1.log`、`E01-03-static.log` 与 `drafts/perf/`。
 
+- `E04`、`E06`、`E05` 对应 `11c6ffa49f..d7481ec8bc`（含首尾）。44 个 Rust 文件通过语法解析，差异检查退出 0。已静查确认窗输入分派与保存失败路径。未编译或运行新增用例，场景切换和退出、音频导入草稿、成对移动及冲突回滚、引用结果定位待测。复核入口为 `scene_leave`、`asset_db::trash::tests` 和 `asset_db::scene_refs::tests`，本地记录见 `tmp/docs-artifacts/editor-audit/E04-06-static.log`。
+
 ## 2026-12-12　v2 专项集成
 
 `hub_32826711` 覆盖 `ba8912b..b794e72`，共 19 个源分支。按变更范围复用批内未受影响的结果。
