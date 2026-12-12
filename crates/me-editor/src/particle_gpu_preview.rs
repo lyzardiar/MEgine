@@ -95,7 +95,7 @@ impl Preview {
         let order = World2dOrder::new(world_sort_key(&emitter.config.sorting_layer, emitter.config.order_in_layer,
             emitter.world_z, entity, hierarchy.as_ref()), entity, World2dDrawKind::Particle);
         let fd = &state.tools.frame_dbg;
-        let compatible = |view: &ViewportSceneSlot, id, single| {
+        let compatible = |view: &ViewportSceneSlot, id, single: bool| {
             let (scene, w, h) = view.as_ref().ok_or("Viewport unavailable")?;
             if evidence || (fd.target.id() == id && matches!(fd.status, Status::Armed | Status::Frozen)) {
                 return Err("Frame capture uses CPU");
