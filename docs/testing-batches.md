@@ -4,6 +4,8 @@
 
 ## 2026-12-13　原生编辑器交互审查
 
+- `E188`、`E189`、`E190` 对应 `a58d714d55..fba8e07580`（含首尾）。Windows Debug 31 项通过（0），含原联合回归的资产、场景、渲染共 5 项失败。图集测试改读 catalog.ron，v11 二进制和旧 RON 对照恢复一致。RuleTile 保留精确的两块重建断言，GPU 半强度通道限定 sRGB 187 或 188、Alpha 127 或 128，Editor 和 Player 同设备逐字节一致。证据在本地 `tmp/docs-artifacts/editor-wave2/batch58-integrated.log` 及 `export/suite-retests.tsv`。余下 20 项编辑器失败继续跟进。
+
 - `E185`、`E186`、`E187` 对应 `ff68c06a7b..001e7f173b`（含首尾）。Windows Debug 首编遇到测试文件末尾多余文本（101），修正后 21 项通过（0）。覆盖切场景的草稿保留、Prefabs 动画重新添加与源端移除、剪贴板外部引用回绑。证据在本地 `tmp/docs-artifacts/editor-wave2/batch57-*.{log,txt}`。
 - `ecdaf932d2` 七个包联合回归首轮 2,078 项通过、25 项失败、34 项默认跳过（101）。失败分布为编辑器 20、渲染 3、资产与场景各 1。保留原始证据 `tmp/docs-artifacts/editor-wave2/final-editor-suite.{log,txt}`，后续按失败项及其关联路径复测。
 
