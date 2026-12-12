@@ -638,6 +638,8 @@ impl Verification {
     pub(crate) fn move_cursor(&mut self, position: [f32; 2]) {
         let tree = self.tree();
         self.controls.handle_cursor_moved(position[0], position[1], Some(&tree), &mut self.state, &mut self.app);
+        // The native window publishes the hovered widget from the presented tree after routing motion.
+        self.state.hovered = crate::controls_ctx::hover_name(&tree, position[0], position[1]);
     }
 
     pub(crate) fn pointer(&mut self, position: [f32; 2], action: ElementState) {
