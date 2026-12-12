@@ -160,9 +160,18 @@ impl Editor {
         self.drag(id, bar, ratio, ratio, false)
     }
 
+    fn profiler(&self) -> UiTree {
+        let mut tree = UiTree::new();
+        let (width, height) = (960.0, 720.0);
+        let root = crate::profiler_panel::build_profiler_body(&mut tree, &self.app, &self.state, width, height);
+        tree.set_root(root);
+        tree.compute_layout(width, height);
+        tree
+    }
+
     fn gain(&mut self, bus: Bus, gain: f32) -> Result {
         let id = format!("Slider_AudioBus_{}", bus.label());
-        let slider = rect(&self.inspector(360.0, 900.0), &id)?;
+        let slider = rect(&self.profiler(), &id)?;
         self.drag(&id, slider, gain * 0.5, gain * 0.5, false)
     }
 
@@ -179,7 +188,10 @@ impl Editor {
         let pulse = self.select("Pulse")?;
         self.command("PlayButton")?;
         self.command("AudioRuntimePlayBtn")?;
-        self.command("Fold_AudioMixer")?;
+        self.command("Win_Profiler")?;
+        rect(&self.profiler(), "ProfMod_Audio")?;
+        self.command("ProfMod_Audio")?;
+        rect(&self.profiler(), "AudioBusMute_Sfx")?;
         let combined = self.mixer_window(true)?;
         self.command("AudioBusMute_Sfx")?;
         let music_full = self.mixer_window(true)?;
@@ -194,7 +206,7 @@ impl Editor {
             "isolated": isolated, "master_half": master_half});
         for cycle in 1..=2 {
             self.command("GameMuteBtn")?;
-            require(has_text(&self.inspector(360.0, 900.0), "Muted by Game Bar"), "Mixer lacks GameMute label")?;
+            require(has_text(&self.profiler(), "Muted by Game Bar"), "Mixer lacks GameMute label")?;
             evidence[format!("mute{cycle}")] = self.mixer_window(true)?;
             self.command("GameMuteBtn")?;
             evidence[format!("restore{cycle}")] = self.mixer_window(true)?;
@@ -206,7 +218,11 @@ impl Editor {
         self.command("AudioBusMute_Sfx")?;
         evidence["sfx"] = self.mixer_window(false)?;
         self.command("AudioRuntimeStopBtn")?;
-        self.command("AudioBusPick_Ui")?;
+        rect(&self.inspector(360.0, 900.0), "AudioOutputGroupPickBtn")?;
+        self.command("AudioOutputGroupPickBtn")?;
+        let ui_group = format!("AudioGroupPick_{}", me_project::audio_mixer::MixerGroupId::UI.0);
+        rect(&self.inspector(360.0, 900.0), &ui_group)?;
+        self.command(&ui_group)?;
         require(self.source(pulse)?.bus == Bus::Ui, "runtime bus selection did not select Ui")?;
         self.command("AudioRuntimePlayBtn")?;
         evidence["ui"] = self.mixer_window(false)?;
