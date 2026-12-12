@@ -15,6 +15,7 @@ use std::cell::Ref;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
+pub(crate) mod creation;
 pub(crate) mod trash;
 pub(crate) mod file_actions;
 #[cfg(test)]
@@ -441,54 +442,27 @@ impl EditorState {
     }
 
     pub fn duplicate_selected_asset(&mut self) {
-        let Some(src) = self.selected_asset.clone() else { return };
-        if !src.is_file() || !src.starts_with(&self.assets_root) {
+        let Some(source) = self.selected_asset.clone() else { return };
+        if self.project_sprite_slice != 0 {
+            self.log("WARN", "Select the source texture to duplicate it, or edit slices in the Sprite Editor");
             return;
         }
-        let stem = src.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "Copy".into());
-        let ext = src.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
-        let parent = src.parent().unwrap_or(&self.current_dir);
-        let mut idx = 1usize;
-        loop {
-            let dst = parent.join(format!("{stem}_Copy{idx}{ext}"));
-            if !dst.exists() {
-                match std::fs::copy(&src, &dst) {
-                    Ok(_) => {
-                        self.refresh_assets();
-                        self.selected_asset = Some(dst);
-                        self.log("INFO", format!("Duplicated asset '{stem}_Copy{idx}{ext}'"));
-                    }
-                    Err(e) => self.log("ERR", format!("Duplicate failed: {e}")),
-                }
-                return;
+        match creation::duplicate(self, &source) {
+            Ok(path) => {
+                self.refresh_assets();
+                self.log("INFO", format!("Duplicated asset '{}'", self.asset_rel(&path)));
+                self.selected_asset = Some(path);
             }
-            idx += 1;
+            Err(error) => self.log("ERR", format!("Duplicate failed: {error}")),
         }
     }
 
     pub fn create_asset_file(&mut self, kind: &str) {
         if kind == "script" { crate::inspector_panel::script_assets::create(self, false); return; }
-        let base = if self.current_dir.is_dir() { self.current_dir.clone() } else { self.assets_root.clone() };
+        let base = if self.current_dir.is_dir() { &self.current_dir } else { &self.assets_root };
         let (stem, ext, content) = match kind {
-            "folder" => {
-                let mut idx = 1usize;
-                loop {
-                    let candidate = base.join(if idx == 1 { "NewFolder".into() } else { format!("NewFolder_{idx}") });
-                    if !candidate.exists() {
-                        match std::fs::create_dir_all(&candidate) {
-                            Ok(()) => {
-                                self.refresh_assets();
-                                self.selected_asset = Some(candidate.clone());
-                                self.log("INFO", format!("Created folder '{}'", self.asset_rel(&candidate)));
-                            }
-                            Err(e) => self.log("ERR", format!("Create folder failed: {e}")),
-                        }
-                        return;
-                    }
-                    idx += 1;
-                }
-            }
-            "scene" => ("NewScene", "mscene.ron", "(\n    schema_version: 2,\n    name: \"NewScene\",\n    entities: [],\n)\n"),
+            "folder" => ("NewFolder", "", ""),
+            "scene" => ("NewScene", "mscene.ron", ""),
             "material" => ("NewMaterial", "mat.ron", "(\n    base_color: (0.85, 0.85, 0.88, 1.0),\n    metallic: 0.1,\n    roughness: 0.45,\n    shading_model: 0,\n)\n"),
             "shader" => ("CustomSurface", "wgsl", "// MEngine Surface WGSL Template\n@fragment\nfn fs_custom(@location(2) uv: vec2<f32>) -> @location(0) vec4<f32> {\n    return vec4<f32>(uv.x, uv.y, 0.6, 1.0);\n}\n"),
             "prefab" => ("NewPrefab", "prefab.ron", ""),
@@ -496,35 +470,14 @@ impl EditorState {
             "timeline" => ("NewTimeline", "timeline.ron", "(\n    duration: 4.0,\n    looping: true,\n    translation_keys: [],\n    rotation_keys: [],\n    scale_keys: [],\n    curve_mode: Smooth,\n)\n"),
             _ => return,
         };
-        let mut idx = 1usize;
-        loop {
-            let fname = if idx == 1 { format!("{stem}.{ext}") } else { format!("{stem}_{idx}.{ext}") };
-            let candidate = base.join(&fname);
-            if !candidate.exists() && (kind != "prefab" || !AssetMeta::sidecar_path(&candidate).exists()) {
-                let result = if kind == "prefab" {
-                    let prefab_name = fname.trim_end_matches(".prefab.ron");
-                    let version = me_scene::SCENE_SCHEMA_VERSION;
-                    let content = format!(r#"(
-    schema_version: {version}, name: "{prefab_name}",
-    entities: [(stable_id: 1, name: "{prefab_name}", tag: "",
-        translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0))],
-)"#);
-                    me_asset::create_prefab_asset(&self.project_root, &self.rel_path(&candidate), content.as_bytes())
-                        .map(|_| ()).map_err(|err| err.to_string())
-                } else {
-                    std::fs::write(&candidate, content).map_err(|err| err.to_string())
-                };
-                match result {
-                    Ok(()) => {
-                        self.refresh_assets();
-                        self.selected_asset = Some(candidate);
-                        self.log("INFO", format!("Created asset '{fname}'"));
-                    }
-                    Err(e) => self.log("ERR", format!("Create asset failed: {e}")),
-                }
-                return;
+        match creation::template(self, base, stem, ext, content) {
+            Ok(path) => {
+                self.project_sprite_slice = 0;
+                self.refresh_assets();
+                self.log("INFO", format!("Created {kind} '{}'", self.asset_rel(&path)));
+                self.selected_asset = Some(path);
             }
-            idx += 1;
+            Err(error) => self.log("ERR", format!("Create {kind} failed: {error}")),
         }
     }
 

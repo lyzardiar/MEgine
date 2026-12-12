@@ -2,6 +2,7 @@
 //! Move button authorizes a filesystem change. Recovery survives an editor restart.
 
 mod storage;
+pub(super) use storage::{move_pair, pin_asset_parents};
 #[cfg(test)]
 mod tests;
 

@@ -338,7 +338,12 @@ impl EditorState {
         crate::state::audio::input::cancel_drag(self, app);
         self.reload_prefab_sources(app);
         let stem = self.active_scene_name.trim_end_matches(".ron").trim_end_matches(".bin").trim_end_matches(".mscene");
-        let path = self.active_scene_path.clone().unwrap_or_else(|| available_scene_path(&self.assets_root.join("scenes"), stem));
+        let path = if let Some(path) = &self.active_scene_path { path.clone() } else {
+            match crate::asset_db::creation::available(&self.assets_root.join("scenes"), stem, "mscene.ron") {
+                Ok(path) => path,
+                Err(error) => { self.log("ERR", format!("Choose scene name failed: {error}")); return false; }
+            }
+        };
         let title = self.opened_scene_title.as_ref().filter(|(opened, _)| self.active_scene_path.as_ref() == Some(opened))
             .map_or(stem, |(_, title)| title.as_str());
         crate::physics_2d::refresh_auto_anchors(&mut app.world);
@@ -353,7 +358,12 @@ impl EditorState {
             registry.refresh_document_links(&mut snapshot);
         }
         let relative = self.rel_path(&path);
-        match save_scene_document(&path, &relative, &snapshot) {
+        let result = if self.active_scene_path.is_some() {
+            save_scene_document(&path, &relative, &snapshot)
+        } else {
+            create_scene_document(self, &path, &snapshot)
+        };
+        match result {
             Ok(()) => {
                 self.active_scene_name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
                 self.opened_scene_title = (!is_binary_scene(&path)).then(|| (path.clone(), snapshot.name));
@@ -375,9 +385,12 @@ impl EditorState {
     pub(crate) fn create_2d_scene_asset(&mut self) {
         let mut template = crate::canvas_ops::new_2d_template();
         let folder = if self.current_dir.is_dir() { &self.current_dir } else { &self.assets_root };
-        let path = available_scene_path(folder, &template.name);
+        let path = match crate::asset_db::creation::available(folder, &template.name, "mscene.ron") {
+            Ok(path) => path,
+            Err(error) => { self.log("ERR", format!("Create scene failed: {error}")); return; }
+        };
         template.name = path.file_name().unwrap_or_default().to_string_lossy().trim_end_matches(".mscene.ron").into();
-        match save_scene_document(&path, &self.rel_path(&path), &template) {
+        match create_scene_document(self, &path, &template) {
             Ok(()) => {
                 self.refresh_assets();
                 self.log("INFO", format!("Created scene {}", self.rel_path(&path)));
@@ -404,10 +417,15 @@ fn canonicalize_sprite_references(project: &Path, scene: &mut SceneAsset) {
     }
 }
 
-fn available_scene_path(folder: &Path, stem: &str) -> PathBuf {
-    let path = folder.join(format!("{stem}.mscene.ron"));
-    if !path.exists() { return path; }
-    (2..).map(|index| folder.join(format!("{stem}_{index}.mscene.ron"))).find(|path| !path.exists()).unwrap()
+fn create_scene_document(state: &EditorState, path: &Path, scene: &SceneAsset) -> io::Result<()> {
+    let folder = path.parent().ok_or_else(|| io::Error::other("Missing scene directory"))?;
+    if folder == state.assets_root.join("scenes") && !folder.exists() {
+        let _root = me_project::pin_plain_directory(&state.assets_root)?;
+        std::fs::create_dir(folder)?;
+    }
+    let content = me_scene::format::prepare_scene_ron_save(path, scene).map_err(io::Error::other)?
+        .ok_or_else(|| io::Error::other("Scene already exists"))?;
+    crate::asset_db::creation::create(state, path, content.as_bytes(), ImporterKind::Scene)
 }
 
 pub(crate) fn save_scene_document(path: &Path, relative: &str, scene: &SceneAsset) -> io::Result<()> {

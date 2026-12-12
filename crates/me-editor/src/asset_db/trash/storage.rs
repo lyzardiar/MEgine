@@ -76,6 +76,11 @@ fn asset_parents(state: &EditorState, path: &Path) -> Result<Vec<File>> {
     if root != &state.project_root && *root != state.project_root.join("assets") {
         return Err(Error::other("Cannot edit an external asset mount"));
     }
+    pin_asset_parents(state, path)
+}
+
+pub(in crate::asset_db) fn pin_asset_parents(state: &EditorState, path: &Path) -> Result<Vec<File>> {
+    let root = &state.assets_root;
     let relative = path.strip_prefix(root).map_err(Error::other)?;
     let normalized = me_project::relative_path(relative).map_err(Error::other)?;
     let reserved = normalized.iter().any(|part| {
@@ -130,7 +135,7 @@ fn trash_root(state: &EditorState, create: bool) -> Result<(PathBuf, Vec<File>)>
     Ok((root, pins))
 }
 
-pub(super) fn move_pair(source: &Path, destination: &Path, paired: bool) -> Result<()> {
+pub(in crate::asset_db) fn move_pair(source: &Path, destination: &Path, paired: bool) -> Result<()> {
     let from_meta = AssetMeta::sidecar_path(source);
     let to_meta = AssetMeta::sidecar_path(destination);
     if metadata(destination)?.is_some() || metadata(&to_meta)?.is_some() {

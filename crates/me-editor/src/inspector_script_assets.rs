@@ -9,7 +9,7 @@ use me_base::AssetGuid;
 use me_ecs::Entity;
 use me_script::{ScriptComponents, ScriptEntityRef, ScriptFieldValue, ScriptSlot};
 use me_ui::UiTree;
-use std::{io::Write, path::{Path, PathBuf}};
+use std::path::{Path, PathBuf};
 
 pub(crate) fn is_script(path: &Path) -> bool { me_asset::is_script_asset(path) }
 pub(crate) fn attachable(path: &Path) -> bool { is_script(path) }
@@ -74,25 +74,10 @@ fn create_file(state: &EditorState, attach: bool, ext: &str) -> std::io::Result<
     let depth = base.strip_prefix(&state.project_root).map_or(1, |relative| relative.components().count());
     let sdk = format!("/// <reference path=\"{}scripts/sdk/mengine.d.ts\" />\n", "../".repeat(depth));
     let template = concat!("export default {\n", "  fields: { speed: { type: \"f32\", default: 1.0 } },\n", "  onAwake(ctx) {},\n", "  onStart(ctx) {},\n", "  onUpdate(ctx, dt) {},\n", "};\n");
-    for counter in 1..=u32::MAX {
-        let name = if counter == 1 { format!("NewBehaviour.{ext}") } else { format!("NewBehaviour_{counter}.{ext}") };
-        let path = base.join(name);
-        if AssetMeta::sidecar_path(&path).try_exists()? { continue; }
-        let mut file = match std::fs::OpenOptions::new().write(true).create_new(true).open(&path) {
-            Ok(file) => file,
-            Err(error) if error.kind() == ErrorKind::AlreadyExists => continue,
-            Err(error) => return Err(error),
-        };
-        let result = file.write_all(sdk.as_bytes()).and_then(|()| file.write_all(template.as_bytes()));
-        drop(file);
-        let meta = AssetMeta::for_path(&state.rel_path(&path), ImporterKind::Script);
-        if let Err(error) = result.and_then(|()| meta.write(&path).map_err(Error::other)) {
-            let _ = std::fs::remove_file(&path);
-            return Err(error);
-        }
-        return Ok(path);
-    }
-    Err(Error::new(ErrorKind::AlreadyExists, "No available script file name"))
+    let path = crate::asset_db::creation::available(&base, "NewBehaviour", ext)?;
+    let content = sdk + template;
+    crate::asset_db::creation::create(state, &path, content.as_bytes(), ImporterKind::Script)?;
+    Ok(path)
 }
 
 pub(crate) fn locate(state: &mut EditorState, relative: &str) {

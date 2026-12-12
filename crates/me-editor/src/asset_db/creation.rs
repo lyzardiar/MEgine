@@ -1,0 +1,195 @@
+//! Publish complete Project assets without replacing a file or an orphan sidecar.
+use super::trash::{move_pair, pin_asset_parents};
+use crate::state::EditorState;
+use me_asset::{AssetMeta, ImporterKind as Kind};
+use me_base::AssetGuid;
+use std::{fs::{self, File}, io::{self, Error, ErrorKind, Read, Result, Write}, path::{Path, PathBuf}};
+
+#[cfg(test)]
+mod tests;
+
+const COMPOUND: &[(&str, Option<Kind>)] = &[
+    (".mscene.ron", Some(Kind::Scene)), (".mscene.bin", Some(Kind::Scene)),
+    (".prefab.ron", Some(Kind::Prefab)), (".mat.ron", Some(Kind::Material)), (".mmat.ron", Some(Kind::Material)),
+    (".physmat.ron", Some(Kind::Raw)), (".timeline.ron", Some(Kind::Raw)),
+    (".anim2d.ron", Some(Kind::Animation2DClip)), (".controller.ron", Some(Kind::AnimatorController)),
+    (".spriteatlas.ron", Some(Kind::SpriteAtlas)), (".spriterig.ron", Some(Kind::SpriteRig2D)),
+    (".spriteskeleton.ron", Some(Kind::SpriteSkeleton2D)), (".spriteparts.ron", Some(Kind::SpriteParts2D)),
+    (".tile.ron", Some(Kind::Tile)), (".ruletile.ron", Some(Kind::RuleTile)), (".ruletilevariant.ron", Some(Kind::RuleTileVariant)),
+    (".loctable.ron", Some(Kind::StringTable)), (".rendertexture.ron", Some(Kind::RenderTexture)),
+    (".navmesh.bin", Some(Kind::NavMesh3D)), (".sprite.json", None), (".d.ts", None),
+];
+
+pub(super) fn classify(path: &Path) -> Result<(&str, &str, Option<Kind>)> {
+    let name = path.file_name().and_then(|s| s.to_str()).ok_or_else(|| Error::other("Invalid asset name"))?;
+    let lower = name.to_ascii_lowercase();
+    if let Some(&(suffix, kind)) = COMPOUND.iter().filter(|(suffix, _)| lower.ends_with(*suffix)).max_by_key(|(suffix, _)| suffix.len()) {
+        return Ok((&name[..name.len() - suffix.len()], &name[name.len() - suffix.len()..], kind));
+    }
+    let split = lower.rfind('.').unwrap_or(name.len());
+    let kind = match &lower[split..] {
+        ".mscene" => Some(Kind::Scene),
+        ".prefab" => Some(Kind::Prefab),
+        ".mat" | ".mmat" | ".minst" => Some(Kind::Material),
+        ".wgsl" | ".mshader" => Some(Kind::Shader),
+        ".glb" | ".gltf" => Some(Kind::GltfMesh),
+        ".png" | ".jpg" | ".jpeg" | ".webp" => Some(Kind::Sprite),
+        ".hdr" | ".dds" | ".ktx2" | ".bmp" | ".tga" | ".exr" => Some(Kind::TextureColor),
+        ".wav" | ".ogg" | ".mp3" | ".flac" => Some(Kind::Audio),
+        _ if me_asset::is_font_asset(path) => Some(Kind::Font),
+        _ if me_asset::is_script_asset(path) => Some(Kind::Script),
+        _ => None,
+    };
+    Ok((&name[..split], &name[split..], kind))
+}
+
+fn occupied(path: &Path) -> Result<bool> {
+    match fs::symlink_metadata(path) {
+        Ok(_) => Ok(true),
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(e),
+    }
+}
+
+pub(crate) fn available(folder: &Path, stem: &str, ext: &str) -> Result<PathBuf> {
+    let suffix = if ext.is_empty() { String::new() } else { format!(".{ext}") };
+    vacant(folder, |index| if index == 1 { format!("{stem}{suffix}") } else { format!("{stem}_{index}{suffix}") })
+}
+
+fn vacant(folder: &Path, name: impl Fn(u32) -> String) -> Result<PathBuf> {
+    for index in 1..=u32::MAX {
+        let name = name(index);
+        if name.contains(['/', '\\', ':']) { return Err(Error::other("Expected a single asset name")); }
+        let path = folder.join(name);
+        if !occupied(&path)? && !occupied(&AssetMeta::sidecar_path(&path))? { return Ok(path); }
+    }
+    Err(Error::other("No available asset name"))
+}
+
+fn fresh_guid() -> Result<AssetGuid> {
+    Ok(AssetGuid::from_hash(me_project::unique_id().map_err(Error::other)?.as_bytes()))
+}
+
+fn encoded(mut meta: AssetMeta) -> Result<Vec<u8>> {
+    meta.guid = fresh_guid()?;
+    ron::ser::to_string_pretty(&meta, ron::ser::PrettyConfig::default()).map(String::into_bytes).map_err(Error::other)
+}
+
+fn duplicate_meta(state: &EditorState, source: &Path, kind: Option<Kind>) -> Result<Option<Vec<u8>>> {
+    let path = AssetMeta::sidecar_path(source);
+    let relative = state.rel_path(source);
+    if !occupied(&path)? {
+        return kind.map(|importer| encoded(AssetMeta::for_path(&relative, importer))).transpose();
+    }
+    let mut sidecar = me_project::open_plain_file(&path, false, false)?;
+    if kind == Some(Kind::Font) {
+        // The font reader also enforces the size limit, supported schema and importer.
+        let meta = AssetMeta::read(source, &relative, Kind::Font).map_err(Error::other)?;
+        return encoded(meta).map(Some);
+    }
+    let mut text = String::new();
+    sidecar.read_to_string(&mut text)?;
+    let text = text.trim_start_matches('\u{feff}').trim();
+    let invalid = || Error::other(format!("Invalid or unsupported metadata for '{relative}'"));
+    // A JSON sidecar can carry importer settings outside the native RON schema.
+    // Replace its identity in place without discarding those fields.
+    if text.starts_with('{') {
+        let mut data: serde_json::Value = serde_json::from_str(text).map_err(|_| invalid())?;
+        if data.get("schemaVersion").or_else(|| data.get("schema_version")).is_some_and(|version| version.as_u64() != Some(1)) {
+            return Err(invalid());
+        }
+        let field = ["/guid", "/uuid", "/mengine/guid"].into_iter().find(|key| data.pointer(key).is_some()).ok_or_else(invalid)?;
+        let old = data.pointer(field).and_then(|value| value.as_str()).and_then(|id| id.parse::<AssetGuid>().ok())
+            .filter(|guid| !guid.is_zero()).ok_or_else(invalid)?;
+        if crate::scene_document::is_scene_document(source) || super::is_prefab_asset(source) {
+            // Native scene lists resolve GUIDs from RON. Only upgrade legacy identity-only
+            // sidecars here, never drop settings that cannot be represented.
+            let object = data.as_object().ok_or_else(invalid)?;
+            if object.keys().any(|key| !matches!(key.as_str(), "guid" | "uuid" | "schemaVersion" | "schema_version" | "importer")) {
+                return Err(invalid());
+            }
+            return encoded(AssetMeta::for_path(&relative, kind.unwrap_or_default())).map(Some);
+        }
+        let new = fresh_guid()?.to_string();
+        for field in ["/guid", "/uuid", "/mengine/guid"] {
+            if let Some(value) = data.pointer_mut(field) && value.as_str().and_then(|id| id.parse::<AssetGuid>().ok()) == Some(old) {
+                *value = serde_json::Value::String(new.clone());
+            }
+        }
+        return serde_json::to_vec_pretty(&data).map(Some).map_err(Error::other);
+    }
+    let mut meta = if let Some(guid) = text.strip_prefix("guid:") {
+        let guid = guid.trim().trim_matches('"').parse::<AssetGuid>().map_err(|_| invalid())?;
+        AssetMeta { guid, ..AssetMeta::for_path(&relative, kind.unwrap_or_default()) }
+    } else {
+        ron::from_str::<AssetMeta>(text).map_err(|_| invalid())?
+    };
+    if meta.guid.is_zero() || !(1..=me_asset::meta::ASSET_META_SCHEMA_VERSION).contains(&meta.schema_version) {
+        return Err(invalid());
+    }
+    if let Some(expected @ (Kind::Prefab | Kind::Scene)) = kind {
+        if meta.importer != Kind::Raw && meta.importer != expected { return Err(invalid()); }
+        meta.importer = expected;
+    }
+    encoded(meta).map(Some)
+}
+
+// Stage on the same volume. The shared exclusive move checks both destinations again
+// and rolls back the payload if the sidecar cannot be moved.
+fn publish(path: &Path, mut source: impl Read, meta: Option<&[u8]>) -> Result<()> {
+    let folder = path.parent().ok_or_else(|| Error::other("Missing asset directory"))?;
+    let stage = me_project::StagingDir::new(folder).map_err(Error::other)?;
+    let staged = stage.path().join("asset");
+    let mut file = File::create_new(&staged)?;
+    io::copy(&mut source, &mut file)?;
+    file.sync_all()?;
+    drop(file);
+    if let Some(bytes) = meta {
+        let mut sidecar = File::create_new(AssetMeta::sidecar_path(&staged))?;
+        sidecar.write_all(bytes)?;
+        sidecar.sync_all()?;
+    }
+    move_pair(&staged, path, meta.is_some())
+}
+
+pub(super) fn duplicate(state: &EditorState, source: &Path) -> Result<PathBuf> {
+    let _parents = pin_asset_parents(state, source)?;
+    let file = me_project::open_plain_file(source, false, false)?;
+    let (stem, suffix, kind) = classify(source)?;
+    let folder = source.parent().ok_or_else(|| Error::other("Missing source directory"))?;
+    let path = vacant(folder, |index| format!("{stem}_Copy{index}{suffix}"))?;
+    let meta = duplicate_meta(state, source, kind)?;
+    publish(&path, file, meta.as_deref())?;
+    Ok(path)
+}
+
+pub(crate) fn create(state: &EditorState, path: &Path, content: &[u8], kind: Kind) -> Result<()> {
+    let _parents = pin_asset_parents(state, path)?;
+    let meta = encoded(AssetMeta::for_path(&state.rel_path(path), kind))?;
+    publish(path, content, Some(&meta))
+}
+
+pub(super) fn template(state: &EditorState, folder: &Path, stem: &str, ext: &str, content: &str) -> Result<PathBuf> {
+    let path = available(folder, stem, ext)?;
+    let _parents = pin_asset_parents(state, &path)?;
+    let (name, _, kind) = classify(&path)?;
+    let version = me_scene::SCENE_SCHEMA_VERSION;
+    match kind {
+        None if ext.is_empty() => fs::create_dir(&path)?,
+        Some(Kind::Prefab) => {
+            let content = format!(r#"(
+    schema_version: {version}, name: "{name}",
+    entities: [(stable_id: 1, name: "{name}", tag: "",
+        translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0))],
+)"#);
+            me_asset::create_prefab_asset(&state.project_root, &state.rel_path(&path), content.as_bytes()).map_err(Error::other)?;
+        }
+        Some(Kind::Scene) => {
+            let content = format!("(schema_version: {version}, name: \"{name}\", entities: [])\n");
+            create(state, &path, content.as_bytes(), Kind::Scene)?;
+        }
+        Some(kind) => create(state, &path, content.as_bytes(), kind)?,
+        None => return Err(Error::other("Unknown asset template")),
+    }
+    Ok(path)
+}
