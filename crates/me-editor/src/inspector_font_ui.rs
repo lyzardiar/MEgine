@@ -57,32 +57,54 @@ fn same_font(old: &FontRef, new: &FontRef) -> bool {
     old == new || old.guid.is_some_and(|guid| !guid.is_zero() && new.guid == Some(guid))
 }
 
-pub(crate) fn stack_controls(tree: &mut UiTree, parent: UiNodeId, app: &App, state: &EditorState, stack: &FontStack, project: bool, width: f32, editable: bool) {
-    let bridge = bridge::backend(app);
-    let caption = |reference: &FontRef| match bridge.as_ref().map(|bridge| bridge.resolve(app, reference)) {
+pub(crate) fn primary(tree: &mut UiTree, parent: UiNodeId, app: &App, state: &EditorState, entity: Entity) {
+    let stack = bridge::text_stack(app, entity).unwrap_or_default();
+    let editable = bridge::backend(app).is_some() && !state.is_playing && !state.locked_entities.contains(&entity.to_bits());
+    let width = crate::insp_widgets::inspector_available_width(tree, parent);
+    let [left, _, right, _] = tree.get(parent).unwrap().style.padding_sides();
+    primary_row(tree, parent, app, state, &stack, false, width - left - right, editable);
+}
+
+fn font_caption(app: &App, reference: &FontRef) -> (String, Option<&'static str>) {
+    match bridge::backend(app).map(|bridge| bridge.resolve(app, reference)) {
         Some(Ok(face)) => (face.label(), None),
         Some(Err(issue)) => (reference.path.clone(), Some(issue.code)),
         None => (reference.path.clone(), None),
-    };
+    }
+}
+
+fn primary_row(tree: &mut UiTree, parent: UiNodeId, app: &App, state: &EditorState, stack: &FontStack, project: bool, width: f32, editable: bool) {
+    let bridge = bridge::backend(app);
+    let caption = |reference: &FontRef| font_caption(app, reference);
     let primary = if project { ["ProjFontPrimaryPickBtn", "ProjFontPrimaryPingBtn", "ProjFontPrimaryClearBtn"] }
         else { ["UiTextFontPickBtn", "UiTextFontPingBtn", "UiTextFontResetBtn"] };
     let default = if project { stack.fallback.first().map(|font| format!("None · Promotes {}", caption(font).0)).unwrap_or_else(|| "None · EngineBuiltinSans".into()) }
         else { project_primary(app, state) };
     let (title, issue) = stack.primary.as_ref().map(caption).unwrap_or((default, None));
-    let hdr = row(tree, parent, "FontPrimaryTitle", 20.0, 4.0);
-    label(tree, hdr, "FontPrimaryTitle::label", if project { "Primary Font" } else { "Font" }, pk::TEXT);
+    let line = if project {
+        let hdr = row(tree, parent, "FontPrimaryTitle", 20.0, 4.0);
+        label(tree, hdr, "FontPrimaryTitle::label", "Primary Font", pk::TEXT);
+        row(tree, parent, "UiTextFontRow", 24.0, 4.0)
+    } else {
+        crate::insp_widgets::property_rows(tree, parent, "UiTextFontRow", "Font Asset", 150.0, 4.0).1
+    };
     if !project && stack.primary.is_some() {
         let stripe = tree.spawn("UiTextFontRow::override_bar", WidgetKind::Panel,
-            UiStyle { width: Some(3.0), height: Some(24.0), absolute_pos: Some([0.0, 20.0]), corner_radius: 0.0, fill_color: pk::IC_CANVAS, hit_test_transparent: true, ..Default::default() });
-        tree.add_child(parent, stripe);
+            UiStyle { width: Some(3.0), height: Some(24.0), absolute_pos: Some([-5.0, 0.0]), corner_radius: 0.0, fill_color: pk::IC_CANVAS, hit_test_transparent: true, ..Default::default() });
+        tree.add_child(line, stripe);
     }
-    let line = row(tree, parent, "UiTextFontRow", 24.0, 4.0);
     button(tree, state, line, primary[0], &title, None, editable, issue.is_some());
     button(tree, state, line, primary[1], "⌖", Some(22.0), stack.primary.is_some() && bridge.is_some(), false);
     button(tree, state, line, primary[2], if project { "×" } else { "↺" }, Some(22.0), editable && stack.primary.is_some(), false);
     if let Some(issue) = issue {
         font_issue(tree, parent, state, issue, project, width, editable);
     }
+}
+
+pub(crate) fn stack_controls(tree: &mut UiTree, parent: UiNodeId, app: &App, state: &EditorState, stack: &FontStack, project: bool, width: f32, editable: bool) {
+    if project { primary_row(tree, parent, app, state, stack, true, width, editable); }
+    let bridge = bridge::backend(app);
+    let caption = |reference: &FontRef| font_caption(app, reference);
     let toggle = if project { "ProjFontStackCountBadge" } else { "Fold_UiTextFallbacks" };
     let text = format!("{}  {} / 16", if project { "Fallback Fonts" } else { "Fallback Overrides" }, stack.fallback.len());
     let header = row(tree, parent, "FontStackHeader", 24.0, 4.0);
@@ -156,7 +178,8 @@ fn project_primary(app: &App, state: &EditorState) -> String {
 }
 
 pub(crate) fn build(tree: &mut UiTree, parent: UiNodeId, app: &App, state: &EditorState, entity: Entity, outer_width: f32) {
-    let width = (outer_width - 16.0).max(70.0);
+    let [left, _, right, _] = tree.get(parent).unwrap().style.padding_sides();
+    let width = (outer_width - left - right).max(70.0);
     let block = tree.spawn("UiTextFontBlock", WidgetKind::Panel, UiStyle { direction: FlexDir::Column, gap: 4.0, width: Some(width), ..Default::default() });
     tree.add_child(parent, block);
     let bridge = bridge::backend(app);

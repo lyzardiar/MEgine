@@ -32,7 +32,7 @@ pub fn component_header(
             gap: 6.0,
             pad: Some([6.0, 0.0, 8.0, 0.0]),
             corner_radius: 0.0,
-            fill_color: if state.audio.keyboard.as_deref() == Some(fold_id) { pk::PRESSED } else if state.hovered == fold_id { pk::HOVER } else { pk::CLEAR },
+            fill_color: if state.audio.keyboard.as_deref() == Some(fold_id) { pk::PRESSED } else if state.hovered == fold_id { pk::HOVER } else { pk::INPUT },
             align_items: Some(Align::Center),
             flex_shrink: 0.0,
             ..Default::default()
@@ -77,7 +77,7 @@ pub fn component_header_checkable(
             gap: 6.0,
             pad: Some([6.0, 0.0, 8.0, 0.0]),
             corner_radius: 0.0,
-            fill_color: if state.hovered == fold_id { pk::HOVER } else { pk::CLEAR },
+            fill_color: if state.hovered == fold_id { pk::HOVER } else { pk::INPUT },
             align_items: Some(Align::Center),
             flex_shrink: 0.0,
             ..Default::default()
@@ -236,7 +236,8 @@ pub fn picker_field(tree: &mut UiTree, state: &EditorState, id: &str, lead: Opti
     }
     let t = kit::text_grow(tree, format!("{id}::lbl"), value, 12.0, pk::HI, FontKind::Sans);
     tree.add_child(f, t);
-    let chev = kit::icon(tree, format!("{id}::chev"), ic::CHEVRON_DOWN, 11.5, pk::MUTED);
+    let object = matches!(id, "UiImgSpritePickBtn" | "SpriteAssetPickBtn");
+    let chev = kit::icon(tree, format!("{id}::chev"), if object { ic::CIRCLE } else { ic::CHEVRON_DOWN }, 11.5, pk::TEXT);
     tree.add_child(f, chev);
     f
 }
@@ -264,6 +265,18 @@ pub fn color_swatch_btn(tree: &mut UiTree, state: &EditorState, id: &str, rgba: 
         UiStyle { flex_grow: 1.0, corner_radius: 2.0, fill_color: [rgba[0], rgba[1], rgba[2], 1.0], ..Default::default() },
     );
     tree.add_child(f, s);
+    if rgba[3] < 1.0 && crate::canvas_color::CanvasColor::from_trigger(id).is_some() {
+        let alpha = kit::row(tree, format!("{id}::alpha"), 3.0, 0.0, [0.0; 2]);
+        let a = rgba[3].clamp(0.0, 1.0);
+        for (part, weight, color) in [("opaque", a, pk::WHITE), ("clear", 1.0 - a, pk::TITLE)] {
+            let bar = tree.spawn(format!("{id}::{part}"), WidgetKind::Panel, UiStyle {
+                height: Some(3.0), width: Some(0.0), flex_grow: weight, corner_radius: 0.0,
+                fill_color: color, hit_test_transparent: true, ..Default::default()
+            });
+            tree.add_child(alpha, bar);
+        }
+        tree.add_child(f, alpha);
+    }
     f
 }
 

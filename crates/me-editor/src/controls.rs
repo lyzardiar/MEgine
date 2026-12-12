@@ -80,6 +80,7 @@ impl EditorInputController {
     pub fn handle_cursor_moved(&mut self, x: f32, y: f32, tree: Option<&UiTree>, state: &mut EditorState, app: &mut App) {
         let [dx, dy] = [x - self.cursor_px[0], y - self.cursor_px[1]];
         self.cursor_px = [x, y];
+        if crate::color_picker::wheel::motion(state, app, self.cursor_px) { return; }
         if crate::external_project_ui::motion(tree, self.cursor_px, state) { return; }
         if self.authoring_motion(tree, state, app) { return; }
         if crate::state::audio::overlay::gizmos::motion(state, app, tree, self.cursor_px, self.modifiers.shift_key()) { return; }
@@ -301,6 +302,8 @@ impl EditorInputController {
             return;
         }
         if crate::external_project_ui::pointer(tree, self.cursor_px, button, btn_state, state, app) { return; }
+        if crate::inspector_2d::sprite_browser::pointer(tree, self.cursor_px, button, btn_state, state, app) { return; }
+        if crate::color_picker::wheel::pointer(tree, self.cursor_px, button, btn_state, state, app) { return; }
         if self.authoring_pointer(button, btn_state, tree, state, app, renderer.as_deref()) { return; }
         let preview_3d = state.particle_preview.is_3d();
         use crate::inspector_panel::line_renderer_2d::scene as line;

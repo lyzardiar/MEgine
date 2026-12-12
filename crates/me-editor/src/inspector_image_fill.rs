@@ -1,6 +1,6 @@
 //! Canvas Image Inspector rows and editor-only fill guides.
 
-use crate::inspector_2d::{action, number, picker, swatch};
+use crate::inspector_2d::{number, picker, swatch};
 use crate::inspector_image_fill_actions as actions;
 
 pub(crate) mod gradient;
@@ -43,10 +43,13 @@ pub(crate) fn build(tree: &mut UiTree, state: &EditorState, body: UiNodeId, imag
             state.open_menu == OpenMenu::CanvasPicker && state.canvas_picker.as_deref() == Some(SPRITE));
         if source.missing { tree.set_style(chip, UiStyle { border_color: pk::ERR, ..tree.get(chip).unwrap().style }); }
         tree.add_child(row, chip);
-        action(tree, state, if width < 260.0 { body } else { row }, LOCATE, "Locate");
-        picker(tree, state, body, actions::DRAW_MODE, "Draw Mode", &format!("{:?}", image.draw_mode));
-
+        let locate = kit::icon_btn(tree, state, LOCATE, ic::CROSSHAIR, 22.0, 13.0, false, pk::TEXT);
+        tree.get_mut(locate).unwrap().accessible_label = Some("Locate Sprite".into());
+        tree.add_child(row, locate);
     }
+    swatch(tree, state, body, "OpenColor_UiImage", "Color", image.color);
+    check(tree, body, "UiImgRaycastToggle", "Raycast Target", image.raycast_target);
+    if !rt { picker(tree, state, body, actions::DRAW_MODE, "Image Type", &format!("{:?}", image.draw_mode)); }
     let filled = !rt && image.draw_mode == SpriteDrawMode::Filled;
     if filled {
         let mut overrides = [false; 4];
@@ -61,20 +64,33 @@ pub(crate) fn build(tree: &mut UiTree, state: &EditorState, body: UiNodeId, imag
         amount_row(tree, state, body, width, preview_amount.unwrap_or(fill.amount), overrides[Field::Amount as usize]);
         if actions::radial(fill.method) {
             let row = check(tree, body, actions::CLOCKWISE, "Clockwise", fill.clockwise);
-            if overrides[Field::Clockwise as usize] { mark(tree, row, "UiImgFillClockwiseToggleRow::Label"); }
+            if overrides[Field::Clockwise as usize] { mark(tree, row, "UiImgFillClockwiseToggleRow::lbl"); }
         }
     }
 
-    swatch(tree, state, body, "OpenColor_UiImage", "Tint", image.color);
     gradient::build(tree, state, body, image, tint);
     if rt || image.draw_mode == SpriteDrawMode::Simple { number(tree, state, body, "UiImageRadius", "Corner Radius", image.corner_radius); }
     if rt || source.size.is_some() && (filled || image.draw_mode == SpriteDrawMode::Simple) { check(tree, body, ASPECT, "Preserve Aspect", image.preserve_aspect); }
-    check(tree, body, "UiImgRaycastToggle", "Raycast Target", image.raycast_target);
     alpha::build(tree, state, body, image, width, alpha_unavailable);
     check(tree, body, "UiImgClipToggle", "Clip Children", image.clip_children);
     if filled && image.clip_children {
         let inner = inner_width(tree, body, width);
         canvas_binding_ui::wrapped_label(tree, body, "UiImgFilledClipHint", "Clips descendants to full RectTransform bounds (independent of Fill Amount)", pk::MUTED, inner);
+    }
+    if !rt && let Some([w, h]) = source.size {
+        let row = kit::row(tree, "UiImagePreview", 74.0, 10.0, [4.0; 2]);
+        let slot = tree.spawn("UiImagePreview::texture", WidgetKind::ViewportSlot {
+            view_id: crate::inspector_2d::sprite_browser::IMAGE_VIEW, title: "Source Image".into()
+        }, UiStyle { width: Some(68.0), height: Some(68.0), flex_shrink: 0.0, ..Default::default() });
+        let info = tree.spawn("UiImagePreview::info", WidgetKind::Panel, UiStyle { width: Some(0.0), flex_grow: 1.0, ..Default::default() });
+        for (id, text, color) in [("name", source.label, pk::HI), ("size", format!("{w} × {h} px"), pk::TEXT)] {
+            let label = tree.spawn(format!("UiImagePreview::{id}"), WidgetKind::Label { text, font_size: 11.5 },
+                UiStyle { height: Some(18.0), text_color: color, ellipsis: true, ..Default::default() });
+            tree.add_child(info, label);
+        }
+        tree.add_child(row, slot);
+        tree.add_child(row, info);
+        tree.add_child(body, row);
     }
     let focused = state.canvas_controls.focus.as_deref().filter(|&id| actions::is_control(id) && id != actions::SLIDER);
     let control = tree.iter().find_map(|(id, node)| (Some(node.name.as_str()) == focused && matches!(node.kind, WidgetKind::Button { .. })).then_some(id));
@@ -90,13 +106,11 @@ fn inner_width(tree: &UiTree, body: UiNodeId, width: f32) -> f32 {
 }
 
 fn check(tree: &mut UiTree, body: UiNodeId, id: &str, title: &str, value: bool) -> UiNodeId {
-    let row = kit::row(tree, format!("{id}Row"), 24.0, 6.0, [0.0; 2]);
+    let name = format!("{id}Row");
+    let row = crate::insp_widgets::property_rows(tree, body, &name, title, 20.0, 4.0).1;
     let control = checkbox_box(tree, id, value);
     tree.set_style(control, UiStyle { width: Some(20.0), height: Some(20.0), ..tree.get(control).unwrap().style });
-    let label = kit::text_grow(tree, format!("{id}Row::Label"), title, 12.0, pk::TEXT, FontKind::Sans);
     tree.add_child(row, control);
-    tree.add_child(row, label);
-    tree.add_child(body, row);
     row
 }
 

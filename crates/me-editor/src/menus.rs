@@ -102,6 +102,9 @@ pub fn attach_active_popover(
             (id, crate::inspector_panel::line_renderer_2d::popup_entries(state, app, id))
         }
         OpenMenu::CanvasPicker => {
+            if crate::inspector_2d::sprite_browser::active(state) {
+                return crate::inspector_2d::sprite_browser::attach(tree, root, state, [win_w, win_h]);
+            }
             let picker = state.canvas_picker.as_deref().unwrap_or("");
             if crate::inspector_anim2d::blend::picker_open(state) { crate::inspector_anim2d::blend::size_picker(state, win_h); }
             if picker == crate::canvas_layout_actions::aspect::PICK && !crate::canvas_layout_actions::aspect::mode_in_view(state) { return; }

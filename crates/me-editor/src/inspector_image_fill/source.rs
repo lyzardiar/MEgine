@@ -5,7 +5,7 @@ pub(super) struct Source { pub(super) label: String, pub(super) size: Option<[u3
 
 pub(super) fn resolve(state: &EditorState, image: &UiImage) -> Source {
     let (guid, hint, slice) = (image.sprite_guid, image.sprite_path.as_str(), image.sprite_slice_id);
-    if guid.is_none() && hint.is_empty() && slice == 0 { return Source { label: "None (Solid Quad)".into(), size: None, missing: false }; }
+    if guid.is_none() && hint.is_empty() && slice == 0 { return Source { label: "None (Sprite)".into(), size: None, missing: false }; }
     let path = canvas_preview::resolve_sprite_source(state, guid, hint);
     let reference = canvas_preview::sprite_reference_label(guid, hint);
     let filename = path.as_deref().unwrap_or_else(|| std::path::Path::new(&reference)).file_name().and_then(|name| name.to_str()).unwrap_or("Sprite");

@@ -284,6 +284,10 @@ pub(crate) fn placeholder(tree: &mut UiTree, app: &App, state: &EditorState, par
     let Ok(target) = Slot::InputPlaceholder.resolve(&app.world, owner) else { return; };
     let card = column(tree, parent, "InputLocSourceCard", pk::INPUT);
     let key = app.world.get::<Binding>(target).filter(|binding| binding.enabled).map_or("Literal", |binding| binding.key.as_str());
+    if crate::insp_widgets::inspector_available_width(tree, parent) >= 300.0 {
+        let style = tree.get(card).unwrap().style;
+        tree.set_style(card, UiStyle { direction: me_ui::FlexDir::Row, align_items: Some(me_ui::Align::Center), pad: Some([6.0, 2.0, 2.0, 2.0]), ..style });
+    }
     label(tree, card, "InputLocSourceCard::text", &format!("Placeholder: {key}"), CYAN);
     button(tree, state, card, "Btn_InputSelectPlaceholder", "Select Placeholder", pk::TEXT, true);
     if Slot::InputText.resolve(&app.world, owner).ok().filter(|text| *text != target).and_then(|text| app.world.get::<Binding>(text)).is_some_and(|binding| binding.enabled) {

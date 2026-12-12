@@ -74,7 +74,10 @@ fn read_only_row(tree: &mut UiTree, body: UiNodeId) -> UiNodeId {
     row
 }
 
-pub(crate) fn tab_control(id: &str) -> bool { matches!(id, PICK | WRAP | RAYCAST) }
+pub(crate) fn tab_control(id: &str) -> bool {
+    matches!(id, PICK | WRAP | RAYCAST | "UiTextRichToggle" | "Fold_RectAnchors" | "Fold_UiTextExtra" | "Fold_UiTextConfigured")
+        || id.starts_with("CanvasPick_UiAlign") && !id.contains("::")
+}
 pub(crate) fn picked(state: &EditorState) -> bool { state.open_menu == OpenMenu::CanvasPicker && state.canvas_picker.as_deref() == Some(PICK) }
 pub(crate) fn keep_picker(state: &EditorState, id: &str) -> bool { picked(state) && (id == PICK || id.starts_with(OPTION)) }
 
@@ -153,6 +156,7 @@ pub(crate) fn key(key: KeyCode, shift: bool, state: &mut EditorState, app: &mut 
         Some(PICK) => state.inspected_entity().filter(|e| editable(state, *e)).is_some_and(|entity| command(PICK, state, app, entity)),
         Some(WRAP) => crate::inspector_2d_actions::handle_command(WRAP, state, app),
         Some(RAYCAST) => crate::inspector_2d_actions::handle_command(RAYCAST, state, app),
+        Some(id) if tab_control(id) => crate::inspector_2d_actions::handle_command(&id.to_owned(), state, app),
         _ => false,
     }
 }

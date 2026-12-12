@@ -200,6 +200,7 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
     let world = &app.world;
     let camera = world.get::<VirtualCamera2D>(entity);
     let rig = world.get::<VirtualCameraRig2D>(entity);
+    if camera.is_none() && rig.is_none() && world.get::<me_scene::RectTransform>(entity).is_some() { return; }
     let editable = can_edit(state, entity);
     let focused = state.virtual_camera.owner == Some(entity) && state.focus_panel == FocusPanel::Inspector;
     let root = tree.spawn("VirtualCamera2D_Section", WidgetKind::Panel, UiStyle { direction: FlexDir::Column, width: Some(outer), padding: 8.0, gap: 4.0, fill_color: pk::SIDE, ..Default::default() });

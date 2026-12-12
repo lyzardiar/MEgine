@@ -62,6 +62,7 @@ pub struct EditorCompositor {
     blitters: Vec<(u32, ViewportBlitRenderer)>,
     repeated_thumbnail_blitters: Vec<ViewportBlitRenderer>,
     external_frame: Option<(Arc<image::RgbaImage>, wgpu::TextureView)>,
+    color_wheel: Option<crate::color_picker::gpu::Painter>,
     pixel_game_blitter: Option<ViewportBlitRenderer>,
     pub glyph_atlas: GlyphAtlas,
     pub(crate) canvas_atlas: GlyphAtlas,
@@ -114,6 +115,7 @@ impl EditorCompositor {
             blitters,
             repeated_thumbnail_blitters: Vec::new(),
             external_frame: None,
+            color_wheel: None,
             pixel_game_blitter: None,
             glyph_atlas, canvas_atlas, font_specimen: None,
             text_engine,
@@ -168,7 +170,16 @@ impl EditorCompositor {
             }));
     }
 
+    fn prepare_color_wheel(&mut self, app: &me_app::App, state: &crate::state::EditorState, paint: &PaintOutput) {
+        if paint.viewports.iter().any(|s| crate::color_picker::gpu::slot(s.view_id)) {
+            let wheel = self.color_wheel.get_or_insert_with(|| crate::color_picker::gpu::Painter::new(&self.gpu, self.output_format));
+            wheel.color = crate::color_picker::current_color(app, state);
+            wheel.hsv = state.color_wheel.hsv(wheel.color);
+        }
+    }
+
     pub(crate) fn prepare_views(&mut self, app: &mut me_app::App, state: &mut crate::state::EditorState, paint: &PaintOutput) -> (crate::ViewportSceneSlot, crate::ViewportSceneSlot, crate::ViewportSceneSlot) {
+        self.prepare_color_wheel(app, state, paint);
         self.prepare_virtual_camera_preview(app, state, paint);
         state.sync_lod_scene_preview(app);
         if state.sync_skinning_3d(app, Some(&mut self.scene_renderer)) { app.tick_edit_only(); }
@@ -194,6 +205,7 @@ impl EditorCompositor {
     }
 
     pub(crate) fn prepare_viewports(&mut self, app: &mut me_app::App, state: &mut crate::state::EditorState, paint: &PaintOutput) -> (crate::ViewportSceneSlot, crate::ViewportSceneSlot, crate::ViewportSceneSlot) {
+        self.prepare_color_wheel(app, state, paint);
         self.canvas.sync_adaptive_inspector(app, state, &mut self.scene_renderer);
         self.prepare_virtual_camera_preview(app, state, paint);
         state.sync_lod_scene_preview(app);
@@ -469,7 +481,7 @@ impl EditorCompositor {
         drop(timing);
         let mut rendered = std::collections::HashSet::new();
         use crate::inspector_canvas_sprite_swap::{BUTTON_VIEW_ID, TOGGLE_VIEW_ID};
-        for slot in paint.viewports.iter().filter(|slot| matches!(slot.view_id, crate::sprite_importer::VIEW_ID | crate::sprite_importer::EDITOR_VIEW_ID | crate::sprite_atlas_ui::ATLAS_VIEW_ID | crate::inspector_panel::tile_inspector_actions::preview::VIEW_ID | BUTTON_VIEW_ID | TOGGLE_VIEW_ID) || slot.view_id >= crate::timeline_2d_panel::FIRST_THUMBNAIL) {
+        for slot in paint.viewports.iter().filter(|slot| matches!(slot.view_id, crate::sprite_importer::VIEW_ID | crate::sprite_importer::EDITOR_VIEW_ID | crate::sprite_atlas_ui::ATLAS_VIEW_ID | crate::inspector_panel::tile_inspector_actions::preview::VIEW_ID | BUTTON_VIEW_ID | TOGGLE_VIEW_ID | crate::inspector_2d::sprite_browser::IMAGE_VIEW) || slot.view_id >= crate::timeline_2d_panel::FIRST_THUMBNAIL) {
             let id = slot.view_id;
             let size = [slot.rect.width.round().max(1.0) as u32, slot.rect.height.round().max(1.0) as u32];
             if !rendered.insert(id) { continue; }
@@ -495,7 +507,7 @@ impl EditorCompositor {
             }
         }
         for slot in &paint.viewports {
-            if slot.view_id != PREVIEW_VIEW_ID && debug.as_ref().is_none_or(|debug| debug.target != slot.view_id) { self.ensure_blitter(slot.view_id); }
+            if slot.view_id != PREVIEW_VIEW_ID && !crate::color_picker::gpu::slot(slot.view_id) && debug.as_ref().is_none_or(|debug| debug.target != slot.view_id) { self.ensure_blitter(slot.view_id); }
         }
 
         let mut enc = self.gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
@@ -578,7 +590,7 @@ impl EditorCompositor {
                     ],
                     corner_radius: 0.0,
                 };
-                let clip = matches!(slot.view_id, crate::sprite_importer::VIEW_ID | crate::sprite_atlas_ui::ATLAS_VIEW_ID | BUTTON_VIEW_ID | TOGGLE_VIEW_ID)
+                let clip = matches!(slot.view_id, crate::sprite_importer::VIEW_ID | crate::sprite_atlas_ui::ATLAS_VIEW_ID | BUTTON_VIEW_ID | TOGGLE_VIEW_ID | crate::inspector_2d::sprite_browser::IMAGE_VIEW)
                     .then(|| paint.viewport_clips.iter().find(|(id, _)| *id == slot.view_id)).flatten();
                 if let Some((_, clip)) = clip {
                     let Some(scissor) = frame_debugger_view::scissor(*clip, swapchain_size) else { continue; };
@@ -627,7 +639,7 @@ impl EditorCompositor {
                 debug.blit(blitters, &self.gpu, &mut enc, slot, swapchain_view, swapchain_size);
             }
         }
-        for slot in paint.viewports.iter().filter(|slot| slot.view_id >= crate::timeline_2d_panel::PICKER_THUMBNAIL) {
+        for slot in paint.viewports.iter().filter(|slot| slot.view_id >= crate::timeline_2d_panel::PICKER_THUMBNAIL && !crate::inspector_2d::sprite_browser::slot(slot.view_id)) {
             let Some(rt) = self.viewports.iter().find(|target| target.view_id == slot.view_id) else { continue };
             let Some((_, blitter)) = self.blitters.iter().find(|(id, _)| *id == slot.view_id) else { continue };
             blitter.blit(&self.gpu, &mut enc, &rt.view, swapchain_view, BlitParams { dst_size: swapchain_size,
@@ -637,6 +649,13 @@ impl EditorCompositor {
         if !paint.popup_sdf_rects.is_empty() {
             self.popup_ui_renderer.render(&self.gpu, &mut enc, swapchain_view, swapchain_size, &paint.popup_sdf_rects, None);
         }
+        for slot in paint.viewports.iter().filter(|slot| crate::inspector_2d::sprite_browser::slot(slot.view_id)) {
+            let Some(rt) = self.viewports.iter().find(|target| target.view_id == slot.view_id) else { continue };
+            let Some((_, blitter)) = self.blitters.iter().find(|(id, _)| *id == slot.view_id) else { continue };
+            blitter.blit(&self.gpu, &mut enc, &rt.view, swapchain_view, BlitParams { dst_size: swapchain_size,
+                rect_px: [slot.rect.x.round(), slot.rect.y.round(), rt.width as f32, rt.height as f32], corner_radius: 0.0 });
+        }
+        if let Some(wheel) = &self.color_wheel { wheel.draw(&self.gpu, &mut enc, swapchain_view, swapchain_size, paint); }
         if !paint.popup_text_quads.is_empty() {
             self.popup_text_renderer.render(&self.gpu, &mut enc, swapchain_view, swapchain_size, &self.glyph_atlas, &paint.popup_text_quads);
         }

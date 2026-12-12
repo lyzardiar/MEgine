@@ -43,6 +43,7 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
         tree.add_child(parent, body);
         let width = inspector_available_width(tree, parent);
         widgets::compact_inspector_section(tree, body, width);
+        if kind == Control::Input { tree.set_style(body, UiStyle { gap: 2.0, ..tree.get(body).unwrap().style }); }
         let mut form = Form { tree, app, state, e, body, width };
         match kind {
             Control::Mask => form.mask(app.world.get::<RectMask2D>(e).unwrap()),
@@ -75,7 +76,10 @@ impl Form<'_> {
         let row = kit::row(self.tree, format!("{id}::row"), height, 4.0, [0.0; 2]);
         self.tree.add_child(group, row);
         if !stacked && !title.is_empty() {
-            let label = kit::text(self.tree, format!("{id}::caption"), title, 11.0, pk::TEXT, FontKind::Sans, Some((self.inner_width() - 4.0) * 0.38));
+            let width = if self.width >= 300.0 && self.tree.get(self.body).is_some_and(|n| n.name.starts_with(Control::Input.fold_id())) {
+                widgets::LABEL_W + 4.0
+            } else { (self.inner_width() - 4.0) * 0.38 };
+            let label = kit::text(self.tree, format!("{id}::caption"), title, 11.0, pk::TEXT, FontKind::Sans, Some(width));
             self.tree.add_child(row, label);
         }
         row
@@ -170,12 +174,16 @@ impl Form<'_> {
         let mut text = match (missing, target) {
             (Some(id), _) if locate => format!("Missing(#{id})"),
             (Some(id), _) => actions::issue(Error::Missing(id)),
+            (_, Some(target)) if matches!(slot, Slot::InputText | Slot::InputPlaceholder) => {
+                world.get::<me_scene::SceneName>(target).map_or_else(|| actions::path(world, target), |name| format!("{} (Text)", name.0))
+            }
             (_, Some(target)) => actions::path(world, target),
             _ if optional => "None (Optional)".into(),
             _ => match slot { Slot::ScrollViewport => "None (Fallback: Self)", _ => "None (Required)" }.into()
         };
         let row = self.row(id, label, 24.0, self.narrow());
         let field = field_box(self.tree, id, self.state.hovered == id);
+        if let Some(target) = target { self.tree.get_mut(field).unwrap().accessible_label = Some(actions::path(world, target)); }
         let style = self.tree.get(field).unwrap().style;
         let width = if locate {
             if self.narrow() { self.inner_width() - 48.0 } else { (self.inner_width() - 4.0) * 0.62 - 48.0 }
@@ -325,8 +333,9 @@ impl Form<'_> {
         let count = input.text.chars().count();
         let limit = input.character_limit;
         let quota = if limit == 0 { "∞".into() } else { limit.to_string() };
-        let row = self.row("InputTextCaption", "", 24.0, false);
-        let label = kit::text_grow(self.tree, "InputField::TextLabel", "Text", 11.0, pk::TEXT, FontKind::Sans);
+        let row = self.row("InputTextCaption", "", 22.0, false);
+        self.tree.set_style(row, UiStyle { pad: Some([7.0, 0.0, 4.0, 0.0]), fill_color: pk::PRESSED, ..self.tree.get(row).unwrap().style });
+        let label = kit::text_grow(self.tree, "InputField::TextLabel", "Text", 12.0, pk::HI, FontKind::SansSemibold);
         let counter = kit::text(self.tree, "Lbl_InputCharCounter", &format!("chars: {count} / {quota}"), 11.0, pk::MUTED, FontKind::Mono, Some(90.0));
         self.tree.add_child(row, label);
         self.tree.add_child(row, counter);
@@ -372,11 +381,13 @@ impl Form<'_> {
             self.caption("Lbl_InputChildRaycast", "Child UiText has raycast_target enabled.", pk::IC_CANVAS);
             self.buttons(&[("Btn_InputFixChildRaycast", "Disable Child Raycast")]);
         }
+        crate::inspector_2d::canvas_form::heading(self.tree, self.body, "InputColorTitle", "State Colors");
         for (id, title, color) in [("Color_InputNormal", "Normal Color", input.normal_color), ("Color_InputFocused", "Focused Color", input.focused_color), ("Color_InputDisabled", "Disabled Color", input.disabled_color)] {
             let row = self.row(id, title, 24.0, self.narrow());
             let btn = color_swatch_btn(self.tree, self.state, id, color);
             self.tree.add_child(row, btn);
         }
+        crate::inspector_2d::canvas_form::heading(self.tree, self.body, "InputEventTitle", "Events");
         let history = self.app.world.get_resource::<me_ui_bridge::CanvasRuntime>().filter(|_| self.state.is_playing).map(|runtime| runtime.input_history(&self.app.world, self.e));
         for (id, title, key, event, count) in [
             ("List_InputOnValueChanged", "On Value Changed", "Changed", &input.on_value_changed, history.as_ref().map_or(0, |h| h.value_changed)),

@@ -175,7 +175,8 @@ pub fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState, w: f32
     let name = app.world.get::<SceneName>(e).map(|n| n.0.clone()).unwrap_or_else(|| format!("Entity#{}", e.index()));
     let active = app.world.get::<SceneActive>(e).map(|a| a.0).unwrap_or(true);
     let is_static = app.world.get::<SceneStatic>(e).map(|s| s.0).unwrap_or(false);
-    let hdr = kit::row(tree, "InspNameRow", 36.0, 6.0, [10.0, 10.0]);
+    let ui = app.world.get::<me_scene::RectTransform>(e).is_some();
+    let hdr = kit::row(tree, "InspNameRow", if ui { 30.0 } else { 36.0 }, 6.0, [10.0, 10.0]);
     let act_cb = checkbox_box(tree, "InspActiveToggle", active);
     tree.add_child(hdr, act_cb);
     prefab::decorate_header_field(tree, app, state, e, w, "active");
@@ -226,7 +227,7 @@ pub fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState, w: f32
     let physics_3d = crate::inspector_components::physics_3d::has_physics(&app.world, e);
     let physics = physics_3d || crate::physics_2d::has_physics(&app.world, e);
     let layer_str = if physics_3d { crate::inspector_components::physics_3d::layer_label(layer) } else if physics { crate::physics_2d::layer_label(layer) } else { layer_name(layer).into() };
-    let meta = kit::row(tree, "InspTagLayerRow", 30.0, 6.0, [10.0, 10.0]);
+    let meta = kit::row(tree, "InspTagLayerRow", 30.0, 6.0, [if ui && w >= 300.0 { 34.0 } else { 10.0 }, 10.0]);
     let tl = kit::text(tree, "InspTag::l", "Tag", 11.5, pk::MUTED, FontKind::Sans, None);
     let tf = picker_field(tree, state, "InspTagPick", None, tag_str, state.open_menu == OpenMenu::TagPick);
     let ll = kit::text(tree, "InspLayer::l", "Layer", 11.5, pk::MUTED, FontKind::Sans, None);
@@ -237,7 +238,7 @@ pub fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState, w: f32
     tree.add_child(meta, tl);
     tree.add_child(meta, tf);
     tree.add_child(content, meta);
-    let layer_row = if physics && w < 260.0 {
+    let layer_row = if (physics || ui) && w < 260.0 {
         let row = kit::row(tree, "InspPhysicsLayerRow", 28.0, 6.0, [10.0, 10.0]);
         tree.add_child(content, row);
         row
@@ -382,18 +383,20 @@ pub fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState, w: f32
     let sep = kit::hline(tree, "InspAddSep");
     tree.add_child(content, sep);
     let wrap = kit::row(tree, "InspAddWrap", 50.0, 0.0, [14.0, 14.0]);
+    if ui { tree.set_style(wrap, UiStyle { justify: Some(Align::Center), ..tree.get(wrap).unwrap().style }); }
     let add = tree.spawn(
         "OpenAddCompBtn",
         WidgetKind::Button { label: String::new(), hovered: false, pressed: false },
         UiStyle {
             direction: FlexDir::Row,
-            flex_grow: 1.0,
+            flex_grow: if ui { 0.0 } else { 1.0 },
+            width: ui.then_some(230.0_f32.min(w - 28.0)),
             height: Some(28.0),
             gap: 6.0,
             corner_radius: 5.0,
             border_width: 1.0,
             border_color: pk::INPUT_BORDER,
-            fill_color: if state.hovered == "OpenAddCompBtn" || state.open_menu == OpenMenu::AddComponent || state.script_ui.flashing("OpenAddCompBtn") { pk::HOVER } else { pk::CLEAR },
+            fill_color: if state.hovered == "OpenAddCompBtn" || state.open_menu == OpenMenu::AddComponent || state.script_ui.flashing("OpenAddCompBtn") { pk::HOVER } else if ui { pk::PRESSED } else { pk::CLEAR },
             align_items: Some(Align::Center),
             justify: Some(Align::Center),
             ..Default::default()
@@ -405,6 +408,9 @@ pub fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState, w: f32
     tree.add_child(add, pt);
     tree.add_child(wrap, add);
     tree.add_child(content, wrap);
+    if let Some(text) = app.world.get::<me_scene::UiText>(e) && !state.canvas_fields_folded.contains("Fold_UiText") {
+        crate::inspector_2d::canvas_form::layout_properties(tree, app, state, content, e, text);
+    }
     tree.add_child(body, content);
     tree.add_child(outer, body);
 

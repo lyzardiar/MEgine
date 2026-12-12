@@ -19,6 +19,8 @@ use me_ui::{Align, FlexDir, FontKind, TextAlign, UiNodeId, UiRect, UiStyle, UiTr
 pub(crate) mod inline_sprites;
 pub(crate) mod text_overflow;
 pub(crate) mod adaptive;
+pub(crate) mod canvas_form;
+pub(crate) mod sprite_browser;
 #[path = "inspector_sprite_shape_2d.rs"] pub(crate) mod inspector_sprite_shape_2d;
 
 #[path = "inspector_ui_mask.rs"]
@@ -46,7 +48,7 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
                 action(tree, state, body, "FixOrphanUiBtn", "Move Under Canvas");
             }
             if !crate::canvas_layout_ui::build_driven_rect(tree, app, state, body, entity, *rect) {
-                build_authored_rect(tree, state, body, rect);
+                canvas_form::rect(tree, state, body, rect);
             }
             let continuous = rect.rotation_degrees.rem_euclid(90.0) != 0.0 && canvas_ancestor(world, entity).and_then(|root| world.get::<UiCanvas>(root))
                 .is_some_and(|canvas| canvas.pixel_perfect && canvas.render_mode != me_scene::CanvasRenderMode::WorldSpace);
@@ -127,36 +129,51 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
     if let Some(image) = world.get::<UiImage>(entity)
         && let Some(body) = image_section(tree, state, parent)
     {
-        crate::render_texture_ui::image(tree, app, state, body, entity, image);
+        if image.has_render_texture() { crate::render_texture_ui::image(tree, app, state, body, entity, image); }
         let preview_amount = crate::timeline_2d_actions::image_fill_amount(state, app, entity);
         let tint = image.linear_gradient.and_then(|_| world.get_resource::<me_ui_bridge::CanvasRuntime>())
             .and_then(|runtime| runtime.effective_image_tint(world, entity)).unwrap_or(image.color);
         let alpha_unavailable = crate::inspector_image_fill::alpha::unavailable(world, entity, image);
         crate::inspector_image_fill::build(tree, state, body, image, None, preview_amount, world.get::<me_scene::UiMask>(entity).is_some_and(|mask| mask.enabled), alpha_unavailable, tint);
         if image.clip_children { clip_hints(tree, body, world, entity); }
+        if !image.has_render_texture() { crate::render_texture_ui::image(tree, app, state, body, entity, image); }
     }
     crate::inspector_raw_image::build(tree, app, state, parent, entity);
     inspector_ui_mask::build(tree, app, state, parent, entity);
     if let Some(value) = world.get::<UiText>(entity)
-        && let Some(body) = section(tree, state, parent, FOLDS[5], "UI Text", ic::FILE_TEXT, pk::IC_UI_WIDGET)
+        && let Some(body) = section(tree, state, parent, FOLDS[5], "Text (UI)", ic::FILE_TEXT, pk::IC_UI_WIDGET)
     {
+        let outer_width = crate::insp_widgets::inspector_available_width(tree, body);
+        crate::insp_widgets::compact_inspector_section(tree, body, outer_width);
+        canvas_form::heading(tree, body, "TextInputTitle", "Text Input");
         if crate::localization_ui::literal_visible(state, world, entity, value, tree, body) {
-            let text_row = field(tree, state, body, "UiText", "Text", &value.text, 54.0);
+            let text_row = kit::row(tree, "UiTextRow", 72.0, 0.0, [0.0; 2]);
+            tree.add_child(body, text_row);
+            field_in_row(tree, state, text_row, "UiText", &value.text, 72.0);
             inline_sprites::apply_source_read_only(tree, state, value, text_row);
         }
-        crate::localization_ui::text_binding(tree, app, state, body, entity);
-        let outer_width = tree.get(parent).and_then(|node| node.style.width).unwrap_or(200.0);
-        crate::inspector_font_ui::build(tree, body, app, state, entity, outer_width);
+        canvas_form::heading(tree, body, "TextMainTitle", "Main Settings");
+        crate::inspector_font_ui::primary(tree, body, app, state, entity);
         number(tree, state, body, "UiFontSize", "Font Size", value.font_size);
         number(tree, state, body, "UiLineHeight", "Line Height", value.line_height_scale);
-        swatch(tree, state, body, "OpenColor_UiText", "Color", value.color);
-        picker(tree, state, body, "UiAlignHPickBtn", "Horizontal", &format!("{:?}", value.h_align));
-        picker(tree, state, body, "UiAlignVPickBtn", "Vertical", &format!("{:?}", value.v_align));
+        swatch(tree, state, body, "OpenColor_UiText", "Vertex Color", value.color);
+        canvas_form::alignment(tree, state, body, value);
         checkbox_row(tree, body, text_overflow::WRAP, "Word Wrap", value.wrap);
         text_overflow::build(tree, state, world, body, entity);
-        checkbox_row(tree, body, text_overflow::RAYCAST, "Raycast Target", value.raycast_target);
-        inline_sprites::build(tree, app, state, body, entity, value);
-        crate::canvas_layout_ui::content_fit::text_intrinsic(tree, app, state, body, entity, value);
+        let row = crate::insp_widgets::property_rows(tree, body, "UiTextRaycastToggle_Row", "Raycast Target", 20.0, 4.0).1;
+        let check = crate::insp_widgets::checkbox_box(tree, text_overflow::RAYCAST, value.raycast_target);
+        tree.add_child(row, check);
+        checkbox_row(tree, body, "UiTextRichToggle", "Rich Text", value.rich_text);
+        let configured = value.inline_sprites_enabled || !value.inline_sprite_bindings.is_empty() || !value.fallback_fonts.is_empty()
+            || world.get::<me_scene::LocalizedTextBinding>(entity).is_some_and(|binding| binding.enabled)
+            || crate::font_watcher::backend(app).is_some_and(|backend| !backend.missing_glyphs(app, entity).is_empty());
+        let extra = if configured { "Fold_UiTextConfigured" } else { "Fold_UiTextExtra" };
+        let open = !state.canvas_fields_folded.contains(extra);
+        if canvas_form::fold(tree, state, body, extra, "Extra Settings", open) {
+            crate::localization_ui::text_binding(tree, app, state, body, entity);
+            crate::inspector_font_ui::build(tree, body, app, state, entity, outer_width);
+            inline_sprites::build(tree, app, state, body, entity, value);
+        }
     }
     crate::inspector_graphic_effects::build(tree, app, state, parent, entity);
     if let Some(button) = world.get::<UiButton>(entity)
@@ -197,16 +214,6 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
     }
     crate::inspector_font_ui::build_sources(tree, app, state, parent, entity);
     crate::canvas_nav_ui::navigation(tree, state, app, parent, entity);
-}
-
-fn build_authored_rect(tree: &mut UiTree, state: &EditorState, body: UiNodeId, rect: &RectTransform) {
-    anchor_preset_button(tree, state, body, rect);
-    for axis in 0..2 {
-        authored_axis(tree, state, body, rect, axis);
-    }
-    pair(tree, state, body, ["AnchorMinX", "AnchorMinY"], "Anchor Min", rect.anchor_min);
-    pair(tree, state, body, ["AnchorMaxX", "AnchorMaxY"], "Anchor Max", rect.anchor_max);
-    pair(tree, state, body, ["PivotX", "PivotY"], "Pivot", rect.pivot);
 }
 
 pub(crate) fn authored_axis(tree: &mut UiTree, state: &EditorState, body: UiNodeId, rect: &RectTransform, axis: usize) {
@@ -286,6 +293,16 @@ fn anchor_preview(tree: &mut UiTree, id: &str, min: [f32; 2], max: [f32; 2], piv
     let pixel = |[x, y]: [f32; 2]| [4.0 + x.clamp(0.0, 1.0) * (width - 8.0), 4.0 + (1.0 - y.clamp(0.0, 1.0)) * (height - 8.0)];
     let [x0, y1] = pixel(min);
     let [x1, y0] = pixel(max);
+    for (offset, size, tint) in [
+        ([width * 0.5, 0.0], [1.0, height], 0x55845D),
+        ([0.0, height * 0.5], [width, 1.0], 0x995254),
+    ] {
+        let axis = tree.spawn(format!("{id}::axis"), WidgetKind::Panel, UiStyle {
+            absolute_pos: Some(offset), width: Some(size[0]), height: Some(size[1]), corner_radius: 0.0,
+            fill_color: crate::theme_ext::hex(tint), hit_test_transparent: true, ..Default::default()
+        });
+        tree.add_child(preview, axis);
+    }
     let [w, h] = [(x1 - x0).max(4.0), (y1 - y0).max(4.0)];
     let marker = tree.spawn(format!("{id}::anchors"), WidgetKind::Panel, UiStyle {
         absolute_pos: Some([(x0 + x1 - w) * 0.5, (y0 + y1 - h) * 0.5]), width: Some(w), height: Some(h), corner_radius: 1.0,
@@ -325,7 +342,9 @@ pub(crate) fn finalize_rect_clamp(tree: &mut UiTree, app: &App, state: &EditorSt
                 tree.set_style(field, UiStyle { border_color: pk::WARN, ..tree.get(field).unwrap().style });
             }
         }
-        label(tree, body, ["RectClampedWidth", "RectClampedHeight"][axis], ["Width · Clamped to 0", "Height · Clamped to 0"][axis], pk::WARN);
+        let parent = tree.get(body).and_then(|column| column.parent).and_then(|row| tree.get(row))
+            .filter(|row| row.name == "RectGeometry").and_then(|row| row.parent).unwrap_or(body);
+        label(tree, parent, ["RectClampedWidth", "RectClampedHeight"][axis], ["Width · Clamped to 0", "Height · Clamped to 0"][axis], pk::WARN);
         changed = true;
     }
     changed
@@ -426,9 +445,10 @@ fn image_section(tree: &mut UiTree, state: &EditorState, parent: UiNodeId) -> Op
     let id = FOLDS[4];
     let open = !state.canvas_fields_folded.contains(id);
     let menu = crate::inspector_image_fill::gradient::MENU;
-    component_header(tree, state, parent, id, Some((ic::IMAGE, pk::IC_UI_WIDGET)), "UI Image", open, Some((menu, ic::MORE_VERTICAL)));
+    component_header(tree, state, parent, id, Some((ic::IMAGE, pk::IC_UI_WIDGET)), "Image", open, Some((menu, ic::MORE_VERTICAL)));
     open.then(|| {
         let body = section_body(tree, &format!("{id}Body"));
+        tree.set_style(body, UiStyle { gap: 2.0, ..tree.get(body).unwrap().style });
         tree.add_child(parent, body);
         body
     })
@@ -439,6 +459,9 @@ pub(crate) fn section(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, 
     component_header(tree, state, parent, id, Some((icon, color)), title, open, None);
     open.then(|| {
         let body = section_body(tree, &format!("{id}Body"));
+        if matches!(id, "Fold_Rect" | "Fold_UiText") {
+            tree.set_style(body, UiStyle { gap: 2.0, ..tree.get(body).unwrap().style });
+        }
         tree.add_child(parent, body);
         body
     })
@@ -551,9 +574,20 @@ pub(crate) fn field_in_row_with_prefix(tree: &mut UiTree, state: &EditorState, r
         tree.spawn(format!("{id}::draft"), WidgetKind::TextInput {
             value: state.numeric_draft.clone(), placeholder: String::new(), focused: true, ime_preedit: state.ime_preedit.clone(),
         }, UiStyle { flex_grow: 1.0, width: Some(0.0), height: Some(height), text_color: pk::HI, text_align: TextAlign::Left, font_size: 12.0, ..Default::default() })
+    } else if field == "UiText" {
+        tree.spawn(format!("{id}::value"), WidgetKind::Label { text: value.into(), font_size: 12.0 }, UiStyle {
+            width: Some(0.0), flex_grow: 1.0, height: Some(height - 8.0), text_color: pk::HI, text_align: TextAlign::Left, ..Default::default()
+        })
     } else {
         kit::text_grow(tree, format!("{id}::value"), value, 12.0, pk::HI, FontKind::Sans)
     };
+    if field == "UiText" {
+        tree.set_style(button, UiStyle { clip_children: true, align_items: Some(Align::Start), pad: Some([6.0, 4.0, 6.0, 4.0]), ..tree.get(button).unwrap().style });
+        let lines = if state.focused_input == FocusedInput::InspectorCanvas && state.numeric_field.as_deref() == Some("UiText") { &state.numeric_draft } else { value };
+        let width = (crate::insp_widgets::inspector_available_width(tree, row) - 42.0).max(64.0);
+        let rows = lines.split('\n').map(|line| (kit::measure(line, 12.0, FontKind::Sans) / width).ceil().max(1.0)).sum::<f32>();
+        tree.set_style(node, UiStyle { height: Some((rows * 17.0).min(height - 8.0)), ..tree.get(node).unwrap().style });
+    }
     tree.add_child(button, node);
     tree.add_child(row, button);
 }

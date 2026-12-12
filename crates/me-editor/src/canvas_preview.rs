@@ -267,7 +267,7 @@ impl CanvasPreview {
         self.game_screen = None;
         self.game_spans.clear();
         self.normal_preview.begin_frame();
-        self.prepare_asset_previews(state, paint, resources.renderer);
+        self.prepare_asset_previews(app, state, paint, resources.renderer);
         let inspected = crate::inspector_particle_2d::inspected_sprite(state, app);
         state.particle_inspector.sprite_diagnostic = inspected.and_then(|reference| {
             self.sync_sprite(state, resources.renderer, reference.clone(), false);
@@ -553,12 +553,18 @@ impl CanvasPreview {
         }
     }
 
-    fn prepare_asset_previews(&mut self, state: &mut EditorState, paint: &PaintOutput, renderer: &mut SceneRenderer) {
+    fn prepare_asset_previews(&mut self, app: &App, state: &mut EditorState, paint: &PaintOutput, renderer: &mut SceneRenderer) {
         for slot in &paint.viewports {
             let id = slot.view_id;
             let size = [slot.rect.width.round(), slot.rect.height.round()];
             let is_editor = id == crate::sprite_importer::EDITOR_VIEW_ID;
-            let sprite_preview = if id == tile_preview::VIEW_ID { tile_preview::sprite(state) } else {
+            let sprite_preview = if id == tile_preview::VIEW_ID { tile_preview::sprite(state) }
+            else if id == crate::inspector_2d::sprite_browser::IMAGE_VIEW {
+                state.inspected_entity().and_then(|e| app.world.get::<me_scene::UiImage>(e))
+                    .map(|image| (SpriteReference { guid: image.sprite_guid, path: image.sprite_path.clone(), slice_id: image.sprite_slice_id }, image.color))
+            } else if crate::inspector_2d::sprite_browser::slot(id) {
+                crate::inspector_2d::sprite_browser::reference(state, id).map(|reference| (reference, [1.0; 4]))
+            } else {
                 crate::timeline_2d_panel::thumbnail(state, id).map(|(path, slice_id)| (SpriteReference { guid: None, path: state.rel_path(path), slice_id }, [1.0; 4]))
             };
             if let Some((reference, tint)) = sprite_preview {

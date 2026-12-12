@@ -225,6 +225,7 @@ fn inspector(state: &mut EditorState, app: &mut App) -> Result<String, String> {
     require(app.world.resource::<TransactionLog>().undo_len() == 1 && !state.scene_dirty, "same value selection dirtied history")?;
     let mut tree = UiTree::new();
     let root = tree.spawn("Probe", WidgetKind::Panel, UiStyle { width: Some(200.0), height: Some(640.0), padding: 8.0, ..Default::default() });
+    font_ui::primary(&mut tree, root, app, state, entity);
     font_ui::build(&mut tree, root, app, state, entity, 200.0);
     tree.set_root(root);
     tree.compute_layout(200.0, 640.0);
@@ -243,6 +244,7 @@ fn inspector(state: &mut EditorState, app: &mut App) -> Result<String, String> {
     require(state.undo(app).as_deref() == Some("Reorder UI Text Fallback Fonts") && ordered(app) == [first, second], "single Undo did not restore fallback order")?;
     let mut tree = UiTree::new();
     let root = tree.spawn("Probe", WidgetKind::Panel, UiStyle { width: Some(200.0), height: Some(640.0), padding: 8.0, ..Default::default() });
+    font_ui::primary(&mut tree, root, app, state, entity);
     font_ui::build(&mut tree, root, app, state, entity, 200.0);
     tree.set_root(root);
     tree.compute_layout(200.0, 640.0);

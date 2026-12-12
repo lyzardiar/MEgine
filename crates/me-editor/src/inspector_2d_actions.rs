@@ -122,15 +122,19 @@ pub(crate) fn sprite_choices(state: &EditorState) -> Vec<(usize, u32, String)> {
     images.sort_by_key(|(_, entry)| (entry.path.parent() != Some(&state.current_dir), &entry.path));
     let mut sprites = Vec::new();
     for (index, entry) in images {
-        let slices = crate::canvas_preview::asset_meta(&entry.path).filter(|meta| meta.sprite.mode == me_asset::SpriteMode::Multiple).map_or_else(Vec::new, |meta| meta.sprite.slices);
+        let slices = state.project_sprite_sources.get(&entry.path).map_or(&[][..], |source| source.slices.as_slice());
         let label = if slices.is_empty() { entry.name.clone() } else { format!("{} / Whole Sprite #0", entry.name) };
         sprites.push((index, 0, label));
-        sprites.extend(slices.into_iter().map(|slice| (index, slice.id, format!("{} / {} #{}", entry.name, slice.name, slice.id))));
+        sprites.extend(slices.iter().map(|slice| (index, slice.id, format!("{} / {} #{}", entry.name, slice.name, slice.id))));
     }
     sprites
 }
 
 pub(crate) fn handle_command(name: &str, state: &mut EditorState, app: &mut App) -> bool {
+    if let Some(fold) = ["Fold_RectAnchors", "Fold_UiTextExtra", "Fold_UiTextConfigured"].into_iter().find(|&id| id == name) {
+        if !state.canvas_fields_folded.remove(fold) { state.canvas_fields_folded.insert(fold); }
+        return true;
+    }
     if adaptive::command(name, state, app) { return true; }
     if crate::inspector_drag_drop_actions::entry_command(name, state, app) { return true; }
     if crate::inspector_2d::inspector_sprite_shape_2d::actions::command(name, state, app) || crate::inspector_sprite_mask::command(name, state, app) { return true; }
@@ -151,6 +155,14 @@ pub(crate) fn handle_command(name: &str, state: &mut EditorState, app: &mut App)
     }
     let Some(entity) = state.inspected_entity() else { return false };
     if crate::canvas_binding_ui::command(name, state, app.world.get::<UiCanvas>(entity)) { return true; }
+    if name == "UiTextRichToggle" {
+        if !state.is_playing && !state.locked_entities.contains(&entity.to_bits())
+            && let Some(mut text) = app.world.get::<UiText>(entity).cloned() {
+            text.rich_text = !text.rich_text;
+            edit_components(state, app, entity, "Toggle Rich Text", [Edit::Text(Some(text))]);
+        }
+        return true;
+    }
     if crate::inspector_raw_image::command(name, state, app, entity) { return true; }
     if crate::inspector_canvas_sprite_swap::command(name, state, app, entity) { return true; }
     if text_overflow::command(name, state, app, entity) { return true; }
@@ -180,6 +192,9 @@ pub(crate) fn handle_command(name: &str, state: &mut EditorState, app: &mut App)
     }
     if matches!(name, "CanvasCameraPickBtn" | "SortingLayerPickBtn" | "CamProjPickBtn" | "CamClearFlagsPickBtn" | "CanvasScaleModePickBtn"
         | "UiAlignHPickBtn" | "UiAlignVPickBtn" | "UiBtnActionPickBtn" | "SpriteAssetPickBtn" | "UiImgSpritePickBtn") {
+        if matches!(name, "SpriteAssetPickBtn" | "UiImgSpritePickBtn") {
+            crate::inspector_2d::sprite_browser::open(state, app, entity, name);
+        }
         state.canvas_picker = Some(name.into());
         state.canvas_picker_page = 0;
         state.open_menu = OpenMenu::CanvasPicker;

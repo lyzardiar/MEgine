@@ -291,7 +291,7 @@ fn build_tabs_group(
         let close_id = format!("DockClose_{path}_{i}");
         let (glyph, ic_col) = panel_icon(&tab.id);
         let tw = if shrink { compact_width } else { width };
-        let tight = tw < 62.0;
+        let tight = tw < 62.0 || (active_id == "inspector" && shrink);
         let hov = state.hovered == tab_node_id || state.hovered == close_id;
 
         let b = tree.spawn(
@@ -320,8 +320,10 @@ fn build_tabs_group(
             if is_act { pk::HI } else { pk::MUTED },
             if is_act { FontKind::SansSemibold } else { FontKind::Sans },
         );
-        if tw >= 46.0 { tree.add_child(b, ic_n); }
-        tree.add_child(b, lbl);
+        let icon_only = active_id == "inspector" && tw < 62.0;
+        if tw >= 46.0 || icon_only { tree.add_child(b, ic_n); }
+        if icon_only { tree.get_mut(b).unwrap().accessible_label = Some(title.into()); }
+        else { tree.add_child(b, lbl); }
 
         if can_close {
             let show_x = is_act || hov;

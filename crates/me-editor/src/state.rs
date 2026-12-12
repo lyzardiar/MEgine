@@ -159,6 +159,7 @@ pub struct EditorState {
     pub(crate) canvas_picker: Option<String>,
     pub(crate) canvas_swap: crate::inspector_canvas_sprite_swap::Inspector,
     pub(crate) canvas_picker_page: usize,
+    pub(crate) sprite_browser: crate::inspector_2d::sprite_browser::Browser,
     pub(crate) text_overflow_picker_owner: Option<Entity>,
     pub(crate) inline_sprite_inspector: crate::inspector_2d::inline_sprites::AuthorState,
     pub(crate) standard_dropdown_page: Option<(Entity, usize)>,
@@ -242,6 +243,7 @@ pub struct EditorState {
     pub custom_textures: Vec<(String, u32, bool)>,
 
     pub color_target: Option<ColorTarget>,
+    pub(crate) color_wheel: crate::color_picker::wheel::Wheel,
     pub context_comp: Option<CompKind>,
     pub copied_entity: Option<EntityRecord>,
     pub copied_transform: Option<LocalTransform>,
@@ -441,6 +443,7 @@ impl EditorState {
             canvas_picker: None,
             canvas_swap: Default::default(),
             canvas_picker_page: 0,
+            sprite_browser: Default::default(),
             text_overflow_picker_owner: None,
             inline_sprite_inspector: Default::default(),
             standard_dropdown_page: None,
@@ -468,7 +471,7 @@ impl EditorState {
             project_sprite_slice: 0,
             expanded_project_sprites: HashSet::new(),
             layout_inspector: Default::default(),
-            canvas_fields_folded: Default::default(),
+            canvas_fields_folded: ["Fold_RectAnchors", "Fold_UiTextExtra"].into(),
             rect_tool: false,
             scene_lighting_2d: true,
             camera_follow: Default::default(),
@@ -527,6 +530,7 @@ impl EditorState {
             skin_ui: Default::default(),
             custom_textures: Vec::new(),
             color_target: None,
+            color_wheel: Default::default(),
             context_comp: None,
             copied_entity: None,
             copied_transform: None,
@@ -708,6 +712,8 @@ impl EditorState {
 
     pub fn close_menus(&mut self) {
         if crate::inspector_panel::prefab::apply::writing(self) { return; }
+        self.sprite_browser = Default::default();
+        self.color_wheel = Default::default();
         if self.raw_image_tint_draft.take().is_some() { self.color_target = None; }
         crate::inspector_standard_control_actions::close_scrollbar_picker(self);
         crate::canvas_layout_actions::aspect::close_picker(self);

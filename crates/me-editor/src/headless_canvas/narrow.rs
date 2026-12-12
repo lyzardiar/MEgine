@@ -36,6 +36,7 @@ fn verify_layouts(editor: &mut Verification, fixture: &Path, output: &Path) -> V
         println!("Canvas layout {name}");
         editor.state.apply_layout(layout);
         editor.state.select_by_name(&mut editor.app, BUTTON);
+        if editor.state.canvas_fields_folded.contains("Fold_RectAnchors") { editor.click("Fold_RectAnchors"); }
         let entity = editor.entity(BUTTON);
         assert_control(&editor.tree(), "PlayButton");
         assert_control(&editor.tree(), "Scene2DBtn");

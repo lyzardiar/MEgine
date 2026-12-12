@@ -92,6 +92,141 @@ fn bottom(rect: UiRect) -> f32 { rect.y + rect.height }
 fn center(rect: UiRect) -> [f32; 2] { [rect.x + rect.width * 0.5, rect.y + rect.height * 0.5] }
 fn near(a: f32, b: f32) { assert!((a - b).abs() <= 1.0, "{a} vs {b}"); }
 
+const CANVAS: &str = "assets/canvas-2d-mvp/scenes/Main.mscene.ron";
+
+#[test]
+fn canvas_inspector_geometry_and_text() {
+    for width in [200.0, 368.0, 424.0] {
+        let mut p = Probe::new(width, "Header_TitleText", Some(CANVAS));
+        let tree = p.tree();
+        let x = rect(&tree, "CanvasEdit_RectLeft");
+        let y = rect(&tree, "CanvasEdit_RectTop");
+        near(x.y, y.y);
+        near(x.x, rect(&tree, "CanvasEdit_RectRight").x);
+        near(y.x, rect(&tree, "CanvasEdit_RectBottom").x);
+        assert!(x.width >= 60.0 && x.x + x.width <= y.x);
+        assert!(rect(&tree, "CanvasEdit_UiText").width >= width - 32.0);
+        assert!(crate::workspace::find_rect(&tree, "VirtualCamera2D_Section").is_none());
+        assert!(crate::workspace::find_rect(&tree, "CanvasEdit_AnchorMinX").is_none());
+        p.click("Fold_RectAnchors");
+        let tree = p.tree();
+        for name in ["AnchorMinX", "AnchorMinY", "AnchorMaxX", "AnchorMaxY", "PivotX", "PivotY"] {
+            assert!(rect(&tree, &format!("CanvasEdit_{name}")).width >= 64.0);
+        }
+        p.click("Fold_RectAnchors");
+        let before = p.app.world.get::<me_scene::UiText>(p.entity).unwrap().clone();
+        p.click("CanvasPick_UiAlignHPickBtn_2");
+        p.click("CanvasPick_UiAlignVPickBtn_2");
+        p.click("UiTextRichToggle");
+        let text = p.app.world.get::<me_scene::UiText>(p.entity).unwrap();
+        assert_eq!(text.h_align, me_scene::UiTextAlignH::Right);
+        assert_eq!(text.v_align, me_scene::UiTextAlignV::Bottom);
+        assert_ne!(text.rich_text, before.rich_text);
+    }
+}
+
+#[test]
+fn canvas_inspector_sprite_search_bind_clear() {
+    let mut p = Probe::new(368.0, "TopRight_BadgeIcon", Some(CANVAS));
+    let before = p.app.world.get::<me_scene::UiImage>(p.entity).unwrap().clone();
+    let image = p.tree();
+    near(rect(&image, "CanvasEdit_RectPosX").y, rect(&image, "CanvasEdit_RectPosY").y);
+    near(rect(&image, "CanvasEdit_RectWidth").y, rect(&image, "CanvasEdit_RectHeight").y);
+    near(rect(&image, "OpenColor_UiImage").x, rect(&image, "UiImgSpritePickBtn").x);
+    p.click("UiImgSpritePickBtn");
+    p.click("SpriteBrowserScene");
+    p.key(KeyCode::KeyH, ModifiersState::empty(), Some("hero_sentinel"));
+    let node = p.tree();
+    let name = node.iter().find(|(_, n)| n.accessible_label.as_deref() == Some("hero_sentinel.png")).unwrap().1.name.clone();
+    p.click(&name);
+    assert!(p.app.world.get::<me_scene::UiImage>(p.entity).unwrap().sprite_path.ends_with("hero_sentinel.png"));
+    p.state.undo(&mut p.app).unwrap();
+    assert_eq!(p.app.world.get::<me_scene::UiImage>(p.entity), Some(&before));
+    p.click("UiImgSpritePickBtn");
+    p.key(KeyCode::KeyN, ModifiersState::empty(), Some("none"));
+    p.tap(KeyCode::Enter);
+    assert!(p.app.world.get::<me_scene::UiImage>(p.entity).unwrap().sprite_path.is_empty());
+}
+
+#[test]
+fn canvas_inspector_sprite_slice_round_trip() {
+    let path = "sprite-atlas-pixel-perfect/Textures/Panel.png";
+    let mut p = Probe::new(368.0, "TopRight_BadgeIcon", Some(CANVAS));
+    let before = p.app.world.get::<me_scene::UiImage>(p.entity).unwrap().clone();
+    let index = p.state.asset_index.iter().position(|entry| entry.path.ends_with(path)).unwrap();
+    p.click("UiImgSpritePickBtn");
+    p.key(KeyCode::KeyP, ModifiersState::empty(), Some(path));
+    p.click(&format!("CanvasPick_UiImgSpritePickBtn_{index}-3"));
+    let image = p.app.world.get::<me_scene::UiImage>(p.entity).unwrap();
+    assert!(image.sprite_path.ends_with(path));
+    assert!(image.sprite_guid.is_some());
+    assert_eq!(image.sprite_slice_id, 3);
+    p.state.undo(&mut p.app).unwrap();
+    assert_eq!(p.app.world.get::<me_scene::UiImage>(p.entity), Some(&before));
+
+    let mut p = Probe::new(200.0, "GemWest_FlipX", Some("assets/sprite-normal-lighting-2d/scenes/FlipRotation.mscene.ron"));
+    let before = p.sprite().clone();
+    p.click("SpriteAssetPickBtn");
+    p.key(KeyCode::KeyP, ModifiersState::empty(), Some(path));
+    p.tap(KeyCode::ArrowRight);
+    p.tap(KeyCode::Enter);
+    assert_eq!(p.sprite().sprite_slice_id, 3);
+    assert!(p.sprite().sprite_path.ends_with(path));
+    p.state.undo(&mut p.app).unwrap();
+    assert_eq!(p.sprite(), &before);
+}
+
+#[test]
+fn canvas_inspector_color_wheel_transactions() {
+    let mut p = Probe::new(368.0, "TopRight_BadgeIcon", Some(CANVAS));
+    let color = |p: &Probe| p.app.world.get::<me_scene::UiImage>(p.entity).unwrap().color;
+    let before = color(&p);
+    let history = p.history();
+    p.click("OpenColor_UiImage");
+    let tree = p.tree();
+    let wheel = rect(&tree, "ColorWheel");
+    let [x, y] = center(wheel);
+    p.click_point(&tree, [x, y - 0.44 * wheel.height], "ColorWheel");
+    assert_eq!(color(&p), before);
+    p.input.cursor_px = [x, y];
+    p.input.handle_mouse_button(MouseButton::Left, ElementState::Pressed, &tree, &mut p.state, &mut p.app, None);
+    p.input.handle_cursor_moved(x + 0.2 * wheel.width, y, Some(&tree), &mut p.state, &mut p.app);
+    assert_eq!(p.history(), history);
+    p.input.handle_mouse_button(MouseButton::Left, ElementState::Released, &tree, &mut p.state, &mut p.app, None);
+    let [r,g,b,_] = color(&p);
+    assert!(g > r && r > b && (g - 0.5).abs() < 0.01, "{r} {g} {b}");
+    assert_eq!(p.history().0, history.0 + 1);
+    p.click("ColorHex");
+    p.key(KeyCode::Digit1, ModifiersState::empty(), Some("#11223380"));
+    p.tap(KeyCode::Enter);
+    let expected = [17.,34.,51.,128.].map(|v| v / 255.);
+    assert_eq!(color(&p), expected);
+    p.click("ColorValueG");
+    p.key(KeyCode::Digit9, ModifiersState::empty(), Some("999"));
+    p.tap(KeyCode::Enter);
+    assert_eq!(color(&p), expected);
+    p.tap(KeyCode::Escape);
+    p.click("ColorHex");
+    p.key(KeyCode::KeyA, ModifiersState::empty(), Some("AABBCC"));
+    p.tap(KeyCode::Enter);
+    assert_eq!(color(&p), [170.,187.,204.,128.].map(|v| v / 255.));
+    let checkpoint = p.history();
+    let tree = p.tree();
+    p.input.cursor_px = center(rect(&tree, "Slider_ColorR"));
+    p.input.handle_mouse_button(MouseButton::Left, ElementState::Pressed, &tree, &mut p.state, &mut p.app, None);
+    assert!((color(&p)[0] - 0.5).abs() < 0.01);
+    p.tap(KeyCode::Escape);
+    p.input.handle_mouse_button(MouseButton::Left, ElementState::Released, &tree, &mut p.state, &mut p.app, None);
+    assert_eq!(color(&p), [170.,187.,204.,128.].map(|v| v / 255.));
+    assert_eq!(p.history(), checkpoint);
+    p.state.undo(&mut p.app).unwrap();
+    assert_eq!(color(&p), expected);
+    p.state.undo(&mut p.app).unwrap();
+    assert_eq!(color(&p), [r,g,b,1.0]);
+    p.state.undo(&mut p.app).unwrap();
+    assert_eq!(color(&p), before);
+}
+
 fn label_fits(tree: &UiTree, id: &str) {
     let label = node(tree, id);
     let WidgetKind::Label { text, font_size } = &label.kind else { panic!("{id} is not text"); };

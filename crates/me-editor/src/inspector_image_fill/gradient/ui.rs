@@ -16,10 +16,7 @@ fn button(tree: &mut UiTree, parent: UiNodeId, state: &EditorState, id: &str, te
 }
 
 fn field(tree: &mut UiTree, body: UiNodeId, state: &EditorState, id: &str, label: &str, value: &str, editable: bool) -> UiNodeId {
-    let row = kit::row(tree, format!("{id}Row"), 24.0, 5.0, [0.0; 2]);
-    let caption = kit::text(tree, format!("{id}Row::lbl"), label, 12.0, pk::TEXT, FontKind::Sans, Some(94.0));
-    tree.add_child(row, caption);
-    tree.add_child(body, row);
+    let row = crate::insp_widgets::property_rows(tree, body, &format!("{id}Row"), label, 72.0, 4.0).1;
     let focus = state.focus_panel == FocusPanel::Inspector && state.prefab_ui.keyboard.as_ref().or(state.canvas_controls.focus.as_ref()).is_some_and(|focus| focus == id);
     button(tree, row, state, id, value, None, editable, focus)
 }

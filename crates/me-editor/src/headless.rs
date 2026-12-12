@@ -393,6 +393,19 @@ pub fn run_capture_editor(out_path: &Path, args: &[String]) {
         crate::control_actions::inspect_asset(&mut editor_state, path);
     }
     if let Some(sel) = arg_value(args, "--select") { editor_state.select_by_name(&mut app, sel); }
+    if let Some(picker) = arg_value(args, "--inspector-picker") {
+        match picker {
+            "sprite" | "image" => {
+                let id = if picker == "sprite" { "SpriteAssetPickBtn" } else { "UiImgSpritePickBtn" };
+                crate::inspector_2d_actions::handle_command(id, &mut editor_state, &mut app);
+            }
+            "color" => {
+                editor_state.color_target = Some(state::ColorTarget::Canvas(crate::canvas_color::CanvasColor::Image));
+                editor_state.open_menu = state::OpenMenu::ColorPicker;
+            }
+            _ => panic!("Expected sprite, image or color"),
+        }
+    }
     if args.iter().any(|a| a == "--playing") { editor_state.enter_play_mode(&mut app); }
     if let Some(scroll) = arg_value(args, "--inspector-scroll").and_then(|v| v.parse::<f32>().ok()).filter(|v| v.is_finite()) {
         editor_state.insp_scroll = scroll.max(0.0);

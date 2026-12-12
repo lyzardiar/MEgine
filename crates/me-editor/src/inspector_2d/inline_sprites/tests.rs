@@ -71,6 +71,7 @@ impl Editor {
 #[test]
 fn insert_rebind_clear_and_restore_are_atomic() {
     let mut editor = Editor::new(UiText { text: "A<SPRITE=sprite_1>中\\".into(), ..Default::default() });
+    editor.click("Fold_UiTextExtra");
     editor.click(TOGGLE);
     assert!(editor.text().inline_sprites_enabled);
     editor.click(INSERT);
