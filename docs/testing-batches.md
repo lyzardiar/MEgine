@@ -4,6 +4,8 @@
 
 ## 2026-12-12　原生编辑器交互审查
 
+- `E28`、`E29`、`E30` 对应 `3f3491e616..b674a0a65d`（含首尾）。Windows Debug 首轮 54/57，浮窗遮挡读回通过。修正两个输入用例缺少 Canvas 运行时、Windows 规范化折叠父目录片段后，加入动画共用配对创建及项目挂载检查。受影响范围复测 28/28，退出 0。证据在本地 `tmp/docs-artifacts/editor-wave2/batch5-assets*.log`。未重复上一批的持续滚动探针。
+
 - `E21`、`E23`、`E27` 对应 `b30c93a9ea..6bcd262223`（含首尾）。Windows Debug 联合测试首轮编辑器 31/32、场景 31/31，网格计数误含行内图标和文字，改用实际可视高度核对直接子行，复测大目录、切片和 GPU 光照隔离 3/3。导航 UI 与故障回放均退出 0。首次故障回放把重新规划和移动误定为同一步，按 `navmesh-link-3d.md` 第 3.2 节分开断言后，缺失、热删除、校验和及版本错误均通过。离屏复看了灯光页。证据在本地 `tmp/docs-artifacts/editor-wave2/batch4-*`、`lighting-final.png` 和 `nav-ui/`。Player 对照、长期滚动待测。
 
 - `E18`、`E19`、`E20` 对应 `2b40f9f9e5..1f50f61ae5`（含首尾）。Windows Debug 修复 GPU 测试缺少 Debug 实现后，编辑器 33/33 通过。渲染层首轮 9/11，开启录制并使用实际绘制和像素读回后复测 2/2，构建窗口和打包复测 9/9。场景切换样例改为全局脚本入口，保留原有元数据，场景清单 10 项和样例、损坏校验 2 项通过，未再出现脚本错误。以上复测退出 0。证据在本地 `tmp/docs-artifacts/editor-wave2/` 下的 `batch3-integrated*.log`、`batch3-scenes3.out`、`gpu3/editor-smoke.json`、`build-final.png`、`player-final.png`。Web、Android 实包及其他硬件待测。
