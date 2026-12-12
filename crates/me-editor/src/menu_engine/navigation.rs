@@ -25,7 +25,8 @@ impl Navigation {
         // snapshot as cascades without taking keys from independent text pickers.
         let navigable = menu == OpenMenu::GameCanvasWarnings || entries.iter().any(|entry| match entry {
             MenuEntry::Submenu { .. } => true,
-            MenuEntry::Item { id, .. } => crate::inspector_actions::folds::is_command(id),
+            MenuEntry::Item { id, .. } => crate::inspector_actions::folds::is_command(id)
+                || crate::inspector_canvas_control_actions::menu::anchor_for_action(id).is_some(),
             _ => false,
         });
         *self.rendered.borrow_mut() = navigable.then_some((menu, entries));
@@ -122,6 +123,12 @@ pub(crate) fn key(state: &mut EditorState, app: &mut App, code: KeyCode, pressed
             } else if code == Escape { state.close_menus(); }
         }
         _ if rows.is_empty() => {}
+        Enter | NumpadEnter if current.is_none() && focus.is_some_and(|id|
+            crate::inspector_canvas_control_actions::menu::anchor_for_action(id).is_some()) => {
+            // A removed neighbor can disable Move Up/Down while the menu is
+            // open. Never substitute the first command (Reset) in its place.
+            state.close_menus();
+        }
         ArrowUp | ArrowDown | Home | End => {
             let last = rows.len() - 1;
             let index = match code {

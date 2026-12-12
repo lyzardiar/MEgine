@@ -120,9 +120,31 @@ fn canvas_control_owner_reopening_same_popup_rejects_old_move_and_keyboard_moves
     assert_eq!(editor.state.open_menu, OpenMenu::CanvasPicker);
     let tree = editor.tree();
     assert!(find_rect(&tree, &new_move).is_some());
-    editor.state.menu_navigation.focus = Some(new_move);
+    editor.key(KeyCode::Home, ModifiersState::empty());
+    editor.key(KeyCode::ArrowDown, ModifiersState::empty());
+    assert_eq!(editor.state.menu_navigation.focus.as_deref(), Some(new_move.as_str()));
     editor.key(KeyCode::Enter, ModifiersState::empty());
     assert!(editor.state.canvas_controls.order(target) == [Control::Scroll, mask, Control::Input]);
+    assert_eq!(editor.state.open_menu, OpenMenu::None);
+}
+
+#[test]
+fn canvas_control_owner_disabled_move_never_becomes_keyboard_reset() {
+    let mut editor = Editor::new();
+    let target = spawn(&mut editor, "Target");
+    inspect(&mut editor, target);
+    let mask = Control::Mask;
+    editor.click(mask.menu_id());
+    let _ = editor.tree();
+    editor.key(KeyCode::Home, ModifiersState::empty());
+    editor.key(KeyCode::ArrowDown, ModifiersState::empty());
+    assert_eq!(editor.state.menu_navigation.focus, Some(menu::action_id(&editor.state, mask, menu::Action::MoveDown)));
+    editor.app.world.entity_mut(target).remove::<(ScrollRect, UiInputField)>();
+    let _ = editor.tree();
+    let before = history(&editor);
+    editor.key(KeyCode::Enter, ModifiersState::empty());
+    assert_eq!(padding(&editor, target), [7.0; 4]);
+    assert_eq!(history(&editor), before);
     assert_eq!(editor.state.open_menu, OpenMenu::None);
 }
 
