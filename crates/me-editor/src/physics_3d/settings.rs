@@ -70,6 +70,15 @@ pub(super) fn entity_command(name: &str, state: &mut EditorState, app: &mut App)
         _ => None,
     };
     if let Some(menu) = menu {
+        if matches!(menu, OpenMenu::BodyKindPick | OpenMenu::ColliderShapePick) {
+            if state.open_menu == menu {
+                state.close_menus();
+            } else {
+                let anchor = if menu == OpenMenu::BodyKindPick { "RbKindPickBtn" } else { "ColShapePickBtn" };
+                crate::inspector_actions::components::bind_named_menu(state, menu, anchor);
+            }
+            return true;
+        }
         if matches!(name, "CompMenu_RigidBody" | "CompMenu_Collider") {
             let bounds = state.physics_3d_ui.tab_order.borrow();
             if let Some((_, rect)) = bounds.1.iter().find(|(id, _)| id == name) { state.context_pos = [rect.x, rect.y + rect.height]; }

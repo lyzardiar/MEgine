@@ -13,6 +13,9 @@ use crate::workspace::find_rect;
 
 #[path = "physics_3d/actions.rs"]
 mod actions;
+#[cfg(test)]
+#[path = "physics_3d/picker_owner_tests.rs"]
+mod picker_owner_tests;
 #[path = "physics_3d/material.rs"]
 pub(crate) mod material;
 #[path = "physics_3d/inspector.rs"]

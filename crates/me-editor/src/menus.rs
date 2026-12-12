@@ -431,24 +431,28 @@ pub fn attach_active_popover(
             ("InspLayerPick", items)
         }
         OpenMenu::BodyKindPick => {
+            let editable = crate::inspector_actions::components::current_owner(state, app)
+                .is_some_and(|owner| crate::inspector_actions::components::blocked(state, app, owner).is_empty());
             let cur = state.inspected_entity().and_then(|e| app.world.get::<RigidBody3D>(e)).map(|r| r.kind);
             (
                 "RbKindPickBtn",
                 vec![
-                    item_ex("RbKind_Dynamic", None, "Dynamic", "", true, cur == Some(BodyKind::Dynamic)),
-                    item_ex("RbKind_Fixed", None, "Static (Fixed)", "", true, cur == Some(BodyKind::Fixed)),
-                    item_ex("RbKind_Kinematic", None, "Kinematic", "", true, cur == Some(BodyKind::KinematicPosition)),
+                    item_ex("RbKind_Dynamic", None, "Dynamic", "", editable, cur == Some(BodyKind::Dynamic)),
+                    item_ex("RbKind_Fixed", None, "Static (Fixed)", "", editable, cur == Some(BodyKind::Fixed)),
+                    item_ex("RbKind_Kinematic", None, "Kinematic", "", editable, cur == Some(BodyKind::KinematicPosition)),
                 ],
             )
         }
         OpenMenu::ColliderShapePick => {
+            let editable = crate::inspector_actions::components::current_owner(state, app)
+                .is_some_and(|owner| crate::inspector_actions::components::blocked(state, app, owner).is_empty());
             let cur = state.inspected_entity().and_then(|e| app.world.get::<Collider3D>(e)).map(|c| c.shape);
             (
                 "ColShapePickBtn",
                 vec![
-                    item_ex("ColShape_Box", Some(ic::BOX), "Box Collider", "", true, matches!(cur, Some(ColliderShape3D::Cuboid { .. }))),
-                    item_ex("ColShape_Sphere", Some(ic::CIRCLE), "Sphere Collider", "", true, matches!(cur, Some(ColliderShape3D::Ball { .. }))),
-                    item_ex("ColShape_Capsule", Some(ic::SHAPES), "Capsule Collider", "", true, matches!(cur, Some(ColliderShape3D::CapsuleX { .. } | ColliderShape3D::CapsuleY { .. } | ColliderShape3D::CapsuleZ { .. }))),
+                    item_ex("ColShape_Box", Some(ic::BOX), "Box Collider", "", editable, matches!(cur, Some(ColliderShape3D::Cuboid { .. }))),
+                    item_ex("ColShape_Sphere", Some(ic::CIRCLE), "Sphere Collider", "", editable, matches!(cur, Some(ColliderShape3D::Ball { .. }))),
+                    item_ex("ColShape_Capsule", Some(ic::SHAPES), "Capsule Collider", "", editable, matches!(cur, Some(ColliderShape3D::CapsuleX { .. } | ColliderShape3D::CapsuleY { .. } | ColliderShape3D::CapsuleZ { .. }))),
                 ],
             )
         }

@@ -91,6 +91,8 @@ impl MenuOwner {
                 CompKind::ScriptSlot(_) => false, // Script slots have their own owner and command path.
             },
             Source::Named(_, anchor) => match anchor {
+                "RbKindPickBtn" => world.get::<me_physics::RigidBody3D>(entity).is_some_and(|body| body.enabled),
+                "ColShapePickBtn" => world.get::<me_physics::Collider3D>(entity).is_some_and(|collider| collider.enabled),
                 layout::GROUP_MENU => world.get::<me_scene::UiLayoutGroup>(entity).is_some(),
                 layout::ELEMENT_MENU => world.get::<me_scene::UiLayoutElement>(entity).is_some(),
                 layout::aspect::MENU => world.get::<me_scene::AspectRatioFitter>(entity).is_some(),
@@ -187,6 +189,8 @@ pub(crate) fn pointer_menu_current(tree: &UiTree, state: &EditorState) -> bool {
 
 fn named_action(id: &str) -> Option<&'static str> {
     match id {
+        "RbKind_Dynamic" | "RbKind_Fixed" | "RbKind_Kinematic" => Some("RbKindPickBtn"),
+        "ColShape_Box" | "ColShape_Sphere" | "ColShape_Capsule" => Some("ColShapePickBtn"),
         "LayoutMenu_Reset" | "LayoutMenu_Remove" | "LayoutMenu_BakeToRects" => {
             Some(layout::GROUP_MENU)
         }
