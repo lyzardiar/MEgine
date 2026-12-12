@@ -446,20 +446,26 @@ fn page_button(tree: &mut UiTree, state: &EditorState, row: UiNodeId, id: &str, 
     tree.add_child(row, btn);
 }
 
-fn create(state: &mut EditorState) {
+fn create_path(state: &EditorState) -> std::io::Result<PathBuf> {
+    use crate::asset_db::creation;
+    use std::io::{Error, ErrorKind};
     let folder = if state.current_dir.starts_with(&state.assets_root) { &state.current_dir } else { &state.assets_root };
-    let Some(path) = (1..=10000).map(|i| folder.join(if i == 1 { "New Sprite Atlas.spriteatlas.ron".into() } else { format!("New Sprite Atlas {i}.spriteatlas.ron") }))
-        .find(|path| !path.exists() && !AssetMeta::sidecar_path(path).exists()) else {
-        state.log("ERR", "Cannot choose an unused Sprite Atlas name");
-        return;
-    };
-    let meta = AssetMeta::for_path(&state.rel_path(&path), ImporterKind::SpriteAtlas);
-    let result = SpriteAtlas::default().write(&path).and_then(|()| {
-        if let Err(error) = meta.write(&path) { let _ = std::fs::remove_file(&path); return Err(error); }
-        Ok(())
-    });
-    match result {
-        Ok(()) => {
+    let content = ron::ser::to_string_pretty(&SpriteAtlas::default(), ron::ser::PrettyConfig::default()).map_err(Error::other)?;
+    for index in 1..=10000 {
+        let name = if index == 1 { "New Sprite Atlas.spriteatlas.ron".into() } else { format!("New Sprite Atlas {index}.spriteatlas.ron") };
+        let path = folder.join(name);
+        match creation::create(state, &path, content.as_bytes(), ImporterKind::SpriteAtlas) {
+            Ok(()) => return Ok(path),
+            Err(error) if error.kind() == ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(error),
+        }
+    }
+    Err(Error::other("Cannot choose an unused Sprite Atlas name"))
+}
+
+fn create(state: &mut EditorState) {
+    match create_path(state) {
+        Ok(path) => {
             state.refresh_assets();
             state.selected_asset = Some(path.clone());
             state.project_sprite_slice = 0;
@@ -471,3 +477,6 @@ fn create(state: &mut EditorState) {
         Err(error) => state.log("ERR", format!("Create Sprite Atlas: {error}")),
     }
 }
+
+#[cfg(test)]
+mod guard_tests;

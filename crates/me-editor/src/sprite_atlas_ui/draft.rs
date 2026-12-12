@@ -77,10 +77,15 @@ pub(crate) fn save(state: &mut EditorState, pack: bool) -> bool {
         validate_atlas_draft(&state.project_root, &path, &draft.author, pack)
             .map_err(|err| format!("Validate {} inputs: {err}. Correct the parameters or members and retry.", if pack { "Pack" } else { "Apply" }))?;
         if draft.author != draft.applied {
-            check_bytes(&path, "Atlas author file", &draft.original)?;
-            check_bytes(&AssetMeta::sidecar_path(&path), "Atlas sidecar", &draft.original_meta)?;
-            draft.author.write(&path).map_err(|err| format!("Save Atlas author file {}: {err}. Retry Apply.", path.display()))?;
-            draft.original = std::fs::read(&path).ok();
+            let scratch = path.parent().ok_or("Atlas has no parent directory")?;
+            let sidecar = AssetMeta::sidecar_path(&path);
+            let written = me_project::atomic_ron_checked(&path, scratch, &draft.author, true, || {
+                check_bytes(&path, "Atlas author file", &draft.original)
+                    .map_err(|reason| me_project::ProjectError::at("RevisionConflict", &path, reason))?;
+                check_bytes(&sidecar, "Atlas sidecar", &draft.original_meta)
+                    .map_err(|reason| me_project::ProjectError::at("RevisionConflict", &sidecar, reason))
+            }).map_err(|err| format!("Save Atlas author file {}: {err}. Retry Apply.", path.display()))?;
+            draft.original = Some(written);
             draft.applied = draft.author.clone();
             draft.stale = draft.packed.is_some();
         }

@@ -1,6 +1,7 @@
 //! Publish complete Project assets without replacing a file or an orphan sidecar.
 pub(crate) mod os_drop;
-use super::trash::{move_pair, pin_asset_parents};
+use super::trash::pin_asset_parents;
+use me_project::rename_exclusive;
 use crate::state::EditorState;
 use me_asset::{AssetMeta, ImporterKind as Kind};
 use me_base::AssetGuid;
@@ -148,9 +149,38 @@ fn duplicate_meta(state: &EditorState, source: &Path, kind: Option<Kind>) -> Res
     encoded(meta).map(Some)
 }
 
-// Stage on the same volume. The shared exclusive move checks both destinations again
-// and rolls back the payload if the sidecar cannot be moved.
+// Move the public name aside before inspecting it. Another writer may have
+// replaced it between our two exclusive renames, even with identical bytes.
+fn rollback_sidecar(path: &Path, recovery: &Path, owner: &File, expected: &[u8]) -> Result<()> {
+    match rename_exclusive(path, recovery) {
+        Ok(()) => {}
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error),
+    }
+    let ours = (|| -> Result<bool> {
+        let file = me_project::open_plain_file(recovery, false, false)?;
+        if !me_project::same_open_file(owner, &file)? { return Ok(false); }
+        let mut bytes = Vec::new();
+        file.take(expected.len() as u64 + 1).read_to_end(&mut bytes)?;
+        Ok(bytes == expected)
+    })();
+    if matches!(ours, Ok(true)) {
+        return fs::remove_file(recovery).map_err(|error| Error::other(format!(
+            "Cannot remove rolled-back sidecar at {}: {error}", recovery.display()
+        )));
+    }
+    // If the public name is occupied again, keep the displaced file outside
+    // the auto-cleaned stage and include its recovery path in the diagnostic.
+    rename_exclusive(recovery, path).map_err(|error| Error::other(format!(
+        "Cannot restore external sidecar {}: {error}. Its contents remain at {}", path.display(), recovery.display()
+    )))
+}
+
 fn publish(path: &Path, mut source: impl Read, meta: Option<&[u8]>) -> Result<()> {
+    let sidecar = AssetMeta::sidecar_path(path);
+    if occupied(path)? || occupied(&sidecar)? {
+        return Err(Error::new(ErrorKind::AlreadyExists, "Asset or .meta already exists"));
+    }
     let folder = path.parent().ok_or_else(|| Error::other("Missing asset directory"))?;
     let stage = me_project::StagingDir::new(folder).map_err(Error::other)?;
     let staged = stage.path().join("asset");
@@ -158,12 +188,18 @@ fn publish(path: &Path, mut source: impl Read, meta: Option<&[u8]>) -> Result<()
     io::copy(&mut source, &mut file)?;
     file.sync_all()?;
     drop(file);
-    if let Some(bytes) = meta {
-        let mut sidecar = File::create_new(AssetMeta::sidecar_path(&staged))?;
-        sidecar.write_all(bytes)?;
-        sidecar.sync_all()?;
+    let Some(bytes) = meta else { return rename_exclusive(&staged, path) };
+    let staged_meta = AssetMeta::sidecar_path(&staged);
+    let mut owner = File::create_new(&staged_meta)?;
+    owner.write_all(bytes)?;
+    owner.sync_all()?;
+    rename_exclusive(&staged_meta, &sidecar)?;
+    if let Err(error) = rename_exclusive(&staged, path) {
+        rollback_sidecar(&sidecar, &stage.path().with_extension("recovery"), &owner, bytes)
+            .map_err(|rollback| Error::other(format!("Asset publication failed ({error}); sidecar rollback failed: {rollback}")))?;
+        return Err(error);
     }
-    move_pair(&staged, path, meta.is_some())
+    Ok(())
 }
 
 pub(super) fn duplicate(state: &EditorState, source: &Path) -> Result<PathBuf> {

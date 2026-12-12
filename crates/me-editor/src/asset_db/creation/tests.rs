@@ -1,4 +1,5 @@
 use super::*;
+use crate::asset_db::trash::move_pair;
 use me_project::StagingDir;
 
 fn project() -> (StagingDir, EditorState) {
@@ -193,4 +194,47 @@ fn legacy_identity_is_replaced_without_rewriting_the_original_or_dependency_guid
     fs::write(AssetMeta::sidecar_path(&scene), serde_json::json!({ "guid": original }).to_string()).unwrap();
     let copied_scene = duplicate(&state, &scene).unwrap();
     assert_ne!(read(&copied_scene, Kind::Scene).guid.to_string(), original);
+}
+
+#[test]
+fn atlas_guard_competing_payload_or_meta_during_staging_survives() {
+    struct Competitor<'a> { target: &'a Path, fired: bool }
+    impl Read for Competitor<'_> {
+        fn read(&mut self, dst: &mut [u8]) -> Result<usize> {
+            if self.fired { return Ok(0); }
+            self.fired = true;
+            fs::write(self.target, b"external")?;
+            dst[0] = 1;
+            Ok(1)
+        }
+    }
+    let (_stage, state) = project();
+    let asset = state.assets_root.join("candidate.spriteatlas.ron");
+    let meta = AssetMeta::sidecar_path(&asset);
+    for (competing, vacant) in [(&asset, &meta), (&meta, &asset)] {
+        let source = Competitor { target: competing, fired: false };
+        assert!(publish(&asset, source, Some(b"own metadata")).is_err());
+        assert_eq!(fs::read(competing).unwrap(), b"external");
+        assert!(!vacant.exists());
+        assert_eq!(fs::read_dir(&state.assets_root).unwrap().count(), 1);
+        fs::remove_file(competing).unwrap();
+    }
+}
+
+#[test]
+fn atlas_guard_rollback_restores_replaced_and_in_place_edited_sidecars() {
+    let (_stage, state) = project();
+    let meta = state.assets_root.join("candidate.spriteatlas.ron.meta");
+    let recovery = state.assets_root.join(".recovery");
+    fs::write(&meta, b"ours").unwrap();
+    let owner = File::open(&meta).unwrap();
+    fs::write(&meta, b"edited").unwrap();
+    rollback_sidecar(&meta, &recovery, &owner, b"ours").unwrap();
+    assert_eq!(fs::read(&meta).unwrap(), b"edited");
+    fs::rename(&meta, state.assets_root.join("moved")).unwrap();
+    fs::write(&meta, b"ours").unwrap();
+    let replacement = File::open(&meta).unwrap();
+    rollback_sidecar(&meta, &recovery, &owner, b"ours").unwrap();
+    assert!(me_project::same_open_file(&replacement, &File::open(&meta).unwrap()).unwrap());
+    assert!(!recovery.exists());
 }
