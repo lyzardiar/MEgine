@@ -176,9 +176,9 @@ fn directional_long_names(capture: &mut Capture, state: &mut EditorState, app: &
         clip.path = clip.path.replace("/E.anim2d.ron", &format!("/{DIRECTION}.anim2d.ron"));
     }).ok_or("missing directional Controller for long-label replay")?;
     doc::blend::reset(state);
-    state.focus_panel = FocusPanel::Animator;
     capture.layout(state, app);
-    let mut order = vec!["AnimBtMotion".into(), "AnimBtDirAxis_0".into(), "AnimBtDirAxis_1".into(), "AnimBtDirCenter".into(), "AnimBtDirClear".into()];
+    tab_to_motion(capture, input, state, app)?;
+    let mut order = vec!["AnimBtDirAxis_0".into(), "AnimBtDirAxis_1".into(), "AnimBtDirCenter".into(), "AnimBtDirClear".into()];
     for row in 0..4 {
         for field in ["Input_AnimBtDirX", "Input_AnimBtDirY", "AnimBtDirClip", "AnimBtDirRemove"] { order.push(format!("{field}_{row}")); }
     }
@@ -277,12 +277,45 @@ fn key(input: &mut EditorInputController, code: KeyCode, state: &mut EditorState
     }
 }
 
+// The Parameters section precedes the selected state's Motion field. Traverse it
+// with routed keys and stop if the actual tab order cycles without reaching Motion.
+fn tab_to_motion(capture: &Capture, input: &mut EditorInputController, state: &mut EditorState, app: &mut App) -> Result<(), String> {
+    let mut seen = std::collections::HashSet::new();
+    loop {
+        key(input, KeyCode::Tab, state, app);
+        let tree = capture.layout(state, app);
+        let id = state.animator2d.blend.focus().ok_or("Tab did not focus an Animator control")?;
+        if !seen.insert(id.to_owned()) { return Err(format!("Tab cycled at {id} before reaching Motion")); }
+        if id == "AnimBtMotion" {
+            let sidebar = workspace::find_rect(&tree, "AnimatorSidebar").ok_or("missing Animator sidebar")?;
+            let (_, motion) = tree.iter().find(|(_, node)| node.name == id).ok_or("missing Motion control")?;
+            let r = motion.computed_rect;
+            if motion.style.border_color != doc::CYAN || r.width <= 0.0 || r.height <= 0.0
+                || !sidebar.contains(r.x + 0.1, r.y + 0.1) || !sidebar.contains(r.x + r.width - 0.1, r.y + r.height - 0.1) {
+                return Err("Tab focused Motion without revealing its focus ring inside the sidebar".into());
+            }
+            return Ok(());
+        }
+    }
+}
+
 fn author(capture: &mut Capture, state: &mut EditorState, app: &mut App, graph: &Path) -> Result<(), String> {
     let original = fs::read(graph).map_err(|e| e.to_string())?;
     let mut input = EditorInputController::default();
     capture.frame("author", state, app)?;
+    tab_to_motion(capture, &mut input, state, app)?;
     for (name, anchor) in [("float-picker", "AnimBtParam"), ("clip-picker", "AnimBtClip_0")] {
-        for _ in 0..2 { key(&mut input, KeyCode::Tab, state, app); }
+        if anchor == "AnimBtClip_0" {
+            key(&mut input, KeyCode::Tab, state, app);
+            if state.animator2d.blend.focus() != Some("Input_AnimBtThreshold_0") {
+                return Err(format!("Tab from Float expected the first threshold, got {:?}", state.animator2d.blend.focus()));
+            }
+        }
+        key(&mut input, KeyCode::Tab, state, app);
+        if state.animator2d.blend.focus() != Some(anchor) {
+            return Err(format!("Tab expected {anchor}, got {:?}", state.animator2d.blend.focus()));
+        }
+        capture.layout(state, app);
         key(&mut input, KeyCode::Enter, state, app);
         if state.canvas_picker.as_deref() != Some(anchor) { return Err(format!("Tab did not open {anchor}")); }
         capture.frame(name, state, app)?;
