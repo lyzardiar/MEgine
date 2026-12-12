@@ -210,7 +210,8 @@ pub(crate) fn valid_draft(id: &str, text: &str) -> bool {
         || if id == "Input_FieldCharLimit" { text.trim().parse::<i64>().is_ok() } else { number(text).is_some() }
 }
 pub(crate) fn step(id: &str) -> Option<f32> {
-    if PADDING.contains(&id) || SOFTNESS.contains(&id) || matches!(id, "Input_FieldCharLimit" | "Input_ScrollSensitivity") { Some(1.0) }
+    if id == "Input_FieldBlinkInterval" { Some(10.0) }
+    else if PADDING.contains(&id) || SOFTNESS.contains(&id) || matches!(id, "Input_FieldCharLimit" | "Input_ScrollSensitivity") { Some(1.0) }
     else if id == "Input_ScrollDragThreshold" { Some(0.5) } else if NORM.contains(&id) { Some(0.01) } else { None }
 }
 pub(crate) fn value(world: &World, e: Entity, id: &str) -> Option<String> {

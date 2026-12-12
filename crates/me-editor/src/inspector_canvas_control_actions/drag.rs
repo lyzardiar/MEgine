@@ -141,7 +141,7 @@ impl ScalarDrag {
         let (id, slider) = match name {
             "Slider_CanvasScrollNorm0" => (NORM[0], Some(rect)),
             "Slider_CanvasScrollNorm1" => (NORM[1], Some(rect)),
-            _ => (PADDING.into_iter().chain(SOFTNESS).chain(NORM).chain(["Input_ScrollSensitivity", "Input_ScrollDragThreshold", "Input_FieldCharLimit"]).find(|&id| id == name)?, None),
+            _ => (PADDING.into_iter().chain(SOFTNESS).chain(NORM).chain(["Input_ScrollSensitivity", "Input_ScrollDragThreshold", "Input_FieldCharLimit", "Input_FieldBlinkInterval"]).find(|&id| id == name)?, None),
         };
         if !axis_editable(state, &app.world, owner, id) { return None; }
         let initial = number(&value(&app.world, owner, id)?)?;
@@ -163,7 +163,13 @@ impl ScalarDrag {
         }
         let delta = x - self.start;
         (delta.abs() >= 3.0).then(|| {
-            if !standard::is_field(self.id) { return (self.initial + (delta / 3.0).trunc() * self.step).to_string(); }
+            if !standard::is_field(self.id) {
+                let value = self.initial + (delta / 3.0).trunc() * self.step;
+                if self.id == "Input_FieldBlinkInterval" {
+                    return value.clamp(0.0, me_scene::InputFieldEditStyle::MAX_CARET_BLINK_INTERVAL_MS as f32).to_string();
+                }
+                return value.to_string();
+            }
             let value = f64::from(self.initial) + f64::from((delta / 3.0).trunc()) * f64::from(self.step);
             (value.clamp(f64::from(f32::MIN), f64::from(f32::MAX)) as f32).to_string()
         })

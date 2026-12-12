@@ -156,7 +156,11 @@ fn input_field_edit_style_inspector_validates_edits_and_restores_undo() {
     let input = editor.state.selected.unwrap();
     let style = |editor: &Editor| editor.app.world.get::<UiInputField>(input).unwrap().effective_edit_style();
     let before = style(&editor);
-    editor.field("Input_FieldBlinkInterval", "120");
+    editor.click("Input_FieldBlinkInterval");
+    assert!(editor.state.canvas_replace_draft, "typing replaces the existing interval");
+    editor.ctrl.handle_ime_commit("120", &mut editor.state);
+    assert_eq!(editor.state.numeric_draft, "120");
+    editor.key(KeyCode::Enter, ModifiersState::empty());
     assert_eq!(style(&editor).caret_blink_interval_ms, 120);
     for invalid in ["NaN", "-1", "5001"] {
         assert!(!super::valid_draft("Input_FieldBlinkInterval", invalid));
