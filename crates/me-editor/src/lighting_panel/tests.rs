@@ -39,6 +39,7 @@ fn environment_clear_edits_the_screen_camera_and_never_retargets_an_open_picker(
     app.world.entity_mut(screen).insert(CameraTargetTexture::default());
     let next = app.world.spawn((Camera3D::default(), WorldTransform::IDENTITY)).id();
     app.tick_edit_only();
+    assert_eq!(app.world.resource::<ExtractedScene>().active_camera, Some(next));
     assert_eq!(find_main_camera(&app), Some(next));
     crate::color_picker::apply_color(&mut app, &mut state, [1.0; 4]);
     assert_eq!(app.world.get::<Camera3D>(next).unwrap().clear_color, Camera3D::default().clear_color);

@@ -23,17 +23,22 @@ pub fn find_sun_entity(app: &App) -> Option<Entity> {
 pub fn find_main_camera(app: &App) -> Option<Entity> {
     let screen = app.world.get_resource::<crate::game_input::GameScreenPlan>()
         .and_then(|screen| screen.0.as_deref());
-    let entity = match screen {
-        Some(screen) => screen.plan.members().first()?.entity()?,
-        None => app.world.get_resource::<ExtractedScene>()?.active_camera?,
-    };
-    (app.world.get::<Camera3D>(entity).is_some_and(|camera| camera.active)
+    let valid = |entity: Entity| {
+        app.world.get::<Camera3D>(entity).is_some_and(|camera| camera.active)
         && app.world.get::<WorldTransform>(entity).is_some()
         && app.world.get::<me_render::VirtualCamera2D>(entity).is_none()
         && app.world.get::<me_render::CameraTargetTexture>(entity).is_none()
         && app.world.get_resource::<me_render::ScreenCameraTargets2D>()
             .is_none_or(|targets| targets.target(entity) == me_render::ScreenCameraTarget2D::Screen)
-        && EditorState::is_entity_active(app, entity)).then_some(entity)
+        && EditorState::is_entity_active(app, entity)
+    };
+    if let Some(screen) = screen {
+        let planned = screen.plan.members().first()?.entity()?;
+        if valid(planned) { return Some(planned); }
+        // A transaction can leave the previous Game plan alive for one frame
+        // after its camera is removed, disabled or redirected to a texture.
+    }
+    app.world.get_resource::<ExtractedScene>()?.active_camera.filter(|entity| valid(*entity))
 }
 
 #[cfg(test)]
