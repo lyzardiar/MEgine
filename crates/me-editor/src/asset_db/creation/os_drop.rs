@@ -128,7 +128,7 @@ fn publish(state: &mut EditorState, app: &mut App, mut prepared: files::Prepared
     let mut added = Vec::new();
     let mut errors = std::mem::take(&mut prepared.errors);
     for (staged, target) in std::mem::take(&mut prepared.assets) {
-        match super::move_pair(&staged, &target, true) {
+        match crate::asset_db::trash::move_pair(&staged, &target, true) {
             Ok(()) => added.push(target),
             Err(error) => {
                 // A failed rollback may have left the payload at its destination.
