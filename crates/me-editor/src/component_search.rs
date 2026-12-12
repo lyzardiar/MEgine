@@ -22,6 +22,39 @@ pub(crate) struct Search {
 
 fn active(state: &EditorState) -> bool { state.open_menu == OpenMenu::AddComponent }
 
+pub(crate) fn popup_marker(state: &EditorState) -> Option<String> {
+    matches!(state.open_menu, OpenMenu::Component | OpenMenu::AddComponent)
+        .then(|| format!("ComponentTarget::{:?}::{:?}", state.open_menu, state.component_menu_target().map(|e| e.to_bits())))
+}
+
+pub(crate) fn disable_items(entries: &mut [MenuEntry], reason: &str) {
+    for entry in entries {
+        match entry {
+            MenuEntry::Item { enabled, shortcut, .. } => {
+                *enabled = false;
+                *shortcut = reason.into();
+            }
+            MenuEntry::Submenu { children, .. } => disable_items(children, reason),
+            MenuEntry::Separator => {}
+        }
+    }
+}
+
+// Re-evaluate the same entries used to draw the menu at activation time.
+// For example a component may already have been attached since the last frame.
+pub(crate) fn top_entry(id: &str, state: &EditorState, app: &App) -> Option<bool> {
+    fn find(entries: &[MenuEntry], id: &str) -> Option<bool> {
+        entries.iter().find_map(|entry| match entry {
+            MenuEntry::Item { id: key, enabled, .. } if key == id => Some(*enabled),
+            MenuEntry::Submenu { enabled, children, .. } => find(children, id).map(|child| *enabled && child),
+            _ => None,
+        })
+    }
+    let target = state.component_menu_target();
+    find(&crate::menus::build_component_menu_tree(state, app, target.is_some()), id)
+        .map(|enabled| enabled && target.is_some())
+}
+
 pub(crate) fn reset(state: &mut EditorState) {
     state.component_search = Search { owner: state.inspected_entity(), ..Default::default() };
     state.ime_preedit.clear();

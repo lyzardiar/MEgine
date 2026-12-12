@@ -525,7 +525,7 @@ pub fn attach_active_popover(
     } else { (entries, None) };
     menu_popover(tree, state, root, [r.x, r.y, r.width, r.height], [win_w, win_h], entries, search_focus.as_deref());
     crate::inspector_actions::components::mark_popup(tree, root, state);
-    if let Some(marker) = hierarchy_marker(state) {
+    if let Some(marker) = hierarchy_marker(state).or_else(|| crate::component_search::popup_marker(state)) {
         let id = tree.spawn(marker, me_ui::WidgetKind::Panel, me_ui::UiStyle {
             absolute_pos: Some([0.0; 2]), width: Some(0.0), height: Some(0.0),
             hit_test_transparent: true, ..Default::default()
@@ -569,7 +569,7 @@ pub(crate) fn add_component_entries(state: &EditorState, app: &App) -> Vec<MenuE
 pub(crate) fn build_component_menu_tree(state: &EditorState, app: &App, enabled: bool) -> Vec<MenuEntry> {
     let scripts = crate::inspector_panel::script_input::menu_entry(state, app);
     let from_inspector = state.open_menu == OpenMenu::AddComponent;
-    let target = if from_inspector { state.inspected_entity() } else { state.selected };
+    let target = state.component_menu_target();
     let command = if from_inspector { "InspAddParticle2D" } else { crate::particle_2d_ops::ATTACH };
     let effects = crate::particle_2d_ops::component_menu(state, app, target, command);
     let audio = audio_component_menu(app, state, target);
@@ -616,7 +616,11 @@ pub(crate) fn build_component_menu_tree(state: &EditorState, app: &App, enabled:
     ];
     entries.push(effects);
     entries.push(crate::physics_2d::component_menu(state, app));
-    entries.extend(crate::canvas_menus::component_entries(app, state.inspected_entity(), enabled, state));
+    entries.extend(crate::canvas_menus::component_entries(app, target, enabled, state));
+    if let Some(target) = target {
+        let reason = crate::inspector_actions::components::blocked(state, app, target);
+        if !reason.is_empty() { crate::component_search::disable_items(&mut entries, reason); }
+    }
     entries
 }
 

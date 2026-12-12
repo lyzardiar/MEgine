@@ -285,7 +285,7 @@ fn edit_chain(state: &mut EditorState, app: &mut App, host: Entity, ik: &mut Spr
 }
 
 pub(crate) fn add_menu_item(app: &App, state: &EditorState, enabled: bool) -> MenuEntry {
-    let target = state.inspected_entity();
+    let target = state.component_menu_target();
     let has_ik = target.is_some_and(|entity| app.world.get::<SpriteIk2D>(entity).is_some());
     let hint = if has_ik { "Already added" } else if state.is_playing { "Read-only while playing" } else { "" };
     item_ex("AddComp_SpriteIk2D", Some(ic::GIT_BRANCH), "Sprite IK 2D", hint, enabled && target.is_some() && !has_ik && !state.is_playing, false)

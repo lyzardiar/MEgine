@@ -169,7 +169,7 @@ pub fn menu_popover(
         (parent_x, parent_w, next) = (x, width, child);
         depth += 1;
     }
-    state.menu_navigation.publish(state.open_menu, entries);
+    state.menu_navigation.publish(state.open_menu, entries, state.component_menu_target());
 }
 
 fn spawn_menu_card<'a>(

@@ -937,6 +937,95 @@ fn canvas_text_auto_size_toggle_bounds_and_undo_use_the_real_inspector() {
     }
 }
 
+fn pinned_menu() -> (Probe, Entity) {
+    let mut p = Probe::new(368.0, "TopRight_BadgeIcon", Some(CANVAS));
+    p.state.inspector_locked = true;
+    p.state.locked_entity = Some(p.entity);
+    let target = p.app.world.spawn((me_scene::SceneName("Hierarchy Owner".into()), LocalTransform::IDENTITY)).id();
+    p.state.select_entity(Some(target), &p.app);
+    (p, target)
+}
+
+#[test]
+fn component_top_menu_pinned_inspector_pointer_and_keyboard_use_the_hierarchy_selection() {
+    use me_render::{Light2D, ShadowCaster2D, SortingGroup, SpriteIk2D};
+    use crate::state::OpenMenu;
+
+    let (mut p, target) = pinned_menu();
+    let pinned = p.entity;
+    assert!(p.app.world.get::<me_scene::UiImage>(pinned).is_some());
+    let before = p.history().0;
+    p.click("Menu_Component");
+    p.click("MenuSub_comp-ui");
+    p.click("Add2D_Image");
+    assert_eq!(p.state.open_menu, OpenMenu::None);
+    assert!(p.app.world.get::<me_scene::UiImage>(target).is_some());
+    assert_eq!(p.state.inspected_entity(), Some(pinned));
+    assert_eq!(p.history().0, before + 1);
+    assert!(p.state.undo(&mut p.app).is_some());
+    assert!(p.app.world.get::<me_scene::UiImage>(target).is_none());
+    assert!(p.app.world.get::<me_scene::UiImage>(pinned).is_some());
+
+    macro_rules! add {
+        ($id:expr, $component:ty, $key:expr) => {{
+            p.click("Menu_Component");
+            p.click("MenuSub_comp-render-2d");
+            let tree = p.tree();
+            let point = center(rect(&tree, $id));
+            if $key {
+                p.state.menu_navigation.focus = Some($id.into());
+                p.tap(KeyCode::Enter);
+            } else {
+                p.click_point(&tree, point, $id);
+            }
+            assert!(p.app.world.get::<$component>(target).is_some(), "{}", $id);
+            assert!(p.app.world.get::<$component>(pinned).is_none(), "{}", $id);
+            assert_eq!(p.history().0, before + 1);
+            assert_eq!(p.state.inspected_entity(), Some(pinned));
+            assert!(p.state.undo(&mut p.app).is_some());
+            assert!(p.app.world.get::<$component>(target).is_none());
+        }};
+    }
+    add!("AddComp_Light2D", Light2D, false);
+    add!("AddComp_ShadowCaster2D", ShadowCaster2D, true);
+    add!("AddComp_SpriteIk2D", SpriteIk2D, true);
+    add!("Add2D_SortingGroup", SortingGroup, false);
+
+    p.click("OpenAddCompBtn");
+    p.key(KeyCode::KeyL, ModifiersState::empty(), Some("Light 2D"));
+    assert_eq!(crate::component_search::focused(&p.state, &p.app).as_deref(), Some("AddComp_Light2D"));
+    p.tap(KeyCode::Enter);
+    assert!(p.app.world.get::<Light2D>(pinned).is_some());
+    assert!(p.app.world.get::<Light2D>(target).is_none());
+    assert_eq!(p.state.inspected_entity(), Some(pinned));
+}
+
+#[test]
+fn component_top_menu_rejects_previous_tree_new_lock_and_reselected_object() {
+    use me_render::Light2D;
+    let (mut p, target) = pinned_menu();
+    let other = p.app.world.spawn((me_scene::SceneName("Changed Selection".into()), LocalTransform::IDENTITY)).id();
+    let history = p.history();
+    let item = "AddComp_Light2D";
+    p.click("Menu_Component");
+    p.click("MenuSub_comp-render-2d");
+    let old = p.tree();
+    let point = center(rect(&old, item));
+    p.state.select_entity(Some(other), &p.app);
+    assert_eq!(p.state.open_menu, crate::state::OpenMenu::None);
+    p.click_point(&old, point, item);
+    p.click("Menu_Component");
+    p.click("MenuSub_comp-render-2d");
+    p.click_point(&old, point, item);
+    assert_eq!(p.history(), history);
+    let latest = p.tree();
+    p.state.locked_entities.insert(other.to_bits());
+    p.click_point(&latest, center(rect(&latest, item)), item);
+    for e in [target, other, p.entity] { assert!(p.app.world.get::<Light2D>(e).is_none()); }
+    assert_eq!(p.history(), history);
+    assert_eq!(p.state.inspected_entity(), Some(p.entity));
+}
+
 #[test]
 fn event_trigger_component_search_click_and_enter_each_add_one_undoable_component() {
     let mut p = Probe::new(200.0, "Header_TitleText", Some(CANVAS));

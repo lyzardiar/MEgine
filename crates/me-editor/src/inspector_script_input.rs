@@ -21,7 +21,7 @@ struct Row {
 const POPUP_ROWS: usize = 9;
 
 pub(crate) fn menu_entry(state: &EditorState, app: &App) -> MenuEntry {
-    let live = state.inspected_entity().is_some_and(|entity| app.world.get_entity(entity).is_ok());
+    let live = state.component_menu_target().is_some_and(|entity| app.world.get_entity(entity).is_ok());
     let message = if !live { "Select a GameObject first" } else if state.is_playing { "Stop Play Mode to modify script slot structure" } else { "▸" };
     item_ex("ScriptAddMenu", Some(ic::FILE_CODE_2), "Scripts", message, live && !state.is_playing, false)
 }
@@ -68,6 +68,8 @@ fn apply_choice(state: &mut EditorState, app: &mut App, choice: Choice) {
     let Some(popup) = state.script_ui.popup.take() else { return };
     close(state);
     if app.world.get_entity(popup.entity).is_err() { return; }
+    if popup.picker == Picker::Add
+        && !crate::inspector_actions::components::blocked(state, app, popup.entity).is_empty() { return; }
     match (popup.picker, choice) {
         (Picker::Add, Choice::Empty) => actions::add_slot(state, app, popup.entity, Default::default()),
         (Picker::Add, Choice::Create) if !state.is_playing => if let Some(path) = assets::create(state, true) { assets::attach(state, app, popup.entity, None, &path); },

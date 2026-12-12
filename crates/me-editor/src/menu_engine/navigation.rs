@@ -10,6 +10,7 @@ use winit::keyboard::KeyCode;
 pub(crate) struct Navigation {
     descendants: Vec<String>,
     rendered: RefCell<Option<(OpenMenu, Vec<MenuEntry>)>>,
+    component_owner: std::cell::Cell<Option<me_ecs::Entity>>,
     pub(crate) focus: Option<String>,
 }
 
@@ -18,9 +19,11 @@ impl Navigation {
         self.descendants.clear();
         self.focus = None;
         self.rendered.get_mut().take();
+        self.component_owner.set(None);
     }
 
-    pub(super) fn publish(&self, menu: OpenMenu, entries: Vec<MenuEntry>) {
+    pub(super) fn publish(&self, menu: OpenMenu, entries: Vec<MenuEntry>, target: Option<me_ecs::Entity>) {
+        self.component_owner.set(target);
         // Flat component menus have no separate keyboard handler. Use the same
         // snapshot as cascades without taking keys from independent text pickers.
         let navigable = menu == OpenMenu::GameCanvasWarnings || entries.iter().any(|entry| match entry {
@@ -92,6 +95,8 @@ pub(crate) fn key(state: &mut EditorState, app: &mut App, code: KeyCode, pressed
     let snapshot = state.menu_navigation.rendered.borrow();
     let Some((owner, entries)) = snapshot.as_ref() else { return false; };
     if *owner != menu { return false; }
+    if matches!(menu, OpenMenu::Component | OpenMenu::AddComponent) && code != Escape
+        && state.menu_navigation.component_owner.get() != state.component_menu_target() { return true; }
     if !pressed || repeat && matches!(code, Enter | NumpadEnter | Escape) { return true; }
     let mut entries = entries.as_slice();
     let mut depth = 0;

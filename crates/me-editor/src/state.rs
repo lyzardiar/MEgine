@@ -218,6 +218,9 @@ pub struct EditorState {
     pub(crate) lighting_slider: Option<crate::lighting_2d_actions::SliderBefore2D>,
     pub(crate) sorting_group: crate::inspector_sorting_group::actions::Authoring,
     pub(crate) component_search: crate::component_search::Search,
+    /// Only set while executing an enabled command from the top Component menu.
+    /// Closing a popup inside a command must not redirect its remaining edits.
+    pub(crate) component_command_target: Option<Entity>,
     pub(crate) sorting_scene: crate::sorting_group_gizmos::SceneSortingUi,
     pub(crate) lighting_number: Option<crate::lighting_2d_actions::NumberDrag>,
     pub(crate) lighting_poly_scroll: f32,
@@ -590,6 +593,7 @@ impl EditorState {
             lighting_slider: None,
             sorting_group: Default::default(),
             component_search: Default::default(),
+            component_command_target: None,
             sorting_scene: Default::default(),
             lighting_number: None,
             lighting_poly_scroll: 0.0,
@@ -998,7 +1002,16 @@ impl EditorState {
         }
     }
 
+    pub(crate) fn component_menu_target(&self) -> Option<Entity> {
+        if self.open_menu == OpenMenu::Component {
+            self.selected.filter(|_| !self.multi_selected())
+        } else {
+            self.inspected_entity()
+        }
+    }
+
     pub fn inspected_entity(&self) -> Option<Entity> {
+        if let Some(target) = self.component_command_target { return Some(target); }
         if self.multi_selected() && !self.inspector_locked { return None; }
         if self.inspector_locked {
             if self.locked_asset.is_some() { None } else { self.locked_entity.or(self.selected) }

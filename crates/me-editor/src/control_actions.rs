@@ -152,13 +152,37 @@ pub fn handle_unity_command(
     name: &str,
     state: &mut EditorState,
     app: &mut App,
-    mut renderer: Option<&mut SceneRenderer>,
+    renderer: Option<&mut SceneRenderer>,
 ) -> bool {
     if crate::color_picker::cancel_stale_canvas_picker(app, state) && name.starts_with("ColorSwatch_") { return true; }
     if crate::modal_windows::blocks_workspace(state) {
         crate::modal_windows::confirm_command(name, state, app, renderer);
         return true;
     }
+    if state.open_menu == OpenMenu::Component
+        && let Some(enabled) = crate::component_search::top_entry(name, state, app)
+    {
+        let Some(owner) = state.component_menu_target().filter(|_| enabled) else { return true; };
+        let saved = state.component_command_target.replace(owner);
+        if name == "ScriptAddMenu" {
+            let cursor = state.context_pos;
+            state.close_menus();
+            crate::inspector_panel::script_input::press(state, app, name, cursor, false);
+        } else {
+            run_command(name, state, app, renderer);
+        }
+        state.component_command_target = saved;
+        return true;
+    }
+    run_command(name, state, app, renderer)
+}
+
+fn run_command(
+    name: &str,
+    state: &mut EditorState,
+    app: &mut App,
+    mut renderer: Option<&mut SceneRenderer>,
+) -> bool {
     // Reject stale/disabled actions before a draft guard can offer to discard changes.
     // The maximized header is a synthetic r/0 and must not address the underlying tabs.
     if let Some(wid) = name.strip_prefix("FloatClose_").and_then(|value| value.parse::<u64>().ok())
