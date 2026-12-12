@@ -1,28 +1,17 @@
 use super::SpriteImportDraft;
+pub(crate) use crate::project_panel::preview_stamp::FileStamp as Stamp;
 use crate::state::EditorState;
 use me_asset::{AssetMeta, ImporterKind, SpriteFilterMode};
 use std::{
     path::{Path, PathBuf},
     sync::{Arc, OnceLock},
-    time::{Duration, Instant, SystemTime},
+    time::{Duration, Instant},
 };
 
 const DISK_POLL: Duration = Duration::from_millis(250);
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) struct Stamp {
-    modified: Option<SystemTime>,
-    created: Option<SystemTime>,
-    pub(super) len: u64,
-}
-
 pub(super) fn stamp(path: &Path) -> Option<Stamp> {
-    let metadata = std::fs::metadata(path).ok()?;
-    metadata.is_file().then(|| Stamp {
-        modified: metadata.modified().ok(),
-        created: metadata.created().ok(),
-        len: metadata.len(),
-    })
+    Stamp::observe(path)
 }
 
 #[derive(Default)]

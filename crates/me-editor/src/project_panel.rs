@@ -22,7 +22,7 @@ pub(crate) mod folders;
 pub(crate) mod material_previews;
 mod model_previews;
 pub(crate) mod pathnav;
-mod preview_stamp;
+pub(crate) mod preview_stamp;
 pub(crate) mod rows;
 mod footer;
 pub(crate) use footer::Selection as FooterSelection;

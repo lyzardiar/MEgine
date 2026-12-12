@@ -3,15 +3,15 @@
 
 use std::{fs, path::Path, time::SystemTime};
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) struct FileStamp {
-    len: u64,
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct FileStamp {
+    pub(crate) len: u64,
     modified: SystemTime,
     change: Option<[u64; 4]>,
 }
 
 impl FileStamp {
-    pub(super) fn observe(path: &Path) -> Option<Self> {
+    pub(crate) fn observe(path: &Path) -> Option<Self> {
         #[cfg(windows)]
         {
             use std::os::windows::fs::OpenOptionsExt;

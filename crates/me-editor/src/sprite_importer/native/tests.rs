@@ -121,6 +121,69 @@ fn native_inspector_texture_external_change_dirty_draft_missing_and_retry() {
     assert!(state.native_sprite_preview.ready(&state, &path).is_none());
 }
 
+#[cfg(any(windows, unix))]
+#[test]
+fn native_inspector_texture_reloads_equal_size_pixels_and_sidecar_with_restored_mtime() {
+    use image::{ExtendedColorType, ImageEncoder, codecs::png::{CompressionType, FilterType, PngEncoder}};
+    use std::fs::{FileTimes, OpenOptions};
+
+    let (_stage, mut state) = fixture();
+    let path = state.assets_root.join("RestoredTime.png");
+    let sidecar = AssetMeta::sidecar_path(&path);
+    let png = |red| {
+        let mut bytes = Vec::new();
+        PngEncoder::new_with_quality(&mut bytes, CompressionType::Uncompressed, FilterType::NoFilter)
+            .write_image(&[red, 21, 99, 255].repeat(32 * 16), 32, 16, ExtendedColorType::Rgba8)
+            .unwrap();
+        bytes
+    };
+    let overwrite = |file: &Path, bytes: &[u8]| {
+        let before = fs::metadata(file).unwrap();
+        let modified = before.modified().unwrap();
+        fs::write(file, bytes).unwrap();
+        OpenOptions::new().write(true).open(file).unwrap()
+            .set_times(FileTimes::new().set_modified(modified)).unwrap();
+        let after = fs::metadata(file).unwrap();
+        assert_eq!(after.len(), before.len());
+        assert_eq!(after.modified().unwrap(), modified);
+        assert_eq!(after.created().ok(), before.created().ok());
+    };
+    fs::write(&path, png(17)).unwrap();
+    let mut meta = AssetMeta::for_path("assets/RestoredTime.png", me_asset::ImporterKind::Sprite);
+    meta.sprite.pixels_per_unit = 31.0;
+    fs::write(&sidecar, ron::to_string(&meta).unwrap()).unwrap();
+
+    let mut worker = Worker::default();
+    select(&mut state, &mut worker, &path);
+    let mut now = Instant::now();
+    finish(&mut state, &mut worker, now);
+    let revision = state.asset_index_revision;
+    let ready = state.native_sprite_preview.ready(&state, &path).unwrap();
+    let first = ready.serial;
+    assert_eq!(ready.pixels.as_ref().unwrap().data[0], 17);
+    assert_eq!(state.sprite_import.as_ref().unwrap().settings.pixels_per_unit, 31.0);
+
+    overwrite(&path, &png(91));
+    now += CHECK;
+    worker.tick(&mut state, now);
+    finish(&mut state, &mut worker, now);
+    let ready = state.native_sprite_preview.ready(&state, &path).unwrap();
+    let changed = ready.serial;
+    assert_ne!(changed, first);
+    assert_eq!(ready.pixels.as_ref().unwrap().data[0], 91);
+
+    meta.sprite.pixels_per_unit = 71.0;
+    overwrite(&sidecar, ron::to_string(&meta).unwrap().as_bytes());
+    now += CHECK;
+    worker.tick(&mut state, now);
+    finish(&mut state, &mut worker, now);
+    let ready = state.native_sprite_preview.ready(&state, &path).unwrap();
+    assert_ne!(ready.serial, changed);
+    assert_eq!(ready.pixels.as_ref().unwrap().data[0], 91);
+    assert_eq!(state.sprite_import.as_ref().unwrap().settings.pixels_per_unit, 71.0);
+    assert_eq!(state.asset_index_revision, revision);
+}
+
 #[test]
 fn native_inspector_texture_project_identity_and_snapshot_invalidation() {
     let (_stage, mut state) = fixture();
