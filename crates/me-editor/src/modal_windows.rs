@@ -40,7 +40,7 @@ pub fn attach_active_modal(
 
     let (title, glyph, mw, mh) = match state.active_modal {
         ActiveModal::ProjectSettings => ("Project Settings", ic::SETTINGS, if state.settings_category == SettingsCategory::AudioMixer { 763.0 } else { 720.0 }, 470.0f32),
-        ActiveModal::BuildSettings => ("Build Settings", ic::PACKAGE, 620.0f32, 430.0f32),
+        ActiveModal::BuildSettings => ("Build Settings", ic::PACKAGE, 620.0f32, 540.0f32),
         ActiveModal::UndoHistory => ("Undo History", ic::HISTORY, 460.0f32, 430.0f32),
         ActiveModal::SpriteDraftLeave => ("Unsaved Sprite Changes", ic::SETTINGS, 460.0f32, 260.0f32),
         ActiveModal::AudioMixerLeave => ("Unsaved Mixer Changes", ic::MUSIC, 460.0f32, 260.0f32),
@@ -97,7 +97,7 @@ pub fn attach_active_modal(
     tree.add_child(root, backdrop);
 }
 
-pub(crate) const SETTINGS_NAV: [(&str, char, &str, SettingsCategory); 9] = [
+pub(crate) const SETTINGS_NAV: [(&str, char, &str, SettingsCategory); 10] = [
     ("SettingsCat_Quality", ic::SPARKLES, "Quality (URP)", SettingsCategory::QualityUrp),
     ("SettingsCat_Physics", ic::PACKAGE, "Physics", SettingsCategory::Physics),
     ("SettingsCat_TextFonts", '\u{e197}', "Text & Fonts", SettingsCategory::TextFonts),
@@ -106,6 +106,7 @@ pub(crate) const SETTINGS_NAV: [(&str, char, &str, SettingsCategory); 9] = [
     ("SettingsCat_AudioMixer", ic::MUSIC, "Audio Mixer", SettingsCategory::AudioMixer),
     ("SettingsCat_Time", ic::HISTORY, "Time", SettingsCategory::Time),
     ("SettingsCat_Editor", ic::GRID_3X3, "Editor & Grid", SettingsCategory::Editor),
+    ("SettingsCat_Scenes", ic::FLAME, "Scenes", SettingsCategory::Scenes),
     ("SettingsCat_Tags", ic::TAG, "Tags & Layers", SettingsCategory::TagsLayers),
 ];
 
@@ -241,6 +242,7 @@ fn build_project_settings(tree: &mut UiTree, dlg: UiNodeId, app: &App, state: &E
             checkbox_row(tree, pane, "ToggleGridBtn", "Show World Grid", state.show_grid);
             checkbox_row(tree, pane, "ToggleGizmosBtn", "Show 3D Gizmos", state.show_gizmos);
         }
+        SettingsCategory::Scenes => crate::build_scenes::draw(tree, pane, state),
         SettingsCategory::TagsLayers => {
             let hdr = kit::text(tree, "SetTL::hdr", "Built-in Tags & Layers", 13.0, pk::HI, FontKind::SansSemibold, None);
             tree.add_child(pane, hdr);
@@ -284,44 +286,7 @@ fn build_build_settings(tree: &mut UiTree, dlg: UiNodeId, state: &EditorState, m
         },
     );
 
-    let sh = kit::text(tree, "Build::sh", "SCENES IN BUILD", 10.5, pk::MUTED, FontKind::SansSemibold, None);
-    tree.add_child(pane, sh);
-    let slist = tree.spawn(
-        "BuildScenesBox",
-        WidgetKind::Panel,
-        UiStyle {
-            direction: FlexDir::Column,
-            height: Some(102.0),
-            gap: 2.0,
-            pad: Some([8.0, 6.0, 8.0, 6.0]),
-            corner_radius: 5.0,
-            border_width: 1.0,
-            border_color: pk::LINE,
-            fill_color: pk::TITLE,
-            clip_children: true,
-            flex_shrink: 0.0,
-            ..Default::default()
-        },
-    );
-    let mut scenes = vec![state.active_scene_name.clone()];
-    for e in &state.asset_index {
-        if !e.is_dir && e.name.ends_with(".mscene.ron") && !scenes.contains(&e.name) {
-            scenes.push(e.name.clone());
-        }
-    }
-    for (i, s) in scenes.iter().take(4).enumerate() {
-        let r = kit::row(tree, format!("BuildScene_{i}"), 22.0, 8.0, [4.0, 4.0]);
-        let ck = kit::icon(tree, format!("BuildScene_{i}::ck"), ic::CHECK, 12.0, pk::OK);
-        let fl = kit::icon(tree, format!("BuildScene_{i}::fl"), ic::FLAME, 12.0, pk::PINK);
-        let nm = kit::text_grow(tree, format!("BuildScene_{i}::n"), s, 12.0, pk::HI, FontKind::Sans);
-        let idx = kit::text(tree, format!("BuildScene_{i}::i"), &format!("{i}"), 11.0, pk::MUTED, FontKind::Mono, None);
-        tree.add_child(r, ck);
-        tree.add_child(r, fl);
-        tree.add_child(r, nm);
-        tree.add_child(r, idx);
-        tree.add_child(slist, r);
-    }
-    tree.add_child(pane, slist);
+    crate::build_scenes::draw(tree, pane, state);
 
     let ph = kit::text(tree, "Build::ph", "PLATFORM TARGET", 10.5, pk::MUTED, FontKind::SansSemibold, None);
     tree.add_child(pane, ph);
@@ -380,7 +345,7 @@ fn build_build_settings(tree: &mut UiTree, dlg: UiNodeId, state: &EditorState, m
     let fsp = kit::spacer(tree, "BuildFoot::sp");
     tree.add_child(foot, fsp);
     let cancel = kit::text_btn(tree, state, "CloseModalBtn", None, "Close", false, 28.0, true, false, pk::TEXT);
-    let build = tree.spawn(
+    let build = if !crate::build_scenes::ready(state) { kit::text(tree, "RunBuildBtn", "Build Player", 12.0, pk::MUTED, FontKind::Sans, Some(124.0)) } else { tree.spawn(
         "RunBuildBtn",
         WidgetKind::Button { label: "Build Player".into(), hovered: false, pressed: false },
         UiStyle {
@@ -395,8 +360,9 @@ fn build_build_settings(tree: &mut UiTree, dlg: UiNodeId, state: &EditorState, m
             flex_shrink: 0.0,
             ..Default::default()
         },
-    );
+    ) };
     tree.add_child(foot, cancel);
+    if !crate::build_scenes::ready(state) && let Some(node) = tree.get_mut(build) { node.style.hit_test_transparent = true; }
     tree.add_child(foot, build);
     tree.add_child(pane, foot);
     tree.add_child(dlg, pane);

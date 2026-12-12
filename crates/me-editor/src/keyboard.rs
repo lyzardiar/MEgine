@@ -89,6 +89,7 @@ impl EditorInputController {
         let ctrl = self.modifiers.control_key();
         let shift = self.modifiers.shift_key();
         let alt = self.modifiers.alt_key();
+        if pressed && let Some(key) = code && crate::build_scenes::key(state, key, ctrl, alt, shift) { return; }
         if pressed && !repeat && let Some(key) = code && self.cancel_sprite_shape_key(state, app, key, ctrl) { return; }
         if pressed && crate::nav_actions::link::input::key(state, app, code, text, ctrl || self.modifiers.super_key(), shift, alt) {
             if let Some(key) = code { self.editor_shortcut_keys.insert(key); }
@@ -455,7 +456,7 @@ impl EditorInputController {
         let in_project = matches!(state.focus_panel, FocusPanel::Project | FocusPanel::Assets);
 
         match code {
-            KeyCode::KeyB if pressed && ctrl && shift => state.active_modal = ActiveModal::BuildSettings,
+            KeyCode::KeyB if pressed && ctrl && shift => crate::build_scenes::open(state, ActiveModal::BuildSettings),
             KeyCode::KeyZ if pressed && ctrl && !state.is_playing => { let _ = state.undo(app); }
             KeyCode::KeyY if pressed && ctrl && !state.is_playing => { let _ = state.redo(app); }
             KeyCode::KeyX if pressed && ctrl && !in_project => state.cut_selected_entity(app),

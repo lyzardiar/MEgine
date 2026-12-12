@@ -154,6 +154,15 @@ impl RuntimeSceneCatalog {
 }
 
 impl Project {
+    pub fn scene_choices(&self) -> Result<Vec<ProjectSceneEntry>> {
+        let mut entries = Vec::new();
+        for (guid, paths) in scan_scenes(self, &self.assets)? {
+            if let [path] = paths.as_slice() { entries.push(ProjectSceneEntry { guid, path: slash(path), enabled: true }); }
+        }
+        entries.sort_by(|a, b| a.path.cmp(&b.path));
+        Ok(entries)
+    }
+
     pub fn scene_list(&self) -> Result<ResolvedSceneList> {
         let legacy;
         let entries = match &self.manifest.scenes {

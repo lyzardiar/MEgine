@@ -153,6 +153,7 @@ pub fn apply_tool_slider(id: &str, t: f32, state: &mut EditorState, app: &mut Ap
 }
 
 pub fn handle_tool_command(name: &str, state: &mut EditorState, app: &mut App) -> bool {
+    if crate::build_scenes::command(state, app, name) { return true; }
     // Dynamic prefix handlers for Profiler, Timeline, and Animator
     if crate::gpu_profiler_ui::command(name, state) { return true; }
     if let Some(scope_id) = name.strip_prefix("ProfScope_") {
@@ -177,8 +178,9 @@ pub fn handle_tool_command(name: &str, state: &mut EditorState, app: &mut App) -
 
     match name {
         // Modals
+        "OpenProjectSettingsBtn" if state.settings_category == SettingsCategory::Scenes => crate::build_scenes::open(state, ActiveModal::ProjectSettings),
         "OpenProjectSettingsBtn" => state.active_modal = ActiveModal::ProjectSettings,
-        "OpenBuildSettingsBtn" => state.active_modal = ActiveModal::BuildSettings,
+        "OpenBuildSettingsBtn" => crate::build_scenes::open(state, ActiveModal::BuildSettings),
         "OpenUndoHistoryBtn" => state.active_modal = ActiveModal::UndoHistory,
         "CloseModalBtn" | "ModalBackdrop" => {
             if !crate::state::input_actions_editor::close_settings(state, app) { state.active_modal = ActiveModal::None; }
@@ -484,9 +486,9 @@ fn export_build_manifest(state: &mut EditorState) {
         "target = \"{}\"\ndevelopment_build = {}\nscene = \"{}\"\n",
         state.build_target.cli_name(),
         state.build_dev,
-        state.active_scene_name
+        state.build_scenes.first().map_or(state.active_scene_name.as_str(), |scene| scene.path.as_str())
     );
-    let _ = std::fs::write(&manifest, body);
+    if let Err(error) = std::fs::write(&manifest, body) { state.log("ERROR", error.to_string()); return; }
     state.active_modal = ActiveModal::None;
     state.log("INFO", format!("Exported {} build -> {}", state.build_target.label(), manifest.display()));
 }

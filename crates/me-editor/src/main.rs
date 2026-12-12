@@ -176,6 +176,7 @@ mod menu_engine;
 mod menus;
 mod mesh_inspector;
 mod modal_windows;
+mod build_scenes;
 mod panels;
 mod physics_2d;
 mod composite_scene;

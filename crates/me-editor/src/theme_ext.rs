@@ -321,6 +321,7 @@ pub enum SettingsCategory {
     Time,
     Editor,
     TagsLayers,
+    Scenes,
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
