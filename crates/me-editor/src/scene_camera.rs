@@ -5,7 +5,7 @@ use me_app::App;
 use me_base::{Quat, Vec3};
 use me_ecs::{Entity, LocalTransform, ParentEntity};
 use me_render::ExtractedCamera;
-use std::f32::consts::FRAC_PI_2;
+use std::f32::consts::{FRAC_PI_2, PI};
 
 use me_base::{Mat3, Mat4};
 use me_ecs::{World, WorldTransform};
@@ -20,6 +20,27 @@ mod navigation_tests;
 const ORTHO_DISTANCE_SCALE: f32 = 0.45;
 const ORTHO_MIN_HALF_HEIGHT: f32 = 0.5;
 const SCENE_ZOOM_FAR: f32 = 300.0;
+const FREE_PITCH_LIMIT: f32 = 1.46;
+
+#[derive(Clone, Copy)]
+pub(crate) struct SceneAxisView {
+    pub button: &'static str,
+    pub label: &'static str,
+    pub back: Vec3,
+    up: Vec3,
+    yaw: f32,
+    pitch: f32,
+}
+
+// These are the camera sides, so their look directions are the opposite vectors.
+pub(crate) const SCENE_AXIS_VIEWS: [SceneAxisView; 6] = [
+    SceneAxisView { button: "CamPreset_X", label: "+X", back: Vec3::X, up: Vec3::Y, yaw: FRAC_PI_2, pitch: 0.0 },
+    SceneAxisView { button: "CamPreset_Y", label: "+Y", back: Vec3::Y, up: Vec3::NEG_Z, yaw: 0.0, pitch: -FRAC_PI_2 },
+    SceneAxisView { button: "CamPreset_Z", label: "+Z", back: Vec3::Z, up: Vec3::Y, yaw: 0.0, pitch: 0.0 },
+    SceneAxisView { button: "CamPreset_NegX", label: "-X", back: Vec3::NEG_X, up: Vec3::Y, yaw: -FRAC_PI_2, pitch: 0.0 },
+    SceneAxisView { button: "CamPreset_NegY", label: "-Y", back: Vec3::NEG_Y, up: Vec3::Z, yaw: 0.0, pitch: FRAC_PI_2 },
+    SceneAxisView { button: "CamPreset_NegZ", label: "-Z", back: Vec3::NEG_Z, up: Vec3::Y, yaw: PI, pitch: 0.0 },
+];
 
 impl EditorState {
     /// Kept as a no-op hook: the Scene View uses an independent editor camera (`build_scene_camera`)
@@ -36,28 +57,58 @@ impl EditorState {
             );
             return (pos, Quat::IDENTITY);
         }
-        let pitch = self.cam_pitch.clamp(-1.45, 1.45);
-        let rot = Quat::from_rotation_y(self.cam_yaw) * Quat::from_rotation_x(pitch);
-        let pos = self.cam_target + rot * Vec3::new(0.0, 0.0, self.cam_distance.max(0.5));
+        let rot = self.scene_camera_rotation();
+        let back = self.scene_axis_view().map_or_else(|| rot * Vec3::Z, |axis| axis.back);
+        let pos = self.cam_target + back * self.cam_distance.max(0.5);
         (pos, rot)
+    }
+
+    pub(crate) fn scene_axis_view(&self) -> Option<SceneAxisView> {
+        if self.scene_is_2d { return None; }
+        SCENE_AXIS_VIEWS.into_iter().find(|axis| self.cam_yaw == axis.yaw && self.cam_pitch == axis.pitch)
+    }
+
+    pub(crate) fn scene_camera_rotation(&self) -> Quat {
+        // Ordinary free orbit retains its existing pitch limit. A drag starting
+        // at a pole can leave it smoothly through the higher angles.
+        let pitch = if self.cam_pitch.abs() > FREE_PITCH_LIMIT { self.cam_pitch.clamp(-FRAC_PI_2, FRAC_PI_2) }
+            else { self.cam_pitch.clamp(-1.45, 1.45) };
+        Quat::from_rotation_y(self.cam_yaw) * Quat::from_rotation_x(pitch)
+    }
+
+    pub(crate) fn rotate_scene_camera(&mut self, dx: f32, dy: f32, sensitivity: f32) {
+        if dx == 0.0 && dy == 0.0 { return; }
+        let limit = if self.cam_pitch.abs() > FREE_PITCH_LIMIT { FRAC_PI_2 - 0.0001 } else { FREE_PITCH_LIMIT };
+        self.cam_yaw -= dx * sensitivity;
+        self.cam_pitch = (self.cam_pitch - dy * sensitivity).clamp(-limit, limit);
     }
 
     /// Build the independent `ExtractedCamera` for the Scene View (Perspective or Iso/2D).
     pub fn build_scene_camera(&self, aspect: f32) -> ExtractedCamera {
         let (pos, rot) = self.scene_camera_pose();
-        let forward = (rot * Vec3::NEG_Z).normalize_or_zero();
-        let up = (rot * Vec3::Y).normalize_or_zero();
-        if self.scene_is_iso || self.scene_is_2d {
+        let axis = self.scene_axis_view();
+        // Form a snapped view at the origin first. Adding a unit forward to a
+        // far-away eye can round back to the eye before look_at sees it.
+        let (origin, forward, up) = axis.map_or_else(
+            || (pos, (rot * Vec3::NEG_Z).normalize_or_zero(), (rot * Vec3::Y).normalize_or_zero()),
+            |axis| (Vec3::ZERO, -axis.back, axis.up),
+        );
+        let mut camera = if self.scene_is_iso || self.scene_is_2d {
             let half_height = self.scene_ortho_half_height();
-            let mut camera = ExtractedCamera::from_pose_ortho(pos, forward, up, half_height, aspect);
+            let mut camera = ExtractedCamera::from_pose_ortho(origin, forward, up, half_height, aspect);
             if self.cam_distance * 3.0 > 500.0 {
                 let half_width = half_height * aspect.clamp(0.25, 4.0);
                 camera.proj = Mat4::orthographic_rh(-half_width, half_width, -half_height, half_height, -200.0, self.cam_distance * 3.0);
             }
             camera
         } else {
-            ExtractedCamera::from_pose_perspective(pos, forward, up, self.scene_cam_fov, aspect, 0.08, (self.cam_distance * 3.0).max(600.0))
+            ExtractedCamera::from_pose_perspective(origin, forward, up, self.scene_cam_fov, aspect, 0.08, (self.cam_distance * 3.0).max(600.0))
+        };
+        if axis.is_some() {
+            camera.view = camera.view * Mat4::from_translation(-pos);
+            camera.position = pos;
         }
+        camera
     }
 
     fn scene_ortho_half_height(&self) -> f32 {
@@ -126,20 +177,16 @@ impl EditorState {
         }
     }
 
-    pub fn set_camera_preset(&mut self, preset: &str, app: &mut App) {
+    pub(crate) fn set_camera_preset(&mut self, axis: Option<SceneAxisView>, app: &mut App) {
         crate::physics_2d::joints_gizmo::finish(self, app, false);
         self.tile_brush.deactivate("Scene 2D closed");
         self.scene_is_2d = false;
-        let (yaw, pitch) = match preset {
-            "X" => (FRAC_PI_2, -0.02),
-            "Y" => (0.0, -1.42),
-            "Z" => (0.0, -0.02),
-            _ => (0.30, -0.32),
-        };
+        let (yaw, pitch) = axis.map_or((0.30, -0.32), |axis| (axis.yaw, axis.pitch));
         self.cam_yaw = yaw;
         self.cam_pitch = pitch;
         self.apply_camera_to_world(app);
-        self.log("INFO", format!("Scene camera -> {preset} axis preset"));
+        let label = axis.map_or("Default", |axis| axis.label);
+        self.log("INFO", format!("Scene camera -> {label}"));
     }
 
     pub fn focus_selected(&mut self, app: &mut App) {

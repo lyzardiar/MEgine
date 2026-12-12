@@ -10,6 +10,7 @@ mod overdraw_legend;
 use crate::controls::tile_brush::toolbar as tile_brush;
 use crate::game_input::{GamePixelStatus, game_pixel_status_for_slot};
 use crate::kit;
+use crate::scene_camera::SCENE_AXIS_VIEWS;
 use crate::state::{EditorState, HandlePivot, HandleSpace, OpenMenu};
 use crate::theme_ext::pk;
 use crate::tile_anim_scene_preview as tile_anim;
@@ -78,7 +79,7 @@ pub fn build_scene_pane(
     crate::sorting_group_gizmos::draw(tree, vp, app, state, [w, vp_h]);
     crate::controls::scene_2d_gizmo_input::draw_scene_guides(tree, vp, app, state, [w, vp_h], tools_h == 0.0);
     if tools_h == 0.0 { build_scene_tools(tree, vp, app.world.resource::<ExtractedScene>(), state, w, runtime); }
-    if !state.scene_is_2d { build_orientation_gizmo(tree, vp, state, w, if tools_h > 0.0 { 10.0 } else { 50.0 }); }
+    if !state.scene_is_2d { build_orientation_gizmo(tree, vp, state, [w, vp_h], if tools_h > 0.0 { 10.0 } else { 50.0 }); }
     crate::controls::scene_2d_gizmo_input::draw_scene_drop_hint(tree, vp, state, [w, vp_h]);
     if show_overdraw {
         overdraw_legend::build(tree, vp, w, vp_h);
@@ -511,58 +512,91 @@ fn build_scene_tools(tree: &mut UiTree, parent: UiNodeId, scene: &ExtractedScene
     }
 }
 
-fn build_orientation_gizmo(tree: &mut UiTree, vp: UiNodeId, state: &EditorState, w: f32, y: f32) {
-    let size = 76.0f32;
+fn build_orientation_gizmo(tree: &mut UiTree, vp: UiNodeId, state: &EditorState, [w, h]: [f32; 2], y: f32) {
+    let size = 76.0;
+    let diagram = h >= y + 134.0;
+    let controls_y = if diagram { size } else { 0.0 };
+    let height = controls_y + 58.0;
     let gz = tree.spawn(
         "OrientationGizmo",
         WidgetKind::Panel,
-        UiStyle { width: Some(size), height: Some(size + 18.0), overlay: true, absolute_pos: Some([(w - size - 14.0).max(8.0), y]), ..Default::default() },
+        UiStyle {
+            width: Some(size),
+            height: Some(height),
+            overlay: true,
+            absolute_pos: Some([(w - size - 14.0).max(0.0), y.min((h - height).max(0.0))]),
+            ..Default::default()
+        },
     );
-    let (_, cam_rot) = state.scene_camera_pose();
-    let inv = cam_rot.inverse();
-    let c = size * 0.5;
-    let mut axes: Vec<(&str, &str, [f32; 4], Vec3)> = vec![
-        ("CamPreset_X", "X", pk::AXIS_X, inv * Vec3::X),
-        ("CamPreset_Y", "Y", pk::AXIS_Y, inv * Vec3::Y),
-        ("CamPreset_Z", "Z", pk::AXIS_Z, inv * Vec3::Z),
-    ];
-    axes.sort_by(|a, b| a.3.z.partial_cmp(&b.3.z).unwrap_or(std::cmp::Ordering::Equal));
-    for (id, label, color, d) in &axes {
-        let len = 26.0f32;
-        let (dx, dy) = (d.x * len, -d.y * len);
-        for k in 1..=4 {
-            let t = k as f32 / 5.0;
-            let dot = tree.spawn(
-                format!("{id}::dot{k}"),
-                WidgetKind::Panel,
-                UiStyle { width: Some(3.0), height: Some(3.0), corner_radius: 1.5, fill_color: *color, absolute_pos: Some([c + dx * t - 1.5, c + dy * t - 1.5]), ..Default::default() },
+    let colors = [pk::AXIS_X, pk::AXIS_Y, pk::AXIS_Z];
+    if diagram {
+        let (_, cam_rot) = state.scene_camera_pose();
+        let inv = cam_rot.inverse();
+        let c = size * 0.5;
+        let mut axes = std::array::from_fn::<_, 3, _>(|index| {
+            let axis = SCENE_AXIS_VIEWS[index];
+            (axis, colors[index], inv * axis.back)
+        });
+        axes.sort_by(|a, b| a.2.z.total_cmp(&b.2.z));
+        for (axis, color, d) in axes {
+            let (dx, dy) = (d.x * 26.0, -d.y * 26.0);
+            let id = format!("{}_Diagram", axis.button);
+            let hovered = state.hovered == id;
+            for k in 1..=4 {
+                let t = k as f32 / 5.0;
+                let dot = tree.spawn(
+                    format!("{id}::dot{k}"),
+                    WidgetKind::Panel,
+                    UiStyle { width: Some(3.0), height: Some(3.0), corner_radius: 1.5, fill_color: color, absolute_pos: Some([c + dx * t - 1.5, c + dy * t - 1.5]), hit_test_transparent: true, ..Default::default() },
+                );
+                tree.add_child(gz, dot);
+            }
+            let ball = tree.spawn(
+                id,
+                WidgetKind::Button { label: axis.label.trim_start_matches('+').into(), hovered: false, pressed: false },
+                UiStyle {
+                    width: Some(17.0),
+                    height: Some(17.0),
+                    corner_radius: 8.5,
+                    fill_color: if hovered { pk::WHITE } else { color },
+                    text_color: if hovered { color } else { pk::WHITE },
+                    text_align: TextAlign::Center,
+                    font: FontKind::SansSemibold,
+                    font_size: 10.0,
+                    absolute_pos: Some([c + dx - 8.5, c + dy - 8.5]),
+                    ..Default::default()
+                },
             );
-            tree.add_child(gz, dot);
+            tree.add_child(gz, ball);
         }
-        let ball = tree.spawn(
-            *id,
-            WidgetKind::Button { label: (*label).into(), hovered: false, pressed: false },
+    }
+
+    let current = state.scene_axis_view().map(|axis| axis.button);
+    // Fixed targets keep both ends of each axis accessible when viewed end-on.
+    for (index, axis) in SCENE_AXIS_VIEWS.into_iter().enumerate() {
+        let column = index % 3;
+        let active = current == Some(axis.button);
+        let hovered = state.hovered == axis.button;
+        let color = colors[column];
+        let btn = tree.spawn(
+            axis.button,
+            WidgetKind::Button { label: axis.label.into(), hovered: false, pressed: false },
             UiStyle {
-                width: Some(17.0),
+                width: Some(24.0),
                 height: Some(17.0),
-                corner_radius: 8.5,
-                fill_color: if state.hovered == *id { pk::WHITE } else { *color },
-                text_color: if state.hovered == *id { *color } else { pk::WHITE },
+                corner_radius: 3.0,
+                fill_color: if hovered { pk::WHITE } else if active { color } else { pk::FLOAT_BG },
+                text_color: if active && !hovered { pk::WHITE } else { color },
+                text_align: TextAlign::Center,
                 font: FontKind::SansSemibold,
                 font_size: 10.0,
-                absolute_pos: Some([c + dx - 8.5, c + dy - 8.5]),
+                absolute_pos: Some([column as f32 * 26.0, controls_y + (index / 3) as f32 * 19.0]),
                 ..Default::default()
             },
         );
-        tree.add_child(gz, ball);
+        tree.add_child(gz, btn);
     }
-    let hub = tree.spawn(
-        "OrientationGizmo::hub",
-        WidgetKind::Panel,
-        UiStyle { width: Some(7.0), height: Some(7.0), corner_radius: 3.5, fill_color: pk::TEXT, absolute_pos: Some([c - 3.5, c - 3.5]), ..Default::default() },
-    );
-    tree.add_child(gz, hub);
-    let proj_lbl = if state.scene_is_2d { "2D" } else if state.scene_is_iso { "Iso" } else { "Persp" };
+    let proj_lbl = if state.scene_is_iso { "Iso" } else { "Persp" };
     let persp = tree.spawn(
         "CamPreset_Iso",
         WidgetKind::Button { label: proj_lbl.into(), hovered: false, pressed: false },
@@ -573,7 +607,7 @@ fn build_orientation_gizmo(tree: &mut UiTree, vp: UiNodeId, state: &EditorState,
             text_color: if state.hovered == "CamPreset_Iso" { pk::HI } else { pk::MUTED },
             text_align: TextAlign::Center,
             font_size: 11.0,
-            absolute_pos: Some([0.0, size + 2.0]),
+            absolute_pos: Some([0.0, controls_y + 40.0]),
             ..Default::default()
         },
     );

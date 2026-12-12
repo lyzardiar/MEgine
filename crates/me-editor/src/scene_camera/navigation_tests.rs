@@ -316,3 +316,108 @@ fn scene_navigation_rmb_wheel_stays_with_fly_and_suppresses_context() {
     );
     assert_eq!(state.open_menu, OpenMenu::SceneContext);
 }
+
+#[test]
+fn scene_axis_views_build_exact_finite_signed_matrices() {
+    let (_stage, mut state, mut app, _input) = editor();
+    state.scene_is_2d = false;
+    state.cam_distance = 32.0;
+    // At this distance from the origin, adding a unit forward to the eye loses precision.
+    state.cam_target = Vec3::new(32_000_000.0, -32_000_000.0, 32_000_000.0);
+    for (axis, (back, up)) in SCENE_AXIS_VIEWS.into_iter().zip([
+        (Vec3::X, Vec3::Y), (Vec3::Y, Vec3::NEG_Z), (Vec3::Z, Vec3::Y),
+        (Vec3::NEG_X, Vec3::Y), (Vec3::NEG_Y, Vec3::Z), (Vec3::NEG_Z, Vec3::Y),
+    ]) {
+        state.set_camera_preset(Some(axis), &mut app);
+        for iso in [false, true] {
+            state.scene_is_iso = iso;
+            let camera = state.build_scene_camera(0.6);
+            assert_eq!(camera.position, state.cam_target + back * state.cam_distance, "{}", axis.label);
+            assert!(camera.view.is_finite() && camera.proj.is_finite());
+            assert_eq!(camera.view.transform_vector3(back), Vec3::Z);
+            assert_eq!(camera.view.transform_vector3(up), Vec3::Y);
+            assert_eq!(camera.view.transform_vector3(up.cross(back)), Vec3::X);
+            assert_eq!(camera.view.transform_point3(state.cam_target), Vec3::new(0.0, 0.0, -32.0));
+            let rotation = state.scene_camera_pose().1;
+            assert!((rotation * Vec3::Z).abs_diff_eq(back, 1e-6));
+            assert!((rotation * Vec3::Y).abs_diff_eq(up, 1e-6));
+        }
+    }
+}
+
+#[test]
+fn scene_axis_views_hit_all_six_buttons_from_opposing_directions() {
+    let (_stage, mut state, mut app, mut input) = editor();
+    state.scene_is_2d = false;
+    let old_target = state.cam_target;
+    let old_distance = state.cam_distance;
+    let old_selection = state.selected;
+    for (width, height, iso) in [(900.0, 360.0, false), (320.0, 188.0, true)] {
+        state.scene_is_iso = iso;
+        for index in [0, 3, 1, 4, 2, 5] {
+            let axis = SCENE_AXIS_VIEWS[index];
+            let mut pane = UiTree::new();
+            let root = crate::viewport_tabs::build_scene_pane(&mut pane, &mut app, &state, width, height);
+            pane.set_root(root);
+            pane.compute_layout(width, height);
+            let rect = find_rect(&pane, axis.button).unwrap();
+            input.cursor_px = [rect.x + rect.width * 0.5, rect.y + rect.height * 0.5];
+            button(&mut input, &mut state, &mut app, &pane, MouseButton::Left, ElementState::Pressed);
+            button(&mut input, &mut state, &mut app, &pane, MouseButton::Left, ElementState::Released);
+            assert_eq!(state.scene_axis_view().unwrap().button, axis.button);
+            assert_eq!(state.focus_panel, FocusPanel::Scene);
+            assert_eq!(state.scene_is_iso, iso);
+            assert_eq!((state.cam_target, state.cam_distance, state.selected), (old_target, old_distance, old_selection));
+        }
+        let mut pane = UiTree::new();
+        let root = crate::viewport_tabs::build_scene_pane(&mut pane, &mut app, &state, width, height);
+        pane.set_root(root);
+        pane.compute_layout(width, height);
+        let rect = find_rect(&pane, "CamPreset_Iso").unwrap();
+        input.cursor_px = [rect.x + rect.width * 0.5, rect.y + rect.height * 0.5];
+        button(&mut input, &mut state, &mut app, &pane, MouseButton::Left, ElementState::Pressed);
+        button(&mut input, &mut state, &mut app, &pane, MouseButton::Left, ElementState::Released);
+        assert_eq!(state.scene_axis_view().unwrap().back, Vec3::NEG_Z);
+        assert_eq!(state.scene_is_iso, !iso);
+    }
+}
+
+#[test]
+fn scene_axis_views_polar_drags_resume_orbit_and_fly() {
+    let (_stage, mut state, mut app, mut input) = editor();
+    state.scene_is_2d = false;
+    let scene = tree("scene_view", 360.0);
+    for axis in [SCENE_AXIS_VIEWS[1], SCENE_AXIS_VIEWS[4]] {
+        state.set_camera_preset(Some(axis), &mut app);
+        state.pan_scene([5.0, 10.0], 360.0);
+        state.zoom_scene(0.04);
+        assert_eq!(state.scene_axis_view().unwrap().button, axis.button);
+        let pivot = state.cam_target;
+        let distance = state.cam_distance;
+        input.modifiers = ModifiersState::ALT;
+        input.cursor_px = [100.0, 100.0];
+        button(&mut input, &mut state, &mut app, &scene, MouseButton::Left, ElementState::Pressed);
+        assert!(matches!(input.active_drag, Some(ActiveDrag::SceneAltOrbit)));
+        input.handle_cursor_moved(100.0, 100.0, Some(&scene), &mut state, &mut app);
+        assert_eq!(state.scene_axis_view().unwrap().button, axis.button);
+        let dy = axis.back.y * -5.0;
+        input.handle_cursor_moved(120.0, 100.0 + dy, Some(&scene), &mut state, &mut app);
+        assert!(state.scene_axis_view().is_none());
+        assert_eq!((state.cam_target, state.cam_distance), (pivot, distance));
+        assert!((state.scene_camera_pose().0 - pivot).normalize().dot(axis.back) > 0.99);
+        button(&mut input, &mut state, &mut app, &scene, MouseButton::Left, ElementState::Released);
+        assert!(input.active_drag.is_none());
+
+        state.set_camera_preset(Some(axis), &mut app);
+        let eye = state.scene_camera_pose().0;
+        input.modifiers = ModifiersState::empty();
+        input.cursor_px = [100.0, 100.0];
+        button(&mut input, &mut state, &mut app, &scene, MouseButton::Right, ElementState::Pressed);
+        input.handle_cursor_moved(120.0, 100.0 + dy, Some(&scene), &mut state, &mut app);
+        assert!(state.scene_axis_view().is_none());
+        assert!(state.scene_camera_pose().0.abs_diff_eq(eye, 1e-5));
+        assert!(state.build_scene_camera(0.6).view.is_finite());
+        button(&mut input, &mut state, &mut app, &scene, MouseButton::Right, ElementState::Released);
+        assert_eq!(state.open_menu, OpenMenu::None);
+    }
+}

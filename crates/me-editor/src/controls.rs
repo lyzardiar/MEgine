@@ -148,21 +148,18 @@ impl EditorInputController {
                 }
                 if moved && state.scene_is_2d {
                     state.pan_scene([dx, dy], rect.height);
-                } else if moved {
+                } else if moved && (dx != 0.0 || dy != 0.0) {
                     // Unity RMB Flythrough: rotate IN-PLACE around camera eye, keeping eye fixed!
                     let (eye, _) = state.scene_camera_pose();
-                    state.cam_yaw -= dx * 0.0045;
-                    state.cam_pitch = (state.cam_pitch - dy * 0.0045).clamp(-1.46, 1.46);
-                    let new_rot = Quat::from_rotation_y(state.cam_yaw) * Quat::from_rotation_x(state.cam_pitch);
-                    let new_fwd = (new_rot * Vec3::NEG_Z).normalize_or_zero();
+                    state.rotate_scene_camera(dx, dy, 0.0045);
+                    let new_fwd = state.scene_camera_rotation() * Vec3::NEG_Z;
                     state.cam_target = eye + new_fwd * state.cam_distance.max(0.5);
                 }
             }
             ActiveDrag::SceneAltOrbit => {
                 if !state.scene_is_2d {
                     // Unity Alt + LMB: orbit around pivot (`cam_target`)
-                    state.cam_yaw -= dx * 0.0055;
-                    state.cam_pitch = (state.cam_pitch - dy * 0.0055).clamp(-1.46, 1.46);
+                    state.rotate_scene_camera(dx, dy, 0.0055);
                 }
             }
             ActiveDrag::SceneAltZoom => {
@@ -1096,6 +1093,12 @@ impl EditorInputController {
         }
 
         if window::title_action(state, &name, dbl) { return; }
+        let axis_button = name.strip_suffix("_Diagram").unwrap_or(&name);
+        if let Some(axis) = crate::scene_camera::SCENE_AXIS_VIEWS.into_iter().find(|axis| axis.button == axis_button) {
+            state.focus_panel = FocusPanel::Scene;
+            state.set_camera_preset(Some(axis), app);
+            return;
+        }
         match name.as_str() {
             "AgentPromptInput" => state.focused_input = FocusedInput::AgentPrompt,
             "HierarchySearchInput" => { state.focused_input = FocusedInput::HierarchySearch; state.focus_panel = FocusPanel::Hierarchy; }
@@ -1110,10 +1113,7 @@ impl EditorInputController {
             "GizmoRotBtn" => { state.skin2d.brush.exit(); crate::tile_palette::deactivate_tool(state, "Tool changed"); state.set_rect_tool(false); state.gizmo_mode = GizmoMode::Rotate; }
             "GizmoScaleBtn" => { state.skin2d.brush.exit(); crate::tile_palette::deactivate_tool(state, "Tool changed"); state.set_rect_tool(false); state.gizmo_mode = GizmoMode::Scale; }
             "ToggleGridBtn" => state.show_grid = !state.show_grid,
-            "CamPreset_X" => state.set_camera_preset("X", app),
-            "CamPreset_Y" => state.set_camera_preset("Y", app),
-            "CamPreset_Z" => state.set_camera_preset("Z", app),
-            "CamPreset_Persp" => state.set_camera_preset("Persp", app),
+            "CamPreset_Persp" => state.set_camera_preset(None, app),
             "game_view" => state.focus_panel = FocusPanel::Game,
             "scene_view" => {
                 if !self.space_held && !self.modifiers.alt_key() && crate::nav_actions::pick(state, app, self.cursor_px, rect, self.modifiers.shift_key(), self.modifiers.control_key(), renderer.as_deref()) { return; } else if !self.space_held && !self.modifiers.alt_key() && self.active_drag.is_none() && joint_handle.is_none()
