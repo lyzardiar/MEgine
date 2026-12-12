@@ -2,7 +2,14 @@
 
 优先阅读[引擎交付结果](implemented-capabilities.md)。本页供复核测试范围、候选版本和未通过项使用。
 
-## 2026-12-12　Canvas 控件 Inspector
+## 2026-12-12　组件 Inspector
+
+`hub_32826711` 的实体组件改动为 `c76c00f..c83910b`。Windows Debug 构建通过。定向测试 201 项通过，另行执行默认忽略的 8 项也全部通过。13 条编辑器回放最终退出码均为 0。
+
+- 离屏检查网格、灯光、相机、音频、精灵、2D／3D 物理、粒子和带脚本的动画对象。三档宽度共 27 组。验证标题、字段边界、滑块和添加入口。复现命令为 `cargo test -p me-editor --bin me-editor --offline --locked -- component_inspectors_offscreen --ignored`。
+- 回放覆盖 Canvas 标准控件与窄栏、相机堆栈、相机跟随、虚拟相机、2D／3D 粒子与物理、脚本、排序组、蒙皮画笔和空间音频。日志索引见 `tmp/docs-artifacts/inspector-all/verified.tsv`，截图在同目录的 `matrix4/`。未做 Release、原生窗口高 DPI 和逐组件 Unity 像素比对。
+
+### Canvas 控件
 
 `hub_32826711` 覆盖 `502e0bc..b5be235`。Windows Debug 构建通过。定向单测 28 项通过，14 条 Canvas 离屏验证命令退出码均为 0。复用批内未受后续改动影响的结果。
 
