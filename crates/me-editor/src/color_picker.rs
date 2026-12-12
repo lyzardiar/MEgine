@@ -66,7 +66,7 @@ pub fn current_color(app: &App, state: &EditorState) -> [f32; 4] {
                     .map(|l| [l.color[0], l.color[1], l.color[2], 1.0])
                     .or_else(|| app.world.get::<PointLight>(e).map(|l| [l.color[0], l.color[1], l.color[2], 1.0]))
                     .unwrap_or([1.0; 4]),
-                Some(ColorTarget::CameraClear) => app.world.get::<Camera3D>(e).map(|c| c.clear_color).unwrap_or([0.06, 0.08, 0.12, 1.0]),
+                Some(ColorTarget::CameraClear(owner)) => app.world.get::<Camera3D>(*owner).map(|c| c.clear_color).unwrap_or([0.06, 0.08, 0.12, 1.0]),
                 Some(ColorTarget::Canvas(target)) => crate::timeline_2d_actions::recorded_color(state, &app.world, e, *target),
                 _ => [1.0; 4],
             }
@@ -103,9 +103,8 @@ pub fn apply_color(app: &mut App, state: &mut EditorState, rgba: [f32; 4]) {
         }
         Some(ColorTarget::SkyColor(camera)) => {
             if find_main_camera(app) != Some(camera) { return; }
-            if crate::prefab_input::edit(state, app, camera, "camera.clear_color", &rgba) { return; }
-            let Some(mut component) = app.world.get_mut::<Camera3D>(camera) else { return };
-            component.clear_color = rgba;
+            crate::inspector_actions::camera::clear_color(state, app, camera, rgba, true);
+            return;
         }
         Some(ColorTarget::FogColor) => {
             state.tools.fog_color = rgba;
@@ -134,11 +133,9 @@ pub fn apply_color(app: &mut App, state: &mut EditorState, rgba: [f32; 4]) {
                         l.color = [rgba[0], rgba[1], rgba[2]];
                     }
                 }
-                Some(ColorTarget::CameraClear) => {
-                    if crate::prefab_input::edit(state, app, e, "camera.clear_color", &rgba) { return; }
-                    if let Some(mut c) = app.world.get_mut::<Camera3D>(e) {
-                        c.clear_color = rgba;
-                    }
+                Some(ColorTarget::CameraClear(owner)) => {
+                    if owner == e { crate::inspector_actions::camera::clear_color(state, app, e, rgba, false); }
+                    return;
                 }
                 Some(ColorTarget::Canvas(target)) => {
                     if target == crate::canvas_color::CanvasColor::Focus {
@@ -334,7 +331,7 @@ pub fn attach_color_picker(
         Some(ColorTarget::BaseColor) => "Color · Base Color",
         Some(ColorTarget::Emissive) => "Color · Emissive",
         Some(ColorTarget::LightColor) => "Color · Light",
-        Some(ColorTarget::CameraClear) => "Color · Camera Clear",
+        Some(ColorTarget::CameraClear(_)) => "Color · Camera Clear",
         Some(ColorTarget::SunColor(_)) => "Color · Sun Light",
         Some(ColorTarget::SkyColor(_)) => "Color · Game Clear",
         Some(ColorTarget::FogColor) => "Color · Atmospheric Fog",

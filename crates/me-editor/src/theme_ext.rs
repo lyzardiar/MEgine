@@ -284,7 +284,7 @@ pub enum ColorTarget {
     BaseColor,
     Emissive,
     LightColor,
-    CameraClear,
+    CameraClear(me_ecs::Entity),
     SunColor(me_ecs::Entity),
     SkyColor(me_ecs::Entity),
     FogColor,

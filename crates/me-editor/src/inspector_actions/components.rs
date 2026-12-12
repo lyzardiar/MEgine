@@ -230,7 +230,9 @@ pub(super) fn context(state: &mut EditorState, app: &mut App, entity: Entity, ac
         Ok(ops) => {
             let verb = match action { "CompCtx_Reset" => "Reset", "CompCtx_Paste" => "Paste", _ => "Remove" };
             let label = format!("{verb} {}", kind.label());
-            state.commit_tx(app, TransactionBatch { label, ops });
+            if state.commit_tx(app, TransactionBatch { label, ops }).is_some() && kind == CompKind::Camera {
+                super::camera::clear_pixel_cache(app, entity);
+            }
         }
         Err(reason) => state.log("WARN", reason),
     }

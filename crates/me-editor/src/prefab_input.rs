@@ -14,7 +14,12 @@ mod tests;
 
 #[derive(Default)]
 pub(crate) struct PrefabDrag {
+    pub(crate) camera: Option<crate::inspector_actions::camera::Drag>,
     field: Option<DragValue>,
+}
+
+impl PrefabDrag {
+    pub(crate) fn has_field(&self) -> bool { self.field.is_some() }
 }
 
 struct DragValue {
@@ -30,6 +35,11 @@ pub(crate) fn begin(state: &mut EditorState, app: &mut App) {
 }
 
 pub(crate) fn finish(app: &mut App, state: &mut EditorState, commit: bool) -> bool {
+    if let Some(camera) = state.prefab_drag.as_mut().and_then(|drag| drag.camera.take()) {
+        state.prefab_drag = None;
+        camera.finish(app, state, commit);
+        return true;
+    }
     let Some(DragValue { entity, key, before, value }) = state.prefab_drag.take().and_then(|drag| drag.field) else { return false; };
     match preview_live_prefab_field(&mut app.world, entity, &key, before.as_ref()) {
         Ok(()) if commit => commit_field(state, app, entity, key.as_str(), Some(value)),
@@ -39,7 +49,7 @@ pub(crate) fn finish(app: &mut App, state: &mut EditorState, commit: bool) -> bo
     true
 }
 
-fn refresh_preview(state: &mut EditorState, app: &mut App) {
+pub(crate) fn refresh_preview(state: &mut EditorState, app: &mut App) {
     app.tick_edit_only();
     state.refresh_canvas_reference(app);
 }
@@ -55,6 +65,7 @@ fn linked(state: &EditorState, app: &App, entity: Entity) -> bool {
 
 pub(crate) fn edit(state: &mut EditorState, app: &mut App, entity: Entity, key: &str, value: &impl Serialize) -> bool {
     if !linked(state, app, entity) { return false; }
+    if state.prefab_drag.as_ref().is_some_and(|drag| drag.camera.is_some()) { return true; }
     if crate::inspector_panel::prefab::prefab_ops::nested_placement_locked(app, entity, key) {
         state.status_message = "Nested placement is locked in the scene".into();
         return true;
@@ -96,9 +107,6 @@ pub(crate) fn slider(state: &mut EditorState, app: &mut App, entity: Entity, id:
         "Slider_LightIntensity" if app.world.get::<DirectionalLight>(entity).is_some() => ("dir_light.intensity", t * 10.0),
         "Slider_LightIntensity" => ("point_light.intensity", t * 40.0),
         "Slider_LightRange" => ("point_light.range", 0.5 + t * 59.5),
-        "Slider_CamFov" => ("camera.fov_y_degrees", 20.0 + t * 100.0),
-        "Slider_CamNear" => ("camera.near", 0.02 + t * 4.98),
-        "Slider_CamFar" => ("camera.far", 20.0 + t * 1980.0),
         _ => return false,
     };
     edit(state, app, entity, key, &value)

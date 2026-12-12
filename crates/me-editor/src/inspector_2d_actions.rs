@@ -11,6 +11,7 @@ use me_app::App;
 use me_asset::{AssetMeta, ImporterKind};
 use me_ecs::{Entity, World};
 use me_render::{Camera3D, CameraClearFlags, CameraProjection, SpriteRenderer};
+use crate::inspector_actions::camera;
 use me_scene::transaction::CanvasComponentEdit as Edit;
 use me_scene::{ButtonClickBinding as Binding, CanvasScaleMode, CanvasScaler, RectTransform, UiButton, UiCanvas, UiImage, UiText, UiTextAlignH, UiTextAlignV};
 use std::path::Path;
@@ -210,12 +211,16 @@ pub(crate) fn handle_command(name: &str, state: &mut EditorState, app: &mut App)
         if matches!(field, "UiAutoSizeMin" | "UiAutoSizeMax") && !auto_size_editable(state, &app.world, entity) { return true; }
         if field == "UiText" && app.world.get::<UiText>(entity).is_some_and(|text| inline_sprites::source_read_only(state, text)) { return true; }
         if !crate::canvas_layout_actions::allows_rect_field(app, entity, field) { return true; }
-        if state.focused_input == FocusedInput::InspectorCanvas && state.numeric_field.as_deref() == Some(field) { return true; }
+        let camera_field = field == "CamOrthoSize" || PIXEL_CAMERA_FIELDS.contains(&field);
+        if camera_field && !camera::editable(state, app, entity) { return true; }
+        if state.focused_input == FocusedInput::InspectorCanvas && state.numeric_field.as_deref() == Some(field)
+            && (!camera_field || state.camera_field_owner.is_some_and(|(owner, _)| owner == entity)) { return true; }
         if groups::is_alpha_field(field) && state.locked_entities.contains(&entity.to_bits()) { return true; }
         if let Some(value) = groups::field_value(&app.world, entity, field).or_else(|| field_edit(&app.world, entity, field, None).map(|(value, _)| value)) {
             state.focused_input = FocusedInput::InspectorCanvas;
             state.focus_panel = FocusPanel::Inspector;
             state.numeric_field = Some(field.into());
+            if camera_field { state.camera_field_owner = app.world.get::<Camera3D>(entity).map(|camera| (entity, *camera)); }
             state.numeric_draft = value;
             state.canvas_replace_draft = !matches!(field, "UiText" | "ActionTarget" | "ActionTemplate" | "ActionCounter" | "ActionSprite" | "ActionScript");
         }
@@ -223,6 +228,10 @@ pub(crate) fn handle_command(name: &str, state: &mut EditorState, app: &mut App)
     }
     if matches!(name, "CanvasCameraPickBtn" | "SortingLayerPickBtn" | "CamProjPickBtn" | "CamClearFlagsPickBtn" | "CanvasScaleModePickBtn"
         | "UiAlignHPickBtn" | "UiAlignVPickBtn" | "UiBtnActionPickBtn" | "SpriteAssetPickBtn" | "UiImgSpritePickBtn") {
+        if matches!(name, "CamProjPickBtn" | "CamClearFlagsPickBtn") {
+            if !camera::editable(state, app, entity) { return true; }
+            state.camera_picker_owner = Some(entity);
+        }
         if matches!(name, "SpriteAssetPickBtn" | "UiImgSpritePickBtn") {
             crate::inspector_2d::sprite_browser::open(state, app, entity, name);
         }
@@ -250,6 +259,10 @@ pub(crate) fn handle_command(name: &str, state: &mut EditorState, app: &mut App)
     }
     if name == "FixOrphanUiBtn" {
         state.attach_orphan_to_canvas(app, entity);
+        return true;
+    }
+    if name == "CamPixelPerfectToggle" {
+        camera::toggle_pixel(state, app, entity);
         return true;
     }
     if let Some(edit) = toggle(&app.world, entity, name) {
@@ -303,11 +316,6 @@ fn toggle(world: &World, entity: Entity, name: &str) -> Option<Edit> {
             let mut sprite = world.get::<SpriteRenderer>(entity)?.clone();
             sprite.size.take()?;
             Edit::Sprite(Some(sprite))
-        }
-        "CamPixelPerfectToggle" => {
-            let mut camera = *world.get::<Camera3D>(entity)?;
-            camera.pixel_perfect_2d = if camera.pixel_perfect_2d.is_some() { None } else { Some(Default::default()) };
-            Edit::Camera(Some(camera))
         }
         "CanvasPixelPerfectToggle" => {
             let mut v = *world.get::<UiCanvas>(entity)?;
@@ -368,12 +376,19 @@ fn apply_picker(state: &mut EditorState, app: &mut App, entity: Entity, picker: 
             Edit::Sprite(Some(sprite))
         }
         "CamProjPickBtn" | "CamClearFlagsPickBtn" => {
+            if state.camera_picker_owner.take().is_some_and(|owner| owner != entity)
+                || !matches!(index, Some(0 | 1)) || !camera::editable(state, app, entity) { return; }
             let Some(mut camera) = world.get::<Camera3D>(entity).copied() else { return };
             if picker == "CamProjPickBtn" {
+                if index == Some(0) && world.get::<me_render::VirtualCameraRig2D>(entity).is_some() {
+                    state.log("WARN", "A Virtual Camera Rig 2D requires orthographic projection.");
+                    return;
+                }
                 camera.projection = if index == Some(1) { CameraProjection::Orthographic } else { CameraProjection::Perspective };
             } else {
                 camera.clear_flags = if index == Some(1) { CameraClearFlags::SolidColor } else { CameraClearFlags::Skybox };
             }
+            if world.get::<Camera3D>(entity) == Some(&camera) { return; }
             Edit::Camera(Some(camera))
         }
         "CanvasScaleModePickBtn" => {
@@ -616,8 +631,17 @@ pub(crate) fn commit_field(state: &mut EditorState, app: &mut App) {
     if field == "UiText" && (matches!(text_overflow::input_role(&app.world, entity), Some(text_overflow::InputRole::Body(_)))
         || app.world.get::<UiText>(entity).is_some_and(|text| inline_sprites::source_read_only(state, text))) { return; }
     if crate::inspector_2d::inspector_ui_mask_actions::commit_field(state, app, entity, &field) { return; }
+    if field == "CamOrthoSize" || PIXEL_CAMERA_FIELDS.contains(&field.as_str()) {
+        if !camera::editable(state, app, entity) { return; }
+        if let Some((owner, before)) = state.camera_field_owner
+            && (owner != entity || app.world.get::<Camera3D>(owner) != Some(&before)) {
+            state.camera_field_owner = None;
+            return;
+        }
+    }
     if PIXEL_CAMERA_FIELDS.contains(&field.as_str()) {
         if let Some((_, Edit::Camera(Some(camera)))) = field_edit(&app.world, entity, &field, Some(&state.numeric_draft)) {
+            state.camera_field_owner = None;
             if app.world.get::<Camera3D>(entity).and_then(|original| original.pixel_perfect_2d) != camera.pixel_perfect_2d {
                 edit_components(state, app, entity, "Edit Pixel Perfect 2D", [Edit::Camera(Some(camera))]);
             }
@@ -627,6 +651,7 @@ pub(crate) fn commit_field(state: &mut EditorState, app: &mut App) {
         }
         return;
     }
+    if field == "CamOrthoSize" { state.camera_field_owner = None; }
     let draft = state.numeric_draft.clone();
     if groups::commit_field(state, app, entity, &field, &draft) || groups::edit_action_field(state, app, entity, &field, &draft) { return; }
     if controls::edit_field(state, app, entity, &field, &draft) { return; }

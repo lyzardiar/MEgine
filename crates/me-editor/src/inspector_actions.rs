@@ -11,12 +11,13 @@ use me_anim::AnimatorController;
 use me_app::App;
 use me_ecs::LocalTransform;
 use me_render::{
-    Camera3D, DebugViewMode, DirectionalLight, MeshRenderer, PointLight, SceneRenderer,
+    DebugViewMode, DirectionalLight, MeshRenderer, PointLight, SceneRenderer,
     ShadowCastingMode,
 };
 use me_scene::{SceneName, SceneOp, SceneStatic, SceneTag, TransactionBatch, transaction::CanvasComponentEdit};
 
 pub(crate) mod components;
+pub(crate) mod camera;
 
 #[cfg(test)]
 mod header_tests;
@@ -79,6 +80,7 @@ pub fn apply_inspector_slider(id: &str, t: f32, state: &mut EditorState, app: &m
         state.commit_tx(app, me_scene::TransactionBatch { label: "Edit Spot Light".into(), ops: vec![op] });
         return true;
     }
+    if camera::slider(state, app, e, id, t) { return true; }
     if crate::prefab_input::slider(state, app, e, id, t) { return true; }
     match id {
         "Slider_Metallic" => {
@@ -106,21 +108,6 @@ pub fn apply_inspector_slider(id: &str, t: f32, state: &mut EditorState, app: &m
         "Slider_LightRange" => {
             if let Some(mut pl) = app.world.get_mut::<PointLight>(e) {
                 pl.range = 0.5 + t * 59.5;
-            }
-        }
-        "Slider_CamFov" => {
-            if let Some(mut cam) = app.world.get_mut::<Camera3D>(e) {
-                cam.fov_y_degrees = 20.0 + t * 100.0;
-            }
-        }
-        "Slider_CamNear" => {
-            if let Some(mut cam) = app.world.get_mut::<Camera3D>(e) {
-                cam.near = 0.02 + t * 4.98;
-            }
-        }
-        "Slider_CamFar" => {
-            if let Some(mut cam) = app.world.get_mut::<Camera3D>(e) {
-                cam.far = 20.0 + t * 1980.0;
             }
         }
         _ => return false,
@@ -154,7 +141,10 @@ pub fn handle_inspector_command(
         "OpenColor_Base" => Some(ColorTarget::BaseColor),
         "OpenColor_Emissive" => Some(ColorTarget::Emissive),
         "OpenColor_Light" => Some(ColorTarget::LightColor),
-        "OpenColor_Camera" => Some(ColorTarget::CameraClear),
+        "OpenColor_Camera" => {
+            let Some(e) = state.inspected_entity().filter(|&e| camera::editable(state, app, e)) else { return true; };
+            Some(ColorTarget::CameraClear(e))
+        }
         id => crate::canvas_color::CanvasColor::from_trigger(id).map(ColorTarget::Canvas),
     } {
         if matches!(target, ColorTarget::Canvas(crate::canvas_color::CanvasColor::DropZone(_)))
@@ -274,6 +264,7 @@ pub fn handle_inspector_command(
         return true;
     }
     if components::context(state, app, e, name) { return true; }
+    if name == "CamActiveToggle" && !camera::editable(state, app, e) { return true; }
     if crate::prefab_input::command(state, app, e, name) { return true; }
     if let Some(kind @ (CompKind::AudioSource | CompKind::AudioListener)) = state.context_comp
         && let Some(action) = name.strip_prefix("CompCtx_")
@@ -334,9 +325,11 @@ pub fn handle_inspector_command(
             }
         }
         "CamActiveToggle" => {
-            if let Some(mut cam) = app.world.get_mut::<Camera3D>(e) {
-                cam.active = !cam.active;
+            if let Some(camera) = app.world.get::<me_render::Camera3D>(e) {
+                let op = SceneOp::SetCameraActive { entity_bits: e.to_bits(), active: !camera.active };
+                state.commit_tx(app, TransactionBatch { label: "Toggle Camera Active".into(), ops: vec![op] });
             }
+            return true;
         }
         "TlPlayToggle" => { crate::legacy_animation::toggle_preview(state, app); return true; }
         "TlLoopToggle" => {

@@ -377,7 +377,7 @@ pub fn attach_active_popover(
                 Some(ColorTarget::BaseColor) => "OpenColor_Base",
                 Some(ColorTarget::Emissive) => "OpenColor_Emissive",
                 Some(ColorTarget::LightColor) => "OpenColor_Light",
-                Some(ColorTarget::CameraClear) => "OpenColor_Camera",
+                Some(ColorTarget::CameraClear(_)) => "OpenColor_Camera",
                 Some(ColorTarget::Canvas(target)) => target.trigger(),
                 Some(ColorTarget::GraphicEffect(kind)) => kind.color(),
                 Some(ColorTarget::ImageGradient(endpoint)) => endpoint.id(),
