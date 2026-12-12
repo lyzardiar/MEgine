@@ -141,6 +141,15 @@ impl EditorInputController {
         if crate::inspector_2d::sprite_browser::key(state, app, input, ctrl) { return; }
         if crate::color_picker::wheel::key(state, app, input, ctrl) { return; }
         if pressed && let Some(key) = code && crate::build_scenes::key(state, key, ctrl, alt, shift) { return; }
+        // An open particle curve or the focused emitter control owns traversal.
+        // Other sections must not start a new Tab cycle over that focus.
+        if pressed && !ctrl && !alt && !self.modifiers.super_key()
+            && matches!(code, Some(KeyCode::Tab | KeyCode::Enter | KeyCode::NumpadEnter | KeyCode::Space))
+            && state.active_modal == ActiveModal::None && state.open_menu == OpenMenu::None
+            && state.focus_panel == FocusPanel::Inspector && !state.game_capture_owned()
+            && (crate::inspector_particle_2d::curve_open(state) || crate::inspector_particle_2d::focused_control(state).is_some())
+            && let Some(key) = code
+            && crate::inspector_particle_2d::key(key, ctrl, shift, alt, state, app) { return; }
         if pressed && !repeat && let Some(key) = code && self.cancel_sprite_shape_key(state, app, key, ctrl) { return; }
         if pressed && crate::nav_actions::link::input::key(state, app, code, text, ctrl || self.modifiers.super_key(), shift, alt) {
             if let Some(key) = code { self.editor_shortcut_keys.insert(key); }

@@ -7,7 +7,7 @@ use me_ui::UiTree;
 use serde::{Deserialize, Serialize};
 use std::{
     fs::{self, File},
-    io::{self, Error, ErrorKind, Result},
+    io::{Error, ErrorKind, Result},
     path::{Path, PathBuf},
 };
 

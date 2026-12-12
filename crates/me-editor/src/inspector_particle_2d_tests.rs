@@ -531,7 +531,9 @@ fn particle_2d_inspector_narrow_rows_tab_and_play_lock() {
         "Particle2DCurveCancel", "Particle2DCurveApply",
     ] {
         editor.key(KeyCode::Tab);
-        assert_eq!(editor.state.particle_inspector.focus.as_deref(), Some(name));
+        assert_eq!(editor.state.particle_inspector.focus.as_deref(), Some(name),
+            "curve traversal in {:?}, keyboard focus {:?}, stops {:?}",
+            editor.state.focus_panel, editor.state.focused_input, editor.state.particle_inspector.order.borrow());
         let tree = curve_tree(&editor.state, 280.0);
         assert_hit(&tree, name);
         if let Some(field) = name.strip_prefix(fields::PREFIX) { assert_eq!(fields::current(&editor.state), Some(field)); }
@@ -630,7 +632,8 @@ fn flipbook_project_fill_drop_reorder_and_recovery_are_atomic() {
     let rect = find_rect(&tree, fill).unwrap();
     assert_eq!((rect.width, rect.height), (184.0, 24.0));
     editor.key(KeyCode::Tab);
-    assert_eq!(editor.state.particle_inspector.focus.as_deref(), Some(fill));
+    assert_eq!(editor.state.particle_inspector.focus.as_deref(), Some(fill),
+        "keyboard focus {:?}, stops {:?}", editor.state.focused_input, editor.state.particle_inspector.order.borrow());
     let tree = editor.tree();
     let rect = find_rect(&tree, fill).unwrap();
     assert_eq!(hover_name(&tree, rect.x + rect.width * 0.5, rect.y + rect.height * 0.5), fill);
@@ -755,7 +758,8 @@ fn flipbook_static_geometry_hits_and_rebind_preserves_a_missing_reference() {
     value.flipbook.frames[2] = ParticleFlipbookFrame2D::default();
     value.flipbook.start_phase = FixedFrame(0);
     let entity = editor.attach_fixture(value.clone());
-    editor.state.particle_inspector.folds[5] = true;
+    let flipbook = FOLDS.iter().position(|&fold| fold == "Flipbook").unwrap();
+    editor.state.particle_inspector.folds[flipbook] = true;
     let mut captured = me_scene::capture_scene_snapshot(&mut editor.app.world, "Prefab fixture");
     let source_record = captured.entities.iter_mut().find(|record| record.particle_system_2d.is_some()).unwrap();
     source_record.particle_system_2d.as_mut().unwrap().flipbook = Default::default();
@@ -834,7 +838,16 @@ fn prewarm_inspector_undo_preserves_disabled_value_and_ignores_input() {
     assert_eq!(editor.history(), (1, 0));
     editor.click("Particle2DLoop");
     assert!(editor.settings().prewarm && !editor.settings().looping);
-    editor.click("Particle2DPrewarm");
+    // Disabled checks are transparent. Exercise a real click through the visible
+    // check and a stale command, neither of which may edit the saved value.
+    let tree = editor.tree();
+    let rect = find_rect(&tree, "Particle2DPrewarm").unwrap();
+    let point = [rect.x + rect.width * 0.5, rect.y + rect.height * 0.5];
+    assert_eq!(hover_name(&tree, point[0], point[1]), "InspectorContent");
+    editor.pointer(&tree, point, ElementState::Pressed);
+    editor.pointer(&tree, point, ElementState::Released);
+    assert!(handle("Particle2DPrewarm", &mut editor.state, &mut editor.app));
+    assert!(editor.settings().prewarm && !editor.settings().looping);
     assert_eq!(editor.history(), (2, 0));
     for (label, expected) in [("Toggle Loop", true), ("Toggle Particle Prewarm", false)] {
         assert_eq!(editor.state.undo(&mut editor.app).as_deref(), Some(label));
