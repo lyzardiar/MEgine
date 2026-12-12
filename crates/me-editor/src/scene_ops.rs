@@ -835,19 +835,24 @@ impl EditorState {
             audio::actions::add(self, app, e, kind == "audio_listener");
             return;
         }
+        if matches!(kind, "timeline" | "animator") {
+            let components = crate::inspector_actions::components::add_reason(self, app, e, kind);
+            let reason = if self.open_menu == crate::state::OpenMenu::AddComponent && components.is_empty() {
+                crate::component_search::unavailable(self, app)
+            } else {
+                components
+            };
+            if !reason.is_empty() { self.status_message = reason.into(); return; }
+        }
         match kind {
             "timeline" => {
-                if app.world.get::<TimelinePlayer>(e).is_none() {
-                    let player = crate::legacy_animation::default_timeline();
-                    crate::legacy_animation::set_timeline(self, app, e, Some(&player), "Add Timeline Player");
-                }
+                let player = crate::legacy_animation::default_timeline();
+                crate::legacy_animation::set_timeline(self, app, e, Some(&player), "Add Timeline Player");
                 return;
             }
             "animator" => {
-                if app.world.get::<me_anim::AnimatorController>(e).is_none() {
-                    let controller = me_anim::AnimatorController::default_locomotion();
-                    crate::legacy_animation::set_controller(self, app, e, Some(&controller), "Add Animator Controller");
-                }
+                let controller = me_anim::AnimatorController::default_locomotion();
+                crate::legacy_animation::set_controller(self, app, e, Some(&controller), "Add Animator Controller");
                 return;
             }
             _ => {}

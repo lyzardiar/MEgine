@@ -61,7 +61,7 @@ pub(crate) fn blocked(state: &EditorState, app: &App, entity: Entity) -> &'stati
     else { "" }
 }
 
-fn add_reason(state: &EditorState, app: &App, entity: Entity, kind: &str) -> &'static str {
+pub(crate) fn add_reason(state: &EditorState, app: &App, entity: Entity, kind: &str) -> &'static str {
     let reason = blocked(state, app, entity);
     if !reason.is_empty() { return reason; }
     match kind {
@@ -69,6 +69,8 @@ fn add_reason(state: &EditorState, app: &App, entity: Entity, kind: &str) -> &'s
         "camera" if app.world.get::<Camera3D>(entity).is_some() => "Already added",
         "dir_light" if app.world.get::<DirectionalLight>(entity).is_some() => "Already added",
         "point_light" | "light" if app.world.get::<PointLight>(entity).is_some() => "Already added",
+        "timeline" if app.world.get::<me_anim::TimelinePlayer>(entity).is_some() => "Already added",
+        "animator" if app.world.get::<me_anim::AnimatorController>(entity).is_some() => "Already added",
         "animation_player_2d" if app.world.get::<me_scene::animation_2d::AnimationPlayer2D>(entity).is_some() => "Already added",
         "spot_light" if app.world.get::<me_render::SpotLight>(entity).is_some() => "Already added",
         "spot_light" | "point_light" | "light" | "dir_light" if app.world.get::<DirectionalLight>(entity).is_some()

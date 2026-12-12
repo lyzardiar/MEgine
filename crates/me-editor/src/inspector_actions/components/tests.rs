@@ -167,6 +167,68 @@ fn add_respects_inspector_owner_existing_components_and_follow_dependency() {
 }
 
 #[test]
+fn legacy_animation_add_menus_share_guards_and_route_pinned_targets() {
+    fn enabled(rows: &[MenuEntry], command: &str) -> bool {
+        rows.iter().any(|row| match row {
+            MenuEntry::Item { id, enabled, .. } => id == command && *enabled,
+            MenuEntry::Submenu { children, .. } => enabled(children, command),
+            MenuEntry::Separator => false,
+        })
+    }
+
+    let mut app = crate::build_editor_app(true);
+    let mut state = EditorState::default();
+    let pinned = app.world.spawn(LocalTransform::IDENTITY).id();
+    let selected = app.world.spawn(LocalTransform::IDENTITY).id();
+    state.select_entity(Some(selected), &app);
+    state.inspector_locked = true;
+    state.locked_entity = Some(pinned);
+    for (menu, owner, other) in [(OpenMenu::Component, selected, pinned), (OpenMenu::AddComponent, pinned, selected)] {
+        for id in ["AddComp_Timeline", "AddComp_Animator"] {
+            let has = |app: &App, entity| if id == "AddComp_Timeline" {
+                app.world.get::<me_anim::TimelinePlayer>(entity).is_some()
+            } else {
+                app.world.get::<me_anim::AnimatorController>(entity).is_some()
+            };
+            let available = |state: &EditorState, app: &App| {
+                let rows = if menu == OpenMenu::Component {
+                    crate::menus::build_component_menu_tree(state, app, true)
+                } else {
+                    crate::menus::add_component_entries(state, app)
+                };
+                enabled(&rows, id)
+            };
+            for (playing, paused, locked) in [(true, false, false), (false, true, false), (false, false, true)] {
+                state.open_menu = menu;
+                state.is_playing = playing;
+                state.is_paused = paused;
+                if locked { state.locked_entities.insert(owner.to_bits()); }
+                let before = history(&app);
+                state.scene_dirty = false;
+                assert!(!available(&state, &app));
+                press(&mut state, &mut app, id);
+                assert_eq!(history(&app), before);
+                assert!(!has(&app, owner) && !has(&app, other) && !state.scene_dirty);
+                state.locked_entities.remove(&owner.to_bits());
+            }
+            state.is_playing = false;
+            state.is_paused = false;
+            state.open_menu = menu;
+            assert!(available(&state, &app));
+            press(&mut state, &mut app, id);
+            assert!(has(&app, owner) && !has(&app, other));
+            state.open_menu = menu;
+            assert!(!available(&state, &app));
+            let before = history(&app);
+            press(&mut state, &mut app, id);
+            assert_eq!(history(&app), before);
+            state.undo(&mut app).unwrap();
+            assert!(!has(&app, owner));
+        }
+    }
+}
+
+#[test]
 fn material_and_renderer_use_separate_fields_and_copy_is_read_only() {
     let mut app = crate::build_editor_app(true);
     let mut state = EditorState::default();

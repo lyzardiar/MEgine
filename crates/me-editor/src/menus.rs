@@ -598,9 +598,9 @@ pub(crate) fn build_component_menu_tree(state: &EditorState, app: &App, enabled:
             Some(ic::ACTIVITY),
             "Animation",
             vec![
-                item("AddComp_Timeline", Some(ic::HISTORY), "Timeline Player", ""),
+                crate::inspector_actions::components::entry(state, app, target, "timeline", "AddComp_Timeline", ic::HISTORY, "Timeline Player"),
                 crate::inspector_actions::components::entry(state, app, target, "animation_player_2d", "AddComp_AnimationPlayer2D", ic::HISTORY, "Animation Player 2D"),
-                item("AddComp_Animator", Some(ic::GIT_BRANCH), "Animator Controller", ""),
+                crate::inspector_actions::components::entry(state, app, target, "animator", "AddComp_Animator", ic::GIT_BRANCH, "Animator Controller"),
             ],
         ),
     ];
