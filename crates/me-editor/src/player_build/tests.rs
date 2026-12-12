@@ -23,8 +23,8 @@ fn command_preserves_paths_and_only_sets_a_supported_profile() {
         (BuildTarget::AndroidApk, true, Some("--debug")), (BuildTarget::AndroidApk, false, Some("--release")),
     ] {
         let request = Request { project: root.into(), parent: out.into(), target, development, manifest: vec![], scenes: vec![] };
-        let cmd = request.command(Path::new("Trusted Tools/me-cli"), root, out);
-        let mut expected = vec!["build", "My Project", "--target", target.cli_name(), "--out", "Player Package"];
+        let cmd = request.command(Path::new("Trusted Tools/me-cli"), root, Path::new("Scene Inputs"), out);
+        let mut expected = vec!["editor-build", "Scene Inputs", "My Project", "--target", target.cli_name(), "--out", "Player Package"];
         expected.extend(profile);
         assert_eq!(cmd.get_args().map(|arg| arg.to_str().unwrap()).collect::<Vec<_>>(), expected);
         assert_eq!(cmd.get_current_dir(), Some(Path::new("Trusted Tools")));
@@ -115,8 +115,24 @@ fn android_requires_a_valid_package_entry_in_the_output_folder() {
         package::verify(root, BuildTarget::AndroidApk, false, std::slice::from_ref(&row))
     };
     assert!(verify(&manifest).is_err());
-    fs::write(root.join("demo-debug.apk"), b"PK\x03\x04test").unwrap();
-    assert_eq!(verify(&manifest).unwrap(), root.join("demo-debug.apk").canonicalize().unwrap());
+    let stub = b"PK\x03\x04test";
+    fs::write(root.join("demo-debug.apk"), stub).unwrap();
+    use sha2::{Digest, Sha256};
+    manifest["abis"] = json!(["arm64-v8a"]);
+    manifest["signing_schemes"] = json!(["v1", "v2"]);
+    manifest["assets"] = json!(["meproject.ron", "asset-index.ron", "build-manifest.ron", "ProjectSettings/AndroidSettings.ron", "scenes/Start.mscene.bin"]
+        .map(|path| json!({"vfs_path":path,"bytes":1,"blake3":"x"})));
+    manifest["native_libs"] = json!([{"abi":"arm64-v8a","apk_entry":"lib/arm64-v8a/libme_android_player.so",
+        "bytes":1,"blake3":"x","min_pt_load_align":16384}]);
+    manifest["apk_sha256"] = "incorrect".into();
+    assert!(verify(&manifest).unwrap_err().contains("SHA-256"));
+    manifest["apk_sha256"] = format!("{:x}", Sha256::digest(stub)).into();
+    assert!(verify(&manifest).unwrap_err().contains("Invalid signed Android Player"));
+    manifest["abis"] = json!(["x86_64"]);
+    assert!(verify(&manifest).unwrap_err().contains("ARM64"));
+    manifest["abis"] = json!(["arm64-v8a"]);
+    manifest["assets"].as_array_mut().unwrap().pop();
+    assert!(verify(&manifest).unwrap_err().contains("Missing APK scene"));
     manifest["apk_file"] = "../other.apk".into();
     assert!(verify(&manifest).is_err());
 }
@@ -228,4 +244,50 @@ fn windows_build_button_runs_packaged_player() {
         }
         eprintln!("Player evidence {}", to_display_path(&evidence.canonicalize().unwrap()).display());
     }
+}
+
+#[test]
+fn snapshots_pin_only_enabled_content_and_reject_manifest_scene_or_sidecar_edits() {
+    let tmp = staging();
+    let project = tmp.path().join("project");
+    fs::create_dir_all(project.join("scenes")).unwrap();
+    let root = project.canonicalize().unwrap();
+    let row = scene("scenes/Start.mscene.ron");
+    let scene_path = root.join(&row.path);
+    let sidecar_path = me_asset::AssetMeta::sidecar_path(&scene_path);
+    let mut meta = me_asset::AssetMeta::for_path(&row.path, me_asset::ImporterKind::Scene);
+    meta.guid = row.guid;
+    let manifest = root.join(me_project::PROJECT_FILE);
+    fs::write(&manifest, b"manifest A").unwrap();
+    fs::write(&scene_path, b"scene A").unwrap();
+    meta.write(&scene_path).unwrap();
+    let sidecar = fs::read(&sidecar_path).unwrap();
+    fs::write(root.join("scenes/Unused.mscene.ron"), b"excluded").unwrap();
+    let snapshot = inputs::Snapshot::capture(&root, tmp.path(), b"manifest A", std::slice::from_ref(&row)).unwrap();
+    assert!(!snapshot.path().join("scenes/Unused.mscene.ron").exists());
+    for (path, replacement, original) in [
+        (&manifest, b"manifest B".as_slice(), b"manifest A".as_slice()),
+        (&scene_path, b"scene B".as_slice(), b"scene A".as_slice()),
+        (&sidecar_path, b"new sidecar".as_slice(), sidecar.as_slice()),
+    ] {
+        fs::write(path, replacement).unwrap();
+        assert!(snapshot.verify(&root).unwrap_err().contains("changed"));
+        assert_eq!(fs::read(snapshot.path().join(path.strip_prefix(&root).unwrap())).unwrap(), original);
+        fs::write(path, original).unwrap();
+        snapshot.verify(&root).unwrap();
+    }
+    fs::remove_file(&sidecar_path).unwrap();
+    let staged = tmp.path().join("staged-output");
+    fs::create_dir(&staged).unwrap();
+    let output = tmp.path().join("Player");
+    assert!(snapshot.publish(&root, &staged, &output).is_err());
+    assert!(!output.exists());
+    fs::write(&sidecar_path, &sidecar).unwrap();
+    fs::create_dir(&output).unwrap();
+    fs::write(output.join("previous"), b"preserve").unwrap();
+    assert!(snapshot.publish(&root, &staged, &output).is_err());
+    assert_eq!(fs::read(output.join("previous")).unwrap(), b"preserve");
+    meta.guid = AssetGuid::from_hash(b"changed GUID");
+    meta.write(&scene_path).unwrap();
+    assert!(inputs::Snapshot::capture(&root, tmp.path(), b"manifest A", &[row]).is_err());
 }

@@ -108,6 +108,8 @@ fn run_agent_http(addr: &str, token: Option<String>) -> Result<(), String> {
     }
 }
 
+mod editor_scenes;
+
 fn main() {
     let os_args: Vec<_> = std::env::args_os().skip(1).collect();
     if os_args == ["--engine-info"] {
@@ -125,7 +127,11 @@ fn main() {
         return;
     }
     me_base::init_telemetry(false);
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let mut args: Vec<String> = std::env::args().skip(1).collect();
+    if let Err(error) = editor_scenes::configure(&mut args) {
+        eprintln!("Invalid editor build inputs: {error}");
+        std::process::exit(2);
+    }
     let Some(cmd) = args.first().map(|s| s.as_str()) else {
         print_usage();
         return;

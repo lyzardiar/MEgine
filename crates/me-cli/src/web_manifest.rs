@@ -18,6 +18,7 @@ struct SelectedScene {
 }
 
 pub(crate) struct ScenePlan {
+    inputs: PathBuf,
     project: ProjectManifest,
     scenes: Vec<SelectedScene>,
     startup: PathBuf,
@@ -34,17 +35,21 @@ impl ScenePlan {
     }
 
     fn read_for(root: &Path, scene_override: Option<&Path>, android: bool) -> Result<Self, WebBuildError> {
-        let manifest = root.join(PROJECT_FILE);
-        if android && fs::symlink_metadata(&manifest).is_ok() { contained_file(root, Path::new(PROJECT_FILE), "ProjectManifestInvalid").map_err(path_error)?; }
+        Self::read_from(root, crate::editor_scenes::root(root), scene_override, android)
+    }
+
+    pub(super) fn read_from(root: &Path, inputs: &Path, scene_override: Option<&Path>, android: bool) -> Result<Self, WebBuildError> {
+        let manifest = inputs.join(PROJECT_FILE);
+        if android && fs::symlink_metadata(&manifest).is_ok() { contained_file(inputs, Path::new(PROJECT_FILE), "ProjectManifestInvalid").map_err(path_error)?; }
         let (mut project, settings) = if manifest.is_file() {
-            let project = Project::open(root).map_err(scene_error)?;
+            let project = Project::open(inputs).map_err(scene_error)?;
             let mut manifest = project.manifest;
             let scenes = manifest.scenes.take();
             (manifest, scenes)
         } else {
-            let mount = me_project::asset_mount(root);
-            let mut startup = mount.strip_prefix(root).expect("asset mount in root").join("scenes/Main.mscene.ron");
-            if !root.join(&startup).is_file() { startup.set_extension("bin"); }
+            let mount = me_project::asset_mount(inputs);
+            let mut startup = mount.strip_prefix(inputs).expect("asset mount in root").join("scenes/Main.mscene.ron");
+            if !inputs.join(&startup).is_file() { startup.set_extension("bin"); }
             let project = ProjectManifest { schema_version: SCHEMA_VERSION, name: root.file_name().unwrap_or_default().to_string_lossy().into(),
                 engine_version: ENGINE_VERSION.into(), engine_build: None, template: None, startup_scene: slash(&startup),
                 script_entry: if android { me_project::conventional_script_entry(root).unwrap_or_default() } else { String::new() }, scenes: None };
@@ -59,14 +64,14 @@ impl ScenePlan {
         match settings {
             Some(settings) => {
                 for entry in settings.into_iter().filter(|item| item.enabled) {
-                    scenes.push(checked_scene(root, Path::new(&entry.path), Some(entry.guid), Some(scenes.len() as u32), &mut registry)?);
+                    scenes.push(checked_scene(root, inputs, Path::new(&entry.path), Some(entry.guid), Some(scenes.len() as u32), &mut registry)?);
                 }
             }
             None => {
                 let value = Path::new(&project.startup_scene);
-                let legacy = me_project::asset_mount(root) == root && !root.join(value).exists();
+                let legacy = me_project::asset_mount(inputs) == inputs && !inputs.join(value).exists();
                 let source = if legacy { value.strip_prefix("assets").unwrap_or(value) } else { value };
-                scenes.push(checked_scene(root, source, None, Some(0), &mut registry)?);
+                scenes.push(checked_scene(root, inputs, source, None, Some(0), &mut registry)?);
             }
         }
         let mut guids = BTreeSet::new();
@@ -81,7 +86,7 @@ impl ScenePlan {
             let normalized = web_path(request)?;
             if !scenes.iter().any(|scene| scene.path == normalized) {
                 if android { return Err(WebBuildError::scene("NoEnabledStartupScene", format!("startup override is not enabled: {}", normalized.display()))); }
-                let scene = checked_scene(root, &normalized, None, None, &mut registry)?;
+                let scene = checked_scene(root, inputs, &normalized, None, None, &mut registry)?;
                 if !guids.insert(scene.guid) || !paths.insert(bundle_path(&scene.path)) {
                     return Err(WebBuildError::scene("SceneGuidMismatch", format!("duplicate override: {}", scene.path.display())));
                 }
@@ -97,7 +102,7 @@ impl ScenePlan {
             scene.navigation_rewritten = navigation.bind_scene(root, &scene.path, &mut scene.asset, &mut index)
                 .map_err(path_error)?;
         }
-        Ok(Self { project, scenes, startup, navigation })
+        Ok(Self { inputs: inputs.to_owned(), project, scenes, startup, navigation })
     }
 
     pub(crate) fn records(&self) -> impl Iterator<Item = (&Path, &me_scene::SceneAsset)> { self.scenes.iter().map(|scene| (scene.path.as_path(), &scene.asset)) }
@@ -112,7 +117,7 @@ impl ScenePlan {
 
     pub(crate) fn startup_build_index(&self) -> Option<u32> { self.scenes.iter().find(|scene| scene.path == self.startup).and_then(|scene| scene.build_index) }
 
-    pub(crate) fn archive_android(&mut self, root: &Path, stage: &Path, texture_payload: BTreeMap<String, String>) -> Result<String, WebBuildError> {
+    pub(crate) fn archive_android(&mut self, _root: &Path, stage: &Path, texture_payload: BTreeMap<String, String>) -> Result<String, WebBuildError> {
         #[derive(Serialize)]
         struct Scene { build_index: u32, guid: AssetGuid, short_name: String, source_path: String, bundle_path: String }
         #[derive(Serialize)]
@@ -123,7 +128,7 @@ impl ScenePlan {
             let target = stage.join(&archived);
             fs::create_dir_all(target.parent().expect("scene archive parent")).map_err(WebBuildError::io)?;
             if is_scene(&scene.path, ".mscene.bin") && !scene.navigation_rewritten {
-                fs::copy(root.join(&scene.path), &target).map_err(WebBuildError::io)?;
+                fs::copy(self.inputs.join(&scene.path), &target).map_err(WebBuildError::io)?;
             } else {
                 me_scene::save_scene_bin(&target, &scene.asset).map_err(scene_error)?;
             }
@@ -141,9 +146,9 @@ impl ScenePlan {
         Ok(startup_scene)
     }
 
-    pub(crate) fn archive(&mut self, root: &Path, stage: &Path, profile: Profile) -> Result<(), WebBuildError> {
+    pub(crate) fn archive(&mut self, _root: &Path, stage: &Path, profile: Profile) -> Result<(), WebBuildError> {
         for scene in &self.scenes {
-            let source = root.join(&scene.path);
+            let source = self.inputs.join(&scene.path);
             let archived = bundle_path(&scene.path);
             let target = stage.join(&archived);
             fs::create_dir_all(target.parent().expect("scene archive parent")).map_err(WebBuildError::io)?;
@@ -217,15 +222,15 @@ impl ScenePlan {
     }
 }
 
-fn checked_scene(root: &Path, path: &Path, expected: Option<AssetGuid>, build_index: Option<u32>, registry: &mut Option<me_scene::PrefabSourceRegistry>) -> Result<SelectedScene, WebBuildError> {
+fn checked_scene(root: &Path, inputs: &Path, path: &Path, expected: Option<AssetGuid>, build_index: Option<u32>, registry: &mut Option<me_scene::PrefabSourceRegistry>) -> Result<SelectedScene, WebBuildError> {
     let path = web_path(path)?;
     if !slash(&path).ends_with(".mscene.ron") && !slash(&path).ends_with(".mscene.bin") {
         return Err(WebBuildError::scene("SceneCorruptOrUnsupported", format!("unsupported scene archive: {}", path.display())));
     }
-    let source = contained_file(root, &path, "SceneFileMissing").map_err(path_error)?;
-    let meta_path = contained_file(root, &AssetMeta::sidecar_path(&path), "SceneMetaMissing").map_err(path_error)?;
+    let source = contained_file(inputs, &path, "SceneFileMissing").map_err(path_error)?;
+    let meta_path = contained_file(inputs, &AssetMeta::sidecar_path(&path), "SceneMetaMissing").map_err(path_error)?;
     let sidecar = fs::read(meta_path).map_err(scene_error)?;
-    let meta = AssetMeta::read(&root.join(&path), &slash(&path), ImporterKind::Scene).map_err(scene_error)?;
+    let meta = AssetMeta::read(&inputs.join(&path), &slash(&path), ImporterKind::Scene).map_err(scene_error)?;
     if meta.importer != ImporterKind::Scene || meta.guid.is_zero() || expected.is_some_and(|guid| guid != meta.guid) {
         return Err(WebBuildError::scene("SceneGuidMismatch", format!("unexpected scene sidecar identity: {}", path.display())));
     }

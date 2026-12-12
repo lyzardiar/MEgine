@@ -1,5 +1,6 @@
 //! Build only on an explicit user command. The worker owns the CLI through exit and
 //! validates the published package before the UI can report success.
+mod inputs;
 mod package;
 #[cfg(test)]
 mod tests;
@@ -148,11 +149,6 @@ struct Request {
 impl Request {
     fn run(self, started: mpsc::Sender<PathBuf>) -> Result<PathBuf, String> {
         let root = self.project.canonicalize().map_err(|e| e.to_string())?;
-        let manifest = me_project::contained_file(&root, Path::new(me_project::PROJECT_FILE), "ProjectManifestMissing").map_err(|e| e.to_string())?;
-        if fs::read(&manifest).map_err(|e| e.to_string())? != self.manifest {
-            return Err("The project manifest changed on disk. Reopen Build Settings and review the scene list.".into());
-        }
-
         let editor = std::env::current_exe().map_err(|e| e.to_string())?;
         // Cargo runs the integration probe from <profile>/deps. Exercise the same
         // resolver against the actual editor in the parent profile directory.
@@ -172,7 +168,10 @@ impl Request {
         let log = File::create_new(&log_path).map_err(|e| format!("{}: {e}", log_path.display()))?;
         let stderr = log.try_clone().map_err(|e| e.to_string())?;
         let _ = started.send(log_path.clone());
-        let mut command = self.command(&cli, &root, &output);
+        let inputs = inputs::Snapshot::capture(&root, &directory, &self.manifest, &self.scenes)?;
+        let pending = me_project::StagingDir::new(&directory).map_err(|e| e.to_string())?;
+        let staged = pending.path().join("Player");
+        let mut command = self.command(&cli, &root, inputs.path(), &staged);
         command.stdin(Stdio::null()).stdout(log).stderr(stderr);
         #[cfg(windows)]
         {
@@ -183,15 +182,20 @@ impl Request {
         if !status.success() {
             return Err(format!("{status}: {} (log: {})", diagnostic_tail(&log_path), to_display_path(&log_path).display()));
         }
-        package::verify(&output, self.target, self.development, &self.scenes)
-            .map_err(|e| format!("{e} (log: {})", to_display_path(&log_path).display()))
+        let artifact = package::verify(&staged, self.target, self.development, &self.scenes)
+            .map_err(|e| format!("{e} (log: {})", to_display_path(&log_path).display()))?;
+        let staged_root = staged.canonicalize().map_err(|e| e.to_string())?;
+        let relative = artifact.strip_prefix(&staged_root).map_err(|e| e.to_string())?;
+        inputs.publish(&root, &staged, &output)
+            .map_err(|e| format!("{e} (log: {})", to_display_path(&log_path).display()))?;
+        Ok(output.join(relative))
     }
 
-    fn command(&self, cli: &Path, project: &Path, output: &Path) -> Command {
+    fn command(&self, cli: &Path, project: &Path, inputs: &Path, output: &Path) -> Command {
         let mut command = Command::new(cli);
         // CLI toolchain probes inherit a trusted working directory, never the game project.
         command.current_dir(cli.parent().expect("absolute CLI path"))
-            .arg("build").arg(project).args(["--target", self.target.cli_name()]).arg("--out").arg(output);
+            .arg("editor-build").arg(inputs).arg(project).args(["--target", self.target.cli_name()]).arg("--out").arg(output);
         if self.target.supports_profile() {
             command.arg(if self.development { "--debug" } else { "--release" });
         }

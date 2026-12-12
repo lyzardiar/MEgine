@@ -185,13 +185,13 @@ fn publish_desktop(project_dir: &Path, out_dir: &Path, summary: CookSummary, pay
 
     scenes.archive(project_dir, out_dir)?;
     let mut startup = scenes.startup.clone();
-    if project_dir.join(me_project::PROJECT_FILE).is_file() {
-        let project = me_project::Project::open(project_dir).map_err(|err| err.to_string())?;
+    if scenes.inputs.join(me_project::PROJECT_FILE).is_file() {
+        let project = me_project::Project::open(&scenes.inputs).map_err(|err| err.to_string())?;
         let mut manifest = project.manifest;
         let entry = Path::new(&manifest.script_entry);
         if is_script_asset(entry) {
-            let source = me_project::contained_file(&project.root, entry, "ScriptMissing").map_err(|err| err.to_string())?;
-            copy_script_with_meta(&project.root, &source, &out_dir.join(entry))?;
+            let source = me_project::contained_file(&script_root, entry, "ScriptMissing").map_err(|err| err.to_string())?;
+            copy_script_with_meta(&script_root, &source, &out_dir.join(entry))?;
         }
         startup = packaged_scene(out_dir, startup);
         manifest.startup_scene = startup.to_string_lossy().replace('\\', "/");

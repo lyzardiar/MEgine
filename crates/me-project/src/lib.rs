@@ -1,6 +1,7 @@
 //! Shared on-disk project and engine launch contracts.
 
 pub mod active_lock;
+pub mod android_apk;
 pub mod audio_mixer;
 pub mod cache_inspect;
 pub mod cache_journal;

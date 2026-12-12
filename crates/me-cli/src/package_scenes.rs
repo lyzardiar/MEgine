@@ -8,6 +8,7 @@ use me_scene::{PrefabSourceRegistry, SceneAsset, load_scene_bin, load_scene_ron,
 use std::{collections::{BTreeMap, BTreeSet}, fs, path::{Path, PathBuf}};
 
 pub(crate) struct PackageScenes {
+    pub(crate) inputs: PathBuf,
     scene_dir: PathBuf,
     pub(crate) startup: PathBuf,
     records: BTreeMap<PathBuf, SceneAsset>,
@@ -18,20 +19,23 @@ pub(crate) struct PackageScenes {
 
 impl PackageScenes {
     pub(crate) fn read(project: &Path, require_startup: bool) -> Result<Self, BuildError> {
+        let root = project.canonicalize().map_err(|error| BuildError::ScenePreflight(ProjectError::at("InvalidProjectRoot", project, error)))?;
+        Self::read_from(&root, crate::editor_scenes::root(&root), require_startup)
+    }
+
+    pub(super) fn read_from(project: &Path, inputs: &Path, require_startup: bool) -> Result<Self, BuildError> {
         let settings_error = BuildError::ScenePreflight;
         let corrupt = |path: &Path, error: String| settings_error(ProjectError::at("SceneCorruptOrUnsupported", path, error));
-        let root = project.canonicalize().map_err(|error| settings_error(ProjectError::at("InvalidProjectRoot", project, error)))?;
-        let project = root.as_path();
-        let scene_dir = asset_mount(project).strip_prefix(project).expect("asset mount inside project").join("scenes");
-        if fs::symlink_metadata(project.join(&scene_dir)).is_ok_and(|metadata| reparse(&metadata)) {
+        let scene_dir = asset_mount(inputs).strip_prefix(inputs).expect("asset mount inside project").join("scenes");
+        if fs::symlink_metadata(inputs.join(&scene_dir)).is_ok_and(|metadata| reparse(&metadata)) {
             return Err(format!("InvalidPath: project scenes cross a reparse point at {}", scene_dir.display()).into());
         }
-        let manifest_path = project.join(PROJECT_FILE);
+        let manifest_path = inputs.join(PROJECT_FILE);
         let mut startup = scene_dir.join("Main.mscene.ron");
         let mut enabled = None;
         let mut catalog = None;
         if manifest_path.is_file() {
-            let manifest = Project::open(project).map_err(|error| error.to_string())?;
+            let manifest = Project::open(inputs).map_err(|error| error.to_string())?;
             if require_startup || manifest.manifest.scenes.is_some() {
                 let list = manifest.scene_list().map_err(settings_error)?;
                 startup = PathBuf::from(&list.catalog.startup().map_err(settings_error)?.path);
@@ -53,7 +57,7 @@ impl PackageScenes {
                     Err(error) => return Err(error.to_string().into()),
                 }
             }
-        } else if !project.join(&startup).is_file() && project.join(startup.with_extension("bin")).is_file() {
+        } else if !inputs.join(&startup).is_file() && inputs.join(startup.with_extension("bin")).is_file() {
             startup.set_extension("bin");
         }
 
@@ -63,14 +67,14 @@ impl PackageScenes {
                 if !is_scene(&path, ".mscene.ron") && !is_scene(&path, ".mscene.bin") {
                     return Err(corrupt(&path, "expected an .mscene.ron or .mscene.bin scene".into()));
                 }
-                contained_file(project, &path, "SceneFileMissing").map_err(settings_error)?;
+                contained_file(inputs, &path, "SceneFileMissing").map_err(settings_error)?;
                 paths.insert(path);
             }
         } else {
-            scene_paths(project, &scene_dir, &mut paths)?;
+            scene_paths(inputs, &scene_dir, &mut paths)?;
             if is_scene(&startup, ".mscene.bin") { paths.remove(&startup.with_extension("ron")); }
         }
-        if (is_scene(&startup, ".mscene.ron") || is_scene(&startup, ".mscene.bin")) && project.join(&startup).is_file() {
+        if (is_scene(&startup, ".mscene.ron") || is_scene(&startup, ".mscene.bin")) && inputs.join(&startup).is_file() {
             paths.insert(startup.clone());
         }
 
@@ -83,14 +87,14 @@ impl PackageScenes {
             if is_scene(&path, ".mscene.ron") && records.contains_key(&path.with_extension("bin")) {
                 return Err(corrupt(&path, "enabled scenes share the same binary archive path".into()));
             }
-            let mut scene = read_scene(project, &path, &project.join(&path), &mut registry)
+            let mut scene = read_scene(project, &path, &inputs.join(&path), &mut registry)
                 .map_err(|error| corrupt(&path, error))?;
             me_scene::format::validate_scene_for_restore(&scene)
                 .map_err(|error| corrupt(&path, error.to_string()))?;
             if require_startup && navigation.bind_scene(project, &path, &mut scene, &mut nav_index).map_err(settings_error)? { rewritten.insert(path.clone()); }
             records.insert(path, scene);
         }
-        Ok(Self { scene_dir, startup, records, rewritten, navigation, catalog })
+        Ok(Self { inputs: inputs.to_owned(), scene_dir, startup, records, rewritten, navigation, catalog })
     }
 
     pub(crate) fn iter(&self) -> impl Iterator<Item = (&Path, &SceneAsset)> {
@@ -101,7 +105,7 @@ impl PackageScenes {
         let source = project.join(&self.scene_dir);
         if source.is_dir() { copy_scene_extras(&source, &output.join(&self.scene_dir))?; }
         for (path, scene) in self.iter() {
-            crate::build_cmd::copy_asset_with_meta(&project.join(path), &output.join(path))?;
+            crate::build_cmd::copy_asset_with_meta(&self.inputs.join(path), &output.join(path))?;
             if is_scene(path, ".mscene.ron") || self.rewritten.contains(path) {
                 save_scene_bin(&output.join(path).with_extension("bin"), scene)
                     .map_err(|error| format!("{}: {error}", path.display()))?;

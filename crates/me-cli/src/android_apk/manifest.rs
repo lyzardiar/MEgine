@@ -3,21 +3,7 @@ use super::{ACTIVITY, AGP_VERSION, AndroidAbi, AndroidBuildError, AndroidPackage
 use serde::{Deserialize, Serialize};
 use std::{fs, io, path::Path};
 
-#[derive(Clone, Debug, Deserialize, Serialize)]
-pub struct AndroidAssetEntry {
-    pub vfs_path: String,
-    pub bytes: u64,
-    pub blake3: String,
-}
-
-#[derive(Clone, Debug, Deserialize, Serialize)]
-pub struct AndroidNativeLibInfo {
-    pub abi: String,
-    pub apk_entry: String,
-    pub bytes: u64,
-    pub blake3: String,
-    pub min_pt_load_align: u64,
-}
+pub use me_project::android_apk::{AndroidAssetEntry, AndroidNativeLibInfo};
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct AndroidSceneEntry {

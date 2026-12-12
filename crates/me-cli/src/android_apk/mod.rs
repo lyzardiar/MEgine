@@ -23,7 +23,7 @@ const TARGET_SDK: u32 = 35;
 const NDK_VERSION: &str = "27.2.12479018";
 const GRADLE_VERSION: &str = "8.10.2";
 const AGP_VERSION: &str = "8.7.2";
-const PAGE_SIZE: u64 = 16384;
+use me_project::android_apk::PAGE_SIZE;
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub enum AndroidAbi { Arm64V8a, X86_64 }

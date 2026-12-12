@@ -1,5 +1,6 @@
 //! Check the files published by each CLI backend (the desktop CLI can exit
 //! successfully without bundling a Player binary).
+mod apk;
 use crate::state::BuildTarget;
 use me_project::{Project, ProjectSceneEntry, RuntimeSceneCatalog, contained_file};
 use serde::Deserialize;
@@ -79,18 +80,23 @@ pub(super) fn verify(output: &Path, target: BuildTarget, development: bool, expe
         let name = Path::new(&manifest.apk_file);
         if name.components().count() != 1 || name.extension().is_none_or(|ext| ext != "apk") { return Err("Invalid APK filename.".into()); }
         let apk = artifact(&root, &manifest.apk_file)?;
-        let mut file = File::open(&apk).map_err(|e| e.to_string())?;
-        let mut header = [0; 4];
-        file.read_exact(&mut header).map_err(|e| e.to_string())?;
-        if &header != b"PK\x03\x04" || file.metadata().map_err(|e| e.to_string())?.len() != manifest.apk_bytes {
-            return Err("APK header or size differs from the Android build manifest.".into());
-        }
+        manifest.verify_android(&apk)?;
         Ok(apk)
     }
 }
 
 #[derive(Deserialize)]
 struct Manifest {
+    #[serde(default)]
+    apk_sha256: String,
+    #[serde(default)]
+    signing_schemes: Vec<String>,
+    #[serde(default)]
+    abis: Vec<String>,
+    #[serde(default)]
+    native_libs: Vec<me_project::android_apk::AndroidNativeLibInfo>,
+    #[serde(default)]
+    assets: Vec<me_project::android_apk::AndroidAssetEntry>,
     target: String,
     startup_scene: String,
     startup_build_index: usize,
