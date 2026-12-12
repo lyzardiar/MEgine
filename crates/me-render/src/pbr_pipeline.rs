@@ -22,6 +22,7 @@ mod skinning;
 mod model_material;
 pub use model_material::MODEL_SOURCE_ALBEDO;
 mod urp;
+mod dynamic_occlusion;
 
 mod capture;
 pub use capture::CaptureStats;

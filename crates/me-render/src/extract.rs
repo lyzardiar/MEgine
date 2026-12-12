@@ -296,6 +296,8 @@ impl Default for ExtractedCamera {
 pub struct ExtractedMeshDraw {
     pub entity: Entity,
     pub stable_id: Option<u64>,
+    /// The author enabled dynamic occlusion on a non-static scene object.
+    pub dynamic_occlusion: bool,
     pub mesh_id: u32,
     pub model: Mat4,
     pub base_color: [f32; 4],
@@ -421,7 +423,7 @@ impl ExtractedScene {
 #[derive(me_ecs::bevy_ecs::system::SystemParam)]
 #[doc(hidden)]
 pub struct MeshQueries<'w, 's> {
-    renderers: Query<'w, 's, (Entity, &'static MeshRenderer, &'static WorldTransform, Option<&'static SkinnedMesh3D>, Option<&'static SkinMatrices>, Option<&'static Skeleton>, Option<&'static SceneRecordId>)>,
+    renderers: Query<'w, 's, (Entity, &'static MeshRenderer, &'static WorldTransform, Option<&'static SkinnedMesh3D>, Option<&'static SkinMatrices>, Option<&'static Skeleton>, Option<&'static SceneRecordId>, Option<&'static me_ecs::SceneStatic>)>,
     lod: LodQueries<'w, 's>,
 }
 
@@ -502,7 +504,7 @@ fn extract_scene(out: &mut ExtractedScene, queries: &mut SceneQueries, display: 
     out.skin_matrices.clear();
     out.skin_matrices.push(SkinMatrixGpu::IDENTITY);
     let mut ordinary_draws = 0;
-    for (entity, mr, wt, skin, matrices, skeleton, stable_id) in &meshes.renderers {
+    for (entity, mr, wt, skin, matrices, skeleton, stable_id, is_static) in &meshes.renderers {
         if !mr.enabled || mr.mesh_id == u32::MAX || !hierarchy.is_active(entity) {
             continue;
         }
@@ -515,6 +517,7 @@ fn extract_scene(out: &mut ExtractedScene, queries: &mut SceneQueries, display: 
         out.draws.push(ExtractedMeshDraw {
             entity,
             stable_id: stable_id.map(|id| id.0),
+            dynamic_occlusion: mr.dynamic_occlusion && !is_static.is_some_and(|flag| flag.0),
             mesh_id: mr.mesh_id,
             skin,
             model: display_transform(display, entity, wt).to_mat4(),

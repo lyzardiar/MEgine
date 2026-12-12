@@ -185,3 +185,17 @@ fn applying_the_same_value_does_not_clear_another_instances_explicit_override() 
     assert_eq!(mesh(&editor, 200).mesh_id, 3);
     assert_eq!(mesh(&editor, 200).metallic, 0.65);
 }
+
+#[test]
+fn dynamic_occlusion_toggle_records_only_the_selected_prefab_override() {
+    let mut editor = fixture();
+    let before = editor.undo_len();
+    assert!(crate::control_actions::handle_unity_command("MrDynOccToggle", &mut editor.state, &mut editor.app, None));
+    assert_eq!(editor.undo_len(), before + 1);
+    assert!(editor.node(100).overridden_fields.contains("mesh.dynamic_occlusion"));
+    assert!(!mesh(&editor, 100).dynamic_occlusion);
+    assert!(mesh(&editor, 200).dynamic_occlusion);
+    editor.state.undo(&mut editor.app).unwrap();
+    assert!(!editor.node(100).overridden_fields.contains("mesh.dynamic_occlusion"));
+    assert!(mesh(&editor, 100).dynamic_occlusion);
+}

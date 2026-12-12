@@ -9,6 +9,10 @@ impl Default for SceneActive {
     fn default() -> Self { Self(true) }
 }
 
+/// Local GameObject static flag. Missing components describe dynamic objects.
+#[derive(Component, Clone, Copy, Debug, Default, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct SceneStatic(pub bool);
+
 /// Scene-wide DFS preorder index, supplied by the scene hierarchy owner.
 #[derive(Component, Clone, Copy, Debug, Default, Eq, PartialEq, Ord, PartialOrd)]
 pub struct HierarchyOrder(pub u32);

@@ -246,7 +246,11 @@ impl SceneRenderer {
         let mesh_slots = plan.map_or(&self.meshes[..], |plan| &self.meshes[..plan.resources.mesh_slots]);
         self.skin_palette.begin_view();
         let preview = self.skin_meshes.begin_view(draws);
-        for d in draws {
+        // Truncated frame-debugger replays must also be able to inspect the geometry behind an occluder.
+        let hidden = (scene.debug_mode == crate::DebugViewMode::Lit && debug.is_none()).then(|| {
+            super::dynamic_occlusion::hidden_draws(draws, &self.mesh_meta, plan, camera.view, view_proj_mat, [width, height])
+        });
+        for (draw_index, d) in draws.iter().enumerate() {
             let (skin_info, skin_mesh) = self.skin_meshes.resolve(d, &scene.skin_matrices, &mut self.skin_palette);
             if let Some(&mesh) = mesh_slots.get(d.mesh_id as usize) {
                 let wire = self.wire_meshes.get(d.mesh_id as usize).copied().unwrap_or(MeshAllocation {
@@ -266,7 +270,8 @@ impl SceneRenderer {
                     skin_info,
                 });
                 let lod = plan.and_then(|plan| plan.draw_source(d.entity));
-                let color_visible = lod.is_none_or(|(_, visible)| visible);
+                let color_visible = lod.is_none_or(|(_, visible)| visible)
+                    && !hidden.as_ref().is_some_and(|mask| mask.get(draw_index) == Some(&true));
                 let cast_shadows = d.render_flags[2].round() as u8;
                 let geometry_source = geometry_evidence.then(|| GeometrySourceEvidence {
                     renderer_stable_id: lod.map(|(source, _)| source.member_stable_id).or(d.stable_id),

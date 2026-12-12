@@ -157,10 +157,6 @@ pub fn handle_inspector_command(
     }
 
     match name {
-        "MrDynOccToggle" => {
-            state.status_message = "Dynamic Occlusion is unavailable in the current renderer".into();
-            return true;
-        }
         "InspLockBtn" => {
             crate::inspector_2d::adaptive::cancel(state);
             if state.inspected_entity() != state.selected {
@@ -257,6 +253,7 @@ pub fn handle_inspector_command(
     }
     if components::context(state, app, e, name) { return true; }
     if name == "CamActiveToggle" && !camera::editable(state, app, e) { return true; }
+    if name == "MrDynOccToggle" && !components::blocked(state, app, e).is_empty() { return true; }
     if crate::prefab_input::command(state, app, e, name) { return true; }
     if let Some(kind @ (CompKind::AudioSource | CompKind::AudioListener)) = state.context_comp
         && let Some(action) = name.strip_prefix("CompCtx_")
@@ -276,6 +273,15 @@ pub fn handle_inspector_command(
             if let Some(mut mr) = app.world.get_mut::<MeshRenderer>(e) {
                 mr.enabled = !mr.enabled;
             }
+        }
+        "MrDynOccToggle" => {
+            if let Some(mut mesh) = app.world.get::<MeshRenderer>(e).copied() {
+                mesh.dynamic_occlusion = !mesh.dynamic_occlusion;
+                let binding = app.world.get::<me_scene::skinning_3d::StaticMesh3D>(e).cloned();
+                let edit = CanvasComponentEdit::MeshRenderer(Some(mesh), binding);
+                crate::canvas_ops::edit_components(state, app, e, "Set Dynamic Occlusion", [edit]);
+            }
+            return true;
         }
         "MrRecvShadowsToggle" => {
             if let Some(mut mr) = app.world.get_mut::<MeshRenderer>(e) {

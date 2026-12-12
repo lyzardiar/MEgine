@@ -152,16 +152,11 @@ pub fn build_unity_mesh_sections(
         );
         tree.add_child(cs_row, cs_pick);
         checkbox_row(tree, sec, "MrRecvShadowsToggle", "Receive Shadows", mr.receive_shadows);
-        let occlusion = tree.spawn("MrDynOccStatus", WidgetKind::Panel, UiStyle {
-            direction: FlexDir::Column, height: Some(34.0), flex_shrink: 0.0, ..Default::default()
-        });
-        let width = (crate::insp_widgets::inspector_available_width(tree, content) - 30.0).clamp(0.0, 240.0);
-        let status = kit::text(tree, "MrDynOccAvailability", "Dynamic Occlusion unavailable", 11.0, pk::MUTED, FontKind::Sans, Some(width));
-        let stored = if mr.dynamic_occlusion { "Stored preference: On" } else { "Stored preference: Off" };
-        let value = kit::text(tree, "MrDynOccStored", stored, 10.5, pk::MUTED, FontKind::Sans, Some(width));
-        tree.add_child(occlusion, status);
-        tree.add_child(occlusion, value);
-        tree.add_child(sec, occlusion);
+        let (_, occlusion) = crate::insp_widgets::property_rows(tree, sec, "MrDynOccRow", "Dynamic Occlusion", 20.0, 8.0);
+        let editable = crate::inspector_actions::components::blocked(state, app, e).is_empty();
+        let toggle = crate::insp_widgets::checkbox_control(tree, "MrDynOccToggle", mr.dynamic_occlusion, editable);
+        tree.get_mut(toggle).unwrap().accessible_label = Some("Allow opaque built-in meshes on dynamic objects to be culled behind solid cubes in Lit view".into());
+        tree.add_child(occlusion, toggle);
 
         if let Some(wt) = app.world.get::<WorldTransform>(e) {
             let (wc, ws) = compute_world_bounds(wt, meta.aabb_min, meta.aabb_max);

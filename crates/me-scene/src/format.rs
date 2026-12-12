@@ -201,9 +201,7 @@ pub struct SceneName(pub String);
 #[derive(Component, Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct SceneTag(pub String);
 
-/// Unity-equivalent Static flag for batching/lightmapping hints.
-#[derive(Component, Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
-pub struct SceneStatic(pub bool);
+pub use me_ecs::SceneStatic;
 
 fn default_true() -> bool {
     true
