@@ -124,6 +124,7 @@ pub struct GraphResourceInfo {
 /// Physical transient RenderTarget cache indexed by aliased slot ID.
 #[derive(Default)]
 pub struct TransientTexturePool {
+    allocations: u64,
     slots: Vec<(ResourceDesc, wgpu::Texture, wgpu::TextureView)>,
 }
 
@@ -138,6 +139,7 @@ impl TransientTexturePool {
         {
             return;
         }
+        self.allocations += 1;
         let tex = gpu.device.create_texture(&wgpu::TextureDescriptor {
             label: Some("me-gpu-transient-rt"),
             size: wgpu::Extent3d {
@@ -164,6 +166,8 @@ impl TransientTexturePool {
     pub fn view(&self, slot_idx: usize) -> &wgpu::TextureView {
         &self.slots[slot_idx].2
     }
+
+    pub fn probe_allocations(&self) -> u64 { self.allocations }
 
     pub fn physical_slot_count(&self) -> usize {
         self.slots.len()

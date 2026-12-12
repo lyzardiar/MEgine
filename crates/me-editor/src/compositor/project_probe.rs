@@ -18,6 +18,63 @@ use winit::event::{ElementState, MouseButton, MouseScrollDelta};
 const SIZE: [u32; 2] = [1600, 900];
 const COUNT: usize = 1200;
 
+use std::cell::Cell;
+
+const RENDER_STEPS: [&str; 9] = [
+    "viewports", "overlay_and_lod", "scene_encode_and_submit", "inspector_encode_and_submit",
+    "game_encode_and_submit", "editor_overlay", "thumbnails", "ui_encode", "ui_submit",
+];
+
+#[derive(Clone, Copy)]
+pub(super) enum RenderStep { Viewports, OverlayAndLod, Overlay = 5, Thumbnails, UiEncode, UiSubmit }
+
+#[derive(Clone, Copy, Default)]
+struct RenderSamples {
+    times: [Duration; RENDER_STEPS.len()],
+    views: [Option<([u32; 2], [u64; 2])>; 3],
+}
+
+thread_local! {
+    static RENDER_SAMPLES: Cell<Option<RenderSamples>> = const { Cell::new(None) };
+}
+
+pub(super) struct RenderScope(RenderStep, Instant);
+
+pub(super) fn render_scope(step: RenderStep) -> Option<RenderScope> {
+    RENDER_SAMPLES.with(|samples| samples.get().map(|_| RenderScope(step, Instant::now())))
+}
+
+impl Drop for RenderScope {
+    fn drop(&mut self) {
+        let elapsed = self.1.elapsed();
+        RENDER_SAMPLES.with(|samples| {
+            if let Some(mut current) = samples.get() {
+                current.times[self.0 as usize] += elapsed;
+                samples.set(Some(current));
+            }
+        });
+    }
+}
+
+pub(super) struct ViewRenderSample(Instant, [u64; 2]);
+
+impl ViewRenderSample {
+    pub(super) fn begin(before: [u64; 2]) -> Option<Self> {
+        RENDER_SAMPLES.with(|samples| samples.get().map(|_| Self(Instant::now(), before)))
+    }
+
+    pub(super) fn record(self, view_id: u32, size: [u32; 2], after: [u64; 2]) {
+        let elapsed = self.0.elapsed();
+        RENDER_SAMPLES.with(|samples| {
+            if let Some(mut current) = samples.get() && let Some(view) = current.views.get_mut(view_id as usize) {
+                *view = Some((size, std::array::from_fn(|i| after[i].saturating_sub(self.1[i]))));
+                current.times[view_id as usize + 2] += elapsed;
+                samples.set(Some(current));
+            }
+        });
+    }
+}
+
 struct Frame {
     tree: UiTree,
     visible: usize,
@@ -27,6 +84,7 @@ struct Frame {
     cached: usize,
     text_quads: usize,
     steps: [Duration; 6],
+    render: RenderSamples,
     rebuilds: [usize; 2],
     ui: Duration,
     submit: Duration,
@@ -107,7 +165,12 @@ impl Probe {
         });
         let ui = start.elapsed();
         let ([create, layout, finalize], builds) = crate::workspace::WORKSPACE_TIMES.with(|t| t.take());
-        let (s0, s1, s2) = compositor.prepare_viewports(app, state, &paint);
+        RENDER_SAMPLES.with(|samples| samples.set(Some(RenderSamples::default())));
+        let (s0, s1, s2) = {
+            let _probe = render_scope(RenderStep::Viewports);
+            compositor.prepare_viewports(app, state, &paint)
+        };
+        let lod_probe = render_scope(RenderStep::OverlayAndLod);
         let ov = crate::overlay_cfg(app, state);
         let views: Vec<_> = [s0.as_ref(), s1.as_ref(), s2.as_ref()]
             .into_iter()
@@ -121,8 +184,10 @@ impl Probe {
             (tree, paint) = updated;
         }
         compositor.prepare_font_specimen(state, &tree);
+        drop(lod_probe);
         let _ = compositor.render_frame_with_view_plans(&views, ov, state, &paint, &target.view, SIZE, &lod);
         let submit = start.elapsed();
+        let render = RENDER_SAMPLES.with(|samples| samples.take().unwrap());
         compositor.gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
         let complete = start.elapsed();
         assert!(views.iter().any(|v| v.0 == 0), "Scene must be rendered");
@@ -140,6 +205,7 @@ impl Probe {
             decoded,
             cached,
             text_quads,
+            render,
             steps: [input_and_tick, create, layout, finalize, paint_time, submit - ui],
             rebuilds: [builds, paints],
             ui,
@@ -258,6 +324,10 @@ fn project_full_editor_scroll() {
     let mut full = 0;
     let mut min_quads = usize::MAX;
     let mut steps: [Vec<Duration>; 6] = Default::default();
+    let mut render_steps: [Vec<Duration>; RENDER_STEPS.len()] = Default::default();
+    let mut view_sizes = [None; 3];
+    let mut view_frames = [0; 3];
+    let mut view_allocations = [[0; 2]; 3];
     let mut max_builds = 0;
     let mut max_paints = 0;
     let max = run.state.scroll_max.get()[2];
@@ -276,6 +346,16 @@ fn project_full_editor_scroll() {
         max_paints = max_paints.max(frame.rebuilds[1]);
         for (series, elapsed) in steps.iter_mut().zip(frame.steps) {
             series.push(elapsed);
+        }
+        for (series, elapsed) in render_steps.iter_mut().zip(frame.render.times) {
+            series.push(elapsed);
+        }
+        for (id, view) in frame.render.views.into_iter().enumerate() {
+            if let Some((size, allocations)) = view {
+                view_sizes[id] = Some(size);
+                view_frames[id] += 1;
+                for (sum, count) in view_allocations[id].iter_mut().zip(allocations) { *sum += count; }
+            }
         }
         full += usize::from(frame.ready == frame.visible);
     }
@@ -302,6 +382,15 @@ fn project_full_editor_scroll() {
     {
         series.sort_unstable();
         eprintln!("Workspace {name} p50={:?} p95={:?}", series[n / 2], series[p95]);
+    }
+    for (name, mut series) in RENDER_STEPS.into_iter().zip(render_steps) {
+        series.sort_unstable();
+        eprintln!("Prepare render {name} p50={:?} p95={:?}", series[n / 2], series[p95]);
+    }
+    for id in 0..3 {
+        let [transient, bloom] = view_allocations[id];
+        eprintln!("Prepare render viewport {id} frames={} last_size={:?} allocated_transient={transient} allocated_bloom={bloom}",
+            view_frames[id], view_sizes[id]);
     }
     eprintln!(
         "Full editor scroll gpu={} assets={COUNT} size={SIZE:?} visible={} after_drag={} cold_to_full={cold:?} frames={n} fully_ready_frames={full} min_text_quads={min_quads} ui_p95={:?} cpu_p50={:?} cpu_p95={:?} submit_and_wait_p95={:?} peak_uploads={peak_uploads} peak_cached_pixels={max_cached} return_new_decodes=0",

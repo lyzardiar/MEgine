@@ -466,6 +466,8 @@ impl EditorCompositor {
                 let preview = if view_id == 0 { self.scene_lighting_preview } else { me_render::Lighting2DPreview::Enabled };
                 let mut sink = if view_id == profile_id { timing.take() } else { None };
                 let trace = self.lod_draws.is_some() && matches!(view_id, 0 | 2);
+                #[cfg(test)]
+                let view_probe = project_probe::ViewRenderSample::begin(self.scene_renderer.probe_urp_allocations());
                 let stats = if let Some(screen) = self.canvas.game_screen.as_ref().filter(|_| view_id == 2) {
                     match screen.with_draws(scene, primitives, &self.canvas.game_spans, canvas.glyph_atlas, |input| {
                         if let Some(draws) = self.lod_draws.as_mut() {
@@ -492,6 +494,10 @@ impl EditorCompositor {
                 } else if let Some(plan) = lod {
                     self.scene_renderer.render_frame_with_draws_lod_plan(scene, target, canvas, preview, plan)
                 } else { self.scene_renderer.render_frame_with_draws_lighting(scene, target, canvas, preview, None) };
+                #[cfg(test)]
+                if let Some(probe) = view_probe {
+                    probe.record(view_id, [width, height], self.scene_renderer.probe_urp_allocations());
+                }
                 if view_id == 0 || view_id == 2 {
                     for draw in scene.draws.iter().filter(|draw| draw.skin.is_some()) {
                         if let Some(telemetry) = self.scene_renderer.skin_instance_telemetry(draw.entity) {
@@ -504,6 +510,8 @@ impl EditorCompositor {
                 if view_id == 2 { game_stats = Some(stats); }
                 if let Some((overlay, projection, depth)) = viewport_overlay(view_id, scene, [width, height], texture_limit, overlay.clone(), game_gizmos, lod, lod_hud) {
                     let depth = depth.then_some(&rt.depth_view);
+                    #[cfg(test)]
+                    let _probe = project_probe::render_scope(project_probe::RenderStep::Overlay);
                     if let Some(sink) = &mut sink {
                         self.overlay_renderer.render_desc_with_debug(&self.gpu, &rt.view, depth, projection, overlay, profile_id, view_id, game_gizmos, sink);
                     } else {
@@ -545,8 +553,14 @@ impl EditorCompositor {
             if thumbnails::slot(slot.view_id) || slot.view_id == crate::surface_preview::VIEW_ID { continue; }
             if slot.view_id != PREVIEW_VIEW_ID && !crate::color_picker::gpu::slot(slot.view_id) && debug.as_ref().is_none_or(|debug| debug.target != slot.view_id) { self.ensure_blitter(slot.view_id); }
         }
-        self.project_thumbnails.prepare(&self.gpu, self.output_format, paint, swapchain_view, swapchain_size);
+        {
+            #[cfg(test)]
+            let _probe = project_probe::render_scope(project_probe::RenderStep::Thumbnails);
+            self.project_thumbnails.prepare(&self.gpu, self.output_format, paint, swapchain_view, swapchain_size);
+        }
 
+        #[cfg(test)]
+        let ui_probe = project_probe::render_scope(project_probe::RenderStep::UiEncode);
         let mut enc = self.gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("me-editor-ui-composite"),
         });
@@ -701,7 +715,12 @@ impl EditorCompositor {
         if !paint.popup_text_quads.is_empty() {
             self.popup_text_renderer.render(&self.gpu, &mut enc, swapchain_view, swapchain_size, &self.glyph_atlas, &paint.popup_text_quads);
         }
-        me_gpu::submit_render_commands(&self.gpu.queue, Some(enc.finish()));
+        let commands = enc.finish();
+        #[cfg(test)]
+        drop(ui_probe);
+        #[cfg(test)]
+        let _probe = project_probe::render_scope(project_probe::RenderStep::UiSubmit);
+        me_gpu::submit_render_commands(&self.gpu.queue, Some(commands));
         game_stats
     }
 }

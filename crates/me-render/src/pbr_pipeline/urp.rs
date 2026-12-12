@@ -33,6 +33,7 @@ impl SceneRenderer {
         for i in 0..4 {
             cw = (cw / 2).max(4);
             ch = (ch / 2).max(4);
+            self.probe_bloom_allocations += 1;
             let tex = self.gpu.device.create_texture(&wgpu::TextureDescriptor {
                 label: Some(&format!("me-render-bloom-mip{}", i + 1)),
                 size: wgpu::Extent3d { width: cw, height: ch, depth_or_array_layers: 1 },

@@ -52,6 +52,7 @@ pub struct SceneRenderer {
     skin_meshes: skinning::SkinMeshes,
     skin_palette: SkinPaletteBuffer,
     pool: TransientTexturePool,
+    probe_bloom_allocations: u64,
     pub(crate) bloom_pyramid: Option<BloomMipPyramid>,
     pub(crate) render_textures: crate::render_texture::RenderTexturePool,
 }
@@ -119,12 +120,17 @@ impl SceneRenderer {
             skin_meshes: skinning::SkinMeshes::default(),
             skin_palette,
             pool: TransientTexturePool::new(),
+            probe_bloom_allocations: 0,
             bloom_pyramid: None,
             render_textures: Default::default(),
         };
         // Android 2D scenes can run on GLES adapters with limited 3D pipeline capabilities.
         if !cfg!(target_os = "android") { renderer.shared_pipelines(); }
         renderer
+    }
+
+    pub fn probe_urp_allocations(&self) -> [u64; 2] {
+        [self.pool.probe_allocations(), self.probe_bloom_allocations]
     }
 
     fn shared_pipelines(&mut self) -> &Arc<SharedPipelines> {
