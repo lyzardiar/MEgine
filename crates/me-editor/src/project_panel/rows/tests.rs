@@ -68,15 +68,16 @@ fn large_sheet_keeps_one_span_and_scrolls_reveals_and_collapses() {
         assert_eq!(layout.sheets.len(), 1);
         assert_eq!(layout.total_rows, 10_000 + 2_usize.div_ceil(columns));
         drop(cache);
-        assert!(
-            revealed
-                .iter()
-                .filter(|(_, node)| node.name.starts_with("ProjSlice_"))
-                .count()
-                < 30
-        );
-
         let grid = find_rect(&revealed, &project_grid_id(&state)).unwrap();
+        // Count only rows. The label, icon, padding and badge all share the row's ID prefix.
+        let visible = revealed.iter().find(|(_, node)| node.name == "ProjectGrid::visible_rows")
+            .expect("the grid virtualizes its children").1;
+        let maximum = (grid.height / crate::kit::ROW_H).ceil() as usize + 1;
+        assert!((1..=maximum).contains(&visible.children.len()), "rendered {} rows for {grid:?}", visible.children.len());
+        for child in &visible.children {
+            let rect = revealed.get(*child).unwrap().computed_rect;
+            assert!(rect.y + rect.height >= grid.y && rect.y < grid.y + grid.height, "off-screen row {rect:?} in {grid:?}");
+        }
         route_wheel_scroll(
             [grid.x + 50.0, grid.y + 40.0],
             MouseScrollDelta::LineDelta(0.0, -10_000.0),
@@ -147,10 +148,6 @@ fn unrelated_expanded_sheet_does_not_create_rows_in_a_large_folder() {
     let layout = cache.as_ref().unwrap();
     assert_eq!(layout.total_rows, 12_000);
     assert!(layout.sheets.is_empty());
-    assert!(
-        tree.iter()
-            .filter(|(_, node)| node.name.starts_with("ProjItem_"))
-            .count()
-            < 70
-    );
+    let visible = tree.iter().find(|(_, node)| node.name == "ProjectGrid::visible_rows").unwrap().1;
+    assert!(visible.children.len() <= (grid.height / crate::kit::ROW_H).ceil() as usize + 1);
 }
