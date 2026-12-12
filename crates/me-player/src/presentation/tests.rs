@@ -518,8 +518,9 @@ fn player_mesh_textures_survive_failed_and_successful_scene_switches() {
     let artifacts = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tmp/docs-artifacts/editor-wave2/recheck/a10/cold");
     fs::create_dir_all(&artifacts).unwrap();
     let temp = me_project::StagingDir::new(&artifacts).unwrap();
-    let root = me_scene::scene_switch::verify::prepare(temp.path()).unwrap();
-    let project = me_project::Project::open(&root).unwrap();
+    let fixture = me_scene::scene_switch::verify::prepare(temp.path()).unwrap();
+    let project = me_project::Project::open(&fixture).unwrap();
+    let root = project.root.clone();
     let catalog = project.scene_list().unwrap().catalog;
     let target = catalog.resolve(&me_project::SceneAddress::Index(1)).unwrap();
     let scene_path = root.join(target.load_path());
@@ -554,12 +555,13 @@ fn player_mesh_textures_survive_failed_and_successful_scene_switches() {
     let request = |app: &mut App, target| assert!(app.world.resource_mut::<SceneSwitchQueue>().request(target));
     request(&mut app, SceneSwitchTarget::AdditiveIndex(1));
     assert!(!presentation.advance_scene(&mut app).unwrap());
-    assert!(app.world.resource::<SceneSwitchQueue>().last_error.is_some());
+    let error = app.world.resource::<SceneSwitchQueue>().last_error.as_ref().unwrap();
+    assert!(error.message.contains("mesh-missing.png"), "{error:?}");
     assert_eq!(app.world.get::<MeshRenderer>(main).unwrap().albedo_tex, main_layer);
 
     write_target(good);
     request(&mut app, SceneSwitchTarget::AdditiveIndex(1));
-    assert!(presentation.advance_scene(&mut app).unwrap());
+    assert!(presentation.advance_scene(&mut app).unwrap(), "{:?}", app.world.resource::<SceneSwitchQueue>().last_error);
     let incoming = app.world.query::<(me_ecs::Entity, &SceneName)>().iter(&app.world)
         .find_map(|(entity, name)| (name.0 == "Incoming mesh").then_some(entity)).unwrap();
     assert_ne!(incoming, main);
@@ -569,12 +571,12 @@ fn player_mesh_textures_survive_failed_and_successful_scene_switches() {
     canvas.refresh(&mut app);
     presentation.capture(&mut app, &gpu, 64, 64).unwrap();
     request(&mut app, SceneSwitchTarget::UnloadAdditive);
-    assert!(presentation.advance_scene(&mut app).unwrap());
+    assert!(presentation.advance_scene(&mut app).unwrap(), "{:?}", app.world.resource::<SceneSwitchQueue>().last_error);
     assert!(app.world.get_entity(incoming).is_err());
     // Single preflight reuses the successful binding without reopening its source.
     fs::remove_file(&texture).unwrap();
     request(&mut app, SceneSwitchTarget::Index(1));
-    assert!(presentation.advance_scene(&mut app).unwrap());
+    assert!(presentation.advance_scene(&mut app).unwrap(), "{:?}", app.world.resource::<SceneSwitchQueue>().last_error);
     let incoming = app.world.query::<(me_ecs::Entity, &SceneName)>().iter(&app.world)
         .find_map(|(entity, name)| (name.0 == "Incoming mesh").then_some(entity)).unwrap();
     assert_eq!(app.world.get::<MeshRenderer>(incoming).unwrap().albedo_tex, main_layer);
