@@ -77,7 +77,17 @@ impl<'a> World2dDraw<'a> {
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct GeometryFrameStats {
+    /// Encoded mesh draw commands in the forward color pass, including wireframe.
+    pub mesh_draws: usize,
+    /// Point and spot lights uploaded to the camera's forward shader.
+    pub local_lights_uploaded: usize,
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct Frame2dStats {
+    /// Absent when a viewport does not encode a forward 3D pass.
+    pub geometry: Option<GeometryFrameStats>,
     pub world: OrderedQuadStats,
     pub tilemap: TilemapStats,
     pub lighting: Lighting2DStats,
@@ -275,13 +285,10 @@ impl SceneRenderer {
         if !pure_ortho {
             let target = FrameTarget { color: world_color, format: world_format, ..target };
             let frozen = debug.as_ref().and_then(|trace| trace.frozen_lod_plan());
-            if let Some(plan) = lod_plan.or(frozen.as_deref()) {
-                if !self.render_urp_with_lod_plan(scene, target, plan, debug.as_mut().map(|trace| &mut **trace as &mut dyn FrameDebug3d)) { return stats; }
-            } else if let Some(debug) = debug.as_deref_mut() {
-                self.render_urp_with_debug(scene, target, Some(debug));
-            } else {
-                self.render_urp(scene, world_color, target.depth, target.size[0], target.size[1], world_format);
-            }
+            let Ok(geometry) = self.render_urp_frame(scene, target, lod_plan.or(frozen.as_deref()), debug.as_mut().map(|trace| &mut **trace as &mut dyn FrameDebug3d)) else {
+                return stats;
+            };
+            stats.geometry = geometry;
             if stopped(&debug) || (scene.sprites.is_empty() && !has_world_stream && canvas.is_empty()) { return stats; }
         }
         if geometry_only { debug = None; }

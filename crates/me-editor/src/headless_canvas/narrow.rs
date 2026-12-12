@@ -81,9 +81,9 @@ fn verify_layouts(editor: &mut Verification, fixture: &Path, output: &Path) -> V
         assert!(frame.overlay.batches > 0 && frame.overlay.quads > 6);
         let tree = editor.tree();
         assert_control(&tree, "GameStatsBtn");
-        assert_label(&tree, "GameStats::v3", "1 batch / 4 quads");
-        let batches = if frame.overlay.batches == 1 { "batch" } else { "batches" };
-        assert_label(&tree, "GameStats::v4", &format!("{} {batches} / {} prim", frame.overlay.batches, frame.overlay.quads));
+        assert_label(&tree, "GameStats::world2d::value", "1 draw · 4 prim");
+        let unit = if frame.overlay.batches == 1 { "draw" } else { "draws" };
+        assert_label(&tree, "GameStats::canvas::value", &format!("{} {unit} · {} prim", frame.overlay.batches, frame.overlay.quads));
         editor.capture(&output.join(format!("{name}-stats.png")))?;
         println!("{name}: Scene/Inspector/Project/Game controls hit; narrowest numeric field {minimum_field:.1}px, Project Search {:.1}px; world {} batches/{} quads; UI {} batches/{} quads",
             search.width, frame.world.batches, frame.world.quads, frame.overlay.batches, frame.overlay.quads);

@@ -1,9 +1,12 @@
 //! Optional Game viewport statistics and Canvas focus readout.
 
-use crate::{game_input::GamePixelStatus, kit, state::EditorState, theme_ext::pk};
-use me_render::ExtractedScene;
+use crate::{game_input::GamePixelStatus, gpu_profiler_ui::{self, Frame, Mode}, kit, state::{EditorState, audio}, theme_ext::pk,
+    tool_state::frame_debugger_actions::Target};
+use me_render::Frame2dStats;
 use me_scene::CanvasRenderMode;
 use me_ui::{FlexDir, FontKind, UiNodeId, UiStyle, UiTree, WidgetKind};
+
+const UNAVAILABLE: &str = "Unavailable";
 
 pub(super) fn build(
     tree: &mut UiTree,
@@ -14,7 +17,10 @@ pub(super) fn build(
     [gw, gh]: [u32; 2],
     pixel: GamePixelStatus,
 ) {
-    let box_w = (stage_w - 16.0).clamp(80.0, 248.0);
+    let stage_h = tree.get(stage).and_then(|node| node.style.height).unwrap_or(f32::INFINITY);
+    let compact = stage_h < 270.0;
+    let row_h = if compact { 14.0 } else { 16.0 };
+    let box_w = (stage_w - 16.0).clamp(80.0, 302.0);
     let panel = tree.spawn(
         "GameStatsOverlay",
         WidgetKind::Panel,
@@ -22,7 +28,7 @@ pub(super) fn build(
             direction: FlexDir::Column,
             width: Some(box_w),
             flex_shrink: 0.0,
-            gap: if pixel == GamePixelStatus::Disabled { 4.0 } else { 2.0 },
+            gap: 2.0,
             pad: Some([10.0, 8.0, 10.0, 8.0]),
             corner_radius: 6.0,
             border_width: 1.0,
@@ -34,67 +40,143 @@ pub(super) fn build(
             ..Default::default()
         },
     );
-    let hdr = kit::text(tree, "GameStats::hdr", "Statistics", 11.5, pk::HI, FontKind::SansSemibold, None);
+    let frozen = state.tools.frame_dbg.frozen(2);
+    let heading = if frozen { "Statistics · Frozen" } else { "Statistics" };
+    let hdr = kit::text(tree, "GameStats::hdr", heading, 11.5, pk::HI, FontKind::SansSemibold, None);
     tree.add_child(panel, hdr);
     let sep = kit::hline(tree, "GameStats::sep");
     tree.add_child(panel, sep);
-    let fps = if state.fps_ewma > 0.5 { format!("{:.1} FPS ({:.2} ms)", state.fps_ewma, state.render_cpu_ms) } else { "Ready".into() };
-    let scene = app.world.resource::<ExtractedScene>();
-    let (draws, lights, sprites) = if scene.active_camera.is_some() { (scene.draws.len(), scene.point_lights.len(), scene.sprites.len()) } else { (0, 0, 0) };
-    let frame = app.world.resource::<me_ui_bridge::CanvasRuntime>().frame();
-    let layout = frame.roots.first().map(|root| root.layout);
-    let is_2d = state.scene_is_2d || sprites > 0 || layout.is_some();
-    let stats = app.world.get_resource::<crate::compositor::GameFrameStats>().and_then(|stats| stats.0);
-    let counts = |stats: Option<me_gpu::OrderedQuadStats>, unit| stats.map_or_else(|| "—".into(), |s| {
-        let batches = if s.batches == 1 { "batch" } else { "batches" };
-        format!("{} {batches} / {} {unit}", s.batches, s.quads)
-    });
+    let stats = (!frozen).then(|| app.world.get_resource::<crate::compositor::GameFrameStats>().and_then(|stats| stats.0)).flatten();
     let aspect = if state.game_aspect.ratio().is_none() { "Free" } else { state.game_aspect.label() };
-    let mut rows = vec![("Game Slot", format!("{gw}×{gh} px · {aspect}"))];
+    let mut rows = vec![("slot", "Game Slot", format!("{gw}×{gh} px · {aspect}"))];
+    rows.extend(render_rows(stats));
+    let audio = audio::host(app).filter(|host| host.device_status(app).is_some()).map(|host| host.bus(app, audio::Bus::Master));
+    rows.push(("audio", "Scene audio", audio_value(audio, state.game_mute_audio)));
+    rows.push(("gpu", "Game GPU sample", game_gpu(state, stats.is_some())));
+    let fps = if state.fps_ewma > 0.5 {
+        format!("{:.1} FPS · {:.2} ms CPU", state.fps_ewma, state.render_cpu_ms)
+    } else { UNAVAILABLE.into() };
+    rows.push(("editor", "Editor redraw", fps));
+
     if let GamePixelStatus::Active(layout) = pixel {
         let [rw, rh] = layout.reference_resolution;
         let [x, y, w, h] = layout.world_rect();
         let [left, right, top, bottom] = layout.crop();
-        rows.push(("Pixel Perfect", pixel.label().into()));
-        rows.push(("Reference RT", format!("{rw}×{rh} px · {}×", layout.scale)));
-        rows.push(("World Rect", format!("({x},{y},{w},{h})")));
-        rows.push(("Crop L/R/T/B", format!("{left}/{right}/{top}/{bottom} px")));
+        rows.push(("pixel", "Pixel Perfect", pixel.label().into()));
+        rows.push(("reference", "Reference RT", format!("{rw}×{rh} px · {}×", layout.scale)));
+        rows.push(("worldRect", "World Rect", format!("({x},{y},{w},{h})")));
+        rows.push(("crop", "Crop L/R/T/B", format!("{left}/{right}/{top}/{bottom} px")));
     } else {
         match pixel {
-            GamePixelStatus::NoCamera => rows.push(("Camera", pixel.label().into())),
-            GamePixelStatus::Unavailable(_) => rows.push(("Pixel Perfect", "Unavailable".into())),
-            GamePixelStatus::Paused => rows.push(("Pixel Perfect", "Paused".into())),
+            GamePixelStatus::NoCamera => rows.push(("camera", "Camera", pixel.label().into())),
+            GamePixelStatus::Unavailable(_) => rows.push(("pixel", "Pixel Perfect", UNAVAILABLE.into())),
+            GamePixelStatus::Paused => rows.push(("pixel", "Pixel Perfect", "Paused".into())),
             _ => {}
         }
     }
-    rows.extend([
-        ("Graphics", fps),
-        if is_2d { ("Canvas", layout.map_or("—".into(), |c| format!("{:.0}×{:.0}  {:.2}×", c.logical_size[0], c.logical_size[1], c.scale_factor))) } else { ("Batches", draws.to_string()) },
-        if is_2d { ("2D Sprites", counts(stats.map(|s| s.world), "quads")) } else { ("Point Lights", lights.to_string()) },
-        if is_2d { ("UI Overlay", counts(stats.map(|s| s.overlay), "prim")) } else { ("Audio", if state.game_mute_audio { "Muted".into() } else { "Active".into() }) },
-    ]);
-    if is_2d {
-        let count = |mode| frame.roots.iter().filter(|root| root.mode == mode).count();
-        let hidden = frame.diagnostics().iter().filter(|d| d.canvas == d.entity).count();
-        rows.push(("Canvases", format!("{}/{}/{} · {hidden} hidden", count(CanvasRenderMode::ScreenSpaceOverlay), count(CanvasRenderMode::ScreenSpaceCamera), count(CanvasRenderMode::WorldSpace))));
-        if state.is_playing {
-            let hit = state.game_input.last_hit.and_then(|entity| app.world.get::<me_scene::SceneName>(entity)).map_or("—", |name| name.0.as_str());
-            rows.push(("Last hit", hit.into()));
-        }
+    let frame = app.world.resource::<me_ui_bridge::CanvasRuntime>().frame();
+    if let Some(layout) = frame.roots.first().map(|root| root.layout) {
+        rows.push(("layout", "First Canvas", format!("{:.0}×{:.0}  {:.2}×", layout.logical_size[0], layout.logical_size[1], layout.scale_factor)));
     }
+    if !frame.roots.is_empty() || !frame.diagnostics().is_empty() {
+        let count = |mode| frame.roots.iter().filter(|root| root.mode == mode).count();
+        let hidden = frame.diagnostics().iter().filter(|d| d.canvas == d.entity).map(|d| d.canvas).collect::<std::collections::HashSet<_>>().len();
+        rows.push(("roots", "Canvas roots", format!("O{} / C{} / W{} · {hidden} hidden", count(CanvasRenderMode::ScreenSpaceOverlay), count(CanvasRenderMode::ScreenSpaceCamera), count(CanvasRenderMode::WorldSpace))));
+    }
+    if state.is_playing {
+        let hit = state.game_input.last_hit.and_then(|entity| app.world.get::<me_scene::SceneName>(entity)).map_or("—", |name| name.0.as_str());
+        rows.push(("hit", "Last hit", hit.into()));
+    }
+    if compact { rows.truncate(((stage_h - 56.0) / (row_h + 2.0)).max(0.0) as usize); }
     let narrow = box_w < 218.0;
-    for (i, (k, v)) in rows.iter().enumerate() {
-        let r = kit::row(tree, format!("GameStats::r{i}"), 16.0, 4.0, [0.0, 0.0]);
-        let kl = kit::text(tree, format!("GameStats::k{i}"), k, 11.0, pk::MUTED, FontKind::Sans, Some(if narrow || (pixel == GamePixelStatus::Disabled && is_2d) { 64.0 } else { 76.0 }));
-        let vl = kit::text_grow(tree, format!("GameStats::v{i}"), v, if narrow { 10.0 } else { 11.0 }, pk::HI, FontKind::Mono);
+    for (id, key, value) in rows {
+        let r = kit::row(tree, format!("GameStats::{id}"), row_h, 4.0, [0.0, 0.0]);
+        let kl = kit::text(tree, format!("GameStats::{id}::name"), key, 10.5, pk::MUTED, FontKind::Sans, Some(if narrow { 75.0 } else { 94.0 }));
+        let vl = kit::text_grow(tree, format!("GameStats::{id}::value"), &value, if narrow { 10.0 } else { 11.0 }, pk::HI, FontKind::Mono);
+        tree.set_style(vl, UiStyle { ellipsis: true, ..tree.get(vl).unwrap().style });
         tree.add_child(r, kl);
         tree.add_child(r, vl);
         tree.add_child(panel, r);
-        if *k == "Pixel Perfect" && let GamePixelStatus::Unavailable(reason) = pixel {
+        if !compact && id == "pixel" && let GamePixelStatus::Unavailable(reason) = pixel {
             crate::canvas_binding_ui::wrapped_label(tree, panel, "GameStats::PixelReason", reason, pk::WARN, box_w - 20.0);
         }
     }
     let focus = kit::text(tree, "GameStats::focus", &crate::game_nav_bridge::game_focus_label(app), 11.0, pk::HI, FontKind::Mono, Some(box_w - 20.0));
     tree.add_child(panel, focus);
     tree.add_child(stage, panel);
+}
+
+fn render_rows(stats: Option<Frame2dStats>) -> [(&'static str, &'static str, String); 5] {
+    let geometry = stats.and_then(|stats| stats.geometry);
+    let missing_3d = if stats.is_some() { "No 3D pass" } else { UNAVAILABLE };
+    let counts = |stats: Option<me_gpu::OrderedQuadStats>| stats.map_or_else(|| UNAVAILABLE.into(), |stats| {
+        let unit = if stats.batches == 1 { "draw" } else { "draws" };
+        format!("{} {unit} · {} prim", stats.batches, stats.quads)
+    });
+    [
+        ("mesh", "3D mesh draws", geometry.map_or_else(|| missing_3d.into(), |stats| stats.mesh_draws.to_string())),
+        ("world2d", "2D world", counts(stats.map(|stats| stats.world))),
+        ("canvas", "Canvas draws", counts(stats.map(|stats| stats.overlay))),
+        ("lights3d", "3D local lights", geometry.map_or_else(|| missing_3d.into(), |stats| format!("{} uploaded", stats.local_lights_uploaded))),
+        ("lights2d", "2D light map", stats.map_or_else(|| UNAVAILABLE.into(), |stats| {
+            format!("{} classes", stats.lighting.lightmap_slices)
+        })),
+    ]
+}
+
+fn audio_value(bus: Option<audio::BusView>, editor_muted: bool) -> String {
+    let Some(bus) = bus else { return UNAVAILABLE.into() };
+    if editor_muted || bus.muted { format!("{} voices · muted", bus.voices) } else { format!("{} voices", bus.voices) }
+}
+
+fn game_gpu(state: &EditorState, rendered: bool) -> String {
+    if !rendered { return UNAVAILABLE.into(); }
+    let view = &state.tools.gpu_profiler;
+    if let Some((no, frame)) = view.frames.iter().rev().find(|(_, frame)| {
+        frame.target == Target::Game && matches!(&frame.data, Frame::Ready(ready) if ready.span_ms.is_some())
+    }) && let Frame::Ready(data) = &frame.data {
+        return format!("{} · #{no}", gpu_profiler_ui::ms(data.span_ms));
+    }
+    match view.mode {
+        Mode::Disabled => "Disabled".into(),
+        Mode::Unsupported => "Unsupported".into(),
+        _ => UNAVAILABLE.into(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::gpu_profiler_ui::Ready;
+    use me_gpu::OrderedQuadStats;
+    use me_render::{GeometryFrameStats, Lighting2DStats};
+
+    #[test]
+    fn game_stats_report_3d_and_2d_in_the_same_frame() {
+        let stats = Frame2dStats {
+            geometry: Some(GeometryFrameStats { mesh_draws: 2, local_lights_uploaded: 7 }),
+            world: OrderedQuadStats { batches: 1, quads: 8 },
+            overlay: OrderedQuadStats { batches: 3, quads: 11 },
+            lighting: Lighting2DStats { lightmap_slices: 2, ..Default::default() },
+            ..Default::default()
+        };
+        let values = render_rows(Some(stats)).map(|(_, _, value)| value);
+        assert_eq!(values, ["2", "1 draw · 8 prim", "3 draws · 11 prim", "7 uploaded", "2 classes"]);
+        assert!(render_rows(None).iter().all(|(_, _, value)| value == UNAVAILABLE));
+        assert_eq!(render_rows(Some(Frame2dStats::default()))[0].2, "No 3D pass");
+    }
+
+    #[test]
+    fn game_stats_gpu_and_audio_show_only_their_recorded_data() {
+        let mut state = EditorState::default();
+        let ready = |ms| Frame::Ready(Ready { span_ms: Some(ms), ..Default::default() });
+        state.tools.gpu_profiler.record(1, Target::Game, ready(2.0));
+        state.tools.gpu_profiler.record(2, Target::Scene, ready(40.0));
+        assert_eq!(game_gpu(&state, true), "2.000 ms · #1");
+        assert_eq!(game_gpu(&state, false), UNAVAILABLE);
+        let bus = audio::BusView { voices: 3, ..Default::default() };
+        assert_eq!(audio_value(Some(bus), false), "3 voices");
+        assert_eq!(audio_value(Some(bus), true), "3 voices · muted");
+        assert_eq!(audio_value(None, false), UNAVAILABLE);
+    }
 }

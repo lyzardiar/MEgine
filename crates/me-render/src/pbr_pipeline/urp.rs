@@ -16,6 +16,7 @@ use crate::lod_draw_evidence::{GeometryCameraEvidence, GeometryColorDecision, Ge
 use me_base::Vec3;
 use me_gpu::{PassAccess, RenderGraph, ResourceDesc};
 use std::collections::HashMap;
+use std::sync::OnceLock;
 
 impl SceneRenderer {
     fn ensure_bloom_pyramid(&mut self, width: u32, height: u32) -> Vec<wgpu::TextureView> {
@@ -51,25 +52,9 @@ impl SceneRenderer {
         ret
     }
 
-    pub(crate) fn render_urp(
-        &mut self,
-        scene: &ExtractedScene,
-        target_view: &wgpu::TextureView,
-        external_depth: Option<&wgpu::TextureView>,
-        width: u32,
-        height: u32,
-        output_format: wgpu::TextureFormat,
-    ) {
-        self.render_urp_with_debug(scene, FrameTarget { color: target_view, depth: external_depth, size: [width, height], format: output_format }, None);
-    }
-
     /// Encode the 3D graph for the selected viewport. A stopped session skips the entire submit.
     pub fn render_urp_with_debug(&mut self, scene: &ExtractedScene, target: FrameTarget<'_>, debug: Option<&mut dyn FrameDebug3d>) {
-        if target.size.contains(&0) || debug.as_ref().is_some_and(|capture| capture.stopped()) {
-            return;
-        }
-        let plan = (!scene.lod_groups.is_empty()).then(|| self.build_lod_view_plan(scene, target.size, None));
-        self.encode_urp(scene, target, plan.as_ref(), debug);
+        let _ = self.render_urp_frame(scene, target, None, debug);
     }
 
     /// Prepare this viewport's camera and selected submissions using the current resident meshes.
@@ -84,13 +69,20 @@ impl SceneRenderer {
     /// Replay prepared draws with their captured camera. Supply the matching scene snapshot for
     /// its lights, materials and skin poses. An invalid resource generation or target is rejected.
     pub fn render_urp_with_lod_plan(&mut self, scene: &ExtractedScene, target: FrameTarget<'_>, plan: &LodViewPlan, debug: Option<&mut dyn FrameDebug3d>) -> bool {
-        if plan.target_size() != target.size || !Arc::ptr_eq(&plan.resources.generation, &self.frame_debug_resources) {
-            return false;
+        self.render_urp_frame(scene, target, Some(plan), debug).is_ok()
+    }
+
+    pub(crate) fn render_urp_frame(&mut self, scene: &ExtractedScene, target: FrameTarget<'_>, plan: Option<&LodViewPlan>, debug: Option<&mut dyn FrameDebug3d>)
+        -> Result<Option<crate::GeometryFrameStats>, ()>
+    {
+        if plan.is_some_and(|plan| plan.target_size() != target.size || !Arc::ptr_eq(&plan.resources.generation, &self.frame_debug_resources)) {
+            return Err(());
         }
-        if !plan.is_suspended() && !debug.as_ref().is_some_and(|capture| capture.stopped()) {
-            self.encode_urp(scene, target, Some(plan), debug);
+        if target.size.contains(&0) || plan.is_some_and(LodViewPlan::is_suspended) || debug.as_ref().is_some_and(|capture| capture.stopped()) {
+            return Ok(None);
         }
-        true
+        let auto_plan = (plan.is_none() && !scene.lod_groups.is_empty()).then(|| self.build_lod_view_plan(scene, target.size, None));
+        Ok(self.encode_urp(scene, target, plan.or(auto_plan.as_ref()), debug))
     }
 
     fn lod_mesh_identity(&self, id: u32) -> LodMeshIdentity {
@@ -120,7 +112,9 @@ impl SceneRenderer {
         LodMeshIdentity(hash)
     }
 
-    fn encode_urp(&mut self, scene: &ExtractedScene, target: FrameTarget<'_>, plan: Option<&LodViewPlan>, mut debug: Option<&mut dyn FrameDebug3d>) {
+    fn encode_urp(&mut self, scene: &ExtractedScene, target: FrameTarget<'_>, plan: Option<&LodViewPlan>, mut debug: Option<&mut dyn FrameDebug3d>)
+        -> Option<crate::GeometryFrameStats>
+    {
         let FrameTarget { color: target_view, depth: external_depth, size: [width, height], format: output_format } = target;
         me_base::profile_function!();
         let pipelines = Arc::clone(self.shared_pipelines());
@@ -413,6 +407,7 @@ impl SceneRenderer {
             }),
             &shadow_access,
         );
+        let mesh_draws = Arc::new(OnceLock::new());
         graph.add_pass(
             Box::new(ForwardPbrPassNode {
                 pipelines: Arc::clone(&pipelines),
@@ -426,6 +421,7 @@ impl SceneRenderer {
                 hdr_id,
                 clear: if solid_clear { [0.0; 4] } else { camera.clear_color },
                 debug_mode: scene.debug_mode as u32,
+                mesh_draws: Arc::clone(&mesh_draws),
             }),
             &forward_access,
         );
@@ -509,5 +505,9 @@ impl SceneRenderer {
             capture.end_submit(&mut encoder);
         }
         me_gpu::submit_render_commands(&self.gpu.queue, Some(encoder.finish()));
+        mesh_draws.get().map(|&mesh_draws| crate::GeometryFrameStats {
+            mesh_draws,
+            local_lights_uploaded: gpu_lights.len(),
+        })
     }
 }

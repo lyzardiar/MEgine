@@ -169,6 +169,7 @@ pub(crate) struct ForwardPbrPassNode {
     pub(crate) hdr_id: GraphResourceId,
     pub(crate) clear: [f32; 4],
     pub(crate) debug_mode: u32,
+    pub(crate) mesh_draws: Arc<std::sync::OnceLock<usize>>,
 }
 
 impl RenderNode<Option<&mut dyn FrameDebug3d>> for ForwardPbrPassNode {
@@ -235,6 +236,7 @@ impl RenderNode<Option<&mut dyn FrameDebug3d>> for ForwardPbrPassNode {
         let clear_encode_us = elapsed_us(clear_started);
 
         let mut drew = false;
+        let mut mesh_draws = 0;
         'geometry: {
             pass.set_bind_group(0, &bg, &[]);
             if self.debug_mode != 4 {
@@ -254,6 +256,7 @@ impl RenderNode<Option<&mut dyn FrameDebug3d>> for ForwardPbrPassNode {
                     let alloc = pkt.mesh;
                     bind_mesh_streams(&mut pass, &self.mega, pkt, alloc);
                     drew = true;
+                    mesh_draws += 1;
                     if draw_mesh(ctx.data, &mut pass, pkt, pipeline, "pbr_opaque", FORWARD_BINDINGS, alloc) {
                         break 'geometry;
                     }
@@ -274,6 +277,7 @@ impl RenderNode<Option<&mut dyn FrameDebug3d>> for ForwardPbrPassNode {
                     let alloc = pkt.mesh;
                     bind_mesh_streams(&mut pass, &self.mega, pkt, alloc);
                     drew = true;
+                    mesh_draws += 1;
                     if draw_mesh(ctx.data, &mut pass, pkt, pipeline, "pbr_transparent", FORWARD_BINDINGS, alloc) {
                         break 'geometry;
                     }
@@ -300,12 +304,14 @@ impl RenderNode<Option<&mut dyn FrameDebug3d>> for ForwardPbrPassNode {
                     }
                     bind_mesh_streams(&mut pass, &self.mega, pkt, pkt.wire);
                     drew = true;
+                    mesh_draws += 1;
                     if draw_mesh(ctx.data, &mut pass, pkt, pipeline, "wireframe", FORWARD_BINDINGS, pkt.wire) {
                         break 'geometry;
                     }
                 }
             }
         }
+        let _ = self.mesh_draws.set(mesh_draws);
         if !drew && info.is_some() {
             record_clear(ctx.data, "forward color and depth clear", clear_encode_us);
         }

@@ -66,7 +66,7 @@ pub use extract::{
     ExtractedDirLight, ExtractedMeshDraw, ExtractedPointLight, ExtractedScene, MeshRenderer,
     PointLight, SceneEnvironment, ShadowCastingMode,
 };
-pub use frame_2d::{CanvasDraw, CanvasOverlay, Frame2dStats, FrameTarget, World2dDraw};
+pub use frame_2d::{CanvasDraw, CanvasOverlay, Frame2dStats, FrameTarget, GeometryFrameStats, World2dDraw};
 pub use frame_camera::FrameCamera;
 pub use lod_group::{LodDrawSource, LodGroup, LodLevel, LodLevelAvailability, LodMemberIssue, LodMemberIssueKind, LodMemberRef, LodMeshIdentity, LodScenePreviewOverride, LodSelection, LodSelectionIssue, LodSelectionStatus, LodViewDiagnostics, LodViewPlan, LodWorldSphere};
 pub use extract_lighting_2d::{ExtractedLighting2D, LightingQueries2D, TilemapShadowOutlines2D};

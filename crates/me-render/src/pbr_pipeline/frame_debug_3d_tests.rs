@@ -149,10 +149,14 @@ fn frame_debug_3d_truncates_live_gpu_passes_and_preserves_final_color() {
     }
     scene.debug_mode = crate::DebugViewMode::ShadedWireframe;
 
-    renderer.render_urp_with_debug(&scene, frame_target(), None);
+    let geometry = renderer.render_urp_frame(&scene, frame_target(), None, None).unwrap().unwrap();
     let live = target.readback_rgba8(&gpu).unwrap();
     let mut full = Trace::default();
     renderer.render_urp_with_debug(&scene, frame_target(), Some(&mut full));
+    assert_eq!(geometry.mesh_draws, full.events.iter().filter(|event| {
+        matches!(event.stage, "pbr_opaque" | "pbr_transparent" | "wireframe")
+    }).count());
+    assert_eq!(geometry.local_lights_uploaded, 1);
     assert_eq!(full.submits, ["me-render-frame-encoder"]);
     let mut nodes: Vec<_> = full.passes.iter().filter_map(|(_, graph)| graph.as_deref()).collect();
     nodes.dedup();
@@ -188,6 +192,9 @@ fn frame_debug_3d_truncates_live_gpu_passes_and_preserves_final_color() {
             assert_eq!(live.iter().zip(&pixels).map(|(a, b)| a.abs_diff(*b)).max(), Some(0));
         }
     }
+    scene.draws[1].render_flags[2] = crate::ShadowCastingMode::ShadowsOnly as u8 as f32;
+    let shadow_only = renderer.render_urp_frame(&scene, frame_target(), None, None).unwrap().unwrap();
+    assert_eq!(shadow_only.mesh_draws + 2, geometry.mesh_draws);
 
     let overlay = EditorOverlayRenderer::new(&gpu, target.format);
     let desc = OverlayDrawDesc { selection_model: Some(Mat4::IDENTITY), ..Default::default() };
