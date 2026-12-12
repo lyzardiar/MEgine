@@ -335,7 +335,7 @@ impl Editor {
         require(self.follow(restored)?.damping.map(f32::to_bits) == follow.damping.map(f32::to_bits), "post-Stop Redo changed damping bits")
     }
 
-    pub(super) fn polygon_authoring(&mut self, output: &Path) -> Result {
+    pub(super) fn polygon_authoring(&mut self) -> Result {
         use crate::inspector_camera_follow_2d::{actions, polygon};
         use me_render::CameraFollowBoundsShape::{ConvexPolygon, Rectangle};
         const SHAPE: &str = "CamFollow2DPolygonShape";
@@ -495,24 +495,110 @@ impl Editor {
         actions::command(APPLY, &mut self.state, &mut self.app);
         require(self.follow(camera)?.bounds_vertices == applied.bounds_vertices && self.history().0.len() == 1, "Stale Apply changed bounds or added history")?;
         self.click(CANCEL)?;
-        let mut applied = self.follow(camera)?;
-        applied.bounds_vertices.rotate_left(2);
-        applied.bounds_vertices.reverse();
-        require(actions::write(&mut self.state, &mut self.app, camera, applied.clone(), "Verify Polygon Archive Order"), "Could not prepare reverse-wound polygon")?;
-        self.number(X, "-7")?;
-        let scene = self.snapshot();
-        self.key(KeyCode::KeyS, ModifiersState::CONTROL);
-        require(self.state.camera_follow.polygon.is_some() && self.state.status_message == "Saved applied bounds only",
-            "Saving an active draft discarded its session or omitted feedback")?;
-        self.open_path(&ron)?;
-        let camera = self.camera()?;
-        applied.target = RuntimeEntityBinding::Entity { entity: self.entity("Target_A")?, stable_id };
-        require(self.follow(camera)? == applied && self.state.camera_follow.polygon.is_none(), "Saved RON contains draft data or reordered vertices")?;
-        let binary = output.join("authoring.mscene.bin");
-        me_scene::save_scene_bin(&binary, &scene)?;
-        require(me_scene::load_scene_bin(&binary)? == scene, "Saved BIN changed author vertex order or Rectangle data")?;
-
         Ok(())
+    }
+
+    pub(super) fn polygon_archive(&mut self) -> Result<Value> {
+        let source = self.path("CPC01-oblique");
+        let ron = self.path("CPC-U07");
+        let binary = ron.with_extension("bin");
+        fs::copy(&source, &ron)?;
+        me_scene::save_scene_bin(&binary, &me_scene::load_scene_ron(&source)?)?;
+        let ron = self.reopen_polygon_archive(&ron, true)?;
+        let binary = self.reopen_polygon_archive(&binary, false)?;
+
+        self.open("CPC06-rectangle")?;
+        let camera = self.camera()?;
+        let legacy = self.follow(camera)?;
+        require(legacy.bounds_enabled && legacy.bounds_shape == me_render::CameraFollowBoundsShape::Rectangle
+            && legacy.bounds_min == [-8.0, -1.0] && legacy.bounds_max == [12.0, 3.0] && legacy.bounds_vertices.is_empty(),
+            "CPC-U07 legacy Rectangle settings changed")?;
+        let rectangle = self.polygon_archive_state(&legacy);
+        let size = [400, 600];
+        self.start(size);
+        require(self.state.is_playing, "CPC-U07 could not play the legacy Rectangle")?;
+        self.state.step_play_frame(&mut self.app);
+        let center = self.sample(size)?["center"].clone();
+        require(center == json!([10.0, 1.0]), "CPC-U07 legacy Rectangle lost X clamp or Y center lock")?;
+        self.state.exit_play_mode(&mut self.app);
+
+        self.open("Case05_LegacyOrtho")?;
+        let camera = self.camera()?;
+        let pose = self.transform_bits(camera)?;
+        let size = [1280, 720];
+        self.state.clear_console();
+        self.start(size);
+        require(self.state.is_playing, "CPC-U07 could not play the legacy orthographic scene")?;
+        let initial = self.sample(size)?;
+        let pixels = self.game(size)?;
+        for frame in 0..=60 {
+            if frame > 0 { self.state.step_play_frame(&mut self.app); }
+            let sample = self.sample(size)?;
+            require(sample["has_follow"] == false && sample["transform_bits"] == json!(pose)
+                && sample["center"] == json!([-1.25, 0.75]) && sample["grid"] == json!([-200, 114]),
+                format!("CPC-U07 legacy orthographic view changed at F{frame}"))?;
+        }
+        let final_frame = self.sample(size)?;
+        require(self.game(size)? == pixels, "CPC-U07 legacy orthographic F0/F60 pixels differ")?;
+        self.state.exit_play_mode(&mut self.app);
+        if let Some(error) = self.state.console_logs.iter().find(|entry| entry.level == "ERR") {
+            return Err(format!("CPC-U07 legacy orthographic console: {}", error.message).into());
+        }
+        Ok(json!({"ron": ron, "bin": binary, "legacy_rectangle": {"state": rectangle, "fixed_center": center},
+            "legacy_orthographic": {"initial": initial, "final": final_frame, "frames_checked": 61, "max_rgba8_diff": 0}}))
+    }
+
+    fn reopen_polygon_archive(&mut self, path: &Path, enabled: bool) -> Result<Value> {
+        use crate::inspector_camera_follow_2d::{actions, polygon};
+        const EDIT_SCENE: &str = "CamFollow2DPolygonEditScene";
+        self.open_path(path)?;
+        let camera = self.camera()?;
+        let mut committed = self.follow(camera)?;
+        let RuntimeEntityBinding::Entity { stable_id, .. } = committed.target else { return Err("missing authored follow target".into()); };
+        require(committed.bounds_shape == me_render::CameraFollowBoundsShape::ConvexPolygon
+            && committed.bounds_min == [-8.0, -1.0] && committed.bounds_max == [12.0, 3.0],
+            "CPC-U07 polygon fixture lost its dormant Rectangle")?;
+        committed.bounds_enabled = enabled;
+        committed.bounds_vertices = vec![[0.0, -6.0], [-6.0, 0.0], [0.0, 6.0], [6.0, 0.0]];
+        require(actions::write(&mut self.state, &mut self.app, camera, committed.clone(), "Verify Polygon Archive Order"), "Could not commit reverse-wound polygon")?;
+
+        self.scene_2d(20.0);
+        self.fold("Fold_CamFollow2DBounds", EDIT_SCENE)?;
+        self.click(EDIT_SCENE)?;
+        let from = self.scene_screen(committed.bounds_vertices[0])?;
+        let to = self.scene_screen([0.0, -7.0])?;
+        self.press_at(from, ModifiersState::empty());
+        self.move_cursor(to);
+        require(self.state.camera_follow.polygon.as_ref().is_some_and(|draft| draft.selected == Some(0)
+            && draft.changed(&self.state) && draft.points(&self.state) != committed.bounds_vertices)
+            && polygon::dragging(&self.state) && self.follow(camera)? == committed, "CPC-U07 needs a changed draft and a captured vertex")?;
+        require(self.has_text("Draft"), "CPC-U07 draft is missing from Scene")?;
+        let before_save = self.polygon_archive_state(&committed);
+        self.key(KeyCode::KeyS, ModifiersState::CONTROL);
+        let before_reopen = self.polygon_archive_state(&self.follow(camera)?);
+        require(!self.state.scene_dirty && before_reopen == before_save && self.state.status_message == "Saved applied bounds only",
+            format!("{}: saving changed the draft or omitted save confirmation", path.display()))?;
+
+        self.open_path(path)?;
+        let camera = self.entity("Camera")?;
+        committed.target = RuntimeEntityBinding::Entity { entity: self.entity("Target_A")?, stable_id };
+        let reopened = self.follow(camera)?;
+        let after_reopen = self.polygon_archive_state(&reopened);
+        require(reopened == committed && self.state.camera_follow.polygon.is_none() && !polygon::dragging(&self.state) && !self.state.scene_dirty,
+            format!("{}: reopen changed the committed settings or retained the draft, vertex selection or capture", path.display()))?;
+        self.release_drag();
+        require(self.follow(camera)? == committed && self.polygon_archive_state(&committed) == after_reopen && !self.state.scene_dirty,
+            "CPC-U07 late pointer release changed the reopened scene")?;
+        Ok(json!({"archive": format!("project/scenes/{}", path.file_name().unwrap().to_string_lossy()),
+            "before_save": before_save, "before_reopen": before_reopen, "after_reopen": after_reopen, "late_release_unchanged": true}))
+    }
+
+    fn polygon_archive_state(&self, follow: &CameraFollow2D) -> Value {
+        let draft = self.state.camera_follow.polygon.as_ref();
+        json!({"bounds_enabled": follow.bounds_enabled, "bounds_shape": format!("{:?}", follow.bounds_shape),
+            "vertices": follow.bounds_vertices, "legacy_min": follow.bounds_min, "legacy_max": follow.bounds_max,
+            "draft_vertices": draft.map(|draft| draft.points(&self.state)), "selected_vertex": draft.and_then(|draft| draft.selected),
+            "pointer_captured": crate::inspector_camera_follow_2d::polygon::dragging(&self.state)})
     }
 
     pub(super) fn polygon_narrow(&mut self, width: u32) -> Result<Value> {

@@ -9,7 +9,7 @@ pub(crate) fn run_if_requested(args: &[OsString]) -> Option<Result<(), String>> 
 
 fn run(output: &Path, root: &Path) -> Result<(), String> {
     me_base::init_telemetry(true);
-    let mut options = Options::parse(["--nographics".into(), "--project".into(), root.as_os_str().to_owned()])?
+    let mut options = Options::parse(["--project".into(), root.as_os_str().to_owned()])?
         .ok_or("missing Player options")?;
     options.audio_report = None;
     let mut reporter = StartupReporter::new(None, Role::Player, root, None).map_err(|error| error.to_string())?;
@@ -18,7 +18,7 @@ fn run(output: &Path, root: &Path) -> Result<(), String> {
     let scene = scene.filter(|path| path.file_name().is_some_and(|name| name.to_string_lossy().ends_with(".mscene.bin")))
         .ok_or("Player startup scene must be a production-cooked .mscene.bin")?;
     begin_player_session(&mut app, &project, script_entry)?;
-    let step = probe::first_step(&mut app, &scene);
+    let replay = probe::replay(&mut app, &scene);
     end_player_session(&mut app);
-    probe::write_report(output, "Player", vec![step?])
+    probe::write_report(output, "Player", vec![replay?])
 }
