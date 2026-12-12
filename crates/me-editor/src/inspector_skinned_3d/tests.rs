@@ -132,8 +132,7 @@ fn skin3d_ui_entity_scrub_enable_clip_and_animator_motion_are_undoable() {
     state.select_entity(Some(entity), &app);
     state.sync_after_scene_edit(&mut app);
     let mut input = EditorInputController::default();
-    let make_tree = |app: &App, state: &EditorState| inspector(app, state, 200.0, 780.0);
-    let tree = make_tree(&app, &state);
+    let tree = reveal(&mut app, &mut state, "Chk_Skin3dEnabled", 200.0, 780.0);
     assert!({ let label = rect(&tree, "Skin3dModel::label"); label.y + label.height <= rect(&tree, "Slot_Skin3dModel").y });
     click(&tree, &mut input, &mut state, &mut app, "Chk_Skin3dEnabled", 0.5);
     assert!(!app.world.get::<SkinnedMesh3D>(entity).unwrap().enabled);
@@ -180,9 +179,34 @@ fn skin3d_ui_entity_scrub_enable_clip_and_animator_motion_are_undoable() {
     click(&narrow, &mut input, &mut state, &mut app, "Pick_AnimStateMotion3D", 0.5);
     control_actions::handle_unity_command("SkinClip_1", &mut state, &mut app, None);
     assert_eq!(app.world.get::<AnimatorController>(entity).unwrap().states[0].motion, "Move");
+    let wide = graph(&state, &app, 600.0);
+    assert!(find_rect(&wide, "Pick_AnimStateMotion3D").is_some(),
+        "motion after change: selected={:?}, sidebar={:?}, entity={:?}", state.tools.anim_selected, state.tools.anim_sidebar, state.inspected_entity());
     state.undo(&mut app).unwrap();
     assert!(app.world.get::<AnimatorController>(entity).unwrap().states[0].motion.is_empty());
+    let wide = graph(&state, &app, 600.0);
+    assert!(find_rect(&wide, "Pick_AnimStateMotion3D").is_some(),
+        "motion after undo: selected={:?}, sidebar={:?}, entity={:?}", state.tools.anim_selected, state.tools.anim_sidebar, state.inspected_entity());
+    state.redo(&mut app).unwrap();
+    assert_eq!(crate::animator_skin3d_ext::motion(&state, &app, entity), Some("Move"));
     assert!(find_rect(&graph(&state, &app, 600.0), "Pick_AnimStateMotion3D").is_some());
+
+    // Replacing the graph can put a different state at exactly the same index.
+    let mut changed = app.world.get::<AnimatorController>(entity).unwrap().clone();
+    changed.states[0].name = "Run".into();
+    changed.default_state = "Run".into();
+    changed.current_state = "Run".into();
+    state.commit_tx(&mut app, me_scene::TransactionBatch {
+        label: "Replace graph".into(),
+        ops: vec![me_scene::SceneOp::SetAnimatorController {
+            entity_bits: entity.to_bits(), controller: Some(Box::new((&changed).into())),
+        }],
+    }).unwrap();
+    state.tools.anim_selected = crate::tool_state::AnimatorSelection::State(0);
+    assert_eq!(app.world.get::<AnimatorController>(entity).unwrap().states[0].name, "Run");
+    state.undo(&mut app).unwrap();
+    assert_eq!(app.world.get::<AnimatorController>(entity).unwrap().states[0].name, "Idle");
+    assert_eq!(state.tools.anim_selected, crate::tool_state::AnimatorSelection::None);
 }
 
 #[test]
@@ -204,16 +228,26 @@ fn skin3d_ui_missing_model_drag_rebind_restores_and_undoes_binding() {
     assert_eq!(badge(&app, &state, entity).unwrap().1, pk::ERR);
     let index = state.project_items().iter().position(|entry| entry.path == replacement).unwrap();
     let source_id = format!("ProjItem_{index}");
-    let source = tree.spawn(&source_id, WidgetKind::Button { label: String::new(), hovered: false, pressed: false },
-        UiStyle { width: Some(80.0), height: Some(24.0), absolute_pos: Some([0.0, 600.0]), ..Default::default() });
-    tree.add_child(tree.root().unwrap(), source);
-    tree.compute_layout(200.0, 640.0);
-    assert_eq!(hover_name(&tree, 40.0, 612.0), source_id);
+    // A real Project grid carries the generation used by the stale-row guard.
+    let inspector_root = tree.root().unwrap();
+    let panes = tree.spawn("SkinTestPanes", WidgetKind::Panel, UiStyle {
+        direction: me_ui::FlexDir::Row, width: Some(760.0), height: Some(640.0), ..Default::default()
+    });
+    let project = crate::project_panel::build_project_body(&mut tree, &state, 560.0, 640.0);
+    tree.add_child(panes, inspector_root);
+    tree.add_child(panes, project);
+    tree.set_root(panes);
+    tree.compute_layout(760.0, 640.0);
+    let source = rect(&tree, &source_id);
+    let cursor = [source.x + source.width * 0.5, source.y + source.height * 0.5];
+    assert_eq!(hover_name(&tree, cursor[0], cursor[1]), source_id);
+    assert!(crate::project_panel::hit::current(&tree, cursor, &source_id, &state));
     let mut input = EditorInputController::default();
-    input.cursor_px = [40.0, 612.0];
+    input.cursor_px = cursor;
     input.handle_mouse_button(MouseButton::Left, ElementState::Pressed, &tree, &mut state, &mut app, None);
     assert_eq!(state.focus_panel, FocusPanel::Hierarchy);
     let slot = rect(&tree, "Slot_Skin3dModel");
+    assert_eq!(hover_name(&tree, slot.x + slot.width * 0.5, slot.y + slot.height * 0.5), "Slot_Skin3dModel");
     input.handle_cursor_moved(slot.x + slot.width * 0.5, slot.y + slot.height * 0.5, Some(&tree), &mut state, &mut app);
     input.handle_mouse_button(MouseButton::Left, ElementState::Released, &tree, &mut state, &mut app, None);
     let skin = app.world.get::<SkinnedMesh3D>(entity).unwrap();

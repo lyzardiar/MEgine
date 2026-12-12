@@ -399,6 +399,7 @@ impl EditorState {
         }
     }
     pub fn undo(&mut self, app: &mut App) -> Option<String> {
+        let motion = history::SkinSelection::capture(self, app);
         crate::inspector_particle_2d::cancel_module_drafts(self);
         if history::cancel_preview(self, app) { return None; }
         if self.tile_brush.cancel("Undo") { return None; }
@@ -420,6 +421,7 @@ impl EditorState {
             if label == "delete_entity" && let Some(e) = restored.into_iter().find(|&e| app.world.get::<me_render::Light2D>(e).is_some() || app.world.get::<me_render::ShadowCaster2D>(e).is_some()) {
                 self.select_entity(Some(e), app);
             }
+            if let Some(motion) = motion { motion.restore(self, app); }
             self.log("INFO", format!("Undo `{label}`"));
             crate::inspector_particle_2d::discard_for_history(self, app, label);
         }
@@ -427,6 +429,7 @@ impl EditorState {
         res
     }
     pub fn redo(&mut self, app: &mut App) -> Option<String> {
+        let motion = history::SkinSelection::capture(self, app);
         crate::inspector_particle_2d::cancel_module_drafts(self);
         if history::cancel_preview(self, app) { return None; }
         self.tile_brush.clear_feedback();
@@ -441,6 +444,7 @@ impl EditorState {
             self.sync_after_scene_edit(app);
             crate::inspector_2d::adaptive::after_history(self, app);
             effectors.update_focus(self, app, label, true);
+            if let Some(motion) = motion { motion.restore(self, app); }
             self.log("INFO", format!("Redo `{label}`"));
             crate::inspector_particle_2d::discard_for_history(self, app, label);
         }
