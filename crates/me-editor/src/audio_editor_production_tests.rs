@@ -683,7 +683,7 @@ fn audio_drop_scene_uses_cursor_plane_and_imports_only_on_release() {
         assert!(state.audio.drop_feedback.is_none());
         assert!(me_asset::AssetMeta::sidecar_path(&path).is_file());
         let entity = state.selected.unwrap();
-        let position = app.world.get::<LocalTransform>(entity).unwrap().translation;
+        let position = me_base::Vec3::from_array(app.world.get::<LocalTransform>(entity).unwrap().translation);
         let source = app.world.get::<AudioSource>(entity).unwrap();
         assert!(matches!(&source.clip, AudioClipRef::Asset { .. }));
 

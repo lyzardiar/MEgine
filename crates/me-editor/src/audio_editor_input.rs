@@ -8,6 +8,7 @@ use me_ui::{UiRect, UiTree};
 use std::{cell::RefCell, path::{Path, PathBuf}};
 use winit::keyboard::KeyCode;
 
+#[path = "audio_editor_input/drop.rs"]
 pub(super) mod drop;
 
 #[derive(Default)]
