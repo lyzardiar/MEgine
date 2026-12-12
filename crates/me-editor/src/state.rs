@@ -873,6 +873,7 @@ impl EditorState {
         crate::canvas_layout_actions::aspect::close_picker(self);
         crate::inspector_2d::text_overflow::close_picker(self);
         crate::inspector_canvas_sprite_swap::close_picker(self);
+        self.canvas_controls.mask_picker_owner = None;
         crate::physics_2d::interpolation::close_picker(self);
         crate::inspector_panel::trail::close_popup(self);
         crate::inspector_image_fill::gradient::cancel(self);

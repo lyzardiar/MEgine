@@ -41,6 +41,8 @@ pub(crate) struct ControlUi {
     pub(crate) mask_softness_drag: std::cell::RefCell<Option<actions::ScalarDrag>>,
     pub(crate) mask_flash: Option<(Entity, std::time::Instant)>,
     pub(crate) mask_picker_anchor: Option<String>,
+    pub(crate) mask_picker_owner: Option<Entity>,
+    pub(crate) mask_picker_generation: u64,
     pub(crate) mask_reveal_image: std::cell::Cell<Option<Entity>>,
     pub(crate) mask_opaque: std::cell::RefCell<std::collections::HashMap<std::path::PathBuf, (std::time::SystemTime, bool)>>,
     pub(crate) mask_fallbacks: std::collections::HashMap<me_render::sprite_assets::SpriteReference, (me_base::AssetGuid, String)>,

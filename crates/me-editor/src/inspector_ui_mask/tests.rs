@@ -176,6 +176,13 @@ pub(crate) fn ui_mask_editor_cutoff_narrow_hit_invalid_number_and_cancel() {
     assert_eq!(e.mask(owner).alpha_cutoff.to_bits(), 0x7fc0_0123);
 }
 
+fn first_slice_id(entries: &[crate::menu_engine::MenuEntry]) -> &str {
+    entries.iter().find_map(|entry| match entry {
+        crate::menu_engine::MenuEntry::Item { id, label, .. } if label.ends_with(" #1") => Some(id.as_str()),
+        _ => None,
+    }).expect("slice #1 must be available")
+}
+
 #[cfg_attr(test, test)]
 pub(crate) fn ui_mask_editor_relinks_broken_source_and_restores_geometry() {
     let mut e = Editor::new();
@@ -197,7 +204,7 @@ pub(crate) fn ui_mask_editor_relinks_broken_source_and_restores_geometry() {
     let root = popup.root().unwrap();
     crate::menus::attach_active_popover(&mut popup, root, &mut e.app, &e.state, 880.0, 640.0);
     popup.compute_layout(880.0, 640.0);
-    let id = "CanvasPick_Btn_UiMaskRelinkSlice_0-1";
+    let id = first_slice_id(&entries);
     assert_center(&popup, id, None);
     let row = find_rect(&popup, id).unwrap();
     let (x, y) = (row.x + row.width * 0.5, row.y + row.height * 0.5);
@@ -217,6 +224,65 @@ pub(crate) fn ui_mask_editor_relinks_broken_source_and_restores_geometry() {
     assert_eq!(diag::status(&e.state, &e.app, owner, e.mask(owner)).gate, Some(diag::Gate::Singular(owner)));
     e.command("Btn_UiMaskFixSingularScale");
     assert_eq!(e.app.world.get::<LocalTransform>(owner).unwrap().scale[0], 1.0);
+}
+
+#[test]
+fn ui_mask_stale_relink_cannot_rebind_another_masks_slice_from_the_same_sprite() {
+    fn popup(e: &mut Editor, owner: Entity) -> (UiTree, String) {
+        let entries = actions::picker_entries(&e.state, &e.app, "Btn_UiMaskRelinkSlice").unwrap();
+        let id = first_slice_id(&entries).to_owned();
+        let mut tree = e.form(owner, 0.0);
+        let root = tree.root().unwrap();
+        crate::menus::attach_active_popover(&mut tree, root, &mut e.app, &e.state, 880.0, 640.0);
+        tree.compute_layout(880.0, 640.0);
+        assert_center(&tree, &id, None);
+        (tree, id)
+    }
+
+    fn click(e: &mut Editor, tree: &UiTree, id: &str) {
+        let row = find_rect(tree, id).unwrap();
+        let (x, y) = (row.x + row.width * 0.5, row.y + row.height * 0.5);
+        for phase in [ElementState::Pressed, ElementState::Released] {
+            e.pointer(tree, x, y, phase);
+        }
+    }
+
+    fn slice(e: &Editor, owner: Entity) -> u32 {
+        e.app.world.get::<UiImage>(owner).unwrap().sprite_slice_id
+    }
+
+    let mut e = Editor::new();
+    let a = e.entity(e.canvas, Some(image(9999)));
+    let b = e.entity(e.canvas, Some(image(2)));
+    e.select(a);
+    e.command("Btn_UiMaskRelinkSlice");
+    let (old_tree, old_id) = popup(&mut e, a);
+    e.select(b);
+    click(&mut e, &old_tree, &old_id);
+    assert_eq!(slice(&e, b), 2);
+    assert_eq!(slice(&e, a), 9999);
+    assert_eq!(e.history(), 0);
+
+    e.select(a);
+    e.command("Btn_UiMaskRelinkSlice");
+    let (previous_index, previous_id) = popup(&mut e, a);
+    click(&mut e, &old_tree, &old_id);
+    assert_eq!(slice(&e, a), 9999);
+    assert_eq!(e.history(), 0);
+
+    e.state.asset_index_revision += 1;
+    click(&mut e, &previous_index, &previous_id);
+    assert_eq!(slice(&e, a), 9999);
+    assert_eq!(e.history(), 0);
+
+    let (current_tree, current_id) = popup(&mut e, a);
+    click(&mut e, &current_tree, &current_id);
+    assert_eq!(slice(&e, a), 1);
+    assert_eq!(slice(&e, b), 2);
+    assert_eq!(e.history(), 1);
+    e.state.undo(&mut e.app).unwrap();
+    assert_eq!(slice(&e, a), 9999);
+    assert_eq!(slice(&e, b), 2);
 }
 
 #[cfg_attr(test, test)]

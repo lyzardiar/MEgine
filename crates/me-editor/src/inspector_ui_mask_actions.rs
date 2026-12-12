@@ -100,11 +100,35 @@ impl UiMaskCutoffDragSession {
     }
 }
 
-fn open(state: &mut EditorState, picker: &str, anchor: &str) {
-    state.canvas_controls.mask_picker_anchor = Some(anchor.into());
+fn open(state: &mut EditorState, picker: &str, anchor: &str, owner: Entity) {
+    let controls = &mut state.canvas_controls;
+    controls.mask_picker_anchor = Some(anchor.into());
+    controls.mask_picker_owner = Some(owner);
+    controls.mask_picker_generation = controls.mask_picker_generation.wrapping_add(1);
     state.canvas_picker = Some(picker.into());
     state.canvas_picker_page = 0;
     state.open_menu = OpenMenu::CanvasPicker;
+}
+
+fn active_sprite_picker(state: &EditorState, picker: &str) -> bool {
+    matches!(picker, PICK | RELINK)
+        && state.open_menu == OpenMenu::CanvasPicker
+        && state.canvas_picker.as_deref() == Some(picker)
+        && state.canvas_controls.mask_picker_owner.is_some_and(|owner| {
+            state.inspected_entity() == Some(owner) && editable(state, owner)
+        })
+}
+
+fn sprite_choice(name: &str) -> Option<(&str, &str)> {
+    name.strip_prefix("CanvasPick_")?.rsplit_once('_').filter(|(id, _)| matches!(*id, PICK | RELINK))
+}
+
+pub(crate) fn keep_sprite_picker(state: &EditorState, name: &str) -> bool {
+    state.canvas_picker.as_deref().is_some_and(|picker| {
+        active_sprite_picker(state, picker)
+            && (sprite_choice(name).is_some_and(|(id, _)| id == picker)
+                || matches!(name, "CanvasPickerNext" | "CanvasPickerPrevious"))
+    })
 }
 
 pub(crate) fn picker_anchor<'a>(state: &'a EditorState, picker: &str) -> Option<&'a str> {
@@ -119,14 +143,17 @@ pub(crate) fn picker_entries(state: &EditorState, app: &App, picker: &str) -> Op
                 item_ex("Remove2D_UiMask", None, "Remove Component", "", can_edit, false)])
         }
         PICK | RELINK => {
+            if !active_sprite_picker(state, picker) { return Some(Vec::new()); }
             let choices = if picker == RELINK {
                 relink_choices(state, app).unwrap_or_default()
             } else {
                 crate::inspector_2d_actions::sprite_choices(state)
             };
+            let generation = state.canvas_controls.mask_picker_generation;
+            let revision = state.asset_index_revision;
             let page = state.canvas_picker_page.min(choices.len().saturating_sub(1) / 16);
             let mut entries: Vec<_> = choices.iter().skip(page * 16).take(16).map(|(index, slice, label)| {
-                item(format!("CanvasPick_{picker}_{index}-{slice}"), None, label, "")
+                item(format!("CanvasPick_{picker}_{generation}.{revision}.{index}-{slice}"), None, label, "")
             }).collect();
             if (page + 1) * 16 < choices.len() { entries.push(item("CanvasPickerNext", None, "Next", "")); }
             if page > 0 { entries.push(item("CanvasPickerPrevious", None, "Previous", "")); }
@@ -221,7 +248,7 @@ fn lift(state: &mut EditorState, app: &mut App, entity: Entity, eighth: Entity) 
 }
 
 pub(crate) fn command(name: &str, state: &mut EditorState, app: &mut App) -> bool {
-    let mask_pick = name.strip_prefix("CanvasPick_").and_then(|part| part.rsplit_once('_')).filter(|(id, _)| matches!(*id, PICK | RELINK));
+    let mask_pick = sprite_choice(name);
     if !matches!(name, ADD | MENU | NUMBER | "Reset2D_UiMask" | "Remove2D_UiMask" | "Chk_UiMaskEnabled" | "Chk_UiMaskShowGraphic")
         && !name.starts_with("Btn_UiMask") && mask_pick.is_none() { return false; }
     let owner = if name == ADD && state.open_menu == OpenMenu::Component { state.selected } else { state.inspected_entity() };
@@ -259,6 +286,14 @@ pub(crate) fn command(name: &str, state: &mut EditorState, app: &mut App) -> boo
     }
     if !editable(state, entity) { return true; }
     if let Some((picker, value)) = mask_pick {
+        let Some((generation, value)) = value.split_once('.') else { return true };
+        let Some((revision, value)) = value.split_once('.') else { return true };
+        if !active_sprite_picker(state, picker)
+            || generation.parse::<u64>().ok() != Some(state.canvas_controls.mask_picker_generation)
+            || revision.parse::<u64>().ok() != Some(state.asset_index_revision)
+        {
+            return true;
+        }
         if let Some((index, slice)) = value.split_once('-').and_then(|(i, s)| Some((i.parse::<usize>().ok()?, s.parse::<u32>().ok()?)))
             && let Some(path) = state.asset_index.get(index).map(|entry| entry.path.clone()) {
             bind(state, app, entity, path, slice, picker == RELINK);
@@ -267,7 +302,7 @@ pub(crate) fn command(name: &str, state: &mut EditorState, app: &mut App) -> boo
         return true;
     }
     match name {
-        MENU => open(state, MENU, MENU),
+        MENU => open(state, MENU, MENU, entity),
         NUMBER => {
             if state.numeric_field.as_deref() != Some(FIELD) {
                 state.canvas_controls.mask_number_owner.set(Some(entity));
@@ -285,10 +320,10 @@ pub(crate) fn command(name: &str, state: &mut EditorState, app: &mut App) -> boo
         "Btn_UiMaskNormalizeCutoff" => { mask.alpha_cutoff = UiMask::default().alpha_cutoff; commit(state, app, entity, Some(mask), "Normalize Mask Cutoff"); }
         "Btn_UiMaskAddUiImage" | "Btn_UiMaskAddAndPickSprite" => {
             if image.is_none() { edit_components(state, app, entity, "Add UI Image", [Edit::Image(Some(UiImage::default()))]); }
-            if name == "Btn_UiMaskAddAndPickSprite" && app.world.get::<UiImage>(entity).is_some() { open(state, PICK, "Btn_UiMaskPickSprite"); }
+            if name == "Btn_UiMaskAddAndPickSprite" && app.world.get::<UiImage>(entity).is_some() { open(state, PICK, "Btn_UiMaskPickSprite", entity); }
         }
-        "Btn_UiMaskOpenSpritePicker" | "Btn_UiMaskPickSprite" | "Btn_UiMaskRelinkSprite" => open(state, PICK, name),
-        RELINK => open(state, RELINK, RELINK),
+        "Btn_UiMaskOpenSpritePicker" | "Btn_UiMaskPickSprite" | "Btn_UiMaskRelinkSprite" => open(state, PICK, name, entity),
+        RELINK => open(state, RELINK, RELINK, entity),
         "Btn_UiMaskUseFullRect0" => {
             if let Some(image) = image && let Some(path) = crate::canvas_preview::resolve_sprite_source(state, image.sprite_guid, &image.sprite_path) {
                 bind(state, app, entity, path, 0, true);
