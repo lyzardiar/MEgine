@@ -5,16 +5,19 @@ use crate::state::EditorState;
 use me_ecs::World;
 use me_render::{MeshRenderer, SceneRenderer};
 use me_scene::{MeshTextureRef, mesh_textures::runtime};
-use std::{collections::HashMap, path::{Path, PathBuf}, thread::JoinHandle};
+use std::{collections::HashMap, path::PathBuf, sync::mpsc};
+use worker::{Decoded, Digest, Worker, decode};
+
+mod worker;
 
 #[cfg(test)]
 mod tests;
 
-type Decoded = Result<([u8; 32], image::RgbaImage), String>;
-
-fn decode(project: &Path, key: &MeshTextureRef, path: &str) -> Decoded {
-    let file = me_asset::mesh_texture::read_selected(project, key.guid, path)?;
-    Ok((file.digest, file.decode()?))
+#[derive(Clone, Copy)]
+struct Binding {
+    epoch: u64,
+    layer: u32,
+    digest: Option<Digest>,
 }
 
 struct Pending {
@@ -22,7 +25,7 @@ struct Pending {
     key: MeshTextureRef,
     path: String,
     normal: bool,
-    job: JoinHandle<Decoded>,
+    job: mpsc::Receiver<Decoded>,
 }
 
 #[derive(Default)]
@@ -33,27 +36,38 @@ pub(super) struct ProjectMaps {
     revision: u64,
     epoch: u64,
     pending: Option<Pending>,
-    // Some(0) is a diagnosed failure. Retry on a new index, not on every redraw.
-    resident: HashMap<MeshTextureRef, [Option<u32>; 2]>,
+    worker: Worker,
+    // A layer of zero is a diagnosed failure. Retry on the next index revision.
+    resident: HashMap<MeshTextureRef, [Option<Binding>; 2]>,
+    #[cfg(test)]
+    decoded: usize,
 }
 
 impl ProjectMaps {
     fn publish(&mut self, state: &mut EditorState, renderer: &mut SceneRenderer,
         key: MeshTextureRef, normal: bool, path: String, decoded: Decoded) {
-        let result = decoded.and_then(|(digest, pixels)| renderer.upload_project_texture(normal, digest,
-            pixels.width(), pixels.height(), pixels.as_raw()));
-        let layer = match result {
-            Ok(layer) => {
+        let result = decoded.and_then(|(digest, pixels)| {
+            let layer = if let Some(pixels) = pixels {
+                #[cfg(test)]
+                { self.decoded += 1; }
+                renderer.upload_project_texture(normal, digest, pixels.width(), pixels.height(), pixels.as_raw())?
+            } else {
+                renderer.project_texture_layer(normal, digest).ok_or("Texture layer expired")?
+            };
+            Ok((layer, digest))
+        });
+        let (layer, digest) = match result {
+            Ok((layer, digest)) => {
                 state.remember_map(path, layer, normal);
-                layer
+                (layer, Some(digest))
             }
             Err(error) => {
                 let slot = if normal { "Normal Map" } else { "Base Map" };
                 state.log("WARN", format!("{slot} '{}': {error}", key.path));
-                0
+                (0, None)
             }
         };
-        self.resident.entry(key).or_default()[normal as usize] = Some(layer);
+        self.resident.entry(key).or_default()[normal as usize] = Some(Binding { layer, digest, epoch: self.epoch });
     }
 
     fn next(&self, world: &World) -> Option<(MeshTextureRef, bool)> {
@@ -62,7 +76,8 @@ impl ProjectMaps {
             if request.is_some() { return; }
             for normal in [false, true] {
                 let Some(key) = refs.get(normal) else { continue };
-                if self.resident.get(key).is_none_or(|pair| pair[normal as usize].is_none()) {
+                if self.resident.get(key).and_then(|pair| pair[normal as usize])
+                    .is_none_or(|binding| binding.epoch != self.epoch) {
                     request = Some((key.clone(), normal));
                     break;
                 }
@@ -77,8 +92,14 @@ impl ProjectMaps {
             let mut next = [mesh.albedo_tex, mesh.normal_tex];
             for (slot, layer) in next.iter_mut().enumerate() {
                 if let Some(key) = refs.get(slot == 1) {
-                    if let Some(id) = self.resident.get(key).and_then(|pair| pair[slot]) { *layer = id; }
-                    else if invalidate { *layer = 0; }
+                    match self.resident.get(key).and_then(|pair| pair[slot]) {
+                        Some(binding) if binding.epoch == self.epoch => *layer = binding.layer,
+                        // During a recheck keep what's already displayed. Never
+                        // transfer a stale layer to a newly loaded scene.
+                        Some(_) => {}
+                        None if invalidate => *layer = 0,
+                        None => {}
+                    }
                 }
             }
             if next != [mesh.albedo_tex, mesh.normal_tex] { edits.push((entity, next)); }
@@ -106,31 +127,47 @@ impl ProjectMaps {
             self.root.clone_from(&state.project_root);
             self.mount.clone_from(&state.assets_root);
             self.revision = state.asset_index_revision;
-            self.resident.clear();
+            if replaced {
+                self.resident.clear();
+            } else {
+                // Sources missing from the new GUID index (including conflicts)
+                // must disappear immediately. Valid bindings remain visible until
+                // their new digest has been verified on the worker.
+                self.resident.retain(|key, _| state.project_map_path(key).is_some());
+            }
         }
-        if self.pending.as_ref().is_some_and(|p| blocking || p.job.is_finished()) {
+        let arrival = self.pending.as_ref().and_then(|p| {
+            let disconnected = || Err("Texture decoder stopped".to_owned());
+            if blocking { return Some(p.job.recv().unwrap_or_else(|_| disconnected())); }
+            match p.job.try_recv() {
+                Ok(data) => Some(data),
+                Err(mpsc::TryRecvError::Empty) => None,
+                Err(mpsc::TryRecvError::Disconnected) => Some(disconnected()),
+            }
+        });
+        if let Some(data) = arrival {
             let pending = self.pending.take().unwrap();
             let mut needed = false;
             if pending.epoch == self.epoch {
                 runtime::visit(world, |_, refs, _| needed |= refs.get(pending.normal) == Some(&pending.key));
             }
             if needed {
-                let data = pending.job.join().unwrap_or_else(|_| Err("Texture decoder stopped".into()));
                 self.publish(state, renderer, pending.key, pending.normal, pending.path, data);
             }
         }
         while self.pending.is_none() {
             let Some((key, normal)) = self.next(world) else { break };
             if let Some(path) = state.project_map_path(&key) {
+                let previous = self.resident.get(&key).and_then(|pair| pair[normal as usize])
+                    .and_then(|binding| binding.digest)
+                    .filter(|&digest| renderer.project_texture_layer(normal, digest).is_some());
                 if blocking {
-                    let data = decode(&self.root, &key, &path);
+                    let data = decode(&self.root, &key, &path, previous);
                     self.publish(state, renderer, key, normal, path, data);
                 } else {
-                    let root = self.root.clone();
-                    let (source, file) = (key.clone(), path.clone());
-                    match std::thread::Builder::new().name("Material map decode".into()).spawn(move || decode(&root, &source, &file)) {
+                    match self.worker.submit(&self.root, &key, &path, previous) {
                         Ok(job) => self.pending = Some(Pending { epoch: self.epoch, key, path, normal, job }),
-                        Err(e) => self.publish(state, renderer, key, normal, path, Err(e.to_string())),
+                        Err(e) => self.publish(state, renderer, key, normal, path, Err(e)),
                     }
                 }
             } else {

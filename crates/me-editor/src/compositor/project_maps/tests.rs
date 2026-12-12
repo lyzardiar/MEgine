@@ -3,7 +3,7 @@ use me_asset::{AssetMeta, ImporterKind};
 use me_ecs::LocalTransform;
 use me_gpu::{GpuDevice, wgpu};
 use me_scene::MeshTextureRefs;
-use std::{fs, time::{Duration, Instant}};
+use std::{fs, path::Path, time::{Duration, Instant}};
 
 /// Export the same authored material through the editor save path for cold-start
 /// comparisons in distinct Editor, Player and packaged Player processes.
@@ -79,6 +79,70 @@ fn native_binding(maps: &mut ProjectMaps, state: &mut EditorState, world: &mut W
         assert!(Instant::now() < deadline, "map decode did not settle");
         std::thread::yield_now();
     }
+}
+
+/// Reimporting an unrelated asset must not produce even one frame with both
+/// texture slots reset. Use a real GPU bank and an actual asynchronous refresh.
+#[test]
+#[ignore = "headless GPU map refresh continuity probe"]
+fn mesh_texture_reimport_keeps_previous_layers_until_new_data_is_ready() {
+    let scratch = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tmp/docs-artifacts/mesh-texture-sync");
+    fs::create_dir_all(&scratch).unwrap();
+    let dir = me_project::StagingDir::new(&scratch.canonicalize().unwrap()).unwrap();
+    let root = dir.path();
+    let assets = root.join("assets");
+    fs::create_dir(&assets).unwrap();
+    let path = assets.join("surface.png");
+    let write = |rgba| image::RgbaImage::from_pixel(32, 32, image::Rgba(rgba)).save(&path).unwrap();
+    write([176u8, 130, 231, 255]);
+    let meta = AssetMeta::for_path("assets/surface.png", ImporterKind::TextureColor);
+    meta.write(&path).unwrap();
+    let source = MeshTextureRef { guid: Some(meta.guid), path: "assets/surface.png".into() };
+    let refs = MeshTextureRefs { base: Some(source.clone()), normal: Some(source) };
+    let mut state = EditorState::for_project(root.to_owned(), assets.clone());
+    let mut app = crate::build_editor_app(true);
+    let owner = app.world.spawn((LocalTransform::IDENTITY, MeshRenderer::default(), refs.clone())).id();
+    let gpu = GpuDevice::new_headless(Default::default()).unwrap();
+    let mut renderer = SceneRenderer::new(gpu, wgpu::TextureFormat::Rgba8UnormSrgb);
+    let mut maps = ProjectMaps::default();
+    let layers = |world: &World| {
+        let m = world.get::<MeshRenderer>(owner).unwrap();
+        [m.albedo_tex, m.normal_tex]
+    };
+    native_binding(&mut maps, &mut state, &mut app.world, &mut renderer);
+    let first = layers(&app.world);
+    assert!(!first.contains(&0));
+    let decoded = maps.decoded;
+    for i in 0..3 {
+        fs::write(assets.join("unrelated.txt"), [i]).unwrap();
+        state.refresh_assets();
+        maps.sync(&mut app.world, &mut state, &mut renderer, false);
+        let waiting = layers(&app.world);
+        native_binding(&mut maps, &mut state, &mut app.world, &mut renderer);
+        let finished = layers(&app.world);
+        println!("unrelated refresh {i}: first={first:?} awaiting={waiting:?} finished={finished:?}");
+        assert_eq!(finished, first);
+        assert_eq!(waiting, first, "unrelated reindex produced a blank material frame");
+        assert_eq!(maps.decoded, decoded, "reindex must reuse the GPU layer");
+    }
+    write([38, 195, 226, 255]);
+    let digest = *blake3::hash(&fs::read(&path).unwrap()).as_bytes();
+    state.refresh_assets();
+    maps.sync(&mut app.world, &mut state, &mut renderer, false);
+    assert_eq!(layers(&app.world), first);
+    native_binding(&mut maps, &mut state, &mut app.world, &mut renderer);
+    let updated = layers(&app.world);
+    assert_eq!(maps.decoded, decoded + 2);
+    println!("source refresh: first={first:?} updated={updated:?}");
+    assert_ne!(updated, first);
+    for (role, layer) in updated.into_iter().enumerate() {
+        assert_eq!(Some(layer), renderer.project_texture_layer(role == 1, digest));
+    }
+    fs::remove_file(&path).unwrap();
+    state.refresh_assets();
+    maps.sync(&mut app.world, &mut state, &mut renderer, false);
+    assert_eq!(layers(&app.world), [0, 0], "a missing GUID cannot keep stale pixels");
+    assert_eq!(app.world.get::<MeshTextureRefs>(owner), Some(&refs));
 }
 
 #[test]
