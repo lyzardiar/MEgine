@@ -197,8 +197,8 @@ fn runtime_label(status: &me_render::sprite_normal_assets::SpriteNormalStatus) -
     }
 }
 
-pub(crate) fn referenced(state: &EditorState, path: &Path) -> bool {
-    let Some(meta) = asset_meta(path) else { return false };
+pub(crate) fn referenced(state: &EditorState, path: &Path, meta: Option<&AssetMeta>) -> bool {
+    let Some(meta) = meta else { return false };
     if meta.guid.is_zero() { return false; }
     let mut catalog = state.sprite_normal_status.borrow_mut();
     catalog.refresh(state, false);

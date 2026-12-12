@@ -7,7 +7,7 @@ use crate::inspector_panel::tile_inspector_actions::preview as tile_preview;
 use crate::state::{EditorState, ViewportTab};
 use crate::tile_anim_scene_preview::BrushAnimation;
 use me_app::App;
-use me_asset::{AssetMeta, CookCache, ImporterKind, SpriteAtlasCatalog, SpriteFilterMode};
+use me_asset::{AssetMeta, CookCache, ImporterKind, SpriteAtlasCatalog};
 use me_base::AssetGuid;
 use me_gpu::{GlyphAtlas, GpuDevice, OrderedPrimitive, OrderedQuad, QuadFilter};
 use me_render::particle_2d_assets::ParticleSpritePolicy;
@@ -114,12 +114,27 @@ impl SpriteMaskAuthoringSamples {
     }
 }
 
-struct SourcePreview {
+struct SourceRevision {
     path: PathBuf,
-    stamp: SpriteStamp,
-    texture: AtlasPageTexture,
-    pivot: [f32; 2],
-    filter: SpriteFilterMode,
+    pixels: Option<crate::sprite_importer::live::Stamp>,
+    srgb: bool,
+}
+
+struct SourcePreview {
+    source: SourceRevision,
+    reimport_revision: u64,
+    texture: Option<AtlasPageTexture>,
+    slot: Option<u16>,
+    error: Option<String>,
+}
+
+impl SourcePreview {
+    fn retry(&self, path: &Path, live: &crate::sprite_importer::live::Source, revision: u64, dirty: bool) -> bool {
+        let same_path = self.source.path == path;
+        if same_path && dirty && self.texture.is_some() { return false; }
+        !same_path || self.source.pixels != live.stamps[0] || self.source.srgb != live.srgb()
+            || self.error.is_some() && self.reimport_revision != revision
+    }
 }
 
 impl CanvasPreview {
@@ -227,7 +242,7 @@ impl CanvasPreview {
         self.game_spans.clear();
         self.sprite_assets_epoch += 1;
         self.textures.clear();
-        self.source_previews.clear();
+        // Inspector previews belong to the project and keep their renderer slots on scene switches.
         self.normal_preview.clear();
         self.tiles = TileAssets::default();
         self.sprite_masks = SpriteMaskAssets::default();
@@ -245,6 +260,7 @@ impl CanvasPreview {
         let stopped_after_change = !state.is_playing && std::mem::take(&mut self.play_scene_changed);
         if stopped_after_change || self.play_scene_revision != revision && (self.play_scene_revision.is_some_and(|old| old > 1) || revision.is_some_and(|new| new > 1)) {
             renderer.reset_sprite_assets();
+            self.source_previews.clear();
             self.assets = None;
             self.reset_scene_bindings(app, state, true);
         }
@@ -606,22 +622,35 @@ impl CanvasPreview {
     }
 
     fn prepare_sprite_preview(&mut self, state: &EditorState, renderer: &mut SceneRenderer, id: u32, path: &Path, view: me_ui::UiRect, is_editor: bool) {
-        let stamp = sprite_stamp(path);
-        let keep_preview = state.sprite_import.as_ref().is_some_and(|draft| draft.path() == path && draft.dirty())
-            && self.source_previews.get(&id).is_some_and(|preview| preview.path == path);
-        if !keep_preview && self.source_previews.get(&id).is_none_or(|preview| preview.path != path || preview.stamp != stamp) {
-            let settings = asset_meta(path).and_then(|meta| meta.sprite_settings()).unwrap_or_default();
-            let previous = self.source_previews.get(&id).map(|preview| preview.texture.texture);
-            if let Ok(texture) = cook_source(&state.project_root, &mut self.preview_cache, path, &settings)
-                .and_then(|cooked| renderer.upload_sprite_page(previous, &cooked))
-            {
-                self.source_previews.insert(id, SourcePreview { path: path.to_owned(), stamp, texture, pivot: settings.pivot, filter: settings.filter_mode });
-            }
-        }
-        let Some(preview) = self.source_previews.get(&id).filter(|preview| preview.path == path) else { return };
-        let image = preview.texture;
+        let live = crate::sprite_importer::live::read(state, path);
         let draft = state.sprite_import.as_ref().filter(|draft| draft.path() == path);
-        let (pivot, filter) = draft.map_or((preview.pivot, preview.filter), |draft| (draft.settings.pivot, draft.settings.filter_mode));
+        let dirty = draft.is_some_and(|draft| draft.dirty());
+        if self.source_previews.get(&id).is_none_or(|preview| preview.retry(path, &live, state.asset_index_revision, dirty)) {
+            let srgb = live.srgb();
+            let settings = me_asset::SpriteImportSettings { srgb, ..Default::default() };
+            let previous = self.source_previews.get(&id).and_then(|preview| preview.slot);
+            let attempt = if live.size.is_some() {
+                cook_source(&state.project_root, &mut self.preview_cache, path, &settings)
+                    .and_then(|cooked| renderer.upload_sprite_page(previous, &cooked))
+            } else {
+                Err("Image source is missing or unreadable".into())
+            };
+            let (texture, error) = match attempt {
+                Ok(texture) => (Some(texture), None),
+                Err(error) => (None, Some(error)),
+            };
+            self.source_previews.insert(id, SourcePreview {
+                source: SourceRevision { path: path.to_owned(), pixels: live.stamps[0], srgb },
+                reimport_revision: state.asset_index_revision,
+                slot: texture.map(|texture| texture.texture).or(previous), texture, error,
+            });
+        }
+        let Some(preview) = self.source_previews.get(&id) else { return };
+        if let Some(error) = &preview.error {
+            live.preview_error.get_or_init(|| error.clone());
+        }
+        let Some(image) = preview.texture else { return };
+        let (pivot, filter) = draft.map_or_else(|| live.sampling(), |draft| (draft.settings.pivot, draft.settings.filter_mode));
         if is_editor && draft.is_none_or(|draft| draft.source_size != image.size) { return; }
         let filter = if is_editor && draft.is_some_and(|draft| draft.preview.is_one_to_one()) { QuadFilter::Nearest } else { sprite_filter(filter) };
         let rect = crate::sprite_importer::preview_image_rect(state, path, image.size, [view.width, view.height], is_editor);
@@ -767,4 +796,48 @@ fn modified(path: &Path) -> Option<SystemTime> { std::fs::metadata(path).and_the
 
 fn sprite_stamp(path: &Path) -> SpriteStamp {
     (modified(path), modified(&AssetMeta::sidecar_path(path)))
+}
+
+#[cfg(test)]
+#[test]
+fn sprite_live_preview_upload_key_uses_pixels_and_srgb_and_caches_errors() {
+    let artifacts = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tmp/docs-artifacts/editor-audit");
+    std::fs::create_dir_all(&artifacts).unwrap();
+    let temp = me_project::StagingDir::new(&artifacts.canonicalize().unwrap()).unwrap();
+    let path = temp.path().join("Source.png");
+    image::RgbaImage::new(16, 16).save(&path).unwrap();
+    let other = path.with_file_name("Other.png");
+    let mut state = EditorState::default();
+    let original = crate::sprite_importer::live::read(&state, &path);
+    let mut preview = SourcePreview {
+        source: SourceRevision { path: path.clone(), pixels: original.stamps[0], srgb: original.srgb() },
+        reimport_revision: state.asset_index_revision,
+        texture: Some(AtlasPageTexture { texture: 1, size: [16, 16] }),
+        slot: Some(1),
+        error: None,
+    };
+    assert!(!preview.retry(&path, &original, state.asset_index_revision, false));
+    assert!(preview.retry(&other, &original, state.asset_index_revision, false));
+
+    let mut meta = AssetMeta::for_path("Source.png", ImporterKind::Sprite);
+    meta.sprite.pivot = [0.2, 0.9];
+    meta.sprite.pixels_per_unit = 17.0;
+    let sidecar = AssetMeta::sidecar_path(&path);
+    std::fs::write(&sidecar, ron::to_string(&meta).unwrap()).unwrap();
+    state.asset_index_revision += 1;
+    let settings = crate::sprite_importer::live::read(&state, &path);
+    assert!(!preview.retry(&path, &settings, state.asset_index_revision, false));
+    assert_eq!(settings.sampling().0, [0.2, 0.9]);
+
+    meta.sprite.srgb = false;
+    std::fs::write(&sidecar, ron::to_string(&meta).unwrap()).unwrap();
+    state.asset_index_revision += 1;
+    let linear = crate::sprite_importer::live::read(&state, &path);
+    assert!(!preview.retry(&path, &linear, state.asset_index_revision, true));
+    assert!(preview.retry(&path, &linear, state.asset_index_revision, false));
+
+    preview.texture = None;
+    preview.error = Some("upload failed".into());
+    assert!(!preview.retry(&path, &original, preview.reimport_revision, false));
+    assert!(preview.retry(&path, &original, state.asset_index_revision, false));
 }

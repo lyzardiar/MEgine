@@ -13,6 +13,7 @@ use me_ui::{FlexDir, UiNodeId, UiRect, UiStyle, UiTree, WidgetKind};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+pub(crate) mod live;
 mod validation;
 use validation::{ImportSnapshot, InputError, disk_stamps, same_settings, scalar};
 
@@ -136,13 +137,9 @@ impl SpriteImportDraft {
 }
 
 pub(crate) fn build(tree: &mut UiTree, state: &EditorState, path: &Path, w: f32, h: f32) -> UiNodeId {
-    let fallback;
-    let draft = if let Some(draft) = state.sprite_import.as_ref().filter(|draft| draft.path == path) {
-        draft
-    } else {
-        fallback = SpriteImportDraft::load(path);
-        &fallback
-    };
+    let live = live::read(state, path);
+    let draft = state.sprite_import.as_ref().filter(|draft| draft.path == path)
+        .unwrap_or_else(|| live.fallback(path));
     let root = tree.spawn("SpriteImporter", WidgetKind::Panel, UiStyle {
         direction: FlexDir::Column, width: Some(w), height: Some(h), clip_children: true, fill_color: pk::SIDE, ..Default::default()
     });
@@ -151,12 +148,13 @@ pub(crate) fn build(tree: &mut UiTree, state: &EditorState, path: &Path, w: f32,
     let title = if draft.dirty() { format!("{filename} *") } else { filename.into_owned() };
     crate::sprite_authoring_ui::title(tree, state, body, "SpriteImporterName", &title, path);
     let status = normal_map::for_importer(state, path, &draft.settings);
-    if normal_map::referenced(state, path) {
+    if normal_map::referenced(state, path, live.meta.as_deref()) {
         crate::inspector_lighting_2d::note(tree, body, "SpriteNormalReverseReference", "Referenced as 2D Normal Map · keep Sprite (2D and UI) + Linear (sRGB Off)", pk::IC_CANVAS);
     }
     let settings = &draft.settings;
-    let live_size = image::image_dimensions(path).ok();
-    if let Some((px, py)) = live_size {
+    // While editing slices, keep the overlay in the coordinate space of the draft.
+    let live_size = if draft.dirty() { Some(draft.source_size) } else { live.size };
+    if let Some([px, py]) = live_size.filter(|size| !size.contains(&0)) {
         let format = if settings.srgb { "sRGB" } else { "Linear" };
         let scale = settings.pixels_per_unit.max(1.0);
         let detail = format!("{px} × {py} px · {format}  /  {:.2} × {:.2} u", px as f32 / scale, py as f32 / scale);
@@ -180,6 +178,9 @@ pub(crate) fn build(tree: &mut UiTree, state: &EditorState, path: &Path, w: f32,
     action(tree, state, buttons, "SpriteImportRevertBtn", "Revert");
     guarded_action(tree, state, buttons, "SpriteImportApplyBtn", "Apply", draft.can_apply());
     tree.add_child(body, buttons);
+    if let Some(error) = live.preview_error.get() {
+        issue(tree, body, "SpriteImporterPreviewError", error, w - 20.0);
+    }
     for (i, error) in draft.diagnostics().enumerate() {
         issue(tree, body, &format!("SpriteImportError_{i}"), &error, w - 20.0);
     }
@@ -192,7 +193,7 @@ pub(crate) fn build(tree: &mut UiTree, state: &EditorState, path: &Path, w: f32,
         width: Some(preview_w), height: Some(180.0), fill_color: pk::INPUT, flex_shrink: 0.0, clip_children: true, ..Default::default()
     });
     if draft.importer == ImporterKind::Sprite {
-        if let Some((px, py)) = live_size { normal_map::preview_slices(tree, state, preview, draft, [px, py], [preview_w, 180.0]); }
+        if let Some(size) = live_size.filter(|size| !size.contains(&0) && *size == draft.source_size) { normal_map::preview_slices(tree, state, preview, draft, size, [preview_w, 180.0]); }
         normal_map::preview_marker(tree, state, preview, &status, [preview_w, 180.0]);
     }
     tree.add_child(body, preview);
@@ -206,14 +207,14 @@ fn import_field(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, draft:
 
 pub(crate) fn is_sprite(state: &EditorState, path: &Path) -> bool {
     state.sprite_import.as_ref().filter(|draft| draft.path == path).map_or_else(
-        || crate::canvas_preview::asset_meta(path).is_none_or(|meta| meta.importer == ImporterKind::Sprite),
+        || live::read(state, path).meta.as_deref().is_none_or(|meta| meta.importer == ImporterKind::Sprite),
         |draft| draft.importer == ImporterKind::Sprite,
     )
 }
 
 pub(crate) fn draft_settings(state: &EditorState, path: &Path) -> SpriteImportSettings {
     state.sprite_import.as_ref().filter(|draft| draft.path == path).map_or_else(
-        || crate::canvas_preview::asset_meta(path).map(|meta| meta.sprite).unwrap_or_default(), |draft| draft.settings.clone())
+        || live::read(state, path).meta.as_deref().map(|meta| meta.sprite.clone()).unwrap_or_default(), |draft| draft.settings.clone())
 }
 
 fn pivot(index: usize) -> [f32; 2] { [(index % 3) as f32 * 0.5, (index / 3) as f32 * 0.5] }
@@ -376,15 +377,21 @@ pub(crate) fn poll_disk(state: &mut EditorState) {
     let Some(draft) = state.sprite_import.as_mut() else { return };
     let stamps = disk_stamps(draft.path());
     if stamps == draft.disk_stamps { return; }
+    if !draft.dirty() {
+        revert(state);
+        return;
+    }
     draft.disk_stamps = stamps;
     if let Ok(snapshot) = &draft.original { draft.disk_error = snapshot.check(draft.path()).err(); }
 }
 
 pub(crate) fn inspect(state: &mut EditorState, path: &Path) {
     if !crate::canvas_ops::image_asset(path) { return; }
-    if state.selected_asset.as_deref() != Some(path) && state.sprite_import.as_ref().is_some_and(|draft| draft.path() == path && !draft.dirty()) {
-        revert(state);
-    } else { draft_mut(state, path); }
+    if state.sprite_import.as_ref().is_some_and(|draft| draft.path() == path) {
+        poll_disk(state);
+    } else {
+        draft_mut(state, path);
+    }
 }
 
 pub(crate) fn revert(state: &mut EditorState) {
