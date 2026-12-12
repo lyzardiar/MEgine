@@ -130,8 +130,12 @@ fn settings<'a>(state: &'a EditorState, app: &'a App) -> Option<&'a ParticleSyst
     state.particle_inspector.repair.as_ref().or_else(|| authored(state, app))
 }
 
+fn owner_writable(state: &EditorState) -> bool {
+    state.inspected_entity().is_some_and(|entity| particle_2d_ops::writable(state, entity))
+}
+
 fn editable(state: &EditorState, app: &App) -> bool {
-    !state.is_playing && (state.particle_inspector.repair.is_some() || authored(state, app).is_some_and(|value| value.validate().is_ok()))
+    owner_writable(state) && (state.particle_inspector.repair.is_some() || authored(state, app).is_some_and(|value| value.validate().is_ok()))
 }
 
 fn commit(state: &mut EditorState, app: &mut App, value: ParticleSystem2D, label: &str) -> Result<(), Issue> {
@@ -145,6 +149,7 @@ fn commit(state: &mut EditorState, app: &mut App, value: ParticleSystem2D, label
 }
 
 fn apply_fields(state: &mut EditorState, app: &mut App, value: ParticleSystem2D, label: &str) -> Result<(), Issue> {
+    if !owner_writable(state) { return Err(Issue::new("Particle settings", "author fields are locked")); }
     if let Some(repair) = &mut state.particle_inspector.repair {
         state.particle_inspector.issue = value.validate().err().map(Issue::from);
         *repair = value;
@@ -310,8 +315,8 @@ fn choices(id: &str) -> Option<&'static [&'static str]> {
 pub(crate) fn picker_entries(state: &EditorState, app: &App, id: &str) -> Option<Vec<MenuEntry>> {
     if let Some(entries) = sub_emitters::picker_entries(state, app, id) { return Some(entries); }
     if id == MENU {
-        return Some(vec![item_ex("Particle2DReset", None, "Reset", "", !state.is_playing, false),
-            item_ex("Particle2DRemove", None, "Remove Component", "", !state.is_playing, false)]);
+        return Some(vec![item_ex("Particle2DReset", None, "Reset", "", owner_writable(state), false),
+            item_ex("Particle2DRemove", None, "Remove Component", "", owner_writable(state), false)]);
     }
     if id == SPRITE { return Some(crate::inspector_2d_actions::sprite_picker_entries(state, SPRITE)); }
     if id.starts_with(flipbook_actions::PREFIX) { return flipbook_actions::picker_entries(state, id); }
@@ -415,6 +420,7 @@ pub(crate) fn handle(name: &str, state: &mut EditorState, app: &mut App) -> bool
     }
     if name.starts_with(flipbook_actions::PREFIX) { flipbook_actions::command(state, app, name); return true; }
     if state.is_playing { return true; }
+    if !owner_writable(state) && !matches!(command, "GpuPreview" | "RepairCancel") { return true; }
     match command {
         "GpuPreview" => {
             let selected = state.particle_inspector.gpu_preview.emitter == Some(entity);

@@ -87,6 +87,7 @@ pub(crate) fn open(state: &mut EditorState, app: &App, entity: Entity) -> bool {
 
 pub(crate) fn select(state: &mut EditorState, app: &mut App, action: &str) {
     let Some(entity) = state.inspected_entity() else { return; };
+    if !crate::particle_2d_ops::writable(state, entity) { return; }
     let links = &state.particle_inspector.prefab;
     if !links.menu.as_ref().is_some_and(|(owner, _)| *owner == entity) { return; }
     let Some(link) = links.sources.get(&entity).cloned() else { return; };

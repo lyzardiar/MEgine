@@ -152,6 +152,7 @@ pub(super) fn cancel(state: &mut EditorState) {
 
 pub(crate) fn finish(state: &mut EditorState, app: &mut App, enter: bool) -> bool {
     let Some(field) = current(state).map(str::to_owned) else { return false; };
+    if !super::owner_writable(state) { cancel(state); return true; }
     if let Some(index) = limit_field(&field) {
         let value = state.numeric_draft.trim().parse::<f32>().ok().filter(|value| (0.0..=[1000.0, 1.0][index]).contains(value));
         if let Some(number) = value {

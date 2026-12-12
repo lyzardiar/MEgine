@@ -20,13 +20,14 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
     } else { live };
     let invalid = authored.validate().err().map(Issue::from);
     let repairing = state.particle_inspector.repair.is_some();
-    let editable = !state.is_playing && (invalid.is_none() || repairing);
+    let writable = crate::particle_2d_ops::writable(state, entity);
+    let editable = writable && (invalid.is_none() || repairing);
     let open = state.particle_inspector.folds[0];
     let value = if state.is_playing { authored } else { settings(state, app).unwrap_or(authored) };
     component_header_checkable(tree, state, parent, "Particle2DFoldComponent", "Particle2DEnabled", value.enabled,
         Some((ic::SPARKLES, pk::IC_CANVAS)), "Particle System 2D", open, MENU);
     if !editable { lock(tree, "Particle2DEnabled"); }
-    if state.is_playing { lock(tree, MENU); }
+    if !writable { lock(tree, MENU); }
     if let Some(issue) = &invalid {
         note(tree, parent, "Particle2DInvalid", &format!("Invalid particle settings · {}", issue.description()), width - 16.0, pk::ERR, true);
     }
@@ -34,6 +35,8 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
     if state.particle_inspector.prefab.linked(entity) { button(tree, state, parent, crate::particle_prefab::PICKER, "Overrides", editable); }
     if state.is_playing {
         note(tree, parent, "Particle2DLocked", "Author fields locked during Play", width - 16.0, pk::MUTED, false);
+    } else if !writable {
+        note(tree, parent, "Particle2DLocked", "GameObject is locked", width - 16.0, pk::MUTED, false);
     } else if invalid.is_some() {
         let row = kit::row(tree, "Particle2DRepair::actions", 24.0, 6.0, [8.0, 8.0]);
         if repairing {

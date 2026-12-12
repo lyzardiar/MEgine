@@ -899,3 +899,33 @@ fn prewarm_inspector_uses_author_snapshot_during_play_and_reset_defaults_off() {
     handle("Particle2DReset", &mut editor.state, &mut editor.app);
     assert!(!editor.settings().prewarm);
 }
+
+#[test]
+fn particle_locked_owner_blocks_stale_commands_and_preserves_repair() {
+    let mut editor = Editor::new();
+    let original = ParticleSystem2D { duration: 0.0, ..Default::default() };
+    let emitter = editor.attach_fixture(original.clone());
+    editor.click("Particle2DRepair");
+    editor.input("duration", "2");
+    let repair = editor.state.particle_inspector.repair.clone().unwrap();
+    assert_eq!(repair.duration, 2.0);
+    editor.type_field("duration", "3");
+    editor.state.scene_dirty = false;
+    let history = editor.history();
+    editor.state.locked_entities.insert(emitter.to_bits());
+    editor.key(KeyCode::Enter);
+    for id in ["CanvasPick_Particle2DShape_2", "Particle2DEnabled", "Particle2DReset", "Particle2DRemove", "Particle2DRepairApply"] {
+        assert!(handle(id, &mut editor.state, &mut editor.app));
+    }
+    assert_eq!(editor.state.particle_inspector.repair.as_ref(), Some(&repair));
+    assert_eq!(editor.settings(), &original);
+    assert!(!particle_2d_ops::edit(&mut editor.state, &mut editor.app, emitter, "Remove Particle System 2D", ParticleEdit::Remove));
+    assert_eq!(editor.history(), history);
+    assert!(!editor.state.scene_dirty);
+    editor.state.locked_entities.remove(&emitter.to_bits());
+    editor.click("Particle2DRepairApply");
+    assert_eq!(editor.settings(), &repair);
+    assert_eq!(editor.history(), (history.0 + 1, 0));
+    editor.state.undo(&mut editor.app).unwrap();
+    assert_eq!(editor.settings(), &original);
+}

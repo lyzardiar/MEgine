@@ -219,6 +219,15 @@ fn particle_2d_trails_scene_and_prefab_round_trip() {
     editor.state.particle_inspector.prefab.register(&path, &prefab, &[(prefab.entities[0].stable_id, emitter)].into());
     let picker = crate::particle_prefab::PICKER;
     editor.click(picker);
+    let prefab_before = std::fs::read(&path).unwrap();
+    editor.state.locked_entities.insert(emitter.to_bits());
+    for action in ["ApplyTrails", "RevertTrails"] {
+        crate::particle_prefab::select(&mut editor.state, &mut editor.app, action);
+    }
+    assert_eq!(std::fs::read(&path).unwrap(), prefab_before);
+    assert_eq!(editor.settings(), &initial);
+    assert_eq!(editor.history(), (0, 0));
+    editor.state.locked_entities.remove(&emitter.to_bits());
     editor.click(&format!("CanvasPick_{picker}_ApplyTrails"));
     let applied: PrefabAsset = ron::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
     assert_eq!(applied.entities[0].particle_system_2d.as_ref().unwrap().trails, initial.trails);

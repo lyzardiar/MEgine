@@ -24,9 +24,14 @@ pub(crate) fn component_menu(state: &EditorState, app: &App, entity: Option<Enti
     ])
 }
 
+pub(crate) fn writable(state: &EditorState, entity: Entity) -> bool {
+    !state.is_playing && !state.locked_entities.contains(&entity.to_bits())
+}
+
 fn attachment_error(state: &EditorState, app: &App, entity: Option<Entity>) -> Option<&'static str> {
     if state.is_playing { return Some("Locked during Play"); }
     let Some(entity) = entity.filter(|&entity| app.world.get_entity(entity).is_ok()) else { return Some("Select a GameObject"); };
+    if !writable(state, entity) { return Some("GameObject is locked"); }
     app.world.get::<ParticleSystem2D>(entity).map(|_| "Already added")
 }
 
@@ -66,7 +71,7 @@ fn create(state: &mut EditorState, app: &mut App) {
 }
 
 pub(crate) fn edit(state: &mut EditorState, app: &mut App, entity: Entity, label: &str, edit: ParticleEdit) -> bool {
-    if state.is_playing { return false; }
+    if !writable(state, entity) { return false; }
     if let ParticleEdit::Replace(value) = &edit && app.world.get::<ParticleSystem2D>(entity) == Some(value.as_ref()) { return true; }
     let op = SceneOp::EditParticle2D { entity_bits: entity.to_bits(), edit };
     state.commit_tx(app, TransactionBatch { label: label.into(), ops: vec![op] }).is_some()
