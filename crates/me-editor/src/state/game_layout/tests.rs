@@ -2,8 +2,14 @@ use super::*;
 use crate::{controls::EditorInputController, controls_ctx::{find_named_rect, hover_name}, game_input::GameViewportMetrics, state::OpenMenu};
 use me_audio::{AudioBus, AudioEngine};
 use me_ui::{DockTab, UiRect, UiStyle, UiTree, WidgetKind};
-use tempfile::tempdir;
+use me_project::StagingDir;
 use winit::event::{ElementState, MouseButton};
+
+fn tempdir() -> me_project::Result<StagingDir> {
+    let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tmp/docs-artifacts/editor-wave2/game-layout");
+    std::fs::create_dir_all(&base).unwrap();
+    StagingDir::new(&base.canonicalize().unwrap())
+}
 
 fn editor(root: &Path) -> EditorState {
     let assets = root.join("assets");
