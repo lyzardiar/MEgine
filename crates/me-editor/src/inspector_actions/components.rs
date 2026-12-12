@@ -138,12 +138,13 @@ fn camera_ops(state: &EditorState, app: &mut App, entity: Entity, action: &str) 
         return Ok(ops);
     }
     // Keep the routing components on the destination. A settings paste cannot detach a stack.
-    let constrained = base || !links.is_empty() || app.world.get::<CameraFollow2D>(entity).is_some();
+    let constrained = base || !links.is_empty() || app.world.get::<CameraFollow2D>(entity).is_some()
+        || app.world.get::<me_render::VirtualCameraRig2D>(entity).is_some();
     let next = if action == "CompCtx_Paste" {
         let Some(Clipboard::Camera(camera)) = state.copied_component.clone() else { return Err("Copy a Camera first"); };
         if constrained && camera.projection != CameraProjection::Orthographic
             || !links.is_empty() && (!camera.active || camera.pixel_perfect_2d.is_some()) {
-            return Err("Copied settings conflict with this camera stack or Camera Follow 2D");
+            return Err("Copied settings conflict with this 2D camera's projection or overlay role");
         }
         camera
     } else {

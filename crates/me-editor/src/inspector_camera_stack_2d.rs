@@ -2,6 +2,8 @@
 
 mod panel;
 mod popup;
+#[cfg(test)]
+mod tests;
 
 pub(crate) use panel::{build, decorate, reveal};
 pub(crate) use panel::shift_scroll as shift_inspector_scroll;
@@ -17,6 +19,7 @@ use std::{cell::{Cell, RefCell}, collections::HashSet, time::Instant};
 use winit::{event::{ElementState, MouseButton}, keyboard::KeyCode};
 
 pub(crate) const ADD: &str = "CameraStack2D_Add";
+const REMOVE_STACK: &str = "CameraStack2D_RemoveStack_";
 const ENABLED: &str = "CameraStack2D_Enabled";
 const ADD_OVERLAY: &str = "CameraStack2D_AddOverlay";
 const MASK_BASE: &str = "CameraStack2D_Mask_Base";
@@ -53,7 +56,8 @@ struct Drag {
 }
 
 fn edit_allowed(state: &EditorState, base: Entity) -> bool {
-    !state.is_playing && state.inspected_entity() == Some(base) && !state.locked_entities.contains(&base.to_bits())
+    !state.is_playing && !state.is_paused && state.script_debug.paused.is_none()
+        && state.inspected_entity() == Some(base) && !state.locked_entities.contains(&base.to_bits())
 }
 
 fn add_allowed(state: &EditorState, app: &App, base: Entity) -> bool {
@@ -171,6 +175,16 @@ fn command(id: &str, state: &mut EditorState, app: &mut App) {
     let Some(base) = state.inspected_entity() else { return; };
     if id == ADD {
         if add_allowed(state, app, base) && app.world.get::<CameraStack2D>(base).is_none() && write(state, app, base, CameraStack2D::default()) { focus(state, ENABLED, true); }
+        return;
+    }
+    if let Some(owner) = id.strip_prefix(REMOVE_STACK) {
+        if owner.parse::<u64>() == Ok(base.to_bits()) && edit_allowed(state, base)
+            && app.world.get::<CameraStack2D>(base).is_some()
+            && state.commit_tx(app, TransactionBatch::set_camera_stack_2d(base, None)).is_some()
+        {
+            cancel(state);
+            if add_allowed(state, app, base) { focus(state, ADD, true); }
+        }
         return;
     }
     let Some(mut stack) = app.world.get::<CameraStack2D>(base).cloned() else { return; };

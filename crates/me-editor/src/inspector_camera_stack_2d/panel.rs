@@ -55,11 +55,12 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
     tree.add_child(parent, section);
 
     let editable = edit_allowed(state, base);
+    let read_only_session = state.is_playing || state.is_paused || state.script_debug.paused.is_some();
     let Some(stack) = stack else {
         let can_add = add_allowed(state, app, base);
         let add = button(tree, state, ADD, "Add Camera Stack 2D", Some(ic::PLUS), width, can_add);
         tree.add_child(section, add);
-        if state.is_playing { readonly(tree, section, state, width); }
+        if read_only_session { readonly(tree, section, state, width); }
         else if !can_add {
             status(tree, section, "CameraStack2D_AddStatus", if editable { "Requires an orthographic camera" } else { "Selection locked" }, ic::CIRCLE_HELP, pk::MUTED, width);
         }
@@ -68,7 +69,7 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
     let label = if stack.enabled { "Camera Stack 2D · Enabled" } else { "Camera Stack 2D · Disabled" };
     let enabled = button(tree, state, ENABLED, label, Some(if stack.enabled { ic::CHECK } else { ic::VIDEO }), width, editable);
     tree.add_child(section, enabled);
-    if state.is_playing { readonly(tree, section, state, width); }
+    if read_only_session { readonly(tree, section, state, width); }
 
     let game = plan(app);
     let base_issue = game.and_then(|plan| plan.diagnostics().iter().find(|diag| diag.base.entity == base && diag.slot.is_none())).map(|diag| diag.issue)
@@ -116,10 +117,13 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
     }
     let add = button(tree, state, ADD_OVERLAY, "Add Overlay", Some(ic::PLUS), width, editable);
     tree.add_child(section, add);
+    let remove = button(tree, state, &format!("{REMOVE_STACK}{}", base.to_bits()), "Remove Camera Stack 2D", Some(ic::TRASH_2), width, editable);
+    tree.add_child(section, remove);
 }
 
 fn readonly(tree: &mut UiTree, section: UiNodeId, state: &EditorState, width: f32) {
-    status(tree, section, "CameraStack2D_ReadOnly", if state.is_paused { "Read only · Paused" } else { "Read only · Play" }, ic::LOCK, pk::MUTED, width);
+    let paused = state.is_paused || state.script_debug.paused.is_some();
+    status(tree, section, "CameraStack2D_ReadOnly", if paused { "Read only · Paused" } else { "Read only · Play" }, ic::LOCK, pk::MUTED, width);
 }
 
 fn overlay(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, row: &CameraStackOverlay2D, index: usize, len: usize,

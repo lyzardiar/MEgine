@@ -18,6 +18,62 @@ fn command(state: &mut EditorState, app: &mut App, kind: CompKind, id: &str) {
 fn history(app: &App) -> usize { app.world.resource::<TransactionLog>().undo_len() }
 
 #[test]
+fn camera_reset_with_2d_dependencies_and_pixel_perfect_is_one_reversible_edit() {
+    let mut app = crate::build_editor_shell_app(true);
+    let mut state = EditorState::default();
+    let original = Camera3D {
+        projection: CameraProjection::Orthographic, far: 875.0, active: false,
+        pixel_perfect_2d: Some(me_render::PixelPerfectCamera2D { reference_resolution: [960, 540], assets_pixels_per_unit: 48 }),
+        ..Default::default()
+    };
+    let reset = Camera3D { active: false, projection: CameraProjection::Orthographic, ..Default::default() };
+    let rig = app.world.spawn((LocalTransform::IDENTITY, original, me_render::VirtualCameraRig2D::default())).id();
+    let base = app.world.spawn((LocalTransform::IDENTITY, original, CameraStack2D::default())).id();
+    let follow = app.world.spawn((LocalTransform::IDENTITY, original, CameraFollow2D::default())).id();
+    for owner in [rig, base, follow] {
+        state.select_entity(Some(owner), &app);
+        let count = history(&app);
+        state.locked_entities.insert(owner.to_bits());
+        state.scene_dirty = false;
+        command(&mut state, &mut app, CompKind::Camera, "CompCtx_Reset");
+        assert!(!state.scene_dirty && history(&app) == count);
+        assert_eq!(app.world.get::<Camera3D>(owner), Some(&original));
+        state.locked_entities.remove(&owner.to_bits());
+        command(&mut state, &mut app, CompKind::Camera, "CompCtx_Reset");
+        assert!(state.scene_dirty && history(&app) == count + 1);
+        assert_eq!(app.world.get::<Camera3D>(owner), Some(&reset));
+        state.scene_dirty = false;
+        command(&mut state, &mut app, CompKind::Camera, "CompCtx_Reset");
+        assert!(!state.scene_dirty && history(&app) == count + 1);
+        state.undo(&mut app).unwrap();
+        assert_eq!(app.world.get::<Camera3D>(owner), Some(&original));
+        state.redo(&mut app).unwrap();
+        assert_eq!(app.world.get::<Camera3D>(owner), Some(&reset));
+    }
+    assert!(app.world.get::<me_render::VirtualCameraRig2D>(rig).is_some());
+    assert_eq!(app.world.get::<CameraStack2D>(base), Some(&CameraStack2D::default()));
+    assert!(app.world.get::<CameraFollow2D>(follow).is_some());
+
+    let overlay_camera = Camera3D { active: true, pixel_perfect_2d: None, ..original };
+    let overlay = app.world.spawn((LocalTransform::IDENTITY, SceneRecordId(795), overlay_camera)).id();
+    let row = CameraStackOverlay2D { camera: RuntimeEntityBinding::Entity { entity: overlay, stable_id: 795 }, layer_mask: 9 };
+    app.world.get_mut::<CameraStack2D>(base).unwrap().overlays.push(row);
+    state.select_entity(Some(overlay), &app);
+    command(&mut state, &mut app, CompKind::Camera, "CompCtx_Reset");
+    assert_eq!(app.world.get::<Camera3D>(overlay), Some(&Camera3D { active: true, ..reset }));
+    assert_eq!(app.world.get::<CameraStack2D>(base).unwrap().overlays, [row]);
+    state.undo(&mut app).unwrap();
+    assert_eq!(app.world.get::<Camera3D>(overlay), Some(&overlay_camera));
+
+    let standalone = app.world.spawn((LocalTransform::IDENTITY, original)).id();
+    state.select_entity(Some(standalone), &app);
+    command(&mut state, &mut app, CompKind::Camera, "CompCtx_Reset");
+    assert_eq!(app.world.get::<Camera3D>(standalone), Some(&Camera3D { active: original.active, ..Default::default() }));
+    state.undo(&mut app).unwrap();
+    assert_eq!(app.world.get::<Camera3D>(standalone), Some(&original));
+}
+
+#[test]
 fn camera_remove_clears_only_bound_rows_and_roundtrips_in_one_step() {
     let mut app = crate::build_editor_app(true);
     let mut state = EditorState::default();
