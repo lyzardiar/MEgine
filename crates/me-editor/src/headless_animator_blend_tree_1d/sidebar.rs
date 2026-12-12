@@ -386,7 +386,7 @@ impl Capture {
     }
 
     fn with_height(gpu: Arc<GpuDevice>, output: PathBuf, sidebar_width: u32, height: u32) -> Self {
-        let size = [(sidebar_width as f32 / 0.48).ceil() as u32, height];
+        let size = [sidebar_width + 181, height];
         Self::with_size(gpu, output, sidebar_width, size)
     }
 
@@ -397,8 +397,7 @@ impl Capture {
     }
 
     fn layout(&self, state: &EditorState, app: &mut App) -> UiTree {
-        let width = if self.size[0] as f32 * 0.48 > self.sidebar_width as f32 + 0.48 { self.size[0] as f32 } else { self.sidebar_width as f32 / 0.48 };
-        workspace::layout_published_workspace(app, state, width, self.size[1] as f32)
+        workspace::layout_published_workspace(app, state, self.size[0] as f32, self.size[1] as f32)
     }
 
     fn frame(&mut self, name: &str, state: &EditorState, app: &mut App) -> Result<Value, String> {

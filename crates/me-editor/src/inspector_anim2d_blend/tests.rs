@@ -82,7 +82,8 @@ impl Fixture {
 
     fn layout_at(&self, sidebar_width: f32) -> UiTree {
         let mut tree = UiTree::new();
-        let width = sidebar_width / 0.48;
+        // The animator reserves 180 px for the graph and one for the separator.
+        let width = sidebar_width + 181.0;
         let root = crate::animator_panel::build_animator_body(&mut tree, &self.app, &self.state, width, 290.0);
         tree.set_root(root);
         tree.compute_layout(width, 290.0);
