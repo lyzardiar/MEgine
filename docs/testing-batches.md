@@ -4,6 +4,8 @@
 
 ## 2026-12-13　原生编辑器交互审查
 
+- `E246`、`E247`、`E248` 对应 `50bbcae66c..6e7d459da6`（含首尾）。Windows Debug 13 项定向、2 项虚拟相机专项及 2 份 Python 脚本语法检查通过。三程序构建成功（153 秒），快速启动与 Debug 哈希一致。两条虚拟相机原生回放通过，均退出 0。聚光灯与蒙皮回放列入联合复测。另见 `ship-build.log`、`ship-identities.tsv` 和 `runs/supp-retry/summary.tsv`。证据在本地 `tmp/docs-artifacts/editor-wave2/batch78-*`。
+
 - `E243`、`E244`、`E245` 对应 `8a78964dce..8db503f6dd`（含首尾）。Windows Debug 粒子、音频、物理与场景定向测试 31 项通过，退出 0。三组原生回放随下一次构建复测。证据在本地 `tmp/docs-artifacts/editor-wave2/batch77-*`。
 
 - `E240`、`E241`、`E242` 对应 `dcf0c8baff..4266ee2cad`（含首尾）。Windows Debug 两组定向测试分别通过 24 和 26 项。额外启用 4 项默认跳过的 Prefab 界面测试，全通过，退出 0。完整原生回放待测。证据在本地 `tmp/docs-artifacts/editor-wave2/batch76-*`。
