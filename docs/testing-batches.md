@@ -4,6 +4,8 @@
 
 ## 2026-12-13　原生编辑器交互审查
 
+- `E252`、`E253`、`E254` 对应 `7d8c58146f..4944f820db`（含首尾）。Windows Debug 61 项编辑器和 4 项场景测试通过，退出 0。8 MiB 元数据下 32 轮操作身份取得及复核共 11.35 ms。完整拖放待测。证据在本地 `tmp/docs-artifacts/editor-wave2/batch80-*`。
+
 - `E249`、`E250`、`E251` 对应 `52e4a34fce..5cfd64f1a7`（含首尾）。Windows Debug 定向通过 24 项。另启用大图压力用例通过，均退出 0。阻塞后台读取后 242 次选择合并为 2 个请求，解码及发布各 1 张，保留 RGBA 32 MiB。证据在本地 `tmp/docs-artifacts/editor-wave2/batch79-*`。
 
 - `E246`、`E247`、`E248` 对应 `50bbcae66c..6e7d459da6`（含首尾）。Windows Debug 13 项定向、2 项虚拟相机专项及 2 份 Python 脚本语法检查通过。三程序构建成功（153 秒），快速启动与 Debug 哈希一致。两条虚拟相机原生回放通过，均退出 0。聚光灯与蒙皮回放列入联合复测。另见 `ship-build.log`、`ship-identities.tsv` 和 `runs/supp-retry/summary.tsv`。证据在本地 `tmp/docs-artifacts/editor-wave2/batch78-*`。
