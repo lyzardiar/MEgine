@@ -80,6 +80,12 @@ pub(crate) fn invalidate_preview(state: &mut EditorState, app: &mut App) {
 }
 
 pub(crate) fn guard(state: &mut EditorState, next: Deferred) -> bool {
+    if state.audio.scene_replacement_confirmed
+        && (matches!(&next, Deferred::Scene(_))
+            || matches!(&next, Deferred::Command(name) if matches!(name.as_str(), "ResetDefaultSceneBtn" | "New2DSceneBtn")))
+    {
+        return false;
+    }
     if state.audio.draft.as_ref().is_some_and(AudioImportDraft::dirty) {
         state.audio.deferred = Some(next);
         state.insp_scroll = 0.0;
@@ -236,6 +242,11 @@ pub(crate) fn command(id: &str, state: &mut EditorState, app: &mut App, mut rend
                     state.audio.deferred = None;
                     reimport(state, app, &path, true);
                 }
+                return true;
+            }
+            if !save && let Some(Deferred::Scene(path)) = state.audio.deferred.clone() {
+                state.audio.deferred = None;
+                crate::scene_leave::open_discarding_audio(path, state, app, renderer);
                 return true;
             }
             if !resolve_dirty(state, app, save) { return true; }

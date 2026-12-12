@@ -17,6 +17,7 @@ pub(crate) struct AudioEditorState {
     pub(crate) inspection: super::inspection::Loader,
     pub indexed_paths: Option<std::collections::HashSet<PathBuf>>,
     pub deferred: Option<importer::Deferred>,
+    pub(crate) scene_replacement_confirmed: bool,
     pub preview_owner: Option<Owner>,
     pub preview_cursor: u64,
     pub preview_spatial: bool,

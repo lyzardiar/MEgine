@@ -235,7 +235,6 @@ impl EditorState {
             self.mixer.solo.clear();
             if let Err(error) = self.mixer.sync(app) { self.log("WARN", error); }
         }
-        self.audio.draft = None;
     }
 
     pub(crate) fn warn_scene_replacement(&mut self, app: &mut App) {
@@ -251,6 +250,8 @@ impl EditorState {
     }
 
     pub(crate) fn reset_scene_editor_state(&mut self, app: &mut App) {
+        self.audio.draft = None;
+        self.audio.deferred = None;
         // Only a completed replacement severs external clipboard bindings. Save As,
         // a cancelled dirty-scene prompt and Play/Stop keep the same document.
         if let Some(subtree) = &mut self.copied_entity { subtree.detach_source_scene(); }

@@ -74,6 +74,14 @@ pub fn click_asset(
     renderer: Option<&mut SceneRenderer>,
 ) {
     state.project_keyboard_cursor = None;
+    // A scene double-click resolves both drafts in the same leave flow.
+    if dbl && !is_dir && state.audio.draft.as_ref().is_some_and(|draft| draft.dirty())
+        && (crate::scene_document::is_scene_document(&path)
+            || path.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("mscene")))
+    {
+        state.open_asset(&path, app, renderer);
+        return;
+    }
     let changed = state.selected_asset.as_ref() != Some(&path) || is_dir;
     let leaving_source = matches!(state.audio.preview_owner, Some(audio::Owner::Source(_)));
     if changed && audio::importer::guard(state, audio::importer::Deferred::Asset { path: path.clone(), directory: is_dir, double: dbl }) { return; }

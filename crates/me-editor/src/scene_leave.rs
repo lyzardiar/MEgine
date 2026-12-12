@@ -67,6 +67,10 @@ pub(crate) fn request(action: Action, state: &mut EditorState, app: &mut App, re
     request_with_choices(action, LeaveChoices::default(), state, app, renderer);
 }
 
+pub(crate) fn open_discarding_audio(path: PathBuf, state: &mut EditorState, app: &mut App, renderer: Option<&mut SceneRenderer>) {
+    request_with_choices(Action::Open(path), LeaveChoices { audio_discard: true, ..Default::default() }, state, app, renderer);
+}
+
 fn request_with_choices(action: Action, choices: LeaveChoices, state: &mut EditorState, app: &mut App, renderer: Option<&mut SceneRenderer>) {
     // Repeated OS close requests must never replace the decision currently on screen.
     if blocking(state) || matches!(state.active_modal, ActiveModal::SceneOpen | ActiveModal::SceneSaveAs) { return; }
@@ -109,12 +113,14 @@ fn request_with_choices(action: Action, choices: LeaveChoices, state: &mut Edito
         state.pending_scene_leave = Some(Pending { action, previous, prompt, focus, error: None, choices });
         state.active_modal = ActiveModal::SceneLeave;
     } else {
-        proceed(action, state, app, renderer);
+        proceed(action, choices.audio_discard, state, app, renderer);
     }
 }
 
-fn proceed(action: Action, state: &mut EditorState, app: &mut App, renderer: Option<&mut SceneRenderer>) {
-    // Do not clear dirty on Discard. A bad destination must leave the original draft recoverable.
+fn proceed(action: Action, audio_discard: bool, state: &mut EditorState, app: &mut App, renderer: Option<&mut SceneRenderer>) {
+    // The low-level loaders ordinarily guard dirty audio edits as well. An
+    // explicit Discard authorizes this attempt without clearing the draft.
+    state.audio.scene_replacement_confirmed = audio_discard && !matches!(action, Action::Project(_) | Action::Exit);
     match action {
         Action::New => state.reset_default_scene(app),
         Action::New2d => state.new_2d_scene(app),
@@ -125,6 +131,7 @@ fn proceed(action: Action, state: &mut EditorState, app: &mut App, renderer: Opt
         Action::Project(root) => crate::external_project_ui::schedule_native(state, root),
         Action::Exit => state.window_action = Some(WindowAction::CloseConfirmed),
     }
+    state.audio.scene_replacement_confirmed = false;
 }
 
 const CHOICES: [&str; 3] = ["SceneLeaveSave", "SceneLeaveDiscard", "SceneLeaveCancel"];
@@ -160,9 +167,9 @@ pub(crate) fn command(id: &str, state: &mut EditorState, app: &mut App, renderer
         _ => { state.pending_scene_leave = Some(pending); return; }
     };
     if pending.prompt == Prompt::Audio {
-        if !save && matches!(pending.action, Action::Project(_) | Action::Exit) {
+        if !save {
             pending.choices.audio_discard = true;
-        } else if !audio::importer::resolve_dirty(state, app, save) {
+        } else if !audio::importer::resolve_dirty(state, app, true) {
             pending.error = Some("Audio import failed. Review the import settings and try again.".into());
             state.pending_scene_leave = Some(pending);
             return;
@@ -199,7 +206,7 @@ pub(crate) fn command(id: &str, state: &mut EditorState, app: &mut App, renderer
         }
     }
     state.active_modal = pending.previous;
-    proceed(pending.action, state, app, renderer);
+    proceed(pending.action, pending.choices.audio_discard, state, app, renderer);
 }
 
 pub(crate) fn key(input: EditorKeyInput<'_>, mods: ModifiersState, state: &mut EditorState, app: &mut App, renderer: Option<&mut SceneRenderer>) {

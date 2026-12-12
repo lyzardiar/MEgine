@@ -420,3 +420,66 @@ fn play_pause_flow_startup_error_notifies_audio_after_enter_and_balances_step() 
     assert_lifecycle(&app, &["enter", "pause", "before-step", "after-step", "resume", "pause", "resume", "pause", "stop"]);
     assert!(!state.is_playing && !state.is_paused && state.play_audio_paused.is_none());
 }
+
+#[test]
+fn scene_leave_keeps_audio_draft_on_cancel_save_failure_and_bad_target() {
+    use crate::state::ActiveModal;
+    use std::fs;
+
+    let temp = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tmp/docs-artifacts/editor-wave2/audio-leave");
+    fs::create_dir_all(&temp).unwrap();
+    let project = me_project::StagingDir::new(&temp).unwrap();
+    let root = project.path().canonicalize().unwrap();
+    let assets = root.join("assets");
+    fs::create_dir(&assets).unwrap();
+    let broken = assets.join("Other.mscene.ron");
+    fs::write(&broken, b"corrupt scene").unwrap();
+    let audio = assets.join("Clip.wav");
+
+    let mut app = crate::build_editor_app(true);
+    app.world.insert_non_send(Fixture::default());
+    app.world.insert_non_send(Host(&ADAPTER));
+    let mut state = EditorState::for_project(root.clone(), assets.clone());
+    state.new_2d_scene(&mut app);
+    state.spawn_gameobject("empty", None, &mut app);
+    let selected = state.selected;
+    let undo = app.world.resource::<me_scene::TransactionLog>().undo_len();
+    assert!(state.scene_dirty);
+    let mut draft = importer::AudioImportDraft::new(&audio, ADAPTER.asset(&app, &root, &audio));
+    draft.settings.as_mut().unwrap().force_to_mono = true;
+    state.audio.draft = Some(draft);
+    state.selected_asset = Some(audio.clone());
+
+    for choice in ["SceneLeaveCancel", "SceneLeaveSave", "SceneLeaveDiscard"] {
+        click_asset(&mut state, broken.clone(), false, true, &mut app, None);
+        assert_eq!(crate::scene_leave::title(&state), "Unsaved Audio Import Settings");
+        apply("SceneLeaveDiscard", &mut state, &mut app);
+        assert_eq!(crate::scene_leave::title(&state), "Unsaved Scene Changes");
+        if choice == "SceneLeaveSave" {
+            let blocker = assets.join("blocker");
+            fs::write(&blocker, b"keep").unwrap();
+            state.active_scene_path = Some(blocker.join("Draft.mscene.ron"));
+        }
+        apply(choice, &mut state, &mut app);
+        if choice == "SceneLeaveSave" {
+            assert_eq!(state.active_modal, ActiveModal::SceneLeave);
+            apply("SceneLeaveCancel", &mut state, &mut app);
+            state.active_scene_path = None;
+        }
+        assert_eq!(state.active_modal, ActiveModal::None);
+        assert!(state.audio.deferred.is_none() && !state.audio.scene_replacement_confirmed);
+        let draft = state.audio.draft.as_ref().unwrap();
+        assert_eq!(draft.path, audio);
+        assert!(draft.dirty() && draft.settings.unwrap().force_to_mono);
+        assert_eq!(state.selected, selected);
+        assert!(state.scene_dirty);
+        assert_eq!(app.world.resource::<me_scene::TransactionLog>().undo_len(), undo);
+        assert_eq!(fs::read(&broken).unwrap(), b"corrupt scene");
+    }
+
+    apply("New2DSceneBtn", &mut state, &mut app);
+    apply("SceneLeaveDiscard", &mut state, &mut app);
+    apply("SceneLeaveDiscard", &mut state, &mut app);
+    assert!(state.audio.draft.is_none() && !state.scene_dirty);
+    assert_eq!(app.world.resource::<me_scene::TransactionLog>().undo_len(), 0);
+}diff --git a/crates/me-editor/src/audio_importer_actions.rs b/crates/me-editor/src/audio_importer_actions.rs
