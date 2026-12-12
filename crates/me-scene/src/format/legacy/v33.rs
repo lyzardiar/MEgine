@@ -165,7 +165,7 @@ pub(super) struct InlineTextV37 {
 impl From<InlineTextV37> for UiText {
     fn from(old: InlineTextV37) -> Self {
         let InlineTextV37 { text, font, fallback_fonts, font_size, line_height_scale, color, h_align, v_align, wrap, raycast_target, rich_text, inline_sprites_enabled, inline_sprite_bindings } = old;
-        Self { text, font, fallback_fonts, font_size, line_height_scale, color, h_align, v_align, wrap, raycast_target, rich_text, inline_sprites_enabled, inline_sprite_bindings, raycast_padding: [0.0; 4] }
+        Self { text, font, fallback_fonts, font_size, line_height_scale, color, h_align, v_align, wrap, raycast_target, rich_text, inline_sprites_enabled, inline_sprite_bindings, raycast_padding: [0.0; 4], auto_size: Default::default() }
     }
 }
 
@@ -174,6 +174,39 @@ impl From<UiText> for InlineTextV37 {
     fn from(text: UiText) -> Self {
         let UiText { text, font, fallback_fonts, font_size, line_height_scale, color, h_align, v_align, wrap, raycast_target, rich_text, inline_sprites_enabled, inline_sprite_bindings, .. } = text;
         Self { text, font, fallback_fonts, font_size, line_height_scale, color, h_align, v_align, wrap, raycast_target, rich_text, inline_sprites_enabled, inline_sprite_bindings }
+    }
+}
+
+#[derive(Archive, Deserialize, Serialize)]
+pub(super) struct TextV83 {
+    text: String,
+    font: Option<FontAssetRef>,
+    fallback_fonts: Vec<FontAssetRef>,
+    font_size: f32,
+    line_height_scale: f32,
+    color: [f32; 4],
+    h_align: UiTextAlignH,
+    v_align: UiTextAlignV,
+    wrap: bool,
+    raycast_target: bool,
+    raycast_padding: [f32; 4],
+    rich_text: bool,
+    inline_sprites_enabled: bool,
+    inline_sprite_bindings: Vec<crate::InlineSpriteBinding>,
+}
+
+impl From<TextV83> for UiText {
+    fn from(old: TextV83) -> Self {
+        let TextV83 { text, font, fallback_fonts, font_size, line_height_scale, color, h_align, v_align, wrap, raycast_target, raycast_padding, rich_text, inline_sprites_enabled, inline_sprite_bindings } = old;
+        Self { text, font, fallback_fonts, font_size, line_height_scale, color, h_align, v_align, wrap, raycast_target, raycast_padding, rich_text, inline_sprites_enabled, inline_sprite_bindings, auto_size: Default::default() }
+    }
+}
+
+#[cfg(test)]
+impl From<UiText> for TextV83 {
+    fn from(text: UiText) -> Self {
+        let UiText { text, font, fallback_fonts, font_size, line_height_scale, color, h_align, v_align, wrap, raycast_target, raycast_padding, rich_text, inline_sprites_enabled, inline_sprite_bindings, .. } = text;
+        Self { text, font, fallback_fonts, font_size, line_height_scale, color, h_align, v_align, wrap, raycast_target, raycast_padding, rich_text, inline_sprites_enabled, inline_sprite_bindings }
     }
 }
 

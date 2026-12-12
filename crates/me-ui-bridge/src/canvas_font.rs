@@ -196,7 +196,7 @@ impl CanvasFrameFonts {
     }
 
     pub(crate) fn measure_rich(&self, entity: Entity, text: &UiText, parsed: &ParsedRichText, layout: CanvasTextLayout, width: Option<f32>) -> ShapedTextMetrics {
-        let run = me_ui::TextRun { text: parsed.text(), font_size: text.font_size, font: FontKind::Sans, color: text.color,
+        let run = me_ui::TextRun { text: parsed.text(), font_size: intrinsic_size(text, false), font: FontKind::Sans, color: text.color,
             rect: UiRect { width: width.unwrap_or(f32::INFINITY), ..Default::default() }, clip: [0.0; 4], align: me_ui::TextAlign::Left, ellipsis: false };
         self.with_text(|engine| engine.shape_canvas_rich_text(parsed, run, CanvasTextStyle { layout, fonts: self.query(Some(entity)) }).metrics())
     }
@@ -297,7 +297,14 @@ impl CanvasTextGeometry {
     pub fn glyph_raster_scale(self) -> f32 { self.scale[0].max(self.scale[1]).max(1.0) }
 }
 
+// Content Size Fitter needs a stable preferred size before solving either axis.
+// Resolve Auto Size against the final rectangle only, without feeding it back.
+pub(crate) fn intrinsic_size(text: &UiText, edit: bool) -> f32 {
+    if text.auto_size.enabled && !edit { text.auto_size.bounds()[1] } else { text.font_size }
+}
+
 pub(crate) struct LayoutTextInputs<'a> {
+    pub has_auto_size: bool,
     pub overrides: HashMap<Entity, LayoutTextOverride<'a>>,
     pub displays: HashMap<Entity, std::borrow::Cow<'a, str>>,
     pub markup: HashMap<Entity, ParsedRichText>,
@@ -315,6 +322,7 @@ impl LayoutTextOverride<'_> {
 }
 
 pub(crate) fn layout_text_inputs<'a>(world: &'a World, entities: &[Entity], inputs: Option<&CanvasInputFields>, fonts: &CanvasFrameFonts, preview: Option<&crate::canvas_script_layout::LayoutPreview<'a>>) -> LayoutTextInputs<'a> {
+    let mut has_auto_size = false;
     let mut overrides = HashMap::new();
     let mut displays = HashMap::new();
     let mut input_placeholders = HashSet::new();
@@ -355,8 +363,9 @@ pub(crate) fn layout_text_inputs<'a>(world: &'a World, entities: &[Entity], inpu
     let mut markup = HashMap::new();
     let mut overflow = HashMap::new();
     for &entity in entities {
-        if overrides.contains_key(&entity) { continue; }
         let Some(text) = world.get::<UiText>(entity) else { continue; };
+        has_auto_size |= text.auto_size.enabled;
+        if overrides.contains_key(&entity) { continue; }
         let display = effective_text(entity);
         let mirror = world.get::<SceneName>(entity).is_some_and(|name| input_mirrors.contains(name.0.as_str()));
         if !mirror && !display.is_empty() && let Some(parsed) = parse_canvas_display(text, &display) { markup.insert(entity, parsed); }
@@ -370,7 +379,7 @@ pub(crate) fn layout_text_inputs<'a>(world: &'a World, entities: &[Entity], inpu
         };
         overflow.insert(entity, mode);
     }
-    LayoutTextInputs { overrides, displays, markup, overflow }
+    LayoutTextInputs { has_auto_size, overrides, displays, markup, overflow }
 }
 
 #[cfg(test)]

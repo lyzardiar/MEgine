@@ -228,6 +228,29 @@ pub enum UiTextAlignV {
     Bottom,
 }
 
+/// Authored Canvas units. The chosen size is frame-local and never replaces font_size.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, Archive, RkyvSerialize, RkyvDeserialize)]
+#[serde(default)]
+pub struct UiTextAutoSize {
+    pub enabled: bool,
+    pub min: f32,
+    pub max: f32,
+}
+
+impl Default for UiTextAutoSize {
+    fn default() -> Self { Self { enabled: false, min: 12.0, max: 36.0 } }
+}
+
+impl UiTextAutoSize {
+    fn is_default(&self) -> bool { *self == Self::default() }
+
+    pub fn bounds(self) -> [f32; 2] {
+        let min = if self.min.is_finite() { self.min.clamp(1.0, 512.0) } else { Self::default().min };
+        let max = if self.max.is_finite() { self.max } else { Self::default().max };
+        [min, max.clamp(min, 512.0)]
+    }
+}
+
 #[derive(Component, Clone, Debug, PartialEq, Serialize, Deserialize, Archive, RkyvSerialize, RkyvDeserialize)]
 #[require(RectTransform)]
 #[serde(default)]
@@ -238,6 +261,8 @@ pub struct UiText {
     #[serde(default, deserialize_with = "crate::format::font::deserialize_fallbacks", skip_serializing_if = "Vec::is_empty")]
     pub fallback_fonts: Vec<FontAssetRef>,
     pub font_size: f32,
+    #[serde(default, skip_serializing_if = "UiTextAutoSize::is_default")]
+    pub auto_size: UiTextAutoSize,
     pub line_height_scale: f32,
     pub color: [f32; 4],
     pub h_align: UiTextAlignH,
@@ -258,7 +283,7 @@ pub struct UiText {
 impl Default for UiText {
     fn default() -> Self {
         Self {
-            text: "New Text".into(), font: None, fallback_fonts: Vec::new(), font_size: 24.0, line_height_scale: 1.3, color: [0.95, 0.96, 0.98, 1.0],
+            text: "New Text".into(), font: None, fallback_fonts: Vec::new(), font_size: 24.0, auto_size: UiTextAutoSize::default(), line_height_scale: 1.3, color: [0.95, 0.96, 0.98, 1.0],
             h_align: UiTextAlignH::Left, v_align: UiTextAlignV::Middle, wrap: true, raycast_target: false, raycast_padding: [0.0; 4], rich_text: false,
             inline_sprites_enabled: false, inline_sprite_bindings: Vec::new(),
         }

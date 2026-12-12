@@ -137,6 +137,54 @@ fn screen_root_rejects_fitting_and_world_root_grows_from_pivot() {
 }
 
 #[test]
+fn auto_size_measures_fitter_at_max_before_resolving_the_final_rect() {
+    let mut world = World::new();
+    let root = canvas(&mut world);
+    let label = world.spawn((ParentEntity(root), top_left([2.0, 2.0]),
+        fit(ContentFitMode::PreferredSize, ContentFitMode::PreferredSize),
+        UiText { text: "A".into(), font_size: 8.0, line_height_scale: 1.25, wrap: false,
+            auto_size: me_scene::UiTextAutoSize { enabled: true, min: 6.0, max: 32.0 }, ..Default::default() })).id();
+    let mut runtime = CanvasRuntime::default();
+    for _ in 0..2 {
+        let frame = runtime.layout_frame(&mut world, viewport(300));
+        assert_eq!(frame.text_intrinsic(label).unwrap().preferred_height, 40.0);
+        assert_eq!(frame.auto_sized_font_size(label), Some(32.0));
+    }
+}
+
+#[test]
+fn auto_size_reacts_to_plain_text_wrap_resize_and_minimum_without_mutating_authored_size() {
+    let mut world = World::new();
+    let root = canvas(&mut world);
+    let label = world.spawn((ParentEntity(root), top_left([230.0, 60.0]), UiText {
+        text: "A".into(), font_size: 19.0, line_height_scale: 1.25, wrap: true,
+        auto_size: me_scene::UiTextAutoSize { enabled: true, min: 7.5, max: 32.0 },
+        ..Default::default()
+    })).id();
+    let mut runtime = CanvasRuntime::default();
+    let frame = runtime.layout_frame(&mut world, viewport(300));
+    assert_eq!(frame.auto_sized_font_size(label), Some(32.0));
+    world.get_mut::<UiText>(label).unwrap().text = "Wide words wrapping across the available space".into();
+    let frame = runtime.layout_frame(&mut world, viewport(300));
+    let size = frame.auto_sized_font_size(label).unwrap();
+    assert!(size > 7.5 && size < 32.0);
+    let row = runtime.draw_commands(&world, |_, _, _| None).into_iter().find(|row| row.entity == label).unwrap();
+    let metrics = runtime.frame().shape_command_text(&row).unwrap().metrics();
+    assert!(metrics.line_count > 1 && metrics.width <= 230.0 && metrics.height <= 60.0);
+    let shapes = runtime.frame().with_layout_text(|engine| engine.canvas_layout_counts()[1]);
+    runtime.layout_frame(&mut world, viewport(300));
+    assert_eq!(runtime.frame().with_layout_text(|engine| engine.canvas_layout_counts()[1]), shapes);
+    world.get_mut::<RectTransform>(label).unwrap().size_delta = [30.0, 5.0];
+    let frame = runtime.layout_frame(&mut world, viewport(300));
+    assert_eq!(frame.auto_sized_font_size(label), Some(7.5));
+    let mut text = world.get_mut::<UiText>(label).unwrap();
+    assert_eq!(text.font_size, 19.0);
+    text.auto_size.enabled = false;
+    let frame = runtime.layout_frame(&mut world, viewport(300));
+    assert_eq!(frame.auto_sized_font_size(label), None);
+}
+
+#[test]
 fn text_uses_arranged_width_and_element_overrides_are_axis_local() {
     let mut world = World::new();
     let root = canvas(&mut world);

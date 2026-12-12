@@ -40,6 +40,7 @@ const FIELDS: &[(&str, &[&str])] = &[
     ("canvas_scaler.scale_mode", &["CanvasScaleModePickBtn"]), ("canvas_scaler.reference_resolution", &["CanvasEdit_RefResX"]),
     ("ui_text.text", &["CanvasEdit_UiText"]), ("ui_text.font_size", &["CanvasEdit_UiFontSize"]), ("ui_text.line_height_scale", &["CanvasEdit_UiLineHeight"]),
     ("ui_text.color", &["OpenColor_UiText"]), ("ui_text.h_align", &["UiAlignHPickBtn"]), ("ui_text.v_align", &["UiAlignVPickBtn"]),
+    ("ui_text.auto_size", &["UiTextAutoSizeToggle", "CanvasEdit_UiAutoSizeMin", "CanvasEdit_UiAutoSizeMax"]),
     ("ui_text.wrap", &["UiTextWrapToggle"]), ("ui_text.raycast_target", &["UiTextRaycastToggle"]),
     ("ui_button.interactable", &["UiBtnInteractableToggle"]), ("ui_button.on_click", &["UiBtnActionPickBtn"]),
     ("mesh.enabled", &["MrEnabledToggle"]), ("mesh.receive_shadows", &["MrRecvShadowsToggle"]), ("mesh.dynamic_occlusion", &["MrDynOccStored"]),

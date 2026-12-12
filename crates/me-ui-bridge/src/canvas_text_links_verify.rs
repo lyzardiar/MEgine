@@ -251,6 +251,41 @@ fn rich_typography_replay_updates_draw_measurement_and_link_hit_geometry() {
 }
 
 #[test]
+fn auto_size_replay_keeps_rich_glyphs_sprites_clicks_and_static_frames_in_sync() {
+    for (width, height) in [(1280, 720), (960, 540)] {
+        let mut r = Replay::new(width, height);
+        let source = "<link=go><b><i><cspace=2px>AB</cspace></i></b></link><sprite=coin>";
+        let entity = r.text(r.canvas, "Auto", rect(40.0, 40.0, 160.0, 36.0), source);
+        {
+            let mut text = r.world.get_mut::<UiText>(entity).unwrap();
+            text.auto_size = me_scene::UiTextAutoSize { enabled: true, min: 6.0, max: 60.0 };
+            text.inline_sprites_enabled = true;
+            text.inline_sprite_bindings.push(me_scene::InlineSpriteBinding { key: "coin".into(), ..Default::default() });
+        }
+        r.world.entity_mut(entity).insert(me_scene::UiTextOverflow::Ellipsis);
+        r.layout();
+        let frame = r.runtime.frame();
+        let size = frame.auto_sized_font_size(entity).unwrap();
+        assert!(size > 6.0 && size <= 24.0);
+        let visible = frame.text_overflow(entity).unwrap();
+        assert!(visible.intrinsic_size()[0] <= 160.0 && visible.intrinsic_size()[1] <= 36.0);
+        let sprite = frame.inline_sprite_probes(&r.world, entity).next().unwrap().placement;
+        assert!((sprite.rect.width - size * width as f32 / 1280.0).abs() < 0.1);
+        let row = r.runtime.draw_commands(&r.world, |_, _, _| None).into_iter().find(|command| command.entity == entity).unwrap();
+        let shape = frame.shape_command_text(&row).unwrap();
+        assert!(std::sync::Arc::ptr_eq(&shape, &visible.shared_layout()));
+        let (run, _, _, _) = frame.command_text_run(&row).unwrap();
+        assert_eq!(run.font_size, size);
+        let segment = frame.text_link_segments(entity)[0].rect;
+        let static_frame = crate::layout_frame(&mut r.world, r.viewport.into());
+        assert_eq!(static_frame.auto_sized_font_size(entity), Some(size));
+        assert_eq!(static_frame.text_link_segments(entity)[0].rect, segment);
+        assert!(clicked(r.click([segment.x + segment.width * 0.5, segment.y + segment.height * 0.5]), "go", 0, 1));
+        assert_eq!(r.world.get::<UiText>(entity).unwrap().font_size, 20.0);
+    }
+}
+
+#[test]
 fn canvas_text_links_rejects_other_stale_captures_once() {
     use CanvasLinkCancelReason::*;
     for reason in [Despawned, Deactivated, MarkupDisabled, ClippedOrMovedOut, ModalOccluded, Host] {

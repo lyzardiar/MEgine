@@ -61,6 +61,7 @@ impl TextEngine {
         self.registry_epoch += 1;
         self.canvas_registry = registry;
         self.layout_cache.retain(|key, _| key.canvas_stack.is_none());
+        self.auto_size_cache = Default::default();
         self.visible_canvas_cache.clear();
         self.legacy_canvas_raster = RasterCache::new();
         self.canvas_raster = RasterCache::new();

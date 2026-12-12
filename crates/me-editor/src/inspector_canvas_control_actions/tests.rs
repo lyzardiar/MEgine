@@ -242,7 +242,7 @@ fn input_inspector_shows_effective_text_settings_and_restores_saved_overflow_on_
     for id in ["UiTextInputSource", "UiTextInputOverflow", "UiAlignVPickBtn", "OpenColor_UiText"] {
         assert!(find_rect(&tree, id).is_some(), "{id}");
     }
-    for id in ["CanvasEdit_UiText", "UiAlignHPickBtn", WRAP, "UiTextRichToggle", PICK] {
+    for id in ["CanvasEdit_UiText", "UiAlignHPickBtn", WRAP, "UiTextRichToggle", "UiTextAutoSizeToggle", PICK] {
         assert!(find_rect(&tree, id).is_none(), "{id}");
     }
     editor.command(WRAP);

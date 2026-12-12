@@ -6,7 +6,7 @@ use bevy_ecs::prelude::*;
 use me_ecs::{ParentEntity, SceneActive};
 use me_render::sprite_assets::SpriteReference;
 use me_scene::{SceneName, TextLinkClickBinding, UiText, UiTextAlignH, UiTextLinks};
-use me_ui::{CachedLayout, CanvasTextStyle, CanvasVisibleAtomKind, CanvasVisibleOverflow, CanvasVisibleText, FontKind, LinkHitSegment, ParsedRichText, RichTextDiagnostic, TextAlign, TextRun, UiRect, hit_link, link_hit_segments, rect_layout::{contains_pixel, intersect_rect}};
+use me_ui::{CachedLayout, CanvasTextStyle, CanvasVisibleAtomKind, CanvasVisibleText, FontKind, LinkHitSegment, ParsedRichText, RichTextDiagnostic, TextAlign, TextRun, UiRect, hit_link, link_hit_segments, rect_layout::{contains_pixel, intersect_rect}};
 use std::{collections::HashMap, ops::Range, sync::{Arc, LazyLock}};
 
 static DEFAULT_LINKS: LazyLock<UiTextLinks> = LazyLock::new(UiTextLinks::default);
@@ -105,27 +105,47 @@ impl CanvasRichTextPaint<'_> {
 }
 
 impl CanvasFrame {
-    pub(crate) fn rebuild_text_links(&mut self, world: &World, mut markup: HashMap<Entity, ParsedRichText>, overflow: &HashMap<Entity, CanvasVisibleOverflow>) {
+    /// Logical size selected during the final layout pass. Input field bodies
+    /// retain the fixed edit font so password content cannot affect geometry.
+    pub fn auto_sized_font_size(&self, entity: Entity) -> Option<f32> { self.auto_sizes.get(&entity).copied() }
+
+    pub(crate) fn rebuild_text_links(&mut self, world: &World, inputs: crate::canvas_font::LayoutTextInputs<'_>) {
         self.text_links.clear();
-        if markup.is_empty() && overflow.is_empty() { return; }
+        self.auto_sizes.clear();
+        let crate::canvas_font::LayoutTextInputs { has_auto_size, mut markup, overflow, overrides, displays } = inputs;
+        if !has_auto_size && markup.is_empty() && overflow.is_empty() { return; }
+        let mut sizes = std::mem::take(&mut self.auto_sizes);
         self.text_links = self.with_layout_text(|engine| self.nodes.iter().filter_map(|node| {
             let text = world.get::<UiText>(node.entity)?;
-            let display = crate::canvas_localization::effective_ui_text(world, node.entity)?;
             let mode = overflow.get(&node.entity).copied();
-            let parsed = markup.remove(&node.entity).or_else(|| mode.map(|_| ParsedRichText::plain_for_layout(display.to_owned())))?;
+            let parsed = markup.remove(&node.entity).or_else(|| mode.map(|_| {
+                ParsedRichText::plain_for_layout(displays.get(&node.entity).map_or_else(String::new, |s| s.to_string()))
+            }));
+            let replacement = overrides.get(&node.entity).map(|value| value.parts());
+            let auto = text.auto_size.enabled && !replacement.is_some_and(|(_, _, edit)| edit);
+            if !auto && parsed.is_none() { return None; }
+            let display = replacement.map(|(display, _, _)| display).or_else(|| displays.get(&node.entity).map(|s| s.as_ref()))?;
             let rect = if node.legacy { node.target_rect } else { node.local_rect.top_down() };
-            let geometry = CanvasTextGeometry::for_text(node, rect, true);
+            let geometry = if parsed.is_some() { CanvasTextGeometry::for_text(node, rect, true) }
+                else { CanvasTextGeometry::new(self, node, rect) };
             let layout = crate::canvas_content_fit::canvas_text_layout(text, node.pixel_perfect && (mode.is_none() || !geometry.logical));
-            let run = TextRun { text: parsed.text(), font_size: text.font_size * if geometry.logical { 1.0 } else { node.target_scale_y },
+            let scale = if geometry.logical { 1.0 } else { node.target_scale_y };
+            let mut run = TextRun { text: parsed.as_ref().map_or(display, |p| p.text()), font_size: text.font_size * scale,
                 font: FontKind::Sans, color: text.color, rect: geometry.shape, clip: [0.0; 4],
                 align: text_align(text.h_align), ellipsis: false };
             let style = CanvasTextStyle { layout, fonts: self.font_query(Some(node.entity)) };
-            let visible = mode.map(|mode| engine.shape_canvas_visible_text(Some(&parsed), run, style, mode));
-            let shaped = visible.as_ref().map_or_else(|| engine.shape_canvas_rich_text(&parsed, run, style), CanvasVisibleText::shared_layout);
+            if auto {
+                let size = engine.fit_canvas_font_size(parsed.as_ref(), run, style, text.auto_size.bounds(), scale, mode.is_some());
+                sizes.insert(node.entity, size);
+                run.font_size = size * scale;
+            }
+            let markup = parsed.as_ref()?;
+            let visible = mode.map(|mode| engine.shape_canvas_visible_text(Some(markup), run, style, mode));
+            let shaped = visible.as_ref().map_or_else(|| engine.shape_canvas_rich_text(markup, run, style), CanvasVisibleText::shared_layout);
             let settings = world.get::<UiTextLinks>(node.entity).unwrap_or(&DEFAULT_LINKS);
             let thickness = settings.underline_thickness.clamp(0.5, 8.0);
             let shape_thickness = thickness * if geometry.logical { 1.0 } else { node.target_scale_y };
-            let mut segments = visible.as_ref().map_or_else(|| link_hit_segments(&parsed, &shaped.canvas_geometry(run, layout), shape_thickness),
+            let mut segments = visible.as_ref().map_or_else(|| link_hit_segments(markup, &shaped.canvas_geometry(run, layout), shape_thickness),
                 |snapshot| snapshot.link_segments(shape_thickness));
             for segment in &mut segments {
                 let rect = segment.rect;
@@ -140,7 +160,7 @@ impl CanvasFrame {
             });
             let linked_ranges = visible.as_ref().map_or_else(Vec::new, visible_link_ranges);
             let mut sprites = HashMap::new();
-            let inline_boxes = shaped.canvas_inline_sprites(&parsed, run, layout).into_iter().filter_map(|item| {
+            let inline_boxes = shaped.canvas_inline_sprites(markup, run, layout).into_iter().filter_map(|item| {
                 if visible.is_some() && !intersect_rect(item.rect, geometry.shape).is_some_and(|rect| self.text_paint_rect_visible(node, geometry.to_paint(rect))) {
                     return None;
                 }
@@ -152,9 +172,10 @@ impl CanvasFrame {
                     line_index: item.line_index, rect: geometry.to_paint(item.rect) })
             }).collect();
             let accepts_raycast = text.raycast_target || world.get::<UiTextLinks>(node.entity).is_some();
-            Some((node.entity, LinkLayout { source: display.to_owned(), parsed, shaped, visible, geometry, linked_ranges, segments, control_shields, sprites, inline_boxes,
+            Some((node.entity, LinkLayout { source: display.to_owned(), parsed: parsed?, shaped, visible, geometry, linked_ranges, segments, control_shields, sprites, inline_boxes,
                 thickness: shape_thickness * geometry.scale[1], accepts_raycast }))
         }).collect());
+        self.auto_sizes = sizes;
     }
 
     /// Production snapshot in the same top-down coordinates used to shape the text.

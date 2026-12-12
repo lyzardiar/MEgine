@@ -4,6 +4,7 @@
 //! Font roles (`FontKind`): UI sans (Segoe UI on Windows, CJK via system fallback), semibold
 //! sans for headers, italic sans for secondary labels, monospace for data, and Lucide icons (ISC).
 
+mod autosize;
 mod canvas;
 mod inline;
 mod overflow;
@@ -143,6 +144,7 @@ pub struct TextEngine {
     layout_cache: HashMap<LayoutKey, Arc<CachedLayout>>,
     canvas_cache_hits: u64,
     canvas_shapes: u64,
+    auto_size_cache: autosize::SizeCache,
     visible_canvas_cache: overflow::VisibleCanvasCache,
 }
 
@@ -197,6 +199,7 @@ impl TextEngine {
             layout_cache: HashMap::new(),
             canvas_cache_hits: 0,
             canvas_shapes: 0,
+            auto_size_cache: Default::default(),
             visible_canvas_cache: Default::default(),
         }
     }

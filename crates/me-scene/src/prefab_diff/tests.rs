@@ -309,6 +309,20 @@ fn static_mesh_source_and_primitive_are_one_reversible_prefab_field() {
 }
 
 #[test]
+fn ui_text_auto_size_is_one_independent_prefab_override() {
+    let mut source = record(1, "Label", "");
+    source.ui_text = Some(crate::UiText::default());
+    let mut before = source.clone();
+    linked(&mut before, &PrefabSourceRef::default(), 1, 1);
+    let mut after = before.clone();
+    let size = crate::UiTextAutoSize { enabled: true, min: 10.0, max: 31.5 };
+    write_prefab_field(&mut after, &key("ui_text.auto_size"), Some(&PrefabFieldValue::new(&size).unwrap())).unwrap();
+    assert_eq!(after.ui_text.as_ref().unwrap().auto_size, size);
+    let edit = track_prefab_edits(&before, &after, Some(&source), &HashMap::new()).unwrap();
+    assert_eq!(edit.overridden_fields, BTreeSet::from(["ui_text.auto_size".into()]));
+}
+
+#[test]
 fn raycast_padding_tracks_image_and_text_as_independent_prefab_fields() {
     let mut source = record(1, "Graphic", "");
     source.ui_image = Some(crate::UiImage::default());

@@ -117,7 +117,7 @@ fn read_only_row(tree: &mut UiTree, body: UiNodeId) -> UiNodeId {
 }
 
 pub(crate) fn tab_control(id: &str) -> bool {
-    super::text_style::control(id) || matches!(id, PICK | WRAP | RAYCAST | "UiTextRichToggle" | "Fold_RectAnchors" | "Fold_UiTextExtra" | "Fold_UiTextConfigured")
+    super::text_style::control(id) || matches!(id, PICK | WRAP | RAYCAST | "UiTextAutoSizeToggle" | "UiTextRichToggle" | "Fold_RectAnchors" | "Fold_UiTextExtra" | "Fold_UiTextConfigured")
         || id.starts_with("CanvasPick_UiAlign") && !id.contains("::")
         || matches!(id, "Fold_ImageRaycastPadding" | "Fold_TextRaycastPadding")
 }

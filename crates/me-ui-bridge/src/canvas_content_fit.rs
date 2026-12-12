@@ -206,7 +206,7 @@ impl CanvasAutoLayout {
             let measured = if preview { measured? } else { measured.unwrap_or(None) };
             let metrics = measured.unwrap_or_else(|| if let Some(parsed) = text_inputs.markup.get(&node.entity) {
                 fonts.measure_rich(node.entity, label, parsed, layout, width)
-            } else { fonts.shape(Some(node.entity), display, label.font_size, layout, width, edit).metrics() });
+            } else { fonts.shape(Some(node.entity), display, crate::canvas_font::intrinsic_size(label, edit), layout, width, edit).metrics() });
             if axis == 0 { intrinsic.preferred_width = metrics.width.ceil(); }
             else {
                 intrinsic.line_count = metrics.line_count;

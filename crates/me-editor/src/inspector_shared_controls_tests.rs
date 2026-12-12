@@ -777,6 +777,36 @@ fn ui_text_styles_refuse_driven_locked_or_retargeted_sources() {
 }
 
 #[test]
+fn canvas_text_auto_size_toggle_bounds_and_undo_use_the_real_inspector() {
+    use me_scene::UiText;
+    for width in [200.0, 368.0] {
+        let mut p = Probe::new(width, "Header_TitleText", Some(CANVAS));
+        let original = p.app.world.get::<UiText>(p.entity).unwrap().clone();
+        let before = p.history().0;
+        p.click("UiTextAutoSizeToggle");
+        assert!(crate::workspace::find_rect(&p.tree(), "CanvasEdit_UiFontSize").is_none());
+        for (field, draft) in [("UiAutoSizeMin", "9.5"), ("UiAutoSizeMax", "48"), ("UiAutoSizeMin", "50")] {
+            p.click(&format!("CanvasEdit_{field}"));
+            p.replace_number(draft);
+            p.tap(KeyCode::Enter);
+        }
+        let edited = p.app.world.get::<UiText>(p.entity).unwrap().clone();
+        assert!(edited.auto_size.enabled && p.state.scene_dirty);
+        assert_eq!(edited.auto_size.bounds(), [9.5, 48.0]);
+        assert_eq!(edited.font_size, original.font_size);
+        assert_eq!(p.history().0, before + 3);
+        for _ in 0..3 { p.state.undo(&mut p.app).unwrap(); }
+        assert_eq!(p.app.world.get::<UiText>(p.entity), Some(&original));
+        for _ in 0..3 { p.state.redo(&mut p.app).unwrap(); }
+        assert_eq!(p.app.world.get::<UiText>(p.entity), Some(&edited));
+        p.click("UiTextAutoSizeToggle");
+        assert!(crate::workspace::find_rect(&p.tree(), "CanvasEdit_UiFontSize").is_some());
+        p.click("UiTextAutoSizeToggle");
+        assert_eq!(p.app.world.get::<UiText>(p.entity), Some(&edited));
+    }
+}
+
+#[test]
 fn add_component_native_search_ime_keyboard_and_mouse_share_results() {
     use winit::event::Ime;
     let mut p = Probe::new(200.0, "Header_TitleText", Some(CANVAS));

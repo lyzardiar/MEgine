@@ -154,7 +154,7 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
             let wrap = if line == me_scene::InputLineType::SingleLine { "Single Line disables wrapping." } else { "Multi Line enables wrapping." };
             let width = crate::sprite_authoring_ui::inner_width(tree, body);
             crate::canvas_binding_ui::wrapped_label(tree, body, "UiTextInputSource",
-                &format!("Edit the value and Line Type on Input Field. Text is left aligned. {wrap}"), pk::MUTED, width);
+                &format!("Edit the value and Line Type on Input Field. Text uses a fixed size and left alignment. {wrap}"), pk::MUTED, width);
         } else if crate::localization_ui::literal_visible(state, world, entity, value, tree, body) {
             let text_row = kit::row(tree, "UiTextRow", 72.0, 0.0, [0.0; 2]);
             tree.add_child(body, text_row);
@@ -164,7 +164,16 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
         canvas_form::heading(tree, body, "TextMainTitle", "Main Settings");
         crate::inspector_font_ui::primary(tree, body, app, state, entity);
         text_style::build(tree, state, world, body, entity, value);
-        number(tree, state, body, "UiFontSize", "Font Size", value.font_size);
+        if !input_body {
+            checkbox_row(tree, body, "UiTextAutoSizeToggle", "Auto Size", value.auto_size.enabled);
+        }
+        if value.auto_size.enabled && !input_body {
+            let [min, max] = value.auto_size.bounds();
+            number(tree, state, body, "UiAutoSizeMin", "Min Size", min);
+            number(tree, state, body, "UiAutoSizeMax", "Max Size", max);
+        } else {
+            number(tree, state, body, "UiFontSize", "Font Size", value.font_size);
+        }
         number(tree, state, body, "UiLineHeight", "Line Height", value.line_height_scale);
         swatch(tree, state, body, "OpenColor_UiText", "Vertex Color", value.color);
         canvas_form::alignment(tree, state, body, value, input_body);
@@ -584,6 +593,8 @@ pub(crate) fn field_in_row_with_prefix(tree: &mut UiTree, state: &EditorState, r
         let invalid = raycast_padding::invalid(field, &state.numeric_draft)
             || (field == "RectRotZ" || field.starts_with("Layout")) && !crate::canvas_layout_actions::valid_number(field, &state.numeric_draft)
             || PIXEL_CAMERA_FIELDS.contains(&field) && pixel_camera_value(&state.numeric_draft).is_none()
+            || matches!(field, "UiAutoSizeMin" | "UiAutoSizeMax")
+                && !state.numeric_draft.trim().parse::<f32>().is_ok_and(|v| (1.0..=512.0).contains(&v))
             || text_style::spacing_field(field) && text_style::spacing(&state.numeric_draft).is_none()
             || field == "OrderInLayer" && shared_order_invalid(state);
         tree.set_style(button, UiStyle { border_color: if invalid { pk::ERR } else { pk::PINK }, ..style });

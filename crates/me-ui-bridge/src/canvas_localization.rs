@@ -42,7 +42,7 @@ pub fn plain_text_layout(world: &World, frame: &crate::CanvasFrame, entity: Enti
     let text = world.get::<UiText>(entity)?;
     let display = effective_ui_text(world, entity)?;
     let width = frame.effective_layout_rect(entity)?.size().x;
-    Some(frame.shape_font_text(entity, display, text.font_size, crate::canvas_content_fit::canvas_text_layout(text, false), Some(width), false))
+    Some(frame.shape_font_text(entity, display, frame.auto_sized_font_size(entity).unwrap_or(text.font_size), crate::canvas_content_fit::canvas_text_layout(text, false), Some(width), false))
 }
 
 pub fn plain_text_lines<'a>(display: &'a str, layout: &me_ui::CachedLayout) -> Vec<(&'a str, f32)> {

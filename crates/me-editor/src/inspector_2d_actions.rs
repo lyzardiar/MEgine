@@ -177,6 +177,13 @@ pub(crate) fn handle_command(name: &str, state: &mut EditorState, app: &mut App)
     if crate::canvas_binding_ui::command(name, state, app.world.get::<UiCanvas>(entity)) { return true; }
     if (matches!(name, text_overflow::WRAP | "UiAlignHPickBtn" | "CanvasEdit_UiText") || name.starts_with("CanvasPick_UiAlignHPickBtn_"))
         && matches!(text_overflow::input_role(&app.world, entity), Some(text_overflow::InputRole::Body(_))) { return true; }
+    if name == "UiTextAutoSizeToggle" {
+        if auto_size_editable(state, &app.world, entity) && let Some(mut text) = app.world.get::<UiText>(entity).cloned() {
+            text.auto_size.enabled = !text.auto_size.enabled;
+            edit_components(state, app, entity, "Toggle Text Auto Size", [Edit::Text(Some(text))]);
+        }
+        return true;
+    }
     if name == "UiTextRichToggle" {
         if text_overflow::input_role(&app.world, entity).is_some() { return true; }
         if !state.is_playing && !state.locked_entities.contains(&entity.to_bits())
@@ -200,6 +207,7 @@ pub(crate) fn handle_command(name: &str, state: &mut EditorState, app: &mut App)
     }
     if let Some(field) = name.strip_prefix("CanvasEdit_") && crate::lighting_2d_actions::focus_field(state, app, field) { return true; }
     if let Some(field) = name.strip_prefix("CanvasEdit_") {
+        if matches!(field, "UiAutoSizeMin" | "UiAutoSizeMax") && !auto_size_editable(state, &app.world, entity) { return true; }
         if field == "UiText" && app.world.get::<UiText>(entity).is_some_and(|text| inline_sprites::source_read_only(state, text)) { return true; }
         if !crate::canvas_layout_actions::allows_rect_field(app, entity, field) { return true; }
         if state.focused_input == FocusedInput::InspectorCanvas && state.numeric_field.as_deref() == Some(field) { return true; }
@@ -594,6 +602,17 @@ pub(crate) fn commit_field(state: &mut EditorState, app: &mut App) {
     if crate::timeline_2d_actions::commit_field(state, app, &field) || crate::sprite_importer::commit_field(state, &field) || crate::sprite_atlas_ui::commit_field(state, &field) { return; }
     let Some(entity) = state.inspected_entity() else { return };
     if crate::inspector_virtual_list::input::commit_field(state, app, entity, &field) { return; }
+    if matches!(field.as_str(), "UiAutoSizeMin" | "UiAutoSizeMax") {
+        if !auto_size_editable(state, &app.world, entity) { return; }
+        let Some((_, Edit::Text(Some(text)))) = field_edit(&app.world, entity, &field, Some(&state.numeric_draft)) else {
+            state.log("WARN", "Auto Size requires a number between 1 and 512, with Min no greater than Max.");
+            return;
+        };
+        if app.world.get::<UiText>(entity) != Some(&text) {
+            edit_components(state, app, entity, "Edit Text Auto Size", [Edit::Text(Some(text))]);
+        }
+        return;
+    }
     if field == "UiText" && (matches!(text_overflow::input_role(&app.world, entity), Some(text_overflow::InputRole::Body(_)))
         || app.world.get::<UiText>(entity).is_some_and(|text| inline_sprites::source_read_only(state, text))) { return; }
     if crate::inspector_2d::inspector_ui_mask_actions::commit_field(state, app, entity, &field) { return; }
@@ -622,6 +641,11 @@ pub(crate) fn commit_field(state: &mut EditorState, app: &mut App) {
         state.numeric_field = Some(field);
         state.focused_input = FocusedInput::InspectorCanvas;
     }
+}
+
+fn auto_size_editable(state: &EditorState, world: &World, entity: Entity) -> bool {
+    !state.is_playing && !state.is_paused && state.script_debug.paused.is_none() && !state.locked_entities.contains(&entity.to_bits())
+        && !matches!(text_overflow::input_role(world, entity), Some(text_overflow::InputRole::Body(_)))
 }
 
 fn field_edit(world: &World, entity: Entity, field: &str, draft: Option<&str>) -> Option<(String, Edit)> {
@@ -699,6 +723,20 @@ fn field_edit(world: &World, entity: Entity, field: &str, draft: Option<&str>) -
         "UiImageRadius" => {
             let mut v = world.get::<UiImage>(entity)?.clone();
             (float(&mut v.corner_radius, draft, 0.0..=64.0)?, Edit::Image(Some(v)))
+        }
+        "UiAutoSizeMin" | "UiAutoSizeMax" => {
+            let mut text = world.get::<UiText>(entity)?.clone();
+            if !text.auto_size.enabled { return None; }
+            let [mut min, mut max] = text.auto_size.bounds();
+            let value = if field == "UiAutoSizeMin" { &mut min } else { &mut max };
+            let old = value.to_string();
+            if let Some(draft) = draft {
+                *value = draft.trim().parse::<f32>().ok()?;
+                if !(1.0..=max).contains(&min) || !(min..=512.0).contains(&max) { return None; }
+                text.auto_size.min = min;
+                text.auto_size.max = max;
+            }
+            (old, Edit::Text(Some(text)))
         }
         "UiText" | "UiFontSize" | "UiLineHeight" => {
             let mut v = world.get::<UiText>(entity)?.clone();

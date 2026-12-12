@@ -379,11 +379,12 @@ impl CanvasRuntime {
                     let (hover, press) = self.text_link_visual(node.entity);
                     self.frame().rich_paint(world, node.entity, hover, press)
                 } else { None };
-                let primitive = CanvasPrimitive::Text { text: rich.map_or(display, |rich| rich.layout.parsed.text()), font_size: text.font_size * node.target_scale_y, horizontal, layout, rich };
+                let font_size = self.frame().auto_sized_font_size(node.entity).unwrap_or(text.font_size);
+                let primitive = CanvasPrimitive::Text { text: rich.map_or(display, |rich| rich.layout.parsed.text()), font_size: font_size * node.target_scale_y, horizontal, layout, rich };
                 let mut color = text_color;
                 color[3] *= placeholder_opacity;
                 let color = with_alpha(color, alpha);
-                commands.push(CanvasDrawCommand { gradient: None, image_source: false, mask_source: false, entity: node.entity, rect, clip: visible_rect, color, primitive, projected, sectors: None, text_source: Some(node.entity), authored_font_size: Some(text.font_size), sprite_guid: None, sprite_slice_id: 0 });
+                commands.push(CanvasDrawCommand { gradient: None, image_source: false, mask_source: false, entity: node.entity, rect, clip: visible_rect, color, primitive, projected, sectors: None, text_source: Some(node.entity), authored_font_size: Some(font_size), sprite_guid: None, sprite_slice_id: 0 });
             }
         }
         commands

@@ -1,4 +1,4 @@
-//! Frozen MSCENE73 through MSCENE82 layouts from parallel scene writers.
+//! Frozen MSCENE73 through MSCENE83 layouts from parallel scene writers.
 use super::CameraFollowV72;
 use super::particle_v72::{LimitParticle, ParticleV72, TrailLimitParticle, TrailParticle};
 use super::sprite_renderer::{LegacySpriteRenderer, SpriteRendererV74};
@@ -49,9 +49,9 @@ impl From<SerializedCameraFollow2D> for CameraFollowV76 {
 }
 
 macro_rules! archive_scene {
-    ($sprite:ty, $particle:ty, $camera:ty, [$($before_snapshot:tt)*], $([$($after_point:tt)*],)? $entity:ident, $scene:ident $(, $extra:ident: $ty:ty)*) => {
-        archived_scene!(@with_camera [$camera] [$sprite] [Collider2D] [$particle]
-            [$($before_snapshot)*] $([$($after_point)*])? $entity, $scene, super::image_v82::ImageV82, SerializedAudioListener,
+    (@graphics [$image:ty] [$text:ty] $sprite:ty, $particle:ty, $camera:ty, [$($before_snapshot:tt)*], $([$($after_point:tt)*],)? $entity:ident, $scene:ident $(, $extra:ident: $ty:ty)*) => {
+        archived_scene!(@with_text [$text] [$camera] [$sprite] [Collider2D] [$particle]
+            [$($before_snapshot)*] $([$($after_point)*])? $entity, $scene, $image, SerializedAudioListener,
             row, row.camera_target_texture, row.ui_virtual_list, row.ui_drag_source, row.ui_drop_zone, row.line_renderer_2d, row.sprite_ik_2d,
             camera_target_texture: Option<crate::CameraTargetTexture>,
             ui_drag_source: Option<crate::SerializedUiDragSource>,
@@ -66,6 +66,9 @@ macro_rules! archive_scene {
             ui_raw_image: Option<crate::UiRawImage>,
             constant_force_2d: Option<ConstantForce2D>,
             relative_joint_2d: Option<SerializedRelativeJoint2D> $(, $extra: $ty)*);
+    };
+    ($sprite:ty, $($layout:tt)*) => {
+        archive_scene!(@graphics [super::image_v82::ImageV82] [super::v33::InlineTextV37] $sprite, $($layout)*);
     };
 }
 
@@ -141,6 +144,39 @@ pub(in crate::format) fn decode_bin_v82(payload: &[u8]) -> Result<SceneAsset, Sc
     Err(SceneFormatError::Binary("unrecognized MSCENE82 entity layout".into()))
 }
 
+archive_scene!(@graphics [UiImage] [super::v33::TextV83] SerializedSpriteRenderer, SerializedParticleSystem2D, SerializedCameraFollow2D, [sprite_shape_2d: Option<SerializedSpriteShape2D>,],
+    [spot_light: Option<me_render::SpotLight>,], EntityV83, SceneV83,
+    buoyancy_effector_2d: Option<BuoyancyEffector2D>, navmesh_link_3d: Option<crate::NavMeshLink3D>, one_way_platform_2d: Option<OneWayPlatform2D>,
+    timeline_player: Option<SerializedTimelinePlayer>, animator_controller: Option<SerializedAnimatorController>,
+    collider_material_3d: Option<me_physics::ColliderMaterial3D>, static_mesh_3d: Option<crate::skinning_3d::StaticMesh3D>);
+
+pub(in crate::format) fn decode_bin_v83(payload: &[u8]) -> Result<SceneAsset, SceneFormatError> {
+    decode_scene_layout!(payload, 83, ArchivedSceneV83, SceneV83, navmesh_surface_3d, nav_agent_3d, ui_event_trigger,
+        surface_effector_2d, ui_raw_image, constant_force_2d, relative_joint_2d, sprite_shape_2d, buoyancy_effector_2d, navmesh_link_3d,
+        one_way_platform_2d, spot_light, timeline_player, animator_controller, collider_material_3d, static_mesh_3d);
+    Err(SceneFormatError::Binary("unrecognized MSCENE83 entity layout".into()))
+}
+
+#[test]
+fn v83_text_auto_size_is_opt_in_and_round_trips_both_formats() {
+    let text = UiText { text: "<b>Label</b>".into(), rich_text: true, raycast_padding: [1.0, -2.0, 0.0, 3.0], ..Default::default() };
+    let image = UiImage { raycast_padding: [1.0; 4], ..Default::default() };
+    let old = SceneV83 { schema_version: 83, entities: vec![EntityV83 {
+        stable_id: 1, ui_image: Some(image.clone()), ui_text: Some(text.clone().into()), ..Default::default()
+    }], ..Default::default() };
+    let mut bytes = b"MSCENE83".to_vec();
+    bytes.extend_from_slice(&rkyv::to_bytes::<rkyv::rancor::Error>(&old).unwrap());
+    let mut scene = binary::decode_scene_bin(&bytes).unwrap();
+    assert_eq!(scene.entities[0].ui_image.as_ref(), Some(&image));
+    assert_eq!(scene.entities[0].ui_text.as_ref(), Some(&text));
+    assert!(!ron::to_string(&scene).unwrap().contains("auto_size"));
+    scene.entities[0].ui_text.as_mut().unwrap().auto_size = crate::UiTextAutoSize { enabled: true, min: 8.5, max: 31.0 };
+    let output = encode_scene_bin(&scene).unwrap();
+    assert_eq!(&output[..8], b"MSCENE84");
+    assert_eq!(binary::decode_scene_bin(&output).unwrap(), scene);
+    assert_eq!(decode_scene_ron(&ron::to_string(&scene).unwrap()).unwrap(), scene);
+}
+
 #[test]
 fn v82_frozen_graphics_migrate_with_zero_raycast_padding_and_keep_static_source() {
     let image = UiImage { sprite_path: "assets/Icon.png".into(), raycast_target: false, alpha_hit_threshold: Some(0.25), ..Default::default() };
@@ -166,7 +202,7 @@ fn v82_frozen_graphics_migrate_with_zero_raycast_padding_and_keep_static_source(
     row.ui_image.as_mut().unwrap().raycast_padding = [1.0, 2.0, 3.0, 4.0];
     row.ui_text.as_mut().unwrap().raycast_padding = [-5.0, 0.0, -7.0, 8.0];
     let output = encode_scene_bin(&scene).unwrap();
-    assert_eq!(&output[..8], b"MSCENE83");
+    assert_eq!(&output[..8], b"MSCENE84");
     assert_eq!(binary::decode_scene_bin(&output).unwrap(), scene);
     assert_eq!(decode_scene_ron(&ron::to_string(&scene).unwrap()).unwrap(), scene);
 }

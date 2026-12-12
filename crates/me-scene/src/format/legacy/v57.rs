@@ -20,7 +20,10 @@ macro_rules! archived_scene {
     (@with_sprite [$sprite:ty] $($layout:tt)*) => {
         archived_scene!(@with_camera [$crate::format::legacy::CameraFollowV72] [$sprite] $($layout)*);
     };
-    (@with_camera [$camera:ty] [$sprite:ty] [$collider:ty] [$particle:ty] [$($before_snapshot:tt)*] $([$($after_point:tt)*])? $(#[$entity_attr:meta])* $entity:ident, $(#[$scene_attr:meta])* $scene:ident, $image:ty, $listener:ty, $row:ident, $target:expr, $list:expr, $source:expr, $zone:expr, $line:expr, $ik:expr $(, $extra:ident: $ty:ty)*) => {
+    (@with_camera $($layout:tt)*) => {
+        archived_scene!(@with_text [$crate::format::legacy::v33::InlineTextV37] $($layout)*);
+    };
+    (@with_text [$text:ty] [$camera:ty] [$sprite:ty] [$collider:ty] [$particle:ty] [$($before_snapshot:tt)*] $([$($after_point:tt)*])? $(#[$entity_attr:meta])* $entity:ident, $(#[$scene_attr:meta])* $scene:ident, $image:ty, $listener:ty, $row:ident, $target:expr, $list:expr, $source:expr, $zone:expr, $line:expr, $ik:expr $(, $extra:ident: $ty:ty)*) => {
         #[derive(Archive, RkyvDeserialize)]
         #[cfg_attr(test, derive(Default, rkyv::Serialize))]
         $(#[$entity_attr])*
@@ -46,7 +49,7 @@ macro_rules! archived_scene {
             ui_canvas: Option<SerializedUiCanvas>,
             canvas_scaler: Option<CanvasScaler>,
             ui_image: Option<$image>,
-            ui_text: Option<super::v33::InlineTextV37>,
+            ui_text: Option<$text>,
             ui_shadow: Option<UiShadow>,
             ui_outline: Option<UiOutline>,
             ui_button: Option<SerializedUiButton>,

@@ -240,6 +240,7 @@ pub struct CanvasFrame {
     pub(crate) scrollbar_handles: HashMap<Entity, Entity>,
     pub(crate) scrollbar_visual_subpass: bool,
     pub(crate) scrollbar_legacy_layouts: HashMap<Entity, ScrollbarLegacyLayout>,
+    pub(crate) auto_sizes: HashMap<Entity, f32>,
     pub(crate) text_links: HashMap<Entity, crate::canvas_text_links::LinkLayout>,
     pub(crate) script_geometry_key: Option<CanvasGeometryKey>,
 }
@@ -537,7 +538,7 @@ impl CanvasFrame {
         let legacy = self.solve_geometry(world, view, &hierarchy, scrollbars, &slider_rects, &text_inputs, false).expect("normal Canvas measurement uses its fallback");
         self.script_geometry_key = key;
         self.validate_control_bindings(world, view.id);
-        self.rebuild_text_links(world, text_inputs.markup, &text_inputs.overflow);
+        self.rebuild_text_links(world, text_inputs);
         legacy
     }
 
