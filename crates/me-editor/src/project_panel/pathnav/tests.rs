@@ -75,7 +75,7 @@ fn project_path_navigation_keeps_the_tail_hit_and_supports_alt_arrows_in_either_
         let bounds = find_rect(&tree, "ProjectBreadcrumbs").unwrap();
         let search = find_rect(&tree, "ProjectSearchInput").unwrap();
         assert!(crumb.width >= 44.0 && crumb.x + crumb.width <= bounds.x + bounds.width + 0.1);
-        assert!(search.width >= 45.0);
+        assert!(search.width >= 96.0, "search width at {width}: {}", search.width);
         assert_eq!(hover_name(&tree, crumb.x + 10.0, crumb.y + 9.0), "Crumb_3");
         assert!(find_rect(&tree, "ProjectPathUp").is_some());
     }
@@ -105,6 +105,40 @@ fn project_path_navigation_keeps_the_tail_hit_and_supports_alt_arrows_in_either_
     let wide = panel(&state, 820.0);
     press(&wide, &mut state, &mut app, "Crumb_0");
     assert_eq!(state.current_dir, assets);
+}
+
+#[test]
+fn narrow_project_search_stays_usable_alongside_navigation_and_tools() {
+    let stage = stage();
+    let assets = stage.path().join("assets");
+    let first = assets.join("First");
+    let second = assets.join("Second");
+    fs::create_dir_all(&first).unwrap();
+    fs::create_dir_all(&second).unwrap();
+    let mut state = EditorState::for_project(stage.path().to_owned(), assets);
+    let mut app = crate::build_editor_shell_app(true);
+    state.project_two_column = false;
+    state.open_folder(first.clone());
+    state.open_folder(second.clone());
+    let tree = panel(&state, 185.0);
+    let search = find_rect(&tree, "ProjectSearchInput").unwrap();
+    assert!(search.width >= 96.0 && search.x + search.width <= 185.0);
+    for id in ["ProjectPathBack", "ProjectPathUp", "ProjCreateBtn", "ProjTypeFilterBtn", "AssetRefreshBtn"] {
+        let r = find_rect(&tree, id).expect(id);
+        assert!(r.x >= 0.0 && r.x + r.width <= 185.0, "{id} is clipped");
+        assert_eq!(hover_name(&tree, r.x + r.width * 0.5, r.y + r.height * 0.5), id);
+    }
+    press(&tree, &mut state, &mut app, "ProjectSearchInput");
+    let mut input = EditorInputController::default();
+    input.handle_ime_commit("First", &mut state);
+    assert_eq!(state.project_search, "First");
+    let tree = panel(&state, 185.0);
+    press(&tree, &mut state, &mut app, "ProjectPathBack");
+    assert_eq!(state.current_dir, first);
+    let tree = panel(&state, 185.0);
+    press(&tree, &mut state, &mut app, "ProjectPathForward");
+    assert_eq!(state.current_dir, second);
+    assert_eq!(state.project_search, "First");
 }
 
 #[test]

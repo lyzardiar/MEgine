@@ -223,6 +223,7 @@ fn build_project_main(tree: &mut UiTree, state: &EditorState, w: f32, h: f32, re
     );
 
     let compact = w < 520.0;
+    let narrow_search = w < 224.0;
     let filt_active = state.project_type_filter != AssetTypeFilter::All;
     let filt_lbl = if filt_active { state.project_type_filter.label() } else { "Type" };
     let search_width = (w * 0.28).clamp(140.0, 220.0);
@@ -327,7 +328,7 @@ fn build_project_main(tree: &mut UiTree, state: &EditorState, w: f32, h: f32, re
     let busy = state.asset_refresh.running();
     let (id, icon) = if busy { ("AssetCancelRefreshBtn", ic::X) } else { ("AssetRefreshBtn", ic::REFRESH_CW) };
     let ref_btn = kit::icon_btn(tree, state, id, icon, 24.0, 13.0, false, pk::TEXT);
-    if !compact { tree.add_child(tools, ref_btn); }
+    if !compact || narrow_search { tree.add_child(tools, ref_btn); }
 
     let sbox = tree.spawn(
         "ProjectSearchWrap",
@@ -347,10 +348,15 @@ fn build_project_main(tree: &mut UiTree, state: &EditorState, w: f32, h: f32, re
     let placeholder = if w < 230.0 { "Search assets".into() } else { format!("Search in {scope}") };
     let search = kit::search_box(tree, "ProjectSearchInput", &state.project_search, &placeholder, focused, &state.ime_preedit);
     tree.add_child(sbox, search);
-    if compact { tree.add_child(sbox, ref_btn); }
-    tree.add_child(tools, sbox);
+    if compact && !narrow_search { tree.add_child(sbox, ref_btn); }
+    if !narrow_search { tree.add_child(tools, sbox); }
     tree.add_child(main, bar);
     if compact { tree.add_child(main, tools); }
+    if narrow_search {
+        let search_bar = kit::row(tree, "ProjectSearchBar", BAR_H, 5.0, [8.0, 8.0]);
+        tree.add_child(search_bar, sbox);
+        tree.add_child(main, search_bar);
+    }
     let l = kit::hline(tree, "ProjectBar::line");
     tree.add_child(main, l);
 
@@ -358,7 +364,7 @@ fn build_project_main(tree: &mut UiTree, state: &EditorState, w: f32, h: f32, re
     let filtered = !state.project_search.trim().is_empty() || filt_active;
     let results = state.project_matches();
     let items = state.project_view(results.as_deref());
-    let toolbar_h = if compact { 2.0 * BAR_H } else { BAR_H };
+    let toolbar_h = if narrow_search { 3.0 * BAR_H } else if compact { 2.0 * BAR_H } else { BAR_H };
     let config_h = crate::state::input_actions_editor::project_row(tree, main, state, w);
     let grid_h = (h - toolbar_h - 1.0 - FOOT_H - 1.0 - config_h).max(20.0);
     let grid = tree.spawn(

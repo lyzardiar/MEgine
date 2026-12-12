@@ -169,6 +169,8 @@ fn compact_dock_preserves_grid_and_preferred_tree_width() {
         assert_eq!(preview.x + preview.width, width);
         if width == 1000.0 { assert_eq!(folder.width, 340.0); }
         assert!(find_named_rect(&tree, "ProjectGrid::row_0").is_some());
+        let search = find_named_rect(&tree, "ProjectSearchInput").unwrap();
+        assert!(search.width >= 96.0 && search.x >= preview.x && search.x + search.width <= width);
         let zoom = find_named_rect(&tree, "Slider_ProjZoom").unwrap();
         assert!(zoom.x >= preview.x && zoom.x + zoom.width <= width);
     }
