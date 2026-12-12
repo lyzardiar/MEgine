@@ -76,13 +76,24 @@ pub(super) fn verify(editor: &mut Editor, output: &Path) -> Result {
             format!("{label} Bake did not restore Ready in the same Play session: {:?}", editor.state.nav.error))?;
         bake_banner(editor, "Ready")?;
         editor.state.step_play_frame(&mut editor.app);
-        let resumed = sample(&mut editor.app.world, at_step + 3)?;
+        // On a new navigation revision the first fixed step installs the new
+        // path at rest. Only the following step may integrate movement.
+        let planned = sample(&mut editor.app.world, at_step + 3)?;
+        let [agent] = planned.agents.as_slice() else { return Err("N5 expected a single replanned agent".into()); };
+        require(planned.asset_status == Asset::Ready && planned.asset_guid == Some(GUID) && planned.asset_path == MESH
+            && agent.stable_id == 11 && agent.state == AgentState::Moving && agent.path_status == Some(Status::Complete)
+            && !agent.waypoints.is_empty() && agent.velocity == [0.; 3] && agent.position == stopped_position,
+            format!("{label} expected a complete replan at rest, got {:?} {:?} at {:?}, velocity {:?}",
+                agent.state, agent.path_status, agent.position, agent.velocity))?;
+        editor.state.step_play_frame(&mut editor.app);
+        let resumed = sample(&mut editor.app.world, at_step + 4)?;
         let [agent] = resumed.agents.as_slice() else { return Err("N5 expected a single recovered agent".into()); };
         require(agent.stable_id == 11 && agent.state == AgentState::Moving && agent.path_status == Some(Status::Complete)
             && agent.velocity != [0.; 3] && agent.position != stopped_position,
-            format!("{label} agent failed to resume on the next step"))?;
-        println!("N5 END {label}: F{} stopped {:?}; F{} moving {:?}", at_step + 1, stopped_position, at_step + 3, agent.position);
-        super::feedback::telemetry(editor, 11, at_step + 3)?;
+            format!("{label} agent failed to resume one step after replanning"))?;
+        println!("N5 END {label}: F{} stopped {:?}, F{} replanned at rest, F{} moving {:?}",
+            at_step + 1, stopped_position, at_step + 3, at_step + 4, agent.position);
+        super::feedback::telemetry(editor, 11, at_step + 4)?;
         frames.push(resumed);
         editor.command("StopButton")?;
     }
