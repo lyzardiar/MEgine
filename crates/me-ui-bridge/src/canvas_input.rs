@@ -260,10 +260,10 @@ impl CanvasRuntime {
     /// Install the main Game view before callbacks, including before its first layout.
     pub fn prepare_script_view(&mut self, world: &mut World, view: CanvasView, screen: Option<std::sync::Arc<CanvasScreenPlan>>) {
         if !view.is_main_game() { return; }
-        let view = screen.as_ref().map_or(view, |plan| plan.view(view.id, view.viewport));
-        let previous_id = self.prepared_script_view.as_ref().map(|(view, _)| view.id).or_else(|| self.frame.view().filter(|view| view.is_main_game()).map(|view| view.id));
+        let view = screen.as_ref().map_or(view, |plan| CanvasView { layout_in_target_pixels: view.layout_in_target_pixels, ..plan.view(view.id, view.viewport) });
+        let previous = self.prepared_script_view.as_ref().map(|(view, _)| *view).or_else(|| self.frame.view().filter(|view| view.is_main_game()));
         let previous_viewport = self.script_viewport.or_else(|| self.frame.view().filter(|view| view.is_main_game()).map(|view| view.viewport));
-        if previous_id != Some(view.id) || previous_viewport != Some(view.viewport) || !view.viewport.is_valid() {
+        if previous.is_none_or(|old| old.id != view.id || old.layout_in_target_pixels != view.layout_in_target_pixels) || previous_viewport != Some(view.viewport) || !view.viewport.is_valid() {
             me_script::ScriptCanvasLayoutSource::invalidate(world);
         }
         self.script_viewport = Some(view.viewport);
@@ -295,7 +295,11 @@ impl CanvasRuntime {
 
     /// Rebuild the single interactive screen from the plan shared with rendering.
     pub fn layout_screen(&mut self, world: &mut World, id: u64, viewport: CanvasViewport, plan: std::sync::Arc<CanvasScreenPlan>) -> &CanvasFrame {
-        let view = plan.view(id, viewport);
+        self.layout_screen_view(world, CanvasView::new(id, viewport, None), plan)
+    }
+
+    pub fn layout_screen_view(&mut self, world: &mut World, view: CanvasView, plan: std::sync::Arc<CanvasScreenPlan>) -> &CanvasFrame {
+        let view = CanvasView { layout_in_target_pixels: view.layout_in_target_pixels, ..plan.view(view.id, view.viewport) };
         self.frame.screen = Some(plan);
         self.relayout(world, view);
         self.publish_script_scrolls_before_input(world);
@@ -316,9 +320,9 @@ impl CanvasRuntime {
 
     fn relayout_tracking_owners(&mut self, world: &mut World, view: CanvasView, track_owners: bool, route_triggers: bool) -> &CanvasFrame {
         let publishes_coordinates = !self.visual_subpass && !self.frame.scene_ghost_layout
-            && view.is_main_game() && self.prepared_script_view.as_ref().is_none_or(|(prepared, _)| prepared.id == view.id)
+            && view.is_main_game() && self.prepared_script_view.as_ref().is_none_or(|(prepared, _)| prepared.id == view.id && prepared.layout_in_target_pixels == view.layout_in_target_pixels)
             && self.script_viewport.is_none_or(|viewport| viewport == view.viewport);
-        if publishes_coordinates && self.frame.view().is_none_or(|old| old.id != view.id || old.viewport != view.viewport) {
+        if publishes_coordinates && self.frame.view().is_none_or(|old| old.id != view.id || old.viewport != view.viewport || old.layout_in_target_pixels != view.layout_in_target_pixels) {
             me_script::ScriptCanvasCoordinates::invalidate(world);
         }
         let trigger_boundary = route_triggers && self.begin_trigger_layout(view);

@@ -1,5 +1,6 @@
 //! Game View pointer, wheel, keyboard and text input.
 
+pub(crate) mod resolution;
 mod text;
 pub(crate) mod touch;
 pub(crate) use text::reverse_tab_fixed_steps_and_lifecycle_replay;
@@ -57,7 +58,7 @@ pub(crate) struct GameParticleDrawFrame3D(pub ParticleDrawFrame3D);
 pub(crate) fn layout_game_canvas(world: &mut me_ecs::World, runtime: &mut CanvasRuntime, view: CanvasView) {
     if let Some(screen) = world.get_resource::<GameScreenPlan>().and_then(|plan| plan.0.as_ref()) {
         let plan = screen.canvas_plan();
-        runtime.layout_screen(world, view.id, view.viewport, plan);
+        runtime.layout_screen_view(world, view, plan);
     } else { runtime.layout_frame(world, view); }
 }
 
@@ -107,6 +108,9 @@ fn game_pixel_status(scene: &ExtractedScene, slot: UiRect, texture_limit: u32) -
 pub(crate) fn game_pixel_status_for_slot(world: &me_ecs::World, slot: UiRect) -> GamePixelStatus {
     let scene = world.resource::<ExtractedScene>();
     let limit = game_viewport_metrics(world).texture_limit;
+    if resolution::fixed(world).is_some() && physical_game_slot(slot).is_none() { return GamePixelStatus::Paused; }
+    let slot = resolution::camera_rect(world, slot);
+    if resolution::unsupported(world) { return GamePixelStatus::Unavailable("Fixed resolution exceeds this device's limits"); }
     if scene.camera.pixel_perfect_2d.is_some() && let Some(frame) = world.get_resource::<GameParticleDrawFrame3D>() {
         return game_pixel_status(&ExtractedScene { particle_draws_3d: frame.0.clone(), ..scene.clone() }, slot, limit);
     }
@@ -212,7 +216,11 @@ impl EditorState {
                 if !self.game_captured() { continue; }
                 let input = &mut self.game_input;
                 if let Some(position) = position {
-                    let cursor = Vec2::from_array(position) - Vec2::new(slot.x, slot.y);
+                    let cursor = if resolution::fixed(&app.world).is_some() {
+                        physical_game_slot(slot).and_then(|slot| viewport_for_game_slot(&app.world, slot, GamePixelStatus::Disabled)
+                            .window_to_target_unbounded(position)).map(Vec2::from_array)
+                    } else { Some(Vec2::from_array(position) - Vec2::new(slot.x, slot.y)) };
+                    let Some(cursor) = cursor else { continue };
                     if !event.consumed { input.platform.cursor_delta += cursor - input.platform.cursor_position; }
                     input.platform.cursor_position = cursor;
                 }
@@ -231,6 +239,9 @@ impl EditorState {
     }
 
     pub(crate) fn canvas_reference(&self, world: &mut me_ecs::World) -> CanvasViewport {
+        if let crate::state::GameAspect::Fixed([w, h]) = self.game_aspect
+            && resolution::validate([w, h], game_viewport_metrics(world).texture_limit).is_ok()
+        { return CanvasViewport::from_target(w, h, 1.0); }
         let (size, target, dpi_scale) = self.last_valid_game_slot.unwrap_or_else(|| {
             let reference = world.query::<&UiCanvas>().iter(world).next().is_some()
                 .then(|| me_ui_bridge::first_active_overlay(world)).flatten()
@@ -312,6 +323,7 @@ impl EditorState {
     }
 
     pub(crate) fn build_live_viewport_tree(&mut self, app: &mut App, size: [u32; 2], mut collect: impl FnMut(&UiTree) -> PaintOutput) -> (UiTree, PaintOutput) {
+        resolution::sync(&mut app.world, self.game_aspect);
         let [width, height] = size.map(|axis| axis as f32);
         crate::localization_preview::sync(self, &mut app.world);
         self.refresh_canvas_reference(app);
@@ -482,7 +494,11 @@ impl EditorState {
         }
         let view = sync_game_view(app, self, slot).1;
         let event = route_pointer_sample(&mut app.world, view, contact.sample);
-        me_ui_bridge::publish_game_touch(&mut app.world, contact, event.consumed);
+        let mut game_contact = contact;
+        if view.layout_in_target_pixels {
+            game_contact.sample.position = contact.sample.position.and_then(|point| view.viewport.window_to_target_unbounded(point));
+        }
+        me_ui_bridge::publish_game_touch(&mut app.world, game_contact, event.consumed);
         self.observe_game_pointer(app, slot, &event);
         true
     }
@@ -649,6 +665,10 @@ fn game_slot_viewport(world: &me_ecs::World, slot: UiRect) -> Option<CanvasViewp
 fn viewport_for_game_slot(world: &me_ecs::World, physical: UiRect, pixel: GamePixelStatus) -> CanvasViewport {
     let size = [physical.width, physical.height];
     let metrics = game_viewport_metrics(world);
+    if let Some(target) = resolution::fixed(world) {
+        let target_size = if resolution::validate(target, metrics.texture_limit).is_ok() { target } else { [0; 2] };
+        return CanvasViewport { window_slot: physical, target_size, dpi_scale: 1.0 };
+    }
     let target_size = if matches!(pixel, GamePixelStatus::Active(_)) { physical_size(size) }
         else { viewport_dimensions(world, size).map(|side| side.min(metrics.texture_limit)) };
     CanvasViewport { window_slot: physical, target_size, dpi_scale: metrics.dpi_scale }
@@ -662,20 +682,23 @@ pub(crate) fn live_game_pixel_status(world: &me_ecs::World) -> GamePixelStatus {
 pub(crate) fn game_view(world: &me_ecs::World, slot: UiRect, target_size: [u32; 2], scene: &ExtractedScene) -> CanvasView {
     let metrics = game_viewport_metrics(world);
     let window_slot = physical_game_slot(slot).unwrap_or(slot);
-    let viewport = CanvasViewport { window_slot, target_size, dpi_scale: metrics.dpi_scale };
-    CanvasView::from_extracted(2, viewport, scene, metrics.texture_limit)
+    let fixed = resolution::fixed(world).is_some();
+    let viewport = CanvasViewport { window_slot, target_size, dpi_scale: if fixed { 1.0 } else { metrics.dpi_scale } };
+    CanvasView { layout_in_target_pixels: fixed, ..CanvasView::from_extracted(2, viewport, scene, metrics.texture_limit) }
 }
 
 pub(crate) fn sync_game_view(app: &mut App, state: &EditorState, slot: UiRect) -> (crate::ViewportSceneSlot, CanvasView) {
+    resolution::sync(&mut app.world, state.game_aspect);
+    let supported = !resolution::unsupported(&app.world);
     let metrics = game_viewport_metrics(&app.world);
-    let Some(physical) = physical_game_slot(slot).filter(|_| metrics.dpi_scale.is_finite() && metrics.dpi_scale > 0.0) else {
+    let Some(physical) = physical_game_slot(slot).filter(|_| supported && metrics.dpi_scale.is_finite() && metrics.dpi_scale > 0.0) else {
         app.world.insert_resource(GameScreenPlan::default());
         if let Some(mut viewport) = app.world.get_resource_mut::<me_render::CameraFollowViewport2D>() {
             viewport.target_size = [0; 2];
             viewport.polygon_target_size = Some([0; 2]);
         }
         app.world.insert_resource(GameCameraFrame::default());
-        let target_size = if metrics.dpi_scale.is_finite() && metrics.dpi_scale > 0.0 {
+        let target_size = if supported && metrics.dpi_scale.is_finite() && metrics.dpi_scale > 0.0 {
             [slot.width, slot.height].map(|axis| if axis.is_finite() && axis >= 1.0 { axis.round() as u32 } else { 0 })
         } else { [0; 2] };
         let view = CanvasView::new(2, CanvasViewport { window_slot: slot, target_size, dpi_scale: metrics.dpi_scale }, None);
@@ -684,10 +707,11 @@ pub(crate) fn sync_game_view(app: &mut App, state: &EditorState, slot: UiRect) -
         }
         return (None, view);
     };
-    let aspect = physical.width / physical.height;
+    let camera_rect = resolution::camera_rect(&app.world, physical);
+    let aspect = camera_rect.width / camera_rect.height;
     let continuous = viewport_for_game_slot(&app.world, physical, GamePixelStatus::Disabled).target_size;
     if let Some(mut viewport) = app.world.get_resource_mut::<me_render::CameraFollowViewport2D>() {
-        viewport.target_size = [physical.width as u32, physical.height as u32];
+        viewport.target_size = [camera_rect.width as u32, camera_rect.height as u32];
         viewport.polygon_target_size = Some(continuous);
         viewport.max_texture_side = metrics.texture_limit;
     }
@@ -697,10 +721,10 @@ pub(crate) fn sync_game_view(app: &mut App, state: &EditorState, slot: UiRect) -
     if state.is_playing && scene.active_camera.is_some() && let Some(frame) = app.world.get_resource::<GameParticleDrawFrame3D>() {
         scene.particle_draws_3d = frame.0.clone();
     }
-    let pixel = game_pixel_status(&scene, physical, metrics.texture_limit);
+    let pixel = game_pixel_status(&scene, camera_rect, metrics.texture_limit);
     let mut viewport = viewport_for_game_slot(&app.world, physical, pixel);
     // An oversized physical slot can still have a smaller fallback target. Do not re-enable pixel rendering on it.
-    if [physical.width, physical.height].into_iter().any(|side| side > metrics.texture_limit as f32) {
+    if [camera_rect.width, camera_rect.height].into_iter().any(|side| side > metrics.texture_limit as f32) {
         scene.camera.pixel_perfect_2d = None;
     }
     let target = |size| CameraStackTarget2D { size, max_texture_side: metrics.texture_limit, has_depth: true };
@@ -714,7 +738,7 @@ pub(crate) fn sync_game_view(app: &mut App, state: &EditorState, slot: UiRect) -
             scene.active_camera = member.entity();
             scene.camera = member.extracted_camera();
         }
-        let current_pixel = game_pixel_status(&scene, physical, metrics.texture_limit);
+        let current_pixel = game_pixel_status(&scene, camera_rect, metrics.texture_limit);
         let updated = viewport_for_game_slot(&app.world, physical, current_pixel);
         if updated.target_size != viewport.target_size {
             viewport = updated;
@@ -730,7 +754,8 @@ pub(crate) fn sync_game_view(app: &mut App, state: &EditorState, slot: UiRect) -
         follow.polygon_target_size = Some([w, h]);
     }
     CanvasScreenPresentation::report_diagnostics(&mut app.world, plan.as_deref());
-    let view = CanvasView::from_extracted(2, viewport, &scene, metrics.texture_limit);
+    let view = CanvasView { layout_in_target_pixels: resolution::fixed(&app.world).is_some(),
+        ..CanvasView::from_extracted(2, viewport, &scene, metrics.texture_limit) };
     if state.is_playing {
         let script_plan = plan.as_ref().map(|screen| screen.canvas_plan());
         app.world.resource_scope(|world, mut canvas: me_ecs::Mut<CanvasRuntime>| canvas.prepare_script_view(world, view, script_plan));
@@ -801,6 +826,12 @@ mod tests {
         assert_eq!(viewport.window_slot, UiRect { x: 20.0, y: 15.0, ..slot });
         let local = viewport.window_to_target([28.0, 23.0]).unwrap();
         assert!((Vec2::from_array(local) - Vec2::splat(8.0)).length() < 0.0001);
+        resolution::sync(&mut world, crate::state::GameAspect::Fixed([1920, 1080]));
+        let GamePixelStatus::Active(fixed) = game_pixel_status_for_slot(&world, slot) else { panic!("fixed pixel camera unavailable"); };
+        let expected = world.resource::<ExtractedScene>().pixel_perfect_layout([1920, 1080], 8192).unwrap().unwrap();
+        assert_eq!(fixed, expected);
+        assert_eq!(game_slot_viewport(&world, slot).unwrap().target_size, [1920, 1080]);
+        resolution::sync(&mut world, crate::state::GameAspect::Free);
         world.resource_mut::<ExtractedScene>().camera.pixel_perfect_2d = None;
         let scaled = game_slot_viewport(&world, slot).unwrap();
         assert_eq!(scaled.target_size, [1200, 675]);

@@ -79,6 +79,7 @@ impl super::GameInput {
 impl EditorState {
     fn text_owner(&self, app: &App, request: CanvasImeRequest) -> Option<TextOwner> {
         if crate::scene_leave::blocking(self) || self.game_input.text.window_focused != Some(true) { return None; }
+        if self.active_modal == crate::state::ActiveModal::GameResolution { return None; } // ASCII pixel dimensions
         if self.active_modal == crate::state::ActiveModal::SceneOpen { return Some(TextOwner::SceneOpen); }
         if self.active_modal == crate::state::ActiveModal::SceneSaveAs { return Some(TextOwner::SceneSaveAs); }
         if self.external_projects.routed() { return self.external_projects.ime_active().then_some(TextOwner::ExternalPath); }

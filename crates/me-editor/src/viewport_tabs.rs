@@ -122,7 +122,11 @@ pub fn build_game_pane(
             ..Default::default()
         },
     );
-    let [gw, gh] = game_content_size([w, area_h], state.game_aspect.ratio());
+    crate::game_input::resolution::sync(&mut app.world, state.game_aspect);
+    let size = game_content_size([w, area_h], state.game_aspect.ratio());
+    let [gw, gh] = if matches!(state.game_aspect, crate::state::GameAspect::Fixed(_)) && w >= 1.0 && area_h >= 1.0 {
+        size.map(|side| side.max(1.0))
+    } else { size };
     let slot = me_ui::UiRect { width: gw, height: gh, ..Default::default() };
     let display = crate::game_input::physical_game_slot(slot).map_or([0; 2], |slot| [slot.width as u32, slot.height as u32]);
     let pixel = game_pixel_status_for_slot(&app.world, slot);
@@ -296,18 +300,28 @@ pub(crate) fn build_game_toolbar(tree: &mut UiTree, state: &EditorState, pixel: 
     let gap = if dense_diagnostics { 2.0 } else if tight { 3.0 } else if narrow { 4.0 } else if hidden > 0 && width < 440.0 { 5.0 } else { 6.0 };
     let padding = if tight || dense_diagnostics { [6.0, 6.0] } else { [8.0, 8.0] };
     let bar = kit::row(tree, "GameToolbar", GAME_BAR_H, gap, padding);
+    let size_label;
+    let label = match state.game_aspect {
+        crate::state::GameAspect::Fixed(_) if narrow => "Fixed",
+        crate::state::GameAspect::Fixed([w, h]) => { size_label = format!("{w}×{h}"); size_label.as_str() }
+        crate::state::GameAspect::Free if narrow => "Free",
+        other => other.label(),
+    };
     let aspect = kit::text_btn(
         tree,
         state,
         "GameAspectBtn",
         None,
-        if narrow && state.game_aspect.ratio().is_none() { "Free" } else { state.game_aspect.label() },
+        label,
         !dense_diagnostics,
         22.0,
         true,
         state.open_menu == OpenMenu::GameAspect,
         pk::HI,
     );
+    if let crate::state::GameAspect::Fixed([w, h]) = state.game_aspect {
+        tree.get_mut(aspect).unwrap().accessible_label = Some(format!("Game resolution {w} × {h} pixels"));
+    }
     let locale = crate::localization_preview::toolbar(tree, state, width, true);
     let action_labels = ["Maximize On Play", "Mute Audio", "Stats", "Gizmos"];
     let full_diagnostic = (hidden > 0).then(|| format!("⚠ {hidden} Canvas Hidden"));

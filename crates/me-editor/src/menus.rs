@@ -480,6 +480,11 @@ pub fn attach_active_popover(
                 item_ex("Aspect_16x10", None, "16:10 Aspect", "", true, state.game_aspect == GameAspect::Ratio16x10),
                 item_ex("Aspect_4x3", None, "4:3 Aspect", "", true, state.game_aspect == GameAspect::Ratio4x3),
                 item_ex("Aspect_9x16", None, "9:16 Portrait", "", true, state.game_aspect == GameAspect::Ratio9x16),
+                MenuEntry::Separator,
+                item_ex("GameSize720p", None, "1280 × 720", "", true, state.game_aspect == GameAspect::Fixed([1280, 720])),
+                item_ex("GameSize1080p", None, "1920 × 1080", "", true, state.game_aspect == GameAspect::Fixed([1920, 1080])),
+                item_ex("GameSizePortrait", None, "1080 × 1920", "", true, state.game_aspect == GameAspect::Fixed([1080, 1920])),
+                item("GameSizeCustom", None, "Custom resolution…", ""),
             ],
         ),
     };

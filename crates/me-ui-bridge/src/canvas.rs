@@ -27,6 +27,8 @@ mod nodes;
 pub struct CanvasView {
     pub id: u64,
     pub viewport: CanvasViewport,
+    /// Lay out screen canvases in output pixels when a host embeds a fixed-resolution display.
+    pub layout_in_target_pixels: bool,
     pub camera: Option<FrameCamera>,
     /// Retains the extraction's selected identity when its matrices fail validation.
     pub presented_camera: Option<Entity>,
@@ -40,7 +42,7 @@ pub struct CanvasView {
 
 impl CanvasView {
     pub fn new(id: u64, viewport: CanvasViewport, camera: Option<FrameCamera>) -> Self {
-        Self { id, viewport, camera, presented_camera: camera.and_then(|camera| camera.entity), uses_runtime_display: false, world_preview: None, overlay_preview: None }
+        Self { id, viewport, layout_in_target_pixels: false, camera, presented_camera: camera.and_then(|camera| camera.entity), uses_runtime_display: false, world_preview: None, overlay_preview: None }
     }
 
     pub fn from_extracted(id: u64, viewport: CanvasViewport, scene: &ExtractedScene, max_texture_side: u32) -> Self {
@@ -633,6 +635,13 @@ pub fn layout_frame_with_text(world: &mut World, view: CanvasView, _text: &mut T
 fn prepare_root(world: &World, hierarchy: &CanvasHierarchy, view: CanvasView, screen_plan: Option<&crate::canvas_screen::CanvasScreenPlan>, entity: Entity, canvas: UiCanvas) -> Result<Option<CanvasRoot>, CanvasIssue> {
     let viewport = view.viewport;
     let target_size = viewport.target_size;
+    let layout_for = |viewport: CanvasViewport| {
+        if !view.layout_in_target_pixels { return canvas_layout(world, entity, viewport); }
+        let [w, h] = viewport.target_size;
+        let mut layout = canvas_layout(world, entity, CanvasViewport::from_target(w, h, viewport.dpi_scale));
+        layout.viewport = viewport;
+        layout
+    };
     let mode = canvas.render_mode;
     if view.id == crate::render_texture::AUX_CANVAS_VIEW {
         match (mode, canvas.camera_binding) {
@@ -651,7 +660,7 @@ fn prepare_root(world: &World, hierarchy: &CanvasHierarchy, view: CanvasView, sc
     let mut owner = CanvasOwner::Overlay;
     let mut camera_order = usize::MAX;
     let (layout, local_rect, projection, depth) = if mode == CanvasRenderMode::ScreenSpaceOverlay {
-        let layout = canvas_layout(world, entity, view.overlay_preview.map_or(viewport, |(reference, _)| reference));
+        let layout = layout_for(view.overlay_preview.map_or(viewport, |(reference, _)| reference));
         let screen = ScreenMap { rect: viewport.target_rect(), size: valid_size(layout.logical_size)? };
         let projection = if let Some((reference, camera)) = view.overlay_preview {
             CanvasProjection::scene_overlay(target_size, camera.ok_or(CanvasIssue::InvalidProjection)?, reference, screen.size).ok_or(CanvasIssue::InvalidProjection)?
@@ -685,7 +694,7 @@ fn prepare_root(world: &World, hierarchy: &CanvasHierarchy, view: CanvasView, sc
             let mut slot = viewport.window_slot;
             slot.width *= w / target_size[0] as f32;
             slot.height *= h / target_size[1] as f32;
-            let layout = canvas_layout(world, entity, CanvasViewport { window_slot: slot, target_size: [w as u32, h as u32], ..viewport });
+            let layout = layout_for(CanvasViewport { window_slot: slot, target_size: [w as u32, h as u32], ..viewport });
             let screen = ScreenMap { rect: UiRect { x, y, width: w, height: h }, size: valid_size(layout.logical_size)? };
             let projection = CanvasProjection::camera(target_size, camera, screen, d).ok_or(CanvasIssue::InvalidProjection)?;
             (layout, layout.root(), projection, 0.0)

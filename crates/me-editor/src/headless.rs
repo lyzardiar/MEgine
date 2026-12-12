@@ -357,6 +357,12 @@ pub fn run_capture_editor(out_path: &Path, args: &[String]) {
             _ => state::GameAspect::Free,
         };
     }
+    if args.iter().any(|a| a == "--game-resolution") {
+        let size = arg_value(args, "--game-resolution").ok_or("Missing WIDTHxHEIGHT.")
+            .and_then(|s| crate::game_input::resolution::parse_size(s, gpu.device.limits().max_texture_dimension_2d))
+            .unwrap_or_else(|error| panic!("Invalid --game-resolution: {error}"));
+        editor_state.game_aspect = state::GameAspect::Fixed(size);
+    }
     if let Some(g) = arg_value(args, "--gizmo") {
         editor_state.gizmo_mode = match g {
             "view" => GizmoMode::View,
@@ -552,7 +558,7 @@ pub fn run_capture_editor(out_path: &Path, args: &[String]) {
         editor_state.lighting_stats = compositor.lighting_stats;
         let update_game = needs_stats && stats.is_some();
         if update_game {
-            app.world.insert_resource(crate::compositor::GameFrameStats(stats));
+            app.world.insert_resource(compositor.game_frame_stats(stats));
             needs_stats = false;
         }
         if !update_game && !needs_lighting {

@@ -228,7 +228,7 @@ impl Probe {
         if let Some(profile) = &mut cpu_profile { profile.finish_stage(CpuStage::PrepareViews, Instant::now()); }
         let stats = self.compositor.render_frame_with_debugger(&views, overlay, &mut self.state, &paint,
             &self.target.view, [self.target.width, self.target.height]);
-        self.app.world.insert_resource(crate::compositor::GameFrameStats(stats));
+        self.app.world.insert_resource(self.compositor.game_frame_stats(stats));
         let submit_end = Instant::now();
         let elapsed = submit_end.duration_since(start).as_secs_f32() * 1000.0;
         self.state.record_frame_timing(elapsed, 1000.0 / 60.0);

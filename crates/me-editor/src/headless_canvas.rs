@@ -710,7 +710,7 @@ impl Verification {
         let views: Vec<_> = [scene.as_ref(), preview.as_ref(), game.as_ref()].into_iter().enumerate()
             .filter_map(|(id, slot)| slot.map(|(scene, w, h)| (id as u32, scene, *w, *h))).collect();
         let stats = self.compositor.render_frame(&views, overlay_cfg(&self.app, &self.state), false, &paint, &target.view, size);
-        self.app.world.insert_resource(crate::compositor::GameFrameStats(stats));
+        self.app.world.insert_resource(self.compositor.game_frame_stats(stats));
         let rgba = target.readback_rgba8(&self.gpu)?;
         let image = image::RgbaImage::from_raw(size[0], size[1], rgba).unwrap();
         image.save(path)?;

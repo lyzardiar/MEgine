@@ -1,6 +1,7 @@
 //! PinK × Unity workspace design tokens + editor layout/tool/menu enums + Euler <-> Quaternion helpers.
 
 use me_base::Quat;
+use me_ecs::bevy_ecs;
 use me_ui::Theme;
 
 /// sRGB hex -> `[r, g, b, a]` in 0..1 (UI colors are authored as display values).
@@ -175,7 +176,7 @@ impl CompKind {
 }
 
 /// Unity Game View aspect ratio presets.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, me_ecs::Resource)]
 pub enum GameAspect {
     #[default]
     Free,
@@ -183,6 +184,7 @@ pub enum GameAspect {
     Ratio16x10,
     Ratio4x3,
     Ratio9x16,
+    Fixed([u32; 2]),
 }
 
 impl GameAspect {
@@ -193,6 +195,7 @@ impl GameAspect {
             Self::Ratio16x10 => "16:10",
             Self::Ratio4x3 => "4:3",
             Self::Ratio9x16 => "9:16",
+            Self::Fixed(_) => "Fixed",
         }
     }
 
@@ -203,6 +206,8 @@ impl GameAspect {
             Self::Ratio16x10 => Some(16.0 / 10.0),
             Self::Ratio4x3 => Some(4.0 / 3.0),
             Self::Ratio9x16 => Some(9.0 / 16.0),
+            Self::Fixed([width, height]) if width > 0 && height > 0 => Some(width as f32 / height as f32),
+            Self::Fixed(_) => None,
         }
     }
 }
@@ -315,6 +320,7 @@ pub enum ActiveModal {
     SpriteDraftLeave,
     SceneOpen,
     SceneSaveAs,
+    GameResolution,
     SceneLeave,
     AudioMixerLeave,
 }

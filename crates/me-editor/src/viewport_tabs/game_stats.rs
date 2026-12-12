@@ -46,9 +46,14 @@ pub(super) fn build(
     tree.add_child(panel, hdr);
     let sep = kit::hline(tree, "GameStats::sep");
     tree.add_child(panel, sep);
-    let stats = (!frozen).then(|| app.world.get_resource::<crate::compositor::GameFrameStats>().and_then(|stats| stats.0)).flatten();
+    let frame = app.world.get_resource::<crate::compositor::GameFrameStats>().filter(|_| !frozen);
+    let stats = frame.and_then(|frame| frame.0);
     let aspect = if state.game_aspect.ratio().is_none() { "Free" } else { state.game_aspect.label() };
     let mut rows = vec![("slot", "Game Slot", format!("{gw}×{gh} px · {aspect}"))];
+    if matches!(state.game_aspect, crate::state::GameAspect::Fixed(_)) {
+        let size = frame.and_then(|frame| frame.1);
+        rows.push(("target", "Last Game target", size.map_or_else(|| UNAVAILABLE.to_owned(), |[w, h]| format!("{w}×{h} px"))));
+    }
     rows.extend(render_rows(stats));
     let audio = audio::host(app).filter(|host| host.device_status(app).is_some()).map(|host| host.bus(app, audio::Bus::Master));
     rows.push(("audio", "Scene audio", audio_value(audio, state.game_mute_audio)));

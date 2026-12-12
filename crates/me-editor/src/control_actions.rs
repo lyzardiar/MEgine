@@ -6,7 +6,7 @@ use crate::state::audio;
 use crate::scene_leave::{self, Action as SceneAction};
 use crate::project_panel::{LIST_MODE_ZOOM, ZOOM_MAX, ZOOM_MIN};
 use crate::state::{
-    AssetFavorite, AssetTypeFilter, EditorLayout, EditorState, FocusPanel, FocusedInput, GameAspect, HandlePivot,
+    AssetFavorite, AssetTypeFilter, EditorLayout, EditorState, FocusPanel, FocusedInput, HandlePivot,
     HandleSpace, OpenMenu, ViewportTab,
 };
 use crate::tool_actions::{apply_tool_slider, handle_tool_command};
@@ -245,11 +245,7 @@ pub fn handle_unity_command(
         "ToggleSidebarAssetsBtn" => state.show_sidebar_assets = !state.show_sidebar_assets,
 
         // Game Toolbar
-        "Aspect_Free" => state.game_aspect = GameAspect::Free,
-        "Aspect_16x9" => state.game_aspect = GameAspect::Ratio16x9,
-        "Aspect_16x10" => state.game_aspect = GameAspect::Ratio16x10,
-        "Aspect_4x3" => state.game_aspect = GameAspect::Ratio4x3,
-        "Aspect_9x16" => state.game_aspect = GameAspect::Ratio9x16,
+        id if crate::game_input::resolution::menu_command(id, state, app) => {}
         "GameStatsBtn" => state.game_show_stats = !state.game_show_stats,
         "GameCanvasDiagBtn" => {
             if let Some(canvas) = app.world.resource::<me_ui_bridge::CanvasRuntime>().frame().diagnostics().iter()

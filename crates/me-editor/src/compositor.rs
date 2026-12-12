@@ -42,7 +42,7 @@ pub type ViewportOverlayConfig = OverlayDrawDesc;
 
 /// Submission counts from the last rendered Game viewport. Other viewports do not contribute.
 #[derive(me_ecs::Resource, Default)]
-pub(crate) struct GameFrameStats(pub(crate) Option<Frame2dStats>);
+pub(crate) struct GameFrameStats(pub(crate) Option<Frame2dStats>, pub(crate) Option<[u32; 2]>);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct GameParticleCameraStats3D {
@@ -249,6 +249,11 @@ impl EditorCompositor {
     fn prepare_viewports_inner(canvas: &mut CanvasPreview, resources: CanvasResources<'_>, app: &mut me_app::App, state: &mut crate::state::EditorState, paint: &PaintOutput,
         masks: Vec<me_render::sprite_assets::SpriteReference>) -> (crate::ViewportSceneSlot, crate::ViewportSceneSlot, crate::ViewportSceneSlot)
     {
+        let metrics = crate::game_input::game_viewport_metrics(&app.world);
+        let device_limit = resources.gpu.device.limits().max_texture_dimension_2d;
+        if metrics.texture_limit > device_limit {
+            app.world.insert_resource(crate::game_input::GameViewportMetrics { texture_limit: device_limit, ..metrics });
+        }
         let particles = canvas.prepare_game_particles_3d(app, state, resources.renderer, paint);
         if !particles.is_empty() {
             app.world.insert_resource(crate::game_input::GameParticleDrawFrame3D(particles.clone()));
@@ -313,6 +318,12 @@ impl EditorCompositor {
         if !self.blitters.iter().any(|(id, _)| *id == view_id) {
             self.blitters.push((view_id, ViewportBlitRenderer::new(&self.gpu, self.output_format)));
         }
+    }
+
+    pub(crate) fn game_frame_stats(&self, frame: Option<Frame2dStats>) -> GameFrameStats {
+        let size = frame.and_then(|_| self.viewports.iter().find(|target| target.view_id == 2)
+            .map(|target| [target.width, target.height]));
+        GameFrameStats(frame, size)
     }
 
     pub fn ensure_viewport(&mut self, view_id: u32, width: u32, height: u32) -> &ViewportRenderTarget {

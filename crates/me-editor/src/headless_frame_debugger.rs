@@ -15,7 +15,7 @@ mod sprite_mask_evidence;
 mod static_mesh_lod;
 mod workspace_checks;
 
-use crate::compositor::{EditorCompositor, GameFrameStats};
+use crate::compositor::EditorCompositor;
 use crate::controls::{EditorInputController, hover_name};
 use crate::tool_state::frame_debugger_actions::{Attachment, Status};
 use crate::keyboard::EditorKeyInput;
@@ -217,7 +217,7 @@ impl Editor {
         let stats = self.compositor.render_frame_with_view_plans(views, overlay, &mut self.state, paint,
             &self.target.view, [self.target.width, self.target.height], lod);
         self.presented_frames += 1;
-        self.app.world.insert_resource(GameFrameStats(stats));
+        self.app.world.insert_resource(self.compositor.game_frame_stats(stats));
         if let Some(error) = &self.state.tools.frame_dbg.error { return Err(error.clone().into()); }
         Ok(())
     }
