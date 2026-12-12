@@ -446,3 +446,37 @@ fn canvas_control_editor_mask_toolbar_picking_and_scrub() {
     assert!(!editor.state.scene_mask_clip);
     assert_eq!(crate::rect_tool::pick(&mut editor.app, &editor.state, point, scene), Some(content));
 }
+
+#[test]
+fn canvas_locked_input_blocks_stale_choices_rebinding_and_mirror_edits() {
+    let mut ed = Editor::new();
+    ed.command("Menu_CreateUiInputField");
+    let owner = ed.state.selected.unwrap();
+    let original = Slot::InputText.resolve(&ed.app.world, owner).unwrap();
+    let replacement = ed.app.world.spawn((SceneName("Alternate".into()), me_ecs::LocalTransform::IDENTITY,
+        ParentEntity(owner), RectTransform::default(), UiText::default())).id();
+    assert!(validate(&ed.app.world, owner, Slot::InputText, replacement).is_ok());
+    assert!(edit_field(&mut ed.state, &mut ed.app, owner, "Input_FieldInitialText", "A12"));
+    let saved = ed.app.world.get::<UiInputField>(owner).unwrap().clone();
+    let mirror = ed.app.world.get::<UiText>(replacement).unwrap().text.clone();
+    let history = ed.app.world.resource::<me_scene::TransactionLog>().undo_len();
+    ed.command("Btn_InputPickText");
+    ed.state.locked_entities.insert(owner.to_bits());
+    let rows = picker_entries(&ed.state, &ed.app, "Btn_InputPickText").unwrap();
+    assert!(matches!(&rows[..], [MenuEntry::Item { enabled: false, .. }]));
+    ed.command("CanvasControlPick_Drop_FieldContentType_1");
+    ed.command(&format!("CanvasControlPick_Btn_InputPickText_{}", replacement.to_bits()));
+    ed.command("Btn_InputClearText");
+    ed.command("Btn_InputCreateTextSubtree");
+    assert!(drop_entity(&mut ed.state, &mut ed.app, "Slot_InputTextEntity", replacement));
+    assert!(edit_field(&mut ed.state, &mut ed.app, owner, "Input_FieldInitialText", "stale"));
+    assert_eq!(ed.app.world.get::<UiInputField>(owner), Some(&saved));
+    assert_eq!(ed.app.world.get::<UiText>(original).unwrap().text, "A12");
+    assert_eq!(ed.app.world.get::<UiText>(replacement).unwrap().text, mirror);
+    assert_eq!(ed.app.world.resource::<me_scene::TransactionLog>().undo_len(), history);
+    ed.state.locked_entities.remove(&owner.to_bits());
+    ed.command("CanvasControlPick_Drop_FieldContentType_1");
+    assert_eq!(ed.app.world.get::<UiInputField>(owner).unwrap().text, "12");
+    assert!(ed.state.undo(&mut ed.app).is_some());
+    assert_eq!(ed.app.world.get::<UiInputField>(owner), Some(&saved));
+}

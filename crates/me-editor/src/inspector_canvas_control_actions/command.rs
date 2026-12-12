@@ -34,15 +34,17 @@ pub(crate) fn handle(name: &str, state: &mut EditorState, app: &mut App, e: Enti
         return true;
     }
     if let Some(slot) = slot_by_id(name) {
+        if state.locked_entities.contains(&e.to_bits()) { return true; }
         if let Some((_, _, picker, _)) = SLOTS.iter().find(|s| s.0 == slot) { open_picker(state, picker); }
         return true;
     }
     if name.starts_with("List_InputOn") && !event_editable(state, e) { return true; }
     if SLOTS.iter().any(|s| s.2 == name) || ENUMS.iter().any(|(id, _)| *id == name) {
-        open_picker(state, name);
+        if !state.locked_entities.contains(&e.to_bits()) { open_picker(state, name); }
         return true;
     }
     if let Some((id, value)) = name.strip_prefix("CanvasControlPick_").and_then(|s| s.rsplit_once('_')) {
+        if state.locked_entities.contains(&e.to_bits()) { return true; }
         if let Ok(value) = value.parse::<u64>() {
             if let Some((slot, _, _, _)) = SLOTS.iter().find(|s| s.2 == id) { bind(state, app, e, *slot, Entity::try_from_bits(value)); }
             else { pick_enum(id, value as usize, state, app, e); }
@@ -107,6 +109,7 @@ fn handle_scroll_or_input(name: &str, state: &mut EditorState, app: &mut App, e:
                 return true;
             }
             "Btn_ScrollCreateContent" => {
+                if state.locked_entities.contains(&e.to_bits()) { return true; }
                 let viewport = Slot::ScrollViewport.resolve(world, e);
                 let mut ops = Vec::new();
                 if viewport.is_err() { ops.push(bind_op(e, Slot::ScrollViewport, None)); }
@@ -122,6 +125,7 @@ fn handle_scroll_or_input(name: &str, state: &mut EditorState, app: &mut App, e:
                 return true;
             }
             "Btn_ScrollReparentContent" => {
+                if state.locked_entities.contains(&e.to_bits()) { return true; }
                 if let Some((view, target)) = reparent_target(world, e) {
                     let index = crate::canvas_ops::next_sibling(world, Some(view));
                     commit(state, app, "Reparented Content under Viewport", vec![
@@ -158,6 +162,7 @@ fn handle_input(name: &str, state: &mut EditorState, app: &mut App, e: Entity) -
             return true;
         }
         "Btn_InputCreateTextSubtree" | "Btn_InputCreatePlaceholder" => {
+            if state.locked_entities.contains(&e.to_bits()) { return true; }
             let area = Slot::InputText.resolve(world, e).ok().and_then(|target| world.get::<ParentEntity>(target).map(|p| p.0))
                 .filter(|&parent| is_descendant(world, parent, e)).or_else(|| text_area(world, e));
             let (slot, label, records) = if name == "Btn_InputCreateTextSubtree" {

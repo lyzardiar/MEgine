@@ -105,6 +105,7 @@ fn commit(state: &mut EditorState, app: &mut App, label: &str, ops: Vec<SceneOp>
 }
 
 fn apply(state: &mut EditorState, app: &mut App, e: Entity, label: &str, edit: Edit, move_content: Option<bool>) {
+    if state.locked_entities.contains(&e.to_bits()) { return; }
     let ops = edit_ops(app, e, edit, move_content);
     commit(state, app, label, ops);
 }
@@ -374,6 +375,7 @@ pub(crate) fn drop_entity(state: &mut EditorState, app: &mut App, hit: &str, tar
     true
 }
 fn bind(state: &mut EditorState, app: &mut App, e: Entity, slot: Slot, target: Option<Entity>) {
+    if state.locked_entities.contains(&e.to_bits()) { return; }
     if let Some(target) = target && let Err(reason) = validate(&app.world, e, slot, target) { state.status_message = reason.into(); return; }
     let prev = slot.binding(&app.world, e);
     if prev.is_none() || prev == Some(me_scene::RuntimeCanvasEntityBinding::Unassigned) && target.is_none()
@@ -424,6 +426,11 @@ pub(crate) fn path(world: &World, mut e: Entity) -> String {
 pub(crate) fn picker_entries(state: &EditorState, app: &App, id: &str) -> Option<Vec<MenuEntry>> {
     if let Some(kind) = Control::from_menu(id) {
         return Some(menu::entries(state, app, kind));
+    }
+    if state.inspected_entity().is_some_and(|e| state.locked_entities.contains(&e.to_bits()))
+        && (ENUMS.iter().any(|(key, _)| *key == id) || SLOTS.iter().any(|slot| slot.2 == id))
+    {
+        return Some(vec![item_ex("CanvasControlPickerLocked", None, "GameObject is locked", "", false, false)]);
     }
     if let Some((_, labels)) = ENUMS.iter().find(|(key, _)| *key == id) {
         return Some(labels.iter().enumerate().map(|(i, label)| item(format!("CanvasControlPick_{id}_{i}"), None, *label, "")).collect());

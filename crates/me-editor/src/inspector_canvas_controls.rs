@@ -151,7 +151,7 @@ impl Form<'_> {
     fn picker(&mut self, row: UiNodeId, id: &str, i: usize) {
         let value = ENUMS.iter().find(|(key, _)| *key == id).unwrap().1[i];
         let open = self.state.open_menu == OpenMenu::CanvasPicker && self.state.canvas_picker.as_deref() == Some(id);
-        if id.starts_with("List_InputOn") && !actions::event_editable(self.state, self.e) {
+        if self.state.locked_entities.contains(&self.e.to_bits()) || id.starts_with("List_InputOn") && !actions::event_editable(self.state, self.e) {
             let label = kit::text_grow(self.tree, id, value, 11.0, pk::MUTED, FontKind::Sans);
             self.tree.add_child(row, label);
         } else {
@@ -192,6 +192,12 @@ impl Form<'_> {
         };
         let row = self.row(id, label, 24.0, self.narrow());
         let field = field_box(self.tree, id, self.state.hovered == id);
+        let locked = SLOTS.iter().any(|entry| entry.0 == slot) && self.state.locked_entities.contains(&self.e.to_bits());
+        if locked {
+            let node = self.tree.get_mut(field).unwrap();
+            node.kind = WidgetKind::Panel;
+            node.style.hit_test_transparent = true;
+        }
         if let Some(target) = target { self.tree.get_mut(field).unwrap().accessible_label = Some(actions::path(world, target)); }
         let style = self.tree.get(field).unwrap().style;
         let width = if locate {
@@ -203,13 +209,13 @@ impl Form<'_> {
             Err(Error::InvalidTarget | Error::Missing(_)) => RED,
             _ => style.border_color,
         };
-        if self.state.hovered == id && let Some(drag) = self.state.hier_drag_entity { color = if actions::validate(world, self.e, slot, drag).is_ok() { GREEN } else { RED }; }
+        if !locked && self.state.hovered == id && let Some(drag) = self.state.hier_drag_entity { color = if actions::validate(world, self.e, slot, drag).is_ok() { GREEN } else { RED }; }
         self.tree.set_style(field, UiStyle { border_color: color, ..style });
         let value = kit::text_grow(self.tree, format!("{id}::PathText"), &text, 11.0, if missing.is_some() { RED } else if target.is_some() { pk::HI } else { pk::MUTED }, FontKind::Sans);
         self.tree.add_child(field, value);
         self.tree.add_child(row, field);
         for (key, icon) in [(pick, ic::LOCATE_FIXED), (clear, ic::X)] {
-            let disabled = locate && ((key == pick && target.is_none()) || (key == clear && binding == me_scene::RuntimeCanvasEntityBinding::Unassigned));
+            let disabled = locked || locate && ((key == pick && target.is_none()) || (key == clear && binding == me_scene::RuntimeCanvasEntityBinding::Unassigned));
             let disabled_name;
             let name = if disabled { disabled_name = format!("{key}::Disabled"); &disabled_name } else { key };
             let button = kit::icon_btn(self.tree, self.state, name, icon, 20.0, 12.0, false, pk::TEXT);
