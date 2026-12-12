@@ -18,6 +18,7 @@ use me_ui::{Align, FlexDir, FontKind, TextAlign, UiNodeId, UiRect, UiStyle, UiTr
 
 pub(crate) mod inline_sprites;
 pub(crate) mod text_overflow;
+pub(crate) mod text_style;
 pub(crate) mod adaptive;
 pub(crate) mod canvas_form;
 pub(crate) mod sprite_browser;
@@ -161,6 +162,7 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
         }
         canvas_form::heading(tree, body, "TextMainTitle", "Main Settings");
         crate::inspector_font_ui::primary(tree, body, app, state, entity);
+        text_style::build(tree, state, world, body, entity, value);
         number(tree, state, body, "UiFontSize", "Font Size", value.font_size);
         number(tree, state, body, "UiLineHeight", "Line Height", value.line_height_scale);
         swatch(tree, state, body, "OpenColor_UiText", "Vertex Color", value.color);
@@ -579,6 +581,7 @@ pub(crate) fn field_in_row_with_prefix(tree: &mut UiTree, state: &EditorState, r
     let node = if state.focused_input == FocusedInput::InspectorCanvas && state.numeric_field.as_deref() == Some(field) {
         let invalid = (field == "RectRotZ" || field.starts_with("Layout")) && !crate::canvas_layout_actions::valid_number(field, &state.numeric_draft)
             || PIXEL_CAMERA_FIELDS.contains(&field) && pixel_camera_value(&state.numeric_draft).is_none()
+            || text_style::spacing_field(field) && text_style::spacing(&state.numeric_draft).is_none()
             || field == "OrderInLayer" && shared_order_invalid(state);
         tree.set_style(button, UiStyle { border_color: if invalid { pk::ERR } else { pk::PINK }, ..style });
         tree.spawn(format!("{id}::draft"), WidgetKind::TextInput {

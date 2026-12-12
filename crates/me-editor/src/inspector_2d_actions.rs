@@ -157,7 +157,7 @@ pub(crate) fn handle_command(name: &str, state: &mut EditorState, app: &mut App)
     if adaptive::command(name, state, app) { return true; }
     if crate::inspector_drag_drop_actions::entry_command(name, state, app) { return true; }
     if crate::inspector_2d::inspector_sprite_shape_2d::actions::command(name, state, app) || crate::inspector_sprite_mask::command(name, state, app) { return true; }
-    if inline_sprites::command(name, state, app) { return true; }
+    if inline_sprites::command(name, state, app) || crate::inspector_2d::text_style::command(name, state, app) { return true; }
     if crate::inspector_camera_follow_2d::actions::command(name, state, app) || crate::inspector_2d::inspector_ui_mask_actions::command(name, state, app) { return true; }
     if let Some(&id) = crate::inspector_2d::FOLDS.iter().find(|&&id| id == name) {
         if !state.canvas_fields_folded.remove(id) { state.canvas_fields_folded.insert(id); }
@@ -577,7 +577,7 @@ pub(crate) fn commit_field(state: &mut EditorState, app: &mut App) {
     }
     if crate::render_texture_actions::commit_field(state, &field) { return; }
     if crate::inspector_2d::inspector_sprite_shape_2d::fields::commit(state, app, &field) || crate::inspector_sprite_mask::commit_field(state, app, &field) { return; }
-    if inline_sprites::commit_field(state, app, &field) { return; }
+    if inline_sprites::commit_field(state, app, &field) || crate::inspector_2d::text_style::commit(state, app, &field) { return; }
     if crate::sprite_authoring_ui::unchanged_input(state, &field) { return; }
     if crate::inspector_skin2d::commit_field(state, &field) { return; }
     if crate::sprite_importer::tile_normal::commit(state, &field) || crate::lighting_2d_actions::commit_field(state, app, &field) { return; }

@@ -695,3 +695,83 @@ fn inspector_shared_controls_particles() {
         assert!(crate::workspace::find_rect(&p.tree(), TIME).is_some());
     }
 }
+
+#[test]
+fn ui_text_whole_style_routes_source_draft_keyboard_spacing_and_undo() {
+    use me_scene::UiText;
+    let mut p = Probe::new(200.0, "Header_TitleText", Some(CANVAS));
+    let bits = p.entity.to_bits();
+    let bold = format!("UiWholeTextBold_{bits}");
+    let italic = format!("UiWholeTextItalic_{bits}");
+    let spacing = format!("CanvasEdit_UiCharSpacing_{bits}");
+    let literal = "价格 <b> ≠ & \\ </link>";
+    p.app.world.get_mut::<UiText>(p.entity).unwrap().rich_text = false;
+    p.click("CanvasEdit_UiText");
+    p.key(KeyCode::KeyA, ModifiersState::CONTROL, None);
+    p.key(KeyCode::KeyP, ModifiersState::empty(), Some(literal));
+    p.click(&bold);
+    let mut normal = p.app.world.get::<UiText>(p.entity).unwrap().clone();
+    normal.text = literal.into();
+    normal.rich_text = false;
+    let source = me_ui::escape_rich_text(literal);
+    let text = p.app.world.get::<UiText>(p.entity).unwrap();
+    assert_eq!(text.text, format!("<b>{source}</b>"));
+    let parsed = me_ui::parse_rich_text(&text.text);
+    assert_eq!(parsed.text(), literal);
+    assert!(text.rich_text && parsed.styles().iter().all(|run| run.style.bold));
+    p.click(&italic);
+    p.click(&spacing);
+    p.replace_number("1.5");
+    p.tap(KeyCode::Enter);
+    let text = p.app.world.get::<UiText>(p.entity).unwrap();
+    let parsed = me_ui::parse_rich_text(&text.text);
+    assert!(parsed.diagnostics().is_empty() && !parsed.styles().is_empty());
+    assert!(parsed.styles().iter().all(|r| r.style.bold && r.style.italic && r.style.spacing_px == Some(1.5)));
+    p.click(&bold);
+    let styled = &p.app.world.get::<UiText>(p.entity).unwrap().text;
+    assert_eq!(styled, &format!("<cspace=1.5px><i>{source}</i></cspace>"));
+    let depth = p.history().0;
+    p.click(&spacing);
+    p.replace_number("NaN");
+    p.tap(KeyCode::Enter);
+    assert_eq!(p.history().0, depth);
+    for _ in 0..4 { p.state.undo(&mut p.app).unwrap(); }
+    assert_eq!(p.app.world.get::<UiText>(p.entity), Some(&normal));
+}
+
+#[test]
+fn ui_text_styles_refuse_driven_locked_or_retargeted_sources() {
+    use me_scene::{ButtonClickBinding, LocalizedTextBinding, UiButton, UiInputField, UiText};
+    let mut p = Probe::new(368.0, "Header_TitleText", Some(CANVAS));
+    let name = format!("UiWholeTextBold_{}", p.entity.to_bits());
+    let spacing = format!("CanvasEdit_UiCharSpacing_{}", p.entity.to_bits());
+    let original = p.app.world.get::<UiText>(p.entity).unwrap().clone();
+    let check = |p: &mut Probe| {
+        assert!(crate::workspace::find_rect(&p.tree(), &name).is_none());
+        assert!(crate::inspector_2d_actions::handle_command(&name, &mut p.state, &mut p.app));
+        assert_eq!(p.app.world.get::<UiText>(p.entity), Some(&original));
+    };
+    p.state.locked_entities.insert(p.entity.to_bits());
+    check(&mut p);
+    p.state.locked_entities.remove(&p.entity.to_bits());
+    p.app.world.entity_mut(p.entity).insert(LocalizedTextBinding { enabled: true, ..Default::default() });
+    check(&mut p);
+    p.app.world.entity_mut(p.entity).remove::<LocalizedTextBinding>();
+    let control = p.app.world.spawn(UiButton { on_click: ButtonClickBinding::SetText {
+        target_name: "Header_TitleText".into(), template: "frame {n}".into(),
+    }, ..Default::default() }).id();
+    check(&mut p);
+    p.app.world.entity_mut(control).remove::<UiButton>();
+    let input = UiInputField { on_value_changed: me_scene::InputTextBinding::SyncText { target_name: "Header_TitleText".into(), prefix: String::new() }, ..Default::default() };
+    p.app.world.entity_mut(control).insert(input);
+    check(&mut p);
+    p.app.world.entity_mut(control).remove::<UiInputField>();
+    p.click(&spacing);
+    p.replace_number("12");
+    let other = p.app.world.spawn(UiText::default()).id();
+    p.state.select_entity(Some(other), &p.app);
+    crate::inspector_2d_actions::commit_field(&mut p.state, &mut p.app);
+    assert_eq!(p.app.world.get::<UiText>(p.entity), Some(&original));
+    assert_eq!(p.app.world.get::<UiText>(other), Some(&UiText::default()));
+    assert_eq!(p.history().0, 0);
+}
