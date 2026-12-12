@@ -56,6 +56,9 @@ pub(super) fn wt05_sliced(editor: &mut Verification, out: &Path) -> Result {
     open(editor, &scene("WT05_Sliced"))?;
     probe_debug(editor, out, "WT05-sliced-f0", &[("PanelGroup", 5, 9), ("Icon", 1, 1), ("Ribbon", 4, 4)], Some(&[0]))?;
     select(editor, "PanelGroup");
+    let y = center(editor, "CanvasEdit_SortingGroupOrder")[1];
+    let body = find_named_rect(&editor.tree(), "InspectorBody").expect("Inspector body");
+    editor.state.insp_scroll = (editor.state.insp_scroll + y - body.y - 40.0).max(0.0);
     set_order(editor, 5);
     probe_debug(editor, out, "WT05-sliced-order5", &[("Icon", 1, 1), ("Ribbon", 4, 4), ("PanelGroup", 5, 9)], Some(&[0]))
 }
@@ -120,7 +123,7 @@ pub(super) fn cross_page_fixture(project: &Path) -> Result {
     fs::create_dir(&textures)?;
     let mut authored = fs::read_to_string(project.join(scene(S1)))?;
     authored.truncate(authored.find("        (\n            stable_id: 2,").ok_or("S1 camera record boundary")?);
-    for id in (64..190).chain(std::iter::once(250)) {
+    for id in (64..194).chain(std::iter::once(250)) {
         let name = format!("Slot{id}");
         let guid = format!("((83, 71, 50, 68, 174, 91, 74, 129, 150, 42, 199, 18, 88, 204, 0, {id}))");
         let relative = format!("{PACK}/Textures/Bindless/{name}.png");
@@ -278,7 +281,7 @@ pub(super) fn legacy(root: &Path, out: &Path) -> Result {
     let mut files = vec![bin, ron];
     files.extend(RON_HISTORY.iter().map(|path| root.join(path)));
     for folder in ["crates/me-scene/tests/fixtures", "crates/me-scene/src/format/fixtures"] {
-        for entry in fs::read_dir(root.join(folder))? { files.push(entry?.path()); }
+        for entry in fs::read_dir(root.join(folder))? { let path = entry?.path(); if path.is_file() { files.push(path); } }
     }
     files.sort();
     let mut reads = Vec::new();

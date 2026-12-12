@@ -293,7 +293,7 @@ def verify(run, baseline):
                 compare(run.output / f"player-editor-{name}.png", run.output / f"player-fallback-{name}.png", (w, h))
                 hit = json.loads((run.output / f"editor/{name}-debug.json").read_text(encoding="utf-8"))
                 miss = json.loads((run.output / f"fallback/{name}-debug.json").read_text(encoding="utf-8"))
-                require(hit["named_leaves"] == miss["named_leaves"] and editor_batches(hit) == editor_batches(miss), "fallback changed Editor leaf identity")
+                require(hit["named_leaves"] == miss["named_leaves"] and canonical_leaves(editor_batches(hit)) == canonical_leaves(editor_batches(miss)), "fallback changed Editor leaf identity")
             return "2/2 pixels and leaf spans match baked page"
         run.check("WT-06-page-removal-parity", missing_page_parity)
     else:

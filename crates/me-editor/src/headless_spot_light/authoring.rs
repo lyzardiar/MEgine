@@ -113,7 +113,8 @@ impl Editor {
         self.key(KeyCode::KeyZ, ModifiersState::CONTROL);
         require(self.snapshot() == *before && history(self) == (depth, 1), "Undo failed to restore the complete document")?;
         self.key(KeyCode::KeyY, ModifiersState::CONTROL);
-        require(self.snapshot() == *after && history(self) == (depth + 1, 0), "Redo failed to restore the complete edit")
+        let restored = self.snapshot();
+        require(restored == *after && history(self) == (depth + 1, 0), format!("Redo failed at depth {depth}: changed records {:?}", restored.entities.iter().filter(|r| !after.entities.contains(r)).map(|r| (&r.name, r.stable_id)).collect::<Vec<_>>()))
     }
 
     pub(super) fn authoring(&mut self, scene: &Path, output: &Path) -> Result<Value> {

@@ -148,6 +148,8 @@ class Run:
         debugger = self.output / "player" / "frame-debug" / case
         args = ["--project", project, "--scene", scene, "--width", str(width), "--height", str(height),
                 "--frames", "0", "--headless-capture", path]
+        if case != "Showcase":
+            args.append("--dark-room")
         if case in SHADOW_SLOTS:
             args += ["--frame-debug-capture", debugger, "--no-gpu-timestamps"]
         status, log = self.invoke(tag, "player", *args)

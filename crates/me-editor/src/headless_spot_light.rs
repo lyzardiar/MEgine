@@ -116,6 +116,7 @@ impl Editor {
         tools.fog_enabled = false;
         let mut pipeline = self.app.world.resource_mut::<RenderPipelineAsset>();
         pipeline.render_scale = 1.0;
+        pipeline.fallback_directional_light = false;
         pipeline.additional_light_shadows = true;
     }
 

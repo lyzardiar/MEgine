@@ -137,7 +137,7 @@ impl SceneRenderer {
         let dir_light = scene.dir_light.unwrap_or(crate::extract::ExtractedDirLight {
             direction: Vec3::new(-0.4, -0.8, -0.4).normalize(),
             color: Vec3::new(1.0, 0.96, 0.88),
-            intensity: 3.0,
+            intensity: if urp.fallback_directional_light { 3.0 } else { 0.0 },
         });
         let row2 = camera.view.row(2);
         let cam_forward = Vec3::new(-row2.x, -row2.y, -row2.z).normalize_or_zero();

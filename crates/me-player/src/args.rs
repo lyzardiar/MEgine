@@ -102,6 +102,7 @@ pub struct Options {
     pub benchmark_overhead: bool,
     pub static_mesh_lod_plan: Option<PathBuf>,
     pub replay_step: Option<u32>,
+    pub dark_room: bool,
     pub no_gpu_timestamps: bool,
     pub nographics: bool,
     pub animated_tiles_report: Option<PathBuf>,
@@ -176,6 +177,7 @@ impl Options {
             benchmark_overhead: false,
             static_mesh_lod_plan: None,
             replay_step: None,
+            dark_room: false,
             no_gpu_timestamps: false,
             nographics: false,
             animated_tiles_report: None,
@@ -331,6 +333,7 @@ impl Options {
                     options.gpu_profile_report = Some(path.into());
                 }
                 "--benchmark-overhead" => options.benchmark_overhead = true,
+                "--dark-room" => options.dark_room = true,
                 "--no-gpu-timestamps" => options.no_gpu_timestamps = true,
                 "--nographics" => options.nographics = true,
                 "--out" => output_dir = Some(value()?.into()),
@@ -501,6 +504,7 @@ impl Options {
         }
         if options.frame_debug_capture.is_none() {
             if options.replay_step.is_some() { return Err("--replay-step requires --frame-debug-capture".into()); }
+            if options.dark_room && options.capture.is_none() { return Err("--dark-room requires --headless-capture".into()); }
             if options.no_gpu_timestamps && options.gpu_profile_report.is_none() && options.is_headless() { return Err("--no-gpu-timestamps requires --frame-debug-capture or --gpu-profile-report".into()); }
         }
         if options.event_script.is_some() && !options.clicks.is_empty() {

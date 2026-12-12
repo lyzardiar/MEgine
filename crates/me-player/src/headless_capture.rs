@@ -126,6 +126,15 @@ pub(crate) fn capture(app: &mut App, project: &Path, scene: Option<&Path>, legac
     let gpu = GpuDevice::new_headless(config).map_err(|err| format!("initialize headless GPU: {err}"))?;
     let probe_animator = animator_events.is_some();
     let setup = |app: &mut App, script_entry| -> Result<_, String> {
+        if options.dark_room {
+            let mut pipeline = app.world.resource_mut::<me_render::RenderPipelineAsset>();
+            pipeline.fallback_directional_light = false;
+            pipeline.render_scale = 1.0;
+            pipeline.additional_light_shadows = true;
+            app.world.resource_mut::<me_render::ExtractedScene>().env = me_render::SceneEnvironment {
+                ambient_intensity: 0.0, ibl_intensity: 0.0, bloom_enabled: false, ssao_enabled: false, ..Default::default()
+            };
+        }
         let (canvas, presentation) = begin_offscreen_session(app, project, legacy, script_entry, options, &gpu)?;
         if options.frames == 0 || probe_animator || options.camera_follow_report.is_some() || options.animated_tiles_report.is_some()
             || options.particles_3d_report.is_some() || options.particle_2d_trail_evidence { canvas.refresh(app); }
