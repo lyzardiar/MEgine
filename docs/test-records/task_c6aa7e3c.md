@@ -37,3 +37,41 @@ python scripts/verify-animator-override-layer.py --prepare "$run/project"
 - 保留 `7cdcd0450fe2cda3190ef7d5fb7892804b097a10` 的通过项及原始产物。`74138ff` 已包含修复 `284a90f393b9332613b61fc4f723a388f0ba5bb3`。原始冻结候选 `d7b2d47` 早于该修复。
 - 复核 `task_a58684fd` 的 Debug 回执及逐档 `verdict.json`。视觉抽检 `frames/409/weight-rejected.png`（228 px 侧栏）和 `frames/200/weight-rejected.png`（200 px 侧栏），两条层名、错误和输入焦点均可读。回执另记录两档各四次强制截断后的悬停／焦点全文提示通过。证据根目录为 `G:/work/github/MEgine/tmp/docs-artifacts/task_a58684fd/`。
 - 补验入口仍为 `--verify-animator-override-layer-authoring`。在 `crates/me-editor/src/headless_animator_blend_tree_1d/sidebar/override_layer.rs` 增加层页签往返 Tab、基础层右键与图菜单检查，并对实际 200 px 侧栏拖动权重，检查松开前的事务数、松开提交及 Undo／Redo。
+
+### 冻结 Release 复验
+
+- QA 候选 `7cc96732a2a47477e6d4530cc3984bfdb8f4550b`，Windows x64 MSVC Release，默认特性。`git merge-base --is-ancestor 284a90f 7cc9673` 退出 `0`。候选清单 SHA-256 `6b2a8c62877b9013e6c378435a194063a19eac633b3bba257fdb670f1efb06ea`。Editor SHA-256 `da8a5b1ffcddbf9b3831aa5e08aaf59f956670d817ca6fd3c71ae4d8d84d7f44`，与清单一致。
+
+```powershell
+$root = 'G:/work/github/MEgine/tmp'
+$out = "$root/docs-artifacts/task_c6aa7e3c/7cc9673-release"
+python scripts/verify-animator-override-layer.py --prepare "$out/project"
+& "$root/shared-release-candidates/7cc9673/me-editor.exe" --nographics --verify-animator-override-layer-authoring "$out/frames" --project "$out/project"
+```
+
+夹具准备和回放均退出 `0`。409／381／200 px 窗口对应 228／200／200 px 侧栏，共 118 帧，三档的作者、编辑预览、Play、保存重开四阶段均通过。三档 `verdict.json` 及视觉抽检的两张 `weight-rejected.png` 与 `task_a58684fd` 的原始文件逐项 SHA-256 一致。AOL-U01 错误态两条层名完整，错误焦点留在 `Field_AnimLayerWeight`，层控件横向溢出为 `0 px`。三档各通过四次强制截断后的悬停和焦点全文提示。方向键、Space 切层、相邻 Tab／Shift+Tab 与基础层 Delete 通过。
+
+相对 `$out` 的关键帧为 `frames/{409,381,200}/weight-rejected.png`、`frames/{409,381,200}/AnimLayer{Base,Override}-{hover,focus}.png`、`frames/{409,381,200}/layer-switched.png`、`frames/{409,381,200}/base-protected.png` 和 `frames/409/weight-dragged.png`。该冻结候选的回放覆盖 228 px 滑条。完整 Tab 链、基础层菜单及 200 px 滑条补验入口由 `76ee087` 提供。
+
+### 集成 Debug 补验
+
+源码提交 `76ee08788e281e730f74fd54265a93c57f9a4ebb`。Editor SHA-256 `285bfa10a64eabd451bd70da7ab6a4b316cafd7bb273a074ded2d0e173c25b29`，回放前后核对一致。复用主工作区共享 `target`，执行单包构建和无头回放。
+
+```powershell
+$out = 'G:/work/github/MEgine/tmp/docs-artifacts/task_c6aa7e3c/74138ff-debug'
+cargo build --locked -p me-editor --bin me-editor --message-format=short
+python scripts/verify-animator-override-layer.py --prepare "$out/project"
+$editor = Join-Path $env:CARGO_TARGET_DIR 'debug/me-editor.exe'
+& $editor --nographics --verify-animator-override-layer-authoring "$out/frames" --project "$out/project"
+```
+
+构建、夹具准备、回放和 `git diff --cached --check` 均退出 `0`。409／381／200 px 窗口分别通过 70／70／72 帧。逐例补验结果如下，路径相对 `$out/frames/`。
+
+| 用例 | 实测结果 | 关键帧 |
+| --- | --- | --- |
+| AOL-U01 正反 Tab、层切换 | 409／381 窗口各通过 14 个正向及 14 个反向焦点。200 窗口含 `Graph` 返回，各通过 15 个。所有焦点控件均在可见范围内。方向键移动层焦点，Enter 切回基础层，Space 切到覆盖层，历史深度保持 7／0。 | `{409,381,200}/tab-{forward,reverse}-*.png`、`{409,381,200}/layer-keyboard-{base,override}.png` |
+| AOL-U02 Delete 与菜单 | 三档基础层 Delete 后仍显示固定权重 `1`，撤销／重做为 0／0。右键基础层行无菜单，基础图菜单无层操作，基础状态与边保持原样。 | `{409,381,200}/base-protected.png` |
+| AOL-U03 200 px 滑条 | 381 和 200 窗口均命中 200 px 侧栏内滑条。拖动采样点产生零事务，松开提交 `0.75`，撤销深度从 7 到 8。Undo 恢复 `0`，Redo 恢复 `0.75`。228 px 同项通过。 | `{381,200}/weight-dragged.png` |
+| AOL-U04～07 既有流程 | 各档作者、保存重开、编辑预览和 Play 四阶段全部通过，保留 `7cdcd04` 原结论及覆盖范围说明。 | `{409,381,200}/{remove-undone,saved,reopened,preview-stepped,play-restarted}.png` |
+
+原始日志、逐档 `verdict.json` 及 `receipt.json` 保存在 `$out`。补验回执 SHA-256 `504a04ea07710da955614d47d4c0921dbfe7e33875217f44ba789cc6e204d3b2`。Release 批次若要求同一冻结二进制覆盖新增三项断言，候选需纳入 `76ee087` 的回放变更。配置为 Windows x64 MSVC Release 默认特性，目标为 `me-editor`，复用上面的离屏命令。
