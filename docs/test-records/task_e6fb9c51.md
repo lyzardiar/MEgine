@@ -58,3 +58,23 @@
 ## 再次核对主干（2026-12-12）
 
 再次执行 `git fetch origin rewrite/v2`，退出 0，`FETCH_HEAD` 仍为 `f8804b75430efe8c97ebdcf951a02432df107694`。与 `18fe4b2` 比较 Cargo 配置、锁文件、crates 和 assets，仅外部工程目录提示文件变化；上述四项失败相关文件没有变化。没有含修复的同提交三程序候选，本次未重复运行无变化的失败用例，未构建或声称完成修复后复验。区域及浮力拼图文件存在；触控目录含 `canvas-multi-touch.json`，属于回放证据，不能作为触控视觉矩阵通过证据。
+
+## 修复合入后共享候选 `92eb1e2`
+
+主干 `92eb1e2438db988e2845f73c0702ff175ed62099` 包含 `a22689a` 和 `e8c4a92`。构建工作树 `7136fb19d4f0a418d2937d6abb8c5c9d1cfa536c` 与主干 Cargo 配置、锁文件、crates、assets 无差异。原 SHA 无共享候选，设置 `CARGO_TARGET_DIR=G:/work/github/MEgine/target` 后执行 `cargo build --locked --release -p me-cli -p me-editor -p me-player --bins --message-format=short`，受管队列退出 0；日志 `G:/work/github/MEgine/tmp/docs-artifacts/task_e6fb9c51/build-92eb1e2.log`。清单 `G:/work/github/MEgine/tmp/shared-release-candidates/92eb1e2/candidate.json`，Windows x86_64 MSVC、Release、默认 features，Cargo.lock SHA-256 `99377ccc077b0836254c04f5b22a7d02ba42d7a3974284d2d022f40fc7a33cc3`。
+
+| 程序 | SHA-256 |
+| --- | --- |
+| Editor | `05513f1c1cdc871d26a80c430f3c5d0ef34a0d7ea6486a36c66c49f69c96a138` |
+| Player | `85dfa61a15d34cfe4d656dda7d92157eec56fd2190abbf7414b37d6d58c7b2d7` |
+| CLI | `7f56585a48903bd04a320cd8d6042b154da821172f042eb5fbe4c95751571d8d` |
+
+证据根 `G:/work/github/MEgine/tmp/docs-artifacts/task_e6fb9c51/92eb1e2/`（下称 `$out`），候选目录下称 `$c`。以上 `18fe4b2` 的证据和版本归属不变。
+
+- 区域：`$c/me-editor.exe --nographics --verify-physics-2d-area-force $out/area-editor --area-force-project assets/physics-2d-area-force` 和同参数的 Player 均退出 0，30 轨迹报告逐项相同；AF-04 作者回放通过。原窄栏命令 `cargo test -q --locked -p me-editor --bin me-editor --message-format=short -- physics_2d::area_force::tests physics_2d::wireframe::area_tests composite_scene::tests --show-output` 首次因共享缓存 `target/debug/build/wgpu-hal/c29b5811a75ce983/out` 缺失退出 101、用例未运行；补建该目录后重试退出 0，13 通过，日志 `area-test-retry.log`。
+- 区域生产包：`crew-build -- $c/me-cli.exe build <工作树>/tmp/task_e6fb9c51-area-cook-input --target windows --out $out/area-cooked` 退出 0。九个 BIN 的包内 Player 均退出 0；原 `area-package.ps1` 的路径转义判断误报 False，直接按 RON 双反斜杠复核九份回执均 Ready 且路径正确，见 `area-recheck.txt`。包内 Player 指纹与候选一致。此前 18fe4b2 的 Cook 逐步测试不归属于新候选。
+- 浮力：`$c/me-editor.exe --nographics --verify-buoyancy-effector-2d $out/editor.json --buoyancy-effector-project assets/physics-2d-buoyancy` 退出 0，7/7，Layer 31 的值 `0x80000000`，事务数 1。`crew-build -- $c/me-cli.exe build assets/physics-2d-buoyancy --target windows --out $out/cooked` 退出 0，包内 Player 指纹与候选一致。`$out/cooked/me-player.exe --nographics --verify-buoyancy-effector-2d $out/player.json --buoyancy-effector-project $out/cooked` 和 `python G:/work/github/MEgine/tmp/docs-artifacts/task_697b4429/compare.py $out` 均退出 0，BE2-07 首步逐字段一致。探针只报告首步，完整多步对账未执行。
+- `--out` 兼容仍失败：包内 Player 在上一命令末尾追加 `--out $out/player-cooked-out` 退出 1，`unexpected buoyancy option "--out"`，日志 `player-cooked-out.log`。不传 `--out` 的修复后路径可运行；请程序确认该参数兼容要求并修复。
+- `cargo test --locked -q -p me-cli --test buoyancy_effector_cook` 退出 0，1/1；`cargo test --locked -q -p me-scene prefab_diff` 退出 0，10/10。后者是 Prefab 差异回归，不能代替普通、变体和嵌套 Prefab 的完整生产场景矩阵。
+- 触控：同候选 Editor／Player `--verify-canvas-multi-touch` 使用 `G:/work/github/MEgine/tmp/docs-artifacts/task_e6fb9c51/cmt-fixture.json` 各退出 0，CMT-01～10 各 10/10、报告相同。报告目录 `$out/cmt-editor/`、`$out/cmt-player/`。
+- 同候选走查入口：区域 `$out/area-ready-review.jpg` 及 `$out/area-*.png`；浮力 `$out/buoyancy-editor-150-review.jpg`、`$out/buoyancy-game.png`；触控 `$out/cmt-editor/` 与 `$out/cmt-player/` 为状态回放报告，未生成并发触控视觉帧。区域箭头与浮力液面抽样可见；完整 AE2／BE2／触控视觉矩阵未完成，不能以采样或报告冒充通过。原始帧命令见 `$out/visual.ps1`，零力及缺 Sensor 场景输入补齐后重抓的文件以 `-verified.png` 结尾。
