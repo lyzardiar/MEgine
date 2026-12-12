@@ -111,6 +111,16 @@ impl PackageScenes {
     }
 }
 
+// SpritePayload stages only the motions and sprites reached by packaged scenes.
+fn staged_by_sprite_payload(path: &Path) -> bool {
+    use me_asset::{AssetMeta, ImporterKind};
+    let asset = if is_scene(path, ".meta") { path.with_extension("") } else { path.to_path_buf() };
+    if is_scene(&asset, ".anim2d.ron") || is_scene(&asset, ".controller.ron") { return true; }
+    let meta = AssetMeta::sidecar_path(&asset);
+    fs::symlink_metadata(meta).is_ok_and(|m| m.is_file() && !reparse(&m))
+        && AssetMeta::read(&asset, &asset.to_string_lossy(), ImporterKind::Raw).is_ok_and(|m| m.importer == ImporterKind::Sprite)
+}
+
 fn copy_scene_extras(source: &Path, output: &Path) -> Result<(), String> {
     fs::create_dir_all(output).map_err(|error| format!("{}: {error}", output.display()))?;
     for entry in fs::read_dir(source).map_err(|error| format!("{}: {error}", source.display()))? {
@@ -121,7 +131,7 @@ fn copy_scene_extras(source: &Path, output: &Path) -> Result<(), String> {
         let kind = entry.file_type().map_err(|error| format!("{}: {error}", path.display()))?;
         if kind.is_dir() {
             copy_scene_extras(&path, &target)?;
-        } else if kind.is_file() && !is_loose_font(&path) && !is_navmesh_payload(&path) && !crate::render_texture_pkg::loose_render_texture(&path) && ![".mscene", ".mscene.meta", ".mscene.ron", ".mscene.ron.meta", ".mscene.bin", ".mscene.bin.meta", ".prefab.ron", ".prefab.ron.meta",
+        } else if kind.is_file() && !staged_by_sprite_payload(&path) && !is_loose_font(&path) && !is_navmesh_payload(&path) && !crate::render_texture_pkg::loose_render_texture(&path) && ![".mscene", ".mscene.meta", ".mscene.ron", ".mscene.ron.meta", ".mscene.bin", ".mscene.bin.meta", ".prefab.ron", ".prefab.ron.meta",
             ".ruletile.ron", ".ruletile.ron.meta", ".ruletilevariant.ron", ".ruletilevariant.ron.meta",
             ".spriteskeleton.ron", ".spriteskeleton.ron.meta", ".spriteparts.ron", ".spriteparts.ron.meta"]
             .iter().any(|suffix| is_scene(&path, suffix))

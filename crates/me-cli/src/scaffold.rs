@@ -192,8 +192,7 @@ mod tests {
         {
             let stage = StagingDir::new(root.path()).unwrap();
             stage_path = stage.path().to_owned();
-            fs::create_dir(stage.path().join("assets")).unwrap();
-            fs::write(stage.path().join("assets/textures"), b"blocks directory creation").unwrap();
+            fs::create_dir_all(stage.path().join(SCRIPT)).unwrap();
             assert!(generate(stage.path(), "Broken", ProjectTemplate::Canvas2D).is_err());
             assert!(stage.path().join(PROJECT_FILE).is_file(), "generation must fail after writing partial content");
         }
