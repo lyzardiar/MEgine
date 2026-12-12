@@ -42,7 +42,7 @@ pub(super) fn validate(world: &World, op: &SceneOp) -> Result<(), TxError> {
         | SceneOp::SwitchCameraFollow2DToOrthographic { entity_bits, .. } | SceneOp::RemoveCamera3D { entity_bits, .. } | SceneOp::SetCameraActive { entity_bits, .. }
         | SceneOp::SetLight3D { entity_bits, .. }
         | SceneOp::SetSpotLight { entity_bits, .. } | SceneOp::SetVirtualCamera2D { entity_bits, .. } | SceneOp::SetCameraStack2D { entity_bits, .. }
-        | SceneOp::SetLodGroup { entity_bits, .. } | SceneOp::AddLight2D { entity_bits, .. }
+        | SceneOp::SetLodGroup { entity_bits, .. } | SceneOp::RemoveLodGroup { entity_bits } | SceneOp::AddLight2D { entity_bits, .. }
         | SceneOp::UpdateLight2D { entity_bits, .. } | SceneOp::RemoveLight2D { entity_bits, .. }
         | SceneOp::AddShadowCaster2D { entity_bits, .. } | SceneOp::UpdateShadowCaster2D { entity_bits, .. }
         | SceneOp::AddSortingGroup { entity_bits, .. } | SceneOp::UpdateSortingGroup { entity_bits, .. }

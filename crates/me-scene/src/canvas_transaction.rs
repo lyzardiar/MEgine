@@ -666,6 +666,7 @@ impl CommittedTransaction {
                     rebind_bits(entity_bits);
                     if let Some(stack) = stack { crate::format::camera_stack::rebind(stack, entities); }
                 }
+                SceneOp::RemoveLodGroup { entity_bits } => rebind_bits(entity_bits),
                 SceneOp::SetLodGroup { entity_bits, group } => {
                     rebind_bits(entity_bits);
                     crate::format::lod_group::rebind(group, entities);

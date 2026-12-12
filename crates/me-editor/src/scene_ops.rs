@@ -103,6 +103,7 @@ impl EditorState {
         crate::inspector_particle_2d::prepare_for_play(self);
         crate::inspector_particle_3d::discard(self);
         self.lod_inspector.cancel();
+        self.clear_lod_scene_preview();
         crate::inspector_camera_stack_2d::cancel(self);
         crate::inspector_virtual_camera_2d::enter_play(self);
         crate::polygon_vertices::close(self);
@@ -420,6 +421,7 @@ impl EditorState {
             self.scene_dirty = true;
             self.particle_preview.reset_3d_context(app, self.inspected_entity());
             self.sync_after_scene_edit(app);
+            self.lod_inspector.cancel();
             crate::inspector_2d::adaptive::after_history(self, app);
             effectors.update_focus(self, app, label, false);
             if label == "delete_entity" && let Some(e) = restored.into_iter().find(|&e| app.world.get::<me_render::Light2D>(e).is_some() || app.world.get::<me_render::ShadowCaster2D>(e).is_some()) {
@@ -449,6 +451,7 @@ impl EditorState {
             self.scene_dirty = true;
             self.particle_preview.reset_3d_context(app, self.inspected_entity());
             self.sync_after_scene_edit(app);
+            self.lod_inspector.cancel();
             crate::inspector_2d::adaptive::after_history(self, app);
             effectors.update_focus(self, app, label, true);
             if let Some(motion) = motion { motion.restore(self, app); }

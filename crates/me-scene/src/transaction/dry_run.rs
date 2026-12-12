@@ -84,7 +84,13 @@ impl TransactionLog {
                     Err(error) => errors.push(error.to_string()),
                 },
                 SceneOp::SetLodGroup { entity_bits, group } => match lod_group_transaction::validate(world, *entity_bits, group) {
-                    Ok((_, before)) => mutations += usize::from(before != Some(group)),
+                    Ok((owner, before)) if !despawned.contains(&owner) => mutations += usize::from(before != Some(group)),
+                    Ok(_) => errors.push(TxError::UnknownEntity(*entity_bits).to_string()),
+                    Err(error) => errors.push(error.to_string()),
+                },
+                SceneOp::RemoveLodGroup { entity_bits } => match lod_group_transaction::removal_target(world, *entity_bits) {
+                    Ok((owner, before)) if !despawned.contains(&owner) => mutations += usize::from(before.is_some()),
+                    Ok(_) => errors.push(TxError::UnknownEntity(*entity_bits).to_string()),
                     Err(error) => errors.push(error.to_string()),
                 },
                 SceneOp::SpawnTilemap { grid, .. } => {

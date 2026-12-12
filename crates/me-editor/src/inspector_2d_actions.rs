@@ -64,6 +64,7 @@ pub(crate) fn picker_entries(state: &EditorState, app: &App) -> Vec<MenuEntry> {
     if let Some(entries) = crate::inspector_event_trigger::picker_entries(state, app, picker) { return entries; }
     if let Some(entries) = crate::inspector_ik2d::picker_entries(state, app, picker) { return entries; }
     if let Some(entries) = crate::inspector_canvas_sprite_swap::picker_entries(state, app, picker) { return entries; }
+    if picker == crate::inspector_lod_group::MENU { return crate::inspector_lod_group::entries(state, app); }
     if picker == aspect::PICK { return aspect::picker_entries(state, app); }
     if picker == text_overflow::PICK { return text_overflow::entries(state, &app.world); }
     if let Some(entries) = crate::inspector_2d::inspector_sprite_shape_2d::actions::picker_entries(state, app, picker) { return entries; }

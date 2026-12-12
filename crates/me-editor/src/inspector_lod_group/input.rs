@@ -10,9 +10,10 @@ pub(super) struct Draft {
     replace: bool,
     original: String,
     before: LodGroup,
+    in_2d: bool,
 }
 
-fn same_group(before: &LodGroup, current: &LodGroup) -> bool {
+pub(crate) fn same_group(before: &LodGroup, current: &LodGroup) -> bool {
     // A level is addressed by index. Reject drafts from a reordered group, even
     // if the new occupant has the same threshold. Allow repair of stored NaNs.
     before.local_diameter.to_bits() == current.local_diameter.to_bits()
@@ -26,7 +27,7 @@ fn same_group(before: &LodGroup, current: &LodGroup) -> bool {
 pub(crate) fn attach_component(state: &mut EditorState, app: &mut App) {
     let target = if state.open_menu == OpenMenu::Component { state.selected } else { state.inspected_entity() };
     state.close_menus();
-    let Some(owner) = target.filter(|owner| !state.is_playing && !state.is_paused && !state.locked_entities.contains(&owner.to_bits())) else { return; };
+    let Some(owner) = target.filter(|&owner| crate::inspector_actions::components::blocked(state, app, owner).is_empty()) else { return; };
     if app.world.get::<LodGroup>(owner).is_none() {
         let mut batch = TransactionBatch::set_lod_group(owner, LodGroup::default());
         batch.label = "Add LOD Group".into();
@@ -36,6 +37,7 @@ pub(crate) fn attach_component(state: &mut EditorState, app: &mut App) {
 
 fn select_owner(state: &mut EditorState, owner: Entity) {
     if state.lod_inspector.owner != Some(owner) {
+        state.lod_inspector.chooser_before = None;
         state.lod_inspector.owner = Some(owner);
         state.lod_inspector.draft = None;
         state.lod_inspector.chooser = None;
@@ -55,6 +57,9 @@ fn commit(state: &mut EditorState, app: &mut App, owner: Entity, next: LodGroup,
     if app.world.get::<LodGroup>(owner) == Some(&next) { return; }
     if state.commit_tx(app, TransactionBatch::set_lod_group(owner, next)).is_none() {
         error(state, id, "LOD Group edit rejected");
+    } else if let Some(group) = app.world.get::<LodGroup>(owner) {
+        // A valid field blur may immediately activate a second control in this same layout.
+        *state.lod_inspector.layout_group.borrow_mut() = Some(group.clone());
     }
 }
 
@@ -74,7 +79,7 @@ fn confirm(state: &mut EditorState, app: &mut App) {
     let Some(draft) = state.lod_inspector.draft.take() else { return; };
     if draft.text == draft.original { return; }
     let Some(owner) = state.lod_inspector.owner.filter(|&owner| editable(state, owner)) else { return; };
-    if state.lod_inspector.layout_owner.get() != Some(owner) || state.focus_panel != FocusPanel::Inspector
+    if draft.in_2d != state.scene_is_2d || state.lod_inspector.layout_owner.get() != Some(owner) || state.focus_panel != FocusPanel::Inspector
         || state.focused_input != FocusedInput::None || state.active_modal != crate::state::ActiveModal::None { return; }
     let Some(current) = app.world.get::<LodGroup>(owner) else { return; };
     let id = draft.id.as_str();
@@ -110,15 +115,25 @@ fn confirm(state: &mut EditorState, app: &mut App) {
 
 fn activate(state: &mut EditorState, app: &mut App, owner: Entity, id: &str) {
     let Some(mut group) = app.world.get::<LodGroup>(owner).cloned() else { return; };
+    let stale_layout = state.lod_inspector.layout_2d.get() != state.scene_is_2d
+        || state.lod_inspector.layout_group.borrow().as_ref().is_none_or(|old| !same_group(old, &group));
+    let stale_choice = state.lod_inspector.chooser.is_some() && state.lod_inspector.chooser_before.as_ref()
+        .is_none_or(|(old, mode)| *mode != state.scene_is_2d || !same_group(old, &group));
+    if stale_layout || stale_choice {
+        state.lod_inspector.cancel();
+        state.log("WARN", "LOD Group changed. Choose the control again.");
+        return;
+    }
     if let Some(original) = number(&group, id) {
         if state.lod_inspector.draft.as_ref().is_none_or(|draft| draft.id != id) {
-            state.lod_inspector.draft = Some(Draft { id: id.to_owned(), text: original.clone(), original, replace: true, before: group });
+            state.lod_inspector.draft = Some(Draft { id: id.to_owned(), text: original.clone(), original, replace: true, in_2d: state.scene_is_2d, before: group });
         }
         state.lod_inspector.chooser = None;
         return;
     }
     state.lod_inspector.draft = None;
     let chooser = state.lod_inspector.chooser.take();
+    state.lod_inspector.chooser_before = None;
     let choice = |prefix: &str| id.strip_prefix(prefix).and_then(|x| x.parse::<usize>().ok());
     match id {
         ADD_LEVEL => match next_threshold(&group) {
@@ -134,7 +149,10 @@ fn activate(state: &mut EditorState, app: &mut App, owner: Entity, id: &str) {
             group.local_diameter = diameter;
         }
         PREVIEW => {
-            if chooser != Some(Chooser::Preview) { state.lod_inspector.chooser = Some(Chooser::Preview); }
+            if chooser != Some(Chooser::Preview) && !state.scene_is_2d {
+                state.lod_inspector.chooser = Some(Chooser::Preview);
+                state.lod_inspector.chooser_before = Some((group, state.scene_is_2d));
+            }
             return;
         }
         "LodGroup_PreviewAuto" if chooser == Some(Chooser::Preview) => {
@@ -154,12 +172,14 @@ fn activate(state: &mut EditorState, app: &mut App, owner: Entity, id: &str) {
                 return;
             }
             if let Some(level) = choice("LodGroup_PickMember_").filter(|level| *level < group.levels.len()) {
-                if chooser != Some(Chooser::Member(level)) { state.lod_inspector.chooser = Some(Chooser::Member(level)); }
+                if chooser != Some(Chooser::Member(level)) {
+                    state.lod_inspector.chooser = Some(Chooser::Member(level));
+                    state.lod_inspector.chooser_before = Some((group, state.scene_is_2d));
+                }
                 return;
             }
             if let Some(level) = choice("LodGroup_RemoveLevel_").filter(|level| group.levels.len() > 1 && *level < group.levels.len()) {
                 group.levels.remove(level);
-                state.clear_lod_scene_preview();
                 let focus_id = format!("LodGroup_Threshold_{}", level.min(group.levels.len() - 1));
                 focus(state, &focus_id, true);
             } else if let Some((level, entity)) = pair(id, "LodGroup_ChooseMember_").and_then(|(level, bits)| Some((level, Entity::try_from_bits(bits)?)))
@@ -249,6 +269,7 @@ pub(crate) fn pointer(tree: &UiTree, point: [f32; 2], button: MouseButton, event
 
 pub(crate) fn text(state: &mut EditorState, input: &str) -> bool {
     if state.focus_panel != FocusPanel::Inspector || state.focused_input != FocusedInput::None
+        || state.lod_inspector.draft.as_ref().is_some_and(|draft| draft.in_2d != state.scene_is_2d)
         || state.lod_inspector.owner.is_none_or(|owner| !editable(state, owner) || state.lod_inspector.layout_owner.get() != Some(owner)) { return false; }
     let Some(draft) = &mut state.lod_inspector.draft else { return false; };
     if std::mem::take(&mut draft.replace) { draft.text.clear(); }

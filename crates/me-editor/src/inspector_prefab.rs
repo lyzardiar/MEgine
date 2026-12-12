@@ -428,6 +428,10 @@ fn mesh_menu(section: PrefabMeshSection) -> &'static str {
 }
 
 fn component_scope(app: &App, state: &EditorState, entity: Entity, key: &str) -> Option<PrefabApplyScope> {
+    if key == "lod_group" {
+        if !crate::inspector_actions::components::blocked(state, app, entity).is_empty() { return None; }
+        if state.open_menu == OpenMenu::CanvasPicker && crate::inspector_lod_group::target(state, app) != Some(entity) { return None; }
+    }
     if matches!(key, "dir_light" | "point_light" | "spot_light") {
         if !crate::inspector_actions::components::blocked(state, app, entity).is_empty() { return None; }
         // A stale live menu must not apply a removal. Removed components have a separate popup.
@@ -463,6 +467,7 @@ fn component_scope(app: &App, state: &EditorState, entity: Entity, key: &str) ->
 pub(crate) fn component_context_key(state: &EditorState) -> Option<String> {
     if state.open_menu == OpenMenu::PrefabComponentContext { return state.prefab_ui.target.clone(); }
     if state.open_menu == OpenMenu::CanvasPicker { return Some(match state.canvas_picker.as_deref()? {
+        crate::inspector_lod_group::MENU if state.lod_inspector.menu_matches(state.inspected_entity(), state.scene_is_2d) => "lod_group",
         "P2BodyMenu" => "rigid_body_2d", "P2ColliderMenu" => "collider_2d",
         crate::inspector_image_fill::gradient::MENU => "ui_image",
         crate::inspector_2d::inspector_sprite_shape_2d::MENU => "sprite_shape_2d",

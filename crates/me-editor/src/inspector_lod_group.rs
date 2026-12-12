@@ -1,9 +1,11 @@
 //! LOD Group Inspector and author edits.
 
 mod input;
+mod context;
+pub(crate) use context::{MENU, REMOVE, RESET, command, entries, target};
 #[cfg(test)]
 mod number_tests;
-pub(crate) use input::{attach_component, before_press, blur_number, key, pointer, reveal, text};
+pub(crate) use input::{same_group, attach_component, before_press, blur_number, key, pointer, reveal, text};
 
 use crate::{canvas_binding_ui::wrapped_label, kit, state::{EditorState, FocusPanel}, theme_ext::pk};
 use me_app::App;
@@ -28,6 +30,11 @@ pub(crate) struct State {
     owner: Option<Entity>,
     focus: Option<String>,
     layout_owner: Cell<Option<Entity>>,
+    header_owner: Cell<Option<Entity>>,
+    layout_group: RefCell<Option<LodGroup>>,
+    layout_2d: Cell<bool>,
+    chooser_before: Option<(LodGroup, bool)>,
+    menu: Option<(Entity, LodGroup, bool)>,
     order: RefCell<Vec<String>>,
     reveal: Cell<bool>,
     draft: Option<input::Draft>,
@@ -39,13 +46,23 @@ pub(crate) struct State {
 enum Chooser { Member(usize), Preview }
 
 impl State {
-    pub(crate) fn clear_layout(&self) { self.layout_owner.set(None); self.order.borrow_mut().clear(); }
+    pub(crate) fn clear_layout(&self) {
+        self.layout_owner.set(None);
+        self.header_owner.set(None);
+        *self.layout_group.borrow_mut() = None;
+        self.order.borrow_mut().clear();
+    }
+    pub(crate) fn menu_matches(&self, owner: Option<Entity>, in_2d: bool) -> bool {
+        self.menu.as_ref().is_some_and(|(entity, _, mode)| Some(*entity) == owner && in_2d == *mode)
+    }
+
     pub(crate) fn has_focus(&self) -> bool { self.focus.is_some() }
     pub(crate) fn cancel(&mut self) { *self = Self::default(); }
 }
 
 fn editable(state: &EditorState, owner: Entity) -> bool {
-    !state.is_playing && !state.is_paused && state.inspected_entity() == Some(owner) && !state.locked_entities.contains(&owner.to_bits())
+    !state.is_playing && !state.is_paused && state.script_debug.paused.is_none()
+        && state.inspected_entity() == Some(owner) && !state.locked_entities.contains(&owner.to_bits())
 }
 
 fn mesh_bounds(state: &EditorState, mesh: u32) -> Option<([f32; 3], [f32; 3])> {
@@ -200,7 +217,10 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
     let selection = state.lod_view_selection(LOD_VIEW_IDS[0], owner);
     let width = (outer - 16.0).max(1.0);
     let open = !state.canvas_fields_folded.contains(HEADER);
-    crate::insp_widgets::component_header(tree, state, parent, HEADER, Some((ic::LAYERS, pk::TEXT)), "LOD Group", open, None);
+    crate::insp_widgets::component_header(tree, state, parent, HEADER, Some((ic::LAYERS, pk::TEXT)), "LOD Group", open, Some((MENU, ic::MORE_VERTICAL)));
+    state.lod_inspector.header_owner.set(Some(owner));
+    state.lod_inspector.layout_2d.set(state.scene_is_2d);
+    *state.lod_inspector.layout_group.borrow_mut() = Some(group.clone());
     if !open { return; }
     state.lod_inspector.layout_owner.set(Some(owner));
     let section = tree.spawn("LodGroup_Fields", WidgetKind::Panel, UiStyle {
@@ -262,7 +282,10 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
         LodScenePreviewMode::Cull => "Cull".into(),
         LodScenePreviewMode::Auto => "Auto".into(),
     };
-    let preview_enabled = enabled && state.selected == Some(owner);
+    if state.scene_is_2d {
+        label(tree, section, "LodGroup_3DOnly", "Switch Scene to 3D for manual LOD preview", pk::MUTED, width);
+    }
+    let preview_enabled = enabled && !state.scene_is_2d && state.selected == Some(owner);
     button(tree, state, section, PREVIEW, &mode, true, preview_enabled);
     if preview_enabled && state.lod_inspector.owner == Some(owner) && state.lod_inspector.chooser == Some(Chooser::Preview) {
         button(tree, state, section, "LodGroup_PreviewAuto", "Auto", false, true);

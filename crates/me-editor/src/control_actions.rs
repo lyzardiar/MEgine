@@ -154,6 +154,7 @@ pub fn handle_unity_command(
             return crate::project_panel::selection::block_single_action(state, "This command");
         }
     }
+    if crate::inspector_lod_group::command(name, state, app) { return true; }
     if crate::external_project_ui::command(name, state, app) { return true; }
     if crate::inspector_image_fill::gradient::command(name, state, app) { return true; }
     if crate::render_texture_actions::command(name, state, app) { return true; }
@@ -297,6 +298,8 @@ pub fn handle_unity_command(
             crate::inspector_ik2d::cancel(state, app); crate::scene_ik2d_overlay::finish(state, app, false);
             state.canvas_nav.pick = None;
             state.skin2d.brush.exit();
+            state.lod_inspector.cancel();
+            state.clear_lod_scene_preview();
             state.scene_is_2d = !state.scene_is_2d;
             if !state.scene_is_2d { crate::polygon_vertices::close(state); crate::tile_palette::deactivate_tool(state, "Tool changed"); state.set_rect_tool(false); }
             state.log("INFO", if state.scene_is_2d { "Scene View -> 2D mode" } else { "Scene View -> 3D mode" });
@@ -481,6 +484,7 @@ pub fn handle_unity_command(
         "AddComp_Mesh" => state.add_component_selected(app, "mesh"),
         crate::inspector_lod_group::ADD_COMPONENT => crate::inspector_lod_group::attach_component(state, app),
         crate::inspector_lod_group::HEADER => {
+            state.lod_inspector.cancel();
             let fold = crate::inspector_lod_group::HEADER;
             if !state.canvas_fields_folded.remove(fold) { state.canvas_fields_folded.insert(fold); }
         }

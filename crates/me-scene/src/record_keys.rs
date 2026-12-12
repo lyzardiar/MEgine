@@ -69,9 +69,14 @@ pub(crate) fn occupied_document_ids(world: &mut World) -> HashSet<u64> {
 }
 
 pub(crate) fn assign_document_ids(world: &mut World) -> HashMap<Entity, (u64, u64)> {
+    assign_document_ids_reserving(world, std::iter::empty())
+}
+
+pub(crate) fn assign_document_ids_reserving(world: &mut World, reserved: impl Iterator<Item = u64>) -> HashMap<Entity, (u64, u64)> {
     let mut unassigned: Vec<_> = world.query_filtered::<Entity, (With<LocalTransform>, Without<SceneRecordId>, Without<TransientSceneEntity>)>().iter(world).collect();
     if unassigned.is_empty() { return HashMap::new(); }
     let mut occupied = occupied_document_ids(world);
+    occupied.extend(reserved);
     unassigned.sort_unstable_by_key(|entity| entity.to_bits());
     let mut next = 1;
     let mut reassigned = HashMap::new();

@@ -17,6 +17,8 @@ pub(crate) enum LodScenePreviewMode {
 #[derive(Default)]
 pub(crate) struct LodViewportState {
     preview: Option<LodScenePreviewOverride>,
+    preview_source: Option<LodGroup>,
+    preview_members: Vec<bool>,
     results: [Vec<LodSelection>; 2],
     diagnostics: [LodViewDiagnostics; 2],
 }
@@ -40,7 +42,8 @@ impl EditorState {
 
     /// Returns true only when the temporary view choice changed. The selected group is the only write target.
     pub(crate) fn set_lod_scene_preview(&mut self, app: &me_app::App, group: Entity, mode: LodScenePreviewMode) -> bool {
-        if self.is_playing || self.is_paused || self.selected != Some(group) { return false; }
+        if self.is_playing || self.is_paused || self.script_debug.paused.is_some() || self.scene_is_2d
+            || self.selected != Some(group) || self.locked_entities.contains(&group.to_bits()) { return false; }
         let Some(component) = app.world.get::<LodGroup>(group) else { return false; };
         let preview = match mode {
             LodScenePreviewMode::Auto => None,
@@ -50,12 +53,43 @@ impl EditorState {
         };
         let changed = self.lod_views.preview != preview;
         self.lod_views.preview = preview;
+        self.lod_views.preview_source = preview.map(|_| component.clone());
+        self.lod_views.preview_members.clear();
+        if preview.is_some() {
+            self.lod_views.preview_members.extend(component.levels.iter().flat_map(|level| &level.members)
+                .map(|&member| me_scene::lod_member_issue(&app.world, group, member).is_none()));
+        }
         changed
     }
 
-    pub(crate) fn clear_lod_scene_preview(&mut self) { self.lod_views.preview = None; }
+    pub(crate) fn clear_lod_scene_preview(&mut self) {
+        self.lod_views.preview = None;
+        self.lod_views.preview_source = None;
+        self.lod_views.preview_members.clear();
+    }
+
+    pub(crate) fn invalidate_lod_views(&mut self, app: &me_app::App) {
+        self.sync_lod_scene_preview(app);
+        // Reparenting or adding/removing a nested group can change ownership without
+        // touching the ancestor's authored member slots. Check only on scene edits.
+        if let (Some(owner), Some(source)) = (self.selected, &self.lod_views.preview_source)
+            && source.levels.iter().flat_map(|level| &level.members)
+                .map(|&member| me_scene::lod_member_issue(&app.world, owner, member).is_none())
+                .ne(self.lod_views.preview_members.iter().copied())
+        {
+            self.clear_lod_scene_preview();
+        }
+        for (index, id) in LOD_VIEW_IDS.into_iter().enumerate() {
+            // Frozen frame debugger selections describe the recorded frame.
+            if !self.tools.frame_dbg.frozen(id) || self.tools.frame_dbg.preview.is_none() {
+                self.lod_views.results[index].clear();
+            }
+        }
+    }
 
     pub(crate) fn lod_preview_override(&self) -> Option<LodScenePreviewOverride> {
+        if self.scene_is_2d || self.script_debug.paused.is_some()
+            || self.selected.is_some_and(|owner| self.locked_entities.contains(&owner.to_bits())) { return None; }
         self.lod_views.preview.filter(|preview| !self.is_playing && !self.is_paused && self.selected == Some(match *preview {
             LodScenePreviewOverride::Level { group, .. } | LodScenePreviewOverride::Cull { group } => group,
         }))
@@ -67,7 +101,9 @@ impl EditorState {
                 LodScenePreviewOverride::Level { group, level } => (group, Some(level)),
                 LodScenePreviewOverride::Cull { group } => (group, None),
             };
-            if self.selected != Some(group) || !app.world.get::<LodGroup>(group).is_some_and(|lod| level.is_none_or(|level| level < lod.levels.len())) {
+            if self.lod_preview_override().is_none() || !app.world.get::<LodGroup>(group).is_some_and(|lod|
+                level.is_none_or(|level| level < lod.levels.len()) && self.lod_views.preview_source.as_ref()
+                    .is_some_and(|before| crate::inspector_lod_group::same_group(before, lod))) {
                 self.clear_lod_scene_preview();
             }
         }

@@ -25,6 +25,9 @@ const COMPONENTS: &[(&str, &str)] = &[
 
 // The first control in each binding is the keyboard focus destination.
 const FIELDS: &[(&str, &[&str])] = &[
+    ("lod_group.local_center", &["LodGroup_Center_0", "LodGroup_Center_1", "LodGroup_Center_2"]),
+    ("lod_group.local_diameter", &["LodGroup_Diameter"]),
+    ("lod_group.levels", &["LodGroup_Threshold_0", "LodGroup_AddLevel"]),
     ("active", &["InspActiveToggle"]), ("name", &["InspEntityName"]), ("is_static", &["InspStaticToggle"]),
     ("tag", &["InspTagPick"]), ("layer", &["InspLayerPick"]),
     ("transform.translation", &["Scrub_Pos_X"]), ("transform.rotation", &["Scrub_Rot_X"]), ("transform.scale", &["Scrub_Scale_X"]),
@@ -118,6 +121,7 @@ const FIELDS: &[(&str, &[&str])] = &[
 ];
 
 pub(super) fn component_fold(key: &str) -> Option<String> {
+    if key == "lod_group" { return Some(crate::inspector_lod_group::HEADER.into()); }
     if key == "rigid_body_2d" { return Some("P2FoldBody".into()); }
     if key == "collider_2d" { return Some("P2FoldCollider".into()); }
     if key == "buoyancy_effector_2d" { return Some(crate::physics_2d::buoyancy_effector::FOLD.into()); }
@@ -294,6 +298,7 @@ pub(super) fn decorate(tree: &mut UiTree, app: &App, state: &EditorState, conten
     let headers = tree.iter().filter_map(|(id, item)| {
         let (suffix, physics_key) = match item.name.as_str() {
             "Fold_Mesh" => return None,
+            crate::inspector_lod_group::HEADER => ("LodGroup", Some("lod_group")),
             "P2FoldBody" => ("", Some("rigid_body_2d")),
             "P2FoldCollider" => ("", Some("collider_2d")),
             name => (name.strip_prefix("Fold_")?, None),

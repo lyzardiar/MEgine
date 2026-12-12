@@ -353,6 +353,8 @@ pub enum SceneOp {
     SetCameraStack2D { entity_bits: u64, stack: Option<CameraStack2D> },
     #[serde(skip)]
     SetLodGroup { entity_bits: u64, group: me_render::LodGroup },
+    #[serde(skip)]
+    RemoveLodGroup { entity_bits: u64 },
     AddLight2D { entity_bits: u64, light: Light2D },
     UpdateLight2D { entity_bits: u64, light: Light2D },
     RemoveLight2D { entity_bits: u64 },
@@ -835,6 +837,7 @@ fn apply_single_op(
         }
         SceneOp::SetCameraStack2D { entity_bits, stack } => camera_stack_transaction::apply(world, *entity_bits, stack.as_ref()),
         SceneOp::SetLodGroup { entity_bits, group } => lod_group_transaction::apply(world, *entity_bits, group),
+        SceneOp::RemoveLodGroup { entity_bits } => lod_group_transaction::remove(world, *entity_bits),
         SceneOp::SetPrefabLinks(_) | SceneOp::SetPrefabField { .. } | SceneOp::RevertPrefabField { .. } | SceneOp::RevertPrefabComponent { .. }
         | SceneOp::RevertPrefabInstance { .. } | SceneOp::RevertPrefabInstanceWithOrigin { .. } | SceneOp::UnpackPrefabInstance { .. } =>
             prefab_transaction::apply_command(world, op, spawned),

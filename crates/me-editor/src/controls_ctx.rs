@@ -175,6 +175,11 @@ pub(crate) fn dispatch_right_click(
     state.submenu_id = None;
     state.context_pos = cursor_px;
 
+    if matches!(name, crate::inspector_lod_group::HEADER | crate::inspector_lod_group::MENU) {
+        state.focus_panel = FocusPanel::Inspector;
+        crate::inspector_lod_group::command(crate::inspector_lod_group::MENU, state, app);
+        return;
+    }
     if crate::inspector_panel::prefab::prefab_ops::right_click(name, state, app, cursor_px) { return; }
     if crate::rule_tile_actions::right_click(name, state) { return; }
     if let Some((path, idx)) = parse_dock_tab_id(name, "DockTab_") {
