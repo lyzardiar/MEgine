@@ -168,6 +168,7 @@ pub fn build_project_context_menu(state: &EditorState) -> Vec<MenuEntry> {
         item("AssetRefreshBtn", Some(ic::REFRESH_CW), "Refresh Database", "Ctrl+R"),
         MenuEntry::Separator,
         item_ex("AssetFindRefsBtn", Some(ic::SEARCH), "Find References In Scene", "", is_file, false),
+        item("AssetFindUnresolvedBtn", Some(ic::TRIANGLE_ALERT), "Find Unresolved Scene References", ""),
         item_ex("Win_Inspector", Some(ic::SETTINGS), "Properties...", "Alt+P", has_asset, false),
     ];
     if let Some(entry) = crate::tile_palette::project_entry(state) {

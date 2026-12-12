@@ -12,6 +12,7 @@ pub(super) fn entity_name(world: &World, e: Entity) -> String {
 }
 
 pub(super) fn entities(app: &mut App, state: &EditorState) -> Vec<Entity> {
+    if let Some(hits) = crate::asset_db::scene_refs::entities(app, state) { return hits; }
     let raw = state.hierarchy_search.trim();
     let mut query = app.world.query_filtered::<Entity, (Or<(With<LocalTransform>, With<Tilemap>)>, Without<TransientSceneEntity>)>();
     if raw.is_empty() { return query.iter(&app.world).collect(); }
@@ -188,6 +189,7 @@ pub(crate) fn reset_scroll(state: &mut EditorState) {
 }
 
 pub(crate) fn clear(state: &mut EditorState) {
+    crate::asset_db::scene_refs::clear(state);
     state.hierarchy_search.clear();
     state.ime_preedit.clear();
     state.focused_input = FocusedInput::None;

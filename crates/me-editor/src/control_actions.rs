@@ -371,6 +371,8 @@ pub fn handle_unity_command(
             }
         }
         "AssetFindRefsBtn" => state.find_references_in_scene(app),
+        "AssetFindUnresolvedBtn" => state.find_unresolved_in_scene(app),
+        id if crate::asset_db::scene_refs::command(id, state, app) => {}
         "AssetRevealBtn" => state.show_in_explorer(),
         "ProjColumnsToggle" => state.project_two_column = !state.project_two_column,
         "ProjectClearFilterBtn" => {

@@ -277,6 +277,7 @@ pub struct EditorState {
 
     pub focused_input: FocusedInput,
     pub hierarchy_search: String,
+    pub(crate) scene_references: Option<crate::asset_db::scene_refs::Results>,
     pub asset_search: String,
     pub project_search: String,
     pub console_search: String,
@@ -568,6 +569,7 @@ impl EditorState {
             cam_distance: 5.8,
             focused_input: FocusedInput::None,
             hierarchy_search: String::new(),
+            scene_references: None,
             asset_search: String::new(),
             project_search: String::new(),
             console_search: String::new(),

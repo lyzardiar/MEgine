@@ -858,6 +858,8 @@ impl EditorState {
     }
 
     pub(crate) fn apply_loaded_orca_scene(&mut self, app: &mut App, loaded: asset_import::LoadedOrcaScene) {
+        // ORCA replaced the renderer's texture layers. Old assignments no longer identify them.
+        self.custom_textures.clear();
         self.warn_scene_replacement(app);
         reset_physics_worlds(app);
         self.reset_scene_editor_state(app);

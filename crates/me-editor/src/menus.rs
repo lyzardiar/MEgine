@@ -199,6 +199,9 @@ pub fn attach_active_popover(
                 MenuEntry::Separator,
                 item_ex("AssetReimportBtn", Some(ic::ROTATE_CW), "Reimport", "", state.selected_asset.is_some(), false),
                 item("AssetRefreshBtn", Some(ic::REFRESH_CW), "Refresh", "Ctrl+R"),
+                MenuEntry::Separator,
+                item_ex("AssetFindRefsBtn", Some(ic::SEARCH), "Find References In Scene", "", state.selected_asset.as_deref().is_some_and(std::path::Path::is_file), false),
+                item("AssetFindUnresolvedBtn", Some(ic::TRIANGLE_ALERT), "Find Unresolved Scene References", ""),
             ],
         ),
         OpenMenu::GameObject => (
@@ -594,10 +597,11 @@ fn build_texture_pick_entries(state: &EditorState, is_normal: bool, current_laye
     if !tex_files.is_empty() {
         out.push(MenuEntry::Separator);
         for (asset_idx, name) in tex_files {
+            let relative = state.rel_path(&state.asset_index[asset_idx].path);
             let loaded_layer = state
                 .custom_textures
                 .iter()
-                .find(|(n, _, nrm)| n == name && *nrm == is_normal)
+                .find(|(n, _, nrm)| *n == relative && *nrm == is_normal)
                 .map(|(_, lid, _)| *lid);
             out.push(item_ex(
                 format!("{prefix}_Asset_{asset_idx}"),

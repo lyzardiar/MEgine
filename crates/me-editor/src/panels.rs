@@ -124,6 +124,7 @@ fn build_hierarchy_section(tree: &mut UiTree, app: &mut App, state: &EditorState
     tree.get_mut(action).unwrap().accessible_label = Some(label.into());
     tree.add_child(bar, action);
     tree.add_child(sec, bar);
+    let refs_h = crate::asset_db::scene_refs::toolbar(tree, sec, app, state, w);
 
     // Gather nodes + real parent/child links + component types.
     let mut nodes: HashMap<Entity, HierNode> = HashMap::new();
@@ -248,7 +249,7 @@ fn build_hierarchy_section(tree: &mut UiTree, app: &mut App, state: &EditorState
         ord.extend(flat.iter().filter_map(|f| f.e));
     }
 
-    let body_h = (h - hdr_h - TOOLBAR_H).max(0.0);
+    let body_h = (h - hdr_h - TOOLBAR_H - refs_h).max(0.0);
     let body = kit::grow_col(tree, "HierarchyBody", pk::CLEAR);
     if let Some(color) = crate::state::audio::overlay::drop_color(state, "HierarchyBody") {
         tree.set_style(body, UiStyle { border_width: 1.0, border_color: color, ..tree.get(body).unwrap().style });
@@ -477,6 +478,12 @@ fn build_entity_row(
         };
         let t = kit::text_grow(tree, format!("{id}::lbl"), &n.name, 12.5, lbl_col, FontKind::Sans);
         tree.add_child(r, t);
+        if let Some(field) = crate::asset_db::scene_refs::fields(state, e) {
+            let field_width = (width * 0.32).min(130.0);
+            let badge = kit::text(tree, format!("{id}::ref"), field, 10.5, pk::HI, FontKind::Sans, Some(field_width));
+            tree.add_child(r, badge);
+            return r;
+        }
         if let Some((name, colors)) = &n.group_badge { crate::inspector_canvas_controls::badge(tree, r, &id, name, *colors); }
         crate::localization_ui::hierarchy_badge(tree, r, &id, &app.world, e, narrow);
         for &(name, colors) in n.controls.iter().filter(|(name, _)| *name == "Mask") { crate::inspector_canvas_controls::badge(tree, r, &id, name, colors); }

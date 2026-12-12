@@ -8,7 +8,7 @@ use me_anim::{AnimatorController, TimelinePlayer};
 use me_app::App;
 use me_asset::{AssetMeta, ImporterKind, PrefabAssetIndex, SpriteKey, SpriteMode, SpriteSlice};
 use me_base::{AssetGuid, Vec3};
-use me_ecs::Entity;
+pub(crate) mod scene_refs;
 use me_render::{MeshRenderer, SceneRenderer};
 use me_scene::{PrefabInstanceNode, PrefabSourceRef, PrefabSourceRegistry, SceneName, prefab_instance::RegisteredPrefabSource};
 use me_scene::prefab_variant::{PREFAB_VARIANT_SCHEMA_VERSION, PrefabVariantDocument};
@@ -372,6 +372,14 @@ impl EditorState {
                     self.active_scene_path = Some(path);
                 }
                 if crate::font_importer::recognizes(&old_path) { self.font_import.renamed(&old_path, &new_path); self.font_watcher.request(); }
+                let old_relative = self.rel_path(&old_path);
+                let new_relative = self.rel_path(&new_path);
+                for (path, _, _) in &mut self.custom_textures {
+                    if let Ok(suffix) = Path::new(path).strip_prefix(&old_relative) {
+                        *path = if suffix.as_os_str().is_empty() { new_relative.clone() }
+                            else { Path::new(&new_relative).join(suffix).to_string_lossy().replace('\\', "/") };
+                    }
+                }
                 self.selected_asset = Some(new_path.clone());
                 self.refresh_assets();
                 if crate::inspector_panel::script_assets::is_script(&new_path) { let _ = self.script_ui.schema(&self.project_root, None, &self.rel_path(&new_path), None); }
@@ -398,36 +406,6 @@ impl EditorState {
         self.refresh_assets();
         let label = self.selected_asset.as_deref().map(|p| self.asset_rel(p)).unwrap_or_else(|| "assets".into());
         self.log("INFO", format!("Reimported '{label}' & refreshed cache"));
-    }
-
-    pub fn find_references_in_scene(&mut self, app: &App) {
-        let Some(ref path) = self.selected_asset else { return };
-        let stem = path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
-        let rel = self.asset_rel(path);
-        let matching_mesh_ids: Vec<u32> = self
-            .mesh_registry_snapshot
-            .iter()
-            .filter(|m| m.name == stem || m.source_path.as_deref() == Some(rel.as_str()))
-            .map(|m| m.mesh_id)
-            .collect();
-
-        let mut hits: Vec<Entity> = Vec::new();
-        for arch in app.world.archetypes().iter() {
-            for er in arch.entities() {
-                let e = er.id();
-                let name_hit = app.world.get::<SceneName>(e).is_some_and(|n| !stem.is_empty() && n.0.contains(&stem));
-                let mesh_hit = app.world.get::<MeshRenderer>(e).is_some_and(|mr| matching_mesh_ids.contains(&mr.mesh_id));
-                if name_hit || mesh_hit {
-                    hits.push(e);
-                }
-            }
-        }
-        if let Some(&first) = hits.first() {
-            self.select_entity(Some(first), app);
-            self.log("INFO", format!("Found {} scene reference(s) to '{stem}'", hits.len()));
-        } else {
-            self.log("INFO", format!("0 scene entities reference '{stem}'"));
-        }
     }
 
     pub fn duplicate_selected_asset(&mut self) {
@@ -575,10 +553,11 @@ impl EditorState {
     ) {
         let Some(entry) = self.asset_index.get(asset_idx).cloned() else { return };
         let Some(e) = self.inspected_entity() else { return };
+        let relative = self.rel_path(&entry.path);
         let existing = self
             .custom_textures
             .iter()
-            .find(|(n, _, nrm)| *n == entry.name && *nrm == is_normal)
+            .find(|(n, _, nrm)| *n == relative && *nrm == is_normal)
             .map(|(_, lid, _)| *lid);
         let layer_id = if let Some(lid) = existing {
             lid
@@ -592,7 +571,7 @@ impl EditorState {
             } else {
                 r.upload_albedo_rgba(w, h, rgba.as_raw())
             };
-            self.custom_textures.push((entry.name.clone(), lid, is_normal));
+            self.custom_textures.push((relative, lid, is_normal));
             lid
         } else {
             return;
