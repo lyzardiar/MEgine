@@ -28,6 +28,7 @@ pub(crate) fn handles(kind: CompKind) -> bool {
 
 pub(crate) fn set_context(state: &mut EditorState, kind: CompKind) {
     state.context_comp = Some(kind);
+    super::folds::begin_menu(state);
     state.component_menu_owner = handles(kind).then(|| (kind, state.inspected_entity()));
 }
 

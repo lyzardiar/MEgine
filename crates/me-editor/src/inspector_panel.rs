@@ -62,6 +62,7 @@ use me_ui::icons::lucide as ic;
 use me_ui::{Align, FlexDir, FontKind, TextAlign, UiNodeId, UiStyle, UiTree, WidgetKind};
 
 pub fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState, w: f32, h: f32) -> UiNodeId {
+    state.inspector_folds.clear_layout();
     state.script_ui.focus_order.borrow_mut().clear();
     crate::inspector_camera_follow_2d::clear_layout(state);
     crate::inspector_camera_stack_2d::clear_layout(state);
@@ -407,6 +408,7 @@ pub fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState, w: f32
     crate::state::audio::ui::build(tree, app, state, content, e, w);
     script::build(tree, app, state, content, e, w);
 
+    state.inspector_folds.publish(tree, content, e);
     prefab::decorate(tree, app, state, content, e, w);
 
     // + Add Component button

@@ -196,6 +196,7 @@ pub(crate) fn dispatch_right_click(
         state.open_menu = OpenMenu::CompContext;
         return;
     }
+    if crate::inspector_actions::folds::right_click(state, app, name) { return; }
     if name.starts_with("ProjSlice_") {
         if let Some((path, key)) = state.project_slice_at(name) {
             Context::slice(path.to_owned(), key, cursor_px).open(state, app);

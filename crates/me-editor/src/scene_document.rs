@@ -106,6 +106,9 @@ impl EditorState {
         }
             crate::inspector_sorting_group::actions::selection_changed(self);
         self.selected = entity;
+        if self.inspector_folds.menu_owner.is_some() && self.inspector_folds.menu_owner != self.inspected_entity() {
+            self.inspector_folds.menu_owner = None;
+        }
         if let Some(e) = entity {
             if app.world.get::<me_scene::RectTransform>(e).is_some() {
                 self.set_rect_tool(true);

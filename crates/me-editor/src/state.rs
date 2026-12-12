@@ -269,6 +269,7 @@ pub struct EditorState {
     pub(crate) color_wheel: crate::color_picker::wheel::Wheel,
     pub context_comp: Option<CompKind>,
     pub(crate) component_menu_owner: Option<(CompKind, Option<Entity>)>,
+    pub(crate) inspector_folds: crate::inspector_actions::folds::State,
     pub copied_entity: Option<SceneSubtree>,
     pub copied_transform: Option<LocalTransform>,
     pub(crate) copied_component: Option<crate::inspector_actions::components::Clipboard>,
@@ -632,6 +633,7 @@ impl EditorState {
             color_wheel: Default::default(),
             context_comp: None,
             component_menu_owner: None,
+            inspector_folds: Default::default(),
             copied_entity: None,
             copied_transform: None,
             copied_component: None,
@@ -877,6 +879,7 @@ impl EditorState {
         self.tile_brush.menu_open = false;
         if self.open_menu == OpenMenu::AddComponent { self.ime_preedit.clear(); }
         self.component_search = Default::default();
+        self.inspector_folds.menu_owner = None;
         self.open_menu = OpenMenu::None;
         self.inline_sprite_inspector.close_picker();
         crate::inspector_particle_2d::collision::popup::dismiss(self);

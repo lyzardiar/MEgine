@@ -7,7 +7,7 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
     let tool = &state.line_renderer_2d;
     let current = tool.owner == Some(entity);
     let edit = owner(state, app) == Some(entity);
-    let open = !tool.collapsed || !current;
+    let open = tool.collapsed_for != Some(entity);
     component_header_checkable(tree, state, parent, FOLD, ENABLE, value.enabled, None, TITLE, open, MENU);
     if !open { return; }
     let body = section_body(tree, "Line2DInspectorBody");

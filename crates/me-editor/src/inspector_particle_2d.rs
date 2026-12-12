@@ -95,7 +95,8 @@ impl Default for Inspector {
 }
 
 impl Inspector {
-    pub(crate) fn expand(&mut self) { self.folds[0] = true; }
+    pub(crate) fn set_component_open(&mut self, open: bool) { self.folds[0] = open; }
+    pub(crate) fn expand(&mut self) { self.set_component_open(true); }
 
     fn set_limit_error(&mut self, index: usize, error: Option<String>) {
         if self.limit_errors[index] != error {

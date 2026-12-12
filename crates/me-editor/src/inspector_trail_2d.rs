@@ -111,7 +111,7 @@ struct Edit { entity: Entity, playing: bool, field: Field, draft: Draft }
 
 #[derive(Default)]
 pub(crate) struct Inspector {
-    collapsed: bool,
+    pub(crate) collapsed: bool,
     edit: Option<Edit>,
     errors: std::collections::HashMap<Field, String>,
     owner: Option<(Entity, bool)>,

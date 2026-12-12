@@ -17,7 +17,7 @@ mod tests;
 #[derive(Default)]
 pub(crate) struct State {
     owner: Option<Entity>,
-    folded: bool,
+    pub(super) folded_for: Option<Entity>,
     pub preview: Option<Preview>,
     picker: Option<usize>,
     endpoint_picker: Option<usize>,
@@ -50,9 +50,9 @@ pub(crate) fn reset(state: &mut EditorState) { state.virtual_camera = State::def
 pub(crate) fn enter_play(state: &mut EditorState) {
     let ui = &mut state.virtual_camera;
     let owner = ui.owner;
-    let folded = ui.folded;
+    let folded_for = ui.folded_for;
     let focused = state.focus_panel == FocusPanel::Inspector && ui.focus.is_some();
-    *ui = State { owner, folded, focus: focused.then(|| format!("{PREFIX}Fold")), reveal: focused, ..State::default() };
+    *ui = State { owner, folded_for, focus: focused.then(|| format!("{PREFIX}Fold")), reveal: focused, ..State::default() };
 }
 
 pub(crate) fn sync_preview_focus(app: &App, state: &mut EditorState) {
@@ -220,7 +220,7 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
         return;
     }
     panel.button("Fold", if rig.is_some() { "Virtual Camera Rig 2D" } else { "Virtual Camera 2D" }, true);
-    if state.virtual_camera.owner == Some(entity) && state.virtual_camera.folded { return; }
+    if state.virtual_camera.folded_for == Some(entity) { return; }
     if state.is_playing { panel.label("ReadOnly", if state.is_paused { "Read only · Paused" } else { "Read only · Play" }); }
     if let Some(camera) = camera {
         panel.button("CameraEnabled", if camera.enabled { "Enabled  ✓" } else { "Enabled  □" }, editable);
@@ -373,7 +373,7 @@ fn activate(state: &mut EditorState, app: &mut App, owner: Entity, field: &str, 
     ui.focus = Some(format!("{PREFIX}{field}"));
     ui.reveal = true;
     match field {
-        "Fold" => { ui.folded = !ui.folded; return; }
+        "Fold" => { ui.folded_for = (ui.folded_for != Some(owner)).then_some(owner); return; }
         "AddCamera" if virtual_camera.is_none() && rig.is_none() && camera::can_add_camera(&app.world, owner) => {
             virtual_camera = Some(VirtualCamera2D::default());
             ui.focus = Some(format!("{PREFIX}Fold"));
@@ -450,7 +450,8 @@ fn activate(state: &mut EditorState, app: &mut App, owner: Entity, field: &str, 
         let focus = if virtual_camera.is_some() || rig.is_some() { Some("Fold") }
             else if camera::can_add_rig(&app.world, owner) { Some("AddRig") }
             else if camera::can_add_camera(&app.world, owner) { Some("AddCamera") } else { None };
-        state.virtual_camera = State { owner: Some(owner), focus: focus.map(|id| format!("{PREFIX}{id}")), reveal: true, ..State::default() };
+        let folded_for = state.virtual_camera.folded_for.filter(|&entity| entity == owner);
+        state.virtual_camera = State { owner: Some(owner), folded_for, focus: focus.map(|id| format!("{PREFIX}{id}")), reveal: true, ..State::default() };
     }
 }
 

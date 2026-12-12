@@ -33,7 +33,7 @@ const FOLDS: [&str; 5] = ["Component", "Main", "Emission", "OverLifetime", "Rend
 const BLENDS: [ParticleBlendMode; 2] = [ParticleBlendMode::Alpha, ParticleBlendMode::Additive];
 
 pub(crate) struct Inspector {
-    folds: [bool; 5],
+    pub(super) folds: [bool; 5],
     text: BTreeMap<String, String>,
     scrub: Option<fields::Scrub>,
     curve: Option<Curve>,

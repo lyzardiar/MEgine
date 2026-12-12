@@ -65,8 +65,8 @@ pub(super) fn entity_command(name: &str, state: &mut EditorState, app: &mut App)
     let menu = match name {
         "RbKindPickBtn" if body.is_some_and(|rb| rb.enabled) => Some(OpenMenu::BodyKindPick),
         "ColShapePickBtn" if collider.is_some_and(|col| col.enabled) => Some(OpenMenu::ColliderShapePick),
-        "CompMenu_RigidBody" if body.is_some() => { state.context_comp = Some(CompKind::RigidBody); Some(OpenMenu::CompContext) }
-        "CompMenu_Collider" if collider.is_some() => { state.context_comp = Some(CompKind::Collider); Some(OpenMenu::CompContext) }
+        "CompMenu_RigidBody" if body.is_some() => { crate::inspector_actions::components::set_context(state, CompKind::RigidBody); Some(OpenMenu::CompContext) }
+        "CompMenu_Collider" if collider.is_some() => { crate::inspector_actions::components::set_context(state, CompKind::Collider); Some(OpenMenu::CompContext) }
         _ => None,
     };
     if let Some(menu) = menu {

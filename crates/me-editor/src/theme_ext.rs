@@ -243,6 +243,7 @@ pub enum OpenMenu {
     ProjectContext,
     SceneContext,
     CompContext,
+    InspectorFolds,
     DockTabContext,
     ConsoleContext,
     AnimatorContext,

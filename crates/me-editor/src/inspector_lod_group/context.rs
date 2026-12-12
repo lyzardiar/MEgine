@@ -19,10 +19,13 @@ pub(crate) fn target(state: &EditorState, app: &App) -> Option<Entity> {
 pub(crate) fn entries(state: &EditorState, app: &App) -> Vec<MenuEntry> {
     let owner = target(state, app);
     let reset = owner.is_some_and(|entity| app.world.get::<LodGroup>(entity) != Some(&LodGroup::default()));
-    vec![
+    let mut entries = vec![
         item_ex(RESET, Some(ic::ROTATE_CCW), "Reset", "", reset, false),
         item_ex(REMOVE, Some(ic::TRASH_2), "Remove Component", "", owner.is_some(), false),
-    ]
+        MenuEntry::Separator,
+    ];
+    entries.extend(crate::inspector_actions::folds::entries(state, app));
+    entries
 }
 
 pub(crate) fn command(name: &str, state: &mut EditorState, app: &mut App) -> bool {
@@ -36,6 +39,7 @@ pub(crate) fn command(name: &str, state: &mut EditorState, app: &mut App) -> boo
         }
         state.lod_inspector.cancel();
         state.lod_inspector.menu = Some((owner, group, state.scene_is_2d));
+        crate::inspector_actions::folds::begin_menu(state);
         state.canvas_picker = Some(MENU.into());
         state.open_menu = OpenMenu::CanvasPicker;
         return true;

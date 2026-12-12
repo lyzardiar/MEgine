@@ -14,6 +14,7 @@ use me_render::{DebugViewMode, SceneRenderer};
 use me_scene::{SceneName, SceneOp, SceneStatic, SceneTag, TransactionBatch, transaction::CanvasComponentEdit};
 
 pub(crate) mod components;
+pub(crate) mod folds;
 pub(crate) mod camera;
 pub(crate) mod light3d;
 pub(crate) mod mesh_renderer;
@@ -202,8 +203,6 @@ pub fn handle_inspector_command(
         "Fold_Camera" => { state.fold_camera = !state.fold_camera; return true; }
         "Fold_Timeline" => { state.fold_timeline = !state.fold_timeline; return true; }
         "Fold_Animator" => { state.fold_animator = !state.fold_animator; return true; }
-        "CompCtx_ExpandAll" => { set_all_folds(state, false); return true; }
-        "CompCtx_CollapseAll" => { set_all_folds(state, true); return true; }
         "AssetOpenSelectedBtn" => {
             if state.project_sprite_slice == 0 && let Some(p) = state.selected_asset.clone() {
                 state.open_asset(&p, app, renderer);
@@ -326,25 +325,6 @@ pub fn handle_inspector_command(
     state.scene_dirty = true;
     app.tick_edit_only();
     true
-}
-
-fn set_all_folds(state: &mut EditorState, collapsed: bool) {
-    state.graphic_effects.collapsed = [collapsed; 2];
-    state.fold_transform = collapsed;
-    state.fold_mesh_filter = collapsed;
-    state.fold_mesh = collapsed;
-    state.fold_material = collapsed;
-    state.fold_light = collapsed;
-    state.fold_directional_light = collapsed;
-    state.fold_point_light = collapsed;
-    state.fold_camera = collapsed;
-    state.fold_rigidbody = collapsed;
-    state.fold_collider = collapsed;
-    state.fold_audio = collapsed;
-    state.audio.fold_listener = collapsed;
-    state.audio.mixer_open = !collapsed;
-    state.fold_timeline = collapsed;
-    state.fold_animator = collapsed;
 }
 
 fn reset_component(state: &mut EditorState, app: &mut App, e: me_ecs::Entity) {

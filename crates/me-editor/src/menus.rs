@@ -340,6 +340,7 @@ pub fn attach_active_popover(
             let existing = crate::canvas_layout_actions::context_entries(state, app).unwrap_or_else(|| build_component_context_menu(state, app));
             ("__ANCHOR__", prefab::augment_component_entries(app, state, existing))
         }
+        OpenMenu::InspectorFolds => ("__CONTEXT__", crate::inspector_actions::folds::entries(state, app).into()),
         OpenMenu::SceneContext => ("__CONTEXT__", build_scene_context_menu(app, state)),
         OpenMenu::DockTabContext => ("__ANCHOR__", build_dock_tab_context_menu(state)),
         OpenMenu::ConsoleContext => ("__CONTEXT__", build_console_context_menu(state)),

@@ -81,7 +81,7 @@ struct Draft { field: Field, text: Text }
 #[derive(Default)]
 pub(crate) struct Inspector {
     owner: Option<Entity>,
-    collapsed: bool,
+    pub(crate) collapsed_for: Option<Entity>,
     edit_points: bool,
     selected: Option<usize>,
     draft: Option<Draft>,
@@ -104,7 +104,10 @@ fn selection(state: &EditorState, entity: Entity, len: usize) -> Option<usize> {
 
 fn sync_owner(state: &mut EditorState, entity: Entity) {
     let tool = &mut state.line_renderer_2d;
-    if tool.owner != Some(entity) { *tool = Inspector { owner: Some(entity), ..Default::default() }; }
+    if tool.owner != Some(entity) {
+        let collapsed_for = tool.collapsed_for.filter(|&owner| owner == entity);
+        *tool = Inspector { owner: Some(entity), collapsed_for, ..Default::default() };
+    }
 }
 
 pub(crate) fn reset(state: &mut EditorState) {
@@ -207,7 +210,10 @@ pub(crate) fn command(id: &str, state: &mut EditorState, app: &mut App) -> bool 
     state.close_menus();
     state.canvas_controls.focus = Some(id.into());
     match id {
-        FOLD => state.line_renderer_2d.collapsed ^= true,
+        FOLD => {
+            let tool = &mut state.line_renderer_2d;
+            tool.collapsed_for = (tool.collapsed_for != Some(entity)).then_some(entity);
+        }
         EDIT => {
             if scene::editable(state, app, entity) { state.line_renderer_2d.edit_points ^= true; }
         }

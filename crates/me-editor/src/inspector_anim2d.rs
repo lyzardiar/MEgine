@@ -317,7 +317,7 @@ fn reference_name(path: &str) -> &str { path.rsplit('/').next().filter(|name| !n
 pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNodeId, entity: Entity, width: f32) {
     let Some(player) = app.world.get::<AnimationPlayer2D>(entity) else { return };
     let folded = state.canvas_fields_folded.contains("Fold_AnimPlayer2D");
-    component_header(tree, state, parent, "Fold_AnimPlayer2D", Some((ic::HISTORY, pk::IC_ANIM)), "Animation Player 2D", folded, None);
+    component_header(tree, state, parent, "Fold_AnimPlayer2D", Some((ic::HISTORY, pk::IC_ANIM)), "Animation Player 2D", !folded, None);
     if folded { return; }
     let body = section_body(tree, "Anim2dInspector");
     tree.add_child(parent, body);
