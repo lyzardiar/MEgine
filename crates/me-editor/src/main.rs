@@ -490,6 +490,7 @@ impl NativeEditorRunner {
 
     fn handle_window_event(&mut self, event_loop: &ActiveEventLoop, event: WindowEvent) {
         self.editor_state.asset_refresh.native = true;
+        self.editor_state.native_sprite_preview.enabled = true;
         let mut frame_timing = None;
         match event {
             WindowEvent::CloseRequested => self.request_close(event_loop),
@@ -635,6 +636,7 @@ impl NativeEditorRunner {
                     use profiler_cpu::{Scope, measure};
 
                     let cpu_t0 = Instant::now();
+                    comp.canvas.native_previews.tick(&mut self.editor_state, now);
                     let mut cpu_profile = (self.editor_state.profiler_recording && self.editor_state.dock.is_tab_present("profiler"))
                         .then(|| CpuStageTimer::new_native(cpu_t0));
                     if self.editor_state.game_live() {

@@ -43,7 +43,7 @@ pub use sprite_parts::{SpritePart2D, SpritePartCategory2D, SpriteParts2DAsset, S
 mod tile;
 
 pub use cooker::{
-    cook_gltf_mesh, cook_gltf_mesh_uncached, cook_sprite, cook_texture_rgba8, import_sprite, import_sprite_readonly,
+    cook_gltf_mesh, cook_gltf_mesh_uncached, cook_sprite, decode_sprite_texture, cook_texture_rgba8, import_sprite, import_sprite_readonly,
     decode_cooked_mesh_bytes, decode_cooked_texture_bytes, encode_cooked_mesh_bytes,
     load_cooked_mesh, load_cooked_texture, CookCache, CookKey, CookedMesh, CookedTexture,
     CookedTextureFormat, CookedVertex, MipSlice,

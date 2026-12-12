@@ -29,23 +29,51 @@ impl Revision {
     fn scan(&self, identities: bool, cancel: &AtomicBool) -> io::Result<Snapshot> {
         let excluded = self.project.join(me_platform::action_model::INPUT_ACTIONS_PATH);
         let catalog = project_scan::scan(&self.project, &self.mount, &excluded, identities, || cancel.load(Ordering::Relaxed))?;
+        let mut normals = NormalReferences::default();
+        let mut atlases = Vec::new();
         let mut guids = HashMap::new();
         let mut sprites = HashMap::new();
         for (index, entry) in catalog.entries.iter().enumerate() {
             if cancel.load(Ordering::Relaxed) { return Err(io::ErrorKind::Interrupted.into()); }
-            if entry.is_dir || !crate::canvas_ops::image_asset(&entry.path) { continue; }
+            if !entry.is_dir && me_asset::SpriteAtlas::is_asset_path(&entry.path) { atlases.push(entry.path.clone()); }
+            let image = crate::canvas_ops::image_asset(&entry.path);
+            let tga = entry.path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("tga"));
+            if entry.is_dir || !(image || tga) { continue; }
             if !entry.path.parent().is_some_and(|dir| catalog.metadata_dirs.contains(dir)) { continue; }
             let Some(meta) = project_scan::sprite_meta(&entry.path) else { continue };
+            normals.index(index, &meta);
+            if !image { continue; }
             if !meta.guid.is_zero() { guids.entry(meta.guid).and_modify(|index| *index = None).or_insert(Some(index)); }
             if let Some(meta) = multiple_sprite_meta(meta) {
                 sprites.insert(entry.path.clone(), ProjectSpriteSource { index, guid: meta.guid, slices: meta.sprite.slices });
             }
         }
-        Ok(Snapshot { catalog, guids, sprites })
+        normals.atlases = atlases.into();
+        Ok(Snapshot { catalog, guids, sprites, normals })
+    }
+}
+
+#[derive(Default)]
+struct NormalReferences {
+    atlases: Arc<[PathBuf]>,
+    // A single referrer must be distinguished from a self-reference. None denotes several.
+    guids: HashMap<AssetGuid, Option<usize>>,
+    paths: HashMap<String, Option<usize>>,
+}
+
+impl NormalReferences {
+    fn index(&mut self, i: usize, meta: &me_asset::AssetMeta) {
+        if meta.importer != me_asset::ImporterKind::Sprite { return; }
+        if let Some(guid) = meta.sprite.normal_map_guid {
+            self.guids.entry(guid).and_modify(|source| *source = None).or_insert(Some(i));
+        } else if !meta.sprite.normal_map_path.is_empty() {
+            self.paths.entry(meta.sprite.normal_map_path.clone()).and_modify(|source| *source = None).or_insert(Some(i));
+        }
     }
 }
 
 struct Snapshot {
+    normals: NormalReferences,
     catalog: Catalog,
     guids: HashMap<AssetGuid, Option<usize>>,
     sprites: HashMap<PathBuf, ProjectSpriteSource>,
@@ -63,6 +91,7 @@ impl Drop for Job {
 
 #[derive(Default)]
 pub(crate) struct Refresh {
+    normals: NormalReferences,
     pub(crate) native: bool,
     job: Option<Job>,
     mounted: Option<(PathBuf, PathBuf)>,
@@ -73,6 +102,14 @@ impl Refresh {
 }
 
 impl EditorState {
+    pub(crate) fn inspector_atlas_paths(&self) -> Arc<[PathBuf]> { self.asset_refresh.normals.atlases.clone() }
+
+    pub(crate) fn selected_normal_referenced(&self, path: &std::path::Path, guid: AssetGuid) -> bool {
+        let normals = &self.asset_refresh.normals;
+        let other = |index: &Option<usize>| index.is_none_or(|i| self.asset_index.get(i).is_some_and(|entry| entry.path != path));
+        normals.guids.get(&guid).is_some_and(other) || normals.paths.get(&self.rel_path(path)).is_some_and(other)
+    }
+
     /// Filesystem commands rely on immediate visibility. Detaching the previous
     /// receiver invalidates even a result already queued by the native refresh.
     pub fn refresh_assets(&mut self) {
@@ -155,6 +192,7 @@ impl EditorState {
             self.project_results.get_mut().take();
             self.project_sprite_sources.clear();
             self.sprite_picker_guid_indices.clear();
+            self.asset_refresh.normals = Default::default();
             self.render_texture.index = Default::default();
             self.asset_index_revision = self.asset_index_revision.wrapping_add(1);
             self.asset_refresh.mounted = None;
@@ -168,6 +206,7 @@ impl EditorState {
         self.asset_index = snapshot.catalog.entries;
         self.asset_children = snapshot.catalog.children;
         self.sprite_picker_guid_indices = snapshot.guids;
+        self.asset_refresh.normals = snapshot.normals;
         self.project_sprite_sources = snapshot.sprites;
         self.script_ui.invalidate_assets();
         self.sprite_normal_runtime.clear();

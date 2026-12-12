@@ -13,10 +13,10 @@ const DISK_POLL: Duration = Duration::from_millis(250);
 pub(crate) struct Stamp {
     modified: Option<SystemTime>,
     created: Option<SystemTime>,
-    len: u64,
+    pub(super) len: u64,
 }
 
-fn stamp(path: &Path) -> Option<Stamp> {
+pub(super) fn stamp(path: &Path) -> Option<Stamp> {
     let metadata = std::fs::metadata(path).ok()?;
     metadata.is_file().then(|| Stamp {
         modified: metadata.modified().ok(),
@@ -25,12 +25,13 @@ fn stamp(path: &Path) -> Option<Stamp> {
     })
 }
 
+#[derive(Default)]
 pub(crate) struct Source {
     pub(crate) stamps: [Option<Stamp>; 2],
     pub(crate) preview_error: OnceLock<String>,
     pub(crate) size: Option<[u32; 2]>,
     pub(crate) meta: Option<Arc<AssetMeta>>,
-    fallback: OnceLock<SpriteImportDraft>,
+    pub(super) fallback: OnceLock<SpriteImportDraft>,
 }
 
 impl Source {
@@ -132,6 +133,14 @@ impl Cache {
 }
 
 pub(crate) fn read(state: &EditorState, path: &Path) -> Arc<Source> {
+    if let Some(ready) = state.native_sprite_preview.ready(state, path) { return Arc::clone(&ready.live); }
+    if state.native_sprite_preview.enabled && state.selected_asset.as_deref() == Some(path) {
+        return Arc::clone(&state.native_sprite_preview.pending_source);
+    }
+    disk_read(state, path)
+}
+
+pub(crate) fn disk_read(state: &EditorState, path: &Path) -> Arc<Source> {
     state.sprite_live_source.borrow_mut().get(
         path,
         state.asset_index_revision,

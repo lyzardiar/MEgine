@@ -75,29 +75,33 @@ fn stamp(path: &Path) -> Stamp { (modified(path), modified(&AssetMeta::sidecar_p
 
 impl Catalog {
     fn refresh(&mut self, state: &EditorState, force: bool) {
-        let atlas_stamp = modified(&SpriteAtlasCatalog::index_path(&state.project_root));
-        if !force && self.index.is_some() && self.project == state.project_root && self.revision == state.asset_index_revision && self.atlas_stamp == atlas_stamp { return; }
-        self.project.clone_from(&state.project_root);
-        self.revision = state.asset_index_revision;
+        self.refresh_project(&state.project_root, state.asset_index_revision, force);
+    }
+
+    fn refresh_project(&mut self, project: &Path, revision: u64, force: bool) {
+        let atlas_stamp = modified(&SpriteAtlasCatalog::index_path(project));
+        if !force && self.index.is_some() && self.project == project && self.revision == revision && self.atlas_stamp == atlas_stamp { return; }
+        self.project = project.to_owned();
+        self.revision = revision;
         self.atlas_stamp = atlas_stamp;
         self.index = SpriteAssetIndex::scan(&self.project).ok();
         self.atlases = self.index.as_ref().and_then(|index| SpriteAtlasCatalog::open(&self.project, index).ok());
         self.bindings.clear();
     }
 
-    fn classify(&self, state: &EditorState, albedo: &Path, settings: &SpriteImportSettings, slice: u32) -> Binding {
+    fn classify(&self, relative: &str, settings: &SpriteImportSettings, slice: u32, atlas_file: impl FnOnce(AssetGuid) -> Option<PathBuf>) -> Binding {
         let Some(index) = &self.index else { return Binding::Missing };
-        let Some(source) = index.resolve(None, &state.rel_path(albedo)).ok() else { return Binding::Missing };
+        let Some(source) = index.resolve(None, relative).ok() else { return Binding::Missing };
         let key = SpriteKey { guid: source.meta.guid, slice_id: slice };
         let pair = match index.resolve_normal_pair_with_settings(key, settings) {
             Ok(Some(pair)) => pair,
             Ok(None) => return Binding::Unpaired,
             Err(SpriteNormalIssue::Missing { normal_path, reason: SpriteNormalMissingReason::Importer(_), .. }) =>
-                return Binding::Color { path: state.project_root.join(normal_path), importer: true },
+                return Binding::Color { path: self.project.join(normal_path), importer: true },
             Err(SpriteNormalIssue::ColorSpaceMismatch { normal_path, .. }) =>
-                return Binding::Color { path: state.project_root.join(normal_path), importer: false },
+                return Binding::Color { path: self.project.join(normal_path), importer: false },
             Err(SpriteNormalIssue::SizeMismatch { normal_path, albedo_size_px, normal_size_px, .. }) =>
-                return Binding::Size { path: state.project_root.join(normal_path), albedo: albedo_size_px, normal: normal_size_px },
+                return Binding::Size { path: self.project.join(normal_path), albedo: albedo_size_px, normal: normal_size_px },
             Err(_) => return Binding::Missing,
         };
         let path = pair.source.path.clone();
@@ -111,8 +115,8 @@ impl Catalog {
                 if current && matching_region && manifest.pages.get(page as usize).is_some_and(|page| !page.srgb) && catalog.load_page(manifest, page).is_ok() {
                     return Binding::Atlas { path, page, page_path };
                 }
-                if let Some(atlas) = state.asset_index.iter().find(|entry| SpriteAtlas::is_asset_path(&entry.path) && asset_meta(&entry.path).is_some_and(|meta| meta.guid == manifest.atlas_guid)) {
-                    return Binding::SourceFallback { path, atlas: atlas.path.clone(), page_path };
+                if let Some(atlas) = atlas_file(manifest.atlas_guid) {
+                    return Binding::SourceFallback { path, atlas, page_path };
                 }
             }
         }
@@ -122,30 +126,48 @@ impl Catalog {
 
 pub(crate) fn configured(settings: &SpriteImportSettings) -> bool { !settings.is_normal_unpaired() }
 
+pub(crate) fn preview_binding(state: &EditorState, albedo: &Path, settings: &SpriteImportSettings) -> Binding {
+    if let Some(ready) = state.native_sprite_preview.ready(state, albedo)
+        && ready.live.meta.as_ref().is_some_and(|meta| meta.sprite == *settings) {
+        return ready.binding.clone();
+    }
+    for_importer(state, albedo, settings)
+}
+
 pub(crate) fn for_importer(state: &EditorState, albedo: &Path, settings: &SpriteImportSettings) -> Binding {
     for_slice(state, albedo, settings, settings.slices.first().map_or(0, |slice| slice.id))
 }
 
 pub(crate) fn for_slice(state: &EditorState, albedo: &Path, settings: &SpriteImportSettings, slice: u32) -> Binding {
     if !configured(settings) { return Binding::Unpaired; }
-    let mut catalog = state.sprite_normal_status.borrow_mut();
-    catalog.refresh(state, false);
-    let key = (albedo.to_owned(), slice);
-    let now = Instant::now();
-    if let Some(checked) = catalog.bindings.get(&key) {
-        if checked.settings == *settings && now - checked.at < Duration::from_millis(250) { return checked.binding.clone(); }
-        let changed = checked.albedo_stamp != stamp(albedo) || checked.normal_stamp != checked.binding.path().map(stamp);
-        if changed || matches!(checked.binding, Binding::Missing) { catalog.refresh(state, true); }
-        else if checked.settings == *settings && checked.page_stamp == checked.binding.atlas_page().and_then(modified) {
-            let checked = catalog.bindings.get_mut(&key).unwrap();
-            checked.at = now;
-            return checked.binding.clone();
+    state.sprite_normal_status.borrow_mut().check(&state.project_root, state.asset_index_revision, albedo,
+        &state.rel_path(albedo), settings, slice, |guid| state.asset_index.iter()
+            .find(|entry| SpriteAtlas::is_asset_path(&entry.path) && asset_meta(&entry.path).is_some_and(|meta| meta.guid == guid))
+            .map(|entry| entry.path.clone()))
+}
+
+impl Catalog {
+    pub(crate) fn check(&mut self, project: &Path, revision: u64, albedo: &Path, relative: &str,
+        settings: &SpriteImportSettings, slice: u32, atlas_file: impl FnOnce(AssetGuid) -> Option<PathBuf>) -> Binding {
+        if !configured(settings) { return Binding::Unpaired; }
+        self.refresh_project(project, revision, false);
+        let key = (albedo.to_owned(), slice);
+        let now = Instant::now();
+        if let Some(checked) = self.bindings.get(&key) {
+            if checked.settings == *settings && now - checked.at < Duration::from_millis(250) { return checked.binding.clone(); }
+            let changed = checked.albedo_stamp != stamp(albedo) || checked.normal_stamp != checked.binding.path().map(stamp);
+            if changed || matches!(checked.binding, Binding::Missing) { self.refresh_project(project, revision, true); }
+            else if checked.settings == *settings && checked.page_stamp == checked.binding.atlas_page().and_then(modified) {
+                let checked = self.bindings.get_mut(&key).unwrap();
+                checked.at = now;
+                return checked.binding.clone();
+            }
         }
+        let binding = self.classify(relative, settings, slice, atlas_file);
+        if self.bindings.len() >= 64 { self.bindings.clear(); }
+        self.bindings.insert(key, Checked { at: now, settings: settings.clone(), albedo_stamp: stamp(albedo), normal_stamp: binding.path().map(stamp), page_stamp: binding.atlas_page().and_then(modified), binding: binding.clone() });
+        binding
     }
-    let binding = catalog.classify(state, albedo, settings, slice);
-    if catalog.bindings.len() >= 64 { catalog.bindings.clear(); }
-    catalog.bindings.insert(key, Checked { at: now, settings: settings.clone(), albedo_stamp: stamp(albedo), normal_stamp: binding.path().map(stamp), page_stamp: binding.atlas_page().and_then(modified), binding: binding.clone() });
-    binding
 }
 
 pub(super) fn resolve(state: &EditorState, albedo: &Path, settings: &SpriteImportSettings) -> Option<PathBuf> {
@@ -200,6 +222,7 @@ fn runtime_label(status: &me_render::sprite_normal_assets::SpriteNormalStatus) -
 pub(crate) fn referenced(state: &EditorState, path: &Path, meta: Option<&AssetMeta>) -> bool {
     let Some(meta) = meta else { return false };
     if meta.guid.is_zero() { return false; }
+    if state.native_sprite_preview.enabled { return state.selected_normal_referenced(path, meta.guid); }
     let mut catalog = state.sprite_normal_status.borrow_mut();
     catalog.refresh(state, false);
     let relative = state.rel_path(path);

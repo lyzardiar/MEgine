@@ -49,6 +49,7 @@ pub(crate) struct CanvasPreview {
     sprite_assets_epoch: u64,
     catalog_stamp: Option<SystemTime>,
     refresh_check: Option<Instant>,
+    pub(crate) native_previews: crate::sprite_importer::native::Worker,
     preview_cache: Option<CookCache>,
     source_previews: HashMap<u32, SourcePreview>,
     normal_preview: ImporterNormalPreview,
@@ -123,6 +124,7 @@ struct SourceRevision {
 struct SourcePreview {
     source: SourceRevision,
     reimport_revision: u64,
+    publication: Option<u64>,
     texture: Option<AtlasPageTexture>,
     slot: Option<u16>,
     error: Option<String>,
@@ -622,14 +624,23 @@ impl CanvasPreview {
     }
 
     fn prepare_sprite_preview(&mut self, state: &EditorState, renderer: &mut SceneRenderer, id: u32, path: &Path, view: me_ui::UiRect, is_editor: bool) {
-        let live = crate::sprite_importer::live::read(state, path);
+        let native = !is_editor && state.native_sprite_preview.enabled;
+        let background = state.native_sprite_preview.ready(state, path);
+        if native && background.is_none() { return; }
+        let live = if native { Arc::clone(&background.unwrap().live) }
+            else { crate::sprite_importer::live::disk_read(state, path) };
         let draft = state.sprite_import.as_ref().filter(|draft| draft.path() == path);
         let dirty = draft.is_some_and(|draft| draft.dirty());
-        if self.source_previews.get(&id).is_none_or(|preview| preview.retry(path, &live, state.asset_index_revision, dirty)) {
+        let publication = native.then(|| background.unwrap().serial);
+        if self.source_previews.get(&id).is_none_or(|preview| preview.retry(path, &live, state.asset_index_revision, dirty)
+            || native && preview.publication != publication && (!dirty || preview.texture.is_none())) {
             let srgb = live.srgb();
             let settings = me_asset::SpriteImportSettings { srgb, ..Default::default() };
             let previous = self.source_previews.get(&id).and_then(|preview| preview.slot);
-            let attempt = if live.size.is_some() {
+            let attempt = if native {
+                background.unwrap().pixels.as_ref().map_err(Clone::clone)
+                    .and_then(|cooked| renderer.upload_sprite_page(previous, cooked))
+            } else if live.size.is_some() {
                 cook_source(&state.project_root, &mut self.preview_cache, path, &settings)
                     .and_then(|cooked| renderer.upload_sprite_page(previous, &cooked))
             } else {
@@ -641,12 +652,15 @@ impl CanvasPreview {
             };
             self.source_previews.insert(id, SourcePreview {
                 source: SourceRevision { path: path.to_owned(), pixels: live.stamps[0], srgb },
-                reimport_revision: state.asset_index_revision,
+                reimport_revision: state.asset_index_revision, publication,
                 slot: texture.map(|texture| texture.texture).or(previous), texture, error,
             });
         }
         let Some(preview) = self.source_previews.get(&id) else { return };
-        if let Some(error) = &preview.error {
+        if native {
+            let ready = background.unwrap();
+            if *ready.upload_error.borrow() != preview.error { ready.upload_error.replace(preview.error.clone()); }
+        } else if let Some(error) = &preview.error {
             live.preview_error.get_or_init(|| error.clone());
         }
         let Some(image) = preview.texture else { return };
@@ -659,7 +673,7 @@ impl CanvasPreview {
         if mode != PreviewMode::Albedo {
             let size = [view.width.round(), view.height.round()];
             let settings = crate::sprite_importer::draft_settings(state, path);
-            let binding = normal::for_importer(state, path, &settings);
+            let binding = normal::preview_binding(state, path, &settings);
             if mode == PreviewMode::LitOrbit {
                 self.normal_preview.orbit(renderer, &state.sprite_normal_preview, &binding, image, filter, size);
                 return;
@@ -811,7 +825,7 @@ fn sprite_live_preview_upload_key_uses_pixels_and_srgb_and_caches_errors() {
     let original = crate::sprite_importer::live::read(&state, &path);
     let mut preview = SourcePreview {
         source: SourceRevision { path: path.clone(), pixels: original.stamps[0], srgb: original.srgb() },
-        reimport_revision: state.asset_index_revision,
+        reimport_revision: state.asset_index_revision, publication: None,
         texture: Some(AtlasPageTexture { texture: 1, size: [16, 16] }),
         slot: Some(1),
         error: None,

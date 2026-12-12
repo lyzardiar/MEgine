@@ -19,6 +19,10 @@ pub(super) struct ImportSnapshot {
 impl ImportSnapshot {
     pub(super) fn read(path: &Path) -> Result<(Self, [u32; 2]), String> {
         let (bytes, source) = source_bytes(path)?;
+        Self::from_bytes(path, &bytes, source)
+    }
+
+    pub(super) fn from_bytes(path: &Path, bytes: &[u8], source: blake3::Hash) -> Result<(Self, [u32; 2]), String> {
         let size = (|| -> image::ImageResult<_> { image::ImageReader::new(Cursor::new(bytes)).with_guessed_format()?.into_dimensions() })()
             .map(|(w, h)| [w, h]).map_err(|err| format!("Read Sprite source dimensions {}: {err}", path.display()))?;
         let sidecar_path = AssetMeta::sidecar_path(path);
@@ -27,6 +31,10 @@ impl ImportSnapshot {
             .transpose().map_err(|err| format!("Read Sprite sidecar {}: {err}", sidecar_path.display()))?;
         check_bytes(&sidecar_path, "Sprite sidecar", &sidecar)?;
         Ok((Self { meta, sidecar, source }, size))
+    }
+
+    pub(super) fn matches(&self, other: &Self) -> bool {
+        self.source == other.source && self.sidecar == other.sidecar
     }
 
     pub(super) fn check(&self, path: &Path) -> Result<(), String> {

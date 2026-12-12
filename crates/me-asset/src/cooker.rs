@@ -16,7 +16,7 @@ pub use cache::CookCache;
 pub(crate) use cache::{read_mcook_parts, write_mcook};
 pub use mesh::{cook_gltf_mesh, cook_gltf_mesh_uncached, decode_cooked_mesh_bytes, encode_cooked_mesh_bytes, load_cooked_mesh};
 pub(crate) use mesh::cook_gltf_geometry;
-pub use sprite::{cook_sprite, import_sprite, import_sprite_readonly};
+pub use sprite::{cook_sprite, decode_sprite_texture, import_sprite, import_sprite_readonly};
 pub(crate) use sprite::{decode_sprite_rgba8, write_atlas_page};
 pub use texture::{cook_texture_rgba8, decode_cooked_texture_bytes, load_cooked_texture};
 #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]

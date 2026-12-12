@@ -14,6 +14,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 pub(crate) mod live;
+pub(crate) mod native;
 mod validation;
 use validation::{ImportSnapshot, InputError, disk_stamps, same_settings, scalar};
 
@@ -57,6 +58,10 @@ impl SpriteImportDraft {
             Ok((snapshot, size)) => (Ok(snapshot), size),
             Err(reason) => (Err(reason), image::image_dimensions(path).map_or([0, 0], |(w, h)| [w, h])),
         };
+        Self::from_snapshot(path, disk_stamps, original, source_size)
+    }
+
+    fn from_snapshot(path: &Path, disk_stamps: [FileStamp; 2], original: Result<ImportSnapshot, String>, source_size: [u32; 2]) -> Self {
         let meta = original.as_ref().ok().and_then(|snapshot| snapshot.meta.as_ref());
         let importer = meta.as_ref().map_or(ImporterKind::Sprite, |m| match m.importer {
             ImporterKind::TextureColor | ImporterKind::TextureNormal => m.importer,
@@ -137,6 +142,9 @@ impl SpriteImportDraft {
 }
 
 pub(crate) fn build(tree: &mut UiTree, state: &EditorState, path: &Path, w: f32, h: f32) -> UiNodeId {
+    if state.native_sprite_preview.enabled && state.native_sprite_preview.ready(state, path).is_none() {
+        return native::loading(tree, state, path, w, h);
+    }
     let live = live::read(state, path);
     let draft = state.sprite_import.as_ref().filter(|draft| draft.path == path)
         .unwrap_or_else(|| live.fallback(path));
@@ -147,7 +155,7 @@ pub(crate) fn build(tree: &mut UiTree, state: &EditorState, path: &Path, w: f32,
     let filename = path.file_name().unwrap_or_default().to_string_lossy();
     let title = if draft.dirty() { format!("{filename} *") } else { filename.into_owned() };
     crate::sprite_authoring_ui::title(tree, state, body, "SpriteImporterName", &title, path);
-    let status = normal_map::for_importer(state, path, &draft.settings);
+    let status = normal_map::preview_binding(state, path, &draft.settings);
     if normal_map::referenced(state, path, live.meta.as_deref()) {
         crate::inspector_lighting_2d::note(tree, body, "SpriteNormalReverseReference", "Referenced as 2D Normal Map · keep Sprite (2D and UI) + Linear (sRGB Off)", pk::IC_CANVAS);
     }
@@ -178,7 +186,8 @@ pub(crate) fn build(tree: &mut UiTree, state: &EditorState, path: &Path, w: f32,
     action(tree, state, buttons, "SpriteImportRevertBtn", "Revert");
     guarded_action(tree, state, buttons, "SpriteImportApplyBtn", "Apply", draft.can_apply());
     tree.add_child(body, buttons);
-    if let Some(error) = live.preview_error.get() {
+    let upload_error = state.native_sprite_preview.ready(state, path).map(|ready| ready.upload_error.borrow());
+    if let Some(error) = upload_error.as_ref().and_then(|e| e.as_ref()).or_else(|| live.preview_error.get()) {
         issue(tree, body, "SpriteImporterPreviewError", error, w - 20.0);
     }
     for (i, error) in draft.diagnostics().enumerate() {
@@ -252,6 +261,11 @@ pub(crate) use crate::sprite_slice_editor::build as build_editor;
 pub(crate) fn handle_command(name: &str, state: &mut EditorState, app: &mut App) -> bool {
     if crate::sprite_slice_editor::handle_command(name, state, app) { return true; }
     let Some(path) = state.selected_asset.clone().filter(|path| crate::canvas_ops::image_asset(path)) else { return false };
+    if state.native_sprite_preview.enabled && state.native_sprite_preview.ready(state, &path).is_none()
+        && (name.starts_with("CanvasEdit_Import") || name.starts_with("SpriteImportPick_") || picker_entries(name).is_some()
+            || matches!(name, "SpriteSrgbToggle" | "SpriteImportApplyBtn" | "SpriteImportRevertBtn")) {
+        return true;
+    }
     if normal_map::command(name, state, &path) { return true; }
     if name == "SpriteEditorOpenBtn" {
         let slice = state.project_sprite_slice;
@@ -307,6 +321,11 @@ pub(crate) fn handle_command(name: &str, state: &mut EditorState, app: &mut App)
 }
 
 pub(crate) fn open_editor(state: &mut EditorState, path: &Path, slice: u32) {
+    // Explicit authoring can open an image beyond the native Inspector's resident-byte budget.
+    if state.native_sprite_preview.enabled && state.sprite_import.as_ref().is_some_and(|draft|
+        draft.path == path && !draft.dirty() && draft.original.is_err()) {
+        state.sprite_import = None;
+    }
     let Some(draft) = draft_mut(state, path) else { return };
     if draft.settings.slices.iter().any(|item| item.id == slice) { draft.selected_slice = slice; }
     if !state.dock.is_tab_active("sprite_editor") { state.open_dock_panel("sprite_editor", "Sprite Editor", &["scene_view", "game_view"]); }
@@ -368,6 +387,7 @@ pub(crate) fn apply_draft(state: &mut EditorState, path: &Path) -> bool {
             if loaded.settings.slices.iter().any(|slice| slice.id == selected) { loaded.selected_slice = selected; }
             loaded.show_border = draft.show_border;
             state.sprite_import = Some(loaded);
+            state.native_sprite_preview.invalidate();
             state.refresh_assets();
             state.log("INFO", format!("Applied Sprite import settings to {}", state.rel_path(path)));
             true
@@ -382,6 +402,8 @@ pub(crate) fn apply_draft(state: &mut EditorState, path: &Path) -> bool {
 }
 
 pub(crate) fn poll_disk(state: &mut EditorState) {
+    if state.native_sprite_preview.enabled && state.sprite_import.as_ref().is_none_or(|draft|
+        crate::inspector_panel::asset_lock::selected_preview(state) == Some(draft.path()) || !state.dock.is_tab_active("sprite_editor")) { return; }
     let Some(draft) = state.sprite_import.as_mut() else { return };
     let stamps = disk_stamps(draft.path());
     if stamps == draft.disk_stamps { return; }
@@ -395,6 +417,11 @@ pub(crate) fn poll_disk(state: &mut EditorState) {
 
 pub(crate) fn inspect(state: &mut EditorState, path: &Path) {
     if !crate::canvas_ops::image_asset(path) { return; }
+    if state.native_sprite_preview.enabled {
+        // The native frame samples the final selection after Project input has finished.
+        // Leave an unsaved draft and any open Sprite Editor alone while the new file loads.
+        return;
+    }
     if state.sprite_import.as_ref().is_some_and(|draft| draft.path() == path) {
         poll_disk(state);
     } else {
@@ -409,6 +436,7 @@ pub(crate) fn revert(state: &mut EditorState) {
     loaded.show_border = draft.show_border;
     if loaded.settings.slices.iter().any(|slice| slice.id == draft.selected_slice) { loaded.selected_slice = draft.selected_slice; }
     state.sprite_import = Some(loaded);
+    state.native_sprite_preview.invalidate();
 }
 
 fn draft_mut<'a>(state: &'a mut EditorState, path: &Path) -> Option<&'a mut SpriteImportDraft> {

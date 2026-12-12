@@ -9,15 +9,21 @@ pub fn cook_sprite(cache: &CookCache, source: &[u8], settings: &SpriteImportSett
     if cache.contains(key) {
         return load_cooked_texture(&cache.path_for(key));
     }
+    let cooked = decode_sprite_texture(source, settings.srgb)?;
+    let header = CookedTextureHeader { width: cooked.width, height: cooked.height, format: cooked.format, mips: cooked.mips.clone() };
+    let bytes = rkyv::to_bytes::<rkyv::rancor::Error>(&header).map_err(|e| AssetError::CorruptCooked(e.to_string()))?;
+    cache.write_mcook(key, &bytes, &cooked.data)?;
+    Ok(cooked)
+}
+
+/// Original-size, lossless GPU upload without creating a disk cache entry.
+pub fn decode_sprite_texture(source: &[u8], srgb: bool) -> Result<CookedTexture, AssetError> {
     let image = decode_sprite_rgba8(source)?;
     let (width, height) = image.dimensions();
     let data = image.into_raw();
     let byte_len = u32::try_from(data.len()).map_err(|_| AssetError::InvalidSprite("RGBA8 payload exceeds the cooked mip size limit".into()))?;
-    let format = if settings.srgb { CookedTextureFormat::Rgba8Srgb } else { CookedTextureFormat::Rgba8Unorm };
+    let format = if srgb { CookedTextureFormat::Rgba8Srgb } else { CookedTextureFormat::Rgba8Unorm };
     let mips = vec![MipSlice { width, height, offset: 0, byte_len }];
-    let header = CookedTextureHeader { width, height, format, mips: mips.clone() };
-    let bytes = rkyv::to_bytes::<rkyv::rancor::Error>(&header).map_err(|e| AssetError::CorruptCooked(e.to_string()))?;
-    cache.write_mcook(key, &bytes, &data)?;
     Ok(CookedTexture { width, height, format, mips, data })
 }
 
