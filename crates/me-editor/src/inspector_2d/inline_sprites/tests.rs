@@ -4,7 +4,7 @@ use me_ecs::{LocalTransform, ParentEntity};
 use me_scene::{SceneName, TransactionLog, UiCanvas};
 use me_ui::{UiTree, WidgetKind};
 use std::path::Path;
-use winit::{event::{ElementState, MouseButton}, keyboard::KeyCode};
+use winit::{event::{ElementState, MouseButton, MouseScrollDelta}, keyboard::KeyCode};
 
 struct Editor { app: App, state: EditorState, input: EditorInputController }
 
@@ -46,7 +46,25 @@ impl Editor {
         tree.compute_layout(200.0, 1500.0);
         crate::menus::attach_active_popover(&mut tree, root, &mut self.app, &self.state, 600.0, 1500.0);
         tree.compute_layout(200.0, 1500.0);
+        let body = find_rect(&tree, "InspectorBody").unwrap();
+        let content = find_rect(&tree, "InspectorContent").unwrap();
+        crate::panels::set_scroll_max(&self.state, 3, content.height - body.height + 16.0);
         tree
+    }
+
+    fn reveal(&mut self, id: &str) -> UiTree {
+        let tree = self.form();
+        let control = find_rect(&tree, id).unwrap();
+        let body = find_rect(&tree, "InspectorBody").unwrap();
+        let bottom = body.y + body.height;
+        let delta = if control.y + control.height > bottom {
+            control.y + control.height - bottom + 8.0
+        } else if control.y < body.y {
+            control.y - body.y - 8.0
+        } else { return tree; };
+        self.input.handle_cursor_moved(body.x + body.width * 0.5, body.y + 20.0, Some(&tree), &mut self.state, &mut self.app);
+        self.input.handle_wheel(MouseScrollDelta::LineDelta(0.0, -delta / 66.0), Some(&tree), &mut self.state, &mut self.app);
+        self.form()
     }
 
     fn click(&mut self, id: &str) {
@@ -138,8 +156,10 @@ fn narrow_binding_controls_wrap_and_bad_drafts_never_commit() {
     for id in [TOGGLE, INSERT, "CanvasEdit_InlineSpriteWidth_0", "CanvasEdit_InlineSpriteHeight_0", "CanvasEdit_InlineSpriteAlt_0", "InlineSpriteLocate_0", "InlineSpriteRebind_0", "InlineSpriteClear_0"] {
         let rect = find_rect(&tree, id).unwrap();
         assert!(rect.y >= previous && rect.x + rect.width <= 200.0 && rect.height >= 24.0);
-        assert_eq!(hover_name(&tree, rect.x + rect.width * 0.5, rect.y + rect.height * 0.5), id);
         previous = rect.y + rect.height;
+        let visible = editor.reveal(id);
+        let rect = find_rect(&visible, id).unwrap();
+        assert_eq!(hover_name(&visible, rect.x + rect.width * 0.5, rect.y + rect.height * 0.5), id);
     }
     assert!(find_rect(&tree, "InlineSpriteName_0").unwrap().height > 32.0);
     editor.click("InlineSpriteLocate_0");

@@ -119,15 +119,11 @@ pub(crate) fn picker_entries(state: &EditorState, app: &App, picker: &str) -> Op
                 item_ex("Remove2D_UiMask", None, "Remove Component", "", can_edit, false)])
         }
         PICK | RELINK => {
-            let source = (picker == RELINK).then(|| {
-                let image = app.world.get::<UiImage>(state.inspected_entity()?)?;
-                crate::canvas_preview::resolve_sprite_source(state, image.sprite_guid, &image.sprite_path)
-            }).flatten();
-            let validated = source.as_ref().and_then(|p| Some((crate::canvas_preview::asset_meta(p)?, image::image_dimensions(p).ok()?)));
-            let choices: Vec<_> = crate::inspector_2d_actions::sprite_choices(state).into_iter()
-                .filter(|(index, slice, _)| picker == PICK || *slice != 0 && source.as_ref().is_some_and(|p| state.asset_index[*index].path == *p)
-                    && validated.as_ref().is_some_and(|(meta, (w, h))| meta.sprite.region([*w, *h], *slice).is_ok()))
-                .collect();
+            let choices = if picker == RELINK {
+                relink_choices(state, app).unwrap_or_default()
+            } else {
+                crate::inspector_2d_actions::sprite_choices(state)
+            };
             let page = state.canvas_picker_page.min(choices.len().saturating_sub(1) / 16);
             let mut entries: Vec<_> = choices.iter().skip(page * 16).take(16).map(|(index, slice, label)| {
                 item(format!("CanvasPick_{picker}_{index}-{slice}"), None, label, "")
@@ -138,6 +134,18 @@ pub(crate) fn picker_entries(state: &EditorState, app: &App, picker: &str) -> Op
         }
         _ => None,
     }
+}
+
+fn relink_choices(state: &EditorState, app: &App) -> Option<Vec<(usize, u32, String)>> {
+    let image = app.world.get::<UiImage>(state.inspected_entity()?)?;
+    let path = crate::canvas_preview::resolve_sprite_source(state, image.sprite_guid, &image.sprite_path)?;
+    let (index, entry) = state.asset_index.iter().enumerate().find(|(_, entry)| !entry.is_dir && entry.path == path)?;
+    // The bound source is authoritative for repair even if its Project slice cache is empty.
+    let meta = crate::canvas_preview::asset_meta(&path)?;
+    if meta.sprite.mode != me_asset::SpriteMode::Multiple { return None; }
+    let (width, height) = image::image_dimensions(&path).ok()?;
+    Some(meta.sprite.slices.iter().filter(|slice| slice.id != 0 && meta.sprite.region([width, height], slice.id).is_ok())
+        .map(|slice| (index, slice.id, format!("{} / {} #{}", entry.name, slice.name, slice.id))).collect())
 }
 
 fn bind(state: &mut EditorState, app: &mut App, owner: Entity, path: PathBuf, slice: u32, slice_only: bool) {

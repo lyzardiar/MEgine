@@ -147,6 +147,10 @@ fn camera_follow_creation_and_mount_use_native_menus() {
         assert!(has_text(&tree, reason));
         assert!(find_rect(&tree, ADD).is_none());
         ed.key(KeyCode::Escape);
+        assert_eq!(ed.state.open_menu, OpenMenu::Component);
+        assert!(ed.state.submenu_id.is_none());
+        ed.key(KeyCode::Escape);
+        assert_eq!(ed.state.open_menu, OpenMenu::None);
     }
 
     let host = ed.named("Perspective Host", [0.0, 0.0, 10.0]);
