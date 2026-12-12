@@ -41,12 +41,13 @@ pub(crate) struct TileAssetState {
 struct Disk {
     asset: TileAsset,
     bytes: Vec<u8>,
+    sidecar: Vec<u8>,
 }
 
 pub(crate) struct Draft {
     pub asset: TileAsset,
     disk: Disk,
-    legacy: Option<Disk>,
+    legacy: Option<(TileAsset, Vec<u8>)>,
     undo: VecDeque<History>,
     redo: VecDeque<History>,
     pub error: Option<String>,
@@ -58,16 +59,24 @@ struct History {
     persisted: bool,
 }
 
+// Invalid normal strengths from old files remain editable. A NaN read from
+// disk must not be treated as a new edit on every redraw or history step.
+fn same_tile(a: &TileAsset, b: &TileAsset) -> bool {
+    a == b || (a.normal_scale.is_nan() && b.normal_scale.is_nan()
+        && a.version == b.version && a.sprite_guid == b.sprite_guid && a.sprite_slice_id == b.sprite_slice_id
+        && a.sprite_path == b.sprite_path && a.tint == b.tint && a.collision == b.collision && a.animation == b.animation)
+}
+
 impl Draft {
     fn new(disk: Disk) -> Self {
-        let legacy = disk.asset.animation.is_none().then(|| Disk { asset: disk.asset.clone(), bytes: disk.bytes.clone() });
+        let legacy = disk.asset.animation.is_none().then(|| (disk.asset.clone(), disk.bytes.clone()));
         Self { asset: disk.asset.clone(), disk, legacy, undo: VecDeque::new(), redo: VecDeque::new(), error: None, preview: Default::default() }
     }
 
-    pub(crate) fn dirty(&self) -> bool { self.asset != self.disk.asset }
+    pub(crate) fn dirty(&self) -> bool { !same_tile(&self.asset, &self.disk.asset) }
 
     fn record(&mut self, before: TileAsset) {
-        if self.asset == before { return; }
+        if same_tile(&self.asset, &before) { return; }
         push(&mut self.undo, History { asset: before, persisted: false });
         self.redo.clear();
         self.error = None;
@@ -79,12 +88,24 @@ fn push(stack: &mut VecDeque<History>, entry: History) {
     stack.push_back(entry);
 }
 
-fn read(path: &Path) -> Result<Disk, String> {
-    let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
+fn read_regular(path: &Path) -> Result<Vec<u8>, String> {
+    use std::io::Read;
+    let mut file = me_project::open_plain_file(path, false, false).map_err(|e| e.to_string())?;
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes).map_err(|e| e.to_string())?;
+    Ok(bytes)
+}
+
+fn read(path: &Path, guid: AssetGuid) -> Result<Disk, String> {
+    let sidecar = read_regular(&AssetMeta::sidecar_path(path))?;
+    let bytes = read_regular(path)?;
     let text = std::str::from_utf8(&bytes).map_err(|e| e.to_string())?;
     let asset: TileAsset = ron::from_str(text.trim_start_matches('\u{feff}')).map_err(|e| e.to_string())?;
     asset.validate().map_err(|e| e.to_string())?;
-    Ok(Disk { asset, bytes })
+    if identity(path)? != guid || read_regular(&AssetMeta::sidecar_path(path))? != sidecar {
+        return Err("Tile identity changed. Refresh the asset database.".into());
+    }
+    Ok(Disk { asset, bytes, sidecar })
 }
 
 fn identity(path: &Path) -> Result<AssetGuid, String> {
@@ -120,9 +141,18 @@ fn load(state: &mut EditorState, path: &Path) {
         let indexed = crate::tile_palette::with_tile_assets(state, |index| index.resolve(guid, &state.rel_path(path)).map(|tile| tile.source.path.clone()).map_err(|e| e.to_string()))
             .ok_or("Tile asset catalog is unavailable")??;
         if path != indexed { return Err("Tile sidecar identity does not resolve to this path".into()); }
-        Ok((guid, read(path)?))
+        Ok((guid, read(path, guid)?))
     })();
     let pool = &mut state.tile_asset_draft;
+    // A watcher refresh must not detach a dirty editor from the file it owns,
+    // even if an external edit removed the file or replaced its GUID.
+    if let Some((previous, id)) = &pool.selected && previous == path
+        && let Some(d) = pool.drafts.get_mut(id).filter(|draft| draft.dirty()) {
+        if !matches!(&result, Ok((guid, disk)) if id == guid && d.disk.bytes == disk.bytes && d.disk.sidecar == disk.sidecar) {
+            d.error = Some("Tile or sidecar changed on disk. Restore it and retry, or discard this draft.".into());
+        }
+        return;
+    }
     pool.selected = None;
     pool.error = None;
     match result {
@@ -130,7 +160,8 @@ fn load(state: &mut EditorState, path: &Path) {
             use std::collections::hash_map::Entry;
             match pool.drafts.entry(guid) {
                 Entry::Vacant(entry) => { entry.insert(Draft::new(disk)); }
-                Entry::Occupied(mut entry) if !entry.get().dirty() && entry.get().disk.bytes != disk.bytes => { entry.insert(Draft::new(disk)); }
+                Entry::Occupied(mut entry) if !entry.get().dirty() &&
+                    (entry.get().disk.bytes != disk.bytes || entry.get().disk.sidecar != disk.sidecar) => { entry.insert(Draft::new(disk)); }
                 _ => {}
             }
             pool.selected = Some((path.into(), guid));
@@ -144,6 +175,10 @@ fn selected(state: &EditorState) -> Option<&(PathBuf, AssetGuid)> {
 }
 
 pub(crate) fn draft(state: &EditorState) -> Option<&Draft> { state.tile_asset_draft.drafts.get(&selected(state)?.1) }
+
+pub(crate) fn has_dirty(state: &EditorState) -> bool {
+    state.tile_asset_draft.drafts.values().any(Draft::dirty)
+}
 
 pub(crate) fn draft_mut(state: &mut EditorState) -> Option<&mut Draft> {
     let id = selected(state)?.1;
@@ -161,19 +196,28 @@ pub(crate) fn modify(state: &mut EditorState, edit: impl FnOnce(&mut TileAsset))
 fn save(state: &EditorState, asset: &TileAsset) -> Result<Vec<u8>, String> {
     let (path, guid) = selected(state).ok_or("Select a Tile asset")?;
     let draft = draft(state).ok_or("Select a Tile asset")?;
-    if identity(path)? != *guid { return Err("Tile identity changed. Refresh the asset database.".into()); }
-    if std::fs::read(path).map_err(|e| e.to_string())? != draft.disk.bytes {
-        return Err("Tile changed on disk. Revert to reload it.".into());
-    }
+    let check = || -> Result<(), String> {
+        if read_regular(path)? != draft.disk.bytes { return Err("Tile changed on disk. Revert to reload it.".into()); }
+        if read_regular(&AssetMeta::sidecar_path(path))? != draft.disk.sidecar || identity(path)? != *guid {
+            return Err("Tile sidecar changed on disk. Restore it and retry or discard this draft.".into());
+        }
+        Ok(())
+    };
+    check()?;
     asset.validate().map_err(|e| e.to_string())?;
     let sprites = me_asset::SpriteAssetIndex::scan(&state.project_root).map_err(|e| e.to_string())?;
     asset.resolve_sprite(&sprites).map_err(|e| e.to_string())?;
-    let bytes = if let Some(legacy) = draft.legacy.as_ref().filter(|legacy| &legacy.asset == asset) {
-        legacy.bytes.clone()
+    let bytes = if let Some((_, original)) = draft.legacy.as_ref().filter(|(legacy, _)| same_tile(legacy, asset)) {
+        original.clone()
     } else {
         ron::ser::to_string_pretty(asset, ron::ser::PrettyConfig::default()).map_err(|e| e.to_string())?.into_bytes()
     };
-    if bytes != draft.disk.bytes { TileAsset::restore_bytes(path, &bytes).map_err(|e| e.to_string())?; }
+    if bytes != draft.disk.bytes {
+        let parent = path.parent().ok_or("Invalid Tile path")?;
+        me_project::atomic_bytes_checked(path, parent, &bytes, true, || {
+            check().map_err(|reason| me_project::ProjectError::at("RevisionConflict", path, reason))
+        }).map_err(|e| e.to_string())?;
+    }
     Ok(bytes)
 }
 
@@ -182,14 +226,16 @@ fn publish(state: &mut EditorState, app: &mut App) {
     app.tick_edit_only();
 }
 
-fn apply(state: &mut EditorState, app: &mut App) {
+pub(crate) fn apply(state: &mut EditorState, app: &mut App) {
+    if state.is_playing || state.inspector_locked { return; }
     let Some(d) = draft(state).filter(|d| d.dirty()) else { return };
     let asset = d.asset.clone();
     let result = save(state, &asset);
     let d = draft_mut(state).unwrap();
     match result {
         Ok(bytes) => {
-            d.disk = Disk { asset, bytes };
+            d.disk.asset = asset;
+            d.disk.bytes = bytes;
             for entry in &mut d.undo { entry.persisted = true; }
             for entry in &mut d.redo { entry.persisted = true; }
             d.error = None;
@@ -199,19 +245,23 @@ fn apply(state: &mut EditorState, app: &mut App) {
     }
 }
 
+pub(crate) fn discard(state: &mut EditorState) {
+    if let Some(d) = draft_mut(state) {
+        d.asset = d.disk.asset.clone();
+        d.undo.retain(|entry| entry.persisted);
+        d.redo.retain(|entry| entry.persisted);
+        d.error = None;
+        d.preview.pause();
+    }
+}
+
 fn revert(state: &mut EditorState) {
     let Some((path, guid)) = selected(state) else { return };
-    let result = identity(path).and_then(|current| if current == *guid { read(path) } else { Err("Tile identity changed".into()) });
+    let result = read(path, *guid);
     let d = draft_mut(state).unwrap();
     match result {
-        Ok(disk) if disk.bytes != d.disk.bytes => *d = Draft::new(disk),
-        Ok(_) => {
-            d.asset = d.disk.asset.clone();
-            d.undo.retain(|entry| entry.persisted);
-            d.redo.retain(|entry| entry.persisted);
-            d.error = None;
-            d.preview.pause();
-        }
+        Ok(disk) if disk.bytes != d.disk.bytes || disk.sidecar != d.disk.sidecar => *d = Draft::new(disk),
+        Ok(_) => discard(state),
         Err(e) => d.error = Some(e),
     }
 }
@@ -231,7 +281,7 @@ pub(crate) fn history(state: &mut EditorState, app: &mut App, redo: bool) {
     if redo { d.redo.pop_back(); push(&mut d.undo, entry); }
     else { d.undo.pop_back(); push(&mut d.redo, entry); }
     d.error = None;
-    if let Some(bytes) = bytes { d.disk = Disk { asset, bytes }; publish(state, app); }
+    if let Some(bytes) = bytes { d.disk.asset = asset; d.disk.bytes = bytes; publish(state, app); }
 }
 
 pub(crate) fn command(name: &str, state: &mut EditorState, app: &mut App) -> bool {
@@ -254,7 +304,7 @@ pub(crate) fn command(name: &str, state: &mut EditorState, app: &mut App) -> boo
     }
     if !name.starts_with("Tile") && name != "OpenColor_TileTint" && !name.starts_with("CanvasPick_Tile") { return false; }
     if !matches!(name, "TileAssetApplyBtn" | "TileAssetRevertBtn" | "TileAnimAttachBtn" | "TileAnimRemoveBtn" | "TileAnimEnabledToggle" | "TileBasePingBtn" | "OpenColor_TileTint")
-        && !name.starts_with("TileFrame") && !name.starts_with("TileAnim") && !name.starts_with("TilePreview") && !picker::handles(name, state) { return false; }
+        && name != "TileNormalScaleInput" && !name.starts_with("TileFrame") && !name.starts_with("TileAnim") && !name.starts_with("TilePreview") && !picker::handles(name, state) { return false; }
     if name == "TileBasePingBtn" {
         if let Some(path) = draft(state).and_then(|d| crate::canvas_preview::resolve_sprite_source(state, Some(d.asset.sprite_guid), &d.asset.sprite_path)) {
             crate::tile_palette::ping_path(state, path);

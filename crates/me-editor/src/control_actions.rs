@@ -119,7 +119,6 @@ pub(crate) fn inspect_asset(state: &mut EditorState, path: PathBuf) {
 pub fn apply_slider_value(id: &str, t: f32, state: &mut EditorState, app: &mut App) {
     if crate::audio_mixer_input::set_slider(id, t, state, app) { return; }
     use crate::sprite_importer::normal_map as normal;
-    if crate::sprite_importer::tile_normal::drag(state, id, t) { return; }
     if id == normal::HEIGHT { state.sprite_normal_preview.height = normal::MIN_HEIGHT + t * (normal::MAX_HEIGHT - normal::MIN_HEIGHT); return; }
     if crate::inspector_panel::tile_inspector_actions::input::slider(id, t, state) || crate::skinning_3d::edit_slider(state, app, id, t) || crate::lighting_2d_actions::slider(id, t, state, app) || crate::tool_state::frame_debugger_actions::slider(id, t, &mut state.tools.frame_dbg) || apply_inspector_slider(id, t, state, app) || apply_tool_slider(id, t, state, app) {
         return;
@@ -172,7 +171,7 @@ pub fn handle_unity_command(
     if crate::inspector_panel::line_renderer_2d::command(name, state, app) || crate::inspector_panel::trail::command(name, state, app) || crate::inspector_graphic_effects::command(name, state, app) { return true; }
     if crate::sprite_draft_leave::command(name, state, app, renderer.as_deref_mut()) || crate::sprite_draft_leave::guard_command(name, state) { return true; }
     if crate::sorting_group_gizmos::command(name, state, app) || name == crate::component_search::INPUT || crate::inspector_sorting_group::actions::command(name, state, app) { return true; }
-    if crate::script_debug_ui::command(state, name) || crate::sprite_importer::tile_normal::command(state, name) { return true; }
+    if crate::script_debug_ui::command(state, name) { return true; }
     if crate::inspector_panel::prefab::prefab_ops::click(name, state, app) { return true; }
     if crate::inspector_panel::tile_inspector_actions::command(name, state, app) || crate::rule_tile_actions::command(name, state, app) || crate::lighting_2d_actions::command(name, state, app) { return true; }
     if !state.is_playing && name.starts_with("Load") && audio::importer::guard(state, audio::importer::Deferred::Command(name.into())) { return true; }

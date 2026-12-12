@@ -69,7 +69,8 @@ pub fn atomic_ron_checked(path: &Path, scratch: &Path, value: &impl Serialize, r
     Ok(encode.into_bytes())
 }
 
-pub(crate) fn atomic_bytes_checked(path: &Path, scratch: &Path, bytes: &[u8], replace: bool, mut check: impl FnMut() -> Result<()>) -> Result<()> {
+/// Recheck caller-owned revisions on every attempt to publish the exact staged bytes.
+pub fn atomic_bytes_checked(path: &Path, scratch: &Path, bytes: &[u8], replace: bool, mut check: impl FnMut() -> Result<()>) -> Result<()> {
     let stage = StagingDir::new(scratch)?;
     let temporary = stage.path().join("data.ron");
     let write = || -> io::Result<()> {

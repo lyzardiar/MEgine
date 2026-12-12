@@ -57,7 +57,7 @@ pub(crate) fn blocked(state: &EditorState) -> Option<&str> {
     }
     if state.sprite_import.as_ref().is_some_and(|draft| draft.dirty())
         || state.sprite_atlas.as_ref().is_some_and(|draft| draft.dirty() || draft.packing())
-        || state.tile_normal_draft.as_ref().is_some_and(|draft| draft.dirty())
+        || crate::inspector_panel::tile_inspector_actions::has_dirty(state)
         || state.font_import.dirty_under(&state.project_root)
         || crate::localization_table_ui::dirty_under(state, &state.project_root)
     {

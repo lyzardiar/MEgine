@@ -9,12 +9,13 @@ use std::path::Path;
 use winit::keyboard::KeyCode;
 
 pub(crate) enum Drag {
-    Scrub { field: String, start: f32, value: f64, slider: Option<UiRect>, before: TileAsset },
+    Scrub { field: String, start: f32, value: f64, slider: Option<(UiRect, f32)>, before: TileAsset },
     Reorder { from: usize, slot: Option<usize> },
 }
 
 pub(crate) fn value(state: &EditorState, id: &str) -> Option<f64> {
     let d = draft(state)?;
+    if id == "TileNormalScaleInput" { return Some(d.asset.normal_scale.into()); }
     let a = d.asset.animation.as_ref()?;
     let phase = a.phase_mode;
     match id {
@@ -39,7 +40,7 @@ pub(crate) fn display(state: &EditorState, id: &str) -> String {
         return state.numeric_draft.clone();
     }
     let n = value(state, id).unwrap_or_default();
-    if id == "TileAnimSpeedInput" { format!("{n:.2}") } else { format!("{n:.0}") }
+    if matches!(id, "TileAnimSpeedInput" | "TileNormalScaleInput") { format!("{n:.2}") } else { format!("{n:.0}") }
 }
 
 pub(super) fn field_command(name: &str, state: &mut EditorState) -> bool {
@@ -62,6 +63,7 @@ pub(super) fn field_command(name: &str, state: &mut EditorState) -> bool {
 
 fn clamp(state: &EditorState, id: &str, raw: f64) -> f64 {
     match id {
+        "TileNormalScaleInput" => raw.clamp(0.0, 2.0),
         "TileAnimTpsInput" => raw.clamp(1.0, f64::from(TileAnimation::MAX_TICKS_PER_SECOND)),
         "TileAnimSpeedInput" => raw.clamp(0.0, f64::from(TileAnimation::MAX_SPEED)),
         "TileAnimStepXInput" | "TileAnimStepYInput" => raw.clamp(-f64::from(TileAnimation::MAX_PHASE_STEP), f64::from(TileAnimation::MAX_PHASE_STEP)),
@@ -72,6 +74,7 @@ fn clamp(state: &EditorState, id: &str, raw: f64) -> f64 {
 }
 
 fn write(asset: &mut TileAsset, id: &str, n: f64) {
+    if id == "TileNormalScaleInput" { asset.normal_scale = n as f32; return; }
     let Some(a) = &mut asset.animation else { return };
     match id {
         "TileAnimTpsInput" => {
@@ -97,7 +100,7 @@ pub(crate) fn commit_text(state: &mut EditorState) -> bool {
     let parsed = match id.as_str() {
         "TileAnimSeedInput" => raw.strip_prefix("0x").or_else(|| raw.strip_prefix("0X"))
             .map_or_else(|| raw.parse::<u32>(), |s| u32::from_str_radix(s, 16)).ok().map(f64::from),
-        "TileAnimSpeedInput" => raw.parse::<f64>().ok().filter(|n| n.is_finite()),
+        "TileAnimSpeedInput" | "TileNormalScaleInput" => raw.parse::<f64>().ok().filter(|n| n.is_finite()),
         _ => raw.parse::<i64>().ok().map(|n| n as f64),
     };
     let Some(raw) = parsed else { state.status_message = "Enter a valid value".into(); return true };
@@ -153,13 +156,22 @@ pub(crate) fn pointer_focus(state: &mut EditorState, tree: &UiTree, cursor: [f32
     true
 }
 
+fn slider_field(name: &str) -> Option<(&'static str, f32)> {
+    match name {
+        "Slider_TileAnimSpeed" => Some(("TileAnimSpeedInput", TileAnimation::MAX_SPEED)),
+        "Slider_TileNormalScale" => Some(("TileNormalScaleInput", 2.0)),
+        _ => None,
+    }
+}
+
 pub(crate) fn press(state: &mut EditorState, name: &str, rect: UiRect, x: f32) -> bool {
     if !super::is_selected(state) { return false; }
-    let field = name.strip_prefix("TileScrub_").or_else(|| (name == "Slider_TileAnimSpeed").then_some("TileAnimSpeedInput"));
+    let field = name.strip_prefix("TileScrub_").or_else(|| slider_field(name).map(|(field, _)| field));
     if let Some(field) = field {
         if state.is_playing { return true; }
         if let Some(value) = value(state, field) && let Some(d) = draft(state) {
-            let slider = (name == "Slider_TileAnimSpeed").then_some(rect);
+            let slider = slider_field(name).map(|(_, max)| (rect, max));
+            let value = if field == "TileNormalScaleInput" { f64::from(d.asset.effective_normal_scale().0) } else { value };
             state.tile_asset_draft.drag = Some(Drag::Scrub { field: field.into(), start: x, value, slider, before: d.asset.clone() });
             if slider.is_some() { motion(state, None, [x, 0.0]); }
         }
@@ -177,8 +189,9 @@ pub(crate) fn motion(state: &mut EditorState, tree: Option<&UiTree>, cursor: [f3
         Some(Drag::Scrub { field, start, value, slider, .. }) => {
             let id = field.clone();
             let dx = cursor[0] - start;
-            let n = if let Some(rect) = slider { f64::from((cursor[0] - rect.x) / rect.width.max(1.0) * TileAnimation::MAX_SPEED) }
-                else { value + if dx.abs() < 2.0 { 0.0 } else if id == "TileAnimSpeedInput" { f64::from(dx) * 0.05 } else { f64::from(dx.round()) } };
+            let n = if let Some((rect, max)) = slider { f64::from((cursor[0] - rect.x) / rect.width.max(1.0) * max) }
+                else { value + if dx.abs() < 2.0 { 0.0 } else if id == "TileAnimSpeedInput" { f64::from(dx) * 0.05 }
+                    else if id == "TileNormalScaleInput" { f64::from(dx) * 0.01 } else { f64::from(dx.round()) } };
             let n = clamp(state, &id, n);
             if let Some(d) = draft_mut(state) { write(&mut d.asset, &id, n); }
             true
@@ -232,12 +245,12 @@ pub(crate) fn cancel(state: &mut EditorState) -> bool {
 
 pub(crate) fn slider(id: &str, value: f32, state: &mut EditorState) -> bool {
     if preview::slider(id, value, state) { return true; }
-    if id != "Slider_TileAnimSpeed" { return false; }
-    if state.is_playing { return true; }
-    let speed = f64::from(value * TileAnimation::MAX_SPEED);
-    if matches!(state.tile_asset_draft.drag, Some(Drag::Scrub { .. })) {
-        if let Some(d) = draft_mut(state) { write(&mut d.asset, "TileAnimSpeedInput", speed); }
-    } else { modify(state, |asset| write(asset, "TileAnimSpeedInput", speed)); }
+    let Some((field, max)) = slider_field(id) else { return false };
+    if !super::is_selected(state) || state.is_playing || !value.is_finite() { return true; }
+    let value = f64::from(value.clamp(0.0, 1.0) * max);
+    if matches!(&state.tile_asset_draft.drag, Some(Drag::Scrub { field: active, .. }) if active == field) {
+        if let Some(d) = draft_mut(state) { write(&mut d.asset, field, value); }
+    } else { modify(state, |asset| write(asset, field, value)); }
     true
 }
 

@@ -609,7 +609,7 @@ pub(crate) fn commit_field(state: &mut EditorState, app: &mut App) {
     if inline_sprites::commit_field(state, app, &field) || crate::inspector_2d::text_style::commit(state, app, &field) { return; }
     if crate::sprite_authoring_ui::unchanged_input(state, &field) { return; }
     if crate::inspector_skin2d::commit_field(state, &field) { return; }
-    if crate::sprite_importer::tile_normal::commit(state, &field) || crate::lighting_2d_actions::commit_field(state, app, &field) { return; }
+    if crate::lighting_2d_actions::commit_field(state, app, &field) { return; }
     if crate::animator_override_layers::commit_field(state, app, &field)
         || crate::animator_sub_state_machine::commit_field(state, app, &field)
         || crate::inspector_anim2d::blend::commit_field(state, app, &field) { return; }

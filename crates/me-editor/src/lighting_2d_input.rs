@@ -22,10 +22,9 @@ pub(crate) fn finish(state: &mut EditorState, app: &mut App, commit: bool) -> bo
     let sorting = sorting_group::finish(state, app, commit);
     let gizmo = gizmos::finish(state, app, commit);
     let slider = actions::finish_slider(state, app, commit);
-    let tile = crate::sprite_importer::tile_normal::finish(state, commit);
     let number = state.lighting_number.take().is_some_and(|drag| drag.finish(state, app, commit));
     if gizmo || slider || number { app.tick_edit_only(); }
-    sorting || gizmo || slider || number || tile
+    sorting || gizmo || slider || number
 }
 
 pub(crate) fn button(state: &mut EditorState, app: &mut App, button: MouseButton, event: ElementState) -> bool {

@@ -22,7 +22,6 @@ const TYPES: &[&str] = &["Sprite (2D and UI)", "Default (3D BC7)", "Normal Map (
 const FILTERS: &[&str] = &["Linear", "Nearest"];
 const PIVOTS: &[&str] = &["Bottom Left", "Bottom Center", "Bottom Right", "Middle Left", "Center", "Middle Right", "Top Left", "Top Center", "Top Right"];
 pub(crate) mod normal_map;
-pub(crate) mod tile_normal;
 #[cfg(test)]
 mod publish_tests;
 

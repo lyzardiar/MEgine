@@ -385,14 +385,17 @@ fn sprite_normal_atlas_pages_and_tile_asset_undo() {
     me_project::atomic_ron(&tile, &TileAsset::new(key, "assets/albedo.png"), true).unwrap();
     let sidecar = AssetMeta::for_path("assets/Lighting.tile.ron", ImporterKind::Tile);
     sidecar.write(&tile).unwrap();
+    editor.state.refresh_assets();
     editor.asset(&tile);
     let tile_tree = |editor: &Editor| {
         let mut tree = UiTree::new();
-        let root = crate::sprite_importer::tile_normal::build(&mut tree, &editor.state, &tile, 200.0, 1000.0);
+        let root = crate::inspector_panel::build_inspector(&mut tree, &editor.app, &editor.state, 200.0, 1000.0);
         tree.set_root(root);
         tree.compute_layout(200.0, 1000.0);
+        assert!(find_rect(&tree, "TileAnimAttachBtn").is_some(), "normal settings belong to the full Tile Inspector");
         tree
     };
+    let can_apply = |tree: &UiTree| tree.iter().any(|(_, n)| n.name == "TileAssetApplyBtn" && matches!(&n.kind, WidgetKind::Button { .. }));
     let scene_history = editor.history();
     let authored_scale = || ron::from_str::<TileAsset>(&fs::read_to_string(&tile).unwrap()).unwrap().normal_scale;
     let tree = tile_tree(&editor);
@@ -400,14 +403,16 @@ fn sprite_normal_atlas_pages_and_tile_asset_undo() {
     editor.drag(&tree, "Slider_TileNormalScale");
     editor.key(KeyCode::Escape, ModifiersState::empty());
     editor.button(&tree, ElementState::Released);
-    assert!(find_rect(&tile_tree(&editor), "TileNormalApply").is_none());
+    assert!(!can_apply(&tile_tree(&editor)));
     editor.drag(&tree, "Slider_TileNormalScale");
     editor.button(&tree, ElementState::Released);
     assert_eq!(authored_scale(), 1.0);
+    assert!(can_apply(&tile_tree(&editor)), "drag should enable Apply");
     editor.key(KeyCode::KeyZ, ModifiersState::CONTROL);
-    assert!(find_rect(&tile_tree(&editor), "TileNormalApply").is_none());
+    assert!(!can_apply(&tile_tree(&editor)));
     editor.key(KeyCode::KeyY, ModifiersState::CONTROL);
-    editor.click(&tile_tree(&editor), "TileNormalApply");
+    assert!(can_apply(&tile_tree(&editor)), "redo should restore normal scale");
+    editor.click(&tile_tree(&editor), "TileAssetApplyBtn");
     assert!(authored_scale() > 1.0);
     assert_eq!(project.load(&tile).guid, sidecar.guid);
     assert_eq!(editor.history(), scene_history);
@@ -415,11 +420,12 @@ fn sprite_normal_atlas_pages_and_tile_asset_undo() {
     let mut invalid = TileAsset::load(&tile).unwrap();
     invalid.normal_scale = f32::NAN;
     me_project::atomic_ron(&tile, &invalid, true).unwrap();
-    editor.click(&tile_tree(&editor), "TileNormalRevert");
+    editor.click(&tile_tree(&editor), "TileAssetRevertBtn");
     let tree = tile_tree(&editor);
-    assert!(text(&tree, "must be finite") && find_rect(&tree, "TileNormalApply").is_none());
+    assert!(text(&tree, "must be finite") && !can_apply(&tree));
     editor.set_number(&tree, "TileNormalScaleInput", "0.75");
-    editor.click(&tile_tree(&editor), "TileNormalApply");
+    assert!(can_apply(&tile_tree(&editor)), "repair should enable Apply");
+    editor.click(&tile_tree(&editor), "TileAssetApplyBtn");
     assert_eq!((authored_scale(), editor.history(), editor.state.scene_dirty), (0.75, scene_history, scene_dirty));
 }
 

@@ -599,7 +599,6 @@ impl EditorInputController {
                 Some(ActiveDrag::Rect(drag)) => crate::rect_tool::finish(drag, state, app, find_named_rect(tree, "scene_view")),
                 Some(ActiveDrag::BoneRotate(drag)) => drag.finish(state, true),
                 Some(ActiveDrag::Timeline2d(drag)) => crate::timeline_2d_actions::finish_pointer(drag, state),
-                Some(ActiveDrag::Slider { id, .. }) if id == "Slider_TileNormalScale" => { crate::sprite_importer::tile_normal::finish(state, true); }
                 Some(ActiveDrag::SpriteSlice(drag)) => crate::sprite_slice_editor::finish_drag(state, *drag, self.cursor_px),
                 Some(ActiveDrag::AudioAsset { path, start, double }) => crate::state::audio::input::finish_asset_pointer(tree, self.cursor_px, state, app, path, start, double, renderer),
                 Some(ActiveDrag::SpriteAsset { path, key, folder, deferred_click, start, moved }) => {
@@ -684,7 +683,7 @@ impl EditorInputController {
             crate::sprite_authoring_ui::pointer(tree, state, self.cursor_px, &name);
         }
         if button == MouseButton::Left && crate::tile_palette::choose_creation_in_palette(&name, state, app) || crate::rule_tile_actions::press(button, &name, state, app) { return; }
-        if crate::inspector_panel::tile_inspector_actions::input::pointer_focus(state, tree, self.cursor_px) && button == MouseButton::Left && (name.starts_with("TileScrub_") || name.starts_with("TileFrameGrip_") || name == "Slider_TileAnimSpeed") {
+        if crate::inspector_panel::tile_inspector_actions::input::pointer_focus(state, tree, self.cursor_px) && button == MouseButton::Left && (name.starts_with("TileScrub_") || name.starts_with("TileFrameGrip_") || matches!(name.as_str(), "Slider_TileAnimSpeed" | "Slider_TileNormalScale")) {
             crate::keyboard::finish_text_focus(state, app);
             state.close_menus();
             if crate::inspector_panel::tile_inspector_actions::input::press(state, &name, rect, self.cursor_px[0]) { return; }

@@ -197,7 +197,7 @@ fn bottom(rect: UiRect) -> f32 { rect.y + rect.height }
 pub(crate) fn pointer(tree: &UiTree, state: &mut EditorState, [x, y]: [f32; 2], name: &str) {
     if state.active_modal != ActiveModal::None { return; }
     if popup_open(state) && region_at(tree, x, y, &["ActivePopoverMenu"]).is_some() { return; }
-    match region_at(tree, x, y, &["SpriteEditorPane", ASSET_SCROLL[0], ASSET_SCROLL[1], ASSET_SCROLL[2]]).as_deref() {
+    match region_at(tree, x, y, &["SpriteEditorPane", ASSET_SCROLL[0], ASSET_SCROLL[1]]).as_deref() {
         Some("SpriteEditorPane") => state.focus_panel = FocusPanel::SpriteEditor,
         Some(_) => state.focus_panel = FocusPanel::SpriteAssetInspector,
         None if camera_control(name) => state.focus_panel = FocusPanel::Inspector,

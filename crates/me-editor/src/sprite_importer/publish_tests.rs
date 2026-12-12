@@ -1,4 +1,5 @@
-use super::{SpriteImportDraft, apply_draft, tile_normal};
+use super::{SpriteImportDraft, apply_draft};
+use crate::inspector_panel::tile_inspector_actions as tiles;
 use crate::sprite_draft_leave::{command, reveal_asset};
 use crate::state::{ActiveModal, EditorState, FocusPanel};
 use me_asset::{AssetMeta, ImporterKind, SpriteKey, TileAsset};
@@ -26,6 +27,13 @@ fn tile(state: &EditorState, file: &str) -> PathBuf {
         guid: AssetGuid::from_hash(b"sheet"),
         slice_id: 0,
     };
+    let sheet = state.assets_root.join("Sheet.png");
+    if !sheet.exists() {
+        image::RgbaImage::new(12, 8).save(&sheet).unwrap();
+        let mut image = AssetMeta::for_path("assets/Sheet.png", ImporterKind::Sprite);
+        image.guid = key.guid;
+        image.write(&sheet).unwrap();
+    }
     me_project::atomic_ron(&path, &TileAsset::new(key, "assets/Sheet.png"), false).unwrap();
     AssetMeta::for_path(file, ImporterKind::Tile)
         .write(&path)
@@ -40,23 +48,20 @@ fn sprite_guard_tile_conflict_defers_navigation_and_restores_draft_on_retry() {
     let first = tile(&state, "A.tile.ron");
     let second = tile(&state, "B.tile.ron");
     state.refresh_assets();
-    state.selected_asset = Some(first.clone());
+    crate::control_actions::inspect_asset(&mut state, first.clone());
     let sidecar = AssetMeta::sidecar_path(&first);
     let original = fs::read(&first).unwrap();
     let meta = fs::read(&sidecar).unwrap();
-    assert!(tile_normal::drag(
-        &mut state,
-        "Slider_TileNormalScale",
-        0.75
-    ));
-    assert!(tile_normal::finish(&mut state, true));
+    assert!(tiles::input::slider("Slider_TileNormalScale", 0.75, &mut state));
+    assert!(tiles::has_dirty(&state));
     reveal_asset(&mut state, second.clone());
     assert!(state.active_modal == ActiveModal::SpriteDraftLeave);
     fs::write(&sidecar, b"external").unwrap();
+    state.refresh_assets();
     assert!(command("SpriteDraftApply", &mut state, &mut app, None));
     assert!(state.active_modal == ActiveModal::SpriteDraftLeave);
-    let pending = state.tile_normal_draft.as_ref().unwrap();
-    assert!(pending.dirty() && pending.error().unwrap().contains("changed on disk"));
+    let pending = tiles::draft(&state).unwrap();
+    assert!(pending.dirty() && pending.error.as_deref().unwrap().contains("changed on disk"));
     assert_eq!(state.selected_asset.as_ref(), Some(&first));
     assert_eq!(fs::read(&sidecar).unwrap(), b"external");
     assert_eq!(fs::read(&first).unwrap(), original);
@@ -65,7 +70,7 @@ fn sprite_guard_tile_conflict_defers_navigation_and_restores_draft_on_retry() {
     assert!(command("SpriteDraftApply", &mut state, &mut app, None));
     assert_eq!(fs::read(&first).unwrap(), b"other");
     assert!(command("SpriteDraftStay", &mut state, &mut app, None));
-    assert!(state.tile_normal_draft.as_ref().unwrap().dirty());
+    assert!(tiles::draft(&state).unwrap().dirty());
     fs::write(&first, &original).unwrap();
     reveal_asset(&mut state, second.clone());
     assert!(command("SpriteDraftApply", &mut state, &mut app, None));
@@ -78,15 +83,11 @@ fn sprite_guard_tile_conflict_defers_navigation_and_restores_draft_on_retry() {
         1.5
     );
     assert_eq!(fs::read(sidecar).unwrap(), meta);
-    assert!(tile_normal::drag(
-        &mut state,
-        "Slider_TileNormalScale",
-        0.125
-    ));
-    assert!(tile_normal::finish(&mut state, true));
+    assert!(tiles::input::slider("Slider_TileNormalScale", 0.125, &mut state));
+    assert!(tiles::draft(&state).unwrap().dirty());
     reveal_asset(&mut state, first.clone());
     assert!(command("SpriteDraftDiscard", &mut state, &mut app, None));
-    assert!(state.tile_normal_draft.is_none());
+    assert!(!tiles::has_dirty(&state));
     assert_eq!(state.selected_asset.as_ref(), Some(&first));
     assert_eq!(
         ron::from_str::<TileAsset>(&fs::read_to_string(second).unwrap())

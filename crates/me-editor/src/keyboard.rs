@@ -640,7 +640,7 @@ impl EditorInputController {
         if pressed && !alt && (crate::timeline_2d_actions::key(code, ctrl, state, app) || crate::inspector_anim2d::key(code, ctrl, state, app)) { return; }
         if pressed && ctrl && matches!(code, KeyCode::KeyZ | KeyCode::KeyY) {
             let redo = code == KeyCode::KeyY;
-            if crate::sprite_importer::normal_map::history(state, redo) || crate::sprite_importer::tile_normal::history(state, redo) || crate::sprite_atlas_ui::history(state, redo) { return; }
+            if crate::sprite_importer::normal_map::history(state, redo) || crate::sprite_atlas_ui::history(state, redo) { return; }
         }
         let in_project = matches!(state.focus_panel, FocusPanel::Project | FocusPanel::Assets);
         let scene_shortcuts = !in_project && state.focus_panel != FocusPanel::Game && state.open_menu == OpenMenu::None;

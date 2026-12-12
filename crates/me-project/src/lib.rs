@@ -23,7 +23,7 @@ pub use paths::{Project, ProjectManifest, ProjectTemplate, SceneLocation, asset_
 pub use scene_list::{BuiltSceneEntry, ProjectSceneEntry, ResolvedSceneList, RuntimeSceneCatalog, SceneAddress, SceneEntry, scene_short_name};
 #[cfg(any(windows, unix))]
 pub use paths::same_directory;
-pub use publish::{StagingDir, atomic_ron, atomic_ron_checked, atomic_ron_in, rename_exclusive, unique_id};
+pub use publish::{StagingDir, atomic_bytes_checked, atomic_ron, atomic_ron_checked, atomic_ron_in, rename_exclusive, unique_id};
 #[cfg(any(windows, unix))]
 pub use publish::{DirectoryFileId, directory_file_id, open_plain_file, pin_plain_directory, same_open_file};
 #[cfg(any(windows, unix))]

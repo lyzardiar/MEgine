@@ -31,7 +31,7 @@ pub(crate) fn build(tree: &mut UiTree, state: &EditorState, path: &Path, w: f32,
     ui.text(heading, "TileAssetTitle", &title, if narrow { width } else { width - 132.0 }, pk::HI);
     let actions = if narrow { ui.row(body, "TileAssetInspector::actions", ROW, GAP) } else { heading };
     let button_w = if narrow { (width - GAP) * 0.5 } else { 62.0 };
-    ui.button(actions, "TileAssetRevertBtn", "Revert", [button_w, ROW], !dirty, pk::LINE, false);
+    ui.button(actions, "TileAssetRevertBtn", "Revert", [button_w, ROW], draft.is_none(), pk::LINE, false);
     ui.button(actions, "TileAssetApplyBtn", "Apply", [button_w, ROW], !dirty, pk::LINE, false);
     if state.is_playing { ui.wrap(body, "TileAnimPlayNotice", author::PLAY_NOTICE, width, pk::MUTED); }
     let Some(draft) = draft else {
@@ -212,6 +212,14 @@ impl Ui<'_> {
         let label = format!("#{:02X}{:02X}{:02X}{:02X}", tint[0], tint[1], tint[2], tint[3]);
         let button = self.action(row, "OpenColor_TileTint", &format!("     {label}"), w);
         self.add(button, "OpenColor_TileTint::swatch", WidgetKind::Panel, UiStyle { width: Some(12.0), height: Some(12.0), absolute_pos: Some([4.0, 6.0]), fill_color: asset.tint, corner_radius: 0.0, ..Default::default() });
+        let (scale, issue) = asset.effective_normal_scale();
+        let (row, w) = self.property(parent, "TileNormalScaleInput", "Normal Scale", width, true);
+        let fields = self.row(row, "TileNormalScaleInput::controls", ROW, GAP);
+        self.slider(fields, "Slider_TileNormalScale", scale * 0.5, w - 52.0 - GAP);
+        self.field(fields, "TileNormalScaleInput", 52.0);
+        if let Some(issue) = issue {
+            self.wrap(parent, "TileNormalScaleHint", &format!("{issue}. Effective scale: {scale:.2}. Enter 0.00 to 2.00 to repair."), width, pk::WARN);
+        }
         let (row, w) = self.property(parent, "TileCollisionPickBtn", "Collider", width, false);
         self.action(row, "TileCollisionPickBtn", &format!("{} ▾", picker::collision_label(asset.collision)), w);
         self.text(parent, "TileCollisionHint", "Constant across all animation frames", width, pk::MUTED);
