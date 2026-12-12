@@ -226,6 +226,31 @@ fn canvas_text_links_lk01_to_lk10_at_both_resolutions() {
 }
 
 #[test]
+fn rich_typography_replay_updates_draw_measurement_and_link_hit_geometry() {
+    for (width, height) in [(1280, 720), (960, 540)] {
+        let mut r = Replay::new(width, height);
+        let entity = r.text(r.canvas, "Tracking", rect(40.0, 40.0, 300.0, 60.0), "<link=go><b><i>AB</i></b></link>");
+        let measure = |r: &Replay| {
+            let draws = r.runtime.draw_commands(&r.world, |_, _, _| None);
+            let draw = draws.iter().find(|draw| draw.entity == entity && matches!(draw.primitive,
+                CanvasPrimitive::Text { text: "AB", rich: Some(_), .. })).unwrap();
+            r.runtime.frame().shape_command_text(draw).unwrap().metrics().width
+        };
+        r.layout();
+        let original = measure(&r);
+        let before = r.segments(entity)[0].rect;
+        r.world.get_mut::<UiText>(entity).unwrap().text = "<link=go><b><i><cspace=10px>AB</cspace></i></b></link>".into();
+        r.layout();
+        let after = r.segments(entity)[0].rect;
+        assert!((measure(&r) - original - 20.0).abs() < 0.01);
+        assert!((after.width - before.width - 20.0 * width as f32 / 1280.0).abs() < 0.01);
+        let point = [after.x + after.width - 1.0, after.y + after.height * 0.5];
+        assert!(point[0] > before.x + before.width);
+        assert!(clicked(r.click(point), "go", 0, 1));
+    }
+}
+
+#[test]
 fn canvas_text_links_rejects_other_stale_captures_once() {
     use CanvasLinkCancelReason::*;
     for reason in [Despawned, Deactivated, MarkupDisabled, ClippedOrMovedOut, ModalOccluded, Host] {

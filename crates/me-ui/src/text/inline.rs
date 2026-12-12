@@ -57,6 +57,7 @@ struct SpriteMetrics {
     size: f32,
     width: f32,
     height: f32,
+    advance: f32,
 }
 
 impl TextEngine {
@@ -71,7 +72,9 @@ impl TextEngine {
             // Three single-space words make a byte-preserving break on each side. The
             // first is replaced by the typed item before layout, and the others are removed.
             text.replace_range(byte..byte + 3, "   ");
-            SpriteMetrics { byte, size, width: (size * sprite.width_em).min(f32::MAX), height: (size * sprite.height_em).min(f32::MAX) }
+            let width = (size * sprite.width_em).min(f32::MAX);
+            SpriteMetrics { byte, size, width, height: (size * sprite.height_em).min(f32::MAX),
+                advance: width + sprite.style.spacing_px.unwrap_or_default() }
         }).collect();
         let attrs = attrs_for(font);
         let primary = &self.canvas_registry.faces[stack.indices.first().copied().unwrap_or(self.canvas_registry.builtin)];
@@ -173,13 +176,13 @@ fn place_sprite_words(shaped: &mut ShapeLine, offset: usize, sprites: &[SpriteMe
                     return true;
                 };
                 if byte != sprite.byte { return false; }
-                preferred += sprite.width;
+                preferred += sprite.advance;
                 glyph.metadata = slot;
                 glyph.end = glyph.start + 3;
                 glyph.metrics_opt = Some(Metrics::new(1.0, line_height));
                 // Give an oversized item exactly a full line for wrapping.
                 // Restore its authored width in the final geometry.
-                glyph.x_advance = sprite.width.min(width.unwrap_or(f32::INFINITY));
+                glyph.x_advance = sprite.advance.min(width.unwrap_or(f32::INFINITY));
                 glyph.y_advance = 0.0;
                 glyph.x_offset = 0.0;
                 glyph.y_offset = 0.0;

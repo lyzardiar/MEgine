@@ -65,6 +65,8 @@ impl Fallback for CanvasIsolatedFallback {
 
 pub(crate) struct RegisteredFace {
     family: String,
+    bold_family: String,
+    bold_weight: fontdb::Weight,
     pub id: fontdb::ID,
     pub weight: fontdb::Weight,
     style: fontdb::Style,
@@ -80,15 +82,22 @@ pub(crate) struct RegisteredFace {
 impl RegisteredFace {
     fn new(system: &mut FontSystem, slot: usize, mut info: fontdb::FaceInfo, face: &Face<'_>) -> Option<Self> {
         let family = format!("__me_canvas_face_{slot}");
-        info.families = vec![(family.clone(), fontdb::Language::English_UnitedStates), (NO_ROAM.into(), fontdb::Language::English_UnitedStates)];
+        // A second name for the same static face splits ligatures at a bold
+        // boundary without changing which project font covers the cluster.
+        let bold_family = format!("{family}_bold");
+        let language = fontdb::Language::English_UnitedStates;
+        info.families = vec![(family.clone(), language), (bold_family.clone(), language), (NO_ROAM.into(), language)];
         let weight = info.weight;
         let style = info.style;
         let stretch = info.stretch;
         let id = system.db_mut().push_face_info(info);
-        if system.get_font(id, weight).is_none() {
+        let Some(font) = system.get_font(id, weight) else {
             system.db_mut().remove_face(id);
             return None;
-        }
+        };
+        let bold_weight = font.as_swash().variations().find_by_tag(u32::from_be_bytes(*b"wght"))
+            .map(|axis| fontdb::Weight(weight.0.max((axis.max_value() as u16).min(fontdb::Weight::BOLD.0))))
+            .unwrap_or(weight);
         let em = f32::from(face.units_per_em());
         let advance = |id| face.glyph_hor_advance(id).filter(|&width| width > 0).map(|width| f32::from(width) / em);
         let notdef = GlyphId(0);
@@ -96,7 +105,7 @@ impl RegisteredFace {
             .filter(|bounds| bounds.x_min < bounds.x_max && bounds.y_min < bounds.y_max)
             .and_then(|_| advance(notdef));
         Some(Self {
-            family, id, weight, style, stretch,
+            family, bold_family, bold_weight, id, weight, style, stretch,
             coverage: FontCodepointMap::new(face),
             ascender: f32::from(face.ascender()).max(0.0) / em,
             descender: (-f32::from(face.descender())).max(0.0) / em,
@@ -108,6 +117,13 @@ impl RegisteredFace {
 
     pub fn attrs(&self) -> Attrs<'_> {
         Attrs::new().family(Family::Name(&self.family)).weight(self.weight).style(self.style).stretch(self.stretch)
+    }
+
+    pub fn bold_attrs(&self) -> Attrs<'_> {
+        // cosmic-text's exact-family lookup rejects a weight the face lacks.
+        // Carry synthetic bold as metadata until the shape has selected this face.
+        self.attrs().family(Family::Name(&self.bold_family)).weight(self.bold_weight)
+            .metadata(usize::from(self.bold_weight.0 < fontdb::Weight::BOLD.0))
     }
 
     pub fn covers(&self, ch: char) -> bool { self.coverage.contains(ch) }

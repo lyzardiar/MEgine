@@ -39,7 +39,7 @@ pub struct ParsedLinkSpan {
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum RichTextDiagnosticCode {
     EmptyLinkId, LinkIdTooLong, InvalidLinkId, NestedLinkNotAllowed,
-    MismatchedCloseTag, OrphanCloseTag, UnclosedTag, InvalidColor, InvalidSize, InvalidTag,
+    MismatchedCloseTag, OrphanCloseTag, UnclosedTag, InvalidColor, InvalidSize, InvalidSpacing, InvalidStyle, InvalidTag,
     InvalidSpriteTag, UnknownSpriteBinding, InvalidSpriteBinding, SpriteInterpretationLimit,
 }
 
@@ -71,6 +71,10 @@ impl RichTextDiagnostic {
 pub struct RichTextStyle {
     pub color: Option<[u8; 4]>,
     pub size: Option<f32>,
+    pub bold: bool,
+    pub italic: bool,
+    /// Extra advance in logical Canvas pixels, independent of nested font sizes.
+    pub spacing_px: Option<f32>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -144,9 +148,9 @@ impl ParsedRichText {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Kind { Link, Color, Size, Sprite }
+enum Kind { Link, Color, Size, Bold, Italic, Spacing, Sprite }
 
-enum Tag { Link(String), Color([u8; 4]), Size(f32), Sprite(usize), Close, Invalid(RichTextDiagnosticCode) }
+enum Tag { Link(String), Color([u8; 4]), Size(f32), Bold, Italic, Spacing(f32), Sprite(usize), Close, Invalid(RichTextDiagnosticCode) }
 
 struct Token { range: Range<usize>, kind: Kind, tag: Tag, paired: bool }
 
@@ -175,6 +179,28 @@ pub fn parse_inline_sprites(source: &str, bindings: &[InlineSpriteBinding<'_>]) 
 }
 
 fn parse(source: &str, rich_text: bool, bindings: Option<&[InlineSpriteBinding<'_>]>) -> ParsedRichText {
+    let (tokens, diagnostics) = tokenize(source, rich_text, bindings);
+    render(source, tokens, diagnostics, bindings.unwrap_or_default())
+}
+
+/// Original UTF-8 byte ranges of matched b, i and cspace pairs, in closing order.
+/// Adjacent equal styles can merge in the rendered runs, but remain separate here.
+pub fn rich_text_wrappers(source: &str) -> Vec<(Range<usize>, Range<usize>)> {
+    let (tokens, _) = tokenize(source, true, None);
+    let mut starts = Vec::new();
+    let mut pairs = Vec::new();
+    for token in tokens {
+        if !token.paired || !matches!(token.kind, Kind::Bold | Kind::Italic | Kind::Spacing) { continue; }
+        if matches!(token.tag, Tag::Close) {
+            if let Some(start) = starts.pop() { pairs.push((start, token.range)); }
+        } else {
+            starts.push(token.range);
+        }
+    }
+    pairs
+}
+
+fn tokenize(source: &str, rich_text: bool, bindings: Option<&[InlineSpriteBinding<'_>]>) -> (Vec<Token>, Vec<RichTextDiagnostic>) {
     let keys = bindings.map(|bindings| {
         let mut keys = HashMap::new();
         for (i, binding) in bindings.iter().take(MAX_INLINE_SPRITE_BINDINGS).enumerate() {
@@ -197,7 +223,7 @@ fn parse(source: &str, rich_text: bool, bindings: Option<&[InlineSpriteBinding<'
         }
     }
     let diagnostics = pair(source, &mut tokens);
-    render(source, tokens, diagnostics, bindings.unwrap_or_default())
+    (tokens, diagnostics)
 }
 
 fn token_at(source: &str, start: usize, rich_text: bool, sprites: bool) -> Option<Token> {
@@ -208,6 +234,9 @@ fn token_at(source: &str, start: usize, rich_text: bool, sprites: bool) -> Optio
     let kind = if rich_text && name.eq_ignore_ascii_case("link") { Kind::Link }
         else if rich_text && name.eq_ignore_ascii_case("color") { Kind::Color }
         else if rich_text && name.eq_ignore_ascii_case("size") { Kind::Size }
+        else if rich_text && name.eq_ignore_ascii_case("b") { Kind::Bold }
+        else if rich_text && name.eq_ignore_ascii_case("i") { Kind::Italic }
+        else if rich_text && name.eq_ignore_ascii_case("cspace") { Kind::Spacing }
         else if sprites && name.eq_ignore_ascii_case("sprite") { Kind::Sprite }
         else { return None; };
     let suffix = &body[name_end..];
@@ -227,6 +256,10 @@ fn token_at(source: &str, start: usize, rich_text: bool, sprites: bool) -> Optio
             Kind::Color if terminated => value.and_then(color).map_or(Tag::Invalid(InvalidColor), Tag::Color),
             Kind::Size if terminated => value.and_then(|size| size.parse::<f32>().ok()).filter(|size| size.is_finite() && *size > 0.0)
                 .map_or(Tag::Invalid(InvalidSize), Tag::Size),
+            Kind::Bold if terminated && raw.is_empty() => Tag::Bold,
+            Kind::Italic if terminated && raw.is_empty() => Tag::Italic,
+            Kind::Bold | Kind::Italic if terminated => Tag::Invalid(InvalidStyle),
+            Kind::Spacing if terminated => value.and_then(spacing_px).map_or(Tag::Invalid(InvalidSpacing), Tag::Spacing),
             _ => Tag::Invalid(InvalidTag),
         }
     };
@@ -292,6 +325,14 @@ fn link_id(value: &str) -> Result<String, RichTextDiagnosticCode> {
         value.to_owned()
     };
     if id.is_empty() { Err(EmptyLinkId) } else if id.len() > MAX_LINK_ID_BYTES { Err(LinkIdTooLong) } else { Ok(id) }
+}
+
+// Unitless values use the same logical pixels as size. Negative advances can
+// reverse caret and link hit intervals, so unsupported values remain literal.
+fn spacing_px(value: &str) -> Option<f32> {
+    let number = value.strip_suffix("px").unwrap_or(value);
+    let px = number.parse::<f32>().ok()?;
+    (0.0..=128.0).contains(&px).then_some(px)
 }
 
 fn color(value: &str) -> Option<[u8; 4]> {
@@ -383,6 +424,9 @@ fn render(source: &str, tokens: Vec<Token>, diagnostics: Vec<RichTextDiagnostic>
             Tag::Link(id) => link = Some((id, char_offset)),
             Tag::Color(value) => { frames.push((style, local_color)); style.color = Some(value); if link.is_some() { local_color = Some(value); } }
             Tag::Size(size) => { frames.push((style, local_color)); style.size = Some(size); }
+            Tag::Bold => { frames.push((style, local_color)); style.bold = true; }
+            Tag::Italic => { frames.push((style, local_color)); style.italic = true; }
+            Tag::Spacing(px) => { frames.push((style, local_color)); style.spacing_px = Some(px); }
             Tag::Sprite(index) => {
                 let binding = bindings[index];
                 parsed.sprites.push(ParsedInlineSprite { key: binding.key.to_owned(), source_range: token.range, logical_index: char_offset,

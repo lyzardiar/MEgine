@@ -38,6 +38,86 @@ fn near(value: f32, expected: f32) {
 }
 
 #[test]
+fn rich_typography_tracks_logical_pixels_and_isolates_shape_and_raster_cache_keys() {
+    let face = face_key(1, 0);
+    let mut engine = canvas_fonts(vec![make_face(face, "AB", 500, 500, 800, 200, 400)], vec![face]);
+    let shape = |engine: &mut TextEngine, source: &str, width| {
+        let parsed = crate::parse_rich_text(source);
+        engine.shape_canvas_rich_text(&parsed, run(parsed.text(), width), query(&[]))
+    };
+    let plain = shape(&mut engine, "AB", 200.0);
+    let bold = shape(&mut engine, "<b>AB</b>", 200.0);
+    let italic = shape(&mut engine, "<i>AB</i>", 200.0);
+    let spaced = shape(&mut engine, "<cspace=2px>AB</cspace>", 200.0);
+    near(plain.metrics.width, 20.0);
+    near(spaced.metrics.width, 24.0);
+    near(shape(&mut engine, "<cspace=2px>A<size=30>B</size></cspace>", 200.0).metrics.width, 29.0);
+    near(shape(&mut engine, "<cspace=2>A?</cspace>", 200.0).metrics.width, 24.0);
+    assert_eq!(shape(&mut engine, "<cspace=2>AB</cspace>", 21.0).metrics.line_count, 2);
+    assert!(Arc::ptr_eq(&spaced, &shape(&mut engine, "<cspace=2>AB</cspace>", 200.0)));
+    let key = |layout: &CachedLayout| layout.runs[0].glyphs[0].0;
+    assert_eq!(key(&plain).font_weight, cosmic_text::Weight::NORMAL);
+    assert_eq!(key(&bold).font_weight, cosmic_text::Weight::BOLD);
+    assert_eq!(key(&bold).font_id, key(&plain).font_id);
+    assert!(key(&italic).flags.contains(cosmic_text::CacheKeyFlags::FAKE_ITALIC));
+    assert!(!key(&plain).flags.contains(cosmic_text::CacheKeyFlags::FAKE_ITALIC));
+    let mut swash = cosmic_text::SwashCache::new();
+    let mut pixels = |layout: &CachedLayout| {
+        let key = key(layout);
+        let fonts = &mut engine.canvas_registry.system;
+        let img = swash.get_image(fonts, key).as_ref().unwrap();
+        super::raster::mask_rgba(fonts, key, img.placement.width, &img.data)
+    };
+    let regular = pixels(&plain);
+    let heavy = pixels(&bold);
+    assert!(heavy.0 > regular.0);
+    let coverage = |pixels: &[u8]| pixels.chunks_exact(4).map(|rgba| u64::from(rgba[3])).sum::<u64>();
+    assert!(coverage(&heavy.1) > coverage(&regular.1));
+    assert_ne!(pixels(&italic), regular);
+    assert_eq!(pixels(&plain), regular);
+}
+
+#[test]
+fn rich_typography_keeps_static_face_ligatures_inside_matching_style_boundaries() {
+    let primary = face_key(1, 0);
+    let font = make_face_with_ligature(primary, "fiF", 500, 500, 750, 250, 400, Some(750));
+    let mut engine = canvas_fonts(vec![font], vec![primary]);
+    for (source, expected) in [("<b>fi</b>", 1), ("<b>f</b>i", 2), ("f<b>i</b>", 2), ("<i>f</i>i", 2)] {
+        let parsed = crate::parse_rich_text(source);
+        let layout = engine.shape_canvas_rich_text(&parsed, run(parsed.text(), 100.0), query(&[]));
+        assert_eq!(layout.metrics.glyph_count, expected, "{source}");
+        assert!(layout.runs[0].glyphs.iter().all(|g| g.0.font_id == engine.canvas_registry.faces[0].id));
+    }
+}
+
+#[test]
+fn rich_typography_emits_distinct_cached_glyph_quads_for_static_faces() {
+    let primary = face_key(1, 0);
+    let mut engine = canvas_fonts(vec![make_face(primary, "A", 500, 500, 800, 200, 400)], vec![primary]);
+    let gpu = GpuDevice::new_headless(GpuDeviceConfig::default()).expect("headless adapter");
+    let mut atlas = GlyphAtlas::new(&gpu, 512);
+    let mut paint = |source: &str| {
+        let parsed = crate::parse_rich_text(source);
+        let run = run(parsed.text(), 200.0);
+        let style = query(&[]);
+        let layout = engine.shape_canvas_rich_text(&parsed, run, style);
+        let mut quads = Vec::new();
+        engine.emit_shaped_canvas_rich_text(&gpu, &mut atlas, run, style, &layout, &mut quads, |_, color| color);
+        assert_eq!(quads.len(), 2);
+        quads
+    };
+    let plain = paint("AA");
+    let bold = paint("<b>AA</b>");
+    let italic = paint("<i>AA</i>");
+    let spaced = paint("<cspace=3px>AA</cspace>");
+    assert!(bold[0].bounds[2] > plain[0].bounds[2]);
+    assert_ne!(bold[0].uv_rect, plain[0].uv_rect);
+    assert_ne!(italic[0].uv_rect, plain[0].uv_rect);
+    near(spaced[1].bounds[0] - plain[1].bounds[0], 3.0);
+    assert_eq!(paint("AA")[0].uv_rect, plain[0].uv_rect);
+}
+
+#[test]
 fn canvas_font_stack_isolated_combining_and_joined_clusters() {
     let primary = face_key(1, 0);
     let fallback = face_key(2, 0);

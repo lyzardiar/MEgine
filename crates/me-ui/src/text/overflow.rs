@@ -195,7 +195,7 @@ impl TextEngine {
         let mode = canvas_mode(run.font_size, style.layout, false, false);
         let LayoutMode::Canvas { line_height_bits, .. } = mode else { unreachable!() };
         let mut shape = |parsed: &ParsedRichText| {
-            let rich = RichShape { styles: parsed.styles(), canvas: style.layout, min_line_height: f32::from_bits(line_height_bits), explicit_visible: true };
+            let rich = RichShape { styles: parsed.styles(), canvas: style.layout, base_size: run.font_size, min_line_height: f32::from_bits(line_height_bits), explicit_visible: true };
             self.shape_resolved_canvas(parsed.text(), run.font_size, run.font, &stack, legacy, mode, None, Some(rich),
                 (!parsed.inline_sprites().is_empty()).then_some(parsed)).runs.into_iter().next()
         };

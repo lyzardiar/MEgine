@@ -1,10 +1,20 @@
 use super::{CachedLayout, CanvasRichTextItem, CanvasTextStyle, TextEngine, TextRun, canvas_mode, line_width};
 use crate::{ParsedRichText, RichTextRun};
-use cosmic_text::{Attrs, AttrsList, Color, LayoutGlyph, Metrics, Wrap};
+use cosmic_text::{Attrs, AttrsList, Color, LayoutGlyph, Metrics, Style, Weight, Wrap};
 use me_gpu::{GlyphAtlas, GpuDevice, TextQuadInstance};
 use std::{ops::Range, sync::Arc};
 
-pub(super) type RichLayoutKey = Vec<(Range<usize>, Option<[u8; 4]>, Option<u32>)>;
+#[derive(Clone, Debug, Eq, PartialEq, Hash)]
+pub(super) struct RichRunKey {
+    bytes: Range<usize>,
+    color: Option<[u8; 4]>,
+    size: Option<u32>,
+    bold: bool,
+    italic: bool,
+    spacing_px: Option<u32>,
+}
+
+pub(super) type RichLayoutKey = Vec<RichRunKey>;
 
 /// Styling for a glyph cluster from the same layout as the scalar hit geometry.
 #[derive(Clone, Debug, PartialEq)]
@@ -31,6 +41,7 @@ impl RichTextGlyph {
 pub(crate) struct RichShape<'a> {
     pub(super) styles: &'a [RichTextRun],
     pub(super) canvas: super::CanvasTextLayout,
+    pub(super) base_size: f32,
     pub(super) min_line_height: f32,
     pub(super) explicit_visible: bool,
 }
@@ -43,18 +54,39 @@ pub(super) fn canvas_wrap(width_limit: bool, rich: Option<RichShape<'_>>) -> Wra
 
 impl RichShape<'_> {
     pub(super) fn key(self) -> RichLayoutKey {
-        self.styles.iter().map(|run| (run.byte_range.clone(), run.style.color, run.style.size.map(f32::to_bits))).collect()
+        self.styles.iter().map(|run| RichRunKey {
+            bytes: run.byte_range.clone(),
+            color: run.style.color,
+            size: run.style.size.map(f32::to_bits),
+            bold: run.style.bold,
+            italic: run.style.italic,
+            spacing_px: run.style.spacing_px.map(f32::to_bits),
+        }).collect()
     }
 
     /// Overlay the visual style spans on top of a base or fallback face's attributes.
     pub(crate) fn apply(self, attrs: &mut AttrsList, range: Range<usize>, offset: usize, base: &Attrs<'_>) {
+        let bold = if base.weight.0 < Weight::BOLD.0 { base.clone().weight(Weight::BOLD) } else { base.clone() };
+        self.apply_face(attrs, range, offset, base, &bold);
+    }
+
+    pub(crate) fn apply_face<'a>(self, attrs: &mut AttrsList, range: Range<usize>, offset: usize, base: &Attrs<'a>, bold: &Attrs<'a>) {
         if range.is_empty() { return; }
+        // The ASCII fast path compares explicit spans only. Give the unstyled
+        // suffix a span too, so "<b>f</b>i" cannot form a single bold ligature.
+        attrs.add_span(range.clone(), base);
         let start = range.start + offset;
         let end = range.end + offset;
         let first = self.styles.partition_point(|run| run.byte_range.end <= start);
         for run in self.styles[first..].iter().take_while(|run| run.byte_range.start < end) {
-            let mut style = base.clone();
+            let mut style = if run.style.bold { bold.clone() } else { base.clone() };
             if let Some([r, g, b, a]) = run.style.color { style = style.color(Color::rgba(r, g, b, a)); }
+            if run.style.italic && base.style == Style::Normal { style = style.style(Style::Italic); }
+            if let Some(px) = run.style.spacing_px {
+                // cosmic-text expects em. Keep the same Canvas advance inside size spans.
+                let em = px / run.style.size.unwrap_or(self.base_size);
+                style = style.letter_spacing(em.min(f32::MAX));
+            }
             if let Some(size) = run.style.size {
                 let super::LayoutMode::Canvas { line_height_bits, .. } = canvas_mode(size, self.canvas, false, false) else { unreachable!() };
                 style = style.metrics(Metrics::new(size, f32::from_bits(line_height_bits).max(self.min_line_height)));
@@ -72,7 +104,7 @@ impl TextEngine {
 
     pub(super) fn shape_canvas_rich_text_mode(&mut self, parsed: &ParsedRichText, run: TextRun<'_>, style: CanvasTextStyle<'_>, explicit_visible: bool) -> Arc<CachedLayout> {
         let super::LayoutMode::Canvas { line_height_bits, .. } = canvas_mode(run.font_size, style.layout, false, false) else { unreachable!() };
-        let rich = RichShape { styles: parsed.styles(), canvas: style.layout, min_line_height: f32::from_bits(line_height_bits), explicit_visible };
+        let rich = RichShape { styles: parsed.styles(), canvas: style.layout, base_size: run.font_size, min_line_height: f32::from_bits(line_height_bits), explicit_visible };
         let inline = (!parsed.inline_sprites().is_empty()).then_some(parsed);
         self.shape_canvas_impl(parsed.text(), run.font_size, run.font, style, Some(line_width(run)), false, Some(rich), inline)
     }

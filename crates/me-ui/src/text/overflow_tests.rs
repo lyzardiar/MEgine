@@ -22,6 +22,20 @@ fn atoms(text: &ParsedRichText, visible: &crate::CanvasVisibleLine) -> String {
 }
 
 #[test]
+fn rich_typography_ellipsis_replays_authored_style_and_spacing_on_the_visible_prefix() {
+    let mut engine = fixed_fonts();
+    let text = parse_rich_text("<link=id><b><i><cspace=3>ABC</cspace></i></b></link>");
+    let cut = visible(&mut engine, &text, [31.0, 24.0], Ellipsis, false, TextAlign::Left);
+    near(cut.intrinsic_size()[0], 39.0);
+    assert_eq!(atoms(&text, &cut.lines()[0]), "A");
+    near(cut.lines()[0].marker.unwrap().x, 53.0);
+    near(cut.link_segments(1.0)[0].rect.width, 13.0);
+    let glyph = cut.layout().runs[0].glyphs[0].0;
+    assert_eq!(glyph.font_weight, cosmic_text::Weight::BOLD);
+    assert!(glyph.flags.contains(cosmic_text::CacheKeyFlags::FAKE_ITALIC));
+}
+
+#[test]
 fn canvas_overflow_to02_clip_and_intrinsic_measurement() {
     let mut engine = fixed_fonts();
     let text = parse_rich_text("A中B");

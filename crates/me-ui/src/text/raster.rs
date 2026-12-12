@@ -1,4 +1,4 @@
-use cosmic_text::{CacheKey, FontSystem, SwashCache, SwashContent};
+use cosmic_text::{CacheKey, FontSystem, SwashCache, SwashContent, Weight};
 use me_gpu::{GlyphAtlas, GlyphRegion, GpuDevice};
 use std::collections::HashMap;
 
@@ -41,13 +41,13 @@ impl RasterCache {
         }
         if let Some(&cached) = self.glyphs.get(&key) { return Some(cached); }
         let img = self.swash.get_image(font_system, key).as_ref()?;
-        let (w, h) = (img.placement.width, img.placement.height);
+        let (mut w, h) = (img.placement.width, img.placement.height);
         if w == 0 || h == 0 { return None; }
         let rgba = match img.content {
             SwashContent::Mask => {
-                let mut out = Vec::with_capacity((w * h * 4) as usize);
-                for &a in &img.data { out.extend_from_slice(&[255, 255, 255, a]); }
-                out
+                let (width, rgba) = mask_rgba(font_system, key, w, &img.data);
+                w = width;
+                rgba
             }
             SwashContent::Color => img.data.clone(),
             SwashContent::SubpixelMask => {
@@ -64,4 +64,31 @@ impl RasterCache {
         self.glyphs.insert(key, cached);
         Some(cached)
     }
+}
+
+// Swash applies the weight axis of variable fonts. A static regular face has
+// no such axis, so extend its monochrome coverage without changing the advance.
+// CacheKey includes both requested weight and raster size, including scaled paints.
+pub(super) fn mask_rgba(fonts: &mut FontSystem, key: CacheKey, width: u32, alpha: &[u8]) -> (u32, Vec<u8>) {
+    let synthesize = key.font_weight.0 >= Weight::BOLD.0
+        && fonts.db().face(key.font_id).is_some_and(|face| face.weight.0 < Weight::BOLD.0)
+        && fonts.get_font(key.font_id, key.font_weight).is_some_and(|font| {
+            font.as_swash().variations().find_by_tag(u32::from_be_bytes(*b"wght")).is_none()
+        });
+    if !synthesize {
+        let mut rgba = Vec::with_capacity(alpha.len() * 4);
+        for &a in alpha { rgba.extend_from_slice(&[255, 255, 255, a]); }
+        return (width, rgba);
+    }
+    let spread = ((f32::from_bits(key.font_size_bits) / 24.0).round() as u32).clamp(1, 8);
+    let out_width = width + spread;
+    let mut rgba = Vec::with_capacity(alpha.len() / width as usize * out_width as usize * 4);
+    for row in alpha.chunks_exact(width as usize) {
+        for x in 0..out_width as usize {
+            let range = x.saturating_sub(spread as usize)..(x + 1).min(row.len());
+            let a = row[range].iter().copied().max().unwrap_or_default();
+            rgba.extend_from_slice(&[255, 255, 255, a]);
+        }
+    }
+    (out_width, rgba)
 }

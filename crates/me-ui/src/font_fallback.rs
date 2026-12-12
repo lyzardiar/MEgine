@@ -31,15 +31,17 @@ pub(crate) fn shape_line(registry: &mut CanvasFontRegistry, host: &fontdb::Datab
             Binding::Missing => registry.sentinel,
         };
         let face = registry.faces[index].attrs();
-        if index != primary { attrs.add_span(span.range.clone(), &face); }
-        if let Some((rich, offset)) = rich { rich.apply(&mut attrs, span.range.clone(), offset, &face); }
+        if index != primary && rich.is_none() { attrs.add_span(span.range.clone(), &face); }
+        if let Some((rich, offset)) = rich {
+            rich.apply_face(&mut attrs, span.range.clone(), offset, &face, &registry.faces[index].bold_attrs());
+        }
     }
     // Shape the original Unicode so BiDi levels and word-break opportunities
     // still refer to author text. Apply synthetic advances before cosmic layout.
     let mut shaped = ShapeLine::new(&mut registry.system, line, &attrs, Shaping::Advanced, 8);
     let notdef = stack.indices.first().map(|&i| &registry.faces[i]).filter(|face| face.notdef_advance.is_some())
         .unwrap_or(&registry.faces[registry.sentinel]);
-    normalize_glyphs(registry, line, &spans, notdef, &mut shaped);
+    normalize_glyphs(registry, line, &spans, notdef, &attrs, &mut shaped);
     shaped
 }
 
@@ -116,7 +118,10 @@ fn covers_cluster(cluster: &str, covers: impl Fn(char) -> bool, variation: impl 
     true
 }
 
-fn normalize_glyphs(registry: &CanvasFontRegistry, text: &str, spans: &[FallbackSpan], notdef: &RegisteredFace, shaped: &mut ShapeLine) {
+fn normalize_glyphs(registry: &CanvasFontRegistry, text: &str, spans: &[FallbackSpan], notdef: &RegisteredFace, attrs: &AttrsList, shaped: &mut ShapeLine) {
+    // Replacing a cosmic-text glyph also replaces its advance. Preserve tracking
+    // on fallback spaces and missing glyphs without adding it twice on real faces.
+    let spacing = |byte| attrs.get_span(byte).letter_spacing_opt.map_or(0.0, |em| em.0);
     let mut pen = 0.0;
     for span in &mut shaped.spans {
         for word in &mut span.words {
@@ -129,7 +134,17 @@ fn normalize_glyphs(registry: &CanvasFontRegistry, text: &str, spans: &[Fallback
                 let index = spans.partition_point(|span| span.range.end <= range.start);
                 let start = word.glyphs.len();
                 match spans[index].binding {
-                    Binding::Face(_) => word.glyphs.extend(group.iter().filter(|g| g.glyph_id != 0).cloned()),
+                    Binding::Face(_) => {
+                        for mut glyph in group.iter().filter(|g| g.glyph_id != 0).cloned() {
+                            // Consume the registered face's bold marker before inline
+                            // sprites use metadata as their layout slot.
+                            if glyph.metadata != 0 {
+                                glyph.metadata = 0;
+                                glyph.font_weight = cosmic_text::Weight::BOLD;
+                            }
+                            word.glyphs.push(glyph);
+                        }
+                    }
                     Binding::Blank(index) => {
                         let face = &registry.faces[index];
                         let mut advance = face.space_advance.unwrap_or(0.25);
@@ -137,13 +152,13 @@ fn normalize_glyphs(registry: &CanvasFontRegistry, text: &str, spans: &[Fallback
                             let tab = 8.0 * face.tab_advance.unwrap_or(advance);
                             advance = ((pen / tab).floor() + 1.0) * tab - pen;
                         }
-                        word.glyphs.push(synthetic_glyph(range, &registry.faces[registry.builtin], advance, glyph));
+                        word.glyphs.push(synthetic_glyph(range, &registry.faces[registry.builtin], advance + spacing(glyph.start), glyph));
                     }
                     Binding::Missing => {
                         let advance = notdef.notdef_advance.expect("positive missing-glyph advance");
                         for (offset, ch) in part.char_indices().filter(|&(_, ch)| is_visible(ch)) {
                             let byte = range.start + offset;
-                            word.glyphs.push(synthetic_glyph(byte..byte + ch.len_utf8(), notdef, advance, glyph));
+                            word.glyphs.push(synthetic_glyph(byte..byte + ch.len_utf8(), notdef, advance + spacing(byte), glyph));
                         }
                         if span.level.is_rtl() { word.glyphs[start..].reverse(); }
                     }

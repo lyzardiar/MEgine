@@ -39,7 +39,7 @@ pub use canvas_group_math::{CanvasGroupSpec, EffectiveCanvasGroup, normalize_gro
 pub use dock::{DockDropZone, DockNode, DockTab, DockWorkspace, FloatingDockWindow, SplitAxis};
 pub use paint::{PaintOutput, UiPainter, ViewportSlotRect};
 pub use pointer::SelectableVisualState;
-pub use rich_text::{MAX_LINK_ID_BYTES, ParsedLinkSpan, ParsedRichText, RichTextDiagnostic, RichTextDiagnosticCode, RichTextRun, RichTextStyle, escape_rich_text, parse_rich_text};
+pub use rich_text::{MAX_LINK_ID_BYTES, ParsedLinkSpan, ParsedRichText, RichTextDiagnostic, RichTextDiagnosticCode, RichTextRun, RichTextStyle, escape_rich_text, parse_rich_text, rich_text_wrappers};
 pub use rich_text::{InlineSpriteBinding, MAX_INLINE_SPRITE_ALT_BYTES, MAX_INLINE_SPRITE_BINDINGS, MAX_INLINE_SPRITE_KEY_BYTES, MAX_INLINE_SPRITES, ParsedInlineSprite, parse_inline_sprites, parse_rich_text_with_sprites};
 pub use text::{CachedLayout, CanvasTextLayout, CanvasTextStyle, FontKind, RichTextGlyph, ShapedTextMetrics, TextAlign, TextAlignV, TextEngine, TextRun};
 pub use text::{CanvasInlineSprite, CanvasRichTextItem};

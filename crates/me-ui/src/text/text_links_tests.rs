@@ -2,6 +2,47 @@ use super::*;
 use crate::{CanvasTextLayout, CharSpan, FontKind, RichTextDiagnosticCode::*, RichTextStyle, TextAlign, TextAlignV, TextEditLine, TextEngine, TextRun, parse_rich_text, escape_rich_text};
 
 #[test]
+fn rich_typography_restores_nested_styles_and_exposes_only_paired_wrappers() {
+    let source = "<B>A<link=id><i><cspace=1.5px>中\n<cspace=0>X</cspace>Y</cspace></i></link>Z</B>!";
+    let parsed = parse_rich_text(source);
+    assert_eq!(parsed.text(), "A中\nXYZ!");
+    assert!(parsed.diagnostics().is_empty());
+    assert_eq!(parsed.links()[0].char_range, 1..5);
+    let runs = parsed.styles();
+    assert_eq!(runs.len(), 5);
+    assert!(runs.iter().all(|run| run.style.bold));
+    assert!(!runs[0].style.italic && !runs[4].style.italic);
+    assert_eq!(&parsed.text()[runs[1].byte_range.clone()], "中\n");
+    assert_eq!(runs[1].style, RichTextStyle { bold: true, italic: true, spacing_px: Some(1.5), ..Default::default() });
+    assert_eq!(runs[2].style.spacing_px, Some(0.0));
+    assert_eq!(runs[3].style, runs[1].style);
+    let pairs = crate::rich_text_wrappers(source);
+    assert_eq!(pairs.len(), 4);
+    assert_eq!(&source[pairs[0].0.clone()], "<cspace=0>");
+    assert_eq!(&source[pairs[3].1.clone()], "</B>");
+    let adjacent = "<b>A</b><b>B</b>";
+    assert_eq!(crate::rich_text_wrappers(adjacent), vec![(0..3, 4..8), (8..11, 12..16)]);
+    assert!(crate::rich_text_wrappers(r#"\<b\>literal\</b\><link="x<i>">a</link>"#).is_empty());
+    assert_eq!(parse_rich_text(&escape_rich_text(source)).text(), source);
+    assert_eq!(crate::parse_inline_sprites(source, &[]).text(), source);
+    let unknown = "<u>A</u><bold>unhandled</bold>";
+    assert_eq!(parse_rich_text(unknown).text(), unknown);
+    for value in ["-1", "129px", "NaN", "inf", "1em", "2%", "px", ""] {
+        let input = format!("<cspace={value}>X</cspace>");
+        let parsed = parse_rich_text(&input);
+        assert_eq!(parsed.text(), input);
+        assert_eq!(parsed.diagnostics()[0].code, InvalidSpacing);
+        assert!(crate::rich_text_wrappers(&input).is_empty());
+    }
+    for input in ["<b=2>x</b>", "<i>x", "<b><i>x</b></i>"] {
+        let parsed = parse_rich_text(input);
+        assert_eq!(parsed.text(), input);
+        assert!(!parsed.diagnostics().is_empty());
+        assert!(crate::rich_text_wrappers(input).is_empty());
+    }
+}
+
+#[test]
 fn canvas_text_links_parser_p01_to_p12() {
     let long = format!("<link=\"{}\">超长</link>", "a".repeat(257));
     let cases: &[(&str, &str, &[(u32, &str, std::ops::Range<usize>)], &[_])] = &[
@@ -59,7 +100,7 @@ fn canvas_text_links_utf8_positions_and_style_stack() {
     assert_eq!(parsed.text(), "甲乙丙丁");
     for (run, bytes, size) in [(&parsed.styles()[0], 0..3, None), (&parsed.styles()[1], 3..6, Some(30.0)), (&parsed.styles()[2], 6..9, None)] {
         assert_eq!(run.byte_range, bytes);
-        assert_eq!(run.style, RichTextStyle { color: Some([255, 0, 0, 255]), size });
+        assert_eq!(run.style, RichTextStyle { color: Some([255, 0, 0, 255]), size, ..Default::default() });
     }
     for input in [r#"<link="a<b>">原文</link>"#, r#"<link="a>b">原文</link>"#, "<color=#错误>原文</color>", "<size=NaN>原文</size>"] {
         let parsed = parse_rich_text(input);

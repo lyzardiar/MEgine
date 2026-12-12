@@ -37,6 +37,24 @@ fn near(values: &[f32], expected: &[f32]) {
 fn rect(rect: UiRect) -> [f32; 4] { [rect.x, rect.y, rect.width, rect.height] }
 
 #[test]
+fn rich_typography_tracks_across_sprites_without_stretching_their_quads() {
+    let mut engine = engine();
+    let source = "<link=x><b><cspace=2px>A<sprite=coin><i>B</i></cspace></b></link>";
+    let parsed = parse_rich_text_with_sprites(source, &[COIN]);
+    let run = run(parsed.text(), 100.0);
+    let shaped = engine.shape_canvas_rich_text(&parsed, run, CANVAS.into());
+    near(&[shaped.preferred_size()[0], shaped.metrics().width], &[42.0, 42.0]);
+    let sprite = &shaped.canvas_inline_sprites(&parsed, run, CANVAS)[0];
+    near(&[sprite.rect.x, sprite.rect.width], &[52.0, 16.0]);
+    assert!(sprite.style.bold && !sprite.style.italic);
+    assert_eq!(sprite.logical_index, 1);
+    assert_eq!(shaped.runs[0].rich_glyphs[1].char_range, 2..3);
+    assert_eq!(parsed.links()[0].char_range, 0..3);
+    let segments = link_hit_segments(&parsed, &shaped.canvas_geometry(run, CANVAS), 1.0);
+    near(&[segments[0].rect.width], &[42.0]);
+}
+
+#[test]
 fn inline_sprites_mixed_wrap_baseline_and_preferred() {
     let mut engine = engine();
     let source = "A中 <sprite=coin>B";
