@@ -4,6 +4,8 @@
 
 ## 2026-12-13　原生编辑器交互审查
 
+- `E210`、`E211`、`E212` 对应 `c157cb0680..743552c99e`（含首尾）。Windows Debug 编辑器 9、场景 10 项通过。另用离屏 GPU 运行默认跳过的 Event Trigger Inspector，作者场景与长名称均通过，合计 20 项，退出 0。触控硬件待测。截图保存在本地 `tmp/docs-artifacts/task_04451284/`。证据在本地 `tmp/docs-artifacts/editor-wave2/batch66-*`。
+
 - `E207`、`E208`、`E209` 对应 `acd07c0579..ab61e609a1`（含首尾）。Windows Debug 20 项通过，退出 0。保留已占用资产对，检查导入设置撤销和单步播放。网络盘待测。证据在本地 `tmp/docs-artifacts/editor-wave2/batch65-*`。
 
 - `E204`、`E205`、`E206` 对应 `052b2841b4..e56262903e`（含首尾）。Windows Debug 首测 13 过、1 失败，退出 101。无音频宿主时错误写入了运行期 clip_id，改为内置音频引用后复测编辑器 26、场景 1 项全部通过，退出 0。证据在本地 `tmp/docs-artifacts/editor-wave2/batch64-*`。真机音频播放待测。
