@@ -50,7 +50,9 @@ impl FontImporter {
     pub fn invalidate(&mut self) { self.invalidated = true; }
 
     pub fn renamed(&mut self, old: &Path, new: &Path) {
-        if let Some(draft) = self.draft.as_mut().filter(|draft| draft.path == old) { draft.path = new.to_owned(); }
+        if let Some(draft) = self.draft.as_mut() && let Ok(suffix) = draft.path.strip_prefix(old) {
+            draft.path = if suffix.as_os_str().is_empty() { new.to_owned() } else { new.join(suffix) };
+        }
         self.invalidate();
     }
 

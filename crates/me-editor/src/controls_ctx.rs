@@ -466,27 +466,26 @@ mod tests {
 
     #[test]
     fn asset_rename_preserves_paired_meta_sidecar() {
-        let tmp = std::env::temp_dir().join(format!("mengine_proj_rename_{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&tmp);
-        std::fs::create_dir_all(&tmp).unwrap();
-        let mat = tmp.join("Hero.mat.ron");
-        let meta = tmp.join("Hero.mat.ron.meta");
+        let artifacts = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tmp/docs-artifacts/editor-wave2/rename-checks");
+        std::fs::create_dir_all(&artifacts).unwrap();
+        let stage = me_project::StagingDir::new(&artifacts).unwrap();
+        let assets = stage.path().join("assets");
+        std::fs::create_dir(&assets).unwrap();
+        let mat = assets.join("Hero.mat.ron");
+        let meta = assets.join("Hero.mat.ron.meta");
         std::fs::write(&mat, "()").unwrap();
         std::fs::write(&meta, "guid: \"abc-123\"").unwrap();
 
-        let mut state = EditorState::default();
-        state.assets_root = tmp.clone();
-        state.current_dir = tmp.clone();
+        let mut state = EditorState::for_project(stage.path().to_owned(), assets.clone());
         state.selected_asset = Some(mat.clone());
         state.begin_rename_selected_asset();
         state.asset_rename_draft = "Villain.mat.ron".into();
-        state.commit_asset_rename();
+        assert!(state.commit_asset_rename());
 
         assert!(!mat.exists());
         assert!(!meta.exists());
-        assert!(tmp.join("Villain.mat.ron").exists());
-        assert!(tmp.join("Villain.mat.ron.meta").exists());
-        let _ = std::fs::remove_dir_all(&tmp);
+        assert!(assets.join("Villain.mat.ron").exists());
+        assert_eq!(std::fs::read_to_string(assets.join("Villain.mat.ron.meta")).unwrap(), "guid: \"abc-123\"");
     }
 
     #[test]

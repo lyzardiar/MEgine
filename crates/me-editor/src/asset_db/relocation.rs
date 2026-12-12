@@ -1,0 +1,399 @@
+use super::{creation, trash};
+use crate::state::EditorState;
+use me_app::App;
+use me_asset::AssetMeta;
+use me_project::{cache_paths::is_reparse_or_symlink, pin_plain_directory, rename_exclusive};
+use me_ui::UiTree;
+use serde::{Deserialize, Serialize};
+use std::{
+    fs::{self, File},
+    io::{self, Error, ErrorKind, Result},
+    path::{Path, PathBuf},
+};
+
+const MOVES: &str = "ProjectMoves";
+
+#[derive(Serialize, Deserialize)]
+struct Receipt {
+    source: PathBuf,
+    destination: PathBuf,
+    source_meta: PathBuf,
+    destination_meta: PathBuf,
+    paired: bool,
+}
+
+struct Recovery {
+    path: PathBuf,
+    _pins: Vec<File>,
+}
+
+impl Recovery {
+    fn record(state: &EditorState, receipt: &Receipt) -> Result<Self> {
+        let mut directory = state.project_root.clone();
+        let mut pins = vec![pin_plain_directory(&directory)?];
+        for part in ["Library", MOVES] {
+            directory.push(part);
+            match fs::create_dir(&directory) {
+                Ok(()) => {}
+                Err(error) if error.kind() == ErrorKind::AlreadyExists => {}
+                Err(error) => return Err(error),
+            }
+            pins.push(pin_plain_directory(&directory)?);
+        }
+        let path = directory.join(format!(
+            "{}.ron",
+            me_project::unique_id().map_err(Error::other)?
+        ));
+        me_project::atomic_ron(&path, receipt, false).map_err(Error::other)?;
+        Ok(Self { path, _pins: pins })
+    }
+
+    fn complete(self) {
+        let _ = fs::remove_file(&self.path);
+    }
+}
+
+pub(super) fn rename_name(source: &Path, name: &str, directory: bool) -> Result<String> {
+    let name = name.trim();
+    if name.is_empty()
+        || name.starts_with('.')
+        || name.ends_with('.')
+        || name.contains(['/', '\\', ':', '*', '?', '"', '<', '>', '|', '\0'])
+        || Path::new(name)
+            .extension()
+            .is_some_and(|extension| extension.eq_ignore_ascii_case("meta"))
+    {
+        return Err(Error::other(
+            "Enter a valid asset name without a path or .meta suffix",
+        ));
+    }
+    if directory {
+        return Ok(name.into());
+    }
+    let (_, suffix, _) = creation::classify(source)?;
+    if name
+        .to_ascii_lowercase()
+        .ends_with(&suffix.to_ascii_lowercase())
+    {
+        Ok(name.into())
+    } else {
+        Ok(format!("{name}{suffix}"))
+    }
+}
+
+fn metadata(path: &Path) -> Result<Option<fs::Metadata>> {
+    match fs::symlink_metadata(path) {
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
+        Ok(meta) if is_reparse_or_symlink(&meta) || !(meta.is_dir() || meta.is_file()) => {
+            Err(Error::other(format!(
+                "Unsupported link or special file at {}",
+                path.display()
+            )))
+        }
+        result => result.map(Some),
+    }
+}
+
+fn blocked(state: &EditorState, source: &Path) -> Option<&'static str> {
+    if state.is_playing || state.is_paused || state.script_debug.paused.is_some() {
+        return Some("Exit Play Mode before moving or renaming assets");
+    }
+    if trash::dirty_under(state, source) {
+        return Some("Finish editing or packing this asset before moving it");
+    }
+    // GUID-backed scene lists locate moved assets. Legacy launch paths remain path-only.
+    if let Ok(project) = me_project::Project::open(&state.project_root) {
+        let fixed = [
+            (project.manifest.scenes.is_none()).then_some(project.manifest.startup_scene.as_str()),
+            (!project.manifest.script_entry.is_empty())
+                .then_some(project.manifest.script_entry.as_str()),
+        ];
+        if fixed.into_iter().flatten().any(|value| {
+            let Ok(path) = me_project::relative_path(Path::new(value)) else {
+                return false;
+            };
+            [
+                state.project_root.join(&path),
+                state.assets_root.join(&path),
+            ]
+            .iter()
+            .any(|path| path.starts_with(source))
+        }) {
+            return Some("Update the Project launch path before moving this asset");
+        }
+    }
+    None
+}
+
+pub(super) fn move_asset(
+    state: &mut EditorState,
+    source: &Path,
+    destination: &Path,
+    folder: bool,
+) -> Result<bool> {
+    if source == destination {
+        return Ok(false);
+    }
+    if let Some(reason) = blocked(state, source) {
+        return Err(Error::other(reason));
+    }
+    let _source = trash::pin_asset_parents(state, source)?;
+    if folder
+        && destination
+            .parent()
+            .is_some_and(|parent| parent.starts_with(source))
+    {
+        return Err(Error::other(
+            "Cannot move a folder into itself or one of its children",
+        ));
+    }
+    let _destination = trash::pin_asset_parents(state, destination)?;
+    let source_metadata = metadata(source)?.ok_or_else(|| Error::other("Asset is missing"))?;
+    if source_metadata.is_dir() != folder {
+        return Err(Error::other("The asset changed on disk"));
+    }
+    // Check the resolved parents as well, including case-insensitive aliases on Windows.
+    if folder
+        && fs::canonicalize(destination.parent().unwrap())?.starts_with(fs::canonicalize(source)?)
+    {
+        return Err(Error::other(
+            "Cannot move a folder into itself or one of its children",
+        ));
+    }
+    let source_meta = AssetMeta::sidecar_path(source);
+    let paired = match metadata(&source_meta)? {
+        Some(meta) if meta.is_file() => true,
+        Some(_) => return Err(Error::other("Expected a regular .meta file")),
+        None => false,
+    };
+    let receipt = Receipt {
+        source: source.to_owned(),
+        destination: destination.to_owned(),
+        source_meta,
+        destination_meta: AssetMeta::sidecar_path(destination),
+        paired,
+    };
+    if metadata(destination)?.is_some() || metadata(&receipt.destination_meta)?.is_some() {
+        return Err(Error::new(
+            ErrorKind::AlreadyExists,
+            "The destination asset or its .meta already exists",
+        ));
+    }
+    let recovery = Recovery::record(state, &receipt)?;
+    move_pair(&receipt, recovery, rename_exclusive)?;
+    update_paths(state, source, destination, folder);
+    Ok(true)
+}
+
+fn move_pair(
+    receipt: &Receipt,
+    recovery: Recovery,
+    rename: impl Fn(&Path, &Path) -> Result<()>,
+) -> Result<()> {
+    if let Err(error) = rename(&receipt.source, &receipt.destination) {
+        recovery.complete();
+        return Err(error);
+    }
+    let meta = if receipt.paired {
+        rename(&receipt.source_meta, &receipt.destination_meta)
+    } else {
+        metadata(&receipt.destination_meta).and_then(|existing| {
+            if existing.is_none() {
+                Ok(())
+            } else {
+                Err(Error::new(
+                    ErrorKind::AlreadyExists,
+                    "A .meta appeared at the destination",
+                ))
+            }
+        })
+    };
+    if let Err(error) = meta {
+        match rename(&receipt.destination, &receipt.source) {
+            Ok(()) => {
+                recovery.complete();
+                return Err(Error::other(format!(
+                    "Could not complete the metadata step. Asset moved back: {error}"
+                )));
+            }
+            Err(rollback) => {
+                return Err(Error::other(format!(
+                    "Could not complete the metadata step ({error}) or move the asset back ({rollback}). Both were kept. Recover using {}",
+                    recovery.path.display()
+                )));
+            }
+        }
+    }
+    recovery.complete();
+    Ok(())
+}
+
+fn replacement(path: &Path, source: &Path, destination: &Path) -> Option<PathBuf> {
+    let suffix = path.strip_prefix(source).ok()?;
+    Some(if suffix.as_os_str().is_empty() {
+        destination.to_owned()
+    } else {
+        destination.join(suffix)
+    })
+}
+
+fn update_paths(state: &mut EditorState, source: &Path, destination: &Path, folder: bool) {
+    let moved = |path: &Path| replacement(path, source, destination);
+    let old_relative = state.rel_path(source);
+    let new_relative = state.rel_path(destination);
+    for (path, _, _) in &mut state.custom_textures {
+        if let Some(new_path) = replacement(
+            Path::new(path),
+            Path::new(&old_relative),
+            Path::new(&new_relative),
+        ) {
+            *path = new_path.to_string_lossy().replace('\\', "/");
+        }
+    }
+    if let Some(scene) = state.active_scene_path.as_deref().and_then(moved) {
+        state.active_scene_name = scene
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned();
+        state.active_scene_path = Some(scene);
+    }
+    if let Some(directory) = moved(&state.current_dir) {
+        state.current_dir = directory;
+    }
+    state.expanded_dirs = state
+        .expanded_dirs
+        .drain()
+        .map(|path| moved(&path).unwrap_or(path))
+        .collect();
+    for parent in state
+        .current_dir
+        .ancestors()
+        .take_while(|path| path.starts_with(&state.assets_root))
+    {
+        state.expanded_dirs.insert(parent.to_owned());
+    }
+    if let Some(path) = state.rename_asset_path.as_deref().and_then(moved) {
+        state.rename_asset_path = Some(path);
+    }
+
+    if state
+        .tile_palette
+        .project_reveal()
+        .as_deref()
+        .is_some_and(|path| moved(path).is_some())
+    {
+        state.tile_palette.take_project_reveal_offset();
+    }
+    if folder || crate::font_importer::recognizes(source) {
+        state.font_import.renamed(source, destination);
+        state.font_watcher.request();
+    }
+    if let Some(draft) = &mut state.audio.draft
+        && let Some(path) = moved(&draft.path)
+    {
+        draft.path = path;
+    }
+    if let Some(crate::state::audio::Owner::Asset(path)) = &mut state.audio.preview_owner
+        && let Some(replacement) = moved(path)
+    {
+        *path = replacement;
+    }
+    if let Some((path, _)) = &mut state.prefab_ui.ping
+        && let Some(replacement) = moved(path)
+    {
+        *path = replacement;
+    }
+    let selected = state.selected_asset.as_deref().and_then(moved);
+    if let Some(path) = &selected {
+        state.selected_asset = Some(path.clone());
+    }
+    state.pending_prefab_reload |= folder || super::is_prefab_asset(source);
+    state.refresh_assets();
+    if let Some(path) = selected {
+        let slice = state.project_sprite_slice;
+        crate::control_actions::inspect_asset(state, path);
+        state.project_sprite_slice = slice;
+    }
+    if crate::inspector_panel::script_assets::is_script(destination) {
+        let _ = state.script_ui.schema(
+            &state.project_root,
+            None,
+            &state.rel_path(destination),
+            None,
+        );
+    }
+}
+
+pub(crate) fn refresh_live(state: &mut EditorState, app: &mut App, path: &Path, folder: bool) {
+    if state.audio.indexed_paths.is_some() || crate::state::audio::is_audio(path) {
+        crate::state::audio::input::index_project(state, app);
+    }
+    if folder || crate::localization_actions::is_table(path) {
+        crate::localization_actions::reload_authored_catalog(app);
+    }
+}
+
+fn drop_directory(
+    tree: &UiTree,
+    state: &EditorState,
+    point: [f32; 2],
+    name: &str,
+) -> Option<PathBuf> {
+    use crate::controls_ctx::region_at;
+    if region_at(tree, point[0], point[1], &["ProjectBody"]).is_none()
+        || !crate::project_panel::hit::current(tree, point, name, state)
+    {
+        return None;
+    }
+    if name == "ProjDir_Root" {
+        return Some(state.assets_root.clone());
+    }
+    if let Some(index) = name
+        .strip_prefix("AssetFold_")
+        .and_then(|id| id.parse::<usize>().ok())
+        && region_at(tree, point[0], point[1], &["ProjectFolders"]).is_some()
+    {
+        return state
+            .asset_index
+            .get(index)
+            .filter(|entry| entry.is_dir)
+            .map(|entry| entry.path.clone());
+    }
+    crate::canvas_ops::project_drag_asset(state, name)
+        .filter(|entry| entry.is_dir)
+        .map(|entry| entry.path)
+}
+
+pub(crate) fn drop_in_project(
+    tree: &UiTree,
+    state: &mut EditorState,
+    app: &mut App,
+    point: [f32; 2],
+    name: &str,
+    source: &Path,
+    folder: bool,
+) -> bool {
+    let Some(directory) = drop_directory(tree, state, point, name) else {
+        return false;
+    };
+    let Some(file_name) = source.file_name() else {
+        return true;
+    };
+    let destination = directory.join(file_name);
+    match move_asset(state, source, &destination, folder) {
+        Ok(true) => {
+            refresh_live(state, app, &destination, folder);
+            state.log(
+                "INFO",
+                format!("Moved asset to '{}'", state.asset_rel(&destination)),
+            );
+        }
+        Ok(false) => {}
+        Err(error) => state.log("ERR", format!("Move failed: {error}")),
+    }
+    true
+}
+
+#[cfg(test)]
+mod tests;

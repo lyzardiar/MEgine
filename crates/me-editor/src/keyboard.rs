@@ -807,8 +807,8 @@ pub(crate) fn handle_ime_commit(state: &mut EditorState, text: &str) {
 }
 
 fn commit_project_rename(state: &mut EditorState, app: &mut App) {
-    if state.commit_asset_rename() && state.selected_asset.as_deref().is_some_and(crate::localization_actions::is_table) {
-        crate::localization_actions::reload_authored_catalog(app);
+    if state.commit_asset_rename() && let Some(path) = state.selected_asset.clone() {
+        crate::asset_db::relocation::refresh_live(state, app, &path, path.is_dir());
     }
 }
 

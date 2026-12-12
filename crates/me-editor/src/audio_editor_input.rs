@@ -380,7 +380,10 @@ pub(crate) fn mouse_press(tree: &UiTree, point: [f32; 2], state: &mut EditorStat
 pub(crate) fn finish_asset_pointer(tree: &UiTree, point: [f32; 2], state: &mut EditorState, app: &mut App, path: PathBuf, start: [f32; 2], double: bool, renderer: Option<&mut me_render::SceneRenderer>) {
     state.audio.drop_feedback = None;
     if (point[0] - start[0]).hypot(point[1] - start[1]) >= 5.0 {
-        drop_asset(tree, point, state, app, &path);
+        let name = crate::controls_ctx::hover_name(tree, point[0], point[1]);
+        if !crate::asset_db::relocation::drop_in_project(tree, state, app, point, &name, &path, false) {
+            drop_asset(tree, point, state, app, &path);
+        }
     } else {
         state.focus_panel = FocusPanel::Project;
         crate::control_actions::click_asset(state, path, false, double, app, renderer);

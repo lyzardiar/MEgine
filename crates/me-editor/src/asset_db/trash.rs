@@ -31,7 +31,14 @@ fn blocked(state: &EditorState, target: &Path) -> Option<&'static str> {
     {
         return Some("Open another scene before deleting the active scene or its folder");
     }
-    if state
+    if dirty_under(state, target) {
+        return Some("Finish editing or packing this asset before deleting it");
+    }
+    None
+}
+
+pub(super) fn dirty_under(state: &EditorState, target: &Path) -> bool {
+    state
         .sprite_import
         .as_ref()
         .is_some_and(|d| d.path().starts_with(target) && d.dirty())
@@ -57,10 +64,6 @@ fn blocked(state: &EditorState, target: &Path) -> Option<&'static str> {
         || state.animator2d.active.as_ref().is_some_and(|r| {
             state.project_root.join(&r.path).starts_with(target) && crate::inspector_anim2d::controller_dirty(state)
         })
-    {
-        return Some("Finish editing or packing this asset before deleting it");
-    }
-    None
 }
 
 impl EditorState {

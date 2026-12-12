@@ -1,0 +1,226 @@
+use super::*;
+use crate::{
+    controls::EditorInputController,
+    project_panel::{ZOOM_MIN, build_project_body},
+    workspace::find_rect,
+};
+use winit::event::{ElementState, MouseButton};
+
+fn project() -> (me_project::StagingDir, EditorState) {
+    let artifacts = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tmp/docs-artifacts/editor-wave2/rename-checks");
+    fs::create_dir_all(&artifacts).unwrap();
+    let stage = me_project::StagingDir::new(&artifacts).unwrap();
+    let assets = stage.path().join("assets");
+    fs::create_dir(&assets).unwrap();
+    let state = EditorState::for_project(stage.path().to_owned(), assets);
+    (stage, state)
+}
+
+fn fixture(source: &Path) {
+    fs::write(source, b"asset bytes").unwrap();
+    fs::write(AssetMeta::sidecar_path(source), b"original metadata").unwrap();
+}
+
+#[test]
+fn rename_keeps_compound_type_and_refuses_orphan_meta() {
+    let (_stage, mut state) = project();
+    let source = state.assets_root.join("Hero.v2.prefab.ron");
+    fixture(&source);
+    let target = state.assets_root.join("Knight.prefab.ron");
+    let sidecar = AssetMeta::sidecar_path(&target);
+    fs::write(&sidecar, b"other asset metadata").unwrap();
+    state.refresh_assets();
+    state.selected_asset = Some(source.clone());
+    for bad_name in ["foreign.meta", "../outside", "Knight"] {
+        state.begin_rename_selected_asset();
+        state.asset_rename_draft = bad_name.into();
+        assert!(!state.commit_asset_rename());
+        assert_eq!(state.selected_asset.as_ref(), Some(&source));
+        assert_eq!(fs::read(&sidecar).unwrap(), b"other asset metadata");
+        assert_eq!(
+            fs::read(AssetMeta::sidecar_path(&source)).unwrap(),
+            b"original metadata"
+        );
+        assert!(!target.exists());
+    }
+    fs::remove_file(&sidecar).unwrap();
+    state.begin_rename_selected_asset();
+    state.asset_rename_draft = "Knight".into();
+    assert!(state.commit_asset_rename());
+    assert_eq!(state.selected_asset.as_ref(), Some(&target));
+    assert_eq!(fs::read(&sidecar).unwrap(), b"original metadata");
+    assert!(!source.exists());
+    assert!(!AssetMeta::sidecar_path(&source).exists());
+}
+
+#[test]
+fn folder_move_updates_project_paths_and_preserves_child_and_folder_sidecars() {
+    let (_stage, mut state) = project();
+    let source = state.assets_root.join("Old");
+    let child = source.join("Child");
+    let target_parent = state.assets_root.join("Destination");
+    fs::create_dir_all(&child).unwrap();
+    fs::create_dir(&target_parent).unwrap();
+    fs::write(AssetMeta::sidecar_path(&source), b"folder id").unwrap();
+    let file = child.join("readme.txt");
+    fixture(&file);
+    state.open_folder(child.clone());
+    state.selected_asset = Some(file.clone());
+    state.active_scene_path = Some(child.join("scene.mscene"));
+    assert!(move_asset(&mut state, &source, &child.join("Old"), true).is_err());
+    assert!(source.exists());
+    let target = target_parent.join("Old");
+    assert!(move_asset(&mut state, &source, &target, true).unwrap());
+    let child_target = target.join("Child");
+    let file_target = child_target.join("readme.txt");
+    assert_eq!(state.current_dir, child_target);
+    assert_eq!(state.selected_asset, Some(file_target.clone()));
+    assert!(state.expanded_dirs.contains(&child_target));
+    assert!(state.expanded_dirs.contains(&target_parent));
+    assert!(!state.expanded_dirs.contains(&child));
+    assert_eq!(
+        state.active_scene_path,
+        Some(child_target.join("scene.mscene"))
+    );
+    assert_eq!(
+        fs::read(AssetMeta::sidecar_path(&target)).unwrap(),
+        b"folder id"
+    );
+    assert_eq!(
+        fs::read(AssetMeta::sidecar_path(&file_target)).unwrap(),
+        b"original metadata"
+    );
+    assert!(!source.exists());
+}
+
+#[test]
+fn late_metadata_failure_rolls_back_or_keeps_recovery_receipt_and_bytes() {
+    let (_stage, state) = project();
+    let source = state.assets_root.join("from.txt");
+    let destination = state.assets_root.join("to.txt");
+    fixture(&source);
+    let receipt = Receipt {
+        source: source.clone(),
+        destination: destination.clone(),
+        source_meta: AssetMeta::sidecar_path(&source),
+        destination_meta: AssetMeta::sidecar_path(&destination),
+        paired: true,
+    };
+    for contested_rollback in [false, true] {
+        let recovery = Recovery::record(&state, &receipt).unwrap();
+        let record = recovery.path.clone();
+        let result = move_pair(&receipt, recovery, |from, to| {
+            if from == receipt.source_meta {
+                if contested_rollback {
+                    fs::write(&source, b"new unrelated file").unwrap();
+                }
+                return Err(Error::other("simulated late sidecar error"));
+            }
+            rename_exclusive(from, to)
+        });
+        assert!(result.is_err());
+        assert_eq!(
+            fs::read(&receipt.source_meta).unwrap(),
+            b"original metadata"
+        );
+        assert!(!receipt.destination_meta.exists());
+        assert_eq!(record.exists(), contested_rollback);
+        if contested_rollback {
+            assert_eq!(fs::read(&source).unwrap(), b"new unrelated file");
+            assert_eq!(fs::read(&destination).unwrap(), b"asset bytes");
+            let recovered: Receipt = ron::from_str(&fs::read_to_string(&record).unwrap()).unwrap();
+            assert_eq!(recovered.source_meta, receipt.source_meta);
+            assert_eq!(recovered.destination, receipt.destination);
+        } else {
+            assert_eq!(fs::read(&source).unwrap(), b"asset bytes");
+            assert!(!destination.exists());
+        }
+    }
+}
+
+#[test]
+fn unpaired_move_refuses_a_late_orphan_sidecar_without_claiming_it() {
+    let (_stage, state) = project();
+    let source = state.assets_root.join("from.txt");
+    let destination = state.assets_root.join("to.txt");
+    fs::write(&source, b"asset").unwrap();
+    let receipt = Receipt {
+        source: source.clone(),
+        destination: destination.clone(),
+        source_meta: AssetMeta::sidecar_path(&source),
+        destination_meta: AssetMeta::sidecar_path(&destination),
+        paired: false,
+    };
+    let recovery = Recovery::record(&state, &receipt).unwrap();
+    let record = recovery.path.clone();
+    let result = move_pair(&receipt, recovery, |from, to| {
+        rename_exclusive(from, to)?;
+        if from == source {
+            fs::write(&receipt.destination_meta, b"foreign").unwrap();
+        }
+        Ok(())
+    });
+    assert!(result.is_err());
+    assert_eq!(fs::read(&source).unwrap(), b"asset");
+    assert_eq!(fs::read(&receipt.destination_meta).unwrap(), b"foreign");
+    assert!(!destination.exists() && !receipt.source_meta.exists() && !record.exists());
+}
+
+#[test]
+fn native_project_drag_moves_a_paired_file_to_a_directory_row() {
+    let (_stage, mut state) = project();
+    let target = state.assets_root.join("Destination");
+    fs::create_dir(&target).unwrap();
+    let source = state.assets_root.join("readme.txt");
+    fixture(&source);
+    state.refresh_assets();
+    state.project_zoom = ZOOM_MIN;
+    let source_item = state
+        .project_items()
+        .iter()
+        .position(|entry| entry.path == source)
+        .unwrap();
+    let target_index = state
+        .asset_index
+        .iter()
+        .position(|entry| entry.path == target)
+        .unwrap();
+    let mut tree = UiTree::new();
+    let panel = build_project_body(&mut tree, &state, 800.0, 296.0);
+    tree.set_root(panel);
+    tree.compute_layout(800.0, 296.0);
+    let at = |id: String| {
+        let rect = find_rect(&tree, &id).unwrap();
+        [rect.x + 65.0, rect.y + rect.height * 0.5]
+    };
+    let mut controls = EditorInputController::default();
+    let mut app = crate::build_editor_app(true);
+    controls.cursor_px = at(format!("ProjItem_{source_item}"));
+    controls.handle_mouse_button(
+        MouseButton::Left,
+        ElementState::Pressed,
+        &tree,
+        &mut state,
+        &mut app,
+        None,
+    );
+    let to = at(format!("ProjDir_{target_index}"));
+    controls.handle_cursor_moved(to[0], to[1], Some(&tree), &mut state, &mut app);
+    controls.handle_mouse_button(
+        MouseButton::Left,
+        ElementState::Released,
+        &tree,
+        &mut state,
+        &mut app,
+        None,
+    );
+    let destination = target.join("readme.txt");
+    assert_eq!(state.selected_asset, Some(destination.clone()));
+    assert_eq!(fs::read(&destination).unwrap(), b"asset bytes");
+    assert_eq!(
+        fs::read(AssetMeta::sidecar_path(&destination)).unwrap(),
+        b"original metadata"
+    );
+    assert!(!source.exists());
+}
