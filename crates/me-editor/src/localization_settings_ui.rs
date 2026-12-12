@@ -308,8 +308,9 @@ pub(crate) fn command(id: &str, state: &mut EditorState, app: &mut App) -> bool 
         "ProjLocChainUp" | "ProjLocChainDown" | "ProjLocChainRemove" => commit(state, app, |value| if let Some(chain) = value.fallback_chains.get_mut(&tag) { reorder(chain, table, id); }, false),
         "ProjLocTableUp" | "ProjLocTableDown" | "ProjLocTableRemove" => commit(state, app, |value| reorder(&mut value.tables, table, id), false),
         "ProjLocTablePing" => if let Some(source) = config.tables.get(table).and_then(|reference| actions::catalog(&app.world)?.tables.resolve(reference)) {
-            actions::open_table(state, source, None);
-            state.active_modal = ActiveModal::None;
+            if actions::open_table(state, source, None) {
+                state.active_modal = ActiveModal::None;
+            }
         },
         "Btn_ProjLocTableAdd" => if let Some(reference) = actions::catalog(&app.world).and_then(|catalog| catalog.tables.sources().iter().find(|source| {
             !config.tables.iter().any(|reference| catalog.tables.resolve(reference).is_some_and(|table| table.guid == source.guid))

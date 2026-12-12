@@ -37,7 +37,7 @@ fn blocked(state: &EditorState, target: &Path) -> Option<&'static str> {
     None
 }
 
-pub(super) fn dirty_under(state: &EditorState, target: &Path) -> bool {
+pub(crate) fn dirty_under(state: &EditorState, target: &Path) -> bool {
     state
         .sprite_import
         .as_ref()

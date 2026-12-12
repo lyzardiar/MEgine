@@ -183,14 +183,72 @@ pub(crate) fn select_entry(state: &mut EditorState, app: &mut App, owner: Entity
     state.localization_authoring.field = None;
 }
 
-pub(crate) fn open_table(state: &mut EditorState, source: &StringTableSource, entry: Option<u64>) {
+pub(crate) fn open_table(state: &mut EditorState, source: &StringTableSource, entry: Option<u64>) -> bool {
     let path = state.project_root.join(&source.path);
-    if let Some(dir) = path.parent() { state.current_dir = dir.to_owned(); }
-    state.selected_asset = Some(path);
+    if state.selected_asset.as_ref().is_some_and(|current| {
+        current != &path && crate::asset_db::trash::dirty_under(state, current)
+    }) {
+        state.status_message = "Apply or revert the edited asset before locating a String Table.".into();
+        return false;
+    }
+    // The runtime catalog may predate an external replacement or a Project refresh.
+    if !path.starts_with(&state.assets_root)
+        || me_project::relative_path(Path::new(&source.path)).is_err()
+        || !path.is_file()
+        || !AssetMeta::read(&path, &source.path, ImporterKind::StringTable)
+            .is_ok_and(|meta| meta.guid == source.guid && meta.importer == ImporterKind::StringTable)
+    {
+        state.status_message = "String Table changed or is missing. Refresh the localization catalog.".into();
+        return false;
+    }
+    crate::tile_palette::ping_path(state, path.clone());
+    let cursor = crate::project_panel::rows::Cursor::Asset(path);
+    crate::project_panel::selection::single(state, cursor.clone());
+    state.project_keyboard_cursor = Some(cursor);
     state.localization_authoring.table.borrow_mut().reveal = entry;
     state.insp_scroll = 0.0;
-    state.focus_panel = FocusPanel::Project;
     if state.inspector_locked { state.log("INFO", "Unlock Inspector to show the String Table"); }
+    true
+}
+
+#[test]
+fn localization_ping_reveals_the_catalog_file_and_rejects_replacement() {
+    use crate::project_panel::{rows::Cursor, selection};
+    use std::fs;
+    let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tmp/docs-artifacts/editor-wave2/localization-ping");
+    fs::create_dir_all(&base).unwrap();
+    let stage = me_project::StagingDir::new(&base).unwrap();
+    let root = stage.path().join("assets");
+    let nested = root.join("Languages/UI");
+    fs::create_dir_all(&nested).unwrap();
+    let relative = format!("assets/Languages/UI/Menu{}", string_table::STRING_TABLE_SUFFIX);
+    let path = stage.path().join(&relative);
+    let table = StringTableAsset::new("Menu".into());
+    fs::write(&path, ron::ser::to_string(&table).unwrap()).unwrap();
+    let meta = AssetMeta::for_path(&relative, ImporterKind::StringTable);
+    meta.write(&path).unwrap();
+    let source = StringTableSource { guid: meta.guid, path: relative, table };
+    let mut state = EditorState::for_project(stage.path().to_owned(), root.clone());
+    state.project_search = "unrelated search".into();
+    state.project_favorite = Some(crate::state::AssetFavorite::AllModels);
+    state.project_sprite_slice = 5;
+    assert!(open_table(&mut state, &source, Some(42)));
+    assert_eq!(state.current_dir, nested);
+    assert!(state.project_search.is_empty() && state.project_favorite.is_none());
+    assert_eq!(state.disk_entries.len(), 1);
+    assert_eq!(state.disk_entries[0].path, path);
+    assert_eq!(state.project_sprite_slice, 0);
+    assert_eq!(state.project_keyboard_cursor, Some(Cursor::Asset(path.clone())));
+    assert_eq!(selection::count(&state), 1);
+    assert_eq!(state.tile_palette.project_reveal(), Some(path.clone()));
+    assert_eq!(state.localization_authoring.table.borrow().reveal, Some(42));
+    state.open_folder(root.clone());
+    state.project_search = "keep".into();
+    AssetMeta::for_path("different", ImporterKind::StringTable).write(&path).unwrap();
+    assert!(!open_table(&mut state, &source, Some(84)));
+    assert_eq!(state.current_dir, root);
+    assert_eq!(state.project_search, "keep");
+    assert_eq!(state.localization_authoring.table.borrow().reveal, Some(42));
 }
 
 fn create_table(state: &mut EditorState) -> Result<(), String> {
@@ -300,7 +358,7 @@ pub(crate) fn command(id: &str, state: &mut EditorState, app: &mut App) -> bool 
         "Btn_UiTextLocateLocEntry" | "Btn_UiTextPingLocTable" | "Btn_LocTraceOpenEntry" | "Btn_LocTraceFillLocale" | "Btn_LocOpenTargetTable" => {
             if let Some((source, entry)) = catalog(&app.world).and_then(|catalog| catalog.entry(binding.table.as_ref(), binding.entry_id, &binding.key)) {
                 let locate = matches!(id, "Btn_UiTextLocateLocEntry" | "Btn_LocTraceOpenEntry" | "Btn_LocTraceFillLocale");
-                open_table(state, source, locate.then_some(entry.entry_id));
+                if !open_table(state, source, locate.then_some(entry.entry_id)) { return true; }
                 if id == "Btn_LocTraceFillLocale" {
                     let locale = locale(&app.world);
                     state.localization_authoring.table.borrow_mut().edit_locale(source, locale);
