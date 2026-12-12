@@ -1,5 +1,62 @@
 # task_a1575f9c｜2D 相机多边形约束 Release 双端验收
 
+## CPC-U07 修复后复验｜候选 47a5e69
+
+**本轮标准 Release 门禁及生产 Cook 往返通过。** CPC-U07 保存状态断言已关闭。
+
+Windows x64 Release 候选 `47a5e696f059f7d2efeddb3e4e511536b0864a3f` 包含 `e557fe7`、`c59e6dc` 和 `ef0b6bf`。冻结时 `origin/rewrite/v2` 指向该提交，构建工作树 `e0fb06ed4359c07961c891f54391117e8548245c` 相对候选仅有测试记录及台账差异。共享目录无对应冻结产物，`d7b2d47` 缺少 CPC-U07 的 Editor 修复。本轮使用共享 `target/` 受管增量构建一次，目标 `x86_64-pc-windows-msvc`，Release 默认特性。业务源码和标准驱动沿用候选版本。
+
+证据路径以 `G:/work/github/MEgine` 为基准。本节 `$candidate` 指 `tmp/shared-release-candidates/47a5e69`，`$proof` 指 `tmp/docs-artifacts/task_a1575f9c/47a5e69`，`$replay` 指 `$proof/replay/task_a1575f9c_47a5e69`。
+
+| 冻结清单及输入 | SHA-256 |
+| --- | --- |
+| `$candidate/candidate.json` | `38c421bcbac0bc8dfca67ca327bac355e488f66b5d3ad8ead9e5b00dbe83f061` |
+| `Cargo.lock` | `99377ccc077b0836254c04f5b22a7d02ba42d7a3974284d2d022f40fc7a33cc3` |
+| `Cargo.toml` | `54d7dc41756d17918dc07570a7c1157108480fce954f026191087ca34b9fa6e3` |
+| `$candidate/me-editor.exe` | `2ace7bf08094554e9697087472cc27b171358a55ac1cf4bc53fa8042773ab5ac` |
+| `$candidate/me-player.exe` | `0381b7e47ac41efce396e9fc6af3f38dc6f05283349bd6681bda26de7383607b` |
+| `$candidate/me-cli.exe` | `95a2f4d8cbaefe292975d180a5c6cc1d77098740147a269906ca97981a3ff2e1` |
+
+### 命令与退出码
+
+| 实际命令 | 退出码与证据 |
+| --- | --- |
+| `python -B "$proof/freeze_release.py"` → `cargo build --locked --release -p me-editor -p me-player -p me-cli --bins --message-format=short` | 两者均为 0，含排队 1278 秒。三份 PE 为 x64，冻结后重算指纹一致。见 `$proof/build.log` |
+| `python -B "$proof/run_qa.py" replay` → `python -B scripts/verify-camera-polygon-2d.py --editor "$candidate/me-editor.exe" --player "$candidate/me-player.exe" --run-id task_a1575f9c_47a5e69` | 包装器、标准脚本、Editor 及 13 个 Player 场景均为 0。见 `$proof/replay/receipt.json`、`$replay/summary.json`、`$replay/editor/summary.json` 和 `$replay/player/` |
+| `python -B "$proof/run_qa.py" visual` | 包装器和四次 `--nographics --capture-editor` 均为 0。展开参数、尺寸及指纹见 `$proof/visual-final/receipt.json` |
+| `python -B "$proof/run_qa.py" impact` → `"$candidate/me-editor.exe" --nographics --verify-sprite-shape-2d "$proof/spriteshape-impact/sandbox"` | Editor 0，19/19 通过。包装器在读取报告前清理沙箱时遇到 WinError 145，退出 1。复核保留的原始报告，19 项状态均为 `passed`，失败数 0。见 `$proof/spriteshape-impact/final-receipt.json` |
+| `python -B "$proof/verify_cook.py"` | 0。复核 CPC-U07 的保存状态、旧档与 19 对标准精灵帧，执行下列生产命令。见 `$proof/cook/receipt.json` |
+| `crew-build -- "$candidate/me-cli.exe" cook "$proof/cook/project"` | 0，生成 1 项纹理 Cook 数据。见 `$proof/cook/cook.log` |
+| `crew-build -- "$candidate/me-cli.exe" build "$proof/cook/project" --target windows --out "$proof/cook/package"` | 0，Windows 包含 3 份场景 BIN 和 1 项 `.mcook`。见 `$proof/cook/build.log` |
+| 冻结 Player 读取源档，实际包内 Player 读取对应 BIN。两端均传入 `--nographics --out <目录> --project <工程或包> --scene <相对档路径> --width <宽> --height <高> --camera-polygon-replay <计划> --camera-follow-report <JSON>` | 6 条命令各退出 0。完整参数、逐条退出码及源档、Cook 档和 PNG 指纹见 `$proof/cook/receipt.json` |
+
+### 标准矩阵和 CPC-U07
+
+- CPC-01～09 标准探针通过。13 个场景、48 个双端样本逐项对账，19 对帧含夹具精灵，最大 RGBA8 差为 0。标准汇总 SHA-256 为 `4eb460335cad2fd68001da4ed420b4060ff56af9015cf3b746024a008d114763`，Editor 汇总为 `9a7a6c4b20a0d73ce0cc2dd4553369edadf6ed83009dda96c4cfab63da61d7f5`。
+- CPC-U01～08 的 6 组 Editor 检查全部通过。CPC-U03 Preview 中心为 `(7,0)`，应用前 Game 为 `(5,0)`，Game 像素不变、作者叠层为 0。Scene 导引首帧断言 43/43 通过。CPC-U08 的 200／260／300 px 横向溢出均为 0，64 点上限、尾行删除、Tab／Shift+Tab、Locate 和 Cancel 通过。
+- CPC-U07 使用实际拖动中的草稿，通过 Ctrl+S 分别写启用 RON 和停用 BIN。保存前后草稿、选点、捕获和 Scene 编辑状态一致，两次均显示 `Saved applied bounds only`。重开保留开关、形状、逆绕向四点和休眠矩形端点，同时清除草稿、选点及捕获；两次迟到释放均未改动重开的场景。旧矩形中心为 `(10,1)`，旧正交 F0～F60 共 61 帧取景一致，F0／F60 像素差为 0。
+- 影响回归覆盖共用取消入口的 SpriteShape Ctrl+S、Esc 和失焦。报告 SHA-256 为 `379ca108c18d74b4c1dac72fb44e862112f831d0709538f4c3a52b3bbc62139d`。
+- 关键帧为 `$proof/visual-final/scene-first-output.png`、`narrow-200-static.png`、`narrow-260-static.png`、`narrow-300-static.png`。窄栏 PNG 是静态布局，实际输入、长错误、焦点与溢出读数见 Editor 汇总。已向 `task_73f36e33` 交接，清单位于 `tmp/docs-artifacts/task_73f36e33/from-task_a1575f9c-47a5e69.json`。
+
+### 同候选生产 Cook
+
+暂存源档逐字节匹配本轮 Editor 保存的启用 RON、停用 BIN 及标准 CPC06 旧布局 RON。包内 Player SHA-256 与冻结 Player 相同，已在回读后移除重复 EXE。Cook 回执 SHA-256 为 `3d1dd404637e39287ac58b1ac2a5a89984e667e96f013f63bdb418eac5ae7fb0`。
+
+| 回读见证 | 双端一致样本 | 中心 | 精灵帧最大 RGBA8 差 |
+| --- | ---: | --- | ---: |
+| 启用多边形 RON → BIN | 2 | `(2.5,0.5)` | 0 |
+| 停用多边形 BIN → 包内 BIN | 2 | `(4,2)` | 0 |
+| 旧布局矩形 RON → BIN | 2 | `(10,1)` | 0 |
+
+多边形的四点顺序及矩形端点在回读报告中均一致。三对精灵帧保存在 `$proof/cook/*-loose.1.png` 和 `$proof/cook/*-packaged.1.png`。
+
+### 批次汇总条目
+
+- `task_a1575f9c`，候选 `47a5e69`，纳入 `e557fe7`、`c59e6dc`、`ef0b6bf`。通过 CPC-01～09、CPC-U01～08 的标准探针、实际保存的 RON／BIN、旧矩形与旧正交、生产 Cook 和 SpriteShape 影响回归。功能失败 0，SpriteShape 包装清理退出 1 的原始记录保留。双端、Scene、窄栏与 Cook 的证据位于 `$proof`。
+- 未执行本轮标准探针之外的 CPC-05／U02 其余非法轮廓、CPC-06 旧脚本入口及全仓回归。历史 v24 RON／BIN 和 CF-02／05 的独立实测保留在 `56c58ca` 回执中。本条供制作人汇总至 `docs/testing-batches.md`，历史 `7b62130` 与候选 `c543583` 的两份子单记录沿用原归属。
+
+## 历史复验｜56c58ca（回执 7b62130）
+
 **整单门禁失败。** CPC-U07 在 RON 保存后的 Editor 断言失败。运行时双端矩阵、Scene 首帧、窄栏、旧相机回归及生产 Cook 往返通过。以下结果均使用 Windows x64 Release 候选 `56c58ca36e59efd39f946310330a3d573cc88fe5`，包含 `e557fe7` 和 `c59e6dc`。
 
 ## 候选与历史证据
