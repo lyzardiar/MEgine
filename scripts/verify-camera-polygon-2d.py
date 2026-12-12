@@ -203,6 +203,8 @@ def prepare_fixtures(output):
     manifest = manifest.replace("scenes/Case01_DeadZoneDamping.mscene.ron", f"scenes/{catalog[0][0]}.mscene.ron")
     (project / "meproject.ron").write_text(manifest, encoding="utf-8")
     shutil.copytree(PACK / "Textures", project / "Textures")
+    shutil.copytree(PACK / "Scripts", project / "Scripts")
+    shutil.copy2(PACK / "scenes/Case05_LegacyOrtho.mscene.ron", project / "scenes")
     for name, fixture, stages, _ in catalog:
         size = write_scene(project, generator, name, **fixture)
         write_plan(scenarios / f"{name}.ron", size, stages)
@@ -221,7 +223,7 @@ def verify(args, output, report):
     report["authoring_checks"] = editor_summary["checks"]
     for check in report["authoring_checks"]:
         if not check["passed"]:
-            report["failures"].append(f"{check['name']}: {check['error']}")
+            report["failures"].append(f"{check['name']}: {check.get('error', 'no diagnostic reported')}")
     if editor_exit != 0 and editor_summary["failed"] == 0:
         report["failures"].append(f"{args.editor.name} returned {editor_exit}. See {editor_log_path}")
     player_dir = output / "player"
@@ -234,17 +236,20 @@ def verify(args, output, report):
             width, height = fixture.get("size", SIZE)
             player_report = player_dir / f"{name}.json"
             player_log_path = player_dir / f"{name}.log"
-            player_exit, player_log = run([args.player, "--nographics", "--project", player_project, "--scene", f"scenes/{name}.mscene.ron", "--width", str(width), "--height", str(height),
+            player_exit, player_log = run([args.player, "--nographics", "--out", player_dir, "--project", player_project, "--scene", f"scenes/{name}.mscene.ron", "--width", str(width), "--height", str(height),
                                            "--camera-follow-report", player_report, "--camera-polygon-replay", scenarios / f"{name}.ron"], player_log_path)
             require(player_exit == 0, f"{args.player.name} returned {player_exit}. See {player_log_path}")
             player_samples = json.loads(player_report.read_text(encoding="utf-8"))["samples"]
             editor_run = editor_runs[name]
-            require(editor_run["passed"], f"Editor: {editor_run['error']}")
+            require(editor_run["passed"], f"Editor: {editor_run.get('error', 'no diagnostic reported')}")
             rows = []
             for editor, player, (params, truth) in zip(editor_run["samples"], player_samples, [({"label": "initial"}, initial), *stages], strict=True):
                 context = f"{name}/{params['label']}"
                 same(editor["stage"], params["label"], context)
                 same(player["stage"], params["label"], context)
+                if name not in ("CPC05-illegal", "CPC06-rectangle"):
+                    guides = editor["scene_guides"]
+                    require(guides["passed"], f"{context}/Scene: {guides.get('error')}")
                 for field, value in truth.items():
                     same(editor[field], value, f"{context}/Editor/{field}")
                     same(player[field], value, f"{context}/Player/{field}")

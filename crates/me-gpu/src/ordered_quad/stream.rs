@@ -40,6 +40,20 @@ impl OrderedQuadBuffer {
     }
 }
 
+impl<'a> OrderedQuadDraw<'a> {
+    pub fn triangles(triangles: &'a [crate::WorldProjectedTriangle], blend: QuadBlend) -> Self {
+        match blend { QuadBlend::Alpha => Self::Projected(triangles), QuadBlend::Additive => Self::ProjectedAdditive(triangles) }
+    }
+
+    fn streamed_triangles(self) -> Option<(&'a [crate::WorldProjectedTriangle], QuadBlend)> {
+        match self {
+            Self::Projected(triangles) => Some((triangles, QuadBlend::Alpha)),
+            Self::ProjectedAdditive(triangles) => Some((triangles, QuadBlend::Additive)),
+            _ => None,
+        }
+    }
+}
+
 impl OrderedQuadRenderer {
     /// Draw streamed geometry and persistent buffers in slice order. Consecutive transient
     /// slices with the same blend state share uploads and page runs. A persistent buffer keeps its own page runs.
@@ -83,13 +97,15 @@ impl OrderedQuadRenderer {
                 let rest = std::iter::from_fn(|| draws.next_if(|draw| draw.streamed().is_some_and(|(_, next_blend)| next_blend == blend)));
                 let quads = first.iter().chain(rest.flat_map(|draw| draw.streamed().expect("compatible stream").0));
                 if draw_instances(gpu, textures, &mut pass, &mut stats, normals, 4, quads.map(|quad| (quad.instance, true, quad.source)), |quad| &mut quad.material, &mut observer) { break; }
-            } else if let OrderedQuadDraw::Projected(first) = draw {
-                pass.set_pipeline(&self.projected_pipeline);
-                let rest = std::iter::from_fn(|| match draws.next_if(|draw| matches!(draw, OrderedQuadDraw::Projected(_))) {
-                    Some(OrderedQuadDraw::Projected(triangles)) => Some(triangles),
-                    _ => None,
-                });
-                let triangles = first.iter().chain(rest.flatten()).map(|triangle| (triangle.0.instance, true, triangle.0.source));
+            } else if let Some((first, blend)) = draw.streamed_triangles() {
+                let pipeline = match blend {
+                    QuadBlend::Alpha => &self.projected_pipeline,
+                    QuadBlend::Additive => self.additive_projected_pipeline.get_or_init(|| create_ordered_pipeline(gpu, &self.shader, &self.layout, self.format, true, blend)),
+                };
+                pass.set_pipeline(pipeline);
+                let rest = std::iter::from_fn(|| draws.next_if(|draw| draw.streamed_triangles().is_some_and(|(_, next_blend)| next_blend == blend)));
+                let triangles = first.iter().chain(rest.flat_map(|draw| draw.streamed_triangles().expect("compatible stream").0))
+                    .map(|triangle| (triangle.0.instance, true, triangle.0.source));
                 if draw_instances(gpu, textures, &mut pass, &mut stats, normals, 3, triangles, |triangle| &mut triangle.material, &mut observer) { break; }
             } else if let OrderedQuadDraw::Cached(buffer) = draw {
                 pass.set_pipeline(&self.pipeline);

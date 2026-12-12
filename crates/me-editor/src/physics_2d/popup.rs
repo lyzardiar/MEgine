@@ -1,6 +1,6 @@
 //! Scrollable 32-layer picker and atomic collision-mask draft.
 
-use super::{area_force, composite, composite_picker, constant_force as constant, has_physics, joints_picker, layer_label, surface_effector as surface};
+use super::{area_force, buoyancy_effector as buoyancy, composite, composite_picker, constant_force as constant, has_physics, joints_picker, layer_label, surface_effector as surface};
 use crate::canvas_ops::edit_components;
 use crate::kit;
 use crate::state::{ActiveModal, EditorState, OpenMenu, SettingsCategory};
@@ -32,8 +32,9 @@ pub(super) struct LayerPopup {
 const AREA_MENU_PANEL: &str = "P2AreaForceActions";
 const SURFACE_MENU_PANEL: &str = "P2SurfaceEffectorActions";
 const CONSTANT_MENU_PANEL: &str = "P2ConstantForceActions";
+const BUOYANCY_MENU_PANEL: &str = "P2BuoyancyActions";
 
-fn is_effect_mask(anchor: &str) -> bool { matches!(anchor, area_force::MASK | surface::MASK) }
+fn is_effect_mask(anchor: &str) -> bool { matches!(anchor, area_force::MASK | surface::MASK | buoyancy::MASK) }
 
 pub(super) fn layer_popup_anchored(state: &EditorState, id: &str) -> bool {
     state.open_menu == OpenMenu::PhysicsLayers && state.physics_ui.popup.as_ref().is_some_and(|popup| popup.anchor == id)
@@ -43,6 +44,7 @@ fn component_menu_controls(anchor: &str) -> (&'static str, &'static str) {
     match anchor {
         surface::MENU => (SURFACE_MENU_PANEL, surface::REMOVE),
         constant::MENU => (CONSTANT_MENU_PANEL, constant::REMOVE),
+        buoyancy::MENU => (BUOYANCY_MENU_PANEL, buoyancy::REMOVE),
         _ => (AREA_MENU_PANEL, area_force::REMOVE),
     }
 }
@@ -64,17 +66,18 @@ pub(super) fn mask_label(mask: u32) -> String {
     }
 }
 
-fn effect_present(app: &App, entity: Entity, anchor: &str) -> bool {
+fn effect_editable(state: &EditorState, app: &App, entity: Entity, anchor: &str) -> bool {
     match anchor {
         surface::MENU => surface::get(&app.world, entity).is_some(),
         constant::MENU => constant::get(&app.world, entity).is_some(),
+        buoyancy::MENU => buoyancy::editable(state, entity) && buoyancy::get(&app.world, entity).is_some(),
         _ => app.world.get::<AreaDirectionalForce2D>(entity).is_some(),
     }
 }
 
 pub(crate) fn popup_press(name: &str, state: &mut EditorState, app: &mut App) -> bool {
-    if let Some(anchor) = [area_force::MENU, surface::MENU, constant::MENU].into_iter().find(|anchor| *anchor == name) {
-        if !state.is_playing && let Some(entity) = state.inspected_entity().filter(|&entity| effect_present(app, entity, anchor)) {
+    if let Some(anchor) = [area_force::MENU, surface::MENU, constant::MENU, buoyancy::MENU].into_iter().find(|anchor| *anchor == name) {
+        if !state.is_playing && let Some(entity) = state.inspected_entity().filter(|&entity| effect_editable(state, app, entity, anchor)) {
             state.close_menus();
             area_force::focus(state, anchor);
             state.physics_ui.area_menu = Some((entity, anchor, false));
@@ -87,10 +90,11 @@ pub(crate) fn popup_press(name: &str, state: &mut EditorState, app: &mut App) ->
         if name == panel { return true; }
         if name == remove {
             state.close_menus();
-            if !state.is_playing && state.inspected_entity() == Some(owner) && effect_present(app, owner, anchor) {
+            if !state.is_playing && state.inspected_entity() == Some(owner) && effect_editable(state, app, owner, anchor) {
                 let (label, edit) = match anchor {
                     surface::MENU => ("Remove Surface Effector 2D", Edit::SurfaceEffector2D(None)),
                     constant::MENU => ("Remove Constant Force 2D", Edit::ConstantForce2D(None)),
+                    buoyancy::MENU => (buoyancy::REMOVE_LABEL, Edit::BuoyancyEffector2D(None)),
                     _ => ("Remove Area Directional Force 2D", Edit::AreaDirectionalForce2D(None)),
                 };
                 edit_components(state, app, owner, label, [edit]);
@@ -135,6 +139,11 @@ pub(crate) fn popup_press(name: &str, state: &mut EditorState, app: &mut App) ->
                             value.affect_layers = mask;
                             edit_components(state, app, entity, "Edit Surface Effector Affect Layers", [Edit::SurfaceEffector2D(Some(value))]);
                         }
+                    } else if anchor == buoyancy::MASK {
+                        if buoyancy::editable(state, entity) && let (Some(mask), Some(mut value)) = (mask, buoyancy::get(&app.world, entity)) && value.affected_layers != mask {
+                            value.affected_layers = mask;
+                            edit_components(state, app, entity, "Edit Buoyancy Affected Layers", [Edit::BuoyancyEffector2D(Some(value))]);
+                        }
                     } else if anchor == composite::MASK {
                         if let (Some(mask), Some(mut group)) = (mask, app.world.get::<CompositeCollider2D>(entity).copied()) && group.collision_mask != mask {
                             group.collision_mask = mask;
@@ -156,6 +165,7 @@ pub(crate) fn popup_press(name: &str, state: &mut EditorState, app: &mut App) ->
         composite::MASK => composite::MASK,
         area_force::MASK => area_force::MASK,
         surface::MASK => surface::MASK,
+        buoyancy::MASK => buoyancy::MASK,
         _ => return false,
     };
     let Some(entity) = state.inspected_entity().filter(|&e| has_physics(&app.world, e)) else { return name != "InspLayerPick"; };
@@ -171,6 +181,9 @@ pub(crate) fn popup_press(name: &str, state: &mut EditorState, app: &mut App) ->
     } else if name == surface::MASK {
         let Some(value) = surface::get(&app.world, entity) else { return true; };
         Some(value.affect_layers)
+    } else if name == buoyancy::MASK {
+        let Some(value) = buoyancy::get(&app.world, entity).filter(|_| buoyancy::editable(state, entity)) else { return true; };
+        Some(value.affected_layers)
     } else { None };
     if state.is_playing && anchor != surface::MASK || state.open_menu == OpenMenu::PhysicsLayers { state.close_menus(); return true; }
     let (focus, scroll) = if is_effect_mask(anchor) {
@@ -256,7 +269,7 @@ pub(crate) fn scroll(state: &mut EditorState, app: &mut App, tree: &UiTree, at: 
 pub(crate) fn attach_popup(tree: &mut UiTree, root: UiNodeId, state: &EditorState, app: &mut App, window: [f32; 2]) {
     if state.open_menu == OpenMenu::PhysicsAreaMenu {
         let Some((entity, anchor, focused)) = state.physics_ui.area_menu else { return; };
-        if state.is_playing || state.inspected_entity() != Some(entity) || !effect_present(app, entity, anchor) { return; }
+        if state.is_playing || state.inspected_entity() != Some(entity) || !effect_editable(state, app, entity, anchor) { return; }
         let (panel, remove) = component_menu_controls(anchor);
         let Some(anchor) = find_rect(tree, anchor) else { return; };
         let panel = popup_panel(tree, panel, anchor, window, 166.0_f32.min(window[0]), 34.0);

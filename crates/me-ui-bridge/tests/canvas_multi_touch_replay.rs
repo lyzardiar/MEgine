@@ -17,6 +17,69 @@ fn cmt_contract_matches_the_approved_fixture() {
 }
 
 #[test]
+fn cmt_ue_replay_links_controls_to_offscreen_frames() {
+    const INPUT: &str = include_str!("fixtures/canvas-multi-touch-ue.json");
+    cmt_contract_matches_the_approved_fixture();
+    let report = if let Some(output) = std::env::var_os("ME_CANVAS_MULTI_TOUCH_REPORT") {
+        let output = std::path::PathBuf::from(output);
+        let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/canvas-multi-touch-ue.json");
+        let result = me_ui_bridge::canvas_multi_touch_replay::write_canvas_multi_touch_report(&fixture, &output);
+        let report: serde_json::Value = serde_json::from_slice(&std::fs::read(output.join("canvas-multi-touch.json")).unwrap_or_else(|error| {
+            panic!("could not read replay report: {error}; replay result: {result:?}")
+        })).unwrap();
+        assert_ue_passed(&report);
+        result.unwrap();
+        let fixture: serde_json::Value = serde_json::from_str(INPUT).unwrap();
+        let mut count = 0;
+        for (expected, actual) in fixture["cases"].as_array().unwrap().iter().zip(report["cases"].as_array().unwrap()) {
+            assert_eq!(expected["id"], actual["id"]);
+            let boundaries = actual["boundaries"].as_array().unwrap();
+            let frames: Vec<_> = boundaries.iter().filter_map(|boundary| Some((&boundary["step"], boundary.get("capture")?))).collect();
+            assert_eq!(frames.len(), expected["captures"].as_array().unwrap().len());
+            for (selected, (step, frame)) in expected["captures"].as_array().unwrap().iter().zip(frames) {
+                assert_eq!(selected, step);
+                assert_eq!(*selected, frame["frame"]);
+                let png = std::fs::read(output.join(frame["path"].as_str().unwrap())).unwrap();
+                assert_eq!(frame["pngBlake3"], blake3::hash(&png).to_hex().as_str());
+                assert_eq!(frame["size"], serde_json::json!([800, 480]));
+                assert_eq!(&png[..8], b"\x89PNG\r\n\x1a\n");
+                assert_eq!(u32::from_be_bytes(png[16..20].try_into().unwrap()), 800);
+                assert_eq!(u32::from_be_bytes(png[20..24].try_into().unwrap()), 480);
+                assert!(frame["drawQuads"].as_u64().unwrap() > 0);
+                count += 1;
+            }
+        }
+        for (id, before, stable, changed) in [("CMT-U09-cancel", 2, 3, 4), ("CMT-U13", 5, 7, 8)] {
+            let case = report["cases"].as_array().unwrap().iter().find(|case| case["id"] == id).unwrap();
+            let hash = |step| &case["boundaries"].as_array().unwrap().iter().find(|b| b["step"] == step).unwrap()["capture"]["pngBlake3"];
+            assert_eq!(hash(before), hash(stable), "{id} should retain its displayed state");
+            assert_ne!(hash(stable), hash(changed), "{id} should display the next committed state");
+        }
+        println!("CMT-U capture: {count} PNGs linked to verified boundaries");
+        report
+    } else {
+        serde_json::to_value(verify_canvas_multi_touch_replay(INPUT).unwrap()).unwrap()
+    };
+    assert_ue_passed(&report);
+    for (id, cancel_step) in [("CMT-U10", 4), ("CMT-U11", 5)] {
+        let case = report["cases"].as_array().unwrap().iter().find(|case| case["id"] == id).unwrap();
+        let observed = |step| &case["boundaries"].as_array().unwrap().iter().find(|boundary| boundary["step"] == step).unwrap()["controls"]["sliders"]["L"];
+        for part in ["handleRect", "fillRect"] {
+            assert!(observed(0)[part].is_array());
+            assert_ne!(observed(0)[part], observed(cancel_step - 1)[part], "{id} drag should move the {part}");
+            assert_eq!(observed(0)[part], observed(cancel_step)[part], "{id} cancel should restore the {part}");
+        }
+    }
+}
+
+fn assert_ue_passed(report: &serde_json::Value) {
+    let failures: Vec<_> = report["cases"].as_array().unwrap().iter().filter(|case| !case["errors"].as_array().unwrap().is_empty())
+        .map(|case| (&case["id"], &case["errors"])).collect();
+    assert_eq!(report["passed"], 15, "{failures:#?}");
+    assert_eq!(report["failed"], 0);
+}
+
+#[test]
 fn cmt_u08_and_u09_preserve_focus_and_commit_each_eligible_button_release() {
     let extra = r#"{
         "version": 1, "viewport": [2, 100, 50, 400, 200, 800, 400], "cases": [

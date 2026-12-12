@@ -43,6 +43,8 @@ pub(in super::super) fn key(code: KeyCode, state: &mut EditorState, ctrl: bool, 
         if code == KeyCode::KeyG && !shift {
             fd.graph.view = if graph { RgView::Preview } else { RgView::Graph };
             fd.details = false;
+            fd.pixel_history.cancel_pick();
+            fd.pixel_history.focus = super::super::frame_debugger_pixel_history::PixelFocus::None;
             fd.graph.menu = None;
             fd.menu = None;
             focus(fd, if graph { RgFocus::Tree } else { RgFocus::Graph });

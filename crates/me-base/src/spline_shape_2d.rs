@@ -129,7 +129,7 @@ pub fn prepare_spline_shape_2d(points: &[SplineControlPoint2D], params: SplineSh
     if ring.len() < 3 {
         return Err(SplineShapeError::DegenerateContour);
     }
-    reject_intersections(&ring)?;
+    if let Some((error, _)) = first_intersection(&ring) { return Err(error); }
     let pivot = ring[0].position;
     let area2: f64 = ring[1..].windows(2).map(|edge| orient(pivot, edge[0].position, edge[1].position)).sum();
     if area2.abs() <= 2.0 * MIN_SPLINE_AREA {
@@ -172,7 +172,12 @@ fn dedup_ring(samples: &[SampledSplineSpan2D]) -> Vec<SplineRingVertex2D> {
     ring
 }
 
-fn reject_intersections(ring: &[SplineRingVertex2D]) -> Result<(), SplineShapeError> {
+/// Locates the first rejected crossing using the same deduplicated edges as contour validation.
+pub fn spline_crossing_point_2d(samples: &[SampledSplineSpan2D]) -> Option<DVec2> {
+    first_intersection(&dedup_ring(samples)).map(|(_, point)| point)
+}
+
+fn first_intersection(ring: &[SplineRingVertex2D]) -> Option<(SplineShapeError, DVec2)> {
     let count = ring.len();
     let point = |i: usize| ring[i % count].position;
     let error = |a: usize, b: usize| {
@@ -182,18 +187,29 @@ fn reject_intersections(ring: &[SplineRingVertex2D]) -> Result<(), SplineShapeEr
     for a in 0..count {
         let (p, q, r) = (point(a), point(a + 1), point(a + 2));
         if orient(p, q, r) == 0.0 && (p - q).dot(r - q) > 0.0 {
-            return Err(error(a, (a + 1) % count));
+            return Some((error(a, (a + 1) % count), q));
         }
     }
     for a in 0..count {
         let (p, q) = (point(a), point(a + 1));
         for b in a + 2..if a == 0 { count - 1 } else { count } {
-            if edges_intersect(p, q, point(b), point(b + 1)) {
-                return Err(error(a, b));
+            let (r, s) = (point(b), point(b + 1));
+            if edges_intersect(p, q, r, s) {
+                let delta = q - p;
+                let other = s - r;
+                let denominator = delta.perp_dot(other);
+                let crossing = if denominator == 0.0 {
+                    // For overlapping collinear edges, mark the first shared point along p → q.
+                    let length2 = delta.length_squared();
+                    p + delta * ((r - p).dot(delta).min((s - p).dot(delta)) / length2).clamp(0.0, 1.0)
+                } else {
+                    p + delta * ((r - p).perp_dot(other) / denominator).clamp(0.0, 1.0)
+                };
+                return Some((error(a, b), crossing));
             }
         }
     }
-    Ok(())
+    None
 }
 
 fn orient(a: DVec2, b: DVec2, c: DVec2) -> f64 { (b - a).perp_dot(c - a) }

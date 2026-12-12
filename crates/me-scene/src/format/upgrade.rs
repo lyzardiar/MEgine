@@ -20,6 +20,7 @@ pub(super) fn matches_existing_scene_ron(path: &Path, canonical: &str, without_s
     let Ok(header) = ron::from_str::<Header>(&existing) else { return false };
     if header.schema_version == 72 && without_sprite_shape {
         let Ok(scene) = super::decode_scene_ron(&existing) else { return false; };
+        if scene.entities.iter().any(|record| record.particle_system_2d.is_some()) { return false; }
         let Ok(scene) = scene_for_save(&scene) else { return false; };
         return ron::ser::to_string_pretty(scene.as_ref(), ron::ser::PrettyConfig::default()).is_ok_and(|text| text == canonical);
     }
@@ -124,6 +125,7 @@ pub(super) fn upgrade_scene_with_diagnostics(mut scene: SceneAsset, diagnostics:
         super::drag_drop::normalize(record);
         record.area_directional_force_2d = record.area_directional_force_2d.map(me_physics::AreaDirectionalForce2D::normalized);
         record.surface_effector_2d = record.surface_effector_2d.map(me_physics::SurfaceEffector2D::normalized);
+        record.buoyancy_effector_2d = record.buoyancy_effector_2d.map(me_physics::BuoyancyEffector2D::normalized);
         record.constant_force_2d = if legacy_constant_force { None } else { record.constant_force_2d.map(me_physics::ConstantForce2D::normalized) };
     }
     tilemap::validate_records(&scene.entities)?;
@@ -146,6 +148,7 @@ pub(crate) fn scene_for_save(scene: &SceneAsset) -> Result<Cow<'_, SceneAsset>, 
         || record.area_directional_force_2d.is_some_and(|value| !value.is_normalized())
         || record.surface_effector_2d.is_some_and(|value| value != value.normalized())
         || record.constant_force_2d.is_some_and(|value| !value.is_normalized())
+        || record.buoyancy_effector_2d.is_some_and(|value| !value.is_normalized())
         || record.ui_shadow.is_some_and(|value| value != value.normalized())
         || record.ui_outline.is_some_and(|value| value != value.normalized())
         || record.ui_text.as_ref().is_some_and(font::needs_normalization)

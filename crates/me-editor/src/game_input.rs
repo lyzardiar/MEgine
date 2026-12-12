@@ -45,7 +45,10 @@ pub(crate) struct GameWheelTrace(pub Vec<serde_json::Value>);
 pub(crate) struct GameScreenPlan(pub Option<Arc<CanvasScreenPresentation>>);
 
 #[derive(me_ecs::Resource, Default)]
-pub(crate) struct GameCameraFrame(pub Option<me_render::FrameCamera>);
+pub(crate) struct GameCameraFrame {
+    pub frame: Option<me_render::FrameCamera>,
+    pub candidate_center: Option<[f64; 2]>,
+}
 
 /// The last prepared Play frame also informs Game Canvas input between viewport renders.
 #[derive(me_ecs::Resource)]
@@ -562,6 +565,9 @@ impl crate::NativeEditorRunner {
             let request = self.app.world.resource::<CanvasRuntime>().nav_ime_request(&self.app.world);
             let cursor = [self.cursor_phys.0 as f32, self.cursor_phys.1 as f32];
             let editor_anchor = self.last_tree.as_ref().and_then(|tree| {
+                if self.editor_state.external_projects.routed() {
+                    return crate::workspace::find_rect(tree, "ExternalPath").map(|r| [r.x, r.y, r.width, r.height]);
+                }
                 if let Some(field) = crate::inspector_font_ui::ime_field(&self.editor_state) {
                     return crate::workspace::find_rect(tree, field).map(|r| [r.x, r.y, r.width, r.height]);
                 }
@@ -693,7 +699,13 @@ pub(crate) fn sync_game_view(app: &mut App, state: &EditorState, slot: UiRect) -
         Some(screen) => screen.plan.members().first().and_then(|member| member.frame),
         None => scene.frame_camera(viewport.target_size, metrics.texture_limit),
     };
-    app.world.insert_resource(GameCameraFrame(frame));
+    let display = scene.uses_runtime_display.then(|| app.world.get_resource::<me_ecs::transform::RuntimeDisplayTransforms>()).flatten();
+    let candidate_center = frame.and_then(|frame| frame.entity).and_then(|entity| {
+        let authority = app.world.get::<me_ecs::WorldTransform>(entity)?;
+        let center = me_render::display_transform(display, entity, authority).translation().truncate();
+        center.is_finite().then(|| center.to_array().map(f64::from))
+    });
+    app.world.insert_resource(GameCameraFrame { frame, candidate_center });
     app.world.insert_resource(GameScreenPlan(plan));
     (valid_game_slot(viewport).map(|_| (scene, w, h)), view)
 }

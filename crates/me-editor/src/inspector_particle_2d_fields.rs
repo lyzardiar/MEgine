@@ -7,6 +7,9 @@ use me_vfx::{FlipbookStartPhase2D as Phase, ParticleFlipbookMode2D as Mode, Part
 use std::collections::BTreeMap;
 
 pub(super) const PREFIX: &str = "Particle2DField_";
+pub(super) const LIMIT_FIELDS: [&str; 2] = ["limit_velocity.speed_limit", "limit_velocity.dampen"];
+pub(super) fn limit_field(field: &str) -> Option<usize> { LIMIT_FIELDS.iter().position(|&candidate| candidate == field) }
+
 pub(super) const LOOP_RANGE: [&str; 2] = ["ring_buffer.start", "ring_buffer.end"];
 pub(super) const LOOP_ERROR: &str = "Enter finite values with 0 ≤ Start < End ≤ 1.";
 
@@ -111,6 +114,7 @@ fn store_current(state: &mut EditorState) {
 
 pub(super) fn begin(field: &str, state: &mut EditorState, app: &App) {
     if current(state) == Some(field) { return; }
+    if limit_field(field).is_some() && !settings(state, app).is_some_and(|value| value.limit_velocity.enabled) { return; }
     if field.starts_with("noise.") && !settings(state, app).is_some_and(|value| value.noise.enabled) { return; }
     let value = if field.starts_with("key.") {
         state.particle_inspector.curve.as_ref().and_then(|curve| curve.read(field))
@@ -148,6 +152,26 @@ pub(super) fn cancel(state: &mut EditorState) {
 
 pub(crate) fn finish(state: &mut EditorState, app: &mut App, enter: bool) -> bool {
     let Some(field) = current(state).map(str::to_owned) else { return false; };
+    if let Some(index) = limit_field(&field) {
+        let value = state.numeric_draft.trim().parse::<f32>().ok().filter(|value| (0.0..=[1000.0, 1.0][index]).contains(value));
+        if let Some(number) = value {
+            if !state.is_playing && let Some(mut candidate) = settings(state, app).filter(|value| value.limit_velocity.enabled).cloned() {
+                if index == 0 { candidate.limit_velocity.speed_limit = number; } else { candidate.limit_velocity.dampen = number; }
+                let result = super::apply_fields(state, app, candidate, super::LIMIT_EDIT);
+                super::show_result(state, result);
+            }
+            cancel(state);
+            state.particle_inspector.set_limit_error(index, None);
+        } else {
+            let mut message = ["Enter a finite speed from 0 to 1000.", "Enter a finite value from 0 to 1."][index].to_owned();
+            if !enter {
+                cancel(state);
+                message.push_str(" Restored committed value.");
+            }
+            state.particle_inspector.set_limit_error(index, Some(message));
+        }
+        return true;
+    }
     store_current(state);
     if loop_field(&field).is_some() { finish_loop(state, app, enter); return true; }
     let values = &state.particle_inspector.text.values;
@@ -203,11 +227,14 @@ fn indexed(field: &str) -> Option<(&str, usize, &str)> {
 }
 
 fn read(value: &ParticleSystem2D, field: &str) -> Option<String> {
+    if super::trails::numeric(field) { return super::trails::read(value.trails.as_ref()?, field); }
     if let Some(index) = loop_field(field) {
         let ParticleRingBuffer2D::LoopUntilReplaced { start, end } = value.ring_buffer else { return None; };
         return Some([start, end][index].to_string());
     }
     match field {
+        "limit_velocity.speed_limit" => return Some(value.limit_velocity.speed_limit.to_string()),
+        "limit_velocity.dampen" => return Some(value.limit_velocity.dampen.to_string()),
         "noise.strength" => return Some(value.noise.strength.to_string()),
         "noise.frequency" => return Some(value.noise.frequency.to_string()),
         "noise.seed" => return Some(value.noise.seed.to_string()),
@@ -246,6 +273,10 @@ fn read(value: &ParticleSystem2D, field: &str) -> Option<String> {
 }
 
 fn assign(value: &mut ParticleSystem2D, field: &str, raw: &str) -> Result<(), Issue> {
+    if super::trails::numeric(field) {
+        let trails = value.trails.as_mut().ok_or_else(|| Issue::new(field, "Enable Trails to edit trail settings."))?;
+        return super::trails::assign(trails, field, raw);
+    }
     match field {
         "noise.strength" => { value.noise.strength = parse_f32(field, raw)?; return Ok(()); }
         "noise.frequency" => { value.noise.frequency = parse_f32(field, raw)?; return Ok(()); }
@@ -298,7 +329,7 @@ impl Curve {
     pub(crate) fn assign(&mut self, fields: &BTreeMap<String, String>) -> Result<(), Issue> {
         let Some(key) = self.selected else { return Ok(()); };
         for (field, raw) in fields {
-            let value = parse_f32(field, raw)?;
+            let value = if self.trails() { super::trails::parse_float(field, raw, 1.0)? } else { parse_f32(field, raw)? };
             match field.as_str() {
                 "key.t" => self.set_time(key, value),
                 "key.multiplier" => self.set_size(key, value),

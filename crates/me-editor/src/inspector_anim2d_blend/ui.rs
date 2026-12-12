@@ -281,18 +281,19 @@ pub(crate) fn tooltip(tree: &mut UiTree, root: UiNodeId, state: &EditorState, [w
     let candidate = [Some(state.hovered.as_str()), focus].into_iter().flatten().find_map(|id| {
         let graph_label = id == "AnimatorGraphTitle" || id.starts_with("AnimState_");
         let full_layer_label = graph_label || matches!(id, "AnimSelectedStateName" | "AnimSelectedTransitionName" | "Field_AnimLayerStateName" | "AnimLayerConditionParam");
-        let directional = id == "AnimBtDirCenter" || id.starts_with("AnimBtDirClip_") || id.starts_with("AnimBtDirAxis_");
-        if !full_layer_label && !directional && id != "AnimBtParam" && !id.starts_with("AnimBtClip_") && !id.starts_with("AnimBtRemove_") && !id.starts_with("AnimBtSample_") { return None; }
+        let caption_label = matches!(id, crate::animator_override_layers::BASE | crate::animator_override_layers::OVERRIDE)
+            || id == "AnimBtDirCenter" || id.starts_with("AnimBtDirClip_") || id.starts_with("AnimBtDirAxis_");
+        if !full_layer_label && !caption_label && id != "AnimBtParam" && !id.starts_with("AnimBtClip_") && !id.starts_with("AnimBtRemove_") && !id.starts_with("AnimBtSample_") { return None; }
         let (_, node) = tree.iter().find(|(_, node)| node.name == id)?;
         let rect = node.computed_rect;
         if !graph_label {
             let view = sidebar?;
             if rect.y < view.y || rect.y + rect.height > view.y + view.height { return None; }
         }
-        if directional {
+        if caption_label {
             let caption = node.children.iter().filter_map(|&child| tree.get(child)).find(|child| child.name.ends_with("::lbl"))?;
             let WidgetKind::Label { text, font_size } = &caption.kind else { return None };
-            let measured = kit::measure(text, *font_size, FontKind::Sans);
+            let measured = kit::measure(text, *font_size, caption.style.font);
             return (measured > caption.computed_rect.width || text.contains('\n')).then_some((text.clone(), rect, measured + 12.0, true));
         }
         let text = node.accessible_label.as_ref()?;

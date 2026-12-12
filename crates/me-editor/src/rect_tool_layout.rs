@@ -18,7 +18,7 @@ use me_ui_bridge::{CanvasFrame, CanvasLayoutAxisSource, CanvasNode, LayoutGroupI
 mod content_fit;
 pub(crate) mod aspect;
 mod strokes;
-pub(crate) use strokes::{finalize_strokes, named_stroke_segment, outline, patterned_stroke_segment, segment, stroke_quad, stroke_segment};
+pub(crate) use strokes::{finalize_strokes, named_stroke_segment, outline, patterned_stroke_segment, phased_stroke_segment, segment, stroke_quad, stroke_segment};
 
 #[derive(Clone, Copy)]
 pub(crate) struct GuideProjection<'a> {

@@ -41,7 +41,7 @@ pub mod sprite_shape_2d;
 mod sprite_shape_mesh;
 mod sprite_shape_pass;
 pub use sprite_shape_2d::{EdgeUvMode, SpriteShape2D};
-pub use sprite_shape_pass::ExtractedSpriteShape2D;
+pub use sprite_shape_pass::{ExtractedSpriteShape2D, validate_sprite_shape_transform};
 pub use sprite_assets::sprite_normal_assets;
 pub mod tilemap;
 pub mod tile_assets;

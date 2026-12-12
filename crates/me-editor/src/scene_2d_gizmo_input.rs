@@ -1,20 +1,108 @@
-//! Pointer ownership for Scene 2D camera and lighting handles.
+//! Pointer ownership for Scene 2D authoring handles.
 
 use super::{ActiveDrag, App, EditorInputController, EditorState, Entity, FocusPanel, GizmoMode, SceneRenderer, UiRect, scene_ray, tile_brush};
 use crate::{camera_follow_gizmos as camera, inspector_camera_follow_2d::{input as fields, polygon as bounds}, lighting_2d_input as lighting};
 use crate::gizmo_drag::try_begin_gizmo_drag;
 use me_render::pick_entity_ray_filtered;
-use me_ui::UiTree;
+use me_ui::{FontKind, UiNodeId, UiStyle, UiTree, WidgetKind};
 use winit::event::{ElementState, MouseButton};
+use winit::keyboard::KeyCode;
 
-pub(crate) fn cancel_camera(state: &mut EditorState, app: &mut App) -> bool {
+#[path = "sprite_shape_gizmo.rs"]
+pub(crate) mod sprite_shape_gizmo;
+use sprite_shape_gizmo as shape;
+
+pub(crate) fn cancel_sprite_shape(state: &mut EditorState, app: &mut App) -> bool {
+    crate::inspector_2d::inspector_sprite_shape_2d::actions::cancel_preview(state, app) || shape::finish(state, app, false)
+}
+
+pub(crate) fn cancel_authoring(state: &mut EditorState, app: &mut App, preserve_polygon_drag: bool) -> bool {
     state.camera_follow.drop_hover = false;
     let scene = camera::finish(state, app, false);
-    let polygon = bounds::finish_drag(state, false);
-    fields::finish_number(state, app, false) || scene || polygon
+    let polygon = !preserve_polygon_drag && bounds::finish_drag(state, false);
+    fields::finish_number(state, app, false) | cancel_sprite_shape(state, app) | scene | polygon
+}
+
+pub(crate) fn cancel_transaction_previews(state: &mut EditorState, app: &mut App) -> bool {
+    crate::physics_2d::joints_gizmo::finish(state, app, false) | cancel_sprite_shape(state, app)
+}
+
+pub(crate) fn draw_scene_guides(tree: &mut UiTree, vp: UiNodeId, app: &mut App, state: &EditorState, size: [f32; 2], floating_tools: bool) {
+    let [w, h] = size;
+    let composite = crate::composite_scene::SceneOutline::collect(app, state);
+    let sensor_outline = crate::physics_2d::draw(tree, vp, app, state, size, &composite.suppressed);
+    composite.draw(tree, vp, app, state, size);
+    crate::physics_2d::draw_buoyancy(tree, vp, app, state, size);
+    crate::state::audio::overlay::draw(tree, vp, app, state, size);
+    crate::rect_tool::draw(tree, vp, app, state, size);
+    crate::physics_2d::joints_gizmo::draw(tree, vp, app, state, size);
+    camera::draw(tree, vp, app, state, size);
+    shape::draw(tree, vp, app, state, size);
+    crate::nav_panel::overlay(tree, app, state, vp, w, h);
+    crate::nav_actions::link::overlay::draw(tree, vp, app, state, size);
+    if !state.is_playing && state.tile_brush.mode().is_none() { crate::lighting_2d_gizmos::draw(tree, vp, app, state, size); }
+    crate::scene_skin2d_overlay::draw(tree, vp, app, state, size);
+    crate::canvas_nav_gizmos::draw(tree, vp, app, state, UiRect { x: 0.0, y: 0.0, width: w, height: h }, floating_tools);
+    crate::polygon_vertices::draw(tree, vp, app, state, size, sensor_outline || state.selected.is_some_and(|entity| composite.suppressed.contains(&entity)));
+    crate::inspector_panel::line_renderer_2d::scene::draw(tree, vp, app, state, size);
+    crate::scene_ik2d_overlay::draw(tree, vp, app, state, size);
+    crate::scene_sprite_adaptive::draw(tree, vp, app, state, size);
+}
+
+pub(crate) fn draw_scene_drop_hint(tree: &mut UiTree, vp: UiNodeId, state: &EditorState, [w, h]: [f32; 2]) {
+    use crate::{kit, theme_ext::pk};
+    if !state.sprite_drop_hint { return; }
+    let outline = tree.spawn("scene_view::sprite_drop", WidgetKind::Panel, UiStyle {
+        absolute_pos: Some([0.0, 0.0]), width: Some(w), height: Some(h), overlay: true,
+        border_width: 2.0, border_color: pk::PINK, ..Default::default()
+    });
+    let message = kit::text(tree, "scene_view::sprite_message", "Drop to spawn Sprite", 12.0, pk::PINK, FontKind::SansSemibold, None);
+    tree.set_style(message, UiStyle { absolute_pos: Some([12.0, h - 26.0]), overlay: true, ..tree.get(message).unwrap().style });
+    tree.add_child(outline, message);
+    tree.add_child(vp, outline);
 }
 
 impl EditorInputController {
+    pub(super) fn motion_sprite_shape(&self, state: &mut EditorState, app: &mut App) -> bool {
+        state.tools.sprite_shape.cursor.set(self.cursor_px);
+        shape::motion(state, app, self.cursor_px, self.modifiers.shift_key(), self.modifiers.control_key(), self.modifiers.alt_key())
+    }
+
+    pub(super) fn button_sprite_shape(&mut self, tree: &UiTree, state: &mut EditorState, app: &mut App, button: MouseButton, event: ElementState) -> bool {
+        if shape::pointer_dragging(state) {
+            if button == MouseButton::Right && event.is_pressed() {
+                self.active_drag = None;
+                return shape::finish(state, app, false);
+            }
+            if button == MouseButton::Left && !event.is_pressed() {
+                self.motion_sprite_shape(state, app);
+                shape::finish(state, app, true);
+                self.active_drag = None;
+            }
+            return true;
+        }
+        if !event.is_pressed() || button != MouseButton::Right || !self.modifiers.control_key() || self.modifiers.alt_key()
+            || self.active_drag.is_some() || self.space_held || state.open_menu != crate::state::OpenMenu::None
+            || state.active_modal != crate::state::ActiveModal::None || state.script_debug.paused.is_some() { return false; }
+        if crate::controls_ctx::hover_name(tree, self.cursor_px[0], self.cursor_px[1]) != "scene_view" { return false; }
+        crate::controls_ctx::find_named_rect(tree, "scene_view").is_some_and(|rect| shape::press(state, app, self.cursor_px, rect, true))
+    }
+
+    pub(crate) fn cancel_sprite_shape_key(&mut self, state: &mut EditorState, app: &mut App, key: KeyCode, ctrl: bool) -> bool {
+        if !(key == KeyCode::Escape || ctrl && matches!(key, KeyCode::KeyZ | KeyCode::KeyY)) { return false; }
+        if !cancel_sprite_shape(state, app) && !(key == KeyCode::Escape
+            && matches!(state.focus_panel, FocusPanel::Scene | FocusPanel::Inspector)
+            && state.open_menu == crate::state::OpenMenu::None
+            && state.focused_input == crate::state::FocusedInput::None && shape::leave_editing(state)) { return false; }
+        self.active_drag = None;
+        self.editor_shortcut_keys.insert(key);
+        true
+    }
+
+    pub(crate) fn delete_sprite_shape_point(&self, state: &mut EditorState, app: &mut App) -> bool {
+        shape::delete_key(state, app)
+    }
+
     pub(super) fn motion_polygon_vertices(&self, tree: Option<&UiTree>, state: &mut EditorState, app: &App) -> bool {
         let hover = self.active_drag.is_none() && !self.space_held && !self.modifiers.alt_key();
         crate::polygon_vertices::pointer_motion(state, app, self.cursor_px, tree, hover)
@@ -42,16 +130,16 @@ impl EditorInputController {
         handled
     }
 
-    pub(crate) fn cancel_scene_handles(&mut self, state: &mut EditorState, app: &mut App) -> bool {
-        let camera = cancel_camera(state, app);
+    pub(crate) fn cancel_scene_handles(&mut self, state: &mut EditorState, app: &mut App, preserve_polygon_drag: bool) -> bool {
+        let authoring = cancel_authoring(state, app, preserve_polygon_drag);
         let lighting = lighting::finish(state, app, false);
-        if camera || lighting { self.active_drag = None; }
-        camera || lighting
+        if authoring || lighting { self.active_drag = None; }
+        authoring || lighting
     }
 
     pub(super) fn press_scene_view(&mut self, state: &mut EditorState, app: &mut App, rect: UiRect, joint_handle: Option<&str>, renderer: Option<&SceneRenderer>) {
         self.press_scene_view_inner(state, app, rect, joint_handle, renderer);
-        if crate::physics_2d::relative_draft_active(state) { crate::keyboard::finish_text_focus(state, app); }
+        if crate::physics_2d::relative_draft_active(state) || crate::physics_2d::buoyancy_draft_active(state) { crate::keyboard::finish_text_focus(state, app); }
     }
 
     fn press_scene_view_inner(&mut self, state: &mut EditorState, app: &mut App, rect: UiRect, joint_handle: Option<&str>, renderer: Option<&SceneRenderer>) {
@@ -71,6 +159,7 @@ impl EditorInputController {
             self.active_drag = Some(ActiveDrag::SceneAltOrbit);
             return;
         }
+        if !self.space_held && !alt && self.active_drag.is_none() && shape::press(state, app, self.cursor_px, rect, false) { return; }
         if !pan && self.active_drag.is_none() && camera::press(state, app, self.cursor_px, rect) { return; }
         if !self.space_held && !alt && crate::lighting_2d_gizmos::press(state, app, self.cursor_px, rect, self.modifiers.control_key()) { return; }
         if pan {

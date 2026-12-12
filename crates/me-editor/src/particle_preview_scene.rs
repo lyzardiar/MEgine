@@ -12,7 +12,7 @@ use me_render::particle_2d_frame::ParticleDrawFrame2D;
 use me_render::{World2dDrawKind, World2dOrder, world_sort_key};
 use me_scene::SceneName;
 use me_physics::ParticleQuerySnapshot2D;
-use me_vfx::{EmitterInput2D, ParticleDiagnostic2D, ParticleQuad2D, ParticleSimulation2D, ParticleSimulation3D, ParticleSystem2D, ParticleSystem3D};
+use me_vfx::{EmitterInput2D, EmitterTrails2D, ParticleDiagnostic2D, ParticleQuad2D, ParticleSimulation2D, ParticleSimulation3D, ParticleSystem2D, ParticleSystem3D};
 use std::borrow::Cow;
 use std::time::Instant;
 
@@ -254,6 +254,7 @@ pub(crate) struct SceneQuads<'a> {
     pub(crate) order: World2dOrder,
     pub(crate) config: &'a ParticleSystem2D,
     pub(crate) quads: &'a [ParticleQuad2D],
+    pub(crate) trails: Option<EmitterTrails2D<'a>>,
 }
 
 #[cfg(test)]
@@ -279,8 +280,9 @@ pub(crate) fn scene_batches<'a>(state: &'a EditorState, app: &'a App, view_id: u
     }).filter_map(move |(entity, input)| {
         if state.hidden_entities.contains(&entity.to_bits()) { return None; }
         let (config, quads) = (input.config, preview.emitter_quads(input.key));
-        if quads.is_empty() && !(input.key == EMITTER && config.flipbook.enabled && config.flipbook.frames.is_empty()) { return None; }
+        let trails = preview.completed.as_ref().and_then(|frame| frame.simulation.two_d()?.trails(input.key));
+        if quads.is_empty() && trails.is_none() && !(input.key == EMITTER && config.flipbook.enabled && config.flipbook.frames.is_empty()) { return None; }
         let key = world_sort_key(&config.sorting_layer, config.order_in_layer, input.world_transform.w_axis.z, entity, app.world.get::<HierarchyOrder>(entity));
-        Some(SceneQuads { entity, order: World2dOrder::new(key, entity, World2dDrawKind::Particle), config, quads })
+        Some(SceneQuads { entity, order: World2dOrder::new(key, entity, World2dDrawKind::Particle), config, quads, trails })
     })
 }

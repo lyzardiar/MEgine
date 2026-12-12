@@ -1,6 +1,6 @@
 //! Particle Inspector sections and responsive property rows.
 
-use super::{COLOR, FOLDS, Issue, LIGHT_MODE_LIT, LIGHT_MODE_UNLIT, MENU, RING_CHOICES, RING_MODE, SPRITE, collision, fields, flipbook, ring_index, settings, sprite_ref, sub_emitters};
+use super::{COLOR, FOLDS, Issue, LIGHT_MODE_LIT, LIGHT_MODE_UNLIT, MENU, RING_CHOICES, RING_MODE, SPRITE, collision, fields, flipbook, ring_index, settings, sprite_ref, sub_emitters, trails};
 use crate::{
     canvas_preview::SpriteAssetProblem,
     insp_widgets::{checkbox_control, color_swatch_btn, component_header, component_header_checkable, field_box, picker_field, section_body},
@@ -13,15 +13,16 @@ use me_ui::{FontKind, TextAlign, UiNodeId, UiStyle, UiTree, WidgetKind};
 use me_vfx::{ParticleBlendMode, ParticleRingBuffer2D, ParticleSeed, ParticleShape, ParticleSimulationSpace, ParticleSortMode, ParticleSystem2D};
 
 pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNodeId, entity: Entity, width: f32) {
-    let Some(authored) = app.world.get::<ParticleSystem2D>(entity) else { return; };
+    let Some(live) = app.world.get::<ParticleSystem2D>(entity) else { return; };
+    let authored = if state.is_playing {
+        state.tools.play_backup.as_ref().and_then(|backup| backup.particles.iter().find(|(bits, _)| *bits == entity.to_bits()))
+            .map_or(live, |(_, config)| config)
+    } else { live };
     let invalid = authored.validate().err().map(Issue::from);
     let repairing = state.particle_inspector.repair.is_some();
     let editable = !state.is_playing && (invalid.is_none() || repairing);
     let open = state.particle_inspector.folds[0];
-    let value = if state.is_playing {
-        state.tools.play_backup.as_ref().and_then(|backup| backup.particles.iter().find(|(bits, _)| *bits == entity.to_bits()))
-            .map_or(authored, |(_, config)| config)
-    } else { settings(state, app).unwrap_or(authored) };
+    let value = if state.is_playing { authored } else { settings(state, app).unwrap_or(authored) };
     component_header_checkable(tree, state, parent, "Particle2DFoldComponent", "Particle2DEnabled", value.enabled,
         Some((ic::SPARKLES, pk::IC_CANVAS)), "Particle System 2D", open, MENU);
     if !editable { lock(tree, "Particle2DEnabled"); }
@@ -44,10 +45,13 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
     let visible_issue = state.particle_inspector.issue.clone().or_else(|| value.validate().err().map(Issue::from));
     let groups = [
         ("Main", main as fn(&mut Form, &ParticleSystem2D)),
-        ("Emission", emission), ("Shape & Motion", motion), ("Appearance & Lifetime", appearance), ("Flipbook", flipbook::build),
+        ("Emission", emission), ("Shape & Motion", motion), ("Limit Velocity", limit_velocity), ("Appearance & Lifetime", appearance), ("Flipbook", flipbook::build),
         ("Collision", collision::build), ("Rendering", rendering), ("Sub Emitters", sub_emitters::build), ("Noise", noise),
     ];
     for (index, (title, build)) in groups.into_iter().enumerate() {
+        if title == "Sub Emitters" {
+            trails::build(tree, state, parent, width, value, editable, visible_issue.as_ref(), state.particle_inspector.prefab.differs(entity, me_scene::PrefabParticleField::Trails, authored));
+        }
         let id = format!("Particle2DFold{}", FOLDS[index + 1]);
         let open = state.particle_inspector.folds[index + 1];
         let issue = visible_issue.as_ref().filter(|issue| group_of(&issue.field) == index);
@@ -65,6 +69,12 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
                 else { format!("[On · {}]", mask.count_ones()) };
             let node = kit::text(tree, "Particle2DFoldCollision::badge", &badge, 10.0, if badge.contains('!') || badge.contains("No Match") { pk::WARN } else { pk::MUTED }, FontKind::Sans, None);
             tree.add_child(header, node);
+        } else if title == "Limit Velocity" {
+            let checkbox = component_header_checkable(tree, state, parent, &id, "Particle2DLimitVelocityEnabled", value.limit_velocity.enabled, None, title, open, "");
+            let style = &mut tree.get_mut(checkbox).unwrap().style;
+            style.width = Some(20.0);
+            style.height = Some(20.0);
+            if !editable { lock(tree, "Particle2DLimitVelocityEnabled"); }
         } else if title == "Noise" {
             component_header_checkable(tree, state, parent, &id, "Particle2DNoiseEnabled", value.noise.enabled, None, title, open, "");
             if !editable { lock(tree, "Particle2DNoiseEnabled"); }
@@ -87,14 +97,16 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
 }
 
 pub(super) fn group_of(field: &str) -> usize {
-    if field.starts_with("bursts") || field == "rate_per_second" { 1 }
+    if field.starts_with("trails.") { usize::MAX }
+    else if field.starts_with("bursts") || field == "rate_per_second" { 1 }
     else if ["shape", "direction_degrees", "start_speed", "acceleration"].iter().any(|prefix| field.starts_with(prefix)) { 2 }
-    else if ["lifetime", "start_size", "start_color", "size_curve", "color_gradient", "key."].iter().any(|prefix| field.starts_with(prefix)) { 3 }
-    else if field.starts_with("flipbook.") { 4 }
-    else if field.starts_with("collision.") { 5 }
-    else if field.starts_with("sprite") || field == "order_in_layer" { 6 }
-    else if field == "trigger_only" || field.starts_with("sub_emitters.") { 7 }
-    else if field.starts_with("noise.") { 8 }
+    else if field.starts_with("limit_velocity.") { 3 }
+    else if ["lifetime", "start_size", "start_color", "size_curve", "color_gradient", "key."].iter().any(|prefix| field.starts_with(prefix)) { 4 }
+    else if field.starts_with("flipbook.") { 5 }
+    else if field.starts_with("collision.") { 6 }
+    else if field.starts_with("sprite") || field == "order_in_layer" { 7 }
+    else if field == "trigger_only" || field.starts_with("sub_emitters.") { 8 }
+    else if field.starts_with("noise.") { 9 }
     else { 0 }
 }
 
@@ -204,6 +216,27 @@ fn ring_buffer(form: &mut Form, mode: ParticleRingBuffer2D) {
     if form.state.particle_inspector.loop_draft.invalid.into_iter().any(|invalid| invalid) {
         form.note("loop-range-error", fields::LOOP_ERROR, pk::WARN, true);
     }
+}
+
+fn limit_velocity(form: &mut Form, value: &ParticleSystem2D) {
+    let limit = value.limit_velocity;
+    form.editable &= limit.enabled;
+    let units = match value.simulation_space {
+        ParticleSimulationSpace::Local => "Local units/s. World speed can exceed this limit when scaled.",
+        ParticleSimulationSpace::World => "World units/s.",
+    };
+    for (index, (title, number, help)) in [
+        ("Speed Limit", limit.speed_limit, units),
+        ("Dampen", limit.dampen, "Excess removed per fixed step. 0 = no limit applied. 1 = clamp to Speed Limit."),
+    ].into_iter().enumerate() {
+        let field = fields::LIMIT_FIELDS[index];
+        form.field(title, field, number);
+        form.note(&format!("{field}-help"), help, pk::MUTED, false);
+        if let Some(error) = form.state.particle_inspector.limit_errors[index].as_deref() {
+            form.note(&format!("{field}-error"), error, pk::ERR, true);
+        }
+    }
+    if !limit.enabled { form.note("limit-velocity-off", "Enable Limit Velocity to edit these values.", pk::MUTED, false); }
 }
 
 fn noise(form: &mut Form, value: &ParticleSystem2D) {
@@ -340,9 +373,10 @@ fn lock(tree: &mut UiTree, name: &str) {
 }
 
 fn property(tree: &mut UiTree, parent: UiNodeId, id: &str, title: &str, width: f32) -> UiNodeId {
-    let label_width = if width < 260.0 { 76.0 } else if width < 300.0 { 91.0 } else { 120.0 };
-    let stacked = (width < 260.0 && (id == RING_MODE || id.starts_with("Particle2DField_collision.")))
-        || (width < 300.0 && (id.starts_with("Particle2DField_noise.") || kit::measure(title, 12.0, FontKind::Sans) + 2.0 > label_width));
+    let trail = id.starts_with("Particle2DField_trails.");
+    let label_width = if trail { 136.0 } else if width < 260.0 { 76.0 } else if width < 300.0 { 91.0 } else { 120.0 };
+    let stacked = (width < 260.0 && (id == RING_MODE || id.starts_with("Particle2DField_limit_velocity.") || id.starts_with("Particle2DField_collision.")))
+        || (width < 300.0 && (trail || id.starts_with("Particle2DField_noise.") || kit::measure(title, 12.0, FontKind::Sans) + 2.0 > label_width));
     let label = kit::text(tree, format!("{id}::label"), title, 12.0, pk::TEXT, FontKind::Sans, if stacked { None } else { Some(label_width) });
     let row = kit::row(tree, format!("{id}::row"), 24.0, 5.0, [0.0, 0.0]);
     if stacked { tree.add_child(parent, label); } else { tree.add_child(row, label); }
@@ -394,6 +428,7 @@ pub(super) fn numeric_input(tree: &mut UiTree, state: &EditorState, field: &str,
     if !editable { tree.get_mut(input).unwrap().kind = WidgetKind::Panel; }
     let focused = editable && fields::current(state) == Some(field);
     let invalid = state.particle_inspector.issue.as_ref().is_some_and(|issue| issue.field == field)
+        || fields::limit_field(field).is_some_and(|index| state.particle_inspector.limit_errors[index].is_some())
         || fields::loop_field(field).is_some_and(|index| state.particle_inspector.loop_draft.invalid[index]);
     if focused || invalid {
         let style = tree.get(input).unwrap().style;

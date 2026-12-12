@@ -7398,3 +7398,21 @@ HI-03／04 执行 `crew-build -- python -B tmp/docs-artifacts/hub-release-retest
 - `task_eaa3d0d8` 的实现 `d191334` 经 `739c342` 合入。初验 `task_483c35d1` 的回执 `f4c9258` 经 `c2d6a7e` 合入。冻结 Windows x64 Release `8cd6831` 的 SSM-05～07 双端真值、Cook 与包内 Player、旧 Controller、双状态混合、1D／2D 混合树及片段事件通过。2D 严格校验器因通道数变化退出 1，独立复核新增通道后兼容校验退出 0。命令与退出码见 `git show f4c9258:docs/test-records/task_483c35d1.md`。[初验候选](../tmp/shared-release-candidates/8cd6831/candidate.json)
 - `task_3ecf3703` 的修复 `4a3d91c` 经 `a9f81ac` 合入。`task_4c16b140` 回执 `eb2a497` 经 `12ddaed` 合入。冻结 Windows x64 Release Editor `40578c2` 的构建、回放及独立校验均退出 0。SSM-08A～C 共 3 项通过、0 项失败。200 px 侧栏键盘定位与确认可达，删除预览七行完整，确认一笔事务，取消与非法拖线零事务。F4 双徽标净距 8 px，门槛 3 px。SSM-05～07 未受影响项复用初验；SSM-06 删除界面的事务已复测。本轮未重跑 Player 和 Cook。命令见 `git show eb2a497:docs/test-records/task_4c16b140.md`。[冻结清单](../tmp/shared-release-candidates/40578c2/candidate.json) · [QA 交接](../tmp/docs-artifacts/task_4c16b140/task_29c20e09-handoff.json)
 - `task_29c20e09` 回执 `df0c078` 经 `4200b51` 合入。复用同一 Editor 离屏复审，SSM-08A～C 共 3 项通过、0 项失败。回放、校验和指纹比对均退出 0，16 张 PNG 和 17 份 JSON 与 QA 原件逐字节一致。子图导航、撤销重做和重开后的稳定 ID 与端点通过。命令见 `git show df0c078:docs/test-records/task_29c20e09.md`。[视觉复审回执](../tmp/docs-artifacts/task_29c20e09/40578c2/graph/ssm-08.json)
+
+## 2D 相机多边形约束｜共享 Release 双端验收（`task_a1575f9c`）
+
+- Windows x64 Release 候选 `56c58ca36e59efd39f946310330a3d573cc88fe5` 包含 `e557fe7`、`c59e6dc`。受管 Release 构建一次，退出 0。双端及 CLI SHA-256、实际命令和退出码见[任务回执](test-records/task_a1575f9c.md)与[冻结清单](../tmp/shared-release-candidates/56c58ca/candidate.json)。
+- **通过。** CPC-01～08 标准探针及 CPC-09 显示对账覆盖 13 个场景、48 个双端样本。19 对含夹具精灵的帧最大 RGBA8 差 0。CPC-U01～06、U08 通过，Scene 首帧 43/43，200／260／300 px 横向溢出为 0。历史 v24 RON／BIN 回读及 CF-02／05 的 14 个组合通过。[双端对账](../tmp/docs-artifacts/task_a1575f9c/56c58ca/replay/task_a1575f9c_56c58ca/summary.json) · [Scene 与窄栏帧](../tmp/docs-artifacts/task_a1575f9c/56c58ca/visual-final/)
+- **生产 Cook 通过。** 同候选受管 Cook、打包及六次离屏回读均退出 0。启用多边形、旧矩形与停用对照片逐项对齐，6 个样本一致，3 对含精灵的帧最大 RGBA8 差 0。包内 Player 指纹与冻结候选一致。[Cook 对账](../tmp/docs-artifacts/task_a1575f9c/56c58ca/cook/reconcile.json)
+- **失败。** CPC-U07 在 RON 保存后报 `saving changed the draft or omitted save confirmation`，脚本及 Editor 退出 1，13 个 Player 回放各退出 0。已写出的 RON 保留启用开关、逆绕向顶点顺序和旧矩形端点。**未执行。** CPC-U07 的 Editor RON 重开、迟到释放及停用 BIN 保存和重开，CPC-09 的 Editor 归档分项随之未通过。标准探针之外的 CPC-05／U02 其余非法轮廓和 CPC-06 旧脚本入口未单独执行。[Editor 回执](../tmp/docs-artifacts/task_a1575f9c/56c58ca/replay/task_a1575f9c_56c58ca/editor/summary.json)
+- 历史候选 `c54358336d01b99c4c1873ac31bc955f34a0bba6` 的[双端子单](test-records/subtask_aa909e6a.md)及[旧档与 Cook 子单](test-records/subtask_e55232d8.md)原文保留。
+
+## 共享 Release｜Mixer 与 Animator 覆盖层
+
+- `task_f1ad6e6e`：基线 `4dbf631` 已含三项前置；隔离 Animator 夹具生成通过。受管 Release 构建排队期间中止，候选未冻结；ECHO、CMP、AOL、双端 PCM、Cook、发布和离屏均未执行，无功能通过或失败结论。命令与后续入口见 `docs/test-records/task_f1ad6e6e.md`。
+- `task_f1ad6e6e` 返工冻结 `dfa4efd`：构建退出 0；6 案双端 PCM、隔离包、动态定向与压缩器释放通过，双端最大差 0；Web 发布通过。Mixer `AMX-11` 按钮越界失败，Animator 原始缺轨 F4 真值失败（循环夹具诊断见分片记录），Layers 作者离屏及其他列明项未执行。Android 补齐 NDK、Gradle 与 libclang 后双 ABI 编译完成，签名报 Bad pathname、退出 5，未生成 APK。候选哈希、命令和回执见 `docs/test-records/task_f1ad6e6e.md`。
+
+- `task_f1ad6e6e` 整合候选 `a224d65`（含修复 `da5a4be`、`fac65e6`、`52b8436`）：Windows x64 Release 构建退出 0，三端指纹和清单位于 `G:/work/github/MEgine/tmp/shared-release-candidates/a224d65/candidate.json`。Mixer 作者回放 20/20 通过，AMX-11、ECHO、CMP、低通与混响均通过；回声和压缩器走查帧位于 `tmp/docs-artifacts/task_f1ad6e6e/a224d65/mixer/`。新 Cook 六案 Editor／隔离 Player PCM 最大差 0，动态四案双端差 0。Animator AOL-05～07 的 8 场景两端一致、缺轨 F4 和旧档通过。沿用 `dfa4efd` Web 发布通过证据。Animator Layers 作者离屏入口及 Cooked Player VFS 回放未执行，需补自动化入口；骨骼、打断锁定、事件预算及混合树／子状态机专项未执行。候选、命令、指纹和历史失败见 [分片记录](test-records/task_f1ad6e6e.md)。
+- `task_f1ad6e6e` Android 整合候选 `a224d65`：受管 Release 双 ABI 构建、v1/v2 验签、16 KiB 对齐和 Mixer 包内字节对账均退出 0。APK SHA-256 `b3e2dcec0ab453f8da593eaa234b554aae149c778b3f709ef54a339a79763aa8`，使用调试密钥，正式商店签名与设备运行未验证；详见任务分片。
+
+- `task_f1ad6e6e` 最终复验通过。主干 `d7b2d4758fc3a67354c20ec9c2b52da3983cac39` 已含三项前置、`task_f019984e` 和 `task_2cd7cb97`。复用 Windows x64 Release 候选，清单 SHA-256 `c067bde3297822d26e6ca2f32818cd34e53ad074b441e7741547e74fb4c77ddf`。Mixer 20/20，Animator 三档作者回放 106 帧、骨骼四案、11 对双端轨迹、1D／2D／子状态机对照和隔离 VFS 两案均通过。缺 Sprite 负例退出码符合预期，无复验失败。沿用 `dfa4efd` 的 Web／PCM、`a224d65` 的 PCM／Android 验签、`f27f1b6` 的功能回执和 `289084e` 的源码测试。正式商店签名、浏览器实机及 Android 设备运行未执行。命令、退出码、二进制指纹和回声／压缩器／Animator 三项离屏入口见 [分片记录](test-records/task_f1ad6e6e.md)。

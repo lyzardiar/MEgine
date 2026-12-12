@@ -13,6 +13,7 @@ use winit::window::Window;
 enum TextOwner {
     Editor(FocusedInput),
     FontPanel(&'static str),
+    ExternalPath,
     Game(Entity),
 }
 
@@ -74,6 +75,7 @@ impl super::GameInput {
 impl EditorState {
     fn text_owner(&self, app: &App, request: CanvasImeRequest) -> Option<TextOwner> {
         if self.game_input.text.window_focused != Some(true) { return None; }
+        if self.external_projects.routed() { return self.external_projects.ime_active().then_some(TextOwner::ExternalPath); }
         if self.game_captured() {
             return request.allowed.then(|| app.world.resource::<CanvasRuntime>().focused_input()).flatten().map(TextOwner::Game);
         }
@@ -129,6 +131,12 @@ impl EditorState {
                 Ime::Disabled => self.ime_preedit.clear(),
                 Ime::Enabled => unreachable!(),
             },
+            Some(TextOwner::ExternalPath) => match event {
+                Ime::Preedit(text, _) => self.external_projects.set_preedit(text),
+                Ime::Commit(text) => { crate::external_project_ui::text(self, &text); }
+                Ime::Disabled => self.external_projects.set_preedit(String::new()),
+                Ime::Enabled => unreachable!(),
+            },
             None => {}
         }
     }
@@ -161,8 +169,8 @@ impl EditorState {
         }
         let physical = match owner {
             Some(TextOwner::Game(_)) => request.cursor_area_px,
-            Some(TextOwner::Editor(_) | TextOwner::FontPanel(_)) if editor_anchor.is_some() => editor_anchor,
-            Some(TextOwner::Editor(_) | TextOwner::FontPanel(_)) if changed => Some([cursor[0], cursor[1], 0.0, 0.0]),
+            Some(TextOwner::Editor(_) | TextOwner::FontPanel(_) | TextOwner::ExternalPath) if editor_anchor.is_some() => editor_anchor,
+            Some(TextOwner::Editor(_) | TextOwner::FontPanel(_) | TextOwner::ExternalPath) if changed => Some([cursor[0], cursor[1], 0.0, 0.0]),
             _ => return,
         };
         let caret = physical.map(|area| logical_candidate_area(area, window.scale_factor()));

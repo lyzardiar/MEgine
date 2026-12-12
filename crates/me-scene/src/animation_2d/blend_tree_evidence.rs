@@ -4,6 +4,7 @@ use super::{AnimationChannel2D, AnimationDriver2D, AnimationPlayer2D, AnimationR
 use bevy_ecs::prelude::*;
 use me_anim::{anim2d::{AnimationEventParam2D, AnimatorBlendFrame2D, TrackProperty2D}, controller::AnimatorParamValue};
 use me_app::App;
+use me_render::sprite_skin::{SpriteSkinPose2D, resolved_sprite_rig_2d};
 use serde_json::{Value, json};
 use std::path::Path;
 
@@ -44,13 +45,23 @@ pub const OVERRIDE_LAYER_SCENES: &[&str] = &[
     "assets/animator-override-layer/scenes/Transition.mscene.ron",
     "assets/animator-override-layer/scenes/MissingTracks.mscene.ron",
     "assets/animator-override-layer/scenes/LegacyWithOverride.mscene.ron",
+    "assets/animator-override-layer/scenes/Interrupt.mscene.ron",
+    "assets/animator-override-layer/scenes/Locked.mscene.ron",
+    "assets/animator-override-layer/scenes/Budget.mscene.ron",
     "assets/sprite-canvas-animation/scenes/Animator.mscene.ron",
 ];
 
-const OVERRIDE_LAYER_CASES: &[&str] = &["weight-0", "weight-25", "weight-50", "weight-100", "override-transition", "override-missing-tracks", "legacy-with-override"];
+const OVERRIDE_LAYER_CASES: &[&str] = &["weight-0", "weight-25", "weight-50", "weight-100", "override-transition", "override-missing-tracks", "legacy-with-override", "override-interrupt", "override-locked", "override-budget"];
+
+const OVERRIDE_BONE_CASES: &[(&str, &str)] = &[
+    ("assets/animator-override-layer/scenes/BoneWeight0.mscene.ron", "bone-weight-0"),
+    ("assets/animator-override-layer/scenes/BoneWeight25.mscene.ron", "bone-weight-25"),
+    ("assets/animator-override-layer/scenes/BoneWeight50.mscene.ron", "bone-weight-50"),
+    ("assets/animator-override-layer/scenes/BoneWeight100.mscene.ron", "bone-weight-100"),
+];
 
 #[derive(Clone, Copy)]
-pub enum Replay { Weights, Fractional, Exit, MissingTracks, Interrupt, InvalidTree, Legacy, Directional(DirectionalReplay), SubStateMachine(usize), OverrideLayer(usize) }
+pub enum Replay { Weights, Fractional, Exit, MissingTracks, Interrupt, InvalidTree, Legacy, Directional(DirectionalReplay), SubStateMachine(usize), OverrideLayer(usize), OverrideBone(usize) }
 
 #[derive(Clone, Copy)]
 pub enum DirectionalReplay { Weights, PartialRadius, Fractional, NearBoundary, InvalidAxes, NoCenter, TwoDirections, MissingTracks, Transition, ExitCutoff, Interrupt, Cook }
@@ -63,9 +74,14 @@ pub struct InitialFrame {
 impl Replay {
     pub fn for_scene(scene: &Path) -> Result<&'static [Self], String> {
         use DirectionalReplay as D;
+        if let Some(index) = OVERRIDE_BONE_CASES.iter().position(|(path, _)| scene.ends_with(Path::new(path))) {
+            const REPLAYS: &[Replay] = &[Replay::OverrideBone(0), Replay::OverrideBone(1), Replay::OverrideBone(2), Replay::OverrideBone(3)];
+            return Ok(&REPLAYS[index..=index]);
+        }
         if let Some(index) = OVERRIDE_LAYER_SCENES[..OVERRIDE_LAYER_CASES.len()].iter().position(|path| scene.ends_with(Path::new(path))) {
             const REPLAYS: &[Replay] = &[Replay::OverrideLayer(0), Replay::OverrideLayer(1), Replay::OverrideLayer(2),
-                Replay::OverrideLayer(3), Replay::OverrideLayer(4), Replay::OverrideLayer(5), Replay::OverrideLayer(6)];
+                Replay::OverrideLayer(3), Replay::OverrideLayer(4), Replay::OverrideLayer(5), Replay::OverrideLayer(6),
+                Replay::OverrideLayer(7), Replay::OverrideLayer(8), Replay::OverrideLayer(9)];
             return Ok(&REPLAYS[index..=index]);
         }
         if let Some(index) = SUB_STATE_MACHINE_SCENES.iter().position(|path| scene.ends_with(Path::new(path))) {
@@ -107,6 +123,7 @@ impl Replay {
             Self::Legacy => "legacy",
             Self::SubStateMachine(index) => SSM_CASES[index],
             Self::OverrideLayer(index) => OVERRIDE_LAYER_CASES[index],
+            Self::OverrideBone(index) => OVERRIDE_BONE_CASES[index].1,
             Self::Directional(case) => match case {
                 DirectionalReplay::Weights => "weights",
                 DirectionalReplay::PartialRadius => "partial-radius",
@@ -137,7 +154,9 @@ impl Replay {
             Self::OverrideLayer(4) => 6,
             Self::OverrideLayer(5) => 4,
             Self::OverrideLayer(6) => 30,
-            Self::OverrideLayer(_) => 0,
+            Self::OverrideLayer(7 | 8) => 5,
+            Self::OverrideLayer(9) => 1,
+            Self::OverrideLayer(_) | Self::OverrideBone(_) => 0,
             Self::Directional(case) => match case {
                 DirectionalReplay::Weights => 9,
                 DirectionalReplay::NearBoundary | DirectionalReplay::InvalidAxes => 3,
@@ -160,7 +179,7 @@ impl Replay {
                 10 => Some(-2.0),
                 _ => None,
             },
-            Self::InvalidTree | Self::Legacy | Self::Directional(_) | Self::SubStateMachine(_) | Self::OverrideLayer(_) => None,
+            Self::InvalidTree | Self::Legacy | Self::Directional(_) | Self::SubStateMachine(_) | Self::OverrideLayer(_) | Self::OverrideBone(_) => None,
         }
     }
 
@@ -180,8 +199,13 @@ impl Replay {
         let mut runtime = app.world.get_resource_mut::<AnimationRuntime2D>().ok_or("Animator runtime did not start")?;
         let controller = runtime.animator_mut(owner).ok_or("Animator controller is unavailable")?;
         if let Self::Directional(case) = self { return case.apply(controller, step); }
-        if matches!(self, Self::OverrideLayer(4 | 5)) {
+        if matches!(self, Self::OverrideLayer(4 | 5 | 7 | 8)) {
             if step == 1 { controller.fire_trigger("Go"); }
+            if step == 2 && matches!(self, Self::OverrideLayer(7 | 8)) {
+                controller.fire_trigger("Cut");
+                if !runtime.set_override_weight(owner, 0.5) { return Err("could not apply override weight at F2".into()); }
+                return Ok(triggers(runtime.animator_mut(owner).ok_or("Animator controller is unavailable")?));
+            }
             return Ok(triggers(controller));
         }
         if matches!(self, Self::SubStateMachine(_)) {
@@ -214,20 +238,32 @@ impl Replay {
         if app.world.get_non_send::<me_script::ScriptHost>().is_none_or(|host| !host.enabled) {
             return Err("Play did not start the script session".into());
         }
-        let mut steps = Vec::new();
         let InitialFrame { owner, parameter_input } = initial;
-        steps.push(read_step(&app.world, owner, 0, parameter_input).map_err(|error| format!("{} F0: {error}", self.name()))?);
+        let mut first = read_step(&app.world, owner, 0, parameter_input).map_err(|error| format!("{} F0: {error}", self.name()))?;
+        if matches!(self, Self::OverrideBone(_)) {
+            let (bones, overrides) = bone_channels(&app.world, owner)?;
+            first["channels"].as_array_mut().ok_or("missing F0 channels")?.extend(bones);
+            first["bone_overrides"] = json!(overrides);
+        }
+        let mut steps = vec![first];
         for step in 1..=self.last_step() {
             let input = self.apply_input(app, owner, step)?;
             tick(app)?;
             steps.push(read_step(&app.world, owner, step, input).map_err(|error| format!("{} F{step}: {error}", self.name()))?);
         }
         let summary = app.world.resource::<AnimationRuntime2D>().event_summary();
-        let report = json!({
+        let mut report = json!({
             "schema_version": 1, "case": self.name(), "steps": steps,
             "event_summary": {"dispatched": summary.dispatched, "slot_commits": summary.slot_commits,
                 "slot_rollbacks": summary.slot_rollbacks, "skipped": summary.skipped, "warnings": summary.warnings},
         });
+        if matches!(self, Self::OverrideBone(_)) {
+            AnimationRuntime2D::stop_player(&mut app.world, owner);
+            let (channels, overrides) = bone_channels(&app.world, owner)?;
+            let runtime = app.world.resource::<AnimationRuntime2D>();
+            report["stop"] = json!({"step": runtime.steps(), "channels": channels, "bone_overrides": overrides,
+                "base_state_present": runtime.animator_fixed_frame(owner).is_some(), "override_state_present": runtime.override_fixed_frame(owner).is_some()});
+        }
         let path = output.join(format!("{}.json", self.name()));
         std::fs::create_dir_all(output).map_err(|error| format!("create {}: {error}", output.display()))?;
         let bytes = serde_json::to_vec_pretty(&report).map_err(|error| error.to_string())?;
@@ -336,7 +372,8 @@ fn read_step(world: &World, owner: Entity, step: u64, input: Value) -> Result<Va
     let transition = &frame.transition;
     let (controller, frozen) = runtime.animator_evidence(owner).ok_or("missing Animator evidence source")?;
     let edge_index = transition.active.map(|blend| blend.transition_index).or(transition.completed).or(transition.started);
-    let edge = edge_index.map(|index| controller.transitions.get(index).ok_or("missing transition edge")).transpose()?;
+    let edge = if controller.sub_state_machine_2d.is_some() { None }
+        else { edge_index.map(|index| controller.transitions.get(index).ok_or("missing transition edge")).transpose()? };
     let frozen_channels = transition.active.filter(|blend| blend.source_is_frozen).map(|_| {
         frozen.iter().map(|write| channel(write.slot, write.channel.property, &write.value)).collect::<Vec<_>>()
     });
@@ -368,6 +405,10 @@ fn read_step(world: &World, owner: Entity, step: u64, input: Value) -> Result<Va
             .map(|clip| clip.timing().playback_tick(layer.frame.state_time));
         report["override"] = json!({"step": layer.step, "weight": layer.weight, "state": layer.frame.state,
             "raw_tick": layer.frame.raw_tick, "local_tick": local_tick, "transition_weight": layer.frame.transition.weight()});
+        if controller.parameters.iter().any(|parameter| parameter.name == "Cut") {
+            report["override"]["transition"] = json!({"active": layer.frame.transition.active.map(blend), "started": layer.frame.transition.started,
+                "completed": layer.frame.transition.completed, "interrupted": layer.frame.transition.interrupted.map(blend)});
+        }
         report["triggers_after"] = triggers(controller);
         for (trace, event) in report["events"].as_array_mut().into_iter().flatten().zip(runtime.delivered_events()) {
             trace["layer"] = json!(format!("{:?}", event.layer));
@@ -409,6 +450,19 @@ fn channels(world: &World, owner: Entity) -> Result<Vec<Value>, String> {
         }
     }
     Ok(channels)
+}
+
+fn bone_channels(world: &World, owner: Entity) -> Result<(Vec<Value>, Vec<u32>), String> {
+    let slot = 1;
+    let target = world.get::<AnimationPlayer2D>(owner).and_then(|player| player.bindings().get(&slot))
+        .and_then(|binding| binding.target(world)).ok_or("missing bone fixture binding in slot 1")?;
+    let rig = resolved_sprite_rig_2d(world, target).ok_or("missing resolved rig for bone fixture")?;
+    let overrides = world.get::<SpriteSkinPose2D>(target).map(|pose| &pose.overrides);
+    let channels = rig.asset().skeleton.joints.iter().map(|joint| {
+        let pose = overrides.and_then(|poses| poses.get(&joint.id)).copied().unwrap_or(joint.bind_pose);
+        channel(slot, TrackProperty2D::BonePose2D(joint.id), &AnimationValue2D::BonePose2D(pose))
+    }).collect();
+    Ok((channels, overrides.into_iter().flat_map(|poses| poses.keys().copied()).collect()))
 }
 
 fn channel(slot: u32, property: TrackProperty2D, value: &AnimationValue2D) -> Value {

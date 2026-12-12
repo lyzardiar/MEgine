@@ -206,7 +206,7 @@ fn frame_debug_graph_sg05_maps_real_passes_and_preserves_snapshot_on_truncation(
         particle_2d_order: Vec::new(), lod_view: None, geometry_camera: None, render_graph: RenderGraphCaptureState::default(), unmapped_pass_indices: Vec::new(),
     };
     let mut graphs = Vec::new();
-    let mut trace = FrameTrace::new(CaptureRun::Capture { report: &mut report, timing: &mut timing, graphs: &mut graphs }, DrawTruncateCursor::default(), Mat4::IDENTITY);
+    let mut trace = FrameTrace::new(CaptureRun::Capture { report: &mut report, timing: &mut timing, graphs: &mut graphs, pixel_history: None }, DrawTruncateCursor::default(), Mat4::IDENTITY);
     encode_sg05(&gpu, &view, &pipeline, Some(&mut trace), &probe);
     assert_eq!(probe.load(Ordering::Relaxed), 1);
     let durations = timing.finish(&gpu).unwrap();

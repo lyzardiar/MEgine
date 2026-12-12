@@ -26,13 +26,25 @@ impl crate::NativeEditorRunner {
 }
 
 impl EditorInputController {
+    pub(super) fn authoring_motion(&mut self, tree: Option<&UiTree>, state: &mut EditorState, app: &mut App) -> bool {
+        let x = self.cursor_px[0];
+        self.move_frame_debugger_picker(tree, state);
+        crate::nav_actions::link::input::motion(state, app, self.cursor_px, self.modifiers.control_key())
+            || crate::inspector_2d::adaptive::motion(state, app, x)
+            || crate::physics_2d::area_force::move_number_drag(state, x)
+            || self.motion_sprite_shape(state, app)
+            || self.ik_inspector_motion(app)
+            || self.ik2d_motion(tree, state, app)
+    }
+
     pub(super) fn authoring_pointer(&mut self, button: MouseButton, btn_state: ElementState, tree: &UiTree, state: &mut EditorState, app: &mut App, renderer: Option<&SceneRenderer>) -> bool {
+        if btn_state == ElementState::Released && self.release_frame_debugger(button, tree, state) { return true; }
         if button == MouseButton::Left && !btn_state.is_pressed() && crate::inspector_2d::adaptive::release(state, app, self.cursor_px[0]) { return true; }
         if button == MouseButton::Left && !btn_state.is_pressed() && crate::physics_2d::area_force::finish_number_drag(state, app, self.cursor_px[0]) { return true; }
         if crate::nav_actions::link::input::pointer(state, app, tree, self.cursor_px, button, btn_state,
             self.active_drag.is_none() && !self.space_held && !self.modifiers.alt_key() && state.tile_brush.mode().is_none() && state.script_debug.paused.is_none(),
             renderer) { return true; }
-        self.ik_inspector_pointer(button, btn_state, tree, state, app) || self.ik2d_pointer(button, btn_state, tree, state, app)
+        self.button_sprite_shape(tree, state, app, button, btn_state) || self.ik_inspector_pointer(button, btn_state, tree, state, app) || self.ik2d_pointer(button, btn_state, tree, state, app)
     }
 
     pub(super) fn move_rect_drag(&mut self, mut drag: crate::rect_tool::RectDrag, cursor: [f32; 2], tree: Option<&me_ui::UiTree>, state: &EditorState, app: &mut App) {
@@ -105,6 +117,8 @@ impl EditorInputController {
     }
 
     pub(crate) fn handle_window_focus_lost(&mut self, state: &mut EditorState, app: &mut App) {
+        state.tools.frame_dbg.pixel_history.cancel_pick();
+        if matches!(self.active_drag, Some(super::ActiveDrag::FrameDebugPick { .. } | super::ActiveDrag::FrameDebugPan { .. })) { self.active_drag = None; }
         crate::nav_actions::link::input::finish_drag(state, app, false);
         crate::nav_actions::link::input::finish_draft(state, app, false, false);
         state.nav.link.direction = None;
@@ -150,7 +164,7 @@ impl EditorInputController {
         crate::inspector_particle_3d::window_unfocus(state);
         crate::particle_preview::input::window_blur(&mut state.particle_preview);
         state.tile_brush.cancel("Window lost focus");
-        self.cancel_scene_handles(state, app);
+        self.cancel_scene_handles(state, app, false);
         if crate::render_texture_actions::is_open(state) || crate::inspector_camera_follow_2d::picker::is_open(state) || crate::sprite_importer::normal_map::picker_open(state) { state.close_menus(); }
         self.tile_brush_pointer_left(state);
         self.cancel_sprite_asset_drag(state);
@@ -167,6 +181,7 @@ impl EditorInputController {
     }
 
     pub(crate) fn handle_window_cursor_left(&mut self, state: &mut EditorState, app: &mut App) {
+        state.tools.frame_dbg.pixel_history.hovered = None;
         crate::nav_actions::link::input::finish_drag(state, app, false);
         state.ik2d_hover = None;
         crate::state::audio::overlay::gizmos::pointer_left(state);

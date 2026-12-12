@@ -4,7 +4,8 @@ use me_gpu::{OrderedPrimitive, OrderedQuad, WorldProjectedTriangle};
 
 use crate::sprite_shape_mesh::Triangle;
 
-pub(super) fn validate_model(model: Mat4, area: f64) -> Result<(), SplineShapeError> {
+/// Validates the SpriteShape2D world plane and, when known, its projected area.
+pub fn validate_sprite_shape_transform(model: Mat4, area: Option<f64>) -> Result<(), SplineShapeError> {
     let [x, y, z, w] = [model.x_axis, model.y_axis, model.z_axis, model.w_axis];
     if !model.is_finite() || [x.w, y.w, z.w, w.w] != [0.0, 0.0, 0.0, 1.0] { return Err(SplineShapeError::InvalidTransform); }
     let [x, y, z] = [x, y, z].map(|v| v.truncate().as_dvec3());
@@ -12,7 +13,7 @@ pub(super) fn validate_model(model: Mat4, area: f64) -> Result<(), SplineShapeEr
     if x.z.abs() > x.length() * 1.0e-5 || y.z.abs() > y.length() * 1.0e-5 || jacobian == 0.0 || x.cross(y).dot(z) == 0.0 {
         return Err(SplineShapeError::InvalidTransform);
     }
-    if jacobian.abs() * area <= MIN_SPLINE_AREA { return Err(SplineShapeError::DegenerateContour); }
+    if area.is_some_and(|area| jacobian.abs() * area <= MIN_SPLINE_AREA) { return Err(SplineShapeError::DegenerateContour); }
     Ok(())
 }
 
