@@ -4,6 +4,8 @@
 
 ## 2026-12-13　原生编辑器交互审查
 
+- `E103`、`E104`、`E105` 对应 `abd74bb7f5..3554198d7a`（含首尾）。Windows Debug 首两轮因旧版归档序列化和 Quality 命令位置错误中止，修复后通过场景 1、UI Bridge 2、编辑器 24/25。修正光标间隔输入追加旧值后，同组编辑器回归 10/10 退出 0。证据在本地 `tmp/docs-artifacts/editor-wave2/batch30-*`。待原生输入法及高 DPI 手柄联测。
+
 - `E100`、`E101`、`E102` 对应 `5422be72b3..06fd4973eb`（含首尾）。Windows Debug 12/12 通过，退出 0。覆盖 2D Sprite、Overlay、透视与等轴取景、导航及焦点、另存为和历史分支、未入历史编辑及外部冲突。证据在本地 `tmp/docs-artifacts/editor-wave2/batch29-integrated.*`。待高 DPI 实窗与长场景延迟。
 
 - `E97`、`E98`、`E99` 对应 `919180f502..7e189b01fa`（含首尾）。Windows Debug 首编发现 Overdraw 与辅助线的借用冲突，调整后编辑器 9/9、渲染 2/2 通过，退出 0。含锁定切换、同名替换、导入草稿、Prefab 与主颜色剔除 GPU 像素对比。证据在本地 `tmp/docs-artifacts/editor-wave2/batch28-*`。待复杂真实场景与其他驱动。
