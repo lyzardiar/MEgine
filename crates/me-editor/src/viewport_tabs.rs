@@ -14,7 +14,6 @@ use crate::scene_camera::SCENE_AXIS_VIEWS;
 use crate::state::{EditorState, HandlePivot, HandleSpace, OpenMenu};
 use crate::theme_ext::pk;
 use crate::tile_anim_scene_preview as tile_anim;
-use me_base::Vec3;
 use me_render::{DebugViewMode, ExtractedScene, GizmoMode};
 use me_scene::{CanvasRenderMode, UiCanvas};
 use me_ui::icons::lucide as ic;
