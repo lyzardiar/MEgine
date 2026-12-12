@@ -3,6 +3,7 @@
 //! Recheck reruns the query against live objects without reading files during layout.
 
 mod collect;
+pub(crate) use collect::visit_sprites;
 #[cfg(test)]
 mod tests;
 mod unresolved;

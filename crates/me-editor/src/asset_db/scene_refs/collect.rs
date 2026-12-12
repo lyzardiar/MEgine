@@ -49,16 +49,7 @@ pub(super) fn visit(state: &EditorState, app: &App, entity: Entity, mut emit: im
             AnimationDriver2D::Unassigned => {}
         }
     }
-    if let Some(sprite) = world.get::<me_render::SpriteRenderer>(entity) {
-        emit("Sprite", sprite.sprite_guid, &sprite.sprite_path, sprite.sprite_slice_id);
-    }
-    if let Some(mask) = world.get::<me_render::SpriteMask2D>(entity) {
-        emit("Mask", mask.sprite_guid, &mask.sprite_path, mask.sprite_slice_id);
-    }
-    if let Some(shape) = world.get::<me_render::SpriteShape2D>(entity) {
-        emit("Shape fill", shape.fill_sprite_guid, &shape.fill_sprite_path, shape.fill_sprite_slice_id);
-        emit("Shape edge", shape.edge_sprite_guid, &shape.edge_sprite_path, shape.edge_sprite_slice_id);
-    }
+    visit_sprites(app, entity, &mut emit);
     if let Some(skin) = world.get::<me_render::SpriteSkin2D>(entity) {
         emit("Sprite rig", skin.rig_guid, &skin.rig_path, 0);
     }
@@ -74,15 +65,6 @@ pub(super) fn visit(state: &EditorState, app: &App, entity: Entity, mut emit: im
                 }
             }
         }
-    }
-    if let Some(vfx) = world.get::<me_vfx::ParticleSystem2D>(entity) {
-        emit("2D particle", vfx.sprite_guid, &vfx.sprite_path, vfx.sprite_slice_id);
-        for (i, frame) in vfx.flipbook.frames.iter().enumerate() {
-            emit(&format!("Flipbook [{i}]"), frame.sprite_guid, &frame.sprite_path, frame.sprite_slice_id);
-        }
-    }
-    if let Some(vfx) = world.get::<me_vfx::ParticleSystem3D>(entity) {
-        emit("3D particle", vfx.sprite_guid, &vfx.sprite_path, vfx.sprite_slice_id);
     }
     if let Some(camera) = world.get::<me_scene::CameraTargetTexture>(entity) {
         emit("Camera target", camera.target_guid, &camera.target_path, 0);
@@ -113,7 +95,6 @@ pub(super) fn visit(state: &EditorState, app: &App, entity: Entity, mut emit: im
         }
     }
     if let Some(image) = world.get::<me_scene::UiImage>(entity) {
-        emit("Image", image.sprite_guid, &image.sprite_path, image.sprite_slice_id);
         emit("Image target", image.render_texture_guid, &image.render_texture_path, 0);
     }
     if let Some(raw) = world.get::<me_scene::UiRawImage>(entity) {
@@ -126,13 +107,41 @@ pub(super) fn visit(state: &EditorState, app: &App, entity: Entity, mut emit: im
         for (i, font) in text.fallback_fonts.iter().enumerate() {
             emit(&format!("Fallback [{i}]"), font.guid, &font.path, 0);
         }
+    }
+    if let Some(table) = world.get::<me_scene::LocalizedTextBinding>(entity).and_then(|b| b.table.as_ref()) {
+        emit("String table", table.guid, &table.path, 0);
+    }
+}
+
+pub(crate) fn visit_sprites(app: &App, entity: Entity, mut emit: impl FnMut(&str, Option<AssetGuid>, &str, u32)) {
+    let world = &app.world;
+    if let Some(sprite) = world.get::<me_render::SpriteRenderer>(entity) {
+        emit("Sprite", sprite.sprite_guid, &sprite.sprite_path, sprite.sprite_slice_id);
+    }
+    if let Some(mask) = world.get::<me_render::SpriteMask2D>(entity) {
+        emit("Mask", mask.sprite_guid, &mask.sprite_path, mask.sprite_slice_id);
+    }
+    if let Some(shape) = world.get::<me_render::SpriteShape2D>(entity) {
+        emit("Shape fill", shape.fill_sprite_guid, &shape.fill_sprite_path, shape.fill_sprite_slice_id);
+        emit("Shape edge", shape.edge_sprite_guid, &shape.edge_sprite_path, shape.edge_sprite_slice_id);
+    }
+    if let Some(vfx) = world.get::<me_vfx::ParticleSystem2D>(entity) {
+        emit("2D particle", vfx.sprite_guid, &vfx.sprite_path, vfx.sprite_slice_id);
+        for (i, frame) in vfx.flipbook.frames.iter().enumerate() {
+            emit(&format!("Flipbook [{i}]"), frame.sprite_guid, &frame.sprite_path, frame.sprite_slice_id);
+        }
+    }
+    if let Some(vfx) = world.get::<me_vfx::ParticleSystem3D>(entity) {
+        emit("3D particle", vfx.sprite_guid, &vfx.sprite_path, vfx.sprite_slice_id);
+    }
+    if let Some(image) = world.get::<me_scene::UiImage>(entity) {
+        emit("Image", image.sprite_guid, &image.sprite_path, image.sprite_slice_id);
+    }
+    if let Some(text) = world.get::<me_scene::UiText>(entity) {
         for binding in &text.inline_sprite_bindings {
             let sprite = &binding.sprite;
             emit(&format!("Inline {}", binding.key), sprite.guid, &sprite.path, sprite.slice_id);
         }
-    }
-    if let Some(table) = world.get::<me_scene::LocalizedTextBinding>(entity).and_then(|b| b.table.as_ref()) {
-        emit("String table", table.guid, &table.path, 0);
     }
     if let Some(dropdown) = world.get::<me_scene::UiDropdown>(entity) {
         for (i, option) in dropdown.options.iter().enumerate() {

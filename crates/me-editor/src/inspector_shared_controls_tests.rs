@@ -149,6 +149,74 @@ fn canvas_inspector_sprite_search_bind_clear() {
 }
 
 #[test]
+fn sprite_browser_native_search_selection_composition_and_grid_focus() {
+    use winit::event::Ime;
+    let mut p = Probe::new(368.0, "TopRight_BadgeIcon", Some(CANVAS));
+    let before = p.app.world.get::<me_scene::UiImage>(p.entity).unwrap().clone();
+    p.state.game_window_focus(&mut p.app, true);
+    p.click("UiImgSpritePickBtn");
+    p.key(KeyCode::KeyA, ModifiersState::empty(), Some("old query"));
+    p.key(KeyCode::KeyA, ModifiersState::CONTROL, None);
+    assert!(crate::workspace::find_rect(&p.tree(), "SpriteBrowserSearch::selection").is_some());
+    p.state.sync_replay_ime(&mut p.app);
+    p.state.route_native_ime(&mut p.app, Ime::Preedit("猫".into(), Some((3, 3))));
+    p.tap(KeyCode::Enter);
+    assert!(crate::workspace::find_rect(&p.tree(), "SpriteBrowserSearch::preedit").is_some());
+    p.state.route_native_ime(&mut p.app, Ime::Commit("猫xy".into()));
+    p.tap(KeyCode::Home);
+    p.tap(KeyCode::Delete);
+    p.key(KeyCode::ArrowRight, ModifiersState::SHIFT, None);
+    p.key(KeyCode::KeyB, ModifiersState::empty(), Some("熊"));
+    assert!(matches!(&node(&p.tree(), "SpriteBrowserSearch::value").kind, WidgetKind::TextInput {value, ..} if value == "熊y"));
+    assert!(crate::workspace::find_rect(&p.tree(), "SpriteBrowser::empty").is_some());
+    p.tap(KeyCode::Tab);
+    assert!(crate::workspace::find_rect(&p.tree(), "SpriteBrowserSearch::caret").is_none());
+    p.tap(KeyCode::Delete);
+    p.tap(KeyCode::Escape);
+    assert_eq!(p.app.world.get::<me_scene::UiImage>(p.entity), Some(&before));
+}
+
+#[test]
+fn sprite_browser_scene_sprite_swap_shows_only_the_referenced_slice() {
+    let mut p = Probe::new(368.0, "TopRight_BadgeIcon", Some(CANVAS));
+    let path = "sprite-atlas-pixel-perfect/Textures/Panel.png";
+    let index = p.state.asset_index.iter().position(|entry| entry.path.ends_with(path)).unwrap();
+    let sprite = me_scene::CanvasSpriteRef { guid: None, path: p.state.rel_path(&p.state.asset_index[index].path), slice_id: 3 };
+    let mut button = me_scene::UiButton::default();
+    button.sprites.hovered = Some(sprite.clone());
+    p.app.world.spawn((LocalTransform::default(), button));
+    let transient = me_scene::UiText { inline_sprite_bindings: vec![me_scene::InlineSpriteBinding {
+        key: "transient".into(), sprite: me_scene::InlineSpriteRef { slice_id: 0, ..sprite.clone() }, ..Default::default()
+    }], ..Default::default() };
+    let inline_owner = p.app.world.spawn((LocalTransform::default(), me_scene::TransientSceneEntity, transient)).id();
+    p.click("UiImgSpritePickBtn");
+    p.click("SpriteBrowserScene");
+    p.key(KeyCode::KeyP, ModifiersState::empty(), Some(path));
+    let name = format!("CanvasPick_UiImgSpritePickBtn_{index}-3::thumbnail");
+    let tree = p.tree();
+    let thumb = rect(&tree, &name);
+    let ids: Vec<_> = tree.iter().filter_map(|(_, n)| match &n.kind {
+        WidgetKind::ViewportSlot { view_id, .. } if crate::inspector_2d::sprite_browser::slot(*view_id) => Some(*view_id),
+        _ => None,
+    }).collect();
+    assert_eq!(ids.len(), 1);
+    let reference = crate::inspector_2d::sprite_browser::reference(&p.state, ids[0]).unwrap();
+    assert_eq!((reference.path, reference.slice_id), (sprite.path, 3));
+    p.click("SpriteBrowserZoom");
+    assert!(rect(&p.tree(), &name).width > thumb.width);
+    p.click("SpriteBrowserZoomOut");
+    near(rect(&p.tree(), &name).width, thumb.width);
+    p.tap(KeyCode::Escape);
+    p.app.world.entity_mut(inline_owner).remove::<me_scene::TransientSceneEntity>();
+    p.click("UiImgSpritePickBtn");
+    p.click("SpriteBrowserScene");
+    p.key(KeyCode::KeyP, ModifiersState::empty(), Some(path));
+    let tree = p.tree();
+    assert!(crate::workspace::find_rect(&tree, &format!("CanvasPick_UiImgSpritePickBtn_{index}::thumbnail")).is_some());
+    assert!(crate::workspace::find_rect(&tree, &name).is_some());
+}
+
+#[test]
 fn canvas_inspector_sprite_slice_round_trip() {
     let path = "sprite-atlas-pixel-perfect/Textures/Panel.png";
     let mut p = Probe::new(368.0, "TopRight_BadgeIcon", Some(CANVAS));
@@ -168,6 +236,7 @@ fn canvas_inspector_sprite_slice_round_trip() {
     let before = p.sprite().clone();
     p.click("SpriteAssetPickBtn");
     p.key(KeyCode::KeyP, ModifiersState::empty(), Some(path));
+    p.tap(KeyCode::Tab);
     p.tap(KeyCode::ArrowRight);
     p.tap(KeyCode::Enter);
     assert_eq!(p.sprite().sprite_slice_id, 3);

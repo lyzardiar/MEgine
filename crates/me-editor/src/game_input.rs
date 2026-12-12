@@ -572,6 +572,9 @@ impl crate::NativeEditorRunner {
                 if self.editor_state.external_projects.routed() {
                     return crate::workspace::find_rect(tree, "ExternalPath").map(|r| [r.x, r.y, r.width, r.height]);
                 }
+                if crate::inspector_2d::sprite_browser::search_owner(&self.editor_state).is_some() {
+                    return crate::workspace::find_rect(tree, "SpriteBrowserSearch::caret").map(|r| [r.x, r.y, r.width, r.height]);
+                }
                 if let Some(field) = crate::inspector_font_ui::ime_field(&self.editor_state) {
                     return crate::workspace::find_rect(tree, field).map(|r| [r.x, r.y, r.width, r.height]);
                 }

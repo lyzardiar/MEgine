@@ -57,7 +57,10 @@ impl ProjectSpriteSource {
 }
 
 fn applied_slices(path: &Path) -> Option<AssetMeta> {
-    let mut meta = crate::canvas_preview::asset_meta(path)?;
+    multiple_sprite_meta(crate::canvas_preview::asset_meta(path)?)
+}
+
+fn multiple_sprite_meta(mut meta: AssetMeta) -> Option<AssetMeta> {
     if meta.importer != ImporterKind::Sprite || meta.sprite.mode != SpriteMode::Multiple { return None; }
     meta.sprite.slices.retain(|slice| slice.id != 0);
     (!meta.sprite.slices.is_empty()).then_some(meta)
@@ -216,9 +219,14 @@ impl EditorState {
                 break;
             }
         }
+        self.sprite_picker_guid_indices.clear();
         self.project_sprite_sources = self.asset_index.iter().enumerate().filter_map(|(index, entry)| {
             if entry.is_dir || !crate::canvas_ops::image_asset(&entry.path) { return None; }
-            let meta = applied_slices(&entry.path)?;
+            let meta = crate::canvas_preview::asset_meta(&entry.path)?;
+            if !meta.guid.is_zero() {
+                self.sprite_picker_guid_indices.entry(meta.guid).and_modify(|index| *index = None).or_insert(Some(index));
+            }
+            let meta = multiple_sprite_meta(meta)?;
             Some((entry.path.clone(), ProjectSpriteSource { index, guid: meta.guid, slices: meta.sprite.slices }))
         }).collect();
         if !self.expanded_project_sprites.is_empty() {
