@@ -4,6 +4,8 @@ use me_base::AssetGuid;
 use rkyv::{Archive, Deserialize as RkyvDeserialize, Serialize as RkyvSerialize};
 use std::{fs::{self, File, OpenOptions}, io::{self, Read, Seek, Write}, path::{Path, PathBuf}};
 
+use std::sync::atomic::{AtomicBool, Ordering};
+
 mod envelope;
 mod ogg;
 mod vorbis_guard;
@@ -123,12 +125,32 @@ enum Format { Wav(wav::Wav), Ogg(ogg::Ogg) }
 
 struct Source { file: File, metadata: fs::Metadata, format: Format }
 
+fn check_cancelled(cancelled: &AtomicBool) -> io::Result<()> {
+    if cancelled.load(Ordering::Relaxed) { Err(io::Error::other("Audio import cancelled")) } else { Ok(()) }
+}
+
+struct CheckedReader<'a, R> { reader: &'a mut R, cancelled: &'a AtomicBool }
+
+impl<R: Read> Read for CheckedReader<'_, R> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        check_cancelled(self.cancelled)?;
+        self.reader.read(buf)
+    }
+}
+impl<R: Seek> Seek for CheckedReader<'_, R> {
+    fn seek(&mut self, position: io::SeekFrom) -> io::Result<u64> {
+        check_cancelled(self.cancelled)?;
+        self.reader.seek(position)
+    }
+}
+
 impl Source {
     fn open(path: &Path) -> Result<Self, AssetError> {
-        Self::open_bounded(path, u64::MAX)
+        Self::open_bounded(path, u64::MAX, &AtomicBool::new(false))
     }
 
-    fn open_bounded(path: &Path, max_bytes: u64) -> Result<Self, AssetError> {
+    fn open_bounded(path: &Path, max_bytes: u64, cancelled: &AtomicBool) -> Result<Self, AssetError> {
+        check_cancelled(cancelled)?;
         let ext = path.extension().and_then(|ext| ext.to_str()).unwrap_or_default().to_ascii_lowercase();
         if !matches!(ext.as_str(), "wav" | "ogg") { return Err(AudioImportError::UnsupportedExtension { ext }.into()); }
         let metadata = fs::symlink_metadata(path)?;
@@ -158,8 +180,9 @@ impl Source {
             return Err(AudioImportError::ContainerExtensionMismatch { ext, detected: String::from_utf8_lossy(head).escape_default().to_string() }.into());
         }
         file.rewind()?;
-        let format = if wav { Format::Wav(wav::Wav::read(&mut file, metadata.len())?) }
-            else { Format::Ogg(ogg::Ogg::read(&mut file, metadata.len())?) };
+        let mut input = CheckedReader { reader: &mut file, cancelled };
+        let format = if wav { Format::Wav(wav::Wav::read(&mut input, metadata.len())?) }
+            else { Format::Ogg(ogg::Ogg::read(&mut input, metadata.len())?) };
         Ok(Self { file, metadata, format })
     }
 
@@ -175,7 +198,7 @@ impl Source {
     }
 
     #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
-    fn key(&mut self, meta: &AssetMeta, portable: bool) -> Result<CookKey, AssetError> {
+    fn key(&mut self, meta: &AssetMeta, portable: bool, cancelled: &AtomicBool) -> Result<CookKey, AssetError> {
         let mut tag = [0; 27];
         tag[..8].copy_from_slice(if portable { b"audio_r1" } else { b"audio_v1" });
         tag[8..24].copy_from_slice(meta.guid.as_bytes());
@@ -186,7 +209,7 @@ impl Source {
         hash.update(&COOKER_VERSION.to_le_bytes());
         hash.update(&tag);
         self.file.rewind()?;
-        hash.update_reader(&mut self.file)?;
+        hash.update_reader(CheckedReader { reader: &mut self.file, cancelled })?;
         self.check_unchanged()?;
         Ok(CookKey(*hash.finalize().as_bytes()))
     }
@@ -204,9 +227,17 @@ impl Source {
 /// The callback receives channel count, total sample frames and the next complete frames.
 /// Discard partial results on error. The byte limit applies before container parsing.
 pub fn visit_audio_samples(
-    path: &Path, max_bytes: u64, max_frames: u64, mut visit: impl FnMut(u16, u64, &[f32]),
+    path: &Path, max_bytes: u64, max_frames: u64, visit: impl FnMut(u16, u64, &[f32]),
 ) -> Result<(), AssetError> {
-    let mut source = Source::open_bounded(path, max_bytes)?;
+    visit_audio_samples_cancellable(path, max_bytes, max_frames, &AtomicBool::new(false), visit)
+}
+
+/// Interruptible container scan and sample decode for selection-scoped previews.
+pub fn visit_audio_samples_cancellable(
+    path: &Path, max_bytes: u64, max_frames: u64, cancelled: &AtomicBool,
+    mut visit: impl FnMut(u16, u64, &[f32]),
+) -> Result<(), AssetError> {
+    let mut source = Source::open_bounded(path, max_bytes, cancelled)?;
     let layout = source.layout();
     if layout.frames > max_frames { return Err(decode_error("audio exceeds the decoded frame budget")); }
     let mut remaining = layout.frames;
@@ -215,6 +246,7 @@ pub fn visit_audio_samples(
         if samples.len() % channels != 0 { return Err(corrupt("incomplete decoded sample frame")); }
         let frames = samples.len() / channels;
         remaining = remaining.checked_sub(frames as u64).ok_or_else(|| corrupt("decoded past the declared frame count"))?;
+        check_cancelled(cancelled)?;
         visit(layout.channels, layout.frames, samples);
         Ok(())
     })?;
@@ -234,7 +266,18 @@ pub fn probe_audio_file(path: &Path) -> Result<AudioProbe, AssetError> {
 /// Validate, cook, and publish a first-time sidecar. Authored sidecar bytes are preserved on reimport.
 #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
 pub fn import_audio(cache: &CookCache, path: &Path, relative: &str) -> Result<(AssetMeta, CookedAudioClip), AssetError> {
-    let mut source = Source::open(path)?;
+    import_audio_cancellable(cache, path, relative, &AtomicBool::new(false), || Ok(()))
+}
+
+/// Import on behalf of a selection-scoped worker. Cancellation discards staged output.
+/// Recheck the caller's source revision immediately before publication. Once a new
+/// sidecar is published, finish publishing its matching locator.
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+pub fn import_audio_cancellable(
+    cache: &CookCache, path: &Path, relative: &str, cancelled: &AtomicBool,
+    validate_revision: impl Fn() -> io::Result<()>,
+) -> Result<(AssetMeta, CookedAudioClip), AssetError> {
+    let mut source = Source::open_bounded(path, u64::MAX, cancelled)?;
     let sidecar = AssetMeta::sidecar_path(path);
     let existing = read_sidecar(path, relative)?;
     let meta = existing.clone().unwrap_or_else(|| {
@@ -243,10 +286,15 @@ pub fn import_audio(cache: &CookCache, path: &Path, relative: &str) -> Result<(A
         meta.audio = AudioImportSettings::for_source(layout.frames, layout.rate);
         meta
     });
-    let (key, clip) = cook_source(cache, &mut source, &meta, false)?;
+    let (key, clip) = cook_source(cache, &mut source, &meta, false, cancelled)?;
+    check_cancelled(cancelled)?;
+    validate_revision()?;
     if existing.is_none() && let Err(err) = me_project::atomic_ron(&sidecar, &meta, false) {
         if let Some(saved) = read_sidecar(path, relative)? {
-            let clip = cook_audio(cache, path, &saved)?;
+            let (key, clip) = cook_source(cache, &mut Source::open_bounded(path, u64::MAX, cancelled)?, &saved, false, cancelled)?;
+            check_cancelled(cancelled)?;
+            validate_revision()?;
+            crate::audio_index::publish_locator(cache.root(), saved.guid, key)?;
             return Ok((saved, clip));
         }
         return Err(io::Error::other(err.to_string()).into());
@@ -258,7 +306,7 @@ pub fn import_audio(cache: &CookCache, path: &Path, relative: &str) -> Result<(A
 /// Cook with supplied settings. Callers that author settings own the sidecar write.
 #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
 pub fn cook_audio(cache: &CookCache, path: &Path, meta: &AssetMeta) -> Result<CookedAudioClip, AssetError> {
-    let (key, clip) = cook_source(cache, &mut Source::open(path)?, meta, false)?;
+    let (key, clip) = cook_source(cache, &mut Source::open(path)?, meta, false, &AtomicBool::new(false))?;
     crate::audio_index::publish_locator(cache.root(), meta.guid, key)?;
     Ok(clip)
 }
@@ -266,7 +314,7 @@ pub fn cook_audio(cache: &CookCache, path: &Path, meta: &AssetMeta) -> Result<Co
 /// Cook MECOOK2R audio for packages whose runtime uses bounded raw PCM and Vorbis readers.
 #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
 pub fn cook_audio_portable(cache: &CookCache, path: &Path, meta: &AssetMeta) -> Result<CookedAudioClip, AssetError> {
-    let (key, clip) = cook_source(cache, &mut Source::open(path)?, meta, true)?;
+    let (key, clip) = cook_source(cache, &mut Source::open(path)?, meta, true, &AtomicBool::new(false))?;
     crate::audio_index::publish_locator(cache.root(), meta.guid, key)?;
     Ok(clip)
 }
@@ -282,7 +330,7 @@ pub(crate) fn read_sidecar(path: &Path, relative: &str) -> Result<Option<AssetMe
 }
 
 #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
-fn cook_source(cache: &CookCache, source: &mut Source, meta: &AssetMeta, portable: bool) -> Result<(CookKey, CookedAudioClip), AssetError> {
+fn cook_source(cache: &CookCache, source: &mut Source, meta: &AssetMeta, portable: bool, cancelled: &AtomicBool) -> Result<(CookKey, CookedAudioClip), AssetError> {
     if meta.guid.is_zero() || !matches!(meta.importer, ImporterKind::Audio | ImporterKind::Raw) {
         return Err(decode_error("invalid audio sidecar GUID or importer"));
     }
@@ -295,7 +343,7 @@ fn cook_source(cache: &CookCache, source: &mut Source, meta: &AssetMeta, portabl
         return Err(decode_error("DecompressOnLoad PCM exceeds 256 MiB"));
     }
     if let Format::Ogg(ogg) = &source.format { ogg.check_backing_limits(meta.audio.load_type)?; }
-    let key = source.key(meta, portable)?;
+    let key = source.key(meta, portable, cancelled)?;
     let target = cache.path_for(key);
     if let Ok(clip) = envelope::load_with_format(&target, portable)
         && clip.header.guid == meta.guid && clip.header.load_type == meta.audio.load_type
@@ -307,19 +355,19 @@ fn cook_source(cache: &CookCache, source: &mut Source, meta: &AssetMeta, portabl
     let (_temporary, mut payload) = envelope::stage(cache.root())?;
     let mut writer = PcmWriter::new(layout.channels, channels, encoding, meta.audio.load_type != AudioLoadType::DecompressOnLoad);
     let (setup_len, seek_table) = if encoding == AudioPayloadEncoding::OggVorbis {
-        source.decode(|samples| writer.consume(samples, &mut io::sink()))?;
+        source.decode(|samples| { check_cancelled(cancelled)?; writer.consume(samples, &mut io::sink()) })?;
         source.file.rewind()?;
-        io::copy(&mut source.file, &mut payload)?;
+        io::copy(&mut CheckedReader { reader: &mut source.file, cancelled }, &mut payload)?;
         let Format::Ogg(ogg) = &mut source.format else { unreachable!() };
         (ogg.setup_len, std::mem::take(&mut ogg.seek_table))
     } else if compression == AudioPayloadCompression::Zstd {
         let mut encoder = zstd::stream::write::Encoder::new(&mut payload, 3)?;
         encoder.set_pledged_src_size(Some(raw_bytes))?;
-        source.decode(|samples| writer.consume(samples, &mut encoder))?;
+        source.decode(|samples| { check_cancelled(cancelled)?; writer.consume(samples, &mut encoder) })?;
         encoder.finish()?;
         (0, Vec::new())
     } else {
-        source.decode(|samples| writer.consume(samples, &mut payload))?;
+        source.decode(|samples| { check_cancelled(cancelled)?; writer.consume(samples, &mut payload) })?;
         (0, std::mem::take(&mut writer.seek_table))
     };
     source.check_unchanged()?;
@@ -332,7 +380,7 @@ fn cook_source(cache: &CookCache, source: &mut Source, meta: &AssetMeta, portabl
         payload_byte_len: payload.stream_position()?, ogg_setup_byte_len: setup_len, seek_table,
     };
     payload.rewind()?;
-    Ok((key, envelope::publish(&target, header, &mut payload, portable)?))
+    Ok((key, envelope::publish(&target, header, &mut CheckedReader { reader: &mut payload, cancelled }, portable)?))
 }
 
 fn peak_dbfs(peak: f32) -> f32 { if peak <= 1.0e-6 { -120.0 } else { 20.0 * peak.log10() } }

@@ -228,6 +228,11 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, path: &Pa
         tree.add_child(bar, row);
         tree.add_child(body, bar);
     }
+    if draft.loading {
+        text(tree, body, "AudioPreviewLoading", "Loading audio preview…", pk::MUTED, false);
+        set_scroll_max(state, 3, 0.0);
+        return root;
+    }
     let asset = match &draft.asset {
         Ok(asset) => asset,
         Err(error) => {
@@ -287,7 +292,10 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, path: &Pa
     if narrow { text(tree, row, "AudioAssetClock", &clock_text(&voice, clip.frames, clip.sample_rate, true), pk::TEXT, true); }
     tree.add_child(body, row);
     if !narrow { text(tree, body, "AudioAssetClock", &clock_text(&voice, clip.frames, clip.sample_rate, false), pk::TEXT, true); }
-    seek(tree, state, body, "AudioAssetWaveBar", usable, ratio(&voice, clip.frames), Some(&clip.peaks), !state.is_playing);
+    if let Some(message) = &clip.waveform_warning {
+        wrapped_text(tree, body, "AudioWaveformWarning", message, usable, pk::WARN);
+    }
+    seek(tree, state, body, "AudioAssetWaveBar", usable, ratio(&voice, clip.frames), clip.waveform_warning.is_none().then_some(&clip.peaks), !state.is_playing);
     diagnostic(tree, state, body, &owner, &voice, usable);
     set_scroll_max(state, 3, (480.0 + if state.audio.deferred.is_some() { 100.0 } else { 0.0 } - h).max(0.0));
     root

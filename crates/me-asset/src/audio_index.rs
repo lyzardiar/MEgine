@@ -34,6 +34,16 @@ impl AudioAssetIndex {
         Ok(Self { project, sources })
     }
 
+    /// Publish a single validated import without rescanning unrelated assets.
+    pub fn update_source(&mut self, source: AudioAssetSource) {
+        if self.sources.get(&source.guid).is_some_and(|entries| entries.contains(&source)) { return; }
+        self.sources.retain(|_, entries| {
+            entries.retain(|entry| entry.relative != source.relative);
+            !entries.is_empty()
+        });
+        self.sources.entry(source.guid).or_default().push(source);
+    }
+
     /// A path hint is diagnostic only. A moved source keeps its GUID and never resolves to a different asset.
     pub fn resolve(&self, guid: AssetGuid, hint: &str) -> Result<&AudioAssetSource, AssetError> {
         match self.sources.get(&guid).map(Vec::as_slice) {

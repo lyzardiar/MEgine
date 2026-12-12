@@ -152,8 +152,8 @@ fn spatial(app: &App, entity: Entity, source: &AudioSource, enabled: bool) -> (f
 fn start_voice(app: &mut App, root: &Path, owner: &Owner) -> Result<(), String> {
     let (clip, source, gain, pan) = match owner {
         Owner::Asset(path) => {
-            let info = assets::info(app, root, path).map_err(|error| error.message)?;
-            (AudioClipRef::Asset { guid: info.guid, path: String::new() }, AudioSource::default(), 1.0, 0.0)
+            let guid = assets::audition(app, root, path)?;
+            (AudioClipRef::Asset { guid, path: String::new() }, AudioSource::default(), 1.0, 0.0)
         }
         Owner::Source(entity) | Owner::Runtime(entity) => {
             let source = app.world.get::<AudioSource>(*entity).cloned().ok_or("AudioSource was removed")?;
@@ -162,7 +162,7 @@ fn start_voice(app: &mut App, root: &Path, owner: &Owner) -> Result<(), String> 
             (clip_ref(&source), source, gain, pan)
         }
     };
-    if let AudioClipRef::Asset { guid, .. } = clip { assets::register(app, root, guid)?; }
+    if !matches!(owner, Owner::Asset(_)) && let AudioClipRef::Asset { guid, .. } = clip { assets::register(app, root, guid)?; }
 
     let mut audio = app.world.get_non_send_mut::<AudioEngine>().ok_or("Audio Engine unavailable")?;
     if let Owner::Runtime(entity) = owner {
@@ -195,6 +195,15 @@ impl AudioHost for EditorAudioHost {
 
     fn inspect_asset(&self, app: &mut App, root: &Path, path: &Path) -> Result<AssetInfo, ImportError> {
         assets::inspect(app, root, path)
+    }
+
+    fn inspection_worker(&self, app: &App) -> Option<super::inspection::ReadPreview> {
+        app.world.get_non_send::<Runtime>().filter(|runtime| !runtime.headless)
+            .map(|_| assets::read_preview as super::inspection::ReadPreview)
+    }
+
+    fn accept_inspection(&self, app: &mut App, root: &Path, path: &Path, asset: &AssetInfo) {
+        assets::accept_inspection(app, root, path, asset);
     }
 
     fn refresh_assets(&self, app: &mut App, root: &Path) { assets::refresh(app, root); }

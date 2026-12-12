@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 
 pub(crate) struct AudioImportDraft {
     pub path: PathBuf,
+    pub loading: bool,
     pub asset: Result<AssetInfo, ImportError>,
     pub settings: Option<ImportSettings>,
     pub error: Option<String>,
@@ -16,9 +17,15 @@ pub(crate) struct AudioImportDraft {
 }
 
 impl AudioImportDraft {
-    fn new(path: &Path, asset: Result<AssetInfo, ImportError>) -> Self {
+    pub(super) fn new(path: &Path, asset: Result<AssetInfo, ImportError>) -> Self {
         let settings = asset.as_ref().ok().map(|asset| asset.settings);
-        Self { path: path.to_owned(), asset, settings, error: None, undo: Vec::new(), redo: Vec::new() }
+        Self { path: path.to_owned(), loading: false, asset, settings, error: None, undo: Vec::new(), redo: Vec::new() }
+    }
+
+    pub(super) fn pending(path: &Path) -> Self {
+        let mut draft = Self::new(path, Err(ImportError { message: "Audio preview is loading".into(), retained_cook: false }));
+        draft.loading = true;
+        draft
     }
 
     pub(crate) fn dirty(&self) -> bool { self.asset.as_ref().is_ok_and(|asset| Some(asset.settings) != self.settings) }
@@ -51,6 +58,8 @@ pub(crate) enum Deferred {
 pub(crate) fn inspect(state: &mut EditorState, app: &mut App, path: &Path) {
     if state.audio.draft.as_ref().is_some_and(|draft| draft.path == path) { return; }
     invalidate_preview(state, app);
+    state.audio.inspection.clear();
+    if is_audio(path) && super::inspection::request(state, app, path) { return; }
     state.audio.draft = if is_audio(path) {
         host(app).map(|host| {
             let result = if state.is_playing { host.asset(app, &state.project_root, path) } else { host.inspect_asset(app, &state.project_root, path) };
@@ -93,14 +102,21 @@ pub(crate) fn history(state: &mut EditorState, redo: bool) -> bool {
 fn apply(state: &mut EditorState, app: &mut App, reimport: bool) -> bool {
     let Some(host) = host(app) else { return false };
     let Some(draft) = &state.audio.draft else { return false };
+    if draft.loading { return false; }
     if !reimport && !draft.dirty() { return true; }
+    if draft.dirty() && !super::inspection::safe_to_apply(state, &draft.path) {
+        state.audio.draft.as_mut().unwrap().error = Some("Audio source or sidecar changed. Revert these edits to load the current file.".into());
+        return false;
+    }
     let path = draft.path.clone();
     let settings = if reimport { None } else { draft.settings };
     invalidate_preview(state, app);
+    if reimport && super::inspection::request(state, app, &path) { return true; }
     match host.import(app, &state.project_root, &path, settings) {
         Ok(asset) => {
             state.audio.draft = Some(AudioImportDraft::new(&path, Ok(asset)));
             super::input::index_project(state, app);
+            super::inspection::request(state, app, &path);
             true
         }
         Err(error) => {
@@ -130,6 +146,10 @@ pub(crate) fn voice(state: &EditorState, app: &App, owner: &Owner) -> super::Voi
 
 pub(crate) fn transport(state: &mut EditorState, app: &mut App, owner: Owner, action: Transport) {
     let Some(host) = host(app) else { return };
+    if let Owner::Asset(path) = &owner
+        && !matches!(action, Transport::Stop)
+        && (!active(state) || state.audio.draft.as_ref().is_none_or(|draft| draft.path != *path || draft.asset.is_err())
+            || !super::inspection::current_for_playback(state, app, path)) { return; }
     let preview = !matches!(owner, Owner::Runtime(_));
     if preview && state.is_playing { return; }
     let owns = state.audio.preview_owner.as_ref() == Some(&owner);
@@ -166,6 +186,7 @@ pub(crate) fn command(id: &str, state: &mut EditorState, app: &mut App, mut rend
     if !id.starts_with("AudioImport") && !id.starts_with("AudioAssetPreview") { return false; }
     if !active(state) || state.is_playing { return true; }
     let Some(draft) = &state.audio.draft else { return true };
+    if draft.loading { return true; }
     let owner = Owner::Asset(draft.path.clone());
     match id {
         "AudioImportDirtyStayBtn" => state.audio.deferred = None,
@@ -186,7 +207,11 @@ pub(crate) fn command(id: &str, state: &mut EditorState, app: &mut App, mut rend
             }
         }
         "AudioImportApplyBtn" => { apply(state, app, false); }
-        "AudioImportReimportBtn" => { apply(state, app, true); }
+        "AudioImportReimportBtn" => {
+            if draft.dirty() {
+                state.audio.draft.as_mut().unwrap().error = Some("Apply or revert the pending settings before reimporting.".into());
+            } else { apply(state, app, true); }
+        }
         "AudioImportRevertBtn" => {
             let draft = state.audio.draft.as_mut().unwrap();
             *draft = AudioImportDraft::new(&draft.path, draft.asset.clone());

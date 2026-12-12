@@ -338,8 +338,15 @@ fn audio_editor_production_ogg_playback_keeps_stream_budget_and_fixed_cursor() {
     let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../me-asset/tests/fixtures/bgm_horizon_stream.ogg");
     let clip = project.0.join("assets/horizon.ogg");
     fs::copy(fixture, &clip).unwrap();
+    production::install(&mut app, false);
+    input::index_project(&mut state, &mut app);
     state.focus_panel = FocusPanel::Project;
     click_asset(&mut state, clip.clone(), false, false, &mut app, None);
+    assert!(state.audio.draft.as_ref().unwrap().loading);
+    assert!(!me_asset::AssetMeta::sidecar_path(&clip).exists());
+    finish_native_inspection(&mut state, &mut app);
+    assert_eq!(audio(&app).stats().active_static_pcm_bytes, 0);
+    assert_eq!(audio(&app).active_voice_count(), 0);
     let info = state.audio.draft.as_ref().unwrap().asset.as_ref().unwrap();
     assert_eq!(info.settings.load_type, LoadType::Streaming);
     assert_eq!((info.clip.frames, info.clip.sample_rate), (3_072_000, 48_000));
@@ -383,4 +390,88 @@ fn audio_editor_production_ogg_playback_keeps_stream_budget_and_fixed_cursor() {
     assert_eq!((audio(&app).active_voice_count(), audio(&app).stats().open_stream_files), (0, 0));
     assert!(!state.scene_dirty);
     assert_eq!(history(&app), 0);
+}
+
+fn finish_native_inspection(state: &mut EditorState, app: &mut App) {
+    use std::time::{Duration, Instant};
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while state.audio.draft.as_ref().is_some_and(|draft| draft.loading) {
+        inspection::poll(state, app);
+        assert!(Instant::now() < deadline, "audio preview did not finish");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
+#[test]
+fn native_audio_inspection_cold_warm_corrupt_cache_and_same_name_replacement() {
+    let (project, mut state, mut app, _) = setup();
+    // Enable native scheduling while keeping the deterministic mock device installed by setup.
+    production::install(&mut app, false);
+    input::index_project(&mut state, &mut app);
+    state.focus_panel = FocusPanel::Project;
+    let clip = project.0.join("assets/selected.wav");
+    let other = project.0.join("assets/other.wav");
+    wav(&clip, 4096);
+    wav(&other, 1024);
+    click_asset(&mut state, clip.clone(), false, false, &mut app, None);
+    assert!(state.audio.draft.as_ref().unwrap().loading);
+    assert!(!me_asset::AssetMeta::sidecar_path(&clip).exists(), "selection must only enqueue");
+    importer::transport(&mut state, &mut app, Owner::Asset(clip.clone()), Transport::Play);
+    assert!(audio(&app).preview_slot().is_none());
+    finish_native_inspection(&mut state, &mut app);
+    let first = state.audio.draft.as_ref().unwrap().asset.as_ref().unwrap().clone();
+    assert!(first.clip.waveform_warning.is_none());
+    assert!(first.clip.peaks[8] * 8.0 < first.clip.peaks[56]);
+    let cache = first.backing.with_extension("audio-peaks-v2");
+    let bytes = fs::read(&cache).unwrap();
+    let modified = fs::metadata(&cache).unwrap().modified().unwrap();
+    let reimport = |state: &mut EditorState, app: &mut App| {
+        action("AudioImportReimportBtn", state, app);
+        assert!(state.audio.draft.as_ref().unwrap().loading);
+        finish_native_inspection(state, app);
+    };
+    reimport(&mut state, &mut app);
+    assert_eq!(fs::metadata(&cache).unwrap().modified().unwrap(), modified);
+    fs::write(&cache, [0xff; 256]).unwrap();
+    reimport(&mut state, &mut app);
+    assert_eq!(fs::read(&cache).unwrap(), bytes);
+    // Changing the file between display and Play invalidates the audition immediately.
+    fs::rename(&other, &clip).unwrap();
+    action("AudioAssetPreviewPlayPauseBtn", &mut state, &mut app);
+    assert!(state.audio.draft.as_ref().unwrap().loading);
+    assert!(audio(&app).preview_slot().is_none());
+    finish_native_inspection(&mut state, &mut app);
+    let updated = state.audio.draft.as_ref().unwrap().asset.as_ref().unwrap();
+    assert_eq!(updated.guid, first.guid);
+    assert_ne!(updated.backing, first.backing);
+    assert_eq!(updated.clip.frames, 1024);
+    assert!(audio(&app).preview_slot().is_none(), "a stale Play must never auto-start");
+    action("AudioAssetPreviewPlayPauseBtn", &mut state, &mut app);
+    assert!(audio(&app).preview_slot().is_some());
+}
+
+#[test]
+fn native_audio_preview_preserves_dirty_settings_and_rejects_a_broken_replacement() {
+    let (project, mut state, mut app, _) = setup();
+    production::install(&mut app, false);
+    state.focus_panel = FocusPanel::Project;
+    let clip = project.0.join("assets/dirty.wav");
+    wav(&clip, 512);
+    click_asset(&mut state, clip.clone(), false, false, &mut app, None);
+    finish_native_inspection(&mut state, &mut app);
+    let sidecar = me_asset::AssetMeta::sidecar_path(&clip);
+    let saved = fs::read(&sidecar).unwrap();
+    action("AudioImportForceMonoToggle", &mut state, &mut app);
+    fs::write(&clip, b"broken").unwrap();
+    action("AudioImportApplyBtn", &mut state, &mut app);
+    let draft = state.audio.draft.as_ref().unwrap();
+    assert!(draft.dirty());
+    assert!(draft.error.as_deref().unwrap().contains("changed"));
+    assert_eq!(fs::read(sidecar).unwrap(), saved);
+    action("AudioImportRevertBtn", &mut state, &mut app);
+    action("AudioImportReimportBtn", &mut state, &mut app);
+    finish_native_inspection(&mut state, &mut app);
+    assert!(state.audio.draft.as_ref().unwrap().asset.as_ref().unwrap_err().retained_cook);
+    action("AudioAssetPreviewPlayPauseBtn", &mut state, &mut app);
+    assert!(audio(&app).preview_slot().is_none());
 }

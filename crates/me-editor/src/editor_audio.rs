@@ -2,6 +2,8 @@
 
 #[path = "audio_importer_actions.rs"]
 pub(crate) mod importer;
+#[path = "audio_inspection.rs"]
+pub(crate) mod inspection;
 #[path = "audio_importer_ui.rs"]
 pub(crate) mod importer_ui;
 #[path = "inspector_audio.rs"]
@@ -49,10 +51,11 @@ pub(crate) struct ClipInfo {
     pub peak_dbfs: f32,
     pub payload_bytes: u64,
     pub peaks: [f32; 64],
+    pub waveform_warning: Option<String>,
 }
 
 #[derive(Clone, Debug)]
-pub(crate) struct AssetInfo { pub guid: AssetGuid, pub settings: ImportSettings, pub clip: ClipInfo }
+pub(crate) struct AssetInfo { pub backing: PathBuf, pub guid: AssetGuid, pub settings: ImportSettings, pub clip: ClipInfo }
 
 #[derive(Clone, Debug)]
 pub(crate) struct ImportError { pub message: String, pub retained_cook: bool }
@@ -120,6 +123,8 @@ pub(crate) trait AudioHost {
     fn inspect_asset(&self, app: &mut App, root: &Path, path: &Path) -> Result<AssetInfo, ImportError> {
         self.asset(app, root, path).or_else(|_| self.import(app, root, path, None))
     }
+    fn inspection_worker(&self, _app: &App) -> Option<inspection::ReadPreview> { None }
+    fn accept_inspection(&self, _app: &mut App, _root: &Path, _path: &Path, _asset: &AssetInfo) {}
     fn refresh_assets(&self, _app: &mut App, _root: &Path) {}
     fn audio_assets(&self, app: &App, root: &Path) -> Vec<(PathBuf, AssetGuid)>;
     fn resolve(&self, app: &App, root: &Path, guid: AssetGuid) -> Option<PathBuf> {

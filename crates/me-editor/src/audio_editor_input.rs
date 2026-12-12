@@ -12,6 +12,7 @@ use winit::keyboard::KeyCode;
 #[derive(Default)]
 pub(crate) struct AudioEditorState {
     pub draft: Option<importer::AudioImportDraft>,
+    pub(crate) inspection: super::inspection::Loader,
     pub indexed_paths: Option<std::collections::HashSet<PathBuf>>,
     pub deferred: Option<importer::Deferred>,
     pub preview_owner: Option<Owner>,

@@ -404,3 +404,32 @@ fn backing_rejects_an_external_directory_link() {
     #[cfg(windows)]
     fs::remove_dir(link).unwrap();
 }
+
+#[test]
+fn cancellable_audio_inspection_stops_between_packets_and_before_sidecar_publication() {
+    let fixture = Fixture::new();
+    let path = fixture.source("cancel.ogg", OGG);
+    let cancelled = AtomicBool::new(false);
+    let mut callbacks = 0;
+    let result = visit_audio_samples_cancellable(&path, OGG.len() as u64, 8 << 20, &cancelled, |_, _, _| {
+        callbacks += 1;
+        cancelled.store(true, Ordering::Relaxed);
+    });
+    assert_eq!(callbacks, 1);
+    assert!(result.unwrap_err().to_string().contains("cancelled"));
+    assert!(import_audio_cancellable(&fixture.cache, &path, "assets/cancel.ogg", &cancelled, || Ok(())).is_err());
+    assert!(!AssetMeta::sidecar_path(&path).exists());
+    assert!(fs::read_dir(fixture.cache.root()).unwrap().next().is_none());
+}
+
+#[test]
+fn changed_source_at_publication_does_not_create_a_sidecar_or_locator() {
+    let fixture = Fixture::new();
+    let path = fixture.source("revision.wav", &wave(1, 16, 1, 48_000, &[0; 8], &[]));
+    let result = import_audio_cancellable(&fixture.cache, &path, "assets/revision.wav", &AtomicBool::new(false), || {
+        Err(io::Error::other("source replaced"))
+    });
+    assert!(result.unwrap_err().to_string().contains("source replaced"));
+    assert!(!AssetMeta::sidecar_path(&path).exists());
+    assert!(!fixture.cache.root().join("audio-index").exists());
+}

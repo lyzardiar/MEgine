@@ -21,9 +21,10 @@ impl AudioHost for TestHost {
     fn asset(&self, _: &App, _: &Path, path: &Path) -> Result<AssetInfo, ImportError> {
         if path.ends_with("broken.wav") { return Err(ImportError { message: "Corrupt WAV".into(), retained_cook: false }); }
         Ok(AssetInfo {
+            backing: PathBuf::new(),
             guid: AssetGuid::from_hash(path.to_string_lossy().as_bytes()),
             settings: ImportSettings { load_type: LoadType::Streaming, force_to_mono: false, preload: true },
-            clip: ClipInfo { codec: "Ogg Vorbis I".into(), channels: 2, sample_rate: 48000, frames: 3_072_000, peak_dbfs: -3.01, payload_bytes: 1024, peaks: [0.4; 64] },
+            clip: ClipInfo { codec: "Ogg Vorbis I".into(), channels: 2, sample_rate: 48000, frames: 3_072_000, peak_dbfs: -3.01, payload_bytes: 1024, peaks: [0.4; 64], waveform_warning: None },
         })
     }
     fn audio_assets(&self, app: &App, root: &Path) -> Vec<(PathBuf, AssetGuid)> {

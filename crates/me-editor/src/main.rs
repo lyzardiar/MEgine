@@ -650,6 +650,7 @@ impl NativeEditorRunner {
                     #[cfg(not(windows))]
                     self.editor_state.flush_game_input_frame(&mut self.app, frame_dt_ms * 0.001, gamepads, window);
                     script_ui::consume_diagnostics(&mut self.editor_state, &mut self.app);
+                    state::audio::inspection::poll(&mut self.editor_state, &mut self.app);
                     state::audio::production::report_listener_warning(&mut self.editor_state, &mut self.app);
                     me_scene::tilemap_physics::set_tilemap_physics_project(&mut self.app.world, &self.editor_state.project_root, self.editor_state.asset_index_revision);
                     let mut close = false;
