@@ -38,6 +38,9 @@ impl EditorInputController {
     }
 
     pub(super) fn authoring_pointer(&mut self, button: MouseButton, btn_state: ElementState, tree: &UiTree, state: &mut EditorState, app: &mut App, renderer: Option<&SceneRenderer>) -> bool {
+        if button == MouseButton::Left && btn_state.is_pressed() {
+            crate::inspector_lod_group::before_press(tree, self.cursor_px, state, app);
+        }
         if btn_state == ElementState::Released && self.release_frame_debugger(button, tree, state) { return true; }
         if button == MouseButton::Left && !btn_state.is_pressed() && crate::inspector_2d::adaptive::release(state, app, self.cursor_px[0]) { return true; }
         if button == MouseButton::Left && !btn_state.is_pressed() && crate::physics_2d::area_force::finish_number_drag(state, app, self.cursor_px[0]) { return true; }
@@ -143,6 +146,7 @@ impl EditorInputController {
         crate::inspector_panel::line_renderer_2d::scene::blur(state);
         crate::inspector_camera_stack_2d::cancel(state);
         crate::inspector_virtual_camera_2d::reset(state);
+        crate::inspector_lod_group::blur_number(state, app);
         if crate::inspector_panel::trail::blur(state, app) { self.active_drag = None; }
         crate::inspector_image_fill::gradient::cancel(state);
         if crate::inspector_graphic_effects::cancel(state) { self.active_drag = None; }

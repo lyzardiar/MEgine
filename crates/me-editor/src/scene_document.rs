@@ -60,7 +60,7 @@ impl EditorState {
             crate::polygon_vertices::close(self);
             crate::inspector_image_fill::gradient::cancel(self);
             crate::inspector_graphic_effects::cancel(self);
-            self.lod_inspector.cancel();
+            if !self.inspector_locked || self.locked_entity.is_none() || self.locked_asset.is_some() { self.lod_inspector.cancel(); }
             crate::lighting_2d_input::clear_selection(self);
         }
         if self.selected != entity && !self.inspector_locked {

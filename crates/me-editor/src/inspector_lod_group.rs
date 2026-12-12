@@ -1,7 +1,9 @@
 //! LOD Group Inspector and author edits.
 
 mod input;
-pub(crate) use input::{attach_component, key, pointer, reveal, text};
+#[cfg(test)]
+mod number_tests;
+pub(crate) use input::{attach_component, before_press, blur_number, key, pointer, reveal, text};
 
 use crate::{canvas_binding_ui::wrapped_label, kit, state::{EditorState, FocusPanel}, theme_ext::pk};
 use me_app::App;
@@ -25,6 +27,7 @@ const LEVEL_COLORS: [[f32; 4]; 4] = [[0.19, 0.39, 0.57, 1.0], [0.22, 0.42, 0.39,
 pub(crate) struct State {
     owner: Option<Entity>,
     focus: Option<String>,
+    layout_owner: Cell<Option<Entity>>,
     order: RefCell<Vec<String>>,
     reveal: Cell<bool>,
     draft: Option<input::Draft>,
@@ -36,7 +39,7 @@ pub(crate) struct State {
 enum Chooser { Member(usize), Preview }
 
 impl State {
-    pub(crate) fn clear_layout(&self) { self.order.borrow_mut().clear(); }
+    pub(crate) fn clear_layout(&self) { self.layout_owner.set(None); self.order.borrow_mut().clear(); }
     pub(crate) fn has_focus(&self) -> bool { self.focus.is_some() }
     pub(crate) fn cancel(&mut self) { *self = Self::default(); }
 }
@@ -108,7 +111,8 @@ fn numeric(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, id: &str, c
 }
 
 fn feedback(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, id: &str, width: f32) {
-    if let Some((_, error)) = state.lod_inspector.error.as_ref().filter(|(field, _)| field == id) {
+    if state.lod_inspector.owner == state.inspected_entity()
+        && let Some((_, error)) = state.lod_inspector.error.as_ref().filter(|(field, _)| field == id) {
         label(tree, parent, &format!("{id}::error"), error, pk::WARN, width);
     }
 }
@@ -198,6 +202,7 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
     let open = !state.canvas_fields_folded.contains(HEADER);
     crate::insp_widgets::component_header(tree, state, parent, HEADER, Some((ic::LAYERS, pk::TEXT)), "LOD Group", open, None);
     if !open { return; }
+    state.lod_inspector.layout_owner.set(Some(owner));
     let section = tree.spawn("LodGroup_Fields", WidgetKind::Panel, UiStyle {
         direction: FlexDir::Column, width: Some(outer), padding: 8.0, gap: 4.0, flex_shrink: 0.0, fill_color: pk::SIDE,
         corner_radius: 0.0, ..Default::default()

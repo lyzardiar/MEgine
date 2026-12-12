@@ -4,7 +4,24 @@ use me_render::LodLevel;
 use me_scene::{TransactionBatch, recalculate_lod_bounds};
 use winit::{event::{ElementState, MouseButton}, keyboard::KeyCode};
 
-pub(super) struct Draft { pub(super) id: String, pub(super) text: String, replace: bool, original: String }
+pub(super) struct Draft {
+    pub(super) id: String,
+    pub(super) text: String,
+    replace: bool,
+    original: String,
+    before: LodGroup,
+}
+
+fn same_group(before: &LodGroup, current: &LodGroup) -> bool {
+    // A level is addressed by index. Reject drafts from a reordered group, even
+    // if the new occupant has the same threshold. Allow repair of stored NaNs.
+    before.local_diameter.to_bits() == current.local_diameter.to_bits()
+        && before.local_center.map(f32::to_bits) == current.local_center.map(f32::to_bits)
+        && before.levels.len() == current.levels.len()
+        && before.levels.iter().zip(&current.levels).all(|(left, right)| {
+            left.min_screen_height.to_bits() == right.min_screen_height.to_bits() && left.members == right.members
+        })
+}
 
 pub(crate) fn attach_component(state: &mut EditorState, app: &mut App) {
     let target = if state.open_menu == OpenMenu::Component { state.selected } else { state.inspected_entity() };
@@ -53,11 +70,22 @@ fn number(group: &LodGroup, id: &str) -> Option<String> {
     (id == "LodGroup_Diameter").then(|| group.local_diameter.to_string())
 }
 
-fn confirm(state: &mut EditorState, app: &mut App, owner: Entity) {
+fn confirm(state: &mut EditorState, app: &mut App) {
     let Some(draft) = state.lod_inspector.draft.take() else { return; };
     if draft.text == draft.original { return; }
-    let Some(mut group) = app.world.get::<LodGroup>(owner).cloned() else { return; };
+    let Some(owner) = state.lod_inspector.owner.filter(|&owner| editable(state, owner)) else { return; };
+    if state.lod_inspector.layout_owner.get() != Some(owner) || state.focus_panel != FocusPanel::Inspector
+        || state.focused_input != FocusedInput::None || state.active_modal != crate::state::ActiveModal::None { return; }
+    let Some(current) = app.world.get::<LodGroup>(owner) else { return; };
     let id = draft.id.as_str();
+    if state.lod_inspector.error.as_ref().is_some_and(|(field, _)| field == id) {
+        state.lod_inspector.error = None;
+    }
+    if !same_group(&draft.before, current) {
+        error(state, id, "LOD Group changed. Edit this value again.");
+        return;
+    }
+    let mut group = draft.before;
     let value = draft.text.trim().parse::<f64>().unwrap_or(f64::NAN);
     if let Some(index) = id.strip_prefix("LodGroup_Threshold_").and_then(|x| x.parse::<usize>().ok()) {
         let Some(level) = group.levels.get_mut(index) else { return; };
@@ -82,10 +110,9 @@ fn confirm(state: &mut EditorState, app: &mut App, owner: Entity) {
 
 fn activate(state: &mut EditorState, app: &mut App, owner: Entity, id: &str) {
     let Some(mut group) = app.world.get::<LodGroup>(owner).cloned() else { return; };
-    state.lod_inspector.error = None;
     if let Some(original) = number(&group, id) {
         if state.lod_inspector.draft.as_ref().is_none_or(|draft| draft.id != id) {
-            state.lod_inspector.draft = Some(Draft { id: id.to_owned(), text: original.clone(), original, replace: true });
+            state.lod_inspector.draft = Some(Draft { id: id.to_owned(), text: original.clone(), original, replace: true, before: group });
         }
         state.lod_inspector.chooser = None;
         return;
@@ -168,26 +195,61 @@ fn choice_is_open(id: &str, chooser: Option<Chooser>) -> bool {
     true
 }
 
+pub(crate) fn blur_number(state: &mut EditorState, app: &mut App) {
+    if state.lod_inspector.draft.is_none() { return; }
+    confirm(state, app);
+    state.lod_inspector.focus = None;
+    state.lod_inspector.reveal.set(false);
+}
+
+// Other component handlers can consume a press before the LOD pointer handler runs.
+pub(crate) fn before_press(tree: &UiTree, [x, y]: [f32; 2], state: &mut EditorState, app: &mut App) {
+    if state.lod_inspector.draft.is_none() { return; }
+    if region_at(tree, x, y, &["InspectorBody"]).is_some() && !hover_name(tree, x, y).starts_with(PREFIX) {
+        blur_number(state, app);
+    }
+}
+
 pub(crate) fn pointer(tree: &UiTree, point: [f32; 2], button: MouseButton, event: ElementState, state: &mut EditorState, app: &mut App) -> bool {
     if button != MouseButton::Left || event != ElementState::Pressed { return false; }
     let id = hover_name(tree, point[0], point[1]);
-    let hit = id.starts_with(PREFIX) && state.lod_inspector.order.borrow().contains(&id)
-        && region_at(tree, point[0], point[1], &["InspectorBody"]).is_some();
+    let inside = region_at(tree, point[0], point[1], &["InspectorBody"]).is_some();
+    let hit = inside && id.starts_with(PREFIX) && state.lod_inspector.order.borrow().contains(&id);
     if !hit {
+        if inside { blur_number(state, app); }
         state.lod_inspector.draft = None;
         state.lod_inspector.chooser = None;
         state.lod_inspector.focus = None;
         return false;
     }
-    let Some(owner) = state.inspected_entity().filter(|&entity| editable(state, entity)) else { return false; };
+    let Some(owner) = state.lod_inspector.layout_owner.get().filter(|&owner| editable(state, owner)) else {
+        state.lod_inspector.cancel();
+        return true;
+    };
+    if state.focused_input != FocusedInput::None {
+        crate::keyboard::finish_text_focus(state, app);
+        if state.focused_input != FocusedInput::None || !editable(state, owner) { return true; }
+    }
     select_owner(state, owner);
+    if state.lod_inspector.draft.as_ref().is_some_and(|draft| draft.id == id) {
+        focus(state, &id, false);
+        return true;
+    }
+    state.lod_inspector.error = None;
+    // Finish first, then read the new control's baseline from the updated world.
+    confirm(state, app);
+    if state.lod_inspector.error.is_some() && app.world.get::<LodGroup>(owner).and_then(|group| number(group, &id)).is_none() {
+        // Do not also execute a structural operation on a rejected field exit.
+        return true;
+    }
     focus(state, &id, false);
     activate(state, app, owner, &id);
     true
 }
 
 pub(crate) fn text(state: &mut EditorState, input: &str) -> bool {
-    if state.focus_panel != FocusPanel::Inspector || state.is_playing || state.is_paused || state.lod_inspector.owner != state.inspected_entity() { return false; }
+    if state.focus_panel != FocusPanel::Inspector || state.focused_input != FocusedInput::None
+        || state.lod_inspector.owner.is_none_or(|owner| !editable(state, owner) || state.lod_inspector.layout_owner.get() != Some(owner)) { return false; }
     let Some(draft) = &mut state.lod_inspector.draft else { return false; };
     if std::mem::take(&mut draft.replace) { draft.text.clear(); }
     draft.text.extend(input.chars().filter(|ch| !ch.is_control()).take(64_usize.saturating_sub(draft.text.len())));
@@ -197,8 +259,16 @@ pub(crate) fn text(state: &mut EditorState, input: &str) -> bool {
 pub(crate) fn key(state: &mut EditorState, app: &mut App, code: Option<KeyCode>, input: Option<&str>, ctrl: bool, shift: bool, alt: bool) -> bool {
     if state.focus_panel != FocusPanel::Inspector || state.focused_input != FocusedInput::None || !matches!(state.open_menu, OpenMenu::None)
         || state.active_modal != crate::state::ActiveModal::None { return false; }
-    let Some(owner) = state.inspected_entity().filter(|&entity| editable(state, entity) && app.world.get::<LodGroup>(entity).is_some()) else { return false; };
-    let was_focused = state.lod_inspector.focus.is_some() && state.lod_inspector.owner == Some(owner);
+    let Some(owner) = state.lod_inspector.layout_owner.get()
+        .filter(|&owner| editable(state, owner) && app.world.get::<LodGroup>(owner).is_some()) else {
+        if state.lod_inspector.has_focus() { state.lod_inspector.cancel(); }
+        return false;
+    };
+    if state.lod_inspector.has_focus() && state.lod_inspector.owner != Some(owner) {
+        select_owner(state, owner);
+        return false;
+    }
+    let was_focused = state.lod_inspector.focus.is_some();
     if !was_focused && code != Some(KeyCode::Tab) { return false; }
     select_owner(state, owner);
     let chooser = state.lod_inspector.chooser;
@@ -207,22 +277,29 @@ pub(crate) fn key(state: &mut EditorState, app: &mut App, code: Option<KeyCode>,
     let active = state.lod_inspector.focus.as_ref().and_then(|id| order.iter().position(|candidate| candidate == id));
     match code {
         Some(KeyCode::Tab) if !ctrl && !alt => {
-            confirm(state, app, owner);
+            let editing = state.lod_inspector.draft.is_some();
+            confirm(state, app);
             let index = match (active, shift) {
                 (Some(index), true) => (index + order.len() - 1) % order.len(),
                 (Some(index), false) => (index + 1) % order.len(),
                 (None, true) => order.len() - 1,
                 (None, false) => 0,
             };
-            focus(state, &order[index], true);
+            let target = &order[index];
+            focus(state, target, true);
+            if editing && app.world.get::<LodGroup>(owner).and_then(|group| number(group, target)).is_some() {
+                activate(state, app, owner, target);
+            }
             true
         }
         Some(KeyCode::Enter | KeyCode::NumpadEnter) if !ctrl && !alt && active.is_some() => {
-            if state.lod_inspector.draft.is_some() { confirm(state, app, owner); }
+            state.lod_inspector.error = None;
+            if state.lod_inspector.draft.is_some() { confirm(state, app); }
             else { activate(state, app, owner, &order[active.unwrap()]); }
             true
         }
         Some(KeyCode::Space) if !ctrl && !alt && state.lod_inspector.draft.is_none() && active.is_some() => {
+            state.lod_inspector.error = None;
             activate(state, app, owner, &order[active.unwrap()]);
             true
         }
@@ -234,6 +311,10 @@ pub(crate) fn key(state: &mut EditorState, app: &mut App, code: Option<KeyCode>,
                 return true;
             }
             false
+        }
+        Some(KeyCode::KeyZ | KeyCode::KeyY) if ctrl && !alt => {
+            // An untouched field opened by a click or Tab must not eat scene Undo.
+            state.lod_inspector.draft.take().is_some_and(|draft| draft.text != draft.original)
         }
         _ if state.lod_inspector.draft.is_some() => {
             if code == Some(KeyCode::KeyA) && ctrl { state.lod_inspector.draft.as_mut().unwrap().replace = true; }
