@@ -339,7 +339,23 @@ fn narrow(editor: &mut Verification, output: &Path) -> VerifyResult {
         if size[0] == 880 { assert!(pane.width <= 225.0, "Inspector width {}", pane.width); }
         let field_rect = scroll_into_view(editor, "CanvasEdit_PlaneDistance");
         editor.click_position(center(field_rect));
-        key(editor, KeyCode::Tab, ModifiersState::empty());
+        assert_eq!(editor.state.numeric_field.as_deref(), Some("PlaneDistance"));
+        for (focus, control) in [
+            ("CanvasBindActiveCamBtn", "CanvasBindActiveCamBtn"),
+            (crate::canvas_binding_ui::PIXEL_TOGGLE, crate::canvas_binding_ui::PIXEL_TOGGLE),
+            ("CanvasSortOrder", "CanvasEdit_CanvasSortOrder"),
+        ] {
+            key(editor, KeyCode::Tab, ModifiersState::empty());
+            let tree = editor.tree();
+            let actual = editor.state.numeric_field.as_deref().or(editor.state.canvas_controls.focus.as_deref());
+            assert_eq!(actual, Some(focus), "M12 Tab at {}x{}", size[0], size[1]);
+            let view = find_named_rect(&tree, "InspectorBody").unwrap();
+            let target = find_named_rect(&tree, control).unwrap();
+            assert!(target.width > 0.0 && target.height > 0.0
+                && view.contains(target.x + 0.5, target.y + 0.5)
+                && view.contains(target.x + target.width - 0.5, target.y + target.height - 0.5),
+                "M12 {control} outside Inspector at {}x{}: {target:?} in {view:?}", size[0], size[1]);
+        }
         assert_eq!(editor.state.numeric_field.as_deref(), Some("CanvasSortOrder"));
         key(editor, KeyCode::Escape, ModifiersState::empty());
         scroll_into_view(editor, "CanvasBindActiveCamBtn");
