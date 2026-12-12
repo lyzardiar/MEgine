@@ -480,7 +480,7 @@ pub(super) fn capture_edit(world: &mut World, op: &SceneOp, spawned: &[Entity]) 
         SceneOp::SetPrefabField { entity_bits, .. } | SceneOp::SetName { entity_bits, .. } | SceneOp::SetTransform { entity_bits, .. }
         | SceneOp::AddSortingGroup { entity_bits, .. } | SceneOp::UpdateSortingGroup { entity_bits, .. }
         | SceneOp::RemoveSortingGroup { entity_bits } | SceneOp::ReorderSibling { entity_bits, .. }
-        | SceneOp::ReparentEntity { entity_bits, .. } | SceneOp::SetParent { entity_bits, .. } | SceneOp::SetMeshColor { entity_bits, .. } | SceneOp::EditParticle2D { entity_bits, .. }
+        | SceneOp::ReparentEntity { entity_bits, .. } | SceneOp::SetParent { entity_bits, .. } | SceneOp::SetMeshMaterial { entity_bits, .. } | SceneOp::SetMeshColor { entity_bits, .. } | SceneOp::EditParticle2D { entity_bits, .. }
         | SceneOp::SetParticle3D { entity_bits, .. } | SceneOp::SetNavMeshLink3D { entity_bits, .. } | SceneOp::SetNavMeshSurface3D { entity_bits, .. }
         | SceneOp::SetTimelinePlayer { entity_bits, .. } | SceneOp::SetAnimatorController { entity_bits, .. }
         | SceneOp::SetAnimatorMotion3D { entity_bits, .. }

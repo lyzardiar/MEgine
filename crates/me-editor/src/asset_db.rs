@@ -9,7 +9,7 @@ use me_asset::{AssetMeta, ImporterKind, PrefabAssetIndex, SpriteKey, SpriteMode,
 use me_base::{AssetGuid, Vec3};
 pub(crate) mod scene_refs;
 use me_render::{MeshRenderer, SceneRenderer};
-use me_scene::{PrefabInstanceNode, PrefabSourceRef, PrefabSourceRegistry, SceneName, prefab_instance::RegisteredPrefabSource};
+use me_scene::{PrefabInstanceNode, PrefabSourceRef, PrefabSourceRegistry, prefab_instance::RegisteredPrefabSource};
 use me_scene::prefab_variant::{PREFAB_VARIANT_SCHEMA_VERSION, PrefabVariantDocument};
 use std::cell::Ref;
 use std::path::{Path, PathBuf};
@@ -62,24 +62,7 @@ fn applied_slices(path: &Path) -> Option<AssetMeta> {
     (!meta.sprite.slices.is_empty()).then_some(meta)
 }
 
-fn default_tiling() -> [f32; 2] {
-    [1.0, 1.0]
-}
-
-#[derive(serde::Deserialize)]
-struct MaterialRonAsset {
-    base_color: [f32; 4],
-    metallic: f32,
-    roughness: f32,
-    #[serde(default)]
-    emissive: [f32; 3],
-    #[serde(default)]
-    shading_model: u32,
-    #[serde(default = "default_tiling")]
-    uv_tiling: [f32; 2],
-    #[serde(default)]
-    uv_offset: [f32; 2],
-}
+mod material;
 
 impl EditorState {
     pub(crate) fn prefab_workspace_source(&self, path: &Path) -> Result<PrefabSourceRef, String> {
@@ -482,27 +465,13 @@ impl EditorState {
     }
 
     pub fn save_material_from_entity(&mut self, app: &App) {
-        let Some(e) = self.inspected_entity() else { return };
-        let Some(mr) = app.world.get::<MeshRenderer>(e) else { return };
-        let ent_name = app.world.get::<SceneName>(e).map(|n| n.0.as_str()).unwrap_or("Material");
-        let dir = self.assets_root.join("Materials");
-        let _ = std::fs::create_dir_all(&dir);
-        let out = dir.join(format!("{ent_name}.mat.ron"));
-        let body = format!(
-            "(\n    base_color: ({:.3}, {:.3}, {:.3}, {:.3}),\n    metallic: {:.3},\n    roughness: {:.3},\n    emissive: ({:.3}, {:.3}, {:.3}),\n    shading_model: {},\n    uv_tiling: ({:.3}, {:.3}),\n    uv_offset: ({:.3}, {:.3}),\n)\n",
-            mr.base_color[0], mr.base_color[1], mr.base_color[2], mr.base_color[3],
-            mr.metallic, mr.roughness,
-            mr.emissive[0], mr.emissive[1], mr.emissive[2],
-            mr.shading_model,
-            mr.uv_tiling[0], mr.uv_tiling[1], mr.uv_offset[0], mr.uv_offset[1],
-        );
-        match std::fs::write(&out, body) {
-            Ok(()) => {
+        match self.export_material(app) {
+            Ok(out) => {
                 self.refresh_assets();
                 self.selected_asset = Some(out.clone());
-                self.log("INFO", format!("Saved material -> '{}'", self.asset_rel(&out)));
+                self.log("INFO", format!("Saved material '{}'. Undo does not delete exported files.", self.asset_rel(&out)));
             }
-            Err(err) => self.log("ERR", format!("Save material failed: {err}")),
+            Err(error) => self.log("ERR", format!("Save material failed: {error}")),
         }
     }
 
@@ -601,29 +570,7 @@ impl EditorState {
                 self.log("ERR", format!("Invalid PBR material '{name}'"));
             }
         } else if name.ends_with(".mat.ron") {
-            match std::fs::read_to_string(path).ok().and_then(|s| ron::from_str::<MaterialRonAsset>(&s).ok()) {
-                Some(mat) => {
-                    if let Some(e) = self.inspected_entity()
-                        && let Some(mut mr) = app.world.get::<MeshRenderer>(e).copied()
-                    {
-                        mr.base_color = mat.base_color;
-                        mr.metallic = mat.metallic;
-                        mr.roughness = mat.roughness;
-                        mr.emissive = mat.emissive;
-                        mr.shading_model = mat.shading_model;
-                        mr.uv_tiling = mat.uv_tiling;
-                        mr.uv_offset = mat.uv_offset;
-                        if crate::prefab_input::edit(self, app, e, "mesh", &me_scene::format::SerializedMeshRenderer::from(&mr)) { return; }
-                        app.world.entity_mut(e).insert(mr);
-                        self.scene_dirty = true;
-                        app.tick_edit_only();
-                        self.log("INFO", format!("Applied material '{name}' to selected MeshRenderer"));
-                    } else {
-                        self.log("WARN", format!("Select a Mesh GameObject first to apply '{name}'"));
-                    }
-                }
-                None => self.log("ERR", format!("Invalid Material RON '{name}'")),
-            }
+            self.apply_editor_material(path, app, renderer);
         } else if me_asset::SpriteRig2DAsset::is_asset_path(path) {
             crate::control_actions::inspect_asset(self, path.to_owned());
             self.open_dock_panel("inspector", "Inspector", &["lighting"]);

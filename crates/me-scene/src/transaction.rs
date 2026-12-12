@@ -183,6 +183,10 @@ pub enum TxError {
     InvalidTrailSettings { entity: u64, field: &'static str },
     #[error("invalid Line Renderer 2D settings on entity {entity}: {field}")]
     InvalidLineRenderer2D { entity: u64, field: String },
+    #[error("entity {0} has no MeshRenderer")]
+    MissingMeshRenderer(u64),
+    #[error("invalid material parameters: {0}")]
+    InvalidMeshMaterial(&'static str),
     #[error("entity {0} has no SkinnedMesh3D")]
     MissingSkinnedMesh3D(u64),
     #[error("entity {0} has no Animator state '{1}'")]
@@ -316,6 +320,9 @@ pub enum SceneOp {
         entity_bits: u64,
         parent_bits: Option<u64>,
     },
+    // Layer IDs belong to the live renderer. Do not persist them as asset references.
+    #[serde(skip)]
+    SetMeshMaterial { entity_bits: u64, material: Box<MeshRenderer> },
     SetMeshColor {
         entity_bits: u64,
         base_color: [f32; 4],
@@ -730,6 +737,26 @@ impl TransactionLog {
     }
 }
 
+pub fn validate_mesh_material(m: &MeshRenderer) -> Result<(), TxError> {
+    if !m.base_color.iter().chain(&m.emissive).chain(&m.uv_tiling).chain(&m.uv_offset).all(|v| v.is_finite()) {
+        return Err(TxError::InvalidMeshMaterial("color, emission and UV values must be finite"));
+    }
+    if ![m.metallic, m.roughness, m.alpha_cutoff, m.base_color[3]].into_iter().all(|v| (0.0..=1.0).contains(&v)) {
+        return Err(TxError::InvalidMeshMaterial("metallic, roughness, alpha and cutoff must be in 0..=1"));
+    }
+    if !m.normal_scale.is_finite() || m.normal_scale < 0.0 || m.shading_model > 3 {
+        return Err(TxError::InvalidMeshMaterial("invalid normal scale or shading model"));
+    }
+    Ok(())
+}
+
+fn material_target(world: &World, bits: u64, material: &MeshRenderer) -> Result<(Entity, MeshRenderer), TxError> {
+    validate_mesh_material(material)?;
+    let entity = entity_from_bits(bits)?;
+    let previous = world.get::<MeshRenderer>(entity).copied().ok_or(TxError::MissingMeshRenderer(bits))?;
+    Ok((entity, previous))
+}
+
 mod spot_light;
 fn apply_single_op(
     world: &mut World,
@@ -993,6 +1020,17 @@ fn apply_single_op(
         }
         SceneOp::AddSortingGroup { .. } | SceneOp::UpdateSortingGroup { .. } | SceneOp::RemoveSortingGroup { .. }
         | SceneOp::ReparentEntity { .. } | SceneOp::ReorderSibling { .. } | SceneOp::SetParent { .. } => sorting_group_transaction::apply(world, op, effects),
+        SceneOp::SetMeshMaterial { entity_bits, material } => {
+            let (entity, previous) = material_target(world, *entity_bits, material)?;
+            let next = MeshRenderer {
+                mesh_id: previous.mesh_id, enabled: previous.enabled, cast_shadows: previous.cast_shadows,
+                receive_shadows: previous.receive_shadows, dynamic_occlusion: previous.dynamic_occlusion,
+                ..**material
+            };
+            if next == previous { return Ok(InverseOp::Noop); }
+            world.entity_mut(entity).insert(next);
+            Ok(InverseOp::RestoreMesh(entity, Some(previous)))
+        }
         SceneOp::SetMeshColor {
             entity_bits,
             base_color,

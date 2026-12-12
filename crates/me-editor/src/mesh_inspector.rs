@@ -125,7 +125,9 @@ pub fn build_unity_mesh_sections(
         let ent_name = app.world.get::<SceneName>(e).map(|n| n.0.as_str()).unwrap_or("Default");
         let mr_row = prop_row(tree, sec, "MrMatElem0", "Element 0");
         let mf = kit::text_grow(tree, "MrMatElem0::v", &format!("{ent_name}Mat (Instance)"), 11.5, pk::HI, FontKind::Sans);
-        let save_btn = kit::text_btn(tree, state, "SaveMatAssetBtn", Some(ic::SAVE), "Save .mat", false, 22.0, true, false, pk::PINK);
+        let save_btn = kit::text_btn(tree, state, "SaveMatAssetBtn", Some(ic::SAVE), "Save .mat", false, 22.0, true, false,
+            if state.is_playing { pk::MUTED } else { pk::PINK });
+        if state.is_playing { tree.get_mut(save_btn).unwrap().kind = WidgetKind::Panel; }
         tree.add_child(mr_row, mf);
         tree.add_child(mr_row, save_btn);
 

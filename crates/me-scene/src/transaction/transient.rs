@@ -37,7 +37,7 @@ pub(super) fn validate(world: &World, op: &SceneOp) -> Result<(), TxError> {
         | SceneOp::SetAnimatorMotion3D { entity_bits, .. } | SceneOp::SetTimelinePlayer { entity_bits, .. }
         | SceneOp::SetAnimatorController { entity_bits, .. } | SceneOp::Despawn { entity_bits, .. }
         | SceneOp::SetName { entity_bits, .. } | SceneOp::SetTransform { entity_bits, .. }
-        | SceneOp::SetMeshColor { entity_bits, .. } | SceneOp::AddCameraFollow2D { entity_bits, .. }
+        | SceneOp::SetMeshMaterial { entity_bits, .. } | SceneOp::SetMeshColor { entity_bits, .. } | SceneOp::AddCameraFollow2D { entity_bits, .. }
         | SceneOp::UpdateCameraFollow2D { entity_bits, .. } | SceneOp::RemoveCameraFollow2D { entity_bits, .. }
         | SceneOp::SwitchCameraFollow2DToOrthographic { entity_bits, .. } | SceneOp::RemoveCamera3D { entity_bits, .. } | SceneOp::SetCameraActive { entity_bits, .. }
         | SceneOp::SetSpotLight { entity_bits, .. } | SceneOp::SetVirtualCamera2D { entity_bits, .. } | SceneOp::SetCameraStack2D { entity_bits, .. }
