@@ -536,7 +536,7 @@ impl EditorInputController {
                 crate::state::audio::input::index_project(state, app);
                 state.log("INFO", "Refreshed Asset Database");
             }
-            KeyCode::KeyP if pressed && !repeat && alt && !ctrl && !shift && in_project => {
+            KeyCode::KeyP if pressed && !repeat && alt && !ctrl && !shift && in_project && state.selected_asset.is_some() => {
                 state.open_dock_panel("inspector", "Inspector", &["lighting", "copilot"]);
                 state.focus_panel = FocusPanel::Inspector;
             }
