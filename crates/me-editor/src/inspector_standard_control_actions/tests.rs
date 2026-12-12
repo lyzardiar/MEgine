@@ -397,6 +397,49 @@ fn standard_inspector_missing_parts_restore_and_narrow_geometry() {
 }
 
 #[test]
+fn dropdown_option_fields_and_actions_fit_across_inspector_widths() {
+    let mut ed = Editor::new();
+    let owner = ed.create("Menu_CreateUiDropdown");
+    let count = me_scene::DROPDOWN_MAX_OPTIONS;
+    let option = DropdownOption {
+        text: "Long option caption with a distinct ending".into(),
+        sprite_path: "assets/menu/a-long-option-sprite-name.png".into(),
+        ..Default::default()
+    };
+    ed.app.world.get_mut::<UiDropdown>(owner).unwrap().options = vec![option; count];
+    for index in [1, count - 2] {
+        ed.state.standard_dropdown_page = Some((owner, index / options::PAGE_SIZE));
+        for width in [200.0, 259.0, 260.0, 299.0, 300.0, 380.0] {
+            let tree = ed.form(owner, width);
+            let card = find_rect(&tree, &format!("DropdownOptRow_{index}")).unwrap();
+            let label = find_rect(&tree, &format!("DropdownOptRow_{index}::Label")).unwrap();
+            assert!(label.width >= crate::kit::measure(&format!("#{index}"), 10.0, me_ui::FontKind::Mono));
+            let mut targets = Vec::<UiRect>::new();
+            for (prefix, min_width) in [
+                ("Chk_DropdownOptInteractable", 20.0), ("Input_DropdownOptText", 64.0),
+                ("Btn_DropdownOptUp", 20.0), ("Btn_DropdownOptDown", 20.0), ("Btn_DropdownOptDel", 20.0),
+                ("Pick_DropdownOptSprite", 64.0),
+            ] {
+                let id = format!("{prefix}_{index}");
+                let r = find_rect(&tree, &id).unwrap();
+                assert!(r.width >= min_width && r.height >= 20.0, "{id} at {width}px: {r:?}");
+                assert!(card.contains(r.x + 0.1, r.y + 0.1) && card.contains(r.x + r.width - 0.1, r.y + r.height - 0.1));
+                assert_eq!(hover_name(&tree, r.x + r.width * 0.5, r.y + r.height * 0.5), id);
+                for other in &targets {
+                    assert!(r.x >= other.x + other.width || other.x >= r.x + r.width
+                        || r.y >= other.y + other.height || other.y >= r.y + r.height, "{id} overlaps {other:?} at {width}px");
+                }
+                targets.push(r);
+            }
+            let text = find_rect(&tree, &format!("Input_DropdownOptText_{index}")).unwrap();
+            let sprite = find_rect(&tree, &format!("Pick_DropdownOptSprite_{index}")).unwrap();
+            if width < 300.0 { assert!(sprite.y >= text.y + text.height); }
+            else { assert_eq!(sprite.y + sprite.height * 0.5, text.y + text.height * 0.5); }
+        }
+    }
+}
+
+#[test]
 fn standard_inspector_callbacks_colors_and_focus_capture_are_typed() {
     use me_scene::{BoolValueBinding as Bool, FloatValueBinding as Float, IntValueBinding as Int};
     let mut ed = Editor::new();

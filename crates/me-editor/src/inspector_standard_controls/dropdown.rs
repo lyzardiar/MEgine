@@ -53,23 +53,30 @@ impl Form<'_> {
             gap: 2.0, flex_shrink: 0.0, pad: Some([2.0, 2.0, 2.0, 2.0]), corner_radius: 3.0, fill_color: pk::INPUT, ..Default::default()
         });
         self.tree.add_child(self.body, card);
-        let row = kit::row(self.tree, format!("DropdownOptRow_{i}::Main"), 22.0, 3.0, [0.0; 2]);
+        let row = kit::row(self.tree, format!("DropdownOptRow_{i}::Main"), widgets::FIELD_H, 3.0, [0.0; 2]);
         self.tree.add_child(card, row);
         let check = format!("Chk_DropdownOptInteractable_{i}");
         let checkbox = widgets::checkbox_box(self.tree, &check, option.interactable);
         crate::inspector_canvas_controls::highlight_check(self.tree, self.state, &check);
         self.tree.add_child(row, checkbox);
-        let index = kit::text(self.tree, format!("DropdownOptRow_{i}::Label"), &format!("#{i}"), 10.0, pk::MUTED, FontKind::Mono, Some(25.0));
+        let index = kit::text(self.tree, format!("DropdownOptRow_{i}::Label"), &format!("#{i}"), 10.0, pk::MUTED, FontKind::Mono, None);
         self.tree.add_child(row, index);
         self.field_box(row, &format!("Input_DropdownOptText_{i}"), "", None, None, 22.0);
         let pick_id = format!("Pick_DropdownOptSprite_{i}");
         let sprite = sprite_title(option);
-        if !self.narrow() { self.standard_pick_in(row, &pick_id, &sprite); }
+        // At intermediate widths the text editor fits beside the actions but not beside a second flexible field.
+        let separate_sprite = self.width < 300.0;
+        if !separate_sprite { self.standard_pick_in(row, &pick_id, &sprite); }
+        let actions = if self.narrow() {
+            let buttons = kit::row(self.tree, format!("DropdownOptRow_{i}::Actions"), 22.0, 3.0, [0.0; 2]);
+            self.tree.add_child(card, buttons);
+            buttons
+        } else { row };
         for (action, icon, enabled) in [("Up", ic::CHEVRON_UP, i > 0), ("Down", ic::CHEVRON_DOWN, i + 1 < count), ("Del", ic::X, true)] {
-            self.option_icon(row, &format!("Btn_DropdownOpt{action}_{i}"), icon, enabled);
+            self.option_icon(actions, &format!("Btn_DropdownOpt{action}_{i}"), icon, enabled);
         }
-        if self.narrow() {
-            let sprite_row = kit::row(self.tree, format!("DropdownOptRow_{i}::Sprite"), 22.0, 0.0, [0.0; 2]);
+        if separate_sprite {
+            let sprite_row = kit::row(self.tree, format!("DropdownOptRow_{i}::Sprite"), widgets::FIELD_H, 0.0, [0.0; 2]);
             self.tree.add_child(card, sprite_row);
             self.standard_pick_in(sprite_row, &pick_id, &sprite);
         }
