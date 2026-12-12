@@ -768,7 +768,7 @@ impl EditorInputController {
                 state.fold_hierarchy = false;
                 state.focused_input = FocusedInput::HierarchySearch;
             }
-            KeyCode::KeyP if ctrl => {
+            KeyCode::KeyP if playback_shortcut(code, me_platform::Modifiers { ctrl, shift, alt: self.modifiers.alt_key(), super_key: self.modifiers.super_key() }) => {
                 crate::inspector_panel::script_actions::prepare_play(state, app);
                 if self.modifiers.alt_key() { state.step_play_frame(app); }
                 else if shift { state.toggle_audio_pause(app); }
@@ -884,6 +884,10 @@ impl EditorInputController {
     }
 
     pub fn handle_ime_commit(&self, text: &str, state: &mut EditorState) { handle_ime_commit(state, text); }
+}
+
+pub(crate) fn playback_shortcut(code: KeyCode, modifiers: me_platform::Modifiers) -> bool {
+    code == KeyCode::KeyP && modifiers.ctrl && !modifiers.super_key && !(modifiers.shift && modifiers.alt)
 }
 
 pub(crate) fn handle_ime_commit(state: &mut EditorState, text: &str) {

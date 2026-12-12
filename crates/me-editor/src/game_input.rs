@@ -123,8 +123,12 @@ fn valid_game_slot(viewport: CanvasViewport) -> Option<GameSlot> {
 }
 
 pub(crate) fn game_view_hit(tree: &UiTree, cursor: [f32; 2]) -> bool {
-    matches!(hover_name(tree, cursor[0], cursor[1]).as_str(), "game_view" | "GameViewportStage" | "GameStatsOverlay")
+    matches!(hover_name(tree, cursor[0], cursor[1]).as_str(), "game_view" | "GameViewportStage")
         && find_named_rect(tree, "game_view").and_then(physical_game_slot).is_some_and(|slot| me_ui::rect_layout::contains_pixel(slot, cursor))
+}
+
+pub(crate) fn game_stats_hit(tree: &UiTree, cursor: [f32; 2]) -> bool {
+    hover_name(tree, cursor[0], cursor[1]) == "GameStatsOverlay"
 }
 
 #[derive(Default)]
@@ -144,6 +148,7 @@ pub(crate) struct GameInput {
     // Shift state for a physically held Tab already admitted by Canvas navigation.
     pub(crate) canvas_tab_shift: Option<bool>,
     pub(crate) hidden_mouse_releases: std::collections::HashSet<MouseButton>,
+    pub(crate) routed_mouse_buttons: std::collections::HashSet<MouseButton>,
     sequence: u64,
     text: text::GameTextInput,
     pub last_hit: Option<me_ecs::Entity>,
@@ -419,14 +424,15 @@ impl EditorState {
         self.game_input.typed_samples.clear();
         self.game_input.gamepads.clear();
         self.game_input.hidden_mouse_releases.clear();
+        self.game_input.routed_mouse_buttons.clear();
         self.game_input.pointer.clear();
         self.game_input.pointer.push((PointerAction::Cancel, None, UiRect::default()));
     }
 
-    pub(crate) fn game_stop_press(&self, tree: &UiTree, cursor: [f32; 2], button: winit::event::MouseButton, edge: winit::event::ElementState) -> bool {
-        // Let the toolbar stop Play before the host dispatches capture cancellation.
+    pub(crate) fn game_transport_press(&self, tree: &UiTree, cursor: [f32; 2], button: winit::event::MouseButton, edge: winit::event::ElementState) -> bool {
+        // Transport owns the press; Pause and Step retain capture ownership while suspending delivery.
         self.is_playing && edge.is_pressed() && button == winit::event::MouseButton::Left
-            && matches!(hover_name(tree, cursor[0], cursor[1]).as_str(), "PlayButton" | "StopButton")
+            && matches!(hover_name(tree, cursor[0], cursor[1]).as_str(), "PlayButton" | "StopButton" | "PauseButton" | "StepButton")
     }
 
     pub(crate) fn stop_game_input(&mut self, app: &mut App) {
@@ -444,6 +450,8 @@ impl EditorState {
 
     pub(crate) fn game_touch(&mut self, app: &mut App, tree: &UiTree, key: CanvasTouchKey<DeviceId>, phase: CanvasTouchPhase, position: [f32; 2]) -> bool {
         self.flush_game_pointer(app);
+        let stats = game_stats_hit(tree, position);
+        if stats && matches!(phase, CanvasTouchPhase::Down | CanvasTouchPhase::Move) { return true; }
         if !self.game_live() || !self.game_input.window_accepts_input() || !self.dock.is_tab_active("game_view") { return false; }
         if phase == CanvasTouchPhase::Down && self.game_input.touches.contains(&key) { return true; }
         let Some(slot) = find_named_rect(tree, "game_view").and_then(physical_game_slot) else {
@@ -459,7 +467,7 @@ impl EditorState {
             self.publish_game_input(app, 0.0, self.game_captured(), None, |_, _, _, _| {});
         }
         let time = self.game_input.next_sequence();
-        let Some(contact) = self.game_input.touches.ingest(key, phase, Some(position), time, down_view) else { return false; };
+        let Some(contact) = self.game_input.touches.ingest(key, phase, (!stats).then_some(position), time, down_view) else { return false; };
         if phase == CanvasTouchPhase::Down {
             self.game_input.touch_window = Some(key.window);
             if !self.game_capture_owned() {
@@ -479,8 +487,20 @@ impl EditorState {
     }
 
     pub(crate) fn game_pointer(&mut self, tree: &UiTree, cursor: [f32; 2], action: PointerAction) -> bool {
-        let inside = game_view_hit(tree, cursor);
         let slot = find_named_rect(tree, "game_view").and_then(physical_game_slot);
+        if game_stats_hit(tree, cursor) {
+            let finishing = if let PointerAction::Release(button) = action { self.game_input.routed_mouse_buttons.remove(&button) }
+                else { false };
+            if self.game_live() && self.game_input.window_accepts_input() && let Some(slot) = slot
+                && (self.game_captured() && finishing
+                    || action == PointerAction::Move && self.game_input.last_hit.is_some())
+            {
+                // An existing drag must end, but the HUD never supplies a Canvas hit point.
+                self.game_input.pointer.push((action, None, slot));
+            }
+            return true;
+        }
+        let inside = game_view_hit(tree, cursor);
         self.queue_game_pointer(slot, inside, cursor, action)
     }
 
@@ -497,6 +517,11 @@ impl EditorState {
             return false;
         };
         let position = (inside || !me_ui::rect_layout::contains_pixel(slot, cursor)).then_some(cursor);
+        match action {
+            PointerAction::Press(button) => { self.game_input.routed_mouse_buttons.insert(button); }
+            PointerAction::Release(button) => { self.game_input.routed_mouse_buttons.remove(&button); }
+            _ => {}
+        }
         if matches!(action, PointerAction::Move | PointerAction::Press(_) | PointerAction::Release(_)) {
             self.game_input.pointer.push((action, position, slot));
         }
@@ -518,6 +543,7 @@ impl EditorState {
     }
 
     pub(crate) fn game_wheel(&mut self, tree: &UiTree, position: [f32; 2], delta: MouseScrollDelta, shift: bool, app: &mut App) -> bool {
+        if game_stats_hit(tree, position) { return true; }
         let hit = game_view_hit(tree, position);
         let slot = if hit || app.world.contains_resource::<GameWheelTrace>() { find_named_rect(tree, "game_view").and_then(physical_game_slot) } else { None };
         let available = self.game_live() && self.game_input.window_accepts_input();

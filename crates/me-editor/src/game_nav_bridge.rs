@@ -40,10 +40,10 @@ impl EditorInputController {
             }
             let editing = state.game_editing(app);
             let listening = state.game_input.actions.listening(&app.world);
-            let conflict_escape = code == Some(NativeKey::Escape) && !shift && !ctrl && !alt && !super_key
-                && state.game_input.actions.conflict_owns_escape(&app.world);
+            let plain_escape = code == Some(NativeKey::Escape) && !shift && !ctrl && !alt && !super_key;
+            let conflict_escape = plain_escape && state.game_input.actions.conflict_owns_escape(&app.world);
             if pressed && !repeat && let Some(code) = code {
-                let playback = ctrl && code == NativeKey::KeyP;
+                let playback = crate::keyboard::playback_shortcut(code, modifiers);
                 let panel = ctrl && matches!(code, NativeKey::Digit1 | NativeKey::Digit2 | NativeKey::Digit3 | NativeKey::Digit4 | NativeKey::Digit5 | NativeKey::Digit8);
                 let maximize = shift && !ctrl && !alt && !super_key && code == NativeKey::Space && !editing && !listening;
                 if playback || panel || maximize {
@@ -55,6 +55,14 @@ impl EditorInputController {
                     return true;
                 }
                 if code == NativeKey::Escape && !editing && !listening && !conflict_escape && self.dismiss_editor_escape(state, app) {
+                    self.editor_shortcut_keys.insert(code);
+                    return true;
+                }
+                if plain_escape && !listening && !conflict_escape && !state.game_captured() {
+                    // A paused Game still owns capture, but has no Canvas input pass to release it.
+                    if let Some(event) = event { state.game_input.actions.event(&mut app.world, event, true, |_, _| Default::default()); }
+                    state.release_game_input();
+                    state.flush_game_pointer(app);
                     self.editor_shortcut_keys.insert(code);
                     return true;
                 }
@@ -128,12 +136,14 @@ impl EditorState {
         }
         if frozen && !self.game_input.frozen {
             self.game_input.clear_frozen_input();
+            self.game_input.routed_mouse_buttons.clear();
             me_ui_bridge::cancel_game_touches(&mut app.world, 0);
             *app.world.resource_mut::<GameInputState>() = GameInputState::default();
         }
         if frozen != self.game_input.frozen {
             self.game_input.frozen = frozen;
             set_nav_paused(app, frozen);
+            if self.is_playing { crate::state::audio::lifecycle(app, crate::state::audio::Lifecycle::Pause(frozen)); }
         }
         self.sync_game_action_gate(app);
     }

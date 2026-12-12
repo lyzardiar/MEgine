@@ -301,6 +301,115 @@ fn game_canvas_stop_button_clears_capture_and_restores_snapshot() {
 }
 
 #[test]
+fn game_capture_pause_toolbar_and_escape_keep_transport_edges_out_of_game() {
+    let mut editor = Editor::new();
+    let scene = editor.tree.get(editor.tree.root().unwrap()).unwrap().children[0];
+    let pause = editor.tree.spawn("PauseButton", WidgetKind::Button { label: "Pause".into(), hovered: false, pressed: false },
+        UiStyle { width: Some(100.0), height: Some(25.0), ..Default::default() });
+    editor.tree.add_child(scene, pause);
+    editor.tree.compute_layout(540.0, 300.0);
+    let pause = find_named_rect(&editor.tree, "PauseButton").unwrap();
+    let pause = [pause.x + pause.width * 0.5, pause.y + pause.height * 0.5];
+    editor.click(editor.point(editor.confirm));
+    assert!(editor.state.game_captured());
+    editor.click(pause);
+    assert!(editor.state.is_paused && editor.state.game_capture_owned() && !editor.state.game_captured());
+    editor.click(pause);
+    editor.flush();
+    assert!(editor.state.game_captured());
+    let mouse = &editor.app.world.resource::<GameInputState>().0;
+    assert!(!mouse.is_mouse_just_pressed(GameMouseButton::Left) && !mouse.is_mouse_just_released(GameMouseButton::Left));
+
+    editor.controls.modifiers = ModifiersState::CONTROL | ModifiersState::SHIFT | ModifiersState::ALT;
+    editor.key(NativeKey::KeyP, None);
+    assert!(!editor.state.is_paused && editor.state.is_playing && editor.state.play_step_count == 0);
+    editor.controls.modifiers = ModifiersState::empty();
+    editor.click(pause);
+    editor.key(NativeKey::Escape, None);
+    editor.flush();
+    assert!(editor.state.is_paused && !editor.state.game_capture_owned());
+    assert!(editor.runtime().focused_entity().is_none());
+    editor.click(pause);
+    assert!(!editor.state.is_paused && !editor.state.game_capture_owned());
+    editor.click(editor.point(editor.confirm));
+    assert!(editor.state.game_captured());
+}
+
+#[test]
+fn game_capture_stop_restores_previous_maximize_even_if_preference_changed() {
+    let mut editor = Editor::new();
+    editor.state.exit_play_mode(&mut editor.app);
+    assert!(editor.state.dock.is_tab_present("inspector"));
+    editor.state.dock.maximized = Some(me_ui::DockTab::new("inspector", "Inspector", true));
+    editor.state.game_maximize_on_play = true;
+    editor.state.enter_play_mode(&mut editor.app);
+    assert!(editor.state.dock.is_tab_active("game_view"));
+    editor.state.game_maximize_on_play = false;
+    editor.state.exit_play_mode(&mut editor.app);
+    assert!(editor.state.dock.is_tab_active("inspector"));
+    assert!(!editor.state.game_capture_owned());
+}
+
+#[test]
+fn game_capture_stats_hud_owns_its_rectangle_in_the_real_game_pane() {
+    let mut editor = Editor::new();
+    editor.state.game_show_stats = true;
+    let mut tree = UiTree::new();
+    let pane = crate::viewport_tabs::build_game_pane(&mut tree, &mut editor.app, &editor.state, 500.0, 430.0);
+    tree.set_root(pane);
+    tree.compute_layout(500.0, 430.0);
+    let stats = find_named_rect(&tree, "GameStatsOverlay").unwrap();
+    let game = find_named_rect(&tree, "game_view").unwrap();
+    let point = [(stats.x + 10.0).max(game.x + 1.0), (stats.y + 10.0).max(game.y + 1.0)];
+    assert!(stats.contains(point[0], point[1]) && game.contains(point[0], point[1]));
+    assert_eq!(crate::controls_ctx::hover_name(&tree, point[0], point[1]), "GameStatsOverlay");
+    assert!(!crate::game_input::game_view_hit(&tree, point));
+    assert!(crate::game_input::game_view_hit(&tree, [game.x + 1.0, game.y + game.height - 2.0]));
+    assert!(!crate::game_input::game_view_hit(&tree, [game.x + 1.0, game.y - 2.0]));
+}
+
+#[test]
+fn game_capture_stats_blocks_new_mouse_touch_and_wheel_but_releases_an_existing_drag() {
+    use me_ui_bridge::{CanvasTouchKey, CanvasTouchPhase};
+    let mut editor = Editor::new();
+    let game = find_named_rect(&editor.tree, "game_view").unwrap();
+    let game_node = editor.tree.iter().find(|(_, node)| node.name == "game_view").unwrap().0;
+    let confirm = editor.point(editor.confirm);
+    let style_at = |point: [f32; 2]| UiStyle { width: Some(32.0), height: Some(32.0), overlay: true,
+        absolute_pos: Some([point[0] - game.x - 16.0, point[1] - game.y - 16.0]), ..Default::default() };
+    let hud = editor.tree.spawn("GameStatsOverlay", WidgetKind::Panel, style_at(confirm));
+    editor.tree.add_child(game_node, hud);
+    editor.tree.compute_layout(540.0, 300.0);
+    editor.click(confirm);
+    assert_eq!(editor.runtime().click_count(editor.confirm), 0);
+    assert!(!editor.state.game_capture_owned());
+    let touch = CanvasTouchKey { window: 1, device: winit::event::DeviceId::dummy(), raw_id: 1 };
+    assert!(editor.state.game_touch(&mut editor.app, &editor.tree, touch, CanvasTouchPhase::Down, confirm));
+    editor.state.game_touch(&mut editor.app, &editor.tree, touch, CanvasTouchPhase::Up, confirm);
+    assert_eq!(editor.runtime().click_count(editor.confirm), 0);
+
+    let scroll = editor.point(editor.list_item);
+    editor.tree.set_style(hud, style_at(scroll));
+    editor.tree.compute_layout(540.0, 300.0);
+    editor.click(confirm);
+    assert_eq!(editor.runtime().click_count(editor.confirm), 1);
+    let before = editor.runtime().scroll_status(&editor.app.world, editor.scroll).unwrap().normalized_position;
+    editor.controls.cursor_px = scroll;
+    editor.controls.handle_wheel(MouseScrollDelta::PixelDelta(PhysicalPosition::new(0.0, -36.0)), Some(&editor.tree), &mut editor.state, &mut editor.app);
+    assert_eq!(editor.runtime().scroll_status(&editor.app.world, editor.scroll).unwrap().normalized_position, before);
+
+    editor.mouse(confirm, ElementState::Pressed);
+    assert!(editor.runtime().pointer_capture(me_ui_bridge::MOUSE_POINTER_ID).is_some());
+    editor.mouse(scroll, ElementState::Released);
+    assert!(editor.runtime().pointer_capture(me_ui_bridge::MOUSE_POINTER_ID).is_none());
+    assert_eq!(editor.runtime().click_count(editor.confirm), 1);
+    editor.tree.set_style(hud, style_at(confirm));
+    editor.tree.compute_layout(540.0, 300.0);
+    editor.controls.handle_wheel(MouseScrollDelta::PixelDelta(PhysicalPosition::new(0.0, -36.0)), Some(&editor.tree), &mut editor.state, &mut editor.app);
+    assert_ne!(editor.runtime().scroll_status(&editor.app.world, editor.scroll).unwrap().normalized_position, before);
+}
+
+#[test]
 fn game_canvas_focus_step_advances_repeat_once_by_fixed_dt() {
     let mut editor = Editor::new();
     editor.click(editor.point(editor.confirm));

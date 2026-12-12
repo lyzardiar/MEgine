@@ -1,6 +1,6 @@
 //! Editor Play session adapter for the shared input action router.
 
-use crate::state::{EditorState, audio};
+use crate::state::EditorState;
 use me_app::App;
 use me_ecs::World;
 use me_platform::action_eval::ActionEvaluator;
@@ -103,7 +103,6 @@ impl EditorState {
     pub(crate) fn toggle_audio_pause(&mut self, app: &mut App) {
         self.toggle_pause();
         self.flush_game_pointer(app);
-        if self.is_playing { audio::lifecycle(app, audio::Lifecycle::Pause(self.is_paused)); }
     }
 
     pub(crate) fn track_uncaptured_game_mouse(&mut self, app: &mut App, tree: &me_ui::UiTree, cursor: [f32; 2], button: winit::event::MouseButton, down: bool) {

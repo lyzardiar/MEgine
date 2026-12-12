@@ -53,6 +53,7 @@ pub struct EditorInputController {
     pub(crate) editor_shortcut_keys: HashSet<KeyCode>,
     pub(crate) active_drag: Option<ActiveDrag>,
     pub(crate) editor_touch: bool,
+    game_transport_left_held: bool,
     tile_brush_left_held: bool,
     weight_brush_left_held: bool,
     tile_brush_has_pointer: bool,
@@ -69,6 +70,7 @@ impl Default for EditorInputController {
             editor_shortcut_keys: HashSet::new(),
             active_drag: None,
             editor_touch: false,
+            game_transport_left_held: false,
             tile_brush_left_held: false,
             weight_brush_left_held: false,
             tile_brush_has_pointer: false,
@@ -422,7 +424,13 @@ impl EditorInputController {
                 if crate::state::audio::input::mouse_press(tree, self.cursor_px, state, app) { return; }
             } else if crate::state::audio::input::finish_drag(state, app, self.cursor_px[0]) { return; }
         }
-        if btn_state.is_pressed() && state.game_input.captured && !crate::game_input::game_view_hit(tree, self.cursor_px) && !state.game_stop_press(tree, self.cursor_px, button, btn_state) {
+        let game_transport = if button != MouseButton::Left { false }
+            else if btn_state.is_pressed() {
+                self.game_transport_left_held = state.game_transport_press(tree, self.cursor_px, button, btn_state);
+                self.game_transport_left_held
+            } else { std::mem::take(&mut self.game_transport_left_held) };
+        if btn_state.is_pressed() && state.game_input.captured && !crate::game_input::game_view_hit(tree, self.cursor_px)
+            && !crate::game_input::game_stats_hit(tree, self.cursor_px) && !game_transport {
             state.release_game_input();
             state.flush_game_pointer(app);
         }
@@ -447,7 +455,7 @@ impl EditorInputController {
         if sprite_drag && button != MouseButton::Left { return; }
         if !preview_3d && self.active_drag.is_none() && crate::particle_preview::input::pointer(state, app, tree, self.cursor_px, button, btn_state) { return; }
         let editor_release = (sprite_drag || matches!(self.active_drag, Some(ActiveDrag::SpriteSlice(_))) || state.skin_ui.draft.is_some()) && btn_state == ElementState::Released;
-        if !self.editor_touch && !editor_release && !self.canvas_range_drag(state) && !state.game_stop_press(tree, self.cursor_px, button, btn_state) && let Some(button) = crate::game_input::mouse_button(button) {
+        if !self.editor_touch && !editor_release && !self.canvas_range_drag(state) && !game_transport && let Some(button) = crate::game_input::mouse_button(button) {
             let pressed = btn_state.is_pressed();
             let action = if pressed { PointerAction::Press(button) } else { PointerAction::Release(button) };
             if state.game_pointer(tree, self.cursor_px, action) {

@@ -249,7 +249,6 @@ pub(crate) fn consume_diagnostics(state: &mut EditorState, app: &mut App) {
     // no script host produced logs (ordinary editor errors use the same path).
     if std::mem::take(&mut state.console_pause_pending) && state.is_playing && state.is_paused {
         state.flush_game_pointer(app);
-        crate::state::audio::lifecycle(app, crate::state::audio::Lifecycle::Pause(true));
     }
 }
 

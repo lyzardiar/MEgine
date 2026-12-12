@@ -182,6 +182,7 @@ impl EditorState {
             crate::play_scene_switch::begin(self, &mut app.world, &project, &scripts);
         }
         self.pre_play_viewport_tab = self.viewport_tab;
+        self.pre_play_maximized = self.game_maximize_on_play.then(|| self.dock.maximized.clone());
         self.viewport_tab = ViewportTab::Game;
         if self.game_maximize_on_play {
             self.dock.maximized = Some(DockTab::new("game_view", "Game", true));
@@ -338,10 +339,10 @@ impl EditorState {
         self.game_input.pointer.clear();
         self.scene_dirty = self.pre_play_dirty;
         self.viewport_tab = self.pre_play_viewport_tab;
-        if self.game_maximize_on_play {
-            self.dock.maximized = None;
+        if let Some(previous) = self.pre_play_maximized.take() {
+            self.dock.maximized = previous.filter(|tab| self.dock.is_tab_present(&tab.id));
         }
-        if self.pre_play_viewport_tab == ViewportTab::Scene && !self.dock.is_tab_active("scene_view") {
+        if self.dock.maximized.is_none() && self.pre_play_viewport_tab == ViewportTab::Scene && !self.dock.is_tab_active("scene_view") {
             self.open_dock_panel("scene_view", "Scene", &["game_view"]);
         }
         let same_selection = self.selected.and_then(|entity| id_map.get(&entity.to_bits()).copied()) == restored_sel;
