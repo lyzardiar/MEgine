@@ -25,6 +25,7 @@ pub(super) struct GameFrame {
     gpu: Arc<GpuDevice>,
     render_textures: me_ui_bridge::render_texture::RenderTextureFrame,
     render_texture_index: me_asset::RenderTextureAssetIndex,
+    mesh_textures: super::mesh_textures::MountedMeshTextures,
 }
 
 impl GameFrame {
@@ -55,6 +56,9 @@ impl GameFrame {
             .map_err(|error| BootFailure::new("SceneLoadFailed", "scene_restore", error).asset(scene_path))?;
         let mut renderer = SceneRenderer::new(Arc::clone(&gpu), format);
         let sprites = super::sprites::load(&mut app.world, &mut renderer, Arc::clone(&vfs), mounted_paths, &animations)?;
+        let mut mesh_textures = super::mesh_textures::MountedMeshTextures::new(Arc::clone(&vfs), mounted_paths);
+        mesh_textures.sync(&mut app.world, &mut renderer)
+            .map_err(|error| BootFailure::new("SceneLoadFailed", "scene_restore", error).asset(scene_path))?;
 
         let (loader, modules) = super::script_loader::load(Arc::clone(&vfs), mounted_paths, &prelinked_scripts)?;
         app.world.insert_non_send(modules);
@@ -86,8 +90,14 @@ impl GameFrame {
                 BootFailure::new("SceneLoadFailed", "scene_restore", error.to_string())
             })?;
 
+        if let Err(error) = mesh_textures.sync(&mut app.world, &mut renderer) {
+            me_vfx::reset_particle_simulation_2d(&mut app.world);
+            me_script::end_play_session(&mut app.world);
+            return Err(BootFailure::new("SceneLoadFailed", "scene_restore", error).asset(scene_path));
+        }
+
         Ok(Self { app, font_epoch, mounted_fonts, fonts, settings, renderer, sprites, atlas, primitives: Vec::new(), gpu,
-            render_textures: Default::default(), render_texture_index })
+            render_textures: Default::default(), render_texture_index, mesh_textures })
     }
 
     pub fn stop(&mut self) {
@@ -95,18 +105,24 @@ impl GameFrame {
         me_script::end_play_session(&mut self.app.world);
     }
 
-    pub fn refresh(&mut self, size: [u32; 2], dpr: f32, steps: u32) {
+    pub fn refresh(&mut self, size: [u32; 2], dpr: f32, steps: u32) -> Result<(), String> {
         let max_texture_side = self.configure_view(size);
         if steps == 0 { self.app.tick_edit_only(); }
         for _ in 0..steps { self.app.tick_fixed_once(); }
+        self.mesh_textures.sync(&mut self.app.world, &mut self.renderer)?;
         self.layout(size, dpr, max_texture_side);
+        Ok(())
     }
 
-    pub fn tick(&mut self, size: [u32; 2], dpr: f32, seconds: f32) {
+    pub fn tick(&mut self, size: [u32; 2], dpr: f32, seconds: f32) -> Result<(), String> {
         let max_texture_side = self.configure_view(size);
         self.app.tick(seconds);
+        self.mesh_textures.sync(&mut self.app.world, &mut self.renderer)?;
         self.layout(size, dpr, max_texture_side);
+        Ok(())
     }
+
+    pub fn mounted_mesh_file(&mut self, path: &str) { self.mesh_textures.mounted_file(path); }
 
     pub fn prepare_canvas_viewport(&mut self, size: [u32; 2], dpr: f32) {
         let viewport = CanvasViewport::from_target(size[0], size[1], dpr);

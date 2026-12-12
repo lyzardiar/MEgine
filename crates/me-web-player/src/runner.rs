@@ -13,6 +13,7 @@ mod evidence;
 mod frame;
 mod gpu;
 mod hooks;
+mod mesh_textures;
 mod script_loader;
 mod sprites;
 
@@ -117,13 +118,16 @@ impl Runner {
         hooks::drain_pointer_queue(&self.input, &mut self.frame.app.world, viewport, self.browser.gpu.device.limits().max_texture_dimension_2d);
         self.frame.prepare_canvas_viewport(script_size, self.browser.dpr as f32);
         let [width, height] = self.browser.size;
+        let stage = if self.rendered == 0 { "first_frame" } else { "running" };
         match mode {
             Tick::Fixed(steps) => {
-                self.frame.refresh([width, height], self.browser.dpr as f32, steps);
+                self.frame.refresh([width, height], self.browser.dpr as f32, steps)
+                    .map_err(|error| BootFailure::new("SceneLoadFailed", stage, error))?;
                 self.steps += u64::from(steps);
             }
             Tick::Realtime(seconds) => {
-                self.frame.tick([width, height], self.browser.dpr as f32, seconds);
+                self.frame.tick([width, height], self.browser.dpr as f32, seconds)
+                    .map_err(|error| BootFailure::new("SceneLoadFailed", stage, error))?;
                 self.steps += u64::from(self.frame.app.world.resource::<me_app::Time>().fixed_steps_this_frame);
             }
         }
@@ -262,7 +266,10 @@ pub fn verify_and_mount_deferred_file(path: &str, bytes: Vec<u8>, expected_bytes
     ACTIVE.with(|active| {
         let active = active.borrow();
         let runner = active.as_ref().ok_or_else(|| JsValue::from_str("Web Player has not started"))?;
-        runner.borrow().bundle.verify_and_mount_deferred_file(path, bytes, expected_bytes as u64, blake3).map_err(Into::into)
+        let mut runner = runner.borrow_mut();
+        runner.bundle.verify_and_mount_deferred_file(path, bytes, expected_bytes as u64, blake3).map_err(JsValue::from)?;
+        runner.frame.mounted_mesh_file(path);
+        Ok(())
     })
 }
 
