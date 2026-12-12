@@ -1,6 +1,6 @@
 //! Bind authored Prefab keys to the Inspector's existing controls.
 
-use super::{base_record, button, label, linked, origin_label, registered_source, revertible, resolved, source_record, strip};
+use super::{base_record, button, label, linked, origin_label, registered_source, resolved, source_record, strip};
 use crate::{kit, state::{EditorState, FocusedInput}, theme_ext::pk};
 use me_app::App;
 use me_ecs::Entity;
@@ -61,6 +61,7 @@ const FIELDS: &[(&str, &[&str])] = &[
     ("spot_light.inner_angle_deg", &["Slider_SpotInnerAngle"]), ("spot_light.outer_angle_deg", &["Slider_SpotOuterAngle"]),
     ("spot_light.color", &["Slider_SpotRed", "Slider_SpotGreen", "Slider_SpotBlue"]),
     ("spot_light.shadow_bias", &["Slider_SpotShadowBias"]), ("spot_light.shadow_near", &["Slider_SpotShadowNear"]),
+    ("camera_target_texture.target", &[crate::render_texture_actions::CAMERA]),
     ("camera.clear_color", &["OpenColor_Camera"]), ("camera.clear_flags", &["CamClearFlagsPickBtn"]),
     ("camera.projection", &["CamProjPickBtn"]), ("camera.orthographic_size", &["CanvasEdit_CamOrthoSize"]),
     ("camera.pixel_perfect_2d", &["CamPixelPerfectToggle", "CanvasEdit_CamPixelRefX", "CanvasEdit_CamPixelRefY", "CanvasEdit_CamPixelPpu"]),
@@ -129,6 +130,25 @@ pub(super) fn component_fold(key: &str) -> Option<String> {
     COMPONENTS.iter().find(|(component, _)| *component == key).map(|(_, fold)| format!("Fold_{fold}"))
 }
 
+const MESH_FOLDS: [(&str, super::PrefabMeshSection); 3] = [
+    ("Fold_MeshFilter", super::PrefabMeshSection::Filter),
+    ("Fold_Mesh", super::PrefabMeshSection::Renderer),
+    ("Fold_Material", super::PrefabMeshSection::Material),
+];
+
+pub(super) fn destination_fold(key: &str) -> Option<String> {
+    if let Some((fold, _)) = MESH_FOLDS.into_iter().find(|(_, section)| section.fields().contains(&key)) {
+        return Some(fold.into());
+    }
+    if matches!(key, "camera_target_texture" | "camera_target_texture.target") { return Some("Fold_Camera".into()); }
+    key.parse::<PrefabFieldId>().ok()?.component_key().and_then(component_fold)
+}
+
+// The standard horizontal slider uses a panel as its input surface.
+pub(super) fn slider_target(name: &str) -> bool {
+    name.starts_with("Slider_") && FIELDS.iter().any(|(_, controls)| controls.contains(&name))
+}
+
 pub(super) fn field_controls(key: &str) -> Vec<String> {
     if let Some((_, controls)) = FIELDS.iter().find(|(field, _)| *field == key) { return controls.iter().map(ToString::to_string).collect(); }
     let Some((slot, field)) = key.strip_prefix("scripts.").and_then(|key| key.split_once('.')) else { return Vec::new(); };
@@ -148,10 +168,10 @@ pub(super) fn enabled(name: &str, app: &App, state: &EditorState, entity: Entity
         "PrefabSelectAssetBtn" => super::prefab_ops::source_path(state, node).is_some(),
         "PrefabSelectBaseBtn" => super::base_path(app, state, node).is_some(),
         "PrefabSelectNestedChildBtn" => super::scene_position(&app.world, entity).is_some_and(|position| super::prefab_ops::nested_child_path(state, &position).is_some()),
-        "PrefabRevertNestedPositionBtn" => revertible(state, node),
+        "PrefabRevertNestedPositionBtn" => super::prefab_ops::can_revert_member(state, entity, node),
         "PrefabUnpackBtn" | "PrefabRescanSourceBtn" => !state.is_playing,
-        "PrefabRevertAllBtn" | "PrefabRevertMenuBtn" => revertible(state, node),
-        _ if name.starts_with("Revert") => revertible(state, node),
+        "PrefabRevertAllBtn" | "PrefabRevertMenuBtn" => super::prefab_ops::can_revert_instance(state, app, node),
+        _ if name.starts_with("Revert") => super::prefab_ops::can_revert_member(state, entity, node),
         _ => true,
     }
 }
@@ -165,7 +185,7 @@ pub(super) fn is_whole(key: &str) -> bool {
 }
 
 fn row_toggle(key: &str) -> bool {
-    key.ends_with(".@enabled") || matches!(key, "rigid_body_2d.enabled" | "collider_2d.enabled" | "buoyancy_effector_2d.enabled" | "sprite_shape_2d.enabled")
+    key.ends_with(".@enabled") || matches!(key, "mesh.enabled" | "rigid_body_2d.enabled" | "collider_2d.enabled" | "buoyancy_effector_2d.enabled" | "sprite_shape_2d.enabled")
 }
 
 fn mark_label(tree: &mut UiTree, row: UiNodeId, narrow: bool) {
@@ -182,9 +202,11 @@ fn mark_label(tree: &mut UiTree, row: UiNodeId, narrow: bool) {
 fn field_row(tree: &UiTree, control: UiNodeId, key: &str, header: bool) -> UiNodeId {
     let mut row = tree.get(control).unwrap().parent.unwrap_or(control);
     if key == "tilemap.cells" { row = control; }
-    let transform_axes = matches!(key, "transform.translation" | "transform.rotation" | "transform.scale")
+    let stacked = (matches!(key, "transform.translation" | "transform.rotation" | "transform.scale")
+        || key.starts_with("mesh.") || key.starts_with("camera.") || key.starts_with("dir_light.")
+        || key.starts_with("point_light.") || key.starts_with("spot_light."))
         && tree.get(row).is_some_and(|row| row.name.ends_with("::controls"));
-    if !header && (transform_axes || tree.get(row).is_some_and(|row| row.name.ends_with("::axes"))) {
+    if !header && (stacked || tree.get(row).is_some_and(|row| row.name.ends_with("::axes"))) {
         row = tree.get(row).unwrap().parent.unwrap_or(row);
     } else if !header && tree.get(row).and_then(|row| row.parent).is_some_and(|parent| tree.get(parent).unwrap().name.ends_with("RowGroup")) {
         row = tree.get(row).unwrap().parent.unwrap();
@@ -213,7 +235,21 @@ pub(super) fn decorate_field(tree: &mut UiTree, state: &EditorState, node: &Pref
     let header = header_field(key);
     let row = field_row(tree, control, key, header);
     let name = tree.get(row).unwrap().name.clone();
-    let can_revert = revertible(state, node);
+    let can_revert = super::prefab_ops::can_revert_member(state, entity, node);
+    // These records span separate rows. Mark the additional rows, but keep one revert action per record.
+    if matches!(key, "spot_light.color" | "camera.pixel_perfect_2d") {
+        for id in &controls {
+            let Some(other) = locate(tree, id) else { continue; };
+            let other_row = field_row(tree, other, key, false);
+            if other_row == row { continue; }
+            let row_name = tree.get(other_row).unwrap().name.clone();
+            let title = tree.get(other_row).unwrap().children.iter().copied().find(|id| tree.get(*id).unwrap().name.ends_with("::title")).unwrap_or(other_row);
+            let height = tree.get(title).unwrap().style.height.unwrap_or(24.0);
+            strip(tree, title, &row_name, -6.0, height);
+            mark_label(tree, title, width < 230.0);
+            state.prefab_ui.field_hits.borrow_mut().push((row_name, key.into()));
+        }
+    }
     let mut hits = state.prefab_ui.field_hits.borrow_mut();
     if !header {
         hits.push((name.clone(), key.into()));
@@ -280,8 +316,7 @@ pub(super) fn decorate(tree: &mut UiTree, app: &App, state: &EditorState, conten
     let variant = source.and_then(|source| source.variant.as_ref());
     let is_variant = variant.is_some() || source.is_some_and(|source| source.variant_issue.is_some());
     use super::PrefabMeshSection;
-    for (fold, section) in [("Fold_MeshFilter", PrefabMeshSection::Filter), ("Fold_Mesh", PrefabMeshSection::Renderer),
-        ("Fold_Material", PrefabMeshSection::Material)] {
+    for (fold, section) in MESH_FOLDS {
         let Some(header) = locate(tree, fold) else { continue };
         // Presence is shown once on the renderer. The three existing menus handle their own sections.
         let whole = node.overridden_fields.contains("mesh") && section == PrefabMeshSection::Renderer;
@@ -340,7 +375,7 @@ pub(super) fn decorate(tree: &mut UiTree, app: &App, state: &EditorState, conten
         if matches!(key.as_str(), "active" | "name" | "is_static" | "tag" | "layer" | "transform.translation" | "rect_transform.anchored_position") || is_whole(key) { continue; }
         decorate_field(tree, state, node, entity, width, key);
     }
-    append_removed(tree, app, state, content, node, is_variant);
+    append_removed(tree, app, state, content, entity, node, is_variant);
     if is_variant {
         decorate_origins(tree, app, state, entity, node, width);
     }
@@ -442,7 +477,7 @@ pub(super) fn origin_status(app: &App, entity: Entity, node: &PrefabInstanceNode
     Some(format!("{} · {origin} | Base: {base} → Variant: {variant_value}", title(key)))
 }
 
-fn append_removed(tree: &mut UiTree, app: &App, state: &EditorState, content: UiNodeId, node: &PrefabInstanceNode, is_variant: bool) {
+fn append_removed(tree: &mut UiTree, app: &App, state: &EditorState, content: UiNodeId, entity: Entity, node: &PrefabInstanceNode, is_variant: bool) {
     let source = source_record(app, node);
     let keys = source.map_or_else(|| node.overridden_fields.iter().cloned().collect::<Vec<_>>(), |source| {
         me_scene::prefab_diff::prefab_field_ids(source).into_iter().map(|field| field.to_string()).collect()
@@ -460,7 +495,7 @@ fn append_removed(tree: &mut UiTree, app: &App, state: &EditorState, content: Ui
         tree.add_child(row, icon);
         let text = if is_variant { title(&key) } else { format!("{} (Removed from Prefab)", title(&key)) };
         label(tree, row, &format!("{id}::lbl"), &text, pk::MUTED);
-        button(tree, state, row, &format!("RevertRemovedComp_{key}"), "Revert", None, [52.0, 20.0], revertible(state, node), false);
+        button(tree, state, row, &format!("RevertRemovedComp_{key}"), "Revert", None, [52.0, 20.0], super::prefab_ops::can_revert_member(state, entity, node), false);
         let menu = super::apply::ghost_menu(&key);
         state.prefab_ui.menu_hits.borrow_mut().push((menu.clone(), key.clone()));
         button(tree, state, row, &menu, "", Some(ic::MORE_VERTICAL), [22.0, 22.0], true, false);

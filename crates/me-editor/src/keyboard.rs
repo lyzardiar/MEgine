@@ -488,6 +488,11 @@ impl EditorInputController {
             && (crate::inspector_event_trigger::command(&id, state, app)
                 || crate::inspector_raw_image::tab_control(&id) && (crate::inspector_2d_actions::handle_command(&id, state, app)
                     || crate::inspector_actions::handle_inspector_command(&id, state, app, None))) { return; }
+        // A row revert moves focus to its neighbour. A held key must not revert that row too.
+        if pressed && repeat && state.focus_panel == FocusPanel::Inspector && state.focused_input == FocusedInput::None
+            && matches!(state.open_menu, OpenMenu::PrefabOverrides | OpenMenu::PrefabFieldContext | OpenMenu::PrefabRevertAll)
+            && matches!(code, Some(KeyCode::Delete | KeyCode::Backspace | KeyCode::Enter | KeyCode::Space))
+        { return; }
         if pressed && !ctrl && !alt && !self.modifiers.super_key() && !(shift && code == Some(KeyCode::Space))
             && state.active_modal == ActiveModal::None && let Some(code) = code
             && (crate::inspector_panel::prefab::variant_asset::key(code, shift, repeat, state, app)

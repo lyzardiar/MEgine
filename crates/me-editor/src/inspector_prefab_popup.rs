@@ -1,6 +1,6 @@
 //! Prefab difference list and local restore menus.
 
-use super::{button, hierarchy_label, label, linked, members, overrides, revertible, source_record, stable_id};
+use super::{button, hierarchy_label, label, linked, members, overrides, source_record, stable_id};
 use super::fields::{is_whole, marked_component, title};
 use super::{apply, confirm};
 use me_scene::transaction::PrefabApplyScope;
@@ -31,8 +31,30 @@ pub(crate) fn component_entries(app: &App, state: &EditorState, entity: Entity, 
     let (id, text) = if added { ("CompCtx_RemoveAddedComp", format!("Revert Added {title}")) }
         else { ("CompCtx_RevertComp", format!("Revert {title} to {target}")) };
     let reason = apply::scope_reason(app, state, entity, &scope);
-    vec![item_ex(id, Some(ic::ROTATE_CCW), text, "", revertible(state, node), false),
+    vec![item_ex(id, Some(ic::ROTATE_CCW), text, "", super::prefab_ops::can_revert_member(state, entity, node), false),
         item_ex(apply::COMPONENT, None, format!("Apply {title} to {target}…"), reason.unwrap_or_default(), reason.is_none(), false)]
+}
+
+pub(super) fn field_entries(app: &App, state: &EditorState, entity: Entity, node: &PrefabInstanceNode, target: &str) -> Vec<MenuEntry> {
+    let can_revert = super::prefab_ops::can_revert_member(state, entity, node);
+    let placement = target.parse::<PrefabFieldId>().is_ok_and(|field| field.is_root_placement(entity == node.instance_root));
+    if super::prefab_ops::nested_placement_locked(app, entity, target) {
+        vec![item_ex("FieldCtx_RevertField", Some(ic::MAP_PIN), "Position inherited from P", "Nested placement is locked in the scene", false, false)]
+    } else if placement {
+        let value = super::prefab_ops::origin_preview(app, entity, node, target);
+        let text = value.as_ref().map_or_else(|| "Revert Position to Prefab Origin".into(), |src| format!("Revert Position to Prefab Origin ({src})"));
+        vec![item_ex("FieldCtx_RevertRootOrigin", Some(ic::MAP_PIN), text, "", can_revert && value.is_some(), false)]
+    } else {
+        let text = title(target);
+        let direct = super::revert_target(app, entity, node);
+        vec![
+            item_ex("FieldCtx_RevertField", Some(ic::ROTATE_CCW), format!("Revert '{text}' to {direct}"), "", can_revert && node.overridden_fields.contains(target), false),
+            {
+                let reason = target.parse().ok().map_or(Some("Unsupported Prefab field"), |key| apply::scope_reason(app, state, entity, &PrefabApplyScope::Field(key)));
+                item_ex("FieldCtx_ApplyField", None, format!("Apply '{text}' to {direct}…"), reason.unwrap_or_default(), reason.is_none(), false)
+            },
+        ]
+    }
 }
 
 pub(crate) fn attach(tree: &mut UiTree, root: UiNodeId, app: &mut App, state: &EditorState, win: [f32; 2]) {
@@ -46,7 +68,7 @@ pub(crate) fn attach(tree: &mut UiTree, root: UiNodeId, app: &mut App, state: &E
     }
     let Some(entity) = state.inspected_entity().filter(|entity| state.prefab_ui.owner == Some(*entity)) else { return; };
     let Some(node) = linked(app, entity).cloned() else { return; };
-    let can_revert = revertible(state, &node);
+    let can_revert = super::prefab_ops::can_revert_instance(state, app, &node);
     let target = state.prefab_ui.target.as_deref().unwrap_or_default();
     let (anchor, entries) = match state.open_menu {
         OpenMenu::PrefabOverrides => return differences(tree, root, app, state, &node, win),
@@ -60,24 +82,7 @@ pub(crate) fn attach(tree: &mut UiTree, root: UiNodeId, app: &mut App, state: &E
         }
         OpenMenu::PrefabFieldContext => {
             let [x, y] = state.prefab_ui.anchor;
-            let placement = target.parse::<PrefabFieldId>().is_ok_and(|field| field.is_root_placement(entity == node.instance_root));
-            let entries = if super::prefab_ops::nested_placement_locked(app, entity, target) {
-                vec![item_ex("FieldCtx_RevertField", Some(ic::MAP_PIN), "Position inherited from P", "Nested placement is locked in the scene", false, false)]
-            } else if placement {
-                let value = super::prefab_ops::origin_preview(app, entity, &node, target);
-                let text = value.as_ref().map_or_else(|| "Revert Position to Prefab Origin".into(), |src| format!("Revert Position to Prefab Origin ({src})"));
-                vec![item_ex("FieldCtx_RevertRootOrigin", Some(ic::MAP_PIN), text, "", can_revert && value.is_some(), false)]
-            } else {
-                let text = title(target);
-                let direct = super::revert_target(app, entity, &node);
-                vec![
-                    item_ex("FieldCtx_RevertField", Some(ic::ROTATE_CCW), format!("Revert '{text}' to {direct}"), "", can_revert && node.overridden_fields.contains(target), false),
-                    {
-                        let reason = target.parse().ok().map_or(Some("Unsupported Prefab field"), |key| apply::scope_reason(app, state, entity, &PrefabApplyScope::Field(key)));
-                        item_ex("FieldCtx_ApplyField", None, format!("Apply '{text}' to {direct}…"), reason.unwrap_or_default(), reason.is_none(), false)
-                    },
-                ]
-            };
+            let entries = field_entries(app, state, entity, &node, target);
             ([x, y, 0.0, 0.0], entries)
         }
         OpenMenu::PrefabComponentContext => {
@@ -104,7 +109,7 @@ fn differences(tree: &mut UiTree, root: UiNodeId, app: &mut App, state: &EditorS
     let base = super::prefab_ops::variant_base(app, link);
     let mut rows = Vec::new();
     for entity in members(app, link.instance_root) {
-        let enabled = linked(app, entity).is_some_and(|node| revertible(state, node));
+        let enabled = linked(app, entity).is_some_and(|node| super::prefab_ops::can_revert_member(state, entity, node));
         rows.extend(overrides(app, entity).into_iter().map(|key| Difference { entity, key: key.into(), id: item_id(app, entity, key), enabled }));
     }
     *state.prefab_ui.popup_rows.borrow_mut() = rows.iter().map(|row| (row.id.clone(), row.enabled)).collect();
@@ -187,7 +192,7 @@ fn differences(tree: &mut UiTree, root: UiNodeId, app: &mut App, state: &EditorS
             tree.add_child(card, row);
             previous = Some(diff.entity);
         }
-        let first = rows.first().is_some_and(|row| row.id == diff.id) && state.prefab_ui.keyboard.as_deref() == Some(POPUP);
+        let first = shown.first().is_some_and(|row| row.id == diff.id) && state.prefab_ui.keyboard.as_deref() == Some(POPUP);
         difference_row(tree, card, app, state, diff, step, wide && base.is_none(), first);
     }
     if rows.len() > shown.len() {
@@ -207,7 +212,7 @@ fn differences(tree: &mut UiTree, root: UiNodeId, app: &mut App, state: &EditorS
     let footer = kit::row(tree, "PrefabOverridesPopup::footer", 24.0, 6.0, [0.0; 2]);
     tree.add_child(card, footer);
     let size = [((width - 18.0) * 0.5).min(86.0), 20.0];
-    button(tree, state, footer, "PrefabPopupRevertAllBtn", if nested_revert { "Revert All to P" } else { "Revert All" }, None, size, revertible(state, link), false);
+    button(tree, state, footer, "PrefabPopupRevertAllBtn", if nested_revert { "Revert All to P" } else { "Revert All" }, None, size, super::prefab_ops::can_revert_instance(state, app, link), false);
     button(tree, state, footer, apply::ALL, "Apply All…", None, size, reason.is_none(), false);
     if locate_base {
         button(tree, state, card, "PrefabPopupSelectBaseBtn", "Select Base", Some(ic::LINK), [width - 10.0, 24.0], true, false);

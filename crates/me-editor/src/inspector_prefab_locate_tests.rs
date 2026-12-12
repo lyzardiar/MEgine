@@ -1,0 +1,246 @@
+//! In-memory linked Prefabs exercise the Inspector with no project fixture or disk writes.
+use super::*;
+use crate::{controls::EditorInputController, keyboard::EditorKeyInput, workspace::find_rect};
+use me_ecs::LocalTransform;
+use me_render::{Camera3D, CameraProjection, DirectionalLight, MeshRenderer, PointLight, SpotLight};
+use me_scene::TransactionLog;
+use winit::keyboard::KeyCode;
+
+struct Editor {
+    state: EditorState,
+    app: App,
+    root: Entity,
+    member: Entity,
+    peer: Entity,
+    input: EditorInputController,
+}
+
+impl Editor {
+    fn new() -> Self {
+        let mut app = crate::build_editor_app(true);
+        let template = app.world.spawn((LocalTransform::IDENTITY, SceneName("Template".into()))).id();
+        app.world.spawn((LocalTransform::IDENTITY, ParentEntity(template), SceneName("Graphics".into()),
+            MeshRenderer { mesh_id: 0, enabled: true, metallic: 0.1, ..Default::default() },
+            Camera3D { projection: CameraProjection::Perspective, active: false, fov_y_degrees: 53.0, ..Default::default() },
+            DirectionalLight::default(), PointLight::default(), SpotLight::default()));
+        let prefab = me_scene::capture_prefab_subtree(&mut app.world, template).unwrap().prefab;
+        let source = PrefabSourceRef { guid: None, path: "assets/Graphics.prefab.ron".into() };
+        let instance = me_scene::instantiate_linked_prefab(&mut app.world, &prefab, source.clone(), me_base::Vec3::ZERO).unwrap();
+        let peer = me_scene::instantiate_linked_prefab(&mut app.world, &prefab, source, me_base::Vec3::ZERO).unwrap()[1];
+        let mut state = EditorState::default();
+        state.select_entity(Some(instance[1]), &app);
+        state.focus_panel = FocusPanel::Inspector;
+        Self { app, state, root: instance[0], member: instance[1], peer, input: Default::default() }
+    }
+
+    fn edit(&mut self, key: &str, value: &impl serde::Serialize) {
+        assert!(crate::prefab_input::edit(&mut self.state, &mut self.app, self.member, key, value));
+        assert!(linked(&self.app, self.member).unwrap().overridden_fields.contains(key), "{key}");
+    }
+
+    fn tree(&mut self, width: f32) -> UiTree {
+        clear_frame(&self.state);
+        let mut tree = UiTree::new();
+        let root = crate::inspector_panel::build_inspector(&mut tree, &self.app, &self.state, width, 580.0);
+        tree.set_root(root);
+        tree.compute_layout(width, 580.0);
+        if place_focus(&mut tree, &self.app, &self.state) { tree.compute_layout(width, 580.0); }
+        if self.state.open_menu != OpenMenu::None {
+            crate::menus::attach_active_popover(&mut tree, root, &mut self.app, &self.state, width, 580.0);
+            tree.compute_layout(width, 580.0);
+        }
+        tree
+    }
+
+    fn click(&mut self, id: &str) {
+        assert!(prefab_ops::click(id, &mut self.state, &mut self.app), "{id}");
+    }
+
+    fn jump(&mut self, key: &str, expected: &str) -> UiTree {
+        self.state.select_entity(Some(self.root), &self.app);
+        self.click("PrefabOverridesBtn");
+        self.tree(360.0);
+        let id = inspector_prefab_popup::item_id(&self.app, self.member, key);
+        assert!(self.state.prefab_ui.popup_rows.borrow().iter().any(|(item, _)| item == &id));
+        focus(&mut self.state, id);
+        self.press(KeyCode::Enter, false);
+        assert_eq!(self.state.inspected_entity(), Some(self.member));
+        let tree = self.tree(230.0);
+        assert_eq!(prefab_ops::keyboard_target(&self.state).as_deref(), Some(expected), "{key}");
+        let rect = find_rect(&tree, expected).unwrap();
+        let body = find_rect(&tree, "InspectorBody").unwrap();
+        assert!(rect.y >= body.y - 1.0 && rect.y + rect.height <= body.y + body.height + 1.0, "{key} not revealed");
+        tree
+    }
+
+    fn press(&mut self, code: KeyCode, repeat: bool) {
+        self.input.route_key(EditorKeyInput { code: Some(code), pressed: true, repeat, text: None }, &mut self.state, &mut self.app, None);
+    }
+
+    fn history(&self) -> usize { self.app.world.resource::<TransactionLog>().undo_len() }
+}
+
+#[test]
+fn prefab_locate_expands_mesh_section_camera_and_light_and_reveals_the_real_control() {
+    let mut e = Editor::new();
+    e.edit("mesh.mesh_id", &2_u32);
+    e.edit("mesh.enabled", &false);
+    e.edit("mesh.base_color", &[0.2_f32, 0.3, 0.4, 1.0]);
+    e.edit("mesh.emissive", &[0.1_f32, 0.4, 0.9]);
+    e.edit("mesh.uv_tiling", &[2.0_f32, 3.0]);
+    e.edit("mesh.uv_offset", &[0.1_f32, 0.2]);
+    e.edit("camera.clear_color", &[0.5_f32, 0.6, 0.8, 1.0]);
+    e.edit("camera.fov_y_degrees", &74.0_f32);
+    for key in ["dir_light.color", "point_light.color", "spot_light.color"] {
+        e.edit(key, &[0.4_f32, 0.2, 0.3]);
+    }
+    let history = e.history();
+    for (key, fold, control) in [
+        ("mesh.mesh_id", "Fold_MeshFilter", "InspMeshField"),
+        ("mesh.enabled", "Fold_Mesh", "MrEnabledToggle"),
+        ("mesh.base_color", "Fold_Material", "OpenColor_Base"),
+        ("mesh.emissive", "Fold_Material", "OpenColor_Emissive"),
+        ("mesh.uv_tiling", "Fold_Material", "Scrub_UvTile_X"),
+        ("mesh.uv_offset", "Fold_Material", "Scrub_UvOff_X"),
+        ("dir_light.color", "Fold_DirLight", "OpenColor_DirLight"),
+        ("point_light.color", "Fold_PointLight", "OpenColor_PointLight"),
+        ("spot_light.color", "Fold_SpotLight", "Slider_SpotRed"),
+        ("camera.clear_color", "Fold_Camera", "OpenColor_Camera"),
+        ("camera.fov_y_degrees", "Fold_Camera", "Slider_CamFov"),
+    ] {
+        e.state.fold_mesh_filter = true;
+        e.state.fold_mesh = true;
+        e.state.fold_material = true;
+        e.state.fold_camera = true;
+        e.state.fold_light = true;
+        e.state.fold_directional_light = true;
+        e.state.fold_point_light = true;
+        let tree = e.jump(key, control);
+        assert!(find_rect(&tree, &format!("{fold}::ovr_bar")).is_some(), "{fold}");
+        assert!(e.state.prefab_ui.field_hits.borrow().iter().any(|(id, field)| id == control && field == key));
+        if key == "mesh.enabled" {
+            assert!(!e.state.fold_mesh && e.state.fold_mesh_filter && e.state.fold_material);
+            assert_eq!(tree.iter().filter(|(_, n)| n.name == "Fold_Mesh::ovr_bar").count(), 1);
+            for id in ["Fold_Mesh", "CompMenu_MeshRenderer"] {
+                assert!(!prefab_ops::right_click(id, &mut e.state, &mut e.app, [0.0; 2]));
+            }
+        }
+        if key == "spot_light.color" {
+            for id in ["Slider_SpotGreen_Row::ovr_bar", "Slider_SpotBlue_Row::ovr_bar"] {
+                assert!(find_rect(&tree, id).is_some(), "{id}");
+            }
+        }
+    }
+    assert_eq!(e.history(), history);
+    e.edit("camera.projection", &CameraProjection::Orthographic);
+    let tree = e.jump("camera.fov_y_degrees", "Fold_Camera");
+    assert!(find_rect(&tree, "Slider_CamFov").is_none());
+    assert_eq!(e.app.world.get::<Camera3D>(e.member).unwrap().projection, CameraProjection::Orthographic);
+}
+
+#[test]
+fn prefab_locate_right_click_and_keyboard_revert_one_field_with_history_and_lock_checks() {
+    let mut e = Editor::new();
+    let original = e.app.world.get::<MeshRenderer>(e.member).unwrap().uv_offset;
+    let changed = [0.25_f32, 0.75];
+    e.edit("mesh.uv_offset", &changed);
+    e.edit("mesh.metallic", &0.7_f32);
+    e.jump("mesh.uv_offset", "Scrub_UvOff_X");
+    let before = e.history();
+    assert!(prefab_ops::right_click("Scrub_UvOff_Y", &mut e.state, &mut e.app, [15.0, 45.0]));
+    assert_eq!(e.state.prefab_ui.target.as_deref(), Some("mesh.uv_offset"));
+    e.state.locked_entities.insert(e.member.to_bits());
+    e.click("FieldCtx_RevertField");
+    assert_eq!(e.history(), before);
+    prefab_ops::dismiss(&mut e.state);
+    e.state.locked_entities.clear();
+    assert!(prefab_ops::right_click("Scrub_UvOff_Y", &mut e.state, &mut e.app, [15.0, 45.0]));
+    assert_eq!(e.state.menu_navigation.focus.as_deref(), Some("FieldCtx_RevertField"));
+    e.press(KeyCode::Enter, false);
+    assert_eq!(e.history(), before + 1);
+    let mesh = e.app.world.get::<MeshRenderer>(e.member).unwrap();
+    assert_eq!((mesh.uv_offset, mesh.metallic), (original, 0.7));
+    assert_eq!(e.app.world.get::<MeshRenderer>(e.peer).unwrap().metallic, 0.1);
+    e.state.undo(&mut e.app).unwrap();
+    assert_eq!(e.app.world.get::<MeshRenderer>(e.member).unwrap().uv_offset, changed);
+    e.state.redo(&mut e.app).unwrap();
+    assert_eq!(e.app.world.get::<MeshRenderer>(e.member).unwrap().uv_offset, original);
+
+    e.tree(300.0);
+    focus(&mut e.state, "RevertField_mesh.metallic".into());
+    e.press(KeyCode::Enter, false);
+    assert_eq!(e.history(), before + 2);
+    e.tree(300.0);
+    assert_eq!(prefab_ops::keyboard_target(&e.state).as_deref(), Some("Slider_Metallic"));
+    assert_eq!(e.app.world.get::<MeshRenderer>(e.member).unwrap().metallic, 0.1);
+}
+
+#[test]
+fn prefab_locate_stale_controls_and_repeated_delete_cannot_revert_another_record() {
+    let mut e = Editor::new();
+    e.edit("camera.fov_y_degrees", &75.0_f32);
+    e.edit("camera.near", &0.12_f32);
+    assert!(crate::prefab_input::edit(&mut e.state, &mut e.app, e.peer, "camera.near", &0.4_f32));
+    e.jump("camera.near", "Slider_CamNear");
+    e.state.select_entity(Some(e.peer), &e.app);
+    let before = e.history();
+    assert!(!prefab_ops::right_click("Slider_CamNear", &mut e.state, &mut e.app, [5.0, 25.0]));
+    e.click("RevertField_camera.near");
+    assert_eq!(e.history(), before);
+
+    e.state.select_entity(Some(e.root), &e.app);
+    e.click("PrefabOverridesBtn");
+    e.tree(340.0);
+    let id = inspector_prefab_popup::item_id(&e.app, e.member, "camera.near");
+    focus(&mut e.state, id.clone());
+    e.state.locked_entities.insert(e.member.to_bits());
+    e.press(KeyCode::Delete, false);
+    e.click("PrefabPopupRevertAllBtn");
+    assert_eq!(e.history(), before);
+    e.state.locked_entities.clear();
+    e.press(KeyCode::Delete, false);
+    assert_eq!(e.history(), before + 1);
+    e.tree(340.0);
+    e.press(KeyCode::Delete, true);
+    assert_eq!(e.history(), before + 1);
+    assert_eq!(e.app.world.get::<Camera3D>(e.member).unwrap().fov_y_degrees, 75.0);
+    assert_eq!(e.app.world.get::<Camera3D>(e.peer).unwrap().near, 0.4);
+    focus(&mut e.state, id);
+    e.press(KeyCode::Enter, false);
+    assert_eq!(e.state.inspected_entity(), Some(e.root));
+    assert_eq!(e.state.open_menu, OpenMenu::PrefabOverrides);
+}
+
+#[test]
+fn prefab_locate_pixel_subfold_and_uv_keyboard_use_live_controls() {
+    let mut e = Editor::new();
+    e.edit("camera.projection", &CameraProjection::Orthographic);
+    e.edit("camera.pixel_perfect_2d", &Some(me_render::PixelPerfectCamera2D::default()));
+    e.state.fold_camera = true;
+    e.state.canvas_fields_folded.insert("Fold_PixelPerfect2D".into());
+    let tree = e.jump("camera.pixel_perfect_2d", "CamPixelPerfectToggle");
+    assert!(find_rect(&tree, "CanvasEdit_CamPixelPpu").is_some());
+    e.edit("mesh.uv_tiling", &[3.0_f32, 4.0]);
+    e.jump("mesh.uv_tiling", "Scrub_UvTile_X");
+    let before = e.history();
+    e.press(KeyCode::Enter, false);
+    assert_eq!(e.state.numeric_field.as_deref(), Some("UvTile_X"));
+    assert!(e.state.skin_ui.uv_number.is_some_and(|(owner, _)| owner == e.member));
+    assert_eq!(e.history(), before);
+}
+
+#[test]
+fn prefab_locate_field_context_expires_when_undo_replaces_the_value() {
+    let mut e = Editor::new();
+    e.edit("camera.near", &0.28_f32);
+    e.edit("camera.near", &0.41_f32);
+    e.jump("camera.near", "Slider_CamNear");
+    assert!(prefab_ops::right_click("Slider_CamNear", &mut e.state, &mut e.app, [10.0, 30.0]));
+    e.state.undo(&mut e.app).unwrap();
+    let before = e.history();
+    e.click("FieldCtx_RevertField");
+    assert_eq!(e.history(), before);
+    assert_eq!(e.app.world.get::<Camera3D>(e.member).unwrap().near, 0.28);
+    e.state.redo(&mut e.app).unwrap();
+    assert_eq!(e.app.world.get::<Camera3D>(e.member).unwrap().near, 0.41);
+}

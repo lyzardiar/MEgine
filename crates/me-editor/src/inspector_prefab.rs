@@ -15,6 +15,9 @@ pub(crate) mod variant_asset;
 #[cfg(test)]
 #[path = "inspector_prefab_tests.rs"]
 mod tests;
+#[cfg(test)]
+#[path = "inspector_prefab_locate_tests.rs"]
+mod locate_tests;
 
 pub(crate) use prefab_ops::PrefabUi;
 use fields::{component_fold, field_controls};
@@ -247,7 +250,7 @@ pub(crate) fn build_banner(tree: &mut UiTree, app: &App, state: &EditorState, co
     tree.add_child(banner, row);
     let total = count(app, node.instance_root);
     let confirming = state.prefab_ui.apply.session.is_some();
-    let can_revert = revertible(state, node);
+    let can_revert = prefab_ops::can_revert_instance(state, app, node);
     let toggle = if !resolved(node) { format!("Stored ({total})") } else if narrow { format!("Ovr ({total})") }
         else if compact { format!("Overrides ({total})") } else { format!("Overrides ({total}) ▾") };
     let widths = if narrow { [48.0, 54.0, 18.0, 56.0] } else if compact { [84.0, 52.0, 18.0, 48.0] } else { [105.0, 68.0, 18.0, 58.0] };
@@ -314,7 +317,7 @@ pub(crate) fn build_banner(tree: &mut UiTree, app: &App, state: &EditorState, co
         wrapped_notice(tree, banner, "PrefabNestedParentPath", &format!("P: {}", position.parent.path), pk::MUTED, width, pad);
         wrapped_notice(tree, banner, "PrefabNestedChildPath", &format!("C: {}", position.child.path), pk::MUTED, width, pad);
         wide_button(tree, state, banner, "PrefabSelectNestedChildBtn", "Select C", width, pad, prefab_ops::nested_child_path(state, &position).is_some());
-        wide_button(tree, state, banner, "PrefabRevertNestedPositionBtn", "Revert Position Overrides to P", width, pad, can_revert);
+        wide_button(tree, state, banner, "PrefabRevertNestedPositionBtn", "Revert Position Overrides to P", width, pad, prefab_ops::can_revert_member(state, entity, node));
         wrapped_notice(tree, banner, "PrefabNestedLock", "Scene structure and position root placement are locked", pk::MUTED, width, pad);
     } else if nested_parent {
         wrapped_notice(tree, banner, "PrefabNestedParentPath", &format!("P: {path}"), pk::MUTED, width, pad);
@@ -403,6 +406,7 @@ fn space(tree: &mut UiTree, parent: UiNodeId, id: &str, width: f32) {
 }
 
 pub(crate) fn clear_frame(state: &EditorState) {
+    state.prefab_ui.layout_owner.set(None);
     state.prefab_ui.field_hits.borrow_mut().clear();
     state.prefab_ui.menu_hits.borrow_mut().clear();
     state.prefab_ui.tab_order.borrow_mut().clear();
@@ -414,6 +418,7 @@ pub(crate) fn decorate_header_field(tree: &mut UiTree, app: &App, state: &Editor
 
 pub(crate) fn decorate(tree: &mut UiTree, app: &App, state: &EditorState, content: UiNodeId, entity: Entity, width: f32) {
     let Some(node) = linked(app, entity) else { return; };
+    state.prefab_ui.layout_owner.set(Some(entity));
     fields::decorate(tree, app, state, content, entity, node, width);
 }
 
@@ -513,7 +518,7 @@ pub(crate) fn place_focus(tree: &mut UiTree, app: &App, state: &EditorState) -> 
         while let Some(id) = nodes.pop() {
             let node = tree.get(id).unwrap();
             let name = node.name.as_str();
-            if !name.contains("::") && (matches!(node.kind, WidgetKind::Button { .. } | WidgetKind::Toggle { .. } | WidgetKind::TextInput { .. } | WidgetKind::Slider { .. }) || name.starts_with("Fold_Script_"))
+            if !name.contains("::") && (matches!(node.kind, WidgetKind::Button { .. } | WidgetKind::Toggle { .. } | WidgetKind::TextInput { .. } | WidgetKind::Slider { .. }) || name.starts_with("Fold_Script_") || fields::slider_target(name))
                 && (!crate::inspector_image_fill::gradient::tab_control(name) || !state.is_playing && !node.style.hit_test_transparent)
                 && (!crate::inspector_graphic_effects::is_control(name) || crate::inspector_graphic_effects::tab_control(state, name))
                 && (!name.starts_with("Prefab") && !name.starts_with("Revert") || fields::enabled(name, app, state, entity)) { order.push(name.into()); }
