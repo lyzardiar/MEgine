@@ -1,12 +1,10 @@
 use super::ChunkCoord;
-use me_ecs::tilemap::{CellCoord, Grid2D, GridLayout2D, iso_lattice_corner_local};
+use me_ecs::tilemap::{CellCoord, Grid2D, GridLayout2D, LatticeVertex};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 type Point = [i32; 2];
 type Ring = Vec<Point>;
 type Edge = (Point, Point);
-
-const SIDES: [Point; 4] = [[0, -1], [1, 0], [0, 1], [-1, 0]];
 
 #[derive(Default)]
 pub(super) struct Outlines {
@@ -29,7 +27,7 @@ impl Outlines {
             seeds.insert([cell.x, cell.y]);
             // A new cell can join any of its old neighbors. A removed cell can
             // split its old component anywhere along the former connection.
-            for next in std::iter::once(cell).chain(SIDES.into_iter().filter_map(|side| cell.offset(side))) {
+            for next in std::iter::once(cell).chain(layout.face_neighbors(cell)) {
                 if let Some(&component) = self.membership.get(&next) {
                     old_components.insert(component);
                 }
@@ -58,17 +56,17 @@ impl Outlines {
             while let Some(&cell) = cells.get(index) {
                 index += 1;
                 let chunk = cell.split().unwrap().0;
-                let CellCoord { x, y } = cell;
-                let corners = [[x, y], [x + 1, y], [x + 1, y + 1], [x, y + 1]];
-                for (side_index, side) in SIDES.into_iter().enumerate() {
-                    if let Some(neighbor) = cell.offset(side).filter(|&neighbor| is_solid(neighbor)) {
-                        if let std::collections::hash_map::Entry::Vacant(entry) = self.membership.entry(neighbor) {
-                            entry.insert(seed);
-                            cells.push(neighbor);
-                        }
-                    } else {
-                        edges.insert((corners[side_index], corners[(side_index + 1) % 4]), chunk);
+                for neighbor in layout.face_neighbors(cell).filter(|&next| is_solid(next)) {
+                    if let std::collections::hash_map::Entry::Vacant(entry) = self.membership.entry(neighbor) {
+                        entry.insert(seed);
+                        cells.push(neighbor);
                     }
+                }
+                // Cancel opposite half-edges, including those shared across chunks.
+                let point = |LatticeVertex(x, y)| [x as i32, y as i32];
+                for edge in layout.cell_lattice_polygon(cell).unwrap().edges() {
+                    let (a, b) = (point(edge.from), point(edge.to));
+                    if edges.remove(&(b, a)).is_none() { edges.insert((a, b), chunk); }
                 }
             }
             let mut owners = BTreeSet::new();
@@ -87,12 +85,13 @@ impl Outlines {
     }
 
     pub(super) fn rings(&self, owner: ChunkCoord, grid: Grid2D) -> Option<Vec<Vec<[f32; 2]>>> {
-        Some(self.lattice_rings(owner)?.map(|ring| {
-            ring.iter().map(|&point| match grid.layout {
-                GridLayout2D::Rectangular => std::array::from_fn(|axis| (f64::from(point[axis]) * f64::from(grid.cell_size[axis])) as f32),
-                GridLayout2D::Isometric => iso_lattice_corner_local(i64::from(point[0]), i64::from(point[1]), grid.cell_size),
-            }).collect()
-        }).collect())
+        self.lattice_rings(owner)?.map(|ring| {
+            ring.iter().map(|&[x, y]| grid.lattice_vertex_local(LatticeVertex(x.into(), y.into()))).collect()
+        }).collect()
+    }
+
+    pub(super) fn cells(&self) -> impl Iterator<Item = CellCoord> + '_ {
+        self.membership.keys().copied()
     }
 
     pub(super) fn owners(&self) -> impl Iterator<Item = ChunkCoord> + '_ {
@@ -118,6 +117,11 @@ fn closed_rings(edges: BTreeMap<Edge, ChunkCoord>, layout: GridLayout2D) -> Vec<
                 for (point, _) in &ring[from..] { positions.remove(point); }
                 rings.push(simplify_ring(&ring[from..]));
                 ring.truncate(from);
+            }
+            if layout.is_hexagonal() {
+                // Only three cells meet at each vertex, so there is one outgoing boundary edge.
+                edge = *edges.range((end, [i32::MIN; 2])..=(end, [i32::MAX; 2])).next().unwrap().0;
+                continue;
             }
             let [dx, dy] = [end[0] - start[0], end[1] - start[1]];
             // Directed edges keep solid cells on the left. At a diagonal
@@ -145,4 +149,20 @@ fn simplify_ring(ring: &[(Point, ChunkCoord)]) -> (ChunkCoord, Ring) {
         (ax * by != ay * bx).then_some(point)
     }).collect();
     (owner, corners)
+}
+
+#[test]
+fn hex_outlines_merge_across_negative_chunk_seams_and_split_after_removal() {
+    for layout in [GridLayout2D::HexagonalPointyTop, GridLayout2D::HexagonalFlatTop] {
+        let grid = Grid2D::preset(layout);
+        let center = CellCoord::new(0, 0);
+        let neighbors: Vec<_> = layout.face_neighbors(center).collect();
+        let cells = [neighbors[0], center, neighbors[3]];
+        let mut outlines = Outlines::default();
+        outlines.update(&cells, layout, |cell| cells.contains(&cell));
+        let sizes = |outlines: &Outlines| outlines.owners().flat_map(|owner| outlines.rings(owner, grid).unwrap()).map(|ring| ring.len()).collect::<Vec<_>>();
+        assert_eq!(sizes(&outlines), [14]);
+        outlines.update(&[center], layout, |cell| cell != center && cells.contains(&cell));
+        assert_eq!(sizes(&outlines), [6, 6]);
+    }
 }

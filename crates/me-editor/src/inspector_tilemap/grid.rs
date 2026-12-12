@@ -46,6 +46,7 @@ pub(super) fn build(tree: &mut UiTree, state: &EditorState, world: &me_ecs::Worl
     }
     let (titles, geometry) = match grid.layout {
         GridLayout2D::Rectangular => (["Width", "Height"], "Rectangle full W × H"),
+        GridLayout2D::HexagonalPointyTop | GridLayout2D::HexagonalFlatTop => (["Hex W", "Hex H"], "Hexagon full W × H"),
         GridLayout2D::Isometric => (["Diag W", "Diag H"], "Diamond full diag W × H"),
     };
     for ((id, axis), (title, value)) in [("TileGridCellX", "X"), ("TileGridCellY", "Y")].into_iter().zip(titles.into_iter().zip(grid.cell_size)) {

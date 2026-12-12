@@ -1,31 +1,21 @@
 use super::*;
-use me_ecs::tilemap::CHUNK_SIZE;
 
-const BAND_COUNT: usize = (2 * CHUNK_SIZE - 1) as usize;
-
-pub(in crate::tilemap) fn isometric_order(cell: CellCoord) -> (i64, i32) { (-(i64::from(cell.x) + i64::from(cell.y)), cell.x) }
+pub(super) struct CachedLayer {
+    visible: Vec<ChunkKey>,
+    pub(super) buffer: Option<OrderedQuadBuffer>,
+}
 
 #[derive(Default)]
 pub(super) struct Bands {
     cells: Vec<BandCell>,
-    offsets: [u16; BAND_COUNT + 1],
     bounds: Option<[Vec3; 4]>,
 }
 
 struct BandCell {
-    coord: CellCoord,
+    key: (i64, i32),
     index: u8,
     sample_index: usize,
     quad: OrderedQuad,
-}
-
-impl BandCell {
-    fn key(&self) -> (i64, i32) { isometric_order(self.coord) }
-
-    fn band(&self) -> usize {
-        let [x, y] = [self.coord.x, self.coord.y].map(|axis| axis.rem_euclid(CHUNK_SIZE));
-        BAND_COUNT - 1 - (x + y) as usize
-    }
 }
 
 impl Bands {
@@ -34,7 +24,6 @@ impl Bands {
         let coords = block.source.cells.iter().map(|(index, _)| CellCoord::from_chunk_index(key.coord, *index).expect("valid chunk slot"));
         let mut bounds = grid.chunk_local_aabb(coords.clone())?;
         let mut cells = Vec::with_capacity(block.source.cells.len());
-        let mut offsets = [0; BAND_COUNT + 1];
         for (sample_index, (((index, _), cell), coord)) in block.source.cells.iter().zip(&block.samples).zip(coords).enumerate() {
             let sample = cell.sample.as_deref();
             let local = tile_visual_bounds(grid, coord, sample)?;
@@ -43,19 +32,15 @@ impl Bands {
             let mut quad = tile_quad_from_corners(corners, block.color, sample, cell.transform, 1.0)?;
             quad = apply_cell_normal(quad, sample);
             tag_cell_quads(std::slice::from_mut(&mut quad), std::slice::from_ref(cell), key.layer, None);
-            let cell = BandCell { coord, index: *index, sample_index, quad };
-            offsets[cell.band() + 1] += 1;
+            let cell = BandCell { key: grid.layout().painter_key(coord)?, index: *index, sample_index, quad };
             cells.push(cell);
         }
-        cells.sort_unstable_by_key(BandCell::key);
-        for band in 0..BAND_COUNT { offsets[band + 1] += offsets[band]; }
-        Some(Self { cells, offsets, bounds: Some(grid.world_local_aabb_corners(bounds)?) })
+        cells.sort_unstable_by_key(|cell| cell.key);
+        Some(Self { cells, bounds: Some(grid.world_local_aabb_corners(bounds)?) })
     }
 
     fn slices(&self) -> impl Iterator<Item = &[BandCell]> {
-        self.offsets.windows(2).filter_map(|range| {
-            (range[0] < range[1]).then(|| &self.cells[usize::from(range[0])..usize::from(range[1])])
-        })
+        self.cells.chunk_by(|a, b| a.key.0 == b.key.0)
     }
 }
 
@@ -70,6 +55,9 @@ impl TilemapCache {
         let light = layer.light_mode.is_lit() && layer.color[3] > 0.0;
         let preview = stream.layers.preview_mask.as_ref().filter(|(entity, _)| *entity == layer.entity).map(|(_, mask)| mask);
         let mut visible = Vec::new();
+        let mut cacheable = (!light || lighting.is_none()) && preview.is_none() && stream.layers.isometric_preview(layer.entity).is_empty();
+        let mut rebuilt = false;
+        let first_stat = self.chunk_stats.len();
         for (&(y, x), chunk) in layer.chunks.iter() {
             let key = ChunkKey { scene: instance, layer: layer.entity, coord: [x, y], revision: chunk.revision };
             let mut chunk_stats = TilemapChunkStats::inactive(layer.entity, key.coord);
@@ -85,6 +73,7 @@ impl TilemapCache {
                 block.lit_buffer = None;
                 block.bands = Some(Bands::build(key, block).unwrap_or_default());
                 chunk_stats.geometry_builds += 1;
+                rebuilt = true;
             }
             let bounds = block.bands.as_ref().and_then(|bands| bands.bounds);
             if let Some(bounds) = bounds {
@@ -93,12 +82,26 @@ impl TilemapCache {
                 if chunk_stats.visible {
                     let hidden = preview.and_then(|mask| mask.get(&key.coord));
                     if hidden.is_none_or(|hidden| chunk.cells.iter().any(|(index, _)| !hidden.contains(index))) {
+                        cacheable &= !block.has_multi_frame;
                         visible.push(key);
                         stats.visible_chunks += 1;
                     }
                 } else { stats.culled_chunks += 1; }
-            } else { self.report(layer.entity, Some([x, y]), "isometric bounds collapsed at draw precision"); }
+            } else { self.report(layer.entity, Some([x, y]), "tile bounds collapsed at draw precision"); }
             self.chunk_stats.push(chunk_stats);
+        }
+
+        // Keep one ordered GPU buffer per static layer while its visible set is unchanged.
+        // Dynamic samples, light slices and transient brush edits use the stream below.
+        if rebuilt || !cacheable || visible.is_empty() { self.static_layers.remove(&layer.entity); }
+        if let Some(cached) = self.static_layers.get(&layer.entity)
+            && cached.visible == visible && let Some(buffer) = &cached.buffer && buffer.is_compatible(stream.textures)
+        {
+            stats.batches += buffer.batches();
+            stats.quads += buffer.len();
+            for key in &visible { stats.sampling.add(self.blocks[key].sampling); }
+            self.batches.push(WorldBatch::StaticLayer(layer.entity));
+            return;
         }
 
         // At the same depth, disjoint chunks occupy disjoint x intervals. The sorted
@@ -108,13 +111,15 @@ impl TilemapCache {
             let block = &self.blocks[key];
             block.bands.as_ref().expect("visible block has bands").slices().map(move |slice| (slice, &block.samples, hidden))
         }).collect();
-        bands.sort_unstable_by_key(|(slice, ..)| slice[0].key());
+        bands.sort_unstable_by_key(|(slice, ..)| slice[0].key);
         let start = quads.len();
         let mut page = None;
+        let mut sampling = TileSamplingStats::default();
+        let previous_batches = stats.batches;
         let mut ghosts = stream.layers.isometric_preview(layer.entity).iter().peekable();
         for (slice, samples, hidden) in bands {
             for cell in slice.iter().filter(|cell| hidden.is_none_or(|hidden| !hidden.contains(&cell.index))) {
-                while ghosts.peek().is_some_and(|(coord, _)| isometric_order(*coord) < cell.key()) {
+                while ghosts.peek().is_some_and(|(coord, _)| grid.layout().painter_key(*coord).unwrap() < cell.key) {
                     quads.push(ghosts.next().unwrap().1);
                     stats.batches += 1;
                     page = None;
@@ -123,7 +128,7 @@ impl TilemapCache {
                 let sample_page = sample.map(|sample| sample.gpu.binding_page);
                 if quads.len() == start || page.zip(sample_page).is_some_and(|(a, b)| a != b) { stats.batches += 1; }
                 page = sample_page.or(page);
-                stats.sampling.count(sample);
+                sampling.count(sample);
                 if light && sample.is_some() && let Some(ranges) = lighting.as_deref_mut() {
                     let index = quads.len();
                     if let Some(last) = ranges.last_mut().filter(|last| last.rank == rank && last.quads.end == index) {
@@ -137,7 +142,20 @@ impl TilemapCache {
             quads.push(*quad);
             stats.batches += 1;
         }
-        if start < quads.len() {
+        stats.sampling.add(sampling);
+        // Avoid allocating a new persistent buffer on each camera movement.
+        if cacheable && start < quads.len() && self.static_layers.get(&layer.entity).is_some_and(|cached| cached.visible == visible) {
+            let buffer = OrderedQuadBuffer::upload(stream.gpu, stream.textures, &quads[start..]);
+            stats.batches = previous_batches + buffer.batches();
+            stats.quads += buffer.len();
+            for (chunk, key) in self.chunk_stats[first_stat..].iter_mut().filter(|chunk| chunk.visible).zip(&visible) {
+                stats.uploaded_chunks += usize::from(chunk.uploaded(self.blocks[key].source.cells.len()));
+            }
+            quads.truncate(start);
+            self.static_layers.insert(layer.entity, CachedLayer { visible, buffer: Some(buffer) });
+            self.batches.push(WorldBatch::StaticLayer(layer.entity));
+        } else if start < quads.len() {
+            if cacheable { self.static_layers.insert(layer.entity, CachedLayer { visible, buffer: None }); }
             stats.quads += quads.len() - start;
             self.batches.push(WorldBatch::Stream(start..quads.len(), QuadBlend::Alpha, None));
         }

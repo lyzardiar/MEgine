@@ -153,7 +153,7 @@ pub fn refresh_tilemap_geometry(world: &mut World) {
             let Some((grid, grid_world)) = eligible_grid(world, entity) else { continue };
             let mode = mode.map(|mode| match grid.layout {
                 GridLayout2D::Rectangular => mode,
-                GridLayout2D::Isometric => TileColliderGeometryMode::OutlinePolylines,
+                _ => TileColliderGeometryMode::OutlinePolylines,
             });
             let uses_polylines = mode == Some(TileColliderGeometryMode::OutlinePolylines);
             let outlines = outlines || uses_polylines;

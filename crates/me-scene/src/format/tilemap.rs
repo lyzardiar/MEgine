@@ -14,6 +14,8 @@ pub enum SerializedGridLayout2D {
     #[default]
     Rectangular,
     Isometric,
+    HexagonalPointyTop,
+    HexagonalFlatTop,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, Archive, RkyvSerialize, RkyvDeserialize)]
@@ -33,6 +35,8 @@ impl From<Grid2D> for SerializedGrid2D {
         let layout = match grid.layout {
             GridLayout2D::Rectangular => SerializedGridLayout2D::Rectangular,
             GridLayout2D::Isometric => SerializedGridLayout2D::Isometric,
+            GridLayout2D::HexagonalPointyTop => SerializedGridLayout2D::HexagonalPointyTop,
+            GridLayout2D::HexagonalFlatTop => SerializedGridLayout2D::HexagonalFlatTop,
         };
         Self { layout, cell_size: grid.cell_size }
     }
@@ -43,6 +47,8 @@ impl From<SerializedGrid2D> for Grid2D {
         let layout = match grid.layout {
             SerializedGridLayout2D::Rectangular => GridLayout2D::Rectangular,
             SerializedGridLayout2D::Isometric => GridLayout2D::Isometric,
+            SerializedGridLayout2D::HexagonalPointyTop => GridLayout2D::HexagonalPointyTop,
+            SerializedGridLayout2D::HexagonalFlatTop => GridLayout2D::HexagonalFlatTop,
         };
         Self { layout, cell_size: grid.cell_size }
     }

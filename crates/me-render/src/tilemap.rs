@@ -125,7 +125,9 @@ impl ExtractedTilemaps {
 
     /// Per-view brush quads merged into the isometric layer's normal painter order.
     pub fn set_isometric_preview(&mut self, layer: Entity, mut quads: Vec<(CellCoord, me_gpu::OrderedQuad)>) {
-        quads.sort_unstable_by_key(|(cell, _)| pass::isometric_order(*cell));
+        let Some(grid) = self.layers.iter().find(|entry| entry.entity == layer).and_then(|entry| entry.grid) else { return };
+        quads.retain(|(cell, _)| cell.is_valid());
+        quads.sort_unstable_by_key(|(cell, _)| grid.layout().painter_key(*cell));
         self.iso_preview = (!quads.is_empty()).then(|| (layer, quads.into()));
     }
 

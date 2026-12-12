@@ -7,7 +7,7 @@ pub(super) fn cell_in_chunk(chunk: ChunkCoord, index: usize) -> CellCoord {
 }
 
 pub(super) fn representable(coords: ChunkCoord, mask: &SolidMask, grid: GridGeometry2D) -> bool {
-    mask.iter().enumerate().all(|(index, &solid)| !solid || grid.cell_world_corners(cell_in_chunk(coords, index)).is_some())
+    mask.iter().enumerate().all(|(index, &solid)| !solid || grid.cell_world_polygon(cell_in_chunk(coords, index)).is_some())
 }
 
 pub(super) fn merged_rectangles(coords: ChunkCoord, mut remaining: SolidMask, grid: Grid2D) -> TileChunkCollisionShape2D {

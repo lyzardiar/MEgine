@@ -11,6 +11,12 @@ pub fn iso_lattice_corner_local(u: i64, v: i64, size: [f32; 2]) -> [f32; 2] {
     lattice_to_local(u as f64, v as f64, DVec2::from_array(size.map(f64::from))).as_vec2().to_array()
 }
 
+pub(super) fn corner_local(super::LatticeVertex(u, v): super::LatticeVertex, size: DVec2) -> DVec2 {
+    // Widen before arithmetic so externally supplied lattice keys cannot overflow.
+    let (u, v) = (i128::from(u), i128::from(v));
+    size * 0.5 * DVec2::new((u - v) as f64, (u + v) as f64)
+}
+
 pub(super) fn center(cell: CellCoord, size: DVec2) -> DVec2 {
     lattice_to_local(f64::from(cell.x) + 0.5, f64::from(cell.y) + 0.5, size)
 }
@@ -27,7 +33,7 @@ pub(super) fn cell_at(local: DVec2, size: DVec2) -> Option<CellCoord> {
     Some(CellCoord::new(floor_lattice_coord(x + y)?, floor_lattice_coord(y - x)?))
 }
 
-fn floor_lattice_coord(value: f64) -> Option<i32> {
+pub fn floor_lattice_coord(value: f64) -> Option<i32> {
     let nearest = value.round();
     let index = if (value - nearest).abs() < GRID_BOUNDARY_TIE_EPSILON { nearest } else { value.floor() };
     (f64::from(CELL_MIN)..=f64::from(CELL_MAX)).contains(&index).then(|| index as i32)

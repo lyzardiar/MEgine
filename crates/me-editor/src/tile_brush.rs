@@ -90,7 +90,7 @@ impl Stroke {
                 }
             }
         } else {
-            walk_line(previous.unwrap_or(cell), cell, |coord| {
+            self.lock.target.grid.layout().interpolate_stroke(previous.unwrap_or(cell), cell, |coord| {
                 if !self.cells.contains_key(&coord) {
                     self.record(self.edit(coord, tilemap));
                 }
@@ -118,22 +118,6 @@ impl Stroke {
     fn status(&self) -> String {
         if self.box_too_large { return format!("Box Fill exceeds {MAX_BOX_CELLS} cells"); }
         format!("{} in progress · {} changed cells · {} chunks · Esc cancels", self.lock.mode.label(), self.changed, self.chunks.len())
-    }
-}
-
-fn walk_line(from: CellCoord, to: CellCoord, mut visit: impl FnMut(CellCoord)) {
-    let (mut x, mut y) = (from.x, from.y);
-    let dx = (to.x - x).abs();
-    let dy = -(to.y - y).abs();
-    let sx = (to.x - x).signum();
-    let sy = (to.y - y).signum();
-    let mut err = dx + dy;
-    loop {
-        visit(CellCoord::new(x, y));
-        if (x, y) == (to.x, to.y) { break; }
-        let twice = 2 * err;
-        if twice >= dy { err += dy; x += sx; }
-        if twice <= dx { err += dx; y += sy; }
     }
 }
 
@@ -262,7 +246,12 @@ impl TileBrush {
         if inspecting && self.hover.is_none() { return Some("Tile editing is available in Edit Mode".into()); }
         let target = match self.target_for(app, state) { Ok(target) => target, Err(reason) => return Some(reason) };
         let mut text = format!("{} · {}", crate::tile_palette::hierarchy_path(&app.world, target.layer), if inspecting { "Inspect" } else { mode.label() });
-        if target.grid.layout() == GridLayout2D::Isometric { text.push_str(" · Iso"); }
+        text.push_str(match target.grid.layout() {
+            GridLayout2D::Rectangular => "",
+            GridLayout2D::Isometric => " · Iso",
+            GridLayout2D::HexagonalPointyTop => " · Hex P",
+            GridLayout2D::HexagonalFlatTop => " · Hex F",
+        });
         if let Some(cell) = self.hover {
             let ([x, y], _) = cell.split()?;
             text.push_str(&format!(" · Cell ({},{}) · Chunk ({x},{y})", cell.x, cell.y));
@@ -389,7 +378,7 @@ pub(crate) fn press(state: &mut EditorState, app: &App, cursor: [f32; 2], rect: 
             let tile = tilemap.tile_at(cell).cloned();
             brush.pinned_cell = tile.as_ref().map(|_| cell);
             let invalid = crate::tile_palette::pick_tile(state, tile);
-            if invalid && target.grid.layout() == me_ecs::tilemap::GridLayout2D::Isometric {
+            if invalid && target.grid.layout() != GridLayout2D::Rectangular {
                 crate::tile_palette::focus_diagnostic(state);
             }
             state.tile_brush.hover = Some(cell);

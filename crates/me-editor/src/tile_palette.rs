@@ -10,7 +10,7 @@ pub(crate) use inspector_create::{begin_tile, begin_empty_tile, tile_create_name
 mod ui;
 #[path = "tile_palette_topology.rs"]
 mod topology;
-use topology::{CREATE, ISO, RECT, create_layer, invalid_grid_parent, parent_grid};
+use topology::{CREATE, ISO, RECT, POINTY, FLAT, create_layer, invalid_grid_parent, parent_grid};
 pub(crate) use topology::{INVALID_SIZE, choose_creation_in_palette, creation_entries, picker_entries, target_caption, topology_badge};
 #[cfg(test)]
 #[path = "tile_palette_tests.rs"]
@@ -366,10 +366,15 @@ pub(crate) fn command(name: &str, state: &mut EditorState, app: &mut App) -> boo
     if assets::folder_command(state, name) { return true; }
     match name {
         "Win_TilePalette" => open(state),
-        "CreateTilemapBtn" | RECT | ISO => {
+        "CreateTilemapBtn" | RECT | ISO | POINTY | FLAT => {
             let grid = if state.canvas_picker.as_deref() == Some(CREATE) { state.tile_palette.group.get() } else { state.selected };
             state.close_menus();
-            let layout = if name == ISO { GridLayout2D::Isometric } else { GridLayout2D::Rectangular };
+            let layout = match name {
+                ISO => GridLayout2D::Isometric,
+                POINTY => GridLayout2D::HexagonalPointyTop,
+                FLAT => GridLayout2D::HexagonalFlatTop,
+                _ => GridLayout2D::Rectangular,
+            };
             create_layer(state, app, grid, layout);
         }
         CREATE => {

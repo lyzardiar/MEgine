@@ -198,7 +198,7 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, w: f32, h
         .unwrap_or_else(|| ("", "Select Layer".into()));
     let target_w = if compact { w } else { w - new_layer_w - GAP - if wide { tool_band } else { 0.0 } };
     let grid = target.and_then(|layer| parent_grid(&app.world, layer)).and_then(|grid| app.world.get::<Grid2D>(grid));
-    let details_grid = grid.filter(|grid| grid.layout == GridLayout2D::Isometric);
+    let details_grid = grid.filter(|grid| grid.layout != GridLayout2D::Rectangular);
     let disabled = state.is_playing;
     let asset = palette.chosen.as_ref().map(|reference| catalog.reference(reference));
     let details = asset.as_ref().map(|reference| catalog.details(reference));

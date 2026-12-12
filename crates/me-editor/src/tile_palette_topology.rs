@@ -6,16 +6,20 @@ use me_ui::icons::lucide as ic;
 
 pub(super) const CREATE: &str = "TilePaletteCreate";
 pub(super) const RECT: &str = "Menu_CreateTilemap_Rect";
+pub(super) const POINTY: &str = "Menu_CreateTilemap_Pointy";
+pub(super) const FLAT: &str = "Menu_CreateTilemap_Flat";
 pub(super) const ISO: &str = "Menu_CreateTilemap_Iso";
 pub(crate) const INVALID_SIZE: &str = "(Invalid Grid Cell Size)";
 
 pub(crate) fn creation_entries(playing: bool) -> Vec<MenuEntry> {
-    vec![item_ex(RECT, None, "Rectangular", "", !playing, false), item_ex(ISO, None, "Isometric", "", !playing, false)]
+    vec![item_ex(RECT, None, "Rectangular", "", !playing, false),
+        item_ex(POINTY, None, "Hexagonal Pointy Top", "", !playing, false), item_ex(FLAT, None, "Hexagonal Flat Top", "", !playing, false),
+        item_ex(ISO, None, "Isometric", "", !playing, false)]
 }
 
 pub(crate) fn choose_creation_in_palette(name: &str, state: &mut EditorState, app: &mut App) -> bool {
     state.open_menu == OpenMenu::CanvasPicker && state.canvas_picker.as_deref() == Some(CREATE)
-        && matches!(name, RECT | ISO) && command(name, state, app)
+        && matches!(name, RECT | ISO | POINTY | FLAT) && command(name, state, app)
 }
 
 pub(super) fn parent_grid(world: &World, layer: Entity) -> Option<Entity> {
@@ -30,6 +34,7 @@ pub(super) fn invalid_grid_parent(world: &World, layer: Entity) -> Option<Entity
 pub(crate) fn topology_badge(tag: &str) -> Option<[f32; 4]> {
     match tag {
         "[Rect]" => Some([121.0 / 255.0, 192.0 / 255.0, 1.0, 1.0]),
+        "[Hex P]" | "[Hex F]" => Some([0.55, 0.88, 0.7, 1.0]),
         "[Iso]" => Some([242.0 / 255.0, 204.0 / 255.0, 96.0 / 255.0, 1.0]),
         _ => None,
     }
@@ -39,6 +44,8 @@ pub(crate) fn target_caption(world: &World, entity: Entity, is_layer: bool) -> (
     let grid = if is_layer { parent_grid(world, entity) } else { Some(entity) };
     let tag = match grid.and_then(|grid| world.get::<Grid2D>(grid)).map(|grid| grid.layout) {
         Some(GridLayout2D::Rectangular) => "[Rect]",
+        Some(GridLayout2D::HexagonalPointyTop) => "[Hex P]",
+        Some(GridLayout2D::HexagonalFlatTop) => "[Hex F]",
         Some(GridLayout2D::Isometric) => "[Iso]",
         None => "",
     };

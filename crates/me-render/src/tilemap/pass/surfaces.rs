@@ -23,9 +23,9 @@ impl TilemapCache {
                 surface.revision.signature = surface_signature(&surface, layer.grid_entity);
                 visit(surface);
             };
-            if grid.layout() == GridLayout2D::Isometric {
+            if grid.layout() != GridLayout2D::Rectangular {
                 let mut ordered: Vec<_> = cells.collect();
-                ordered.sort_unstable_by_key(|(cell, ..)| super::bands::isometric_order(*cell));
+                ordered.sort_unstable_by_key(|(cell, ..)| grid.layout().painter_key(*cell));
                 ordered.into_iter().for_each(visit_cell);
             } else {
                 cells.for_each(&mut visit_cell);

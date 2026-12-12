@@ -46,7 +46,19 @@ fn build_contours(outlines: &SolidCellOutlines2D, grid: Grid2D, lattice: &Outlin
     let lattice_rings;
     let sweep_rectangles = match grid.layout {
         GridLayout2D::Rectangular => solid_rectangles(&rings),
-        GridLayout2D::Isometric => {
+        layout if layout.is_hexagonal() => {
+            let mut interior = Vec::new();
+            for cell in lattice.cells() {
+                let Some(polygon) = grid.cell_local_polygon(cell) else { continue };
+                let points = polygon.as_slice();
+                let world = |[x, y]: [f32; 2]| outlines.world_from_grid.transform_point3(Vec3::new(x, y, 0.0)).truncate();
+                for pair in points[1..].windows(2) {
+                    interior.push([points[0], pair[0], pair[1]].map(world));
+                }
+            }
+            return ShadowContours2D::new(contours, interior);
+        }
+        _ => {
             // Sweep in the original integer lattice so diagonal edges and holes remain exact.
             lattice_rings = outlines.chunks().keys().filter_map(|&chunk| lattice.lattice_rings(chunk)).flatten()
                 .map(|ring| ring.iter().map(|point| point.map(|axis| axis as f32)).collect::<Vec<_>>()).collect::<Vec<_>>();
@@ -56,7 +68,7 @@ fn build_contours(outlines: &SolidCellOutlines2D, grid: Grid2D, lattice: &Outlin
     let point = |point: [f32; 2]| {
         let [x, y] = match grid.layout {
             GridLayout2D::Rectangular => point,
-            GridLayout2D::Isometric => iso_lattice_corner_local(point[0] as i64, point[1] as i64, grid.cell_size),
+            _ => iso_lattice_corner_local(point[0] as i64, point[1] as i64, grid.cell_size),
         };
         outlines.world_from_grid.transform_point3(Vec3::new(x, y, 0.0)).truncate()
     };

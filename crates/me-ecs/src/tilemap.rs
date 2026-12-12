@@ -1,14 +1,20 @@
-//! Rectangular tile coordinates, sparse authoring data, and neighbor lookup.
+//! Tilemap geometry, sparse authoring data, and neighbor lookup.
 
 mod grid;
+mod hexagonal;
 mod isometric;
 mod storage;
+mod stroke;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod topology_tests;
 
-pub use grid::{Grid2D, GridError2D, GridGeometry2D, GridLayout2D, MIN_GRID_CELL_SIZE, layer_grid_geometry};
-pub use isometric::{GRID_BOUNDARY_TIE_EPSILON, iso_lattice_corner_local};
+pub use grid::{CellPolygon2D, Grid2D, GridError2D, GridGeometry2D, GridLayout2D, LatticeEdge2D, LatticeVertex, MIN_GRID_CELL_SIZE, layer_grid_geometry};
+pub use hexagonal::{CubeCoord, HEX_CUBE_BIAS_Q, HEX_CUBE_BIAS_R, HEX_CUBE_BIAS_S, deterministic_cube_round};
+pub use isometric::{GRID_BOUNDARY_TIE_EPSILON, floor_lattice_coord, iso_lattice_corner_local};
 pub use storage::{TileCellEdit, TileChunk, TileRef, TileVariantInput, Tilemap, TilemapChanges, TilemapError};
+pub use stroke::interpolate_stroke;
 
 pub const CHUNK_SIZE: i32 = 16;
 pub const CHUNK_CAPACITY: usize = (CHUNK_SIZE * CHUNK_SIZE) as usize;

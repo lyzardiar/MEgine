@@ -594,6 +594,59 @@ fn narrow_toolbar_focus_and_navigation_never_start_a_stroke() {
 #[test]
 fn bresenham_covers_both_endpoints_and_keeps_first_value() {
     let mut cells = Vec::new();
-    walk_line(CellCoord::new(-2, -1), CellCoord::new(2, 2), |coord| cells.push(coord));
+    GridLayout2D::Rectangular.interpolate_stroke(CellCoord::new(-2, -1), CellCoord::new(2, 2), |coord| cells.push(coord));
     assert_eq!(cells, [(-2, -1), (-1, 0), (0, 1), (1, 1), (2, 2)].map(|(x, y)| CellCoord::new(x, y)));
+}
+
+#[test]
+fn topology_table_b_strokes_patch_once_and_reclaim_the_terminal_chunk() {
+    let cases = [
+        (GridLayout2D::Isometric, -1, 34, &[([-2, -1], 1), ([-1, -1], 16), ([0, -1], 16), ([1, -1], 1)][..]),
+        (GridLayout2D::HexagonalPointyTop, 2, 35, &[([-2, -1], 1), ([-1, -1], 5), ([-1, 0], 12), ([0, 0], 16), ([1, 0], 1)][..]),
+    ];
+    for (layout, end_y, count, chunks) in cases {
+        let mut editor = Editor::new();
+        *editor.app.world.get_mut::<Grid2D>(editor.grid).unwrap() = Grid2D::preset(layout);
+        editor.app.tick_edit_only();
+        editor.start(-17, -1);
+        editor.move_to(editor.point(16, end_y));
+        assert_eq!(editor.state.tile_brush.hover_cell(), Some(CellCoord::new(16, end_y)));
+        assert_eq!(editor.state.tile_brush.preview_counts(), Some((count, chunks.len())));
+        assert!(editor.status().contains(&format!("Cell (16,{end_y})")));
+        assert_eq!(editor.history(), 0);
+        assert_eq!(editor.dimensions(), (0, 0));
+
+        editor.move_to([0.0, 0.0]);
+        editor.mouse(MouseButton::Left, false);
+        assert_eq!(editor.dimensions(), (count, chunks.len()));
+        assert_eq!(editor.history(), 1);
+        assert_eq!(editor.app.world.resource::<Notifications>().0, [(count, chunks.len())]);
+        for &(chunk, slots) in chunks {
+            assert_eq!(editor.map().chunk(chunk).unwrap().cells().count(), slots);
+        }
+        let expected = |x: i32| if layout == GridLayout2D::Isometric || x <= -12 { -1 } else if x < 0 { 0 } else if x <= 10 { 1 } else { 2 };
+        for x in -17..=16 {
+            assert!(editor.map().tile_at(CellCoord::new(x, expected(x))).is_some(), "{layout:?} x={x}");
+        }
+        if layout.is_hexagonal() { assert!(editor.map().tile_at(CellCoord::new(-1, 1)).is_some()); }
+        assert_eq!(editor.state.undo(&mut editor.app).as_deref(), Some("Paint Tiles"));
+        assert_eq!(editor.dimensions(), (0, 0));
+        assert_eq!(editor.state.redo(&mut editor.app).as_deref(), Some("Paint Tiles"));
+        assert_eq!(editor.dimensions(), (count, chunks.len()));
+
+        assert!(activate(&mut editor.state, &editor.app, Mode::Erase));
+        editor.start(16, end_y);
+        editor.mouse(MouseButton::Left, false);
+        assert_eq!(editor.dimensions(), (count - 1, chunks.len() - 1));
+        assert!(editor.map().chunk(chunks.last().unwrap().0).is_none());
+        editor.state.scene_dirty = false;
+        editor.start(16, end_y);
+        editor.mouse(MouseButton::Left, false);
+        editor.start(-17, -1);
+        editor.move_to(editor.point(15, end_y));
+        editor.key(KeyCode::Escape, ModifiersState::empty(), true, false);
+        editor.mouse(MouseButton::Left, false);
+        assert_eq!(editor.history(), 2);
+        assert!(!editor.state.scene_dirty);
+    }
 }

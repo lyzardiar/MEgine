@@ -17,7 +17,7 @@ const OPTION: &str = "CanvasPick_TileGridLayout_";
 const APPLY: &str = "TileGridApplyPresetBtn";
 const REPAIR: &str = "TileGridRepairPresetBtn";
 const SIZE_ERROR: &str = "Grid cell sizes must be finite and greater than 0.0001";
-const LAYOUTS: [GridLayout2D; 2] = [GridLayout2D::Rectangular, GridLayout2D::Isometric];
+const LAYOUTS: [GridLayout2D; 4] = [GridLayout2D::Rectangular, GridLayout2D::Isometric, GridLayout2D::HexagonalPointyTop, GridLayout2D::HexagonalFlatTop];
 
 pub(crate) fn spawn_with_layout(state: &mut EditorState, app: &mut App, grid: Option<Entity>, layout: GridLayout2D) -> Option<Entity> {
     if state.is_playing { return None; }
@@ -64,9 +64,9 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
             cells.push_str(&format!(" · Grid: {} ({w} × {h})", layout_name(grid.layout)));
         }
         summary(tree, body, "TilemapCells", &cells, width, pk::MUTED);
-        if grid.is_some_and(|grid| grid.layout == GridLayout2D::Isometric)
+        if grid.is_some_and(|grid| grid.layout != GridLayout2D::Rectangular)
             && world.get::<me_physics::TilemapCollider2D>(entity).is_some_and(|collider| collider.geometry_mode == me_physics::TileColliderGeometryMode::MergedRects) {
-            summary(tree, body, "Lbl_TileColliderPolyAuto", "Isometric grids automatically build closed polygon outlines from solid cells.", width, pk::MUTED);
+            summary(tree, body, "Lbl_TileColliderPolyAuto", "Non-rectangular grids automatically build closed polygon outlines from solid cells.", width, pk::MUTED);
         }
         summary(tree, body, "TilemapTransformPolicy", "Layer uses identity local Transform. Move, rotate or scale its Grid.", width, pk::MUTED);
         if let Some(problem) = tile_palette::layer_problem(world, entity) {
@@ -86,7 +86,7 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
 fn readonly(id: &str, disabled: bool) -> &str { if disabled { "TilemapInspector::readonly" } else { id } }
 
 fn layout_name(layout: GridLayout2D) -> &'static str {
-    match layout { GridLayout2D::Rectangular => "Rectangular", GridLayout2D::Isometric => "Isometric" }
+    match layout { GridLayout2D::Rectangular => "Rectangular", GridLayout2D::Isometric => "Isometric", GridLayout2D::HexagonalPointyTop => "Hexagonal Pointy Top", GridLayout2D::HexagonalFlatTop => "Hexagonal Flat Top" }
 }
 
 fn preset_active(grid: Grid2D) -> bool {
@@ -130,7 +130,7 @@ fn grid_command(name: &str, state: &mut EditorState, app: &mut App, entity: Enti
             state.canvas_controls.focus = Some(LAYOUT.into());
             state.canvas_picker = Some(LAYOUT.into());
             state.open_menu = OpenMenu::CanvasPicker;
-            state.hovered = format!("{OPTION}{}", usize::from(grid.layout == GridLayout2D::Isometric));
+            state.hovered = format!("{OPTION}{}", LAYOUTS.iter().position(|&layout| layout == grid.layout).unwrap());
         }
         return true;
     }

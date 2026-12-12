@@ -70,3 +70,40 @@ fn isometric_bands_sort_across_chunks_cull_by_overhang_and_reuse_on_camera_move(
     let (_, repaired) = renderer.render_headless_capture(app.world.resource::<ExtractedScene>(), 64, 64).unwrap();
     assert_eq!(repaired.frame_2d.tilemap.quads, 1);
 }
+
+#[test]
+fn hex_bands_merge_at_negative_seams_reuse_static_layers_and_invalidate_on_change() {
+    let mut app = App::new();
+    app.add_plugin(CorePlugin).add_plugin(RenderPlugin);
+    app.world.resource_mut::<ExtractedScene>().aspect = 1.0;
+    app.world.spawn((Camera3D { projection: CameraProjection::Orthographic, orthographic_size: 5.0, ..Default::default() },
+        LocalTransform::from_translation(Vec3::Z * 10.0), WorldTransform::IDENTITY));
+    let grid = app.world.spawn((Grid2D::default(), LocalTransform::IDENTITY, WorldTransform::IDENTITY)).id();
+    let layer = app.world.spawn((Tilemap::default(), ParentEntity(grid), LocalTransform::IDENTITY, WorldTransform::IDENTITY)).id();
+    let gpu = GpuDevice::new_headless(GpuDeviceConfig::default()).expect("headless adapter");
+    let mut renderer = SceneRenderer::new(gpu, wgpu::TextureFormat::Rgba8UnormSrgb);
+    let tile = tile_ref("hex");
+    for layout in [GridLayout2D::HexagonalPointyTop, GridLayout2D::HexagonalFlatTop] {
+        *app.world.get_mut::<Grid2D>(grid).unwrap() = Grid2D::preset(layout);
+        let mut expected = [CellCoord::new(-1, 0), CellCoord::new(0, 0), CellCoord::new(0, -1), CellCoord::new(-1, -1)];
+        for cell in expected { set(&mut app.world, layer, [cell.x, cell.y], Some(&tile)); }
+        app.tick(0.0);
+        let scene = app.world.resource::<ExtractedScene>();
+        let mut surfaces = Vec::new();
+        renderer.visit_tile_surfaces(scene, |surface| surfaces.push(surface.cell));
+        expected.sort_by_key(|&cell| layout.painter_key(cell));
+        assert_eq!(surfaces, expected);
+        let (pixels, first) = renderer.render_headless_capture(scene, 64, 64).unwrap();
+        assert_eq!(first.frame_2d.tilemap.quads, 4);
+        let (cached, upload) = renderer.render_headless_capture(scene, 64, 64).unwrap();
+        assert_eq!(upload.frame_2d.tilemap.uploaded_chunks, 4);
+        let (steady, reuse) = renderer.render_headless_capture(scene, 64, 64).unwrap();
+        assert_eq!(reuse.frame_2d.tilemap.uploaded_chunks, 0);
+        assert_eq!(cached, pixels);
+        assert_eq!(steady, pixels);
+        set(&mut app.world, layer, [-1, 0], None);
+        app.tick(0.0);
+        let (_, changed) = renderer.render_headless_capture(app.world.resource::<ExtractedScene>(), 64, 64).unwrap();
+        assert_eq!(changed.frame_2d.tilemap.quads, 3);
+    }
+}

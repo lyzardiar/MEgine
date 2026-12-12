@@ -3,7 +3,6 @@
 mod animation;
 #[path = "bands.rs"]
 mod bands;
-pub(super) use bands::isometric_order;
 mod rectangular;
 mod surfaces;
 pub use animation::TilemapChunkStats;
@@ -147,6 +146,7 @@ impl RuleIssues {
 #[derive(Default)]
 pub(crate) struct TilemapCache {
     blocks: HashMap<ChunkKey, CachedBlock>,
+    static_layers: HashMap<Entity, bands::CachedLayer>,
     scene: Option<TilemapSceneInstance>,
     samples: TileSamples,
     rule_issues: RuleIssues,
@@ -199,6 +199,7 @@ enum WorldItem<'a> {
 enum WorldBatch {
     Stream(Range<usize>, QuadBlend, Option<crate::sprite_mask::MaskDraw>),
     Triangles(Range<usize>, Option<i32>, Option<crate::sprite_mask::MaskDraw>),
+    StaticLayer(Entity),
     TileBlock(ChunkKey, Option<i32>, usize),
     External(usize, Option<i32>),
 }
@@ -265,12 +266,15 @@ impl TilemapCache {
         if self.scene != Some(instance) {
             self.scene = Some(instance);
             self.blocks.clear();
+            self.static_layers.clear();
             self.issues.clear();
             self.invalid_sizes.clear();
             self.new_issues.clear();
         }
         if scene.layers.is_empty() && self.blocks.is_empty() && self.issues.is_empty() && self.invalid_sizes.is_empty() { return; }
         let layers: HashMap<_, _> = scene.layers.iter().map(|layer| (layer.entity, layer)).collect();
+        self.static_layers.retain(|entity, _| layers.get(entity).is_some_and(|layer| layer.visible && !layer.chunks.is_empty()
+            && layer.grid.is_some_and(|grid| grid.layout() != GridLayout2D::Rectangular)));
         self.blocks.retain(|key, block| {
             let [x, y] = key.coord;
             key.scene == instance && layers.get(&key.layer).and_then(|layer| layer.chunks.get(&(y, x)))
@@ -358,7 +362,7 @@ impl TilemapCache {
             let instance = instance.expect("extracted Tilemap scene instance");
             match grid.layout() {
                 GridLayout2D::Rectangular => self.prepare_rect_layer(&stream, quads, lighting.as_deref_mut(), layer, grid, order, instance, &mut stats),
-                GridLayout2D::Isometric => self.prepare_iso_layer(&stream, quads, lighting.as_deref_mut(), layer, grid, order, instance, &mut stats),
+                _ => self.prepare_iso_layer(&stream, quads, lighting.as_deref_mut(), layer, grid, order, instance, &mut stats),
             }
         }
         self.append_sprites(&stream, quads, sprites, lighting);
@@ -427,6 +431,7 @@ impl TilemapCache {
         self.batches.iter().map(|batch| match batch {
             WorldBatch::Stream(range, blend, _) => OrderedQuadDraw::stream(&quads[range.clone()], *blend),
             WorldBatch::Triangles(range, rank, _) => OrderedQuadDraw::Primitives { primitives: &self.primitives[range.clone()], light_slice: rank.and_then(|rank| plan.slice(rank)) },
+            WorldBatch::StaticLayer(entity) => OrderedQuadDraw::Cached(self.static_layers[entity].buffer.as_ref().expect("prepared static layer")),
             WorldBatch::TileBlock(key, rank, _) => {
                 let block = &self.blocks[key];
                 let lit = rank.and_then(|rank| plan.slice(rank)).and_then(|slice| block.lit_buffer.as_ref().filter(|(cached, _)| *cached == slice));
@@ -500,7 +505,7 @@ pub fn tile_quad(grid: GridGeometry2D, cell: CellCoord, color: [f32; 4], sample:
 pub fn tile_visual_corners(grid: GridGeometry2D, cell: CellCoord, sample: Option<&ReadyTile>) -> Option<[Vec3; 4]> {
     match grid.layout() {
         GridLayout2D::Rectangular => grid.cell_world_corners(cell),
-        GridLayout2D::Isometric => grid.world_local_aabb_corners(tile_visual_bounds(grid, cell, sample)?),
+        _ => grid.world_local_aabb_corners(tile_visual_bounds(grid, cell, sample)?),
     }
 }
 
