@@ -105,3 +105,77 @@ fn hierarchies_with_cycles_or_excessive_depth_and_unsupported_draws_keep_icons()
     let path = write_scene(root, "Complex.prefab.ron", &[node(1, None, "sprite:Some(()), ui_text:Some((text:\"Real text\",)),")]);
     assert!(decode(root, &path, 48, || false).0.is_none());
 }
+
+const OPAQUE_CUBE: &str = "mesh:Some((mesh_id:0,base_color:(1.0,0.1,0.05,1.0),metallic:0.0,roughness:0.5,emissive:(0.0,0.0,0.0),shading_model:0)),";
+
+#[test]
+fn document_mesh_depth_transform_and_hierarchy_preserve_authored_geometry() {
+    let project = stage();
+    let root = project.path();
+    let camera = node(1, None,
+        "camera:Some((projection:Perspective,fov_y_degrees:60.0,near:0.01,far:100.0,clear_color:(0.0,0.0,0.0,1.0),active:true,)),");
+    let farther = node(2, None, &OPAQUE_CUBE.replace("(1.0,0.1,0.05,1.0)", "(0.1,0.25,1.0,1.0)"));
+    let parent = node(3, None, "").replace(
+        "translation:(0.0,0.0,0.0)", "translation:(0.25,0.0,1.5)");
+    let nearer = node(4, Some(3), OPAQUE_CUBE);
+    let baseline = write_scene(root, "Overlap.mscene.ron", &[camera.clone(), farther.clone(), parent.clone(), nearer.clone()]);
+    let (pixels, _) = decode(root, &baseline, 64, || false);
+    let pixels = pixels.expect("real projected meshes");
+    let middle = pixels.get_pixel(32, 32);
+    assert!(middle[3] > 240 && middle[0] > middle[2].saturating_add(70), "nearer inherited red Cube is in front: {middle:?}");
+    assert!(pixels.pixels().any(|p| p[3] > 240 && p[2] > p[0].saturating_add(70)), "the uncovered far Cube remains visible");
+
+    let hidden_parent = node(5, None, "active:false,");
+    let hidden_child = node(6, Some(5), &OPAQUE_CUBE.replace("mesh_id:0", "mesh_id:9012"));
+    let disabled = node(7, None, &OPAQUE_CUBE.replace("mesh_id:0", "mesh_id:999,enabled:false"));
+    let shadows_only = node(8, None, &OPAQUE_CUBE.replace("mesh_id:0", "mesh_id:999,cast_shadows:3"));
+    let dirty = write_scene(root, "OverlapHidden.mscene.ron", &[
+        camera, nearer, parent, farther, hidden_parent, hidden_child, disabled, shadows_only,
+    ]);
+    assert_eq!(decode(root, &dirty, 64, || false).0, Some(pixels));
+}
+
+#[test]
+fn document_mesh_prefab_honors_rotation_and_single_sided_winding() {
+    let project = stage();
+    let root = project.path();
+    let quad = OPAQUE_CUBE.replace("mesh_id:0", "mesh_id:5");
+    let front = node(1, None, &quad);
+    let back = front.replace("rotation:(0.0,0.0,0.0,1.0)", "rotation:(0.0,1.0,0.0,0.0)");
+    let middle = write_scene(root, "Front.prefab.ron", &[front]);
+    assert!(decode(root, &middle, 64, || false).0.is_some());
+    let hidden = write_scene(root, "Back.prefab.ron", &[back.clone()]);
+    assert!(decode(root, &hidden, 64, || false).0.is_none());
+    let two_sided = write_scene(root, "TwoSided.prefab.ron", &[back.replace("mesh_id:5", "mesh_id:5,double_sided:true")]);
+    assert!(decode(root, &two_sided, 64, || false).0.is_some());
+}
+
+#[test]
+fn document_mesh_rejects_unsupported_content_and_bounds_work() {
+    let project = stage();
+    let root = project.path();
+    let cube = node(1, None, OPAQUE_CUBE);
+    let unsupported = [
+        node(2, None, &OPAQUE_CUBE.replace("mesh_id:0", "mesh_id:100")),
+        node(2, None, &OPAQUE_CUBE.replace("mesh_id:0", "mesh_id:0,albedo_tex:2")),
+        node(2, None, "sprite:Some(()),"),
+        node(2, None, "ui_image:Some((color:(1.0,0.0,0.0,1.0))),"),
+        node(2, None, "animator_controller:Some(()),"),
+        node(2, None, "scripts:[()],"),
+    ];
+    for (index, unsupported) in unsupported.into_iter().enumerate() {
+        let path = write_scene(root, &format!("Unsupported{index}.prefab.ron"), &[cube.clone(), unsupported]);
+        assert!(decode(root, &path, 64, || false).0.is_none(), "unsupported case {index} must not produce a partial thumbnail");
+    }
+    let many = (1..=17).map(|id| node(id, None, OPAQUE_CUBE)).collect::<Vec<_>>();
+    let path = write_scene(root, "TooMany.prefab.ron", &many);
+    assert!(decode(root, &path, 64, || false).0.is_none());
+
+    let path = write_scene(root, "BeforeCancel.prefab.ron", &[cube]);
+    assert!(decode(root, &path, 128, || false).0.is_some());
+    let checks = std::cell::Cell::new(0);
+    assert!(decode(root, &path, 128, || {
+        checks.set(checks.get() + 1);
+        checks.get() > 7
+    }).0.is_none());
+}

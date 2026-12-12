@@ -70,7 +70,7 @@ impl MeshMetadata {
 }
 
 /// The six fixed renderer slots and the exact geometry uploaded for each.
-pub(crate) fn builtin_meshes() -> [(&'static str, CookedMesh); 6] {
+pub fn builtin_meshes() -> [(&'static str, CookedMesh); 6] {
     [
         ("Cube", create_cube_mesh(0.5)),
         ("Sphere", create_sphere_mesh(0.5, 24, 32)),

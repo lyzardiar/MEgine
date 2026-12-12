@@ -1,7 +1,7 @@
 //! CPU-only, two-sided glTF thumbnails. All coordinates here are in an
 //! orthographic Y-up camera space, with larger Z closer to the viewer.
 
-use glam::{Vec2, Vec3};
+use glam::{Mat3, Mat4, Vec2, Vec3};
 use image::{Rgba, RgbaImage};
 use std::path::Path;
 
@@ -34,10 +34,57 @@ struct Primitive {
     color: Vec3,
 }
 
-fn render(mut meshes: Vec<Primitive>, edge: u32) -> Option<RgbaImage> {
+pub(super) struct BuiltinInstance {
+    pub mesh_id: u32,
+    pub model_view: Mat4,
+    pub color: Vec3,
+    pub double_sided: bool,
+}
+
+pub(super) fn render_builtins(instances: &[BuiltinInstance], edge: u32, cancelled: &impl Fn() -> bool) -> Option<RgbaImage> {
+    const MAX_TRIANGLES: usize = 12_000;
+    static BUILTINS: std::sync::OnceLock<[(&'static str, me_asset::CookedMesh); 6]> = std::sync::OnceLock::new();
+    if edge == 0 || edge > 192 || cancelled() { return None; }
+    let mut budget = MAX_TRIANGLES;
+    let mut primitives = Vec::with_capacity(instances.len());
+    for instance in instances {
+        if cancelled() { return None; }
+        let (_, mesh) = BUILTINS.get_or_init(me_render::builtin_meshes).get(instance.mesh_id as usize)?;
+        budget = budget.checked_sub(mesh.indices.len() / 3)?;
+        let basis = Mat3::from_mat4(instance.model_view);
+        let determinant = basis.determinant();
+        if !determinant.is_finite() || determinant == 0.0 { return None; }
+        let normals = basis.inverse().transpose();
+        if !normals.is_finite() { return None; }
+        let mut vertices = Vec::with_capacity(mesh.vertices.len());
+        for vertex in &mesh.vertices {
+            let position = instance.model_view.transform_point3(Vec3::from_array(vertex.position));
+            let normal = (normals * Vec3::from_array(vertex.normal)).normalize_or_zero();
+            if !position.is_finite() || !normal.is_finite() { return None; }
+            vertices.push(Vertex { position, normal });
+        }
+        let mut indices = Vec::with_capacity(mesh.indices.len());
+        for &[a, b, c] in mesh.indices.as_chunks::<3>().0 {
+            let [a_pos, b_pos, c_pos] = [a, b, c].map(|i| vertices[i as usize].position);
+            let facing = (b_pos - a_pos).cross(c_pos - a_pos).z;
+            if instance.double_sided || facing > 0.0 { indices.extend_from_slice(&[a, b, c]); }
+        }
+        if !indices.is_empty() {
+            primitives.push(Primitive { vertices, indices, color: instance.color });
+        }
+    }
+    render_cancellable(primitives, edge, cancelled)
+}
+
+fn render(meshes: Vec<Primitive>, edge: u32) -> Option<RgbaImage> {
+    render_cancellable(meshes, edge, &|| false)
+}
+
+fn render_cancellable(mut meshes: Vec<Primitive>, edge: u32, cancelled: &impl Fn() -> bool) -> Option<RgbaImage> {
     let mut min = Vec2::splat(f32::INFINITY);
     let mut max = Vec2::splat(f32::NEG_INFINITY);
     for mesh in &meshes {
+        if cancelled() { return None; }
         // Unreferenced vertices and stale accessor bounds must not affect framing.
         for &index in &mesh.indices {
             let p = mesh.vertices.get(index as usize)?.position.truncate();
@@ -69,7 +116,8 @@ fn render(mut meshes: Vec<Primitive>, edge: u32) -> Option<RgbaImage> {
             }
         }
         for tri in mesh.indices.as_chunks::<3>().0 {
-            target.draw(tri.map(|i| mesh.vertices[i as usize]), mesh.color)?;
+            if cancelled() { return None; }
+            target.draw(tri.map(|i| mesh.vertices[i as usize]), mesh.color, cancelled)?;
         }
     }
     target.resolve()
@@ -82,7 +130,7 @@ struct Target {
 }
 
 impl Target {
-    fn draw(&mut self, [a, b, c]: [Vertex; 3], color: Vec3) -> Option<()> {
+    fn draw(&mut self, [a, b, c]: [Vertex; 3], color: Vec3, cancelled: &impl Fn() -> bool) -> Option<()> {
         let p = a.position;
         let ab = b.position - p;
         let ac = c.position - p;
@@ -112,6 +160,7 @@ impl Target {
         let grad_c = Vec2::new(-ab.y, ab.x) / face.z;
         let fallback = face.normalize_or_zero();
         for y in min.y..y_end {
+            if cancelled() { return None; }
             for x in min.x..x_end {
                 let offset = Vec2::new(x as f32 + 0.5, y as f32 + 0.5) - p.truncate();
                 let v = offset.dot(grad_b);

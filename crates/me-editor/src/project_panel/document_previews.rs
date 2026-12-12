@@ -1,6 +1,7 @@
 //! Static authoring thumbnails. Read a bounded subset of Scene and Prefab RON;
 //! construct no ECS world and run no project code.
 mod assets;
+mod mesh;
 mod render;
 #[cfg(test)]
 mod tests;
@@ -38,8 +39,13 @@ pub(super) fn decode(project: &Path, path: &Path, edge: u32, cancelled: impl Fn(
         let text = assets::read_file(&file, MAX_DOCUMENT_BYTES)?;
         let text = std::str::from_utf8(&text).ok()?.trim_start_matches('\u{feff}');
         let source: Document = ron::Options::default().with_recursion_limit(24).from_str(text).ok()?;
-        let picture = source.picture(prefab, &mut assets, &cancelled)?;
-        render::rasterize(picture, edge.min(MAX_EDGE), &cancelled)
+        let (placed, order) = source.placements()?;
+        let edge = edge.min(MAX_EDGE);
+        if order.iter().copied().any(|index| placed[index].active && source.entities[index].visible_mesh().is_some()) {
+            return mesh::render(&source, &placed, &order, prefab, edge, &cancelled);
+        }
+        let picture = source.picture(prefab, &mut assets, placed, order, &cancelled)?;
+        render::rasterize(picture, edge, &cancelled)
     })();
     (result, deps)
 }
@@ -110,6 +116,36 @@ struct Node {
     sprite_shape_2d: Option<IgnoredAny>,
     #[serde(default)]
     prefab_link: Option<IgnoredAny>,
+    #[serde(default)]
+    static_mesh_3d: Option<IgnoredAny>,
+    #[serde(default)]
+    skinned_mesh_3d: Option<IgnoredAny>,
+    #[serde(default)]
+    lod_group: Option<IgnoredAny>,
+    #[serde(default)]
+    virtual_camera_2d: Option<IgnoredAny>,
+    #[serde(default)]
+    animation_player_2d: Option<IgnoredAny>,
+    #[serde(default)]
+    animator_controller: Option<IgnoredAny>,
+    #[serde(default)]
+    timeline_player: Option<IgnoredAny>,
+    #[serde(default)]
+    particle_system_2d: Option<IgnoredAny>,
+    #[serde(default)]
+    particle_system_3d: Option<IgnoredAny>,
+    #[serde(default)]
+    scripts: Vec<IgnoredAny>,
+    #[serde(default)]
+    ui_button: Option<IgnoredAny>,
+    #[serde(default)]
+    trail_renderer_2d: Option<IgnoredAny>,
+    #[serde(default)]
+    line_renderer_2d: Option<IgnoredAny>,
+    #[serde(default)]
+    sprite_ik_2d: Option<IgnoredAny>,
+    #[serde(default)]
+    shared_sprite_skeleton_2d: Option<IgnoredAny>,
 }
 
 fn active() -> bool { true }
@@ -131,9 +167,16 @@ struct Canvas {
 }
 
 impl Node {
+    fn visible_mesh(&self) -> Option<&me_scene::format::SerializedMeshRenderer> {
+        self.mesh.as_ref().filter(|mesh| mesh.enabled && mesh.cast_shadows != me_render::ShadowCastingMode::ShadowsOnly as u8)
+    }
+
     fn unsupported(&self) -> bool {
-        self.mesh.as_ref().is_some_and(|mesh| mesh.enabled)
-            || self.sprite_skin_2d.is_some() || self.sprite_mask_2d.is_some() || self.sorting_group.is_some()
+        self.visible_mesh().is_some() || self.unsupported_components()
+    }
+
+    fn unsupported_components(&self) -> bool {
+        self.sprite_skin_2d.is_some() || self.sprite_mask_2d.is_some() || self.sorting_group.is_some()
             || self.tilemap.is_some() || self.sprite_shape_2d.is_some() || self.prefab_link.is_some()
             || self.camera_stack_2d.is_some() || self.virtual_camera_rig_2d.is_some()
             || self.ui_raw_image.is_some() || self.ui_text.is_some() || self.ui_mask.is_some()
@@ -179,8 +222,8 @@ impl Document {
         (order.len() == count).then_some((placed, order))
     }
 
-    fn picture(&self, prefab: bool, assets: &mut Assets<'_>, cancelled: &impl Fn() -> bool) -> Option<Picture> {
-        let (placed, order) = self.placements()?;
+    fn picture(&self, prefab: bool, assets: &mut Assets<'_>, placed: Vec<Placement>, order: Vec<usize>,
+        cancelled: &impl Fn() -> bool) -> Option<Picture> {
         let viewport = order.iter().filter(|&&i| placed[i].active).find_map(|&i| {
             let canvas = self.entities[i].ui_canvas?;
             (canvas.render_mode == CanvasRenderMode::ScreenSpaceOverlay).then_some(canvas.reference_resolution)
