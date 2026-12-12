@@ -185,7 +185,7 @@ impl EditorInputController {
         }
         let EditorKeyInput { code, pressed, repeat, text } = input;
         if pressed && state.project_split.dragging() {
-            if code == Some(KeyCode::Escape) { state.project_split.cancel(); }
+            if code == Some(KeyCode::Escape) { self.cancel_project_split(state); }
             return;
         }
         let ctrl = self.modifiers.control_key();

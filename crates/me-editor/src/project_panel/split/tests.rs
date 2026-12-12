@@ -108,6 +108,105 @@ fn project_layout_failed_replacement_keeps_the_previous_complete_value() {
     assert_eq!(load_view(root), (false, 96.0));
 }
 
+fn layout_with_scene(state: &EditorState) -> UiTree {
+    let mut tree = UiTree::new();
+    let root = tree.spawn("TestWorkspace", WidgetKind::Panel, UiStyle {
+        direction: FlexDir::Row, width: Some(1100.0), height: Some(370.0), ..Default::default()
+    });
+    let project = build_project_body(&mut tree, state, 840.0, 370.0);
+    let scene = tree.spawn("scene_view", WidgetKind::Panel, UiStyle {
+        width: Some(260.0), height: Some(370.0), flex_shrink: 0.0, ..Default::default()
+    });
+    tree.add_child(root, project);
+    tree.add_child(root, scene);
+    tree.set_root(root);
+    tree.compute_layout(1100.0, 370.0);
+    assert_eq!(hover_name(&tree, 940.0, 185.0), "scene_view");
+    tree
+}
+
+#[test]
+fn a_scene_pan_keeps_its_own_release_after_a_rejected_divider_press() {
+    use crate::controls::ActiveDrag;
+
+    for first in [Some(MouseButton::Left), Some(MouseButton::Middle), None] {
+        let (dir, mut state) = project();
+        let mut app = crate::build_editor_app(true);
+        let mut input = EditorInputController::default();
+        let tree = layout_with_scene(&state);
+        let x = divider_x(&tree);
+        input.handle_cursor_moved(940.0, 185.0, Some(&tree), &mut state, &mut app);
+        input.handle_mouse_button(MouseButton::Middle, ElementState::Pressed, &tree, &mut state, &mut app, None);
+        assert!(matches!(input.active_drag, Some(ActiveDrag::Pan { .. })));
+        input.handle_cursor_moved(x, 185.0, Some(&tree), &mut state, &mut app);
+        input.handle_mouse_button(MouseButton::Left, ElementState::Pressed, &tree, &mut state, &mut app, None);
+        assert!(!state.project_split.dragging());
+        if let Some(first) = first {
+            let second = if first == MouseButton::Middle { MouseButton::Left } else { MouseButton::Middle };
+            input.handle_mouse_button(first, ElementState::Released, &tree, &mut state, &mut app, None);
+            assert_eq!(input.active_drag.is_none(), first == MouseButton::Middle);
+            input.handle_cursor_moved(x + 14.0, 185.0, Some(&tree), &mut state, &mut app);
+            input.handle_mouse_button(second, ElementState::Released, &tree, &mut state, &mut app, None);
+        } else {
+            input.handle_window_focus_lost(&mut state, &mut app);
+        }
+        assert!(input.active_drag.is_none());
+        assert!(!dir.path().join(PREF).exists());
+        let camera = state.cam_target;
+        input.handle_cursor_moved(x + 48.0, 185.0, Some(&tree), &mut state, &mut app);
+        assert_eq!(state.cam_target, camera);
+    }
+}
+
+#[test]
+fn a_divider_drag_owns_the_pointer_until_release_escape_or_focus_loss() {
+    use crate::controls::ActiveDrag;
+
+    for end in ["release", "escape", "blur", "right"] {
+        let (dir, mut state) = project();
+        let original = DEFAULT_WIDTH + 34.0;
+        save_preference(dir.path(), PREF, &original.to_string()).unwrap();
+        state.project_split = ColumnSplit::load(dir.path());
+        let mut app = crate::build_editor_app(true);
+        let mut input = EditorInputController::default();
+        let tree = layout_with_scene(&state);
+        let x = divider_x(&tree);
+        let camera = state.cam_target;
+        input.handle_cursor_moved(x, 185.0, Some(&tree), &mut state, &mut app);
+        input.handle_mouse_button(MouseButton::Left, ElementState::Pressed, &tree, &mut state, &mut app, None);
+        assert!(state.project_split.dragging());
+        input.handle_cursor_moved(940.0, 185.0, Some(&tree), &mut state, &mut app);
+        input.handle_mouse_button(MouseButton::Middle, ElementState::Pressed, &tree, &mut state, &mut app, None);
+        assert!(input.active_drag.is_none() && state.project_split.dragging());
+        input.handle_cursor_moved(x + 49.0, 185.0, Some(&tree), &mut state, &mut app);
+        assert_eq!(state.cam_target, camera);
+        match end {
+            "escape" => input.route_key(EditorKeyInput { code: Some(KeyCode::Escape), pressed: true, repeat: false, text: None },
+                &mut state, &mut app, None),
+            "blur" => input.handle_window_focus_lost(&mut state, &mut app),
+            "right" => {
+                input.handle_mouse_button(MouseButton::Right, ElementState::Pressed, &tree, &mut state, &mut app, None);
+                input.handle_mouse_button(MouseButton::Right, ElementState::Released, &tree, &mut state, &mut app, None);
+            }
+            _ => {}
+        }
+        input.handle_mouse_button(MouseButton::Left, ElementState::Released, &tree, &mut state, &mut app, None);
+        input.handle_mouse_button(MouseButton::Middle, ElementState::Released, &tree, &mut state, &mut app, None);
+        assert!(!state.project_split.dragging() && input.active_drag.is_none());
+        let width = if end == "release" { original + 49.0 } else { original };
+        assert_eq!(state.project_split.width(840.0), width);
+        assert_eq!(ColumnSplit::load(dir.path()).width(840.0), width);
+        assert!(state.last_click.is_none());
+        assert_eq!(state.cam_target, camera);
+
+        input.handle_cursor_moved(940.0, 185.0, Some(&tree), &mut state, &mut app);
+        input.handle_mouse_button(MouseButton::Middle, ElementState::Pressed, &tree, &mut state, &mut app, None);
+        assert!(matches!(input.active_drag, Some(ActiveDrag::Pan { .. })));
+        input.handle_mouse_button(MouseButton::Middle, ElementState::Released, &tree, &mut state, &mut app, None);
+        assert!(input.active_drag.is_none());
+    }
+}
+
 #[test]
 fn drag_capture_cancel_persist_and_reset() {
     let (dir, mut state) = project();

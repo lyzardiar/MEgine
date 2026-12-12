@@ -115,7 +115,12 @@ impl EditorInputController {
             crate::keyboard::finish_text_focus(state, app);
         }
         self.cancel_camera_fly();
-        state.project_split.cancel();
+        if self.ignored_project_split_buttons.contains(&MouseButton::Left)
+            && matches!(self.active_drag, Some(ActiveDrag::Pan { .. } | ActiveDrag::SceneAltZoom | ActiveDrag::AnimRmb { .. }))
+        {
+            self.active_drag = None;
+        }
+        self.cancel_project_split(state);
         state.asset_preview.release();
         crate::color_picker::wheel::blur(state, app);
         if crate::preview_lighting::finish(state, app, crate::preview_lighting::Gesture::Slider, false) {

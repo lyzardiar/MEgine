@@ -52,6 +52,7 @@ pub struct EditorInputController {
     pub space_held: bool,
     pub(crate) editor_shortcut_keys: HashSet<KeyCode>,
     pub(crate) active_drag: Option<ActiveDrag>,
+    ignored_project_split_buttons: HashSet<MouseButton>,
     pub(crate) editor_touch: bool,
     game_transport_left_held: bool,
     tile_brush_left_held: bool,
@@ -69,6 +70,7 @@ impl Default for EditorInputController {
             space_held: false,
             editor_shortcut_keys: HashSet::new(),
             active_drag: None,
+            ignored_project_split_buttons: HashSet::new(),
             editor_touch: false,
             game_transport_left_held: false,
             tile_brush_left_held: false,
@@ -328,6 +330,14 @@ impl EditorInputController {
             }
         }
     }
+    pub(crate) fn cancel_project_split(&mut self, state: &mut EditorState) {
+        if state.project_split.dragging() {
+            self.ignored_project_split_buttons.insert(MouseButton::Left);
+            state.last_click = None;
+            state.project_split.cancel();
+        }
+    }
+
     pub fn handle_mouse_button(
         &mut self,
         button: MouseButton,
@@ -337,6 +347,9 @@ impl EditorInputController {
         app: &mut App,
         mut renderer: Option<&mut SceneRenderer>,
     ) {
+        // Pair a suppressed press with its release even if the divider drag has ended.
+        let ignored = self.ignored_project_split_buttons.remove(&button);
+        if ignored && !btn_state.is_pressed() { return; }
         if self.cancel_stale_canvas_picker(state, app)
             && find_named_rect(tree, "ColorPickerPopover").is_some_and(|rect| rect.contains(self.cursor_px[0], self.cursor_px[1]))
         {
@@ -414,10 +427,11 @@ impl EditorInputController {
             return;
         }
         if state.project_split.dragging() {
-            if button == MouseButton::Left && btn_state == ElementState::Released {
+            if button == MouseButton::Left && !btn_state.is_pressed() {
                 crate::project_panel::split::finish(state, self.cursor_px[0]);
-            } else if button == MouseButton::Right && btn_state.is_pressed() {
-                state.project_split.cancel();
+            } else if button != MouseButton::Left && btn_state.is_pressed() {
+                self.ignored_project_split_buttons.insert(button);
+                if button == MouseButton::Right { self.cancel_project_split(state); }
             }
             return;
         }
@@ -878,6 +892,12 @@ impl EditorInputController {
         if !state.multi_selected() && let Some((joint, rotate)) = crate::scene_skin2d_overlay::handle_id(&name) && let Some(view) = find_named_rect(tree, "scene_view") {
             state.close_menus();
             self.active_drag = crate::scene_skin2d_overlay::press(state, app, joint, rotate, view, self.cursor_px).map(|drag| ActiveDrag::BoneRotate(Box::new(drag)));
+            return;
+        }
+        if name == crate::project_panel::split::ID
+            && (self.active_drag.is_some() || state.sprite_normal_preview.drag.is_some())
+        {
+            self.ignored_project_split_buttons.insert(button);
             return;
         }
         let dbl = state.register_click(&name);
