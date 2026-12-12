@@ -142,7 +142,8 @@ impl Replay {
         self.confirm_creation("QA Menu Animated", &[1])?;
 
         self.open_asset(SHEET);
-        let grid = self.rect(&format!("ProjectGrid_{}", self.editor.state.asset_index_revision));
+        let grid_id = crate::project_panel::project_grid_id(&self.editor.state);
+        let grid = self.rect(&grid_id);
         self.right_click([grid.x + grid.width - 12.0, grid.y + grid.height - 12.0]);
         self.click_sequence(&["MenuSub_create", "MenuNestedSub_assets-create-2d", "AssetCreate_AnimatedTile"]);
         self.confirm_creation("QA Context Animated", &[1])?;
