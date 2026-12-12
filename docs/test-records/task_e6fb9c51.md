@@ -78,3 +78,19 @@
 - `cargo test --locked -q -p me-cli --test buoyancy_effector_cook` 退出 0，1/1；`cargo test --locked -q -p me-scene prefab_diff` 退出 0，10/10。后者是 Prefab 差异回归，不能代替普通、变体和嵌套 Prefab 的完整生产场景矩阵。
 - 触控：同候选 Editor／Player `--verify-canvas-multi-touch` 使用 `G:/work/github/MEgine/tmp/docs-artifacts/task_e6fb9c51/cmt-fixture.json` 各退出 0，CMT-01～10 各 10/10、报告相同。报告目录 `$out/cmt-editor/`、`$out/cmt-player/`。
 - 同候选走查入口：区域 `$out/area-ready-review.jpg` 及 `$out/area-*.png`；浮力 `$out/buoyancy-editor-150-review.jpg`、`$out/buoyancy-game.png`；触控 `$out/cmt-editor/` 与 `$out/cmt-player/` 为状态回放报告，未生成并发触控视觉帧。区域箭头与浮力液面抽样可见；完整 AE2／BE2／触控视觉矩阵未完成，不能以采样或报告冒充通过。原始帧命令见 `$out/visual.ps1`，零力及缺 Sensor 场景输入补齐后重抓的文件以 `-verified.png` 结尾。
+
+## 多步探针共享候选 `d7b2d47`
+
+主干 `d7b2d4758fc3a67354c20ec9c2b52da3983cac39` 包含 `aa490ec`、`a22689a`、`e8c4a92`。构建工作树 `a0a08175d86ca7e019d2fad0c39ed79c87151038` 与该主干 Cargo 配置、锁文件、crates、assets 无差异；本 QA 的新测试在候选构建后单独加入，不属于候选源码。未发现同输入的既有三程序，使用共享目标执行 `cargo build --locked --release -p me-cli -p me-editor -p me-player --bins --message-format=short`，退出 0。Windows x86_64 MSVC、Release、默认 features；清单 `G:/work/github/MEgine/tmp/shared-release-candidates/d7b2d47/candidate.json`，清单 SHA-256 `c067bde3297822d26e6ca2f32818cd34e53ad074b441e7741547e74fb4c77ddf`。证据根 `G:/work/github/MEgine/tmp/docs-artifacts/task_e6fb9c51/d7b2d47/`（下称 `$out`），候选目录下称 `$c`。
+
+| 程序 | SHA-256 |
+| --- | --- |
+| Editor | `bc68b728d7421c9b7ef38a56a49218211f3380d23d83b357d162a0f367b82df7` |
+| Player | `ee2a6fcbe643c7d09353ee98e6ae3e641d360e32cb5606baa447bf2b294fdec9` |
+| CLI | `5192f6e9d438c92b741f2e587d4f49a07873b8e06e431f9ad9c376acde841b31` |
+
+- 浮力：`$c/me-editor.exe --nographics --verify-buoyancy-effector-2d $out/editor.json --buoyancy-effector-project assets/physics-2d-buoyancy` 退出 0，7/7；`crew-build -- $c/me-cli.exe build assets/physics-2d-buoyancy --target windows --out $out/cooked` 退出 0，包内 Player SHA-256 与候选一致。`$out/cooked/me-player.exe --nographics --verify-buoyancy-effector-2d $out/player.json --buoyancy-effector-project $out/cooked` 退出 0；`python G:/work/github/MEgine/tmp/docs-artifacts/task_32e25236/compare.py $out` 退出 0，BE2-07 八步线速度、角速度逐字段一致，首步真值通过。Editor 报告 SHA-256 `8d35a44d27d0705c9ea85fdd641ad25964c3e20f3c4144ae94da811e81300e19`，Player 报告 `de180570a51880e287d0113b11259a53279306c82c8326f4999ea7422b58d60d`。
+- 参数检查单列：在上述 Player 命令末尾追加 `--out $out/player-out`，退出 1，提示 `unexpected buoyancy option "--out"`，见 `player-out.log`。专项使用报告路径写输出，不影响上述通过结果。
+- 新增 `crates/me-cli/tests/qa_buoyancy_prefab_cook.rs`，设置 `ME_QA_FROZEN_CLI=$c/me-cli.exe` 和共享 `CARGO_TARGET_DIR` 后运行 `cargo test --locked -q -p me-cli --test qa_buoyancy_prefab_cook`，最终退出 0，2/2。测试用冻结 CLI 生产 Cook 并从包内 BIN 读回普通、变体和嵌套 Prefab 的浮力密度（普通／变体 2.5，嵌套 3.5）；嵌套缺失与循环负例也通过。原始测试首次因夹具重复场景 GUID 退出 101；去除重复条目后第二轮因旧日志排除断言不适配警告退出 101；第三轮因无关的旧错误消息断言退出 101；中间一次脚本编码名拼写失败，第四轮仍失败；移除与本专项无关的旧消息断言后通过。日志 `prefab-matrix*.log`。
+- 区域 Editor／Player `--nographics --verify-physics-2d-area-force` 各退出 0，30 轨迹报告相同。触控 Editor／Player `--verify-canvas-multi-touch` 使用既有夹具各退出 0，CMT-01～10 各 10/10，报告相同。`18fe4b2`、`92eb1e2` 既有启动、窄栏和 Cook 证据仍归属各自候选，不重新归属 `d7b2d47`。
+- 同候选走查入口：区域 `$c/me-editor.exe --capture-editor $out/area.png --mscene assets/physics-2d-area-force/assets/scenes/Main.mscene.ron --select 'Directional Sensor' --width 1600 --height 900 --dpi-scale 1`；浮力 `$c/me-editor.exe --capture-editor $out/buoyancy.png --mscene assets/physics-2d-buoyancy/assets/scenes/Main.mscene.ron --select Liquid --width 1600 --height 900 --dpi-scale 1.5`；两条均退出 0。触控 `$c/me-editor.exe --nographics --verify-canvas-multi-touch G:/work/github/MEgine/tmp/docs-artifacts/task_e6fb9c51/cmt-fixture.json $out/cmt-editor` 可执行且退出 0，但仅生成状态报告，不能观察并发触控画面；满足视觉走查要求的第三入口仍缺，需补充实际离屏绘制驱动。完整视觉矩阵由三个走查单执行。

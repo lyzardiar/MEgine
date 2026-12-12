@@ -7426,3 +7426,9 @@ HI-03／04 执行 `crew-build -- python -B tmp/docs-artifacts/hub-release-retest
 - 集成 `a22689a`、`e8c4a92`；共享 Release 三程序构建退出 0，候选清单 `G:/work/github/MEgine/tmp/shared-release-candidates/92eb1e2/candidate.json`，逐程序指纹和命令见 [任务记录](test-records/task_e6fb9c51.md)。原 `18fe4b2` 结果保留原版本归属。
 - 区域双端 30 轨迹一致，AF-04 通过；窄栏测试重试 13/13，首次共享缓存目录缺失未运行用例。生产 Cook 与 9 个 BIN 启动退出 0，Ready 路径和包内 Player 指纹核对通过。浮力 Editor 7/7，Layer 31 Apply 通过，生产 Cook 和包内 Player 回放通过，首步逐字段一致；Prefab Cook 1/1、Prefab 差异回归 10/10。触控 CMT-01～10 双端各 10/10 且报告一致。
 - 包内 Player 回放追加 `--out` 仍退出 1，提示 `unexpected buoyancy option "--out"`；不传该参数可通过。浮力完整多步对账、普通／变体／嵌套 Prefab 完整生产矩阵及完整视觉矩阵未完成。三个入口与具体限制见任务记录；触控入口是状态报告，尚无并发触控视觉帧。证据根 `G:/work/github/MEgine/tmp/docs-artifacts/task_e6fb9c51/92eb1e2/`。
+
+### `task_e6fb9c51` 多步探针候选 `d7b2d47`
+
+- Release Editor／Player／CLI 构建退出 0，包含 `aa490ec`；清单 `G:/work/github/MEgine/tmp/shared-release-candidates/d7b2d47/candidate.json`，指纹、命令及此前 `18fe4b2`／`92eb1e2` 版本归属见 [任务记录](test-records/task_e6fb9c51.md)。
+- 浮力 Editor 7/7，生产 Cook 与包内 Player 退出 0，BE2-07 八步逐字段一致；普通、变体、嵌套 Prefab 浮力生产 Cook 和 BIN 读回专项最终 2/2。区域双端 30 轨迹一致，触控双端 CMT-01～10 各 10/10。Player 附加 `--out` 的参数检查退出 1，报告 `unexpected buoyancy option "--out"`；正式专项以报告路径输出。
+- 区域和浮力同候选离屏走查命令与采样位于 `G:/work/github/MEgine/tmp/docs-artifacts/task_e6fb9c51/d7b2d47/`。触控同候选回放只提供状态报告，没有可观察并发触控的画面入口，仍需补充离屏绘制驱动；完整视觉矩阵由走查单负责。
