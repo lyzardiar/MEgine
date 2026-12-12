@@ -337,10 +337,7 @@ pub(super) fn build(
                         label_color: pk::TEXT,
                         suffix: None,
                         badge: Some((&format!("#{}", slice.id), pk::MUTED)),
-                        selected: state.selected_asset.as_ref() == Some(&entry.path)
-                            && state.project_sprite_slice == slice.id
-                            || matches!(&state.project_keyboard_cursor, Some(Cursor::Slice { path, key }) if path == &entry.path && key.guid == source.guid && key.slice_id == slice.id)
-                            || super::selection::contains(state, &Cursor::Slice { path: entry.path.clone(), key: me_asset::SpriteKey { guid: source.guid, slice_id: slice.id } }),
+                        selected: super::selection::highlighted(state, &Cursor::Slice { path: entry.path.clone(), key: me_asset::SpriteKey { guid: source.guid, slice_id: slice.id } }),
                         focused_panel,
                     },
                 );
@@ -418,6 +415,25 @@ impl Layout {
     }
 }
 
+fn inspected(state: &EditorState) -> Option<Cursor> {
+    let path = state.selected_asset.clone()?;
+    if state.project_sprite_slice == 0 { return Some(Cursor::Asset(path)); }
+    let key = me_asset::SpriteKey { guid: state.project_sprite_sources.get(&path)?.guid, slice_id: state.project_sprite_slice };
+    Some(Cursor::Slice { path, key })
+}
+
+// A previous click in another folder or search cannot seed the range.
+pub(super) fn visible_inspection(state: &EditorState) -> Option<Cursor> {
+    let target = inspected(state)?;
+    let filtered = state.project_matches();
+    let mut cache = state.project_rows.0.borrow_mut();
+    let layout = cache.as_mut()?;
+    if !layout.matches(state, filtered.as_ref(), layout.columns) { return None; }
+    let items = filtered.as_deref().unwrap_or(&state.disk_entries);
+    layout.locate(state, items, &target)?;
+    Some(target)
+}
+
 // Only range selection, select all and copying paths need display order.
 pub(super) fn displayed(state: &EditorState) -> Vec<Cursor> {
     let filtered = state.project_matches();
@@ -442,7 +458,7 @@ pub(crate) fn key(state: &mut EditorState, app: &mut me_app::App, code: winit::k
         || state.active_modal != crate::state::ActiveModal::None || state.is_playing || state.script_debug.paused.is_some()
     { return false; }
     if ctrl && !alt && code == K::KeyA { return super::selection::select_all(state); }
-    if ctrl && alt && code == K::KeyC && super::selection::count(state) > 0 {
+    if ctrl && alt && code == K::KeyC && (super::selection::count(state) > 0 || super::selection::has_foreign_target(state)) {
         return super::selection::copy_paths(state);
     }
     if ctrl || alt { return false; }
@@ -453,12 +469,7 @@ pub(crate) fn key(state: &mut EditorState, app: &mut me_app::App, code: winit::k
     let filtered = state.project_matches();
     if layout.total_rows == 0 || !layout.matches(state, filtered.as_ref(), layout.columns) { return false; }
     let items = filtered.as_deref().unwrap_or(&state.disk_entries);
-    let selected = state.project_keyboard_cursor.clone().or_else(|| state.selected_asset.as_ref().map(|path| {
-        if state.project_sprite_slice != 0 && let Some(source) = state.project_sprite_sources.get(path) {
-            let key = me_asset::SpriteKey { guid: source.guid, slice_id: state.project_sprite_slice };
-            Cursor::Slice { path: path.clone(), key }
-        } else { Cursor::Asset(path.clone()) }
-    }));
+    let selected = state.project_keyboard_cursor.clone().or_else(|| inspected(state));
     let found = selected.as_ref().and_then(|cursor| layout.locate(state, items, cursor));
     let (row, col) = found.unwrap_or((0, 0));
     let last = layout.total_rows - 1;
@@ -471,6 +482,10 @@ pub(crate) fn key(state: &mut EditorState, app: &mut me_app::App, code: winit::k
                 return true;
             }
             let Some(target) = found.and_then(|at| layout.cursor(state, items, at)) else { return true; };
+            if super::selection::has_foreign_target(state) && !super::selection::highlighted(state, &target) {
+                state.status_message = "Select the focused Project item before opening it".into();
+                return true;
+            }
             drop(cache);
             let context = match target {
                 Cursor::Asset(path) => crate::project_panel::hit::Context::asset(path.clone(), path.is_dir(), [0.0, 0.0]),

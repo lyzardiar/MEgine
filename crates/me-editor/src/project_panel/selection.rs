@@ -37,7 +37,7 @@ pub(crate) fn is_multi(state: &EditorState) -> bool {
 
 pub(crate) fn has_foreign_target(state: &EditorState) -> bool {
     let selected = sync(state);
-    if selected.items.len() > 1 {
+    if selected.items.len() > 1 || selected.focus.is_some() && selected.items.is_empty() {
         return true;
     }
     selected.items.iter().any(|cursor| match cursor {
@@ -48,8 +48,15 @@ pub(crate) fn has_foreign_target(state: &EditorState) -> bool {
     })
 }
 
-pub(crate) fn contains(state: &EditorState, cursor: &Cursor) -> bool {
-    sync(state).items.contains(cursor)
+pub(crate) fn highlighted(state: &EditorState, cursor: &Cursor) -> bool {
+    let selected = sync(state);
+    if selected.focus.is_some() {
+        return selected.items.contains(cursor);
+    }
+    match cursor {
+        Cursor::Asset(path) => state.selected_asset.as_ref() == Some(path) && state.project_sprite_slice == 0,
+        Cursor::Slice { path, key } => state.selected_asset.as_ref() == Some(path) && state.project_sprite_slice == key.slice_id,
+    }
 }
 
 pub(crate) fn clear(state: &EditorState) {
@@ -93,7 +100,15 @@ fn set_range(items: &mut SelectionState, order: &[Cursor], target: &Cursor, unio
     items.focus = Some(target.clone());
 }
 
+fn seed(state: &EditorState) {
+    if sync(state).focus.is_some() { return; }
+    if let Some(cursor) = super::rows::visible_inspection(state) {
+        single(state, cursor);
+    }
+}
+
 pub(crate) fn modified_click(state: &mut EditorState, target: Cursor, ctrl: bool, shift: bool) {
+    seed(state);
     if shift {
         let order = super::rows::displayed(state);
         let mut selected = sync(state);
@@ -101,14 +116,7 @@ pub(crate) fn modified_click(state: &mut EditorState, target: Cursor, ctrl: bool
         drop(selected);
     } else if ctrl {
         let mut selected = sync(state);
-        if selected.items.remove(&target) {
-            if selected.anchor.as_ref() == Some(&target) {
-                selected.anchor = selected
-                    .focus
-                    .clone()
-                    .filter(|focus| selected.items.contains(focus));
-            }
-        } else {
+        if !selected.items.remove(&target) {
             if selected.anchor.is_none() {
                 selected.anchor = Some(target.clone());
             }
@@ -123,17 +131,14 @@ pub(crate) fn modified_click(state: &mut EditorState, target: Cursor, ctrl: bool
 
 pub(crate) fn keyboard_extend(state: &mut EditorState, target: Cursor, extend: bool) {
     if extend {
+        seed(state);
         let order = super::rows::displayed(state);
         let mut selected = sync(state);
         set_range(&mut selected, &order, &target, false);
         selected.focus = Some(target.clone());
         drop(selected);
     } else {
-        let mut selected = sync(state);
-        selected.items.clear();
-        selected.anchor = Some(target.clone());
-        selected.focus = Some(target.clone());
-        drop(selected);
+        single(state, target.clone());
     }
     state.project_keyboard_cursor = Some(target);
     state.focus_panel = FocusPanel::Project;

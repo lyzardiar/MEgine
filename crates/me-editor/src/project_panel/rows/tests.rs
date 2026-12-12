@@ -335,6 +335,46 @@ fn project_ctrl_and_shift_selection_uses_cursor_identity_and_range_order() {
 }
 
 #[test]
+fn project_selection_extends_a_plain_click_without_acting_on_a_deselected_asset() {
+    use crate::project_panel::selection;
+    let dir = crate::project_panel::tests::stage();
+    let root = dir.path().join("assets");
+    let paths = ["a.png", "b.png", "c.png", "d.png"].map(|name| root.join(name));
+    let mut state = EditorState::for_project(dir.path().into(), root.clone());
+    state.focus_panel = crate::state::FocusPanel::Project;
+    state.disk_entries = paths.iter().cloned().map(asset).collect();
+    state.asset_index = state.disk_entries.clone();
+    let mut app = me_app::App::new();
+    let cursor = |i: usize| Cursor::Asset(paths[i].clone());
+    state.selected_asset = Some(paths[1].clone());
+    let _ = panel(&state, 700.0, 260.0);
+    selection::modified_click(&mut state, cursor(3), true, false);
+    assert_eq!(selection::ordered_paths(&state), [paths[1].clone(), paths[3].clone()]);
+    selection::modified_click(&mut state, cursor(1), true, false);
+    assert!(!selection::highlighted(&state, &cursor(1)));
+    assert!(selection::highlighted(&state, &cursor(3)));
+    assert!(selection::has_foreign_target(&state));
+    selection::modified_click(&mut state, cursor(3), true, false);
+    assert_eq!(selection::count(&state), 0);
+    assert!(!selection::highlighted(&state, &cursor(1)));
+    assert!(selection::has_foreign_target(&state));
+    project_key(&mut state, &mut app, KeyCode::Delete);
+    assert!(state.status_message.contains("choose a single item"));
+    selection::clear(&state);
+    state.project_keyboard_cursor = None;
+    selection::modified_click(&mut state, cursor(3), false, true);
+    assert_eq!(selection::ordered_paths(&state), paths[1..=3]);
+    selection::clear(&state);
+    state.project_keyboard_cursor = None;
+    project_key_mods(&mut state, &mut app, KeyCode::ArrowRight, ModifiersState::SHIFT);
+    assert_eq!(selection::ordered_paths(&state), paths[1..=2]);
+    project_key(&mut state, &mut app, KeyCode::ArrowRight);
+    assert_eq!(selection::ordered_paths(&state), paths[3..=3]);
+    assert!(selection::has_foreign_target(&state));
+    assert_eq!(state.selected_asset.as_ref(), Some(&paths[1]));
+}
+
+#[test]
 fn project_multi_selection_keyboard_routes_ctrl_a_shift_range_and_delete_guard() {
     let dir = crate::project_panel::tests::stage();
     let root = dir.path().join("assets");

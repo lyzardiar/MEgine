@@ -339,6 +339,9 @@ fn build_project_main(tree: &mut UiTree, state: &EditorState, w: f32, h: f32) ->
         let copy = kit::icon_btn(tree, state, "ProjCopyPathsBtn", ic::COPY, 22.0, 13.0, false, pk::TEXT);
         tree.get_mut(copy).unwrap().accessible_label = Some(format!("Copy paths for {selected_count} selected items"));
         tree.add_child(foot, copy);
+    } else if selection::has_foreign_target(state) {
+        let label = kit::text_grow(tree, "ProjectFoot::path", "No items selected", 12.0, pk::MUTED, FontKind::Sans);
+        tree.add_child(foot, label);
     } else if let Some(p) = &state.selected_asset {
         let e = state.asset_index.iter().find(|e| &e.path == p);
         let (g, c) = e.map(|e| asset_icon(e, false)).unwrap_or((ic::FILE, pk::MUTED));
@@ -450,9 +453,7 @@ fn prefab_ping_border(tree: &mut UiTree, state: &EditorState, id: UiNodeId, path
 
 fn project_asset_highlight(state: &EditorState, path: &std::path::Path) -> bool {
     state.tile_palette.project_reveal().as_deref() == Some(path)
-        || (state.selected_asset.as_deref() == Some(path) && state.project_sprite_slice == 0)
-        || matches!(&state.project_keyboard_cursor, Some(rows::Cursor::Asset(cursor)) if cursor == path)
-        || selection::contains(state, &rows::Cursor::Asset(path.to_owned()))
+        || selection::highlighted(state, &rows::Cursor::Asset(path.to_owned()))
 }
 
 fn project_asset_keyboard_focus(state: &EditorState, path: &std::path::Path) -> bool {

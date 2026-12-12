@@ -125,6 +125,21 @@ impl Context {
             return;
         }
 
+        // A context click inside the set acts on that set. It must not replace
+        // the Inspector asset (including a potentially unsaved import draft).
+        if self.open_context && super::selection::is_multi(state) {
+            let member = match &self.target {
+                Target::Asset { path, .. } => super::selection::highlighted(state, &super::rows::Cursor::Asset(path.clone())),
+                Target::Slice { path, key } => super::selection::highlighted(state, &super::rows::Cursor::Slice { path: path.clone(), key: *key }),
+                Target::Empty => false,
+            };
+            if member {
+                state.focus_panel = FocusPanel::Project;
+                state.context_pos = self.position;
+                state.open_menu = OpenMenu::ProjectContext;
+                return;
+            }
+        }
         if crate::sprite_draft_leave::guard_context(state, &self)
             || crate::font_importer::guard_project_context(state, &self)
             || crate::localization_table_ui::guard_project_context(state, &self)
@@ -137,6 +152,7 @@ impl Context {
             return;
         }
 
+        super::selection::clear(state);
         match self.target {
             Target::Asset { path, navigate } => {
                 audio::importer::inspect(state, app, &path);

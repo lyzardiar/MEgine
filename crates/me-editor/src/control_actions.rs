@@ -68,6 +68,7 @@ pub fn click_asset(
     let changed = state.selected_asset.as_ref() != Some(&path) || is_dir;
     let leaving_source = matches!(state.audio.preview_owner, Some(audio::Owner::Source(_)));
     if changed && audio::importer::guard(state, audio::importer::Deferred::Asset { path: path.clone(), directory: is_dir, double: dbl }) { return; }
+    crate::project_panel::selection::clear(state);
     if leaving_source { audio::importer::invalidate_preview(state, app); }
     if changed { audio::importer::inspect(state, app, &path); state.insp_scroll = 0.0; }
     if is_dir {
