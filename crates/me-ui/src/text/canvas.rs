@@ -60,7 +60,7 @@ impl TextEngine {
         let registry = CanvasFontRegistry::new(catalog, self.editor_font_system.db());
         self.registry_epoch += 1;
         self.canvas_registry = registry;
-        self.layout_cache.retain(|key, _| key.canvas_stack.is_none());
+        self.layout_cache.clear_canvas();
         self.auto_size_cache = Default::default();
         self.visible_canvas_cache.clear();
         self.legacy_canvas_raster = RasterCache::new();
@@ -133,11 +133,9 @@ impl TextEngine {
         };
         if let Some(cached) = self.layout_cache.get(&key) {
             self.canvas_cache_hits += 1;
-            let cached = cached.clone();
             if !legacy { self.canvas_registry.report(&stack, fonts, &cached.missing); }
             return cached;
         }
-        self.make_layout_cache_room(true);
         self.canvas_shapes += 1;
         let layout = Arc::new(self.shape_resolved_canvas(text, font_size, font, &stack, legacy, mode, max_width, rich, inline));
         if !legacy { self.canvas_registry.report(&stack, fonts, &layout.missing); }
@@ -159,14 +157,6 @@ impl TextEngine {
             self.shape_raw_with_styles(text, font_size, font, max_width.unwrap_or_default(), 0.0, mode, rich)
         } else {
             shape_registered(&mut self.canvas_registry, self.editor_font_system.db(), stack, text, font_size, f32::from_bits(line_height_bits), max_width, edit, rich)
-        }
-    }
-
-    pub(super) fn make_layout_cache_room(&mut self, canvas: bool) {
-        let in_domain = |key: &LayoutKey| key.canvas_stack.is_some() == canvas;
-        if self.layout_cache.len() >= MAX_LAYOUT_CACHE_ENTRIES
-            && self.layout_cache.keys().filter(|key| in_domain(key)).take(MAX_LAYOUT_CACHE_ENTRIES).count() == MAX_LAYOUT_CACHE_ENTRIES {
-            self.layout_cache.retain(|key, _| !in_domain(key));
         }
     }
 

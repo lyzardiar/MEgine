@@ -1,5 +1,5 @@
 //! Multi-script CJK/Latin/Emoji text shaping + glyph rasterization via `cosmic-text`,
-//! with layout-run caching so steady-state editor frames do ZERO re-shaping (<0.05ms/frame).
+//! with bounded layout-run caches for editor and Canvas text.
 //!
 //! Font roles (`FontKind`): UI sans (Segoe UI on Windows, CJK via system fallback), semibold
 //! sans for headers, italic sans for secondary labels, monospace for data, and Lucide icons (ISC).
@@ -7,6 +7,7 @@
 mod autosize;
 mod canvas;
 mod inline;
+mod layout_cache;
 mod overflow;
 mod raster;
 mod rich;
@@ -22,7 +23,7 @@ use crate::text_edit::{CharSpan, TextEditLayout, TextEditLine};
 use crate::tree::UiRect;
 use cosmic_text::{Attrs, AttrsList, Buffer, Family, FontSystem, Metrics, Shaping, Style, Weight, Wrap};
 use me_gpu::{GlyphAtlas, GpuDevice, TextQuadInstance};
-use std::collections::HashMap;
+use self::layout_cache::LayoutCache;
 use std::sync::Arc;
 
 const MAX_LAYOUT_CACHE_ENTRIES: usize = 4096;
@@ -141,7 +142,7 @@ pub struct TextEngine {
     editor_raster: RasterCache,
     legacy_canvas_raster: RasterCache,
     canvas_raster: RasterCache,
-    layout_cache: HashMap<LayoutKey, Arc<CachedLayout>>,
+    layout_cache: LayoutCache,
     canvas_cache_hits: u64,
     canvas_shapes: u64,
     auto_size_cache: autosize::SizeCache,
@@ -196,7 +197,7 @@ impl TextEngine {
             editor_raster: RasterCache::new(),
             legacy_canvas_raster: RasterCache::new(),
             canvas_raster: RasterCache::new(),
-            layout_cache: HashMap::new(),
+            layout_cache: LayoutCache::default(),
             canvas_cache_hits: 0,
             canvas_shapes: 0,
             auto_size_cache: Default::default(),
@@ -350,9 +351,8 @@ impl TextEngine {
         };
         if let Some(hit) = self.layout_cache.get(&key) {
             self.canvas_cache_hits += u64::from(canvas);
-            return hit.clone();
+            return hit;
         }
-        self.make_layout_cache_room(canvas);
 
         self.canvas_shapes += u64::from(canvas);
         let mut layout = self.shape_raw(text, font_size, font, max_w, max_h, mode);
