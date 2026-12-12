@@ -103,6 +103,12 @@ pub(crate) struct Renderer {
 }
 
 impl Renderer {
+    #[cfg(test)]
+    pub(crate) fn probe_counters(&self) -> (usize, usize, u64, usize) {
+        let atlas = self.atlas.as_ref().expect("Project atlas must be visible");
+        (atlas.draw_count(), atlas.last_uploads, self.cache.decoded_versions(), self.cache.pixel_bytes())
+    }
+
     pub(crate) fn set_project_root(&mut self, root: &Path) {
         self.cache.set_project_root(root);
     }

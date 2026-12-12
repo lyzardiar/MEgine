@@ -23,6 +23,8 @@ mod frame_debugger_view;
 mod frame_debugger_capture;
 #[cfg(test)]
 mod particles_3d_tests;
+#[cfg(test)]
+mod project_probe;
 use frame_debugger_view::{DebugBlit, DebugBlitters};
 pub(crate) use frame_debugger_view::viewport_overlay;
 

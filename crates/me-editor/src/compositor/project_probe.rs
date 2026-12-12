@@ -1,0 +1,284 @@
+//! End-to-end Project probe, including native asynchronous previews, Scene, Inspector and text.
+//! Run alone with project_full_editor_scroll --ignored --nocapture. This is not presentation FPS.
+use super::{EditorCompositor, thumbnails};
+use crate::{
+    controls::EditorInputController,
+    state::{EditorLayout, EditorState},
+};
+use image::{Rgba, RgbaImage};
+use me_gpu::{GpuDevice, GpuDeviceConfig, OffscreenCaptureTarget, wgpu};
+use me_ui::UiTree;
+use std::{
+    fs,
+    path::Path,
+    time::{Duration, Instant},
+};
+use winit::event::{ElementState, MouseButton, MouseScrollDelta};
+
+const SIZE: [u32; 2] = [1600, 900];
+const COUNT: usize = 1200;
+
+struct Frame {
+    tree: UiTree,
+    visible: usize,
+    ready: usize,
+    uploads: usize,
+    decoded: u64,
+    cached: usize,
+    text_quads: usize,
+    ui: Duration,
+    submit: Duration,
+    complete: Duration,
+}
+
+struct Probe {
+    compositor: EditorCompositor,
+    target: OffscreenCaptureTarget,
+    state: EditorState,
+    app: me_app::App,
+    input: EditorInputController,
+}
+
+impl Probe {
+    fn new(root: &Path) -> Self {
+        let gpu = GpuDevice::new_headless(GpuDeviceConfig {
+            enable_validation: true,
+            ..Default::default()
+        })
+        .unwrap();
+        let mut target = OffscreenCaptureTarget::new(&gpu, SIZE[0], SIZE[1]);
+        // Allow evidence readback after timing. Without TEXTURE_BINDING the thumbnails still
+        // use the native worker queue, as opposed to the synchronous screenshot path.
+        target.texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("Project live UI probe"),
+            size: target.texture.size(),
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: target.format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        target.view = target.texture.create_view(&Default::default());
+        let mut app = crate::build_editor_app(true);
+        let mut state = EditorState::for_project(root.into(), root.join("assets"));
+        state.apply_layout(EditorLayout::Default);
+        state.gpu_label = crate::gpu_label(&gpu);
+        state.apply_camera_to_world(&mut app);
+        state.select_by_name(&mut app, "HeroSphere");
+        state.project_zoom = 64.0;
+        let mut compositor = EditorCompositor::new(gpu, target.format);
+        state.mesh_registry_snapshot = compositor.scene_renderer.all_meshes().to_vec();
+        crate::font_watcher::frame_start(&mut state, &mut app, &mut compositor, Instant::now());
+        Self {
+            compositor,
+            target,
+            state,
+            app,
+            input: EditorInputController::default(),
+        }
+    }
+
+    fn frame(&mut self, wheel: Option<(&UiTree, f32)>) -> Frame {
+        let start = Instant::now();
+        let Self {
+            compositor,
+            target,
+            state,
+            app,
+            input,
+        } = self;
+        if let Some((tree, lines)) = wheel {
+            input.handle_wheel(MouseScrollDelta::LineDelta(0.0, lines), Some(tree), state, app);
+        }
+        app.tick_edit_only();
+        let (mut tree, mut paint) = state.build_live_viewport_tree(app, SIZE, |t| compositor.collect_ui_paint(t));
+        let ui = start.elapsed();
+        let (s0, s1, s2) = compositor.prepare_viewports(app, state, &paint);
+        let ov = crate::overlay_cfg(app, state);
+        let views: Vec<_> = [s0.as_ref(), s1.as_ref(), s2.as_ref()]
+            .into_iter()
+            .enumerate()
+            .filter_map(|(id, slot)| slot.map(|(scene, w, h)| (id as u32, scene, *w, *h)))
+            .collect();
+        let lod = compositor.plan_lod_views(&views, state);
+        if let Some(updated) = compositor.refresh_lod_inspector(state, &lod, |s| {
+            crate::workspace::build_live_editor_ui_tree(app, s, SIZE[0] as f32, SIZE[1] as f32)
+        }) {
+            (tree, paint) = updated;
+        }
+        compositor.prepare_font_specimen(state, &tree);
+        let _ = compositor.render_frame_with_view_plans(&views, ov, state, &paint, &target.view, SIZE, &lod);
+        let submit = start.elapsed();
+        compositor.gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+        let complete = start.elapsed();
+        assert!(views.iter().any(|v| v.0 == 0), "Scene must be rendered");
+        let text_quads = paint.text_quads.len() + paint.overlay_text_quads.len() + paint.popup_text_quads.len();
+        assert!(text_quads > 100);
+        let visible = paint.viewports.iter().filter(|v| thumbnails::slot(v.view_id)).count();
+        let (ready, uploads, decoded, cached) = compositor.project_thumbnails.probe_counters();
+        assert!(visible > 0 && visible < 80 && ready <= visible && uploads <= 16);
+        assert!(cached <= 48 * 1024 * 1024);
+        Frame {
+            tree,
+            visible,
+            ready,
+            uploads,
+            decoded,
+            cached,
+            text_quads,
+            ui,
+            submit,
+            complete,
+        }
+    }
+
+    fn settle(&mut self) -> Frame {
+        let start = Instant::now();
+        loop {
+            let frame = self.frame(None);
+            if frame.ready == frame.visible {
+                return frame;
+            }
+            assert!(
+                start.elapsed() < Duration::from_secs(20),
+                "workers stalled at {}/{}",
+                frame.ready,
+                frame.visible
+            );
+        }
+    }
+
+    fn evidence(&self, name: &str) {
+        if let Some(path) = std::env::var_os("ME_PROJECT_PROBE_DIR") {
+            let path = Path::new(&path);
+            fs::create_dir_all(path).unwrap();
+            let rgba = self.target.readback_rgba8(&self.compositor.gpu).unwrap();
+            RgbaImage::from_raw(SIZE[0], SIZE[1], rgba)
+                .unwrap()
+                .save(path.join(name))
+                .unwrap();
+        }
+    }
+
+    fn drag(&mut self, tree: &UiTree, dx: f32) -> Frame {
+        let rect = crate::workspace::find_rect(tree, crate::project_panel::split::ID).unwrap();
+        let x = rect.x + rect.width * 0.5;
+        let y = rect.y + rect.height * 0.5;
+        self.input.cursor_px = [x, y];
+        self.input.handle_mouse_button(
+            MouseButton::Left,
+            ElementState::Pressed,
+            tree,
+            &mut self.state,
+            &mut self.app,
+            None,
+        );
+        assert!(self.state.project_split.dragging());
+        self.input
+            .handle_cursor_moved(x + dx, y, Some(tree), &mut self.state, &mut self.app);
+        self.input.handle_mouse_button(
+            MouseButton::Left,
+            ElementState::Released,
+            tree,
+            &mut self.state,
+            &mut self.app,
+            None,
+        );
+        assert!(!self.state.project_split.dragging());
+        let new = self.settle();
+        let after = crate::workspace::find_rect(&new.tree, crate::project_panel::split::ID).unwrap();
+        assert!((after.x - rect.x - dx).abs() < 1.);
+        new
+    }
+}
+
+#[test]
+#[ignore = "explicit full editor GPU, text, file and scroll measurement"]
+fn project_full_editor_scroll() {
+    let work = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tmp/docs-artifacts/editor-wave2/full-scroll");
+    fs::create_dir_all(&work).unwrap();
+    let scratch = me_project::StagingDir::new(&work.canonicalize().unwrap()).unwrap();
+    let root = scratch.path().join("assets");
+    fs::create_dir(&root).unwrap();
+    // Distinct, non-uniform inputs make stale or reordered previews visible in the evidence.
+    for i in 0..COUNT as u32 {
+        let pixels = RgbaImage::from_fn(160, 96, |x, y| {
+            let dx = x as i32 - 80;
+            let dy = y as i32 - 48;
+            let inside = if i % 2 == 0 {
+                dx * dx + dy * dy < 44 * 44
+            } else {
+                dx.abs() + dy.abs() < 48
+            };
+            let stripe = if (x + y + i) % 29 < 6 { 55 } else { 0 };
+            Rgba([
+                ((i * 43) % 154 + 46) as u8 + stripe,
+                ((i * 97) % 164 + 68) as u8,
+                ((i * 29 + y) % 156 + 73) as u8,
+                if inside { 255 } else { 0 },
+            ])
+        });
+        pixels.save(root.join(format!("Token_{i:04}.png"))).unwrap();
+    }
+    let mut run = Probe::new(scratch.path());
+    assert_eq!(run.state.disk_entries.len(), COUNT);
+    let cold = Instant::now();
+    assert_eq!(run.frame(None).ready, 0, "unexpected synchronous capture");
+    let first = run.settle();
+    let cold = cold.elapsed();
+    run.evidence("before-drag.png");
+    let wide = run.drag(&first.tree, 140.0);
+    assert!(wide.visible < first.visible);
+    run.evidence("after-drag.png");
+    let mut frame = run.drag(&wide.tree, -140.0);
+    assert_eq!(frame.visible, first.visible);
+    let grid = crate::workspace::find_rect(&frame.tree, &crate::project_panel::project_grid_id(&run.state)).unwrap();
+    run.input.cursor_px = [grid.x + grid.width * 0.5, grid.y + grid.height * 0.5];
+    let mut ui = Vec::new();
+    let mut cpu = Vec::new();
+    let mut complete = Vec::new();
+    let mut peak_uploads = 0;
+    let mut max_cached = 0;
+    let mut full = 0;
+    let mut min_quads = usize::MAX;
+    let max = run.state.scroll_max.get()[2];
+    assert!(max > 5000.0);
+    while run.state.project_scroll < max {
+        let old = run.state.project_scroll;
+        frame = run.frame(Some((&frame.tree, -1.0)));
+        assert!(run.state.project_scroll > old, "wheel was not routed to Project at {old}");
+        ui.push(frame.ui);
+        cpu.push(frame.submit);
+        complete.push(frame.complete);
+        peak_uploads = peak_uploads.max(frame.uploads);
+        max_cached = max_cached.max(frame.cached);
+        min_quads = min_quads.min(frame.text_quads);
+        full += usize::from(frame.ready == frame.visible);
+    }
+    assert!(cpu.len() > 100);
+    let last = run.settle();
+    run.evidence("last-page.png");
+    let moved = run.frame(Some((&last.tree, 6.0)));
+    assert!(run.state.project_scroll < max);
+    run.settle();
+    run.frame(Some((&moved.tree, -6.0)));
+    let back = run.settle();
+    assert_eq!(run.state.project_scroll, max);
+    assert_eq!(back.decoded, last.decoded, "recent page was decoded again");
+    ui.sort_unstable();
+    cpu.sort_unstable();
+    complete.sort_unstable();
+    let n = cpu.len();
+    let p95 = (n * 95).div_ceil(100) - 1;
+    eprintln!(
+        "Full editor scroll gpu={} assets={COUNT} size={SIZE:?} visible={} after_drag={} cold_to_full={cold:?} frames={n} fully_ready_frames={full} min_text_quads={min_quads} ui_p95={:?} cpu_p50={:?} cpu_p95={:?} submit_and_wait_p95={:?} peak_uploads={peak_uploads} peak_cached_pixels={max_cached} return_new_decodes=0",
+        run.state.gpu_label,
+        first.visible,
+        wide.visible,
+        ui[p95],
+        cpu[n / 2],
+        cpu[p95],
+        complete[p95]
+    );
+}
