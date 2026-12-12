@@ -56,10 +56,14 @@ pub(super) fn wt05_sliced(editor: &mut Verification, out: &Path) -> Result {
     open(editor, &scene("WT05_Sliced"))?;
     probe_debug(editor, out, "WT05-sliced-f0", &[("PanelGroup", 5, 9), ("Icon", 1, 1), ("Ribbon", 4, 4)], Some(&[0]))?;
     select(editor, "PanelGroup");
-    let y = center(editor, "CanvasEdit_SortingGroupOrder")[1];
+    // Move the sliced renderer within its group, leaving the group's external key unchanged.
+    let y = center(editor, "CanvasEdit_OrderInLayer")[1];
     let body = find_named_rect(&editor.tree(), "InspectorBody").expect("Inspector body");
     editor.state.insp_scroll = (editor.state.insp_scroll + y - body.y - 40.0).max(0.0);
-    set_order(editor, 5);
+    editor.click("CanvasEdit_OrderInLayer");
+    key(editor, KeyCode::KeyA, ModifiersState::CONTROL);
+    editor.controls.handle_ime_commit("5", &mut editor.state);
+    key(editor, KeyCode::Enter, ModifiersState::empty());
     probe_debug(editor, out, "WT05-sliced-order5", &[("Icon", 1, 1), ("Ribbon", 4, 4), ("PanelGroup", 5, 9)], Some(&[0]))
 }
 

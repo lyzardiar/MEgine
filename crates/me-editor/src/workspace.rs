@@ -564,6 +564,10 @@ fn build_status_bar(tree: &mut UiTree, app: &App, state: &EditorState, w: f32) -
         }
     }
 
+    if state.is_playing && w >= 900.0 && let Some(queue) = app.world.get_resource::<me_script::SceneSwitchQueue>() && !queue.current.name.is_empty() {
+        let scene = kit::text(tree, "PlayRuntimeSceneBar", &queue.current.name, 11.0, pk::HI, FontKind::Sans, Some(128.0));
+        tree.add_child(bar, scene);
+    }
     let debug = crate::script_debug_ui::build_status_pill(tree, state, w);
     tree.add_child(bar, debug);
     if let Some(badge) = crate::script_debug_ui::play_badge(tree, state, w) { tree.add_child(bar, badge); }

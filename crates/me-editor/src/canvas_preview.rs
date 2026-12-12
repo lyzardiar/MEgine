@@ -319,15 +319,17 @@ impl CanvasPreview {
             state.tile_brush.tile().and_then(|tile| BrushAnimation::for_tile(state, tile))
         } else { None };
         if let Some(animation) = &brush_animation { references.extend(animation.frames.iter().cloned()); }
-        references.retain(|reference| !reference.is_empty());
-        references.sort_unstable();
-        references.dedup();
-        for reference in references { self.sync_sprite(state, resources.renderer, reference, true); }
+        // Match Player texture residency order across world and Canvas references.
+        let mut authored = std::collections::BTreeMap::new();
+        for reference in references {
+            if !reference.is_empty() { authored.insert(reference, true); }
+        }
         for (image, mask) in app.world.query::<(&UiImage, Option<&me_scene::UiMask>)>().iter(&app.world) {
             if mask.is_some_and(|mask| mask.enabled) { continue; }
             let reference = SpriteReference { guid: image.sprite_guid, path: image.sprite_path.clone(), slice_id: image.sprite_slice_id };
-            if !reference.is_empty() { self.sync_sprite(state, resources.renderer, reference, false); }
+            if !reference.is_empty() { authored.entry(reference).or_insert(false); }
         }
+        for (reference, world) in authored { self.sync_sprite(state, resources.renderer, reference, world); }
         let playing_particles = if state.is_playing {
             ParticleDrawFrame2D::prepare(app.world.resource::<ExtractedParticles2D>(), resources.renderer, &mut self.assets,
                 &state.project_root, ParticleSpritePolicy::Editor, |_| true).expect("Editor particle assets use the missing Sprite fallback")
