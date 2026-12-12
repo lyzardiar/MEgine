@@ -630,3 +630,35 @@ fn game_canvas_ime_area_applies_black_bars_slot_offset_and_window_dpi() {
         assert!((size[1] - (f64::from(height) / dpi).max(16.0)).abs() < 0.001);
     }
 }
+
+#[test]
+fn stop_delivers_open_dropdown_close_once_without_value_change() {
+    let mut editor = Editor::new();
+    let canvas = editor.app.world.get::<ParentEntity>(editor.field).unwrap().0;
+    let dropdown = editor.app.world.spawn((
+        ParentEntity(canvas),
+        me_scene::SceneName("StopDropdown".into()),
+        RectTransform { anchored_position: [0.0, 12.0], size_delta: [100.0, 24.0], ..Default::default() },
+        UiImage::default(),
+        me_scene::UiDropdown {
+            options: vec![me_scene::DropdownOption { text: "Choice".into(), ..Default::default() }],
+            ..Default::default()
+        },
+    )).id();
+    let slot = find_named_rect(&editor.tree, "game_view").unwrap();
+    editor.state.sync_game_slot(&mut editor.app, slot);
+    editor.click(editor.point(dropdown));
+    assert_eq!(editor.runtime().open_dropdown().unwrap().host.entity, dropdown);
+
+    let start = editor.state.console_logs.len();
+    editor.state.exit_play_mode(&mut editor.app);
+    let receipts = |editor: &Editor| editor.state.console_logs.iter().skip(start)
+        .filter(|log| log.message.starts_with("Canvas popup:") || log.message.starts_with("Canvas dropdown:"))
+        .map(|log| log.message.clone()).collect::<Vec<_>>();
+    let expected = [r#"Canvas popup: entity="StopDropdown" state=Closed visible_items=0 scroll=0.0"#];
+    assert_eq!(receipts(&editor), expected);
+    assert!(editor.runtime().open_dropdown().is_none());
+    editor.state.log_canvas_diagnostics(&mut editor.app);
+    editor.state.exit_play_mode(&mut editor.app);
+    assert_eq!(receipts(&editor), expected);
+}
