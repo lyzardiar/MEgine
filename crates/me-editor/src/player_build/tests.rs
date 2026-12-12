@@ -161,7 +161,7 @@ fn active_job_survives_dismissal_and_blocks_duplicate_launch_or_exit_until_polle
     assert!(blocked(&state).unwrap().contains("Save the active scene"));
     let (release, wait) = mpsc::channel();
     let (_notify, started) = mpsc::channel();
-    state.player_build.job = Some(Job { started, worker: thread::spawn(move || {
+    state.player_build.job = Some(Job { started, clear_before: None, worker: thread::spawn(move || {
         wait.recv().unwrap();
         Err("fixture failure".into())
     }) });
