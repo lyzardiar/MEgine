@@ -6,7 +6,7 @@ use crate::workspace::{build_editor_ui_tree, find_rect};
 use me_ecs::ParentEntity;
 use me_physics::RigidBody2D;
 use me_scene::{SceneActive, SceneName, TransactionLog};
-use me_ui::UiRect;
+use me_ui::{UiRect, WidgetKind};
 use winit::event::{ElementState, MouseButton};
 use winit::keyboard::{KeyCode, ModifiersState};
 
@@ -33,7 +33,11 @@ impl Editor {
     }
 
     fn tree(&mut self) -> UiTree {
-        build_editor_ui_tree(&crate::theme_ext::build_ide_theme(), &mut self.app, &self.state, 1600.0, 570.0)
+        self.tree_at_height(570.0)
+    }
+
+    fn tree_at_height(&mut self, height: f32) -> UiTree {
+        build_editor_ui_tree(&crate::theme_ext::build_ide_theme(), &mut self.app, &self.state, 1600.0, height)
     }
 
     fn width(&mut self, width: f32) {
@@ -103,19 +107,24 @@ fn af04_layout_keyboard_and_mask() {
     editor.seed(AreaDirectionalForce2D { affected_layers: 1 << 31, ..Default::default() });
     for width in [300.0, 280.0, 200.0] {
         editor.width(width);
-        let tree = editor.tree();
+        let tree = editor.tree_at_height(700.0);
         let bounds = rect(&tree, "InspectorBody");
         let header = rect(&tree, FOLD);
         contained(bounds, header);
-        let header_parts = ["P2FoldAreaForce::chev", ENABLE, "P2FoldAreaForce::lbl", MENU].map(|id| rect(&tree, id));
+        let title = find_rect(&tree, "P2FoldAreaForce::title").unwrap_or_else(|| rect(&tree, "P2FoldAreaForce::lbl"));
+        let header_parts = [rect(&tree, "P2FoldAreaForce::chev"), rect(&tree, ENABLE), title, rect(&tree, MENU)];
         for part in header_parts { contained(header, part); }
         for pair in header_parts.windows(2) { assert!(pair[0].x + pair[0].width <= pair[1].x); }
         for (index, expected) in [FOLD, ENABLE, FOLD, MENU].into_iter().enumerate() {
             let part = header_parts[index];
             assert_eq!(hover_name(&tree, part.x + part.width / 2.0, part.y + part.height / 2.0), expected);
         }
+        assert_eq!(text(&tree, "P2FoldAreaForce::lbl"), TITLE);
         if width == 200.0 {
-            for id in ["P2FoldAreaForce::line1", "P2FoldAreaForce::line2"] { contained(header_parts[2], rect(&tree, id)); }
+            let first = rect(&tree, "P2FoldAreaForce::lbl");
+            let second = rect(&tree, "P2FoldAreaForce::lbl::line_1");
+            for line in [first, second] { contained(title, line); }
+            assert!(first.y + first.height <= second.y);
         }
         assert!(text(&tree, MASK).contains("Layer 31"));
         for (row, field, title, stacked) in [("P2AreaDirectionRow", DIRECTION, "Direction (°)", width == 200.0), ("P2AreaForceRow", FORCE, "Force (N)", width == 200.0), ("P2AreaForceMaskRow", MASK, "Affected Layers", width < 300.0)] {

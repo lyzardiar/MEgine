@@ -69,25 +69,28 @@ pub fn build_animator_body(tree: &mut UiTree, app: &App, state: &EditorState, w:
     let is_2d = !skin3d && state.animator2d.active.is_some();
     let skin_compact = skin3d && w < 520.0;
     let layers_compact = is_2d && w < 381.0;
+    let split_toolbar = is_2d && w < 520.0;
     let graph = doc::graph(state, app).expect("selected Controller");
     let live = if state.is_playing && is_2d { doc::live_controller(state, app, &graph) } else { None };
     let ctrl = live.as_ref().unwrap_or(&graph);
 
     // 1. Top Toolbar
     let compact = w < 680.0;
-    let bar = kit::row(tree, "AnimatorBar", BAR_H, 5.0, [8.0, 8.0]);
+    let bar = kit::row(tree, "AnimatorBar", BAR_H, if layers_compact { 3.0 } else { 5.0 }, if layers_compact { [4.0, 4.0] } else { [8.0, 8.0] });
     crate::animator_skin3d_ext::sidebar_tabs(tree, state, bar, skin_compact);
-    let secondary = if layers_compact { kit::row(tree, "AnimatorCompactBar", BAR_H, 4.0, [8.0, 8.0]) } else { bar };
-    let v1 = kit::vsep(tree, "AnimatorBar::v1", 16.0);
-    if !layers_compact { tree.add_child(bar, v1); }
+    let secondary = if split_toolbar { kit::row(tree, if layers_compact { "AnimatorCompactBar" } else { "AnimatorGraphBar" }, BAR_H, 4.0, [8.0, 8.0]) } else { bar };
+    if !split_toolbar {
+        let v1 = kit::vsep(tree, "AnimatorBar::v1", 16.0);
+        tree.add_child(bar, v1);
+    }
     let title = if compact { ctrl.controller_name.clone() } else { format!("{ent_name} · {}.controller", ctrl.controller_name) };
     let group = ctrl.sub_state_machine_2d.as_ref().and_then(|graph| graph.groups.iter().find(|group| Some(group.id) == state.animator2d.graph.group));
     let title = group.map_or(title.clone(), |group| format!("{} › {}", ctrl.controller_name, group.name));
     let layer_name = if state.animator2d.layer.override_selected { "Override Layer" } else { "Base Layer" };
     let title = if is_2d { format!("{layer_name} · {title}") } else { title };
-    if group.is_some() { doc::button(tree, state, secondary, "AnimSSMRoot", if layers_compact { "Root" } else { &ctrl.controller_name }, pk::INFO); }
+    if group.is_some() { doc::button(tree, state, secondary, "AnimSSMRoot", if split_toolbar { "Root" } else { &ctrl.controller_name }, pk::INFO); }
     if ctrl.sub_state_machine_2d.is_some() && state.is_playing {
-        crate::inspector_anim2d::button(tree, state, bar, "AnimSSMLocate", "定位当前状态", pk::INFO);
+        doc::button(tree, state, secondary, "AnimSSMLocate", if layers_compact { "定位" } else { "定位当前状态" }, pk::INFO);
     }
     let (name, title, color) = state.tools.anim_pending_src.as_ref().map_or(("AnimatorGraphTitle", title, pk::HI),
         |src| ("AnimatorGraphTitle", format!("Click target state for '{src} → ...'"), pk::WARN));
@@ -116,16 +119,19 @@ pub fn build_animator_body(tree: &mut UiTree, app: &App, state: &EditorState, w:
     let save_b = kit::text_btn(tree, state, "AnimSaveAssetBtn", (!layers_compact).then_some(ic::SAVE), "Save", false, 21.0, true, false, pk::TEXT);
     for b in [live_b, add_s, rst_v, save_b] {
         if state.is_playing && state.animator2d.active.is_some() && (b == add_s || b == save_b) { continue; }
-        if !layers_compact || b == save_b { tree.add_child(bar, b); }
-        else if b == add_s || b == live_b && state.is_playing { tree.add_child(secondary, b); }
+        if split_toolbar && b == save_b {
+            let spacer = kit::spacer(tree, "AnimatorBar::space");
+            tree.add_child(bar, spacer);
+            tree.add_child(bar, b);
+        } else if !layers_compact || b == add_s || b == live_b && state.is_playing { tree.add_child(secondary, b); }
     }
     tree.add_child(root, bar);
-    if layers_compact { tree.add_child(root, secondary); }
+    if split_toolbar { tree.add_child(root, secondary); }
     let bl = kit::hline(tree, "AnimatorBar::line");
     tree.add_child(root, bl);
 
     // 2. Main Split: Left Parameters/Layers + Mini-Inspector | Right Blueprint Canvas
-    let content_h = (h - if layers_compact { 2.0 * BAR_H + 1.0 } else { BAR_H + 1.0 }).max(24.0);
+    let content_h = (h - if split_toolbar { 2.0 * BAR_H + 1.0 } else { BAR_H + 1.0 }).max(24.0);
     let side_only = layers_compact && state.animator2d.layer.compact_sidebar;
     let show_side = side_only || !layers_compact && !skin_compact && (w >= 520.0 || is_2d);
     let side_w = if side_only { w } else if show_side { SIDE_W.min((w - 181.0).max(200.0)) } else { 0.0 };
