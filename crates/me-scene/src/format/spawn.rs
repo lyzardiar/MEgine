@@ -168,6 +168,10 @@ pub(crate) fn spawn_record(world: &mut World, rec: &EntityRecord, sibling_index:
     ));
     if let Some(mesh) = &rec.mesh {
         let mut mesh = materialize_mesh(mesh);
+        if let Some(refs) = rec.mesh_textures.as_ref().filter(|refs| !refs.is_empty()) {
+            refs.clear_resident_layers(&mut mesh.albedo_tex, &mut mesh.normal_tex);
+            cmd.insert(refs.clone());
+        }
         if rec.skinned_mesh_3d.is_none() && let Some(binding) = &rec.static_mesh_3d {
             cmd.insert(binding.clone());
         }

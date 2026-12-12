@@ -36,6 +36,8 @@ mod control_bindings;
 #[cfg(test)]
 mod scrollbar_tests;
 pub mod format;
+pub mod mesh_textures;
+pub use mesh_textures::{MeshTextureRef, MeshTextureRefs};
 #[cfg(not(target_arch = "wasm32"))]
 pub mod scene_switch;
 pub mod vfs_io;

@@ -128,7 +128,8 @@ impl BinaryPreviewNode {
             || entity.content_size_fitter.is_some()
             || entity.aspect_ratio_fitter.is_some()
             || entity.ui_canvas_group.is_some();
-        let unsupported_mesh_components = entity.ui_button.is_some()
+        let textured_mesh = visible_mesh && entity.mesh_textures.as_ref().is_some_and(|refs| refs.base.is_some() || refs.normal.is_some());
+        let unsupported_mesh_components = textured_mesh || entity.ui_button.is_some()
             || ((entity.static_mesh_3d.is_some() || entity.skinned_mesh_3d.is_some())
                 && (mesh.is_none() || visible_mesh))
             || entity.lod_group.is_some()

@@ -12,6 +12,8 @@ mod nav_link;
 pub(crate) use nav_link::bits as nav_link_bits;
 mod image_alpha;
 pub(crate) mod merge;
+mod mesh_textures;
+pub(crate) use mesh_textures::identity as mesh_texture_identity;
 mod placement;
 mod reconcile;
 pub use reconcile::{PrefabReconcileReport, reconcile_scene_prefabs};
@@ -242,6 +244,7 @@ pub(crate) fn write_raw(record: &mut EntityRecord, key: &str, value: Option<&Pre
 
 fn normalize_component(record: &mut EntityRecord, component: Option<&str>) {
     match component {
+        Some("mesh") => mesh_textures::normalize(record),
         Some("rect_transform") => record.rect_transform = record.rect_transform.map(crate::RectTransform::normalized),
         Some("ui_image") => record.ui_image = record.ui_image.take().map(crate::UiImage::normalized),
         Some("ui_shadow") => record.ui_shadow = record.ui_shadow.map(crate::UiShadow::normalized),
@@ -264,7 +267,7 @@ fn normalize_component(record: &mut EntityRecord, component: Option<&str>) {
 }
 
 pub(crate) fn normalize(record: &mut EntityRecord) {
-    for component in ["rect_transform", "ui_image", "ui_shadow", "ui_outline", "ui_virtual_list", "ui_scrollbar", "ui_slider", "ui_dropdown", "ui_drag_source", "ui_drop_zone", "light_2d", "shadow_caster_2d", "animation_player_2d", "area_directional_force_2d", "constant_force_2d", "relative_joint_2d", "buoyancy_effector_2d"] {
+    for component in ["mesh", "rect_transform", "ui_image", "ui_shadow", "ui_outline", "ui_virtual_list", "ui_scrollbar", "ui_slider", "ui_dropdown", "ui_drag_source", "ui_drop_zone", "light_2d", "shadow_caster_2d", "animation_player_2d", "area_directional_force_2d", "constant_force_2d", "relative_joint_2d", "buoyancy_effector_2d"] {
         normalize_component(record, Some(component));
     }
 }

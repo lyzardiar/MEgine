@@ -1,4 +1,4 @@
-use super::{PrefabDiffError as Error, PrefabFieldValue as Value};
+use super::{PrefabDiffError as Error, PrefabFieldValue as Value, mesh_textures};
 use crate::{AnimationDriver2D, EntityRecord, UiTextOverflow, prefab_image_fill::PrefabImageFillField, prefab_particle_fields::PrefabParticleField};
 use me_base::AssetGuid;
 
@@ -112,28 +112,12 @@ const CORE: &[Component] = &[
     Component {
         whole: Field {
             key: "mesh",
-            read: |record| record.mesh.as_ref().map(|mesh| match &record.static_mesh_3d {
-                Some(binding) => Value::new(&(mesh, binding)),
-                None => Value::new(mesh),
-            }).transpose(),
-            write: |record, value| {
-                let (mesh, binding) = match value {
-                    Some(value) => match value.decode::<(crate::format::SerializedMeshRenderer, crate::skinning_3d::StaticMesh3D)>() {
-                        Ok((mut mesh, binding)) => { mesh.mesh_id = crate::skinning_3d::UNRESOLVED_MESH; (Some(mesh), Some(binding)) }
-                        Err(_) => (Some(value.decode()?), None),
-                    },
-                    None => (None, None),
-                };
-                if record.skinned_mesh_3d.is_some() && (binding.is_some() || mesh.as_ref().is_none_or(|m| m.mesh_id != crate::skinning_3d::UNRESOLVED_MESH)) {
-                    return Err(Error::InvalidValue("Skinned Mesh requires its own source".into()));
-                }
-                record.mesh = mesh;
-                record.static_mesh_3d = binding;
-                Ok(())
-            },
+            read: mesh_textures::read_mesh,
+            write: mesh_textures::write_mesh,
         },
-        ..component!(mesh: enabled, base_color, metallic, roughness, emissive, shading_model, albedo_tex, normal_tex, orm_tex,
+        ..component!(mesh: enabled, base_color, metallic, roughness, emissive, shading_model, orm_tex,
             emissive_tex, alpha_cutoff, double_sided, transparent, cast_shadows, receive_shadows, dynamic_occlusion, normal_scale, uv_tiling, uv_offset;
+            mesh_textures::ALBEDO, mesh_textures::NORMAL,
             Field {
                 key: "mesh.mesh_id",
                 read: |record| record.mesh.as_ref().map(|mesh| match &record.static_mesh_3d {

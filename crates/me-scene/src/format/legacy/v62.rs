@@ -27,7 +27,7 @@ macro_rules! decode_scene_layout {
                     schema_version: row.schema_version, name: row.name, physics_2d: row.physics_2d, physics_3d: row.physics_3d,
                     audio_startup_snapshot: row.audio_startup_snapshot,
                     entities: row.entities.into_iter().map(|mut entity| {
-                        $(let $field = entity.$field.take();)+
+                        $(let $field = std::mem::take(&mut entity.$field);)+
                         EntityRecord { $($field,)+ ..entity.into() }
                     }).collect(),
                 });

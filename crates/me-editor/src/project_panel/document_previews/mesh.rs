@@ -41,7 +41,8 @@ pub(super) fn render(document: &Document, placed: &[Placement], order: &[usize],
         let node = &document.entities[index];
         if unsupported(node) { return None; }
         let Some(mesh) = node.visible_mesh() else { continue };
-        if mesh.mesh_id >= 6 || instances.len() == MAX_MESHES || mesh.transparent
+        if node.mesh_textures.as_ref().is_some_and(|refs| !refs.is_empty())
+            || mesh.mesh_id >= 6 || instances.len() == MAX_MESHES || mesh.transparent
             || mesh.shading_model != 0 || mesh.emissive != [0.0; 3]
             || !mesh.base_color.into_iter().all(|channel| (0.0..=1.0).contains(&channel))
             || [mesh.albedo_tex, mesh.normal_tex, mesh.orm_tex, mesh.emissive_tex].into_iter().any(|slot| slot != 0)

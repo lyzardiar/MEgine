@@ -102,6 +102,8 @@ struct Node {
     #[serde(default)]
     mesh: Option<me_scene::format::SerializedMeshRenderer>,
     #[serde(default)]
+    mesh_textures: Option<me_scene::MeshTextureRefs>,
+    #[serde(default)]
     ui_raw_image: Option<IgnoredAny>,
     #[serde(default)]
     ui_text: Option<IgnoredAny>,

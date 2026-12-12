@@ -194,7 +194,7 @@ pub type SerializedUiButton = UiButton;
 pub type SerializedRectMask2D = RectMask2D;
 pub type SerializedUiMask = UiMask;
 
-pub const SCENE_SCHEMA_VERSION: u32 = 88;
+pub const SCENE_SCHEMA_VERSION: u32 = 89;
 
 #[derive(Component, Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct SceneName(pub String);
@@ -514,6 +514,8 @@ pub struct EntityRecord {
     /// Pre-88 instances could have local audio edits without override keys.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub prefab_audio_tracked: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mesh_textures: Option<crate::MeshTextureRefs>,
 }
 
 #[derive(
@@ -687,6 +689,7 @@ fn snapshot_record(world: &World, row: <SceneRecordData as QueryData>::Item<'_, 
     let joints = JointComponents::capture(world, e);
     let joints_3d = JointComponents3D::capture(world, e);
     let skinned_mesh_3d = world.get::<me_render::SkinnedMesh3D>(e).map(Into::into);
+    let mesh_textures = mesh.and_then(|_| world.get::<crate::MeshTextureRefs>(e)).filter(|refs| !refs.is_empty());
     let static_mesh_3d = mesh.filter(|_| skinned_mesh_3d.is_none()).and_then(|_| world.get::<crate::skinning_3d::StaticMesh3D>(e)).cloned();
     let mut record = EntityRecord {
         trail_renderer_2d: world.get::<me_render::TrailRenderer2D>(e).cloned(),
@@ -706,6 +709,9 @@ fn snapshot_record(world: &World, row: <SceneRecordData as QueryData>::Item<'_, 
         scale: local.scale,
         mesh: mesh.map(|mesh| {
             let mut record = SerializedMeshRenderer::from(mesh);
+            if let Some(refs) = mesh_textures {
+                refs.clear_resident_layers(&mut record.albedo_tex, &mut record.normal_tex);
+            }
             if skinned_mesh_3d.is_some() || static_mesh_3d.is_some()
                 || (record.mesh_id >= 6 && stag.is_some_and(|tag| tag.0 == "ImportedGLB")) {
                 record.mesh_id = crate::skinning_3d::UNRESOLVED_MESH;
@@ -796,6 +802,7 @@ fn snapshot_record(world: &World, row: <SceneRecordData as QueryData>::Item<'_, 
         sprite_shape_2d: world.get::<SerializedSpriteShape2D>(e).cloned(),
         snapshot_record_id: None,
         prefab_link: world.get::<crate::PrefabInstanceNode>(e).map(crate::PrefabInstanceNode::serialized_link),
+        mesh_textures: mesh_textures.cloned(),
         prefab_audio_tracked: world.get::<crate::PrefabInstanceNode>(e).is_some_and(|node| node.audio_tracked),
         ui_mask: world.get::<UiMask>(e).copied(),
         sprite_mask_2d: world.get::<SerializedSpriteMask2D>(e).cloned(),

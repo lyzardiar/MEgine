@@ -1,7 +1,7 @@
 //! Apply authored record changes to live entities while retaining their handles.
 
 use super::{EntityRecord, SceneActive, SceneLayer, SceneName, SceneStatic, SceneTag, SceneFormatError, SceneRecordData, camera_follow, camera_stack, canvas_bindings, composite_2d, lod_group, snapshot_record, spawn::materialize_mesh};
-use crate::{CanvasScaler, PrefabInstanceNode, PrefabSourceRegistry, PrefabSourceState, RuntimeAnimationTarget2D, UiCanvas};
+use crate::{CanvasScaler, MeshTextureRefs, PrefabInstanceNode, PrefabSourceRegistry, PrefabSourceState, RuntimeAnimationTarget2D, UiCanvas, prefab_diff::mesh_texture_identity};
 use crate::record_keys::record_id;
 use bevy_ecs::prelude::*;
 use me_ecs::{LocalTransform, ParentEntity, SiblingIndex, tilemap::{CellCoord, Grid2D, TileCellEdit, Tilemap}};
@@ -89,17 +89,32 @@ pub(crate) fn apply_record_patch(
         let mut local = owner.get_mut::<LocalTransform>().expect("record has a transform");
         (local.translation, local.rotation, local.scale) = (after.translation, after.rotation, after.scale);
     }
-    if before.mesh != after.mesh || before.static_mesh_3d != after.static_mesh_3d {
+    if before.mesh != after.mesh || before.static_mesh_3d != after.static_mesh_3d
+        || before.mesh_textures != after.mesh_textures
+    {
         let mut mesh = after.mesh.as_ref().map(materialize_mesh);
-        if after.skinned_mesh_3d.is_some() || after.static_mesh_3d.is_some() {
-            if let Some(mesh) = &mut mesh {
-                mesh.mesh_id = owner.get::<MeshRenderer>().filter(|_| before.static_mesh_3d == after.static_mesh_3d)
+        let textures = after.mesh_textures.as_ref().filter(|textures| mesh.is_some() && !textures.is_empty());
+        if let Some(mesh) = &mut mesh {
+            let live = owner.get::<MeshRenderer>();
+            if after.skinned_mesh_3d.is_some() || after.static_mesh_3d.is_some() {
+                mesh.mesh_id = live.filter(|_| before.static_mesh_3d == after.static_mesh_3d)
                     .map_or(crate::skinning_3d::UNRESOLVED_MESH, |live| live.mesh_id);
             }
+            let layer = |normal| {
+                let reference = textures?.get(normal)?;
+                let matches = |refs: Option<&MeshTextureRefs>| refs.and_then(|refs| refs.get(normal))
+                    .is_some_and(|current| mesh_texture_identity(current) == mesh_texture_identity(reference));
+                // Runtime texture slots are meaningful only for the same authored source.
+                let retained = live.filter(|_| matches(before.mesh_textures.as_ref()) && matches(owner.get::<MeshTextureRefs>()));
+                Some(retained.map_or(0, |live| if normal { live.normal_tex } else { live.albedo_tex }))
+            };
+            if let Some(value) = layer(false) { mesh.albedo_tex = value; }
+            if let Some(value) = layer(true) { mesh.normal_tex = value; }
         }
         put(&mut owner, mesh);
         if before.static_mesh_3d != after.static_mesh_3d { crate::skinning_3d::invalidate_static_mesh(&mut owner); }
         component!(static_mesh_3d);
+        if owner.get::<MeshTextureRefs>() != textures { put(&mut owner, textures.cloned()); }
     }
     component!(camera);
     if before.audio_source != after.audio_source {

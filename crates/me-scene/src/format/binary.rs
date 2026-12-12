@@ -4,9 +4,12 @@ use super::{ArchivedSceneAsset, SCENE_SCHEMA_VERSION, SceneAsset, SceneFormatErr
 use std::path::Path;
 
 mod preview;
+#[cfg(test)]
+mod mesh_textures_tests;
 pub use preview::{BinaryPreviewNode, read_binary_scene_preview};
 
-pub(crate) const SCENE_BIN_MAGIC: &[u8; 8] = b"MSCENE88";
+pub(crate) const SCENE_BIN_MAGIC: &[u8; 8] = b"MSCENE89";
+const SCENE_BIN_MAGIC_V88: &[u8; 8] = b"MSCENE88";
 const SCENE_BIN_MAGIC_V87: &[u8; 8] = b"MSCENE87";
 const SCENE_BIN_MAGIC_V86: &[u8; 8] = b"MSCENE86";
 const SCENE_BIN_MAGIC_V85: &[u8; 8] = b"MSCENE85";
@@ -136,6 +139,7 @@ fn decode_scene_bin_with_diagnostics(bytes: &[u8], diagnostics: &mut SceneLoadDi
         aligned.as_slice()
     };
 
+    if let Some(payload) = bytes.strip_prefix(SCENE_BIN_MAGIC_V88) { return upgrade_scene(legacy::decode_bin_v88(payload)?); }
     if let Some(payload) = bytes.strip_prefix(SCENE_BIN_MAGIC_V87) { return upgrade_scene(legacy::decode_bin_v87(payload)?); }
     if let Some(payload) = bytes.strip_prefix(SCENE_BIN_MAGIC_V86) { return upgrade_scene(legacy::decode_bin_v86(payload)?); }
     if let Some(payload) = bytes.strip_prefix(SCENE_BIN_MAGIC_V85) { return upgrade_scene(legacy::decode_bin_v85(payload)?); }
