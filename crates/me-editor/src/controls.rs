@@ -27,7 +27,7 @@ use crate::controls_ctx::{
     compute_dock_drop, dispatch_right_click, find_named_rect,
     sync_focus_panel_from_tab, update_menu_hover,
 };
-use crate::gizmo_drag::{apply_gizmo_drag, scene_ray, update_gizmo_hover};
+use crate::gizmo_drag::{scene_ray, update_gizmo_hover};
 use crate::insp_widgets::fmt_num;
 use crate::state::{
     DockDragPreview, EditorState, FocusPanel, FocusedInput, OpenMenu,
@@ -91,15 +91,7 @@ impl EditorInputController {
             self.move_rect_drag(drag.clone(), [x, y], tree, state, app);
             return;
         }
-        if let Some(ActiveDrag::Gizmo(g)) = self.active_drag.as_mut() {
-            if state.is_playing != g.started_in_play || !state.scene_pickable(g.owner) || state.selected != Some(g.owner) || app.world.get::<LocalTransform>(g.owner) != Some(&g.preview) {
-                self.finish_gizmo_drag(state, app, false);
-            } else if state.script_debug.paused.is_none() {
-                apply_gizmo_drag(g, self.cursor_px, self.modifiers.control_key(), state, app);
-                if let Some(live) = app.world.get::<LocalTransform>(g.owner) { g.preview = *live; }
-            }
-            return;
-        }
+        if self.move_gizmo_to_cursor(state, app) { return; }
         if let Some(ActiveDrag::ScrubTransform(drag)) = self.active_drag.as_mut() {
             if state.script_debug.paused.is_some() || !drag.motion(x, state, app) {
                 self.finish_transform_scrub(state, app, false);
@@ -356,6 +348,7 @@ impl EditorInputController {
         }
         if matches!(self.active_drag, Some(ActiveDrag::Gizmo(_))) {
             if button == MouseButton::Left && btn_state == ElementState::Released {
+                if self.center_handle_dragging() { self.move_gizmo_to_cursor(state, app); }
                 self.finish_gizmo_drag(state, app, true);
             } else if button == MouseButton::Right && btn_state.is_pressed() {
                 self.finish_gizmo_drag(state, app, false);

@@ -119,6 +119,14 @@ pub fn ray_plane_intersect(ray: Ray3, plane_origin: Vec3, plane_normal: Vec3) ->
     Some(ray.origin + ray.direction * t)
 }
 
+/// Hit the 3D Move gizmo's center sphere, with a small tolerance around its visible radius.
+pub fn pick_move_center(ray: Ray3, origin: Vec3, scale: f32) -> bool {
+    let Some(direction) = ray.direction.try_normalize() else { return false; };
+    let delta = origin - ray.origin;
+    let depth = delta.dot(direction);
+    depth >= 0.0 && (delta - direction * depth).length_squared() <= (scale.max(0.15) * 0.075).powi(2)
+}
+
 /// Hit-test `ray` against the 3D Transform Gizmo handles for `mode` at `(origin, basis_rot, scale)`.
 pub fn pick_gizmo_axis(
     ray: Ray3,

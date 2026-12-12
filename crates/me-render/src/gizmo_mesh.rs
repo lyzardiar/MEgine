@@ -87,7 +87,7 @@ pub(crate) fn emit_unity_gizmo(
                 push_line(lines, p01, p00, edge);
             }
             // Center pivot sphere
-            emit_sphere(tris, origin, s * 0.055, 10, 6, COL_WHITE);
+            emit_sphere(tris, origin, s * 0.055, 10, 6, axis_color(GizmoAxis::All, active));
             // 3 cylindrical shafts + 3 solid 16-segment arrow cones
             for (ax, dir, u, v) in [
                 (GizmoAxis::X, ax_x, ax_y, ax_z),

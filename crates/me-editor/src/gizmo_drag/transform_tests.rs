@@ -145,3 +145,129 @@ fn reflected_and_nonuniform_parents_accept_only_representable_world_operations()
     assert_eq!(app.world.get::<LocalTransform>(entity), Some(&initial));
     assert_eq!(state.hovered_gizmo_axis, None);
 }
+
+fn viewport_tree() -> (UiTree, UiRect) {
+    let mut tree = UiTree::new();
+    let scene = tree.spawn("scene_view", me_ui::WidgetKind::ViewportSlot { view_id: 0, title: "Scene".into() },
+        me_ui::UiStyle { width: Some(1280.0), height: Some(720.0), ..Default::default() });
+    tree.set_root(scene);
+    tree.compute_layout(1280.0, 720.0);
+    let rect = tree.get(scene).unwrap().computed_rect;
+    (tree, rect)
+}
+
+fn viewport_cursor(state: &EditorState, view: UiRect, point: Vec3) -> [f32; 2] {
+    let cursor = cursor_for(state, point);
+    [cursor[0] - VIEWPORT.x + view.x, cursor[1] - VIEWPORT.y + view.y]
+}
+
+fn left(input: &mut EditorInputController, state: &mut EditorState, app: &mut App, tree: &UiTree, pressed: bool) {
+    use winit::event::{ElementState, MouseButton};
+    input.handle_mouse_button(MouseButton::Left, if pressed { ElementState::Pressed } else { ElementState::Released }, tree, state, app, None);
+}
+
+#[test]
+fn center_handle_move_uses_the_pressed_camera_plane_and_one_reversible_transaction() {
+    use winit::keyboard::{KeyCode, ModifiersState};
+    for iso in [false, true] {
+        let (mut app, mut state, entity) = fixture(GizmoMode::Translate, HandleSpace::Local);
+        state.set_rect_tool(false);
+        state.scene_is_iso = iso;
+        let parent = app.world.get::<ParentEntity>(entity).unwrap().0;
+        app.world.get_mut::<LocalTransform>(parent).unwrap().scale = [2.0, 0.7, 3.0];
+        app.world.get_mut::<LocalTransform>(entity).unwrap().rotation = Quat::from_rotation_y(0.4).to_array();
+        app.tick_edit_only();
+        let initial = *app.world.get::<LocalTransform>(entity).unwrap();
+        let origin = gizmo_origin_for(&state, &app, entity).unwrap();
+        state.cam_target = origin;
+        let (_, camera) = state.scene_camera_pose();
+        let (tree, view) = viewport_tree();
+        let start = viewport_cursor(&state, view, origin);
+        let end = viewport_cursor(&state, view, origin + camera * Vec3::new(0.71, -0.34, 0.0));
+        let mut input = EditorInputController::default();
+        for commit in [false, true] {
+            input.handle_cursor_moved(start[0], start[1], Some(&tree), &mut state, &mut app);
+            assert_eq!(state.hovered_gizmo_axis, Some(GizmoAxis::All));
+            left(&mut input, &mut state, &mut app, &tree, true);
+            assert!(input.center_handle_dragging());
+            input.handle_cursor_moved(end[0], end[1], Some(&tree), &mut state, &mut app);
+            input.update_gizmo_modifiers(ModifiersState::CONTROL, &mut state, &mut app);
+            app.tick_edit_only();
+            let moved = gizmo_origin_for(&state, &app, entity).unwrap();
+            assert_vec(moved - origin, camera * Vec3::new(0.5, -0.5, 0.0), GizmoAxis::All);
+            let preview = *app.world.get::<LocalTransform>(entity).unwrap();
+            assert_eq!(preview.rotation, initial.rotation);
+            assert_eq!(preview.scale, initial.scale);
+            if !commit {
+                input.route_key(crate::keyboard::EditorKeyInput { code: Some(KeyCode::Escape), pressed: true, repeat: false, text: None },
+                    &mut state, &mut app, None);
+                assert_eq!(app.world.get::<LocalTransform>(entity), Some(&initial));
+                assert_eq!(app.world.resource::<TransactionLog>().undo_len(), 0);
+                input.update_gizmo_modifiers(ModifiersState::empty(), &mut state, &mut app);
+                continue;
+            }
+            left(&mut input, &mut state, &mut app, &tree, false);
+            assert_eq!(app.world.resource::<TransactionLog>().undo_len(), 1);
+            assert!(state.undo(&mut app).is_some());
+            assert_eq!(app.world.get::<LocalTransform>(entity), Some(&initial));
+            assert!(state.redo(&mut app).is_some());
+            assert_eq!(app.world.get::<LocalTransform>(entity), Some(&preview));
+        }
+    }
+}
+
+#[test]
+fn center_handle_uniform_scale_resnaps_when_control_changes_without_mouse_movement() {
+    use winit::keyboard::ModifiersState;
+    let (mut app, mut state, entity) = fixture(GizmoMode::Scale, HandleSpace::Local);
+    state.set_rect_tool(false);
+    let (tree, view) = viewport_tree();
+    let start = viewport_cursor(&state, view, state.cam_target);
+    let initial = *app.world.get::<LocalTransform>(entity).unwrap();
+    let mut input = EditorInputController::default();
+    input.handle_cursor_moved(start[0], start[1], Some(&tree), &mut state, &mut app);
+    left(&mut input, &mut state, &mut app, &tree, true);
+    assert!(input.center_handle_dragging());
+    input.handle_cursor_moved(start[0] + 50.0, start[1], Some(&tree), &mut state, &mut app);
+    assert_vec(app.world.get::<LocalTransform>(entity).unwrap().scale_vec(), initial.scale_vec() * 1.4, GizmoAxis::All);
+    input.update_gizmo_modifiers(ModifiersState::CONTROL, &mut state, &mut app);
+    assert_eq!(app.world.get::<LocalTransform>(entity).unwrap().scale_vec(), initial.scale_vec() * 1.5);
+    input.update_gizmo_modifiers(ModifiersState::empty(), &mut state, &mut app);
+    assert_vec(app.world.get::<LocalTransform>(entity).unwrap().scale_vec(), initial.scale_vec() * 1.4, GizmoAxis::All);
+    state.snap_enabled = true;
+    left(&mut input, &mut state, &mut app, &tree, false);
+    assert_eq!(app.world.get::<LocalTransform>(entity).unwrap().scale_vec(), initial.scale_vec() * 1.5);
+    assert_eq!(app.world.resource::<TransactionLog>().undo_len(), 1);
+    assert!(state.undo(&mut app).is_some());
+    assert_eq!(app.world.get::<LocalTransform>(entity), Some(&initial));
+}
+
+#[test]
+fn center_handle_move_keeps_2d_picking_and_cancels_after_parent_changes() {
+    let (mut app, mut state, entity) = fixture(GizmoMode::Translate, HandleSpace::Global);
+    state.set_rect_tool(false);
+    let (tree, view) = viewport_tree();
+    let mut input = EditorInputController::default();
+    let initial = *app.world.get::<LocalTransform>(entity).unwrap();
+    state.scene_is_2d = true;
+    let start_2d = viewport_cursor(&state, view, state.cam_target);
+    input.handle_cursor_moved(start_2d[0], start_2d[1], Some(&tree), &mut state, &mut app);
+    assert_ne!(state.hovered_gizmo_axis, Some(GizmoAxis::All));
+
+    state.scene_is_2d = false;
+    let start = viewport_cursor(&state, view, state.cam_target);
+    input.handle_cursor_moved(start[0], start[1], Some(&tree), &mut state, &mut app);
+    left(&mut input, &mut state, &mut app, &tree, true);
+    assert!(input.center_handle_dragging());
+    input.handle_cursor_moved(start[0] + 60.0, start[1] + 25.0, Some(&tree), &mut state, &mut app);
+    assert_ne!(app.world.get::<LocalTransform>(entity), Some(&initial));
+    let parent = app.world.get::<ParentEntity>(entity).unwrap().0;
+    app.world.get_mut::<LocalTransform>(parent).unwrap().translation[0] += 8.0;
+    let edited_parent = *app.world.get::<LocalTransform>(parent).unwrap();
+    app.tick_edit_only();
+    left(&mut input, &mut state, &mut app, &tree, false);
+    assert!(input.active_drag.is_none());
+    assert_eq!(app.world.get::<LocalTransform>(entity), Some(&initial));
+    assert_eq!(app.world.get::<LocalTransform>(parent), Some(&edited_parent));
+    assert_eq!(app.world.resource::<TransactionLog>().undo_len(), 0);
+}

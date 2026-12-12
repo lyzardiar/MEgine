@@ -520,7 +520,7 @@ impl NativeEditorRunner {
             }
             WindowEvent::ModifiersChanged(mods) => {
                 self.editor_state.sorting_group.modifiers = [mods.state().shift_key(), mods.state().alt_key()];
-                self.controls.modifiers = mods.state();
+                self.controls.update_gizmo_modifiers(mods.state(), &mut self.editor_state, &mut self.app);
                 self.editor_state.game_modifiers(&mut self.app, me_platform::Modifiers::from_winit(mods.state()));
             }
             WindowEvent::Touch(touch) => self.handle_touch(event_loop, touch),
