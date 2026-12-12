@@ -94,6 +94,7 @@ pub(super) fn publish_display(world: &mut World, alpha: f32, latest: bool) {
     let has_bounds = cameras.iter(world).any(|(_, _, _, follow, _)| follow.bounds_enabled);
     let has_draws = has_bounds && scene_has_3d_draws(world);
     let centers: HashMap<_, _> = cameras.iter(world).filter_map(|(entity, camera, virtual_camera, follow, history)| {
+        let virtual_camera = virtual_camera.filter(|virtual_camera| virtual_camera.supplies_follow(camera.is_some()));
         let camera = virtual_camera.map(|camera| camera.follow_camera()).or(camera.copied())?;
         let camera = &camera;
         if !camera.active || !follow.enabled || camera.projection != CameraProjection::Orthographic { return None; }

@@ -120,8 +120,10 @@ fn advance(world: &mut World, fixed_dt: Option<f64>, starting: bool) {
         .then(|| crate::virtual_camera_2d::main_base(world)).flatten();
 
     for (_, _, entity, _) in cameras {
-        let virtual_camera = world.get::<me_render::VirtualCamera2D>(entity).copied();
-        let camera = virtual_camera.map_or_else(|| *world.get::<Camera3D>(entity).expect("queried camera"), |camera| camera.follow_camera());
+        let real_camera = world.get::<Camera3D>(entity).copied();
+        let virtual_camera = world.get::<me_render::VirtualCamera2D>(entity).copied()
+            .filter(|camera| camera.supplies_follow(real_camera.is_some()));
+        let camera = virtual_camera.map_or_else(|| real_camera.expect("queried camera"), |camera| camera.follow_camera());
         let mut follow = world.get::<CameraFollow2D>(entity).expect("queried follow").clone();
         if !follow.enabled || !camera.active || !hierarchy_active(world, entity) {
             if let Some(mut state) = world.get_mut::<CameraFollowRuntimeState2D>(entity) {
@@ -136,7 +138,7 @@ fn advance(world: &mut World, fixed_dt: Option<f64>, starting: bool) {
         let original_target = follow.target;
         let mut state = world.get::<CameraFollowRuntimeState2D>(entity).copied().unwrap_or_default();
         let center = update_camera(world, entity, camera, &mut follow, &mut state, if virtual_camera.is_some() { virtual_viewport } else { viewport },
-            has_draws, fixed_dt, starting, base);
+            has_draws, fixed_dt, starting, base, virtual_camera.is_some());
         let mut owner = world.entity_mut(entity);
         if follow.target != original_target { owner.get_mut::<CameraFollow2D>().unwrap().target = follow.target; }
         owner.insert(state);
@@ -158,7 +160,7 @@ pub fn camera_follow_polygon_screen_role(world: &World, entity: Entity) -> bool 
 }
 
 fn own_polygon_screen_view(world: &World, entity: Entity, base: Option<Entity>) -> bool {
-    if world.get::<me_render::VirtualCamera2D>(entity).is_some() || world.get::<me_render::CameraTargetTexture>(entity).is_some()
+    if world.get::<me_render::VirtualCamera2D>(entity).is_some_and(|camera| camera.enabled) || world.get::<me_render::CameraTargetTexture>(entity).is_some()
         || world.get_resource::<me_render::ScreenCameraTargets2D>().is_some_and(|targets| targets.target(entity) != me_render::ScreenCameraTarget2D::Screen)
     { return false; }
     if world.get::<me_render::CameraStack2D>(entity).is_some() { return base == Some(entity); }
@@ -171,7 +173,7 @@ fn own_polygon_screen_view(world: &World, entity: Entity, base: Option<Entity>) 
 #[allow(clippy::too_many_arguments)]
 fn update_camera(
     world: &mut World, entity: Entity, camera: Camera3D, follow: &mut CameraFollow2D, state: &mut CameraFollowRuntimeState2D,
-    viewport: CameraFollowViewport2D, has_draws: bool, fixed_dt: Option<f64>, starting: bool, base: Option<Entity>,
+    viewport: CameraFollowViewport2D, has_draws: bool, fixed_dt: Option<f64>, starting: bool, base: Option<Entity>, virtual_role: bool,
 ) -> Option<CameraCenter> {
     let perspective = camera.projection != CameraProjection::Orthographic;
     warn_once(entity, &mut state.warned_perspective, perspective, "NonOrthographicCameraFollow");
@@ -203,9 +205,8 @@ fn update_camera(
     warn_once(entity, &mut state.warned_bounds, bounds.is_some_and(|(_, repaired)| repaired), "InvalidCameraFollowBounds");
     let view_bounds = bounds.and_then(|(bounds, _)| viewport.half_extents(&camera, pose, has_draws).map(|half| (bounds, half)));
     let can_write = bounds.is_none() || view_bounds.is_some();
-    let sample = if world.get::<me_render::VirtualCamera2D>(entity).is_some()
-        && crate::virtual_camera_2d::follow_dependency_invalid(world, entity, follow.target)
-    { None } else { sample_target(world, entity, follow, state) };
+    let sample = if virtual_role && crate::virtual_camera_2d::follow_dependency_invalid(world, entity, follow.target)
+    { None } else { sample_target(world, entity, follow, state, virtual_role) };
     if state.warned_target_hierarchy {
         state.prev_target_world_xy = None;
         return None;
@@ -261,9 +262,9 @@ fn update_camera(
     solved.then(|| CameraCenter { center, target: sample.map(|(_, pose)| (pose.entity, pose.boundary)), snap })
 }
 
-fn sample_target(world: &mut World, camera: Entity, follow: &mut CameraFollow2D, state: &mut CameraFollowRuntimeState2D) -> Option<(u64, TargetPose)> {
+fn sample_target(world: &mut World, camera: Entity, follow: &mut CameraFollow2D, state: &mut CameraFollowRuntimeState2D, virtual_role: bool) -> Option<(u64, TargetPose)> {
     let binding = follow.target;
-    let target = if world.get::<me_render::VirtualCamera2D>(camera).is_some() {
+    let target = if virtual_role {
         crate::virtual_camera_2d::bound_candidate(world, binding)
     } else { match binding {
         RuntimeEntityBinding::Unassigned => {

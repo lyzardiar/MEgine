@@ -112,7 +112,9 @@ impl CanvasScreenPresentation {
         };
         let mut seen = HashSet::new();
         let candidates: Vec<_> = cameras.iter(world).map(|(entity, ..)| entity).chain(extra.iter(world)).chain(references)
-            .filter(|&entity| world.get_entity(entity).is_ok() && world.get::<me_render::VirtualCamera2D>(entity).is_none() && seen.insert(entity)).map(candidate).collect();
+            .filter(|&entity| world.get_entity(entity).is_ok()
+                && !world.get::<me_render::VirtualCamera2D>(entity).is_some_and(|camera| camera.enabled)
+                && seen.insert(entity)).map(candidate).collect();
         let presented_auxiliary = candidates.iter().filter(|candidate| candidate.target == ScreenCameraTarget2D::AuxiliaryPresented).map(|candidate| candidate.entity);
         let virtual_output = display.and_then(|_| world.get_resource::<me_render::VirtualCameraOutput2D>()).copied();
         let plan = CameraStackPlan2D::build_with_virtual(scene, &candidates, target, virtual_output);

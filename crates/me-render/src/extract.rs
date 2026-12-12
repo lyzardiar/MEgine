@@ -448,7 +448,7 @@ pub struct SceneQueries<'w, 's> {
     lines: crate::line_renderer_2d::LineQuery<'w, 's>,
     trail_runtime: Option<Res<'w, crate::TrailRuntime2D>>,
     sorting_groups: crate::sorting_group::SortingGroupQueries<'w, 's>,
-    cameras: Query<'w, 's, (Entity, &'static Camera3D, &'static WorldTransform, Option<&'static crate::CameraFollow2D>), (Without<crate::VirtualCamera2D>, Without<crate::render_texture::CameraTargetTexture>)>,
+    cameras: Query<'w, 's, (Entity, &'static Camera3D, &'static WorldTransform, Option<&'static crate::CameraFollow2D>, Option<&'static crate::VirtualCamera2D>), Without<crate::render_texture::CameraTargetTexture>>,
     lights_3d: LightingQueries3D<'w, 's>,
     meshes: MeshQueries<'w, 's>,
     sprites: SpriteQuery<'w, 's>,
@@ -488,9 +488,11 @@ fn extract_scene(out: &mut ExtractedScene, queries: &mut SceneQueries, display: 
     let SceneQueries { hierarchy, cameras, lights_3d, meshes, sprites, masks, visuals, adaptive_preview, lighting, shapes, trails, lines, trail_runtime, sorting_groups, .. } = queries;
     out.uses_runtime_display = display.is_some();
     let aspect = if out.aspect > 0.0 { out.aspect.max(0.05) } else { 16.0 / 9.0 };
-    let active_camera = cameras.iter().find(|(entity, cam, ..)| cam.active && hierarchy.is_active(*entity));
+    let active_camera = cameras.iter().find(|(entity, cam, _, _, virtual_camera)| {
+        cam.active && hierarchy.is_active(*entity) && !virtual_camera.is_some_and(|camera| camera.enabled)
+    });
     out.active_camera = active_camera.map(|(entity, ..)| entity);
-    out.camera = active_camera.map_or_else(ExtractedCamera::default, |(entity, cam, wt, follow)| {
+    out.camera = active_camera.map_or_else(ExtractedCamera::default, |(entity, cam, wt, follow, _)| {
         ExtractedCamera::from_component(cam, display_transform(display, entity, wt), aspect, follow.and_then(|follow| follow.active_bounds(cam)))
     });
 

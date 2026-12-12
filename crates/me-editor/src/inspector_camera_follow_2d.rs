@@ -56,7 +56,9 @@ pub(crate) fn badge(tree: &mut UiTree, row: UiNodeId) {
 }
 
 pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNodeId, camera: Entity, width: f32) {
-    let host = app.world.get::<me_render::VirtualCamera2D>(camera).map(|camera| camera.follow_camera()).or_else(|| app.world.get::<Camera3D>(camera).copied());
+    let real_camera = app.world.get::<Camera3D>(camera).copied();
+    let host = app.world.get::<me_render::VirtualCamera2D>(camera).filter(|camera| camera.supplies_follow(real_camera.is_some()))
+        .map(|camera| camera.follow_camera()).or(real_camera);
     let (Some(host), Some(value)) = (host, app.world.get::<CameraFollow2D>(camera)) else { return; };
     let follow = crate::camera_follow_gizmos::preview(state, camera).unwrap_or_else(|| value.clone());
     let narrow = width < 260.0;

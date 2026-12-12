@@ -19,6 +19,9 @@ impl Default for VirtualCamera2D {
 impl VirtualCamera2D {
     pub fn valid_size(self) -> bool { (0.01..=10000.0).contains(&self.orthographic_size) }
 
+    /// A disabled candidate can fall back to the real camera on legacy mixed entities.
+    pub fn supplies_follow(self, has_real_camera: bool) -> bool { self.enabled || !has_real_camera }
+
     pub fn follow_camera(self) -> Camera3D {
         Camera3D { active: self.enabled && self.valid_size(), projection: CameraProjection::Orthographic,
             orthographic_size: self.orthographic_size, ..Default::default() }

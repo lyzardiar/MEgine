@@ -126,7 +126,8 @@ pub fn main_base(world: &World) -> Option<Entity> {
     let mut query = world.try_query::<(Entity, &Camera3D, &CameraStack2D)>()?;
     let targets = world.get_resource::<ScreenCameraTargets2D>();
     query.iter(world).filter_map(|(entity, camera, stack)| {
-        if world.get::<VirtualCamera2D>(entity).is_some() || world.get::<me_render::CameraTargetTexture>(entity).is_some() { return None; }
+        if world.get::<VirtualCamera2D>(entity).is_some_and(|camera| camera.enabled)
+            || world.get::<me_render::CameraTargetTexture>(entity).is_some() { return None; }
         let candidate = ScreenCameraCandidate2D {
             entity, camera: Some(camera), stack: Some(stack), stable_id: scene_record_id(world, entity),
             hierarchy_order: world.get::<HierarchyOrder>(entity).map_or(u32::MAX, |order| order.0),
@@ -189,6 +190,18 @@ pub fn evidence_digest(bytes: &[u8]) -> String {
 
 type AuthorConfig = (Option<VirtualCamera2D>, Option<VirtualCameraRig2D>);
 
+pub fn can_add_camera(world: &World, entity: Entity) -> bool {
+    crate::format::authored_scene_entity(world, entity) && world.get::<Camera3D>(entity).is_none()
+        && world.get::<crate::RectTransform>(entity).is_none() && world.get::<VirtualCameraRig2D>(entity).is_none()
+}
+
+pub fn can_add_rig(world: &World, entity: Entity) -> bool {
+    crate::format::authored_scene_entity(world, entity) && world.get::<CameraStack2D>(entity).is_some()
+        && world.get::<crate::RectTransform>(entity).is_none()
+        && world.get::<me_render::CameraTargetTexture>(entity).is_none()
+        && world.get::<Camera3D>(entity).is_some_and(|camera| camera.projection == me_render::CameraProjection::Orthographic)
+}
+
 impl crate::TransactionBatch {
     pub fn set_virtual_camera_2d(entity: Entity, camera: Option<VirtualCamera2D>, rig: Option<VirtualCameraRig2D>) -> Self {
         Self { label: "Edit Virtual Camera 2D".into(), ops: vec![crate::SceneOp::SetVirtualCamera2D { entity_bits: entity.to_bits(), camera, rig }] }
@@ -199,11 +212,17 @@ pub(crate) fn validate_author(world: &World, bits: u64, camera: Option<VirtualCa
     let entity = Entity::try_from_bits(bits).filter(|&entity| world.get_entity(entity).is_ok()).ok_or(crate::TxError::UnknownEntity(bits))?;
     let before = (world.get::<VirtualCamera2D>(entity).copied(), world.get::<VirtualCameraRig2D>(entity).copied());
     let invalid = crate::TxError::InvalidVirtualCamera;
-    if camera != before.0 && camera.is_some_and(|value| !value.valid_size()) { return Err(invalid("Orthographic Size must be within 0.01 to 10000")); }
+    if before.0.is_none() && camera.is_some() && !can_add_camera(world, entity) {
+        return Err(invalid("Add a Virtual Camera to a separate scene object without a Camera, Rig or Rect Transform"));
+    }
+    if let Some(camera) = camera && !camera.valid_size()
+        && before.0.is_none_or(|old| old.orthographic_size.to_bits() != camera.orthographic_size.to_bits() || !old.enabled && camera.enabled) {
+        return Err(invalid("Orthographic Size must be within 0.01 to 10000"));
+    }
     if let Some(rig) = rig {
-        if before.1.is_none() && (camera.is_some() || world.get::<CameraStack2D>(entity).is_none()
-            || !world.get::<Camera3D>(entity).is_some_and(|camera| camera.projection == me_render::CameraProjection::Orthographic))
-        { return Err(invalid("Rig requires an orthographic Base")); }
+        if before.1.is_none() && (camera.is_some() || !can_add_rig(world, entity)) {
+            return Err(invalid("Rig requires an orthographic screen Base"));
+        }
         for (slot, binding) in rig.cameras.into_iter().enumerate() {
             if before.1.is_some_and(|prior| prior.cameras[slot] == binding) { continue; }
             if binding != RuntimeEntityBinding::Unassigned && !bound_candidate(world, binding).is_some_and(|(candidate, _)| {
@@ -226,6 +245,62 @@ mod tests {
     use super::*;
     use me_base::Vec3;
     use me_ecs::SceneRecordId;
+
+    #[test]
+    fn virtual_camera_authoring_rejects_a_new_mixed_camera_and_keeps_dormant_bindings() {
+        use crate::{TransactionBatch, TransactionLog, TxError};
+        let mut world = World::new();
+        let real = Camera3D { projection: me_render::CameraProjection::Orthographic, ..Default::default() };
+        let base = world.spawn((SceneRecordId(10), LocalTransform::IDENTITY, real, CameraStack2D::default())).id();
+        let camera = VirtualCamera2D { priority: 17, ..Default::default() };
+        let follow = CameraFollow2D::default();
+        let candidate = world.spawn((SceneRecordId(20), LocalTransform::IDENTITY, camera, follow)).id();
+        let binding = RuntimeEntityBinding::Entity { entity: candidate, stable_id: 20 };
+        let rig = VirtualCameraRig2D { cameras: [binding, RuntimeEntityBinding::Unassigned], blend_ticks: 9, ..Default::default() };
+        let mut log = TransactionLog::default();
+        let mixed = TransactionBatch::set_virtual_camera_2d(base, Some(camera), None);
+
+        assert!(matches!(log.apply(&mut world, mixed), Err(TxError::InvalidVirtualCamera(_))));
+        assert_eq!(log.undo_len(), 0);
+        log.apply(&mut world, TransactionBatch::set_virtual_camera_2d(base, None, Some(rig))).unwrap();
+        log.apply(&mut world, TransactionBatch::set_virtual_camera_2d(candidate, None, None)).unwrap();
+        assert_eq!(world.get::<VirtualCameraRig2D>(base), Some(&rig));
+        assert!(world.get::<CameraFollow2D>(candidate).is_some());
+        assert!(matches!(sample_candidate(&world, base, &rig, 0, [320, 180], false), Err("missing_virtual_camera")));
+        log.undo(&mut world).unwrap();
+        assert_eq!(world.get::<VirtualCamera2D>(candidate), Some(&camera));
+        log.redo(&mut world).unwrap();
+        assert!(world.get::<VirtualCamera2D>(candidate).is_none());
+        let scene = crate::capture_scene_document(&mut world, "Virtual cameras");
+        let mut reopened = World::new();
+        let ids = crate::format::try_restore_scene_snapshot(&mut reopened, &scene).unwrap();
+        let restored_rig = reopened.get::<VirtualCameraRig2D>(ids[&10]).unwrap();
+        assert_eq!(bound_candidate(&reopened, restored_rig.cameras[0]), Some((ids[&20], 20)));
+        assert!(reopened.get::<CameraFollow2D>(ids[&20]).is_some());
+        assert!(reopened.get::<VirtualCamera2D>(ids[&20]).is_none());
+    }
+
+    #[test]
+    fn virtual_camera_removal_is_local_to_the_prefab_instance() {
+        use crate::{PrefabInstanceNode, PrefabSourceRef, TransactionBatch, TransactionLog, capture_prefab_subtree, instantiate_linked_prefab};
+        let mut world = World::new();
+        let camera = VirtualCamera2D { priority: 5, ..Default::default() };
+        let source_entity = world.spawn((SceneRecordId(10), LocalTransform::IDENTITY, camera)).id();
+        let source = PrefabSourceRef { guid: None, path: "assets/virtual-camera.prefab.ron".into() };
+        let exported = capture_prefab_subtree(&mut world, source_entity).unwrap();
+        let first = instantiate_linked_prefab(&mut world, &exported.prefab, source.clone(), Vec3::X).unwrap()[0];
+        let second = instantiate_linked_prefab(&mut world, &exported.prefab, source, Vec3::Y).unwrap()[0];
+        let mut log = TransactionLog::default();
+        log.apply(&mut world, TransactionBatch::set_virtual_camera_2d(first, None, None)).unwrap();
+        assert!(world.get::<VirtualCamera2D>(first).is_none());
+        assert!(world.get::<PrefabInstanceNode>(first).unwrap().overridden_fields.contains("virtual_camera_2d"));
+        assert_eq!(world.get::<VirtualCamera2D>(second), Some(&camera));
+        log.undo(&mut world).unwrap();
+        assert_eq!(world.get::<VirtualCamera2D>(first), Some(&camera));
+        assert!(!world.get::<PrefabInstanceNode>(first).unwrap().overridden_fields.contains("virtual_camera_2d"));
+        log.redo(&mut world).unwrap();
+        assert!(world.get::<VirtualCamera2D>(first).is_none());
+    }
 
     #[test]
     fn virtual_camera_despawn_undo_restores_authored_components() {

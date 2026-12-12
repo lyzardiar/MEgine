@@ -103,7 +103,8 @@ impl RenderTextureFrame {
             let guid = resolved.as_ref().ok().and_then(|source| source.map(|source| source.guid));
             if let Some(source) = resolved.as_ref().ok().copied().flatten()
                 && let (Some(camera), Some(transform)) = (camera, transform)
-                && camera.active && hierarchy.is_active(entity) && world.get::<me_render::VirtualCamera2D>(entity).is_none() {
+                && camera.active && hierarchy.is_active(entity)
+                && !world.get::<me_render::VirtualCamera2D>(entity).is_some_and(|camera| camera.enabled) {
                 sources.insert(source.guid, source);
                 let order = world.get::<HierarchyOrder>(entity).map_or(u32::MAX, |order| order.0);
                 cameras.push((order, entity.to_bits(), entity, source.guid, *camera, *me_render::display_transform(display, entity, transform),
