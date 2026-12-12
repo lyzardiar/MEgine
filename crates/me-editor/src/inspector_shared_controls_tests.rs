@@ -94,6 +94,7 @@ fn near(a: f32, b: f32) { assert!((a - b).abs() <= 1.0, "{a} vs {b}"); }
 
 const CANVAS: &str = "assets/canvas-2d-mvp/scenes/Main.mscene.ron";
 
+#[path = "inspector_shared_controls_tests/textures.rs"]
 mod textures;
 
 #[test]
