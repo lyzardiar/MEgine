@@ -1,5 +1,5 @@
 use super::*;
-use std::fs;
+use std::{fs, rc::Rc};
 
 #[test]
 fn project_results_reuse_matches_and_invalidate_after_refresh() {
@@ -20,7 +20,7 @@ fn project_results_reuse_matches_and_invalidate_after_refresh() {
     let first = state.project_matches().unwrap();
     assert_eq!(first.len(), 1);
     assert!(Rc::ptr_eq(&first, &state.project_matches().unwrap()));
-    assert_eq!(state.project_item(0).unwrap().path, first[0].path);
+    assert_eq!(state.project_item(0).unwrap().path, state.asset_index[first[0]].path);
     state.project_favorite = Some(AssetFavorite::AllMaterials);
     let both = state.project_matches().unwrap();
     assert_eq!(both.len(), 2);

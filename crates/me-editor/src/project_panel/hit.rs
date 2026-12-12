@@ -19,7 +19,7 @@ struct Display {
     generation: u64,
     index: u64,
     folder: PathBuf,
-    results: Option<Weak<[DiskAssetEntry]>>,
+    results: Option<Weak<[usize]>>,
 }
 
 impl DisplayRevision {
@@ -245,11 +245,7 @@ impl Deferred {
                     };
                     let index = if prefix == "ProjItem" {
                         let results = state.project_matches();
-                        results
-                            .as_deref()
-                            .unwrap_or(&state.disk_entries)
-                            .iter()
-                            .position(same_asset)
+                        state.project_view(results.as_deref()).iter().position(same_asset)
                     } else {
                         state.asset_index.iter().position(same_asset)
                     };

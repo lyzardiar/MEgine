@@ -97,7 +97,7 @@ fn large_grid_navigation_uses_a_single_position_hint_and_real_page_height() {
     project_key(&mut state, &mut app, KeyCode::ArrowUp);
     let cache = state.project_rows.0.borrow();
     let layout = cache.as_ref().unwrap();
-    assert_eq!(layout.cursor(&state, &state.disk_entries, layout.keyboard_position.unwrap()), state.project_keyboard_cursor);
+    assert_eq!(layout.cursor(&state, state.project_view(None), layout.keyboard_position.unwrap()), state.project_keyboard_cursor);
     assert!(layout.reveal.is_none(), "consecutive movement must not search through the directory");
 }
 
@@ -396,4 +396,65 @@ fn project_multi_selection_keyboard_routes_ctrl_a_shift_range_and_delete_guard()
     project_key(&mut state, &mut app, KeyCode::Delete);
     assert!(state.status_message.contains("choose a single item"));
     assert!(state.active_modal != crate::state::ActiveModal::AssetDelete);
+}
+
+#[test]
+fn project_searchperf_footer_does_one_lookup_across_scroll_and_invalidates_on_refresh() {
+    let dir = crate::project_panel::tests::stage();
+    let root = dir.path().join("assets");
+    let mut state = EditorState::for_project(dir.path().into(), root.clone());
+    state.project_type_filter = crate::state::AssetTypeFilter::Textures;
+    state.project_favorite = Some(crate::state::AssetFavorite::AllTextures);
+    state.asset_index = (0..20_000)
+        .map(|i| asset(root.join(format!("texture-{i:05}.png"))))
+        .collect();
+    let last = state.asset_index.last().unwrap().path.clone();
+    state.selected_asset = Some(last.clone());
+    let first = panel(&state, 760.0, 260.0);
+    assert!(find_rect(&first, "ProjectFoot::path").is_some());
+    for step in 1..8 {
+        state.project_scroll = step as f32 * 300.0;
+        let _ = panel(&state, 760.0, 260.0);
+    }
+    assert_eq!(state.project_footer.rebuilds.get(), 1);
+    assert!(state.project_footer.selected(&state, &last).label.ends_with("texture-19999.png"));
+    state.asset_index_revision += 1;
+    let _ = panel(&state, 760.0, 260.0);
+    assert_eq!(state.project_footer.rebuilds.get(), 2);
+}
+
+#[test]
+fn project_searchperf_filtered_sheets_preserve_order_and_ignore_unrelated_expansion() {
+    let dir = crate::project_panel::tests::stage();
+    let root = dir.path().join("assets");
+    let mut state = EditorState::for_project(dir.path().into(), root.clone());
+    state.asset_index = (0..100)
+        .map(|i| asset(root.join(format!("tile-{i:03}.png"))))
+        .collect();
+    let guid = me_base::AssetGuid::from_hash(b"same source GUID");
+    for index in [8, 80, 90] {
+        let path = state.asset_index[index].path.clone();
+        state.project_sprite_sources.insert(path, crate::asset_db::ProjectSpriteSource {
+            index, guid,
+            slices: vec![me_asset::SpriteSlice { id: 7, name: "Slice".into(), rect_px: [0, 0, 8, 8], pivot: None, border: None }],
+        });
+    }
+    assert!(state.expanded_project_sprites.insert(guid));
+    let expansion = state.expanded_project_sprites.revision;
+    assert!(!state.expanded_project_sprites.insert(guid));
+    assert_eq!(state.expanded_project_sprites.revision, expansion);
+    state.project_search = "tile-08".into();
+    let matches = state.project_matches().unwrap();
+    let layout = Layout::new(&state, Some(&matches), 2);
+    assert_eq!(layout.total_rows, 6);
+    assert_eq!(layout.sheets.len(), 1);
+    assert_eq!(layout.row(1).0, Row::Slice { item: 0, slice: 0 });
+
+    state.project_search = "tile-0".into();
+    let matches = state.project_matches().unwrap();
+    let layout = Layout::new(&state, Some(&matches), 2);
+    assert_eq!(layout.sheets.iter().map(|sheet| sheet.item).collect::<Vec<_>>(), vec![8, 80, 90]);
+    state.expanded_project_sprites.retain(|_| false);
+    assert!(!layout.matches(&state, Some(&matches), 2));
+    assert_eq!(Layout::new(&state, Some(&matches), 2).total_rows, 50);
 }

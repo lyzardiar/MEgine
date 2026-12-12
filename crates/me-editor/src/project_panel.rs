@@ -22,6 +22,8 @@ pub(crate) mod material_previews;
 mod model_previews;
 pub(crate) mod pathnav;
 pub(crate) mod rows;
+mod footer;
+pub(crate) use footer::Selection as FooterSelection;
 pub(crate) mod hit;
 pub(crate) mod selection;
 pub(crate) mod split;
@@ -326,7 +328,7 @@ fn build_project_main(tree: &mut UiTree, state: &EditorState, w: f32, h: f32) ->
     // Unfiltered browsing can borrow the directory directly, even for very large folders.
     let filtered = !state.project_search.trim().is_empty() || filt_active;
     let results = state.project_matches();
-    let items = results.as_deref().unwrap_or(&state.disk_entries);
+    let items = state.project_view(results.as_deref());
     let toolbar_h = if compact { 2.0 * BAR_H } else { BAR_H };
     let config_h = crate::state::input_actions_editor::project_row(tree, main, state, w);
     let grid_h = (h - toolbar_h - 1.0 - FOOT_H - 1.0 - config_h).max(20.0);
@@ -373,10 +375,9 @@ fn build_project_main(tree: &mut UiTree, state: &EditorState, w: f32, h: f32) ->
         let label = kit::text_grow(tree, "ProjectFoot::path", "No items selected", 12.0, pk::MUTED, FontKind::Sans);
         tree.add_child(foot, label);
     } else if let Some(p) = &state.selected_asset {
-        let e = state.asset_index.iter().find(|e| &e.path == p);
-        let (g, c) = e.map(|e| asset_icon(e, false)).unwrap_or((ic::FILE, pk::MUTED));
-        let i = kit::icon(tree, "ProjectFoot::ic", g, 13.0, c);
-        let t = kit::text_grow(tree, "ProjectFoot::path", &state.asset_rel(p), 12.0, pk::TEXT, FontKind::Sans);
+        let asset = state.project_footer.selected(state, p);
+        let i = kit::icon(tree, "ProjectFoot::ic", asset.icon.0, 13.0, asset.icon.1);
+        let t = kit::text_grow(tree, "ProjectFoot::path", &asset.label, 12.0, pk::TEXT, FontKind::Sans);
         tree.add_child(foot, i);
         tree.add_child(foot, t);
     } else {

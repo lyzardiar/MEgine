@@ -1,4 +1,6 @@
 use super::{DiskAssetEntry, EditorState};
+use crate::asset_db::ProjectItems;
+use me_base::AssetGuid;
 use std::{
     cell::RefCell,
     collections::HashSet,
@@ -8,6 +10,37 @@ use std::{
 
 #[derive(Default)]
 pub(crate) struct Cache(RefCell<Option<Layout>>);
+
+/// Keep the layout's per-frame invalidation check independent of the number of
+/// expanded sprite sheets.
+#[derive(Default)]
+pub(crate) struct SheetExpansion {
+    guids: HashSet<AssetGuid>,
+    revision: u64,
+}
+
+impl SheetExpansion {
+    pub(crate) fn is_empty(&self) -> bool { self.guids.is_empty() }
+    pub(crate) fn contains(&self, guid: &AssetGuid) -> bool { self.guids.contains(guid) }
+
+    pub(crate) fn insert(&mut self, guid: AssetGuid) -> bool {
+        let changed = self.guids.insert(guid);
+        if changed { self.revision = self.revision.wrapping_add(1); }
+        changed
+    }
+
+    pub(crate) fn remove(&mut self, guid: &AssetGuid) -> bool {
+        let changed = self.guids.remove(guid);
+        if changed { self.revision = self.revision.wrapping_add(1); }
+        changed
+    }
+
+    pub(crate) fn retain(&mut self, keep: impl FnMut(&AssetGuid) -> bool) {
+        let before = self.guids.len();
+        self.guids.retain(keep);
+        if before != self.guids.len() { self.revision = self.revision.wrapping_add(1); }
+    }
+}
 
 struct ExpandedSheet {
     item: usize,
@@ -25,8 +58,8 @@ enum Row {
 struct Layout {
     revision: u64,
     folder: PathBuf,
-    filtered: Option<Rc<[DiskAssetEntry]>>,
-    expanded: HashSet<me_base::AssetGuid>,
+    filtered: Option<Rc<[usize]>>,
+    expansion_revision: u64,
     columns: usize,
     total_rows: usize,
     sheets: Vec<ExpandedSheet>,
@@ -49,38 +82,42 @@ pub(crate) enum Cursor {
 }
 
 impl Layout {
-    fn new(state: &EditorState, filtered: Option<&Rc<[DiskAssetEntry]>>, columns: usize) -> Self {
-        let items = filtered.map_or(state.disk_entries.as_slice(), |items| items.as_ref());
-        let mut sheets = Vec::new();
-        let mut slice_rows = 0;
-        if !state.expanded_project_sprites.is_empty() {
-            for (item, entry) in items.iter().enumerate() {
-                let Some(source) = state.project_sprite_sources.get(&entry.path) else {
-                    continue;
-                };
-                if !state.expanded_project_sprites.contains(&source.guid)
-                    || source.slices.is_empty()
-                {
-                    continue;
-                }
-                let asset_rows_before = item / columns + 1;
-                let first_row = asset_rows_before + slice_rows;
-                let end_row = first_row + source.slices.len();
-                sheets.push(ExpandedSheet {
-                    item,
-                    first_row,
-                    end_row,
-                    asset_rows_before,
-                });
-                slice_rows += source.slices.len();
-            }
+    fn new(state: &EditorState, filtered: Option<&Rc<[usize]>>, columns: usize) -> Self {
+        let items = state.project_view(filtered.map(Rc::as_ref));
+        let expanded = &state.expanded_project_sprites;
+        let mut spans = Vec::new();
+        if !expanded.is_empty() {
+            // Both the query indices and the catalog's direct children are in
+            // display order. Locate sheets without visiting ordinary assets.
+            let indices = filtered.map(|indices| indices.as_ref()).or_else(|| {
+                state.asset_children.get(&state.current_dir)
+                    .filter(|children| children.len() == items.len())
+                    .map(Vec::as_slice)
+            });
+            spans.extend(state.project_sprite_sources.iter().filter_map(|(path, source)| {
+                if !expanded.contains(&source.guid) || source.slices.is_empty() { return None; }
+                let item = match indices {
+                    Some(indices) => indices.binary_search(&source.index).ok().filter(|&index| items[index].path == *path),
+                    None => items.iter().position(|entry| entry.path == *path),
+                }?;
+                Some((item, source.slices.len()))
+            }));
+            spans.sort_unstable_by_key(|&(item, _)| item);
         }
+        let mut slice_rows = 0;
+        let sheets = spans.into_iter().map(|(item, slice_count)| {
+            let asset_rows_before = item / columns + 1;
+            let first_row = asset_rows_before + slice_rows;
+            let end_row = first_row + slice_count;
+            slice_rows += slice_count;
+            ExpandedSheet { item, first_row, end_row, asset_rows_before }
+        }).collect();
         let asset_rows = items.len().div_ceil(columns);
         Self {
             revision: state.asset_index_revision,
             folder: state.current_dir.clone(),
             filtered: filtered.cloned(),
-            expanded: state.expanded_project_sprites.clone(),
+            expansion_revision: state.expanded_project_sprites.revision,
             columns,
             total_rows: asset_rows + slice_rows,
             sheets,
@@ -100,13 +137,13 @@ impl Layout {
     fn matches(
         &self,
         state: &EditorState,
-        filtered: Option<&Rc<[DiskAssetEntry]>>,
+        filtered: Option<&Rc<[usize]>>,
         columns: usize,
     ) -> bool {
         self.revision == state.asset_index_revision
             && self.folder == state.current_dir
             && self.columns == columns
-            && self.expanded == state.expanded_project_sprites
+            && self.expansion_revision == state.expanded_project_sprites.revision
             && match (self.filtered.as_ref(), filtered) {
                 (Some(before), Some(after)) => Rc::ptr_eq(before, after),
                 (None, None) => true,
@@ -165,7 +202,7 @@ impl Layout {
     fn reveal(
         &mut self,
         state: &EditorState,
-        items: &[DiskAssetEntry],
+        items: ProjectItems<'_>,
         path: &Path,
         slice_id: u32,
     ) -> Option<usize> {
@@ -203,7 +240,7 @@ pub(super) fn build(
     tree: &mut me_ui::UiTree,
     state: &EditorState,
     grid: me_ui::UiNodeId,
-    filtered: Option<&Rc<[DiskAssetEntry]>>,
+    filtered: Option<&Rc<[usize]>>,
     width: f32,
     height: f32,
     list: bool,
@@ -214,7 +251,7 @@ pub(super) fn build(
     };
     use crate::state::FocusPanel;
 
-    let items = filtered.map_or(state.disk_entries.as_slice(), |items| items.as_ref());
+    let items = state.project_view(filtered.map(Rc::as_ref));
     let zoom = state.project_zoom;
     let tile_height = zoom + 28.0;
     let [left, top, bottom, gap] = if list {
@@ -323,10 +360,8 @@ pub(super) fn build(
                     gap,
                     [0.0; 2],
                 );
-                for (item, entry) in
-                    (first..).zip(&items[first..(first + columns).min(items.len())])
-                {
-                    let tile = asset_tile(tree, state, item, entry, zoom, focused_panel);
+                for item in first..(first + columns).min(items.len()) {
+                    let tile = asset_tile(tree, state, item, &items[item], zoom, focused_panel);
                     tree.add_child(row, tile);
                 }
                 row
@@ -377,7 +412,7 @@ pub(super) fn adjacent_assets(state: &EditorState, mut visit: impl FnMut(&DiskAs
     let Some(layout) = cache.as_ref() else { return };
     if layout.folder != state.current_dir || layout.revision != state.asset_index_revision
         || layout.first_visible == layout.past_visible { return; }
-    let items = layout.filtered.as_deref().unwrap_or(&state.disk_entries);
+    let items = state.project_view(layout.filtered.as_deref());
     let rows = if layout.columns == 1 { 4 } else { 1 };
     for delta in 0..rows {
         let row = if layout.backward {
@@ -388,7 +423,9 @@ pub(super) fn adjacent_assets(state: &EditorState, mut visit: impl FnMut(&DiskAs
         };
         if row >= layout.total_rows { break; }
         let Row::Assets(first) = layout.row(row).0 else { break };
-        for entry in items.iter().skip(first).take(layout.columns.min(10)) { visit(entry); }
+        for item in first..(first + layout.columns.min(10)).min(items.len()) {
+            visit(&items[item]);
+        }
     }
 }
 
@@ -397,14 +434,14 @@ pub(super) fn adjacent_assets(state: &EditorState, mut visit: impl FnMut(&DiskAs
 type Position = (usize, usize);
 
 impl Layout {
-    fn columns_at(&self, items: &[DiskAssetEntry], row: usize) -> usize {
+    fn columns_at(&self, items: ProjectItems<'_>, row: usize) -> usize {
         match self.row(row).0 {
             Row::Assets(first) => items.len().saturating_sub(first).min(self.columns),
             Row::Slice { .. } => 1,
         }
     }
 
-    fn cursor(&self, state: &EditorState, items: &[DiskAssetEntry], (row, column): Position) -> Option<Cursor> {
+    fn cursor(&self, state: &EditorState, items: ProjectItems<'_>, (row, column): Position) -> Option<Cursor> {
         if row >= self.total_rows || column >= self.columns_at(items, row) { return None; }
         match self.row(row).0 {
             Row::Assets(first) => Some(Cursor::Asset(items.get(first + column)?.path.clone())),
@@ -417,7 +454,7 @@ impl Layout {
         }
     }
 
-    fn locate(&mut self, state: &EditorState, items: &[DiskAssetEntry], target: &Cursor) -> Option<Position> {
+    fn locate(&mut self, state: &EditorState, items: ProjectItems<'_>, target: &Cursor) -> Option<Position> {
         if let Some(at) = self.keyboard_position && self.cursor(state, items, at).as_ref() == Some(target) {
             return Some(at);
         }
@@ -433,7 +470,7 @@ impl Layout {
         }
     }
 
-    fn vertical(&self, items: &[DiskAssetEntry], (row, col): Position, next: usize) -> Position {
+    fn vertical(&self, items: ProjectItems<'_>, (row, col): Position, next: usize) -> Position {
         // A slice takes the whole line. Return to its parent column on ArrowUp.
         let column = match (self.row(row).0, self.row(next).0) {
             (Row::Slice { item, .. }, Row::Assets(first)) if (first..first + self.columns).contains(&item) => item - first,
@@ -465,7 +502,7 @@ pub(super) fn visible_inspection(state: &EditorState) -> Option<Cursor> {
     let mut cache = state.project_rows.0.borrow_mut();
     let layout = cache.as_mut()?;
     if !layout.matches(state, filtered.as_ref(), layout.columns) { return None; }
-    let items = filtered.as_deref().unwrap_or(&state.disk_entries);
+    let items = state.project_view(filtered.as_deref());
     layout.locate(state, items, &target)?;
     Some(target)
 }
@@ -476,7 +513,7 @@ pub(super) fn displayed(state: &EditorState) -> Vec<Cursor> {
     let cache = state.project_rows.0.borrow();
     let Some(layout) = cache.as_ref() else { return Vec::new(); };
     if !layout.matches(state, filtered.as_ref(), layout.columns) { return Vec::new(); }
-    let items = filtered.as_deref().unwrap_or(&state.disk_entries);
+    let items = state.project_view(filtered.as_deref());
     let mut order = Vec::with_capacity(items.len());
     for row in 0..layout.total_rows {
         for col in 0..layout.columns_at(items, row) {
@@ -504,7 +541,7 @@ pub(crate) fn key(state: &mut EditorState, app: &mut me_app::App, code: winit::k
     let Some(layout) = cache.as_mut() else { return false; };
     let filtered = state.project_matches();
     if layout.total_rows == 0 || !layout.matches(state, filtered.as_ref(), layout.columns) { return false; }
-    let items = filtered.as_deref().unwrap_or(&state.disk_entries);
+    let items = state.project_view(filtered.as_deref());
     let selected = state.project_keyboard_cursor.clone().or_else(|| inspected(state));
     let found = selected.as_ref().and_then(|cursor| layout.locate(state, items, cursor));
     let (row, col) = found.unwrap_or((0, 0));
