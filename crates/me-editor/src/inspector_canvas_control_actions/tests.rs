@@ -148,6 +148,47 @@ fn canvas_control_editor_creation_entry_points_and_binding_undo() {
     assert!(editor.app.world.get::<RectMask2D>(plain).is_some());
 }
 
+
+#[test]
+fn input_field_edit_style_inspector_validates_edits_and_restores_undo() {
+    let mut editor = Editor::new();
+    editor.command("Menu_CreateUiInputField");
+    let input = editor.state.selected.unwrap();
+    let style = |editor: &Editor| editor.app.world.get::<UiInputField>(input).unwrap().effective_edit_style();
+    let before = style(&editor);
+    editor.field("Input_FieldBlinkInterval", "120");
+    assert_eq!(style(&editor).caret_blink_interval_ms, 120);
+    for invalid in ["NaN", "-1", "5001"] {
+        assert!(!super::valid_draft("Input_FieldBlinkInterval", invalid));
+    }
+    assert!(editor.state.undo(&mut editor.app).is_some());
+    assert_eq!(style(&editor), before);
+    for (trigger, selection) in [("Color_InputCaret", false), ("Color_InputSelection", true)] {
+        editor.click(trigger);
+        editor.click("ColorSwatch_4");
+        let after = style(&editor);
+        if selection {
+            assert_ne!(after.selection_color, before.selection_color);
+            assert_eq!(after.caret_color, before.caret_color);
+        } else {
+            assert_ne!(after.caret_color, before.caret_color);
+            assert_eq!(after.selection_color, before.selection_color);
+        }
+        assert!(editor.state.undo(&mut editor.app).is_some());
+        assert_eq!(style(&editor), before);
+        editor.state.close_menus();
+    }
+    editor.field("Input_FieldBlinkInterval", "0");
+    let custom = style(&editor);
+    assert_eq!(custom.caret_blink_interval_ms, 0);
+    editor.state.duplicate_selected(&mut editor.app);
+    let duplicate = editor.state.selected.unwrap();
+    assert_ne!(duplicate, input);
+    assert_eq!(editor.app.world.get::<UiInputField>(duplicate).unwrap().effective_edit_style(), custom);
+    assert_ne!(Slot::InputText.resolve(&editor.app.world, duplicate).unwrap(),
+        Slot::InputText.resolve(&editor.app.world, input).unwrap());
+}
+
 #[test]
 fn canvas_control_editor_inspector_recovery_and_narrow_hits() {
     let mut editor = Editor::new();

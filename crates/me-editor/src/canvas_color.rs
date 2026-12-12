@@ -7,16 +7,16 @@ use me_render::SpriteRenderer;
 use me_scene::{UiButton, UiImage, UiText};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum CanvasColor { Light2D, Sprite, Image, RawImage, Text, Normal, Hover, Focus, Press, Disabled, Tilemap, InputNormal, InputFocused, InputDisabled, Standard(StandardColor), DropZone(ZoneColor), ShapeFill, ShapeEdge }
+pub(crate) enum CanvasColor { Light2D, Sprite, Image, RawImage, Text, Normal, Hover, Focus, Press, Disabled, Tilemap, InputNormal, InputFocused, InputDisabled, InputCaret, InputSelection, Standard(StandardColor), DropZone(ZoneColor), ShapeFill, ShapeEdge }
 
 impl CanvasColor {
     pub(crate) fn from_trigger(id: &str) -> Option<Self> {
-        [Self::Light2D, Self::Sprite, Self::Image, Self::RawImage, Self::Text, Self::Normal, Self::Hover, Self::Focus, Self::Press, Self::Disabled, Self::Tilemap, Self::InputNormal, Self::InputFocused, Self::InputDisabled, Self::ShapeFill, Self::ShapeEdge].into_iter().find(|target| target.trigger() == id)
+        [Self::Light2D, Self::Sprite, Self::Image, Self::RawImage, Self::Text, Self::Normal, Self::Hover, Self::Focus, Self::Press, Self::Disabled, Self::Tilemap, Self::InputNormal, Self::InputFocused, Self::InputDisabled, Self::InputCaret, Self::InputSelection, Self::ShapeFill, Self::ShapeEdge].into_iter().find(|target| target.trigger() == id)
             .or_else(|| StandardColor::from_trigger(id).map(Self::Standard))
             .or_else(|| ZoneColor::ALL.into_iter().find(|color| color.trigger() == id).map(Self::DropZone))
     }
 
-    pub(crate) fn is_input(self) -> bool { matches!(self, Self::InputNormal | Self::InputFocused | Self::InputDisabled) }
+    pub(crate) fn is_input(self) -> bool { matches!(self, Self::InputNormal | Self::InputFocused | Self::InputDisabled | Self::InputCaret | Self::InputSelection) }
 
     pub(crate) fn is_shape(self) -> bool { matches!(self, Self::ShapeFill | Self::ShapeEdge) }
 
@@ -34,6 +34,7 @@ impl CanvasColor {
             Self::Normal => "OpenColor_BtnNormal", Self::Hover => "OpenColor_BtnHover", Self::Focus => "OpenColor_BtnFocus", Self::Press => "OpenColor_BtnPress",
             Self::Disabled => "OpenColor_BtnDisabled",
             Self::InputNormal => "Color_InputNormal", Self::InputFocused => "Color_InputFocused", Self::InputDisabled => "Color_InputDisabled",
+            Self::InputCaret => "Color_InputCaret", Self::InputSelection => "Color_InputSelection",
         }
     }
 
@@ -49,12 +50,29 @@ impl CanvasColor {
             Self::RawImage => world.get::<me_scene::UiRawImage>(entity).map(|v| v.tint),
             Self::Text => world.get::<UiText>(entity).map(|v| v.color),
             target if target.is_input() => world.get::<me_scene::UiInputField>(entity).map(|v| match target {
-                Self::InputNormal => v.normal_color, Self::InputFocused => v.focused_color, _ => v.disabled_color,
+                Self::InputNormal => v.normal_color, Self::InputFocused => v.focused_color,
+                Self::InputCaret => v.effective_edit_style().caret_color,
+                Self::InputSelection => v.effective_edit_style().selection_color,
+                _ => v.disabled_color,
             }),
             _ => world.get::<UiButton>(entity).map(|v| match self {
                 Self::Normal => v.normal_color, Self::Hover => v.hovered_color, Self::Focus => v.focused_color, Self::Press => v.pressed_color, _ => v.disabled_color,
             }),
         }.unwrap_or([1.0; 4])
+    }
+
+    pub(crate) fn write_input(self, field: &mut me_scene::UiInputField, color: [f32; 4]) {
+        match self {
+            Self::InputNormal => field.normal_color = color,
+            Self::InputFocused => field.focused_color = color,
+            Self::InputDisabled => field.disabled_color = color,
+            Self::InputCaret | Self::InputSelection => {
+                let mut style = field.effective_edit_style();
+                if self == Self::InputCaret { style.caret_color = color; } else { style.selection_color = color; }
+                field.set_edit_style(style);
+            }
+            _ => {}
+        }
     }
 
     pub(crate) fn write_shape(self, shape: &mut me_render::SpriteShape2D, color: [f32; 4]) {
@@ -74,7 +92,7 @@ impl CanvasColor {
             Self::Text => { if let Some(mut v) = world.get_mut::<UiText>(entity) { v.color = color; } }
             target if target.is_input() => {
                 if let Some(mut v) = world.get_mut::<me_scene::UiInputField>(entity) {
-                    match target { Self::InputNormal => v.normal_color = color, Self::InputFocused => v.focused_color = color, _ => v.disabled_color = color }
+                    target.write_input(&mut v, color);
                 }
             }
             _ => {

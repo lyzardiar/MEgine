@@ -336,6 +336,44 @@ fn input_state_tints_keep_the_authored_background_and_animated_text_encoding() {
     assert_eq!(label_color(&runtime, &world, placeholder), Some(disabled));
 }
 
+
+#[test]
+fn input_field_edit_style_draws_only_for_focused_caret_and_selection() {
+    let mut world = World::new();
+    let TextFixture { field, text, .. } = text_fixture(&mut world);
+    let mut runtime = CanvasRuntime::default();
+    runtime.begin_play(&mut world);
+    let style = me_scene::InputFieldEditStyle {
+        caret_color: [0.73, 0.18, 0.55, 1.0],
+        selection_color: [0.41, 0.15, 0.92, 0.44],
+        caret_blink_interval_ms: 0,
+    };
+    world.get_mut::<UiInputField>(field).unwrap().set_edit_style(style);
+    let viewport = CanvasViewport::from_target(420, 360, 1.0);
+    runtime.layout_frame(&mut world, viewport);
+    let visible = |rt: &CanvasRuntime, world: &World, color| {
+        rt.draw_commands(world, |_, _, _| None).into_iter().any(|draw| {
+            draw.entity == text && draw.color == color && matches!(draw.primitive, CanvasPrimitive::Solid { .. })
+        })
+    };
+    assert!(!visible(&runtime, &world, style.caret_color));
+    let point = local(&runtime, text, [60.0, 0.0]);
+    route(&mut runtime, &mut world, point, PointerAction::Press(Left));
+    route(&mut runtime, &mut world, point, PointerAction::Release(Left));
+    assert_eq!(runtime.focused_input(), Some(field));
+    assert!(runtime.route_text(&mut world, "abc", 2).value_changed);
+    assert!(visible(&runtime, &world, style.caret_color));
+    assert!(!visible(&runtime, &world, style.selection_color));
+    runtime.route_key(&mut world, CanvasKeySample {
+        key: KeyCode::ArrowLeft, time: 3, modifiers: Modifiers { shift: true, ..Default::default() },
+    }, None);
+    assert!(visible(&runtime, &world, style.selection_color));
+    world.get_mut::<UiInputField>(field).unwrap().interactable = false;
+    runtime.layout_frame(&mut world, viewport);
+    assert!(!visible(&runtime, &world, style.caret_color));
+    assert!(!visible(&runtime, &world, style.selection_color));
+}
+
 #[test]
 fn canvas_controls_text_ime_quota_cancel_callback_dedup_two_esc_and_confirm() {
     let mut world = World::new();

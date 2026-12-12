@@ -46,7 +46,7 @@ struct EntityAudioV25 {
     tilemap: Option<SerializedTilemap>,
     ui_rect_mask_2d: Option<SerializedRectMask2D>,
     ui_scroll_rect: Option<SerializedScrollRect>,
-    ui_input_field: Option<SerializedUiInputField>,
+    ui_input_field: Option<crate::format::legacy::input_field_v84::InputFieldV84>,
     ui_navigation: Option<SerializedUiNavigation>,
     scripts: Vec<SlotV11>,
     /// Omitted if the next ID can be inferred from the surviving slots.
@@ -122,7 +122,7 @@ pub(in crate::format) fn decode_bin_v25_audio(payload: &[u8]) -> Result<SceneAss
             ui_rect_mask_2d: row.ui_rect_mask_2d,
             ui_scroll_rect: row.ui_scroll_rect,
             ui_scrollbar: None, aspect_ratio_fitter: None, lod_group: None, ui_text_overflow: None, composite_collider_2d: None, composite_member_2d: None,
-            ui_input_field: row.ui_input_field,
+            ui_input_field: row.ui_input_field.map(Into::into),
             ui_navigation: row.ui_navigation,
             scripts: row.scripts.into_iter().map(Into::into).collect(),
             scripts_next_slot_id: row.scripts_next_slot_id,

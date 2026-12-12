@@ -185,7 +185,10 @@ fn edit_ops(app: &mut App, e: Entity, edit: Edit, move_content: Option<bool>) ->
 }
 
 pub(crate) fn is_field(id: &str) -> bool {
-    drag_drop::is_field(id) || standard::is_field(id) || PADDING.contains(&id) || SOFTNESS.contains(&id) || NORM.contains(&id) || matches!(id, "Input_ScrollSensitivity" | "Input_ScrollDragThreshold" | "Input_FieldInitialText" | "Input_FieldCharLimit") || id.starts_with("Input_InputEvent")
+    drag_drop::is_field(id) || standard::is_field(id) || PADDING.contains(&id) || SOFTNESS.contains(&id) || NORM.contains(&id) || matches!(id, "Input_ScrollSensitivity" | "Input_ScrollDragThreshold" | "Input_FieldInitialText" | "Input_FieldCharLimit" | "Input_FieldBlinkInterval") || id.starts_with("Input_InputEvent")
+}
+fn blink_interval(text: &str) -> Option<u32> {
+    text.trim().parse::<u32>().ok().filter(|value| *value <= me_scene::InputFieldEditStyle::MAX_CARET_BLINK_INTERVAL_MS)
 }
 fn number(text: &str) -> Option<f32> { text.trim().parse::<f32>().ok().filter(|n| n.is_finite()) }
 fn softness_number(text: &str) -> Option<u32> {
@@ -202,6 +205,7 @@ pub(crate) fn valid_draft(id: &str, text: &str) -> bool {
     if drag_drop::is_field(id) { return drag_drop::valid_draft(id, text); }
     if standard::is_field(id) { return standard::valid_draft(id, text); }
     if SOFTNESS.contains(&id) { return softness_number(text).is_some(); }
+    if id == "Input_FieldBlinkInterval" { return blink_interval(text).is_some(); }
     !is_field(id) || id == "Input_FieldInitialText" || id.starts_with("Input_InputEvent")
         || if id == "Input_FieldCharLimit" { text.trim().parse::<i64>().is_ok() } else { number(text).is_some() }
 }
@@ -224,6 +228,7 @@ pub(crate) fn value(world: &World, e: Entity, id: &str) -> Option<String> {
         "Input_ScrollDragThreshold" => world.get::<ScrollRect>(e)?.drag_threshold_px.to_string(),
         "Input_FieldInitialText" => world.get::<UiInputField>(e)?.text.clone(),
         "Input_FieldCharLimit" => world.get::<UiInputField>(e)?.character_limit.to_string(),
+        "Input_FieldBlinkInterval" => world.get::<UiInputField>(e)?.effective_edit_style().caret_blink_interval_ms.to_string(),
         _ => {
             let (binding, part) = event_field(world.get::<UiInputField>(e)?, id)?;
             match binding { InputTextBinding::SyncText { target_name, prefix } => if part == "Prefix" { prefix.clone() } else { target_name.clone() },
@@ -278,6 +283,11 @@ fn field_change(world: &World, e: Entity, id: &str, text: &str) -> Option<(&'sta
         match id {
             "Input_FieldInitialText" => input.text = normalized_text(&input, text),
             "Input_FieldCharLimit" => input.character_limit = int(4096),
+            "Input_FieldBlinkInterval" => {
+                let mut style = input.effective_edit_style();
+                style.caret_blink_interval_ms = blink_interval(text)?;
+                input.set_edit_style(style);
+            }
             _ => if let Some((_, part)) = event_field(&input, id) {
                 let binding = if id.starts_with("Input_InputEventSubmit") { &mut input.on_submit } else { &mut input.on_value_changed };
                 match binding { InputTextBinding::SyncText { target_name, prefix } => *if part == "Prefix" { prefix } else { target_name } = text.into(),

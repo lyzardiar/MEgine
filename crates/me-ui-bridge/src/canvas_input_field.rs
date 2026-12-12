@@ -10,7 +10,7 @@ use me_platform::{KeyCode, Modifiers};
 use me_scene::{CanvasBindingSlot, InputContentType, InputLineType, InputTextBinding, UiInputField, UiText};
 use me_script::call_canvas_global_input;
 use me_ui::rect_layout::{clip_bounds, intersect_rect};
-use me_ui::text_edit::{CARET_BLINK_INTERVAL_MS, TextEdit, TextEditDisplay, TextEditLayout, TextEditOptions, TextMove};
+use me_ui::text_edit::{TextEdit, TextEditDisplay, TextEditLayout, TextEditOptions, TextMove};
 use me_ui::{CanvasFontQuery, CanvasTextLayout, CanvasTextStyle, FontKind, TextAlign, TextEngine, TextRun, UiRect};
 use std::collections::HashMap;
 use std::ops::Range;
@@ -455,10 +455,10 @@ impl CanvasInputFields {
         result
     }
 
-    pub fn visible_caret(&self, owner: Entity, visual: &InputVisual) -> Option<UiRect> {
+    pub fn visible_caret(&self, owner: Entity, visual: &InputVisual, interval_ms: u32) -> Option<UiRect> {
         let focus = self.focus.as_ref().filter(|focus| focus.receiver.entity == owner)?;
-        let interval = focus.blink_start.elapsed().as_millis() / u128::from(CARET_BLINK_INTERVAL_MS);
-        (focus.edit.is_composing() || interval.is_multiple_of(2)).then_some(visual.caret).flatten()
+        (focus.edit.is_composing() || caret_phase_visible(focus.blink_start.elapsed().as_millis(), interval_ms))
+            .then_some(visual.caret).flatten()
     }
 
     pub fn read_only_flash(&self, owner: Entity) -> bool {
@@ -556,5 +556,17 @@ fn dispatch(world: &mut World, owner: Entity, binding: InputTextBinding, text: &
         InputTextBinding::ScriptCallback { fn_name } => {
             let _ = call_canvas_global_input(world, owner, &fn_name, text, count);
         }
+    }
+}
+
+fn caret_phase_visible(elapsed_ms: u128, interval_ms: u32) -> bool {
+    interval_ms == 0 || (elapsed_ms / u128::from(interval_ms)).is_multiple_of(2)
+}
+
+#[test]
+fn input_field_edit_style_blink_uses_interval_and_keeps_zero_visible() {
+    for (elapsed, interval, visible) in [(0, 530, true), (529, 530, true), (530, 530, false),
+        (800, 400, true), (800, 500, false), (50_000, 0, true)] {
+        assert_eq!(caret_phase_visible(elapsed, interval), visible);
     }
 }

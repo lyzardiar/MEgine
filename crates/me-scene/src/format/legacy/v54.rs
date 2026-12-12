@@ -43,7 +43,7 @@ struct EntityV54 {
     ui_rect_mask_2d: Option<SerializedRectMask2D>,
     ui_scroll_rect: Option<SerializedScrollRect>,
     ui_scrollbar: Option<crate::SerializedUiScrollbar>,
-    ui_input_field: Option<SerializedUiInputField>,
+    ui_input_field: Option<crate::format::legacy::input_field_v84::InputFieldV84>,
     ui_navigation: Option<SerializedUiNavigation>,
     scripts: Vec<ScriptSlot>,
     /// Omitted if the next ID can be inferred from the surviving slots.
@@ -147,7 +147,7 @@ impl From<EntityV54> for EntityRecord {
             ui_rect_mask_2d: row.ui_rect_mask_2d,
             ui_scroll_rect: row.ui_scroll_rect,
             ui_scrollbar: row.ui_scrollbar,
-            ui_input_field: row.ui_input_field,
+            ui_input_field: row.ui_input_field.map(Into::into),
             ui_navigation: row.ui_navigation,
             scripts: row.scripts,
             scripts_next_slot_id: row.scripts_next_slot_id,

@@ -393,6 +393,18 @@ impl Form<'_> {
             let btn = color_swatch_btn(self.tree, self.state, id, color);
             self.tree.add_child(row, btn);
         }
+        crate::inspector_2d::canvas_form::heading(self.tree, self.body, "InputEditStyleTitle", "Text Editing");
+        let edit_style = input.effective_edit_style();
+        for (id, title, color) in [
+            ("Color_InputCaret", "Caret Color", edit_style.caret_color),
+            ("Color_InputSelection", "Selection Color", edit_style.selection_color),
+        ] {
+            let row = self.row(id, title, 24.0, self.narrow());
+            let swatch = color_swatch_btn(self.tree, self.state, id, color);
+            self.tree.add_child(row, swatch);
+        }
+        self.field("Input_FieldBlinkInterval", "Caret Blink Interval (ms)");
+        self.caption("Lbl_InputBlinkInterval", "0 keeps the caret visible.", pk::MUTED);
         crate::inspector_2d::canvas_form::heading(self.tree, self.body, "InputEventTitle", "Events");
         let history = self.app.world.get_resource::<me_ui_bridge::CanvasRuntime>().filter(|_| self.state.is_playing).map(|runtime| runtime.input_history(&self.app.world, self.e));
         for (id, title, key, event, count) in [

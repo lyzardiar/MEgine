@@ -1,4 +1,4 @@
-//! Frozen MSCENE73 through MSCENE83 layouts from parallel scene writers.
+//! Frozen MSCENE73 through MSCENE84 layouts from parallel scene writers.
 use super::CameraFollowV72;
 use super::particle_v72::{LimitParticle, ParticleV72, TrailLimitParticle, TrailParticle};
 use super::sprite_renderer::{LegacySpriteRenderer, SpriteRendererV74};
@@ -157,6 +157,19 @@ pub(in crate::format) fn decode_bin_v83(payload: &[u8]) -> Result<SceneAsset, Sc
     Err(SceneFormatError::Binary("unrecognized MSCENE83 entity layout".into()))
 }
 
+archive_scene!(@graphics [UiImage] [UiText] SerializedSpriteRenderer, SerializedParticleSystem2D, SerializedCameraFollow2D, [sprite_shape_2d: Option<SerializedSpriteShape2D>,],
+    [spot_light: Option<me_render::SpotLight>,], EntityV84, SceneV84,
+    buoyancy_effector_2d: Option<BuoyancyEffector2D>, navmesh_link_3d: Option<crate::NavMeshLink3D>, one_way_platform_2d: Option<OneWayPlatform2D>,
+    timeline_player: Option<SerializedTimelinePlayer>, animator_controller: Option<SerializedAnimatorController>,
+    collider_material_3d: Option<me_physics::ColliderMaterial3D>, static_mesh_3d: Option<crate::skinning_3d::StaticMesh3D>);
+
+pub(in crate::format) fn decode_bin_v84(payload: &[u8]) -> Result<SceneAsset, SceneFormatError> {
+    decode_scene_layout!(payload, 84, ArchivedSceneV84, SceneV84, navmesh_surface_3d, nav_agent_3d, ui_event_trigger,
+        surface_effector_2d, ui_raw_image, constant_force_2d, relative_joint_2d, sprite_shape_2d, buoyancy_effector_2d, navmesh_link_3d,
+        one_way_platform_2d, spot_light, timeline_player, animator_controller, collider_material_3d, static_mesh_3d);
+    Err(SceneFormatError::Binary("unrecognized MSCENE84 entity layout".into()))
+}
+
 #[test]
 fn v83_text_auto_size_is_opt_in_and_round_trips_both_formats() {
     let text = UiText { text: "<b>Label</b>".into(), rich_text: true, raycast_padding: [1.0, -2.0, 0.0, 3.0], ..Default::default() };
@@ -172,7 +185,7 @@ fn v83_text_auto_size_is_opt_in_and_round_trips_both_formats() {
     assert!(!ron::to_string(&scene).unwrap().contains("auto_size"));
     scene.entities[0].ui_text.as_mut().unwrap().auto_size = crate::UiTextAutoSize { enabled: true, min: 8.5, max: 31.0 };
     let output = encode_scene_bin(&scene).unwrap();
-    assert_eq!(&output[..8], b"MSCENE84");
+    assert_eq!(&output[..8], SCENE_BIN_MAGIC);
     assert_eq!(binary::decode_scene_bin(&output).unwrap(), scene);
     assert_eq!(decode_scene_ron(&ron::to_string(&scene).unwrap()).unwrap(), scene);
 }
@@ -202,7 +215,7 @@ fn v82_frozen_graphics_migrate_with_zero_raycast_padding_and_keep_static_source(
     row.ui_image.as_mut().unwrap().raycast_padding = [1.0, 2.0, 3.0, 4.0];
     row.ui_text.as_mut().unwrap().raycast_padding = [-5.0, 0.0, -7.0, 8.0];
     let output = encode_scene_bin(&scene).unwrap();
-    assert_eq!(&output[..8], b"MSCENE84");
+    assert_eq!(&output[..8], SCENE_BIN_MAGIC);
     assert_eq!(binary::decode_scene_bin(&output).unwrap(), scene);
     assert_eq!(decode_scene_ron(&ron::to_string(&scene).unwrap()).unwrap(), scene);
 }
@@ -750,4 +763,34 @@ fn buoyancy_effector_archive_tests_preserve_polygon_camera_and_default_particle_
     assert_eq!(row.navmesh_link_3d, Some(link));
     assert_eq!(row.particle_system_2d.as_ref(), Some(&particle));
     assert_eq!(row.buoyancy_effector_2d, Some(buoyancy));
+}
+
+#[test]
+fn input_field_edit_style_reads_mscene84_and_round_trips_both_formats() {
+    let original = SerializedUiInputField {
+        text: "草稿".into(),
+        text_entity: crate::CanvasEntityBinding::Missing(2),
+        read_only: true,
+        ..Default::default()
+    };
+    let old = SceneV84 { schema_version: 84, entities: vec![EntityV84 {
+        stable_id: 1, ui_input_field: Some(original.clone().into()), ..Default::default()
+    }], ..Default::default() };
+    let mut bytes = b"MSCENE84".to_vec();
+    bytes.extend_from_slice(&rkyv::to_bytes::<rkyv::rancor::Error>(&old).unwrap());
+    let mut scene = binary::decode_scene_bin(&bytes).unwrap();
+    let loaded = scene.entities[0].ui_input_field.as_ref().unwrap();
+    assert_eq!(loaded, &original);
+    assert_eq!(loaded.effective_edit_style(), crate::InputFieldEditStyle::default());
+    assert!(!ron::to_string(&scene).unwrap().contains("edit_style"));
+    let style = crate::InputFieldEditStyle {
+        caret_color: [0.8, 0.1, 0.2, 1.0],
+        selection_color: [0.1, 0.8, 0.2, 0.35],
+        caret_blink_interval_ms: 0,
+    };
+    scene.entities[0].ui_input_field.as_mut().unwrap().set_edit_style(style);
+    let bytes = encode_scene_bin(&scene).unwrap();
+    assert_eq!(&bytes[..8], SCENE_BIN_MAGIC);
+    assert_eq!(binary::decode_scene_bin(&bytes).unwrap(), scene);
+    assert_eq!(decode_scene_ron(&ron::to_string(&scene).unwrap()).unwrap(), scene);
 }

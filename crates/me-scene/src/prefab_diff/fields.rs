@@ -260,7 +260,7 @@ const CANVAS: &[Component] = &[
     component!(ui_virtual_list: enabled, scroll_rect, row_template, item_count, row_height, row_spacing, padding, overscan_rows, max_pool_extra, on_bind_row;),
     component!(ui_scrollbar: interactable, axis, handle_rect, scroll_rect, value, size;),
     component!(ui_input_field: interactable, text, character_limit, line_type, content_type, read_only, text_entity, placeholder_entity,
-        normal_color, focused_color, disabled_color, on_value_changed, on_submit;),
+        normal_color, focused_color, disabled_color, on_value_changed, on_submit, edit_style;),
     component!(ui_navigation: mode, select_on_up, select_on_down, select_on_left, select_on_right, wrap_around;),
     component!(ui_event_trigger: click_to_focus, pointer_enter, pointer_exit, pointer_click, focus_gained, focus_lost;),
     component!(layout_group: enabled, padding, child_alignment, kind;),

@@ -279,7 +279,7 @@ fn set_input_color(app: &mut App, state: &mut EditorState, e: me_ecs::Entity, ta
     } else if let CanvasColor::DropZone(target) = target {
         target.commit(state, app, e, color);
     } else if target.get(&app.world, e) != color && let Some(mut field) = app.world.get::<me_scene::UiInputField>(e).cloned() {
-        match target { CanvasColor::InputNormal => field.normal_color = color, CanvasColor::InputFocused => field.focused_color = color, _ => field.disabled_color = color }
+        target.write_input(&mut field, color);
         crate::canvas_ops::edit_components(state, app, e, "Change Input Field Color", [me_scene::transaction::CanvasComponentEdit::InputField(Some(field))]);
     }
 }

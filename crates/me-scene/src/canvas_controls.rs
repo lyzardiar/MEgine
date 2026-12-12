@@ -159,6 +159,39 @@ pub enum InputTextBinding {
     ScriptCallback { fn_name: String },
 }
 
+/// Appearance of the editing overlays in a focused Canvas Input Field.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, Archive, RkyvSerialize, RkyvDeserialize)]
+#[serde(default)]
+pub struct InputFieldEditStyle {
+    pub caret_color: [f32; 4],
+    pub selection_color: [f32; 4],
+    /// Milliseconds per visible or hidden phase. Zero keeps the caret visible.
+    pub caret_blink_interval_ms: u32,
+}
+
+impl Default for InputFieldEditStyle {
+    fn default() -> Self {
+        Self {
+            caret_color: [97.0 / 255.0, 175.0 / 255.0, 239.0 / 255.0, 1.0],
+            selection_color: [0.24, 0.52, 0.96, 0.38],
+            caret_blink_interval_ms: 530,
+        }
+    }
+}
+
+impl InputFieldEditStyle {
+    pub const MAX_CARET_BLINK_INTERVAL_MS: u32 = 5000;
+
+    fn normalized(self) -> Self {
+        let default = Self::default();
+        Self {
+            caret_color: normalize_state_color(self.caret_color, default.caret_color),
+            selection_color: normalize_state_color(self.selection_color, default.selection_color),
+            caret_blink_interval_ms: self.caret_blink_interval_ms.min(Self::MAX_CARET_BLINK_INTERVAL_MS),
+        }
+    }
+}
+
 pub type UiInputField = UiInputFieldData<RuntimeCanvasEntityBinding>;
 pub type SerializedUiInputField = UiInputFieldData<CanvasEntityBinding>;
 
@@ -179,6 +212,8 @@ pub struct UiInputFieldData<B: Send + Sync + 'static> {
     pub disabled_color: [f32; 4],
     pub on_value_changed: InputTextBinding,
     pub on_submit: InputTextBinding,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub edit_style: Option<InputFieldEditStyle>,
 }
 
 impl<B: Default + Send + Sync + 'static> Default for UiInputFieldData<B> {
@@ -187,18 +222,29 @@ impl<B: Default + Send + Sync + 'static> Default for UiInputFieldData<B> {
             interactable: true, text: String::new(), character_limit: 0, line_type: InputLineType::SingleLine,
             content_type: InputContentType::Standard, read_only: false, text_entity: B::default(), placeholder_entity: B::default(),
             normal_color: [0.08, 0.09, 0.11, 0.95], focused_color: [0.88, 0.94, 1.0, 1.0], disabled_color: [0.09, 0.10, 0.12, 0.45],
-            on_value_changed: InputTextBinding::None, on_submit: InputTextBinding::None,
+            on_value_changed: InputTextBinding::None, on_submit: InputTextBinding::None, edit_style: None,
         }
     }
 }
 
 impl<B: Send + Sync + 'static> UiInputFieldData<B> {
+    pub fn effective_edit_style(&self) -> InputFieldEditStyle {
+        self.edit_style.unwrap_or_default().normalized()
+    }
+
+    pub fn set_edit_style(&mut self, style: InputFieldEditStyle) {
+        let style = style.normalized();
+        self.edit_style = (style != InputFieldEditStyle::default()).then_some(style);
+    }
+
     pub(crate) fn map_bindings<T: Send + Sync + 'static>(self, mut map: impl FnMut(B) -> T) -> UiInputFieldData<T> {
+        let style = self.effective_edit_style();
         let Self { interactable, text, character_limit, line_type, content_type, read_only, text_entity, placeholder_entity,
-            normal_color, focused_color, disabled_color, on_value_changed, on_submit } = self;
+            normal_color, focused_color, disabled_color, on_value_changed, on_submit, .. } = self;
         UiInputFieldData {
             interactable, text, character_limit, line_type, content_type, read_only, text_entity: map(text_entity), placeholder_entity: map(placeholder_entity),
             normal_color, focused_color, disabled_color, on_value_changed, on_submit,
+            edit_style: (style != InputFieldEditStyle::default()).then_some(style),
         }
     }
 }

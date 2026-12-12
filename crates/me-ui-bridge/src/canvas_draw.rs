@@ -354,7 +354,10 @@ impl CanvasRuntime {
                     let Some(visual) = self.inputs.visuals.get(&node.entity).filter(|visual| {
                         visual.owner == owner && visual.password == (field.content_type == InputContentType::Password)
                     }) else { continue; };
-                    for &selection in &visual.selections { solid(selection, visible_rect, [0.24, 0.52, 0.96, 0.38]); }
+                    let edit_style = field.effective_edit_style();
+                    if !coverage {
+                        for &selection in &visual.selections { solid(selection, visible_rect, edit_style.selection_color); }
+                    }
                     if !visual.text.is_empty() {
                         let primitive = input_text_primitive(visual, text.font_size * node.target_scale_y);
                         let rect = UiRect { x: rect.x - visual.scroll_x, ..rect };
@@ -365,8 +368,8 @@ impl CanvasRuntime {
                     }
                     if coverage { continue; }
                     for &underline in &visual.underlines { push_solid(&mut commands, node.entity, underline, visible_rect, with_alpha(rgba([56, 189, 248, 255]), alpha), projected); }
-                    if let Some(caret) = self.inputs.visible_caret(owner, visual) {
-                        push_solid(&mut commands, node.entity, caret, visible_rect, with_alpha(rgba([97, 175, 239, 255]), alpha), projected);
+                    if let Some(caret) = self.inputs.visible_caret(owner, visual, edit_style.caret_blink_interval_ms) {
+                        push_solid(&mut commands, node.entity, caret, visible_rect, with_alpha(edit_style.caret_color, alpha), projected);
                     }
                     continue;
                 }

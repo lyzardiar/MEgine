@@ -153,8 +153,9 @@ mod particle_v71;
 mod particle_v72;
 mod v72;
 pub(super) use v72::decode_bin_v72;
+mod input_field_v84;
 mod v73;
-pub(super) use v73::{decode_bin_v73, decode_bin_v74, decode_bin_v75, decode_bin_v76, decode_bin_v77, decode_bin_v78, decode_bin_v79, decode_bin_v80, decode_bin_v81, decode_bin_v82, decode_bin_v83};
+pub(super) use v73::{decode_bin_v73, decode_bin_v74, decode_bin_v75, decode_bin_v76, decode_bin_v77, decode_bin_v78, decode_bin_v79, decode_bin_v80, decode_bin_v81, decode_bin_v82, decode_bin_v83, decode_bin_v84};
 #[cfg(test)]
 pub(super) use v73::encode_particle_limit_legacy_fixture;
 #[cfg(test)]

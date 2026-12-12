@@ -136,7 +136,7 @@ impl From<InputV10> for SerializedUiInputField {
         Self { interactable: input.interactable, text: input.text, character_limit: input.character_limit,
             line_type, content_type, read_only: input.read_only, text_entity: input.text_entity.into(), placeholder_entity: input.placeholder_entity.into(),
             normal_color: input.normal_color, focused_color: input.focused_color, disabled_color: input.disabled_color,
-            on_value_changed: input.on_value_changed.into(), on_submit: input.on_submit.into() }
+            on_value_changed: input.on_value_changed.into(), on_submit: input.on_submit.into(), edit_style: None }
     }
 }
 
