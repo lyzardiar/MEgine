@@ -98,7 +98,7 @@ fn frame_selected_uses_world_bounds_and_scene_aspect() {
     editor.state.scene_view_aspect.set(0.4);
     editor.key(KeyCode::KeyF, ModifiersState::empty());
     let narrow_distance = editor.state.cam_distance;
-    let bounds = crate::mesh_inspector::resolve_mesh_meta(&editor.state, editor.app.world.get::<MeshRenderer>(child).unwrap().mesh_id);
+    let bounds = crate::mesh_inspector::resolve_mesh_meta(&editor.state, editor.app.world.get::<MeshRenderer>(child).unwrap().mesh_id).unwrap();
     let matrix = editor.world(child).to_mat4();
     let camera = editor.state.build_scene_camera(0.4);
     for x in [bounds.aabb_min[0], bounds.aabb_max[0]] {

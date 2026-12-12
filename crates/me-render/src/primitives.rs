@@ -69,6 +69,31 @@ impl MeshMetadata {
     }
 }
 
+/// The six fixed renderer slots and the exact geometry uploaded for each.
+pub(crate) fn builtin_meshes() -> [(&'static str, CookedMesh); 6] {
+    [
+        ("Cube", create_cube_mesh(0.5)),
+        ("Sphere", create_sphere_mesh(0.5, 24, 32)),
+        ("Plane", create_plane_mesh(10.0)),
+        ("Capsule", create_capsule_mesh(0.5, 1.0, 12, 24)),
+        ("Cylinder", create_cylinder_mesh(0.5, 2.0, 24)),
+        ("Quad", create_quad_mesh(0.5)),
+    ]
+}
+
+pub fn builtin_mesh_metadata(mesh_id: u32) -> Option<&'static MeshMetadata> {
+    if mesh_id >= 6 { return None; }
+    static META: std::sync::OnceLock<[MeshMetadata; 6]> = std::sync::OnceLock::new();
+    Some(&META.get_or_init(|| {
+        let mut id = 0;
+        builtin_meshes().map(|(name, mesh)| {
+            let metadata = MeshMetadata::from_cooked(id, name, None, true, &mesh);
+            id += 1;
+            metadata
+        })
+    })[mesh_id as usize])
+}
+
 /// Fallback local AABB for built-in mesh slots when `SceneRenderer` is not available (e.g. BVH picking).
 pub fn builtin_mesh_aabb(mesh_id: u32) -> ([f32; 3], [f32; 3]) {
     match mesh_id {

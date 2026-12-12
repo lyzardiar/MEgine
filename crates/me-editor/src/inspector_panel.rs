@@ -425,7 +425,7 @@ pub fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState, w: f32
 
     if let Some(ref mr) = mesh_comp {
         let meta = resolve_mesh_meta(state, mr.mesh_id);
-        attach_dual_preview_drawer(tree, outer, state, &meta, w);
+        attach_dual_preview_drawer(tree, outer, state, meta.as_ref(), false, w);
     }
     outer
 }

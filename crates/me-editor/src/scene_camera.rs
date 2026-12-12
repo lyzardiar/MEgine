@@ -193,8 +193,10 @@ impl EditorState {
         if crate::rect_tool::focus(self, app) { return; }
         let Some(entity) = self.selected else { return };
         let Some(world) = focus_matrix(&app.world, entity) else { return };
-        let framed = if let Some(mesh) = app.world.get::<me_render::MeshRenderer>(entity).filter(|mesh| mesh.enabled && mesh.mesh_id != u32::MAX) {
-            let bounds = crate::mesh_inspector::resolve_mesh_meta(self, mesh.mesh_id);
+        let bounds = app.world.get::<me_render::MeshRenderer>(entity)
+            .filter(|mesh| mesh.enabled && mesh.mesh_id != u32::MAX)
+            .and_then(|mesh| crate::mesh_inspector::resolve_mesh_meta(self, mesh.mesh_id));
+        let framed = if let Some(bounds) = bounds {
             let corners = std::array::from_fn::<_, 8, _>(|corner| world.transform_point3(Vec3::from_array(
                 std::array::from_fn(|axis| if corner & (1 << axis) == 0 { bounds.aabb_min[axis] } else { bounds.aabb_max[axis] })
             )));

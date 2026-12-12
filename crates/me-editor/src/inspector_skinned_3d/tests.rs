@@ -258,3 +258,53 @@ fn skin3d_ui_missing_model_drag_rebind_restores_and_undoes_binding() {
     assert_eq!(state.undo(&mut app).as_deref(), Some("Rebind Skinned Mesh 3D"));
     assert_eq!(SerializedSkinnedMesh3D::from(app.world.get::<SkinnedMesh3D>(entity).unwrap()), missing);
 }
+
+#[test]
+fn mesh_info_project_model_uses_its_mesh_in_lit_and_albedo_without_a_material_tab() {
+    use crate::state::PreviewMode;
+    use me_gpu::{GpuDevice, GpuDeviceConfig, OffscreenCaptureTarget};
+    use me_render::{DebugViewMode, FrameTarget};
+
+    let project = stage();
+    let path = model(project.path(), "Preview", 1.0);
+    let mut app = crate::build_editor_app(true);
+    let mut state = EditorState::for_project(project.path().to_owned(), project.path().join("assets"));
+    state.selected_asset = Some(path.clone());
+    state.focus_panel = FocusPanel::Project;
+    state.show_material_preview = true;
+    // Material was selected previously for a different Inspector target.
+    state.preview_mode = PreviewMode::Material;
+    let ui = inspector(&app, &state, 200.0, 500.0);
+    assert!(find_rect(&ui, "PreviewMode_Mesh").is_none());
+    assert!(find_rect(&ui, "PreviewMode_Mat").is_none());
+    assert!(ui.iter().any(|(_, node)| node.name == "PreviewFooter::lbl"
+        && matches!(&node.kind, WidgetKind::Label { text, .. } if text == "Mesh preview unavailable")));
+    let albedo_button = rect(&ui, "PrevShade_Albedo");
+    assert!(albedo_button.width > 20.0 && albedo_button.x + albedo_button.width <= 200.0);
+
+    let gpu = GpuDevice::new_headless(GpuDeviceConfig::default()).expect("headless adapter");
+    let output = OffscreenCaptureTarget::new(&gpu, 96, 96);
+    let mut renderer = SceneRenderer::new(gpu.clone(), output.format);
+    sync_preview(&state, &mut renderer);
+    let mesh = metadata(&state, &path).unwrap();
+    assert_ne!(mesh.mesh_id, 1);
+    assert_eq!(mesh.vertex_count, 3);
+
+    let lit = crate::viewport_scene::build_preview_scene(&app, &state, 1.0);
+    assert_eq!(lit.draws[0].mesh_id, mesh.mesh_id);
+    assert!(control_actions::handle_unity_command("PrevShade_Albedo", &mut state, &mut app, None));
+    let albedo = crate::viewport_scene::build_preview_scene(&app, &state, 1.0);
+    assert_eq!(albedo.debug_mode, DebugViewMode::Albedo);
+    assert_eq!(albedo.draws[0].mesh_id, mesh.mesh_id);
+    assert_eq!(albedo.draws[0].base_color, [0.4, 0.2, 0.5, 1.0]);
+    let mut capture = |scene: &ExtractedScene| {
+        renderer.render_urp_with_debug(scene, FrameTarget {
+            color: &output.view, depth: None, size: [96, 96], format: output.format
+        }, None);
+        output.readback_rgba8(&gpu).unwrap()
+    };
+    let lit_pixels = capture(&lit);
+    let albedo_pixels = capture(&albedo);
+    assert!(lit_pixels.chunks_exact(4).zip(albedo_pixels.chunks_exact(4)).any(|(a, b)|
+        a.iter().zip(b).take(3).any(|(a, b)| a.abs_diff(*b) > 5)));
+}

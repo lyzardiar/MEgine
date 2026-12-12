@@ -17,7 +17,7 @@ use crate::theme_ext::pk;
 use me_app::App;
 use me_base::Vec3;
 use me_ecs::{Entity, WorldTransform};
-use me_render::{builtin_mesh_aabb, DebugViewMode, MeshMetadata, MeshRenderer};
+use me_render::{builtin_mesh_metadata, DebugViewMode, MeshMetadata, MeshRenderer};
 use me_ui::icons::lucide as ic;
 use me_ui::{Align, FlexDir, FontKind, TextAlign, UiNodeId, UiStyle, UiTree, WidgetKind};
 use std::path::Path;
@@ -30,35 +30,9 @@ pub const PREVIEW_HDR_H: f32 = 28.0;
 pub const PREVIEW_VP_H: f32 = 148.0;
 pub const PREVIEW_FOOT_H: f32 = 22.0;
 
-pub fn resolve_mesh_meta(state: &EditorState, mesh_id: u32) -> MeshMetadata {
-    if let Some(m) = state.mesh_registry_snapshot.iter().find(|m| m.mesh_id == mesh_id) {
-        return m.clone();
-    }
-    let (name, verts, tris) = match mesh_id {
-        0 => ("Cube", 24, 12),
-        1 => ("Sphere", 825, 1536),
-        2 => ("Plane", 121, 200),
-        3 => ("Capsule", 625, 1200),
-        4 => ("Cylinder", 102, 96),
-        5 => ("Quad", 4, 2),
-        _ => ("Mesh", 0, 0),
-    };
-    let (mn, mx) = builtin_mesh_aabb(mesh_id);
-    MeshMetadata {
-        mesh_id,
-        name: name.into(),
-        source_path: None,
-        is_builtin: mesh_id <= 5,
-        vertex_count: verts,
-        triangle_count: tris,
-        submesh_count: 1,
-        vertex_stride: 48,
-        vram_bytes: verts as u64 * 48 + tris as u64 * 12,
-        aabb_min: mn,
-        aabb_max: mx,
-        sphere_center: [0.0; 3],
-        sphere_radius: 0.5,
-    }
+pub fn resolve_mesh_meta(state: &EditorState, mesh_id: u32) -> Option<MeshMetadata> {
+    state.mesh_registry_snapshot.iter().find(|meta| meta.mesh_id == mesh_id)
+        .or_else(|| builtin_mesh_metadata(mesh_id)).cloned()
 }
 
 pub fn build_unity_mesh_sections(
@@ -74,10 +48,11 @@ pub fn build_unity_mesh_sections(
         let path = app.world.get::<me_scene::skinning_3d::StaticMesh3D>(e).map(|binding| binding.model_path.as_str())
             .or_else(|| app.world.get::<me_render::SkinnedMesh3D>(e).map(|binding| binding.model_path.as_str()));
         format!("Unresolved: {}", path.unwrap_or("select model"))
-    } else if meta.is_builtin {
-        format!("{} (Built-in #{})", meta.name, meta.mesh_id)
+    } else if let Some(meta) = &meta {
+        if meta.is_builtin { format!("{} (Built-in #{})", meta.name, meta.mesh_id) }
+        else { format!("{} (#{})", meta.name, meta.mesh_id) }
     } else {
-        format!("{} (#{})", meta.name, meta.mesh_id)
+        format!("Mesh #{} unavailable", mr.mesh_id)
     };
 
     // 1. MESH FILTER COMPONENT
@@ -88,7 +63,7 @@ pub fn build_unity_mesh_sections(
         content,
         "Fold_MeshFilter",
         Some((ic::HEXAGON, pk::IC_MESH)),
-        &format!("{} (Mesh Filter)", meta.name),
+        &format!("{} (Mesh Filter)", meta.as_ref().map_or("Mesh", |meta| meta.name.as_str())),
         open_mf,
         Some(("CompMenu_MeshFilter", ic::MORE_VERTICAL)),
     );
@@ -105,7 +80,7 @@ pub fn build_unity_mesh_sections(
         );
         tree.add_child(r, f);
 
-        let card = build_mesh_telemetry_card(tree, "MeshFilterCard", &meta);
+        let card = build_mesh_telemetry_card(tree, "MeshFilterCard", meta.as_ref());
         tree.add_child(sec, card);
         tree.add_child(content, sec);
     }
@@ -158,7 +133,7 @@ pub fn build_unity_mesh_sections(
         tree.get_mut(toggle).unwrap().accessible_label = Some("Allow opaque built-in meshes on dynamic objects to be culled behind solid cubes in Lit view".into());
         tree.add_child(occlusion, toggle);
 
-        if let Some(wt) = app.world.get::<WorldTransform>(e) {
+        if let Some(wt) = app.world.get::<WorldTransform>(e) && let Some(meta) = &meta {
             let (wc, ws) = compute_world_bounds(wt, meta.aabb_min, meta.aabb_max);
             let wb_txt = format!(
                 "World AABB: C({:.2},{:.2},{:.2}) Sz({:.2},{:.2},{:.2})",
@@ -240,7 +215,7 @@ pub fn build_unity_mesh_sections(
     }
 }
 
-pub fn build_mesh_telemetry_card(tree: &mut UiTree, id: &str, meta: &MeshMetadata) -> UiNodeId {
+pub fn build_mesh_telemetry_card(tree: &mut UiTree, id: &str, meta: Option<&MeshMetadata>) -> UiNodeId {
     let card = tree.spawn(
         id,
         WidgetKind::Panel,
@@ -256,19 +231,24 @@ pub fn build_mesh_telemetry_card(tree: &mut UiTree, id: &str, meta: &MeshMetadat
             ..Default::default()
         },
     );
+    let Some(meta) = meta else {
+        let status = kit::text(tree, format!("{id}::unavailable"), "Mesh statistics unavailable", 10.5, pk::MUTED, FontKind::Sans, None);
+        tree.add_child(card, status);
+        return card;
+    };
     let c = meta.local_center();
     let s = meta.local_size();
     let kb = meta.vram_bytes as f32 / 1024.0;
     let lines = [
         (
             format!(
-                "Verts: {}  ·  Tris: {}  ·  Submeshes: {}",
-                meta.vertex_count, meta.triangle_count, meta.submesh_count
+                "Verts: {}  ·  Tris: {}",
+                meta.vertex_count, meta.triangle_count
             ),
             pk::INFO,
         ),
         (
-            format!("Streams: Pos · Norm · UV0 · Tan ({} B/vtx)", meta.vertex_stride),
+            format!("Packed vertex stride: {} B", meta.vertex_stride),
             pk::TEXT,
         ),
         (
@@ -279,7 +259,7 @@ pub fn build_mesh_telemetry_card(tree: &mut UiTree, id: &str, meta: &MeshMetadat
             pk::TEXT,
         ),
         (
-            format!("VRAM: {kb:.1} KB  ·  Slot #{}  ·  R/W: Enabled", meta.mesh_id),
+            format!("Mesh payload: {kb:.1} KiB"),
             pk::OK,
         ),
     ];
@@ -299,13 +279,14 @@ pub fn attach_dual_preview_drawer(
     tree: &mut UiTree,
     outer: UiNodeId,
     state: &EditorState,
-    meta: &MeshMetadata,
+    meta: Option<&MeshMetadata>,
+    asset_model: bool,
     w: f32,
 ) {
     let pl = kit::hline(tree, "MatPreview::line");
     tree.add_child(outer, pl);
 
-    let bar = kit::row(tree, "PreviewHeaderBar", PREVIEW_HDR_H, if w < 300.0 { 3.0 } else { 4.0 }, if w < 300.0 { [4.0, 4.0] } else { [8.0, 8.0] });
+    let bar = kit::row(tree, "PreviewHeaderBar", PREVIEW_HDR_H, if w < 420.0 { 3.0 } else { 4.0 }, if w < 420.0 { [4.0, 4.0] } else { [8.0, 8.0] });
     tree.set_style(bar, UiStyle { fill_color: pk::TITLE, ..tree.get(bar).unwrap().style });
     let fold = kit::icon_btn(
         tree,
@@ -319,36 +300,50 @@ pub fn attach_dual_preview_drawer(
     );
     let title = kit::text(tree, "PreviewHeaderBar::lbl", "PREVIEW", 11.0, pk::HI, FontKind::SansSemibold, None);
     tree.add_child(bar, fold);
-    if w >= 300.0 { tree.add_child(bar, title); }
+    if w >= 420.0 { tree.add_child(bar, title); }
 
-    if state.show_material_preview && w < 300.0 {
-        for (id, lbl, width, active) in [
-            ("PreviewMode_Mesh", "Mesh", 35.0, state.preview_mode == PreviewMode::Mesh),
-            ("PreviewMode_Mat", "Mat", 29.0, state.preview_mode == PreviewMode::Material),
-            ("PrevShade_Lit", "Lit", 25.0, state.preview_debug == DebugViewMode::Lit),
-            ("PrevShade_Wire", "Wire", 35.0, matches!(state.preview_debug, DebugViewMode::Wireframe | DebugViewMode::ShadedWireframe)),
-            ("PrevShade_Norm", "Norm", 36.0, state.preview_debug == DebugViewMode::Normal),
-        ] { crate::inspector_skinned_3d::button(tree, state, bar, id, lbl, width, active, if active { pk::INFO } else { pk::MUTED }); }
-    } else if state.show_material_preview {
-        for (id, lbl, active) in [
-            ("PreviewMode_Mesh", "Mesh", state.preview_mode == PreviewMode::Mesh),
-            ("PreviewMode_Mat", "Material", state.preview_mode == PreviewMode::Material),
-        ] {
-            let b = kit::text_btn(tree, state, id, None, lbl, false, 20.0, true, active, if active { pk::PINK } else { pk::MUTED });
-            tree.add_child(bar, b);
+    if state.show_material_preview {
+        let compact = w < 420.0;
+        let control_count = if asset_model { 4.0 } else { 6.0 };
+        let compact_width = ((w - 8.0 - 20.0 - control_count * 3.0) / control_count).clamp(1.0, 55.0);
+        if !asset_model {
+            for (id, short, label, active) in [
+                ("PreviewMode_Mesh", "Mesh", "Mesh", state.preview_mode == PreviewMode::Mesh),
+                ("PreviewMode_Mat", "Mat", "Material", state.preview_mode == PreviewMode::Material),
+            ] {
+                let color = if active { pk::PINK } else { pk::MUTED };
+                if compact {
+                    crate::inspector_skinned_3d::button(tree, state, bar, id, short, compact_width, active, color);
+                } else {
+                    let b = kit::text_btn(tree, state, id, None, label, false, 20.0, true, active, color);
+                    tree.add_child(bar, b);
+                }
+            }
         }
-        let sp = kit::spacer(tree, "PreviewHeaderBar::sp");
-        tree.add_child(bar, sp);
-        for (id, lbl, active) in [
-            ("PrevShade_Lit", "Lit", state.preview_debug == DebugViewMode::Lit),
-            ("PrevShade_Wire", "Wire", state.preview_debug == DebugViewMode::ShadedWireframe || state.preview_debug == DebugViewMode::Wireframe),
-            ("PrevShade_Norm", "Norm", state.preview_debug == DebugViewMode::Normal),
-        ] {
-            let b = kit::text_btn(tree, state, id, None, lbl, false, 20.0, false, active, if active { pk::INFO } else { pk::MUTED });
-            tree.add_child(bar, b);
+        if !compact {
+            let sp = kit::spacer(tree, "PreviewHeaderBar::sp");
+            tree.add_child(bar, sp);
         }
-        let rst = kit::icon_btn(tree, state, "PrevResetOrbitBtn", ic::ROTATE_CCW, 20.0, 11.5, false, pk::MUTED);
-        tree.add_child(bar, rst);
+        for (id, short, label, active) in [
+            ("PrevShade_Lit", "Lit", "Lit", state.preview_debug == DebugViewMode::Lit),
+            ("PrevShade_Wire", "Wire", "Wire", matches!(state.preview_debug, DebugViewMode::Wireframe | DebugViewMode::ShadedWireframe)),
+            ("PrevShade_Norm", "Nrm", "Normals", state.preview_debug == DebugViewMode::Normal),
+            ("PrevShade_Albedo", "Alb", "Albedo", state.preview_debug == DebugViewMode::Albedo),
+        ] {
+            let color = if active { pk::INFO } else { pk::MUTED };
+            let b = if compact {
+                crate::inspector_skinned_3d::button(tree, state, bar, id, short, compact_width, active, color)
+            } else {
+                let b = kit::text_btn(tree, state, id, None, label, false, 20.0, false, active, color);
+                tree.add_child(bar, b);
+                b
+            };
+            tree.get_mut(b).unwrap().accessible_label = Some(label.into());
+        }
+        if !compact {
+            let rst = kit::icon_btn(tree, state, "PrevResetOrbitBtn", ic::ROTATE_CCW, 20.0, 11.5, false, pk::MUTED);
+            tree.add_child(bar, rst);
+        }
     }
     tree.add_child(outer, bar);
 
@@ -362,16 +357,15 @@ pub fn attach_dual_preview_drawer(
 
         let foot = kit::row(tree, "PreviewFooter", PREVIEW_FOOT_H, 6.0, [10.0, 10.0]);
         tree.set_style(foot, UiStyle { fill_color: pk::TITLE, ..tree.get(foot).unwrap().style });
-        let sz = meta.local_size();
-        let summary = format!(
-            "{} │ {}v · {}t · {:.1} KB · {:.1}×{:.1}×{:.1}m",
-            meta.name,
-            meta.vertex_count,
-            meta.triangle_count,
-            meta.vram_bytes as f32 / 1024.0,
-            sz[0],
-            sz[1],
-            sz[2]
+        let sphere = !asset_model && state.preview_mode == PreviewMode::Material;
+        let displayed = if sphere { builtin_mesh_metadata(1) } else {
+            meta.filter(|meta| meta.mesh_id != me_scene::skinning_3d::UNRESOLVED_MESH)
+        };
+        let summary = displayed.map_or_else(
+            || "Mesh preview unavailable".to_owned(),
+            |meta| format!("{} │ {}v · {}t · {:.1} KiB",
+                if sphere { "Material sphere" } else { &meta.name },
+                meta.vertex_count, meta.triangle_count, meta.vram_bytes as f32 / 1024.0),
         );
         let ft = kit::text_grow(tree, "PreviewFooter::lbl", &summary, 10.0, pk::INFO, FontKind::Mono);
         tree.add_child(foot, ft);
@@ -413,16 +407,16 @@ pub fn build_glb_model_inspector(
 
     let hdr = kit::row(tree, "GlbInspHdr", 32.0, 8.0, [2.0, 2.0]);
     let icn = kit::icon(tree, "GlbInspHdr::ic", ic::BOX, 18.0, pk::IC_MODEL);
-    let title = kit::text_grow(tree, "GlbInspHdr::lbl", &format!("{} (Model Importer)", meta.name), 13.0, pk::HI, FontKind::SansSemibold);
+    let title = kit::text_grow(tree, "GlbInspHdr::lbl", &format!("{} (Model Importer)", path.file_stem().unwrap_or_default().to_string_lossy()), 13.0, pk::HI, FontKind::SansSemibold);
     tree.add_child(hdr, icn);
     tree.add_child(hdr, title);
     tree.add_child(content, hdr);
 
-    crate::inspector_skinned_3d::importer_contents(tree, state, content, hdr, path, &meta, w);
+    crate::inspector_skinned_3d::importer_contents(tree, state, content, hdr, path, meta.as_ref(), w);
 
     tree.add_child(body, content);
     tree.add_child(outer, body);
-    attach_dual_preview_drawer(tree, outer, state, &meta, w);
+    attach_dual_preview_drawer(tree, outer, state, meta.as_ref(), true, w);
     outer
 }
 

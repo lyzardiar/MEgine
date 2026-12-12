@@ -189,7 +189,10 @@ pub fn handle_inspector_command(
             return true;
         }
         "PreviewMode_Mesh" => { state.preview_mode = PreviewMode::Mesh; return true; }
-        "PreviewMode_Mat" => { state.preview_mode = PreviewMode::Material; return true; }
+        "PreviewMode_Mat" => {
+            if crate::inspector_skinned_3d::preview_model(state).is_none() { state.preview_mode = PreviewMode::Material; }
+            return true;
+        }
         "PrevShade_Lit" => { state.preview_debug = DebugViewMode::Lit; return true; }
         "PrevShade_Wire" => {
             state.preview_debug = if state.preview_debug == DebugViewMode::ShadedWireframe {
@@ -200,6 +203,7 @@ pub fn handle_inspector_command(
             return true;
         }
         "PrevShade_Norm" => { state.preview_debug = DebugViewMode::Normal; return true; }
+        "PrevShade_Albedo" => { state.preview_debug = DebugViewMode::Albedo; return true; }
         "PrevResetOrbitBtn" => {
             state.preview_yaw = 0.42;
             state.preview_pitch = -0.22;

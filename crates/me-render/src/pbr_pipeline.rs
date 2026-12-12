@@ -6,10 +6,7 @@ use crate::extract::ExtractedScene;
 use crate::frame_2d::{CanvasOverlay, Frame2d, FrameTarget};
 use crate::pbr_resources::SharedPipelines;
 use crate::skinning_3d::SkinPaletteBuffer;
-use crate::primitives::{
-    create_capsule_mesh, create_cube_mesh, create_cylinder_mesh, create_plane_mesh,
-    create_quad_mesh, create_sphere_mesh, extract_wireframe_indices, MeshMetadata,
-};
+use crate::primitives::{MeshMetadata, extract_wireframe_indices};
 use crate::textures::MaterialTextureBank;
 use me_asset::{CookedMesh, CookedVertex};
 use me_gpu::{
@@ -82,14 +79,7 @@ impl SceneRenderer {
         let mut mesh_meta = Vec::new();
         let mut mesh_index_fingerprints = Vec::new();
         let mut pick_meshes = Vec::new();
-        for (name, builtin) in [
-            ("Cube", create_cube_mesh(0.5)),
-            ("Sphere", create_sphere_mesh(0.5, 24, 32)),
-            ("Plane", create_plane_mesh(10.0)),
-            ("Capsule", create_capsule_mesh(0.5, 1.0, 12, 24)),
-            ("Cylinder", create_cylinder_mesh(0.5, 2.0, 24)),
-            ("Quad", create_quad_mesh(0.5)),
-        ] {
+        for (name, builtin) in crate::primitives::builtin_meshes() {
             let id = meshes.len() as u32;
             let alloc = mega
                 .allocate_mesh(&gpu, bytemuck::cast_slice(&builtin.vertices), std::mem::size_of::<CookedVertex>(), &builtin.indices)

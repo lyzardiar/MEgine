@@ -160,17 +160,19 @@ pub(crate) fn apply_preview_palette(state: &EditorState, scene: &mut ExtractedSc
         scene.set_preview_skin_palette(&palette.palette);
     }
 }
-pub(crate) fn metadata(state: &EditorState, path: &Path) -> MeshMetadata {
+pub(crate) fn metadata(state: &EditorState, path: &Path) -> Option<MeshMetadata> {
     ensure_importer(state, path);
-    if let Some((cached, meta)) = state.inspected_glb_meta.borrow().as_ref() && cached == path { return meta.clone(); }
+    if let Some((cached, meta)) = state.inspected_glb_meta.borrow().as_ref() && cached == path { return Some(meta.clone()); }
     let name = path.file_stem().and_then(|stem| stem.to_str()).unwrap_or("Model");
     let cache = state.skin_ui.importer.borrow();
     if let Some((_, _, Ok(model))) = cache.as_ref() {
         let mut meta = MeshMetadata::from_cooked(skinning_3d::UNRESOLVED_MESH, name, Some(model.source.relative.clone()), false, &model.cooked.mesh);
-        if let Some(skin) = model.skin() { meta.vram_bytes += skin.vertices.len() as u64 * 24; }
-        return meta;
+        if let Some(skin) = model.skin() {
+            meta.vram_bytes += (skin.vertices.len() * std::mem::size_of::<me_asset::gltf_skin::SkinVertexData>()) as u64;
+        }
+        return Some(meta);
     }
-    MeshMetadata { name: name.into(), sphere_radius: 0.5, ..crate::mesh_inspector::resolve_mesh_meta(state, skinning_3d::UNRESOLVED_MESH) }
+    None
 }
 pub(crate) fn button(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, id: &str, label: &str, width: f32, active: bool, color: [f32; 4]) -> UiNodeId {
     let node = kit::text_btn(tree, state, id, None, label, false, 22.0, true, active, color);
@@ -215,7 +217,7 @@ fn diagnostic(tree: &mut UiTree, parent: UiNodeId, id: &str, detail: &str, width
     wrapped(tree, node, id, detail, width - 12.0, if fatal { pk::ERR } else { SOFT });
     node
 }
-pub(crate) fn importer_contents(tree: &mut UiTree, state: &EditorState, content: UiNodeId, header: UiNodeId, path: &Path, meta: &MeshMetadata, w: f32) {
+pub(crate) fn importer_contents(tree: &mut UiTree, state: &EditorState, content: UiNodeId, header: UiNodeId, path: &Path, meta: Option<&MeshMetadata>, w: f32) {
     let width = w - 20.0;
     button(tree, state, header, "Btn_GlbReimport", "Reimport", 61.0, false, pk::TEXT);
     let cache = state.skin_ui.importer.borrow();
@@ -305,11 +307,15 @@ pub(crate) fn importer_contents(tree: &mut UiTree, state: &EditorState, content:
             }
             _ => {
                 let node = card(tree, content, "GlbMetaCard", pk::TITLE_BOX);
-                let streams = if skin.is_some() { "Slot0 Static (48B) + Slot1 Skin (24B)" } else { "Slot0 Static (48B only · 0B skin overhead)" };
-                wrapped(tree, node, "GlbMetaCard::counts", &format!("{} vertices · {} triangles · {} submeshes · {:.1} KB", meta.vertex_count, meta.triangle_count, meta.submesh_count, meta.vram_bytes as f32 / 1024.0), width - 12.0, pk::INFO);
-                wrapped(tree, node, "GlbMetaCard::streams", &format!("Streams: {streams}"), width - 12.0, pk::TEXT);
-                let [x, y, z] = meta.local_size();
-                wrapped(tree, node, "GlbMetaCard::bounds", &format!("Local Bounds: {x:.2} × {y:.2} × {z:.2} m"), width - 12.0, pk::MUTED);
+                if let Some(meta) = meta {
+                    let skin_stride = skin.map_or(0, |_| std::mem::size_of::<me_asset::gltf_skin::SkinVertexData>());
+                    let streams = if skin_stride > 0 { format!("Packed vertex: {} B + {skin_stride} B skin", meta.vertex_stride) }
+                        else { format!("Packed vertex: {} B", meta.vertex_stride) };
+                    wrapped(tree, node, "GlbMetaCard::counts", &format!("{} vertices · {} triangles · {:.1} KiB mesh payload", meta.vertex_count, meta.triangle_count, meta.vram_bytes as f32 / 1024.0), width - 12.0, pk::INFO);
+                    wrapped(tree, node, "GlbMetaCard::streams", &streams, width - 12.0, pk::TEXT);
+                    let [x, y, z] = meta.local_size();
+                    wrapped(tree, node, "GlbMetaCard::bounds", &format!("Local Bounds: {x:.2} × {y:.2} × {z:.2} m"), width - 12.0, pk::MUTED);
+                }
             }
         }
         if tab == 0 && model.cooked.warnings.iter().any(|warning| warning.code == SkinDiagnosticCode::ExtraInfluencesTruncated) {
