@@ -12,7 +12,7 @@ mod extract_lighting_2d;
 mod lights_3d;
 mod local_lights;
 pub use lights_3d::{ExtractedSpotLight, PointLightShadows, PointLightSource, SpotLight, spot_light_world_direction};
-pub use local_lights::{LocalLightShadowState, LocalLightShadowStatus};
+pub use local_lights::{LocalLightShadowState, LocalLightShadowStatus, PointShadowStatus};
 mod lighting_frame_2d;
 mod lighting_frame_debug;
 mod frame_2d;

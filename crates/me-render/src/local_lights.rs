@@ -1,7 +1,7 @@
 //! Shared URP upload and shadow slot selection for PBR local lights.
 
 use crate::pbr_resources::{GpuLocalLight, MAX_LIGHTS, MAX_LOCAL_SHADOWS};
-use crate::{ExtractedPointLight, ExtractedScene, ExtractedSpotLight, PointLightSource, SpotLight};
+use crate::{ExtractedCamera, ExtractedPointLight, ExtractedScene, ExtractedSpotLight, PointLightSource, SpotLight};
 use me_base::{Mat4, Vec3};
 use me_ecs::Entity;
 use std::collections::HashMap;
@@ -28,6 +28,23 @@ impl LocalLightShadowState {
     }
 }
 
+/// Point-light result for one camera's local shadow allocation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PointShadowStatus {
+    Assigned(usize),
+    PointDisabled,
+    PipelineDisabled,
+    NotExtracted,
+    UploadBudget,
+    LowIntensity,
+    LowHeight,
+    OutsideDistance,
+    BehindCamera,
+    NearbyPointAssigned,
+    ShadowBudget,
+    InvalidProjection,
+}
+
 impl ExtractedScene {
     /// Shadow allocation for this camera and pipeline, computed by the same plan as the URP draw.
     /// Only extracted ECS lights have entity states. An inactive or degenerate light is absent.
@@ -51,6 +68,34 @@ impl ExtractedScene {
             };
             Some(LocalLightShadowState { entity, status })
         }).collect()
+    }
+
+    /// Diagnose just the point component. A spot component on the same entity has its own slot.
+    pub fn point_shadow_status(&self, entity: Entity, camera: &ExtractedCamera, additional_shadows: bool) -> PointShadowStatus {
+        use PointShadowStatus::*;
+        let Some(light) = all_lights(self).find(|light| light.is_point() && light.entity() == Some(entity)) else {
+            return NotExtracted;
+        };
+        if !light.cast_shadows() { return PointDisabled; }
+        if !additional_shadows { return PipelineDisabled; }
+        let plan = LocalLightPlan::for_settings(self, camera, additional_shadows);
+        let Some(entry) = plan.lights.iter().find(|entry| entry.light.is_point() && entry.light.entity() == Some(entity)) else {
+            return UploadBudget;
+        };
+        if let Some(slot) = entry.slot {
+            return if plan.shadow_matrices[slot].is_some_and(|matrix| matrix.is_finite()) {
+                Assigned(slot)
+            } else { InvalidProjection };
+        }
+        let (distance, in_front, _) = CameraLightMetrics::new(camera).measure(light);
+        if let Some(reason) = point_rejection(light, distance, in_front) { return reason; }
+        if plan.lights.iter().any(|entry| entry.slot.is_some() && entry.light.is_point()
+            && nearby_point(entry.light.position(), light.position()))
+        {
+            NearbyPointAssigned
+        } else {
+            ShadowBudget
+        }
     }
 
     pub fn local_light_shadow_state(&self, entity: Entity) -> Option<LocalLightShadowState> {
@@ -161,6 +206,42 @@ fn all_lights(scene: &ExtractedScene) -> impl Iterator<Item = LocalLight<'_>> {
         .chain(scene.spot_lights.iter().map(LocalLight::Spot))
 }
 
+struct CameraLightMetrics {
+    position: Vec3,
+    forward: Vec3,
+    focus: Vec3,
+}
+
+impl CameraLightMetrics {
+    fn new(camera: &ExtractedCamera) -> Self {
+        let row2 = camera.view.row(2);
+        let forward = Vec3::new(-row2.x, -row2.y, -row2.z).normalize_or_zero();
+        let position = camera.position;
+        Self { position, forward, focus: position + forward * 9.0 }
+    }
+
+    fn measure(&self, light: LocalLight<'_>) -> (f32, f32, f32) {
+        let distance = (light.position() - self.focus).length().max(0.5);
+        let to_camera = light.position() - self.position;
+        let in_front = to_camera.dot(self.forward) / to_camera.length().max(0.5);
+        let view_boost = 0.50 + in_front.clamp(-0.2, 1.0) * 0.50;
+        (distance, in_front, light.intensity() * view_boost / (distance + 2.5))
+    }
+}
+
+fn point_rejection(light: LocalLight<'_>, distance: f32, in_front: f32) -> Option<PointShadowStatus> {
+    use PointShadowStatus::*;
+    if light.intensity() < 6.0 { Some(LowIntensity) }
+    else if light.position().y < 1.2 { Some(LowHeight) }
+    else if distance > 40.0 { Some(OutsideDistance) }
+    else if in_front < -0.35 && distance > 16.0 { Some(BehindCamera) }
+    else { None }
+}
+
+fn nearby_point(a: Vec3, b: Vec3) -> bool {
+    a.distance_squared(b) < 0.25
+}
+
 struct SelectedLight<'a> {
     light: LocalLight<'a>,
     slot: Option<usize>,
@@ -176,21 +257,16 @@ impl<'a> LocalLightPlan<'a> {
         Self::for_camera(scene, &scene.camera)
     }
 
-    pub(crate) fn for_camera(scene: &'a ExtractedScene, camera: &crate::ExtractedCamera) -> Self {
-        let row2 = camera.view.row(2);
-        let forward = Vec3::new(-row2.x, -row2.y, -row2.z).normalize_or_zero();
-        let focus = camera.position + forward * 9.0;
-        let metrics = |light: LocalLight<'_>| {
-            let distance = (light.position() - focus).length().max(0.5);
-            let to_camera = light.position() - camera.position;
-            let in_front = to_camera.dot(forward) / to_camera.length().max(0.5);
-            let view_boost = 0.50 + in_front.clamp(-0.2, 1.0) * 0.50;
-            (distance, in_front, light.intensity() * view_boost / (distance + 2.5))
-        };
+    pub(crate) fn for_camera(scene: &'a ExtractedScene, camera: &ExtractedCamera) -> Self {
+        Self::for_settings(scene, camera, scene.pipeline.additional_light_shadows)
+    }
+
+    fn for_settings(scene: &'a ExtractedScene, camera: &ExtractedCamera, additional_shadows: bool) -> Self {
+        let metrics = CameraLightMetrics::new(camera);
         let mixed = !scene.spot_lights.is_empty();
         let exceeds_budget = scene.point_lights.len() + scene.spot_lights.len() > MAX_LIGHTS;
         let lights: Vec<_> = if mixed && exceeds_budget {
-            let mut ranked: Vec<_> = all_lights(scene).map(|light| (metrics(light).2, light)).collect();
+            let mut ranked: Vec<_> = all_lights(scene).map(|light| (metrics.measure(light).2, light)).collect();
             ranked.sort_by(|(score_a, a), (score_b, b)| score_b.total_cmp(score_a).then_with(|| a.hierarchy_key().cmp(&b.hierarchy_key())));
             ranked.into_iter().take(MAX_LIGHTS).map(|(_, light)| light).collect()
         } else {
@@ -201,16 +277,15 @@ impl<'a> LocalLightPlan<'a> {
             lights: lights.into_iter().map(|light| SelectedLight { light, slot: None }).collect(),
             shadow_matrices: [None; MAX_LOCAL_SHADOWS],
         };
-        if !scene.pipeline.additional_light_shadows { return plan; }
+        if !additional_shadows { return plan; }
 
         let mut candidates = Vec::new();
         for (index, entry) in plan.lights.iter().enumerate() {
             let light = entry.light;
             if !light.cast_shadows() || light.exceeds_shadow_angle() { continue; }
-            let (distance, in_front, score) = metrics(light);
+            let (distance, in_front, score) = metrics.measure(light);
             if light.is_point() {
-                if light.intensity() < 6.0 || light.position().y < 1.2
-                    || distance > 40.0 || (in_front < -0.35 && distance > 16.0) { continue; }
+                if point_rejection(light, distance, in_front).is_some() { continue; }
             } else if light.intensity() <= 0.0 {
                 continue;
             }
@@ -225,7 +300,7 @@ impl<'a> LocalLightPlan<'a> {
             let light = entry.light;
             if light.is_point() {
                 // Coincident spotlights can aim in distinct directions. Deduplicate legacy bulbs.
-                if chosen_points.iter().any(|pos| pos.distance_squared(light.position()) < 0.25) { continue; }
+                if chosen_points.iter().any(|pos| nearby_point(*pos, light.position())) { continue; }
                 chosen_points.push(light.position());
             }
             entry.slot = Some(slot);

@@ -205,6 +205,10 @@ fn preview_pose(state: &EditorState, app: &App) -> Option<(Entity, LocalTransfor
     (local != pose).then_some((owner, local, pose))
 }
 
+pub(crate) fn has_sampled_pose(state: &EditorState, app: &App) -> bool {
+    preview_pose(state, app).is_some()
+}
+
 pub(crate) fn with_preview_pose<R>(state: &EditorState, app: &mut App, extract: impl FnOnce(&mut App) -> R) -> R {
     let Some((owner, authored, pose)) = preview_pose(state, app) else { return extract(app); };
     // Build the viewport packets from the sampled pose, then restore authoring state before returning.

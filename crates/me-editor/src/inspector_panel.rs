@@ -10,6 +10,7 @@
 pub(crate) mod trail;
 #[path = "inspector_line_renderer_2d.rs"]
 pub(crate) mod line_renderer_2d;
+pub(crate) mod point_shadow;
 #[path = "tile_inspector_actions.rs"]
 pub(crate) mod tile_inspector_actions;
 #[path = "tile_inspector_ui.rs"]
@@ -331,6 +332,7 @@ pub fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState, w: f32
             tree.add_child(r, sw);
             slider_row(tree, sec, "Slider_PointLightIntensity", "Intensity", pl.intensity, 0.0, 40.0);
             slider_row(tree, sec, "Slider_LightRange", "Range", pl.range, 0.5, 60.0);
+            point_shadow::draw(tree, sec, app, state, e);
             tree.add_child(content, sec);
         }
     }

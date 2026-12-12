@@ -111,6 +111,10 @@ pub fn handle_tool_command(name: &str, state: &mut EditorState, app: &mut App) -
         // Modals
         "OpenProjectSettingsBtn" if state.settings_category == SettingsCategory::Scenes => crate::build_scenes::open(state, ActiveModal::ProjectSettings),
         "OpenProjectSettingsBtn" => state.active_modal = ActiveModal::ProjectSettings,
+        crate::inspector_panel::point_shadow::SETTINGS => {
+            state.settings_category = SettingsCategory::QualityUrp;
+            state.active_modal = ActiveModal::ProjectSettings;
+        }
         "OpenBuildSettingsBtn" => crate::build_scenes::open(state, ActiveModal::BuildSettings),
         "OpenUndoHistoryBtn" => {
             state.undo_history_page = history_rows(app).map_or(0, |(undo, redo)| {

@@ -175,9 +175,48 @@ fn spot_light_plan_preserves_legacy_point_order_and_shadows() {
     assert_eq!(statuses[&second], LocalLightShadowStatus::Assigned(1));
     assert_eq!(statuses[&switched_off], LocalLightShadowStatus::Disabled);
     assert_eq!(statuses[&scene.point_light_sources[MAX_LIGHTS].entity], LocalLightShadowStatus::NotUploaded);
+    let status = |entity| scene.point_shadow_status(entity, &scene.camera, true);
+    assert_eq!(status(low), PointShadowStatus::LowHeight);
+    assert_eq!(status(first), PointShadowStatus::Assigned(0));
+    assert_eq!(status(duplicate), PointShadowStatus::NearbyPointAssigned);
+    assert_eq!(status(second), PointShadowStatus::Assigned(1));
+    assert_eq!(status(switched_off), PointShadowStatus::PointDisabled);
+    assert_eq!(status(scene.point_light_sources[MAX_LIGHTS].entity), PointShadowStatus::UploadBudget);
     let expected = glam::camera::rh::proj::directx::perspective(142.0f32.to_radians(), 1.0, 0.55, 22.0)
         * glam::camera::rh::view::look_at_mat4(first_pos, first_pos - Vec3::Y * 4.0, Vec3::Z);
     assert_eq!(plan.shadow_matrices[0], Some(expected));
+}
+
+#[test]
+fn point_shadow_status_uses_live_camera_thresholds_and_shared_slots() {
+    let mut scene = local_scene();
+    let mut world = World::new();
+    let point = world.spawn_empty().id();
+    let position = Vec3::new(0.0, 2.0, -9.0);
+    scene.point_lights.push(ExtractedPointLight { position, intensity: 5.9, color: Vec3::ONE, range: 20.0 });
+    scene.point_light_sources.push(PointLightSource { entity: point, hierarchy_order: 0, cast_shadows: true });
+    scene.spot_lights.push(spot(point, SpotLight::default(), position, Vec3::NEG_Z));
+    let status = |scene: &ExtractedScene| scene.point_shadow_status(point, &scene.camera, true);
+    assert_eq!(status(&scene), PointShadowStatus::LowIntensity);
+    assert!(LocalLightPlan::new(&scene).lights[1].slot.is_some(), "spot on the same entity casts independently");
+    scene.point_lights[0].intensity = 6.0;
+    assert!(matches!(status(&scene), PointShadowStatus::Assigned(_)));
+    assert_eq!(scene.point_shadow_status(point, &scene.camera, false), PointShadowStatus::PipelineDisabled);
+
+    let behind = ExtractedCamera { position: Vec3::new(0.0, 0.0, -20.0), ..scene.camera };
+    assert_eq!(scene.point_shadow_status(point, &behind, true), PointShadowStatus::BehindCamera);
+    let distant = ExtractedCamera { position: Vec3::new(0.0, 0.0, 60.0), ..scene.camera };
+    assert_eq!(scene.point_shadow_status(point, &distant, true), PointShadowStatus::OutsideDistance);
+
+    scene.spot_lights.clear();
+    for i in 1..=MAX_LOCAL_SHADOWS {
+        let entity = world.spawn_empty().id();
+        scene.point_lights.push(ExtractedPointLight { position: position + Vec3::X * i as f32,
+            intensity: 50.0, color: Vec3::ONE, range: 20.0 });
+        scene.point_light_sources.push(PointLightSource { entity, hierarchy_order: i as u32, cast_shadows: true });
+    }
+    assert_eq!(LocalLightPlan::new(&scene).shadow_matrices.iter().flatten().count(), MAX_LOCAL_SHADOWS);
+    assert_eq!(status(&scene), PointShadowStatus::ShadowBudget);
 }
 
 #[test]
