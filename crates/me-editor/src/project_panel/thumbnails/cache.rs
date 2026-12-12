@@ -1,7 +1,7 @@
 //! Decode one visible batch per source file. Failed decodes are cached until the file changes.
 use super::Source;
 use crate::asset_db::refresh::PreviewPaths;
-use super::super::{document_previews::{self, Dependencies}, preview_stamp::FileStamp};
+use super::super::{document_previews::{self, Dependencies}, preview_stamp::PreviewStamp};
 use image::RgbaImage;
 use std::{
     collections::{HashMap, HashSet},
@@ -19,14 +19,14 @@ const IN_FLIGHT: usize = 12;
 const MAX_ENCODED_INPUT: u64 = 64 * 1024 * 1024 + 1024;
 const RECHECK: Duration = Duration::from_secs(1);
 
-type Stamp = Option<(FileStamp, Option<FileStamp>)>;
+type Stamp = Option<(PreviewStamp, Option<PreviewStamp>)>;
 
 fn stamp(path: &Path) -> Stamp {
-    let file = FileStamp::observe(path)?;
+    let file = PreviewStamp::observe(path)?;
     // Font collections may select another face without changing the font file.
     let sidecar = me_asset::is_font_asset(path)
         .then(|| me_asset::AssetMeta::sidecar_path(path))
-        .and_then(|path| FileStamp::observe(&path));
+        .and_then(|path| PreviewStamp::observe(&path));
     Some((file, sidecar))
 }
 

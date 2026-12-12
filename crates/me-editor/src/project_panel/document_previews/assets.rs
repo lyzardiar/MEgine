@@ -1,4 +1,4 @@
-use super::super::preview_stamp::FileStamp;
+use super::super::preview_stamp::PreviewStamp;
 use image::{ImageFormat, ImageReader, RgbaImage};
 use me_asset::{AssetMeta, SpriteImportSettings, SpriteRegion};
 use me_base::AssetGuid;
@@ -17,7 +17,7 @@ pub(in crate::project_panel) struct Dependencies {
 #[derive(PartialEq, Eq)]
 struct FileState {
     actual: PathBuf,
-    stamp: FileStamp,
+    stamp: PreviewStamp,
 }
 
 impl Dependencies {
@@ -43,7 +43,7 @@ impl Dependencies {
 fn observe(root: &Path, mount: &Path, relative: &Path) -> Option<FileState> {
     let actual = me_project::contained_file(root, relative, "Preview source missing").ok()?;
     if !actual.starts_with(mount) { return None; }
-    let stamp = FileStamp::observe(&actual)?;
+    let stamp = PreviewStamp::observe(&actual)?;
     Some(FileState { actual, stamp })
 }
 

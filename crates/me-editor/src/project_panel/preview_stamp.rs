@@ -1,7 +1,40 @@
 //! File identity shared by preview invalidation and pending Project moves.
-//! Query attributes only, including for large image and sprite metadata files.
+//! Input handlers use attributes only. Preview workers can additionally check small files.
 
 use std::{fs, path::Path, time::SystemTime};
+
+const CONTENT_LIMIT: usize = 8 * 1024;
+
+/// Two in-place writes within one filesystem tick can have the same identity
+/// and change time, especially when an importer restores the old mtime.
+/// Only called by preview workers or the synchronous screenshot path.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct PreviewStamp {
+    file: FileStamp,
+    content: Option<blake3::Hash>,
+}
+
+impl PreviewStamp {
+    pub(super) fn observe(path: &Path) -> Option<Self> {
+        use std::io::Read;
+        // Avoid opening special files such as named pipes on Unix.
+        #[cfg(unix)]
+        if !fs::metadata(path).ok()?.is_file() {
+            return None;
+        }
+        let mut source = fs::File::open(path).ok()?;
+        let file = FileStamp::from_open(&source)?;
+        let content = if file.len <= CONTENT_LIMIT as u64 {
+            let mut buffer = [0; CONTENT_LIMIT];
+            let bytes = &mut buffer[..file.len as usize];
+            source.read_exact(bytes).ok()?;
+            Some(blake3::hash(bytes))
+        } else {
+            None
+        };
+        Some(Self { file, content })
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct FileStamp {
@@ -86,4 +119,26 @@ fn change_token(file: &fs::File) -> Option<[u64; 4]> {
         times.ChangeTime as u64,
         0,
     ])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn preview_stamp_hashes_small_inputs_only_and_catches_timestamp_aliases() {
+        let dir = super::super::tests::stage();
+        let path = dir.path().join("atlas.png");
+        let mut pixels = vec![0; CONTENT_LIMIT];
+        fs::write(&path, &pixels).unwrap();
+        let before = PreviewStamp::observe(&path).unwrap();
+        pixels[CONTENT_LIMIT - 1] = 1;
+        fs::write(&path, &pixels).unwrap();
+        let mut after = PreviewStamp::observe(&path).unwrap();
+        after.file = before.file; // Simulate identical filesystem timestamps.
+        assert_ne!(before, after);
+        pixels.push(2);
+        fs::write(&path, pixels).unwrap();
+        assert!(PreviewStamp::observe(&path).unwrap().content.is_none());
+    }
 }
