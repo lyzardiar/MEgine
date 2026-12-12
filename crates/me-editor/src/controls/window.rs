@@ -5,7 +5,6 @@ pub(super) fn title_action(state: &mut EditorState, name: &str, double: bool) ->
     state.window_action = Some(match name {
         "WinMinBtn" => WindowAction::Minimize,
         "WinMaxBtn" => WindowAction::ToggleMaximize,
-        "WinCloseBtn" => WindowAction::Close,
         "TitleDragArea" => if double { WindowAction::ToggleMaximize } else { WindowAction::Drag },
         _ => return false,
     });

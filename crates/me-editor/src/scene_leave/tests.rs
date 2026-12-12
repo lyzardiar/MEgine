@@ -59,6 +59,81 @@ impl Editor {
     fn exit(&mut self) { request(Action::Exit, &mut self.state, &mut self.app, None); }
 }
 
+fn open_keyboard_menu(editor: &mut Editor, id: &str) {
+    editor.click(id);
+    let theme = crate::theme_ext::build_ide_theme();
+    let _ = crate::workspace::build_editor_ui_tree(&theme, &mut editor.app, &editor.state, 880.0, 640.0);
+}
+
+#[test]
+fn file_menu_keyboard_exit_uses_the_dirty_scene_confirmation() {
+    let mut editor = Editor::dirty();
+    let selected = editor.state.selected;
+    let history = editor.history();
+
+    for accept in [false, true] {
+        open_keyboard_menu(&mut editor, "Menu_File");
+        editor.key(KeyCode::End, ModifiersState::empty());
+        assert_eq!(editor.state.menu_navigation.focus.as_deref(), Some("WinCloseBtn"));
+        editor.key(KeyCode::Enter, ModifiersState::empty());
+        assert_eq!(editor.state.window_action.take(), Some(WindowAction::Close));
+        assert_eq!(editor.state.active_modal, ActiveModal::None);
+        editor.exit();
+        assert_eq!(editor.state.active_modal, ActiveModal::SceneLeave);
+        assert!(editor.state.window_action.is_none());
+
+        if accept {
+            editor.action("SceneLeaveDiscard");
+            assert_eq!(editor.state.window_action.take(), Some(WindowAction::CloseConfirmed));
+        } else {
+            editor.key(KeyCode::Escape, ModifiersState::empty());
+            assert_eq!(editor.state.active_modal, ActiveModal::None);
+            assert!(editor.state.window_action.is_none());
+        }
+        assert_eq!((editor.state.selected, editor.history()), (selected, history));
+        assert!(editor.state.scene_dirty);
+        assert!(!editor.state.assets_root.join("scenes/NewScene2D.mscene.ron").exists());
+    }
+}
+
+#[test]
+fn edit_menu_keyboard_undo_and_redo_execute_exactly_one_scene_transaction() {
+    let mut editor = Editor::dirty();
+    editor.state.spawn_gameobject("empty", None, &mut editor.app);
+    let depth = editor.history();
+    assert!(depth >= 2);
+    open_keyboard_menu(&mut editor, "Menu_Edit");
+    editor.key(KeyCode::Home, ModifiersState::empty());
+    assert_eq!(editor.state.menu_navigation.focus.as_deref(), Some("UndoButton"));
+    editor.key(KeyCode::Enter, ModifiersState::empty());
+    assert_eq!(editor.history(), depth - 1);
+    assert_eq!(editor.state.open_menu, crate::state::OpenMenu::None);
+
+    open_keyboard_menu(&mut editor, "Menu_Edit");
+    editor.key(KeyCode::Home, ModifiersState::empty());
+    editor.key(KeyCode::ArrowDown, ModifiersState::empty());
+    assert_eq!(editor.state.menu_navigation.focus.as_deref(), Some("RedoButton"));
+    editor.key(KeyCode::NumpadEnter, ModifiersState::empty());
+    assert_eq!(editor.history(), depth);
+    assert_eq!(editor.state.open_menu, crate::state::OpenMenu::None);
+}
+
+#[test]
+fn assets_menu_keyboard_refresh_updates_the_catalog_once() {
+    let mut editor = Editor::dirty();
+    let revision = editor.state.asset_index_revision;
+    let new_asset = editor.state.assets_root.join("new.txt");
+    fs::write(&new_asset, b"added after opening the project").unwrap();
+    assert!(!editor.state.asset_index.iter().any(|entry| entry.path == new_asset));
+
+    open_keyboard_menu(&mut editor, "Menu_Assets");
+    editor.state.menu_navigation.focus = Some("AssetRefreshBtn".into());
+    editor.key(KeyCode::Enter, ModifiersState::empty());
+    assert_eq!(editor.state.asset_index_revision, revision + 1);
+    assert!(editor.state.asset_index.iter().any(|entry| entry.path == new_asset));
+    assert_eq!(editor.state.open_menu, crate::state::OpenMenu::None);
+}
+
 #[test]
 fn new_and_samples_wait_for_a_real_choice_and_cancel_preserves_history() {
     let mut editor = Editor::dirty();

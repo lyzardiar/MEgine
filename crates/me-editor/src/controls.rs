@@ -1182,9 +1182,6 @@ impl EditorInputController {
             "ProjectSearchInput" => { state.focused_input = FocusedInput::ProjectSearch; state.focus_panel = FocusPanel::Project; }
             "ConsoleSearchInput" => { state.focused_input = FocusedInput::ConsoleSearch; state.focus_panel = FocusPanel::Console; }
 
-            "UndoButton" => { if !state.is_playing { let _ = state.undo(app); } }
-            "RedoButton" => { if !state.is_playing { let _ = state.redo(app); } }
-
             "GizmoMoveBtn" => { state.skin2d.brush.exit(); crate::tile_palette::deactivate_tool(state, "Tool changed"); state.set_rect_tool(false); state.gizmo_mode = GizmoMode::Translate; }
             "GizmoRotBtn" if crate::gizmo_drag::block_multi_transform_tool(state) => {},
             "GizmoRotBtn" => { state.skin2d.brush.exit(); crate::tile_palette::deactivate_tool(state, "Tool changed"); state.set_rect_tool(false); state.gizmo_mode = GizmoMode::Rotate; }

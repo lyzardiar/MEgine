@@ -233,6 +233,10 @@ pub fn handle_unity_command(
         return true;
     }
     match name {
+        "WinCloseBtn" => state.window_action = Some(crate::state::WindowAction::Close),
+        "UndoButton" => { if !state.is_playing { let _ = state.undo(app); } }
+        "RedoButton" => { if !state.is_playing { let _ = state.redo(app); } }
+
         // Play / Pause / Step
         "PlayButton" => {
             if !state.is_playing && audio::importer::guard(state, audio::importer::Deferred::Command(name.into())) { return true; }
@@ -428,6 +432,7 @@ pub fn handle_unity_command(
         "AssetFindUnresolvedBtn" => state.find_unresolved_in_scene(app),
         id if crate::asset_db::scene_refs::command(id, state, app) => {}
         "AssetRevealBtn" => state.show_in_explorer(),
+        "AssetRefreshBtn" => state.request_asset_refresh(app),
         "ProjColumnsToggle" => {
             state.project_two_column = !state.project_two_column;
             crate::project_panel::split::save_view(state);
@@ -749,7 +754,6 @@ pub fn route_dynamic_click(
             return;
         }
         "Fold_Assets" => { state.fold_assets = !state.fold_assets; return; }
-        "AssetRefreshBtn" => { state.request_asset_refresh(app); return; }
         "AssetCancelRefreshBtn" => { state.cancel_asset_refresh(); return; }
         "AssetCollapseAll" => {
             let root = state.assets_root.clone();
