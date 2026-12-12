@@ -77,14 +77,15 @@ pub(crate) fn focus(state: &mut EditorState, app: &mut App) -> bool {
         let world = |point| plane.transform_point3(from_local.transform_point2(Vec2::from_array(point)).extend(0.0));
         state.cam_target = world(((Vec2::from_array(node.local_rect.min) + Vec2::from_array(node.local_rect.max)) * 0.5).to_array());
         let half = corners(node.local_rect).map(|point| (world(point) - state.cam_target).abs()).into_iter().reduce(Vec3::max).unwrap();
-        state.cam_distance = (half.y.max(half.x * viewport.window_slot.height / viewport.window_slot.width) * 4.4 / 0.9).clamp(0.6, 250.0);
+        state.cam_distance = (half.y.max(half.x / state.scene_view_aspect.get().clamp(0.25, 4.0)) * 4.4 / 0.9).clamp(0.6, 250.0);
         return true;
     }
     if !state.scene_is_2d { return false; }
     let viewport = state.canvas_reference(&mut app.world).window_slot;
     let Some((rect, _)) = sprite_rect(app, state, entity, viewport) else { return false };
     state.cam_target = world_at(state, [rect.x + rect.width * 0.5, rect.y + rect.height * 0.5], viewport);
-    state.cam_distance = (rect.height.max(rect.width * 0.56) * ortho_height(state) / viewport.height * 2.2 / 0.9).clamp(0.6, 250.0);
+    let aspect = state.scene_view_aspect.get().clamp(0.25, 4.0);
+    state.cam_distance = (rect.height.max(rect.width / aspect) * ortho_height(state) / viewport.height * 2.2 / 0.9).clamp(0.6, 250.0);
     true
 }
 

@@ -7,6 +7,12 @@ use me_ecs::{Entity, LocalTransform, ParentEntity};
 use me_render::{ExtractedCamera, GizmoMode};
 use std::f32::consts::FRAC_PI_2;
 
+use me_base::{Mat3, Mat4};
+use me_ecs::{World, WorldTransform};
+
+#[cfg(test)]
+mod tests;
+
 impl EditorState {
     /// Kept as a no-op hook: the Scene View uses an independent editor camera (`build_scene_camera`)
     /// so `MainCamera` in the scene stays untouched for the `Game` viewport (Unity behaviour).
@@ -34,9 +40,15 @@ impl EditorState {
         let forward = (rot * Vec3::NEG_Z).normalize_or_zero();
         let up = (rot * Vec3::Y).normalize_or_zero();
         if self.scene_is_iso || self.scene_is_2d {
-            ExtractedCamera::from_pose_ortho(pos, forward, up, (self.cam_distance * 0.45).max(0.5), aspect)
+            let half_height = (self.cam_distance * 0.45).max(0.5);
+            let mut camera = ExtractedCamera::from_pose_ortho(pos, forward, up, half_height, aspect);
+            if self.cam_distance * 3.0 > 500.0 {
+                let half_width = half_height * aspect.clamp(0.25, 4.0);
+                camera.proj = Mat4::orthographic_rh(-half_width, half_width, -half_height, half_height, -200.0, self.cam_distance * 3.0);
+            }
+            camera
         } else {
-            ExtractedCamera::from_pose_perspective(pos, forward, up, self.scene_cam_fov, aspect, 0.08, 600.0)
+            ExtractedCamera::from_pose_perspective(pos, forward, up, self.scene_cam_fov, aspect, 0.08, (self.cam_distance * 3.0).max(600.0))
         }
     }
 
@@ -96,50 +108,134 @@ impl EditorState {
 
     pub fn focus_selected(&mut self, app: &mut App) {
         if crate::rect_tool::focus(self, app) { return; }
-        if let Some(e) = self.selected
-            && let Some(tr) = app.world.get::<LocalTransform>(e)
-        {
-            let mut center = Vec3::from_array(tr.translation);
-            let mut radius = 1.6f32;
-            if let Some(mr) = app.world.get::<me_render::MeshRenderer>(e)
-                && let Some(meta) = self.mesh_registry_snapshot.iter().find(|m| m.mesh_id == mr.mesh_id)
-            {
-                let world_m = app
-                    .world
-                    .get::<me_ecs::WorldTransform>(e)
-                    .map(|wt| wt.to_mat4())
-                    .unwrap_or_else(|| me_base::Mat4::from_translation(center));
-                center = world_m.transform_point3(Vec3::from_array(meta.local_center()));
-                let max_s = tr.scale[0].abs().max(tr.scale[1].abs()).max(tr.scale[2].abs()).max(0.1);
-                radius = (meta.sphere_radius * max_s).clamp(0.6, 45.0);
+        let Some(entity) = self.selected else { return };
+        let Some(world) = entity_matrix(&app.world, entity) else { return };
+        let (center, distance) = if let Some(mesh) = app.world.get::<me_render::MeshRenderer>(entity) {
+            let bounds = crate::mesh_inspector::resolve_mesh_meta(self, mesh.mesh_id);
+            self.frame_mesh(world, Vec3::from_array(bounds.aabb_min), Vec3::from_array(bounds.aabb_max))
+        } else {
+            (world.w_axis.truncate(), 3.76)
+        };
+        if !center.is_finite() || !distance.is_finite() { return; }
+        self.cam_target = center;
+        self.cam_distance = distance;
+        self.log("INFO", "Focused camera on selected entity");
+    }
+
+    fn frame_mesh(&self, world: Mat4, lower: Vec3, upper: Vec3) -> (Vec3, f32) {
+        let center = world.transform_point3((lower + upper) * 0.5);
+        let inverse_camera = self.scene_camera_pose().1.inverse();
+        let aspect = self.scene_view_aspect.get().clamp(0.25, 4.0);
+        let tan_y = (self.scene_cam_fov.clamp(15.0, 140.0).to_radians() * 0.5).tan();
+        let mut distance = 1.6f32;
+        for x in [lower.x, upper.x] {
+            for y in [lower.y, upper.y] {
+                for z in [lower.z, upper.z] {
+                    let offset = inverse_camera * (world.transform_point3(Vec3::new(x, y, z)) - center);
+                    let half_height = offset.y.abs().max(offset.x.abs() / aspect) * 1.15;
+                    let required = if self.scene_is_2d || self.scene_is_iso {
+                        (half_height / 0.45).max(offset.z + 0.1)
+                    } else {
+                        offset.z + (half_height / tan_y).max(0.1)
+                    };
+                    distance = distance.max(required);
+                }
             }
-            self.cam_target = center;
-            self.cam_distance = (radius * 2.35).clamp(1.6, 85.0);
-            self.apply_camera_to_world(app);
-            self.log("INFO", "Focused camera on selected entity");
         }
+        (center, distance)
     }
 
     pub fn align_selected_with_view(&mut self, app: &mut App) {
-        let (pos, rot) = self.scene_camera_pose();
-        self.edit_selected_transform(
-            app,
-            |t| {
-                t.translation = pos.to_array();
-                t.rotation = rot.to_array();
-            },
-            "align_with_view",
-        );
+        let (position, rotation) = self.scene_camera_pose();
+        self.move_selected_world(app, position, Some(rotation), "Align With View");
     }
 
     pub fn move_selected_to_view(&mut self, app: &mut App) {
-        let target = self.cam_target;
-        self.edit_selected_transform(
-            app,
-            |t| {
-                t.translation = target.to_array();
-            },
-            "move_to_view",
-        );
+        self.move_selected_world(app, self.cam_target, None, "Move To View");
+    }
+
+    pub(crate) fn scene_context_position(&self) -> Option<Vec3> {
+        if self.scene_is_2d { self.scene_ctx_point_2d }
+        else { self.scene_ctx_hit.map(|(_, point)| point).or(self.scene_ctx_ground) }
+    }
+
+    pub(crate) fn move_selected_here(&mut self, app: &mut App) {
+        if self.open_menu != crate::state::OpenMenu::SceneContext { return; }
+        let target = if self.scene_is_2d {
+            self.scene_ctx_point_2d.zip(self.selected.and_then(|entity| entity_matrix(&app.world, entity)))
+                .map(|(point, world)| Vec3::new(point.x, point.y, world.w_axis.z))
+        } else {
+            self.scene_context_position()
+        };
+        if let Some(target) = target { self.move_selected_world(app, target, None, "Move Selected Here"); }
+    }
+
+    pub(crate) fn can_move_selected_in_view(&self, app: &App) -> bool {
+        !self.is_playing && self.selected.is_some_and(|entity| {
+            !self.locked_entities.contains(&entity.to_bits()) && app.world.get::<LocalTransform>(entity).is_some()
+        })
+    }
+
+    fn move_selected_world(&mut self, app: &mut App, position: Vec3, rotation: Option<Quat>, label: &str) {
+        if !self.can_move_selected_in_view(app) { return; }
+        let Some(entity) = self.selected else { return };
+        let original = *app.world.get::<LocalTransform>(entity).unwrap();
+        let parent = match app.world.get::<ParentEntity>(entity) {
+            Some(parent) => entity_matrix(&app.world, parent.0),
+            None => Some(Mat4::IDENTITY),
+        };
+        let Some(next) = parent.and_then(|parent| local_pose(parent, original, position, rotation)) else {
+            self.log("WARN", format!("{label} requires an invertible, finite transform"));
+            return;
+        };
+        if original != next { self.edit_transform(app, entity, |transform| *transform = next, label); }
+    }
+}
+
+fn entity_matrix(world: &World, entity: Entity) -> Option<Mat4> {
+    if let Some(value) = world.get::<WorldTransform>(entity) { return Some(value.to_mat4()); }
+    if world.get::<ParentEntity>(entity).is_some() { return None; }
+    world.get::<LocalTransform>(entity).map(|local| Mat4::from(local.to_affine()))
+}
+
+fn local_pose(parent: Mat4, mut local: LocalTransform, position: Vec3, rotation: Option<Quat>) -> Option<LocalTransform> {
+    let determinant = parent.determinant();
+    if !determinant.is_finite() || determinant == 0.0 { return None; }
+    let inverse = parent.inverse();
+    let translation = inverse.transform_point3(position);
+    if !translation.is_finite() { return None; }
+    local.translation = translation.to_array();
+    if let Some(rotation) = rotation {
+        if local.scale[1] == 0.0 || local.scale[2] == 0.0 { return None; }
+        // Camera extraction uses the world Y and Z directions. Work in the parent's inverse basis,
+        // then remove the depth component from up so scale or shear cannot tilt the framed view.
+        let back = inverse.transform_vector3(rotation * Vec3::Z * local.scale[2].signum()).try_normalize()?;
+        let up = inverse.transform_vector3(rotation * Vec3::Y * local.scale[1].signum());
+        let up = (up - back * up.dot(back)).try_normalize()?;
+        let basis = Mat3::from_cols(up.cross(back), up, back);
+        local.rotation = Quat::from_mat3(&basis).normalize().to_array();
+    }
+    Some(local)
+}
+
+pub(crate) fn ground_point(ray: me_ecs::Ray3) -> Option<Vec3> {
+    if ray.direction.y.abs() <= 1e-6 { return None; }
+    let time = -ray.origin.y / ray.direction.y;
+    if time < 0.0 || !time.is_finite() { return None; }
+    let point = ray.origin + ray.direction * time;
+    point.is_finite().then_some(Vec3::new(point.x, 0.0, point.z))
+}
+
+pub(crate) fn pick_scene_mesh(app: &mut App, state: &EditorState, ray: me_ecs::Ray3, renderer: Option<&me_render::SceneRenderer>) -> Option<me_ecs::RayHit3> {
+    let mut query = app.world.query::<(Entity, &me_render::MeshRenderer)>();
+    let candidates: std::collections::HashSet<_> = query.iter(&app.world).filter_map(|(entity, mesh)| {
+        let bits = entity.to_bits();
+        (mesh.enabled && mesh.mesh_id != u32::MAX && !state.hidden_entities.contains(&bits)
+            && !state.locked_entities.contains(&bits) && EditorState::is_entity_active(app, entity)).then_some(entity)
+    }).collect();
+    let allow = |entity: Entity| candidates.contains(&entity);
+    match renderer {
+        Some(renderer) => renderer.pick_entity_ray_exact(&mut app.world, ray, allow),
+        None => me_render::pick_entity_ray_filtered(&mut app.world, ray, allow),
     }
 }

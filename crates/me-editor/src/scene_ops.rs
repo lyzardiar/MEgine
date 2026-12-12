@@ -461,10 +461,12 @@ impl EditorState {
         if kind == "child" && parent.is_none() { return; }
         let count = app.world.entities().len();
         let offset_x = ((count % 5) as f32 - 2.0) * 1.1;
+        let context = parent.is_none().then(|| self.scene_context_position()).flatten();
+        if context.is_some() { self.clear_scene_context(); }
         let translation = if parent.is_some() {
             [0.0, 0.5, 0.0]
-        } else if let Some((_, hit_pt)) = self.scene_ctx_hit.take() {
-            [hit_pt.x, hit_pt.y + 0.5, hit_pt.z]
+        } else if let Some(point) = context {
+            (point + Vec3::Y * if self.scene_is_2d { 0.0 } else { 0.5 }).to_array()
         } else {
             [offset_x, if matches!(kind, "physics_box" | "spot_light") { 3.0 } else { 1.0 }, 0.0]
         };
@@ -500,6 +502,13 @@ impl EditorState {
             "audio_listener" => (format!("AudioListener_{count}"), None, None),
             "physics_box" => (format!("PhysicsCube_{count}"), Some((0, [0.30, 0.78, 0.62, 1.0], 0.15, 0.4, 0)), None),
             _ => (format!("Cube_{count}"), Some((0, [0.28, 0.62, 0.96, 1.0], 0.2, 0.35, 0)), None),
+        };
+        let translation = match (context, mesh) {
+            (Some(point), Some((mesh_id, ..))) if !self.scene_is_2d => {
+                let (lower, _) = me_render::builtin_mesh_aabb(mesh_id);
+                (point - Vec3::Y * lower[1]).to_array()
+            }
+            _ => translation,
         };
         // An entity slot can be recycled or freed during Play. The count is only a
         // naming hint. Keep the common path allocation-free after formatting it.

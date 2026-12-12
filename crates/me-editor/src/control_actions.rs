@@ -294,11 +294,13 @@ pub fn handle_unity_command(
                 state.scene_is_iso = !state.scene_is_iso;
             }
         }
+        "InspFocusBtn" => state.focus_selected(app),
         "SceneCtx_SelectHit" => {
-            if let Some((e, _)) = state.scene_ctx_hit {
-                state.select_entity(Some(e), app);
+            if let Some((e, _)) = state.scene_ctx_hit && app.world.get_entity(e).is_ok() {
+                crate::state::audio::actions::select(state, app, Some(e), FocusPanel::Scene);
             }
         }
+        "SceneCtx_MoveHere" => state.move_selected_here(app),
         "SceneCtx_ResetCam" => {
             state.cam_target = Vec3::new(-0.3, 0.7, 0.0);
             state.cam_yaw = 0.30;
@@ -427,6 +429,8 @@ pub fn handle_unity_command(
         "HierPasteBtn" => state.paste_entity(false, app),
         "HierPasteChildBtn" => state.paste_entity(true, app),
         "HierCopyPathBtn" => state.copy_hierarchy_path(app),
+        "HierDupBtn" => state.duplicate_selected(app),
+        "HierDelBtn" => state.delete_selected(app),
         "HierSelectChildrenBtn" => state.select_first_child(app),
         "CreateParentBtn" => state.create_empty_parent_selected(app),
         "SavePrefabBtn" => state.save_selected_as_prefab(app),

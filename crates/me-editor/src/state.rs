@@ -131,6 +131,7 @@ pub struct EditorState {
     pub(crate) nav: crate::nav_actions::State,
     pub scene_is_iso: bool,
     pub scene_cam_fov: f32,
+    pub(crate) scene_view_aspect: std::cell::Cell<f32>,
     pub hovered_gizmo_axis: Option<GizmoAxis>,
     pub is_playing: bool,
     pub is_paused: bool,
@@ -253,6 +254,7 @@ pub struct EditorState {
     pub copied_mesh_renderer: Option<MeshRenderer>,
     pub clipboard_text: String,
     pub scene_ctx_hit: Option<(Entity, Vec3)>,
+    pub(crate) scene_ctx_ground: Option<Vec3>,
     pub insp_name_draft: String,
     pub numeric_field: Option<String>,
     pub(crate) transform_number_owner: Option<Entity>,
@@ -432,6 +434,7 @@ impl EditorState {
             nav: Default::default(),
             scene_is_iso: false,
             scene_cam_fov: 55.0,
+            scene_view_aspect: std::cell::Cell::new(16.0 / 9.0),
             hovered_gizmo_axis: None,
             is_playing: false,
             is_paused: false,
@@ -556,6 +559,7 @@ impl EditorState {
             copied_mesh_renderer: None,
             clipboard_text: String::new(),
             scene_ctx_hit: None,
+            scene_ctx_ground: None,
             insp_name_draft: String::new(),
             numeric_field: None,
             transform_number_owner: None,
@@ -743,8 +747,15 @@ impl EditorState {
         );
     }
 
+    pub(crate) fn clear_scene_context(&mut self) {
+        self.scene_ctx_hit = None;
+        self.scene_ctx_ground = None;
+        self.scene_ctx_point_2d = None;
+    }
+
     pub fn close_menus(&mut self) {
         if crate::inspector_panel::prefab::apply::writing(self) { return; }
+        self.clear_scene_context();
         self.sprite_browser = Default::default();
         self.color_wheel = Default::default();
         if self.raw_image_tint_draft.take().is_some() { self.color_target = None; }

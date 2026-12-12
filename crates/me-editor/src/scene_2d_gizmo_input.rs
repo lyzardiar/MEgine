@@ -3,7 +3,6 @@
 use super::{ActiveDrag, App, EditorInputController, EditorState, Entity, FocusPanel, GizmoMode, SceneRenderer, UiRect, scene_ray, tile_brush};
 use crate::{camera_follow_gizmos as camera, inspector_camera_follow_2d::{input as fields, polygon as bounds}, lighting_2d_input as lighting};
 use crate::gizmo_drag::try_begin_gizmo_drag;
-use me_render::pick_entity_ray_filtered;
 use me_ui::{FontKind, UiNodeId, UiStyle, UiTree, WidgetKind};
 use winit::event::{ElementState, MouseButton};
 use winit::keyboard::KeyCode;
@@ -182,18 +181,8 @@ impl EditorInputController {
                 return;
             }
             let ray = scene_ray(state, self.cursor_px, rect);
-            let hidden = &state.hidden_entities;
-            let locked = &state.locked_entities;
-            let allow = |e: Entity| {
-                let b = e.to_bits();
-                !hidden.contains(&b) && !locked.contains(&b)
-            };
-            let picked = match renderer {
-                Some(r) => r.pick_entity_ray_exact(&mut app.world, ray, allow),
-                None => pick_entity_ray_filtered(&mut app.world, ray, allow),
-            }
-            .map(|h| h.entity)
-            .filter(|&e| EditorState::is_entity_active(app, e)).or_else(|| mask.map(|pick| pick.entity));
+            let picked = crate::scene_camera::pick_scene_mesh(app, state, ray, renderer)
+                .map(|hit| hit.entity).or_else(|| mask.map(|pick| pick.entity));
             crate::state::audio::actions::select(state, app, picked, FocusPanel::Scene);
         }
     }

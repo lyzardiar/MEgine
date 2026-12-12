@@ -225,6 +225,8 @@ pub fn build_component_context_menu(state: &EditorState, app: &me_app::App) -> V
 
 pub fn build_scene_context_menu(app: &App, state: &EditorState) -> Vec<MenuEntry> {
     let has_sel = state.selected.is_some();
+    let can_move = state.can_move_selected_in_view(app);
+    let has_point = state.scene_context_position().is_some();
     let debug = app.world.resource::<ExtractedScene>().debug_mode;
     let hit_label = match state.scene_ctx_hit {
         Some((e, _)) => {
@@ -237,8 +239,9 @@ pub fn build_scene_context_menu(app: &App, state: &EditorState) -> Vec<MenuEntry
         item_ex("SceneCtx_SelectHit", Some(ic::MOUSE_POINTER_2), hit_label, "", state.scene_ctx_hit.is_some(), false),
         MenuEntry::Separator,
         item_ex("InspFocusBtn", Some(ic::CROSSHAIR), "Frame Selected", "F", has_sel, false),
-        item_ex("MoveToViewBtn", Some(ic::LOCATE_FIXED), "Move Selected To View", "Ctrl+Alt+F", has_sel, false),
-        item_ex("AlignWithViewBtn", Some(ic::COMPASS), "Align Selected With View", "Ctrl+Shift+F", has_sel, false),
+        item_ex("SceneCtx_MoveHere", Some(ic::LOCATE_FIXED), "Move Selected Here", "", can_move && has_point, false),
+        item_ex("MoveToViewBtn", None, "Move Selected To View", "Ctrl+Alt+F", can_move, false),
+        item_ex("AlignWithViewBtn", Some(ic::COMPASS), "Align Selected With View", "Ctrl+Shift+F", can_move, false),
         MenuEntry::Separator,
         submenu("scene-create", Some(ic::PLUS), "Create Object Here", crate::canvas_menus::scene_create_entries(state.is_playing, state.scene_is_2d)),
         submenu("scene-shading", Some(ic::SUN), "Shading Mode", shading_mode_entries(debug)),

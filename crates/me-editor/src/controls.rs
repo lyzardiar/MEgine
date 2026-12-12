@@ -35,7 +35,7 @@ use crate::state::{
 use me_app::App;
 use me_base::{Quat, Vec3};
 use me_ecs::{Entity, LocalTransform};
-use me_render::{pick_entity_ray_filtered, GizmoMode, MeshRenderer, SceneRenderer};
+use me_render::{GizmoMode, MeshRenderer, SceneRenderer};
 use me_ui::pointer::PointerAction;
 use me_ui::{SplitAxis, UiRect, UiTree};
 use std::collections::HashSet;
@@ -463,35 +463,18 @@ impl EditorInputController {
                     tile_brush::update_hover(state, app, Some(tree), self.cursor_px);
                 }
                 Some(ActiveDrag::SceneRmbFly { rect, moved: false, .. }) => {
+                    state.close_menus();
                     if state.scene_is_2d {
                         let point = crate::rect_tool::world_at(state, self.cursor_px, rect);
                         state.scene_ctx_point_2d = Some(point);
                         state.scene_ctx_hit = crate::rect_tool::pick(app, state, self.cursor_px, rect).map(|entity| (entity, point));
-                        state.context_pos = self.cursor_px;
-                        state.close_menus();
-                        state.open_menu = OpenMenu::SceneContext;
-                        return;
-                    }
-                    let ray = scene_ray(state, self.cursor_px, rect);
-                    let hidden = &state.hidden_entities;
-                    let locked = &state.locked_entities;
-                    let allow = |e: Entity| {
-                        let b = e.to_bits();
-                        !hidden.contains(&b) && !locked.contains(&b)
-                    };
-                    let hit = match renderer.as_deref() {
-                        Some(r) => r.pick_entity_ray_exact(&mut app.world, ray, allow),
-                        None => pick_entity_ray_filtered(&mut app.world, ray, allow),
-                    }
-                    .filter(|h| EditorState::is_entity_active(app, h.entity));
-                    if let Some(h) = hit {
-                        crate::state::audio::actions::select(state, app, Some(h.entity), FocusPanel::Hierarchy);
-                        state.scene_ctx_hit = Some((h.entity, h.point));
                     } else {
-                        state.scene_ctx_hit = None;
+                        let ray = scene_ray(state, self.cursor_px, rect);
+                        state.scene_ctx_hit = crate::scene_camera::pick_scene_mesh(app, state, ray, renderer.as_deref())
+                            .map(|hit| (hit.entity, hit.point));
+                        if state.scene_ctx_hit.is_none() { state.scene_ctx_ground = crate::scene_camera::ground_point(ray); }
                     }
                     state.context_pos = self.cursor_px;
-                    state.submenu_id = None;
                     state.open_menu = OpenMenu::SceneContext;
                     return;
                 }
@@ -723,6 +706,7 @@ impl EditorInputController {
             return;
         }
         if button == MouseButton::Right {
+            if state.open_menu == OpenMenu::SceneContext { state.close_menus(); }
             crate::canvas_layout_actions::aspect::cancel_ratio(state); crate::inspector_panel::script_input::blur(state, app);
             if !crate::timeline_2d_actions::events::right_click(&name, state) { dispatch_right_click(self.cursor_px, &name, tree, state, app); }
             return;
@@ -756,6 +740,18 @@ impl EditorInputController {
         if name == "PlayButton" && state.is_playing { state.canvas_controls.focus = Some(name.clone()); }
 
         if crate::controls_ctx::press_submenu(&name, state) { return; }
+        if state.open_menu == OpenMenu::SceneContext {
+            let on_menu = crate::controls_ctx::region_at(tree, self.cursor_px[0], self.cursor_px[1],
+                &["ActivePopoverMenu", "ActiveSubPopoverMenu", "ActiveNestedPopoverMenu"]).is_some();
+            if on_menu {
+                state.focus_panel = FocusPanel::Scene;
+                handle_unity_command(&name, state, app, renderer.as_deref_mut());
+                if state.open_menu == OpenMenu::SceneContext { state.close_menus(); }
+                else { state.clear_scene_context(); }
+                return;
+            }
+            state.close_menus();
+        }
         if crate::inspector_event_trigger::command(&name, state, app) { return; }
         if (crate::inspector_anim2d::blend::picker_open(state) || crate::inspector_canvas_sprite_swap::keep_picker(state, &name) || crate::inspector_drag_drop_actions::picker_open(state)) && matches!(name.as_str(), "CanvasPickerNext" | "CanvasPickerPrevious") {
             crate::inspector_2d_actions::handle_command(&name, state, app);
@@ -964,7 +960,6 @@ impl EditorInputController {
             state.focus_panel = FocusPanel::Scene;
             return;
         }
-        if state.open_menu != OpenMenu::SceneContext { state.scene_ctx_point_2d = None; }
         if crate::inspector_ik2d::keep_picker_open(state, &name) || crate::inspector_panel::line_renderer_2d::keep_color_menu(state, &name) || crate::inspector_raw_image::keep_menu(state, &name) || crate::inspector_2d::inspector_sprite_shape_2d::actions::keep_menu(state, &name) {
             handle_unity_command(&name, state, app, renderer.as_deref_mut());
             return;
@@ -1028,9 +1023,6 @@ impl EditorInputController {
 
             "UndoButton" => { if !state.is_playing { let _ = state.undo(app); } }
             "RedoButton" => { if !state.is_playing { let _ = state.redo(app); } }
-            "HierDupBtn" => state.duplicate_selected(app),
-            "HierDelBtn" => state.delete_selected(app),
-            "InspFocusBtn" => state.focus_selected(app),
 
             "GizmoMoveBtn" => { state.skin2d.brush.exit(); crate::tile_palette::deactivate_tool(state, "Tool changed"); state.set_rect_tool(false); state.gizmo_mode = GizmoMode::Translate; }
             "GizmoRotBtn" => { state.skin2d.brush.exit(); crate::tile_palette::deactivate_tool(state, "Tool changed"); state.set_rect_tool(false); state.gizmo_mode = GizmoMode::Rotate; }
