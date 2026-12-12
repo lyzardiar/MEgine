@@ -25,6 +25,7 @@ pub(crate) fn run_if_requested(args: &[String]) -> Option<Result> {
         require(args.iter().any(|arg| arg == "--nographics"), "--verify-spot-light-3d requires --nographics")?;
         let output = args.get(index + 1).filter(|arg| !arg.is_empty() && !arg.starts_with("--"))
             .ok_or("expected --verify-spot-light-3d <output directory>")?.clone();
+        me_base::init_telemetry(true);
         std::thread::Builder::new().name("spot-light-3d-verification".into()).stack_size(8 * 1024 * 1024)
             .spawn(move || verify(Path::new(&output)).map_err(|error| error.to_string()))?
             .join().map_err(|_| "Spot Light verification thread panicked")??;
