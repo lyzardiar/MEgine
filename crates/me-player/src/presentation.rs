@@ -13,6 +13,7 @@ use me_render::tile_assets::TileAssets;
 use me_render::tilemap::{TilemapChunkStats, authored_tile_references, tile_animation_clock};
 use me_scene::animation_2d::{AnimationAssets2D, AnimationRuntime2D};
 use me_scene::{SceneName, UiImage, UiMask, sprite_parts_2d::SpritePartRuntime2D};
+use me_scene::mesh_textures::runtime::Bindings as MeshTextureBindings;
 use me_ui_bridge::{CanvasFontAssets, CanvasInlineSpriteAssets, CanvasMaskAssets, CanvasRuntime, CanvasScreenPresentation, CanvasScreenSpan};
 use crate::canvas::{PlayerScreenPlan, layout_canvas};
 use crate::particles_3d_report::Camera as ParticleReportCamera;
@@ -37,6 +38,7 @@ pub struct Presentation {
     spans: Vec<CanvasScreenSpan>,
     assets: Option<Result<SpriteAssets, String>>,
     sprite_masks: SpriteMaskAssets,
+    mesh_textures: MeshTextureBindings,
     project: PathBuf,
     render_textures: me_ui_bridge::render_texture::RenderTextureFrame,
     render_texture_index: me_asset::RenderTextureAssetIndex,
@@ -45,6 +47,8 @@ pub struct Presentation {
 type SceneSprites = HashMap<(Option<AssetGuid>, u32), HashMap<String, SpriteSample>>;
 
 fn scene_revision(app: &App) -> u64 { app.world.get_resource::<me_script::SceneSwitchQueue>().map_or(0, |queue| queue.revision) }
+
+use me_scene::mesh_textures::runtime::refresh_extracted_mesh_textures;
 
 pub struct SpriteSample {
     pub sprite: LoadedSprite,
@@ -55,6 +59,7 @@ struct StagedPresentation {
     textures: StagedSpriteScene,
     sprites: SceneSprites,
     rigs: SpriteRigAssets2D,
+    mesh_textures: MeshTextureBindings,
 }
 
 pub(crate) fn prepare_shared_sprite_parts(world: &mut me_ecs::World, project: &Path) -> Result<(), String> {
@@ -80,9 +85,12 @@ impl Presentation {
         me_ui_bridge::render_texture::validate_player(&mut app.world, &render_texture_index)?;
         let mut assets = None;
         let sprites = Self::load_scene_assets(app, &mut renderer, &mut assets, project, format == HEADLESS_FORMAT)?;
+        let mut mesh_textures = MeshTextureBindings::default();
+        mesh_textures.sync(&mut app.world, &mut renderer, project)?;
+        refresh_extracted_mesh_textures(&mut app.world);
         let text = text.unwrap_or_else(|| Self::prepare_canvas_fonts(app, &gpu, project));
         app.world.insert_resource(me_scene::scene_switch::RenderDrivenSceneSwitch);
-        Ok(Self { renderer, scene_revision: scene_revision(app), sprites, text, primitives: Vec::new(), screen: None, spans: Vec::new(), assets, sprite_masks: SpriteMaskAssets::default(), project: project.to_path_buf(),
+        Ok(Self { renderer, scene_revision: scene_revision(app), sprites, text, primitives: Vec::new(), screen: None, spans: Vec::new(), assets, sprite_masks: SpriteMaskAssets::default(), mesh_textures, project: project.to_path_buf(),
             render_textures: Default::default(), render_texture_index })
     }
 
@@ -213,11 +221,15 @@ impl Presentation {
         } else {
             me_scene::skinning_3d::sync_skinning_3d(&mut app.world, &self.project, Some(&mut self.renderer));
         }
+        self.mesh_textures.apply(&mut app.world);
+        refresh_extracted_mesh_textures(&mut app.world);
         Ok(true)
     }
 
     fn stage_scene(&mut self, scratch: &mut me_ecs::World, project: &Path) -> Result<StagedPresentation, String> {
         me_ui_bridge::render_texture::validate_player(scratch, &self.render_texture_index)?;
+        let mut mesh_textures = self.mesh_textures.clone();
+        mesh_textures.stage(scratch, &mut self.renderer, project)?;
         let mut sprites = None;
         let textures = self.renderer.stage_sprite_scene(project, self.assets.as_ref().and_then(|assets| assets.as_ref().ok()), |renderer, assets| {
             sprites = Some(Self::load_scene_2d_assets(scratch, renderer, assets, project, false)?);
@@ -225,12 +237,14 @@ impl Presentation {
             Ok(())
         })?;
         let rigs = scratch.remove_resource::<SpriteRigAssets2D>().expect("preflight prepared Sprite rigs");
-        Ok(StagedPresentation { textures, sprites: sprites.expect("prepared scene sprites"), rigs })
+        Ok(StagedPresentation { textures, sprites: sprites.expect("prepared scene sprites"), rigs, mesh_textures })
     }
 
     fn commit_scene(&mut self, app: &mut App, staged: StagedPresentation) {
-        let StagedPresentation { textures, sprites, rigs } = staged;
+        let StagedPresentation { textures, sprites, rigs, mesh_textures } = staged;
         rigs.install_prepared(&mut app.world, me_scene::scene_record_id);
+        mesh_textures.apply(&mut app.world);
+        self.mesh_textures = mesh_textures;
         for mut sprite in app.world.query::<&mut SpriteRenderer>().iter_mut(&mut app.world) {
             if sprite.sprite_guid.is_none() && let Some(sample) = sprites.get(&(None, sprite.sprite_slice_id)).and_then(|paths| paths.get(&sprite.sprite_path)) {
                 sprite.sprite_guid = Some(sample.sprite.key.guid);
@@ -258,6 +272,11 @@ impl Presentation {
         self.assets = None;
         self.clear_scene_mask_bindings(app);
         self.sprites = Self::load_scene_assets(app, &mut self.renderer, &mut self.assets, &self.project, false)?;
+        let mut mesh_textures = self.mesh_textures.clone();
+        mesh_textures.stage(&mut app.world, &mut self.renderer, &self.project)?;
+        mesh_textures.apply(&mut app.world);
+        self.mesh_textures = mesh_textures;
+        refresh_extracted_mesh_textures(&mut app.world);
         self.scene_revision = revision;
         Ok(true)
     }
@@ -339,6 +358,8 @@ impl Presentation {
 
     pub(crate) fn prepare_frame(&mut self, app: &mut App, gpu: &GpuDevice) -> Result<(), String> {
         let scene_changed = self.sync_replaced_scene(app)?;
+        self.mesh_textures.sync(&mut app.world, &mut self.renderer, &self.project)?;
+        refresh_extracted_mesh_textures(&mut app.world);
         let particles_3d = self.prepare_particles_3d(app)?;
         let replanned = Self::replan_particle_screen(app, &particles_3d);
         let screen_changed = replanned.is_some();

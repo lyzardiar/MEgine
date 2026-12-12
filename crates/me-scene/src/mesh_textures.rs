@@ -4,6 +4,8 @@ use me_base::AssetGuid;
 use rkyv::{Archive, Deserialize as RkyvDeserialize, Serialize as RkyvSerialize};
 use serde::{Deserialize, Serialize};
 
+pub mod runtime;
+
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, Archive, RkyvSerialize, RkyvDeserialize)]
 pub struct MeshTextureRef {
     #[serde(default)]

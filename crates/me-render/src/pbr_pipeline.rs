@@ -18,6 +18,8 @@ pub mod frame_debug_3d;
 mod skinning;
 mod model_material;
 pub use model_material::MODEL_SOURCE_ALBEDO;
+#[cfg(test)]
+mod project_texture_tests;
 mod urp;
 mod dynamic_occlusion;
 mod pick_view;
@@ -189,6 +191,23 @@ impl SceneRenderer {
     pub fn material_texture_sizes(&self) -> (u32, u32, u32, u32) {
         let t = &self.textures;
         (t.albedo_texture.width(), t.normal_texture.width(), t.orm_texture.width(), t.emissive_texture.width())
+    }
+
+    /// Identifies this renderer's current material texture bank. Reset and reconfiguration
+    /// retire all previously resolved project layers, even when array dimensions are unchanged.
+    pub fn project_texture_generation(&self) -> u64 {
+        self.textures.project_texture_generation()
+    }
+
+    /// Find a resident layer by map role and BLAKE3 digest of the verified source bytes.
+    pub fn project_texture_layer(&self, normal: bool, digest: [u8; 32]) -> Option<u32> {
+        self.textures.project_texture_layer(normal, digest)
+    }
+
+    /// Upload decoded RGBA8 pixels once per source digest and role. Layers remain stable for
+    /// the lifetime of the bank and share its allocation limit with all other material maps.
+    pub fn upload_project_texture(&mut self, normal: bool, digest: [u8; 32], width: u32, height: u32, rgba: &[u8]) -> Result<u32, String> {
+        self.textures.upload_project_texture(&self.gpu, normal, digest, width, height, rgba)
     }
 
     pub fn environment_texture_size(&self) -> (u32, u32, u32) {

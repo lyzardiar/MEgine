@@ -134,7 +134,9 @@ fn scene_mesh_pick_uses_resident_pose_and_uploaded_alpha_bounds() {
     scene.draws[1].skin = None;
     assert_eq!(probe(&renderer, &scene), back.entity);
     scene.draws[1].skin = Some(skin);
-    let layer = renderer.upload_albedo_rgba(1, 1, &[255, 255, 255, 20]);
+    let digest = [31; 32];
+    let layer = renderer.upload_project_texture(false, digest, 1, 1, &[255, 255, 255, 20]).unwrap();
+    assert_eq!(renderer.project_texture_layer(false, digest), Some(layer));
     assert_ne!(layer, 0);
     scene.draws[1].metallic_roughness_model[3] = layer as f32;
     scene.draws[1].tex_extra[2] = 0.3;

@@ -5,7 +5,7 @@ use crate::state::audio;
 use me_app::App;
 use me_asset::project_scan::{self, Catalog, Identities};
 use me_base::AssetGuid;
-use std::{collections::HashMap, io, path::PathBuf, sync::{Arc, atomic::{AtomicBool, Ordering}, mpsc}};
+use std::{collections::HashMap, io, path::{Path, PathBuf}, sync::{Arc, atomic::{AtomicBool, Ordering}, mpsc}};
 
 #[cfg(test)]
 mod tests;
@@ -108,6 +108,23 @@ impl Refresh {
 }
 
 impl EditorState {
+    /// Use the published index, never a scan from the Inspector paint or selection path.
+    pub(crate) fn project_map_path(&self, source: &me_scene::MeshTextureRef) -> Option<String> {
+        if let Some(guid) = source.guid {
+            let index = self.sprite_picker_guid_indices.get(&guid).copied().flatten()?;
+            let entry = self.asset_index.get(index)?;
+            if entry.is_dir || self.asset_refresh.sprite_guid(index) != Some(guid) { return None; }
+            Some(self.rel_path(&entry.path))
+        } else {
+            crate::canvas_ops::image_asset(Path::new(&source.path)).then(|| source.path.clone())
+        }
+    }
+
+    pub(crate) fn remember_map(&mut self, path: String, layer: u32, normal: bool) {
+        self.custom_textures.retain(|(name, _, kind)| *kind != normal || *name != path);
+        self.custom_textures.push((path, layer, normal));
+    }
+
     pub(crate) fn inspector_atlas_paths(&self) -> Arc<[PathBuf]> { self.asset_refresh.normals.atlases.clone() }
 
     pub(crate) fn selected_normal_referenced(&self, path: &std::path::Path, guid: AssetGuid) -> bool {

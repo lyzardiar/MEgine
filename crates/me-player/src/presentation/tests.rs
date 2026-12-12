@@ -412,3 +412,183 @@ fn shared_sprite_player_startup_rejects_missing_root_before_presentation() {
     assert_eq!(json["diagnostics"][0]["member_id"], 12);
     assert_eq!(json["diagnostics"][0]["reason"], "GroupMissing");
 }
+
+#[test]
+fn player_mesh_textures_bind_cold_and_publish_new_references_before_capture() {
+    use me_ecs::{LocalTransform, WorldTransform};
+    use me_render::MeshRenderer;
+    use me_scene::{MeshTextureRef, MeshTextureRefs};
+
+    let artifacts = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tmp/docs-artifacts/editor-wave2/recheck/a10/cold");
+    fs::create_dir_all(&artifacts).unwrap();
+    let project = me_project::StagingDir::new(&artifacts).unwrap();
+    fs::create_dir_all(project.path().join("assets")).unwrap();
+    let path = "assets/paint.png";
+    let source = project.path().join(path);
+    image::RgbaImage::from_pixel(4, 4, image::Rgba([221, 53, 36, 255])).save(&source).unwrap();
+    let meta = AssetMeta::for_path(path, ImporterKind::TextureColor);
+    meta.write(&source).unwrap();
+    let reference = MeshTextureRef { guid: Some(meta.guid), path: path.into() };
+    let mut app = crate::new_player_app(true);
+    let old = app.world.spawn((LocalTransform::IDENTITY, WorldTransform::default(),
+        MeshRenderer { normal_tex: 17, ..Default::default() },
+        MeshTextureRefs { base: Some(reference.clone()), normal: None })).id();
+    let legacy = app.world.spawn((LocalTransform::IDENTITY, WorldTransform::default(),
+        MeshRenderer { albedo_tex: 7, normal_tex: 8, ..Default::default() })).id();
+    app.tick_edit_only(); // Deliberately extract before cold binding.
+    let gpu = GpuDevice::new_headless(GpuDeviceConfig::default()).unwrap();
+    let mut presentation = Presentation::new(&mut app, Arc::clone(&gpu), HEADLESS_FORMAT, project.path(), None).unwrap();
+    let base = app.world.get::<MeshRenderer>(old).unwrap().albedo_tex;
+    assert_ne!(base, 0);
+    assert_eq!(app.world.get::<MeshRenderer>(old).unwrap().normal_tex, 17);
+    let draw_layer = |app: &App, entity| {
+        let draw = app.world.resource::<ExtractedScene>().draws.iter().find(|draw| draw.entity == entity).unwrap();
+        [draw.metallic_roughness_model[3] as u32, draw.emissive[3] as u32]
+    };
+    assert_eq!(draw_layer(&app, old), [base, 17]);
+    assert_eq!(draw_layer(&app, legacy), [7, 8]);
+
+    let canvas = crate::canvas::PlayerCanvas::new(&mut app, 64, 64, 1.0, gpu.device.limits().max_texture_dimension_2d).unwrap();
+    canvas.refresh(&mut app);
+    presentation.capture(&mut app, &gpu, 64, 64).unwrap();
+    // A previously resolved source remains resident even if the source later disappears.
+    fs::remove_file(&source).unwrap();
+    let dynamic = app.world.spawn((LocalTransform::IDENTITY, WorldTransform::default(), MeshRenderer::default(),
+        MeshTextureRefs { base: Some(reference), normal: None })).id();
+    app.tick_edit_only();
+    canvas.refresh(&mut app);
+    presentation.capture(&mut app, &gpu, 64, 64).unwrap();
+    assert_eq!(app.world.get::<MeshRenderer>(dynamic).unwrap().albedo_tex, base);
+    assert_eq!(draw_layer(&app, dynamic)[0], base);
+    assert_eq!(draw_layer(&app, legacy), [7, 8]);
+
+    let bad = app.world.spawn((LocalTransform::IDENTITY, WorldTransform::default(), MeshRenderer::default(),
+        MeshTextureRefs { base: Some(MeshTextureRef { guid: None, path: "assets/missing.png".into() }), normal: None })).id();
+    app.tick_edit_only();
+    canvas.refresh(&mut app);
+    assert!(presentation.capture(&mut app, &gpu, 64, 64).unwrap_err().contains("missing.png"));
+    assert_eq!(app.world.get::<MeshRenderer>(old).unwrap().albedo_tex, base);
+    app.world.despawn(bad);
+    app.tick_edit_only();
+    canvas.refresh(&mut app);
+    presentation.capture(&mut app, &gpu, 64, 64).unwrap();
+
+    let normal_path = "assets/normal.png";
+    let normal_file = project.path().join(normal_path);
+    image::RgbaImage::from_pixel(4, 4, image::Rgba([128, 128, 255, 255])).save(&normal_file).unwrap();
+    let normal_meta = AssetMeta::for_path(normal_path, ImporterKind::TextureNormal);
+    normal_meta.write(&normal_file).unwrap();
+    let normal = MeshTextureRef { guid: Some(normal_meta.guid), path: normal_path.into() };
+    let mut scratch = crate::new_player_app(true);
+    let scratch_mesh = scratch.world.spawn((MeshRenderer::default(), MeshTextureRefs { base: None, normal: Some(normal.clone()) })).id();
+    let missing = scratch.world.spawn((MeshRenderer::default(), MeshTextureRefs {
+        base: Some(MeshTextureRef { guid: None, path: "assets/missing-stage.png".into() }), normal: None,
+    })).id();
+    SpriteRigAssets2D::prepare_player(&mut scratch.world, project.path(), me_scene::scene_record_id).unwrap();
+    assert!(presentation.stage_scene(&mut scratch.world, project.path()).err().unwrap().contains("missing-stage.png"));
+    assert_eq!(scratch.world.get::<MeshRenderer>(scratch_mesh).unwrap().normal_tex, 0, "staging does not mutate scratch materials");
+    assert_eq!(app.world.get::<MeshRenderer>(old).unwrap().albedo_tex, base, "failed staging preserves the live scene");
+    presentation.capture(&mut app, &gpu, 64, 64).unwrap();
+
+    scratch.world.despawn(missing);
+    let staged = presentation.stage_scene(&mut scratch.world, project.path()).unwrap();
+    assert_eq!(scratch.world.get::<MeshRenderer>(scratch_mesh).unwrap().normal_tex, 0);
+    // The committed world has a different entity ID, as in a scene transition.
+    let incoming = app.world.spawn((LocalTransform::IDENTITY, WorldTransform::default(),
+        MeshRenderer { albedo_tex: me_render::pbr_pipeline::MODEL_SOURCE_ALBEDO, ..Default::default() },
+        MeshTextureRefs { base: None, normal: Some(normal) })).id();
+    presentation.commit_scene(&mut app, staged);
+    let new_mesh = app.world.get::<MeshRenderer>(incoming).unwrap();
+    assert_ne!(new_mesh.normal_tex, 0);
+    assert_eq!(new_mesh.albedo_tex, me_render::pbr_pipeline::MODEL_SOURCE_ALBEDO);
+    assert_eq!(app.world.get::<MeshRenderer>(old).unwrap().albedo_tex, base, "additive publication preserves old bindings");
+    app.tick_edit_only();
+    canvas.refresh(&mut app);
+    presentation.capture(&mut app, &gpu, 64, 64).unwrap();
+    assert_eq!(draw_layer(&app, incoming)[1], app.world.get::<MeshRenderer>(incoming).unwrap().normal_tex);
+}
+
+#[test]
+fn player_mesh_textures_survive_failed_and_successful_scene_switches() {
+    use me_ecs::{LocalTransform, SceneRecordId, WorldTransform};
+    use me_render::MeshRenderer;
+    use me_scene::{MeshTextureRef, MeshTextureRefs};
+    use me_script::{SceneSwitchQueue, SceneSwitchTarget, ScriptSessionOptions};
+
+    let artifacts = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tmp/docs-artifacts/editor-wave2/recheck/a10/cold");
+    fs::create_dir_all(&artifacts).unwrap();
+    let temp = me_project::StagingDir::new(&artifacts).unwrap();
+    let root = me_scene::scene_switch::verify::prepare(temp.path()).unwrap();
+    let project = me_project::Project::open(&root).unwrap();
+    let catalog = project.scene_list().unwrap().catalog;
+    let target = catalog.resolve(&me_project::SceneAddress::Index(1)).unwrap();
+    let scene_path = root.join(target.load_path());
+    let texture_path = "assets/textures/mesh-switch.png";
+    let texture = root.join(texture_path);
+    image::RgbaImage::from_pixel(4, 4, image::Rgba([60, 170, 80, 255])).save(&texture).unwrap();
+    let meta = AssetMeta::for_path(texture_path, ImporterKind::TextureColor);
+    meta.write(&texture).unwrap();
+    let good = MeshTextureRef { guid: Some(meta.guid), path: texture_path.into() };
+    let bad = MeshTextureRef { guid: None, path: "assets/textures/mesh-missing.png".into() };
+    let original = me_scene::load_scene_ron(&scene_path).unwrap();
+    let write_target = |reference: MeshTextureRef| {
+        let mut extra = me_ecs::World::new();
+        extra.spawn((SceneRecordId(900), SceneName("Incoming mesh".into()), LocalTransform::IDENTITY,
+            MeshRenderer::default(), MeshTextureRefs { base: Some(reference), normal: None }));
+        let mut scene = original.clone();
+        scene.entities.extend(me_scene::capture_scene_document(&mut extra, "mesh").entities);
+        me_scene::save_scene_ron(&scene_path, &scene).unwrap();
+    };
+    write_target(bad);
+    let mut app = crate::load_app(&root, Some(Path::new(me_scene::scene_switch::verify::OUTPOST)), true).unwrap();
+    let main = app.world.spawn((SceneName("Main mesh".into()), LocalTransform::IDENTITY, WorldTransform::default(),
+        MeshRenderer::default(), MeshTextureRefs { base: Some(good.clone()), normal: None })).id();
+    let options = ScriptSessionOptions::player(&root, None).with_adapter(me_scene::SceneScriptHost);
+    me_scene::scene_switch::begin(&mut app.world, catalog, me_scene::scene_switch::verify::OUTPOST, options, 0);
+    crate::begin_player_session(&mut app, &root, None).unwrap();
+    let gpu = GpuDevice::new_headless(GpuDeviceConfig::default()).unwrap();
+    let canvas = crate::canvas::PlayerCanvas::new(&mut app, 64, 64, 1.0, gpu.device.limits().max_texture_dimension_2d).unwrap();
+    let mut presentation = Presentation::new(&mut app, Arc::clone(&gpu), HEADLESS_FORMAT, &root, None).unwrap();
+    let main_layer = app.world.get::<MeshRenderer>(main).unwrap().albedo_tex;
+    assert_ne!(main_layer, 0);
+    let request = |app: &mut App, target| assert!(app.world.resource_mut::<SceneSwitchQueue>().request(target));
+    request(&mut app, SceneSwitchTarget::AdditiveIndex(1));
+    assert!(!presentation.advance_scene(&mut app).unwrap());
+    assert!(app.world.resource::<SceneSwitchQueue>().last_error.is_some());
+    assert_eq!(app.world.get::<MeshRenderer>(main).unwrap().albedo_tex, main_layer);
+
+    write_target(good);
+    request(&mut app, SceneSwitchTarget::AdditiveIndex(1));
+    assert!(presentation.advance_scene(&mut app).unwrap());
+    let incoming = app.world.query::<(me_ecs::Entity, &SceneName)>().iter(&app.world)
+        .find_map(|(entity, name)| (name.0 == "Incoming mesh").then_some(entity)).unwrap();
+    assert_ne!(incoming, main);
+    assert_eq!(app.world.get::<MeshRenderer>(incoming).unwrap().albedo_tex, main_layer);
+    assert_eq!(app.world.get::<MeshRenderer>(main).unwrap().albedo_tex, main_layer);
+    app.tick_edit_only();
+    canvas.refresh(&mut app);
+    presentation.capture(&mut app, &gpu, 64, 64).unwrap();
+    request(&mut app, SceneSwitchTarget::UnloadAdditive);
+    assert!(presentation.advance_scene(&mut app).unwrap());
+    assert!(app.world.get_entity(incoming).is_err());
+    // Single preflight reuses the successful binding without reopening its source.
+    fs::remove_file(&texture).unwrap();
+    request(&mut app, SceneSwitchTarget::Index(1));
+    assert!(presentation.advance_scene(&mut app).unwrap());
+    let incoming = app.world.query::<(me_ecs::Entity, &SceneName)>().iter(&app.world)
+        .find_map(|(entity, name)| (name.0 == "Incoming mesh").then_some(entity)).unwrap();
+    assert_eq!(app.world.get::<MeshRenderer>(incoming).unwrap().albedo_tex, main_layer);
+    app.tick_edit_only();
+    canvas.refresh(&mut app);
+    presentation.capture(&mut app, &gpu, 64, 64).unwrap();
+    // The fallback replacement path uses the same resident bank and also fixes
+    // an extracted snapshot taken before the new layer was installed.
+    app.world.get_mut::<MeshRenderer>(incoming).unwrap().albedo_tex = 0;
+    app.tick_edit_only();
+    app.world.resource_mut::<SceneSwitchQueue>().revision += 1;
+    assert!(presentation.sync_replaced_scene(&mut app).unwrap());
+    assert_eq!(app.world.get::<MeshRenderer>(incoming).unwrap().albedo_tex, main_layer);
+    let draw = app.world.resource::<ExtractedScene>().draws.iter().find(|draw| draw.entity == incoming).unwrap();
+    assert_eq!(draw.metallic_roughness_model[3] as u32, main_layer);
+    crate::end_player_session(&mut app);
+}

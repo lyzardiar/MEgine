@@ -19,6 +19,7 @@ use crate::lod_viewport::{self, LOD_VIEW_IDS, LodHudContext, LodHudPaint, LodVie
 use crate::tool_state::frame_debugger_actions::{Capture, PREVIEW_VIEW_ID};
 #[path = "frame_debugger_view.rs"]
 mod frame_debugger_view;
+mod project_maps;
 #[path = "frame_debugger_capture.rs"]
 mod frame_debugger_capture;
 #[cfg(test)]
@@ -65,6 +66,8 @@ pub struct EditorCompositor {
     blitters: Vec<(u32, ViewportBlitRenderer)>,
     repeated_thumbnail_blitters: Vec<ViewportBlitRenderer>,
     project_thumbnails: thumbnails::Renderer,
+    project_maps: project_maps::ProjectMaps,
+    preview_maps: project_maps::ProjectMaps,
     surface_preview: crate::surface_preview::Renderer,
     external_frame: Option<(Arc<image::RgbaImage>, wgpu::TextureView)>,
     color_wheel: Option<crate::color_picker::gpu::Painter>,
@@ -122,6 +125,8 @@ impl EditorCompositor {
             blitters,
             repeated_thumbnail_blitters: Vec::new(),
             project_thumbnails: Default::default(),
+            project_maps: Default::default(),
+            preview_maps: Default::default(),
             surface_preview: Default::default(),
             external_frame: None,
             color_wheel: None,
@@ -203,6 +208,7 @@ impl EditorCompositor {
         self.prepare_virtual_camera_preview(app, state, paint);
         state.sync_lod_scene_preview(app);
         if state.sync_skinning_3d(app, Some(&mut self.scene_renderer)) { app.tick_edit_only(); }
+        self.project_maps.sync(&mut app.world, state, &mut self.scene_renderer, false);
         if !state.is_playing { me_scene::refresh_navmesh_editor_3d(&mut app.world, &state.project_root, |id| self.scene_renderer.cpu_mesh(id)); }
         crate::nav_actions::refresh_estimates(app, state, &self.scene_renderer);
         if paint.viewports.iter().any(|slot| slot.view_id == 1) { crate::mesh_inspector::sync_selected_glb_preview(state, &mut self.scene_renderer); }
@@ -210,6 +216,7 @@ impl EditorCompositor {
         let masks = crate::canvas_preview::SpriteMaskAuthoringSamples::references(app, state);
         let preview = crate::timeline_2d_actions::render_app(state, app, &mut self.animation_preview);
         let presented = if preview { self.animation_preview.as_mut().unwrap() } else { &mut *app };
+        if preview { self.preview_maps.sync(&mut presented.world, state, &mut self.scene_renderer, false); }
         let resources = CanvasResources { gpu: &self.gpu, renderer: &mut self.scene_renderer, atlas: &mut self.canvas_atlas, text: &mut self.text_engine };
         let mut views = Self::prepare_viewports_inner(&mut self.canvas, resources, presented, state, paint, masks);
         if !preview { self.attach_particle_gpu_preview(app, state, &mut views.0, &mut views.2); }
@@ -226,6 +233,7 @@ impl EditorCompositor {
     }
 
     pub(crate) fn prepare_viewports(&mut self, app: &mut me_app::App, state: &mut crate::state::EditorState, paint: &PaintOutput) -> (crate::ViewportSceneSlot, crate::ViewportSceneSlot, crate::ViewportSceneSlot) {
+        self.project_maps.sync(&mut app.world, state, &mut self.scene_renderer, true);
         self.project_thumbnails.revision = state.asset_index_revision;
         self.project_thumbnails.set_project_root(&state.project_root);
         self.project_thumbnails.set_disk_cache(state.asset_refresh.native);

@@ -7,11 +7,16 @@
 //! scenes like Bistro run 1024x1024 Albedo + 512x512 Normal/ORM cleanly within VRAM budgets.
 
 use me_gpu::{wgpu, GpuDevice};
-use std::sync::OnceLock;
+use std::{collections::HashMap, sync::{OnceLock, atomic::{AtomicU64, Ordering}}};
 
 pub const ENV_HDR_WIDTH: u32 = 2048;
 pub const ENV_HDR_HEIGHT: u32 = 1024;
 pub const ENV_HDR_MIPS: u32 = 11; // mip 0 = sharp 2K skybox, mip 1..9 = GGX specular, mip 10 = diffuse irradiance
+
+fn next_project_texture_generation() -> u64 {
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    NEXT.fetch_add(1, Ordering::Relaxed)
+}
 
 pub struct MaterialTextureBank {
     pub albedo_size: u32,
@@ -40,6 +45,9 @@ pub struct MaterialTextureBank {
     next_normal_layer: u32,
     next_orm_layer: u32,
     next_emissive_layer: u32,
+    project_generation: u64,
+    // Base and Normal can read the same bytes, but require different storage and mips.
+    project_layers: [HashMap<[u8; 32], u32>; 2],
 }
 
 impl MaterialTextureBank {
@@ -120,6 +128,8 @@ impl MaterialTextureBank {
             next_normal_layer: 1,
             next_orm_layer: 1,
             next_emissive_layer: 1,
+            project_generation: next_project_texture_generation(),
+            project_layers: Default::default(),
         };
         bank.init_layer_zero_fallbacks(gpu);
         bank.upload_default_studio_environment(gpu);
@@ -218,6 +228,30 @@ impl MaterialTextureBank {
         self.next_normal_layer = 1;
         self.next_orm_layer = 1;
         self.next_emissive_layer = 1;
+        self.project_generation = next_project_texture_generation();
+        for layers in &mut self.project_layers { layers.clear(); }
+    }
+
+    pub(crate) fn project_texture_generation(&self) -> u64 { self.project_generation }
+
+    pub(crate) fn project_texture_layer(&self, normal: bool, digest: [u8; 32]) -> Option<u32> {
+        self.project_layers[usize::from(normal)].get(&digest).copied()
+    }
+
+    pub(crate) fn upload_project_texture(&mut self, gpu: &GpuDevice, normal: bool, digest: [u8; 32], width: u32, height: u32, rgba: &[u8]) -> Result<u32, String> {
+        let len = width.checked_mul(height).and_then(|pixels| pixels.checked_mul(4));
+        if width == 0 || height == 0 || len.map(|len| len as usize) != Some(rgba.len()) {
+            return Err(format!("Invalid RGBA8 project texture ({width}×{height}, {} bytes)", rgba.len()));
+        }
+        if let Some(layer) = self.project_texture_layer(normal, digest) { return Ok(layer); }
+        let layer = if normal { self.upload_normal_rgba(gpu, width, height, rgba) }
+            else { self.upload_albedo_rgba(gpu, width, height, rgba) };
+        if layer == 0 {
+            let role = if normal { "Normal" } else { "Base" };
+            return Err(format!("{role} map texture array is full"));
+        }
+        self.project_layers[usize::from(normal)].insert(digest, layer);
+        Ok(layer)
     }
 
     pub(crate) fn has_albedo_capacity(&self) -> bool {
@@ -682,21 +716,22 @@ fn resample_rgba_bilinear(sw: u32, sh: u32, src: &[u8], dst: u32) -> Vec<u8> {
     if dst != 0 && sw >= dst * 2 && sh >= dst * 2 && sw.is_multiple_of(dst) && sh.is_multiple_of(dst) {
         let bx = (sw / dst) as usize;
         let by = (sh / dst) as usize;
-        let count = (bx * by) as u32;
+        // A large source can have valid RGBA8 dimensions while a box-filter sum exceeds u32.
+        let count = (bx * by) as u64;
         let half = count / 2;
         let swu = sw as usize;
         let dstu = dst as usize;
         for y in 0..dstu {
             for x in 0..dstu {
-                let mut acc = [0u32; 4];
+                let mut acc = [0u64; 4];
                 for oy in 0..by {
                     let row = (y * by + oy) * swu;
                     for ox in 0..bx {
                         let si = (row + x * bx + ox) * 4;
-                        acc[0] += src[si] as u32;
-                        acc[1] += src[si + 1] as u32;
-                        acc[2] += src[si + 2] as u32;
-                        acc[3] += src[si + 3] as u32;
+                        acc[0] += u64::from(src[si]);
+                        acc[1] += u64::from(src[si + 1]);
+                        acc[2] += u64::from(src[si + 2]);
+                        acc[3] += u64::from(src[si + 3]);
                     }
                 }
                 let di = (y * dstu + x) * 4;

@@ -23,6 +23,7 @@ mod font_fixture_builder;
 pub mod gltf_skin;
 pub mod thumbnail;
 pub mod material;
+pub mod mesh_texture;
 pub mod meta;
 mod model_index;
 pub use model_index::{ModelAssetIndex, ModelSource};
