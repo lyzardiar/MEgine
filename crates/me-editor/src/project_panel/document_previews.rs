@@ -11,8 +11,8 @@ use assets::Assets;
 use glam::{Mat4, Quat, Vec2, Vec3};
 use me_base::SpriteDrawMode;
 use me_render::{Camera3D, SpriteRenderer};
-use me_scene::{CanvasRenderMode, CanvasScaleMode, RectTransform, SerializedUiCanvas, UiImage};
-use me_ui::rect_layout::{CanvasRect, CanvasScaleSpec, CanvasViewport};
+use me_scene::{CanvasRenderMode, RectTransform, SerializedUiCanvas, UiImage};
+use me_ui::rect_layout::{CanvasRect, CanvasViewport};
 use render::{Draw, Picture};
 use serde::{Deserialize, de::IgnoredAny};
 use std::{collections::HashMap, path::Path};
@@ -320,19 +320,24 @@ impl Document {
     }
 }
 
+#[test]
+fn screen_match_preview_uses_the_same_area_as_runtime() {
+    use me_scene::CanvasScaleMode;
+    for (scale_mode, extent) in [(CanvasScaleMode::Expand, [800.0, 2400.0]), (CanvasScaleMode::Shrink, [200.0, 600.0])] {
+        let spec = SerializedUiCanvas { reference_resolution: [800.0, 600.0], scale_mode, ..Default::default() };
+        let preview = Canvas::root(spec, None, Mat4::IDENTITY, [400, 1200]).unwrap();
+        assert_eq!(preview.rect.size().to_array(), extent);
+        assert_eq!(preview.from_local.transform_point3(Vec3::new(extent[0], extent[1], 0.0)), Vec3::new(400.0, 1200.0, 0.0));
+    }
+}
+
 impl Canvas {
     fn root(canvas: SerializedUiCanvas, rect: Option<RectTransform>, pose: Mat4, viewport: [u32; 2]) -> Option<Self> {
         let [width, height] = viewport;
         let screen = canvas.render_mode == CanvasRenderMode::ScreenSpaceOverlay;
         let (rect, from_local) = match canvas.render_mode {
             CanvasRenderMode::ScreenSpaceOverlay => {
-                let spec = match canvas.scale_mode {
-                    CanvasScaleMode::ConstantPixelSize => CanvasScaleSpec::ConstantPixelSize { scale_factor: canvas.scale_factor },
-                    CanvasScaleMode::ScaleWithScreenSize => CanvasScaleSpec::ScaleWithScreenSize {
-                        reference_resolution: canvas.reference_resolution, match_width_or_height: canvas.match_width_or_height
-                    },
-                };
-                let layout = spec.solve(CanvasViewport::from_target(width, height, 1.0));
+                let layout = me_ui_bridge::canvas_layout_for_scaler(canvas.scaler(), CanvasViewport::from_target(width, height, 1.0));
                 let [sx, sy] = layout.target_scale();
                 (layout.root(), Mat4::from_scale(Vec3::new(sx, sy, 1.0)))
             }

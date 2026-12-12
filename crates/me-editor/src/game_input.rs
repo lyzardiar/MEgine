@@ -249,7 +249,7 @@ impl EditorState {
             let reference = world.query::<&UiCanvas>().iter(world).next().is_some()
                 .then(|| me_ui_bridge::first_active_overlay(world)).flatten()
                 .and_then(|root| world.get::<CanvasScaler>(root))
-                .filter(|scaler| scaler.scale_mode == CanvasScaleMode::ScaleWithScreenSize && valid_game_size(scaler.reference_resolution));
+                .filter(|scaler| scaler.scale_mode != CanvasScaleMode::ConstantPixelSize && valid_game_size(scaler.reference_resolution));
             let size = reference.map_or([1280.0, 720.0], |scaler| scaler.reference_resolution);
             (size, physical_size(size), 1.0)
         });

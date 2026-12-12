@@ -90,7 +90,7 @@ mod canvas_modes_tests;
 #[cfg(test)]
 mod canvas_tests;
 
-pub use canvas::{CanvasDiagnostic, CanvasFrame, CanvasHit, CanvasHitDetail, CanvasIssue, CanvasLocalPoint, CanvasNode, CanvasOwner, CanvasRoot, CanvasView, canvas_layout, first_active_overlay, layout_frame, layout_frame_with_text, rect_spec};
+pub use canvas::{CanvasDiagnostic, CanvasFrame, CanvasHit, CanvasHitDetail, CanvasIssue, CanvasLocalPoint, CanvasNode, CanvasOwner, CanvasRoot, CanvasView, canvas_layout, canvas_layout_for_scaler, first_active_overlay, layout_frame, layout_frame_with_text, rect_spec};
 pub use canvas_screen::{CanvasScreenCamera, CanvasScreenPlan, CanvasScreenPresentation, CanvasScreenSpan, ScreenCameraTargets2D};
 mod canvas_drag_drop;
 pub use canvas_drag_drop::{CanvasDragCancel, CanvasDragCapture, CanvasDragCounters, CanvasDragDispatch, CanvasDragEvent, CanvasDragPhase, CanvasDragStatus, CanvasDropOutcome, DropZoneVisualOverride};

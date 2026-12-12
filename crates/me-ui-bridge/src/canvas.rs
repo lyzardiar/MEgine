@@ -817,9 +817,16 @@ pub fn first_active_overlay(world: &mut World) -> Option<Entity> {
 /// Resolve authored Canvas scaling for a viewport, independently of runtime activation.
 pub fn canvas_layout(world: &World, canvas: Entity, viewport: CanvasViewport) -> CanvasLayout {
     let scaler = world.get::<CanvasScaler>(canvas).copied().unwrap_or_default();
+    canvas_layout_for_scaler(scaler, viewport)
+}
+
+/// Resolve an authored scaler without having to instantiate a preview world.
+pub fn canvas_layout_for_scaler(scaler: CanvasScaler, viewport: CanvasViewport) -> CanvasLayout {
     let scale = match scaler.scale_mode {
         CanvasScaleMode::ConstantPixelSize => CanvasScaleSpec::ConstantPixelSize { scale_factor: scaler.scale_factor },
         CanvasScaleMode::ScaleWithScreenSize => CanvasScaleSpec::ScaleWithScreenSize { reference_resolution: scaler.reference_resolution, match_width_or_height: scaler.match_width_or_height },
+        CanvasScaleMode::Expand => CanvasScaleSpec::Expand { reference_resolution: scaler.reference_resolution },
+        CanvasScaleMode::Shrink => CanvasScaleSpec::Shrink { reference_resolution: scaler.reference_resolution },
     };
     scale.solve(viewport)
 }

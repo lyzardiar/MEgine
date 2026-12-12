@@ -324,6 +324,83 @@ fn canvas_pixel_snap_inspector_authoring_and_archives() {
     }
 }
 
+#[test]
+fn screen_match_authoring_switches_modes_with_history_and_retains_archived_settings() {
+    use crate::inspector_2d_actions::screen_match::{MATCH, SCALE};
+    use me_scene::{CanvasScaler, CanvasScaleMode as Scale};
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tmp/docs-artifacts/editor-wave2")
+        .join(format!("screen-match-{}", std::process::id()));
+    fs::create_dir_all(root.join("assets")).unwrap();
+    let mut editor = Editor::new();
+    editor.state.project_root = root.clone();
+    editor.state.open_project_assets_dir(root.join("assets"));
+    editor.state.create_canvas_object(&mut editor.app, "Canvas", None, None, None);
+    editor.select_canvas();
+    editor.width(NARROW);
+    let current = |e: &Editor| *e.app.world.get::<CanvasScaler>(e.state.inspected_entity().unwrap()).unwrap();
+    let pick = |e: &mut Editor, anchor: &str, index: usize| {
+        e.click(anchor);
+        let items = crate::inspector_2d_actions::picker_entries(&e.state, &e.app);
+        let crate::menu_engine::MenuEntry::Item { id, .. } = &items[index] else { panic!("missing scale option") };
+        e.click(id);
+        assert_eq!(e.state.open_menu, OpenMenu::None);
+    };
+    let before = current(&editor);
+    let depth = editor.history().0;
+    assert!(find_rect(&editor.tree(), "CanvasEdit_CanvasMatch").is_some());
+    pick(&mut editor, MATCH, 1);
+    assert_eq!(current(&editor), CanvasScaler { scale_mode: Scale::Expand, ..before });
+    assert!(find_rect(&editor.tree(), "CanvasEdit_CanvasMatch").is_none());
+    assert_eq!(editor.history().0, depth + 1);
+    pick(&mut editor, SCALE, 0);
+    assert_eq!(current(&editor).scale_mode, Scale::Expand);
+    assert_eq!(editor.history().0, depth + 1);
+    editor.key(KeyCode::KeyZ, Mods::CONTROL);
+    assert_eq!(current(&editor), before);
+    editor.key(KeyCode::KeyY, Mods::CONTROL);
+    assert_eq!(current(&editor).scale_mode, Scale::Expand);
+    editor.click(MATCH);
+    editor.key(KeyCode::ArrowDown, NO_MODS);
+    editor.key(KeyCode::Enter, NO_MODS);
+    let shrink = current(&editor);
+    assert_eq!(shrink, CanvasScaler { scale_mode: Scale::Shrink, ..before });
+    save_reopen(&mut editor, &root, "fit", Mode::ScreenSpaceOverlay, true);
+    assert_eq!(current(&editor), shrink);
+    let path = root.join("fit.mscene.bin");
+    let doc = me_scene::capture_scene_snapshot(&mut editor.app.world, "Screen Match");
+    me_scene::save_scene_bin(&path, &doc).unwrap();
+    let bin = me_scene::load_scene_bin(&path).unwrap();
+    let loaded = bin.entities.iter().find_map(|e| e.ui_canvas).unwrap();
+    assert_eq!(loaded.scaler(), shrink);
+    pick(&mut editor, MATCH, 0);
+    assert_eq!(current(&editor), before);
+    pick(&mut editor, SCALE, 1);
+    assert!(find_rect(&editor.tree(), MATCH).is_none());
+    assert!(find_rect(&editor.tree(), "CanvasEdit_CanvasFactor").is_some());
+    editor.mode(2);
+    assert!(find_rect(&editor.tree(), SCALE).is_none());
+}
+
+#[test]
+fn screen_match_expired_menu_does_not_write_to_a_different_canvas() {
+    use crate::inspector_2d_actions::{self, screen_match::MATCH};
+    use me_scene::CanvasScaler;
+    let mut editor = Editor::new();
+    editor.state.create_canvas_object(&mut editor.app, "Canvas", None, None, None);
+    editor.select_canvas();
+    editor.click(MATCH);
+    let items = inspector_2d_actions::picker_entries(&editor.state, &editor.app);
+    let crate::menu_engine::MenuEntry::Item { id, .. } = &items[1] else { panic!("missing expand") };
+    editor.state.close_menus();
+    let other = editor.app.world.spawn((UiCanvas::default(), CanvasScaler::default())).id();
+    editor.state.select_entity(Some(other), &editor.app);
+    editor.tree();
+    let depth = editor.history();
+    assert!(inspector_2d_actions::handle_command(id, &mut editor.state, &mut editor.app));
+    assert_eq!(editor.app.world.get::<CanvasScaler>(other).copied(), Some(CanvasScaler::default()));
+    assert_eq!(editor.history(), depth);
+}
+
 fn save_reopen(editor: &mut Editor, root: &Path, name: &str, mode: Mode, value: bool) {
     let path = root.join(format!("{name}.mscene.ron"));
     editor.state.active_scene_path = Some(path.clone());

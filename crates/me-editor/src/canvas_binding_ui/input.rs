@@ -8,12 +8,12 @@ use winit::keyboard::KeyCode;
 
 pub(crate) fn tab_control(id: &str) -> bool {
     matches!(id, MODE_PICKER | PIXEL_TOGGLE | "CanvasCameraPickBtn" | "CanvasPingCameraBtn" | "CanvasClearCameraBtn" |
-        "CanvasBindActiveCamBtn" | "CanvasClampPlaneBtn" | "CanvasFixWorldSizeBtn" | "CanvasCreateCam2DBtn" | "CanvasScaleModePickBtn" |
+        "CanvasBindActiveCamBtn" | "CanvasClampPlaneBtn" | "CanvasFixWorldSizeBtn" | "CanvasCreateCam2DBtn" | "CanvasScaleModePickBtn" | "CanvasScreenMatchPickBtn" |
         "CanvasSendNavToggle" | "CanvasFirstSelectedPickBtn" | "CanvasPingFirstSelectedBtn" | "CanvasClearFirstSelectedBtn" | "CanvasBindFirstFocusableBtn")
 }
 
 pub(crate) fn owns_picker(id: &str) -> bool {
-    matches!(id, MODE_PICKER | "CanvasCameraPickBtn" | "CanvasScaleModePickBtn" | "CanvasFirstSelectedPickBtn")
+    matches!(id, MODE_PICKER | "CanvasCameraPickBtn" | "CanvasScaleModePickBtn" | "CanvasScreenMatchPickBtn" | "CanvasFirstSelectedPickBtn")
 }
 
 pub(crate) fn command(id: &str, state: &mut EditorState, canvas: Option<&UiCanvas>) -> bool {

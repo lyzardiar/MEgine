@@ -66,6 +66,8 @@ impl RectTransformSpec {
 pub enum CanvasScaleSpec {
     ConstantPixelSize { scale_factor: f32 },
     ScaleWithScreenSize { reference_resolution: [f32; 2], match_width_or_height: f32 },
+    Expand { reference_resolution: [f32; 2] },
+    Shrink { reference_resolution: [f32; 2] },
 }
 
 impl Default for CanvasScaleSpec {
@@ -146,10 +148,13 @@ pub struct CanvasLayout {
 impl CanvasScaleSpec {
     pub fn solve(self, viewport: CanvasViewport) -> CanvasLayout {
         let size = Vec2::new(viewport.window_slot.width, viewport.window_slot.height).max(Vec2::ONE);
+        let ratio = |reference| size / Vec2::from_array(reference).max(Vec2::ONE);
         let scale_factor = match self {
             Self::ConstantPixelSize { scale_factor } => scale_factor.clamp(0.01, 100.0) * viewport.dpi_scale.max(0.5),
+            Self::Expand { reference_resolution } => ratio(reference_resolution).min_element(),
+            Self::Shrink { reference_resolution } => ratio(reference_resolution).max_element(),
             Self::ScaleWithScreenSize { reference_resolution, match_width_or_height } => {
-                let ratio = size / Vec2::from_array(reference_resolution).max(Vec2::ONE);
+                let ratio = ratio(reference_resolution);
                 let t = match_width_or_height.clamp(0.0, 1.0);
                 ((1.0 - t) * ratio.x.log2() + t * ratio.y.log2()).exp2()
             }
@@ -222,6 +227,25 @@ mod tests {
 
     fn near(a: f32, b: f32) {
         assert!((a - b).abs() < 1e-4, "{a} != {b}");
+    }
+
+    #[test]
+    fn screen_match_modes_preserve_logical_limits_and_hit_coordinates() {
+        let reference_resolution = [800.0, 600.0];
+        for (width, height, expand, shrink) in [(1600, 600, 1.0, 2.0), (400, 1200, 0.5, 2.0), (400, 300, 0.5, 0.5)] {
+            let view = CanvasViewport::from_target(width, height, 1.0);
+            for (spec, expected) in [
+                (CanvasScaleSpec::Expand { reference_resolution }, expand),
+                (CanvasScaleSpec::Shrink { reference_resolution }, shrink),
+            ] {
+                let result = spec.solve(view);
+                near(result.scale_factor, expected);
+                assert_eq!(result.to_target(result.root(), true), view.target_rect());
+                let center = [width as f32 * 0.5, height as f32 * 0.5];
+                assert_eq!(result.window_to_canvas(center).unwrap(), center.map(|v| v / expected));
+                assert_eq!(result.window_to_canvas([-1.0, center[1]]), None);
+            }
+        }
     }
 
     #[test]

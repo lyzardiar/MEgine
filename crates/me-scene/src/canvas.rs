@@ -21,6 +21,10 @@ pub enum CanvasScaleMode {
     #[default]
     ScaleWithScreenSize,
     ConstantPixelSize,
+    /// Keep at least the entire reference area visible, extending the other axis.
+    Expand,
+    /// Keep both logical extents within the reference area.
+    Shrink,
 }
 
 #[derive(Component, Clone, Copy, Debug, PartialEq)]
@@ -113,13 +117,17 @@ impl SerializedUiCanvas {
             plane_distance: self.plane_distance, world_pixels_per_unit: self.world_pixels_per_unit,
             send_navigation_events: self.send_navigation_events, ..UiCanvas::default()
         };
-        let scaler = CanvasScaler {
+        (canvas, self.scaler())
+    }
+
+    /// Extract the authored scaler for both runtime instantiation and asset previews.
+    pub fn scaler(&self) -> CanvasScaler {
+        CanvasScaler {
             scale_mode: self.scale_mode,
             reference_resolution: self.reference_resolution,
             match_width_or_height: self.match_width_or_height,
             scale_factor: self.scale_factor,
-        };
-        (canvas, scaler)
+        }
     }
 }
 

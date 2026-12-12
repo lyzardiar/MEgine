@@ -1,5 +1,7 @@
 //! Typed Inspector modifications for authored Canvas and Sprite components.
 
+pub(crate) mod screen_match;
+
 use crate::canvas_ops::{SORTING_LAYERS, edit_components};
 use crate::canvas_layout_actions::aspect;
 use crate::menu_engine::{MenuEntry, item};
@@ -13,7 +15,7 @@ use me_ecs::{Entity, World};
 use me_render::{Camera3D, CameraClearFlags, CameraProjection, SpriteRenderer};
 use crate::inspector_actions::camera;
 use me_scene::transaction::CanvasComponentEdit as Edit;
-use me_scene::{ButtonClickBinding as Binding, CanvasScaleMode, CanvasScaler, RectTransform, UiButton, UiCanvas, UiImage, UiText, UiTextAlignH, UiTextAlignV};
+use me_scene::{ButtonClickBinding as Binding, CanvasScaler, RectTransform, UiButton, UiCanvas, UiImage, UiText, UiTextAlignH, UiTextAlignV};
 use std::path::Path;
 
 // Keep the original button IDs stable for editor input replays.
@@ -102,7 +104,7 @@ pub(crate) fn picker_entries(state: &EditorState, app: &App) -> Vec<MenuEntry> {
         "CamClearFlagsPickBtn" => &["Skybox", "Solid Color"],
         "SpriteDrawModePickBtn" => &["Simple", "Sliced", "Tiled"],
         "SpriteTileModePickBtn" => &["Continuous", "Adaptive"],
-        "CanvasScaleModePickBtn" => &["Scale With Screen Size", "Constant Pixel Size"],
+        screen_match::SCALE | screen_match::MATCH => return screen_match::entries(state, app, picker),
         "UiAlignHPickBtn" => &["Left", "Center", "Right"],
         "UiAlignVPickBtn" => &["Top", "Middle", "Bottom"],
         "UiBtnActionPickBtn" => &["None", "Set Text", "Toggle Entity Active", "Swap Sprite Order & Counter", "Script Callback", "Set Button Interactable", groups::BINDING_NAME],
@@ -234,7 +236,11 @@ pub(crate) fn handle_command(name: &str, state: &mut EditorState, app: &mut App)
         }
         return true;
     }
-    if matches!(name, "CanvasCameraPickBtn" | "SortingLayerPickBtn" | "CamProjPickBtn" | "CamClearFlagsPickBtn" | "CanvasScaleModePickBtn"
+    if matches!(name, screen_match::SCALE | screen_match::MATCH) {
+        screen_match::open(state, app, entity, name);
+        return true;
+    }
+    if matches!(name, "CanvasCameraPickBtn" | "SortingLayerPickBtn" | "CamProjPickBtn" | "CamClearFlagsPickBtn"
         | "UiAlignHPickBtn" | "UiAlignVPickBtn" | "UiBtnActionPickBtn" | "SpriteAssetPickBtn" | "UiImgSpritePickBtn") {
         if matches!(name, "CamProjPickBtn" | "CamClearFlagsPickBtn") {
             if !camera::editable(state, app, entity) { return true; }
@@ -399,9 +405,8 @@ fn apply_picker(state: &mut EditorState, app: &mut App, entity: Entity, picker: 
             if world.get::<Camera3D>(entity) == Some(&camera) { return; }
             Edit::Camera(Some(camera))
         }
-        "CanvasScaleModePickBtn" => {
-            let Some(mut scaler) = world.get::<CanvasScaler>(entity).copied() else { return };
-            scaler.scale_mode = if index == Some(1) { CanvasScaleMode::ConstantPixelSize } else { CanvasScaleMode::ScaleWithScreenSize };
+        screen_match::SCALE | screen_match::MATCH => {
+            let Some(scaler) = screen_match::choose(state, app, entity, picker, value) else { return };
             Edit::Scaler(Some(scaler))
         }
         "UiAlignHPickBtn" | "UiAlignVPickBtn" => {

@@ -118,14 +118,17 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
         if world.get::<UiCanvas>(entity).is_some_and(|c| c.render_mode == me_scene::CanvasRenderMode::WorldSpace) {
             label(tree, body, "CanvasScalerIgnored::label", "Ignored in World Space", pk::MUTED);
         } else {
-        let mode = if scaler.scale_mode == CanvasScaleMode::ScaleWithScreenSize { "Scale With Screen Size" } else { "Constant Pixel Size" };
-        picker(tree, state, body, "CanvasScaleModePickBtn", "UI Scale Mode", mode);
-        if scaler.scale_mode == CanvasScaleMode::ScaleWithScreenSize {
-            pair(tree, state, body, ["RefResX", "RefResY"], "Ref Resolution", scaler.reference_resolution);
-            number(tree, state, body, "CanvasMatch", "Match W ↔ H", scaler.match_width_or_height);
-        } else {
-            number(tree, state, body, "CanvasFactor", "Scale Factor", scaler.scale_factor);
-        }
+            use crate::inspector_2d_actions::screen_match::{SCALE, MATCH, label};
+            picker(tree, state, body, SCALE, "UI Scale Mode", label(SCALE, scaler.scale_mode));
+            if scaler.scale_mode == CanvasScaleMode::ConstantPixelSize {
+                number(tree, state, body, "CanvasFactor", "Scale Factor", scaler.scale_factor);
+            } else {
+                pair(tree, state, body, ["RefResX", "RefResY"], "Ref Resolution", scaler.reference_resolution);
+                picker(tree, state, body, MATCH, "Screen Match Mode", label(MATCH, scaler.scale_mode));
+                if scaler.scale_mode == CanvasScaleMode::ScaleWithScreenSize {
+                    number(tree, state, body, "CanvasMatch", "Match W ↔ H", scaler.match_width_or_height);
+                }
+            }
         }
     }
     if let Some(image) = world.get::<UiImage>(entity)
@@ -513,7 +516,7 @@ pub(crate) fn swatch(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, i
 }
 
 pub(crate) fn picker(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, id: &str, title: &str, value: &str) -> UiNodeId {
-    let row = if matches!(id, "CanvasScaleModePickBtn" | "UiBtnActionPickBtn") || crate::inspector_image_fill_actions::is_picker(id) {
+    let row = if matches!(id, "CanvasScaleModePickBtn" | "CanvasScreenMatchPickBtn" | "UiBtnActionPickBtn") || crate::inspector_image_fill_actions::is_picker(id) {
         crate::canvas_binding_ui::property_row(tree, parent, &format!("{id}Row"), title)
     } else if id.starts_with("SpriteAtlas") || id.starts_with("SpriteSlice") || matches!(id, "SpriteTexTypePickBtn" | "SpriteModePickBtn" | "SpriteFilterPickBtn" | "SpritePivotPickBtn" | "CamProjPickBtn" | "CamClearFlagsPickBtn") {
         crate::sprite_authoring_ui::property_row(tree, parent, &format!("{id}Row"), title)
