@@ -94,3 +94,11 @@
 - 新增 `crates/me-cli/tests/qa_buoyancy_prefab_cook.rs`，设置 `ME_QA_FROZEN_CLI=$c/me-cli.exe` 和共享 `CARGO_TARGET_DIR` 后运行 `cargo test --locked -q -p me-cli --test qa_buoyancy_prefab_cook`，最终退出 0，2/2。测试用冻结 CLI 生产 Cook 并从包内 BIN 读回普通、变体和嵌套 Prefab 的浮力密度（普通／变体 2.5，嵌套 3.5）；嵌套缺失与循环负例也通过。原始测试首次因夹具重复场景 GUID 退出 101；去除重复条目后第二轮因旧日志排除断言不适配警告退出 101；第三轮因无关的旧错误消息断言退出 101；中间一次脚本编码名拼写失败，第四轮仍失败；移除与本专项无关的旧消息断言后通过。日志 `prefab-matrix*.log`。
 - 区域 Editor／Player `--nographics --verify-physics-2d-area-force` 各退出 0，30 轨迹报告相同。触控 Editor／Player `--verify-canvas-multi-touch` 使用既有夹具各退出 0，CMT-01～10 各 10/10，报告相同。`18fe4b2`、`92eb1e2` 既有启动、窄栏和 Cook 证据仍归属各自候选，不重新归属 `d7b2d47`。
 - 同候选走查入口：区域 `$c/me-editor.exe --capture-editor $out/area.png --mscene assets/physics-2d-area-force/assets/scenes/Main.mscene.ron --select 'Directional Sensor' --width 1600 --height 900 --dpi-scale 1`；浮力 `$c/me-editor.exe --capture-editor $out/buoyancy.png --mscene assets/physics-2d-buoyancy/assets/scenes/Main.mscene.ron --select Liquid --width 1600 --height 900 --dpi-scale 1.5`；两条均退出 0。触控 `$c/me-editor.exe --nographics --verify-canvas-multi-touch G:/work/github/MEgine/tmp/docs-artifacts/task_e6fb9c51/cmt-fixture.json $out/cmt-editor` 可执行且退出 0，但仅生成状态报告，不能观察并发触控画面；满足视觉走查要求的第三入口仍缺，需补充实际离屏绘制驱动。完整视觉矩阵由三个走查单执行。
+
+## 触控绘制入口合入后的复验准备
+
+本地 `origin/rewrite/v2` 为 `f24768fc8eaec8c7795f2d241e1a3c6a5a11c1c2`，包含触控入口提交 `91f48d5`。工作树 HEAD `4bcefc9ab042455cc79100688b5648e4c6a45c27` 与该主干在 Cargo 配置、锁文件、crates、assets 的差异仅为 QA 测试 `crates/me-cli/tests/qa_buoyancy_prefab_cook.rs`。检查现有候选目录，未发现与主干这些输入一致且包含三个 exe 的候选。
+
+设置 `CARGO_TARGET_DIR=G:/work/github/MEgine/target` 后执行 `cargo build --locked --release -p me-cli -p me-editor -p me-player --bins --message-format=short`。受管队列持续等待前置编译释放锁，本次撤回排队，未进入编译，无构建退出码。日志 `G:/work/github/MEgine/tmp/docs-artifacts/task_e6fb9c51/build-f24768f.log`，SHA-256 `35a92dadf51ac4dc2e0d3fe0a82d894f037dfe52a90ebb306660f1c5b4a8292d`。未冻结新候选，未执行新候选的 Editor／Player 触控画面与宿主比对，也未生成三个同候选走查入口。继续复验需重跑上述构建或复用输入一致的三程序候选，再按 `docs/test-records/task_b2837718.md` 的夹具命令运行双宿主并核验报告和 PNG。区域、浮力走查命令见本记录上一节。完整视觉矩阵仍由对应走查单执行。
+
+`18fe4b2`、`92eb1e2`、`d7b2d47` 的已通过及失败项仍归属各自候选；不得转记为 `f24768f` 结果。

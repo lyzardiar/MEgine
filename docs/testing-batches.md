@@ -7442,3 +7442,8 @@ HI-03／04 执行 `crew-build -- python -B tmp/docs-artifacts/hub-release-retest
 - `task_f1ad6e6e` Android 整合候选 `a224d65`：受管 Release 双 ABI 构建、v1/v2 验签、16 KiB 对齐和 Mixer 包内字节对账均退出 0。APK SHA-256 `b3e2dcec0ab453f8da593eaa234b554aae149c778b3f709ef54a339a79763aa8`，使用调试密钥，正式商店签名与设备运行未验证；详见任务分片。
 
 - `task_f1ad6e6e` 最终复验通过。主干 `d7b2d4758fc3a67354c20ec9c2b52da3983cac39` 已含三项前置、`task_f019984e` 和 `task_2cd7cb97`。复用 Windows x64 Release 候选，清单 SHA-256 `c067bde3297822d26e6ca2f32818cd34e53ad074b441e7741547e74fb4c77ddf`。Mixer 20/20，Animator 三档作者回放 106 帧、骨骼四案、11 对双端轨迹、1D／2D／子状态机对照和隔离 VFS 两案均通过。缺 Sprite 负例退出码符合预期，无复验失败。沿用 `dfa4efd` 的 Web／PCM、`a224d65` 的 PCM／Android 验签、`f27f1b6` 的功能回执和 `289084e` 的源码测试。正式商店签名、浏览器实机及 Android 设备运行未执行。命令、退出码、二进制指纹和回声／压缩器／Animator 三项离屏入口见 [分片记录](test-records/task_f1ad6e6e.md)。
+
+### `task_e6fb9c51` 触控入口合入后复验准备
+
+- 本地跟踪主干 `f24768fc8eaec8c7795f2d241e1a3c6a5a11c1c2` 已包含 `91f48d5`。未找到输入一致的三程序候选。Release 构建在受管队列等待锁期间撤回，未开始编译，未冻结新候选；日志及复现命令见 [任务记录](test-records/task_e6fb9c51.md)。
+- 新候选双宿主触控画面、报告比对及三个同候选走查入口均未执行。此前 `18fe4b2`、`92eb1e2`、`d7b2d47` 证据保留原版本归属。
