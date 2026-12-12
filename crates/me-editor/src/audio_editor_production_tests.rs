@@ -552,5 +552,11 @@ fn audio_pitch_drag_reaches_numeric_bounds_and_undo_restores_value() {
     assert_eq!(pitch(&app), 3.5);
     assert!(input::begin_drag("Slider_AudioPitch", rect, 0.0, &mut state, &mut app));
     assert!(input::finish_drag(&mut state, &mut app, 0.0));
-    assert_eq!(pitch(&app), 0.05);
+    // The Inspector and scene both store f32. The runtime widens this to f64.
+    let minimum = pitch(&app);
+    assert_eq!(minimum, f64::from(me_audio::MIN_PITCH as f32));
+    state.undo(&mut app).unwrap();
+    assert_eq!(pitch(&app), 3.5);
+    assert!(actions::write_number(&mut state, &mut app, "AudioEdit_Pitch", "0.05"));
+    assert_eq!(pitch(&app), minimum);
 }
