@@ -2,6 +2,16 @@
 
 优先阅读[引擎交付结果](implemented-capabilities.md)。本页供复核测试范围、候选版本和未通过项使用。
 
+## 2026-12-12　v2 专项集成
+
+`hub_32826711` 覆盖 `ba8912b..b794e72`，共 19 个源分支。按变更范围复用批内未受影响的结果。
+
+- Windows Debug，9 个 Rust 包定向测试去重后 199 项通过。覆盖六边形网格与碰撞、脚本事务、历史存档读取和 GPU 绘制。RX 6800 XT／Vulkan 离屏粒子测试 5 项通过。
+- 项目场景列表 16/16，单向平台 12/12，聚光灯 118/118，排序组 7/7。以上验收无失败或跳过。聚光灯 4 组双端画面逐像素一致，排序组与旧版 Player 对照通过。
+- 未执行整库回归、Release 性能测试、原生窗口交互及跨平台验收。
+- 本地证据位于 `tmp/docs-artifacts/v2-finish/`，见 `tested.tsv`、`scene8.log`、`ow-summary2.log`、`spot6.log`、`sorting8.log`、`acceptance/` 和 `cleanup.tsv`。
+- 来源任务　`subtask_01df72fc`、`subtask_0cca4456`、`subtask_2a28acbe`、`subtask_36ae356a`、`subtask_397aa54d`、`subtask_54eec3be`、`subtask_66b6902f`、`subtask_694facbe`、`subtask_6ce1c2f4`、`subtask_7d59fc86`、`subtask_7d59fc86_v21`、`subtask_7fbdf28a`、`subtask_8758a06e`、`subtask_8ee67015`、`subtask_a3200916`、`subtask_aa53196b`、`subtask_b4c181e2`、`subtask_f3ddc635`、`task_5efb96bd`
+
 ## 历史任务查询
 
 2026-12-12 归档基线为 `c5654b2bff3ff432c81c0aeac4f3995df773d748`。该提交的 `docs/test-records/` 是本批台账按任务 ID 索引的明细，共 952 条。主干移除 866 份独立文件，保留 86 份有引用或依赖的记录。每项的提交历史、验证范围、结果、待测项和本地证据路径以对应版本的原文为准。归档只确认记录已合入，缺少回执的项目仍待验收。
