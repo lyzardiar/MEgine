@@ -10,6 +10,8 @@ use winit::{event::{ElementState, MouseButton}, keyboard::KeyCode};
 
 #[path = "inspector_prefab_apply_tests.rs"]
 mod apply_checks;
+#[path = "inspector_prefab_mesh_tests.rs"]
+mod mesh_sections;
 
 const ASSETS: &str = "assets/prefab-instance-overrides";
 const SOURCE: &str = "Prefabs/BannerUnit.prefab.ron";

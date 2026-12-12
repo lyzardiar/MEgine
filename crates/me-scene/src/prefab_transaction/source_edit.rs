@@ -178,11 +178,12 @@ impl PrefabSourceEdit {
     }
 
     fn record(self, world: &mut World, confirmed: &PrefabApplyPreview) {
-        if confirmed.is_variant() || confirmed.nested_position().is_some() {
-            let label = if confirmed.nested_position().is_some() { "Apply Nested Prefab Field" }
-                else if confirmed.entity.is_some() { "Apply Prefab Variant Overrides" } else { "Revert Prefab Variant Overrides" };
-            world.get_resource_or_insert_with(TransactionLog::default).record_prefab_source_edit(label.into(), self);
-        }
+        let label = if confirmed.nested_position().is_some() { "Apply Nested Prefab Field" }
+            else if confirmed.is_variant() {
+                if confirmed.entity.is_some() { "Apply Prefab Variant Overrides" } else { "Revert Prefab Variant Overrides" }
+            } else if matches!(confirmed.scope(), super::PrefabApplyScope::MeshSection(_)) { "Apply Prefab Mesh Section" }
+            else { return };
+        world.get_resource_or_insert_with(TransactionLog::default).record_prefab_source_edit(label.into(), self);
     }
 }
 

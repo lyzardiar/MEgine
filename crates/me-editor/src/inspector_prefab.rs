@@ -417,6 +417,38 @@ pub(crate) fn decorate(tree: &mut UiTree, app: &App, state: &EditorState, conten
     fields::decorate(tree, app, state, content, entity, node, width);
 }
 
+use me_scene::{prefab_diff::PrefabMeshSection, transaction::PrefabApplyScope};
+
+fn mesh_menu(section: PrefabMeshSection) -> &'static str {
+    match section {
+        PrefabMeshSection::Filter => "CompMenu_MeshFilter",
+        PrefabMeshSection::Renderer => "CompMenu_MeshRenderer",
+        PrefabMeshSection::Material => "CompMenu_Material",
+    }
+}
+
+fn component_scope(app: &App, state: &EditorState, entity: Entity, key: &str) -> Option<PrefabApplyScope> {
+    if key != "mesh" { return key.parse().ok().map(PrefabApplyScope::Component); }
+    let node = linked(app, entity)?;
+    if node.overridden_fields.contains("mesh") {
+        // Never promote a stale presence marker to a whole-component write.
+        let local = app.world.get::<me_render::MeshRenderer>(entity).is_some();
+        let inherited = source_record(app, node)?.mesh.is_some();
+        let added = local && !inherited && state.open_menu == OpenMenu::CompContext && state.context_comp == Some(CompKind::MeshRenderer);
+        let removed = !local && inherited && state.open_menu == OpenMenu::PrefabComponentContext;
+        if !added && !removed { return None; }
+        return key.parse().ok().map(PrefabApplyScope::Component);
+    }
+    if state.open_menu != OpenMenu::CompContext { return None; }
+    let section = match state.context_comp? {
+        CompKind::MeshFilter if app.world.get::<me_render::SkinnedMesh3D>(entity).is_none() => PrefabMeshSection::Filter,
+        CompKind::MeshRenderer => PrefabMeshSection::Renderer,
+        CompKind::Material => PrefabMeshSection::Material,
+        _ => return None,
+    };
+    section.fields().iter().any(|&field| node.overridden_fields.contains(field)).then_some(PrefabApplyScope::MeshSection(section))
+}
+
 pub(crate) fn component_context_key(state: &EditorState) -> Option<String> {
     if state.open_menu == OpenMenu::PrefabComponentContext { return state.prefab_ui.target.clone(); }
     if state.open_menu == OpenMenu::CanvasPicker { return Some(match state.canvas_picker.as_deref()? {

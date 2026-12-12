@@ -252,8 +252,25 @@ pub(super) fn decorate(tree: &mut UiTree, app: &App, state: &EditorState, conten
     let source = registered_source(app, node);
     let variant = source.and_then(|source| source.variant.as_ref());
     let is_variant = variant.is_some() || source.is_some_and(|source| source.variant_issue.is_some());
+    use super::PrefabMeshSection;
+    for (fold, section) in [("Fold_MeshFilter", PrefabMeshSection::Filter), ("Fold_Mesh", PrefabMeshSection::Renderer),
+        ("Fold_Material", PrefabMeshSection::Material)] {
+        let Some(header) = locate(tree, fold) else { continue };
+        // Presence is shown once on the renderer. The three existing menus handle their own sections.
+        let whole = node.overridden_fields.contains("mesh") && section == PrefabMeshSection::Renderer;
+        let changed = section.fields().iter().any(|&field| node.overridden_fields.contains(field));
+        if whole || changed { strip(tree, header, fold, 0.0, 28.0); }
+        if whole && source_record(app, node).is_some_and(|record| record.mesh.is_none()) {
+            let badge = kit::text(tree, "Fold_Mesh::added_badge", "+ Added", 10.0, pk::PREFAB_BLUE, FontKind::SansSemibold, Some(43.0));
+            tree.add_child(header, badge);
+        }
+        if is_variant && section == PrefabMeshSection::Renderer {
+            attach_origin(tree, state, header, "mesh", origin_label(app, entity, "mesh"), false, width);
+        }
+    }
     let headers = tree.iter().filter_map(|(id, item)| {
         let (suffix, physics_key) = match item.name.as_str() {
+            "Fold_Mesh" => return None,
             "P2FoldBody" => ("", Some("rigid_body_2d")),
             "P2FoldCollider" => ("", Some("collider_2d")),
             name => (name.strip_prefix("Fold_")?, None),

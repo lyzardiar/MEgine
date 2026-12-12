@@ -50,7 +50,7 @@ pub(crate) fn reset_scene(state: &mut EditorState) {
 }
 
 pub(crate) fn history_published(state: &mut EditorState, label: &str) {
-    if matches!(label, "Apply Prefab Variant Overrides" | "Revert Prefab Variant Overrides") {
+    if matches!(label, "Apply Prefab Variant Overrides" | "Revert Prefab Variant Overrides" | "Apply Prefab Mesh Section") {
         state.prefab_ui.apply.success = None;
         state.refresh_assets();
     }
@@ -82,10 +82,10 @@ impl Session {
     pub(super) fn title(&self) -> &'static str {
         match (self.is_variant_revert(), &self.scope) {
             (false, PrefabApplyScope::Field(_)) => "Apply Field",
-            (false, PrefabApplyScope::Component(_)) => "Apply Component",
+            (false, PrefabApplyScope::Component(_) | PrefabApplyScope::MeshSection(_)) => "Apply Component",
             (false, PrefabApplyScope::Instance) => "Apply All",
             (true, PrefabApplyScope::Field(_)) => "Revert Variant Field",
-            (true, PrefabApplyScope::Component(_)) => "Revert Variant Component",
+            (true, PrefabApplyScope::Component(_) | PrefabApplyScope::MeshSection(_)) => "Revert Variant Component",
             (true, PrefabApplyScope::Instance) => "Revert Variant Overrides",
         }
     }
@@ -170,6 +170,8 @@ fn has_changes(app: &App, entity: Entity, node: &PrefabInstanceNode, scope: &Pre
     match scope {
         PrefabApplyScope::Field(field) => node.overridden_fields.contains(field.as_str()) && (entity != node.instance_root || field.as_str() != "name") && !field.is_root_placement(entity == node.instance_root),
         PrefabApplyScope::Component(key) => super::fields::marked_component(app, node, key.as_str()).is_some(),
+        PrefabApplyScope::MeshSection(section) => !node.overridden_fields.contains("mesh")
+            && section.fields().iter().any(|&key| node.overridden_fields.contains(key)),
         PrefabApplyScope::Instance => super::members(app, node.instance_root).into_iter().any(|member| {
             super::overrides(app, member).into_iter().any(|key| key != "name" || member != node.instance_root)
         }),
@@ -185,7 +187,7 @@ pub(crate) fn scope_reason(app: &App, state: &EditorState, entity: Entity, scope
             .is_some_and(|nested| nested.position_of(member.source_entity_id).is_some())
     });
     match scope {
-        PrefabApplyScope::Component(_) if nested_member(entity) => Some("Use Apply Field for nested overrides"),
+        PrefabApplyScope::Component(_) | PrefabApplyScope::MeshSection(_) if nested_member(entity) => Some("Use Apply Field for nested overrides"),
         PrefabApplyScope::Instance if super::members(app, node.instance_root).into_iter().any(|member| {
             linked(app, member).is_some_and(|node| !node.overridden_fields.is_empty()) && nested_member(member)
         }) => Some("Use Apply Field for nested overrides"),
@@ -200,7 +202,8 @@ fn preview(state: &EditorState, app: &mut App, session: &mut Session) -> Result<
         Target::Instance { owner, .. } => preview_prefab_apply(&mut app.world, &state.project_root, *owner, session.scope.clone()),
         Target::Variant { member, .. } => preview_prefab_variant_revert(&mut app.world, &state.project_root, &session.source, *member, session.scope.clone()),
     }?;
-    let next = if next.is_variant() && let Some(path) = &state.active_scene_path { next.with_scene_file(path)? } else { next };
+    let track_scene = next.is_variant() || matches!(next.scope(), PrefabApplyScope::MeshSection(_));
+    let next = if track_scene && let Some(path) = &state.active_scene_path { next.with_scene_file(path)? } else { next };
     session.source = next.source().clone();
     session.base = next.is_variant().then(|| next.base_source().clone());
     if let (Some(id), Target::Instance { owner, .. }) = (next.nested_position(), &session.target) {
@@ -266,6 +269,7 @@ fn restore_focus(state: &mut EditorState, app: &App, session: &Session, keep_row
     }
     let mut targets = match &session.scope {
         PrefabApplyScope::Field(field) => field_controls(field.as_str()),
+        PrefabApplyScope::MeshSection(section) => vec![super::mesh_menu(*section).into()],
         PrefabApplyScope::Component(key) => component_fold(key.as_str()).map(|id| {
             if let Some(slot) = id.strip_prefix("Fold_Script_") { format!("ScriptMenu_{slot}") }
             else { format!("CompMenu_{}", id.trim_start_matches("Fold_")) }
@@ -275,7 +279,7 @@ fn restore_focus(state: &mut EditorState, app: &App, session: &Session, keep_row
     let component = match &session.scope {
         PrefabApplyScope::Field(field) => field.component_key(),
         PrefabApplyScope::Component(key) => Some(key.as_str()),
-        PrefabApplyScope::Instance => None,
+        PrefabApplyScope::Instance | PrefabApplyScope::MeshSection(_) => None,
     };
     if let Some(component) = component {
         targets.extend(component_fold(component));

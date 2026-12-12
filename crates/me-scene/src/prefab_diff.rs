@@ -44,6 +44,25 @@ impl serde::ser::Error for PrefabDiffError {
     fn custom<T: fmt::Display>(error: T) -> Self { Self::InvalidValue(error.to_string()) }
 }
 
+/// Inspector sections share one serialized MeshRenderer. Presence is always
+/// a whole-component operation and is deliberately absent from these lists.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PrefabMeshSection { Filter, Renderer, Material }
+
+impl PrefabMeshSection {
+    pub fn fields(self) -> &'static [&'static str] {
+        match self {
+            Self::Filter => &["mesh.mesh_id"],
+            Self::Renderer => &["mesh.enabled", "mesh.cast_shadows", "mesh.receive_shadows", "mesh.dynamic_occlusion"],
+            Self::Material => &[
+                "mesh.base_color", "mesh.metallic", "mesh.roughness", "mesh.emissive", "mesh.shading_model",
+                "mesh.albedo_tex", "mesh.normal_tex", "mesh.orm_tex", "mesh.emissive_tex", "mesh.alpha_cutoff",
+                "mesh.double_sided", "mesh.transparent", "mesh.normal_scale", "mesh.uv_tiling", "mesh.uv_offset",
+            ],
+        }
+    }
+}
+
 #[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct PrefabFieldId(String);
 

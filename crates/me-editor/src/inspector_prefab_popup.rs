@@ -21,12 +21,18 @@ pub(super) fn item_id(app: &App, entity: Entity, key: &str) -> String {
 pub(crate) fn component_entries(app: &App, state: &EditorState, entity: Entity, key: &str) -> Vec<MenuEntry> {
     let Some(node) = linked(app, entity) else { return Vec::new(); };
     let Some(added) = marked_component(app, node, key) else { return Vec::new(); };
+    let Some(scope) = super::component_scope(app, state, entity, key) else { return Vec::new(); };
     let target = super::revert_target(app, entity, node);
-    let (id, text) = if added { ("CompCtx_RemoveAddedComp", "Revert Added Component".into()) }
-        else { ("CompCtx_RevertComp", format!("Revert Component to {target}")) };
-    let reason = key.parse().ok().map_or(Some("Unsupported Prefab component"), |key| apply::scope_reason(app, state, entity, &PrefabApplyScope::Component(key)));
+    let title = match &scope {
+        PrefabApplyScope::MeshSection(_) => state.context_comp.expect("mesh section menu").label(),
+        PrefabApplyScope::Component(_) if key == "mesh" => "Mesh (All Sections)",
+        _ => "Component",
+    };
+    let (id, text) = if added { ("CompCtx_RemoveAddedComp", format!("Revert Added {title}")) }
+        else { ("CompCtx_RevertComp", format!("Revert {title} to {target}")) };
+    let reason = apply::scope_reason(app, state, entity, &scope);
     vec![item_ex(id, Some(ic::ROTATE_CCW), text, "", revertible(state, node), false),
-        item_ex(apply::COMPONENT, None, format!("Apply Component to {target}…"), reason.unwrap_or_default(), reason.is_none(), false)]
+        item_ex(apply::COMPONENT, None, format!("Apply {title} to {target}…"), reason.unwrap_or_default(), reason.is_none(), false)]
 }
 
 pub(crate) fn attach(tree: &mut UiTree, root: UiNodeId, app: &mut App, state: &EditorState, win: [f32; 2]) {

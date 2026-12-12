@@ -101,7 +101,8 @@ pub(crate) fn on_selection(state: &mut EditorState, app: &App) {
             state.ime_preedit.clear();
         }
     }
-    if is_menu(state.open_menu) { state.close_menus(); }
+    if is_menu(state.open_menu) || (state.open_menu == OpenMenu::CompContext
+        && super::component_context_key(state).as_deref() == Some("mesh")) { state.close_menus(); }
     state.prefab_ui.owner = None;
     state.prefab_ui.target = None;
     state.prefab_ui.keyboard = None;
@@ -328,8 +329,8 @@ pub(crate) fn click(name: &str, state: &mut EditorState, app: &mut App) -> bool 
             }
         }
         apply::COMPONENT if matches!(state.open_menu, OpenMenu::PrefabComponentContext | OpenMenu::CompContext | OpenMenu::ScriptSlotMenu | OpenMenu::CanvasPicker) => {
-            if let Some(key) = super::component_context_key(state).and_then(|key| key.parse().ok()) {
-                apply::open(state, app, entity, PrefabApplyScope::Component(key));
+            if let Some(scope) = super::component_context_key(state).and_then(|key| super::component_scope(app, state, entity, &key)) {
+                apply::open(state, app, entity, scope);
             }
         }
         "PrefabUnpackBtn" | "HierPrefabUnpack" if !state.is_playing => {
@@ -356,9 +357,21 @@ pub(crate) fn click(name: &str, state: &mut EditorState, app: &mut App) -> bool 
             }
         }
         "CompCtx_RevertComp" | "CompCtx_RemoveAddedComp" if can_revert && matches!(state.open_menu, OpenMenu::PrefabComponentContext | OpenMenu::CompContext | OpenMenu::ScriptSlotMenu | OpenMenu::CanvasPicker) => {
-            let key = super::component_context_key(state);
+            let scope = super::component_context_key(state).and_then(|key| super::component_scope(app, state, entity, &key));
             state.close_menus();
-            if let Some(key) = key.filter(|key| super::fields::marked_component(app, &node, key).is_some()) { revert_item(state, app, entity, &key, true, false); }
+            match scope {
+                Some(PrefabApplyScope::MeshSection(section)) if name == "CompCtx_RevertComp" => {
+                    let ops = section.fields().iter().copied().filter(|&key| node.overridden_fields.contains(key))
+                        .map(|key| SceneOp::RevertPrefabField { entity_bits: entity.to_bits(), field_key: key.into() }).collect();
+                    if state.commit_tx(app, TransactionBatch { label: "Revert Prefab Mesh Section".into(), ops }).is_some() {
+                        focus(state, super::mesh_menu(section).into());
+                    }
+                }
+                Some(PrefabApplyScope::Component(key)) if super::fields::marked_component(app, &node, key.as_str())
+                    .is_some_and(|added| key.as_str() != "mesh" || added == (name == "CompCtx_RemoveAddedComp")) =>
+                    revert_item(state, app, entity, key.as_str(), true, false),
+                _ => {}
+            }
         }
         _ => {
             if let Some(key) = name.strip_prefix("RevertField_").filter(|key| can_revert && node.overridden_fields.contains(*key)) {

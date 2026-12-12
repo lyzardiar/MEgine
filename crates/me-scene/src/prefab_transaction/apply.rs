@@ -20,6 +20,7 @@ use source_edit::{EditSide, SceneFileRevision, SourceRevision, affected_records,
 pub enum PrefabApplyScope {
     Field(PrefabFieldId),
     Component(PrefabFieldId),
+    MeshSection(crate::prefab_diff::PrefabMeshSection),
     Instance,
 }
 
@@ -131,7 +132,7 @@ pub fn preview_prefab_variant_revert(world: &mut World, project: &Path, direct: 
     Ok(plan(world, project, None, Some(direct), member, scope)?.preview)
 }
 
-/// Publish the confirmed source and update live handles. Variant edits use the world's TransactionLog.
+/// Publish the confirmed source and update live handles. Variant, nested and mesh section edits use the world's TransactionLog.
 pub fn commit_prefab_apply(world: &mut World, project: &Path, confirmed: &PrefabApplyPreview) -> Result<usize, PrefabApplyError> {
     let result = commit_prefab_apply_with_refresh(world, project, confirmed, || Ok(()))?;
     if result.refresh_error.is_some() { return Err(PrefabApplyError::PendingRefresh); }
@@ -364,7 +365,10 @@ fn plan(world: &mut World, project: &Path, entity: Option<Entity>, direct: Optio
     dependencies.dedup();
     let roots = linked_roots(&before, &index, &locations);
     if entity.is_some() && !roots.contains(&root_id) { return Err(PrefabApplyError::Changed); }
-    let (after, impact) = reconcile_plan(&before, &roots, root_id, &items, &new_entries, nested_position.is_some())?;
+    // A sibling may have explicitly overridden a field to the value now being published.
+    // Keep that local intent even if the new template happens to match it.
+    let preserve_sibling_keys = nested_position.is_some() || matches!(scope, PrefabApplyScope::MeshSection(_));
+    let (after, impact) = reconcile_plan(&before, &roots, root_id, &items, &new_entries, preserve_sibling_keys)?;
     let records = affected_records(&before, &roots);
     let affected_instances = records.iter().filter(|record| roots.contains(&record.stable_id)).map(|record| (record.stable_id, record.name.clone())).collect();
     let instance_name = records.iter().find(|record| record.stable_id == root_id).map_or_else(|| original.name.clone(), |record| record.name.clone());
@@ -393,6 +397,13 @@ fn project_instance_apply(before: &SceneAsset, root_id: u64, selected_id: u64, s
         let local = members.get(&source.stable_id).ok_or(PrefabApplyError::Changed)?;
         if *scope != PrefabApplyScope::Instance && local.stable_id != selected_id { continue; }
         let keys = &local.prefab_link.as_ref().expect("grouped member").overridden_fields;
+        if matches!(scope, PrefabApplyScope::MeshSection(crate::prefab_diff::PrefabMeshSection::Filter))
+            && (source.skinned_mesh_3d.is_some() || local.skinned_mesh_3d.is_some()) {
+            return Err(PrefabApplyError::Unsupported("Change the skinned mesh source instead".into()));
+        }
+        if matches!(scope, PrefabApplyScope::MeshSection(_)) && keys.contains("mesh") {
+            return Err(PrefabApplyError::Unsupported("Apply mesh presence as a whole component".into()));
+        }
         // Reject a stored unknown key in the chosen scope, even if the diff registry cannot describe it.
         for key in keys.iter().filter(|key| in_scope(scope, key)) { key.parse::<PrefabFieldId>()?; }
         for diff in diff_prefab_instance(local, Some(source), &source_to_live)? {
@@ -427,7 +438,7 @@ fn project_instance_apply(before: &SceneAsset, root_id: u64, selected_id: u64, s
     Ok((items, kept, template))
 }
 
-fn reconcile_plan(before: &SceneAsset, roots: &HashSet<u64>, root_id: u64, items: &[PrefabApplyItem], entries: &[(PrefabSourceRef, RegisteredPrefabSource)], nested_apply: bool) -> Result<(SceneAsset, PrefabApplyImpact), PrefabApplyError> {
+fn reconcile_plan(before: &SceneAsset, roots: &HashSet<u64>, root_id: u64, items: &[PrefabApplyItem], entries: &[(PrefabSourceRef, RegisteredPrefabSource)], preserve_sibling_keys: bool) -> Result<(SceneAsset, PrefabApplyImpact), PrefabApplyError> {
     let mut after = before.clone();
     let chosen: HashSet<_> = items.iter().map(|item| (item.source_entity_id, item.field.as_str())).collect();
     for record in &mut after.entities {
@@ -443,7 +454,7 @@ fn reconcile_plan(before: &SceneAsset, roots: &HashSet<u64>, root_id: u64, items
     if (report.added_entities, report.removed_entities, report.rescued_entities, report.unresolved_instances) != (0, 0, 0, 0) {
         return Err(PrefabApplyError::Unsupported("Prefab membership changed; re-scan the source before applying".into()));
     }
-    if nested_apply {
+    if preserve_sibling_keys {
         let previous: HashMap<_, _> = before.entities.iter().filter_map(|record| record.prefab_link.as_ref().map(|link| (record.stable_id, link))).collect();
         for record in &mut after.entities {
             if let Some(link) = &mut record.prefab_link && link.instance_root_id != root_id
@@ -545,6 +556,7 @@ fn in_scope(scope: &PrefabApplyScope, key: &str) -> bool {
     match scope {
         PrefabApplyScope::Field(field) => field.as_str() == key,
         PrefabApplyScope::Component(component) => within(key, component.as_str()),
+        PrefabApplyScope::MeshSection(section) => section.fields().contains(&key),
         PrefabApplyScope::Instance => true,
     }
 }
