@@ -464,6 +464,9 @@ impl EditorCompositor {
         let mut game_stats = None;
         self.lighting_stats = Default::default();
         self.skin_telemetry.clear();
+        self.scene_renderer.prepare_viewport_shadows(scenes.iter().filter_map(|&(id, scene, w, h)| {
+            (matches!(id, 0 | 2) && w > 0 && h > 0 && debug.as_ref().is_none_or(|d| d.target != id)).then_some(scene)
+        }));
         for &(view_id, scene, w, h) in scenes {
             if w == 0 || h == 0 || debug.as_ref().is_some_and(|debug| debug.target == view_id) { continue; }
             self.ensure_blitter(view_id);

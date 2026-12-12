@@ -130,6 +130,10 @@ struct TransientTexture {
 #[derive(Default)]
 pub struct TransientTexturePool {
     slots: Vec<TransientTexture>,
+    // One attachment required by a visible viewport may temporarily leave its
+    // active slot while another viewport renders. Never share a live slot.
+    frame_desc: Option<ResourceDesc>,
+    frame_texture: Option<TransientTexture>,
     idle: VecDeque<(TransientTexture, u64)>,
     idle_byte_budget: u64,
     idle_bytes: u64,
@@ -150,8 +154,24 @@ impl TransientTexturePool {
         while self.idle_bytes > bytes { self.evict_idle(); }
     }
 
+    /// Call between frames with the one large target needed by a visible view.
+    /// Passing None retires that view's reservation, including any active slot.
+    pub fn set_frame_attachment(&mut self, desc: Option<ResourceDesc>) {
+        if self.frame_desc == desc { return; }
+        if let Some(old) = self.frame_desc
+            && let Some(index) = self.slots.iter().position(|t| t.desc == old)
+        {
+            // Slots are dense. The next graph rebinds any discarded tail.
+            self.slots.truncate(index);
+        }
+        self.frame_texture = None;
+        self.frame_desc = desc;
+    }
+
     pub fn clear(&mut self) {
         self.slots.clear();
+        self.frame_desc = None;
+        self.frame_texture = None;
         self.idle.clear();
         self.idle_bytes = 0;
     }
@@ -161,7 +181,9 @@ impl TransientTexturePool {
 
         // Only idle textures can be rebound. Two live alias slots with identical
         // descriptors still require distinct storage.
-        let next = if let Some(index) = self.idle.iter().position(|(texture, _)| texture.desc == desc) {
+        let next = if let Some(texture) = self.frame_texture.take_if(|texture| texture.desc == desc) {
+            texture
+        } else if let Some(index) = self.idle.iter().position(|(texture, _)| texture.desc == desc) {
             let (texture, bytes) = self.idle.remove(index).expect("idle texture index");
             self.idle_bytes -= bytes;
             texture
@@ -198,6 +220,10 @@ impl TransientTexturePool {
     }
 
     fn retain_idle(&mut self, texture: TransientTexture) {
+        if Some(texture.desc) == self.frame_desc && self.frame_texture.is_none() {
+            self.frame_texture = Some(texture);
+            return;
+        }
         if self.idle_byte_budget == 0 { return; }
         let desc = texture.desc;
         let (bw, bh) = desc.format.block_dimensions();
@@ -606,6 +632,33 @@ mod tests {
         assert_eq!(pool.physical_slot_count(), 0);
         assert!(pool.idle.is_empty());
         assert_eq!(pool.idle_bytes, 0);
+
+        // Keep one active primary attachment larger than the spare budget.
+        pool.set_frame_attachment(Some(desc(128)));
+        pool.ensure_slot(&gpu, 0, desc(128));
+        let primary = pool.view(0).clone();
+        pool.ensure_slot(&gpu, 1, desc(128));
+        assert_ne!(pool.view(0), pool.view(1));
+        pool.ensure_slot(&gpu, 0, desc(32));
+        pool.ensure_slot(&gpu, 1, desc(32));
+        assert_ne!(pool.view(0), pool.view(1));
+        let warmed = pool.probe_allocations();
+        for _ in 0..5 {
+            pool.set_frame_attachment(Some(desc(128)));
+            pool.ensure_slot(&gpu, 0, desc(128));
+            assert_eq!(pool.view(0), &primary);
+            pool.ensure_slot(&gpu, 0, desc(32));
+            assert_ne!(pool.view(0), pool.view(1));
+        }
+        assert_eq!(pool.probe_allocations(), warmed);
+        assert!(pool.idle_bytes <= budget);
+        pool.set_frame_attachment(None);
+        assert!(pool.frame_texture.is_none());
+        pool.ensure_slot(&gpu, 0, desc(128));
+        assert_ne!(pool.view(0), &primary);
+        pool.set_frame_attachment(Some(desc(128)));
+        pool.set_frame_attachment(None);
+        assert_eq!(pool.physical_slot_count(), 0);
     }
     use std::sync::{Arc, Mutex};
 

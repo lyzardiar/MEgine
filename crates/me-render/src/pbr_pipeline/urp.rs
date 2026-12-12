@@ -23,7 +23,28 @@ const MAX_IDLE_BLOOM_BYTES: u64 = 8 << 20;
 #[cfg(test)]
 mod tests;
 
+fn shadow_attachment(size: u32) -> ResourceDesc {
+    ResourceDesc {
+        width: size, height: size, format: wgpu::TextureFormat::Depth32Float,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+        sample_count: 1,
+    }
+}
+
 impl SceneRenderer {
+    /// The 4096² depth target required by a visible Scene or Game view is
+    /// larger than the entire idle cache. Keep one only while it is in use,
+    /// so a smaller Inspector pass does not evict it on every frame.
+    pub fn prepare_viewport_shadows<'a>(&mut self, views: impl Iterator<Item = &'a ExtractedScene>) {
+        if !self.reuse_viewport_attachments { return; }
+        let size = views
+            .filter(|view| view.has_3d_draws() && view.debug_mode != crate::DebugViewMode::Overdraw)
+            .map(|view| view.pipeline.main_light_shadow_resolution.size())
+            .max()
+            .filter(|&size| size == 4096);
+        self.pool.set_frame_attachment(size.map(shadow_attachment));
+    }
+
     fn ensure_bloom_pyramid(&mut self, width: u32, height: u32) -> [wgpu::TextureView; 4] {
         let base = ((width / 2).max(16), (height / 2).max(16));
         if let Some(ref p) = self.bloom_pyramid
@@ -356,10 +377,7 @@ impl SceneRenderer {
             (half_w, half_h)
         };
 
-        let shadow_id = graph.create_transient(tex_desc(
-            shadow_size, shadow_size, wgpu::TextureFormat::Depth32Float,
-            wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
-        ));
+        let shadow_id = graph.create_transient(shadow_attachment(shadow_size));
         let depth_desc = tex_desc(
             width, height, wgpu::TextureFormat::Depth32Float,
             wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
