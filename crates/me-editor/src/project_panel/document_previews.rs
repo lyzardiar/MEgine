@@ -1,4 +1,4 @@
-//! Static authoring thumbnails. Read a bounded subset of Scene and Prefab RON;
+//! Static authoring thumbnails from bounded Scene or Prefab documents;
 //! construct no ECS world and run no project code.
 mod assets;
 mod mesh;
@@ -22,23 +22,38 @@ const MAX_NODES: usize = 384;
 const MAX_DEPTH: usize = 24;
 const MAX_EDGE: u32 = 192;
 
-pub(super) fn supports(path: &Path) -> bool {
-    path.file_name().and_then(|name| name.to_str()).is_some_and(|name| {
-        let name = name.to_ascii_lowercase();
-        name.ends_with(".mscene.ron") || name.ends_with(".prefab.ron")
-    })
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Format { SceneRon, PrefabRon, SceneBinary }
+
+fn format(path: &Path) -> Option<Format> {
+    let name = path.file_name()?.to_str()?.to_ascii_lowercase();
+    if name.ends_with(".mscene.bin") { Some(Format::SceneBinary) }
+    else if name.ends_with(".mscene.ron") { Some(Format::SceneRon) }
+    else if name.ends_with(".prefab.ron") { Some(Format::PrefabRon) }
+    else { None }
 }
+
+pub(super) fn supports(path: &Path) -> bool { format(path).is_some() }
 
 pub(super) fn decode(project: &Path, path: &Path, edge: u32, cancelled: impl Fn() -> bool) -> (Option<image::RgbaImage>, Dependencies) {
     let mut deps = Dependencies::default();
     let result = (|| {
-        if edge == 0 || !supports(path) || cancelled() { return None; }
-        let prefab = Path::new(path.file_stem()?).extension()?.eq_ignore_ascii_case("prefab");
+        if edge == 0 || cancelled() { return None; }
+        let format = format(path)?;
+        let prefab = format == Format::PrefabRon;
         let mut assets = Assets::new(project, &mut deps)?;
         let file = assets.document(path)?;
-        let text = assets::read_file(&file, MAX_DOCUMENT_BYTES)?;
-        let text = std::str::from_utf8(&text).ok()?.trim_start_matches('\u{feff}');
-        let source: Document = ron::Options::default().with_recursion_limit(24).from_str(text).ok()?;
+        let bytes = assets::read_file(&file, MAX_DOCUMENT_BYTES)?;
+        let source = if format == Format::SceneBinary {
+            let records = me_scene::format::read_binary_scene_preview(&bytes, MAX_NODES, &cancelled).ok()?;
+            Document {
+                schema_version: me_scene::SCENE_SCHEMA_VERSION,
+                entities: records.into_iter().map(Node::from).collect(),
+            }
+        } else {
+            let text = std::str::from_utf8(&bytes).ok()?.trim_start_matches('\u{feff}');
+            ron::Options::default().with_recursion_limit(24).from_str(text).ok()?
+        };
         let (placed, order) = source.placements()?;
         let edge = edge.min(MAX_EDGE);
         if order.iter().copied().any(|index| placed[index].active && source.entities[index].visible_mesh().is_some()) {
@@ -56,7 +71,7 @@ struct Document {
     entities: Vec<Node>,
 }
 
-#[derive(Deserialize)]
+#[derive(Default, Deserialize)]
 struct Node {
     stable_id: u64,
     #[serde(default = "active")]
@@ -146,6 +161,35 @@ struct Node {
     sprite_ik_2d: Option<IgnoredAny>,
     #[serde(default)]
     shared_sprite_skeleton_2d: Option<IgnoredAny>,
+    #[serde(skip)]
+    binary_unsupported: bool,
+    #[serde(skip)]
+    binary_unsupported_mesh: bool,
+}
+
+impl From<me_scene::format::BinaryPreviewNode> for Node {
+    fn from(record: me_scene::format::BinaryPreviewNode) -> Self {
+        Self {
+            stable_id: record.stable_id,
+            active: record.active,
+            parent_id: record.parent_id,
+            sibling_index: record.sibling_index,
+            translation: record.translation,
+            rotation: record.rotation,
+            scale: record.scale,
+            sprite: record.sprite,
+            camera: record.camera,
+            camera_target_texture: record.camera_target_texture.then_some(IgnoredAny),
+            virtual_camera_2d: record.virtual_camera_2d.then_some(IgnoredAny),
+            rect_transform: record.rect_transform,
+            ui_canvas: record.ui_canvas,
+            ui_image: record.ui_image,
+            mesh: record.mesh,
+            binary_unsupported: record.unsupported_components,
+            binary_unsupported_mesh: record.unsupported_mesh_components,
+            ..Self::default()
+        }
+    }
 }
 
 fn active() -> bool { true }
@@ -176,7 +220,7 @@ impl Node {
     }
 
     fn unsupported_components(&self) -> bool {
-        self.sprite_skin_2d.is_some() || self.sprite_mask_2d.is_some() || self.sorting_group.is_some()
+        self.binary_unsupported || self.sprite_skin_2d.is_some() || self.sprite_mask_2d.is_some() || self.sorting_group.is_some()
             || self.tilemap.is_some() || self.sprite_shape_2d.is_some() || self.prefab_link.is_some()
             || self.camera_stack_2d.is_some() || self.virtual_camera_rig_2d.is_some()
             || self.ui_raw_image.is_some() || self.ui_text.is_some() || self.ui_mask.is_some()

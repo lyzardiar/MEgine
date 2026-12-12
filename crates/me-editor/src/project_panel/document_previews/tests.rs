@@ -179,3 +179,103 @@ fn document_mesh_rejects_unsupported_content_and_bounds_work() {
         checks.get() > 7
     }).0.is_none());
 }
+
+fn binary_fixture(nodes: &[String]) -> me_scene::SceneAsset {
+    let records = nodes.iter().map(|node| {
+        format!(r#"(name:"Preview Node",tag:"Untagged",{}"#, &node[1..])
+    }).collect::<Vec<_>>().join(",");
+    ron::from_str(&format!(
+        r#"(schema_version:{},name:"Binary Preview",entities:[{records}])"#,
+        me_scene::SCENE_SCHEMA_VERSION,
+    )).unwrap()
+}
+
+fn binary_pair(project: &Path, source: &str, nodes: &[String]) -> (std::path::PathBuf, std::path::PathBuf) {
+    let path = project.join("assets").join(source);
+    let scene = binary_fixture(nodes);
+    fs::write(&path, ron::to_string(&scene).unwrap()).unwrap();
+    let binary = path.with_extension("bin");
+    fs::write(&binary, me_scene::format::encode_scene_bin(&scene).unwrap()).unwrap();
+    (path, binary)
+}
+
+#[test]
+fn document_binary_preview_matches_ron_for_sprite_canvas_and_builtin_mesh() {
+    let project = stage();
+    let root = project.path();
+    let relative = "assets/binary-test.png";
+    RgbaImage::from_pixel(12, 8, Rgba([21, 198, 64, 255])).save(root.join(relative)).unwrap();
+    let (ron, bin) = binary_pair(root, "TwoD.mscene.ron", &[
+        node(1, None, "camera:Some((projection:Orthographic,orthographic_size:5.0,clear_flags:SolidColor,            fov_y_degrees:60.0,near:0.01,far:100.0,clear_color:(0.0,0.0,0.0,1.0),active:true,)),")
+            .replace("translation:(0.0,0.0,0.0)", "translation:(0.0,0.0,10.0)"),
+        node(2, None, &format!("sprite:Some((sprite_path:\"{relative}\",)),"))
+            .replace("translation:(0.0,0.0,0.0)", "translation:(-1.5,0.0,0.0)"),
+        node(3, None, "ui_canvas:Some((render_mode:ScreenSpaceOverlay,reference_resolution:(128.0,128.0),pixel_perfect:false)),"),
+        node(4, Some(3), "rect_transform:Some((anchor_min:(1.0,1.0),anchor_max:(1.0,1.0),pivot:(1.0,1.0),anchored_position:(-8.0,-8.0),size_delta:(24.0,16.0))),            ui_image:Some((color:(0.0,0.0,1.0,1.0))),"),
+        node(5, None, "active:false,"),
+        node(6, Some(5), "sprite:Some((sprite_path:\"assets/missing.png\",)),"),
+    ]);
+    let ron = decode(root, &ron, 128, || false).0.unwrap();
+    let (image, deps) = decode(root, &bin, 128, || false);
+    assert_eq!(image.as_ref(), Some(&ron));
+    assert!(ron.pixels().any(|p| p.0 == [21,198,64,255]));
+    assert!(ron.pixels().any(|p| p.0 == [0,0,255,255]));
+    assert!(!deps.changed(root));
+    fs::remove_file(root.join(relative)).unwrap();
+    assert!(deps.changed(root));
+    assert!(decode(root, &bin, 128, || false).0.is_none());
+
+    let (ron, bin) = binary_pair(root, "BuiltIn.mscene.ron", &[
+        node(11, None, "camera:Some((projection:Perspective,fov_y_degrees:60.0,near:0.01,far:100.0,clear_color:(0.0,0.0,0.0,1.0),active:true,)),"),
+        node(12, None, "").replace("translation:(0.0,0.0,0.0)", "translation:(0.25,0.0,1.5)"),
+        node(13, Some(12), OPAQUE_CUBE),
+    ]);
+    let expected = decode(root, &ron, 80, || false).0.unwrap();
+    assert_eq!(decode(root, &bin, 80, || false).0, Some(expected));
+}
+
+#[test]
+fn document_binary_preview_rejects_legacy_corrupt_oversize_and_deep_scenes() {
+    let project = stage();
+    let root = project.path();
+    let path = root.join("assets/Bounded.mscene.bin");
+    let mut records = vec![node(1, None, OPAQUE_CUBE)];
+    let valid = me_scene::format::encode_scene_bin(&binary_fixture(&records)).unwrap();
+    fs::write(&path, &valid).unwrap();
+    assert!(decode(root, &path, 64, || false).0.is_some());
+    assert!(decode(root, &path, 64, || true).0.is_none());
+    assert!(me_scene::format::read_binary_scene_preview(&valid, 0, || false).is_err());
+    let prefixed = [b"unexpected wrapper".as_slice(), &valid].concat();
+    let unaligned = &prefixed[b"unexpected wrapper".len()..];
+    assert!(me_scene::format::read_binary_scene_preview(unaligned, MAX_NODES, || false).is_ok());
+    let mut legacy = valid.clone();
+    legacy[..8].copy_from_slice(b"MSCENE03");
+    let mut corrupt = valid[..8].to_vec();
+    corrupt.extend_from_slice(&[0xff; 4]);
+    let mut oversize = valid.clone();
+    oversize.resize(MAX_DOCUMENT_BYTES as usize + 1, 0);
+    let mut poisoned = valid.clone();
+    poisoned[8..].fill(u8::MAX);
+    for bytes in [legacy, corrupt, poisoned, oversize] {
+        fs::write(&path, bytes).unwrap();
+        assert!(decode(root, &path, 64, || false).0.is_none());
+    }
+
+    for id in 2..=(MAX_DEPTH + 2) as u64 { records.push(node(id, Some(id - 1), "")); }
+    let deep = me_scene::format::encode_scene_bin(&binary_fixture(&records)).unwrap();
+    assert!(me_scene::format::read_binary_scene_preview(&deep, MAX_NODES, || false).is_ok());
+    fs::write(&path, deep).unwrap();
+    assert!(decode(root, &path, 64, || false).0.is_none(), "bounded hierarchy placement rejects a valid but deep archive");
+}
+
+#[test]
+fn document_binary_preview_preserves_unsupported_component_fallback() {
+    let project = stage();
+    let root = project.path();
+    let (ron, bin) = binary_pair(root, "Mixed.mscene.ron", &[
+        node(1, None, OPAQUE_CUBE),
+        node(2, None, "ui_image:Some((color:(0.0,0.0,1.0,1.0))),"),
+    ]);
+    assert!(decode(root, &ron, 64, || false).0.is_none());
+    assert!(decode(root, &bin, 64, || false).0.is_none());
+}

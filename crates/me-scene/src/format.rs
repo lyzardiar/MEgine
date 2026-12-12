@@ -128,6 +128,7 @@ mod canvas_inline_sprites_tests;
 #[cfg(test)]
 mod tilemap_tests;
 pub(crate) use binary::{SCENE_BIN_MAGIC, decode_scene_bin};
+pub use binary::{BinaryPreviewNode, read_binary_scene_preview};
 pub use binary::{encode_scene_bin, load_scene_bin, load_scene_bin_bytes_with_diagnostics, load_scene_bin_with_diagnostics, save_scene_bin};
 #[cfg(test)]
 mod control_tests;

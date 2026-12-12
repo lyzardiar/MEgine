@@ -259,7 +259,7 @@ mod asset_preview_tests {
         let stage = stage();
         let state = EditorState::default();
         for (name, visual) in [("Paint.mat.ron", true), ("Map.mscene.ron", true), ("Hud.prefab.ron", true),
-            ("Frame.mscene.bin", false), ("Notes.txt", false)]
+            ("Frame.mscene.bin", true), ("Hud.prefab.bin", false), ("Notes.txt", false)]
         {
             let path = stage.path().join(name);
             std::fs::write(&path, []).unwrap();

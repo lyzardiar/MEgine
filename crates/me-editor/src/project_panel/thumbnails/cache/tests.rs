@@ -281,3 +281,48 @@ fn font_thumbnail_worker_rechecks_face_selection_and_source() {
     fs::write(&path, b"broken").unwrap();
     assert!(check(&mut cache).1.is_none());
 }
+
+#[test]
+fn document_binary_preview_worker_cold_hot_and_texture_reload() {
+    let dir = stage();
+    let root = dir.path();
+    let path = root.join("assets/Cached.mscene.bin");
+    let texture = root.join("assets/Exact.png");
+    let source: me_scene::SceneAsset = ron::from_str(&format!(r#"
+        (schema_version:{},name:"Static",entities:[(
+            stable_id:1,name:"Sprite",tag:"Untagged",parent_id:None,
+            translation:(0.0,0.0,0.0),rotation:(0.0,0.0,0.0,1.0),scale:(1.0,1.0,1.0),
+            sprite:Some((sprite_path:"assets/Exact.png",)),
+        )])
+    "#, me_scene::SCENE_SCHEMA_VERSION)).unwrap();
+    fs::write(&path, me_scene::format::encode_scene_bin(&source).unwrap()).unwrap();
+    let color = Rgba([12, 201, 32, 255]);
+    RgbaImage::from_pixel(12, 20, color).save(&texture).unwrap();
+    let key = image_key(&path);
+    let mut cache = Cache::default();
+    cache.set_project_root(root);
+    cache.begin(1, 64);
+    cache.request_many([&key].into_iter(), false);
+    assert!(cache.entries.is_empty(), "interactive request queues without decoding on the UI thread");
+    let reply = cache.worker.as_ref().unwrap().replies.recv_timeout(Duration::from_secs(5)).unwrap();
+    cache.arrived(reply);
+    cache.request_many([&key].into_iter(), false);
+    let ready = cache.visible(&key).unwrap();
+    assert!(ready.pixels.as_ref().unwrap().pixels().any(|pixel| *pixel == color));
+    let version = ready.version;
+
+    cache.begin(1, 64);
+    cache.request_many([&key].into_iter(), false);
+    assert_eq!(cache.visible(&key).unwrap().version, version);
+    assert_eq!(cache.stats.enqueued, 1);
+    // Dependency-only changes must requeue even though the binary archive was untouched.
+    fs::remove_file(texture).unwrap();
+    cache.entries.get_mut(&key).unwrap().checked -= RECHECK;
+    cache.begin(1, 64);
+    cache.request_many([&key].into_iter(), false);
+    let reply = cache.worker.as_ref().unwrap().replies.recv_timeout(Duration::from_secs(5)).unwrap();
+    cache.arrived(reply);
+    cache.request_many([&key].into_iter(), false);
+    let missing = cache.visible(&key).unwrap();
+    assert!(missing.version > version && missing.pixels.is_none());
+}

@@ -7,7 +7,7 @@ use image::RgbaImage;
 const MAX_MESHES: usize = 16;
 
 fn unsupported(node: &Node) -> bool {
-    node.unsupported_components() || node.sprite.as_ref().is_some_and(|sprite| sprite.enabled)
+    node.binary_unsupported_mesh || node.unsupported_components() || node.sprite.as_ref().is_some_and(|sprite| sprite.enabled)
         || node.rect_transform.is_some() || node.ui_canvas.is_some() || node.ui_image.is_some() || node.ui_button.is_some()
         || ((node.static_mesh_3d.is_some() || node.skinned_mesh_3d.is_some())
             && (node.mesh.is_none() || node.visible_mesh().is_some()))
