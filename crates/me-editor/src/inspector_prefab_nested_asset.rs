@@ -135,7 +135,15 @@ pub(super) fn build(tree: &mut UiTree, state: &EditorState, width: f32, height: 
             panel.lines("OpenWorkspace", &format!("Open workspace · {}", parent.source.path), pk::PREFAB_BLUE);
             panel.action(RETURN, "Return to Parent Workspace", true);
         } else { panel.action(OPEN, "Open Parent Workspace", editable(state)); }
-        if let Some(issue) = entry.and_then(|entry| entry.nested_issue.as_ref()) { panel.lines("Issue", &issue.to_string(), pk::WARN); }
+        if let Some(issue) = entry.and_then(|entry| entry.nested_issue.as_ref()) {
+            panel.lines("Issue", &issue.to_string(), pk::WARN);
+        } else {
+            // The passive asset view takes precedence over the generic Inspector.
+            // The open workspace below edits a draft and must never show stale disk pixels.
+            crate::inspector_components::static_preview::attach(
+                panel.tree, panel.content, state, path, panel.width, height - 104.0,
+            );
+        }
     }
     Some(outer)
 }

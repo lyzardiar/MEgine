@@ -41,7 +41,10 @@ impl State {
 
 fn source(state: &EditorState) -> Option<&Path> {
     if state.inspector_locked { state.locked_asset.as_ref().map(|asset| asset.path.as_path()) }
-    else { crate::inspector_panel::asset_lock::selected_preview(state) }
+    else {
+        crate::inspector_panel::asset_lock::selected_preview(state)
+            .or_else(|| crate::inspector_panel::prefab::variant_asset::selected(state))
+    }
 }
 
 pub(crate) fn toolbar(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, caption: &str, transformed: bool, alpha: Option<bool>) {

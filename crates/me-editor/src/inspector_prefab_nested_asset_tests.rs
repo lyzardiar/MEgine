@@ -80,6 +80,33 @@ fn scene_colors(app: &mut App) -> [[f32; 4]; 4] {
 }
 
 #[test]
+fn prefab_nested_asset_passive_inspector_previews_selected_source_until_workspace_opens() {
+    let (_stage, mut state, mut app) = staged();
+    inspect(&mut state, CHILD);
+    let path = state.project_root.join(CHILD);
+    let preview = |tree: &UiTree| {
+        tree.iter().filter_map(|(_, n)| match &n.kind {
+            WidgetKind::ViewportSlot { view_id, title }
+                if *view_id == crate::project_panel::thumbnails::INSPECTOR_PREVIEW => Some(PathBuf::from(title)),
+            _ => None,
+        }).collect::<Vec<_>>()
+    };
+    let tree = layout(&state, &app);
+    assert_eq!(preview(&tree), [path]);
+    let rect = find_rect(&tree, "AssetInspectorPreview").unwrap();
+    assert!(rect.width > 100.0 && rect.height >= 48.0);
+    assert!(rect.y >= find_rect(&tree, OPEN).unwrap().y + 20.0);
+    state.focus_panel = FocusPanel::Inspector;
+    state.prefab_asset_focus = true;
+    pointer(&layout(&state, &app), "AssetPreviewMagnify", &mut state, &mut app);
+    let tree = layout(&state, &app);
+    assert!(tree.iter().any(|(_, node)| node.accessible_label.as_deref() == Some("Fit entire preview")));
+    pointer(&tree, OPEN, &mut state, &mut app);
+    assert!(session(&state).is_some());
+    assert!(preview(&layout(&state, &app)).is_empty());
+}
+
+#[test]
 fn prefab_nested_asset_replays_parent_revert_scopes_and_independent_history() {
     let (_stage, mut state, mut app) = staged();
     let p = state.project_root.join(PARENT);
