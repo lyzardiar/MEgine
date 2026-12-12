@@ -203,7 +203,35 @@ mod tests {
             eprintln!("timestamp query unavailable on {} ({:?})", gpu.caps.adapter_name, gpu.caps.backend);
             return;
         };
-        let target = OffscreenCaptureTarget::new(&gpu, 16, 16);
+        // A clear-only pass may get identical start and end ticks. Submit actual
+        // blended draws in each nonempty encoder, including the one-pass frame.
+        let target = OffscreenCaptureTarget::new(&gpu, 256, 256);
+        let shader = gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("timestamp-test"),
+            source: wgpu::ShaderSource::Wgsl(r#"
+                @vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
+                    let xy = array(vec2f(-1,-1), vec2f(3,-1), vec2f(-1,3));
+                    return vec4f(xy[i], 0, 1);
+                }
+                @fragment fn fs(@builtin(position) p: vec4f) -> @location(0) vec4f {
+                    return vec4f(p.xy / 256.0, 0.35, 0.25);
+                }
+            "#.into()),
+        });
+        let pipeline = gpu.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("timestamp-test"), layout: None,
+            vertex: wgpu::VertexState {
+                module: &shader, entry_point: Some("vs"), compilation_options: Default::default(), buffers: &[],
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &shader, entry_point: Some("fs"), compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: target.format, blend: Some(wgpu::BlendState::ALPHA_BLENDING), write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            primitive: Default::default(), depth_stencil: None, multisample: Default::default(),
+            multiview_mask: None, cache: None,
+        });
         let mut pending = Vec::new();
         for (first_submit, total_passes) in [(3, MAX_TIMESTAMP_PASSES + 2), (1, 1)] {
             let mut frame = collector.begin_frame().unwrap();
@@ -219,14 +247,18 @@ mod tests {
                     } else {
                         assert!(writes.is_none());
                     }
-                    drop(encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                         color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                             view: &target.view, depth_slice: None, resolve_target: None,
                             ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store },
                         })],
                         timestamp_writes: writes,
                         ..Default::default()
-                    }));
+                    });
+                    if index == 0 || index == first_submit {
+                        pass.set_pipeline(&pipeline);
+                        pass.draw(0..3, 0..16);
+                    }
                 }
                 frame.resolve_passes(&mut encoder, pass_count);
                 gpu.queue.submit(Some(encoder.finish()));
@@ -237,6 +269,7 @@ mod tests {
         for (readback, expected_count) in pending.into_iter().zip([MAX_TIMESTAMP_PASSES as usize, 1]) {
             let durations = readback.wait(&gpu).unwrap();
             assert_eq!(durations.len(), expected_count);
+            eprintln!("read {expected_count} timestamps, first draw {:.6} ms", durations[0]);
             assert!(durations.iter().all(|ms| (0.0..1_000.0).contains(ms)), "invalid durations on {} ({:?})", gpu.caps.adapter_name, gpu.caps.backend);
             assert!(durations.iter().any(|&ms| ms > 0.0), "no timestamp progress on {} ({:?})", gpu.caps.adapter_name, gpu.caps.backend);
         }
