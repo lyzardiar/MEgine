@@ -266,8 +266,9 @@ fn scan_scenes(project: &Project, root: &Path) -> Result<BTreeMap<AssetGuid, Vec
         for entry in entries.filter_map(std::result::Result::ok).filter(asset_entry_visible) {
             let path = entry.path();
             if path.is_dir() { dirs.push(path); continue; }
-            let Some(name) = path.file_name().and_then(|name| name.to_str()).and_then(|name| name.strip_suffix(".mscene.ron.meta")) else { continue; };
-            let scene = path.with_file_name(format!("{name}.mscene.ron"));
+            let Some(name) = path.file_name().and_then(|name| name.to_str()).and_then(|name| name.strip_suffix(".meta")) else { continue; };
+            if !name.ends_with(".mscene.ron") && !name.ends_with(".mscene.bin") { continue; }
+            let scene = path.with_file_name(name);
             let relative = scene.strip_prefix(&project.root).expect("asset scan inside project");
             if checked_file(project, relative)?.is_some() && let Some(guid) = scene_meta(project, relative)? {
                 found.entry(guid).or_insert_with(Vec::new).push(relative.to_path_buf());

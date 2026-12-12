@@ -42,6 +42,14 @@ fn stamp(path: &Path) -> Option<Stamp> {
         .then(|| (metadata.len(), metadata.modified().ok()))
 }
 
+pub(super) fn readable(path: &Path) -> bool {
+    if path.extension().is_some_and(|ext| ext == "bin") {
+        me_scene::load_scene_bin(path).is_ok()
+    } else {
+        me_scene::load_scene_ron(path).is_ok()
+    }
+}
+
 fn check_files(root: &Path, row: &Entry) -> Result<(), &'static str> {
     let relative = me_project::relative_path(Path::new(&row.path)).map_err(|_| "Outside project")?;
     let path = root.join(relative);
@@ -58,7 +66,7 @@ fn check_files(root: &Path, row: &Entry) -> Result<(), &'static str> {
     if source.guid != row.guid || source.importer != me_asset::ImporterKind::Scene || row.guid.is_zero() {
         return Err("Scene identity changed");
     }
-    me_scene::load_scene_ron(&path).map(|_| ()).map_err(|_| "Unreadable scene")
+    readable(&path).then_some(()).ok_or("Unreadable scene")
 }
 
 // Verify uniqueness on invocation only. A second scene can acquire the same
@@ -75,7 +83,7 @@ pub(super) fn validate(root: &Path, row: &Entry) -> Result<(), &'static str> {
 pub(super) fn current(state: &EditorState, execute: bool) -> Result<&Entry, &'static str> {
     let draft = &state.build_scenes;
     if draft.source.is_empty() { return Err("Open a project"); }
-    let path = state.active_scene_path.as_deref().ok_or("No saved scene")?;
+    let path = state.active_scene_path.as_deref().ok_or("Open or save a scene first")?;
     let relative = path.strip_prefix(&state.project_root).map_err(|_| "Outside project")?;
     let row = draft.choices.iter().find(|entry| Path::new(&entry.path) == relative).ok_or("No indexed scene")?;
     if draft.rows.iter().any(|entry| entry.guid == row.guid || entry.path == row.path) { return Err("In List"); }
@@ -107,6 +115,12 @@ pub(super) fn disabled(tree: &mut UiTree, parent: UiNodeId, id: &str, text: &str
 }
 
 pub(super) fn action(tree: &mut UiTree, parent: UiNodeId, id: &str, text: &str, width: Option<f32>, reason: Option<&str>) {
-    if let Some(reason) = reason { disabled(tree, parent, id, reason, width); }
+    if let Some(reason) = reason {
+        if width.is_none() {
+            disabled(tree, parent, id, &format!("{text}  ·  {reason}"), width);
+        } else {
+            disabled(tree, parent, id, reason, width);
+        }
+    }
     else { button(tree, parent, id, text, width, false); }
 }

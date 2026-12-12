@@ -29,7 +29,8 @@ fn assert_disabled(state: &EditorState, id: &str, reason: &str) {
     draw(&mut tree, pane, state);
     let (_, node) = tree.iter().find(|(_, node)| node.name == id).unwrap();
     assert!(node.style.hit_test_transparent);
-    assert!(matches!(&node.kind, WidgetKind::Label { text, .. } if text == reason));
+    let expected = if id == ADD { format!("Add Open Scene  ·  {reason}") } else { reason.into() };
+    assert!(matches!(&node.kind, WidgetKind::Label { text, .. } if text == &expected));
 }
 
 #[test]
@@ -37,12 +38,12 @@ fn unavailable_open_scene_and_empty_relink_do_not_mutate_draft_or_history() {
     let (_dir, mut state, path) = project();
     let mut app = me_app::App::new();
     assert_disabled(&state, ADD, "In List");
-    assert_disabled(&state, "Btn_BuildRelink_0", "No target");
+    assert_disabled(&state, "Btn_BuildRelink_0", "Relink");
     assert!(command(&mut state, &mut app, "Btn_BuildRelink_0"));
     assert!(state.build_scenes.picker.is_none());
     assert!(command(&mut state, &mut app, ADD));
     state.active_scene_path = None;
-    assert_disabled(&state, ADD, "No saved scene");
+    assert_disabled(&state, ADD, "Open or save a scene first");
     assert!(command(&mut state, &mut app, ADD));
     assert!(state.build_scenes.undo.is_empty());
     assert_eq!(state.build_scenes.rows.len(), 1);
@@ -53,6 +54,31 @@ fn unavailable_open_scene_and_empty_relink_do_not_mutate_draft_or_history() {
     assert_eq!(state.build_scenes.rows.len(), 1);
     assert_eq!(state.build_scenes.undo.len(), 2);
     assert_disabled(&state, ADD, "In List");
+}
+
+#[test]
+fn binary_scene_is_addable_saved_and_checked_on_reopen() {
+    let (_dir, mut state, _) = project();
+    let mut app = me_app::App::new();
+    let relative = "assets/Playable.mscene.bin";
+    let binary = state.project_root.join(relative);
+    let scene = me_scene::capture_scene_document(&mut me_ecs::World::new(), "Playable");
+    me_scene::save_scene_bin(&binary, &scene).unwrap();
+    AssetMeta::for_path(relative, ImporterKind::Scene).write(&binary).unwrap();
+    state.build_scenes = Draft::load(&state.project_root).unwrap();
+    state.active_scene_path = Some(binary.clone());
+    assert_eq!(current(&state, false).unwrap().path, relative);
+    assert!(command(&mut state, &mut app, ADD));
+    assert_disabled(&state, ADD, "In List");
+    assert!(command(&mut state, &mut app, "Btn_BuildSaveManifest"));
+    let saved = Draft::load(&state.project_root).unwrap();
+    assert_eq!(saved.rows.len(), 2);
+    assert_eq!(saved.rows[1].path, relative);
+    assert!(saved.valid());
+    fs::write(&binary, b"truncated").unwrap();
+    let damaged = Draft::load(&state.project_root).unwrap();
+    assert_eq!(damaged.issue(&damaged.rows[1]), Some("SceneCorruptOrUnsupported"));
+    assert!(!damaged.valid());
 }
 
 #[test]

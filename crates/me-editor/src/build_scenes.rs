@@ -42,7 +42,7 @@ impl Draft {
             }
             let path = root.join(&row.path);
             let issue = if !path.is_file() { "SceneFileMissing" }
-                else if row.path.ends_with(".mscene.ron") && me_scene::load_scene_ron(&path).is_err() { "SceneCorruptOrUnsupported" }
+                else if crate::scene_document::is_scene_document(&path) && !availability::readable(&path) { "SceneCorruptOrUnsupported" }
                 else { continue };
             draft.issues.push((row.path.clone(), issue));
         }
@@ -280,7 +280,7 @@ pub(crate) fn draw(tree: &mut UiTree, pane: UiNodeId, state: &EditorState) {
         button(tree, line, &format!("BuildSceneRow_{i}"), &format!("{number}   {}   {code}", scene_short_name(&row.path)), None, d.focused && i == d.selected);
         let id = format!("Btn_BuildRelink_{i}");
         if d.choices.iter().any(|candidate| relink.allows(row, candidate)) { button(tree, line, &id, "Relink", Some(58.0), d.picker == Some(i)); }
-        else { availability::disabled(tree, line, &id, "No target", Some(58.0)); }
+        else { availability::disabled(tree, line, &id, "Relink", Some(58.0)); }
         button(tree, line, &format!("Btn_BuildRemove_{i}"), "Remove", Some(66.0), false);
     }
     let tools = kit::row(tree, "BuildSceneTools", 26.0, 4.0, [0.0, 0.0]);
