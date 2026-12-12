@@ -343,6 +343,13 @@ impl TransactionLog {
                     mutations += 1;
                     if let Err(err) = sorting.parent(world, *entity_bits, *parent_bits, None) { errors.push(err.to_string()); }
                 }
+                SceneOp::WrapWithSpawnedParent { entity_bits, parent_index, .. } => {
+                    mutations += 1;
+                    if let Err(err) = CanvasEntityTarget::Spawned(*parent_index).validate(world, spawns)
+                        .and_then(|()| sorting.reorder(world, *entity_bits)) {
+                        errors.push(err.to_string());
+                    }
+                }
                 SceneOp::ReparentEntity { entity_bits, new_parent_bits, new_local, .. } => {
                     mutations += 1;
                     if let Err(err) = sorting.parent(world, *entity_bits, *new_parent_bits, Some(*new_local)) { errors.push(err.to_string()); }

@@ -211,8 +211,8 @@ pub fn attach_active_popover(
             "Menu_GameObject",
             vec![
                 item("CreateEmptyBtn", Some(ic::BOX), "Create Empty", "Ctrl+Shift+N"),
-                item_ex("CreateParentBtn", Some(ic::FOLDER_PLUS), "Create Empty Parent", "", has_sel, false),
-                item_ex("CreateChildBtn", Some(ic::PLUS), "Create Empty Child", "Alt+Shift+N", has_sel, false),
+                item_ex("CreateParentBtn", Some(ic::FOLDER_PLUS), "Create Empty Parent", "", has_sel && !state.is_playing && !child_locked, false),
+                item_ex("CreateChildBtn", Some(ic::PLUS), "Create Empty Child", "Alt+Shift+N", has_sel && !state.is_playing && !child_locked, false),
                 MenuEntry::Separator,
                 submenu("go-3d", Some(ic::HEXAGON), "3D Object", create_3d_object_entries(state.is_playing)),
                 crate::canvas_menus::sprite_menu(state.is_playing),
@@ -223,7 +223,7 @@ pub fn attach_active_popover(
                 MenuEntry::Separator,
                 item_ex("AlignWithViewBtn", Some(ic::COMPASS), "Align With View", "Ctrl+Shift+F", has_sel, false),
                 item_ex("MoveToViewBtn", Some(ic::LOCATE_FIXED), "Move To View", "Ctrl+Alt+F", has_sel, false),
-                item_ex("ToggleActiveBtn", Some(ic::EYE), "Toggle Active State", "Alt+Shift+A", has_sel, false),
+                item_ex("ToggleActiveBtn", Some(ic::EYE), "Toggle Active State", "Alt+Shift+A", has_sel && !state.is_playing, false),
                 item_ex("UnparentBtn", Some(ic::ARROW_LEFT), "Unparent", "", has_parent, false),
             ],
         ),
@@ -320,7 +320,7 @@ pub fn attach_active_popover(
             "Hier_Create",
             vec![
                 item("CreateEmptyBtn", Some(ic::BOX), "Create Empty", ""),
-                item_ex("CreateChildBtn", Some(ic::PLUS), "Create Empty Child", "", has_sel, false),
+                item_ex("CreateChildBtn", Some(ic::PLUS), "Create Empty Child", "", has_sel && !state.is_playing && !child_locked, false),
                 MenuEntry::Separator,
                 submenu("create-3d", Some(ic::HEXAGON), "3D Object", create_3d_object_entries(state.is_playing)),
                 crate::canvas_menus::sprite_menu(state.is_playing),

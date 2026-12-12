@@ -356,6 +356,9 @@ pub enum SceneOp {
     RemoveSortingGroup { entity_bits: u64 },
     #[serde(skip)]
     ReparentEntity { entity_bits: u64, new_parent_bits: Option<u64>, new_sibling_index: u32, new_local: LocalTransform },
+    /// A wrapper spawned earlier in the batch replaces the child at its original sibling position.
+    #[serde(skip)]
+    WrapWithSpawnedParent { entity_bits: u64, parent_index: usize, new_local: LocalTransform },
     ReorderSibling { entity_bits: u64, new_sibling_index: u32 },
     /// Author binding only. Renderer repairs can share the same batch via CanvasComponentEdit::Sprite.
     SetSharedSpriteSkeleton2D { entity_bits: u64, value: Option<me_render::sprite_skin::SharedSpriteSkeleton2D> },
@@ -1017,6 +1020,10 @@ fn apply_single_op(
             let prev = em.get::<LocalTransform>().copied().unwrap_or_default();
             em.insert(local);
             Ok(InverseOp::RestoreTransform(e, prev))
+        }
+        SceneOp::WrapWithSpawnedParent { entity_bits, parent_index, new_local } => {
+            let parent = CanvasEntityTarget::Spawned(*parent_index).resolve(world, spawned)?;
+            sorting_group_transaction::wrap(world, *entity_bits, parent, *new_local, effects)
         }
         SceneOp::AddSortingGroup { .. } | SceneOp::UpdateSortingGroup { .. } | SceneOp::RemoveSortingGroup { .. }
         | SceneOp::ReparentEntity { .. } | SceneOp::ReorderSibling { .. } | SceneOp::SetParent { .. } => sorting_group_transaction::apply(world, op, effects),

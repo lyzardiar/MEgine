@@ -458,6 +458,7 @@ impl EditorState {
 
     /// Unity-complete GameObject factory: Empty, Child, 6 3D Primitives, Lights, Camera, Audio, Timeline, Physics.
     pub fn spawn_gameobject(&mut self, kind: &str, parent: Option<Entity>, app: &mut App) {
+        if kind == "child" && parent.is_none() { return; }
         let count = app.world.entities().len();
         let offset_x = ((count % 5) as f32 - 2.0) * 1.1;
         let translation = if parent.is_some() {
@@ -514,6 +515,10 @@ impl EditorState {
                 suffix += 1;
             }
         } else { name };
+        if matches!(kind, "empty" | "child") && let Some(parent) = parent {
+            self.create_empty_child(app, parent, name, translation, kind);
+            return;
+        }
         let batch = TransactionBatch {
             label: format!("create_{kind}"),
             ops: vec![if kind == "spot_light" { SceneOp::SpawnSpotLight { name, translation } } else { SceneOp::Spawn {
@@ -546,38 +551,6 @@ impl EditorState {
             }
             app.tick_edit_only();
             self.select_entity(Some(e), app);
-        }
-    }
-
-    /// Unity `Create Empty Parent`: wraps selected entity under a new parent at its current origin.
-    pub fn create_empty_parent_selected(&mut self, app: &mut App) {
-        let Some(child) = self.selected else { return };
-        let tr = app.world.get::<LocalTransform>(child).copied().unwrap_or(LocalTransform::IDENTITY);
-        let old_parent = app.world.get::<ParentEntity>(child).map(|p| p.0);
-        let cname = app.world.get::<SceneName>(child).map(|n| n.0.clone()).unwrap_or_else(|| "Object".into());
-        let batch = TransactionBatch {
-            label: "create_empty_parent".into(),
-            ops: vec![SceneOp::Spawn {
-                name: format!("{cname}_Parent"),
-                tag: "Untagged".into(),
-                translation: tr.translation,
-                rotation: [0.0, 0.0, 0.0, 1.0],
-                scale: [1.0, 1.0, 1.0],
-                mesh: None,
-                point_light: None,
-            }],
-        };
-        if let Some(spawned) = self.commit_tx(app, batch)
-            && let Some(&parent_e) = spawned.first()
-        {
-            if let Some(op) = old_parent {
-                self.reparent_entity(parent_e, Some(op), app);
-            }
-            if let Some(mut c_tr) = app.world.get_mut::<LocalTransform>(child) {
-                c_tr.translation = [0.0; 3];
-            }
-            self.reparent_entity(child, Some(parent_e), app);
-            self.select_entity(Some(parent_e), app);
         }
     }
 
@@ -664,30 +637,26 @@ impl EditorState {
         }
     }
 
-    pub fn is_entity_active(app: &App, e: Entity) -> bool {
-        let mut cur = Some(e);
-        let mut guard = 0usize;
-        while let Some(id) = cur {
-            if app.world.get::<SceneActive>(id).is_some_and(|a| !a.0) {
-                return false;
-            }
-            cur = app.world.get::<ParentEntity>(id).map(|p| p.0);
-            guard += 1;
-            if guard > 64 {
-                break;
-            }
+    pub fn is_entity_active(app: &App, mut entity: Entity) -> bool {
+        // A valid path cannot contain more nodes than the entire world.
+        for _ in 0..app.world.entities().len() {
+            let Ok(node) = app.world.get_entity(entity) else { return false };
+            if node.get::<SceneActive>().is_some_and(|active| !active.0) { return false; }
+            let Some(parent) = node.get::<ParentEntity>() else { return true };
+            entity = parent.0;
         }
-        true
+        false
     }
 
     pub fn toggle_active_selected(&mut self, app: &mut App) {
-        let Some(e) = self.selected else { return };
-        let next = !app.world.get::<SceneActive>(e).map(|a| a.0).unwrap_or(true);
-        app.world.entity_mut(e).insert(SceneActive(next));
-        if !next && self.is_playing { me_scene::SceneScriptHost::invalidate_deactivated_particle_targets(&mut app.world, e); }
-        self.scene_dirty = true;
-        app.tick_edit_only();
-        self.log("INFO", if next { "Activated GameObject" } else { "Deactivated GameObject" });
+        if self.is_playing { return; }
+        let Some(entity) = self.selected.filter(|&e| app.world.get_entity(e).is_ok()) else { return };
+        let next = app.world.get::<SceneActive>(entity).is_some_and(|active| !active.0);
+        let edit = me_scene::transaction::CanvasComponentEdit::Active(Some(SceneActive(next)));
+        let _ = self.commit_tx(app, TransactionBatch {
+            label: if next { "Activate GameObject" } else { "Deactivate GameObject" }.into(),
+            ops: vec![crate::canvas_ops::edit_op(entity, edit)],
+        });
     }
 
     pub fn begin_rename_selected(&mut self, app: &App) {
@@ -968,6 +937,7 @@ mod physics_3d_tests;
 
 mod duplicate;
 mod history;
+mod parent;
 
 pub(crate) fn reset_physics_worlds(app: &mut App) {
     reset_physics_3d(&mut app.world, PhysicsSettings3D::default());

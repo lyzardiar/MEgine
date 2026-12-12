@@ -9,7 +9,7 @@ use std::collections::{HashMap, HashSet};
 
 pub(super) fn changes_hierarchy(ops: &[SceneOp]) -> bool {
     ops.iter().any(|op| matches!(op, SceneOp::AddSortingGroup { .. } | SceneOp::RemoveSortingGroup { .. }
-        | SceneOp::ReparentEntity { .. } | SceneOp::ReorderSibling { .. }))
+        | SceneOp::ReparentEntity { .. } | SceneOp::WrapWithSpawnedParent { .. } | SceneOp::ReorderSibling { .. }))
 }
 
 pub(super) fn apply(world: &mut World, op: &SceneOp, effects: &mut PatchEffects) -> Result<InverseOp, TxError> {
@@ -18,11 +18,11 @@ pub(super) fn apply(world: &mut World, op: &SceneOp, effects: &mut PatchEffects)
         SceneOp::UpdateSortingGroup { entity_bits, group } => apply_group(world, *entity_bits, Some(group), false),
         SceneOp::RemoveSortingGroup { entity_bits } => apply_group(world, *entity_bits, None, false),
         SceneOp::ReparentEntity { entity_bits, new_parent_bits, new_sibling_index, new_local } => {
-            let inverse = apply_placement(world, *entity_bits, *new_sibling_index, Some((*new_parent_bits, *new_local)))?;
+            let inverse = apply_placement(world, *entity_bits, *new_sibling_index, Some((*new_parent_bits, *new_local)), None)?;
             if !matches!(inverse, InverseOp::Noop) { effects.track_particle_hierarchy(world, entity_from_bits(*entity_bits)?); }
             Ok(inverse)
         }
-        SceneOp::ReorderSibling { entity_bits, new_sibling_index } => apply_placement(world, *entity_bits, *new_sibling_index, None),
+        SceneOp::ReorderSibling { entity_bits, new_sibling_index } => apply_placement(world, *entity_bits, *new_sibling_index, None, None),
         SceneOp::SetParent { entity_bits, parent_bits } => {
             let entity = live_entity(world, *entity_bits)?;
             let parent = parent_bits.map(|bits| live_entity(world, bits)).transpose()?;
@@ -34,6 +34,16 @@ pub(super) fn apply(world: &mut World, op: &SceneOp, effects: &mut PatchEffects)
         }
         _ => unreachable!("sorting group or hierarchy operation"),
     }
+}
+
+pub(super) fn wrap(world: &mut World, bits: u64, wrapper: Entity, local: LocalTransform, effects: &mut PatchEffects) -> Result<InverseOp, TxError> {
+    let entity = live_entity(world, bits)?;
+    if parent_of(world, wrapper) != parent_of(world, entity) || world.get::<LocalTransform>(wrapper).is_none() {
+        return Err(TxError::InvalidParent(bits));
+    }
+    let inverse = apply_placement(world, bits, 0, Some((Some(wrapper.to_bits()), local)), Some(wrapper))?;
+    effects.track_particle_hierarchy(world, entity);
+    Ok(inverse)
 }
 
 fn live_entity(world: &World, bits: u64) -> Result<Entity, TxError> {
@@ -215,7 +225,7 @@ fn set_sibling_indices(world: &mut World, siblings: Vec<Sibling>, previous: &mut
     }
 }
 
-fn apply_placement(world: &mut World, bits: u64, index: u32, reparent: Option<(Option<u64>, LocalTransform)>) -> Result<InverseOp, TxError> {
+fn apply_placement(world: &mut World, bits: u64, index: u32, reparent: Option<(Option<u64>, LocalTransform)>, wrapper: Option<Entity>) -> Result<InverseOp, TxError> {
     let entity = live_entity(world, bits)?;
     let old_parent = parent_of(world, entity);
     let old_local = world.get::<LocalTransform>(entity).copied();
@@ -241,6 +251,11 @@ fn apply_placement(world: &mut World, bits: u64, index: u32, reparent: Option<(O
     siblings.sort_unstable_by_key(|row| row.0);
     let position = siblings.iter().position(|row| row.1 == entity).ok_or(TxError::UnknownEntity(bits))?;
     let row = siblings.remove(position);
+    if let Some(wrapper) = wrapper {
+        // Use the original full sort key, including tie breakers for equal sibling indices.
+        let wrapper_row = old_siblings.iter_mut().find(|peer| peer.1 == wrapper).ok_or(TxError::InvalidParent(bits))?;
+        wrapper_row.0 = row.0;
+    }
     let index = (index as usize).min(siblings.len());
     let parent_changed = new_parent != old_parent;
     let local_changed = old_local.is_some() && new_local.is_some() && new_local != old_local;

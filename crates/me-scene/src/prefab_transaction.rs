@@ -80,6 +80,15 @@ fn source_ids(world: &World, root: Entity) -> HashMap<u64, u64> {
 
 pub(super) fn validate_topology(world: &World, op: &SceneOp, unpacked: &HashSet<Entity>) -> Result<(), TxError> {
     let placement = match op {
+        SceneOp::WrapWithSpawnedParent { entity_bits, .. } => {
+            let entity = entity_from_bits(*entity_bits)?;
+            if let Some(node) = world.get::<PrefabInstanceNode>(entity)
+                && node.instance_root != entity && !unpacked.contains(&node.instance_root)
+            {
+                return Err(TxError::PrefabTopologyLocked(*entity_bits));
+            }
+            Some(*entity_bits)
+        }
         SceneOp::SetTransform { entity_bits, translation, .. } => {
             let entity = entity_from_bits(*entity_bits)?;
             world.get::<LocalTransform>(entity).is_some_and(|before| before.translation != *translation).then_some(*entity_bits)
@@ -480,6 +489,7 @@ pub(super) fn capture_edit(world: &mut World, op: &SceneOp, spawned: &[Entity]) 
         SceneOp::SetPrefabField { entity_bits, .. } | SceneOp::SetName { entity_bits, .. } | SceneOp::SetTransform { entity_bits, .. }
         | SceneOp::AddSortingGroup { entity_bits, .. } | SceneOp::UpdateSortingGroup { entity_bits, .. }
         | SceneOp::RemoveSortingGroup { entity_bits } | SceneOp::ReorderSibling { entity_bits, .. }
+        | SceneOp::WrapWithSpawnedParent { entity_bits, .. }
         | SceneOp::ReparentEntity { entity_bits, .. } | SceneOp::SetParent { entity_bits, .. } | SceneOp::SetMeshMaterial { entity_bits, .. } | SceneOp::SetMeshColor { entity_bits, .. } | SceneOp::EditParticle2D { entity_bits, .. }
         | SceneOp::SetParticle3D { entity_bits, .. } | SceneOp::SetNavMeshLink3D { entity_bits, .. } | SceneOp::SetNavMeshSurface3D { entity_bits, .. }
         | SceneOp::SetTimelinePlayer { entity_bits, .. } | SceneOp::SetAnimatorController { entity_bits, .. }
@@ -521,6 +531,7 @@ fn validate_edit_input(op: &SceneOp) -> Result<(), TxError> {
     fn finite(value: &impl serde::Serialize) -> Result<(), TxError> { canon_eq(value, value)?; Ok(()) }
     match op {
         SceneOp::SetTransform { translation, rotation, scale, .. } => finite(&(*translation, *rotation, *scale)),
+        SceneOp::WrapWithSpawnedParent { new_local, .. } => finite(&(new_local.translation, new_local.rotation, new_local.scale)),
         SceneOp::SetMeshColor { base_color, metallic, roughness, .. } => finite(&(*base_color, *metallic, *roughness)),
         SceneOp::SetTimelinePlayer { player, .. } => finite(player),
         SceneOp::SetAnimatorController { controller, .. } => finite(controller),
