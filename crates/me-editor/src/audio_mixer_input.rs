@@ -311,6 +311,10 @@ impl crate::controls::EditorInputController {
 }
 
 pub(crate) fn key(input: EditorKeyInput<'_>, ctrl: bool, shift: bool, state: &mut EditorState, app: &mut App) -> bool {
+    key_with_clipboard(input, ctrl, shift, state, app, crate::inspector_panel::script_console::paste_text)
+}
+
+pub(super) fn key_with_clipboard(input: EditorKeyInput<'_>, ctrl: bool, shift: bool, state: &mut EditorState, app: &mut App, clipboard: impl FnOnce() -> Option<String>) -> bool {
     if !input.pressed { return false; }
     if state.active_modal == ActiveModal::AudioMixerLeave {
         return input.code == Some(KeyCode::Escape) && leave_command("MixerLeaveCancel", state, app);
@@ -319,6 +323,13 @@ pub(crate) fn key(input: EditorKeyInput<'_>, ctrl: bool, shift: bool, state: &mu
     if state.focus_panel != FocusPanel::AudioMixer
         && !(state.active_modal == ActiveModal::ProjectSettings && state.settings_category == SettingsCategory::AudioMixer) { return false; }
     if ctrl {
+        if input.code == Some(KeyCode::KeyV) && state.mixer.focus.as_deref().is_some_and(compressor::is_number) {
+            if !input.repeat && state.mixer.writable() {
+                let text = clipboard().unwrap_or_else(|| state.clipboard_text.clone());
+                compressor::paste(&text, state, app);
+            }
+            return true;
+        }
         if state.mixer.compressor_input.editing() && matches!(input.code, Some(KeyCode::KeyZ | KeyCode::KeyY)) { return true; }
         let name = match input.code {
             Some(KeyCode::KeyZ) => if shift { "MixerRedo" } else { "MixerUndo" }, Some(KeyCode::KeyY) => "MixerRedo", Some(KeyCode::KeyS) => "Btn_SaveAudioMixer",
