@@ -40,15 +40,15 @@ pub(crate) fn select(state: &mut EditorState, app: &mut App, entity: Option<Enti
     }
 }
 
-pub(crate) fn create(state: &mut EditorState, app: &mut App, name: String, parent: Option<Entity>, source: Option<Source>, position: [f32; 3]) {
-    if state.is_playing { return; }
+pub(crate) fn create(state: &mut EditorState, app: &mut App, name: String, parent: Option<Entity>, source: Option<Source>, position: [f32; 3]) -> bool {
+    if state.is_playing { return false; }
     let label = if source.is_some() { "Create Audio Source" } else { "Create Audio Listener" };
-    let Some(batch) = host(app).and_then(|host| host.plan(app, label, Mutation::Create { name, parent, source, position })) else { return };
+    let Some(batch) = host(app).and_then(|host| host.plan(app, label, Mutation::Create { name, parent, source, position })) else { return false };
+    let Some(entities) = state.commit_tx(app, batch) else { return false };
     importer::invalidate_preview(state, app);
-    if let Some(entities) = state.commit_tx(app, batch) {
-        state.focus_panel = FocusPanel::Hierarchy;
-        state.select_entity(entities.first().copied(), app);
-    }
+    state.focus_panel = FocusPanel::Hierarchy;
+    state.select_entity(entities.first().copied(), app);
+    true
 }
 
 pub(crate) fn create_source_from_menu(state: &mut EditorState, app: &mut App) {
@@ -149,25 +149,32 @@ pub(crate) fn find_bus(name: &str) -> Option<Bus> { Bus::ALL.into_iter().find(|b
 pub(crate) struct DropAudioAsset<'a> { pub path: &'a Path, pub entity: Option<Entity>, pub position: [f32; 3] }
 
 pub(crate) fn drop_audio_asset(state: &mut EditorState, app: &mut App, DropAudioAsset { path, entity, position }: DropAudioAsset<'_>) -> bool {
-    if state.is_playing || !super::is_audio(path) { return false; }
+    if state.is_playing { return false; }
+    if entity.is_some_and(|entity| app.world.get_entity(entity).is_err()) || !position.iter().all(|axis| axis.is_finite()) {
+        state.status_message = "Audio drop target is no longer available".into();
+        return false;
+    }
+    if let Err(error) = super::input::drop::validate_asset(state, app, path) {
+        state.status_message = error;
+        return false;
+    }
     let Some(host) = host(app) else { return false };
-    let asset = match host.asset(app, &state.project_root, path).or_else(|_| host.import(app, &state.project_root, path, None)) {
+    let asset = match host.asset_for_drop(app, &state.project_root, path) {
         Ok(asset) => asset,
         Err(error) => { state.status_message = error.message; return false; }
     };
     let clip = Clip::Asset { guid: asset.guid, path: state.rel_path(path) };
     if let Some(entity) = entity {
-        if app.world.get_entity(entity).is_err() { return false; }
         if let Some(old) = source(app, entity) {
-            let next = Source { clip, ..old.clone() };
+            let next = Source { clip: clip.clone(), ..old.clone() };
             changed(state, app, entity, old, next, "Bind Audio Clip");
+            source(app, entity).is_some_and(|source| source.clip == clip)
         } else {
-            commit(state, app, "Add Audio Source", Mutation::Source(entity, Some(Source { clip, ..Source::default() })));
+            commit(state, app, "Add Audio Source", Mutation::Source(entity, Some(Source { clip, ..Source::default() })))
         }
     } else {
-        create(state, app, path.file_stem().unwrap_or_default().to_string_lossy().into_owned(), None, Some(Source { clip, ..Source::default() }), position);
+        create(state, app, path.file_stem().unwrap_or_default().to_string_lossy().into_owned(), None, Some(Source { clip, ..Source::default() }), position)
     }
-    true
 }
 
 fn ping(state: &mut EditorState, app: &mut App, clip: &Clip) {

@@ -254,6 +254,13 @@ pub(super) fn accept_inspection(app: &mut App, root: &Path, path: &Path, asset: 
     update_source(app, root, path, asset.guid, settings(asset.settings));
 }
 
+pub(super) fn bind_source(app: &mut App, root: &Path, path: &Path) -> Result<AssetInfo, ImportError> {
+    let info = read_preview(root, path, false, &AtomicBool::new(false))?;
+    if index_ready(app, root) == Some(false) { refresh(app, root); }
+    else { update_source(app, root, path, info.guid, settings(info.settings)); }
+    Ok(info)
+}
+
 pub(super) fn inspect(app: &mut App, root: &Path, path: &Path) -> Result<AssetInfo, ImportError> {
     let info = read_preview(root, path, false, &AtomicBool::new(false))?;
     accept_inspection(app, root, path, &info);

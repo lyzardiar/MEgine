@@ -131,6 +131,9 @@ pub(crate) enum Mutation {
 /// Lifecycle and transport stop operations must synchronously relinquish the shared engine's handles.
 pub(crate) trait AudioHost {
     fn asset(&self, app: &App, root: &Path, path: &Path) -> Result<AssetInfo, ImportError>;
+    fn asset_for_drop(&self, app: &mut App, root: &Path, path: &Path) -> Result<AssetInfo, ImportError> {
+        self.asset(app, root, path).or_else(|_| self.import(app, root, path, None))
+    }
     fn inspect_asset(&self, app: &mut App, root: &Path, path: &Path) -> Result<AssetInfo, ImportError> {
         self.asset(app, root, path).or_else(|_| self.import(app, root, path, None))
     }

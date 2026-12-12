@@ -643,3 +643,97 @@ fn audio_clip_picker_narrow_mixer_add_snapshot_is_keyboard_reachable() {
     key(KeyCode::NumpadEnter, false, &mut state, &mut app);
     assert_eq!(state.mixer.asset.snapshots.len(), before + 1);
 }
+
+fn audio_drop_scene_tree() -> me_ui::UiTree {
+    use me_ui::{UiStyle, UiTree, WidgetKind};
+    let mut tree = UiTree::new();
+    let viewport = tree.spawn("scene_view", WidgetKind::ViewportSlot { view_id: 0, title: "Scene".into() },
+        UiStyle { width: Some(600.0), height: Some(360.0), ..Default::default() });
+    tree.set_root(viewport);
+    tree.compute_layout(600.0, 360.0);
+    tree
+}
+
+#[test]
+fn audio_drop_scene_uses_cursor_plane_and_imports_only_on_release() {
+    let (project, mut state, mut app, _) = setup();
+    let path = project.0.join("assets/first.wav");
+    wav(&path, 512);
+    state.scene_is_2d = false;
+    state.cam_target = me_base::Vec3::new(3.0, -2.0, 5.0);
+    state.cam_yaw = 0.7;
+    state.cam_pitch = -0.35;
+    let tree = audio_drop_scene_tree();
+    let rect = crate::controls_ctx::find_named_rect(&tree, "scene_view").unwrap();
+    let before = history(&app);
+    let cache = project.0.join("Library/Cache");
+    let cache_entries = || fs::read_dir(&cache).map_or(0, |entries| entries.count());
+    let before_hover = cache_entries();
+    let mut positions = Vec::new();
+    let mut second = None;
+    for point in [[185.0, 120.0], [415.0, 210.0]] {
+        input::hover_drop(&tree, point, &mut state, &app, &path);
+        assert_eq!(state.audio.drop_feedback.as_ref().map(|(id, valid)| (id.as_str(), *valid)), Some(("scene_view", true)));
+        assert_eq!(history(&app), before + positions.len());
+        if positions.is_empty() {
+            assert!(!me_asset::AssetMeta::sidecar_path(&path).exists());
+            assert_eq!(cache_entries(), before_hover);
+        }
+        assert!(input::drop_asset(&tree, point, &mut state, &mut app, &path));
+        assert!(state.audio.drop_feedback.is_none());
+        assert!(me_asset::AssetMeta::sidecar_path(&path).is_file());
+        let entity = state.selected.unwrap();
+        let position = app.world.get::<LocalTransform>(entity).unwrap().translation;
+        let source = app.world.get::<AudioSource>(entity).unwrap();
+        assert!(matches!(&source.clip, AudioClipRef::Asset { .. }));
+
+        let camera = state.build_scene_camera(rect.width / rect.height);
+        let clip = camera.proj * camera.view * position.extend(1.0);
+        let ndc = clip.truncate() / clip.w;
+        let pixel = [rect.x + (ndc.x + 1.0) * rect.width * 0.5, rect.y + (1.0 - ndc.y) * rect.height * 0.5];
+        assert!((point[0] - pixel[0]).abs() < 0.01 && (point[1] - pixel[1]).abs() < 0.01);
+        let normal = (camera.position - state.cam_target).normalize();
+        assert!((position - state.cam_target).dot(normal).abs() < 0.001);
+        positions.push(position);
+        second = Some(entity);
+    }
+    assert!(positions[0].distance(positions[1]) > 0.01);
+    assert_eq!(history(&app), before + 2);
+    assert!(state.undo(&mut app).is_some());
+    assert!(app.world.get_entity(second.unwrap()).is_err());
+    assert_eq!(history(&app), before + 1);
+}
+
+#[test]
+fn audio_drop_rechecks_file_and_refuses_invalid_targets_before_import() {
+    let (project, mut state, mut app, _) = setup();
+    let path = project.0.join("assets/changing.wav");
+    wav(&path, 512);
+    let sidecar = me_asset::AssetMeta::sidecar_path(&path);
+    let tree = audio_drop_scene_tree();
+    let point = [200.0, 150.0];
+    let before = history(&app);
+    input::hover_drop(&tree, point, &mut state, &app, &path);
+    assert!(state.audio.drop_feedback.as_ref().is_some_and(|(_, valid)| *valid));
+    fs::write(&path, b"OggS corrupt WAV").unwrap();
+    assert!(!input::drop_asset(&tree, point, &mut state, &mut app, &path));
+    input::hover_drop(&tree, point, &mut state, &app, &path);
+    assert!(state.audio.drop_feedback.as_ref().is_some_and(|(_, valid)| !valid));
+    assert!(!sidecar.exists());
+    assert_eq!(history(&app), before);
+
+    fs::write(&path, b"RIFF\x24\0\0\0WAVE").unwrap();
+    input::hover_drop(&tree, point, &mut state, &app, &path);
+    assert!(state.audio.drop_feedback.as_ref().is_some_and(|(_, valid)| *valid));
+    assert!(!input::drop_asset(&tree, point, &mut state, &mut app, &path));
+    assert!(!sidecar.exists());
+    assert_eq!(history(&app), before);
+
+    wav(&path, 512);
+    let stale = app.world.spawn_empty().id();
+    app.world.despawn(stale);
+    assert!(!actions::drop_audio_asset(&mut state, &mut app,
+        actions::DropAudioAsset { path: &path, entity: Some(stale), position: [0.0; 3] }));
+    assert!(!sidecar.exists());
+    assert_eq!(history(&app), before);
+}

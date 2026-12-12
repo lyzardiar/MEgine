@@ -197,6 +197,10 @@ pub(crate) fn sync_source_preview(app: &mut App, entity: Entity, spatialize: boo
 impl AudioHost for EditorAudioHost {
     fn asset(&self, app: &App, root: &Path, path: &Path) -> Result<AssetInfo, ImportError> { assets::info(app, root, path) }
 
+    fn asset_for_drop(&self, app: &mut App, root: &Path, path: &Path) -> Result<AssetInfo, ImportError> {
+        assets::bind_source(app, root, path)
+    }
+
     fn inspect_asset(&self, app: &mut App, root: &Path, path: &Path) -> Result<AssetInfo, ImportError> {
         assets::inspect(app, root, path)
     }

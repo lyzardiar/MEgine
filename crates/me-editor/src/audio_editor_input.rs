@@ -8,6 +8,8 @@ use me_ui::{UiRect, UiTree};
 use std::{cell::RefCell, path::{Path, PathBuf}};
 use winit::keyboard::KeyCode;
 
+pub(super) mod drop;
+
 #[derive(Default)]
 pub(crate) struct AudioEditorState {
     pub draft: Option<importer::AudioImportDraft>,
@@ -26,6 +28,7 @@ pub(crate) struct AudioEditorState {
     pub copied_listener: bool,
     pub distance_adjusted: Option<(Entity, f32, f32)>,
     pub drop_feedback: Option<(String, bool)>,
+    drop_probe: Option<drop::Probe>,
     pub(super) clip_picker: super::picker::Picker,
     pub search: String,
     pub search_focused: bool,
@@ -304,27 +307,51 @@ pub(crate) fn target(tree: &UiTree, point: [f32; 2], state: &EditorState) -> Opt
     } else if hit == "scene_view" {
         Some((hit, None))
     } else if region_at(tree, point[0], point[1], &["HierarchyBody", "HierarchySection"]).is_some() {
-        let item = tree.iter().find(|(_, node)| node.name.starts_with("EntityRow_") && node.computed_rect.contains(point[0], point[1]));
-        if let Some((_, node)) = item && let Ok(bits) = node.name["EntityRow_".len()..].parse() {
-            Some((node.name.clone(), Some(Entity::from_bits(bits))))
-        } else { Some(("HierarchyBody".into(), None)) }
+        let mut node = tree.hit_test(point[0], point[1]);
+        while let Some(row) = node.and_then(|id| tree.get(id)) {
+            if let Some(bits) = row.name.strip_prefix("EntityRow_").and_then(|bits| bits.parse().ok()) {
+                return Some((row.name.clone(), Some(Entity::from_bits(bits))));
+            }
+            node = row.parent;
+        }
+        Some(("HierarchyBody".into(), None))
     } else { None }
 }
 
+fn drop_position(tree: &UiTree, state: &EditorState, point: [f32; 2], id: &str) -> Option<[f32; 3]> {
+    if id != "scene_view" { return Some([0.0; 3]); }
+    let rect = find_named_rect(tree, id).filter(|rect| rect.width > 0.0 && rect.height > 0.0)?;
+    let world = if state.scene_is_2d {
+        crate::rect_tool::world_at(state, point, rect)
+    } else {
+        // Keep the depth of the camera pivot while placing at the cursor.
+        let ray = crate::gizmo_drag::scene_ray(state, point, rect);
+        let (camera, _) = state.scene_camera_pose();
+        let normal = (camera - state.cam_target).normalize_or_zero();
+        me_render::ray_plane_intersect(ray, state.cam_target, normal)?
+    };
+    world.is_finite().then_some(world.to_array())
+}
+
 pub(crate) fn hover_drop(tree: &UiTree, point: [f32; 2], state: &mut EditorState, app: &App, path: &Path) {
-    state.audio.drop_feedback = target(tree, point, state).map(|(id, _)| {
-        let valid = !state.is_playing && host(app).is_some_and(|host| host.asset(app, &state.project_root, path).is_ok());
+    state.audio.drop_feedback = target(tree, point, state).map(|(id, entity)| {
+        let valid = !state.is_playing
+            && entity.is_none_or(|entity| app.world.get_entity(entity).is_ok())
+            && drop_position(tree, state, point, &id).is_some()
+            && drop::hover_asset(state, app, path);
         (id, valid)
     });
 }
 
 pub(crate) fn drop_asset(tree: &UiTree, point: [f32; 2], state: &mut EditorState, app: &mut App, path: &Path) -> bool {
+    state.audio.drop_feedback = None;
+    state.audio.drop_probe = None;
     let Some((id, target)) = target(tree, point, state) else { return false };
-    let pos = if id == "scene_view" {
-        if state.scene_is_2d { find_named_rect(tree, "scene_view").map(|rect| crate::rect_tool::world_at(state, point, rect).to_array()).unwrap_or_default() }
-        else { state.cam_target.to_array() }
-    } else { [0.0; 3] };
-    actions::drop_audio_asset(state, app, actions::DropAudioAsset { path, entity: target, position: pos })
+    let Some(position) = drop_position(tree, state, point, &id) else {
+        state.status_message = "Cannot place an Audio Source at this Scene point".into();
+        return false;
+    };
+    actions::drop_audio_asset(state, app, actions::DropAudioAsset { path, entity: target, position })
 }
 
 pub(crate) fn mouse_press(tree: &UiTree, point: [f32; 2], state: &mut EditorState, app: &mut App) -> bool {
@@ -342,6 +369,7 @@ pub(crate) fn mouse_press(tree: &UiTree, point: [f32; 2], state: &mut EditorStat
 
 pub(crate) fn finish_asset_pointer(tree: &UiTree, point: [f32; 2], state: &mut EditorState, app: &mut App, path: PathBuf, start: [f32; 2], double: bool, renderer: Option<&mut me_render::SceneRenderer>) {
     state.audio.drop_feedback = None;
+    state.audio.drop_probe = None;
     if (point[0] - start[0]).hypot(point[1] - start[1]) >= 5.0 {
         let name = crate::controls_ctx::hover_name(tree, point[0], point[1]);
         if !crate::asset_db::relocation::drop_in_project(tree, state, app, point, &name, &path, false) {
