@@ -24,13 +24,29 @@ impl Default for Visibility {
 }
 
 #[derive(Clone, Copy, Default)]
-pub(crate) struct OverlayBounds([Option<UiRect>; 3]);
+pub(crate) struct OverlayBounds {
+    controls: [Option<UiRect>; 3],
+    editing: Option<[Vec2; 4]>,
+}
 
 impl OverlayBounds {
     pub(crate) fn allows(&self, center: Vec2, size: f32) -> bool {
         let top_left = center - Vec2::splat(size * 0.5);
         let glyph = UiRect { x: top_left.x, y: top_left.y, width: size, height: size };
-        !self.0.iter().flatten().any(|rect| me_ui::rect_layout::intersect_rect(glyph, *rect).is_some())
+        if self.controls.iter().flatten().any(|rect| me_ui::rect_layout::intersect_rect(glyph, *rect).is_some()) {
+            return false;
+        }
+        let Some(quad) = self.editing else { return true; };
+        // Separating axes of the glyph and projected Rect. An axis-aligned
+        // bounding box alone also hides markers far outside a rotated label.
+        let local = quad.map(|point| point - center);
+        let radius = size * 0.5 + 3.0; // include the resize handles
+        let separated = |axis: Vec2| {
+            let extent = radius * (axis.x.abs() + axis.y.abs());
+            local.iter().all(|v| v.dot(axis) > extent) || local.iter().all(|v| v.dot(axis) < -extent)
+        };
+        separated(Vec2::X) || separated(Vec2::Y)
+            || (0..4).any(|i| separated((quad[(i + 1) % 4] - quad[i]).perp()))
     }
 }
 
@@ -40,11 +56,22 @@ impl Visibility {
     // These absolute controls use fixed sizes in viewport-local logical pixels.
     // The rail in compact layouts is outside the viewport and has no entries here.
     pub(crate) fn remember_overlays(&self, tree: &UiTree, controls: [Option<UiNodeId>; 3]) {
-        self.overlays.set(OverlayBounds(controls.map(|control| {
+        let controls = controls.map(|control| {
             let style = &tree.get(control?)?.style;
             let [x, y] = style.absolute_pos?;
             Some(UiRect { x, y, width: style.width?, height: style.height? })
-        })));
+        });
+        self.overlays.set(OverlayBounds { controls, editing: None });
+    }
+
+    // Set from the same CanvasFrame as the handles. Painting and picking
+    // use the same geometry until the pane is rebuilt for the next frame.
+    pub(crate) fn reserve_editing_rect(&self, points: [Option<Vec2>; 4]) {
+        let [Some(a), Some(b), Some(c), Some(d)] = points else { return; };
+        let quad = [a, b, c, d];
+        if quad.iter().all(|p| p.is_finite()) {
+            self.overlays.set(OverlayBounds { editing: Some(quad), ..self.overlays.get() });
+        }
     }
 }
 
@@ -176,6 +203,48 @@ mod tests {
             tree.compute_layout(width, 480.0);
         }
         tree
+    }
+
+    #[test]
+    fn scene_gizmo_marker_avoids_projected_input_and_reappears_after_deselect() {
+        let mut app = crate::build_editor_app(true);
+        let mut state = EditorState::default();
+        state.cam_target = Vec3::ZERO;
+        let camera = app.world.spawn((LocalTransform::IDENTITY, WorldTransform::IDENTITY, Camera3D::default())).id();
+        let light = app.world.spawn((LocalTransform::IDENTITY, WorldTransform::IDENTITY, PointLight::default())).id();
+        assert!(state.canvas_control_menu(&mut app, "Menu_CreateUiInputField"));
+        let input = state.selected.unwrap();
+        app.tick_edit_only();
+        let ids = [format!("scene_view::camera_marker::{}", camera.to_bits()), format!("scene_view::light3d_marker::{}", light.to_bits())];
+        let covered = pane(&state, &mut app, 940.0, false);
+        let viewport = find_named_rect(&covered, "scene_view").unwrap();
+        let mid = center(viewport);
+        for (id, dx) in ids.iter().zip([-11.0, 11.0]) {
+            assert!(find_named_rect(&covered, id).is_none(), "{id} covers the input");
+            assert_eq!(pick(&app, &state, [mid[0] + dx, mid[1]], viewport), None);
+        }
+        state.select_entity(None, &app);
+        let open = pane(&state, &mut app, 940.0, false);
+        for id in &ids {
+            let point = center(find_named_rect(&open, id).unwrap());
+            assert!(pick(&app, &state, point, viewport).is_some());
+        }
+        state.select_entity(Some(input), &app);
+        state.set_rect_tool(false);
+        let open = pane(&state, &mut app, 940.0, false);
+        assert!(ids.iter().all(|id| find_named_rect(&open, id).is_some()));
+    }
+
+    #[test]
+    fn scene_gizmo_marker_keeps_free_space_outside_rotated_rect() {
+        let bounds = Visibility::default();
+        let corners = [[0., 50.], [50., 0.], [100., 50.], [50., 100.]];
+        bounds.reserve_editing_rect(corners.map(|p| Some(Vec2::from_array(p))));
+        let overlays = bounds.overlay_bounds();
+        assert!(overlays.allows(Vec2::new(10., 10.), 12.));
+        assert!(!overlays.allows(Vec2::new(20., 20.), 12.));
+        assert!(!overlays.allows(Vec2::new(50., 50.), 12.));
+        assert!(overlays.allows(Vec2::new(116., 50.), 12.));
     }
 
     #[test]

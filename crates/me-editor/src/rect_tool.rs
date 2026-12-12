@@ -581,6 +581,9 @@ pub(crate) fn draw(tree: &mut UiTree, parent: UiNodeId, app: &mut App, state: &E
         if let Some(group) = group { projected.draw_group(tree, parent, &app.world, group, &mut occupied); }
         let color = if group.is_some() || driver.is_some() || !missing_sprite(app, state, entity) { pk::RECT_OUTLINE } else { pk::ERR };
         let quad = projected.quad(node.local_rect);
+        if editing && app.world.get::<UiCanvas>(entity).is_none() {
+            state.scene_gizmo_types.reserve_editing_rect(quad);
+        }
         if app.world.get::<me_scene::RectMask2D>(entity).is_none() { outline(tree, parent, viewport, quad, color, false); }
         if let Some(group) = group_feedback {
             let top_left = quad.into_iter().flatten().reduce(Vec2::min);
