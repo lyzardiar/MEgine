@@ -78,6 +78,25 @@ pub fn build_scene_pane(
     if tools_h == 0.0 { build_scene_tools(tree, vp, app.world.resource::<ExtractedScene>(), state, w, runtime); }
     if !state.scene_is_2d { build_orientation_gizmo(tree, vp, state, w, if tools_h > 0.0 { 10.0 } else { 50.0 }); }
     crate::controls::scene_2d_gizmo_input::draw_scene_drop_hint(tree, vp, state, [w, vp_h]);
+    if app.world.resource::<ExtractedScene>().debug_mode == DebugViewMode::Overdraw {
+        let width = (w - 16.0).clamp(0.0, 260.0);
+        let legend = tree.spawn("OverdrawLegend", WidgetKind::Panel, UiStyle {
+            direction: FlexDir::Column, width: Some(width), height: Some(42.0),
+            absolute_pos: Some([8.0, (vp_h - 50.0).max(0.0)]),
+            pad: Some([6.0, 4.0, 6.0, 0.0]), fill_color: pk::EDITOR, corner_radius: 4.0,
+            hit_test_transparent: true, ..Default::default()
+        });
+        for (id, text) in [
+            ("scope", "3D meshes before depth test"),
+            ("colors", "1 blue · 2 green · 3 yellow · 4+ red"),
+        ] {
+            let label = kit::text(tree, format!("OverdrawLegend::{id}"), text, 10.0, pk::HI, FontKind::Sans, Some((width - 12.0).max(0.0)));
+            let style = tree.get(label).unwrap().style;
+            tree.set_style(label, UiStyle { hit_test_transparent: true, ..style });
+            tree.add_child(legend, label);
+        }
+        tree.add_child(vp, legend);
+    }
     tree.add_child(wrap, vp);
     crate::particle_preview::collision_overlay::draw(tree, vp, state, [w, vp_h]);
     crate::particle_preview::ui::build(tree, state, wrap, vp, w, vp_h, preview_h);

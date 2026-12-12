@@ -109,6 +109,16 @@ fn linear_to_srgb(c: vec3<f32>) -> vec3<f32> {
 @fragment
 fn fs_tonemap(in: VsOut) -> @location(0) vec4<f32> {
     let hdr = textureSample(hdr_tex, hdr_sampler, in.uv);
+    if (globals.params.y == 5u) {
+        let colors = array<vec3<f32>, 5>(
+            vec3<f32>(0.0), vec3<f32>(0.12, 0.45, 0.95), vec3<f32>(0.14, 0.85, 0.34),
+            vec3<f32>(0.96, 0.78, 0.10), vec3<f32>(1.0, 0.22, 0.10)
+        );
+        let dims = vec2<i32>(textureDimensions(hdr_tex));
+        let px = clamp(vec2<i32>(in.uv * vec2<f32>(dims)), vec2<i32>(0), dims - vec2<i32>(1));
+        let count = min(textureLoad(hdr_tex, px, 0).r, 4.0);
+        return vec4<f32>(colors[u32(count)], 1.0);
+    }
     let ssao_s = textureSample(ssao_tex, hdr_sampler, in.uv);
     var col = hdr.rgb;
     var coverage = 1.0;

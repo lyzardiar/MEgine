@@ -74,6 +74,32 @@ const PBR_FORWARD_WGSL: &str = concat!(include_str!("shaders/pbr_forward.wgsl"),
 const POST_BLOOM_SSAO_WGSL: &str = include_str!("shaders/post_bloom_ssao.wgsl");
 const TONEMAP_AGX_WGSL: &str = include_str!("shaders/tonemap_agx.wgsl");
 
+fn mesh_vertex_layouts(skinned: bool) -> &'static [Option<wgpu::VertexBufferLayout<'static>>] {
+    const MESH_ATTRIBUTES: [wgpu::VertexAttribute; 4] = [
+        wgpu::VertexAttribute { format: wgpu::VertexFormat::Float32x3, offset: 0, shader_location: 0 },
+        wgpu::VertexAttribute { format: wgpu::VertexFormat::Float32x3, offset: 12, shader_location: 1 },
+        wgpu::VertexAttribute { format: wgpu::VertexFormat::Float32x2, offset: 24, shader_location: 2 },
+        wgpu::VertexAttribute { format: wgpu::VertexFormat::Float32x4, offset: 32, shader_location: 3 },
+    ];
+    const SKIN_ATTRIBUTES: [wgpu::VertexAttribute; 2] = [
+        wgpu::VertexAttribute { format: wgpu::VertexFormat::Uint16x4, offset: 0, shader_location: 4 },
+        wgpu::VertexAttribute { format: wgpu::VertexFormat::Float32x4, offset: 8, shader_location: 5 },
+    ];
+    static VERTEX_LAYOUTS: [Option<wgpu::VertexBufferLayout<'static>>; 2] = [
+        Some(wgpu::VertexBufferLayout {
+            array_stride: std::mem::size_of::<CookedVertex>() as u64,
+            step_mode: wgpu::VertexStepMode::Vertex,
+            attributes: &MESH_ATTRIBUTES,
+        }),
+        Some(wgpu::VertexBufferLayout {
+            array_stride: SKIN_VERTEX_STRIDE,
+            step_mode: wgpu::VertexStepMode::Vertex,
+            attributes: &SKIN_ATTRIBUTES,
+        }),
+    ];
+    &VERTEX_LAYOUTS[..1 + usize::from(skinned)]
+}
+
 pub(crate) struct SharedPipelines {
     pub(crate) shadow_pipeline: [DebugPipeline; 2],
     pub(crate) shadow_double_sided_pipeline: [DebugPipeline; 2],
@@ -81,6 +107,7 @@ pub(crate) struct SharedPipelines {
     pub(crate) pbr_double_sided_pipeline: [DebugPipeline; 2],
     pub(crate) pbr_transparent_pipeline: [DebugPipeline; 2],
     pub(crate) wire_pipeline: [DebugPipeline; 2],
+    overdraw_pipelines: std::sync::OnceLock<[[DebugPipeline; 2]; 2]>,
     pub(crate) ssao_pipeline: DebugPipeline,
     pub(crate) ssao_blur_pipeline: DebugPipeline,
     pub(crate) bloom_prefilter_pipeline: DebugPipeline,
@@ -110,6 +137,63 @@ pub(crate) struct SharedPipelines {
 }
 
 impl SharedPipelines {
+    pub(crate) fn overdraw_pipelines(&self, gpu: &GpuDevice) -> &[[DebugPipeline; 2]; 2] {
+        self.overdraw_pipelines.get_or_init(|| {
+            let shader = gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some("me-render-overdraw"),
+                source: wgpu::ShaderSource::Wgsl(PBR_FORWARD_WGSL.into()),
+            });
+            let layout = gpu.device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("me-render-overdraw-pl"),
+                bind_group_layouts: &[Some(&self.pbr_bgl)],
+                immediate_size: 0,
+            });
+            std::array::from_fn(|double_sided| std::array::from_fn(|skinned| {
+                DebugPipeline::new(gpu, "me-render-overdraw-pipe", wgpu::RenderPipelineDescriptor {
+                    label: None,
+                    layout: Some(&layout),
+                    vertex: wgpu::VertexState {
+                        module: &shader,
+                        entry_point: Some(if skinned == 1 { "vs_main_skinned" } else { "vs_main" }),
+                        compilation_options: Default::default(),
+                        buffers: mesh_vertex_layouts(skinned == 1),
+                    },
+                    primitive: wgpu::PrimitiveState {
+                        cull_mode: (double_sided == 0).then_some(wgpu::Face::Back),
+                        ..Default::default()
+                    },
+                    depth_stencil: Some(wgpu::DepthStencilState {
+                        format: wgpu::TextureFormat::Depth32Float,
+                        depth_write_enabled: Some(false),
+                        depth_compare: Some(wgpu::CompareFunction::Always),
+                        stencil: Default::default(),
+                        bias: Default::default(),
+                    }),
+                    multisample: Default::default(),
+                    fragment: Some(wgpu::FragmentState {
+                        module: &shader,
+                        entry_point: Some("fs_overdraw"),
+                        compilation_options: Default::default(),
+                        targets: &[Some(wgpu::ColorTargetState {
+                            format: wgpu::TextureFormat::Rgba16Float,
+                            blend: Some(wgpu::BlendState {
+                                color: wgpu::BlendComponent {
+                                    src_factor: wgpu::BlendFactor::One,
+                                    dst_factor: wgpu::BlendFactor::One,
+                                    operation: wgpu::BlendOperation::Add,
+                                },
+                                alpha: wgpu::BlendComponent::REPLACE,
+                            }),
+                            write_mask: wgpu::ColorWrites::RED,
+                        })],
+                    }),
+                    multiview_mask: None,
+                    cache: None,
+                })
+            }))
+        })
+    }
+
     pub(crate) fn new(
         gpu: &GpuDevice,
         output_format: wgpu::TextureFormat,
@@ -196,26 +280,6 @@ impl SharedPipelines {
         let (shadow_bgl, post_tex_bgl, ssao_bgl, tonemap_bgl) = create_aux_bind_group_layouts(gpu, depth_compare);
         let pbr_bgl = create_pbr_bind_group_layout(gpu);
 
-        let vertex_attrs = [
-            wgpu::VertexAttribute { format: wgpu::VertexFormat::Float32x3, offset: 0, shader_location: 0 },
-            wgpu::VertexAttribute { format: wgpu::VertexFormat::Float32x3, offset: 12, shader_location: 1 },
-            wgpu::VertexAttribute { format: wgpu::VertexFormat::Float32x2, offset: 24, shader_location: 2 },
-            wgpu::VertexAttribute { format: wgpu::VertexFormat::Float32x4, offset: 32, shader_location: 3 },
-        ];
-        let vbuf_layout = wgpu::VertexBufferLayout {
-            array_stride: std::mem::size_of::<CookedVertex>() as u64,
-            step_mode: wgpu::VertexStepMode::Vertex,
-            attributes: &vertex_attrs,
-        };
-        let skin_attrs = [
-            wgpu::VertexAttribute { format: wgpu::VertexFormat::Uint16x4, offset: 0, shader_location: 4 },
-            wgpu::VertexAttribute { format: wgpu::VertexFormat::Float32x4, offset: 8, shader_location: 5 },
-        ];
-        let vertex_layouts = [Some(vbuf_layout), Some(wgpu::VertexBufferLayout {
-            array_stride: SKIN_VERTEX_STRIDE, step_mode: wgpu::VertexStepMode::Vertex, attributes: &skin_attrs,
-        })];
-        let layouts = |skinned: bool| &vertex_layouts[..1 + usize::from(skinned)];
-
         let shadow_pl = gpu.device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("me-render-shadow-pl"),
             bind_group_layouts: &[Some(&shadow_bgl)],
@@ -229,7 +293,7 @@ impl SharedPipelines {
                     module: &shadow_shader,
                     entry_point: Some(if skinned { "vs_shadow_skinned" } else { "vs_shadow" }),
                     compilation_options: Default::default(),
-                    buffers: layouts(skinned),
+                    buffers: mesh_vertex_layouts(skinned),
                 },
                 primitive: wgpu::PrimitiveState::default(),
                 depth_stencil: Some(wgpu::DepthStencilState {
@@ -266,7 +330,7 @@ impl SharedPipelines {
                     module: &pbr_shader,
                     entry_point: Some(if skinned { "vs_main_skinned" } else { "vs_main" }),
                     compilation_options: Default::default(),
-                    buffers: layouts(skinned),
+                    buffers: mesh_vertex_layouts(skinned),
                 },
                 primitive: wgpu::PrimitiveState { cull_mode, ..Default::default() },
                 depth_stencil: Some(wgpu::DepthStencilState {
@@ -312,7 +376,7 @@ impl SharedPipelines {
                 module: &pbr_shader,
                 entry_point: Some(if skinned { "vs_wire_skinned" } else { "vs_wire" }),
                 compilation_options: Default::default(),
-                buffers: layouts(skinned),
+                buffers: mesh_vertex_layouts(skinned),
             },
             primitive: wgpu::PrimitiveState { topology: wgpu::PrimitiveTopology::LineList, ..Default::default() },
             depth_stencil: Some(wgpu::DepthStencilState {
@@ -452,6 +516,7 @@ impl SharedPipelines {
             shadow_pipeline, shadow_double_sided_pipeline,
             pbr_pipeline, pbr_double_sided_pipeline, pbr_transparent_pipeline,
             wire_pipeline, ssao_pipeline, ssao_blur_pipeline,
+            overdraw_pipelines: std::sync::OnceLock::new(),
             bloom_prefilter_pipeline, bloom_down_pipeline, bloom_up_pipeline,
             tonemap_pipeline, resolve_pipeline, resolve_capture_pipeline, shadow_bgl, pbr_bgl, post_tex_bgl, ssao_bgl, tonemap_bgl,
             shadow_sampler, linear_sampler, ssao_sampler, mat_sampler, env_sampler,

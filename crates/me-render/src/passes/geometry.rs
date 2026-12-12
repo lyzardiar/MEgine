@@ -174,10 +174,11 @@ pub(crate) struct ForwardPbrPassNode {
 
 impl RenderNode<Option<&mut dyn FrameDebug3d>> for ForwardPbrPassNode {
     fn name(&self) -> &str {
-        "forward_pbr"
+        if self.debug_mode == crate::DebugViewMode::Overdraw as u32 { "overdraw_count" } else { "forward_pbr" }
     }
 
     fn execute(&self, ctx: &mut PassContext<'_, '_>) {
+        let overdraw = self.debug_mode == crate::DebugViewMode::Overdraw as u32;
         let shadow_view = ctx.view(self.shadow_id).expect("shadow view");
         let depth_view = ctx.view(self.depth_id).expect("depth view");
         let hdr_view = ctx.view(self.hdr_id).expect("hdr view");
@@ -202,7 +203,7 @@ impl RenderNode<Option<&mut dyn FrameDebug3d>> for ForwardPbrPassNode {
             ],
         });
         let desc = wgpu::RenderPassDescriptor {
-            label: Some("forward_pbr_pass"),
+            label: Some(if overdraw { "overdraw_count_pass" } else { "forward_pbr_pass" }),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                 view: hdr_view,
                 depth_slice: None,
@@ -239,6 +240,25 @@ impl RenderNode<Option<&mut dyn FrameDebug3d>> for ForwardPbrPassNode {
         let mut mesh_draws = 0;
         'geometry: {
             pass.set_bind_group(0, &bg, &[]);
+            if overdraw {
+                let pipelines = self.pipelines.overdraw_pipelines(ctx.gpu);
+                let mut current = None;
+                for packet in self.draws.iter().filter(|packet| packet.color_visible && packet.cast_shadows != 3) {
+                    let faces = usize::from(packet.double_sided || packet.transparent);
+                    let skinned = usize::from(packet.skin_mesh.is_some());
+                    let pipeline = &pipelines[faces][skinned];
+                    if current != Some((faces, skinned)) {
+                        pass.set_pipeline(&pipeline.raw);
+                        current = Some((faces, skinned));
+                    }
+                    bind_mesh_streams(&mut pass, &self.mega, packet, packet.mesh);
+                    drew = true;
+                    if draw_mesh(ctx.data, &mut pass, packet, pipeline, "overdraw_fragment_count", FORWARD_BINDINGS, packet.mesh) {
+                        break 'geometry;
+                    }
+                }
+                break 'geometry;
+            }
             if self.debug_mode != 4 {
                 // 1. Opaque & alpha-cutout geometry first (writes depth)
                 let mut current = None;

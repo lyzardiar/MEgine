@@ -317,6 +317,15 @@ fn sample_fxaa_quality(uv: vec2<f32>, t: vec2<f32>) -> vec3<f32> {
 
 @fragment
 fn fs_cas_fxaa(in: VsOut) -> @location(0) vec4<f32> {
+    if (globals.params.y == 5u) {
+        let dims = vec2<i32>(textureDimensions(src_tex));
+        let px = clamp(vec2<i32>(in.uv * vec2<f32>(dims)), vec2<i32>(0), dims - vec2<i32>(1));
+        var color = textureLoad(src_tex, px, 0).rgb;
+        if (globals.params.w != 0u) {
+            color = vec3<f32>(srgb_to_linear_ch(color.r), srgb_to_linear_ch(color.g), srgb_to_linear_ch(color.b));
+        }
+        return vec4<f32>(color, 1.0);
+    }
     let dims = vec2<f32>(textureDimensions(src_tex));
     let t = 1.0 / max(dims, vec2<f32>(1.0));
     var col = sample_fxaa_quality(in.uv, t);

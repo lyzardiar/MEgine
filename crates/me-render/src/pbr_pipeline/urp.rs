@@ -121,9 +121,12 @@ impl SceneRenderer {
         let urp = &scene.pipeline;
         let camera = plan.map_or(&scene.camera, |plan| &plan.camera);
         let solid_clear = camera.clear_flags == CameraClearFlags::SolidColor;
+        let overdraw = scene.debug_mode == crate::DebugViewMode::Overdraw;
         let draws = plan.map_or_else(|| &scene.draws[..scene.draws.len().min(MAX_DRAWS)], LodViewPlan::draws);
         let draw_count = draws.len();
-        let shadow_size = if self.gpu.caps.is_software {
+        let shadow_size = if overdraw {
+            1
+        } else if self.gpu.caps.is_software {
             SHADOW_SIZE_SW
         } else {
             urp.main_light_shadow_resolution.size()
@@ -157,18 +160,21 @@ impl SceneRenderer {
             bytemuck::bytes_of(&ShadowPassUniform { light_vp: dir_light_vp }),
         );
 
-        let local_lights = crate::local_lights::LocalLightPlan::for_camera(scene, camera);
-        let gpu_lights = local_lights.gpu_lights();
+        let local_lights = (!overdraw).then(|| crate::local_lights::LocalLightPlan::for_camera(scene, camera));
+        let gpu_lights = local_lights.as_ref().map(|lights| lights.gpu_lights()).unwrap_or_default();
+        let local_shadow_matrices = local_lights.as_ref().map_or(&[None; MAX_LOCAL_SHADOWS], |lights| &lights.shadow_matrices);
         let mut local_vps = [me_base::Mat4::IDENTITY.to_cols_array_2d(); MAX_LOCAL_SHADOWS];
-        for (slot, vp) in local_lights.shadow_matrices.iter().enumerate() {
+        for (slot, vp) in local_shadow_matrices.iter().enumerate() {
             let Some(vp) = vp else { continue };
             local_vps[slot] = vp.to_cols_array_2d();
             self.gpu.queue.write_buffer(&pipelines.local_shadow_vp_bufs[slot], 0, bytemuck::bytes_of(&ShadowPassUniform { light_vp: local_vps[slot] }));
         }
 
         let view_proj_mat = plan.map_or_else(|| scene.frame_projection([width, height], None).view_proj(), |plan| plan.view_proj);
-        let particles = ParticleSubmission3D::prepare(&scene.particle_draws_3d, camera, view_proj_mat, &self.gpu,
-            &mut self.particle_pipelines_3d, &mut self.frame_2d.textures);
+        let particles = if overdraw { None } else {
+            ParticleSubmission3D::prepare(&scene.particle_draws_3d, camera, view_proj_mat, &self.gpu,
+                &mut self.particle_pipelines_3d, &mut self.frame_2d.textures)
+        };
         let geometry_evidence = debug.as_ref().is_some_and(|trace| trace.wants_geometry_evidence());
         if let Some(trace) = debug.as_deref_mut().filter(|_| geometry_evidence) {
             let evidence = (camera.view.is_finite() && view_proj_mat.is_finite()).then(|| GeometryCameraEvidence {
@@ -307,11 +313,10 @@ impl SceneRenderer {
             emissive: self.textures.emissive_view.clone(),
             env_hdr: self.textures.env_hdr_view.clone(),
         };
-        let bloom_mip_views = self.ensure_bloom_pyramid(width, height);
-
         let packets = Arc::new(packets);
         let forward_packets = if packets.iter().all(|packet| packet.color_visible) { Arc::clone(&packets) }
             else { Arc::new(packets.iter().copied().filter(|packet| packet.color_visible).collect()) };
+        let packets = if overdraw { Arc::new(Vec::new()) } else { packets };
         let mut graph = RenderGraph::with_context();
         let tex_desc = |w, h, format, usage| ResourceDesc { width: w, height: h, format, usage, sample_count: 1 };
         let half_w = (width / 2).max(16);
@@ -342,10 +347,11 @@ impl SceneRenderer {
         );
         let ssao_raw_id = graph.create_transient(ao_desc());
         let ssao_id = graph.create_transient(ao_desc());
-        let bloom_id = graph.create_transient(tex_desc(
-            half_w, half_h, wgpu::TextureFormat::Rgba16Float,
-            color_usage,
-        ));
+        let bloom_id = if overdraw { hdr_id } else {
+            let id = graph.create_transient(tex_desc(half_w, half_h, wgpu::TextureFormat::Rgba16Float, color_usage));
+            graph.label_resource(id, "bloom_mip0");
+            id
+        };
         let ldr_id = graph.create_transient(tex_desc(
             width, height, wgpu::TextureFormat::Rgba16Float,
             color_usage,
@@ -353,7 +359,7 @@ impl SceneRenderer {
         let out_id = graph.import_external(tex_desc(width, height, output_format, target_view.texture().usage()));
         for (id, label) in [
             (shadow_id, "shadow_csm_depth"), (depth_id, "main_depth"), (hdr_id, "hdr_color"),
-            (ssao_raw_id, "ssao_raw"), (ssao_id, "ssao_blurred"), (bloom_id, "bloom_mip0"),
+            (ssao_raw_id, "ssao_raw"), (ssao_id, "ssao_blurred"),
             (ldr_id, "tonemapped_color"), (out_id, "viewport_color"),
         ] {
             graph.label_resource(id, label);
@@ -376,7 +382,7 @@ impl SceneRenderer {
             "shadow_local_depth[4]", "shadow_local_depth[5]", "shadow_local_depth[6]", "shadow_local_depth[7]",
         ];
         let local_shadow_ids = std::array::from_fn(|slot| {
-            local_lights.shadow_matrices[slot]?;
+            local_shadow_matrices[slot]?;
             let view = &pipelines.local_shadow_layer_views[slot];
             let id = import_view(view, LOCAL_DEPTH_LABELS[slot]);
             ext.insert(id, view);
@@ -384,14 +390,19 @@ impl SceneRenderer {
             forward_access.push(PassAccess::Read(id));
             Some(id)
         });
-        let mut bloom_access = vec![PassAccess::Read(hdr_id), PassAccess::Write(bloom_id)];
-        let mip_names = ["bloom_mip1", "bloom_mip2", "bloom_mip3", "bloom_mip4"];
-        let mip_ids = std::array::from_fn(|index| {
-            let view = &bloom_mip_views[index];
-            let id = import_view(view, mip_names[index]);
-            ext.insert(id, view);
-            bloom_access.push(PassAccess::Write(id));
-            id
+        // Keep the bound count texture separate from effects that filter or re-expose it.
+        let bloom_mip_views = (!overdraw).then(|| self.ensure_bloom_pyramid(width, height));
+        let bloom = bloom_mip_views.as_ref().map(|views| {
+            let mut access = vec![PassAccess::Read(hdr_id), PassAccess::Write(bloom_id)];
+            let names = ["bloom_mip1", "bloom_mip2", "bloom_mip3", "bloom_mip4"];
+            let ids = std::array::from_fn(|index| {
+                let view = &views[index];
+                let id = import_view(view, names[index]);
+                ext.insert(id, view);
+                access.push(PassAccess::Write(id));
+                id
+            });
+            (ids, access)
         });
 
         graph.add_pass(
@@ -419,7 +430,7 @@ impl SceneRenderer {
                 shadow_id,
                 depth_id,
                 hdr_id,
-                clear: if solid_clear { [0.0; 4] } else { camera.clear_color },
+                clear: if solid_clear || overdraw { [0.0; 4] } else { camera.clear_color },
                 debug_mode: scene.debug_mode as u32,
                 mesh_draws: Arc::clone(&mesh_draws),
             }),
@@ -442,19 +453,23 @@ impl SceneRenderer {
             }),
             &[PassAccess::Read(ssao_raw_id), PassAccess::Write(ssao_id)],
         );
-        graph.add_pass(
-            Box::new(BloomPyramidPassNode {
-                pipelines: Arc::clone(&pipelines),
-                hdr_id,
-                bloom_out_id: bloom_id,
-                mip_ids,
-            }),
-            &bloom_access,
-        );
+        if let Some((mip_ids, access)) = bloom {
+            graph.add_pass(
+                Box::new(BloomPyramidPassNode {
+                    pipelines: Arc::clone(&pipelines),
+                    hdr_id,
+                    bloom_out_id: bloom_id,
+                    mip_ids,
+                }),
+                &access,
+            );
+        }
         // Atmosphere fog still needs depth coverage when occlusion is disabled.
         // Keeping both SSAO producers disconnected lets the graph cull them.
         const TONEMAP_BINDINGS: [&str; 7] = ["hdr_color", "linear sampler", "frame globals", "environment HDR", "environment sampler", "bloom_mip0", "ssao_blurred"];
-        let (ssao_input, texture_bindings): (_, &'static [&'static str]) = if globals.env_post[3] > 0.001 {
+        let (ssao_input, texture_bindings): (_, &'static [&'static str]) = if overdraw {
+            (hdr_id, &["hdr_color", "linear sampler", "frame globals", "environment HDR", "environment sampler", "hdr_color", "hdr_color"])
+        } else if globals.env_post[3] > 0.001 {
             (ssao_id, &TONEMAP_BINDINGS)
         } else if fog_lin[3] > 0.0001 {
             let coverage = graph.create_transient(ao_desc());
@@ -468,7 +483,8 @@ impl SceneRenderer {
             // Neither occlusion nor atmospheric fog reads the SSAO channels.
             (hdr_id, &["hdr_color", "linear sampler", "frame globals", "environment HDR", "environment sampler", "bloom_mip0", "hdr_color"])
         };
-        let mut tonemap_access = vec![PassAccess::Read(hdr_id), PassAccess::Read(bloom_id)];
+        let mut tonemap_access = vec![PassAccess::Read(hdr_id)];
+        if bloom_id != hdr_id { tonemap_access.push(PassAccess::Read(bloom_id)); }
         if ssao_input != hdr_id { tonemap_access.push(PassAccess::Read(ssao_input)); }
         tonemap_access.push(PassAccess::Write(ldr_id));
         graph.add_pass(

@@ -200,7 +200,18 @@ pub fn run_capture_editor(out_path: &Path, args: &[String]) {
         editor_state.log("ERR", "Missing AudioClip reference on AudioSource_1");
         editor_state.console_selected = Some(3);
     }
-    if args.iter().any(|a| a == "--profiler-demo" || a == "--prof-freeze") {
+    let demo = args.iter().any(|a| a == "--profiler-demo" || a == "--prof-freeze");
+    let mut record = if args.iter().any(|a| a == "--profiler-frames") {
+        assert!(!demo && !args.iter().any(|a| a == "--viewport-only" || a == "--playing"),
+            "--profiler-frames requires an edit-mode editor capture without demo data");
+        let count = arg_value(args, "--profiler-frames").and_then(|n| n.parse::<u32>().ok())
+            .filter(|n| (1..=120).contains(n)).expect("--profiler-frames expects 1..120");
+        editor_state.open_dock_panel("profiler", "Profiler", &["project", "console"]);
+        editor_state.dock.set_split_ratio("r01", 0.46);
+        editor_state.profiler_recording = true;
+        count
+    } else { 0 };
+    if demo {
         editor_state.open_dock_panel("profiler", "Profiler", &["project", "console"]);
         editor_state.fps_ewma = 144.0;
         editor_state.render_cpu_ms = 2.4;
@@ -451,8 +462,10 @@ pub fn run_capture_editor(out_path: &Path, args: &[String]) {
             use_editor_cam = true;
         }
     }
+    let overdraw = args.iter().any(|a| a == "--overdraw");
     if args.iter().any(|a| a == "--viewport-only") {
         app.tick_edit_only();
+        if overdraw { crate::control_actions::set_view_mode(&mut app, DebugViewMode::Overdraw); }
         let scene = crate::build_viewport_scene(&app, &editor_state, use_editor_cam, width as f32 / height as f32);
         let (rgba, stats) = compositor
             .scene_renderer
@@ -480,10 +493,21 @@ pub fn run_capture_editor(out_path: &Path, args: &[String]) {
 
     crate::font_watcher::frame_start(&mut editor_state, &mut app, &mut compositor, std::time::Instant::now());
     let mut needs_stats = editor_state.game_show_stats;
+    let requested_frames = record;
+    let mut previous_frame = None;
     let mut needs_lighting = editor_state.dock.is_tab_active("lighting")
         && editor_state.tools.light_tab == crate::tool_state::LightingTab::RealtimeLights;
     let (tree, paint, view_count, game_stats) = loop {
+        use crate::tool_state::{CpuStage, CpuStageTimer, ProfilerCounters, ProfilerFrameSample};
+        let started = Instant::now();
+        let mut timer = (record > 0).then(|| CpuStageTimer::new(started));
+        if let Some(cpu) = &mut timer {
+            app.tick_edit_only();
+            cpu.finish_stage(CpuStage::Update, Instant::now());
+        }
+        if overdraw { crate::control_actions::set_view_mode(&mut app, DebugViewMode::Overdraw); }
         let (mut tree, mut paint) = editor_state.build_live_viewport_tree(&mut app, [width, height], |tree| compositor.collect_ui_paint(tree));
+        if let Some(cpu) = &mut timer { cpu.finish_stage(CpuStage::Ui, Instant::now()); }
         let (s0, s1, s2) = compositor.prepare_viewports(&mut app, &mut editor_state, &paint);
         let ov = overlay_cfg(&app, &editor_state);
         let render_views: Vec<_> = [s0.as_ref(), s1.as_ref(), s2.as_ref()].into_iter().enumerate()
@@ -494,7 +518,26 @@ pub fn run_capture_editor(out_path: &Path, args: &[String]) {
             (tree, paint) = updated;
         }
         compositor.prepare_font_specimen(&mut editor_state, &tree);
+        if let Some(cpu) = &mut timer { cpu.finish_stage(CpuStage::PrepareViews, Instant::now()); }
         let stats = compositor.render_frame_with_view_plans(&render_views, ov, &mut editor_state, &paint, &target.view, [width, height], &lod);
+        if let Some(mut cpu) = timer {
+            // Offscreen redraw has neither a surface acquire nor a present. Keep those absent.
+            cpu.finish_stage(CpuStage::EncodeSubmit, Instant::now());
+            let counters = ProfilerCounters::capture(&app, compositor.scene_renderer.all_meshes());
+            let frame_no = editor_state.tools.prof_frame_counter;
+            editor_state.tools.prof_frame_counter += 1;
+            let sample = ProfilerFrameSample::new(frame_no, cpu.finish(), counters);
+            let dt = previous_frame.replace(started).map_or(0.0, |t| started.duration_since(t).as_secs_f32() * 1000.0);
+            editor_state.record_frame_timing(sample.total_ms, dt);
+            editor_state.tools.push_profiler_frame(sample);
+            record -= 1;
+            if record == 0 {
+                editor_state.profiler_recording = false;
+                editor_state.tools.prof_selected_frame_no = Some(frame_no);
+                println!("Offscreen edit profile: {requested_frames} measured CPU redraws, no acquire or present");
+            }
+            continue;
+        }
         editor_state.lighting_stats = compositor.lighting_stats;
         let update_game = needs_stats && stats.is_some();
         if update_game {
@@ -526,6 +569,10 @@ pub fn run_capture_editor(out_path: &Path, args: &[String]) {
         paint.text_quads.len() + paint.overlay_text_quads.len() + paint.popup_text_quads.len()
     );
     if editor_state.game_show_stats && let Some(stats) = game_stats {
+        if let Some(geometry) = stats.geometry {
+            println!("Game forward submissions: {} mesh draws / {} local lights uploaded",
+                geometry.mesh_draws, geometry.local_lights_uploaded);
+        }
         println!("Game GPU submissions: 2D {} batches / {} quads, UI {} batches / {} primitives",
             stats.world.batches, stats.world.quads, stats.overlay.batches, stats.overlay.quads);
     }

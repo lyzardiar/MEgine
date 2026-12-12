@@ -294,6 +294,16 @@ fn sample_local_shadow(slot: i32, world_pos: vec3<f32>, n: vec3<f32>, l_dir: vec
     return mix(1.0, sum * (1.0 / 9.0), fade);
 }
 
+// Count the same rasterized coverage as the forward pass, including fragments hidden by depth.
+@fragment
+fn fs_overdraw(in: VsOut) -> @location(0) vec4<f32> {
+    let obj = objects[in.obj_idx];
+    let layer = i32(obj.mr_model.w + 0.5);
+    let alpha = obj.base_color.a * textureSampleBias(albedo_array, mat_sampler, in.uv, layer, globals.urp_params.x).a;
+    if (obj.tex_extra.z > 0.001 && alpha < obj.tex_extra.z) { discard; }
+    return vec4<f32>(1.0, 0.0, 0.0, 0.0);
+}
+
 @fragment
 fn fs_main(in: VsOut, @builtin(front_facing) front_facing: bool) -> @location(0) vec4<f32> {
     let obj = objects[in.obj_idx];
@@ -347,7 +357,6 @@ fn fs_main(in: VsOut, @builtin(front_facing) front_facing: bool) -> @location(0)
         let d = clamp(in.clip_pos.z, 0.0, 1.0);
         return vec4<f32>(d, d, d, 1.0);
     }
-    if (debug_mode == 5u) { return vec4<f32>(0.15, 0.35, 0.05, 1.0); }
     if (model_id == 2u) { return vec4<f32>(albedo + emissive, alpha); }
 
     let v = normalize(globals.camera_pos.xyz - in.world_pos);
