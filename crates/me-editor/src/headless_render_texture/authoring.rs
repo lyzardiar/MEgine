@@ -366,6 +366,33 @@ fn replay(project: &Path, checks: &mut Vec<Value>) -> Result {
 }
 
 #[test]
+fn camera_main_display_popup_requires_its_owner_but_inline_action_does_not() {
+    let mut app = crate::build_editor_shell_app(true);
+    let mut state = EditorState::default();
+    let [first, second] = [0, 1].map(|_| app.world.spawn((
+        LocalTransform::IDENTITY, crate::canvas_ops::orthographic_camera(), CameraTargetTexture::default(),
+    )).id());
+    select(&mut state, &app, first);
+    command(&mut state, &mut app, "CompMenu_Camera");
+    select(&mut state, &app, second);
+    let before = tx(&app);
+    command(&mut state, &mut app, actions::CAMERA_MENU_MAIN_DISPLAY);
+    assert_eq!(tx(&app), before);
+    assert!(camera_target(&app, first).is_some() && camera_target(&app, second).is_some());
+
+    command(&mut state, &mut app, "CompMenu_Camera");
+    command(&mut state, &mut app, actions::CAMERA_MENU_MAIN_DISPLAY);
+    state.close_menus();
+    assert_eq!(tx(&app), before + 1);
+    assert!(camera_target(&app, first).is_some() && camera_target(&app, second).is_none());
+    state.undo(&mut app).unwrap();
+    assert!(camera_target(&app, second).is_some());
+    command(&mut state, &mut app, "CamRemoveTargetCompBtn");
+    assert_eq!(tx(&app), before + 1);
+    assert!(camera_target(&app, first).is_some() && camera_target(&app, second).is_none());
+}
+
+#[test]
 fn render_texture_authoring() {
     let output = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tmp/docs-artifacts/task_3802ac45");
     let flag = "--verify-camera-render-texture".to_owned();

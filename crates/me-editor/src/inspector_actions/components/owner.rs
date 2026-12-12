@@ -2,6 +2,7 @@ use crate::{
     canvas_layout_actions as layout,
     inspector_canvas_control_actions::{Control, menu as canvas_control_menu},
     inspector_graphic_effects::Kind,
+    render_texture_actions::CAMERA_MENU_MAIN_DISPLAY,
     state::{CompKind, EditorState, OpenMenu},
 };
 use me_app::App;
@@ -12,7 +13,6 @@ const COPY: &str = "CompCtx_Copy";
 const PASTE: &str = "CompCtx_Paste";
 const RESET: &str = "CompCtx_Reset";
 const REMOVE: &str = "CompCtx_Remove";
-const REMOVE_CAMERA_TARGET: &str = "CamRemoveTargetCompBtn";
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Source {
@@ -199,7 +199,7 @@ fn named_action(id: &str) -> Option<&'static str> {
 }
 
 pub(crate) fn command_is_item(id: &str) -> bool {
-    matches!(id, COPY | PASTE | RESET | REMOVE | REMOVE_CAMERA_TARGET)
+    matches!(id, COPY | PASTE | RESET | REMOVE | CAMERA_MENU_MAIN_DISPLAY)
         || super::paste_as_new::is_command(id)
         || super::order::is_command(id)
         || named_action(id).is_some()
@@ -207,7 +207,7 @@ pub(crate) fn command_is_item(id: &str) -> bool {
 
 fn accepts(source: Source, id: &str) -> bool {
     match source {
-        Source::Component(kind) if id == REMOVE_CAMERA_TARGET => kind == CompKind::Camera,
+        Source::Component(kind) if id == CAMERA_MENU_MAIN_DISPLAY => kind == CompKind::Camera,
         Source::Component(_) => {
             matches!(id, COPY | PASTE | RESET | REMOVE) || super::paste_as_new::is_command(id)
                 || super::order::is_command(id)

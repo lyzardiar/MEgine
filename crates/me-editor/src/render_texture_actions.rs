@@ -10,6 +10,7 @@ use std::{path::{Path, PathBuf}, io::Write};
 mod picker;
 pub(crate) use picker::{attach, click, dismiss, is_open, key, scroll, text, SEARCH};
 
+pub(crate) const CAMERA_MENU_MAIN_DISPLAY: &str = "CompCtx_CameraMainDisplay";
 pub(crate) const CAMERA: &str = "CamTargetTexPickBtn";
 pub(crate) const IMAGE: &str = "UiImgRtPickBtn";
 const FIELDS: [&str; 3] = ["RtName", "RtWidth", "RtHeight"];
@@ -196,6 +197,8 @@ pub(crate) fn drag_hover(state: &mut EditorState, tree: Option<&me_ui::UiTree>, 
 }
 
 pub(crate) fn command(id: &str, state: &mut EditorState, app: &mut App) -> bool {
+    // The popup entry is owner-checked by the dispatcher before sharing the inline action.
+    let id = if id == CAMERA_MENU_MAIN_DISPLAY { "CamRemoveTargetCompBtn" } else { id };
     if picker::command(id, state, app) { return true; }
     if let Some(field) = id.strip_prefix("CanvasEdit_") && let Some(i) = field_index(field) {
         if !state.is_playing && let Some(value) = current_draft(state).map(|draft| draft.fields[i].clone()) {

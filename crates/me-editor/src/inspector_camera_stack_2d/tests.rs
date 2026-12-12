@@ -91,8 +91,9 @@ fn camera_stack_remove_on_linked_prefab_tracks_only_instance_presence_override()
     let source = me_scene::PrefabSourceRef { guid: None, path: "assets/Stack.prefab.ron".into() };
     let linked = me_scene::instantiate_linked_prefab(&mut app.world, &prefab, source, me_base::Vec3::ZERO).unwrap()[0];
     state.select_entity(Some(linked), &app);
-    state.context_comp = Some(crate::state::CompKind::Camera);
+    assert!(crate::control_actions::handle_unity_command("CompMenu_Camera", &mut state, &mut app, None));
     assert!(crate::control_actions::handle_unity_command("CompCtx_Reset", &mut state, &mut app, None));
+    state.close_menus();
     let fields = |app: &App| app.world.get::<PrefabInstanceNode>(linked).unwrap().overridden_fields.clone();
     let camera_fields = fields(&app);
     assert!(camera_fields.contains("camera.far"));

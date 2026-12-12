@@ -235,7 +235,7 @@ pub fn build_component_context_menu(state: &EditorState, app: &me_app::App) -> V
     components::order::append(&mut entries, state, app);
     entries.extend(crate::inspector_actions::folds::entries(state, app));
     if kind == CompKind::Camera && let Some(entity) = components::current_owner(state, app) && app.world.get::<me_scene::CameraTargetTexture>(entity).is_some() {
-        entries.insert(1, item_ex("CamRemoveTargetCompBtn", None, "Switch to Main Display", "", crate::render_texture_actions::edit_allowed(state, entity), false));
+        entries.insert(1, item_ex(crate::render_texture_actions::CAMERA_MENU_MAIN_DISPLAY, None, "Switch to Main Display", "", crate::render_texture_actions::edit_allowed(state, entity), false));
     }
     entries
 }
