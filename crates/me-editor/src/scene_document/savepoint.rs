@@ -45,9 +45,13 @@ impl EditorState {
         let Some((path, revision)) = &self.scene_disk_revision else {
             return;
         };
+        let Some((meta_path, meta_identity)) = &self.scene_meta_identity else {
+            return;
+        };
         if self.active_scene_path.as_ref() != Some(path) {
             return;
         }
+        if meta_path != path { return; }
         let Some(log) = app.world.get_resource::<TransactionLog>() else {
             return;
         };
@@ -60,6 +64,7 @@ impl EditorState {
         // must not allow Close to discard the last in-memory copy without a prompt.
         if live_document_fingerprint(&mut app.world, &point.title) == Some(point.fingerprint)
             && super::check_scene_revision(path, *revision).is_ok()
+            && super::check_scene_meta_revision(path, &self.rel_path(path), *meta_identity).is_ok()
         {
             self.scene_dirty = false;
         }

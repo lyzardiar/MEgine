@@ -454,6 +454,118 @@ fn open_scene_filters_current_project_and_keeps_dirty_scene_and_history_on_cance
     assert_eq!(editor.state.recent_scenes.paths, vec![path, other]);
 }
 
+fn tracked_dirty_scene() -> (Editor, PathBuf) {
+    let mut editor = Editor::dirty();
+    editor.key(KeyCode::KeyS, ModifiersState::CONTROL);
+    let path = editor.state.active_scene_path.clone().unwrap();
+    editor.state.open_scene_document(&path, &mut editor.app).unwrap();
+    editor.state.spawn_gameobject("empty", None, &mut editor.app);
+    (editor, path)
+}
+
+#[test]
+fn scene_save_rejects_missing_malformed_and_wrong_importer_sidecars_without_losing_draft() {
+    for external in ["missing", "malformed", "wrong importer"] {
+        let (mut editor, path) = tracked_dirty_scene();
+        let sidecar = me_asset::AssetMeta::sidecar_path(&path);
+        let original_scene = fs::read(&path).unwrap();
+        match external {
+            "missing" => fs::remove_file(&sidecar).unwrap(),
+            "malformed" => fs::write(&sidecar, b"not valid RON").unwrap(),
+            "wrong importer" => {
+                let mut meta = me_asset::AssetMeta::read(&path, &editor.state.rel_path(&path), me_asset::ImporterKind::Scene).unwrap();
+                meta.importer = me_asset::ImporterKind::Raw;
+                meta.write(&path).unwrap();
+            }
+            _ => unreachable!(),
+        }
+        let external_meta = fs::read(&sidecar).ok();
+        let history = editor.history();
+        editor.key(KeyCode::KeyS, ModifiersState::CONTROL);
+        assert!(editor.state.scene_save_conflict.is_some(), "{external}");
+        assert!(editor.state.scene_dirty, "{external}");
+        assert_eq!(editor.history(), history, "{external}");
+        assert_eq!(fs::read(&path).unwrap(), original_scene, "{external}");
+        assert_eq!(fs::read(&sidecar).ok(), external_meta, "{external}");
+    }
+}
+
+#[test]
+fn scene_save_rejects_changed_guid_then_reload_rebinds_and_allows_retry() {
+    let (mut editor, path) = tracked_dirty_scene();
+    let sidecar = me_asset::AssetMeta::sidecar_path(&path);
+    let original_scene = fs::read(&path).unwrap();
+    let mut external = me_asset::AssetMeta::read(&path, &editor.state.rel_path(&path), me_asset::ImporterKind::Scene).unwrap();
+    external.guid = me_base::AssetGuid::from_hash(b"external replacement scene identity");
+    external.write(&path).unwrap();
+    let external_meta = fs::read(&sidecar).unwrap();
+    let history = editor.history();
+
+    editor.key(KeyCode::KeyS, ModifiersState::CONTROL);
+    assert!(editor.state.scene_save_conflict.unwrap().contains("GUID changed"));
+    assert!(editor.state.scene_dirty);
+    assert_eq!(editor.history(), history);
+    assert_eq!(fs::read(&path).unwrap(), original_scene);
+    assert_eq!(fs::read(&sidecar).unwrap(), external_meta);
+
+    editor.state.open_scene_document(&path, &mut editor.app).unwrap();
+    assert!(!editor.state.scene_dirty && editor.state.scene_save_conflict.is_none());
+    editor.state.spawn_gameobject("empty", None, &mut editor.app);
+    editor.key(KeyCode::KeyS, ModifiersState::CONTROL);
+    assert!(!editor.state.scene_dirty);
+    assert_eq!(me_asset::AssetMeta::read(&path, &editor.state.rel_path(&path), me_asset::ImporterKind::Scene).unwrap().guid, external.guid);
+}
+
+#[test]
+fn tracked_save_allows_import_settings_changes_when_scene_guid_is_preserved() {
+    let (mut editor, path) = tracked_dirty_scene();
+    let mut external = me_asset::AssetMeta::read(&path, &editor.state.rel_path(&path), me_asset::ImporterKind::Scene).unwrap();
+    let guid = external.guid;
+    external.texture.max_size = 1024;
+    external.write(&path).unwrap();
+    editor.key(KeyCode::KeyS, ModifiersState::CONTROL);
+    assert!(!editor.state.scene_dirty && editor.state.scene_save_conflict.is_none());
+    let saved = me_asset::AssetMeta::read(&path, &editor.state.rel_path(&path), me_asset::ImporterKind::Scene).unwrap();
+    assert_eq!(saved.guid, guid);
+    assert_eq!(saved.texture.max_size, 1024);
+}
+
+#[test]
+fn tracked_scene_without_sidecar_can_receive_its_first_identity_on_save() {
+    let mut editor = Editor::dirty();
+    editor.key(KeyCode::KeyS, ModifiersState::CONTROL);
+    let path = editor.state.active_scene_path.clone().unwrap();
+    let sidecar = me_asset::AssetMeta::sidecar_path(&path);
+    fs::remove_file(&sidecar).unwrap();
+    editor.state.open_scene_document(&path, &mut editor.app).unwrap();
+    assert_eq!(editor.state.scene_meta_identity.as_ref().unwrap().1, crate::state::SceneMetaIdentity::Missing);
+    editor.state.spawn_gameobject("empty", None, &mut editor.app);
+    editor.key(KeyCode::KeyS, ModifiersState::CONTROL);
+    assert!(!editor.state.scene_dirty);
+    assert_eq!(me_asset::AssetMeta::read(&path, &editor.state.rel_path(&path), me_asset::ImporterKind::Scene).unwrap().importer, me_asset::ImporterKind::Scene);
+}
+
+#[test]
+fn save_as_keeps_old_sidecar_conflict_separate_from_new_scene_identity() {
+    let (mut editor, old) = tracked_dirty_scene();
+    let old_scene = fs::read(&old).unwrap();
+    let old_meta = me_asset::AssetMeta::sidecar_path(&old);
+    let mut external = me_asset::AssetMeta::read(&old, &editor.state.rel_path(&old), me_asset::ImporterKind::Scene).unwrap();
+    external.guid = me_base::AssetGuid::from_hash(b"external scene identity before save as");
+    external.write(&old).unwrap();
+    let external_meta = fs::read(&old_meta).unwrap();
+
+    editor.action("SaveSceneAsBtn");
+    editor.input.handle_ime_commit("RecoveredCopy", &mut editor.state);
+    editor.key(KeyCode::Enter, ModifiersState::empty());
+    let saved_as = old.with_file_name("RecoveredCopy.mscene.ron");
+    assert_eq!(editor.state.active_scene_path.as_ref(), Some(&saved_as));
+    assert!(!editor.state.scene_dirty);
+    assert_eq!(fs::read(&old).unwrap(), old_scene);
+    assert_eq!(fs::read(&old_meta).unwrap(), external_meta);
+    assert_ne!(me_asset::AssetMeta::read(&saved_as, &editor.state.rel_path(&saved_as), me_asset::ImporterKind::Scene).unwrap().guid, external.guid);
+}
+
 #[test]
 fn open_scene_rechecks_the_file_after_leave_and_skips_external_outputs_and_deleted_recents() {
     let mut editor = Editor::dirty();

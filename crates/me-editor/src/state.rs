@@ -36,6 +36,13 @@ pub enum WindowAction {
     Drag,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum SceneMetaIdentity {
+    Missing,
+    Valid(AssetGuid),
+    Invalid,
+}
+
 pub use me_asset::project_scan::ProjectEntry as DiskAssetEntry;
 
 #[derive(Clone, Debug)]
@@ -278,6 +285,7 @@ pub struct EditorState {
     pub active_scene_path: Option<std::path::PathBuf>,
     pub(crate) opened_scene_title: Option<(std::path::PathBuf, String)>,
     pub(crate) scene_disk_revision: Option<(std::path::PathBuf, blake3::Hash)>,
+    pub(crate) scene_meta_identity: Option<(std::path::PathBuf, SceneMetaIdentity)>,
     pub(crate) recent_scenes: crate::scene_document::open_recent::History,
     pub(crate) scene_open: Option<crate::scene_document::open_recent::Picker>,
     pub(crate) scene_save_as: Option<crate::scene_document::save_as::Draft>,
@@ -640,6 +648,7 @@ impl EditorState {
             active_scene_path: None,
             opened_scene_title: None,
             scene_disk_revision: None,
+            scene_meta_identity: None,
             recent_scenes: Default::default(),
             scene_open: None,
             scene_save_as: None,

@@ -260,6 +260,9 @@ fn update_paths(state: &mut EditorState, source: &Path, destination: &Path, fold
     if let Some((path, _)) = &mut state.scene_disk_revision && let Some(next) = moved(path) {
         *path = next;
     }
+    if let Some((path, _)) = &mut state.scene_meta_identity && let Some(next) = moved(path) {
+        *path = next;
+    }
     if let Some((path, _)) = &mut state.opened_scene_title && let Some(next) = moved(path) {
         *path = next;
     }

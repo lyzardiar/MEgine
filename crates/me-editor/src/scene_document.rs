@@ -9,7 +9,7 @@ mod savepoint_tests;
 #[cfg(test)]
 mod tests;
 
-use crate::state::EditorState;
+use crate::state::{EditorState, SceneMetaIdentity};
 use me_app::App;
 use me_asset::{AssetMeta, ImporterKind};
 use me_scene::{PrefabSourceRegistry, SceneAsset, TransactionLog, capture_scene_document};
@@ -193,6 +193,7 @@ impl EditorState {
         self.active_scene_name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
         self.active_scene_path = Some(path.clone());
         self.scene_disk_revision = Some((path.clone(), revision));
+        self.scene_meta_identity = Some((path.clone(), read_scene_meta_identity(&path, &self.rel_path(&path))));
         self.opened_scene_title = (!is_binary_scene(&path)).then(|| (path.clone(), scene.name.clone()));
         if let Some(record) = scene.entities.iter().find(|record| record.camera.as_ref().is_some_and(|camera| camera.projection == me_render::CameraProjection::Orthographic)) {
             self.frame_2d_scene();
@@ -245,6 +246,7 @@ impl EditorState {
         if let Some(subtree) = &mut self.copied_entity { subtree.detach_source_scene(); }
         self.cancel_agent("Stopped because the scene changed. Send a new request for this scene.");
         self.scene_disk_revision = None;
+        self.scene_meta_identity = None;
         self.scene_savepoint = None;
         self.clear_scene_save_conflict();
         crate::asset_db::scene_refs::clear(self);
@@ -394,11 +396,17 @@ impl EditorState {
     fn try_save_scene_to(&mut self, app: &mut App, save_as: Option<PathBuf>) -> bool {
         let creating = save_as.is_some();
         let tracked = self.scene_disk_revision.as_ref().filter(|(path, _)| !creating && self.active_scene_path.as_ref() == Some(path));
+        let tracked_meta = self.scene_meta_identity.as_ref().filter(|(path, _)| !creating && self.active_scene_path.as_ref() == Some(path));
         let revision = tracked.map(|(_, revision)| *revision);
-        if !self.is_playing && let Some((path, revision)) = tracked && let Err(error) = check_scene_revision(path, *revision) {
+        let meta_identity = tracked_meta.map(|(_, identity)| *identity);
+        if !self.is_playing && let Some((path, revision)) = tracked {
             let relative = self.rel_path(path);
-            self.report_scene_save_error(&relative, &error);
-            return false;
+            if let Err(error) = check_scene_revision(path, *revision).and_then(|()| {
+                check_scene_meta_revision(path, &relative, meta_identity.unwrap_or(SceneMetaIdentity::Invalid))
+            }) {
+                self.report_scene_save_error(&relative, &error);
+                return false;
+            }
         }
         crate::controls::scene_2d_gizmo_input::cancel_sprite_shape(self, app);
         if crate::inspector_ik2d::cancel(self, app) | crate::scene_ik2d_overlay::finish(self, app, false) { return false; }
@@ -439,7 +447,7 @@ impl EditorState {
         }
         let relative = self.rel_path(&path);
         let result = if let Some(revision) = revision {
-            write_scene_document(&path, &relative, &snapshot, SceneWriteTarget::Tracked(revision)).map(|written| written.unwrap_or(revision))
+            write_scene_document(&path, &relative, &snapshot, SceneWriteTarget::Tracked(revision, meta_identity.unwrap_or(SceneMetaIdentity::Invalid))).map(|written| written.unwrap_or(revision))
         } else if !creating && self.active_scene_path.is_some() {
             // Headless replays can supply an explicit export path outside the asset tree.
             write_scene_document(&path, &relative, &snapshot, SceneWriteTarget::NewOutput)
@@ -452,6 +460,7 @@ impl EditorState {
                 self.active_scene_name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
                 self.opened_scene_title = (!is_binary_scene(&path)).then(|| (path.clone(), snapshot.name));
                 self.scene_disk_revision = Some((path.clone(), revision));
+                self.scene_meta_identity = Some((path.clone(), read_scene_meta_identity(&path, &relative)));
                 self.active_scene_path = Some(path);
                 self.clear_scene_save_conflict();
                 self.scene_dirty = false;
@@ -537,6 +546,34 @@ fn check_scene_revision(path: &Path, expected: blake3::Hash) -> io::Result<()> {
     Err(io::Error::other(SceneDiskConflict(message)))
 }
 
+fn read_scene_meta_identity(path: &Path, relative: &str) -> SceneMetaIdentity {
+    let sidecar = AssetMeta::sidecar_path(path);
+    match std::fs::symlink_metadata(&sidecar) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => SceneMetaIdentity::Missing,
+        Ok(metadata) if metadata.is_file() && !me_project::cache_paths::is_reparse_or_symlink(&metadata) => {
+            match AssetMeta::read(path, relative, ImporterKind::Scene) {
+                Ok(meta) if meta.importer == ImporterKind::Scene && !meta.guid.is_zero() => SceneMetaIdentity::Valid(meta.guid),
+                _ => SceneMetaIdentity::Invalid,
+            }
+        }
+        _ => SceneMetaIdentity::Invalid,
+    }
+}
+
+pub(crate) fn check_scene_meta_revision(path: &Path, relative: &str, expected: SceneMetaIdentity) -> io::Result<()> {
+    if expected == SceneMetaIdentity::Invalid {
+        return Err(io::Error::other(SceneDiskConflict("Scene sidecar was invalid when opened. Repair it and reload before saving.")));
+    }
+    let actual = read_scene_meta_identity(path, relative);
+    if actual == expected { return Ok(()); }
+    let message = match actual {
+        SceneMetaIdentity::Missing => "Scene sidecar was removed on disk. Restore it or use Save Scene As.",
+        SceneMetaIdentity::Invalid => "Scene sidecar is malformed or has the wrong importer. Repair it and reload before saving.",
+        SceneMetaIdentity::Valid(_) => "Scene GUID changed on disk. Reload the scene or use Save Scene As.",
+    };
+    Err(io::Error::other(SceneDiskConflict(message)))
+}
+
 fn scene_save_bytes(path: &Path, scene: &SceneAsset) -> io::Result<Option<Vec<u8>>> {
     if is_binary_scene(path) {
         me_scene::format::encode_scene_bin(scene).map(Some).map_err(io::Error::other)
@@ -549,32 +586,53 @@ pub(crate) fn save_scene_document(path: &Path, relative: &str, scene: &SceneAsse
     write_scene_document(path, relative, scene, SceneWriteTarget::Unchecked).map(|_| ())
 }
 
-enum SceneWriteTarget { Tracked(blake3::Hash), NewOutput, Unchecked }
+#[derive(Clone, Copy)]
+enum SceneWriteTarget { Tracked(blake3::Hash, SceneMetaIdentity), NewOutput, Unchecked }
 
 fn write_scene_document(path: &Path, relative: &str, scene: &SceneAsset, target: SceneWriteTarget) -> io::Result<Option<blake3::Hash>> {
-    let check = || match target {
-        SceneWriteTarget::Tracked(revision) => check_scene_revision(path, revision),
-        SceneWriteTarget::NewOutput => match std::fs::symlink_metadata(path) {
-            Ok(_) => Err(io::Error::other(SceneDiskConflict("Scene already exists. Use File → Reload Scene."))),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
-            Err(error) => Err(error),
-        },
-        SceneWriteTarget::Unchecked => Ok(()),
-    };
+    let check = || check_scene_write(path, relative, target);
     check()?;
     let bytes = scene_save_bytes(path, scene)?;
     check()?;
+    let Some(bytes) = bytes else { return Ok(None); };
     let parent = path.parent().ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "Scene has no parent directory"))?;
     std::fs::create_dir_all(parent)?;
     let meta = AssetMeta::sidecar_path(path);
     if !meta.exists() {
+        if matches!(target, SceneWriteTarget::Tracked(_, expected) if expected != SceneMetaIdentity::Missing) {
+            return Err(io::Error::other(SceneDiskConflict("Scene sidecar was removed on disk. Restore it or use Save Scene As.")));
+        }
         let value = AssetMeta::for_path(relative, ImporterKind::Scene);
         let text = ron::ser::to_string_pretty(&value, ron::ser::PrettyConfig::default()).map_err(io::Error::other)?;
-        atomic_write(&meta, text.as_bytes())?;
+        atomic_write_checked(&meta, text.as_bytes(), false, || check_scene_write(path, relative, target))?;
+        if let SceneWriteTarget::Tracked(revision, SceneMetaIdentity::Missing) = target {
+            let target = SceneWriteTarget::Tracked(revision, SceneMetaIdentity::Valid(value.guid));
+            atomic_write_checked(path, &bytes, true, || check_scene_write(path, relative, target))?;
+            return Ok(Some(blake3::hash(&bytes)));
+        }
     }
-    let Some(bytes) = bytes else { check()?; return Ok(None); };
     atomic_write_checked(path, &bytes, !matches!(target, SceneWriteTarget::NewOutput), check)?;
     Ok(Some(blake3::hash(&bytes)))
+}
+
+fn check_scene_write(path: &Path, relative: &str, target: SceneWriteTarget) -> io::Result<()> {
+    match target {
+        SceneWriteTarget::Tracked(revision, identity) => {
+            check_scene_revision(path, revision)?;
+            check_scene_meta_revision(path, relative, identity)
+        }
+        SceneWriteTarget::NewOutput => {
+            for candidate in [path.to_owned(), AssetMeta::sidecar_path(path)] {
+                match std::fs::symlink_metadata(&candidate) {
+                    Ok(_) => return Err(io::Error::other(SceneDiskConflict("Scene or sidecar already exists. Use another path or reload the scene."))),
+                    Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                    Err(error) => return Err(error),
+                }
+            }
+            Ok(())
+        }
+        SceneWriteTarget::Unchecked => Ok(()),
+    }
 }
 
 pub(crate) fn atomic_write(path: &Path, bytes: &[u8]) -> io::Result<()> {
