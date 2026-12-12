@@ -636,9 +636,13 @@ impl NativeEditorRunner {
                     let mut close = false;
                     let mut native = script_debug_ui::NativePauseFrame { window: self.window.as_deref(), gpu, surface, config: cfg, compositor: comp, close: &mut close };
                     let input_frame = self.app.world.resource::<me_app::Time>().frame_count;
+                    let was_playing = self.editor_state.is_playing;
                     if native.advance(&mut self.editor_state, &mut self.app, now) {
                         self.last_frame_instant = Instant::now();
+                        self.controls.finish_gizmo_drag(&mut self.editor_state, &mut self.app, false);
                         self.controls.active_drag = None;
+                    } else if was_playing != self.editor_state.is_playing {
+                        self.controls.finish_gizmo_drag(&mut self.editor_state, &mut self.app, false);
                     }
                     if self.app.world.resource::<me_app::Time>().frame_count != input_frame { me_ui_bridge::begin_game_touches(&mut self.app.world); }
                     self.editor_state.flush_game_action_save(&mut self.app);

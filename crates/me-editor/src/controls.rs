@@ -24,7 +24,7 @@ use crate::control_actions::{
 pub use crate::controls_ctx::hover_name;
 use crate::controls_ctx::{
     apply_anim_node_drag, apply_scrub_transform, apply_scrub_uv, apply_timeline_key_drag,
-    commit_transform_drag, compute_dock_drop, dispatch_right_click, find_named_rect,
+    compute_dock_drop, dispatch_right_click, find_named_rect,
     sync_focus_panel_from_tab, update_menu_hover,
 };
 use crate::gizmo_drag::{apply_gizmo_drag, scene_ray, update_gizmo_hover};
@@ -82,6 +82,16 @@ impl EditorInputController {
         self.cursor_px = [x, y];
         if crate::modal_windows::blocks_workspace(state) {
             state.hovered = tree.map(|tree| crate::controls_ctx::hover_name(tree, x, y)).unwrap_or_default();
+            return;
+        }
+        // Do not route a captured Scene drag to the Game viewport under the pointer.
+        if let Some(ActiveDrag::Gizmo(g)) = self.active_drag.as_mut() {
+            if state.is_playing != g.started_in_play || state.selected != Some(g.owner) || app.world.get::<LocalTransform>(g.owner) != Some(&g.preview) {
+                self.finish_gizmo_drag(state, app, false);
+            } else if state.script_debug.paused.is_none() {
+                apply_gizmo_drag(g, self.cursor_px, self.modifiers.control_key(), state, app);
+                if let Some(live) = app.world.get::<LocalTransform>(g.owner) { g.preview = *live; }
+            }
             return;
         }
         if state.project_split.motion(x) { return; }
@@ -167,7 +177,7 @@ impl EditorInputController {
                 state.preview_yaw += dx * 0.012;
                 state.preview_pitch = (state.preview_pitch + dy * 0.012).clamp(-1.35, 1.35);
             }
-            ActiveDrag::Gizmo(g) => apply_gizmo_drag(&g, [x, y], self.modifiers.control_key(), state, app),
+            ActiveDrag::Gizmo(_) => return, // Already handled above.
             ActiveDrag::Mask(drag) => crate::canvas_clip_gizmos::update(&drag, [x, y], app),
             ActiveDrag::OneWay(drag) => drag.update(x, state, app),
             ActiveDrag::CanvasField(drag) => drag.update_from_pointer(x, self.modifiers.shift_key(), state, app),
@@ -299,12 +309,21 @@ impl EditorInputController {
         mut renderer: Option<&mut SceneRenderer>,
     ) {
         if crate::modal_windows::blocks_workspace(state) {
+            self.finish_gizmo_drag(state, app, false);
             self.cancel_sprite_asset_drag(state);
             self.move_axes = [0.0; 3];
             self.space_held = false;
             if button == MouseButton::Left && btn_state.is_pressed() {
                 let hit = crate::controls_ctx::hover_name(tree, self.cursor_px[0], self.cursor_px[1]);
                 crate::modal_windows::confirm_command(&hit, state, app, renderer);
+            }
+            return;
+        }
+        if matches!(self.active_drag, Some(ActiveDrag::Gizmo(_))) {
+            if button == MouseButton::Left && btn_state == ElementState::Released {
+                self.finish_gizmo_drag(state, app, true);
+            } else if button == MouseButton::Right && btn_state.is_pressed() {
+                self.finish_gizmo_drag(state, app, false);
             }
             return;
         }
@@ -514,7 +533,6 @@ impl EditorInputController {
                     }
                     crate::controls_ctx::commit_inspector_transform_drag(state, app, initial);
                 }
-                Some(ActiveDrag::Gizmo(g)) => commit_transform_drag(state, app, g.initial, "gizmo_transform"),
                 Some(ActiveDrag::Mask(drag)) => crate::canvas_clip_gizmos::finish(drag, state, app, true),
                 Some(ActiveDrag::CanvasField(drag)) => drag.finish(self.cursor_px[0], self.modifiers.shift_key(), state, app, true),
                 Some(ActiveDrag::Rect(drag)) => crate::rect_tool::finish(drag, state, app, find_named_rect(tree, "scene_view")),

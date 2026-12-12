@@ -13,6 +13,9 @@ use me_ui::{UiRect, UiTree};
 
 #[derive(Clone, Debug)]
 pub struct GizmoDragState {
+    pub(crate) owner: me_ecs::Entity,
+    pub(crate) started_in_play: bool,
+    pub(crate) preview: LocalTransform,
     pub axis: GizmoAxis,
     pub mode: GizmoMode,
     pub origin: Vec3,
@@ -145,6 +148,9 @@ pub fn try_begin_gizmo_drag(
         .and_then(|pn| ray_plane_intersect(ray, origin, (basis_rot * pn).normalize_or_zero()));
     let start_angle = compute_ring_angle(ray, origin, basis_rot, axis).unwrap_or(0.0);
     Some(GizmoDragState {
+        owner: e,
+        started_in_play: state.is_playing,
+        preview: initial,
         axis,
         mode: state.gizmo_mode,
         origin,
@@ -167,7 +173,8 @@ pub fn apply_gizmo_drag(
     state: &EditorState,
     app: &mut App,
 ) {
-    let Some(e) = state.selected else { return };
+    let e = drag.owner;
+    if state.selected != Some(e) { return; }
     let ray = scene_ray(state, cursor, drag.vp_rect);
     let axis_dir = (drag.basis_rot * drag.axis.unit()).normalize_or_zero();
     let Some(mut tr) = app.world.get_mut::<LocalTransform>(e) else { return };
@@ -224,6 +231,26 @@ pub fn apply_gizmo_drag(
     }
 }
 
+impl crate::controls::EditorInputController {
+    /// Commit only the object that started this drag. Never restore over an independent edit.
+    pub(crate) fn finish_gizmo_drag(&mut self, state: &mut EditorState, app: &mut App, commit: bool) {
+        use crate::controls::ActiveDrag;
+        let Some(ActiveDrag::Gizmo(drag)) = self.active_drag.as_ref() else { return; };
+        let same_mode = drag.started_in_play == state.is_playing;
+        let (owner, initial, preview) = (drag.owner, drag.initial, drag.preview);
+        self.active_drag = None;
+        state.hovered_gizmo_axis = None;
+        if !same_mode || initial == preview || app.world.get::<LocalTransform>(owner) != Some(&preview) { return; }
+        if commit && state.selected == Some(owner) {
+            crate::controls_ctx::commit_transform_drag(state, app, initial, "gizmo_transform");
+        } else if let Some(mut live) = app.world.get_mut::<LocalTransform>(owner) {
+            *live = initial;
+            drop(live);
+            state.sync_after_scene_edit(app);
+        }
+    }
+}
+
 fn compute_ring_angle(
     ray: me_ecs::spatial_bvh::Ray3,
     origin: Vec3,
@@ -233,7 +260,7 @@ fn compute_ring_angle(
     let normal = (basis_rot * axis.unit()).normalize_or_zero();
     let (u, v) = match axis {
         GizmoAxis::X => (basis_rot * Vec3::Y, basis_rot * Vec3::Z),
-        GizmoAxis::Y => (basis_rot * Vec3::X, basis_rot * Vec3::Z),
+        GizmoAxis::Y => (basis_rot * Vec3::Z, basis_rot * Vec3::X),
         GizmoAxis::Z => (basis_rot * Vec3::X, basis_rot * Vec3::Y),
         _ => return None,
     };
@@ -348,6 +375,105 @@ mod tests {
                 app.tick_edit_only();
             }
         }
+    }
+
+    #[test]
+    fn rotation_rings_follow_positive_right_handed_axes() {
+        for (axis, start, end) in [
+            (GizmoAxis::X, Vec3::Y, Vec3::Z),
+            (GizmoAxis::Y, Vec3::Z, Vec3::X),
+            (GizmoAxis::Z, Vec3::X, Vec3::Y),
+        ] {
+            let normal = axis.unit();
+            let angle = |point: Vec3| compute_ring_angle(
+                me_ecs::spatial_bvh::Ray3 { origin: point + normal * 4.0, direction: -normal },
+                Vec3::ZERO, Quat::IDENTITY, axis,
+            ).unwrap();
+            let rotation = Quat::from_axis_angle(normal, angle(end) - angle(start));
+            assert_vec(rotation * start, end, axis);
+        }
+    }
+
+    fn begin_live_preview() -> (App, EditorState, crate::controls::EditorInputController, me_ecs::Entity) {
+        let mut app = crate::build_editor_app(true);
+        let owner = app.world.spawn((LocalTransform::IDENTITY, WorldTransform::IDENTITY)).id();
+        app.tick_edit_only();
+        let mut state = EditorState::default();
+        state.selected = Some(owner);
+        state.focus_panel = crate::state::FocusPanel::Scene;
+        state.gizmo_mode = GizmoMode::Translate;
+        state.show_gizmos = true;
+        state.scene_is_2d = false;
+        state.scene_is_iso = false;
+        state.snap_enabled = false;
+        let start = point_on_handle(&mut state, GizmoAxis::X, Vec3::ZERO, Quat::IDENTITY);
+        let cursor = cursor_for(&state, start);
+        let drag = try_begin_gizmo_drag(cursor, VIEWPORT, &mut state, &app).unwrap();
+        let mut controls = crate::controls::EditorInputController::default();
+        controls.active_drag = Some(crate::controls::ActiveDrag::Gizmo(drag));
+        let [x, y] = cursor_for(&state, start + Vec3::X);
+        controls.handle_cursor_moved(x, y, None, &mut state, &mut app);
+        assert_vec(Vec3::from_array(app.world.get::<LocalTransform>(owner).unwrap().translation), Vec3::X, GizmoAxis::X);
+        (app, state, controls, owner)
+    }
+
+    #[test]
+    fn selection_change_restores_the_drag_owner_only() {
+        let (mut app, mut state, mut controls, owner) = begin_live_preview();
+        let other_initial = LocalTransform { translation: [8.0, 5.0, 2.0], ..LocalTransform::IDENTITY };
+        let other = app.world.spawn((other_initial, WorldTransform::IDENTITY)).id();
+        state.selected = Some(other);
+        controls.handle_mouse_button(winit::event::MouseButton::Left, winit::event::ElementState::Released,
+            &UiTree::new(), &mut state, &mut app, None);
+        assert_eq!(app.world.get::<LocalTransform>(owner), Some(&LocalTransform::IDENTITY));
+        assert_eq!(app.world.get::<LocalTransform>(other), Some(&other_initial));
+        assert!(controls.active_drag.is_none());
+    }
+
+    #[test]
+    fn escape_blur_and_duplicate_never_keep_an_uncommitted_preview() {
+        use winit::keyboard::{KeyCode, ModifiersState};
+        for key in [Some(KeyCode::Escape), None, Some(KeyCode::KeyD)] {
+            let (mut app, mut state, mut controls, owner) = begin_live_preview();
+            if key == Some(KeyCode::KeyD) { controls.modifiers = ModifiersState::CONTROL; }
+            if let Some(code) = key {
+                controls.route_key(crate::keyboard::EditorKeyInput { code: Some(code), pressed: true, repeat: false, text: None },
+                    &mut state, &mut app, None);
+            } else {
+                controls.handle_window_focus_lost(&mut state, &mut app);
+            }
+            assert!(controls.active_drag.is_none());
+            assert_eq!(app.world.get::<LocalTransform>(owner), Some(&LocalTransform::IDENTITY));
+            if key == Some(KeyCode::KeyD) {
+                let copy = state.selected.unwrap();
+                assert_ne!(copy, owner);
+                assert_eq!(app.world.get::<LocalTransform>(copy).unwrap().translation, [1.2, 0.0, 0.0]);
+            }
+        }
+    }
+
+    #[test]
+    fn external_transform_edit_wins_over_a_stale_preview() {
+        let (mut app, mut state, mut controls, owner) = begin_live_preview();
+        let external = LocalTransform { translation: [99.0, 1.0, 0.0], ..LocalTransform::IDENTITY };
+        *app.world.get_mut::<LocalTransform>(owner).unwrap() = external;
+        controls.handle_cursor_moved(22.0, 16.0, None, &mut state, &mut app);
+        assert_eq!(app.world.get::<LocalTransform>(owner), Some(&external));
+        assert!(controls.active_drag.is_none());
+    }
+
+    #[test]
+    fn gizmo_release_commits_one_reversible_transform() {
+        let (mut app, mut state, mut controls, owner) = begin_live_preview();
+        let preview = *app.world.get::<LocalTransform>(owner).unwrap();
+        controls.handle_mouse_button(winit::event::MouseButton::Left, winit::event::ElementState::Released,
+            &UiTree::new(), &mut state, &mut app, None);
+        assert!(controls.active_drag.is_none());
+        assert_eq!(app.world.get::<LocalTransform>(owner), Some(&preview));
+        assert!(state.undo(&mut app).is_some());
+        assert_eq!(app.world.get::<LocalTransform>(owner), Some(&LocalTransform::IDENTITY));
+        assert!(state.redo(&mut app).is_some());
+        assert_eq!(app.world.get::<LocalTransform>(owner), Some(&preview));
     }
 
     #[test]
