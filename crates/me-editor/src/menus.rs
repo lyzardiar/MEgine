@@ -200,7 +200,7 @@ pub fn attach_active_popover(
                 item("AssetRevealBtn", Some(ic::FOLDER_OPEN), "Show in Explorer", ""),
                 item_ex("AssetOpenSelectedBtn", Some(ic::IMPORT), if state.selected_asset.as_deref().is_some_and(crate::asset_db::typed_material::is_asset) { "Inspect Material" } else { "Open / Import" }, "", state.selected_asset.is_some() && state.project_sprite_slice == 0, false),
                 item_ex("AssetDelBtn", Some(ic::TRASH_2), "Delete...", "Del", state.selected_asset.is_some() && !state.is_playing && state.project_sprite_slice == 0, false),
-                item_ex("AssetRestoreBtn", Some(ic::HISTORY), "Restore Last Deleted Asset", "", !state.is_playing, false),
+                crate::asset_db::trash::restore_entry(state),
                 item_ex("AssetRenameBtn", Some(ic::PENCIL), "Rename", "F2", state.project_asset_rename_available(), false),
                 item("AssetCopyPathBtn", Some(ic::LINK), "Copy Path", "Ctrl+Alt+C"),
                 MenuEntry::Separator,

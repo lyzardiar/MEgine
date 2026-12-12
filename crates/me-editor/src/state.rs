@@ -350,6 +350,7 @@ pub struct EditorState {
     pub active_modal: ActiveModal,
     pub(crate) undo_history_page: usize,
     pub(crate) pending_asset_delete: Option<crate::asset_db::trash::PendingDelete>,
+    pub(crate) restore_probe: RefCell<Option<crate::asset_db::trash::RestoreProbe>>,
     pub settings_category: SettingsCategory,
     pub(crate) build_scenes: crate::build_scenes::Draft,
     pub(crate) player_build: crate::player_build::BuildState,
@@ -676,6 +677,7 @@ impl EditorState {
             active_modal: ActiveModal::None,
             undo_history_page: 0,
             pending_asset_delete: None,
+            restore_probe: Default::default(),
             settings_category: SettingsCategory::QualityUrp,
             build_scenes: Default::default(),
             player_build: Default::default(),
@@ -788,6 +790,7 @@ impl EditorState {
 
     pub fn close_menus(&mut self) {
         if crate::inspector_panel::prefab::apply::writing(self) { return; }
+        self.restore_probe.get_mut().take();
         self.clear_scene_context();
         self.sprite_browser = Default::default();
         self.color_wheel.reset_interaction();

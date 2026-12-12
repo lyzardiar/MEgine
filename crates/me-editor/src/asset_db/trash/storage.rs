@@ -175,14 +175,22 @@ pub(super) fn store(state: &EditorState, path: &Path, expected: &Snapshot) -> Re
     Ok(entry)
 }
 
-pub(super) fn restore(state: &EditorState) -> Result<PathBuf> {
-    let (root, _trash) = trash_root(state, false).map_err(|error| {
-        if error.kind() == ErrorKind::NotFound {
-            Error::other("Project Trash is empty")
-        } else {
-            error
-        }
-    })?;
+struct Recovery {
+    original: PathBuf,
+    entry: PathBuf,
+    paired: bool,
+    pin: File,
+    _trash: Vec<File>,
+    _assets: Vec<File>,
+}
+
+// The menu drops the plan immediately. Execution prepares it again with fresh
+// pins and hashes, then holds these handles until both moves have finished.
+fn prepare_restore(state: &EditorState) -> Result<Option<Recovery>> {
+    let (root, _trash) = match trash_root(state, false) {
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
+        other => other?,
+    };
     let mut entries = Vec::new();
     for item in fs::read_dir(root)? {
         let item = item?;
@@ -220,12 +228,35 @@ pub(super) fn restore(state: &EditorState) -> Result<PathBuf> {
         let relative = me_project::relative_path(&receipt.relative).map_err(Error::other)?;
         let original = state.assets_root.join(relative);
         let _assets = pin_asset_parents(state, &original)?;
-        move_pair(&payload, &original, stored.meta_hash.is_some())?;
-        // Only an empty receipt folder is disposable, never the payload.
-        let _ = fs::remove_file(record);
-        drop(pin);
-        let _ = fs::remove_dir(entry);
-        return Ok(original);
+        if metadata(&original)?.is_some() || metadata(&AssetMeta::sidecar_path(&original))?.is_some() {
+            return Err(Error::new(ErrorKind::AlreadyExists, format!("Asset or .meta already exists at {}", original.display())));
+        }
+        return Ok(Some(Recovery { original, entry, paired: stored.meta_hash.is_some(), pin, _trash, _assets }));
     }
-    Err(Error::other("Project Trash is empty"))
+    Ok(None)
+}
+
+pub(super) fn restore_blocked(state: &EditorState) -> Option<&'static str> {
+    let error = match prepare_restore(state) {
+        Ok(Some(_)) => return None,
+        Ok(None) => return Some("Trash empty"),
+        Err(error) => error,
+    };
+    Some(match error.kind() {
+        ErrorKind::NotFound => "Missing file or folder",
+        ErrorKind::AlreadyExists => "Path in use",
+        ErrorKind::PermissionDenied => "Access denied",
+        _ => "Check backup",
+    })
+}
+
+pub(super) fn restore(state: &EditorState) -> Result<PathBuf> {
+    let Recovery { original, entry, paired, pin, _trash, _assets } = prepare_restore(state)?
+        .ok_or_else(|| Error::other("Project Trash is empty"))?;
+    move_pair(&entry.join(PAYLOAD), &original, paired)?;
+    // Only an empty receipt folder is disposable, never the payload.
+    let _ = fs::remove_file(entry.join(RECORD));
+    drop(pin);
+    let _ = fs::remove_dir(entry);
+    Ok(original)
 }

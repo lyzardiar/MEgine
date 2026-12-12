@@ -1,4 +1,6 @@
 use super::*;
+
+mod availability;
 use crate::controls::EditorInputController;
 use crate::keyboard::EditorKeyInput;
 use crate::state::FocusPanel;

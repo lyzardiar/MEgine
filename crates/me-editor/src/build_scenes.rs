@@ -5,6 +5,8 @@ use me_ui::{FlexDir, FontKind, UiNodeId, UiStyle, UiTree, WidgetKind};
 use std::path::Path;
 use winit::keyboard::KeyCode;
 
+mod availability;
+
 const PAGE_ROWS: usize = 3;
 
 #[derive(Default)]
@@ -21,6 +23,7 @@ pub(crate) struct Draft {
     focused: bool,
     legacy: bool,
     picker: Option<usize>,
+    scene_probe: std::cell::RefCell<Option<availability::SceneProbe>>,
     notice: String,
 }
 
@@ -143,11 +146,6 @@ pub(crate) fn key(state: &mut EditorState, code: KeyCode, ctrl: bool, alt: bool,
     true
 }
 
-fn current(state: &EditorState) -> Option<&Entry> {
-    let path = state.active_scene_path.as_ref()?.strip_prefix(&state.project_root).ok()?;
-    state.build_scenes.choices.iter().find(|e| Path::new(&e.path) == path)
-}
-
 pub(crate) fn command(state: &mut EditorState, app: &mut App, id: &str) -> bool {
     if id == "SettingsCat_Scenes" {
         state.settings_category = SettingsCategory::Scenes;
@@ -169,8 +167,13 @@ pub(crate) fn command(state: &mut EditorState, app: &mut App, id: &str) -> bool 
         "Btn_BuildSaveManifest" if state.player_build.running() => d.notice = "Wait for the current build before saving the scene list.".into(),
         "Btn_BuildSaveManifest" => d.notice = d.save(&state.project_root).err().unwrap_or_default(),
         "Btn_BuildEnableFirst" if !d.rows.is_empty() => d.edit(|rows| rows[0].enabled = true),
-        "Btn_BuildAddOpenScene" => if let Some(row) = current(state).cloned() && !state.build_scenes.rows.iter().any(|e| e.guid == row.guid) {
-            state.build_scenes.edit(|rows| rows.push(row));
+        "Btn_BuildAddOpenScene" => match availability::current(state, true).cloned() {
+            Ok(row) => {
+                state.build_scenes.edit(|rows| rows.push(row));
+                state.build_scenes.selected = state.build_scenes.rows.len() - 1;
+                state.build_scenes.focused = true;
+            }
+            Err(reason) => state.build_scenes.notice = reason.into(),
         },
         "Btn_PlayFromStartup" => {
             if state.is_playing { d.notice = "Stop Play first".into(); }
@@ -183,8 +186,11 @@ pub(crate) fn command(state: &mut EditorState, app: &mut App, id: &str) -> bool 
             let Some((prefix, n)) = id.rsplit_once('_') else { return false; };
             let Ok(i) = n.parse::<usize>() else { return false; };
             if prefix == "SceneChoice" {
-                if let Some(index) = d.picker && let Some(row) = d.choices.get(i).cloned() && !d.rows.iter().any(|e| e.guid == row.guid) {
-                    d.edit(|rows| { let enabled = rows[index].enabled; rows[index] = Entry { enabled, ..row }; });
+                if let Some(index) = d.picker.filter(|&index| index < d.rows.len())
+                    && let Some(row) = d.choices.get(i).filter(|row| availability::Relink::new(d).allows(&d.rows[index], row)).cloned()
+                {
+                    if let Err(reason) = availability::validate(&state.project_root, &row) { d.notice = reason.into(); }
+                    else { d.edit(|rows| { let enabled = rows[index].enabled; rows[index] = Entry { enabled, ..row }; }); }
                 }
                 return true;
             }
@@ -193,7 +199,15 @@ pub(crate) fn command(state: &mut EditorState, app: &mut App, id: &str) -> bool 
                 "BuildSceneRow" | "PreflightItem" => { d.selected = i; d.focused = true; }
                 "Chk_BuildScene" => d.edit(|rows| rows[i].enabled ^= true),
                 "Btn_BuildRemove" => d.edit(|rows| { rows.remove(i); }),
-                "Btn_BuildRelink" => d.picker = (d.picker != Some(i)).then_some(i),
+                "Btn_BuildRelink" => {
+                    let relink = availability::Relink::new(d);
+                    if d.choices.iter().any(|row| relink.allows(&d.rows[i], row)) {
+                        d.picker = (d.picker != Some(i)).then_some(i);
+                    } else {
+                        d.picker = None;
+                        d.notice = "No other scene is available to relink.".into();
+                    }
+                }
                 _ => return false,
             }
         }
@@ -229,7 +243,8 @@ pub(crate) fn draw(tree: &mut UiTree, pane: UiNodeId, state: &EditorState) {
         tree.add_child(pane, banner);
         let buttons = kit::row(tree, "BuildProjectTools", 26.0, 6.0, [0.0, 0.0]);
         tree.add_child(pane, buttons);
-        button(tree, buttons, "Btn_BuildOpenProject", "Open Project", Some(120.0), false);
+        availability::action(tree, buttons, "Btn_BuildOpenProject", "Open Project", Some(120.0),
+            state.player_build.running().then_some("Build running"));
         button(tree, buttons, "Btn_BuildRetry", "Retry", Some(72.0), false);
         return;
     }
@@ -250,6 +265,7 @@ pub(crate) fn draw(tree: &mut UiTree, pane: UiNodeId, state: &EditorState) {
     }
     let list = tree.spawn("BuildScenesScroll", WidgetKind::Panel, UiStyle { direction: FlexDir::Column, height: Some(90.0), gap: 3.0, clip_children: true, flex_shrink: 0.0, ..Default::default() });
     tree.add_child(pane, list);
+    let relink = availability::Relink::new(d);
     for (i, row) in d.rows.iter().enumerate().skip(start).take(PAGE_ROWS) {
         let line = kit::row(tree, format!("SceneLine_{i}"), 26.0, 4.0, [0.0, 0.0]);
         tree.add_child(list, line);
@@ -262,25 +278,23 @@ pub(crate) fn draw(tree: &mut UiTree, pane: UiNodeId, state: &EditorState) {
         let number = if row.enabled { d.rows[..i].iter().filter(|r| r.enabled).count().to_string() } else { "Excluded".into() };
         button(tree, line, &format!("Chk_BuildScene_{i}"), if row.enabled { "On" } else { "Off" }, Some(38.0), false);
         button(tree, line, &format!("BuildSceneRow_{i}"), &format!("{number}   {}   {code}", scene_short_name(&row.path)), None, d.focused && i == d.selected);
-        button(tree, line, &format!("Btn_BuildRelink_{i}"), "Relink", Some(58.0), d.picker == Some(i));
+        let id = format!("Btn_BuildRelink_{i}");
+        if d.choices.iter().any(|candidate| relink.allows(row, candidate)) { button(tree, line, &id, "Relink", Some(58.0), d.picker == Some(i)); }
+        else { availability::disabled(tree, line, &id, "No target", Some(58.0)); }
         button(tree, line, &format!("Btn_BuildRemove_{i}"), "Remove", Some(66.0), false);
     }
     let tools = kit::row(tree, "BuildSceneTools", 26.0, 4.0, [0.0, 0.0]);
     tree.add_child(pane, tools);
-    let listed = current(state).is_some_and(|s| d.rows.iter().any(|r| r.guid == s.guid));
-    button(tree, tools, "Btn_BuildAddOpenScene", if listed { "In List" } else { "Add Open Scene" }, None, false);
-    button(tree, tools, "Btn_BuildSaveManifest", "Save List", Some(80.0), false);
+    availability::action(tree, tools, "Btn_BuildAddOpenScene", "Add Open Scene", None, availability::current(state, false).err());
+    availability::action(tree, tools, "Btn_BuildSaveManifest", "Save List", Some(80.0),
+        state.player_build.running().then_some("Building"));
     if d.first().is_none() && !d.rows.is_empty() { button(tree, tools, "Btn_BuildEnableFirst", "Enable First", Some(92.0), false); }
-    if ready(state) { button(tree, tools, "Btn_PlayFromStartup", "Play Startup", Some(100.0), false); }
-    else {
-        let label = kit::text(tree, "Btn_PlayFromStartup", "Play Startup", 11.5, pk::MUTED, FontKind::Sans, Some(100.0));
-        if let Some(node) = tree.get_mut(label) { node.style.hit_test_transparent = true; }
-        tree.add_child(tools, label);
-    }
-    if d.picker.is_some() {
+    let blocked = if state.is_playing { Some("Stop Play first") } else { (!ready(state)).then_some("Play Startup") };
+    availability::action(tree, tools, "Btn_PlayFromStartup", "Play Startup", Some(100.0), blocked);
+    if let Some(target) = d.picker.and_then(|index| d.rows.get(index)) {
         let picks = kit::row(tree, "RelinkChoices", 26.0, 4.0, [0.0, 0.0]);
         tree.add_child(pane, picks);
-        for (i, row) in d.choices.iter().enumerate().filter(|(_, s)| !d.rows.iter().any(|r| r.guid == s.guid)) {
+        for (i, row) in d.choices.iter().enumerate().filter(|(_, s)| relink.allows(target, s)) {
             button(tree, picks, &format!("SceneChoice_{i}"), row.path.rsplit('/').next().unwrap_or(&row.path), None, false);
         }
     } else if let Some((i, code)) = d.rows.iter().enumerate().find_map(|(i, r)| d.issue(r).map(|code| (i, code))) {

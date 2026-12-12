@@ -163,7 +163,7 @@ pub fn build_project_context_menu(state: &EditorState) -> Vec<MenuEntry> {
         item_ex("AssetOpenSelectedBtn", Some(ic::IMPORT), if state.selected_asset.as_deref().is_some_and(crate::asset_db::typed_material::is_asset) { "Inspect Material" } else { "Open / Import to Scene" }, "", whole_asset, false),
         item_ex("AssetPlaceSpriteBtn", Some(ic::IMAGE), "Place Sprite in Scene", "", single && state.selected_asset.as_deref().is_some_and(crate::canvas_ops::image_asset), false),
         item_ex("AssetDelBtn", Some(ic::TRASH_2), "Delete...", "Del", whole_asset && !state.is_playing, false),
-        item_ex("AssetRestoreBtn", Some(ic::HISTORY), "Restore Last Deleted Asset", "", single && !state.is_playing, false),
+        crate::asset_db::trash::restore_entry(state),
         item_ex("AssetRenameBtn", Some(ic::PENCIL), "Rename", "F2", single && state.project_asset_rename_available(), false),
         item("AssetCopyPathBtn", Some(ic::LINK), if single { "Copy Asset Path" } else { "Copy Selected Paths" }, "Ctrl+Alt+C"),
         item_ex("AssetAttachToChatBtn", Some(ic::SPARKLES), "Attach to AI Chat", "",

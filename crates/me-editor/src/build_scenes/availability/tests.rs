@@ -1,0 +1,96 @@
+use super::*;
+use crate::{build_scenes::{command, draw}, state::ActiveModal};
+use me_asset::{AssetMeta, ImporterKind};
+
+const ADD: &str = "Btn_BuildAddOpenScene";
+
+fn project() -> (me_project::StagingDir, EditorState, PathBuf) {
+    let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tmp/docs-artifacts/editor-wave2/emptyactions/checks");
+    fs::create_dir_all(&base).unwrap();
+    let dir = me_project::StagingDir::new(&base.canonicalize().unwrap()).unwrap();
+    let root = dir.path();
+    let assets = root.join("assets");
+    fs::create_dir(&assets).unwrap();
+    let path = assets.join("Example.mscene.ron");
+    fs::write(root.join("meproject.ron"), r#"(schema_version:1,name:"Test",engine_version:"2.0.0",startup_scene:"assets/Example.mscene.ron")"#).unwrap();
+    let scene = me_scene::capture_scene_document(&mut me_ecs::World::new(), "Example");
+    me_scene::save_scene_ron(&path, &scene).unwrap();
+    AssetMeta::for_path("assets/Example.mscene.ron", ImporterKind::Scene).write(&path).unwrap();
+    let mut state = EditorState::for_project(root.into(), assets);
+    state.active_modal = ActiveModal::BuildSettings;
+    state.build_scenes = Draft::load(root).unwrap();
+    state.active_scene_path = Some(path.clone());
+    (dir, state, path)
+}
+
+fn assert_disabled(state: &EditorState, id: &str, reason: &str) {
+    let mut tree = UiTree::new();
+    let pane = tree.spawn("SceneSettings", WidgetKind::Panel, UiStyle::default());
+    draw(&mut tree, pane, state);
+    let (_, node) = tree.iter().find(|(_, node)| node.name == id).unwrap();
+    assert!(node.style.hit_test_transparent);
+    assert!(matches!(&node.kind, WidgetKind::Label { text, .. } if text == reason));
+}
+
+#[test]
+fn unavailable_open_scene_and_empty_relink_do_not_mutate_draft_or_history() {
+    let (_dir, mut state, path) = project();
+    let mut app = me_app::App::new();
+    assert_disabled(&state, ADD, "In List");
+    assert_disabled(&state, "Btn_BuildRelink_0", "No target");
+    assert!(command(&mut state, &mut app, "Btn_BuildRelink_0"));
+    assert!(state.build_scenes.picker.is_none());
+    assert!(command(&mut state, &mut app, ADD));
+    state.active_scene_path = None;
+    assert_disabled(&state, ADD, "No saved scene");
+    assert!(command(&mut state, &mut app, ADD));
+    assert!(state.build_scenes.undo.is_empty());
+    assert_eq!(state.build_scenes.rows.len(), 1);
+    state.active_scene_path = Some(path);
+    assert!(command(&mut state, &mut app, "Btn_BuildRemove_0"));
+    assert!(current(&state, false).is_ok());
+    assert!(command(&mut state, &mut app, ADD));
+    assert_eq!(state.build_scenes.rows.len(), 1);
+    assert_eq!(state.build_scenes.undo.len(), 2);
+    assert_disabled(&state, ADD, "In List");
+}
+
+#[test]
+fn add_revalidates_stale_choices_and_rejects_duplicate_guid_and_corrupt_data() {
+    let (_dir, mut state, path) = project();
+    let mut app = me_app::App::new();
+    state.build_scenes.rows.clear();
+    assert!(current(&state, false).is_ok());
+    let copy = state.assets_root.join("Other.mscene.ron");
+    fs::copy(&path, &copy).unwrap();
+    fs::copy(AssetMeta::sidecar_path(&path), AssetMeta::sidecar_path(&copy)).unwrap();
+    assert!(command(&mut state, &mut app, ADD));
+    assert!(state.build_scenes.notice.contains("duplicate"));
+    let meta = AssetMeta::sidecar_path(&path);
+    fs::write(&meta, format!("guid: {}", state.build_scenes.choices[0].guid)).unwrap();
+    assert_disabled(&state, ADD, "Invalid scene meta");
+    assert!(command(&mut state, &mut app, ADD));
+    fs::copy(AssetMeta::sidecar_path(&copy), &meta).unwrap();
+    fs::write(&path, "bad").unwrap();
+    assert_disabled(&state, ADD, "Unreadable scene");
+    assert!(command(&mut state, &mut app, ADD));
+    fs::remove_file(&path).unwrap();
+    assert_disabled(&state, ADD, "Scene missing");
+    assert!(command(&mut state, &mut app, ADD));
+    assert!(state.build_scenes.rows.is_empty() && state.build_scenes.undo.is_empty());
+}
+
+#[test]
+fn relink_can_fix_a_changed_guid_without_adding_another_row() {
+    let (_dir, mut state, _) = project();
+    let mut app = me_app::App::new();
+    let guid = state.build_scenes.rows[0].guid;
+    state.build_scenes.rows[0].guid = me_base::AssetGuid::from_hash(b"previous");
+    assert_disabled(&state, ADD, "In List");
+    assert!(command(&mut state, &mut app, "Btn_BuildRelink_0"));
+    assert_eq!(state.build_scenes.picker, Some(0));
+    assert!(command(&mut state, &mut app, "SceneChoice_0"));
+    assert_eq!(state.build_scenes.rows.len(), 1);
+    assert_eq!(state.build_scenes.rows[0].guid, guid);
+    assert_eq!(state.build_scenes.undo.len(), 1);
+}

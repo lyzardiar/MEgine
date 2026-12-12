@@ -165,8 +165,52 @@ fn refresh(state: &mut EditorState, app: &mut App, path: &Path) {
     state.font_watcher.request();
 }
 
+pub(crate) struct RestoreProbe {
+    root: PathBuf,
+    mount: PathBuf,
+    revision: u64,
+    checked: std::time::Instant,
+    reason: Option<&'static str>,
+}
+
+fn restore_gate(state: &EditorState) -> Option<&'static str> {
+    if state.active_modal != ActiveModal::None { return Some("Close dialog"); }
+    if state.is_playing || state.is_paused || state.script_debug.paused.is_some() { return Some("Stop Play"); }
+    if crate::project_panel::selection::is_multi(state) || crate::project_panel::selection::has_foreign_target(state) {
+        return Some("Single selection");
+    }
+    if state.assets_root != state.project_root && state.assets_root != state.project_root.join("assets") {
+        return Some("External mount");
+    }
+    None
+}
+
+fn restore_reason(state: &EditorState) -> Option<&'static str> {
+    if let Some(reason) = restore_gate(state) { return Some(reason); }
+    let mut cache = state.restore_probe.borrow_mut();
+    if let Some(probe) = cache.as_ref()
+        && probe.root == state.project_root && probe.mount == state.assets_root
+        && probe.revision == state.asset_index_revision && probe.checked.elapsed().as_secs() < 2
+    {
+        return probe.reason;
+    }
+    let reason = storage::restore_blocked(state);
+    *cache = Some(RestoreProbe {
+        root: state.project_root.clone(), mount: state.assets_root.clone(), revision: state.asset_index_revision,
+        checked: std::time::Instant::now(), reason,
+    });
+    reason
+}
+
+pub(crate) fn restore_entry(state: &EditorState) -> crate::menu_engine::MenuEntry {
+    let reason = restore_reason(state);
+    crate::menu_engine::item_ex("AssetRestoreBtn", Some(me_ui::icons::lucide::HISTORY), "Restore Last Deleted Asset",
+        reason.unwrap_or_default(), reason.is_none(), false)
+}
+
 pub(crate) fn restore(state: &mut EditorState, app: &mut App) {
-    if state.active_modal != ActiveModal::None || state.is_playing || state.is_paused || state.script_debug.paused.is_some() {
+    if let Some(reason) = restore_gate(state) {
+        state.status_message = format!("Cannot restore asset: {reason}");
         return;
     }
     state.close_menus();
@@ -175,7 +219,11 @@ pub(crate) fn restore(state: &mut EditorState, app: &mut App) {
             refresh(state, app, &path);
             state.log("INFO", format!("Restored '{}'", state.asset_rel(&path)));
         }
-        Err(e) => state.log("WARN", format!("Restore failed: {e}. Check Library/ProjectTrash.")),
+        Err(e) => {
+            let notice = format!("Cannot restore asset: {e}. Check Library/ProjectTrash.");
+            state.log("WARN", notice.clone());
+            state.status_message = notice;
+        }
     }
 }
 
