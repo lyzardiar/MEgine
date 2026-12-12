@@ -3,7 +3,7 @@
 use super::DiskAssetEntry;
 use me_gpu::{GpuDevice, wgpu};
 use me_ui::{Align, PaintOutput, UiNodeId, UiStyle, UiTree, WidgetKind};
-use std::{collections::HashMap, path::PathBuf};
+use std::{collections::{HashMap, HashSet}, path::{Path, PathBuf}};
 
 mod atlas;
 mod cache;
@@ -15,10 +15,21 @@ pub(crate) fn slot(id: u32) -> bool {
     (FIRST..0x0800_0000).contains(&id)
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+struct Source {
+    path: PathBuf,
+    crop: Option<[u32; 4]>,
+}
+
+fn supports_image(path: &Path) -> bool {
+    crate::canvas_ops::image_asset(path)
+        || path.extension().is_some_and(|e| e.eq_ignore_ascii_case("tga"))
+}
+
 pub(super) fn attach(
     tree: &mut UiTree, parent: UiNodeId, index: usize, entry: &DiskAssetEntry, size: f32, inset: f32,
 ) -> Option<UiNodeId> {
-    if entry.is_dir || !(crate::canvas_ops::image_asset(&entry.path) || super::asset_previews::supports(&entry.path)) {
+    if entry.is_dir || !(supports_image(&entry.path) || super::asset_previews::supports(&entry.path)) {
         return None;
     }
     let view_id = FIRST.checked_add(u32::try_from(index).ok()?).filter(|id| *id < FIRST_SLICE)?;
@@ -66,7 +77,7 @@ fn spawn(
 #[derive(Default)]
 pub(crate) struct Renderer {
     pub(crate) revision: u64,
-    paths: HashMap<u32, (PathBuf, Option<[u32; 4]>)>,
+    paths: HashMap<u32, Source>,
     cache: cache::Cache,
     pipeline: Option<wgpu::RenderPipeline>,
     atlas: Option<atlas::Atlas>,
@@ -82,7 +93,7 @@ impl Renderer {
                     let Some(rect) = crop_from_name(&node.name) else { continue };
                     Some(rect)
                 } else { None };
-                self.paths.insert(*view_id, (PathBuf::from(title), crop));
+                self.paths.insert(*view_id, Source { path: PathBuf::from(title), crop });
             }
         }
     }
@@ -91,11 +102,13 @@ impl Renderer {
         &mut self, gpu: &GpuDevice, format: wgpu::TextureFormat, paint: &PaintOutput,
         target: &wgpu::TextureView, size: [u32; 2],
     ) {
+        let clips: HashMap<_, _> = paint.viewport_clips.iter().copied().collect();
+        let floating: HashSet<_> = paint.floating_viewports.iter().copied().collect();
         let cells: Vec<_> = paint.viewports.iter().filter_map(|v| {
-            let (path, crop) = self.paths.get(&v.view_id)?;
-            let clip = paint.viewport_clips.iter().find(|(id, _)| *id == v.view_id).map_or(v.rect, |(_, clip)| *clip);
+            let source = self.paths.get(&v.view_id)?;
+            let clip = clips.get(&v.view_id).copied().unwrap_or(v.rect);
             let scissor = crate::compositor::scissor(clip, size)?;
-            Some(atlas::Cell { path, crop: *crop, rect: v.rect, scissor, floating: paint.floating_viewports.contains(&v.view_id) })
+            Some(atlas::Cell { source, rect: v.rect, scissor, floating: floating.contains(&v.view_id) })
         }).collect();
         if cells.is_empty() {
             self.cache.hide();
@@ -109,7 +122,7 @@ impl Renderer {
         // additionally requests readback and sampling and must be complete in one frame.
         let capture = target.texture().usage().contains(wgpu::TextureUsages::COPY_SRC | wgpu::TextureUsages::TEXTURE_BINDING);
         self.cache.begin(self.revision, layout.edge);
-        for cell in &cells { self.cache.request(cell.path, capture); }
+        self.cache.request_many(cells.iter().map(|cell| cell.source), capture);
         self.cache.trim();
         if self.atlas.as_ref().is_none_or(|atlas| atlas.layout != layout) {
             let pipeline = self.pipeline.get_or_insert_with(|| atlas::pipeline(gpu, format));

@@ -1,8 +1,8 @@
 //! A single sRGB atlas and at most one draw per active UI layer.
-use super::cache::Cache;
+use super::{Source, cache::Cache};
 use me_gpu::{GpuDevice, wgpu};
 use me_ui::UiRect;
-use std::{collections::HashMap, path::{Path, PathBuf}};
+use std::collections::HashMap;
 
 const UPLOADS_PER_FRAME: usize = 16;
 
@@ -32,8 +32,7 @@ impl Layout {
 }
 
 pub(super) struct Cell<'a> {
-    pub path: &'a Path,
-    pub crop: Option<[u32; 4]>,
+    pub source: &'a Source,
     pub rect: UiRect,
     pub scissor: [u32; 4],
     pub floating: bool,
@@ -41,31 +40,15 @@ pub(super) struct Cell<'a> {
 
 type Instance = [[f32; 4]; 3];
 
-// Use only whole thumbnail texels inside a sprite. Invalid or sub-texel crops
-// leave the normal icon visible instead of sampling a neighboring sprite.
-fn region(original: [u32; 2], scaled: [u32; 2], crop: Option<[u32; 4]>) -> Option<[u32; 4]> {
-    let Some([x, y, w, h]) = crop else { return Some([0, 0, scaled[0], scaled[1]]) };
-    let axis = |offset: u32, length: u32, full: u32, small: u32| {
-        let end = offset.checked_add(length)?;
-        if full == 0 || end > full { return None; }
-        let first = (u64::from(offset) * u64::from(small)).div_ceil(u64::from(full)) as u32;
-        let last = (u64::from(end) * u64::from(small) / u64::from(full)) as u32;
-        (last > first).then(|| (first, last - first))
-    };
-    let (left, width) = axis(x, w, original[0], scaled[0])?;
-    let (top, height) = axis(y, h, original[1], scaled[1])?;
-    Some([left, top, width, height])
-}
-
 impl Cell<'_> {
-    fn instance(&self, size: [u32; 2], origin: [u32; 2], region: [u32; 4]) -> Instance {
+    fn instance(&self, size: [u32; 2], origin: [u32; 2], extent: [u32; 2]) -> Instance {
         let [x, y, w, h] = self.scissor.map(|v| v as f32);
         let [sx, sy] = size.map(|v| 2.0 / v as f32);
         let rect = self.rect;
         [
             [x * sx - 1.0, 1.0 - y * sy, w * sx, -h * sy],
             [(x - rect.x) / rect.width, (y - rect.y) / rect.height, w / rect.width, h / rect.height],
-            [(origin[0] + region[0]) as f32, (origin[1] + region[1]) as f32, region[2] as f32, region[3] as f32],
+            [origin[0] as f32, origin[1] as f32, extent[0] as f32, extent[1] as f32],
         ]
     }
 }
@@ -99,7 +82,7 @@ pub(super) struct Atlas {
     texture: wgpu::Texture,
     bind: wgpu::BindGroup,
     buffer: wgpu::Buffer,
-    resident: HashMap<PathBuf, (u32, u64)>,
+    resident: HashMap<Source, (u32, u64)>,
     free: Vec<u32>,
     instances: Vec<Instance>,
     base_count: u32,
@@ -146,11 +129,9 @@ impl Atlas {
         let mut next = Vec::with_capacity(cells.len());
         for floating in [false, true] {
             for cell in cells.iter().filter(|cell| cell.floating == floating) {
-                let Some(entry) = cache.visible(cell.path) else { continue };
-                let Some(preview) = &entry.pixels else { continue };
-                let image = &preview.image;
-                let Some(bounds) = region(preview.original, [image.width(), image.height()], cell.crop) else { continue };
-                let slot = if let Some(&(slot, _)) = self.resident.get(cell.path) {
+                let Some(entry) = cache.visible(cell.source) else { continue };
+                let Some(image) = &entry.pixels else { continue };
+                let slot = if let Some(&(slot, _)) = self.resident.get(cell.source) {
                     slot
                 } else {
                     if !capture && uploads >= UPLOADS_PER_FRAME { continue; }
@@ -161,11 +142,11 @@ impl Atlas {
                     gpu.queue.write_texture(dst, image.as_raw(), wgpu::TexelCopyBufferLayout {
                         offset: 0, bytes_per_row: Some(image.width() * 4), rows_per_image: Some(image.height()),
                     }, wgpu::Extent3d { width: image.width(), height: image.height(), depth_or_array_layers: 1 });
-                    self.resident.insert(cell.path.to_owned(), (slot, entry.version));
+                    self.resident.insert(cell.source.to_owned(), (slot, entry.version));
                     uploads += 1;
                     slot
                 };
-                next.push(cell.instance(size, self.layout.origin(slot), bounds));
+                next.push(cell.instance(size, self.layout.origin(slot), [image.width(), image.height()]));
             }
             if !floating { self.base_count = next.len() as u32; }
         }
@@ -206,24 +187,12 @@ fn atlas_budget_and_clipped_uvs() {
         eprintln!("Project atlas visible={count} edge={} rgba_bytes={bytes}", layout.edge);
     }
     let clipped = Cell {
-        path: Path::new("a.png"),
-        crop: None,
+        source: &Source { path: "a.png".into(), crop: None },
         rect: UiRect { x: 0.0, y: 8.0, width: 64.0, height: 64.0 },
         scissor: [0, 8, 64, 16],
         floating: false,
     };
-    let data = clipped.instance([800, 500], [3, 4], [0, 0, 40, 10]);
+    let data = clipped.instance([800, 500], [3, 4], [40, 10]);
     assert_eq!(data[1], [0.0, 0.0, 1.0, 0.25]);
     assert_eq!(data[2], [3.0, 4.0, 40.0, 10.0]);
-}
-
-#[cfg(test)]
-#[test]
-fn slices_share_scaled_sheet_coordinates() {
-    let crop = |r| region([512, 256], [160, 80], Some(r));
-    assert_eq!(crop([256, 0, 256, 128]), Some([80, 0, 80, 40]));
-    assert_eq!(crop([1, 129, 254, 127]), Some([1, 41, 78, 39]));
-    assert_eq!(crop([0, 256, 3, 1]), None);
-    assert_eq!(crop([0, 0, 1, 1]), None);
-    assert_eq!(crop([2, 0, u32::MAX, 40]), None);
 }

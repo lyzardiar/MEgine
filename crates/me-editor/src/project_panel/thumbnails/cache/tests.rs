@@ -1,43 +1,48 @@
 use super::*;
+use super::decode::decode;
+
 use crate::project_panel::tests::stage;
 use image::{Rgb, RgbImage, Rgba};
 use std::fs;
 
+fn image_key(path: &Path) -> Source {
+    Source { path: path.to_owned(), crop: None }
+}
+
 #[test]
 fn thumbnail_decode_refresh_and_formats() {
     let dir = stage();
-    for ext in ["png", "jpg", "jpeg", "webp"] {
+    for ext in ["png", "jpg", "jpeg", "webp", "tga"] {
         let path = dir.path().join(format!("test.{ext}"));
         RgbImage::from_pixel(320, 80, Rgb([220, 0, 1])).save(&path).unwrap();
         let preview = decode(&path, 160).unwrap();
-        assert_eq!(preview.original, [320, 80]);
-        assert_eq!(preview.image.dimensions(), (160, 40));
-        assert!(preview.image.get_pixel(30, 20)[0] > 200);
+        assert_eq!(preview.dimensions(), (160, 40));
+        assert!(preview.get_pixel(30, 20)[0] > 200);
     }
     let path = dir.path().join("refresh.png");
     fs::write(&path, b"broken").unwrap();
     let mut cache = Cache::default();
     cache.begin(1, 160);
-    cache.request(&path, true);
-    let broken = cache.visible(&path).unwrap();
+    cache.request_many(std::iter::once(&image_key(&path)), true);
+    let broken = cache.visible(&image_key(&path)).unwrap();
     assert!(broken.pixels.is_none());
     let version = broken.version;
-    cache.request(&path, true);
-    assert_eq!(cache.visible(&path).unwrap().version, version, "cache failures too");
+    cache.request_many(std::iter::once(&image_key(&path)), true);
+    assert_eq!(cache.visible(&image_key(&path)).unwrap().version, version, "cache failures too");
     RgbaImage::from_pixel(30, 16, Rgba([1, 20, 150, 128])).save(&path).unwrap();
-    cache.entries.get_mut(&path).unwrap().checked -= RECHECK;
+    cache.entries.get_mut(&image_key(&path)).unwrap().checked -= RECHECK;
     cache.begin(1, 160);
-    cache.request(&path, true);
-    let fixed = cache.visible(&path).unwrap();
-    assert_eq!(fixed.pixels.as_ref().unwrap().image.get_pixel(2, 2).0, [1, 20, 150, 128]);
+    cache.request_many(std::iter::once(&image_key(&path)), true);
+    let fixed = cache.visible(&image_key(&path)).unwrap();
+    assert_eq!(fixed.pixels.as_ref().unwrap().get_pixel(2, 2).0, [1, 20, 150, 128]);
     let version = fixed.version;
-    cache.entries.get_mut(&path).unwrap().checked -= RECHECK;
-    cache.request(&path, true);
-    assert_eq!(cache.visible(&path).unwrap().version, version, "unchanged timestamp");
+    cache.entries.get_mut(&image_key(&path)).unwrap().checked -= RECHECK;
+    cache.request_many(std::iter::once(&image_key(&path)), true);
+    assert_eq!(cache.visible(&image_key(&path)).unwrap().version, version, "unchanged timestamp");
     fs::write(&path, b"bad again").unwrap();
     cache.begin(2, 160);
-    cache.request(&path, true);
-    assert!(cache.visible(&path).unwrap().pixels.is_none(), "explicit refresh");
+    cache.request_many(std::iter::once(&image_key(&path)), true);
+    assert!(cache.visible(&image_key(&path)).unwrap().pixels.is_none(), "explicit refresh");
 }
 
 #[test]
@@ -47,7 +52,8 @@ fn repeated_sheet_requests_share_one_job() {
     RgbaImage::from_pixel(128, 64, Rgba([3, 67, 91, 255])).save(&path).unwrap();
     let mut cache = Cache::default();
     cache.begin(1, 160);
-    for _ in 0..32 { cache.request(&path, false); }
+    let crops: Vec<_> = (0..32).map(|x| Source { path: path.clone(), crop: Some([x * 4, 0, 4, 16]) }).collect();
+    cache.request_many(crops.iter(), false);
     assert_eq!(cache.stats.enqueued, 1);
     assert_eq!(cache.pending.len(), 1);
 }
@@ -58,10 +64,11 @@ fn thumbnail_cache_roundtrip_and_budget() {
     let images: Vec<_> = (0..24).map(|i| stage.path().join(format!("{i}.png"))).collect();
     RgbaImage::from_pixel(256, 160, Rgba([8, 111, 225, 178])).save(&images[0]).unwrap();
     for path in &images[1..] { fs::copy(&images[0], path).unwrap(); }
+    let keys: Vec<_> = images.iter().map(|path| image_key(path)).collect();
     let mut cache = Cache::default();
     let start = Instant::now();
     cache.begin(1, 160);
-    for path in &images { cache.request(path, false); }
+    cache.request_many(keys.iter(), false);
     let enqueue = start.elapsed();
     assert_eq!(cache.pending.len(), IN_FLIGHT);
     assert!(cache.entries.is_empty(), "the UI thread must not decode");
@@ -69,30 +76,62 @@ fn thumbnail_cache_roundtrip_and_budget() {
         assert!(start.elapsed() < Duration::from_secs(15), "worker stalled");
         std::thread::sleep(Duration::from_millis(1));
         cache.begin(1, 160);
-        for path in &images { cache.request(path, false); }
+        cache.request_many(keys.iter(), false);
     }
-    assert!(images.iter().all(|p| cache.visible(p).unwrap().pixels.is_some()));
+    assert!(keys.iter().all(|p| cache.visible(p).unwrap().pixels.is_some()));
     let cold = start.elapsed();
     let cold_bytes = cache.bytes;
     let enqueued = cache.stats.enqueued;
     let hits = cache.stats.hits;
     cache.begin(1, 160); // Scroll all thumbnails out of view.
-    assert!(images.iter().all(|p| cache.visible(p).is_none()));
+    assert!(keys.iter().all(|p| cache.visible(p).is_none()));
     let warm_start = Instant::now();
     cache.begin(1, 160);
-    for path in &images { cache.request(path, false); }
+    cache.request_many(keys.iter(), false);
     let warm = warm_start.elapsed();
     let warm_hits = cache.stats.hits - hits;
     assert_eq!(warm_hits, images.len());
     assert_eq!(cache.stats.enqueued, enqueued);
     // Exercise the item bound without decoding a thousand additional files.
     for i in 0..MAX_ENTRIES {
-        let job = Job { path: PathBuf::from(format!("bad_{i}")), previous: None, edge: 160, ticket: Weak::new() };
-        cache.accept(Reply { job, stamp: None, pixels: None });
+        cache.entries.insert(image_key(Path::new(&format!("bad_{i}"))), Entry {
+            pixels: None, stamp: None, version: 0, checked: Instant::now(), last_seen: 0,
+        });
     }
     cache.trim();
     assert!(cache.stats.evicted > 0 && cache.entries.len() <= MAX_ENTRIES);
-    assert!(cache.bytes <= MAX_BYTES && images.iter().all(|p| cache.visible(p).is_some()));
+    assert!(cache.bytes <= MAX_BYTES && keys.iter().all(|p| cache.visible(p).is_some()));
     eprintln!("Project previews files={} enqueued={enqueued} enqueue={enqueue:?} cold={cold:?} warm_hits={warm_hits} warm={warm:?} evicted={} pixel_bytes={cold_bytes} cache_budget_bytes={MAX_BYTES}",
         images.len(), cache.stats.evicted);
+}
+
+#[test]
+fn sample_source_before_scaling_tiny_adjacent_sprites() {
+    let dir = stage();
+    let path = dir.path().join("small_frames.png");
+    let mut sheet = RgbaImage::from_pixel(2048, 128, Rgba([0, 0, 255, 255]));
+    for x in 101..117 {
+        for y in 31..47 {
+            sheet.put_pixel(x, y, Rgba([255, 0, 0, 255]));
+        }
+    }
+    sheet.save(&path).unwrap();
+    let keys = [None, Some([101, 31, 16, 16]), Some([117, 31, 1, 1]), Some([1, 31, u32::MAX, 1]),
+                Some([0, 127, 8, 2]), Some([0, 0, 0, 1]), Some([0, 0, 64, 128])]
+        .map(|crop| Source { path: path.clone(), crop });
+    let mut cache = Cache::default();
+    cache.begin(1, 160);
+    cache.request_many(keys.iter(), true);
+    let pixels = |i: usize| cache.visible(&keys[i]).unwrap().pixels.as_ref();
+    assert_eq!(pixels(0).unwrap().dimensions(), (160, 10));
+    assert_eq!(pixels(1).unwrap().dimensions(), (16, 16));
+    assert!(pixels(1).unwrap().pixels().all(|p| p.0 == [255, 0, 0, 255]));
+    assert_eq!(pixels(2).unwrap().get_pixel(0, 0).0, [0, 0, 255, 255]);
+    for idx in 3..6 { assert!(pixels(idx).is_none()); }
+    assert_eq!(pixels(6).unwrap().dimensions(), (24, 48));
+    let versions = keys.each_ref().map(|key| cache.visible(key).unwrap().version);
+    cache.begin(1, 160);
+    cache.request_many(keys.iter().rev(), true);
+    assert_eq!(versions, keys.each_ref().map(|key| cache.visible(key).unwrap().version));
+    assert_eq!(cache.entries.len(), keys.len());
 }
