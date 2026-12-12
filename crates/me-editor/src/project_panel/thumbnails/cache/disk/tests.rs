@@ -5,7 +5,7 @@ use crate::project_panel::{
 };
 use image::{ImageEncoder, Rgba, RgbaImage};
 use std::{
-    fs::FileTimes,
+    fs::{FileTimes, OpenOptions},
     time::{Duration, Instant},
 };
 
@@ -108,6 +108,48 @@ fn thumbnail_disk_cache_reopens_hashes_content_and_keeps_edge_and_version_separa
     assert_eq!(
         (old_version.stats.disk_hits, old_version.stats.disk_decodes),
         (0, 1)
+    );
+}
+
+#[test]
+fn thumbnail_disk_cache_collisions_reopen_and_never_write_through_a_hard_link() {
+    let stage = stage();
+    let project = stage.path();
+    let make = |n: u8| {
+        let mut bytes = [0_u8; 32];
+        bytes[0] = 253;
+        bytes[1] = 2;
+        bytes[2] = n;
+        Key {
+            digest: blake3::Hash::from_bytes(bytes),
+            edge: 160,
+        }
+    };
+    let image = |n| RgbaImage::from_pixel(160, 80, Rgba([n, n, n, 255]));
+    for n in 0..12 {
+        make(n).store(project, &image(n)).unwrap();
+    }
+    for n in 0..12 {
+        assert_eq!(make(n).load(project).unwrap(), image(n));
+    }
+    let path = make(0).slot(project, false).unwrap().path;
+    let original = project.join("independent-copy.bin");
+    fs::hard_link(&path, &original).unwrap();
+    let bytes = fs::read(&original).unwrap();
+    make(0).store(project, &image(55)).unwrap();
+    assert_eq!(fs::read(&original).unwrap(), bytes);
+    assert_eq!(make(0).load(project).unwrap(), image(55));
+    // Even an adversarial set sharing the same home and stride has bounded work.
+    make(12).store(project, &image(12)).unwrap();
+    assert_eq!(make(12).load(project).unwrap(), image(12));
+    assert_eq!(
+        project
+            .join("Library")
+            .join(FOLDER)
+            .read_dir()
+            .unwrap()
+            .count(),
+        12
     );
 }
 

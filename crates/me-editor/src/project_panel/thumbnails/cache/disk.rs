@@ -2,9 +2,10 @@
 use image::{ImageFormat, RgbaImage};
 use me_project::{cache_paths::to_verbatim_fs_path, open_plain_file, pin_plain_directory};
 use std::{
-    fs::{self, File, Metadata, OpenOptions},
-    io::{Cursor, ErrorKind, Read, Seek, SeekFrom, Write},
+    fs::{self, File, Metadata},
+    io::{Cursor, ErrorKind, Read, Write},
     path::{Component, Path, PathBuf},
+    sync::Mutex,
 };
 
 const MAGIC: &[u8; 8] = b"METHUMBD";
@@ -63,6 +64,7 @@ pub(super) fn change_token(_: &Path, _: &Metadata) -> Option<[u64; 3]> {
 struct Slot {
     path: PathBuf,
     _pins: Vec<File>,
+    entry: Option<(File, [u8; HEADER])>,
 }
 
 fn folder(project: &Path, create: bool) -> Option<(PathBuf, Vec<File>)> {
@@ -111,17 +113,64 @@ impl Key {
 
     fn slot(&self, project: &Path, create: bool) -> Option<Slot> {
         let (dir, pins) = folder(project, create)?;
-        // 256 slots, each at most 160×160 RGBA plus its header. A collision evicts
-        // one derived entry. A full key comparison is still required on every read.
-        let path = dir.join(format!("{:02x}.bin", self.digest.as_bytes()[0]));
-        Some(Slot { path, _pins: pins })
+        // At most 256 × (160×160 RGBA + header). An odd stride visits distinct
+        // slots. Stop at an empty slot, and cap disk work even in a full cache.
+        let digest = self.digest.as_bytes();
+        let step = digest[1] | 1;
+        let mut index = digest[0];
+        let mut victim = None;
+        for _ in 0..12 {
+            let path = dir.join(format!("{index:02x}.bin"));
+            let mut file = match open_plain_file(&path, false, false) {
+                Ok(file) => file,
+                Err(error) if create && error.kind() == ErrorKind::NotFound => {
+                    return Some(Slot {
+                        path,
+                        _pins: pins,
+                        entry: None,
+                    });
+                }
+                Err(_) => return None,
+            };
+            let mut header = [0; HEADER];
+            file.read_exact(&mut header).ok()?;
+            if &header[..8] != MAGIC {
+                return None;
+            }
+            if &header[12..44] == digest {
+                return Some(Slot {
+                    path,
+                    _pins: pins,
+                    entry: Some((file, header)),
+                });
+            }
+            if create {
+                let modified = file.metadata().ok()?.modified().ok()?;
+                if victim.as_ref().is_none_or(|(age, _)| modified < *age) {
+                    victim = Some((modified, path));
+                }
+            }
+            index = index.wrapping_add(step);
+        }
+        let (_, path) = victim?;
+        // Only the writer reaches this path. Recheck the oldest candidate
+        // before replacing it, keeping files without our signature intact.
+        let mut file = open_plain_file(&path, false, false).ok()?;
+        let mut header = [0; HEADER];
+        file.read_exact(&mut header).ok()?;
+        if &header[..8] != MAGIC {
+            return None;
+        }
+        Some(Slot {
+            path,
+            _pins: pins,
+            entry: Some((file, header)),
+        })
     }
 
     fn load(&self, project: &Path) -> Option<RgbaImage> {
         let slot = self.slot(project, false)?;
-        let mut file = open_plain_file(&slot.path, false, false).ok()?;
-        let mut header = [0_u8; HEADER];
-        file.read_exact(&mut header).ok()?;
+        let (mut file, header) = slot.entry?;
         let integer = |at| u32::from_le_bytes(header[at..at + 4].try_into().unwrap());
         if &header[..8] != MAGIC
             || integer(8) != VERSION
@@ -150,27 +199,6 @@ impl Key {
         if image.width().min(image.height()) == 0 || image.width().max(image.height()) > self.edge {
             return None;
         }
-        let slot = self.slot(project, true)?;
-        let mut file = match OpenOptions::new()
-            .read(true)
-            .write(true)
-            .create_new(true)
-            .open(&slot.path)
-        {
-            Ok(file) => file,
-            Err(error) if error.kind() == ErrorKind::AlreadyExists => {
-                let mut file = open_plain_file(&slot.path, true, false).ok()?;
-                let mut signature = [0; 8];
-                file.read_exact(&mut signature).ok()?;
-                if &signature != MAGIC {
-                    return None;
-                }
-                // Verify ownership on the same handle we write. Never unlink a slot.
-                file.seek(SeekFrom::Start(0)).ok()?;
-                file
-            }
-            Err(_) => return None,
-        };
         let pixels = image.as_raw();
         let mut header = [0; HEADER];
         header[..8].copy_from_slice(MAGIC);
@@ -180,9 +208,24 @@ impl Key {
         header[48..52].copy_from_slice(&image.width().to_le_bytes());
         header[52..56].copy_from_slice(&image.height().to_le_bytes());
         header[56..].copy_from_slice(blake3::hash(pixels).as_bytes());
+        // Only workers publish. Reserve and replace atomically so a crash
+        // cannot expose a partial slot or mutate a hard-linked source file.
+        static PUBLISH: Mutex<()> = Mutex::new(());
+        let _guard = PUBLISH.lock().ok()?;
+        let slot = self.slot(project, true)?;
+        let replace = slot.entry.is_some();
+        drop(slot.entry);
+        let scratch = me_project::StagingDir::new(slot.path.parent()?).ok()?;
+        let temp = scratch.path().join("thumbnail");
+        let mut file = File::create_new(&temp).ok()?;
         file.write_all(&header).ok()?;
         file.write_all(pixels).ok()?;
-        file.set_len((HEADER + pixels.len()) as u64).ok()
+        drop(file);
+        if replace {
+            fs::rename(&temp, &slot.path).ok()
+        } else {
+            me_project::rename_exclusive(&temp, &slot.path).ok()
+        }
     }
 }
 
