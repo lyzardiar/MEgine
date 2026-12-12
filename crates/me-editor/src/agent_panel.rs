@@ -1,6 +1,6 @@
 //! PinK `CHAT` tab: empty-state brand mark or turn transcript (with tool-call status), session
 //! drawer, context chips (real attachments) and the bottom composer
-//! (`+` attach scene · mode · model · send / stop).
+//! (`+` attach scene · mode · active planner · send / stop).
 
 use crate::kit;
 use crate::state::{EditorState, FocusedInput};
@@ -189,7 +189,8 @@ pub fn build_chat_panel(tree: &mut UiTree, state: &EditorState, w: f32, h: f32) 
     tree.add_child(bar, att);
     let mode = kit::text_btn(tree, state, "AgentModeBtn", Some(ic::AT_SIGN), session.mode.label(), false, 24.0, false, false, pk::TEXT);
     tree.add_child(bar, mode);
-    let model = kit::text_btn(tree, state, "AgentModelBtn", None, &session.model_id, true, 24.0, false, false, pk::TEXT);
+    // The native runner installs BuiltInEnginePlanner. Provider descriptors alone cannot switch it.
+    let model = kit::text(tree, "AgentPlanner", "Built-in", 11.5, pk::MUTED, FontKind::Sans, Some(46.0));
     tree.add_child(bar, model);
     let sp = kit::spacer(tree, "AgentComposerBar::sp");
     tree.add_child(bar, sp);

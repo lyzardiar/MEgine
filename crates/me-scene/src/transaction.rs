@@ -497,6 +497,9 @@ impl TransactionLog {
 
     pub fn redo_len(&self) -> usize { self.redo_stack.len() }
 
+    /// Compare checkpoints without cloning labels, even when the undo buffer is full.
+    pub fn last_undo_id(&self) -> Option<u64> { self.undo_stack.last().map(|tx| tx.id) }
+
     pub fn last_undo_label(&self) -> Option<&str> {
         self.undo_stack.last().map(|t| t.label.as_str())
     }

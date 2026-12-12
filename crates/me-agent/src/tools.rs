@@ -181,10 +181,11 @@ impl ToolProvider for CoreEngineToolProvider {
                         }],
                     };
                     let mut log = host.app.world.remove_resource::<TransactionLog>().unwrap_or_default();
-                    let _ = log.apply(&mut host.app.world, batch).map_err(|e| AgentError::Execution(e.to_string()))?;
+                    let result = log.apply(&mut host.app.world, batch);
                     host.app.world.insert_resource(log);
+                    let (tx_id, _) = result.map_err(|e| AgentError::Execution(e.to_string()))?;
                     host.app.tick(0.0);
-                    Ok(json!({ "snapped": true, "newY": snapped_y, "surfaceEntity": hit.entity.to_bits() }))
+                    Ok(json!({ "snapped": true, "newY": snapped_y, "surfaceEntity": hit.entity.to_bits(), "txId": tx_id }))
                 } else {
                     Ok(json!({ "snapped": false }))
                 }

@@ -144,11 +144,7 @@ impl AgentOrchestrator {
             let (status, result_summary, tx_id, succeeded) = match result {
                 Ok(val) => {
                     let tx_id = val.get("txId").and_then(Value::as_u64);
-                    let mut s = val.to_string();
-                    if s.len() > 140 {
-                        s.truncate(140);
-                        s.push_str("...");
-                    }
+                    let s = result_preview(val.to_string());
                     (ToolCallStatus::Succeeded, s, tx_id, true)
                 }
                 Err(AgentError::PermissionDenied { .. }) => (
@@ -332,6 +328,17 @@ impl AgentOrchestrator {
     }
 }
 
+fn result_preview(mut text: String) -> String {
+    const LIMIT: usize = 140;
+    if text.len() > LIMIT {
+        let mut end = LIMIT;
+        while !text.is_char_boundary(end) { end -= 1; }
+        text.truncate(end);
+        text.push_str("...");
+    }
+    text
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -342,6 +349,16 @@ mod tests {
     use me_ecs::WorldTransform;
     use me_render::RenderPlugin;
     use me_scene::ScenePlugin;
+
+    #[test]
+    fn result_preview_keeps_whole_characters_at_the_byte_limit() {
+        for tail in ["界", "🌋"] {
+            let prefix = "a".repeat(139);
+            assert_eq!(result_preview(format!("{prefix}{tail}")), format!("{prefix}..."));
+        }
+        let exact = "图层".repeat(23) + "ab";
+        assert_eq!(result_preview(exact.clone()), exact);
+    }
 
     #[test]
     fn vscode_agent_sessions_modes_mid_task_steering_and_checkpoint_undo() {

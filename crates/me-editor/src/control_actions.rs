@@ -657,12 +657,6 @@ pub fn route_dynamic_click(
             state.agent.sessions.active_mut().mode = next;
             return;
         }
-        "AgentModelBtn" => {
-            let cur = state.agent.sessions.active().model_id.clone();
-            let next = state.agent.providers.next_model_id(&cur);
-            state.agent.sessions.active_mut().model_id = next;
-            return;
-        }
         "AgentAttachBtn" => { state.agent.sessions.active_mut().attach(ContextAttachment::ActiveScene); return; }
         "AgentSendBtn" => {
             if state.agent.run_state == AgentRunState::Running {
