@@ -452,3 +452,128 @@ fn trail_reset_uses_component_defaults_without_changing_prefab_source_or_peer() 
     log.redo(&mut world).unwrap();
     assert_eq!(world.get::<TrailRenderer2D>(owner), Some(&TrailRenderer2D::default()));
 }
+
+#[test]
+fn prefab_audio_transactions_revert_refresh_and_reopen_are_instance_local() {
+    use crate::{SerializedAudioListener, SerializedAudioSource};
+    use me_audio::{AudioListener, AudioSource};
+    let source = crate::PrefabSourceRef { guid: None, path: "assets/Audio.prefab.ron".into() };
+    let mut prefab = PrefabAsset { schema_version: SCENE_SCHEMA_VERSION, name: "Audio".into(), entities: vec![
+        record(10, "Edited", "audio_source: Some((volume: 0.75, pitch: 1.0)), audio_listener: Some((enabled: true))"),
+        record(11, "Added", "parent_id: Some(10), sibling_index: 0"),
+        record(12, "Removed", "parent_id: Some(10), sibling_index: 1, audio_source: Some(()), audio_listener: Some(())"),
+    ] };
+    let mut world = World::new();
+    let owners = crate::instantiate_linked_prefab(&mut world, &prefab, source.clone(), Vec3::ZERO).unwrap();
+    let peer = crate::instantiate_linked_prefab(&mut world, &prefab, source.clone(), Vec3::X).unwrap()[0];
+    let [edited, added, removed] = [owners[0], owners[1], owners[2]];
+    let mut log = TransactionLog::default();
+    let sound = |entity: Entity, value| SceneOp::SetAudioSource { entity_bits: entity.to_bits(), value };
+    let listener = |entity: Entity, present| SceneOp::SetAudioListener { entity_bits: entity.to_bits(), present };
+    let custom = SerializedAudioSource { volume: 0.25, ..prefab.entities[0].audio_source.clone().unwrap() };
+    log.apply(&mut world, batch(vec![
+        sound(edited, Some(custom.clone())),
+        SceneOp::SetAudioListenerState { entity_bits: edited.to_bits(), value: Some(SerializedAudioListener { enabled: false }) },
+        sound(added, Some(custom.clone())), listener(added, true),
+        sound(removed, None), listener(removed, false),
+    ])).unwrap();
+    let fields: BTreeSet<String> = BTreeSet::from(["audio_source.volume".into(), "audio_listener.enabled".into()]);
+    let presence: BTreeSet<String> = BTreeSet::from(["audio_source".into(), "audio_listener".into()]);
+    assert_eq!(keys(&world, edited), &fields);
+    assert_eq!(keys(&world, added), &presence);
+    assert_eq!(keys(&world, removed), &presence);
+    assert!(keys(&world, peer).is_empty());
+    assert_eq!(world.get::<AudioSource>(peer).unwrap().volume, 0.75);
+    assert!(world.get::<AudioListener>(peer).unwrap().enabled);
+    log.undo(&mut world).unwrap();
+    assert!([edited, added, removed].iter().all(|&e| keys(&world, e).is_empty()));
+    assert_eq!(world.get::<AudioSource>(edited).unwrap().volume, 0.75);
+    assert!(world.get::<AudioListener>(edited).unwrap().enabled);
+    assert!(world.get::<AudioSource>(added).is_none() && world.get::<AudioListener>(removed).is_some());
+    log.redo(&mut world).unwrap();
+    assert_eq!(keys(&world, edited), &fields);
+
+    log.apply(&mut world, batch(vec![field(edited, "audio_source.volume"), component(removed, "audio_listener"),
+        component(added, "audio_source")])).unwrap();
+    assert_eq!(world.get::<AudioSource>(edited).unwrap().volume, 0.75);
+    assert!(world.get::<AudioListener>(removed).is_some() && world.get::<AudioSource>(added).is_none());
+    log.undo(&mut world).unwrap();
+    one(&mut log, &mut world, SceneOp::RevertPrefabInstance { instance_root_bits: edited.to_bits() });
+    assert_eq!(world.get::<AudioSource>(edited).unwrap().volume, 0.75);
+    assert!(world.get::<AudioListener>(edited).unwrap().enabled && keys(&world, edited).is_empty());
+    log.undo(&mut world).unwrap();
+
+    // A runtime voice and pending play must never enter the authored override payload.
+    let mut live = world.get_mut::<AudioSource>(edited).unwrap();
+    live.clip_id = "runtime-only".into();
+    live.play_requested = true;
+    let saved = crate::capture_scene_document(&mut world, "Linked audio");
+    let ids = [edited, added, removed, peer].map(|entity| crate::scene_record_id(&world, entity).unwrap());
+    let text = ron::to_string(&saved).unwrap();
+    assert!(!text.contains("runtime-only") && !text.contains("play_requested"));
+    let mut document = ron::from_str(&text).unwrap();
+    let mut registry = world.remove_resource::<crate::PrefabSourceRegistry>().unwrap();
+    let state = registry.get(&source).unwrap().state.clone();
+    let upstream = prefab.entities[0].audio_source.as_mut().unwrap();
+    upstream.volume = 0.5;
+    upstream.pitch = 1.5;
+    registry.remember(source, state, prefab);
+    crate::prefab_diff::reconcile_scene_prefabs(&mut document, &mut registry).unwrap();
+    let mut reopened = World::new();
+    let entities = crate::format::try_restore_scene_snapshot(&mut reopened, &document).unwrap();
+    let [edited, added, removed, peer] = ids.map(|id| entities[&id]);
+    let value = reopened.get::<AudioSource>(edited).unwrap();
+    assert_eq!((value.volume, value.pitch), (0.25, 1.5));
+    assert!(value.clip_id.is_empty() && !value.play_requested);
+    assert!(!reopened.get::<AudioListener>(edited).unwrap().enabled);
+    assert_eq!(keys(&reopened, edited), &fields);
+    assert_eq!(keys(&reopened, added), &presence);
+    assert_eq!(keys(&reopened, removed), &presence);
+    assert_eq!(reopened.get::<AudioSource>(added).map(SerializedAudioSource::from), Some(custom));
+    assert!(reopened.get::<AudioListener>(added).unwrap().enabled);
+    assert!(reopened.get::<AudioSource>(removed).is_none() && reopened.get::<AudioListener>(removed).is_none());
+    assert_eq!(reopened.get::<AudioSource>(peer).unwrap().volume, 0.5);
+    assert_eq!(reopened.get::<AudioSource>(peer).unwrap().pitch, 1.5);
+    assert!(keys(&reopened, peer).is_empty());
+}
+
+#[test]
+fn prefab_audio_fresh_instances_follow_source_legacy_values_require_explicit_revert() {
+    use crate::{SerializedAudioListener, SerializedAudioSource};
+    use me_audio::{AudioListener, AudioSource};
+    let source = crate::PrefabSourceRef { guid: None, path: "assets/OldAudio.prefab.ron".into() };
+    let mut prefab = PrefabAsset { schema_version: SCENE_SCHEMA_VERSION, name: "Audio".into(),
+        entities: vec![record(10, "Sound", "audio_source: Some((volume: 0.5))")] };
+    let mut world = World::new();
+    let fresh = crate::instantiate_linked_prefab(&mut world, &prefab, source.clone(), Vec3::ZERO).unwrap()[0];
+    let old = crate::instantiate_linked_prefab(&mut world, &prefab, source.clone(), Vec3::X).unwrap()[0];
+    // A pre-88 scene could contain this local change with no override key.
+    world.get_mut::<PrefabInstanceNode>(old).unwrap().audio_tracked = false;
+    world.get_mut::<AudioSource>(old).unwrap().volume = 0.125;
+    let state = world.resource::<PrefabSourceRegistry>().get(&source).unwrap().state.clone();
+    prefab.entities[0].audio_source = None;
+    prefab.entities[0].audio_listener = Some(SerializedAudioListener { enabled: false });
+    world.resource_mut::<PrefabSourceRegistry>().remember(source.clone(), state.clone(), prefab.clone());
+    assert!(reconcile_live_prefabs(&mut world).unwrap().has_effective_change);
+    assert!(world.get::<AudioSource>(fresh).is_none() && !world.get::<AudioListener>(fresh).unwrap().enabled);
+    assert_eq!(world.get::<AudioSource>(old).unwrap().volume, 0.125);
+    assert!(world.get::<AudioListener>(old).is_none());
+
+    let mut log = TransactionLog::default();
+    one(&mut log, &mut world, SceneOp::RevertPrefabInstance { instance_root_bits: old.to_bits() });
+    assert!(world.get::<AudioSource>(old).is_none() && !world.get::<AudioListener>(old).unwrap().enabled);
+    assert!(world.get::<PrefabInstanceNode>(old).unwrap().audio_tracked);
+    log.undo(&mut world).unwrap();
+    assert_eq!(world.get::<AudioSource>(old).unwrap().volume, 0.125);
+    assert!(!world.get::<PrefabInstanceNode>(old).unwrap().audio_tracked);
+    log.redo(&mut world).unwrap();
+    prefab.entities[0].audio_source = Some(SerializedAudioSource { volume: 0.75, ..Default::default() });
+    prefab.entities[0].audio_listener = None;
+    world.resource_mut::<PrefabSourceRegistry>().remember(source, state, prefab);
+    reconcile_live_prefabs(&mut world).unwrap();
+    for entity in [fresh, old] {
+        assert!(keys(&world, entity).is_empty());
+        assert_eq!(world.get::<AudioSource>(entity).unwrap().volume, 0.75);
+        assert!(world.get::<AudioListener>(entity).is_none());
+    }
+}

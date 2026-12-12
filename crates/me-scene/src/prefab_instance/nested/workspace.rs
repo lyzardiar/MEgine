@@ -109,6 +109,17 @@ impl NestedPrefabWorkspace {
                     keys.retain(|key| key != prefix && !key.strip_prefix(prefix).is_some_and(|suffix| suffix.starts_with('.')));
                 }
             }
+            // Automatic inheritance deliberately leaves untracked audio intact.
+            // An explicit revert can remove the last key, so copy its value first.
+            match &scope {
+                NestedRevertScope::Position(_) => record.prefab_audio_tracked = true,
+                NestedRevertScope::Field { field, .. } | NestedRevertScope::Component { component: field, .. }
+                    if matches!(field.component_key(), Some("audio_source" | "audio_listener")) => {
+                    let value = read_prefab_field(inherited, field).map_err(|error| error.to_string())?;
+                    write_raw(record, field.as_str(), value.as_ref()).map_err(|error| error.to_string())?;
+                }
+                _ => {}
+            }
             inherit_with_keys(record, inherited, true).map_err(|error| error.to_string())?;
         }
         let (_, next) = self.validate(next)?;
@@ -202,6 +213,7 @@ impl NestedPrefabWorkspace {
             if record.stable_id == root {
                 record.translation = translation;
             }
+            record.prefab_audio_tracked = true;
             record.prefab_link = Some(SerializedPrefabLink { source: location.into(), instance_root_id: root, source_entity_id: member, overridden_fields: Default::default() });
             next.entities.push(record);
         }

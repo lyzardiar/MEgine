@@ -14,6 +14,7 @@ const COMPONENTS: &[(&str, &str)] = &[
     ("canvas_scaler", "CanvasScaler"), ("ui_image", "UiImage"), ("ui_text", "UiText"), ("ui_button", "UiButton"),
     ("mesh", "Mesh"), ("dir_light", "DirLight"), ("point_light", "PointLight"),
     ("spot_light", "SpotLight"), ("camera", "Camera"),
+    ("audio_source", "Audio"), ("audio_listener", "AudioLst"),
     ("light_2d", "Light2D"), ("shadow_caster_2d", "ShadowCaster2D"), ("tilemap", "Tilemap"),
     ("grid_2d", "Grid2D"), ("sprite_shape_2d", "SpriteShape2D"),
     ("tilemap_collider_2d", "TilemapCollider2D"), ("layout_group", "LayoutGroup"), ("layout_element", "LayoutElement"),
@@ -24,6 +25,23 @@ const COMPONENTS: &[(&str, &str)] = &[
 ];
 
 // The first control in each binding is the keyboard focus destination.
+// Audio rows stack or share a parent depending on the available width. Decorate
+// the controls directly so adjacent fields never share a context action.
+const AUDIO_FIELDS: &[(&str, &[&str])] = &[
+    ("audio_source.clip", &["AudioClipPickBtn"]),
+    ("audio_source.routing", &["AudioOutputGroupPickBtn"]),
+    ("audio_source.play_on_awake", &["AudioPlayOnAwakeToggle"]),
+    ("audio_source.looping", &["AudioLoopToggle"]),
+    ("audio_source.loop_region", &["AudioLoopRegionCustomToggle", "AudioEdit_LoopStart", "AudioEdit_LoopEnd"]),
+    ("audio_source.priority", &["AudioEdit_Priority", "Slider_AudioPriority"]),
+    ("audio_source.volume", &["AudioEdit_Volume", "Slider_AudioVol"]),
+    ("audio_source.pitch", &["AudioEdit_Pitch", "Slider_AudioPitch"]),
+    ("audio_source.spatial", &["AudioSpatialToggle"]),
+    ("audio_source.min_distance", &["AudioEdit_MinDist"]),
+    ("audio_source.max_distance", &["AudioEdit_MaxDist"]),
+    ("audio_listener.enabled", &["AudioLstEnabledToggle"]),
+];
+
 const FIELDS: &[(&str, &[&str])] = &[
     ("lod_group.local_center", &["LodGroup_Center_0", "LodGroup_Center_1", "LodGroup_Center_2"]),
     ("lod_group.local_diameter", &["LodGroup_Diameter"]),
@@ -149,11 +167,11 @@ pub(super) fn destination_fold(key: &str) -> Option<String> {
 
 // The standard horizontal slider uses a panel as its input surface.
 pub(super) fn slider_target(name: &str) -> bool {
-    name.starts_with("Slider_") && FIELDS.iter().any(|(_, controls)| controls.contains(&name))
+    name.starts_with("Slider_") && FIELDS.iter().chain(AUDIO_FIELDS).any(|(_, controls)| controls.contains(&name))
 }
 
 pub(super) fn field_controls(key: &str) -> Vec<String> {
-    if let Some((_, controls)) = FIELDS.iter().find(|(field, _)| *field == key) { return controls.iter().map(ToString::to_string).collect(); }
+    if let Some((_, controls)) = FIELDS.iter().chain(AUDIO_FIELDS).find(|(field, _)| *field == key) { return controls.iter().map(ToString::to_string).collect(); }
     let Some((slot, field)) = key.strip_prefix("scripts.").and_then(|key| key.split_once('.')) else { return Vec::new(); };
     match field {
         "@enabled" => vec![format!("ScriptEnable_{slot}")],
@@ -222,6 +240,17 @@ fn header_field(key: &str) -> bool {
 }
 
 pub(super) fn decorate_field(tree: &mut UiTree, state: &EditorState, node: &PrefabInstanceNode, entity: Entity, width: f32, key: &str) {
+    if let Some((_, controls)) = AUDIO_FIELDS.iter().find(|(field, _)| *field == key) {
+        if node.overridden_fields.contains(key) {
+            for &id in *controls {
+                let Some(control) = locate(tree, id) else { continue; };
+                let height = tree.get(control).unwrap().style.height.unwrap_or(20.0);
+                strip(tree, control, id, -2.0, height);
+                state.prefab_ui.field_hits.borrow_mut().push((id.into(), key.into()));
+            }
+        }
+        return;
+    }
     // Siblings on the shared B/I/U/S row must not inherit each other's override or context menu.
     if let Some(id) = crate::inspector_2d::text_style::line_control(key, entity) {
         if node.overridden_fields.contains(key) && let Some(button) = locate(tree, &id) {
@@ -358,7 +387,7 @@ pub(super) fn decorate(tree: &mut UiTree, app: &App, state: &EditorState, conten
                 tree.add_child(header, badge);
             }
         }
-        let menu_id = format!("CompMenu_{suffix}");
+        let menu_id = if key == "audio_source" { "CompMenu_AudioSrc".to_owned() } else { format!("CompMenu_{suffix}") };
         if covered && !suffix.is_empty() && locate(tree, &menu_id).is_none() && !suffix.starts_with("Script_") {
             state.prefab_ui.menu_hits.borrow_mut().push((menu_id.clone(), key.clone()));
             button(tree, state, header, &menu_id, "", Some(ic::MORE_VERTICAL), [22.0, 22.0], true, false);

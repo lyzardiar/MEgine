@@ -19,6 +19,26 @@ pub(crate) fn inherit_with_keys(instance: &mut EntityRecord, source: &EntityReco
     for component in fields::components() {
         let key = component.whole.key;
         let (local, inherited) = ((component.present)(instance), (component.present)(source));
+        if matches!(key, "audio_source" | "audio_listener") && local && inherited && !retain_keys && keys.remove(key) {
+            // An offline addition/replacement can meet a source that now has the
+            // same component. Describe the local differences as actionable fields.
+            for field in component.fields {
+                if (field.read)(instance)? != (field.read)(source)? { keys.insert(field.key.into()); }
+            }
+        }
+        if matches!(key, "audio_source" | "audio_listener") && !keys.contains(key) {
+            // Existing files have no way to distinguish inherited audio from
+            // untracked edits (including a removal). Keep the materialized value
+            // until the user edits or explicitly reverts this component.
+            let has_override = component.fields.iter().any(|field| keys.contains(field.key));
+            if !instance.prefab_audio_tracked && !has_override { continue; }
+            if has_override && local && !inherited {
+                // An upstream removal cannot discard local authoring values.
+                clear_component_fields(&mut keys, key);
+                keys.insert(key.into());
+                continue;
+            }
+        }
         if component.optional && keys.contains(key) {
             if retain_keys || local != inherited { continue; }
             let matches = !local || component_matches(instance, source, key, root)?;

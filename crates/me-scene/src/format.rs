@@ -194,7 +194,7 @@ pub type SerializedUiButton = UiButton;
 pub type SerializedRectMask2D = RectMask2D;
 pub type SerializedUiMask = UiMask;
 
-pub const SCENE_SCHEMA_VERSION: u32 = 87;
+pub const SCENE_SCHEMA_VERSION: u32 = 88;
 
 #[derive(Component, Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct SceneName(pub String);
@@ -511,6 +511,9 @@ pub struct EntityRecord {
     pub collider_material_3d: Option<me_physics::ColliderMaterial3D>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub static_mesh_3d: Option<crate::skinning_3d::StaticMesh3D>,
+    /// Pre-88 instances could have local audio edits without override keys.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub prefab_audio_tracked: bool,
 }
 
 #[derive(
@@ -793,6 +796,7 @@ fn snapshot_record(world: &World, row: <SceneRecordData as QueryData>::Item<'_, 
         sprite_shape_2d: world.get::<SerializedSpriteShape2D>(e).cloned(),
         snapshot_record_id: None,
         prefab_link: world.get::<crate::PrefabInstanceNode>(e).map(crate::PrefabInstanceNode::serialized_link),
+        prefab_audio_tracked: world.get::<crate::PrefabInstanceNode>(e).is_some_and(|node| node.audio_tracked),
         ui_mask: world.get::<UiMask>(e).copied(),
         sprite_mask_2d: world.get::<SerializedSpriteMask2D>(e).cloned(),
         ui_text_links: world.get::<UiTextLinks>(e).cloned(),

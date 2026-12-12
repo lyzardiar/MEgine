@@ -274,6 +274,8 @@ fn jump(state: &mut EditorState, app: &mut App, entity: Entity, key: &str) {
             state.fold_camera = false;
             if key == "camera.pixel_perfect_2d" { state.canvas_fields_folded.remove("Fold_PixelPerfect2D"); }
         }
+        else if fold == "Fold_Audio" { state.fold_audio = false; }
+        else if fold == "Fold_AudioLst" { state.audio.fold_listener = false; }
         else if fold == "Fold_DirLight" { state.fold_directional_light = false; }
         else if fold == "Fold_PointLight" { state.fold_point_light = false; }
         else if fold == "Fold_SpotLight" { state.fold_light = false; }

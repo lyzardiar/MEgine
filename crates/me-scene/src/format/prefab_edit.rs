@@ -67,12 +67,12 @@ pub(crate) fn apply_record_patch(
     let scripts = scripts_changed.then(|| after.resolve_scripts(|id| {
         resolve(id).map_or(ScriptEntityRef::Missing(id), |target| ScriptEntityRef::bind_stable(target, id))
     })).flatten();
-    let link_changed = before.prefab_link != after.prefab_link;
+    let link_changed = before.prefab_link != after.prefab_link || before.prefab_audio_tracked != after.prefab_audio_tracked;
     let link = link_changed.then(|| after.prefab_link.as_ref().map(|link| {
         let current = world.get::<PrefabInstanceNode>(entity).filter(|node| node.source == link.source);
         let registered = world.get_resource::<PrefabSourceRegistry>().and_then(|registry| registry.get(&link.source));
         let state = registered.map(|source| source.state.clone()).or_else(|| current.map(|node| node.source_state.clone())).unwrap_or(PrefabSourceState::MissingAsset);
-        PrefabInstanceNode::from_link(link, resolve(link.instance_root_id).unwrap_or(Entity::PLACEHOLDER), state)
+        PrefabInstanceNode::from_link(link, resolve(link.instance_root_id).unwrap_or(Entity::PLACEHOLDER), state, after.prefab_audio_tracked)
     })).flatten();
     let mut owner = world.entity_mut(entity);
     macro_rules! component {
@@ -102,6 +102,12 @@ pub(crate) fn apply_record_patch(
         component!(static_mesh_3d);
     }
     component!(camera);
+    if before.audio_source != after.audio_source {
+        put(&mut owner, after.audio_source.as_ref().map(me_audio::AudioSource::from));
+    }
+    if before.audio_listener != after.audio_listener {
+        put(&mut owner, after.audio_listener.map(me_audio::AudioListener::from));
+    }
     component!(navmesh_surface_3d);
     if before.navmesh_link_3d.map(crate::prefab_diff::nav_link_bits) != after.navmesh_link_3d.map(crate::prefab_diff::nav_link_bits) {
         put(&mut owner, after.navmesh_link_3d);

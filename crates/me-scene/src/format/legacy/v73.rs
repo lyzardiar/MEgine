@@ -1,4 +1,4 @@
-//! Frozen MSCENE73 through MSCENE86 layouts from parallel scene writers.
+//! Frozen MSCENE73 through MSCENE87 layouts from parallel scene writers.
 use super::CameraFollowV72;
 use super::particle_v72::{LimitParticle, ParticleV72, TrailLimitParticle, TrailParticle};
 use super::sprite_renderer::{LegacySpriteRenderer, SpriteRendererV74};
@@ -197,6 +197,53 @@ pub(in crate::format) fn decode_bin_v86(payload: &[u8]) -> Result<SceneAsset, Sc
         surface_effector_2d, ui_raw_image, constant_force_2d, relative_joint_2d, sprite_shape_2d, buoyancy_effector_2d, navmesh_link_3d,
         one_way_platform_2d, spot_light, timeline_player, animator_controller, collider_material_3d, static_mesh_3d);
     Err(SceneFormatError::Binary("unrecognized MSCENE86 entity layout".into()))
+}
+
+archive_scene!(@controls [SerializedUiInputField] [UiImage] [UiText] SerializedSpriteRenderer, SerializedParticleSystem2D, SerializedCameraFollow2D, [sprite_shape_2d: Option<SerializedSpriteShape2D>,],
+    [spot_light: Option<me_render::SpotLight>,], EntityV87, SceneV87,
+    buoyancy_effector_2d: Option<BuoyancyEffector2D>, navmesh_link_3d: Option<crate::NavMeshLink3D>, one_way_platform_2d: Option<OneWayPlatform2D>,
+    timeline_player: Option<SerializedTimelinePlayer>, animator_controller: Option<SerializedAnimatorController>,
+    collider_material_3d: Option<me_physics::ColliderMaterial3D>, static_mesh_3d: Option<crate::skinning_3d::StaticMesh3D>);
+
+pub(in crate::format) fn decode_bin_v87(payload: &[u8]) -> Result<SceneAsset, SceneFormatError> {
+    decode_scene_layout!(payload, 87, ArchivedSceneV87, SceneV87, navmesh_surface_3d, nav_agent_3d, ui_event_trigger,
+        surface_effector_2d, ui_raw_image, constant_force_2d, relative_joint_2d, sprite_shape_2d, buoyancy_effector_2d, navmesh_link_3d,
+        one_way_platform_2d, spot_light, timeline_player, animator_controller, collider_material_3d, static_mesh_3d);
+    Err(SceneFormatError::Binary("unrecognized MSCENE87 entity layout".into()))
+}
+
+#[test]
+fn prefab_audio_mscene87_untracked_legacy_survives_version_88_round_trip() {
+    let source = SerializedAudioSource { volume: 0.375, pitch: 1.25, ..Default::default() };
+    let listener = SerializedAudioListener { enabled: false };
+    let old = SceneV87 { schema_version: 87, entities: vec![EntityV87 {
+        stable_id: 1, name: "Legacy audio".into(),
+        audio_source: Some(source.clone()), audio_listener: Some(listener),
+        prefab_link: Some(crate::SerializedPrefabLink {
+            source: crate::PrefabSourceRef { guid: None, path: "assets/Audio.prefab.ron".into() },
+            instance_root_id: 1, source_entity_id: 10, overridden_fields: Default::default(),
+        }),
+        ..Default::default()
+    }], ..Default::default() };
+    let mut bytes = b"MSCENE87".to_vec();
+    bytes.extend_from_slice(&rkyv::to_bytes::<rkyv::rancor::Error>(&old).unwrap());
+    let mut scene = binary::decode_scene_bin(&bytes).unwrap();
+    assert!(!scene.entities[0].prefab_audio_tracked);
+    assert_eq!(scene.entities[0].audio_source.as_ref(), Some(&source));
+    assert_eq!(scene.entities[0].audio_listener, Some(listener));
+    assert!(scene.entities[0].prefab_link.as_ref().unwrap().overridden_fields.is_empty());
+    let mut legacy = scene.clone();
+    legacy.schema_version = 87;
+    let ron = ron::to_string(&legacy).unwrap();
+    assert!(!ron.contains("prefab_audio_tracked"));
+    assert_eq!(decode_scene_ron(&ron).unwrap(), scene);
+    for tracked in [false, true] {
+        scene.entities[0].prefab_audio_tracked = tracked;
+        let bytes = encode_scene_bin(&scene).unwrap();
+        assert_eq!(&bytes[..8], SCENE_BIN_MAGIC);
+        assert_eq!(binary::decode_scene_bin(&bytes).unwrap(), scene);
+        assert_eq!(decode_scene_ron(&ron::to_string(&scene).unwrap()).unwrap(), scene);
+    }
 }
 
 #[test]

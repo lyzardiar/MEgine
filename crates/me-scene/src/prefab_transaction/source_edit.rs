@@ -220,6 +220,7 @@ fn remember_template(registry: &mut PrefabSourceRegistry, source: &PrefabSourceR
 
 fn without_link(mut record: EntityRecord) -> EntityRecord {
     record.prefab_link = None;
+    record.prefab_audio_tracked = false;
     record
 }
 

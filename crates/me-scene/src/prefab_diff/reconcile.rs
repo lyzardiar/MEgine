@@ -171,6 +171,7 @@ fn reconcile(scene: &mut SceneAsset, registry: &mut PrefabSourceRegistry, includ
                     staged[index].prefab_link = updated.prefab_link;
                 }
             } else {
+                source.prefab_audio_tracked = true;
                 source.prefab_link = Some(SerializedPrefabLink { source: author_link.source.clone(), instance_root_id: root_id,
                     source_entity_id: src.stable_id, overridden_fields: BTreeSet::new() });
                 reordered.extend(source.parent_id);

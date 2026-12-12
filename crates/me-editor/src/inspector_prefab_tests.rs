@@ -548,3 +548,34 @@ fn prefab_variant_inspector_sources_and_recovery() {
     assert!(find_rect(&tree, "PrefabVariantIssue::0").is_none());
     hit_row(&tree, &["PrefabSelectBaseBtn"]);
 }
+
+#[test]
+fn prefab_audio_added_headers_use_existing_component_menus() {
+    let mut inspector = Inspector::new();
+    inspector.select(101);
+    let entity_bits = inspector.entity(101).to_bits();
+    inspector.state.commit_tx(&mut inspector.app, me_scene::TransactionBatch {
+        label: "Add linked audio".into(),
+        ops: vec![
+            me_scene::SceneOp::SetAudioSource { entity_bits, value: Some(Default::default()) },
+            me_scene::SceneOp::SetAudioListener { entity_bits, present: true },
+        ],
+    }).unwrap();
+    let tree = inspector.tree(340.0);
+    for header in ["Fold_Audio", "Fold_AudioLst"] {
+        has_text(&tree, &format!("{header}::added_badge"), "+ Added");
+    }
+    for id in ["CompMenu_AudioSrc", "CompMenu_AudioLst"] {
+        assert_eq!(tree.iter().filter(|(_, item)| item.name == id).count(), 1);
+    }
+    assert!(find_rect(&tree, "CompMenu_Audio").is_none());
+    assert!(find_rect(&tree, "PrefabRemovedComp_audio_source").is_none());
+    for (key, fold, control) in [
+        ("audio_source.routing", "Fold_Audio", "AudioOutputGroupPickBtn"),
+        ("audio_source.volume", "Fold_Audio", "AudioEdit_Volume"),
+        ("audio_listener.enabled", "Fold_AudioLst", "AudioLstEnabledToggle"),
+    ] {
+        assert_eq!(super::fields::destination_fold(key).as_deref(), Some(fold));
+        assert!(super::fields::field_controls(key).iter().any(|name| name == control));
+    }
+}

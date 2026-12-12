@@ -46,6 +46,8 @@ pub struct PrefabInstanceNode {
     pub source_entity_id: u64,
     pub overridden_fields: BTreeSet<String>,
     pub source_state: PrefabSourceState,
+    /// The instance records authoring differences for both audio components.
+    pub audio_tracked: bool,
 }
 
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
@@ -69,9 +71,9 @@ impl PrefabInstanceNode {
             source_entity_id: self.source_entity_id, overridden_fields: self.overridden_fields.clone() }
     }
 
-    pub(crate) fn from_link(link: &SerializedPrefabLink, instance_root: Entity, source_state: PrefabSourceState) -> Self {
+    pub(crate) fn from_link(link: &SerializedPrefabLink, instance_root: Entity, source_state: PrefabSourceState, audio_tracked: bool) -> Self {
         Self { source: link.source.clone(), instance_root_id: link.instance_root_id, instance_root,
-            source_entity_id: link.source_entity_id, overridden_fields: link.overridden_fields.clone(), source_state }
+            source_entity_id: link.source_entity_id, overridden_fields: link.overridden_fields.clone(), source_state, audio_tracked }
     }
 }
 
@@ -112,7 +114,7 @@ fn capture_subtree(world: &mut World, root: Entity, preserve_links: bool) -> Res
     for &owner in &owners {
         let id = scene_record_id(world, owner).ok_or_else(|| invalid("subtree owner has no stable ID"))?;
         let mut record = records.remove(&id).ok_or_else(|| invalid("subtree has duplicate or missing scene ID"))?;
-        if !preserve_links { record.prefab_link = None; }
+        if !preserve_links { record.prefab_link = None; record.prefab_audio_tracked = false; }
         let mut overrides = BTreeSet::new();
         let mut outside_reference = None;
         map_references(&mut record, |key, id, missing| {
@@ -165,7 +167,7 @@ pub fn save_prefab_subtree(world: &mut World, root: Entity, project: &Path, rela
     let instance_root_id = prefab.entities[0].stable_id;
     let links = owners.into_iter().zip(external_overrides).zip(&prefab.entities).map(|((owner, overridden_fields), record)| {
         (owner, PrefabInstanceNode { source: source.clone(), instance_root_id, instance_root: root,
-            source_entity_id: record.stable_id, overridden_fields, source_state: state.clone() })
+            source_entity_id: record.stable_id, overridden_fields, source_state: state.clone(), audio_tracked: true })
     }).collect();
     let mut registry = world.get_resource_or_insert_with(PrefabSourceRegistry::default);
     if let Some(mut nested) = nested {
@@ -229,6 +231,7 @@ pub fn instantiate_linked_prefab(world: &mut World, prefab: &PrefabAsset, source
         let source_entity_id = record.stable_id;
         record.stable_id = ids[&source_entity_id];
         remap_prefab_record_references(record, &ids);
+        record.prefab_audio_tracked = true;
         record.prefab_link = Some(SerializedPrefabLink { source: source.clone(), instance_root_id, source_entity_id, overridden_fields: BTreeSet::new() });
     }
     records[0].translation = (Vec3::from_array(records[0].translation) + root_offset).to_array();
@@ -239,7 +242,7 @@ pub fn instantiate_linked_prefab(world: &mut World, prefab: &PrefabAsset, source
     Ok(records.iter().map(|record| {
         let entity = entities[&record.stable_id];
         let link = record.prefab_link.as_ref().expect("linked instance record");
-        world.entity_mut(entity).insert(PrefabInstanceNode::from_link(link, root, state.clone()));
+        world.entity_mut(entity).insert(PrefabInstanceNode::from_link(link, root, state.clone(), record.prefab_audio_tracked));
         entity
     }).collect())
 }
@@ -274,7 +277,7 @@ pub(crate) fn restore_prefab_links(world: &mut World, records: &[EntityRecord], 
             .map_or(PrefabSourceState::MissingAsset, |source| source.state.clone());
         // Preserve an orphan's serialized link so a later source reconciliation can repair it.
         let root = roots.get(&link.instance_root_id).copied().unwrap_or(Entity::PLACEHOLDER);
-        world.entity_mut(entities[&record.stable_id]).insert(PrefabInstanceNode::from_link(link, root, state));
+        world.entity_mut(entities[&record.stable_id]).insert(PrefabInstanceNode::from_link(link, root, state, record.prefab_audio_tracked));
     }
 }
 
@@ -291,7 +294,7 @@ pub(crate) fn copy_prefab_links(world: &mut World, records: &[EntityRecord], ent
         link.instance_root_id = scene_record_id(world, root).expect("copied root stable ID");
         let state = world.get_resource::<PrefabSourceRegistry>().and_then(|registry| registry.get(&link.source))
             .map_or(PrefabSourceState::MissingAsset, |source| source.state.clone());
-        world.entity_mut(entities[&record.stable_id]).insert(PrefabInstanceNode::from_link(&link, root, state));
+        world.entity_mut(entities[&record.stable_id]).insert(PrefabInstanceNode::from_link(&link, root, state, record.prefab_audio_tracked));
     }
 }
 

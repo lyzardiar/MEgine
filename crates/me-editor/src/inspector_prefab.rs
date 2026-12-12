@@ -485,6 +485,7 @@ pub(crate) fn component_context_key(state: &EditorState) -> Option<String> {
         CompKind::Transform => "transform", CompKind::MeshFilter | CompKind::MeshRenderer | CompKind::Material => "mesh",
         CompKind::DirectionalLight => "dir_light", CompKind::PointLight => "point_light",
         CompKind::SpotLight => "spot_light", CompKind::Camera => "camera",
+        CompKind::AudioSource => "audio_source", CompKind::AudioListener => "audio_listener",
         CompKind::Light2D => "light_2d", CompKind::ShadowCaster2D => "shadow_caster_2d",
         CompKind::NavSurface3D => "navmesh_surface_3d",
         CompKind::NavLink3D => "navmesh_link_3d",

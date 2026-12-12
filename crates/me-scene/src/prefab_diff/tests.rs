@@ -24,9 +24,11 @@ fn keys(record: &EntityRecord) -> &BTreeSet<String> { &record.prefab_link.as_ref
 #[test]
 fn prefab_diff_registry_and_canonical_edit() {
     assert_eq!(fields::components().find(|component| component.whole.key == "mesh").unwrap().fields.len(), 20);
-    for valid in ["ui_text.line_height_scale", "particle_system_2d.color_gradient", "tilemap.cells", "scripts.17.@enabled",
+    for valid in ["audio_source", "audio_listener", "audio_source.volume", "audio_listener.enabled",
+        "ui_text.line_height_scale", "particle_system_2d.color_gradient", "tilemap.cells", "scripts.17.@enabled",
         "scripts.17.@script", "scripts.17.alpha", "animation_player_2d.bindings.42", "ui_image.fill.amount"] { key(valid); }
-    for invalid in ["mesh.typo", "audio_source.volume", "tilemap.chunks.1", "scripts.00.@script", "scripts.1.@field", "ui_image.fill", "animation_player_2d.bindings.0"] {
+    for invalid in ["mesh.typo", "audio_source.clip_id", "audio_source.play_requested", "audio_listener.active",
+        "tilemap.chunks.1", "scripts.00.@script", "scripts.1.@field", "ui_image.fill", "animation_player_2d.bindings.0"] {
         assert!(invalid.parse::<PrefabFieldId>().is_err(), "{invalid}");
     }
     assert!(canon_eq(&[0.0_f32, -0.0], &[-0.0, 0.0]).unwrap());
@@ -372,4 +374,70 @@ fn raycast_padding_tracks_image_and_text_as_independent_prefab_fields() {
     reset.ui_image = source.ui_image.clone();
     let edit = track_prefab_edits(&after, &reset, Some(&source), &HashMap::new()).unwrap();
     assert_eq!(edit.overridden_fields, BTreeSet::from(["ui_text.raycast_padding".into()]));
+}
+
+#[test]
+fn prefab_audio_untracked_legacy_deltas_readd_and_source_removal_keep_local_values() {
+    let source = record(10, "Audio", "audio_source: Some((volume: 0.5, pitch: 1.0)), audio_listener: Some(())");
+    let mut legacy = record(20, "Audio", "audio_source: Some((volume: 0.25, pitch: 1.0))");
+    linked(&mut legacy, &PrefabSourceRef::default(), 20, 10);
+    let before = legacy.clone();
+    merge::inherit(&mut legacy, &source).unwrap();
+    assert_eq!(legacy, before); // No keys distinguish old edits or removals from inherited audio.
+    legacy.audio_source.as_mut().unwrap().pitch = 1.5;
+    let expected = BTreeSet::from(["audio_source.volume".to_owned(), "audio_source.pitch".to_owned()]);
+    let edit = track_prefab_edits(&before, &legacy, Some(&source), &HashMap::new()).unwrap();
+    assert_eq!(edit.overridden_fields, expected);
+    legacy.prefab_link.as_mut().unwrap().overridden_fields = edit.overridden_fields;
+    let mut absent = before.clone();
+    absent.audio_source = None;
+    absent.prefab_link.as_mut().unwrap().overridden_fields.insert("audio_source".into());
+    let readd = track_prefab_edits(&absent, &legacy, Some(&source), &HashMap::new()).unwrap();
+    assert_eq!(readd.overridden_fields, expected);
+    let offline = track_prefab_edits(&before, &legacy, None, &HashMap::new()).unwrap();
+    assert_eq!(offline.overridden_fields, BTreeSet::from(["audio_source".into()]));
+
+    merge::inherit(&mut legacy, &absent).unwrap();
+    assert_eq!(keys(&legacy), &BTreeSet::from(["audio_source".into()]));
+    assert_eq!(legacy.audio_source.unwrap().volume, 0.25);
+}
+
+#[test]
+fn prefab_audio_asset_hints_do_not_override_clip_or_routing() {
+    use me_audio::{AudioClipRef, MixerGroupRef};
+    use me_project::audio_mixer::MixerGroupId;
+    let mut original = record(10, "Audio", "audio_source: Some(())");
+    let author = original.audio_source.as_mut().unwrap();
+    let guid = AssetGuid::from_hash(b"clip");
+    author.clip = AudioClipRef::Asset { guid, path: "assets/bell.wav".into() };
+    author.output_group = Some(MixerGroupRef { id: MixerGroupId::MUSIC, name_hint: "Old name".into() });
+    let mut local = original.clone();
+    linked(&mut local, &PrefabSourceRef::default(), 10, 10);
+    let mut refreshed = local.clone();
+    let updated = refreshed.audio_source.as_mut().unwrap();
+    updated.clip = AudioClipRef::Asset { guid, path: "assets/renamed.wav".into() };
+    updated.output_group.as_mut().unwrap().name_hint = "Music".into();
+    let compare = |record: &EntityRecord| track_prefab_edits(&local, record, Some(&original), &HashMap::new()).unwrap();
+    assert!(!compare(&refreshed).has_effective_change);
+    let updated = refreshed.audio_source.as_mut().unwrap();
+    updated.clip = AudioClipRef::Asset { guid: AssetGuid::from_hash(b"another"), path: "assets/renamed.wav".into() };
+    updated.output_group.as_mut().unwrap().id = MixerGroupId::SFX;
+    assert_eq!(compare(&refreshed).overridden_fields, BTreeSet::from(["audio_source.clip".into(), "audio_source.routing".into()]));
+    let mut copied = original.clone();
+    for field in ["audio_source.clip", "audio_source.routing"] {
+        let field = key(field);
+        write_prefab_field(&mut copied, &field, read_prefab_field(&refreshed, &field).unwrap().as_ref()).unwrap();
+    }
+    assert_eq!(copied.audio_source, refreshed.audio_source);
+
+    // A local choice of a built-in bus must clear any inherited custom output.
+    let route = refreshed.audio_source.as_mut().unwrap();
+    route.bus = me_audio::AudioBus::Music;
+    route.output_group = None;
+    refreshed.prefab_audio_tracked = true;
+    let edit = compare(&refreshed);
+    refreshed.prefab_link.as_mut().unwrap().overridden_fields = edit.overridden_fields;
+    merge::inherit(&mut refreshed, &original).unwrap();
+    let local = refreshed.audio_source.unwrap();
+    assert_eq!((local.bus, local.output_group), (me_audio::AudioBus::Music, None));
 }

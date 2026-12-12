@@ -154,7 +154,7 @@ fn play_and_prefab_members_cannot_be_restructured() {
     state.is_playing = false;
     app.world.entity_mut(child).insert(PrefabInstanceNode {
         source: Default::default(), instance_root: root, instance_root_id: 1, source_entity_id: 2,
-        source_state: PrefabSourceState::MissingAsset, overridden_fields: Default::default(),
+        source_state: PrefabSourceState::MissingAsset, overridden_fields: Default::default(), audio_tracked: false,
     });
     state.create_empty_parent_selected(&mut app);
     state.spawn_gameobject("child", Some(child), &mut app);

@@ -155,6 +155,29 @@ const CORE: &[Component] = &[
                 },
             })
     },
+    component!(audio_source: volume, pitch, looping, loop_region, priority, play_on_awake, spatial, min_distance, max_distance;
+        Field {
+            read: |record| record.audio_source.as_ref().map(|source| {
+                let mut identity = source.clip.clone();
+                if let me_audio::AudioClipRef::Asset { guid, path } = &mut identity && !guid.is_zero() { path.clear(); }
+                Value::project(&source.clip, &identity)
+            }).transpose(),
+            ..field!(audio_source, "audio_source.clip" => clip)
+        },
+        // The output picker changes both together. A newly inherited custom group
+        // must never mask a local built-in bus choice, or vice versa.
+        Field {
+            key: "audio_source.routing",
+            read: |record| record.audio_source.as_ref().map(|source| {
+                Value::project(&(source.bus, &source.output_group), &(source.bus, source.output_group.as_ref().map(|group| group.id)))
+            }).transpose(),
+            write: |record, value| {
+                let source = record.audio_source.as_mut().ok_or(Error::ComponentMissing)?;
+                (source.bus, source.output_group) = required(value)?.decode()?;
+                Ok(())
+            },
+        }),
+    component!(audio_listener: enabled;),
     component!(camera: projection, orthographic_size, clear_flags, pixel_perfect_2d, fov_y_degrees, near, far, clear_color, active;),
     component!(camera_follow_2d: enabled, target, offset, dead_zone, damping, snap_on_start, on_target_changed,
         teleport_distance, bounds_enabled, bounds_min, bounds_max, bounds_shape, bounds_vertices;),

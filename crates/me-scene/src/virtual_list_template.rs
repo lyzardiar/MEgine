@@ -54,6 +54,7 @@ impl VirtualListTemplateSnapshot {
         for entity in nodes {
             let mut record = capture_entity_record(world, entity).ok_or(CanvasBindingError::InvalidTarget)?;
             record.prefab_link = None;
+            record.prefab_audio_tracked = false;
             if entity == root { record.parent_id = None; }
             map_references(&mut record, |_, id, missing| {
                 if !missing && !internal.contains(&id)

@@ -405,8 +405,32 @@ pub fn track_prefab_edits(before: &EntityRecord, after: &EntityRecord, source: O
     let remaining = diff_prefab_instance(&after, source, source_to_instance)?
         .into_iter().map(|difference| difference.field).collect::<BTreeSet<_>>();
     if before.prefab_link.is_some() {
+        // A legacy edit must also claim any pre-existing, untracked local values.
+        // Re-adding a removed component can replace its presence override with
+        // field overrides, even though the ordinary before/after diff has no leaves.
+        let mut claimed_audio = [false; 2];
         for difference in &changed {
             let key = difference.field.as_str();
+            let audio = match key.split('.').next() {
+                Some("audio_source") => Some((0, "audio_source")),
+                Some("audio_listener") => Some((1, "audio_listener")),
+                _ => None,
+            };
+            if let Some((index, component)) = audio {
+                if claimed_audio[index] { continue; }
+                if !before.prefab_audio_tracked || key == component || keys.contains(component) {
+                    claimed_audio[index] = true;
+                    keys.remove(component);
+                    clear_component_fields(&mut keys, component);
+                    if source.is_some() {
+                        keys.extend(remaining.iter().filter(|key| key.component_key() == Some(component)).map(|key| key.as_str().to_owned()));
+                    } else {
+                        // Without a template we cannot identify the inherited fields.
+                        keys.insert(component.to_owned());
+                    }
+                    continue;
+                }
+            }
             if difference.is_root_placement { continue; }
             if matches!(difference.kind, PrefabDifferenceKind::AddedComponent | PrefabDifferenceKind::RemovedComponent) {
                 clear_component_fields(&mut keys, key);
@@ -435,6 +459,9 @@ fn clear_component_fields(keys: &mut BTreeSet<String>, component: &str) {
 pub(crate) fn revert_prefab_records(scene: &mut crate::SceneAsset, registry: &mut crate::PrefabSourceRegistry, root: u64, reset_origin: bool) -> Result<(), PrefabDiffError> {
     for record in &mut scene.entities {
         if let Some(link) = &mut record.prefab_link && link.instance_root_id == root {
+            // Explicit Revert Instance discards local values and opts legacy
+            // members into inheritance, including audio that had no keys.
+            record.prefab_audio_tracked = true;
             link.overridden_fields.clear();
             if record.stable_id == root {
                 if reset_origin {

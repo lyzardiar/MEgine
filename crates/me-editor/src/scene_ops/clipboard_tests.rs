@@ -154,7 +154,7 @@ fn play_mode_and_locked_prefab_members_block_hierarchy_mutations() {
     state.is_playing = false;
     app.world.entity_mut(root).insert(PrefabInstanceNode {
         source: Default::default(), instance_root: parent, instance_root_id: 1, source_entity_id: 2,
-        source_state: PrefabSourceState::MissingAsset, overridden_fields: Default::default(),
+        source_state: PrefabSourceState::MissingAsset, overridden_fields: Default::default(), audio_tracked: false,
     });
     state.cut_selected_entity(&mut app);
     state.paste_entity(true, &mut app);
