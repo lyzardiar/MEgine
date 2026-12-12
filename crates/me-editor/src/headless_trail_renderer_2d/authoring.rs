@@ -43,7 +43,7 @@ pub(super) fn run(out: &Path) -> Result<EvidenceCase> {
         ("drag_escape", Replay::drag_escape),
         ("delete_undo", Replay::delete_undo),
     ] {
-        record(&mut case, key, Replay::new(&out).and_then(|mut editor| {
+        record(&mut case, key, Replay::new(&out, key == "reset_component").and_then(|mut editor| {
             editor.select(AUTHORED)?;
             editor.expect_trail(AUTHORED, Some(&authored))?;
             editor.expect_state([0, 0], false)?;
@@ -51,7 +51,7 @@ pub(super) fn run(out: &Path) -> Result<EvidenceCase> {
         }));
     }
     for (key, file, binary) in [("ron_roundtrip", "TR-08.mscene.ron", false), ("binary_roundtrip", "TR-08.mscene.bin", true)] {
-        record(&mut case, key, Replay::new(&out).and_then(|mut editor| editor.roundtrip(&out.join(file), file, binary, &authored)));
+        record(&mut case, key, Replay::new(&out, false).and_then(|mut editor| editor.roundtrip(&out.join(file), file, binary, &authored)));
     }
     Ok(case)
 }
@@ -85,16 +85,18 @@ struct Replay {
 }
 
 impl Replay {
-    fn new(out: &Path) -> Result<Self> {
+    fn new(out: &Path, paired: bool) -> Result<Self> {
         let assets = out.join("assets");
         fs::create_dir_all(&assets).map_err(display)?;
         let mut replay = Self { app: crate::build_editor_app(true), state: EditorState::for_project(out.to_owned(), assets),
             input: EditorInputController::default() };
-        // Keep one blank target for Add and one non-default component for full-field restoration.
+        // The stale-menu case needs two trails in the saved baseline. Injecting the
+        // second one after load would be an unsaved edit independent of Reset.
         let trail = ron::to_string(&full_fixture()).map_err(display)?;
+        let peer = if paired { format!(", trail_renderer_2d: Some({trail})") } else { String::new() };
         let path = out.join("fixture.mscene.ron");
         fs::write(&path, format!(r#"(schema_version: {SCENE_SCHEMA_VERSION}, name: "TR-08 authoring", entities: [
-            (stable_id: {EMPTY}, name: "Add target", tag: "", translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0)),
+            (stable_id: {EMPTY}, name: "Add target", tag: "", translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0){peer}),
             (stable_id: {AUTHORED}, name: "Authored trail", tag: "", translation: (1.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
                 trail_renderer_2d: Some({trail})),
         ])"#)).map_err(display)?;
@@ -260,7 +262,7 @@ impl Replay {
         preview(&self.tree(), authored)?;
         self.click(MENU)?;
         // A selection change between opening and activating the menu must not retarget it.
-        self.app.world.entity_mut(other).insert(authored.clone());
+        self.expect_trail(EMPTY, Some(authored))?;
         self.state.selected = Some(other);
         crate::control_actions::handle_unity_command(RESET, &mut self.state, &mut self.app, None);
         self.expect_trail(EMPTY, Some(authored))?;
@@ -344,7 +346,7 @@ impl Replay {
         require(hint.contains("自动断段已关闭"), || format!("zero teleport distance did not show its disabled state: {hint}"))?;
         self.key(KeyCode::KeyZ, CTRL);
         self.expect_trail(AUTHORED, Some(before))?;
-        self.expect_state([undo, 1], true)?;
+        self.expect_state([undo, 1], false)?;
         self.key(KeyCode::KeyY, CTRL);
         self.expect_trail(AUTHORED, Some(&authored))?;
         self.expect_state([undo + 1, 0], true)?;
@@ -380,7 +382,7 @@ impl Replay {
         self.expect_state([history[0] + 1, 0], true)?;
         self.key(KeyCode::KeyZ, CTRL);
         self.expect_trail(AUTHORED, Some(before))?;
-        self.expect_state([history[0], 1], true)?;
+        self.expect_state([history[0], 1], false)?;
         self.key(KeyCode::KeyY, CTRL);
         self.expect_trail(AUTHORED, Some(&authored))?;
         self.expect_state([history[0] + 1, 0], true)?;
@@ -409,7 +411,7 @@ impl Replay {
         self.key(KeyCode::KeyZ, CTRL);
         self.expect_trail(AUTHORED, Some(authored))?;
         self.expect_trail(EMPTY, None)?;
-        self.expect_state([history[0], 1], true)?;
+        self.expect_state([history[0], 1], false)?;
         Ok(json!({"deleted_stable_id": AUTHORED, "restored": self.trail(AUTHORED)?, "undo_redo": self.history()}))
     }
 
@@ -439,8 +441,10 @@ fn trail_component_reset_native_menu_undo_and_locked_target() {
     let stage = me_project::StagingDir::new(&base.canonicalize().unwrap()).unwrap();
     let out = stage.path().to_owned();
     std::thread::Builder::new().stack_size(8 * 1024 * 1024).spawn(move || {
-        let mut editor = Replay::new(&out)?;
-        editor.select(AUTHORED)?;
-        editor.reset_component(&full_fixture())
-    }).unwrap().join().unwrap().unwrap();
+        let case = run(&out).unwrap();
+        assert_eq!(case.checks.len(), 9);
+        for (name, check) in case.checks {
+            assert_eq!(check["passed"], true, "{name}: {check}");
+        }
+    }).unwrap().join().unwrap();
 }
