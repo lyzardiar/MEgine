@@ -35,16 +35,24 @@ impl Editor {
         crate::control_actions::route_dynamic_click("Fav_Audio", false, &mut self.state, &mut self.app, None);
         require(matches!(self.state.project_favorite, Some(crate::theme_ext::AssetFavorite::AllAudio)), "Audio favorite did not take effect")?;
         let favorites = self.state.project_items();
-        let choices = audio::input::choices(&self.state, &self.app);
+        let catalog = self.host().clip_catalog(&self.app, &self.state.project_root)
+            .ok_or("real Editor audio catalog is not installed")?;
+        let choices = catalog.entries();
         for path in [&wav, &ogg] {
-            require(choices.iter().any(|(p, _)| p.file_name() == path.file_name())
+            require(choices.iter().any(|entry| entry.path.file_name() == path.file_name())
                 && filter.iter().any(|p| p.path.file_name() == path.file_name())
                 && favorites.iter().any(|p| p.path.file_name() == path.file_name()), "valid fixture is missing from a Project Audio filter or picker")?;
         }
         for (name, _) in &inputs {
             let path = folder.join(name);
-            require(choices.iter().all(|(p, _)| p.file_name() != path.file_name()), format!("invalid clip listed in picker: {name}"))?;
-            require(filter.iter().chain(&favorites).all(|p| p.path.file_name() != path.file_name()), format!("invalid clip listed by Project Audio filters: {name}"))?;
+            require(choices.iter().all(|entry| entry.path.file_name() != path.file_name()), format!("invalid clip listed in picker: {name}"))?;
+            // Project must expose unimported WAV and Ogg files for inspection.
+            // Only the AudioSource picker is restricted to available clip assets.
+            let visible = matches!(*name, "rate.wav" | "nan.wav" | "chain.ogg");
+            for list in [&filter, &favorites] {
+                require(list.iter().any(|p| p.path.file_name() == path.file_name()) == visible,
+                    format!("unexpected visibility of {name} in Project Audio filters"))?;
+            }
         }
         let mut errors = serde_json::Map::new();
         for (name, _) in inputs {

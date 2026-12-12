@@ -19,6 +19,7 @@ use std::{
 use winit::keyboard::KeyCode;
 
 #[cfg(test)]
+#[path = "audio_clip_picker/tests.rs"]
 mod tests;
 
 const SEARCH: &str = "AudioClipSearchInput";
@@ -28,8 +29,8 @@ const ASSET: &str = "AudioClip_Asset_";
 const ANCHOR: &str = "AudioClipPickBtn";
 const BUILTINS: [(&str, &str); 3] = [
     ("AudioClip_None", "(None)"),
-    ("AudioClip_BuiltIn_chime", "chime 路 523.25 Hz 路 0.25 s"),
-    ("AudioClip_BuiltIn_beep", "beep 路 440.0 Hz 路 0.15 s"),
+    ("AudioClip_BuiltIn_chime", "chime · 523.25 Hz · 0.25 s"),
+    ("AudioClip_BuiltIn_beep", "beep · 440.0 Hz · 0.15 s"),
 ];
 
 #[derive(Clone)]

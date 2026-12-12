@@ -1,4 +1,4 @@
-//! MEngine v2 Pure-Rust Native Editor (`me-editor` 路 Unity-Aligned Workspace).
+//! MEngine v2 Pure-Rust Native Editor (`me-editor` · Unity-Aligned Workspace).
 //! Built 100% on `me-ui` + `me-gpu` + `me-render` + `me-physics` + `me-audio` + `me-anim` + `me-agent`.
 
 mod agent_panel;
@@ -301,7 +301,7 @@ fn build_editor_shell_app(headless_audio: bool) -> App {
 
 pub(crate) fn gpu_label(gpu: &GpuDevice) -> String {
     let info = gpu.adapter.get_info();
-    format!("{:?} 路 {}", info.backend, info.name)
+    format!("{:?} · {}", info.backend, info.name)
 }
 
 const RESIZE_BAND: f64 = 5.0;
