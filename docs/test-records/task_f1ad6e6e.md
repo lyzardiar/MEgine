@@ -57,3 +57,28 @@
 - `git fetch origin rewrite/v2` 退出 0；检查时主干为 `2c8ab23f6dd9ed0f4518edd4562c1b987aae4130`，`git merge-base --is-ancestor f27f1b6 origin/rewrite/v2` 退出 0。`git diff --name-only f27f1b6 origin/rewrite/v2 -- Cargo.toml Cargo.lock .cargo crates third_party scripts` 仅列出外部项目对话框和 SpriteShape Inspector 的三个文件；未发现本单作者栏裁切修复或骨骼候选夹具。
 - 已检查共享候选目录及相关提交；未发现包含上述修复的集成候选。`f27f1b6` 仍保留上一节的通过与失败证据，不能作为修复后的验收结果。本次未构建新候选，未重复运行无修复版本。
 - 待程序修复作者工具栏裁切及提供骨骼候选夹具并合入主干后，冻结或复用同一集成 Release，重跑 409／381／200 px 作者回放、骨骼最短弧与 Stop 释放及受影响回归，再更新三项视觉走查入口。当前作者回放失败，后两档与候选骨骼专项未执行；整单未通过。总台账由制作人按本分片汇总。
+
+## 含窄窗和骨骼修复的候选 735f657
+
+- 签收基线核查 `c81b1be`。远端 `rewrite/v2` 为 `735f657157d098d1c9f01802586832e2d3abbc73`，`git merge-base --is-ancestor bd078d5 735f657` 退出 `0`。本工作树 `8cba88d1d7bbefcf92b5139ae9a4fdbbb6c55cd4` 与该主干仅有两份 QA 文档差异。核查 38 份冻结清单，未找到相同构建输入。
+- `cargo build --locked --release -p me-editor -p me-player -p me-cli --bins --message-format=short` 使用受管共享 `target/`，退出 `0`，Cargo 用时 16 分 07 秒。构建日志 `release-build.log` SHA-256 `ce478391717172fb51e4cf0f107dd2ca549b1f39ba5cb9a86d521d2e2972e690`。Windows x64 MSVC，Release 默认特性，Cargo.lock SHA-256 `99377ccc077b0836254c04f5b22a7d02ba42d7a3974284d2d022f40fc7a33cc3`。
+- `$candidate` 为 `G:/work/github/MEgine/tmp/shared-release-candidates/735f657`。`candidate.json` SHA-256 `46772f9126a3fc7acf8762dd66c7ce266c510ea38b2d6e0ce40babd1741fc884`。冻结后重新核对三文件字节数和 SHA-256，均与清单一致。
+
+| 文件 | SHA-256 |
+| --- | --- |
+| `me-editor.exe` | `447a25bed983aa652d3ecd8acefff6ab368878110a3bb2ac6104ec9221805608` |
+| `me-player.exe` | `d7de134d868ce6b27b9101a25655cb523d8a4e00b24170577b50c15a70d9e911` |
+| `me-cli.exe` | `fe8f2e7865988f6c38cad19eb843a698eee5d50ffedc3b36d2505eff70a2429c` |
+
+`$run` 为 `G:/work/github/MEgine/tmp/docs-artifacts/task_f1ad6e6e/735f657`。以下证据路径相对 `$run`。
+
+| 验收项 | 实际命令 | 退出码及实测结果 |
+| --- | --- | --- |
+| 作者夹具 | `python scripts/verify-animator-override-layer.py --prepare "$run/fixture-preflight/author"` | `0`，日志 `fixture-preflight/prepare-author.log` |
+| 骨骼夹具预检 | `python scripts/verify-animator-override-layer.py --prepare-bone "$run/fixture-preflight/bone"` | `0`，生成四个场景，日志 `fixture-preflight/prepare-bone.log` |
+| AOL-U01～07 作者三档 | `& "$candidate/me-editor.exe" --nographics --verify-animator-override-layer-authoring "$run/author-single" --project "$run/fixture-preflight/author" --width $width`，`$width` 依次为 `409`、`381`、`200` | 均为 `0`，逐档 36／35／35 个检查帧。Save 中心命中、保存重开、Preview 和 Play 通过，200 px 的短视口滚动及 Graph 返回通过。`author-single/exit-codes.json` 记录四次退出码。 |
+| AOL-U01～07 全档入口 | `& "$candidate/me-editor.exe" --nographics --verify-animator-override-layer-authoring "$run/author-all" --project "$run/fixture-preflight/author"` | `0`，三档共 106 个检查帧。实测报告 `author-all/{409,381,200}/verdict.json`。 |
+| 骨骼最短弧与 Stop | `python scripts/verify-animator-override-layer.py --bone "$candidate/me-editor.exe" "$candidate/me-player.exe" "$run/bone"` | `0`，四案双端轨迹对账通过，各进程退出 `0`。实测 F0 旋转 `170°`、`175°`、`180°`、`−170°`，平移和缩放通过。Stop 后覆盖为空、两个关节恢复绑定姿态。`bone/bone-comparison.json` SHA-256 `e350f56707eac8fab17e5bce5b4568ac3638f643fbaacfa64eeefc84bbaa8900`。 |
+
+- Animator 视觉走查入口 `author-all/{409,381,200}/`，含保存、重开、Preview 和 Play 的离屏帧。200 px `saved.png` SHA-256 `ac7e200f081675953da4285aae239200c4f1dec5db35a097ab0680cd0a1b183e`。
+- 既有证据按原候选保留。`dfa4efd` 的 Web 和定向双端 PCM、`a224d65` 的双 ABI APK 签名验签与 PCM、`f27f1b6` 的 Mixer、Animator 轨迹和 Cooked Player VFS，以及 `289084e` 的八项源码测试。修复后的 Mixer 走查、Animator 共享轨迹兼容和隔离 Cook 回归待本候选分项回执。
