@@ -989,6 +989,23 @@ impl EditorInputController {
             if name == "RectEditPrefSizeBtn" { crate::canvas_layout_ui::reveal_preferred(state, app, tree); }
             return;
         }
+        if button == MouseButton::Left && btn_state.is_pressed()
+            && (name.starts_with("ProjItem_") || name.starts_with("ProjSlice_"))
+            && crate::project_panel::hit::current(tree, self.cursor_px, &name, state)
+        {
+            let cursor = state.project_slice_at(&name)
+                .map(|(path, key)| crate::project_panel::rows::Cursor::Slice { path: path.to_owned(), key })
+                .or_else(|| crate::canvas_ops::project_drag_asset(state, &name).map(|asset| crate::project_panel::rows::Cursor::Asset(asset.path)));
+            if let Some(cursor) = cursor {
+                let ctrl = self.modifiers.control_key();
+                let shift = self.modifiers.shift_key();
+                if ctrl || shift {
+                    crate::project_panel::selection::modified_click(state, cursor, ctrl, shift);
+                    return;
+                }
+                crate::project_panel::selection::clear(state);
+            }
+        }
         if let Some(index) = name.strip_prefix("ProjSliceFold_").and_then(|index| index.parse::<usize>().ok())
             && let Some(entry) = state.asset_index.get(index)
             && let Some(source) = state.project_sprite_sources.get(&entry.path)

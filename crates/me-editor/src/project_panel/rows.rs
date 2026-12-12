@@ -339,10 +339,15 @@ pub(super) fn build(
                         badge: Some((&format!("#{}", slice.id), pk::MUTED)),
                         selected: state.selected_asset.as_ref() == Some(&entry.path)
                             && state.project_sprite_slice == slice.id
-                            || matches!(&state.project_keyboard_cursor, Some(Cursor::Slice { path, key }) if path == &entry.path && key.guid == source.guid && key.slice_id == slice.id),
+                            || matches!(&state.project_keyboard_cursor, Some(Cursor::Slice { path, key }) if path == &entry.path && key.guid == source.guid && key.slice_id == slice.id)
+                            || super::selection::contains(state, &Cursor::Slice { path: entry.path.clone(), key: me_asset::SpriteKey { guid: source.guid, slice_id: slice.id } }),
                         focused_panel,
                     },
                 );
+                if matches!(&state.project_keyboard_cursor, Some(Cursor::Slice { path, key }) if path == &entry.path && key.guid == source.guid && key.slice_id == slice.id) {
+                    let style = tree.get(row).unwrap().style;
+                    tree.set_style(row, UiStyle { border_width: 2.0, border_color: pk::HI, ..style });
+                }
                 if let Some(icon) = row_icon(tree, row) {
                     let _ =
                         thumbnails::attach_slice(tree, icon, row_index, source.index, entry, slice);
@@ -413,13 +418,34 @@ impl Layout {
     }
 }
 
-pub(crate) fn key(state: &mut EditorState, app: &mut me_app::App, code: winit::keyboard::KeyCode, _shift: bool) -> bool {
+// Only range selection, select all and copying paths need display order.
+pub(super) fn displayed(state: &EditorState) -> Vec<Cursor> {
+    let filtered = state.project_matches();
+    let cache = state.project_rows.0.borrow();
+    let Some(layout) = cache.as_ref() else { return Vec::new(); };
+    if !layout.matches(state, filtered.as_ref(), layout.columns) { return Vec::new(); }
+    let items = filtered.as_deref().unwrap_or(&state.disk_entries);
+    let mut order = Vec::with_capacity(items.len());
+    for row in 0..layout.total_rows {
+        for col in 0..layout.columns_at(items, row) {
+            if let Some(cursor) = layout.cursor(state, items, (row, col)) { order.push(cursor); }
+        }
+    }
+    order
+}
+
+pub(crate) fn key(state: &mut EditorState, app: &mut me_app::App, code: winit::keyboard::KeyCode, shift: bool, ctrl: bool, alt: bool) -> bool {
     use crate::state::{FocusPanel, OpenMenu};
     use winit::keyboard::KeyCode as K;
     if state.focus_panel != FocusPanel::Project || state.focused_input != crate::state::FocusedInput::None
         || state.open_menu != OpenMenu::None || state.submenu_id.is_some()
         || state.active_modal != crate::state::ActiveModal::None || state.is_playing || state.script_debug.paused.is_some()
     { return false; }
+    if ctrl && !alt && code == K::KeyA { return super::selection::select_all(state); }
+    if ctrl && alt && code == K::KeyC && super::selection::count(state) > 0 {
+        return super::selection::copy_paths(state);
+    }
+    if ctrl || alt { return false; }
     if !matches!(code, K::Home | K::End | K::PageDown | K::PageUp | K::ArrowLeft | K::ArrowRight
         | K::ArrowUp | K::ArrowDown | K::Enter | K::NumpadEnter) { return false; }
     let mut cache = state.project_rows.0.borrow_mut();
@@ -440,12 +466,17 @@ pub(crate) fn key(state: &mut EditorState, app: &mut me_app::App, code: winit::k
         K::Home => (0, 0),
         K::End => (last, layout.columns_at(items, last).saturating_sub(1)),
         K::Enter | K::NumpadEnter => {
+            if super::selection::is_multi(state) {
+                state.status_message = "Choose a single Project item before opening it".into();
+                return true;
+            }
             let Some(target) = found.and_then(|at| layout.cursor(state, items, at)) else { return true; };
             drop(cache);
             let context = match target {
                 Cursor::Asset(path) => crate::project_panel::hit::Context::asset(path.clone(), path.is_dir(), [0.0, 0.0]),
                 Cursor::Slice { path, key } => crate::project_panel::hit::Context::slice(path, key, [0.0, 0.0]),
             };
+            super::selection::clear(state);
             context.select(state, app);
             return true;
         }
@@ -467,7 +498,7 @@ pub(crate) fn key(state: &mut EditorState, app: &mut me_app::App, code: winit::k
     state.project_scroll = next_scroll.clamp(0.0, state.scroll_max.get()[2].max(0.0));
     state.script_ui.project_scroll.set(None);
     state.tile_palette.take_project_reveal_offset();
-    state.project_keyboard_cursor = Some(target);
+    super::selection::keyboard_extend(state, target, shift);
     true
 }
 

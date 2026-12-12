@@ -19,6 +19,7 @@ pub(crate) mod material_previews;
 mod model_previews;
 pub(crate) mod rows;
 pub(crate) mod hit;
+pub(crate) mod selection;
 pub(crate) mod split;
 pub(crate) mod thumbnails;
 #[cfg(test)]
@@ -331,7 +332,14 @@ fn build_project_main(tree: &mut UiTree, state: &EditorState, w: f32, h: f32) ->
     let l2 = kit::hline(tree, "ProjectFoot::line");
     tree.add_child(main, l2);
     let foot = kit::row(tree, "ProjectFoot", FOOT_H, 6.0, [12.0, 10.0]);
-    if let Some(p) = &state.selected_asset {
+    let selected_count = selection::count(state);
+    if selected_count > 0 {
+        let label = kit::text_grow(tree, "ProjectFoot::path", &format!("{selected_count} selected"), 12.0, pk::HI, FontKind::SansSemibold);
+        tree.add_child(foot, label);
+        let copy = kit::icon_btn(tree, state, "ProjCopyPathsBtn", ic::COPY, 22.0, 13.0, false, pk::TEXT);
+        tree.get_mut(copy).unwrap().accessible_label = Some(format!("Copy paths for {selected_count} selected items"));
+        tree.add_child(foot, copy);
+    } else if let Some(p) = &state.selected_asset {
         let e = state.asset_index.iter().find(|e| &e.path == p);
         let (g, c) = e.map(|e| asset_icon(e, false)).unwrap_or((ic::FILE, pk::MUTED));
         let i = kit::icon(tree, "ProjectFoot::ic", g, 13.0, c);
@@ -422,6 +430,10 @@ fn asset_list_row(tree: &mut UiTree, state: &EditorState, i: usize, entry: &Disk
         selected: project_asset_highlight(state, &entry.path),
         focused_panel,
     });
+    if project_asset_keyboard_focus(state, &entry.path) {
+        let style = tree.get(row).unwrap().style;
+        tree.set_style(row, UiStyle { border_width: 2.0, border_color: pk::HI, ..style });
+    }
     if let Some(icon) = row_icon(tree, row) {
         let _ = thumbnails::attach(tree, icon, i, entry, 18.0, 0.0);
     }
@@ -440,6 +452,11 @@ fn project_asset_highlight(state: &EditorState, path: &std::path::Path) -> bool 
     state.tile_palette.project_reveal().as_deref() == Some(path)
         || (state.selected_asset.as_deref() == Some(path) && state.project_sprite_slice == 0)
         || matches!(&state.project_keyboard_cursor, Some(rows::Cursor::Asset(cursor)) if cursor == path)
+        || selection::contains(state, &rows::Cursor::Asset(path.to_owned()))
+}
+
+fn project_asset_keyboard_focus(state: &EditorState, path: &std::path::Path) -> bool {
+    matches!(&state.project_keyboard_cursor, Some(rows::Cursor::Asset(cursor)) if cursor == path)
 }
 
 fn asset_tile(tree: &mut UiTree, state: &EditorState, i: usize, e: &DiskAssetEntry, z: f32, focused_panel: bool) -> UiNodeId {
@@ -463,8 +480,8 @@ fn asset_tile(tree: &mut UiTree, state: &EditorState, i: usize, e: &DiskAssetEnt
             gap: 4.0,
             pad: Some([2.0, 4.0, 2.0, 4.0]),
             corner_radius: 5.0,
-            border_width: if selected && focused_panel { 1.0 } else { 0.0 },
-            border_color: pk::SEL_BORDER,
+            border_width: if selected && focused_panel { if project_asset_keyboard_focus(state, &e.path) { 2.0 } else { 1.0 } } else { 0.0 },
+            border_color: if project_asset_keyboard_focus(state, &e.path) { pk::HI } else { pk::SEL_BORDER },
             fill_color: fill,
             align_items: Some(Align::Center),
             flex_shrink: 0.0,

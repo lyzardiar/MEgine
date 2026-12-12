@@ -141,6 +141,18 @@ pub fn handle_unity_command(
         crate::modal_windows::confirm_command(name, state, app, renderer);
         return true;
     }
+    if crate::project_panel::selection::is_multi(state) || crate::project_panel::selection::has_foreign_target(state) {
+        if matches!(name, "AssetCopyPathBtn" | "ProjCopyPathsBtn") {
+            return crate::project_panel::selection::copy_paths(state);
+        }
+        if matches!(name,
+            "AssetOpenSelectedBtn" | "AssetPlaceSpriteBtn" | "AssetDelBtn" | "AssetRestoreBtn"
+            | "AssetRenameBtn" | "AssetDupBtn" | "AssetAttachToChatBtn" | "AssetReimportBtn"
+            | "AssetFindRefsBtn" | "AssetFindUnresolvedBtn" | "AssetRevealBtn" | "Win_Inspector"
+        ) {
+            return crate::project_panel::selection::block_single_action(state, "This command");
+        }
+    }
     if crate::external_project_ui::command(name, state, app) { return true; }
     if crate::inspector_image_fill::gradient::command(name, state, app) { return true; }
     if crate::render_texture_actions::command(name, state, app) { return true; }
@@ -373,7 +385,8 @@ pub fn handle_unity_command(
         "AssetDelBtn" => state.delete_selected_asset(),
         "AssetRestoreBtn" => crate::asset_db::trash::restore(state, app),
         "AssetRenameBtn" => state.begin_rename_selected_asset(),
-        "AssetCopyPathBtn" => state.copy_selected_asset_path(),
+        "AssetCopyPathBtn" => { if crate::project_panel::selection::is_multi(state) { crate::project_panel::selection::copy_paths(state); } else { state.copy_selected_asset_path(); } }
+        "ProjCopyPathsBtn" => { crate::project_panel::selection::copy_paths(state); }
         "AssetAttachToChatBtn" => crate::asset_db::file_actions::attach(state),
         "AssetReimportBtn" if state.project_sprite_slice != 0 => {}
         "AssetReimportBtn" => {

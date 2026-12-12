@@ -1,0 +1,269 @@
+//! Stable multi-selection for the Project grid/list. Selection is independent of
+//! the single asset being inspected; commands must opt into a safe batch action.
+
+use super::rows::Cursor;
+use crate::state::{EditorState, FocusPanel};
+use std::{cell::RefCell, collections::HashSet, path::PathBuf};
+
+#[derive(Default)]
+pub(crate) struct Selection(RefCell<SelectionState>);
+
+#[derive(Default)]
+struct SelectionState {
+    items: HashSet<Cursor>,
+    anchor: Option<Cursor>,
+    focus: Option<Cursor>,
+    generation: Option<u64>,
+}
+fn sync(state: &EditorState) -> std::cell::RefMut<'_, SelectionState> {
+    let generation = state.project_display_revision.generation(state);
+    let mut selected = state.project_selection.0.borrow_mut();
+    if selected.generation != Some(generation) {
+        selected.items.clear();
+        selected.anchor = None;
+        selected.focus = None;
+        selected.generation = Some(generation);
+    }
+    selected
+}
+
+pub(crate) fn count(state: &EditorState) -> usize {
+    sync(state).items.len()
+}
+
+pub(crate) fn is_multi(state: &EditorState) -> bool {
+    count(state) > 1
+}
+
+pub(crate) fn has_foreign_target(state: &EditorState) -> bool {
+    let selected = sync(state);
+    if selected.items.len() > 1 {
+        return true;
+    }
+    selected.items.iter().any(|cursor| match cursor {
+        Cursor::Asset(path) => {
+            state.selected_asset.as_ref() != Some(path) || state.project_sprite_slice != 0
+        }
+        Cursor::Slice { .. } => true,
+    })
+}
+
+pub(crate) fn contains(state: &EditorState, cursor: &Cursor) -> bool {
+    sync(state).items.contains(cursor)
+}
+
+pub(crate) fn clear(state: &EditorState) {
+    let mut selected = sync(state);
+    selected.items.clear();
+    selected.anchor = None;
+    selected.focus = None;
+}
+
+pub(crate) fn single(state: &EditorState, cursor: Cursor) {
+    let mut selected = sync(state);
+    selected.items.clear();
+    selected.items.insert(cursor.clone());
+    selected.anchor = Some(cursor.clone());
+    selected.focus = Some(cursor);
+}
+
+fn set_range(items: &mut SelectionState, order: &[Cursor], target: &Cursor, union: bool) {
+    let anchor = items
+        .anchor
+        .clone()
+        .unwrap_or_else(|| items.focus.clone().unwrap_or_else(|| target.clone()));
+    let Some(a) = order.iter().position(|item| item == &anchor) else {
+        items.anchor = Some(target.clone());
+        items.items.clear();
+        items.items.insert(target.clone());
+        items.focus = Some(target.clone());
+        return;
+    };
+    let Some(b) = order.iter().position(|item| item == target) else {
+        return;
+    };
+    if !union {
+        items.items.clear();
+    }
+    let (start, end) = if a <= b { (a, b) } else { (b, a) };
+    for item in &order[start..=end] {
+        items.items.insert(item.clone());
+    }
+    items.anchor = Some(anchor);
+    items.focus = Some(target.clone());
+}
+
+pub(crate) fn modified_click(state: &mut EditorState, target: Cursor, ctrl: bool, shift: bool) {
+    if shift {
+        let order = super::rows::displayed(state);
+        let mut selected = sync(state);
+        set_range(&mut selected, &order, &target, ctrl);
+        drop(selected);
+    } else if ctrl {
+        let mut selected = sync(state);
+        if selected.items.remove(&target) {
+            if selected.anchor.as_ref() == Some(&target) {
+                selected.anchor = selected
+                    .focus
+                    .clone()
+                    .filter(|focus| selected.items.contains(focus));
+            }
+        } else {
+            if selected.anchor.is_none() {
+                selected.anchor = Some(target.clone());
+            }
+            selected.items.insert(target.clone());
+        }
+        selected.focus = Some(target.clone());
+        drop(selected);
+    }
+    state.project_keyboard_cursor = Some(target);
+    state.focus_panel = FocusPanel::Project;
+}
+
+pub(crate) fn keyboard_extend(state: &mut EditorState, target: Cursor, extend: bool) {
+    if extend {
+        let order = super::rows::displayed(state);
+        let mut selected = sync(state);
+        set_range(&mut selected, &order, &target, false);
+        selected.focus = Some(target.clone());
+        drop(selected);
+    } else {
+        let mut selected = sync(state);
+        selected.items.clear();
+        selected.anchor = Some(target.clone());
+        selected.focus = Some(target.clone());
+        drop(selected);
+    }
+    state.project_keyboard_cursor = Some(target);
+    state.focus_panel = FocusPanel::Project;
+}
+
+pub(crate) fn select_all(state: &mut EditorState) -> bool {
+    let order = super::rows::displayed(state);
+    if order.is_empty() {
+        return false;
+    }
+    let mut selected = sync(state);
+    let anchor = order.first().cloned();
+    let focus = order.last().cloned();
+    selected.items = order.into_iter().collect();
+    selected.anchor = anchor;
+    selected.focus = focus.clone();
+    drop(selected);
+    if let Some(focus) = focus {
+        state.project_keyboard_cursor = Some(focus);
+    }
+    state.focus_panel = FocusPanel::Project;
+    true
+}
+
+pub(crate) fn ordered_paths(state: &EditorState) -> Vec<PathBuf> {
+    let order = super::rows::displayed(state);
+    let selected = sync(state);
+    let mut paths = Vec::new();
+    let mut unique = HashSet::new();
+    for cursor in order {
+        if !selected.items.contains(&cursor) {
+            continue;
+        }
+        let path = match cursor {
+            Cursor::Asset(path) | Cursor::Slice { path, .. } => path,
+        };
+        if unique.insert(path.clone()) {
+            paths.push(path);
+        }
+    }
+    paths
+}
+
+pub(crate) fn copy_paths(state: &mut EditorState) -> bool {
+    copy_paths_with(
+        state,
+        crate::inspector_panel::script_console::copy_clipboard,
+    )
+}
+
+pub(crate) fn copy_paths_with(state: &mut EditorState, write: impl FnOnce(&str) -> bool) -> bool {
+    let selected_count = count(state);
+    let paths = ordered_paths(state);
+    if selected_count == 0 || paths.is_empty() {
+        state.status_message = "Select Project items to copy paths".into();
+        return true;
+    }
+    let text = paths
+        .iter()
+        .map(|path| state.asset_rel(path))
+        .collect::<Vec<_>>()
+        .join("\n");
+    if write(&text) {
+        state.clipboard_text = text;
+        state.status_message = format!(
+            "Copied {} unique asset paths from {selected_count} selected items",
+            paths.len()
+        );
+    } else {
+        state.status_message = "System clipboard unavailable".into();
+    }
+    true
+}
+
+pub(crate) fn block_single_action(state: &mut EditorState, action: &str) -> bool {
+    if !is_multi(state) && !has_foreign_target(state) {
+        return false;
+    }
+    state.status_message =
+        format!("{action} supports one Project item; choose a single item first");
+    true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn asset(name: &str) -> Cursor {
+        Cursor::Asset(PathBuf::from(name))
+    }
+
+    #[test]
+    fn range_membership_is_a_set_and_ctrl_shift_unions_without_duplicates() {
+        let order = (0..8)
+            .map(|i| asset(&format!("asset-{i}")))
+            .collect::<Vec<_>>();
+        let mut selection = SelectionState {
+            items: HashSet::from([order[2].clone(), order[6].clone()]),
+            anchor: Some(order[2].clone()),
+            focus: Some(order[6].clone()),
+            generation: Some(4),
+        };
+
+        set_range(&mut selection, &order, &order[5], true);
+        assert_eq!(selection.items.len(), 5);
+        for item in &order[2..=6] {
+            assert!(selection.items.contains(item));
+        }
+        assert_eq!(selection.focus, Some(order[5].clone()));
+
+        set_range(&mut selection, &order, &order[4], false);
+        assert_eq!(selection.items.len(), 3);
+        assert_eq!(
+            selection.items,
+            HashSet::from([order[2].clone(), order[3].clone(), order[4].clone()])
+        );
+    }
+
+    #[test]
+    fn missing_anchor_resets_to_the_visible_target_without_stale_members() {
+        let mut selection = SelectionState {
+            items: HashSet::from([asset("stale-a"), asset("stale-b")]),
+            anchor: Some(asset("filtered-anchor")),
+            focus: None,
+            generation: Some(4),
+        };
+        let order = vec![asset("visible")];
+        set_range(&mut selection, &order, &order[0], false);
+        assert_eq!(selection.items, HashSet::from([asset("visible")]));
+        assert_eq!(selection.anchor, Some(asset("visible")));
+        assert_eq!(selection.focus, Some(asset("visible")));
+    }
+}

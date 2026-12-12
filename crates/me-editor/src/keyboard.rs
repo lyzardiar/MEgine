@@ -153,9 +153,11 @@ impl EditorInputController {
         }
         if pressed && let Some(key) = code
             && self.active_drag.is_none()
-            && !ctrl && !alt && !self.modifiers.super_key()
+            && (!self.modifiers.super_key())
+            && ((!ctrl && !alt) || state.focus_panel == FocusPanel::Project && state.focused_input == FocusedInput::None
+                && (ctrl && !alt && key == KeyCode::KeyA || ctrl && alt && key == KeyCode::KeyC))
             && (!repeat || key != KeyCode::Enter)
-            && crate::project_panel::rows::key(state, app, key, shift)
+            && crate::project_panel::rows::key(state, app, key, shift, ctrl, alt)
         { return; }
         if crate::inspector_2d::sprite_browser::key(state, app, input, self.modifiers) { return; }
         if crate::color_picker::wheel::key(state, app, input, ctrl, shift) { return; }
@@ -555,6 +557,17 @@ impl EditorInputController {
         }
         let in_project = matches!(state.focus_panel, FocusPanel::Project | FocusPanel::Assets);
         let scene_shortcuts = !in_project && state.focus_panel != FocusPanel::Game && state.open_menu == OpenMenu::None;
+
+        if pressed && !alt && matches!(state.focus_panel, FocusPanel::Project | FocusPanel::Assets)
+            && state.focused_input == FocusedInput::None
+            && (crate::project_panel::selection::is_multi(state)
+                || state.focus_panel == FocusPanel::Project && crate::project_panel::selection::has_foreign_target(state))
+            && (matches!(code, KeyCode::Delete | KeyCode::Backspace | KeyCode::F2)
+                || ctrl && code == KeyCode::KeyD)
+        {
+            crate::project_panel::selection::block_single_action(state, "This command");
+            return;
+        }
 
         match code {
             KeyCode::KeyB if pressed && ctrl && shift => crate::build_scenes::open(state, ActiveModal::BuildSettings),

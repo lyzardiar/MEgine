@@ -5,7 +5,7 @@ use crate::{
     workspace::find_rect,
 };
 use me_ui::UiTree;
-use winit::{event::MouseScrollDelta, keyboard::KeyCode};
+use winit::{event::MouseScrollDelta, keyboard::{KeyCode, ModifiersState}};
 
 fn panel(state: &EditorState, width: f32, height: f32) -> UiTree {
     let mut tree = UiTree::new();
@@ -26,6 +26,12 @@ fn asset(path: PathBuf) -> DiskAssetEntry {
 
 fn project_key(state: &mut EditorState, app: &mut me_app::App, code: KeyCode) {
     let mut input = crate::controls::EditorInputController::default();
+    input.route_key(crate::keyboard::EditorKeyInput { code: Some(code), pressed: true, repeat: false, text: None }, state, app, None);
+}
+
+fn project_key_mods(state: &mut EditorState, app: &mut me_app::App, code: KeyCode, modifiers: ModifiersState) {
+    let mut input = crate::controls::EditorInputController::default();
+    input.modifiers = modifiers;
     input.route_key(crate::keyboard::EditorKeyInput { code: Some(code), pressed: true, repeat: false, text: None }, state, app, None);
 }
 
@@ -263,4 +269,91 @@ fn unrelated_expanded_sheet_does_not_create_rows_in_a_large_folder() {
     assert!(layout.sheets.is_empty());
     let visible = tree.iter().find(|(_, node)| node.name == "ProjectGrid::visible_rows").unwrap().1;
     assert!(visible.children.len() <= (grid.height / crate::kit::ROW_H).ceil() as usize + 1);
+}
+
+#[test]
+fn project_multi_selection_copies_unique_paths_in_visual_order_and_resets_on_filter_change() {
+    let dir = crate::project_panel::tests::stage();
+    let root = dir.path().join("assets");
+    let paths = ["z.png", "a.png", "m.png"].map(|name| root.join(name));
+    let mut state = EditorState::for_project(dir.path().into(), root.clone());
+    state.focus_panel = crate::state::FocusPanel::Project;
+    state.disk_entries = paths.iter().cloned().map(asset).collect();
+    state.asset_index = state.disk_entries.clone();
+    let _ = panel(&state, 700.0, 260.0);
+
+    assert!(super::super::selection::select_all(&mut state));
+    assert_eq!(super::super::selection::count(&state), 3);
+    assert!(super::super::selection::is_multi(&state));
+    let expected = paths.iter().map(|path| state.asset_rel(path)).collect::<Vec<_>>().join("\n");
+    let mut copied = String::new();
+    assert!(super::super::selection::copy_paths_with(&mut state, |text| { copied = text.to_owned(); true }));
+    assert_eq!(copied, expected);
+    assert_eq!(state.clipboard_text, expected);
+
+    state.project_search = "a.png".into();
+    assert_eq!(super::super::selection::count(&state), 0, "filter revision discards stale selection");
+}
+
+#[test]
+fn project_multi_selection_refuses_single_target_open_and_batch_delete() {
+    let dir = crate::project_panel::tests::stage();
+    let root = dir.path().join("assets");
+    let mut state = EditorState::for_project(dir.path().into(), root.clone());
+    state.focus_panel = crate::state::FocusPanel::Project;
+    state.disk_entries = ["one.png", "two.png"].map(|name| asset(root.join(name))).to_vec();
+    state.asset_index = state.disk_entries.clone();
+    let _ = panel(&state, 700.0, 260.0);
+    assert!(super::super::selection::select_all(&mut state));
+    let mut app = me_app::App::new();
+
+    assert!(crate::project_panel::rows::key(&mut state, &mut app, KeyCode::Enter, false, false, false));
+    assert!(state.status_message.contains("single Project item"));
+    assert!(crate::project_panel::selection::block_single_action(&mut state, "Delete"));
+    assert!(state.status_message.contains("choose a single item"));
+    assert!(state.active_modal != crate::state::ActiveModal::AssetDelete, "multi-delete must not open or execute deletion");
+}
+
+#[test]
+fn project_ctrl_and_shift_selection_uses_cursor_identity_and_range_order() {
+    let dir = crate::project_panel::tests::stage();
+    let root = dir.path().join("assets");
+    let paths = ["a.png", "b.png", "c.png", "d.png"].map(|name| root.join(name));
+    let mut state = EditorState::for_project(dir.path().into(), root.clone());
+    state.focus_panel = crate::state::FocusPanel::Project;
+    state.disk_entries = paths.iter().cloned().map(asset).collect();
+    state.asset_index = state.disk_entries.clone();
+    let _ = panel(&state, 700.0, 260.0);
+    let cursor = |i: usize| Cursor::Asset(paths[i].clone());
+
+    crate::project_panel::selection::modified_click(&mut state, cursor(0), true, false);
+    crate::project_panel::selection::modified_click(&mut state, cursor(2), true, false);
+    assert_eq!(crate::project_panel::selection::count(&state), 2);
+    crate::project_panel::selection::modified_click(&mut state, cursor(3), false, true);
+    let copied_paths = crate::project_panel::selection::ordered_paths(&state);
+    assert_eq!(copied_paths, paths[..=3]);
+}
+
+#[test]
+fn project_multi_selection_keyboard_routes_ctrl_a_shift_range_and_delete_guard() {
+    let dir = crate::project_panel::tests::stage();
+    let root = dir.path().join("assets");
+    let mut state = EditorState::for_project(dir.path().into(), root.clone());
+    state.focus_panel = crate::state::FocusPanel::Project;
+    state.disk_entries = ["a.png", "b.png", "c.png"].map(|name| asset(root.join(name))).to_vec();
+    state.asset_index = state.disk_entries.clone();
+    let _ = panel(&state, 700.0, 260.0);
+    let mut app = me_app::App::new();
+
+    project_key_mods(&mut state, &mut app, KeyCode::KeyA, ModifiersState::CONTROL);
+    assert_eq!(crate::project_panel::selection::count(&state), 3);
+    let focused = panel(&state, 700.0, 260.0);
+    let focus_row = focused.iter().find(|(_, node)| node.name == "ProjItem_2").unwrap().1;
+    assert_eq!(focus_row.style.border_color, crate::theme_ext::pk::HI);
+    assert!(focus_row.style.border_width >= 2.0, "keyboard focus has an accent outline distinct from selection fill");
+    project_key_mods(&mut state, &mut app, KeyCode::ArrowLeft, ModifiersState::SHIFT);
+    assert_eq!(crate::project_panel::selection::count(&state), 2);
+    project_key(&mut state, &mut app, KeyCode::Delete);
+    assert!(state.status_message.contains("choose a single item"));
+    assert!(state.active_modal != crate::state::ActiveModal::AssetDelete);
 }
