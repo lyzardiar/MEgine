@@ -342,6 +342,7 @@ impl MixerEditor {
 pub(crate) enum MixerLeave {
     Tab(String, usize),
     Workspace,
+    Floating(u64),
 }
 
 pub(crate) fn request_leave(state: &mut crate::state::EditorState, app: &mut App, action: MixerLeave) -> bool {

@@ -24,9 +24,16 @@ pub(crate) fn leave_command(name: &str, state: &mut EditorState, app: &mut App) 
     let accepted = matches!(name, "MixerLeaveSave" | "MixerLeaveDiscard");
     match state.mixer.leave.take() {
         Some(actions::MixerLeave::Workspace) => crate::scene_leave::resume_after_mixer(state, app, accepted),
-        Some(actions::MixerLeave::Tab(path, index)) if accepted => {
+        Some(action @ (actions::MixerLeave::Tab(..) | actions::MixerLeave::Floating(_))) if accepted => {
             state.active_modal = ActiveModal::None;
-            if state.dock.close_tab(&path, index).is_some() {
+            let closed = match action {
+                   actions::MixerLeave::Tab(path, index) => state.dock.get_tab(&path, index).is_some_and(|tab| tab.id == actions::PANEL)
+                       && state.dock.close_tab(&path, index).is_some(),
+                   actions::MixerLeave::Floating(wid) => crate::sprite_draft_leave::closes_tab(&format!("FloatClose_{wid}"), state, actions::PANEL)
+                       && crate::control_actions::close_floating(state, wid),
+                   _ => false,
+               };
+               if closed {
                 crate::state::audio::lifecycle(app, crate::state::audio::Lifecycle::StopPreview);
                 if name == "MixerLeaveDiscard" {
                     state.mixer = actions::MixerEditor::load(&state.project_root);

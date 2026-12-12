@@ -98,7 +98,7 @@ fn contains_tab(node: &DockNode, id: &str) -> bool {
     }
 }
 
-fn closes_tab(name: &str, state: &EditorState, id: &str) -> bool {
+pub(crate) fn closes_tab(name: &str, state: &EditorState, id: &str) -> bool {
     if let Some(window) = name.strip_prefix("FloatClose_").and_then(|raw| raw.parse::<u64>().ok()) {
         return state.dock.floating.iter().any(|floating| floating.window_id == window && contains_tab(&floating.root, id));
     }

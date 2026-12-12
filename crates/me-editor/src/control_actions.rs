@@ -15,7 +15,10 @@ use me_app::App;
 use me_base::Vec3;
 use me_ecs::Entity;
 use me_render::{DebugViewMode, ExtractedScene, GizmoMode, SceneRenderer};
-use me_ui::{DockDropZone, DockTab};
+use me_ui::DockTab;
+
+#[cfg(test)]
+mod floating_tests;
 use std::path::PathBuf;
 
 pub fn parse_dock_tab_id(name: &str, prefix: &str) -> Option<(String, usize)> {
@@ -491,10 +494,50 @@ pub fn handle_unity_command(
     true
 }
 
+pub(crate) fn close_floating(state: &mut EditorState, wid: u64) -> bool {
+    let Some(index) = state.dock.floating.iter().position(|window| window.window_id == wid) else {
+        return false;
+    };
+    let name = format!("FloatClose_{wid}");
+    let closes = |id: &str| crate::sprite_draft_leave::closes_tab(&name, state, id);
+    let sprite = closes("sprite_editor");
+    let palette = closes(crate::tile_palette::ID);
+    let mixer = closes(crate::audio_mixer_actions::PANEL);
+    let maximized = state.dock.maximized.as_ref().is_some_and(|tab| closes(&tab.id));
+    state.dock.floating.remove(index);
+    if maximized { state.dock.maximized = None; }
+    if palette {
+        state.tile_palette.deactivate();
+        state.tile_brush.deactivate("Tile Palette closed");
+    }
+    if sprite {
+        // Dirty drafts were resolved by sprite_draft_leave before the mixer guard.
+        state.sprite_ui.leave = None;
+        state.sprite_ui.target = None;
+        state.sprite_import = None;
+    }
+    if (sprite && state.focus_panel == FocusPanel::SpriteEditor)
+        || (palette && state.focus_panel == FocusPanel::TilePalette)
+        || (mixer && state.focus_panel == FocusPanel::AudioMixer)
+    {
+        state.focus_panel = if state.dock.is_tab_active("game_view") { FocusPanel::Game } else { FocusPanel::Scene };
+    }
+    true
+}
+
 fn handle_dock_widget_command(name: &str, state: &mut EditorState, app: &mut App) -> bool {
-    let closing = name.starts_with("DockClose_") || name.starts_with("FloatClose_") || name == "DockCtx_Close";
+    if let Some(wid) = name.strip_prefix("FloatClose_").and_then(|s| s.parse::<u64>().ok()) {
+        if crate::sprite_draft_leave::closes_tab(name, state, crate::audio_mixer_actions::PANEL) {
+            if crate::audio_mixer_actions::request_leave(state, app, crate::audio_mixer_actions::MixerLeave::Floating(wid)) {
+                return true;
+            }
+            audio::lifecycle(app, audio::Lifecycle::StopPreview);
+        }
+        close_floating(state, wid);
+        return true;
+    }
+    let closing = name.starts_with("DockClose_") || name == "DockCtx_Close";
     let target = if name == "DockCtx_Close" { state.context_dock_target.clone() }
-        else if let Some(window) = name.strip_prefix("FloatClose_") { Some((format!("f{window}_r"), 0)) }
         else { parse_dock_tab_id(name, "DockClose_") };
     if let Some((path, index)) = &target
         && state.dock.get_tab(path, *index).is_some_and(|tab| tab.id == "audio_mixer")
@@ -537,13 +580,8 @@ fn route_dock_widget_command(name: &str, state: &mut EditorState) -> bool {
         state.open_menu = OpenMenu::DockTabContext;
         return true;
     }
-    if let Some(wid) = name.strip_prefix("FloatClose_").and_then(|s| s.parse::<u64>().ok()) {
-        state.dock.floating.retain(|f| f.window_id != wid);
-        return true;
-    }
     if let Some(wid) = name.strip_prefix("FloatRedock_").and_then(|s| s.parse::<u64>().ok()) {
-        let src_path = format!("f{wid}_r");
-        let _ = state.dock.dock_drop(&src_path, 0, "r", DockDropZone::Center);
+        state.dock.redock_window(wid);
         return true;
     }
     if let Some(panel_id) = name.strip_prefix("DockAdd_") {

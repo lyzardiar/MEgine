@@ -8,6 +8,9 @@ use crate::tree::UiRect;
 use me_platform::WindowId;
 use serde::{Deserialize, Serialize};
 
+#[cfg(test)]
+mod floating_tests;
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub enum SplitAxis {
     Horizontal,
@@ -156,7 +159,9 @@ impl DockWorkspace {
     /// Add `tab` directly into the `Tabs` group at `path` and make it active.
     pub fn add_tab_to_group(&mut self, path: &str, tab: DockTab) {
         self.maximized = None;
-        if focus_existing(&mut self.main, &tab.id) {
+        if focus_existing(&mut self.main, &tab.id)
+            || self.floating.iter_mut().any(|window| focus_existing(&mut window.root, &tab.id))
+        {
             return;
         }
         if let Some(DockNode::Tabs { tabs, active }) = self.node_mut(path) {
@@ -204,8 +209,28 @@ impl DockWorkspace {
             return None;
         }
         let tab = self.extract_tab(src_path, src_idx)?;
+        self.maximized = None;
         self.normalize_all();
         Some(self.detach_to_floating(tab, pos, size))
+    }
+
+    /// Reattach the entire window as a docked group. Keep any inner splits,
+    /// tab order and selected tabs, even when the main root is itself a split.
+    pub fn redock_window(&mut self, wid: u64) -> bool {
+        let Some(index) = self.floating.iter().position(|window| window.window_id == wid) else {
+            return false;
+        };
+        let window = self.floating.remove(index);
+        let main = std::mem::replace(&mut self.main, DockNode::Tabs { tabs: Vec::new(), active: 0 });
+        self.main = DockNode::Split {
+            axis: SplitAxis::Horizontal,
+            ratio: 0.7,
+            first: Box::new(main),
+            second: Box::new(window.root),
+        };
+        self.maximized = None;
+        self.normalize_all();
+        true
     }
 
     /// Execute a 5-way Unity dock drop (`Center` merge, `TabInsert` reorder, or `Left/Right/Top/Bottom` split).
@@ -216,7 +241,15 @@ impl DockWorkspace {
         dst_path: &str,
         zone: DockDropZone,
     ) -> bool {
-        self.maximized = None;
+        // Check the source and target before detaching anything. A split node
+        // cannot accept a center drop or tab insertion.
+        let Some(dst) = self.node_ref(dst_path) else { return false };
+        if (matches!(zone, DockDropZone::Center | DockDropZone::TabInsert(_))
+                && !matches!(dst, DockNode::Tabs { .. }))
+            || (src_path.starts_with('r') && dst_path.starts_with('f') && self.total_main_tabs() <= 1)
+        {
+            return false;
+        }
         if src_path == dst_path {
             match zone {
                 DockDropZone::Center => return false,
@@ -228,6 +261,7 @@ impl DockWorkspace {
                         let ins = dst_idx.min(tabs.len());
                         tabs.insert(ins, item);
                         *active = ins;
+                        self.maximized = None;
                         return true;
                     }
                     return false;
@@ -244,12 +278,10 @@ impl DockWorkspace {
             }
         }
 
-        if self.node_ref(dst_path).is_none() {
-            return false;
-        }
         let Some(tab) = self.extract_tab(src_path, src_idx) else {
             return false;
         };
+        self.maximized = None;
 
         // Note: extracting did NOT normalize yet, so `dst_path` is still structurally valid!
         let ok = if let Some(target) = self.node_mut(dst_path) {
@@ -307,9 +339,8 @@ impl DockWorkspace {
             return None;
         }
         let removed = tabs.remove(idx);
-        if *active >= tabs.len() && !tabs.is_empty() {
-            *active = tabs.len() - 1;
-        }
+        if idx < *active { *active -= 1; }
+        *active = (*active).min(tabs.len().saturating_sub(1));
         Some(removed)
     }
 
