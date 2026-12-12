@@ -4,6 +4,8 @@
 
 ## 2026-12-13　原生编辑器交互审查
 
+- `E169`、`E170`、`E171` 对应 `4a87b0529b..390c9e01a1`（含首尾）。Windows Debug 编辑器回放 21 项通过（0），覆盖右键边界和滚轮、复位、画布警告、步长输入及单选多选拖动、场景路径和遮挡。证据在本地 `tmp/docs-artifacts/editor-wave2/batch52-integrated.log`。待实机高 DPI 鼠标与多窗口交互。
+
 - `E166`、`E167`、`E168` 对应 `91cfa34d05..fbe5f7265f`（含首尾）。Windows Debug 前两次编译缺失音频缓存函数、夹具依赖和拖入引用（101），已修。首轮 65 通过、1 失败（101），旧法线面板与 Tile 完整面板竞争输入。合并面板后受影响的 12 项回归通过（0），含静态瓦片、动画、Sprite 与图集保护。其余通过结果沿用。证据在本地 `tmp/docs-artifacts/editor-wave2/batch51-*.{log,txt}`，主要为 `batch51-publish` 和 `batch51-tile`。待实际磁盘中断、跨进程锁竞争。
 
 - `E163`、`E164`、`E165` 及 `E123` 补充对应 `65e8433bd5..8215c0e030`（含首尾）。Windows Debug 在 `b7aed1015a` 定向 17 项通过，退出 0。末次仅移除未用导入。已核对工具栏与标记的绘制、点击、旧场景路径及分栏实拍。1,200 张 PNG 全部可见项就绪 216/221 帧，首屏 444 ms，CPU P95 21.41 ms，提交并等待 GPU P95 21.80 ms。证据在本地 `tmp/docs-artifacts/editor-wave2/batch50-*`。待高 DPI 窗口操作。
