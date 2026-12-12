@@ -86,6 +86,11 @@ pub fn scan(project: &Path, mount: &Path, excluded: &Path, identities: bool, can
             let entry = entry?;
             let name = entry.file_name();
             let Some(name) = name.to_str().filter(|name| !name.starts_with('.')) else { continue };
+            // A present but invalid sidecar (directory, symlink or junction) is
+            // distinct from a first import, even if it is the only .meta here.
+            if visible && !has_meta {
+                has_meta = name.rsplit_once('.').is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("meta"));
+            }
             let kind = entry.file_type()?;
             if kind.is_symlink() || (!kind.is_dir() && !kind.is_file()) { continue; }
             #[cfg(windows)]
@@ -95,11 +100,10 @@ pub fn scan(project: &Path, mount: &Path, excluded: &Path, identities: bool, can
             // the editor omits a reserved folder from the browser.
             if !shown && (identities.is_none() || flat && dir == mount) { continue; }
             let path = entry.path();
-            if kind.is_file() && visible {
-                has_meta |= path.extension().and_then(|ext| ext.to_str()).is_some_and(|ext| ext.eq_ignore_ascii_case("meta"));
-                if standard && name.strip_suffix(".meta").unwrap_or(name).ends_with(crate::render_texture::RENDER_TEXTURE_SUFFIX) {
-                    textures.observe(&actual.join(name));
-                }
+            if kind.is_file() && visible && standard
+                && name.strip_suffix(".meta").unwrap_or(name).ends_with(crate::render_texture::RENDER_TEXTURE_SUFFIX)
+            {
+                textures.observe(&actual.join(name));
             }
             if kind.is_file() && let Some(ids) = identities.as_mut() {
                 if audio_index::is_audio(&path) {

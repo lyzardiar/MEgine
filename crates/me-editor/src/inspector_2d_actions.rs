@@ -147,13 +147,37 @@ pub(crate) fn sprite_choices(state: &EditorState) -> Vec<(usize, u32, String)> {
 }
 
 pub(crate) fn visit_sprite_choices(state: &EditorState, mut visit: impl FnMut(usize, Option<&me_asset::SpriteSlice>, String)) {
-    let mut images: Vec<_> = state.asset_index.iter().enumerate().filter(|(_, entry)| !entry.is_dir && crate::canvas_ops::image_asset(&entry.path)).collect();
+    let mut images: Vec<_> = state.asset_index.iter().enumerate().filter(|(index, entry)| {
+        !entry.is_dir
+            && crate::canvas_ops::image_asset(&entry.path)
+            && state.asset_refresh.sprite_picker_eligible(*index)
+            && match state.asset_refresh.sprite_guid(*index) {
+                Some(guid) => state.sprite_picker_guid_indices.get(&guid) == Some(&Some(*index)),
+                None if state.sprite_picker_guid_indices.is_empty() => true,
+                None => !state.sprite_picker_guid_indices.contains_key(
+                    &me_base::AssetGuid::from_hash(state.rel_path(&entry.path).as_bytes())
+                ),
+            }
+    }).collect();
     images.sort_by_key(|(_, entry)| (entry.path.parent() != Some(&state.current_dir), &entry.path));
     for (index, entry) in images {
         let slices = state.project_sprite_sources.get(&entry.path).map_or(&[][..], |source| source.slices.as_slice());
         let label = if slices.is_empty() { entry.name.clone() } else { format!("{} / Whole Sprite #0", entry.name) };
         visit(index, None, label);
-        for slice in slices { visit(index, Some(slice), format!("{} / {} #{}", entry.name, slice.name, slice.id)); }
+        // A reference stores the slice ID, not the list position. A repeated ID
+        // cannot resolve to either row reliably, even if their labels differ.
+        let mut unique = std::collections::HashMap::new();
+        if slices.len() > 1 {
+            for slice in slices {
+                unique.entry(slice.id).and_modify(|valid| *valid = false).or_insert(true);
+            }
+        }
+        for slice in slices {
+            let [x, y, w, h] = slice.rect_px;
+            if slice.id == 0 || w == 0 || h == 0 || x.checked_add(w).is_none() || y.checked_add(h).is_none()
+                || unique.get(&slice.id) == Some(&false) { continue; }
+            visit(index, Some(slice), format!("{} / {} #{}", entry.name, slice.name, slice.id));
+        }
     }
 }
 

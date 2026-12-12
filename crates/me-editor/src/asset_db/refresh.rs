@@ -5,7 +5,7 @@ use crate::state::audio;
 use me_app::App;
 use me_asset::project_scan::{self, Catalog, Identities};
 use me_base::AssetGuid;
-use std::{collections::HashMap, io, path::{Path, PathBuf}, sync::{Arc, atomic::{AtomicBool, Ordering}, mpsc}};
+use std::{collections::{HashMap, HashSet}, io, path::{Path, PathBuf}, sync::{Arc, atomic::{AtomicBool, Ordering}, mpsc}};
 
 #[cfg(test)]
 mod tests;
@@ -38,6 +38,7 @@ impl Revision {
         let mut guids = HashMap::new();
         let mut row_guids = HashMap::new();
         let mut preview_paths = PreviewPaths::new();
+        let mut unavailable_sprites = HashSet::new();
         let mut sprites = HashMap::new();
         for (index, entry) in catalog.entries.iter().enumerate() {
             if cancel.load(Ordering::Relaxed) { return Err(io::ErrorKind::Interrupted.into()); }
@@ -47,13 +48,22 @@ impl Revision {
             let bmp = entry.path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("bmp"));
             if entry.is_dir || !(image || tga || bmp) { continue; }
             if !entry.path.parent().is_some_and(|dir| catalog.metadata_dirs.contains(dir)) { continue; }
-            let Some(meta) = project_scan::sprite_meta(&entry.path) else { continue };
+            let Some(meta) = project_scan::sprite_meta(&entry.path) else {
+                if image && !matches!(std::fs::symlink_metadata(me_asset::AssetMeta::sidecar_path(&entry.path)),
+                    Err(error) if error.kind() == io::ErrorKind::NotFound) {
+                    unavailable_sprites.insert(index);
+                }
+                continue;
+            };
             if !meta.guid.is_zero() {
                 preview_paths.entry(meta.guid).and_modify(|path| *path = None)
                     .or_insert_with(|| entry.path.strip_prefix(&self.project).ok().map(Path::to_owned));
             }
             if !bmp { normals.index(index, &meta); }
             if !image { continue; }
+            if meta.guid.is_zero() || meta.importer != me_asset::ImporterKind::Sprite {
+                unavailable_sprites.insert(index);
+            }
             row_guids.insert(index, meta.guid);
             if !meta.guid.is_zero() { guids.entry(meta.guid).and_modify(|index| *index = None).or_insert(Some(index)); }
             if let Some(meta) = multiple_sprite_meta(meta) {
@@ -61,7 +71,7 @@ impl Revision {
             }
         }
         normals.atlases = atlases.into();
-        Ok(Snapshot { catalog, guids, row_guids, sprites, normals, preview_paths })
+        Ok(Snapshot { catalog, guids, row_guids, sprites, normals, preview_paths, unavailable_sprites })
     }
 }
 
@@ -85,6 +95,7 @@ impl NormalReferences {
 }
 
 struct Snapshot {
+    unavailable_sprites: HashSet<usize>,
     preview_paths: PreviewPaths,
     normals: NormalReferences,
     catalog: Catalog,
@@ -105,6 +116,7 @@ impl Drop for Job {
 
 #[derive(Default)]
 pub(crate) struct Refresh {
+    unavailable_sprites: HashSet<usize>,
     pub(crate) preview_paths: Arc<PreviewPaths>,
     row_guids: HashMap<usize, AssetGuid>,
     normals: NormalReferences,
@@ -114,6 +126,11 @@ pub(crate) struct Refresh {
 }
 
 impl Refresh {
+    /// Unimported images remain available for the first Sprite assignment.
+    pub(crate) fn sprite_picker_eligible(&self, index: usize) -> bool {
+        !self.unavailable_sprites.contains(&index)
+    }
+
     pub(crate) fn sprite_guid(&self, index: usize) -> Option<AssetGuid> { self.row_guids.get(&index).copied() }
 
     pub(crate) fn running(&self) -> bool { self.job.is_some() }
@@ -233,6 +250,7 @@ impl EditorState {
             self.sprite_picker_guid_indices.clear();
             self.asset_refresh.row_guids.clear();
             self.asset_refresh.preview_paths = Arc::default();
+            self.asset_refresh.unavailable_sprites.clear();
             self.asset_refresh.normals = Default::default();
             self.render_texture.index = Default::default();
             self.asset_index_revision = self.asset_index_revision.wrapping_add(1);
@@ -249,6 +267,7 @@ impl EditorState {
         self.sprite_picker_guid_indices = snapshot.guids;
         self.asset_refresh.row_guids = snapshot.row_guids;
         self.asset_refresh.preview_paths = Arc::new(snapshot.preview_paths);
+        self.asset_refresh.unavailable_sprites = snapshot.unavailable_sprites;
         self.asset_refresh.normals = snapshot.normals;
         // A slice ID is local to one sheet. Neither a replacement sheet nor
         // its parent file is a safe fallback target for a pending command.

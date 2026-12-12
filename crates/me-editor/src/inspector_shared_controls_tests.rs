@@ -318,6 +318,103 @@ fn sprite_browser_identity_missing_known_meta_is_not_recreated_but_first_import_
 }
 
 #[test]
+fn canvas_image_sprite_picker_keeps_only_unique_nonempty_regions_and_regular_sources() {
+    use me_asset::{AssetMeta, ImporterKind, SpriteMode};
+    let mut p = Probe::new(368.0, "TopRight_BadgeIcon", Some(CANVAS));
+    let (_project, path) = isolated_identity_sprite(&mut p);
+    let assets = path.parent().unwrap();
+    let mut meta = AssetMeta::for_path("assets/sprite.png", ImporterKind::Sprite);
+    meta.sprite.mode = SpriteMode::Multiple;
+    let keep = meta.sprite.add_slice("Keep".into(), [0, 0, 8, 8]).unwrap();
+    let duplicate = meta.sprite.add_slice("First".into(), [8, 0, 8, 8]).unwrap();
+    for (name, rect) in [("Also first", [0, 8, 8, 8]), ("Empty", [0, 8, 0, 8]), ("Wrap", [u32::MAX, 0, 8, 8])] {
+        meta.sprite.add_slice(name.into(), [8, 8, 8, 8]).unwrap();
+        let slice = meta.sprite.slices.last_mut().unwrap();
+        if name == "Also first" { slice.id = duplicate; }
+        slice.rect_px = rect;
+    }
+    let sidecar = AssetMeta::sidecar_path(&path);
+    let raw = ron::to_string(&meta).unwrap();
+    std::fs::write(&sidecar, &raw).unwrap();
+    // A lone directory masquerading as a sidecar must not enable first import.
+    let folder = assets.join("Broken");
+    std::fs::create_dir(&folder).unwrap();
+    let broken = folder.join("other.png");
+    std::fs::copy(&path, &broken).unwrap();
+    std::fs::create_dir(AssetMeta::sidecar_path(&broken)).unwrap();
+    p.state.refresh_assets();
+    let choices = crate::inspector_2d_actions::sprite_choices(&p.state);
+    assert_eq!(choices.iter().map(|row| row.1).collect::<Vec<_>>(), [0, keep]);
+    assert_eq!(std::fs::read_to_string(sidecar).unwrap(), raw);
+    let copy = assets.join("Duplicate.png");
+    std::fs::copy(&path, &copy).unwrap();
+    std::fs::write(AssetMeta::sidecar_path(&copy), raw).unwrap();
+    p.state.refresh_assets();
+    assert!(crate::inspector_2d_actions::sprite_choices(&p.state).is_empty());
+}
+
+#[test]
+fn canvas_image_sprite_picker_excludes_texture_imports_and_invalid_sidecars() {
+    use me_asset::{AssetMeta, ImporterKind};
+
+    let mut p = Probe::new(368.0, "TopRight_BadgeIcon", Some(CANVAS));
+    let (_project, sprite) = isolated_identity_sprite(&mut p);
+    let assets = sprite.parent().unwrap();
+    let sprite_meta = AssetMeta::for_path("assets/sprite.png", ImporterKind::Sprite);
+    sprite_meta.write(&sprite).unwrap();
+    for (name, importer) in [
+        ("raw-image.png", ImporterKind::TextureColor),
+        ("normal.png", ImporterKind::TextureNormal),
+    ] {
+        let path = assets.join(name);
+        std::fs::copy(&sprite, &path).unwrap();
+        AssetMeta::for_path(&p.state.rel_path(&path), importer).write(&path).unwrap();
+    }
+    let broken = assets.join("broken.png");
+    std::fs::copy(&sprite, &broken).unwrap();
+    std::fs::write(AssetMeta::sidecar_path(&broken), b"invalid sidecar").unwrap();
+    let first_import = assets.join("unimported.png");
+    std::fs::copy(&sprite, &first_import).unwrap();
+
+    p.state.refresh_assets();
+    let mut names: Vec<_> = crate::inspector_2d_actions::sprite_choices(&p.state)
+        .into_iter().map(|(index, _, _)| p.state.asset_index[index].name.as_str()).collect();
+    names.sort_unstable();
+    assert_eq!(names, ["sprite.png", "unimported.png"]);
+
+    let before = p.app.world.get::<me_scene::UiImage>(p.entity).unwrap().clone();
+    let history = p.history();
+    p.click("UiImgSpritePickBtn");
+    p.key(KeyCode::KeyR, ModifiersState::empty(), Some("raw-image"));
+    assert!(crate::workspace::find_rect(&p.tree(), "SpriteBrowser::empty").is_some());
+    p.tap(KeyCode::Enter);
+    assert!(crate::inspector_2d::sprite_browser::active(&p.state));
+    assert_eq!(p.app.world.get::<me_scene::UiImage>(p.entity), Some(&before));
+    assert_eq!(p.history(), history);
+
+    p.state.close_menus();
+    p.click("UiImgSpritePickBtn");
+    p.key(KeyCode::KeyS, ModifiersState::empty(), Some("sprite.png"));
+    p.tap(KeyCode::Enter);
+    let assigned = p.app.world.get::<me_scene::UiImage>(p.entity).unwrap();
+    assert_eq!((assigned.sprite_guid, assigned.sprite_path.as_str()), (Some(sprite_meta.guid), "assets/sprite.png"));
+    assert_eq!(p.history().0, history.0 + 1);
+    p.state.undo(&mut p.app).unwrap();
+    assert_eq!(p.app.world.get::<me_scene::UiImage>(p.entity), Some(&before));
+
+    let sidecar = AssetMeta::sidecar_path(&first_import);
+    assert!(!sidecar.exists());
+    p.click("UiImgSpritePickBtn");
+    p.key(KeyCode::KeyU, ModifiersState::empty(), Some("unimported"));
+    p.tap(KeyCode::Enter);
+    let expected = AssetMeta::for_path("assets/unimported.png", ImporterKind::Sprite);
+    let imported = AssetMeta::read(&first_import, "assets/unimported.png", ImporterKind::TextureColor).unwrap();
+    assert_eq!((imported.guid, imported.importer), (expected.guid, ImporterKind::Sprite));
+    assert_eq!(p.app.world.get::<me_scene::UiImage>(p.entity).unwrap().sprite_guid, Some(expected.guid));
+    assert_eq!(p.history().0, history.0 + 1);
+}
+
+#[test]
 fn canvas_inspector_sprite_slice_round_trip() {
     let path = "sprite-atlas-pixel-perfect/Textures/Panel.png";
     let mut p = Probe::new(368.0, "TopRight_BadgeIcon", Some(CANVAS));

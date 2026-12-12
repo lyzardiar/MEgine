@@ -30,7 +30,11 @@ impl Identity {
 
     pub(super) fn resolve(&self, state: &EditorState, choice: &Choice) -> Option<AssetGuid> {
         let entry = state.asset_index.get(choice.index)?;
-        if entry.is_dir || state.rel_path(&entry.path) != choice.path { return None; }
+        if entry.is_dir || state.rel_path(&entry.path) != choice.path
+            || !state.asset_refresh.sprite_picker_eligible(choice.index)
+        {
+            return None;
+        }
         let expected = self.guid.unwrap_or_else(|| AssetGuid::from_hash(choice.path.as_bytes()));
         if state.asset_refresh.sprite_guid(choice.index).is_some_and(|guid| guid != expected) { return None; }
         match state.sprite_picker_guid_indices.get(&expected) {
