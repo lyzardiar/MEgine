@@ -4,6 +4,8 @@
 
 ## 2026-12-13　原生编辑器交互审查
 
+- `E222`、`E223`、`E224` 对应 `7f87a1a4f6..867d39381f`（含首尾）。Windows Debug 首测 26 过。扩大测试后非空间脚本对象被拦截，退出 101。拆开编辑锁和空间对象判定后编辑器 41、场景 2 项通过，退出 0。第三方插件待测。证据在本地 `tmp/docs-artifacts/editor-wave2/batch70-*`。
+
 - `E219`、`E220`、`E221` 对应 `cd3b7532f6..3f7fcbd7c1`（含首尾）。Windows Debug 编辑器 16、UI 5 项通过，合计 21 项，退出 0。模型实时重导入画面待测。证据在本地 `tmp/docs-artifacts/editor-wave2/batch69-*`。
 
 - `E216`、`E217`、`E218` 对应 `8932b37eea..0a698be55f`（含首尾）。Windows Debug 55 项通过，退出 0。包含未保存退出确认、单次事务、刷新次数、跨焦点多选和异常父链。外部应用粘贴待测。证据在本地 `tmp/docs-artifacts/editor-wave2/batch68-*`。
