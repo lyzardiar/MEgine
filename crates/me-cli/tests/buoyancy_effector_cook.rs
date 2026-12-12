@@ -46,13 +46,14 @@ fn production_cook_preserves_buoyancy_presence_and_prefab_overrides() {
     fs::create_dir_all(project.join("assets/prefabs")).unwrap();
 
     let prefab = PrefabAsset { schema_version: SCENE_SCHEMA_VERSION, name: "Liquid".into(),
-        entities: vec![EntityRecord { stable_id: 1, buoyancy_effector_2d: Some(AUTHORED), ..liquid_record() }] };
+        entities: vec![EntityRecord { stable_id: 1, translation: [0.0, 4.0, 0.0], buoyancy_effector_2d: Some(AUTHORED), ..liquid_record() }] };
     fs::write(project.join(BASE), ron::to_string(&prefab).unwrap()).unwrap();
     let meta = AssetMeta::for_path(BASE, ImporterKind::Prefab);
     meta.write(&project.join(BASE)).unwrap();
     let source = PrefabSourceRef { guid: Some(meta.guid), path: BASE.into() };
 
     let disabled = BuoyancyEffector2D { enabled: false, ..AUTHORED };
+    let stale_override = BuoyancyEffector2D { density: 9.0, ..disabled };
     let default = BuoyancyEffector2D::default();
     let cases = [
         ("Enabled", Some(AUTHORED), None, Some(AUTHORED), Some(WET)),
@@ -60,14 +61,15 @@ fn production_cook_preserves_buoyancy_presence_and_prefab_overrides() {
         ("Default", Some(default), None, Some(default), None),
         ("Omitted", None, None, None, Some(DRY)),
         ("Legacy", None, None, None, Some(DRY)),
-        ("Inherited", None, Some(false), Some(AUTHORED), Some(WET)),
-        ("Overridden", Some(disabled), Some(true), Some(disabled), Some(DRY)),
+        ("Inherited", None, Some(&[][..]), Some(AUTHORED), Some(WET)),
+        ("Overridden", Some(stale_override), Some(&["buoyancy_effector_2d.enabled"][..]), Some(disabled), Some(DRY)),
+        ("Removed", None, Some(&["buoyancy_effector_2d"][..]), None, Some(DRY)),
     ];
     let mut entries = Vec::new();
-    for (name, author_value, override_enabled, _, _) in cases {
+    for (name, author_value, overrides, _, _) in cases {
         let path = format!("assets/scenes/{name}.mscene.ron");
-        let prefab_link = override_enabled.map(|overridden| SerializedPrefabLink { source: source.clone(), instance_root_id: LIQUID_ID, source_entity_id: 1,
-            overridden_fields: overridden.then(|| "buoyancy_effector_2d.enabled".into()).into_iter().collect() });
+        let prefab_link = overrides.map(|keys| SerializedPrefabLink { source: source.clone(), instance_root_id: LIQUID_ID, source_entity_id: 1,
+            overridden_fields: keys.iter().map(|key| (*key).into()).collect() });
         let liquid = EntityRecord { buoyancy_effector_2d: author_value, prefab_link, ..liquid_record() };
         let scene = SceneAsset { schema_version: SCENE_SCHEMA_VERSION, name: name.into(), physics_2d: me_physics::PhysicsSettings2D { gravity: [0.0, -10.0] },
             physics_3d: Default::default(), audio_startup_snapshot: None, entities: vec![liquid, target_record()] };
