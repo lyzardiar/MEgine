@@ -129,7 +129,7 @@ fn narrow_project_search_stays_usable_alongside_navigation_and_tools() {
         assert_eq!(hover_name(&tree, r.x + r.width * 0.5, r.y + r.height * 0.5), id);
     }
     press(&tree, &mut state, &mut app, "ProjectSearchInput");
-    let mut input = EditorInputController::default();
+    let input = EditorInputController::default();
     input.handle_ime_commit("First", &mut state);
     assert_eq!(state.project_search, "First");
     let tree = panel(&state, 185.0);
