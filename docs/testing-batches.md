@@ -2,6 +2,14 @@
 
 优先阅读[引擎交付结果](implemented-capabilities.md)。本页供复核测试范围、候选版本和未通过项使用。
 
+## 2026-12-12　Canvas 控件 Inspector
+
+`hub_32826711` 覆盖 `502e0bc..b5be235`。Windows Debug 构建通过。定向单测 28 项通过，14 条 Canvas 离屏验证命令退出码均为 0。复用批内未受后续改动影响的结果。
+
+- 检查 200、320、440 像素面板，覆盖 16 个锚点预设的几何与命中、锚点折叠、Shift／Alt、撤销、控件编辑和焦点切换。自动布局 16 项、内容适配 11 项、基础控件 9 项均通过。
+- 本地证据位于 `tmp/docs-artifacts/inspector-unity/`，入口为 `verified.tsv`。可用 `target/debug/me-editor.exe --nographics --verify-canvas-standard-controls tmp/docs-artifacts/inspector-unity/recheck` 复核。
+- 未验证 Unity 逐像素一致性、原生窗口 Shift 拖动与 Alt+Tab、Image 预制体实例覆盖元数据。
+
 ## 2026-12-12　v2 专项集成
 
 `hub_32826711` 覆盖 `ba8912b..b794e72`，共 19 个源分支。按变更范围复用批内未受影响的结果。
