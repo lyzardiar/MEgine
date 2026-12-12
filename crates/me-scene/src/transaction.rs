@@ -649,6 +649,16 @@ impl TransactionLog {
 
     /// Returns the freshly allocated handles for entities restored by Undo.
     pub fn undo_with_restored(&mut self, world: &mut World) -> Result<(String, Vec<Entity>), TxError> {
+        self.undo_with_clipboard(world, None)
+    }
+
+    /// Keep an external clipboard aligned with history using exact old handles.
+    /// Names and document IDs alone do not identify targets across documents.
+    pub fn undo_with_clipboard(
+        &mut self,
+        world: &mut World,
+        clipboard: Option<&mut SceneSubtree>,
+    ) -> Result<(String, Vec<Entity>), TxError> {
         let tx = self.undo_stack.last().ok_or(TxError::NothingToUndo)?;
         if let Some(edit) = &tx.prefab_source_edit {
             if self.pending_prefab_source_edits.iter().any(|pending| pending.conflicts_with(edit)) { return Err(PrefabApplyError::PendingRefresh.into()); }
@@ -670,6 +680,7 @@ impl TransactionLog {
         let stable_ids = restored_stable_ids(world, &remapped);
         self.rebind_history(&remapped, &stable_ids);
         tx.rebind(&remapped, &stable_ids);
+        if let Some(clipboard) = clipboard { clipboard.rebind_scene_entities(&remapped); }
         let hierarchy_changed = sorting_group_transaction::changes_hierarchy(&tx.forward_ops);
         self.redo_stack.push(tx);
         effects.publish(world);
@@ -680,6 +691,15 @@ impl TransactionLog {
     }
 
     pub fn redo(&mut self, world: &mut World) -> Result<String, TxError> {
+        self.redo_with_clipboard(world, None)
+    }
+
+    /// Rebind the same clipboard on replayed spawns or a rollback that restored entities.
+    pub fn redo_with_clipboard(
+        &mut self,
+        world: &mut World,
+        clipboard: Option<&mut SceneSubtree>,
+    ) -> Result<String, TxError> {
         let tx = self.redo_stack.last().ok_or(TxError::NothingToRedo)?;
         if let Some(edit) = &tx.prefab_source_edit {
             if self.pending_prefab_source_edits.iter().any(|pending| pending.conflicts_with(edit)) { return Err(PrefabApplyError::PendingRefresh.into()); }
@@ -713,6 +733,7 @@ impl TransactionLog {
                     effects.rollback(world, &remapped);
                     crate::hierarchy::refresh_group_order(world, hierarchy_changed);
                     self.rebind_history(&remapped, &restored_stable_ids(world, &remapped));
+                    if let Some(clipboard) = clipboard { clipboard.rebind_scene_entities(&remapped); }
                     return Err(err);
                 }
             }
@@ -729,6 +750,7 @@ impl TransactionLog {
             crate::format::lod_group::rebind_world(world, &remapped);
             crate::format::composite_2d::rebind_world(world, &remapped);
             self.rebind_history(&remapped, &stable_ids);
+            if let Some(clipboard) = clipboard { clipboard.rebind_scene_entities(&remapped); }
         }
         camera_stack_transaction::prepare_ids(world, &mut batch.ops, &mut inverse_ops, &spawned);
         lod_group_transaction::prepare_ids(world, &mut batch.ops, &mut inverse_ops);

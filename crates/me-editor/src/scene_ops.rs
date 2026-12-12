@@ -434,7 +434,7 @@ impl EditorState {
         self.tile_brush.clear_feedback();
         let effectors = crate::physics_2d::EffectorPresence::capture(self, app);
         let mut log = app.world.remove_resource::<TransactionLog>()?;
-        let result = log.undo_with_restored(&mut app.world);
+        let result = log.undo_with_clipboard(&mut app.world, self.copied_entity.as_mut());
         app.world.insert_resource(log);
         let (res, restored) = match self.prefab_history_result(result, "Undo") {
             Some((label, restored)) => (Some(label), restored),
@@ -472,7 +472,7 @@ impl EditorState {
         self.tile_brush.clear_feedback();
         let effectors = crate::physics_2d::EffectorPresence::capture(self, app);
         let mut log = app.world.remove_resource::<TransactionLog>()?;
-        let result = log.redo(&mut app.world);
+        let result = log.redo_with_clipboard(&mut app.world, self.copied_entity.as_mut());
         app.world.insert_resource(log);
         let res = self.prefab_history_result(result, "Redo");
         if let Some(ref label) = res {

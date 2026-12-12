@@ -179,3 +179,50 @@ fn duplicate_keeps_a_live_external_3d_joint_target() {
     assert_ne!(copy, owner);
     assert_eq!(app.world.get::<FixedJoint3D>(copy).unwrap().connected_body, binding);
 }
+
+#[test]
+fn clipboard_history_undo_delete_reconnects_external_script_and_drag_references() {
+    let (mut state, mut app, parent, root, _) = fixture();
+    let slot_id = app.world.get::<ScriptComponents>(root).unwrap().slots[0].slot_id;
+    state.copy_selected_entity(&mut app);
+    state.select_entity(Some(parent), &app);
+    state.delete_selected(&mut app);
+    assert!(app.world.get_entity(parent).is_err());
+    assert_eq!(state.undo(&mut app).as_deref(), Some("delete_entity"));
+    let restored = named(&mut app, "Canvas");
+    assert_ne!(restored, parent);
+    // A second restore must follow the first remap, not the original stale handle.
+    state.redo(&mut app).unwrap();
+    state.undo(&mut app).unwrap();
+    let restored_again = named(&mut app, "Canvas");
+    assert_ne!(restored_again, restored);
+    state.select_entity(Some(restored_again), &app);
+    state.paste_entity(true, &mut app);
+    let pasted = state.selected.unwrap();
+    assert_eq!(app.world.get::<SceneName>(pasted).unwrap().0, "Panel_Paste");
+    assert_eq!(app.world.get::<ScriptComponents>(pasted).unwrap().slots[0].slot_id, slot_id);
+    assert_tree(&app, pasted, Some(restored_again), restored_again, 0.0);
+}
+
+#[test]
+fn clipboard_history_redo_spawn_reconnects_the_exact_external_parent() {
+    let (mut state, mut app, parent, _, _) = fixture();
+    state.select_entity(Some(parent), &app);
+    state.duplicate_selected(&mut app);
+    let duplicate = state.selected.unwrap();
+    assert_ne!(duplicate, parent);
+    let panel = app.world.query::<(Entity, &ParentEntity)>().iter(&app.world)
+        .find_map(|(entity, link)| (link.0 == duplicate).then_some(entity)).unwrap();
+    state.select_entity(Some(panel), &app);
+    state.copy_selected_entity(&mut app);
+    state.undo(&mut app).unwrap();
+    assert!(app.world.get_entity(duplicate).is_err());
+    state.redo(&mut app).unwrap();
+    let restored = named(&mut app, "Canvas_Copy");
+    assert_ne!(restored, duplicate);
+    state.select_entity(Some(restored), &app);
+    state.paste_entity(true, &mut app);
+    let pasted = state.selected.unwrap();
+    assert_eq!(app.world.get::<SceneName>(pasted).unwrap().0, "Panel_Paste");
+    assert_tree(&app, pasted, Some(restored), restored, 0.0);
+}
