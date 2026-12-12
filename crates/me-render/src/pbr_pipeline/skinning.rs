@@ -157,25 +157,13 @@ impl SkinMeshes {
         let Some(skin) = draw.skin else { return ([0; 4], None) };
         let resident = self.allocations.get(&draw.mesh_id);
         let joint_count = resident.map_or(0, |mesh| mesh.joint_count);
-        let [offset, count, _, _] = skin.skin_info;
         let mut skin_info = [0; 4];
-        let status = match skin.status {
-            SkinPaletteStatus::Disabled => SkinPaletteStatus::Disabled,
-            _ if resident.is_none() => SkinPaletteStatus::NoSkinStream,
-            SkinPaletteStatus::Skinned if offset > 0 && count >= u32::from(joint_count) => {
-                match source.get(offset as usize..offset as usize + count as usize) {
-                    Some(palette) => match target.append(palette) {
-                        Some(info) => {
-                            skin_info = info;
-                            SkinPaletteStatus::Skinned
-                        }
-                        None => SkinPaletteStatus::PaletteOverflow,
-                    },
-                    None => SkinPaletteStatus::MissingSkinPalette,
-                }
-            }
-            SkinPaletteStatus::Skinned => SkinPaletteStatus::MissingSkinPalette,
-            status => status,
+        let status = match skin.draw_palette(source, resident.map(|mesh| mesh.joint_count)) {
+            Ok(palette) => match target.append(palette) {
+                Some(info) => { skin_info = info; SkinPaletteStatus::Skinned }
+                None => SkinPaletteStatus::PaletteOverflow,
+            },
+            Err(status) => status,
         };
         let allocation = resident.filter(|_| status == SkinPaletteStatus::Skinned).map(|mesh| mesh.allocation);
         let fault = (skin.asset, status);

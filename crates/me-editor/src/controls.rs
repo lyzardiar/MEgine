@@ -537,7 +537,7 @@ impl EditorInputController {
                         state.scene_ctx_hit = crate::rect_tool::pick(app, state, self.cursor_px, rect).map(|entity| (entity, point));
                     } else {
                         let ray = scene_ray(state, self.cursor_px, rect);
-                        state.scene_ctx_hit = crate::scene_camera::pick_scene_mesh(app, state, ray, renderer.as_deref())
+                        state.scene_ctx_hit = crate::scene_camera::pick_scene_mesh(app, state, self.cursor_px, rect, renderer.as_deref())
                             .map(|hit| (hit.entity, hit.point));
                         if state.scene_ctx_hit.is_none() {
                             state.scene_ctx_ground = crate::scene_camera::placement_ground(state, ray);

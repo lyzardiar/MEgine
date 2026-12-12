@@ -486,6 +486,28 @@ mod tests {
     }
 
     #[test]
+    fn scene_mesh_pick_uses_selected_lod_preview_fallback_cull_and_frustum() {
+        let pick = |scene: &ExtractedScene, preview| crate::pbr_pipeline::pick_scene_view(None, scene, [256; 2],
+            [0.5; 2], preview, |_| true, |_, _| None).map(|h| h.entity);
+        let meshes_at_center = |scene: &mut ExtractedScene| for draw in &mut scene.draws {
+            draw.mesh_id = 0;
+            draw.model = Mat4::from_translation(Vec3::new(0.0, 0.0, -3.0));
+        };
+        let mut scene = fixture([0.0, 0.0, -3.0], Vec3::ONE);
+        meshes_at_center(&mut scene);
+        let group = scene.lod_groups.groups[0].entity;
+        assert_eq!(pick(&scene, None), Some(scene.draws[1].entity));
+        let forced = Some(LodScenePreviewOverride::Level { group, level: 0 });
+        assert_eq!(pick(&scene, forced), Some(scene.draws[0].entity));
+        scene.draws[0].mesh_id = u32::MAX;
+        assert_eq!(pick(&scene, forced), Some(scene.draws[1].entity));
+        assert_eq!(pick(&scene, Some(LodScenePreviewOverride::Cull { group })), None);
+        let mut outside = fixture([30.0, 0.0, -3.0], Vec3::ONE);
+        meshes_at_center(&mut outside);
+        assert_eq!(pick(&outside, None), None);
+    }
+
+    #[test]
     fn perspective_and_orthographic_thresholds_keep_the_finer_level_at_equality() {
         let all = [true; 3];
         let depths = [1.99, 2.0, 2.01, 3.99, 4.0, 4.01, 15.99, 16.0, 16.01];

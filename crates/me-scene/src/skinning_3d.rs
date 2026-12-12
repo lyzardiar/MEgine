@@ -175,6 +175,14 @@ pub(crate) fn invalidate_static_mesh(entity: &mut EntityWorldMut<'_>) {
     }
 }
 
+/// CPU weights of the exact glTF mesh currently bound to this scene instance.
+pub fn resident_pick_weights(world: &World, entity: Entity, mesh_id: u32) -> Option<&[me_asset::gltf_skin::SkinVertexData]> {
+    let key = world.get::<Assembly>(entity)?.key.as_ref()?;
+    let model = world.get_resource::<Assets>()?.models.get(key)?;
+    if model.gpu != Some((mesh_id, false)) { return None; }
+    Some(&model.cooked.as_ref().ok()?.skin.as_ref()?.as_ref().ok()?.vertices)
+}
+
 pub fn skinning_issues(world: &World, entity: Entity) -> &[SkinningIssue] {
     world.get::<Assembly>(entity).map_or(&[], |assembly| &assembly.issues)
 }

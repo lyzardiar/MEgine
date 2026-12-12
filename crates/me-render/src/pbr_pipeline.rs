@@ -20,6 +20,8 @@ mod model_material;
 pub use model_material::MODEL_SOURCE_ALBEDO;
 mod urp;
 mod dynamic_occlusion;
+mod pick_view;
+pub use pick_view::pick_scene_view;
 
 mod capture;
 pub use capture::CaptureStats;

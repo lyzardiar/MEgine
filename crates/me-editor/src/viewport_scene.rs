@@ -77,6 +77,18 @@ pub(crate) fn overlay_cfg(app: &App, state: &EditorState) -> ViewportOverlayConf
     }
 }
 
+/// A pointer action needs the Scene mesh submissions and pose, independent of Game's
+/// interpolated camera. Avoid cloning UI, sprites, tilemaps and particle snapshots here.
+pub(crate) fn build_mesh_pick_scene(app: &App, state: &EditorState, aspect: f32) -> ExtractedScene {
+    let extracted = AuthoritativeScene::get(&app.world);
+    let draws = extracted.draws.iter().copied().filter(|draw| {
+        EditorState::is_entity_active(app, draw.entity) && !state.hidden_entities.contains(&draw.entity.to_bits())
+            && app.world.get::<MeshRenderer>(draw.entity).is_some_and(|mesh| mesh.enabled && mesh.mesh_id == draw.mesh_id)
+    }).collect();
+    ExtractedScene { aspect, camera: state.build_scene_camera(aspect), debug_mode: app.world.resource::<ExtractedScene>().debug_mode,
+        draws, lod_groups: extracted.lod_groups.clone(), skin_matrices: extracted.skin_matrices.clone(), ..Default::default() }
+}
+
 /// Build `ExtractedScene` for `Scene` (`view_id: 0`, independent editor camera + scene visibility)
 /// vs `Game` (`view_id: 2`, `MainCamera`).
 pub(crate) fn build_viewport_scene(app: &App, state: &EditorState, is_scene_view: bool, aspect: f32) -> ExtractedScene {

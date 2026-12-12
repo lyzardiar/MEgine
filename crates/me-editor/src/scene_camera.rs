@@ -343,7 +343,7 @@ pub(crate) fn placement_in_view(state: &EditorState, ray: me_ecs::Ray3) -> Optio
 
 pub(crate) fn placement_point(app: &mut App, state: &EditorState, cursor: [f32; 2], rect: me_ui::UiRect, renderer: Option<&me_render::SceneRenderer>) -> Option<Vec3> {
     let ray = crate::gizmo_drag::scene_ray(state, cursor, rect);
-    pick_mesh(app, state, ray, renderer, false).map(|hit| hit.point).filter(|point| point.is_finite())
+    pick_mesh_at(app, state, cursor, rect, renderer, false).map(|hit| hit.point).filter(|point| point.is_finite())
         .or_else(|| placement_ground(state, ray)).or_else(|| placement_in_view(state, ray))
 }
 
@@ -353,8 +353,21 @@ pub(crate) fn local_placement(world: &World, parent: Option<Entity>, position: O
     local_pose(parent, LocalTransform::IDENTITY, position, None).map(|local| local.translation)
 }
 
-pub(crate) fn pick_scene_mesh(app: &mut App, state: &EditorState, ray: me_ecs::Ray3, renderer: Option<&me_render::SceneRenderer>) -> Option<me_ecs::RayHit3> {
-    pick_mesh(app, state, ray, renderer, true)
+pub(crate) fn pick_scene_mesh(app: &mut App, state: &EditorState, cursor: [f32; 2], rect: me_ui::UiRect, renderer: Option<&me_render::SceneRenderer>) -> Option<me_ecs::RayHit3> {
+    pick_mesh_at(app, state, cursor, rect, renderer, true)
+}
+
+fn pick_mesh_at(app: &mut App, state: &EditorState, cursor: [f32; 2], rect: me_ui::UiRect, renderer: Option<&me_render::SceneRenderer>, skip_locked: bool) -> Option<me_ecs::RayHit3> {
+    if state.scene_is_2d {
+        return pick_mesh(app, state, crate::gizmo_drag::scene_ray(state, cursor, rect), renderer, skip_locked);
+    }
+    if state.tools.frame_dbg.frozen(0) || rect.width < 1.0 || rect.height < 1.0 { return None; }
+    let uv = [(cursor[0] - rect.x) / rect.width, (cursor[1] - rect.y) / rect.height];
+    let size = crate::game_input::viewport_dimensions(&app.world, [rect.width, rect.height]);
+    let scene = crate::viewport_scene::build_mesh_pick_scene(app, state, rect.width / rect.height);
+    me_render::pbr_pipeline::pick_scene_view(renderer, &scene, size, uv, state.lod_preview_override(),
+        |entity| !skip_locked || !state.locked_entities.contains(&entity.to_bits()),
+        |entity, id| me_scene::skinning_3d::resident_pick_weights(&app.world, entity, id))
 }
 
 fn pick_mesh(app: &mut App, state: &EditorState, ray: me_ecs::Ray3, renderer: Option<&me_render::SceneRenderer>, skip_locked: bool) -> Option<me_ecs::RayHit3> {

@@ -99,6 +99,16 @@ pub struct ExtractedSkin {
 }
 
 impl ExtractedSkin {
+    pub(crate) fn draw_palette<'a>(self, source: &'a [SkinMatrixGpu], joint_count: Option<u16>) -> Result<&'a [SkinMatrixGpu], SkinPaletteStatus> {
+        if self.status == SkinPaletteStatus::Disabled { return Err(self.status); }
+        let joints = joint_count.ok_or(SkinPaletteStatus::NoSkinStream)?;
+        if self.status != SkinPaletteStatus::Skinned { return Err(self.status); }
+        let [offset, count, _, _] = self.skin_info;
+        if offset == 0 || count < u32::from(joints) { return Err(SkinPaletteStatus::MissingSkinPalette); }
+        let tail = source.get(offset as usize..).ok_or(SkinPaletteStatus::MissingSkinPalette)?;
+        tail.get(..count as usize).ok_or(SkinPaletteStatus::MissingSkinPalette)
+    }
+
     pub fn skin_info(self) -> [u32; 4] {
         self.skin_info
     }

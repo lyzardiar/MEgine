@@ -1,6 +1,6 @@
 //! Pointer ownership for Scene 2D authoring handles.
 
-use super::{ActiveDrag, App, EditorInputController, EditorState, FocusPanel, GizmoMode, SceneRenderer, UiRect, scene_ray, tile_brush};
+use super::{ActiveDrag, App, EditorInputController, EditorState, FocusPanel, GizmoMode, SceneRenderer, UiRect, tile_brush};
 use crate::{camera_follow_gizmos as camera, inspector_camera_follow_2d::{input as fields, polygon as bounds}, lighting_2d_input as lighting};
 use crate::gizmo_drag::begin_gizmo_press;
 use me_ui::{FontKind, UiNodeId, UiStyle, UiTree, WidgetKind};
@@ -201,8 +201,7 @@ impl EditorInputController {
                 state.pick_entity(app, Some(entity), FocusPanel::Scene, extend && ctrl, extend && shift);
                 return;
             }
-            let ray = scene_ray(state, self.cursor_px, rect);
-            let picked = crate::scene_camera::pick_scene_mesh(app, state, ray, renderer)
+            let picked = crate::scene_camera::pick_scene_mesh(app, state, self.cursor_px, rect, renderer)
                 .map(|hit| hit.entity).or_else(|| mask.map(|pick| pick.entity));
             state.pick_entity(app, picked, FocusPanel::Scene, extend && ctrl, extend && shift);
         }
