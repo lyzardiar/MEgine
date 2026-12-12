@@ -160,6 +160,50 @@ fn drag_drop_diagnostic_repairs_raw_image_raycast_in_one_undo() {
 }
 
 #[test]
+fn drag_drop_diagnostic_preserves_a_locked_child_graphic() {
+    use crate::inspector_drag_drop_actions as drag;
+    use me_ecs::{LocalTransform, ParentEntity};
+    use me_scene::UiRawImage;
+
+    let mut editor = Editor::new();
+    editor.command("Menu_CreateUiDragItem");
+    let owner = editor.selected();
+    editor.app.world.entity_mut(owner).remove::<UiImage>();
+    let raw = UiRawImage { raycast_target: false, tint: [0.5; 4], ..Default::default() };
+    let graphic = editor.app.world.spawn((
+        SceneName("Graphic".into()),
+        ParentEntity(owner),
+        LocalTransform::IDENTITY,
+        RectTransform::default(),
+        raw.clone(),
+    )).id();
+    assert_eq!(drag::raycast(&editor.app.world, owner), (false, Some(graphic)));
+
+    let theme = crate::theme_ext::build_ide_theme();
+    let tree = build_editor_ui_tree(&theme, &mut editor.app, &editor.state, 1600.0, 900.0);
+    assert!(find_rect(&tree, drag::FIX).is_some());
+
+    editor.state.locked_entities.insert(graphic.to_bits());
+    let locked = build_editor_ui_tree(&theme, &mut editor.app, &editor.state, 1600.0, 900.0);
+    assert!(find_rect(&locked, "DragDropRaycastLocked").is_some());
+    assert!(find_rect(&locked, drag::FIX).is_none());
+    let tx = editor.undo_len();
+    editor.command(drag::FIX);
+    assert_eq!(editor.state.status_message, drag::FIX_LOCKED);
+    assert_eq!(editor.undo_len(), tx);
+    assert_eq!(editor.app.world.get::<UiRawImage>(graphic), Some(&raw));
+    assert!(editor.app.world.get::<UiImage>(owner).is_none());
+
+    editor.state.locked_entities.remove(&graphic.to_bits());
+    editor.command(drag::FIX);
+    let repaired = UiRawImage { raycast_target: true, ..raw.clone() };
+    assert_eq!(editor.app.world.get::<UiRawImage>(graphic), Some(&repaired));
+    assert_eq!(editor.undo_len(), tx + 1);
+    assert!(editor.state.undo(&mut editor.app).is_some());
+    assert_eq!(editor.app.world.get::<UiRawImage>(graphic), Some(&raw));
+}
+
+#[test]
 fn standard_control_creation_hierarchy_toggle_and_dropdown_roundtrip() {
     let mut editor = Editor::new();
     editor.command("CreateUiCanvasBtn");

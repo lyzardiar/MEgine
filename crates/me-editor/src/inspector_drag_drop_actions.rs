@@ -27,6 +27,7 @@ pub(crate) const CLEAR_CHANNELS: &str = "Btn_DropClearChannels";
 pub(crate) const CHANNEL: &str = "CanvasEdit_DropChannel_";
 pub(crate) const REMOVE_CHANNEL: &str = "Btn_DropRemoveChannel_";
 pub(crate) const FIX: &str = "Btn_DragDropFixRaycast";
+pub(crate) const FIX_LOCKED: &str = "Unlock the graphic GameObject to enable its Raycast Target";
 pub(crate) const LOCATE_GROUP: &str = "Btn_DragDropSelectCanvasGroup";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -242,6 +243,10 @@ pub(crate) fn handle(name: &str, state: &mut EditorState, app: &mut App, e: Enti
                 let (hit, graphic) = raycast(&app.world, e);
                 if !hit {
                     if let Some(target) = graphic {
+                        if !editable(state, target) {
+                            state.status_message = FIX_LOCKED.into();
+                            return true;
+                        }
                         if let Some(mut image) = app.world.get::<UiImage>(target).cloned() {
                             image.raycast_target = true;
                             edit_components(state, app, target, "Enable Raycast Target", [Edit::Image(Some(image))]);

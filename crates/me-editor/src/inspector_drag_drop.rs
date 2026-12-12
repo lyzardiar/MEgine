@@ -225,7 +225,13 @@ impl Form<'_> {
             let (hit, graphic) = actions::raycast(world, self.e);
             if !hit {
                 self.caption("DragDropRaycastWarn", "No raycast target in this UI subtree", AMBER);
-                if editable { self.buttons(&[(actions::FIX, if graphic.is_some() { "Enable Raycast Target" } else { "Add UI Image" })]); }
+                if editable {
+                    if graphic.is_some_and(|target| !actions::editable(self.state, target)) {
+                        self.caption("DragDropRaycastLocked", actions::FIX_LOCKED, AMBER);
+                    } else {
+                        self.buttons(&[(actions::FIX, if graphic.is_some() { "Enable Raycast Target" } else { "Add UI Image" })]);
+                    }
+                }
             }
             if let Some(group) = actions::blocked_group(world, self.e) {
                 let path = crate::inspector_canvas_control_actions::path(world, group);
