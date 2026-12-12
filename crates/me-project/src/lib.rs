@@ -25,7 +25,7 @@ pub use scene_list::{BuiltSceneEntry, ProjectSceneEntry, ResolvedSceneList, Runt
 pub use paths::same_directory;
 pub use publish::{StagingDir, atomic_ron, atomic_ron_in, rename_exclusive, unique_id};
 #[cfg(any(windows, unix))]
-pub use publish::{DirectoryFileId, directory_file_id, open_plain_file, pin_plain_directory};
+pub use publish::{DirectoryFileId, directory_file_id, open_plain_file, pin_plain_directory, same_open_file};
 #[cfg(any(windows, unix))]
 pub use paths::same_absolute_path;
 pub use startup::{EngineInfo, EngineManifest, HUB_READY_ACK, HUB_READY_ACK_EXTENSION, LaunchReport, LaunchStatus, Role, print_engine_info};

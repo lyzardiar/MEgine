@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 #[cfg(any(windows, unix))]
 mod guard;
 #[cfg(any(windows, unix))]
-pub use guard::{DirectoryFileId, directory_file_id, open_plain_file, pin_plain_directory};
+pub use guard::{DirectoryFileId, directory_file_id, open_plain_file, pin_plain_directory, same_open_file};
 
 pub fn unique_id() -> Result<String> {
     let mut bytes = [0; 16];

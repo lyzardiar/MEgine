@@ -44,7 +44,7 @@ use crate::mesh_inspector::{
     attach_dual_preview_drawer, build_unity_mesh_sections, resolve_mesh_meta, PREVIEW_FOOT_H,
     PREVIEW_HDR_H, PREVIEW_VP_H,
 };
-use crate::state::{layer_name, quat_to_euler_deg, EditorState, FocusPanel, FocusedInput, OpenMenu};
+use crate::state::{layer_name, quat_to_euler_deg, EditorState, FocusedInput, OpenMenu};
 use crate::theme_ext::pk;
 use me_app::App;
 use me_ecs::LocalTransform;
@@ -53,6 +53,8 @@ use me_render::{Camera3D, DirectionalLight, MeshRenderer, PointLight};
 pub(crate) mod prefab;
 #[path = "inspector_prefab_nested_asset.rs"]
 pub(crate) mod nested_asset;
+#[path = "inspector_asset_lock.rs"]
+pub(crate) mod asset_lock;
 
 use me_scene::{SceneActive, SceneLayer, SceneName, SceneStatic, SceneTag};
 use me_ui::icons::lucide as ic;
@@ -66,6 +68,9 @@ pub fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState, w: f32
     state.audio.focus_order.borrow_mut().clear();
     if state.audio.deferred.is_some() && let Some(draft) = &state.audio.draft {
         return crate::state::audio::importer_ui::build(tree, app, state, &draft.path, w, h);
+    }
+    if state.inspector_locked && let Some(asset) = &state.locked_asset {
+        return asset_lock::build(tree, state, asset, w, h);
     }
     if crate::state::input_actions_editor::inspector_selected(state) {
         use crate::state::input_actions_editor::{Surface, build};
@@ -91,10 +96,7 @@ pub fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState, w: f32
         return panel;
     }
     if let Some(panel) = nested_asset::build(tree, state, w, h) { return panel; }
-    if state.script_debug.paused.is_none() && !state.inspector_locked
-        && (matches!(state.focus_panel, FocusPanel::Project | FocusPanel::Assets | FocusPanel::SpriteAssetInspector | FocusPanel::SpriteEditor) || state.anim2d.read_only && state.selected.is_none())
-        && let Some(ref asset_path) = state.selected_asset
-    {
+    if let Some(asset_path) = asset_lock::selected_preview(state) {
         if crate::state::audio::is_audio(asset_path) || crate::state::audio::unsupported(asset_path) {
             return crate::state::audio::importer_ui::build(tree, app, state, asset_path, w, h);
         }

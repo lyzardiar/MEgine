@@ -24,6 +24,18 @@ pub(crate) fn pointer_hit(tree: &UiTree, [x, y]: [f32; 2], button: MouseButton, 
     }
     if (button != MouseButton::Left || region_at(tree, x, y, &["ConnectedBodyPopup"]).is_none()) && crate::physics_2d::dismiss_relative(state) { return None; }
     let hit = tree.hit_test(x, y).and_then(|id| resolve_hit(tree, id));
+    if button == MouseButton::Left && hit.as_ref().is_some_and(|(name, _)| name == "InspLockBtn")
+        && let Some(reason) = crate::inspector_panel::asset_lock::disabled_reason(state)
+    {
+        state.status_message = reason.into();
+        return None;
+    }
+    if state.inspector_locked && state.locked_asset.is_some()
+        && region_at(tree, x, y, &["InspectorBody", "LockedAssetInspector"]).as_deref() == Some("InspectorBody")
+        && region_at(tree, x, y, &["LockedAssetInspector"]).is_none()
+    {
+        return None;
+    }
     if hit.as_ref().is_some_and(|(name, _)| !crate::project_panel::hit::current(tree, [x, y], name, state)) {
         return None;
     }

@@ -233,6 +233,7 @@ pub struct EditorState {
     pub fold_animator: bool,
     pub inspector_locked: bool,
     pub locked_entity: Option<Entity>,
+    pub(crate) locked_asset: Option<crate::inspector_panel::asset_lock::LockedAsset>,
     pub uniform_scale_lock: bool,
     pub show_material_preview: bool,
     pub preview_mode: PreviewMode,
@@ -573,6 +574,7 @@ impl EditorState {
             fold_animator: false,
             inspector_locked: false,
             locked_entity: None,
+            locked_asset: None,
             uniform_scale_lock: false,
             show_material_preview: true,
             preview_mode: PreviewMode::Mesh,
@@ -904,7 +906,7 @@ impl EditorState {
 
     pub fn inspected_entity(&self) -> Option<Entity> {
         if self.inspector_locked {
-            self.locked_entity.or(self.selected)
+            if self.locked_asset.is_some() { None } else { self.locked_entity.or(self.selected) }
         } else {
             self.selected
         }

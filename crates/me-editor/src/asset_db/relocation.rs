@@ -241,6 +241,11 @@ fn update_paths(state: &mut EditorState, source: &Path, destination: &Path, fold
     crate::scene_document::open_recent::remap(state, source, destination);
     if folder { crate::project_panel::favorites::remap_folder(state, source, destination); }
     let moved = |path: &Path| replacement(path, source, destination);
+    if state.inspector_locked && let Some(asset) = &mut state.locked_asset
+        && let Some(path) = moved(&asset.path)
+    {
+        asset.path = path;
+    }
     let old_relative = state.rel_path(source);
     let new_relative = state.rel_path(destination);
     for (path, _, _) in &mut state.custom_textures {

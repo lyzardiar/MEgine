@@ -77,6 +77,12 @@ pub(crate) fn selected_model(state: &EditorState) -> Option<&Path> {
     (!state.inspector_locked && matches!(state.focus_panel, FocusPanel::Project | FocusPanel::Assets))
         .then_some(state.selected_asset.as_deref()?).filter(|path| is_model(path))
 }
+pub(crate) fn preview_model(state: &EditorState) -> Option<&Path> {
+    if state.inspector_locked && let Some(asset) = &state.locked_asset {
+        return asset.available_path(state).filter(|path| is_model(path));
+    }
+    selected_model(state)
+}
 fn ensure_importer(state: &EditorState, path: &Path) {
     let mut cache = state.skin_ui.importer.borrow_mut();
     if cache.as_ref().is_none_or(|(cached, revision, _)| cached != path || *revision != state.asset_index_revision) {
@@ -86,7 +92,7 @@ fn ensure_importer(state: &EditorState, path: &Path) {
     }
 }
 pub(crate) fn sync_preview(state: &EditorState, renderer: &mut SceneRenderer) {
-    let Some(path) = selected_model(state) else {
+    let Some(path) = preview_model(state) else {
         if let Some((_, _, Ok(model))) = state.skin_ui.importer.borrow_mut().as_mut() { model.playing_since = None; }
         return;
     };

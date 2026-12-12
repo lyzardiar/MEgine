@@ -142,7 +142,7 @@ pub(crate) fn build_viewport_scene(app: &App, state: &EditorState, is_scene_view
 /// Build the interactive 3D Preview scene (`view_id: 1`) for either `Mesh` or `Material` mode.
 fn build_preview_scene(app: &App, state: &EditorState, aspect: f32) -> ExtractedScene {
     let mr = state.inspected_entity().and_then(|e| app.world.get::<MeshRenderer>(e).copied());
-    let glb_focus = crate::inspector_skinned_3d::selected_model(state);
+    let glb_focus = crate::inspector_skinned_3d::preview_model(state);
     let (mesh_id, meta) = if let Some(path) = glb_focus
     {
         let meta = crate::inspector_skinned_3d::metadata(state, path);

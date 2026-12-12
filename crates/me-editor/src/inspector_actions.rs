@@ -158,6 +158,13 @@ pub fn handle_inspector_command(
 
     match name {
         "InspLockBtn" => {
+            let asset = match crate::inspector_panel::asset_lock::target(state) {
+                Ok(asset) => asset,
+                Err(reason) => {
+                    state.status_message = reason.into();
+                    return true;
+                }
+            };
             crate::inspector_2d::adaptive::cancel(state);
             if state.inspected_entity() != state.selected {
                 crate::inspector_particle_2d::on_selection(state);
@@ -166,7 +173,9 @@ pub fn handle_inspector_command(
                 state.particle_preview.reset_3d_context(app, state.selected);
             }
             state.inspector_locked = !state.inspector_locked;
-            state.locked_entity = if state.inspector_locked { state.selected } else { None };
+            state.locked_entity = if state.inspector_locked && asset.is_none() { state.selected } else { None };
+            state.locked_asset = asset;
+            state.close_menus();
             return true;
         }
         "InspUniformScaleBtn" => {

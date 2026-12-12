@@ -25,6 +25,21 @@ pub fn open_plain_file(path: &Path, write: bool, create: bool) -> io::Result<Fil
     Ok(file)
 }
 
+/// Compare open file identities without using modification dates or path names.
+pub fn same_open_file(first: &File, second: &File) -> io::Result<bool> {
+    #[cfg(windows)]
+    return Ok(crate::paths::windows_file_id(first)? == crate::paths::windows_file_id(second)?);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let first = first.metadata()?;
+        let second = second.metadata()?;
+        return Ok((first.dev(), first.ino()) == (second.dev(), second.ino()));
+    }
+    #[cfg(not(any(unix, windows)))]
+    Err(io::Error::new(io::ErrorKind::Unsupported, "open file identity is unavailable"))
+}
+
 /// Hold an ordinary directory handle. On Windows this blocks renaming the directory while held.
 pub fn pin_plain_directory(path: &Path) -> io::Result<File> { open_directory(path, true) }
 

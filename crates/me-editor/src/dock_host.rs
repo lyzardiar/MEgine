@@ -371,6 +371,7 @@ fn build_tabs_group(
     // Contextual right-side Unity tab-bar tools
     match active_id {
         "inspector" => {
+            let disabled = crate::inspector_panel::asset_lock::disabled_reason(state).is_some();
             let lock = kit::icon_btn(
                 tree,
                 state,
@@ -379,7 +380,7 @@ fn build_tabs_group(
                 22.0,
                 12.5,
                 state.inspector_locked,
-                if state.inspector_locked { pk::PINK } else { pk::MUTED },
+                if state.inspector_locked { pk::PINK } else if disabled { pk::DIM } else { pk::MUTED },
             );
             tree.add_child(bar, lock);
         }
