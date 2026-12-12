@@ -56,10 +56,9 @@ pub(crate) fn entries(state: &EditorState, app: &App, height: f32) -> Vec<MenuEn
 }
 
 fn change(state: &mut EditorState, app: &mut App, entity: Entity, renderer: Option<&mut SceneRenderer>, id: u32, binding: Option<StaticMesh3D>) {
-    let mut mesh = *app.world.get::<MeshRenderer>(entity).unwrap();
+    let mesh = app.world.get::<MeshRenderer>(entity).unwrap();
     if app.world.get::<StaticMesh3D>(entity) == binding.as_ref() && (binding.is_some() || mesh.mesh_id == id) { return; }
-    mesh.mesh_id = id;
-    let ops = vec![edit_op(entity, Edit::MeshRenderer(Some(mesh), binding))];
+    let ops = vec![edit_op(entity, Edit::MeshFilter { mesh_id: id, binding })];
     if state.commit_tx(app, TransactionBatch { label: "Change Mesh Filter".into(), ops }).is_some()
         && state.sync_skinning_3d(app, renderer) { app.tick_edit_only(); }
 }
@@ -91,17 +90,19 @@ pub(super) fn command(state: &mut EditorState, app: &mut App, name: &str, render
         state.skin_ui.mesh_page = start.min(PRIMITIVES.len() + state.asset_index.len());
         state.open_menu = OpenMenu::MeshPick;
     } else if let Some(id) = name.strip_prefix("MatMesh_") {
+        if !crate::inspector_actions::mesh_renderer::accept_menu(state, OpenMenu::MeshPick) { return true; }
         match (target(state, app), id.parse::<u32>()) {
             (Ok(entity), Ok(id)) if id < PRIMITIVES.len() as u32 => change(state, app, entity, renderer, id, None),
             (Err(reason), _) => state.log("WARN", reason),
             _ => state.log("WARN", "Choose a model from Project instead of a renderer slot"),
         }
     } else if let Some(value) = name.strip_prefix("ProjectMesh_") {
+        if !crate::inspector_actions::mesh_renderer::accept_menu(state, OpenMenu::MeshPick) { return true; }
         let mut parts = value.split('_');
         let entity = parts.next().and_then(|s| s.parse().ok()).and_then(Entity::try_from_bits);
         let revision = parts.next().and_then(|s| s.parse().ok());
         let path = parts.next().and_then(|s| s.parse().ok()).and_then(|i| model_paths(state).nth(i)).map(Path::to_owned);
-        if entity == state.inspected_entity() && revision == Some(state.asset_index_revision)
+        if parts.next().is_none() && entity == state.inspected_entity() && revision == Some(state.asset_index_revision)
             && let Some(path) = path && ui::is_model(&path) { assign(state, app, renderer, &path); }
         else { state.log("WARN", "Mesh selection changed. Reopen Mesh Filter."); }
     } else { return false; }

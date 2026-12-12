@@ -10,15 +10,13 @@ use crate::state::{
 use me_anim::AnimatorController;
 use me_app::App;
 use me_ecs::LocalTransform;
-use me_render::{
-    DebugViewMode, MeshRenderer, SceneRenderer,
-    ShadowCastingMode,
-};
+use me_render::{DebugViewMode, MeshRenderer, SceneRenderer};
 use me_scene::{SceneName, SceneOp, SceneStatic, SceneTag, TransactionBatch, transaction::CanvasComponentEdit};
 
 pub(crate) mod components;
 pub(crate) mod camera;
 pub(crate) mod light3d;
+pub(crate) mod mesh_renderer;
 
 #[cfg(test)]
 mod header_tests;
@@ -123,6 +121,9 @@ pub fn handle_inspector_command(
     if name.starts_with("CompMenu_")
         && let Some(kind) = comp_from_trigger(name)
     {
+        if matches!(kind, CompKind::MeshFilter | CompKind::MeshRenderer) {
+            state.skin_ui.mesh_menu_owner = state.inspected_entity().map(|entity| (OpenMenu::CompContext, entity));
+        }
         components::set_context(state, kind);
         state.context_anchor_id = name.to_owned();
         state.open_menu = OpenMenu::CompContext;
@@ -268,7 +269,7 @@ pub fn handle_inspector_command(
     }
     if components::context(state, app, e, name) { return true; }
     if name == "CamActiveToggle" && !camera::editable(state, app, e) { return true; }
-    if name == "MrDynOccToggle" && !components::blocked(state, app, e).is_empty() { return true; }
+    if mesh_renderer::command(state, app, e, name) { return true; }
     if crate::prefab_input::command(state, app, e, name) { return true; }
     if let Some(kind @ (CompKind::AudioSource | CompKind::AudioListener)) = state.context_comp
         && let Some(action) = name.strip_prefix("CompCtx_")
@@ -284,25 +285,6 @@ pub fn handle_inspector_command(
             crate::canvas_ops::edit_components(state, app, e, "Set GameObject Static", [edit]);
             return true;
         }
-        "MrEnabledToggle" => {
-            if let Some(mut mr) = app.world.get_mut::<MeshRenderer>(e) {
-                mr.enabled = !mr.enabled;
-            }
-        }
-        "MrDynOccToggle" => {
-            if let Some(mut mesh) = app.world.get::<MeshRenderer>(e).copied() {
-                mesh.dynamic_occlusion = !mesh.dynamic_occlusion;
-                let binding = app.world.get::<me_scene::skinning_3d::StaticMesh3D>(e).cloned();
-                let edit = CanvasComponentEdit::MeshRenderer(Some(mesh), binding);
-                crate::canvas_ops::edit_components(state, app, e, "Set Dynamic Occlusion", [edit]);
-            }
-            return true;
-        }
-        "MrRecvShadowsToggle" => {
-            if let Some(mut mr) = app.world.get_mut::<MeshRenderer>(e) {
-                mr.receive_shadows = !mr.receive_shadows;
-            }
-        }
         "PickAlbTex_None" => {
             if let Some(mut mr) = app.world.get_mut::<MeshRenderer>(e) {
                 mr.albedo_tex = 0;
@@ -317,12 +299,6 @@ pub fn handle_inspector_command(
             let sid = name.strip_prefix("Shader_").and_then(|s| s.parse::<u32>().ok()).unwrap_or(0);
             if let Some(mut mr) = app.world.get_mut::<MeshRenderer>(e) {
                 mr.shading_model = sid;
-            }
-        }
-        "ShadowMode_0" | "ShadowMode_1" | "ShadowMode_2" | "ShadowMode_3" => {
-            let sm = name.strip_prefix("ShadowMode_").and_then(|s| s.parse::<u8>().ok()).unwrap_or(1);
-            if let Some(mut mr) = app.world.get_mut::<MeshRenderer>(e) {
-                mr.cast_shadows = ShadowCastingMode::from_u8(sm);
             }
         }
         "SpotEnabledToggle" | "SpotShadowsToggle" => {

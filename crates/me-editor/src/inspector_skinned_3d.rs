@@ -21,6 +21,7 @@ pub(crate) struct SkinUi {
     pub(crate) sidebar: bool,
     pub(crate) picker: Option<(String, Entity, usize)>,
     pub(crate) mesh_page: usize,
+    pub(crate) mesh_menu_owner: Option<(OpenMenu, Entity)>,
     pub(crate) draft: Option<(Entity, bool, f32)>,
     pub(crate) telemetry: std::collections::HashMap<Entity, me_render::SkinInstanceTelemetry>,
 }

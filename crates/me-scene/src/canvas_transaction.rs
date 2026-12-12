@@ -17,6 +17,11 @@ pub enum CanvasComponentEdit {
     Sibling(Option<u32>),
     Camera(Option<Camera3D>),
     MeshRenderer(Option<me_render::MeshRenderer>, Option<crate::skinning_3d::StaticMesh3D>),
+    /// Retain the renderer and material when changing the authored mesh source.
+    MeshFilter { mesh_id: u32, binding: Option<crate::skinning_3d::StaticMesh3D> },
+    /// Only renderer settings belong in this history item. A resolved GPU slot may
+    /// change between undo and redo, especially on a skinned model.
+    MeshRendererFlags { enabled: bool, cast: me_render::ShadowCastingMode, receive: bool, dynamic: bool },
     DirectionalLight(Option<me_render::DirectionalLight>),
     PointLight(Option<me_render::PointLight>),
     SpotLight(Option<me_render::SpotLight>),
@@ -80,6 +85,10 @@ pub enum CanvasComponentEdit {
 }
 
 impl CanvasComponentEdit {
+    pub fn mesh_renderer_flags(mesh: &me_render::MeshRenderer) -> Self {
+        Self::MeshRendererFlags { enabled: mesh.enabled, cast: mesh.cast_shadows, receive: mesh.receive_shadows, dynamic: mesh.dynamic_occlusion }
+    }
+
     pub(super) fn canonical_author_value(&self) -> Cow<'_, Self> {
         match self {
             Self::CameraTargetTexture(Some(value)) => {
@@ -152,6 +161,23 @@ impl CanvasComponentEdit {
         match self {
             Self::Sibling(index) => Self::Sibling(swap(&mut entity, &index.map(SiblingIndex)).map(|i| i.0)),
             Self::Camera(value) => Self::Camera(swap(&mut entity, value)),
+            Self::MeshRendererFlags { enabled, cast, receive, dynamic } => {
+                let Some(mut mesh) = entity.get_mut::<me_render::MeshRenderer>() else { return self.clone(); };
+                let before = Self::mesh_renderer_flags(&mesh);
+                mesh.enabled = *enabled;
+                mesh.cast_shadows = *cast;
+                mesh.receive_shadows = *receive;
+                mesh.dynamic_occlusion = *dynamic;
+                before
+            }
+            Self::MeshFilter { mesh_id, binding } => {
+                let Some(previous) = entity.get::<me_render::MeshRenderer>().map(|mesh| mesh.mesh_id) else { return self.clone(); };
+                let old = swap(&mut entity, binding);
+                if old != *binding { crate::skinning_3d::invalidate_static_mesh(&mut entity); }
+                let unresolved = crate::skinning_3d::UNRESOLVED_MESH;
+                entity.get_mut::<me_render::MeshRenderer>().unwrap().mesh_id = if binding.is_some() { unresolved } else { *mesh_id };
+                Self::MeshFilter { mesh_id: if old.is_some() { unresolved } else { previous }, binding: old }
+            }
             Self::MeshRenderer(value, binding) => {
                 let old_binding = swap(&mut entity, binding);
                 if old_binding != *binding { crate::skinning_3d::invalidate_static_mesh(&mut entity); }
@@ -336,6 +362,19 @@ pub(super) fn apply_canvas_edit(world: &mut World, entity_bits: u64, component: 
     let component = component.canonical_author_value();
     let unchanged = match component.as_ref() {
         CanvasComponentEdit::Camera(value) => live.get::<Camera3D>() == value.as_ref(),
+        CanvasComponentEdit::MeshRendererFlags { enabled, cast, receive, dynamic } => {
+            let mesh = live.get::<me_render::MeshRenderer>().ok_or(TxError::MissingMeshRenderer(entity_bits))?;
+            (mesh.enabled, mesh.cast_shadows, mesh.receive_shadows, mesh.dynamic_occlusion) == (*enabled, *cast, *receive, *dynamic)
+        }
+        CanvasComponentEdit::MeshFilter { mesh_id, binding } => {
+            let mesh = live.get::<me_render::MeshRenderer>().ok_or(TxError::MissingMeshRenderer(entity_bits))?;
+            if live.contains::<me_render::SkinnedMesh3D>()
+                || binding.is_none() && *mesh_id >= 6
+                || binding.is_some() && *mesh_id != crate::skinning_3d::UNRESOLVED_MESH {
+                return Err(TxError::InvalidMeshFilter);
+            }
+            live.get::<crate::skinning_3d::StaticMesh3D>() == binding.as_ref() && (binding.is_some() || mesh.mesh_id == *mesh_id)
+        }
         CanvasComponentEdit::MeshRenderer(value, binding) => {
             let current = live.get::<me_render::MeshRenderer>();
             if live.contains::<me_render::SkinnedMesh3D>() && (binding.is_some() || value.is_none()

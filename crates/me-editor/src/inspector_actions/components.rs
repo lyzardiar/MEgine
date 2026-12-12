@@ -211,7 +211,7 @@ fn edits(state: &EditorState, app: &mut App, entity: Entity, kind: CompKind, act
             Edit::SpotLight((!remove).then_some(value))
         }
         CompKind::MeshFilter | CompKind::MeshRenderer | CompKind::Material => {
-            let mut live = *app.world.get::<MeshRenderer>(entity).ok_or("Missing Mesh Renderer")?;
+            app.world.get::<MeshRenderer>(entity).ok_or("Missing Mesh Renderer")?;
             let (source, binding) = if let Some(Clipboard::Mesh(_, mesh, binding)) = copied { (mesh, binding) } else { Default::default() };
             if kind == CompKind::Material {
                 if remove { return Err("Material is part of Mesh Renderer"); }
@@ -219,16 +219,12 @@ fn edits(state: &EditorState, app: &mut App, entity: Entity, kind: CompKind, act
             }
             if kind == CompKind::MeshFilter {
                 if app.world.get::<me_render::SkinnedMesh3D>(entity).is_some() { return Err("Change the skinned mesh source instead"); }
-                live.mesh_id = source.mesh_id;
-                return Ok(vec![edit_op(entity, Edit::MeshRenderer(Some(live), binding))]);
+                Edit::MeshFilter { mesh_id: source.mesh_id, binding }
+            } else if remove {
+                Edit::MeshRenderer(None, None)
             } else {
-                live.enabled = source.enabled;
-                live.cast_shadows = source.cast_shadows;
-                live.receive_shadows = source.receive_shadows;
-                live.dynamic_occlusion = source.dynamic_occlusion;
+                Edit::mesh_renderer_flags(&source)
             }
-            let binding = app.world.get::<me_scene::skinning_3d::StaticMesh3D>(entity).filter(|_| !remove).cloned();
-            Edit::MeshRenderer((!remove).then_some(live), binding)
         }
         _ => return Err("Unsupported component"),
     };
@@ -238,6 +234,8 @@ fn edits(state: &EditorState, app: &mut App, entity: Entity, kind: CompKind, act
 pub(super) fn context(state: &mut EditorState, app: &mut App, entity: Entity, action: &str) -> bool {
     if !matches!(action, "CompCtx_Reset" | "CompCtx_Remove" | "CompCtx_Copy" | "CompCtx_Paste") { return false; }
     let Some(kind) = state.context_comp.filter(|kind| handles(*kind)) else { return false; };
+    if matches!(kind, CompKind::MeshFilter | CompKind::MeshRenderer)
+        && !super::mesh_renderer::accept_menu(state, crate::state::OpenMenu::CompContext) { return true; }
     if stale_light_menu(state) {
         state.status_message = "Light target changed. Reopen the component menu.".into();
         return true;

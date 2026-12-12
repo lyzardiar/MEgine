@@ -359,13 +359,15 @@ pub fn attach_active_popover(
         }
         OpenMenu::ShadowModePick => {
             let cur = mesh.map(|m| m.cast_shadows).unwrap_or(ShadowCastingMode::On);
+            let editable = mesh.is_some() && state.inspected_entity().is_some_and(|owner|
+                crate::inspector_actions::components::blocked(state, app, owner).is_empty());
             (
                 "ShadowModePickBtn",
                 vec![
-                    item_ex("ShadowMode_0", None, "Off", "", true, cur == ShadowCastingMode::Off),
-                    item_ex("ShadowMode_1", None, "On", "", true, cur == ShadowCastingMode::On),
-                    item_ex("ShadowMode_2", None, "Two Sided", "", true, cur == ShadowCastingMode::TwoSided),
-                    item_ex("ShadowMode_3", None, "Shadows Only", "", true, cur == ShadowCastingMode::ShadowsOnly),
+                    item_ex("ShadowMode_0", None, "Off", "", editable, cur == ShadowCastingMode::Off),
+                    item_ex("ShadowMode_1", None, "On", "", editable, cur == ShadowCastingMode::On),
+                    item_ex("ShadowMode_2", None, "Two Sided", "", editable, cur == ShadowCastingMode::TwoSided),
+                    item_ex("ShadowMode_3", None, "Shadows Only", "", editable, cur == ShadowCastingMode::ShadowsOnly),
                 ],
             )
         }

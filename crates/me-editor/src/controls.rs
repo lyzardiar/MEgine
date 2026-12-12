@@ -1001,6 +1001,9 @@ impl EditorInputController {
         };
         if let Some(m) = menu_for {
             if m == OpenMenu::AddComponent { crate::component_search::reset(state); }
+            if matches!(m, OpenMenu::MeshPick | OpenMenu::ShadowModePick) {
+                state.skin_ui.mesh_menu_owner = state.inspected_entity().map(|entity| (m, entity));
+            }
             state.submenu_id = None;
             state.menu_navigation.reset();
             state.open_menu = if state.open_menu == m { OpenMenu::None } else { m };
