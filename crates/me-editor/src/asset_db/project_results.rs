@@ -166,6 +166,10 @@ impl Index<usize> for Items<'_> {
 }
 
 fn scope_indices(state: &EditorState) -> Rc<[usize]> {
+    let texture = |e: &DiskAssetEntry| matches!(
+        e.ext.as_str(),
+        "png" | "jpg" | "jpeg" | "webp" | "hdr" | "ktx2" | "dds" | "bmp" | "tga" | "exr"
+    );
     let material = |e: &DiskAssetEntry| {
         crate::project_panel::material_previews::supports(&e.path) || e.ext == "mat"
     };
@@ -175,10 +179,7 @@ fn scope_indices(state: &EditorState) -> Rc<[usize]> {
     };
     let fav_match = |e: &DiskAssetEntry| match state.project_favorite {
         Some(AssetFavorite::AllModels) => matches!(e.ext.as_str(), "glb" | "gltf" | "fbx" | "obj"),
-        Some(AssetFavorite::AllTextures) => matches!(
-            e.ext.as_str(),
-            "png" | "jpg" | "jpeg" | "hdr" | "ktx2" | "dds" | "webp"
-        ),
+        Some(AssetFavorite::AllTextures) => texture(e),
         Some(AssetFavorite::AllScenes) => {
             crate::scene_document::is_scene_document(&e.path) || e.ext == "mscene"
         }
@@ -188,19 +189,17 @@ fn scope_indices(state: &EditorState) -> Rc<[usize]> {
         Some(AssetFavorite::AllAudio) => audio(e),
         None => true,
     };
-    let type_match = |e: &DiskAssetEntry| match state.project_type_filter {
+    let type_match = |index: usize, e: &DiskAssetEntry| match state.project_type_filter {
         AssetTypeFilter::All => true,
         AssetTypeFilter::Models => {
             !e.is_dir && matches!(e.ext.as_str(), "glb" | "gltf" | "fbx" | "obj")
         }
         AssetTypeFilter::Textures => {
-            !e.is_dir
-                && matches!(
-                    e.ext.as_str(),
-                    "png" | "jpg" | "jpeg" | "hdr" | "ktx2" | "dds" | "webp"
-                )
+            !e.is_dir && texture(e)
         }
-        AssetTypeFilter::Sprites => !e.is_dir && crate::canvas_ops::image_asset(&e.path),
+        AssetTypeFilter::Sprites => {
+            !e.is_dir && crate::canvas_ops::image_asset(&e.path) && state.asset_refresh.sprite_picker_eligible(index)
+        }
         AssetTypeFilter::Scenes => {
             !e.is_dir && (crate::scene_document::is_scene_document(&e.path) || e.ext == "mscene")
         }
@@ -223,7 +222,7 @@ fn scope_indices(state: &EditorState) -> Rc<[usize]> {
                 entry.path.starts_with(&state.current_dir)
             }
         })
-        .filter(|(_, entry)| type_match(entry))
+        .filter(|(index, entry)| type_match(*index, entry))
         .map(|(index, _)| index)
         .collect()
 }

@@ -33,6 +33,9 @@ pub(crate) mod split;
 pub(crate) mod thumbnails;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+#[path = "project_panel/menu_entry_replay_tests.rs"]
+mod menu_entry_replay_tests;
 
 const BAR_H: f32 = 32.0;
 const FOOT_H: f32 = 26.0;
