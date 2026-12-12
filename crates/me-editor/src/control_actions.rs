@@ -415,7 +415,7 @@ pub fn handle_unity_command(
         "AssetDelBtn" => state.delete_selected_asset(),
         "AssetRestoreBtn" => crate::asset_db::trash::restore(state, app),
         "AssetRenameBtn" => state.begin_rename_selected_asset(),
-        "AssetCopyPathBtn" => { if crate::project_panel::selection::is_multi(state) { crate::project_panel::selection::copy_paths(state); } else { state.copy_selected_asset_path(); } }
+        "AssetCopyPathBtn" => state.copy_selected_asset_path(),
         "ProjCopyPathsBtn" => { crate::project_panel::selection::copy_paths(state); }
         "AssetAttachToChatBtn" => crate::asset_db::file_actions::attach(state),
         "AssetReimportBtn" if state.project_sprite_slice != 0 => {}

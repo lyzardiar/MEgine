@@ -155,8 +155,22 @@ pub(crate) fn paste_text() -> Option<String> {
 #[cfg(not(windows))]
 pub(crate) fn paste_text() -> Option<String> { None }
 
-#[cfg(windows)]
+#[cfg(test)]
+std::thread_local! {
+    pub(crate) static TEST_CLIPBOARD_WRITE: std::cell::Cell<Option<fn(&str) -> bool>> =
+        const { std::cell::Cell::new(None) };
+}
+
 pub(crate) fn copy_clipboard(text: &str) -> bool {
+    #[cfg(test)]
+    if let Some(write) = TEST_CLIPBOARD_WRITE.get() {
+        return write(text);
+    }
+    copy_system_clipboard(text)
+}
+
+#[cfg(windows)]
+fn copy_system_clipboard(text: &str) -> bool {
     use windows_sys::Win32::{
         Foundation::GlobalFree,
         System::{DataExchange::{CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData}, Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock}},
@@ -182,7 +196,7 @@ pub(crate) fn copy_clipboard(text: &str) -> bool {
 }
 
 #[cfg(not(windows))]
-pub(crate) fn copy_clipboard(text: &str) -> bool {
+fn copy_system_clipboard(text: &str) -> bool {
     use std::{io::Write, process::{Command, Stdio}};
     #[cfg(target_os = "macos")]
     let (mut cmd, bytes) = (Command::new("pbcopy"), text.as_bytes());

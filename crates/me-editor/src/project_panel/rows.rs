@@ -634,7 +634,7 @@ pub(crate) fn key(state: &mut EditorState, app: &mut me_app::App, code: winit::k
     { return false; }
     if ctrl && !alt && code == K::KeyA { return super::selection::select_all(state); }
     if ctrl && alt && code == K::KeyC && (super::selection::count(state) > 0 || super::selection::has_foreign_target(state)) {
-        return super::selection::copy_paths(state);
+        return crate::control_actions::handle_unity_command("AssetCopyPathBtn", state, app, None);
     }
     if ctrl || alt { return false; }
     if !matches!(code, K::Home | K::End | K::PageDown | K::PageUp | K::ArrowLeft | K::ArrowRight

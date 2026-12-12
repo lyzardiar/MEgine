@@ -298,6 +298,60 @@ fn project_multi_selection_copies_unique_paths_in_visual_order_and_resets_on_fil
 }
 
 #[test]
+fn project_copy_path_menu_and_shortcut_share_multi_selection_after_focus_changes() {
+    use crate::inspector_panel::script_console::TEST_CLIPBOARD_WRITE;
+    use crate::state::FocusPanel;
+    use std::cell::Cell;
+
+    std::thread_local! {
+        static WRITES: Cell<usize> = const { Cell::new(0) };
+    }
+
+    let dir = crate::project_panel::tests::stage();
+    let root = dir.path().join("assets");
+    let paths = ["z.png", "a.png", "m.png"].map(|name| root.join(name));
+    let mut state = EditorState::for_project(dir.path().into(), root);
+    state.focus_panel = FocusPanel::Project;
+    state.disk_entries = paths.iter().cloned().map(asset).collect();
+    state.asset_index = state.disk_entries.clone();
+    state.selected_asset = Some(paths[0].clone());
+    let _ = panel(&state, 700.0, 260.0);
+    assert!(super::super::selection::select_all(&mut state));
+    let expected = paths.iter().map(|path| state.asset_rel(path)).collect::<Vec<_>>().join("\n");
+    let mut app = me_app::App::new();
+    let shortcut = ModifiersState::CONTROL | ModifiersState::ALT;
+
+    TEST_CLIPBOARD_WRITE.set(Some(|_| {
+        WRITES.set(WRITES.get() + 1);
+        true
+    }));
+
+    assert!(crate::control_actions::handle_unity_command("AssetCopyPathBtn", &mut state, &mut app, None));
+    assert_eq!(state.clipboard_text, expected);
+    assert_eq!(WRITES.get(), 1);
+
+    state.clipboard_text.clear();
+    project_key_mods(&mut state, &mut app, KeyCode::KeyC, shortcut);
+    assert_eq!(state.clipboard_text, expected);
+    assert_eq!(WRITES.get(), 2);
+
+    project_key_mods(&mut state, &mut app, KeyCode::Digit4, ModifiersState::CONTROL);
+    assert_eq!(state.focus_panel, FocusPanel::Hierarchy);
+    assert_eq!(super::super::selection::count(&state), 3);
+    state.clipboard_text.clear();
+    project_key_mods(&mut state, &mut app, KeyCode::KeyC, shortcut);
+    assert_eq!(state.clipboard_text, expected);
+    assert_eq!(WRITES.get(), 3);
+
+    super::super::selection::clear(&state);
+    state.selected_asset = None;
+    project_key_mods(&mut state, &mut app, KeyCode::KeyC, shortcut);
+    assert_eq!(state.clipboard_text, state.asset_rel(&state.current_dir));
+    assert_eq!(WRITES.get(), 4);
+    TEST_CLIPBOARD_WRITE.set(None);
+}
+
+#[test]
 fn project_multi_selection_refuses_single_target_open_and_batch_delete() {
     let dir = crate::project_panel::tests::stage();
     let root = dir.path().join("assets");

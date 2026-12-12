@@ -674,7 +674,9 @@ impl EditorInputController {
             KeyCode::KeyZ if pressed && ctrl && !state.is_playing => { let _ = state.undo(app); }
             KeyCode::KeyY if pressed && ctrl && !state.is_playing => { let _ = state.redo(app); }
             KeyCode::KeyX if pressed && ctrl && scene_shortcuts => state.cut_selected_entity(app),
-            KeyCode::KeyC if pressed && ctrl && alt => state.copy_selected_asset_path(),
+            KeyCode::KeyC if pressed && ctrl && alt => {
+                crate::control_actions::handle_unity_command("AssetCopyPathBtn", state, app, None);
+            }
             KeyCode::KeyC if pressed && ctrl && shift => state.open_dock_panel("console", "Console", &["project", "profiler"]),
             KeyCode::KeyC if pressed && ctrl && scene_shortcuts => state.copy_selected_entity(app),
             KeyCode::KeyV if pressed && ctrl && shift && scene_shortcuts => state.paste_entity(true, app),
