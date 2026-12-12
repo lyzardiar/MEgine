@@ -356,3 +356,64 @@ fn document_binary_preview_worker_cold_hot_and_texture_reload() {
     let missing = cache.visible(&key).unwrap();
     assert!(missing.version > version && missing.pixels.is_none());
 }
+
+#[test]
+fn dense_grid_cold_tiles_and_oldest_rechecks_progress_even_when_every_frame_is_overdue() {
+    let (jobs, queue) = mpsc::sync_channel(IN_FLIGHT);
+    let (_done, replies) = mpsc::sync_channel(IN_FLIGHT);
+    let mut cache = Cache { worker: Some(Worker { jobs, replies }), ..Default::default() };
+    cache.begin(1, 40);
+    let keys: Vec<_> = (0..=2 * IN_FLIGHT).map(|i| image_key(Path::new(&format!("tile_{i}.png")))).collect();
+    let (cold, warm) = keys.split_last().unwrap();
+    for key in warm {
+        cache.entries.insert(key.clone(), Entry {
+            pixels: None, stamp: None, dependencies: None, version: 0,
+            checked: Instant::now() - RECHECK, last_seen: 0,
+        });
+    }
+    // Model a slow redraw without a wall-clock sleep. Every job is eligible
+    // again on the next frame, even those serviced at the top of this frame.
+    let mut checked = HashSet::new();
+    for frame in 0..3 {
+        cache.begin(1, 40);
+        cache.request_many(keys.iter(), false);
+        let batch: Vec<_> = queue.try_iter().collect();
+        assert_eq!(batch.len(), IN_FLIGHT);
+        if frame == 0 { assert_eq!(batch[0].path, cold.path); }
+        for job in batch {
+            checked.insert(job.path.clone());
+            cache.arrived(Reply { job, stamp: None });
+        }
+        for entry in cache.entries.values_mut() { entry.checked -= RECHECK; }
+    }
+    assert_eq!(checked.len(), keys.len(), "every visible path got a turn");
+}
+
+#[test]
+fn dense_grid_prefetch_avoids_redecoding_a_row_that_cannot_fit() {
+    let mut cache = Cache::default();
+    cache.begin(1, 40);
+    cache.begin(1, 40);
+    cache.begin(1, 40);
+    let ahead = image_key(Path::new("next.png"));
+    for i in 0..MAX_ENTRIES {
+        cache.entries.insert(image_key(Path::new(&format!("visible_{i}.png"))), Entry {
+            pixels: None, stamp: None, dependencies: None, version: 0,
+            checked: Instant::now(), last_seen: cache.frame,
+        });
+    }
+    cache.prefetch(std::slice::from_ref(&ahead));
+    assert_eq!(cache.stats.enqueued, 0, "all available entries are pinned");
+    // After shrinking the viewport, the speculative tile can displace an
+    // old page and should survive trimming without becoming a visible tile.
+    for entry in cache.entries.values_mut().take(256) { entry.last_seen = 1; }
+    cache.entries.insert(ahead.clone(), Entry {
+        pixels: None, stamp: None, dependencies: None, version: 0,
+        checked: Instant::now(), last_seen: 0,
+    });
+    cache.prefetch(std::slice::from_ref(&ahead));
+    cache.trim();
+    assert!(cache.entries.contains_key(&ahead));
+    assert!(cache.visible(&ahead).is_none());
+    assert!(cache.entries.len() <= MAX_ENTRIES);
+}

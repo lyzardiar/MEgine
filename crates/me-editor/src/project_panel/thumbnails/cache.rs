@@ -223,6 +223,8 @@ impl Cache {
         let mut grouped = HashMap::<&Path, usize>::new();
         let mut jobs: Vec<Job> = Vec::new();
         let mut seen = HashSet::new();
+        let mut candidates = Vec::new();
+        let mut has_rechecks = false;
         for key in sources {
             if !seen.insert(key) { continue; }
             let previous = self.entries.get_mut(key).map(|entry| {
@@ -239,6 +241,18 @@ impl Cache {
                 *seen = self.frame;
                 continue;
             }
+            if !capture && self.pending.len() >= IN_FLIGHT { continue; }
+            has_rechecks |= previous.is_some();
+            candidates.push((key, previous));
+        }
+        // A dense grid can take longer than RECHECK to visit once. Giving each
+        // expired row its original position would starve the bottom rows forever.
+        // Keep new requests in paint order, then service the oldest checks first.
+        if !capture && has_rechecks && candidates.len() + self.pending.len() > IN_FLIGHT {
+            candidates.sort_by_key(|(_, previous)| previous.as_ref().map(|(_, checked, _)| *checked));
+        }
+        for (key, previous) in candidates {
+            let path = key.path.as_path();
             let idx = if let Some(&idx) = grouped.get(path) {
                 idx
             } else {
@@ -280,11 +294,21 @@ impl Cache {
     // leave room for an abrupt reversal. Never recheck cached files until they are visible.
     pub(super) fn prefetch(&mut self, sources: &[Source]) {
         if sources.is_empty() { return; }
+        // At minimum zoom a 4K viewport can pin more than MAX_ENTRIES.
+        // Don't keep decoding a speculative row that trim must drop every frame.
+        if self.entries.len() + sources.len() > MAX_ENTRIES
+            && self.entries.values().filter(|e| e.last_seen == self.frame).count() + sources.len() > MAX_ENTRIES
+        {
+            return;
+        }
         let mut waiting = Vec::new();
         for source in sources {
             if let Some((seen, _)) = self.pending.get_mut(&source.path) {
                 *seen = self.frame;
-            } else if !self.entries.contains_key(source) && self.pending.len() + waiting.len() < IN_FLIGHT - 2 {
+            } else if let Some(entry) = self.entries.get_mut(source) {
+                // Rank the next row above old pages without marking it visible.
+                entry.last_seen = entry.last_seen.max(self.frame.saturating_sub(1));
+            } else if self.pending.len() + waiting.len() < IN_FLIGHT - 2 {
                 waiting.push(source);
             }
         }

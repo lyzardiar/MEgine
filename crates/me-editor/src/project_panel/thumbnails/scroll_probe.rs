@@ -11,6 +11,74 @@ use std::{fs, time::{Duration, Instant}};
 const SIZE: [u32; 2] = [1024, 392];
 const ASSETS: usize = 1200;
 
+#[test]
+#[ignore = "explicit 4K Project queue and atlas coverage probe"]
+fn project_dense_grid_native_probe() {
+    const GRID: [u32; 2] = [3840, 2160];
+    let temp = stage();
+    let root = temp.path().join("assets");
+    for i in 0..2_160_u32 {
+        let pixel = Rgba([i as u8, (i >> 8) as u8, 180, 255]);
+        RgbaImage::from_pixel(16, 16, pixel).save(root.join(format!("{i:04}.png"))).unwrap();
+    }
+    let mut state = EditorState::for_project(temp.path().into(), root);
+    state.project_zoom = crate::project_panel::LIST_MODE_ZOOM;
+    let mut tree = UiTree::new();
+    let [w, h] = GRID.map(|v| v as f32);
+    let root = build_project_body(&mut tree, &state, w, h);
+    tree.set_root(root);
+    tree.compute_layout(w, h);
+    let paint = UiPainter::collect(&tree);
+    let clips: HashMap<_, _> = paint.viewport_clips.iter().copied().collect();
+    let visible = paint.viewports.iter().filter(|v| {
+        slot(v.view_id) && crate::compositor::scissor(clips.get(&v.view_id).copied().unwrap_or(v.rect), GRID).is_some()
+    }).count();
+    assert!(visible > 1024, "expected a dense grid, got {visible} slots");
+    let gpu = GpuDevice::new_headless(GpuDeviceConfig { enable_validation: true, ..Default::default() }).unwrap();
+    let surface = gpu.device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("dense Project coverage"),
+        size: wgpu::Extent3d { width: GRID[0], height: GRID[1], depth_or_array_layers: 1 },
+        mip_level_count: 1, sample_count: 1, dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8UnormSrgb, usage: wgpu::TextureUsages::RENDER_ATTACHMENT, view_formats: &[],
+    });
+    let view = surface.create_view(&Default::default());
+    let mut renderer = Renderer::default();
+    renderer.set_project_root(temp.path());
+    renderer.collect(&tree, &paint);
+    renderer.anticipate(&state);
+    assert!(!renderer.ahead.is_empty());
+    let start = Instant::now();
+    let mut full = None;
+    for frame in 1..=400 {
+        let tick = Instant::now();
+        renderer.prepare(&gpu, surface.format(), &paint, &view, GRID);
+        let mut encoder = gpu.device.create_command_encoder(&Default::default());
+        renderer.draw(&mut encoder, &view, false);
+        gpu.queue.submit([encoder.finish()]);
+        gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+        let (ready, uploads, versions, bytes) = renderer.probe_counters();
+        assert!(uploads <= 16 && bytes <= 48 * 1024 * 1024);
+        if frame == 1 { assert_eq!(ready, 0, "cold native capture decoded synchronously"); }
+        if frame % 50 == 0 || ready == visible && full.is_none() {
+            eprintln!("Dense Project {GRID:?} frame={frame} ready={ready}/{visible} versions={versions} uploads={uploads} pixels={bytes} elapsed={:?}", start.elapsed());
+        }
+        if let Some((first, initial)) = full {
+            assert_eq!(ready, visible, "a visible cell was evicted");
+            assert_eq!(uploads, 0);
+            if frame >= first + 24 {
+                assert_eq!(versions, initial, "offscreen prefetch is cycling on a pinned cache");
+                return;
+            }
+        } else if ready == visible {
+            full = Some((frame, versions));
+        }
+        // Limit requests to 60 Hz even on very fast adapters. A pass over this many
+        // cells takes longer than the stamp refresh interval on any test machine.
+        std::thread::sleep(Duration::from_micros(16_667).saturating_sub(tick.elapsed()));
+    }
+    panic!("the last visible thumbnails did not settle");
+}
+
 struct Sample {
     visible: usize,
     ready: usize,
